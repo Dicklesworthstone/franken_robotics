@@ -85,6 +85,25 @@ impl AnchorBank {
         &self.samples
     }
 
+    /// Sample count of each accumulated batch in append order (including empty batches).
+    #[must_use]
+    pub fn batch_lengths(&self) -> &[usize] {
+        &self.batch_lengths
+    }
+
+    /// Ordered `(label, rows)` view over every accumulated batch in append order.
+    #[must_use]
+    pub fn batches(&self) -> Vec<(&str, &[Vec<f64>])> {
+        let mut out = Vec::with_capacity(self.batch_labels.len());
+        let mut offset = 0usize;
+        for (label, &len) in self.batch_labels.iter().zip(self.batch_lengths.iter()) {
+            let end = offset.saturating_add(len).min(self.samples.len());
+            out.push((label.as_str(), &self.samples[offset..end]));
+            offset = end;
+        }
+        out
+    }
+
     /// Mean second-moment matrix `C_0 = (1/N) sum z_j z_j^T`.
     pub fn covariance(&self) -> Result<Matrix, WeightsError> {
         if self.sample_count == 0 {

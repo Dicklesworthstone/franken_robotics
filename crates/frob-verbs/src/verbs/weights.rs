@@ -18,7 +18,6 @@ use frob_core::refusal::{Repair, RetryPolicy};
 use frob_weights::gauntlet::{
     AnchorObservation, BettingStep, DetectorReport, EVAL_RECEIPT_SCHEMA, ExactRational,
     GauntletEvalReport, GauntletRequest, PairedOutcome, StageVerdict, evaluate_gauntlet,
-    promote_gauntlet,
 };
 use frob_weights::linalg::Matrix;
 use frob_weights::operators::{
@@ -30,6 +29,10 @@ use frob_weights::project::{
     AnchorBank, SymmetryMode, ackermann_c2_group, fit_procrustes_intertwiner,
 };
 use frob_weights::safetensors::SafeTensorsArchive;
+use frob_weights::store::{
+    PromotionCommitRequest, PublishBoundary, atomic_write_regular_no_symlink,
+    commit_promotion_with_hook, open_authoritative_bank,
+};
 use frob_weights::xray::{
     Activation, DenseLayer, DormancyReceipt, MlpHead, compute_xray, scan_stratified_dormancy,
 };
@@ -41,8 +44,8 @@ use crate::dispatch::{
 use crate::envelope::{Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree};
 use crate::operator::argument_fields;
 use crate::weights_harness::{
-    INTERIM_GAUNTLET_ENV, INTERIM_GAUNTLET_VALUE, WeightsGauntletMode,
-    current_weights_gauntlet_mode,
+    INTERIM_FAULT_BOUNDARY_ENV, INTERIM_GAUNTLET_ENV, INTERIM_GAUNTLET_VALUE, InterimFaultBoundary,
+    WeightsGauntletMode, current_interim_fault_boundary, current_weights_gauntlet_mode,
 };
 
 pub(super) fn register(table: &mut HandlerTable) {
@@ -177,6 +180,25 @@ fn weights_fault(err: WeightsError) -> HandlerFault {
             operator.clone(),
             "SafeResidualSlot or AnalyticalWeightCompile on residual sub-head".to_owned(),
         ),
+        WeightsError::IdempotencyConflict {
+            expected_digest,
+            observed_digest,
+            ..
+        } => (
+            "/idempotency_key".to_owned(),
+            observed_digest.clone(),
+            expected_digest.clone(),
+        ),
+        WeightsError::StalePredecessor { expected, observed } => (
+            "/expected_parent".to_owned(),
+            observed.clone(),
+            expected.clone(),
+        ),
+        WeightsError::InvalidStoreInput { context, detail } => (
+            format!("/{context}"),
+            detail.clone(),
+            "valid anchor bank or store input".to_owned(),
+        ),
         _ => (
             "/weights".to_owned(),
             err.to_string(),
@@ -259,16 +281,10 @@ fn read_bounded_regular(path_str: &str, cap: usize, param: &str) -> Result<Vec<u
 }
 
 fn write_regular_no_symlink(dest: &str, bytes: &[u8], param: &str) -> Result<(), HandlerFault> {
-    let path = Path::new(dest);
-    if let Ok(meta) = fs::symlink_metadata(path)
-        && (meta.file_type().is_symlink() || !meta.file_type().is_file())
-    {
-        return Err(bad_arg(
-            param,
-            &format!("refusing to overwrite symlink or non-regular path `{dest}`"),
-        ));
-    }
-    fs::write(path, bytes).map_err(|e| bad_arg(param, &format!("failed to write `{dest}`: {e}")))
+    atomic_write_regular_no_symlink(Path::new(dest), bytes, param).map_err(|e| match e {
+        WeightsError::InvalidStoreInput { detail, .. } => bad_arg(param, &detail),
+        other => weights_fault(other),
+    })
 }
 
 fn parse_target_scope_and_kill(spec: &Tree) -> Result<(EditTargetScope, bool), HandlerFault> {
@@ -914,72 +930,12 @@ fn dormant(
     completed_envelope("weights.dormant", &body)
 }
 
-/// A flat bank has the same initial batch at patch and promotion time.
-/// An optional pin belongs to the caller's spec, outside the supplied bank.
+/// Resolve the same authoritative committed `AnchorBank` generation across `weights.patch`,
+/// `weights.compose`, `weights.bisect`, `weights.eval`, and `weights.promote` (`frob-hcz7d`).
 fn load_anchor_bank(path: &str, for_promotion: bool) -> Result<AnchorBank, HandlerFault> {
-    let doc = load_json_tree(path, "anchor_bank")?;
-    let samples = match doc.get("samples") {
-        Some(node) => tree_f64_matrix_rows(node, "anchor_bank.samples")?,
-        None if for_promotion => Vec::new(),
-        None => return Err(bad_arg("anchor_bank", "missing `samples`")),
-    };
-    if !for_promotion && samples.is_empty() {
-        return Err(bad_arg("anchor_bank", "empty samples"));
-    }
-    let default_dim = if for_promotion {
-        0
-    } else {
-        samples.first().map_or(0, Vec::len)
-    };
-    let dim = opt_usize(&doc, "dim", default_dim)?;
-    if dim == 0 || samples.iter().any(|row| row.len() != dim) {
-        return Err(bad_arg(
-            "anchor_bank",
-            "expected dim > 0 matching every sample",
-        ));
-    }
-    // A small JSON document can request a very large dense Gram matrix.
-    if dim
-        .checked_mul(dim)
-        .is_none_or(|n| n > MAX_IN_MEMORY_ARCHIVE_BYTES / size_of::<f64>())
-    {
-        return Err(bad_arg(
-            "anchor_bank",
-            "Gram matrix exceeds the in-memory archive limit",
-        ));
-    }
-    let mut bank = AnchorBank::new(dim);
-    // Preserve promotion boundaries. A flat bank is the original single
-    // "initial" batch. Never discard a suffix or infer a missing batch size.
-    if let Some(layout) = doc.get("batches") {
-        let batches = layout
-            .as_array()
-            .ok_or_else(|| bad_arg("anchor_bank.batches", "expected an array"))?;
-        let mut remaining = samples.as_slice();
-        for batch in batches {
-            let label = batch
-                .get("label")
-                .and_then(Tree::as_str)
-                .ok_or_else(|| bad_arg("anchor_bank.batches", "missing string label"))?;
-            let count = batch
-                .get("count")
-                .and_then(Tree::as_int53)
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| bad_arg("anchor_bank.batches", "expected non-negative count"))?;
-            let (rows, rest) = remaining
-                .split_at_checked(count)
-                .ok_or_else(|| bad_arg("anchor_bank.batches", "batch exceeds sample count"))?;
-            bank.push_batch(label, rows).map_err(weights_fault)?;
-            remaining = rest;
-        }
-        if !remaining.is_empty() {
-            return Err(bad_arg("anchor_bank.batches", "unassigned sample rows"));
-        }
-    } else if !samples.is_empty() {
-        bank.push_batch("initial", &samples)
-            .map_err(weights_fault)?;
-    }
-    Ok(bank)
+    open_authoritative_bank(Path::new(path), for_promotion)
+        .map(|opened| opened.bank)
+        .map_err(weights_fault)
 }
 
 fn request_bank(req: &ResolvedRequest) -> Result<Option<AnchorBank>, HandlerFault> {
@@ -1532,15 +1488,15 @@ fn extract_replay_layer(
     None
 }
 
-fn build_gauntlet_request_from_spec(
+fn resolve_gauntlet_request_from_spec(
     spec: &Tree,
     patched_archive: Option<&SafeTensorsArchive>,
     patched_weight_id_override: Option<WeightId>,
     parent_weight_override: Option<&str>,
     suite_name: &str,
     alpha_den_override: Option<u64>,
-    bank: Option<&AnchorBank>,
-) -> Result<GauntletRequest, HandlerFault> {
+    with_measured_anchors: bool,
+) -> Result<(GauntletRequest, Option<SafeTensorsArchive>), HandlerFault> {
     // 1. Resolve patched checkpoint identity and verify any override agrees with spec.
     let spec_patched_from_path = match spec.get("patched_weight").and_then(Tree::as_str) {
         Some(path) => Some(load_archive(path, "patched_weight")?.compute_weight_id()),
@@ -1690,20 +1646,20 @@ fn build_gauntlet_request_from_spec(
         })?
         .to_owned();
 
-    let selected = match (bank, spec.get("anchor_head")) {
-        (None, None) => None,
-        (None, Some(_)) => {
+    let selected = match (with_measured_anchors, spec.get("anchor_head")) {
+        (false, None) => None,
+        (false, Some(_)) => {
             return Err(bad_arg(
                 "anchor_bank",
                 "anchor_head requires measured samples",
             ));
         }
-        (Some(_), Some(node)) => Some(
+        (true, Some(node)) => Some(
             node.as_str()
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| bad_arg("anchor_head", "expected a tensor name"))?,
         ),
-        (Some(_), None) => {
+        (true, None) => {
             let parent = parent.as_ref().ok_or_else(|| {
                 bad_arg(
                     "parent_weight",
@@ -1732,7 +1688,22 @@ fn build_gauntlet_request_from_spec(
         Some(node) => tree_f64_vec(node, "replay_probe")?,
     };
 
-    let mut request = GauntletRequest {
+    if with_measured_anchors {
+        if parent.is_none() {
+            return Err(bad_arg(
+                "parent_weight",
+                "measurement requires a parent checkpoint path",
+            ));
+        }
+        if patched_archive.is_none() {
+            return Err(bad_arg(
+                "weight",
+                "measurement requires a patched checkpoint path",
+            ));
+        }
+    }
+
+    let request = GauntletRequest {
         parent_weight_id,
         patched_weight_id,
         patch_id,
@@ -1760,20 +1731,7 @@ fn build_gauntlet_request_from_spec(
         replay_probe,
         sealed_held_out_digest,
     };
-    if let Some(bank) = bank {
-        let parent = parent.as_ref().ok_or_else(|| {
-            bad_arg(
-                "parent_weight",
-                "measurement requires a parent checkpoint path",
-            )
-        })?;
-        let patched = patched_archive
-            .ok_or_else(|| bad_arg("weight", "measurement requires a patched checkpoint path"))?;
-        request
-            .measure_anchors(parent, patched, bank)
-            .map_err(weights_fault)?;
-    }
-    Ok(request)
+    Ok((request, parent))
 }
 
 fn parse_exact_rational_tree(node: &Tree, field: &str) -> Result<ExactRational, HandlerFault> {
@@ -2120,15 +2078,28 @@ fn eval(
     let bank = request_bank(req)?;
     verify_bank_pin(&spec, bank.as_ref())?;
     // Resolve all overrides before deriving any request identity or stage receipt.
-    let greq = build_gauntlet_request_from_spec(
+    let (mut greq, parent_archive) = resolve_gauntlet_request_from_spec(
         &spec,
         patched_archive.as_ref(),
         patched_id_override,
         parent_arg,
         suite_name,
         alpha_override,
-        bank.as_ref(),
+        bank.is_some(),
     )?;
+    if let Some(b) = bank.as_ref() {
+        let parent = parent_archive.as_ref().ok_or_else(|| {
+            bad_arg(
+                "parent_weight",
+                "measurement requires a parent checkpoint path",
+            )
+        })?;
+        let patched = patched_archive
+            .as_ref()
+            .ok_or_else(|| bad_arg("weight", "measurement requires a patched checkpoint path"))?;
+        greq.measure_anchors(parent, patched, b)
+            .map_err(weights_fault)?;
+    }
 
     let report = evaluate_gauntlet(&greq).map_err(weights_fault)?;
     let receipt_json = report.to_canonical_receipt_json();
@@ -2351,12 +2322,31 @@ fn promote(
     };
     let eval_report = parse_eval_receipt_tree(&receipt_tree)?;
 
-    let mut bank = load_anchor_bank(bank_path, true)?;
-    verify_bank_pin(&spec, Some(&bank))?;
-    if let Some(observation) = &eval_report.measured_anchors {
-        bank.verify_digest(&observation.bank_digest)
-            .map_err(weights_fault)?;
+    let fault_boundary = current_interim_fault_boundary();
+    if let InterimFaultBoundary::Invalid(bad) = &fault_boundary {
+        return Err(bad_arg(
+            INTERIM_FAULT_BOUNDARY_ENV,
+            &format!(
+                "unsupported {INTERIM_FAULT_BOUNDARY_ENV} value `{bad}`; expected `before-publish`, `after-publish`, or unset"
+            ),
+        ));
     }
+
+    let expected_parent = match req.args.get("expected_parent") {
+        None | Some(Tree::Null) => None,
+        Some(node) => Some(
+            node.as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| bad_arg("expected_parent", "expected non-empty lineage head id"))?,
+        ),
+    };
+    let pinned_anchor_bank_digest = match spec.get("anchor_bank_digest") {
+        None => None,
+        Some(node) => Some(
+            node.as_str()
+                .ok_or_else(|| bad_arg("anchor_bank_digest", "expected a sample digest"))?,
+        ),
+    };
 
     let patched_archive = match spec.get("patched_weight").and_then(Tree::as_str) {
         Some(path) => Some(load_archive(path, "patched_weight")?),
@@ -2367,61 +2357,140 @@ fn promote(
         .and_then(Tree::as_str)
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| bad_arg("suite", "promotion manifest must declare non-empty `suite`"))?;
-    let greq = build_gauntlet_request_from_spec(
+    let (greq_base, parent_archive) = resolve_gauntlet_request_from_spec(
         &spec,
         patched_archive.as_ref(),
         None,
         None,
         suite_name,
         None,
-        eval_report.measured_anchors.as_ref().map(|_| &bank),
+        eval_report.measured_anchors.is_some(),
     )?;
     let mcw_acts = match spec.get("repaired_mcw_activations") {
         Some(node) => tree_f64_matrix_rows(node, "repaired_mcw_activations")?,
         None => Vec::new(),
     };
 
-    // Validates every binding against `greq` before mutating `bank` or writing `out_cert`.
-    let promo =
-        promote_gauntlet(&greq, &eval_report, &mut bank, &mcw_acts).map_err(weights_fault)?;
+    let spec_canon = spec
+        .to_canonical()
+        .map_err(|e| bad_arg("patch", &e.to_string()))?;
+    let receipt_canon = receipt_tree
+        .to_canonical()
+        .map_err(|e| bad_arg("eval_receipt", &e.to_string()))?;
+    let parent_tag = match expected_parent {
+        Some(ep) => format!("1:{ep}"),
+        None => "0:".to_owned(),
+    };
+    let req_digest_preimage = format!(
+        "{}|{}|{}|{}|{}|{}|{}|{parent_tag}",
+        req.principal,
+        greq_base.patch_id.as_str(),
+        greq_base.parent_weight_id.as_str(),
+        greq_base.patched_weight_id.as_str(),
+        eval_report.eval_receipt_digest,
+        hash_blob(spec_canon.as_bytes()).to_hex(),
+        hash_blob(receipt_canon.as_bytes()).to_hex(),
+    );
+    let request_digest = frob_weights::domain_hash_hex(
+        "frob.wsp.promote_verb_request/1",
+        req_digest_preimage.as_bytes(),
+    );
+
+    // Atomically validate predecessor, idempotency, anchor pins, and bound evaluation under the
+    // exclusive ledger lock, then publish the new cumulative bank, lineage edge, and cert bundle.
+    let commit = commit_promotion_with_hook(
+        Path::new(bank_path),
+        &eval_report,
+        &PromotionCommitRequest {
+            idempotency_key: req.common.idempotency_key.as_deref(),
+            request_digest: &request_digest,
+            expected_parent,
+            pinned_anchor_bank_digest,
+            repaired_mcw_activations: &mcw_acts,
+        },
+        |locked_bank| {
+            let mut greq = greq_base;
+            if eval_report.measured_anchors.is_some()
+                && let (Some(parent), Some(patched)) =
+                    (parent_archive.as_ref(), patched_archive.as_ref())
+            {
+                greq.measure_anchors(parent, patched, locked_bank)?;
+            }
+            Ok(greq)
+        },
+        |boundary| match (&fault_boundary, boundary) {
+            (InterimFaultBoundary::BeforePublish, PublishBoundary::BeforePublish)
+            | (InterimFaultBoundary::AfterPublish, PublishBoundary::AfterPublish) => {
+                std::process::exit(99);
+            }
+            _ => Ok(()),
+        },
+    )
+    .map_err(weights_fault)?;
+
     if let Some(dest) = out_cert {
-        write_regular_no_symlink(dest, promo.cert_bundle_json.as_bytes(), "out_cert")?;
+        write_regular_no_symlink(dest, commit.cert_bundle_json.as_bytes(), "out_cert")?;
     }
 
     let mut members = vec![
         (
             "patch_id".into(),
-            Tree::Str(promo.patch_id.as_str().to_owned()),
+            Tree::Str(commit.patch_id.as_str().to_owned()),
         ),
         (
             "parent_weight_id".into(),
-            Tree::Str(promo.parent_weight_id.as_str().to_owned()),
+            Tree::Str(commit.parent_weight_id.as_str().to_owned()),
         ),
         (
             "weight_id".into(),
-            Tree::Str(promo.weight_id.as_str().to_owned()),
+            Tree::Str(commit.weight_id.as_str().to_owned()),
         ),
         (
             "prior_anchor_bank_digest".into(),
-            Tree::Str(promo.prior_anchor_bank_digest),
+            Tree::Str(commit.prior_anchor_bank_digest),
         ),
         (
             "anchor_bank_digest".into(),
-            Tree::Str(promo.anchor_bank_digest),
+            Tree::Str(commit.anchor_bank_digest),
         ),
         (
             "lineage_merkle_root".into(),
-            Tree::Str(promo.lineage_merkle_root),
+            Tree::Str(commit.lineage_merkle_root),
+        ),
+        (
+            "lineage_chain_root".into(),
+            Tree::Str(commit.lineage_chain_root),
         ),
         (
             "eval_receipt_digest".into(),
-            Tree::Str(promo.eval_receipt_digest),
+            Tree::Str(commit.eval_receipt_digest),
         ),
-        ("cert_blake3".into(), Tree::Str(promo.cert_blake3)),
-        ("interim".into(), Tree::Bool(promo.interim)),
+        ("cert_blake3".into(), Tree::Str(commit.cert_blake3)),
+        (
+            "generation".into(),
+            Tree::Num(commit.generation.to_string()),
+        ),
+        (
+            "generation_manifest_path".into(),
+            Tree::Str(commit.manifest_path.to_string_lossy().into_owned()),
+        ),
+        (
+            "generation_manifest_blake3".into(),
+            Tree::Str(commit.manifest_blake3),
+        ),
+        (
+            "batch_count".into(),
+            Tree::Num(commit.batch_count.to_string()),
+        ),
+        (
+            "sample_count".into(),
+            Tree::Num(commit.sample_count.to_string()),
+        ),
+        ("replayed".into(), Tree::Bool(commit.replayed)),
+        ("interim".into(), Tree::Bool(commit.interim)),
         (
             "stages_run".into(),
-            Tree::Num(promo.stages.len().to_string()),
+            Tree::Num(commit.stages_run.to_string()),
         ),
         ("execution_authorized".into(), Tree::Bool(false)),
         ("hardware_safety_signoff".into(), Tree::Bool(false)),
@@ -2430,5 +2499,6 @@ fn promote(
     if let Some(dest) = out_cert {
         members.push(("cert_path".into(), Tree::Str(dest.to_owned())));
     }
-    completed_envelope("weights.promote", &Tree::Obj(members))
+    let env = completed_envelope("weights.promote", &Tree::Obj(members))?;
+    Ok(if commit.replayed { env.replayed() } else { env })
 }

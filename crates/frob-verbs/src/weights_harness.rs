@@ -19,6 +19,11 @@ pub const INTERIM_GAUNTLET_ENV: &str = "FROB_WSP_INTERIM_GAUNTLET";
 /// Exact token required to enable the explicit interim gauntlet harness.
 pub const INTERIM_GAUNTLET_VALUE: &str = "interim-v1";
 
+/// Harness-only environment variable injecting an immediate process exit at the durable
+/// promotion publication boundary (`before-publish` or `after-publish`). Only consulted
+/// when [`INTERIM_GAUNTLET_ENV`] is set to [`INTERIM_GAUNTLET_VALUE`].
+pub const INTERIM_FAULT_BOUNDARY_ENV: &str = "FROB_WSP_INTERIM_FAULT_BOUNDARY";
+
 /// Resolved execution posture for M1 `weights.eval` / `weights.promote`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WeightsGauntletMode {
@@ -30,8 +35,63 @@ pub enum WeightsGauntletMode {
     Invalid(String),
 }
 
+/// Harness-only publication-boundary interruption selector (`frob-hcz7d`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InterimFaultBoundary {
+    None,
+    BeforePublish,
+    AfterPublish,
+    Invalid(String),
+}
+
 thread_local! {
     static GAUNTLET_ENV_OVERRIDE: RefCell<Option<Option<String>>> = const { RefCell::new(None) };
+    static FAULT_BOUNDARY_OVERRIDE: RefCell<Option<Option<String>>> = const { RefCell::new(None) };
+}
+
+/// Run `f` with a thread-local override for [`INTERIM_FAULT_BOUNDARY_ENV`], restoring the
+/// previous override even if `f` panics.
+pub fn with_weights_fault_boundary_override<T>(
+    override_val: Option<Option<&str>>,
+    f: impl FnOnce() -> T,
+) -> T {
+    struct ResetGuard(Option<Option<String>>);
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            FAULT_BOUNDARY_OVERRIDE.with(|cell| {
+                *cell.borrow_mut() = self.0.take();
+            });
+        }
+    }
+    let mapped = override_val.map(|inner| inner.map(str::to_owned));
+    let prev = FAULT_BOUNDARY_OVERRIDE.with(|cell| {
+        let old = cell.borrow_mut().take();
+        *cell.borrow_mut() = mapped;
+        old
+    });
+    let _guard = ResetGuard(prev);
+    f()
+}
+
+/// Inspect the active harness-only [`InterimFaultBoundary`] from override or process env.
+/// Returns [`InterimFaultBoundary::None`] whenever [`current_weights_gauntlet_mode`] is not
+/// [`WeightsGauntletMode::InterimHarness`].
+#[must_use]
+pub fn current_interim_fault_boundary() -> InterimFaultBoundary {
+    if current_weights_gauntlet_mode() != WeightsGauntletMode::InterimHarness {
+        return InterimFaultBoundary::None;
+    }
+    let raw = FAULT_BOUNDARY_OVERRIDE.with(|cell| {
+        cell.borrow()
+            .clone()
+            .unwrap_or_else(|| env::var(INTERIM_FAULT_BOUNDARY_ENV).ok())
+    });
+    match raw.as_deref() {
+        None | Some("") => InterimFaultBoundary::None,
+        Some("before-publish") => InterimFaultBoundary::BeforePublish,
+        Some("after-publish") => InterimFaultBoundary::AfterPublish,
+        Some(other) => InterimFaultBoundary::Invalid(other.to_owned()),
+    }
 }
 
 /// Run `f` with a thread-local override for [`INTERIM_GAUNTLET_ENV`], restoring the previous

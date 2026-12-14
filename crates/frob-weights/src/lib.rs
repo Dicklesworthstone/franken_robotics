@@ -17,6 +17,7 @@ pub mod linalg;
 pub mod operators;
 pub mod project;
 pub mod safetensors;
+pub mod store;
 pub mod stride;
 pub mod ulp;
 pub mod xray;
@@ -222,6 +223,22 @@ pub enum WeightsError {
     BackboneBannedAfterKill {
         operator: String,
     },
+    /// `FROB-REF-803` — idempotency key reused with a different request digest.
+    IdempotencyConflict {
+        key: String,
+        expected_digest: String,
+        observed_digest: String,
+    },
+    /// `FROB-REF-804` — expected predecessor does not match current authoritative head.
+    StalePredecessor {
+        expected: String,
+        observed: String,
+    },
+    /// `FROB-REF-802` — invalid anchor bank / store input or I/O precondition failure.
+    InvalidStoreInput {
+        context: String,
+        detail: String,
+    },
     ShapeMismatch {
         context: String,
         expected: Vec<usize>,
@@ -250,9 +267,12 @@ impl WeightsError {
                 "FROB-REF-509"
             }
             Self::BackboneBannedAfterKill { .. } => "FROB-REF-510",
-            Self::ShapeMismatch { .. } | Self::NonFinite { .. } | Self::InvalidStride { .. } => {
-                "FROB-REF-802"
-            }
+            Self::IdempotencyConflict { .. } => "FROB-REF-803",
+            Self::StalePredecessor { .. } => "FROB-REF-804",
+            Self::InvalidStoreInput { .. }
+            | Self::ShapeMismatch { .. }
+            | Self::NonFinite { .. }
+            | Self::InvalidStride { .. } => "FROB-REF-802",
         }
     }
 }

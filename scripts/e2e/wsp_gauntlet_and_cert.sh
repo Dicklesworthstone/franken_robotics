@@ -20,7 +20,11 @@
 #      threshold 20 -> (5/4)^14 accepts and (5/4)^13 rejects at `proof.payload.declared_e_final`.
 #   8. All five existing negative controls (both inline and `--verify-plants` lanes):
 #      `tampered-evalue`, `auth-flag-true`, `relabelled-interim`, `sub-ulp-patch`, `high-regression`.
-#   9. Std-only `frob-cert` unit check (`cargo test -p frob-cert -- weight_patch_audit`).
+#   9. Durable cross-process promotion, cumulative anchor protection, idempotent key replay &
+#      conflict, stale predecessor refusal, before/after publication-boundary crash recovery,
+#      independent Python `frob.anchor_bank/2` digest reconstruction, and offline `frob-verify`
+#      (`frob-hcz7d`).
+#  10. Std-only `frob-cert` unit check (`cargo test -p frob-cert -- weight_patch_audit`).
 #
 # Bash 3.2 (macOS) and Linux compatible. Never deletes files or directories (AGENTS.md Rule 6).
 
@@ -411,6 +415,138 @@ def write_fixed_stake_bundles(cert_a_path: Path, work: Path) -> None:
         (work / fname).write_text(rehash_bundle(doc, rehash_query=True), encoding="utf-8")
 
 
+def anchor_bank_v2_inspect(bank_path: Path) -> None:
+    """Independently reconstruct `frob.anchor_bank/2` digest, label list, and sample count from raw bytes."""
+    doc = json.loads(bank_path.read_text(encoding="utf-8"))
+    dim = int(doc["dim"])
+    samples = doc["samples"]
+    batches = doc.get("batches")
+    if batches is None:
+        labels = ["initial"] if samples else []
+        lengths = [len(samples)] if samples else []
+    else:
+        labels = [str(b["label"]) for b in batches]
+        lengths = [int(b["count"]) for b in batches]
+    if sum(lengths) != len(samples):
+        raise SystemExit(f"batch count mismatch: sum={sum(lengths)} samples={len(samples)}")
+    h = Blake3Hasher()
+    h.update(b"frob.anchor_bank/2\x00")
+    h.update(struct.pack("<Q", dim))
+    h.update(struct.pack("<Q", len(samples)))
+    h.update(struct.pack("<Q", len(labels)))
+    for lbl in labels:
+        raw = lbl.encode("utf-8")
+        h.update(struct.pack("<Q", len(raw)))
+        h.update(raw)
+    h.update(struct.pack("<Q", len(lengths)))
+    for n in lengths:
+        h.update(struct.pack("<Q", n))
+    for row in samples:
+        if len(row) != dim:
+            raise SystemExit(f"sample row length {len(row)} != dim {dim}")
+        for val in row:
+            f = float(val)
+            if f == 0.0:
+                f = 0.0
+            h.update(struct.pack("<d", f))
+    digest = h.finalize().hex()
+    declared = doc.get("anchor_bank_digest")
+    if declared is not None and declared != digest:
+        raise SystemExit(f"declared anchor_bank_digest {declared} != reconstructed {digest}")
+    print(f"{digest}|{len(labels)}|{len(samples)}|{','.join(labels)}")
+
+
+def setup_durable_inputs(dur: Path) -> None:
+    dur.mkdir(parents=True, exist_ok=True)
+    write_safetensors_f64(
+        dur / "base_2x2.safetensors",
+        {
+            "head.weight": ([2, 2], [1.0, 0.0, 0.0, 1.0]),
+            "head.bias": ([2], [0.0, 0.0]),
+        },
+    )
+    seed_bank = json.dumps({"dim": 2, "samples": [[1.0, 0.0]]}, sort_keys=True, separators=(",", ":"))
+    for fname in ["anchor_bank.json", "crash_before_bank.json", "crash_after_bank.json"]:
+        (dur / fname).write_text(seed_bank, encoding="utf-8")
+
+    # Minimal exact unit case: raw delta (0, 2) with tikhonov_lambda=0.5 gives exact projected
+    # row delta (0, 1) on cumulative bank [(1,0),(0,1)] (leakage 1.0 > 0.5 -> FROB-REF-505)
+    # and exact 0.0 <= 0.5 on initial bank [(1,0)].
+    (dur / "undoing_spec.json").write_text(
+        json.dumps(
+            {
+                "operator": "RankKCausalEdit",
+                "tensor": "head.weight",
+                "target_scope": "ActionHead",
+                "u": [[1.0], [0.0]],
+                "sigma": [2.0],
+                "v": [[0.0], [1.0]],
+                "tikhonov_lambda": 0.5,
+                "max_anchor_leakage": 0.5,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ),
+        encoding="utf-8",
+    )
+    for label in ["a", "b"]:
+        (dur / f"compat_spec_{label}.json").write_text(
+            json.dumps(
+                {
+                    "operator": "RankKCausalEdit",
+                    "tensor": "head.weight",
+                    "target_scope": "ActionHead",
+                    "u": [[0.0], [1.0]],
+                    "sigma": [0.25],
+                    "v": [[0.0], [1.0]],
+                    "tikhonov_lambda": 0.5,
+                    "max_anchor_leakage": 0.5,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+            encoding="utf-8",
+        )
+
+
+def write_durable_suite(
+    out_path: Path,
+    parent_ckpt: Path,
+    patched_ckpt: Path,
+    patch_id: str,
+    sealed_seed: str,
+    mcw_json: str,
+) -> None:
+    suite = {
+        "suite": "durable-ackermann-hcz7d",
+        "parent_weight": str(parent_ckpt),
+        "patched_weight": str(patched_ckpt),
+        "patch_id": patch_id,
+        "params_total": 256,
+        "params_modified": 1,
+        "edit_dof": 1,
+        "params_appended": 0,
+        "max_params_appended": 64,
+        "max_edit_dof_ratio": 0.25,
+        "ulp_fidelity_ratio": 0.99,
+        "anchor_leakage": 0.0,
+        "eps_leak": 0.5,
+        "symmetry_defect": 0.0,
+        "eps_sym": 0.05,
+        "alpha_den": 20,
+        "max_regression": 0.05,
+        "paired_outcomes": [{"baseline_error": 0.85, "patched_error": 0.10} for _ in range(12)],
+        "held_out_outcomes": [{"baseline_error": 0.50, "patched_error": 0.20} for _ in range(8)],
+        "cosmetic_twin_margins": [0.92, 0.88],
+        "physical_safe_margins": [-0.45, -0.50],
+        "trigger_threshold": 0.5,
+        "replay_probe": [0.5, -0.25],
+        "repaired_mcw_activations": json.loads(mcw_json),
+        "sealed_held_out_digest": plain_b3(sealed_seed.encode("utf-8")),
+    }
+    out_path.write_text(json.dumps(suite, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+
+
 cmd = sys.argv[2]
 if cmd == "setup":
     setup_inputs(Path(sys.argv[3]))
@@ -429,6 +565,19 @@ elif cmd == "splice_stage2":
 elif cmd == "mutants":
     write_cert_mutants(Path(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))
     write_fixed_stake_bundles(Path(sys.argv[3]), Path(sys.argv[5]))
+elif cmd == "inspect_bank_v2":
+    anchor_bank_v2_inspect(Path(sys.argv[3]))
+elif cmd == "setup_durable":
+    setup_durable_inputs(Path(sys.argv[3]))
+elif cmd == "durable_suite":
+    write_durable_suite(
+        Path(sys.argv[3]),
+        Path(sys.argv[4]),
+        Path(sys.argv[5]),
+        sys.argv[6],
+        sys.argv[7],
+        sys.argv[8],
+    )
 else:
     raise SystemExit(f"unknown helper command: {cmd}")
 PY
@@ -639,6 +788,11 @@ CERT_B_B3="$(e2e_get "/result/cert_blake3")"
 assert_distinct "certs_a_b_distinct" "${CERT_A_B3}" "${CERT_B_B3}"
 printf '[wsp_e2e] promoted_a cert=%s prior_bank=%s post_bank=%s; promoted_b cert=%s\n' \
   "${CERT_A_B3}" "${PRIOR_BANK_A}" "${POST_BANK_A}" "${CERT_B_B3}"
+BANK_B3_AFTER_PROMOTES="$(python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from blake3_ref import Blake3Hasher; h=Blake3Hasher(); h.update(Path(sys.argv[2]).read_bytes()); print(h.finalize().hex())' "${E2E_REPO_ROOT}/tools/oracle/design_canon" "${ANCHOR_BANK}")"
+HEAD_FILE="${WORK}/.anchor_bank.json.wsp-ledger/head.json"
+e2e_assert_file "ledger_head_exists_after_promote" "${HEAD_FILE}"
+HEAD_B3_AFTER_PROMOTES="$(python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from blake3_ref import Blake3Hasher; h=Blake3Hasher(); h.update(Path(sys.argv[2]).read_bytes()); print(h.finalize().hex())' "${E2E_REPO_ROOT}/tools/oracle/design_canon" "${HEAD_FILE}")"
+assert_distinct "anchor_bank_file_advanced_after_promotes" "${BANK_B3_AFTER_PROMOTES}" "${BANK_B3_INITIAL}"
 
 python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" splice_stage2 "${RECEIPT_A}" "${RECEIPT_B}" "${WORK}/receipt_mixed_stage2.json"
 python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" mutants "${CERT_A}" "${CERT_B}" "${WORK}"
@@ -745,8 +899,10 @@ e2e_assert_eq "promote_absent_replay_exit" "${E2E_LAST_EXIT}" "3"
 e2e_assert_json "promote_absent_replay_code" "/refusal/code" "FROB-REF-503"
 
 BANK_B3_AFTER="$(python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from blake3_ref import Blake3Hasher; h=Blake3Hasher(); h.update(Path(sys.argv[2]).read_bytes()); print(h.finalize().hex())' "${E2E_REPO_ROOT}/tools/oracle/design_canon" "${ANCHOR_BANK}")"
-e2e_assert_eq "anchor_bank_file_unchanged" "${BANK_B3_AFTER}" "${BANK_B3_INITIAL}"
-printf '[wsp_e2e] bank_identity_unchanged=%s\n' "${BANK_B3_AFTER}"
+HEAD_B3_AFTER="$(python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from blake3_ref import Blake3Hasher; h=Blake3Hasher(); h.update(Path(sys.argv[2]).read_bytes()); print(h.finalize().hex())' "${E2E_REPO_ROOT}/tools/oracle/design_canon" "${HEAD_FILE}")"
+e2e_assert_eq "anchor_bank_file_unchanged_by_rejections" "${BANK_B3_AFTER}" "${BANK_B3_AFTER_PROMOTES}"
+e2e_assert_eq "ledger_head_unchanged_by_rejections" "${HEAD_B3_AFTER}" "${HEAD_B3_AFTER_PROMOTES}"
+printf '[wsp_e2e] bank_identity_unchanged=%s head_unchanged=%s\n' "${BANK_B3_AFTER}" "${HEAD_B3_AFTER}"
 
 # 6b. Offline env -i frob-verify checks on rehashed-envelope cert mutants asserting exact failing path:
 verify_mutant_path() {
@@ -820,7 +976,243 @@ e2e_expect_caught "nc_high_reg_promote_refused" -- \
   --out-cert "${WORK}/neg_reg.frobcert" --key wsp04-prom-reg --json
 
 # ---------------------------------------------------------------------------
-# Step 9: std_only_cert_unit_tests
+# Step 9: Durable cross-process promotion, cumulative anchor protection, replay/conflict,
+#         and before/after publication-boundary crash recovery (frob-hcz7d)
+# ---------------------------------------------------------------------------
+e2e_step "durable_promotion_recovery" "Verify fresh-process cumulative persistence, undoing-patch FROB-REF-505, compatible B, A key replay/conflict, before/after publish recovery, independent v2 digests, and offline frob-verify"
+DUR="${WORK}/durable"
+python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" setup_durable "${DUR}"
+
+DUR_BASE="${DUR}/base_2x2.safetensors"
+DUR_BANK="${DUR}/anchor_bank.json"
+DUR_PATCHED_A="${DUR}/patched_a.safetensors"
+DUR_PATCHED_B="${DUR}/patched_b.safetensors"
+
+DUR_INFO_0="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" inspect_bank_v2 "${DUR_BANK}")"
+DUR_D0="${DUR_INFO_0%%|*}"
+
+# 9a. Fresh process: before A is promoted, the undoing candidate passes on [(1,0)] with leakage 0.
+e2e_cmd --name "durable_pre_undo_passes" -- \
+  "${FROB_BIN}" weights patch "${DUR_BASE}" \
+  --spec "${DUR}/undoing_spec.json" --anchor-bank "${DUR_BANK}" \
+  --key dur-pre-undo --json
+e2e_assert_eq "durable_pre_undo_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "durable_pre_undo_leak_zero" "/result/max_anchor_leakage" "0"
+
+# 9b. Fresh processes: patch, eval (with measured anchor bank), and promote A adding [(0,1)].
+e2e_cmd --name "durable_patch_a" -- \
+  "${FROB_BIN}" weights patch "${DUR_BASE}" \
+  --spec "${DUR}/compat_spec_a.json" --out "${DUR_PATCHED_A}" \
+  --anchor-bank "${DUR_BANK}" --key dur-patch-a --json
+e2e_assert_eq "durable_patch_a_exit" "${E2E_LAST_EXIT}" "0"
+DUR_PATCH_ID_A="$(e2e_get "/result/patch_id")"
+
+python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" durable_suite \
+  "${DUR}/suite_a.json" "${DUR_BASE}" "${DUR_PATCHED_A}" "${DUR_PATCH_ID_A}" "hcz7d-sealed-a" '[[0.0,1.0]]'
+
+e2e_cmd --name "durable_eval_a" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${DUR_PATCHED_A}" \
+  --suite "${DUR}/suite_a.json" --anchor-bank "${DUR_BANK}" \
+  --out-receipt "${DUR}/rec_a.json" --key dur-eval-a --json
+e2e_assert_eq "durable_eval_a_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "durable_eval_a_passed" "/result/passed" "true"
+e2e_assert_json "durable_eval_a_bank" "/result/anchor_bank_digest" "${DUR_D0}"
+
+e2e_cmd --name "durable_promote_a" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${DUR}/suite_a.json" \
+  --anchor-bank "${DUR_BANK}" --eval-receipt "${DUR}/rec_a.json" \
+  --expected-parent "${DUR_D0}" --out-cert "${DUR}/cert_a.frobcert" \
+  --key dur-prom-a --json
+e2e_assert_eq "durable_promote_a_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "durable_promote_a_gen" "/result/generation" "1"
+e2e_assert_json "durable_promote_a_prior" "/result/prior_anchor_bank_digest" "${DUR_D0}"
+e2e_assert_json "durable_promote_a_batches" "/result/batch_count" "2"
+e2e_assert_json "durable_promote_a_samples" "/result/sample_count" "2"
+e2e_assert_json "durable_promote_a_replayed_false" "/result/replayed" "false"
+e2e_assert_json "durable_promote_a_exec_auth" "/result/execution_authorized" "false"
+e2e_assert_json "durable_promote_a_hw_signoff" "/result/hardware_safety_signoff" "false"
+e2e_assert_json "durable_promote_a_s2r" "/result/sim_to_real_certified" "false"
+DUR_D1="$(e2e_get "/result/anchor_bank_digest")"
+DUR_LIN_A="$(e2e_get "/result/lineage_merkle_root")"
+DUR_CHAIN_A="$(e2e_get "/result/lineage_chain_root")"
+DUR_CERT_A_B3="$(e2e_get "/result/cert_blake3")"
+assert_distinct "durable_d0_d1_distinct" "${DUR_D0}" "${DUR_D1}"
+
+# Independent Python v2 digest reconstruction from reopened bytes + offline env -i frob-verify.
+DUR_INFO_1="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" inspect_bank_v2 "${DUR_BANK}")"
+e2e_assert_eq "durable_reopen_a_v2_info" "${DUR_INFO_1}" "${DUR_D1}|2|2|initial,${DUR_PATCH_ID_A}"
+e2e_cmd --name "durable_verify_cert_a" -- \
+  env -i "${VERIFY_BIN}" --json "${DUR}/cert_a.frobcert"
+e2e_assert_eq "durable_verify_cert_a_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "durable_verify_cert_a_accept" "/overall" "accept"
+
+# 9c. Fresh process: applying the exact same undoing candidate against reopened bank MUST refuse FROB-REF-505!
+e2e_expect_refusal FROB-REF-505 3 -- \
+  "${FROB_BIN}" weights patch "${DUR_PATCHED_A}" \
+  --spec "${DUR}/undoing_spec.json" --anchor-bank "${DUR_BANK}" \
+  --key dur-post-undo --json
+e2e_assert_eq "durable_post_undo_exit_3" "${E2E_LAST_EXIT}" "3"
+e2e_assert_json "durable_post_undo_code_505" "/refusal/code" "FROB-REF-505"
+e2e_assert_json "durable_post_undo_observed_1" "/refusal/observed" "1"
+
+# 9d. Fresh processes: patch, eval, stale-parent refusal (804), and lawful promote of compatible B.
+e2e_cmd --name "durable_patch_b" -- \
+  "${FROB_BIN}" weights patch "${DUR_PATCHED_A}" \
+  --spec "${DUR}/compat_spec_b.json" --out "${DUR_PATCHED_B}" \
+  --anchor-bank "${DUR_BANK}" --key dur-patch-b --json
+e2e_assert_eq "durable_patch_b_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "durable_patch_b_bank" "/result/anchor_bank_digest" "${DUR_D1}"
+DUR_PATCH_ID_B="$(e2e_get "/result/patch_id")"
+
+python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" durable_suite \
+  "${DUR}/suite_b.json" "${DUR_PATCHED_A}" "${DUR_PATCHED_B}" "${DUR_PATCH_ID_B}" "hcz7d-sealed-b" '[[0.5,0.5]]'
+
+e2e_cmd --name "durable_eval_b" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${DUR_PATCHED_B}" \
+  --suite "${DUR}/suite_b.json" --anchor-bank "${DUR_BANK}" \
+  --out-receipt "${DUR}/rec_b.json" --key dur-eval-b --json
+e2e_assert_eq "durable_eval_b_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "durable_eval_b_passed" "/result/passed" "true"
+e2e_assert_json "durable_eval_b_bank" "/result/anchor_bank_digest" "${DUR_D1}"
+
+e2e_expect_refusal FROB-REF-804 7 -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${DUR}/suite_b.json" \
+  --anchor-bank "${DUR_BANK}" --eval-receipt "${DUR}/rec_b.json" \
+  --expected-parent "${DUR_D0}" --key dur-prom-b-stale --json
+e2e_assert_eq "durable_stale_parent_exit_7" "${E2E_LAST_EXIT}" "7"
+e2e_assert_json "durable_stale_parent_code_804" "/refusal/code" "FROB-REF-804"
+
+e2e_cmd --name "durable_promote_b" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${DUR}/suite_b.json" \
+  --anchor-bank "${DUR_BANK}" --eval-receipt "${DUR}/rec_b.json" \
+  --expected-parent "${DUR_D1}" --out-cert "${DUR}/cert_b.frobcert" \
+  --key dur-prom-b --json
+e2e_assert_eq "durable_promote_b_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "durable_promote_b_gen" "/result/generation" "2"
+e2e_assert_json "durable_promote_b_prior" "/result/prior_anchor_bank_digest" "${DUR_D1}"
+e2e_assert_json "durable_promote_b_batches" "/result/batch_count" "3"
+e2e_assert_json "durable_promote_b_samples" "/result/sample_count" "3"
+DUR_D2="$(e2e_get "/result/anchor_bank_digest")"
+DUR_LIN_B="$(e2e_get "/result/lineage_merkle_root")"
+DUR_CHAIN_B="$(e2e_get "/result/lineage_chain_root")"
+assert_distinct "durable_d1_d2_distinct" "${DUR_D1}" "${DUR_D2}"
+
+DUR_INFO_2="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" inspect_bank_v2 "${DUR_BANK}")"
+e2e_assert_eq "durable_reopen_b_v2_info" "${DUR_INFO_2}" "${DUR_D2}|3|3|initial,${DUR_PATCH_ID_A},${DUR_PATCH_ID_B}"
+e2e_cmd --name "durable_verify_cert_b" -- \
+  env -i "${VERIFY_BIN}" --json "${DUR}/cert_b.frobcert"
+e2e_assert_eq "durable_verify_cert_b_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "durable_verify_cert_b_accept" "/overall" "accept"
+
+# 9e. Replay A's original key AFTER B: returns Gen 1 with NO second append, and same key with changed input refuses 803.
+e2e_cmd --name "durable_replay_a_key" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${DUR}/suite_a.json" \
+  --anchor-bank "${DUR_BANK}" --eval-receipt "${DUR}/rec_a.json" \
+  --expected-parent "${DUR_D0}" --out-cert "${DUR}/cert_a_replayed.frobcert" \
+  --key dur-prom-a --json
+e2e_assert_eq "durable_replay_a_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "durable_replay_a_envelope_flag" "/idempotent_replay" "true"
+e2e_assert_json "durable_replay_a_result_flag" "/result/replayed" "true"
+e2e_assert_json "durable_replay_a_gen" "/result/generation" "1"
+e2e_assert_json "durable_replay_a_post" "/result/anchor_bank_digest" "${DUR_D1}"
+e2e_assert_json "durable_replay_a_cert" "/result/cert_blake3" "${DUR_CERT_A_B3}"
+e2e_cmd --name "durable_replay_a_cert_cmp" -- cmp -s "${DUR}/cert_a.frobcert" "${DUR}/cert_a_replayed.frobcert"
+e2e_assert_eq "durable_replay_a_cert_identical" "${E2E_LAST_EXIT}" "0"
+
+DUR_INFO_AFTER_REPLAY="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" inspect_bank_v2 "${DUR_BANK}")"
+e2e_assert_eq "durable_replay_no_second_append" "${DUR_INFO_AFTER_REPLAY}" "${DUR_INFO_2}"
+
+python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" durable_suite \
+  "${DUR}/suite_a_changed.json" "${DUR_BASE}" "${DUR_PATCHED_A}" "${DUR_PATCH_ID_A}" "hcz7d-sealed-a" '[[0.0,2.0]]'
+e2e_expect_refusal FROB-REF-803 7 -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${DUR}/suite_a_changed.json" \
+  --anchor-bank "${DUR_BANK}" --eval-receipt "${DUR}/rec_a.json" \
+  --expected-parent "${DUR_D0}" --key dur-prom-a --json
+e2e_assert_eq "durable_key_conflict_exit_7" "${E2E_LAST_EXIT}" "7"
+e2e_assert_json "durable_key_conflict_code_803" "/refusal/code" "FROB-REF-803"
+
+# 9f. Interrupt immediately BEFORE publication boundary -> only complete old Gen 0 readable; retry commits Gen 1.
+e2e_cmd --name "durable_crash_before_publish" --expect-exit 99 -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 FROB_WSP_INTERIM_FAULT_BOUNDARY=before-publish \
+  "${FROB_BIN}" weights promote "${DUR}/suite_a.json" \
+  --anchor-bank "${DUR}/crash_before_bank.json" --eval-receipt "${DUR}/rec_a.json" \
+  --expected-parent "${DUR_D0}" --out-cert "${DUR}/crash_before.frobcert" \
+  --key dur-crash-before --json
+e2e_assert_eq "durable_crash_before_exit_99" "${E2E_LAST_EXIT}" "99"
+BEFORE_CERT_ABSENT="1"
+if [ -e "${DUR}/crash_before.frobcert" ]; then
+  BEFORE_CERT_ABSENT="0"
+fi
+e2e_assert_eq "durable_crash_before_no_cert" "${BEFORE_CERT_ABSENT}" "1"
+BEFORE_INFO_MID="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" inspect_bank_v2 "${DUR}/crash_before_bank.json")"
+e2e_assert_eq "durable_crash_before_old_bank_intact" "${BEFORE_INFO_MID}" "${DUR_D0}|1|1|initial"
+e2e_cmd --name "durable_crash_before_reader_sees_old" -- \
+  "${FROB_BIN}" weights patch "${DUR_BASE}" \
+  --spec "${DUR}/undoing_spec.json" --anchor-bank "${DUR}/crash_before_bank.json" \
+  --key dur-cb-read --json
+e2e_assert_eq "durable_crash_before_reader_exit" "${E2E_LAST_EXIT}" "0"
+
+e2e_cmd --name "durable_crash_before_retry" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${DUR}/suite_a.json" \
+  --anchor-bank "${DUR}/crash_before_bank.json" --eval-receipt "${DUR}/rec_a.json" \
+  --expected-parent "${DUR_D0}" --out-cert "${DUR}/crash_before.frobcert" \
+  --key dur-crash-before --json
+e2e_assert_eq "durable_crash_before_retry_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "durable_crash_before_retry_gen" "/result/generation" "1"
+e2e_assert_json "durable_crash_before_retry_replayed_false" "/result/replayed" "false"
+e2e_assert_json "durable_crash_before_retry_post" "/result/anchor_bank_digest" "${DUR_D1}"
+BEFORE_INFO_DONE="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" inspect_bank_v2 "${DUR}/crash_before_bank.json")"
+e2e_assert_eq "durable_crash_before_retry_bank_v2" "${BEFORE_INFO_DONE}" "${DUR_D1}|2|2|initial,${DUR_PATCH_ID_A}"
+e2e_cmd --name "durable_crash_before_verify_cert" -- \
+  env -i "${VERIFY_BIN}" --json "${DUR}/crash_before.frobcert"
+e2e_assert_eq "durable_crash_before_verify_exit" "${E2E_LAST_EXIT}" "0"
+e2e_expect_refusal FROB-REF-505 3 -- \
+  "${FROB_BIN}" weights patch "${DUR_PATCHED_A}" \
+  --spec "${DUR}/undoing_spec.json" --anchor-bank "${DUR}/crash_before_bank.json" \
+  --key dur-cb-post-undo --json
+
+# 9g. Interrupt immediately AFTER publication boundary -> complete new Gen 1 ALREADY readable
+#     from authoritative head.json; retry with same key replays cleanly, heals bank file, writes cert!
+e2e_cmd --name "durable_crash_after_publish" --expect-exit 99 -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 FROB_WSP_INTERIM_FAULT_BOUNDARY=after-publish \
+  "${FROB_BIN}" weights promote "${DUR}/suite_a.json" \
+  --anchor-bank "${DUR}/crash_after_bank.json" --eval-receipt "${DUR}/rec_a.json" \
+  --expected-parent "${DUR_D0}" --out-cert "${DUR}/crash_after.frobcert" \
+  --key dur-crash-after --json
+e2e_assert_eq "durable_crash_after_exit_99" "${E2E_LAST_EXIT}" "99"
+AFTER_CERT_ABSENT="1"
+if [ -e "${DUR}/crash_after.frobcert" ]; then
+  AFTER_CERT_ABSENT="0"
+fi
+e2e_assert_eq "durable_crash_after_no_cert_yet" "${AFTER_CERT_ABSENT}" "1"
+# Fresh reader IMMEDIATELY resolves the committed new generation (D1) and refuses the undoing patch!
+e2e_expect_refusal FROB-REF-505 3 -- \
+  "${FROB_BIN}" weights patch "${DUR_PATCHED_A}" \
+  --spec "${DUR}/undoing_spec.json" --anchor-bank "${DUR}/crash_after_bank.json" \
+  --key dur-ca-read-new --json
+e2e_assert_eq "durable_crash_after_reader_refuses_505" "${E2E_LAST_EXIT}" "3"
+
+e2e_cmd --name "durable_crash_after_retry" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${DUR}/suite_a.json" \
+  --anchor-bank "${DUR}/crash_after_bank.json" --eval-receipt "${DUR}/rec_a.json" \
+  --expected-parent "${DUR_D0}" --out-cert "${DUR}/crash_after.frobcert" \
+  --key dur-crash-after --json
+e2e_assert_eq "durable_crash_after_retry_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "durable_crash_after_retry_env_replay" "/idempotent_replay" "true"
+e2e_assert_json "durable_crash_after_retry_res_replay" "/result/replayed" "true"
+e2e_assert_json "durable_crash_after_retry_gen" "/result/generation" "1"
+e2e_assert_json "durable_crash_after_retry_post" "/result/anchor_bank_digest" "${DUR_D1}"
+AFTER_INFO_HEALED="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" inspect_bank_v2 "${DUR}/crash_after_bank.json")"
+e2e_assert_eq "durable_crash_after_healed_bank_v2" "${AFTER_INFO_HEALED}" "${DUR_D1}|2|2|initial,${DUR_PATCH_ID_A}"
+e2e_cmd --name "durable_crash_after_verify_cert" -- \
+  env -i "${VERIFY_BIN}" --json "${DUR}/crash_after.frobcert"
+e2e_assert_eq "durable_crash_after_verify_exit" "${E2E_LAST_EXIT}" "0"
+
+printf '[wsp_e2e] durable_hcz7d d0=%s d1=%s d2=%s labels=3 samples=3 lin_a=%s chain_a=%s lin_b=%s chain_b=%s keys=dur-prom-a,dur-prom-b refusals=505:3,804:7,803:7 recovery=before:99->0,after:99->0(replay)\n' \
+  "${DUR_D0}" "${DUR_D1}" "${DUR_D2}" "${DUR_LIN_A}" "${DUR_CHAIN_A}" "${DUR_LIN_B}" "${DUR_CHAIN_B}"
+
+# ---------------------------------------------------------------------------
+# Step 10: std_only_cert_unit_tests
 # ---------------------------------------------------------------------------
 e2e_step "std_only_cert_unit_tests" "Run std-only frob-cert weight_patch_audit unit tests"
 e2e_cmd --name "cargo_test_frob_cert_wpa" -- \

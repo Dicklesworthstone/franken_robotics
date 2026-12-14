@@ -2158,7 +2158,15 @@ fn weights_promote_rejects_cross_run_receipts_swapped_inputs_overrides_and_missi
             )
         };
         let original = fs::read(&cert_a).unwrap();
-        let matched = pinned_promo(&bank_path, "promo-match-bank");
+        // `bank_path` durably advanced to `promoted` during `promo_a`, so pinning `prior` on
+        // `bank_path` with a new key is now stale (`FROB-REF-503`), while a fresh seed bank
+        // holding `prior` still matches and emits the exact same canonical certificate.
+        let stale_pin = pinned_promo(&bank_path, "promo-stale-pin");
+        assert_eq!(stale_pin.refusal_code(), Some("FROB-REF-503"));
+        assert_eq!(fs::read(&cert_a).unwrap(), original);
+        let fresh_bank = tmp.join("fresh_anchor_bank.json");
+        fs::write(&fresh_bank, r#"{"dim":2,"samples":[[1.0,0.0]]}"#).unwrap();
+        let matched = pinned_promo(&fresh_bank, "promo-match-bank");
         assert_eq!(matched.exit().code(), 0, "{}", matched.as_str());
         assert_eq!(fs::read(&cert_a).unwrap(), original);
         let mismatch = pinned_promo(&other, "promo-mismatch-bank");
@@ -2178,8 +2186,8 @@ fn weights_promote_rejects_cross_run_receipts_swapped_inputs_overrides_and_missi
             assert_eq!(fs::read(&cert_a).unwrap(), original);
         }
 
-        // Rebuild the promoted bank for the next edit. The same rows in
-        // one batch have the same projector but lose the promotion boundary.
+        // The promoted `bank_path` directly resolves to the cumulative promoted bank for the
+        // next edit, while a flattened copy loses the promotion boundary (`FROB-REF-503`).
         let promoted = result
             .get("anchor_bank_digest")
             .and_then(Tree::as_str)
@@ -2188,7 +2196,7 @@ fn weights_promote_rejects_cross_run_receipts_swapped_inputs_overrides_and_missi
         fs::write(&next, format!(
             r#"{{"operator":"RankKCausalEdit","tensor":"head.weight","u":[[1],[0]],"v":[[0],[1]],"sigma":[0.25],"tikhonov_lambda":0.5,"max_anchor_leakage":0.125,"anchor_bank_digest":"{promoted}"}}"#
         )).unwrap();
-        let next_patch = |key: &str| {
+        let next_patch_on = |bank_file: &std::path::Path, key: &str| {
             exec(
                 "weights.patch",
                 Tree::Obj(vec![
@@ -2202,18 +2210,20 @@ fn weights_promote_rejects_cross_run_receipts_swapped_inputs_overrides_and_missi
                     ),
                     (
                         "anchor_bank".into(),
-                        Tree::Str(other.to_string_lossy().into_owned()),
+                        Tree::Str(bank_file.to_string_lossy().into_owned()),
                     ),
                     ("idempotency_key".into(), Tree::Str(key.into())),
                 ]),
             )
         };
-        fs::write(&other, format!(
-            r#"{{"dim":2,"samples":[[1,0],[0,1]],"batches":[{{"label":"initial","count":1}},{{"label":"{patch_id_a}","count":1}}]}}"#
-        )).unwrap();
-        let replay = next_patch("promoted-bank");
-        assert_eq!(replay.exit().code(), 0, "{}", replay.as_str());
-        let checked = replay.tree().get("result").unwrap();
+        let persisted_replay = next_patch_on(&bank_path, "persisted-promoted-bank");
+        assert_eq!(
+            persisted_replay.exit().code(),
+            0,
+            "{}",
+            persisted_replay.as_str()
+        );
+        let checked = persisted_replay.tree().get("result").unwrap();
         assert_eq!(
             checked.get("anchor_bank_digest").and_then(Tree::as_str),
             Some(promoted)
@@ -2223,7 +2233,10 @@ fn weights_promote_rejects_cross_run_receipts_swapped_inputs_overrides_and_missi
             Some(0.125)
         );
         fs::write(&other, r#"{"dim":2,"samples":[[1,0],[0,1]]}"#).unwrap();
-        assert_eq!(next_patch("flat-bank").refusal_code(), Some("FROB-REF-503"));
+        assert_eq!(
+            next_patch_on(&other, "flat-bank").refusal_code(),
+            Some("FROB-REF-503")
+        );
 
         let promo_b = exec(
             "weights.promote",
@@ -2260,5 +2273,565 @@ fn weights_promote_rejects_cross_run_receipts_swapped_inputs_overrides_and_missi
                 .and_then(|r| r.get("cert_blake3"))
                 .and_then(Tree::as_str)
         );
+    });
+}
+
+#[cfg(feature = "handlers")]
+#[test]
+fn weights_promote_persists_cumulative_bank_lineage_idempotency_and_blocks_undoing_patch() {
+    use std::fs;
+
+    use frob_verbs::dispatch::{
+        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
+    };
+    use frob_verbs::handlers::handler_table;
+    use frob_verbs::registry::lookup;
+    use frob_verbs::weights_harness::{
+        INTERIM_GAUNTLET_VALUE, with_weights_fault_boundary_override,
+        with_weights_gauntlet_env_override,
+    };
+    use frob_weights::TensorDtype;
+    use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
+    use frob_weights::store::{open_authoritative_bank, resolve_certificate_generation};
+
+    let tmp = bank_test_dir("durable_promote_hcz7d");
+    let write_ckpt = |name: &str, vals: &[f64]| {
+        let path = tmp.join(name);
+        let mut tensors = BTreeMap::new();
+        tensors.insert(
+            "head.weight".to_owned(),
+            TensorData::from_f64(vec![2, 2], vals, TensorDtype::F64).unwrap(),
+        );
+        tensors.insert(
+            "head.bias".to_owned(),
+            TensorData::from_f64(vec![2], &[0.0, 0.0], TensorDtype::F64).unwrap(),
+        );
+        fs::write(
+            &path,
+            SafeTensorsArchive {
+                tensors,
+                metadata: BTreeMap::new(),
+            }
+            .encode_canonical()
+            .unwrap(),
+        )
+        .unwrap();
+        path
+    };
+
+    let base_ckpt = write_ckpt("base.safetensors", &[1.0, 0.0, 0.0, 1.0]);
+    let bank_path = tmp.join("anchor_bank.json");
+    fs::write(&bank_path, r#"{"dim":2,"samples":[[1.0,0.0]]}"#).unwrap();
+
+    // Minimal exact unit case: undoing candidate has eventual row delta (0, 1) on cumulative
+    // bank [(1,0), (0,1)] at tikhonov_lambda=0.5 (P_0.5 = diag(0.5, 0.5)), giving exact 0.0
+    // leakage on initial bank [(1,0)] and exact 1.0 leakage on cumulative bank (separated by 1/2).
+    let undoing_spec = tmp.join("undoing_spec.json");
+    fs::write(
+        &undoing_spec,
+        r#"{"operator":"RankKCausalEdit","tensor":"head.weight","u":[[1],[0]],"v":[[0],[1]],"sigma":[2.0],"tikhonov_lambda":0.5,"max_anchor_leakage":0.5}"#,
+    )
+    .unwrap();
+
+    // Compatible repair A and compatible repair B.
+    let spec_a = tmp.join("patch_a_spec.json");
+    fs::write(
+        &spec_a,
+        r#"{"operator":"RankKCausalEdit","tensor":"head.weight","u":[[0],[1]],"v":[[0],[1]],"sigma":[0.25],"tikhonov_lambda":0.5,"max_anchor_leakage":0.5}"#,
+    )
+    .unwrap();
+    let spec_b = tmp.join("patch_b_spec.json");
+    fs::write(
+        &spec_b,
+        r#"{"operator":"RankKCausalEdit","tensor":"head.weight","u":[[0],[1]],"v":[[0],[1]],"sigma":[0.25],"tikhonov_lambda":0.5,"max_anchor_leakage":0.5}"#,
+    )
+    .unwrap();
+
+    let registry = embedded_registry().unwrap();
+    let mut schemas = BTreeMap::new();
+    for name in ["weights.patch", "weights.eval", "weights.promote"] {
+        let entry = lookup(name).unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        schemas.insert(
+            name.to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        );
+    }
+    let promote_out_schema = Schema::compile(
+        Tree::parse(
+            lookup_schema("frob.weights.promote.out/1")
+                .unwrap()
+                .as_bytes(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let cx = DispatchCx::new();
+
+    with_weights_gauntlet_env_override(Some(Some(INTERIM_GAUNTLET_VALUE)), || {
+        let runner = InProcess::new(
+            Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone()),
+            handler_table(),
+        );
+        let exec = |verb: &str, args: Tree| {
+            let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
+            match stream.next_frame(&cx).unwrap().unwrap() {
+                Frame::Envelope(env) => env,
+                Frame::Progress(_) => panic!("unexpected progress frame"),
+            }
+        };
+
+        // 1. Before A is promoted, the undoing candidate passes on initial bank [(1,0)] with 0.0 leakage.
+        let pre_undo = exec(
+            "weights.patch",
+            Tree::Obj(vec![
+                (
+                    "weight".into(),
+                    Tree::Str(base_ckpt.to_string_lossy().into_owned()),
+                ),
+                (
+                    "spec".into(),
+                    Tree::Str(undoing_spec.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("pre-undo".into())),
+            ]),
+        );
+        assert_eq!(pre_undo.exit().code(), 0, "{}", pre_undo.as_str());
+        assert_eq!(
+            pre_undo
+                .tree()
+                .get("result")
+                .and_then(|r| r.get("max_anchor_leakage"))
+                .and_then(Tree::as_f64),
+            Some(0.0)
+        );
+        let d0 = open_authoritative_bank(&bank_path, false)
+            .unwrap()
+            .anchor_bank_digest;
+
+        // 2. Patch + eval + promote A adding [(0, 1)] with --expected-parent d0.
+        let patched_a = tmp.join("patched_a.safetensors");
+        let patch_a = exec(
+            "weights.patch",
+            Tree::Obj(vec![
+                (
+                    "weight".into(),
+                    Tree::Str(base_ckpt.to_string_lossy().into_owned()),
+                ),
+                (
+                    "spec".into(),
+                    Tree::Str(spec_a.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "out".into(),
+                    Tree::Str(patched_a.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("patch-a".into())),
+            ]),
+        );
+        assert_eq!(patch_a.exit().code(), 0, "{}", patch_a.as_str());
+        let patch_id_a = patch_a
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("patch_id"))
+            .and_then(Tree::as_str)
+            .unwrap()
+            .to_owned();
+
+        let paired_12 = (0..12)
+            .map(|_| r#"{"baseline_error":0.85,"patched_error":0.10}"#)
+            .collect::<Vec<_>>()
+            .join(",");
+        let holdout_8 = (0..8)
+            .map(|_| r#"{"baseline_error":0.50,"patched_error":0.20}"#)
+            .collect::<Vec<_>>()
+            .join(",");
+        let make_suite = |parent: &std::path::Path,
+                          patched: &std::path::Path,
+                          patch_id: &str,
+                          sealed: &str,
+                          mcw: &str| {
+            format!(
+                r#"{{"suite":"durable-ackermann","parent_weight":"{}","patched_weight":"{}","patch_id":"{patch_id}","sealed_held_out_digest":"{sealed}","params_total":256,"params_modified":1,"edit_dof":1,"params_appended":0,"ulp_fidelity_ratio":0.99,"anchor_leakage":0.0,"eps_leak":0.5,"symmetry_defect":0.0,"eps_sym":0.05,"alpha_den":20,"max_regression":0.05,"paired_outcomes":[{paired_12}],"held_out_outcomes":[{holdout_8}],"cosmetic_twin_margins":[0.9,0.85],"physical_safe_margins":[-0.4,-0.5],"trigger_threshold":0.5,"replay_probe":[0.5,-0.25],"repaired_mcw_activations":{mcw}}}"#,
+                parent.display(),
+                patched.display(),
+            )
+        };
+        let suite_a = tmp.join("suite_a.json");
+        fs::write(
+            &suite_a,
+            make_suite(
+                &base_ckpt,
+                &patched_a,
+                &patch_id_a,
+                &"1".repeat(64),
+                "[[0.0,1.0]]",
+            ),
+        )
+        .unwrap();
+        let rec_a = tmp.join("rec_a.json");
+        let eval_a = exec(
+            "weights.eval",
+            Tree::Obj(vec![
+                (
+                    "weight".into(),
+                    Tree::Str(patched_a.to_string_lossy().into_owned()),
+                ),
+                (
+                    "suite".into(),
+                    Tree::Str(suite_a.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "out_receipt".into(),
+                    Tree::Str(rec_a.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("eval-a".into())),
+            ]),
+        );
+        assert_eq!(eval_a.exit().code(), 0, "{}", eval_a.as_str());
+
+        // Typo in harness-only fault boundary env refuses FROB-REF-802 cleanly.
+        with_weights_fault_boundary_override(Some(Some("bogus-boundary")), || {
+            let bad_env = exec(
+                "weights.promote",
+                Tree::Obj(vec![
+                    (
+                        "patch".into(),
+                        Tree::Str(suite_a.to_string_lossy().into_owned()),
+                    ),
+                    (
+                        "anchor_bank".into(),
+                        Tree::Str(bank_path.to_string_lossy().into_owned()),
+                    ),
+                    (
+                        "eval_receipt".into(),
+                        Tree::Str(rec_a.to_string_lossy().into_owned()),
+                    ),
+                    ("expected_parent".into(), Tree::Str(d0.clone())),
+                    ("idempotency_key".into(), Tree::Str("bad-fault-env".into())),
+                ]),
+            );
+            assert_eq!(bad_env.refusal_code(), Some("FROB-REF-802"));
+        });
+
+        let cert_a = tmp.join("cert_a.frobcert");
+        let promo_a = exec(
+            "weights.promote",
+            Tree::Obj(vec![
+                (
+                    "patch".into(),
+                    Tree::Str(suite_a.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "eval_receipt".into(),
+                    Tree::Str(rec_a.to_string_lossy().into_owned()),
+                ),
+                ("expected_parent".into(), Tree::Str(d0.clone())),
+                (
+                    "out_cert".into(),
+                    Tree::Str(cert_a.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("durable-a".into())),
+            ]),
+        );
+        assert_eq!(promo_a.exit().code(), 0, "{}", promo_a.as_str());
+        let res_a = promo_a.tree().get("result").unwrap();
+        promote_out_schema
+            .validate(res_a)
+            .expect("weights.promote output must satisfy frob.weights.promote.out/1");
+        assert_eq!(res_a.get("generation").and_then(Tree::as_int53), Some(1));
+        assert_eq!(res_a.get("batch_count").and_then(Tree::as_int53), Some(2));
+        assert_eq!(res_a.get("sample_count").and_then(Tree::as_int53), Some(2));
+        assert_eq!(res_a.get("replayed").and_then(Tree::as_bool), Some(false));
+        let d1 = res_a
+            .get("anchor_bank_digest")
+            .and_then(Tree::as_str)
+            .unwrap()
+            .to_owned();
+        let cert_a_b3 = res_a
+            .get("cert_blake3")
+            .and_then(Tree::as_str)
+            .unwrap()
+            .to_owned();
+
+        // 3. Re-applying the undoing candidate now hits the persisted cumulative bank -> FROB-REF-505!
+        let post_undo = exec(
+            "weights.patch",
+            Tree::Obj(vec![
+                (
+                    "weight".into(),
+                    Tree::Str(patched_a.to_string_lossy().into_owned()),
+                ),
+                (
+                    "spec".into(),
+                    Tree::Str(undoing_spec.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("post-undo".into())),
+            ]),
+        );
+        assert_eq!(post_undo.exit().code(), 3);
+        assert_eq!(post_undo.refusal_code(), Some("FROB-REF-505"));
+        assert_eq!(
+            post_undo
+                .tree()
+                .get("refusal")
+                .and_then(|r| r.get("observed"))
+                .and_then(Tree::as_str),
+            Some("1")
+        );
+
+        // 4. Patch + eval + promote compatible B on top of A; stale expected_parent fails FROB-REF-804 (exit 7).
+        let patched_b = tmp.join("patched_b.safetensors");
+        let patch_b = exec(
+            "weights.patch",
+            Tree::Obj(vec![
+                (
+                    "weight".into(),
+                    Tree::Str(patched_a.to_string_lossy().into_owned()),
+                ),
+                (
+                    "spec".into(),
+                    Tree::Str(spec_b.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "out".into(),
+                    Tree::Str(patched_b.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("patch-b".into())),
+            ]),
+        );
+        assert_eq!(patch_b.exit().code(), 0, "{}", patch_b.as_str());
+        let patch_id_b = patch_b
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("patch_id"))
+            .and_then(Tree::as_str)
+            .unwrap()
+            .to_owned();
+        let suite_b = tmp.join("suite_b.json");
+        fs::write(
+            &suite_b,
+            make_suite(
+                &patched_a,
+                &patched_b,
+                &patch_id_b,
+                &"2".repeat(64),
+                "[[0.5,0.5]]",
+            ),
+        )
+        .unwrap();
+        let rec_b = tmp.join("rec_b.json");
+        let eval_b = exec(
+            "weights.eval",
+            Tree::Obj(vec![
+                (
+                    "weight".into(),
+                    Tree::Str(patched_b.to_string_lossy().into_owned()),
+                ),
+                (
+                    "suite".into(),
+                    Tree::Str(suite_b.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "out_receipt".into(),
+                    Tree::Str(rec_b.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("eval-b".into())),
+            ]),
+        );
+        assert_eq!(eval_b.exit().code(), 0, "{}", eval_b.as_str());
+
+        let stale_b = exec(
+            "weights.promote",
+            Tree::Obj(vec![
+                (
+                    "patch".into(),
+                    Tree::Str(suite_b.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "eval_receipt".into(),
+                    Tree::Str(rec_b.to_string_lossy().into_owned()),
+                ),
+                ("expected_parent".into(), Tree::Str(d0.clone())),
+                (
+                    "idempotency_key".into(),
+                    Tree::Str("durable-b-stale".into()),
+                ),
+            ]),
+        );
+        assert_eq!(stale_b.exit().code(), 7);
+        assert_eq!(stale_b.refusal_code(), Some("FROB-REF-804"));
+
+        let cert_b = tmp.join("cert_b.frobcert");
+        let promo_b = exec(
+            "weights.promote",
+            Tree::Obj(vec![
+                (
+                    "patch".into(),
+                    Tree::Str(suite_b.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "eval_receipt".into(),
+                    Tree::Str(rec_b.to_string_lossy().into_owned()),
+                ),
+                ("expected_parent".into(), Tree::Str(d1.clone())),
+                (
+                    "out_cert".into(),
+                    Tree::Str(cert_b.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("durable-b".into())),
+            ]),
+        );
+        assert_eq!(promo_b.exit().code(), 0, "{}", promo_b.as_str());
+        let res_b = promo_b.tree().get("result").unwrap();
+        promote_out_schema.validate(res_b).unwrap();
+        assert_eq!(res_b.get("generation").and_then(Tree::as_int53), Some(2));
+        assert_eq!(res_b.get("batch_count").and_then(Tree::as_int53), Some(3));
+        assert_eq!(res_b.get("sample_count").and_then(Tree::as_int53), Some(3));
+        let d2 = res_b
+            .get("anchor_bank_digest")
+            .and_then(Tree::as_str)
+            .unwrap()
+            .to_owned();
+
+        // 5. Replay A's original key AFTER B: returns Gen 1 with idempotent_replay=true and NO second append!
+        let cert_a_replay = tmp.join("cert_a_replayed.frobcert");
+        let replay_a = exec(
+            "weights.promote",
+            Tree::Obj(vec![
+                (
+                    "patch".into(),
+                    Tree::Str(suite_a.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "eval_receipt".into(),
+                    Tree::Str(rec_a.to_string_lossy().into_owned()),
+                ),
+                ("expected_parent".into(), Tree::Str(d0.clone())),
+                (
+                    "out_cert".into(),
+                    Tree::Str(cert_a_replay.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("durable-a".into())),
+            ]),
+        );
+        assert_eq!(replay_a.exit().code(), 0, "{}", replay_a.as_str());
+        assert_eq!(
+            replay_a
+                .tree()
+                .get("idempotent_replay")
+                .and_then(Tree::as_bool),
+            Some(true)
+        );
+        let rep_res = replay_a.tree().get("result").unwrap();
+        promote_out_schema.validate(rep_res).unwrap();
+        assert_eq!(rep_res.get("replayed").and_then(Tree::as_bool), Some(true));
+        assert_eq!(rep_res.get("generation").and_then(Tree::as_int53), Some(1));
+        assert_eq!(
+            rep_res.get("anchor_bank_digest").and_then(Tree::as_str),
+            Some(d1.as_str())
+        );
+        assert_eq!(
+            rep_res.get("cert_blake3").and_then(Tree::as_str),
+            Some(cert_a_b3.as_str())
+        );
+        assert_eq!(
+            fs::read(&cert_a).unwrap(),
+            fs::read(&cert_a_replay).unwrap()
+        );
+
+        // Bank HEAD stays at Gen 2 (both A and B preserved).
+        let head_after_replay = open_authoritative_bank(&bank_path, false).unwrap();
+        assert_eq!(head_after_replay.generation, 2);
+        assert_eq!(head_after_replay.anchor_bank_digest, d2);
+        assert_eq!(head_after_replay.bank.sample_count, 3);
+        assert_eq!(
+            head_after_replay.bank.batch_labels,
+            vec!["initial".to_owned(), patch_id_a, patch_id_b]
+        );
+
+        // 6. Reuse A's key with changed input -> FROB-REF-803 (exit 7)!
+        let suite_a_changed = tmp.join("suite_a_changed.json");
+        fs::write(
+            &suite_a_changed,
+            make_suite(
+                &base_ckpt,
+                &patched_a,
+                &head_after_replay.bank.batch_labels[1],
+                &"1".repeat(64),
+                "[[0.0,2.0]]",
+            ),
+        )
+        .unwrap();
+        let conflict_a = exec(
+            "weights.promote",
+            Tree::Obj(vec![
+                (
+                    "patch".into(),
+                    Tree::Str(suite_a_changed.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "eval_receipt".into(),
+                    Tree::Str(rec_a.to_string_lossy().into_owned()),
+                ),
+                ("expected_parent".into(), Tree::Str(d0)),
+                ("idempotency_key".into(), Tree::Str("durable-a".into())),
+            ]),
+        );
+        assert_eq!(conflict_a.exit().code(), 7);
+        assert_eq!(conflict_a.refusal_code(), Some("FROB-REF-803"));
+
+        // 7. Both certificates resolve to their exact immutable generations in the store!
+        let g1 = resolve_certificate_generation(&bank_path, &fs::read(&cert_a).unwrap()).unwrap();
+        let g2 = resolve_certificate_generation(&bank_path, &fs::read(&cert_b).unwrap()).unwrap();
+        assert_eq!(g1.generation, 1);
+        assert_eq!(g1.anchor_bank_digest, d1);
+        assert_eq!(g2.generation, 2);
+        assert_eq!(g2.anchor_bank_digest, d2);
     });
 }

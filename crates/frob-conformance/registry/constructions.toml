@@ -34,18 +34,22 @@ title = "The frame groupoid and typed spatial algebra"
 tier = ["S"]
 chapters = ["13"]
 crates = ["frob-lie"]
-contract = ""
+contract = "docs/math/C-02.md"
 status = "active"
-rust_type = ""
+rust_type = "frob_lie::Se3Ops"
+# N10a-01 §6. Bind prove.kernel when BD-027 registers the verb and
+# NC-0454 when its first caught receipt is recorded. BD-011 owns the
+# GATE-MARROW-01 M0 part. No measurement or discharge is claimed here.
 verb = ""
-failing_test = { test = "", control = "" }
+failing_test = { test = "frob-lie::laws_c02::s1_ad_functor_float", control = "" }
 payoff = { gate = "", measured = "", by = "" }
-statements = []
-known_answers = []
-cards = []
+statements = ["C-02.S1", "C-02.S2", "C-02.S3", "C-02.S4", "C-02.S5", "C-02.S6", "C-02.S7", "C-02.S8"]
+known_answers = ["KA-040", "KA-041", "KA-042"]
+cards = ["T-04", "T-05", "T-16"]
+# M0 GATE-MARROW-01 and GATE-LEMMA-00, M4 GATE-MARROW-04 (see C-02 §10).
 gates = []
 pilot = []
-generic_comparator = ""
+generic_comparator = "Unlabelled six-vectors with a shared motion and load map (CX-020)"
 retired_when = ""
 
 [[construction]]

@@ -581,6 +581,188 @@ due = "M1"
 printed = ""
 slug = ""
 
+# Plan identifiers must be contiguous. N09-KA and N10-KA1 own these
+# intervening definitions. Their unlinked controls remain obligations.
+[[ka]]
+id = "KA-033"
+section = "§9 D-17"
+owner = "GATE-GAUNT-08"
+fixture = "stance-family"
+same_as = "KA-019"
+case = "Compare the lifted robust program and the projection on the 400 N stance family"
+truth = { kind = "text", value = "Each takes one solve and finds minimum half-width 3/14 m" }
+tolerance = { kind = "exact" }
+tier = "G2"
+sites = ["host"]
+control = { text = "The nominal program with only the centre load has no positive minimum", nc = [] }
+derivation = "docs/derivations/stance-family.md"
+label = "FACT pilot PILOT-PT-01"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-034"
+section = "§9 D-18"
+owner = "GATE-GAUNT-08"
+fixture = "boundary-screen-65536"
+same_as = "KA-018"
+case = "Strict inequality decisions on 65536 boundary cases"
+truth = { kind = "text", value = "Unguarded f32 gives 452 false admissions and 23438 false exclusions. The guarded and exact kernels each give zero errors." }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Remove the guard from the single-precision comparison", nc = [] }
+derivation = "docs/derivations/boundary-screen-65536.md"
+label = "FACT pilot PILOT-PT-15"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-035"
+section = "§9 D-19"
+owner = "GATE-GAUNT-08"
+fixture = "wheel-loop"
+same_as = ""
+case = "Sampled wheel loop with winding feed-forward from reference versus measured current"
+truth = { kind = "text", value = "One-tick radii 1.4820 and 0.9207 (1.48 and 0.92 at two digits), exactly 24 of 156 labels change" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G1"
+sites = ["host"]
+control = { text = "Omit the typed feed-forward law from the claim", nc = [] }
+derivation = "docs/derivations/wheel-loop.md"
+label = "FACT pilot PILOT-PT-17"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-036"
+section = "§9 D-19"
+owner = "GATE-GAUNT-08"
+fixture = "docking-fixture"
+same_as = "KA-026"
+case = "Admit the third hidden gain 33/32 alongside 1 and 2 on the three-tick docking grid"
+truth = { kind = "text", value = "All 34590 positive labels per grid reverse. Exact docking is infeasible with worst-case error at least 1/65 m." }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Carry inclusions forward after enlarging the world set", nc = [] }
+derivation = "docs/derivations/docking-fixture.md"
+label = "FACT pilot PILOT-PT-07"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-037"
+section = "C-01"
+owner = "GATE-ATEL-02"
+fixture = "sarrus"
+same_as = ""
+case = "Mobility by subgroup intersections and products on the Sarrus linkage"
+truth = { kind = "text", value = "Mobility 1, Grübler–Kutzbach count 0" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Use only the count and compare to the exact constraint Jacobian rank", nc = [] }
+derivation = "docs/derivations/sarrus.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-038"
+section = "C-01"
+owner = "GATE-ATEL-02"
+fixture = "bennett"
+same_as = ""
+case = "Bennett linkage with a subgroup lattice that returns undecided"
+truth = { kind = "text", value = "Rank test gives mobility 1, count gives -2" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Report the count alone", nc = [] }
+derivation = "docs/derivations/bennett.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-039"
+section = "C-01"
+owner = "GATE-MARROW-01"
+fixture = "screw-basis"
+same_as = ""
+case = "T-11 rational screw basis closure under the bracket"
+truth = { kind = "text", value = "Closed spans give one of twelve connected subgroup classes. The lower pairs classify as revolute, prismatic, helical, cylindrical, planar and spherical. A universal joint is a product of one-parameter subgroups." }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Drop the linear bracket term and falsely classify rotation about x and translation along y as cylindrical", nc = [] }
+derivation = "docs/derivations/screw-basis.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-040"
+section = "C-02"
+owner = "GATE-MARROW-01"
+fixture = "c02-frame-maps"
+same_as = ""
+case = "T-04 adjoint composition including tiny angles, near-zero offsets, both sides of pi and antipodal quaternions"
+truth = { kind = "text", value = "Ad(g h) = Ad(g) Ad(h) exactly over Q, within 64 ulp for f64 and 16 ulp for f32" }
+tolerance = { kind = "gate", id = "GATE-MARROW-01" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Reverse the adjoint and require composition, power and the planar two-link case to fail", nc = ["NC-0454"] }
+derivation = "docs/derivations/c02-frame-maps.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-041"
+section = "C-02"
+owner = "GATE-MARROW-01"
+fixture = "c02-frame-maps"
+same_as = ""
+case = "T-05 frame invariance of power under the motion and load actions"
+truth = { kind = "text", value = "Pairing is unchanged by Ad and its inverse transpose exactly over Q, within 64 ulp for f64 and 16 ulp for f32" }
+tolerance = { kind = "gate", id = "GATE-MARROW-01" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Transport a wrench with the motion map (CX-020)", nc = ["NC-0455"] }
+derivation = "docs/derivations/c02-frame-maps.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-042"
+section = "C-02"
+owner = "GATE-MARROW-01"
+fixture = "c02-frame-maps"
+same_as = ""
+case = "Chart changes on SO(3) and SE(3) outside a cut margin of 0.001 rad"
+truth = { kind = "text", value = "Return to the same element within 128 f64 ulp per component scaled by max(1, norm(x)). Withdraw over-budget pairs and refuse the derivative query." }
+tolerance = { kind = "abs", value = "128" }
+tier = "G3"
+sites = ["host"]
+control = { text = "Omit the chart transition margin and accept a query inside the cut", nc = ["NC-0456"] }
+derivation = "docs/derivations/c02-frame-maps.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
 [[ka]]
 id = ""
 section = "C-32"

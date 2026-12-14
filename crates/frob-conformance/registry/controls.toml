@@ -583,3 +583,112 @@ expect = "g0_doctrine d2_reading_rules fails with foundation-missing-pin"
 fixture = "fixtures/gauntlet/d2_foundation_missing_pin.md"
 due = "M0"
 state = "runnable"
+
+# SPEC-C-02. Each target uses the law-suite dispatch path of N38b-04.
+[[control]]
+id = "NC-0454"
+seed = "KA-040"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "frob-lie::tests::laws_c02::s1_ad_functor_float"
+defect = "Use the inverse adjoint on motion"
+expect = "test s1_ad_functor_float ... FAILED"
+feature = "nc-0454"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0455"
+seed = "CX-020"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "frob-lie::tests::laws_c02::s2_pairing_invariant"
+defect = "Use a single motion map for both a twist and a wrench"
+expect = "test s2_pairing_invariant ... FAILED"
+feature = "cx-020"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0456"
+seed = "KA-042"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "frob-lie::tests::laws_c02::s6_chart_loop"
+defect = "Use a principal logarithm without checking the chart transition margin"
+expect = "test s6_chart_loop ... FAILED"
+feature = "nc-0456"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0457"
+seed = "GATE-MARROW-04"
+gate = ["GATE-MARROW-04"]
+kind = "mutation"
+target = "frob-lie::tests::laws_c02::s3_coad_dual"
+defect = "M1 negate the algebra dual"
+expect = "test s3_coad_dual ... FAILED"
+feature = "nc-0457"
+due = "M4"
+state = "runnable"
+
+[[control]]
+id = "NC-0458"
+seed = "GATE-MARROW-04"
+gate = ["GATE-MARROW-04"]
+kind = "mutation"
+target = "frob-lie::tests::laws_c02::s1_coadjoint_is_inverse_transpose"
+defect = "M2 exchange the group coadjoint and its inverse"
+expect = "test s1_coadjoint_is_inverse_transpose ... FAILED"
+feature = "nc-0458"
+due = "M4"
+state = "runnable"
+
+[[control]]
+id = "NC-0459"
+seed = "GATE-MARROW-04"
+gate = ["GATE-MARROW-04"]
+kind = "mutation"
+target = "frob-lie::tests::laws_c02::planar_two_link"
+defect = "M3 substitute a pullback at the wrench pushforward call site"
+expect = "test planar_two_link ... FAILED"
+feature = "nc-0459"
+due = "M4"
+state = "runnable"
+
+[[control]]
+id = "NC-0460"
+seed = "GATE-MARROW-04"
+gate = ["GATE-MARROW-04"]
+kind = "mutation"
+target = "frob-lie::tests::laws_c02::bracket_basis"
+defect = "M5 exchange the angular and linear parts of a twist"
+expect = "test bracket_basis ... FAILED"
+feature = "nc-0460"
+due = "M4"
+state = "runnable"
+
+[[control]]
+id = "NC-0461"
+seed = "GATE-MARROW-04"
+gate = ["GATE-MARROW-04"]
+kind = "mutation"
+target = "frob-lie::tests::laws_c02::bracket_tangent"
+defect = "M6 exchange the arguments to the bracket"
+expect = "test bracket_tangent ... FAILED"
+feature = "nc-0461"
+due = "M4"
+state = "runnable"
+
+[[control]]
+id = "NC-0462"
+seed = "GATE-MARROW-04"
+gate = ["GATE-MARROW-04"]
+kind = "mutation"
+target = "frob-lie::tests::laws_c02::s4_parity_preserves"
+defect = "M4 transform the axial block as a polar vector under reflection"
+expect = "test s4_parity_preserves ... FAILED"
+feature = "nc-0462"
+due = "M4"
+state = "runnable"

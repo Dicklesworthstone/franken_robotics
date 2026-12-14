@@ -245,13 +245,13 @@ if "result" in doc:
 PY
 }
 
-e2e_cmd --name "wm_rollout_default_unavail_1" --expect-exit 5 -- \
+e2e_expect_refusal FROB-REF-724 5 -- \
   env -u FROB_WM_ROLLOUT_BACKEND -u FROB_WM_RENDER_BACKEND \
   "${FROB_BIN}" wm rollout wm:0000 \
     --head "${ZERO_HEAD}" --design ackermann-a --ticks 8 --key wmr-e2e-unavail-1 --json
 wm_check_refusal unavail_1 5 FROB-REF-724 /mechanism
 
-e2e_cmd --name "wm_rollout_default_unavail_2" --expect-exit 5 -- \
+e2e_expect_refusal FROB-REF-724 5 -- \
   env -u FROB_WM_ROLLOUT_BACKEND -u FROB_WM_RENDER_BACKEND \
   "${FROB_BIN}" wm rollout nexar-1b \
     --head "${NONCONST_HEAD}" --design passenger-car --ticks 8 --key wmr-e2e-unavail-2 --json
@@ -259,7 +259,7 @@ wm_check_refusal unavail_2 5 FROB-REF-724 /mechanism
 
 # Misspelled rollout backend must refuse FROB-REF-802 (exit 3) at /FROB_WM_ROLLOUT_BACKEND,
 # never silently substituting another backend.
-e2e_cmd --name "wm_rollout_typo_backend" --expect-exit 3 -- \
+e2e_expect_refusal FROB-REF-802 3 -- \
   env -u FROB_WM_RENDER_BACKEND FROB_WM_ROLLOUT_BACKEND=trck-a \
   "${FROB_BIN}" wm rollout wm:0000 \
     --head "${ZERO_HEAD}" --design ackermann-a --ticks 8 --key wmr-e2e-typo-1 --json

@@ -2572,7 +2572,12 @@ fn wm_rollout_prevents_silent_substitution_and_wires_task_arm() {
                 "\"input.width\" = \"test\"\n",
                 "\"input.height\" = \"test\"\n",
                 "\"input.resize\" = \"test\"\n",
+                "\"head.speed_mps\" = \"test\"\n",
+                "\"decoder.has_video_decoder\" = \"test\"\n",
                 "\"taps.read\" = \"test\"\n",
+                "\"taps.write\" = \"test\"\n",
+                "\"licence.license_id\" = \"test\"\n",
+                "\"worker.supports_random_init\" = \"test\"\n",
                 "\"lineage.backbone_cotrained_with_heads\" = \"test\"\n",
                 "\"lineage.example_clips_in_training\" = \"test\"\n",
             ),
@@ -2779,8 +2784,14 @@ fn wm_rollout_prevents_silent_substitution_and_wires_task_arm() {
     let env_ta_manifest_only = with_wm_rollout_env_overrides(track_a_env, || {
         exec(base_args(&manifest_bundle, &zero_head, "styy5-ta-manifest"))
     });
-    assert_eq!(env_ta_manifest_only.exit().code(), 5);
-    assert_eq!(env_ta_manifest_only.refusal_code(), Some("FROB-REF-724"));
+    let reply = env_ta_manifest_only.as_str();
+    assert_eq!(env_ta_manifest_only.exit().code(), 5, "{reply}");
+    assert_eq!(
+        env_ta_manifest_only.refusal_code(),
+        Some("FROB-REF-724"),
+        "{reply}"
+    );
+    assert!(env_ta_manifest_only.tree().get("result").is_none());
     assert_eq!(
         env_ta_manifest_only
             .tree()

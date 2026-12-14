@@ -1031,8 +1031,8 @@ claim_id = "GATE-MARROW-01"
 section = "13.10"
 threshold = "All laws pass on 10⁶ cases each: at most 64 ulp in `f64`; at most 16 ulp in `f32` for single operations. T-01, T-03, T-04 certified (GATE-LEMMA-00)."
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host", "G3:host"]
+controls = ["NC-0454", "NC-0455", "NC-0456"]
 
 [[gate.part]]
 milestone = "M0"
@@ -1094,8 +1094,8 @@ claim_id = "GATE-MARROW-04"
 section = "13.10"
 threshold = "PO-MARROW-05 holds exactly for every group of GATE-MARROW-02 on 100 random pairs of channel spaces each; all eight mutations of §13.8 are caught by at least three fixtures each."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host"]
+controls = ["NC-0457", "NC-0458", "NC-0459", "NC-0460", "NC-0461", "NC-0462"]
 
 [[gate.part]]
 milestone = "M4"

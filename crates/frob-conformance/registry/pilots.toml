@@ -1411,7 +1411,46 @@ ceiling = { statement = "link structure is at most 0.27 of quadruped mass and re
 fallback = { ships = "beam-rung sizing of catalogue sections supplies mass and inertia feedback; 3D topology optimization becomes an offline option or is dropped", tier = "S", kill_gate = "KILL-TOPOPT" }
 cost = { cpu_core_h = "0.5", gpu_h = "0", wall_h = "0.5", envelope = "E0" }
 tool = { name = "tools/pilots/foundry_structure_stage1", pin = "frankensim@c680e2250e1689ad392a75469b573a001c18a59b", site = "host" }
-status = "registered"
+status = "inconclusive"
+
+[[pilot.result]]
+date = "2026-12-14"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:8e3dbb290985cf4cbdcc4b0b56f9a2ae2e71cebf2325c66b5e56b0ba6ec86de2"
+site = "host"
+environment = "Linux x86_64 (hz3 release 2x byte-identical; hz4 clippy + unit tests); rustc nightly-2026-08-31; standalone sibling-linked binary tools/pilots/foundry_structure_stage1 pinned to frankensim@c680e2250e1689ad392a75469b573a001c18a59b"
+commands = [
+  "cargo clippy --no-deps --locked -j 2 --manifest-path tools/pilots/foundry_structure_stage1/Cargo.toml --all-targets -- -D warnings",
+  "cargo test --locked -j 2 --manifest-path tools/pilots/foundry_structure_stage1/Cargo.toml -- --test-threads=1",
+  "cargo run -q --locked -j 2 --release --config 'profile.release.lto=\"off\"' --manifest-path tools/pilots/foundry_structure_stage1/Cargo.toml -- --protocol docs/pilots/foundry-structure-stage1.md",
+]
+values = [
+  { name = "m_tube_kg", observed = "0.061561", expected = "lightest passing stock AA6061-T6 tube (t=1.2 mm, OD=30.0 mm, L=210 mm)", kind = "measurement" },
+  { name = "f_tube_hz", observed = "259.683794", expected = ">= 250.0 Hz (Rayleigh-Ritz with m_end=0.080 kg)", kind = "measurement" },
+  { name = "u_fatigue_tube", observed = "0.010954", expected = "<= 1.0 (3-case Basquin + Goodman scatter 3.0)", kind = "measurement" },
+  { name = "meshed", observed = "false", expected = "true for body-fitted tet10 check; false surfaces OPEN-FOUNDRY-1 / tool finding", kind = "falsifier-check" },
+  { name = "m_opt_kg", observed = "null (optimizer_mass_kg=0.082230..0.221104 across attempts 0..3)", expected = "body-fitted tet10 mass when meshed=true; unmeshed surrogate forbidden", kind = "measurement" },
+  { name = "f_opt_hz", observed = "null (optimizer_first_mode_hz=180.50..462.10 across attempts 0..3)", expected = ">= 259.683794 Hz on body-fitted tet10 mesh", kind = "falsifier-check" },
+  { name = "u_fatigue_opt", observed = "null", expected = "<= 0.010954 on body-fitted tet10 mesh", kind = "falsifier-check" },
+  { name = "saving_vs_5pct_and_7pct", observed = "null (verdict=inconclusive: tool; 5% chapter clause and 7% KILL-TOPOPT line unread because meshed=false; window-halving clause deferred to stage 2 N31b-07)", expected = ">= 0.05 (chapter clause) and >= 0.07 (KILL-TOPOPT line) on meshed candidate", kind = "falsifier-check" },
+  { name = "wall_time_per_solve_s", observed = "attempt0=439.4s, attempt1=508.7s, attempt2=279.2s, attempt3=163.1s, null=8.1s (total solve 1398.4s run1 / 1392.0s run2)", expected = "<= 3600s E0 envelope", kind = "measurement" },
+  { name = "known_answer_cantilever", observed = "ok=true (tip_mm=1.160810, root_mpa=30.232599, half_load_ratio=0.500000)", expected = "tip within 2% of 1.15942 mm, root within 5% of 30.0 MPa", kind = "known-answer" },
+  { name = "known_answer_two_bar", observed = "ok=true (angle_deg=45.424619)", expected = "45 +/- 5 deg", kind = "known-answer" },
+  { name = "control_independence_planted_overstress", observed = "ok=true (utilization=1.235823, root_mpa=296.597451, peak_x_m=0.002500, unthinned=0.201551)", expected = "1.25 +/- 5% ([1.1875, 1.3125]) at root x < 0.025 m; unthinned passes (~0.20)", kind = "negative-control" },
+  { name = "control_potency_solid_rod", observed = "ok=true (meaningless_saving_vs_rod=0.448329 against m_rod=0.400789 kg)", expected = "> 0.30 (meaningless as an engineering saving; proves pipeline measures mass)", kind = "negative-control" },
+  { name = "control_null_relaxed_constraints", observed = "ok=true (m_null_kg=0.099428 < 0.221104, saving_vs_tube=-0.615114 > -2.591592)", expected = "s_null > s_constrained (proves constraints bind)", kind = "negative-control" },
+  { name = "control_edited_protocol_refused", observed = "true (exit=3, protocol-edited-after-registration)", expected = "true (non-zero exit on modified protocol bytes)", kind = "negative-control" },
+  { name = "determinism_two_runs", observed = "byte-identical (blake3:f6f8f85e989fe9821fb4ab31079134a0acf5c51eb4a3f79201df01cd6003b34a across 2 independent runs on hz3)", expected = "byte-identical canonical JSON across repeated runs", kind = "measurement" },
+]
+verdict = "inconclusive"
+decisive_note = "upstream CutElasticity3 preconditioning (FD-FSIM-28) so E0-tractable 3D grids satisfy h <= r_min/2 without Q1 edge-hinge disconnection at the foot boss, plus OPEN-FOUNDRY-1 / FD-FSIM-30 (N31b-24) conforming tetrahedralization of extracted level-0.5 surfaces; beam-rung catalogue sizing holds as fallback until cleared"
+limits = [
+  "Honest inconclusive tool finding (N31b-06 Considerations / OPEN-FOUNDRY-1 / FD-FSIM-28 / FD-FSIM-30): fs-topopt::sdf3 CutElasticity3 uses IdentityPrecond (unpreconditioned CG), capping E0-tractable 3D grids at h = 7.5..10 mm (> r_min = 4.5 mm). On both [14,5,5] and boss-aligned [21,4,4] grids, Q1 CutFEM transmits shear and bending across diagonal edge-hinges from outer bending flanges (r = 11.9 mm) into the frozen r = 10 mm foot boss (x = 0.200..0.210 m), leaving a 1 mm gap (x = 0.199..0.200 m, w_foot = 0.0000) in the dual-contoured level-0.5 surface before fs-mesh::volumetricize can form a connected solid tetrahedral mesh.",
+  "Pre-meshing CutFEM optimizer masses were already heavier than the 1.2 mm seamless thin-walled baseline tube (attempt 0: 0.0822 kg at f_cut = 180.5 Hz; attempt 1: 0.1210 kg at f_cut = 263.1 Hz, +96.6% heavier than m_tube = 0.061561 kg; attempts 2-3: 0.1606..0.2211 kg at f_cut = 329.2..462.1 Hz) because enforcing r_min = 4.5 mm inside a 15 mm keep-in cylinder cannot match the specific bending inertia I/m of a 1.2 mm outer-radius wall. No unmeshed surrogate or hand-tuned geometry was substituted.",
+  "Consequence per N31b-06 and KILL-TOPOPT: topology rung remains blocked (N31b-07, N31a-15, BD-403 remain unfunded) and beam-rung catalogue sizing ships as the named fallback until upstream CutElasticity3 preconditioning (FD-FSIM-28) and meshing conformity / same-family check decision (N31b-24 / OPEN-FOUNDRY-1) resolve the tool bottleneck. Stage-2 loop-convergence and window-halving fatigue clauses remain deferred to N31b-07.",
+]
+receipt = "blake3:f6f8f85e989fe9821fb4ab31079134a0acf5c51eb4a3f79201df01cd6003b34a"
+synthetic = true
 
 [[pilot]]
 id = "PILOT-FOUNDRY-04"

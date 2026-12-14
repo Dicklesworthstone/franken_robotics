@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N31b-06 milestone=M4 labels=foundry,frob-foundry,frontier,m4,pilot gates=KILL-TOPOPT seed=0 timeout_s=900 needs=cpu
+# e2e: bead=N31b-06 milestone=M4 labels=foundry,frob-foundry,frontier,m4,pilot gates=KILL-TOPOPT seed=0 timeout_s=3600 needs=cpu
 #
 # Registered pilot runner for PILOT-FOUNDRY-03 (N31b-06, §31.7, §31.8, §31.19, KILL-TOPOPT).
 # Runs the standalone sibling-linked crate `tools/pilots/foundry_structure_stage1` against

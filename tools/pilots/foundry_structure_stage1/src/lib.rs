@@ -517,9 +517,9 @@ pub struct Tet10StaticResult {
 pub enum RootClampMode {
     /// Full clamp `u_x = u_y = u_z = 0` on `x <= clamp_tol` (physical bolted knee boss).
     FullClamp,
-    /// Statically determinate plane-section clamp (`u_x = 0, u_z = 0` on `x <= clamp_tol`,
-    /// `u_y = 0` on `x <= clamp_tol && |y| <= y_tol`), preventing artificial 3D Poisson
-    /// corner pinching on Bernoulli-Euler beam known answers.
+    /// Statically determinate Saint-Venant plane-section clamp (`u_x = 0` on `x <= clamp_tol`,
+    /// `u_y = 0` on vertical centerline `|y| <= clamp_tol`, `u_z = 0` only at origin `(0, 0, 0)`),
+    /// allowing free anticlastic curvature on Bernoulli-Euler beam known answers.
     PlaneSectionFreePoisson,
 }
 
@@ -536,13 +536,17 @@ fn build_fixed_dofs(nodes_p2: &[[f64; 3]], clamp_tol: f64, mode: RootClampMode) 
                     fixed.push(3 * nid + 2);
                 }
                 RootClampMode::PlaneSectionFreePoisson => {
+                    // Exact Saint-Venant cantilever root: u_x = 0 on x = 0 (kills T_x, R_y, R_z),
+                    // u_y = 0 on vertical centerline y = 0 (kills T_y, R_x; matches u_y(0,0,z) = 0),
+                    // u_z = 0 ONLY at origin (0,0,0) (kills T_z while allowing free anticlastic
+                    // curvature u_z(0,y,0) = +nu*M*y^2/(2EI) on wide thin strips b/h = 5).
                     if p[1].abs() <= clamp_tol {
                         fixed.push(3 * nid + 1);
                         has_y_center = true;
-                    }
-                    if p[2].abs() <= clamp_tol {
-                        fixed.push(3 * nid + 2);
-                        has_z_center = true;
+                        if p[2].abs() <= clamp_tol {
+                            fixed.push(3 * nid + 2);
+                            has_z_center = true;
+                        }
                     }
                 }
             }
@@ -560,12 +564,12 @@ fn build_fixed_dofs(nodes_p2: &[[f64; 3]], clamp_tol: f64, mode: RootClampMode) 
         }
     }
     if mode == RootClampMode::PlaneSectionFreePoisson && !has_z_center {
-        // Fallback to node on x <= clamp_tol with minimum |z|.
+        // Fallback to single node on x <= clamp_tol nearest to (y=0, z=0).
         if let Some((best_nid, _)) = nodes_p2
             .iter()
             .enumerate()
             .filter(|(_, p)| p[0] <= clamp_tol)
-            .min_by(|a, b| a.1[2].abs().total_cmp(&b.1[2].abs()))
+            .min_by(|a, b| a.1[1].hypot(a.1[2]).total_cmp(&b.1[1].hypot(b.1[2])))
         {
             fixed.push(3 * best_nid + 2);
         }
@@ -641,8 +645,8 @@ pub fn evaluate_tet10_static(
             tip_force_n
         };
         for &nid in &tip_nodes {
-            for axis in 0..3 {
-                let val = total_tip_force[axis] / n_tip;
+            for (axis, &f_axis) in total_tip_force.iter().enumerate() {
+                let val = f_axis / n_tip;
                 if val != 0.0 {
                     *force_map.entry(3 * nid + axis).or_insert(0.0) += val;
                 }
@@ -1241,8 +1245,10 @@ impl Chart for DensityIsoChart {
     }
 }
 
+type PlcSurface = (Vec<[f64; 3]>, Vec<[u32; 3]>);
+
 /// Weld identical vertices in a `Soup` and drop zero-area/degenerate triangles.
-fn soup_to_plc(soup: &Soup) -> Result<(Vec<[f64; 3]>, Vec<[u32; 3]>), String> {
+fn soup_to_plc(soup: &Soup) -> Result<PlcSurface, String> {
     let mut verts: Vec<[f64; 3]> = Vec::new();
     let mut index: BTreeMap<[u64; 3], u32> = BTreeMap::new();
     let mut remap: Vec<u32> = Vec::with_capacity(soup.positions.len());
@@ -1283,8 +1289,144 @@ fn soup_to_plc(soup: &Soup) -> Result<(Vec<[f64; 3]>, Vec<[u32; 3]>), String> {
     Ok((verts, tris))
 }
 
-/// Attempt to extract the level-0.5 surface via `dual_contour` and build a body-fitted
-/// conforming tetrahedral mesh via `fs_mesh::volumetricize`.
+fn signed_shell_volume(verts: &[[f64; 3]], tris: &[[u32; 3]]) -> f64 {
+    let mut sum = 0.0_f64;
+    for &[a, b, c] in tris {
+        let pa = verts[a as usize];
+        let pb = verts[b as usize];
+        let pc = verts[c as usize];
+        let cross = [
+            pb[1] * pc[2] - pb[2] * pc[1],
+            pb[2] * pc[0] - pb[0] * pc[2],
+            pb[0] * pc[1] - pb[1] * pc[0],
+        ];
+        sum += pa[0] * cross[0] + pa[1] * cross[1] + pa[2] * cross[2];
+    }
+    sum / 6.0
+}
+
+fn split_triangle_components(tris: &[[u32; 3]]) -> Vec<Vec<[u32; 3]>> {
+    let mut vert_to_tris: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for (ti, &tri) in tris.iter().enumerate() {
+        for v in tri {
+            vert_to_tris.entry(v).or_default().push(ti);
+        }
+    }
+    let mut visited = vec![false; tris.len()];
+    let mut components = Vec::new();
+    for start in 0..tris.len() {
+        if visited[start] {
+            continue;
+        }
+        let mut stack = vec![start];
+        visited[start] = true;
+        let mut comp = Vec::new();
+        while let Some(ti) = stack.pop() {
+            let tri = tris[ti];
+            comp.push(tri);
+            for v in tri {
+                if let Some(adj) = vert_to_tris.get(&v) {
+                    for &nti in adj {
+                        if !visited[nti] {
+                            visited[nti] = true;
+                            stack.push(nti);
+                        }
+                    }
+                }
+            }
+        }
+        components.push(comp);
+    }
+    components
+}
+
+fn build_sub_soup(verts: &[[f64; 3]], tris: &[[u32; 3]]) -> Soup {
+    let positions: Vec<Point3> = verts
+        .iter()
+        .map(|p| Point3::new(p[0], p[1], p[2]))
+        .collect();
+    Soup {
+        positions,
+        triangles: tris.to_vec(),
+    }
+}
+
+fn find_interior_seed(
+    verts: &[[f64; 3]],
+    outward_tris: &[[u32; 3]],
+    chart: &DensityIsoChart,
+    iso_h_m: f64,
+) -> Option<[f64; 3]> {
+    let sub_soup = build_sub_soup(verts, outward_tris);
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for &[a, b, c] in outward_tris {
+        for vid in [a, b, c] {
+            let p = verts[vid as usize];
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    let mut candidates: Vec<[f64; 3]> = Vec::new();
+    for ix in 1..=3 {
+        for iy in 1..=3 {
+            for iz in 1..=3 {
+                candidates.push([
+                    lo[0] + (hi[0] - lo[0]) * (ix as f64 / 4.0),
+                    lo[1] + (hi[1] - lo[1]) * (iy as f64 / 4.0),
+                    lo[2] + (hi[2] - lo[2]) * (iz as f64 / 4.0),
+                ]);
+            }
+        }
+    }
+    let step = (outward_tris.len() / 24).max(1);
+    for &[a, b, c] in outward_tris.iter().step_by(step) {
+        let pa = verts[a as usize];
+        let pb = verts[b as usize];
+        let pc = verts[c as usize];
+        let u = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+        let v = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let nn = det::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if nn <= 1.0e-15 {
+            continue;
+        }
+        let cen = [
+            (pa[0] + pb[0] + pc[0]) / 3.0,
+            (pa[1] + pb[1] + pc[1]) / 3.0,
+            (pa[2] + pb[2] + pc[2]) / 3.0,
+        ];
+        for &scale in &[0.15, 0.35, 0.75, 1.5] {
+            let d = scale * iso_h_m;
+            candidates.push([
+                cen[0] - d * (n[0] / nn),
+                cen[1] - d * (n[1] / nn),
+                cen[2] - d * (n[2] / nn),
+            ]);
+        }
+    }
+    let mut best: Option<([f64; 3], f64)> = None;
+    for p in candidates {
+        let w = winding_exact(&sub_soup, Point3::new(p[0], p[1], p[2]));
+        if w > 0.9 {
+            let margin = chart.eval_scalar(p).abs();
+            if best.is_none_or(|(_, bm)| margin > bm) {
+                best = Some((p, margin));
+            }
+        }
+    }
+    best.map(|(p, _)| p)
+}
+
+/// Attempt to extract the level-0.5 surface via `dual_contour`, decompose outer solid and any
+/// enclosed hollow cavity shells (`RegionKind::Cavity`), and build a body-fitted conforming
+/// tetrahedral mesh via `fs_mesh::volumetricize`.
 #[allow(clippy::type_complexity)]
 fn extract_and_mesh_density(
     counts: [usize; 3],
@@ -1346,51 +1488,174 @@ fn extract_and_mesh_density(
         if tri_count < 4 {
             return Err(format!("dual_contour produced only {tri_count} triangles"));
         }
-        let seed_pt = Point3::new(0.5 * BOSS_LENGTH_M, 0.0, 0.0);
-        let w = winding_exact(&soup, seed_pt);
-        let (verts, mut tris) = soup_to_plc(&soup)?;
-        if w < -0.5 {
-            for t in &mut tris {
+        let knee_seed = Point3::new(0.5 * BOSS_LENGTH_M, 0.0, 0.0);
+        let foot_seed = Point3::new(LINK_LENGTH_M - 0.5 * BOSS_LENGTH_M, 0.0, 0.0);
+        let (verts, all_tris) = soup_to_plc(&soup)?;
+        let components = split_triangle_components(&all_tris);
+        let mut comp_summary = String::new();
+        for (ci, comp) in components.iter().enumerate().take(6) {
+            let sub = build_sub_soup(&verts, comp);
+            let wk = winding_exact(&sub, knee_seed);
+            let wf = winding_exact(&sub, foot_seed);
+            let mut xmin = f64::INFINITY;
+            let mut xmax = f64::NEG_INFINITY;
+            for &[a, b, c] in comp {
+                for vid in [a, b, c] {
+                    let x = verts[vid as usize][0];
+                    xmin = xmin.min(x);
+                    xmax = xmax.max(x);
+                }
+            }
+            let _ = write!(
+                comp_summary,
+                " c{ci}[t={},x={xmin:.3}..{xmax:.3},wk={wk:.2},wf={wf:.2}]",
+                comp.len()
+            );
+        }
+        eprintln!(
+            "progress: mesh_components count={}{comp_summary}",
+            components.len()
+        );
+
+        // Locate the outer solid shell enclosing the knee boss.
+        let mut main_idx: Option<usize> = None;
+        let mut main_abs_vol = 0.0_f64;
+        for (ci, comp) in components.iter().enumerate() {
+            let sub = build_sub_soup(&verts, comp);
+            let w = winding_exact(&sub, knee_seed);
+            let av = signed_shell_volume(&verts, comp).abs();
+            if w.abs() > 0.5 && av > main_abs_vol {
+                main_abs_vol = av;
+                main_idx = Some(ci);
+            }
+        }
+        let main_ci = main_idx.ok_or_else(|| {
+            "extracted level-0.5 surface has no closed shell enclosing knee boss".to_owned()
+        })?;
+        let mut main_tris = components[main_ci].clone();
+        if signed_shell_volume(&verts, &main_tris) < 0.0 {
+            for t in &mut main_tris {
                 t.swap(1, 2);
             }
-        } else if w.abs() < 0.5 {
+        }
+        let main_soup = build_sub_soup(&verts, &main_tris);
+        let w_foot = winding_exact(&main_soup, foot_seed);
+        if w_foot.abs() < 0.5 {
             return Err(format!(
-                "extracted surface winding at knee boss seed is {w:.4} (not enclosed)"
+                "extracted level-0.5 solid shell does not connect knee boss to foot boss (w_foot={w_foot:.4})"
             ));
         }
+
+        // Seed any enclosed hollow cavities (`RegionKind::Cavity`) inside the main solid shell
+        // and discard detached floating exterior droplets so `volumetricize` receives a clean PLC.
+        let mut solid_tris = main_tris;
+        let mut cavity_specs: Vec<RegionSpec> = Vec::new();
+        let mut next_region_id = 2u32;
+        for (ci, comp) in components.iter().enumerate() {
+            if ci == main_ci {
+                continue;
+            }
+            let mut outward = comp.clone();
+            let vol = signed_shell_volume(&verts, &outward);
+            if vol.abs() < 1.0e-12 {
+                continue;
+            }
+            if vol < 0.0 {
+                for t in &mut outward {
+                    t.swap(1, 2);
+                }
+            }
+            let Some(seed) = find_interior_seed(&verts, &outward, &chart, iso_h_m) else {
+                continue;
+            };
+            let inside_main =
+                winding_exact(&main_soup, Point3::new(seed[0], seed[1], seed[2])) > 0.5;
+            if !inside_main || chart.eval_scalar(seed) <= 0.0 {
+                continue;
+            }
+            // Enclosed hollow void cavity: add inward-facing boundary to solid shell + outward Cavity region.
+            for &[a, b, c] in &outward {
+                solid_tris.push([a, c, b]);
+            }
+            cavity_specs.push(RegionSpec {
+                id: RegionId(next_region_id),
+                kind: RegionKind::Cavity,
+                seed,
+                triangles: outward,
+            });
+            next_region_id += 1;
+        }
+
+        // Compact shared vertex table to only vertices referenced by retained solid + cavity shells.
+        let mut old_to_new: BTreeMap<u32, u32> = BTreeMap::new();
+        let mut compact_verts: Vec<[f64; 3]> = Vec::new();
+        let mut remap_tri_list = |tris: &mut Vec<[u32; 3]>| {
+            for t in tris.iter_mut() {
+                for vid in t.iter_mut() {
+                    let nid = *old_to_new.entry(*vid).or_insert_with(|| {
+                        let idx = compact_verts.len() as u32;
+                        compact_verts.push(verts[*vid as usize]);
+                        idx
+                    });
+                    *vid = nid;
+                }
+            }
+        };
+        remap_tri_list(&mut solid_tris);
+        for cav in &mut cavity_specs {
+            remap_tri_list(&mut cav.triangles);
+        }
+
+        let mut regions = Vec::with_capacity(1 + cavity_specs.len());
+        regions.push(RegionSpec {
+            id: RegionId(1),
+            kind: RegionKind::Solid,
+            seed: [knee_seed.x, knee_seed.y, knee_seed.z],
+            triangles: solid_tris,
+        });
+        regions.extend(cavity_specs);
 
         let mut policy = VolumetricPolicy::fixture_default("m");
         policy.max_vertices = 32_768;
         policy.max_tets = 250_000;
-        let spec = RegionSpec {
-            id: RegionId(1),
-            kind: RegionKind::Solid,
-            seed: [seed_pt.x, seed_pt.y, seed_pt.z],
-            triangles: tris,
-        };
-        let plc = UnverifiedPlc::new(verts, vec![spec]);
+        let plc = UnverifiedPlc::new(compact_verts, regions);
         let audited =
             volumetricize(plc, policy, cx).map_err(|e| format!("fs-mesh volumetricize: {e:?}"))?;
-        let positions = audited.labeled().positions().to_vec();
-        let tets: Vec<[usize; 4]> = audited
-            .labeled()
-            .tets()
-            .iter()
-            .map(|t| [t[0] as usize, t[1] as usize, t[2] as usize, t[3] as usize])
-            .collect();
-        if tets.is_empty() {
+        let raw_positions = audited.labeled().positions();
+        let raw_tets = audited.labeled().tets();
+        if raw_tets.is_empty() {
             return Err("volumetricize returned zero tetrahedra".to_owned());
+        }
+        // Compact to vertices referenced by retained solid tets so discarded cavity Steiner
+        // points never enter `promote_p1_to_p2`.
+        let mut vert_remap: BTreeMap<u32, usize> = BTreeMap::new();
+        let mut positions: Vec<[f64; 3]> = Vec::new();
+        let mut tets: Vec<[usize; 4]> = Vec::with_capacity(raw_tets.len());
+        for &t in raw_tets {
+            let mut mapped = [0usize; 4];
+            for k in 0..4 {
+                let vid = t[k];
+                let nid = *vert_remap.entry(vid).or_insert_with(|| {
+                    let idx = positions.len();
+                    positions.push(raw_positions[vid as usize]);
+                    idx
+                });
+                mapped[k] = nid;
+            }
+            tets.push(mapped);
         }
         Ok((positions, tets, tri_count))
     })
 }
+
+type LowerLegOperator = (CutElasticity3, Vec<PhysicalRegion3>, [Vec<f64>; 3]);
 
 /// Build the 3-D CutFEM cylindrical keep-in operator with wrought Al 6061-T6 stiffness and
 /// exact lumped foot end mass embedded in the frozen foot-boss cell density.
 fn build_lower_leg_operator(
     counts: [usize; 3],
     include_end_mass: bool,
-) -> Result<(CutElasticity3, Vec<PhysicalRegion3>, [Vec<f64>; 3]), String> {
+) -> Result<LowerLegOperator, String> {
     let domain = HexCell::try_new(
         [0.0, -KEEP_IN_RADIUS_M, -KEEP_IN_RADIUS_M],
         [LINK_LENGTH_M, KEEP_IN_RADIUS_M, KEEP_IN_RADIUS_M],
@@ -1404,14 +1669,14 @@ fn build_lower_leg_operator(
     let lambda = AL_E_PA * AL_NU / ((1.0 + AL_NU) * (1.0 - 2.0 * AL_NU));
     let mu_shear = AL_E_PA / (2.0 * (1.0 + AL_NU));
     let mut tensor = [[0.0_f64; 6]; 6];
-    for r in 0..3 {
-        for c in 0..3 {
-            tensor[r][c] = lambda;
+    for (r, row) in tensor.iter_mut().enumerate().take(3) {
+        for cell in row.iter_mut().take(3) {
+            *cell = lambda;
         }
-        tensor[r][r] += 2.0 * mu_shear;
+        row[r] += 2.0 * mu_shear;
     }
-    for r in 3..6 {
-        tensor[r][r] = 2.0 * mu_shear;
+    for (r, row) in tensor.iter_mut().enumerate().skip(3) {
+        row[r] = 2.0 * mu_shear;
     }
     let body_hash = ContentHash(fs_blake3::hash_bytes(b"PILOT-FOUNDRY-03:AA6061-body").0);
     let foot_hash = ContentHash(fs_blake3::hash_bytes(b"PILOT-FOUNDRY-03:AA6061-foot-boss").0);
@@ -1615,12 +1880,12 @@ fn run_candidate_solve(
         4.5e-3, // 4.5 mm Helmholtz minimum length scale
         SimpParams {
             penal: 3.0,
-            e_min: if enforced_mode { 1.0e-2 } else { 1.0e-4 },
-            beta: 2.0,
+            e_min: if enforced_mode { 2.0e-3 } else { 1.0e-4 },
+            beta: if enforced_mode { 5.0 } else { 2.0 },
             eta: 0.5,
         },
     )
-    .with_physical_regions(regions)
+    .with_physical_regions(regions.clone())
     .map_err(|e| format!("with_physical_regions failed: {e:?}"))?;
 
     let loads = [
@@ -1640,57 +1905,131 @@ fn run_candidate_solve(
     let mut poll_sc = |_| ControlFlow::Continue(());
     let mut control = SolveControl::new(
         SolveBudget {
-            total_iterations: 800_000,
+            total_iterations: 2_000_000,
             ..Default::default()
         },
         &mut poll_sc,
     );
 
     // Stage A: Multi-load compliance initialization (shapes sagittal flanges for cases a/b/c).
-    let init_vf = if enforced_mode {
-        (0.28 + 0.06 * (attempt as f64)).min(0.60)
+    // Bisect a feasible uniform design density so the projected volume (including frozen Solid
+    // knee/foot bosses at rho=1.0) strictly respects `init_vf` before entering OC.
+    let init_vf: f64 = if enforced_mode {
+        match attempt {
+            0 => 0.18,
+            1 => 0.28,
+            2 => 0.40,
+            _ => 0.55,
+        }
     } else {
-        0.18
+        0.25
     };
-    let rho_init = vec![init_vf; study.cells()];
-    let oc_rep = controlled_sdf3_optimality_criteria(
-        &mut study,
-        &loads,
-        &rho_init,
-        MultiLoadOcOptions {
-            volume_fraction: init_vf,
-            max_iterations: 15,
-            move_limit: 0.15,
-            change_tolerance: 2.0e-3,
-            ..Default::default()
-        },
-        &mut control,
-    );
+    let make_uniform_rho = |r_design: f64| -> Vec<f64> {
+        regions
+            .iter()
+            .map(|reg| match reg {
+                PhysicalRegion3::Solid => 1.0,
+                PhysicalRegion3::Void => 0.0,
+                PhysicalRegion3::Design => r_design,
+            })
+            .collect()
+    };
+    let mut lo_r = if enforced_mode { 0.05_f64 } else { 0.08_f64 };
+    let mut hi_r = 0.95_f64;
+    let target_start_vf = (init_vf - 2.0e-3).max(if enforced_mode { 0.05 } else { 0.08 });
+    let mut rho_init = make_uniform_rho(lo_r);
+    for _ in 0..18 {
+        let mid = 0.5 * (lo_r + hi_r);
+        let probe = make_uniform_rho(mid);
+        let (vol, _) = study
+            .volume_and_gradient(&probe, &mut control)
+            .map_err(|e| format!("initial volume probe failed: {e:?}"))?;
+        if vol <= target_start_vf {
+            lo_r = mid;
+            rho_init = probe;
+        } else {
+            hi_r = mid;
+        }
+    }
 
-    // Use density_floor = 0.05 with e_min = 1e-2 for modal optimization (well-conditioned
-    // matrix-free eigensolve; Sdf3EigenfrequencyDesign3 backtracks over the rho=0.1 switch) and
-    // density_floor = 0.06 with e_min = 1e-4 for the relaxed-stress null control
-    // (projected(0.06) = 0.0358 > r_turnover = 0.0271).
+    // Use density_floor = 0.05 with beta = 5.0, e_min = 2e-3 for modal optimization (crisp void
+    // preventing ersatz stiffness bridging while keeping matrix-free CG well conditioned within E0)
+    // and density_floor = 0.08 with beta = 2.0, e_min = 1e-4 for the relaxed-stress null control
+    // (projected(0.08) = 0.04975 > r_turnover(q=1.0, p=3.0, e_min=1e-4) = 0.03684).
     let (projected_rho, opt_mass_kg, opt_vf, opt_mode_hz, opt_stress_mpa) = if enforced_mode {
-        let rho_start: Vec<f64> = oc_rep.rho.iter().map(|r| r.clamp(0.05, 1.0)).collect();
+        let (start_vol, _) = study
+            .volume_and_gradient(&rho_init, &mut control)
+            .map_err(|e| format!("final initial volume probe failed: {e:?}"))?;
+        let oc_vf = init_vf.max(start_vol + 2.0e-3).min(0.95);
+        let oc_rep = controlled_sdf3_optimality_criteria(
+            &mut study,
+            &loads,
+            &rho_init,
+            MultiLoadOcOptions {
+                volume_fraction: oc_vf,
+                max_iterations: 10,
+                move_limit: 0.15,
+                change_tolerance: 2.0e-3,
+                ..Default::default()
+            },
+            &mut control,
+        );
+        {
+            let mut oc_slices = vec![0usize; counts[0]];
+            if oc_rep.projected_rho.len() == study.cells() {
+                for (i, key) in study.operator().cell_keys().iter().enumerate() {
+                    if oc_rep.projected_rho[i] >= 0.5 {
+                        oc_slices[key[0]] += 1;
+                    }
+                }
+            }
+            eprintln!(
+                "progress: stage_a attempt={attempt} enforced={enforced_mode} iters={} term={:?} wall_s={:.1} oc_slices={oc_slices:?}",
+                oc_rep.history.len(),
+                oc_rep.termination,
+                t0.elapsed().as_secs_f64()
+            );
+        }
+        let seed_rho = if oc_rep.rho.len() == study.cells() {
+            &oc_rep.rho
+        } else {
+            &rho_init
+        };
+        let rho_start: Vec<f64> = seed_rho.iter().map(|r| r.clamp(0.05, 1.0)).collect();
         // Stage B: Minimum-mass eigenfrequency design subject to f_1 >= target_mode_hz.
+        // Start with count = 2 to aggregate the nearly-axisymmetric {y, z} fundamental bending
+        // doublet of the cylindrical link without triggering a false cluster-crossing breakdown;
+        // fall back to count = 1 or 3 if an asymmetric iterate puts a gap elsewhere.
         let pi = std::f64::consts::PI;
         let omega_req = 2.0 * pi * target_mode_hz;
         let eig_req = omega_req * omega_req;
-        let freq_opts = Sdf3EigenfrequencyOptions3 {
-            solver: MatrixFreeEigenOptions {
-                count: 1,
-                oversampling: 3,
-                max_iterations: 8,
-                relative_tolerance: 1.0e-4,
-                linear_tolerance: 1.0e-6,
-                seed: 17,
-            },
-            aggregation_beta: 20.0 / eig_req,
-        };
-        let base_eval = study
-            .evaluate_eigenfrequency(&mass_op, &rho_start, freq_opts, &mut control)
-            .map_err(|e| format!("baseline modal evaluate failed: {e:?}"))?;
+        let mut chosen_modal = None;
+        let mut last_modal_err = String::new();
+        for mode_count in [2usize, 1, 3] {
+            let candidate_opts = Sdf3EigenfrequencyOptions3 {
+                solver: MatrixFreeEigenOptions {
+                    count: mode_count,
+                    oversampling: 2,
+                    max_iterations: 8,
+                    relative_tolerance: 2.0e-3,
+                    linear_tolerance: 5.0e-5,
+                    seed: 17,
+                },
+                aggregation_beta: 20.0 / eig_req,
+            };
+            match study.evaluate_eigenfrequency(&mass_op, &rho_start, candidate_opts, &mut control)
+            {
+                Ok(ev) => {
+                    chosen_modal = Some((candidate_opts, ev));
+                    break;
+                }
+                Err(e) => {
+                    last_modal_err = format!("{e:?}");
+                }
+            }
+        }
+        let (freq_opts, base_eval) = chosen_modal
+            .ok_or_else(|| format!("baseline modal evaluate failed: {last_modal_err}"))?;
         let goal = Sdf3EigenfrequencyGoal3::MinimumMaterial {
             objective: MinimumMaterialObjective3::MassKg {
                 scale_kg: base_eval.physical_mass_kg,
@@ -1706,7 +2045,9 @@ fn run_candidate_solve(
                 relative_tolerance: 5.0e-2,
             },
             optimizer: ProjectedAlOptions {
-                max_spectral_step: 0.05,
+                max_evaluations: 12,
+                max_backtracks: 4,
+                max_spectral_step: 0.15,
                 tolerance: 1.0e-2,
                 ..Default::default()
             },
@@ -1720,7 +2061,7 @@ fn run_candidate_solve(
             &mut control,
         )
         .map_err(|e| format!("Sdf3EigenfrequencyDesign3::new failed: {e:?}"))?;
-        if let Err(e) = design.run(6) {
+        if let Err(e) = design.run(3) {
             eprintln!("warn: modal design.run attempt {attempt} stopped: {e:?}");
         }
         let best_pt = design
@@ -1745,14 +2086,18 @@ fn run_candidate_solve(
             s_eval.sampled_physical_max * 1.0e-6,
         )
     } else {
-        let rho_start: Vec<f64> = oc_rep.rho.iter().map(|r| r.clamp(0.06, 1.0)).collect();
         // Null control: stress cap relaxed 10x (1200 MPa) and mode floor removed (0 Hz).
+        // Start directly in StressDesignStudy3 from the feasible uniform field (skipping Stage A OC,
+        // which rejects slightly positive body-force compliance sensitivities under gravity).
+        let rho_start: Vec<f64> = rho_init.iter().map(|r| r.clamp(0.08, 1.0)).collect();
         let s_opts = StressDesignOptions3 {
             stress: StressOptions3::default(),
             stress_limit: stress_cap_pa,
-            density_floor: 0.06,
+            density_floor: 0.08,
             optimizer: ProjectedAlOptions {
-                max_spectral_step: 0.08,
+                max_evaluations: 24,
+                max_backtracks: 4,
+                max_spectral_step: 0.15,
                 tolerance: 1.0e-2,
                 ..Default::default()
             },
@@ -1760,7 +2105,7 @@ fn run_candidate_solve(
         let mut s_design =
             StressDesignStudy3::new(&mut study, &loads, &rho_start, s_opts, &mut control)
                 .map_err(|e| format!("StressDesignStudy3::new (null control) failed: {e:?}"))?;
-        if let Err(e) = s_design.run(15) {
+        if let Err(e) = s_design.run(12) {
             eprintln!("warn: null-control StressDesignStudy3::run stopped: {e:?}");
         }
         let retained = s_design
@@ -1783,7 +2128,18 @@ fn run_candidate_solve(
 
     // Level-0.5 surface extraction & independent body-fitted tetrahedral volumetricization.
     let cell_keys = study.operator().cell_keys();
-    let iso_h = 5.0e-3; // 5 mm dual-contouring cell spacing
+    let iso_h = 4.0e-3; // 4 mm dual-contouring cell spacing
+    let ge_half = projected_rho.iter().filter(|&&r| r >= 0.5).count();
+    let mut slice_counts = vec![0usize; counts[0]];
+    for (i, key) in cell_keys.iter().enumerate() {
+        if projected_rho[i] >= 0.5 {
+            slice_counts[key[0]] += 1;
+        }
+    }
+    eprintln!(
+        "progress: pre-mesh attempt={attempt} enforced={enforced_mode} cells={} ge_0.5={ge_half} slices={slice_counts:?} vf={opt_vf:.4} opt_mass={opt_mass_kg:.5}",
+        projected_rho.len()
+    );
     match extract_and_mesh_density(counts, &cell_keys, &projected_rho, iso_h) {
         Ok((nodes_p1, tets_p1, tri_count)) => {
             // Independent body-fitted tet10 evaluation across all 3 static cases + modal + fatigue.
@@ -1918,7 +2274,10 @@ pub fn run_registered_pilot(protocol_file: &Path) -> Result<StructureStage1Repor
     );
 
     // Constrained 3-D topology optimization with up to 3 tightening retries (4 attempts total).
-    let counts = [16usize, 6usize, 6usize];
+    // Grid `[21, 4, 4]` gives `hx = 10.0 mm == BOSS_LENGTH_M` and `hy = hz = 7.5 mm` (1.33:1
+    // aspect ratio), aligning frozen 10 mm knee/foot bosses exactly with slices 0 and 20 and
+    // giving clean 3-D Helmholtz coupling (`r_min = 4.5 mm`: 0.45*hx, 0.60*hy) within E0.
+    let counts = [21usize, 4usize, 4usize];
     let target_scales = [1.00_f64, 1.15, 1.35, 1.60];
     let mut attempts = Vec::new();
     let mut chosen: Option<CandidateEval> = None;

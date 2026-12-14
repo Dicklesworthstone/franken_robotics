@@ -17,6 +17,7 @@ exclude = [
     "tools/pilots/foundry_structure_stage1",
     "tools/pilots/foundry_lifecycle",
     "tools/pilots/film_tracking",
+    "tools/pilots/farfield",
 ]
 
 [workspace.package]

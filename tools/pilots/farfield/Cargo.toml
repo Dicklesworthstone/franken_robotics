@@ -1,0 +1,23 @@
+[workspace]
+
+[package]
+name = "farfield_pilot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Standalone CPU pilot for PILOT-FARFIELD-01 (N19c-33, KILL-FARFIELD, GATE-HAB-15): two-room thin-film tile reuse across 100 forks."
+
+[lib]
+name = "farfield_pilot"
+path = "src/lib.rs"
+
+[[bin]]
+name = "farfield_pilot"
+path = "src/main.rs"
+
+[[test]]
+name = "tests"
+path = "tests.rs"
+
+[dependencies]
+blake3 = "1.8.7"

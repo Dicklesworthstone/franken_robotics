@@ -526,6 +526,7 @@ pub enum RootClampMode {
 fn build_fixed_dofs(nodes_p2: &[[f64; 3]], clamp_tol: f64, mode: RootClampMode) -> Vec<usize> {
     let mut fixed = Vec::new();
     let mut has_y_center = false;
+    let mut has_z_center = false;
     for (nid, p) in nodes_p2.iter().enumerate() {
         if p[0] <= clamp_tol {
             fixed.push(3 * nid);
@@ -539,7 +540,10 @@ fn build_fixed_dofs(nodes_p2: &[[f64; 3]], clamp_tol: f64, mode: RootClampMode) 
                         fixed.push(3 * nid + 1);
                         has_y_center = true;
                     }
-                    fixed.push(3 * nid + 2);
+                    if p[2].abs() <= clamp_tol {
+                        fixed.push(3 * nid + 2);
+                        has_z_center = true;
+                    }
                 }
             }
         }
@@ -553,6 +557,17 @@ fn build_fixed_dofs(nodes_p2: &[[f64; 3]], clamp_tol: f64, mode: RootClampMode) 
             .min_by(|a, b| a.1[1].abs().total_cmp(&b.1[1].abs()))
         {
             fixed.push(3 * best_nid + 1);
+        }
+    }
+    if mode == RootClampMode::PlaneSectionFreePoisson && !has_z_center {
+        // Fallback to node on x <= clamp_tol with minimum |z|.
+        if let Some((best_nid, _)) = nodes_p2
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p[0] <= clamp_tol)
+            .min_by(|a, b| a.1[2].abs().total_cmp(&b.1[2].abs()))
+        {
+            fixed.push(3 * best_nid + 2);
         }
     }
     fixed.sort_unstable();
@@ -840,7 +855,8 @@ pub struct KnownAnswerReport {
 /// and two-bar 45-degree topology optimization known answer.
 pub fn run_known_answers_and_independence() -> Result<KnownAnswerReport, String> {
     // 1. Cantilever known answer: L = 0.20 m, b = 20 mm, h = 10 mm, E = 69 GPa, P = 50 N.
-    let (c_nodes, c_tets) = structured_box_tet_mesh(0.20, 0.020, 0.010, 16, 2, 2);
+    // Use nz = 8 so interior tet10 Gauss points sample at 97.2% of outer fiber z = -h/2.
+    let (c_nodes, c_tets) = structured_box_tet_mesh(0.20, 0.020, 0.010, 20, 2, 8);
     let (_, c_res) = evaluate_tet10_static(
         &c_nodes,
         &c_tets,
@@ -880,7 +896,7 @@ pub fn run_known_answers_and_independence() -> Result<KnownAnswerReport, String>
         && (cantilever_half_load_ratio_stress - 0.5).abs() < 1.0e-6;
 
     // 2. Planted overstress independence control: L = 0.20 m, b = 20 mm, h = 4 mm, P = 80 N, S_y = 240 MPa.
-    let (ov_nodes, ov_tets) = structured_box_tet_mesh(0.20, 0.020, 0.004, 20, 2, 2);
+    let (ov_nodes, ov_tets) = structured_box_tet_mesh(0.20, 0.020, 0.004, 20, 2, 8);
     let (_, ov_res) = evaluate_tet10_static(
         &ov_nodes,
         &ov_tets,
@@ -1613,7 +1629,7 @@ fn run_candidate_solve(
     let mut poll_sc = |_| ControlFlow::Continue(());
     let mut control = SolveControl::new(
         SolveBudget {
-            total_iterations: 3_000_000,
+            total_iterations: 800_000,
             ..Default::default()
         },
         &mut poll_sc,
@@ -1652,11 +1668,11 @@ fn run_candidate_solve(
         let eig_req = omega_req * omega_req;
         let freq_opts = Sdf3EigenfrequencyOptions3 {
             solver: MatrixFreeEigenOptions {
-                count: 2,
-                oversampling: 4,
-                max_iterations: 12,
-                relative_tolerance: 1.0e-5,
-                linear_tolerance: 1.0e-8,
+                count: 1,
+                oversampling: 3,
+                max_iterations: 8,
+                relative_tolerance: 1.0e-4,
+                linear_tolerance: 1.0e-6,
                 seed: 17,
             },
             aggregation_beta: 20.0 / eig_req,
@@ -1693,7 +1709,7 @@ fn run_candidate_solve(
             &mut control,
         )
         .map_err(|e| format!("Sdf3EigenfrequencyDesign3::new failed: {e:?}"))?;
-        if let Err(e) = design.run(8) {
+        if let Err(e) = design.run(6) {
             eprintln!("warn: modal design.run attempt {attempt} stopped: {e:?}");
         }
         let best_pt = design
@@ -1879,8 +1895,15 @@ pub fn run_registered_pilot(protocol_file: &Path) -> Result<StructureStage1Repor
     // Known answers & independence control on body-fitted tet10 + fs-topopt::sdf3.
     let known_answers = run_known_answers_and_independence()?;
     eprintln!(
-        "progress: known_answers done (cantilever_ok={}, overstress_ok={}, two_bar_ok={})",
-        known_answers.cantilever_ok, known_answers.overstress_ok, known_answers.two_bar_ok
+        "progress: known_answers done (cantilever_ok={} tip_mm={:.4} root_mpa={:.3}, overstress_ok={} u={:.4} x={:.4}, two_bar_ok={} deg={:.2})",
+        known_answers.cantilever_ok,
+        known_answers.cantilever_tip_mm,
+        known_answers.cantilever_root_mpa,
+        known_answers.overstress_ok,
+        known_answers.overstress_utilization,
+        known_answers.overstress_peak_x_m,
+        known_answers.two_bar_ok,
+        known_answers.two_bar_angle_deg,
     );
 
     // Constrained 3-D topology optimization with up to 3 tightening retries (4 attempts total).
@@ -1899,6 +1922,19 @@ pub fn run_registered_pilot(protocol_file: &Path) -> Result<StructureStage1Repor
             baseline.fatigue_utilization,
             baseline.first_mode_hz,
         )?;
+        eprintln!(
+            "progress: attempt={idx} target_hz={target_hz:.2} opt_mass={:.5} f_cut={:.2} meshed={} m_opt={:?} f_opt={:?} peak_vm={:?} u_opt={:?} feasible={} wall_s={:.1} err={:?}",
+            eval.optimizer_mass_kg,
+            eval.optimizer_first_mode_hz,
+            eval.meshed,
+            eval.m_opt_kg,
+            eval.f_opt_hz,
+            eval.peak_vm_opt_mpa,
+            eval.u_fatigue_opt,
+            eval.feasible,
+            eval.wall_s,
+            eval.mesh_error
+        );
         let done = eval.feasible;
         attempts.push(eval.clone());
         let replace = match &chosen {
@@ -1928,6 +1964,14 @@ pub fn run_registered_pilot(protocol_file: &Path) -> Result<StructureStage1Repor
         baseline.fatigue_utilization,
         baseline.first_mode_hz,
     )?;
+    eprintln!(
+        "progress: null_control opt_mass={:.5} meshed={} m_opt={:?} wall_s={:.1} err={:?}",
+        null_control.optimizer_mass_kg,
+        null_control.meshed,
+        null_control.m_opt_kg,
+        null_control.wall_s,
+        null_control.mesh_error
+    );
 
     // Evaluate potency & null controls honestly using body-fitted mesh mass when meshed,
     // or optimizer physical mass when surfacing the tool meshing finding.
@@ -1941,14 +1985,29 @@ pub fn run_registered_pilot(protocol_file: &Path) -> Result<StructureStage1Repor
     let cand_saving_for_null = compute_saving(baseline.mass_kg, cand_mass_for_controls);
     let null_ok = null_saving_vs_tube.is_some_and(|sn| sn > cand_saving_for_null);
 
-    let (saving_vs_tube, passes_5pct, passes_7pct, verdict, reason, consequence) = if !candidate
-        .meshed
-    {
-        let err_msg = candidate
-            .mesh_error
-            .as_deref()
-            .unwrap_or("surface extraction or fs-mesh volumetricization failed");
-        (
+    let known_answers_ok =
+        known_answers.cantilever_ok && known_answers.overstress_ok && known_answers.two_bar_ok;
+    let (saving_vs_tube, passes_5pct, passes_7pct, verdict, reason, consequence) =
+        if !known_answers_ok {
+            (
+                None,
+                None,
+                None,
+                "inconclusive".to_owned(),
+                format!(
+                    "inconclusive: known-answer or independence control failed (cantilever_ok={}, overstress_ok={}, two_bar_ok={})",
+                    known_answers.cantilever_ok,
+                    known_answers.overstress_ok,
+                    known_answers.two_bar_ok
+                ),
+                "inconclusive: independent evaluator known-answer or planted-overstress control failed; no positive or negative verdict may be certified".to_owned(),
+            )
+        } else if !candidate.meshed {
+            let err_msg = candidate
+                .mesh_error
+                .as_deref()
+                .unwrap_or("surface extraction or fs-mesh volumetricization failed");
+            (
                 None,
                 None,
                 None,
@@ -1956,18 +2015,18 @@ pub fn run_registered_pilot(protocol_file: &Path) -> Result<StructureStage1Repor
                 format!("inconclusive: tool — {err_msg}"),
                 "inconclusive tool finding (OPEN-FOUNDRY-1 / FD-FSIM-30): body-fitted tetrahedral meshing of the extracted level-0.5 density surface failed; topology rung remains blocked and beam-rung catalogue sizing holds until upstream meshing conformity or same-family check decision (N31b-24) resolves it".to_owned(),
             )
-    } else {
-        let m_opt = candidate.m_opt_kg.unwrap_or(f64::INFINITY);
-        let s = compute_saving(baseline.mass_kg, m_opt);
-        let p5 = candidate.feasible && s >= CHAPTER_SAVING_THRESHOLD;
-        let p7 = candidate.feasible && s >= GATE_SAVING_THRESHOLD;
-        if p5 {
-            let extra = if p7 {
-                "passes both 5% chapter clause and 7% KILL-TOPOPT line"
-            } else {
-                "passes 5% chapter clause but falls below 7% KILL-TOPOPT line"
-            };
-            (
+        } else {
+            let m_opt = candidate.m_opt_kg.unwrap_or(f64::INFINITY);
+            let s = compute_saving(baseline.mass_kg, m_opt);
+            let p5 = candidate.feasible && s >= CHAPTER_SAVING_THRESHOLD;
+            let p7 = candidate.feasible && s >= GATE_SAVING_THRESHOLD;
+            if p5 {
+                let extra = if p7 {
+                    "passes both 5% chapter clause and 7% KILL-TOPOPT line"
+                } else {
+                    "passes 5% chapter clause but falls below 7% KILL-TOPOPT line"
+                };
+                (
                     Some(s),
                     Some(p5),
                     Some(p7),
@@ -1975,16 +2034,16 @@ pub fn run_registered_pilot(protocol_file: &Path) -> Result<StructureStage1Repor
                     format!("positive stage 1: saving {:.2}% ({extra})", s * 100.0),
                     "positive stage 1: funds stage 2 (N31b-07, 1,000 simulated episodes and 5 loads-mass loop iterations), not the WP-70 topology work package directly; 7% line and window-halving fatigue clause remain gated at stage 2 / M5 GATE-FOUNDRY-05".to_owned(),
                 )
-        } else {
-            let why = if !candidate.feasible {
-                "candidate could not satisfy f_opt >= f_tube and U_opt <= U_tube within three tightening retries".to_owned()
             } else {
-                format!(
-                    "saving {:.2}% is below 5% chapter falsifier and 7% KILL-TOPOPT threshold",
-                    s * 100.0
-                )
-            };
-            (
+                let why = if !candidate.feasible {
+                    "candidate could not satisfy f_opt >= f_tube and U_opt <= U_tube within three tightening retries".to_owned()
+                } else {
+                    format!(
+                        "saving {:.2}% is below 5% chapter falsifier and 7% KILL-TOPOPT threshold",
+                        s * 100.0
+                    )
+                };
+                (
                     Some(s),
                     Some(p5),
                     Some(p7),
@@ -1992,8 +2051,8 @@ pub fn run_registered_pilot(protocol_file: &Path) -> Result<StructureStage1Repor
                     format!("negative stage 1: {why}"),
                     "negative stage 1: topology optimization rung is not funded; beam-rung sizing of catalogue sections ships as the KILL-TOPOPT fallback (A-15 unaffected)".to_owned(),
                 )
-        }
-    };
+            }
+        };
 
     Ok(StructureStage1Report {
         protocol_path: PROTOCOL_PATH.to_owned(),

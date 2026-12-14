@@ -5,9 +5,16 @@
 //!    empirical mirror-paired Procrustes intertwiner `R_flip` (`FROB-REF-509`), and
 //!    exact output-level paired Reynolds projection (`OutputReynolds`).
 
+use frob_core::id::BlobHasher;
+
 use crate::WeightsError;
-use crate::domain_hash_hex;
 use crate::linalg::{Matrix, jacobi_symmetric_eigen, thin_svd};
+
+fn hash_scalar(hasher: &mut BlobHasher, value: f64) {
+    // +0 and -0 are the same activation. Nonfinite inputs are refused at append.
+    let canonical = if value == 0.0 { 0.0 } else { value };
+    hasher.update(&canonical.to_le_bytes());
+}
 
 /// Incremental protected-anchor covariance accumulator (`C_0 = (1/N) sum z_j z_j^T`).
 ///
@@ -23,6 +30,8 @@ pub struct AnchorBank {
     samples: Vec<Vec<f64>>,
     /// Names of anchor batches accumulated so far.
     pub batch_labels: Vec<String>,
+    /// Row counts in append order, including empty batches and repeated labels.
+    batch_lengths: Vec<usize>,
 }
 
 impl AnchorBank {
@@ -33,6 +42,7 @@ impl AnchorBank {
             gram_sum: Matrix::zeros(dim, dim),
             samples: Vec::new(),
             batch_labels: Vec::new(),
+            batch_lengths: Vec::new(),
         }
     }
 
@@ -66,6 +76,7 @@ impl AnchorBank {
             self.sample_count += 1;
         }
         self.batch_labels.push(label.to_owned());
+        self.batch_lengths.push(batch.len());
         Ok(())
     }
 
@@ -82,21 +93,65 @@ impl AnchorBank {
         Ok(self.gram_sum.scale(1.0 / (self.sample_count as f64)))
     }
 
-    /// Content-addressed BLAKE3 digest of the bank's covariance and batch labels.
+    fn hash_header(&self, hasher: &mut BlobHasher) {
+        hasher.update(&(self.dim as u64).to_le_bytes());
+        hasher.update(&(self.sample_count as u64).to_le_bytes());
+    }
+
+    fn hash_labels(&self, hasher: &mut BlobHasher) {
+        for label in &self.batch_labels {
+            hasher.update(&(label.len() as u64).to_le_bytes());
+            hasher.update(label.as_bytes());
+        }
+    }
+
+    /// Reproduce the v1 summary for historical records. This identifies a Gram
+    /// accumulator and labels only. It cannot attest to empirical leakage.
+    #[must_use]
+    pub fn legacy_covariance_digest_hex(&self) -> String {
+        let mut hasher = BlobHasher::new();
+        hasher.update(b"frob.anchor_bank/1\0");
+        self.hash_header(&mut hasher);
+        self.hash_labels(&mut hasher);
+        for &value in &self.gram_sum.data {
+            hash_scalar(&mut hasher, value);
+        }
+        hasher.finalize().to_hex()
+    }
+
+    /// Identity of the exact ordered inputs to empirical checks. After the domain
+    /// and NUL come dimension, row count, counted length-prefixed UTF-8 labels,
+    /// counted batch lengths, and row-major f64 samples. All counts and byte
+    /// lengths are u64. All numbers are little-endian. Hashing streams directly
+    /// from the bank, without a second sample matrix or dense Gram allocation.
     #[must_use]
     pub fn digest_hex(&self) -> String {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&(self.dim as u64).to_le_bytes());
-        bytes.extend_from_slice(&(self.sample_count as u64).to_le_bytes());
-        for label in &self.batch_labels {
-            bytes.extend_from_slice(&(label.len() as u64).to_le_bytes());
-            bytes.extend_from_slice(label.as_bytes());
+        let mut hasher = BlobHasher::new();
+        hasher.update(b"frob.anchor_bank/2\0");
+        self.hash_header(&mut hasher);
+        hasher.update(&(self.batch_labels.len() as u64).to_le_bytes());
+        self.hash_labels(&mut hasher);
+        hasher.update(&(self.batch_lengths.len() as u64).to_le_bytes());
+        for &length in &self.batch_lengths {
+            hasher.update(&(length as u64).to_le_bytes());
         }
-        for &v in &self.gram_sum.data {
-            let clean = if v == 0.0 { 0.0 } else { v };
-            bytes.extend_from_slice(&clean.to_le_bytes());
+        for &value in self.samples.iter().flatten() {
+            hash_scalar(&mut hasher, value);
         }
-        domain_hash_hex("frob.anchor_bank/1", &bytes)
+        hasher.finalize().to_hex()
+    }
+
+    /// Verify a rebuilt bank against a recorded sample identity (never a v1 summary).
+    pub fn verify_digest(&self, expected: &str) -> Result<(), WeightsError> {
+        let observed = self.digest_hex();
+        if observed != expected {
+            return Err(WeightsError::DigestMismatch {
+                context: "frob.anchor_bank/2".to_owned(),
+                expected: expected.to_owned(),
+                observed,
+            });
+        }
+        Ok(())
     }
 
     /// Check empirical linear leakage `max_j ||delta_w z_j||_2 <= max_leakage` (`FROB-REF-505`).
@@ -567,6 +622,91 @@ pub fn eval_output_reynolds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scalar_bank(values: &[f64]) -> AnchorBank {
+        let mut bank = AnchorBank::new(1);
+        let rows = values.iter().map(|&x| vec![x]).collect::<Vec<_>>();
+        bank.push_batch("initial", &rows).unwrap();
+        bank
+    }
+
+    #[test]
+    fn equal_gram_opposite_leakage() {
+        let a = scalar_bank(&[1.0, 8.0]);
+        let b = scalar_bank(&[4.0, 7.0]);
+        assert_eq!(a.gram_sum, b.gram_sum);
+        assert_eq!(a.gram_sum.data, [65.0]);
+        assert_eq!(
+            a.legacy_covariance_digest_hex(),
+            b.legacy_covariance_digest_hex()
+        );
+        assert_ne!(a.digest_hex(), b.digest_hex());
+        let projector = TikhonovProjector::from_anchor_bank(&a, 32.5, 0.0).unwrap();
+        assert_eq!(
+            projector,
+            TikhonovProjector::from_anchor_bank(&b, 32.5, 0.0).unwrap()
+        );
+        let raw = Matrix::from_vec(1, 1, vec![1.0 / 512.0]).unwrap();
+        let limit = 15.0 / 2048.0;
+        let (projected, leakage) = projector.project_and_check(&raw, &b, limit).unwrap();
+        assert_eq!(projected.data, [1.0 / 1024.0]);
+        assert_eq!(leakage, 7.0 / 1024.0);
+        assert_eq!(
+            projector.project_and_check(&raw, &a, limit),
+            Err(WeightsError::AnchorLeakageExceeded {
+                observed: 8.0 / 1024.0,
+                required: limit,
+            })
+        );
+    }
+
+    #[test]
+    fn batch_boundary_identity() {
+        let rows = [vec![1.0], vec![8.0]];
+        let split = |at: usize| {
+            let mut bank = AnchorBank::new(1);
+            bank.push_batch("repeat", &rows[..at]).unwrap();
+            bank.push_batch("repeat", &rows[at..]).unwrap();
+            bank
+        };
+        let bank = split(1);
+        for other in [split(0), split(2)] {
+            assert_eq!(bank.samples(), other.samples());
+            assert_eq!(bank.batch_labels, other.batch_labels);
+            assert_ne!(bank.digest_hex(), other.digest_hex());
+        }
+        assert_ne!(
+            scalar_bank(&[1.0, 8.0]).digest_hex(),
+            scalar_bank(&[8.0, 1.0]).digest_hex()
+        );
+    }
+
+    #[test]
+    fn signed_zero_roundtrip() {
+        let positive = scalar_bank(&[0.0, 1.0]);
+        let negative = scalar_bank(&[-0.0, 1.0]);
+        negative.verify_digest(&positive.digest_hex()).unwrap();
+        // The next finite value squares to zero. It must still change the sample identity.
+        let tiny = scalar_bank(&[f64::from_bits(1), 1.0]);
+        assert_eq!(tiny.gram_sum, positive.gram_sum);
+        assert_ne!(tiny.digest_hex(), positive.digest_hex());
+    }
+
+    #[test]
+    fn failed_append_preserves_identity() {
+        let original = scalar_bank(&[1.0, 8.0]);
+        for bad in [
+            vec![],
+            vec![f64::NAN],
+            vec![f64::INFINITY],
+            vec![f64::NEG_INFINITY],
+        ] {
+            let mut bank = original.clone();
+            assert!(bank.push_batch("invalid", &[vec![3.0], bad]).is_err());
+            assert_eq!(bank, original);
+            bank.verify_digest(&original.digest_hex()).unwrap();
+        }
+    }
 
     #[test]
     fn anchor_bank_push_batch_is_atomic_on_mid_batch_error() {

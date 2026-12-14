@@ -10,11 +10,13 @@
 
 pub mod complete;
 pub mod exposure;
+pub mod frontier_sensors;
 pub mod funding;
 pub mod plan_time;
 pub mod printout;
 pub mod schema;
 pub mod stance;
+pub mod tactile_arrays;
 pub mod validate;
 
 use std::env;

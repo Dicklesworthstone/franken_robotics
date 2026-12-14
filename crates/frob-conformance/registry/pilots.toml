@@ -1516,4 +1516,34 @@ fallback = { ships = "full-replay forks, exact and with no dependency tracking",
 cost = { cpu_core_h = "0.5", gpu_h = "0", wall_h = "0.5", envelope = "default" }
 tool = { name = "tools/pilots/farfield", pin = "N19c-33-v1", site = "host" }
 integrated_gate = "GATE-HAB-15"
-status = "registered"
+status = "falsifier-holds"
+
+[[pilot.result]]
+date = "2026-12-13"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:14c1ba099a7ff076bb7b9290a840b51f12a74ee7a86b245f7f020f5c912fa799"
+site = "host"
+environment = "Linux x86_64 (ts1, ThinkStation); rustc nightly-2026-08-31; standalone exact-integer 256x256-tile (16x16 cells/tile, 1024 B/tile) binary tools/pilots/farfield with blake3 1.8.7 SIMD"
+commands = ["cargo clippy --locked --offline --manifest-path tools/pilots/farfield/Cargo.toml --all-targets -- -D warnings", "cargo test --locked --offline --release --manifest-path tools/pilots/farfield/Cargo.toml --test tests -- --nocapture", "cargo run --locked --offline --release --manifest-path tools/pilots/farfield/Cargo.toml -- --protocol docs/pilots/habitat-farfield.md --cxh-c tools/pilots/farfield/fixtures/cxh-c.toml --seed 0x5eed0F21"]
+values = [
+  { name = "two_room_dry_pooled_a", observed = "0.940725", expected = "upper bound near 1 (no rigid-body solve; median 0.941391, range [0.917302, 0.946764])", kind = "measurement" },
+  { name = "two_room_dry_pooled_d", observed = "0.00035094", expected = "<= 0.0421 (45998/131072000; median 0.000421, max 0.000449)", kind = "falsifier-check" },
+  { name = "two_room_dry_pooled_b", observed = "0.305001", expected = "<= 0.0500 (median 0.306414, range [0.239146, 0.331007]; FALSIFIER FIRED)", kind = "falsifier-check" },
+  { name = "two_room_wet_pooled_a", observed = "0.939820", expected = "upper bound near 1 (median 0.940244, range [0.928701, 0.942081])", kind = "measurement" },
+  { name = "two_room_wet_pooled_d", observed = "0.00035094", expected = "<= 0.0421 (45998/131072000; identical to dry-room proving 100% reuse of actively spreading Room 2 spill)", kind = "falsifier-check" },
+  { name = "two_room_wet_pooled_b", observed = "0.301789", expected = "<= 0.0500 (median 0.302819, range [0.290647, 0.314698]; FALSIFIER FIRED)", kind = "falsifier-check" },
+  { name = "open_plan_pooled_d", observed = "0.00043372", expected = "reported beside two-room (56849/131072000; +23.6% vs two-room once wall removed)", kind = "measurement" },
+  { name = "open_plan_pooled_b", observed = "0.298946", expected = "reported beside two-room (median 0.302595)", kind = "measurement" },
+  { name = "total_digest_mismatches", observed = "0", expected = "0 across 393216000 tile digests (3 variants x 100 forks x 20 substeps x 65536 tiles)", kind = "falsifier-check" },
+  { name = "total_cone_violations", observed = "0", expected = "0 (dirty set strictly inside exact stencil cone at every substep)", kind = "known-answer" },
+  { name = "peak_store_bytes", observed = "8200288", expected = "<= 17179869184 (7.82 MiB vs 16 GiB E0 limit)", kind = "measurement" },
+  { name = "null_fork_dirty_updates", observed = "0", expected = "0", kind = "known-answer" },
+  { name = "control_key_without_events", observed = "mismatches=4 (caught=true, exit=1)", expected = "mismatches > 0", kind = "negative-control" },
+  { name = "control_recompute_flags", observed = "content_dirty=1 vs planted_dirty=146 (caught=true, exit=1)", expected = "planted_dirty > content_dirty", kind = "negative-control" },
+  { name = "control_key_without_stencil", observed = "mismatches=47 (caught=true, exit=1)", expected = "mismatches > 0", kind = "negative-control" },
+  { name = "counterexample_cxh_c", observed = "rejected (cost_floor=0.81, ceiling_factor=1.23)", expected = "rejected naming a=0.20 and a >= 0.8 field-tile rule", kind = "counterexample" },
+]
+verdict = "falsifier-holds"
+limits = ["Bookkeeping falsifier clause b <= 5% fired honestly on both two-room variants (two-room-dry b = 30.50%, two-room-wet b = 30.18%, pooled b = 30.34% > 5.0%), while dirty fraction d = 0.0351% <= 4.21%, digest mismatches = 0 across 393,216,000 tile comparisons, cone violations = 0, and all negative controls + CXH-C passed.", "Root cause measured directly: even with AVX2 SIMD blake3, forming a 232-byte TileKey and looking up a HashMap for all 65,536 tiles on every substep costs ~30% of the dense 16x16 integer thin-film update time, capping speedup at ~2.78x regardless of how small d is unless bookkeeping is made hierarchical or amortized over a much heavier per-tile kernel.", "Consequence per N19c-33 and KILL-FARFIELD stage A (N19cp1-02): far-field tile reuse is not funded in its current per-tile keying form; N19c-34..N19c-36 remain blocked and KILL-FARFIELD stage A records fallback (full-replay forks, exact and with no dependency tracking).", "Pilot a (~0.94) is an upper bound because no rigid-body, contact, sensor, or controller solve runs here; a robot in one room with a small film patch has a small a where no dirty fraction helps."]
+receipt = "blake3:165c381a1839ca2f1769c18920f4656072b301aeeb8fe788a0d7f427920b22dd"
+synthetic = true

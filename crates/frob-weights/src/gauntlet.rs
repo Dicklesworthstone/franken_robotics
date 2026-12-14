@@ -256,6 +256,8 @@ pub struct GauntletEvalReport {
 pub struct PromotionReport {
     pub patch_id: PatchId,
     pub weight_id: WeightId,
+    /// The v2 sample identity after appending the repaired activations.
+    /// Rebuild in order and use `AnchorBank::verify_digest` to check it.
     pub anchor_bank_digest: String,
     pub lineage_merkle_root: String,
     pub cert_bundle_json: String,
@@ -660,7 +662,8 @@ pub fn promote_gauntlet(
         implementation: "owner:UWSP-04".to_owned(),
         passed: true,
         detail: format!("anchor_bank_digest={anchor_bank_digest}"),
-        receipt_digest: stage_receipt(5, "UWSP-04", false),
+        // Only the receipt, not the detail field, is serialized in the bundle.
+        receipt_digest: anchor_bank_digest.clone(),
     });
 
     let interim = stages.iter().any(|s| s.implementation == "interim");
@@ -857,6 +860,30 @@ mod tests {
             replay_probe: vec![1.0, -0.5, 0.25],
             sealed_held_out_digest: "d".repeat(64),
         }
+    }
+
+    #[test]
+    fn promotion_receipt_binds_post_append_samples() {
+        let req = sample_req();
+        let eval = evaluate_gauntlet(&req).unwrap();
+        let promote = |rows: &[Vec<f64>]| {
+            let mut bank = AnchorBank::new(1);
+            let report = promote_gauntlet(&req, &eval, &mut bank, rows).unwrap();
+            bank.verify_digest(&report.anchor_bank_digest).unwrap();
+            let last = report.stages.last().unwrap();
+            assert_eq!(last.stage, 5);
+            assert_eq!(last.receipt_digest, report.anchor_bank_digest);
+            assert!(report.cert_bundle_json.contains(&format!(
+                "\"receipt_digest\":\"{}\",\"stage\":5",
+                report.anchor_bank_digest
+            )));
+            report
+        };
+        let original = promote(&[vec![1.0], vec![8.0]]);
+        let other = promote(&[vec![4.0], vec![7.0]]);
+        assert_eq!(original.lineage_merkle_root, other.lineage_merkle_root);
+        assert_ne!(original.anchor_bank_digest, other.anchor_bank_digest);
+        assert_ne!(original.cert_blake3, other.cert_blake3);
     }
 
     #[test]

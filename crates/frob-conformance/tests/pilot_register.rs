@@ -3553,3 +3553,73 @@ fn lifecycle_pilot_registered_before_result() {
         .expect("read committed lifecycle receipt");
     assert_eq!(hash_blob(&rcpt_bytes).to_hex(), rcpt_hex);
 }
+
+// ===========================================================================
+// N19c-33: PILOT-FARFIELD-01 far-field field reuse Moonshot pilot
+// ===========================================================================
+
+#[test]
+fn habitat_farfield_pilot_row_complete() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let gates = GateRegistry::load(&root).expect("load live registries/gates.toml");
+
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-FARFIELD-01")
+        .expect("PILOT-FARFIELD-01 must exist in pilots.toml");
+    assert_eq!(rec.bead, "N19c-33");
+    assert_eq!(rec.tier, PilotTier::M);
+    assert_eq!(rec.mechanism, "far-field field reuse across forks");
+    assert_eq!(rec.work_package, "WP-73");
+    assert_eq!(rec.fallback.kill_gate, "KILL-FARFIELD");
+    assert!(gates.is_kill_gate("KILL-FARFIELD"));
+    assert!(rec.falsifier.contains("4.21%"));
+    assert!(rec.falsifier.contains("5%"));
+    assert!(rec.falsifier.to_ascii_lowercase().contains("mismatch"));
+    assert!(!rec.ceiling.statement.trim().is_empty());
+    assert!(!rec.fallback.ships.trim().is_empty());
+
+    let proto_bytes =
+        fs::read(root.join(&rec.protocol.path)).expect("read habitat-farfield protocol file");
+    let expected_hex = rec
+        .protocol
+        .blake3
+        .strip_prefix("blake3:")
+        .unwrap_or(&rec.protocol.blake3);
+    assert_eq!(hash_blob(&proto_bytes).to_hex(), expected_hex);
+    assert!(
+        !rec.results.is_empty(),
+        "PILOT-FARFIELD-01 must carry a recorded result"
+    );
+}
+
+#[test]
+fn habitat_farfield_pilot_registered_before_result() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-FARFIELD-01")
+        .expect("PILOT-FARFIELD-01 must exist in pilots.toml");
+    assert!(!rec.results.is_empty(), "PILOT-FARFIELD-01 result missing");
+    let res = &rec.results[0];
+    assert_eq!(res.protocol_blake3, rec.protocol.blake3);
+    assert!(res.date >= rec.protocol.frozen);
+    let reg_seq: u64 = rec.protocol.ledger_seq.trim().parse().expect("reg seq");
+    let res_seq: u64 = res
+        .ledger_seq
+        .as_deref()
+        .expect("res seq")
+        .trim()
+        .parse()
+        .expect("res seq int");
+    assert!(res_seq > reg_seq);
+
+    let rcpt_hex = res.receipt.strip_prefix("blake3:").unwrap_or(&res.receipt);
+    let rcpt_bytes = fs::read(root.join(format!("receipts/pilots/{rcpt_hex}.json")))
+        .expect("read committed habitat-farfield receipt");
+    assert_eq!(hash_blob(&rcpt_bytes).to_hex(), rcpt_hex);
+}

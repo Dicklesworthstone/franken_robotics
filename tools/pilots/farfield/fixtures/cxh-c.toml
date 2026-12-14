@@ -1,0 +1,16 @@
+# Synthetic counterexample CXH-C (N19-CX, planted input N19c-33:cxh-c).
+# Whole-world fork-reuse claim outside the a >= 0.8 living-field regime.
+
+schema = "frob.farfield.claim/1"
+id = "CXH-C"
+plant = "N19c-33:cxh-c"
+synthetic = true
+scope = "whole-world"
+claim = "a fork recomputes only what its change touches"
+claimed_factor = 10.0
+field_share_a = 0.20
+bookkeeping_b = 0.01
+dirty_fraction_d = 0.0
+expected_cost_floor = 0.81
+expected_ceiling_factor = 1.23
+min_admitted_field_share_a = 0.80

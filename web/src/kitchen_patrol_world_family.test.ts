@@ -176,11 +176,26 @@ test('an unseeded patrol preserves 128 physical ticks of both the drive and the 
   f.addRobot('optimus');
   expect(f.initializeNativeMechanics()).toBe(true);
   const drive = createHash('sha256'), world = createHash('sha256');
-  for (let tick=0;tick<128;tick++) {
+  // The drive archived at dcc74446 (e6afc9d9…) projected the courier's forward speed through
+  // the inverse rotation. Correcting its lateral sign first changes the native input at tick 2.
+  // Keep the old positions at peak separation (1.516 mm for the courier, 0.055 mm for its
+  // nearby peer) as independent bounds on the new trace. The other three robots replay exactly.
+  for (let tick=1;tick<=128;tick++) {
     const state = f.step(1/32,{collision_risk:0,steering_rad:0,accel_mps2:0,speed_mps:.72,source:'neutral',frame_seq:0,latency_ms:0});
     drive.update(JSON.stringify(state));
+    for (const robot of state.robots) expect(robot.mechanics.contact.bumper_force_n).toBe(0);
+    if (tick === 66) {
+      const courier = state.robots.find(r => r.id === 'omni-courier-01')!.pose_blender_m;
+      const dx = courier.x - 7.157950328817131;
+      expect(dx).toBeGreaterThan(0); // the corrected approach passes east of the old one
+      expect(Math.hypot(dx, courier.y - 9.592669397717286)).toBeLessThan(.002);
+    }
+    if (tick === 128) {
+      const peer = state.robots.find(r => r.id === 'optimus-01')!.pose_blender_m;
+      expect(Math.hypot(peer.x - 7.133145713075949, peer.y - 6.985353587118766)).toBeLessThan(.0001);
+    }
   }
-  expect(drive.digest('hex')).toBe('e6afc9d977fcabba11916544f37c6647c1f9049a79cc529de033aa2e7746b720');
+  expect(drive.digest('hex')).toBe('ee8fd57f35830d96ebf6f7f3b0a843675be1d290825ba7e97027bab7805bd081');
   // Replay the exact pre-hull collider input that produced the archived physical trace.
   const urdf = await Bun.file(new URL('../../apps/kitchen_world_wasm/tests/fixtures/g1-boxes.urdf',import.meta.url)).text();
   expect(createHash('sha256').update(urdf).digest('hex')).toBe('7fc370339a8b7d74735961c8f54d5bf5156ff3166c3b7d2325ff069b4022170f');

@@ -495,6 +495,13 @@ const QUAD_HEIGHT_SETTLE_S: f64 = 0.5;
 /// Creep order: hind left, fore left, hind right, fore right (feet are fore left, fore right, hind left, hind right).
 const CREEP: [usize; 4] = [2, 0, 3, 1];
 
+/// The most one crawl onto a place turns the arm-dog [rad]. A place turned farther from its heading is reached in
+/// passes, each laying its four footholds at most this far round from where the body heads as the pass starts (its feet
+/// stay under it). Every foothold laid at once on a place turned 1.2 rad, the swinging fore left foot came down across
+/// the fore right, their shanks met, and it fell carrying the macaroni (world shift seeds 118 and 124); turned 0.8 rad,
+/// natively, its legs did not touch.
+const CRAWL_TURN_MAX: f64 = 0.6;
+
 #[derive(Clone, Debug)]
 struct Quad {
     stance: [bool; 4],
@@ -505,6 +512,9 @@ struct Quad {
     crawl: Option<Crawl>,
     /// How many times each foot has been stepped in this crawl onto a place.
     crawl_tries: [u8; 4],
+    /// While a crawl turns less than its place does (`CRAWL_TURN_MAX`): the place, and the heading its footholds are
+    /// laid at, kept for the whole pass (the body turns under it).
+    crawl_yaw: Option<([f64; 3], f64)>,
     hold: [f64; 2],
     /// Forward speed filtered over 0.8 s and the integral of its excess over the command, as for the humanoids
     /// (negative: a shortfall being made up).
@@ -1509,6 +1519,7 @@ impl Controller {
                     step: None,
                     crawl: None,
                     crawl_tries: [0; 4],
+                    crawl_yaw: None,
                     hold: [com[0], com[1]],
                     v_walk: 0.0,
                     v_over: 0.0,
@@ -2918,8 +2929,31 @@ impl Controller {
                 let v_des = mv(&heading, [vx_eff, self.cmd[1], 0.0]);
                 // A place to stand, when no velocity is commanded: the footholds about it, and whether any foot is not
                 // yet on its own (then it keeps stepping, pair by pair, onto them).
+                // Its heading: the place's, or turned farther than `CRAWL_TURN_MAX` from the body's, that far round.
+                if g.crawl.is_none()
+                    || g.crawl_yaw
+                        .is_some_and(|(place, _)| self.stance_target != Some(place))
+                {
+                    g.crawl_yaw = None;
+                }
+                let foot_yaw: Option<(f64, bool)> =
+                    self.stance_target.map(|[_, _, yaw]| match g.crawl_yaw {
+                        Some((_, held)) => (held, true),
+                        None => {
+                            let e = wrap(yaw - base_yaw);
+                            if e.abs() > CRAWL_TURN_MAX {
+                                (wrap(base_yaw + CRAWL_TURN_MAX.copysign(e)), true)
+                            } else {
+                                (yaw, false)
+                            }
+                        }
+                    });
+                let place = self
+                    .stance_target
+                    .zip(foot_yaw)
+                    .map(|([x, y, _], (yaw, _))| [x, y, yaw]);
                 let footholds: Option<[[f64; 2]; 4]> = if moving { None } else {
-                    self.stance_target.map(|[x, y, yaw]| {
+                    place.map(|[x, y, yaw]| {
                         let mean = [0, 1].map(|k| g.nominal.iter().map(|n| n[k]).sum::<f64>() / 4.0);
                         let ro = mv(&rz(yaw), [rest_off[0], rest_off[1], 0.0]);
                         let (x, y) = (x - ro[0], y - ro[1]);
@@ -3172,7 +3206,7 @@ impl Controller {
                 // theirs are passed over, and each is stepped at most four times in a crawl (a foot that lands 13 mm off its
                 // foothold twice had the arm-dog re-stepping it at its dock for as long as it stood there); when all
                 // are, it stands with the centre of mass where the stance has it.
-                if let (true, Some(f), Some([_, _, yaw])) = (crawling, footholds, self.stance_target) {
+                if let (true, Some(f), Some((yaw, turn_capped))) = (crawling, footholds, foot_yaw) {
                     let mean = [0, 1].map(|k| g.nominal.iter().map(|n| n[k]).sum::<f64>() / 4.0);
                     let m = mv(&rz(yaw), [mean[0], mean[1], 0.0]);
                     if g.crawl.is_none() {
@@ -3204,6 +3238,10 @@ impl Controller {
                         if let Some(c) = &g.crawl {
                             g.crawl_tries[CREEP[c.leg]] += 1;
                         }
+                        let target = self
+                            .stance_target
+                            .expect("footholds come from a stance target");
+                        g.crawl_yaw = (turn_capped && g.crawl.is_some()).then_some((target, yaw));
                     }
                     // The body turns to the place's heading as the feet do.
                     self.yaw_ref = wrap(self.yaw_ref + wrap(yaw - self.yaw_ref).clamp(-0.4 * dt, 0.4 * dt));

@@ -497,6 +497,79 @@ fn the_quad_arm_steps_onto_a_place_to_stand() {
     steps_onto_places("quad-arm");
 }
 
+/// The arm-dog crawls onto a place turned far from its heading, carrying in its folded arm. Every foothold laid at once,
+/// turned 1.1 rad its swinging fore left foot came down across the fore right, their shanks met and it fell (world shift
+/// seeds 118 and 124, the macaroni carried onto the pasta station turned 1.2 rad); so each crawl turns it 0.6 rad at
+/// most. None of its links may bear on another, and it stands on its place, square to it.
+#[test]
+fn the_quad_arm_crawls_round_onto_a_place_turned_far() {
+    let name = "quad-arm";
+    // Its arm as it carried the macaroni (seed 124, world step 7150).
+    let arm = [
+        "arm.shoulder.yaw",
+        "arm.shoulder.pitch",
+        "arm.elbow.pitch",
+        "arm.elbow.roll",
+        "arm.wrist.pitch",
+        "arm.wrist.roll",
+        "arm.jaw",
+    ];
+    let carry = [0.102, 2.151, -1.881, 0.0, -0.27, 0.0, 0.226];
+    let wrap = |a: f64| {
+        (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
+    };
+    for (dyaw, kg) in [(-1.2, 1.15), (1.2, 1.15), (-1.1, 0.0), (1.6, 0.0)] {
+        let (mut w, mut c) = settled(name);
+        let links = w.owner_links(name).expect("links");
+        let names = w.link_names().expect("names");
+        c.set_joint_posture(&arm, &carry).expect("posture");
+        if kg > 0.0 {
+            hold(&mut w, &mut c, 0, kg);
+        }
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 2.0).unwrap();
+        let (p0, yaw0, _) = base(&mut w, name);
+        let st0 = c.telemetry.station;
+        let target = [st0[0] + 0.05, st0[1], yaw0 + dyaw];
+        c.set_stance_target(Some(target));
+        let mut t = 0.0;
+        while t < 25.0 {
+            step_controlled(&mut w, std::slice::from_mut(&mut c), CONTROL_DT).unwrap();
+            t += CONTROL_DT;
+            let own = |l: i64| usize::try_from(l).is_ok_and(|l| links.contains(&l));
+            let touching = w
+                .contacts()
+                .iter()
+                .find(|k| own(k.link_a) && own(k.link_b) && k.force[0].abs() > 0.5)
+                .map(|k| (k.link_a, k.link_b, k.force[0]));
+            if let Some((a, b, n)) = touching {
+                let (a, b) = (&names[a as usize], &names[b as usize]);
+                panic!(
+                    "{name} turning {dyaw} rad onto its place: {a} bore on {b} ({n:.1} N) at {t:.2} s"
+                );
+            }
+            assert!(
+                upright(&mut w, name, p0[2]),
+                "{name} fell turning {dyaw} rad onto its place, {t:.2} s in"
+            );
+        }
+        let (_, yaw, _) = base(&mut w, name);
+        let st = c.telemetry.station;
+        let off = (st[0] - target[0]).hypot(st[1] - target[1]);
+        println!(
+            "{name} turned {dyaw} rad onto its place carrying {kg} kg: standing {:.1} mm off, \
+             heading {:.1} mrad off, steps {}",
+            off * 1e3,
+            wrap(yaw - target[2]) * 1e3,
+            c.telemetry.steps_taken
+        );
+        let what = format!("{name} turned {dyaw} rad onto its place carrying {kg} kg");
+        golden(&mut w, &what);
+        assert!(off < 0.012, "standing {:.1} mm off its place", off * 1e3);
+        let heading = wrap(yaw - target[2]);
+        assert!(heading.abs() < 0.05, "heading {heading:.3} rad off");
+    }
+}
+
 #[test]
 fn spot_steps_onto_a_place_to_stand() {
     steps_onto_places("spot");

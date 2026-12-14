@@ -7,6 +7,7 @@
   "properties": {
     "weight": {"type": "string", "minLength": 1, "description": "Parent SafeTensors checkpoint path."},
     "patches": {"type": "string", "minLength": 1, "description": "Comma-separated list of JSON surgical patch spec paths."},
+    "anchor_bank": {"type": "string", "minLength": 1, "description": "Shared weights.patch bank JSON. Required for any spec with anchor_bank_digest. Checks the combined effect of one action head and additive residual slots against the tightest max_anchor_leakage."},
     "out": {"type": "string", "minLength": 1, "description": "Optional output path for composed SafeTensors checkpoint."},
     "max_cosine": {"type": "string", "minLength": 1, "description": "Maximum allowed trigger cosine overlap before FROB-REF-506."}
   },

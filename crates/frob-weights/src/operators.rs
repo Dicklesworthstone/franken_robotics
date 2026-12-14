@@ -584,6 +584,10 @@ pub struct WeightPatch {
     pub ulp_reports: Vec<UlpFidelityReport>,
     /// Identity of the ordered bank actually checked, absent for unmeasured edits.
     pub anchor_bank_digest: Option<Blake3>,
+    // Retain the bound through nested composition. Never infer an allowed
+    // deviation from the (usually much smaller) measured maximum.
+    anchor_limit: Option<f64>,
+    constituents: Option<Vec<PatchId>>,
     /// Larger of the requested and stored effects on that bank.
     pub max_anchor_leakage: f64,
     pub symmetry_defect: f64,
@@ -608,7 +612,111 @@ fn edit_id(
     PatchId::from_hex_str(&hash)
 }
 
+fn composition_id(
+    parent: &WeightId,
+    patched: &WeightId,
+    members: &[PatchId],
+    bank: Option<Blake3>,
+) -> Result<PatchId, WeightsError> {
+    let mut preimage = format!("{parent}:{patched}:{}", members.len());
+    let domain = if let Some(id) = bank {
+        preimage.push(':');
+        preimage.push_str(&id.to_hex());
+        for member in members {
+            preimage.push(':');
+            preimage.push_str(member.as_str());
+        }
+        "frob.weightpatch.compose.anchored/1"
+    } else {
+        // Preserve historical unmeasured composition IDs.
+        "frob.weightpatch.compose/1"
+    };
+    PatchId::from_hex_str(&domain_hash_hex(domain, preimage.as_bytes()))
+}
+
 impl WeightPatch {
+    // Measure the joint action per row, since different slots can reinforce
+    // or cancel each other. Decode the f32 slots once, outside the row loop.
+    fn combined_leakage(
+        &self,
+        parent: &SafeTensorsArchive,
+        composed: &SafeTensorsArchive,
+        bank: &AnchorBank,
+        limit: f64,
+    ) -> Result<f64, WeightsError> {
+        if self.tensor_deltas.len() > 1 {
+            return Err(WeightsError::ShapeMismatch {
+                context: "protected composition requires a common action head".to_owned(),
+                expected: vec![1],
+                observed: vec![self.tensor_deltas.len()],
+            });
+        }
+        let mut slots = Vec::new();
+        for (key, weights) in &self.appended_tensors {
+            let Some(slot) = key.strip_suffix(".trigger_weight") else { continue };
+            let field = |suffix: &str| {
+                self.appended_tensors.get(&format!("{slot}.{suffix}")).ok_or_else(|| {
+                    WeightsError::DigestMismatch {
+                        context: slot.to_owned(), expected: suffix.to_owned(), observed: "missing".to_owned(),
+                    }
+                })
+            };
+            let biases = field("trigger_bias")?.to_f64_vec()?;
+            let actions = field("action_delta")?;
+            let triggers = Matrix::from_vec(biases.len(), bank.dim, weights.to_f64_vec()?)?;
+            let outputs = Matrix::from_vec(actions.shape.first().copied().unwrap_or(0), biases.len(), actions.to_f64_vec()?)?;
+            slots.push((slot, triggers, biases, outputs));
+        }
+        if slots.len() * 3 != self.appended_tensors.len() {
+            return Err(WeightsError::ShapeMismatch {
+                context: "protected residual slot fields".to_owned(),
+                expected: vec![slots.len() * 3],
+                observed: vec![self.appended_tensors.len()],
+            });
+        }
+        let measure = |linear: Option<&Matrix>| {
+            bank.check_leakage(limit, |z| {
+                let mut total = linear.map(|m| m.mul_vec(z)).transpose()?;
+                for (name, weights, biases, actions) in &slots {
+                    let effect = residual_effect(name, weights, biases, actions, z)?;
+                    let sum = total.get_or_insert_with(|| vec![0.0; effect.len()]);
+                    if sum.len() != effect.len() {
+                        return Err(WeightsError::ShapeMismatch {
+                            context: format!("residual action width for {name}"),
+                            expected: vec![sum.len()],
+                            observed: vec![effect.len()],
+                        });
+                    }
+                    for (x, change) in sum.iter_mut().zip(effect) {
+                        *x += change;
+                    }
+                }
+                Ok(total.unwrap_or_default())
+            })
+        };
+        let Some((name, (shape, _, delta))) = self.tensor_deltas.first_key_value() else {
+            return measure(None);
+        };
+        let [rows, cols] = shape.as_slice() else {
+            return Err(WeightsError::ShapeMismatch {
+                context: "protected action head rank".to_owned(),
+                expected: vec![2], observed: vec![shape.len()],
+            });
+        };
+        let mut linear = Matrix::from_vec(*rows, *cols, delta.clone())?;
+        let requested = measure(Some(&linear))?;
+        let before = parent.tensors[name].to_f64_vec()?;
+        let after = composed.tensors[name].to_f64_vec()?;
+        for ((x, b), a) in linear.data.iter_mut().zip(before).zip(after) {
+            *x = a - b;
+        }
+        if &linear.data == delta {
+            Ok(requested)
+        } else {
+            Ok(requested.max(measure(Some(&linear))?))
+        }
+    }
+
     /// Check both the samples and their binding to this particular patch.
     pub fn verify_anchor_bank(&self, bank: &AnchorBank) -> Result<(), WeightsError> {
         let observed = bank.sample_digest();
@@ -625,13 +733,18 @@ impl WeightPatch {
     }
 
     fn verify_edit_id(&self) -> Result<(), WeightsError> {
-        let observed = edit_id(
-            &self.parent_weight_id,
-            &self.patched_weight_id,
-            &self.operator_kind,
-            self.params_modified,
-            self.anchor_bank_digest,
-        )?;
+        let observed = match &self.constituents {
+            Some(ids) if self.operator_kind == "Composed" => composition_id(
+                &self.parent_weight_id, &self.patched_weight_id, ids, self.anchor_bank_digest,
+            )?,
+            _ => edit_id(
+                &self.parent_weight_id,
+                &self.patched_weight_id,
+                &self.operator_kind,
+                self.params_modified,
+                self.anchor_bank_digest,
+            )?,
+        };
         if self.patch_id != observed {
             return Err(WeightsError::DigestMismatch {
                 context: "weight patch anchor binding".to_owned(),
@@ -654,14 +767,15 @@ impl WeightPatch {
     /// Encode this patch as a canonical SafeTensors `.fwpatch` binary carrying `frob.weightpatch/1`,
     /// `frob.digests/1`, and constant-`false` `frob.authorization/1`.
     pub fn to_safetensors_bytes(&self) -> Result<Vec<u8>, WeightsError> {
-        if self.operator_kind != "Composed" || self.anchor_bank_digest.is_some() {
-            self.verify_edit_id()?;
-        }
+        self.verify_edit_id()?;
         let mut tensors = BTreeMap::new();
         for (name, (shape, dtype, delta)) in &self.tensor_deltas {
+            // Projection checked round(parent + delta). Rounding the delta
+            // separately can replay a different checkpoint at an ULP boundary.
+            let encoding = if self.anchor_bank_digest.is_some() { TensorDtype::F64 } else { *dtype };
             tensors.insert(
                 format!("delta.{name}"),
-                TensorData::from_f64(shape.clone(), delta, *dtype)?,
+                TensorData::from_f64(shape.clone(), delta, encoding)?,
             );
         }
         for (name, data) in &self.appended_tensors {
@@ -671,10 +785,14 @@ impl WeightPatch {
         let anchor = self.anchor_bank_digest.map_or_else(String::new, |id| {
             format!(r#""anchor_bank_digest":"{}","#, id.to_hex())
         });
+        let members = self.constituents.as_ref().map_or_else(String::new, |ids| {
+            let list = ids.iter().map(|id| format!(r#""{id}""#)).collect::<Vec<_>>();
+            format!(r#""constituent_patch_ids":[{}],"#, list.join(","))
+        });
         metadata.insert(
             "frob.weightpatch/1".to_owned(),
             format!(
-                r#"{{{anchor}"operator_kind":"{}","params_modified":{},"params_total":{},"parent_weight_id":"{}","patch_id":"{}","patched_weight_id":"{}"}}"#,
+                r#"{{{anchor}{members}"operator_kind":"{}","params_modified":{},"params_total":{},"parent_weight_id":"{}","patch_id":"{}","patched_weight_id":"{}"}}"#,
                 self.operator_kind,
                 self.params_modified,
                 self.params_total,
@@ -700,6 +818,27 @@ pub struct PatchContext<'a> {
     pub cosmetic_failure_twins: Option<&'a [Vec<f64>]>,
     pub physical_safe_twins: Option<&'a [Vec<f64>]>,
     pub min_cosmetic_margin: f64,
+}
+
+fn residual_effect(
+    name: &str,
+    weights: &Matrix,
+    biases: &[f64],
+    actions: &Matrix,
+    z: &[f64],
+) -> Result<Vec<f64>, WeightsError> {
+    let mut hidden = weights.mul_vec(z)?;
+    for (h, bias) in hidden.iter_mut().zip(biases) {
+        let pre = *h + bias;
+        // ReLU's max(0) would hide NaN and negative overflow.
+        if !pre.is_finite() {
+            return Err(WeightsError::NonFinite {
+                context: format!("SafeResidualSlot `{name}` preactivation"),
+            });
+        }
+        *h = pre.max(0.0);
+    }
+    actions.mul_vec(&hidden)
 }
 
 /// Apply one typed `SurgicalOperator` onto `parent`.
@@ -993,20 +1132,7 @@ pub fn apply_surgical_patch(
             if let Some(bank) = ctx.anchor_bank {
                 let measure = |weights: &Matrix, biases: &[f64], actions: &Matrix| {
                     bank.check_leakage(ctx.max_anchor_leakage, |z| {
-                        let mut hidden = weights.mul_vec(z)?;
-                        for (h, bias) in hidden.iter_mut().zip(biases) {
-                            let pre = *h + bias;
-                            // ReLU's max(0) would hide NaN and negative overflow.
-                            if !pre.is_finite() {
-                                return Err(WeightsError::NonFinite {
-                                    context: format!(
-                                        "SafeResidualSlot `{slot_name}` preactivation"
-                                    ),
-                                });
-                            }
-                            *h = pre.max(0.0);
-                        }
-                        actions.mul_vec(&hidden)
+                        residual_effect(slot_name, weights, biases, actions, z)
                     })
                 };
                 let requested = measure(trigger_weights, trigger_biases, action_deltas)?;
@@ -1286,6 +1412,8 @@ pub fn apply_surgical_patch(
         frobenius_norm_delta,
         ulp_reports,
         anchor_bank_digest,
+        anchor_limit: anchor_bank_digest.map(|_| ctx.max_anchor_leakage),
+        constituents: None,
         max_anchor_leakage,
         symmetry_defect,
     };
@@ -1306,6 +1434,10 @@ fn operator_name(op: &SurgicalOperator) -> &'static str {
 /// Compute the maximum pairwise absolute cosine overlap across overlapping tensor deltas
 /// (and `1.0` if two patches collide on an appended tensor name) in `patches`.
 pub fn max_pairwise_cosine_overlap(patches: &[WeightPatch]) -> Result<f64, WeightsError> {
+    check_pairwise_overlap(patches, 1.0)
+}
+
+fn check_pairwise_overlap(patches: &[WeightPatch], threshold: f64) -> Result<f64, WeightsError> {
     let mut worst = 0.0_f64;
     for i in 0..patches.len() {
         for j in (i + 1)..patches.len() {
@@ -1318,16 +1450,17 @@ pub fn max_pairwise_cosine_overlap(patches: &[WeightPatch]) -> Result<f64, Weigh
                             observed: sj.clone(),
                         });
                     }
-                    let dot: f64 = di.iter().zip(dj.iter()).map(|(a, b)| a * b).sum();
-                    let ni = di.iter().map(|a| a * a).sum::<f64>().sqrt();
-                    let nj = dj.iter().map(|b| b * b).sum::<f64>().sqrt();
-                    if !dot.is_finite() || !ni.is_finite() || !nj.is_finite() {
+                    // Normalize before multiplying. Squaring a small edit can
+                    // otherwise make two parallel, nonzero edits look disjoint.
+                    let ni = di.iter().copied().fold(0.0_f64, f64::hypot);
+                    let nj = dj.iter().copied().fold(0.0_f64, f64::hypot);
+                    if !ni.is_finite() || !nj.is_finite() {
                         return Err(WeightsError::NonFinite {
                             context: format!("compose_patches overlap for `{name}`"),
                         });
                     }
                     if ni > 0.0 && nj > 0.0 {
-                        let raw_cos = (dot / (ni * nj)).abs();
+                        let raw_cos = di.iter().zip(dj).map(|(a,b)| (a / ni) * (b / nj)).sum::<f64>().abs();
                         if !raw_cos.is_finite() {
                             return Err(WeightsError::NonFinite {
                                 context: format!("compose_patches cosine for `{name}`"),
@@ -1335,9 +1468,12 @@ pub fn max_pairwise_cosine_overlap(patches: &[WeightPatch]) -> Result<f64, Weigh
                         }
                         // Clamp IEEE-754 rounding overshoot (e.g. 1.0 + 2e-16 on parallel vectors) to 1.0.
                         let cos = raw_cos.min(1.0);
-                        if cos > worst {
-                            worst = cos;
+                        if cos > threshold {
+                            return Err(WeightsError::PatchConflictDetected {
+                                tensor: name.clone(), cosine_overlap: cos, threshold,
+                            });
                         }
+                        worst = worst.max(cos);
                     }
                 }
             }
@@ -1358,52 +1494,52 @@ pub fn compose_patches(
     patches: &[WeightPatch],
     max_cosine_overlap: f64,
 ) -> Result<(SafeTensorsArchive, WeightPatch), WeightsError> {
+    compose_patches_with_bank(parent, patches, max_cosine_overlap, None)
+}
+
+fn verify_stack(
+    parent_id: &WeightId,
+    patches: &[WeightPatch],
+    digest: Option<Blake3>,
+) -> Result<(), WeightsError> {
+    for patch in patches {
+        if &patch.parent_weight_id != parent_id {
+            return Err(WeightsError::DigestMismatch {
+                context: "patch parent".to_owned(),
+                expected: parent_id.to_string(),
+                observed: patch.parent_weight_id.to_string(),
+            });
+        }
+        if patch.anchor_bank_digest != digest {
+            return Err(WeightsError::DigestMismatch {
+                context: "stack protected samples".to_owned(),
+                expected: patch.anchor_bank_digest.map_or_else(|| "unbound".to_owned(), |id| id.to_hex()),
+                observed: digest.map_or_else(|| "unbound".to_owned(), |id| id.to_hex()),
+            });
+        }
+        patch.verify_edit_id()?;
+    }
+    Ok(())
+}
+
+/// Recheck the combined action on the original ordered samples. A stack uses
+/// one common action head and zero or more additive residual slots. A measured
+/// child requires its bank, even when no other edit touches the same tensor.
+pub fn compose_patches_with_bank(
+    parent: &SafeTensorsArchive,
+    patches: &[WeightPatch],
+    max_cosine_overlap: f64,
+    bank: Option<&AnchorBank>,
+) -> Result<(SafeTensorsArchive, WeightPatch), WeightsError> {
     if !max_cosine_overlap.is_finite() || max_cosine_overlap < 0.0 {
         return Err(WeightsError::NonFinite {
             context: "compose_patches max_cosine_overlap".to_owned(),
         });
     }
     let parent_id = parent.compute_weight_id();
-    // Pairwise conflict detection across overlapping tensor deltas (`FROB-REF-506`).
-    for i in 0..patches.len() {
-        for j in (i + 1)..patches.len() {
-            for (name, (si, dti, di)) in &patches[i].tensor_deltas {
-                if let Some((sj, dtj, dj)) = patches[j].tensor_deltas.get(name) {
-                    if si != sj || dti != dtj || di.len() != dj.len() {
-                        return Err(WeightsError::ShapeMismatch {
-                            context: format!("compose_patches incompatible delta for `{name}`"),
-                            expected: si.clone(),
-                            observed: sj.clone(),
-                        });
-                    }
-                    let dot: f64 = di.iter().zip(dj.iter()).map(|(a, b)| a * b).sum();
-                    let ni = di.iter().map(|a| a * a).sum::<f64>().sqrt();
-                    let nj = dj.iter().map(|b| b * b).sum::<f64>().sqrt();
-                    if !dot.is_finite() || !ni.is_finite() || !nj.is_finite() {
-                        return Err(WeightsError::NonFinite {
-                            context: format!("compose_patches overlap for `{name}`"),
-                        });
-                    }
-                    if ni > 0.0 && nj > 0.0 {
-                        let raw_cos = (dot / (ni * nj)).abs();
-                        if !raw_cos.is_finite() {
-                            return Err(WeightsError::NonFinite {
-                                context: format!("compose_patches cosine for `{name}`"),
-                            });
-                        }
-                        let cos = raw_cos.min(1.0);
-                        if cos > max_cosine_overlap {
-                            return Err(WeightsError::PatchConflictDetected {
-                                tensor: name.clone(),
-                                cosine_overlap: cos,
-                                threshold: max_cosine_overlap,
-                            });
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let anchor_bank_digest = bank.filter(|_| !patches.is_empty()).map(AnchorBank::sample_digest);
+    verify_stack(&parent_id, patches, anchor_bank_digest)?;
+    check_pairwise_overlap(patches, max_cosine_overlap)?;
 
     let mut composed = parent.clone();
     let mut combined_deltas: BTreeMap<String, (Vec<usize>, TensorDtype, Vec<f64>)> =
@@ -1475,19 +1611,11 @@ pub fn compose_patches(
     }
 
     let patched_id = composed.compute_weight_id();
-    let patch_hex = domain_hash_hex(
-        "frob.weightpatch.compose/1",
-        format!(
-            "{}:{}:{}",
-            parent_id.as_str(),
-            patched_id.as_str(),
-            patches.len()
-        )
-        .as_bytes(),
-    );
-    let patch_id = PatchId::from_hex_str(&patch_hex).expect("64 hex");
+    let members = patches.iter().map(|p| p.patch_id.clone()).collect::<Vec<_>>();
+    let patch_id = composition_id(&parent_id, &patched_id, &members, anchor_bank_digest)?;
+    let anchor_limit = patches.iter().filter_map(|p| p.anchor_limit).reduce(f64::min);
 
-    let summary = WeightPatch {
+    let mut summary = WeightPatch {
         patch_id,
         parent_weight_id: parent_id,
         patched_weight_id: patched_id,
@@ -1499,10 +1627,21 @@ pub fn compose_patches(
         params_total: composed.total_params(),
         frobenius_norm_delta,
         ulp_reports,
-        anchor_bank_digest: None,
+        anchor_bank_digest,
+        anchor_limit,
+        constituents: Some(members),
         max_anchor_leakage: 0.0,
         symmetry_defect: 0.0,
     };
+    if let (Some(bank), Some(limit)) = (bank, anchor_limit) {
+        summary.max_anchor_leakage = summary
+            .combined_leakage(parent, &composed, bank, limit)
+            .map_err(|err| match err {
+                WeightsError::AnchorLeakageExceeded { observed, required } =>
+                    WeightsError::AnchorConflict { index: patches.len() - 1, observed, required },
+                other => other,
+            })?;
+    }
     Ok((composed, summary))
 }
 
@@ -1519,6 +1658,20 @@ pub struct BisectResult {
 pub fn bisect_patches<F>(
     parent: &SafeTensorsArchive,
     patches: &[WeightPatch],
+    predicate: F,
+) -> Result<BisectResult, WeightsError>
+where
+    F: FnMut(&SafeTensorsArchive) -> bool,
+{
+    bisect_patches_with_bank(parent, patches, None, predicate)
+}
+
+/// Validate the entire stack before the first probe, including patches that
+/// binary search might skip, then remeasure each prefix and the excision.
+pub fn bisect_patches_with_bank<F>(
+    parent: &SafeTensorsArchive,
+    patches: &[WeightPatch],
+    bank: Option<&AnchorBank>,
     mut predicate: F,
 ) -> Result<BisectResult, WeightsError>
 where
@@ -1531,13 +1684,14 @@ where
             excision_restores_pass: true,
         });
     }
+    verify_stack(&parent.compute_weight_id(), patches, bank.map(AnchorBank::sample_digest))?;
     let mut lo = 0usize;
     let mut hi = patches.len();
     let mut evals = 0usize;
 
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        let (candidate, _) = compose_patches(parent, &patches[..=mid], 1.0)?;
+        let (candidate, _) = compose_patches_with_bank(parent, &patches[..=mid], 1.0, bank)?;
         evals += 1;
         if predicate(&candidate) {
             lo = mid + 1;
@@ -1560,7 +1714,7 @@ where
         .filter(|&(i, _)| i != lo)
         .map(|(_, p)| p.clone())
         .collect();
-    let (excised, _) = compose_patches(parent, &without_offender, 1.0)?;
+    let (excised, _) = compose_patches_with_bank(parent, &without_offender, 1.0, bank)?;
     evals += 1;
     let excision_restores_pass = predicate(&excised);
 

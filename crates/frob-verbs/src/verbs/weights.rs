@@ -22,7 +22,7 @@ use frob_weights::gauntlet::{
 use frob_weights::linalg::Matrix;
 use frob_weights::operators::{
     AnalyticalModuleKind, EditTargetScope, PatchContext, SurgicalOperator, WeightPatch,
-    apply_surgical_patch, bisect_patches, compose_patches, max_pairwise_cosine_overlap,
+    apply_surgical_patch, bisect_patches_with_bank, compose_patches_with_bank, max_pairwise_cosine_overlap,
 };
 use frob_weights::project::{
     AnchorBank, SymmetryMode, ackermann_c2_group, fit_procrustes_intertwiner,
@@ -129,6 +129,11 @@ fn weights_fault(err: WeightsError) -> HandlerFault {
         WeightsError::AnchorLeakageExceeded { observed, required } => (
             "/null_space/max_leakage".to_owned(),
             observed.to_string(),
+            format!("<={required}"),
+        ),
+        WeightsError::AnchorConflict { index, observed, required } => (
+            format!("/patches/{index}"),
+            format!("max_anchor_leakage={observed}"),
             format!("<={required}"),
         ),
         WeightsError::PatchConflictDetected {
@@ -905,11 +910,7 @@ fn dormant(
 
 /// A flat bank has the same initial batch at patch and promotion time.
 /// An optional pin belongs to the caller's spec, outside the supplied bank.
-fn load_anchor_bank(
-    path: &str,
-    spec: &Tree,
-    for_promotion: bool,
-) -> Result<AnchorBank, HandlerFault> {
+fn load_anchor_bank(path: &str, for_promotion: bool) -> Result<AnchorBank, HandlerFault> {
     let doc = load_json_tree(path, "anchor_bank")?;
     let samples = match doc.get("samples") {
         Some(node) => tree_f64_matrix_rows(node, "anchor_bank.samples")?,
@@ -972,13 +973,23 @@ fn load_anchor_bank(
         bank.push_batch("initial", &samples)
             .map_err(weights_fault)?;
     }
+    Ok(bank)
+}
+
+fn request_bank(req: &ResolvedRequest) -> Result<Option<AnchorBank>, HandlerFault> {
+    req.args.get("anchor_bank").and_then(Tree::as_str)
+        .map(|path| load_anchor_bank(path, false)).transpose()
+}
+
+fn verify_bank_pin(spec: &Tree, bank: Option<&AnchorBank>) -> Result<(), HandlerFault> {
     if let Some(pin) = spec.get("anchor_bank_digest") {
+        let bank = bank.ok_or_else(|| bad_arg("anchor_bank", "a pinned bank must be supplied"))?;
         let expected = pin
             .as_str()
             .ok_or_else(|| bad_arg("anchor_bank_digest", "expected a sample digest"))?;
         bank.verify_digest(expected).map_err(weights_fault)?;
     }
-    Ok(bank)
+    Ok(())
 }
 
 fn patch(
@@ -1003,17 +1014,7 @@ fn patch(
 
     let archive = load_archive(weight_path, "weight")?;
     let spec = load_json_tree(spec_path, "spec")?;
-    let operator = parse_operator(&spec)?;
-
-    let (target_scope, kill_active) = parse_target_scope_and_kill(&spec)?;
-
-    let anchor_bank = if let Some(ab_path) = req.args.get("anchor_bank").and_then(Tree::as_str) {
-        Some(load_anchor_bank(ab_path, &spec, false)?)
-    } else if spec.get("anchor_bank_digest").is_some() {
-        return Err(bad_arg("anchor_bank", "a pinned bank must be supplied"));
-    } else {
-        None
-    };
+    let anchor_bank = request_bank(req)?;
 
     let sym_mode = match req.args.get("symmetry_mode").and_then(Tree::as_str) {
         None | Some("none") => None,
@@ -1155,6 +1156,28 @@ fn patch(
             })
         }
     };
+    let (patched_archive, wp) = apply_spec(
+        &archive, &spec, anchor_bank.as_ref(), sym_mode.as_ref(), dormancy_receipt.as_ref(), None,
+    )?;
+    if let Some(dest) = out_path {
+        let encoded = patched_archive.encode_canonical().map_err(weights_fault)?;
+        write_regular_no_symlink(dest, &encoded, "out")?;
+    }
+    patch_result(wp, out_path)
+}
+
+// All three entry points rebuild the same operator with the same guards.
+fn apply_spec(
+    archive: &SafeTensorsArchive,
+    spec: &Tree,
+    anchor_bank: Option<&AnchorBank>,
+    symmetry: Option<&SymmetryMode>,
+    dormancy_receipt: Option<&DormancyReceipt>,
+    bisect_index: Option<usize>,
+) -> Result<(SafeTensorsArchive, WeightPatch), HandlerFault> {
+    let operator = parse_operator(spec)?;
+    let (target_scope, kill_active) = parse_target_scope_and_kill(spec)?;
+    verify_bank_pin(spec, anchor_bank)?;
     let cosmetic_failure_twins = match spec.get("cosmetic_failure_twins") {
         None | Some(Tree::Null) => None,
         Some(node) => Some(tree_f64_matrix_rows(node, "cosmetic_failure_twins")?),
@@ -1163,33 +1186,39 @@ fn patch(
         None | Some(Tree::Null) => None,
         Some(node) => Some(tree_f64_matrix_rows(node, "physical_safe_twins")?),
     };
-    let min_cosmetic_margin = opt_finite_f64(&spec, "min_cosmetic_margin", 0.05)?;
+    let min_cosmetic_margin = opt_finite_f64(spec, "min_cosmetic_margin", 0.05)?;
 
     let ctx = PatchContext {
         target_scope,
         kill_wsp_brick_active: kill_active,
-        anchor_bank: anchor_bank.as_ref(),
-        tikhonov_lambda: opt_finite_f64(&spec, "tikhonov_lambda", 1e-3)?,
-        max_anchor_leakage: opt_finite_f64(&spec, "max_anchor_leakage", 0.05)?,
-        symmetry: sym_mode.as_ref(),
-        dormancy_receipt: dormancy_receipt.as_ref(),
+        anchor_bank,
+        tikhonov_lambda: opt_finite_f64(spec, "tikhonov_lambda", 1e-3)?,
+        max_anchor_leakage: opt_finite_f64(spec, "max_anchor_leakage", 0.05)?,
+        symmetry,
+        dormancy_receipt,
         cosmetic_failure_twins: cosmetic_failure_twins.as_deref(),
         physical_safe_twins: physical_safe_twins.as_deref(),
         min_cosmetic_margin,
     };
 
-    let (patched_archive, wp) =
-        apply_surgical_patch(&archive, &operator, &ctx).map_err(weights_fault)?;
+    let (patched_archive, wp) = apply_surgical_patch(archive, &operator, &ctx)
+        .map_err(|err| match (err, bisect_index) {
+            // VERBS-weights assigns stack conflicts, including a single
+            // leaking member during bisection, to FROB-REF-506.
+            (WeightsError::AnchorLeakageExceeded { observed, required }, Some(index)) =>
+                weights_fault(WeightsError::AnchorConflict { index, observed, required }),
+            (other, _) => weights_fault(other),
+        })?;
     if spec.get("anchor_bank_digest").is_some() && wp.anchor_bank_digest.is_none() {
         return Err(bad_arg(
             "anchor_bank_digest",
             "this operator does not measure anchor leakage",
         ));
     }
-    if let Some(dest) = out_path {
-        let encoded = patched_archive.encode_canonical().map_err(weights_fault)?;
-        write_regular_no_symlink(dest, &encoded, "out")?;
-    }
+    Ok((patched_archive, wp))
+}
+
+fn patch_result(wp: WeightPatch, out_path: Option<&str>) -> Result<Envelope, HandlerFault> {
     let ulp_ratio = wp
         .ulp_reports
         .iter()
@@ -1256,36 +1285,15 @@ fn compose(
             })?;
 
     let archive = load_archive(weight_path, "weight")?;
-    let mut patch_objs: Vec<WeightPatch> = Vec::new();
+    let bank = request_bank(req)?;
+    let mut patch_objs = Vec::new();
     for p_path in patches_csv
         .split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
         let spec = load_json_tree(p_path, "patches")?;
-        let op = parse_operator(&spec)?;
-        let (target_scope, kill_active) = parse_target_scope_and_kill(&spec)?;
-        let cosmetic_failure_twins = match spec.get("cosmetic_failure_twins") {
-            None | Some(Tree::Null) => None,
-            Some(node) => Some(tree_f64_matrix_rows(node, "cosmetic_failure_twins")?),
-        };
-        let physical_safe_twins = match spec.get("physical_safe_twins") {
-            None | Some(Tree::Null) => None,
-            Some(node) => Some(tree_f64_matrix_rows(node, "physical_safe_twins")?),
-        };
-        let ctx = PatchContext {
-            target_scope,
-            kill_wsp_brick_active: kill_active,
-            anchor_bank: None,
-            tikhonov_lambda: opt_finite_f64(&spec, "tikhonov_lambda", 1e-3)?,
-            max_anchor_leakage: opt_finite_f64(&spec, "max_anchor_leakage", 0.05)?,
-            symmetry: None,
-            dormancy_receipt: None,
-            cosmetic_failure_twins: cosmetic_failure_twins.as_deref(),
-            physical_safe_twins: physical_safe_twins.as_deref(),
-            min_cosmetic_margin: opt_finite_f64(&spec, "min_cosmetic_margin", 0.05)?,
-        };
-        let (_, wp) = apply_surgical_patch(&archive, &op, &ctx).map_err(weights_fault)?;
+        let (_, wp) = apply_spec(&archive, &spec, bank.as_ref(), None, None, None)?;
         patch_objs.push(wp);
     }
     if patch_objs.is_empty() {
@@ -1296,7 +1304,7 @@ fn compose(
     }
     let max_trigger_cosine = max_pairwise_cosine_overlap(&patch_objs).map_err(weights_fault)?;
     let (composed, merged_wp) =
-        compose_patches(&archive, &patch_objs, max_cosine).map_err(weights_fault)?;
+        compose_patches_with_bank(&archive, &patch_objs, max_cosine, bank.as_ref()).map_err(weights_fault)?;
     if let Some(dest) = out_path {
         let encoded = composed.encode_canonical().map_err(weights_fault)?;
         write_regular_no_symlink(dest, &encoded, "out")?;
@@ -1330,6 +1338,10 @@ fn compose(
     ];
     if let Some(dest) = out_path {
         members.push(("out_path".into(), Tree::Str(dest.to_owned())));
+    }
+    if let Some(digest) = merged_wp.anchor_bank_digest {
+        members.push(("anchor_bank_digest".into(), Tree::Str(digest.to_hex())));
+        members.push(("max_anchor_leakage".into(), num_f64(merged_wp.max_anchor_leakage)?));
     }
     completed_envelope("weights.compose", &Tree::Obj(members))
 }
@@ -1369,47 +1381,31 @@ fn bisect(
         .and_then(Tree::as_array)
         .ok_or_else(|| bad_arg("stack", "missing `patches` array"))?;
 
+    let bank = request_bank(req)?;
+    verify_bank_pin(&stack, bank.as_ref())?;
+    if !archive.tensors.contains_key(&probe_tensor) {
+        return Err(bad_arg("stack", "probe_tensor missing from parent"));
+    }
     let mut patches = Vec::with_capacity(patch_arr.len());
-    for item in patch_arr {
-        let op = parse_operator(item)?;
-        let (target_scope, kill_active) = parse_target_scope_and_kill(item)?;
-        let cosmetic_failure_twins = match item.get("cosmetic_failure_twins") {
-            None | Some(Tree::Null) => None,
-            Some(node) => Some(tree_f64_matrix_rows(node, "cosmetic_failure_twins")?),
-        };
-        let physical_safe_twins = match item.get("physical_safe_twins") {
-            None | Some(Tree::Null) => None,
-            Some(node) => Some(tree_f64_matrix_rows(node, "physical_safe_twins")?),
-        };
-        let ctx = PatchContext {
-            target_scope,
-            kill_wsp_brick_active: kill_active,
-            anchor_bank: None,
-            tikhonov_lambda: opt_finite_f64(item, "tikhonov_lambda", 1e-3)?,
-            max_anchor_leakage: opt_finite_f64(item, "max_anchor_leakage", 0.05)?,
-            symmetry: None,
-            dormancy_receipt: None,
-            cosmetic_failure_twins: cosmetic_failure_twins.as_deref(),
-            physical_safe_twins: physical_safe_twins.as_deref(),
-            min_cosmetic_margin: opt_finite_f64(item, "min_cosmetic_margin", 0.05)?,
-        };
-        let (_, wp) = apply_surgical_patch(&archive, &op, &ctx).map_err(weights_fault)?;
+    for (index, item) in patch_arr.iter().enumerate() {
+        let (_, wp) = apply_spec(&archive, item, bank.as_ref(), None, None, Some(index))?;
         patches.push(wp);
     }
-    let res = bisect_patches(&archive, &patches, |cand| {
+    let res = bisect_patches_with_bank(&archive, &patches, bank.as_ref(), |cand| {
         cand.tensors
             .get(&probe_tensor)
             .and_then(|t| t.to_f64_vec().ok())
             .is_some_and(|vals| vals.iter().all(|v| v.abs() <= max_abs_threshold))
     })
     .map_err(weights_fault)?;
-    let body = object([
+    let mut body = object([
         (
             "parent_weight_id",
             Tree::Str(archive.compute_weight_id().as_str().to_owned()),
         ),
         ("stack_len", Tree::Num(patches.len().to_string())),
         ("evaluations", Tree::Num(res.evaluations.to_string())),
+        ("excision_restores_pass", Tree::Bool(res.excision_restores_pass)),
         (
             "offending_index",
             res.offending_index
@@ -1419,6 +1415,9 @@ fn bisect(
         ("hardware_safety_signoff", Tree::Bool(false)),
         ("sim_to_real_certified", Tree::Bool(false)),
     ]);
+    if let (Tree::Obj(members), Some(digest)) = (&mut body, patches.first().and_then(|p| p.anchor_bank_digest)) {
+        members.push(("anchor_bank_digest".into(), Tree::Str(digest.to_hex())));
+    }
     completed_envelope("weights.bisect", &body)
 }
 
@@ -2216,7 +2215,8 @@ fn promote(
     };
     let eval_report = parse_eval_receipt_tree(&receipt_tree)?;
 
-    let mut bank = load_anchor_bank(bank_path, &spec, true)?;
+    let mut bank = load_anchor_bank(bank_path, true)?;
+    verify_bank_pin(&spec, Some(&bank))?;
 
     let patched_archive = match spec.get("patched_weight").and_then(Tree::as_str) {
         Some(path) => Some(load_archive(path, "patched_weight")?),

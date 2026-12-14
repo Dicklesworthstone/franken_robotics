@@ -192,6 +192,12 @@ pub enum WeightsError {
         cosine_overlap: f64,
         threshold: f64,
     },
+    /// `FROB-REF-506` — the combined action exceeds a protected sample's budget.
+    AnchorConflict {
+        index: usize,
+        observed: f64,
+        required: f64,
+    },
     /// `FROB-REF-507`
     DormancyRegimeUnverified {
         detail: String,
@@ -237,7 +243,7 @@ impl WeightsError {
             Self::DigestMismatch { .. } => "FROB-REF-503",
             Self::PatchUlpUnderflow { .. } => "FROB-REF-504",
             Self::AnchorLeakageExceeded { .. } => "FROB-REF-505",
-            Self::PatchConflictDetected { .. } => "FROB-REF-506",
+            Self::PatchConflictDetected { .. } | Self::AnchorConflict { .. } => "FROB-REF-506",
             Self::DormancyRegimeUnverified { .. } => "FROB-REF-507",
             Self::TriggerCosmeticOverfit { .. } => "FROB-REF-508",
             Self::SymmetryIntertwinerDefect { .. } | Self::SymmetrizationUnsupported { .. } => {

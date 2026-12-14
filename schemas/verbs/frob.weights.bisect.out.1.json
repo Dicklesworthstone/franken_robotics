@@ -7,6 +7,8 @@
     "parent_weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
     "stack_len": {"type": "integer", "minimum": 0},
     "evaluations": {"type": "integer", "minimum": 0},
+    "anchor_bank_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "excision_restores_pass": {"type": "boolean", "description": "Whether removing the identified edit restores the probe. True for a passing stack."},
     "offending_index": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
     "execution_authorized": {"const": false},
     "hardware_safety_signoff": {"const": false},

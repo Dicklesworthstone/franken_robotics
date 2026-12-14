@@ -81,14 +81,10 @@ impl BundleFixture {
 
     fn build(&self) -> (String, String) {
         let alpha = Rational::from_i64_pair(1, 20).unwrap();
-        let anchor_leakage = Rational::from_i64_pair(1, 1000).unwrap();
         let eps_leak = Rational::from_i64_pair(1, 100).unwrap();
-        let sym_defect = Rational::from_i64_pair(1, 1000).unwrap();
         let eps_sym = Rational::from_i64_pair(1, 100).unwrap();
-        let held_out_reg = Rational::from_i64_pair(1, 1000).unwrap();
         let max_reg = Rational::from_i64_pair(1, 200).unwrap();
         let max_dof = Rational::from_i64_pair(1, 10).unwrap();
-        let ulp = Rational::from_i64_pair(99, 100).unwrap();
         let lam_r = Rational::from_i64_pair(self.lam.0, self.lam.1).unwrap();
         let out_r = Rational::from_i64_pair(self.out.0, self.out.1).unwrap();
         let half = Rational::from_i64_pair(1, 2).unwrap();
@@ -314,9 +310,9 @@ fn weight_patch_audit_fixed_stake_fourteen_accepts_and_thirteen_rejects() {
     let (raw13, _) = f13.build();
     let rep13 = audit_bytes(raw13.as_bytes());
     match rep13.verdict {
-        Verdict::Reject { rule, .. } => {
+        Verdict::Reject { rule, path, .. } => {
             assert_eq!(rule, RuleId::WeightPatchAuditCheckFailed.as_str());
-            assert_eq!(rep13.path, "proof.payload.declared_e_final");
+            assert_eq!(path, "proof.payload.declared_e_final");
         }
         other => panic!("expected reject for (5/4)^13 < 20, got {other:?}"),
     }
@@ -362,6 +358,13 @@ fn weight_patch_audit_rejects_unknown_version_and_true_auth_flag() {
     }
 }
 
+fn assert_reject_path(verdict: &Verdict, expected_path: &str) {
+    match verdict {
+        Verdict::Reject { path, .. } => assert_eq!(path, expected_path, "got {verdict:?}"),
+        other => panic!("expected Reject at {expected_path}, got {other:?}"),
+    }
+}
+
 #[test]
 fn weight_patch_audit_rejects_interim_laundering_e_value_tamper_and_cross_run_rehashed_envelopes() {
     let (raw_a, _) = BundleFixture::valid('a', "split-mu").build();
@@ -372,70 +375,80 @@ fn weight_patch_audit_rejects_interim_laundering_e_value_tamper_and_cross_run_re
     // 1. Relabel interim stage as owner (both keeping interim hash and substituting a fresh hash).
     let mut relabel = BundleFixture::valid('a', "split-mu");
     relabel.relabel_stage2_owner = true;
-    let rep_relabel = audit_bytes(relabel.build().0.as_bytes());
-    assert!(matches!(rep_relabel.verdict, Verdict::Reject { .. }));
-    assert_eq!(rep_relabel.path, "proof.payload.stages[1].implementation");
+    assert_reject_path(
+        &audit_bytes(relabel.build().0.as_bytes()).verdict,
+        "proof.payload.stages[1].implementation",
+    );
 
     let mut relabel_fresh = BundleFixture::valid('a', "split-mu");
     relabel_fresh.relabel_stage2_fresh_hash = true;
-    let rep_fresh = audit_bytes(relabel_fresh.build().0.as_bytes());
-    assert!(matches!(rep_fresh.verdict, Verdict::Reject { .. }));
-    assert_eq!(rep_fresh.path, "proof.payload.stages[1].implementation");
+    assert_reject_path(
+        &audit_bytes(relabel_fresh.build().0.as_bytes()).verdict,
+        "proof.payload.stages[1].implementation",
+    );
 
     // 2. Query omitting interim=true.
     let mut hidden = BundleFixture::valid('a', "split-mu");
     hidden.query_interim = false;
-    let rep_hidden = audit_bytes(hidden.build().0.as_bytes());
-    assert!(matches!(rep_hidden.verdict, Verdict::Reject { .. }));
-    assert_eq!(rep_hidden.path, "query.bytes");
+    assert_reject_path(
+        &audit_bytes(hidden.build().0.as_bytes()).verdict,
+        "query.bytes",
+    );
 
     // 3. Tampered declared_e_final (with rehashed outer merkle root).
     let mut tampered = BundleFixture::valid('a', "split-mu");
     tampered.tamper_e_final = true;
-    let rep_tampered = audit_bytes(tampered.build().0.as_bytes());
-    assert!(matches!(rep_tampered.verdict, Verdict::Reject { .. }));
-    assert_eq!(rep_tampered.path, "proof.payload.declared_e_final");
+    assert_reject_path(
+        &audit_bytes(tampered.build().0.as_bytes()).verdict,
+        "proof.payload.declared_e_final",
+    );
 
     // 4. Cross Stage 2 from B into A (rehashed outer merkle + query).
     let mut cross_stage = BundleFixture::valid('a', "split-mu");
     cross_stage.override_stage2_receipt = Some(s2_b);
-    let rep_stage = audit_bytes(cross_stage.build().0.as_bytes());
-    assert!(matches!(rep_stage.verdict, Verdict::Reject { .. }));
-    assert_eq!(rep_stage.path, "proof.payload.stages[1].receipt_digest");
+    assert_reject_path(
+        &audit_bytes(cross_stage.build().0.as_bytes()).verdict,
+        "proof.payload.stages[1].receipt_digest",
+    );
 
     // 5. Cross patch_id (rehashed lineage_merkle_root + query + outer merkle root!).
     let mut cross_patch = BundleFixture::valid('a', "split-mu");
     cross_patch.override_patch_payload_and_lineage_only = Some(format!("wp:{}", "f".repeat(64)));
-    let rep_patch = audit_bytes(cross_patch.build().0.as_bytes());
-    assert!(matches!(rep_patch.verdict, Verdict::Reject { .. }));
-    assert_eq!(rep_patch.path, "proof.payload.stages[0].receipt_digest");
+    assert_reject_path(
+        &audit_bytes(cross_patch.build().0.as_bytes()).verdict,
+        "proof.payload.stages[0].receipt_digest",
+    );
 
     // 6. Cross sealed_held_out_digest at fixed suite name (rehashed query + outer merkle!).
     let mut cross_sealed = BundleFixture::valid('a', "split-mu");
     cross_sealed.override_sealed_payload_only = Some(blake3::hash_hex(b"sealed:d:split-mu"));
-    let rep_sealed = audit_bytes(cross_sealed.build().0.as_bytes());
-    assert!(matches!(rep_sealed.verdict, Verdict::Reject { .. }));
-    assert_eq!(rep_sealed.path, "proof.payload.stages[0].receipt_digest");
+    assert_reject_path(
+        &audit_bytes(cross_sealed.build().0.as_bytes()).verdict,
+        "proof.payload.stages[0].receipt_digest",
+    );
 
     // 7. Cross held_out_inputs_digest at fixed suite name & sealed digest (rehashed outer merkle!).
     let mut cross_ho = BundleFixture::valid('a', "split-mu");
     cross_ho.override_holdout_payload_only = Some(blake3::hash_hex(b"held_out:d"));
-    let rep_ho = audit_bytes(cross_ho.build().0.as_bytes());
-    assert!(matches!(rep_ho.verdict, Verdict::Reject { .. }));
-    assert_eq!(rep_ho.path, "proof.payload.stages[3].receipt_digest");
+    assert_reject_path(
+        &audit_bytes(cross_ho.build().0.as_bytes()).verdict,
+        "proof.payload.stages[3].receipt_digest",
+    );
 
     // 8. Changed replay_evidence_digest (changed replay probe, rehashed outer merkle!).
     let mut cross_replay = BundleFixture::valid('a', "split-mu");
     cross_replay.override_replay_payload_only = Some(blake3::hash_hex(b"replay:d"));
-    let rep_replay = audit_bytes(cross_replay.build().0.as_bytes());
-    assert!(matches!(rep_replay.verdict, Verdict::Reject { .. }));
-    assert_eq!(rep_replay.path, "proof.payload.stages[1].receipt_digest");
+    assert_reject_path(
+        &audit_bytes(cross_replay.build().0.as_bytes()).verdict,
+        "proof.payload.stages[1].receipt_digest",
+    );
 
     // 9. Absent replay layer (`replay_measured = false` and missing-replay sentinel).
     let mut no_replay = BundleFixture::valid('a', "split-mu");
     no_replay.replay_measured = false;
     no_replay.replay = missing_replay_evidence_digest();
-    let rep_no_replay = audit_bytes(no_replay.build().0.as_bytes());
-    assert!(matches!(rep_no_replay.verdict, Verdict::Reject { .. }));
-    assert_eq!(rep_no_replay.path, "proof.payload.replay_measured");
+    assert_reject_path(
+        &audit_bytes(no_replay.build().0.as_bytes()).verdict,
+        "proof.payload.replay_measured",
+    );
 }

@@ -6,7 +6,8 @@
   "required": ["weight", "stack"],
   "properties": {
     "weight": {"type": "string", "minLength": 1, "description": "Base SafeTensors checkpoint path."},
-    "stack": {"type": "string", "minLength": 1, "description": "JSON file listing ordered patch stack and probe predicate."}
+    "stack": {"type": "string", "minLength": 1, "description": "JSON file listing ordered patch stack and probe predicate. The stack or individual specs can pin anchor_bank_digest."},
+    "anchor_bank": {"type": "string", "minLength": 1, "description": "Shared weights.patch bank JSON. Required for a pinned stack. Reprojects edits and measures each probed composition on these samples."}
   },
   "additionalProperties": false,
   "examples": [{"weight": "head.safetensors", "stack": "stack.json"}]

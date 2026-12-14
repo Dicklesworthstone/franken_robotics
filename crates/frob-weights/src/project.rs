@@ -1243,7 +1243,7 @@ mod tests {
     fn dual_woodbury_matches_dense_primal_across_shapes_ranks_and_lambdas() {
         for &(d, n) in &[(4, 1), (8, 3), (16, 6), (32, 12), (24, 24)] {
             let mut bank = AnchorBank::new(d);
-            let mut rows = Vec::with_capacity(n);
+            let mut rows: Vec<Vec<f64>> = Vec::with_capacity(n);
             for i in 0..n {
                 // Inject duplicate/rank-deficient row when n >= 6 to stress rank deficiency.
                 if n >= 6 && i == n - 1 {
@@ -1263,11 +1263,30 @@ mod tests {
                 let y_primal = primal.project(&dw).unwrap();
                 let diff = y_dual.sub(&y_primal).unwrap().frobenius_norm();
                 let scale = 1.0 + dw.frobenius_norm();
+                // Rank-deficient Cholesky normal equations at lambda=1e-6 have O(kappa * eps) ~ 1e-10.
+                let tol = if dual.backend() == ProjectorBackend::DualWoodburyCholesky {
+                    1e-9 * scale
+                } else {
+                    1e-11 * scale
+                };
                 assert!(
-                    diff <= 1e-11 * scale,
-                    "d={d} n={n} lambda={lambda} backend={:?} diff={diff} scale={scale}",
+                    diff <= tol,
+                    "d={d} n={n} lambda={lambda} backend={:?} diff={diff} scale={scale} tol={tol}",
                     dual.backend()
                 );
+                if lambda > 0.0 {
+                    // Verify the exact defining equation: (Delta W * P_lambda)(C_0 + lambda I) = lambda * Delta W.
+                    let cov = bank.covariance().unwrap();
+                    let lhs = y_dual
+                        .matmul(&cov.add(&Matrix::identity(d).scale(lambda)).unwrap())
+                        .unwrap();
+                    let rhs = dw.scale(lambda);
+                    let eq_err = lhs.sub(&rhs).unwrap().frobenius_norm();
+                    assert!(
+                        eq_err <= 1e-11 * (1.0 + cov.frobenius_norm() + lambda) * scale,
+                        "d={d} n={n} lambda={lambda} defining-equation residual={eq_err}"
+                    );
+                }
                 if n < d {
                     if lambda == 0.0 {
                         assert_eq!(dual.backend(), ProjectorBackend::DualSvdFallback);
@@ -1325,22 +1344,41 @@ mod tests {
         ];
         bank.push_batch("ill", &rows).unwrap();
 
-        // Force tiny lambda so condition_bound >> 1e10 -> triggers DualSvdFallback cleanly.
-        let dual = DualWoodburyProjector::from_anchor_bank(&bank, 1e-13, 1e-12).unwrap();
-        assert_eq!(dual.backend(), ProjectorBackend::DualSvdFallback);
-        assert!(bank.gram_sum.get().is_none());
-
-        let primal = TikhonovProjector::from_anchor_bank(&bank, 1e-13, 1e-12).unwrap();
         let dw = Matrix::from_vec(2, d, det_vec(55, 2 * d)).unwrap();
-        let diff = dual
+
+        // 1. Extreme damping lambda=1e-13 forces condition_bound >> 1e10 -> DualSvdFallback.
+        //    Unlike dense Jacobi on rank-deficient C_0 (whose 1e-16 null-space noise distorts
+        //    lambda/(mu+lambda) by ~1e-3), DualSvdFallback solves the defining system to ~1e-14!
+        let dual_tiny = DualWoodburyProjector::from_anchor_bank(&bank, 1e-13, 1e-12).unwrap();
+        assert_eq!(dual_tiny.backend(), ProjectorBackend::DualSvdFallback);
+        assert!(bank.gram_sum.get().is_none());
+        let y_tiny = dual_tiny.project(&dw).unwrap();
+        let cov = bank.covariance().unwrap();
+        let lhs = y_tiny
+            .matmul(&cov.add(&Matrix::identity(d).scale(1e-13)).unwrap())
+            .unwrap();
+        let eq_err = lhs.sub(&dw.scale(1e-13)).unwrap().frobenius_norm();
+        assert!(
+            eq_err <= 1e-13 * (1.0 + cov.frobenius_norm()) * (1.0 + dw.frobenius_norm()),
+            "DualSvdFallback defining-equation error at lambda=1e-13 was {eq_err}"
+        );
+
+        // 2. Explicit tight condition threshold forces DualSvdFallback at well-resolved lambda=1e-4
+        //    and matches dense TikhonovProjector to <= 1e-12.
+        let dual_forced =
+            DualWoodburyProjector::from_anchor_bank_with_condition_limit(&bank, 1e-4, 1e-12, 10.0)
+                .unwrap();
+        assert_eq!(dual_forced.backend(), ProjectorBackend::DualSvdFallback);
+        let primal = TikhonovProjector::from_anchor_bank(&bank, 1e-4, 1e-12).unwrap();
+        let diff = dual_forced
             .project(&dw)
             .unwrap()
             .sub(&primal.project(&dw).unwrap())
             .unwrap()
             .frobenius_norm();
-        assert!(diff <= 1e-11 * (1.0 + dw.frobenius_norm()), "diff={diff}");
+        assert!(diff <= 1e-12 * (1.0 + dw.frobenius_norm()), "diff={diff}");
 
-        // Empty bank dispatches to EmptyIdentity and leaves delta unchanged.
+        // 3. Empty bank dispatches to EmptyIdentity and leaves delta unchanged.
         let empty = AnchorBank::new(d);
         let id_proj = DualWoodburyProjector::from_anchor_bank(&empty, 1e-3, 1e-12).unwrap();
         assert_eq!(id_proj.backend(), ProjectorBackend::EmptyIdentity);

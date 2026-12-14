@@ -219,6 +219,12 @@ def write_suites(
     (work / "suite_a.json").write_text(
         json.dumps(suite_a, sort_keys=True, separators=(",", ":")), encoding="utf-8"
     )
+    for label in ("a", "b"):
+        saved = work / f"{label}.fwpatch"
+        measured = dict(suite_a, patch_path=str(saved), patch_blake3=plain_b3(saved.read_bytes()))
+        (work / f"measured_{label}.json").write_text(
+            json.dumps(measured, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+        )
 
     # Independent passing run B sharing the EXACT SAME suite display name.
     suite_b = dict(suite_a)
@@ -567,6 +573,27 @@ elif cmd == "mutants":
     write_fixed_stake_bundles(Path(sys.argv[3]), Path(sys.argv[5]))
 elif cmd == "inspect_bank_v2":
     anchor_bank_v2_inspect(Path(sys.argv[3]))
+elif cmd == "inspect_measured_receipt":
+    # Reconstruct the detector input without using the Rust receipt writer.
+    suite = json.loads(Path(sys.argv[3]).read_bytes())
+    receipt = json.loads(Path(sys.argv[4]).read_bytes())
+    bank = sys.argv[5]
+    pin = plain_b3(Path(suite["patch_path"]).read_bytes())
+    if receipt["patch_blake3"] != pin or receipt["anchor_bank_digest"] != bank:
+        raise SystemExit("saved file or bank changed")
+    if receipt["anchor_leakage"] != 0 or receipt["patch_id"] != suite["patch_id"]:
+        raise SystemExit("unexpected measurement for the protected head")
+    inputs = bytearray()
+    for key in ("cosmetic_twin_margins", "physical_safe_margins"):
+        values = suite[key]
+        inputs += struct.pack(f"<Q{len(values)}d", len(values), *values)
+    inputs += struct.pack("<6d", suite["trigger_threshold"], suite["ulp_fidelity_ratio"],
+                          0.0, suite["eps_leak"], suite["symmetry_defect"], suite["eps_sym"])
+    inputs += bank.encode("ascii") + pin.encode("ascii")
+    expected = domain_b3("frob.wsp.detector_inputs.measured_patch/1", inputs)
+    if receipt["detector_inputs_digest"] != expected:
+        raise SystemExit("saved edit missing from detector binding")
+    print(expected)
 elif cmd == "inspect_edit":
     raw = Path(sys.argv[3]).read_bytes()
     end = 8 + struct.unpack_from("<Q", raw)[0]
@@ -842,6 +869,45 @@ printf '[wsp_e2e] run_b patch=%s wid=%s eval=%s s2=%s interim=true\n' \
   "${PATCH_ID_B}" "${PATCHED_WID_B}" "${EVAL_DIG_B}" "${S2_B}"
 e2e_metric "gauntlet_stages_evaluated" "4" "count"
 
+# Pin the original edit for A. The deliberately crossed file B has its
+# own correct digest but must not label A's repair on the same seed bank.
+e2e_step "measured_edit_receipt" "Bind a saved edit through evaluation, promotion and offline verification"
+MEASURED_BANK="${WORK}/measured_bank.json"
+MEASURED_RECEIPT="${WORK}/measured_receipt.json"
+MEASURED_CERT="${WORK}/patch_audit_measured.frobcert"
+cp "${ANCHOR_BANK}" "${MEASURED_BANK}"
+e2e_expect_refusal FROB-REF-503 3 -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_A}" \
+  --suite "${WORK}/measured_b.json" --anchor-bank "${MEASURED_BANK}" \
+  --out-receipt "${MEASURED_RECEIPT}" --key wsp04-wrong-edit --json
+e2e_assert_json "wrong_edit_pointer" "/refusal/pointer" "/weight_id/gauntlet.patch_id"
+e2e_assert_eq "wrong_edit_no_receipt" "$([ ! -e "${MEASURED_RECEIPT}" ] && echo absent || echo present)" absent
+e2e_cmd --name "eval_measured" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_A}" \
+  --suite "${WORK}/measured_a.json" --anchor-bank "${MEASURED_BANK}" \
+  --out-receipt "${MEASURED_RECEIPT}" --key wsp04-eval-measured --json
+e2e_assert_eq "measured_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "measured_receipt_file" "/result/eval_receipt/patch_blake3" "${EDIT_HASH_A}"
+MEASURED_DIGEST="$(e2e_get /result/eval_receipt_digest)"
+DETECTOR_DIGEST="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" inspect_measured_receipt \
+  "${WORK}/measured_a.json" "${MEASURED_RECEIPT}" "${SEED_DIGEST}")"
+e2e_assert_json "measured_detector_binding" "/result/detector_inputs_digest" "${DETECTOR_DIGEST}"
+assert_distinct "measured_distinct_from_checkpoint" "${MEASURED_DIGEST}" "${EVAL_DIG_A}"
+e2e_expect_refusal FROB-REF-503 3 -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a.json" \
+  --anchor-bank "${MEASURED_BANK}" --eval-receipt "${MEASURED_RECEIPT}" \
+  --out-cert "${MEASURED_CERT}" --key wsp04-lost-edit --json
+e2e_assert_json "lost_edit_pointer" "/refusal/pointer" "/weight_id/promote_gauntlet.patch_blake3"
+e2e_assert_eq "lost_edit_no_cert" "$([ ! -e "${MEASURED_CERT}" ] && echo absent || echo present)" absent
+e2e_cmd --name "promote_measured" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/measured_a.json" \
+  --anchor-bank "${MEASURED_BANK}" --eval-receipt "${MEASURED_RECEIPT}" \
+  --out-cert "${MEASURED_CERT}" --key wsp04-promote-measured --json
+e2e_assert_eq "measured_promotion_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "measured_promotion_file" "/result/patch_blake3" "${EDIT_HASH_A}"
+e2e_assert_json "measured_promotion_digest" "/result/eval_receipt_digest" "${MEASURED_DIGEST}"
+e2e_assert_json "measured_promotion_bank" "/result/prior_anchor_bank_digest" "${SEED_DIGEST}"
+
 # ---------------------------------------------------------------------------
 # Step 4: promote_and_cert (consuming actual eval receipts A and B)
 # ---------------------------------------------------------------------------
@@ -915,8 +981,8 @@ fi
 # ---------------------------------------------------------------------------
 # Step 5: offline_frob_verify (`env -i`, std-only, + `--reserialize` D0 identity)
 # ---------------------------------------------------------------------------
-e2e_step "offline_frob_verify" "Verify emitted weight-patch-audit bundles A and B offline under env -i frob-verify and confirm reserialize byte-identity"
-for label in a b; do
+e2e_step "offline_frob_verify" "Verify the A, B and saved-edit bundles offline under env -i frob-verify and confirm reserialize byte-identity"
+for label in a b measured; do
   cpath="${WORK}/patch_audit_${label}.frobcert"
   rpath="${WORK}/patch_audit_${label}.reserialized.frobcert"
   e2e_cmd --name "frob_verify_accept_${label}" -- \

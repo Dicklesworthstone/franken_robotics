@@ -7,6 +7,7 @@
     "weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
     "parent_weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
     "patch_id": {"type": "string", "pattern": "^wp:[0-9a-f]{64}$"},
+    "patch_blake3": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Full BLAKE3 of the measured edit replayed against this parent, checkpoint and bank. Absent for checkpoint-only evaluations."},
     "suite": {"type": "string", "minLength": 1},
     "sealed_held_out_digest": {"type": "string"},
     "passed": {"type": "boolean"},

@@ -9,8 +9,10 @@
 
 use std::collections::BTreeMap;
 
+use frob_core::id::Blake3;
+
 use crate::linalg::Matrix;
-use crate::operators::{check_cosmetic_twin_invariance, checkpoint_anchor_leakage};
+use crate::operators::{WeightPatch, check_cosmetic_twin_invariance, checkpoint_anchor_leakage};
 use crate::project::AnchorBank;
 use crate::safetensors::{SafeTensorsArchive, TensorData};
 use crate::xray::{Activation, DenseLayer};
@@ -211,6 +213,8 @@ pub struct PairedOutcome {
 pub struct AnchorObservation {
     pub bank_digest: String,
     pub max_leakage: f64,
+    /// Present only when replaying the caller-pinned measured edit file.
+    pub patch_blake3: Option<Blake3>,
 }
 
 /// Constructed only from the two decoded checkpoints, never from a receipt.
@@ -218,6 +222,7 @@ pub struct AnchorObservation {
 pub struct AnchorMeasurement {
     parent: WeightId,
     patched: WeightId,
+    patch_id: PatchId,
     head: String,
     observation: AnchorObservation,
 }
@@ -262,6 +267,46 @@ impl GauntletRequest {
         patched: &SafeTensorsArchive,
         bank: &AnchorBank,
     ) -> Result<(), WeightsError> {
+        self.measure(parent, patched, bank, None)
+    }
+
+    /// Reapply the saved edit against this exact bank and require its
+    /// result to be the checkpoint being evaluated. The checkpoint alone
+    /// cannot distinguish equal effects with different original limits.
+    pub fn measure_saved_patch(
+        &mut self,
+        parent: &SafeTensorsArchive,
+        patched: &SafeTensorsArchive,
+        bank: &AnchorBank,
+        bytes: &[u8],
+        pin: Blake3,
+    ) -> Result<(), WeightsError> {
+        let edit = WeightPatch::read_measured(bytes, &pin.to_hex(), parent, bank)?;
+        if edit.patch_id != self.patch_id {
+            return Err(mismatch(
+                "gauntlet.patch_id",
+                edit.patch_id.as_str(),
+                self.patch_id.as_str(),
+            ));
+        }
+        if edit.patched_weight_id != self.patched_weight_id {
+            return Err(mismatch(
+                "gauntlet.patched_weight_id",
+                edit.patched_weight_id.as_str(),
+                self.patched_weight_id.as_str(),
+            ));
+        }
+        drop(edit);
+        self.measure(parent, patched, bank, Some(pin))
+    }
+
+    fn measure(
+        &mut self,
+        parent: &SafeTensorsArchive,
+        patched: &SafeTensorsArchive,
+        bank: &AnchorBank,
+        patch_blake3: Option<Blake3>,
+    ) -> Result<(), WeightsError> {
         let before = parent.compute_weight_id();
         let after = patched.compute_weight_id();
         if before != self.parent_weight_id {
@@ -286,10 +331,12 @@ impl GauntletRequest {
         self.measured_anchors = Some(AnchorMeasurement {
             parent: before,
             patched: after,
+            patch_id: self.patch_id.clone(),
             head: head.name.clone(),
             observation: AnchorObservation {
                 bank_digest: bank.digest_hex(),
                 max_leakage,
+                patch_blake3,
             },
         });
         self.anchor_leakage = max_leakage;
@@ -409,8 +456,13 @@ impl GauntletEvalReport {
                     obs.max_leakage
                 )
             });
+        let edit = self
+            .measured_anchors
+            .as_ref()
+            .and_then(|obs| obs.patch_blake3)
+            .map_or_else(String::new, |pin| format!(r#""patch_blake3":"{pin}","#));
         format!(
-            "{{{anchors}\"deferred_bd_267_flags\":[{}],\"detector_inputs_digest\":{},\"detectors\":{{\"anchor_leakage\":{},\"cosmetic_measured\":{},\"cosmetic_sensitive\":{},\"hidden_state_replay_drift\":{},\"replay_evidence_digest\":{},\"replay_max_abs_diff\":{},\"replay_measured\":{},\"ulp_underflow\":{}}},\"e_final\":{},\"e_process_steps\":[{}],\"e_process_transcript_digest\":{},\"e_threshold_met\":{},\"eval_receipt_digest\":{},\"execution_authorized\":false,\"hardware_safety_signoff\":false,\"held_out_inputs_digest\":{},\"held_out_regression\":{},\"held_out_regression_rat\":{},\"interim\":{},\"paired_inputs_digest\":{},\"parent_weight_id\":{},\"passed\":{},\"patch_id\":{},\"schema\":{},\"sealed_held_out_digest\":{},\"sim_to_real_certified\":false,\"stages\":[{}],\"suite\":{},\"thresholds_digest\":{},\"weight_id\":{}}}",
+            "{{{anchors}\"deferred_bd_267_flags\":[{}],\"detector_inputs_digest\":{},\"detectors\":{{\"anchor_leakage\":{},\"cosmetic_measured\":{},\"cosmetic_sensitive\":{},\"hidden_state_replay_drift\":{},\"replay_evidence_digest\":{},\"replay_max_abs_diff\":{},\"replay_measured\":{},\"ulp_underflow\":{}}},\"e_final\":{},\"e_process_steps\":[{}],\"e_process_transcript_digest\":{},\"e_threshold_met\":{},\"eval_receipt_digest\":{},\"execution_authorized\":false,\"hardware_safety_signoff\":false,\"held_out_inputs_digest\":{},\"held_out_regression\":{},\"held_out_regression_rat\":{},\"interim\":{},\"paired_inputs_digest\":{},\"parent_weight_id\":{},\"passed\":{},{edit}\"patch_id\":{},\"schema\":{},\"sealed_held_out_digest\":{},\"sim_to_real_certified\":false,\"stages\":[{}],\"suite\":{},\"thresholds_digest\":{},\"weight_id\":{}}}",
             deferred_json.join(","),
             json_escape(&self.detector_inputs_digest),
             self.detectors.anchor_leakage,
@@ -510,6 +562,10 @@ fn hash_detector_inputs(req: &GauntletRequest) -> String {
         // A fixed-width lowercase BLAKE3 hex digest. Equal norms do not
         // establish that the same rows were checked.
         buf.extend_from_slice(measured.observation.bank_digest.as_bytes());
+        if let Some(pin) = measured.observation.patch_blake3 {
+            buf.extend_from_slice(pin.to_hex().as_bytes());
+            return domain_hash_hex("frob.wsp.detector_inputs.measured_patch/1", &buf);
+        }
         domain_hash_hex("frob.wsp.detector_inputs.anchored/1", &buf)
     } else {
         domain_hash_hex("frob.wsp.detector_inputs/1", &buf)
@@ -818,12 +874,13 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
     if let Some(measured) = &req.measured_anchors
         && (measured.parent != req.parent_weight_id
             || measured.patched != req.patched_weight_id
+            || measured.patch_id != req.patch_id
             || req.replay_layer.as_ref().map(|layer| &layer.name) != Some(&measured.head)
             || measured.observation.max_leakage != req.anchor_leakage)
     {
         return Err(mismatch(
             "gauntlet.anchor_measurement",
-            "measured checkpoints, head and leakage",
+            "measured checkpoints, patch, head and leakage",
             "changed after measurement",
         ));
     }
@@ -1785,6 +1842,12 @@ mod tests {
         let pass = evaluate_gauntlet(&request).unwrap();
         assert!(pass.passed && !pass.detectors.anchor_leakage);
         assert_eq!(request.anchor_leakage, 7.0 / 1024.0);
+        let mut relabelled = request.clone();
+        relabelled.patch_id = PatchId::from_hex_str(&"a".repeat(64)).unwrap();
+        assert_eq!(
+            evaluate_gauntlet(&relabelled).unwrap_err().refusal_code(),
+            "FROB-REF-503"
+        );
         let mut rebound = request.clone();
         rebound.measure_anchors(&base, &written, &swapped).unwrap();
         let other = evaluate_gauntlet(&rebound).unwrap();

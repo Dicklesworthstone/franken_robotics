@@ -13,7 +13,7 @@ use std::sync::Arc;
 use frob_core::evidence::{
     ClaimKind, ClaimProduct, DetClass, FlagSet, InputRef, RealityScope, Scope, TierMeet,
 };
-use frob_core::id::hash_blob;
+use frob_core::id::{Blake3, hash_blob};
 use frob_core::refusal::{Repair, RetryPolicy};
 use frob_weights::gauntlet::{
     AnchorObservation, BettingStep, DetectorReport, EVAL_RECEIPT_SCHEMA, ExactRational,
@@ -1677,10 +1677,27 @@ fn resolve_checkpoint(
     Ok((id, archive))
 }
 
+fn patch_pin(tree: &Tree) -> Result<Option<Blake3>, HandlerFault> {
+    tree.get("patch_blake3")
+        .map(|value| {
+            value
+                .as_str()
+                .and_then(|hex| Blake3::from_hex(hex).ok())
+                .ok_or_else(|| bad_arg("patch_blake3", "expected a lowercase BLAKE3 digest"))
+        })
+        .transpose()
+}
+
+struct SavedEdit {
+    bytes: Vec<u8>,
+    pin: Blake3,
+}
+
 struct ResolvedGauntlet {
     request: GauntletRequest,
     parent: Option<SafeTensorsArchive>,
     patched: Option<SafeTensorsArchive>,
+    edit: Option<SavedEdit>,
 }
 
 impl ResolvedGauntlet {
@@ -1692,7 +1709,12 @@ impl ResolvedGauntlet {
                     detail: "measurement requires both checkpoint paths".into(),
                 });
             };
-            self.request.measure_anchors(parent, patched, bank)?;
+            if let Some(edit) = self.edit {
+                self.request
+                    .measure_saved_patch(parent, patched, bank, &edit.bytes, edit.pin)?;
+            } else {
+                self.request.measure_anchors(parent, patched, bank)?;
+            }
         }
         Ok(self.request)
     }
@@ -1711,6 +1733,31 @@ fn resolve_gauntlet_request_from_spec(
     let (parent_weight_id, parent) =
         resolve_checkpoint(spec, "parent_weight", parent_weight_override)?;
     let patched_archive = patched.as_ref();
+    // These fields are returned together by weights.patch and weights.compose.
+    // Never silently downgrade a supplied file to a checkpoint-only evaluation.
+    let edit = match (spec.get("patch_path"), patch_pin(spec)?) {
+        (None, None) => None,
+        (Some(path), Some(pin)) => {
+            if !with_measured_anchors {
+                return Err(bad_arg(
+                    "anchor_bank",
+                    "a saved edit requires its measured bank",
+                ));
+            }
+            let path = path
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| bad_arg("patch_path", "expected a measured edit path"))?;
+            let bytes = read_bounded_regular(path, MAX_IN_MEMORY_ARCHIVE_BYTES, "patch_path")?;
+            Some(SavedEdit { bytes, pin })
+        }
+        _ => {
+            return Err(bad_arg(
+                "patch_path",
+                "supply patch_path and patch_blake3 together",
+            ));
+        }
+    };
 
     // 3. Require explicit patch_id; NEVER synthesize it from parent|patched.
     let patch_id = parse_patch_id_str(
@@ -1864,6 +1911,7 @@ fn resolve_gauntlet_request_from_spec(
         request,
         parent,
         patched,
+        edit,
     })
 }
 
@@ -2083,8 +2131,9 @@ fn parse_eval_receipt_tree(tree: &Tree) -> Result<GauntletEvalReport, HandlerFau
         });
     }
 
+    let patch_blake3 = patch_pin(tree)?;
     let measured_anchors = match (tree.get("anchor_bank_digest"), tree.get("anchor_leakage")) {
-        (None, None) => None,
+        (None, None) if patch_blake3.is_none() => None,
         (Some(digest), Some(leakage)) => {
             let bank_digest = digest
                 .as_str()
@@ -2109,6 +2158,7 @@ fn parse_eval_receipt_tree(tree: &Tree) -> Result<GauntletEvalReport, HandlerFau
             Some(AnchorObservation {
                 bank_digest: bank_digest.to_owned(),
                 max_leakage,
+                patch_blake3,
             })
         }
         _ => {
@@ -2231,6 +2281,7 @@ fn eval(
                 Some(suite_arg),
                 Some(weight_arg).filter(|s| !s.starts_with("w:")),
                 parent_arg.filter(|s| !s.starts_with("w:")),
+                spec.get("patch_path").and_then(Tree::as_str),
                 spec.get("parent_weight").and_then(Tree::as_str),
                 spec.get("patched_weight").and_then(Tree::as_str),
             ]
@@ -2363,6 +2414,9 @@ fn eval(
     if let Some(measured) = report.measured_anchors {
         members.push(("anchor_bank_digest".into(), Tree::Str(measured.bank_digest)));
         members.push(("anchor_leakage".into(), num_f64(measured.max_leakage)?));
+        if let Some(pin) = measured.patch_blake3 {
+            members.push(("patch_blake3".into(), Tree::Str(pin.to_hex())));
+        }
     }
     if let Some(dest) = out_receipt {
         members.push(("receipt_path".into(), Tree::Str(dest.to_owned())));
@@ -2504,6 +2558,30 @@ fn promote(
         None,
         eval_report.measured_anchors.is_some(),
     )?;
+    let evaluated_pin = eval_report
+        .measured_anchors
+        .as_ref()
+        .and_then(|obs| obs.patch_blake3);
+    let supplied_pin = resolved.edit.as_ref().map(|edit| edit.pin);
+    if supplied_pin != evaluated_pin {
+        return Err(weights_fault(WeightsError::DigestMismatch {
+            context: "promote_gauntlet.patch_blake3".into(),
+            expected: evaluated_pin.map_or_else(|| "unbound".into(), |d| d.to_hex()),
+            observed: supplied_pin.map_or_else(|| "unbound".into(), |d| d.to_hex()),
+        }));
+    }
+    // A committed key replays its immutable generation before the store
+    // calls bind(). Check the input bytes even for that short path.
+    if let Some(edit) = &resolved.edit {
+        let actual = hash_blob(&edit.bytes);
+        if actual != edit.pin {
+            return Err(weights_fault(WeightsError::DigestMismatch {
+                context: "patch_blake3".into(),
+                expected: edit.pin.to_hex(),
+                observed: actual.to_hex(),
+            }));
+        }
+    }
     let mcw_acts = match spec.get("repaired_mcw_activations") {
         Some(node) => tree_f64_matrix_rows(node, "repaired_mcw_activations")?,
         None => Vec::new(),
@@ -2542,6 +2620,7 @@ fn promote(
             [
                 Some(patch_arg),
                 eval_receipt_arg,
+                spec.get("patch_path").and_then(Tree::as_str),
                 spec.get("eval_receipt_path").and_then(Tree::as_str),
                 spec.get("parent_weight").and_then(Tree::as_str),
                 spec.get("patched_weight").and_then(Tree::as_str),
@@ -2642,6 +2721,9 @@ fn promote(
         ("hardware_safety_signoff".into(), Tree::Bool(false)),
         ("sim_to_real_certified".into(), Tree::Bool(false)),
     ];
+    if let Some(pin) = evaluated_pin {
+        members.push(("patch_blake3".into(), Tree::Str(pin.to_hex())));
+    }
     if let Some(dest) = out_cert {
         members.push(("cert_path".into(), Tree::Str(dest.to_owned())));
     }

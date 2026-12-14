@@ -5,7 +5,7 @@
   "x-frob-cli": {"positional": ["patch"]},
   "required": ["patch", "anchor_bank"],
   "properties": {
-    "patch": {"type": "string", "minLength": 1, "description": "Gauntlet-passing PatchId, promotion manifest JSON, or .fwpatch path."},
+    "patch": {"type": "string", "minLength": 1, "description": "Promotion manifest JSON path. If weights.eval verified a saved edit, include the same patch_id and patch_blake3 with patch_path pointing to the measured .fwpatch. Promotion checks it against the locked bank before appending. Keep the edit available for retries."},
     "anchor_bank": {"type": "string", "minLength": 1, "description": "Active bank JSON with dim and optional samples. To preserve prior promotions, supply batches as ordered label and count pairs covering all sample rows, with initial for original rows and each promoting patch_id for its repaired rows. Set anchor_bank_digest in the promotion manifest to require the bank before this append."},
     "eval_receipt": {"type": "string", "minLength": 1, "description": "Canonical weights.eval receipt path, or embed the receipt in the manifest. To append to a populated bank, run weights.eval with --anchor-bank on the current samples and provide both checkpoint paths (parent_weight and patched_weight) in the manifest. If the bank advances, evaluate again before a new promotion."},
     "out_cert": {"type": "string", "minLength": 1, "description": "Optional output path for the emitted frob.cert/1 weight-patch-audit bundle."}

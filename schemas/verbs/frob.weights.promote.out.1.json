@@ -5,6 +5,7 @@
   "required": ["patch_id", "anchor_bank_digest", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
   "properties": {
     "patch_id": {"type": "string", "pattern": "^wp:[0-9a-f]{64}$"},
+    "patch_blake3": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Full BLAKE3 of the saved edit verified by evaluation and promotion, when supplied."},
     "parent_weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
     "weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
     "prior_anchor_bank_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},

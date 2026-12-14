@@ -1412,3 +1412,21 @@ fallback = { ships = "beam-rung sizing of catalogue sections supplies mass and i
 cost = { cpu_core_h = "0.5", gpu_h = "0", wall_h = "0.5", envelope = "E0" }
 tool = { name = "tools/pilots/foundry_structure_stage1", pin = "frankensim@c680e2250e1689ad392a75469b573a001c18a59b", site = "host" }
 status = "registered"
+
+[[pilot]]
+id = "PILOT-FOUNDRY-04"
+mechanism = "lifecycle compression"
+tier = "M"
+owner = "§31.14"
+bead = "N31b-11"
+work_package = "BD-423"
+milestone = "M6"
+gated_beads = ["N31a-47", "N31a-48", "N31a-49", "N31a-50", "N31a-59"]
+protocol = { path = "docs/pilots/foundry-lifecycle.md", blake3 = "blake3:378b1177bb6bacee6ad66fa958bce484bc3073168f1c72c82738cb325d9d5bd0", frozen = "2026-12-13", ledger_seq = "0001" }
+falsifier = "largest relative slow-state error z_error_max above 5% across hourly marks over 100 hours (1.8e8 steps at 500 Hz) at a compression of at least 50 in simulated steps (at most 3.6e6 fast steps), or any of the four controls fails"
+ceiling = { statement = "a ratio of simulated steps; nothing on wall time, field time or the wear laws", value = "50x-800x simulated steps (not wall time)", basis = "§31.14 and §31.19: two-timescale averaging compresses 500 Hz step count only and validates neither wall time nor empirical wear laws" }
+fallback = { ships = "aged model variants at hand-specified wear states, no time axis", tier = "S", kill_gate = "KILL-LIFECYCLE" }
+cost = { cpu_core_h = "0.05", gpu_h = "0", wall_h = "0.05", envelope = "E0" }
+tool = { name = "tools/pilots/foundry_lifecycle", pin = "rustc-nightly-2026-08-31-std-only", site = "host" }
+status = "registered"
+integrated_gate = "GATE-FOUNDRY-12"

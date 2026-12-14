@@ -2816,7 +2816,12 @@ export class CommissaryFleetController {
         !quadArmFolded(this.worldAngles.get(robot.id)) ? (this.worldFolding.get(robot.id) ?? 0) + dt : 0;
       this.worldFolding.set(robot.id, folding);
       const foldingInPlace = folding > 0 && folding <= QUAD_ARM_FOLD_MAX_S;
-      fleet.stance(robot.id, foldingInPlace ? null : stance);
+      const armPosture = this.worldArmPosture(robot, fleet, dock, setOff);
+      // Once a quadruped is settled on its dock and actively working its arm, keep all four feet planted instead of
+      // re-triggering a crawl mid-reach if arm extension shifts the measured station past the 10 mm stance threshold.
+      const holdFeetForArm = robot.archetype_id === "quad-arm" && dock && !backing && armPosture !== null &&
+        this.isTaskDocked(robot.id);
+      fleet.stance(robot.id, foldingInPlace || holdFeetForArm ? null : stance);
       if (dock || foldingInPlace) fleet.command(robot.id, 0, 0, 0);
       // Scaled, as the route's command is, by the share of its motion the scene accepted: refused (a held load already
       // against a fixture), it does not swing its arm round either.
@@ -2826,7 +2831,7 @@ export class CommissaryFleetController {
       // goal step it in place, its body swaying over its feet, and its arm is then free to work).
       const travelling = (this.worldTravel.get(robot.id) ?? 0) > 0.05;
       this.worldStill.set(robot.id, travelling ? 0 : (this.worldStill.get(robot.id) ?? Infinity) + dt);
-      fleet.posture(robot.id, this.worldArmPosture(robot, fleet, dock, setOff));
+      fleet.posture(robot.id, armPosture);
       fleet.payload(robot.id, robot.payload?.mass_kg ?? 0, robot.payload?.offset_body_m[1] ?? 0);
     }
     // Send the same whole control periods to the page and worker. Rounding

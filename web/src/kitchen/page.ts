@@ -315,6 +315,8 @@ export function kitchenPage(o: { appScript: string; asset: (name: string) => str
     .meal-service progress { accent-color: var(--mint); width: 100%; height: 5px; }
     .meal-service dl { margin: 6px 0; font-size: 11px; }
     .meal-service dd { margin: 0 0 5px; color: var(--mint); }
+    #meal-study { margin-top: 8px; border-bottom: 1px solid var(--line); }
+    #meal-ranges dd span { display: inline-block; max-width: 100%; }
     .meal-service p, .meal-service summary, .meal-service label { font-size: 12px; }
     .meal-service p { margin: 5px 0; }
     .meal-service summary { cursor: pointer; }
@@ -949,7 +951,18 @@ export function kitchenPage(o: { appScript: string; asset: (name: string) => str
           <dd><strong id="meal-shared-step"></strong><br><span id="meal-crew-times"></span></dd>
         </dl>
         <details><summary>Stations, temperatures and labour</summary>
-          <dl id="meal-readings"></dl><a href="https://fns-prod.azureedge.us/sites/default/files/resource-files/Minestrone%20Soup%20As%20Vegetable%2025%20Servings.pdf" target="_blank" rel="noreferrer">USDA minestrone</a> · <a href="https://web.archive.org/web/20240629030310id_/https://education.ohio.gov/getattachment/Topics/Other-Resources/Food-and-Nutrition/Resources-and-Tools-for-Food-and-Nutrition/Menus-that-Move/ES_Spring_Recipes.pdf.aspx#page=25" target="_blank" rel="noreferrer">Ohio lemon broccoli</a>
+          <div id="meal-readings">
+            <div id="meal-study" hidden>
+              <label for="meal-variation">Compare recorded shifts by</label>
+              <select id="meal-variation">
+                <option value="labour">Labour time and step rate</option>
+                <option value="timing">Start timing and step rate</option>
+              </select>
+              <dl id="meal-ranges"></dl>
+            </div>
+            <dl id="meal-live"></dl>
+          </div>
+          <a href="https://fns-prod.azureedge.us/sites/default/files/resource-files/Minestrone%20Soup%20As%20Vegetable%2025%20Servings.pdf" target="_blank" rel="noreferrer">USDA minestrone</a> · <a href="https://web.archive.org/web/20240629030310id_/https://education.ohio.gov/getattachment/Topics/Other-Resources/Food-and-Nutrition/Resources-and-Tools-for-Food-and-Nutrition/Menus-that-Move/ES_Spring_Recipes.pdf.aspx#page=25" target="_blank" rel="noreferrer">Ohio lemon broccoli</a>
         </details>
       </section>
       <section class="rail-fleet">

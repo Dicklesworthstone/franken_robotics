@@ -14,6 +14,7 @@ import type { VegetableWrenchAudit } from "./meal_pour";
 import type { MealWorkcell } from "./meal_workcell";
 import type { SoupAdditionReceipt } from "./meal_soup_additions";
 import shiftBands from "./shift_bands.json";
+import labourBands from "./shift_labour_bands.json";
 import { MIN_PANEL_PAIRS } from "./shift_screening";
 
 const elapsed = (s: number) => `${Math.floor(s / 60)}m ${Math.floor(s % 60).toString().padStart(2, "0")}s`;
@@ -52,7 +53,7 @@ function cookOnlyLabel(mode: MealCrew) {
   return mealCrews[mode].cooks === 1 ? "One cook" : "Cooks only";
 }
 
-/** A measured p10-p90 band of one completed-shift output over seeded headless shifts (`shift_bands.json`, written by
+/** A measured p10-p90 band of one completed-shift output over seeded headless shifts (written by
  * tools/kitchen_demo/shift_screen.ts from an ensemble or clock study): only bands that cross a decision boundary or span more than
  * 20 % of their median are kept, and the panel shows those outputs as ranges. */
 export interface MeasuredBand {
@@ -98,6 +99,8 @@ interface RecordedShifts {
   bands: readonly MeasuredBand[];
 }
 
+export const recordedStudies = { labour: labourBands as RecordedShifts, timing: shiftBands as RecordedShifts };
+
 export class CrewJobComparison {
   // Keep only the latest raw history for each menu and crew. History grows by one entry per recipe job.
   private readonly runs = new Map<MealMenu, Partial<Record<RecipeRun["mode"], RecipeRun["history"]>>>();
@@ -136,7 +139,7 @@ export class CrewJobComparison {
   }
 
   /** These simulations can be read on the first shift. They never populate the live pair. */
-  recordedRanges(batch: Pick<RecipeRun, "menu" | "mode" | "startAt">, data: RecordedShifts = shiftBands as RecordedShifts) {
+  recordedRanges(batch: Pick<RecipeRun, "menu" | "mode" | "startAt">, data: RecordedShifts = recordedStudies.labour) {
     const rows: [string, string][] = [];
     if (batch.startAt !== "storage") return rows;
     const { mixed, control } = this.crews(batch);
@@ -202,13 +205,39 @@ export class CrewJobComparison {
   }
 }
 
+function reading(name: string, value: string | string[]) {
+  const term = document.createElement("dt"), detail = document.createElement("dd");
+  term.textContent = name;
+  if (typeof value === "string") {
+    detail.textContent = value;
+  } else {
+    // Let a narrow panel wrap between the crews before breaking up a time range.
+    for (const part of value) {
+      const span = document.createElement("span");
+      span.textContent = part;
+      if (detail.childElementCount) detail.append(" · ");
+      detail.append(span);
+    }
+  }
+  return [term, detail];
+}
+
+function panelElement<T extends HTMLElement = HTMLElement>(selector: string) {
+  const element = document.querySelector<T>(selector);
+  if (!element) throw new Error(`Missing meal panel element ${selector}`);
+  return element;
+}
+
 export class ServicePanel {
   private status = document.querySelector<HTMLElement>("#meal-status")!;
   private progress = document.querySelector<HTMLProgressElement>("#meal-progress")!;
   private comparison = document.querySelector<HTMLElement>("#meal-crew-comparison")!;
   private sharedStep = document.querySelector<HTMLElement>("#meal-shared-step")!;
   private crewTimes = document.querySelector<HTMLElement>("#meal-crew-times")!;
-  private readings = document.querySelector<HTMLElement>("#meal-readings")!;
+  private readings = panelElement("#meal-live");
+  private study = panelElement("#meal-study");
+  private variation = panelElement<HTMLSelectElement>("#meal-variation");
+  private ranges = panelElement("#meal-ranges");
   private start = document.querySelector<HTMLButtonElement>("#meal-start")!;
   private heat = document.querySelector<HTMLButtonElement>("#meal-heat")!;
   private mode = document.querySelector<HTMLSelectElement>("#meal-crew")!;
@@ -290,20 +319,26 @@ export class ServicePanel {
       this.mode.value = batch.mode;
       this.opening.value = batch.startAt;
     }
+    if (!batch || batch.history !== this.lastHistory) {
+      // Keep the active crew pair while the operator edits the next shift.
+      // The study picker also works when the simulation is paused.
+      const comparison = batch ? this.rawCrew : new CrewJobComparison();
+      const recipe = batch ?? this.selection();
+      const showRanges = () => {
+        const data = this.variation.value === "timing" ? recordedStudies.timing : recordedStudies.labour;
+        const rows = comparison.recordedRanges(recipe, data);
+        this.study.hidden = rows.length === 0;
+        this.ranges.replaceChildren(...rows.flatMap(([name, value]) => reading(name, value.split(" · "))));
+      };
+      this.variation.onchange = showRanges;
+      showRanges();
+    }
     this.lastUpdate = now;
     this.lastHistory = batch?.history;
     this.heat.disabled = !heatAllowed;
     this.start.textContent = batch && !batch.finished ? "Restart service" : "Start service";
     const list = document.createDocumentFragment();
-    const metric = (name: string, value: string) => {
-      const term = document.createElement("dt"), detail = document.createElement("dd");
-      term.textContent = name;
-      detail.textContent = value;
-      list.append(term, detail);
-    };
-    // Previewing a crew must not change which completed shifts the visitor compares.
-    const comparison = batch ? this.rawCrew : new CrewJobComparison();
-    for (const [name, value] of comparison.recordedRanges(batch ?? this.selection())) metric(name, value);
+    const metric = (name: string, value: string) => list.append(...reading(name, value));
     if (!batch) {
       this.status.textContent = "Service ready";
       this.progress.value = 0;

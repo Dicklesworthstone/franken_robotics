@@ -1,0 +1,126 @@
+{
+ "schema": "frob.shift-bands/1",
+ "source": "tools/kitchen_demo/shift_screen.ts ensemble over labour, step-rate, 10 seeded pairs",
+ "study": {
+  "kind": "ensemble",
+  "commit": "5069eabcc34999d3714e9b3cfdedb5d68f5a917a",
+  "runnerBlob": "debcce1e7789030be50bbb0f2242f336d045d66c",
+  "factorSha256": "5fd7e0f4778c88f03889cf399b0b553193ef77a9bec8aaf6af057fc84bb76c44",
+  "seeds": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10
+  ],
+  "rates": [
+   30,
+   32
+  ],
+  "balancedRates": [
+   30,
+   32
+  ]
+ },
+ "bands": [
+  {
+   "menu": "minestrone",
+   "mixed": "hybrid",
+   "control": "human",
+   "metric": "duration",
+   "crew": "mixed",
+   "p10": 5700.023125009638,
+   "p50": 5764.650000010751,
+   "p90": 5813.315625,
+   "n": 10,
+   "boundary": 5781.600000010831
+  },
+  {
+   "menu": "minestrone",
+   "mixed": "hybrid",
+   "control": "human",
+   "metric": "duration",
+   "crew": "control",
+   "p10": 5731.5933333441635,
+   "p50": 5781.600000010831,
+   "p90": 5861.18125,
+   "n": 10,
+   "boundary": 5764.650000010751
+  },
+  {
+   "menu": "minestrone",
+   "mixed": "hybrid",
+   "control": "human",
+   "metric": "staffedCook",
+   "crew": "mixed",
+   "p10": 11400.046249978117,
+   "p50": 11529.299999975823,
+   "p90": 11626.63125,
+   "n": 10,
+   "boundary": 11563.199999975706
+  },
+  {
+   "menu": "minestrone",
+   "mixed": "hybrid",
+   "control": "human",
+   "metric": "staffedCook",
+   "crew": "control",
+   "p10": 11463.186666642487,
+   "p50": 11563.199999975706,
+   "p90": 11722.3625,
+   "n": 10,
+   "boundary": 11529.299999975823
+  },
+  {
+   "menu": "minestrone",
+   "mixed": "hybrid",
+   "control": "human",
+   "metric": "contactPoints",
+   "crew": "mixed",
+   "p10": 1685.6,
+   "p50": 2434.5,
+   "p90": 3599.7,
+   "n": 10,
+   "boundary": 2318
+  },
+  {
+   "menu": "minestrone",
+   "mixed": "hybrid",
+   "control": "human",
+   "metric": "contactPoints",
+   "crew": "control",
+   "p10": 1963.3,
+   "p50": 2318,
+   "p90": 3301.2,
+   "n": 10,
+   "boundary": 2434.5
+  },
+  {
+   "menu": "minestrone",
+   "mixed": "hybrid",
+   "control": "human",
+   "metric": "collisionEvents",
+   "crew": "mixed",
+   "p10": 4,
+   "p50": 4.5,
+   "p90": 8.699999999999998,
+   "n": 10
+  },
+  {
+   "menu": "minestrone",
+   "mixed": "hybrid",
+   "control": "human",
+   "metric": "breakEven",
+   "crew": "pair",
+   "p10": 0.049720600999955455,
+   "p50": 0.4215875094411338,
+   "p90": 0.5623743252620704,
+   "n": 10
+  }
+ ]
+}

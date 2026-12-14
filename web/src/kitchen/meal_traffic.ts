@@ -1562,7 +1562,21 @@ export class MealTraffic {
     if (first && this.moving(first)) extra = [...extra, this.corridorOf(first)];
     const parked = this.yieldZones();
     const hard = this.zonesFor(t).concat(parked);
-    const escape = this.escape(t, [corridor, ...extra], hard);
+    const avoid = [corridor, ...extra];
+    let escape = this.escape(t, avoid, hard);
+    // An idle cook may stop short on a facing-held sidestep. Prefer a
+    // nearby bay that clears the turn at that tolerance. A fresh search
+    // from the cook can send them across the aisle into the next transfer.
+    if (escape && state === "make-way" && t.agent.kind === "person" && t.agent.activity === "idle" &&
+        w.agent.kind === "robot" && extra.length && pathLength([t.agent.position, ...escape]) <= BACKSTEP_M) {
+      const bay = escape.at(-1)!;
+      const margin = Math.min(STAFF_SEPARATION_ARRIVE_M, stopRadius(t.agent));
+      const buffered = avoid.map(z => zone(z.owner, z.inflate + margin, z.hull, z.path));
+      if (margin > 0 && !this.footprintClear(t, bay, buffered)) {
+        const next = this.escape(t, buffered, hard, bay);
+        if (next && pathLength([t.agent.position, ...next]) <= BACKSTEP_M) escape = next;
+      }
+    }
     let detour: {route: FloorPoint[]; length: number} | null = null;
     if (state === "yield" && t.goal && !first) {
       // A detour enters the corridor at most to leave it.

@@ -22,6 +22,7 @@ import {
   solidsFootprint,
   staffFootprint,
   staffTrafficAgent,
+  TRAFFIC_MARGIN_M,
   TRAFFIC_STALL_S,
   trafficBlockers,
   trafficDispatch,
@@ -720,6 +721,46 @@ describe('meal traffic decisions with a robot', () => {
     const pose = planarPose(x, y, yaw);
     return {id, kind: 'robot', position: [x, y], yaw, activity, footprint: solidsFootprint(def.links[0]!.shapes.map(shape => ({shape, pose})))};
   };
+  test('an idle P95 cook leaves the G1 approach clear even when stopping short of the bay', () => {
+    // Seed 9 at the soup valve. The fixed tipping rest bounds the north side
+    // of the aisle. A cook can finish the facing-held sidestep 6 cm early.
+    const at = {x: 14.040407, y: 7.604546, yaw: -1.396715};
+    // P95 standing hull measured at 170.19 s. A fresh walk pose puts
+    // the hands elsewhere and changes which of the two bays is nearer.
+    const cook: TrafficAgent = {
+      id: 'chef-line', kind: 'person', activity: 'idle', position: [at.x, at.y], yaw: at.yaw,
+      footprint: [
+        [13.722621, 7.626450], [13.740840, 7.485362], [13.754727, 7.451838], [13.918797, 7.371142],
+        [13.963188, 7.352755], [14.040407, 7.350184], [14.184268, 7.351837], [14.228659, 7.370225],
+        [14.351621, 7.545017], [14.365508, 7.578541], [14.335352, 7.712528], [14.317300, 7.756110],
+        [14.273719, 7.774162], [14.040407, 7.858909], [13.860546, 7.784408], [13.740673, 7.670032],
+      ],
+    };
+    const robot = robotAgent('g1-01', 'g1', 11.767585, 8.333293, -2.351372, 'idle');
+    const goal: FloorPoint = [13.751, 7.583];
+    const radius = Math.max(...robot.footprint.map(([x, y]) => Math.hypot(x - robot.position[0], y - robot.position[1])));
+    const clearance = (stop_m?: number) => {
+      const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m, {
+        yieldObstacles: () => [{id: 'vessel:soup-tipping-rest',
+          footprint: [[14.303, 8.108], [14.487, 8.108], [14.487, 8.278], [14.303, 8.278]]}],
+      });
+      traffic.observe(0, [{...cook, stop_m}, robot]);
+      traffic.plan(cook.id, cook.position, cook.position);
+      traffic.plan(robot.id, robot.position, goal, Math.PI / 2);
+      const plan = traffic.current(cook.id)!;
+      expect(plan).toMatchObject({state: 'make-way', waitFor: robot.id, facing: cook.yaw});
+      const [x, y] = plan.route.at(-1)!;
+      const dx = x - at.x, dy = y - at.y;
+      // The north bay clears G1 but occupies the next tray's swept path.
+      expect(y).toBeLessThan(goal[1]);
+      const hull = cook.footprint.map(([u, v]): FloorPoint => [u + dx, v + dy]);
+      return hullDistance(goal, hull) - radius - TRAFFIC_MARGIN_M;
+    };
+    const exact = clearance(0);
+    expect(exact).toBeGreaterThanOrEqual(0);
+    expect(exact).toBeLessThan(.06);
+    expect(clearance()).toBeGreaterThanOrEqual(.06);
+  });
   test('a yielding Optimus leaves room to turn clear of the fitted speed racks', () => {
     // The roots before chef-prep crossed the parked robot after the raw vegetable transfer.
     const robot = robotAgent('optimus-01', 'optimus', 9.075173481, 5.886431975, -2.973178505, 'idle');

@@ -375,7 +375,11 @@ let maxSoupGripErrorM = 0;
 const wristPosition = new Vector3(), wristRotation = new Quaternion(), gripToPan = new Quaternion();
 let trayStance: { x: number; y: number } | undefined;
 let trayReleaseM: number | undefined;
-const g1Fill = values.mode === "hybrid" && values.job === "soup-water"
+// A tray-transfer replay needs the preceding valve stroke as well. The
+// final closed valve alone cannot show how long G1 held the metering band.
+const checkValve = values.job === "soup-water" ||
+  (values.mode === "hybrid" && values.opening === "storage" && values.job === "load-veg");
+const g1Fill = values.mode === "hybrid" && checkValve
   ? { firstWetS: Infinity, lastWetS: -Infinity, meteringBandS: 0 }
   : undefined;
 interface StaffBalanceAudit {
@@ -1419,7 +1423,7 @@ if (checkEmptyReturn) {
   assert(!final.releases.some(r => r.id === emptyReturn.worker && r.object === "produce"),
     "The cook must back away from the supported dirty tray without striking the dish table");
 }
-if (values.job === "soup-water" || values.complete && values.opening === "storage") {
+if (checkValve || values.complete && values.opening === "storage") {
   const water = final.soupAdditions.firstWater;
   assert(
     water.complete && Math.abs(water.received.waterKg - minestroneIngredients.firstWaterKg) < 1e-8 &&

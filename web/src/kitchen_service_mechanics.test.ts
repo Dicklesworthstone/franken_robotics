@@ -522,6 +522,34 @@ test("recording a planar shift leaves its receipt unchanged and repeats its dige
 
 const factorFile = new URL("./kitchen/shift_factors.json", import.meta.url).pathname;
 
+test.each([30, 32])("G1 clears the line cook and leaves the soup range open for the tray at %i Hz (seed 9)", hz => {
+  // In the matched labour ensemble the 30 Hz cook stopped short of the bay.
+  // G1's right ankle and the cook's shoe then blocked every step to the valve.
+  const pinned = ["tare", "cook-walk-speed", "robot-speed-cap", "read-delay", "start-jitter",
+    "burner-power", "pot-heat-loss", "start-offset"].flatMap(id => ["--at", id + "=nominal"]);
+  const run = runner("--mode", "hybrid", "--menu", "minestrone", "--job", "load-veg",
+    "--seconds", "550", "--interval", "60", "--record", "--factors", factorFile, "--seed", "9",
+    "--at", "step-rate=" + hz, ...pinned);
+  expect(run.status, run.stderr).toBe(0);
+  const { mechanicsStepS, history, soupAdditions, g1ValveDrawS, g1ValveInBandS, vegetableTransfer } = run.final;
+  expect(mechanicsStepS * hz).toBe(1);
+  expect(history).toContainEqual(expect.objectContaining({ id: "soup-water", worker: "g1-01" }));
+  expect(g1ValveDrawS).toBeGreaterThan(0);
+  expect(g1ValveInBandS).toBeGreaterThanOrEqual(.85 * g1ValveDrawS);
+  expect(g1ValveInBandS).toBeLessThanOrEqual(g1ValveDrawS + 1e-9);
+  expect(g1ValveInBandS * hz).toBeCloseTo(Math.round(g1ValveInBandS * hz), 6);
+  const { firstWater } = soupAdditions;
+  expect(firstWater).toMatchObject({
+    complete: true, valveTravelM: 0, flowKgS: 0, spilled: { waterKg: 0 }, airborne: { waterKg: 0 },
+  });
+  expect(firstWater.received.waterKg).toBeCloseTo(minestroneIngredients.firstWaterKg, 9);
+  // A bay north of the valve can clear G1 but pin the tray against the idle cook's arm.
+  expect(history).toContainEqual(expect.objectContaining({ id: "load-veg", worker: "chef-prep" }));
+  expect(vegetableTransfer).toMatchObject({ complete: true, spilledTotalKg: 0, remainingKg: 0 });
+  const { onionKg, carrotKg, cabbageKg, celeryKg, spinachKg, zucchiniKg } = minestroneIngredients;
+  expect(vegetableTransfer.receivedKg).toBeCloseTo(onionKg + carrotKg + cabbageKg + celeryKg + spinachKg + zucchiniKg, 9);
+}, 400_000);
+
 test("a labour-only world run preserves the requested delay and the motion of the plain delayed run", async () => {
   const dir = mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/frob-partial-`);
   const { schema, factors } = await Bun.file(factorFile).json();

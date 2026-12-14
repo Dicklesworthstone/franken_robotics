@@ -10,7 +10,7 @@ use frob_core::json::{Limits, admit};
 
 use crate::domain_hash_hex;
 use crate::linalg::Matrix;
-use crate::project::{AnchorBank, SymmetryMode, TikhonovProjector, apply_symmetry_projection};
+use crate::project::{AnchorBank, DualWoodburyProjector, SymmetryMode, apply_symmetry_projection};
 use crate::safetensors::{SafeTensorsArchive, TensorData};
 use crate::ulp::{UlpFidelityReport, check_ulp_fidelity};
 use crate::xray::{Activation, DenseLayer, DormancyReceipt, MlpHead};
@@ -1619,7 +1619,8 @@ pub fn apply_surgical_patch(
     // Run checks 5–8 once on that delta, in the order used for writing it.
     if let Some((tensor, t, base, mut delta)) = linear_edit {
         if let Some(bank) = ctx.anchor_bank {
-            let projector = TikhonovProjector::from_anchor_bank(bank, ctx.tikhonov_lambda, 1e-12)?;
+            let projector =
+                DualWoodburyProjector::from_anchor_bank(bank, ctx.tikhonov_lambda, 1e-12)?;
             delta = projector.project(&delta)?;
         }
         if let Some(symmetry) = ctx.symmetry {
@@ -2433,5 +2434,57 @@ mod tests {
         let (once, _) = apply_surgical_patch(&parent, &slot, &ctx).unwrap();
         let err = apply_surgical_patch(&once, &slot, &ctx).unwrap_err();
         assert_eq!(err.refusal_code(), "FROB-REF-506");
+    }
+
+    #[test]
+    fn apply_surgical_patch_uses_dual_woodbury_for_wide_action_head() {
+        let m = 4usize;
+        let d = 1024usize;
+        let n = 16usize;
+        let mut tensors = BTreeMap::new();
+        tensors.insert(
+            "head.proj".to_owned(),
+            TensorData::from_f64(vec![m, d], &vec![0.125; m * d], TensorDtype::F32).unwrap(),
+        );
+        let parent = SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors,
+        };
+        let mut bank = AnchorBank::new(d);
+        let mut rows = Vec::with_capacity(n);
+        for i in 0..n {
+            let mut row = vec![0.0; d];
+            row[i * 32] = 1.0;
+            row[i * 32 + 1] = -0.5;
+            rows.push(row);
+        }
+        bank.push_batch("wide_anchors", &rows).unwrap();
+        let mut u_data = vec![0.0; m];
+        u_data[0] = 1.0;
+        let mut v_data = vec![0.0; d];
+        for (idx, slot) in v_data.iter_mut().enumerate() {
+            *slot = if idx % 2 == 0 { 0.05 } else { -0.025 };
+        }
+        let op = SurgicalOperator::RankKCausalEdit {
+            tensor: "head.proj".to_owned(),
+            u: Matrix::from_vec(m, 1, u_data).unwrap(),
+            sigma: vec![1.0],
+            v: Matrix::from_vec(d, 1, v_data).unwrap(),
+        };
+        let ctx = PatchContext {
+            target_scope: EditTargetScope::ActionHead,
+            kill_wsp_brick_active: false,
+            anchor_bank: Some(&bank),
+            tikhonov_lambda: 1e-4,
+            max_anchor_leakage: 1e-2,
+            symmetry: None,
+            dormancy_receipt: None,
+            cosmetic_failure_twins: None,
+            physical_safe_twins: None,
+            min_cosmetic_margin: 0.05,
+        };
+        let (_patched, wp) = apply_surgical_patch(&parent, &op, &ctx).unwrap();
+        assert!(wp.max_anchor_leakage <= 1e-2);
+        assert!(wp.params_modified > 0);
     }
 }

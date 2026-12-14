@@ -545,6 +545,126 @@ pub fn ridge_solve_svd(z: &Matrix, y: &[f64], alpha: f64) -> Result<Vec<f64>, We
     Ok(w)
 }
 
+/// Lower-triangular Cholesky factorization `A = L L^T` for a symmetric positive-definite
+/// `n x n` matrix `A` (symmetrizing `(A + A^T) / 2`).
+///
+/// Refuses non-square, non-finite, or non-positive-definite matrices without allocating
+/// beyond `O(n^2)`.
+pub fn cholesky_lower(a: &Matrix) -> Result<Matrix, WeightsError> {
+    if a.rows != a.cols {
+        return Err(WeightsError::ShapeMismatch {
+            context: "cholesky_lower requires square matrix".to_owned(),
+            expected: vec![a.rows, a.rows],
+            observed: vec![a.rows, a.cols],
+        });
+    }
+    if a.data.iter().any(|x| !x.is_finite()) {
+        return Err(WeightsError::NonFinite {
+            context: "cholesky_lower input".to_owned(),
+        });
+    }
+    let n = a.rows;
+    let mut l = Matrix::zeros(n, n);
+    for i in 0..n {
+        for j in 0..=i {
+            let mut sum = 0.5 * (a.get(i, j) + a.get(j, i));
+            for k in 0..j {
+                sum -= l.get(i, k) * l.get(j, k);
+            }
+            if i == j {
+                if !sum.is_finite() || sum <= 0.0 {
+                    return Err(WeightsError::NonFinite {
+                        context: format!(
+                            "cholesky_lower non-positive pivot at index {i} (value={sum})"
+                        ),
+                    });
+                }
+                l.set(i, i, sum.sqrt());
+            } else {
+                let diag = l.get(j, j);
+                let val = sum / diag;
+                if !val.is_finite() {
+                    return Err(WeightsError::NonFinite {
+                        context: format!("cholesky_lower non-finite off-diagonal ({i}, {j})"),
+                    });
+                }
+                l.set(i, j, val);
+            }
+        }
+    }
+    Ok(l)
+}
+
+/// Solve `L L^T X = rhs` given lower-triangular Cholesky factor `L (n x n)` and
+/// `rhs (n x m)`, returning `X (n x m)`.
+pub fn cholesky_solve_multi(l: &Matrix, rhs: &Matrix) -> Result<Matrix, WeightsError> {
+    if l.rows != l.cols || l.rows != rhs.rows {
+        return Err(WeightsError::ShapeMismatch {
+            context: "cholesky_solve_multi".to_owned(),
+            expected: vec![l.rows, l.rows],
+            observed: vec![l.rows, l.cols, rhs.rows, rhs.cols],
+        });
+    }
+    if l.data.iter().any(|x| !x.is_finite()) || rhs.data.iter().any(|x| !x.is_finite()) {
+        return Err(WeightsError::NonFinite {
+            context: "cholesky_solve_multi input".to_owned(),
+        });
+    }
+    let n = l.rows;
+    let m = rhs.cols;
+    let mut y = Matrix::zeros(n, m);
+    // Forward solve: L Y = rhs
+    for i in 0..n {
+        let diag = l.get(i, i);
+        if !diag.is_finite() || diag <= 0.0 {
+            return Err(WeightsError::NonFinite {
+                context: format!("cholesky_solve_multi invalid diagonal at {i}"),
+            });
+        }
+        for col in 0..m {
+            let mut sum = rhs.get(i, col);
+            for k in 0..i {
+                sum -= l.get(i, k) * y.get(k, col);
+            }
+            let val = sum / diag;
+            if !val.is_finite() {
+                return Err(WeightsError::NonFinite {
+                    context: "cholesky_solve_multi forward solve overflow".to_owned(),
+                });
+            }
+            y.set(i, col, val);
+        }
+    }
+    // Backward solve: L^T X = Y
+    let mut x = Matrix::zeros(n, m);
+    for i in (0..n).rev() {
+        let diag = l.get(i, i);
+        for col in 0..m {
+            let mut sum = y.get(i, col);
+            for k in (i + 1)..n {
+                sum -= l.get(k, i) * x.get(k, col);
+            }
+            let val = sum / diag;
+            if !val.is_finite() {
+                return Err(WeightsError::NonFinite {
+                    context: "cholesky_solve_multi backward solve overflow".to_owned(),
+                });
+            }
+            x.set(i, col, val);
+        }
+    }
+    Ok(x)
+}
+
+/// Exact spectral (operator 2-) norm `||A||_2 = sigma_max(A)` via deterministic thin SVD.
+pub fn spectral_norm_2(a: &Matrix) -> Result<f64, WeightsError> {
+    if a.rows == 0 || a.cols == 0 {
+        return Ok(0.0);
+    }
+    let svd = thin_svd(a)?;
+    Ok(svd.s.first().copied().unwrap_or(0.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -569,5 +689,35 @@ mod tests {
         canonicalize_sign(&mut v);
         assert!(v[1] > 0.0);
         assert!(v[0] > 0.0);
+    }
+
+    #[test]
+    fn cholesky_factor_and_multi_rhs_solve_exact() {
+        let a = Matrix::from_vec(
+            3,
+            3,
+            vec![4.0, 12.0, -16.0, 12.0, 37.0, -43.0, -16.0, -43.0, 98.0],
+        )
+        .unwrap();
+        let l = cholesky_lower(&a).unwrap();
+        let recon = l.matmul(&l.transpose()).unwrap();
+        assert!(recon.sub(&a).unwrap().frobenius_norm() < 1e-12);
+
+        let rhs = Matrix::from_vec(3, 2, vec![1.0, -2.0, 3.0, 5.0, -4.0, 7.0]).unwrap();
+        let x = cholesky_solve_multi(&l, &rhs).unwrap();
+        let residual = a.matmul(&x).unwrap().sub(&rhs).unwrap().frobenius_norm();
+        assert!(residual < 1e-11, "unexpected residual {residual}");
+
+        // Negative control: indefinite matrix must fail Cholesky cleanly.
+        let indef = Matrix::from_vec(2, 2, vec![1.0, 2.0, 2.0, 1.0]).unwrap();
+        assert!(cholesky_lower(&indef).is_err());
+    }
+
+    #[test]
+    fn spectral_norm_matches_known_rank1_and_diagonal() {
+        let diag = Matrix::from_vec(2, 3, vec![3.0, 0.0, 0.0, 0.0, -5.0, 0.0]).unwrap();
+        assert!((spectral_norm_2(&diag).unwrap() - 5.0).abs() < 1e-12);
+        let empty = Matrix::zeros(0, 4);
+        assert_eq!(spectral_norm_2(&empty).unwrap(), 0.0);
     }
 }

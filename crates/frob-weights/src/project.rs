@@ -10,7 +10,9 @@ use std::sync::OnceLock;
 use frob_core::id::{Blake3, BlobHasher};
 
 use crate::WeightsError;
-use crate::linalg::{Matrix, jacobi_symmetric_eigen, thin_svd};
+use crate::linalg::{
+    Matrix, cholesky_lower, cholesky_solve_multi, jacobi_symmetric_eigen, thin_svd,
+};
 
 fn hash_scalar(hasher: &mut BlobHasher, value: f64) {
     // +0 and -0 are the same activation. Nonfinite inputs are refused at append.
@@ -348,6 +350,356 @@ impl TikhonovProjector {
 
     /// Project a linear weight delta `delta_w (m x d)` as `delta_w_safe = delta_w * P_lambda`,
     /// then check empirical linear leakage `max_j ||delta_w_safe z_j||_2 <= max_leakage` (`FROB-REF-505`).
+    pub fn project_and_check(
+        &self,
+        delta_w: &Matrix,
+        bank: &AnchorBank,
+        max_leakage: f64,
+    ) -> Result<(Matrix, f64), WeightsError> {
+        let projected = self.project(delta_w)?;
+        let worst = bank.check_linear_leakage(&projected, max_leakage)?;
+        Ok((projected, worst))
+    }
+}
+
+/// Default condition-number threshold above which [`DualWoodburyProjector`] switches from
+/// direct dual Cholesky `L L^T = Z Z^T + N * lambda * I_N` to condition-preserving dual
+/// thin SVD (without squaring the condition number or allocating `d x d`).
+pub const DEFAULT_DUAL_WOODBURY_CONDITION_LIMIT: f64 = 1e10;
+
+/// Backend chosen by [`DualWoodburyProjector`] based on `(N, d, lambda, kappa)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectorBackend {
+    /// No anchor samples (`N == 0`): exact identity projection.
+    EmptyIdentity,
+    /// Exact dual Woodbury Cholesky `Delta W - ((Delta W Z^T)(Z Z^T + N lambda I)^{-1}) Z`
+    /// (`O(N^2 d + N^3)` time, `O(N^2 + N d)` memory, zero `d x d` allocation).
+    DualWoodburyCholesky,
+    /// Exact dual thin SVD on `Z^T (d x N)` when `lambda == 0` or `kappa > limit` or
+    /// Cholesky fails (`O(N^2 d)` per sweep, zero `d x d` allocation, preserves condition number).
+    DualSvdFallback,
+    /// Dense primal `d x d` Tikhonov eigendecomposition when `N >= d` (primal is smaller/equal).
+    DensePrimalFallback,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum DualProjectorInner {
+    EmptyIdentity,
+    DualWoodburyCholesky { z: Matrix, chol_l: Matrix },
+    DualSvd { vt: Matrix, alpha: Vec<f64> },
+    DensePrimal(TikhonovProjector),
+}
+
+/// Exact Dual Woodbury Tikhonov Null-Space Projector (`AU-01a`, `UWSP-02`).
+///
+/// Exploits the exact matrix identity
+/// `P_lambda = lambda (C_0 + lambda I_d)^{-1} = I_d - Z^T (Z Z^T + N lambda I_N)^{-1} Z`
+/// (with `C_0 = (1/N) Z^T Z`) so projecting a linear delta `Delta W (m x d)` runs in
+/// `O(N^2 d + N^3 + m N d)` time and `O(N^2 + N d)` memory without ever materializing a
+/// `d x d` covariance or projector matrix when `N < d`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DualWoodburyProjector {
+    pub dim: usize,
+    pub sample_count: usize,
+    pub lambda: f64,
+    pub hard_zero_tol: f64,
+    backend: ProjectorBackend,
+    condition_bound: f64,
+    inner: DualProjectorInner,
+}
+
+impl DualWoodburyProjector {
+    /// Construct an exact dual projector from `bank` using [`DEFAULT_DUAL_WOODBURY_CONDITION_LIMIT`].
+    ///
+    /// Never materializes `bank.gram_sum` when `bank.sample_count < bank.dim`.
+    pub fn from_anchor_bank(
+        bank: &AnchorBank,
+        lambda: f64,
+        hard_zero_tol: f64,
+    ) -> Result<Self, WeightsError> {
+        Self::from_anchor_bank_with_condition_limit(
+            bank,
+            lambda,
+            hard_zero_tol,
+            DEFAULT_DUAL_WOODBURY_CONDITION_LIMIT,
+        )
+    }
+
+    /// Construct an exact dual projector with an explicit condition-number fallback threshold.
+    pub fn from_anchor_bank_with_condition_limit(
+        bank: &AnchorBank,
+        lambda: f64,
+        hard_zero_tol: f64,
+        max_condition_bound: f64,
+    ) -> Result<Self, WeightsError> {
+        if !lambda.is_finite()
+            || lambda < 0.0
+            || !hard_zero_tol.is_finite()
+            || hard_zero_tol < 0.0
+            || !max_condition_bound.is_finite()
+            || max_condition_bound < 1.0
+        {
+            return Err(WeightsError::NonFinite {
+                context: "DualWoodburyProjector params".to_owned(),
+            });
+        }
+        let n = bank.sample_count;
+        let d = bank.dim;
+        if n == 0 || d == 0 {
+            return Ok(Self {
+                dim: d,
+                sample_count: n,
+                lambda,
+                hard_zero_tol,
+                backend: ProjectorBackend::EmptyIdentity,
+                condition_bound: 1.0,
+                inner: DualProjectorInner::EmptyIdentity,
+            });
+        }
+        if n >= d {
+            let dense = TikhonovProjector::from_anchor_bank(bank, lambda, hard_zero_tol)?;
+            let cond = if lambda > 0.0 {
+                let mu_max = dense.eigenvalues.first().copied().unwrap_or(0.0);
+                let mu_min = dense.eigenvalues.last().copied().unwrap_or(0.0);
+                (mu_max + lambda) / (mu_min + lambda)
+            } else {
+                f64::INFINITY
+            };
+            return Ok(Self {
+                dim: d,
+                sample_count: n,
+                lambda,
+                hard_zero_tol,
+                backend: ProjectorBackend::DensePrimalFallback,
+                condition_bound: cond,
+                inner: DualProjectorInner::DensePrimal(dense),
+            });
+        }
+        Self::from_wide_rows(
+            d,
+            bank.samples(),
+            n as f64,
+            lambda,
+            hard_zero_tol,
+            max_condition_bound,
+        )
+    }
+
+    /// Build a dual projector from arbitrary row vectors `rows` (`r x dim`, `r < dim`)
+    /// representing `C_0 = (1 / sample_weight_denom) * Z^T Z`.
+    pub(crate) fn from_wide_rows(
+        dim: usize,
+        rows: &[Vec<f64>],
+        sample_weight_denom: f64,
+        lambda: f64,
+        hard_zero_tol: f64,
+        max_condition_bound: f64,
+    ) -> Result<Self, WeightsError> {
+        if !sample_weight_denom.is_finite() || sample_weight_denom <= 0.0 {
+            return Err(WeightsError::NonFinite {
+                context: "DualWoodburyProjector sample_weight_denom".to_owned(),
+            });
+        }
+        let n = rows.len();
+        if n == 0 || dim == 0 {
+            return Ok(Self {
+                dim,
+                sample_count: n,
+                lambda,
+                hard_zero_tol,
+                backend: ProjectorBackend::EmptyIdentity,
+                condition_bound: 1.0,
+                inner: DualProjectorInner::EmptyIdentity,
+            });
+        }
+        let mut z_data = Vec::with_capacity(n.saturating_mul(dim));
+        let mut frob_sq = 0.0_f64;
+        for row in rows {
+            if row.len() != dim {
+                return Err(WeightsError::ShapeMismatch {
+                    context: "DualWoodburyProjector::from_wide_rows".to_owned(),
+                    expected: vec![dim],
+                    observed: vec![row.len()],
+                });
+            }
+            for &v in row {
+                if !v.is_finite() {
+                    return Err(WeightsError::NonFinite {
+                        context: "DualWoodburyProjector row element".to_owned(),
+                    });
+                }
+                frob_sq += v * v;
+                z_data.push(v);
+            }
+        }
+        let z = Matrix::from_vec(n, dim, z_data)?;
+
+        // Exact rigorous spectral upper bound on kappa(Z Z^T + denom * lambda * I_N):
+        // since Z Z^T >= 0, every eigenvalue lies in [denom * lambda, ||Z||_F^2 + denom * lambda].
+        let shift = sample_weight_denom * lambda;
+        let condition_bound = if shift > 0.0 && shift.is_finite() && frob_sq.is_finite() {
+            (frob_sq + shift) / shift
+        } else {
+            f64::INFINITY
+        };
+
+        if lambda > 0.0
+            && shift > 0.0
+            && condition_bound.is_finite()
+            && condition_bound <= max_condition_bound
+        {
+            // Form symmetric N x N dual matrix A = Z Z^T + denom * lambda * I_N.
+            let mut dual_a = Matrix::zeros(n, n);
+            for i in 0..n {
+                let row_i = &z.data[i * dim..(i + 1) * dim];
+                for j in i..n {
+                    let row_j = &z.data[j * dim..(j + 1) * dim];
+                    let mut dot = 0.0_f64;
+                    for k in 0..dim {
+                        dot += row_i[k] * row_j[k];
+                    }
+                    let val = if i == j { dot + shift } else { dot };
+                    dual_a.set(i, j, val);
+                    dual_a.set(j, i, val);
+                }
+            }
+            if let Ok(chol_l) = cholesky_lower(&dual_a) {
+                return Ok(Self {
+                    dim,
+                    sample_count: n,
+                    lambda,
+                    hard_zero_tol,
+                    backend: ProjectorBackend::DualWoodburyCholesky,
+                    condition_bound,
+                    inner: DualProjectorInner::DualWoodburyCholesky { z, chol_l },
+                });
+            }
+        }
+
+        // Exact condition-preserving dual SVD path (zero d x d allocation, works for lambda == 0
+        // and arbitrarily ill-conditioned Z).
+        let svd = thin_svd(&z)?;
+        let mut alpha = Vec::with_capacity(svd.s.len());
+        for &sigma in &svd.s {
+            let mu = (sigma * sigma) / sample_weight_denom;
+            let weight = if lambda == 0.0 {
+                if mu > hard_zero_tol { 1.0 } else { 0.0 }
+            } else {
+                mu / (mu + lambda)
+            };
+            alpha.push(weight);
+        }
+        Ok(Self {
+            dim,
+            sample_count: n,
+            lambda,
+            hard_zero_tol,
+            backend: ProjectorBackend::DualSvdFallback,
+            condition_bound,
+            inner: DualProjectorInner::DualSvd { vt: svd.vt, alpha },
+        })
+    }
+
+    #[must_use]
+    pub const fn backend(&self) -> ProjectorBackend {
+        self.backend
+    }
+
+    #[must_use]
+    pub const fn condition_bound(&self) -> f64 {
+        self.condition_bound
+    }
+
+    /// Project a linear weight delta `delta_w (m x d)` as `delta_w_safe = delta_w * P_lambda`.
+    pub fn project(&self, delta_w: &Matrix) -> Result<Matrix, WeightsError> {
+        if delta_w.cols != self.dim {
+            return Err(WeightsError::ShapeMismatch {
+                context: "DualWoodburyProjector::project".to_owned(),
+                expected: vec![delta_w.rows, self.dim],
+                observed: vec![delta_w.rows, delta_w.cols],
+            });
+        }
+        if delta_w.data.iter().any(|x| !x.is_finite()) {
+            return Err(WeightsError::NonFinite {
+                context: "DualWoodburyProjector::project delta_w".to_owned(),
+            });
+        }
+        let projected = match &self.inner {
+            DualProjectorInner::EmptyIdentity => delta_w.clone(),
+            DualProjectorInner::DensePrimal(dense) => dense.project(delta_w)?,
+            DualProjectorInner::DualWoodburyCholesky { z, chol_l } => {
+                // B = Z * delta_w^T  (N x m)
+                let m = delta_w.rows;
+                let n = z.rows;
+                let d = self.dim;
+                let mut rhs = Matrix::zeros(n, m);
+                for i in 0..n {
+                    let z_row = &z.data[i * d..(i + 1) * d];
+                    for r in 0..m {
+                        let dw_row = &delta_w.data[r * d..(r + 1) * d];
+                        let mut dot = 0.0_f64;
+                        for k in 0..d {
+                            dot += z_row[k] * dw_row[k];
+                        }
+                        rhs.set(i, r, dot);
+                    }
+                }
+                // Solve (Z Z^T + N lambda I) X = B  -> X (N x m)
+                let x = cholesky_solve_multi(chol_l, &rhs)?;
+                // delta_w_safe = delta_w - X^T * Z  (m x d)
+                let mut out = delta_w.clone();
+                for r in 0..m {
+                    let out_row = &mut out.data[r * d..(r + 1) * d];
+                    for i in 0..n {
+                        let coeff = x.get(i, r);
+                        if coeff == 0.0 {
+                            continue;
+                        }
+                        let z_row = &z.data[i * d..(i + 1) * d];
+                        for k in 0..d {
+                            out_row[k] -= coeff * z_row[k];
+                        }
+                    }
+                }
+                out
+            }
+            DualProjectorInner::DualSvd { vt, alpha } => {
+                // delta_w_safe = delta_w - ((delta_w * V) * diag(alpha)) * V^T
+                let m = delta_w.rows;
+                let k_rank = alpha.len();
+                let d = self.dim;
+                let mut out = delta_w.clone();
+                for r in 0..m {
+                    let dw_row = &delta_w.data[r * d..(r + 1) * d];
+                    let out_row = &mut out.data[r * d..(r + 1) * d];
+                    for j in 0..k_rank {
+                        let a_j = alpha[j];
+                        if a_j == 0.0 {
+                            continue;
+                        }
+                        let v_row = &vt.data[j * d..(j + 1) * d];
+                        let mut dot = 0.0_f64;
+                        for c in 0..d {
+                            dot += dw_row[c] * v_row[c];
+                        }
+                        let scale = a_j * dot;
+                        for c in 0..d {
+                            out_row[c] -= scale * v_row[c];
+                        }
+                    }
+                }
+                out
+            }
+        };
+        if projected.data.iter().any(|x| !x.is_finite()) {
+            return Err(WeightsError::NonFinite {
+                context: "DualWoodburyProjector::project output".to_owned(),
+            });
+        }
+        Ok(projected)
+    }
+
+    /// Project `delta_w` and verify empirical linear leakage (`FROB-REF-505`).
     pub fn project_and_check(
         &self,
         delta_w: &Matrix,
@@ -872,5 +1224,126 @@ mod tests {
         };
         let group = ackermann_c2_group(&[-1.0, 1.0], &[-1.0, 1.0]);
         assert!(apply_symmetry_projection(&bad, &SymmetryMode::ExactGroup(group)).is_err());
+    }
+
+    fn det_vec(seed: u64, len: usize) -> Vec<f64> {
+        let mut s = seed ^ 0x9e37_79b9_7f4a_7c15;
+        let mut out = Vec::with_capacity(len);
+        for _ in 0..len {
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let bits = ((s >> 11) as f64) / ((1u64 << 53) as f64);
+            out.push(bits * 2.0 - 1.0);
+        }
+        out
+    }
+
+    #[test]
+    fn dual_woodbury_matches_dense_primal_across_shapes_ranks_and_lambdas() {
+        for &(d, n) in &[(4, 1), (8, 3), (16, 6), (32, 12), (24, 24)] {
+            let mut bank = AnchorBank::new(d);
+            let mut rows = Vec::with_capacity(n);
+            for i in 0..n {
+                // Inject duplicate/rank-deficient row when n >= 6 to stress rank deficiency.
+                if n >= 6 && i == n - 1 {
+                    rows.push(rows[0].clone());
+                } else {
+                    rows.push(det_vec(1000 + (d as u64) * 31 + i as u64, d));
+                }
+            }
+            bank.push_batch("synth", &rows).unwrap();
+            let dw_rows = 3usize;
+            let dw = Matrix::from_vec(dw_rows, d, det_vec(9001 + d as u64, dw_rows * d)).unwrap();
+
+            for &lambda in &[0.0, 1e-6, 1.0, 1e3] {
+                let dual = DualWoodburyProjector::from_anchor_bank(&bank, lambda, 1e-12).unwrap();
+                let primal = TikhonovProjector::from_anchor_bank(&bank, lambda, 1e-12).unwrap();
+                let y_dual = dual.project(&dw).unwrap();
+                let y_primal = primal.project(&dw).unwrap();
+                let diff = y_dual.sub(&y_primal).unwrap().frobenius_norm();
+                let scale = 1.0 + dw.frobenius_norm();
+                assert!(
+                    diff <= 1e-11 * scale,
+                    "d={d} n={n} lambda={lambda} backend={:?} diff={diff} scale={scale}",
+                    dual.backend()
+                );
+                if n < d {
+                    if lambda == 0.0 {
+                        assert_eq!(dual.backend(), ProjectorBackend::DualSvdFallback);
+                    } else if dual.condition_bound() <= DEFAULT_DUAL_WOODBURY_CONDITION_LIMIT {
+                        assert_eq!(dual.backend(), ProjectorBackend::DualWoodburyCholesky);
+                    }
+                } else {
+                    assert_eq!(dual.backend(), ProjectorBackend::DensePrimalFallback);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dual_woodbury_scales_to_1408_and_4096_without_materializing_dense_gram() {
+        for &d in &[1408usize, 4096usize] {
+            let n = 32usize;
+            let mut bank = AnchorBank::new(d);
+            let rows: Vec<Vec<f64>> = (0..n)
+                .map(|i| det_vec(42_000 + d as u64 + i as u64, d))
+                .collect();
+            bank.push_batch("vjepa_anchors", &rows).unwrap();
+            assert!(bank.gram_sum.get().is_none());
+
+            let dual = DualWoodburyProjector::from_anchor_bank(&bank, 1e-3, 1e-12).unwrap();
+            assert_eq!(dual.backend(), ProjectorBackend::DualWoodburyCholesky);
+            assert!(
+                bank.gram_sum.get().is_none(),
+                "DualWoodburyProjector must NEVER materialize dense d x d gram_sum for d={d}"
+            );
+
+            let dw = Matrix::from_vec(4, d, det_vec(77_777 + d as u64, 4 * d)).unwrap();
+            let raw_leak = bank.check_linear_leakage(&dw, f64::MAX).unwrap();
+            let (proj, leak) = dual.project_and_check(&dw, &bank, 1e-1).unwrap();
+            assert!(
+                leak < raw_leak * 1e-3,
+                "d={d}: projected leakage {leak} must collapse relative to raw {raw_leak}"
+            );
+            // Bitwise D2 determinism on repeated runs.
+            let proj2 = dual.project(&dw).unwrap();
+            assert_eq!(proj.data, proj2.data);
+            assert!(bank.gram_sum.get().is_none());
+        }
+    }
+
+    #[test]
+    fn dual_woodbury_condition_guard_falls_back_to_svd_and_preserves_accuracy() {
+        let d = 16usize;
+        let mut bank = AnchorBank::new(d);
+        let rows = vec![
+            det_vec(11, d),
+            det_vec(22, d),
+            det_vec(33, d),
+            det_vec(44, d),
+        ];
+        bank.push_batch("ill", &rows).unwrap();
+
+        // Force tiny lambda so condition_bound >> 1e10 -> triggers DualSvdFallback cleanly.
+        let dual = DualWoodburyProjector::from_anchor_bank(&bank, 1e-13, 1e-12).unwrap();
+        assert_eq!(dual.backend(), ProjectorBackend::DualSvdFallback);
+        assert!(bank.gram_sum.get().is_none());
+
+        let primal = TikhonovProjector::from_anchor_bank(&bank, 1e-13, 1e-12).unwrap();
+        let dw = Matrix::from_vec(2, d, det_vec(55, 2 * d)).unwrap();
+        let diff = dual
+            .project(&dw)
+            .unwrap()
+            .sub(&primal.project(&dw).unwrap())
+            .unwrap()
+            .frobenius_norm();
+        assert!(diff <= 1e-11 * (1.0 + dw.frobenius_norm()), "diff={diff}");
+
+        // Empty bank dispatches to EmptyIdentity and leaves delta unchanged.
+        let empty = AnchorBank::new(d);
+        let id_proj = DualWoodburyProjector::from_anchor_bank(&empty, 1e-3, 1e-12).unwrap();
+        assert_eq!(id_proj.backend(), ProjectorBackend::EmptyIdentity);
+        assert_eq!(id_proj.project(&dw).unwrap(), dw);
     }
 }

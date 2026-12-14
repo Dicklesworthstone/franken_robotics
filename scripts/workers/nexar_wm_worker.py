@@ -247,6 +247,7 @@ def run_synthetic(req: dict, latent_dim: int, *, frames_digest=None, output_name
     return {
         "schema": "frob.wm.ipc/1",
         "model_mode": "synthetic",
+        "device": "cpu",
         "speed_mps": speed_mps,
         "collision_risk": collision_risk,
         "authorization": {
@@ -300,6 +301,17 @@ def _resolve_device(device: str) -> str:
     if mps is not None and mps.is_available():
         return "mps"
     return "cpu"
+
+
+def _model_device(model, fallback: str) -> str:
+    """Report where the loaded model lives, including a selected CUDA ordinal."""
+    for name in ("parameters", "buffers"):
+        tensors = getattr(model, name, None)
+        if tensors is not None:
+            first = next(iter(tensors()), None)
+            if first is not None:
+                return str(first.device)
+    return _resolve_device(fallback)
 
 
 def _disable_hf_progress_bars() -> None:
@@ -1042,7 +1054,7 @@ def run_nexar_hf(
         model.eval().to(resolved_device)
 
     is_badas3 = _is_badas3_model(model)
-    model_device = str(next(model.parameters()).device) if any(True for _ in model.parameters()) else resolved_device
+    model_device = _model_device(model, resolved_device)
     if not is_badas3:
         frames = _prepare_model_input(frames, model)
     # The one-shot Rust launcher needs exactly two scalars. Resolve their
@@ -1169,6 +1181,7 @@ def run_nexar_hf(
             raise WorkerError("worker-error", "requested tap layer produced no activation")
     result = {
         "schema": SCHEMA, "model_mode": "badas3" if is_badas3 else "nexar-hf",
+        "device": model_device,
         "authorization": authorization(),
     }
     if is_badas3:
@@ -1314,6 +1327,7 @@ class WorkerSession:
     def describe(self) -> dict:
         if self.mode == "synthetic":
             return {
+                "device": "cpu",
                 "input": {"dtype": "<f8", "rank": 2},
                 "heads": [
                     {"name": "speed_mps", "kind": "speed", "output_shape": []},
@@ -1325,7 +1339,7 @@ class WorkerSession:
             }
         model = self._model if self._model is not None else self._load_model()
         if _is_badas3_model(model):
-            return _describe_badas3(model)
+            return {**_describe_badas3(model), "device": _model_device(model, self.device)}
         from transformers import AutoModel
 
         configuration = model.config.to_dict()
@@ -1334,6 +1348,7 @@ class WorkerSession:
         # These are release facts only when the checkpoint supplies them. Empty
         # entries let the launcher reject an incomplete handshake, not guess it.
         return {
+            "device": _model_device(model, self.device),
             "input": input_spec if input_spec is not None else {},
             "heads": heads if heads is not None else [],
             "taps": _tap_capabilities(configuration, dict(model.named_modules())),
@@ -1667,7 +1682,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="FrankenRobotics Track-A World Model IPC Worker")
     parser.add_argument("--mode", choices=["synthetic", "nexar-hf"], default="synthetic")
     parser.add_argument("--model-dir", default="", help="Local checkpoint directory under BIG_SCRATCH")
-    parser.add_argument("--device", default="cpu", help="Torch device for nexar-hf mode (cpu|mps|cuda)")
+    parser.add_argument("--device", default="cpu", help="Torch device for nexar-hf mode (auto|cpu|mps|cuda|cuda:N)")
     parser.add_argument("--latent-dim", type=int, default=16)
     parser.add_argument("--serve", action="store_true", help="Serve framed describe/infer/infer-edit/shutdown jobs until shutdown or EOF")
     parser.add_argument("--scratch-dir", default=".", help="Launcher-selected scratch directory for --serve jobs")

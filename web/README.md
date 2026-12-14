@@ -35,6 +35,18 @@ Set `FROB_BROWSER_CHECKPOINT_CACHE` to the cache directory and `BIG_SCRATCH` to 
 
 The launcher rebuilds when its sources are newer than the built site. Use `--site-root PATH` to serve a specific build. Choose a body in **Robot catalog**, click **Add to kitchen**, then use **Inspect** for a close view or **Eye POV** to ride its camera. Clicking another robot switches the eye monitor, model display and actuator telemetry to that body. A newly installed body starts a fresh camera history.
 
+### Native research bridge
+
+The optional Rust research bridge uses the local Python checkpoint worker. Set `BADAS3_PYTHON` to the interpreter with the BADAS dependencies and `BADAS3_MODEL` to the released checkpoint directory. Select the compute device explicitly when needed:
+
+```sh
+tools/kitchen_demo/run_demo.sh --native-bridge --wm-mode nexar-hf --wm-device cuda:0
+```
+
+`--wm-device` overrides `BADAS3_DEVICE`; the default is `auto`, which chooses CUDA, then Apple MPS, then CPU according to PyTorch availability. The other accepted choices are `cpu`, `mps`, `cuda`, and `cuda:N`. Worker descriptions, predictions and `/api/health` report the actual device, including the CUDA ordinal. Native prediction sources are `badas3-cpu`, `badas3-mps`, or `badas3-cuda`. Synthetic mode always reports `synthetic` on CPU. These options apply only to the research bridge; the catalog kitchen continues to run BADAS on the visitor's device.
+
+### Kitchen service
+
 The family-service shift starts with minestrone and macaroni for 25 guests. Two FrankenSim cooks, Optimus Gen 2, a Unitree G1 and the arm-equipped quadruped work from raw storage. Choose **Minestrone and lemon broccoli** in **Menu** to add the side dish, or pass `--menu soup-and-broccoli` to the launcher. **Crew** starts a repeatable mixed or cooks-only shift. Expand **Stations, temperatures and labour** to see assignments, cooking temperatures and elapsed work. **Advance cooking** runs the food clock while the parked crew waits for an unattended process. It stops at the next actionable task.
 
 The default renderer is FrankenThreeD. [Follow Optimus in the kitchen](https://frankenrobotics.com/kitchen/?robot=optimus).

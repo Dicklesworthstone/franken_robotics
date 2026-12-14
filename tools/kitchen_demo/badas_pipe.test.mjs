@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { BadasPipe, frameSize, windowSize, selectedControlPlan } from './badas_pipe.mjs';
+import { BadasPipe, frameSize, windowSize, selectedControlPlan, validateBadasDevice, predictionSource } from './badas_pipe.mjs';
 
 const pixels = frameSize * frameSize;
 const rgbBytes = pixels * 3;
@@ -17,6 +17,53 @@ test('native controls integrate speed in m/s and signed heading over each model 
   assert.equal(Math.abs(plan[1].steering_rad), 0);
   assert.equal(plan[2].steering_rad, 0);
   assert(Math.abs(plan[3].steering_rad + .01) < 1e-12);
+});
+
+test('native inference devices accept explicit backends and reject invalid selectors before startup', async () => {
+  for (const device of ['auto', 'cpu', 'mps', 'cuda', 'cuda:0', 'cuda:23', 'cuda:2147483647']) {
+    assert.equal(validateBadasDevice(device), device);
+  }
+  for (const device of ['', 'AUTO', 'vulkan', 'mps:0', 'cuda:-1', 'cuda:01', 'cuda:1.5', 'cuda:2147483648', null, 1]) {
+    assert.throws(() => validateBadasDevice(device), /--wm-device/);
+    await assert.rejects(BadasPipe.start('synthetic', {device}), /--wm-device/);
+  }
+});
+
+test('prediction sources follow the actual loaded device without relabeling synthetic output', () => {
+  for (const [device, source] of [['cpu', 'badas3-cpu'], ['mps', 'badas3-mps'], ['mps:0', 'badas3-mps'], ['cuda', 'badas3-cuda'], ['cuda:3', 'badas3-cuda']]) {
+    assert.equal(predictionSource('nexar-hf', device), source);
+  }
+  assert.equal(predictionSource('synthetic', 'cpu'), 'synthetic');
+  for (const device of ['auto', 'vulkan', 'cuda:-1', 'cuda:01', 'cuda:2147483648', undefined, null, ['cuda:0']]) {
+    assert.throws(() => predictionSource('nexar-hf', device), /invalid inference device/);
+  }
+  assert.throws(() => predictionSource('synthetic', 'mps'), /invalid inference device/);
+});
+
+test('shipped Python worker receives selected devices while synthetic inference reports CPU', {timeout: 30_000}, async t => {
+  const previous = process.env.BADAS3_DEVICE;
+  process.env.BADAS3_DEVICE = 'cuda:3';
+  try {
+    for (const options of [{}, {device: 'cpu'}]) {
+      const pipe = await BadasPipe.start('synthetic', options);
+      t.after(() => pipe.close());
+      const deadline = performance.now() + 15_000;
+      while (pipe.device === null) {
+        if (pipe.error) assert.fail(pipe.error);
+        assert.ok(performance.now() < deadline, 'worker describe handshake timed out');
+        await delay(10);
+      }
+      const expected = options.device ?? 'cuda:3';
+      assert.equal(pipe.requestedDevice, expected);
+      const args = pipe.worker.proc.spawnargs;
+      assert.equal(args[args.indexOf('--device') + 1], expected);
+      assert.equal(pipe.device, 'cpu');
+      await pipe.close();
+    }
+  } finally {
+    if (previous === undefined) delete process.env.BADAS3_DEVICE;
+    else process.env.BADAS3_DEVICE = previous;
+  }
 });
 
 function pushFrames(pipe, start, count, firstCaptureS) {
@@ -75,6 +122,7 @@ test('first RGB window is complete and ordered; unchanged frames never trigger m
   const first = await prediction(pipe, 16);
   await expectClip(pipe, 0);
   assert.equal(first.model_source, 'synthetic');
+  assert.equal(first.device, 'cpu');
   assert.deepEqual(first.trajectory_xy, []);
   assert.deepEqual(first.trajectory_mode_probs, []);
   assert.equal(first.trajectory_best_mode, null);

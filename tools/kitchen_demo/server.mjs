@@ -7,7 +7,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { BadasPipe, crewLimit, framePeriodS, frameSize, validSpeed, windowSize } from './badas_pipe.mjs';
+import { BadasPipe, crewLimit, framePeriodS, frameSize, validSpeed, validateBadasDevice, windowSize } from './badas_pipe.mjs';
 
 const demoDir = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(demoDir, '../..');
@@ -488,6 +488,7 @@ function parseArgs(argv) {
         if (!['auto', 'nexar-hf', 'synthetic'].includes(value)) throw new Error('invalid --wm-mode');
         options.mode = value;
         break;
+      case '--wm-device': options.device = validateBadasDevice(value); break;
       case '--bridge-bin': options.bridgeBin = resolve(value); break;
       case '--check-bridge-bin': options.checkBridgeBin = resolve(value); break;
       case '--site-root': options.siteRoot = resolve(value); break;
@@ -508,6 +509,7 @@ function parseArgs(argv) {
   }
   options.webKitchen = !bridge;
   if (!bridge && options.mode) throw new Error('--wm-mode is only valid with the native research bridge');
+  if (!bridge && options.device) throw new Error('--wm-device is only valid with the native research bridge');
   if (bridge) options.mode ??= 'auto';
   return options;
 }
@@ -652,9 +654,10 @@ export function runResearchCameraProtocol(port = 0) {
   return runResearch({port, mode: 'synthetic', cameraOnly: true});
 }
 
-async function runResearch({ port, mode, bridgeBin, openBrowser, cameraOnly = false }) {
+async function runResearch({ port, mode, device = process.env.BADAS3_DEVICE || 'auto', bridgeBin, openBrowser, cameraOnly = false }) {
+  validateBadasDevice(device);
   const bin = cameraOnly ? undefined : await findBridge(bridgeBin);
-  const wm = cameraOnly ? await BadasPipe.start(mode, { strideFrames: windowSize }) : await BadasPipe.start(mode);
+  const wm = await BadasPipe.start(mode, { device, strideFrames: cameraOnly ? windowSize : 1 });
   const bridge = bin ? new Bridge(bin) : undefined;
   let cameraStream;
   const clients = new Map();
@@ -782,7 +785,7 @@ async function runResearch({ port, mode, bridgeBin, openBrowser, cameraOnly = fa
       if (method !== 'GET' && method !== 'HEAD') throw new RequestError(405, 'method not allowed');
       if (path === '/api/health') {
         return sendJson(response, wm.error ? 503 : 200, {
-          ok: !wm.error, wm_mode: wm.mode, wm_inferences: wm.inferenceCount, ws_clients: clients.size,
+          ok: !wm.error, wm_mode: wm.mode, wm_device: wm.device, wm_inferences: wm.inferenceCount, ws_clients: clients.size,
           wm_error: wm.error ?? null,
         });
       }
@@ -791,7 +794,7 @@ async function runResearch({ port, mode, bridgeBin, openBrowser, cameraOnly = fa
     if (method === 'GET' && path === '/api/health') {
       const ok = Boolean(latest && bridge.alive && !wm.error);
       return sendJson(response, ok ? 200 : 503, {
-        ok, tick: latest?.tick ?? 0, wm_mode: wm.mode, wm_inferences: wm.inferenceCount,
+        ok, tick: latest?.tick ?? 0, wm_mode: wm.mode, wm_device: wm.device, wm_inferences: wm.inferenceCount,
         fpv_frames_received: framesReceived, ws_clients: clients.size, latest_wm: wm.latest,
         bridge_alive: bridge.alive, bridge_error: bridge.error?.message ?? null, wm_error: wm.error ?? null,
       });
@@ -909,7 +912,7 @@ async function main() {
   if (options?.checkBridgeBin) await checkBridgeBinary(options.checkBridgeBin);
   else if (options?.webKitchen) await runStaticKitchen(options);
   else if (options) await runResearch(options);
-  else console.log('Usage: node server.mjs [--web-kitchen] [--port N] [--site-root PATH] [--robot ID] [--menu minestrone|soup-and-broccoli] [--open]\nThe catalog kitchen serves static assets and runs trained BADAS on the visitor device. Use --native-bridge or --bridge-bin PATH with optional --wm-mode for the original Rust research bridge.');
+  else console.log('Usage: node server.mjs [--web-kitchen] [--port N] [--site-root PATH] [--robot ID] [--menu minestrone|soup-and-broccoli] [--open]\nThe catalog kitchen serves static assets and runs trained BADAS on the visitor device. Use --native-bridge or --bridge-bin PATH with optional --wm-mode and --wm-device auto|cpu|mps|cuda|cuda:N for the original Rust research bridge.');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

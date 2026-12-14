@@ -66,6 +66,8 @@ test('the default launcher and explicit web kitchen serve the built site with no
           return child.stderr;
         };
         assert.match(run(['--site-root', site, '--wm-mode', 'synthetic']), /only valid with the native/);
+        assert.match(run(['--site-root', site, '--wm-device', 'cpu']), /only valid with the native/);
+        assert.match(run(['--native-bridge', '--wm-device', 'vulkan']), /--wm-device must be/);
         assert.match(run(['--native-bridge', '--site-root', site]), /either the native bridge or the web kitchen/);
         assert.match(run(['--native-bridge', '--menu', 'minestrone']), /either the native bridge or the web kitchen/);
         assert.match(run(['--menu', 'unknown-recipe']), /--menu must be minestrone or soup-and-broccoli/);
@@ -107,6 +109,24 @@ test('the default launcher and explicit web kitchen serve the built site with no
     const socket = new WebSocket(origin.replace('http:', 'ws:') + '/ws');
     await once(socket, 'error', {signal: t.signal});
   });
+
+test('research camera health reports the resolved CPU device for synthetic workers', {timeout: 30_000}, async t => {
+  const {origin} = await launch(t, process.execPath, ['--input-type=module', '--eval',
+    'const {runResearchCameraProtocol} = await import(process.argv[1]); await runResearchCameraProtocol();',
+    new URL('./server.mjs', import.meta.url).href], {...process.env, BADAS3_DEVICE: 'cuda:3'});
+  const deadline = performance.now() + 15_000;
+  let health;
+  do {
+    health = await (await fetch(origin + '/api/health', {signal: t.signal})).json();
+    assert.equal(health.wm_error, null);
+    if (health.wm_device !== null) break;
+    assert.ok(performance.now() < deadline, 'worker describe handshake timed out');
+    await delay(10, undefined, {signal: t.signal});
+  } while (true);
+  assert.equal(health.wm_mode, 'synthetic');
+  assert.equal(health.wm_device, 'cpu');
+  assert.equal(health.wm_inferences, 0);
+});
 
 test('research camera windows stay isolated through reselects, late frames and tab handover',
   {timeout: 90_000}, async t => {

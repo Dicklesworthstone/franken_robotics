@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
   printf '%s\n' 'Usage: run_demo.sh [--port N] [--robot ID] [--menu minestrone|soup-and-broccoli] [--site-root PATH] [--no-open]' \
     'The catalog kitchen serves static assets and runs trained BADAS on the visitor device.' \
-    'Research: add --native-bridge or --bridge-bin PATH and optionally --wm-mode nexar-hf|synthetic|auto.'
+    'Research: add --native-bridge or --bridge-bin PATH and optionally --wm-mode nexar-hf|synthetic|auto and --wm-device auto|cpu|mps|cuda|cuda:N.'
 }
 
 demo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -12,6 +12,7 @@ repo_root=$(cd -- "$demo_dir/../.." && pwd)
 envelope="$repo_root/scripts/lib/envelope.sh"
 port=18795
 wm_mode=''
+wm_device=''
 bridge_bin=''
 web_kitchen=false
 native_bridge=false
@@ -22,7 +23,7 @@ open_browser=true
 
 while (( $# > 0 )); do
   case "$1" in
-    --port|--wm-mode|--bridge-bin|--site-root|--robot|--menu)
+    --port|--wm-mode|--wm-device|--bridge-bin|--site-root|--robot|--menu)
       if (( $# < 2 )) || [[ -z $2 || $2 == --* ]]; then
         printf '%s needs a value\n' "$1" >&2
         exit 2
@@ -30,6 +31,7 @@ while (( $# > 0 )); do
       case "$1" in
         --port) port=$2 ;;
         --wm-mode) wm_mode=$2 ;;
+        --wm-device) wm_device=$2 ;;
         --bridge-bin) bridge_bin=$2; native_bridge=true ;;
         --site-root) site_root=$2 ;;
         --robot) robot=$2 ;;
@@ -57,6 +59,10 @@ if [[ $native_bridge == false && -n $wm_mode ]]; then
   printf '%s\n' '--wm-mode is only valid with the native research bridge' >&2
   exit 2
 fi
+if [[ $native_bridge == false && -n $wm_device ]]; then
+  printf '%s\n' '--wm-device is only valid with the native research bridge' >&2
+  exit 2
+fi
 
 if ! command -v node >/dev/null || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) < 20 ? 1 : 0)'; then
   printf '%s\n' 'Node.js 20 or newer is required.' >&2
@@ -70,9 +76,14 @@ case "$wm_mode" in
   ''|auto|nexar-hf|synthetic) ;;
   *) printf '%s\n' '--wm-mode must be auto, nexar-hf, or synthetic' >&2; exit 2 ;;
 esac
+if [[ -n $wm_device ]]; then
+  node --input-type=module -e 'import(process.argv[1]).then(m => m.validateBadasDevice(process.argv[2])).catch(error => {console.error(error.message); process.exitCode = 2;})' \
+    "$demo_dir/badas_pipe.mjs" "$wm_device"
+fi
 
 args=(--port "$port")
 if [[ $native_bridge == true ]]; then args+=(--wm-mode "${wm_mode:-auto}"); fi
+if [[ -n $wm_device ]]; then args+=(--wm-device "$wm_device"); fi
 if [[ $open_browser == true ]]; then
   args+=(--open)
 fi

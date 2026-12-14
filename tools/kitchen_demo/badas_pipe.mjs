@@ -20,6 +20,28 @@ const pixels = frameSize * frameSize;
 const rgbBytes = pixels * 3;
 const latentGroupCount = 16;
 
+export function validateBadasDevice(device) {
+  if (typeof device !== 'string' || !/^(auto|cpu|mps|cuda(?::(?:0|[1-9]\d*))?)$/.test(device)
+      || (device.startsWith('cuda:') && Number(device.slice(5)) >= 2 ** 31)) {
+    throw new Error('--wm-device must be auto, cpu, mps, cuda, or cuda:N');
+  }
+  return device;
+}
+
+/** Prediction provenance follows the worker's resolved device, never the requested default. */
+export function predictionSource(mode, device) {
+  if (mode === 'synthetic' && device === 'cpu') return 'synthetic';
+  // PyTorch reports the sole MPS device as mps:0 on some versions.
+  if (mode !== 'nexar-hf' || typeof device !== 'string' || device === 'auto'
+      || (device !== 'mps:0' && !['cpu', 'mps', 'cuda'].includes(device) && !/^cuda:(0|[1-9]\d*)$/.test(device))) {
+    throw new Error('world-model worker reported an invalid inference device');
+  }
+  if (device.startsWith('cuda:') && Number(device.slice(5)) >= 2 ** 31) {
+    throw new Error('world-model worker reported an invalid inference device');
+  }
+  return `badas3-${device.split(':')[0]}`;
+}
+
 function makeNpyHeader() {
   // The checkpoint's video processor accepts native RGB bytes. Keeping that dtype
   // also distinguishes near-black 0..1 byte values from normalized floats.
@@ -73,8 +95,8 @@ class WorkerClient {
   #pending;
   #buffer = Buffer.alloc(0);
 
-  constructor(mode, scratch) {
-    const args = [workerScript, '--serve', '--device', 'mps', '--mode', mode, '--scratch-dir', scratch];
+  constructor(mode, scratch, device) {
+    const args = [workerScript, '--serve', '--device', device, '--mode', mode, '--scratch-dir', scratch];
     if (mode === 'nexar-hf') args.push('--model-dir', modelDir);
     this.proc = spawn(mode === 'nexar-hf' ? livePython : 'python3', args, {
       cwd: scratch,
@@ -334,22 +356,25 @@ export class BadasPipe {
   #abort = new AbortController();
   #closing;
 
-  static async start(requestedMode = 'auto', { strideFrames = 1 } = {}) {
+  static async start(requestedMode = 'auto', { strideFrames = 1, device = process.env.BADAS3_DEVICE || 'auto' } = {}) {
     if (!Number.isSafeInteger(strideFrames) || strideFrames < 1) throw new RangeError('strideFrames must be a positive integer');
+    validateBadasDevice(device);
     const mode = await chooseMode(requestedMode);
     const scratch = await mkdtemp(join(process.env.BIG_SCRATCH || tmpdir(), 'frob-kitchen-wm-'));
-    return new BadasPipe(mode, scratch, strideFrames);
+    return new BadasPipe(mode, scratch, strideFrames, device);
   }
 
-  constructor(mode, scratch, strideFrames = 1) {
+  constructor(mode, scratch, strideFrames = 1, device = process.env.BADAS3_DEVICE || 'auto') {
     this.mode = mode;
+    this.requestedDevice = validateBadasDevice(device);
+    this.device = null;
     this.scratch = scratch;
     this.inferenceCount = 0;
     /** The last inferences served, oldest first: which camera, which clip, how long it waited and ran. */
     this.served = [];
     this.#selected = new CameraHistory('selected', null, 0, strideFrames, false);
     this.#order.push(this.#selected);
-    this.worker = new WorkerClient(mode, scratch);
+    this.worker = new WorkerClient(mode, scratch, this.requestedDevice);
     this.killOnExit = () => this.worker.proc.kill();
     process.once('exit', this.killOnExit);
     this.loop = this.#infer().catch((error) => {
@@ -556,6 +581,8 @@ export class BadasPipe {
         || description.input.fps_num !== 8 || description.input.fps_den !== 1)) {
       throw new Error('checkpoint must accept 16 BADAS 3.0 frames at 256×256 and 8 Hz');
     }
+    const modelSource = predictionSource(this.mode, description?.device);
+    this.device = description.device;
     const tap = live ? 'pool' : 'kitchen-summary';
     const id = 'kitchen-infer';
     const clipName = 'frames.npy';
@@ -586,8 +613,9 @@ export class BadasPipe {
       await rm(latentPath);
       if (stale(history, clip) || signal.aborted) continue;
       if (reply.model_mode !== (live ? 'badas3' : 'synthetic')
+          || reply.device !== this.device
           || !Number.isFinite(reply.collision_risk) || !Number.isFinite(reply.speed_mps)) {
-        throw new Error('world-model result has an unexpected model or non-finite risk or speed');
+        throw new Error('world-model result has an unexpected model/device or non-finite risk or speed');
       }
       if (live && (!Number.isFinite(reply.risk_logit) || !validTrajectoryHeads(reply)
           || reply.trajectory_dt_s !== 0.1 || reply.speed_source !== (clip.sensorSpeed === undefined ? 'head' : 'sensor')
@@ -613,7 +641,8 @@ export class BadasPipe {
         ...latent,
         latency_ms: finished - started,
         inference_count: this.inferenceCount,
-        model_source: live ? 'badas3-mps' : 'synthetic',
+        model_source: modelSource,
+        device: this.device,
         frame_seq: clip.frameSeq,
         capture_time_s: clip.captureTimeS,
       };

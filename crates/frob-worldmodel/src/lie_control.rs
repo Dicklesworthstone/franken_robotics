@@ -937,8 +937,8 @@ impl CommissaryFleetController {
             let g_e = <Se3 as LieGroup>::compose(g_inv, g_des).map_err(lie_to_wm_error)?;
             let (xi_e, chart_name) = se3_log_with_chart_fallback(g_e)?;
 
-            // Feedforward desired twist along target tangent, pushed through Ad_{g_e^-1}.
-            let g_e_inv = <Se3 as LieGroup>::inverse(g_e).map_err(lie_to_wm_error)?;
+            // The reference points along the desired frame's +X. g_e already
+            // takes that frame into the current body, including the lateral sign.
             let ff_speed = (robot.max_speed_mps
                 * speed_scale
                 * (subgoal_dist / 0.8).clamp(0.25, 1.0))
@@ -951,7 +951,7 @@ impl CommissaryFleetController {
                 robot.max_speed_mps
             });
             let xi_des_local = Twist::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(ff_speed, 0.0, 0.0));
-            let xi_ff = g_e_inv.adjoint_twist(xi_des_local);
+            let xi_ff = g_e.adjoint_twist(xi_des_local);
 
             // Project left-invariant se(3) error twist into kinematic body velocity command.
             let lin_e = xi_e.linear;
@@ -1748,6 +1748,64 @@ pub const fn cayley_angular_bound_sq() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn courier_speed_increment_follows_goal_axes_in_the_current_body() {
+        use std::f64::consts::FRAC_PI_6;
+
+        for yaw in [0.0, 0.73] {
+            for turn in [-FRAC_PI_6, 0.0, FRAC_PI_6] {
+                let mut start = CommissaryFleetController::new(CommissaryMap::builtin_commissary());
+                start.map.static_aabbs.clear();
+                let id = "omni-courier-01";
+                start.set_focal_robot(id).expect("courier");
+                start.robots.retain(|r| r.id == id);
+                let rotation = So3::try_from_quat(quat_from_rpy(0.0, 0.0, yaw)).expect("rotation");
+                start.robots[0].pose =
+                    Se3::from_parts_lie(rotation, Vec3::new(5.0, 5.0, 0.0)).expect("pose");
+                start.robots[0].yaw_rad = yaw;
+                let (s, c) = (yaw + turn).sin_cos();
+                start
+                    .set_goal_position(id, [5.0 + 0.5 * c, 5.0 + 0.5 * s, 0.0])
+                    .expect("free approach");
+
+                // At this distance neither axis clips. Differencing two
+                // commands cancels position feedback, which can mask a sign bug.
+                let command = |speed_mps| {
+                    let mut fleet = start.clone();
+                    let wm = WmStepInput {
+                        source: "badas3-mps".to_owned(),
+                        speed_mps,
+                        ..WmStepInput::default()
+                    };
+                    fleet.step(1.0 / 30.0, &wm).expect("step");
+                    let robot = &fleet.robots[0];
+                    assert!(robot.wm_fusion.used_wm && !robot.wm_fusion.shield_active);
+                    let p = robot.pose.translation();
+                    assert!((p.x - 5.0) * c + (p.y - 5.0) * s > 0.0);
+                    (robot.linear_vel_mps, robot.angular_vel_rps)
+                };
+                let (slow, w_slow) = command(0.10);
+                let (fast, w_fast) = command(0.18);
+                assert_eq!(w_slow, w_fast);
+                let dx = (fast[0] - slow[0]) / 0.08;
+                let dy = (fast[1] - slow[1]) / 0.08;
+                assert!(
+                    (dx - 0.35 * turn.cos()).abs() < 1e-12,
+                    "yaw={yaw} turn={turn} dx={dx}"
+                );
+                assert!(
+                    (dy - 0.25 * turn.sin()).abs() < 1e-12,
+                    "yaw={yaw} turn={turn} dy={dy}"
+                );
+                if turn != 0.0 {
+                    // The previous inverse rotates the forward basis by -turn.
+                    let inverse_dy = 0.25 * (-turn).sin();
+                    assert!(dy * inverse_dy < 0.0, "yaw={yaw} turn={turn} dy={dy}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn trained_camera_risk_stays_with_its_own_robot() {

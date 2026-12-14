@@ -625,6 +625,245 @@ test("the runner refuses malformed factor files and factor flags without a file"
   }
 }, 300_000);
 
+test("the fourth Optimus joins the hybrid roster before the first tick and counts toward staffed hours", () => {
+  const args = ["--opening", "storage", "--menu", "minestrone", "--seconds", "0.1"];
+  const run = runner(...args, "--mode", "hybrid", "--extra-optimus");
+  expect(run.status, run.stderr).toBe(0);
+  const ids = JSON.parse(run.lines[0]!).robots.map(([id]: [string, unknown]) => id);
+  expect(ids).toHaveLength(4);
+  expect(ids.includes("optimus-02")).toBe(true);
+  expect(run.final.extraOptimus).toEqual({ id: "optimus-02", jobs: [] });
+  expect(run.final.staffedHours.robots * 3600).toBeCloseTo(ids.length * run.final.elapsed, 8);
+  const invalidMode = runner(...args, "--mode", "human", "--extra-optimus");
+  expect(invalidMode.status).not.toBe(0);
+  expect(invalidMode.stderr).toContain("--extra-optimus requires --mode hybrid");
+  expect(invalidMode.lines).toHaveLength(0);
+  const both = runner(...args, "--mode", "hybrid", "--extra-arm-dog", "--extra-optimus");
+  expect(both.status).not.toBe(0);
+  expect(both.stderr).toContain("Choose at most one extra robot flag");
+}, 60_000);
+
+test("replaying the b5ba5439 unaligned Optimus approach rejects zero-reduction accepted steps, reports the blocked joint, and preserves a genuinely held load", async () => {
+  const [{ Quaternion, Scene, Vector3 }, { GLTFLoader }, { MeshoptDecoder }, { addPack }, { initKitchenWasm },
+    { KitchenCadFleet }, { CommissaryFleetController, manifestFromKitchenFiles }, { ServiceContacts },
+    { MealProps }, { KitchenMealService, mealStations }, { measureKitchenLab, withColdChain, withRangeBurners },
+    thermal, { MealWorkcell }, { parseStaffManifest }] = await Promise.all([
+    import("three"),
+    import("three/addons/loaders/GLTFLoader.js"),
+    import("three/addons/libs/meshopt_decoder.module.js"),
+    import("./figures/three-kit"),
+    import("./kitchen/badas_edge"),
+    import("./kitchen/body_mesh"),
+    import("./kitchen/lie_fleet"),
+    import("./kitchen/meal_contacts"),
+    import("./kitchen/meal_props"),
+    import("./kitchen/meal_service"),
+    import("./kitchen/meal_thermal"),
+    import("../static/kitchen/thermal/fs_kitchen_engine.js"),
+    import("./kitchen/meal_workcell"),
+    import("./kitchen/kitchen_staff"),
+  ]);
+  const read = (name: string) => Bun.file(new URL("../static/kitchen/" + name, import.meta.url));
+  await MeshoptDecoder.ready;
+  addPack(
+    "g1",
+    new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()),
+    MeshoptDecoder,
+  );
+  const loader = new GLTFLoader();
+  const modelBytes = await read("assets/commissary_catering_3200.glb").arrayBuffer();
+  const hardwareBytes = await read("fixtures/equipment_contacts.glb").arrayBuffer();
+  const manifest = await read("assets/commissary_catering_3200.scene3d.v1.json").json();
+  const metadata = await read("assets/commissary_catering_3200.site_metadata.json").json();
+  const { installEquipmentContacts } = await import(new URL("../static/kitchen/equipment.mjs", import.meta.url).href);
+  const { createKitchenMovers, addRichKitchenProps } = await import(new URL("../static/kitchen/kitchen_scene.mjs", import.meta.url).href);
+  expect(await initKitchenWasm()).not.toBeNull();
+  thermal.initSync({ module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
+  const twin = await import(new URL("../static/kitchen/twin/frob_kitchen_twin.js", import.meta.url).href);
+  twin.initSync({ module: await read("twin/frob_kitchen_twin_bg.wasm").arrayBuffer() });
+  const cold = await import(new URL("../static/kitchen/twin/frob_kitchen_cold.js", import.meta.url).href);
+  cold.initSync({ module: await read("twin/frob_kitchen_cold_bg.wasm").arrayBuffer() });
+  const rigs = parseStaffManifest(await read("staff/staff_rig_manifest.json").json());
+
+  // Verify the recorded b5ba5439 render-frame delta (~144.36 mm) from its actual target and wrist frames.
+  const recordedTarget = new Vector3(10.8095, 0.8140, -2.3210);
+  const recordedWrist = new Vector3(10.6703, 0.8516, -2.3151);
+  expect(recordedWrist.distanceTo(recordedTarget) * 1000).toBeCloseTo(144.31, 1);
+
+  const buildCell = async () => {
+    const model = (await loader.parseAsync(modelBytes.slice(0), "")).scene;
+    const hardware = await loader.parseAsync(hardwareBytes.slice(0), "");
+    installEquipmentContacts(model, manifest, hardware.scene);
+    const lab = withColdChain(withRangeBurners(measureKitchenLab(thermal), twin, {}), cold);
+    const stations = mealStations(manifest.fixtures);
+    const scene = new Scene();
+    scene.add(model);
+    const movers = createKitchenMovers(model, manifest);
+    scene.add(movers.rack);
+    const room = manifest.room_shell;
+    const equipment = addRichKitchenProps(scene, room.width_m, room.depth_m, room.ceiling_height_m);
+    const contacts = new ServiceContacts(model, movers, equipment, manifest.fixtures);
+    const cadFleet = new KitchenCadFleet();
+    scene.add(cadFleet.group);
+    const controller = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
+    const props = await MealProps.load(
+      stations,
+      async (id) => (await loader.parseAsync(await read("meal/" + id + ".glb").arrayBuffer(), "")).scene,
+    );
+    const cell = new MealWorkcell({ scene, controller, cadFleet, contacts, manifest }, stations, rigs, lab, props);
+    const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+    cell.start("hybrid", "minestrone", batch);
+    const opt2 = cell.addStandbyRobot("optimus");
+    for (const id of ["board-setup", "produce", "base", "water", "beans"] as const) batch.completed.add(id);
+    batch.lots.base.at = "soup";
+    batch.lots.beans.at = "soup";
+    batch.lots.produce.at = "sink";
+    batch.assignments.clear();
+    batch.assignments.set(opt2, { id: "dry", worker: opt2, phase: "collect", progress: 0, station: "pantry" });
+    for (const r of controller.robots) {
+      if (r.id === opt2) continue;
+      r.pose = { t: [7.16, r.id === "quad-arm-01" ? 1.53 : r.id === "optimus-01" ? 5.5 : 8.5, 0], q: [0, 0, 0, 1] };
+      r.yaw_rad = 0;
+      controller.setTaskPath(r.id, [r.pose.t], "Hold");
+    }
+    return { cell, batch, controller, cadFleet, contacts, props, opt2 };
+  };
+
+  const idle = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 };
+  const dt = 1 / 30;
+
+  // Part 1: Replay the b5ba5439 unaligned chassis (34.03 mm from (10.8095, 1.9310), zero shoulder offset, zero waist lean).
+  {
+    const { cell, batch, controller, cadFleet, opt2 } = await buildCell();
+    const b5baDock: [number, number] = [10.8095, 1.9310];
+    const b5baBase: [number, number] = [10.8095, 1.9310 - 0.03403];
+    const r2 = controller.robots.find((r) => r.id === opt2)!;
+    r2.pose = { t: [b5baBase[0], b5baBase[1], 0], q: [0, 0, Math.SQRT1_2, Math.SQRT1_2] };
+    r2.yaw_rad = Math.PI / 2;
+    const origSetTaskPath = controller.setTaskPath.bind(controller);
+    controller.setTaskPath = (id, waypoints, label, docking) => {
+      if (id === opt2 && batch.assignments.get(opt2)?.id === "dry" && batch.assignments.get(opt2)?.phase === "collect") {
+        (cell as unknown as { docks: Map<string, [number, number]> }).docks.set(opt2, b5baDock);
+        return origSetTaskPath(id, [[b5baDock[0], b5baDock[1], 0]], label, { yaw: Math.PI / 2, toleranceM: 0.035 });
+      }
+      return origSetTaskPath(id, waypoints, label, docking);
+    };
+    const origSetWorkTarget = cadFleet.setWorkTarget.bind(cadFleet);
+    cadFleet.setWorkTarget = (id, target, opening, stepS, pitch, opts) => {
+      if (id === opt2) return origSetWorkTarget(id, target, opening, stepS, 0, { ...opts, precision: undefined });
+      return origSetWorkTarget(id, target, opening, stepS, pitch, opts);
+    };
+
+    let pkt = controller.snapshot();
+    let acceptedOneNoReductionTicks = 0;
+    let blockedJointTicks = 0;
+    let limitingJoint = "";
+    let peakRenderErrMm = 0;
+    const hand = new Vector3();
+    for (let k = 0; k < 420; k++) {
+      cell.beforeStep(dt, pkt);
+      pkt = controller.step(dt, idle);
+      cell.afterStep(pkt);
+      const snap = cell.snapshot()!;
+      const a = snap.assignments.find((x) => x.id === "dry");
+      if (a?.worker === opt2 && a.approachStage === 2) {
+        expect(a.handReady).toBe(false);
+        expect(batch.lots["dry-pasta"].holder).toBeNull();
+        expect(batch.completed.has("dry")).toBe(false);
+        if (cadFleet.readToolFrame(opt2, hand, new Quaternion())) {
+          const errMm = hand.distanceTo(recordedTarget) * 1000;
+          peakRenderErrMm = Math.max(peakRenderErrMm, errMm);
+          if (a.accepted === 1 && a.blocking === null && errMm > 125) acceptedOneNoReductionTicks++;
+        }
+        if (a.jointMargins && a.jointMargins.minMarginRad <= 0.05) {
+          blockedJointTicks++;
+          limitingJoint = a.jointMargins.limitingJoint;
+        }
+      }
+      if (batch.pickupHandoffs.length > 0) break;
+    }
+    expect(peakRenderErrMm).toBeGreaterThan(125);
+    expect(peakRenderErrMm).toBeLessThan(165);
+    expect(acceptedOneNoReductionTicks).toBeGreaterThan(30);
+    expect(blockedJointTicks).toBeGreaterThan(30);
+    expect(limitingJoint).toBe("left.shoulder.yaw");
+    expect(batch.lots["dry-pasta"].holder).toBeNull();
+    expect(batch.completed.has("dry")).toBe(false);
+    expect(batch.pickupHandoffs).toContainEqual(expect.objectContaining({
+      job: "dry",
+      worker: opt2,
+      fixture: "kinematic:shelving-pack-1:left.shoulder.yaw",
+    }));
+  }
+
+  // Part 2: Positive aligned pickup + genuinely held load negative (a stationary held tray is never refused or dropped).
+  {
+    const { cell, batch, controller, cadFleet, contacts, props, opt2 } = await buildCell();
+    const alignedDock: [number, number] = [10.9995, 1.871];
+    const r2 = controller.robots.find((r) => r.id === opt2)!;
+    r2.pose = { t: [alignedDock[0], alignedDock[1], 0], q: [0, 0, Math.SQRT1_2, Math.SQRT1_2] };
+    r2.yaw_rad = Math.PI / 2;
+    let pkt = controller.snapshot();
+    let heldAtTick = -1;
+    for (let k = 0; k < 360; k++) {
+      cell.beforeStep(dt, pkt);
+      pkt = controller.step(dt, idle);
+      cell.afterStep(pkt);
+      if (batch.lots["dry-pasta"].holder === opt2 && batch.assignments.get(opt2)?.phase === "deliver") {
+        heldAtTick = k;
+        break;
+      }
+    }
+    expect(heldAtTick).toBeGreaterThan(0);
+    expect(batch.pickupHandoffs).toEqual([]);
+    expect(contacts.grasp.opposedPinch(opt2, "dry-pasta", cadFleet)).toBe(true);
+    expect(props.loadFor(batch, opt2)).not.toBeNull();
+
+    // Keep the carrier stationary for > 8 s while genuinely holding dry-pasta: custody must remain intact.
+    const holdPose = { t: [...r2.pose.t] as [number, number, number], q: [...r2.pose.q] as [number, number, number, number] };
+    const holdYaw = r2.yaw_rad;
+    for (let k = 0; k < 270; k++) {
+      r2.pose = { t: [...holdPose.t], q: [...holdPose.q] };
+      r2.yaw_rad = holdYaw;
+      controller.setTaskPath(opt2, [holdPose.t], "Hold under load", { yaw: holdYaw, toleranceM: 0.035 });
+      cell.beforeStep(dt, pkt);
+      pkt = controller.step(dt, idle);
+      cell.afterStep(pkt);
+      expect(batch.lots["dry-pasta"].holder).toBe(opt2);
+      expect(props.loadFor(batch, opt2)).not.toBeNull();
+    }
+    expect(batch.pickupHandoffs).toEqual([]);
+    expect(contacts.grasp.opposedPinch(opt2, "dry-pasta", cadFleet)).toBe(true);
+  }
+}, 240_000);
+
+test("the cold four-robot hybrid roster delivers dry pasta via Optimus-02 after P95 beans and retains the three-robot quad-arm positive control", () => {
+  const fourRobot = runner("--mode", "hybrid", "--opening", "storage", "--menu", "minestrone",
+    "--extra-optimus", "--clock", "camera", "--job", "dry", "--seconds", "240", "--interval", "60");
+  expect(fourRobot.status, fourRobot.stderr).toBe(0);
+  expect(fourRobot.final.extraOptimus).toEqual({ id: "optimus-02", jobs: ["dry"] });
+  expect(fourRobot.final.history).toContainEqual(expect.objectContaining({ id: "beans", worker: "chef-line" }));
+  expect(fourRobot.final.history).toContainEqual(expect.objectContaining({ id: "dry", worker: "optimus-02" }));
+  const optTrip = fourRobot.final.dryPastaTrayTrip;
+  expect(optTrip).toMatchObject({ worker: "optimus-02", prop: "dry-pasta", station: "pasta", handClear: true, neighborContacts: 0 });
+  expect(optTrip.heldTicks).toBeGreaterThan(30);
+  expect(optTrip.opposedTicks).toBe(optTrip.heldTicks);
+  expect(optTrip.support.normalZ).toBeGreaterThan(0.88);
+  expect(Math.abs(optTrip.support.gapM)).toBeLessThanOrEqual(0.002);
+
+  const quadControl = runner("--mode", "hybrid", "--opening", "storage", "--menu", "minestrone",
+    "--clock", "camera", "--job", "dry", "--seconds", "240", "--interval", "60");
+  expect(quadControl.status, quadControl.stderr).toBe(0);
+  expect(quadControl.final.history).toContainEqual(expect.objectContaining({ id: "dry", worker: "quad-arm-01" }));
+  const quadTrip = quadControl.final.dryPastaTrayTrip;
+  expect(quadTrip).toMatchObject({ worker: "quad-arm-01", prop: "dry-pasta", station: "pasta", neighborContacts: 0 });
+  expect(quadTrip.heldTicks).toBeGreaterThan(30);
+  expect(quadTrip.opposedTicks).toBe(quadTrip.heldTicks);
+  expect(quadTrip.support.normalZ).toBeGreaterThan(0.88);
+  expect(Math.abs(quadTrip.support.gapM)).toBeLessThanOrEqual(0.002);
+  expect(quadControl.final.pickupHandoffs.filter((h: { job: string }) => h.job === "dry")).toEqual([]);
+}, 600_000);
+
 test("the runner refuses physics and delay flags it cannot honour", () => {
   for (const args of [["--physics", "rigid"], ["--read-delay", "2"], ["--physics", "world", "--read-delay", "1.5"],
     ["--physics", "world", "--read-delay", "-1"], ["--stall-s", "0"], ["--torque-readback"], ["--duty-log-dir", ""]]) {

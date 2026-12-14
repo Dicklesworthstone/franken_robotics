@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use frob_core::json::{Limits, Spanned, admit};
+use frob_worldmodel::WorldModelError;
 use frob_worldmodel::lie_control::{CommissaryFleetController, CommissaryMap, WmStepInput};
 
 fn emit_line(out: &mut io::BufWriter<io::StdoutLock<'_>>, line: &str) {
@@ -93,6 +94,18 @@ fn parse_pos_m(val: &Spanned<'_>) -> Option<[f64; 3]> {
     }
 }
 
+fn step_line(
+    fleet: &mut CommissaryFleetController,
+    root: &Spanned<'_>,
+) -> Result<String, WorldModelError> {
+    let dt_s = f64_field(root, "dt_s").unwrap_or(1.0 / 30.0);
+    if let Some(focal) = root.get("focal_robot").and_then(|v| v.as_str()) {
+        let _ = fleet.set_focal_robot(focal);
+    }
+    fleet.step(dt_s, &parse_wm_input(root))?;
+    Ok(fleet.to_json_line())
+}
+
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
     let mut meta_path: Option<PathBuf> = None;
@@ -152,17 +165,10 @@ fn main() -> ExitCode {
                 );
                 emit_line(&mut out, &line);
             }
-            "step" => {
-                let dt_s = f64_field(root, "dt_s").unwrap_or(1.0 / 30.0);
-                if let Some(focal) = root.get("focal_robot").and_then(|v| v.as_str()) {
-                    let _ = fleet.set_focal_robot(focal);
-                }
-                let wm = parse_wm_input(root);
-                match fleet.step(dt_s, &wm) {
-                    Ok(()) => emit_line(&mut out, &fleet.to_json_line()),
-                    Err(e) => emit_error(&mut out, "step", &e.to_string()),
-                }
-            }
+            "step" => match step_line(&mut fleet, root) {
+                Ok(line) => emit_line(&mut out, &line),
+                Err(e) => emit_error(&mut out, "step", &e.to_string()),
+            },
             "set_goal" => {
                 let robot_id = root
                     .get("robot_id")
@@ -212,4 +218,69 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+#[test]
+fn bridge_reports_mirrored_courier_feedforward() {
+    let id = "omni-courier-01";
+    let limits = Limits::default();
+    for side in [-1.0, 1.0] {
+        let lateral = |speed: f64| {
+            let mut map = CommissaryMap::builtin_commissary();
+            map.static_aabbs.clear();
+            let mut fleet = CommissaryFleetController::new(map);
+            // The courier starts facing world +Y, so body left is world -X.
+            let goal = [5.75 - side * 0.25, 5.2 + 3.0_f64.sqrt() / 4.0, 0.0];
+            fleet.set_goal_position(id, goal).expect("courier goal");
+            let request = format!(
+                r#"{{"cmd":"step","focal_robot":"{id}","wm":{{"source":"badas3-mps","speed_mps":{speed}}}}}"#
+            );
+            let parsed = admit(request.as_bytes(), &limits).expect("step request");
+            let line = step_line(&mut fleet, parsed.root()).expect("bridge step");
+            let reply = admit(line.as_bytes(), &limits).expect("fleet state");
+            let robot = reply
+                .root()
+                .get("robots")
+                .and_then(|v| v.as_array())
+                .expect("robots")
+                .iter()
+                .find(|r| r.get("id").and_then(|v| v.as_str()) == Some(id))
+                .expect("courier");
+            let v = robot
+                .get("velocity")
+                .and_then(|v| v.get("linear_mps"))
+                .and_then(parse_pos_m)
+                .expect("velocity");
+            let pose = robot.get("pose_blender_m").expect("position");
+            let x = f64_field(pose, "x").expect("x");
+            let y = f64_field(pose, "y").expect("y");
+            let shield = robot
+                .get("wm_fusion")
+                .and_then(|v| v.get("shield_active"))
+                .and_then(|v| v.as_bool())
+                .expect("shield");
+            let saturated = v[0].abs() >= 1.0 || v[1].abs() >= 0.65;
+            writeln!(
+                io::stdout().lock(),
+                "robot={id} yaw_deg=90 turn_deg={} reference_mps={speed} shield={shield} saturated={saturated} body_mps={v:?} x_m={x} y_m={y}",
+                side * 30.0
+            )
+            .expect("bridge test log");
+            assert!(
+                !shield && !saturated,
+                "side={side} reference={speed} shield={shield} body={v:?}"
+            );
+            assert!(
+                side * (5.75 - x) > 0.0 && y > 5.2,
+                "side={side} x={x} y={y}"
+            );
+            v[1]
+        };
+        let delta = lateral(0.18) - lateral(0.10);
+        // Two independently rounded four-decimal velocity readings.
+        assert!(
+            (delta - side * 0.01).abs() <= 0.000_101,
+            "side={side} delta={delta}"
+        );
+    }
 }

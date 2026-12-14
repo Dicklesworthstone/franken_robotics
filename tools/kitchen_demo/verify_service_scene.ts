@@ -32,6 +32,7 @@ const { values } = parseArgs({
     "cold-cad": { type: "boolean", default: false },
     "tray-grip": { type: "boolean", default: false },
     "preview-clock": { type: "boolean", default: false },
+    "fourth-optimus": { type: "boolean", default: false },
     speed: { type: "string", default: "1" },
   },
 });
@@ -56,6 +57,8 @@ if (values.reconnect || values["cold-cad"] || values["preview-clock"] || values.
 }
 if (values["tray-grip"]) assert(values.job === "produce" && values.mode === "hybrid" && values.opening === "storage",
   "Checking the grip panel needs the hybrid raw produce delivery");
+if (values["fourth-optimus"]) assert(values.mode === "hybrid" && values.opening === "storage",
+  "The cold four-robot roster requires hybrid mode from storage");
 if (!values.url) {
   assert(await Bun.file(resolve(site, "kitchen/index.html")).exists(), "Build the kitchen site first");
 }
@@ -203,6 +206,7 @@ try {
   const requestedRobot = params.get("robot");
   const hybridArchetypes = ["optimus", "g1", "quad-arm"];
   if (requestedRobot && !hybridArchetypes.includes(requestedRobot)) hybridArchetypes.push(requestedRobot);
+  const defaultHybridArchetypes = [...hybridArchetypes];
   assert.deepEqual(first.robotArchetypes, hybridArchetypes);
   if (requestedRobot) {
     assert.equal(first.robotArchetypes[first.robotIds.indexOf(first.focalRobot)], requestedRobot);
@@ -339,6 +343,12 @@ try {
     await page.locator("#meal-opening").selectOption(values.opening);
     await page.locator("#meal-start").click();
   }
+  if (values["fourth-optimus"]) {
+    await page.evaluate(() => (window as any).__KITCHEN_DEMO__.addRobot("optimus"));
+    await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__.getStats().robotIds.includes("optimus-02"),
+      null, { timeout: 30_000 });
+    hybridArchetypes.push("optimus");
+  }
   if (values.speed === "2") {
     const speed = page.locator("#speed-scale");
     await speed.click();
@@ -354,8 +364,9 @@ try {
     assert(await page.locator("#meal-readings").isVisible(), "Choosing a station must expose its physical readings");
   }
   if (values.follow) {
+    const activeRobots = (await stats()).robotIds;
     assert(
-      first.robotIds.includes(values.follow) && values.mode === "hybrid",
+      activeRobots.includes(values.follow) && values.mode === "hybrid",
       "Choose a robot on this shift",
     );
     await page.locator(`#fleet button.robot[data-robot="${values.follow}"]`).click();
@@ -379,7 +390,36 @@ try {
   let last = await stats(), lastLog = -Infinity;
   let checkedTrayGrip = false;
   const checkBoard = values.job === "board" && values.mode === "hybrid" && values.opening === "storage";
+  const traceDryRoster = values.mode === "hybrid" && values.opening === "storage" &&
+    (values["fourth-optimus"] || values.job === "dry");
   let boardCarrier: string | undefined;
+  type DrySample = {
+    elapsedS: number;
+    worker: string;
+    phase: string;
+    selectedHand: string | null;
+    contactPair: {
+      indexLink: string;
+      thumbLink: string;
+      handleShape: number;
+      opposed: boolean;
+      indexGapM: number;
+      thumbGapM: number;
+    } | null;
+    jointMargins: { hand: string; active: boolean; minMarginRad: number; limitingJoint: string } | null;
+    errorMm: number | null;
+    accepted: number | null;
+    blocking: unknown;
+    loadOwner: string | null;
+    lotAt: string | null;
+  };
+  const dryClaims: { elapsedS: number; worker: string; phase: string; afterBeans: boolean }[] = [];
+  const dryCustodyChanges: { elapsedS: number; at: string; holder: string | null }[] = [];
+  const drySamples: DrySample[] = [];
+  let lastDryClaimWorker: string | null = null;
+  let lastDryLotKey = "";
+  let lastDrySampleKey = "";
+  let reachedGoal = false;
   const traces = new Map<
     string,
     { x: number; y: number; job?: string; tick: number; firstSeq: number; latestSeq: number }
@@ -456,6 +496,55 @@ try {
       if (held && last.meal.assignments.some((a: {id: string; phase: string; worker: string}) =>
         a.id === "board" && a.phase === "deliver" && a.worker === held)) boardCarrier = held;
     }
+    if (traceDryRoster) {
+      const dryLot = last.meal.lots?.["dry-pasta"];
+      if (dryLot) {
+        const lotKey = `${dryLot.at}|${dryLot.holder ?? ""}`;
+        if (lotKey !== lastDryLotKey) {
+          lastDryLotKey = lotKey;
+          dryCustodyChanges.push({ elapsedS: last.meal.elapsedS, at: dryLot.at, holder: dryLot.holder ?? null });
+        }
+      }
+      const dryAssign = last.meal.assignments?.find((a: { id: string }) => a.id === "dry");
+      if (dryAssign) {
+        if (dryAssign.worker !== lastDryClaimWorker) {
+          lastDryClaimWorker = dryAssign.worker;
+          const afterBeans = last.meal.completed.includes("beans") ||
+            last.meal.assignments.some((a: { id: string; phase: string }) => a.id === "beans" && a.phase === "deliver");
+          dryClaims.push({ elapsedS: last.meal.elapsedS, worker: dryAssign.worker, phase: dryAssign.phase, afterBeans });
+        }
+        const pads = dryAssign.pinchPads ?? null;
+        const jm = dryAssign.jointMargins
+          ? {
+            hand: dryAssign.jointMargins.hand,
+            active: dryAssign.jointMargins.active,
+            minMarginRad: dryAssign.jointMargins.minMarginRad,
+            limitingJoint: dryAssign.jointMargins.limitingJoint,
+          }
+          : null;
+        const sampleKey = JSON.stringify([
+          dryAssign.worker, dryAssign.phase, dryAssign.selectedHand ?? null,
+          Boolean(pads?.opposed), Boolean(dryAssign.blocking), dryLot?.holder ?? null,
+        ]);
+        const prevSample = drySamples.at(-1);
+        if (sampleKey !== lastDrySampleKey || !prevSample || last.meal.elapsedS - prevSample.elapsedS >= 2) {
+          lastDrySampleKey = sampleKey;
+          drySamples.push({
+            elapsedS: last.meal.elapsedS,
+            worker: dryAssign.worker,
+            phase: dryAssign.phase,
+            selectedHand: dryAssign.selectedHand ?? null,
+            contactPair: pads,
+            jointMargins: jm,
+            errorMm: typeof dryAssign.gripErrorM === "number" ? +(dryAssign.gripErrorM * 1000).toFixed(2) : null,
+            accepted: typeof dryAssign.accepted === "number" ? dryAssign.accepted : null,
+            blocking: dryAssign.blocking ?? null,
+            loadOwner: dryLot?.holder ?? null,
+            lotAt: dryLot?.at ?? null,
+          });
+        }
+      }
+    }
     for (const {robot, a, b, aShape, bShape, gapM, trialGapM, committedGapM} of last.selfContacts ?? []) {
       assert(last.robotIds.includes(robot) && a && b && a !== b && Number.isFinite(gapM));
       const links = [a, b].sort(), key = [robot, ...links].join("/");
@@ -528,12 +617,18 @@ try {
       await page.screencast.start({ path: resolve(values.video), size: { width: 1440, height: 900 } });
       recording = true;
     }
+    const dryClear = !traceDryRoster || !last.meal.completed.includes("dry") ||
+      !last.meal.releases?.some((r: { object: string }) => r.object === "dry-pasta");
     if (
       last.meal.elapsedS >= seconds && (!values.job || last.meal.completed.includes(values.job)) &&
+      (!values["fourth-optimus"] || last.meal.completed.includes("beans") && last.meal.completed.includes("dry")) && dryClear &&
       (!values["control-job"] || last.meal.completed.includes(controlJob)) &&
       (!values.checkpoint || last.robotIds.every(observedTwoControls) && hasCameraDrivenDelivery(last.meal.history)) &&
       (!values.complete || last.meal.finished) && poured(last.meal) >= pours
-    ) break;
+    ) {
+      reachedGoal = true;
+      break;
+    }
     if (performance.now() - lastLog > 12000) {
       console.log(
         JSON.stringify({
@@ -553,9 +648,52 @@ try {
       );
       lastLog = performance.now();
     }
-    await Bun.sleep(500);
+    await Bun.sleep(traceDryRoster ? 250 : 500);
   }
+  const timedOut = !reachedGoal;
   const final = await stats();
+  if (traceDryRoster) {
+    const finalDryLot = final.meal.lots?.["dry-pasta"];
+    if (finalDryLot) {
+      const lotKey = `${finalDryLot.at}|${finalDryLot.holder ?? ""}`;
+      if (lotKey !== lastDryLotKey) {
+        dryCustodyChanges.push({ elapsedS: final.meal.elapsedS, at: finalDryLot.at, holder: finalDryLot.holder ?? null });
+      }
+    }
+  }
+  const isMeasuredGeometricRefusal = (h: { job: string; worker: string; fixture: string }) =>
+    h.job === "dry" && /^(kinematic:|pad:|self:|stance:|vessel:|fx_|shelving-)/.test(h.fixture);
+  const dryCompleted = final.meal.history.find((step: { id: string }) => step.id === "dry") ?? null;
+  const beansCompleted = final.meal.history.find((step: { id: string }) => step.id === "beans") ?? null;
+  const dryHandoffs = (final.meal.pickupHandoffs ?? []).filter((h: { job: string }) => h.job === "dry");
+  const dryGraspContacts = (final.meal.graspContacts ?? []).filter((g: { prop: string }) => g.prop === "dry-pasta");
+  const dryOutcome = timedOut
+    ? "timeout"
+    : dryCompleted?.worker === "optimus-02"
+    ? "optimus-pinch-delivered"
+    : values["fourth-optimus"] && dryCompleted &&
+        dryHandoffs.some((h: { job: string; worker: string; fixture: string; atS: number }) =>
+          h.worker === "optimus-02" && isMeasuredGeometricRefusal(h) && h.atS < dryCompleted.atS)
+    ? "refused-then-alternative-delivered"
+    : !values["fourth-optimus"] && dryCompleted?.worker === "quad-arm-01"
+    ? "quad-arm-control-delivered"
+    : values["fourth-optimus"] && dryCompleted
+    ? "unmeasured-reroute"
+    : "incomplete";
+  const dryRosterTrace = traceDryRoster
+    ? {
+      fourthOptimus: values["fourth-optimus"],
+      outcome: dryOutcome,
+      beansCompleted,
+      dryCompleted,
+      dryClaims,
+      custodyChanges: dryCustodyChanges,
+      pickupHandoffs: final.meal.pickupHandoffs ?? [],
+      dryHandoffs,
+      graspContacts: dryGraspContacts,
+      samples: drySamples,
+    }
+    : undefined;
   if (final.meal.appliances.range["range-6b-1"].gasJ + final.meal.appliances.range["range-6b-2"].gasJ > 0) {
     // The service panel refreshes on its own clock. Compare the displayed input
     // and delivered heat with both actual vessels at the same browser instant.
@@ -582,7 +720,10 @@ try {
       fps: final.fps,
       speed: values.speed,
       simRate: final.simSecondsPerWallSecond,
+      timedOut,
+      timeoutS: timeout,
       meal: final.meal,
+      ...(dryRosterTrace ? { dryRosterTrace } : {}),
       sampledSelfContacts: [...stops.values()],
       ...(values["advance-cooking"] ? { unattendedCooking: { advances: heatAdvances, seconds: advancedSeconds } } : {}),
       ...(values.checkpoint
@@ -598,6 +739,13 @@ try {
   );
   if (values.video) assert(recording, "The requested recording milestone was never reached");
   assert.deepEqual(errors, []);
+  if (timedOut) {
+    assert.fail(
+      `Service verification timed out after ${timeout}s wall time (sim elapsed ${final.meal.elapsedS.toFixed(2)}s; ` +
+      `completed=[${final.meal.completed.join(",")}]; ` +
+      `dryOutcome=${dryOutcome}; dryLot=${JSON.stringify(final.meal.lots?.["dry-pasta"] ?? null)})`,
+    );
+  }
   checkRenderer(final);
   assert.equal(final.meal.mode, values.mode);
   assert.equal(final.meal.menu, menu);
@@ -648,6 +796,51 @@ try {
     "The real kitchen solids and crew must participate",
   );
   if (values.job) assert(final.meal.completed.includes(values.job), "Did not complete " + values.job);
+  if (traceDryRoster) {
+    assert(dryCompleted, "Did not complete dry cargo delivery");
+    assert.equal(final.meal.lots["dry-pasta"].at, "pasta", "dry-pasta must rest at pasta after delivery");
+    assert.equal(final.meal.lots["dry-pasta"].holder, null, "dry-pasta must be released at pasta");
+    assert(dryClaims.length > 0, "Expected at least one worker claim on dry");
+    assert(dryCustodyChanges.some((c) => c.holder === dryCompleted.worker),
+      "dry-pasta custody trace must observe the delivering worker holding the load");
+    assert(dryCustodyChanges.at(-1)?.at === "pasta" && dryCustodyChanges.at(-1)?.holder === null,
+      "dry-pasta custody trace must end released at pasta");
+    assert(drySamples.length > 0, "Expected measured dry assignment samples");
+    for (const sample of drySamples) {
+      if (final.robotIds.includes(sample.worker)) {
+        assert(sample.selectedHand !== null, "Robot dry sample must record selectedHand");
+        assert(sample.jointMargins !== null, "Robot dry sample must record jointMargins");
+        assert(sample.errorMm !== null, "Robot dry sample must record wrist error in mm");
+      }
+    }
+    if (values["fourth-optimus"]) {
+      assert(beansCompleted?.worker === "chef-line",
+        "P95 chef-line must physically complete beans in the cold four-robot roster");
+      if (dryCompleted.worker === "optimus-02") {
+        assert.equal(dryOutcome, "optimus-pinch-delivered");
+        const optSamples = drySamples.filter((s) => s.worker === "optimus-02");
+        assert(optSamples.some((s) => s.selectedHand === "left"), "Optimus-02 must select its left hand for dry");
+        assert(optSamples.some((s) => s.contactPair !== null), "Optimus-02 must record measured pinch contact pair");
+        const audit = dryGraspContacts.find((g: { worker: string }) => g.worker === "optimus-02");
+        assert(audit?.enforced && audit.overlapTicks["pad-on-handle"] > 0,
+          "Optimus-02 must hold dry-pasta through enforced pad-on-handle contact");
+        assert.equal(audit.overlapTicks["past-give"], 0, "Optimus-02 dry pinch must stay within pad give");
+        assert.equal(audit.overlapTicks.forbidden, 0, "Optimus-02 dry transfer must have zero forbidden overlaps");
+        assert(!final.meal.releases.some((r: { id: string; object: string }) =>
+          r.id === "optimus-02" && r.object === "dry-pasta"),
+          "Optimus-02 must complete hand release after setting down dry-pasta");
+      } else {
+        assert(dryClaims.some((c) => c.worker === "optimus-02"),
+          "A free reroute with no Optimus-02 claim and measured refusal cannot validate the fourth-Optimus dry pinch");
+        assert(dryOutcome === "refused-then-alternative-delivered",
+          "An alternative dry delivery must follow a measured geometric refusal from Optimus-02");
+      }
+    } else if (values.job === "dry") {
+      assert.equal(dryOutcome, "quad-arm-control-delivered");
+      assert.equal(dryCompleted.worker, "quad-arm-01", "Three-robot positive control must deliver dry via quad-arm-01");
+      assert.equal(dryHandoffs.length, 0, "Three-robot quad-arm dry positive control should have no dry refusal");
+    }
+  }
   if (checkBoard) {
     const wash = final.meal.history.find((step: {id: string}) => step.id === "wash");
     const board = final.meal.history.find((step: {id: string}) => step.id === "board");
@@ -908,7 +1101,7 @@ try {
     for (const opening of [values.opening, values.opening === "pass" ? "storage" : "pass"]) {
       await page.locator("#meal-opening").selectOption(opening);
       assert.deepEqual(await resetShift(), {menu, seconds: 0, mode: "hybrid", opening,
-        controls: [menu, "hybrid", opening], roster: hybridArchetypes, focal: first.focalRobot});
+        controls: [menu, "hybrid", opening], roster: defaultHybridArchetypes, focal: first.focalRobot});
     }
   }
 } finally {

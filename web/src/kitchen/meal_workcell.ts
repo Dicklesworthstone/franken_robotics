@@ -3237,7 +3237,9 @@ export class MealWorkcell {
           this.blockedPickups.delete(id);
           continue;
         }
-        const noReduction = Boolean(stationary && prior && residualM >= (prior.minResidualM ?? Infinity) - 0.002);
+        const baseStationary = Boolean(prior?.job === a.id &&
+          Math.hypot(pose.x - prior.base[0], pose.y - prior.base[1]) < .01);
+        const noReduction = Boolean(baseStationary && prior && residualM >= (prior.minResidualM ?? Infinity) - 0.002);
         const seconds = noReduction ? prior!.seconds + dt : dt;
         const margins = this.options.cadFleet.workJointMargins(id);
         const stationFixture = this.stations[a.station].fixture;
@@ -3704,8 +3706,7 @@ export class MealWorkcell {
           releasing.clearFinger = undefined;
         }
         if (releasing && !releasing.exit && (releasing.job === "wash" || releasing.job === "lemon-wash" ||
-            releasing.job === "board" && releasing.object === "produce" ||
-            releasing.job === "dry" && releasing.object === "dry-pasta")) {
+            releasing.job === "board" && releasing.object === "produce")) {
           if (releasing.clearFinger && this.at.distanceTo(releasing.clearFinger) < 0.009) {
             releasing.clearFinger = undefined;
           }
@@ -3748,6 +3749,12 @@ export class MealWorkcell {
           releasing?.object === "dry-pasta" && r.archetype_id === "optimus" ? 0.038 :
           leavingPaddle || (releasing?.unheld && !releasing.unopposedPad) ? 0.048 : releasing?.job === "lemon-wash" && releasing.clearFinger
           ? r.archetype_id === "optimus" ? raisedBailDiameterM : .024 : .055;
+        // Open the pinch around the seated dry-pasta handle before retreating west-and-up,
+        // so neither curled finger hooks the 24 mm horizontal bar on the first tick.
+        if (releasing?.job === "dry" && releasing.object === "dry-pasta" && r.archetype_id === "optimus" &&
+            !releasing.exit && !cad.workContactReached(r.id, this.at, opening)) {
+          delta.set(0, 0, 0);
+        }
         if (releasing?.blockedByOwnArm && releasing.armBodyClear && !releasing.exit) {
           const selfContacts = this.contacts.last?.agents.get(r.id)?.contacts.filter(c => c.a.agent === r.id && c.b.agent === r.id);
           cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds,
@@ -3796,8 +3803,10 @@ export class MealWorkcell {
         if (pad) {
           const [nx, ny, nz] = pad.normal, normal = new Vector3(nx, nz, -ny);
           const relief = Math.min(.18 * this.stepSeconds, 2 * this.contacts.world.skin - pad.gap_m);
-          if (stopped && stopped.fraction === 0 && (pad.b.fixture === "vessel:produce" || pad.b.fixture === "vessel:dry-pasta")) {
+          if (stopped && stopped.fraction === 0 && pad.b.fixture === "vessel:produce") {
             delta.copy(normal).multiplyScalar(.18 * this.stepSeconds);
+          } else if (stopped && stopped.fraction < .5 && pad.b.fixture === "vessel:dry-pasta") {
+            delta.addScaledVector(normal, Math.max(0, .18 * this.stepSeconds - delta.dot(normal)));
           } else delta.addScaledVector(normal, Math.max(0, relief - delta.dot(normal)));
           delta.clampLength(0, .28 * this.stepSeconds);
         }

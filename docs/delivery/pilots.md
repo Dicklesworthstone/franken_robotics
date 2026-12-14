@@ -8,8 +8,8 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 
 ## Summary
 
-- Pilots: 38 (Solid-required [S]: 24, Frontier [F]: 14, Moonshot [M]: 0)
-- Statuses: registered=23, running=0, reproduced=4, differs=0, falsifier-holds=1, falsifier-rejected=10, inconclusive=0, withdrawn=0, void=0
+- Pilots: 39 (Solid-required [S]: 24, Frontier [F]: 15, Moonshot [M]: 0)
+- Statuses: registered=24, running=0, reproduced=4, differs=0, falsifier-holds=1, falsifier-rejected=10, inconclusive=0, withdrawn=0, void=0
 
 ## Pilots
 
@@ -53,3 +53,4 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 | PILOT-HAB-01 | payload slosh by an equivalent mechanical model | F | in-band count = 0 of 102 first-mode frequencies in [1, 2.5] Hz across both pan axes and 30 to 80 percent fill | none on speed (none on throughput; it exposes resonance between gait and payload) | rigid ballast with a spill metric [KILL-SLOSH] | falsifier-rejected | falsifier-rejected (host) |
 | PILOT-FOUNDRY-01 | tolerance allocation | F | held-out Monte Carlo coverage of the +/- 300 um specification across all 5 registered crank angles for the allocated arm falls below 0.99692 (p* = 0.9973 minus one-sided 99% binomial tolerance for 100000 draws), or band-extreme linearization check fails on more than 1/5 (2 or more of 8) features | none on speed (lower cost under an assumed 1/t cost law only (19.9% cheaper on the two-feature worked case with sensitivities 1 and 4); no currency figure exists and none is claimed) | worst-case boxes per interface [KILL-TOLERANCE] | falsifier-holds | falsifier-holds (host) |
 | PILOT-FOUNDRY-02 | build packet (.fbuild) | F | any cross-export mismatch (mass, centre of mass, or inertia differing by more than 1e-6 relative among the model, mass.json, and the four geometry files; or any triangle count differing from 2048) or any failed round trip (STEP replay refuses or a mesh format fails read-back) | none on speed (no time claim; demonstrates that a two-part build packet can be exported across four formats and independently verified against sibling libraries) | parts list, mass properties and STL only; STEP and harness deferred [KILL-PACKET] | falsifier-rejected | falsifier-rejected (host) |
+| PILOT-FOUNDRY-03 | stage-2 topology optimization | F | stage-1 mass saving s = (m_tube - m_opt) / m_tube against the hand-sized thin-walled AA6061-T6 baseline tube (t = 1.2 mm, m_tube = 0.061561 kg, f_tube = 259.68 Hz, U_tube = 0.01095) at equal first bending frequency (f_opt >= f_tube) and equal fatigue utilization (U_opt <= U_tube) is below 5% (chapter clause, §31.19; also reported against the 7% construction/KILL-TOPOPT line) | none on speed (link structure is at most 0.27 of quadruped mass and reported savings are 7% to 30%, bounding direct robot-mass saving to 0.27 * 0.30 = 8.1% (expected 2% to 8%); zero decision-time speedup is claimed) | beam-rung sizing of catalogue sections supplies mass and inertia feedback; 3D topology optimization becomes an offline option or is dropped [KILL-TOPOPT] | registered | none |

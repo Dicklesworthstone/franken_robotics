@@ -89,6 +89,97 @@ pub struct PromotionCommitRequest<'a> {
     pub repaired_mcw_activations: &'a [Vec<f64>],
 }
 
+/// Raw inputs. Only [`PromotionPipeline::verify_inputs`] can advance them.
+pub struct UnverifiedEval;
+
+/// Structurally valid inputs. The bank and predecessor have not been read yet.
+pub struct ValidatedEval;
+
+/// The exclusive file and process locks travel with the authoritative snapshot.
+/// Dropping a pending promotion releases both without publishing.
+pub struct LockedPromotion {
+    guard: StoreLockGuard,
+    store_dir: PathBuf,
+    bank: AnchorBank,
+    generation: u64,
+    chain_root: Option<String>,
+    published_bank_file_blake3: Option<String>,
+    idempotency_index: BTreeMap<String, IdempotencyEntry>,
+    cert_index: BTreeMap<String, GenerationRef>,
+    heal_bytes: Option<Vec<u8>>,
+}
+
+/// A fresh publication, distinct from an idempotent replay.
+#[derive(Debug)]
+pub struct PublishedGeneration(PromotionCommit);
+
+impl PublishedGeneration {
+    #[must_use]
+    pub fn into_commit(self) -> PromotionCommit {
+        self.0
+    }
+}
+
+/// Only a fresh operation gets the right to publish. A replay is terminal.
+pub enum LockOutcome<'a> {
+    Replayed(PromotionCommit),
+    Ready(PromotionPipeline<'a, LockedPromotion>),
+}
+
+/// A single promotion attempt. Neither the request nor its evaluation can be
+/// substituted between transitions. The first two states are zero-sized.
+///
+/// A checked, locked attempt can publish once.
+/// ```
+/// use frob_weights::gauntlet::GauntletRequest;
+/// use frob_weights::store::{LockOutcome, PromotionCommit, PromotionPipeline, UnverifiedEval};
+/// use frob_weights::WeightsError;
+/// fn commit(raw: PromotionPipeline<'_, UnverifiedEval>, request: GauntletRequest)
+///     -> Result<PromotionCommit, WeightsError>
+/// {
+///     match raw.verify_inputs()?.acquire_lock_and_check_predecessor()? {
+///         LockOutcome::Replayed(commit) => Ok(commit),
+///         LockOutcome::Ready(locked) => Ok(locked
+///             .execute_and_publish(|_| Ok(request), |_| Ok(()))?.into_commit()),
+///     }
+/// }
+/// ```
+///
+/// An unverified report cannot publish.
+/// ```compile_fail,E0599
+/// use frob_weights::gauntlet::GauntletRequest;
+/// use frob_weights::store::{PromotionPipeline, UnverifiedEval};
+/// fn bypass(raw: PromotionPipeline<'_, UnverifiedEval>, request: GauntletRequest) {
+///     let _ = raw.execute_and_publish(|_| Ok(request), |_| Ok(()));
+/// }
+/// ```
+///
+/// Input validation alone cannot publish.
+/// ```compile_fail,E0599
+/// use frob_weights::gauntlet::GauntletRequest;
+/// use frob_weights::store::{PromotionPipeline, ValidatedEval};
+/// fn bypass(checked: PromotionPipeline<'_, ValidatedEval>, request: GauntletRequest) {
+///     let _ = checked.execute_and_publish(|_| Ok(request), |_| Ok(()));
+/// }
+/// ```
+///
+/// The exclusive snapshot cannot be spent twice, even on a failed attempt.
+/// ```compile_fail,E0382
+/// use frob_weights::gauntlet::GauntletRequest;
+/// use frob_weights::store::{LockedPromotion, PromotionPipeline};
+/// fn twice(locked: PromotionPipeline<'_, LockedPromotion>, a: GauntletRequest, b: GauntletRequest) {
+///     let _ = locked.execute_and_publish(|_| Ok(a), |_| Ok(()));
+///     let _ = locked.execute_and_publish(|_| Ok(b), |_| Ok(()));
+/// }
+/// ```
+#[must_use]
+pub struct PromotionPipeline<'a, State> {
+    bank_path: &'a Path,
+    eval_report: &'a GauntletEvalReport,
+    commit_req: PromotionCommitRequest<'a>,
+    state: State,
+}
+
 /// Durable result returned after committing (or replaying) a promotion generation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PromotionCommit {
@@ -1548,365 +1639,494 @@ pub fn commit_promotion_with_hook<F, H>(
     eval_report: &GauntletEvalReport,
     commit_req: &PromotionCommitRequest<'_>,
     build_request: F,
-    mut on_boundary: H,
+    on_boundary: H,
 ) -> Result<PromotionCommit, WeightsError>
 where
     F: FnOnce(&AnchorBank) -> Result<GauntletRequest, WeightsError>,
     H: FnMut(PublishBoundary) -> Result<(), WeightsError>,
 {
-    if !is_lower_hex_64(commit_req.request_digest) {
-        return Err(invalid_input(
-            "request_digest",
-            "expected 64-lowercase-hex BLAKE3 request digest",
-        ));
+    let checked = PromotionPipeline::new(bank_path, eval_report, *commit_req).verify_inputs()?;
+    match checked.acquire_lock_and_check_predecessor()? {
+        LockOutcome::Replayed(commit) => Ok(commit),
+        LockOutcome::Ready(locked) => locked
+            .execute_and_publish(build_request, on_boundary)
+            .map(PublishedGeneration::into_commit),
     }
-    // Validate bank_path before acquiring lock (refuse symlinks or missing files cleanly).
-    let _ = check_regular_no_symlink(bank_path, "anchor_bank")?;
-    outside_ledger(bank_path, "anchor_bank")?;
+}
 
-    let (store_dir, _lock_guard) = acquire_store_lock(bank_path)?;
-    let existing_head = load_ledger_head_if_present(&store_dir)?;
-    let (current, heal_bytes) =
-        open_authoritative_bank_locked(bank_path, &store_dir, existing_head.as_ref(), true)?;
+impl<'a> PromotionPipeline<'a, UnverifiedEval> {
+    pub fn new(
+        bank_path: &'a Path,
+        eval_report: &'a GauntletEvalReport,
+        commit_req: PromotionCommitRequest<'a>,
+    ) -> Self {
+        Self {
+            bank_path,
+            eval_report,
+            commit_req,
+            state: UnverifiedEval,
+        }
+    }
 
-    // 1. Check idempotency key FIRST under the commit lock so retries of already-committed
-    //    operations (including after a crash-after-publish or after a later promotion B)
-    //    return the exact immutable generation without a second append, while reusing the
-    //    same key with changed inputs refuses with FROB-REF-803.
-    if let (Some(key), Some(head)) = (commit_req.idempotency_key, existing_head.as_ref())
-        && let Some(entry) = head.idempotency_index.get(key)
-    {
-        if entry.request_digest != commit_req.request_digest {
-            return Err(WeightsError::IdempotencyConflict {
-                key: key.to_owned(),
-                expected_digest: entry.request_digest.clone(),
-                observed_digest: commit_req.request_digest.to_owned(),
+    /// Reject malformed reports before creating a ledger or taking a lock.
+    /// Full evaluation binding still runs against the locked bank in Stage 5.
+    pub fn verify_inputs(self) -> Result<PromotionPipeline<'a, ValidatedEval>, WeightsError> {
+        let Self {
+            bank_path,
+            eval_report,
+            commit_req,
+            ..
+        } = self;
+        if !is_lower_hex_64(commit_req.request_digest) {
+            return Err(invalid_input(
+                "request_digest",
+                "expected 64-lowercase-hex BLAKE3 request digest",
+            ));
+        }
+        // Validate bank_path before acquiring lock (refuse symlinks or missing files cleanly).
+        let _ = check_regular_no_symlink(bank_path, "anchor_bank")?;
+        outside_ledger(bank_path, "anchor_bank")?;
+        if eval_report.eval_receipt_digest.trim().is_empty() {
+            return Err(invalid_input(
+                "eval_receipt_digest",
+                "missing evaluation receipt digest",
+            ));
+        }
+        for (field, value) in [
+            ("held_out_regression", Some(eval_report.held_out_regression)),
+            (
+                "detectors.replay_max_abs_diff",
+                eval_report.detectors.replay_max_abs_diff,
+            ),
+            (
+                "measured_anchors.max_leakage",
+                eval_report
+                    .measured_anchors
+                    .as_ref()
+                    .map(|obs| obs.max_leakage),
+            ),
+        ] {
+            if value.is_some_and(|metric| !metric.is_finite()) {
+                return Err(WeightsError::NonFinite {
+                    context: field.to_owned(),
+                });
+            }
+        }
+        Ok(PromotionPipeline {
+            bank_path,
+            eval_report,
+            commit_req,
+            state: ValidatedEval,
+        })
+    }
+}
+
+impl<'a> PromotionPipeline<'a, ValidatedEval> {
+    /// Resolve retries before checking the predecessor, since a successful
+    /// promotion may itself have advanced that predecessor.
+    pub fn acquire_lock_and_check_predecessor(self) -> Result<LockOutcome<'a>, WeightsError> {
+        let Self {
+            bank_path,
+            eval_report,
+            commit_req,
+            ..
+        } = self;
+        let (store_dir, guard) = acquire_store_lock(bank_path)?;
+        let existing_head = load_ledger_head_if_present(&store_dir)?;
+        let (current, heal_bytes) =
+            open_authoritative_bank_locked(bank_path, &store_dir, existing_head.as_ref(), true)?;
+
+        // 1. Check idempotency key FIRST under the commit lock so retries of already-committed
+        //    operations (including after a crash-after-publish or after a later promotion B)
+        //    return the exact immutable generation without a second append, while reusing the
+        //    same key with changed inputs refuses with FROB-REF-803.
+        if let (Some(key), Some(head)) = (commit_req.idempotency_key, existing_head.as_ref())
+            && let Some(entry) = head.idempotency_index.get(key)
+        {
+            if entry.request_digest != commit_req.request_digest {
+                return Err(WeightsError::IdempotencyConflict {
+                    key: key.to_owned(),
+                    expected_digest: entry.request_digest.clone(),
+                    observed_digest: commit_req.request_digest.to_owned(),
+                });
+            }
+            drop(current);
+            let replayed = load_and_verify_generation(
+                &store_dir,
+                &entry.generation_dir,
+                &entry.manifest_blake3,
+                true,
+            )?;
+            if replayed.manifest.generation != entry.generation {
+                return Err(digest_mismatch(
+                    "idempotency_replay.generation",
+                    entry.generation.to_string(),
+                    replayed.manifest.generation.to_string(),
+                ));
+            }
+            // The mutable index is a locator, not evidence of which bank this
+            // request promoted. Check the immutable record before returning a
+            // certificate or repairing the mirror.
+            let manifest = &replayed.manifest;
+            if manifest.idempotency_key.as_deref() != Some(key)
+                || manifest.request_digest != commit_req.request_digest
+                || manifest.eval_receipt_digest != eval_report.eval_receipt_digest
+                || eval_report
+                    .measured_anchors
+                    .as_ref()
+                    .is_some_and(|obs| obs.bank_digest != manifest.prior_anchor_bank_digest)
+            {
+                return Err(digest_mismatch(
+                    "idempotency_replay.request_binding",
+                    commit_req.request_digest,
+                    &manifest.request_digest,
+                ));
+            }
+            head.check_certificate_binding(&entry.generation_dir, &replayed)?;
+            // If `<bank_path>` was left stale after a crash right after the latest HEAD publish,
+            // heal `<bank_path>` atomically to the authoritative HEAD's bank (never downgrading!).
+            if let Some(bytes) = heal_bytes {
+                atomic_write_regular_no_symlink(bank_path, &bytes, "anchor_bank.heal")?;
+            }
+            return Ok(LockOutcome::Replayed(PromotionCommit {
+                replayed: true,
+                generation: replayed.manifest.generation,
+                patch_id: replayed.manifest.patch_id,
+                parent_weight_id: replayed.manifest.parent_weight_id,
+                weight_id: replayed.manifest.weight_id,
+                prior_anchor_bank_digest: replayed.manifest.prior_anchor_bank_digest,
+                anchor_bank_digest: replayed.manifest.anchor_bank_digest,
+                lineage_merkle_root: replayed.manifest.lineage_merkle_root,
+                lineage_chain_root: replayed.manifest.lineage_chain_root,
+                eval_receipt_digest: replayed.manifest.eval_receipt_digest,
+                cert_bundle_json: replayed.cert_bundle_json,
+                cert_blake3: replayed.manifest.cert_blake3,
+                interim: replayed.manifest.interim,
+                stages_run: replayed.manifest.stages_run,
+                batch_count: replayed.manifest.batch_count,
+                sample_count: replayed.manifest.sample_count,
+                manifest_path: replayed.manifest_path,
+                manifest_blake3: replayed.manifest_blake3,
+            }));
+        }
+
+        // 2. Predecessor check under the same commit lock (`FROB-REF-804`).
+        if let Some(expected) = commit_req.expected_parent
+            && !expected_parent_matches(expected, &current)
+        {
+            return Err(WeightsError::StalePredecessor {
+                expected: expected.to_owned(),
+                observed: current.anchor_bank_digest,
             });
         }
-        drop(current);
-        let replayed = load_and_verify_generation(
-            &store_dir,
-            &entry.generation_dir,
-            &entry.manifest_blake3,
-            true,
-        )?;
-        if replayed.manifest.generation != entry.generation {
-            return Err(digest_mismatch(
-                "idempotency_replay.generation",
-                entry.generation.to_string(),
-                replayed.manifest.generation.to_string(),
-            ));
+
+        // 3. Optional bank pin and eval-measured bank identity checks under the commit lock (`FROB-REF-503`).
+        if let Some(pin) = commit_req.pinned_anchor_bank_digest {
+            current.bank.verify_digest(pin)?;
         }
-        // The mutable index is a locator, not evidence of which bank this
-        // request promoted. Check the immutable record before returning a
-        // certificate or repairing the mirror.
-        let manifest = &replayed.manifest;
-        if manifest.idempotency_key.as_deref() != Some(key)
-            || manifest.request_digest != commit_req.request_digest
-            || manifest.eval_receipt_digest != eval_report.eval_receipt_digest
-            || eval_report
-                .measured_anchors
-                .as_ref()
-                .is_some_and(|obs| obs.bank_digest != manifest.prior_anchor_bank_digest)
-        {
-            return Err(digest_mismatch(
-                "idempotency_replay.request_binding",
-                commit_req.request_digest,
-                &manifest.request_digest,
-            ));
+        if let Some(obs) = &eval_report.measured_anchors {
+            current.bank.verify_digest(&obs.bank_digest)?;
         }
-        head.check_certificate_binding(&entry.generation_dir, &replayed)?;
-        // If `<bank_path>` was left stale after a crash right after the latest HEAD publish,
-        // heal `<bank_path>` atomically to the authoritative HEAD's bank (never downgrading!).
-        if let Some(bytes) = heal_bytes {
-            atomic_write_regular_no_symlink(bank_path, &bytes, "anchor_bank.heal")?;
-        }
-        return Ok(PromotionCommit {
-            replayed: true,
-            generation: replayed.manifest.generation,
-            patch_id: replayed.manifest.patch_id,
-            parent_weight_id: replayed.manifest.parent_weight_id,
-            weight_id: replayed.manifest.weight_id,
-            prior_anchor_bank_digest: replayed.manifest.prior_anchor_bank_digest,
-            anchor_bank_digest: replayed.manifest.anchor_bank_digest,
-            lineage_merkle_root: replayed.manifest.lineage_merkle_root,
-            lineage_chain_root: replayed.manifest.lineage_chain_root,
-            eval_receipt_digest: replayed.manifest.eval_receipt_digest,
-            cert_bundle_json: replayed.cert_bundle_json,
-            cert_blake3: replayed.manifest.cert_blake3,
-            interim: replayed.manifest.interim,
-            stages_run: replayed.manifest.stages_run,
-            batch_count: replayed.manifest.batch_count,
-            sample_count: replayed.manifest.sample_count,
-            manifest_path: replayed.manifest_path,
-            manifest_blake3: replayed.manifest_blake3,
-        });
-    }
 
-    // 2. Predecessor check under the same commit lock (`FROB-REF-804`).
-    if let Some(expected) = commit_req.expected_parent
-        && !expected_parent_matches(expected, &current)
-    {
-        return Err(WeightsError::StalePredecessor {
-            expected: expected.to_owned(),
-            observed: current.anchor_bank_digest,
-        });
-    }
-
-    // 3. Optional bank pin and eval-measured bank identity checks under the commit lock (`FROB-REF-503`).
-    if let Some(pin) = commit_req.pinned_anchor_bank_digest {
-        current.bank.verify_digest(pin)?;
-    }
-    if let Some(obs) = &eval_report.measured_anchors {
-        current.bank.verify_digest(&obs.bank_digest)?;
-    }
-
-    // 4. Build the gauntlet request against the locked authoritative bank and run Stage 5.
-    let mut next_bank = current.bank;
-    let greq = build_request(&next_bank)?;
-    let promo = promote_gauntlet(
-        &greq,
-        eval_report,
-        &mut next_bank,
-        commit_req.repaired_mcw_activations,
-    )?;
-
-    // An empty repair can reproduce identical certificate bytes under another key.
-    // A retry already returned above. A new operation must never redirect an
-    // issued certificate to a different manifest, even if the bank is unchanged.
-    if let Some(prior) = existing_head
-        .as_ref()
-        .and_then(|head| head.cert_index.get(&promo.cert_blake3))
-    {
-        return Err(invalid_input(
-            "idempotency_key",
-            &format!(
-                "certificate already belongs to generation {}. Retry with the original operation key",
-                prior.generation
-            ),
-        ));
-    }
-
-    // 5. Serialize the cumulative bank and self-verify lossless round-trip BEFORE writing head.
-    let bank_json = serialize_anchor_bank_json(&next_bank)?;
-    let rebuilt = parse_anchor_bank_bytes(bank_json.as_bytes(), true)?;
-    rebuilt.verify_digest(&promo.anchor_bank_digest)?;
-    if rebuilt != next_bank {
-        return Err(digest_mismatch(
-            "anchor_bank.roundtrip",
-            &promo.anchor_bank_digest,
-            rebuilt.digest_hex(),
-        ));
-    }
-
-    drop(rebuilt);
-    let next_generation = current
-        .generation
-        .checked_add(1)
-        .ok_or_else(|| invalid_input("generation", "generation counter overflow"))?;
-    // The mirror will contain the previously published bank at the publication
-    // boundary, even if it still needs healing after a crash.
-    let prior_bank_file_blake3 = match &existing_head {
-        Some(head) => head.published_bank_file_blake3.clone(),
-        None => hash_blob(&read_bounded_regular(
+        // Move only the head fields needed for publication. Neither the bank
+        // nor its growing indexes need to be cloned or boxed across the transition.
+        let (published_bank_file_blake3, idempotency_index, cert_index) = existing_head
+            .map(|head| {
+                (
+                    Some(head.published_bank_file_blake3),
+                    head.idempotency_index,
+                    head.cert_index,
+                )
+            })
+            .unwrap_or_default();
+        Ok(LockOutcome::Ready(PromotionPipeline {
             bank_path,
-            MAX_STORE_JSON_BYTES,
-            "anchor_bank",
-        )?)
-        .to_hex(),
-    };
+            eval_report,
+            commit_req,
+            state: LockedPromotion {
+                guard,
+                store_dir,
+                bank: current.bank,
+                generation: current.generation,
+                chain_root: current.lineage_chain_root,
+                published_bank_file_blake3,
+                idempotency_index,
+                cert_index,
+                heal_bytes,
+            },
+        }))
+    }
+}
 
-    let bank_blake3 = hash_blob(bank_json.as_bytes()).to_hex();
-    let cert_blake3 = promo.cert_blake3.clone();
-    let lineage_chain_root = compute_lineage_chain_root(
-        current.lineage_chain_root.as_deref(),
-        next_generation,
-        &promo.prior_anchor_bank_digest,
-        &promo.anchor_bank_digest,
-        &promo.lineage_merkle_root,
-        &cert_blake3,
-    );
-    let lineage_json = serialize_lineage_edge_json(
-        next_generation,
-        current.generation,
-        &promo.prior_anchor_bank_digest,
-        &promo.anchor_bank_digest,
-        &promo.parent_weight_id,
-        &promo.weight_id,
-        &promo.patch_id,
-        &promo.eval_receipt_digest,
-        &promo.lineage_merkle_root,
-        current.lineage_chain_root.as_deref(),
-        &lineage_chain_root,
-        &cert_blake3,
-        commit_req.idempotency_key,
-        commit_req.request_digest,
-        next_bank.batch_labels.len(),
-        next_bank.sample_count,
-        commit_req.repaired_mcw_activations.len(),
-    );
-    let lineage_blake3 = hash_blob(lineage_json.as_bytes()).to_hex();
+impl PromotionPipeline<'_, LockedPromotion> {
+    /// Consume the locked snapshot. The guard spans both boundary callbacks,
+    /// the atomic head rename, and the subsequent mirror write.
+    pub fn execute_and_publish<F, H>(
+        self,
+        build_request: F,
+        mut on_boundary: H,
+    ) -> Result<PublishedGeneration, WeightsError>
+    where
+        F: FnOnce(&AnchorBank) -> Result<GauntletRequest, WeightsError>,
+        H: FnMut(PublishBoundary) -> Result<(), WeightsError>,
+    {
+        let Self {
+            bank_path,
+            eval_report,
+            commit_req,
+            state,
+        } = self;
+        let LockedPromotion {
+            guard: _lock_guard,
+            store_dir,
+            bank: mut next_bank,
+            generation,
+            chain_root,
+            published_bank_file_blake3,
+            mut idempotency_index,
+            mut cert_index,
+            heal_bytes,
+        } = state;
 
-    let manifest = GenerationManifest {
-        generation: next_generation,
-        prior_generation: current.generation,
-        patch_id: promo.patch_id.clone(),
-        parent_weight_id: promo.parent_weight_id.clone(),
-        weight_id: promo.weight_id.clone(),
-        prior_anchor_bank_digest: promo.prior_anchor_bank_digest.clone(),
-        anchor_bank_digest: promo.anchor_bank_digest.clone(),
-        lineage_merkle_root: promo.lineage_merkle_root.clone(),
-        lineage_chain_root: lineage_chain_root.clone(),
-        eval_receipt_digest: promo.eval_receipt_digest.clone(),
-        bank_blake3: bank_blake3.clone(),
-        cert_blake3: cert_blake3.clone(),
-        lineage_blake3,
-        idempotency_key: commit_req.idempotency_key.map(str::to_owned),
-        request_digest: commit_req.request_digest.to_owned(),
-        interim: promo.interim,
-        stages_run: promo.stages.len(),
-        batch_count: next_bank.batch_labels.len(),
-        sample_count: next_bank.sample_count,
-    };
-    let manifest_json = serialize_manifest_json(&manifest);
-    let manifest_blake3 = hash_blob(manifest_json.as_bytes()).to_hex();
+        // 4. Build the gauntlet request against the locked authoritative bank and run Stage 5.
+        let greq = build_request(&next_bank)?;
+        let promo = promote_gauntlet(
+            &greq,
+            eval_report,
+            &mut next_bank,
+            commit_req.repaired_mcw_activations,
+        )?;
 
-    // 6. Build the complete next head before making any generation files.
-    let post_prefix = &promo.anchor_bank_digest[..16];
-    let generation_dir = format!("g{next_generation:06}-{post_prefix}-{:016x}", next_nonce());
-    let (mut idempotency_index, mut cert_index) = existing_head
-        .map(|h| (h.idempotency_index, h.cert_index))
-        .unwrap_or_default();
-    if let Some(key) = commit_req.idempotency_key {
-        idempotency_index.insert(
-            key.to_owned(),
-            IdempotencyEntry {
-                request_digest: commit_req.request_digest.to_owned(),
+        // An empty repair can reproduce identical certificate bytes under another key.
+        // A retry already returned above. A new operation must never redirect an
+        // issued certificate to a different manifest, even if the bank is unchanged.
+        if let Some(prior) = cert_index.get(&promo.cert_blake3) {
+            return Err(invalid_input(
+                "idempotency_key",
+                &format!(
+                    "certificate already belongs to generation {}. Retry with the original operation key",
+                    prior.generation
+                ),
+            ));
+        }
+
+        // 5. Serialize the cumulative bank and self-verify lossless round-trip BEFORE writing head.
+        let bank_json = serialize_anchor_bank_json(&next_bank)?;
+        let rebuilt = parse_anchor_bank_bytes(bank_json.as_bytes(), true)?;
+        rebuilt.verify_digest(&promo.anchor_bank_digest)?;
+        if rebuilt != next_bank {
+            return Err(digest_mismatch(
+                "anchor_bank.roundtrip",
+                &promo.anchor_bank_digest,
+                rebuilt.digest_hex(),
+            ));
+        }
+
+        drop(rebuilt);
+        let next_generation = generation
+            .checked_add(1)
+            .ok_or_else(|| invalid_input("generation", "generation counter overflow"))?;
+        // The mirror will contain the previously published bank at the publication
+        // boundary, even if it still needs healing after a crash.
+        let prior_bank_file_blake3 = match published_bank_file_blake3 {
+            Some(digest) => digest,
+            None => hash_blob(&read_bounded_regular(
+                bank_path,
+                MAX_STORE_JSON_BYTES,
+                "anchor_bank",
+            )?)
+            .to_hex(),
+        };
+
+        let bank_blake3 = hash_blob(bank_json.as_bytes()).to_hex();
+        let cert_blake3 = promo.cert_blake3.clone();
+        let lineage_chain_root = compute_lineage_chain_root(
+            chain_root.as_deref(),
+            next_generation,
+            &promo.prior_anchor_bank_digest,
+            &promo.anchor_bank_digest,
+            &promo.lineage_merkle_root,
+            &cert_blake3,
+        );
+        let lineage_json = serialize_lineage_edge_json(
+            next_generation,
+            generation,
+            &promo.prior_anchor_bank_digest,
+            &promo.anchor_bank_digest,
+            &promo.parent_weight_id,
+            &promo.weight_id,
+            &promo.patch_id,
+            &promo.eval_receipt_digest,
+            &promo.lineage_merkle_root,
+            chain_root.as_deref(),
+            &lineage_chain_root,
+            &cert_blake3,
+            commit_req.idempotency_key,
+            commit_req.request_digest,
+            next_bank.batch_labels.len(),
+            next_bank.sample_count,
+            commit_req.repaired_mcw_activations.len(),
+        );
+        let lineage_blake3 = hash_blob(lineage_json.as_bytes()).to_hex();
+
+        let manifest = GenerationManifest {
+            generation: next_generation,
+            prior_generation: generation,
+            patch_id: promo.patch_id.clone(),
+            parent_weight_id: promo.parent_weight_id.clone(),
+            weight_id: promo.weight_id.clone(),
+            prior_anchor_bank_digest: promo.prior_anchor_bank_digest.clone(),
+            anchor_bank_digest: promo.anchor_bank_digest.clone(),
+            lineage_merkle_root: promo.lineage_merkle_root.clone(),
+            lineage_chain_root: lineage_chain_root.clone(),
+            eval_receipt_digest: promo.eval_receipt_digest.clone(),
+            bank_blake3: bank_blake3.clone(),
+            cert_blake3: cert_blake3.clone(),
+            lineage_blake3,
+            idempotency_key: commit_req.idempotency_key.map(str::to_owned),
+            request_digest: commit_req.request_digest.to_owned(),
+            interim: promo.interim,
+            stages_run: promo.stages.len(),
+            batch_count: next_bank.batch_labels.len(),
+            sample_count: next_bank.sample_count,
+        };
+        let manifest_json = serialize_manifest_json(&manifest);
+        let manifest_blake3 = hash_blob(manifest_json.as_bytes()).to_hex();
+
+        // 6. Build the complete next head before making any generation files.
+        let post_prefix = &promo.anchor_bank_digest[..16];
+        let generation_dir = format!("g{next_generation:06}-{post_prefix}-{:016x}", next_nonce());
+        if let Some(key) = commit_req.idempotency_key {
+            idempotency_index.insert(
+                key.to_owned(),
+                IdempotencyEntry {
+                    request_digest: commit_req.request_digest.to_owned(),
+                    generation: next_generation,
+                    generation_dir: generation_dir.clone(),
+                    manifest_blake3: manifest_blake3.clone(),
+                },
+            );
+        }
+        cert_index.insert(
+            cert_blake3.clone(),
+            GenerationRef {
                 generation: next_generation,
                 generation_dir: generation_dir.clone(),
                 manifest_blake3: manifest_blake3.clone(),
             },
         );
-    }
-    cert_index.insert(
-        cert_blake3.clone(),
-        GenerationRef {
+
+        let next_head = LedgerHead {
             generation: next_generation,
-            generation_dir: generation_dir.clone(),
+            anchor_bank_digest: promo.anchor_bank_digest.clone(),
+            prior_anchor_bank_digest: promo.prior_anchor_bank_digest.clone(),
+            lineage_merkle_root: promo.lineage_merkle_root.clone(),
+            lineage_chain_root: lineage_chain_root.clone(),
+            generation_dir,
             manifest_blake3: manifest_blake3.clone(),
-        },
-    );
-
-    let next_head = LedgerHead {
-        generation: next_generation,
-        anchor_bank_digest: promo.anchor_bank_digest.clone(),
-        prior_anchor_bank_digest: promo.prior_anchor_bank_digest.clone(),
-        lineage_merkle_root: promo.lineage_merkle_root.clone(),
-        lineage_chain_root: lineage_chain_root.clone(),
-        generation_dir,
-        manifest_blake3: manifest_blake3.clone(),
-        published_bank_file_blake3: bank_blake3,
-        prior_bank_file_blake3,
-        idempotency_index,
-        cert_index,
-    };
-    let head_json = serialize_head_json(&next_head);
-    // The two indexes grow on every promotion, even for a fixed-size bank.
-    // Publishing an unreadable head would strand all prior generations.
-    check_publication_size("ledger_head", head_json.len())?;
-    let files = [
-        ("bank.json", bank_json.as_bytes(), "generation.bank"),
-        (
-            "cert.frobcert",
-            promo.cert_bundle_json.as_bytes(),
-            "generation.cert",
-        ),
-        (
-            "lineage.json",
-            lineage_json.as_bytes(),
-            "generation.lineage",
-        ),
-        (
-            "manifest.json",
-            manifest_json.as_bytes(),
-            "generation.manifest",
-        ),
-    ];
-    for (_, bytes, context) in files {
-        check_publication_size(context, bytes.len())?;
-    }
-
-    // 7. Heal only after validation, then sync the immutable generation before
-    // staging the new head. A crash before publication still leaves the old head.
-    if let Some(bytes) = heal_bytes {
-        atomic_write_regular_no_symlink(bank_path, &bytes, "anchor_bank.heal")?;
-    }
-    let gens_dir = store_dir.join("gens");
-    ensure_dir_no_symlink(&gens_dir, "store.gens")?;
-    let gen_root = gens_dir.join(&next_head.generation_dir);
-    fs::create_dir(&gen_root).map_err(|e| {
-        invalid_input(
-            "store.generation_dir",
-            &format!("failed to create `{}`: {e}", gen_root.display()),
-        )
-    })?;
-    for (name, bytes, context) in files {
-        write_new_file_synced(&gen_root.join(name), bytes, context)?;
-    }
-    let manifest_path = gen_root.join("manifest.json");
-    sync_dir_best_effort(&gen_root, "store.generation_dir")?;
-    sync_dir_best_effort(&gens_dir, "store.gens")?;
-
-    let head_tmp = store_dir.join(format!(
-        ".head.tmp.{}.{:016x}",
-        std::process::id(),
-        next_nonce()
-    ));
-    write_new_file_synced(&head_tmp, head_json.as_bytes(), "ledger_head.tmp")?;
-
-    // 8. Pre-publication boundary hook.
-    on_boundary(PublishBoundary::BeforePublish)?;
-
-    // 9. Single atomic publication boundary (`head.json`).
-    let head_path = store_dir.join("head.json");
-    fs::rename(&head_tmp, &head_path).map_err(|e| {
-        invalid_input(
-            "ledger_head.publish",
-            &format!(
-                "failed to atomically publish `{}` -> `{}`: {e}",
-                head_tmp.display(),
-                head_path.display()
+            published_bank_file_blake3: bank_blake3,
+            prior_bank_file_blake3,
+            idempotency_index,
+            cert_index,
+        };
+        let head_json = serialize_head_json(&next_head);
+        // The two indexes grow on every promotion, even for a fixed-size bank.
+        // Publishing an unreadable head would strand all prior generations.
+        check_publication_size("ledger_head", head_json.len())?;
+        let files = [
+            ("bank.json", bank_json.as_bytes(), "generation.bank"),
+            (
+                "cert.frobcert",
+                promo.cert_bundle_json.as_bytes(),
+                "generation.cert",
             ),
-        )
-    })?;
-    sync_dir_best_effort(&store_dir, "store_dir")?;
+            (
+                "lineage.json",
+                lineage_json.as_bytes(),
+                "generation.lineage",
+            ),
+            (
+                "manifest.json",
+                manifest_json.as_bytes(),
+                "generation.manifest",
+            ),
+        ];
+        for (_, bytes, context) in files {
+            check_publication_size(context, bytes.len())?;
+        }
 
-    // 10. Post-publication boundary hook (head.json is published; `<bank_path>` mirror not yet updated).
-    on_boundary(PublishBoundary::AfterPublish)?;
+        // 7. Heal only after validation, then sync the immutable generation before
+        // staging the new head. A crash before publication still leaves the old head.
+        if let Some(bytes) = heal_bytes {
+            atomic_write_regular_no_symlink(bank_path, &bytes, "anchor_bank.heal")?;
+        }
+        let gens_dir = store_dir.join("gens");
+        ensure_dir_no_symlink(&gens_dir, "store.gens")?;
+        let gen_root = gens_dir.join(&next_head.generation_dir);
+        fs::create_dir(&gen_root).map_err(|e| {
+            invalid_input(
+                "store.generation_dir",
+                &format!("failed to create `{}`: {e}", gen_root.display()),
+            )
+        })?;
+        for (name, bytes, context) in files {
+            write_new_file_synced(&gen_root.join(name), bytes, context)?;
+        }
+        let manifest_path = gen_root.join("manifest.json");
+        sync_dir_best_effort(&gen_root, "store.generation_dir")?;
+        sync_dir_best_effort(&gens_dir, "store.gens")?;
 
-    // 11. Atomically mirror canonical `bank.json` onto `<bank_path>` (never truncates in place).
-    atomic_write_regular_no_symlink(bank_path, bank_json.as_bytes(), "anchor_bank.publish")?;
+        let head_tmp = store_dir.join(format!(
+            ".head.tmp.{}.{:016x}",
+            std::process::id(),
+            next_nonce()
+        ));
+        write_new_file_synced(&head_tmp, head_json.as_bytes(), "ledger_head.tmp")?;
 
-    Ok(PromotionCommit {
-        replayed: false,
-        generation: next_generation,
-        patch_id: promo.patch_id,
-        parent_weight_id: promo.parent_weight_id,
-        weight_id: promo.weight_id,
-        prior_anchor_bank_digest: promo.prior_anchor_bank_digest,
-        anchor_bank_digest: promo.anchor_bank_digest,
-        lineage_merkle_root: promo.lineage_merkle_root,
-        lineage_chain_root,
-        eval_receipt_digest: promo.eval_receipt_digest,
-        cert_bundle_json: promo.cert_bundle_json,
-        cert_blake3,
-        interim: promo.interim,
-        stages_run: promo.stages.len(),
-        batch_count: next_bank.batch_labels.len(),
-        sample_count: next_bank.sample_count,
-        manifest_path,
-        manifest_blake3,
-    })
+        // 8. Pre-publication boundary hook.
+        on_boundary(PublishBoundary::BeforePublish)?;
+
+        // 9. Single atomic publication boundary (`head.json`).
+        let head_path = store_dir.join("head.json");
+        fs::rename(&head_tmp, &head_path).map_err(|e| {
+            invalid_input(
+                "ledger_head.publish",
+                &format!(
+                    "failed to atomically publish `{}` -> `{}`: {e}",
+                    head_tmp.display(),
+                    head_path.display()
+                ),
+            )
+        })?;
+        sync_dir_best_effort(&store_dir, "store_dir")?;
+
+        // 10. Post-publication boundary hook (head.json is published; `<bank_path>` mirror not yet updated).
+        on_boundary(PublishBoundary::AfterPublish)?;
+
+        // 11. Atomically mirror canonical `bank.json` onto `<bank_path>` (never truncates in place).
+        atomic_write_regular_no_symlink(bank_path, bank_json.as_bytes(), "anchor_bank.publish")?;
+
+        Ok(PublishedGeneration(PromotionCommit {
+            replayed: false,
+            generation: next_generation,
+            patch_id: promo.patch_id,
+            parent_weight_id: promo.parent_weight_id,
+            weight_id: promo.weight_id,
+            prior_anchor_bank_digest: promo.prior_anchor_bank_digest,
+            anchor_bank_digest: promo.anchor_bank_digest,
+            lineage_merkle_root: promo.lineage_merkle_root,
+            lineage_chain_root,
+            eval_receipt_digest: promo.eval_receipt_digest,
+            cert_bundle_json: promo.cert_bundle_json,
+            cert_blake3,
+            interim: promo.interim,
+            stages_run: promo.stages.len(),
+            batch_count: next_bank.batch_labels.len(),
+            sample_count: next_bank.sample_count,
+            manifest_path,
+            manifest_blake3,
+        }))
+    }
 }
 
 /// Resolve an already-returned `.frobcert` bundle back to its exact immutable committed
@@ -2066,6 +2286,295 @@ mod tests {
             req.measure_anchors(parent, patched, b).unwrap();
         }
         req
+    }
+
+    #[test]
+    fn pipeline_rejects_bad_inputs_before_creating_a_store() {
+        let dir = test_scratch_dir("pipeline_inputs");
+        let path = dir.join("bank.json");
+        fs::write(&path, r#"{"dim":2,"samples":[[1.0,0.0]]}"#).unwrap();
+        let parent = archive_2x2(&[1.0, 0.0, 0.0, 1.0]);
+        let patched = archive_2x2(&[1.0, 0.0, 0.0, 1.25]);
+        let bank = open_authoritative_bank(&path, false).unwrap().bank;
+        let req = passing_request(&parent, &patched, 'a', '1', Some(&bank));
+        let eval = evaluate_gauntlet(&req).unwrap();
+        let digest = compute_promotion_request_digest(
+            &req.patch_id,
+            &req.parent_weight_id,
+            &req.patched_weight_id,
+            &eval.eval_receipt_digest,
+            None,
+            None,
+            &[],
+        );
+        let input = PromotionCommitRequest {
+            idempotency_key: None,
+            request_digest: &digest,
+            expected_parent: None,
+            pinned_anchor_bank_digest: None,
+            repaired_mcw_activations: &[],
+        };
+        let ledger = store_dir_for_bank(&path).unwrap();
+        let reject =
+            |file: &Path, report: &GauntletEvalReport, request: PromotionCommitRequest<'_>| {
+                let error = PromotionPipeline::new(file, report, request)
+                    .verify_inputs()
+                    .err()
+                    .unwrap();
+                assert_eq!(error.refusal_code(), "FROB-REF-802");
+                assert!(!ledger.try_exists().unwrap());
+                match error {
+                    WeightsError::InvalidStoreInput { context, .. }
+                    | WeightsError::NonFinite { context } => context,
+                    other => panic!("unexpected input error: {other:?}"),
+                }
+            };
+        assert_eq!(
+            reject(
+                &path,
+                &eval,
+                PromotionCommitRequest {
+                    request_digest: "BAD",
+                    ..input
+                }
+            ),
+            "request_digest"
+        );
+        let mut broken = eval.clone();
+        broken.eval_receipt_digest.clear();
+        assert_eq!(reject(&path, &broken, input), "eval_receipt_digest");
+        broken = eval.clone();
+        broken.held_out_regression = f64::NAN;
+        assert_eq!(reject(&path, &broken, input), "held_out_regression");
+        broken = eval.clone();
+        broken.detectors.replay_max_abs_diff = Some(f64::INFINITY);
+        assert_eq!(
+            reject(&path, &broken, input),
+            "detectors.replay_max_abs_diff"
+        );
+        broken = eval.clone();
+        broken.measured_anchors.as_mut().unwrap().max_leakage = f64::NEG_INFINITY;
+        assert_eq!(
+            reject(&path, &broken, input),
+            "measured_anchors.max_leakage"
+        );
+        assert_eq!(reject(&dir, &eval, input), "anchor_bank");
+        let reserved = dir.join(".other.wsp-ledger");
+        fs::create_dir(&reserved).unwrap();
+        let nested = reserved.join("bank.json");
+        fs::copy(&path, &nested).unwrap();
+        assert_eq!(reject(&nested, &eval, input), "anchor_bank");
+        #[cfg(unix)]
+        {
+            let alias = dir.join("link.json");
+            std::os::unix::fs::symlink(&path, &alias).unwrap();
+            assert_eq!(reject(&alias, &eval, input), "anchor_bank");
+        }
+        assert!(
+            PromotionPipeline::new(&path, &eval, input)
+                .verify_inputs()
+                .is_ok()
+        );
+        assert!(!ledger.try_exists().unwrap());
+    }
+
+    #[test]
+    fn pipeline_consumes_the_lock_replays_and_refuses_conflicts() {
+        let path = test_scratch_dir("pipeline_publish").join("bank.json");
+        fs::write(&path, r#"{"dim":2,"samples":[[1.0,0.0]]}"#).unwrap();
+        let parent = archive_2x2(&[1.0, 0.0, 0.0, 1.0]);
+        let patched = archive_2x2(&[1.0, 0.0, 0.0, 1.25]);
+        let initial = open_authoritative_bank(&path, false).unwrap();
+        let req = passing_request(&parent, &patched, 'a', '1', Some(&initial.bank));
+        let eval = evaluate_gauntlet(&req).unwrap();
+        let samples = [vec![0.0, 1.0]];
+        let pin = initial.anchor_bank_digest.as_str();
+        let digest_for = |expected, pinned| {
+            compute_promotion_request_digest(
+                &req.patch_id,
+                &req.parent_weight_id,
+                &req.patched_weight_id,
+                &eval.eval_receipt_digest,
+                expected,
+                pinned,
+                &samples,
+            )
+        };
+        let digest = digest_for(Some(pin), Some(pin));
+        let input = PromotionCommitRequest {
+            idempotency_key: Some("first"),
+            request_digest: &digest,
+            expected_parent: Some(pin),
+            pinned_anchor_bank_digest: Some(pin),
+            repaired_mcw_activations: &samples,
+        };
+        let lock = |candidate| {
+            PromotionPipeline::new(&path, &eval, candidate)
+                .verify_inputs()
+                .unwrap()
+                .acquire_lock_and_check_predecessor()
+        };
+        let rw = get_process_rwlock(store_lock_key(&path).unwrap().1);
+        let fresh = || match lock(input).unwrap() {
+            LockOutcome::Ready(locked) => locked,
+            LockOutcome::Replayed(_) => panic!("unexpected replay before publication"),
+        };
+        let abandoned = fresh();
+        assert!(rw.try_read().is_err());
+        drop(abandoned);
+        assert!(rw.try_read().is_ok());
+        let mut boundaries = Vec::new();
+        let commit = fresh()
+            .execute_and_publish(
+                |bank| {
+                    assert!(rw.try_read().is_err());
+                    assert_eq!(bank, &initial.bank);
+                    Ok(passing_request(&parent, &patched, 'a', '1', Some(bank)))
+                },
+                |boundary| {
+                    assert!(rw.try_read().is_err());
+                    boundaries.push(boundary);
+                    Ok(())
+                },
+            )
+            .unwrap()
+            .into_commit();
+        assert_eq!(
+            boundaries,
+            [
+                PublishBoundary::BeforePublish,
+                PublishBoundary::AfterPublish
+            ]
+        );
+        assert!(rw.try_read().is_ok());
+        assert_eq!(
+            (commit.generation, commit.sample_count, commit.replayed),
+            (1, 2, false)
+        );
+
+        let LockOutcome::Replayed(replay) = lock(input).unwrap() else {
+            panic!("original request must replay before checking its now-stale parent");
+        };
+        assert_eq!(
+            replay,
+            PromotionCommit {
+                replayed: true,
+                ..commit
+            }
+        );
+        let unpinned = digest_for(None, None);
+        let changed = PromotionCommitRequest {
+            request_digest: &unpinned,
+            expected_parent: None,
+            pinned_anchor_bank_digest: None,
+            ..input
+        };
+        let refuse = |candidate, code: &str| {
+            let error = lock(candidate).err().unwrap();
+            assert_eq!(error.refusal_code(), code);
+            assert!(rw.try_read().is_ok());
+        };
+        refuse(changed, "FROB-REF-803");
+        refuse(
+            PromotionCommitRequest {
+                idempotency_key: Some("next"),
+                ..input
+            },
+            "FROB-REF-804",
+        );
+        let pinned = digest_for(None, Some(pin));
+        refuse(
+            PromotionCommitRequest {
+                idempotency_key: None,
+                request_digest: &pinned,
+                expected_parent: None,
+                ..input
+            },
+            "FROB-REF-503",
+        );
+        // No explicit pin. The measured evaluation still names the initial bank.
+        refuse(
+            PromotionCommitRequest {
+                idempotency_key: None,
+                ..changed
+            },
+            "FROB-REF-503",
+        );
+        assert_eq!(open_authoritative_bank(&path, false).unwrap().generation, 1);
+    }
+
+    #[test]
+    fn pipeline_interruption_releases_lock_and_recovers_once() {
+        let parent = archive_2x2(&[1.0, 0.0, 0.0, 1.0]);
+        let patched = archive_2x2(&[1.0, 0.0, 0.0, 1.25]);
+        for stop in [
+            PublishBoundary::BeforePublish,
+            PublishBoundary::AfterPublish,
+        ] {
+            let path = test_scratch_dir("pipeline_interrupt").join("bank.json");
+            fs::write(&path, r#"{"dim":2,"samples":[[1.0,0.0]]}"#).unwrap();
+            let initial = open_authoritative_bank(&path, false).unwrap();
+            let req = passing_request(&parent, &patched, 'e', '5', Some(&initial.bank));
+            let eval = evaluate_gauntlet(&req).unwrap();
+            let samples = [vec![0.0, 1.0]];
+            let digest = compute_promotion_request_digest(
+                &req.patch_id,
+                &req.parent_weight_id,
+                &req.patched_weight_id,
+                &eval.eval_receipt_digest,
+                Some("gen:0"),
+                None,
+                &samples,
+            );
+            let attempt = || {
+                PromotionPipeline::new(
+                    &path,
+                    &eval,
+                    PromotionCommitRequest {
+                        idempotency_key: Some("resume"),
+                        request_digest: &digest,
+                        expected_parent: Some("gen:0"),
+                        pinned_anchor_bank_digest: None,
+                        repaired_mcw_activations: &samples,
+                    },
+                )
+                .verify_inputs()
+                .unwrap()
+                .acquire_lock_and_check_predecessor()
+                .unwrap()
+            };
+            let build =
+                |bank: &AnchorBank| Ok(passing_request(&parent, &patched, 'e', '5', Some(bank)));
+            let LockOutcome::Ready(locked) = attempt() else {
+                panic!("no prior generation")
+            };
+            let result = locked.execute_and_publish(build, |here| {
+                if here == stop {
+                    return Err(invalid_input("interrupt", "boundary fault"));
+                }
+                Ok(())
+            });
+            assert!(
+                matches!(result, Err(WeightsError::InvalidStoreInput {context, ..}) if context == "interrupt")
+            );
+            let published = stop == PublishBoundary::AfterPublish;
+            let seen = open_authoritative_bank(&path, false).unwrap();
+            assert_eq!(seen.generation, u64::from(published));
+            assert_eq!(seen.bank_file_needs_heal, published);
+            let recovered = match attempt() {
+                LockOutcome::Ready(next) => next
+                    .execute_and_publish(build, |_| Ok(()))
+                    .unwrap()
+                    .into_commit(),
+                LockOutcome::Replayed(done) => done,
+            };
+            assert_eq!(recovered.replayed, published);
+            let healed = open_authoritative_bank(&path, false).unwrap();
+            assert_eq!(healed.generation, 1);
+            assert_eq!(healed.bank.sample_count, 2);
+            assert!(!healed.bank_file_needs_heal);
+            assert_eq!(healed.anchor_bank_digest, recovered.anchor_bank_digest);
+        }
     }
 
     #[test]

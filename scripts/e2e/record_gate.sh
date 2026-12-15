@@ -220,8 +220,9 @@ EOF
       print $(column["Measured"]) " / " $(column["Controls"]) " / " $(column["Recorded"])
     }
   }' "${SCRATCH}/README.md")"
+  # The Recorded cell ends with the cited receipt's short prefix (register/print.rs short_receipt_prefix).
   e2e_assert_eq "recorded_readme_measured_and_recorded" "${status_cells}" \
-    "0.9207 (1) / 1 of 1 caught / 2026-11-25 (session:reviewer-e2e)"
+    "0.9207 (1) / 1 of 1 caught / 2026-11-25 (session:reviewer-e2e) [b3:${GOOD_HASH:0:8}]"
 
   scratch_recording="$(recorded_scratch_digests)"
   # The caller commits all outputs together. A loose receipt on disk alone

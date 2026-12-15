@@ -1,0 +1,47 @@
+# synthetic
+# Planted negative-control fixtures for GATE-GAUNT-11 (N38b-23, §38.18 — nine adopted late rows).
+
+[cases.NC-0563]
+milestone = "M0"
+shortcut = "unpaired Cayley translation"
+expect = "mismatch: unpaired Cayley translation diverges from SE(3) Cayley map"
+
+[cases.NC-0564]
+milestone = "M1"
+shortcut = "complete-case ranking"
+expect = "mismatch: complete-case ranking drops unresolved outcomes and flips ranking"
+
+[cases.NC-0565]
+milestone = "M2"
+shortcut = "raw second moment"
+expect = "mismatch: raw second moment violates single-precision moment merge bit-identity"
+
+[cases.NC-0566]
+milestone = "M2"
+shortcut = "bounds-only view check"
+expect = "mismatch: bounds-only check misses aliasing in writable-view independence"
+
+[cases.NC-0567]
+milestone = "M3"
+shortcut = "adjoint on the wrong side"
+expect = "mismatch: wrong-side adjoint fails extrinsic calibration graph edge residual"
+
+[cases.NC-0568]
+milestone = "M4"
+shortcut = "bound without rho"
+expect = "mismatch: single-precision residual bound without rho understates certified bound"
+
+[cases.NC-0569]
+milestone = "M6"
+shortcut = "harmonic mean of cubes"
+expect = "mismatch: harmonic mean of cubes stalls film front at dry cell"
+
+[cases.NC-0570]
+milestone = "M8"
+shortcut = "reality from alpha at the real part"
+expect = "mismatch: reality check from alpha real part misclassifies certified root"
+
+[cases.NC-0571]
+milestone = "M8"
+shortcut = "erosion by E"
+expect = "mismatch: erosion by E violates one-sided tube erosion containment"

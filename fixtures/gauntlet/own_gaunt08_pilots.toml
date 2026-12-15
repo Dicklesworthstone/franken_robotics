@@ -1,0 +1,9 @@
+# synthetic
+# Planted negative-control fixture for GATE-GAUNT-08 (N38b-23, §38.15, §38.5).
+
+[cases.NC-0557]
+defect = "Frontier or Moonshot work package marked funded with no pilot record in pilots.toml"
+work_package = "WP-SYN-99"
+tier = "Frontier"
+pilot_id = ""
+expect = "missing: funded Frontier work package lacks a pilot record"

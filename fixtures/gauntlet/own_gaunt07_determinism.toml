@@ -1,0 +1,19 @@
+# synthetic
+# Planted negative-control fixtures for GATE-GAUNT-07 (N38b-23, §38.15, G5).
+
+[cases.NC-0554]
+defect = "reduction tree fan-in changes with worker capacity so digests diverge across worker counts"
+lane = "worker-count-sweep"
+workers_a = 1
+workers_b = 4
+expect = "digest-mismatch: reduction tree shaped by capacity diverges across worker counts"
+
+[cases.NC-0555]
+defect = "wall-clock timestamp mixed into canonical state digest"
+lane = "repeat-same-machine"
+expect = "digest-mismatch: wall-clock entropy breaks D0 repeat bit-identity"
+
+[cases.NC-0556]
+defect = "floating-point accumulation summed in non-deterministic task arrival order"
+lane = "batch-composition-mr01"
+expect = "digest-mismatch: arrival-order sum fails MR-01 batch-composition invariance"

@@ -1,0 +1,14 @@
+# synthetic
+# Planted negative-control fixtures for GATE-GAUNT-02 (N38b-23, §38.15, Appendix M).
+
+[cases.NC-0544]
+defect = "known-answer row counted as passing while tolerance is still `to set`"
+row_id = "KA-SYN-TOSET"
+tolerance = "to set"
+expect = "not-eligible: row with tolerance `to set` must not be counted"
+
+[cases.NC-0545]
+defect = "known-answer row counted as passing with no derivation file on disk"
+row_id = "KA-SYN-NODERIV"
+derivation_path = "docs/derivations/missing_synthetic.md"
+expect = "missing-derivation: row without derivation file fails GATE-GAUNT-02"

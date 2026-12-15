@@ -1,0 +1,15 @@
+# synthetic
+# Planted negative-control fixtures for GATE-GAUNT-10 (N38b-23, §38.15, INV-GAUNT-06).
+
+[cases.NC-0561]
+defect = "session that implemented the capability attempts to record its own gate PASS"
+implemented_by = "session:impl-a"
+recorded_by = "session:impl-a"
+expect = "self-certified: gate recorder refuses self-certifying session (exit 3)"
+
+[cases.NC-0562]
+defect = "README status table cell hand-edited to PASS while registries/gates.toml holds not-run"
+gate_id = "GATE-GAUNT-10"
+readme_cell = "PASS"
+register_status = "not-run"
+expect = "views-differ: README table diverges from fresh generation over gates.toml"

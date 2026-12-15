@@ -31,7 +31,7 @@ threshold = "Every gate recorded as PASS has a registered negative control that 
 milestone = "M0"
 recurring = true
 tier = ["G0:host"]
-controls = ["NC-0001", "NC-0449", "NC-0450", "NC-0451", "NC-0452", "NC-0453"]
+controls = ["NC-0001", "NC-0449", "NC-0450", "NC-0451", "NC-0452", "NC-0453", "NC-0543"]
 
 [[gate.part]]
 milestone = "M0"
@@ -68,7 +68,7 @@ section = "38.15"
 threshold = "Pilots: no Frontier or Moonshot work package is funded without a pilot record that has a falsifier, a computed ceiling, a fallback and a result; the plan-time pilots of §38.5 re-run at M0 and reproduce every count exactly and every timing ratio inside its recorded band"
 milestone = "M0"
 tier = ["G0:host"]
-controls = ["NC-0003"]
+controls = ["NC-0003", "NC-0431", "NC-0432", "NC-0557"]
 
 [[gate.part]]
 milestone = "M0"
@@ -87,7 +87,7 @@ threshold = "Status accounting: the README table equals a fresh generation from 
 milestone = "M0"
 recurring = true
 tier = ["G0:host"]
-controls = ["NC-0004"]
+controls = ["NC-0004", "NC-0561", "NC-0562"]
 
 [[gate.part]]
 milestone = "M0"
@@ -8174,8 +8174,8 @@ section = "38.15"
 threshold = "Every row of Appendix M that is due at the milestone passes on its tier inside its tolerance, with a derivation file; no row with tolerance `to set` or control `none stated` is counted; the count of such rows is printed and is zero by M3 for rows due by M3"
 milestone = "M0"
 recurring = true
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-0544", "NC-0545"]
 
 [[gate.part]]
 milestone = "M0"
@@ -8364,8 +8364,8 @@ claim_id = "GATE-FID-09"
 section = "38.17"
 threshold = "Every row is reproduced at its tolerance (times to 0.1 s; sinkage to 10⁻⁵ m in double precision; counts exact; admissions exact) and every negative control fails."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-0572", "NC-0573", "NC-0574", "NC-0575", "NC-0576"]
 
 [[gate.part]]
 milestone = "M1"
@@ -8399,8 +8399,8 @@ claim_id = "GATE-GAUNT-04"
 section = "38.15"
 threshold = "Certifiers: every row of §38.12 meets its threshold; the certificate mutation corpus holds at least 1,000 mutants per proof kind with zero accepted"
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host"]
+controls = ["NC-0548", "NC-0549", "NC-0550"]
 
 [[gate.part]]
 milestone = "M1"
@@ -8426,8 +8426,8 @@ claim_id = "GATE-GAUNT-09"
 section = "38.15"
 threshold = "Experiment form: every registered method experiment has the six parts of §38.4; the harness passes PO-GAUNT-01; a planted experiment with an unreachable verdict is refused"
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host"]
+controls = ["NC-0558", "NC-0559", "NC-0560"]
 
 [[gate.part]]
 milestone = "M1"
@@ -8444,8 +8444,8 @@ claim_id = "GATE-GAUNT-11"
 section = "38.18"
 threshold = "Every row is reproduced at its tolerance (single-precision rows bit-exact on every backend; rational rows exact; the root row to four significant figures in exact rational evaluation of α and γ) and every negative control fails."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-0563", "NC-0564", "NC-0565", "NC-0566", "NC-0567", "NC-0568", "NC-0569", "NC-0570", "NC-0571"]
 
 [[gate.part]]
 milestone = "M1"
@@ -8731,8 +8731,8 @@ section = "38.15"
 threshold = "Each relation of §38.7 holds on 10⁴ random scenarios per tier it names per release, and each registered mutation breaks its relation (PO-GAUNT-02)"
 milestone = "M2"
 recurring = true
-tier = ["unassigned"]
-controls = []
+tier = ["G3:host"]
+controls = ["NC-0546", "NC-0547"]
 
 [[gate.part]]
 milestone = "M2"
@@ -8749,8 +8749,8 @@ claim_id = "GATE-GAUNT-06"
 section = "38.15"
 threshold = "Chaos: every row of §38.9 ends in its typed refusal or an accepted state with no leaked resource; 10⁵ seeded schedules per release; every await point on the publish and submit paths hit"
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G4:host"]
+controls = ["NC-0551", "NC-0552", "NC-0553"]
 
 [[gate.part]]
 milestone = "M2"
@@ -8776,8 +8776,8 @@ claim_id = "GATE-GAUNT-07"
 section = "38.15"
 threshold = "Determinism: every kernel and every verb meets its declared class twice on one machine, across worker counts, in debug and release, across platforms and across backends; MR-01 holds on 10⁴ worlds per device family"
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G5:host"]
+controls = ["NC-0554", "NC-0555", "NC-0556"]
 
 [[gate.part]]
 milestone = "M2"

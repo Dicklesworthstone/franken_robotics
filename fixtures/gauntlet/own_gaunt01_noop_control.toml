@@ -1,0 +1,7 @@
+# synthetic
+# Planted negative-control fixture for GATE-GAUNT-01 (N38b-23, §38.15).
+
+[cases.NC-0543]
+defect = "control mutation replaced by a no-op that leaves gate check passing"
+plant = "noop-control"
+expect = "missed: control runner reports control survived (not caught)"

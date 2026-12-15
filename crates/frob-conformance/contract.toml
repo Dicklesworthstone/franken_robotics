@@ -9,9 +9,17 @@ determinism = "D0"
 evidence = "Tested"
 gates = [
   "GATE-GAUNT-01",
+  "GATE-GAUNT-02",
+  "GATE-GAUNT-03",
+  "GATE-GAUNT-04",
   "GATE-GAUNT-05",
+  "GATE-GAUNT-06",
+  "GATE-GAUNT-07",
   "GATE-GAUNT-08",
+  "GATE-GAUNT-09",
   "GATE-GAUNT-10",
+  "GATE-GAUNT-11",
+  "GATE-FID-09",
   "GATE-SKEL-01",
   "GATE-SKEL-02",
   "GATE-SKEL-03",
@@ -68,7 +76,35 @@ role = "owner"
 claim = "known-answer"
 milestone_parts = ["M0: whole"]
 threshold_numbers = []
-criterion = "Every gate recorded as PASS has a registered negative control that it catches; a run over all controls shows each caught by every gate it names."
+criterion = "Every gate recorded as PASS has a registered negative control that it catches; a run over all controls shows each caught by every gate it names"
+measured_by = ["N38b-09", "BD-025", "BD-146", "BD-223", "BD-318", "BD-377", "BD-411"]
+
+[[gate]]
+id = "GATE-GAUNT-02"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M0: whole"]
+threshold_numbers = []
+criterion = "Every known-answer row due at the milestone passes on its tier inside its tolerance, with a derivation file; no row with tolerance `to set` or control `none stated` is counted; the count of such rows is printed and is zero by M3 for rows due by M3"
+measured_by = ["N38a-13", "N38b-27", "N38b-28", "N38b-29", "N38b-30", "N38b-31", "N38b-32", "N38b-33", "N38b-34"]
+
+[[gate]]
+id = "GATE-GAUNT-03"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["10000"]
+criterion = "Each metamorphic relation holds on 10⁴ random scenarios per tier it names per release, and each registered mutation breaks its relation"
+measured_by = ["N38a-19"]
+
+[[gate]]
+id = "GATE-GAUNT-04"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: the checker", "M3: the lanes"]
+threshold_numbers = ["1000"]
+criterion = "Certifiers: every row of the certifier table meets its threshold; the certificate mutation corpus holds at least 1,000 mutants per proof kind with zero accepted"
+measured_by = ["N38bp1-02", "N38b-11", "N38b-17"]
 
 [[gate]]
 id = "GATE-GAUNT-05"
@@ -76,7 +112,26 @@ role = "owner"
 claim = "known-answer"
 milestone_parts = ["M0: whole"]
 threshold_numbers = []
-criterion = "Oracle hygiene: every fixture has a pin, a date and a capture script; a planted fixture regenerated from the candidate fails CI; no foreign tool appears in any production dependency graph; a planted G2 result offered as Reality is refused."
+criterion = "Oracle hygiene: every fixture has a pin, a date and a capture script; a planted fixture regenerated from the candidate fails CI; no foreign tool appears in any production dependency graph; a planted tier-G2 result offered as Reality is refused"
+measured_by = ["N38a-04", "N38a-05"]
+
+[[gate]]
+id = "GATE-GAUNT-06"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: kernels", "M3: the daemon"]
+threshold_numbers = ["100000"]
+criterion = "Chaos: every fault family ends in its typed refusal or an accepted state with no leaked resource; 10⁵ seeded schedules per release; every await point on the publish and submit paths hit"
+measured_by = ["N38a-27"]
+
+[[gate]]
+id = "GATE-GAUNT-07"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["10000"]
+criterion = "Determinism: every kernel and every verb meets its declared class twice on one machine, across worker counts, in debug and release, across platforms and across backends; batch-composition invariance (MR-01) holds on 10⁴ worlds per device family"
+measured_by = ["N38a-35"]
 
 [[gate]]
 id = "GATE-GAUNT-08"
@@ -84,7 +139,17 @@ role = "owner"
 claim = "known-answer"
 milestone_parts = ["M0: whole"]
 threshold_numbers = []
-criterion = "Pilots: no Frontier or Moonshot work package is funded without a pilot record that has a falsifier, a computed ceiling, a fallback and a result; the plan-time pilots of §38.5 re-run at M0 and reproduce every count exactly and every timing ratio inside its recorded band."
+criterion = "Pilots: no Frontier or Moonshot work package is funded without a pilot record that has a falsifier, a computed ceiling, a fallback and a result; the plan-time pilots re-run at M0 and reproduce every count exactly and every timing ratio inside its recorded band"
+measured_by = ["N38a-09", "N38a-10"]
+
+[[gate]]
+id = "GATE-GAUNT-09"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = []
+criterion = "Experiment form: every registered method experiment has the six parts (ceiling, competing arms, potency control, paired lower bound, pre-declared fallback, reachability pre-analysis); the harness's paired lower bound is exact on constructed inputs; a planted experiment with an unreachable verdict is refused"
+measured_by = ["N38a-07", "N38a-08"]
 
 [[gate]]
 id = "GATE-GAUNT-10"
@@ -92,7 +157,26 @@ role = "owner"
 claim = "known-answer"
 milestone_parts = ["M0: whole"]
 threshold_numbers = []
-criterion = "Status accounting: the README table equals a fresh generation from `gates.toml`; a planted self-certification and a planted PASS with an uncaught control are each refused."
+criterion = "Status accounting: the README table equals a fresh generation from `gates.toml`; a planted self-certification and a planted PASS with an uncaught control are each refused"
+measured_by = ["N38b-21"]
+
+[[gate]]
+id = "GATE-GAUNT-11"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: first rows"]
+threshold_numbers = []
+criterion = "Every one of nine adopted late rows is reproduced at its tolerance (single-precision rows bit-exact on every backend; rational rows exact; the root row to four significant figures in exact rational evaluation of α and γ) and every negative control fails. Each row lands at the milestone of its owner section"
+measured_by = ["N38b-39", "N38b-40", "N38b-41", "N38b-42", "N38b-43", "N38b-44", "N38b-45", "N38b-46"]
+
+[[gate]]
+id = "GATE-FID-09"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: rows 1, 3 and 5", "M4: row 2", "M8: row 4, with the continuation lane"]
+threshold_numbers = ["0.1", "0.00001"]
+criterion = "Every one of five adopted corrected rows is reproduced at its tolerance (times to 0.1 s; sinkage to 10⁻⁵ m in double precision; counts exact; admissions exact) and every negative control fails. Rows 1, 3 and 5 at M1; row 2 at M4; row 4 with the continuation lane"
+measured_by = ["N38b-40", "N38b-43", "N38b-45", "N38b-46"]
 
 # Skeleton chapter (§14.15–§14.17) owner declarations pre-registered by N14b-26
 # until `crates/frob-design/contract.toml` lands.

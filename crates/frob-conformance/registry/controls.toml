@@ -1461,3 +1461,415 @@ expect = "claim-evidence-mismatch"
 fixture = "fixtures/gauntlet/parity_as_reality.toml"
 due = "M0"
 state = "runnable"
+
+# ---------------------------------------------------------------------------
+# Gauntlet own-gates controls registered first (N38b-23, §38.15, §38.17, §38.18)
+# ---------------------------------------------------------------------------
+
+[[control]]
+id = "NC-0543"
+seed = "GATE-GAUNT-01"
+gate = ["GATE-GAUNT-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::run_controls_for_gate"
+defect = "Replace a gate's negative control mutation with a no-op so the planted defect survives"
+expect = "missed: control runner flags survived control and refuses GATE-GAUNT-01"
+fixture = "fixtures/gauntlet/own_gaunt01_noop_control.toml"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0544"
+seed = "GATE-GAUNT-02"
+gate = ["GATE-GAUNT-02"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::evaluate_row"
+defect = "Count a known-answer row as passing while its tolerance is still `to set`"
+expect = "not-eligible: row with tolerance `to set` fails GATE-GAUNT-02 accounting"
+fixture = "fixtures/gauntlet/own_gaunt02_known_answers.toml"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0545"
+seed = "GATE-GAUNT-02"
+gate = ["GATE-GAUNT-02"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::evaluate_row"
+defect = "Count a known-answer row as passing when its derivation file is missing"
+expect = "missing: row without derivation file fails GATE-GAUNT-02"
+fixture = "fixtures/gauntlet/own_gaunt02_known_answers.toml"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0546"
+seed = "GATE-GAUNT-03"
+gate = ["GATE-GAUNT-03"]
+kind = "planted-input"
+target = "frob-conformance::relations::verify_relation_mutations"
+defect = "Substitute a no-op mutation for a metamorphic relation so the relation never breaks"
+expect = "mutation-survived: no-op mutation fails PO-GAUNT-02 on GATE-GAUNT-03"
+fixture = "fixtures/gauntlet/own_gaunt03_metamorphic.toml"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0547"
+seed = "GATE-GAUNT-03"
+gate = ["GATE-GAUNT-03"]
+kind = "planted-input"
+target = "frob-conformance::relations::check_scenario_budget"
+defect = "Run a metamorphic relation on 64 scenarios instead of 10000 while hiding the reduced count"
+expect = "reduced-not-recordable: hidden reduced count (< 10000) fails GATE-GAUNT-03"
+fixture = "fixtures/gauntlet/own_gaunt03_metamorphic.toml"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0548"
+seed = "GATE-GAUNT-04"
+gate = ["GATE-GAUNT-04"]
+kind = "planted-input"
+target = "frob-conformance::certifiers::check_proof_checker"
+defect = "Broken certificate checker skips quantifier validation and accepts an invalid proof mutant"
+expect = "fail: quantifier-skipping checker accepts planted mutant in GATE-GAUNT-04 corpus"
+fixture = "fixtures/gauntlet/own_gaunt04_certifiers.toml"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0549"
+seed = "GATE-GAUNT-04"
+gate = ["GATE-GAUNT-04"]
+kind = "planted-input"
+target = "frob-conformance::certifiers::check_cluster_lane"
+defect = "Broken certifier lane reuses collision clusters at a constant refinement level"
+expect = "fail: constant-level cluster reuse accepts planted collision mutant in GATE-GAUNT-04"
+fixture = "fixtures/gauntlet/own_gaunt04_certifiers.toml"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-0550"
+seed = "GATE-GAUNT-04"
+gate = ["GATE-GAUNT-04"]
+kind = "planted-input"
+target = "frob-conformance::certifiers::check_swept_lane"
+defect = "Broken certifier lane substitutes a point-robot oracle for swept-volume verification"
+expect = "fail: point-robot oracle misses swept-volume collision mutant in GATE-GAUNT-04"
+fixture = "fixtures/gauntlet/own_gaunt04_certifiers.toml"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-0551"
+seed = "GATE-GAUNT-06"
+gate = ["GATE-GAUNT-06"]
+kind = "planted-input"
+target = "frob-conformance::chaos::check_cancellation_cleanup"
+defect = "Chaos cancellation path leaks one device buffer without returning it to the pool"
+expect = "fail: 1 leaked device buffer detected after cancellation in GATE-GAUNT-06"
+fixture = "fixtures/gauntlet/own_gaunt06_chaos.toml"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0552"
+seed = "GATE-GAUNT-06"
+gate = ["GATE-GAUNT-06"]
+kind = "planted-input"
+target = "frob-conformance::chaos::check_transaction_isolation"
+defect = "Transaction fault path exposes an uncommitted write to a concurrent reader"
+expect = "fail: uncommitted read isolation violation detected in GATE-GAUNT-06"
+fixture = "fixtures/gauntlet/own_gaunt06_chaos.toml"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0553"
+seed = "GATE-GAUNT-06"
+gate = ["GATE-GAUNT-06"]
+kind = "planted-input"
+target = "frob-conformance::chaos::check_capacity_overflow"
+defect = "Daemon queue silently truncates 3 items under capacity overflow instead of signaling overflow"
+expect = "fail: silent capacity truncation of 3 items caught by GATE-GAUNT-06"
+fixture = "fixtures/gauntlet/own_gaunt06_chaos.toml"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-0554"
+seed = "GATE-GAUNT-07"
+gate = ["GATE-GAUNT-07"]
+kind = "planted-input"
+target = "frob-conformance::determinism::check_worker_invariance"
+defect = "Reduction tree fan-in depends on worker capacity so 1-worker and 4-worker digests diverge"
+expect = "mismatch: worker-count sweep detects capacity-shaped reduction tree on GATE-GAUNT-07"
+fixture = "fixtures/gauntlet/own_gaunt07_determinism.toml"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0555"
+seed = "GATE-GAUNT-07"
+gate = ["GATE-GAUNT-07"]
+kind = "planted-input"
+target = "frob-conformance::determinism::check_repeat_identity"
+defect = "Wall-clock timestamp value mixed into canonical digest breaks repeat bit-identity"
+expect = "mismatch: repeat determinism lane catches wall-clock entropy on GATE-GAUNT-07"
+fixture = "fixtures/gauntlet/own_gaunt07_determinism.toml"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0556"
+seed = "GATE-GAUNT-07"
+gate = ["GATE-GAUNT-07"]
+kind = "planted-input"
+target = "frob-conformance::determinism::check_mr01_batch_invariance"
+defect = "Arrival-order floating-point summation breaks MR-01 batch-composition invariance"
+expect = "mismatch: arrival-order sum fails MR-01 across 10000 worlds on GATE-GAUNT-07"
+fixture = "fixtures/gauntlet/own_gaunt07_determinism.toml"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0557"
+seed = "GATE-GAUNT-08"
+gate = ["GATE-GAUNT-08"]
+kind = "planted-input"
+target = "frob-conformance::pilots::check_funding_eligibility"
+defect = "Frontier work package marked funded with no pilot record in pilots.toml"
+expect = "missing: funding check catches funded Frontier work package lacking pilot record"
+fixture = "fixtures/gauntlet/own_gaunt08_pilots.toml"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0558"
+seed = "GATE-GAUNT-09"
+gate = ["GATE-GAUNT-09"]
+kind = "planted-input"
+target = "frob-conformance::experiments::validate_six_parts"
+defect = "Method experiment registered without its required computed ceiling part"
+expect = "missing: six-part admission check catches experiment lacking ceiling on GATE-GAUNT-09"
+fixture = "fixtures/gauntlet/own_gaunt09_experiments.toml"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0559"
+seed = "GATE-GAUNT-09"
+gate = ["GATE-GAUNT-09"]
+kind = "planted-input"
+target = "frob-conformance::experiments::check_reachability"
+defect = "Fixed-n study promises a practical-tie verdict at n = 64 below reachability floor n = 86"
+expect = "fail: reachability pre-analysis catches unreachable tie at n = 64 on GATE-GAUNT-09"
+fixture = "fixtures/gauntlet/ex_planted_input_tie64.toml"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0560"
+seed = "GATE-GAUNT-09"
+gate = ["GATE-GAUNT-09"]
+kind = "aa"
+target = "frob-conformance::experiments::check_aa_campaign"
+defect = "A/A campaign over ten equal arms claims a paired lower bound clearing 1.02"
+expect = "fail: A/A campaign bound 1.0 does not clear 1.02 on GATE-GAUNT-09"
+fixture = "fixtures/gauntlet/ex_aa_ten_equal_arms.toml"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0561"
+seed = "GATE-GAUNT-10"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::register::record::record_gate"
+defect = "Implementing session submits a PASS gate record for its own capability"
+expect = "fail: self-certified refusal catches implementing session on GATE-GAUNT-10 (exit 3)"
+fixture = "fixtures/gauntlet/own_gaunt10_status.toml"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0562"
+seed = "GATE-GAUNT-10"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::register::print::verify_readme_table"
+defect = "README status table cell hand-edited to PASS while registries/gates.toml holds not-run"
+expect = "views-differ: README table check catches hand-edited cell on GATE-GAUNT-10"
+fixture = "fixtures/gauntlet/own_gaunt10_status.toml"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0563"
+seed = "GATE-GAUNT-11"
+gate = ["GATE-GAUNT-11"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::late::cayley_rigid_motion"
+defect = "Unpaired Cayley translation shortcut drops rotational coupling on rigid motion"
+expect = "mismatch: unpaired Cayley translation fails M0 late row on GATE-GAUNT-11"
+fixture = "fixtures/gauntlet/own_gaunt11_late_rows.toml"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0564"
+seed = "GATE-GAUNT-11"
+gate = ["GATE-GAUNT-11"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::late::unresolved_outcomes_ranking"
+defect = "Complete-case ranking drops unresolved outcomes instead of bounding them"
+expect = "mismatch: complete-case ranking fails M1 late row on GATE-GAUNT-11"
+fixture = "fixtures/gauntlet/own_gaunt11_late_rows.toml"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0565"
+seed = "GATE-GAUNT-11"
+gate = ["GATE-GAUNT-11"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::late::single_precision_moment_merge"
+defect = "Raw second-moment accumulation suffers catastrophic cancellation in single-precision merge"
+expect = "mismatch: raw second moment breaks single-precision bit-identity on GATE-GAUNT-11"
+fixture = "fixtures/gauntlet/own_gaunt11_late_rows.toml"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0566"
+seed = "GATE-GAUNT-11"
+gate = ["GATE-GAUNT-11"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::late::writable_view_independence"
+defect = "Bounds-only view check misses stride-aliasing overlap between writable views"
+expect = "mismatch: bounds-only view check fails writable-view independence on GATE-GAUNT-11"
+fixture = "fixtures/gauntlet/own_gaunt11_late_rows.toml"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0567"
+seed = "GATE-GAUNT-11"
+gate = ["GATE-GAUNT-11"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::late::extrinsic_graph_edge"
+defect = "Extrinsic calibration graph edge applies adjoint on the wrong side of the frame composition"
+expect = "mismatch: wrong-side adjoint fails M3 extrinsic edge row on GATE-GAUNT-11"
+fixture = "fixtures/gauntlet/own_gaunt11_late_rows.toml"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-0568"
+seed = "GATE-GAUNT-11"
+gate = ["GATE-GAUNT-11"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::late::single_precision_residual_bound"
+defect = "Single-precision residual bound omits growth factor rho and understates the error envelope"
+expect = "mismatch: bound without rho fails M4 residual bound row on GATE-GAUNT-11"
+fixture = "fixtures/gauntlet/own_gaunt11_late_rows.toml"
+due = "M4"
+state = "runnable"
+
+[[control]]
+id = "NC-0569"
+seed = "GATE-GAUNT-11"
+gate = ["GATE-GAUNT-11"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::late::film_front_dry_cell"
+defect = "Harmonic mean of film-thickness cubes stalls film front propagation at a dry cell"
+expect = "mismatch: harmonic mean of cubes fails M6 film-front row on GATE-GAUNT-11"
+fixture = "fixtures/gauntlet/own_gaunt11_late_rows.toml"
+due = "M6"
+state = "runnable"
+
+[[control]]
+id = "NC-0570"
+seed = "GATE-GAUNT-11"
+gate = ["GATE-GAUNT-11"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::late::certified_root_reality"
+defect = "Certify root reality from alpha evaluated at the real part alone instead of exact rational alpha and gamma"
+expect = "mismatch: reality from alpha at the real part fails M8 root row on GATE-GAUNT-11"
+fixture = "fixtures/gauntlet/own_gaunt11_late_rows.toml"
+due = "M8"
+state = "runnable"
+
+[[control]]
+id = "NC-0571"
+seed = "GATE-GAUNT-11"
+gate = ["GATE-GAUNT-11"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::late::one_sided_tube_erosion"
+defect = "Erosion by scalar E instead of one-sided directional erosion breaks tube containment"
+expect = "mismatch: erosion by E fails M8 tube-erosion row on GATE-GAUNT-11"
+fixture = "fixtures/gauntlet/own_gaunt11_late_rows.toml"
+due = "M8"
+state = "runnable"
+
+[[control]]
+id = "NC-0572"
+seed = "GATE-FID-09"
+gate = ["GATE-FID-09"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::corrected::thermal_runaway"
+defect = "Thermal runaway solver fixes coil resistance at 25 C instead of temperature-coupled resistance"
+expect = "mismatch: 25 C resistance misses runaway time beyond 0.1 s on GATE-FID-09"
+fixture = "fixtures/gauntlet/own_fid09_corrected_rows.toml"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0573"
+seed = "GATE-FID-09"
+gate = ["GATE-FID-09"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::corrected::contact_strata"
+defect = "Contact strata classifier uses only the mechanical group instead of full stratum decomposition"
+expect = "mismatch: mechanical group yields wrong exact contact strata count on GATE-FID-09"
+fixture = "fixtures/gauntlet/own_fid09_corrected_rows.toml"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0574"
+seed = "GATE-FID-09"
+gate = ["GATE-FID-09"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::corrected::wheel_at_lip"
+defect = "Wheel-at-lip admission check evaluates motor torque alone without friction and geometry coupling"
+expect = "mismatch: torque alone misclassifies exact wheel-at-lip admission on GATE-FID-09"
+fixture = "fixtures/gauntlet/own_fid09_corrected_rows.toml"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0575"
+seed = "GATE-FID-09"
+gate = ["GATE-FID-09"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::corrected::plate_sinkage"
+defect = "Plate sinkage power law substitutes exponent 0.7 instead of the calibrated Bekker exponent"
+expect = "mismatch: exponent 0.7 exceeds 1e-5 m sinkage tolerance on GATE-FID-09"
+fixture = "fixtures/gauntlet/own_fid09_corrected_rows.toml"
+due = "M4"
+state = "runnable"
+
+[[control]]
+id = "NC-0576"
+seed = "GATE-FID-09"
+gate = ["GATE-FID-09"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::corrected::continuation_root_reality"
+defect = "Continuation lane decides root reality by a threshold on the imaginary part alone"
+expect = "mismatch: imaginary-part tolerance misclassifies root reality on GATE-FID-09"
+fixture = "fixtures/gauntlet/own_fid09_corrected_rows.toml"
+due = "M8"
+state = "runnable"

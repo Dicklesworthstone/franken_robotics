@@ -1,0 +1,8 @@
+# synthetic
+# Planted negative-control fixture for GATE-GAUNT-09 (N38b-23, §38.15, §38.4).
+
+[cases.NC-0558]
+defect = "method experiment registered without a computed ceiling part"
+experiment_id = "EXP-SYN-NOCEIL"
+missing_part = "ceiling"
+expect = "missing-ceiling: method experiment without ceiling fails admission"

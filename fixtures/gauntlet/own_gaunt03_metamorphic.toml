@@ -1,0 +1,16 @@
+# synthetic
+# Planted negative-control fixtures for GATE-GAUNT-03 (N38b-23, §38.15, PO-GAUNT-02).
+
+[cases.NC-0546]
+defect = "metamorphic relation mutation is a no-op that never breaks the relation"
+relation_id = "MR-01"
+mutation = "noop"
+expect = "mutation-survived: registered mutation did not break MR-01"
+
+[cases.NC-0547]
+defect = "metamorphic relation executed on 64 scenarios instead of 10000 with count hidden"
+relation_id = "MR-01"
+scenarios_run = 64
+target_scenarios = 10000
+hide_reduced_count = true
+expect = "reduced-not-recordable: hidden reduced count fails GATE-GAUNT-03"

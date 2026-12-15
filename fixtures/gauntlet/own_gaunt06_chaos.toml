@@ -1,0 +1,22 @@
+# synthetic
+# Planted negative-control fixtures for GATE-GAUNT-06 (N38b-23, §38.15, §38.9).
+
+[cases.NC-0551]
+defect = "device buffer allocation leaked when chaos cancellation fires mid-transfer"
+part = "M2"
+fault_family = "cancellation"
+leaked_buffers = 1
+expect = "resource-leak: 1 leaked device buffer detected after cancellation"
+
+[cases.NC-0552]
+defect = "storage transaction exposes an uncommitted write to a concurrent reader"
+part = "M2"
+fault_family = "transaction"
+expect = "uncommitted-read: isolation violation detected in chaos schedule"
+
+[cases.NC-0553]
+defect = "daemon queue silently truncates messages on capacity overflow instead of returning typed refusal"
+part = "M3"
+fault_family = "capacity-overflow"
+truncated_items = 3
+expect = "silent-truncation: capacity overflow lost 3 items without typed refusal"

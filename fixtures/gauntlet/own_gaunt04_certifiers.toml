@@ -1,0 +1,20 @@
+# synthetic
+# Planted negative-control fixtures for GATE-GAUNT-04 (N38b-23, §38.15, §38.12).
+
+[cases.NC-0548]
+defect = "certificate checker skips universal quantifier bindings during proof verification"
+part = "M1"
+mutant_kind = "skip-quantifiers"
+expect = "mutant-accepted: checker must fail on unverified quantifier step"
+
+[cases.NC-0549]
+defect = "certifier lane reuses collision clusters at a constant refinement level"
+part = "M3"
+mutant_kind = "constant-cluster-level"
+expect = "mutant-accepted: lane must fail on unrefined reused clusters"
+
+[cases.NC-0550]
+defect = "certifier lane substitutes a point-robot oracle for swept-volume collision checks"
+part = "M3"
+mutant_kind = "point-robot-oracle"
+expect = "mutant-accepted: swept-volume collision missed by point-robot oracle"

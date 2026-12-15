@@ -1,0 +1,32 @@
+# synthetic
+# Planted negative-control fixtures for GATE-FID-09 (N38b-23, §38.17 — five adopted corrected rows).
+
+[cases.NC-0572]
+milestone = "M1"
+row = 1
+shortcut = "resistance referenced to 25 C"
+expect = "mismatch: 25 C resistance shortcut misses thermal runaway time beyond 0.1 s"
+
+[cases.NC-0573]
+milestone = "M1"
+row = 3
+shortcut = "the mechanical group"
+expect = "mismatch: mechanical-group shortcut yields wrong contact strata count"
+
+[cases.NC-0574]
+milestone = "M1"
+row = 5
+shortcut = "torque alone"
+expect = "mismatch: torque-alone screen misclassifies wheel-at-lip admission"
+
+[cases.NC-0575]
+milestone = "M4"
+row = 2
+shortcut = "exponent 0.7"
+expect = "mismatch: exponent 0.7 shortcut misses power-law plate sinkage beyond 1e-5 m"
+
+[cases.NC-0576]
+milestone = "M8"
+row = 4
+shortcut = "reality by tolerance on the imaginary part"
+expect = "mismatch: imaginary-part tolerance shortcut misclassifies continuation-lane root reality"

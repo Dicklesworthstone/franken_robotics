@@ -3653,6 +3653,14 @@ export class MealWorkcell {
       if (withdraw && !withdraw.cleared && withdraw.index === withdraw.steps.length && carry) {
         if (withdraw.liftHeight !== undefined && cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
           const height = withdraw.liftHeight;
+          // At full extension over the sink, wrist IK folds the loaded
+          // hand into its own forearm. Counter the first knee bend with
+          // the shoulder and elbow, keeping the grip on the tray bar.
+          if (withdraw.source === "sink" && a?.id === "board" && withdraw.loadUpInWrist &&
+              r.archetype_id === "optimus") {
+            cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, Math.max(0, height - this.at.y));
+            continue;
+          }
           const target = this.at.clone();
           target.y += Math.min(.24 * this.stepSeconds, Math.max(0, height - target.y));
           cad.setWorkTarget(r.id, target, .024, this.stepSeconds, withdraw.liftGrip?.waistPitch,
@@ -3703,8 +3711,10 @@ export class MealWorkcell {
             }
             withdraw.liftGrip = undefined;
           }
-          // Raise the leading edge above the drainboard or pasta range before the final turn.
-          const seat = ((a.id === "produce" && a.station === "sink" && r.joints.world_root) ||
+          // A walking biped carries the washed tray below the prep table.
+          // Raise its leading edge before the turn, as at the drainboard.
+          const board = a.id === "board" && a.station === "board" && r.joints.world_root;
+          const seat = (board || (a.id === "produce" && a.station === "sink" && r.joints.world_root) ||
             (a.id === "dry" && a.station === "pasta" && withdraw.dryLifted)) && separation < 1.25
             ? this.props.seatDelta(this.batch!, a, new Vector3()) : null;
           const yaw = this.stations.sink.yaw;

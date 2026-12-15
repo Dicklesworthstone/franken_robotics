@@ -1927,6 +1927,160 @@ test("the cooler pickup rolls both linings onto the steel without driving the ri
   cell.dispose();
 }, 45_000);
 
+async function fittedWashedTray(hz: number, boardDistanceM?: number) {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  for (const job of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(job);
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!, {id} = robot;
+  controller.robots = [robot];
+  // Seed 124, step 8730. The first knee bend lowers the shoulder with
+  // both pads still on the original bar. Use the accepted tray-to-root
+  // transform, since the measured pelvis has already started its next step.
+  robot.pose.t = [2.236462810103671, 18.24978726835212, 0];
+  robot.yaw_rad = 1.570429091302855;
+  robot.roll_rad = .000021366090005;
+  robot.pitch_rad = .0020713677172;
+  robot.joints.physics = "frankensim-world";
+  robot.joints.world_root = [.0003565201328084, -.005517800621455, .94101821589017];
+  robot.joints.leg_angles_rad = {"waist.pitch": -.22143248969808124, "waist.yaw": .00009154585851};
+  if (boardDistanceM !== undefined) {
+    // The same grip at walking height on the straight approach to the board.
+    const [x, y] = stations.board.approach;
+    robot.pose.t = [x + .14, y - boardDistanceM, 0];
+    robot.joints.world_root[2] -= .11;
+    cell["docks"].set(id, [x + .14, y]);
+  }
+  const dt = 1 / hz, frame = controller.snapshot();
+  cadFleet.sync(frame.robots, id, null, false);
+  const prior = cadFleet.saveWorkGrip(id)!;
+  const left = [1.192011443970847, -.08927922972354, -.12454276433237, .47274127527091,
+    .53428365056078, -.6157437649553, .58, -.77315673828125, -.8891302490234375,
+    -.9, -1.035, -.9, -1.035, -.9, -1.035, -.6132275390625, -.542718505859375, -.65126220703125];
+  expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2, angles: [prior.angles[0]!, left],
+    waistPitch: -.221103515152308, waistYaw: 0, carryAttitude: [-.092970671,.144781772,-.410972434,.895263286]})).toBe(true);
+  const pelvis: RigidPose = {p: [2.23676723837,18.2386941996,.94643369621],
+    q: [.50060801457,.49941787424,.50048428814,.49948861845]};
+  const pan: RigidPose = {p: [2.0946846717,18.922404503,.9761974623],
+    q: [.00051222853,-.00172319944,.70558657742,.70862144335]};
+  const grip = cadFleet.saveWorkGrip(id)!;
+  batch.assignments.set(id, {id: "board", worker: id, station: "board", phase: "deliver", progress: 0});
+  batch.lots.produce.at = "sink";
+  batch.lots.produce.holder = id;
+  localProps.update(batch);
+  const vis = cadFleet.visuals.get(id)!;
+  vis.modelRoot.updateWorldMatrix(true, true);
+  const root = poseFromThreeMatrix(vis.modelRoot.matrixWorld);
+  localProps.accept("produce", composePose(root, composePose(invertPose(pelvis), pan)));
+  const up = new Vector3(-.7621451277850263, .6456308426430979, .04791262069131391);
+  cell["stepSeconds"] = dt;
+  cell["carryLocal"].set(id, new Vector3(.6737707413, 1.1083286027, -.1423478706));
+  cell["withdrawals"].set(id, {job: "board", source: "sink", stance: [2.2361185037,18.249789212],
+    yaw: Math.PI / 2, steps: [new Vector3(2.09206,1.12848,-18.90956)], index: 1, cleared: boardDistanceM !== undefined,
+    exit: [2.2361185037,17.689789212], liftHeight: 1.108328602741174, liftGrip: boardDistanceM === undefined ? grip : undefined, loadUpInWrist: up});
+  contacts.resolve(cadFleet, frame, frame, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), dt, []);
+  expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+  const start = contacts.world.committedPose("produce")!.root;
+  return {cell, controller, contacts, cadFleet, frame, id, dt, batch, localProps, vis, start, left};
+}
+
+for (const path of ["early stride", "rapid descent", "clear"] as const) test.each([30, 32])(
+  `Optimus backs the washed tray away at %i Hz (${path})`, async hz => {
+  const {cell, controller, contacts, cadFleet, frame, id, dt, batch, localProps, vis, start, left} =
+    await fittedWashedTray(hz);
+  const wrist = "left.wrist.yaw", cuff = "left.forearm.roll";
+  const shell = (name: string) => bodyLinkShapes(vis.posed.find(p => p.link.name === name)!.link);
+  const forearm = shell(cuff)[1]!, yoke = shell(wrist)[0]!;
+  const inWrist = composePose(invertPose(contacts.world.committedPose(id)!.links[wrist]!), start);
+  let shoulder = left[0]!;
+  let packet = frame;
+  const blocked = path !== "clear";
+  let stopped = false;
+  for (let i = 1; i <= 2 * hz; i++) {
+    const next = controller.snapshot(), reading = next.robots[0]!;
+    // Lower the pelvis 90 mm. The shoulder can compensate over one
+    // second. A faster bend puts the pan into the steel, at the lip
+    // when stepping back and on the drainboard when standing still.
+    const drop = .09 * Math.min(1, i * dt / (blocked ? .6 : 1));
+    reading.joints.world_root = [.0003565201328084, -.005517800621455, .94101821589017 - drop];
+    reading.pose_blender_m.y -= .35 * Math.max(0, i * dt - (path === "early stride" ? 0 : 1));
+    cell["accept"](packet, next);
+    cell.afterStep(next);
+    const move = contacts.last!.agents.get(id)!;
+    expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+    expect(move.carried.produce).toBeDefined();
+    expect(batch.lots.produce.kg).toBeCloseTo(.8646604553125, 9);
+    expect(localProps.loadFor(batch, id)?.kg).toBeCloseTo(2.16551816495, 8);
+    const angles = cadFleet.saveWorkGrip(id)!.angles[1]!;
+    expect(angles.slice(4)).toEqual(left.slice(4));
+    expect(Math.abs(angles[0]! - shoulder)).toBeLessThanOrEqual(.35 * dt + 1e-12);
+    expect(angles[0]! + angles[3]!).toBeCloseTo(left[0]! + left[3]!, 10);
+    shoulder = angles[0]!;
+    const {links} = contacts.world.committedPose(id)!;
+    expect(solidGap(forearm, links[cuff]!, yoke, links[wrist]!).gap).toBeGreaterThanOrEqual(0);
+    const expected = composePose(links[wrist]!, inWrist);
+    const actual = contacts.world.committedPose("produce")!.root;
+    expect(new Vector3(...expected.p).distanceTo(new Vector3(...actual.p))).toBeLessThan(GRASP_SURFACE_TOLERANCE_M);
+    if (blocked && move.fraction < 1) {
+      expect(move.contacts.some(c => c.a.agent === "produce" && !c.compliant &&
+        c.b.fixture === "fx_veg_sink_prep_1")).toBe(true);
+      stopped = true;
+      break;
+    }
+    expect(move.fraction, JSON.stringify([i,move.contacts[0]])).toBe(1);
+    packet = next;
+  }
+  expect(stopped).toBe(blocked);
+  const retreat = start.p[1] - contacts.world.committedPose("produce")!.root.p[1];
+  if (blocked) expect(retreat).toBeLessThan(.2);
+  else expect(retreat).toBeGreaterThan(.29);
+  expect(batch.lots.produce.holder).toBe(id);
+  cell.dispose();
+}, 30_000);
+
+for (const path of ["clear", "barrier", "late lift"] as const) test.each([30, 32])(
+  `Optimus approaches the table with the washed tray at %i Hz (${path})`, async hz => {
+  // With the feet already half a metre from the dock the rim is only
+  // 14 cm from the table. Forcing this stride must hit the real steel.
+  const late = path === "late lift", distance = late ? .50 : .80;
+  const {cell, controller, contacts, cadFleet, frame, id, dt, batch, localProps, start} =
+    await fittedWashedTray(hz, distance);
+  const job = batch.assignments.get(id)!;
+  const heightLeft = () => localProps.seatDelta(batch, job, new Vector3())!.y;
+  expect(heightLeft()).toBeGreaterThan(.03);
+  if (path === "barrier") contacts.world.addFixture("board-barrier", [
+    {shape: {kind: "box", c: [start.p[0], start.p[1] + .35, 1.1], half: [.48, .01, .25]}},
+  ]);
+  let packet = frame, stops = 0;
+  for (let tick = 1; tick <= (late ? 3 : 5) * hz; tick++) {
+    const next = controller.snapshot();
+    next.robots[0]!.pose_blender_m.y += Math.min(distance - .07, tick * dt * .18);
+    cell["accept"](packet, next);
+    cell.afterStep(next);
+    const move = contacts.last!.agents.get(id)!;
+    expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+    expect(move.carried.produce).toBeDefined();
+    if (path !== "clear" && move.fraction < 1) {
+      const obstacle = late ? "fx_preptable_prep_3" : "board-barrier";
+      expect(move.contacts.some(c => !c.compliant && c.a.agent === "produce" && c.b.fixture === obstacle)).toBe(true);
+      stops++;
+      if (late) break;
+    } else expect(move.fraction, JSON.stringify([tick, move.contacts[0]])).toBe(1);
+    packet = next;
+  }
+  expect(batch.lots.produce.holder).toBe(id);
+  expect(batch.completed.has("board")).toBe(false);
+  const advance = contacts.world.committedPose("produce")!.root.p[1] - start.p[1];
+  if (path !== "clear") {
+    expect(stops).toBeGreaterThan(late ? 0 : hz);
+    expect(advance).toBeLessThan(.30);
+  } else {
+    expect(advance).toBeGreaterThan(.65);
+    expect(heightLeft()).toBeLessThan(-.02);
+  }
+  cell.dispose();
+}, 30_000);
+
 test.each([30, 32])("Optimus lifts the loaded produce tray off the cooler shelf before turning at %i Hz", async hz => {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell(true);

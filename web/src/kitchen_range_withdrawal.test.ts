@@ -41,6 +41,8 @@ const scenes: StoppedPan[] = [
 ];
 const yaw = -2.0510342851533115e-10, tolerance = .025, pan = "pasta-pan";
 let world: SpatialContactWorld, props: MealProps, parts: SolidShape[], floor: KitchenWalkMap, parked: FittedCookware[];
+let seatedPot: ReturnType<SpatialContactWorld["fixtureSolids"]>;
+let heightAboveGrate: number;
 
 beforeAll(async () => {
   const dir = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
@@ -58,7 +60,15 @@ beforeAll(async () => {
   for (const id of ["stockpot-soup", "stockpot-pasta"]) {
     const pot = props.physical(batch).find(p => p.id === id)!.mesh;
     world.registerAgent(vesselAgentDef(id, [0, 0, 0], visibleSolids(pot)));
-    world.detachVessel(id, kitchenLocalPoseFromThreeMatrix(pot.matrixWorld));
+    const seat = kitchenLocalPoseFromThreeMatrix(pot.matrixWorld);
+    world.detachVessel(id, seat);
+    if (id === "stockpot-pasta") {
+      // The captured stops predate the grate fix. Keep today's fitted steel
+      // for comparison, then replay against the original 4 mm hover.
+      heightAboveGrate = seat.p[2] - stations.pasta.work[2];
+      seatedPot = world.fixtureSolids("vessel:" + id);
+      world.detachVessel(id, {p: [seat.p[0], seat.p[1], .918], q: seat.q});
+    }
   }
   const beans = props.cargo.get("beans")!;
   world.registerAgent(vesselAgentDef("beans", [0, 0, 0], visibleSolids(beans)));
@@ -88,6 +98,16 @@ function sweep(from: RigidPose, to: RigidPose) {
   const move = {from, to};
   return world.resolve([{id: pan, root: move, links: {body: move}}]).agents.get(pan)!;
 }
+
+test("seating the pasta stockpot opens both recorded clearances while keeping the rim within 1 mm", () => {
+  expect(heightAboveGrate).toBeCloseTo(0, 10);
+  for (const {part, from, wall, gap} of scenes) {
+    const steel = seatedPot.find(s => s.shape === wall)!.solid;
+    const seated = solidGap(parts[part]!, from, steel, null).gap;
+    expect(seated).toBeGreaterThan(gap);
+    expect(seated).toBeLessThan(.001);
+  }
+});
 
 for (const scene of scenes) test(scene.name + " opens the fitted stockpot contact while retaining docking clearance", () => {
   const {stance, from: pose, to, part, wall, gap} = scene, load = loadBounds(pose);
@@ -142,6 +162,10 @@ test("a stopped loaded wrist can take a straight backstep after the settled hote
     q:[-.00030222941949753496,-.0015195541456656239,-.001749950554693124,.999997268639086]};
   const stockpot = world.fixtureSolids("vessel:stockpot-pasta").find(s => s.shape === 280)!.solid;
   expect(solidGap(parts[6]!, stopped, stockpot, null).gap).toBeCloseTo(.000668392483, 8);
+  const seated = seatedPot.find(s => s.shape === 280)!.solid;
+  const seatedGap = solidGap(parts[6]!, stopped, seated, null).gap;
+  expect(seatedGap).toBeGreaterThan(.000668392483);
+  expect(seatedGap).toBeLessThan(.001);
   expect(loadedRangeExit(stance,heading,distances,loadBounds(stopped),parked,tolerance,floor,world.skin)).toBeUndefined();
   const load = loadBounds(settled);
   expect(fittedRangeDeparture({stance,yaw:heading,load,pose:settled,parts,parked,tolerance,floor})).toBeUndefined();

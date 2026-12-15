@@ -4,6 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { minestroneIngredients } from "./kitchen/meal_service";
 import { GRASP_SURFACE_TOLERANCE_M, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
 import { shiftReportMarkdown, summarizeShift } from "./kitchen/shift_report";
+import { activeJobNote } from "./kitchen/shift_stats";
 import { figureJointName } from "./kitchen/world_fleet";
 
 const script = new URL("./kitchen_service_mechanics.ts", import.meta.url).pathname;
@@ -13,7 +14,12 @@ const shiftEnv = process.platform === "linux" && process.env.BUN_JSC_useWasmFast
 
 function result(stdout: string, stderr: string, status: number | null) {
   const lines = stdout.split("\n").filter((l) => l.startsWith("{"));
-  return { status, stdout, stderr, lines, final: JSON.parse(lines.at(-1) ?? "{}") };
+  const final = JSON.parse(lines.at(-1) ?? "{}");
+  // A missed job appends an abort record after the receipt. Preserve the
+  // worker and contact that stopped progress, even for an earlier job.
+  const active = final.aborted?.finalChecks ? summarizeShift(stdout).active ?? [] : [];
+  const diagnostic = [...active.map(activeJobNote), stderr].join("\n");
+  return { status, stdout, stderr, lines, final, diagnostic };
 }
 
 /** Run the headless shift runner; its JSON lines and exit status. */
@@ -384,6 +390,8 @@ test("a complete cold service tracks the tray from startup without claiming an u
   expect(run.status).toBe(1);
   const summary = summarizeShift(run.stdout);
   expect(summary.aborted?.finalChecks).toBe(true);
+  expect(run.diagnostic).toContain("chef-line produce/collect at cooler");
+  expect(run.diagnostic).toContain(run.stderr);
   expect(summary.boardTrip).toMatchObject({ carriedTicks: 0, opposedTicks: 0, support: null });
   expect(shiftReportMarkdown("short", summary)).not.toContain("carried the washed tray");
 }, 60_000);
@@ -535,7 +543,7 @@ test.each([30, 32])("G1 clears the line cook and leaves the soup range open for 
   const run = runner("--mode", "hybrid", "--menu", "minestrone", "--job", "load-veg",
     "--seconds", "550", "--interval", "60", "--record", "--factors", factorFile, "--seed", "9",
     "--at", "step-rate=" + hz, ...pinned);
-  expect(run.status, run.stderr).toBe(0);
+  expect(run.status, run.diagnostic).toBe(0);
   const { mechanicsStepS, history, soupAdditions, g1ValveDrawS, g1ValveInBandS, vegetableTransfer } = run.final;
   expect(mechanicsStepS * hz).toBe(1);
   expect(history).toContainEqual(expect.objectContaining({ id: "soup-water", worker: "g1-01" }));

@@ -198,8 +198,13 @@ test("stockpots and the opened hotel pans admit a ladle through their original r
 
 test("the 154 mm cook bail clears the original robot pickup and both grips follow the true cooler and sink seats", async () => {
   const { batch, a } = atJob("produce"), props = await newProps();
+  const fixtures = await model("assets/commissary_catering_3200.glb");
+  const { installEquipmentContacts } = await import(new URL("../static/kitchen/equipment.mjs", import.meta.url).href);
+  installEquipmentContacts(fixtures, scene, await model("fixtures/equipment_contacts.glb"));
+  props.rinse.fitSink(fixtures.getObjectByName("fx_" + stations.sink.fixture.replaceAll("-", "_"))!);
   for (const destination of ["cooler", "sink"] as const) {
     batch.lots.produce.at = destination;
+    batch.rinseValveOpen = destination === "sink";
     props.update(batch);
     const task = {
       ...a,
@@ -207,9 +212,14 @@ test("the 154 mm cook bail clears the original robot pickup and both grips follo
       phase: destination === "cooler" ? "collect" as const : "deliver" as const,
     };
     const tray = props.cargo.get("produce")!, pose = kitchenLocalPoseFromThreeMatrix(tray.matrixWorld);
-    const metal = visibleSolids(tray), high = props.targetFor(batch, task, new Vector3(), "cook");
+    const metal = visibleSolids(tray), high = props.cargoGripWorld("produce", new Vector3(), "cook")!;
+    const cookTarget = props.targetFor(batch, task, new Vector3(), "cook");
     const low = props.targetFor(batch, task, new Vector3(), "humanoid");
-    expect(high.distanceTo(props.cargoGripWorld("produce", new Vector3(), "cook")!)).toBeLessThan(1e-9);
+    // Pickup uses the actual bail. On delivery the cook aims 4.5 mm
+    // farther along the counter away from the paddle than the robot.
+    const yaw = stations.sink.yaw;
+    const offset = new Vector3(Math.sin(yaw), 0, Math.cos(yaw)).multiplyScalar(destination === "sink" ? -.0045 : 0);
+    expect(cookTarget.distanceTo(high.clone().add(offset))).toBeLessThan(1e-9);
     expect(low.distanceTo(props.cargoGripWorld("produce", new Vector3())!)).toBeLessThan(1e-9);
     // The pitched sink keeps the two bars at the same offsets in pan space.
     const cookBail = tray.worldToLocal(high.clone()), robotBar = tray.worldToLocal(low.clone());
@@ -246,6 +256,16 @@ test("the 154 mm cook bail clears the original robot pickup and both grips follo
       const a = assembly[i - 1]!, b = assembly[i]!;
       expect(clearance(visibleSolids(a), kitchenLocalPoseFromThreeMatrix(a.matrixWorld),
         visibleSolids(b), kitchenLocalPoseFromThreeMatrix(b.matrixWorld))).toBeLessThan(.001);
+    }
+    if (destination === "sink") {
+      expect(props.rinseCoverage()).toBe(1);
+      tray.position.add(offset);
+      tray.updateWorldMatrix(true, true);
+      expect(cookTarget.distanceTo(props.cargoGripWorld("produce", new Vector3(), "cook")!)).toBeLessThan(1e-9);
+      expect(props.rinseCoverage()).toBe(1);
+      tray.position.add(offset);
+      tray.updateWorldMatrix(true, true);
+      expect(props.rinseCoverage()).toBeLessThan(1);
     }
   }
 });

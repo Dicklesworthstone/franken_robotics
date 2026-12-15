@@ -58,7 +58,7 @@ export interface TrafficBlocker {
   /** A fixed surface stopping the held vessel, and its outward floor normal. */
   cargoFixture?: {id: string; away: FloorPoint};
   /** A fixed equipment surface stopping an unladen body link, and its outward floor normal. */
-  bodyFixture?: {id: string; away: FloorPoint; arm?: "L" | "R"; toe?: FloorPoint};
+  bodyFixture?: {id: string; away: FloorPoint; arm?: "L" | "R"; toe?: FloorPoint; toeOnSide?: boolean};
 }
 
 export interface TrafficPlan {
@@ -305,7 +305,7 @@ export function trafficBlockers(resolution: FrameResolution | null | undefined, 
             ? (link!.endsWith("_L") ? "L" : link!.endsWith("_R") ? "R" : undefined)
             : undefined;
           bodyFixture = {id: fixed, away: [sign * c.normal[0] / length, sign * c.normal[1] / length], ...(arm ? {arm} : {}),
-            ...(isToe ? {toe: [c.point[0], c.point[1]] as FloorPoint} : {})};
+            ...(isToe ? {toe: [c.point[0], c.point[1]] as FloorPoint, toeOnSide: Math.abs(c.normal[2]) < .7} : {})};
           firstBodyFixtureToi = c.toi;
         }
       }
@@ -1184,23 +1184,9 @@ export class MealTraffic {
       }
     }
     const fixture = blocked?.bodyFixture, prior = t.plan!;
-    if (!by && blocked && blocked.fraction < .02 && fixture?.toe && t.agent.kind === "robot" &&
-        t.agent.activity === "crossing" && !t.agent.carrying_kg && prior.state === "yield" &&
-        prior.waitFor === fixture.id && prior.facing === t.agent.yaw && prior.route.length === 1) {
-      // If the straight sidestep jams the same toe, turn it off the post while the
-      // chassis moves outward. Only turn when the moment of the contact opens the gap.
-      const [x, y] = t.agent.position, [ex, ey] = prior.route[0]!;
-      const facing = Math.atan2(ey - y, ex - x);
-      const rx = fixture.toe[0] - x, ry = fixture.toe[1] - y, [nx, ny] = fixture.away;
-      const angle = facing - t.agent.yaw;
-      const turning = (rx * ny - ry * nx) * Math.sin(angle);
-      const opening = turning + (rx * nx + ry * ny) * (Math.cos(angle) - 1);
-      const step: FloorPoint = [(x + ex) / 2, (y + ey) / 2];
-      if (turning > 0 && opening > 0 && this.standable(t, step, this.zonesFor(t).concat(this.yieldZones()))) {
-        this.setPlan(t, "yield", [step], fixture.id, `turn toe clear of ${fixture.id}`, facing);
-        return;
-      }
-    }
+    if (!by && blocked && blocked.fraction < .02 && fixture?.toe && prior.state === "yield" &&
+        prior.waitFor === fixture.id && prior.facing === t.agent.yaw && prior.route.length === 1 &&
+        this.turnToeClear(t, fixture, prior.route[0]!)) return;
     const wall = blocked?.cargoFixture;
     if (!by && wall && t.agent.activity === "crossing" && (t.agent.carrying_kg ?? 0) > 0 &&
         t.plan?.waitFor !== wall.id && this.backLoadOffFixture(t, wall)) return;
@@ -1259,7 +1245,22 @@ export class MealTraffic {
     return this.backOffFixture(t, wall, `back load off ${wall.id}`);
   }
 
-  private backOffFixture(t: Track, wall: {id: string; away: FloorPoint; arm?: "L" | "R"}, reason: string) {
+  private turnToeClear(t: Track, fixture: NonNullable<TrafficBlocker["bodyFixture"]>, [ex, ey]: FloorPoint) {
+    if (!fixture.toe || t.agent.kind !== "robot" || t.agent.activity !== "crossing" || t.agent.carrying_kg) return false;
+    // Rotation must open the gap both at the start and at the end of the turn.
+    const [x, y] = t.agent.position;
+    const facing = Math.atan2(ey - y, ex - x);
+    const rx = fixture.toe[0] - x, ry = fixture.toe[1] - y, [nx, ny] = fixture.away;
+    const angle = facing - t.agent.yaw;
+    const turning = (rx * ny - ry * nx) * Math.sin(angle);
+    const opening = turning + (rx * nx + ry * ny) * (Math.cos(angle) - 1);
+    const step: FloorPoint = [(x + ex) / 2, (y + ey) / 2];
+    if (!(turning > 0 && opening > 0) || !this.standable(t, step, this.zonesFor(t).concat(this.yieldZones()))) return false;
+    this.setPlan(t, "yield", [step], fixture.id, `turn toe clear of ${fixture.id}`, facing);
+    return true;
+  }
+
+  private backOffFixture(t: Track, wall: NonNullable<TrafficBlocker["bodyFixture"]>, reason: string) {
     const from = t.agent.position, hard = this.zonesFor(t).concat(this.yieldZones());
     const extent = Math.min(BACKSTEP_M, turnRadius(t.agent)), normal = Math.atan2(wall.away[1], wall.away[0]);
     const fromInsideMargin = t.agent.kind === "person" && !this.walk.clear(from, from);
@@ -1281,6 +1282,9 @@ export class MealTraffic {
         (allowOpeningPeer && startClearance < 0 && clearanceOf(q) >= startClearance + 0.02);
       if (!peerClear) return false;
       if (requireAdmit && (!admit || !admit(t.agent.id, wall.id, q, t.agent.yaw, wall.arm))) return false;
+      // At a post, a full sidestep can lose the toe contact but strand the robot
+      // facing the table. Bevels and casters still get the straight step first.
+      if (wall.toeOnSide && this.turnToeClear(t, wall, q)) return true;
       this.setPlan(t, "yield", [q], wall.id, reason, t.agent.yaw, wall.arm);
       return true;
     };

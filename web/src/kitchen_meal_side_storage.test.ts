@@ -13,7 +13,7 @@ import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles }
 import { type MovingFixtures, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { combiBroadsideApron, combiCookExit, combiDeliveryRoute, combiDepartureRoute, combiPanApron, combiPanEntry, combiSeat, combiServiceExit, squareCaddyInsertionM } from "./kitchen/meal_combi";
 import { KitchenWalkMap, servingPassAisles } from "./kitchen/meal_navigation";
-import { MealTraffic, staffTrafficAgent, trafficBlockers, trafficDispatch } from "./kitchen/meal_traffic";
+import { MealTraffic, staffTrafficAgent, TRAFFIC_STALL_S, trafficBlockers, trafficDispatch } from "./kitchen/meal_traffic";
 import { MealProps } from "./kitchen/meal_props";
 import { type FloorPoint, KitchenMealService, mealStations, minestroneIngredients } from "./kitchen/meal_service";
 import { lemonBroccoliRecipe } from "./kitchen/meal_side";
@@ -1600,8 +1600,14 @@ for (const [hz, obstructed] of [[30, false], [32, false], [30, true]] as const) 
       c.b.shape === capture.toeContact.shape);
     if (toe && motion.fraction === 0) { stopped++; firstGap ??= toe.gap_m; }
     const plan = cell["traffic"]!.current(id);
-    if (plan?.waitFor === "fx_preptable_prep_3" && plan.facing !== undefined &&
-        Math.abs(plan.facing - p.yaw) > .25) turned = true;
+    if (!turned && plan?.waitFor === "fx_preptable_prep_3") {
+      // A straight step loses contact but strands the 32 Hz robot before
+      // the cooler. Turn on the first recovery, after the real stall.
+      expect(stopped / hz).toBeCloseTo(TRAFFIC_STALL_S, 6);
+      expect(plan.facing).toBeDefined();
+      expect(Math.abs(plan.facing! - p.yaw)).toBeGreaterThan(.25);
+      turned = true;
+    }
     if (b.lots["side-lemons"].holder !== id) continue;
     if (!held) nearShelf = contacts.canCollect("cooler", caddy);
     held++;

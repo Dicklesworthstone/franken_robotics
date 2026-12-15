@@ -15,7 +15,11 @@ bun run dev
 
 `bun run build` reads the plan, writes static pages to `out/`, indexes them with Pagefind, and then checks every internal link, the share cards, search coverage and the Markdown download. Pages can be read with JavaScript disabled. The story and construction catalogues are extracted from §7 and §10 while building, and the build stops if either section changes shape.
 
-`bun run test` type-checks and runs the unit tests of the figures. With Google Chrome installed and a preview running, `bun run smoke` mounts every figure and exercises the controls, the palette, search, the share cards and the phone layout. Supply a URL to check a deployment.
+`bun run test` type-checks the site, runs the offline kitchen recording tests with Node.js 20 or newer, then runs the figure and simulation tests with Bun. To check only the recording tools, run `bun run test:recordings` in `web/`. It needs neither Chrome nor model weights.
+
+The replay tests use the December 12, 2026 simulator recordings in [fixtures/wm/kitchen](../fixtures/wm/kitchen/). They check the saved clearance labels against each service window and the merged wet-floor study against the measured pairs. They also check that a truncated recording publishes nothing and a duplicate batch leaves the previous report intact. Replaying these files does not run inference or validate physical robots.
+
+With Google Chrome installed and a preview running, `bun run smoke` mounts every figure and exercises the controls, the palette, search, the share cards and the phone layout. Supply a URL to check a deployment.
 
 ## Run the kitchen with BADAS
 

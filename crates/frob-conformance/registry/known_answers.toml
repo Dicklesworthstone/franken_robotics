@@ -1576,6 +1576,78 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-088"
+section = "C-15"
+owner = "GATE-QUAL-01"
+fixture = "c15-null"
+same_as = ""
+case = "Betting evidence under the null with optional stopping"
+truth = { kind = "text", value = "At α = 0.05 the target is 500 crossings in 10,000 studies or fewer. The one-sided three-standard-error limit is 565" }
+tolerance = { kind = "abs", value = "65" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Repeat a fixed-level test or choose bets after the outcome", nc = ["NC-0508", "NC-0509"] }
+derivation = "docs/derivations/c15-studies.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-089"
+section = "C-15"
+owner = "GATE-ARENA-05"
+fixture = "c15-odds"
+same_as = ""
+case = "Integer promotion table for p₀ = 0.05, p₁ = 0.30 and α⁺ = 0.01"
+truth = { kind = "text", value = "Factors 19/14 and 1/6 give first promotions at 16, 22 and 29 pairs with zero, one and two exceedances" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Invert the exceedance factor or change the envelope after sampling", nc = ["NC-0510", "NC-0523"] }
+derivation = "docs/derivations/c15-studies.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-090"
+section = "C-15"
+owner = "GATE-ATEL-06"
+fixture = "c15-reachability"
+same_as = ""
+case = "Two-sided 97.5% Clopper–Pearson intervals at n = 64 and a ±5 point band"
+truth = { kind = "text", value = "Perfect concordance gives [−0.0662, +0.0662]. Exactly zero count pairs permit a tie. Refuse a required tie and report the first reachable size of 86" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G0"
+sites = ["host"]
+control = { text = "Admit a study requiring a tie at n = 64", nc = ["NC-0519"] }
+derivation = "docs/derivations/c15-studies.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-091"
+section = "C-15"
+owner = "GATE-QUAL-01"
+fixture = "c15-levels"
+same_as = ""
+case = "Level spending over repeated confirmation requests"
+truth = { kind = "text", value = "Spending α/[i(i+1)] sums to αm/(m+1) through m and tends to α" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Spend the full level on every request", nc = ["NC-0517"] }
+derivation = "docs/derivations/c15-studies.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
 id = ""
 section = "C-32"
 owner = "BD-042"

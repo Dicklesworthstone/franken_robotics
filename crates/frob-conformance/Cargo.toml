@@ -144,6 +144,8 @@ gauntlet-mutations = [
     "dep:docking_exact",
     "docking_exact/conformance",
     "frob-actuate/conformance",
+    "dep:frob-arena",
+    "frob-arena/conformance",
     "dep:frob-fsim",
     "frob-fsim/conformance",
     "dep:frob-kir",
@@ -180,6 +182,7 @@ oracle-fsci = []
 [dependencies]
 docking_exact = { path = "../../tools/pilots/docking_exact", optional = true }
 frob-actuate = { path = "../frob-actuate" }
+frob-arena = { path = "../frob-arena", optional = true }
 frob-cert = { path = "../frob-cert" }
 frob-core = { path = "../frob-core", features = ["test-support"] }
 frob-fsim = { path = "../frob-fsim", default-features = false, optional = true }

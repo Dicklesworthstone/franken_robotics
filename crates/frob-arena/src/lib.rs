@@ -14,6 +14,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(all(feature = "conformance", not(debug_assertions)))]
+compile_error!("frob-arena: conformance mutations are forbidden in release builds (N38b-04)");
+
 pub mod metrics;
 pub mod qual;
 pub mod registry;

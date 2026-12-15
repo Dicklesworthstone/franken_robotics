@@ -132,7 +132,7 @@ section = "24.17"
 threshold = "eval.preanalyze reproduces the tables of §24.10 exactly and refuses the unreachable verdict"
 milestone = "M1"
 tier = ["G1:host"]
-controls = ["NC-0398", "NC-0399"]
+controls = ["NC-0398", "NC-0399", "NC-0510", "NC-0511", "NC-0523"]
 
 [[gate.part]]
 milestone = "M1"
@@ -3894,8 +3894,8 @@ claim_id = "GATE-QUAL-01"
 section = "24.17"
 threshold = "Over 2,000 simulated no-signal campaigns at α = 0.05, each with 500 adaptive retries by a scripted adversary that sees every receipt and all discovery data: a false promotion in at most 123 campaigns; a planted true gain of the declared size promoted within 10 requests in at least 80% of campaigns."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host"]
+controls = ["NC-0508", "NC-0509", "NC-0517", "NC-0521"]
 
 [[gate.part]]
 milestone = "M3"
@@ -4809,8 +4809,8 @@ claim_id = "GATE-ATEL-06"
 section = "28.23"
 threshold = "The fixed-n planner reproduces the enumeration at n = 64 and n = 86 exactly; FROB-REF-553, -555, -542, -543 and -556 each fire on their planted violation, 100 of 100."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host"]
+controls = ["NC-0512", "NC-0513", "NC-0514", "NC-0515", "NC-0516", "NC-0518", "NC-0519", "NC-0520", "NC-0522", "NC-0524"]
 
 [[gate.part]]
 milestone = "M1"

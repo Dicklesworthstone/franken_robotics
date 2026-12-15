@@ -1041,3 +1041,207 @@ expect = "test s9_adjoint_or_excuse ... FAILED"
 feature = "nc-0491"
 due = "M0"
 state = "runnable"
+
+[[control]]
+id = "NC-0508"
+seed = "KA-088"
+gate = ["GATE-QUAL-01"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s1_null_calibration"
+defect = "Count a crossing at any of eight fixed-level looks"
+expect = "test s1_null_calibration ... FAILED"
+feature = "nc-0508"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-0509"
+seed = "KA-088"
+gate = ["GATE-QUAL-01"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s1_predictable_bets"
+defect = "Bet only on observed wins"
+expect = "test s1_predictable_bets ... FAILED"
+feature = "nc-0509"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-0510"
+seed = "KA-089"
+gate = ["GATE-ARENA-05"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s2_promotion_table"
+defect = "Multiply evidence by six on an exceedance"
+expect = "test s2_promotion_table ... FAILED"
+feature = "nc-0510"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0511"
+seed = "GATE-ARENA-05"
+gate = ["GATE-ARENA-05"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s2_rejection_table"
+defect = "Reverse the odds of an exceedance on the rejecting side"
+expect = "test s2_rejection_table ... FAILED"
+feature = "nc-0511"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0512"
+seed = "GATE-ATEL-06"
+gate = ["GATE-ATEL-06"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s3_reachability_64"
+defect = "Use 95 percent marginal intervals at 64 pairs"
+expect = "test s3_reachability_64 ... FAILED"
+feature = "nc-0512"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0513"
+seed = "GATE-ATEL-06"
+gate = ["GATE-ATEL-06"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s3_reachability_86"
+defect = "Use 95 percent marginal intervals at 86 pairs"
+expect = "test s3_reachability_86 ... FAILED"
+feature = "nc-0513"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0514"
+seed = "GATE-ATEL-06"
+gate = ["GATE-ATEL-06"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s3_reachability_128"
+defect = "Use 95 percent marginal intervals at 128 pairs"
+expect = "test s3_reachability_128 ... FAILED"
+feature = "nc-0514"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0515"
+seed = "GATE-ATEL-06"
+gate = ["GATE-ATEL-06"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s3_reachability_256"
+defect = "Use 95 percent marginal intervals at 256 pairs"
+expect = "test s3_reachability_256 ... FAILED"
+feature = "nc-0515"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0516"
+seed = "GATE-ATEL-06"
+gate = ["GATE-ATEL-06"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s3_perfect_concordance"
+defect = "Spend 1/40 in each tail at zero discordance"
+expect = "test s3_perfect_concordance ... FAILED"
+feature = "nc-0516"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0517"
+seed = "KA-091"
+gate = ["GATE-QUAL-01"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s4_level_series"
+defect = "Spend the full level on every request"
+expect = "test s4_level_series ... FAILED"
+feature = "nc-0517"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-0518"
+seed = "GATE-ATEL-06"
+gate = ["GATE-ATEL-06"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s5_mixed_types_refused"
+defect = "Reopen a sealed fixed sample as an anytime study"
+expect = "test s5_mixed_types_refused ... FAILED"
+feature = "nc-0518"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0519"
+seed = "CX-040"
+gate = ["GATE-ATEL-06"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s6_unreachable_verdict_refused"
+defect = "Admit a required tie without checking reachability"
+expect = "test s6_unreachable_verdict_refused ... FAILED"
+feature = "cx-040"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0520"
+seed = "GATE-ATEL-06"
+gate = ["GATE-ATEL-06"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s7_uncontrolled_class_refused"
+defect = "Pair arms in incompatible determinism classes"
+expect = "test s7_uncontrolled_class_refused ... FAILED"
+feature = "nc-0520"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0521"
+seed = "GATE-QUAL-01"
+gate = ["GATE-QUAL-01"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s8_proper_scores"
+defect = "Score the complementary probability in the log rule"
+expect = "test s8_proper_scores ... FAILED"
+feature = "nc-0521"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-0522"
+seed = "GATE-ATEL-06"
+gate = ["GATE-ATEL-06"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::pair_accounting_identity"
+defect = "Discard unscored pairs from the planned count"
+expect = "test pair_accounting_identity ... FAILED"
+feature = "nc-0522"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0523"
+seed = "KA-089"
+gate = ["GATE-ARENA-05"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s2_envelope_frozen"
+defect = "Change the envelope after observing the first bit"
+expect = "test s2_envelope_frozen ... FAILED"
+feature = "nc-0523"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0524"
+seed = "GATE-ATEL-06"
+gate = ["GATE-ATEL-06"]
+kind = "mutation"
+target = "frob-arena::tests::laws_c15::s7_pairing_preconditions"
+defect = "Use event order or a training counter as the world address"
+expect = "test s7_pairing_preconditions ... FAILED"
+feature = "nc-0524"
+due = "M1"
+state = "runnable"

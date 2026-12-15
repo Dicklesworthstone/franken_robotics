@@ -91,5 +91,22 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0489 | GATE-LEMMA-01 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s7_certificate_binding |
 | NC-0490 | GATE-LEMMA-01 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s8_caps |
 | NC-0491 | GATE-LEMMA-01 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s9_adjoint_or_excuse |
+| NC-0508 | KA-088 | GATE-QUAL-01 | mutation | M3 | runnable | — | frob-arena::tests::laws_c15::s1_null_calibration |
+| NC-0509 | KA-088 | GATE-QUAL-01 | mutation | M3 | runnable | — | frob-arena::tests::laws_c15::s1_predictable_bets |
+| NC-0510 | KA-089 | GATE-ARENA-05 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::s2_promotion_table |
+| NC-0511 | GATE-ARENA-05 | GATE-ARENA-05 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::s2_rejection_table |
+| NC-0512 | GATE-ATEL-06 | GATE-ATEL-06 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::s3_reachability_64 |
+| NC-0513 | GATE-ATEL-06 | GATE-ATEL-06 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::s3_reachability_86 |
+| NC-0514 | GATE-ATEL-06 | GATE-ATEL-06 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::s3_reachability_128 |
+| NC-0515 | GATE-ATEL-06 | GATE-ATEL-06 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::s3_reachability_256 |
+| NC-0516 | GATE-ATEL-06 | GATE-ATEL-06 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::s3_perfect_concordance |
+| NC-0517 | KA-091 | GATE-QUAL-01 | mutation | M3 | runnable | — | frob-arena::tests::laws_c15::s4_level_series |
+| NC-0518 | GATE-ATEL-06 | GATE-ATEL-06 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::s5_mixed_types_refused |
+| NC-0519 | CX-040 | GATE-ATEL-06 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::s6_unreachable_verdict_refused |
+| NC-0520 | GATE-ATEL-06 | GATE-ATEL-06 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::s7_uncontrolled_class_refused |
+| NC-0521 | GATE-QUAL-01 | GATE-QUAL-01 | mutation | M3 | runnable | — | frob-arena::tests::laws_c15::s8_proper_scores |
+| NC-0522 | GATE-ATEL-06 | GATE-ATEL-06 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::pair_accounting_identity |
+| NC-0523 | KA-089 | GATE-ARENA-05 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::s2_envelope_frozen |
+| NC-0524 | GATE-ATEL-06 | GATE-ATEL-06 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::s7_pairing_preconditions |
 
-Summary: 86 controls (obligation: 37, runnable: 49; history records: 0).
+Summary: 103 controls (obligation: 37, runnable: 66; history records: 0).

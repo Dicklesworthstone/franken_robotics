@@ -307,18 +307,20 @@ title = "Evidence is a test martingale"
 tier = ["S"]
 chapters = ["24", "28"]
 crates = ["frob-arena"]
-contract = ""
+contract = "docs/math/C-15.md"
 status = "active"
+# Reference first (N10a-01 §6). BD-124 binds the production Study
+# and verbs. The first witnessed isolated catch remains outstanding.
 rust_type = ""
 verb = ""
-failing_test = { test = "", control = "" }
-payoff = { gate = "", measured = "", by = "" }
-statements = []
-known_answers = []
-cards = []
-gates = []
+failing_test = { test = "frob-arena::laws_c15::s6_unreachable_verdict_refused", control = "" }
+payoff = { gate = "GATE-ARENA-05", measured = "", by = "M1" }
+statements = ["C-15.S1", "C-15.S2", "C-15.S3", "C-15.S4", "C-15.S5", "C-15.S6", "C-15.S7", "C-15.S8"]
+known_answers = ["KA-088", "KA-089", "KA-090", "KA-091"]
+cards = ["T-26"]
+gates = ["GATE-ARENA-05", "GATE-ATEL-06", "GATE-QUAL-01"]
 pilot = []
-generic_comparator = ""
+generic_comparator = "Fixed-size paired comparison at the same declared margin and error level"
 retired_when = ""
 
 [[construction]]

@@ -713,6 +713,7 @@ dependencies = [
  "docking_exact",
  "franken-kernel",
  "frob-actuate",
+ "frob-arena",
  "frob-cert",
  "frob-core",
  "frob-fsim",

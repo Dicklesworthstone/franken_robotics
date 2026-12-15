@@ -19,3 +19,21 @@ on_budget = "refuse:FROB-REF-702"
 on_calibration = "reference-path"
 
 [features]
+conformance = { tier = "S", dev_only = true }
+nc-0508 = { tier = "S", dev_only = true }
+nc-0509 = { tier = "S", dev_only = true }
+nc-0510 = { tier = "S", dev_only = true }
+nc-0511 = { tier = "S", dev_only = true }
+nc-0512 = { tier = "S", dev_only = true }
+nc-0513 = { tier = "S", dev_only = true }
+nc-0514 = { tier = "S", dev_only = true }
+nc-0515 = { tier = "S", dev_only = true }
+nc-0516 = { tier = "S", dev_only = true }
+nc-0517 = { tier = "S", dev_only = true }
+nc-0518 = { tier = "S", dev_only = true }
+cx-040 = { tier = "S", dev_only = true }
+nc-0520 = { tier = "S", dev_only = true }
+nc-0521 = { tier = "S", dev_only = true }
+nc-0522 = { tier = "S", dev_only = true }
+nc-0523 = { tier = "S", dev_only = true }
+nc-0524 = { tier = "S", dev_only = true }

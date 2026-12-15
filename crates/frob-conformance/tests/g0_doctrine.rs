@@ -938,7 +938,7 @@ mod doctrine_funding_tests {
     use frob_conformance::doctrine::d10::{
         D10Options, SpeedComparison, SpeedFactor, check_ceiling_before_timing,
         check_construction_pilots, check_factor_work_sets, check_funded_work_packages,
-        check_pilot_records, check_speed_comparison, compute_d10_ceiling,
+        check_pilot_records, check_speed_comparison, compute_d10_ceiling, parse_pilots_bytes,
     };
     use frob_conformance::doctrine::d17::{
         D17Options, ExperimentArm, ExperimentOutcome, MethodExperiment,
@@ -947,7 +947,7 @@ mod doctrine_funding_tests {
     use frob_conformance::doctrine::{
         DoctrineFinding, DoctrineReason, check_funding_tree, write_doctrine_funding_receipt,
     };
-    use frob_conformance::pilots::schema::{PilotRegister, parse_register_raw};
+    use frob_conformance::pilots::schema::PilotRegister;
     use frob_conformance::thesis::{
         Speedup, format_decimal_rounded, general_bound, q_int, q_ratio,
     };
@@ -1036,7 +1036,7 @@ status = "{status}"
 
     fn parse_synthetic_pilots(body: &str) -> PilotRegister {
         let full = format!("# synthetic\nschema = \"frob.gauntlet.pilot/1\"\n\n{body}");
-        parse_register_raw(full.as_bytes(), "synthetic-pilots.toml")
+        parse_pilots_bytes(full.as_bytes(), "synthetic-pilots.toml")
             .expect("parse synthetic pilots.toml")
     }
 
@@ -1864,6 +1864,43 @@ retired_when = ""
                 "expected missing field `{expected_field}`, got {findings:?}"
             );
         }
+
+        // Pre-freeze `status = "registered"` placeholder with empty `protocol.frozen` loads,
+        // whereas a `running` pilot with empty `protocol.frozen` fails naming `protocol.frozen`.
+        let pre_freeze = parse_synthetic_pilots(&synthetic_pilot_toml(
+            "PILOT-SYNTH-PRE",
+            "F",
+            "registered",
+            "",
+            "",
+            "1.5x",
+            "to-register",
+            "abc12345",
+            "gain below 1.2x",
+            "",
+        ));
+        assert!(check_pilot_records(&pre_freeze, None, None).is_empty());
+
+        let running_unfrozen = parse_synthetic_pilots(&synthetic_pilot_toml(
+            "PILOT-SYNTH-RUN",
+            "F",
+            "running",
+            "",
+            "",
+            "1.5x",
+            "to-register",
+            "abc12345",
+            "gain below 1.2x",
+            "",
+        ));
+        let unfrozen_findings = check_pilot_records(&running_unfrozen, None, None);
+        assert!(
+            unfrozen_findings
+                .iter()
+                .any(|f| f.reason == DoctrineReason::D10PilotFieldMissing
+                    && f.field == "protocol.frozen"),
+            "running pilot missing protocol.frozen must fail: {unfrozen_findings:?}"
+        );
     }
 
     #[test]

@@ -382,8 +382,13 @@ pub fn check_single_pilot_fields(
     };
 
     req("protocol.path", &rec.protocol.path);
-    req("protocol.blake3", &rec.protocol.blake3);
-    req("protocol.frozen", &rec.protocol.frozen);
+    // `N38a-09` permits pre-freeze `status = "registered"` placeholders with no results yet
+    // (e.g. `PILOT-SKEL-01`, `PILOT-SKEL-05`) to leave `protocol.blake3` and `protocol.frozen`
+    // empty until the pilot starts running or records a result.
+    if rec.status != PilotStatus::Registered || !rec.results.is_empty() {
+        req("protocol.blake3", &rec.protocol.blake3);
+        req("protocol.frozen", &rec.protocol.frozen);
+    }
     req("falsifier", &rec.falsifier);
     req("ceiling.statement", &rec.ceiling.statement);
     req("ceiling.value", &rec.ceiling.value);
@@ -504,6 +509,11 @@ pub fn check_funded_work_packages(
         }
     }
     findings
+}
+
+/// Parse raw `pilots.toml` bytes without rejecting records whose D-10 fields are under test.
+pub fn parse_pilots_bytes(bytes: &[u8], file: &str) -> Result<PilotRegister, String> {
+    parse_register_raw(bytes, file).map_err(|e| e.to_string())
 }
 
 /// Load a previous-commit snapshot of `pilots.toml`, honoring `FROB_PREVIOUS_PILOTS` first,

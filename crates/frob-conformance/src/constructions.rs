@@ -1977,9 +1977,10 @@ pub fn check_register(
     }
 
     for row in &reg.rows {
-        // Reading Rule 4: every gate named in `row.gates` and `row.payoff.gate` exists in gates.toml.
+        // Reading Rule 4: every gate named in `row.gates` and `row.payoff.gate` exists in gates.toml,
+        // as a claim row or as a `kind = "kill"` row (`GateRegistry::get` returns claim rows only).
         for gid in &row.gates {
-            if gates.get(gid).is_none() {
+            if gates.get(gid).is_none() && !gates.is_kill_gate(gid) {
                 findings.push(D2Finding {
                     subject: row.id.clone(),
                     field: "gates".to_owned(),
@@ -1988,7 +1989,10 @@ pub fn check_register(
                 });
             }
         }
-        if !row.payoff.gate.is_empty() && gates.get(&row.payoff.gate).is_none() {
+        if !row.payoff.gate.is_empty()
+            && gates.get(&row.payoff.gate).is_none()
+            && !gates.is_kill_gate(&row.payoff.gate)
+        {
             findings.push(D2Finding {
                 subject: row.id.clone(),
                 field: "payoff.gate".to_owned(),

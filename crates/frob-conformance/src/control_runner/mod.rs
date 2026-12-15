@@ -1005,6 +1005,43 @@ fn planted_construction(
     Ok(constructions::check_in_tree(root, &reg, &controls, &opts)?.findings)
 }
 
+/// CX-016 is one control with two independent requests. A rejection of one
+/// request must never mask acceptance of the other.
+fn evaluate_comparator_pair(text: &str, fixture: &str) -> ControlEval {
+    use crate::doctrine::{DoctrineReason, d17};
+
+    let experiments = match d17::parse_method_experiments_bytes(text.as_bytes(), fixture) {
+        Ok(experiments) if experiments.len() == 2 => experiments,
+        Ok(_) => {
+            return ControlEval::Stale {
+                detail: "expected two CX-016 experiments".into(),
+            };
+        }
+        Err(detail) => return ControlEval::Stale { detail },
+    };
+    let mut reasons = Vec::new();
+    for (id, reason) in [
+        ("EXP-NO-COMP-PLANT", DoctrineReason::D17MissingComparator),
+        ("EXP-TIE-PLANT", DoctrineReason::D17TieMustShipGeneric),
+    ] {
+        let Some(exp) = experiments.iter().find(|exp| exp.id == id) else {
+            return ControlEval::Stale {
+                detail: format!("missing CX-016 request {id}"),
+            };
+        };
+        let findings = d17::check_method_experiment(exp);
+        let Some(found) = findings.iter().find(|f| f.reason == reason) else {
+            return ControlEval::DidNotFail {
+                detail: format!("{id} did not trigger {}", reason.as_str()),
+            };
+        };
+        reasons.push(found.reason.as_str());
+    }
+    ControlEval::Failed {
+        observed: reasons.join(" and "),
+    }
+}
+
 fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> ControlEval {
     let Some(fx_rel) = ctrl.fixture.as_deref() else {
         return ControlEval::Stale {
@@ -1025,6 +1062,9 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
     };
 
     // Route by target / fixture content.
+    if ctrl.target == "frob-conformance::doctrine::d17::check_method_experiment" {
+        return evaluate_comparator_pair(&text, fx_rel);
+    }
     if let Some(target) = ctrl.target.strip_prefix("frob-conformance::parity::") {
         return crate::parity::plant(&config.workspace_root, target, &text);
     }

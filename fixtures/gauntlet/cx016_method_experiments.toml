@@ -1,0 +1,25 @@
+# synthetic D-17 control pair from N10a-02, checked independently
+schema = "frob.doctrine.method-experiments/1"
+
+[[experiment]]
+id = "EXP-NO-COMP-PLANT"
+construction = "C-08"
+claims_advantage = true
+generic_comparator = ""
+outcome = "specialized-wins"
+ships = "specialized"
+arms = [
+  { name = "specialized-only", is_generic_comparator = false, budget_units = 100 }
+]
+
+[[experiment]]
+id = "EXP-TIE-PLANT"
+construction = "C-17"
+claims_advantage = true
+generic_comparator = "lifted robust LP"
+outcome = "tie"
+ships = "specialized"
+arms = [
+  { name = "lifted robust LP", is_generic_comparator = true, budget_units = 100 },
+  { name = "specialized projection", is_generic_comparator = false, budget_units = 100 }
+]

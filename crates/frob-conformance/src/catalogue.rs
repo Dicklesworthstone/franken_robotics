@@ -139,11 +139,20 @@ fn parse_entries(
         }
         let section = get_opt_str(tbl, "section", &ctx)?
             .or(get_opt_str(tbl, "chapter", &ctx)?)
+            .or(get_opt_str(tbl, "defined_in", &ctx)?)
             .unwrap_or("—")
             .to_owned();
         let mut gates = get_str_or_list(tbl, "gate", &ctx)?;
         if gates.is_empty() {
             gates = get_str_or_list(tbl, "gates", &ctx)?;
+        }
+        // The canonical catalogue names rules and gates together. Only
+        // explicit gate IDs are known without the seeder's rule map.
+        if gates.is_empty() && key == "cx" {
+            gates = get_str_or_list(tbl, "rule_ids", &ctx)?
+                .into_iter()
+                .filter(|id| id.starts_with("GATE-") || id.starts_with("KILL-"))
+                .collect();
         }
         let mut controls = get_str_or_list(tbl, "control", &ctx)?;
         if controls.is_empty() {
@@ -157,6 +166,7 @@ fn parse_entries(
             .or(get_opt_str(tbl, "defect", &ctx)?)
             .or(get_opt_str(tbl, "title", &ctx)?)
             .or(get_opt_str(tbl, "description", &ctx)?)
+            .or(get_opt_str(tbl, "shortcut", &ctx)?)
             .unwrap_or("—")
             .to_owned();
         rows.push(CatalogueRow {
@@ -194,7 +204,7 @@ pub fn print(bytes: &[u8]) -> Result<String, CataloguePrintError> {
 
     let mut seen = BTreeSet::new();
     let mut rows = Vec::new();
-    for key in ["counterexample", "entry"] {
+    for key in ["cx", "counterexample", "entry"] {
         match root.get(key) {
             None => {}
             Some(Value::Array(items)) => parse_entries(items, key, &mut seen, &mut rows)?,

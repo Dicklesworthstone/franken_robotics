@@ -3,6 +3,10 @@
 
 Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.gauntlet.counterexamples/1`) by `catalogue::print`. Do not edit by hand: edit the registry and run `cargo xtask check-generated --write`.
 
-No counterexample entries are registered yet.
+| Counterexample | Section | Gates | Due | Controls | Summary |
+|---|---|---|---|---|---|
+| CX-016 | §9 D-17 | GATE-GAUNT-09 | — | — | Assume a specialized method beats the generic one |
+| CX-017 | §9 D-18; §4 BET-08 | GATE-SPARK-08 | — | — | Decide a strict predicate in unguarded single precision |
+| CX-018 | §9 D-19 | — | — | — | Leave a model assumption in the prose around a claim |
 
-Summary: 0 counterexamples.
+Summary: 3 counterexamples.

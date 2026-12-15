@@ -561,16 +561,14 @@ pub fn validate_report(
                                 }
                             }
                             Ok(reg) => {
-                                for pid in &pilot_ids {
-                                    check_pilot_agreement(
-                                        row,
-                                        rerun_val,
-                                        pid,
-                                        reg,
-                                        opts.root,
-                                        &mut errors,
-                                    );
-                                }
+                                check_pilot_agreement(
+                                    row,
+                                    rerun_val,
+                                    &pilot_ids,
+                                    reg,
+                                    opts.root,
+                                    &mut errors,
+                                );
                             }
                         }
                     } else if rerun_val && row.rerun_receipt.trim().is_empty() {
@@ -644,57 +642,54 @@ pub fn validate_report(
 fn check_pilot_agreement(
     row: &Counterexample,
     rerun_val: bool,
-    pilot_id: &str,
+    pilot_ids: &[String],
     reg: &PilotRegister,
     root: &Path,
     errors: &mut Vec<CxValidationError>,
 ) {
-    let Some(rec) = reg.get(pilot_id) else {
+    // A case can require multiple experiments (CX-018). A partial rerun
+    // licenses nothing. Still check every identifier, even after a pending one.
+    let mut disagree = |detail| {
         errors.push(CxValidationError::new(
             &row.id,
             HarnessReason::RerunDisagreesWithPilot,
-            format!(
-                "pilot-derived FACT entry `{}` names missing pilot record `{pilot_id}`",
-                row.id
-            ),
+            detail,
+        ));
+    };
+    let mut reproduced = Vec::new();
+    for id in pilot_ids {
+        let Some(rec) = reg.get(id) else {
+            disagree(format!("missing pilot record `{id}`"));
+            continue;
+        };
+        let status = rerun_status_in(reg, id, Some(root), None).unwrap_or(RerunStatus::NotRun);
+        if status == RerunStatus::Reproduced {
+            reproduced.push(rec);
+        } else if rerun_val || !row.rerun_receipt.trim().is_empty() {
+            disagree(format!(
+                "pilot `{id}` is {status}: expected rerun = false and empty rerun_receipt"
+            ));
+        }
+    }
+    if reproduced.len() != pilot_ids.len() {
+        return;
+    }
+    // Keep the original single-hash representation. In a joint case the
+    // whitespace-separated hashes correspond to the pilots in label order.
+    let receipts: Vec<_> = row.rerun_receipt.split_whitespace().collect();
+    if !rerun_val || receipts.len() != reproduced.len() {
+        disagree(format!(
+            "reproduced pilots {} require rerun = true and one receipt each",
+            pilot_ids.join(", ")
         ));
         return;
-    };
-
-    let status = rerun_status_in(reg, pilot_id, Some(root), None).unwrap_or(RerunStatus::NotRun);
-    let receipt = row.rerun_receipt.trim();
-
-    match status {
-        RerunStatus::Reproduced => {
-            let valid_receipts: Vec<&str> = rec
-                .results
-                .iter()
-                .map(|r| r.receipt.trim())
-                .filter(|r| !r.is_empty())
-                .collect();
-            if !rerun_val || receipt.is_empty() || !valid_receipts.contains(&receipt) {
-                errors.push(CxValidationError::new(
-                    &row.id,
-                    HarnessReason::RerunDisagreesWithPilot,
-                    format!(
-                        "entry `{}` disagrees with pilot `{pilot_id}` (status `reproduced`): expected `rerun = true` and `rerun_receipt` in {:?}, found rerun={rerun_val} rerun_receipt=`{receipt}`",
-                        row.id, valid_receipts
-                    ),
-                ));
-            }
-        }
-        RerunStatus::NotRun | RerunStatus::Differs | RerunStatus::Void => {
-            if rerun_val || !receipt.is_empty() {
-                errors.push(CxValidationError::new(
-                    &row.id,
-                    HarnessReason::RerunDisagreesWithPilot,
-                    format!(
-                        "entry `{}` disagrees with pilot `{pilot_id}` (status `{}`): expected `rerun = false` and empty `rerun_receipt`, found rerun={rerun_val} rerun_receipt=`{receipt}`",
-                        row.id,
-                        status.as_str()
-                    ),
-                ));
-            }
+    }
+    for (rec, receipt) in reproduced.iter().zip(receipts) {
+        if !rec.results.iter().any(|r| r.receipt.trim() == receipt) {
+            disagree(format!(
+                "receipt `{receipt}` does not belong to reproduced pilot `{}`",
+                rec.id
+            ));
         }
     }
 }

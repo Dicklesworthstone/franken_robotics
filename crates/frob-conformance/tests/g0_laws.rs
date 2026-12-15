@@ -22,6 +22,8 @@ pub mod c12;
 pub mod c14;
 #[path = "support/c15.rs"]
 pub mod c15;
+#[path = "support/cx_doctrine.rs"]
+pub mod cx_doctrine;
 
 fn main() -> ExitCode {
     match builtins::g0_table()
@@ -31,6 +33,7 @@ fn main() -> ExitCode {
         .and_then(c12::extend)
         .and_then(c14::extend)
         .and_then(c15::extend)
+        .and_then(cx_doctrine::extend)
     {
         Ok(table) => tier_main(&table),
         Err(err) => {

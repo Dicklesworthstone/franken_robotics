@@ -337,6 +337,21 @@ e2e_assert_eq "d0_pilots_hash_repeatable" "${_p2}" "${_p1}" --gate "GATE-GAUNT-0
 # ---------------------------------------------------------------------------
 # Step 3: Eight planted registry defects + synthetic M3 critical-path export
 # ---------------------------------------------------------------------------
+_doctrine_plant_active() {
+  case "$1" in
+    five-active-moonshots) e2e_plant "five-active-moonshots" ;;
+    frontier-empty-pilot) e2e_plant "frontier-empty-pilot" ;;
+    unknown-pilot-id) e2e_plant "unknown-pilot-id" ;;
+    ceiling-changed-after-result) e2e_plant "ceiling-changed-after-result" ;;
+    claim-above-ceiling) e2e_plant "claim-above-ceiling" ;;
+    nested-factor-sets) e2e_plant "nested-factor-sets" ;;
+    experiment-no-comparator) e2e_plant "experiment-no-comparator" ;;
+    tie-ships-specialized) e2e_plant "tie-ships-specialized" ;;
+    moonshot-on-m3-critical-path) e2e_plant "moonshot-on-m3-critical-path" ;;
+    *) return 1 ;;
+  esac
+}
+
 _run_plant() {
   local plant_name="$1"
   local expected_pattern="$2"
@@ -383,7 +398,7 @@ _run_plant() {
     printf '%s %s %s\n' "${plant_name}" "${changed_slot}" "${observed_hash}" >> "${E2E_WORK_DIR}/plant_hashes.txt"
   fi
 
-  if e2e_plant "${plant_name}"; then
+  if _doctrine_plant_active "${plant_name}"; then
     # Under run-all.sh --verify-plants, prove this plant's gate catches the injected defect
     # by failing an assertion naming ${plant_name} while keeping unrelated asserts clean.
     e2e_assert_eq "${plant_name}:plant_active" "${E2E_LAST_EXIT}" "0" --gate "${gate_id}"

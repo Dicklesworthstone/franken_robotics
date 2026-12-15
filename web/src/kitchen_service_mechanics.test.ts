@@ -460,12 +460,17 @@ test("a delayed shift reports physical joint peaks and energy matching the raw d
   const partial = summarizeShift(logged.lines[0]! + '\n{"unfinished":');
   expect(partial).toMatchObject({ outcome: "wall", physics: "world", ticks: 1, readDelayTicks: 3 });
   expect(partial.torques?.["g1-01"]?.["left.knee"]?.peakAt?.tick).toBe(0);
-  expect(partial.torqueModels).toEqual(summary.torqueModels);
+  expect(partial.torqueModels).toEqual(Object.fromEntries(Object.entries(summary.torqueModels ?? {})
+    .map(([id, model]) => [id, { ...model, sampledTicks: 1 }])));
   expect(md).toContain("Unloaded model mass 33.34 kg");
+  expect(md).toContain("of 102 measured joints exceeded");
+  expect(md).not.toContain("low priority");
   expect(md).toContain("left.knee peak");
   expect(summarizeShift(plain.stdout).torques).toBeUndefined();
   expect(md).toContain("| left.knee | 139.00 |");
   for (const [id, count] of [["g1-01", 29], ["optimus-01", 54], ["quad-arm-01", 19]] as const) {
+    const model = summary.torqueModels?.[id];
+    expect(model).toMatchObject({ sampledTicks: 60, jointCount: count });
     const totals = summary.torques?.[id];
     if (!totals) throw Error(`No torque summary for ${id}`);
     expect(Object.keys(totals)).toHaveLength(count);

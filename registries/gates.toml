@@ -1032,7 +1032,7 @@ section = "13.10"
 threshold = "All laws pass on 10⁶ cases each: at most 64 ulp in `f64`; at most 16 ulp in `f32` for single operations. T-01, T-03, T-04 certified (GATE-LEMMA-00)."
 milestone = "M0"
 tier = ["G0:host", "G3:host"]
-controls = ["NC-0454", "NC-0455", "NC-0456"]
+controls = ["NC-0454", "NC-0455", "NC-0456", "NC-0464", "NC-0465", "NC-0466", "NC-0468", "NC-0469", "NC-0470"]
 
 [[gate.part]]
 milestone = "M0"
@@ -4710,8 +4710,8 @@ claim_id = "GATE-ATEL-02"
 section = "28.23"
 threshold = "Each analysis A-01 to A-14 passes its known-answer tests; `design check` finishes in under 2 s at the 95th percentile on templates."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-0463", "NC-0467"]
 
 [[gate.part]]
 milestone = "M1"

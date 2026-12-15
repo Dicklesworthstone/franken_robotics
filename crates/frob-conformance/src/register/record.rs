@@ -430,7 +430,7 @@ pub struct RecordOptions {
     pub evidence: Vec<String>,
     /// Optional delivering bead ID for appending `docs/delivery/logs/<bead>.ndjson`.
     pub bead_id: Option<String>,
-    /// Optional delivering bead log files scanned for `implement` session lines.
+    /// Additional logs to scan alongside the log selected by `bead_id`.
     pub bead_logs: Vec<PathBuf>,
     /// Optional capability paths passed to `git log` when scanning `Frob-Session:` trailers.
     pub delivering_paths: Vec<PathBuf>,
@@ -887,11 +887,27 @@ fn record_gate_with_staging(
             "Export FROB_SESSION=session:<name> from a fresh-context recording session",
         ));
     }
+    // Scan the very bytes we will append to. Publication checks this snapshot
+    // again, so a new implement event cannot slip in between the two steps.
+    let mut implementers = BTreeSet::new();
+    let bead_log = opts
+        .bead_id
+        .as_ref()
+        .map(|bead| {
+            let path = opts
+                .repo_root
+                .join(format!("docs/delivery/logs/{bead}.ndjson"));
+            RecordingWrite::read_log(path, |line| {
+                validate_bead_log_line(line, bead, &mut implementers)
+            })
+        })
+        .transpose()?;
     let implemented_by = compute_implemented_by(
         &opts.repo_root,
         &common_commit,
         &opts.delivering_paths,
         &opts.bead_logs,
+        implementers,
     )?;
     if status == Status::Pass && session_in_implementers(&session, &implemented_by) {
         return Err(RecordRefusal::harness(
@@ -1126,11 +1142,8 @@ fn record_gate_with_staging(
         });
     }
     writes.extend(history_write);
-    let bead_log_path = opts.bead_id.as_ref().map(|bead_id| {
-        opts.repo_root
-            .join(format!("docs/delivery/logs/{bead_id}.ndjson"))
-    });
-    if let Some(path) = &bead_log_path {
+    let bead_log_path = bead_log.as_ref().map(|log| log.path.clone());
+    if let Some(log) = bead_log {
         let line = BeadLogGateRecord {
             schema: BEADLOG_SCHEMA.to_owned(),
             kind: "gate-record".to_owned(),
@@ -1146,11 +1159,7 @@ fn record_gate_with_staging(
         let cb = canon::to_canonical(&line).map_err(|e| {
             RecordRefusal::custom("canon-error", e.to_string(), "Fix bead log fields")
         })?;
-        writes.push(RecordingWrite::append(
-            path.clone(),
-            &[cb.as_str()],
-            validate_bead_log_line,
-        )?);
+        writes.push(log.with_lines(&[cb.as_str()]));
     }
 
     let mut regenerated_files = Vec::new();
@@ -1485,8 +1494,8 @@ fn compute_implemented_by(
     commit: &str,
     delivering_paths: &[PathBuf],
     bead_logs: &[PathBuf],
+    mut sessions: BTreeSet<String>,
 ) -> Result<String, RecordRefusal> {
-    let mut sessions = BTreeSet::new();
     let provenance_refusal = |detail| {
         RecordRefusal::custom(
             "provenance-unavailable",
@@ -1535,25 +1544,21 @@ fn compute_implemented_by(
                 log_path.display()
             ))
         })?;
-        for line in raw.lines() {
+        for (index, line) in raw.lines().enumerate() {
             let t = line.trim();
             if t.is_empty() {
                 continue;
             }
-            if let Ok(doc) = json::admit(t.as_bytes(), &Limits::default()) {
-                let v = doc.value();
-                let is_impl = v.get("kind").and_then(|x| x.as_str()) == Some("implement")
-                    || v.get("action").and_then(|x| x.as_str()) == Some("implement");
-                if is_impl {
-                    for key in ["session", "recorded_by", "actor"] {
-                        if let Some(s) = v.get(key).and_then(|x| x.as_str())
-                            && !s.trim().is_empty()
-                        {
-                            sessions.insert(normalize_session(s.trim()));
-                        }
-                    }
-                }
-            }
+            let invalid = |detail: String| {
+                provenance_refusal(format!(
+                    "invalid bead log `{}` line {}: {detail}",
+                    log_path.display(),
+                    index + 1
+                ))
+            };
+            let doc = json::admit(t.as_bytes(), &Limits::default())
+                .map_err(|e| invalid(e.to_string()))?;
+            collect_implementers(doc.value(), &mut sessions).map_err(invalid)?;
         }
     }
 
@@ -1769,13 +1774,64 @@ struct RecordingWrite {
     after: Vec<u8>,
 }
 
-fn validate_bead_log_line(line: &str) -> Result<(), String> {
-    let document = json::admit(line.as_bytes(), &Limits::default()).map_err(|e| e.to_string())?;
-    let row = document.value();
+// N29a-09 uses event/recorded_by. Explicit provenance logs may also use
+// the earlier kind/action and session/actor spellings.
+fn collect_implementers(
+    row: &json::Json<'_>,
+    sessions: &mut BTreeSet<String>,
+) -> Result<bool, String> {
     if row.as_object().is_none() {
         return Err("expected a bead-log object".to_owned());
     }
     let text = |key| row.get(key).and_then(|field| field.as_str());
+    if !["event", "kind", "action"]
+        .into_iter()
+        .any(|key| text(key) == Some("implement"))
+    {
+        return Ok(false);
+    }
+    if text("event") == Some("implement")
+        && !text("recorded_by").is_some_and(|s| s.starts_with("session:"))
+    {
+        return Err("implementation event lacks its recording session".to_owned());
+    }
+    let mut found = false;
+    for key in ["recorded_by", "session", "actor"] {
+        if let Some(value) = text(key) {
+            let value = value.trim();
+            let id = value.strip_prefix("session:").unwrap_or(value);
+            if id.is_empty() || id.contains(',') || id.contains(char::is_whitespace) {
+                return Err(format!("invalid implementation session in `{key}`"));
+            }
+            sessions.insert(normalize_session(value));
+            found = true;
+        }
+    }
+    if !found {
+        return Err("implementation event lacks its recording session".to_owned());
+    }
+    Ok(true)
+}
+
+fn validate_bead_log_line(
+    line: &str,
+    bead: &str,
+    sessions: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    let document = json::admit(line.as_bytes(), &Limits::default()).map_err(|e| e.to_string())?;
+    let row = document.value();
+    let text = |key| row.get(key).and_then(|field| field.as_str());
+    if collect_implementers(row, sessions)? {
+        if text("event") != Some("implement")
+            || text("bead") != Some(bead)
+            || row.get("receipt").is_some()
+            || row.get("kind").is_some()
+            || row.get("schema").is_some() && text("schema") != Some(BEADLOG_SCHEMA)
+        {
+            return Err(format!("expected an implement event for `{bead}`"));
+        }
+        return Ok(());
+    }
     if text("schema") != Some(BEADLOG_SCHEMA) || text("kind") != Some("gate-record") {
         return Err(format!("expected a `{BEADLOG_SCHEMA}` `gate-record`"));
     }
@@ -1811,6 +1867,13 @@ impl RecordingWrite {
         lines: &[impl AsRef<str>],
         validate_line: impl Fn(&str) -> Result<(), String>,
     ) -> Result<Self, RecordRefusal> {
+        Ok(Self::read_log(path, validate_line)?.with_lines(lines))
+    }
+
+    fn read_log(
+        path: PathBuf,
+        mut validate_line: impl FnMut(&str) -> Result<(), String>,
+    ) -> Result<Self, RecordRefusal> {
         let mut write = Self::replace(path, Vec::new())?;
         write.after = write.before.clone().unwrap_or_default();
         let invalid = |offset, detail| {
@@ -1829,22 +1892,26 @@ impl RecordingWrite {
             }
             offset += line.len();
         }
+        Ok(write)
+    }
+
+    fn with_lines(mut self, lines: &[impl AsRef<str>]) -> Self {
         for line in lines {
             let line = line.as_ref().as_bytes();
-            if write
+            if self
                 .after
                 .split(|&b| b == b'\n')
                 .any(|existing| existing.strip_suffix(b"\r").unwrap_or(existing) == line)
             {
                 continue;
             }
-            if !write.after.is_empty() && !write.after.ends_with(b"\n") {
-                write.after.push(b'\n');
+            if !self.after.is_empty() && !self.after.ends_with(b"\n") {
+                self.after.push(b'\n');
             }
-            write.after.extend_from_slice(line);
-            write.after.push(b'\n');
+            self.after.extend_from_slice(line);
+            self.after.push(b'\n');
         }
-        Ok(write)
+        self
     }
 
     fn changed(&self) -> bool {

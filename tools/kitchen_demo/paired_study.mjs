@@ -41,9 +41,11 @@ export function validatePlan(plan) {
   const {horizon, seeds, hazards, arms, contrasts, primary, secondary, exclusion, statistics, physics} = plan;
   need(Number.isInteger(horizon?.windows) && horizon.windows >= 2 && horizon.windows <= 60, 'horizon.windows 2..60');
   need(horizon.frames_per_window === 16 && horizon.exposure_hz === 8, 'horizon is 16 frames per window at 8 Hz');
-  need(Number.isInteger(seeds?.first) && seeds.first >= 0 && Number.isInteger(seeds.pairs) && seeds.pairs >= 1,
+  need(Number.isInteger(seeds?.first) && seeds.first >= 0 && Number.isInteger(seeds.pairs) && seeds.pairs >= 1 &&
+    seeds.first + seeds.pairs <= 2 ** 32,
     'seeds.first and seeds.pairs');
-  need(Array.isArray(hazards) && hazards.length && hazards.every(h => HAZARDS.includes(h)), 'hazards');
+  need(Array.isArray(hazards) && hazards.length && hazards.every(h => HAZARDS.includes(h)) &&
+    new Set(hazards).size === hazards.length, 'hazards');
   need(Array.isArray(arms) && arms.includes('observe') && arms.every(a => ARMS.includes(a)) && new Set(arms).size === arms.length,
     'arms include observe');
   need(Array.isArray(contrasts) && contrasts.length && contrasts.every(([a, b]) => arms.includes(a) && arms.includes(b) && a !== b),
@@ -61,6 +63,16 @@ export function validatePlan(plan) {
     plan.policy_window.from_frame <= horizon.windows * horizon.frames_per_window, 'policy_window.from_frame');
   need(plan.reality === 'no-claim', 'reality must be no-claim');
   return plan;
+}
+
+/** A batch may split the registered run, never extend it or repeat a world. */
+export function validateBatch(plan, {first, pairs, hazards, robot}) {
+  need(Number.isInteger(first) && Number.isInteger(pairs) && pairs >= 1 &&
+    first >= plan.seeds.first && first + pairs <= plan.seeds.first + plan.seeds.pairs,
+    'batch outside the planned seed range');
+  need(hazards.length > 0 && hazards.every(h => plan.hazards.includes(h)) &&
+    new Set(hazards).size === hazards.length, 'batch requires distinct planned hazards');
+  need(robot === plan.robot, 'batch must use the planned robot');
 }
 
 /** Metrics named by the plan, primary first. */
@@ -191,6 +203,21 @@ export function episodeDigest(episode) {
     predictions: predictions.map(({latencyMs, ...p}) => p), ticks}));
 }
 
+/** Match an archived episode to its included arm, re-scoring the original
+ * exposures and contact ticks over the plan's window. Timing is incidental. */
+export function verifyEpisode(episode, row, policy, plan) {
+  const arm = row.arms[policy], key = row.hazard + '/' + row.seed + '/' + policy;
+  check(episode.hazard === row.hazard && episode.seed === row.seed && episode.policy === policy &&
+    episode.physics === plan.physics, 'wrong episode for ' + key);
+  check(episode.firstClipSha256 === arm.firstClipSha256 && episode.predictions[0]?.clipSha256 === arm.firstClipSha256,
+    'first clip differs for ' + key);
+  check(episode.digest === arm.digest && episodeDigest(episode) === arm.digest, 'episode digest for ' + key);
+  const metrics = episodeMetrics({...episode, fromFrame: plan.policy_window.from_frame,
+    contactSource: plan.physics === 'world' ? 'world-bumper-per-tick' : 'planar-pgs-pre-acceptance'});
+  check(canonical(metrics) === canonical(episode.metrics) && canonical(metrics) === canonical(arm.metrics),
+    'episode metrics for ' + key);
+}
+
 /** One row per pair: each arm's metrics and the planned contrasts' differences. */
 export function pairRow({hazard, seed, index, arms, factor}, plan) {
   const metrics = planMetrics(plan), differences = {};
@@ -245,7 +272,10 @@ export function falsifier(summary, plan, minimumN = 10) {
     .map(({group, contrast, metric, mean, ci}) => ({group, contrast, metric, mean, ci}));
   const sized = cells.filter(c => c.n >= minimumN && c.contrast === primary);
   const detected = excludesZero.filter(c => c.contrast === primary);
-  const allSized = Object.values(summary).every(s => s.included >= minimumN);
+  // An included row may still lack a measurement. Count usable pairs per metric.
+  const groups = Object.values(summary);
+  const allSized = groups.length > 0 && groups.every(s => s.included >= minimumN &&
+    planMetrics(plan).every(m => s.contrasts[primary]?.[m]?.n >= minimumN));
   return {minimum_n: minimumN, contrast: primary, every_group_sized: allSized, detected,
     calibration: excludesZero.filter(c => c.contrast !== primary),
     verdict: !allSized ? 'not evaluated: fewer than ' + minimumN + ' included pairs in a group'
@@ -344,35 +374,54 @@ export function validateReport(report) {
   check(typeof report.physics?.backend === 'string' && typeof report.physics.peers === 'string' &&
     report.physics.name === report.plan.plan.physics, 'physics backend, as the plan names it');
   check(Array.isArray(report.pairs) && Array.isArray(report.exclusions), 'pairs and exclusions');
-  const metrics = planMetrics(report.plan.plan);
+  const plan = report.plan.plan, metrics = planMetrics(plan);
+  const seen = new Set(), exclusions = new Map();
+  check(report.pairs.length > 0, 'empty report');
   for (const row of report.pairs) {
-    check(Number.isInteger(row.seed) && HAZARDS.includes(row.hazard), 'pair seed and hazard');
+    const key = row.hazard + '/' + row.seed;
+    check(Number.isInteger(row.seed) && row.seed >= plan.seeds.first && row.seed < plan.seeds.first + plan.seeds.pairs &&
+      plan.hazards.includes(row.hazard), 'unregistered pair ' + key);
+    check(!seen.has(key), 'duplicate pair ' + key);
+    seen.add(key);
     if (row.status === 'excluded') {
-      check(typeof row.reason === 'string' && row.reason.length > 0, 'exclusion reason');
-      check(report.exclusions.some(e => e.seed === row.seed && e.hazard === row.hazard), 'excluded pair listed');
+      check(typeof row.reason === 'string' && row.reason.startsWith('Excluded patrol seed ' + row.seed + ': ') &&
+        /^Excluded patrol seed \d+: \S+ obstructed at tick zero$/.test(row.reason) && !row.arms && !row.differences,
+        'exclusion reason for ' + key);
+      exclusions.set(key, row);
       continue;
     }
     check(row.status === 'included', 'pair status');
     const shas = new Set();
-    for (const arm of report.plan.plan.arms) {
-      const a = row.arms[arm];
-      check(a && /^[a-f0-9]{64}$/.test(a.firstClipSha256) && /^[a-f0-9]{64}$/.test(a.digest), arm + ' clip and digest');
+    for (const arm of plan.arms) {
+      const a = row.arms?.[arm];
+      check(a && typeof a.firstClipSha256 === 'string' && /^[a-f0-9]{64}$/.test(a.firstClipSha256) &&
+        typeof a.digest === 'string' && /^[a-f0-9]{64}$/.test(a.digest), arm + ' clip and digest');
       check(a.seed === row.seed, arm + ' seed');
-      for (const m of metrics) check(a.metrics[m] === null || finite(a.metrics[m]), arm + ' metric ' + m);
+      check(canonical(a.initial) === canonical(row.arms.observe?.initial), arm + ' initial state');
+      if (a.initial) {
+        const world = a.initial.patrol_world;
+        const hazard = row.hazard === 'door' ? world?.door : row.hazard;
+        check(world?.seed === row.seed && hazard &&
+          canonical(world.active_hazards) === canonical(hazard === 'none' ? [] : [hazard]), arm + ' patrol world');
+      }
+      check(a.policy === undefined || a.policy === arm, arm + ' policy');
+      check(a.predictions === undefined || a.predictions?.[0]?.clipSha256 === a.firstClipSha256, arm + ' first prediction');
+      for (const m of metrics) check(a.metrics?.[m] === null || finite(a.metrics?.[m]), arm + ' metric ' + m);
       shas.add(a.firstClipSha256);
     }
     check(shas.size === 1, 'every arm sees the same first clip');
+    check(canonical(row.differences) === canonical(pairRow(row, plan).differences), 'inconsistent contrasts for ' + key);
   }
-  check(report.summary && typeof report.summary === 'object', 'summary');
-  for (const s of Object.values(report.summary)) {
-    for (const [a, b] of report.plan.plan.contrasts) {
-      for (const m of metrics) {
-        const st = s.contrasts[a + '_minus_' + b]?.[m];
-        check(st && Number.isInteger(st.n) && st.sign && (st.n === 0 || (Array.isArray(st.ci) && st.ci[0] <= st.ci[1])),
-          'statistics for ' + a + '-' + b + ' ' + m);
-      }
-    }
+  for (const e of report.exclusions) {
+    const key = e.hazard + '/' + e.seed, row = exclusions.get(key);
+    check(row && row.seed === e.seed && row.reason === e.reason, 'unmatched exclusion ' + key);
+    exclusions.delete(key);
   }
-  check(typeof report.falsifier?.verdict === 'string', 'falsifier verdict');
+  check(exclusions.size === 0, 'excluded pair not listed');
+  // Merges consume the stored differences. Reproduce those and all deterministic
+  // statistics before trusting any of the supplied results.
+  const summary = summarize(report.pairs, plan);
+  check(canonical(report.summary) === canonical(summary), 'summary differs from paired observations');
+  check(canonical(report.falsifier) === canonical(falsifier(summary, plan)), 'inconsistent falsifier verdict');
   return report;
 }

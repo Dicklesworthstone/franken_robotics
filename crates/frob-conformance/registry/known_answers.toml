@@ -666,7 +666,7 @@ truth = { kind = "text", value = "Mobility 1, Grübler–Kutzbach count 0" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Use only the count and compare to the exact constraint Jacobian rank", nc = [] }
+control = { text = "Use only the count and compare to the exact constraint Jacobian rank", nc = ["NC-0463"] }
 derivation = "docs/derivations/sarrus.md"
 label = "DESIGN"
 due = "M1"
@@ -684,7 +684,7 @@ truth = { kind = "text", value = "Rank test gives mobility 1, count gives -2" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Report the count alone", nc = [] }
+control = { text = "Report the count alone", nc = ["NC-0463", "NC-0467"] }
 derivation = "docs/derivations/bennett.md"
 label = "DESIGN"
 due = "M1"
@@ -702,7 +702,7 @@ truth = { kind = "text", value = "Closed spans give one of twelve connected subg
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Drop the linear bracket term and falsely classify rotation about x and translation along y as cylindrical", nc = [] }
+control = { text = "Drop the linear bracket term and falsely classify rotation about x and translation along y as cylindrical", nc = ["NC-0464"] }
 derivation = "docs/derivations/screw-basis.md"
 label = "DESIGN"
 due = "M1"

@@ -744,6 +744,19 @@ pub struct FrequentDirectionsSketch {
     buffer: Vec<Vec<f64>>,
     total_samples: usize,
     cumulative_shrink_sq: f64,
+    row_digest: Blake3,
+}
+
+// Bind the certificate to the ordered stream, independent of batch boundaries.
+// Only the numerical rows enter the sketch, not the bank's batch labels.
+fn extend_sketch_digest(previous: Blake3, row: &[f64]) -> Blake3 {
+    let mut hash = BlobHasher::new();
+    hash.update(b"frob.sketch.row/1\0");
+    hash.update(previous.as_bytes());
+    for &value in row {
+        hash_scalar(&mut hash, value);
+    }
+    hash.finalize()
 }
 
 impl FrequentDirectionsSketch {
@@ -763,6 +776,7 @@ impl FrequentDirectionsSketch {
             buffer: Vec::with_capacity(sketch_rows.saturating_mul(2)),
             total_samples: 0,
             cumulative_shrink_sq: 0.0,
+            row_digest: Blake3::from_bytes([0; 32]),
         })
     }
 
@@ -820,11 +834,19 @@ impl FrequentDirectionsSketch {
             }
         }
         let trigger = self.sketch_rows.saturating_mul(2);
+        // A failed factorization must not leave a partial stream or certificate.
+        let before = (rows.len() >= trigger - self.buffer.len()).then(|| self.clone());
         for row in rows {
             self.buffer.push(row.clone());
             self.total_samples += 1;
-            if self.buffer.len() >= trigger {
-                self.compress()?;
+            self.row_digest = extend_sketch_digest(self.row_digest, row);
+            if self.buffer.len() >= trigger
+                && let Err(error) = self.compress()
+            {
+                if let Some(snapshot) = before {
+                    *self = snapshot;
+                }
+                return Err(error);
             }
         }
         Ok(())
@@ -846,19 +868,17 @@ impl FrequentDirectionsSketch {
         let svd = thin_svd(&mat)?;
         let k = svd.s.len();
 
-        let (keep, delta_sq) = if k > self.sketch_rows {
-            let s_cut = svd.s[self.sketch_rows];
-            let d_sq = s_cut * s_cut;
-            if !d_sq.is_finite() {
-                return Err(WeightsError::NonFinite {
-                    context: "FrequentDirectionsSketch::compress shrink delta".to_owned(),
-                });
-            }
-            self.cumulative_shrink_sq += d_sq;
-            (self.sketch_rows, d_sq)
-        } else {
-            (k, 0.0)
-        };
+        // Singular values are descending. The ell-th (one-based) is itself
+        // shrunk to zero, even when the input has exactly ell columns.
+        let keep = k.min(self.sketch_rows - 1);
+        let cutoff = svd.s.get(self.sketch_rows - 1).copied().unwrap_or(0.0);
+        let delta_sq = cutoff * cutoff;
+        let cumulative = self.cumulative_shrink_sq + delta_sq;
+        if !cumulative.is_finite() || svd.s.iter().any(|s| !(s * s).is_finite()) {
+            return Err(WeightsError::NonFinite {
+                context: "FrequentDirectionsSketch::compress squared singular values".to_owned(),
+            });
+        }
 
         let mut next = Vec::with_capacity(self.sketch_rows.saturating_mul(2));
         for i in 0..keep {
@@ -871,6 +891,7 @@ impl FrequentDirectionsSketch {
             let scaled: Vec<f64> = v_row.iter().map(|&v| s_new * v).collect();
             next.push(scaled);
         }
+        self.cumulative_shrink_sq = cumulative;
         self.buffer = next;
         Ok(())
     }
@@ -929,12 +950,30 @@ impl FrequentDirectionsSketch {
             });
         }
 
-        let spectral_error_bound = self.spectral_error_bound();
-        let max_anchor_norm = bank
-            .samples()
-            .iter()
-            .map(|z| z.iter().copied().fold(0.0_f64, f64::hypot))
-            .fold(0.0_f64, f64::max);
+        let mut observed = Blake3::from_bytes([0; 32]);
+        let mut max_anchor_norm = 0.0_f64;
+        for row in bank.samples() {
+            observed = extend_sketch_digest(observed, row);
+            max_anchor_norm = max_anchor_norm.max(row.iter().copied().fold(0.0_f64, f64::hypot));
+        }
+        if self.row_digest != observed {
+            return Err(WeightsError::DigestMismatch {
+                context: "FrequentDirectionsSketch protected rows".to_owned(),
+                expected: self.row_digest.to_hex(),
+                observed: observed.to_hex(),
+            });
+        }
+        // Finish the partial block for projection, without changing how later
+        // pushes are grouped if the caller keeps streaming.
+        let mut compact;
+        let sketch = if self.buffer.len() > self.sketch_rows {
+            compact = self.clone();
+            compact.compress()?;
+            &compact
+        } else {
+            self
+        };
+        let spectral_error_bound = sketch.spectral_error_bound();
         let delta_frob = delta_w.frobenius_norm();
         let uncertainty = spectral_error_bound.sqrt() * delta_frob * max_anchor_norm;
         if !uncertainty.is_finite() {
@@ -962,12 +1001,12 @@ impl FrequentDirectionsSketch {
             });
         }
 
-        let projected = if self.buffer.is_empty() {
+        let projected = if sketch.buffer.is_empty() {
             delta_w.clone()
-        } else if self.buffer.len() < self.dim {
+        } else if sketch.buffer.len() < self.dim {
             let dual = DualWoodburyProjector::from_wide_rows(
                 self.dim,
-                &self.buffer,
+                &sketch.buffer,
                 self.total_samples as f64,
                 lambda,
                 hard_zero_tol,
@@ -975,7 +1014,7 @@ impl FrequentDirectionsSketch {
             )?;
             dual.project(delta_w)?
         } else {
-            let cov = self.covariance_matrix()?;
+            let cov = sketch.covariance_matrix()?;
             let dense = TikhonovProjector::from_covariance(&cov, lambda, hard_zero_tol)?;
             dense.project(delta_w)?
         };
@@ -1664,11 +1703,55 @@ mod tests {
     }
 
     #[test]
-    fn frequent_directions_satisfies_exact_psd_residual_bound_and_low_rank_exactness() {
-        let d = 24usize;
-        let n = 120usize;
-        let ell = 6usize;
+    fn frequent_directions_shrinks_at_ell_and_binds_the_ordered_stream() {
+        // sigma = (3, 2), ell = 2. The old ell+1 lookup left both rows
+        // unchanged and claimed zero residual on this stream.
+        let rows = vec![vec![3.0, 0.0], vec![0.0, 2.0], vec![0.0; 2], vec![0.0; 2]];
+        let mut bank = AnchorBank::new(2);
+        bank.push_batch("all", &rows).unwrap();
+        let mut sketch = FrequentDirectionsSketch::new(2, 2).unwrap();
+        sketch.push_batch(&rows[..3]).unwrap();
+        let mut prefix = AnchorBank::new(2);
+        prefix.push_batch("prefix", &rows[..3]).unwrap();
+        let delta = Matrix::identity(2);
+        let cert = sketch
+            .project_certified(&delta, &prefix, 0.01, 1e-12, 1.0)
+            .unwrap();
+        assert!(cert.fell_back_to_exact);
+        assert_eq!(cert.spectral_error_bound, 4.0 / 3.0);
+        assert_eq!(sketch.buffered_rows(), &rows[..3]);
+        sketch.push_batch(&rows[3..]).unwrap();
+        let direct = FrequentDirectionsSketch::from_anchor_bank(&bank, 2).unwrap();
+        assert_eq!(sketch, direct);
+        assert_eq!(sketch.buffered_rows().len(), 1);
+        assert_eq!(sketch.spectral_error_bound(), 1.0);
+        let covariance = sketch.covariance_matrix().unwrap();
+        assert!((covariance.get(0, 0) - 1.25).abs() < 1e-14);
+        assert_eq!(covariance.get(1, 1), 0.0);
+        let mut other = AnchorBank::new(2);
+        other.push_batch("all", &vec![vec![3.0, 0.0]; 4]).unwrap();
+        for wrong in [&prefix, &other] {
+            assert!(matches!(
+                sketch.project_certified(&delta, wrong, 0.01, 1e-12, 100.0),
+                Err(WeightsError::DigestMismatch { .. })
+            ));
+        }
+        let huge = vec![f64::MAX, 0.0];
+        assert!(
+            sketch
+                .push_batch(&[huge, vec![0.0; 2], vec![0.0; 2]])
+                .is_err()
+        );
+        assert_eq!(sketch, direct);
+    }
 
+    #[test]
+    fn frequent_directions_satisfies_exact_psd_residual_bound_and_low_rank_exactness() {
+        check_sketch_residual(120, 24, 6);
+        check_sketch_residual(200, 32, 8);
+    }
+
+    fn check_sketch_residual(n: usize, d: usize, ell: usize) {
         // Case 1: Full-rank stream -> verify exact Loewner inequality
         // 0 <= eig(C_0 - C_sketch) <= spectral_error_bound() for ALL eigenvalues!
         let mut bank = AnchorBank::new(d);
@@ -1698,7 +1781,7 @@ mod tests {
         let frob_sq: f64 = rows.iter().flatten().map(|v| v * v).sum();
         assert!(bound <= frob_sq / ((n * ell) as f64) + 1e-11);
 
-        // Case 2: True low-rank stream (rank 4 <= ell = 6) -> exact zero error!
+        // Case 2: true low-rank stream (rank 4 < ell).
         let basis: Vec<Vec<f64>> = (0..4).map(|b| det_vec(60_000 + b as u64, d)).collect();
         let mut low_rank_rows = Vec::with_capacity(n);
         for i in 0..n {
@@ -1715,7 +1798,7 @@ mod tests {
         low_bank.push_batch("low_rank", &low_rank_rows).unwrap();
         let low_sketch = FrequentDirectionsSketch::from_anchor_bank(&low_bank, ell).unwrap();
         assert!(
-            low_sketch.spectral_error_bound() <= 1e-13,
+            low_sketch.spectral_error_bound() <= 1e-14,
             "low-rank stream should have ~0 shrink bound, got {}",
             low_sketch.spectral_error_bound()
         );
@@ -1724,12 +1807,27 @@ mod tests {
             .project_certified(&dw, &low_bank, 1e-3, 1e-12, 1.0)
             .unwrap();
         assert!(!cert.fell_back_to_exact);
-        let exact = DualWoodburyProjector::from_anchor_bank(&low_bank, 1e-3, 1e-12)
+        let exact = TikhonovProjector::from_anchor_bank(&low_bank, 1e-3, 1e-12)
             .unwrap()
             .project(&dw)
             .unwrap();
         let diff = cert.projected.sub(&exact).unwrap().frobenius_norm();
-        assert!(diff <= 1e-10 * (1.0 + dw.frobenius_norm()), "diff={diff}");
+        assert!(diff <= 1e-11, "diff={diff}");
+        let mut streamed = FrequentDirectionsSketch::new(d, ell).unwrap();
+        for batch in low_rank_rows.chunks(11) {
+            streamed.push_batch(batch).unwrap();
+        }
+        let again = streamed
+            .project_certified(&dw, &low_bank, 1e-3, 1e-12, 1.0)
+            .unwrap();
+        assert_eq!(cert, again);
+        assert!(
+            cert.projected
+                .data
+                .iter()
+                .zip(&again.projected.data)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
     }
 
     #[test]

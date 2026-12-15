@@ -1702,6 +1702,34 @@ pub fn max_pairwise_cosine_overlap(patches: &[WeightPatch]) -> Result<f64, Weigh
     check_pairwise_overlap(patches, 1.0)
 }
 
+// Normalize before multiplying. The Gram entry and product of the norms
+// can both underflow for two small but perfectly parallel edits.
+fn absolute_cosine(
+    name: &str,
+    a: &[f64],
+    b: &[f64],
+    na: f64,
+    nb: f64,
+) -> Result<f64, WeightsError> {
+    if na.is_finite() && nb.is_finite() {
+        if na == 0.0 || nb == 0.0 {
+            return Ok(0.0);
+        }
+        let cos = a
+            .iter()
+            .zip(b)
+            .map(|(x, y)| (x / na) * (y / nb))
+            .sum::<f64>()
+            .abs();
+        if cos.is_finite() {
+            return Ok(cos.min(1.0));
+        }
+    }
+    Err(WeightsError::NonFinite {
+        context: format!("compose_patches cosine for `{name}`"),
+    })
+}
+
 fn check_pairwise_overlap(patches: &[WeightPatch], threshold: f64) -> Result<f64, WeightsError> {
     let mut worst = 0.0_f64;
     for i in 0..patches.len() {
@@ -1715,38 +1743,17 @@ fn check_pairwise_overlap(patches: &[WeightPatch], threshold: f64) -> Result<f64
                             observed: sj.clone(),
                         });
                     }
-                    // Normalize before multiplying. Squaring a small edit can
-                    // otherwise make two parallel, nonzero edits look disjoint.
                     let ni = di.iter().copied().fold(0.0_f64, f64::hypot);
                     let nj = dj.iter().copied().fold(0.0_f64, f64::hypot);
-                    if !ni.is_finite() || !nj.is_finite() {
-                        return Err(WeightsError::NonFinite {
-                            context: format!("compose_patches overlap for `{name}`"),
+                    let cos = absolute_cosine(name, di, dj, ni, nj)?;
+                    if cos > threshold {
+                        return Err(WeightsError::PatchConflictDetected {
+                            tensor: name.clone(),
+                            cosine_overlap: cos,
+                            threshold,
                         });
                     }
-                    if ni > 0.0 && nj > 0.0 {
-                        let raw_cos = di
-                            .iter()
-                            .zip(dj)
-                            .map(|(a, b)| (a / ni) * (b / nj))
-                            .sum::<f64>()
-                            .abs();
-                        if !raw_cos.is_finite() {
-                            return Err(WeightsError::NonFinite {
-                                context: format!("compose_patches cosine for `{name}`"),
-                            });
-                        }
-                        // Clamp IEEE-754 rounding overshoot (e.g. 1.0 + 2e-16 on parallel vectors) to 1.0.
-                        let cos = raw_cos.min(1.0);
-                        if cos > threshold {
-                            return Err(WeightsError::PatchConflictDetected {
-                                tensor: name.clone(),
-                                cosine_overlap: cos,
-                                threshold,
-                            });
-                        }
-                        worst = worst.max(cos);
-                    }
+                    worst = worst.max(cos);
                 }
             }
             for name in patches[i].appended_tensors.keys() {
@@ -1857,6 +1864,38 @@ pub fn compose_patches_with_bank(
         .iter()
         .filter_map(|p| p.anchor_limit)
         .reduce(f64::min);
+    let conflict = |err| match err {
+        WeightsError::AnchorLeakageExceeded { observed, required } => {
+            WeightsError::AnchorConflict {
+                index: patches.len() - 1,
+                observed,
+                required,
+            }
+        }
+        other => other,
+    };
+    // Three or more individually admissible edits can reinforce along a
+    // protected direction. Use the bound to decide when to measure the sum
+    // before allocating the checkpoint. A loose upper bound alone cannot
+    // reject a stack. Nonlinear slots must still be evaluated jointly below.
+    if let (Some(bank), Some(limit)) = (bank, anchor_limit)
+        && patches.len() >= 3
+        && combined_appends.is_empty()
+        && combined_deltas.len() == 1
+        && let Some((shape, _, delta)) = combined_deltas.values().next()
+        && let [rows, cols] = shape.as_slice()
+        && *cols == bank.dim
+    {
+        let audit = audit_patch_stack_interference(patches, Some(bank))?;
+        if audit
+            .certified_spectral_leakage_bound
+            .is_some_and(|upper| upper > limit)
+        {
+            let requested = Matrix::from_vec(*rows, *cols, delta.clone())?;
+            bank.check_linear_leakage(&requested, limit)
+                .map_err(conflict)?;
+        }
+    }
     let applied = apply_deltas(parent, &combined_deltas, &combined_appends)?;
     let composed = applied.checkpoint;
     let patched_id = composed.compute_weight_id();
@@ -1882,16 +1921,7 @@ pub fn compose_patches_with_bank(
     if let (Some(bank), Some(limit)) = (bank, anchor_limit) {
         summary.max_anchor_leakage = summary
             .combined_leakage(parent, &composed, bank, limit)
-            .map_err(|err| match err {
-                WeightsError::AnchorLeakageExceeded { observed, required } => {
-                    WeightsError::AnchorConflict {
-                        index: patches.len() - 1,
-                        observed,
-                        required,
-                    }
-                }
-                other => other,
-            })?;
+            .map_err(conflict)?;
     }
     Ok((composed, summary))
 }
@@ -2090,11 +2120,8 @@ pub struct StackInterferenceReport {
 }
 
 fn reshape_delta_matrix(shape: &[usize], data: &[f64]) -> Result<Matrix, WeightsError> {
-    if data.is_empty() {
-        return Ok(Matrix::zeros(0, 0));
-    }
     let (rows, cols) = match shape {
-        [] => (1, data.len()),
+        [] => (1, 1),
         [c] => (1, *c),
         [r, rest @ ..] => {
             let mut cols = 1usize;
@@ -2111,6 +2138,25 @@ fn reshape_delta_matrix(shape: &[usize], data: &[f64]) -> Result<Matrix, Weights
         }
     };
     Matrix::from_vec(rows, cols, data.to_vec())
+}
+
+fn delta_spectral_norm(mut matrix: Matrix) -> Result<f64, WeightsError> {
+    let scale = matrix.data.iter().map(|x| x.abs()).fold(0.0_f64, f64::max);
+    if scale == 0.0 {
+        return Ok(0.0);
+    }
+    // Jacobi forms squared column lengths. Scale first so that, for
+    // example, a 1e-200 edit cannot be certified as the zero operator.
+    for value in &mut matrix.data {
+        *value /= scale;
+    }
+    let norm = spectral_norm_2(&matrix)? * scale;
+    if !norm.is_finite() {
+        return Err(WeightsError::NonFinite {
+            context: "stack spectral norm".to_owned(),
+        });
+    }
+    Ok(norm)
 }
 
 /// Perform a deterministic pre-merge operator-norm and Gram-matrix interference audit across
@@ -2175,7 +2221,7 @@ pub fn audit_patch_stack_interference(
         for &(pidx, data) in &entries {
             patch_indices.push(pidx);
             let mat = reshape_delta_matrix(&shape, data)?;
-            let spec = spectral_norm_2(&mat)?;
+            let spec = delta_spectral_norm(mat)?;
             let frob = data.iter().copied().fold(0.0_f64, f64::hypot);
             per_patch_spectral_norms.push(spec);
             per_patch_frobenius_norms.push(frob);
@@ -2204,16 +2250,14 @@ pub fn audit_patch_stack_interference(
                 gram.set(b, a, dot);
                 if a != b {
                     net_cross_energy += 2.0 * dot;
-                    if fa > 0.0 && fb > 0.0 {
-                        let cos = (dot.abs() / (fa * fb)).min(1.0);
-                        max_pairwise_cosine = max_pairwise_cosine.max(cos);
-                    }
+                    let cos = absolute_cosine(&tensor, da, db, fa, fb)?;
+                    max_pairwise_cosine = max_pairwise_cosine.max(cos);
                 }
             }
         }
 
         let combined_mat = reshape_delta_matrix(&shape, &sum_delta)?;
-        let combined_spectral_norm = spectral_norm_2(&combined_mat)?;
+        let combined_spectral_norm = delta_spectral_norm(combined_mat)?;
         let combined_frobenius_norm = sum_delta.iter().copied().fold(0.0_f64, f64::hypot);
         let spectral_alignment_ratio = if triangle_spectral_bound > 0.0 {
             (combined_spectral_norm / triangle_spectral_bound).min(1.0)
@@ -2249,6 +2293,11 @@ pub fn audit_patch_stack_interference(
         max_combined_spectral_norm * max_z
     });
 
+    if certified_spectral_leakage_bound.is_some_and(|bound| !bound.is_finite()) {
+        return Err(WeightsError::NonFinite {
+            context: "stack spectral leakage bound".to_owned(),
+        });
+    }
     Ok(StackInterferenceReport {
         patch_count: patches.len(),
         per_tensor,
@@ -2746,6 +2795,28 @@ mod tests {
                 .unwrap();
         assert_eq!(report.per_tensor.len(), 1);
         let t = &report.per_tensor[0];
+        // Each nonzero row has length sqrt(.05^2 + .1^2); the sum is
+        // [.15, .1, .1, .1]. These rank-one norms are independent of SVD.
+        let individual = 0.05_f64.hypot(0.1);
+        let combined = 0.0525_f64.sqrt();
+        assert!((t.combined_spectral_norm - combined).abs() < 1e-13);
+        assert!((t.spectral_alignment_ratio - combined / (3.0 * individual)).abs() < 1e-13);
+        assert!((t.net_cross_energy - 0.015).abs() < 1e-13);
+        for i in 0..3 {
+            assert!((t.per_patch_spectral_norms[i] - individual).abs() < 1e-13);
+            for j in 0..3 {
+                let expected = if i == j { 0.0125 } else { 0.0025 };
+                assert!((t.gram_matrix.get(i, j) - expected).abs() < 1e-13);
+            }
+        }
+        let repeat =
+            audit_patch_stack_interference(&[p1.clone(), p2.clone(), p3.clone()], Some(&bank))
+                .unwrap();
+        assert_eq!(report, repeat);
+        assert_eq!(
+            t.combined_spectral_norm.to_bits(),
+            repeat.per_tensor[0].combined_spectral_norm.to_bits()
+        );
         assert!(t.max_pairwise_cosine <= 0.21);
         assert!(
             t.net_cross_energy > 0.0,
@@ -2769,6 +2840,19 @@ mod tests {
         assert!(actual_leak <= bound + 1e-12);
         assert!(actual_leak > 0.14);
 
+        let mut tiny = p1.clone();
+        let (_, _, delta) = tiny.tensor_deltas.get_mut("head.w").unwrap();
+        delta.fill(0.0);
+        delta[0] = 1e-200;
+        let pair = [tiny.clone(), tiny];
+        let small = audit_patch_stack_interference(&pair, Some(&bank)).unwrap();
+        assert_eq!(small.per_tensor[0].max_pairwise_cosine, 1.0);
+        assert_eq!(
+            small.per_tensor[0].max_pairwise_cosine,
+            max_pairwise_cosine_overlap(&pair).unwrap()
+        );
+        assert_eq!(small.certified_spectral_leakage_bound, Some(2e-200));
+
         // Destructive cancellation: p1 + (-p1) => combined_spectral_norm ~ 0, net_cross_energy < 0!
         let p_neg = mk_rank1([-0.5, -1.0, 0.0, 0.0]);
         let cancel = audit_patch_stack_interference(&[p1, p_neg], None).unwrap();
@@ -2776,5 +2860,59 @@ mod tests {
         assert!(tc.combined_spectral_norm < 1e-12);
         assert!(tc.spectral_alignment_ratio < 1e-12);
         assert!(tc.net_cross_energy < 0.0);
+    }
+
+    #[test]
+    fn measured_stack_checks_reinforcement_without_rejecting_a_loose_bound() {
+        let parent = SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors: [(
+                "w".to_owned(),
+                TensorData::from_f64(vec![1, 4], &[0.0; 4], TensorDtype::F64).unwrap(),
+            )]
+            .into(),
+        };
+        let mut bank = AnchorBank::new(4);
+        bank.push_batch("shared", &[vec![1.0, 0.0, 0.0, 0.0]])
+            .unwrap();
+        let stack = |limit| {
+            let ctx = PatchContext {
+                target_scope: EditTargetScope::ActionHead,
+                kill_wsp_brick_active: false,
+                anchor_bank: Some(&bank),
+                tikhonov_lambda: 1.0,
+                max_anchor_leakage: limit,
+                symmetry: None,
+                dormancy_receipt: None,
+                cosmetic_failure_twins: None,
+                physical_safe_twins: None,
+                min_cosmetic_margin: 0.05,
+            };
+            [1, 2, 3].map(|column| {
+                let mut v = vec![0.5, 0.0, 0.0, 0.0];
+                v[column] = 1.0;
+                let op = SurgicalOperator::RankKCausalEdit {
+                    tensor: "w".to_owned(),
+                    u: Matrix::identity(1),
+                    sigma: vec![0.1],
+                    v: Matrix::from_vec(4, 1, v).unwrap(),
+                };
+                apply_surgical_patch(&parent, &op, &ctx).unwrap().1
+            })
+        };
+        let strict = stack(0.05);
+        assert!(max_pairwise_cosine_overlap(&strict).unwrap() < 0.25);
+        assert!(matches!(
+            compose_patches_with_bank(&parent, &strict, 0.25, Some(&bank)),
+            Err(WeightsError::AnchorConflict { index: 2, observed, required })
+            if (observed - 0.075).abs() < 1e-13 && required == 0.05
+        ));
+        let allowed = stack(0.08);
+        let audit = audit_patch_stack_interference(&allowed, Some(&bank)).unwrap();
+        assert!(audit.certified_spectral_leakage_bound.unwrap() > 0.08);
+        let (written, summary) =
+            compose_patches_with_bank(&parent, &allowed, 0.25, Some(&bank)).unwrap();
+        assert!((summary.max_anchor_leakage - 0.075).abs() < 1e-13);
+        assert!((written.tensors["w"].to_f64_vec().unwrap()[0] - 0.075).abs() < 1e-13);
     }
 }

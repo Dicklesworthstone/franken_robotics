@@ -13,6 +13,7 @@
 //! Run as:
 //! - `cargo test -p frob-conformance --test g0_doctrine -- d2 --nocapture`
 //! - `cargo test -p frob-conformance --test g0_doctrine -- d6 d10 d17 --nocapture`
+//!
 //! Honors `FROB_LINT_ROOT=<dir>` for scratch-tree defect planting and
 //! `FROB_MILESTONE=M<n>` for milestone evaluation (`N10a-01` §7, `N10a-02`, `NAB-02`).
 //! Never deletes files or directories (COMMON.md 9b).
@@ -995,6 +996,7 @@ mod doctrine_funding_tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn synthetic_pilot_toml(
         id: &str,
         tier: &str,
@@ -1868,7 +1870,7 @@ retired_when = ""
         // Pre-freeze `status = "registered"` placeholder with empty `protocol.frozen` loads,
         // whereas a `running` pilot with empty `protocol.frozen` fails naming `protocol.frozen`.
         let pre_freeze = parse_synthetic_pilots(&synthetic_pilot_toml(
-            "PILOT-SYNTH-PRE",
+            "PILOT-SYNTH-02",
             "F",
             "registered",
             "",
@@ -1882,7 +1884,7 @@ retired_when = ""
         assert!(check_pilot_records(&pre_freeze, None, None).is_empty());
 
         let running_unfrozen = parse_synthetic_pilots(&synthetic_pilot_toml(
-            "PILOT-SYNTH-RUN",
+            "PILOT-SYNTH-03",
             "F",
             "running",
             "",
@@ -1900,6 +1902,47 @@ retired_when = ""
                 .any(|f| f.reason == DoctrineReason::D10PilotFieldMissing
                     && f.field == "protocol.frozen"),
             "running pilot missing protocol.frozen must fail: {unfrozen_findings:?}"
+        );
+
+        // Registered `KILL-*` rows live in `GateRegistry::is_kill_gate`, not `GateRegistry::get`.
+        // Valid kill gates pass, whereas an unregistered kill gate is rejected as unknown.
+        let gates = GateRegistry::load(&real_workspace_root()).expect("load registries/gates.toml");
+        let known_kill = parse_synthetic_pilots(&synthetic_pilot_toml(
+            "PILOT-SYNTH-04",
+            "F",
+            "registered",
+            "2026-12-01",
+            "0001",
+            "1.5x",
+            "KILL-EXPOSURE",
+            "abc12345",
+            "gain below 1.2x",
+            "",
+        ));
+        assert!(
+            check_pilot_records(&known_kill, None, Some(&gates)).is_empty(),
+            "registered kill gate KILL-EXPOSURE must be accepted"
+        );
+
+        let unknown_kill = parse_synthetic_pilots(&synthetic_pilot_toml(
+            "PILOT-SYNTH-05",
+            "F",
+            "registered",
+            "2026-12-01",
+            "0001",
+            "1.5x",
+            "KILL-NONEXISTENT-99",
+            "abc12345",
+            "gain below 1.2x",
+            "",
+        ));
+        let unknown_kill_findings = check_pilot_records(&unknown_kill, None, Some(&gates));
+        assert!(
+            unknown_kill_findings
+                .iter()
+                .any(|f| f.reason == DoctrineReason::D10UnknownKillGate
+                    && f.field == "fallback.kill_gate"),
+            "unknown kill gate must fail with D10UnknownKillGate: {unknown_kill_findings:?}"
         );
     }
 
@@ -2248,15 +2291,15 @@ retired_when = ""
 
         // Enforce strict critical-path isolation when an explicit bead graph export is supplied
         // (`FROB_BEAD_GRAPH` or scratch `FROB_LINT_ROOT/.beads/issues.jsonl`).
-        if is_scratch_or_override {
-            if let CriticalPathOutcome::Checked { ref violations, .. } = report.critical_path {
-                assert!(
-                    violations.is_empty(),
-                    "D-6 critical-path check failed on `{}`:\n{}",
-                    root.display(),
-                    report.format_summary()
-                );
-            }
+        if is_scratch_or_override
+            && let CriticalPathOutcome::Checked { ref violations, .. } = report.critical_path
+        {
+            assert!(
+                violations.is_empty(),
+                "D-6 critical-path check failed on `{}`:\n{}",
+                root.display(),
+                report.format_summary()
+            );
         }
 
         assert!(

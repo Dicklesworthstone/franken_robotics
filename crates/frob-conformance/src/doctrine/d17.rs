@@ -80,21 +80,12 @@ pub struct MethodExperiment {
 }
 
 /// Options governing D-17 checks over `constructions.toml`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct D17Options {
     pub current_milestone: u32,
     /// When `true`, require non-empty `generic_comparator` on every active row regardless of
     /// whether its `SPEC-C-nn` contract has landed yet.
     pub strict_comparators: bool,
-}
-
-impl Default for D17Options {
-    fn default() -> Self {
-        Self {
-            current_milestone: 0,
-            strict_comparators: false,
-        }
-    }
 }
 
 /// Result of checking `constructions.toml` against D-17.
@@ -181,22 +172,22 @@ pub fn check_method_experiment(exp: &MethodExperiment) -> Vec<DoctrineFinding> {
                     exp.id
                 ),
             });
-        } else if let Some(first_budget) = exp.arms.first().map(|a| a.budget_units) {
-            if first_budget == 0 || exp.arms.iter().any(|a| a.budget_units != first_budget) {
-                findings.push(DoctrineFinding {
-                    subject: exp.id.clone(),
-                    field: "arms".to_owned(),
-                    reason: DoctrineReason::D17UnequalArmResources,
-                    detail: format!(
-                        "method experiment `{}` arms do not share equal positive resources: {:?}",
-                        exp.id,
-                        exp.arms
-                            .iter()
-                            .map(|a| (a.name.as_str(), a.budget_units))
-                            .collect::<Vec<_>>()
-                    ),
-                });
-            }
+        } else if let Some(first_budget) = exp.arms.first().map(|a| a.budget_units)
+            && (first_budget == 0 || exp.arms.iter().any(|a| a.budget_units != first_budget))
+        {
+            findings.push(DoctrineFinding {
+                subject: exp.id.clone(),
+                field: "arms".to_owned(),
+                reason: DoctrineReason::D17UnequalArmResources,
+                detail: format!(
+                    "method experiment `{}` arms do not share equal positive resources: {:?}",
+                    exp.id,
+                    exp.arms
+                        .iter()
+                        .map(|a| (a.name.as_str(), a.budget_units))
+                        .collect::<Vec<_>>()
+                ),
+            });
         }
     }
 
@@ -319,10 +310,13 @@ pub fn parse_method_experiments_bytes(
     Ok(out)
 }
 
+/// Parsed method-experiment rows together with the raw file bytes for content hashing.
+pub type LoadedMethodExperiments = (Vec<MethodExperiment>, Vec<u8>);
+
 /// Load optional `crates/frob-conformance/registry/method_experiments.toml` under `root`.
 pub fn load_optional_method_experiments(
     root: &Path,
-) -> Result<Option<(Vec<MethodExperiment>, Vec<u8>)>, String> {
+) -> Result<Option<LoadedMethodExperiments>, String> {
     let path = root.join(METHOD_EXPERIMENTS_REL);
     if !path.is_file() {
         return Ok(None);

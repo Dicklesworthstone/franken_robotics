@@ -101,4 +101,15 @@ expect_rejection _extract_funding_fields "$E2E_WORK_DIR/stdout_hash-mismatch" "$
 expect_rejection _extract_funding_fields "$E2E_WORK_DIR/stdout_clean" "$E2E_WORK_DIR" "$E2E_REPO_ROOT"
 expect_rejection _extract_funding_fields "$E2E_WORK_DIR/stdout_clean" "$receipts" "$E2E_WORK_DIR/tree_five-active-moonshots"
 
-printf 'PASS D-6/D-10/D-17 plants (9), distinct hashes (8), receipt parser cases (5)\n'
+# Static hygiene checks against STD-E2E lib.sh contract and --verify-plants rules.
+SCRIPT_PATH="${E2E_REPO_ROOT}/scripts/e2e/doctrine_funding.sh"
+if grep -E 'e2e_metric.*--(threshold|op|eq)\b' "${SCRIPT_PATH}" >/dev/null; then
+  printf 'FAIL: doctrine_funding.sh uses unsupported --threshold/--op/--eq flags on e2e_metric\n' >&2
+  exit 1
+fi
+# shellcheck disable=SC2016
+grep -F 'e2e_expect_caught "${plant_name}" --gate "${gate_id}" --' "${SCRIPT_PATH}" >/dev/null
+# shellcheck disable=SC2016
+grep -F 'e2e_assert_eq "${plant_name}:plant_active"' "${SCRIPT_PATH}" >/dev/null
+
+printf 'PASS D-6/D-10/D-17 plants (9), distinct hashes (8), receipt parser cases (5), hygiene checks (3)\n'

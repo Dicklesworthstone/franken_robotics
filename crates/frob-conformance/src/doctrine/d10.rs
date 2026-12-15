@@ -70,22 +70,13 @@ pub struct SpeedComparison {
 }
 
 /// Options controlling D-10 evaluation over `constructions.toml` and `pilots.toml`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct D10Options {
     /// Active milestone number (`0`..=`8`) used for the `N10a-01` first-gate grace rule.
     pub current_milestone: u32,
     /// When `true`, require non-empty `pilot` lists on every active F/M construction row
     /// immediately (disabling M0 grace; used for synthetic unit tests and post-M0 checks).
     pub strict_pilots: bool,
-}
-
-impl Default for D10Options {
-    fn default() -> Self {
-        Self {
-            current_milestone: 0,
-            strict_pilots: false,
-        }
-    }
 }
 
 /// Output of checking `constructions.toml` against D-10 pilot-list rules.
@@ -408,6 +399,7 @@ pub fn check_single_pilot_fields(
         && kg != "none"
         && let Some(g) = gates
         && g.get(kg).is_none()
+        && !g.is_kill_gate(kg)
     {
         findings.push(DoctrineFinding {
             subject: rec.id.clone(),
@@ -708,10 +700,13 @@ pub fn parse_speed_comparisons_bytes(
     Ok(out)
 }
 
+/// Parsed speed-comparison rows together with the raw file bytes for content hashing.
+pub type LoadedSpeedComparisons = (Vec<SpeedComparison>, Vec<u8>);
+
 /// Load optional `crates/frob-conformance/registry/speed_comparisons.toml` under `root`.
 pub fn load_optional_speed_comparisons(
     root: &Path,
-) -> Result<Option<(Vec<SpeedComparison>, Vec<u8>)>, String> {
+) -> Result<Option<LoadedSpeedComparisons>, String> {
     let path = root.join(SPEED_COMPARISONS_REL);
     if !path.is_file() {
         return Ok(None);

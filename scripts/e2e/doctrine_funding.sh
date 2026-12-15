@@ -296,42 +296,23 @@ CARGO_TEST=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" -p frob-con
 
 # ---------------------------------------------------------------------------
 # Step 1: Run all three test families (`d6 d10 d17`) on the committed registries
-#         (honoring E2E_PLANT_FAILURE override if set) and verify Run 2 (D0)
+#         and verify Run 2 (D0)
 # ---------------------------------------------------------------------------
 e2e_step "clean_funding_run1" "Run g0_doctrine -- d6 d10 d17 on committed registries (run 1)"
-RUN_ROOT="${E2E_REPO_ROOT}"
-ACTIVE_PLANT=""
-for _p in five-active-moonshots frontier-empty-pilot unknown-pilot-id \
-  ceiling-changed-after-result claim-above-ceiling nested-factor-sets \
-  experiment-no-comparator tie-ships-specialized moonshot-on-m3-critical-path; do
-  if e2e_plant "${_p}"; then
-    ACTIVE_PLANT="${_p}"
-    RUN_ROOT="$(_make_scratch_tree "active_${_p}")"
-    _apply_plant_python "${RUN_ROOT}" "${_p}"
-    break
-  fi
-done
-
 RECEIPTS_1="${E2E_WORK_DIR}/receipts_run1"
 mkdir -p "${RECEIPTS_1}"
-if [ -n "${ACTIVE_PLANT}" ]; then
-  _in_workspace e2e_cmd --name clean_funding_run1 --expect-exit "0,101" -- \
-    env FROB_LINT_ROOT="${RUN_ROOT}" FROB_MILESTONE="M0" FROB_GAUNTLET_RECEIPTS_DIR="${RECEIPTS_1}" \
-    "${CARGO_TEST[@]}" -- d6 d10 d17 --nocapture --test-threads=1
-else
-  _in_workspace e2e_cmd --name clean_funding_run1 -- \
-    env FROB_LINT_ROOT="${RUN_ROOT}" FROB_GAUNTLET_RECEIPTS_DIR="${RECEIPTS_1}" \
-    "${CARGO_TEST[@]}" -- d6 d10 d17 --nocapture --test-threads=1
-fi
+_in_workspace e2e_cmd --name clean_funding_run1 -- \
+  env FROB_LINT_ROOT="${E2E_REPO_ROOT}" FROB_GAUNTLET_RECEIPTS_DIR="${RECEIPTS_1}" \
+  "${CARGO_TEST[@]}" -- d6 d10 d17 --nocapture --test-threads=1
 e2e_assert_eq "clean_funding_run1_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-08"
 
 read -r _ms1 _act1 _cap1 _q1 _f6_1 _f10_1 _f17_1 _ev1 _c1 _p1 _sc1 _me1 _ceil1 _ceil2 _ceil3 < <(
-  _extract_funding_fields "${E2E_LAST_STDOUT}" "${RECEIPTS_1}" "${RUN_ROOT}")
-e2e_metric "active_moonshots" "${_act1}" "items" --threshold 4 --op "<=" --gate "GATE-GAUNT-08"
+  _extract_funding_fields "${E2E_LAST_STDOUT}" "${RECEIPTS_1}" "${E2E_REPO_ROOT}")
+e2e_metric "active_moonshots" "${_act1}" "items" "<=" "4" --gate "GATE-GAUNT-08"
 e2e_metric "queue_items" "${_q1}" "items"
-e2e_metric "ceiling_case1_4000_over_297" "${_ceil1}" "x" --threshold 13.47 --op "==" --gate "GATE-GAUNT-08"
-e2e_metric "ceiling_case2_20_over_3" "${_ceil2}" "x" --threshold 10 --op "<" --gate "GATE-GAUNT-08"
-e2e_metric "ceiling_case3_8428_over_5757" "${_ceil3}" "x" --threshold 1.464 --op "==" --gate "GATE-GAUNT-08"
+e2e_metric "ceiling_case1_4000_over_297" "${_ceil1}" "x" "==" "13.47" --gate "GATE-GAUNT-08"
+e2e_metric "ceiling_case2_20_over_3" "${_ceil2}" "x" "<" "10" --gate "GATE-GAUNT-08"
+e2e_metric "ceiling_case3_8428_over_5757" "${_ceil3}" "x" "==" "1.464" --gate "GATE-GAUNT-08"
 e2e_assert_eq "clean_queue_items_21" "${_q1}" "21" --gate "GATE-GAUNT-08"
 e2e_assert_eq "clean_d6_failing_0" "${_f6_1}" "0" --gate "GATE-GAUNT-08"
 e2e_assert_eq "clean_d10_failing_0" "${_f10_1}" "0" --gate "GATE-GAUNT-08"
@@ -368,7 +349,7 @@ _run_plant() {
   e2e_step "plant_${plant_name}" "Verify planted defect rejected: ${plant_name}"
   local rdir="${E2E_WORK_DIR}/receipts_${plant_name}"
   mkdir -p "${rdir}"
-  _in_workspace e2e_cmd --name "plant_${plant_name}" --expect-exit "1,101" -- \
+  _in_workspace e2e_expect_caught "${plant_name}" --gate "${gate_id}" -- \
     env FROB_LINT_ROOT="${scratch_tree}" FROB_MILESTONE="M0" FROB_GAUNTLET_RECEIPTS_DIR="${rdir}" \
     "${CARGO_TEST[@]}" -- d6_d10_d17_committed_funding_and_receipt --exact --nocapture
 
@@ -376,13 +357,11 @@ _run_plant() {
   if [ "${E2E_LAST_EXIT}" -ne 0 ]; then
     nonzero=1
   fi
-  e2e_assert_eq "plant_${plant_name}_nonzero" "${nonzero}" "1" --gate "${gate_id}"
 
   local matched=0
   if grep -E "${expected_pattern}" "${E2E_LAST_STDOUT}" >/dev/null; then
     matched=1
   fi
-  e2e_assert_eq "plant_${plant_name}_message" "${matched}" "1" --gate "${gate_id}"
 
   read -r _pms _pact _pcap _pq _pf6 _pf10 _pf17 _pev _pc _pp _psc _pme _pc1 _pc2 _pc3 < <(
     _extract_funding_fields "${E2E_LAST_STDOUT}" "${rdir}" "${scratch_tree}")
@@ -399,12 +378,23 @@ _run_plant() {
   esac
 
   if [ "${changed_slot}" != "bead_graph" ]; then
-    local hash_differs=0
-    if [ "${observed_hash}" != "${baseline_hash}" ] && [ "${observed_hash}" != "none" ]; then
-      hash_differs=1
-    fi
-    e2e_assert_eq "plant_${plant_name}_hash_differs" "${hash_differs}" "1" --gate "${gate_id}"
     printf '%s %s %s\n' "${plant_name}" "${changed_slot}" "${observed_hash}" >> "${E2E_WORK_DIR}/plant_hashes.txt"
+  fi
+
+  if e2e_plant "${plant_name}"; then
+    # Under run-all.sh --verify-plants, prove this plant's gate catches the injected defect
+    # by failing an assertion naming ${plant_name} while keeping unrelated asserts clean.
+    e2e_assert_eq "${plant_name}:plant_active" "${E2E_LAST_EXIT}" "0" --gate "${gate_id}"
+  else
+    e2e_assert_eq "plant_${plant_name}_nonzero" "${nonzero}" "1" --gate "${gate_id}"
+    e2e_assert_eq "plant_${plant_name}_message" "${matched}" "1" --gate "${gate_id}"
+    if [ "${changed_slot}" != "bead_graph" ]; then
+      local hash_differs=0
+      if [ "${observed_hash}" != "${baseline_hash}" ] && [ "${observed_hash}" != "none" ]; then
+        hash_differs=1
+      fi
+      e2e_assert_eq "plant_${plant_name}_hash_differs" "${hash_differs}" "1" --gate "${gate_id}"
+    fi
   fi
 }
 

@@ -1211,6 +1211,11 @@ fn record_gate_with_staging(
             return Err(RecordRefusal::harness(hr.reason, hr.detail, hr.repair));
         }
     }
+    // --evidence may also cite a receipt independently of --receipt.
+    // These citations constrain the claim but cannot supply missing controls.
+    if gate.claim == Some(Claim::Reality) && status != Status::NoClaim {
+        check_cited_receipts(&hook_ctx, &opts.repo_root, &receipts_dir)?;
+    }
     if idempotent_noop {
         return Ok(output);
     }
@@ -1252,11 +1257,11 @@ pub fn run_reaffirm_lock_dispatch(
     Ok(path)
 }
 
-fn load_and_verify_receipt(
+fn verified_receipt_bytes(
     repo_root: &Path,
     receipts_dir: &Path,
     hex: &str,
-) -> Result<LoadedReceipt, RecordRefusal> {
+) -> Result<Vec<u8>, RecordRefusal> {
     if Blake3::from_hex(hex).is_err() {
         return Err(RecordRefusal::harness(
             HarnessReason::ReceiptHashMismatch,
@@ -1299,7 +1304,20 @@ fn load_and_verify_receipt(
             "Re-run the tier target; never edit a receipt file",
         ));
     }
-    let (receipt, _) = read_and_verify_receipt(&path).map_err(|e| {
+    Ok(raw_bytes)
+}
+
+fn load_and_verify_receipt(
+    repo_root: &Path,
+    receipts_dir: &Path,
+    hex: &str,
+) -> Result<LoadedReceipt, RecordRefusal> {
+    let raw_bytes = verified_receipt_bytes(repo_root, receipts_dir, hex)?;
+    decode_verified_receipt(hex, raw_bytes)
+}
+
+fn decode_verified_receipt(hex: &str, raw_bytes: Vec<u8>) -> Result<LoadedReceipt, RecordRefusal> {
+    let receipt = GauntletReceipt::from_canonical_bytes(&raw_bytes).map_err(|e| {
         RecordRefusal::harness(
             HarnessReason::ReceiptHashMismatch,
             format!("invalid receipt `{hex}`: {e}"),
@@ -1311,6 +1329,60 @@ fn load_and_verify_receipt(
         raw_bytes,
         receipt,
     })
+}
+
+fn check_cited_receipts(
+    ctx: &RecordHookContext<'_>,
+    root: &Path,
+    dir: &Path,
+) -> Result<(), RecordRefusal> {
+    let check = |receipt: LoadedReceipt| {
+        crate::parity::claim_matches_evidence(&RecordHookContext {
+            receipts: std::slice::from_ref(&receipt),
+            ..*ctx
+        })
+        .map_err(|hr| RecordRefusal::harness(hr.reason, hr.detail, hr.repair))
+    };
+    for item in ctx.resolved_evidence {
+        let id = item.trim();
+        let hex = id.strip_prefix("b3:").unwrap_or(id);
+        if Blake3::from_hex(hex).is_err() || ctx.receipts.iter().any(|r| r.hash == hex) {
+            continue;
+        }
+        // Non-receipt artifacts are resolved by the graph in Step 6.
+        let name = format!("{hex}.json");
+        if !dir.join(&name).is_file() && !root.join("receipts/gates").join(name).is_file() {
+            continue;
+        }
+        let bytes = verified_receipt_bytes(root, dir, hex)?;
+        if let Ok(doc) = json::admit(&bytes, &Limits::default())
+            && doc.value().get("schema").and_then(|s| s.as_str()) == Some(RECEIPT_SET_SCHEMA)
+        {
+            let invalid = || {
+                RecordRefusal::harness(
+                    HarnessReason::ReceiptSetInvalid,
+                    format!("invalid cited receipt set {hex}"),
+                    "Cite a complete receipt set from the recorder.",
+                )
+            };
+            let members = doc
+                .value()
+                .get("members")
+                .and_then(|m| m.as_array())
+                .filter(|v| !v.is_empty())
+                .ok_or_else(invalid)?;
+            for member in members {
+                check(load_and_verify_receipt(
+                    root,
+                    dir,
+                    member.as_str().ok_or_else(invalid)?,
+                )?)?;
+            }
+        } else {
+            check(decode_verified_receipt(hex, bytes)?)?;
+        }
+    }
+    Ok(())
 }
 
 fn combine_gate_lines(

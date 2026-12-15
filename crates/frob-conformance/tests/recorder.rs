@@ -316,6 +316,30 @@ fn reality_gate_refuses_parity_evidence() {
     clean.tier = Tier::G1KnownAnswers;
     clean.entries[0] = entry_ok("ka:clean@host", "0.1", "1");
     let (_, clean_hash) = repo.write_receipt(&clean);
+    let set = frob_conformance::register::record::ReceiptSet::new(
+        gate,
+        "M0",
+        vec![clean_hash.clone(), hash.clone()],
+    );
+    let set_hash = set.digest_hex().unwrap();
+    fs::write(
+        repo.root.join(format!("receipts/gates/{set_hash}.json")),
+        set.to_canonical_bytes().unwrap().as_bytes(),
+    )
+    .unwrap();
+    for cited in [hash.clone(), format!("b3:{hash}"), set_hash] {
+        let mut extra = base_opts(&repo, gate, clean_hash.clone(), "session:recorder");
+        extra.evidence = vec!["ev:other".into(), cited];
+        let err = record_gate(&extra).unwrap_err();
+        assert_eq!(
+            err.harness_reason,
+            Some(HarnessReason::ClaimEvidenceMismatch),
+            "{err:?}"
+        );
+        assert!(err.detail.contains(&hash));
+        assert_eq!(fs::read(&gates).unwrap(), before);
+        assert_eq!(fs::read(&controls).unwrap(), ctrl_before);
+    }
     let mut mixed = base_opts(&repo, gate, clean_hash, "session:recorder");
     mixed.receipt_hashes.push(hash.clone());
     let refusal = record_gate(&mixed).unwrap_err();
@@ -327,10 +351,13 @@ fn reality_gate_refuses_parity_evidence() {
     assert_eq!(fs::read(&gates).unwrap(), before);
     assert_eq!(fs::read(&controls).unwrap(), ctrl_before);
     assert!(!repo.root.join("docs/delivery/logs/BD-TEST.ndjson").exists());
-    println!(
+    use std::io::Write;
+    writeln!(
+        std::io::stdout().lock(),
         "PARITY_REFUSAL reason={}",
         HarnessReason::ClaimEvidenceMismatch.as_str()
-    );
+    )
+    .unwrap();
     repo.write_gates(&table("parity"));
     let out = record_gate(&opts).expect("the same G2 receipt supports parity");
     assert_eq!(out.part.status, Status::Pass);

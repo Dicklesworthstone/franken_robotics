@@ -4,6 +4,7 @@
 //! lives alongside its scratch repository in tests/recorder.rs.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -94,7 +95,7 @@ fn wording_is_permitted_form() {
             .report()
             .contains("does not match")
     );
-    println!("{line}");
+    writeln!(std::io::stdout().lock(), "{line}").unwrap();
 }
 
 #[test]
@@ -102,7 +103,12 @@ fn production_graph_clean() {
     let reg = OracleRegister::load(&root()).unwrap();
     let bins = graph::production_graph(&root(), &reg).unwrap();
     assert!(bins.contains("frob") && bins.contains("frob-verify"));
-    println!("PARITY_GRAPH binaries={} targets={bins:?}", bins.len());
+    writeln!(
+        std::io::stdout().lock(),
+        "PARITY_GRAPH binaries={} targets={bins:?}",
+        bins.len()
+    )
+    .unwrap();
 }
 
 #[test]
@@ -113,7 +119,7 @@ fn production_graph_plant_caught() {
     for package in ["mujoco-sys", "pyo3_ffi", "reference-rbd-autodiff"] {
         let err = graph::probe_dependency(&reg, package, false).unwrap_err();
         assert_eq!(err, format!("foreign-dependency: frob reaches {package}"));
-        println!("PARITY_PLANT {err}");
+        writeln!(std::io::stdout().lock(), "PARITY_PLANT {err}").unwrap();
     }
 }
 

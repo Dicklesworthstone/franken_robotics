@@ -574,6 +574,83 @@ fn refuse_self_certified() {
 }
 
 #[test]
+fn implement_events_prevent_self_certification_without_a_commit_trailer() {
+    let repo = ScratchRepo::new("log-implementers", &["session:s1"]);
+    let gates = repo.write_gates(&std_gate_toml(
+        "GATE-TEST-01",
+        "known-answer",
+        CLAIM_A,
+        "\"NC-0001\", \"NC-0002\"",
+    ));
+    let before = fs::read(&gates).unwrap();
+    repo.write_controls(std_controls_two());
+    let receipt = make_receipt(
+        &repo.head,
+        Tier::G1KnownAnswers,
+        "GATE-TEST-01",
+        "pass",
+        vec![
+            ctrl("NC-0001", "GATE-TEST-01", ControlRunOutcome::Caught),
+            ctrl("NC-0002", "GATE-TEST-01", ControlRunOutcome::Caught),
+        ],
+        vec![entry_ok("ka:wheel", "0.9207", "1")],
+    );
+    let (_, hash) = repo.write_receipt(&receipt);
+    let log = repo.root.join("docs/delivery/logs/BD-TEST.ndjson");
+    let event = r#"{"schema":"frob.beadlog/1","bead":"BD-TEST","event":"implement","recorded_by":"session:s2"}"#;
+    fs::write(&log, event).unwrap();
+    let mut opts = base_opts(&repo, "GATE-TEST-01", hash, "session:s2");
+    assert!(opts.bead_logs.is_empty());
+    let err = record_gate(&opts).expect_err("--bead alone must consult its log");
+    assert_eq!(err.harness_reason, Some(HarnessReason::SelfCertified));
+
+    let extra = repo.root.join("other.ndjson");
+    opts.bead_logs.push(extra.clone());
+    opts.session = Some("session:s3".to_owned());
+    fs::write(
+        &extra,
+        r#"{"event":"implement","recorded_by":"session:s3"}"#,
+    )
+    .unwrap();
+    let err = record_gate(&opts).expect_err("additional implementer must be refused");
+    assert_eq!(err.harness_reason, Some(HarnessReason::SelfCertified));
+    for invalid in [
+        "{",
+        "null",
+        r#"{"event":"implement"}"#,
+        r#"{"event":"implement","recorded_by":"session:"}"#,
+    ] {
+        fs::write(&extra, invalid).unwrap();
+        let err = record_gate(&opts).expect_err("cannot silently skip malformed provenance");
+        assert_eq!(err.reason, "provenance-unavailable");
+    }
+    assert_eq!(fs::read(&gates).unwrap(), before);
+    assert_eq!(fs::read_to_string(&log).unwrap(), event);
+    assert!(!repo.root.join(CONTROL_HISTORY_PATH).exists());
+    assert_eq!(
+        fs::read_dir(repo.root.join("receipts/gates"))
+            .unwrap()
+            .count(),
+        0
+    );
+
+    // An independent reviewer can record without erasing the implement event.
+    fs::write(&extra, r#"{"action":"implement","actor":"s3"}"#).unwrap();
+    opts.session = Some("session:s4".to_owned());
+    let out = record_gate(&opts).expect("independent session records");
+    assert_eq!(out.part.status, Status::Pass);
+    assert_eq!(
+        out.part.recorded.implemented_by,
+        "session:s1, session:s2, session:s3"
+    );
+    let saved = fs::read_to_string(&log).unwrap();
+    assert_eq!(saved.lines().count(), 2);
+    assert_eq!(saved.lines().next(), Some(event));
+    assert!(record_gate(&opts).unwrap().idempotent_noop);
+    assert_eq!(fs::read_to_string(&log).unwrap(), saved);
+}
+
+#[test]
 fn refuse_control_missed() {
     let repo = ScratchRepo::new("ctrl_missed", &["session:s1"]);
     let gates_path = repo.write_gates(&std_gate_toml(

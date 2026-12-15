@@ -29,13 +29,7 @@ hash_file() {
 
 recorded_scratch_digests() {
   local artifact
-  for artifact in \
-    registries/gates.toml \
-    crates/frob-conformance/registry/controls.toml \
-    crates/frob-conformance/registry/control_history.ndjson \
-    "receipts/gates/${GOOD_HASH}.json" \
-    docs/delivery/logs/N38b-19.ndjson \
-    README.md; do
+  for artifact in "${recorded_paths[@]}"; do
     hash_file "${SCRATCH}/${artifact}" || return
   done
 }
@@ -127,6 +121,19 @@ EOF
   printf '%s' "${GOOD_BODY}" > "${GOOD_TMP}"
   GOOD_HASH="$(hash_file "${GOOD_TMP}")"
   cp "${GOOD_TMP}" "${SCRATCH}/target/gauntlet/receipts/${GOOD_HASH}.json"
+  recorded_paths=(
+    registries/gates.toml
+    crates/frob-conformance/registry/controls.toml
+    crates/frob-conformance/registry/control_history.ndjson
+    "receipts/gates/${GOOD_HASH}.json"
+    docs/delivery/logs/N38b-19.ndjson
+    README.md
+  )
+  # This second implementer never made a commit. --bead must find the event
+  # without needing --bead-log, and the successful reviewer must preserve it.
+  bead_log="${SCRATCH}/docs/delivery/logs/N38b-19.ndjson"
+  implement='{"schema":"frob.beadlog/1","bead":"N38b-19","event":"implement","recorded_by":"session:log-e2e"}'
+  printf '%s\n' "${implement}" > "${bead_log}"
 
   MISSED_BODY="{\"build_identity\":\"depgraph-receipt\",\"commit\":\"${SCRATCH_HEAD}\",\"controls\":[{\"gate\":\"GATE-GAUNT-10\",\"id\":\"NC-0001\",\"outcome\":\"missed\"}],\"counts\":{\"fail\":0,\"obligations\":0,\"pass\":1,\"refused\":0,\"skipped\":0},\"dirty\":false,\"entries\":[{\"determinism\":\"D0\",\"id\":\"ka:e2e\",\"measured\":{\"name\":\"rho\",\"threshold\":\"<= 0.95\",\"unit\":\"1\",\"value\":\"0.9207\"},\"outcome\":\"pass\",\"site\":\"host\",\"synthetic\":false}],\"filter\":\"gate:GATE-GAUNT-10\",\"fingerprint\":\"host-e2e\",\"gates\":[{\"id\":\"GATE-GAUNT-10\",\"line\":\"pass\"}],\"profile\":\"dev\",\"schema\":\"frob.gauntlet.receipt/1\",\"seed\":42,\"session\":\"session:runner\",\"stack_dev\":false,\"stack_receipt\":\"sr:${STACK_HEAD}\",\"started\":\"2026-11-25T12:00:00Z\",\"tier\":\"G1\",\"toolchain\":\"rustc-nightly-2026-07-06\",\"wall_ms\":5}"
   MISSED_TMP="${E2E_WORK_DIR}/missed_receipt.json"
@@ -186,6 +193,11 @@ EOF
       record --repo-root "${SCRATCH}" --gate GATE-GAUNT-10 --receipt "${GOOD_HASH}" --bead N38b-19 --date 2026-11-25 \
       --readme "${SCRATCH}/README.md"
   e2e_assert_eq "record_happy_path_exit" "${E2E_LAST_EXIT}" "0"
+  e2e_assert_eq "implement_event_preserved" "$(head -n 1 "${bead_log}")" "${implement}"
+  e2e_assert_eq "gate_record_appended_once" "$(awk 'END {print NR}' "${bead_log}")" "2"
+  e2e_assert_eq "gate_record_cites_receipt" "$(grep -Fc "\"receipt\":\"${GOOD_HASH}\"" "${bead_log}")" "1"
+  e2e_assert_eq "trailer_and_log_implementers" \
+    "$(grep -Fc 'implemented_by = "session:impl-e2e, session:log-e2e"' "${SCRATCH}/registries/gates.toml")" "1"
   e2e_assert_file "committed_receipt_exists" "${SCRATCH}/receipts/gates/${GOOD_HASH}.json"
   e2e_assert_digest_eq "committed_receipt_matches" \
     "$(hash_file "${SCRATCH}/receipts/gates/${GOOD_HASH}.json")" "${GOOD_HASH}"
@@ -203,6 +215,16 @@ EOF
     "0.9207 (1) / 2026-11-25 (session:reviewer-e2e)"
 
   scratch_recording="$(recorded_scratch_digests)"
+  # The caller commits all outputs together. A loose receipt on disk alone
+  # does not establish that the next checkout can resolve the recorded row.
+  git -C "${SCRATCH}" add -- "${recorded_paths[@]}"
+  e2e_cmd --name "commit_scratch_recording" -- \
+    git -C "${SCRATCH}" commit -q -m "Record GATE-GAUNT-10" -m "Frob-Session: session:reviewer-e2e" -- "${recorded_paths[@]}"
+  e2e_assert_eq "recording_parent" "$(git -C "${SCRATCH}" rev-parse HEAD^)" "${SCRATCH_HEAD}"
+  e2e_assert_eq "recording_files" "$(git -C "${SCRATCH}" diff --name-only HEAD^ HEAD | LC_ALL=C sort)" \
+    "$(printf '%s\n' "${recorded_paths[@]}" | LC_ALL=C sort)"
+  e2e_assert_digest_eq "receipt_in_recording_commit" \
+    "$(git -C "${SCRATCH}" show "HEAD:receipts/gates/${GOOD_HASH}.json" | "${B3SUM_BIN}" --no-names)" "${GOOD_HASH}"
   e2e_cmd --name "implicit_record_mode_is_idempotent" -- \
     env "CARGO_TARGET_DIR=${TARGET_BASE}/conformance" "FROB_SESSION=session:reviewer-e2e" \
     cargo run --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 -p frob-conformance --example record_gate -- \

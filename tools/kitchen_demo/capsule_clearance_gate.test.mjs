@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 import {ADOPT_AT, bin, gate, nearMiss, windows} from './capsule_clearance_gate.mjs';
 
 const model = (clearance, ttc = null, speed = null) => ({clearance_m: clearance, ttc_s: ttc, ttc_speed_mps: speed});
@@ -40,4 +45,38 @@ test('the gate adopts posed solids only when at least 10 % of windows change', (
   assert.equal(adopt.decision, 'adopt posed solids');
   assert.deepEqual(Object.keys(adopt.scenarios), ['service-world']);
   assert.equal(gate([]).decision, 'not evaluated');
+});
+
+test('the CLI logs exactly the scored windows across batches, gaps and robot boundaries', () => {
+  const dir = mkdtempSync(join(process.env.BIG_SCRATCH || tmpdir(), 'clearance-'));
+  const service = join(dir, 'service.jsonl'), log = join(dir, 'windows.jsonl'), out = join(dir, 'gate.json');
+  const frames = [];
+  for (let i = 0; i < 640; i++) {
+    for (const id of ['a', 'b']) {
+      if (id === 'b' && i === 305) continue;
+      const posed = id === 'a' && i >= 563 ? model(.1, .3, .2) : model(.4);
+      frames.push({id, physics: 'world', ...reading(i, model(.5), posed)});
+    }
+  }
+  writeFileSync(service, frames.map(row => JSON.stringify(row)).join('\n') + '\n');
+  execFileSync(process.execPath, [fileURLToPath(new URL('./capsule_clearance_gate.mjs', import.meta.url)),
+    '--service', service, '--log', log, '--out', out], {stdio: ['ignore', 'pipe', 'inherit']});
+  const lines = readFileSync(log, 'utf8').split('\n');
+  assert.equal(lines.pop(), '');
+  const rows = lines.map(line => JSON.parse(line)), report = JSON.parse(readFileSync(out, 'utf8'));
+  assert.equal(rows.length, 589 + 537);
+  assert.equal(report.overall.windows, rows.length);
+  assert.deepEqual(report.per_robot.map(r => [r.robot, r.windows]), [['a', 589], ['b', 537]]);
+  for (const [index, row] of rows.entries()) {
+    assert.equal(row.source, service);
+    assert.equal(row.scenario, 'service-world');
+    const first = index < 589, offset = first ? index : index - 589;
+    assert.equal(row.robot, first ? 'a' : 'b');
+    assert.equal(row.t, (offset + (!first && offset >= 254 ? 52 : 0)) * .125);
+    const changed = first && offset >= 512;
+    assert.equal(row.bin_changed, changed);
+    assert.equal(row.near_miss_changed, changed);
+    assert.equal(row.posed.min_clearance_m, changed ? .1 : .4);
+  }
+  assert.equal(report.overall.any_changed, 77 / rows.length);
 });

@@ -67,12 +67,13 @@ export function tally(windowRows, readings) {
       median: quantile(bias, .5), p95: quantile(bias, .95), min: bias.length ? Math.min(...bias) : null}};
 }
 
-/** Group by (source, robot), build windows, and decide. */
-export function gate(groups) {
+/** Group by (source, robot), build windows once, and decide. */
+export function gate(groups, logWindows) {
   const byScenario = new Map(), all = {windows: [], readings: []};
   const perRobot = [];
   for (const g of groups) {
     const w = windows(g.readings);
+    logWindows?.(g, w);
     perRobot.push({source: g.source, scenario: g.scenario, robot: g.robot, archetype: g.archetype, ...tally(w, g.readings)});
     const s = byScenario.get(g.scenario) ?? {windows: [], readings: []};
     s.windows.push(...w); s.readings.push(...g.readings);
@@ -109,12 +110,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     patrol: {type: 'string', multiple: true, default: []}, out: {type: 'string'}, log: {type: 'string'}}});
   assert(values.out, 'Write the report with --out');
   const groups = [...values.service.flatMap(serviceGroups), ...values.patrol.map(patrolGroup)];
-  const report = gate(groups);
-  if (values.log) {
-    for (const g of groups) for (const w of windows(g.readings)) {
-      appendFileSync(values.log, JSON.stringify({source: g.source, scenario: g.scenario, robot: g.robot, ...w}) + '\n');
+  // Serialize the same windows we score. Keep the temporary string bounded
+  // and avoid opening and closing the output file once per camera reading.
+  const report = gate(groups, ({source, scenario, robot}, rows) => {
+    if (!values.log) return;
+    const batch = 512;
+    for (let start = 0; start < rows.length; start += batch) {
+      const lines = rows.slice(start, start + batch).map(w => JSON.stringify({source, scenario, robot, ...w}));
+      appendFileSync(values.log, lines.join('\n') + '\n');
     }
-  }
+  });
   writeFileSync(values.out, JSON.stringify(report, null, 1) + '\n');
   console.log(JSON.stringify({decision: report.decision, overall: report.overall,
     scenarios: Object.fromEntries(Object.entries(report.scenarios).map(([k, v]) => [k, {windows: v.windows, any_changed: v.any_changed,

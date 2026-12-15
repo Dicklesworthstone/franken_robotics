@@ -126,6 +126,8 @@ fn report() {
     let exit_commit = env::var("FROB_EXIT_COMMIT")
         .ok()
         .filter(|s| !s.trim().is_empty());
+    let require_ready = env::var("FROB_EXIT_REQUIRE_READY")
+        .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
 
     let opts = ExitQueryOptions {
         root: Some(&root),
@@ -155,6 +157,15 @@ fn report() {
             written.receipt_path.display(),
             reasons.join(","),
         );
+        if require_ready && rep.verdict != ExitVerdict::ExitReady {
+            panic!(
+                "exit_report({}) verdict={} blocking={} reasons={}",
+                rep.milestone.as_str(),
+                rep.verdict.as_str(),
+                rep.blocking.len(),
+                reasons.join(","),
+            );
+        }
     }
 }
 
@@ -1789,7 +1800,7 @@ reason = "GPU hardware absent on M2 host-only exit"
         );
 
         // 8. Failing conditional bet retains its milestone stop rule in the report!
-        let mut fail_bet_reg = full_nexar_reg;
+        let mut fail_bet_reg = full_nexar_reg.clone();
         if let Some(wm2) = fail_bet_reg.get_mut("GATE-WM-02") {
             wm2.parts[0].status = Status::Fail;
         }

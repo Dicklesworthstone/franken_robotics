@@ -585,7 +585,7 @@ pub fn render_json(report: &ExitReport) -> String {
 pub fn validate_exit_report_json(raw: &str) -> Result<(), String> {
     let doc = json::admit(raw.as_bytes(), &Limits::default())
         .map_err(|e| format!("invalid JSON: {e}"))?;
-    let root = &doc.value().value;
+    let root = doc.value();
     if root.as_object().is_none() {
         return Err("top-level JSON must be an object".to_owned());
     }

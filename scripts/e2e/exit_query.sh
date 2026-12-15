@@ -398,7 +398,7 @@ PY
 )"
 while read -r _mname _mval _mexp; do
   [ -n "${_mname}" ] || continue
-  e2e_metric "${_mname}" "${_mval}" "parts" --eq "${_mexp}" --gate "GATE-GAUNT-10"
+  e2e_metric "${_mname}" "${_mval}" "parts" "==" "${_mexp}" --gate "GATE-GAUNT-10"
 done <<< "${_load_lines}"
 
 # ---------------------------------------------------------------------------
@@ -430,36 +430,37 @@ done
 _run_rc_plant() {
   local plant="$1"
   local expected_reason="$2"
+  local gate="$3"
   local scratch="${E2E_WORK_DIR}/tree_plant_${plant}"
   cp -RP "${PASSING_ROOT}" "${scratch}"
   _apply_rc_plant_python "${scratch}" "${plant}"
 
   e2e_step "plant_${plant}" "Verify planted ${plant} turns M0 not-ready (${expected_reason})"
-  _in_workspace e2e_cmd --name "plant_${plant}" -- \
+  _in_workspace e2e_expect_caught "${plant}" --gate "${gate}" -- \
     env FROB_TEST_SEED=0 FROB_EXIT_ROOT="${scratch}" FROB_EXIT_MILESTONE="M0" \
         FROB_EXIT_COMMIT="${EXIT_COMMIT}" \
         FROB_EXIT_BASELINE="${PASSING_ROOT}/registries/gates.toml" \
+        FROB_EXIT_REQUIRE_READY=1 \
     "${CARGO_TEST[@]}" --test exit -- --ignored report --nocapture
-  e2e_assert_eq "plant_${plant}_cmd" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
 
   read -r _vp _dp _kp _pp _bp _rdp _jbp _mbp _rpp _rsp < <(
     _extract_report_line "${E2E_LAST_STDOUT}" "M0"
   )
-  e2e_assert_eq "plant_${plant}_not_ready" "${_vp}" "not-ready" --gate "GATE-GAUNT-10"
+  e2e_assert_eq "plant_${plant}_not_ready" "${_vp}" "not-ready" --gate "${gate}"
   local reason_ok=0
   case ",${_rsp}," in
     *",${expected_reason},"*) reason_ok=1 ;;
   esac
-  e2e_assert_eq "plant_${plant}_reason_${expected_reason}" "${reason_ok}" "1" --gate "GATE-GAUNT-10"
+  e2e_assert_eq "plant_${plant}_reason_${expected_reason}" "${reason_ok}" "1" --gate "${gate}"
 }
 
-_run_rc_plant "rc01" "pass-without-control"
-_run_rc_plant "rc02" "control-not-caught"
-_run_rc_plant "rc03" "self-certified"
-_run_rc_plant "rc04" "evidence-unresolved"
-_run_rc_plant "rc05" "target-as-measurement"
-_run_rc_plant "rc13" "evidence-unresolved"
-_run_rc_plant "rc14" "moved-later-without-adr"
+_run_rc_plant "rc01" "pass-without-control" "GATE-GAUNT-01"
+_run_rc_plant "rc02" "control-not-caught" "GATE-GAUNT-01"
+_run_rc_plant "rc03" "self-certified" "GATE-GAUNT-10"
+_run_rc_plant "rc04" "evidence-unresolved" "GATE-GAUNT-10"
+_run_rc_plant "rc05" "target-as-measurement" "GATE-GAUNT-10"
+_run_rc_plant "rc13" "evidence-unresolved" "GATE-GAUNT-10"
+_run_rc_plant "rc14" "moved-later-without-adr" "GATE-GAUNT-10"
 
 # ---------------------------------------------------------------------------
 # Step 4: Evidence block (claim=known-answer, class=Tested, G0:host, D0, seed=0)

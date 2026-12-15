@@ -2354,7 +2354,7 @@ fn check_part_evidence_resolves(
                 }
             }
             if let Ok(doc) = json::admit(&bytes, &Limits::default()) {
-                let root = &doc.value().value;
+                let root = doc.value();
                 if matches!(root.get("dirty").map(|s| &s.value), Some(Json::Bool(true)))
                     || matches!(
                         root.get("dirty_tree").map(|s| &s.value),

@@ -149,4 +149,11 @@ print(f"Committed N38b-05 registries valid: rule_gates={len(seen_rules)} seed_ma
 PY
 ok "committed rule_gates.toml, seed_map.toml, and seed_findings.toml validated"
 
+# 5. Static E2E harness hygiene (valid e2e_metric ops + e2e_expect_caught for GATE-GAUNT-01)
+if grep -E 'e2e_metric[[:space:]].*--eq' "${SCRIPT}" >/dev/null; then
+  fail "seed_controls.sh uses invalid --eq flag with e2e_metric (must use ==)"
+fi
+grep -F 'e2e_expect_caught' "${SCRIPT}" | grep -F 'GATE-GAUNT-01' >/dev/null || fail "seed_controls.sh missing GATE-GAUNT-01 e2e_expect_caught"
+ok "e2e_metric operator and GATE-GAUNT-01 e2e_expect_caught coverage verified"
+
 printf 'ALL %d CHECKS PASSED\n' "${pass_count}"

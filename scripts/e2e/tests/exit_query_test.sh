@@ -82,4 +82,13 @@ read -r r_v r_d r_k r_p r_b r_rd r_jb r_mb r_rp r_rs < <(_extract_report_line "$
   || fail "_extract_report_line mismatch: ${r_v} ${r_d} ${r_k} ${r_p} ${r_b} ${r_rd} ${r_jb} ${r_mb} ${r_rp} ${r_rs}"
 ok "_extract_report_line parses exit_report output accurately"
 
+# 5. Static E2E harness hygiene (valid e2e_metric ops + e2e_expect_caught per declared gate)
+if grep -E 'e2e_metric[[:space:]].*--eq' "${SCRIPT}" >/dev/null; then
+  fail "exit_query.sh uses invalid --eq flag with e2e_metric (must use ==)"
+fi
+grep -F 'e2e_expect_caught' "${SCRIPT}" >/dev/null || fail "exit_query.sh missing e2e_expect_caught"
+grep -F '"GATE-GAUNT-01"' "${SCRIPT}" | grep -F '_run_rc_plant' >/dev/null || fail "missing GATE-GAUNT-01 negative control"
+grep -F '"GATE-GAUNT-10"' "${SCRIPT}" | grep -F '_run_rc_plant' >/dev/null || fail "missing GATE-GAUNT-10 negative control"
+ok "e2e_metric operator and per-gate e2e_expect_caught coverage verified"
+
 printf 'ALL %d CHECKS PASSED\n' "${pass_count}"

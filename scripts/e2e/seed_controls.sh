@@ -320,7 +320,7 @@ read -r _cx_rows _ka_rows _join_ctrls _join_exempt _join_pending _unmatched _fir
 if [ "${_unmatched}" != "0" ]; then
   printf 'first_unmatched=%s scratch_path=%s\n' "${_first_fail}" "${RUN_ROOT}" >&2
 fi
-e2e_metric "unmatched" "${_unmatched}" "rows" --eq 0 --gate "GATE-GAUNT-01"
+e2e_metric "unmatched" "${_unmatched}" "rows" "==" "0" --gate "GATE-GAUNT-01"
 
 # ---------------------------------------------------------------------------
 # Step 3: Run BD-025 loader and registry_check on the seeded controls.toml
@@ -384,7 +384,7 @@ _run_join_plant() {
   _apply_plant_python "${scratch_tree}" "${plant_name}"
 
   e2e_step "plant_${plant_name}" "Verify planted defect rejected (${expected_reason}) in ${scratch_tree}"
-  _in_workspace e2e_cmd --name "plant_${plant_name}" --expect-exit "1,101" -- \
+  _in_workspace e2e_expect_caught "${plant_name}" --gate "GATE-GAUNT-01" -- \
     env FROB_SEED_ROOT="${scratch_tree}" \
     "${CARGO_TEST[@]}" --test seed_join -- join_no_unmatched_row --exact --nocapture
 
@@ -407,7 +407,7 @@ _scratch_pilot="$(_make_scratch_tree "pilot-pair-disagrees")"
 _apply_plant_python "${_scratch_pilot}" "pilot-pair-disagrees"
 
 e2e_step "plant_pilot_pair_disagrees" "Verify FACT entry disagreeing with registered pilot is refused (rerun-disagrees-with-pilot)"
-_in_workspace e2e_cmd --name "plant_pilot_pair_disagrees" --expect-exit "1,101" -- \
+_in_workspace e2e_expect_caught "pilot-pair-disagrees" --gate "GATE-GAUNT-01" -- \
   env FROB_TEST_SEED=0 FROB_SEED_ROOT="${_scratch_pilot}" \
   "${CARGO_TEST[@]}" --test seed_controls -- --ignored seed --nocapture
 

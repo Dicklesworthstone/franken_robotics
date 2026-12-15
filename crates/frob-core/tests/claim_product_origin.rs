@@ -4,11 +4,13 @@
 //! (`origin-synthetic` and `origin-development-oracle`) carried through
 //! [`frob_core::evidence::ClaimProduct`] (`N38b-07`, `INV-GAUNT-04`, `FROB-REF-814`, `FROB-REF-819`).
 
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::SystemTime;
 
 use frob_core::evidence::{
     ClaimKind, ClaimProduct, ConditionFlag, DetClass, EvidenceClass, FastTier, FlagSet, InputRef,
@@ -254,45 +256,110 @@ fn combine_order_independent_for_flags() {
 }
 
 fn collect_artifact_dep_dirs(exe_dir: &Path) -> (PathBuf, Vec<PathBuf>) {
-    let profile_dir = if exe_dir.file_name().and_then(|s| s.to_str()) == Some("deps") {
-        exe_dir.parent().unwrap_or(exe_dir).to_path_buf()
-    } else {
-        exe_dir.to_path_buf()
-    };
-    let mut dep_dirs = Vec::new();
-    let mut push_if_dir = |p: PathBuf| {
-        if p.is_dir() && !dep_dirs.contains(&p) {
-            dep_dirs.push(p);
+    // Locate `<target>/<profile>` from either `.../deps/<exe>` (classic Cargo layout)
+    // or `.../build/<crate>/<unit>/out/<exe>` (nightly Cargo build-dir layout).
+    let mut profile_dir = exe_dir.to_path_buf();
+    for anc in exe_dir.ancestors() {
+        let name = anc.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if name == "deps" || name == "build" {
+            if let Some(parent) = anc.parent() {
+                profile_dir = parent.to_path_buf();
+            }
+            break;
+        }
+    }
+
+    let mut dep_dirs: Vec<PathBuf> = Vec::new();
+    let mut push_if_has_artifacts = |dir: PathBuf| {
+        if let Ok(rd) = fs::read_dir(&dir) {
+            let has_lib = rd.flatten().any(|e| {
+                let p = e.path();
+                matches!(
+                    p.extension().and_then(|s| s.to_str()),
+                    Some("rlib" | "rmeta" | "so" | "dylib")
+                )
+            });
+            if has_lib {
+                dep_dirs.push(dir);
+            }
         }
     };
-    push_if_dir(profile_dir.join("deps"));
-    push_if_dir(profile_dir.clone());
-    (profile_dir, dep_dirs)
-}
 
-fn collect_frob_core_candidates(dep_dirs: &[PathBuf]) -> Vec<PathBuf> {
-    let mut rmeta = Vec::new();
-    let mut rlib = Vec::new();
-    for dir in dep_dirs {
-        if let Ok(rd) = fs::read_dir(dir) {
-            for entry in rd.flatten() {
-                let p = entry.path();
-                if let Some(name) = p.file_name().and_then(|s| s.to_str())
-                    && (name.starts_with("libfrob_core-") || name == "libfrob_core.rlib")
-                {
-                    if name.ends_with(".rmeta") {
-                        rmeta.push(p);
-                    } else if name.ends_with(".rlib") {
-                        rlib.push(p);
+    push_if_has_artifacts(exe_dir.to_path_buf());
+    push_if_has_artifacts(profile_dir.clone());
+    push_if_has_artifacts(profile_dir.join("deps"));
+
+    let build_root = profile_dir.join("build");
+    if build_root.is_dir()
+        && let Ok(entries) = fs::read_dir(&build_root)
+    {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let direct_out = path.join("out");
+            if direct_out.is_dir() {
+                push_if_has_artifacts(direct_out);
+            }
+            if let Ok(units) = fs::read_dir(&path) {
+                for unit in units.flatten() {
+                    let unit_path = unit.path();
+                    if !unit_path.is_dir() {
+                        continue;
                     }
+                    let out_dir = unit_path.join("out");
+                    if out_dir.is_dir() {
+                        push_if_has_artifacts(out_dir);
+                    }
+                    push_if_has_artifacts(unit_path);
                 }
             }
         }
     }
-    rmeta.sort();
-    rlib.sort();
-    rmeta.extend(rlib);
-    rmeta
+
+    dep_dirs.sort();
+    dep_dirs.dedup();
+    (profile_dir, dep_dirs)
+}
+
+fn collect_frob_core_candidates(dep_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    // Prefer `.rmeta` first (nightly Cargo pipelined builds emit full metadata in
+    // `.rmeta` and only a metadata stub in `.rlib`), falling back to `.rlib`.
+    let mut rmeta_candidates: Vec<PathBuf> = Vec::new();
+    let mut rlib_candidates: Vec<PathBuf> = Vec::new();
+    for dir in dep_dirs {
+        if let Ok(rd) = fs::read_dir(dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                let fname = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                if (fname.starts_with("libfrob_core-") || fname == "libfrob_core.rmeta")
+                    && fname.ends_with(".rmeta")
+                {
+                    rmeta_candidates.push(p);
+                } else if (fname.starts_with("libfrob_core-") || fname == "libfrob_core.rlib")
+                    && fname.ends_with(".rlib")
+                {
+                    rlib_candidates.push(p);
+                }
+            }
+        }
+    }
+    let sort_newest_first = |list: &mut Vec<PathBuf>| {
+        list.sort_by(|a, b| {
+            let ma = fs::metadata(a).and_then(|m| m.modified()).ok();
+            let mb = fs::metadata(b).and_then(|m| m.modified()).ok();
+            Reverse(ma.unwrap_or(SystemTime::UNIX_EPOCH))
+                .cmp(&Reverse(mb.unwrap_or(SystemTime::UNIX_EPOCH)))
+                .then_with(|| a.cmp(b))
+        });
+        list.dedup();
+    };
+    sort_newest_first(&mut rmeta_candidates);
+    sort_newest_first(&mut rlib_candidates);
+    let mut candidates = rmeta_candidates;
+    candidates.extend(rlib_candidates);
+    candidates
 }
 
 #[test]

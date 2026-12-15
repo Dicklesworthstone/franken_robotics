@@ -7,6 +7,7 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use crate::auth::NoAuthorization;
+use crate::canon::{self, CanonError, Canonical, CanonicalBytes, Value};
 use crate::id::Blake3;
 use crate::refusal::{Refusal, RefusalCode, Repair, RetryPolicy};
 
@@ -372,6 +373,8 @@ pub enum ConditionFlag {
     TierSensitive,
     ControllerSensitive,
     ModelConditional,
+    OriginSynthetic,
+    OriginDevelopmentOracle,
 }
 
 impl ConditionFlag {
@@ -381,7 +384,26 @@ impl ConditionFlag {
             Self::TierSensitive => "tier-sensitive",
             Self::ControllerSensitive => "controller-sensitive",
             Self::ModelConditional => "model-conditional",
+            Self::OriginSynthetic => "origin-synthetic",
+            Self::OriginDevelopmentOracle => "origin-development-oracle",
         }
+    }
+
+    /// Canonical wire label inside the envelope's `"origin"` array when this flag
+    /// denotes evidence origin (`N38b-07`, `INV-GAUNT-04`).
+    #[must_use]
+    pub const fn origin_label(self) -> Option<&'static str> {
+        match self {
+            Self::OriginSynthetic => Some("synthetic"),
+            Self::OriginDevelopmentOracle => Some("development-oracle"),
+            Self::TierSensitive | Self::ControllerSensitive | Self::ModelConditional => None,
+        }
+    }
+
+    /// Whether this flag marks a non-real evidence origin (`synthetic` or `development-oracle`).
+    #[must_use]
+    pub const fn is_origin(self) -> bool {
+        self.origin_label().is_some()
     }
 }
 impl fmt::Display for ConditionFlag {
@@ -391,6 +413,18 @@ impl fmt::Display for ConditionFlag {
 }
 
 /// Monotone set of [`ConditionFlag`]s: supports insertion and union, never removal.
+///
+/// ```compile_fail,E0599
+/// use frob_core::evidence::{ConditionFlag, FlagSet};
+/// let mut s = FlagSet::from_flags([ConditionFlag::OriginSynthetic]);
+/// s.remove(ConditionFlag::OriginSynthetic);
+/// ```
+///
+/// ```compile_fail,E0616
+/// use frob_core::evidence::{ConditionFlag, FlagSet};
+/// let mut s = FlagSet::from_flags([ConditionFlag::OriginSynthetic]);
+/// s.flags.clear();
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FlagSet {
     flags: BTreeSet<ConditionFlag>,
@@ -436,6 +470,30 @@ impl FlagSet {
     }
     pub fn iter(&self) -> std::collections::btree_set::Iter<'_, ConditionFlag> {
         self.flags.iter()
+    }
+
+    /// Sorted canonical origin labels present in this set (`"development-oracle"`, `"synthetic"`).
+    #[must_use]
+    pub fn origin_labels(&self) -> Vec<&'static str> {
+        let mut labels: Vec<&'static str> =
+            self.flags.iter().filter_map(|f| f.origin_label()).collect();
+        labels.sort_unstable();
+        labels
+    }
+
+    #[must_use]
+    pub fn is_synthetic(&self) -> bool {
+        self.contains(ConditionFlag::OriginSynthetic)
+    }
+
+    #[must_use]
+    pub fn is_development_oracle(&self) -> bool {
+        self.contains(ConditionFlag::OriginDevelopmentOracle)
+    }
+
+    #[must_use]
+    pub fn has_origin_label(&self) -> bool {
+        self.is_synthetic() || self.is_development_oracle()
     }
 }
 
@@ -646,6 +704,11 @@ impl ClaimProduct {
         reality: RealityScope,
         conditions: FlagSet,
     ) -> Self {
+        let effective_reality = if conditions.has_origin_label() {
+            RealityScope::NoClaim
+        } else {
+            reality
+        };
         Self::leaf_with_class(
             kind,
             EvidenceClass::Estimated,
@@ -653,7 +716,85 @@ impl ClaimProduct {
             scope,
             tier,
             determinism,
-            reality,
+            effective_reality,
+            conditions,
+        )
+    }
+
+    /// Construct a leaf claim product derived from a `synthetic` fixture (`N38b-07`, `INV-GAUNT-04`).
+    ///
+    /// Always stamps [`ConditionFlag::OriginSynthetic`] and forces [`RealityScope::NoClaim`].
+    #[must_use]
+    pub fn synthetic_leaf(
+        kind: ClaimKind,
+        input: InputRef,
+        scope: Scope,
+        tier: TierMeet,
+        determinism: DetClass,
+        mut conditions: FlagSet,
+    ) -> Self {
+        conditions.insert(ConditionFlag::OriginSynthetic);
+        Self::leaf_with_class(
+            kind,
+            EvidenceClass::Estimated,
+            input,
+            scope,
+            tier,
+            determinism,
+            RealityScope::NoClaim,
+            conditions,
+        )
+    }
+
+    /// Construct a leaf claim product derived from a stand-in device or stand-in reality
+    /// simulator (`N38b-07`, `INV-GAUNT-04`).
+    ///
+    /// Always stamps [`ConditionFlag::OriginSynthetic`] and forces [`RealityScope::NoClaim`].
+    #[must_use]
+    pub fn stand_in_leaf(
+        kind: ClaimKind,
+        input: InputRef,
+        scope: Scope,
+        tier: TierMeet,
+        determinism: DetClass,
+        mut conditions: FlagSet,
+    ) -> Self {
+        conditions.insert(ConditionFlag::OriginSynthetic);
+        Self::leaf_with_class(
+            kind,
+            EvidenceClass::Estimated,
+            input,
+            scope,
+            tier,
+            determinism,
+            RealityScope::NoClaim,
+            conditions,
+        )
+    }
+
+    /// Construct a leaf claim product returned by the development-oracle adapter
+    /// (`N38b-07`, `INV-GAUNT-04`).
+    ///
+    /// Always stamps [`ConditionFlag::OriginDevelopmentOracle`] and forces
+    /// [`RealityScope::NoClaim`].
+    #[must_use]
+    pub fn development_oracle_leaf(
+        kind: ClaimKind,
+        input: InputRef,
+        scope: Scope,
+        tier: TierMeet,
+        determinism: DetClass,
+        mut conditions: FlagSet,
+    ) -> Self {
+        conditions.insert(ConditionFlag::OriginDevelopmentOracle);
+        Self::leaf_with_class(
+            kind,
+            EvidenceClass::Estimated,
+            input,
+            scope,
+            tier,
+            determinism,
+            RealityScope::NoClaim,
             conditions,
         )
     }
@@ -788,6 +929,9 @@ impl ClaimProduct {
         } else {
             raw_min.meet(EvidenceClass::Tested)
         };
+        if conds.has_origin_label() {
+            reality = RealityScope::NoClaim;
+        }
         Ok(Self {
             kind,
             class,
@@ -800,6 +944,121 @@ impl ClaimProduct {
             inputs: input_set.into_iter().collect(),
             authorization: NoAuthorization::VALUE,
         })
+    }
+
+    /// Refuse pooling synthetic datasets with real datasets (`FROB-REF-814`, `N38b-07`).
+    ///
+    /// Returns `Ok(())` when all parts share the same origin regime (all synthetic or all real);
+    /// returns `Err(Refusal)` with [`RefusalCode::FrobRef814`] when at least one part carries
+    /// [`ConditionFlag::OriginSynthetic`] and at least one part carries no non-real origin flag.
+    #[allow(clippy::result_large_err)]
+    pub fn check_no_synthetic_real_pooling(parts: &[Self]) -> Result<(), Refusal> {
+        let has_synthetic = parts.iter().any(Self::is_synthetic);
+        let has_real = parts.iter().any(|p| !p.has_origin_label());
+        if has_synthetic && has_real {
+            return Err(Refusal::new(
+                RefusalCode::FrobRef814,
+                "cannot pool synthetic dataset inputs with real dataset inputs",
+                "/inputs",
+                "mixed origin pool (synthetic + real)",
+                "disjoint dataset pools (all synthetic or all real)",
+                "",
+                RetryPolicy::AfterChange,
+                vec![
+                    Repair::new(
+                        "Separate synthetic and real datasets into disjoint pools and repeat per pool",
+                    ),
+                    Repair::new(
+                        "Re-run strictly on real calibrated datasets when real data is required",
+                    ),
+                ],
+            ));
+        }
+        Ok(())
+    }
+
+    /// Combine dataset parts after enforcing [`Self::check_no_synthetic_real_pooling`]
+    /// (`FROB-REF-814`, `N38b-07`).
+    #[allow(clippy::result_large_err)]
+    pub fn combine_dataset(kind: ClaimKind, parts: &[Self]) -> Result<Self, Refusal> {
+        Self::check_no_synthetic_real_pooling(parts)?;
+        Self::combine(kind, parts)
+    }
+
+    /// Verify that a presented evidence block's `origin` array carries every origin label
+    /// required by this recomputed product (`FROB-REF-819`, `N38b-07`).
+    #[allow(clippy::result_large_err)]
+    pub fn verify_presented_origin(&self, presented_origins: &[&str]) -> Result<(), Refusal> {
+        let required = self.origin_labels();
+        let missing: Vec<&str> = required
+            .iter()
+            .copied()
+            .filter(|lbl| !presented_origins.contains(lbl))
+            .collect();
+        if !missing.is_empty() {
+            return Err(Refusal::new(
+                RefusalCode::FrobRef819,
+                "presented evidence block omits required origin label(s) from its recomputed claim product",
+                "/evidence/origin",
+                if presented_origins.is_empty() {
+                    "none".to_owned()
+                } else {
+                    presented_origins.join(", ")
+                },
+                required.join(", "),
+                "",
+                RetryPolicy::AfterChange,
+                vec![
+                    Repair::new(
+                        "Cite the evidence block as produced with all origin labels intact",
+                    ),
+                    Repair::new(
+                        "Re-run on the real tier without synthetic or development-oracle inputs",
+                    ),
+                ],
+            ));
+        }
+        Ok(())
+    }
+
+    /// Sorted canonical origin labels carried by this product (`"development-oracle"`, `"synthetic"`).
+    #[must_use]
+    pub fn origin_labels(&self) -> Vec<&'static str> {
+        self.conditions.origin_labels()
+    }
+
+    #[must_use]
+    pub fn is_synthetic(&self) -> bool {
+        self.conditions.is_synthetic()
+    }
+
+    #[must_use]
+    pub fn is_development_oracle(&self) -> bool {
+        self.conditions.is_development_oracle()
+    }
+
+    #[must_use]
+    pub fn has_origin_label(&self) -> bool {
+        self.conditions.has_origin_label()
+    }
+
+    /// Format a human-readable result line, printing `synthetic` and/or `development-oracle`
+    /// beside the result whenever an origin flag is present (`N38b-07`).
+    #[must_use]
+    pub fn format_report_summary(&self, result_line: &str) -> String {
+        let labels = self.origin_labels();
+        if labels.is_empty() {
+            result_line.to_owned()
+        } else {
+            format!("{result_line} [origin: {}]", labels.join(", "))
+        }
+    }
+
+    /// Serialize this claim product as a canonical JSON evidence block via `frob_core::canon`.
+    ///
+    /// Emits `"origin": ["synthetic"]` / `["development-oracle"]` whenever origin flags are set.
+    pub fn to_evidence_json(&self) -> Result<CanonicalBytes, CanonError> {
+        canon::to_canonical(&EvidenceJsonView(self))
     }
 
     #[must_use]
@@ -844,6 +1103,65 @@ impl ClaimProduct {
     }
 }
 
+struct EvidenceJsonView<'a>(&'a ClaimProduct);
+
+impl Canonical for EvidenceJsonView<'_> {
+    fn write(&self, w: Value<'_>) -> Result<(), CanonError> {
+        let p = self.0;
+        let origins = p.origin_labels();
+        let reality = match p.reality() {
+            RealityScope::NoClaim => "no-claim".to_owned(),
+            RealityScope::CalibratedFamily(fam) => format!("calibrated:{fam}"),
+        };
+        let tier = p.tier().to_string();
+        let digest = p.weakest().digest.to_hex();
+        w.object(|o| {
+            o.object("authorization", |a| {
+                a.bool(
+                    "execution_authorized",
+                    p.authorization.execution_authorized.as_bool(),
+                )?;
+                a.bool(
+                    "hardware_safety_signoff",
+                    p.authorization.hardware_safety_signoff.as_bool(),
+                )?;
+                a.bool(
+                    "sim_to_real_certified",
+                    p.authorization.sim_to_real_certified.as_bool(),
+                )
+            })?;
+            o.str("class", p.class().as_str())?;
+            if !p.conditions().is_empty() {
+                let mut conds: Vec<&'static str> =
+                    p.conditions().iter().map(|c| c.as_str()).collect();
+                conds.sort_unstable();
+                o.array("conditions", |a| {
+                    for c in conds {
+                        a.push_str(c);
+                    }
+                    Ok(())
+                })?;
+            }
+            o.str("determinism", p.determinism().as_str())?;
+            o.str("kind", p.kind().as_str())?;
+            if !origins.is_empty() {
+                o.array("origin", |a| {
+                    for lbl in origins {
+                        a.push_str(lbl);
+                    }
+                    Ok(())
+                })?;
+            }
+            o.str("reality", &reality)?;
+            o.str("tier", &tier)?;
+            o.object("weakest", |wk| {
+                wk.str("digest", &digest)?;
+                wk.str("field_path", &p.weakest().field_path)
+            })
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -859,10 +1177,12 @@ mod tests {
         ClaimKind::Reality,
         ClaimKind::Performance,
     ];
-    const FLAGS: [ConditionFlag; 3] = [
+    const FLAGS: [ConditionFlag; 5] = [
         ConditionFlag::TierSensitive,
         ConditionFlag::ControllerSensitive,
         ConditionFlag::ModelConditional,
+        ConditionFlag::OriginSynthetic,
+        ConditionFlag::OriginDevelopmentOracle,
     ];
 
     fn rand_part(draws: &Gen, part: u64, quantifiers: &QuantifierPrefix) -> ClaimProduct {
@@ -898,14 +1218,14 @@ mod tests {
             format!("/f/{}", draw(9) % 8),
         );
         let scope = Scope {
-            design_family: if bits & 8 != 0 {
+            design_family: if bits & 32 != 0 {
                 ScopeDomain::Unrestricted
             } else {
                 ScopeDomain::Named("quad".into())
             },
             world_family: ScopeDomain::Named("flat".into()),
             quantifiers: quantifiers.clone(),
-            horizon_steps: (bits & 16 != 0).then(|| draw(10) % 500 + 1),
+            horizon_steps: (bits & 64 != 0).then(|| draw(10) % 500 + 1),
             validity_region: ScopeDomain::Unrestricted,
         };
         let determinism = match draw(11) % 5 {

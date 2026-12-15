@@ -19,8 +19,8 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -59,6 +59,8 @@ pub struct RecordHookContext<'a> {
     pub candidate: &'a Register,
     pub receipts: &'a [LoadedReceipt],
     pub resolved_evidence: &'a [String],
+    pub repo_root: &'a Path,
+    pub receipts_dir: &'a Path,
 }
 
 /// Refusal returned by a Step-7 hook registered in [`CHECKS`].
@@ -96,7 +98,12 @@ const REQUIRED_CHECKS: &[(&str, RecordHook)] = &[(
 ///
 /// Downstream beads (`N38a-05`, `N38b-07`, `N21c-34`, `N32ax-03`, `N38a-36`) register their
 /// pure checks here; the first refusal exits 3 with `reason=<id>` and writes nothing.
-pub static CHECKS: Mutex<Vec<(&'static str, RecordHook)>> = Mutex::new(Vec::new());
+pub static CHECKS: LazyLock<Mutex<Vec<(&'static str, RecordHook)>>> = LazyLock::new(|| {
+    Mutex::new(vec![(
+        crate::origin::ORIGIN_HOOK_NAME,
+        crate::origin::origin_labels_admissible,
+    )])
+});
 
 /// Append a named pure check to [`CHECKS`] in registration order (deduplicating by name).
 pub fn register_check(name: &'static str, hook: RecordHook) {
@@ -1203,6 +1210,8 @@ fn record_gate_with_staging(
         candidate: &candidate_reg,
         receipts: &loaded,
         resolved_evidence: &evidence,
+        repo_root: &opts.repo_root,
+        receipts_dir: &receipts_dir,
     };
     // Claim ceilings apply even to no-op replays and callers that isolate the
     // optional, dynamically registered hooks for a test.
@@ -1527,17 +1536,21 @@ fn build_measured_value(
                         return diff.clone();
                     }
                     if let Some(ref m) = e.measured {
-                        return format_measured_entry(m);
+                        return format_measured_entry(m, e.synthetic);
                     }
                 }
             }
         }
     }
     let mut parts = Vec::new();
+    let mut any_synthetic = false;
     for r in receipts {
         for e in &r.receipt.entries {
+            if e.synthetic {
+                any_synthetic = true;
+            }
             if let Some(ref m) = e.measured {
-                parts.push(format_measured_entry(m));
+                parts.push(format_measured_entry(m, e.synthetic));
             }
         }
     }
@@ -1546,10 +1559,14 @@ fn build_measured_value(
     }
     let total_pass: u64 = receipts.iter().map(|r| r.receipt.counts.pass).sum();
     let total_fail: u64 = receipts.iter().map(|r| r.receipt.counts.fail).sum();
-    format!("pass={total_pass} fail={total_fail}")
+    if any_synthetic {
+        format!("pass={total_pass} fail={total_fail} [synthetic]")
+    } else {
+        format!("pass={total_pass} fail={total_fail}")
+    }
 }
 
-fn format_measured_entry(m: &crate::tiers::ReceiptMeasured) -> String {
+fn format_measured_entry(m: &crate::tiers::ReceiptMeasured, synthetic: bool) -> String {
     let mut text = if m.unit.trim().is_empty() {
         m.value.clone()
     } else {
@@ -1557,6 +1574,9 @@ fn format_measured_entry(m: &crate::tiers::ReceiptMeasured) -> String {
     };
     if let Some(p) = &m.parity {
         text.push_str(&format!(" [claim=parity status={}]", p.status().as_str()));
+    }
+    if synthetic && !text.contains("synthetic") {
+        text.push_str(" [synthetic]");
     }
     text
 }

@@ -35,6 +35,7 @@
 //!     seed: None,
 //!     weakest: None,
 //!     conditions: Vec::new(),
+//!     origin: Vec::new(),
 //! };
 //! ```
 
@@ -58,6 +59,7 @@ pub struct EvidenceBlock {
     seed: Option<u64>,
     weakest: Option<(String, String)>,
     conditions: Vec<ConditionFlag>,
+    origin: Vec<&'static str>,
 }
 
 impl EvidenceBlock {
@@ -106,6 +108,7 @@ impl EvidenceBlock {
             seed: None,
             weakest,
             conditions: product.conditions().iter().copied().collect(),
+            origin: product.origin_labels(),
         })
     }
 
@@ -138,6 +141,12 @@ impl EvidenceBlock {
         self.determinism
     }
 
+    /// Canonical origin labels serialized under `evidence.origin` (`"synthetic"`, `"development-oracle"`).
+    #[must_use]
+    pub fn origin(&self) -> &[&'static str] {
+        &self.origin
+    }
+
     /// Write the claim-product members into the envelope's `evidence` object.
     pub(crate) fn write(&self, o: &mut Object<'_>) -> Result<(), CanonError> {
         o.array("claims", |a| {
@@ -157,6 +166,14 @@ impl EvidenceBlock {
         }
         o.str("determinism", self.determinism.as_str())?;
         o.str("model_id", &self.model_id)?;
+        if !self.origin.is_empty() {
+            o.array("origin", |a| {
+                for lbl in &self.origin {
+                    a.push_str(lbl);
+                }
+                Ok(())
+            })?;
+        }
         o.str("reality", &self.reality)?;
         if let Some(seed) = self.seed {
             o.u64str("seed", seed)?;

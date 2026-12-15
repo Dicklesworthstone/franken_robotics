@@ -2233,3 +2233,57 @@ fn one_envelope_always() {
         Ok(())
     });
 }
+
+#[test]
+fn evidence_block_serializes_origin_flags_and_validates_schema() {
+    use frob_core::evidence::{
+        ClaimKind, ClaimProduct, ConditionFlag, DetClass, FlagSet, InputRef, Scope, TierMeet,
+    };
+    use frob_core::id::hash_blob;
+
+    let syn = ClaimProduct::synthetic_leaf(
+        ClaimKind::KnownAnswer,
+        InputRef::new(hash_blob(b"syn-fixture"), "/fixture/syn"),
+        Scope::default(),
+        TierMeet::Static,
+        DetClass::D0Exact,
+        FlagSet::new(),
+    );
+    let syn_block =
+        EvidenceBlock::from_claim_product(&syn, "m:test").expect("synthetic evidence block");
+    assert_eq!(syn_block.origin(), &["synthetic"]);
+    let syn_env = Envelope::completed("design.check", body(CLEAN_RESULT), syn_block, DESIGN_COST)
+        .expect("synthetic envelope");
+    let syn_bytes = syn_env.to_canonical().expect("canonical bytes");
+    let syn_str = std::str::from_utf8(syn_bytes.as_bytes()).expect("utf8");
+    assert!(
+        syn_str.contains(r#""origin":["synthetic"]"#),
+        "envelope evidence must serialize origin:[synthetic]: {syn_str}"
+    );
+    assert!(
+        syn_str.contains(r#""conditions":["origin-synthetic"]"#),
+        "envelope evidence must include origin-synthetic condition flag: {syn_str}"
+    );
+    read_envelope(syn_bytes.as_bytes()).expect("synthetic envelope validates schema");
+
+    let dev = ClaimProduct::development_oracle_leaf(
+        ClaimKind::DesignComparison,
+        InputRef::new(hash_blob(b"dev-oracle"), "/development-oracle/v1"),
+        Scope::default(),
+        TierMeet::Static,
+        DetClass::D0Exact,
+        FlagSet::from_flags([ConditionFlag::ModelConditional]),
+    );
+    let dev_block =
+        EvidenceBlock::from_claim_product(&dev, "m:test").expect("dev-oracle evidence block");
+    assert_eq!(dev_block.origin(), &["development-oracle"]);
+    let dev_env = Envelope::completed("design.check", body(CLEAN_RESULT), dev_block, DESIGN_COST)
+        .expect("dev-oracle envelope");
+    let dev_bytes = dev_env.to_canonical().expect("canonical bytes");
+    let dev_str = std::str::from_utf8(dev_bytes.as_bytes()).expect("utf8");
+    assert!(
+        dev_str.contains(r#""origin":["development-oracle"]"#),
+        "envelope evidence must serialize origin:[development-oracle]: {dev_str}"
+    );
+    read_envelope(dev_bytes.as_bytes()).expect("dev-oracle envelope validates schema");
+}

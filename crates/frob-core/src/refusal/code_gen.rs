@@ -141,8 +141,12 @@ pub enum RefusalCode {
     FrobRef809 = 809,
     /// FROB-REF-810 (§32.18): Chunk conflict: different bytes offered for an already-committed extent; job fails as indeterminate with both content hashes attached (pointer /chunk; due M1)
     FrobRef810 = 810,
+    /// FROB-REF-814 (§30.19): Pooling across cells, across ModelIds, or of synthetic with real data; a chunk hash once admitted as synthetic appearing in a dataset declared real
+    FrobRef814 = 814,
     /// FROB-REF-816 (§37.12): An artifact whose authorization flags are missing or not false
     FrobRef816 = 816,
+    /// FROB-REF-819 (§37.12): A result cited or presented above its claim product, including an evidence block that omits an origin flag carried by the product recomputed from its inputs
+    FrobRef819 = 819,
     /// FROB-REF-861 (§35.11): Number observed during a fast-training run (learning curve or training return) cited as evidence, or a policy trained under fast-training offered for a claim without re-evaluation under device-replay or stricter (distinct from frob-learn consumer code FROB-REF-867); pointer cited value and run or policy; observed trained_under: D4; required re-evaluation record for the same PolicyId
     FrobRef861 = 861,
     /// FROB-REF-862 (§35.11): Performance figure without a complete disclosure block. Triggers: (1) required field absent; (2) na used where applicability table forbids it; (3) energy is zero instead of a value or named gap; (4) step rate without its decimation; (5) stale fingerprint digest; (6) ratio block without comparator revision or fewer than ten pairs; (7) parity-defect field missing while a defect is open. Interim trigger: rates violate unit ordering raised with detail = "rates-violate-unit-ordering" and pointer rates.ordering (N36-REF ledger request rates-violate-unit-ordering). Pointer first missing or inadmissible field inside the figure's block; observed missing/inadmissible fields by name; required complete block
@@ -238,7 +242,9 @@ impl RefusalCode {
         Self::FrobRef808,
         Self::FrobRef809,
         Self::FrobRef810,
+        Self::FrobRef814,
         Self::FrobRef816,
+        Self::FrobRef819,
         Self::FrobRef861,
         Self::FrobRef862,
         Self::FrobRef863,
@@ -340,7 +346,9 @@ impl RefusalCode {
             Self::FrobRef808 => "FROB-REF-808",
             Self::FrobRef809 => "FROB-REF-809",
             Self::FrobRef810 => "FROB-REF-810",
+            Self::FrobRef814 => "FROB-REF-814",
             Self::FrobRef816 => "FROB-REF-816",
+            Self::FrobRef819 => "FROB-REF-819",
             Self::FrobRef861 => "FROB-REF-861",
             Self::FrobRef862 => "FROB-REF-862",
             Self::FrobRef863 => "FROB-REF-863",
@@ -426,7 +434,9 @@ impl RefusalCode {
             "FROB-REF-808" => Some(Self::FrobRef808),
             "FROB-REF-809" => Some(Self::FrobRef809),
             "FROB-REF-810" => Some(Self::FrobRef810),
+            "FROB-REF-814" => Some(Self::FrobRef814),
             "FROB-REF-816" => Some(Self::FrobRef816),
+            "FROB-REF-819" => Some(Self::FrobRef819),
             "FROB-REF-861" => Some(Self::FrobRef861),
             "FROB-REF-862" => Some(Self::FrobRef862),
             "FROB-REF-863" => Some(Self::FrobRef863),

@@ -236,6 +236,15 @@ impl Canonical for GauntletReceipt {
                 }
                 Ok(())
             })?;
+            let origins = self.origin_labels();
+            if !origins.is_empty() {
+                o.array("origin", |a| {
+                    for lbl in origins {
+                        a.push_str(lbl);
+                    }
+                    Ok(())
+                })?;
+            }
             o.str("profile", &self.profile)?;
             o.str("schema", &self.schema)?;
             o.int53("seed", seed)?;
@@ -252,6 +261,34 @@ impl Canonical for GauntletReceipt {
 }
 
 impl GauntletReceipt {
+    /// Sorted canonical origin labels derived from this receipt's entries
+    /// (`"development-oracle"`, `"synthetic"`), omitted on wire when empty (`N38b-07`).
+    #[must_use]
+    pub fn origin_labels(&self) -> Vec<&'static str> {
+        let mut synthetic = false;
+        let mut dev_oracle = false;
+        for e in &self.entries {
+            if e.synthetic {
+                synthetic = true;
+            }
+            if let Some(p) = e.measured.as_ref().and_then(|m| m.parity.as_ref()) {
+                match p.status() {
+                    ParityStatus::Synthetic => synthetic = true,
+                    ParityStatus::DevelopmentOracle => dev_oracle = true,
+                    ParityStatus::Oracle | ParityStatus::PublishedAnchor => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        if dev_oracle {
+            out.push("development-oracle");
+        }
+        if synthetic {
+            out.push("synthetic");
+        }
+        out
+    }
+
     /// Serialize this receipt to canonical JSON bytes via `frob_core::canon`.
     pub fn to_canonical_bytes(&self) -> Result<CanonicalBytes, ReceiptError> {
         validate_receipt_invariants(self)?;
@@ -280,16 +317,59 @@ impl GauntletReceipt {
     pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self, ReceiptError> {
         let admitted = json::admit(bytes, &Limits::default())
             .map_err(|e| ReceiptError::Json(e.to_string()))?;
+        let presented_origin: Option<Vec<String>> = match admitted.value().get("origin") {
+            Some(ov) => {
+                let arr = ov.as_array().ok_or_else(|| ReceiptError::InvalidField {
+                    field: "origin".to_owned(),
+                    detail: "must be an array of origin labels".to_owned(),
+                })?;
+                let mut labels = Vec::with_capacity(arr.len());
+                for item in arr {
+                    let s = item.as_str().ok_or_else(|| ReceiptError::InvalidField {
+                        field: "origin".to_owned(),
+                        detail: "origin elements must be strings".to_owned(),
+                    })?;
+                    if !matches!(s, "synthetic" | "development-oracle") {
+                        return Err(ReceiptError::InvalidField {
+                            field: "origin".to_owned(),
+                            detail: format!("unknown origin label `{s}`"),
+                        });
+                    }
+                    labels.push(s.to_owned());
+                }
+                Some(labels)
+            }
+            None => None,
+        };
         let receipt = decode_receipt_json(admitted.value())?;
-        let _ = admitted
+        let canon_admitted = admitted
             .into_canonical()
             .map_err(|e| ReceiptError::Canon(e.to_string()))?;
-        validate_receipt_invariants(&receipt)?;
-        let reencoded = receipt.to_canonical_bytes()?;
-        if reencoded.as_bytes() != bytes {
+        if canon_admitted.as_bytes() != bytes {
             return Err(ReceiptError::NonCanonical(
-                "re-serialized canonical receipt bytes differ from input".to_owned(),
+                "receipt JSON is not in canonical byte form".to_owned(),
             ));
+        }
+        validate_receipt_invariants(&receipt)?;
+        let expected_origin = receipt.origin_labels();
+        let origin_matches = match presented_origin.as_deref() {
+            None => expected_origin.is_empty(),
+            Some(list) => {
+                list.len() == expected_origin.len()
+                    && list.iter().zip(expected_origin.iter()).all(|(a, b)| a == b)
+            }
+        };
+        // When `origin` matches the receipt's derived labels (all normal receipts), enforce
+        // full re-encoding byte equality. Receipts whose `origin` was stripped or altered are
+        // still verified canonical above and left for Step-7 `origin_labels_admissible` to
+        // refuse with `origin-label-mismatch` (`N38b-07`).
+        if origin_matches {
+            let reencoded = receipt.to_canonical_bytes()?;
+            if reencoded.as_bytes() != bytes {
+                return Err(ReceiptError::NonCanonical(
+                    "re-serialized canonical receipt bytes differ from input".to_owned(),
+                ));
+            }
         }
         Ok(receipt)
     }
@@ -427,6 +507,7 @@ pub(super) fn format_text_summary_with_controls(
         receipt.build_identity,
     ));
     for e in &receipt.entries {
+        let line_start = out.len();
         out.push_str(&format!(
             "  entry {} [{}]: {}",
             e.id,
@@ -453,6 +534,9 @@ pub(super) fn format_text_summary_with_controls(
                     .is_some_and(|s| s.contains(" reports at least one violation ")),
             );
             out.push_str(&format!(" scenarios={} violations={violations}", m.value));
+        }
+        if e.synthetic && !out[line_start..].contains("synthetic") {
+            out.push_str(" [origin: synthetic]");
         }
         if let Some(ref diff) = e.first_diff {
             out.push_str(&format!(" diff={diff}"));
@@ -594,6 +678,7 @@ fn decode_receipt_json(val: &Json<'_>) -> Result<GauntletReceipt, ReceiptError> 
         "filter",
         "fingerprint",
         "gates",
+        "origin",
         "profile",
         "schema",
         "seed",

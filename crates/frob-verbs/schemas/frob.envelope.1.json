@@ -95,7 +95,21 @@
           "type": "array",
           "uniqueItems": true,
           "minItems": 1,
-          "items": { "enum": ["tier-sensitive", "controller-sensitive", "model-conditional"] }
+          "items": {
+            "enum": [
+              "tier-sensitive",
+              "controller-sensitive",
+              "model-conditional",
+              "origin-synthetic",
+              "origin-development-oracle"
+            ]
+          }
+        },
+        "origin": {
+          "type": "array",
+          "uniqueItems": true,
+          "minItems": 1,
+          "items": { "enum": ["synthetic", "development-oracle"] }
         },
         "stack_receipt": { "type": "string", "pattern": "^sr:[0-9a-f]{64}$" },
         "stack_dev": { "const": true }
@@ -114,7 +128,8 @@
         "reality": false,
         "seed": false,
         "weakest": false,
-        "conditions": false
+        "conditions": false,
+        "origin": false
       }
     },
     "bound": {

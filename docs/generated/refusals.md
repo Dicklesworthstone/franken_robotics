@@ -16,7 +16,7 @@ Sorted by family (`1xx`..`9xx`), then numerically; codes are compared as whole t
 | `5xx` | Learning and evaluation protocol | 3 | 56 | 19 | 0 | ok (3 free 3-digit) |
 | `6xx` | Backend and device | 6 | 18 | 18 | 0 | ok (80 free 3-digit) |
 | `7xx` | Budget and capability | 4 | 19 | 11 | 0 | ok (78 free 3-digit) |
-| `8xx` | Evidence and protocol | 3 | 94 | 22 | 8 | over capacity (4 free 3-digit; continues at FROB-REF-8100 per ADR-NUM-refusal-8xx) |
+| `8xx` | Evidence and protocol | 3 | 94 | 24 | 8 | over capacity (4 free 3-digit; continues at FROB-REF-8100 per ADR-NUM-refusal-8xx) |
 | `9xx` | Internal | 9 | 0 | 1 | 0 | ok (97 free 3-digit) |
 
 ## Family `1xx` — Design and model
@@ -121,7 +121,9 @@ _No rows registered yet at current milestone._
 | `FROB-REF-808` | An integer outside +/-(2^53 - 1) (+/-9007199254740991) in an int53 number-typed input field; input validation only (serializer out-of-range int53 is FROB-REF-990; due M1) | §32.18 | 3 |
 | `FROB-REF-809` | Plan not found or bound to a superseded identity (design, scene, task, backend, or stack) in study.submit (pointer /plan_id; due M1) | §32.18 | 7 |
 | `FROB-REF-810` | Chunk conflict: different bytes offered for an already-committed extent; job fails as indeterminate with both content hashes attached (pointer /chunk; due M1) | §32.18 | 9 |
+| `FROB-REF-814` | Pooling across cells, across ModelIds, or of synthetic with real data; a chunk hash once admitted as synthetic appearing in a dataset declared real | §30.19 | 3 |
 | `FROB-REF-816` | An artifact whose authorization flags are missing or not false | §37.12 | 3 |
+| `FROB-REF-819` | A result cited or presented above its claim product, including an evidence block that omits an origin flag carried by the product recomputed from its inputs | §37.12 | 3 |
 | `FROB-REF-861` | Number observed during a fast-training run (learning curve or training return) cited as evidence, or a policy trained under fast-training offered for a claim without re-evaluation under device-replay or stricter (distinct from frob-learn consumer code FROB-REF-867); pointer cited value and run or policy; observed trained_under: D4; required re-evaluation record for the same PolicyId | §35.11 | 3 |
 | `FROB-REF-862` | Performance figure without a complete disclosure block. Triggers: (1) required field absent; (2) na used where applicability table forbids it; (3) energy is zero instead of a value or named gap; (4) step rate without its decimation; (5) stale fingerprint digest; (6) ratio block without comparator revision or fewer than ten pairs; (7) parity-defect field missing while a defect is open. Interim trigger: rates violate unit ordering raised with detail = "rates-violate-unit-ordering" and pointer rates.ordering (N36-REF ledger request rates-violate-unit-ordering). Pointer first missing or inadmissible field inside the figure's block; observed missing/inadmissible fields by name; required complete block | §35.11 | 3 |
 | `FROB-REF-863` | Performance ratio without a paired lower bound. Triggers: (1) ratio stated with no campaign; (2) campaign of fewer than ten pairs; (3) arms whose units or decimations are not comparable; (4) void campaign where an arm failed; (5) threshold judged on mean instead of bound. Pointer ratio field; observed pair count and whether a bound was computed; required at least ten pairs and the one-sided 95% bound exp(l_bar - t * s / sqrt(n)) | §35.11 | 3 |

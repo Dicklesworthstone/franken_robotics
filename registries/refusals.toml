@@ -654,6 +654,15 @@ raised_by = ["N32a-08", "BD-210"]
 related = ["FROB-REF-878"]
 
 [[refusal]]
+code = "FROB-REF-814"
+meaning = "Pooling across cells, across ModelIds, or of synthetic with real data; a chunk hash once admitted as synthetic appearing in a dataset declared real"
+defined_in = "§30.19"
+exit = 3
+retry = "after-change"
+repairs = ["Separate the pools by cell key, model identity, and origin and repeat per pool", "Keep synthetic datasets disjoint from real or calibrated datasets"]
+raised_by = ["N30-REF", "N38b-07", "BD-387", "BD-391", "BD-393"]
+
+[[refusal]]
 code = "FROB-REF-816"
 meaning = "An artifact whose authorization flags are missing or not false"
 defined_in = "§37.12"
@@ -661,6 +670,15 @@ exit = 3
 retry = "after-change"
 repairs = ["Include all required no-authorization flags set to false in the artifact", "Regenerate the artifact through a FrankenRobotics exporter instead of hand-editing authorization fields"]
 raised_by = ["BD-005"]
+
+[[refusal]]
+code = "FROB-REF-819"
+meaning = "A result cited or presented above its claim product, including an evidence block that omits an origin flag carried by the product recomputed from its inputs"
+defined_in = "§37.12"
+exit = 3
+retry = "after-change"
+repairs = ["Raise the weakest input (re-run on the real tier or referee, or promote a provisional result)", "Cite the result with its full claim product and origin labels in the permitted wording", "Use a consumer that accepts the result's claim product"]
+raised_by = ["N37-REF", "N00-25", "N37-26", "BD-308", "N38b-07"]
 
 [[refusal]]
 code = "FROB-REF-861"

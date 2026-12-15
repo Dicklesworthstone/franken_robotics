@@ -23,7 +23,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SPARK-08 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SPARK-21 | parity | open |  | **none registered** | — |
 | GATE-TENFOLD-01 | parity | open |  | **none registered** | — |
-| GATE-TETHER-03 | known-answer | open |  | **none registered** | — |
+| GATE-TETHER-03 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-WM-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-WS-01 | known-answer | open |  | **none registered** | — |
 | GATE-WS-04 | performance | open |  | **none registered** | — |
@@ -134,8 +134,8 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SPARK-21 | parity | open |  | **none registered** | — |
 | GATE-TENFOLD-02 | performance | open |  | **none registered** | — |
 | GATE-TENFOLD-09 | performance | open |  | **none registered** | — |
-| GATE-TETHER-02 | known-answer | open |  | **none registered** | — |
-| GATE-TETHER-07 | known-answer | open |  | **none registered** | — |
+| GATE-TETHER-02 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-TETHER-07 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-TRAC-01 | known-answer | open |  | **none registered** | — |
 | GATE-TRAC-02 | parity | open |  | **none registered** | — |
 | GATE-TRAC-06 | known-answer | open |  | **none registered** | — |
@@ -257,10 +257,10 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SPARK-22 | known-answer | open |  | **none registered** | — |
 | GATE-SPARK-23 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-TENFOLD-09 | performance | open |  | **none registered** | — |
-| GATE-TETHER-04 | known-answer | open |  | **none registered** | — |
-| GATE-TETHER-05 | known-answer | open |  | **none registered** | — |
-| GATE-TETHER-06 | known-answer | open |  | **none registered** | — |
-| GATE-TETHER-08 | known-answer | open |  | **none registered** | — |
+| GATE-TETHER-04 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-TETHER-05 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-TETHER-06 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-TETHER-08 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-TRAC-01 | known-answer | open |  | **none registered** | — |
 | GATE-TRAC-03 | fidelity | open |  | **none registered** | — |
 | GATE-TRAC-04 | known-answer | open |  | **none registered** | — |
@@ -402,14 +402,14 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-TENFOLD-10 | known-answer | open |  | **none registered** | — |
 | GATE-TENFOLD-11 | known-answer | open |  | **none registered** | — |
 | GATE-TENFOLD-13 | design-comparison | open |  | **none registered** | — |
-| GATE-TETHER-01 | design-comparison | open |  | **none registered** | — |
-| GATE-TETHER-09 | performance | open |  | **none registered** | — |
-| GATE-TETHER-10 | performance | open |  | **none registered** | — |
-| GATE-TETHER-11 | known-answer | open |  | **none registered** | — |
-| GATE-TETHER-12 | known-answer | open |  | **none registered** | — |
-| GATE-TETHER-14 | known-answer | open |  | **none registered** | — |
-| GATE-TETHER-15 | design-comparison | open |  | **none registered** | — |
-| GATE-TETHER-16 | known-answer | open |  | **none registered** | — |
+| GATE-TETHER-01 | design-comparison | open |  | 0 of 2 caught | — |
+| GATE-TETHER-09 | performance | open |  | 0 of 1 caught | — |
+| GATE-TETHER-10 | performance | open |  | 0 of 2 caught | — |
+| GATE-TETHER-11 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-TETHER-12 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-TETHER-14 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-TETHER-15 | design-comparison | open |  | 0 of 2 caught | — |
+| GATE-TETHER-16 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-TRAC-05 | known-answer | open |  | **none registered** | — |
 | GATE-TRAC-07 | known-answer | open |  | **none registered** | — |
 | GATE-WS-07 | known-answer | open |  | **none registered** | — |
@@ -537,7 +537,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SPARK-13 | performance | open |  | 0 of 1 caught | — |
 | GATE-SPARK-14 | performance | open |  | 0 of 1 caught | — |
 | GATE-TENFOLD-09 | performance | open |  | **none registered** | — |
-| GATE-TETHER-13 | design-comparison | open |  | **none registered** | — |
+| GATE-TETHER-13 | design-comparison | open |  | 0 of 2 caught | — |
 | GATE-TRAC-08 | known-answer | open |  | **none registered** | — |
 | GATE-TRAC-11 | known-answer | open |  | **none registered** | — |
 

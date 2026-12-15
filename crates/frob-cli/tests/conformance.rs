@@ -73,7 +73,13 @@ fn contract_toml_validates_against_strict_toml_and_refusals() {
     let _ = top.require_table("budgets").unwrap();
     let _ = top.require_table("safe_mode").unwrap();
     let _ = top.require_table("features").unwrap();
+    let _ = top.take("gate");
     top.finish().unwrap();
+
+    let decls =
+        frob_core::contract::read_gate_decls_str(CONTRACT_TOML, "crates/frob-cli/contract.toml")
+            .expect("[[gate]] blocks in frob-cli/contract.toml must validate");
+    assert_eq!(decls.len(), 15, "frob-cli owns 15 Tether gate declarations");
 }
 
 #[test]

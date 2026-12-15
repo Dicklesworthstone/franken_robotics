@@ -5710,8 +5710,8 @@ section = "32.21"
 consumers = ["32.23"]
 threshold = "A fresh agent given only `robot-docs` completes 20 scripted studio tasks with at least 18 correct and no budget violation."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-0588", "NC-0589"]
 
 [[gate.part]]
 milestone = "M3"
@@ -5728,8 +5728,8 @@ claim_id = "GATE-TETHER-02"
 section = "32.21"
 threshold = "CLI and MCP surfaces are generated from the registry and their parity diff is empty; every verb has a schema, an example and a refusal list. The served `tools/list` equals the registry under the name map."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host", "G1:host"]
+controls = ["NC-0590", "NC-0591"]
 
 [[gate.part]]
 milestone = "M1"
@@ -5746,8 +5746,8 @@ claim_id = "GATE-TETHER-03"
 section = "32.21"
 threshold = "Envelope and exit-code conformance on malformed, unknown and over-budget inputs."
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host", "G1:host"]
+controls = ["NC-0592", "NC-0593"]
 
 [[gate.part]]
 milestone = "M0"
@@ -5764,8 +5764,8 @@ claim_id = "GATE-TETHER-04"
 section = "32.21"
 threshold = "Each of the three failure classes is exercised on both surfaces; every refusal code maps to exactly one exit code; a killed connection during a wait leaves the job recoverable by key in 100 of 100 trials."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G4:host"]
+controls = ["NC-0594", "NC-0595"]
 
 [[gate.part]]
 milestone = "M2"
@@ -5782,8 +5782,8 @@ claim_id = "GATE-TETHER-05"
 section = "32.21"
 threshold = "Idempotency: 1,000 races of two identical submissions and 1,000 with a changed payload each leave exactly one job and one charge; a crash injected at every commit point leaves one job, one charge and a replayed receipt. Negative control: the two-statement variant fails."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G4:host"]
+controls = ["NC-0596"]
 
 [[gate.part]]
 milestone = "M2"
@@ -5800,8 +5800,8 @@ claim_id = "GATE-TETHER-06"
 section = "32.21"
 threshold = "Pagination: over 10⁴ seeded schedules of concurrent appends, concatenated pages equal the frontier snapshot, including rows with equal timestamps; a changed filter with an old cursor is refused."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G4:host"]
+controls = ["NC-0597", "NC-0598"]
 
 [[gate.part]]
 milestone = "M2"
@@ -5818,8 +5818,8 @@ claim_id = "GATE-TETHER-07"
 section = "32.21"
 threshold = "Integers: the golden envelope set passes through a double-decoding client with no changed value; the schema lint finds no bare 64-bit integer."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host", "G1:host"]
+controls = ["NC-0599"]
 
 [[gate.part]]
 milestone = "M1"
@@ -5836,8 +5836,8 @@ claim_id = "GATE-TETHER-08"
 section = "32.21"
 threshold = "Job protocol under seeded faults (late lease, overlapping ranges, a reset reusing tick zero, a kill between chunk write and publish, a daemon restart): contiguous frontier; a duplicate chunk reuses its receipt; a conflicting chunk is flagged; terminal counts sum to planned; a cancel names the last committed tick; no device leak."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G4:host"]
+controls = ["NC-0600", "NC-0601"]
 
 [[gate.part]]
 milestone = "M2"
@@ -5854,8 +5854,8 @@ claim_id = "GATE-TETHER-09"
 section = "32.21"
 threshold = "Slot invariance: 1,000 episodes solo and in 100 random co-tenancies have identical digests. At 8,192 identical worlds shared dispatch loses at most 5% throughput and 99th-percentile step time is at most 1.10 of solo. Admission to first step for jobs of up to 256 worlds: 0.1, 0.5 and 2 s at the 50th, 95th and 99th percentiles."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G5:cuda", "G5:metal"]
+controls = ["NC-0602"]
 
 [[gate.part]]
 milestone = "M3"
@@ -5872,8 +5872,8 @@ claim_id = "GATE-TETHER-10"
 section = "32.21"
 threshold = "Scheduling on a replayed mix (90% interactive) at utilization 0.7: interactive wait at the 95th percentile at most 6 s; batch slowdown at most 10%; no job beyond the ageing bound; random preemption and reordering leave every digest and verdict identical."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G4:host", "G5:host"]
+controls = ["NC-0603", "NC-0604"]
 
 [[gate.part]]
 milestone = "M3"
@@ -5890,8 +5890,8 @@ claim_id = "GATE-TETHER-11"
 section = "32.21"
 threshold = "The 90% estimate interval covers the actual cost in 85% to 95% of at least 200 held-out jobs per stratum; a stratum with fewer than 19 points reports `uncalibrated`."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-0605", "NC-0606"]
 
 [[gate.part]]
 milestone = "M3"
@@ -5908,8 +5908,8 @@ claim_id = "GATE-TETHER-12"
 section = "32.21"
 threshold = "MCP: every `run` tool returns within `sync_wait_ms` plus 500 ms with a result or a handle; a wire-cancelled wait leaves the job running; after `session_focus` at most seven tools plus the base three; each resource kind of §32.12.7 listed and readable; prompts match `robot-docs`."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G4:host"]
+controls = ["NC-0607", "NC-0608"]
 
 [[gate.part]]
 milestone = "M3"
@@ -5927,8 +5927,8 @@ section = "32.21"
 consumers = ["32.23"]
 threshold = "A fresh agent with only `robot-docs` completes 10 scripted tasks of the mission session with at least 9 correct, no budget violation and no instruction taken from a poisoned import. Second arm: with `solve.run`, serial turns per accepted design fall by the pre-registered factor or KILL-SOLVE fires."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-0609", "NC-0610"]
 
 [[gate.part]]
 milestone = "M4"
@@ -5945,8 +5945,8 @@ claim_id = "GATE-TETHER-14"
 section = "32.21"
 threshold = "Dashboard: a snapshot test per pane on a recorded daemon trace, and every displayed number is reproduced by its source verb. Viewer: on analytic scenes the overlay value under a probe pixel equals the telemetry channel within its quantization."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-0611", "NC-0612"]
 
 [[gate.part]]
 milestone = "M3"
@@ -9075,8 +9075,8 @@ claim_id = "GATE-TETHER-15"
 section = "32.23"
 threshold = "On the 30 tasks a fresh agent names the seeded cause first in at least 16 of 20 seeded tasks; converts no inconclusive or no-defect task into a cause; runs at most twice the minimal number of simulations in the median task; and every diagnosis is reproduced by a clean client. A second arm with `sim.run` and logs only is run as the comparison, and the difference is reported with its interval."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-0613", "NC-0614"]
 
 [[gate.part]]
 milestone = "M3"
@@ -9093,8 +9093,8 @@ claim_id = "GATE-TETHER-16"
 section = "32.24"
 threshold = "For the docking fixture of §24.10 and the split-grip fixture of §24.11, each with a parent and 16 forks: the file is at most 8,388,608 bytes; it opens and plays from a local file with the network disabled in two pinned browsers under a headless driver; two exports are byte-identical; every block digest equals the source's; 100 probe points per packet equal `telemetry.query` within channel quantization; the null-fork deviation is zero; the over-cap request is refused with its size table."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G5:host"]
+controls = ["NC-0615", "NC-0616"]
 
 [[gate.part]]
 milestone = "M3"

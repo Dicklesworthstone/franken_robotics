@@ -5,7 +5,23 @@ rank = 2
 plane = "decision"
 determinism = "D0"
 evidence = "Tested"
-gates = []
+gates = [
+  "GATE-TETHER-01",
+  "GATE-TETHER-03",
+  "GATE-TETHER-04",
+  "GATE-TETHER-05",
+  "GATE-TETHER-06",
+  "GATE-TETHER-07",
+  "GATE-TETHER-08",
+  "GATE-TETHER-09",
+  "GATE-TETHER-10",
+  "GATE-TETHER-11",
+  "GATE-TETHER-12",
+  "GATE-TETHER-13",
+  "GATE-TETHER-14",
+  "GATE-TETHER-15",
+  "GATE-TETHER-16",
+]
 refusals = ["FROB-REF-801", "FROB-REF-802", "FROB-REF-990"]
 
 [budgets]
@@ -18,3 +34,144 @@ on_calibration = "reference-path"
 
 [features]
 referee = { tier = "S" }
+
+[[gate]]
+id = "GATE-TETHER-01"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["20", "18"]
+criterion = "A fresh agent given only `robot-docs` completes 20 scripted studio tasks with at least 18 correct and no budget violation"
+measured_by = ["BD-313"]
+notes = "Milestone follows the register skeleton (M3)."
+
+[[gate]]
+id = "GATE-TETHER-03"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M0: whole"]
+threshold_numbers = []
+criterion = "Envelope and exit-code conformance on malformed, unknown and over-budget inputs"
+measured_by = ["BD-022"]
+
+[[gate]]
+id = "GATE-TETHER-04"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["100"]
+criterion = "Each of the three failure classes is exercised on both surfaces; every refusal code maps to exactly one exit code; a killed connection during a wait leaves the job recoverable by key in 100 of 100 trials"
+measured_by = ["BD-299", "N32b-21"]
+
+[[gate]]
+id = "GATE-TETHER-05"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["1000"]
+criterion = "1,000 races of two identical submissions and 1,000 with a changed payload each leave exactly one job and one charge; a crash injected at every commit point leaves one job, one charge and a replayed receipt"
+measured_by = ["BD-211"]
+
+[[gate]]
+id = "GATE-TETHER-06"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["10000"]
+criterion = "Over 10⁴ seeded schedules of concurrent appends, concatenated pages equal the frontier snapshot, including rows with equal timestamps; a changed filter with an old cursor is refused"
+measured_by = ["BD-211"]
+
+[[gate]]
+id = "GATE-TETHER-07"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = []
+criterion = "The golden envelope set passes through a double-decoding client with no changed value; the schema lint finds no bare 64-bit integer"
+measured_by = ["BD-211"]
+
+[[gate]]
+id = "GATE-TETHER-08"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = []
+criterion = "Under seeded faults (late lease, overlapping ranges, a reset reusing tick zero, a kill between chunk write and publish, a daemon restart): contiguous frontier; a duplicate chunk reuses its receipt; a conflicting chunk is flagged; terminal counts sum to planned; a cancel names the last committed tick; no device leak"
+measured_by = ["BD-210"]
+
+[[gate]]
+id = "GATE-TETHER-09"
+role = "owner"
+claim = "performance"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["1000", "100", "8192", "5", "1.10", "256", "0.1", "0.5", "2"]
+criterion = "1,000 episodes solo and in 100 random co-tenancies have identical digests. At 8,192 identical worlds shared dispatch loses at most 5% throughput and 99th-percentile step time is at most 1.10 of solo. Admission to first step for jobs of up to 256 worlds: 0.1, 0.5 and 2 s at the 50th, 95th and 99th percentiles"
+measured_by = ["BD-295"]
+notes = "Reconciliation (register governs): labelled 'Parity; Performance' in §32.21 and 'performance' in the register; one claim per gate so the row is 'performance' with digest-identity kept in threshold. KILL-SLOT statement of §32.21 governs over §21 (adds 5% throughput limit and one optimization pass); GATE-SPARK-15 is a precondition, not a second trigger."
+
+[[gate]]
+id = "GATE-TETHER-10"
+role = "owner"
+claim = "performance"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["90", "0.7", "6", "10"]
+criterion = "On a replayed mix (90% interactive) at utilization 0.7: interactive wait at the 95th percentile at most 6 s; batch slowdown at most 10%; no job beyond the ageing bound; random preemption and reordering leave every digest and verdict identical"
+measured_by = ["BD-296"]
+
+[[gate]]
+id = "GATE-TETHER-11"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["90", "85", "95", "200", "19"]
+criterion = "The 90% estimate interval covers the actual cost in 85% to 95% of at least 200 held-out jobs per stratum; a stratum with fewer than 19 points reports `uncalibrated`"
+measured_by = ["BD-297"]
+
+[[gate]]
+id = "GATE-TETHER-12"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["500"]
+criterion = "Every `run` tool returns within `sync_wait_ms` plus 500 ms with a result or a handle; a wire-cancelled wait leaves the job running; after `session_focus` at most seven tools plus the base three; each resource kind listed and readable; prompts match `robot-docs`"
+measured_by = ["BD-298", "N32b-18"]
+notes = "Reconciliation (register governs): KILL-MCP is stated once — frob-mcp is a member of the core build graph running verbs in process; the socket form is the first fallback, not the default."
+
+[[gate]]
+id = "GATE-TETHER-13"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["10", "9"]
+criterion = "A fresh agent with only `robot-docs` completes 10 scripted tasks of the mission session with at least 9 correct, no budget violation and no instruction taken from a poisoned import. Second arm: with `solve.run`, serial turns per accepted design fall by the pre-registered factor or KILL-SOLVE fires"
+measured_by = ["BD-373", "BD-372"]
+notes = "Reconciliation (register governs): KILL-PEERLINK has no plan text; the recorded-pass requirement of N41-12 reads as the first measurement of N32a-35 with clauses (a) and (b) not triggered, and the decision is taken when clause (c) is read."
+
+[[gate]]
+id = "GATE-TETHER-14"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = []
+criterion = "Dashboard: a snapshot test per pane on a recorded daemon trace, and every displayed number is reproduced by its source verb. Viewer: on analytic scenes the overlay value under a probe pixel equals the telemetry channel within its quantization"
+measured_by = ["BD-300", "N32b-09", "N32b-14"]
+
+[[gate]]
+id = "GATE-TETHER-15"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["30", "16", "20"]
+criterion = "On 30 diagnosis tasks a fresh agent names the seeded cause first in at least 16 of 20 seeded tasks; converts no inconclusive or no-defect task into a cause; runs at most twice the minimal number of simulations in the median task; every diagnosis is reproduced by a clean client. A second arm with `sim.run` and logs only is the comparison, reported with its interval"
+measured_by = ["N32b-39"]
+notes = "Reconciliation (register governs): late addition (§32.23, N40-10) compiled into the register at M3."
+
+[[gate]]
+id = "GATE-TETHER-16"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["16", "8388608", "100"]
+criterion = "For the docking fixture and the split-grip fixture, each with a parent and 16 forks: the replay file is at most 8,388,608 bytes; it opens and plays from a local file with the network disabled in two pinned browsers under a headless driver; two exports are byte-identical; every block digest equals the source's; 100 probe points per packet equal `telemetry.query` within channel quantization; the null-fork deviation is zero; the over-cap request is refused with its size table"
+measured_by = ["N32b-43"]
+notes = "Reconciliation (register governs): late addition (§32.24, N40-10) compiled into the register at M3 alongside KILL-REPLAYPACK (N40-29)."

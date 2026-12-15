@@ -171,5 +171,34 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0585 | MR-C09 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-chronicle::snapshot::capture |
 | NC-0586 | MR-C10 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-design::edit::canonicalize |
 | NC-0587 | MR-C11 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-design::mirror::revolute_axis |
+| NC-0588 | GATE-TETHER-01 | GATE-TETHER-01 | a-a | M3 | obligation | — | BD-313:tether-01-null-agent |
+| NC-0589 | GATE-TETHER-01 | GATE-TETHER-01 | planted-input | M3 | obligation | — | BD-313:tether-01-budget-violation |
+| NC-0590 | GATE-TETHER-02 | GATE-TETHER-02 | mutation | M1 | obligation | — | BD-137:tether-02-hand-added-flag |
+| NC-0591 | GATE-TETHER-02 | GATE-TETHER-02 | planted-input | M1 | obligation | — | BD-137:tether-02-missing-example |
+| NC-0592 | GATE-TETHER-03 | GATE-TETHER-03 | mutation | M0 | obligation | — | BD-022:tether-03-two-envelopes |
+| NC-0593 | GATE-TETHER-03 | GATE-TETHER-03 | mutation | M0 | obligation | — | BD-022:tether-03-deliberate-exit-1 |
+| NC-0594 | GATE-TETHER-04 | GATE-TETHER-04 | planted-input | M2 | obligation | — | BD-299:tether-04-code-two-exits |
+| NC-0595 | GATE-TETHER-04 | GATE-TETHER-04 | mutation | M2 | obligation | — | BD-299:tether-04-blind-resubmit |
+| NC-0596 | GATE-TETHER-05 | GATE-TETHER-05 | mutation | M2 | obligation | — | BD-211:tether-05-two-statement-cx345 |
+| NC-0597 | GATE-TETHER-06 | GATE-TETHER-06 | mutation | M2 | obligation | — | BD-211:tether-06-offset-pagination-cx346 |
+| NC-0598 | GATE-TETHER-06 | GATE-TETHER-06 | mutation | M2 | obligation | — | BD-211:tether-06-time-only-cursor-cx347 |
+| NC-0599 | GATE-TETHER-07 | GATE-TETHER-07 | planted-input | M1 | obligation | — | BD-211:tether-07-bare-u64-cx348 |
+| NC-0600 | GATE-TETHER-08 | GATE-TETHER-08 | mutation | M2 | obligation | — | BD-210:tether-08-range-keyed-chunks-cx349 |
+| NC-0601 | GATE-TETHER-08 | GATE-TETHER-08 | mutation | M2 | obligation | — | BD-210:tether-08-world-tick-key-cx350 |
+| NC-0602 | GATE-TETHER-09 | GATE-TETHER-09 | mutation | M3 | obligation | — | BD-295:tether-09-neighbour-slot-read |
+| NC-0603 | GATE-TETHER-10 | GATE-TETHER-10 | mutation | M3 | obligation | — | BD-296:tether-10-priority-no-preempt-cx351 |
+| NC-0604 | GATE-TETHER-10 | GATE-TETHER-10 | mutation | M3 | obligation | — | BD-296:tether-10-resume-digest-drift |
+| NC-0605 | GATE-TETHER-11 | GATE-TETHER-11 | mutation | M3 | obligation | — | BD-297:tether-11-no-driver-restart |
+| NC-0606 | GATE-TETHER-11 | GATE-TETHER-11 | planted-input | M3 | obligation | — | BD-297:tether-11-n9-stratum |
+| NC-0607 | GATE-TETHER-12 | GATE-TETHER-12 | mutation | M3 | obligation | — | BD-298:tether-12-cancel-job-on-wait-cancel |
+| NC-0608 | GATE-TETHER-12 | GATE-TETHER-12 | planted-input | M3 | obligation | — | BD-298:tether-12-eight-tool-cluster |
+| NC-0609 | GATE-TETHER-13 | GATE-TETHER-13 | a-a | M4 | obligation | — | BD-373:tether-13-poisoned-import-agent |
+| NC-0610 | GATE-TETHER-13 | GATE-TETHER-13 | a-a | M4 | obligation | — | BD-373:tether-13-null-agent |
+| NC-0611 | GATE-TETHER-14 | GATE-TETHER-14 | mutation | M3 | obligation | — | N32b-09:tether-14-pane-local-compute |
+| NC-0612 | GATE-TETHER-14 | GATE-TETHER-14 | mutation | M3 | obligation | — | N32b-14:tether-14-overlay-wrong-channel |
+| NC-0613 | GATE-TETHER-15 | GATE-TETHER-15 | a-a | M3 | obligation | — | N32b-39:tether-15-commonest-class-arm |
+| NC-0614 | GATE-TETHER-15 | GATE-TETHER-15 | a-a | M3 | obligation | — | N32b-39:tether-15-invented-cause-arm |
+| NC-0615 | GATE-TETHER-16 | GATE-TETHER-16 | mutation | M3 | obligation | — | N32b-43:tether-16-binary-payload-budget |
+| NC-0616 | GATE-TETHER-16 | GATE-TETHER-16 | mutation | M3 | obligation | — | N32b-43:tether-16-stamp-export-time |
 
-Summary: 166 controls (obligation: 37, runnable: 129; history records: 0).
+Summary: 195 controls (obligation: 66, runnable: 129; history records: 0).

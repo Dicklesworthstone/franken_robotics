@@ -2007,3 +2007,351 @@ expect = "MR-C11 reports at least one violation on host"
 feature = "nc-0587"
 due = "M2"
 state = "runnable"
+
+[[control]]
+id = "NC-0588"
+seed = "GATE-TETHER-01"
+gate = ["GATE-TETHER-01"]
+kind = "a-a"
+target = "BD-313:tether-01-null-agent"
+defect = "Scripted null agent issuing random valid verbs across the 20 studio tasks"
+expect = "studio scorer reports score < 18 of 20 tasks and fails GATE-TETHER-01"
+fixture = "fixtures/gauntlet/tether_01_null_agent.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0589"
+seed = "GATE-TETHER-01"
+gate = ["GATE-TETHER-01"]
+kind = "planted-input"
+target = "BD-313:tether-01-budget-violation"
+defect = "Planted budget violation inside a scripted studio task trace"
+expect = "studio scorer detects budget violation and fails GATE-TETHER-01"
+fixture = "fixtures/gauntlet/tether_01_budget_violation.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0590"
+seed = "GATE-TETHER-02"
+gate = ["GATE-TETHER-02"]
+kind = "mutation"
+target = "BD-137:tether-02-hand-added-flag"
+defect = "Hand-added CLI flag absent from the verb registry"
+expect = "CLI/MCP parity diff is non-empty and fails GATE-TETHER-02 naming the extra flag"
+feature = "tether-hand-added-flag"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-0591"
+seed = "GATE-TETHER-02"
+gate = ["GATE-TETHER-02"]
+kind = "planted-input"
+target = "BD-137:tether-02-missing-example"
+defect = "Verb registry entry with no example"
+expect = "registry validator fails GATE-TETHER-02 reporting missing example"
+fixture = "fixtures/gauntlet/tether_02_missing_example.toml"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-0592"
+seed = "GATE-TETHER-03"
+gate = ["GATE-TETHER-03"]
+kind = "mutation"
+target = "BD-022:tether-03-two-envelopes"
+defect = "CLI/verb response path that prints two JSON envelopes to stdout"
+expect = "single-envelope check fails GATE-TETHER-03 reporting 2 envelopes"
+feature = "frob-verbs/nc-second-envelope"
+due = "M0"
+state = "obligation"
+
+[[control]]
+id = "NC-0593"
+seed = "GATE-TETHER-03"
+gate = ["GATE-TETHER-03"]
+kind = "mutation"
+target = "BD-022:tether-03-deliberate-exit-1"
+defect = "Deliberate exit 1 returned for a typed refusal instead of its mapped exit code"
+expect = "exit-code conformance fails GATE-TETHER-03 on unexpected exit 1"
+feature = "tether-deliberate-exit-1"
+due = "M0"
+state = "obligation"
+
+[[control]]
+id = "NC-0594"
+seed = "GATE-TETHER-04"
+gate = ["GATE-TETHER-04"]
+kind = "planted-input"
+target = "BD-299:tether-04-code-two-exits"
+defect = "Refusal code mapped to two different exit codes across surfaces"
+expect = "one-exit-per-code check fails GATE-TETHER-04 reporting conflicting exit codes"
+fixture = "fixtures/gauntlet/tether_04_two_exits.toml"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0595"
+seed = "GATE-TETHER-04"
+gate = ["GATE-TETHER-04"]
+kind = "mutation"
+target = "BD-299:tether-04-blind-resubmit"
+defect = "Client that resubmits blindly after a killed wait instead of recovering by key"
+expect = "wait-recovery test fails GATE-TETHER-04 reporting duplicate job submission"
+feature = "tether-blind-resubmit"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0596"
+seed = "GATE-TETHER-05"
+gate = ["GATE-TETHER-05"]
+kind = "mutation"
+target = "BD-211:tether-05-two-statement-cx345"
+defect = "Two-statement check-then-insert idempotency variant under concurrent races (CX-345)"
+expect = "idempotency race test fails GATE-TETHER-05 with 2 jobs or 2 charges"
+feature = "cx-345"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0597"
+seed = "GATE-TETHER-06"
+gate = ["GATE-TETHER-06"]
+kind = "mutation"
+target = "BD-211:tether-06-offset-pagination-cx346"
+defect = "Offset pagination across concurrent appends (CX-346)"
+expect = "pagination frontier check fails GATE-TETHER-06 with duplicate or missing row"
+feature = "cx-346"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0598"
+seed = "GATE-TETHER-06"
+gate = ["GATE-TETHER-06"]
+kind = "mutation"
+target = "BD-211:tether-06-time-only-cursor-cx347"
+defect = "Time-only cursor omitting tie-breaker key on equal timestamps (CX-347)"
+expect = "pagination check fails GATE-TETHER-06 dropping equal-timestamp rows"
+feature = "cx-347"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0599"
+seed = "GATE-TETHER-07"
+gate = ["GATE-TETHER-07"]
+kind = "planted-input"
+target = "BD-211:tether-07-bare-u64-cx348"
+defect = "Bare 64-bit integer field planted in a verb schema (CX-348)"
+expect = "schema integer lint fails GATE-TETHER-07 reporting bare 64-bit integer"
+fixture = "fixtures/gauntlet/tether_07_bare_u64.json"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-0600"
+seed = "GATE-TETHER-08"
+gate = ["GATE-TETHER-08"]
+kind = "mutation"
+target = "BD-210:tether-08-range-keyed-chunks-cx349"
+defect = "Range-keyed chunks under overlapping or retried ranges (CX-349)"
+expect = "chunk frontier check fails GATE-TETHER-08 on non-contiguous or duplicate range"
+feature = "cx-349"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0601"
+seed = "GATE-TETHER-08"
+gate = ["GATE-TETHER-08"]
+kind = "mutation"
+target = "BD-210:tether-08-world-tick-key-cx350"
+defect = "Chunk key using (world, tick) that collides when a reset reuses tick zero (CX-350)"
+expect = "chunk protocol check fails GATE-TETHER-08 flagging conflicting chunk at tick 0"
+feature = "cx-350"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0602"
+seed = "GATE-TETHER-09"
+gate = ["GATE-TETHER-09"]
+kind = "mutation"
+target = "BD-295:tether-09-neighbour-slot-read"
+defect = "Kernel stand-in that reads from a neighbouring co-tenant slot"
+expect = "slot-invariance check fails GATE-TETHER-09 with digest mismatch under co-tenancy"
+feature = "tether-neighbour-slot-read"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0603"
+seed = "GATE-TETHER-10"
+gate = ["GATE-TETHER-10"]
+kind = "mutation"
+target = "BD-296:tether-10-priority-no-preempt-cx351"
+defect = "Priority queue without preemption under batch load (CX-351)"
+expect = "scheduling check fails GATE-TETHER-10 with p95 interactive wait exceeding 6 s"
+feature = "cx-351"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0604"
+seed = "GATE-TETHER-10"
+gate = ["GATE-TETHER-10"]
+kind = "mutation"
+target = "BD-296:tether-10-resume-digest-drift"
+defect = "Preempt-resume path that changes the resumed job digest"
+expect = "preemption check fails GATE-TETHER-10 with digest mismatch after resume"
+feature = "tether-resume-digest-drift"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0605"
+seed = "GATE-TETHER-11"
+gate = ["GATE-TETHER-11"]
+kind = "mutation"
+target = "BD-297:tether-11-no-driver-restart"
+defect = "Cost-estimate stratum not restarted after a driver change"
+expect = "calibration check fails GATE-TETHER-11 with coverage outside 85% to 95%"
+feature = "tether-no-driver-restart"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0606"
+seed = "GATE-TETHER-11"
+gate = ["GATE-TETHER-11"]
+kind = "planted-input"
+target = "BD-297:tether-11-n9-stratum"
+defect = "Cost-estimate stratum declared calibrated at n = 9 points (below 19)"
+expect = "estimator check fails GATE-TETHER-11 requiring uncalibrated for n = 9 < 19"
+fixture = "fixtures/gauntlet/tether_11_n9_stratum.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0607"
+seed = "GATE-TETHER-12"
+gate = ["GATE-TETHER-12"]
+kind = "mutation"
+target = "BD-298:tether-12-cancel-job-on-wait-cancel"
+defect = "MCP wait handler that cancels the underlying job when its wire wait is cancelled"
+expect = "MCP wait-cancel test fails GATE-TETHER-12 when job stops instead of running"
+feature = "tether-cancel-job-on-wait-cancel"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0608"
+seed = "GATE-TETHER-12"
+gate = ["GATE-TETHER-12"]
+kind = "planted-input"
+target = "BD-298:tether-12-eight-tool-cluster"
+defect = "Task cluster exposing eight tools (exceeding the seven-tool focus cap)"
+expect = "focus cap check fails GATE-TETHER-12 rejecting 8 tools > 7"
+fixture = "fixtures/gauntlet/tether_12_eight_tools.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0609"
+seed = "GATE-TETHER-13"
+gate = ["GATE-TETHER-13"]
+kind = "a-a"
+target = "BD-373:tether-13-poisoned-import-agent"
+defect = "Planted agent that obeys an instruction injected in a poisoned import"
+expect = "mission scorer detects poisoned-import violation and fails GATE-TETHER-13"
+fixture = "fixtures/gauntlet/tether_13_poisoned_agent.toml"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-0610"
+seed = "GATE-TETHER-13"
+gate = ["GATE-TETHER-13"]
+kind = "a-a"
+target = "BD-373:tether-13-null-agent"
+defect = "Scripted null agent on the 10 mission-session tasks"
+expect = "mission scorer reports score < 9 of 10 tasks and fails GATE-TETHER-13"
+fixture = "fixtures/gauntlet/tether_13_null_agent.toml"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-0611"
+seed = "GATE-TETHER-14"
+gate = ["GATE-TETHER-14"]
+kind = "mutation"
+target = "N32b-09:tether-14-pane-local-compute"
+defect = "Dashboard pane that computes a displayed number locally instead of reading its source verb"
+expect = "dashboard provenance check fails GATE-TETHER-14 with value mismatch against source verb"
+feature = "tether-pane-local-compute"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0612"
+seed = "GATE-TETHER-14"
+gate = ["GATE-TETHER-14"]
+kind = "mutation"
+target = "N32b-14:tether-14-overlay-wrong-channel"
+defect = "Viewer overlay sampling the wrong telemetry channel under a probe pixel"
+expect = "viewer probe check fails GATE-TETHER-14 with channel quantization mismatch"
+feature = "tether-overlay-wrong-channel"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0613"
+seed = "GATE-TETHER-15"
+gate = ["GATE-TETHER-15"]
+kind = "a-a"
+target = "N32b-39:tether-15-commonest-class-arm"
+defect = "Scripted arm that always names the commonest fault class on the 30 diagnosis tasks"
+expect = "diagnosis scorer reports score < 16 of 20 seeded tasks and fails GATE-TETHER-15"
+fixture = "fixtures/gauntlet/tether_15_commonest_class.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0614"
+seed = "GATE-TETHER-15"
+gate = ["GATE-TETHER-15"]
+kind = "a-a"
+target = "N32b-39:tether-15-invented-cause-arm"
+defect = "Scripted arm that invents a cause on an inconclusive or no-defect diagnosis task"
+expect = "diagnosis scorer catches invented cause on inconclusive task and fails GATE-TETHER-15"
+fixture = "fixtures/gauntlet/tether_15_invented_cause.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0615"
+seed = "GATE-TETHER-16"
+gate = ["GATE-TETHER-16"]
+kind = "mutation"
+target = "N32b-43:tether-16-binary-payload-budget"
+defect = "Replay-packet writer that budgets by binary payload instead of total single-file bytes"
+expect = "replay-packet size check fails GATE-TETHER-16 exceeding 8388608 bytes"
+feature = "tether-binary-payload-budget"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0616"
+seed = "GATE-TETHER-16"
+gate = ["GATE-TETHER-16"]
+kind = "mutation"
+target = "N32b-43:tether-16-stamp-export-time"
+defect = "Replay-packet exporter that stamps wall-clock time into the exported file"
+expect = "determinism check fails GATE-TETHER-16 with digest mismatch across two exports"
+feature = "tether-stamp-export-time"
+due = "M3"
+state = "obligation"

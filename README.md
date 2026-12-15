@@ -471,22 +471,22 @@ say what a gate has recorded.
 | GATE-TENFOLD-11           | known-answer      | M3 (M3, M7)                         | open                   |              | **none registered** | —            |
 | GATE-TENFOLD-12           | known-answer      | M7                                  | open                   |              | **none registered** | —            |
 | GATE-TENFOLD-13           | design-comparison | M3 (M3, M7)                         | open                   |              | **none registered** | —            |
-| GATE-TETHER-01            | design-comparison | M3                                  | open                   |              | **none registered** | —            |
-| GATE-TETHER-02            | known-answer      | M1                                  | open                   |              | **none registered** | —            |
-| GATE-TETHER-03            | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| GATE-TETHER-04            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-TETHER-05            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-TETHER-06            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-TETHER-07            | known-answer      | M1                                  | open                   |              | **none registered** | —            |
-| GATE-TETHER-08            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-TETHER-09            | performance       | M3                                  | open                   |              | **none registered** | —            |
-| GATE-TETHER-10            | performance       | M3                                  | open                   |              | **none registered** | —            |
-| GATE-TETHER-11            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-TETHER-12            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-TETHER-13            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
-| GATE-TETHER-14            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-TETHER-15            | design-comparison | M3                                  | open                   |              | **none registered** | —            |
-| GATE-TETHER-16            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-01            | design-comparison | M3                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-TETHER-02            | known-answer      | M1                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-TETHER-03            | known-answer      | M0                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-TETHER-04            | known-answer      | M2                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-TETHER-05            | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-TETHER-06            | known-answer      | M2                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-TETHER-07            | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-TETHER-08            | known-answer      | M2                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-TETHER-09            | performance       | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-TETHER-10            | performance       | M3                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-TETHER-11            | known-answer      | M3                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-TETHER-12            | known-answer      | M3                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-TETHER-13            | design-comparison | M4                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-TETHER-14            | known-answer      | M3                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-TETHER-15            | design-comparison | M3                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-TETHER-16            | known-answer      | M3                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-TRAC-01              | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
 | GATE-TRAC-02              | parity            | M1                                  | open                   |              | **none registered** | —            |
 | GATE-TRAC-03              | fidelity          | M2                                  | open                   |              | **none registered** | —            |
@@ -717,7 +717,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 566, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 353)
+Summary: 577 gates (open: 566, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 337)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

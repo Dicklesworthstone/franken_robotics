@@ -2883,8 +2883,10 @@ mod tests {
     }
 
     fn ctx_with_root(root: &Path) -> ValidationContext {
-        let mut ctx = ValidationContext::default();
-        ctx.repo_root = Some(root.to_path_buf());
+        let mut ctx = ValidationContext {
+            repo_root: Some(root.to_path_buf()),
+            ..ValidationContext::default()
+        };
         ctx.kill.check_adr_files_exist = true;
         ctx
     }
@@ -4193,8 +4195,7 @@ reads = ["GATE-RUT-01"]
     fn live_ids_check_reports_absent_duplicate_incomplete_and_changed() {
         let h1 = kill_row_seed_hash("t1", "fb1");
         let h2 = kill_row_seed_hash("t2", "fb2");
-        let src = format!(
-            r#"schema = "frob.gates/1"
+        let src = r#"schema = "frob.gates/1"
 
 [[gate]]
 id = "KILL-A"
@@ -4215,8 +4216,7 @@ fallback = "fb2"
 decided = "M2"
 mode = "exit"
 reads = []
-"#
-        );
+"#;
         let reg =
             parse_and_validate_bytes(src.as_bytes(), "live.toml", &ValidationContext::default())
                 .expect("register loads");

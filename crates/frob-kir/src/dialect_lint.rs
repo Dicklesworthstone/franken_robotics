@@ -274,6 +274,7 @@ pub struct LintReport {
 ///
 /// Returns `Ok(LintReport)` with zero findings when clean, or `Err(Refusal)` with
 /// [`RefusalCode::FrobRef251`] carrying every structured finding in `detail`.
+#[allow(clippy::result_large_err)] // frob-core's public `Refusal` envelope, kept unboxed as in `ir`.
 pub fn lint(unit: &DialectUnit, options: &CompileOptions) -> Result<LintReport, Refusal> {
     let findings = collect_findings(unit, options);
     let files_linted = usize::from(unit.shape_constants.is_some())
@@ -1531,10 +1532,10 @@ fn skip_define_head(body: &str) -> &str {
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .unwrap_or(trimmed.len());
     let rest = &trimmed[id_end..];
-    if let Some(after_lparen) = rest.strip_prefix('(') {
-        if let Some(close) = after_lparen.find(')') {
-            return after_lparen[close + 1..].trim();
-        }
+    if let Some(after_lparen) = rest.strip_prefix('(')
+        && let Some(close) = after_lparen.find(')')
+    {
+        return after_lparen[close + 1..].trim();
     }
     rest.trim()
 }

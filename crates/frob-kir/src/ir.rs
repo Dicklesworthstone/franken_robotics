@@ -4,6 +4,10 @@
 //!
 //! Determinism D0; zero `unsafe`; prints nothing (L-7).
 
+// Every builder and checker here returns frob-core's public `Refusal` envelope (248 bytes). Boxing it
+// would change each public signature, so this module keeps `Result<_, Refusal>` as frob-core does.
+#![allow(clippy::result_large_err)]
+
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -36,7 +40,9 @@ impl Dim {
     pub const VELOCITY: Self = Self(Velocity::DIMENSION);
     pub const ANGULAR_VELOCITY: Self = Self(AngularVelocity::DIMENSION);
 
+    /// Exponent-wise sum, `None` on `i8` overflow (checked, so not `ops::Add`).
     #[must_use]
+    #[allow(clippy::should_implement_trait)]
     pub fn add(self, rhs: Self) -> Option<Self> {
         let mut out = [0i8; DIM_LEN];
         for i in 0..DIM_LEN {
@@ -45,7 +51,9 @@ impl Dim {
         Some(Self(out))
     }
 
+    /// Exponent-wise difference, `None` on `i8` overflow (checked, so not `ops::Sub`).
     #[must_use]
+    #[allow(clippy::should_implement_trait)]
     pub fn sub(self, rhs: Self) -> Option<Self> {
         let mut out = [0i8; DIM_LEN];
         for i in 0..DIM_LEN {

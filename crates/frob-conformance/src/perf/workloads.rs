@@ -726,7 +726,8 @@ status = "default"
     #[test]
     fn row_capacity_rule_is_multiple_of_8() {
         // All six rows of the dynamics chapter's capacity table (§16.6, N36-02).
-        let table: [(&str, u32, u32, u32, u32, Option<u32>); 6] = [
+        type CapacityRow = (&'static str, u32, u32, u32, u32, Option<u32>);
+        let table: [CapacityRow; 6] = [
             ("quadruped", 32, 12, 152, 152, None),
             ("hexapod", 32, 18, 164, 168, Some(192)),
             ("humanoid", 64, 29, 314, 320, None),

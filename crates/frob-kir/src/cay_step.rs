@@ -13,6 +13,7 @@ use frob_core::refusal::Refusal;
 use crate::ir::{Dim, Program, ProgramBuilder, Ty};
 
 /// Build and typecheck the canonical `K-cay-step` `frob.kir/1` program.
+#[allow(clippy::result_large_err)] // frob-core's public `Refusal` envelope, kept unboxed as in `ir`.
 pub fn k_cay_step_program() -> Result<Program, Refusal> {
     let mut b = ProgramBuilder::new(
         "K-cay-step",
@@ -203,4 +204,10 @@ pub fn k_cay_step_program() -> Result<Program, Refusal> {
     b.build()
 }
 
-include!("../tests/generated/k_cay_step.rs");
+// The emitted kernel takes each scalar input as its own argument and must not be edited by hand
+// (INV-SPARK-08), so the lint is allowed around the include instead of in the generated file.
+#[allow(clippy::too_many_arguments)]
+mod generated {
+    include!("../tests/generated/k_cay_step.rs");
+}
+pub use generated::k_cay_step_body;

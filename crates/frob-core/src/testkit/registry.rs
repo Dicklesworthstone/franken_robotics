@@ -551,6 +551,65 @@ fn check_append_only(
 }
 
 const PLAN_TIME_KA_MAX: u64 = 835;
+const PLAN_TIME_CX_MAX: u64 = 384;
+
+fn check_cx_id(
+    file: &str,
+    id: &str,
+    seen_nums: &mut BTreeSet<u64>,
+    last_plan_time: &mut Option<u64>,
+    saw_post_plan: &mut bool,
+) -> Result<(), RegistryError> {
+    let rest = id
+        .strip_prefix("CX-")
+        .filter(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| {
+            RegistryError::new(
+                file,
+                Some(id),
+                format!("invalid id `{id}` (expected `CX-<digits>`)"),
+            )
+        })?;
+    let num: u64 = rest
+        .parse()
+        .map_err(|_| RegistryError::new(file, Some(id), "id number overflow"))?;
+    if num == 0 {
+        return Err(RegistryError::new(
+            file,
+            Some(id),
+            format!("invalid id `{id}` (number must be >= 1)"),
+        ));
+    }
+    if !seen_nums.insert(num) {
+        return Err(RegistryError::new(
+            file,
+            Some(id),
+            format!("duplicate id `{id}`"),
+        ));
+    }
+    if num <= PLAN_TIME_CX_MAX {
+        if *saw_post_plan {
+            return Err(RegistryError::new(
+                file,
+                Some(id),
+                format!("out-of-order plan-time id `{id}` after post-plan-time row"),
+            ));
+        }
+        if let Some(prev) = *last_plan_time
+            && num <= prev
+        {
+            return Err(RegistryError::new(
+                file,
+                Some(id),
+                format!("out-of-order id `{id}` after {prev}"),
+            ));
+        }
+        *last_plan_time = Some(num);
+    } else {
+        *saw_post_plan = true;
+    }
+    Ok(())
+}
 
 fn check_ka_id(
     file: &str,
@@ -1520,8 +1579,12 @@ impl Counterexamples {
 
     pub fn parse_bytes(bytes: &[u8], file: &str) -> Result<Self, RegistryError> {
         let tables = top_array(bytes, file, "counterexamples", "cx")?;
-        let (mut rows, mut seen, mut last) =
-            (Vec::with_capacity(tables.len()), BTreeSet::new(), None);
+        let (mut rows, mut seen, mut last, mut saw_post_plan) = (
+            Vec::with_capacity(tables.len()),
+            BTreeSet::new(),
+            None,
+            false,
+        );
         for (i, tbl) in tables.into_iter().enumerate() {
             let rl = tbl
                 .get("id")
@@ -1529,7 +1592,13 @@ impl Counterexamples {
                 .map_or_else(|| format!("cx[{i}]"), str::to_owned);
             let mut rf = Rf::new(tbl, format!("cx[{rl}]"), file, Some(&rl));
             let id = rf.req_str("id")?;
-            rf.check(check_append_only(file, &id, "CX-", &mut seen, &mut last))?;
+            rf.check(check_cx_id(
+                file,
+                &id,
+                &mut seen,
+                &mut last,
+                &mut saw_post_plan,
+            ))?;
             let (shortcut, case, numeric) = (
                 rf.req_str("shortcut")?,
                 rf.req_str("case")?,

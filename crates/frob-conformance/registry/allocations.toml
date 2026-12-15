@@ -1,0 +1,28 @@
+# Number allocation ledger for post-plan-time known answers (KA > 835) and
+# counterexamples (CX > 384) (`N38a-40`, §38.1, §38.6, §38.14, §38.17, §38.18,
+# INV-GAUNT-07, GATE-GAUNT-02).
+#
+# Blocks are append-only, disjoint, and contiguous within each registry family.
+# To request a block, append a `[[block]]` with `registry`, `owner`, `section`,
+# `count`, and `status = "reserved"` (omitting `first` and `last`), then run:
+#   cargo test -p frob-conformance --test registry_allocations -- --ignored issue
+
+schema = "frob.gauntlet.alloc/1"
+
+[[block]]
+registry = "ka"
+first = 836
+last = 849
+owner = "N38-KA"
+section = "§38.17, §38.18"
+count = 14
+status = "reserved"
+
+[[block]]
+registry = "cx"
+first = 385
+last = 400
+owner = "N38-CX"
+section = "§38.17, §38.18"
+count = 16
+status = "reserved"

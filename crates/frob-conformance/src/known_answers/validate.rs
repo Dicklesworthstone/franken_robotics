@@ -18,6 +18,7 @@ use frob_core::testkit::registry::{
     Tolerance,
 };
 
+use crate::alloc::{AllocationLedger, validate_ka_rows};
 use crate::known_answers::derivation::{DerivationFile, load_derivation_file};
 use crate::known_answers::{
     PLAN_TIME_NO_CONTROL, PLAN_TIME_PRINTED_SAME_AS, PLAN_TIME_ROW_COUNT, PLAN_TIME_TIERS,
@@ -370,9 +371,12 @@ pub struct ValidationOptions<'a> {
     pub controls: Option<&'a Controls>,
     /// Optional metamorphic-relation registry override; when `Some`, G3 rows are cross-checked.
     pub relations: Option<&'a Relations>,
+    /// Optional allocation ledger override (`N38a-40`); when `None`, loaded from `root` if
+    /// `crates/frob-conformance/registry/allocations.toml` exists.
+    pub allocations: Option<&'a AllocationLedger>,
     /// Run the `ka-second-file` repository scan under `root`.
     pub check_second_files: bool,
-    /// Enforce contiguity of plan-time IDs (`<= KA-835`).
+    /// Enforce contiguity of plan-time IDs (`<= KA-835`) and amended block contiguity (`N38a-40`).
     pub check_contiguity: bool,
 }
 
@@ -386,6 +390,7 @@ impl<'a> ValidationOptions<'a> {
             pilots: None,
             controls: None,
             relations: None,
+            allocations: None,
             check_second_files: true,
             check_contiguity: true,
         }
@@ -1057,7 +1062,20 @@ fn validate_rows_inner(
     if run_second_file_scan {
         scan_second_files(opts.root)?;
     }
-    validate_ids_and_history(opts.previous, rows, opts.file, opts.check_contiguity)?;
+    let loaded_alloc = if opts.allocations.is_none() {
+        AllocationLedger::load_optional(opts.root)
+            .map_err(|e| KaError::new(e.file, e.target, Some(e.reason), e.message))?
+    } else {
+        None
+    };
+    let active_alloc = opts.allocations.or(loaded_alloc.as_ref());
+    if let Some(ledger) = active_alloc {
+        validate_ids_and_history(opts.previous, rows, opts.file, false)?;
+        validate_ka_rows(ledger, rows, opts.file, opts.check_contiguity)
+            .map_err(|e| KaError::new(e.file, e.target, Some(e.reason), e.message))?;
+    } else {
+        validate_ids_and_history(opts.previous, rows, opts.file, opts.check_contiguity)?;
+    }
     let same_as = validate_same_as(rows, opts.file)?;
     let tier_counts = validate_tier_sites_and_refs(rows, opts.file, opts.controls, opts.relations)?;
 

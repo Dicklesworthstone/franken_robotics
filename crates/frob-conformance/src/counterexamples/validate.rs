@@ -21,6 +21,7 @@ use std::path::Path;
 
 use frob_core::testkit::registry::{Counterexample, Counterexamples, PlanCase, RegistryError};
 
+use crate::alloc::{AllocationLedger, validate_cx_rows};
 use crate::counterexamples::chapters::{
     PLAN_TIME_CX_CHAPTERS, PLAN_TIME_CX_COUNT, PLAN_TIME_CX_MAX_ID, PLAN_TIME_SAME_AS_COUNT,
     PLAN_TIME_WORD_ONLY_COUNT, cx_number,
@@ -147,12 +148,22 @@ pub struct CxValidationOptions<'a> {
     pub root: &'a Path,
     /// Optional preloaded pilot register override.
     pub pilots: Option<&'a PilotRegister>,
+    /// Optional allocation ledger override (`N38a-40`); when `None`, loaded from `root` if
+    /// `crates/frob-conformance/registry/allocations.toml` exists.
+    pub allocations: Option<&'a AllocationLedger>,
+    /// Enforce amended contiguity against `allocations.toml` (`N38a-40` Rule 3).
+    pub check_contiguity: bool,
 }
 
 impl<'a> CxValidationOptions<'a> {
     #[must_use]
     pub fn for_root(root: &'a Path) -> Self {
-        Self { root, pilots: None }
+        Self {
+            root,
+            pilots: None,
+            allocations: None,
+            check_contiguity: true,
+        }
     }
 
     #[must_use]
@@ -160,6 +171,8 @@ impl<'a> CxValidationOptions<'a> {
         Self {
             root,
             pilots: Some(pilots),
+            allocations: None,
+            check_contiguity: true,
         }
     }
 }
@@ -371,6 +384,53 @@ pub fn validate_report(
                 ),
             ));
         }
+    }
+
+    // Allocation ledger validation (`N38a-40` Rules 1, 2, 3) when `allocations.toml` is provided
+    // or present under `opts.root`.
+    let pending_ranges: Vec<(u64, u64)> =
+        pending_chapters.iter().map(|p| (p.start, p.end)).collect();
+    match opts.allocations {
+        Some(ledger) => {
+            if let Err(err) = validate_cx_rows(
+                ledger,
+                rows,
+                "counterexamples.toml",
+                opts.check_contiguity,
+                Some(&pending_ranges),
+            ) {
+                errors.push(CxValidationError::new(
+                    err.target.unwrap_or_else(|| err.file.clone()),
+                    err.reason,
+                    err.message,
+                ));
+            }
+        }
+        None => match AllocationLedger::load_optional(opts.root) {
+            Ok(Some(ledger)) => {
+                if let Err(err) = validate_cx_rows(
+                    &ledger,
+                    rows,
+                    "counterexamples.toml",
+                    opts.check_contiguity,
+                    Some(&pending_ranges),
+                ) {
+                    errors.push(CxValidationError::new(
+                        err.target.unwrap_or_else(|| err.file.clone()),
+                        err.reason,
+                        err.message,
+                    ));
+                }
+            }
+            Ok(None) => {}
+            Err(err) => {
+                errors.push(CxValidationError::new(
+                    err.target.unwrap_or_else(|| err.file.clone()),
+                    err.reason,
+                    err.message,
+                ));
+            }
+        },
     }
 
     // Lazy pilot register handle (loaded at most once when any FACT entry names `PILOT-…`).

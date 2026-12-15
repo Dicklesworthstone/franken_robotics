@@ -94,6 +94,7 @@ compile_error!(
 );
 
 pub mod admission;
+pub mod alloc;
 pub mod bets;
 pub mod cards;
 pub mod catalogue;
@@ -127,6 +128,10 @@ pub mod pilots;
 pub mod reasons;
 pub mod register;
 pub mod register_agreement;
+/// Registry-scoped view exposing `registry::alloc::validate` (`N38a-40`).
+pub mod registry {
+    pub use crate::alloc;
+}
 pub mod relations;
 pub mod review_log;
 pub mod session_record;

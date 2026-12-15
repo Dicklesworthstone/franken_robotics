@@ -37,7 +37,7 @@ import {
   type MealWorker,
 } from "./meal_service";
 import { type KitchenMeasurements, loadKitchenMeasurements } from "./meal_thermal";
-import { clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, observationStationRoute, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
+import { backOutWithLoad, clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, observationStationRoute, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
 import { fittedRangeDeparture, type FittedCookware } from "./range_withdrawal";
 import { clearCabinetDoor, loadedCabinetBackstep } from "./meal_warmer";
 import {
@@ -2637,11 +2637,15 @@ export class MealWorkcell {
           yaw !== undefined && Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]) < .90 &&
           Math.cos(robot.yaw_rad - yaw) > Math.cos(.25);
         const heading = decision.facing ?? (alongRange ? yaw : followRoute ? undefined : robot.yaw_rad);
+        const aisle = this.loadedAisles.get(worker.id);
+        const backOut = yielding && loaded && aisle && decision.facing === undefined && !decision.via.length &&
+          backOutWithLoad(worker.position, decision.stand, robot.yaw_rad, ARCHETYPE_CATALOG[robot.archetype_id]!,
+            aisle.radius, this.walkMap, SEPARATION_DOCK_M);
         ctrl.setTaskPath(
           worker.id,
           [...decision.via, decision.stand].map(([x, y]): Vec3 => [x, y, 0]),
           "Give way to " + traffic!.waitFor,
-          { yaw: heading, toleranceM: SEPARATION_DOCK_M, faceDockOnApproach: alongRange ? "throughout" : decision.facing !== undefined },
+          { yaw: heading, toleranceM: SEPARATION_DOCK_M, faceDockOnApproach: alongRange || backOut ? "throughout" : decision.facing !== undefined },
         );
       }
       return;

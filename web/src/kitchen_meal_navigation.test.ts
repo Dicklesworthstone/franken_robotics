@@ -11,7 +11,7 @@ import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles, 
 import { KitchenStaffCrew, parseStaffManifest, setScenarioWalkSpeed, STAFF_FACING_WALK_MAX_M, type StaffRoot } from "./kitchen/kitchen_staff";
 import { combiDepartureRoute } from "./kitchen/meal_combi";
 import { ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
-import { clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
+import { backOutWithLoad, clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
 import { type FloorPoint, KitchenMealService, mealStations, type MealWorker } from "./kitchen/meal_service";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
@@ -1676,6 +1676,44 @@ test("the P95 cook brings the ladle from its rack to the hotels without a shoe u
     expect(at.x).toBeGreaterThan(5.3);
   } } finally { setScenarioWalkSpeed(); }
 }, 60_000);
+
+test("the washed tray backs down the prep aisle without pivoting into the parked ladle", async () => {
+  const {props, batch} = await storageWorkcell();
+  props.update(batch);
+  const ladle = props.physical(batch).find(p => p.id === "service-ladle")?.mesh;
+  if (!ladle) throw new Error("The fitted service ladle is missing from the prep counter");
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.registerAgent(vesselAgentDef("service-ladle", [0, 0, 0], visibleSolids(ladle)));
+  world.detachVessel("service-ladle", kitchenLocalPoseFromThreeMatrix(ladle.matrixWorld));
+  world.registerAgent(vesselAgentDef("produce", [0, 0, 0], visibleSolids(props.cargo.get("produce")!)));
+  const sweep = (from: RigidPose, to: RigidPose) => {
+    world.setAgentPose("produce", from, {body: from});
+    const root = {from, to};
+    return world.resolve([{id: "produce", root, links: {body: root}}]).agents.get("produce")!;
+  };
+  // The 30 Hz yield to the prep cook. Replay the rejected swing against
+  // the actual ladle, then translate the same grip down the reserved aisle.
+  const at: RigidPose = {p: [4.381070296, 13.774057457, 1.023227033],
+    q: [.017094717, -.022801758, .378750465, .925059963]};
+  const hit = sweep(at, {p: [4.333227145, 13.799465777, 1.027786692],
+    q: [.016935161, -.020201687, .416450299, .908776232]});
+  expect(hit.fraction).toBe(0);
+  expect(hit.contacts.some(c => c.a.shape === 2 && c.b.fixture === "vessel:service-ladle" && c.b.shape === 1)).toBe(true);
+  const offset = composePose(invertPose(planarPose(4.037874479, 13.202254197, .804033231)), at);
+  const start: FloorPoint = [4.053071887, 13.051254999], bay: FloorPoint = [7.55, 13.15], yaw = 3.140237525;
+  const tray = ([x, y]: FloorPoint) => composePose(planarPose(x, y, yaw), offset);
+  const floor = (walls: KitchenAabb[]) => new KitchenWalkMap(room.room_width_m, room.room_depth_m, walls, .30, 1.85);
+  const walls = room.service_static_aabbs!;
+  const retreat = (map: KitchenWalkMap, end = bay, facing = yaw) =>
+    backOutWithLoad(start, end, facing, ARCHETYPE_CATALOG.optimus!, .895694279, map, SEPARATION_DOCK_M);
+  const aisle = floor(walls);
+  expect(retreat(aisle)).toBe(true);
+  expect(sweep(tray(start), tray(bay)).fraction).toBe(1);
+  expect(retreat(floor([]))).toBe(false);
+  expect(retreat(aisle, bay, yaw + Math.PI)).toBe(false);
+  expect(retreat(aisle, [7.55, 13.45])).toBe(false);
+  expect(retreat(floor([...walls, {id: "cart", min_m: [5, 13, 0], max_m: [5.5, 13.2, 1]}]))).toBe(false);
+});
 
 test("the loaded Optimus recovers its turning room after yielding beside the prep board", async () => {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();

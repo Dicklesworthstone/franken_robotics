@@ -127,6 +127,19 @@ export function dockedChassisFootprint(yaw: number, body: ArchetypePhysicsSpec, 
   return {halfX: x + y * turn + placementM, halfY: y + x * turn + placementM};
 }
 
+/** A yielding carrier can retrace its aisle when the chassis has room to
+ * pivot but the load would swing over an occupied counter. Leave cross-aisle
+ * moves and open turns to the normal path follower. */
+export function backOutWithLoad(from: FloorPoint, bay: FloorPoint, yaw: number, body: ArchetypePhysicsSpec,
+  radius: number, floor: KitchenWalkMap, tolerance: number): boolean {
+  const dx = bay[0] - from[0], dy = bay[1] - from[1];
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  if (body.motionClass !== "legged" || dx * c + dy * s >= 0 ||
+      Math.abs(dx * s - dy * c) > body.hull_half_wid_m) return false;
+  return !floor.clear(from, from, {halfX: radius, halfY: radius}) &&
+    floor.clear(from, bay, dockedChassisFootprint(yaw, body, tolerance));
+}
+
 /** Drive straight out of a fitted aisle before turning, and enter a tight station facing along its aisle. */
 export function observationStationRoute(room: CommissaryManifest, body: ArchetypePhysicsSpec, from: FloorPoint,
   yaw: number, goal: FloorPoint): FloorPoint[] {

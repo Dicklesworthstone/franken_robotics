@@ -8,6 +8,7 @@
  *     node tools/kitchen_demo/evaluate_camera_policy.mjs --rerun report.json --hazard none --seed 3
  *   One report from batches of a study, e.g. one run per hazard (no browser; the statistics are computed again):
  *     node tools/kitchen_demo/evaluate_camera_policy.mjs --merge none.json --merge wet_floor.json --out study.json
+ *   If the study saved raw arms with --episodes DIR, pass --episodes DIR to --merge to re-score them before writing.
  * The JSON report contains fixed-clock exposure samples. Wall rates include on-device inference.
  */
 import assert from 'node:assert/strict';
@@ -17,7 +18,7 @@ import {createRequire} from 'node:module';
 import {parseArgs} from 'node:util';
 import {observeCheckpointWorker} from './observe_checkpoint_worker.mjs';
 import {episodeDigest, episodeMetrics, falsifier, mergeReports, pairRow, physicsSection, PLANAR_ENGINE, planSha256, REPORT_SCHEMA,
-  speedProvenance, summarize, validatePlan, validateReport} from './paired_study.mjs';
+  speedProvenance, summarize, validateBatch, validatePlan, validateReport, verifyEpisode} from './paired_study.mjs';
 
 const {chromium} = createRequire(new URL('../../web/package.json', import.meta.url))('playwright-core');
 const {values} = parseArgs({options: {
@@ -299,7 +300,11 @@ async function pair(context, {hazard, seed, windows, physics, params, arms, from
         if (values.episodes) writeJson(`${values.episodes}/${hazard}-s${seed}-${policy}.json`, result);
         break;
       } catch (error) {
-        if (error instanceof ExcludedSeed) throw error;
+        if (error instanceof ExcludedSeed) {
+          assert(policy === arms[0], 'An arm refused a seed which another arm already ran');
+          assert(error.message.startsWith('Excluded patrol seed ' + seed + ': '), 'Refusal for a different seed');
+          throw error;
+        }
         // A technical failure is retried once from scratch; the episode is deterministic, so this selects nothing.
         logLine({event: 'technical-failure', hazard, seed, policy, attempt, error: String(error.message).slice(0, 400)});
         if (attempt === 2) throw error;
@@ -325,6 +330,14 @@ function armSummary(e) {
     initial: e.initial, predictions: e.predictions.map(({latencyMs, ...p}) => p)};
 }
 
+function readJson(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    throw new Error('Cannot read ' + path + ': ' + error.message, {cause: error});
+  }
+}
+
 function writeJson(path, value) {
   writeFileSync(path + '.partial', JSON.stringify(value, null, 1) + '\n');
   renameSync(path + '.partial', path);
@@ -333,10 +346,9 @@ function writeJson(path, value) {
 async function study(context, plan, planPath) {
   const hash = planSha256(plan);
   const hazards = values.hazard ? values.hazard.split(',') : plan.hazards;
-  assert(hazards.every(h => plan.hazards.includes(h)), 'Run only hazards the plan registers');
   const first = values.seed !== undefined ? Number(values.seed) : plan.seeds.first;
   const pairs = values.pairs !== undefined ? Number(values.pairs) : plan.seeds.pairs;
-  assert(Number.isInteger(first) && first >= 0 && Number.isInteger(pairs) && pairs >= 1, 'Choose a seed and a pair count');
+  validateBatch(plan, {first, pairs, hazards, robot: values.robot});
   assert(!values.windows || Number(values.windows) === plan.horizon.windows, 'The plan fixes the horizon');
   assert(!values.physics || values.physics === plan.physics, 'The plan fixes the physics');
   assert(values.out, 'A study writes its report with --out');
@@ -353,7 +365,7 @@ async function study(context, plan, planPath) {
     assert(factor, 'The page parameters must be one of the sweep plan\'s declared factor levels');
   } else assert.deepEqual(pageParams, {}, 'A study without declared factors runs the page as authored');
   // The page names its content-hashed scripts, so its hash identifies the build every episode ran on.
-  const index = await fetch(values.url);
+  const index = await fetch(values.url, {signal: AbortSignal.timeout(45_000)});
   assert(index.ok, 'The kitchen page must be served');
   const pageSha256 = createHash('sha256').update(Buffer.from(await index.arrayBuffer())).digest('hex');
   logLine({event: 'plan', path: planPath, sha256: hash, hazards, first_seed: first, pairs, params: pageParams, factor,
@@ -411,7 +423,7 @@ async function study(context, plan, planPath) {
 }
 
 async function rerun(context) {
-  const report = validateReport(JSON.parse(readFileSync(values.rerun, 'utf8')));
+  const report = validateReport(readJson(values.rerun));
   const plan = report.plan.plan, seed = Number(values.seed), hazard = values.hazard;
   const row = report.pairs.find(r => r.seed === seed && r.hazard === hazard);
   assert(row && row.status === 'included', 'Rerun an included pair of the report');
@@ -434,7 +446,20 @@ function printReport(report) {
 
 if (values.merge.length) {
   assert(values.out, 'Write the merged report with --out');
-  const merged = mergeReports(values.merge.map(path => JSON.parse(readFileSync(path, 'utf8'))));
+  const merged = mergeReports(values.merge.map(readJson));
+  if (values.episodes) {
+    const plan = merged.plan.plan;
+    let verified = 0;
+    for (const row of merged.pairs) {
+      if (row.status === 'excluded') continue;
+      for (const policy of plan.arms) {
+        const path = `${values.episodes}/${row.hazard}-s${row.seed}-${policy}.json`;
+        verifyEpisode(readJson(path), row, policy, plan);
+        verified++;
+      }
+    }
+    logLine({event: 'episodes-verified', plan_sha256: merged.plan.sha256, verified});
+  }
   writeJson(values.out, merged);
   printReport(merged);
   process.exit(0);
@@ -452,7 +477,7 @@ const context = values.profile
 try {
   if (values.rerun) await rerun(context);
   else if (values.plan) {
-    const plan = validatePlan(JSON.parse(readFileSync(values.plan, 'utf8')));
+    const plan = validatePlan(readJson(values.plan));
     printReport(await study(context, plan, values.plan));
   } else {
     const windows = Number(values.windows ?? 4), hazard = values.hazard ?? 'none';

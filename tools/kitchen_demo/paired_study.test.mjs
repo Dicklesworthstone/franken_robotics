@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {bootstrapMeanCI, canonical, physicsSection, speedProvenance, episodeDigest, episodeMetrics, falsifier, mergeReports, pairRow, planSha256, REPORT_SCHEMA,
-  rng, signTest, summarize, validatePlan, validateReport} from './paired_study.mjs';
+  rng, signTest, summarize, validateBatch, validatePlan, validateReport, verifyEpisode} from './paired_study.mjs';
 
 const plan = JSON.parse(await readFile(new URL('./paired_study_plan.json', import.meta.url), 'utf8'));
 
@@ -36,6 +36,16 @@ test('the paired bootstrap is reproducible by seed and brackets the sample mean'
   // The generator is a fixed stream: a change to it would silently move every committed interval.
   const r = rng(1);
   assert.deepEqual([r(), r()].map(x => +x.toFixed(9)), [0.588393773, 0.073188994]);
+});
+
+test('a batch is a subset of the registered patrol seeds, hazards and robot', () => {
+  const batch = {first: 7, pairs: 10, hazards: ['none'], robot: plan.robot};
+  validateBatch(plan, batch);
+  for (const change of [{first: 0}, {first: 8}, {pairs: 0}, {pairs: 1.5}, {hazards: ['door']},
+    {hazards: ['none', 'none']}, {robot: 'unitree-g1'}]) {
+    assert.throws(() => validateBatch(plan, {...batch, ...change}), /Invalid study plan/);
+  }
+  assert.throws(() => validatePlan({...plan, seeds: {first: 0xffffffff, pairs: 2}}), /seeds/);
 });
 
 test('the committed plan is complete and its hash ignores key order', () => {
@@ -82,6 +92,29 @@ test('an episode digest ignores the wall clock and latency but nothing physical'
   assert.notEqual(episodeDigest({...episode, predictions: [{frame: 16, risk: 0.1000001, latencyMs: 40}]}), episodeDigest(episode));
 });
 
+test('offline scoring checks episode identity, tick history and the reported arm against the policy window', () => {
+  const ep = {hazard: 'none', seed: 1, policy: 'apply', physics: 'planar', firstClipSha256: 'f'.repeat(64),
+    exposures: Array.from({length: 17}, (_, i) => exposure(i)),
+    ticks: [{tick: 60, peakN: 50, impulseNs: 1}, {tick: 61, peakN: 20, impulseNs: .5}],
+    predictions: [{frame: 16, risk: .1, clipSha256: 'f'.repeat(64), latencyMs: 9}]};
+  ep.metrics = episodeMetrics({...ep, fromFrame: 16, contactSource: 'planar-pgs-pre-acceptance'});
+  ep.digest = episodeDigest(ep);
+  const row = {hazard: 'none', seed: 1, arms: {apply: {digest: ep.digest, firstClipSha256: ep.firstClipSha256,
+    metrics: {...ep.metrics}}}};
+  ep.predictions[0].latencyMs += 80;
+  verifyEpisode(ep, row, 'apply', plan);
+  assert.equal(row.arms.apply.metrics.contact_impulse_ns, .5);
+  assert.throws(() => verifyEpisode({...ep, seed: 2}, row, 'apply', plan), /wrong episode/);
+  assert.throws(() => verifyEpisode({...ep, firstClipSha256: 'a'.repeat(64)}, row, 'apply', plan), /first clip/);
+  assert.throws(() => verifyEpisode({...ep, ticks: []}, row, 'apply', plan), /digest/);
+  row.arms.apply.metrics.contact_impulse_ns = 0;
+  assert.throws(() => verifyEpisode(ep, row, 'apply', plan), /episode metrics/);
+  // Even a consistent hash of an incorrect metric must fail the independent calculation.
+  ep.metrics.contact_impulse_ns = 0;
+  row.arms.apply.digest = ep.digest = episodeDigest(ep);
+  assert.throws(() => verifyEpisode(ep, row, 'apply', plan), /episode metrics/);
+});
+
 function armResult(seed, metrics) {
   return {seed, firstClipSha256: 'a'.repeat(64), digest: 'b'.repeat(64), metrics};
 }
@@ -96,11 +129,12 @@ function syntheticReport(n, effect) {
       arms: {observe: armResult(plan.seeds.first + i, base), apply: armResult(plan.seeds.first + i, shifted),
         control: armResult(plan.seeds.first + i, control)}}, plan));
   }
-  rows.push({hazard: 'none', seed: 999, index: n, status: 'excluded', reason: 'Excluded patrol seed 999: x obstructed at tick zero'});
+  const seed = plan.seeds.first + n, reason = 'Excluded patrol seed ' + seed + ': x obstructed at tick zero';
+  rows.push({hazard: 'none', seed, index: n, status: 'excluded', reason});
   const summary = summarize(rows, plan);
   return {schema: REPORT_SCHEMA, reality: 'no-claim', speed: 'ground truth', physics: physicsSection('planar', 'optimus'),
     plan: {path: 'paired_study_plan.json', sha256: planSha256(plan), plan}, pairs: rows,
-    exclusions: [{hazard: 'none', seed: 999, reason: 'Excluded patrol seed 999: x obstructed at tick zero'}],
+    exclusions: [{hazard: 'none', seed, reason}],
     summary, falsifier: falsifier(summary, plan)};
 }
 
@@ -125,6 +159,34 @@ test('the report schema accepts a complete study and rejects each missing part',
   for (const mutate of bad) assert.throws(() => validateReport(mutate(structuredClone(report))), /Invalid study report/);
 });
 
+test('reports and merges reject stale contrasts, invented exclusions and changed statistical results', () => {
+  const good = syntheticReport(10, .02);
+  for (const mutate of [
+    r => r.pairs.push(r.pairs[0]),
+    r => r.pairs[0].hazard = 'door',
+    r => r.pairs.at(-1).seed = 999,
+    r => r.exclusions.push(r.exclusions[0]),
+    r => r.exclusions[0].reason = 'technical failure',
+    r => r.exclusions[0].reason = r.pairs.at(-1).reason = 'Excluded patrol seed 1: x obstructed at tick zero',
+    r => r.pairs[0].arms.apply.policy = 'observe',
+    r => r.pairs[0].arms.control.initial = {patrol_world: {seed: 1, active_hazards: []}},
+    r => Object.values(r.pairs[0].arms).forEach(a => { a.initial = {patrol_world: {seed: 1, active_hazards: ['wet_floor']}}; }),
+    r => r.pairs[0].arms.control.predictions = [{clipSha256: 'f'.repeat(64)}],
+    r => r.pairs[0].arms.apply.metrics.min_clearance_m += .1,
+    r => r.pairs[0].differences.apply_minus_observe.min_clearance_m = 123,
+    r => r.summary.none.contrasts.apply_minus_observe.min_clearance_m.ci = [77, 88],
+    r => r.summary.none.contrasts.apply_minus_observe.goal_progress_m.sign.p = .75,
+    r => r.summary.none.included++,
+    r => r.summary = {},
+    r => r.falsifier.verdict = 'no detectable effect at this scale',
+  ]) {
+    const report = structuredClone(good);
+    mutate(report);
+    assert.throws(() => validateReport(report), /Invalid study report/, String(mutate));
+    assert.throws(() => mergeReports([report]), /Invalid study report/, String(mutate));
+  }
+});
+
 test('the falsifier reports no detectable effect only when every sized interval contains zero', () => {
   const none = syntheticReport(10, 0);
   // Applying BADAS changes nothing while the negative control moves every metric: that is no effect of BADAS.
@@ -139,6 +201,12 @@ test('the falsifier reports no detectable effect only when every sized interval 
   assert.equal(effect.verdict, 'effect detected in 5 of 5 cells');
   assert(effect.detected.every(c => c.contrast === 'apply_minus_observe'));
   assert.match(falsifier(syntheticReport(4, 0.02).summary, plan).verdict, /not evaluated/);
+  assert.match(falsifier({}, plan).verdict, /not evaluated/);
+  none.pairs[0].differences.apply_minus_observe.min_clearance_m = null;
+  const partial = summarize(none.pairs, plan);
+  assert.equal(partial.none.included, 10);
+  assert.equal(partial.none.contrasts.apply_minus_observe.min_clearance_m.n, 9);
+  assert.match(falsifier(partial, plan).verdict, /not evaluated/);
 });
 
 test('batches of one study merge into the report a single run would give', () => {

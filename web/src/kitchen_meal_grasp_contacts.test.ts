@@ -12,6 +12,7 @@ import { type MovingFixtures, SERVICE_GRASP, ServiceContacts, visibleSolids } fr
 import { GraspContacts, GRASP_SURFACE_TOLERANCE_M, type GraspPairAudit, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
 import { MealProps, type PhysicalProp } from "./kitchen/meal_props";
 import { KitchenMealService, minestroneIngredients } from "./kitchen/meal_service";
+import { KitchenWalkMap } from "./kitchen/meal_navigation";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { mealStations } from "./kitchen/meal_service";
@@ -767,6 +768,190 @@ test("Optimus seats both pads on the cooler bar with one tick of world readback 
   expect(batch.assignments.get(id)).toMatchObject({id: "produce", phase: "deliver"});
   expect(batch.pickupHandoffs).toHaveLength(0);
   expect(start.distanceTo(tray.getWorldPosition(at))).toBeGreaterThan(.5);
+  cell.dispose();
+}, 120_000);
+
+test.each([[30, "index stop"], [32, "index stop"], [30, "below rim"], [32, "below rim"],
+  [30, "above tray"], [32, "above tray"]] as const)(
+  "an unheld cooler tray lets the stopped Optimus index withdraw at %i Hz (%s)", async (hz, start) => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const rigid = start !== "index stop", dt = 1 / hz;
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  const {id} = robot, lot = batch.lots.produce, kg = lot.kg;
+  controller.robots = [robot];
+  // World, one tick late at t=132.78125. The pickup was passed back at
+  // 123.875, but the index stayed against shape 4 of the unheld tray.
+  robot.pose.t = [5.297532719, 2.907055627, 0];
+  robot.pose.q = [-.000001066096, .000000408199, .999999999999, .000000663413];
+  robot.roll_rad = .000000816396; robot.pitch_rad = .000002132192; robot.yaw_rad = 3.141591327;
+  robot.joints.physics = "frankensim-world";
+  robot.joints.world_root = [.000000183291, -.000000172163, .967307203653];
+  robot.joints.leg_angles_rad = {"waist.yaw": .000000062895};
+  // The rigid-vessel path held the accepted fingers at t124. They cleared
+  // the metal by 19 mm, but kept cycling short of a full jaw of clearance.
+  if (start === "below rim") {
+    // Tick 3965. Lifting immediately under body 20 pins the finger.
+    robot.pose.t = [5.297166823, 2.908179508, 0];
+    robot.pose.q = [.000001260027, .000000434655, .999999999999, .000000315403];
+    robot.roll_rad = .000000869311; robot.pitch_rad = .000002520053; robot.yaw_rad = 3.141592022786;
+    robot.joints.world_root = [.000000519462, -.000000196489, .967306520123];
+    robot.joints.leg_angles_rad = {"waist.yaw": .000000023728};
+  } else if (rigid) {
+    robot.pose.t = [5.297235545, 2.907961487, 0];
+    // Use the committed body, one world step behind the controller reading.
+    robot.pose.q = [.000068110617, .000018430153, .999999997508, .000002484469];
+    robot.roll_rad = .000036860644; robot.pitch_rad = .000136221144; robot.yaw_rad = 3.141587687162;
+    robot.joints.world_root = [-.000240594758, .000222634631, .967318873943];
+    robot.joints.leg_angles_rad = {"waist.yaw": -.000192064778};
+  }
+  const frame = controller.snapshot();
+  cadFleet.sync(frame.robots, id, null, false);
+  const prior = cadFleet.saveWorkGrip(id)!;
+  const heldArm = start === "below rim"
+    ? [.73144389902, -.08557394286, -.12488073113, .83387404275, -.01699652810, -.69376569352, .38499073134]
+    : [.63590514086, -.07923642396, -.13835358560, .98695771760, -.01196607459, -.75126469290, .39483025005];
+  const left = rigid ? [...heldArm,
+    -.77315673828, -.88913024902, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.61322753906, -.54271850586, -.65126220703] :
+    [.39422213127, -.08066579714, -.19163493606, 1.20713685003, .0099952914, -.75033711553, .46002589407,
+    -.44422607422, -.51085998535, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.46216308594, -.31734008789, -.38080810547];
+  const waistPitch = -.04172334668;
+  expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2,
+    angles: [prior.angles[0]!, left], waistPitch, waistYaw: 0})).toBe(true);
+  localProps.update(batch);
+  // The shift had already opened the walk-in door before reaching for the tray.
+  const doors = contacts["moving"];
+  if (!doors) throw new Error("The cooler replay requires the physical door");
+  for (let i = 0; i < hz * 6; i++) doors.updateHazards(frame, dt, ["walkin_door"]);
+  contacts.resolve(cadFleet, frame, frame, [], () => {}, localProps.physical(batch), new Map(), dt, ["walkin_door"]);
+  const crew = cell["workers"](frame);
+  batch.assignments.set(id, {id: "produce", worker: id, phase: "collect", progress: 0, station: "cooler"});
+  expect(batch.passBlockedPickup(id, "vessel:produce", crew)).toBe(true);
+  cell["stepSeconds"] = dt;
+  cell["releasing"].set(id, {job: "produce", station: "cooler", object: "produce", unheld: true,
+    blockedOnVessel: rigid,
+    stance: [5.297166823, 2.908179508], yaw: 3.141592023, waistPitch,
+    target: new Vector3(4.852493997, 1.113126819, -2.770596892),
+    wristAtRelease: new Quaternion(-.34395006918, .92557542118, -.10942977792, -.1141648515)});
+  const worker = crew.find(w => w.id === id)!;
+  const tray = structuredClone(contacts.world.committedPose("produce")?.root);
+  expect(tray).toBeDefined();
+  if (rigid) {
+    const nearest = contacts.world.gapsBetween({agent: id}, {agent: "produce"}, .048).sort((a,b) => a.gap_m-b.gap_m)[0]!;
+    if (start === "below rim") {
+      expect(nearest.a.link).toBe("left.hand.index.pip");
+      expect(nearest.b.shape).toBe(20);
+      expect(nearest.gap_m).toBeCloseTo(.00514, 4);
+      expect(nearest.normal[2]).toBeLessThan(-.7);
+    } else {
+      expect(nearest.a.link).toBe("left.hand.little.pip");
+      expect(nearest.b.shape).toBe(4);
+      expect(nearest.gap_m).toBeCloseTo(.01902, 4);
+      expect(nearest.normal[2]).toBeGreaterThan(.99);
+    }
+  }
+  // An obstacle across the setback must keep the door reserved even
+  // once the open jaw clears. Remove it without changing the fitted pose.
+  const open = cell["walkMap"], map = controller.map;
+  const [x, y] = worker.position;
+  const blocked = new KitchenWalkMap(map.room_width_m, map.room_depth_m, [...map.static_aabbs, {
+    id: "cooler-exit-cart", min_m: [x + .75, y - .5, 0], max_m: [x + .95, y + .5, 1],
+  }], .30, 1.85);
+  expect(blocked.clear(worker.position, worker.position)).toBe(true);
+  let stops = 0, liftSteps = 0, waiting = 0;
+  for (let tick = 0; tick < 2 * hz; tick++) {
+    const before = cadFleet.saveWorkGrip(id)!;
+    cell["accept"](frame, frame);
+    const move = contacts.last?.agents.get(id);
+    if (!move) throw new Error("The cooler withdrawal lost the accepted contact frame");
+    if (move.fraction < .05 && move.contacts.some(c => c.a.link === "left.hand.index.pip" &&
+        c.b.fixture === "vessel:produce" && c.b.shape === 4 && c.normal[2] > .99)) stops++;
+    const after = cadFleet.saveWorkGrip(id)!;
+    const rise = after.waistPitch! - before.waistPitch!;
+    // A partial accepted step linearly blends the same motor angles.
+    // Allow only rounding in that interpolation.
+    const arm = after.angles[1], previous = before.angles[1];
+    if (!arm || !previous) throw new Error("The cooler withdrawal lost the left arm");
+    if (rigid) expect(Math.max(...arm.slice(7).map((a, i) =>
+      Math.abs(a - left[i + 7]!)))).toBeLessThan(1e-14);
+    if (start === "below rim" && tick === 0) {
+      expect(rise).toBe(0);
+      expect(move.fraction).toBe(1);
+      expect(cell["releasing"].get(id)?.liftingOffTray).toBeFalsy();
+    }
+    if (rise > 1e-8) {
+      if (!rigid) expect(stops).toBeGreaterThan(0);
+      expect(rise).toBeLessThanOrEqual(.35 * dt + 1e-10);
+      expect(Math.max(...arm.map((a, i) => Math.abs(a - previous[i]!)))).toBeLessThan(1e-14);
+      liftSteps++;
+    }
+    expect(move.contacts.some(c => !c.compliant && c.penetrating)).toBe(false);
+    cell["walkMap"] = blocked;
+    expect(cell["releasingHandle"](worker)).toBe(true);
+    expect(cell["releasing"].get(id)).toBeDefined();
+    expect(cell["releasing"].get(id)?.exit).toBeUndefined();
+    expect(contacts.world.hasCarriedVessel(id)).toBe(false);
+    expect(lot).toMatchObject({at: "cooler", holder: null, kg});
+    if (contacts.world.gapsBetween({agent: id}, {agent: "produce"}, .048).length) continue;
+    if (++waiting <= hz) continue;
+    cell["walkMap"] = open;
+    cell["releasingHandle"](worker);
+    if (cell["releasing"].get(id)?.exit) break;
+  }
+  if (rigid) expect(stops).toBe(0);
+  else expect(stops).toBeGreaterThan(0);
+  expect(liftSteps).toBeGreaterThan(1);
+  expect(waiting).toBeGreaterThan(hz);
+  const exit = cell["releasing"].get(id)?.exit;
+  expect(exit).toBeDefined();
+  expect(blocked.clear(worker.position, exit!)).toBe(false);
+  expect(open.clear(worker.position, exit!)).toBe(true);
+  // Even at the near edge of the exit window, the open hand must pass
+  // the outer edge of the fitted door before the leaf can swing shut.
+  const leaf = cell["options"].scene.getObjectByName("fx_walkin_cooler_14x16_cam_door")!;
+  const hand = new Vector3();
+  expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+  expect(hand.x + exit![0] - worker.position[0] - .065).toBeGreaterThan(new Box3().setFromObject(leaf, true).max.x);
+  expect(contacts.world.gapsBetween({agent: id}, {agent: "produce"}, .048)).toHaveLength(0);
+  expect(contacts.world.committedPose("produce")?.root).toEqual(tray);
+  expect(contacts.world.hasCarriedVessel(id)).toBe(false);
+  expect(lot).toMatchObject({at: "cooler", holder: null, kg});
+  if (start === "below rim") {
+    // Run the dispatched backstep and subsequent pickup on the ordinary
+    // controller. Only a new, opposed grip can move the original tray.
+    let packet = frame, cleared = false, held = 0, withdrawing = 0;
+    for (let i = 0; i < 165 * hz && !batch.completed.has("produce"); i++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, idleCamera);
+      cell.afterStep(packet);
+      if (cell["releasing"].has(id) && !cleared) {
+        withdrawing++;
+        expect(contacts.applianceDoors().cooler!).toBeGreaterThan(1);
+        expect([...batch.assignments.values()].some(a => a.id === "produce")).toBe(false);
+        expect(lot).toMatchObject({at: "cooler", holder: null, kg});
+      } else if (!cleared) {
+        const body = packet.robots.find(r => r.id === id);
+        if (!body) throw new Error("Optimus disappeared before clearing the cooler");
+        expect(body.pose_blender_m.x).toBeGreaterThanOrEqual(exit![0] - .065);
+        cleared = true;
+      }
+      if (lot.holder) {
+        expect(cleared).toBe(true);
+        expect(lot.holder).toMatch(/^chef-/);
+        expect(contacts.grasp.opposedPinch(lot.holder, "produce", cadFleet)).toBe(true);
+        held++;
+      }
+    }
+    expect(withdrawing).toBeGreaterThan(0);
+    expect(cleared).toBe(true);
+    expect(held).toBeGreaterThan(hz);
+    expect(batch.history).toContainEqual(expect.objectContaining({id: "produce", worker: expect.stringMatching(/^chef-/)}));
+    expect(lot).toMatchObject({at: "sink", holder: null, kg});
+    expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
+    expect(contacts.applianceDoors().cooler!).toBeLessThan(.01);
+  }
   cell.dispose();
 }, 120_000);
 

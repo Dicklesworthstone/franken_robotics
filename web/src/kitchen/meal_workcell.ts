@@ -55,7 +55,7 @@ import {
 import { fittedStaffRetreatClear, refreshSyncedFleet, ServiceContacts } from "./meal_contacts";
 import { handModel } from "./staff_hand_contacts";
 import { fixedControlFor, GRASP_SURFACE_TOLERANCE_M, isCookPinchTray } from "./meal_grasp_contacts";
-import { kitchenFromThree, kitchenLocalPoseFromThreeMatrix, type AgentResolution, type SpatialContactWorld } from "./spatial_contacts";
+import { kitchenFromThree, kitchenLocalPoseFromThreeMatrix, type AgentResolution, type ContactPoint, type SpatialContactWorld } from "./spatial_contacts";
 import { coldPickupStance } from "./cold_room_walls";
 import { vegetablePourStance, type PourWrenchContext, type VegetableTransfer } from "./meal_pour";
 import { MealProps } from "./meal_props";
@@ -341,6 +341,7 @@ export class MealWorkcell {
       leftTarget?: Vector3;
       wristAtRelease?: Quaternion;
       liftingOffCuff?: boolean;
+      liftingOffTray?: boolean;
       liftingPastEnd?: boolean;
       cuffHeight?: number;
       waistPitch?: number;
@@ -1495,6 +1496,27 @@ export class MealWorkcell {
       this.parkingAisleClear(worker.id, centre, corner, turnRadius) &&
       this.parkingAisleClear(worker.id, corner, bay, turnRadius, aligned)) return {centre, corner, bay, turnRadius};
   }
+  /** The empty arm stays extended during the backstep. Clear the entire
+   * fitted leaf swing before the next worker can claim the cooler. */
+  private coolerBackstep(worker: MealWorker, yaw: number): FloorPoint | undefined {
+    const leaf = this.options.scene.getObjectByName(walkInLeaves.cooler);
+    const local = leaf && this.walkInLeafLocalBox(walkInLeaves.cooler, leaf);
+    const world = this.contacts.world, pose = world.committedPose(worker.id);
+    const solids = world.agentSolids(worker.id);
+    if (!leaf || !local || !pose || !solids.length || solids.some(s => !pose.links[s.link])) return;
+    const hinge = leaf.getWorldPosition(new Vector3()), scale = leaf.getWorldScale(new Vector3());
+    const radius = Math.hypot(Math.max(Math.abs(local.min.x), Math.abs(local.max.x)) * scale.x,
+      Math.max(Math.abs(local.min.z), Math.abs(local.max.z)) * scale.z);
+    // Separate along the withdrawal axis, even if a finger sweeps sideways.
+    // The last 65 mm can be accepted by the exit controller, leaving 35 mm.
+    const outline = solidsFootprint(solids.map(s => ({shape: s.solid, pose: pose.links[s.link]!})));
+    if (!outline.length) return;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const reach = Math.max(...outline.map(([x, y]) => (x - hinge.x) * c + (y + hinge.z) * s));
+    const back = Math.max(0, radius + reach + .10);
+    const exit: FloorPoint = [worker.position[0] - back * c, worker.position[1] - back * s];
+    if (this.walkMap.clear(worker.position, exit)) return exit;
+  }
   private releasingHandle(worker: MealWorker, assignment?: MealAssignment) {
     const release = this.releasing.get(worker.id);
     if (!release || release.job === assignment?.id) return false;
@@ -1779,6 +1801,7 @@ export class MealWorkcell {
     const unheldClear = Boolean(release.unheld &&
       this.contacts.world.committedPose(release.object) &&
       !this.contacts.world.gapsBetween({agent: worker.id}, {agent: release.object}, openWidth).length);
+    if (release.liftingOffTray && !unheldClear) return true;
     if ((!opened && (!unheldClear || release.unopposedPad)) || release.clearFinger) return true;
     // The pads can clear the bar while the wrist is still below the raised
     // rim. Finish the lift before the knees bend on the first backward step.
@@ -1891,7 +1914,9 @@ export class MealWorkcell {
       this.walkMap.clear(worker.position, beyondLeaf) ? beyondLeaf : undefined;
     const parking = !assignment && worker.archetype === "optimus" && release.job === "board" && release.station === "board"
       ? this.boardParking(worker, release.yaw) : undefined;
-    const exit = parking?.centre ?? cabinetExit ?? egress?.[1] ?? (
+    const coolerExit = release.liftingOffTray ? this.coolerBackstep(worker, release.yaw) : undefined;
+    if (release.liftingOffTray && !coolerExit) return true;
+    const exit = coolerExit ?? parking?.centre ?? cabinetExit ?? egress?.[1] ?? (
       release.station === "combi" && (release.object === "side-dressing" || broadsidePan) &&
         this.walkMap.clear(worker.position, awayFromOvenHinge)
         ? awayFromOvenHinge
@@ -3813,6 +3838,31 @@ export class MealWorkcell {
           releasing?.object === "dry-pasta" && r.archetype_id === "optimus" ? 0.038 :
           leavingPaddle || (releasing?.unheld && !releasing.unopposedPad) ? 0.048 : releasing?.job === "lemon-wash" && releasing.clearFinger
           ? r.archetype_id === "optimus" ? raisedBailDiameterM : .024 : .055;
+        if (releasing?.unheld && releasing.station === "cooler" && releasing.object === "produce" &&
+            r.archetype_id === "optimus" && !releasing.exit && !releasing.unopposedPad && !releasing.armBodyClear) {
+          // Retracting the wrist alone can fold the elbow into the shoulder.
+          // A finger below the rim must slide out before we lift the arm.
+          const near = this.contacts.world.gapsBetween({agent: r.id}, {agent: releasing.object}, opening);
+          const above = (c: ContactPoint) => c.a.agent === r.id && c.a.link?.includes(".hand.") &&
+            c.b.fixture === "vessel:produce" && c.normal[2] > .9;
+          const last = this.contacts.last?.agents.get(r.id);
+          const nearest = near.sort((a, b) => a.gap_m - b.gap_m)[0];
+          if (nearest && above(nearest) && (releasing.blockedOnVessel ||
+              last && last.fraction < .05 && last.contacts.some(above))) releasing.liftingOffTray = true;
+          if (releasing.liftingOffTray) {
+            // Propose one bounded waist step with both hands unchanged. The
+            // normal articulated contact sweep still decides how much moves.
+            if (!nearest) continue;
+            const grip = cad.saveWorkGrip(r.id);
+            if (grip?.waistPitch !== undefined && grip.waistPitch < .08) {
+              const waistPitch = Math.min(.08, grip.waistPitch + .35 * this.stepSeconds);
+              if (cad.restoreWorkGrip(r.id, grip, 1, {...grip, waistPitch})) {
+                releasing.waistPitch = waistPitch;
+                continue;
+              }
+            }
+          }
+        }
         // Open the pinch around the seated dry-pasta handle before retreating west-and-up,
         // so neither curled finger hooks the 24 mm horizontal bar on the first tick.
         if (releasing?.job === "dry" && releasing.object === "dry-pasta" && r.archetype_id === "optimus" &&

@@ -1784,11 +1784,13 @@ export class MealWorkcell {
         });
       } else {
         // Replacing a settled dock with the measured position restarts foot
-        // placement. The ensuing squat can drive the index into the sink
-        // while the hand is still sliding off the rinse paddle.
+        // placement. The ensuing squat can trap the hand on a paddle
+        // or tray bar before the fingers have opened.
         const controller = this.options.controller;
+        const seatedTray = release.job === "board" && release.object === "produce" && !release.unheld &&
+          controller.robots.find(r => r.id === worker.id)?.joints.world_root;
         const keepDock = worker.archetype === "optimus" &&
-          (release.job === "produce" || release.job === "dry" || (release.job === "wash" && controller.worldPhysics)) &&
+          (release.job === "produce" || release.job === "dry" || seatedTray || (release.job === "wash" && controller.worldPhysics)) &&
           controller.isTaskDocked(worker.id);
         if (!keepDock) {
           controller.setTaskPath(worker.id, [[x, y, 0]], "Release and retract", {
@@ -3613,7 +3615,7 @@ export class MealWorkcell {
       // A biped can have both soles planted while it is still at walking
       // height. The stand controller starts its rise after 0.4 s at rest.
       // Keep the load level until the pelvis has stopped lifting the hand.
-      if (withdraw?.cleared && (a?.id === "produce" || (a?.id === "dry" && withdraw.dryLifted)) && a.phase === "deliver" &&
+      if (withdraw?.cleared && (a?.id === "produce" || a?.id === "board" || (a?.id === "dry" && withdraw.dryLifted)) && a.phase === "deliver" &&
           r.archetype_id === "optimus" && r.joints.world_root) {
         const height = r.joints.world_root[2], last = withdraw.drainboardStance;
         const docked = this.options.controller.isTaskDocked(r.id) && (a.id !== "dry" || separation < 0.15);
@@ -3622,12 +3624,21 @@ export class MealWorkcell {
           withdraw.drainboardStance = observeSinkStance(last, height, this.stepSeconds);
           if (withdraw.loadUpInWrist) {
             // Lower the arm as the knees straighten, staying above the
-            // drainboard (or pasta range) while the biped settles.
+            // seat while the biped settles.
             const seat = this.props.seatDelta(this.batch!, a, new Vector3());
             cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds,
               seat ? (a.id === "dry" ? Math.max(0, seat.y + .075) : Math.min(0, seat.y + .080)) : 0);
           }
           continue;
+        } else if (a.id === "board" && withdraw.loadUpInWrist) {
+          // Allow the loaded stance to settle through the last 25 mm.
+          // Further lean can move the feet off the dock. Ease the arm
+          // down in the same small increments as on the pasta grate.
+          const seat = this.props.seatDelta(this.batch!, a, new Vector3());
+          if (seat && seat.y >= -.025 && Math.hypot(seat.x, seat.z) < .035) {
+            cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, -.0004);
+            continue;
+          }
         }
       }
       const releasing = this.releasing.get(r.id);
@@ -3928,11 +3939,13 @@ export class MealWorkcell {
         // A planted biped can shift its wrist relative to the seated bar as the load
         // comes off. Relieve a trapped pad before following the bar to its free end.
         // Use the accepted arm contacts to keep the wrist off its own forearm.
-        const stopped = (sinkRelease || releasing?.object === "dry-pasta" && r.archetype_id === "optimus") &&
+        const boardRelease = releasing?.job === "board" && releasing.station === "board" &&
+          releasing.object === "produce" && !releasing.unheld && r.archetype_id === "optimus" && r.joints.world_root;
+        const stopped = (sinkRelease || boardRelease || releasing?.object === "dry-pasta" && r.archetype_id === "optimus") &&
           this.contacts.last?.agents.get(r.id);
         const contacts = stopped && stopped.fraction < .95 ? stopped.contacts : undefined;
         const selfContacts = contacts?.filter(c => c.a.agent === r.id && c.b.agent === r.id);
-        const pad = contacts?.find(c => c.a.agent === r.id && c.b.fixture &&
+        const pad = contacts?.find(c => c.a.agent === r.id && c.b.fixture && (!boardRelease || c.b.fixture === "vessel:produce") &&
           (c.a.link?.includes(".hand.") || c.a.link?.includes(".wrist.")) && c.gap_m <= this.contacts.world.skin + 1e-6);
         if (pad) {
           const [nx, ny, nz] = pad.normal, normal = new Vector3(nx, nz, -ny);
@@ -4271,8 +4284,10 @@ export class MealWorkcell {
       // caddy during set-down folds the loaded elbow against its shoulder cover.
       // Share the approach speed between the arm and the waist. A rapid
       // change in lean can drive a planted biped back onto a stepping foot.
-      const lean = loweringToSink && r.joints.world_root ? cad.saveWorkGrip(r.id)?.waistPitch : undefined;
-      const sinkPitch = lean === undefined ? -.22 : lean + Math.max(-.15 * this.stepSeconds, Math.min(.15 * this.stepSeconds, -.22 - lean));
+      const lean = (loweringToSink || lowBoard) && r.joints.world_root ? cad.saveWorkGrip(r.id)?.waistPitch : undefined;
+      const goalLean = lowBoard ? -.38 : -.22;
+      const trayPitch = lean === undefined ? goalLean :
+        lean + Math.max(-.15 * this.stepSeconds, Math.min(.15 * this.stepSeconds, goalLean - lean));
       const dryPantry = r.archetype_id === "optimus" && a?.id === "dry" &&
         (a.phase === "collect" || withdraw?.source === "pantry" && !withdraw.cleared) &&
         this.options.controller.isTaskDocked(r.id);
@@ -4283,7 +4298,8 @@ export class MealWorkcell {
         ? -.05
         : (!withdraw?.dryLifted && r.joints.world_root ? .06 : .02);
       const dryPitch = dryLean === undefined ? dryPitchTarget : dryLean + Math.max(-.15 * this.stepSeconds, Math.min(.15 * this.stepSeconds, dryPitchTarget - dryLean));
-      const pitch = lowBoard ? -.38 : dryPantry ? -.30 : dryRange ? dryPitch : dressSink ? -.15 : dressCombi ? .08 : lemonDock ? -.15 : loweringToSink ? sinkPitch : returning?.pitch;
+      const pitch = lowBoard || loweringToSink ? trayPitch : dryPantry ? -.30 : dryRange ? dryPitch :
+        dressSink ? -.15 : dressCombi ? .08 : lemonDock ? -.15 : returning?.pitch;
       const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach")
         : r.archetype_id === "optimus" && a?.id === "wash" ? "approach" : undefined;
       const savedPinch = this.producePinch;
@@ -4726,7 +4742,7 @@ export class MealWorkcell {
       }
       this.ready.set(
         w.id,
-        a?.phase === "deliver" ? ((a.id !== "produce" && a.id !== "dry") || w.archetype_id !== "optimus" || !w.joints.world_root ||
+        a?.phase === "deliver" ? ((a.id !== "produce" && a.id !== "dry" && a.id !== "board") || w.archetype_id !== "optimus" || !w.joints.world_root ||
           (this.withdrawals.get(w.id)?.drainboardStance?.stableS ?? 0) >= drainboardSettleS) && setDown(w.id) : Boolean(
           !via && target && (a?.id === "wash" && w.archetype_id === "optimus"
             ? this.options.controller.isTaskDocked(w.id) && this.contacts.grasp.robotRinseContact(w.id)

@@ -590,7 +590,195 @@ test.each([30, 32])("a loaded arm dog yields across the range without a quarter 
   }
 }, 30_000);
 
-test.each([30, 32])("a stalled sink stance yields only the supported unheld pickup at %i Hz", async hz => {
+for (const drift of [false, true]) test.each([30, 32])(
+  `Optimus re-enters above the sink rim after returning to gait at %i Hz${drift ? " while recentering" : ""}`, async hz => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  for (const job of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(job);
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  const {id} = robot, dt = 1 / hz;
+  controller.robots = [robot];
+  // Seed 124 at 290.9667 s. The stance has recovered but the aisle-side
+  // hand has returned to gait since the last approach to the bar.
+  robot.pose.t = [2.232589196416, 18.25415359829, 0];
+  robot.yaw_rad = 1.567226167827;
+  robot.pitch_rad = .003016807565;
+  robot.roll_rad = .000052264058;
+  robot.joints.physics = "frankensim-world";
+  robot.joints.world_root = [.00382680441, -.00533431769, .87882628267];
+  robot.joints.world_settled = true;
+  robot.joints.leg_angles_rad = {"waist.pitch": -.052449528875, "waist.yaw": .006044181701};
+  const job = {id: "board", worker: id, phase: "collect", progress: 0, station: "sink"} as const;
+  batch.assignments.set(id, job);
+  batch.lots.produce.at = "sink";
+  localProps["deposited"].set("produce", {at: "sink", pose: {
+    p: [2.09280502066, 18.91504265972, .92644413386],
+    q: [-.0003297375051, .0004241338295, .70722936466, .70698397234],
+  }});
+  localProps.update(batch);
+  cell["produceExit"] = {worker: id, pitch: -.22,
+    cap: new Vector3(-.004248688275, .13736969183, -.09367988413),
+    retreat: new Vector3(-.011483716459, .2032972514, -.09405172547),
+    attitude: new Quaternion(-.15967237835, .15865125102, -.43117666621, .87373977514)};
+  cell["producePinch"] = {worker: id, hand: 1,
+    inTray: new Quaternion(-.10932971835, .13707773329, -.41290296432, .89373813266)};
+  let frame = controller.snapshot();
+  cadFleet.sync(frame.robots, id, null, false);
+  const prior = cadFleet.saveWorkGrip(id)!;
+  expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 0})).toBe(true);
+  const worker = cell["workers"](frame).find(w => w.id === id)!;
+  cell["direct"](worker, job);
+  robot.task!.holding = true;
+  frame = controller.snapshot();
+  contacts.resolve(cadFleet, frame, frame, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), dt, []);
+  const stage = {key: "board/collect/sink/", step: 7, closing: true};
+  cell["handStages"].set(id, stage);
+  const hand = new Vector3(), target = cell["target"](job)!;
+  try {
+    expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
+    expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+    expect(hand.distanceTo(target)).toBeGreaterThan(.6);
+    expect(controller.isTaskDocked(id)).toBe(true);
+    // A stale collect packet is never a reason to open an owned tray.
+    batch.lots.produce.holder = id;
+    cell["direct"](worker, job);
+    expect(stage).toMatchObject({step: 7, closing: true});
+    batch.lots.produce.holder = null;
+    expect(controller.isTaskDocked(id)).toBe(true);
+    let above = false, reached = false, capS = 0;
+    for (let tick = 0; tick < 8 * hz; tick++) {
+      cell.beforeStep(dt, frame);
+      if (!tick) {
+        expect(stage.step).toBe(0);
+        expect(stage.closing).toBeFalsy();
+      }
+      const atCap = stage.step === 3;
+      const lean = cadFleet.saveWorkGrip(id)?.waistPitch;
+      // Replay the rise from walking height over the next 1.2 s.
+      const rise = Math.min(1, tick * dt / 1.2);
+      // During a lateral correction the knee height changes again. The
+      // hand must stay above the bar even after the feet are centred.
+      if (drift && atCap && !capS) robot.pose.t[0] = robot.goal_pos_m[0] + .0074;
+      if (atCap) capS += dt;
+      const knee = drift && atCap ? .015 * Math.max(0, 1 - Math.abs(capS - .4) / .4) : 0;
+      robot.joints.world_root = [.00382680441 * (1 - rise), -.00533431769 * (1 - rise),
+        .87882628267 + (.9673 - .87882628267) * rise + knee];
+      frame = controller.step(dt, idleCamera);
+      cell.afterStep(frame);
+      if (atCap) {
+        const pitch = cadFleet.saveWorkGrip(id)!.waistPitch!;
+        expect(Math.abs(pitch - lean!)).toBeLessThanOrEqual(.15 * dt + 1e-10);
+        if (drift && capS < .8 + .45 - dt) expect(stage.step).toBe(3);
+      }
+      expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+      expect(batch.pickupHandoffs).toHaveLength(0);
+      expect(contacts.last!.agents.get(id)!.contacts.some(c =>
+        c.a.link === "left.hand.index.pip" && c.b.fixture === "fx_veg_sink_prep_1")).toBe(false);
+      if (hand.y > target.y + .045 && -hand.z < -target.z - .075) above = true;
+      if (hand.distanceTo(target) < .012) {
+        expect(stage.step).toBe(7);
+        reached = true;
+        break;
+      }
+      expect(batch.lots.produce.holder).toBeNull();
+    }
+    const stop = JSON.stringify({stage, hand, via: cell["intermediate"].get(id),
+      docked: controller.isTaskDocked(id), contact: contacts.last?.agents.get(id)?.contacts[0]});
+    expect(above, stop).toBe(true);
+    expect(capS).toBeGreaterThan(0);
+    if (drift) expect(capS).toBeGreaterThanOrEqual(.8 + .45 - dt);
+    else expect(cell["handStages"].get(id)?.settleAtCap).toBeUndefined();
+    expect(reached, stop).toBe(true);
+    cell.beforeStep(dt, frame);
+    expect(stage.step).toBe(7);
+    expect(cell["intermediate"].has(id)).toBe(false);
+    for (let tick = 0; tick < 4 * hz && !batch.lots.produce.holder; tick++) {
+      frame = controller.step(dt, idleCamera);
+      cell.afterStep(frame);
+      cell.beforeStep(dt, frame);
+      expect(stage.step).toBe(7);
+      expect(batch.pickupHandoffs).toHaveLength(0);
+    }
+    expect(batch.lots.produce).toMatchObject({holder: id});
+    expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+  } finally {
+    cell.dispose();
+  }
+}, 30_000);
+
+test.each([30, 32])("Optimus unloads the rigid thumb shell before taking the washed tray at %i Hz", async hz => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  for (const job of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(job);
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  const {id} = robot, dt = 1 / hz;
+  controller.robots = [robot];
+  // Service-clock replay on the second reach. The wrist is within the
+  // handle tolerance but the index lining is still about .17 mm short.
+  // At t280 the accepted contact is still on the preceding chassis
+  // read. Apply the later knee drop only after establishing those gaps.
+  robot.pose.t = [2.236555352737, 18.25336698297, 0];
+  robot.yaw_rad = 1.570779159308;
+  robot.pitch_rad = .00018521624;
+  robot.roll_rad = -.00002199595;
+  robot.joints.physics = "frankensim-world";
+  robot.joints.world_root = [.00011144516, -.00000503514, .972855474];
+  robot.joints.world_settled = true;
+  robot.joints.leg_angles_rad = {"waist.pitch": -.220005339775, "waist.yaw": .00000016763};
+  const job = {id: "board", worker: id, phase: "collect", progress: 0, station: "sink"} as const;
+  batch.assignments.set(id, job);
+  batch.lots.produce.at = "sink";
+  localProps["deposited"].set("produce", {at: "sink", pose: {
+    p: [2.092893261314, 18.91526556067, .926470219765],
+    q: [-.00034192413, .000473348068, .70726547952, .706947806071],
+  }});
+  localProps.update(batch);
+  cell["produceExit"] = {worker: id, pitch: -.22,
+    cap: new Vector3(-.0037154739, .13636826676, -.09542937852),
+    retreat: new Vector3(-.00662762536, .20489502295, -.09629894547),
+    attitude: new Quaternion(-.13941438918, .15755753791, -.43211009709, .87693791931)};
+  cell["producePinch"] = {worker: id, hand: 1,
+    inTray: new Quaternion(-.09480449837, .132243042, -.4097850984, .89755225923)};
+  let frame = controller.snapshot();
+  cadFleet.sync(frame.robots, id, null, false);
+  const prior = cadFleet.saveWorkGrip(id)!;
+  const left = [1.210277119833, -.100509880448, -.14663898812, .124974789514, .448900556358, -.323414830814, .413838263779,
+    -.77315673828125, -.8891302490234375, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.6132275390625, -.54271850586, -.65126220703];
+  expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2, angles: [prior.angles[0]!, left],
+    waistPitch: -.22, waistYaw: 0, carryAttitude: [-.07828200545, .1398985487, -.40820895295, .89870227241]})).toBe(true);
+  cell["handStages"].set(id, {key: "board/collect/sink/", step: 7, closing: true, sinkRetry: true});
+  cell["direct"](cell["workers"](frame).find(w => w.id === id)!, job);
+  robot.task!.holding = true;
+  frame = controller.snapshot();
+  contacts.resolve(cadFleet, frame, frame, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), dt, []);
+  try {
+    const pads = contacts.grasp.pinchWitnesses(id, "produce", cadFleet, .002);
+    if (!pads) throw new Error("The recorded lining pair must straddle the washed tray handle");
+    expect(pads.index.gap_m).toBeGreaterThan(.0001);
+    expect(pads.thumb.gap_m).toBeLessThan(-.0004);
+    expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(false);
+    expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
+    for (let tick = 0; tick < 6 * hz && !batch.lots.produce.holder; tick++) {
+      cell.beforeStep(dt, frame);
+      const drop = Math.min(1, (tick + 1) * dt / .25);
+      robot.joints.world_root = [.00011144516 * (1 - drop), -.00000503514, .972855474 - .005513765 * drop];
+      const next = controller.snapshot();
+      cell["accept"](frame, next);
+      frame = next;
+      cell.afterStep(frame);
+      expect(batch.pickupHandoffs).toHaveLength(0);
+      if (batch.lots.produce.holder) expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+    }
+    expect(batch.lots.produce.holder, JSON.stringify(contacts.grasp.pinchWitnesses(id, "produce", cadFleet, .002))).toBe(id);
+  } finally {
+    cell.dispose();
+  }
+}, 30_000);
+
+for (const retry of [false, true]) test.each([30, 32])(
+  `a stalled sink stance yields only the supported unheld pickup at %i Hz${retry ? " on re-entry" : ""}`, async hz => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
   const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
   cell.start(batch.mode, batch.menu, batch);
@@ -624,7 +812,7 @@ test.each([30, 32])("a stalled sink stance yields only the supported unheld pick
   };
   const crew = cell["workers"](packet);
   const cook = crew.find(w => w.id === "chef-prep")!;
-  const stage = {key: "board/collect/sink/", step: 3};
+  const stage = {key: "board/collect/sink/", step: retry ? 0 : 3, sinkRetry: retry};
   cell["handStages"].set(id, stage);
   cell["docks"].set(id, goal);
   const observe = (ticks: number) => {
@@ -662,10 +850,14 @@ test.each([30, 32])("a stalled sink stance yields only the supported unheld pick
   observe(9 * hz);
   expect(batch.pickupHandoffs).toHaveLength(0);
   pose.x = x;
+  // Step zero on a first arrival has never reached the tray. A hand
+  // starting over after a failed final approach has.
   stage.step = 0;
+  stage.sinkRetry = false;
   observe(9 * hz);
   expect(batch.pickupHandoffs).toHaveLength(0);
-  stage.step = 3;
+  stage.step = retry ? 0 : 3;
+  stage.sinkRetry = retry;
   batch.lots.produce.holder = id;
   observe(9 * hz);
   expect(batch.pickupHandoffs).toHaveLength(0);

@@ -285,7 +285,7 @@ export class MealWorkcell {
   private handStages = new Map<
     string,
     { key: string; step: number; implement?: string; closing?: boolean; leftApproach?: Vector3; shellRolls?: number;
-      ladleStance?: FloorPoint; rinseStance?: SinkStance; rinseAnchor?: Vector3 }
+      ladleStance?: FloorPoint; rinseStance?: SinkStance; rinseAnchor?: Vector3; sinkRetry?: boolean; settleAtCap?: boolean }
   >();
   private staffAprons = new Map<string, {
     task: string; at: FloorPoint; facing: number; aligned: boolean; emptyHandExit?: {x: number; y: number; yaw: number};
@@ -2308,6 +2308,19 @@ export class MealWorkcell {
       stage = { key: taskKey, implement: tool?.toolId, step: continuingTool || pour && atSameVessel ? 2 : 0 };
       this.handStages.set(worker.id, stage);
     }
+    const washedTray = worker.archetype === "optimus" && assignment?.id === "board";
+    const priorExit = washedTray && this.produceExit?.worker === worker.id && this.produceExit.retreat ? this.produceExit : undefined;
+    // A lost stance can return the empty arm to gait without changing
+    // the assignment. Restart before looking up the cached route: from
+    // below the first waypoint a straight reach strikes the sink rim.
+    if (priorExit?.cap && assignment && this.sinkPickup(assignment) && stage.step >= 2 && !b.lots.produce.holder &&
+        ctrl.isTaskDocked(worker.id) && this.options.cadFleet.visuals.get(worker.id)?.workGrip?.active() === false &&
+        this.palm(worker.id, this.at) && this.at.y < this.target(assignment).y - .14) {
+      stage.step = 0;
+      stage.closing = false;
+      stage.sinkRetry = true;
+      stage.rinseStance = undefined;
+    }
     // If the back of the held ladle reaches the cook's chest, make room for the
     // same scoop by stepping back half a hand. The original hand target and all
     // swept contacts still govern the utensil. Keep this stance for this stroke.
@@ -2957,9 +2970,7 @@ export class MealWorkcell {
     let aim = target;
     if (target && yaw !== undefined) {
       this.claimedTarget.set(worker.id, target);
-      const washedTray = worker.archetype === "optimus" && assignment?.id === "board";
       const aroundPaddle = washedPanPickup && cook?.preset === "p50" && this.produceExit?.retreat && ctrl.worldPhysics;
-      const priorExit = washedTray && this.produceExit?.worker === worker.id && this.produceExit.retreat ? this.produceExit : undefined;
       if (assignment && worker.role === "humanoid" && this.sinkPickup(assignment) &&
           !takesRaisedCaddyBail(worker.archetype, assignment) &&
           stage.step < (priorExit ? 7 : washedTray ? 4 : 3)) {
@@ -3275,7 +3286,9 @@ export class MealWorkcell {
       const stoppedAtDock = Boolean(dock && target &&
         Math.hypot(robot.goal_pos_m[0] - dock[0], robot.goal_pos_m[1] - dock[1]) < 1e-5 &&
         distance < .11 && robot.velocity.speed_mps < .025 && Math.abs(robot.velocity.angular_rps[2]) < .055);
-      const stoppedAtGoal = Boolean(stoppedAtDock && stage && stage.step >= 2);
+      // Restarting the arm at waypoint zero does not erase a previous
+      // approach if the feet subsequently settle outside this same dock.
+      const stoppedAtGoal = Boolean(stoppedAtDock && stage && (stage.step >= 2 || (freeHand && stage.sinkRetry)));
       const kinematicCandidate = Boolean(!freeHand && resolved && resolved.fraction >= .02 &&
         stoppedAtGoal && this.options.controller.isTaskDocked(id) && worldSettled &&
         !this.givingWay.has(id) && !this.intermediate.has(id));
@@ -4284,8 +4297,11 @@ export class MealWorkcell {
       // caddy during set-down folds the loaded elbow against its shoulder cover.
       // Share the approach speed between the arm and the waist. A rapid
       // change in lean can drive a planted biped back onto a stepping foot.
-      const lean = (loweringToSink || lowBoard) && r.joints.world_root ? cad.saveWorkGrip(r.id)?.waistPitch : undefined;
-      const goalLean = lowBoard ? -.38 : -.22;
+      // The empty arm, too, must ease back to the saved waist angle
+      // after a loss of stance or the feet can start stepping again.
+      const reapproach = stage?.sinkRetry && returning?.pitch !== undefined;
+      const lean = (loweringToSink || lowBoard || reapproach) && r.joints.world_root ? cad.saveWorkGrip(r.id)?.waistPitch : undefined;
+      const goalLean = lowBoard ? -.38 : returning?.pitch ?? -.22;
       const trayPitch = lean === undefined ? goalLean :
         lean + Math.max(-.15 * this.stepSeconds, Math.min(.15 * this.stepSeconds, goalLean - lean));
       const dryPantry = r.archetype_id === "optimus" && a?.id === "dry" &&
@@ -4298,7 +4314,7 @@ export class MealWorkcell {
         ? -.05
         : (!withdraw?.dryLifted && r.joints.world_root ? .06 : .02);
       const dryPitch = dryLean === undefined ? dryPitchTarget : dryLean + Math.max(-.15 * this.stepSeconds, Math.min(.15 * this.stepSeconds, dryPitchTarget - dryLean));
-      const pitch = lowBoard || loweringToSink ? trayPitch : dryPantry ? -.30 : dryRange ? dryPitch :
+      const pitch = lowBoard || loweringToSink || reapproach ? trayPitch : dryPantry ? -.30 : dryRange ? dryPitch :
         dressSink ? -.15 : dressCombi ? .08 : lemonDock ? -.15 : returning?.pitch;
       const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach")
         : r.archetype_id === "optimus" && a?.id === "wash" ? "approach" : undefined;
@@ -4318,11 +4334,12 @@ export class MealWorkcell {
           .setFromAxisAngle(new Vector3(0, 1, 0), this.stations.pantry.yaw + 0.35)
           .multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), -1.20))
         : undefined;
-      const liftAttitude = caddyEntry?.wrist ?? (withdraw && !withdraw.cleared ? withdraw.liftAttitude :
+      let liftAttitude = caddyEntry?.wrist ?? (withdraw && !withdraw.cleared ? withdraw.liftAttitude :
         regrip ?? (returning && (stage?.step ?? 0)>=4 ?
           this.props.cargo.get("produce")!.getWorldQuaternion(new Quaternion()).multiply(returning.attitude) : undefined));
       const closingOnBar = precisionTray && a.phase === "collect" && stage?.closing;
       let seatPinch = false;
+      let holdWrist = false;
       let gripStep = this.stepSeconds;
       let seatContacts: WorkGripOptions["seatContacts"];
       if (closingOnBar && requested) {
@@ -4362,6 +4379,7 @@ export class MealWorkcell {
           } else if (seatPinch && loose.gap_m <= GRASP_SURFACE_TOLERANCE_M) {
             // Both linings already bear on the same bar. Hold that grasp through the pickup dwell.
             requested = this.at.clone();
+            holdWrist = Boolean(reapproach && stage.settleAtCap);
           } else if (seatPinch) {
             const n = loose.normal;
             // At the cooler or pantry the pads can have only a few micrometres of combined
@@ -4374,7 +4392,14 @@ export class MealWorkcell {
             const shell = this.contacts.world.gapsBetween({agent: r.id, link: loose.a.link},
               {agent: cargo, shape: loose.b.shape}, preloadM).find(c => c.a.shape !== loose.a.shape) ??
               (hardShell && (hardShell.a.link === loose.a.link || hardShell.a.link === firm.a.link) ? hardShell : undefined);
-            if (shell) {
+            const backing = reapproach && (firm === thumb || stage.settleAtCap) && this.contacts.world.gapsBetween({agent: r.id, link: firm.a.link},
+              {agent: cargo, shape: firm.b.shape}, preloadM).find(c => c.a.shape !== firm.a.shape);
+            if (backing && backing.normal[0] * n[0] + backing.normal[1] * n[1] + backing.normal[2] * n[2] < 0) {
+              // With the shell behind the compressed pad, closing the air
+              // gap moves the shell away from the steel. Preserve the
+              // measured wrist angle instead of rolling back into the bar.
+              holdWrist = true;
+            } else if (shell) {
               // Only a wrist rotation can seat the curved lining once the adjacent rigid
               // finger shell reaches the bar. Keep the opposite pad pressed while it rolls.
               seatContacts = [{contact: shell, travelM: Math.max(0, preloadM / 4 - shell.gap_m)},
@@ -4399,6 +4424,14 @@ export class MealWorkcell {
             const across = new Vector3(index.normal[0] - thumb.normal[0], index.normal[2] - thumb.normal[2],
               thumb.normal[1] - index.normal[1]);
             requested = requested.clone().addScaledVector(across, (thumb.gap_m - index.gap_m) / across.lengthSq());
+          }
+          if (holdWrist) {
+            // The gaps belong to the accepted pose. After recentering,
+            // follow the bar through the remaining knee motion instead
+            // of driving the seated pads back to the old rinse attitude.
+            liftAttitude = this.toolAttitude.clone();
+            const base = this.contacts.world.committedPose(r.id)?.root;
+            if (base && r.joints.world_root) requested.y += base.p[2] - r.joints.world_root[2];
           }
         }
       }
@@ -4721,7 +4754,15 @@ export class MealWorkcell {
       const needsAlign = w.archetype_id === "quad-arm" && a?.phase === "collect" ||
         w.archetype_id === "optimus" && this.coldPickup(a);
       let atPickup = !needsAlign || this.options.controller.isTaskDocked(w.id);
-      if (((a?.id === "wash" && stage?.step === 0) || (a?.id === "dry" && a.phase === "collect" && stage?.step === 1)) &&
+      if (stage?.sinkRetry && stage.step === 3 && w.joints.world_root) {
+        // Once the feet drift into the fleet's recentering band during
+        // re-entry, wait above the bar for a stable base on this and
+        // subsequent descents. A fresh approach restarts the height sample.
+        const p = w.pose_blender_m, goal = w.goal_pos_m;
+        if (Math.hypot(p.x - goal[0], p.y - goal[1]) > .8 * precisionDockM) stage.settleAtCap = true;
+      }
+      if (((a?.id === "wash" && stage?.step === 0) || (stage?.settleAtCap && stage.step === 3) ||
+          (a?.id === "dry" && a.phase === "collect" && stage?.step === 1)) &&
           w.archetype_id === "optimus" && w.joints.world_root) {
         // Keep the open hand on the aisle side until straightening the legs
         // can no longer carry the raised thumb or index finger into the paddle or bar.

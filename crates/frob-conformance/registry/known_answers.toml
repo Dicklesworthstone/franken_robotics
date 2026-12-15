@@ -982,6 +982,600 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-055"
+section = "C-06"
+owner = ""
+fixture = "c06-055"
+same_as = ""
+case = "Pyramid approximation of a circular friction cone"
+truth = { kind = "text", value = "The box admits (μγₙ, μγₙ) with norm √2 μγₙ, about 41% extra diagonal traction. The model-form check catches it" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["lockstep"]
+control = { text = "Plant the box as the contact law", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-056"
+section = "C-06"
+owner = ""
+fixture = "c06-056"
+same_as = ""
+case = "Cone projection and compliant contact curvature"
+truth = { kind = "text", value = "T-07 projection identities hold exactly at rational-norm points and within 64 ulp in f64. T-08 Hessian pivots are exactly nonnegative" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Raise only the normal component or give the contact potential negative curvature", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-057"
+section = "C-06"
+owner = ""
+fixture = "c06-057"
+same_as = ""
+case = "Factor reuse on a fixed active set"
+truth = { kind = "text", value = "For λ a positive lower eigenvalue bound and ρ the residual rounding margin, ‖x̂ − x*‖ ≤ (‖b − Ax̂‖ + ρ)/λ. Reroute every column crossing a stick, slip or open boundary" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["lockstep"]
+control = { text = "Reuse a column across a boundary", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-058"
+section = "C-07"
+owner = ""
+fixture = "c07-058"
+same_as = ""
+case = "Growth vectors of rolling constraints"
+truth = { kind = "text", value = "Differential drive (2,3), steered car (2,3,4), car with one trailer (2,3,4,5), ideal omnidirectional base (3)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Truncate bracket depth at one or treat parallel mecanum rollers as omnidirectional instead of (2,3)", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-059"
+section = "C-07"
+owner = ""
+fixture = "c07-059"
+same_as = ""
+case = "Unit-speed half turn through +π in one second"
+truth = { kind = "text", value = "The constant-twist chord is (0, 2/π) m within four f64 ulp" }
+tolerance = { kind = "abs", value = "4" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Replace sinc by 1 to get (0,1) m", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-060"
+section = "C-07"
+owner = ""
+fixture = "c07-060"
+same_as = ""
+case = "Straight, near-straight, wrapped and unwrapped planar travel"
+truth = { kind = "text", value = "Incremental and one-shot integration agree within 1e-12 m on 1 m paths" }
+tolerance = { kind = "abs", value = "1e-12" }
+tier = "G3"
+sites = ["host"]
+control = { text = "Return zero after 400 steps of 1/400 s from heading 32 rad with wheel speeds 1 and 1 + 6e-13 m/s on a 0.5 m track", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-061"
+section = "C-07"
+owner = ""
+fixture = "c07-061"
+same_as = ""
+case = "Ideal rolling disk of radius 0.1 m at roll rate 10 rad/s and yaw rate 1 rad/s, and Chaplygin sleigh"
+truth = { kind = "text", value = "Disk radius of travel 1 m, displacement (0,2) m after π s. Sleigh energy (mv² + (I + ma²)ω²)/2 is constant. Use the contact card creep limit for the frictional wheel" }
+tolerance = { kind = "rel", value = "1e-9" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Remove the longitudinal no-slip row", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-062"
+section = "C-07"
+owner = ""
+fixture = "c07-062"
+same_as = ""
+case = "One-sided input ẋ = u, 0 ≤ u ≤ 1"
+truth = { kind = "text", value = "Rank one, negative x unreachable from zero. A finite mission requires an integrated witness" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Infer reachability from rank", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-063"
+section = "C-07"
+owner = ""
+fixture = "c07-063"
+same_as = ""
+case = "Fixed axles at ±a with lateral no-slip and a > 0"
+truth = { kind = "text", value = "v_y ± aω = 0 forces ω = 0. Yaw requires a qualified slip model" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Assume ideal rolling permits skid-steer yaw", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-064"
+section = "C-08"
+owner = ""
+fixture = "c08-064"
+same_as = ""
+case = "Zero-momentum coaxial bodies with I₁ = 3 and I₂ = 1 kg m²"
+truth = { kind = "text", value = "Body 1 rotates through −I₂ Δψ/(I₁ + I₂), exactly −π/2 for Δψ = 2π. Compare integration to this ratio" }
+tolerance = { kind = "rel", value = "1e-12" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Reverse the connection sign or exchange inertias", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-065"
+section = "C-08"
+owner = ""
+fixture = "c08-065"
+same_as = ""
+case = "Middle-link SE(2) holonomy on three-link loops centred at (0.5,0.5) rad in the chain convention"
+truth = { kind = "text", value = "Compare direct integration, doubling, reversal, speed and frame changes. Stokes rotation within 1e-9 relative, chart control within 1e-9 rad. Translation relative error ≤0.1 at radius 0.05 and ≤0.2 at 0.1 rad, error ratio at radius versus half radius in [1.5,3] at 0.1 and 0.2 rad" }
+tolerance = { kind = "rel", value = "1e-9" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Flip the bracket sign to spoil translation while preserving rotation", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-066"
+section = "C-09"
+owner = ""
+fixture = "c09-066"
+same_as = ""
+case = "Step equivariance for every mechanical generator (T-10)"
+truth = { kind = "text", value = "f(ρ_X(g)x,ρ_U(g)u) = ρ_X(g)f(x,u) and ρ(g)M(q)ρ(g)ᵀ = M(ρ(g)q). Use 1e-12 relative on contact-free f64 referee steps and 1e-5 relative in f32" }
+tolerance = { kind = "rel", value = "1e-12" }
+tier = "G3"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Flip all mirror axes or none", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-067"
+section = "C-09"
+owner = ""
+fixture = "c09-067"
+same_as = ""
+case = "Finite group representations"
+truth = { kind = "text", value = "Orthogonal characters and idempotent isotypic projectors. Reynolds averaging projects exactly onto equivariant maps and agrees with complex-type blocks [[a,−b],[b,a]]" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Omit conjugation. Check tr(ρ(g)Pχ) = mχ χ(g) and Pχⱼ vⱼ = vⱼ on C₃, C₅ and C₇ to detect the conjugate projector", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-068"
+section = "C-09"
+owner = ""
+fixture = "c09-068"
+same_as = ""
+case = "Sagittal mirror P = diag(1,−1,1)"
+truth = { kind = "text", value = "Axial image −Pa preserves pitch and reverses roll and yaw" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Flip all axes or none", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-069"
+section = "C-09"
+owner = ""
+fixture = "c09-069"
+same_as = ""
+case = "Exactly one of two identical latches must close"
+truth = { kind = "text", value = "At a fixed observation equal commands fail, either asymmetric choice succeeds, and a fair draw is equivariant in law. Exclude only the tied deterministic policy class" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Declare the task infeasible", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-070"
+section = "C-09"
+owner = ""
+fixture = "c09-070"
+same_as = ""
+case = "Quadruped with front-only lidar"
+truth = { kind = "text", value = "Γ_mech = C₂ × C₂ and Γ_obs = C₂" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Use the mechanical group for observations", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-071"
+section = "C-09"
+owner = ""
+fixture = "c09-071"
+same_as = ""
+case = "One-sided payload"
+truth = { kind = "text", value = "Remove the reflection from Γ_obs and automatically use the full calculation" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Ignore the payload and retain reduction", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-072"
+section = "C-10"
+owner = ""
+fixture = "c10-072"
+same_as = ""
+case = "Exhaustive quadruped gait atlas with cyclic H/K (T-25)"
+truth = { kind = "text", value = "Recover the primary gaits. For ℤ₄ × ℤ₂ find 8 subgroups, 23 admissible pairs and 6 with H the whole group. For C₂ find 3 pairs" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Require only abelian quotients. The extra pairs (Γ,⟨ω²⟩), (Γ,{e}) and (⟨ω²,κ⟩,{e}) give 26 total and 8 with H = Γ", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-073"
+section = "C-10"
+owner = ""
+fixture = "c10-073"
+same_as = ""
+case = "Max-plus trot A = [[1/2,1/4],[3/4,1/2]] for flight 1/5 s, double stance 1/20 s and stance 3/10 s"
+truth = { kind = "text", value = "Stride period 1/2 s and phase vector (0,1/4)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Use the largest entry, 3/4 s, as the eigenvalue", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-074"
+section = "C-11"
+owner = ""
+fixture = "c11-074"
+same_as = ""
+case = "Spatial 3R positioning chain"
+truth = { kind = "text", value = "Match the closed-form solution set exactly, up to four solutions, roots within 1e-12 rad" }
+tolerance = { kind = "abs", value = "1e-12" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Miss a root or add a spurious one", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-075"
+section = "C-12"
+owner = ""
+fixture = "c12-075"
+same_as = ""
+case = "Five design functors"
+truth = { kind = "text", value = "Each commutes with composition" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Skip the attached mount transform in the kinematic functor", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-076"
+section = "C-12"
+owner = ""
+fixture = "c12-076"
+same_as = ""
+case = "Energy balance of a composed design"
+truth = { kind = "text", value = "At each step supplied energy equals stored change plus dissipation and export. Internal port powers cancel and algebraic loops are refused. Use 1e-9 relative on referee and 1e-4 per episode in single precision" }
+tolerance = { kind = "rel", value = "1e-9" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Reverse a port sign", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-077"
+section = "C-12"
+owner = ""
+fixture = "c12-077"
+same_as = ""
+case = "Mass spiral with n = 12, c = 0.25, L = 0.30 m and ρτ = 15 N m/kg"
+truth = { kind = "text", value = "κ = ncgL/ρτ = 0.5886, exact m = m_f/(1 − κ) ≈ 2.43 m_f. Kleene iteration agrees after 40 iterations" }
+tolerance = { kind = "rel", value = "1e-9" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Report the iteration cap as a fixed point or accept L = 0.52 m", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-078"
+section = "C-12"
+owner = ""
+fixture = "c12-078"
+same_as = ""
+case = "Rational gear law (T-15)"
+truth = { kind = "text", value = "f₂ = r f₁ and e₁ = −r e₂ imply e₁ f₁ + e₂ f₂ = 0" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Use e₁ = +r e₂", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-079"
+section = "C-12"
+owner = ""
+fixture = "c12-079"
+same_as = ""
+case = "Modular design invalidation"
+truth = { kind = "text", value = "Mirror swapping a leaf preserves sibling results. Editing the shared bus invalidates all global results" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host"]
+control = { text = "Keep one stale result in the 64-edit pilot", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-080"
+section = "C-12"
+owner = ""
+fixture = "c12-080"
+same_as = ""
+case = "Two fingers with identical local summaries on one unit-current bus"
+truth = { kind = "text", value = "No one-tick schedules and two two-tick schedules. Retain the task" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Add peak demands and prune the task", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-081"
+section = "C-13"
+owner = ""
+fixture = "c13-081"
+same_as = ""
+case = "Invariant filter with nine-dimensional error over 50 Monte Carlo runs"
+truth = { kind = "text", value = "Mean normalized estimation error squared in the two-sided 95% interval [7.82,10.18] centred on 9" }
+tolerance = { kind = "abs", value = "1.18" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Plant unmodelled gyro bias and require the overconfident flag", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-082"
+section = "C-13"
+owner = ""
+fixture = "c13-082"
+same_as = ""
+case = "Geometric PD at the specified gains from 179°"
+truth = { kind = "text", value = "Attitude error strictly below 1° within 5 s" }
+tolerance = { kind = "abs", value = "1" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Use the error quaternion vector without the sign rule", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-083"
+section = "C-13"
+owner = ""
+fixture = "c13-083"
+same_as = ""
+case = "Control programs over C-06 cones"
+truth = { kind = "text", value = "Every scaled f64 KKT residual ≤ 1e-8" }
+tolerance = { kind = "abs", value = "1e-8" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Omit complementarity and accept a feasible suboptimal point", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-084"
+section = "C-13"
+owner = ""
+fixture = "c13-084"
+same_as = ""
+case = "Metric gravity-referenced scoring gauge"
+truth = { kind = "text", value = "Align one translation and one yaw per trajectory with fixed unit scale" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Fit scale 1/2 so a 2 m estimate scores zero residual against 1 m", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-085"
+section = "C-14"
+owner = "GATE-SPARK-02"
+fixture = "c14-kernels"
+same_as = ""
+case = "Emitted kernels against their derivation"
+truth = { kind = "text", value = "Compare Rust to FrankenSymPy evaluation and fs-ad duals, then each device to Rust. D1 requires identical bits and D3 permits at most four ulp per kernel output" }
+tolerance = { kind = "gate", id = "GATE-SPARK-02" }
+tier = "G2"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Change the half coefficient in the emitted Cayley kernel", nc = ["NC-0477"] }
+derivation = "docs/derivations/c14-kernels.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-086"
+section = "C-14"
+owner = "GATE-LEMMA-01"
+fixture = "c14-kernels"
+same_as = ""
+case = "Adjoint duality for every derivative pair"
+truth = { kind = "text", value = "⟨Jv,w⟩ = ⟨v,Jᵀw⟩ exactly for the polynomial pair. Bound the gap by 64 ulp of the sum of absolute terms in f64 and 1e-5 relative in f32" }
+tolerance = { kind = "abs", value = "64" }
+tier = "G0"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Flip one sign in the transposed program", nc = ["NC-0478"] }
+derivation = "docs/derivations/c14-kernels.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-087"
+section = "C-14"
+owner = "GATE-LEMMA-01"
+fixture = "c14-kernels"
+same_as = ""
+case = "Binary32 a = 10⁸, b = −10⁸, c = 1"
+truth = { kind = "text", value = "(a + b) + c = 1 and a + (b + c) = 0. T-27 rejects the class-E trace" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "File reassociation as class E", nc = ["NC-0479"] }
+derivation = "docs/derivations/c14-kernels.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
 id = ""
 section = "C-32"
 owner = "BD-042"

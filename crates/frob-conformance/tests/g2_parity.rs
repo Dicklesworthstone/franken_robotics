@@ -9,8 +9,11 @@ use std::process::ExitCode;
 
 use frob_conformance::tiers::{builtins, tier_main};
 
+#[path = "support/c14.rs"]
+pub mod c14;
+
 fn main() -> ExitCode {
-    match builtins::g2_table() {
+    match builtins::g2_table().and_then(c14::extend) {
         Ok(table) => tier_main(&table),
         Err(err) => {
             let _ = writeln!(io::stderr(), "g2_parity table error: {err}");

@@ -76,5 +76,20 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0474 | KA-054 | GATE-KIN-01 | mutation | M1 | runnable | — | frob-lie::tests::laws_c05::s10_free_flight |
 | NC-0475 | CX-025 | GATE-MARROW-01 | mutation | M0 | runnable | — | frob-lie::tests::laws_c05::s7_cayley_angle |
 | NC-0476 | KA-052 | GATE-MARROW-01 | mutation | M0 | runnable | — | frob-lie::tests::laws_c05::s8_admission_bound |
+| NC-0477 | KA-085 | GATE-SPARK-02 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s2_emitted_rust_vs_symbolic |
+| NC-0478 | KA-086 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s3_adjoint_duality_float |
+| NC-0479 | CX-039 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s6_reassociation_rejected |
+| NC-0480 | GATE-LEMMA-01 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s1_dimension_rules |
+| NC-0481 | GATE-LEMMA-01 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s1_seeded_violation |
+| NC-0482 | GATE-LEMMA-01 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s1_odd_root |
+| NC-0483 | KA-086 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s3_adjoint_duality_exact |
+| NC-0484 | GATE-LEMMA-01 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s4_trace_replay |
+| NC-0485 | GATE-LEMMA-01 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s4_unknown_rule_rejected |
+| NC-0486 | GATE-LEMMA-01 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s4_liveness_and_schedule |
+| NC-0487 | KA-087 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s4_side_condition_rejected |
+| NC-0488 | KA-085 | GATE-SPARK-02 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s5_class_e_bit_equal |
+| NC-0489 | GATE-LEMMA-01 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s7_certificate_binding |
+| NC-0490 | GATE-LEMMA-01 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s8_caps |
+| NC-0491 | GATE-LEMMA-01 | GATE-LEMMA-01 | mutation | M0 | runnable | — | frob-kir::tests::laws_c14::s9_adjoint_or_excuse |
 
-Summary: 71 controls (obligation: 37, runnable: 34; history records: 0).
+Summary: 86 controls (obligation: 37, runnable: 49; history records: 0).

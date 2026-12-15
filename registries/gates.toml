@@ -875,7 +875,7 @@ section = "12.6"
 threshold = "At least 80% of derived kernels carry a replayable instance certificate for each identity their manifest declares (BET-11)."
 milestone = "M5"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0478", "NC-0479", "NC-0480", "NC-0481", "NC-0482", "NC-0483", "NC-0484", "NC-0485", "NC-0486", "NC-0487", "NC-0489", "NC-0490", "NC-0491"]
 
 [[gate.part]]
 milestone = "M5"
@@ -2710,7 +2710,7 @@ section = "21.24"
 threshold = "Every M2 kernel and the full step agree between `batch-cpu` (`f32`) and each device inside the declared class: bit-equal for class D1; for class D3 at most 4 ulp per kernel output, statistical equivalence of 1,000-step rollouts, and the decision-level test of §35.4."
 milestone = "M2"
 tier = ["G2:cuda", "G2:metal"]
-controls = ["NC-0416"]
+controls = ["NC-0416", "NC-0477", "NC-0488"]
 
 [[gate.part]]
 milestone = "M2"

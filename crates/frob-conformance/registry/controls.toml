@@ -861,3 +861,183 @@ expect = "test s8_admission_bound ... FAILED"
 feature = "nc-0476"
 due = "M0"
 state = "runnable"
+
+[[control]]
+id = "NC-0477"
+seed = "KA-085"
+gate = ["GATE-SPARK-02"]
+kind = "mutation"
+target = "frob-kir::tests::laws_c14::s2_emitted_rust_vs_symbolic"
+defect = "Emit one quarter in place of the half coefficient in the Cayley increment"
+expect = "test s2_emitted_rust_vs_symbolic ... FAILED"
+feature = "nc-0477"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0478"
+seed = "KA-086"
+gate = ["GATE-LEMMA-01"]
+kind = "mutation"
+target = "frob-kir::tests::laws_c14::s3_adjoint_duality_float"
+defect = "Negate one input contribution of an addition in the transposed program"
+expect = "test s3_adjoint_duality_float ... FAILED"
+feature = "nc-0478"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0479"
+seed = "CX-039"
+gate = ["GATE-LEMMA-01"]
+kind = "mutation"
+target = "frob-kir::tests::laws_c14::s6_reassociation_rejected"
+defect = "Use equality over the reals to admit reassociation as a bit-preserving rewrite"
+expect = "test s6_reassociation_rejected ... FAILED"
+feature = "cx-039"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0480"
+seed = "GATE-LEMMA-01"
+gate = ["GATE-LEMMA-01"]
+kind = "mutation"
+target = "frob-kir::tests::laws_c14::s1_dimension_rules"
+defect = "Trust the annotated literal grade even when the constant declares a different dimension"
+expect = "test s1_dimension_rules ... FAILED"
+feature = "nc-0480"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0481"
+seed = "GATE-LEMMA-01"
+gate = ["GATE-LEMMA-01"]
+kind = "mutation"
+target = "frob-kir::tests::laws_c14::s1_seeded_violation"
+defect = "Erase the time dimension from the extra step factor"
+expect = "test s1_seeded_violation ... FAILED"
+feature = "nc-0481"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0482"
+seed = "GATE-LEMMA-01"
+gate = ["GATE-LEMMA-01"]
+kind = "mutation"
+target = "frob-kir::tests::laws_c14::s1_odd_root"
+defect = "Mistake a length input for an area before square root inference"
+expect = "test s1_odd_root ... FAILED"
+feature = "nc-0482"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0483"
+seed = "KA-086"
+gate = ["GATE-LEMMA-01"]
+kind = "mutation"
+target = "frob-kir::tests::laws_c14::s3_adjoint_duality_exact"
+defect = "Apply the original quaternion instead of its conjugate to the covector"
+expect = "test s3_adjoint_duality_exact ... FAILED"
+feature = "nc-0483"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0484"
+seed = "GATE-LEMMA-01"
+gate = ["GATE-LEMMA-01"]
+kind = "mutation"
+target = "frob-kir::tests::laws_c14::s4_trace_replay"
+defect = "Trust the supplied source program without checking the trace source hash"
+expect = "test s4_trace_replay ... FAILED"
+feature = "nc-0484"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0485"
+seed = "GATE-LEMMA-01"
+gate = ["GATE-LEMMA-01"]
+kind = "mutation"
+target = "frob-kir::tests::laws_c14::s4_unknown_rule_rejected"
+defect = "Interpret an unknown distributive rewrite as a commutation"
+expect = "test s4_unknown_rule_rejected ... FAILED"
+feature = "nc-0485"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0486"
+seed = "GATE-LEMMA-01"
+gate = ["GATE-LEMMA-01"]
+kind = "mutation"
+target = "frob-kir::tests::laws_c14::s4_liveness_and_schedule"
+defect = "Check consumers of a dead statement but lose its exported output"
+expect = "test s4_liveness_and_schedule ... FAILED"
+feature = "nc-0486"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0487"
+seed = "KA-087"
+gate = ["GATE-LEMMA-01"]
+kind = "mutation"
+target = "frob-kir::tests::laws_c14::s4_side_condition_rejected"
+defect = "Assume a normal input stays normal when halved"
+expect = "test s4_side_condition_rejected ... FAILED"
+feature = "nc-0487"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0488"
+seed = "KA-085"
+gate = ["GATE-SPARK-02"]
+kind = "mutation"
+target = "frob-kir::tests::laws_c14::s5_class_e_bit_equal"
+defect = "Reassociate three squared components after trace validation in the single precision normalizer"
+expect = "test s5_class_e_bit_equal ... FAILED"
+feature = "nc-0488"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0489"
+seed = "GATE-LEMMA-01"
+gate = ["GATE-LEMMA-01"]
+kind = "mutation"
+target = "frob-kir::tests::laws_c14::s7_certificate_binding"
+defect = "Accept the right polynomial with a stale kernel hash"
+expect = "test s7_certificate_binding ... FAILED"
+feature = "nc-0489"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0490"
+seed = "GATE-LEMMA-01"
+gate = ["GATE-LEMMA-01"]
+kind = "mutation"
+target = "frob-kir::tests::laws_c14::s8_caps"
+defect = "Admit one operation beyond the interpreter cap"
+expect = "test s8_caps ... FAILED"
+feature = "nc-0490"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0491"
+seed = "GATE-LEMMA-01"
+gate = ["GATE-LEMMA-01"]
+kind = "mutation"
+target = "frob-kir::tests::laws_c14::s9_adjoint_or_excuse"
+defect = "Allow an exception with no replacement estimator"
+expect = "test s9_adjoint_or_excuse ... FAILED"
+feature = "nc-0491"
+due = "M0"
+state = "runnable"

@@ -285,18 +285,20 @@ title = "Kernels are derived, typed by dimension, and carry certificates"
 tier = ["F"]
 chapters = ["21"]
 crates = ["frob-kir"]
-contract = ""
+contract = "docs/math/C-14.md"
 status = "active"
-rust_type = ""
+rust_type = "frob_kir::ir::Program"
+# N10a-01 §6. First NC-0477 catch, proof verb, PILOT-C-14 and BD-221
+# measurement await their receipts. See C-14 §10 for the M0 device gates.
 verb = ""
-failing_test = { test = "", control = "" }
-payoff = { gate = "", measured = "", by = "" }
-statements = []
-known_answers = []
-cards = []
-gates = []
+failing_test = { test = "frob-kir::laws_c14::s2_emitted_rust_vs_symbolic", control = "" }
+payoff = { gate = "KILL-KIR", measured = "", by = "M2" }
+statements = ["C-14.S1", "C-14.S2", "C-14.S3", "C-14.S4", "C-14.S5", "C-14.S6", "C-14.S7", "C-14.S8", "C-14.S9"]
+known_answers = ["KA-085", "KA-086", "KA-087"]
+cards = ["T-09", "T-27"]
+gates = ["GATE-SPARK-02", "GATE-LEMMA-01", "KILL-KIR"]
 pilot = []
-generic_comparator = ""
+generic_comparator = "Hand-tuned arithmetic for the same kernel and stage on the same backend"
 retired_when = ""
 
 [[construction]]

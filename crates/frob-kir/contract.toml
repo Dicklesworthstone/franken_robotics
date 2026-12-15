@@ -21,3 +21,18 @@ on_calibration = "reference-path"
 [features]
 conformance = { tier = "S", dev_only = true }
 skip-sum-dim-check = { tier = "S", dev_only = true }
+nc-0477 = { tier = "S", dev_only = true }
+nc-0478 = { tier = "S", dev_only = true }
+cx-039 = { tier = "S", dev_only = true }
+nc-0480 = { tier = "S", dev_only = true }
+nc-0481 = { tier = "S", dev_only = true }
+nc-0482 = { tier = "S", dev_only = true }
+nc-0483 = { tier = "S", dev_only = true }
+nc-0484 = { tier = "S", dev_only = true }
+nc-0485 = { tier = "S", dev_only = true }
+nc-0486 = { tier = "S", dev_only = true }
+nc-0487 = { tier = "S", dev_only = true }
+nc-0488 = { tier = "S", dev_only = true }
+nc-0489 = { tier = "S", dev_only = true }
+nc-0490 = { tier = "S", dev_only = true }
+nc-0491 = { tier = "S", dev_only = true }

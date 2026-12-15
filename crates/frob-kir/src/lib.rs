@@ -9,6 +9,7 @@ compile_error!("frob-kir conformance mutations are forbidden in release builds (
 
 pub mod cay_step;
 pub mod dialect_lint;
+pub mod egraph;
 pub mod emit;
 pub mod ir;
 

@@ -16,12 +16,15 @@ pub mod c01;
 mod c02;
 #[path = "support/c05.rs"]
 pub mod c05;
+#[path = "support/c14.rs"]
+pub mod c14;
 
 fn main() -> ExitCode {
     match builtins::g0_table()
         .and_then(c01::extend)
         .and_then(c02::extend)
         .and_then(c05::extend)
+        .and_then(c14::extend)
     {
         Ok(table) => tier_main(&table),
         Err(err) => {

@@ -41,6 +41,9 @@
 //!   (`control_reviews.toml`), permanent-control procedure, and mutation guard (`N38b-04`).
 //! - `design_golden`: independent golden corpus harness for `frob.design/1` canonical
 //!   bytes and `DesignId` (`N14a-26`).
+//! - `doctrine`: doctrine rules D-6 (Moonshot cap of four, single-file queue, critical-path
+//!   isolation), D-10 (pilot register & speedup ceilings via `thesis::general_bound`), and
+//!   D-17 (generic comparator; ties ship generic) (`N10a-02`, `GATE-GAUNT-08`, `GATE-GAUNT-09`).
 //! - `obligations`: shared proof-obligation registry (`registry/obligations.toml`,
 //!   `frob.gauntlet.obligations/1`), exact acceptance-bound recomputation, and
 //!   decision-core lookup (`N28cp2-01`).
@@ -98,6 +101,7 @@ pub mod controls_print;
 #[path = "../pilots/coupling_budget/mod.rs"]
 pub mod coupling_budget;
 pub mod design_golden;
+pub mod doctrine;
 pub mod e2e;
 pub mod ev_matrix;
 pub mod exit;

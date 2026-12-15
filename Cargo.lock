@@ -820,6 +820,7 @@ name = "frob-kir"
 version = "0.0.1"
 dependencies = [
  "frob-core",
+ "fs-ad",
 ]
 
 [[package]]

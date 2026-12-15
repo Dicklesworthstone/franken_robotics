@@ -1,13 +1,20 @@
 #![deny(unsafe_code)]
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
-//! Gauntlet G0 doctrine tests (`N10a-01`, D-2 construction register, contract
-//! template, four obligations, grace rule, reading rules, cross-registry checks,
-//! exit-review template, and hash-named G0 receipt).
+//! Gauntlet G0 doctrine tests:
+//! - D-2 construction register, contract template, four obligations, grace rule,
+//!   reading rules, cross-registry checks, exit-review template, and receipt (`N10a-01`).
+//! - D-6 Moonshot cap of four, single-file queue, record completeness, activation-needs-pilot,
+//!   and critical-path isolation (`N10a-02`).
+//! - D-10 pilot register completeness, ceiling-before-timing, `thesis::general_bound`
+//!   known answers & limits, and non-nested work-set composition (`N10a-02`).
+//! - D-17 generic comparator presence, equal-resource competing arms, and tie-ships-generic (`N10a-02`).
 //!
-//! Run as: `cargo test -p frob-conformance --test g0_doctrine -- d2 --nocapture`
+//! Run as:
+//! - `cargo test -p frob-conformance --test g0_doctrine -- d2 --nocapture`
+//! - `cargo test -p frob-conformance --test g0_doctrine -- d6 d10 d17 --nocapture`
 //! Honors `FROB_LINT_ROOT=<dir>` for scratch-tree defect planting and
-//! `FROB_MILESTONE=M<n>` for milestone evaluation (`N10a-01` §7, `NAB-02`).
+//! `FROB_MILESTONE=M<n>` for milestone evaluation (`N10a-01` §7, `N10a-02`, `NAB-02`).
 //! Never deletes files or directories (COMMON.md 9b).
 
 use std::collections::BTreeSet;
@@ -913,4 +920,1313 @@ fn d2_committed_register_and_receipt() {
         root.display(),
         report.format_summary()
     );
+}
+
+// ============================================================================
+// 8. Doctrine D-6, D-10, D-17 checks (`N10a-02`)
+// ============================================================================
+
+mod doctrine_funding_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    use frob_conformance::doctrine::d6::{
+        BEAD_GRAPH_ENV, BEAD_GRAPH_REL, CriticalPathOutcome, MAX_MOONSHOT_CAP, check_critical_path,
+        check_critical_path_jsonl, check_moonshot_queue, check_queue_pilot_agreement,
+        check_queue_record, is_plan_time_queue_shape, load_ev_matrix_with_bytes, moonshot_cap,
+    };
+    use frob_conformance::doctrine::d10::{
+        D10Options, SpeedComparison, SpeedFactor, check_ceiling_before_timing,
+        check_construction_pilots, check_factor_work_sets, check_funded_work_packages,
+        check_pilot_records, check_speed_comparison, compute_d10_ceiling,
+    };
+    use frob_conformance::doctrine::d17::{
+        D17Options, ExperimentArm, ExperimentOutcome, MethodExperiment,
+        check_construction_comparators, check_method_experiment,
+    };
+    use frob_conformance::doctrine::{
+        DoctrineFinding, DoctrineReason, check_funding_tree, write_doctrine_funding_receipt,
+    };
+    use frob_conformance::pilots::schema::{PilotRegister, parse_register_raw};
+    use frob_conformance::thesis::{
+        Speedup, format_decimal_rounded, general_bound, q_int, q_ratio,
+    };
+    use frob_core::registry::ev_matrix::{
+        EV_MATRIX_REL, MOONSHOT_QUEUE_LEN, MoonshotQueueItem, QueueState,
+    };
+
+    fn has_doctrine_reason(findings: &[DoctrineFinding], reason: DoctrineReason) -> bool {
+        findings.iter().any(|f| f.reason == reason)
+    }
+
+    fn synthetic_queue_item(id: &str, order: u32, state: QueueState) -> MoonshotQueueItem {
+        // synthetic fixture
+        MoonshotQueueItem {
+            id: id.to_owned(),
+            order,
+            item: format!("synthetic moonshot item {id}"),
+            where_refs: vec!["§22.1".to_owned()],
+            pilot: format!("synthetic pilot description for {id}"),
+            pilot_gate: "GATE-SYNTH-01".to_owned(),
+            kill_gate: "KILL-SYNTH-01".to_owned(),
+            fallback: "solid fallback".to_owned(),
+            milestone: "M6".to_owned(),
+            milestone_note: "M6".to_owned(),
+            register_milestone: "M6".to_owned(),
+            waits_for: Vec::new(),
+            frontier_part_first: false,
+            family: vec!["EV-F01".to_owned()],
+            state,
+            feature_flag: format!("synth-flag-{}", id.to_ascii_lowercase()),
+            epic: "BD-426".to_owned(),
+            pilot_id: if state == QueueState::Active {
+                format!("PILOT-SYNTH-{order:02}")
+            } else {
+                String::new()
+            },
+            falsifier: "gain below 1.2x".to_owned(),
+            expiry_gate: "GATE-SYNTH-01".to_owned(),
+            activated_at: if state == QueueState::Active {
+                "2026-12-14".to_owned()
+            } else {
+                String::new()
+            },
+            adr: "docs/adr/ADR-SYNTH.md".to_owned(),
+        }
+    }
+
+    fn synthetic_pilot_toml(
+        id: &str,
+        tier: &str,
+        status: &str,
+        protocol_frozen: &str,
+        protocol_seq: &str,
+        ceiling_val: &str,
+        kill_gate: &str,
+        tool_pin: &str,
+        falsifier: &str,
+        result_block: &str,
+    ) -> String {
+        let req_by = if tier == "S" {
+            "required_by = \"§38.5\"\n"
+        } else {
+            ""
+        };
+        format!(
+            r#"# synthetic
+[[pilot]]
+id = "{id}"
+mechanism = "synthetic mechanism for {id}"
+tier = "{tier}"
+{req_by}owner = "§10"
+bead = "N10a-02"
+work_package = "WP-99"
+milestone = "M6"
+protocol = {{ path = "docs/pilots/synth.md", blake3 = "blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", frozen = "{protocol_frozen}", ledger_seq = "{protocol_seq}" }}
+falsifier = "{falsifier}"
+ceiling = {{ statement = "synthetic ceiling", value = "{ceiling_val}", basis = "synthetic basis" }}
+fallback = {{ ships = "solid baseline", tier = "S", kill_gate = "{kill_gate}" }}
+cost = {{ cpu_core_h = "1.0", gpu_h = "0", wall_h = "0.5", envelope = "E0" }}
+tool = {{ name = "synthetic-tool", pin = "{tool_pin}", site = "host" }}
+status = "{status}"
+{result_block}
+"#
+        )
+    }
+
+    fn parse_synthetic_pilots(body: &str) -> PilotRegister {
+        let full = format!("# synthetic\nschema = \"frob.gauntlet.pilot/1\"\n\n{body}");
+        parse_register_raw(full.as_bytes(), "synthetic-pilots.toml")
+            .expect("parse synthetic pilots.toml")
+    }
+
+    // ------------------------------------------------------------------------
+    // D-6 tests
+    // ------------------------------------------------------------------------
+
+    #[test]
+    fn d6_cap() {
+        // synthetic queue with 4 active items passes
+        let q4: Vec<MoonshotQueueItem> = (1..=6)
+            .map(|i| {
+                let state = if i <= 4 {
+                    QueueState::Active
+                } else {
+                    QueueState::Queued
+                };
+                synthetic_queue_item(&format!("MQ-{i:02}"), i, state)
+            })
+            .collect();
+        assert!(
+            moonshot_cap(&q4, 4).is_ok(),
+            "4 active items must pass cap 4"
+        );
+
+        // synthetic queue with 5 active items fails and names all 5 identifiers
+        let q5: Vec<MoonshotQueueItem> = (1..=6)
+            .map(|i| {
+                let state = if i <= 5 {
+                    QueueState::Active
+                } else {
+                    QueueState::Queued
+                };
+                synthetic_queue_item(&format!("MQ-{i:02}"), i, state)
+            })
+            .collect();
+        let err = moonshot_cap(&q5, 4).expect_err("5 active items must exceed cap 4");
+        assert!(!err.cap_too_high);
+        assert_eq!(
+            err.active,
+            vec!["MQ-01", "MQ-02", "MQ-03", "MQ-04", "MQ-05"]
+        );
+        let msg = err.to_string();
+        for id in ["MQ-01", "MQ-02", "MQ-03", "MQ-04", "MQ-05"] {
+            assert!(msg.contains(id), "error message must name `{id}`: {msg}");
+        }
+    }
+
+    #[test]
+    fn d6_cap_lowered() {
+        let q4: Vec<MoonshotQueueItem> = (1..=4)
+            .map(|i| synthetic_queue_item(&format!("MQ-{i:02}"), i, QueueState::Active))
+            .collect();
+        let err = moonshot_cap(&q4, 3).expect_err("4 active items must fail lowered cap 3");
+        assert!(!err.cap_too_high);
+        assert_eq!(err.cap, 3);
+        assert_eq!(err.active.len(), 4);
+    }
+
+    #[test]
+    fn d6_cap_not_raised() {
+        let empty: Vec<MoonshotQueueItem> = Vec::new();
+        let err = moonshot_cap(&empty, 5).expect_err("cap 5 must be rejected even on empty queue");
+        assert!(err.cap_too_high);
+        assert_eq!(err.cap, 5);
+        assert_eq!(err.max_cap, MAX_MOONSHOT_CAP);
+    }
+
+    #[test]
+    fn d6_activation_needs_pilot() {
+        let empty_feats = BTreeMap::new();
+        let empty_pilots = PilotRegister::default();
+
+        // Active record with empty pilot_id fails.
+        let mut no_pid = synthetic_queue_item("MQ-01", 1, QueueState::Active);
+        no_pid.pilot_id.clear();
+        let f_empty = check_queue_record(&no_pid, &empty_pilots, &empty_feats);
+        assert!(
+            has_doctrine_reason(&f_empty, DoctrineReason::D6ActiveMissingPilot),
+            "expected D6ActiveMissingPilot, got {f_empty:?}"
+        );
+
+        // Active record whose pilot_id resolves to no record fails.
+        let missing_pid = synthetic_queue_item("MQ-02", 2, QueueState::Active);
+        let f_unknown = check_queue_record(&missing_pid, &empty_pilots, &empty_feats);
+        assert!(
+            has_doctrine_reason(&f_unknown, DoctrineReason::D6ActiveUnknownPilot),
+            "expected D6ActiveUnknownPilot, got {f_unknown:?}"
+        );
+
+        // Active record whose pilot's protocol freeze date is later than its first result fails.
+        let late_result = r#"[[pilot.result]]
+date = "2026-12-01"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+site = "host"
+environment = "synthetic"
+commands = ["echo synthetic"]
+values = []
+verdict = "falsifier-rejected"
+limits = ["synthetic"]
+receipt = "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+synthetic = true"#;
+        let pilots_late = parse_synthetic_pilots(&synthetic_pilot_toml(
+            "PILOT-SYNTH-01",
+            "M",
+            "running",
+            "2026-12-10",
+            "0001",
+            "2.0x",
+            "KILL-SYNTH-01",
+            "deadbeef",
+            "gain below 1.2x",
+            late_result,
+        ));
+        let active_item = synthetic_queue_item("MQ-01", 1, QueueState::Active);
+        let f_late = check_queue_record(&active_item, &pilots_late, &empty_feats);
+        assert!(
+            has_doctrine_reason(&f_late, DoctrineReason::D6ActivationProtocolAfterResult),
+            "protocol frozen after first result must fail, got {f_late:?}"
+        );
+
+        // Active record with protocol hash predating its first result passes.
+        let pilots_ok = parse_synthetic_pilots(&synthetic_pilot_toml(
+            "PILOT-SYNTH-01",
+            "M",
+            "running",
+            "2026-11-30",
+            "0001",
+            "2.0x",
+            "KILL-SYNTH-01",
+            "deadbeef",
+            "gain below 1.2x",
+            late_result,
+        ));
+        let f_ok = check_queue_record(&active_item, &pilots_ok, &empty_feats);
+        assert!(
+            f_ok.is_empty(),
+            "valid active pilot link must pass: {f_ok:?}"
+        );
+
+        // Active Moonshot record citing a Frontier (`F`) pilot fails tier bookkeeping check.
+        let pilots_frontier = parse_synthetic_pilots(&synthetic_pilot_toml(
+            "PILOT-SYNTH-01",
+            "F",
+            "running",
+            "2026-11-30",
+            "0001",
+            "2.0x",
+            "KILL-SYNTH-01",
+            "deadbeef",
+            "gain below 1.2x",
+            "",
+        ));
+        let f_tier = check_queue_record(&active_item, &pilots_frontier, &empty_feats);
+        assert!(
+            has_doctrine_reason(&f_tier, DoctrineReason::D6QueuePilotBookkeepingMismatch),
+            "Frontier pilot must not satisfy active Moonshot item: {f_tier:?}"
+        );
+
+        // Two active Moonshot items sharing the same pilot_id fail bookkeeping agreement.
+        let mut active_dup = synthetic_queue_item("MQ-02", 2, QueueState::Active);
+        active_dup.pilot_id = active_item.pilot_id.clone();
+        let f_dup = check_queue_pilot_agreement(&[active_item, active_dup], &pilots_ok);
+        assert!(
+            has_doctrine_reason(&f_dup, DoctrineReason::D6QueuePilotBookkeepingMismatch),
+            "duplicate pilot_id across two active Moonshot items must fail: {f_dup:?}"
+        );
+    }
+
+    #[test]
+    fn d6_falsified_not_active() {
+        let empty_feats = BTreeMap::new();
+        let held_result = r#"[[pilot.result]]
+date = "2026-12-05"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+site = "host"
+environment = "synthetic"
+commands = ["echo synthetic"]
+values = []
+verdict = "falsifier-holds"
+limits = ["synthetic"]
+receipt = "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+synthetic = true"#;
+        let pilots = parse_synthetic_pilots(&synthetic_pilot_toml(
+            "PILOT-SYNTH-01",
+            "M",
+            "falsifier-holds",
+            "2026-12-01",
+            "0001",
+            "2.0x",
+            "KILL-SYNTH-01",
+            "deadbeef",
+            "gain below 1.2x",
+            held_result,
+        ));
+        let active_item = synthetic_queue_item("MQ-01", 1, QueueState::Active);
+        let findings = check_queue_record(&active_item, &pilots, &empty_feats);
+        assert!(
+            has_doctrine_reason(&findings, DoctrineReason::D6FalsifiedItemActive),
+            "falsified pilot cannot remain active, got {findings:?}"
+        );
+    }
+
+    #[test]
+    fn d6_record_completeness() {
+        let empty_feats = BTreeMap::new();
+        let pilots = parse_synthetic_pilots(&synthetic_pilot_toml(
+            "PILOT-SYNTH-01",
+            "M",
+            "running",
+            "2026-12-01",
+            "0001",
+            "2.0x",
+            "KILL-SYNTH-01",
+            "deadbeef",
+            "gain below 1.2x",
+            "",
+        ));
+
+        // Queued record with neither kill_gate nor fallback fails.
+        let mut neither = synthetic_queue_item("MQ-01", 1, QueueState::Queued);
+        neither.kill_gate.clear();
+        neither.fallback.clear();
+        let f_neither = check_queue_record(&neither, &pilots, &empty_feats);
+        assert!(
+            has_doctrine_reason(&f_neither, DoctrineReason::D6MissingKillGateAndFallback),
+            "expected D6MissingKillGateAndFallback, got {f_neither:?}"
+        );
+
+        // Queued record with fallback alone and empty kill_gate loads cleanly.
+        let mut fallback_only = synthetic_queue_item("MQ-02", 2, QueueState::Queued);
+        fallback_only.kill_gate.clear();
+        let f_fb = check_queue_record(&fallback_only, &pilots, &empty_feats);
+        assert!(
+            f_fb.is_empty(),
+            "queued record with fallback alone must pass: {f_fb:?}"
+        );
+
+        // Same record made active with empty expiry_gate fails.
+        let mut no_expiry = synthetic_queue_item("MQ-01", 1, QueueState::Active);
+        no_expiry.kill_gate.clear();
+        no_expiry.expiry_gate.clear();
+        let f_exp = check_queue_record(&no_expiry, &pilots, &empty_feats);
+        assert!(
+            has_doctrine_reason(&f_exp, DoctrineReason::D6ActiveMissingExpiryGate),
+            "active record without expiry_gate must fail: {f_exp:?}"
+        );
+
+        // Feature flag enabled in Cargo.toml `[features].default` fails.
+        let dir = scratch_dir("d6-default-flag");
+        fs::create_dir_all(dir.join("crates/frob-synth")).expect("create crate dir");
+        fs::write(
+            dir.join("crates/frob-synth/Cargo.toml"),
+            "[package]\nname = \"frob-synth\"\nversion = \"0.1.0\"\n\n[features]\ndefault = [\"synth-flag-mq-01\"]\nsynth-flag-mq-01 = []\n",
+        )
+        .expect("write Cargo.toml");
+        let item_default = synthetic_queue_item("MQ-01", 1, QueueState::Queued);
+        let f_flag = check_moonshot_queue(&dir, &[item_default], &pilots, 4);
+        assert!(
+            has_doctrine_reason(&f_flag, DoctrineReason::D6FeatureFlagOnByDefault),
+            "default-on feature flag must fail: {f_flag:?}"
+        );
+    }
+
+    #[test]
+    fn d6_reads_one_file() {
+        let root = real_workspace_root();
+        let (matrix, _) = load_ev_matrix_with_bytes(&root).expect("load registries/ev_matrix.toml");
+        assert_eq!(
+            matrix.moonshot_queue.len(),
+            MOONSHOT_QUEUE_LEN,
+            "committed {EV_MATRIX_REL} must contain 21 moonshot_queue items"
+        );
+        assert!(
+            is_plan_time_queue_shape(&matrix.moonshot_queue),
+            "committed {EV_MATRIX_REL} must currently have 20 queued + MQ-21 deferred"
+        );
+
+        // Plant a forbidden `moonshots.toml` in a scratch tree -> must fail with D6SecondQueueFile.
+        let dir = scratch_dir("d6-second-copy");
+        fs::create_dir_all(dir.join("registries")).expect("create registries dir");
+        fs::write(dir.join("registries/moonshots.toml"), "# synthetic\n")
+            .expect("write forbidden moonshots.toml");
+        let findings =
+            check_moonshot_queue(&dir, &matrix.moonshot_queue, &PilotRegister::default(), 4);
+        assert!(
+            has_doctrine_reason(&findings, DoctrineReason::D6SecondQueueFile),
+            "moonshots.toml second copy must fail: {findings:?}"
+        );
+    }
+
+    #[test]
+    fn d6_critical_path() {
+        // Synthetic bead graph 1: M3 exit ancestor carries label `moonshot` -> fails naming M3.
+        let m3_direct = concat!(
+            "{\"id\":\"b-m3\",\"external_ref\":\"BD-319\",\"title\":\"[BD-319] M3 exit review\",\"labels\":[\"exit-review\",\"m3\"],\"dependencies\":[{\"depends_on_id\":\"b-moon\",\"type\":\"blocks\"}]}\n",
+            "{\"id\":\"b-moon\",\"external_ref\":\"N99-01\",\"title\":\"[N99-01] synthetic moonshot\",\"labels\":[\"moonshot\",\"m3\"],\"dependencies\":[]}\n"
+        );
+        match check_critical_path_jsonl(m3_direct.as_bytes(), "synthetic-m3-direct.jsonl")
+            .expect("parse synthetic graph")
+        {
+            CriticalPathOutcome::Checked { violations, .. } => {
+                assert_eq!(violations.len(), 1, "expected 1 violation: {violations:?}");
+                assert_eq!(violations[0].exit_milestone, "M3");
+                assert_eq!(violations[0].bead_key, "N99-01");
+            }
+            other => panic!("expected Checked, got {other:?}"),
+        }
+
+        // Synthetic bead graph 2: critical-path bead depends transitively on a `moonshot` bead -> fails naming M3.
+        let m3_transitive = concat!(
+            "{\"id\":\"b-m3\",\"external_ref\":\"BD-319\",\"title\":\"[BD-319] M3 exit review\",\"labels\":[\"exit-review\",\"m3\"],\"dependencies\":[{\"depends_on_id\":\"b-mid\",\"type\":\"blocks\"}]}\n",
+            "{\"id\":\"b-mid\",\"external_ref\":\"N99-02\",\"title\":\"[N99-02] solid critical bead\",\"labels\":[\"solid\",\"m3\"],\"dependencies\":[{\"depends_on_id\":\"b-moon\",\"type\":\"blocks\"}]}\n",
+            "{\"id\":\"b-moon\",\"external_ref\":\"N99-03\",\"title\":\"[N99-03] transitive moonshot\",\"labels\":[\"moonshot\",\"m3\"],\"dependencies\":[]}\n"
+        );
+        match check_critical_path_jsonl(m3_transitive.as_bytes(), "synthetic-m3-trans.jsonl")
+            .expect("parse transitive graph")
+        {
+            CriticalPathOutcome::Checked { violations, .. } => {
+                assert_eq!(violations.len(), 1);
+                assert_eq!(violations[0].exit_milestone, "M3");
+                assert_eq!(violations[0].bead_key, "N99-03");
+                assert_eq!(violations[0].path, vec!["BD-319", "N99-02", "N99-03"]);
+            }
+            other => panic!("expected Checked, got {other:?}"),
+        }
+
+        // Synthetic bead graph 3: same graph with the moonshot bead also labelled `pilot` -> passes.
+        let m3_pilot = concat!(
+            "{\"id\":\"b-m3\",\"external_ref\":\"BD-319\",\"title\":\"[BD-319] M3 exit review\",\"labels\":[\"exit-review\",\"m3\"],\"dependencies\":[{\"depends_on_id\":\"b-mid\",\"type\":\"blocks\"}]}\n",
+            "{\"id\":\"b-mid\",\"external_ref\":\"N99-02\",\"title\":\"[N99-02] solid critical bead\",\"labels\":[\"solid\",\"m3\"],\"dependencies\":[{\"depends_on_id\":\"b-moon\",\"type\":\"blocks\"}]}\n",
+            "{\"id\":\"b-moon\",\"external_ref\":\"N99-03\",\"title\":\"[N99-03] moonshot pilot\",\"labels\":[\"moonshot\",\"pilot\",\"m3\"],\"dependencies\":[]}\n"
+        );
+        match check_critical_path_jsonl(m3_pilot.as_bytes(), "synthetic-m3-pilot.jsonl")
+            .expect("parse pilot graph")
+        {
+            CriticalPathOutcome::Checked { violations, .. } => {
+                assert!(
+                    violations.is_empty(),
+                    "moonshot bead also labelled `pilot` must pass: {violations:?}"
+                );
+            }
+            other => panic!("expected Checked, got {other:?}"),
+        }
+
+        // Synthetic bead graph 4: `moonshot` bead among M6 exit ancestors alone -> passes (M6 is frontier).
+        let m6_only = concat!(
+            "{\"id\":\"b-m3\",\"external_ref\":\"BD-319\",\"title\":\"[BD-319] M3 exit review\",\"labels\":[\"exit-review\",\"m3\"],\"dependencies\":[]}\n",
+            "{\"id\":\"b-m6\",\"external_ref\":\"BD-427\",\"title\":\"[BD-427] M6 exit review\",\"labels\":[\"exit-review\",\"m6\",\"moonshot\"],\"dependencies\":[{\"depends_on_id\":\"b-moon\",\"type\":\"blocks\"}]}\n",
+            "{\"id\":\"b-moon\",\"external_ref\":\"N99-04\",\"title\":\"[N99-04] M6 moonshot\",\"labels\":[\"moonshot\",\"m6\"],\"dependencies\":[]}\n"
+        );
+        match check_critical_path_jsonl(m6_only.as_bytes(), "synthetic-m6.jsonl")
+            .expect("parse M6 graph")
+        {
+            CriticalPathOutcome::Checked { violations, .. } => {
+                assert!(
+                    violations.is_empty(),
+                    "M6-only moonshot ancestor must pass: {violations:?}"
+                );
+            }
+            other => panic!("expected Checked, got {other:?}"),
+        }
+
+        // Missing export file -> Skipped with printed notice.
+        let empty_dir = scratch_dir("d6-missing-export");
+        let missing = check_critical_path(&empty_dir).expect("missing export must skip cleanly");
+        match missing {
+            CriticalPathOutcome::Skipped { notice, .. } => {
+                assert!(notice.contains("skipped"), "expected skip notice: {notice}");
+            }
+            other => panic!("expected Skipped, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn d6_single_cap_predicate_in_exit_module() {
+        // Acceptance Criterion 2: verify `crates/frob-conformance/src/exit/` holds no second
+        // Moonshot cap counter of its own (callers must invoke `doctrine::d6::moonshot_cap`).
+        let exit_dir = real_workspace_root().join("crates/frob-conformance/src/exit");
+        let entries = fs::read_dir(&exit_dir).expect("read src/exit/");
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let src = fs::read_to_string(&p).expect("read exit source");
+            assert!(
+                !src.contains("QueueState::Active") && !src.contains("MOONSHOT_CAP"),
+                "`{}` must call `doctrine::d6::moonshot_cap` instead of counting active Moonshots directly",
+                p.display()
+            );
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // D-10 tests (calling `thesis::general_bound`; never defining `speedup_bound`)
+    // ------------------------------------------------------------------------
+
+    #[test]
+    fn d10_ceiling_known_values() {
+        // 1. f = 0.97, r = 40, h = 0.02 -> 4000/297 = 13.47 (printed "about 13.5")
+        let b1 = compute_d10_ceiling(
+            &q_ratio(97, 100).unwrap(),
+            &Speedup::Finite(q_int(40)),
+            &q_ratio(2, 100).unwrap(),
+        )
+        .expect("general_bound case 1");
+        assert_eq!(b1.ceiling, q_ratio(4000, 297).unwrap());
+        assert_eq!(format_decimal_rounded(&b1.ceiling, 2), "13.47");
+        assert_eq!(format_decimal_rounded(&b1.ceiling, 1), "13.5");
+
+        // 2. f = 0.85, r = inf, h = 0 -> 20/3 = 6.67, below 10
+        let b2 = compute_d10_ceiling(&q_ratio(85, 100).unwrap(), &Speedup::Infinite, &q_int(0))
+            .expect("general_bound case 2");
+        assert_eq!(b2.ceiling, q_ratio(20, 3).unwrap());
+        assert_eq!(format_decimal_rounded(&b2.ceiling, 2), "6.67");
+        assert!(b2.ceiling < q_int(10));
+        assert!(b2.tenfold_unreachable_in_this_stage);
+
+        // 3. f = 1 - 575.7/842.8 = 2671/8428, r = inf, h = 0 -> 8428/5757 = 1.464 ("about 1.46", KA-001)
+        let f3 = q_int(1)
+            .sub(&q_ratio(5757, 8428).unwrap())
+            .expect("1 - 5757/8428");
+        let b3 =
+            compute_d10_ceiling(&f3, &Speedup::Infinite, &q_int(0)).expect("general_bound case 3");
+        assert_eq!(b3.ceiling, q_ratio(8428, 5757).unwrap());
+        assert_eq!(format_decimal_rounded(&b3.ceiling, 3), "1.464");
+        assert_eq!(format_decimal_rounded(&b3.ceiling, 2), "1.46");
+
+        // Exact agreement with direct `thesis::general_bound`.
+        let direct = general_bound(&f3, &Speedup::Infinite, &q_int(0)).unwrap();
+        assert_eq!(b3, direct);
+
+        // Acceptance Criterion 6: no function named `speedup_bound` exists in `frob-conformance/src/`.
+        let src_dir = real_workspace_root().join("crates/frob-conformance/src");
+        let mut stack = vec![src_dir];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).expect("read src dir").flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().and_then(|e| e.to_str()) == Some("rs") {
+                    let src = fs::read_to_string(&p).expect("read rs");
+                    assert!(
+                        !src.contains("fn speedup_bound"),
+                        "forbidden duplicate ceiling function `speedup_bound` found in `{}`",
+                        p.display()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn d10_ceiling_limits() {
+        let h = q_ratio(3, 100).unwrap();
+        let expected_no_gain = q_int(1).add(&h).unwrap().recip().unwrap();
+
+        // r = 1 gives 1/(1 + h) for any f in [0, 1].
+        for num in [0, 25, 50, 100] {
+            let f = q_ratio(num, 100).unwrap();
+            let b = compute_d10_ceiling(&f, &Speedup::Finite(q_int(1)), &h).unwrap();
+            assert_eq!(b.ceiling, expected_no_gain);
+        }
+
+        // f = 0 gives 1/(1 + h) for any r >= 1 or r = inf.
+        for r in [
+            Speedup::Finite(q_int(1)),
+            Speedup::Finite(q_int(100)),
+            Speedup::Infinite,
+        ] {
+            let b = compute_d10_ceiling(&q_int(0), &r, &h).unwrap();
+            assert_eq!(b.ceiling, expected_no_gain);
+        }
+
+        // r -> inf increases monotonically toward 1/(1 - f + h).
+        let f = q_ratio(80, 100).unwrap();
+        let lim = compute_d10_ceiling(&f, &Speedup::Infinite, &h)
+            .unwrap()
+            .ceiling;
+        let expected_lim = q_int(1).sub(&f).unwrap().add(&h).unwrap().recip().unwrap();
+        assert_eq!(lim, expected_lim);
+        let b10 = compute_d10_ceiling(&f, &Speedup::Finite(q_int(10)), &h)
+            .unwrap()
+            .ceiling;
+        let b100 = compute_d10_ceiling(&f, &Speedup::Finite(q_int(100)), &h)
+            .unwrap()
+            .ceiling;
+        let b10000 = compute_d10_ceiling(&f, &Speedup::Finite(q_int(10_000)), &h)
+            .unwrap()
+            .ceiling;
+        assert!(b10 < b100 && b100 < b10000 && b10000 < lim);
+
+        // r < 1 is rejected by D-10.
+        assert!(compute_d10_ceiling(&f, &Speedup::Finite(q_ratio(1, 2).unwrap()), &h).is_err());
+    }
+
+    #[test]
+    fn d10_ceiling_refuses_claim_above_bound() {
+        // KA-001: f = 1 - 575.7/842.8, r = inf, h = 0 -> ceiling 8428/5757 ≈ 1.464.
+        // Claiming 1.6x must be refused.
+        let f = q_int(1).sub(&q_ratio(5757, 8428).unwrap()).unwrap();
+        let bad = SpeedComparison {
+            id: "KA-001-plant".to_owned(),
+            baseline: "strongest-baseline-critical-path".to_owned(),
+            f: f.clone(),
+            r: Speedup::Infinite,
+            h: q_int(0),
+            claimed_ratio: q_ratio(16, 10).unwrap(),
+            factors: Vec::new(),
+        };
+        let errs = check_speed_comparison(&bad)
+            .expect_err("claim 1.6 above 1.464 ceiling must be refused");
+        assert!(
+            has_doctrine_reason(&errs, DoctrineReason::D10ClaimExceedsCeiling),
+            "expected D10ClaimExceedsCeiling, got {errs:?}"
+        );
+
+        // Claiming 1.345x (observed warm KA-001 ratio <= 1.464) passes.
+        let ok = SpeedComparison {
+            id: "KA-001-ok".to_owned(),
+            baseline: "strongest-baseline-critical-path".to_owned(),
+            f,
+            r: Speedup::Infinite,
+            h: q_int(0),
+            claimed_ratio: q_ratio(1345, 1000).unwrap(),
+            factors: Vec::new(),
+        };
+        assert!(check_speed_comparison(&ok).is_ok());
+    }
+
+    #[test]
+    fn d10_no_nested_factor_sets() {
+        // CX-007: pruning ratio measured on `all-candidates` producing `survivors`
+        // multiplied by a speedup measured on `survivors` (nested subset) -> refused.
+        let nested = vec![
+            SpeedFactor {
+                name: "cheap-prune".to_owned(),
+                work_set: "all-candidates".to_owned(),
+                subset_of: None,
+                prunes_work: true,
+                pruned_to: Some("post-prune-survivors".to_owned()),
+                ratio: q_int(4),
+            },
+            SpeedFactor {
+                name: "fast-kernel".to_owned(),
+                work_set: "post-prune-survivors".to_owned(),
+                subset_of: Some("all-candidates".to_owned()),
+                prunes_work: false,
+                pruned_to: None,
+                ratio: q_int(3),
+            },
+        ];
+        let errs = check_factor_work_sets("CX-007-plant", &nested);
+        assert!(
+            has_doctrine_reason(&errs, DoctrineReason::D10NestedFactorWorkSets),
+            "nested factor work sets must be refused: {errs:?}"
+        );
+
+        // Disjoint work sets pass.
+        let disjoint = vec![
+            SpeedFactor {
+                name: "collision-stage".to_owned(),
+                work_set: "stage-collision".to_owned(),
+                subset_of: None,
+                prunes_work: false,
+                pruned_to: None,
+                ratio: q_int(2),
+            },
+            SpeedFactor {
+                name: "render-stage".to_owned(),
+                work_set: "stage-render".to_owned(),
+                subset_of: None,
+                prunes_work: false,
+                pruned_to: None,
+                ratio: q_int(2),
+            },
+        ];
+        assert!(check_factor_work_sets("disjoint-ok", &disjoint).is_empty());
+
+        // Regression: an earlier factor with an empty `work_set` must not shift indices when
+        // detecting subsequent same-work-set pruning overlaps.
+        let shifted = vec![
+            SpeedFactor {
+                name: "undeclared".to_owned(),
+                work_set: String::new(),
+                subset_of: None,
+                prunes_work: false,
+                pruned_to: None,
+                ratio: q_int(2),
+            },
+            SpeedFactor {
+                name: "prune-same".to_owned(),
+                work_set: "all-candidates".to_owned(),
+                subset_of: None,
+                prunes_work: true,
+                pruned_to: None,
+                ratio: q_int(4),
+            },
+            SpeedFactor {
+                name: "kernel-same".to_owned(),
+                work_set: "all-candidates".to_owned(),
+                subset_of: None,
+                prunes_work: false,
+                pruned_to: None,
+                ratio: q_int(3),
+            },
+        ];
+        let shifted_errs = check_factor_work_sets("shifted-overlap", &shifted);
+        assert!(
+            shifted_errs.iter().any(
+                |f| f.field == "factors" && f.reason == DoctrineReason::D10NestedFactorWorkSets
+            ),
+            "pruned overlap after empty work_set must still be caught: {shifted_errs:?}"
+        );
+
+        // Non-positive claimed_ratio must be refused.
+        let zero_claim = SpeedComparison {
+            id: "zero-claim".to_owned(),
+            baseline: "strongest".to_owned(),
+            f: q_ratio(1, 2).unwrap(),
+            r: Speedup::Finite(q_int(2)),
+            h: q_int(0),
+            claimed_ratio: q_int(0),
+            factors: Vec::new(),
+        };
+        let zero_errs = check_speed_comparison(&zero_claim).expect_err("zero claim must fail");
+        assert!(has_doctrine_reason(
+            &zero_errs,
+            DoctrineReason::D10InvalidCeilingDomain
+        ));
+    }
+
+    #[test]
+    fn d10_pilot_list() {
+        let pilots = parse_synthetic_pilots(&format!(
+            "{}\n{}",
+            synthetic_pilot_toml(
+                "PILOT-C-06-law",
+                "F",
+                "registered",
+                "2026-12-01",
+                "0001",
+                "1.5x",
+                "KILL-CONTACT-01",
+                "deadbeef",
+                "residual above 1e-6",
+                "",
+            ),
+            synthetic_pilot_toml(
+                "PILOT-C-06-reuse",
+                "F",
+                "registered",
+                "2026-12-01",
+                "0001",
+                "1.5x",
+                "KILL-CONTACT-01",
+                "deadbeef",
+                "speedup below 1.2x",
+                "",
+            ),
+        ));
+
+        let make_row = |id: &str, tier: &str, pilot_list: &str| {
+            let raw = format!(
+                r#"# synthetic
+schema = "frob.constructions/1"
+
+[[construction]]
+id = "{id}"
+title = "Synthetic construction {id}"
+tier = {tier}
+chapters = ["18"]
+crates = ["frob-contact"]
+contract = "docs/math/TEMPLATE.md"
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = {{ test = "", control = "" }}
+payoff = {{ gate = "", measured = "", by = "" }}
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = {pilot_list}
+generic_comparator = "dense solver"
+retired_when = ""
+"#
+            );
+            parse_constructions_bytes(raw.as_bytes(), "synthetic-constructions.toml")
+                .expect("parse synthetic constructions")
+        };
+
+        let strict = D10Options {
+            current_milestone: 0,
+            strict_pilots: true,
+        };
+
+        // Tier ["S", "F"] with both C-06 pilots present passes.
+        let reg_ok = make_row(
+            "C-06",
+            r#"["S", "F"]"#,
+            r#"["PILOT-C-06-law", "PILOT-C-06-reuse"]"#,
+        );
+        let rep_ok = check_construction_pilots(&reg_ok, &pilots, None, strict);
+        assert!(
+            rep_ok.findings.is_empty(),
+            "valid pilot list must pass: {rep_ok:?}"
+        );
+
+        // Same row with pilot = [] fails naming C-06.
+        let reg_empty = make_row("C-06", r#"["S", "F"]"#, "[]");
+        let rep_empty = check_construction_pilots(&reg_empty, &pilots, None, strict);
+        assert!(has_doctrine_reason(
+            &rep_empty.findings,
+            DoctrineReason::D10MissingPilotList
+        ));
+        assert!(rep_empty.findings[0].subject == "C-06");
+
+        // Same row naming absent "PILOT-C-06" fails naming the entry.
+        let reg_absent = make_row("C-06", r#"["S", "F"]"#, r#"["PILOT-C-06"]"#);
+        let rep_absent = check_construction_pilots(&reg_absent, &pilots, None, strict);
+        assert!(has_doctrine_reason(
+            &rep_absent.findings,
+            DoctrineReason::D10UnknownPilot
+        ));
+        assert!(rep_absent.findings[0].detail.contains("PILOT-C-06"));
+
+        // Tier ["S"] alone with empty pilot list passes.
+        let reg_solid = make_row("C-02", r#"["S"]"#, "[]");
+        let rep_solid = check_construction_pilots(&reg_solid, &pilots, None, strict);
+        assert!(rep_solid.findings.is_empty());
+    }
+
+    #[test]
+    fn d10_pilot_fields() {
+        // Valid record with fallback.kill_gate = "to-register" loads and passes.
+        let ok = parse_synthetic_pilots(&synthetic_pilot_toml(
+            "PILOT-SYNTH-01",
+            "F",
+            "registered",
+            "2026-12-01",
+            "0001",
+            "1.5x",
+            "to-register",
+            "abc12345",
+            "gain below 1.2x",
+            "",
+        ));
+        assert!(check_pilot_records(&ok, None, None).is_empty());
+
+        // Missing falsifier, ceiling, fallback.kill_gate, and tool.pin each fail naming the field.
+        let cases: &[(&str, String)] = &[
+            (
+                "falsifier",
+                synthetic_pilot_toml(
+                    "PILOT-SYNTH-01",
+                    "F",
+                    "registered",
+                    "2026-12-01",
+                    "0001",
+                    "1.5x",
+                    "to-register",
+                    "abc12345",
+                    "",
+                    "",
+                ),
+            ),
+            (
+                "ceiling.value",
+                synthetic_pilot_toml(
+                    "PILOT-SYNTH-01",
+                    "F",
+                    "registered",
+                    "2026-12-01",
+                    "0001",
+                    "",
+                    "to-register",
+                    "abc12345",
+                    "gain below 1.2x",
+                    "",
+                ),
+            ),
+            (
+                "fallback.kill_gate",
+                synthetic_pilot_toml(
+                    "PILOT-SYNTH-01",
+                    "F",
+                    "registered",
+                    "2026-12-01",
+                    "0001",
+                    "1.5x",
+                    "",
+                    "abc12345",
+                    "gain below 1.2x",
+                    "",
+                ),
+            ),
+            (
+                "tool.pin",
+                synthetic_pilot_toml(
+                    "PILOT-SYNTH-01",
+                    "F",
+                    "registered",
+                    "2026-12-01",
+                    "0001",
+                    "1.5x",
+                    "to-register",
+                    "",
+                    "gain below 1.2x",
+                    "",
+                ),
+            ),
+        ];
+        for (expected_field, body) in cases {
+            let reg = parse_synthetic_pilots(body);
+            let findings = check_pilot_records(&reg, None, None);
+            assert!(
+                findings
+                    .iter()
+                    .any(|f| f.reason == DoctrineReason::D10PilotFieldMissing
+                        && f.field == *expected_field),
+                "expected missing field `{expected_field}`, got {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn d10_ceiling_before_timing() {
+        let one_result = r#"[[pilot.result]]
+date = "2026-12-05"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+site = "host"
+environment = "synthetic"
+commands = ["echo synthetic"]
+values = []
+verdict = "falsifier-rejected"
+limits = ["synthetic"]
+receipt = "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+synthetic = true"#;
+
+        // Previous commit already had one [[pilot.result]], current changed ceiling -> FAIL.
+        let prev_with_res = parse_synthetic_pilots(&synthetic_pilot_toml(
+            "PILOT-SYNTH-01",
+            "F",
+            "falsifier-rejected",
+            "2026-12-01",
+            "0001",
+            "1.46x",
+            "to-register",
+            "abc12345",
+            "gain below 1.2x",
+            one_result,
+        ));
+        let curr_changed = parse_synthetic_pilots(&synthetic_pilot_toml(
+            "PILOT-SYNTH-01",
+            "F",
+            "falsifier-rejected",
+            "2026-12-01",
+            "0001",
+            "2.10x",
+            "to-register",
+            "abc12345",
+            "gain below 1.2x",
+            one_result,
+        ));
+        let errs = check_ceiling_before_timing(&curr_changed, &prev_with_res);
+        assert!(
+            has_doctrine_reason(&errs, DoctrineReason::D10CeilingChangedAfterResult),
+            "changing ceiling after first result must fail: {errs:?}"
+        );
+
+        // Same ceiling change when previous commit had NO result -> PASS.
+        let prev_no_res = parse_synthetic_pilots(&synthetic_pilot_toml(
+            "PILOT-SYNTH-01",
+            "F",
+            "registered",
+            "2026-12-01",
+            "0001",
+            "1.46x",
+            "to-register",
+            "abc12345",
+            "gain below 1.2x",
+            "",
+        ));
+        let ok = check_ceiling_before_timing(&curr_changed, &prev_no_res);
+        assert!(
+            ok.is_empty(),
+            "changing ceiling before any result existed must pass: {ok:?}"
+        );
+
+        // Funded work package check: passes when falsifier rejected, fails when falsifier holds
+        // or when a later re-run falsified the pilot.
+        assert!(check_funded_work_packages(&["WP-99".to_owned()], &curr_changed).is_empty());
+        assert!(
+            !check_funded_work_packages(&["WP-99".to_owned()], &prev_no_res).is_empty(),
+            "funded work package without passing pilot result must fail"
+        );
+        let later_falsified = parse_synthetic_pilots(&synthetic_pilot_toml(
+            "PILOT-SYNTH-01",
+            "F",
+            "falsifier-holds",
+            "2026-12-01",
+            "0001",
+            "1.46x",
+            "to-register",
+            "abc12345",
+            "gain below 1.2x",
+            one_result,
+        ));
+        assert!(
+            !check_funded_work_packages(&["WP-99".to_owned()], &later_falsified).is_empty(),
+            "funded work package with falsifier-holds status must fail"
+        );
+    }
+
+    // ------------------------------------------------------------------------
+    // D-17 tests
+    // ------------------------------------------------------------------------
+
+    #[test]
+    fn d17_comparator_present() {
+        // Construction row with empty generic_comparator fails.
+        let raw = r#"# synthetic
+schema = "frob.constructions/1"
+
+[[construction]]
+id = "C-08"
+title = "Locomotion is holonomy"
+tier = ["F"]
+chapters = ["28"]
+crates = ["frob-analyze"]
+contract = "docs/math/TEMPLATE.md"
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+"#;
+        let reg = parse_constructions_bytes(raw.as_bytes(), "synthetic-d17.toml").unwrap();
+        let rep = check_construction_comparators(&reg, None, D17Options::default());
+        assert!(
+            has_doctrine_reason(&rep.findings, DoctrineReason::D17MissingComparator),
+            "active construction with contract and empty generic_comparator must fail: {rep:?}"
+        );
+
+        // Method experiment claiming advantage with no generic comparator fails (CX-016).
+        let no_comp = MethodExperiment {
+            id: "EXP-SYNTH-01".to_owned(),
+            construction: "C-08".to_owned(),
+            claims_advantage: true,
+            generic_comparator: String::new(),
+            arms: vec![ExperimentArm {
+                name: "specialized".to_owned(),
+                is_generic_comparator: false,
+                budget_units: 100,
+            }],
+            outcome: ExperimentOutcome::SpecializedWins,
+            ships: "specialized".to_owned(),
+        };
+        let f_no_comp = check_method_experiment(&no_comp);
+        assert!(has_doctrine_reason(
+            &f_no_comp,
+            DoctrineReason::D17MissingComparator
+        ));
+        assert!(has_doctrine_reason(
+            &f_no_comp,
+            DoctrineReason::D17ComparatorNotInArms
+        ));
+
+        // Unequal arm resources fail.
+        let unequal = MethodExperiment {
+            id: "EXP-SYNTH-02".to_owned(),
+            construction: "C-08".to_owned(),
+            claims_advantage: true,
+            generic_comparator: "lifted LP".to_owned(),
+            arms: vec![
+                ExperimentArm {
+                    name: "lifted LP".to_owned(),
+                    is_generic_comparator: true,
+                    budget_units: 50,
+                },
+                ExperimentArm {
+                    name: "specialized".to_owned(),
+                    is_generic_comparator: false,
+                    budget_units: 100,
+                },
+            ],
+            outcome: ExperimentOutcome::SpecializedWins,
+            ships: "specialized".to_owned(),
+        };
+        assert!(has_doctrine_reason(
+            &check_method_experiment(&unequal),
+            DoctrineReason::D17UnequalArmResources
+        ));
+
+        // Equal-resource arms including generic comparator pass.
+        let good = MethodExperiment {
+            id: "EXP-SYNTH-03".to_owned(),
+            construction: "C-08".to_owned(),
+            claims_advantage: true,
+            generic_comparator: "lifted LP".to_owned(),
+            arms: vec![
+                ExperimentArm {
+                    name: "lifted LP".to_owned(),
+                    is_generic_comparator: true,
+                    budget_units: 100,
+                },
+                ExperimentArm {
+                    name: "specialized".to_owned(),
+                    is_generic_comparator: false,
+                    budget_units: 100,
+                },
+            ],
+            outcome: ExperimentOutcome::SpecializedWins,
+            ships: "specialized".to_owned(),
+        };
+        assert!(check_method_experiment(&good).is_empty());
+    }
+
+    #[test]
+    fn d17_tie_ships_generic() {
+        let arms = vec![
+            ExperimentArm {
+                name: "lifted robust LP".to_owned(),
+                is_generic_comparator: true,
+                budget_units: 100,
+            },
+            ExperimentArm {
+                name: "specialized projection".to_owned(),
+                is_generic_comparator: false,
+                budget_units: 100,
+            },
+        ];
+
+        // KA-033 / CX-016: tie recorded with ships = "specialized" MUST fail.
+        let bad_tie = MethodExperiment {
+            id: "EXP-STANCE-PLANT".to_owned(),
+            construction: "C-17".to_owned(),
+            claims_advantage: true,
+            generic_comparator: "lifted robust LP".to_owned(),
+            arms: arms.clone(),
+            outcome: ExperimentOutcome::Tie,
+            ships: "specialized".to_owned(),
+        };
+        let errs = check_method_experiment(&bad_tie);
+        assert!(
+            has_doctrine_reason(&errs, DoctrineReason::D17TieMustShipGeneric),
+            "tie shipping specialized must be refused: {errs:?}"
+        );
+
+        // Tie recorded with ships = "generic" passes.
+        let ok_tie = MethodExperiment {
+            id: "EXP-STANCE-OK".to_owned(),
+            construction: "C-17".to_owned(),
+            claims_advantage: true,
+            generic_comparator: "lifted robust LP".to_owned(),
+            arms,
+            outcome: ExperimentOutcome::Tie,
+            ships: "generic".to_owned(),
+        };
+        assert!(check_method_experiment(&ok_tie).is_empty());
+    }
+
+    // ------------------------------------------------------------------------
+    // Committed-tree (or FROB_LINT_ROOT) D-6 / D-10 / D-17 check + receipt + status tables
+    // ------------------------------------------------------------------------
+
+    #[test]
+    fn d6_d10_d17_committed_funding_and_receipt() {
+        let t0 = Instant::now();
+        let root = lint_root();
+        let real_root = real_workspace_root();
+        let is_scratch_or_override = env::var_os(BEAD_GRAPH_ENV).is_some_and(|v| !v.is_empty())
+            || (root != real_root && root.join(BEAD_GRAPH_REL).is_file());
+
+        let report = check_funding_tree(&root, MAX_MOONSHOT_CAP).unwrap_or_else(|e| {
+            panic!(
+                "D-6/D-10/D-17 tree load failed under `{}`: {e}",
+                root.display()
+            )
+        });
+
+        print!("{}", report.format_summary());
+        print!("{}", report.format_status_report());
+
+        // Compute the three canonical D-10 ceilings through `thesis::general_bound` so E2E
+        // metrics record real computed outputs rather than hardcoded constants.
+        let c1 = compute_d10_ceiling(
+            &q_ratio(97, 100).unwrap(),
+            &Speedup::Finite(q_int(40)),
+            &q_ratio(2, 100).unwrap(),
+        )
+        .expect("D-10 ceiling case 1");
+        let c2 = compute_d10_ceiling(&q_ratio(85, 100).unwrap(), &Speedup::Infinite, &q_int(0))
+            .expect("D-10 ceiling case 2");
+        let f3 = q_int(1).sub(&q_ratio(5757, 8428).unwrap()).unwrap();
+        let c3 =
+            compute_d10_ceiling(&f3, &Speedup::Infinite, &q_int(0)).expect("D-10 ceiling case 3");
+        println!(
+            "doctrine_ceilings: case1={} case2={} case3={}",
+            format_decimal_rounded(&c1.ceiling, 2),
+            format_decimal_rounded(&c2.ceiling, 2),
+            format_decimal_rounded(&c3.ceiling, 3),
+        );
+
+        let receipts_dir = env::var_os("FROB_GAUNTLET_RECEIPTS_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| scratch_dir("doctrine-funding-receipts"));
+        let session = env::var("FROB_SESSION_ID")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "g0-doctrine-funding".to_owned());
+        let wall_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
+
+        let (receipt, receipt_path, receipt_hash) = write_doctrine_funding_receipt(
+            &root,
+            &receipts_dir,
+            &report,
+            is_scratch_or_override,
+            wall_ms,
+            &session,
+        )
+        .expect("write G0 doctrine funding receipt");
+        let (verified, verified_hash) =
+            read_and_verify_receipt(&receipt_path).expect("verify G0 doctrine funding receipt");
+        assert_eq!(verified, receipt);
+        assert_eq!(verified_hash, receipt_hash);
+        assert_eq!(verified.tier, Tier::G0Laws);
+        assert!(!verified.commit.is_empty(), "receipt must name commit");
+
+        let ev_entry = verified
+            .entries
+            .iter()
+            .find(|e| e.id == "doctrine:d6")
+            .expect("doctrine:d6 entry");
+        assert_eq!(
+            ev_entry.measured.as_ref().unwrap().value,
+            report.hashes.ev_matrix_blake3
+        );
+        let p_entry = verified
+            .entries
+            .iter()
+            .find(|e| e.id == "doctrine:d10")
+            .expect("doctrine:d10 entry");
+        assert_eq!(
+            p_entry.measured.as_ref().unwrap().value,
+            report.hashes.pilots_blake3
+        );
+        let c_entry = verified
+            .entries
+            .iter()
+            .find(|e| e.id == "doctrine:d17")
+            .expect("doctrine:d17 entry");
+        assert_eq!(
+            c_entry.measured.as_ref().unwrap().value,
+            report.hashes.constructions_blake3
+        );
+
+        println!("receipt: {}", receipt_path.display());
+
+        // Enforce strict critical-path isolation when an explicit bead graph export is supplied
+        // (`FROB_BEAD_GRAPH` or scratch `FROB_LINT_ROOT/.beads/issues.jsonl`).
+        if is_scratch_or_override {
+            if let CriticalPathOutcome::Checked { ref violations, .. } = report.critical_path {
+                assert!(
+                    violations.is_empty(),
+                    "D-6 critical-path check failed on `{}`:\n{}",
+                    root.display(),
+                    report.format_summary()
+                );
+            }
+        }
+
+        assert!(
+            report.registries_ok(),
+            "D-6/D-10/D-17 doctrine check failed on `{}`:\n{}",
+            root.display(),
+            report.format_summary()
+        );
+    }
 }

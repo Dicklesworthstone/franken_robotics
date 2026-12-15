@@ -10,8 +10,11 @@ use std::process::ExitCode;
 
 use frob_conformance::tiers::{builtins, tier_main};
 
+#[path = "support/c01.rs"]
+pub mod c01;
+
 fn main() -> ExitCode {
-    match builtins::g1_table() {
+    match builtins::g1_table().and_then(c01::extend) {
         Ok(table) => tier_main(&table),
         Err(err) => {
             let _ = writeln!(io::stderr(), "g1_known_answers table error: {err}");

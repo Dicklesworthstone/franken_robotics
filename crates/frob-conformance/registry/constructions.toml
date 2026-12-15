@@ -14,18 +14,22 @@ title = "Configuration is a Lie group, and joints are subgroups"
 tier = ["S", "F"]
 chapters = ["13", "14"]
 crates = ["frob-lie", "frob-model"]
-contract = ""
+contract = "docs/math/C-01.md"
 status = "active"
+# N10a-01 §6. M1 pending BD-046 type, BD-101 analyze.mobility, first
+# NC-0464 caught receipt, N13-27 pilot and measured payoff at ATEL-02.
 rust_type = ""
 verb = ""
-failing_test = { test = "", control = "" }
-payoff = { gate = "", measured = "", by = "" }
-statements = []
-known_answers = []
-cards = []
-gates = []
+failing_test = { test = "frob-lie::laws_c01::s2_closure_and_class", control = "" }
+payoff = { gate = "GATE-ATEL-02", measured = "", by = "M1" }
+statements = ["C-01.S1", "C-01.S2", "C-01.S3", "C-01.S4", "C-01.S5", "C-01.S6", "C-01.S7"]
+known_answers = ["KA-037", "KA-038", "KA-039"]
+cards = ["T-11"]
+# The subgroup part of GATE-MARROW-01 is M1. Its M0 part covers SO(3)
+# and SE(3) only. See C-01 §10 for the M1 controls and pilot.
+gates = ["GATE-ATEL-02"]
 pilot = []
-generic_comparator = ""
+generic_comparator = "Grübler–Kutzbach count alone (CX-019)"
 retired_when = ""
 
 [[construction]]

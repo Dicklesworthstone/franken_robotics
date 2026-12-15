@@ -62,5 +62,13 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0460 | GATE-MARROW-04 | GATE-MARROW-04 | mutation | M4 | runnable | — | frob-lie::tests::laws_c02::bracket_basis |
 | NC-0461 | GATE-MARROW-04 | GATE-MARROW-04 | mutation | M4 | runnable | — | frob-lie::tests::laws_c02::bracket_tangent |
 | NC-0462 | GATE-MARROW-04 | GATE-MARROW-04 | mutation | M4 | runnable | — | frob-lie::tests::laws_c02::s4_parity_preserves |
+| NC-0463 | CX-019 | GATE-ATEL-02 | mutation | M1 | runnable | — | frob-lie::tests::laws_c01::s5_sarrus |
+| NC-0464 | KA-039 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-lie::tests::laws_c01::s2_closure_and_class |
+| NC-0465 | GATE-MARROW-01 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-lie::tests::laws_c01::s1_bracket_identities |
+| NC-0466 | KA-039 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-lie::tests::laws_c01::s7_lower_pairs |
+| NC-0467 | KA-038 | GATE-ATEL-02 | mutation | M1 | runnable | — | frob-lie::tests::laws_c01::s6_bennett |
+| NC-0468 | KA-039 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-lie::tests::laws_c01::s4_universal_is_product |
+| NC-0469 | GATE-MARROW-01 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-lie::tests::laws_c01::s3_subgroup_composition |
+| NC-0470 | KA-039 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-lie::tests::laws_c01::t11_certificate_roundtrip |
 
-Summary: 57 controls (obligation: 37, runnable: 20; history records: 0).
+Summary: 65 controls (obligation: 37, runnable: 28; history records: 0).

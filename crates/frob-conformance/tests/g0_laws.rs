@@ -10,11 +10,16 @@ use std::process::ExitCode;
 
 use frob_conformance::tiers::{builtins, tier_main};
 
+#[path = "support/c01.rs"]
+pub mod c01;
 #[path = "support/c02.rs"]
 mod c02;
 
 fn main() -> ExitCode {
-    match builtins::g0_table().and_then(c02::extend) {
+    match builtins::g0_table()
+        .and_then(c01::extend)
+        .and_then(c02::extend)
+    {
         Ok(table) => tier_main(&table),
         Err(err) => {
             let _ = writeln!(io::stderr(), "g0_laws table error: {err}");

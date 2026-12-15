@@ -206,13 +206,22 @@ EOF
     cargo run --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline --locked -j 1 -p xtask -- \
       check-generated --root "${SCRATCH}" --generator honest-status-table
   e2e_assert_eq "recorded_readme_checker_exit" "${E2E_LAST_EXIT}" "0"
-  status_cells="$(awk -F '|' '$2 ~ /^ *GATE-GAUNT-10 *$/ {
-    gsub(/^ +| +$/, "", $6)
-    gsub(/^ +| +$/, "", $7)
-    print $6 " / " $7
+  # Resolve the headings so an inserted column cannot stand in for the reviewer.
+  status_cells="$(awk -F '|' '/^\|/ {
+    for (i = 2; i < NF; i++) gsub(/^ +| +$/, "", $i)
+    if ($2 == "Gate") {
+      for (i = 2; i < NF; i++) {
+        column[$i] = i
+        count[$i]++
+      }
+    }
+    if ($2 == "GATE-GAUNT-10" && count["Measured"] == 1 &&
+        count["Controls"] == 1 && count["Recorded"] == 1) {
+      print $(column["Measured"]) " / " $(column["Controls"]) " / " $(column["Recorded"])
+    }
   }' "${SCRATCH}/README.md")"
   e2e_assert_eq "recorded_readme_measured_and_recorded" "${status_cells}" \
-    "0.9207 (1) / 2026-11-25 (session:reviewer-e2e)"
+    "0.9207 (1) / 1 of 1 caught / 2026-11-25 (session:reviewer-e2e)"
 
   scratch_recording="$(recorded_scratch_digests)"
   # The caller commits all outputs together. A loose receipt on disk alone

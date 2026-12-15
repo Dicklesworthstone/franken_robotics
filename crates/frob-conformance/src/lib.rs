@@ -35,6 +35,10 @@
 //!   `GATE-GAUNT-02`).
 //! - `controls`: negative-control registry validator, serializer, and `GATE-GAUNT-01`
 //!   registry check (`BD-025`, `N38b-04`).
+//! - `counterexamples`: counterexample catalogue validation (`counterexamples::validate`),
+//!   rule-to-gate resolution (`registry/rule_gates.toml`), deterministic negative-control
+//!   seeding (`registry/seed_map.toml`, `registry/seed_findings.toml`), and PO-GAUNT-03 join
+//!   (`N38b-05`, `GATE-GAUNT-01`).
 //! - `control_runner`: negative-control runner for all five control kinds (`mutation`,
 //!   `planted-input`, `planted-design`, `planted-world`, `a-a`), annex driver hook
 //!   `DRIVERS`, run history (`control_history.ndjson`), suspect-control review
@@ -98,6 +102,7 @@ pub mod constructions;
 pub mod control_runner;
 pub mod controls;
 pub mod controls_print;
+pub mod counterexamples;
 #[path = "../pilots/coupling_budget/mod.rs"]
 pub mod coupling_budget;
 pub mod design_golden;

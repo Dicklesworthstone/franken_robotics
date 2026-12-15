@@ -1,0 +1,124 @@
+# FrankenRobotics negative-control seed map (schema frob.gauntlet.seed-map/1, N38b-05).
+# Maps (entry, plant) pairs to stable, append-only NC-nnnn identifiers.
+
+schema = "frob.gauntlet.seed-map/1"
+
+[[entry]]
+seed = "KA-037"
+plant = "ka:sarrus:NC-0463"
+nc = "NC-0463"
+
+[[entry]]
+seed = "KA-038"
+plant = "ka:bennett:NC-0463"
+nc = "NC-0463"
+
+[[entry]]
+seed = "KA-038"
+plant = "ka:bennett:NC-0467"
+nc = "NC-0467"
+
+[[entry]]
+seed = "KA-039"
+plant = "ka:screw-basis:NC-0464"
+nc = "NC-0464"
+
+[[entry]]
+seed = "KA-040"
+plant = "ka:c02-frame-maps:NC-0454"
+nc = "NC-0454"
+
+[[entry]]
+seed = "KA-041"
+plant = "ka:c02-frame-maps:NC-0455"
+nc = "NC-0455"
+
+[[entry]]
+seed = "KA-042"
+plant = "ka:c02-frame-maps:NC-0456"
+nc = "NC-0456"
+
+[[entry]]
+seed = "KA-052"
+plant = "ka:c05-stepping:NC-0471"
+nc = "NC-0471"
+
+[[entry]]
+seed = "KA-052"
+plant = "ka:c05-stepping:NC-0475"
+nc = "NC-0475"
+
+[[entry]]
+seed = "KA-052"
+plant = "ka:c05-stepping:NC-0476"
+nc = "NC-0476"
+
+[[entry]]
+seed = "KA-053"
+plant = "ka:c05-stepping:NC-0472"
+nc = "NC-0472"
+
+[[entry]]
+seed = "KA-054"
+plant = "ka:c05-stepping:NC-0473"
+nc = "NC-0473"
+
+[[entry]]
+seed = "KA-054"
+plant = "ka:c05-stepping:NC-0474"
+nc = "NC-0474"
+
+[[entry]]
+seed = "KA-085"
+plant = "ka:c14-kernels:NC-0477"
+nc = "NC-0477"
+
+[[entry]]
+seed = "KA-086"
+plant = "ka:c14-kernels:NC-0478"
+nc = "NC-0478"
+
+[[entry]]
+seed = "KA-087"
+plant = "ka:c14-kernels:NC-0479"
+nc = "NC-0479"
+
+[[entry]]
+seed = "bd042-ka-157"
+plant = "ka:stance-family:NC-0432"
+nc = "NC-0432"
+
+[[entry]]
+seed = "bd042-ka-158"
+plant = "ka:stance-family:NC-0431"
+nc = "NC-0431"
+
+[[entry]]
+seed = "bd042-ka-159"
+plant = "ka:stance-family:NC-0432"
+nc = "NC-0432"
+
+[[entry]]
+seed = "bd042-ka-160"
+plant = "ka:stance-family:NC-0431"
+nc = "NC-0431"
+
+[[entry]]
+seed = "bd042-ka-624"
+plant = "ka:stance-family:NC-0431"
+nc = "NC-0431"
+
+[[entry]]
+seed = "bd042-ka-625"
+plant = "ka:stance-family:NC-0431"
+nc = "NC-0431"
+
+[[entry]]
+seed = "bd042-ka-626"
+plant = "ka:stance-family:NC-0432"
+nc = "NC-0432"
+
+[[entry]]
+seed = "bd042-ka-658"
+plant = "ka:stance-family:NC-0431"
+nc = "NC-0431"

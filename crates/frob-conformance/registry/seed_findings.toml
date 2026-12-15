@@ -1,0 +1,499 @@
+# FrankenRobotics seeding findings (schema frob.gauntlet.seed-findings/1, N38b-05).
+# Reported at the next milestone exit; each finding carries its required dispositions.
+
+schema = "frob.gauntlet.seed-findings/1"
+
+[[finding]]
+entry = "KA-001"
+reason = "rule-without-gate"
+rule = "§0.7"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-002"
+reason = "rule-without-gate"
+rule = "§0.7"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-003"
+reason = "rule-without-gate"
+rule = "§1.7"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-004"
+reason = "rule-without-gate"
+rule = "§1.7"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-005"
+reason = "rule-without-gate"
+rule = "§1.7"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-006"
+reason = "rule-without-gate"
+rule = "§1.7"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-007"
+reason = "rule-without-gate"
+rule = "§1.7"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-008"
+reason = "rule-without-gate"
+rule = "§1.7"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-022"
+reason = "rule-without-gate"
+rule = "NS-13"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-027"
+reason = "rule-without-gate"
+rule = "§8.2"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-028"
+reason = "rule-without-gate"
+rule = "§8.2"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-029"
+reason = "rule-without-gate"
+rule = "§8.2"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-030"
+reason = "rule-without-gate"
+rule = "§8.2"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-031"
+reason = "rule-without-gate"
+rule = "§8.3 rule 6"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-032"
+reason = "rule-without-gate"
+rule = "§8.3 rule 8"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-055"
+reason = "rule-without-gate"
+rule = "C-06"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-056"
+reason = "rule-without-gate"
+rule = "C-06"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-057"
+reason = "rule-without-gate"
+rule = "C-06"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-058"
+reason = "rule-without-gate"
+rule = "C-07"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-059"
+reason = "rule-without-gate"
+rule = "C-07"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-060"
+reason = "rule-without-gate"
+rule = "C-07"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-061"
+reason = "rule-without-gate"
+rule = "C-07"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-062"
+reason = "rule-without-gate"
+rule = "C-07"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-063"
+reason = "rule-without-gate"
+rule = "C-07"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-064"
+reason = "rule-without-gate"
+rule = "C-08"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-065"
+reason = "rule-without-gate"
+rule = "C-08"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-066"
+reason = "rule-without-gate"
+rule = "C-09"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-067"
+reason = "rule-without-gate"
+rule = "C-09"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-068"
+reason = "rule-without-gate"
+rule = "C-09"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-069"
+reason = "rule-without-gate"
+rule = "C-09"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-070"
+reason = "rule-without-gate"
+rule = "C-09"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-071"
+reason = "rule-without-gate"
+rule = "C-09"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-072"
+reason = "rule-without-gate"
+rule = "C-10"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-073"
+reason = "rule-without-gate"
+rule = "C-10"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-074"
+reason = "rule-without-gate"
+rule = "C-11"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-075"
+reason = "rule-without-gate"
+rule = "C-12"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-076"
+reason = "rule-without-gate"
+rule = "C-12"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-077"
+reason = "rule-without-gate"
+rule = "C-12"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-078"
+reason = "rule-without-gate"
+rule = "C-12"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-079"
+reason = "rule-without-gate"
+rule = "C-12"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-080"
+reason = "rule-without-gate"
+rule = "C-12"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-081"
+reason = "rule-without-gate"
+rule = "C-13"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-082"
+reason = "rule-without-gate"
+rule = "C-13"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-083"
+reason = "rule-without-gate"
+rule = "C-13"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""
+
+[[finding]]
+entry = "KA-084"
+reason = "rule-without-gate"
+rule = "C-13"
+plant = ""
+old_value = ""
+new_value = ""
+dispositions = ["gate-added", "withdrawn"]
+disposition = ""
+disposition_detail = ""

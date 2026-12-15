@@ -2152,6 +2152,222 @@ printed = "14,292"
 slug = ""
 
 [[ka]]
+id = "KA-755"
+section = "§32.4, §32.20"
+owner = "GATE-TETHER-03"
+fixture = "tether-exit-codes"
+same_as = ""
+case = "Exit-code table on a fixture of malformed, unknown, over-budget, unscoped and conflicting inputs"
+truth = { kind = "text", value = "The exit code and refusal code for each: malformed → `FROB-REF-802`, exit 3; unknown verb → `FROB-REF-801`, exit 3; over budget → `FROB-REF-701`, exit 4; unscoped → `FROB-REF-720`, exit 5; conflicting key → `FROB-REF-803`, exit 7" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/tether-exit-codes.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-756"
+section = "§32.8.2, §32.20"
+owner = "GATE-TETHER-07"
+fixture = "tether-int53-boundary"
+same_as = ""
+case = "2⁵³ + 1 = 9,007,199,254,740,993 through a double-decoding client, as `int53` and as `u64str`"
+truth = { kind = "text", value = "Refused as `int53` (`FROB-REF-808`); preserved exactly as `u64str`. As a bare JSON number it decodes to 9,007,199,254,740,992" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A schema with a bare integer type fails the schema lint (CX-348)", nc = [] }
+derivation = "docs/derivations/tether-int53-boundary.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-757"
+section = "§32.20"
+owner = ""
+fixture = "tether-pair-accounting"
+same_as = ""
+case = "Pair accounting on a planted comparison"
+truth = { kind = "text", value = "a_only + b_only + both + neither + unscored = planned" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/tether-pair-accounting.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-758"
+section = "§32.11.2, §32.20"
+owner = "GATE-TETHER-10"
+fixture = "tether-mg1-two-class"
+same_as = ""
+case = "The M/G/1 table against a discrete-event simulation of the dispatcher"
+truth = { kind = "text", value = "With 90% of jobs 10 s and 10% of jobs 30 min (E[S] = 189 s, E[S²] = 324,090 s²): first-come waits 857, 2,001, 3,430 and 7,716 s at utilization 0.5, 0.7, 0.8 and 0.9; short-class waits 439, 621, 713 and 806 s under priority only, and 0.12, 0.17, 0.20 and 0.22 s plus one quantum under preempt-resume; slowdown of long jobs 2.4%, 3.4%, 4.0% and 4.5%. Each cell within 5% at 10⁶ simulated jobs (TARGET)" }
+tolerance = { kind = "rel", value = "0.05" }
+tier = "G1"
+sites = ["daemon"]
+control = { text = "Priority without preemption (CX-351)", nc = [] }
+derivation = "docs/derivations/tether-mg1-two-class.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-759"
+section = "§32.20"
+owner = "GATE-TETHER-11"
+fixture = "tether-conformal-index-19"
+same_as = ""
+case = "Conformal index at n = 19, α = 0.05"
+truth = { kind = "text", value = "The 19th smallest residual, that is, the largest" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/tether-conformal-index-19.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-760"
+section = "§32.20"
+owner = "GATE-TETHER-13"
+fixture = "tether-alpha-telescoping"
+same_as = ""
+case = "Error budget of the blinded lane"
+truth = { kind = "text", value = "Σ over i = 1..n of α ÷ [i·(i + 1)] = α·n ÷ (n + 1) < α" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/tether-alpha-telescoping.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-761"
+section = "§32.20"
+owner = "GATE-TETHER-09"
+fixture = "tether-slot-share"
+same_as = ""
+case = "Slot share of a 96-pair comparison in 8,192 worlds"
+truth = { kind = "text", value = "192 ÷ 8,192 = 3 ÷ 128 = 0.0234375 (2.34%)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/tether-slot-share.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-762"
+section = "§32.20"
+owner = "GATE-TETHER-13"
+fixture = "tether-binomial-200"
+same_as = ""
+case = "Exact binomial bound, 200 worlds, α = 0.025"
+truth = { kind = "text", value = "Upper bounds 0.0183, 0.0275, 0.0357, 0.0432, 0.0504 for 0 to 4 failures" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G0"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/tether-binomial-200.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-763"
+section = "§32.7"
+owner = "GATE-TETHER-05"
+fixture = "tether-idempotent-admission"
+same_as = ""
+case = "Requests A and B with the same key and payload, interleaved"
+truth = { kind = "text", value = "One job and one budget charge; the retry returns the stored receipt with `idempotent_replay: true`; the same key with a different digest is refused (`FROB-REF-803`, exit 7)" }
+tolerance = { kind = "exact" }
+tier = "G4"
+sites = ["daemon"]
+control = { text = "Look up, then insert, in two statements: two jobs run and the budget is charged twice (CX-345)", nc = [] }
+derivation = "docs/derivations/tether-idempotent-admission.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-764"
+section = "§32.8.1"
+owner = "GATE-TETHER-06"
+fixture = "tether-pinned-pagination"
+same_as = ""
+case = "Rows at t = 1, 2, 3, 4, page size 2; a row at t = 1.5 commits after page one; two worlds each with a sample at t = 2"
+truth = { kind = "text", value = "Pinned to the committed frontier with order key (instant, world address, channel, sample index), page two returns {3, 4} and no row is repeated or skipped" }
+tolerance = { kind = "exact" }
+tier = "G4"
+sites = ["daemon"]
+control = { text = "Offset pagination returns {2, 3}, repeating row 2 (CX-346); a time-only cursor skips the second sample at t = 2 (CX-347)", nc = [] }
+derivation = "docs/derivations/tether-pinned-pagination.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-765"
+section = "§32.10"
+owner = "GATE-TETHER-08"
+fixture = "tether-chunk-partition"
+same_as = ""
+case = "Chunk partition: a retry splits a shard into tick ranges [0, 100) and [50, 150); a reset reuses tick zero"
+truth = { kind = "text", value = "With the fixed partition [k·C, (k + 1)·C) per (world, episode), the second extent is a duplicate (original receipt) or a conflict (`FROB-REF-810`); the second episode does not overwrite the first" }
+tolerance = { kind = "exact" }
+tier = "G4"
+sites = ["daemon"]
+control = { text = "Range-keyed chunks: both ranges commit (CX-349). A (world, tick) key: the second episode overwrites the first (CX-350)", nc = [] }
+derivation = "docs/derivations/tether-chunk-partition.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-766"
+section = "§32.10"
+owner = "GATE-TETHER-08"
+fixture = "tether-terminal-receipt"
+same_as = ""
+case = "Terminal receipt of a job"
+truth = { kind = "text", value = "Completed, failed, refused and unstarted trial counts sum to the planned number" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["daemon"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/tether-terminal-receipt.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
 id = "KA-767"
 section = "§33.5"
 owner = "GATE-WS-01"

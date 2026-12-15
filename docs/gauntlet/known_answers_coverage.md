@@ -16,12 +16,13 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §10 The constructions | 59 | KA-037 to bd042-ka-160 | 0 | 0 |
 | §21 Spark: GPU backends and the kernel toolchain | 28 | KA-525 to KA-552 | 3 | 3 |
 | §25 Augur: mission queries and inverse design | 4 | bd042-ka-624 to bd042-ka-658 | 0 | 0 |
+| §32 Tether: CLI, daemon, MCP, dashboard, viewer | 12 | KA-755 to KA-766 | 7 | 0 |
 | §33 Suite consumption | 14 | KA-767 to KA-780 | 0 | 0 |
-| **Total** | **141** | KA-001 to bd042-ka-658 | **17** | **7** |
+| **Total** | **153** | KA-001 to bd042-ka-658 | **24** | **7** |
 
-By tier: G0 32 rows, G1 92, G2 3, G3 5, G4 3, G5 6 (sum 141).
+By tier: G0 35 rows, G1 98, G2 3, G3 5, G4 6, G5 6 (sum 153).
 
-By eligibility: eligible 27, obligation: tolerance 7, obligation: control 106, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 0, conditional 1.
+By eligibility: eligible 27, obligation: tolerance 7, obligation: control 118, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 0, conditional 1.
 
 Shared-fixture `same_as` links: total 3 (printed 0, registry-only 3).
 

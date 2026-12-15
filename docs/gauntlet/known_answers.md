@@ -181,6 +181,23 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | bd042-ka-626 | §25.4.7, §25.26 (BD-042) | Passive equal springs at b = 1/4 m | (175, 115, 85, 25) N against the active allocation (155, 135, 105, 5) N and a 160 N rating | exact | G1 · host | A certificate that omits the authority realizing the allocation admits the body [NC-0432] |
 | bd042-ka-658 | §25.22 (BD-042) | Stance classifiers against a conventional solver | 11,520 of 11,520 states agree between two exact classifiers; 102 of 102 spot checks agree | exact | G2 · host | The weak screen offered as classifier disagrees on 1,596 bodies [NC-0431] |
 
+## §32 Tether: CLI, daemon, MCP, dashboard, viewer
+
+| KA | Where stated | The case | The truth | Tolerance | Tier | Negative control |
+|---|---|---|---|---|---|---|
+| KA-755 | §32.4, §32.20 (GATE-TETHER-03) | Exit-code table on a fixture of malformed, unknown, over-budget, unscoped and conflicting inputs | The exit code and refusal code for each: malformed → `FROB-REF-802`, exit 3; unknown verb → `FROB-REF-801`, exit 3; over budget → `FROB-REF-701`, exit 4; unscoped → `FROB-REF-720`, exit 5; conflicting key → `FROB-REF-803`, exit 7 | exact | G1 · host | none stated |
+| KA-756 | §32.8.2, §32.20 (GATE-TETHER-07) | 2⁵³ + 1 = 9,007,199,254,740,993 through a double-decoding client, as `int53` and as `u64str` | Refused as `int53` (`FROB-REF-808`); preserved exactly as `u64str`. As a bare JSON number it decodes to 9,007,199,254,740,992 | exact | G1 · host | A schema with a bare integer type fails the schema lint (CX-348) |
+| KA-757 | §32.20 | Pair accounting on a planted comparison | a_only + b_only + both + neither + unscored = planned | exact | G1 · host | none stated |
+| KA-758 | §32.11.2, §32.20 (GATE-TETHER-10) | The M/G/1 table against a discrete-event simulation of the dispatcher | With 90% of jobs 10 s and 10% of jobs 30 min (E[S] = 189 s, E[S²] = 324,090 s²): first-come waits 857, 2,001, 3,430 and 7,716 s at utilization 0.5, 0.7, 0.8 and 0.9; short-class waits 439, 621, 713 and 806 s under priority only, and 0.12, 0.17, 0.20 and 0.22 s plus one quantum under preempt-resume; slowdown of long jobs 2.4%, 3.4%, 4.0% and 4.5%. Each cell within 5% at 10⁶ simulated jobs (TARGET) | rel 0.05 | G1 · daemon | Priority without preemption (CX-351) |
+| KA-759 | §32.20 (GATE-TETHER-11) | Conformal index at n = 19, α = 0.05 | The 19th smallest residual, that is, the largest | exact | G0 · host | none stated |
+| KA-760 | §32.20 (GATE-TETHER-13) | Error budget of the blinded lane | Σ over i = 1..n of α ÷ [i·(i + 1)] = α·n ÷ (n + 1) < α | exact | G0 · host | none stated |
+| KA-761 | §32.20 (GATE-TETHER-09) | Slot share of a 96-pair comparison in 8,192 worlds | 192 ÷ 8,192 = 3 ÷ 128 = 0.0234375 (2.34%) | exact | G1 · host | none stated |
+| KA-762 | §32.20 (GATE-TETHER-13) | Exact binomial bound, 200 worlds, α = 0.025 | Upper bounds 0.0183, 0.0275, 0.0357, 0.0432, 0.0504 for 0 to 4 failures | to the printed digits (4) | G0 · host | none stated |
+| KA-763 | §32.7 (GATE-TETHER-05) | Requests A and B with the same key and payload, interleaved | One job and one budget charge; the retry returns the stored receipt with `idempotent_replay: true`; the same key with a different digest is refused (`FROB-REF-803`, exit 7) | exact | G4 · daemon | Look up, then insert, in two statements: two jobs run and the budget is charged twice (CX-345) |
+| KA-764 | §32.8.1 (GATE-TETHER-06) | Rows at t = 1, 2, 3, 4, page size 2; a row at t = 1.5 commits after page one; two worlds each with a sample at t = 2 | Pinned to the committed frontier with order key (instant, world address, channel, sample index), page two returns {3, 4} and no row is repeated or skipped | exact | G4 · daemon | Offset pagination returns {2, 3}, repeating row 2 (CX-346); a time-only cursor skips the second sample at t = 2 (CX-347) |
+| KA-765 | §32.10 (GATE-TETHER-08) | Chunk partition: a retry splits a shard into tick ranges [0, 100) and [50, 150); a reset reuses tick zero | With the fixed partition [k·C, (k + 1)·C) per (world, episode), the second extent is a duplicate (original receipt) or a conflict (`FROB-REF-810`); the second episode does not overwrite the first | exact | G4 · daemon | Range-keyed chunks: both ranges commit (CX-349). A (world, tick) key: the second episode overwrites the first (CX-350) |
+| KA-766 | §32.10 (GATE-TETHER-08) | Terminal receipt of a job | Completed, failed, refused and unstarted trial counts sum to the planned number | exact | G1 · daemon | none stated |
+
 ## §33 Suite consumption
 
 | KA | Where stated | The case | The truth | Tolerance | Tier | Negative control |

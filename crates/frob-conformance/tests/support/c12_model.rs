@@ -11,7 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use frob_cert::json::JsonValue as J;
 use frob_cert::kinds::poly_identity::verify_identity;
+use frob_cert::kinds::rules::RuleId;
 use frob_cert::limits::COMPILED_LIMITS;
+use frob_cert::schema::RuleRejection;
 use frob_conformance::compendium::rat::{Rat, r, ri};
 use frob_core::canon::CanonWriter;
 use frob_core::id::{Blake3, hash_blob};
@@ -1412,7 +1414,10 @@ pub fn random_design_term(rng: &mut SplitMix64, max_depth: usize, tag: usize) ->
 /// Exact symbolic polynomial verification of `T-15` transformer law (`e1*f1 + e2*f2 = 0`)
 /// and gyrator law (`e1*f1 + e2*f2 = 0`) via `frob_cert::kinds::poly_identity::verify_identity`.
 #[must_use]
-pub fn verify_two_port_polynomial(is_gyrator: bool, plus_sign_bug: bool) -> bool {
+pub fn verify_two_port_polynomial_checked(
+    is_gyrator: bool,
+    plus_sign_bug: bool,
+) -> Result<(), RuleRejection> {
     fn obj<const N: usize>(fields: [(&str, J); N]) -> J {
         J::Obj(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
     }
@@ -1483,18 +1488,34 @@ pub fn verify_two_port_polynomial(is_gyrator: bool, plus_sign_bug: bool) -> bool
         ("args", J::Arr(vec![J::Int(t1), J::Int(t2)])),
     ]));
     let lhs = obj([("nodes", J::Arr(nodes)), ("root", J::Int(root))]);
+    // Whole integers omit "/1" under BD-026 Rational::parse_slash_strict.
     let rhs = obj([
         (
             "nodes",
             J::Arr(vec![obj([
                 ("op", J::Str("const".into())),
-                ("value", J::Str("0/1".into())),
+                ("value", J::Str("0".into())),
             ])]),
         ),
         ("root", J::Int(0)),
     ]);
     let payload = obj([("lhs", lhs), ("rhs", rhs), ("variables", J::Arr(vars))]);
-    verify_identity(&payload, &COMPILED_LIMITS).is_ok()
+    verify_identity(&payload, &COMPILED_LIMITS).map(|_| ())
+}
+
+#[must_use]
+pub fn verify_two_port_polynomial(is_gyrator: bool, plus_sign_bug: bool) -> bool {
+    verify_two_port_polynomial_checked(is_gyrator, plus_sign_bug).is_ok()
+}
+
+/// Returns `true` iff the plus-sign mutant is rejected specifically for polynomial
+/// inequality (`RuleId::PolyIdentityCheckFailed`) rather than a schema or parse error.
+#[must_use]
+pub fn verify_two_port_polynomial_rejected_for_inequality(is_gyrator: bool) -> bool {
+    matches!(
+        verify_two_port_polynomial_checked(is_gyrator, true),
+        Err(err) if err.rule == RuleId::PolyIdentityCheckFailed
+    )
 }
 
 /// Exact rational two-stage gear train fixture (`KA-078`: `r1 = 3`, `r2 = 5/2`, input `(2, 7)`).

@@ -16,7 +16,8 @@ use model::{
     DesignSubject, DesignTerm, Mutant, ReferenceSubject, RigidTransform, SplitMix64, WiringSpec,
     algebraic_loop_term, check_random_wiring_power_zero, evaluate_two_stage_gear,
     mirror_equivalent_to_expanded, planted_port_defect_term, quadruped_mirror_and_expanded,
-    random_design_term, simulate_motor_gear_link, verify_two_port_polynomial,
+    random_design_term, simulate_motor_gear_link, verify_two_port_polynomial_checked,
+    verify_two_port_polynomial_rejected_for_inequality,
 };
 
 const SKEL_02: &str = "GATE-SKEL-02";
@@ -152,8 +153,11 @@ fn ka_076(ctx: &mut Ctx) -> Outcome {
 }
 
 fn ka_078(_: &mut Ctx) -> Outcome {
-    if !verify_two_port_polynomial(false, false) || !verify_two_port_polynomial(true, false) {
-        return Outcome::fail("symbolic transformer/gyrator identity failed");
+    if let Err(err) = verify_two_port_polynomial_checked(false, false) {
+        return Outcome::fail(format!("symbolic transformer identity failed: {err:?}"));
+    }
+    if let Err(err) = verify_two_port_polynomial_checked(true, false) {
+        return Outcome::fail(format!("symbolic gyrator identity failed: {err:?}"));
     }
     let trace = evaluate_two_stage_gear(Mutant::None);
     if trace.stage1_out_flow != ri(21)
@@ -185,7 +189,7 @@ const G0_CONTROLS: &[ControlSpec] = &[
         gate: SKEL_02,
         run: |_| {
             detect(
-                !verify_two_port_polynomial(false, true)
+                verify_two_port_polynomial_rejected_for_inequality(false)
                     && !evaluate_two_stage_gear(Mutant::GearPlusSign)
                         .total_external_power
                         .is_zero(),

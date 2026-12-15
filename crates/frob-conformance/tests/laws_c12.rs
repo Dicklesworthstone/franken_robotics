@@ -20,7 +20,8 @@ use c12_model::{
     ReferenceSubject, RigidTransform, SplitMix64, Wire, WiringSpec, algebraic_loop_term,
     apply_leaf_edit, check_random_wiring_power_zero, evaluate_two_stage_gear,
     mirror_equivalent_to_expanded, planted_port_defect_term, quadruped_mirror_and_expanded,
-    random_design_term, simulate_motor_gear_link, verify_two_port_polynomial,
+    random_design_term, simulate_motor_gear_link, verify_two_port_polynomial_checked,
+    verify_two_port_polynomial_rejected_for_inequality,
 };
 use frob_conformance::compendium::rat::{Rat, r, ri};
 
@@ -259,13 +260,15 @@ fn s3_algebraic_loop_refused() {
 #[test]
 fn s4_gear_law() {
     let plus_bug = cfg!(feature = "nc-0532");
-    assert!(
-        verify_two_port_polynomial(false, plus_bug),
-        "symbolic T-15 transformer identity e1*f1 + e2*f2 = 0 must certify"
-    );
-    // Negative control self-check (healthy build confirms plus-sign mutant fails symbolic checker).
+    if let Err(err) = verify_two_port_polynomial_checked(false, plus_bug) {
+        panic!("symbolic T-15 transformer identity e1*f1 + e2*f2 = 0 must certify: {err:?}");
+    }
+    // Negative control self-check (healthy build confirms plus-sign mutant fails specifically on polynomial inequality).
     if !plus_bug {
-        assert!(!verify_two_port_polynomial(false, true));
+        assert!(
+            verify_two_port_polynomial_rejected_for_inequality(false),
+            "transformer plus-sign mutant must be rejected with PolyIdentityCheckFailed"
+        );
     }
 
     let mutant = if plus_bug {
@@ -294,12 +297,14 @@ fn s4_gear_law() {
 #[test]
 fn s4_gyrator_law() {
     let plus_bug = cfg!(feature = "nc-0533");
-    assert!(
-        verify_two_port_polynomial(true, plus_bug),
-        "symbolic gyrator identity e1*f1 + e2*f2 = 0 must certify"
-    );
+    if let Err(err) = verify_two_port_polynomial_checked(true, plus_bug) {
+        panic!("symbolic gyrator identity e1*f1 + e2*f2 = 0 must certify: {err:?}");
+    }
     if !plus_bug {
-        assert!(!verify_two_port_polynomial(true, true));
+        assert!(
+            verify_two_port_polynomial_rejected_for_inequality(true),
+            "gyrator plus-sign mutant must be rejected with PolyIdentityCheckFailed"
+        );
     }
 
     // Exact rational motor gyrator check: k = 1/2, f1 = 3, f2 = 7/4.

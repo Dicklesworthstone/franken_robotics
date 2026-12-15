@@ -11,14 +11,17 @@
 //! - Content-addressed `frob.wm.domain-gap.receipt/1` bound to `(model_weight_id, layers,
 //!   render_source, scene_family)`.
 
+use frob_core::canon::{CanonError, CanonWriter, CanonicalBytes};
 use frob_weights::domain_hash_hex;
 use frob_weights::linalg::{Matrix, jacobi_symmetric_eigen};
 
 use crate::WorldModelError;
+use crate::controller::{ControllerTickOutput, VehicleActionCmd, WorldModelController};
 
 pub const DOMAIN_GAP_RECEIPT_SCHEMA: &str = "frob.wm.domain-gap.receipt/1";
 pub const PAIRED_REPLAY_SCHEMA: &str = "frob.wm.paired-replay.receipt/1";
 pub const SIM_TO_REAL_TRANSFER_SCHEMA: &str = "frob.wm.sim-to-real-transfer.receipt/1";
+pub const SHADOW_TRUST_CARD_SCHEMA: &str = "frob.wm.shadow_trust_decision/1";
 pub const GATE_SCOPE_IN_SUPPORT_ONLY: &str = "in-support-only";
 
 /// Shrinkage covariance & Mahalanobis support model (`support.json`).
@@ -621,6 +624,567 @@ impl ShrinkageSupportModel {
         }
         let d2 = mahalanobis_sq(x, &self.mean, &self.inv_covariance);
         d2.is_finite() && d2 <= self.threshold_sq
+    }
+}
+
+/// Shadow-mode trust posture recommended by [`ShadowTrustObserver`] (`AU-02b`, informing `OPEN-SHIELD-2`).
+///
+/// Purely diagnostic in shadow mode: never alters `ShieldLimits` or emitted [`VehicleActionCmd`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ShadowTrustAction {
+    TrustPolicy,
+    TightenToConservative,
+    FallbackSafeStop,
+}
+
+impl ShadowTrustAction {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::TrustPolicy => "trust_policy",
+            Self::TightenToConservative => "tighten_to_conservative",
+            Self::FallbackSafeStop => "fallback_safe_stop",
+        }
+    }
+}
+
+/// One step of shadow-mode calibrated trust observation alongside the legacy static 0.95
+/// Mahalanobis quantile check (`AU-02b`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShadowTrustObservation {
+    pub step: u64,
+    pub mahalanobis_sq: f64,
+    pub legacy_in_support: bool,
+    pub shadow_action: ShadowTrustAction,
+    pub unconstrained_action: ShadowTrustAction,
+    pub hysteresis_held: bool,
+    pub disagreed_with_legacy: bool,
+    pub fail_closed_reason: &'static str,
+    pub e_value: f64,
+    pub e_plus: f64,
+    pub e_minus: f64,
+    pub aci_alpha_t: f64,
+    pub aci_covered: bool,
+    pub bocpd_changepoint_prob: f64,
+    pub expected_losses: [f64; 3],
+    pub decision_margin: f64,
+}
+
+impl ShadowTrustObservation {
+    /// Emit canonical D0 JSON (`frob.wm.shadow_trust_decision/1`) with all three authorization
+    /// flags locked to `false` and `reality_scope = "no-claim"`.
+    pub fn to_canonical_json(&self) -> Result<CanonicalBytes, CanonError> {
+        let safe_f64 = |v: f64| if v.is_finite() { v } else { 1.0e300 };
+        let mut w = CanonWriter::new();
+        w.value()?.object(|o| {
+            o.f64_shortest("aci_alpha_t", safe_f64(self.aci_alpha_t))?;
+            o.bool("aci_covered", self.aci_covered)?;
+            o.f64_shortest(
+                "bocpd_changepoint_prob",
+                safe_f64(self.bocpd_changepoint_prob),
+            )?;
+            o.f64_shortest("decision_margin", safe_f64(self.decision_margin))?;
+            o.bool("disagreed_with_legacy", self.disagreed_with_legacy)?;
+            o.f64_shortest("e_minus", safe_f64(self.e_minus))?;
+            o.f64_shortest("e_plus", safe_f64(self.e_plus))?;
+            o.f64_shortest("e_value", safe_f64(self.e_value))?;
+            o.bool("execution_authorized", false)?;
+            o.f64_shortest("expected_loss_fallback", safe_f64(self.expected_losses[2]))?;
+            o.f64_shortest("expected_loss_tighten", safe_f64(self.expected_losses[1]))?;
+            o.f64_shortest("expected_loss_trust", safe_f64(self.expected_losses[0]))?;
+            o.str("fail_closed_reason", self.fail_closed_reason)?;
+            o.bool("hardware_safety_signoff", false)?;
+            o.bool("hysteresis_held", self.hysteresis_held)?;
+            o.bool("legacy_in_support", self.legacy_in_support)?;
+            o.f64_shortest("mahalanobis_sq", safe_f64(self.mahalanobis_sq))?;
+            o.str("reality_scope", "no-claim")?;
+            o.str("schema", SHADOW_TRUST_CARD_SCHEMA)?;
+            o.str("shadow_action", self.shadow_action.as_str())?;
+            o.bool("sim_to_real_certified", false)?;
+            o.u64str("step", self.step)?;
+            o.str("unconstrained_action", self.unconstrained_action.as_str())?;
+            Ok(())
+        })?;
+        w.finish()
+    }
+}
+
+/// Summary statistics emitted by [`ShadowTrustObserver`] to inform `OPEN-SHIELD-2`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShadowCalibrationSummary {
+    pub steps: u64,
+    pub legacy_oos_count: u64,
+    pub shadow_tighten_count: u64,
+    pub shadow_fallback_count: u64,
+    pub disagreement_count: u64,
+    pub first_shadow_escalation_step: Option<u64>,
+    pub first_legacy_oos_step: Option<u64>,
+    pub shadow_lead_ticks: Option<i64>,
+}
+
+const SHADOW_BOCPD_R_MAX: usize = 64;
+
+fn shadow_ln_gamma(z: f64) -> f64 {
+    const COEFFS: [f64; 9] = [
+        0.999_999_999_999_809_9,
+        676.520_368_121_885_1,
+        -1_259.139_216_722_402_8,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
+        12.507_343_278_686_905,
+        -0.138_571_095_265_720_12,
+        9.984_369_578_019_572e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    let x = z - 1.0;
+    let mut sum = COEFFS[0];
+    for (idx, &c) in COEFFS.iter().enumerate().skip(1) {
+        sum += c / (x + idx as f64);
+    }
+    let t = x + 7.5;
+    0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t + sum.ln()
+}
+
+fn shadow_student_t_pdf(x: f64, mu: f64, scale_sq: f64, df: f64) -> f64 {
+    if !scale_sq.is_finite() || scale_sq <= 0.0 || !df.is_finite() || df <= 0.0 {
+        return 0.0;
+    }
+    let diff = x - mu;
+    let norm = shadow_ln_gamma(0.5 * (df + 1.0))
+        - shadow_ln_gamma(0.5 * df)
+        - 0.5 * (df * std::f64::consts::PI * scale_sq).ln();
+    let kernel = -0.5 * (df + 1.0) * (1.0 + (diff * diff) / (df * scale_sq)).ln();
+    let log_p = norm + kernel;
+    if log_p < -700.0 {
+        0.0
+    } else {
+        log_p.exp().max(0.0)
+    }
+}
+
+/// Opt-in shadow-mode trust observer over [`ShrinkageSupportModel`] (`AU-02b`, `OPEN-SHIELD-2`).
+///
+/// Mirrors the `frob-ground::drift::TrustDecisionCore` mathematics (two-sided ONS betting
+/// rank-drift e-process with finite-sample slack `max(1/sqrt(n), 0.02)`, Gibbs-Candes ACI,
+/// fixed-horizon `R_MAX=64` conjugate BOCPD, and 3-action expected-loss core with dwell
+/// hysteresis) inside Layer 4 `frob-worldmodel` without introducing any upward crate-layer edge
+/// and without ever altering emitted [`VehicleActionCmd`] or [`ShieldLimits`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShadowTrustObserver {
+    support: ShrinkageSupportModel,
+    sorted_cal_d2: Vec<f64>,
+    alpha_d: f64,
+    slack: f64,
+    e_plus: f64,
+    e_minus: f64,
+    lambda_plus: f64,
+    lambda_minus: f64,
+    ons_a_plus: f64,
+    ons_a_minus: f64,
+    alarmed: bool,
+    aci_alpha_t: f64,
+    aci_gamma: f64,
+    bocpd_hazard: f64,
+    bocpd_short_window: usize,
+    mu0: f64,
+    kappa0: f64,
+    alpha0: f64,
+    beta0: f64,
+    run_probs: [f64; SHADOW_BOCPD_R_MAX],
+    mu: [f64; SHADOW_BOCPD_R_MAX],
+    kappa: [f64; SHADOW_BOCPD_R_MAX],
+    alpha: [f64; SHADOW_BOCPD_R_MAX],
+    beta: [f64; SHADOW_BOCPD_R_MAX],
+    last_cp_prob: f64,
+    current_action: ShadowTrustAction,
+    deescalate_streak: u64,
+    min_dwell_ticks: u64,
+    steps: u64,
+    legacy_oos_count: u64,
+    shadow_tighten_count: u64,
+    shadow_fallback_count: u64,
+    disagreement_count: u64,
+    first_shadow_escalation_step: Option<u64>,
+    first_legacy_oos_step: Option<u64>,
+}
+
+impl ShadowTrustObserver {
+    /// Fit a shadow-mode calibrated trust observer directly on reference in-support latents.
+    pub fn fit(
+        reference_latents: &[Vec<f64>],
+        shrinkage_alpha: f64,
+        alpha_d: f64,
+    ) -> Result<Self, WorldModelError> {
+        if !alpha_d.is_finite() || alpha_d <= 0.0 || alpha_d >= 1.0 {
+            return Err(WorldModelError::ProbeInput {
+                detail: "ShadowTrustObserver alpha_d must lie strictly in (0, 1)".to_owned(),
+            });
+        }
+        let support = fit_shrinkage_support(reference_latents, shrinkage_alpha, 1.0 - alpha_d)?;
+        let n = reference_latents.len();
+        let loo_scale = ((n as f64) / ((n - 1) as f64)).powi(2);
+        let mut sorted_cal_d2: Vec<f64> = reference_latents
+            .iter()
+            .map(|r| mahalanobis_sq(r, &support.mean, &support.inv_covariance) * loo_scale)
+            .collect();
+        sorted_cal_d2.sort_by(f64::total_cmp);
+
+        let mean = sorted_cal_d2.iter().sum::<f64>() / (n as f64);
+        let var = sorted_cal_d2
+            .iter()
+            .map(|&v| {
+                let d = v - mean;
+                d * d
+            })
+            .sum::<f64>()
+            / ((n - 1) as f64);
+        let slack = (1.0 / (n as f64).sqrt()).max(0.02).min(0.49);
+        let init_lambda = 0.85 * (0.95 / (0.5 + slack));
+        let mut run_probs = [0.0_f64; SHADOW_BOCPD_R_MAX];
+        run_probs[0] = 1.0;
+
+        Ok(Self {
+            support,
+            sorted_cal_d2,
+            alpha_d,
+            slack,
+            e_plus: 1.0,
+            e_minus: 1.0,
+            lambda_plus: init_lambda,
+            lambda_minus: init_lambda,
+            ons_a_plus: 1.0,
+            ons_a_minus: 1.0,
+            alarmed: false,
+            aci_alpha_t: alpha_d,
+            aci_gamma: 0.05,
+            bocpd_hazard: 0.02,
+            bocpd_short_window: 8,
+            mu0: mean,
+            kappa0: 1.0,
+            alpha0: 2.0,
+            beta0: 2.0 * var.max(1e-6),
+            run_probs,
+            mu: [mean; SHADOW_BOCPD_R_MAX],
+            kappa: [1.0; SHADOW_BOCPD_R_MAX],
+            alpha: [2.0; SHADOW_BOCPD_R_MAX],
+            beta: [2.0 * var.max(1e-6); SHADOW_BOCPD_R_MAX],
+            last_cp_prob: 0.0,
+            current_action: ShadowTrustAction::TrustPolicy,
+            deescalate_streak: 0,
+            min_dwell_ticks: 4,
+            steps: 0,
+            legacy_oos_count: 0,
+            shadow_tighten_count: 0,
+            shadow_fallback_count: 0,
+            disagreement_count: 0,
+            first_shadow_escalation_step: None,
+            first_legacy_oos_step: None,
+        })
+    }
+
+    #[must_use]
+    pub const fn support_model(&self) -> &ShrinkageSupportModel {
+        &self.support
+    }
+
+    #[must_use]
+    pub fn summary(&self) -> ShadowCalibrationSummary {
+        let shadow_lead_ticks = match (
+            self.first_shadow_escalation_step,
+            self.first_legacy_oos_step,
+        ) {
+            (Some(s), Some(l)) => Some((l as i64) - (s as i64)),
+            _ => None,
+        };
+        ShadowCalibrationSummary {
+            steps: self.steps,
+            legacy_oos_count: self.legacy_oos_count,
+            shadow_tighten_count: self.shadow_tighten_count,
+            shadow_fallback_count: self.shadow_fallback_count,
+            disagreement_count: self.disagreement_count,
+            first_shadow_escalation_step: self.first_shadow_escalation_step,
+            first_legacy_oos_step: self.first_legacy_oos_step,
+            shadow_lead_ticks,
+        }
+    }
+
+    /// Observe one latent vector in pure shadow mode (zero actuation side effects).
+    pub fn observe_latent(&mut self, step_key: &str, latent: &[f64]) -> ShadowTrustObservation {
+        self.steps += 1;
+        let legacy_in_support = self.support.is_in_support(latent);
+        if !legacy_in_support {
+            self.legacy_oos_count += 1;
+            if self.first_legacy_oos_step.is_none() {
+                self.first_legacy_oos_step = Some(self.steps);
+            }
+        }
+        let d2 = mahalanobis_sq(latent, &self.support.mean, &self.support.inv_covariance);
+        if !d2.is_finite() {
+            self.current_action = ShadowTrustAction::FallbackSafeStop;
+            self.deescalate_streak = 0;
+            self.shadow_fallback_count += 1;
+            if self.first_shadow_escalation_step.is_none() {
+                self.first_shadow_escalation_step = Some(self.steps);
+            }
+            let disagreed = legacy_in_support;
+            if disagreed {
+                self.disagreement_count += 1;
+            }
+            return ShadowTrustObservation {
+                step: self.steps,
+                mahalanobis_sq: d2,
+                legacy_in_support,
+                shadow_action: ShadowTrustAction::FallbackSafeStop,
+                unconstrained_action: ShadowTrustAction::FallbackSafeStop,
+                hysteresis_held: false,
+                disagreed_with_legacy: disagreed,
+                fail_closed_reason: "non_finite_observation",
+                e_value: 0.5 * (self.e_plus + self.e_minus),
+                e_plus: self.e_plus,
+                e_minus: self.e_minus,
+                aci_alpha_t: self.aci_alpha_t.clamp(0.0, 1.0),
+                aci_covered: false,
+                bocpd_changepoint_prob: self.last_cp_prob,
+                expected_losses: [20.0, 4.0, 0.2],
+                decision_margin: 3.8,
+            };
+        }
+
+        // 1. Address-keyed reproducible normalized rank + two-sided ONS betting e-process.
+        let n = self.sorted_cal_d2.len();
+        let less = self.sorted_cal_d2.partition_point(|&s| s < d2);
+        let leq = self.sorted_cal_d2.partition_point(|&s| s <= d2);
+        let ties = leq - less;
+        let digest_hex = domain_hash_hex(
+            "frob.wm.shadow_rank_tie/1",
+            format!("{step_key}:{}", self.steps).as_bytes(),
+        );
+        let raw_u64 = u64::from_str_radix(&digest_hex[..16], 16).unwrap_or(0);
+        let v = (((raw_u64 >> 11) as f64) + 0.5) / ((1u64 << 53) as f64);
+        let u = (((less as f64) + v * ((ties + 1) as f64)) / ((n + 1) as f64)).clamp(0.0, 1.0);
+
+        let lambda_cap = 0.95 / (0.5 + self.slack);
+        let g_plus = u - 0.5 - self.slack;
+        let g_minus = 0.5 - self.slack - u;
+        let fp = (1.0 + self.lambda_plus * g_plus).max(1e-12);
+        let fm = (1.0 + self.lambda_minus * g_minus).max(1e-12);
+        self.e_plus = (self.e_plus * fp).min(1e300);
+        self.e_minus = (self.e_minus * fm).min(1e300);
+        const ONS_COEFF: f64 = 2.218_827_740_331_377;
+        let zp = g_plus / fp;
+        self.ons_a_plus += zp * zp;
+        self.lambda_plus =
+            (self.lambda_plus + ONS_COEFF * (zp / self.ons_a_plus)).clamp(0.0, lambda_cap);
+        let zm = g_minus / fm;
+        self.ons_a_minus += zm * zm;
+        self.lambda_minus =
+            (self.lambda_minus + ONS_COEFF * (zm / self.ons_a_minus)).clamp(0.0, lambda_cap);
+        let e_val = 0.5 * (self.e_plus + self.e_minus);
+        if e_val >= 1.0 / self.alpha_d {
+            self.alarmed = true;
+        }
+
+        // 2. Adaptive Conformal Inference (Gibbs & Candes 2021).
+        let aci_thresh = if self.aci_alpha_t <= 0.0 {
+            f64::INFINITY
+        } else if self.aci_alpha_t >= 1.0 {
+            f64::NEG_INFINITY
+        } else {
+            let idx = (((n as f64) + 1.0) * (1.0 - self.aci_alpha_t)).ceil() as usize;
+            if idx == 0 {
+                self.sorted_cal_d2[0]
+            } else if idx > n {
+                f64::INFINITY
+            } else {
+                self.sorted_cal_d2[idx - 1]
+            }
+        };
+        let aci_covered = d2 <= aci_thresh;
+        let err = if aci_covered { 0.0 } else { 1.0 };
+        self.aci_alpha_t += self.aci_gamma * (self.alpha_d - err);
+
+        // 3. Bounded-window conjugate BOCPD (R_MAX = 64).
+        let mut next_p = [0.0_f64; SHADOW_BOCPD_R_MAX];
+        let mut next_mu = [self.mu0; SHADOW_BOCPD_R_MAX];
+        let mut next_k = [self.kappa0; SHADOW_BOCPD_R_MAX];
+        let mut next_a = [self.alpha0; SHADOW_BOCPD_R_MAX];
+        let mut next_b = [self.beta0; SHADOW_BOCPD_R_MAX];
+        let mut cp_mass = 0.0_f64;
+        for r in 0..SHADOW_BOCPD_R_MAX {
+            let pr = self.run_probs[r];
+            if pr <= 0.0 {
+                continue;
+            }
+            let df = 2.0 * self.alpha[r];
+            let s2 = (self.beta[r] * (self.kappa[r] + 1.0)) / (self.alpha[r] * self.kappa[r]);
+            let joint = pr * shadow_student_t_pdf(d2, self.mu[r], s2, df);
+            cp_mass += joint * self.bocpd_hazard;
+            let dst = (r + 1).min(SHADOW_BOCPD_R_MAX - 1);
+            let kn = self.kappa[r] + 1.0;
+            let mn = (self.kappa[r] * self.mu[r] + d2) / kn;
+            let an = self.alpha[r] + 0.5;
+            let diff = d2 - self.mu[r];
+            let bn = self.beta[r] + (self.kappa[r] * diff * diff) / (2.0 * kn);
+            let grow = joint * (1.0 - self.bocpd_hazard);
+            if dst == SHADOW_BOCPD_R_MAX - 1 && next_p[dst] > 0.0 {
+                let wo = next_p[dst];
+                let wt = wo + grow;
+                if wt > 0.0 {
+                    next_mu[dst] = (wo * next_mu[dst] + grow * mn) / wt;
+                    next_k[dst] = (wo * next_k[dst] + grow * kn) / wt;
+                    next_a[dst] = (wo * next_a[dst] + grow * an) / wt;
+                    next_b[dst] = (wo * next_b[dst] + grow * bn) / wt;
+                }
+                next_p[dst] = wt;
+            } else {
+                next_p[dst] = grow;
+                next_mu[dst] = mn;
+                next_k[dst] = kn;
+                next_a[dst] = an;
+                next_b[dst] = bn;
+            }
+        }
+        next_p[0] = cp_mass;
+        let tot: f64 = next_p.iter().sum();
+        if tot > 0.0 && tot.is_finite() {
+            for p in &mut next_p {
+                *p /= tot;
+            }
+        } else {
+            next_p = [0.0; SHADOW_BOCPD_R_MAX];
+            next_p[0] = 1.0;
+        }
+        self.run_probs = next_p;
+        self.mu = next_mu;
+        self.kappa = next_k;
+        self.alpha = next_a;
+        self.beta = next_b;
+        let cp_prob = if (self.steps as usize) <= self.bocpd_short_window {
+            0.0
+        } else {
+            self.run_probs[..=self.bocpd_short_window]
+                .iter()
+                .sum::<f64>()
+                .clamp(0.0, 1.0)
+        };
+        self.last_cp_prob = cp_prob;
+
+        // 4. 3-action expected-loss selection + dwell hysteresis + fail-closed alarm override.
+        let thresh_log = (1.0 / self.alpha_d).ln().max(1e-6);
+        let e_risk = (e_val.max(1.0).ln() / thresh_log).clamp(0.0, 1.0);
+        let aci_pressure = ((self.alpha_d - self.aci_alpha_t.clamp(0.0, 1.0))
+            / self.alpha_d.max(1e-6))
+        .clamp(0.0, 1.0);
+        let p_ood = (0.55 * e_risk + 0.45 * cp_prob).clamp(0.0, 1.0);
+        let p_drift = ((1.0 - p_ood) * (0.60 * aci_pressure + 0.40 * cp_prob)).clamp(0.0, 1.0);
+        let p_nom = (1.0 - p_ood - p_drift).max(0.0);
+        let psum = p_nom + p_drift + p_ood;
+        let post = if psum > 0.0 {
+            [p_nom / psum, p_drift / psum, p_ood / psum]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        let losses = [
+            0.0 * post[0] + 2.0 * post[1] + 20.0 * post[2],
+            0.5 * post[0] + 0.3 * post[1] + 4.0 * post[2],
+            3.0 * post[0] + 1.5 * post[1] + 0.2 * post[2],
+        ];
+        let actions = [
+            ShadowTrustAction::TrustPolicy,
+            ShadowTrustAction::TightenToConservative,
+            ShadowTrustAction::FallbackSafeStop,
+        ];
+        let mut best = 0usize;
+        for (i, &loss) in losses.iter().enumerate().skip(1) {
+            if loss <= losses[best] {
+                best = i;
+            }
+        }
+        let mut runner = f64::INFINITY;
+        for (i, &loss) in losses.iter().enumerate() {
+            if i != best && loss < runner {
+                runner = loss;
+            }
+        }
+        let margin = (runner - losses[best]).max(0.0);
+        let unconstrained = actions[best];
+
+        let (final_action, hysteresis_held, fail_closed_reason) = if self.alarmed {
+            self.current_action = ShadowTrustAction::FallbackSafeStop;
+            self.deescalate_streak = 0;
+            (
+                ShadowTrustAction::FallbackSafeStop,
+                false,
+                "rank_drift_alarm",
+            )
+        } else if unconstrained >= self.current_action {
+            self.current_action = unconstrained;
+            self.deescalate_streak = 0;
+            (unconstrained, false, "none")
+        } else {
+            self.deescalate_streak += 1;
+            if self.deescalate_streak >= self.min_dwell_ticks {
+                self.current_action = unconstrained;
+                self.deescalate_streak = 0;
+                (unconstrained, false, "none")
+            } else {
+                (self.current_action, true, "none")
+            }
+        };
+
+        match final_action {
+            ShadowTrustAction::TrustPolicy => {}
+            ShadowTrustAction::TightenToConservative => {
+                self.shadow_tighten_count += 1;
+                if self.first_shadow_escalation_step.is_none() {
+                    self.first_shadow_escalation_step = Some(self.steps);
+                }
+            }
+            ShadowTrustAction::FallbackSafeStop => {
+                self.shadow_fallback_count += 1;
+                if self.first_shadow_escalation_step.is_none() {
+                    self.first_shadow_escalation_step = Some(self.steps);
+                }
+            }
+        }
+        let shadow_trusts = final_action == ShadowTrustAction::TrustPolicy;
+        let disagreed = shadow_trusts != legacy_in_support;
+        if disagreed {
+            self.disagreement_count += 1;
+        }
+
+        ShadowTrustObservation {
+            step: self.steps,
+            mahalanobis_sq: d2,
+            legacy_in_support,
+            shadow_action: final_action,
+            unconstrained_action: unconstrained,
+            hysteresis_held,
+            disagreed_with_legacy: disagreed,
+            fail_closed_reason,
+            e_value: e_val,
+            e_plus: self.e_plus,
+            e_minus: self.e_minus,
+            aci_alpha_t: self.aci_alpha_t.clamp(0.0, 1.0),
+            aci_covered,
+            bocpd_changepoint_prob: cp_prob,
+            expected_losses: losses,
+            decision_margin: margin,
+        }
+    }
+
+    /// Execute one [`WorldModelController::step`] untouched and record a shadow trust decision
+    /// on the incoming latent frame. Guaranteed bit-identical to calling `controller.step` alone.
+    pub fn observe_controller_step(
+        &mut self,
+        controller: &mut WorldModelController,
+        frame: Vec<f64>,
+        baseline: VehicleActionCmd,
+    ) -> Result<(ControllerTickOutput, ShadowTrustObservation), WorldModelError> {
+        let step_key = format!("{}:{}", controller.model_id, controller.control_tick);
+        let obs = self.observe_latent(&step_key, &frame);
+        let out = controller.step(frame, baseline)?;
+        Ok((out, obs))
     }
 }
 
@@ -1523,5 +2087,110 @@ mod tests {
         // 3. Cosine similarity stays exact (no overflow/NaN) even at 1e200 and 1e-200 scale.
         assert!((cosine_similarity_vec(&[1e200, 1e200], &[1e200, 1e200]) - 1.0).abs() < 1e-12);
         assert!((cosine_similarity_vec(&[1e-200, 0.0], &[0.0, 1e-200])).abs() < 1e-12);
+    }
+
+    #[test]
+    fn shadow_trust_observer_preserves_bit_identical_controller_actuation_and_detects_shift() {
+        use crate::backend::FrameWindowSpec;
+        use crate::controller::{ShieldLimits, WorldModelController};
+        use frob_weights::xray::{Activation, DenseLayer};
+
+        // Build deterministic 32-sample in-support reference latents (dim = 4).
+        let mut ref_latents = Vec::with_capacity(32);
+        for i in 0..32usize {
+            let a = (i as f64) * 0.13;
+            ref_latents.push(vec![
+                0.2 * a.sin(),
+                0.2 * a.cos(),
+                0.15 * (2.0 * a).sin(),
+                0.15 * (2.0 * a).cos(),
+            ]);
+        }
+        let mut shadow = ShadowTrustObserver::fit(&ref_latents, 0.15, 0.05).unwrap();
+
+        let mk_ctrl = || {
+            let head = DenseLayer {
+                name: "shadow_test_head".to_owned(),
+                weight: Matrix::from_vec(3, 4, vec![0.05; 12]).unwrap(),
+                bias: vec![0.0, 0.0, 0.0],
+                activation: Activation::Linear,
+            };
+            WorldModelController::new(
+                "wm-shadow-test".to_owned(),
+                "w:0000000000000000000000000000000000000000000000000000000000000001".to_owned(),
+                FrameWindowSpec::nexar_default(),
+                1,
+                head,
+                ShieldLimits::default(),
+            )
+            .unwrap()
+        };
+        let mut ctrl_plain = mk_ctrl();
+        let mut ctrl_shadow = mk_ctrl();
+        let baseline = VehicleActionCmd {
+            steer_rad: 0.02,
+            throttle: 0.3,
+            brake: 0.0,
+        };
+
+        // 1. Nominal steps: bit-identical controller output and ShadowTrustAction::TrustPolicy.
+        for t in 0..16usize {
+            let frame = ref_latents[t % ref_latents.len()].clone();
+            let plain_out = ctrl_plain.step(frame.clone(), baseline).unwrap();
+            let (shadow_out, obs) = shadow
+                .observe_controller_step(&mut ctrl_shadow, frame, baseline)
+                .unwrap();
+            assert_eq!(
+                plain_out.command.steer_rad.to_bits(),
+                shadow_out.command.steer_rad.to_bits()
+            );
+            assert_eq!(
+                plain_out.command.throttle.to_bits(),
+                shadow_out.command.throttle.to_bits()
+            );
+            assert_eq!(
+                plain_out.command.brake.to_bits(),
+                shadow_out.command.brake.to_bits()
+            );
+            assert_eq!(plain_out.shield_intervened, shadow_out.shield_intervened);
+            assert_eq!(obs.shadow_action, ShadowTrustAction::TrustPolicy);
+            let json = obs.to_canonical_json().unwrap();
+            let s = std::str::from_utf8(json.as_bytes()).unwrap();
+            assert!(s.contains("\"execution_authorized\":false"));
+            assert!(s.contains("\"reality_scope\":\"no-claim\""));
+        }
+
+        // 2. Inject sustained domain shift: controller actuation remains bit-identical to plain,
+        //    while shadow observer escalates cleanly to FallbackSafeStop.
+        let mut escalated = false;
+        for t in 0..25usize {
+            let shifted = vec![4.0 + 0.05 * (t as f64), -3.5, 2.8, -2.5];
+            let plain_out = ctrl_plain.step(shifted.clone(), baseline).unwrap();
+            let (shadow_out, obs) = shadow
+                .observe_controller_step(&mut ctrl_shadow, shifted, baseline)
+                .unwrap();
+            assert_eq!(
+                plain_out.command.steer_rad.to_bits(),
+                shadow_out.command.steer_rad.to_bits()
+            );
+            assert_eq!(
+                plain_out.command.throttle.to_bits(),
+                shadow_out.command.throttle.to_bits()
+            );
+            assert_eq!(
+                plain_out.command.brake.to_bits(),
+                shadow_out.command.brake.to_bits()
+            );
+            if obs.shadow_action == ShadowTrustAction::FallbackSafeStop {
+                escalated = true;
+            }
+        }
+        assert!(
+            escalated,
+            "shadow observer must escalate on sustained domain shift"
+        );
+        let summary = shadow.summary();
+        assert_eq!(summary.steps, 41);
+        assert!(summary.first_shadow_escalation_step.is_some());
     }
 }

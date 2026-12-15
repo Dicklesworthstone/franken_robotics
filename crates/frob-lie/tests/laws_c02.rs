@@ -10,13 +10,16 @@ pub mod frames;
 #[path = "support/marrow.rs"]
 mod marrow;
 use c02::{Maps, components, fixtures, pose};
+use frob_core::json::{Limits, admit};
 use frob_lie::{
     LieAlgebra, LieError, RotationChart, Se3, Se3Ops, Twist, Vec3, Wrench, reference as r, twist,
 };
 use marrow::TestF32 as F;
+use std::collections::BTreeSet;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 fn push(g: Se3, w: Wrench) -> Wrench {
     if cfg!(feature = "cx-020") {
@@ -421,21 +424,104 @@ fn s6_chart_loop() {
     .unwrap();
 }
 
+// A nightly build can put each unit in build/<crate>/<hash>/out, separate
+// from the test executable. Only Cargo knows which units belong to this
+// build, especially after the suite has run several mutation features.
+#[derive(Debug)]
+struct WitnessInputs {
+    lib: PathBuf,
+    deps: BTreeSet<PathBuf>,
+}
+
+fn witness_inputs(messages: &[u8]) -> Result<WitnessInputs, String> {
+    let mut libs = BTreeSet::new();
+    let mut deps = BTreeSet::new();
+    for line in messages
+        .split(|&byte| byte == b'\n')
+        .filter(|l| !l.is_empty())
+    {
+        let doc = admit(line, &Limits::default()).map_err(|e| format!("Cargo JSON: {e}"))?;
+        let msg = doc.value();
+        if msg.get("reason").and_then(|v| v.as_str()) != Some("compiler-artifact") {
+            continue;
+        }
+        let name = msg
+            .get("target")
+            .and_then(|t| t.get("name"))
+            .and_then(|n| n.as_str());
+        let files = msg
+            .get("filenames")
+            .and_then(|v| v.as_array())
+            .ok_or("artifact lacks filenames")?;
+        for file in files {
+            let path = Path::new(file.as_str().ok_or("non-string artifact path")?);
+            let ext = path.extension().and_then(|s| s.to_str());
+            if matches!(ext, Some("rlib" | "rmeta" | "so" | "dylib" | "dll")) {
+                deps.insert(
+                    path.parent()
+                        .ok_or("artifact without directory")?
+                        .to_owned(),
+                );
+            }
+            if name == Some("frob_lie") && ext == Some("rlib") {
+                libs.insert(path.to_owned());
+            }
+        }
+    }
+    if libs.len() != 1 {
+        return Err(format!(
+            "expected one frob_lie rlib from Cargo, got {libs:?}"
+        ));
+    }
+    Ok(WitnessInputs {
+        lib: libs.pop_first().expect("one rlib"),
+        deps,
+    })
+}
+
+fn build_witness_inputs() -> WitnessInputs {
+    let mut cargo = Command::new("cargo");
+    cargo.current_dir(env!("CARGO_MANIFEST_DIR")).args([
+        "build",
+        "--lib",
+        "-p",
+        "frob-lie",
+        "--offline",
+        "--locked",
+        "-j",
+        "1",
+        "--message-format=json-render-diagnostics",
+    ]);
+    if !cfg!(debug_assertions) {
+        cargo.arg("--release");
+    }
+    // Preserve the production switches activated by C-02's NC aliases.
+    // The remaining defects are local to this integration test.
+    for (name, active) in [
+        ("twist-swap", cfg!(feature = "twist-swap")),
+        ("ad-inverse", cfg!(feature = "ad-inverse")),
+        ("bracket-swap", cfg!(feature = "bracket-swap")),
+        ("coadjoint-inverse", cfg!(feature = "coadjoint-inverse")),
+    ] {
+        if active {
+            cargo.args(["--features", name]);
+        }
+    }
+    let output = cargo
+        .output()
+        .expect("resolve C-02 compiler inputs with Cargo");
+    assert!(
+        output.status.success(),
+        "C-02 dependency build failed ({}): {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    witness_inputs(&output.stdout).expect("resolve C-02 witness artifacts")
+}
+
 fn compile_witness(case: Option<&str>) -> std::process::Output {
-    let exe = std::env::current_exe().unwrap();
-    let deps = exe.parent().unwrap();
-    let lib = std::fs::read_dir(deps)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| {
-            p.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("libfrob_lie-")
-                && p.extension().is_some_and(|s| s == "rlib")
-        })
-        .max_by_key(|p| p.metadata().unwrap().modified().unwrap())
-        .expect("frob-lie test dependency");
+    static INPUTS: OnceLock<WitnessInputs> = OnceLock::new();
+    let inputs = INPUTS.get_or_init(build_witness_inputs);
     let mut cmd = Command::new("rustc");
     cmd.args([
         "--edition=2024",
@@ -445,12 +531,13 @@ fn compile_witness(case: Option<&str>) -> std::process::Output {
         "--emit=llvm-ir",
         "-o",
         "-",
-    ])
-    .arg("-L")
-    .arg(format!("dependency={}", deps.display()))
-    .arg("--extern")
-    .arg(format!("frob_lie={}", lib.display()))
-    .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/c02_frames.rs"));
+    ]);
+    for dir in &inputs.deps {
+        cmd.arg("-L").arg(format!("dependency={}", dir.display()));
+    }
+    cmd.arg("--extern")
+        .arg(format!("frob_lie={}", inputs.lib.display()))
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/c02_frames.rs"));
     if let Some(name) = case {
         cmd.arg("--cfg").arg(name);
     }
@@ -458,7 +545,7 @@ fn compile_witness(case: Option<&str>) -> std::process::Output {
 }
 
 fn positive_ir() -> &'static str {
-    static IR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    static IR: OnceLock<String> = OnceLock::new();
     IR.get_or_init(|| {
         let out = compile_witness(None);
         assert!(
@@ -480,6 +567,38 @@ fn rejected(case: &str, expected: &str, found: &str) {
             && err.contains(expected)
             && err.contains(found),
         "{case} did not give the expected mismatch: {err}"
+    );
+}
+
+#[test]
+fn s7_compiler_artifact_layouts() {
+    let nightly = br#"{"reason":"compiler-artifact","target":{"name":"fs_ga"},"filenames":["debug/build/fs-ga/14/out/libfs_ga-14.rlib","debug/build/fs-ga/14/out/libfs_ga-14.rmeta"]}
+{"reason":"compiler-artifact","target":{"name":"frob_lie"},"filenames":["debug/build/frob-lie/93/out/libfrob_lie-93.rlib"],"fresh":true}
+{"reason":"compiler-message","filenames":["stale/libfrob_lie-other.rlib"]}
+{"reason":"build-finished","success":true}"#;
+    let split = witness_inputs(nightly).unwrap();
+    assert_eq!(
+        split.lib,
+        Path::new("debug/build/frob-lie/93/out/libfrob_lie-93.rlib")
+    );
+    assert_eq!(
+        split.deps,
+        BTreeSet::from([
+            PathBuf::from("debug/build/frob-lie/93/out"),
+            PathBuf::from("debug/build/fs-ga/14/out"),
+        ])
+    );
+    let classic = br#"{"reason":"compiler-artifact","target":{"name":"frob_lie"},"filenames":["debug/deps/libfrob_lie-1.rlib"]}"#;
+    let flat = witness_inputs(classic).unwrap();
+    assert_eq!(flat.lib, Path::new("debug/deps/libfrob_lie-1.rlib"));
+    assert_eq!(flat.deps, BTreeSet::from([PathBuf::from("debug/deps")]));
+    let both = [nightly.as_slice(), classic.as_slice()].join(&b'\n');
+    assert!(witness_inputs(&both).unwrap_err().contains("expected one"));
+    let metadata = br#"{"reason":"compiler-artifact","target":{"name":"frob_lie"},"filenames":["debug/libfrob_lie.rmeta"]}"#;
+    assert!(
+        witness_inputs(metadata)
+            .unwrap_err()
+            .contains("expected one")
     );
 }
 

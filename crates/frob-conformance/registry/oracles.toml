@@ -143,6 +143,15 @@ roles = ["parity:batched-kinematics-dynamics", "referee"]
 family = "frankensim-referee"
 held_out = ""
 
+[[oracle]]
+id = "b3sum"
+posture = "out-of-process"
+pin = { kind = "release", value = "1.8.7", sha256 = "ab1178f7be4356a589f60b02c6b01d7c7a267227a67a91aa0479da139a5ffe8c" }
+admission = { test = "g0:ka_781_key_order_identity", control = "N34-18:writer-no-key-sort", status = "not-admitted", date = "" }
+roles = ["reference:key-order-pair"]
+family = ""
+held_out = ""
+
 [[pin_move]]
 oracle = "mujoco-c-f64"
 from = "3.2.7"

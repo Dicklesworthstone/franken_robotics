@@ -1970,13 +1970,14 @@ fn check_log_line_output(
     };
 
     // Only `gate-record` lines may close a bead (`implement`, `blocked`, `unblocked`, `note` cannot).
+    // Do not treat a non-closing line's session (e.g. an `implement` author) as the closing session.
     if !entry.is_gate_record() {
         return Err(OutputRejection {
             detail: format!(
                 "cited bead-log line `{ts}` has event `{}` (only `gate-record` lines may close a bead)",
                 entry.event
             ),
-            observed_recorded_by: entry.recorded_by.clone(),
+            observed_recorded_by: None,
         });
     }
 
@@ -1992,7 +1993,7 @@ fn check_log_line_output(
                 "cited bead-log line `{ts}` belongs to `{line_bead}`, not `{}`",
                 bead.id
             ),
-            observed_recorded_by: entry.recorded_by.clone(),
+            observed_recorded_by: None,
         });
     }
 

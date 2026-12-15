@@ -1,0 +1,31 @@
+# oracle
+kind = "oracle"
+oracle = "b3sum"
+pin = "1.8.7"
+captured = "2026-12-15"
+script = { path = "tools/oracle/key_order_pair.py", sha256 = "0d232ad8a4210ae189966c4e87e85710e459bb80632ce7f65456337c7e3f7fcf" }
+inputs = [{ path = "registries/formats.toml", sha256 = "dfcabbf074ad87806c3e253a98898a31ec272a04fdf03a68086003ca6424d60c" }]
+units = "32-byte BLAKE3 derive-key digest in lowercase hexadecimal"
+tolerance_note = "KA-781 requires exact canonical bytes and exact identity per schema"
+bytes_sha256 = "a994c41570b8ebc2b951819fc591fca40160445f48704c797e2ec13b1f1a804d"
+status = "active"
+
+[payload]
+tool = "b3sum 1.8.7"
+executable_sha256 = "ab1178f7be4356a589f60b02c6b01d7c7a267227a67a91aa0479da139a5ffe8c"
+canonical = "{\"a\":2,\"b\":1}"
+
+[payload.digests]
+"frob.build/1" = "ff9733b3b6312f5d8b7fefde84a3eebb72308b4d03d8d21021eb519d5843523d"
+"frob.card/1" = "cfd95e9299aa1ea74ea674876e3c8794247ae6fe35463fe8952500b4d712f2d2"
+"frob.cert/1" = "14d69cf44fbf1b002049a19fe96a5177e555b7aa98e8f167494b0af5c5ceb1c7"
+"frob.clearance/1" = "2f8b76200ce554976c07e702381f0e52a137db869691f9ddda4423bfb4d6eb28"
+"frob.design/1" = "d66118da649f667d829721dfcf81fbbfc11d966858aa6079fe850479cfaa8792"
+"frob.energy/1" = "1f7b0c1ed4038d794a14f6c0ee44c7c90fbcac6e48142e58c8c9353102e3970e"
+"frob.mcw/1" = "2e97be43b0e378f2e4c426b8a63f7f9468343b297bc054664d633ed0b5bea75f"
+"frob.mission/1" = "80a9d661021858e1a339ed2570ac96be1f8b356ddb7fe37f3b08a876b1ac5d2e"
+"frob.module/1" = "72fde14f063ae22eb2c7313a051713392cd964284d2183adc8c122ebdda0f633"
+"frob.run/1" = "543007e7ea2c1d5c0399b0d28ca24b9323024eb47c2ee62e4a8077d825ef3838"
+"frob.scene/1" = "277c398905eca67b7cd6fc34f2713509dc043bffb2874411f08261e23a416454"
+"frob.skill/1" = "aa78c23c6b9825f7694c10db839fdaf7ae7c68ee3510caf360a8d8cfe0fb0461"
+"frob.task/1" = "a43e60f56a960f0505443c758ecc01f0ba66b6beb8c39d0e8368588edaf5e1e2"

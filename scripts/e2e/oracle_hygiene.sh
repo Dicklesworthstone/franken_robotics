@@ -21,6 +21,7 @@ if [[ $dry != 1 ]]; then
     mkdir -p "$CARGO_TARGET_DIR"
     frob_disk_preflight "$CARGO_TARGET_DIR" 5
     export RCH_REQUIRE_REMOTE=1 CARGO_BUILD_JOBS=1
+    export FROB_GAUNTLET_RECEIPTS_DIR="$E2E_WORK_DIR/receipts"
 fi
 export FROB_TEST_SEED="$E2E_SEED"
 suite=(cargo test --locked --offline -j 1 --manifest-path "$E2E_REPO_ROOT/Cargo.toml" -p frob-conformance)
@@ -45,7 +46,7 @@ occurrences() {
 planted_trial() {
     local name=$1 test_target=$2 test_case=$3 marker=$4
     e2e_step "$name" "Check the submitted trial against the positive criterion"
-    e2e_cmd --name "$name" -- "${suite[@]}" --test "$test_target" -- "$test_case" --exact --nocapture
+    e2e_cmd --name "$name" -- "${suite[@]}" --test "$test_target" -- "$test_case" --exact --nocapture --format=pretty
     if [[ $dry == 1 ]]; then exit 77; fi
     [[ $E2E_LAST_EXIT == 0 && $(occurrences "1 passed; 0 failed") == 1 ]] || exit 2
     e2e_assert_eq "$name" "$(occurrences "$marker")" 0 --gate "$gate"
@@ -60,7 +61,7 @@ elif e2e_plant parity-as-reality; then
 fi
 
 e2e_step fixtures "Verify fixture metadata, inputs, capture scripts, bytes and pin moves"
-e2e_cmd --name oracle-register -- "${suite[@]}" --test oracle_register -- --nocapture --test-threads=1
+e2e_cmd --name oracle-register -- "${suite[@]}" --test oracle_register -- --nocapture --test-threads=1 --format=pretty
 if [[ $dry != 1 ]]; then
     fixtures="$(number oracle_register: fixtures)"
     e2e_metric pinned_fixtures "$fixtures" fixtures '>=' 3 --gate "$gate"
@@ -84,8 +85,9 @@ e2e_step typing "Require both compile failures and reject promotion before recor
 e2e_cmd --name type-barriers -- "${suite[@]}" --doc -- parity::ParityResult
 if [[ $dry != 1 ]]; then
     e2e_assert_eq compile-fail-pair "$(occurrences '2 passed; 0 failed')" 1 --gate "$gate"
+    e2e_assert_eq compile-fail-exit "$E2E_LAST_EXIT" 0 --gate "$gate"
 fi
-e2e_cmd --name recorder -- "${suite[@]}" --test recorder -- --exact --nocapture \
+e2e_cmd --name recorder -- "${suite[@]}" --test recorder -- --exact --nocapture --format=pretty \
     reality_gate_refuses_parity_evidence hygiene_gate_refuses_a_partial_selection
 if [[ $dry != 1 ]]; then
     e2e_assert_eq recorder-tests "$(occurrences '2 passed; 0 failed')" 1 --gate "$gate"
@@ -116,14 +118,27 @@ e2e_tier g2_parity GATE-GAUNT-05 --mutations
 if [[ $dry == 1 ]]; then exit 77; fi
 e2e_assert_eq tier-exit "$E2E_LAST_EXIT" 0 --gate "$gate"
 e2e_assert_file g2-receipt "$E2E_LAST_RECEIPT" --gate "$gate"
+[[ -f $E2E_LAST_RECEIPT ]] || exit 1
 receipt="${E2E_LAST_RECEIPT##*/}"
 e2e_assert_eq receipt-hash "$(awk '/^receipt: / {n=split($2,a,"/"); print a[n]}' "$E2E_LAST_STDOUT")" "$receipt" --gate "$gate"
 e2e_assert_eq tier "$(e2e_get --file "$E2E_LAST_RECEIPT" /tier)" G2 --gate "$gate"
 e2e_assert_eq gate "$(e2e_get --file "$E2E_LAST_RECEIPT" /gates/0/id)" "$gate" --gate "$gate"
 e2e_assert_eq gate-result "$(e2e_get --file "$E2E_LAST_RECEIPT" /gates/0/line)" pass --gate "$gate"
+# The summary and lint count only negative-control events. A catch belongs
+# to this gate only when the receipt names the right gate and control.
 controls=(NC-0002 NC-0540 NC-0541 NC-0542)
 for i in "${!controls[@]}"; do
-    id="$(e2e_get --file "$E2E_LAST_RECEIPT" "/controls/$i/id")"
-    e2e_assert_eq "control-$i" "$id" "${controls[$i]}" --gate "$gate"
-    e2e_assert_eq "caught-$id" "$(e2e_get --file "$E2E_LAST_RECEIPT" "/controls/$i/outcome")" caught --gate "$gate" --nc "$id"
+    id="${controls[$i]}"
+    actual_id="$(e2e_get --file "$E2E_LAST_RECEIPT" "/controls/$i/id")"
+    actual_gate="$(e2e_get --file "$E2E_LAST_RECEIPT" "/controls/$i/gate")"
+    outcome="$(e2e_get --file "$E2E_LAST_RECEIPT" "/controls/$i/outcome")"
+    observed="$actual_gate $actual_id $outcome"
+    expected="$gate $id caught"
+    tags=(--gate "$gate" --nc "$id" --observed "$observed" --expected "$expected")
+    if [[ $observed == "$expected" ]]; then
+        _e2e_emit_assert "$id" negative-control pass --caught true "${tags[@]}"
+    else
+        _e2e_emit_assert "$id" negative-control fail --caught false "${tags[@]}" \
+            --diff-path "/controls/$i" --diff-observed "$observed" --diff-expected "$expected"
+    fi
 done

@@ -218,12 +218,14 @@ sys.path.insert(0, str(repo / "tools/oracle/design_canon"))
 from blake3_ref import hash_hex
 
 txt = stdout.read_text(encoding="utf-8")
-m_sum = re.findall(r"^doctrine_funding_summary: (.+)$", txt, flags=re.M)
-m_ceil = re.findall(r"^doctrine_ceilings: (.+)$", txt, flags=re.M)
-paths = re.findall(r"^receipt: (.+)$", txt, flags=re.M)
-if len(m_sum) != 1 or len(paths) != 1 or len(m_ceil) != 1:
+m_sum = re.findall(r"(?:^|\.\.\. )doctrine_funding_summary: (.+)$", txt, flags=re.M)
+m_ceil = re.findall(r"(?:^|\.\.\. )doctrine_ceilings: (.+)$", txt, flags=re.M)
+paths = re.findall(r"(?:^|\.\.\. )receipt: (.+)$", txt, flags=re.M)
+# Failing plant assertions echo report.format_summary() a second time in the panic message,
+# so accept repeated identical summary lines while rejecting absent or conflicting summaries.
+if len(set(m_sum)) != 1 or len(paths) != 1 or len(m_ceil) != 1:
     raise SystemExit(
-        f"expected one doctrine_funding_summary, doctrine_ceilings, and receipt, got {len(m_sum)}, {len(m_ceil)}, and {len(paths)}"
+        f"expected one distinct doctrine_funding_summary, doctrine_ceilings, and receipt, got {len(m_sum)} ({len(set(m_sum))} distinct), {len(m_ceil)}, and {len(paths)}"
     )
 
 kv = dict(tok.split("=", 1) for tok in m_sum[0].split() if "=" in tok)
@@ -303,7 +305,7 @@ RECEIPTS_1="${E2E_WORK_DIR}/receipts_run1"
 mkdir -p "${RECEIPTS_1}"
 _in_workspace e2e_cmd --name clean_funding_run1 -- \
   env FROB_LINT_ROOT="${E2E_REPO_ROOT}" FROB_GAUNTLET_RECEIPTS_DIR="${RECEIPTS_1}" \
-  "${CARGO_TEST[@]}" -- d6 d10 d17 --nocapture --test-threads=1
+  "${CARGO_TEST[@]}" -- --nocapture --test-threads=1 d6 d10 d17
 e2e_assert_eq "clean_funding_run1_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-08"
 
 read -r _ms1 _act1 _cap1 _q1 _f6_1 _f10_1 _f17_1 _ev1 _c1 _p1 _sc1 _me1 _ceil1 _ceil2 _ceil3 < <(
@@ -323,7 +325,7 @@ RECEIPTS_2="${E2E_WORK_DIR}/receipts_run2"
 mkdir -p "${RECEIPTS_2}"
 _in_workspace e2e_cmd --name clean_funding_run2 -- \
   env FROB_LINT_ROOT="${E2E_REPO_ROOT}" FROB_GAUNTLET_RECEIPTS_DIR="${RECEIPTS_2}" \
-  "${CARGO_TEST[@]}" -- d6_d10_d17_committed_funding_and_receipt --exact --nocapture
+  "${CARGO_TEST[@]}" -- --exact --nocapture doctrine_funding_tests::d6_d10_d17_committed_funding_and_receipt
 e2e_assert_eq "clean_funding_run2_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-08"
 
 read -r _ms2 _act2 _cap2 _q2 _f6_2 _f10_2 _f17_2 _ev2 _c2 _p2 _sc2 _me2 _ceil1_2 _ceil2_2 _ceil3_2 < <(
@@ -351,7 +353,7 @@ _run_plant() {
   mkdir -p "${rdir}"
   _in_workspace e2e_expect_caught "${plant_name}" --gate "${gate_id}" -- \
     env FROB_LINT_ROOT="${scratch_tree}" FROB_MILESTONE="M0" FROB_GAUNTLET_RECEIPTS_DIR="${rdir}" \
-    "${CARGO_TEST[@]}" -- d6_d10_d17_committed_funding_and_receipt --exact --nocapture
+    "${CARGO_TEST[@]}" -- --exact --nocapture doctrine_funding_tests::d6_d10_d17_committed_funding_and_receipt
 
   local nonzero=0
   if [ "${E2E_LAST_EXIT}" -ne 0 ]; then

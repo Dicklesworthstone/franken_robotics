@@ -101,15 +101,40 @@ expect_rejection _extract_funding_fields "$E2E_WORK_DIR/stdout_hash-mismatch" "$
 expect_rejection _extract_funding_fields "$E2E_WORK_DIR/stdout_clean" "$E2E_WORK_DIR" "$E2E_REPO_ROOT"
 expect_rejection _extract_funding_fields "$E2E_WORK_DIR/stdout_clean" "$receipts" "$E2E_WORK_DIR/tree_five-active-moonshots"
 
+# Verify libtest inline prefix (`test ... ... doctrine_funding_summary:`) AND panic-echoed
+# identical summary line parse cleanly, while conflicting summary lines are rejected.
+sed 's/^doctrine_funding_summary:/test doctrine_funding_tests::d6_d10_d17_committed_funding_and_receipt ... doctrine_funding_summary:/' \
+  "$E2E_WORK_DIR/stdout_clean" > "$E2E_WORK_DIR/stdout_prefixed"
+read -r pms pact pcap pqi pf6 pf10 pf17 pevh pch pph _psc _pme pc1 pc2 pc3 < <(
+  _extract_funding_fields "$E2E_WORK_DIR/stdout_prefixed" "$receipts" "$E2E_REPO_ROOT")
+[[ "$pms" = M0 && "$pact" = 0 && "$pcap" = 4 && "$pqi" = 21 && "$pf6" = 0 && "$pf10" = 0 && "$pf17" = 0 ]]
+[[ "$pevh" = "$evh" && "$pch" = "$ch" && "$pph" = "$ph" && "$pc1" = 13.47 && "$pc2" = 6.67 && "$pc3" = 1.464 ]]
+
+{
+  cat "$E2E_WORK_DIR/stdout_prefixed"
+  grep '^doctrine_funding_summary:' "$E2E_WORK_DIR/stdout_clean"
+} > "$E2E_WORK_DIR/stdout_echoed_panic"
+read -r ems eact _ecap eqi ef6 ef10 ef17 eevh ech eph _esc _eme ec1 ec2 ec3 < <(
+  _extract_funding_fields "$E2E_WORK_DIR/stdout_echoed_panic" "$receipts" "$E2E_REPO_ROOT")
+[[ "$ems" = M0 && "$eact" = 0 && "$eqi" = 21 && "$ef6" = 0 && "$ef10" = 0 && "$ef17" = 0 ]]
+[[ "$eevh" = "$evh" && "$ech" = "$ch" && "$eph" = "$ph" && "$ec1" = 13.47 && "$ec2" = 6.67 && "$ec3" = 1.464 ]]
+
+{
+  cat "$E2E_WORK_DIR/stdout_clean"
+  sed 's/d6_failing=0/d6_failing=1/' "$E2E_WORK_DIR/stdout_clean" | grep '^doctrine_funding_summary:'
+} > "$E2E_WORK_DIR/stdout_conflicting"
+expect_rejection _extract_funding_fields "$E2E_WORK_DIR/stdout_conflicting" "$receipts" "$E2E_REPO_ROOT"
+
 # Static hygiene checks against STD-E2E lib.sh contract and --verify-plants rules.
 SCRIPT_PATH="${E2E_REPO_ROOT}/scripts/e2e/doctrine_funding.sh"
 if grep -E 'e2e_metric.*--(threshold|op|eq)\b' "${SCRIPT_PATH}" >/dev/null; then
   printf 'FAIL: doctrine_funding.sh uses unsupported --threshold/--op/--eq flags on e2e_metric\n' >&2
   exit 1
 fi
+grep -F 'doctrine_funding_tests::d6_d10_d17_committed_funding_and_receipt' "${SCRIPT_PATH}" >/dev/null
 # shellcheck disable=SC2016
 grep -F 'e2e_expect_caught "${plant_name}" --gate "${gate_id}" --' "${SCRIPT_PATH}" >/dev/null
 # shellcheck disable=SC2016
 grep -F 'e2e_assert_eq "${plant_name}:plant_active"' "${SCRIPT_PATH}" >/dev/null
 
-printf 'PASS D-6/D-10/D-17 plants (9), distinct hashes (8), receipt parser cases (5), hygiene checks (3)\n'
+printf 'PASS D-6/D-10/D-17 plants (9), distinct hashes (8), receipt parser cases (8), hygiene checks (4)\n'

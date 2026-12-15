@@ -5,7 +5,7 @@ import { createBatchPredictor, decodeHeads } from '../../web/static/kitchen/bada
 // Count ownership at the ORT boundary; these are lifecycle tests, not WebGPU
 // numerical-parity tests or evidence of a trained checkpoint running.
 function runtime(hooks = {}) {
-  const tensors = [], sessions = [], loads = [], runs = [];
+  const tensors = [], sessions = [], loads = [], runs = [], progress = [];
   class Tensor {
     constructor(type, data, dims) {
       hooks.construct?.(type, data, dims);
@@ -65,8 +65,8 @@ function runtime(hooks = {}) {
   };
   return {
     ort, blake3,
-    predict: createBatchPredictor(ort, graphBytes, blake3),
-    tensors, sessions, loads, runs,
+    predict: createBatchPredictor(ort, graphBytes, blake3, (packet) => progress.push(packet)),
+    tensors, sessions, loads, runs, progress,
     clean() {
       assert.ok(tensors.every((tensor) => tensor.disposals === 1), 'all tensors must be disposed');
       assert.ok(sessions.every((session) => session.releases === 1), 'all sessions must be released');
@@ -112,6 +112,11 @@ test('a complete shared pass preserves each camera output and releases every ORT
   assert.equal(rt.sessions.length, 42);
   assert.equal(rt.runs.length, 84);
   assert.deepEqual(rt.loads, ['stem.onnx', ...Array.from({ length: 40 }, (_, i) => 'layer-' + i + '.onnx'), 'heads.onnx']);
+  assert.deepEqual(rt.progress[0], { type: 'checkpoint_progress', phase: 'inference', stage: 'batch-start' });
+  assert.deepEqual(rt.progress.at(-1), { type: 'checkpoint_progress', phase: 'inference', stage: 'batch-end' });
+  for (const stage of ['graph-read', 'session-create', 'release'])
+    assert.deepEqual(rt.progress.filter((p) => p.stage === stage).map((p) => p.graph), rt.loads);
+  assert.equal(rt.progress.filter((p) => p.stage === 'run').length, 84);
   for (const [i, sample] of [first, second].entries()) {
     const value = Math.fround((sample.frames[0].rgb[0] / 255 - 0.485) / 0.229);
     const expected = decodeHeads(headValues(value), Math.fround(sample.frames[0].speed), sample.previous);
@@ -175,14 +180,17 @@ test('a failed prefetch waits for pending inference and session release before r
   );
   await nextTurn();
   const duringInference = { started, settled };
+  assert.equal(rt.progress.some((p) => p.stage === 'batch-end'), false);
   infer.resolve();
   await nextTurn();
   const duringRelease = { releasing, settled };
+  assert.equal(rt.progress.some((p) => p.stage === 'batch-end'), false);
   release.resolve();
   const error = await observed;
   assert.deepEqual(duringInference, { started: true, settled: false });
   assert.deepEqual(duringRelease, { releasing: true, settled: false });
   assert.match(error.message, /prefetch evicted/);
+  assert.equal(rt.progress.at(-1).stage, 'batch-end');
   rt.clean();
 });
 
@@ -204,10 +212,12 @@ test('a layer failure drains a pending graph read and takes deterministic error 
   );
   await nextTurn();
   const beforeDrain = settled;
+  assert.equal(rt.progress.some((p) => p.stage === 'batch-end'), false);
   prefetch.resolve();
   const error = await observed;
   assert.equal(beforeDrain, false);
   assert.equal(error.message, 'inference failed');
+  assert.equal(rt.progress.at(-1).stage, 'batch-end');
   rt.clean();
 });
 
@@ -267,4 +277,40 @@ test('a synchronously throwing graph reader also drains the started inference', 
   assert.deepEqual(beforeDrain, { started: true, settled: false });
   assert.equal(error.message, 'synchronous graph failure');
   rt.clean();
+});
+
+test('a stalled operation sends no artificial progress and cancellation waits for its drain', async () => {
+  for (const [hook, stage] of [
+    ['load', 'graph-read'], ['create', 'session-create'], ['run', 'run'],
+    ['read', 'readback'], ['release', 'release'],
+  ]) {
+    const pending = deferred(), sample = clip();
+    let reached = false, settled = false;
+    const rt = runtime({
+      async [hook]() {
+        if (reached) return;
+        reached = true;
+        await pending.promise;
+      },
+    });
+    const prediction = rt.predict([sample]).finally(() => { settled = true; });
+    try {
+      await nextTurn();
+      assert.equal(reached, true, hook + ' reached the controlled stall');
+      assert.ok(rt.progress.some((p) => p.stage === stage), hook + ' reported its operation');
+      const count = rt.progress.length;
+      await nextTurn();
+      assert.equal(rt.progress.length, count, hook + ' must not emit a heartbeat');
+      sample.active = false;
+      await nextTurn();
+      assert.equal(settled, false, hook + ' still owns its pending operation');
+      assert.equal(rt.progress.some((p) => p.stage === 'batch-end'), false);
+    } finally {
+      sample.active = false;
+      pending.resolve();
+    }
+    assert.deepEqual(await prediction, [undefined]);
+    assert.equal(rt.progress.at(-1).stage, 'batch-end');
+    rt.clean();
+  }
 });

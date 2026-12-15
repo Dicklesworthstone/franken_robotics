@@ -568,6 +568,8 @@ pub enum SurgicalOperator {
 }
 
 type TensorDeltas = BTreeMap<String, (Vec<usize>, TensorDtype, Vec<f64>)>;
+/// Per tensor: its shape, dtype and the borrowed deltas each stacked edit contributes, keyed by edit index.
+type TensorEntryRefs<'a> = BTreeMap<String, (Vec<usize>, TensorDtype, Vec<(usize, &'a [f64])>)>;
 
 /// Maximum ordered lineage in a measured edit file (UWSP-01).
 pub const MAX_PATCH_MEMBERS: usize = 1024;
@@ -2165,8 +2167,7 @@ pub fn audit_patch_stack_interference(
     patches: &[WeightPatch],
     bank: Option<&AnchorBank>,
 ) -> Result<StackInterferenceReport, WeightsError> {
-    let mut tensor_entries: BTreeMap<String, (Vec<usize>, TensorDtype, Vec<(usize, &[f64])>)> =
-        BTreeMap::new();
+    let mut tensor_entries: TensorEntryRefs<'_> = BTreeMap::new();
     let mut seen_appends: BTreeSet<String> = BTreeSet::new();
     let mut appended_slot_collisions: BTreeSet<String> = BTreeSet::new();
 

@@ -47,8 +47,13 @@ export class WorldWorkerFleet implements WorldPhysics {
   constructor(workerUrl: string, worldUrl: string, models: Record<string, WorldRobotModel>, fixtures: FixtureTwinAsset | null = null,
     options: WorldFleetOptions = {}) {
     this.worker = new Worker(workerUrl, { type: "module", name: "frankensim-world" });
-    this.worker.onerror = event => { this.workerError = event.message || "The world worker failed to load"; };
+    this.worker.onerror = event => {
+      event.preventDefault();
+      this.failWorker(event.message || "The world worker failed to load");
+    };
+    this.worker.onmessageerror = () => this.failWorker("The world worker reply could not be read");
     this.worker.onmessage = (e: MessageEvent<WorldWorkerReply>) => {
+      if (this.workerError !== null) return;
       const m = e.data;
       if (m.type !== "ready" && m.generation !== undefined && m.generation !== this.generation) return;
       if (m.type === "ready") {
@@ -61,12 +66,11 @@ export class WorldWorkerFleet implements WorldPhysics {
           this.acked = m.seq;
           this.droppedS += m.droppedS ?? 0;
         }
-        if (m.generation === undefined) this.workerError = m.message;
+        if (m.generation === undefined) this.failWorker(m.message);
         else this.stepError = m.message;
       }
       else {
         if (m.seq <= this.acked) return;
-        this.workerError = null;
         this.stepError = null;
         this.acked = m.seq;
         this.lastStepMs = m.stepMs;
@@ -81,6 +85,16 @@ export class WorldWorkerFleet implements WorldPhysics {
       }
     };
     this.worker.postMessage({ type: "init", url: worldUrl, models, fixtures, options } satisfies WorldWorkerRequest);
+  }
+
+  private failWorker(message: string) {
+    this.workerError ??= message;
+    this.ready = false;
+    this.worker.terminate();
+  }
+
+  private requireWorker() {
+    if (this.workerError !== null) throw new Error("FrankenSim world worker stopped: " + this.workerError);
   }
 
   has(id: string): boolean {
@@ -129,11 +143,13 @@ export class WorldWorkerFleet implements WorldPhysics {
   }
 
   room(): number {
+    this.requireWorker();
     // Before the world is loaded the robots are on the planar mechanics, which keep any pace.
     return this.ready ? Math.max(0, MAX_IN_FLIGHT - (this.seq - this.acked)) : Infinity;
   }
 
   step(dt: number, moving?: readonly FixtureMotion[]) {
+    this.requireWorker();
     // Until the world is loaded the robots stay on the planar mechanics; its clock starts with the first tick sent.
     if (!(dt > 0) || !this.ready) return;
     if (this.seq - this.acked >= MAX_IN_FLIGHT) {
@@ -169,6 +185,7 @@ export class WorldWorkerFleet implements WorldPhysics {
   }
 
   reset() {
+    this.requireWorker();
     this.generation++;
     this.stepError = null;
     this.worker.postMessage({ type: "reset", generation: this.generation } satisfies WorldWorkerRequest);

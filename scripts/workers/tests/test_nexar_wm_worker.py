@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 
@@ -43,6 +44,44 @@ def npy_bytes(values, shape):
         + encoded
         + struct.pack("<" + "d" * len(values), *values)
     )
+
+
+class WorkerDeviceTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("frob_device_test", WORKER)
+        self.worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.worker)
+
+    def test_auto_prefers_cuda_then_mps_then_cpu_and_honors_explicit_device(self):
+        for cuda, mps, expected in [(True, True, "cuda"), (False, True, "mps"), (False, False, "cpu")]:
+            torch = SimpleNamespace(
+                cuda=SimpleNamespace(is_available=lambda: cuda),
+                backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: mps)),
+            )
+            with self.subTest(cuda=cuda, mps=mps), mock.patch.dict(sys.modules, {"torch": torch}):
+                self.assertEqual(self.worker._resolve_device("auto"), expected)
+        with mock.patch.dict(sys.modules, {"torch": None}):
+            for device in ("cpu", "mps", "cuda", "cuda:3"):
+                self.assertEqual(self.worker._resolve_device(device), device)
+
+    def test_description_reports_loaded_parameter_or_buffer_device_and_synthetic_cpu(self):
+        with tempfile.TemporaryDirectory(prefix="frob-wm-device-") as scratch:
+            session = self.worker.WorkerSession("nexar-hf", "", "auto", 16, scratch)
+            for device, has_parameter in [("cpu", True), ("mps:0", True), ("cuda:3", True), ("cuda:2", False)]:
+                tensor = SimpleNamespace(device=device)
+                model = SimpleNamespace(
+                    config=SimpleNamespace(model_type="badas3"),
+                    parameters=lambda: iter([tensor] if has_parameter else []),
+                    buffers=lambda: iter([] if has_parameter else [tensor]),
+                )
+                session._model = model
+                with self.subTest(device=device, has_parameter=has_parameter), mock.patch.object(
+                    self.worker, "_describe_badas3", return_value={"model_type": "badas3"}
+                ):
+                    self.assertEqual(session.describe()["device"], device)
+            self.assertEqual(self.worker._model_device(SimpleNamespace(), "cpu"), "cpu")
+            synthetic = self.worker.WorkerSession("synthetic", "", "cuda:3", 16, scratch)
+            self.assertEqual(synthetic.describe()["device"], "cpu")
 
 
 @unittest.skipUnless(importlib.util.find_spec("torch"), "requires PyTorch")
@@ -248,6 +287,7 @@ class WorkerProtocolTests(unittest.TestCase):
         description = self.request(proc, self.job("describe", "describe-1"))
         self.assertEqual(description["status"], "ok")
         self.assertEqual(description["model_mode"], "synthetic")
+        self.assertEqual(description["description"]["device"], "cpu")
         self.assertEqual(description["outputs"], [])
         self.assertIn("heads", description["description"])
         first = self.request(proc, self.job())
@@ -255,6 +295,7 @@ class WorkerProtocolTests(unittest.TestCase):
         for response in (first, second):
             self.assertEqual(response["status"], "ok")
             self.assertEqual(response["model_mode"], "synthetic")
+            self.assertEqual(response["device"], "cpu")
             self.assertIsNone(proc.poll())
             self.assertGreater(response["speed_mps"], 0)
             self.assertGreaterEqual(response["collision_risk"], 0)

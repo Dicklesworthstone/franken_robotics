@@ -140,14 +140,22 @@ fn contract_toml_parses_strictly_and_matches_manifest_features() {
         .expect("[[gate]] blocks in frob-conformance/contract.toml must validate");
     assert_eq!(
         decls.len(),
-        15,
-        "frob-conformance/contract.toml must declare the 4 Gauntlet gates and 11 pre-registered Skeleton gates"
+        23,
+        "frob-conformance/contract.toml must declare the 12 Gauntlet gates (N38b-23) and 11 pre-registered Skeleton gates"
     );
     for expected in [
         "GATE-GAUNT-01",
+        "GATE-GAUNT-02",
+        "GATE-GAUNT-03",
+        "GATE-GAUNT-04",
         "GATE-GAUNT-05",
+        "GATE-GAUNT-06",
+        "GATE-GAUNT-07",
         "GATE-GAUNT-08",
+        "GATE-GAUNT-09",
         "GATE-GAUNT-10",
+        "GATE-GAUNT-11",
+        "GATE-FID-09",
         "GATE-SKEL-01",
         "GATE-SKEL-02",
         "GATE-SKEL-03",

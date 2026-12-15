@@ -76,6 +76,22 @@ parsed = tomllib.loads(updated)
 row = next(g for g in parsed["gate"] if g["id"] == "GATE-GAUNT-10")
 assert row["controls"] == [], "failed to empty GATE-GAUNT-10 controls"
 gp.write_text(updated, encoding="utf-8")
+
+# Also detach GATE-GAUNT-10's controls in scratch controls.toml so the plant isolates
+# `not-eligible: GATE-GAUNT-10` without unrelated `one-way-link` noise.
+cp = root / "crates/frob-conformance/registry/controls.toml"
+ctxt = cp.read_text(encoding="utf-8")
+blocks = re.split(r'(?m)(?=^\[\[control\]\]\n)', ctxt)
+kept = [
+    b for b in blocks
+    if not (b.startswith("[[control]]\n") and 'gate = ["GATE-GAUNT-10"]' in b)
+]
+updated_c = "".join(kept)
+parsed_c = tomllib.loads(updated_c)
+assert not any(
+    "GATE-GAUNT-10" in c.get("gate", []) for c in parsed_c.get("control", [])
+), "failed to detach GATE-GAUNT-10 controls in scratch controls.toml"
+cp.write_text(updated_c, encoding="utf-8")
 PY
 }
 

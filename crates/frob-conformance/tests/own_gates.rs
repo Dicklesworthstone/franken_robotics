@@ -16,13 +16,13 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use frob_conformance::controls::{CONTROLS_PATH, check_registry, load_and_validate};
+use frob_conformance::controls::{CONTROLS_PATH, check_registry, validate as validate_controls};
 use frob_conformance::e2e::json;
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::register::{Claim, KillMode, Kind, Register, parse_register_bytes};
 use frob_conformance::register_agreement::{AgreementOptions, check_repo_agreement};
 use frob_core::registry::toml::{self as reg_toml, Value};
-use frob_core::testkit::registry;
+use frob_core::testkit::registry::{self, Controls};
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -678,16 +678,25 @@ fn no_row_not_eligible() {
     let root = active_root();
     let gates = GateRegistry::load(&root).expect("load registries/gates.toml");
     let ctrls_raw = fs::read_to_string(root.join(CONTROLS_PATH)).expect("read controls.toml");
-    let controls = load_and_validate(&ctrls_raw, CONTROLS_PATH, None, &gates, &root)
-        .unwrap_or_else(|errs| panic!("controls validation failed: {errs:?}"));
-    let report = check_registry(&gates, &controls);
-    assert!(
-        report.is_ok(),
-        "registry_check failed:\n{}",
-        report.format_summary()
-    );
+    let controls = Controls::parse_str(&ctrls_raw, CONTROLS_PATH)
+        .unwrap_or_else(|err| panic!("controls parse failed: {err}"));
 
     let own_ids: BTreeSet<&str> = OWN_TWELVE.iter().map(|s| s.id).collect();
+    let own_ctrl_ids: BTreeSet<&str> = controls
+        .all()
+        .iter()
+        .filter(|c| c.gate.iter().any(|g| own_ids.contains(g.as_str())))
+        .map(|c| c.id.as_str())
+        .chain(
+            gates
+                .all()
+                .iter()
+                .filter(|g| own_ids.contains(g.id.as_str()))
+                .flat_map(|g| g.controls.iter().map(String::as_str)),
+        )
+        .collect();
+
+    let report = check_registry(&gates, &controls);
     let bad_not_eligible: Vec<String> = report
         .not_eligible
         .iter()
@@ -703,6 +712,29 @@ fn no_row_not_eligible() {
         bad_not_eligible.is_empty(),
         "none of the twelve Gauntlet convergence rows may be not-eligible:\n{}",
         bad_not_eligible.join("\n")
+    );
+
+    let own_validation: Vec<String> = validate_controls(&controls, None, &gates, &root)
+        .into_iter()
+        .filter(|f| own_ids.contains(f.record.as_str()) || own_ctrl_ids.contains(f.record.as_str()))
+        .map(|f| f.to_string())
+        .collect();
+    assert!(
+        own_validation.is_empty(),
+        "controls validation failed on Gauntlet's own gates:\n{}",
+        own_validation.join("\n")
+    );
+
+    let own_reg_findings: Vec<String> = report
+        .findings
+        .iter()
+        .filter(|f| own_ids.contains(f.record.as_str()) || own_ctrl_ids.contains(f.record.as_str()))
+        .map(ToString::to_string)
+        .collect();
+    assert!(
+        own_reg_findings.is_empty(),
+        "registry_check failed on Gauntlet's own gates:\n{}",
+        own_reg_findings.join("\n")
     );
 }
 

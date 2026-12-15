@@ -295,28 +295,10 @@ frob_disk_preflight "${E2E_WORK_DIR}" "1"
 CARGO_TEST=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" -p frob-conformance --test g0_doctrine)
 
 # ---------------------------------------------------------------------------
-# Step 1: Run all three test families (d6, d10, d17) on the committed registries
+# Step 1: Run all three test families (`d6 d10 d17`) on the committed registries
+#         (honoring E2E_PLANT_FAILURE override if set) and verify Run 2 (D0)
 # ---------------------------------------------------------------------------
-e2e_step "clean_d6_unit" "Run D-6 unit & committed registry checks"
-_in_workspace e2e_cmd --name clean_d6_unit -- \
-  "${CARGO_TEST[@]}" -- d6 --nocapture --test-threads=1
-e2e_assert_eq "clean_d6_unit_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-08"
-
-e2e_step "clean_d10_unit" "Run D-10 unit, ceiling & pilot register checks"
-_in_workspace e2e_cmd --name clean_d10_unit -- \
-  "${CARGO_TEST[@]}" -- d10 --nocapture --test-threads=1
-e2e_assert_eq "clean_d10_unit_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-08"
-
-e2e_step "clean_d17_unit" "Run D-17 generic comparator & tie-ships-generic checks"
-_in_workspace e2e_cmd --name clean_d17_unit -- \
-  "${CARGO_TEST[@]}" -- d17 --nocapture --test-threads=1
-e2e_assert_eq "clean_d17_unit_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-09"
-
-# ---------------------------------------------------------------------------
-# Step 2: Two clean committed-tree receipt runs (D0 repeatability + metrics;
-#         honors E2E_PLANT_FAILURE override if set)
-# ---------------------------------------------------------------------------
-e2e_step "clean_funding_run1" "Committed registries receipt check (run 1)"
+e2e_step "clean_funding_run1" "Run g0_doctrine -- d6 d10 d17 on committed registries (run 1)"
 RUN_ROOT="${E2E_REPO_ROOT}"
 ACTIVE_PLANT=""
 for _p in five-active-moonshots frontier-empty-pilot unknown-pilot-id \
@@ -335,11 +317,11 @@ mkdir -p "${RECEIPTS_1}"
 if [ -n "${ACTIVE_PLANT}" ]; then
   _in_workspace e2e_cmd --name clean_funding_run1 --expect-exit "0,101" -- \
     env FROB_LINT_ROOT="${RUN_ROOT}" FROB_MILESTONE="M0" FROB_GAUNTLET_RECEIPTS_DIR="${RECEIPTS_1}" \
-    "${CARGO_TEST[@]}" -- d6_d10_d17_committed_funding_and_receipt --exact --nocapture
+    "${CARGO_TEST[@]}" -- d6 d10 d17 --nocapture --test-threads=1
 else
   _in_workspace e2e_cmd --name clean_funding_run1 -- \
     env FROB_LINT_ROOT="${RUN_ROOT}" FROB_GAUNTLET_RECEIPTS_DIR="${RECEIPTS_1}" \
-    "${CARGO_TEST[@]}" -- d6_d10_d17_committed_funding_and_receipt --exact --nocapture
+    "${CARGO_TEST[@]}" -- d6 d10 d17 --nocapture --test-threads=1
 fi
 e2e_assert_eq "clean_funding_run1_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-08"
 

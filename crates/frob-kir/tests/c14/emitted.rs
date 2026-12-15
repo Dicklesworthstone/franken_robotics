@@ -6,7 +6,6 @@ use frob_kir::emit::emit_rust;
 use frob_kir::ir::Program;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;

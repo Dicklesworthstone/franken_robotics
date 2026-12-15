@@ -374,8 +374,11 @@ fn hygiene_gate_refuses_a_partial_selection() {
     let repo = ScratchRepo::new("partial-hygiene", &["session:s1"]);
     let gate = "GATE-GAUNT-05";
     let gates = repo.write_gates(
-        &std_gate_toml(gate, "known-answer", CLAIM_A, "\"NC-0001\", \"NC-0002\"")
-            .replace("G1:host", "G2:host"),
+        &std_gate_toml(gate, "known-answer", CLAIM_A, "\"NC-0001\", \"NC-0002\"").replacen(
+            "tier = [\"G1:host\"]",
+            "tier = [\"G2:host\"]\nrecurring = true",
+            1,
+        ),
     );
     repo.write_controls(&std_controls_two().replace("GATE-TEST-01", gate));
     let before = fs::read(&gates).unwrap();

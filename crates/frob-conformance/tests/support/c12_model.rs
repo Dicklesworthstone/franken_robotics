@@ -1069,14 +1069,9 @@ fn has_directed_cycle(adj: &BTreeMap<usize, BTreeSet<usize>>) -> bool {
         state.insert(u, 1);
         if let Some(nbrs) = adj.get(&u) {
             for &v in nbrs {
-                match state.get(&v).copied().unwrap_or(0) {
-                    1 => return true,
-                    0 => {
-                        if dfs(v, adj, state) {
-                            return true;
-                        }
-                    }
-                    _ => {}
+                let st = state.get(&v).copied().unwrap_or(0);
+                if st == 1 || (st == 0 && dfs(v, adj, state)) {
+                    return true;
                 }
             }
         }
@@ -1413,7 +1408,6 @@ pub fn random_design_term(rng: &mut SplitMix64, max_depth: usize, tag: usize) ->
 
 /// Exact symbolic polynomial verification of `T-15` transformer law (`e1*f1 + e2*f2 = 0`)
 /// and gyrator law (`e1*f1 + e2*f2 = 0`) via `frob_cert::kinds::poly_identity::verify_identity`.
-#[must_use]
 pub fn verify_two_port_polynomial_checked(
     is_gyrator: bool,
     plus_sign_bug: bool,

@@ -1368,19 +1368,17 @@ impl KirEGraph {
                 for &node in &cls.nodes {
                     let mut cost = node.op_cost();
                     let mut valid = true;
-                    for child_opt in node.children() {
-                        if let Some(ch) = child_opt {
-                            let r = self.uf.find_const(ch);
-                            if r == cid {
-                                valid = false;
-                                break;
-                            }
-                            if let Some(&(cc, _)) = best.get(&r) {
-                                cost = cost.saturating_add(cc);
-                            } else {
-                                valid = false;
-                                break;
-                            }
+                    for ch in node.children().into_iter().flatten() {
+                        let r = self.uf.find_const(ch);
+                        if r == cid {
+                            valid = false;
+                            break;
+                        }
+                        if let Some(&(cc, _)) = best.get(&r) {
+                            cost = cost.saturating_add(cc);
+                        } else {
+                            valid = false;
+                            break;
                         }
                     }
                     if !valid {

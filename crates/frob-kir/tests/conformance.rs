@@ -11,6 +11,7 @@ use frob_kir::dialect_lint::{
 
 const CONTRACT_MD: &str = include_str!("../CONTRACT.md");
 const CONTRACT_TOML: &str = include_str!("../contract.toml");
+const CARGO_TOML: &str = include_str!("../Cargo.toml");
 const REQUIRED_SECTIONS: &[&str] = &[
     "Purpose",
     "Inputs",
@@ -94,7 +95,30 @@ fn contract_toml_validates_against_strict_toml_and_refusal_registry() {
     );
     safe.finish().unwrap();
     let mut features = Fields::new(top.require_table("features").unwrap(), "features");
-    for name in ["conformance", "skip-sum-dim-check"] {
+    let mut manifest_features: Vec<&str> = Vec::new();
+    let mut in_features = false;
+    for line in CARGO_TOML.lines() {
+        let s = line.trim();
+        if s.starts_with('[') {
+            in_features = s == "[features]";
+            continue;
+        }
+        if !in_features || s.is_empty() || s.starts_with('#') {
+            continue;
+        }
+        if let Some((feat, _)) = s.split_once('=') {
+            let name = feat.trim().trim_matches('"');
+            if name != "default" {
+                manifest_features.push(name);
+            }
+        }
+    }
+    assert!(
+        manifest_features.contains(&"conformance")
+            && manifest_features.contains(&"skip-sum-dim-check"),
+        "frob-kir Cargo.toml must declare core conformance features"
+    );
+    for name in manifest_features {
         let mut feature = Fields::new(features.require_table(name).unwrap(), name);
         assert_eq!(feature.require_str("tier").unwrap(), "S");
         assert!(feature.require_bool("dev_only").unwrap());

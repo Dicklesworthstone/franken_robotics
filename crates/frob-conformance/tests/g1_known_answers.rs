@@ -12,9 +12,14 @@ use frob_conformance::tiers::{builtins, tier_main};
 
 #[path = "support/c01.rs"]
 pub mod c01;
+#[path = "support/c05.rs"]
+pub mod c05;
 
 fn main() -> ExitCode {
-    match builtins::g1_table().and_then(c01::extend) {
+    match builtins::g1_table()
+        .and_then(c01::extend)
+        .and_then(c05::extend)
+    {
         Ok(table) => tier_main(&table),
         Err(err) => {
             let _ = writeln!(io::stderr(), "g1_known_answers table error: {err}");

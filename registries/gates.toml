@@ -1032,7 +1032,7 @@ section = "13.10"
 threshold = "All laws pass on 10⁶ cases each: at most 64 ulp in `f64`; at most 16 ulp in `f32` for single operations. T-01, T-03, T-04 certified (GATE-LEMMA-00)."
 milestone = "M0"
 tier = ["G0:host", "G3:host"]
-controls = ["NC-0454", "NC-0455", "NC-0456", "NC-0464", "NC-0465", "NC-0466", "NC-0468", "NC-0469", "NC-0470"]
+controls = ["NC-0454", "NC-0455", "NC-0456", "NC-0464", "NC-0465", "NC-0466", "NC-0468", "NC-0469", "NC-0470", "NC-0471", "NC-0472", "NC-0475", "NC-0476"]
 
 [[gate.part]]
 milestone = "M0"
@@ -1481,7 +1481,7 @@ section = "16.17"
 threshold = "Pendulum period within 10⁻⁶ relative at h = 1 ms; symmetric-top precession within 10⁻⁴; free-flight momentum conserved to 10⁻¹² relative over 10⁶ steps on the variational lane; ballistic invariants of C-04."
 milestone = "M1"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0473", "NC-0474"]
 
 [[gate.part]]
 milestone = "M1"

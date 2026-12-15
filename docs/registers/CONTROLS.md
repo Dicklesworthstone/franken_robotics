@@ -70,5 +70,11 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0468 | KA-039 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-lie::tests::laws_c01::s4_universal_is_product |
 | NC-0469 | GATE-MARROW-01 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-lie::tests::laws_c01::s3_subgroup_composition |
 | NC-0470 | KA-039 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-lie::tests::laws_c01::t11_certificate_roundtrip |
+| NC-0471 | KA-052 | GATE-MARROW-01 | mutation | M0 | runnable | — | frob-lie::tests::laws_c05::s1_cayley_orthogonal_exact |
+| NC-0472 | KA-053 | GATE-MARROW-01 | mutation | M0 | runnable | — | frob-lie::tests::laws_c05::s9_membership_residual |
+| NC-0473 | KA-054 | GATE-KIN-01 | mutation | M1 | runnable | — | frob-lie::tests::laws_c05::s10_free_flight |
+| NC-0474 | KA-054 | GATE-KIN-01 | mutation | M1 | runnable | — | frob-lie::tests::laws_c05::s10_free_flight |
+| NC-0475 | CX-025 | GATE-MARROW-01 | mutation | M0 | runnable | — | frob-lie::tests::laws_c05::s7_cayley_angle |
+| NC-0476 | KA-052 | GATE-MARROW-01 | mutation | M0 | runnable | — | frob-lie::tests::laws_c05::s8_admission_bound |
 
-Summary: 65 controls (obligation: 37, runnable: 28; history records: 0).
+Summary: 71 controls (obligation: 37, runnable: 34; history records: 0).

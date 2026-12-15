@@ -52,6 +52,13 @@ nc-0459 = ["conformance"]
 nc-0460 = ["twist-swap"]
 nc-0461 = ["bracket-swap"]
 nc-0462 = ["conformance"]
+# C-05. Isolated by scripts/e2e/spec_c05.sh.
+nc-0471 = ["conformance"]
+nc-0472 = ["conformance"]
+nc-0473 = ["conformance"]
+nc-0474 = ["conformance"]
+cx-025 = ["conformance"]
+nc-0476 = ["conformance"]
 
 [lints]
 workspace = true

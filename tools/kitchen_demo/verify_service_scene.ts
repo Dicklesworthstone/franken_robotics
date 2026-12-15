@@ -407,6 +407,7 @@ try {
       thumbGapM: number;
     } | null;
     jointMargins: { hand: string; active: boolean; minMarginRad: number; limitingJoint: string } | null;
+    hasTarget: boolean;
     errorMm: number | null;
     accepted: number | null;
     blocking: unknown;
@@ -536,6 +537,7 @@ try {
             selectedHand: dryAssign.selectedHand ?? null,
             contactPair: pads,
             jointMargins: jm,
+            hasTarget: Array.isArray(dryAssign.target),
             errorMm: typeof dryAssign.gripErrorM === "number" ? +(dryAssign.gripErrorM * 1000).toFixed(2) : null,
             accepted: typeof dryAssign.accepted === "number" ? dryAssign.accepted : null,
             blocking: dryAssign.blocking ?? null,
@@ -806,12 +808,17 @@ try {
     assert(dryCustodyChanges.at(-1)?.at === "pasta" && dryCustodyChanges.at(-1)?.holder === null,
       "dry-pasta custody trace must end released at pasta");
     assert(drySamples.length > 0, "Expected measured dry assignment samples");
-    for (const sample of drySamples) {
-      if (final.robotIds.includes(sample.worker)) {
-        assert(sample.selectedHand !== null, "Robot dry sample must record selectedHand");
-        assert(sample.jointMargins !== null, "Robot dry sample must record jointMargins");
-        assert(sample.errorMm !== null, "Robot dry sample must record wrist error in mm");
+    const robotDrySamples = drySamples.filter((s) => final.robotIds.includes(s.worker));
+    for (const sample of robotDrySamples) {
+      assert(sample.selectedHand !== null, "Robot dry sample must record selectedHand");
+      assert(sample.jointMargins !== null, "Robot dry sample must record jointMargins");
+      if (sample.hasTarget) {
+        assert(sample.errorMm !== null, "Robot dry sample with an active reach target must record wrist error in mm");
       }
+    }
+    if (robotDrySamples.length > 0) {
+      assert(robotDrySamples.some((s) => s.errorMm !== null),
+        "Robot dry trace must record measured wrist error in mm");
     }
     if (values["fourth-optimus"]) {
       assert(beansCompleted?.worker === "chef-line",

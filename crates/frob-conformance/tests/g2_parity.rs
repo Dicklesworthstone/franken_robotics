@@ -11,9 +11,14 @@ use frob_conformance::tiers::{builtins, tier_main};
 
 #[path = "support/c14.rs"]
 pub mod c14;
+#[path = "support/ka_doctrine.rs"]
+pub mod ka_doctrine;
 
 fn main() -> ExitCode {
-    match builtins::g2_table().and_then(c14::extend) {
+    match builtins::g2_table()
+        .and_then(c14::extend)
+        .and_then(ka_doctrine::extend)
+    {
         Ok(table) => tier_main(&table),
         Err(err) => {
             let _ = writeln!(io::stderr(), "g2_parity table error: {err}");

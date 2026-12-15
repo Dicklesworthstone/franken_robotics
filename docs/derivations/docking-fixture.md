@@ -1,4 +1,6 @@
 +++
+pilot = "PILOT-PT-07"
+
 [[row]]
 id = "KA-023"
 tests = ["ka_part0_8::docking_rows_recompute (N00-KA)", "docking_packet_on_time (NS-22)", "docking_bundle_verify (BD-129)"]
@@ -22,6 +24,11 @@ id = "KA-026"
 tests = ["ka_part0_8::docking_rows_recompute (N00-KA)", "docking_third_gain_aliasing (NS-22)", "docking_third_gain_verify (BD-129)"]
 carrier = "NS-22, BD-129"
 owing = "N00p1-13"
+
+[[row]]
+id = "KA-036"
+tests = ["ka_doctrine::ka036_hand_bound (N09-KA)", "docking_third_gain_aliasing (N10b-08)"]
+carrier = "N10b-08, BD-041"
 +++
 
 # North-Star Active-Probing Docking Fixture (`docking-fixture`, KA-023 to KA-026)
@@ -64,6 +71,19 @@ u_1(g) = 1/g − 2 u_0,    u_2(g) = u_0 − 1/g.
   is `|v_1(33/32) − v_1(1)| = (1/32) u_0`. At error radius `ε = 1/64`, `2 ε = 1/32 ≥ (1/32) u_0`
   for every `u_0 ≤ 1`, so `g = 1` and `g = 33/32` alias on `v_1`, exact docking becomes impossible,
   and every previously feasible label reverses.
+
+## The third gain on two grids (KA-036)
+
+Where readings overlap, a common command sequence ending at rest gives final positions
+`c = 2p + u_1` and `33c/32`. For `c ≤ 64/65` the first misses by at least `1/65 m`,
+and for `c ≥ 64/65` the second does. Equality holds at `c = 64/65`, with opposite
+signed errors. Exact docking is infeasible. Reusing the two-gain inclusions is unsound.
+
+BD-041's pilot reports 34,590 reversals among 34,590 positives on each integer grid.
+On the 561-cell grid below, all 327 positive-error admissions reverse because
+`2ε ≥ 1/32 ≥ |p|/32`. The other 17 of the 344 admissions have `ε = 0` and distinguish
+the three gains using a nonzero probe. These counts, bounds and verdicts are exact.
+N10b-08 owns the full G1 binding. N09-KA checks the bound and the distinction between grids.
 
 ## Obligation status
 

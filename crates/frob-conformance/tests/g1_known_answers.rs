@@ -18,6 +18,8 @@ pub mod c05;
 pub mod c12;
 #[path = "support/c15.rs"]
 pub mod c15;
+#[path = "support/ka_doctrine.rs"]
+pub mod ka_doctrine;
 
 fn main() -> ExitCode {
     match builtins::g1_table()
@@ -25,6 +27,7 @@ fn main() -> ExitCode {
         .and_then(c05::extend)
         .and_then(c12::extend)
         .and_then(c15::extend)
+        .and_then(ka_doctrine::extend)
     {
         Ok(table) => tier_main(&table),
         Err(err) => {

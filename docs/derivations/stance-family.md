@@ -25,6 +25,11 @@ tests = ["ka_part0_8::stance_rows_recompute (N00-KA)", "stance_passive_spring_re
 carrier = "NS-13"
 
 [[row]]
+id = "KA-033"
+tests = ["ka_doctrine::ka033_hand_optimum (N09-KA)", "pilots::stance::tests::stance_boundary_is_3_over_14 (BD-042)"]
+carrier = "N09-KA, BD-042"
+
+[[row]]
 id = "bd042-ka-157"
 tests = ["pilots::stance::tests::stance_boundary_is_3_over_14 (BD-042)", "pilots::stance::tests::stance_vertex_witnesses (BD-042)", "pilots::stance::tests::stance_mutation_swapped_foot_order (BD-042)"]
 carrier = "BD-042, BD-130"
@@ -98,6 +103,13 @@ f_4 = f_4
   `90 + 15/b ≤ 160` ⇔ `15/b ≤ 70` ⇔ `30/b ≤ 140` ⇔ `b ≥ 3/14 m`.
   At the boundary `b = 3/14 m` (`15/b = 70`), `f_4 = 0` is forced, giving the unique witness
   `(160, 130, 110, 0) N` with zero reserve on two box constraints (`f_1 = 160`, `f_4 = 0`).
+- **`KA-033` (robust comparator).** Reflecting the load across either axis permutes the same four
+  forces. Each corner alone forces the same bound, so dropping one cannot detect the error.
+  The lifted program gives each corner its own force variables and shares `1/b`. Projecting them
+  out gives `1/b ≤ 14/3`. The pilot reports one solve per formulation and exactly `3/14 m`
+  for both. The nominal control keeps only the centre load, where four equal `100 N` forces
+  balance at every positive width. It has no positive minimum. The G2 check verifies the bound
+  and witnesses. BD-042 owns the pilot rerun. Both rationals and solve counts allow zero error.
 - **`KA-020` (exclusion, `b < 3/14 m`):** For any `b < 3/14 m`, `f_1 = 90 + 15/b + f_4 ≥ 90 + 15/b > 160`,
   certified by the LP dual vector witnessing `f_1 − f_4 = 90 + 15/b`. At `b = 0.20 m = 1/5 m`,
   `min max_i f_i = 90 + 75 = 165 N > 160 N`.

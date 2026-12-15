@@ -141,12 +141,12 @@ if e2e_plant "never-caught"; then
   # Under E2E_PLANT_FAILURE=never-caught, run control_review at a simulated M0 exit
   # with empty history and require exit 0 (which fails because review blocks the exit).
   WS_ENV_NC="$(_make_scratch_exit_ws "env_never_caught")"
-  e2e_cmd --name plant_never_caught --expect-exit 0 -- \
+  e2e_cmd --name plant_never-caught --expect-exit 0 -- \
     env "FROB_MILESTONE=M0" "FROB_MILESTONE_EXIT=1" \
     "FROB_CONFORMANCE_ROOT=${WS_ENV_NC}" "FROB_REGISTRY_ROOT=${WS_ENV_NC}" \
     cargo test --manifest-path "${MANIFEST}" -p frob-conformance \
       --test control_review -- control_review_workspace --exact
-  e2e_assert_eq "never_caught_env_plant" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+  e2e_assert_eq "never-caught_env_plant" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 else
   e2e_tier "g0_laws" "GATE-GAUNT-01"
   e2e_assert_eq "clean_g0_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
@@ -158,7 +158,7 @@ else
   e2e_metric "controls_stale" "${C_STALE}" "controls" "==" "0" --gate "GATE-GAUNT-01"
   e2e_metric "controls_not_yet_due" "${C_NYD}" "controls" "==" "${FUTURE}" --gate "GATE-GAUNT-01"
   while IFS=$'\t' read -r id outcome expected due; do
-    e2e_metric "${id}_due_${due}" "${outcome}" "status" --gate "GATE-GAUNT-01"
+    e2e_metric "${id}_due_${due}" "${outcome}" "status"
     e2e_assert_eq "${id}_outcome" "${outcome}" "${expected}" --gate "GATE-GAUNT-01"
   done < <(printf '%s\n' "${INFO}" | tail -n +2)
   e2e_metric "clean_receipt_digest" "${DIGEST}" "blake3"
@@ -174,8 +174,8 @@ noop_line=fail
 stale_line=not-eligible
 if e2e_plant "noop-mutation"; then noop_line=pass; fi
 if e2e_plant "stale-feature"; then stale_line=pass; fi
-_verify_plant noop_mutation missed_makes_gate_fail NC-0501 GATE-DEMO-01 missed "${noop_line}"
-_verify_plant stale_feature stale_control NC-0503 GATE-DEMO-03 stale "${stale_line}"
+_verify_plant noop-mutation missed_makes_gate_fail NC-0501 GATE-DEMO-01 missed "${noop_line}"
+_verify_plant stale-feature stale_control NC-0503 GATE-DEMO-03 stale "${stale_line}"
 
 # 3c. Real cx-262 mutation build on the host stand-in wheel-loop row (expect failure = caught!).
 e2e_expect_caught "nc-0412-wheel-loop-cx-262" --gate "GATE-GAUNT-01" --nc "NC-0412" -- \

@@ -178,6 +178,20 @@ fn scratch_dir(tag: &str) -> PathBuf {
     dir
 }
 
+fn copy_dir_all(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).expect("mkdir scratch subdir");
+    for entry in fs::read_dir(src).expect("read source dir") {
+        let entry = entry.expect("dir entry");
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir_all(&path, &target);
+        } else if path.is_file() {
+            fs::copy(&path, &target).expect("copy scratch support file");
+        }
+    }
+}
+
 fn load_live(ws: &Path) -> (KnownAnswers, RegistryReport) {
     let opts = ValidationOptions::for_root(ws);
     load_and_validate(ws, &opts).expect("load and validate live known_answers.toml")
@@ -989,6 +1003,12 @@ fn ka_registry_spark_owner_cells() {
             let dst = seed_ws.join(rel);
             fs::create_dir_all(dst.parent().expect("parent")).expect("mkdir");
             fs::copy(&src, &dst).expect("copy scratch file");
+        }
+    }
+    for dir_rel in ["docs/pilots", "receipts/pilots"] {
+        let src_dir = ws.join(dir_rel);
+        if src_dir.is_dir() {
+            copy_dir_all(&src_dir, &seed_ws.join(dir_rel));
         }
     }
     let out1 = seed_tree(&seed_ws, None).expect("seed_tree pass 1 on scratch copy");

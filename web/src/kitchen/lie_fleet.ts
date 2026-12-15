@@ -833,6 +833,8 @@ interface InternalRobot {
     recentring?: boolean } | null;
   workArm: { angles: number[]; opening: number } | undefined;
   legContactRelief: LegContactRelief | undefined;
+  /** Body-frame [vx, vy] unwind when a world robot coasted past its contact-accepted pose and is commanded to retreat. */
+  worldCoastUnwind: readonly [number, number] | undefined;
   payload: { mass_kg: number; offset_body_m: Vec3 } | undefined;
   mission_leg: string;
   joints: RobotPacket["joints"];
@@ -1198,6 +1200,7 @@ function buildRobot(
     task: null,
     workArm: undefined,
     legContactRelief: undefined,
+    worldCoastUnwind: undefined,
     payload: undefined,
     mission_leg: `patrol -> ${goal_waypoint}`,
     joints: {
@@ -1585,6 +1588,7 @@ export class CommissaryFleetController {
     robot.joints.arm_joints_rad = [];
     robot.workArm = undefined;
     robot.legContactRelief = undefined;
+    robot.worldCoastUnwind = undefined;
     robot.payload = undefined;
     this.applyArmDogVariant(robot);
     syncMobileArm(robot);
@@ -1806,6 +1810,16 @@ export class CommissaryFleetController {
     robot.legContactRelief = contact && (robot.archetype_id === "quad-arm" ||
       (robot.archetype_id === "optimus" && !robot.payload && !this.worldFleet?.has(robotId)))
       ? { leg: contact.leg, normal: [contact.normal[0], contact.normal[1], contact.normal[2]] }
+      : undefined;
+  }
+
+  /** Allow a world robot that coasted past its accepted contact pose to translate back toward it along a separating command. */
+  setWorldCoastUnwind(robotId: string, velocityBody: readonly [number, number] | undefined): void {
+    const robot = this.robots.find((r) => r.id === robotId);
+    if (!robot) return;
+    robot.worldCoastUnwind = velocityBody && this.worldFleet?.has(robotId) &&
+      Number.isFinite(velocityBody[0]) && Number.isFinite(velocityBody[1])
+      ? [velocityBody[0], velocityBody[1]]
       : undefined;
   }
 
@@ -2886,8 +2900,10 @@ export class CommissaryFleetController {
         !quadArmFolded(this.worldAngles.get(robot.id)) &&
         (this.worldStill.get(robot.id) ?? 0) >= 0.5 &&
         this.isTaskDocked(robot.id);
+      const unwind = f < 0.02 && !dock && !foldingInPlace ? robot.worldCoastUnwind : undefined;
       fleet.stance(robot.id, foldingInPlace || holdFeetForArm ? null : stance);
       if (dock || foldingInPlace) fleet.command(robot.id, 0, 0, 0);
+      else if (unwind) fleet.command(robot.id, unwind[0], unwind[1], 0);
       // Scaled, as the route's command is, by the share of its motion the scene accepted: refused (a held load already
       // against a fixture), it does not swing its arm round either.
       else if (turnToDock !== null) fleet.command(robot.id, 0, 0, turnToDock * f);

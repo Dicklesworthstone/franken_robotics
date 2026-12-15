@@ -318,6 +318,121 @@ test("a closing hand's rigid thumb stays where the scene stopped it on a placed 
   expect(audit().overlapTicks.forbidden).toBe(0);
 });
 
+test("an unladen world robot holds its accepted pose instead of coasting unswept into a carried vessel", async () => {
+  const controller = new CommissaryFleetController();
+  const carrierId = controller.robots[0]!.id, bystanderId = controller.robots[1]!.id;
+  controller.setRobotArchetype(carrierId, "optimus");
+  controller.setRobotArchetype(bystanderId, "quad-arm");
+  const packet = controller.snapshot();
+  packet.robots = packet.robots.filter(r => r.id === carrierId || r.id === bystanderId);
+  const carrier = packet.robots.find(r => r.id === carrierId)!;
+  const bystander = packet.robots.find(r => r.id === bystanderId)!;
+  carrier.pose_blender_m = { x: 5.0, y: 5.0, z: 0, roll: 0, pitch: 0, yaw: 0, quat_xyzw: [0, 0, 0, 1] };
+  bystander.pose_blender_m = { x: 5.0, y: 6.1, z: 0, roll: 0, pitch: 0, yaw: -Math.PI / 2, quat_xyzw: [0, 0, -Math.SQRT1_2, Math.SQRT1_2] };
+  carrier.joints.physics = "frankensim-world";
+  bystander.joints.physics = "frankensim-world";
+  const cad = new KitchenCadFleet(), contacts = new ServiceContacts(new Group());
+  const props = await loadContactProps();
+  const tray = props.cargo.get("dry-pasta")!.clone(true);
+  // Seat the carried tray directly between carrier and bystander (just outside bystander's initial chassis).
+  tray.position.set(5.0, 0.55, -5.45);
+  tray.updateMatrixWorld(true);
+  const held: PhysicalProp[] = [{ id: "dry-pasta", mesh: tray, holder: carrierId }];
+  const dt = 1 / 32;
+  const tick = (fromPkt = packet, toPkt = packet) =>
+    contacts.resolve(cad, fromPkt, toPkt, [], p => cad.sync(p.robots, carrierId, null, false),
+      held, new Map([[carrierId, "dry-pasta"]]), dt, []);
+  expect(tick().get(bystanderId)).toBe(1);
+  expect(contacts.world.gapsBetween({ agent: bystanderId }, { agent: "dry-pasta" }, 0)).toHaveLength(0);
+  const acceptedBefore = contacts.world.committedPose(bystanderId)!;
+  // Unclipped world coast puts bystander inside the carried tray without an intent on it.
+  bystander.pose_blender_m.y = 5.45;
+  const fractions = tick();
+  expect(fractions.get(bystanderId)).toBeLessThan(1);
+  expect(contacts.world.gapsBetween({ agent: bystanderId }, { agent: "dry-pasta" }, 0)).toHaveLength(0);
+  expect(contacts.world.committedPose(bystanderId)!.root.p[1]).toBeGreaterThan(acceptedBefore.root.p[1] - 0.35);
+  // Stepping cleanly away restores full acceptance.
+  bystander.pose_blender_m.y = 6.25;
+  expect(tick().get(bystanderId)).toBe(1);
+  expect(contacts.world.committedPose(bystanderId)!.root.p[1]).toBeCloseTo(6.25, 4);
+});
+
+test("a holding world robot's coast-over does not starve a separating peer's full step", () => {
+  const controller = new CommissaryFleetController();
+  const holderId = controller.robots[0]!.id, peerId = controller.robots[1]!.id;
+  controller.setRobotArchetype(holderId, "optimus");
+  controller.setRobotArchetype(peerId, "optimus");
+  const from = controller.snapshot();
+  from.robots = from.robots.filter(r => r.id === holderId || r.id === peerId);
+  const holder = from.robots.find(r => r.id === holderId)!;
+  const peer = from.robots.find(r => r.id === peerId)!;
+  holder.pose_blender_m = { x: 5.0, y: 5.0, z: 0, roll: 0, pitch: 0, yaw: 0, quat_xyzw: [0, 0, 0, 1] };
+  peer.pose_blender_m = { x: 5.52, y: 5.0, z: 0, roll: 0, pitch: 0, yaw: 0, quat_xyzw: [0, 0, 0, 1] };
+  holder.joints.physics = "frankensim-world";
+  peer.joints.physics = undefined;
+  const cad = new KitchenCadFleet(), contacts = new ServiceContacts(new Group());
+  const dt = 1 / 32;
+  const sync = (p: typeof from) => cad.sync(p.robots, holderId, null, false);
+  expect(contacts.resolve(cad, from, from, [], sync, [], new Map(), dt, []).get(holderId)).toBe(1);
+  expect(contacts.world.gapsBetween({ agent: holderId }, { agent: peerId }, 0)).toHaveLength(0);
+  const holderAccepted = contacts.world.committedPose(holderId)!.root.p;
+  // Holder coasts forward into peer's current body while peer takes a 3 cm separating step (+x).
+  holder.pose_blender_m.x = 5.42;
+  const to = structuredClone(from);
+  to.robots.find(r => r.id === peerId)!.pose_blender_m.x = 5.55;
+  const fractions = contacts.resolve(cad, from, to, [], sync, [], new Map(), dt, [], undefined, {
+    pose: () => { throw new Error("no staff in test"); },
+    physical: () => [],
+    waitingForPeer: id => (id === holderId ? peerId : undefined),
+  });
+  expect(fractions.get(holderId)).toBe(0);
+  expect(contacts.world.committedPose(holderId)!.root.p).toEqual(holderAccepted);
+  expect(fractions.get(peerId)).toBe(1);
+  expect(contacts.world.committedPose(peerId)!.root.p[0]).toBeCloseTo(5.55, 4);
+});
+
+test("trunk pitch holds when slewing forward would close an active arm-to-hip self-contact", () => {
+  const controller = new CommissaryFleetController(), id = controller.robots[0]!.id;
+  controller.setRobotArchetype(id, "optimus");
+  const packet = controller.snapshot();
+  packet.robots = packet.robots.filter(r => r.id === id);
+  const cad = new KitchenCadFleet();
+  const pose = () => cad.sync(packet.robots, id, null, false);
+  pose();
+  const rig = cad.visuals.get(id)!;
+  const shoulder = rig.posed.find(p => p.link.name === "left.shoulder.pitch")!;
+  const wrist = rig.posed.find(p => p.link.name === "left.wrist.yaw")!;
+  const target = shoulder.node.getWorldPosition(new Vector3())
+    .add(new Vector3(.26, -.22, -.05).applyQuaternion(rig.container.quaternion));
+  const dt = 1 / 32;
+  for (let i = 0; i < 40; i++) {
+    pose();
+    cad.setWorkTarget(id, target, .055, dt, -0.15);
+  }
+  const before = cad.saveWorkGrip(id)!;
+  expect(before.waistPitch).toBeDefined();
+  const wristPos = wrist.node.getWorldPosition(new Vector3());
+  // Kitchen coordinates: (x, -z, y); a normal pointing upward/outward (+z kitchen, +y three)
+  // is closed when waist.pitch pitches further negative (forward lean drops the wrist).
+  const hipContact = {
+    a: { agent: id, link: "left.wrist.yaw", shape: 0 },
+    b: { agent: id, link: "left.hip.roll", shape: 1 },
+    gap_m: 0,
+    toi: 0,
+    pass: 0,
+    point: [wristPos.x, -wristPos.z, wristPos.y] as [number, number, number],
+    normal: [0, 0, 1] as [number, number, number],
+    compliant: false,
+  };
+  cad.setWorkTarget(id, target, .055, dt, -0.35, { selfContacts: [hipContact] });
+  const held = cad.saveWorkGrip(id)!;
+  expect(held.waistPitch).toBeCloseTo(before.waistPitch!, 9);
+  // Once the self-contact clears, trunk resumes slewing toward -0.35.
+  cad.setWorkTarget(id, target, .055, dt, -0.35);
+  const resumed = cad.saveWorkGrip(id)!;
+  expect(resumed.waistPitch!).toBeLessThan(before.waistPitch! - 1e-4);
+});
+
 test("the physical spare cookware rests on GLB shelves and leaves both worktops clear", async () => {
   const assets = new URL("../static/kitchen/assets/commissary_catering_3200.glb", import.meta.url);
   const room = (await new GLTFLoader().parseAsync(await Bun.file(assets).arrayBuffer(), "")).scene;

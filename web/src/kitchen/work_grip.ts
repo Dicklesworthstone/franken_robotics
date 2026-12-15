@@ -713,9 +713,34 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
         }
       }
       letGo = null;
-      if (trunk) slew(trunk, MathUtils.clamp(waistPitch, trunk.low, trunk.high), Math.min(dt, 0.15));
+      const closesSelfContact = (drive: Drive, desired: number) => {
+        const deltaAngle = MathUtils.clamp(desired - drive.angle, -drive.speed * step, drive.speed * step);
+        if (!deltaAngle || !options?.selfContacts?.length) return false;
+        drive.posed.node.getWorldPosition(origin);
+        axis.copy(drive.axis).applyQuaternion(drive.posed.node.getWorldQuaternion(rotation));
+        for (const contact of options.selfContacts) {
+          const a = nodes.get(contact.a.link ?? "")?.node, b = nodes.get(contact.b.link ?? "")?.node;
+          if (!a || !b) continue;
+          const sign = below(a, drive.posed.node) - below(b, drive.posed.node);
+          if (!sign) continue;
+          const [nx, ny, nz] = contact.normal;
+          const [x, y, z] = contact.point;
+          direction.set(nx, nz, -ny);
+          end.set(x, z, -y);
+          const grad = sign * direction.dot(cross.crossVectors(axis, aim.subVectors(end, origin)));
+          if (grad * deltaAngle < -1e-9) return true;
+        }
+        return false;
+      };
+      if (trunk) {
+        const targetPitch = MathUtils.clamp(waistPitch, trunk.low, trunk.high);
+        if (!closesSelfContact(trunk, targetPitch)) slew(trunk, targetPitch, step);
+      }
       if (options?.holdChest) chestHeld = true;
-      if (chest && chestHeld) slew(chest, MathUtils.clamp(options?.chestTurn ?? squareChest, chest.low, chest.high), Math.min(dt, 0.15));
+      if (chest && chestHeld) {
+        const targetYaw = MathUtils.clamp(options?.chestTurn ?? squareChest, chest.low, chest.high);
+        if (!closesSelfContact(chest, targetYaw)) slew(chest, targetYaw, step);
+      }
       // The solid handle stops the digits at their accepted angles while the arm carries the load.
       const width = carrying ? hand.contact.drives.map(d => d.angle) : hand.contact.shape(openingM, Boolean(precision));
       width.forEach((a,i) => apply(hand.contact.drives[i]!, a));

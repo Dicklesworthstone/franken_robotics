@@ -538,6 +538,7 @@ export class MealWorkcell {
       this.options.controller.setPayload(r.id, 0);
       if (r.archetype_id === "quad-arm" || r.archetype_id === "mobile-manipulator") this.options.controller.setWorkArmCommand(r.id, undefined);
       if (r.archetype_id === "quad-arm" || r.archetype_id === "optimus") this.options.controller.setLegContactRelief(r.id, undefined);
+      this.options.controller.setWorldCoastUnwind(r.id, undefined);
       this.options.cadFleet.setWorkTarget(r.id, null);
     }
     this.batch = null;
@@ -1758,7 +1759,7 @@ export class MealWorkcell {
           work_point: { x: aim.x, y: -aim.z, z: aim.y },
           left_work_point: other && { x: other.x, y: -other.z, z: other.y },
         });
-      } else if (!(release.job === "produce" && worker.archetype === "optimus" &&
+      } else if (!((release.job === "produce" || release.job === "dry") && worker.archetype === "optimus" &&
                    this.options.controller.isTaskDocked(worker.id))) {
         // Keep both planted feet at the same reference while the hand unloads.
         this.options.controller.setTaskPath(worker.id, [[x, y, 0]], "Release and retract", {
@@ -2087,7 +2088,7 @@ export class MealWorkcell {
       this.palm(worker.id, this.at) &&
       ctrl.robots.some(r => r.id === worker.id &&
         this.at.y >= this.stations.pasta.work[2] + (r.joints.world_root ? 0.205 : 0.115) &&
-        (this.options.cadFleet.saveWorkGrip(worker.id)?.waistPitch ?? 0) >= -0.02 &&
+        (loadMotion.dryWaistUp || (this.options.cadFleet.saveWorkGrip(worker.id)?.waistPitch ?? 0) >= -0.02) &&
         (!r.joints.world_root || r.joints.world_settled === true))) {
       loadMotion.dryLifted = true;
     }
@@ -3880,8 +3881,9 @@ export class MealWorkcell {
           releasing.cuffHeight = this.at.y;
         }
         const attitude = openAtSink ? (releasing.liftingOffCuff ? this.toolAttitude : undefined) : releasing?.wristAtRelease;
+        const keepPinch = Boolean(pad) && (releasing?.object !== "dry-pasta" || openAtSink);
         cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds, releasing?.waistPitch,
-          releasing?.wristAtRelease ? { precision: pad ? "carry" : "approach", attitude, selfContacts } :
+          releasing?.wristAtRelease ? { precision: keepPinch ? "carry" : "approach", attitude, selfContacts } :
             leavingPaddle || r.archetype_id === "optimus" && releasing?.object === "produce" ? { precision: "approach" } : undefined);
         continue;
       }
@@ -3987,9 +3989,10 @@ export class MealWorkcell {
         const delta = requested.clone().sub(this.at).clampLength(0, 0.24 * this.stepSeconds);
         requested = this.at.clone().add(delta);
       }
+      let gentleSeat: Quaternion | undefined;
       if (
         atWork && separation < 1.20 && a?.phase === "deliver" && withdraw?.cleared &&
-        cad.readToolFrame(r.id, this.at, new Quaternion())
+        cad.readToolFrame(r.id, this.at, this.toolAttitude)
       ) {
         const pouring = atSoupPot(a), docked = this.options.controller.isTaskDocked(r.id) && separation < 0.15;
         const delta = pouring
@@ -4088,6 +4091,19 @@ export class MealWorkcell {
                 delta.addScaledVector(wallNormal, Math.max(0, 0.012 - delta.dot(wallNormal)));
                 delta.addScaledVector(caddyEntry.normal, Math.min(0, -delta.dot(caddyEntry.normal)));
               }
+            }
+          }
+          if (docked && r.archetype_id === "optimus" && a.id === "dry" && a.station === "pasta" &&
+              delta.y < 0 && Math.hypot(delta.x, delta.z) < 0.06) {
+            const move = this.contacts.last?.agents.get(r.id);
+            const stationFixture = "fx_" + this.stations[a.station].fixture.replaceAll("-", "_");
+            if (move && move.fraction < 0.05 && move.contacts.some(c =>
+                !c.compliant && c.a.agent === "dry-pasta" && c.b.fixture === stationFixture && c.normal[2] > 0.88)) {
+              // The tray is already horizontally over its seat and within millimetres of the grate;
+              // hold the current level wrist attitude and ease straight down in sub-millimetre steps
+              // so a saturated wrist joint does not tilt an edge into the 1.5 mm contact skin.
+              delta.set(0, Math.max(delta.y, -0.0004), 0);
+              gentleSeat = this.toolAttitude.clone();
             }
           }
           // Braking the loaded arm limits its swing across the shower.
@@ -4255,10 +4271,11 @@ export class MealWorkcell {
             requested = this.at.clone();
           } else if (seatPinch) {
             const n = loose.normal;
-            // At the cooler the pads can have only a few micrometres of combined
+            // At the cooler or pantry the pads can have only a few micrometres of combined
             // compression. Asking for more on the loose side lifts the other pad
             // off the bar, alternating the loaded finger every control tick.
-            const preload = atShelf && cargo === "produce" ? Math.min(preloadM / 4, -netGapM / 2) : preloadM;
+            const preload = (atShelf && cargo === "produce") || (dryPantry && cargo === "dry-pasta")
+              ? Math.min(preloadM / 4, -netGapM / 2) : preloadM;
             const close = Math.max(0, loose.gap_m + preload);
             requested = this.at.clone().addScaledVector(new Vector3(n[0], n[2], -n[1]), -close);
             const shell = this.contacts.world.gapsBetween({agent: r.id, link: loose.a.link},
@@ -4297,11 +4314,11 @@ export class MealWorkcell {
         ? dryMove.contacts.filter(c => !c.compliant && c.a.agent === r.id && c.b.agent === r.id)
         : undefined;
       cad.setWorkTarget(r.id, requested, opening, gripStep, pitch,
-        { attitude: liftAttitude ?? (!seatPinch ? dryPantryAttitude : undefined),
+        { attitude: liftAttitude ?? gentleSeat ?? (!seatPinch ? dryPantryAttitude : undefined),
           precision: seatPinch ? "carry" : precision, seatContacts,
           selfContacts: carrySelfContacts?.length ? carrySelfContacts : undefined,
-          positionToleranceM: seatPinch && atShelf && a?.id === "produce" ? GRASP_SURFACE_TOLERANCE_M :
-            seatPinch || lowBoard || (wash && r.joints.world_root && stage && stage.step >= 2)
+          positionToleranceM: seatPinch && ((atShelf && a?.id === "produce") || (dryPantry && a?.id === "dry")) ? GRASP_SURFACE_TOLERANCE_M :
+            seatPinch || lowBoard || Boolean(gentleSeat) || (wash && r.joints.world_root && stage && stage.step >= 2)
             ? this.contacts.grasp.give / 64 : undefined,
           returnToGait: r.archetype_id === "g1" || r.archetype_id === "optimus",
           chestTurn: loweringToSink ? this.sinkChestTurn(r.id, Boolean(r.joints.world_root))?.next : undefined });
@@ -4427,6 +4444,57 @@ export class MealWorkcell {
             : undefined,
         );
       }
+      // A world biped/quadruped braking from f = 0 can finish its stride a few cm past its
+      // contact-accepted pose. When later commanded to retreat along a separating normal,
+      // the sweep from accepted -> world + step still crosses the blocker; let the world
+      // chassis translate purely back toward its accepted pose until it clears naturally.
+      let unwind: [number, number] | undefined;
+      const before = a.robots.find(p => p.id === r.id);
+      const frac = accepted.get(r.id) ?? 1;
+      const committed = before?.joints.physics === "frankensim-world" && frac < 0.02
+        ? this.contacts.world.committedPose(r.id)?.root
+        : undefined;
+      const move = committed ? this.contacts.last?.agents.get(r.id) : undefined;
+      if (before && committed && move) {
+        const bodyX = before.pose_blender_m.x + (before.joints.world_root?.[0] ?? 0);
+        const bodyY = before.pose_blender_m.y + (before.joints.world_root?.[1] ?? 0);
+        const driftX = bodyX - committed.p[0], driftY = bodyY - committed.p[1];
+        const driftDist = Math.hypot(driftX, driftY);
+        const stepX = r.pose_blender_m.x - before.pose_blender_m.x;
+        const stepY = r.pose_blender_m.y - before.pose_blender_m.y;
+        const stepDist = Math.hypot(stepX, stepY);
+        if (driftDist > 0.001 && stepDist > 1e-5 && stepX * driftX + stepY * driftY < 0) {
+          const stepUx = stepX / stepDist, stepUy = stepY / stepDist;
+          const toX = committed.p[0] + 0.02 * stepUx - bodyX;
+          const toY = committed.p[1] + 0.02 * stepUy - bodyY;
+          const toDist = Math.hypot(toX, toY);
+          const dirX = toDist > 1e-6 ? toX / toDist : stepUx;
+          const dirY = toDist > 1e-6 ? toY / toDist : stepUy;
+          let externalCount = 0, coastedIntoBlocker = false, selfBlocked = false, allSeparate = dirX * stepUx + dirY * stepUy > 0;
+          for (const c of move.contacts) {
+            if (c.compliant || c.toi >= 1) continue;
+            const selfA = c.a.agent === r.id || Boolean(c.a.agent && Object.hasOwn(move.carried, c.a.agent));
+            const selfB = c.b.agent === r.id || Boolean(c.b.agent && Object.hasOwn(move.carried, c.b.agent));
+            if (selfA && selfB) { selfBlocked = true; break; }
+            if (!selfA && !selfB) continue;
+            externalCount++;
+            const s = selfA ? 1 : -1;
+            const nx = s * c.normal[0], ny = s * c.normal[1], nLen = Math.hypot(nx, ny);
+            if (nLen < 1e-4) { allSeparate = false; break; }
+            const ax = nx / nLen, ay = ny / nLen;
+            if (driftX * ax + driftY * ay < -1e-4) coastedIntoBlocker = true;
+            if (stepUx * ax + stepUy * ay <= 0.1 || dirX * ax + dirY * ay <= 0.1) { allSeparate = false; break; }
+          }
+          if (!selfBlocked && externalCount > 0 && coastedIntoBlocker && allSeparate &&
+              this.walkMap.clear([bodyX, bodyY], [committed.p[0], committed.p[1]])) {
+            const speed = Math.min(0.18, Math.max(0.08, stepDist / Math.max(this.stepSeconds, 1e-3)));
+            const vxW = dirX * speed, vyW = dirY * speed;
+            const yaw = before.pose_blender_m.yaw, c = Math.cos(yaw), sn = Math.sin(yaw);
+            unwind = [c * vxW + sn * vyW, -sn * vxW + c * vyW];
+          }
+        }
+      }
+      this.options.controller.setWorldCoastUnwind(r.id, unwind);
     }
     for (const agent of this.contacts.last!.agents.values()) {
       for (const [id, pose] of Object.entries(agent.carried)) {
@@ -4560,9 +4628,10 @@ export class MealWorkcell {
       const needsAlign = w.archetype_id === "quad-arm" && a?.phase === "collect" ||
         w.archetype_id === "optimus" && this.coldPickup(a);
       let atPickup = !needsAlign || this.options.controller.isTaskDocked(w.id);
-      if (a?.id === "wash" && w.archetype_id === "optimus" && w.joints.world_root && stage?.step === 0) {
+      if (((a?.id === "wash" && stage?.step === 0) || (a?.id === "dry" && a.phase === "collect" && stage?.step === 1)) &&
+          w.archetype_id === "optimus" && w.joints.world_root) {
         // Keep the open hand on the aisle side until straightening the legs
-        // can no longer carry the raised thumb through the paddle.
+        // can no longer carry the raised thumb or index finger into the paddle or bar.
         stage.rinseStance = this.options.controller.isTaskDocked(w.id)
           ? observeSinkStance(stage.rinseStance, w.joints.world_root[2], this.stepSeconds) : undefined;
         atPickup = (stage.rinseStance?.stableS ?? 0) >= drainboardSettleS;
@@ -4571,7 +4640,9 @@ export class MealWorkcell {
         a.phase === "collect" && !via ? new Vector3(0, 0, 1).applyQuaternion(
           this.props.cargo.get("produce")!.getWorldQuaternion(new Quaternion())) : undefined;
       if (via && stage && atPickup && cad.readToolFrame(w.id, this.at, new Quaternion())) {
-        if ((this.sinkPickup(a) || a?.id === "wash" || a?.id === "produce" && this.coldPickup(a) && stage.step > 0) && w.archetype_id === "optimus") {
+        if ((this.sinkPickup(a) || a?.id === "wash" ||
+            (a?.id === "produce" && this.coldPickup(a) || a?.id === "dry" && a.phase === "collect" && Boolean(w.joints.world_root)) && stage.step > 0) &&
+            w.archetype_id === "optimus") {
           if (this.at.distanceTo(via) < 0.012) stage.step++;
         } else if (target && this.at.distanceTo(target) < 0.04) stage.step = 2;
         else if (this.at.distanceTo(via) < 0.055) stage.step++;

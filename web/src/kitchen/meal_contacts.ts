@@ -637,6 +637,39 @@ export class ServiceContacts {
     try { return this.grasp.refusedDepth(id, prop, cad) < Math.min(0, before); }
     finally { this.world.setAgentPose(id, accepted.root, accepted.links); }
   }
+  /**
+   * Whether an unladen world robot's unclipped body step intrudes deeper into any dynamic peer
+   * (another robot, cook, or carried vessel) than its accepted pose.
+   */
+  private bodyIntrudesPeer(
+    id: string,
+    body: Pick<PosedBody, "root" | "links">,
+    accepted: {root: RigidPose; links: Record<string, RigidPose>},
+    peers: readonly string[],
+  ) {
+    const nearby = peers.filter(peer => {
+      if (peer === id) return false;
+      const p = this.world.committedPose(peer)?.root.p;
+      if (!p) return false;
+      const dx = body.root.p[0] - p[0], dy = body.root.p[1] - p[1];
+      return dx * dx + dy * dy < 6.25;
+    });
+    if (!nearby.length) return false;
+    const minGap = (peer: string) => {
+      let low = Infinity;
+      for (const c of this.world.gapsBetween({agent: id}, {agent: peer}, 0)) {
+        if (!c.compliant && c.gap_m < low) low = c.gap_m;
+      }
+      return low;
+    };
+    const before = nearby.map(minGap);
+    this.world.setAgentPose(id, body.root, body.links);
+    try {
+      return nearby.some((peer, i) => minGap(peer) < Math.min(0, before[i]!));
+    } finally {
+      this.world.setAgentPose(id, accepted.root, accepted.links);
+    }
+  }
   /** Patrol and manual waypoints use the same posed links and moving fixture contacts as food service. */
   patrol(cad: KitchenCadFleet, from: FleetPacket, to: FleetPacket) {
     if (this.moving) to.moving_fixtures = [];
@@ -672,6 +705,11 @@ export class ServiceContacts {
     // Reuse the accepted link poses for every retry, so the fingers and the
     // steel cross that correction together and a rejected step moves neither.
     const measured = new Map<string, Pick<PosedBody, "root" | "links" | "grip">>();
+    const dynamicPeers = [
+      ...from.robots.map(r => r.id),
+      ...staff.map(s => s.staff_id),
+      ...[...this.placed.entries()].filter(([, p]) => p.holder !== null).map(([id]) => id),
+    ];
     for (const robot of from.robots) {
       const body = previous.get(robot.id);
       if (!body || robot.joints.physics !== "frankensim-world") continue;
@@ -681,12 +719,16 @@ export class ServiceContacts {
       const reaching = !this.world.hasCarriedVessel(robot.id) &&
         !(target && cad.saveWorkGrip(robot.id)?.activeMask &&
           physical.some(p => p.id === target && (p.rinsePaddle || p.movableLid)));
-      if (reaching && !target) continue;
       const accepted = this.world.committedPose(robot.id);
       if (!accepted) continue;
-      // Closing on a placed prop, the scene stops a rigid finger at the steel while the body sways on. Started from
-      // the body, that drift is never swept, and the resolver only keeps a pair that starts inside from going deeper.
-      if (reaching && !this.bodyIntrudes(robot.id, target!, body, accepted, cad)) continue;
+      // Closing on a placed prop, the scene stops a rigid finger at the steel while the body sways on.
+      // Likewise, an unladen world robot that coasts toward a cook, peer robot or carried vessel can
+      // land inside it unswept unless we hold its accepted pose until the body returns clear.
+      if (reaching) {
+        const targetIntrudes = Boolean(target && this.bodyIntrudes(robot.id, target, body, accepted, cad));
+        const peerIntrudes = !targetIntrudes && this.bodyIntrudesPeer(robot.id, body, accepted, dynamicPeers);
+        if (!targetIntrudes && !peerIntrudes) continue;
+      }
       measured.set(robot.id, {root: body.root, links: body.links, grip: body.grip});
       if (reaching && body.grip && body.pinch) {
         // The grip frame goes back with its wrist, so a pickup from here keeps the hand on the handle as accepted.
@@ -800,10 +842,40 @@ export class ServiceContacts {
         // trial interpolates rigid links. Rebuild the actual shortened endpoints and
         // sweep all of their carried solids against the original fixture/peer motions.
         // At the retry bound, hold the original stance and recheck the fleet.
+        // A world robot holding while a colleague steps clear can still carry a braking
+        // coast-over from its accepted pose. Freeze that holding robot at its accepted
+        // pose first so its colleague's full separating step is checked cleanly against it.
+        const holdAtAccepted = new Map<string, string>();
+        for (const id of partial) {
+          const actor = this.last!.agents.get(id)!;
+          const robot = from.robots.find(r => r.id === id);
+          const peer = robot && measured.has(id) ? refit?.waitingForPeer?.(id) : undefined;
+          if (peer && actor.contacts.some(c => c.a.agent === peer || c.b.agent === peer)) {
+            holdAtAccepted.set(id, peer);
+          }
+        }
         const freeze = attempt >= 3;
         for (const id of partial) {
           const clipped = this.last.agents.get(id)!;
           if (clipped.contacts.length) blockers.set(id, clipped.contacts);
+          if (holdAtAccepted.has(id)) {
+            scale.set(id, 0);
+            continue;
+          }
+          // If this separating peer was only clipped by a holding world robot's coast-over,
+          // re-sweep its full step against that robot held at its accepted pose.
+          if (holdAtAccepted.size && clipped.contacts.length && clipped.contacts.every(c => {
+            const other = c.a.agent === id ? c.b.agent : c.b.agent === id ? c.a.agent : undefined;
+            if (!other) return false;
+            for (const [holder, peer] of holdAtAccepted) {
+              if (peer !== id) continue;
+              const holderRes = this.last!.agents.get(holder);
+              if (other === holder || (holderRes && Object.hasOwn(holderRes.carried, other))) return true;
+            }
+            return false;
+          })) {
+            continue;
+          }
           // A wrist can hit at the very end of the shortened trial. Keep the first
           // correction close to the measured steel, then bisect if FK still touches.
           const priorScale = scale.get(id);

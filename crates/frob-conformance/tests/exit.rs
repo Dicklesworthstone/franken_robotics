@@ -929,11 +929,20 @@ mod exit {
         };
 
         // 1. PILOT-C-32 holding NO result -> blocks at M3 with `pilot-result-missing`.
+        // Ensure a `PILOT-C-32` record exists even before the Augur pilot bead populates
+        // `pilots.toml`, with an empty `results` vec for step 1.
         let mut pilots_empty = real_pilots.clone();
-        for p in &mut pilots_empty.pilots {
-            if p.id == "PILOT-C-32" {
-                p.results.clear();
-            }
+        if let Some(p) = pilots_empty.get_mut("PILOT-C-32") {
+            p.results.clear();
+        } else {
+            let mut syn = pilots_empty
+                .pilots
+                .first()
+                .expect("live pilots.toml must contain at least one pilot record")
+                .clone();
+            syn.id = "PILOT-C-32".to_owned();
+            syn.results.clear();
+            pilots_empty.pilots.push(syn);
         }
         let mut anc = BTreeSet::new();
         anc.insert("commit-pilot-01".to_owned());
@@ -983,11 +992,11 @@ mod exit {
             archive_revision: None,
             archive_digest: None,
         };
-        for p in &mut pilots_with_res.pilots {
-            if p.id == "PILOT-C-32" {
-                p.results.push(sample_res.clone());
-            }
-        }
+        pilots_with_res
+            .get_mut("PILOT-C-32")
+            .expect("PILOT-C-32 record must be present")
+            .results
+            .push(sample_res.clone());
         let rep_absent_file = query_exit_in_memory(
             "M3",
             &reg,
@@ -1613,14 +1622,13 @@ reason = "GPU hardware absent on M2 host-only exit"
                 "with all 8 edges, {exit_bead} must reach {owner}"
             );
         }
-        for i in 0..proposed_edges.len() {
+        for (i, edge) in proposed_edges.iter().enumerate() {
             let any_lost = exit_owner_pairs
                 .iter()
                 .any(|&(exit_bead, owner)| !reachable(Some(i), exit_bead, owner));
             assert!(
                 any_lost,
-                "removing proposed edge {:?} must lose at least one owner path",
-                proposed_edges[i]
+                "removing proposed edge {edge:?} must lose at least one owner path"
             );
         }
 

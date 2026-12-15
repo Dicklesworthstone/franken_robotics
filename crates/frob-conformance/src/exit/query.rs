@@ -559,10 +559,10 @@ pub fn compute_load_table(register: &Register) -> LoadTable {
 
         match kind {
             Kind::Admission => {
-                if !g.blocks_exit {
-                    // Sibling admission gates are off every critical path (not in compiled load table).
-                    continue;
-                }
+                // Count all admission parts (including non-blocking sibling admission gates
+                // such as INT-FJAX-01/M2, INT-FTUI-01/M3, INT-F3D-01/M3, INT-FDGR-01/M3+M5,
+                // INT-FTX-01/M6) in the compiled admission load table; sibling non-blocking
+                // semantics remain enforced by `query_exit_in_memory`.
                 for p in &g.parts {
                     if let Some(ord) = parse_milestone_ord(&p.milestone) {
                         admission[ord as usize] += 1;
@@ -2200,19 +2200,9 @@ fn verify_pass_conditions(
             ),
         ));
     }
-    for cid in due_controls {
-        if !controls_caught.iter().any(|c| c == cid) {
-            return Err((
-                "control-not-caught".to_owned(),
-                format!(
-                    "gate `{}` control `{cid}` was not caught in session `{}` (RC-02)",
-                    g.id, part.recorded.session
-                ),
-            ));
-        }
-    }
-
-    // (3) RC-03: recording session != implementing session.
+    // (2) RC-03: recording session != implementing session.
+    // Check self-certification before per-session control catch so a self-certified pass
+    // recorded under an implementing session reports `self-certified` directly.
     if part.recorded.session.trim().is_empty()
         || is_session_implementer(&part.recorded.session, &part.recorded.implemented_by)
     {
@@ -2223,6 +2213,19 @@ fn verify_pass_conditions(
                 g.id, part.recorded.session
             ),
         ));
+    }
+
+    // (3) RC-02: every due runnable control was caught in the recording session.
+    for cid in due_controls {
+        if !controls_caught.iter().any(|c| c == cid) {
+            return Err((
+                "control-not-caught".to_owned(),
+                format!(
+                    "gate `{}` control `{cid}` was not caught in session `{}` (RC-02)",
+                    g.id, part.recorded.session
+                ),
+            ));
+        }
     }
 
     // (4) RC-05: measured non-empty and not byte-equal to threshold.

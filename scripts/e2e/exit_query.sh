@@ -274,11 +274,13 @@ elif plant == "rc02":
     ctrls_p.write_text(ctxt, encoding="utf-8")
 elif plant == "rc03":
     # recorded.session == implemented_by -> self-certified
+    # Keep `session = "sess-m0-reviewer"` so controls remain caught in that session and
+    # the plant isolates RC-03 (`self-certified`) cleanly.
     gtxt = replace_gate(
         gtxt,
         lambda b: re.sub(
             r'(?m)^recorded = \{[^\n]*\}$',
-            'recorded = { date = "2026-12-15", session = "sess-m0-impl", implemented_by = "sess-m0-impl" }',
+            'recorded = { date = "2026-12-15", session = "sess-m0-reviewer", implemented_by = "sess-m0-reviewer" }',
             b,
             count=1,
         ),
@@ -427,6 +429,19 @@ done
 # ---------------------------------------------------------------------------
 # Step 3: Plant each defect of RC-01..RC-05, RC-13, RC-14 -> M0 returns to not-ready
 # ---------------------------------------------------------------------------
+_rc_plant_active() {
+  case "$1" in
+    rc01) e2e_plant "rc01" ;;
+    rc02) e2e_plant "rc02" ;;
+    rc03) e2e_plant "rc03" ;;
+    rc04) e2e_plant "rc04" ;;
+    rc05) e2e_plant "rc05" ;;
+    rc13) e2e_plant "rc13" ;;
+    rc14) e2e_plant "rc14" ;;
+    *) return 1 ;;
+  esac
+}
+
 _run_rc_plant() {
   local plant="$1"
   local expected_reason="$2"
@@ -446,7 +461,7 @@ _run_rc_plant() {
   read -r _vp _dp _kp _pp _bp _rdp _jbp _mbp _rpp _rsp < <(
     _extract_report_line "${E2E_LAST_STDOUT}" "M0"
   )
-  if e2e_plant "${plant}"; then
+  if _rc_plant_active "${plant}"; then
     e2e_assert_eq "${plant}:plant_active" "${_vp}" "exit-ready" --gate "${gate}"
   else
     e2e_assert_eq "plant_${plant}_not_ready" "${_vp}" "not-ready" --gate "${gate}"

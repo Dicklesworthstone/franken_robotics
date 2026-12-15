@@ -126,5 +126,39 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0540 | GATE-GAUNT-05 | GATE-GAUNT-05 | planted-input | M0 | runnable | — | frob-conformance::parity::fixtures |
 | NC-0541 | GATE-GAUNT-05 | GATE-GAUNT-05 | planted-input | M0 | runnable | — | frob-conformance::parity::production_graph |
 | NC-0542 | GATE-GAUNT-05 | GATE-GAUNT-05 | planted-input | M0 | runnable | — | frob-conformance::parity::claim_matches_evidence |
+| NC-0543 | GATE-GAUNT-01 | GATE-GAUNT-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::run_controls_for_gate |
+| NC-0544 | GATE-GAUNT-02 | GATE-GAUNT-02 | planted-input | M0 | runnable | — | frob-conformance::known_answers::evaluate_row |
+| NC-0545 | GATE-GAUNT-02 | GATE-GAUNT-02 | planted-input | M0 | runnable | — | frob-conformance::known_answers::evaluate_row |
+| NC-0546 | GATE-GAUNT-03 | GATE-GAUNT-03 | planted-input | M2 | runnable | — | frob-conformance::relations::verify_relation_mutations |
+| NC-0547 | GATE-GAUNT-03 | GATE-GAUNT-03 | planted-input | M2 | runnable | — | frob-conformance::relations::check_scenario_budget |
+| NC-0548 | GATE-GAUNT-04 | GATE-GAUNT-04 | planted-input | M1 | runnable | — | frob-conformance::certifiers::check_proof_checker |
+| NC-0549 | GATE-GAUNT-04 | GATE-GAUNT-04 | planted-input | M3 | runnable | — | frob-conformance::certifiers::check_cluster_lane |
+| NC-0550 | GATE-GAUNT-04 | GATE-GAUNT-04 | planted-input | M3 | runnable | — | frob-conformance::certifiers::check_swept_lane |
+| NC-0551 | GATE-GAUNT-06 | GATE-GAUNT-06 | planted-input | M2 | runnable | — | frob-conformance::chaos::check_cancellation_cleanup |
+| NC-0552 | GATE-GAUNT-06 | GATE-GAUNT-06 | planted-input | M2 | runnable | — | frob-conformance::chaos::check_transaction_isolation |
+| NC-0553 | GATE-GAUNT-06 | GATE-GAUNT-06 | planted-input | M3 | runnable | — | frob-conformance::chaos::check_capacity_overflow |
+| NC-0554 | GATE-GAUNT-07 | GATE-GAUNT-07 | planted-input | M2 | runnable | — | frob-conformance::determinism::check_worker_invariance |
+| NC-0555 | GATE-GAUNT-07 | GATE-GAUNT-07 | planted-input | M2 | runnable | — | frob-conformance::determinism::check_repeat_identity |
+| NC-0556 | GATE-GAUNT-07 | GATE-GAUNT-07 | planted-input | M2 | runnable | — | frob-conformance::determinism::check_mr01_batch_invariance |
+| NC-0557 | GATE-GAUNT-08 | GATE-GAUNT-08 | planted-input | M0 | runnable | — | frob-conformance::pilots::check_funding_eligibility |
+| NC-0558 | GATE-GAUNT-09 | GATE-GAUNT-09 | planted-input | M1 | runnable | — | frob-conformance::experiments::validate_six_parts |
+| NC-0559 | GATE-GAUNT-09 | GATE-GAUNT-09 | planted-input | M1 | runnable | — | frob-conformance::experiments::check_reachability |
+| NC-0560 | GATE-GAUNT-09 | GATE-GAUNT-09 | a-a | M1 | runnable | — | frob-conformance::experiments::check_aa_campaign |
+| NC-0561 | GATE-GAUNT-10 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::register::record::record_gate |
+| NC-0562 | GATE-GAUNT-10 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::register::print::verify_readme_table |
+| NC-0563 | GATE-GAUNT-11 | GATE-GAUNT-11 | planted-input | M0 | runnable | — | frob-conformance::known_answers::late::cayley_rigid_motion |
+| NC-0564 | GATE-GAUNT-11 | GATE-GAUNT-11 | planted-input | M1 | runnable | — | frob-conformance::known_answers::late::unresolved_outcomes_ranking |
+| NC-0565 | GATE-GAUNT-11 | GATE-GAUNT-11 | planted-input | M2 | runnable | — | frob-conformance::known_answers::late::single_precision_moment_merge |
+| NC-0566 | GATE-GAUNT-11 | GATE-GAUNT-11 | planted-input | M2 | runnable | — | frob-conformance::known_answers::late::writable_view_independence |
+| NC-0567 | GATE-GAUNT-11 | GATE-GAUNT-11 | planted-input | M3 | runnable | — | frob-conformance::known_answers::late::extrinsic_graph_edge |
+| NC-0568 | GATE-GAUNT-11 | GATE-GAUNT-11 | planted-input | M4 | runnable | — | frob-conformance::known_answers::late::single_precision_residual_bound |
+| NC-0569 | GATE-GAUNT-11 | GATE-GAUNT-11 | planted-input | M6 | runnable | — | frob-conformance::known_answers::late::film_front_dry_cell |
+| NC-0570 | GATE-GAUNT-11 | GATE-GAUNT-11 | planted-input | M8 | runnable | — | frob-conformance::known_answers::late::certified_root_reality |
+| NC-0571 | GATE-GAUNT-11 | GATE-GAUNT-11 | planted-input | M8 | runnable | — | frob-conformance::known_answers::late::one_sided_tube_erosion |
+| NC-0572 | GATE-FID-09 | GATE-FID-09 | planted-input | M1 | runnable | — | frob-conformance::known_answers::corrected::thermal_runaway |
+| NC-0573 | GATE-FID-09 | GATE-FID-09 | planted-input | M1 | runnable | — | frob-conformance::known_answers::corrected::contact_strata |
+| NC-0574 | GATE-FID-09 | GATE-FID-09 | planted-input | M1 | runnable | — | frob-conformance::known_answers::corrected::wheel_at_lip |
+| NC-0575 | GATE-FID-09 | GATE-FID-09 | planted-input | M4 | runnable | — | frob-conformance::known_answers::corrected::plate_sinkage |
+| NC-0576 | GATE-FID-09 | GATE-FID-09 | planted-input | M8 | runnable | — | frob-conformance::known_answers::corrected::continuation_root_reality |
 
-Summary: 121 controls (obligation: 37, runnable: 84; history records: 0).
+Summary: 155 controls (obligation: 37, runnable: 118; history records: 0).

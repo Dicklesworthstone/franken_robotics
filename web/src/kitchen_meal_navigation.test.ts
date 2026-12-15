@@ -11,7 +11,7 @@ import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles, 
 import { KitchenStaffCrew, parseStaffManifest, setScenarioWalkSpeed, STAFF_FACING_WALK_MAX_M, type StaffRoot } from "./kitchen/kitchen_staff";
 import { combiDepartureRoute } from "./kitchen/meal_combi";
 import { ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
-import { backOutWithLoad, clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
+import { backOutWithLoad, clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedAisleEntry, loadedRangeExit, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
 import { type FloorPoint, KitchenMealService, mealStations, type MealWorker } from "./kitchen/meal_service";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
@@ -992,6 +992,51 @@ test("a traffic stop on the way to the griddle keeps both kettle grips and the m
   expect(crew.step(dt).find(f => f.staff_id === id)?.root.x).toBeGreaterThan(at.x);
   cell.dispose();
 }, 60_000);
+
+test("the loaded pasta pan turns past the parked oil bottle before entering the cabinet aisle", async () => {
+  const {cell, props} = await storageWorkcell();
+  const crew = cell["crew"], world = cell["contacts"].world;
+  const id = "chef-line", pan = "pasta-pan", bottle = "pasta-oil-bottle";
+  world.registerAgent(vesselAgentDef(bottle, [0, 0, 0], visibleSolids(props.pastaPour.oilBottle)));
+  world.detachVessel(bottle, planarPose(14.50442405, 9.45033830, .011662411, .927881823));
+  world.registerAgent(vesselAgentDef(pan, [0, 0, 0], visibleSolids(props.cargo.get(pan)!)));
+  // At the first rejected step the hotel was still rigid in the P95 grip.
+  // Replay that offset from the preceding detour around the two parked robots.
+  const grip = composePose(invertPose(planarPose(13.64642905, 9.23012536, .348077533)),
+    planarPose(14.307959675, 9.329825565, .348077533, 1.097362549));
+  const pose = (p: StaffRoot) => composePose(planarPose(p.x, p.y, p.yaw), grip);
+  const approach = (route: FloorPoint[]) => {
+    crew.release(id);
+    crew.dispatch({staff_id: id, preset: "p95", seq: ++cell["commandSeq"],
+      at: {x: 13.128531422, y: 8.859547901, yaw: .933333333},
+      goal: {x: 5.711, y: 13.0515, yaw: Math.PI / 2}, via: route.map(([x, y]) => ({x, y})),
+      activity: "carry", carry_hand: "right", load: {id: pan, mass_kg: 2.569408291, size_m: [.325, .265, .10]}});
+    for (let i = 0; i < 180; i++) {
+      const {from, to} = crew.propose(1 / 30)[0]!;
+      const root = {from: pose(from), to: pose(to)};
+      world.setAgentPose(pan, root.from, {body: root.from});
+      const step = world.resolve([{id: pan, root, links: {body: root}}]).agents.get(pan)!;
+      if (step.fraction < 1) return step.contacts[0]?.b.fixture;
+      crew.commitFraction(id, 1);
+      if (to.y > 11.5) return null;
+    }
+    throw new Error("Cook never reached the second holding cabinet");
+  };
+  const route: FloorPoint[] = [[13.278531422, 9.119355522], [13.839, 9.3], [13.839, 13.1]];
+  const radius = .79513999;
+  const floor = (extra: KitchenAabb[] = []) => new KitchenWalkMap(room.room_width_m, room.room_depth_m,
+    [...room.service_static_aabbs!, ...extra], .30, 1.85);
+  const rounded = loadedAisleEntry(route, radius, floor());
+  expect(approach(route)).toBe("vessel:pasta-oil-bottle");
+  expect(approach(route.slice(1))).toBe("vessel:pasta-oil-bottle");
+  expect(rounded[0]).toEqual(route[0]);
+  expect(rounded.at(-1)).toEqual(route.at(-1));
+  expect(approach(rounded)).toBeNull();
+  const cart = floor([{id: "cart", min_m: [13.47, 9.67, 0], max_m: [13.49, 9.70, 1]}]);
+  expect(cart.clear(route[0]!, route[1]!)).toBe(true);
+  expect(cart.clear(route[1]!, route[2]!)).toBe(true);
+  expect(loadedAisleEntry(route, radius, cart)).toEqual(route);
+});
 
 test("the cook detouring with the pasta hotel keeps the loaded route clear of the speed rack", async () => {
   const {cell, batch, props, fleet, cad, kitchen} = await storageWorkcell();

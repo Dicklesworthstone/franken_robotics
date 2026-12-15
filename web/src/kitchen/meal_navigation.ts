@@ -110,6 +110,32 @@ function* rangeExitOffsets(width: number) {
   }
 }
 
+/** Lead a forward-held pan around the first bend from a short apron into
+ * a narrow aisle. Walking right up to the corner before turning pushes the
+ * rim past the far counter. Keep both endpoints and check each new leg
+ * against the same fixtures and crew that admitted the apron. */
+export function loadedAisleEntry(route: FloorPoint[], radius: number, floor: KitchenWalkMap): FloorPoint[] {
+  const [apron, corner, aisle] = route;
+  if (!apron || !corner || !aisle) return route;
+  const dx = aisle[0] - corner[0], dy = aisle[1] - corner[1];
+  const length = Math.hypot(dx, dy);
+  const lead = Math.hypot(apron[0] - corner[0], apron[1] - corner[1]);
+  if (!(lead > 0 && lead <= radius && length > radius)) return route;
+  // A quadratic tangent to the two legs starts at the apron and finishes
+  // the same distance down the aisle. The staff controller walks chords.
+  const turn: FloorPoint[] = [apron];
+  for (const t of [.25, .5, .75, 1]) {
+    const back = (1 - t) ** 2, ahead = t * t * lead / length;
+    const point: FloorPoint = [
+      corner[0] + back * (apron[0] - corner[0]) + ahead * dx,
+      corner[1] + back * (apron[1] - corner[1]) + ahead * dy,
+    ];
+    if (!floor.clear(turn.at(-1)!, point)) return route;
+    turn.push(point);
+  }
+  return [...turn, ...route.slice(2)];
+}
+
 /** Envelope the dispatcher reserves around a robot while a colleague walks by its extremities. */
 export function trafficChassisFootprint(yaw: number, body: ArchetypePhysicsSpec) {
   const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));

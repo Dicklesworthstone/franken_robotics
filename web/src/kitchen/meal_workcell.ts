@@ -37,7 +37,7 @@ import {
   type MealWorker,
 } from "./meal_service";
 import { type KitchenMeasurements, loadKitchenMeasurements } from "./meal_thermal";
-import { backOutWithLoad, clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, observationStationRoute, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
+import { backOutWithLoad, clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedAisleEntry, loadedRangeExit, observationStationRoute, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
 import { fittedRangeDeparture, type FittedCookware } from "./range_withdrawal";
 import { clearCabinetDoor, loadedCabinetBackstep } from "./meal_warmer";
 import {
@@ -1066,6 +1066,7 @@ export class MealWorkcell {
         if (!detour.length && tallWalker) {
           cookDetour ??= new KitchenWalkMap(width, depth, obstacles, .50, 1.85, true);
           detour = this.aislePath(start, next, aisles, cookDetour, true);
+          if (detourToGoal && loadedRadius) detour = loadedAisleEntry(detour, loadedRadius, aisles);
         }
         if (!detour.length) {
           if (doorCheck && !this.routeClearOfDoors(worker.position, route, doorCheck)) {

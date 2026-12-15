@@ -37,6 +37,39 @@ def model(paths, mode):
 
 
 class EyeTrajectoryTests(unittest.TestCase):
+    def test_label_spec_is_preserved_and_must_agree_across_the_clip(self):
+        row = recording()
+        self.assertNotIn("label_spec", eye.load_clip(row).identity)
+        spec = dict(id="kitchen-safety-labels/3", b3="a" * 64)
+        frames = row["world_safety"]["frames"]
+        for frame in frames:
+            frame["label_spec"] = spec.copy()
+        # Older captures have per-frame provenance only.
+        self.assertEqual(eye.load_clip(row).identity["label_spec"], spec)
+        row["label_spec"] = spec.copy()
+        self.assertEqual(eye.load_clip(row).identity["label_spec"], spec)
+        for index in (0, 7, 15):
+            for change in (None, dict(id="kitchen-safety-labels/4"), dict(b3="b" * 64)):
+                with self.subTest(index=index, change=change):
+                    bad = copy.deepcopy(row)
+                    frame = bad["world_safety"]["frames"][index]
+                    if change is None:
+                        del frame["label_spec"]
+                    else:
+                        frame["label_spec"].update(change)
+                    with self.assertRaisesRegex(ValueError, "label specification"):
+                        eye.load_clip(bad)
+        row["label_spec"]["b3"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "label specification"):
+            eye.load_clip(row)
+        for value in (None, {}, dict(spec, id="kitchen-safety-labels/0"), dict(spec, b3="x" * 64),
+                      dict(spec, b3=["a" * 64]), dict(spec, b3="a" * 63)):
+            row["label_spec"] = value
+            for frame in frames:
+                frame["label_spec"] = value
+            with self.assertRaisesRegex(ValueError, "label specification"):
+                eye.load_clip(row)
+
     def test_bumper_integrals_without_moving_fixture_metadata(self):
         row = recording()
         frames = row["world_safety"]["frames"]

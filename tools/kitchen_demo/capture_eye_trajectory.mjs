@@ -143,6 +143,15 @@ export class EyeTrajectoryWindows {
         throw new Error('--world-safety requires a supported synchronous world robot and a complete matching 6.4-second safety horizon');
       }
       checkBumper(s);
+      if ('label_spec' in s) {
+        const spec = s.label_spec;
+        if (typeof spec?.id !== 'string' || !/^kitchen-safety-labels\/[1-9][0-9]*$/.test(spec.id) ||
+            typeof spec.b3 !== 'string' || !/^[0-9a-f]{64}$/.test(spec.b3)) {
+          throw new Error('Invalid safety label specification');
+        }
+        // A producer can reuse its metadata object. Snapshot it at the exposure.
+        f = {...f, world_safety: {...s, label_spec: {id: spec.id, b3: spec.b3}}};
+      }
       if (source?.world_physics?.moving_box_support !== s.moving_box_support) {
         throw new Error('World source and exposure disagree about moving fixture support');
       }
@@ -175,6 +184,7 @@ export class EyeTrajectoryWindows {
           now.moving_box_support !== last.moving_box_support || ('contact_peak_n' in now) !== ('contact_peak_n' in last) ||
           ('contact_impulse_ns' in now) !== ('contact_impulse_ns' in last) ||
           now.body_model !== last.body_model ||
+          !isDeepStrictEqual(now.label_spec, last.label_spec) ||
           !isDeepStrictEqual(source?.world_physics, old?.world_physics) ||
           !consecutiveWorldClock(last, now)) stream.frames = [];
       stream.world = now;
@@ -192,6 +202,8 @@ export class EyeTrajectoryWindows {
     const origin = sequence[clipLength - 1];
     return {
       schema: 'frankenrobotics.kitchen.eye-trajectory.v1',
+      reality: 'no-claim',
+      ...(this.worldSafety && origin.world_safety.label_spec && {label_spec: origin.world_safety.label_spec}),
       robot_id: f.robot_id,
       generation: f.generation,
       ...(source && {source}),
@@ -388,7 +400,7 @@ async function main() {
       '--ignore-gpu-blocklist',
     ],
   });
-  let fd, timer, recordedSource, written = 0, accepting = true;
+  let fd, timer, recordedSource, recordedSpec, written = 0, accepting = true;
   try {
     const page = await browser.newPage();
     let resolveDone, rejectDone;
@@ -426,10 +438,14 @@ async function main() {
           if (member?.seed !== expected || !/^[a-f0-9]{64}$/.test(member?.family_sha256)) throw Error('Missing patrol family provenance');
         }
         const {calibrations, ...clip} = record;
+        if (values['world-safety'] && (!clip.label_spec || (written && !isDeepStrictEqual(clip.label_spec, recordedSpec)))) {
+          throw Error('Missing or changed safety label specification in world capture');
+        }
         fd ??= openSync(values.out, 'wx', 0o600);
         if (dir) manifests.push(resolve(writeCalibratedRecording(dir, clip, calibrations, source.scene, replayOf)));
         writeFileSync(fd, JSON.stringify(clip) + '\n');
         recordedSource = clip.source;
+        recordedSpec = clip.label_spec;
         written++;
         if (written === count) resolveDone();
       } catch (e) {
@@ -493,7 +509,8 @@ async function main() {
       }, {id: values['robot-id'], safety: values['world-safety']});
     }
     await done;
-    console.log(JSON.stringify({ output: resolve(values.out), clips: written, source: recordedSource, ...(dir && {manifests}) }));
+    console.log(JSON.stringify({ output: resolve(values.out), clips: written, source: recordedSource,
+      reality: 'no-claim', label_spec: recordedSpec, ...(dir && {manifests}) }));
   } finally {
     accepting = false;
     clearTimeout(timer);

@@ -476,24 +476,44 @@ fn oracle_pin_move_needs_record() {
     let prev_txt = fs::read_to_string(root.join(ORACLES_PATH)).expect("read oracles.toml");
     let prev = OracleRegister::parse_str(&prev_txt, ORACLES_PATH).expect("parse prev");
 
-    // Edit mujoco-c-f64 pin.value without appending [[pin_move]] -> fails!
-    let edited_no_move = prev_txt.replacen("value = \"3.2.7\"", "value = \"3.3.0\"", 1);
-    let curr_no_move =
-        OracleRegister::parse_str(&edited_no_move, ORACLES_PATH).expect("parse curr");
-    let err = curr_no_move
-        .validate_against_previous(&prev)
-        .expect_err("pin change without [[pin_move]] must fail");
+    // The live register already has a move for this oracle. Its last
+    // destination must match the pin even before we compare revisions.
+    let id = "mujoco-c-f64";
+    let pin = &prev.get(id).expect("registered oracle").pin;
+    let from = &pin.value;
+    let to = format!("{from}-test");
+    let start = prev_txt
+        .find(&format!("id = \"{id}\""))
+        .expect("oracle row");
+    let edit_pin = |old: &str, new: &str| {
+        let (before, row) = prev_txt.split_at(start);
+        format!("{before}{}", row.replacen(old, new, 1))
+    };
+    let edited_no_move = edit_pin(&format!("value = \"{from}\""), &format!("value = \"{to}\""));
+    let err = OracleRegister::parse_str(&edited_no_move, ORACLES_PATH)
+        .expect_err("a stale move destination must fail during parsing");
     assert_eq!(err.kind, OracleErrorKind::PinMoveMissing);
-    assert_eq!(err.subject, "mujoco-c-f64");
+    assert_eq!(err.subject, id);
 
-    // Append [[pin_move]] with `by` and `fixtures_recaptured` -> passes!
+    // A replacement binary at the same release still parses. The old
+    // same-version move cannot authorize another digest change.
+    let digest = pin.sha256.as_deref().expect("pinned binary digest");
+    let rebuilt = edit_pin(digest, &"f".repeat(64));
+    let err = OracleRegister::parse_str(&rebuilt, ORACLES_PATH)
+        .expect("same release agrees with the last move")
+        .validate_against_previous(&prev)
+        .expect_err("binary change without a new [[pin_move]] must fail");
+    assert_eq!(err.kind, OracleErrorKind::PinMoveMissing);
+    assert_eq!(err.subject, id);
+
+    // A complete append must pass both checks.
     let edited_with_move = format!(
         r#"{edited_no_move}
 [[pin_move]]
-oracle = "mujoco-c-f64"
-from = "3.2.7"
-to = "3.3.0"
-date = "2026-11-24"
+oracle = "{id}"
+from = "{from}"
+to = "{to}"
+date = "2026-12-15"
 reason = "upgrade MuJoCo release after parity check"
 by = "session:reviewer"
 fixtures_recaptured = ["tests/fixtures/oracle/mujoco_pendulum.toml"]
@@ -504,6 +524,19 @@ fixtures_recaptured = ["tests/fixtures/oracle/mujoco_pendulum.toml"]
     curr_with_move
         .validate_against_previous(&prev)
         .expect("pin move with complete [[pin_move]] record must pass");
+
+    // Exercise the cross-revision release check independently of parsing.
+    let mut wrong_from = curr_with_move.clone();
+    wrong_from.pin_moves.last_mut().expect("new move").from = "other".into();
+    let mut missing = curr_with_move.clone();
+    missing.pin_moves.clone_from(&prev.pin_moves);
+    for invalid in [wrong_from, missing] {
+        let err = invalid
+            .validate_against_previous(&prev)
+            .expect_err("a changed release needs a move from the previous pin");
+        assert_eq!(err.kind, OracleErrorKind::PinMoveMissing);
+        assert_eq!(err.subject, id);
+    }
 
     // Editing a previously recorded [[pin_move]] is refused (append-only).
     let tampered_move = edited_with_move.replace("session:reviewer", "session:rewriter");

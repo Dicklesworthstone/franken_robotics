@@ -51,11 +51,13 @@ fi
 # Do not accept a build failure as a caught mutation. Inspect each required
 # libtest failure independently, even after the first expected failure.
 mutant() {
-    local id="$1" feature="$2" name count
+    local id="$1" feature="$2" name count gate=GATE-MARROW-04
+    case "$id" in NC-0454|NC-0455|NC-0456) gate=GATE-MARROW-01 ;; esac
     shift 2
     e2e_cmd --name "$id" --expect-exit 101 -- "${law[@]}" --features "$feature" -- --test-threads=1 --format=pretty
     if [ "$dry" = 1 ]; then return 0; fi
     e2e_assert_eq "exit-$id" "$E2E_LAST_EXIT" 101 --nc "$id"
+    e2e_assert_libtest_control "$id" "$gate" "$@"
     for name in "$@"; do
         count="$(awk -v name="$name" '$0=="test " name " ... FAILED" {n++} END {print n+0}' "$E2E_LAST_STDOUT")"
         e2e_assert_eq "$id-$name" "$count" 1 --nc "$id"

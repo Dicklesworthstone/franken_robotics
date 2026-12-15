@@ -430,11 +430,22 @@ fn s6_chart_loop() {
 #[derive(Debug)]
 struct WitnessInputs {
     lib: PathBuf,
+    metadata: Option<PathBuf>,
     deps: BTreeSet<PathBuf>,
+}
+
+impl WitnessInputs {
+    // The witness emits IR, never a linked artifact. On pipelined builds
+    // the rlib contains a stub and only its rmeta carries the full types.
+    fn extern_arg(&self) -> String {
+        let path = self.metadata.as_ref().unwrap_or(&self.lib);
+        format!("frob_lie={}", path.display())
+    }
 }
 
 fn witness_inputs(messages: &[u8]) -> Result<WitnessInputs, String> {
     let mut libs = BTreeSet::new();
+    let mut metadata = BTreeSet::new();
     let mut deps = BTreeSet::new();
     for line in messages
         .split(|&byte| byte == b'\n')
@@ -463,8 +474,16 @@ fn witness_inputs(messages: &[u8]) -> Result<WitnessInputs, String> {
                         .to_owned(),
                 );
             }
-            if name == Some("frob_lie") && ext == Some("rlib") {
-                libs.insert(path.to_owned());
+            if name == Some("frob_lie") {
+                match ext {
+                    Some("rlib") => {
+                        libs.insert(path.to_owned());
+                    }
+                    Some("rmeta") => {
+                        metadata.insert(path.to_owned());
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -473,17 +492,31 @@ fn witness_inputs(messages: &[u8]) -> Result<WitnessInputs, String> {
             "expected one frob_lie rlib from Cargo, got {libs:?}"
         ));
     }
+    let lib = libs.pop_first().expect("one rlib");
+    let sidecar = lib.with_extension("rmeta");
+    if metadata.iter().any(|p| p != &sidecar) {
+        return Err(format!(
+            "unmatched frob_lie metadata {metadata:?} for {lib:?}"
+        ));
+    }
+    // Some Cargo versions omit the sidecar from the artifact message.
+    // Never search adjacent units or choose another feature build by age.
+    let metadata = (metadata.contains(&sidecar) || sidecar.is_file()).then_some(sidecar);
     Ok(WitnessInputs {
-        lib: libs.pop_first().expect("one rlib"),
+        lib,
+        metadata,
         deps,
     })
 }
 
 fn build_witness_inputs() -> WitnessInputs {
     let mut cargo = Command::new("cargo");
+    // Ask for the test's build graph without running it. With --lib Cargo
+    // can report the top-level copy of the rlib without its unit's rmeta.
     cargo.current_dir(env!("CARGO_MANIFEST_DIR")).args([
         "build",
-        "--lib",
+        "--test",
+        "laws_c02",
         "-p",
         "frob-lie",
         "--offline",
@@ -495,9 +528,18 @@ fn build_witness_inputs() -> WitnessInputs {
     if !cfg!(debug_assertions) {
         cargo.arg("--release");
     }
-    // Preserve the production switches activated by C-02's NC aliases.
-    // The remaining defects are local to this integration test.
+    // Preserve the actual feature names so the unit hashes match the
+    // running test even for a control implemented only in this target.
     for (name, active) in [
+        ("nc-0454", cfg!(feature = "nc-0454")),
+        ("cx-020", cfg!(feature = "cx-020")),
+        ("nc-0456", cfg!(feature = "nc-0456")),
+        ("nc-0457", cfg!(feature = "nc-0457")),
+        ("nc-0458", cfg!(feature = "nc-0458")),
+        ("nc-0459", cfg!(feature = "nc-0459")),
+        ("nc-0460", cfg!(feature = "nc-0460")),
+        ("nc-0461", cfg!(feature = "nc-0461")),
+        ("nc-0462", cfg!(feature = "nc-0462")),
         ("twist-swap", cfg!(feature = "twist-swap")),
         ("ad-inverse", cfg!(feature = "ad-inverse")),
         ("bracket-swap", cfg!(feature = "bracket-swap")),
@@ -536,7 +578,7 @@ fn compile_witness(case: Option<&str>) -> std::process::Output {
         cmd.arg("-L").arg(format!("dependency={}", dir.display()));
     }
     cmd.arg("--extern")
-        .arg(format!("frob_lie={}", inputs.lib.display()))
+        .arg(inputs.extern_arg())
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/c02_frames.rs"));
     if let Some(name) = case {
         cmd.arg("--cfg").arg(name);
@@ -573,13 +615,17 @@ fn rejected(case: &str, expected: &str, found: &str) {
 #[test]
 fn s7_compiler_artifact_layouts() {
     let nightly = br#"{"reason":"compiler-artifact","target":{"name":"fs_ga"},"filenames":["debug/build/fs-ga/14/out/libfs_ga-14.rlib","debug/build/fs-ga/14/out/libfs_ga-14.rmeta"]}
-{"reason":"compiler-artifact","target":{"name":"frob_lie"},"filenames":["debug/build/frob-lie/93/out/libfrob_lie-93.rlib"],"fresh":true}
-{"reason":"compiler-message","filenames":["stale/libfrob_lie-other.rlib"]}
+{"reason":"compiler-artifact","target":{"name":"frob_lie"},"filenames":["debug/build/frob-lie/93/out/libfrob_lie-93.rlib","debug/build/frob-lie/93/out/libfrob_lie-93.rmeta"],"fresh":true}
+{"reason":"compiler-message","filenames":["stale/libfrob_lie-other.rlib","stale/libfrob_lie-other.rmeta"]}
 {"reason":"build-finished","success":true}"#;
     let split = witness_inputs(nightly).unwrap();
     assert_eq!(
         split.lib,
         Path::new("debug/build/frob-lie/93/out/libfrob_lie-93.rlib")
+    );
+    assert_eq!(
+        split.extern_arg(),
+        "frob_lie=debug/build/frob-lie/93/out/libfrob_lie-93.rmeta"
     );
     assert_eq!(
         split.deps,
@@ -591,6 +637,7 @@ fn s7_compiler_artifact_layouts() {
     let classic = br#"{"reason":"compiler-artifact","target":{"name":"frob_lie"},"filenames":["debug/deps/libfrob_lie-1.rlib"]}"#;
     let flat = witness_inputs(classic).unwrap();
     assert_eq!(flat.lib, Path::new("debug/deps/libfrob_lie-1.rlib"));
+    assert_eq!(flat.extern_arg(), "frob_lie=debug/deps/libfrob_lie-1.rlib");
     assert_eq!(flat.deps, BTreeSet::from([PathBuf::from("debug/deps")]));
     let both = [nightly.as_slice(), classic.as_slice()].join(&b'\n');
     assert!(witness_inputs(&both).unwrap_err().contains("expected one"));
@@ -600,6 +647,8 @@ fn s7_compiler_artifact_layouts() {
             .unwrap_err()
             .contains("expected one")
     );
+    let unmatched = br#"{"reason":"compiler-artifact","target":{"name":"frob_lie"},"filenames":["debug/deps/libfrob_lie-1.rlib","debug/deps/libfrob_lie-2.rmeta"]}"#;
+    assert!(witness_inputs(unmatched).unwrap_err().contains("unmatched"));
 }
 
 #[test]

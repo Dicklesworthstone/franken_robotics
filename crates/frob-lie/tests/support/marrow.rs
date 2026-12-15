@@ -111,7 +111,8 @@ fn decode_record_line(expected_idx: usize, line: &str) -> Result<[u64; FIELDS_PE
     );
 
     let mut out = [0u64; FIELDS_PER_RECORD];
-    for (slot, chunk) in out.iter_mut().zip(hex_body.as_bytes().chunks_exact(16)) {
+    let (fields, _) = hex_body.as_bytes().as_chunks::<16>();
+    for (slot, chunk) in out.iter_mut().zip(fields) {
         let s = std::str::from_utf8(chunk)
             .map_err(|e| format!("record {expected_idx} invalid hex field: {e}"))?;
         *slot = u64::from_str_radix(s, 16)

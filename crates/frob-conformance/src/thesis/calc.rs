@@ -186,10 +186,9 @@ pub fn format_decimal_rounded(value: &Q, decimals: u32) -> String {
         Ok(v) => v,
         Err(_) => return value.to_slash_string(),
     };
-    if twice_rem >= *den
-        && let Ok(inc) = q.add(&BigInt::one())
-    {
-        q = inc;
+    // No let-chain: this file must also build with bare `rustc --edition 2021` (thesis_arithmetic test).
+    if twice_rem >= *den {
+        q = q.add(&BigInt::one()).unwrap_or(q);
     }
     let sign = if neg && !q.is_zero() { "-" } else { "" };
     if decimals == 0 {

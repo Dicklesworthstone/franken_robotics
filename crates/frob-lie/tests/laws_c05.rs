@@ -8,7 +8,10 @@ mod law;
 pub mod marrow;
 
 use flight::Step;
-use frob_lie::{LieGroup, RotationChart, Se3, Twist, Vec3, cayley_admitted, reference as r};
+use frob_lie::{
+    GaError, LieError, LieGroup, RotationChart, Se3, Twist, UNIT_TOLERANCE, Vec3, cayley_admitted,
+    reference as r,
+};
 use fs_ad::{Dual64, gradient};
 use marrow::TestF32 as F;
 use std::io::Write;
@@ -123,6 +126,64 @@ fn size(x: [f64; 6]) -> f64 {
     x.into_iter().map(f64::abs).fold(1., f64::max)
 }
 
+fn inverse_pair(x: [f64; 6], cay: bool) {
+    let a = maps(x, cay);
+    let b = maps(x.map(|v| -v), cay);
+    let scale = size(x);
+    // Check the actual host retractions in (R,p) coordinates, even if
+    // cancellation makes the product unsafe to wrap as a unit motor.
+    let parts = |g: Se3| {
+        let rotation = g.rotation();
+        let q = rotation.as_quat();
+        let p = g.translation();
+        ([q.w, q.x, q.y, q.z], [p.x, p.y, p.z])
+    };
+    let (qa, pa) = parts(a);
+    let (qb, pb) = parts(b);
+    let ([s, i, j, k], p) = r::se3_compose(qa, pa, qb, pb);
+    close(s.abs(), 1., 1.);
+    for component in [i, j, k] {
+        close(component, 0., 1.);
+    }
+    for component in p {
+        close(component, 0., scale);
+    }
+
+    // In PGA, e0 (blade bit 0) is the only length-carrying direction.
+    // Test every coefficient of the unprojected product against ±1.
+    let raw = a.as_motor().compose(b.as_motor());
+    close(raw.0.0[0].abs(), 1., 1.);
+    for (blade, &value) in raw.0.0.iter().enumerate().skip(1) {
+        close(value, 0., if blade & 1 == 0 { 1. } else { scale });
+    }
+    match LieGroup::compose(a, b) {
+        Ok(g) => check_identity(g, scale),
+        Err(LieError::Host(GaError::NotUnit {
+            context,
+            defect,
+            tolerance,
+        })) => {
+            // fs-ga applies its absolute Study bound to the nearly zero
+            // output translation. Require that exact refusal independently.
+            assert_eq!(context, "SE(3) motor");
+            assert_eq!(tolerance, UNIT_TOLERANCE);
+            assert_eq!(scale, 2e6);
+            let norm = raw.compose(&raw.reverse());
+            let observed = norm
+                .0
+                .0
+                .iter()
+                .enumerate()
+                .map(|(n, &v)| if n == 0 { (v - 1.).abs() } else { v.abs() })
+                .fold(0_f64, f64::max);
+            assert!(observed > tolerance);
+            assert_eq!(defect, observed);
+            close(defect, 0., scale);
+        }
+        Err(err) => panic!("inverse pair {x:?}, cay={cay}: {err:?}"),
+    }
+}
+
 #[test]
 fn s4_retraction_laws() {
     for (w, n, v) in law::samples(seed()) {
@@ -144,8 +205,7 @@ fn s4_retraction_laws() {
     for cay in [true, false] {
         check_identity(maps([0.; 6], cay), 1.);
         for x in boundary() {
-            let prod = LieGroup::compose(maps(x, cay), maps(x.map(|v| -v), cay)).unwrap();
-            check_identity(prod, size(x));
+            inverse_pair(x, cay);
         }
     }
 }
@@ -413,8 +473,8 @@ fn s10_free_flight() {
     );
     let f = flight::million_steps().unwrap();
     writeln!(std::io::stdout(),
-        "C05_FLIGHT steps=1000000 momentum={} membership={} span={} drift={} limit={} order0={} order1={} reverse={}",
-        f.max_momentum,f.max_membership,f.energy_span,f.drift,f.drift_limit,s.orders[0],s.orders[1],s.reverse).unwrap();
+        "C05_FLIGHT steps=1000000 momentum={} membership={} span={} drift={} limit={} order0={} order1={} reverse={} stage_span={} stage_drift={} stage_limit={}",
+        f.max_momentum,f.max_membership,f.energy_span,f.drift,f.drift_limit,s.orders[0],s.orders[1],s.reverse,f.stage_span,f.stage_drift,f.stage_limit).unwrap();
 }
 
 #[test]

@@ -373,7 +373,7 @@ impl<'a, P: BrickPool> CachedBrickPool<'a, P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::brick::codec::{FieldParams, encode};
+    use crate::brick::codec::FieldParams;
     use crate::brick::sample::SliceBrickPool;
 
     /// Minimal reference LRU cache used solely as the baseline in the scan-resistance test.
@@ -551,7 +551,7 @@ mod tests {
         for i in 0..8_u16 {
             let d = [0.01 * f64::from(i); crate::brick::BRICK_SAMPLES];
             let r = [i; crate::brick::BRICK_SAMPLES];
-            let (rec, ovf) = encode(&d, &r, params).unwrap();
+            let (rec, ovf) = BrickRecord::encode_from_fields(&d, &r, params.truncation_m).unwrap();
             let meta = BrickMeta::from_bound_m(0.005, ovf).unwrap();
             records.push(rec);
             metas.push(meta);

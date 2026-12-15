@@ -13,7 +13,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use frob_core::json::{self, JsonValue};
+use crate::e2e::json::{self, JsonValue};
 use frob_core::registry::ev_matrix::{
     EV_MATRIX_REL, EvMatrix, MOONSHOT_CAP, MOONSHOT_QUEUE_LEN, MoonshotQueueItem, QueueState,
     load as load_ev_matrix,
@@ -555,7 +555,7 @@ pub fn check_critical_path_jsonl(
         if line.is_empty() {
             continue;
         }
-        let val = json::admit(line.as_bytes(), json::Limits::default())
+        let val = json::parse_strict(line)
             .map_err(|e| format!("{path_label}:{}: invalid JSON: {e}", idx + 1))?;
         let Some(id) = val.get("id").and_then(JsonValue::as_str) else {
             continue;

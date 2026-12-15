@@ -233,7 +233,7 @@ impl DoctrineFundingReport {
         let mut out = String::new();
         out.push_str("# Doctrine D-6 / D-10 / D-17 Status Report\n\n");
         out.push_str(&format!(
-            "- Milestone: `M{}`\n- `registries/ev_matrix.toml`: `blake3:{}`\n- `{CONSTRUCTIONS_PATH}`: `blake3:{}`\n- `{PILOTS_PATH}`: `blake3:{}`\n\n",
+            "- Milestone: `M{}`\n- `{EV_MATRIX_REL}`: `blake3:{}`\n- `{CONSTRUCTIONS_PATH}`: `blake3:{}`\n- `{PILOTS_PATH}`: `blake3:{}`\n\n",
             self.milestone,
             self.hashes.ev_matrix_blake3,
             self.hashes.constructions_blake3,

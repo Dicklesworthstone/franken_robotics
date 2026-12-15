@@ -41,9 +41,12 @@ e2e_step laws "Check retractions, guarded admission, membership and free flight"
 e2e_cmd --name laws_c05 -- "${law[@]}" -- --test-threads=1 --format=pretty
 if [[ $dry != 1 ]]; then
     e2e_assert_eq laws_exit "$E2E_LAST_EXIT" 0
+    # A partial suite can have some readings but no control runs. Do not
+    # publish a successful gate measurement from that transcript.
+    if [[ $E2E_LAST_EXIT != 0 ]]; then exit 1; fi
     e2e_assert_eq step_count "$(reading C05_STEP count)" 1000000
-    e2e_metric round_trip_f64 "$(reading C05_STEP double)" ulp '<=' 64 --n 1000000 --gate GATE-MARROW-01
-    e2e_metric round_trip_f32 "$(reading C05_STEP single)" ulp '<=' 16 --n 1000000 --gate GATE-MARROW-01
+    round_trip_f64="$(reading C05_STEP double)"
+    round_trip_f32="$(reading C05_STEP single)"
     e2e_assert_eq fast_spin "$(reading C05_BOUND code)" FROB-REF-212 --ka KA-052
     e2e_assert_eq speed "$(reading C05_BOUND angle)" 0.61 --ka KA-052
     e2e_assert_eq substeps "$(reading C05_BOUND count)" 4 --ka KA-052
@@ -54,11 +57,14 @@ if [[ $dry != 1 ]]; then
         e2e_metric "free-$precision" "$(reading "C05_$precision" free)" ratio '<=' 1 --n 5
     done
     e2e_assert_eq flight_length "$(reading C05_FLIGHT steps)" 1000000 --ka KA-054
-    e2e_metric momentum "$(reading C05_FLIGHT momentum)" relative '<=' 1e-12 --gate GATE-KIN-01 --n 1000000
+    momentum="$(reading C05_FLIGHT momentum)"
     e2e_metric flight_norm "$(reading C05_FLIGHT membership)" ulp '<=' 4 --n 1000000
     e2e_metric energy_span "$(reading C05_FLIGHT span)" J '<=' 4e-6 --n 1000000
     drift="$(reading C05_FLIGHT drift)"
     e2e_metric energy_drift "${drift#-}" J '<=' "$(reading C05_FLIGHT limit)" --n 100
+    e2e_metric stage_span "$(reading C05_FLIGHT stage_span)" J '<=' 4e-6 --n 1000000
+    stage_drift="$(reading C05_FLIGHT stage_drift)"
+    e2e_metric stage_drift "${stage_drift#-}" J '<=' "$(reading C05_FLIGHT stage_limit)" --n 100
     e2e_metric reversal "$(reading C05_FLIGHT reverse)" norm '<=' 1e-10
     for order in order0 order1; do
         e2e_metric "$order-low" "$(reading C05_FLIGHT "$order")" order '>=' 1.9
@@ -82,6 +88,13 @@ mutant NC-0473 nc-0473 s10_free_flight
 mutant NC-0474 nc-0474 s10_free_flight
 mutant NC-0475 cx-025 s7_cayley_angle
 mutant NC-0476 nc-0476 s8_admission_bound
+
+if [[ $dry != 1 ]]; then
+    e2e_step measurements "Report the original suite readings after the isolated controls"
+    e2e_metric round_trip_f64 "$round_trip_f64" ulp '<=' 64 --n 1000000 --gate GATE-MARROW-01
+    e2e_metric round_trip_f32 "$round_trip_f32" ulp '<=' 16 --n 1000000 --gate GATE-MARROW-01
+    e2e_metric momentum "$momentum" relative '<=' 1e-12 --gate GATE-KIN-01 --n 1000000
+fi
 
 e2e_step tiers "Check the host and referee rows in both builds"
 for mode in normal mutations; do

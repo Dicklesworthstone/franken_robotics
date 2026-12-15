@@ -621,7 +621,7 @@ pub fn parse_speed_comparisons_bytes(
         ));
     }
     let rows = rf
-        .optional_array("comparison")
+        .opt_array("comparison")
         .map_err(|e| e.with_path(path_label))?
         .unwrap_or_default();
     rf.finish().map_err(|e| e.with_path(path_label))?;
@@ -643,7 +643,7 @@ pub fn parse_speed_comparisons_bytes(
             .require_str("claimed_ratio")
             .map_err(|e| e.with_path(&ctx))?;
         let raw_factors = f
-            .optional_array("factors")
+            .opt_array("factors")
             .map_err(|e| e.with_path(&ctx))?
             .unwrap_or_default();
         f.finish().map_err(|e| e.with_path(&ctx))?;
@@ -667,16 +667,12 @@ pub fn parse_speed_comparisons_bytes(
             let mut ff = Fields::new(ftbl, &fctx);
             let name = ff.require_str("name").map_err(|e| e.with_path(&fctx))?;
             let work_set = ff.require_str("work_set").map_err(|e| e.with_path(&fctx))?;
-            let subset_of = ff
-                .optional_str("subset_of")
-                .map_err(|e| e.with_path(&fctx))?;
+            let subset_of = ff.opt_str("subset_of").map_err(|e| e.with_path(&fctx))?;
             let prunes_work = ff
-                .optional_bool("prunes_work")
+                .opt_bool("prunes_work")
                 .map_err(|e| e.with_path(&fctx))?
                 .unwrap_or(false);
-            let pruned_to = ff
-                .optional_str("pruned_to")
-                .map_err(|e| e.with_path(&fctx))?;
+            let pruned_to = ff.opt_str("pruned_to").map_err(|e| e.with_path(&fctx))?;
             let ratio_raw = ff.require_str("ratio").map_err(|e| e.with_path(&fctx))?;
             ff.finish().map_err(|e| e.with_path(&fctx))?;
             factors.push(SpeedFactor {

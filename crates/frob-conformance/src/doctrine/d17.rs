@@ -245,7 +245,7 @@ pub fn parse_method_experiments_bytes(
         ));
     }
     let rows = rf
-        .optional_array("experiment")
+        .opt_array("experiment")
         .map_err(|e| e.with_path(path_label))?
         .unwrap_or_default();
     rf.finish().map_err(|e| e.with_path(path_label))?;
@@ -260,11 +260,11 @@ pub fn parse_method_experiments_bytes(
         let mut f = Fields::new(tbl, &ctx);
         let id = f.require_str("id").map_err(|e| e.with_path(&ctx))?;
         let construction = f
-            .optional_str("construction")
+            .opt_str("construction")
             .map_err(|e| e.with_path(&ctx))?
             .unwrap_or_default();
         let claims_advantage = f
-            .optional_bool("claims_advantage")
+            .opt_bool("claims_advantage")
             .map_err(|e| e.with_path(&ctx))?
             .unwrap_or(true);
         let generic_comparator = f
@@ -275,7 +275,7 @@ pub fn parse_method_experiments_bytes(
             .ok_or_else(|| format!("{ctx}: unknown outcome `{outcome_raw}`"))?;
         let ships = f.require_str("ships").map_err(|e| e.with_path(&ctx))?;
         let raw_arms = f
-            .optional_array("arms")
+            .opt_array("arms")
             .map_err(|e| e.with_path(&ctx))?
             .unwrap_or_default();
         f.finish().map_err(|e| e.with_path(&ctx))?;
@@ -290,7 +290,7 @@ pub fn parse_method_experiments_bytes(
             let mut af = Fields::new(atbl, &actx);
             let name = af.require_str("name").map_err(|e| e.with_path(&actx))?;
             let is_generic_comparator = af
-                .optional_bool("is_generic_comparator")
+                .opt_bool("is_generic_comparator")
                 .map_err(|e| e.with_path(&actx))?
                 .unwrap_or(false);
             let budget_i64 = af

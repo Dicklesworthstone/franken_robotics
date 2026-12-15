@@ -1542,11 +1542,17 @@ pub fn extract_owner_chapter(owner: &str) -> Option<u32> {
 }
 
 /// Validate known-answer rows against an [`AllocationLedger`] (Rules 1, 2, 3).
+///
+/// When `pending_plan_ranges` is `Some(ranges)`, plan-time chapter blocks that have entered zero
+/// rows so far are exempted from the `1..=835` hole check (mirroring [`validate_cx_rows`]) while
+/// holes inside any entered block or anywhere above `835` outside a `reserved`/`filling` block
+/// are refused with `missing-number`.
 pub fn validate_ka_rows(
     ledger: &AllocationLedger,
     rows: &[Row],
     file: &str,
     check_contiguity: bool,
+    pending_plan_ranges: Option<&[(u64, u64)]>,
 ) -> Result<(), AllocError> {
     validate_ledger(ledger, ALLOCATIONS_PATH)?;
 
@@ -1607,7 +1613,13 @@ pub fn validate_ka_rows(
     }
 
     if check_contiguity {
-        check_amended_contiguity(RegistryKind::Ka, ledger, &present, None, file)?;
+        check_amended_contiguity(
+            RegistryKind::Ka,
+            ledger,
+            &present,
+            pending_plan_ranges,
+            file,
+        )?;
     }
 
     Ok(())

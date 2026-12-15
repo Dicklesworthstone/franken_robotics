@@ -31,6 +31,66 @@ use crate::tiers::{Site, Tier};
 /// Maximum plan-time known-answer numeric identifier (`KA-835`).
 pub const PLAN_TIME_MAX_ID: u64 = 835;
 
+/// Complete partition of plan-time known-answer blocks (`KA-001`..=`KA-835`), one inclusive
+/// range per chapter/sub-chapter registry bead (`§10` split into `N10-KA1` 37..=91,
+/// `N10-KA2` 92..=141, `N10-KA3` 142..=190). Mirrors `PLAN_TIME_CX_CHAPTERS` so M0 chapter
+/// registries (`N21-KA`, `N32-KA`, `N33-KA`, `N34-KA`, `N36-KA`) can land before M1+ chapter
+/// blocks while any hole inside an entered block is still refused.
+pub const PLAN_TIME_KA_BLOCKS: &[(u64, u64)] = &[
+    (1, 2),
+    (3, 8),
+    (9, 16),
+    (17, 18),
+    (19, 26),
+    (27, 32),
+    (33, 36),
+    (37, 91),
+    (92, 141),
+    (142, 190),
+    (191, 206),
+    (207, 227),
+    (228, 260),
+    (261, 292),
+    (293, 337),
+    (338, 364),
+    (365, 386),
+    (387, 425),
+    (426, 464),
+    (465, 524),
+    (525, 552),
+    (553, 575),
+    (576, 593),
+    (594, 623),
+    (624, 658),
+    (659, 669),
+    (670, 679),
+    (680, 706),
+    (707, 720),
+    (721, 736),
+    (737, 754),
+    (755, 766),
+    (767, 780),
+    (781, 784),
+    (785, 805),
+    (806, 826),
+    (827, 835),
+];
+
+/// Return the plan-time chapter/bead ranges in [`PLAN_TIME_KA_BLOCKS`] that have zero entered
+/// rows in `rows` so far.
+#[must_use]
+pub fn pending_ka_ranges(rows: &[Row]) -> Vec<(u64, u64)> {
+    let present: BTreeSet<u64> = rows
+        .iter()
+        .filter_map(|r| (!r.id.is_empty()).then(|| ka_number(&r.id)).flatten())
+        .collect();
+    PLAN_TIME_KA_BLOCKS
+        .iter()
+        .copied()
+        .filter(|&(lo, hi)| !present.range(lo..=hi).any(|_| true))
+        .collect()
+}
+
 /// Validation or load error emitted by the known-answer registry module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KaError {
@@ -618,6 +678,16 @@ pub fn validate_ids_and_history(
     file: &str,
     check_contiguity: bool,
 ) -> Result<(), KaError> {
+    validate_ids_and_history_with_pending(previous, current, file, check_contiguity, None)
+}
+
+fn validate_ids_and_history_with_pending(
+    previous: Option<&[Row]>,
+    current: &[Row],
+    file: &str,
+    check_contiguity: bool,
+    pending_plan_ranges: Option<&[(u64, u64)]>,
+) -> Result<(), KaError> {
     let mut seen_nums: BTreeMap<u64, String> = BTreeMap::new();
     let mut seen_slugs: BTreeMap<String, String> = BTreeMap::new();
     let mut last_plan_time: Option<u64> = None;
@@ -691,16 +761,24 @@ pub fn validate_ids_and_history(
                         ));
                     }
                     if check_contiguity && num != prev + 1 {
-                        return Err(KaError::new(
-                            file,
-                            Some(row.id.clone()),
-                            Some(HarnessReason::Gap),
-                            format!(
-                                "identifier gap between `KA-{prev:03}` and `{}` (missing `KA-{:03}`)",
-                                row.id,
-                                prev + 1
-                            ),
-                        ));
+                        let first_unexcused = ((prev + 1)..num).find(|&missing| {
+                            !pending_plan_ranges.is_some_and(|ranges| {
+                                ranges
+                                    .iter()
+                                    .any(|&(lo, hi)| missing >= lo && missing <= hi)
+                            })
+                        });
+                        if let Some(missing) = first_unexcused {
+                            return Err(KaError::new(
+                                file,
+                                Some(row.id.clone()),
+                                Some(HarnessReason::Gap),
+                                format!(
+                                    "identifier gap between `KA-{prev:03}` and `{}` (missing `KA-{missing:03}`)",
+                                    row.id
+                                ),
+                            ));
+                        }
                     }
                 }
                 last_plan_time = Some(num);
@@ -1069,12 +1147,25 @@ fn validate_rows_inner(
         None
     };
     let active_alloc = opts.allocations.or(loaded_alloc.as_ref());
+    let pending_ranges = pending_ka_ranges(rows);
     if let Some(ledger) = active_alloc {
         validate_ids_and_history(opts.previous, rows, opts.file, false)?;
-        validate_ka_rows(ledger, rows, opts.file, opts.check_contiguity)
-            .map_err(|e| KaError::new(e.file, e.target, Some(e.reason), e.message))?;
+        validate_ka_rows(
+            ledger,
+            rows,
+            opts.file,
+            opts.check_contiguity,
+            Some(&pending_ranges),
+        )
+        .map_err(|e| KaError::new(e.file, e.target, Some(e.reason), e.message))?;
     } else {
-        validate_ids_and_history(opts.previous, rows, opts.file, opts.check_contiguity)?;
+        validate_ids_and_history_with_pending(
+            opts.previous,
+            rows,
+            opts.file,
+            opts.check_contiguity,
+            Some(&pending_ranges),
+        )?;
     }
     let same_as = validate_same_as(rows, opts.file)?;
     let tier_counts = validate_tier_sites_and_refs(rows, opts.file, opts.controls, opts.relations)?;

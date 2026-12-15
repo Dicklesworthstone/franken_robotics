@@ -1648,6 +1648,510 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-525"
+section = "§21.23, §21.24"
+owner = "GATE-SPARK-00"
+fixture = "spark-cay-step-dialect"
+same_as = ""
+case = "One dialect source for `K-cay-step` (the Cayley group update) compiled for `batch-cpu`, CUDA and Metal"
+truth = { kind = "text", value = "Matches the Rust reference inside its determinism class on all three backends (GATE-SPARK-00, GATE-SPARK-02)" }
+tolerance = { kind = "gate", id = "GATE-SPARK-02" }
+tier = "G1"
+sites = ["cuda", "metal"]
+control = { text = "A prelude with floating-point contraction switched on (plant `N21c-30:spark.contraction-prelude`)", nc = [] }
+derivation = "docs/derivations/spark-cay-step-dialect.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-526"
+section = "§21.23"
+owner = "GATE-SPARK-01"
+fixture = "spark-contraction-detector"
+same_as = ""
+case = "Contraction detector in `f32`: (1 + 2⁻¹²)·(1 + 2⁻¹²) − (1 + 2⁻¹¹)"
+truth = { kind = "text", value = "0 without contraction (the product 1 + 2⁻¹¹ + 2⁻²⁴ is a tie and rounds to even, 1 + 2⁻¹¹); 2⁻²⁴ with contraction" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["cuda", "metal"]
+control = { text = "The fused form itself (`fma(a, a, −c)`; plant `N21c-30:spark.fused-form`)", nc = [] }
+derivation = "docs/derivations/spark-contraction-detector.md"
+label = "DESIGN arithmetic"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-527"
+section = "§21.14, §21.23"
+owner = ""
+fixture = "spark-double-float-canaries"
+same_as = ""
+case = "Double-float canary, sum (`K-canary`)"
+truth = { kind = "text", value = "The error-free sum of 1 and 2⁻³⁰ returns the pair (1, 2⁻³⁰); a compiler that simplifies the error term algebraically returns (1, 0); a failed canary refuses the device for double-float kernels (`FROB-REF-609`)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["cuda", "metal"]
+control = { text = "The folded sum mutant (`two_sum_folded`), whose error term is replaced by 0, returns (1, 0) and must be caught (plant `N21c-30:spark.folded-eft`); fast-math build is kept as a recorded experiment, not a control (note 8)", nc = [] }
+derivation = "docs/derivations/spark-double-float-canaries.md"
+label = "DESIGN arithmetic"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-528"
+section = "§21.14, §21.23"
+owner = ""
+fixture = "spark-double-float-canaries"
+same_as = ""
+case = "Double-float canary, product by the split product (splitter 4097 = 2¹² + 1)"
+truth = { kind = "text", value = "The error-free product of 1 + 2⁻¹² with itself returns (1 + 2⁻¹¹, 2⁻²⁴), since the exact product 1 + 2⁻¹¹ + 2⁻²⁴ is a tie that rounds to even" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["cuda", "metal"]
+control = { text = "The folded product mutant (`two_prod_folded`), whose error term is replaced by 0, returns (1 + 2⁻¹¹, 0) and must be caught (plant `N21c-30:spark.folded-eft`); fast-math build is kept as a recorded experiment, not a control (note 8)", nc = [] }
+derivation = "docs/derivations/spark-double-float-canaries.md"
+label = "DESIGN arithmetic"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-529"
+section = "§21.8, §21.23"
+owner = "GATE-SPARK-08"
+fixture = "spark-boundary-corpus"
+same_as = ""
+case = "Strict predicate 2²⁴ < 2²⁴ + 1 (16,777,216 < 16,777,217)"
+truth = { kind = "text", value = "True in the exact and guarded kernels; exact identical bytes on `batch-cpu`, both RTX 4090 and Metal" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "The bare `f32` kernel answers false, since 16,777,217 rounds to 16,777,216 (plant `N21c-30:spark.bare-f32-strict`)", nc = [] }
+derivation = "docs/derivations/spark-boundary-corpus.md"
+label = "FACT (PILOT-PT-15)"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-530"
+section = "§21.8, §21.23"
+owner = "GATE-SPARK-08"
+fixture = "spark-boundary-corpus"
+same_as = ""
+case = "Boundary corpus of 2 × 65,536 rows with exact ties"
+truth = { kind = "text", value = "Exact kernel: zero errors, identical bytes on every backend. Guarded kernel: zero errors after fallback, fallback fraction reported (recorded pilot: guard deferred whenever the absolute residual was at most 2⁻²¹; it decided none of the dense grid on the device and 58,254 of 65,536 rows of the wider grid)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "The bare `f32` kernel must mislabel at least one row (pilot: 452 false inclusions and 23,438 false exclusions; plant `N21c-30:spark.bare-f32-corpus`)", nc = [] }
+derivation = "docs/derivations/spark-boundary-corpus.md"
+label = "FACT (PILOT-PT-15)"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-531"
+section = "§21.8, §21.22"
+owner = ""
+fixture = "spark-guarded-predicate-bound"
+same_as = ""
+case = "Guard of a guarded predicate (PO-SPARK-02)"
+truth = { kind = "text", value = "If abs(r̂) > ε the sign of the computed residual r̂ is the sign of the exact residual r; for the pilot's conversion and addition sequence the rounding error is at most 5·2⁻²⁵, below the deferral threshold 2⁻²¹" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Added by this registry: a mutated bound scaled by 1/2 must be rejected by the exhaustive check", nc = [] }
+derivation = "docs/derivations/spark-guarded-predicate-bound.md"
+label = "DESIGN arithmetic"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-532"
+section = "§21.5, §21.23"
+owner = ""
+fixture = "spark-stride-conventions"
+same_as = ""
+case = "Stride conventions on a 2 × 2 contiguous `f32` view: byte strides (8, 4) against element strides (2, 1)"
+truth = { kind = "text", value = "Index [1, 1] reads element 3; a view crossing the boundary carries its stride unit and signedness, is materialized with the copy charged to the receipt, or is refused under a zero-copy contract (`FROB-REF-617`)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A verbatim stride copy onto a 16-element buffer reads element 8 + 4 = 12, in bounds (plant `N21c-30:spark.verbatim-strides`)", nc = [] }
+derivation = "docs/derivations/spark-stride-conventions.md"
+label = "DESIGN arithmetic"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-533"
+section = "§21.6, §35.7"
+owner = ""
+fixture = "spark-select-mask"
+same_as = ""
+case = "Mask with an infinity in the unselected arm"
+truth = { kind = "text", value = "`select(pred, a, b)` returns the selected arm unchanged" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "The arithmetic blend m·a + (1 − m)·b returns NaN, since 0·∞ is NaN (plant `N21a-10:blend-mutant`)", nc = [] }
+derivation = "docs/derivations/spark-select-mask.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-534"
+section = "§21.12, §21.23"
+owner = "GATE-SPARK-09"
+fixture = "spark-strict-placement"
+same_as = ""
+case = "Strict placement with one device kernel withheld, for every stage"
+truth = { kind = "text", value = "Refusal by the planner (`FROB-REF-604`) before any world is stepped; zero episodes; receipt counters for transfers and synchronizations match an instrumented shim (exact for refusal; within one count for counters)" }
+tolerance = { kind = "gate", id = "GATE-SPARK-09" }
+tier = "G1"
+sites = ["cuda", "metal"]
+control = { text = "The same request under `mixed-allowed` must show actual ≠ requested (plant `N21c-31:spark.mixed-allowed-counterpart`)", nc = [] }
+derivation = "docs/derivations/spark-strict-placement.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-535"
+section = "§21.8, §21.23"
+owner = "GATE-SPARK-15"
+fixture = "spark-slot-permutation-digest"
+same_as = ""
+case = "Run digest under slot permutation"
+truth = { kind = "text", value = "Unchanged: the run digest is the wrapping sum of per-world digests keyed by address" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "A digest that chains in slot order (plant `N21c-31:spark.digest-slot-chain`)", nc = [] }
+derivation = "docs/derivations/spark-slot-permutation-digest.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-536"
+section = "§21.10, §21.23"
+owner = "GATE-SPARK-11"
+fixture = "spark-binary-kernel-cache"
+same_as = ""
+case = "Binary kernel cache"
+truth = { kind = "text", value = "A one-byte change of source, options, compiler or driver identity is a miss; a warm start loads every kernel with zero compiler invocations" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["cuda", "metal"]
+control = { text = "A corrupted entry must be rejected by digest (plant `N21c-31:spark.cache-corrupt`)", nc = [] }
+derivation = "docs/derivations/spark-binary-kernel-cache.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-537"
+section = "§21.9, §21.23"
+owner = "GATE-SPARK-12"
+fixture = "spark-commit-fence"
+same_as = ""
+case = "Commit fence under injected command-buffer faults (rule R2)"
+truth = { kind = "text", value = "Final digests equal those of the unfaulted run; at most four attempts with growing waits, then `FROB-REF-607`; every retry counted in the receipt (exact under 10³ injected faults)" }
+tolerance = { kind = "exact" }
+tier = "G4"
+sites = ["metal"]
+control = { text = "With the fence disabled the mismatch must be detected (plant `N21c-31:spark.fence-disabled`)", nc = [] }
+derivation = "docs/derivations/spark-commit-fence.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-538"
+section = "§21.18, §21.23"
+owner = "GATE-SPARK-14"
+fixture = "spark-specialized-bit-identity"
+same_as = ""
+case = "Specialized kernel against its generic kernel on 10⁶ states"
+truth = { kind = "text", value = "Bit-identical (INV-SPARK-09)" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["cuda", "metal"]
+control = { text = "A planted reassociated mutant variant must be refused (`FROB-REF-613`; plant `N21c-31:spark.specialized-reassociated`)", nc = [] }
+derivation = "docs/derivations/spark-specialized-bit-identity.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-539"
+section = "§21.17, §21.23"
+owner = "GATE-SPARK-13"
+fixture = "spark-scene-regeneration"
+same_as = ""
+case = "Scene regenerated on the other machine from its seed"
+truth = { kind = "text", value = "Same `SceneId`" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host"]
+control = { text = "A generator with one changed constant (plant `N21c-31:spark.generator-constant`)", nc = [] }
+derivation = "docs/derivations/spark-scene-regeneration.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-540"
+section = "§21.24"
+owner = "GATE-SPARK-01"
+fixture = "spark-ieee-probe"
+same_as = ""
+case = "IEEE probe per device family"
+truth = { kind = "text", value = "`f32` square root and reciprocal agree bit for bit with the correctly rounded reference over all 2³² inputs; +, −, ×, ÷ over 10⁹ sampled operand pairs including subnormal and overflow edges; subnormal and NaN behaviour recorded; the outcome sets the device's best attainable determinism class" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["cuda", "metal"]
+control = { text = "Added by this registry: a kernel compiled with contraction on must change the recorded class", nc = [] }
+derivation = "docs/derivations/spark-ieee-probe.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-541"
+section = "§21.24"
+owner = "GATE-SPARK-05"
+fixture = "spark-precision-battery"
+same_as = ""
+case = "Precision battery over 10⁶ steps at distances up to 1 km from the origin"
+truth = { kind = "text", value = "Group-membership error within 4 ulp; closure and contact violations inside their envelopes; energy-ledger residual under 10⁻⁴ relative" }
+tolerance = { kind = "gate", id = "GATE-SPARK-05" }
+tier = "G1"
+sites = ["cuda", "metal"]
+control = { text = "(set: BD-179) the uncentred [0, 8) shift, absolute `f32` positions without anchoring, and normalization removed, each failing its measure; (set: N21bp2-01) plain `f32` accumulators in `K-ledger-step`, which push the energy residual past 10⁻⁴", nc = [] }
+derivation = "docs/derivations/spark-precision-battery.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-542"
+section = "§21.24"
+owner = "GATE-SPARK-06"
+fixture = "spark-device-cancellation"
+same_as = ""
+case = "Cancellation and fault injection on a device"
+truth = { kind = "text", value = "Every injected fault yields its typed refusal; no leaked device memory after 10³ cancel cycles; the drain report is executor-minted" }
+tolerance = { kind = "exact" }
+tier = "G4"
+sites = ["cuda", "metal"]
+control = { text = "Added by this registry: a dropped handle presented as a drain report must be rejected", nc = [] }
+derivation = "docs/derivations/spark-device-cancellation.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-543"
+section = "§21.10, §21.22"
+owner = "GATE-SPARK-11"
+fixture = "spark-device-allocation-flat"
+same_as = ""
+case = "Device allocation after environment creation"
+truth = { kind = "text", value = "Allocated device bytes are flat over 10⁶ steps (INV-SPARK-03)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["cuda", "metal"]
+control = { text = "Added by this registry: one planted allocation in a hot-path kernel launch must move the counter", nc = [] }
+derivation = "docs/derivations/spark-device-allocation-flat.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-544"
+section = "§21.24"
+owner = "GATE-SPARK-12"
+fixture = "spark-launch-graphs-pools"
+same_as = ""
+case = "Launch graphs, pools and snapshot reads"
+truth = { kind = "text", value = "Zero graph captures after warm-up; zero synchronizations inside a chunk; no pool memory leaked after 10³ cancel cycles; 10⁵ snapshot reads each match the digest emitted for their epoch" }
+tolerance = { kind = "exact" }
+tier = "G4"
+sites = ["cuda", "metal"]
+control = { text = "Added by this registry: a shape change planted mid-rollout must raise the capture counter and be refused", nc = [] }
+derivation = "docs/derivations/spark-launch-graphs-pools.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-545"
+section = "§21.11, §21.24"
+owner = "GATE-SPARK-10"
+fixture = "spark-variant-slot-admission"
+same_as = ""
+case = "Admission of a model variant into a free slot; 256 topology variants of one bucket"
+truth = { kind = "text", value = "No other world's digest changes; one captured graph with zero compiles after warm-up" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["cuda", "metal"]
+control = { text = "(set: N21b-16) a planted admission that writes rows of a slot still referenced by a live world, which changes that world's digest", nc = [] }
+derivation = "docs/derivations/spark-variant-slot-admission.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-546"
+section = "§21.16, §21.24"
+owner = "GATE-SPARK-07"
+fixture = "spark-hardware-fingerprint"
+same_as = ""
+case = "Hardware fingerprint of both machines"
+truth = { kind = "text", value = "Reproduces the starting values: 36 CPU cores, an 80-core GPU and 256 GB of unified memory; a Metal working-set limit of about 222.7 GiB and a largest single buffer of about 167.0 GiB; two RTX 4090 of 24 GB with no link. Every field measured or `unavailable` with a reason (two runs agree on every discrete field and within 5% on every rate)" }
+tolerance = { kind = "gate", id = "GATE-SPARK-07" }
+tier = "G1"
+sites = ["cuda", "metal"]
+control = { text = "Added by this registry: a record with one missing field silently absent must fail completeness", nc = [] }
+derivation = "docs/derivations/spark-hardware-fingerprint.md"
+label = "FACT (PILOT-PT-S2)"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-547"
+section = "§21.11"
+owner = ""
+fixture = "spark-padding-overhead"
+same_as = ""
+case = "Padding overhead Ω_p = L_max^p / E[L^p], with 1/r ≤ Ω_p ≤ r⁻ᵖ for r the mean size over the maximum"
+truth = { kind = "text", value = "Degrees of freedom 18 and 35 mixed evenly give 1.32, 1.58, 1.76 for p = 1, 2, 3; mixed 90 to 10 they give 1.78, 2.96, 4.50 (printed 1.8, 3.0, 4.5); worst member 25 in a 36 bucket gives Ω₁ ≤ 1.44 and Ω₃ ≤ 2.99; worst member 33 in a 48 bucket gives Ω₁ ≤ 1.45 and Ω₃ ≤ 3.08 (printed 3.1)" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: N17a-04) E[L]ᵖ in place of E[Lᵖ], and the mean size in place of the maximum as the capacity (Ω₁ below 1/r)", nc = [] }
+derivation = "docs/derivations/spark-padding-overhead.md"
+label = "DESIGN arithmetic"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-548"
+section = "§21.11"
+owner = ""
+fixture = "spark-bucket-breakeven"
+same_as = ""
+case = "Break-even for an extra bucket: splitting N worlds off pays when N·(1 − 1/Ω)·t > L"
+truth = { kind = "text", value = "With about 60 launches of 5 to 10 µs each (L = 300 to 600 µs), t = 0.5 µs per world-step and Ω = 1.3, the break-even is 2,600 to 5,200 worlds (inputs are a HYPOTHESIS; the launch cost is measured by the fingerprint)" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated (N38b-32)", nc = [] }
+derivation = "docs/derivations/spark-bucket-breakeven.md"
+label = "DESIGN arithmetic"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-549"
+section = "§21.18"
+owner = ""
+fixture = "spark-specialization-ceiling"
+same_as = ""
+case = "Specialization ceiling from a step trace"
+truth = { kind = "text", value = "Of 262 ns per world-step the specializable stages sum to 53 ns (20%): an infinitely fast recursion gives 262/209 = 1.25, a recursion twice as fast 1.11; a share of 16% gives 1.19; a ceiling of 1.5 needs a share of one third" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated (N38b-32)", nc = [] }
+derivation = "docs/derivations/spark-specialization-ceiling.md"
+label = "DESIGN arithmetic"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-550"
+section = "§21.17"
+owner = ""
+fixture = "spark-fleet-ceiling"
+same_as = ""
+case = "Fleet ceiling"
+truth = { kind = "text", value = "Adding the Mac's GPU to training adds at most its share of the pair of cards: 0.125 at 25% of one RTX 4090, 0.30 at 60%; removing a fraction g of the work on the critical machine speeds a campaign by at most 1/(1 − g), so 1.5 needs g ≥ 1/3" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated (N38b-32)", nc = [] }
+derivation = "docs/derivations/spark-fleet-ceiling.md"
+label = "DESIGN arithmetic"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-551"
+section = "§21.20"
+owner = ""
+fixture = "spark-dense-brick-directory"
+same_as = ""
+case = "Dense brick directory size with 8³-voxel bricks and 4-byte slots"
+truth = { kind = "text", value = "63 × 63 × 19 = 75,411 slots, 0.3 MB, for a 10 × 10 × 3 m interior at 2 cm; 587,500 slots, 2.3 MB, for a 60 × 40 × 8 m warehouse at 4 cm; 18.8 MB for that warehouse at 2 cm; under 1.5% of the scene it indexes" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: N21c-26) brick side 16 in place of 8, which changes the slot counts", nc = [] }
+derivation = "docs/derivations/spark-dense-brick-directory.md"
+label = "DESIGN arithmetic"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-552"
+section = "§21.20"
+owner = ""
+fixture = "spark-cholesky-ops"
+same_as = ""
+case = "Cholesky operation count n³/3"
+truth = { kind = "text", value = "1,944 operations at n = 18 and 14,291.67 (printed 14,292) at n = 35; a refinement step costs about 3n² against n³/3, a ratio of 9k/n for k steps: 2.3 at n = 27 and k = 7, 1.5 at n = 35 and k = 6" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: N21c-25) an operation count of n³/6, which fails `chol_op_counts`", nc = [] }
+derivation = "docs/derivations/spark-cholesky-ops.md"
+label = "DESIGN arithmetic"
+due = "M2"
+printed = "14,292"
+slug = ""
+
+[[ka]]
 id = ""
 section = "C-32"
 owner = "BD-042"

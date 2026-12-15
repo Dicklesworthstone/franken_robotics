@@ -14,12 +14,13 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §8 The seven claims and the claim product | 6 | KA-027 to KA-032 | 0 | 0 |
 | §9 Doctrine | 4 | KA-033 to KA-036 | 0 | 0 |
 | §10 The constructions | 59 | KA-037 to bd042-ka-160 | 0 | 0 |
+| §21 Spark: GPU backends and the kernel toolchain | 28 | KA-525 to KA-552 | 3 | 3 |
 | §25 Augur: mission queries and inverse design | 4 | bd042-ka-624 to bd042-ka-658 | 0 | 0 |
-| **Total** | **99** | KA-001 to bd042-ka-658 | **14** | **4** |
+| **Total** | **127** | KA-001 to bd042-ka-658 | **17** | **7** |
 
-By tier: G0 23 rows, G1 69, G2 3, G3 4, G4 0, G5 0 (sum 99).
+By tier: G0 31 rows, G1 82, G2 3, G3 4, G4 3, G5 4 (sum 127).
 
-By eligibility: eligible 27, obligation: tolerance 4, obligation: control 68, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 0, conditional 0.
+By eligibility: eligible 27, obligation: tolerance 7, obligation: control 93, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 0, conditional 0.
 
 Shared-fixture `same_as` links: total 3 (printed 0, registry-only 3).
 

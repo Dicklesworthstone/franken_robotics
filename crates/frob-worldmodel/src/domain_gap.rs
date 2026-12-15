@@ -16,7 +16,8 @@ use frob_weights::domain_hash_hex;
 use frob_weights::linalg::{Matrix, jacobi_symmetric_eigen};
 
 use crate::WorldModelError;
-use crate::controller::{ControllerTickOutput, VehicleActionCmd, WorldModelController};
+use crate::backend::VehicleActionCmd;
+use crate::controller::{ControllerTickOutput, WorldModelController};
 
 pub const DOMAIN_GAP_RECEIPT_SCHEMA: &str = "frob.wm.domain-gap.receipt/1";
 pub const PAIRED_REPLAY_SCHEMA: &str = "frob.wm.paired-replay.receipt/1";

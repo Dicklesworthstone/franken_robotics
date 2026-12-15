@@ -1041,6 +1041,7 @@ for (const hz of [30, 32]) {
     cell["releasing"].set(id, {object: "rinse-sprayer", job: "wash", station: "sink", stance: [2.587, 18.278], yaw});
 
     let packet = controller.snapshot(), reentered = false, slidUnder = false;
+    let washGoal: [number, number, number] | undefined;
     const steel = {fixture: "fx_" + stations.sink.fixture.replaceAll("-", "_")};
     const hand = new Vector3(), rotation = new Quaternion();
     let contactAt: Vector3 | undefined, driftM = 0;
@@ -1050,6 +1051,7 @@ for (const hz of [30, 32]) {
       // the sink. Read the pose that produced this contact, before the next
       // step can start withdrawing the hand.
       if (pressed) {
+        washGoal = [...robot.goal_pos_m];
         expect(cadFleet.readToolFrame(id, hand, rotation)).toBe(true);
         contactAt ??= hand.clone();
         driftM = Math.max(driftM, Math.hypot(hand.x - contactAt.x, hand.z - contactAt.z));
@@ -1082,6 +1084,46 @@ for (const hz of [30, 32]) {
     expect(driftM).toBeLessThan(PAD_GIVE_M);
     expect(wash.progress).toBeCloseTo(batch.jobSeconds("wash"), 7);
     expect(batch.history).toContainEqual(expect.objectContaining({id: "wash", worker: id}));
+    // A fresh goal at the encoder position makes the legs step while the
+    // index is still under the paddle. Follow the accepted arm and feet
+    // until both are clear, including the first delayed walking steps.
+    expect(washGoal).toBeDefined();
+    const rinse = cell["props"].rinse;
+    const release = cell["releasing"].get(id)!;
+    expect(release.job).toBe("wash");
+    let parkedTicks = 0, backSteps = 0;
+    let closest = .15, closestPair = "";
+    for (let i = 0; i < hz * 20 && cell["releasing"].has(id); i++) {
+      expect(batch.lots.produce).toMatchObject({at: "sink", holder: null});
+      expect([...batch.assignments.values()].some(a => a.id === "board")).toBe(false);
+      if (!release.exit) {
+        expect(robot.goal_pos_m).toEqual(washGoal!);
+        parkedTicks++;
+      } else {
+        expect(rinse.flowFraction).toBe(0);
+        for (const agent of ["rinse-sprayer", "rinse-supply"]) {
+          for (const c of contacts.world.gapsBetween({agent: id}, {agent}, closest)) {
+            if (c.gap_m < closest) {
+              closest = c.gap_m;
+              closestPair = `${c.a.link} vs ${agent} at step ${backSteps}`;
+            }
+          }
+        }
+        backSteps++;
+      }
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, idleCamera);
+      cell.afterStep(packet);
+      for (const c of contacts.world.gapsBetween({agent: id}, steel, 0)) {
+        expect(c.gap_m).toBeGreaterThanOrEqual(-GRASP_SURFACE_TOLERANCE_M);
+      }
+    }
+    expect(parkedTicks).toBeGreaterThan(0);
+    expect(backSteps).toBeGreaterThan(0);
+    expect(cell["releasing"].has(id)).toBe(false);
+    expect(robot.pose.t[1]).toBeLessThan(release.stance[1] - .30);
+    expect(closest, closestPair).toBeGreaterThan(.048);
+    expect(rinse.flowFraction).toBe(0);
     expect(controller.worldFall).toBeNull();
     controller.useWorldPhysics(null);
     cell.dispose();

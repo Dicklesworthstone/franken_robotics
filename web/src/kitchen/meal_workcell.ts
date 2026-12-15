@@ -1782,13 +1782,20 @@ export class MealWorkcell {
           work_point: { x: aim.x, y: -aim.z, z: aim.y },
           left_work_point: other && { x: other.x, y: -other.z, z: other.y },
         });
-      } else if (!((release.job === "produce" || release.job === "dry") && worker.archetype === "optimus" &&
-                   this.options.controller.isTaskDocked(worker.id))) {
-        // Keep both planted feet at the same reference while the hand unloads.
-        this.options.controller.setTaskPath(worker.id, [[x, y, 0]], "Release and retract", {
-          yaw: release.yaw,
-          toleranceM: 0.035,
-        });
+      } else {
+        // Replacing a settled dock with the measured position restarts foot
+        // placement. The ensuing squat can drive the index into the sink
+        // while the hand is still sliding off the rinse paddle.
+        const controller = this.options.controller;
+        const keepDock = worker.archetype === "optimus" &&
+          (release.job === "produce" || release.job === "dry" || (release.job === "wash" && controller.worldPhysics)) &&
+          controller.isTaskDocked(worker.id);
+        if (!keepDock) {
+          controller.setTaskPath(worker.id, [[x, y, 0]], "Release and retract", {
+            yaw: release.yaw,
+            toleranceM: 0.035,
+          });
+        }
       }
     }
     const paddle = worker.archetype === "optimus" && release.job === "wash";
@@ -1829,8 +1836,11 @@ export class MealWorkcell {
       // The fingers already have their open working aperture. Unload the spring,
       // then back the chassis only after every solid clears both paddle and pipe.
       const all = { agent: worker.id };
+      // As in the walking servo, leave another half-jaw for the knee bend
+      // on the first world step. Measure the steel, not the palm waypoint.
+      const clearance = this.options.controller.worldPhysics ? openWidth * 1.5 : openWidth;
       if (this.props.rinse.flowFraction > 0 || ["rinse-sprayer", "rinse-supply"].some(agent =>
-        this.contacts.world.gapsBetween(all, { agent }, openWidth).length)) return true;
+        this.contacts.world.gapsBetween(all, { agent }, clearance).length)) return true;
     } else if (this.at.distanceTo(release.target) > 0.03) {
       const tray = release.object === "pasta-pan" && (release.station === "pass" || release.station === "pasta") ? "pasta-pan" :
         release.object === "produce" && (release.station === "sink" || release.station === "board") ? "produce" :

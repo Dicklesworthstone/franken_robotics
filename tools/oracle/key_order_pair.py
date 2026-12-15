@@ -7,13 +7,14 @@ import json
 import shutil
 import subprocess
 import tomllib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
 ROOT = SCRIPT.parents[2]
 FORMATS = Path("registries/formats.toml")
 CANONICAL = b'{"a":2,"b":1}'
+PIN_SHA256 = "ab1178f7be4356a589f60b02c6b01d7c7a267227a67a91aa0479da139a5ffe8c"
 
 
 def sha256(data: bytes) -> str:
@@ -28,6 +29,8 @@ def main() -> None:
     tool = shutil.which("b3sum")
     if not tool:
         parser.error("b3sum is required")
+    if sha256(Path(tool).read_bytes()) != PIN_SHA256:
+        parser.error("b3sum executable differs from the registered capture pin")
     version = subprocess.check_output([tool, "--version"], text=True, timeout=5).strip()
     print(version)
     if args.pin != "1.8.7" or version != f"b3sum {args.pin}":
@@ -47,11 +50,12 @@ def main() -> None:
         vectors.append(f'{json.dumps(schema)} = "{raw.hex()}"')
 
     mask = "0" * 64
-    record = f'''# oracle
+    record = (
+        f'''# oracle
 kind = "oracle"
 oracle = "b3sum"
 pin = "{args.pin}"
-captured = "{datetime.now(timezone.utc).date()}"
+captured = "{datetime.now(UTC).date()}"
 script = {{ path = "{SCRIPT.relative_to(ROOT).as_posix()}", sha256 = "{sha256(SCRIPT.read_bytes())}" }}
 inputs = [{{ path = "{FORMATS.as_posix()}", sha256 = "{sha256(formats)}" }}]
 units = "32-byte BLAKE3 derive-key digest in lowercase hexadecimal"
@@ -61,11 +65,14 @@ status = "active"
 
 [payload]
 tool = "{version}"
-executable_sha256 = "{sha256(Path(tool).read_bytes())}"
+executable_sha256 = "{PIN_SHA256}"
 canonical = {json.dumps(CANONICAL.decode())}
 
 [payload.digests]
-''' + "\n".join(vectors) + "\n"
+'''
+        + "\n".join(vectors)
+        + "\n"
+    )
     with args.out.open("x", encoding="utf-8", newline="\n") as out:
         out.write(record.replace(mask, sha256(record.encode()), 1))
 

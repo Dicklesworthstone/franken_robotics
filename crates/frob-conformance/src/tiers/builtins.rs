@@ -668,9 +668,136 @@ fn resolve_g4_family(
     })
 }
 
+// KA-781 compares the reader and writer with independently captured b3sum
+// digests. Two calls to the same faulty identity function could agree.
+fn key_order_pair(root: &std::path::Path) -> Result<Outcome, Box<dyn std::error::Error>> {
+    use crate::known_answers::{ValidationOptions, load_and_validate};
+    use crate::oracles::{
+        FixtureStatus, OracleRegister, parse_and_verify_fixture, verify_fixture_against_workspace,
+    };
+    use frob_core::canon::to_canonical_with_identity;
+    use frob_core::id::{Blake3, SchemaName};
+    use frob_core::json::{Limits, admit};
+    use frob_core::registry::toml::{self, Value};
+    use frob_core::testkit::registry::{ControlState, Controls};
+
+    const FIXTURE: &str = "tests/fixtures/oracle/key_order_pair.toml";
+    const CANONICAL: &str = r#"{"a":2,"b":1}"#;
+    const SWAPPED: &str = r#"{"b":1,"a":2}"#;
+    let oracles = OracleRegister::load(root)?;
+    let capture = std::fs::read_to_string(root.join(FIXTURE))?;
+    let fixture = parse_and_verify_fixture(&capture, FIXTURE)?;
+    verify_fixture_against_workspace(root, &oracles, &fixture)?;
+    let oracle = oracles.get("b3sum").ok_or("missing b3sum pin")?;
+    let field = |key: &str| fixture.payload.get(key).and_then(Value::as_str);
+    if fixture.status != FixtureStatus::Active
+        || fixture.oracle != oracle.id
+        || field("tool") != Some(format!("b3sum {}", oracle.pin.value).as_str())
+        || field("executable_sha256") != Some(oracle.pin.sha256.as_deref().ok_or("unpinned tool")?)
+        || field("canonical") != Some(CANONICAL)
+    {
+        return Err("inactive or mismatched b3sum capture".into());
+    }
+    let Some(Value::Table(digests)) = fixture.payload.get("digests") else {
+        return Err("missing digest table".into());
+    };
+    let formats = toml::parse(&std::fs::read(root.join("registries/formats.toml"))?)?;
+    let rows = formats
+        .get("format")
+        .and_then(Value::as_array)
+        .ok_or("missing formats")?;
+    if rows.len() != 13 || digests.len() != rows.len() {
+        return Err(format!(
+            "{} formats, {} digests, expected 13 of each",
+            rows.len(),
+            digests.len()
+        )
+        .into());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for row in rows {
+        let Value::Table(format) = &row.value else {
+            return Err("expected a format table".into());
+        };
+        let context = format
+            .get("schema")
+            .and_then(Value::as_str)
+            .ok_or("missing schema")?;
+        let schema = SchemaName::parse(context)?;
+        let hex = digests
+            .get(context)
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("missing digest for {context}"))?;
+        let expected = Blake3::from_hex(hex)?;
+        if !seen.insert(expected) {
+            return Err(format!("repeated schema or digest for {context}").into());
+        }
+        for input in [SWAPPED, CANONICAL] {
+            let value = admit(input.as_bytes(), &Limits::default())?;
+            let (bytes, digest) = to_canonical_with_identity(&schema, &value)?;
+            if bytes.as_bytes() != CANONICAL.as_bytes() || digest != expected {
+                return Err(format!(
+                    "{context} {input}: got {bytes:?}, {digest:?}, expected {CANONICAL}, {hex}"
+                )
+                .into());
+            }
+        }
+    }
+
+    // Run the comparison even while registration is outstanding. A mismatch
+    // must still fail, and a match alone cannot grant oracle admission.
+    let count = seen.len();
+    let obligation = |reason: &str| Outcome::Obligation {
+        reason: format!("KA-781: {count} schemas matched both spellings, {reason}"),
+    };
+    let (controls, _) = Controls::load(root)?;
+    let mut opts = ValidationOptions::for_root(root);
+    opts.controls = Some(&controls);
+    let (answers, report) = load_and_validate(root, &opts)?;
+    let Some(row) = answers.get("KA-781") else {
+        return Ok(obligation("missing registry row"));
+    };
+    let status = report.row("KA-781").ok_or("missing eligibility")?;
+    if !status.is_eligible() {
+        return Ok(obligation(&status.eligibility.label()));
+    }
+    let id = &oracle.admission.control;
+    let caught = row.control.nc.contains(id)
+        && controls.get(id).is_some_and(|control| {
+            control.state == ControlState::Runnable
+                && control.gate.iter().any(|gate| gate == "GATE-WS-02")
+                && control.last_seen.as_ref().is_some_and(|last| {
+                    last.caught && !last.session.is_empty() && !last.date.is_empty()
+                })
+        });
+    if let Err(error) = oracles.request_role("b3sum", "reference:key-order-pair", caught) {
+        return Ok(obligation(&error.to_string()));
+    }
+    Ok(Outcome::pass(Measured::exact(
+        "key_order",
+        count.to_string(),
+        "schemas",
+        "== 13",
+    )))
+}
+
 /// Build the validated static table for Tier G0 (`g0_laws`).
 pub fn g0_table() -> Result<TierTable, super::TableError> {
     const ENTRIES: &[Entry] = &[
+        Entry {
+            id: "ka:KA-781@host",
+            tier: Tier::G0Laws,
+            site: Site::Host,
+            gates: &["GATE-WS-02"],
+            controls: &[],
+            milestone: Milestone::M0,
+            budget: Budget::DEFAULT,
+            target_count: None,
+            run: |ctx| {
+                key_order_pair(&ctx.workspace_root)
+                    .unwrap_or_else(|error| Outcome::fail(format!("KA-781: {error}")))
+            },
+        },
         Entry {
             id: "doctrine:d2@host",
             tier: Tier::G0Laws,

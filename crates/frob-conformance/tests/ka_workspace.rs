@@ -8,7 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_conformance::known_answers::{parse_derivation_bytes, split_front_matter};
 use frob_conformance::oracles::{
-    ORACLES_PATH, compute_fixture_bytes_sha256, parse_and_verify_fixture, replace_bytes_sha256_line,
+    AdmissionStatus, ORACLES_PATH, OracleRegister, compute_fixture_bytes_sha256,
+    parse_and_verify_fixture, replace_bytes_sha256_line,
 };
 use frob_conformance::tiers::{
     Ctx, Milestone, Outcome, RunOptions, Site, Tier, builtins, read_and_verify_receipt, run_tier,
@@ -39,7 +40,7 @@ fn ka_781_key_order_identity() {
     let binding = table.get(ENTRY).expect("unbound KA-781");
     assert_eq!(binding.milestone, Milestone::M0);
     assert_eq!(binding.gates, ["GATE-WS-02"]);
-    let mut opts = RunOptions::for_scratch(root, scratch("receipt"));
+    let mut opts = RunOptions::for_scratch(root.clone(), scratch("receipt"));
     opts.milestone = Milestone::M0;
     opts.filter = Some(ENTRY.to_owned());
     let run = run_tier(&table, &opts).unwrap();
@@ -49,18 +50,23 @@ fn ka_781_key_order_identity() {
     assert_eq!(receipt.entries.len(), 1);
     let entry = &receipt.entries[0];
     assert_eq!(entry.id, ENTRY);
-    // No registry credit before seeding. The comparison must still have run.
-    assert_eq!(entry.outcome, "obligation");
-    assert!(
-        entry
-            .first_diff
-            .as_deref()
-            .unwrap()
-            .contains("13 schemas matched both spellings")
-    );
     assert_eq!(receipt.gates.len(), 1);
     assert_eq!(receipt.gates[0].id, "GATE-WS-02");
-    assert_eq!(receipt.gates[0].line, "not-eligible");
+    let oracles = OracleRegister::load(&root).unwrap();
+    let admission = &oracles.get("b3sum").unwrap().admission;
+    if admission.status == AdmissionStatus::NotAdmitted {
+        // The comparison runs before admission but cannot earn gate credit.
+        assert_eq!(entry.outcome, "obligation");
+        let reason = entry.first_diff.as_deref().unwrap();
+        assert!(
+            reason.contains("13 schemas matched both spellings"),
+            "{reason}"
+        );
+        assert_eq!(receipt.gates[0].line, "not-eligible");
+    } else {
+        assert_eq!(entry.outcome, "pass");
+        assert_eq!(entry.measured.as_ref().unwrap().value, "13");
+    }
 }
 
 #[test]
@@ -69,9 +75,10 @@ fn ka_781_wrong_digest_fails_even_before_admission() {
     let copy = scratch("wrong-digest");
     let capture = fs::read_to_string(root.join(FIXTURE)).unwrap();
     let fixture = parse_and_verify_fixture(&capture, FIXTURE).unwrap();
+    // A path from the capture must never select a scratch write destination.
     for path in [
         ORACLES_PATH,
-        &fixture.script.path,
+        "tools/oracle/key_order_pair.py",
         "registries/formats.toml",
     ] {
         let dest = copy.join(path);

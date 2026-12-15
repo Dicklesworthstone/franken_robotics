@@ -3,11 +3,11 @@ kind = "oracle"
 oracle = "b3sum"
 pin = "1.8.7"
 captured = "2026-12-15"
-script = { path = "tools/oracle/key_order_pair.py", sha256 = "0d232ad8a4210ae189966c4e87e85710e459bb80632ce7f65456337c7e3f7fcf" }
+script = { path = "tools/oracle/key_order_pair.py", sha256 = "02027e8abef975da532f30b2851ae43fbef82e3d343a09773c4a2381e1f92d9e" }
 inputs = [{ path = "registries/formats.toml", sha256 = "dfcabbf074ad87806c3e253a98898a31ec272a04fdf03a68086003ca6424d60c" }]
 units = "32-byte BLAKE3 derive-key digest in lowercase hexadecimal"
 tolerance_note = "KA-781 requires exact canonical bytes and exact identity per schema"
-bytes_sha256 = "a994c41570b8ebc2b951819fc591fca40160445f48704c797e2ec13b1f1a804d"
+bytes_sha256 = "5669d715b3dd6db07cf1e9d4f3a985aa68b0c3d5e3de0e28ecb8259266350039"
 status = "active"
 
 [payload]

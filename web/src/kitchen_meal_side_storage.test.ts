@@ -1236,6 +1236,7 @@ test("from raw storage the arm-dog and Optimus supply the combi and the cook ser
   const pos = new Vector3();
   const idle = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 };
   let packet = controller.snapshot(), distance = 0, freezerOpen = false, broadside = false;
+  let frozenCarryTicks = 0, firstLostPinch: number | undefined, supportedOnRail = false;
   let heat = 0, citrusTravelM = 0, coolerOpen = false, drainboardSupport = false, sinkRetreatM = 0;
   let sinkRoot: [number, number] | undefined, heldRawBail = false;
   let dressingOrigin: Vector3 | undefined, dressingTravelM = 0, graspedRaisedBail = false, supportedSquare = false;
@@ -1256,9 +1257,21 @@ test("from raw storage the arm-dog and Optimus supply the combi and the cook ser
     cell.afterStep(packet);
     if (i % 30 === 0) cell.advanceCooking();
     if (b.lots["broccoli-stock"].holder === "quad-arm-01") {
-      freezerOpen ||= contacts.canCollect("freezer", pan);
+      const carrier = "quad-arm-01", stock = "broccoli-stock";
+      if (!frozenCarryTicks) {
+        freezerOpen = contacts.canCollect("freezer", pan);
+        expect(props.loadFor(b, carrier)?.kg).toBeCloseTo(b.lots[stock].kg + .82, 8);
+      }
+      frozenCarryTicks++;
+      if (!contacts.grasp.opposedPinch(carrier, stock, cadFleet)) firstLostPinch ??= i;
+      // A rejected sweep can touch the rail while the accepted steel is
+      // still above it. Require actual support during the handoff.
+      const step = contacts.last?.agents.get(carrier);
+      if (step?.contacts.some(hit => hit.a.agent === stock && hit.b.node === "combi pan support rail" && hit.normal[2] > .9)) {
+        supportedOnRail ||= contacts.supportsPlacement(stock, carrier, stations.combi.fixture);
+      }
       distance = Math.max(distance, origin.distanceTo(pan.getWorldPosition(pos)));
-      const r = packet.robots.find(r => r.id === "quad-arm-01")!.pose_blender_m;
+      const r = packet.robots.find(r => r.id === carrier)!.pose_blender_m;
       broadside ||= r.x > 13.6 && r.y > 10 && Math.abs(Math.sin(r.yaw) + 1) < .005;
     }
     if (b.lots["side-lemons"].holder === "optimus-01") {
@@ -1365,9 +1378,14 @@ test("from raw storage the arm-dog and Optimus supply the combi and the cook ser
     }
   }
   const state = cell.snapshot()!;
-  const diag = JSON.stringify({ elapsedS: b.elapsedS, heat, sealedAfterDressing, assignments: state.assignments,
+  const diag = JSON.stringify({ elapsedS: b.elapsedS, heat, sealedAfterDressing, frozenCarryTicks, firstLostPinch,
+    supportedOnRail, assignments: state.assignments,
     releases: state.releases, contacts: state.contacts.slice(0, 2) });
   expect(freezerOpen, diag).toBe(true);
+  expect(frozenCarryTicks, diag).toBeGreaterThan(30);
+  expect(firstLostPinch, diag).toBeUndefined();
+  expect(supportedOnRail, diag).toBe(true);
+  expect(b.history.find(job => job.id === "broccoli-stock")?.worker, diag).toBe("quad-arm-01");
   expect(distance, diag).toBeGreaterThan(8.5);
   expect(broadside, diag).toBe(true);
   expect(b.completed.has("broccoli-stock"), diag).toBe(true);

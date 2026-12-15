@@ -252,18 +252,26 @@ pub fn run_se3_cayley_parity_host(_ctx: &mut Ctx) -> Outcome {
             }
         }
     }
-    if max_err <= 1e-12 {
-        Outcome::pass(Measured::exact(
+    use crate::parity::{Comparison, ParityResult, ParityStatus};
+    let source = Comparison::new(
+        ParityStatus::Synthetic,
+        "rational SO(3) Cayley",
+        "compendium/d1",
+        "w=(1/2,0,0)",
+    )
+    .expect("static comparison");
+    ParityResult::new(
+        source,
+        Measured::bounded(
             "so3_cayley_parity_max_err",
             format!("{max_err:.3e}"),
-            "rad",
-            "<= 1e-12",
-        ))
-    } else {
-        Outcome::fail(format!(
-            "SO(3) Cayley rational vs f64 max_err={max_err:.3e} > 1e-12"
-        ))
-    }
+            "matrix coefficient",
+            frob_core::testkit::CmpOp::Le,
+            "1e-12",
+            max_err <= 1e-12,
+        ),
+    )
+    .into_outcome()
 }
 
 /// `gates.toml` with its `[[gate]]` blocks in reverse order. A block runs from its header to the
@@ -748,23 +756,45 @@ pub fn g1_table() -> Result<TierTable, super::TableError> {
 
 /// Build the validated static table for Tier G2 (`g2_parity`).
 pub fn g2_table() -> Result<TierTable, super::TableError> {
-    const ENTRIES: &[Entry] = &[Entry {
-        id: "par:se3-cayley@host",
-        tier: Tier::G2Parity,
-        site: Site::Host,
-        gates: &["GATE-GAUNT-05"],
-        controls: &["NC-0002"],
-        milestone: Milestone::M0,
-        budget: Budget::DEFAULT,
-        target_count: None,
-        run: run_se3_cayley_parity_host,
-    }];
+    use crate::parity::{self, GATE, REQUIRED_ENTRIES};
+    let entry =
+        |id: &'static str, control: &'static [&'static str], run: fn(&mut Ctx) -> Outcome| Entry {
+            id,
+            tier: Tier::G2Parity,
+            site: Site::Host,
+            gates: &[GATE],
+            controls: control,
+            milestone: Milestone::M0,
+            budget: Budget::DEFAULT,
+            target_count: None,
+            run,
+        };
+    let entries = [
+        entry(
+            REQUIRED_ENTRIES[0],
+            &["NC-0002", "NC-0540"],
+            parity::fixtures,
+        ),
+        entry(REQUIRED_ENTRIES[1], &["NC-0541"], parity::production),
+        entry(REQUIRED_ENTRIES[2], &["NC-0542"], parity::typing),
+        Entry {
+            id: "par:se3-cayley@host",
+            tier: Tier::G2Parity,
+            site: Site::Host,
+            gates: &["GATE-GAUNT-05"],
+            controls: &["NC-0002"],
+            milestone: Milestone::M0,
+            budget: Budget::DEFAULT,
+            target_count: None,
+            run: run_se3_cayley_parity_host,
+        },
+    ];
     const CONTROLS: &[ControlSpec] = &[ControlSpec {
         id: "NC-0002",
         gate: "GATE-GAUNT-05",
         run: run_control_nc_0002,
     }];
-    Ok(TierTable::new(Tier::G2Parity, ENTRIES)?.with_controls(CONTROLS))
+    Ok(TierTable::new(Tier::G2Parity, &entries)?.with_controls(CONTROLS))
 }
 
 /// Build the validated static table for Tier G3 (`g3_metamorphic`).

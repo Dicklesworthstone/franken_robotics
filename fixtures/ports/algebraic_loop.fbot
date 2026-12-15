@@ -1,0 +1,30 @@
+# C-12 planted negative fixture: instantaneous transformer ring (`FROB-REF-108`).
+schema = "frob.design/1"
+name = "algebraic_loop"
+expected_refusal = "FROB-REF-108"
+
+[[component]]
+id = "gear_a"
+kind = "transformer"
+ratio = "3/1"
+ports = [
+  { name = "shaft_in", kind = "shaft", orientation = "inward" },
+  { name = "shaft_out", kind = "shaft", orientation = "outward" },
+]
+
+[[component]]
+id = "gear_b"
+kind = "transformer"
+ratio = "5/2"
+ports = [
+  { name = "shaft_in", kind = "shaft", orientation = "inward" },
+  { name = "shaft_out", kind = "shaft", orientation = "outward" },
+]
+
+[[wire]]
+from = "gear_a.shaft_out"
+to = "gear_b.shaft_in"
+
+[[wire]]
+from = "gear_b.shaft_out"
+to = "gear_a.shaft_in"

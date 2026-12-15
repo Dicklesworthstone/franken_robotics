@@ -1344,7 +1344,7 @@ slug = ""
 [[ka]]
 id = "KA-075"
 section = "C-12"
-owner = ""
+owner = "GATE-SKEL-02"
 fixture = "c12-075"
 same_as = ""
 case = "Five design functors"
@@ -1352,8 +1352,8 @@ truth = { kind = "text", value = "Each commutes with composition" }
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Skip the attached mount transform in the kinematic functor", nc = [] }
-derivation = "docs/derivations/c06-c13.md"
+control = { text = "Skip the attached mount transform in the kinematic functor", nc = ["NC-0525"] }
+derivation = "docs/derivations/c12-ports.md"
 label = "DESIGN"
 due = "M1"
 printed = ""
@@ -1362,7 +1362,7 @@ slug = ""
 [[ka]]
 id = "KA-076"
 section = "C-12"
-owner = ""
+owner = "GATE-SINEW-02"
 fixture = "c12-076"
 same_as = ""
 case = "Energy balance of a composed design"
@@ -1370,8 +1370,8 @@ truth = { kind = "text", value = "At each step supplied energy equals stored cha
 tolerance = { kind = "rel", value = "1e-9" }
 tier = "G1"
 sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
-control = { text = "Reverse a port sign", nc = [] }
-derivation = "docs/derivations/c06-c13.md"
+control = { text = "Reverse a port sign, use explicit Euler for stored energy, or double-book stored thermal heat", nc = ["NC-0534", "NC-0535", "NC-0536"] }
+derivation = "docs/derivations/c12-ports.md"
 label = "DESIGN"
 due = "M1"
 printed = ""
@@ -1398,7 +1398,7 @@ slug = ""
 [[ka]]
 id = "KA-078"
 section = "C-12"
-owner = ""
+owner = "GATE-SKEL-02"
 fixture = "c12-078"
 same_as = ""
 case = "Rational gear law (T-15)"
@@ -1406,8 +1406,8 @@ truth = { kind = "text", value = "f₂ = r f₁ and e₁ = −r e₂ imply e₁ 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Use e₁ = +r e₂", nc = [] }
-derivation = "docs/derivations/c06-c13.md"
+control = { text = "Use e₁ = +r e₂", nc = ["NC-0532"] }
+derivation = "docs/derivations/c12-ports.md"
 label = "DESIGN"
 due = "M1"
 printed = ""

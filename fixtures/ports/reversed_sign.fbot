@@ -1,0 +1,26 @@
+# C-12 planted negative fixture: reversed power port orientation (`FROB-REF-108`).
+schema = "frob.design/1"
+name = "reversed_sign"
+expected_refusal = "FROB-REF-108"
+
+[[component]]
+id = "motor_0"
+kind = "gyrator"
+k = "1/2"
+ports = [
+  { name = "elec_in", kind = "electrical", orientation = "inward" },
+  { name = "shaft_out", kind = "shaft", orientation = "inward" },
+]
+
+[[component]]
+id = "gear_0"
+kind = "transformer"
+ratio = "4/1"
+ports = [
+  { name = "shaft_in", kind = "shaft", orientation = "inward" },
+  { name = "shaft_out", kind = "shaft", orientation = "outward" },
+]
+
+[[wire]]
+from = "motor_0.shaft_out"
+to = "gear_0.shaft_in"

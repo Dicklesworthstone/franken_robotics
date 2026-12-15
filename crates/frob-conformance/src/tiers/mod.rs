@@ -410,6 +410,7 @@ impl Default for Budget {
 /// Quantitative measurement recorded by a conformance entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Measured {
+    pub(crate) parity: Option<crate::parity::Comparison>,
     pub name: String,
     pub value: String,
     pub unit: String,
@@ -429,6 +430,7 @@ impl Measured {
         threshold: impl Into<String>,
     ) -> Self {
         Self {
+            parity: None,
             name: name.into(),
             value: value.into(),
             unit: unit.into(),
@@ -452,6 +454,7 @@ impl Measured {
         let b = bound.into();
         let threshold = format!("{} {b}", op.as_str());
         Self {
+            parity: None,
             name: name.into(),
             value: value.into(),
             unit: unit.into(),

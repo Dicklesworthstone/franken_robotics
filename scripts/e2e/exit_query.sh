@@ -95,14 +95,14 @@ for adr_name in ("ADR-KILL-FSIM-M0.md", "ADR-KILL-MCP-M0.md"):
 claim_receipts = {}
 for cl in ("proof", "known-answer", "parity", "fidelity", "design-comparison", "reality", "performance"):
     rel = f"receipts/gates/m0_{cl}.json"
-    body = json.dumps({"schema": "frob.gauntlet.receipt/1", "claim": cl, "dirty_tree": False}) + "\n"
+    body = json.dumps({"schema": "frob.gauntlet.receipt/1", "claim": cl, "dirty": False, "dirty_tree": False}) + "\n"
     (root / rel).write_text(body, encoding="utf-8")
     claim_receipts[cl] = rel
 
 # Also write a kill decision measurement receipt.
 kill_rec_rel = "receipts/gates/m0_kill.json"
 (root / kill_rec_rel).write_text(
-    json.dumps({"schema": "frob.gauntlet.receipt/1", "dirty_tree": False}) + "\n",
+    json.dumps({"schema": "frob.gauntlet.receipt/1", "dirty": False, "dirty_tree": False}) + "\n",
     encoding="utf-8",
 )
 

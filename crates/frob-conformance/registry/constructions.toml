@@ -245,18 +245,20 @@ title = "A robot is a composition over typed ports"
 tier = ["F"]
 chapters = ["14"]
 crates = ["frob-design", "frob-model"]
-contract = ""
+contract = "docs/math/C-12.md"
 status = "active"
+# Reference first (N10a-01 §6). BD-054 and BD-061..BD-063 bind the production
+# DesignTerm, functors, and verbs. The first witnessed isolated catch awaits central run.
 rust_type = ""
 verb = ""
-failing_test = { test = "", control = "" }
-payoff = { gate = "", measured = "", by = "" }
-statements = []
-known_answers = []
-cards = []
-gates = []
+failing_test = { test = "frob-conformance::laws_c12::s6_reversed_port_refused", control = "" }
+payoff = { gate = "GATE-SKEL-02", measured = "", by = "M1" }
+statements = ["C-12.S1", "C-12.S2", "C-12.S3", "C-12.S4", "C-12.S5", "C-12.S6", "C-12.S7", "C-12.S8"]
+known_answers = ["KA-075", "KA-076", "KA-078"]
+cards = ["T-15", "T-29"]
+gates = ["GATE-SKEL-02", "GATE-SKEL-06", "GATE-SINEW-02", "GATE-CHRON-03", "KILL-SKEL-SUBST"]
 pilot = []
-generic_comparator = ""
+generic_comparator = "Whole-model recompilation and manual spreadsheet sizing on every design edit"
 retired_when = ""
 
 [[construction]]

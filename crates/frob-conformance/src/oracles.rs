@@ -1382,6 +1382,30 @@ pub fn verify_fixture_change_against_baseline(
 const REGISTERED_SYNTHETIC_FIXTURES: &[&str] =
     &["crates/frob-conformance/fixtures/tether/exit_table.toml"];
 
+// These four data records have their own JSON readers. Check both their
+// identity and their header here. An unknown JSON file must still fail.
+fn is_performance_record(path: &str, txt: &str) -> bool {
+    let (schema, kind) = match path.strip_prefix("crates/frob-conformance/fixtures/") {
+        Some("perf/full-referee-coverage-claim.json") => {
+            ("frob.perf.coverage.record/1", "synthetic")
+        }
+        Some("perf/incumbent-trace.json") => ("frob.perf.incumbent-trace/1", "recorded"),
+        Some("thesis/published_ledger.json") => ("frob.thesis.phase-ledger/1", "recorded"),
+        Some("thesis/synthetic_measured_ledger.json") => {
+            ("frob.thesis.phase-ledger/1", "synthetic")
+        }
+        _ => return false,
+    };
+    let Ok(doc) = frob_core::json::admit(txt.as_bytes(), &Default::default()) else {
+        return false;
+    };
+    let root = doc.value();
+    root.get("schema").and_then(|v| v.as_str()) == Some(schema)
+        && root.get("fixture_kind").and_then(|v| v.as_str()) == Some(kind)
+        && root.get("kind").is_none()
+        && root.get("oracle").is_none()
+}
+
 /// Discover and validate all fixtures under `tests/fixtures/oracle/` and
 /// `crates/frob-conformance/fixtures/`.
 pub fn scan_and_verify_fixtures(
@@ -1411,6 +1435,9 @@ pub fn scan_and_verify_fixtures(
         match fs::read_to_string(&abs) {
             Err(e) => errors.push(OracleError::new(OracleErrorKind::Io, &rel, e.to_string())),
             Ok(txt) => {
+                if is_performance_record(&rel, &txt) {
+                    continue;
+                }
                 if REGISTERED_SYNTHETIC_FIXTURES.contains(&rel.as_str())
                     && is_valid_synthetic_non_oracle(&txt)
                 {

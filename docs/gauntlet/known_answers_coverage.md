@@ -19,7 +19,7 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 
 By tier: G0 23 rows, G1 69, G2 3, G3 4, G4 0, G5 0 (sum 99).
 
-By eligibility: eligible 24, obligation: tolerance 4, obligation: control 67, obligation: derivation 4, obligation: rerun 0, flagged: unreconciled 0, conditional 0.
+By eligibility: eligible 27, obligation: tolerance 4, obligation: control 64, obligation: derivation 4, obligation: rerun 0, flagged: unreconciled 0, conditional 0.
 
 Shared-fixture `same_as` links: total 3 (printed 0, registry-only 3).
 

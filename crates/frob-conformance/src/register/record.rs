@@ -87,6 +87,11 @@ impl RecordHookRefusal {
 /// Signature of a pure Step-7 recording check registered in [`CHECKS`].
 pub type RecordHook = fn(&RecordHookContext<'_>) -> Result<(), RecordHookRefusal>;
 
+const REQUIRED_CHECKS: &[(&str, RecordHook)] = &[(
+    "claim_matches_evidence",
+    crate::parity::claim_matches_evidence,
+)];
+
 /// Global ordered hook list run in Step 7 after the `N40-01` register validator (`N38b-19`).
 ///
 /// Downstream beads (`N38a-05`, `N38b-07`, `N21c-34`, `N32ax-03`, `N38a-36`) register their
@@ -1190,10 +1195,6 @@ fn record_gate_with_staging(
         bead_log_path,
         idempotent_noop,
     };
-    if idempotent_noop {
-        return Ok(output);
-    }
-
     // Step 7b: Run every Step-7 hook in registration order; first refusal stops without writing.
     let hook_ctx = RecordHookContext {
         gate_id: &gate.id,
@@ -1203,6 +1204,16 @@ fn record_gate_with_staging(
         receipts: &loaded,
         resolved_evidence: &evidence,
     };
+    // Claim ceilings apply even to no-op replays and callers that isolate the
+    // optional, dynamically registered hooks for a test.
+    for (_, check) in REQUIRED_CHECKS {
+        if let Err(hr) = check(&hook_ctx) {
+            return Err(RecordRefusal::harness(hr.reason, hr.detail, hr.repair));
+        }
+    }
+    if idempotent_noop {
+        return Ok(output);
+    }
     if !opts.skip_global_checks {
         for (_name, hook) in snapshot_checks() {
             if let Err(hr) = hook(&hook_ctx) {
@@ -1467,11 +1478,15 @@ fn build_measured_value(
 }
 
 fn format_measured_entry(m: &crate::tiers::ReceiptMeasured) -> String {
-    if m.unit.trim().is_empty() {
+    let mut text = if m.unit.trim().is_empty() {
         m.value.clone()
     } else {
         format!("{} ({})", m.value, m.unit)
+    };
+    if let Some(p) = &m.parity {
+        text.push_str(&format!(" [claim=parity status={}]", p.status().as_str()));
     }
+    text
 }
 
 fn git_is_ancestor(repo_root: &Path, commit: &str) -> bool {
@@ -2223,6 +2238,7 @@ state = "runnable"
                 site: Site::Host,
                 outcome: "pass".to_owned(),
                 measured: Some(ReceiptMeasured {
+                    parity: None,
                     name: "rho".to_owned(),
                     value: "0.9".to_owned(),
                     unit: "1".to_owned(),

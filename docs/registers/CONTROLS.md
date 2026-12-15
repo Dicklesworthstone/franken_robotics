@@ -108,5 +108,23 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0522 | GATE-ATEL-06 | GATE-ATEL-06 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::pair_accounting_identity |
 | NC-0523 | KA-089 | GATE-ARENA-05 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::s2_envelope_frozen |
 | NC-0524 | GATE-ATEL-06 | GATE-ATEL-06 | mutation | M1 | runnable | — | frob-arena::tests::laws_c15::s7_pairing_preconditions |
+| NC-0525 | KA-075 | GATE-SKEL-02 | mutation | M1 | runnable | — | frob-conformance::tests::laws_c12::s1_functor_laws_kinematic |
+| NC-0526 | GATE-SKEL-02 | GATE-SKEL-02 | mutation | M1 | runnable | — | frob-conformance::tests::laws_c12::s1_functor_laws_dynamic |
+| NC-0527 | GATE-SKEL-02 | GATE-SKEL-02 | mutation | M1 | runnable | — | frob-conformance::tests::laws_c12::s1_functor_laws_geometric |
+| NC-0528 | GATE-SKEL-02 | GATE-SKEL-02 | mutation | M1 | runnable | — | frob-conformance::tests::laws_c12::s1_functor_laws_budget |
+| NC-0529 | GATE-SKEL-02 | GATE-SKEL-02 | mutation | M1 | runnable | — | frob-conformance::tests::laws_c12::s1_functor_laws_symmetry |
+| NC-0530 | GATE-SINEW-02 | GATE-SINEW-02 | mutation | M1 | runnable | — | frob-conformance::tests::laws_c12::s2_wiring_power_zero |
+| NC-0531 | GATE-SINEW-02 | GATE-SINEW-02 | mutation | M1 | runnable | — | frob-conformance::tests::laws_c12::s3_algebraic_loop_refused |
+| NC-0532 | KA-078 | GATE-SKEL-02 | mutation | M1 | runnable | — | frob-conformance::tests::laws_c12::s4_gear_law |
+| NC-0533 | KA-078 | GATE-SKEL-02 | mutation | M1 | runnable | — | frob-conformance::tests::laws_c12::s4_gyrator_law |
+| NC-0534 | KA-076 | GATE-SINEW-02 | mutation | M1 | runnable | — | frob-conformance::tests::laws_c12::s5_energy_balance_exact |
+| NC-0535 | GATE-CHRON-03 | GATE-CHRON-03 | mutation | M1 | runnable | — | frob-conformance::tests::laws_c12::s5_energy_balance_exact |
+| NC-0536 | KA-076 | GATE-SINEW-02 | mutation | M1 | runnable | — | frob-conformance::tests::laws_c12::s6_reversed_port_refused |
+| NC-0537 | GATE-SKEL-06 | GATE-SKEL-06 | mutation | M1 | runnable | — | frob-conformance::tests::laws_c12::s6_reversed_port_refused |
+| NC-0538 | GATE-SKEL-02 | GATE-SKEL-02 | mutation | M1 | runnable | — | frob-conformance::tests::laws_c12::s7_mirror_equals_expanded |
+| NC-0539 | GATE-SKEL-06 | GATE-SKEL-06 | mutation | M1 | runnable | — | frob-conformance::tests::laws_c12::s8_incremental_equals_full |
+| NC-0540 | GATE-GAUNT-05 | GATE-GAUNT-05 | planted-input | M0 | runnable | — | frob-conformance::parity::fixtures |
+| NC-0541 | GATE-GAUNT-05 | GATE-GAUNT-05 | planted-input | M0 | runnable | — | frob-conformance::parity::production_graph |
+| NC-0542 | GATE-GAUNT-05 | GATE-GAUNT-05 | planted-input | M0 | runnable | — | frob-conformance::parity::claim_matches_evidence |
 
-Summary: 103 controls (obligation: 37, runnable: 66; history records: 0).
+Summary: 121 controls (obligation: 37, runnable: 84; history records: 0).

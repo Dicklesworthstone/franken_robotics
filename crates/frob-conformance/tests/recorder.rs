@@ -225,6 +225,7 @@ fn entry_ok(id: &str, val: &str, unit: &str) -> ReceiptEntry {
         site: Site::Host,
         outcome: "pass".to_owned(),
         measured: Some(ReceiptMeasured {
+            parity: None,
             name: "rho".to_owned(),
             value: val.to_owned(),
             unit: unit.to_owned(),
@@ -252,6 +253,124 @@ fn base_opts(repo: &ScratchRepo, gate_id: &str, hash: String, session: &str) -> 
     opts.bead_id = Some("BD-TEST".to_owned());
     opts.skip_global_checks = true;
     opts
+}
+
+#[test]
+fn reality_gate_refuses_parity_evidence() {
+    use frob_conformance::parity::{Comparison, ParityStatus};
+    let repo = ScratchRepo::new("parity-ceiling", &["session:author"]);
+    let gate = "GATE-TEST-01";
+    let table = |kind| {
+        std_gate_toml(gate, kind, CLAIM_A, "\"NC-0001\", \"NC-0002\"").replace("G1:host", "G2:host")
+    };
+    let gates = repo.write_gates(&table("reality"));
+    let controls = repo.write_controls(std_controls_two());
+    let before = fs::read(&gates).unwrap();
+    let ctrl_before = fs::read(&controls).unwrap();
+    let mut entry = entry_ok("par:cost-of-transport@host", "0.42", "1");
+    let m = entry.measured.as_mut().unwrap();
+    m.threshold = "10%".into();
+    m.parity = Some(
+        Comparison::new(
+            ParityStatus::PublishedAnchor,
+            "transport",
+            "0.45",
+            "N38a-05",
+        )
+        .unwrap(),
+    );
+    let rec = make_receipt(
+        &repo.head,
+        Tier::G2Parity,
+        gate,
+        "pass",
+        vec![
+            ctrl("NC-0001", gate, ControlRunOutcome::Caught),
+            ctrl("NC-0002", gate, ControlRunOutcome::Caught),
+        ],
+        vec![entry],
+    );
+    let (_, hash) = repo.write_receipt(&rec);
+    let opts = base_opts(&repo, gate, hash.clone(), "session:recorder");
+    // Exercise a legacy untagged G2 receipt, a tagged measurement under
+    // another tier, and the genuine G2 receipt. Every one has a valid hash.
+    let mut legacy = rec.clone();
+    legacy.entries[0].measured.as_mut().unwrap().parity = None;
+    let mut embedded = rec.clone();
+    embedded.tier = Tier::G1KnownAnswers;
+    for receipt in [&legacy, &embedded, &rec] {
+        let (_, h) = repo.write_receipt(receipt);
+        let err = record_gate(&base_opts(&repo, gate, h.clone(), "session:recorder")).unwrap_err();
+        assert_eq!(
+            err.harness_reason,
+            Some(HarnessReason::ClaimEvidenceMismatch),
+            "{err:?}"
+        );
+        assert!(err.detail.contains(&h));
+        assert_eq!(fs::read(&gates).unwrap(), before);
+        assert_eq!(fs::read(&controls).unwrap(), ctrl_before);
+        assert!(!repo.root.join(format!("receipts/gates/{h}.json")).exists());
+        assert!(!repo.root.join(CONTROL_HISTORY_PATH).exists());
+    }
+    let mut clean = legacy.clone();
+    clean.tier = Tier::G1KnownAnswers;
+    clean.entries[0] = entry_ok("ka:clean@host", "0.1", "1");
+    let (_, clean_hash) = repo.write_receipt(&clean);
+    let mut mixed = base_opts(&repo, gate, clean_hash, "session:recorder");
+    mixed.receipt_hashes.push(hash.clone());
+    let refusal = record_gate(&mixed).unwrap_err();
+    assert_eq!(
+        refusal.harness_reason,
+        Some(HarnessReason::ClaimEvidenceMismatch),
+        "{refusal:?}"
+    );
+    assert_eq!(fs::read(&gates).unwrap(), before);
+    assert_eq!(fs::read(&controls).unwrap(), ctrl_before);
+    assert!(!repo.root.join("docs/delivery/logs/BD-TEST.ndjson").exists());
+    println!(
+        "PARITY_REFUSAL reason={}",
+        HarnessReason::ClaimEvidenceMismatch.as_str()
+    );
+    repo.write_gates(&table("parity"));
+    let out = record_gate(&opts).expect("the same G2 receipt supports parity");
+    assert_eq!(out.part.status, Status::Pass);
+    assert_eq!(out.part.receipt, hash);
+    assert!(
+        out.part
+            .measured
+            .contains("claim=parity status=published-anchor")
+    );
+}
+
+#[test]
+fn hygiene_gate_refuses_a_partial_selection() {
+    let repo = ScratchRepo::new("partial-hygiene", &["session:s1"]);
+    let gate = "GATE-GAUNT-05";
+    let gates = repo.write_gates(
+        &std_gate_toml(gate, "known-answer", CLAIM_A, "\"NC-0001\", \"NC-0002\"")
+            .replace("G1:host", "G2:host"),
+    );
+    repo.write_controls(&std_controls_two().replace("GATE-TEST-01", gate));
+    let before = fs::read(&gates).unwrap();
+    let rec = make_receipt(
+        &repo.head,
+        Tier::G2Parity,
+        gate,
+        "pass",
+        vec![
+            ctrl("NC-0001", gate, ControlRunOutcome::Caught),
+            ctrl("NC-0002", gate, ControlRunOutcome::Caught),
+        ],
+        vec![entry_ok("par:se3-cayley@host", "0", "1")],
+    );
+    let (_, hash) = repo.write_receipt(&rec);
+    let err = record_gate(&base_opts(&repo, gate, hash, "session:s2")).unwrap_err();
+    assert_eq!(
+        err.harness_reason,
+        Some(HarnessReason::ClaimEvidenceMismatch)
+    );
+    assert!(err.detail.contains("par:oracle-fixtures@host"));
+    assert_eq!(fs::read(&gates).unwrap(), before);
 }
 
 #[test]

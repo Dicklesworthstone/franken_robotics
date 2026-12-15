@@ -21,7 +21,7 @@ use std::process::Command;
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::json::{self, Json, Limits};
 use frob_core::registry::toml::{self, Fields, Table, Value};
-use frob_core::testkit::registry::{CONTROLS_PATH, Control, Controls};
+use frob_core::testkit::registry::{Control, Controls};
 
 use crate::control_runner::{CONTROL_HISTORY_PATH, ControlHistoryEntry, parse_history_ndjson};
 use crate::gates_v0::GATES_PATH;
@@ -548,11 +548,12 @@ pub fn compute_load_table(register: &Register) -> LoadTable {
         let gid = g.id.as_str();
 
         // Recurring gate count across M0..=M8 from its first milestone onward.
-        if g.recurring && !g.is_kill() {
-            if let Some(first_ord) = earliest_milestone_ord(g) {
-                for m in (first_ord as usize)..9 {
-                    recurring_due[m] += 1;
-                }
+        if g.recurring
+            && !g.is_kill()
+            && let Some(first_ord) = earliest_milestone_ord(g)
+        {
+            for m in (first_ord as usize)..9 {
+                recurring_due[m] += 1;
             }
         }
 
@@ -1119,15 +1120,18 @@ pub fn query_exit_in_memory(
             continue;
         };
         let cat = classify_kill_due_category(g, exit_ms, &item.effective_decided, &introduced_ids);
-        let fallback_text = effective_fallback_text(g, register)
-            .unwrap_or_else(|| g.kill.fallback.clone().unwrap_or_default());
-
         let entries_at_exit: Vec<&KillDecision> = g
             .kill
             .decisions
             .iter()
             .filter(|d| d.effective_exit(Some(&item.effective_decided)) == Some(exit_ms))
             .collect();
+        let fallback_text = entries_at_exit
+            .last()
+            .map(|d| effective_fallback_text(g, d))
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| g.kill.fallback.clone())
+            .unwrap_or_default();
 
         let (printed_status, outcomes, adrs, receipts, blocks, blocking_reason, blocking_detail) =
             match &item.status {
@@ -1310,7 +1314,7 @@ pub fn query_exit_in_memory(
         ExitVerdict::NotReady
     };
 
-    let ms_row: Option<&MilestoneRow> = milestones.and_then(|reg| reg.get(milestone));
+    let ms_row: Option<&MilestoneRow> = milestones.map(|reg| reg.row(milestone));
     let milestone_name = ms_row.map_or_else(|| exit_ms.to_owned(), |r| r.name.clone());
     let exit_observable = ms_row.map_or_else(String::new, |r| r.exit_observable.clone());
     let stop_rule = ms_row.map_or_else(String::new, |r| r.stop_rule.clone());
@@ -1382,7 +1386,7 @@ pub fn query_exit_tree(
     let control_history = if history_path.is_file() {
         let raw = fs::read_to_string(&history_path)
             .map_err(|e| ExitQueryError::Io(format!("read {CONTROL_HISTORY_PATH}: {e}")))?;
-        parse_history_ndjson(&raw).map_err(ExitQueryError::Parse)?
+        parse_history_ndjson(&raw, CONTROL_HISTORY_PATH).map_err(ExitQueryError::Parse)?
     } else {
         Vec::new()
     };
@@ -2124,8 +2128,9 @@ fn pilot_result_commit_is_ancestor(res: &PilotResult, opts: &ExitQueryOptions<'_
         .map(str::trim)
         .filter(|s| !s.is_empty())
     else {
-        // When a pilot result omits `commit` (non-git synthetic test), allow if no exit_commit is enforced.
-        return opts.exit_commit.is_none() || opts.ancestor_commits.is_none();
+        // When a pilot result omits `commit` (non-git synthetic test), allow only if neither
+        // `exit_commit` nor `ancestor_commits` is enforced.
+        return opts.exit_commit.is_none() && opts.ancestor_commits.is_none();
     };
     if let Some(ref anc) = opts.ancestor_commits {
         return anc.contains(res_commit);
@@ -2348,8 +2353,14 @@ fn check_part_evidence_resolves(
                     ));
                 }
             }
-            if let Ok(Json::Object(obj)) = json::parse(&bytes, Limits::default()) {
-                if obj.get("dirty_tree").and_then(Json::as_bool) == Some(true) {
+            if let Ok(doc) = json::admit(&bytes, &Limits::default()) {
+                let root = &doc.value().value;
+                if matches!(root.get("dirty").map(|s| &s.value), Some(Json::Bool(true)))
+                    || matches!(
+                        root.get("dirty_tree").map(|s| &s.value),
+                        Some(Json::Bool(true))
+                    )
+                {
                     return Err((
                         "receipt-dirty-tree".to_owned(),
                         format!(
@@ -2358,10 +2369,10 @@ fn check_part_evidence_resolves(
                         ),
                     ));
                 }
-                if let Some(rc) = obj
+                if let Some(rc) = root
                     .get("receipt_class")
-                    .or_else(|| obj.get("claim"))
-                    .and_then(Json::as_str)
+                    .or_else(|| root.get("claim"))
+                    .and_then(|s| s.value.as_str())
                     && let Some(expected_claim) = g.claim
                 {
                     let rc_t = rc.trim();
@@ -2475,8 +2486,14 @@ fn find_fired_kill_for_gate(
                     .fallback_form
                     .clone()
                     .or_else(|| part_opt.and_then(|p| p.fallback.clone()))
-                    .or_else(|| effective_fallback_text(kg, register))
-                    .unwrap_or_else(|| kg.id.clone());
+                    .unwrap_or_else(|| {
+                        let eff = effective_fallback_text(kg, d);
+                        if eff.trim().is_empty() {
+                            kg.id.clone()
+                        } else {
+                            eff
+                        }
+                    });
                 return Ok(fb);
             }
         }

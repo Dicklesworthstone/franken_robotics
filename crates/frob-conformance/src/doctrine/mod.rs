@@ -383,6 +383,7 @@ pub fn write_doctrine_funding_receipt(
             site: Site::Host,
             outcome: if d6_ok { "pass" } else { "fail" }.to_owned(),
             measured: Some(ReceiptMeasured {
+                parity: None,
                 name: "ev_matrix_blake3".to_owned(),
                 value: report.hashes.ev_matrix_blake3.clone(),
                 unit: "blake3".to_owned(),
@@ -415,6 +416,7 @@ pub fn write_doctrine_funding_receipt(
             site: Site::Host,
             outcome: if d10_ok { "pass" } else { "fail" }.to_owned(),
             measured: Some(ReceiptMeasured {
+                parity: None,
                 name: "pilots_blake3".to_owned(),
                 value: report.hashes.pilots_blake3.clone(),
                 unit: "blake3".to_owned(),
@@ -434,6 +436,7 @@ pub fn write_doctrine_funding_receipt(
             site: Site::Host,
             outcome: if d17_ok { "pass" } else { "fail" }.to_owned(),
             measured: Some(ReceiptMeasured {
+                parity: None,
                 name: "constructions_blake3".to_owned(),
                 value: report.hashes.constructions_blake3.clone(),
                 unit: "blake3".to_owned(),
@@ -455,6 +458,7 @@ pub fn write_doctrine_funding_receipt(
             site: Site::Host,
             outcome: if d10_ok { "pass" } else { "fail" }.to_owned(),
             measured: Some(ReceiptMeasured {
+                parity: None,
                 name: "speed_comparisons_blake3".to_owned(),
                 value: h.clone(),
                 unit: "blake3".to_owned(),
@@ -472,6 +476,7 @@ pub fn write_doctrine_funding_receipt(
             site: Site::Host,
             outcome: if d17_ok { "pass" } else { "fail" }.to_owned(),
             measured: Some(ReceiptMeasured {
+                parity: None,
                 name: "method_experiments_blake3".to_owned(),
                 value: h.clone(),
                 unit: "blake3".to_owned(),

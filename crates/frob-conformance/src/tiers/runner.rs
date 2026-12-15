@@ -296,6 +296,7 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
             } => {
                 let measured_failed = measured.as_ref().filter(|m| !m.met);
                 let rec = measured.as_ref().map(|m| ReceiptMeasured {
+                    parity: m.parity.clone(),
                     name: m.name.clone(),
                     value: m.value.clone(),
                     unit: m.unit.clone(),
@@ -330,6 +331,7 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
                 (
                     "fail",
                     measured.as_ref().map(|m| ReceiptMeasured {
+                        parity: m.parity.clone(),
                         name: m.name.clone(),
                         value: m.value.clone(),
                         unit: m.unit.clone(),

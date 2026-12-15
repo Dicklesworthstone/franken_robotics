@@ -16,6 +16,8 @@ pub mod c01;
 mod c02;
 #[path = "support/c05.rs"]
 pub mod c05;
+#[path = "support/c12.rs"]
+pub mod c12;
 #[path = "support/c14.rs"]
 pub mod c14;
 #[path = "support/c15.rs"]
@@ -26,6 +28,7 @@ fn main() -> ExitCode {
         .and_then(c01::extend)
         .and_then(c02::extend)
         .and_then(c05::extend)
+        .and_then(c12::extend)
         .and_then(c14::extend)
         .and_then(c15::extend)
     {

@@ -90,7 +90,7 @@ fn load_live_milestones() -> MilestoneRegistry {
 // ============================================================================
 
 #[test]
-#[ignore]
+#[ignore = "CLI exit-report generator invoked explicitly by exit_query.sh via --ignored report"]
 fn report() {
     let root = active_root();
     let all = env::var("FROB_EXIT_ALL").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
@@ -636,6 +636,23 @@ mod exit {
                 .contains("Conservative baseline fallback")
         );
 
+        // Row 3b (AC6): `fail` whose reading kill gate has fired with an ADR -> non-blocking, prints fallback.
+        let mut r3b_reg = r3_reg.clone();
+        r3b_reg.gates[0].parts[0].status = Status::Fail;
+        r3b_reg.gates[0].parts[0].kill_gate = None;
+        let r3b = query_exit_in_memory("M0", &r3b_reg, None, &ctrls_caught, &[], None, &opts)
+            .expect("row 3b fail with fired kill");
+        assert!(
+            r3b.is_exit_ready(),
+            "row 3b fail backed by fired kill + ADR must not block: {:?}",
+            r3b.blocking
+        );
+        assert!(
+            r3b.due[0]
+                .printed_status
+                .contains("Conservative baseline fallback")
+        );
+
         // Row 4: `fail` on convergence gate read by kill gate, decision not recorded -> blocks.
         let g4 = mk_measured_gate(
             "GATE-SYN-01",
@@ -881,7 +898,7 @@ mod exit {
     fn pilot_part_read_from_pilot_record() {
         let ws = scratch_dir("pilot_part");
         let real_pilots = load_register(&repo_root()).expect("load live pilots.toml");
-        let mut reg = Register {
+        let reg = Register {
             schema: "frob.gates/1".to_owned(),
             retired_ids: Vec::new(),
             gates: vec![{
@@ -898,7 +915,6 @@ mod exit {
             amendments: Vec::new(),
             has_register_layer_fields: true,
         };
-        let _ = &mut reg;
 
         // 1. PILOT-C-32 holding NO result -> blocks at M3 with `pilot-result-missing`.
         let mut pilots_empty = real_pilots.clone();
@@ -1467,7 +1483,7 @@ reason = "GPU hardware absent on M2 host-only exit"
         let ms_reg = load_live_milestones();
 
         // 1. Confirm M7 depends on M4 in live milestones.toml!
-        let m7 = ms_reg.get(MilestoneId::M7).expect("M7 row");
+        let m7 = ms_reg.row(MilestoneId::M7);
         assert!(
             m7.needs.contains(&MilestoneId::M4),
             "M7 must retain dependency on M4"

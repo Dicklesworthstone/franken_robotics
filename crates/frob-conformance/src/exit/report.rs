@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use frob_core::id::hash_blob;
-use frob_core::json::{self, Json, Limits};
+use frob_core::json::{self, Limits};
 
 use crate::exit::query::{EXIT_REPORT_SCHEMA, ExitQueryError, ExitReport, ExitVerdict, LoadTable};
 use crate::register::row::Claim;
@@ -474,8 +474,9 @@ pub fn render_json(report: &ExitReport) -> String {
                 6,
                 "blocking_detail",
                 k.blocking_detail.as_deref(),
-                false,
+                true,
             );
+            push_json_str(&mut out, 6, "disposition_slot", &k.disposition_slot, false);
             out.push_str("    }");
             if i + 1 < report.kills.len() {
                 out.push(',');
@@ -582,31 +583,32 @@ pub fn render_json(report: &ExitReport) -> String {
 
 /// Validate a rendered `gate-report.json` against schema `frob.exitreport/1`.
 pub fn validate_exit_report_json(raw: &str) -> Result<(), String> {
-    let val =
-        json::parse(raw.as_bytes(), Limits::default()).map_err(|e| format!("invalid JSON: {e}"))?;
-    let Json::Object(obj) = val else {
+    let doc = json::admit(raw.as_bytes(), &Limits::default())
+        .map_err(|e| format!("invalid JSON: {e}"))?;
+    let root = &doc.value().value;
+    if root.as_object().is_none() {
         return Err("top-level JSON must be an object".to_owned());
-    };
-    let schema = obj
+    }
+    let schema = root
         .get("schema")
-        .and_then(Json::as_str)
+        .and_then(|s| s.value.as_str())
         .ok_or_else(|| "missing string `schema`".to_owned())?;
     if schema != EXIT_REPORT_SCHEMA {
         return Err(format!(
             "expected schema `{EXIT_REPORT_SCHEMA}`, found `{schema}`"
         ));
     }
-    let verdict = obj
+    let verdict = root
         .get("verdict")
-        .and_then(Json::as_str)
+        .and_then(|s| s.value.as_str())
         .ok_or_else(|| "missing string `verdict`".to_owned())?;
     if verdict != ExitVerdict::ExitReady.as_str() && verdict != ExitVerdict::NotReady.as_str() {
         return Err(format!("invalid verdict `{verdict}`"));
     }
     for req_str in ["milestone", "commit", "register_digest"] {
-        if obj
+        if root
             .get(req_str)
-            .and_then(Json::as_str)
+            .and_then(|s| s.value.as_str())
             .is_none_or(|s| s.trim().is_empty())
         {
             return Err(format!("missing non-empty string `{req_str}`"));
@@ -619,11 +621,14 @@ pub fn validate_exit_report_json(raw: &str) -> Result<(), String> {
         "unscheduled",
         "blocking",
     ] {
-        if !matches!(obj.get(req_arr), Some(Json::Array(_))) {
+        if root.get(req_arr).and_then(|s| s.value.as_array()).is_none() {
             return Err(format!("missing array `{req_arr}`"));
         }
     }
-    let Some(Json::Object(lt)) = obj.get("load_table") else {
+    let Some(lt) = root
+        .get("load_table")
+        .filter(|s| s.value.as_object().is_some())
+    else {
         return Err("missing object `load_table`".to_owned());
     };
     for row_key in [
@@ -635,8 +640,8 @@ pub fn validate_exit_report_json(raw: &str) -> Result<(), String> {
         "kill_all_reread",
         "kill_introduced",
     ] {
-        match lt.get(row_key) {
-            Some(Json::Array(arr)) if arr.len() == 9 => {}
+        match lt.value.get(row_key).and_then(|s| s.value.as_array()) {
+            Some(arr) if arr.len() == 9 => {}
             _ => {
                 return Err(format!(
                     "`load_table.{row_key}` must be a 9-element array (M0..=M8)"
@@ -645,7 +650,7 @@ pub fn validate_exit_report_json(raw: &str) -> Result<(), String> {
         }
     }
     // Check verdict consistency with blocking list.
-    if let Some(Json::Array(blk)) = obj.get("blocking") {
+    if let Some(blk) = root.get("blocking").and_then(|s| s.value.as_array()) {
         let should_be = if blk.is_empty() {
             ExitVerdict::ExitReady.as_str()
         } else {

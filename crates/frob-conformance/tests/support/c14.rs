@@ -66,15 +66,27 @@ fn polynomial(transpose_error: bool) -> bool {
 }
 
 fn parity(ctx: &mut Ctx) -> Outcome {
+    use frob_conformance::parity::{Comparison, ParityResult, ParityStatus};
+    let source = Comparison::new(
+        ParityStatus::Synthetic,
+        "symbolic Cayley evaluation",
+        "C-14.S2",
+        "KA-085",
+    )
+    .expect("static comparison");
     match law::parity(ctx.seed, false) {
-        Ok(peak) => Outcome::pass(Measured::bounded(
-            "host_cayley",
-            peak.to_string(),
-            "ulp",
-            CmpOp::Le,
-            "4",
-            peak <= 4,
-        )),
+        Ok(peak) => ParityResult::new(
+            source,
+            Measured::bounded(
+                "host_cayley",
+                peak.to_string(),
+                "ulp",
+                CmpOp::Le,
+                "4",
+                peak <= 4,
+            ),
+        )
+        .into_outcome(),
         Err(e) => Outcome::fail(e),
     }
 }

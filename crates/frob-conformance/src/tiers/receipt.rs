@@ -27,6 +27,7 @@ use frob_core::stack::build_identity::BuildIdentityMode;
 use frob_core::testkit::registry::Controls;
 
 use super::{ControlRunOutcome, ReducedCount, Site, Tier};
+use crate::parity::{Comparison, ParityStatus};
 
 /// Schema identifier for Gauntlet tier receipts.
 pub const GAUNTLET_RECEIPT_SCHEMA: &str = "frob.gauntlet.receipt/1";
@@ -37,6 +38,8 @@ const INT53_MAX_U64: u64 = (1u64 << 53) - 1;
 /// Quantitative measurement recorded on one receipt entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiptMeasured {
+    /// Optional on legacy receipts. A G2 receipt is always parity even without it.
+    pub parity: Option<Comparison>,
     pub name: String,
     pub value: String,
     pub unit: String,
@@ -47,6 +50,9 @@ impl Canonical for ReceiptMeasured {
     fn write(&self, w: Value<'_>) -> Result<(), CanonError> {
         w.object(|o| {
             o.str("name", &self.name)?;
+            if let Some(comparison) = &self.parity {
+                o.member_term("parity", comparison)?;
+            }
             o.str("threshold", &self.threshold)?;
             o.str("unit", &self.unit)?;
             o.str("value", &self.value)?;
@@ -431,6 +437,14 @@ pub(super) fn format_text_summary_with_controls(
             out.push_str(&format!(" (reduced: {} of {})", red.count, red.target));
         }
         if let Some(m) = &e.measured
+            && let Some(p) = &m.parity
+        {
+            out.push(' ');
+            out.push_str(&p.describe(&m.threshold, e.outcome == "pass"));
+        } else if receipt.tier == Tier::G2Parity && e.outcome != "no-claim" {
+            out.push_str(" claim=parity");
+        }
+        if let Some(m) = &e.measured
             && m.name == "relation_scenarios"
         {
             let violations = u8::from(
@@ -512,6 +526,17 @@ fn validate_receipt_invariants(r: &GauntletReceipt) -> Result<(), ReceiptError> 
         });
     }
     for e in &r.entries {
+        if !e.synthetic
+            && e.measured
+                .as_ref()
+                .and_then(|m| m.parity.as_ref())
+                .is_some_and(|p| p.status() == ParityStatus::Synthetic)
+        {
+            return Err(ReceiptError::InvalidField {
+                field: format!("entries[{}].measured.parity", e.id),
+                detail: "missing synthetic flag on comparison".into(),
+            });
+        }
         if !matches!(
             e.outcome.as_str(),
             "pass" | "fail" | "refused" | "skipped" | "no-claim" | "obligation"
@@ -675,9 +700,34 @@ fn decode_receipt_json(val: &Json<'_>) -> Result<GauntletReceipt, ReceiptError> 
                 check_allowed_keys(
                     mv,
                     &format!("{label}.measured"),
-                    &["name", "threshold", "unit", "value"],
+                    &["name", "parity", "threshold", "unit", "value"],
                 )?;
+                let parity = if let Some(p) = mv.get("parity") {
+                    let field = format!("{label}.measured.parity");
+                    check_allowed_keys(p, &field, &["fixture", "oracle", "pin", "status"])?;
+                    let raw = req_str(p, "status")?;
+                    let status =
+                        ParityStatus::parse(&raw).ok_or_else(|| ReceiptError::InvalidField {
+                            field: field.clone(),
+                            detail: format!("unknown parity status {raw}"),
+                        })?;
+                    Some(
+                        Comparison::new(
+                            status,
+                            req_str(p, "oracle")?,
+                            req_str(p, "pin")?,
+                            req_str(p, "fixture")?,
+                        )
+                        .map_err(|detail| ReceiptError::InvalidField {
+                            field,
+                            detail: detail.into(),
+                        })?,
+                    )
+                } else {
+                    None
+                };
                 Some(ReceiptMeasured {
+                    parity,
                     name: req_str(mv, "name")?,
                     value: req_str(mv, "value")?,
                     unit: req_str(mv, "unit")?,

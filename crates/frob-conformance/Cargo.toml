@@ -171,6 +171,23 @@ plant-coadjoint-minus = ["gauntlet-mutations"]
 # (dropping late rows RISK-56..RISK-59: 3 High, 1 Medium). Never a default and never
 # listed in `gauntlet-mutations`; implies `conformance` so release builds refuse it.
 severity-tally-printed-rows-only = ["conformance"]
+# Isolated C-12 law mutation features (SPEC-C-12; each implies `conformance` so
+# release builds refuse it, and none is ever listed in `default` or `gauntlet-mutations`).
+nc-0525 = ["conformance"]
+nc-0526 = ["conformance"]
+nc-0527 = ["conformance"]
+nc-0528 = ["conformance"]
+nc-0529 = ["conformance"]
+nc-0530 = ["conformance"]
+nc-0531 = ["conformance"]
+nc-0532 = ["conformance"]
+nc-0533 = ["conformance"]
+nc-0534 = ["conformance"]
+nc-0535 = ["conformance"]
+nc-0536 = ["conformance"]
+nc-0537 = ["conformance"]
+nc-0538 = ["conformance"]
+nc-0539 = ["conformance"]
 # Optional GPU device annexes; G0 and host G1 build with neither enabled.
 cuda = []
 metal = []

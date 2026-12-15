@@ -44,13 +44,13 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-GAUNT-05"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "INV-GAUNT-01"
+claim_id = "clm:81dfb372d76e755f7fd36ac4af1cbdddfe1b14a9725627beafb15a28069dcca9"
 section = "38.15"
 threshold = "Oracle hygiene: every fixture has a pin, a date and a capture script; a planted fixture regenerated from the candidate fails CI; no foreign tool appears in any production dependency graph; a planted G2 result offered as Reality is refused"
 milestone = "M0"
 recurring = true
-tier = ["G0:host"]
-controls = ["NC-0002"]
+tier = ["G2:host"]
+controls = ["NC-0002", "NC-0540", "NC-0541", "NC-0542"]
 
 [[gate.part]]
 milestone = "M0"
@@ -1149,7 +1149,7 @@ section = "14.15"
 threshold = "Functor laws and INV-SKEL-02 hold on 10⁴ random designs and edits."
 milestone = "M1"
 tier = ["G1:host"]
-controls = []
+controls = ["NC-0525", "NC-0526", "NC-0527", "NC-0528", "NC-0529", "NC-0532", "NC-0533", "NC-0538"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1239,7 +1239,7 @@ section = "14.15"
 threshold = "Substitution controls: the mirror swap reuses every sibling product bit-identically; the shared-bus edit invalidates every electrical and thermal product; a reversed port sign refuses; INV-SKEL-06 holds on 10⁴ random edits."
 milestone = "M1"
 tier = ["G1:host"]
-controls = []
+controls = ["NC-0537", "NC-0539"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1318,8 +1318,8 @@ claim_id = "GATE-SINEW-02"
 section = "15.14"
 threshold = "Port energy balance closes to 10⁻⁹ relative on the referee and 10⁻⁴ relative per episode on single-precision tiers."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-0530", "NC-0531", "NC-0534", "NC-0536"]
 
 [[gate.part]]
 milestone = "M1"
@@ -5093,8 +5093,8 @@ claim_id = "GATE-CHRON-03"
 section = "29.20"
 threshold = "The energy ledger closes: residual below 10⁻⁹ relative on the referee and 10⁻³ on single-precision tiers; a damped pendulum's ledger matches the hand calculation."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-0535"]
 
 [[gate.part]]
 milestone = "M1"

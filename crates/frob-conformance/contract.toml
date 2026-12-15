@@ -46,6 +46,21 @@ oracle-fsci = { tier = "S" }
 nc-9997 = { tier = "S" }
 nc-9998 = { tier = "S" }
 nc-9999 = { tier = "S" }
+nc-0525 = { tier = "S", dev_only = true }
+nc-0526 = { tier = "S", dev_only = true }
+nc-0527 = { tier = "S", dev_only = true }
+nc-0528 = { tier = "S", dev_only = true }
+nc-0529 = { tier = "S", dev_only = true }
+nc-0530 = { tier = "S", dev_only = true }
+nc-0531 = { tier = "S", dev_only = true }
+nc-0532 = { tier = "S", dev_only = true }
+nc-0533 = { tier = "S", dev_only = true }
+nc-0534 = { tier = "S", dev_only = true }
+nc-0535 = { tier = "S", dev_only = true }
+nc-0536 = { tier = "S", dev_only = true }
+nc-0537 = { tier = "S", dev_only = true }
+nc-0538 = { tier = "S", dev_only = true }
+nc-0539 = { tier = "S", dev_only = true }
 
 [[gate]]
 id = "GATE-GAUNT-01"

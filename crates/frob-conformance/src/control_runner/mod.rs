@@ -1025,6 +1025,9 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
     };
 
     // Route by target / fixture content.
+    if let Some(target) = ctrl.target.strip_prefix("frob-conformance::parity::") {
+        return crate::parity::plant(&config.workspace_root, target, &text);
+    }
     if let Some(target) = ctrl
         .target
         .strip_prefix("frob-conformance::constructions::")

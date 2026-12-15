@@ -1,0 +1,39 @@
+# C-12 positive fixture: motor (gyrator k=1/2) -> gear (r=4) -> rotational inertia (J=2).
+schema = "frob.design/1"
+name = "motor_gear_link"
+
+[[component]]
+id = "motor_0"
+kind = "gyrator"
+k = "1/2"
+ports = [
+  { name = "elec_in", kind = "electrical", orientation = "inward" },
+  { name = "shaft_out", kind = "shaft", orientation = "outward" },
+]
+
+[[component]]
+id = "gear_0"
+kind = "transformer"
+ratio = "4/1"
+ports = [
+  { name = "shaft_in", kind = "shaft", orientation = "inward" },
+  { name = "shaft_out", kind = "shaft", orientation = "outward" },
+]
+
+[[component]]
+id = "link_0"
+kind = "inertia"
+inertia_kg_m2 = "2/1"
+damping_n_m_s = "1/2"
+ports = [
+  { name = "shaft_in", kind = "shaft", orientation = "inward" },
+  { name = "load_out", kind = "shaft", orientation = "outward" },
+]
+
+[[wire]]
+from = "motor_0.shaft_out"
+to = "gear_0.shaft_in"
+
+[[wire]]
+from = "gear_0.shaft_out"
+to = "link_0.shaft_in"

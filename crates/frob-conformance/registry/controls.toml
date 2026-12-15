@@ -1245,3 +1245,219 @@ expect = "test s7_pairing_preconditions ... FAILED"
 feature = "nc-0524"
 due = "M1"
 state = "runnable"
+
+[[control]]
+id = "NC-0525"
+seed = "KA-075"
+gate = ["GATE-SKEL-02"]
+kind = "mutation"
+target = "frob-conformance::tests::laws_c12::s1_functor_laws_kinematic"
+defect = "Skip composing the attached part's mount transform in the kinematic functor"
+expect = "test s1_functor_laws_kinematic ... FAILED"
+feature = "nc-0525"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0526"
+seed = "GATE-SKEL-02"
+gate = ["GATE-SKEL-02"]
+kind = "mutation"
+target = "frob-conformance::tests::laws_c12::s1_functor_laws_dynamic"
+defect = "Omit child stored-energy accumulation when composing the dynamic functor"
+expect = "test s1_functor_laws_dynamic ... FAILED"
+feature = "nc-0526"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0527"
+seed = "GATE-SKEL-02"
+gate = ["GATE-SKEL-02"]
+kind = "mutation"
+target = "frob-conformance::tests::laws_c12::s1_functor_laws_geometric"
+defect = "Skip transforming child collision boxes into the parent frame in the geometric functor"
+expect = "test s1_functor_laws_geometric ... FAILED"
+feature = "nc-0527"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0528"
+seed = "GATE-SKEL-02"
+gate = ["GATE-SKEL-02"]
+kind = "mutation"
+target = "frob-conformance::tests::laws_c12::s1_functor_laws_budget"
+defect = "Drop child peak power when composing the monotone budget functor"
+expect = "test s1_functor_laws_budget ... FAILED"
+feature = "nc-0528"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0529"
+seed = "GATE-SKEL-02"
+gate = ["GATE-SKEL-02"]
+kind = "mutation"
+target = "frob-conformance::tests::laws_c12::s1_functor_laws_symmetry"
+defect = "Omit the wiring swap automorphism when composing the symmetry functor"
+expect = "test s1_functor_laws_symmetry ... FAILED"
+feature = "nc-0529"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0530"
+seed = "GATE-SINEW-02"
+gate = ["GATE-SINEW-02"]
+kind = "mutation"
+target = "frob-conformance::tests::laws_c12::s2_wiring_power_zero"
+defect = "Flip flow sign on internal Dirac power wires so internal powers fail to cancel"
+expect = "test s2_wiring_power_zero ... FAILED"
+feature = "nc-0530"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0531"
+seed = "GATE-SINEW-02"
+gate = ["GATE-SINEW-02"]
+kind = "mutation"
+target = "frob-conformance::tests::laws_c12::s3_algebraic_loop_refused"
+defect = "Skip instantaneous cycle detection so algebraic loops bypass FROB-REF-108"
+expect = "test s3_algebraic_loop_refused ... FAILED"
+feature = "nc-0531"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0532"
+seed = "KA-078"
+gate = ["GATE-SKEL-02"]
+kind = "mutation"
+target = "frob-conformance::tests::laws_c12::s4_gear_law"
+defect = "Write the transformer effort law as e1 = +r*e2 giving port power 2*r*e2*f1"
+expect = "test s4_gear_law ... FAILED"
+feature = "nc-0532"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0533"
+seed = "KA-078"
+gate = ["GATE-SKEL-02"]
+kind = "mutation"
+target = "frob-conformance::tests::laws_c12::s4_gyrator_law"
+defect = "Write the gyrator effort law as e1 = +k*f2 giving port power 2*k*f1*f2"
+expect = "test s4_gyrator_law ... FAILED"
+feature = "nc-0533"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0534"
+seed = "KA-076"
+gate = ["GATE-SINEW-02"]
+kind = "mutation"
+target = "frob-conformance::tests::laws_c12::s5_energy_balance_exact"
+defect = "Use explicit Euler velocity instead of midpoint velocity for stored energy change"
+expect = "test s5_energy_balance_exact ... FAILED"
+feature = "nc-0534"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0535"
+seed = "GATE-CHRON-03"
+gate = ["GATE-CHRON-03"]
+kind = "mutation"
+target = "frob-conformance::tests::laws_c12::s5_energy_balance_exact"
+defect = "Book thermal storage heat as both stored energy and dissipated loss"
+expect = "test s5_energy_balance_exact ... FAILED"
+feature = "nc-0535"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0536"
+seed = "KA-076"
+gate = ["GATE-SINEW-02"]
+kind = "mutation"
+target = "frob-conformance::tests::laws_c12::s6_reversed_port_refused"
+defect = "Accept a reversed power port orientation without raising FROB-REF-108"
+expect = "test s6_reversed_port_refused ... FAILED"
+feature = "nc-0536"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0537"
+seed = "GATE-SKEL-06"
+gate = ["GATE-SKEL-06"]
+kind = "mutation"
+target = "frob-conformance::tests::laws_c12::s6_reversed_port_refused"
+defect = "Permit a duplicated fan-out connection on a power port without raising FROB-REF-108"
+expect = "test s6_reversed_port_refused ... FAILED"
+feature = "nc-0537"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0538"
+seed = "GATE-SKEL-02"
+gate = ["GATE-SKEL-02"]
+kind = "mutation"
+target = "frob-conformance::tests::laws_c12::s7_mirror_equals_expanded"
+defect = "Omit the reflection transform when expanding a mirror constructor"
+expect = "test s7_mirror_equals_expanded ... FAILED"
+feature = "nc-0538"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0539"
+seed = "GATE-SKEL-06"
+gate = ["GATE-SKEL-06"]
+kind = "mutation"
+target = "frob-conformance::tests::laws_c12::s8_incremental_equals_full"
+defect = "Omit edited leaf parameters from the incremental memoization cache key"
+expect = "test s8_incremental_equals_full ... FAILED"
+feature = "nc-0539"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0540"
+seed = "GATE-GAUNT-05"
+gate = ["GATE-GAUNT-05"]
+kind = "planted-input"
+target = "frob-conformance::parity::fixtures"
+defect = "Regenerate a pendulum value and its payload digest without moving the oracle pin"
+expect = "fixture-changed-without-pin-move"
+fixture = "fixtures/gauntlet/regenerated_oracle.toml"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0541"
+seed = "GATE-GAUNT-05"
+gate = ["GATE-GAUNT-05"]
+kind = "planted-input"
+target = "frob-conformance::parity::production_graph"
+defect = "Link a renamed comparator binding through a transitive production dependency"
+expect = "foreign-dependency: frob reaches mujoco-sys"
+fixture = "fixtures/gauntlet/foreign_dependency.toml"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0542"
+seed = "GATE-GAUNT-05"
+gate = ["GATE-GAUNT-05"]
+kind = "planted-input"
+target = "frob-conformance::parity::claim_matches_evidence"
+defect = "Offer a G2 result as evidence for a reality gate"
+expect = "claim-evidence-mismatch"
+fixture = "fixtures/gauntlet/parity_as_reality.toml"
+due = "M0"
+state = "runnable"

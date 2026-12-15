@@ -121,6 +121,7 @@ pub mod known_answers;
 pub mod obligations;
 pub mod oracle;
 pub mod oracles;
+pub mod parity;
 pub mod perf;
 pub mod pilots;
 pub mod reasons;

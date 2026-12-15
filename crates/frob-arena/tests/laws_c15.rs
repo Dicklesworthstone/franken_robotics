@@ -34,7 +34,7 @@ fn s1_null_calibration() {
         assert_eq!((n, c.peeking, c.hindsight), (449, 1182, 10000));
     }
     writeln!(
-        std::io::stdout(),
+        std::io::stdout().lock(),
         "C15_NULL studies=10000 pairs=500 crossings={n} repeated={} hindsight={}",
         c.peeking,
         c.hindsight
@@ -63,7 +63,11 @@ fn s2_promotion_table() {
         assert!(reached(n) && !reached(n - 1));
     }
     let [a, b, c] = rows.map(Option::unwrap);
-    writeln!(std::io::stdout(), "C15_ODDS clean={a} one={b} two={c}").unwrap();
+    writeln!(
+        std::io::stdout().lock(),
+        "C15_ODDS clean={a} one={b} two={c}"
+    )
+    .unwrap();
 }
 #[test]
 fn s2_rejection_table() {
@@ -147,7 +151,11 @@ fn check_table(n: u32, wrong_level: bool, expected: [usize; 4]) {
         assert_eq!(rule.verdict(0, 0), Verdict::Tie);
     }
     let [prefer, inferior, tie, undecided] = got;
-    writeln!(std::io::stdout(),"C15_N{n} pairs={total} prefer={prefer} inferior={inferior} tie={tie} inconclusive={undecided}").unwrap();
+    writeln!(
+        std::io::stdout().lock(),
+        "C15_N{n} pairs={total} prefer={prefer} inferior={inferior} tie={tie} inconclusive={undecided}"
+    )
+    .unwrap();
 }
 #[test]
 fn s3_reachability_64() {

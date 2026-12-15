@@ -8732,7 +8732,7 @@ threshold = "Each relation of §38.7 holds on 10⁴ random scenarios per tier it
 milestone = "M2"
 recurring = true
 tier = ["G3:host"]
-controls = ["NC-0546", "NC-0547"]
+controls = ["NC-0546", "NC-0547", "NC-0577", "NC-0578", "NC-0579", "NC-0580", "NC-0581", "NC-0582", "NC-0583", "NC-0584", "NC-0585", "NC-0586", "NC-0587"]
 
 [[gate.part]]
 milestone = "M2"

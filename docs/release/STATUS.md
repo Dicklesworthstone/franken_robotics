@@ -201,7 +201,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-FID-03 | fidelity | open |  | **none registered** | — |
 | GATE-FID-06 | known-answer | open |  | **none registered** | — |
 | GATE-FID-07 | fidelity | open |  | **none registered** | — |
-| GATE-GAUNT-03 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-GAUNT-03 | known-answer | open |  | 0 of 13 caught | — |
 | GATE-GAUNT-06 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-GAUNT-07 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-HAB-01 | known-answer | open |  | 0 of 1 caught | — |

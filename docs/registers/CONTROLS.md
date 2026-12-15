@@ -160,5 +160,16 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0574 | GATE-FID-09 | GATE-FID-09 | planted-input | M1 | runnable | — | frob-conformance::known_answers::corrected::wheel_at_lip |
 | NC-0575 | GATE-FID-09 | GATE-FID-09 | planted-input | M4 | runnable | — | frob-conformance::known_answers::corrected::plate_sinkage |
 | NC-0576 | GATE-FID-09 | GATE-FID-09 | planted-input | M8 | runnable | — | frob-conformance::known_answers::corrected::continuation_root_reality |
+| NC-0577 | MR-C01 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-algebra::symmetry::apply_action |
+| NC-0578 | MR-C02 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-sense::observation::invariant |
+| NC-0579 | MR-C03 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-lie::se3::coadjoint_wrench |
+| NC-0580 | MR-C04 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-kir::units::gravity |
+| NC-0581 | MR-C05 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-dyn::integrator::stage |
+| NC-0582 | MR-C06 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-phylum::batch::stream_address |
+| NC-0583 | MR-C07 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-kernels::reduce::padding |
+| NC-0584 | MR-C08 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-scene::field::interpolate |
+| NC-0585 | MR-C09 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-chronicle::snapshot::capture |
+| NC-0586 | MR-C10 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-design::edit::canonicalize |
+| NC-0587 | MR-C11 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-design::mirror::revolute_axis |
 
-Summary: 155 controls (obligation: 37, runnable: 118; history records: 0).
+Summary: 166 controls (obligation: 37, runnable: 129; history records: 0).

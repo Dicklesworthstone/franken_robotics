@@ -1873,3 +1873,137 @@ expect = "mismatch: imaginary-part tolerance misclassifies root reality on GATE-
 fixture = "fixtures/gauntlet/own_fid09_corrected_rows.toml"
 due = "M8"
 state = "runnable"
+
+# N38a-15. Dispatch through the mutation runner at M2. A missing owner
+# feature produces stale, never a caught control or a passing gate.
+[[control]]
+id = "NC-0577"
+seed = "MR-C01"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-algebra::symmetry::apply_action"
+defect = "Rotate the coordinates but omit the limb permutation."
+expect = "MR-C01 reports at least one violation on referee, strict, lockstep"
+feature = "nc-0577"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0578"
+seed = "MR-C02"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-sense::observation::invariant"
+defect = "Include world-frame base heading in an invariant observation."
+expect = "MR-C02 reports at least one violation on referee, strict, lockstep, cuda, metal"
+feature = "nc-0578"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0579"
+seed = "MR-C03"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-lie::se3::coadjoint_wrench"
+defect = "Apply the adjoint to the wrench in place of the coadjoint."
+expect = "MR-C03 reports at least one violation on host, referee"
+feature = "nc-0579"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0580"
+seed = "MR-C04"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-kir::units::gravity"
+defect = "Set gravity to the bare scalar 9.81 in the kernel."
+expect = "MR-C04 reports at least one violation on host, strict, lockstep"
+feature = "nc-0580"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0581"
+seed = "MR-C05"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-dyn::integrator::stage"
+defect = "Replace one stage of the second-order step with a first-order update."
+expect = "MR-C05 reports at least one violation on referee, strict"
+feature = "nc-0581"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0582"
+seed = "MR-C06"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-phylum::batch::stream_address"
+defect = "Key the random stream by slot index instead of world address."
+expect = "MR-C06 reports at least one violation on strict, lockstep, cuda, metal"
+feature = "nc-0582"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0583"
+seed = "MR-C07"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-kernels::reduce::padding"
+defect = "Pad a reduction with +0.0 in place of -0.0."
+expect = "MR-C07 reports at least one violation on strict, lockstep, cuda, metal"
+feature = "nc-0583"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0584"
+seed = "MR-C08"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-scene::field::interpolate"
+defect = "Use nearest-neighbour sampling in place of the declared interpolation."
+expect = "MR-C08 reports at least one violation on strict, lockstep"
+feature = "nc-0584"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0585"
+seed = "MR-C09"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-chronicle::snapshot::capture"
+defect = "Omit packet queues from the snapshot."
+expect = "MR-C09 reports at least one violation on referee, strict, lockstep, cuda, metal"
+feature = "nc-0585"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0586"
+seed = "MR-C10"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-design::edit::canonicalize"
+defect = "Retain member insertion order during canonicalization."
+expect = "MR-C10 reports at least one violation on host"
+feature = "nc-0586"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-0587"
+seed = "MR-C11"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-design::mirror::revolute_axis"
+defect = "Reflect positions but leave revolute axis signs unchanged."
+expect = "MR-C11 reports at least one violation on host"
+feature = "nc-0587"
+due = "M2"
+state = "runnable"

@@ -516,12 +516,15 @@ pub fn relation_verdict(control: &Control, id: &str, receipt: &GauntletReceipt) 
         return stale();
     }
     let mut caught = None;
-    let expected_site = control
+    let expected_sites = control
         .expect
-        .strip_prefix(&format!("{id} reports at least one violation on "));
+        .strip_prefix(&format!("{id} reports at least one violation on "))
+        .map(|sites| sites.split(',').map(str::trim).collect::<BTreeSet<_>>());
+    let mut seen = BTreeSet::new();
     for entry in &receipt.entries {
         let site = entry.site.as_str();
-        if entry.id != format!("mr:{id}@{site}")
+        if !seen.insert(site)
+            || entry.id != format!("mr:{id}@{site}")
             || entry.synthetic
             || entry.outcome != "fail"
             || !entry.measured.as_ref().is_some_and(|m| {
@@ -544,12 +547,15 @@ pub fn relation_verdict(control: &Control, id: &str, receipt: &GauntletReceipt) 
         if diff.starts_with(&format!(
             "{id} reports at least one violation feature={feature} "
         )) {
-            if expected_site.is_none_or(|s| s == site) {
-                caught = Some(diff);
-            }
+            caught = Some(diff);
         } else {
             return stale();
         }
+    }
+    // A carried relation may require several sites. An incomplete run, even
+    // with a genuine failure on one site, cannot certify the other sites.
+    if expected_sites.is_some_and(|expected| seen != expected) {
+        return stale();
     }
     match caught {
         Some(diff) => ControlEval::DriverLine(ControlLine::new(

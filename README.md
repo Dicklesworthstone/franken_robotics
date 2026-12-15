@@ -284,7 +284,7 @@ say what a gate has recorded.
 | GATE-GAIT-05              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
 | GATE-GAUNT-01             | known-answer      | M0                                  | open                   |              | 0 of 7 caught       | —            |
 | GATE-GAUNT-02             | known-answer      | M0                                  | open                   |              | 0 of 2 caught       | —            |
-| GATE-GAUNT-03             | known-answer      | M2                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-GAUNT-03             | known-answer      | M2                                  | open                   |              | 0 of 13 caught      | —            |
 | GATE-GAUNT-04             | known-answer      | M1 (M1, M3)                         | open                   |              | 0 of 3 caught       | —            |
 | GATE-GAUNT-05             | known-answer      | M0                                  | open                   |              | 0 of 4 caught       | —            |
 | GATE-GAUNT-06             | known-answer      | M2 (M2, M3)                         | open                   |              | 0 of 3 caught       | —            |

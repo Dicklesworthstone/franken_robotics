@@ -641,6 +641,51 @@ fn one_catch_cannot_cover_a_survivor() {
 }
 
 #[test]
+fn multi_site_mutation_requires_every_site_once() {
+    let root = scratch();
+    fs::write(
+        root.join(RELATIONS_PATH),
+        relation(98, r#"host", "referee"#, TEN),
+    )
+    .unwrap();
+    fs::write(
+        root.join(CONTROLS_PATH),
+        control(9998, "MR-98", "nc-9998", "referee, host"),
+    )
+    .unwrap();
+    let (controls, _) = Controls::load(&root).unwrap();
+    let control = controls.get("NC-9998").unwrap();
+    let mut opts = RunOptions::for_scratch(root.clone(), root.join("receipts"));
+    opts.filter = Some("mutant:MR-98".into());
+    opts.milestone = Milestone::M2;
+    let run: fn(&mut Ctx) -> Outcome = |ctx| relations::run(ctx, "MR-98", &Period::Ten);
+    let table = TierTable::new(
+        Tier::G3Metamorphic,
+        &[
+            Entry {
+                id: "mr:MR-98@host",
+                site: Site::Host,
+                run,
+                ..PERIOD
+            },
+            Entry { run, ..PERIOD },
+        ],
+    )
+    .unwrap();
+    let out = run_tier(&table, &opts).unwrap();
+    let (mut receipt, _) = read_and_verify_receipt(&out.receipt_path).unwrap();
+    let verdict =
+        |r: &frob_conformance::tiers::GauntletReceipt| relation_verdict(control, "MR-98", r);
+    assert!(
+        matches!(verdict(&receipt), ControlEval::DriverLine(line) if line.status == ControlStatus::Caught)
+    );
+    receipt.entries.pop();
+    assert!(matches!(verdict(&receipt), ControlEval::Stale { .. }));
+    receipt.entries.push(receipt.entries[0].clone());
+    assert!(matches!(verdict(&receipt), ControlEval::Stale { .. }));
+}
+
+#[test]
 fn due_unbound() {
     let (_, mut opts) = examples();
     opts.milestone = Milestone::M2;

@@ -2,3 +2,142 @@
 # Rows arrive with N38a-14 to N38a-18.
 
 schema = "frob.gauntlet.relations/1"
+
+# §38.7 carried relations. Site owners supply the actual transform, comparator
+# and mutation. A registered but unbound site is a failure when due.
+# C01, C02, C05, C06, C07, C09 use admitted reference robots, legal initial
+# states and 64 ticks of bounded actions. C03 uses 1,000 twist/wrench/frame
+# triples. C04 scales lengths by 4, times by 2 and masses by 2 on the pendulum,
+# ballistic body and reference robot. C08 samples a ramp, step and random tile
+# at r and r/2. C10 and C11 use modular designs and typed edits.
+[[relation]]
+id = "MR-C01"
+statement = "Applying a symmetry to the initial state and actions gives the same transformed result."
+source = ["C-09"]
+sites = ["referee", "strict", "lockstep"]
+compare = "bits"
+bound = "Signed coordinate permutations compare bitwise. Other elements use the tier envelope."
+mutation = { name = "limb-labels", text = "Rotate the coordinates but omit the limb permutation.", control = "NC-0577", feature = "nc-0577" }
+entry = "mr:MR-C01"
+owner = "§13"
+due = "M2"
+
+[[relation]]
+id = "MR-C02"
+statement = "A horizontal translation and yaw leave invariant observations unchanged."
+source = ["C-09"]
+sites = ["referee", "strict", "lockstep", "cuda", "metal"]
+compare = "bound"
+bound = "Tier envelope. Exact for a translation by an integer number of anchored cells."
+mutation = { name = "world-heading", text = "Include world-frame base heading in an invariant observation.", control = "NC-0578", feature = "nc-0578" }
+entry = "mr:MR-C02"
+owner = "§20"
+due = "M2"
+
+[[relation]]
+id = "MR-C03"
+statement = "Changing the body frame preserves powers and energies."
+source = ["C-02"]
+sites = ["host", "referee"]
+compare = "bound"
+bound = "Relative error at most 1e-12 in f64."
+mutation = { name = "wrench-adjoint", text = "Apply the adjoint to the wrench in place of the coadjoint.", control = "NC-0579", feature = "nc-0579" }
+entry = "mr:MR-C03"
+owner = "§13"
+due = "M2"
+
+[[relation]]
+id = "MR-C04"
+statement = "Changing units preserves dimensionless outputs."
+source = ["C-14"]
+sites = ["host", "strict", "lockstep"]
+compare = "bits"
+bound = "Power-of-two scales compare bitwise. Other scales use the tier envelope."
+mutation = { name = "bare-gravity", text = "Set gravity to the bare scalar 9.81 in the kernel.", control = "NC-0580", feature = "nc-0580" }
+entry = "mr:MR-C04"
+owner = "§21"
+due = "M2"
+
+[[relation]]
+id = "MR-C05"
+statement = "Halving the step size recovers the declared integrator order."
+source = ["C-05"]
+sites = ["referee", "strict"]
+compare = "order"
+bound = "abs(log2(norm(x(h) - x(h/2)) / norm(x(h/2) - x(h/4))) - p) <= 0.2"
+mutation = { name = "first-order-stage", text = "Replace one stage of the second-order step with a first-order update.", control = "NC-0581", feature = "nc-0581" }
+entry = "mr:MR-C05"
+owner = "§16"
+due = "M2"
+
+[[relation]]
+id = "MR-C06"
+statement = "Permuting world indices only permutes results."
+source = ["Batched step"]
+sites = ["strict", "lockstep", "cuda", "metal"]
+compare = "bits"
+bound = "Compare each world after undoing the permutation."
+mutation = { name = "slot-key", text = "Key the random stream by slot index instead of world address.", control = "NC-0582", feature = "nc-0582" }
+entry = "mr:MR-C06"
+owner = "§17"
+due = "M2"
+
+[[relation]]
+id = "MR-C07"
+statement = "Inactive worlds and spare capacity leave every active digest unchanged."
+source = ["Batched step"]
+sites = ["strict", "lockstep", "cuda", "metal"]
+compare = "bits"
+bound = "Compare active world digests including signed zero."
+mutation = { name = "positive-zero", text = "Pad a reduction with +0.0 in place of -0.0.", control = "NC-0583", feature = "nc-0583" }
+entry = "mr:MR-C07"
+owner = "§21"
+due = "M2"
+
+[[relation]]
+id = "MR-C08"
+statement = "Refining the scene field changes contact results within the interpolation bound."
+source = ["Scene compiler"]
+sites = ["strict", "lockstep"]
+compare = "bound"
+bound = "Use the field's declared interpolation bound at that resolution."
+mutation = { name = "nearest-sample", text = "Use nearest-neighbour sampling in place of the declared interpolation.", control = "NC-0584", feature = "nc-0584" }
+entry = "mr:MR-C08"
+owner = "§19"
+due = "M2"
+
+[[relation]]
+id = "MR-C09"
+statement = "Resuming a snapshot gives the same result as an uninterrupted rollout."
+source = ["Replay and forks"]
+sites = ["referee", "strict", "lockstep", "cuda", "metal"]
+compare = "bits"
+bound = "Compare the complete rollout digest."
+mutation = { name = "packet-queues", text = "Omit packet queues from the snapshot.", control = "NC-0585", feature = "nc-0585" }
+entry = "mr:MR-C09"
+owner = "§29"
+due = "M2"
+
+[[relation]]
+id = "MR-C10"
+statement = "An edit and its inverse restore the design identity."
+source = ["Design edits"]
+sites = ["host"]
+compare = "exact"
+bound = "Compare canonical design hashes."
+mutation = { name = "insertion-order", text = "Retain member insertion order during canonicalization.", control = "NC-0586", feature = "nc-0586" }
+entry = "mr:MR-C10"
+owner = "§14"
+due = "M2"
+
+[[relation]]
+id = "MR-C11"
+statement = "A mirrored design equals its hand expansion."
+source = ["C-12"]
+sites = ["host"]
+compare = "exact"
+bound = "Compare expanded identity hashes including revolute axes."
+mutation = { name = "axis-sign", text = "Reflect positions but leave revolute axis signs unchanged.", control = "NC-0587", feature = "nc-0587" }
+entry = "mr:MR-C11"
+owner = "§14"
+due = "M2"

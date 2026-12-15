@@ -165,17 +165,20 @@ pub(crate) fn check_outcome(
     outcome
 }
 
-pub(crate) fn check_bindings(
+/// Check all registered site bindings in both directions. Before a relation
+/// comes due its owner may still supply a missing entry.
+pub fn check_bindings(
     rows: &Relations,
     table: &TierTable,
     milestone: Milestone,
 ) -> Result<(), String> {
+    let mut missing = Vec::new();
     for row in rows.all() {
         for site in &row.sites {
             let key = format!("{}@{site}", row.entry);
             let Some(entry) = table.get(&key) else {
                 if Milestone::parse(&row.due).is_some_and(|due| due <= milestone) {
-                    return Err(format!("reason=due-unbound {key}"));
+                    missing.push(key);
                 }
                 continue;
             };
@@ -191,6 +194,9 @@ pub(crate) fn check_bindings(
                 return Err(format!("invalid G3 binding {key}"));
             }
         }
+    }
+    if !missing.is_empty() {
+        return Err(format!("reason=due-unbound {}", missing.join(", ")));
     }
     for entry in table
         .entries()

@@ -85,38 +85,49 @@ fn copy_live_allocations(dst: &Path) {
     write_file(dst, ALLOCATIONS_PATH, &body);
 }
 
-fn ka_row_toml(
-    id: &str,
-    section: &str,
-    owner: &str,
-    fixture: &str,
-    case: &str,
-    control_text: &str,
-    nc_list: &[&str],
-    derivation: &str,
-    due: &str,
-    slug: &str,
-) -> String {
-    let ncs: Vec<String> = nc_list.iter().map(|s| format!("\"{s}\"")).collect();
+struct KaRowSpec<'a> {
+    id: &'a str,
+    section: &'a str,
+    owner: &'a str,
+    fixture: &'a str,
+    case: &'a str,
+    control_text: &'a str,
+    nc_list: &'a [&'a str],
+    derivation: &'a str,
+    due: &'a str,
+    slug: &'a str,
+}
+
+fn ka_row_toml(spec: &KaRowSpec<'_>) -> String {
+    let ncs: Vec<String> = spec.nc_list.iter().map(|s| format!("\"{s}\"")).collect();
     format!(
         "\n[[ka]]\n\
-         id = \"{id}\"\n\
-         section = \"{section}\"\n\
-         owner = \"{owner}\"\n\
-         fixture = \"{fixture}\"\n\
+         id = \"{}\"\n\
+         section = \"{}\"\n\
+         owner = \"{}\"\n\
+         fixture = \"{}\"\n\
          same_as = \"\"\n\
-         case = \"{case}\"\n\
+         case = \"{}\"\n\
          truth = {{ kind = \"text\", value = \"exact\" }}\n\
          tolerance = {{ kind = \"exact\" }}\n\
          tier = \"G1\"\n\
          sites = [\"host\"]\n\
-         control = {{ text = \"{control_text}\", nc = [{}] }}\n\
-         derivation = \"{derivation}\"\n\
+         control = {{ text = \"{}\", nc = [{}] }}\n\
+         derivation = \"{}\"\n\
          label = \"DESIGN\"\n\
-         due = \"{due}\"\n\
+         due = \"{}\"\n\
          printed = \"\"\n\
-         slug = \"{slug}\"\n",
-        ncs.join(", ")
+         slug = \"{}\"\n",
+        spec.id,
+        spec.section,
+        spec.owner,
+        spec.fixture,
+        spec.case,
+        spec.control_text,
+        ncs.join(", "),
+        spec.derivation,
+        spec.due,
+        spec.slug,
     )
 }
 
@@ -302,18 +313,18 @@ fn unallocated_number_refused() {
     let seed = fs::read_to_string(ws.join(PLAN_TIME_SEED_FIXTURE_PATH)).expect("read 835 seed");
     let bad_ka = format!(
         "{seed}{}",
-        ka_row_toml(
-            "KA-850",
-            "§38.17",
-            "GATE-GAUNT-02",
-            "fx-850",
-            "unallocated post-plan KA row",
-            "ctrl",
-            &["NC-0001"],
-            "docs/derivations/d.md",
-            "M0",
-            "unalloc-850",
-        )
+        ka_row_toml(&KaRowSpec {
+            id: "KA-850",
+            section: "§38.17",
+            owner: "GATE-GAUNT-02",
+            fixture: "fx-850",
+            case: "unallocated post-plan KA row",
+            control_text: "ctrl",
+            nc_list: &["NC-0001"],
+            derivation: "docs/derivations/d.md",
+            due: "M0",
+            slug: "unalloc-850",
+        })
     );
     let mut opts = ValidationOptions::for_root(&root);
     opts.check_second_files = false;
@@ -352,18 +363,18 @@ fn foreign_block_refused() {
     let seed = fs::read_to_string(ws.join(PLAN_TIME_SEED_FIXTURE_PATH)).expect("read 835 seed");
     let foreign_ka = format!(
         "{seed}{}",
-        ka_row_toml(
-            "KA-840",
-            "§20.16",
-            "GATE-SENS-13",
-            "fx-sensor-foreign",
-            "sensor chapter row squatting inside N38-KA block",
-            "ctrl",
-            &["NC-0001"],
-            "docs/derivations/d.md",
-            "M1",
-            "sensor-foreign",
-        )
+        ka_row_toml(&KaRowSpec {
+            id: "KA-840",
+            section: "§20.16",
+            owner: "GATE-SENS-13",
+            fixture: "fx-sensor-foreign",
+            case: "sensor chapter row squatting inside N38-KA block",
+            control_text: "ctrl",
+            nc_list: &["NC-0001"],
+            derivation: "docs/derivations/d.md",
+            due: "M1",
+            slug: "sensor-foreign",
+        })
     );
     let mut opts = ValidationOptions::for_root(&root);
     opts.check_second_files = false;
@@ -406,18 +417,18 @@ fn hole_inside_reserved_block_allowed() {
     let seed = fs::read_to_string(ws.join(PLAN_TIME_SEED_FIXTURE_PATH)).expect("read 835 seed");
     let with_845 = format!(
         "{seed}{}",
-        ka_row_toml(
-            "KA-845",
-            "§38.18",
-            "GATE-GAUNT-02",
-            "fx-845",
-            "late Gauntlet fixture inside reserved N38-KA block",
-            "ctrl",
-            &["NC-0001"],
-            "docs/derivations/d.md",
-            "M0",
-            "gaunt-late-845",
-        )
+        ka_row_toml(&KaRowSpec {
+            id: "KA-845",
+            section: "§38.18",
+            owner: "GATE-GAUNT-02",
+            fixture: "fx-845",
+            case: "late Gauntlet fixture inside reserved N38-KA block",
+            control_text: "ctrl",
+            nc_list: &["NC-0001"],
+            derivation: "docs/derivations/d.md",
+            due: "M0",
+            slug: "gaunt-late-845",
+        })
     );
     let mut opts = ValidationOptions::for_root(&root);
     opts.check_second_files = false;
@@ -477,18 +488,18 @@ status = "filled"
     .expect("parse filled ledger");
     let with_845 = format!(
         "{seed}{}",
-        ka_row_toml(
-            "KA-845",
-            "§38.18",
-            "GATE-GAUNT-02",
-            "fx-845",
-            "partial row in filled block",
-            "ctrl",
-            &["NC-0001"],
-            "docs/derivations/d.md",
-            "M0",
-            "filled-hole",
-        )
+        ka_row_toml(&KaRowSpec {
+            id: "KA-845",
+            section: "§38.18",
+            owner: "GATE-GAUNT-02",
+            fixture: "fx-845",
+            case: "partial row in filled block",
+            control_text: "ctrl",
+            nc_list: &["NC-0001"],
+            derivation: "docs/derivations/d.md",
+            due: "M0",
+            slug: "filled-hole",
+        })
     );
     let mut filled_opts = ValidationOptions::for_root(&root);
     filled_opts.check_second_files = false;
@@ -600,18 +611,18 @@ void = [840]
     let seed = fs::read_to_string(ws.join(PLAN_TIME_SEED_FIXTURE_PATH)).expect("read 835 seed");
     let reuse_void = format!(
         "{seed}{}",
-        ka_row_toml(
-            "KA-840",
-            "§38.17",
-            "GATE-GAUNT-02",
-            "fx-void-840",
-            "reusing withdrawn KA-840",
-            "ctrl",
-            &["NC-0001"],
-            "docs/derivations/d.md",
-            "M0",
-            "reuse-void",
-        )
+        ka_row_toml(&KaRowSpec {
+            id: "KA-840",
+            section: "§38.17",
+            owner: "GATE-GAUNT-02",
+            fixture: "fx-void-840",
+            case: "reusing withdrawn KA-840",
+            control_text: "ctrl",
+            nc_list: &["NC-0001"],
+            derivation: "docs/derivations/d.md",
+            due: "M0",
+            slug: "reuse-void",
+        })
     );
     let mut opts = ValidationOptions::for_root(&root);
     opts.check_second_files = false;
@@ -773,18 +784,18 @@ tags = ["K41-01"]
     // Put an unnumbered row with `late-03` in scratch `known_answers.toml`.
     let ka_stale = format!(
         "schema = \"frob.gauntlet.known-answers/1\"{}",
-        ka_row_toml(
-            "",
-            "§25.29",
-            "GATE-AUGUR-26",
-            "fx-sill",
-            "banded sill mount",
-            "ctrl",
-            &["NC-0001"],
-            "docs/derivations/sill.md",
-            "M2",
-            "late-03",
-        )
+        ka_row_toml(&KaRowSpec {
+            id: "",
+            section: "§25.29",
+            owner: "GATE-AUGUR-26",
+            fixture: "fx-sill",
+            case: "banded sill mount",
+            control_text: "ctrl",
+            nc_list: &["NC-0001"],
+            derivation: "docs/derivations/sill.md",
+            due: "M2",
+            slug: "late-03",
+        })
     );
     write_file(&root, KNOWN_ANSWERS_PATH, &ka_stale);
 
@@ -810,18 +821,18 @@ tags = ["K41-01"]
     let root_n41 = scratch_dir("n41_slug_note1");
     let ka_n41_ok = format!(
         "schema = \"frob.gauntlet.known-answers/1\"{}",
-        ka_row_toml(
-            "KA-868",
-            "§41",
-            "GATE-GAUNT-02",
-            "fx-n41",
-            "delivery register row",
-            "ctrl",
-            &["NC-0001"],
-            "docs/derivations/n41.md",
-            "M1",
-            "K41-01",
-        )
+        ka_row_toml(&KaRowSpec {
+            id: "KA-868",
+            section: "§41",
+            owner: "GATE-GAUNT-02",
+            fixture: "fx-n41",
+            case: "delivery register row",
+            control_text: "ctrl",
+            nc_list: &["NC-0001"],
+            derivation: "docs/derivations/n41.md",
+            due: "M1",
+            slug: "K41-01",
+        })
     );
     write_file(&root_n41, KNOWN_ANSWERS_PATH, &ka_n41_ok);
     validate_provisional_tags(&root_n41, &ledger, "M1", &[])
@@ -887,18 +898,18 @@ tags = ["suite-chord-bound"]
     // 2. Same text as the `nc` reference of another row FAILS naming file and field.
     let ka_bad_nc = format!(
         "schema = \"frob.gauntlet.known-answers/1\"{}",
-        ka_row_toml(
-            "KA-001",
-            "§33.6",
-            "GATE-SUITE-01",
-            "fx-suite",
-            "suite row",
-            "ctrl",
-            &["suite-chord-bound"],
-            "docs/derivations/suite.md",
-            "M1",
-            "",
-        )
+        ka_row_toml(&KaRowSpec {
+            id: "KA-001",
+            section: "§33.6",
+            owner: "GATE-SUITE-01",
+            fixture: "fx-suite",
+            case: "suite row",
+            control_text: "ctrl",
+            nc_list: &["suite-chord-bound"],
+            derivation: "docs/derivations/suite.md",
+            due: "M1",
+            slug: "",
+        })
     );
     write_file(&root, KNOWN_ANSWERS_PATH, &ka_bad_nc);
     let nc_errs = validate_provisional_tags(&root, &ledger, "M1", &[])
@@ -987,18 +998,18 @@ state = "runnable"
 "#;
     let ka_doc = format!(
         "schema = \"frob.gauntlet.known-answers/1\"{}",
-        ka_row_toml(
-            "KA-387",
-            "§18.19",
-            "GATE-TRAC-01",
-            "fx-trac",
-            "traction residual check",
-            "Caught by planted defect N18b-40:trac-resid",
-            &["NC-0901"],
-            "docs/derivations/trac.md",
-            "M1",
-            "",
-        )
+        ka_row_toml(&KaRowSpec {
+            id: "KA-387",
+            section: "§18.19",
+            owner: "GATE-TRAC-01",
+            fixture: "fx-trac",
+            case: "traction residual check",
+            control_text: "Caught by planted defect N18b-40:trac-resid",
+            nc_list: &["NC-0901"],
+            derivation: "docs/derivations/trac.md",
+            due: "M1",
+            slug: "",
+        })
     );
     write_file(&root, COUNTEREXAMPLES_PATH, &cx_doc);
     write_file(&root, CONTROLS_PATH, ctrl_doc);

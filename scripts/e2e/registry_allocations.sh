@@ -53,7 +53,11 @@ PY
 _make_scratch_tree() {
   local label="$1"
   local dst="${E2E_WORK_DIR}/tree_${label}"
-  mkdir -p "${dst}/crates/frob-conformance/registry" "${dst}/docs/derivations" "${dst}/registries"
+  mkdir -p "${dst}/crates/frob-conformance/registry" \
+    "${dst}/docs/derivations" \
+    "${dst}/docs/pilots" \
+    "${dst}/receipts/pilots" \
+    "${dst}/registries"
   local f
   for f in \
     crates/frob-conformance/registry/allocations.toml \
@@ -69,7 +73,22 @@ _make_scratch_tree() {
   if [ -d "${E2E_REPO_ROOT}/docs/derivations" ]; then
     cp -R "${E2E_REPO_ROOT}/docs/derivations/." "${dst}/docs/derivations/"
   fi
+  if [ -d "${E2E_REPO_ROOT}/docs/pilots" ]; then
+    cp -R "${E2E_REPO_ROOT}/docs/pilots/." "${dst}/docs/pilots/"
+  fi
+  if [ -d "${E2E_REPO_ROOT}/receipts/pilots" ]; then
+    cp -R "${E2E_REPO_ROOT}/receipts/pilots/." "${dst}/receipts/pilots/"
+  fi
   printf '%s\n' "${dst}"
+}
+
+_alloc_plant_active() {
+  case "$1" in
+    overlap-block) e2e_plant "overlap-block" ;;
+    unallocated-row) e2e_plant "unallocated-row" ;;
+    stale-tag) e2e_plant "stale-tag" ;;
+    *) return 1 ;;
+  esac
 }
 
 _append_two_requests() {
@@ -279,7 +298,7 @@ _run_alloc_plant() {
     FROB_ALLOCATIONS_MILESTONE="${milestone}" \
     "${CARGO_TEST[@]}" --test registry_allocations -- validate_workspace_root --exact --nocapture
 
-  if e2e_plant "${plant_name}"; then
+  if _alloc_plant_active "${plant_name}"; then
     e2e_assert_eq "${plant_name}:plant_active" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
   else
     local nonzero=0

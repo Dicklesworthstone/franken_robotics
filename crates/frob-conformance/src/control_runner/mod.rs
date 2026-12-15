@@ -34,7 +34,7 @@ use frob_core::testkit::evidence::{
     EvidenceKind, EvidenceRecord, EvidenceStatus, emit_if_configured, emit_to_dir,
 };
 use frob_core::testkit::registry::{Control, ControlKind, ControlOutcome, ControlState, Controls};
-use frob_core::testkit::{GateLine, GateReport, Threshold};
+use frob_core::testkit::{GateLine, GateOutcome, GateReport, Threshold};
 
 use crate::constructions::{self, CheckOptions, D2Finding};
 use crate::controls::{ControlReason, check_registry, validate};
@@ -1042,6 +1042,105 @@ fn evaluate_comparator_pair(text: &str, fixture: &str) -> ControlEval {
     }
 }
 
+fn evaluate_noop_control_plant(
+    ctrl: &Control,
+    config: &ControlRunnerConfig,
+    fx_rel: &str,
+    text: &str,
+) -> ControlEval {
+    use frob_core::registry::toml::{self, Value as TomlValue};
+
+    let root = match toml::parse(text.as_bytes()) {
+        Ok(tbl) => tbl,
+        Err(e) => {
+            return ControlEval::Stale {
+                detail: format!("{fx_rel}: parse error: {e}"),
+            };
+        }
+    };
+    let Some(TomlValue::Table(cases)) = root.get("cases") else {
+        return ControlEval::Stale {
+            detail: format!("{fx_rel}: missing [cases] table"),
+        };
+    };
+    let Some(TomlValue::Table(case)) = cases.get(&ctrl.id) else {
+        return ControlEval::Stale {
+            detail: format!("{fx_rel}: missing [cases.{}] table", ctrl.id),
+        };
+    };
+    let plant = case
+        .get("plant")
+        .and_then(TomlValue::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if plant != "noop-control" {
+        return ControlEval::Stale {
+            detail: format!(
+                "{fx_rel}: expected plant = \"noop-control\" for {}, got `{plant}`",
+                ctrl.id
+            ),
+        };
+    }
+
+    // Build an isolated synthetic single-control registry for GATE-GAUNT-01 and run
+    // `run_controls_for_gate` with a planted no-op evaluator that lets the defect survive.
+    let probe_src = format!(
+        "schema = \"frob.gauntlet.controls/1\"\n\n\
+         [[control]]\n\
+         id = \"NC-0001\"\n\
+         seed = \"GATE-GAUNT-01\"\n\
+         gate = [\"GATE-GAUNT-01\"]\n\
+         kind = \"planted-input\"\n\
+         target = \"frob-conformance::control_runner::probe_noop\"\n\
+         defect = \"no-op control probe\"\n\
+         expect = \"fails with no-control\"\n\
+         fixture = \"{fx_rel}\"\n\
+         due = \"M0\"\n\
+         state = \"runnable\"\n"
+    );
+    let probe_controls = match Controls::parse_str(&probe_src, fx_rel) {
+        Ok(c) => c,
+        Err(e) => {
+            return ControlEval::Stale {
+                detail: format!("{fx_rel}: probe controls invalid: {e}"),
+            };
+        }
+    };
+    let mut probe_cfg = config.clone();
+    probe_cfg.evidence_dir = None;
+
+    let verdict = run_controls_for_gate(
+        "GATE-GAUNT-01",
+        true,
+        &probe_controls,
+        &probe_cfg,
+        |_c, _cfg| ControlEval::DidNotFail {
+            detail: "planted no-op control left gate check passing".to_owned(),
+        },
+    );
+
+    let missed = verdict
+        .lines
+        .iter()
+        .any(|line| line.status == ControlStatus::Missed);
+    let gate_refused = *verdict.gate_line.outcome() == GateOutcome::Fail;
+    if missed && gate_refused {
+        ControlEval::Failed {
+            observed: format!(
+                "missed: control runner flags survived control and refuses GATE-GAUNT-01 ({})",
+                verdict.gate_line
+            ),
+        }
+    } else {
+        ControlEval::DidNotFail {
+            detail: format!(
+                "control runner failed to refuse no-op control (gate={}, missed={missed})",
+                verdict.gate_line
+            ),
+        }
+    }
+}
+
 fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> ControlEval {
     let Some(fx_rel) = ctrl.fixture.as_deref() else {
         return ControlEval::Stale {
@@ -1062,6 +1161,9 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
     };
 
     // Route by target / fixture content.
+    if ctrl.target == "frob-conformance::control_runner::run_controls_for_gate" {
+        return evaluate_noop_control_plant(ctrl, config, fx_rel, &text);
+    }
     if ctrl.target == "frob-conformance::doctrine::d17::check_method_experiment" {
         return evaluate_comparator_pair(&text, fx_rel);
     }

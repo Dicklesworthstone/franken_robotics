@@ -1585,6 +1585,10 @@ fn runner_verdict_deterministic_twice() {
         ("NC-0451", "[forbidden-verified-word]"),
         ("NC-0452", "[unlabeled-threshold]"),
         ("NC-0453", "[foundation-missing-pin]"),
+        (
+            "NC-0543",
+            "missed: control runner flags survived control and refuses GATE-GAUNT-01",
+        ),
     ];
     assert_eq!(v1.caught_count(), expected.len(), "{:?}", v1.lines);
     for (id, reason) in expected {
@@ -1592,6 +1596,40 @@ fn runner_verdict_deterministic_twice() {
         assert_eq!(line.status, ControlStatus::Caught, "{line:?}");
         assert!(line.observed.contains(reason), "{line:?}");
     }
+}
+
+#[test]
+fn nc_0543_noop_control_plant_rejects_bad_fixture() {
+    let root = workspace_root();
+    let (controls, _) = Controls::load(&root).expect("load real controls.toml");
+    let cfg = ControlRunnerConfig::new(root.clone(), Milestone::M0);
+    let nc = controls.get("NC-0543").expect("NC-0543 registered").clone();
+
+    // Real fixture must be caught by running the no-op plant through run_controls_for_gate.
+    let one = Controls::parse_str(
+        &frob_conformance::controls::serialize_controls_file(std::slice::from_ref(&nc)),
+        "nc0543.toml",
+    )
+    .expect("parse single NC-0543");
+    let ok = run_controls_for_gate_default("GATE-GAUNT-01", true, &one, &cfg);
+    assert_eq!(*ok.gate_line.outcome(), GateOutcome::Pass);
+    assert_eq!(ok.lines.len(), 1);
+    assert_eq!(ok.lines[0].status, ControlStatus::Caught);
+
+    // Tampered fixture lacking `plant = "noop-control"` must be refused as Stale (never vacuous).
+    let scratch = scratch_dir("nc0543-bad");
+    let bad_rel = "fixtures/gauntlet/own_gaunt01_noop_control.toml";
+    let bad_path = scratch.join(bad_rel);
+    fs::create_dir_all(bad_path.parent().unwrap()).expect("mkdir scratch");
+    fs::write(
+        &bad_path,
+        "# synthetic\n[cases.NC-0543]\nplant = \"wrong-plant\"\n",
+    )
+    .expect("write bad fixture");
+    let bad_cfg = ControlRunnerConfig::new(scratch, Milestone::M0);
+    let stale = run_controls_for_gate_default("GATE-GAUNT-01", true, &one, &bad_cfg);
+    assert_eq!(stale.lines.len(), 1);
+    assert_eq!(stale.lines[0].status, ControlStatus::Stale);
 }
 
 #[test]

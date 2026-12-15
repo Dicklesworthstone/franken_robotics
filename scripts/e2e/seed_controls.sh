@@ -250,16 +250,7 @@ CARGO_TEST=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" -p frob-con
 #         and prove D0 idempotency by `controls.toml` digest
 # ---------------------------------------------------------------------------
 RUN_ROOT="$(_make_scratch_tree "seeded")"
-ACTIVE_PLANT=""
-for _p in drop-seed-row orphan-control pilot-pair-disagrees; do
-  if e2e_plant "${_p}"; then
-    ACTIVE_PLANT="${_p}"
-    break
-  fi
-done
-if [ "${ACTIVE_PLANT}" = "pilot-pair-disagrees" ]; then
-  _apply_plant_python "${RUN_ROOT}" "pilot-pair-disagrees"
-fi
+ACTIVE_PLANT="${E2E_PLANT_FAILURE:-}"
 
 _controls_path="${RUN_ROOT}/crates/frob-conformance/registry/controls.toml"
 _digest_before="$(_file_digest "${_controls_path}")"
@@ -305,9 +296,6 @@ printf 'before_run1=%s\nafter_run1=%s\nafter_run2=%s\nblake3_run1=%s\nblake3_run
 # ---------------------------------------------------------------------------
 # Step 2: Run PO-GAUNT-03 join (`seed_join`) and log unmatched metric (= 0)
 # ---------------------------------------------------------------------------
-if [ "${ACTIVE_PLANT}" = "drop-seed-row" ] || [ "${ACTIVE_PLANT}" = "orphan-control" ]; then
-  _apply_plant_python "${RUN_ROOT}" "${ACTIVE_PLANT}"
-fi
 e2e_step "seed_join_clean" "Run PO-GAUNT-03 join over counterexamples, known_answers, controls, and gates"
 _in_workspace e2e_cmd --name seed_join_clean -- \
   env FROB_SEED_ROOT="${RUN_ROOT}" \
@@ -388,15 +376,19 @@ _run_join_plant() {
     env FROB_SEED_ROOT="${scratch_tree}" \
     "${CARGO_TEST[@]}" --test seed_join -- join_no_unmatched_row --exact --nocapture
 
-  local nonzero=0
-  if [ "${E2E_LAST_EXIT}" -ne 0 ]; then nonzero=1; fi
-  e2e_assert_eq "plant_${plant_name}_nonzero" "${nonzero}" "1" --gate "GATE-GAUNT-01"
+  if e2e_plant "${plant_name}"; then
+    e2e_assert_eq "${plant_name}:plant_active" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+  else
+    local nonzero=0
+    if [ "${E2E_LAST_EXIT}" -ne 0 ]; then nonzero=1; fi
+    e2e_assert_eq "plant_${plant_name}_nonzero" "${nonzero}" "1" --gate "GATE-GAUNT-01"
 
-  local reason_seen=0
-  if _combined_output | grep -F -- "${expected_reason}" >/dev/null; then
-    reason_seen=1
+    local reason_seen=0
+    if _combined_output | grep -F -- "${expected_reason}" >/dev/null; then
+      reason_seen=1
+    fi
+    e2e_assert_eq "plant_${plant_name}_reason" "${reason_seen}" "1" --gate "GATE-GAUNT-01"
   fi
-  e2e_assert_eq "plant_${plant_name}_reason" "${reason_seen}" "1" --gate "GATE-GAUNT-01"
 }
 
 _run_join_plant "drop-seed-row" "unmatched-seed"
@@ -411,15 +403,19 @@ _in_workspace e2e_expect_caught "pilot-pair-disagrees" --gate "GATE-GAUNT-01" --
   env FROB_TEST_SEED=0 FROB_SEED_ROOT="${_scratch_pilot}" \
   "${CARGO_TEST[@]}" --test seed_controls -- --ignored seed --nocapture
 
-_pilot_nonzero=0
-if [ "${E2E_LAST_EXIT}" -ne 0 ]; then _pilot_nonzero=1; fi
-e2e_assert_eq "plant_pilot_pair_disagrees_nonzero" "${_pilot_nonzero}" "1" --gate "GATE-GAUNT-01"
+if e2e_plant "pilot-pair-disagrees"; then
+  e2e_assert_eq "pilot-pair-disagrees:plant_active" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+else
+  _pilot_nonzero=0
+  if [ "${E2E_LAST_EXIT}" -ne 0 ]; then _pilot_nonzero=1; fi
+  e2e_assert_eq "plant_pilot_pair_disagrees_nonzero" "${_pilot_nonzero}" "1" --gate "GATE-GAUNT-01"
 
-_pilot_reason=0
-if _combined_output | grep -F -- "rerun-disagrees-with-pilot" >/dev/null; then
-  _pilot_reason=1
+  _pilot_reason=0
+  if _combined_output | grep -F -- "rerun-disagrees-with-pilot" >/dev/null; then
+    _pilot_reason=1
+  fi
+  e2e_assert_eq "plant_pilot_pair_disagrees_reason" "${_pilot_reason}" "1" --gate "GATE-GAUNT-01"
 fi
-e2e_assert_eq "plant_pilot_pair_disagrees_reason" "${_pilot_reason}" "1" --gate "GATE-GAUNT-01"
 
 # ---------------------------------------------------------------------------
 # Step 5: Evidence block (claim=known-answer, class=Tested, D0, seed=0)

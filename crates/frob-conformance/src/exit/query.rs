@@ -552,8 +552,8 @@ pub fn compute_load_table(register: &Register) -> LoadTable {
             && !g.is_kill()
             && let Some(first_ord) = earliest_milestone_ord(g)
         {
-            for m in (first_ord as usize)..9 {
-                recurring_due[m] += 1;
+            for slot in recurring_due.iter_mut().skip(first_ord as usize) {
+                *slot += 1;
             }
         }
 
@@ -704,8 +704,8 @@ pub fn compute_load_table(register: &Register) -> LoadTable {
                     KillMode::Rolling => {
                         if g.kill.reread.is_empty() {
                             if let Some(d_ord) = dec_ord_opt {
-                                for m in ((d_ord as usize) + 1)..9 {
-                                    kill_all_reread[m] += 1;
+                                for slot in kill_all_reread.iter_mut().skip((d_ord as usize) + 1) {
+                                    *slot += 1;
                                 }
                             }
                         } else {
@@ -720,8 +720,8 @@ pub fn compute_load_table(register: &Register) -> LoadTable {
                     }
                     KillMode::Standing => {
                         if let Some(d_ord) = dec_ord_opt {
-                            for m in ((d_ord as usize) + 1)..9 {
-                                kill_all_reread[m] += 1;
+                            for slot in kill_all_reread.iter_mut().skip((d_ord as usize) + 1) {
+                                *slot += 1;
                             }
                         }
                     }

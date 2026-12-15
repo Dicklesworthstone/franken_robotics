@@ -91,6 +91,7 @@ fn load_live_milestones() -> MilestoneRegistry {
 
 #[test]
 #[ignore = "CLI exit-report generator invoked explicitly by exit_query.sh via --ignored report"]
+#[allow(clippy::print_stdout)]
 fn report() {
     let root = active_root();
     let all = env::var("FROB_EXIT_ALL").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));

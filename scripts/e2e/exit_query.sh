@@ -446,12 +446,16 @@ _run_rc_plant() {
   read -r _vp _dp _kp _pp _bp _rdp _jbp _mbp _rpp _rsp < <(
     _extract_report_line "${E2E_LAST_STDOUT}" "M0"
   )
-  e2e_assert_eq "plant_${plant}_not_ready" "${_vp}" "not-ready" --gate "${gate}"
-  local reason_ok=0
-  case ",${_rsp}," in
-    *",${expected_reason},"*) reason_ok=1 ;;
-  esac
-  e2e_assert_eq "plant_${plant}_reason_${expected_reason}" "${reason_ok}" "1" --gate "${gate}"
+  if e2e_plant "${plant}"; then
+    e2e_assert_eq "${plant}:plant_active" "${_vp}" "exit-ready" --gate "${gate}"
+  else
+    e2e_assert_eq "plant_${plant}_not_ready" "${_vp}" "not-ready" --gate "${gate}"
+    local reason_ok=0
+    case ",${_rsp}," in
+      *",${expected_reason},"*) reason_ok=1 ;;
+    esac
+    e2e_assert_eq "plant_${plant}_reason_${expected_reason}" "${reason_ok}" "1" --gate "${gate}"
+  fi
 }
 
 _run_rc_plant "rc01" "pass-without-control" "GATE-GAUNT-01"

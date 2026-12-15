@@ -151,6 +151,7 @@ fn assert_canonical_json_parses(report: &CloseAuditReport) {
 
 #[test]
 #[ignore = "CLI close-audit runner invoked explicitly by close_audit.sh and scripts/exit/close-audit.sh via --ignored audit"]
+#[allow(clippy::print_stdout)]
 fn audit() {
     let root = repo_root();
     let export_path = env::var_os("FROB_CLOSE_AUDIT_EXPORT")
@@ -746,9 +747,9 @@ fn burst_threshold() {
         let names = [
             "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf",
         ];
-        for i in 0..count {
+        for (i, name) in names.iter().enumerate().take(count) {
             let bid = format!("BD-SYN-B{i}");
-            let test_name = format!("verify_module_{}", names[i]);
+            let test_name = format!("verify_module_{name}");
             let rhash = format!("1000000{i}");
             let ts = format!("2026-03-02T10:00:{:02}Z", i * 10);
             catalog.insert(test_name.clone(), None::<String>);

@@ -186,6 +186,7 @@ fn build_complete_synthetic_catalogue(
 
 #[test]
 #[ignore = "CLI seeder invoked explicitly by seed_controls.sh via --ignored seed"]
+#[allow(clippy::print_stdout)]
 fn seed() {
     let root = workspace_root();
     let out = seed_tree(&root, None).unwrap_or_else(|e| panic!("seed_tree failed: {e}"));

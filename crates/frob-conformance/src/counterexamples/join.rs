@@ -183,6 +183,7 @@ impl Default for JoinOptions {
 
 /// Run the PO-GAUNT-03 join over in-memory registries (D0).
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn join_in_memory(
     cxs: &Counterexamples,
     ka: &KnownAnswers,

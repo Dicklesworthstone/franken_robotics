@@ -887,20 +887,20 @@ pub fn audit_export_str(
 
             if matches!(p.kind, CloseReasonKind::Pass | CloseReasonKind::Recorded) {
                 // Check 2: Own test.
-                if let Some(ref tok) = p.cited_test_token {
-                    if let Some(err_detail) = check_own_test(
+                if let Some(ref tok) = p.cited_test_token
+                    && let Some(err_detail) = check_own_test(
                         bead,
                         p.cited_test.as_deref().unwrap_or(tok),
                         tok,
                         &catalog,
                         &all_bead_keys,
-                    ) {
-                        findings.insert(CloseAuditFinding {
-                            reason: HarnessReason::ForeignTest,
-                            bead_id: bead.id.clone(),
-                            detail: err_detail,
-                        });
-                    }
+                    )
+                {
+                    findings.insert(CloseAuditFinding {
+                        reason: HarnessReason::ForeignTest,
+                        bead_id: bead.id.clone(),
+                        detail: err_detail,
+                    });
                 }
 
                 // Check 3: Own output (and harvest recording session & extra implementers).
@@ -1634,11 +1634,10 @@ fn extract_output_citation(rest: &str) -> Option<OutputRef> {
         if let Some(rhs) = low
             .strip_prefix("receipt=")
             .or_else(|| low.strip_prefix("receipt:"))
+            && !rhs.is_empty()
         {
-            if !rhs.is_empty() {
-                let orig_rhs = &tok[tok.len() - rhs.len()..];
-                return Some(OutputRef::Receipt(orig_rhs.to_owned()));
-            }
+            let orig_rhs = &tok[tok.len() - rhs.len()..];
+            return Some(OutputRef::Receipt(orig_rhs.to_owned()));
         }
         if low == "receipt" && idx + 1 < words.len() {
             let next = trim_citation_punct(words[idx + 1]);
@@ -1694,14 +1693,13 @@ fn is_valid_receipt_citation(tok: &str) -> bool {
 fn extract_kill_gate_id(s: &str) -> Option<String> {
     for raw in s.split_whitespace() {
         let tok = trim_citation_punct(raw);
-        if let Some(rest) = tok.strip_prefix("KILL-") {
-            if !rest.is_empty()
-                && rest
-                    .bytes()
-                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
-            {
-                return Some(tok.to_owned());
-            }
+        if let Some(rest) = tok.strip_prefix("KILL-")
+            && !rest.is_empty()
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+        {
+            return Some(tok.to_owned());
         }
     }
     None

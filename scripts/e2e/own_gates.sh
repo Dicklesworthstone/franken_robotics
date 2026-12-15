@@ -143,11 +143,15 @@ _in_workspace e2e_expect_caught "drop-own-control" --gate "GATE-GAUNT-01" -- \
   env FROB_CONFORMANCE_ROOT="${PLANT_ROOT}" \
   "${CARGO_TEST[@]}" --test own_gates -- no_row_not_eligible --exact --nocapture
 
-_saw_ne=0
-if _combined_output | grep -F -- "not-eligible: GATE-GAUNT-10" >/dev/null; then
-  _saw_ne=1
+if e2e_plant "drop-own-control"; then
+  e2e_assert_eq "drop-own-control:plant_active" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+else
+  _saw_ne=0
+  if _combined_output | grep -F -- "not-eligible: GATE-GAUNT-10" >/dev/null; then
+    _saw_ne=1
+  fi
+  e2e_assert_eq "plant_drop_own_control_not_eligible" "${_saw_ne}" "1" --gate "GATE-GAUNT-01"
 fi
-e2e_assert_eq "plant_drop_own_control_not_eligible" "${_saw_ne}" "1" --gate "GATE-GAUNT-01"
 
 # ---------------------------------------------------------------------------
 # Step 4: Evidence block naming all thirteen identifiers

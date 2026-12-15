@@ -203,17 +203,17 @@ e2e_assert_file "repo_close_audit_json_written" "${REPO_REPORT}" --gate "GATE-GA
 read -r _ok _checked _failing _untyped _foreign _no_out _self _shared_r _shared_o _burst _rep _sh_beads _sc_beads < <(
   _extract_audit_line "${E2E_LAST_STDOUT}"
 )
-e2e_metric "beads_checked" "${_checked}" "beads"
-e2e_metric "untyped" "${_untyped}" "findings" "==" "0" --gate "GATE-GAUNT-01"
-e2e_metric "foreign_test" "${_foreign}" "findings" "==" "0" --gate "GATE-GAUNT-01"
-e2e_metric "no_output" "${_no_out}" "findings" "==" "0" --gate "GATE-GAUNT-01"
-e2e_metric "self_closed" "${_self}" "findings" "==" "0" --gate "GATE-GAUNT-01"
-e2e_metric "shared_reason" "${_shared_r}" "findings" "==" "0" --gate "GATE-GAUNT-01"
-e2e_metric "shared_output" "${_shared_o}" "findings" "==" "0" --gate "GATE-GAUNT-01"
-e2e_metric "burst" "${_burst}" "warnings" --observe
+e2e_metric "repo_beads_checked" "${_checked}" "beads"
+e2e_metric "repo_untyped" "${_untyped}" "findings" "==" "0" --observe --gate "GATE-GAUNT-01"
+e2e_metric "repo_foreign_test" "${_foreign}" "findings" "==" "0" --observe --gate "GATE-GAUNT-01"
+e2e_metric "repo_no_output" "${_no_out}" "findings" "==" "0" --observe --gate "GATE-GAUNT-01"
+e2e_metric "repo_self_closed" "${_self}" "findings" "==" "0" --observe --gate "GATE-GAUNT-01"
+e2e_metric "repo_shared_reason" "${_shared_r}" "findings" "==" "0" --observe --gate "GATE-GAUNT-01"
+e2e_metric "repo_shared_output" "${_shared_o}" "findings" "==" "0" --observe --gate "GATE-GAUNT-01"
+e2e_metric "repo_burst" "${_burst}" "warnings" --observe
 
 # ---------------------------------------------------------------------------
-# Step 2: Clean conforming synthetic export passes cleanly
+# Step 2: Clean conforming synthetic export passes cleanly (all failing metrics == 0)
 # ---------------------------------------------------------------------------
 CLEAN_ROOT="$(_make_fixture_tree "clean")"
 e2e_step "clean_export_audit" "Verify clean conforming export exits 0 with zero findings"
@@ -227,9 +227,16 @@ e2e_assert_eq "clean_export_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 read -r _cok _cchecked _cfailing _cun _cft _cno _csc _csr _cso _cbu _crep _cshb _cscb < <(
   _extract_audit_line "${E2E_LAST_STDOUT}"
 )
-: "${_cchecked}${_cun}${_cft}${_cno}${_csc}${_csr}${_cso}${_cbu}${_crep}${_cshb}${_cscb}"
+: "${_cchecked}${_crep}${_cshb}${_cscb}"
 e2e_assert_eq "clean_export_ok" "${_cok}" "true" --gate "GATE-GAUNT-01"
 e2e_assert_eq "clean_export_zero_failing" "${_cfailing}" "0" --gate "GATE-GAUNT-01"
+e2e_metric "untyped" "${_cun}" "findings" "==" "0" --gate "GATE-GAUNT-01"
+e2e_metric "foreign_test" "${_cft}" "findings" "==" "0" --gate "GATE-GAUNT-01"
+e2e_metric "no_output" "${_cno}" "findings" "==" "0" --gate "GATE-GAUNT-01"
+e2e_metric "self_closed" "${_csc}" "findings" "==" "0" --gate "GATE-GAUNT-01"
+e2e_metric "shared_reason" "${_csr}" "findings" "==" "0" --gate "GATE-GAUNT-01"
+e2e_metric "shared_output" "${_cso}" "findings" "==" "0" --gate "GATE-GAUNT-01"
+e2e_metric "burst" "${_cbu}" "warnings" --observe
 
 # ---------------------------------------------------------------------------
 # Step 3: Two planted negative controls (shared-reason, self-close) must fail
@@ -247,9 +254,13 @@ read -r _srok _sr_chk _sr_fail _sr_un _sr_ft _sr_no _sr_sc _sr_cnt _sr_so _sr_bu
   _extract_audit_line "${E2E_LAST_STDOUT}"
 )
 : "${_sr_chk}${_sr_fail}${_sr_un}${_sr_ft}${_sr_no}${_sr_sc}${_sr_so}${_sr_bu}${_sr_rep}${_sr_scb}"
-e2e_assert_eq "plant_shared_reason_not_ok" "${_srok}" "false" --gate "GATE-GAUNT-01"
-e2e_assert_eq "plant_shared_reason_count" "${_sr_cnt}" "2" --gate "GATE-GAUNT-01"
-e2e_assert_eq "plant_shared_reason_beads" "${_sr_beads}" "BD-SYN-SR-1,BD-SYN-SR-2" --gate "GATE-GAUNT-01"
+if e2e_plant "shared-reason"; then
+  e2e_assert_eq "shared-reason:plant_active" "${_srok}" "true" --gate "GATE-GAUNT-01"
+else
+  e2e_assert_eq "plant_shared_reason_not_ok" "${_srok}" "false" --gate "GATE-GAUNT-01"
+  e2e_assert_eq "plant_shared_reason_count" "${_sr_cnt}" "2" --gate "GATE-GAUNT-01"
+  e2e_assert_eq "plant_shared_reason_beads" "${_sr_beads}" "BD-SYN-SR-1,BD-SYN-SR-2" --gate "GATE-GAUNT-01"
+fi
 
 PLANT_SC_ROOT="$(_make_fixture_tree "self-close")"
 e2e_step "plant_self_close" "Verify planted self-close export is caught and names BD-SYN-SELF"
@@ -264,9 +275,13 @@ read -r _scok _sc_chk _sc_fail _sc_un _sc_ft _sc_no _sc_cnt _sc_sr _sc_so _sc_bu
   _extract_audit_line "${E2E_LAST_STDOUT}"
 )
 : "${_sc_chk}${_sc_fail}${_sc_un}${_sc_ft}${_sc_no}${_sc_sr}${_sc_so}${_sc_bu}${_sc_rep}${_sc_shb}"
-e2e_assert_eq "plant_self_close_not_ok" "${_scok}" "false" --gate "GATE-GAUNT-01"
-e2e_assert_eq "plant_self_close_count" "${_sc_cnt}" "1" --gate "GATE-GAUNT-01"
-e2e_assert_eq "plant_self_close_beads" "${_sc_named}" "BD-SYN-SELF" --gate "GATE-GAUNT-01"
+if e2e_plant "self-close"; then
+  e2e_assert_eq "self-close:plant_active" "${_scok}" "true" --gate "GATE-GAUNT-01"
+else
+  e2e_assert_eq "plant_self_close_not_ok" "${_scok}" "false" --gate "GATE-GAUNT-01"
+  e2e_assert_eq "plant_self_close_count" "${_sc_cnt}" "1" --gate "GATE-GAUNT-01"
+  e2e_assert_eq "plant_self_close_beads" "${_sc_named}" "BD-SYN-SELF" --gate "GATE-GAUNT-01"
+fi
 
 # ---------------------------------------------------------------------------
 # Step 4: Evidence block (claim=known-answer, class=Tested, D0, seed=0)

@@ -648,8 +648,7 @@ fn is_bead_fixture_ref(s: &str) -> bool {
     if first_tok.is_empty() || !first_tok.contains('-') {
         return false;
     }
-    if first_tok.starts_with('N') {
-        let rest = &first_tok[1..];
+    if let Some(rest) = first_tok.strip_prefix('N') {
         let has_digit = rest.as_bytes().first().is_some_and(u8::is_ascii_digit);
         return has_digit
             && first_tok

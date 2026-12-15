@@ -195,7 +195,10 @@ fn join_no_unmatched_row() {
     };
 
     let report = join_tree(&root, JoinOptions::default()).expect("run join_tree");
-    print!("{}", report.format_summary());
+    #[allow(clippy::print_stdout)]
+    {
+        print!("{}", report.format_summary());
+    }
     assert!(
         report.is_ok(),
         "PO-GAUNT-03 join failed on {}:\n{}",

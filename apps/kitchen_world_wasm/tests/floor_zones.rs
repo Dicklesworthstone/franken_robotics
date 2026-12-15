@@ -67,16 +67,75 @@ fn slide(w: &mut World, angle: f64) -> f64 {
 /// zone it slides on the dry floor's.
 #[test]
 fn a_block_slides_the_known_distance_on_each_zones_friction() {
-    let mus = [0.71, 0.28, 0.14];
-    let zones: Vec<FloorZone> = mus.iter().enumerate().map(|(k, &mu)| zone([4.0 * k as f64 - 1.5, -1.5, 4.0 * k as f64 + 1.5, 1.5], mu)).collect();
+    // Range, sink and dish in SHIFT_FLOOR_ZONES, then the G1 stress patch.
+    let mus = [0.71, 0.28, 0.24, 0.14];
+    let zones: Vec<FloorZone> = mus
+        .iter()
+        .enumerate()
+        .map(|(k, &mu)| {
+            let x = 4.0 * k as f64;
+            zone([x - 1.5, -1.5, x + 1.5, 1.5], mu)
+        })
+        .collect();
     for angle in [0.0, 45.0] {
-        for (x, mu) in [(0.0, mus[0]), (4.0, mus[1]), (8.0, mus[2]), (12.0, DRY)] {
+        for (k, mu) in mus.into_iter().chain([DRY]).enumerate() {
+            let x = 4.0 * k as f64;
             let mut w = pan(x, 0.0, DRY);
             w.set_floor_zones(&zones).expect("zones");
             let (d, expect) = (slide(&mut w, angle), 1.0 / (2.0 * mu * G));
             println!("pan at x = {x} on friction {mu}, launched at {angle}°: slid {d:.4} m = {:.3} x v²/(2μg)", d / expect);
             assert!((d / expect - 1.0).abs() < 0.10, "slid {:.3} x the known answer on friction {mu}", d / expect);
         }
+    }
+}
+
+/// Exercise the public force path. Setting velocity directly recompiles the
+/// world and would hide a sleeping prop that never resumes floor contacts.
+#[test]
+fn a_push_wakes_a_settled_pan_on_the_wet_floor() {
+    let mu = 0.24;
+    let mut w = pan(0.0, 0.0, DRY);
+    w.set_floor_zones(&[zone([-1.5, -1.5, 1.5, 1.5], mu)])
+        .expect("dish zone");
+    w.step(1.0).expect("settle");
+    w.set_feedforward("pan", &[0.0; 6]).expect("zero command");
+    w.step(0.1).expect("remain supported");
+    let (rest, _) = w.owner_state("pan").expect("rest");
+    assert!((rest[2] - 0.03).abs() < 1e-3);
+
+    // Push for one substep. Measure the actual launch velocity after friction.
+    w.set_feedforward("pan", &[500.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        .expect("push");
+    w.step(0.004).expect("launch");
+    w.set_feedforward("pan", &[0.0; 6]).expect("release");
+    let (q0, v0) = w.owner_state("pan").expect("launch state");
+    assert!(v0[0] > 0.9 && v0[0] <= 1.0);
+    w.step(2.0).expect("slide");
+    let (q, v) = w.owner_state("pan").expect("stopped");
+    let expected = v0[0].powi(2) / (2.0 * mu * G);
+    assert!(((q[0] - q0[0]) / expected - 1.0).abs() < 0.10);
+    assert!(v[0].hypot(v[1]) < 1e-3);
+    assert!((q[2] - 0.03).abs() < 1e-3);
+}
+
+#[test]
+fn a_load_on_a_sleeping_pan_keeps_its_floor_support() {
+    for link_load in [true, false] {
+        let mut w = pan(0.0, 0.0, DRY);
+        w.step(1.0).expect("settle");
+        if link_load {
+            w.set_link_load("pan", "pan", [0.0; 3], 1.0).expect("load");
+        } else {
+            w.set_feedforward("pan", &[0.0, 0.0, -G, 0.0, 0.0, 0.0])
+                .expect("downward force");
+        }
+        // Beyond another sleep interval the floor must still carry all 3 kg.
+        w.step(1.0).expect("loaded");
+        let (q, v) = w.owner_state("pan").expect("loaded state");
+        assert!((q[2] - 0.03).abs() < 1e-3);
+        assert!(v[2].abs() < 1e-3);
+        let normal: f64 = w.contacts().iter().map(|c| c.force[0]).sum();
+        assert!((normal / (3.0 * G) - 1.0).abs() < 0.01, "{normal} N");
     }
 }
 
@@ -219,7 +278,14 @@ fn the_g1_slips_crossing_a_wet_patch_and_not_on_the_dry_floor() {
         println!("g1 at 0.5 m/s, {name}: {} stances, worst slip {:.1} mm, peak friction use {:.2}, up {up}, QP failures {qp}",
             all.len(), worst[k].0 * 1e3, worst[k].1);
         assert!(all.len() >= 3, "only {} stances in the patch", all.len());
-        assert!(all.iter().all(|s| (s.floor.mu_min - mu.unwrap_or(DRY)).abs() < 0.65 && s.floor.loaded_s > 0.0));
+        // A foot near an edge can straddle the transition. At least one
+        // loaded stance must actually reach the requested friction.
+        let target = mu.unwrap_or(DRY);
+        assert!(all.iter().all(|s| {
+            s.floor.loaded_s > 0.0 && (target - 1e-12..=DRY + 1e-12).contains(&s.floor.mu_min)
+        }));
+        let lowest = all.iter().map(|s| s.floor.mu_min).fold(DRY, f64::min);
+        assert!((lowest - target).abs() < 1e-12, "{name}: lowest μ {lowest}");
         if mu.is_none() {
             assert!(up, "the G1 fell on the dry floor");
         }

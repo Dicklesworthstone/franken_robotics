@@ -602,6 +602,17 @@ struct Compiled {
 }
 
 impl Compiled {
+    /// Restore contact rows and remove the counter-gravity hold together.
+    fn wake_prop(&mut self, owners: &mut [Owner], oi: usize) {
+        let owner = &mut owners[oi];
+        if owner.asleep {
+            owner.asleep = false;
+            owner.still = 0;
+            let vg = self.model.dof_adr(self.owner_link0[oi]).expect("free root");
+            self.tau[vg..vg + 3].fill(0.0);
+        }
+    }
+
     /// The forward kinematics of the present state into `poses` (and `link_rot`, `link_pos`) and `twists`, unless they
     /// hold it already.
     fn ensure_kinematics(&mut self) -> R<()> {
@@ -1629,6 +1640,14 @@ impl World {
 
     fn apply_command(&mut self, oi: usize, cmd: &Command) -> R<()> {
         let c = self.compiled.as_mut().ok_or_else(|| WorldError("not compiled".into()))?;
+        // A sleeping prop has just one free joint. Writing even a zero
+        // command over its hold without waking it would drop it through the floor.
+        if self.owners[oi].asleep {
+            if cmd.tau.iter().take(6).all(|&force| force == 0.0) {
+                return Ok(());
+            }
+            c.wake_prop(&mut self.owners, oi);
+        }
         let owner = &self.owners[oi];
         let base = c.owner_link0[oi];
         let (mut qa, mut va) = (0, 0);
@@ -1677,6 +1696,9 @@ impl World {
             .ok_or_else(|| WorldError(format!("{id} has no link {link_name}")))?;
         self.loads.retain(|l| !(l.owner == oi && l.link == link));
         if mass.is_finite() && mass > 0.0 && point.iter().all(|x| x.is_finite()) {
+            if let Some(c) = &mut self.compiled {
+                c.wake_prop(&mut self.owners, oi);
+            }
             self.loads.push(LinkLoad { owner: oi, link, point, mass });
         }
         Ok(())
@@ -1730,12 +1752,7 @@ impl World {
         let owner_link = c.owner_link0[ro] + li;
         let prop_link = c.owner_link0[po];
         self.grasps.retain(|g| g.prop_link != prop_link);
-        if self.owners[po].asleep {
-            self.owners[po].asleep = false;
-            self.owners[po].still = 0;
-            let vg = c.model.dof_adr(prop_link).expect("free root");
-            c.tau[vg..vg + 3].fill(0.0);
-        }
+        c.wake_prop(&mut self.owners, po);
         if on {
             let kin = forward_kinematics_into(&c.model, BaseState::stationary(Se3::identity()), &c.q, &c.v, &mut c.art)
                 .map_err(err("FK"))?;
@@ -2052,16 +2069,14 @@ impl World {
         let moving_base = usize::MAX - 1 - self.static_groups;
         for m in &mut self.moving {
             m.sample(self.time, h);
-            for (gi, (owner, g)) in c.geoms.iter().enumerate() {
-                if !self.owners[*owner].asleep {
+            for (gi, pose) in geom_pose.iter().enumerate() {
+                let owner = c.geoms[gi].0;
+                if !self.owners[owner].asleep {
                     continue;
                 }
-                let reach = g.radius + MARGIN_MIN + 1.5 * h * m.speed_bound;
-                if m.near(local_point(&m.pivot, geom_pose[gi].1), reach) {
-                    self.owners[*owner].asleep = false;
-                    self.owners[*owner].still = 0;
-                    let vg = c.model.dof_adr(c.owner_link0[*owner]).expect("free root");
-                    c.tau[vg..vg + 3].fill(0.0);
+                let reach = c.geoms[gi].1.radius + MARGIN_MIN + 1.5 * h * m.speed_bound;
+                if m.near(local_point(&m.pivot, pose.1), reach) {
+                    c.wake_prop(&mut self.owners, owner);
                 }
             }
         }
@@ -2139,10 +2154,7 @@ impl World {
                 let (oa, ob) = (c.geoms[a].0, c.geoms[b].0);
                 if self.owners[oa].asleep != self.owners[ob].asleep {
                     let sleeper = if self.owners[oa].asleep { oa } else { ob };
-                    self.owners[sleeper].asleep = false;
-                    self.owners[sleeper].still = 0;
-                    let vg = c.model.dof_adr(c.owner_link0[sleeper]).expect("free root");
-                    c.tau[vg..vg + 3].fill(0.0);
+                    c.wake_prop(&mut self.owners, sleeper);
                 }
             }
         }
@@ -2815,7 +2827,15 @@ impl World {
             let lin = norm([c.vn[vg], c.vn[vg + 1], c.vn[vg + 2]]);
             let ang = norm([c.vn[vg + 3], c.vn[vg + 4], c.vn[vg + 5]]);
             let held = self.grasps.iter().any(|g| g.prop_link == c.owner_link0[oi]);
-            owner.still = if lin < 2e-3 && ang < 2e-2 && !held { owner.still + 1 } else { 0 };
+            // The hold replaces the free joint's applied force. Never let it
+            // mask a latched command or omit the support of an external load.
+            let driven = c.tau[vg..vg + 6].iter().any(|&force| force != 0.0)
+                || self.loads.iter().any(|load| load.owner == oi);
+            owner.still = if lin < 2e-3 && ang < 2e-2 && !held && !driven {
+                owner.still + 1
+            } else {
+                0
+            };
             if owner.still >= 50 {
                 // Asleep: at rest, held in place by exactly its weight's opposite (free-joint linear dofs are world).
                 owner.asleep = true;

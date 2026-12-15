@@ -24,6 +24,7 @@ use crate::backend::{
     CandidateTrajectory, FrameWindowInput, FrameWindowSpec, PadPolicy, VehicleActionCmd,
     WorldModelBackend,
 };
+use crate::domain_gap::{ShadowTrustObservation, ShadowTrustObserver};
 use crate::license::DatasetScope;
 use crate::physics_audit::{
     PhysicsLawfulnessScore, STANDARD_GRAVITY_MPS2, TrajectoryPoint, VehicleKinematics,
@@ -2189,12 +2190,38 @@ impl WorldModelController {
         })
     }
 
+    /// Read the latest causal feature frame only after the command has been
+    /// computed. Faster control clocks see the held frame between camera reads.
+    pub(crate) fn observe_shadow_tick(
+        &self,
+        observer: &mut ShadowTrustObserver,
+    ) -> ShadowTrustObservation {
+        let key = format!(
+            "{}:{}:{}",
+            self.model_id, self.ring.episode_id, self.control_tick
+        );
+        let features = self.ring.frames.back().map_or(&[][..], |f| &f.features);
+        observer.observe_latent(&key, features)
+    }
+
     /// Run a deterministic closed-loop kinematic rollout for `ticks` steps behind the safety shield.
     pub fn run_rollout(
         &mut self,
         ticks: u64,
         seed: u64,
         dt_s: f64,
+    ) -> Result<RolloutReport, WorldModelError> {
+        self.run_rollout_observed(ticks, seed, dt_s, |_, _| {})
+    }
+
+    /// Stream completed ticks without storing diagnostics in controller state.
+    /// Pass [`ShadowTrustObserver::record_to`] to compare trust decisions.
+    pub fn run_rollout_observed(
+        &mut self,
+        ticks: u64,
+        seed: u64,
+        dt_s: f64,
+        mut observe: impl FnMut(&Self, &ControllerTickOutput),
     ) -> Result<RolloutReport, WorldModelError> {
         if ticks == 0 || ticks > MAX_ROLLOUT_TICKS || !dt_s.is_finite() || dt_s <= 0.0 {
             return Err(WorldModelError::ManifestCorrupt {
@@ -2219,6 +2246,7 @@ impl WorldModelController {
                 brake: if speed > 15.0 { 0.3 } else { 0.0 },
             };
             let out = self.step(frame, baseline)?;
+            observe(self, &out);
             let accel = 3.0 * out.command.throttle - 6.0 * out.command.brake;
             speed = (speed + accel * dt_s).clamp(0.0, 35.0);
             yaw += (speed / 2.75) * out.command.steer_rad.tan() * dt_s;
@@ -2257,6 +2285,20 @@ impl WorldModelController {
         mu: f64,
         ticks: u64,
         dt_s: f64,
+    ) -> Result<GymRolloutReport, WorldModelError> {
+        self.run_gym_rollout_observed(env, kinematics, mu, ticks, dt_s, |_, _| {})
+    }
+
+    /// Same plant and control loop, with a read-only callback for every
+    /// emitted command, including ticks on which inference was held.
+    pub fn run_gym_rollout_observed(
+        &mut self,
+        env: &mut dyn GymEnvironment,
+        kinematics: &VehicleKinematics,
+        mu: f64,
+        ticks: u64,
+        dt_s: f64,
+        mut observe: impl FnMut(&Self, &ControllerTickOutput),
     ) -> Result<GymRolloutReport, WorldModelError> {
         if ticks == 0 || ticks > MAX_ROLLOUT_TICKS {
             return Err(WorldModelError::WorkerFault {
@@ -2335,6 +2377,7 @@ impl WorldModelController {
 
             let baseline = env.baseline_command();
             let out = self.step_control_tick(incoming, baseline)?;
+            observe(self, &out);
             cmd_stream.extend_from_slice(&out.command.steer_rad.to_bits().to_le_bytes());
             cmd_stream.extend_from_slice(&out.command.throttle.to_bits().to_le_bytes());
             cmd_stream.extend_from_slice(&out.command.brake.to_bits().to_le_bytes());
@@ -3653,6 +3696,38 @@ mod tests {
         assert_eq!(r1.command_stream_digest, r2.command_stream_digest);
         assert!(r1.shield_interventions > 0);
         assert!(!r1.execution_authorized);
+
+        // Exercise the same closed loop with an observer well outside its
+        // calibration range. Even a fallback recommendation cannot actuate.
+        let mut c3 = WorldModelController::new(
+            c1.model_id.clone(),
+            c1.head_weight_id.clone(),
+            c1.ring.spec.clone(),
+            1,
+            c1.head.clone(),
+            c1.shield,
+        )
+        .unwrap();
+        let reference: Vec<_> = (0..64).map(|i| vec![f64::from(i) * 0.0001; 4]).collect();
+        let mut shadow = ShadowTrustObserver::fit(&reference, 0.15, 0.05).unwrap();
+        let mut interventions = 0;
+        let r3 = c3
+            .run_rollout_observed(
+                20,
+                42,
+                0.1,
+                shadow.record_to(|tick, obs| {
+                    assert_eq!(tick.tick, obs.step);
+                    assert!(!obs.legacy_in_support);
+                    interventions += u64::from(tick.shield_intervened);
+                }),
+            )
+            .unwrap();
+        assert_eq!(shadow.summary().steps, 20);
+        assert!(shadow.summary().shadow_fallback_count > 0);
+        assert_eq!(interventions, r1.shield_interventions);
+        assert_eq!(r1, r3);
+        assert_eq!(c1.state_digest_hex(), c3.state_digest_hex());
     }
 
     #[test]
@@ -4124,6 +4199,30 @@ mod tests {
         assert!(rep1.physics_score.is_physically_lawful(1e-6));
         assert!(!rep1.physics_score.ackermann_infeasible);
         assert!(!rep1.physics_score.phantom_cornering);
+        let mut observed = make_ctrl();
+        let mut plant = make_env(0.5);
+        let reference: Vec<_> = (0..32).map(|i| vec![f64::from(i); 6]).collect();
+        let mut shadow = ShadowTrustObserver::fit(&reference, 0.15, 0.05).unwrap();
+        let mut cards = Vec::new();
+        let replay = observed
+            .run_gym_rollout_observed(
+                &mut plant,
+                &kin,
+                0.85,
+                12,
+                0.1,
+                shadow.record_to(|tick, obs| {
+                    assert_eq!(tick.tick, obs.step);
+                    assert!(obs.mahalanobis_sq.is_finite());
+                    cards.push(obs.decision.to_canonical_json().unwrap());
+                }),
+            )
+            .unwrap();
+        assert_eq!(cards.len(), 12);
+        assert_eq!(shadow.summary().steps, 12);
+        assert_eq!(rep1, replay);
+        assert_eq!(e1, plant);
+        assert_eq!(c1.state_digest_hex(), observed.state_digest_hex());
         assert_ne!(
             rep1.rollout.command_stream_digest, rep_offset.rollout.command_stream_digest,
             "different gym plant states must produce different closed-loop observation streams"

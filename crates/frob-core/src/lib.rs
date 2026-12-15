@@ -10,7 +10,8 @@
 //! build-embedded stack identities and the same-stack rule (`stack`), order-independent
 //! integer histograms and octave-splitting bin functions (`hist`), the standing L-10
 //! dependency-inversion port traits and null implementations (`ports`), the fork vocabulary
-//! and `ForkService` L-10 inversion (`fork`), and the opt-in test-support kit (`testkit`
+//! and `ForkService` L-10 inversion (`fork`), the shared drift monitor and diagnostic
+//! trust decision kernel (`trust`), and the opt-in test-support kit (`testkit`
 //! behind feature `test-support`).
 //! Prints nothing (rule L-7), admits no `serde` or async runtime (rule L-5), and contains
 //! zero `unsafe` code.
@@ -34,6 +35,7 @@ pub mod qty;
 pub mod refusal;
 pub mod registry;
 pub mod stack;
+pub mod trust;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod testkit;

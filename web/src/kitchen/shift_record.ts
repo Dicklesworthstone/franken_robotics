@@ -123,8 +123,8 @@ export class DelayedWorldPhysics implements WorldPhysics {
 /** Per robot and figure joint, accumulated across every world build in this shift. */
 export type ShiftTorques = Record<string, NonNullable<WorldRobotReading["torque"]>>;
 
-/** Save the measured robots' model identity with the run. IDs alone need not name an archetype. */
-export type TorqueModels = Record<string, { archetype: string; massKg?: number }>;
+/** The readback counts are absent in earlier logs. Compare them to accepted robot ticks before inferring full coverage. */
+export type TorqueModels = Record<string, { archetype: string; massKg?: number; jointCount?: number; sampledTicks?: number }>;
 
 /** The floor zones a shift ran with, and what each world robot's feet did on the floor over all of it. */
 export interface ShiftFloor {

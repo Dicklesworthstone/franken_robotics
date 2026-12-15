@@ -211,7 +211,9 @@ if (values.physics === "world") {
   // Accumulate on the physical step so rebuilds retain earlier effort and delayed steering never replays a sample.
   const models = worldRobotModels({ armDogBody });
   const onTorque: TorqueSink | undefined = torques && torqueModels && ((world, id, archetype, spanS, joints) => {
-    torqueModels[id] ??= { archetype, massKg: models[archetype]?.massKg };
+    const model = torqueModels[id] ??= { archetype, massKg: models[archetype]?.massKg, jointCount: joints.size };
+    if (model.archetype !== archetype || model.jointCount !== joints.size) throw new Error(`Torque model changed for ${id}`);
+    model.sampledTicks = (model.sampledTicks ?? 0) + 1;
     const job = batch.assignments.get(id);
     addJointTorques(torques[id] ??= {}, archetype, joints,
       { tick: ticksRun, job: job?.id ?? null, phase: job?.phase ?? null });

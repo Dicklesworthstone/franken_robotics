@@ -177,6 +177,47 @@ test("the G1 comparison uses the recorded model and each knee, even below the mo
   expect(next).toContain("right.knee peak 120.000 N·m · reaches or exceeds G1 maximum 90 N·m · reaches or exceeds G1 EDU maximum");
 });
 
+test("only a finished shift with complete torque coverage can lower actuator modeling priority", () => {
+  const joint = { effortNm: 48, peakNm: 48, peakRatio: 1, overS: 0, energyJ: 3 };
+  const model = { archetype: "quad-arm", jointCount: 1, sampledTicks: 90 };
+  const coverage = { ...world.coverage, worldRobotTicks: 90, byRobot: { dog: { ticks: 90, scaled: 0, byNonWorld: 0 } } };
+  const receipt = { ...final, elapsed: 3, ticks: 90, jobs: ["serve"], portions: { soup: 25, pasta: 25 },
+    world: { ...world, coverage, torques: { dog: { hip: joint } }, torqueModels: { dog: model } } };
+  const report = (change: object = {}, run: object = {}) => shiftReportMarkdown("shift",
+    summarizeShift(log({ ...receipt, world: { ...receipt.world, ...change }, ...run })));
+  expect(report()).toContain("0 of 1 measured joints exceeded");
+  expect(report()).toContain("Actuator modeling stays low priority for this simulation.");
+  expect(report({ torques: undefined })).not.toContain("Actuator modeling");
+  for (const partial of [
+    { torques: {} }, { torqueModels: undefined }, { torqueModels: { dog: { ...model, sampledTicks: 89 } } },
+    { torqueModels: { dog: { ...model, jointCount: 2 } } }, { coverage: { ...coverage, worldRobotTicks: 180 } },
+    { torques: { dog: { hip: { ...joint, peakRatio: 0.99 } } } }, { torques: { dog: { hip: { ...joint, overS: 0.01 } } } },
+  ]) expect(report(partial)).not.toContain("low priority");
+  expect(report({}, { jobs: [] })).not.toContain("low priority");
+  expect(report({}, { aborted: { finalChecks: true, tick: 90, t: 3, error: "failed" } })).not.toContain("low priority");
+
+  // Both numbers round to the limit in the table. Use the native duration.
+  const over = { ...joint, peakNm: 48.00001, peakRatio: 48.00001 / 48, overS: 0.00001,
+    peakAt: { tick: 38, job: "dry", phase: "collect" } };
+  const md = report({ torques: { dog: { hip: over } } }, { jobs: [] });
+  expect(md).toContain("1 of 1 measured joints exceeded");
+  expect(md).toContain("dog / hip");
+  expect(md).toContain("38 · dry / collect");
+  expect(md).not.toContain("low priority");
+});
+
+test("a G1 knee at the published limit warrants review even within the modeled effort", () => {
+  const knee = { effortNm: 139, peakNm: 90, peakRatio: 90 / 139, overS: 0, energyJ: 1 };
+  const torques = { porter: { "left.knee": knee, "right.knee": knee } };
+  const torqueModels = { porter: { archetype: "g1", jointCount: 2, sampledTicks: 90 } };
+  const coverage = { ...world.coverage, worldRobotTicks: 90, byRobot: { porter: { ticks: 90, scaled: 0, byNonWorld: 0 } } };
+  const md = shiftReportMarkdown("shift", summarizeShift(log({ ...final, ticks: 90, jobs: ["serve"],
+    portions: { soup: 25, pasta: 25 }, world: { ...world, torques, torqueModels, coverage } })));
+  expect(md).toContain("0 of 2 measured joints exceeded");
+  expect(md).toContain("Review the G1 knee");
+  expect(md).not.toContain("low priority");
+});
+
 test("the last whole reading survives a wall limit and a later terminal record wins without adding snapshots", () => {
   const joint = { effortNm: 48, peakNm: 54, peakRatio: 1.125, overS: .012, energyJ: 12,
     firstOver: { tick: 5, job: null, phase: null }, peakAt: { tick: 9, job: "dry", phase: "deliver" } };
@@ -188,6 +229,7 @@ test("the last whole reading survives a wall limit and a later terminal record w
   const wall = summarizeShift(log(periodic, last) + '{"t":132,"worldReadback":');
   expect(wall).toMatchObject({ outcome: "wall", ticks: 3900, physics: "world", readDelayTicks: 3, torques, floor });
   const text = shiftReportMarkdown("interrupted", wall);
+  expect(text).toContain("1 of 1 measured joints exceeded");
   expect(text).toContain("5 · unassigned | 9 · dry / deliver");
   expect(text).toContain("sink μ=0.14");
   expect(text).toContain("ended stances only");

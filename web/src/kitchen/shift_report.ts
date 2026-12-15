@@ -180,6 +180,55 @@ export function summarizeShift(text: string): ShiftSummary {
 
 const f = (x: number | null | undefined, d = 1) => (x === null || x === undefined || !Number.isFinite(x) ? "–" : x.toFixed(d));
 const at = (step?: TorqueTick) => step ? `${step.tick} · ${step.job ?? "unassigned"}${step.phase ? " / " + step.phase : ""}` : "–";
+const G1_KNEES = ["left.knee", "right.knee"];
+const G1_KNEE_LIMIT_NM = 90;
+
+/** A short run can demonstrate an exceedance. Only a complete one can rule it out for that shift. */
+function actuatorFinding(s: ShiftSummary, torques: ShiftTorques): string {
+  const robots = Object.keys(torques);
+  const covered = s.coverage?.byRobot ?? {};
+  let complete = s.outcome === "finished" && !s.aborted && robots.length === Object.keys(covered).length;
+  let ticks = 0, measured = 0, over = 0, kneeLimit = false;
+  let worst: { robot: string; name: string; joint: ShiftTorques[string][string] } | undefined;
+  for (const [robot, joints] of Object.entries(torques)) {
+    const model = s.torqueModels?.[robot], expected = covered[robot]?.ticks;
+    const entries = Object.entries(joints);
+    if (!expected || model?.sampledTicks !== expected || !entries.length || entries.length !== model.jointCount) complete = false;
+    ticks += expected ?? 0;
+    if (model?.archetype === "g1") for (const name of G1_KNEES) {
+      const knee = joints[name];
+      if (!knee) complete = false;
+      else if (knee.peakNm >= G1_KNEE_LIMIT_NM) kneeLimit = true;
+    }
+    for (const [name, joint] of entries) {
+      const { effortNm, peakNm, peakRatio, overS, energyJ } = joint;
+      if (![effortNm, peakNm, peakRatio, overS, energyJ].every(x => Number.isFinite(x) && x >= 0) ||
+          !effortNm || peakRatio !== peakNm / effortNm || (peakNm > effortNm) !== (overS > 0)) {
+        complete = false;
+        continue;
+      }
+      measured++;
+      if (overS > 0) {
+        over++;
+        if (!worst || peakRatio > worst.joint.peakRatio) worst = { robot, name, joint };
+      }
+    }
+  }
+  if (!measured) return "No usable joint torque readings. Actuator modeling priority is unresolved.";
+  const result = [`${over} of ${measured} measured joints exceeded their modeled effort in the recorded window.`];
+  if (worst) {
+    const { robot, name, joint } = worst;
+    const location = joint.peakAt ? ` at tick ${at(joint.peakAt)}` : "";
+    result.push(`Highest ratio on ${robot} / ${name} (${f(joint.peakRatio, 4)}× rated${location}).`);
+  }
+  if (kneeLimit) result.push("Review the G1 knee loading against the published limit.");
+  if (!over && !kneeLimit) {
+    result.push(complete && ticks === s.coverage?.worldRobotTicks
+      ? "Actuator modeling stays low priority for this simulation."
+      : "A finished shift with full torque coverage is needed to assess actuator modeling priority.");
+  }
+  return result.join(" ");
+}
 
 /** The summary as Markdown: one section per run. */
 export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
@@ -231,6 +280,7 @@ export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
       if (!Object.keys(s.floor.slip).length) out.push("", "No stances recorded yet.");
     }
     if (s.torques) {
+      out.push("", actuatorFinding(s, s.torques));
       for (const [robot, joints] of Object.entries(s.torques)) {
         const rows = Object.entries(joints).sort((a, b) => b[1].peakRatio - a[1].peakRatio);
         const over = rows.filter(([, j]) => j.overS > 0).length;
@@ -241,11 +291,11 @@ export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
           // knee peaks before rounding, independently of the URDF effort used for the table below.
           out.push("", "published-anchor · [Unitree G1 specifications](https://www.unitree.com/g1/) (2026-12-12)");
           if (model.massKg !== undefined) out.push(`- Unloaded model mass ${f(model.massKg, 2)} kg · G1 with battery approximately 35 kg`);
-          for (const knee of ["left.knee", "right.knee"]) {
+          for (const knee of G1_KNEES) {
             const j = joints[knee];
             if (!j) continue;
             const compare = (limit: number) => j.peakNm >= limit ? "reaches or exceeds" : "below";
-            out.push(`- ${knee} peak ${f(j.peakNm, 3)} N·m · ${compare(90)} G1 maximum 90 N·m · ${compare(120)} G1 EDU maximum 120 N·m`);
+            out.push(`- ${knee} peak ${f(j.peakNm, 3)} N·m · ${compare(G1_KNEE_LIMIT_NM)} G1 maximum ${G1_KNEE_LIMIT_NM} N·m · ${compare(120)} G1 EDU maximum 120 N·m`);
           }
         }
         out.push("",

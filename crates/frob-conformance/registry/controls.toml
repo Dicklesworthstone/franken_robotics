@@ -789,3 +789,75 @@ expect = "test t11_certificate_roundtrip ... FAILED"
 feature = "nc-0470"
 due = "M1"
 state = "runnable"
+
+[[control]]
+id = "NC-0471"
+seed = "KA-052"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "frob-lie::tests::laws_c05::s1_cayley_orthogonal_exact"
+defect = "Add the quaternion tangent and hide the quadratic norm error with a projection"
+expect = "test s1_cayley_orthogonal_exact ... FAILED"
+feature = "nc-0471"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0472"
+seed = "KA-053"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "frob-lie::tests::laws_c05::s9_membership_residual"
+defect = "Drop state normalization while retaining the four-ulp bound"
+expect = "test s9_membership_residual ... FAILED"
+feature = "nc-0472"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0473"
+seed = "KA-054"
+gate = ["GATE-KIN-01"]
+kind = "mutation"
+target = "frob-lie::tests::laws_c05::s10_free_flight"
+defect = "Evaluate the inverse transpose differential at positive h times the twist"
+expect = "test s10_free_flight ... FAILED"
+feature = "nc-0473"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0474"
+seed = "KA-054"
+gate = ["GATE-KIN-01"]
+kind = "mutation"
+target = "frob-lie::tests::laws_c05::s10_free_flight"
+defect = "Leave the group by adding a quaternion increment without normalization"
+expect = "test s10_free_flight ... FAILED"
+feature = "nc-0474"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-0475"
+seed = "CX-025"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "frob-lie::tests::laws_c05::s7_cayley_angle"
+defect = "Report the exponential angle for a Cayley step"
+expect = "test s7_cayley_angle ... FAILED"
+feature = "cx-025"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0476"
+seed = "KA-052"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "frob-lie::tests::laws_c05::s8_admission_bound"
+defect = "Silently clamp a fast spin to the admitted interval"
+expect = "test s8_admission_bound ... FAILED"
+feature = "nc-0476"
+due = "M0"
+state = "runnable"

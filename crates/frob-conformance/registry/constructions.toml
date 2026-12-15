@@ -102,18 +102,21 @@ title = "Time stepping stays on the group"
 tier = ["S", "F"]
 chapters = ["16"]
 crates = ["frob-lie", "frob-dyn"]
-contract = ""
+contract = "docs/math/C-05.md"
 status = "active"
-rust_type = ""
+rust_type = "frob_lie::LieGroup"
+# N10a-01 §6. Bind the verb, first NC-0471 catch and M0 payoff
+# only on registration, observation and measurement respectively.
 verb = ""
-failing_test = { test = "", control = "" }
+failing_test = { test = "frob-lie::laws_c05::s1_cayley_orthogonal_exact", control = "" }
 payoff = { gate = "", measured = "", by = "" }
-statements = []
-known_answers = []
-cards = []
-gates = []
+statements = ["C-05.S1", "C-05.S2", "C-05.S3", "C-05.S4", "C-05.S5", "C-05.S6", "C-05.S7", "C-05.S8", "C-05.S9", "C-05.S10", "C-05.S11"]
+known_answers = ["KA-052", "KA-053", "KA-054"]
+cards = ["T-01", "T-02", "T-03", "T-06", "T-13"]
+# M0 checks and the C-36 pilot remain with their owners (C-05 §10).
+gates = ["GATE-KIN-01"]
 pilot = []
-generic_comparator = ""
+generic_comparator = "Add the quaternion tangent and measure the correction before projection"
 retired_when = ""
 
 [[construction]]

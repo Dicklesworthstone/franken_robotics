@@ -14,11 +14,14 @@ use frob_conformance::tiers::{builtins, tier_main};
 pub mod c01;
 #[path = "support/c02.rs"]
 mod c02;
+#[path = "support/c05.rs"]
+pub mod c05;
 
 fn main() -> ExitCode {
     match builtins::g0_table()
         .and_then(c01::extend)
         .and_then(c02::extend)
+        .and_then(c05::extend)
     {
         Ok(table) => tier_main(&table),
         Err(err) => {

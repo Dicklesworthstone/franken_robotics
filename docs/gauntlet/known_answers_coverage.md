@@ -13,13 +13,13 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §7 North-Star scenarios | 8 | KA-019 to KA-026 | 7 | 0 |
 | §8 The seven claims and the claim product | 6 | KA-027 to KA-032 | 0 | 0 |
 | §9 Doctrine | 4 | KA-033 to KA-036 | 0 | 0 |
-| §10 The constructions | 10 | KA-037 to bd042-ka-160 | 0 | 0 |
+| §10 The constructions | 22 | KA-037 to bd042-ka-160 | 0 | 0 |
 | §25 Augur: mission queries and inverse design | 4 | bd042-ka-624 to bd042-ka-658 | 0 | 0 |
-| **Total** | **50** | KA-001 to bd042-ka-658 | **14** | **4** |
+| **Total** | **62** | KA-001 to bd042-ka-658 | **14** | **4** |
 
-By tier: G0 10 rows, G1 37, G2 2, G3 1, G4 0, G5 0 (sum 50).
+By tier: G0 14 rows, G1 45, G2 2, G3 1, G4 0, G5 0 (sum 62).
 
-By eligibility: eligible 14, obligation: tolerance 4, obligation: control 28, obligation: derivation 4, obligation: rerun 0, flagged: unreconciled 0, conditional 0.
+By eligibility: eligible 17, obligation: tolerance 4, obligation: control 37, obligation: derivation 4, obligation: rerun 0, flagged: unreconciled 0, conditional 0.
 
 Shared-fixture `same_as` links: total 3 (printed 0, registry-only 3).
 

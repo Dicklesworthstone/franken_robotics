@@ -666,6 +666,40 @@ e2e_assert_eq() {
   fi
 }
 
+# Cargo uses 101 for compilation errors too. Count a mutation only when a
+# complete libtest --format=pretty run failed every named test exactly once.
+# Pass --exact to disallow additional failures (e.g. an isolated mutation).
+e2e_assert_libtest_control() {
+  [ "$#" -ge 3 ] || _e2e_harness_error "expected <nc> <gate> [--exact] <test>..."
+  local id="$1" gate="$2" exact=0 observed expected failures caught=false
+  shift 2
+  if [ "$1" = --exact ]; then exact=1; shift; fi
+  [ "$#" -gt 0 ] || _e2e_harness_error "missing libtest failure names"
+  if [ "${E2E_DRY_RUN:-0}" = 1 ]; then return 0; fi
+  _e2e_record_gate "$gate"
+  expected="exit=101 failed=$*"
+  if failures=$(awk -v names="$*" -v exact="$exact" '
+    BEGIN { n=split(names,want," ") }
+    /^test [^ ]+ \.\.\. FAILED$/ { seen[$2]++; total++; list=list " " $2 }
+    /^test result: FAILED\. [0-9]+ passed; [0-9]+ failed;/ { summaries++; count=$6 }
+    END {
+      ok=(summaries==1 && total==count && (!exact || total==n))
+      for (i=1;i<=n;i++) if (seen[want[i]]!=1) ok=0
+      print substr(list,2) " (summaries=" summaries+0 ", reported=" count+0 ")"
+      exit !ok
+    }' "$E2E_LAST_STDOUT") && [ "$E2E_LAST_EXIT" = 101 ]; then
+    caught=true
+  fi
+  observed="exit=$E2E_LAST_EXIT failed=$failures"
+  local tags=(--gate "$gate" --nc "$id" --observed "$observed" --expected "$expected")
+  if [ "$caught" = true ]; then
+    _e2e_emit_assert "$id" negative-control pass --caught true "${tags[@]}"
+  else
+    _e2e_emit_assert "$id" negative-control fail --caught false "${tags[@]}" \
+      --diff-path "$id" --diff-observed "$observed" --diff-expected "$expected"
+  fi
+}
+
 e2e_assert_num() {
   [ "$#" -ge 4 ] || _e2e_harness_error "e2e_assert_num requires <name> <observed> <op> <threshold> [unit]"
   local name="$1" obs="$2" op="$3" thr="$4" unit=""

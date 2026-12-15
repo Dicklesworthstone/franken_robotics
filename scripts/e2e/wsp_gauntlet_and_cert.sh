@@ -472,7 +472,7 @@ def setup_durable_inputs(dur: Path) -> None:
         },
     )
     seed_bank = json.dumps({"dim": 2, "samples": [[1.0, 0.0]]}, sort_keys=True, separators=(",", ":"))
-    for fname in ["anchor_bank.json", "crash_before_bank.json", "crash_after_bank.json"]:
+    for fname in ["anchor_bank.json", "crash_before_bank.json", "crash_after_bank.json", "unchanged_bank.json"]:
         (dur / fname).write_text(seed_bank, encoding="utf-8")
 
     # Minimal exact unit case: raw delta (0, 2) with tikhonov_lambda=0.5 gives exact projected
@@ -1430,7 +1430,38 @@ e2e_cmd --name "durable_crash_after_verify_cert" -- \
   env -i "${VERIFY_BIN}" --json "${DUR}/crash_after.frobcert"
 e2e_assert_eq "durable_crash_after_verify_exit" "${E2E_LAST_EXIT}" "0"
 
-printf '[wsp_e2e] durable_hcz7d d0=%s d1=%s d2=%s labels=3 samples=3 lin_a=%s chain_a=%s lin_b=%s chain_b=%s keys=dur-prom-a,dur-prom-b refusals=505:3,804:7,803:7 recovery=before:99->0,after:99->0(replay)\n' \
+# 9h. No new repairs means the same evaluation can pass twice against the
+# unchanged bank. Only the original operation may return this certificate.
+python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" durable_suite \
+  "${DUR}/suite_empty.json" "${DUR_BASE}" "${DUR_PATCHED_A}" "${DUR_PATCH_ID_A}" "hcz7d-sealed-a" '[]'
+e2e_cmd --name "durable_eval_empty" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${DUR_PATCHED_A}" \
+  --suite "${DUR}/suite_empty.json" --anchor-bank "${DUR}/unchanged_bank.json" \
+  --out-receipt "${DUR}/rec_empty.json" --key dur-eval-empty --json
+e2e_assert_json "durable_eval_empty_passed" "/result/passed" "true"
+EMPTY_PROMOTION=(env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${DUR}/suite_empty.json"
+  --anchor-bank "${DUR}/unchanged_bank.json" --eval-receipt "${DUR}/rec_empty.json" --json)
+e2e_cmd --name "durable_promote_empty" -- "${EMPTY_PROMOTION[@]}" --key dur-empty --out-cert "${DUR}/empty.frobcert"
+e2e_assert_json "durable_empty_gen" "/result/generation" "1"
+e2e_assert_json "durable_empty_prior" "/result/prior_anchor_bank_digest" "${DUR_D0}"
+e2e_assert_json "durable_empty_post" "/result/anchor_bank_digest" "${DUR_D0}"
+EMPTY_MANIFEST="$(e2e_get "/result/generation_manifest_blake3")"
+EMPTY_HEAD="${DUR}/.unchanged_bank.json.wsp-ledger/head.json"
+cp "${EMPTY_HEAD}" "${DUR}/head_before_duplicate.json"
+e2e_expect_refusal FROB-REF-802 3 -- "${EMPTY_PROMOTION[@]}" --key dur-alias --out-cert "${DUR}/alias.frobcert"
+e2e_assert_json "durable_alias_pointer" "/refusal/pointer" "/idempotency_key"
+e2e_assert_eq "durable_alias_no_cert" "$([ ! -e "${DUR}/alias.frobcert" ] && echo absent || echo present)" absent
+e2e_cmd --name "durable_replay_empty" -- "${EMPTY_PROMOTION[@]}" --key dur-empty --out-cert "${DUR}/empty_retry.frobcert"
+e2e_assert_json "durable_empty_replay" "/idempotent_replay" "true"
+e2e_assert_json "durable_empty_manifest" "/result/generation_manifest_blake3" "${EMPTY_MANIFEST}"
+e2e_cmd --name "durable_empty_head_cmp" -- cmp "${EMPTY_HEAD}" "${DUR}/head_before_duplicate.json"
+e2e_assert_eq "durable_empty_head_identical" "${E2E_LAST_EXIT}" "0"
+e2e_cmd --name "durable_empty_cert_cmp" -- cmp "${DUR}/empty.frobcert" "${DUR}/empty_retry.frobcert"
+e2e_assert_eq "durable_empty_cert_identical" "${E2E_LAST_EXIT}" "0"
+e2e_cmd --name "durable_empty_verify" -- env -i "${VERIFY_BIN}" --json "${DUR}/empty_retry.frobcert"
+e2e_assert_eq "durable_empty_verified" "${E2E_LAST_EXIT}" "0"
+
+printf '[wsp_e2e] durable_hcz7d d0=%s d1=%s d2=%s labels=3 samples=3 lin_a=%s chain_a=%s lin_b=%s chain_b=%s keys=dur-prom-a,dur-prom-b,dur-empty,dur-alias refusals=505:3,804:7,803:7,802:3 recovery=before:99->0,after:99->0(replay)\n' \
   "${DUR_D0}" "${DUR_D1}" "${DUR_D2}" "${DUR_LIN_A}" "${DUR_CHAIN_A}" "${DUR_LIN_B}" "${DUR_CHAIN_B}"
 
 # ---------------------------------------------------------------------------

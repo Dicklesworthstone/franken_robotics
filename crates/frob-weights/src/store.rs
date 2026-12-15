@@ -510,6 +510,16 @@ fn read_bounded_regular(path: &Path, cap: usize, context: &str) -> Result<Vec<u8
     Ok(out)
 }
 
+fn check_publication_size(context: &str, bytes: usize) -> Result<(), WeightsError> {
+    if bytes > MAX_STORE_JSON_BYTES {
+        return Err(invalid_input(
+            context,
+            &format!("cannot reopen {bytes} bytes with store limit {MAX_STORE_JSON_BYTES}"),
+        ));
+    }
+    Ok(())
+}
+
 fn sync_dir_best_effort(dir: &Path, context: &str) -> Result<(), WeightsError> {
     let f = match File::open(dir) {
         Ok(f) => f,
@@ -1230,6 +1240,29 @@ struct VerifiedGenerationArtifacts {
     cert_bundle_json: String,
 }
 
+impl LedgerHead {
+    fn check_certificate_binding(
+        &self,
+        dir: &str,
+        verified: &VerifiedGenerationArtifacts,
+    ) -> Result<(), WeightsError> {
+        let manifest = &verified.manifest;
+        let binding = self.cert_index.get(&manifest.cert_blake3);
+        if !binding.is_some_and(|entry| {
+            entry.generation == manifest.generation
+                && entry.generation_dir == dir
+                && entry.manifest_blake3 == verified.manifest_blake3
+        }) {
+            return Err(digest_mismatch(
+                "ledger_head.cert_index",
+                format!("{} -> {dir}", manifest.cert_blake3),
+                binding.map_or("missing", |entry| entry.generation_dir.as_str()),
+            ));
+        }
+        Ok(())
+    }
+}
+
 fn load_and_verify_generation(
     store_dir: &Path,
     generation_dir: &str,
@@ -1380,6 +1413,7 @@ fn open_authoritative_bank_locked(
             ));
         }
 
+        head.check_certificate_binding(&head.generation_dir, &verified)?;
         let needs_heal = if file_b3 == head.published_bank_file_blake3 {
             false
         } else if file_b3 == head.prior_bank_file_blake3 {
@@ -1581,6 +1615,7 @@ where
                 &manifest.request_digest,
             ));
         }
+        head.check_certificate_binding(&entry.generation_dir, &replayed)?;
         // If `<bank_path>` was left stale after a crash right after the latest HEAD publish,
         // heal `<bank_path>` atomically to the authoritative HEAD's bank (never downgrading!).
         if let Some(bytes) = heal_bytes {
@@ -1636,6 +1671,22 @@ where
         commit_req.repaired_mcw_activations,
     )?;
 
+    // An empty repair can reproduce identical certificate bytes under another key.
+    // A retry already returned above. A new operation must never redirect an
+    // issued certificate to a different manifest, even if the bank is unchanged.
+    if let Some(prior) = existing_head
+        .as_ref()
+        .and_then(|head| head.cert_index.get(&promo.cert_blake3))
+    {
+        return Err(invalid_input(
+            "idempotency_key",
+            &format!(
+                "certificate already belongs to generation {}. Retry with the original operation key",
+                prior.generation
+            ),
+        ));
+    }
+
     // 5. Serialize the cumulative bank and self-verify lossless round-trip BEFORE writing head.
     let bank_json = serialize_anchor_bank_json(&next_bank)?;
     let rebuilt = parse_anchor_bank_bytes(bank_json.as_bytes(), true)?;
@@ -1653,15 +1704,17 @@ where
         .generation
         .checked_add(1)
         .ok_or_else(|| invalid_input("generation", "generation counter overflow"))?;
-    // If a previous commit crashed right after head.json publication, heal `<bank_path>`
-    // to the already-published HEAD now (after all validations for this commit passed)
-    // so rejected requests write zero bytes and `prior_bank_file_blake3` matches HEAD.
-    if let Some(bytes) = heal_bytes {
-        atomic_write_regular_no_symlink(bank_path, &bytes, "anchor_bank.heal")?;
-    }
-    let prior_bank_file_bytes =
-        read_bounded_regular(bank_path, MAX_STORE_JSON_BYTES, "anchor_bank")?;
-    let prior_bank_file_blake3 = hash_blob(&prior_bank_file_bytes).to_hex();
+    // The mirror will contain the previously published bank at the publication
+    // boundary, even if it still needs healing after a crash.
+    let prior_bank_file_blake3 = match &existing_head {
+        Some(head) => head.published_bank_file_blake3.clone(),
+        None => hash_blob(&read_bounded_regular(
+            bank_path,
+            MAX_STORE_JSON_BYTES,
+            "anchor_bank",
+        )?)
+        .to_hex(),
+    };
 
     let bank_blake3 = hash_blob(bank_json.as_bytes()).to_hex();
     let cert_blake3 = promo.cert_blake3.clone();
@@ -1718,43 +1771,9 @@ where
     let manifest_json = serialize_manifest_json(&manifest);
     let manifest_blake3 = hash_blob(manifest_json.as_bytes()).to_hex();
 
-    // 6. Write immutable generation directory + sync every file and directory.
-    let gens_dir = store_dir.join("gens");
-    ensure_dir_no_symlink(&gens_dir, "store.gens")?;
+    // 6. Build the complete next head before making any generation files.
     let post_prefix = &promo.anchor_bank_digest[..16];
     let generation_dir = format!("g{next_generation:06}-{post_prefix}-{:016x}", next_nonce());
-    let gen_root = gens_dir.join(&generation_dir);
-    fs::create_dir(&gen_root).map_err(|e| {
-        invalid_input(
-            "store.generation_dir",
-            &format!("failed to create `{}`: {e}", gen_root.display()),
-        )
-    })?;
-    write_new_file_synced(
-        &gen_root.join("bank.json"),
-        bank_json.as_bytes(),
-        "generation.bank",
-    )?;
-    write_new_file_synced(
-        &gen_root.join("cert.frobcert"),
-        promo.cert_bundle_json.as_bytes(),
-        "generation.cert",
-    )?;
-    write_new_file_synced(
-        &gen_root.join("lineage.json"),
-        lineage_json.as_bytes(),
-        "generation.lineage",
-    )?;
-    let manifest_path = gen_root.join("manifest.json");
-    write_new_file_synced(
-        &manifest_path,
-        manifest_json.as_bytes(),
-        "generation.manifest",
-    )?;
-    sync_dir_best_effort(&gen_root, "store.generation_dir")?;
-    sync_dir_best_effort(&gens_dir, "store.gens")?;
-
-    // 7. Build and stage new `head.json` preserving all prior idempotency and cert records.
     let (mut idempotency_index, mut cert_index) = existing_head
         .map(|h| (h.idempotency_index, h.cert_index))
         .unwrap_or_default();
@@ -1792,6 +1811,52 @@ where
         cert_index,
     };
     let head_json = serialize_head_json(&next_head);
+    // The two indexes grow on every promotion, even for a fixed-size bank.
+    // Publishing an unreadable head would strand all prior generations.
+    check_publication_size("ledger_head", head_json.len())?;
+    let files = [
+        ("bank.json", bank_json.as_bytes(), "generation.bank"),
+        (
+            "cert.frobcert",
+            promo.cert_bundle_json.as_bytes(),
+            "generation.cert",
+        ),
+        (
+            "lineage.json",
+            lineage_json.as_bytes(),
+            "generation.lineage",
+        ),
+        (
+            "manifest.json",
+            manifest_json.as_bytes(),
+            "generation.manifest",
+        ),
+    ];
+    for (_, bytes, context) in files {
+        check_publication_size(context, bytes.len())?;
+    }
+
+    // 7. Heal only after validation, then sync the immutable generation before
+    // staging the new head. A crash before publication still leaves the old head.
+    if let Some(bytes) = heal_bytes {
+        atomic_write_regular_no_symlink(bank_path, &bytes, "anchor_bank.heal")?;
+    }
+    let gens_dir = store_dir.join("gens");
+    ensure_dir_no_symlink(&gens_dir, "store.gens")?;
+    let gen_root = gens_dir.join(&next_head.generation_dir);
+    fs::create_dir(&gen_root).map_err(|e| {
+        invalid_input(
+            "store.generation_dir",
+            &format!("failed to create `{}`: {e}", gen_root.display()),
+        )
+    })?;
+    for (name, bytes, context) in files {
+        write_new_file_synced(&gen_root.join(name), bytes, context)?;
+    }
+    let manifest_path = gen_root.join("manifest.json");
+    sync_dir_best_effort(&gen_root, "store.generation_dir")?;
+    sync_dir_best_effort(&gens_dir, "store.gens")?;
+
     let head_tmp = store_dir.join(format!(
         ".head.tmp.{}.{:016x}",
         std::process::id(),
@@ -2193,6 +2258,80 @@ mod tests {
         assert_eq!(resolved.anchor_bank_digest, commit_a.anchor_bank_digest);
         assert_eq!(resolved.cert_blake3, commit_a.cert_blake3);
         assert_eq!(resolved.bank, bank1.bank);
+    }
+
+    #[test]
+    fn publication_respects_the_reopen_limit_including_the_head() {
+        assert_eq!(MAX_STORE_JSON_BYTES, Limits::default().max_bytes);
+        check_publication_size("ledger_head", MAX_STORE_JSON_BYTES).unwrap();
+        let err = check_publication_size("ledger_head", MAX_STORE_JSON_BYTES + 1).unwrap_err();
+        assert!(matches!(err, WeightsError::InvalidStoreInput {context, ..}
+            if context == "ledger_head"));
+    }
+
+    #[test]
+    fn unchanged_bank_cannot_redirect_an_issued_certificate() {
+        let dir = test_scratch_dir("certificate_binding");
+        let bank_path = dir.join("anchor_bank.json");
+        fs::write(&bank_path, r#"{"dim":2,"samples":[[1.0,0.0]]}"#).unwrap();
+        let base = archive_2x2(&[1.0, 0.0, 0.0, 1.0]);
+        let patched = archive_2x2(&[1.0, 0.0, 0.0, 1.25]);
+        let initial = open_authoritative_bank(&bank_path, false).unwrap();
+        let req = passing_request(&base, &patched, 'a', '1', Some(&initial.bank));
+        let eval = evaluate_gauntlet(&req).unwrap();
+        let digest = compute_promotion_request_digest(
+            &req.patch_id,
+            &req.parent_weight_id,
+            &req.patched_weight_id,
+            &eval.eval_receipt_digest,
+            None,
+            None,
+            &[],
+        );
+        let promote = |key: &str| {
+            commit_promotion(
+                &bank_path,
+                &eval,
+                &PromotionCommitRequest {
+                    idempotency_key: Some(key),
+                    request_digest: &digest,
+                    expected_parent: None,
+                    pinned_anchor_bank_digest: None,
+                    repaired_mcw_activations: &[],
+                },
+                |bank| Ok(passing_request(&base, &patched, 'a', '1', Some(bank))),
+            )
+        };
+        let first = promote("original").unwrap();
+        assert_eq!(first.generation, 1);
+        assert_eq!(first.anchor_bank_digest, initial.anchor_bank_digest);
+        let store = store_dir_for_bank(&bank_path).unwrap();
+        let head_path = store.join("head.json");
+        let head = fs::read(&head_path).unwrap();
+        let mirror = fs::read(&bank_path).unwrap();
+        let err = promote("second").unwrap_err();
+        assert!(matches!(err, WeightsError::InvalidStoreInput {context, ..}
+            if context == "idempotency_key"));
+        let retry = promote("original").unwrap();
+        assert!(retry.replayed);
+        assert_eq!(retry.manifest_path, first.manifest_path);
+        let resolved =
+            resolve_certificate_generation(&bank_path, first.cert_bundle_json.as_bytes()).unwrap();
+        assert_eq!(resolved.generation, 1);
+        assert_eq!(resolved.manifest_path, first.manifest_path);
+        assert_eq!(resolved.manifest_blake3, first.manifest_blake3);
+        assert_eq!(fs::read(&head_path).unwrap(), head);
+        assert_eq!(fs::read(&bank_path).unwrap(), mirror);
+        assert_eq!(fs::read_dir(store.join("gens")).unwrap().count(), 1);
+
+        // A lost mapping must fail closed even on an otherwise valid key replay.
+        let mut broken = parse_head_bytes(&head).unwrap();
+        broken.cert_index.clear();
+        fs::write(&head_path, serialize_head_json(&broken)).unwrap();
+        assert!(
+            matches!(promote("original"), Err(WeightsError::DigestMismatch { context, .. })
+            if context == "ledger_head.cert_index")
+        );
     }
 
     #[test]

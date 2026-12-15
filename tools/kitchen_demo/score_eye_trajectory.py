@@ -6,6 +6,7 @@ import hashlib
 import itertools
 import json
 import math
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -68,6 +69,20 @@ def world_boundary(seconds):
     return math.floor((seconds + 1e-10) * 250 + .5) / 250
 
 
+def label_specification(row, labels):
+    # Historical clips have either no specification or one per exposure only.
+    if "label_spec" not in row and all("label_spec" not in label for label in labels):
+        return None
+    spec = row.get("label_spec", labels[0].get("label_spec"))
+    require(isinstance(spec, dict) and isinstance(spec.get("id"), str) and
+            re.fullmatch(r"kitchen-safety-labels/[1-9][0-9]*", spec["id"]) and
+            isinstance(spec.get("b3"), str) and re.fullmatch(r"[0-9a-f]{64}", spec["b3"]),
+            "invalid safety label specification")
+    require(all(label.get("label_spec") == spec for label in labels),
+            "safety label specification missing or changed during clip")
+    return dict(id=spec["id"], b3=spec["b3"])
+
+
 def load_clip(row):
     require(row["schema"] == "frankenrobotics.kitchen.eye-trajectory.v1", "unknown recorder schema")
     robot, generation = row["robot_id"], integer(row["generation"])
@@ -114,6 +129,7 @@ def load_clip(row):
                 "invalid ground-truth speed provenance")
     readings = []
     require(all(isinstance(label, dict) for label in labels), "expected world readings")
+    spec = label_specification(row, labels)
     peak = "contact_peak_n" in labels[0]
     sampled = "contact_n" in labels[0]
     integrated = "contact_impulse_ns" in labels[0]
@@ -188,6 +204,8 @@ def load_clip(row):
                     capture_time_s=time, native_time_s=native_time, world_clock=clock, speed_source=speed_source,
                     speed_readings=readings, speed_error_mps=readings[-1]["error_mps"],
                     speed_mae_mps=math.fsum(abs(r["error_mps"])/len(readings) for r in readings))
+    if spec is not None:
+        identity["label_spec"] = spec
     if speed_source == "odometry":
         identity.update({key: source[key] for key in speed_keys})
     if physics is not None:

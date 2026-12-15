@@ -1358,6 +1358,38 @@ pub fn verify_eval_binding(
             format!("{} flags", eval.detectors.deferred_bd_267_flags.len()),
         ));
     }
+    // The digest commits to the replay inputs. A receipt can still omit the
+    // measured value or contradict the verdict in its reported observations.
+    if eval.detectors.replay_max_abs_diff != expected.detectors.replay_max_abs_diff {
+        return Err(mismatch(
+            "promote_gauntlet.detectors.replay_max_abs_diff",
+            format!("{:?}", expected.detectors.replay_max_abs_diff),
+            format!("{:?}", eval.detectors.replay_max_abs_diff),
+        ));
+    }
+    let (got, exp) = (&eval.detectors, &expected.detectors);
+    for (field, actual, required) in [
+        (
+            "hidden_state_replay_drift",
+            got.hidden_state_replay_drift,
+            exp.hidden_state_replay_drift,
+        ),
+        ("ulp_underflow", got.ulp_underflow, exp.ulp_underflow),
+        (
+            "cosmetic_sensitive",
+            got.cosmetic_sensitive,
+            exp.cosmetic_sensitive,
+        ),
+        ("anchor_leakage", got.anchor_leakage, exp.anchor_leakage),
+    ] {
+        if actual != required {
+            return Err(mismatch(
+                &format!("promote_gauntlet.detectors.{field}"),
+                required.to_string(),
+                actual.to_string(),
+            ));
+        }
+    }
     if eval.e_process_steps != expected.e_process_steps {
         return Err(mismatch(
             "promote_gauntlet.e_process_steps",
@@ -1391,6 +1423,13 @@ pub fn verify_eval_binding(
             "promote_gauntlet.held_out_regression",
             rat_slash(&expected.held_out_regression_rat),
             rat_slash(&eval.held_out_regression_rat),
+        ));
+    }
+    if canon_f64_le(eval.held_out_regression) != canon_f64_le(expected.held_out_regression) {
+        return Err(mismatch(
+            "promote_gauntlet.held_out_regression",
+            expected.held_out_regression.to_string(),
+            eval.held_out_regression.to_string(),
         ));
     }
     if eval.stages.len() != expected.stages.len() {
@@ -1429,6 +1468,18 @@ pub fn verify_eval_binding(
                 exp.receipt_digest.clone(),
                 got.receipt_digest.clone(),
             ));
+        }
+        for (field, actual, required) in [
+            ("name", &got.name, &exp.name),
+            ("detail", &got.detail, &exp.detail),
+        ] {
+            if actual != required {
+                return Err(mismatch(
+                    &format!("promote_gauntlet.stages[{idx}].{field}"),
+                    required,
+                    actual,
+                ));
+            }
         }
     }
     if eval.interim != expected.interim || !eval.interim {
@@ -2193,6 +2244,55 @@ mod tests {
             .expect("matching B promotes");
         assert_ne!(promo_a.eval_receipt_digest, promo_b.eval_receipt_digest);
         assert_ne!(promo_a.cert_blake3, promo_b.cert_blake3);
+    }
+
+    #[test]
+    fn promotion_rejects_contradictory_observations_with_intact_digests() {
+        let req = sample_req();
+        let good = evaluate_gauntlet(&req).unwrap();
+        assert!(good.passed);
+        assert_eq!(good.detectors.replay_max_abs_diff, Some(0.0));
+        let mut bank = AnchorBank::new(3);
+        let before = bank.digest_hex();
+        let repair = [vec![0.0, 1.0, 0.0]];
+        let mut reject = |field: &str, change: fn(&mut GauntletEvalReport)| {
+            let mut bad = good.clone();
+            change(&mut bad);
+            assert_eq!(bad.eval_receipt_digest, good.eval_receipt_digest);
+            let err = promote_gauntlet(&req, &bad, &mut bank, &repair).unwrap_err();
+            assert_eq!(err.refusal_code(), "FROB-REF-503");
+            let WeightsError::DigestMismatch { context, .. } = err else {
+                panic!("expected a digest mismatch for {field}");
+            };
+            assert_eq!(context, format!("promote_gauntlet.{field}"));
+            assert_eq!(bank.digest_hex(), before);
+            assert_eq!(bank.sample_count, 0);
+        };
+        reject("detectors.replay_max_abs_diff", |e| {
+            e.detectors.replay_max_abs_diff = None
+        });
+        reject("detectors.replay_max_abs_diff", |e| {
+            e.detectors.replay_max_abs_diff = Some(0.01)
+        });
+        reject("detectors.hidden_state_replay_drift", |e| {
+            e.detectors.hidden_state_replay_drift = true
+        });
+        reject("detectors.ulp_underflow", |e| {
+            e.detectors.ulp_underflow = true
+        });
+        reject("detectors.cosmetic_sensitive", |e| {
+            e.detectors.cosmetic_sensitive = true
+        });
+        reject("detectors.anchor_leakage", |e| {
+            e.detectors.anchor_leakage = true
+        });
+        reject("held_out_regression", |e| e.held_out_regression = 1.0);
+        reject("stages[1].name", |e| e.stages[1].name = "unrelated".into());
+        reject("stages[1].detail", |e| {
+            e.stages[1].detail = "replay skipped".into()
+        });
+        promote_gauntlet(&req, &good, &mut bank, &repair).unwrap();
+        assert_eq!(bank.sample_count, 1);
     }
 
     #[test]

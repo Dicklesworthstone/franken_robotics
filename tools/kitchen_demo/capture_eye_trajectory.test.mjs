@@ -232,6 +232,31 @@ test('world training accepts only a matching original RGB sample with a complete
   assert(!('world_safety' in clip.input.frames[0]));
   assert.match(clip.world_safety.contacts, /outer bumper sample/);
   assert(!('moving_box_support' in clip.world_safety));
+  assert(!('label_spec' in clip));
+  const spec = {id: 'kitchen-safety-labels/3', b3: 'a'.repeat(64)};
+  for (const label_spec of [null, {}, {...spec, id: 'unversioned'}, {...spec, id: 'kitchen-safety-labels/0'},
+    {...spec, b3: 'a'.repeat(63)}, {...spec, b3: 'z'.repeat(64)}, {...spec, b3: [spec.b3]}]) {
+    assert.throws(() => win.add(world(17, {label_spec})), /label specification/);
+  }
+  // A change at the very first future exposure invalidates all 16 buffered inputs.
+  for (const [before, after] of [[spec, {...spec, id: 'kitchen-safety-labels/4'}],
+    [spec, {...spec, b3: 'b'.repeat(64)}], [null, spec], [spec, null]]) {
+    const buffer = new EyeTrajectoryWindows(1, false, true);
+    const add = (i, tag) => buffer.add(world(i, tag ? {label_spec: {...tag}} : {}));
+    for (let i = 0; i < 16; ++i) assert.equal(add(i, before), undefined);
+    for (let i = 16; i < 32; ++i) assert.equal(add(i, after), undefined);
+    const result = add(32, after);
+    assert.equal(result.input.frames[0].exposure_tick, 64);
+    assert.equal(result.reality, 'no-claim');
+    assert.deepEqual(result.label_spec, after ?? undefined);
+    for (const frame of result.world_safety.frames) assert.deepEqual(frame.label_spec, result.label_spec);
+    assert(!('label_spec' in result.input.frames[0]));
+  }
+  const shared = {...spec};
+  const stable = new EyeTrajectoryWindows(1, false, true);
+  for (let i = 0; i < 16; ++i) stable.add(world(i, {label_spec: shared}));
+  shared.b3 = 'c'.repeat(64);
+  assert.equal(stable.add(world(16, {label_spec: shared})), undefined);
   const peak = {contact_peak_n: 25, contact_impulse_ns: .1, substep_s: .004, moving_box_support: false};
   const fixed = {generation: 1, world_physics: {moving_box_support: false, world_sha256: 'a'.repeat(64)}};
   assert.throws(() => win.add(world(17, peak), {generation: 1, world_physics: {moving_box_support: false}}), /WASM digest/);

@@ -206,6 +206,7 @@ fn make_receipt(
             reduced: None,
         }],
         counts: ReceiptCounts {
+            known_answers: None,
             pass: 1,
             fail: 0,
             refused: 0,

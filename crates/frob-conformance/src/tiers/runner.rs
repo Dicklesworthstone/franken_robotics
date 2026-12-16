@@ -157,6 +157,10 @@ impl TierRunOutput {
 /// Execute `table` under `opts`, write the canonical hash-named receipt, and
 /// return the structured result.
 pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, RunError> {
+    run_with_peers(table, &[], opts)
+}
+
+fn run_with_peers(table: &TierTable, peers: &[TierTable], opts: &RunOptions) -> Result<TierRunOutput, RunError> {
     let g3 = table.tier() == super::Tier::G3Metamorphic;
     let mut selection = opts.clone();
     let mut mutant = None;
@@ -190,6 +194,10 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
 
     let (controls, has_registry) = Controls::load(&opts.workspace_root)
         .map_err(|e| RunError::Registry(format!("{CONTROLS_PATH}: {e}")))?;
+    if table.tier() == super::Tier::G1KnownAnswers && super::g1::is_registry_filter(opts) {
+        let run = super::g1::execute(table, peers, opts, has_registry.then_some(&controls))?;
+        return finish_run(table, opts, &controls, started, timer, run);
+    }
     let mut rows = Relations::default();
     if g3 {
         (rows, _) =
@@ -546,6 +554,29 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
         });
     }
 
+    finish_run(table, opts, &controls, started, timer, RunData {
+        filter: selected.filter_label, entries: receipt_entries,
+        controls: receipt_controls, gates: receipt_gates, counts, has_failure,
+    })
+}
+
+pub(super) struct RunData {
+    pub filter: String,
+    pub entries: Vec<ReceiptEntry>,
+    pub controls: Vec<ReceiptControl>,
+    pub gates: Vec<ReceiptGate>,
+    pub counts: ReceiptCounts,
+    pub has_failure: bool,
+}
+
+fn finish_run(
+    table: &TierTable,
+    opts: &RunOptions,
+    controls: &Controls,
+    started: String,
+    timer: Instant,
+    run: RunData,
+) -> Result<TierRunOutput, RunError> {
     let wall_ms = u64::try_from(timer.elapsed().as_millis()).unwrap_or(u64::MAX);
     let (commit, dirty) = git_commit_and_dirty_ro(&opts.workspace_root);
     let toolchain = read_toolchain_channel(&opts.workspace_root);
@@ -559,7 +590,7 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
     let receipt = GauntletReceipt {
         schema: GAUNTLET_RECEIPT_SCHEMA.to_owned(),
         tier: table.tier(),
-        filter: selected.filter_label,
+        filter: run.filter,
         commit,
         dirty,
         toolchain,
@@ -568,10 +599,10 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
         profile,
         started,
         wall_ms,
-        entries: receipt_entries,
-        controls: receipt_controls,
-        gates: receipt_gates,
-        counts,
+        entries: run.entries,
+        controls: run.controls,
+        gates: run.gates,
+        counts: run.counts,
         session: opts.session.clone(),
         stack_receipt: BUILT_UNDER.receipt.to_string(),
         stack_dev: BUILT_UNDER.dev,
@@ -580,14 +611,14 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
 
     let (receipt_path, receipt_hash) =
         write_receipt(&opts.receipts_dir, &receipt).map_err(RunError::Receipt)?;
-    let text_summary = format_text_summary_with_controls(&receipt, &controls);
+    let text_summary = format_text_summary_with_controls(&receipt, controls);
 
     Ok(TierRunOutput {
         receipt,
         receipt_path,
         receipt_hash,
         text_summary,
-        has_failure,
+        has_failure: run.has_failure,
     })
 }
 
@@ -604,6 +635,11 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
 /// Always prints `receipt: <path>` as the exact last line of stdout on a completed run,
 /// and exits `0` on clean run or `101` on failure/error (never exit `1`, per `N38-REF`).
 pub fn tier_main(table: &TierTable) -> ExitCode {
+    tier_main_with_peers(table, &[])
+}
+
+/// G1 may execute a known answer whose registered carrier belongs to another tier.
+pub fn tier_main_with_peers(table: &TierTable, peers: &[TierTable]) -> ExitCode {
     let raw_args: Vec<String> = env::args().skip(1).collect();
     let mut opts = RunOptions::from_env();
     let mut list_only = false;
@@ -707,7 +743,7 @@ pub fn tier_main(table: &TierTable) -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    match run_tier(table, &opts) {
+    match run_with_peers(table, peers, &opts) {
         Ok(out) => {
             use std::io::{self, Write};
             let mut stdout = io::stdout();
@@ -733,7 +769,7 @@ pub fn tier_main(table: &TierTable) -> ExitCode {
     }
 }
 
-fn canonical_gate_line_str(outcome: &GateOutcome) -> String {
+pub(super) fn canonical_gate_line_str(outcome: &GateOutcome) -> String {
     match outcome {
         GateOutcome::Pass => "pass".to_owned(),
         GateOutcome::Fail => "fail".to_owned(),

@@ -48,9 +48,11 @@
 //! ```
 
 pub mod builtins;
+pub mod g1;
 pub mod receipt;
 pub mod runner;
 pub mod select;
+pub mod stance;
 pub mod table;
 
 use std::collections::BTreeSet;

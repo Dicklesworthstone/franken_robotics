@@ -492,6 +492,7 @@ pub fn write_doctrine_funding_receipt(
     let pass = entries.iter().filter(|e| e.outcome == "pass").count() as u64;
     let fail = entries.iter().filter(|e| e.outcome != "pass").count() as u64;
     let counts = ReceiptCounts {
+        known_answers: None,
         pass,
         fail,
         refused: 0,

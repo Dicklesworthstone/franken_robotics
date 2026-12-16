@@ -158,6 +158,8 @@ impl Canonical for ReceiptGate {
 /// Summary counts over the entries executed in a tier run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReceiptCounts {
+    /// Present for registry-driven G1 runs. The other counts are per site.
+    pub known_answers: Option<super::g1::Account>,
     pub pass: u64,
     pub fail: u64,
     pub refused: u64,
@@ -174,6 +176,9 @@ impl Canonical for ReceiptCounts {
         let skipped = u64_to_int53(self.skipped)?;
         w.object(|o| {
             o.int53("fail", fail)?;
+            if let Some(account) = &self.known_answers {
+                o.member_term("known_answers", account)?;
+            }
             o.int53("obligations", obligations)?;
             o.int53("pass", pass)?;
             o.int53("refused", refused)?;
@@ -517,6 +522,9 @@ pub(super) fn format_text_summary_with_controls(
         if let Some(red) = e.reduced {
             out.push_str(&format!(" (reduced: {} of {})", red.count, red.target));
         }
+        if receipt.counts.known_answers.is_some() && let Some(m) = &e.measured {
+            out.push_str(&format!(" {}={} {} ({})", m.name, m.value, m.unit, m.threshold));
+        }
         if let Some(m) = &e.measured
             && let Some(p) = &m.parity
         {
@@ -540,6 +548,13 @@ pub(super) fn format_text_summary_with_controls(
         }
         if let Some(ref diff) = e.first_diff {
             out.push_str(&format!(" diff={diff}"));
+        }
+        out.push('\n');
+    }
+    if let Some(account) = receipt.counts.known_answers {
+        out.push_str("known_answers");
+        for (name, value) in account.metrics() {
+            out.push_str(&format!(" {name}={value}"));
         }
         out.push('\n');
     }
@@ -590,6 +605,9 @@ pub(super) fn format_text_summary_with_controls(
 }
 
 fn validate_receipt_invariants(r: &GauntletReceipt) -> Result<(), ReceiptError> {
+    if let Some(account) = r.counts.known_answers {
+        account.validate(r)?;
+    }
     if r.schema != GAUNTLET_RECEIPT_SCHEMA {
         return Err(ReceiptError::InvalidField {
             field: "schema".to_owned(),
@@ -624,7 +642,8 @@ fn validate_receipt_invariants(r: &GauntletReceipt) -> Result<(), ReceiptError> 
         if !matches!(
             e.outcome.as_str(),
             "pass" | "fail" | "refused" | "skipped" | "no-claim" | "obligation"
-        ) {
+        ) && !(r.counts.known_answers.is_some()
+            && matches!(e.outcome.as_str(), "unbound" | "conditional" | "control-missed")) {
             return Err(ReceiptError::InvalidField {
                 field: format!("entries[{}].outcome", e.id),
                 detail: format!("unknown entry outcome `{}`", e.outcome),
@@ -728,9 +747,14 @@ fn decode_receipt_json(val: &Json<'_>) -> Result<GauntletReceipt, ReceiptError> 
     check_allowed_keys(
         counts_val,
         "counts",
-        &["fail", "obligations", "pass", "refused", "skipped"],
+        &["fail", "known_answers", "obligations", "pass", "refused", "skipped"],
     )?;
     let counts = ReceiptCounts {
+        known_answers: counts_val.get("known_answers").map(|v| {
+            let mut account = super::g1::Account::default();
+            account.read_metrics(|key| req_u64(v, key))?;
+            Ok::<_, ReceiptError>(account)
+        }).transpose()?,
         pass: req_u64(counts_val, "pass")?,
         fail: req_u64(counts_val, "fail")?,
         refused: req_u64(counts_val, "refused")?,
@@ -978,7 +1002,7 @@ fn req_u64(val: &Json<'_>, key: &str) -> Result<u64, ReceiptError> {
     })
 }
 
-fn u64_to_int53(v: u64) -> Result<i64, CanonError> {
+pub(super) fn u64_to_int53(v: u64) -> Result<i64, CanonError> {
     if v > INT53_MAX_U64 {
         return Err(CanonError::Int53OutOfRange { value: i64::MAX });
     }

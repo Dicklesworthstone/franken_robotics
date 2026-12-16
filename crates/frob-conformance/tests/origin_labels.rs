@@ -227,6 +227,7 @@ fn make_receipt(commit: &str, tier: Tier, gate_id: &str, entry: ReceiptEntry) ->
             reduced: None,
         }],
         counts: ReceiptCounts {
+            known_answers: None,
             pass: 1,
             fail: 0,
             refused: 0,

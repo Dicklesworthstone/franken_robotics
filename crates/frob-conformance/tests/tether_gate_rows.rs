@@ -790,6 +790,7 @@ fn make_tether_03_receipt(commit: &str, controls: Vec<ReceiptControl>) -> Gauntl
             reduced: None,
         }],
         counts: ReceiptCounts {
+            known_answers: None,
             pass: 1,
             fail: 0,
             refused: 0,

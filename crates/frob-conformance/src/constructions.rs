@@ -2458,6 +2458,7 @@ pub fn write_d2_receipt(
     };
 
     let counts = ReceiptCounts {
+        known_answers: None,
         pass: u64::from(report.is_ok()),
         fail: u64::from(!report.is_ok()),
         refused: 0,

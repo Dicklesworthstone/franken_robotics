@@ -214,6 +214,34 @@ fn r(num: i64, den: i64) -> frob_conformance::thesis::Q {
     q_ratio(num, den).expect("valid rational")
 }
 
+fn q_add(
+    a: &frob_conformance::thesis::Q,
+    b: &frob_conformance::thesis::Q,
+) -> frob_conformance::thesis::Q {
+    a.add(b).expect("exact rational add")
+}
+
+fn q_sub(
+    a: &frob_conformance::thesis::Q,
+    b: &frob_conformance::thesis::Q,
+) -> frob_conformance::thesis::Q {
+    a.sub(b).expect("exact rational sub")
+}
+
+fn q_mul(
+    a: &frob_conformance::thesis::Q,
+    b: &frob_conformance::thesis::Q,
+) -> frob_conformance::thesis::Q {
+    a.mul(b).expect("exact rational mul")
+}
+
+fn q_div(
+    a: &frob_conformance::thesis::Q,
+    b: &frob_conformance::thesis::Q,
+) -> frob_conformance::thesis::Q {
+    a.div(b).expect("exact rational div")
+}
+
 /// Verify that whenever an entry with slug `reflex-untimely` is present in `cxs`,
 /// its plant ID equals `CX-012`'s plant ID; on mismatch returns an error naming both.
 fn verify_cx012_instance_plant(cxs: &Counterexamples) -> Result<(), String> {
@@ -488,11 +516,23 @@ fn catalogue_has_cx_001_to_015() {
         "expected duplicate id error, got {dup_err}"
     );
 
+    let mut ooo_rows = rows.clone();
+    ooo_rows[1].id = "CX-099".to_owned();
+    let ooo_raw = serialize_counterexamples_file(&ooo_rows);
+    let ooo_err = Counterexamples::parse_str(&ooo_raw, COUNTEREXAMPLES_PATH)
+        .expect_err("out-of-order renumbered CX-002 -> CX-099 must fail load");
+    assert!(
+        ooo_err.to_string().contains("out-of-order"),
+        "expected out-of-order error, got {ooo_err}"
+    );
+
     let mut renum_rows = rows;
-    renum_rows[1].id = "CX-099".to_owned();
+    let mut moved = renum_rows.remove(1);
+    moved.id = "CX-099".to_owned();
+    renum_rows.push(moved);
     let renum_raw = serialize_counterexamples_file(&renum_rows);
     let renum_cxs = Counterexamples::parse_str(&renum_raw, COUNTEREXAMPLES_PATH)
-        .expect("parse renumbered rows");
+        .expect("parse sorted renumbered rows");
     let renum_errs =
         validate_cx(&renum_cxs, &sub_opts).expect_err("renumbered CX-002 -> CX-099 must fail");
     assert!(
@@ -776,7 +816,7 @@ fn cx012_fixture_arithmetic() {
     // Exact rational verification of N22c-27 pre-slip aliasing kinematics:
     // v0 = 2.0 m/s, a_cmd = 5.0 m/s^2, s_line = 0.45 m, g = 9.81 m/s^2.
     let v0 = q_int(2);
-    let v0_sq = v0.mul(&v0); // 4
+    let v0_sq = q_mul(&v0, &v0); // 4
     let a_cmd = q_int(5);
     let s_line = r(9, 20); // 0.45 m
     let g = r(981, 100); // 9.81 m/s^2
@@ -784,9 +824,9 @@ fn cx012_fixture_arithmetic() {
 
     // High-friction world: mu = 0.8 => mu*g = 7.848 >= a_cmd = 5.0, so braking decel is 5.0 m/s^2.
     let mu_hi = r(4, 5);
-    let mu_hi_g = mu_hi.mul(&g); // 1962/250 = 7.848
+    let mu_hi_g = q_mul(&mu_hi, &g); // 1962/250 = 7.848
     assert!(mu_hi_g >= a_cmd);
-    let s_stop_hi = v0_sq.div(&two.mul(&a_cmd)).expect("hi stop distance");
+    let s_stop_hi = q_div(&v0_sq, &q_mul(&two, &a_cmd));
     assert_eq!(s_stop_hi, r(2, 5)); // 0.40 m exactly
     assert!(
         s_stop_hi < s_line,
@@ -795,22 +835,23 @@ fn cx012_fixture_arithmetic() {
 
     // Low-friction world: mu = 0.3 => a_lo = 0.3 * 9.81 = 2943/1000 = 2.943 m/s^2 < 5.0.
     let mu_lo = r(3, 10);
-    let a_lo = mu_lo.mul(&g); // 2943/1000
+    let a_lo = q_mul(&mu_lo, &g); // 2943/1000
     assert_eq!(a_lo, r(2943, 1000));
     assert!(a_lo < a_cmd);
 
     // Speed squared at the line s = 0.45 m: v_line^2 = 4 - 2 * 2.943 * 0.45 = 13513/10000.
-    let v_line_sq = v0_sq.sub(&two.mul(&a_lo).mul(&s_line));
+    let two_a_lo = q_mul(&two, &a_lo);
+    let v_line_sq = q_sub(&v0_sq, &q_mul(&two_a_lo, &s_line));
     assert_eq!(v_line_sq, r(13_513, 10_000));
 
     // Remaining stopping distance beyond the line: v_line^2 / (2 * a_lo) = 13513 / 58860 m.
-    let s_beyond = v_line_sq.div(&two.mul(&a_lo)).expect("beyond distance");
+    let s_beyond = q_div(&v_line_sq, &two_a_lo);
     assert_eq!(s_beyond, r(13_513, 58_860));
     assert_eq!(format_decimal_rounded(&s_beyond, 4), "0.2296");
 
     // Total low-friction stopping distance = s_line + s_beyond = 4 / 5.886 = 2000/2943 m.
-    let s_total_lo = v0_sq.div(&two.mul(&a_lo)).expect("total lo stop");
-    assert_eq!(s_line.add(&s_beyond), s_total_lo);
+    let s_total_lo = q_div(&v0_sq, &two_a_lo);
+    assert_eq!(q_add(&s_line, &s_beyond), s_total_lo);
 
     // Floating-point square root confirms speed at the line matches printed 1.162 m/s.
     let v_line = (13_513.0_f64 / 10_000.0_f64).sqrt();
@@ -829,7 +870,7 @@ fn cx012_fixture_arithmetic() {
 fn midpoint_arithmetic() {
     // Positive-x foot pair carries F_pos(e, W) = W * (1 + e) / 2 against a 1 N cap.
     let demand = |e: &frob_conformance::thesis::Q, w: &frob_conformance::thesis::Q| {
-        w.mul(&q_int(1).add(e)).div(&q_int(2)).expect("div by 2")
+        q_div(&q_mul(w, &q_add(&q_int(1), e)), &q_int(2))
     };
     let cap = q_int(1);
 
@@ -845,8 +886,8 @@ fn midpoint_arithmetic() {
     assert_eq!(f_b, r(19, 20)); // 0.95 N
     assert!(f_b <= cap);
 
-    let e_mid = e_a.add(&e_b).div(&q_int(2)).expect("e_mid"); // 9/20 = 0.45
-    let w_mid = w_a.add(&w_b).div(&q_int(2)).expect("w_mid"); // 29/20 = 1.45
+    let e_mid = q_div(&q_add(&e_a, &e_b), &q_int(2)); // 9/20 = 0.45
+    let w_mid = q_div(&q_add(&w_a, &w_b), &q_int(2)); // 29/20 = 1.45
     assert_eq!(e_mid, r(9, 20));
     assert_eq!(w_mid, r(29, 20));
 
@@ -866,8 +907,8 @@ fn late_packet_prefix_is_inconsistent() {
         let mut x = q_int(0);
         let mut v = q_int(0);
         for uk in &u {
-            x = x.add(&v);
-            v = v.add(&gq.mul(uk));
+            x = q_add(&x, &v);
+            v = q_add(&v, &q_mul(&gq, uk));
         }
         (x, v)
     };
@@ -882,7 +923,7 @@ fn late_packet_prefix_is_inconsistent() {
     // g = 1 demands 2*u1 + u2 = 1; g = 2 demands 2*u1 + u2 = 1/2.
     let req_g1 = q_int(1);
     let req_g2 = r(1, 2);
-    let gap = req_g1.sub(&req_g2);
+    let gap = q_sub(&req_g1, &req_g2);
     assert_eq!(gap, r(1, 2));
     assert_ne!(req_g1, req_g2);
 
@@ -890,11 +931,11 @@ fn late_packet_prefix_is_inconsistent() {
     // by >= 1/2 in its linear prefix invariant 2*u1 + u2.
     for num1 in -4..=4i64 {
         for num2 in -4..=4i64 {
-            let prefix = q_int(2).mul(&r(num1, 4)).add(&r(num2, 4));
-            let err1 = prefix.sub(&req_g1).abs();
-            let err2 = prefix.sub(&req_g2).abs();
+            let prefix = q_add(&q_mul(&q_int(2), &r(num1, 4)), &r(num2, 4));
+            let err1 = q_sub(&prefix, &req_g1).abs();
+            let err2 = q_sub(&prefix, &req_g2).abs();
             assert!(
-                err1.add(&err2) >= gap,
+                q_add(&err1, &err2) >= gap,
                 "triangle inequality forbids satisfying both g=1 and g=2 simultaneously"
             );
         }
@@ -945,12 +986,12 @@ fn late_packet_prefix_is_inconsistent() {
 fn pruning_times_speedup_is_20_not_50() {
     // 100 candidates of 10 s each = 1,000 s baseline.
     // Pruning removes 90 -> 10 survivors; survivors accelerate by 2x -> 10 * (10 / 2) = 50 s.
-    let baseline_s = q_int(100).mul(&q_int(10));
+    let baseline_s = q_mul(&q_int(100), &q_int(10));
     assert_eq!(baseline_s, q_int(1000));
-    let survivor_s = q_int(10).mul(&q_int(10).div(&q_int(2)).expect("10/2"));
+    let survivor_s = q_mul(&q_int(10), &q_div(&q_int(10), &q_int(2)));
     assert_eq!(survivor_s, q_int(50));
-    let true_composed = baseline_s.div(&survivor_s).expect("1000/50");
-    let naive_product = q_int(10).mul(&q_int(5));
+    let true_composed = q_div(&baseline_s, &survivor_s);
+    let naive_product = q_mul(&q_int(10), &q_int(5));
     assert_eq!(true_composed, q_int(20));
     assert_eq!(naive_product, q_int(50));
     assert_ne!(true_composed, naive_product);
@@ -1003,7 +1044,7 @@ fn pruning_times_speedup_is_20_not_50() {
         },
     ])
     .expect("valid composition");
-    assert_eq!(good_compose.ceiling, q_int(20));
+    assert_eq!(good_compose, q_int(20));
 
     // Live N10a-02 D-10 check catches nested/overlapping pruned work sets and passes disjoint ones.
     let d10_bad = check_factor_work_sets("CX-007-bad", &build_cx007_nested_factors());
@@ -1348,12 +1389,9 @@ fn cx_009_sampling_controller_cost_and_refusal() {
     );
 
     // 256 * 20 s = 5120 sim-s; policy at 1.3 s vs 4000x sampling controller = 5200 s = 86.7 min.
-    let sim_s = q_int(256).mul(&q_int(20));
+    let sim_s = q_mul(&q_int(256), &q_int(20));
     assert_eq!(sim_s, q_int(5120));
-    let sampling_minutes = r(13, 10)
-        .mul(&q_int(4000))
-        .div(&q_int(60))
-        .expect("minutes");
+    let sampling_minutes = q_div(&q_mul(&r(13, 10), &q_int(4000)), &q_int(60));
     assert_eq!(sampling_minutes, r(260, 3)); // 86.67 min
 }
 
@@ -1685,7 +1723,7 @@ fn e2e_part0_8_controls() {
                             measured_on_removed_work: false,
                         },
                     ])
-                    .is_ok_and(|res| res.ceiling == q_int(20));
+                    .is_ok_and(|res| res == q_int(20));
                     let planted_err = compose(&[
                         Lever {
                             name: "prune".to_owned(),

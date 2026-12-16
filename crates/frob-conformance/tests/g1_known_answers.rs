@@ -36,6 +36,8 @@ mod construction_mechanics;
 mod construction_missions;
 #[path = "support/construction_orbits.rs"]
 mod construction_orbits;
+#[path = "support/construction_scaling.rs"]
+mod construction_scaling;
 #[path = "support/ka_doctrine.rs"]
 pub mod ka_doctrine;
 
@@ -48,6 +50,7 @@ fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
         .and_then(construction_mechanics::extend)
         .and_then(construction_missions::extend)
         .and_then(construction_orbits::extend)
+        .and_then(construction_scaling::extend)
         .and_then(ka_doctrine::extend)
         .and_then(stance::extend)
         .and_then(adopted::extend)
@@ -60,14 +63,16 @@ fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
         .and_then(c14::extend)
         .and_then(c15::extend)
         .and_then(construction_mechanics::extend)
-        .and_then(construction_missions::extend)?;
+        .and_then(construction_missions::extend)
+        .and_then(construction_scaling::extend)?;
     let g2 = builtins::g2_table()
         .and_then(c14::extend)
         .and_then(ka_doctrine::extend)
         .and_then(stance::extend_parity)?;
     let g3 = builtins::g3_table()
         .and_then(c02::extend)
-        .and_then(construction_mechanics::extend)?;
+        .and_then(construction_mechanics::extend)
+        .and_then(construction_scaling::extend)?;
     Ok((
         g1,
         [g0, g2, g3, builtins::g4_table()?, builtins::g5_table()?],

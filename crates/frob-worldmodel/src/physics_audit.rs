@@ -572,8 +572,14 @@ mod tests {
                 t_s: 2.0,
             },
         ];
-        let err = audit_trajectory("overflow-stop", &huge_stop, &kin, 0.85, STANDARD_GRAVITY_MPS2)
-            .expect_err("overflowing stopping_distance_shortfall_m must error");
+        let err = audit_trajectory(
+            "overflow-stop",
+            &huge_stop,
+            &kin,
+            0.85,
+            STANDARD_GRAVITY_MPS2,
+        )
+        .expect_err("overflowing stopping_distance_shortfall_m must error");
         assert!(matches!(err, WorldModelError::PhysicsAuditInput { .. }));
     }
 }

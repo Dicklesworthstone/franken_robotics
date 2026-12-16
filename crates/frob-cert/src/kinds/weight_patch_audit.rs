@@ -603,10 +603,7 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
 }
 
 /// Independently verify a `weight-patch-audit` v1 payload in exact rational & interval arithmetic.
-pub fn verify_payload(
-    payload: &JsonValue,
-    limits: &Limits,
-) -> Result<AuditSummary, RuleRejection> {
+pub fn verify_payload(payload: &JsonValue, limits: &Limits) -> Result<AuditSummary, RuleRejection> {
     let path = "proof.payload";
     let max_bits = limits.max_bigint_bits.min(COMPILED_LIMITS.max_bigint_bits);
     closed(payload, PAYLOAD_KEYS, path)?;
@@ -922,7 +919,7 @@ pub fn verify_payload(
             "replay_evidence_digest matches missing-replay sentinel",
         ));
     }
-    let replay_max_abs_diff = req_rational(payload, "replay_max_abs_diff", path)?;
+    let replay_max_abs_diff = req_rational(payload, "replay_max_abs_diff", path, max_bits)?;
     if replay_max_abs_diff != Rational::zero() {
         return Err(fail(
             "proof.payload.replay_max_abs_diff",

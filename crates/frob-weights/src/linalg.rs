@@ -816,7 +816,10 @@ mod tests {
 
         // Matrix whose true singular value overflows f64 must return NonFinite, not Ok(inf).
         let huge = Matrix::from_vec(2, 2, vec![1e308, 1e308, 1e308, 1e308]).unwrap();
-        assert!(matches!(thin_svd(&huge), Err(WeightsError::NonFinite { .. })));
+        assert!(matches!(
+            thin_svd(&huge),
+            Err(WeightsError::NonFinite { .. })
+        ));
     }
 
     #[test]

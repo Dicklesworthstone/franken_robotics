@@ -1275,10 +1275,7 @@ fn rational_exceeding_bigint_bit_limit_rejects_with_limits_exceeded() {
     obj_set(
         obj_get_mut(obj_get_mut(&mut doc, "domain"), "cell"),
         "lo",
-        JsonValue::Arr(vec![
-            JsonValue::Str(huge_num),
-            JsonValue::Str("1".into()),
-        ]),
+        JsonValue::Arr(vec![JsonValue::Str(huge_num), JsonValue::Str("1".into())]),
     );
     let bytes = recompute_single_merkle_and_serialize(&mut doc);
     let err = validate_bundle_bytes(&bytes, None, &COMPILED_LIMITS).unwrap_err();

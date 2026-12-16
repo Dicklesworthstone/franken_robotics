@@ -328,7 +328,7 @@ function armChestClearance(id: string) {
   };
 }
 let readArmClearance: ReturnType<typeof armChestClearance> | undefined;
-const boardTrip = {worker: "", opposedAtSink: false, carriedTicks: 0, opposedTicks: 0, travelM: 0, departureGapM: 0,
+const boardTrip = {worker: "", loadedKg: 0, opposedAtSink: false, carriedTicks: 0, opposedTicks: 0, travelM: 0, departureGapM: 0,
   minKnifeGapM: Infinity, minKnifeStandGapM: Infinity, peakPadCompressionM: 0,
   cook: null as null | {preset: string; torsoTicks: number; minTorsoGapM: number},
   support: null as RestingSupport | null};
@@ -578,6 +578,9 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     }
     assert(contacts.world.restingSupport("produce", null, "fx_" + stations.sink.fixture.replaceAll("-", "_"), .002, .88));
     boardTrip.worker = worker;
+    const load = props.loadFor(batch, worker);
+    assert(load && load.kg > 0, "Missing washed tray load at the sink");
+    boardTrip.loadedKg = load.kg;
     boardTrip.opposedAtSink = contacts.grasp.opposedPinch(worker, "produce", cadFleet);
     assert(boardTrip.opposedAtSink, "Both original fingers must take the washed tray before it leaves the sink");
     sinkSource = produce.getWorldPosition(new Vector3());
@@ -813,6 +816,10 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     const held = contacts.last?.agents.get(boardTrip.worker)?.carried.produce;
     if (held) {
       boardTrip.carriedTicks++;
+      if (values.job === "board" && !boardTrip.cook) {
+        const carrier = packet.robots.find(r => r.id === boardTrip.worker);
+        assert.equal(carrier?.payload?.mass_kg, boardTrip.loadedKg, `Washed tray load changed at tick ${packet.tick}`);
+      }
       const pads = contacts.grasp.pinchWitnesses(boardTrip.worker, "produce", cadFleet, GRASP_SURFACE_TOLERANCE_M);
       if (pads) {
         boardTrip.opposedTicks++;
@@ -1286,6 +1293,13 @@ if (values["check-torso-clearance"]) {
 }
 if (values.job) assert(witnessed, "No witnessed completion of " + values.job);
 if (checkBoard) {
+  if (values.job === "board" && recorder) {
+    const world = recorder.report();
+    assert.equal(world.falls.length, 0, "A robot fell before the board hand cleared");
+    assert.equal(world.qpFailures.total, 0, "Controller failed during the board run");
+    assert.equal(world.narrowphaseErrors.total, 0, "Contact solver failed during the board run");
+    assert(!final.pickupHandoffs.some(h => h.job === "board"), "The assigned carrier must finish the board run");
+  }
   assert(boardTrip.opposedAtSink && boardTrip.carriedTicks > 30 && boardTrip.travelM > 2 &&
     boardTrip.support && boardTrip.departureGapM > 0);
   assert.equal(boardTrip.opposedTicks, boardTrip.carriedTicks, "Both pads must oppose the same original bar throughout the carry");

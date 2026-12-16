@@ -220,6 +220,8 @@ export interface WorldDiagnostics {
 
 /** What the fleet controller needs of the world, in the page or behind a worker (`world_worker.ts`). */
 export interface WorldPhysics {
+  /** A read after step returns that step's pose and support forces, with no ticks in flight. */
+  readonly synchronousReadback?: boolean;
   /** Older packaged modules only know fixed fixture boxes. */
   readonly movingBoxSupport?: boolean;
   readonly builds: number;
@@ -343,6 +345,7 @@ function addFixture(w: KitchenWorldHandle, b: WorldBox) {
 const NO_BUMP: BumperTick = { forceN: 0, point: null, link: null, with: null, lastN: 0, impulseNs: 0, substepS: 0 };
 
 export class WorldFleet implements WorldPhysics {
+  readonly synchronousReadback = true;
   private world: KitchenWorldHandle | null = null;
   private members = new Map<string, Member>();
   private key = "";

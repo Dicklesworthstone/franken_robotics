@@ -3618,7 +3618,10 @@ export class MealWorkcell {
       const load = this.props.loadFor(b, r.id), vis = this.options.cadFleet.visuals.get(r.id);
       if (load && vis) {
         const offset = vis.container.worldToLocal(load.centre);
-        this.options.controller.setPayload(r.id, load.kg, [offset.x, -offset.z, offset.y]);
+        // The washed tray stays at arm's length over both the drainboard and
+        // the prep table. Counterbalance it while planting the feet.
+        const counterbalance = b.assignments.get(r.id)?.id === "board";
+        this.options.controller.setPayload(r.id, load.kg, [offset.x, -offset.z, offset.y], counterbalance);
       } else this.options.controller.setPayload(r.id, 0);
     }
     for (const w of members) this.direct(w, b.assignments.get(w.id));

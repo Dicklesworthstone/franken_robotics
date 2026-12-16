@@ -108,13 +108,16 @@ export function quadArmFolded(angles: Readonly<Record<string, number>> | undefin
 /** At a loaded dock the balancing step can swing the free fingers into the thigh.
  * Keep that shoulder at the figure's idle roll through the world's rate-limited
  * posture motor. Leave the working arm and any two-handed command untouched. */
-export function optimusDockPosture(work: Record<string, number> | null, loadKg: number) {
+export function optimusDockPosture(work: Record<string, number> | null, loadKg: number, counterbalance = false) {
   if (!work || !(loadKg > 0)) return work;
   const left = work["left.shoulder.roll"] !== undefined, right = work["right.shoulder.roll"] !== undefined;
   if (left === right) return work;
   const free = left ? "right" : "left";
   if (Object.keys(work).some(name => name.startsWith(free + "."))) return work;
-  return {...work, [free + ".shoulder.roll"]: left ? -.09 : .09};
+  // At a long reach the forward catch step can drive the free thumb into
+  // the table. Swing back to the rear limit of the normal walking arc.
+  return {...work, [free + ".shoulder.roll"]: left ? -.09 : .09,
+    ...(counterbalance && {[free + ".shoulder.pitch"]: -.24})};
 }
 
 /** How near a precise dock, and how nearly facing it, a humanoid in the world stops walking and steps each foot onto its
@@ -835,7 +838,7 @@ interface InternalRobot {
   legContactRelief: LegContactRelief | undefined;
   /** Body-frame [vx, vy] unwind when a world robot coasted past its contact-accepted pose and is commanded to retreat. */
   worldCoastUnwind: readonly [number, number] | undefined;
-  payload: { mass_kg: number; offset_body_m: Vec3 } | undefined;
+  payload: { mass_kg: number; offset_body_m: Vec3; counterbalance?: boolean } | undefined;
   mission_leg: string;
   joints: RobotPacket["joints"];
   lie_control: RobotPacket["lie_control"];
@@ -1824,13 +1827,13 @@ export class CommissaryFleetController {
   }
 
   /** Attach a point load at measured chassis-local forward, left and height coordinates, in metres. */
-  setPayload(robotId: string, kg: number, bodyOffset: Vec3 = [0, 0, 0]): void {
+  setPayload(robotId: string, kg: number, bodyOffset: Vec3 = [0, 0, 0], counterbalance = false): void {
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) throw new Error(`unknown robot ${robotId}`);
     if (!Number.isFinite(kg) || kg < 0 || bodyOffset.length !== 3 || !bodyOffset.every(Number.isFinite)) {
       throw new Error("payload requires a nonnegative mass and three finite body coordinates");
     }
-    robot.payload = kg > 0 ? { mass_kg: kg, offset_body_m: [...bodyOffset] } : undefined;
+    robot.payload = kg > 0 ? { mass_kg: kg, offset_body_m: [...bodyOffset], ...(counterbalance && {counterbalance}) } : undefined;
   }
 
   /** The scene may limit each proposed body motion to its continuous, collision-free fraction. */
@@ -3012,7 +3015,11 @@ export class CommissaryFleetController {
       return out;
     }
     const work = this.armPosture?.(robot.id) ?? null;
-    return robot.archetype_id === "optimus" && docking ? optimusDockPosture(work, robot.payload?.mass_kg ?? 0) : work;
+    // The swing must end with the last planted step. With a stale dock pose
+    // it continues into the knee bend and pins the tray on the rinse supply.
+    const balance = fleet.synchronousReadback === true && robot.payload?.counterbalance;
+    return robot.archetype_id === "optimus" && docking
+      ? optimusDockPosture(work, robot.payload?.mass_kg ?? 0, balance) : work;
   }
 
   snapshot(obstacles = this.activeObstacles()): FleetPacket {

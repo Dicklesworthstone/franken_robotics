@@ -97,6 +97,7 @@ export class DelayedWorldPhysics implements WorldPhysics {
   }
 
   get movingBoxSupport() { return this.inner.movingBoxSupport ?? false; }
+  get synchronousReadback() { return this.delay === 0 && this.inner.synchronousReadback === true; }
 
   read(id: string): WorldRobotReading | null {
     if (!this.inner.has(id)) return null;

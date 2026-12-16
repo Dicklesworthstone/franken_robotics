@@ -919,8 +919,11 @@ test("the free shoulder clears the measured index and hip without overwriting a 
   expect(optimusDockPosture({"right.shoulder.roll": .07}, 2)!["left.shoulder.roll"]).toBe(rest["left.shoulder.roll"]);
   for (const other of [null, {"waist.pitch": .03}, {...work, "right.elbow": .1}, {...work, "right.shoulder.roll": .02}]) {
     expect(optimusDockPosture(other, 2)).toBe(other);
+    expect(optimusDockPosture(other, 2, true)).toBe(other);
   }
   expect(optimusDockPosture(work, 0)).toBe(work);
+  expect(optimusDockPosture(work, 0, true)).toBe(work);
+  expect(command["right.shoulder.pitch"]).toBeUndefined();
 });
 
 test("Optimus seats both pads on the cooler bar with one tick of world readback delay", async () => {
@@ -2279,10 +2282,11 @@ test("the loaded board approach keeps its precision dock clear on both sides of 
   const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
   bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
   const fixtures = await asset("world/fixture_twins.json").json();
-  const {cell, controller, id, dt, frame} = await fittedWashedTray(32, .50);
+  const {cell, controller, id, dt, frame, cadFleet} = await fittedWashedTray(32, .50);
   const robot = controller.robots[0]!;
   const fleet = new WorldFleet(bindings, worldRobotModels(), fixtures);
   controller.useWorldPhysics(fleet);
+  controller.armPosture = worker => cadFleet.workArmAngles(worker);
   try {
     fleet.sync([{id, archetype: robot.archetype_id, x: robot.pose.t[0], y: robot.pose.t[1], yaw: robot.yaw_rad}], []);
     expect(fleet.has(id)).toBe(true);
@@ -2290,6 +2294,37 @@ test("the loaded board approach keeps its precision dock clear on both sides of 
     const task = robot.task!;
     expect(task.toleranceM, robot.goal_waypoint).toBe(.008);
     const face = controller.map.static_aabbs.find(b => b.id === "preptable-prep-3")!.min_m[1];
+    // At the last step the empty thumb can meet the front of the steel
+    // before the knees finish rising. Only draw back the free shoulder.
+    expect(robot.payload?.mass_kg).toBeCloseTo(2.16551816495, 8);
+    const work = cadFleet.workArmAngles(id)!;
+    const walk = controller["worldArmPosture"](robot, fleet, false, true)!;
+    const dock = controller["worldArmPosture"](robot, fleet, true, false)!;
+    expect(walk).toEqual(work);
+    expect(dock).toMatchObject(work);
+    expect(dock["right.shoulder.pitch"]).toBeLessThan(0);
+    for (const delay of [0, 1, 2]) {
+      const feedback = new DelayedWorldPhysics(fleet, delay);
+      const planted = controller["worldArmPosture"](robot, feedback, true, false)!;
+      expect(planted).toMatchObject(work);
+      expect(planted["right.shoulder.roll"]).toBe(dock["right.shoulder.roll"]);
+      expect(planted["right.shoulder.pitch"]).toBe(delay ? undefined : dock["right.shoulder.pitch"]);
+    }
+    const thumbGap = (pitch: number) => {
+      // The pelvis at the first thumb impact in the zero-delay supply run.
+      const r = controller.snapshot().robots[0]!;
+      r.pose_blender_m.x = 1.844;
+      r.pose_blender_m.y = 13.348;
+      r.pose_blender_m.yaw = Math.PI / 2;
+      r.joints = {...r.joints, physics: "frankensim-world", world_root: [0, 0, .908],
+        leg_angles_rad: {...dock, "right.shoulder.pitch": pitch}};
+      cadFleet.sync([r], id, null, false);
+      cadFleet.group.updateMatrixWorld(true);
+      const thumb = cadFleet.visuals.get(id)!.posed.find(p => p.link.name === "right.hand.thumb.cmc")!;
+      return face + new Box3().setFromObject(thumb.node, true).min.z;
+    };
+    expect(thumbGap(.24)).toBeLessThan(0);
+    expect(thumbGap(dock["right.shoulder.pitch"]!)).toBeGreaterThan(0);
     const body = ARCHETYPE_CATALOG.optimus!;
     for (const yaw of [task.dockYaw - .035, task.dockYaw + .035]) {
       const front = robot.goal_pos_m[1] + task.toleranceM +

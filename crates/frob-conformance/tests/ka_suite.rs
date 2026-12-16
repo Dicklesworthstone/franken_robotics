@@ -892,11 +892,31 @@ fn suite_ka_ids_append_only() {
     let ws = workspace_root();
     let (prev, _) = load_live(&ws);
 
-    // Planted diff that renumbers KA-770 to KA-781 (removing KA-770 and reusing the case elsewhere).
-    let raw_live = fs::read_to_string(ws.join(KNOWN_ANSWERS_PATH)).expect("read live toml");
-    let renumbered = raw_live.replacen("id = \"KA-770\"", "id = \"KA-781\"", 1);
-    assert_ne!(renumbered, raw_live, "KA-770 replacement must match");
-    let next = KnownAnswers::parse_str(&renumbered, "renumbered-770.toml").expect("parse");
+    // Planted diff that renumbers KA-770 to a fresh post-plan-time ID at the tail (keeping all
+    // plan-time IDs strictly ascending so the parser and order check pass and the append-only
+    // history guard itself refuses the removal of KA-770).
+    let max_num = prev
+        .all()
+        .iter()
+        .filter_map(|r| r.id.strip_prefix("KA-").and_then(|s| s.parse::<u64>().ok()))
+        .max()
+        .unwrap_or(835);
+    let fresh_id = format!("KA-{}", max_num.max(835) + 1);
+    let mut renumbered_rows: Vec<Row> = Vec::with_capacity(prev.all().len());
+    let mut moved: Option<Row> = None;
+    for row in prev.all() {
+        if row.id == "KA-770" {
+            let mut cloned = row.clone();
+            cloned.id = fresh_id.clone();
+            moved = Some(cloned);
+        } else {
+            renumbered_rows.push(row.clone());
+        }
+    }
+    renumbered_rows.push(moved.expect("KA-770 must exist in live registry"));
+    let raw_renumbered = frob_conformance::known_answers::format_registry_toml(&renumbered_rows);
+    let next = KnownAnswers::parse_str(&raw_renumbered, "renumbered-770.toml")
+        .expect("renumbered copy with tail post-plan-time id parses cleanly");
     let err = validate_ids_and_history(Some(prev.all()), next.all(), "renumbered-770.toml", false)
         .expect_err("renumbering KA-770 must fail append-only history check");
     assert_eq!(err.reason, Some(HarnessReason::Removed), "{err}");
@@ -929,13 +949,37 @@ fn suite_ka_metamorphic_reorder_invariance() {
     let ws = workspace_root();
     let (ka, report_a) = load_live(&ws);
 
-    // Reverse the 14 suite rows within a synthetic copy and validate with contiguity disabled.
-    let mut reversed: Vec<Row> = suite_rows(&ka).into_iter().cloned().collect();
-    reversed.reverse();
+    // Confirm plan-time ascending ID order is enforced on numbered plan-time rows (<= KA-835).
+    let mut reversed_numbered: Vec<Row> = suite_rows(&ka).into_iter().cloned().collect();
+    reversed_numbered.reverse();
     let mut opts = ValidationOptions::for_root(&ws);
     opts.check_second_files = false;
     opts.check_contiguity = false;
-    let raw_rev = frob_conformance::known_answers::format_registry_toml(&reversed);
+    let raw_rev_numbered =
+        frob_conformance::known_answers::format_registry_toml(&reversed_numbered);
+    let order_err = parse_and_validate(raw_rev_numbered.as_bytes(), &opts)
+        .expect_err("reversing numbered plan-time rows must be refused as out-of-order");
+    assert!(
+        order_err.reason == Some(HarnessReason::OutOfOrder)
+            || order_err.to_string().contains("out of order")
+            || order_err.to_string().contains("out-of-order"),
+        "expected out-of-order refusal on reversed plan-time rows, got: {order_err}"
+    );
+
+    // Reorder the 14 suite rows in reverse using the late-row slug form (`id = ""`, `slug = "KA-7XX"`),
+    // which is exempt from plan-time ID ordering while keeping identical derivation `serves_row`,
+    // tolerance, control, tier, sites, reread, and conditional evaluation.
+    let mut reversed_slugged: Vec<Row> = suite_rows(&ka)
+        .into_iter()
+        .map(|row| {
+            let mut r = row.clone();
+            r.slug = r.id.clone();
+            r.id.clear();
+            r
+        })
+        .collect();
+    reversed_slugged.reverse();
+    let raw_rev = frob_conformance::known_answers::format_registry_toml(&reversed_slugged);
     let (_, report_b) = parse_and_validate(raw_rev.as_bytes(), &opts)
         .expect("reordered suite rows validate cleanly");
 
@@ -955,6 +999,16 @@ fn suite_ka_metamorphic_reorder_invariance() {
         assert_eq!(
             ra.tier, rb.tier,
             "{} tier must be invariant under row reordering",
+            exp.id
+        );
+        assert_eq!(
+            ra.unreconciled, rb.unreconciled,
+            "{} unreconciled flag must be invariant under row reordering",
+            exp.id
+        );
+        assert_eq!(
+            ra.flags, rb.flags,
+            "{} flags must be invariant under row reordering",
             exp.id
         );
     }

@@ -1131,7 +1131,9 @@ mod tests {
             for &(ka_id, _, expected_m) in GAUNT_11_ADOPTED_ROWS {
                 let marker = format!("id = \"{ka_id}\"");
                 if let Some(pos) = ka_text.find(&marker) {
-                    let slice = &ka_text[pos..ka_text.len().min(pos + 600)];
+                    // The row runs to the next table header, however long its text fields are.
+                    let rest = &ka_text[pos..];
+                    let slice = rest.find("\n[[").map_or(rest, |end| &rest[..end]);
                     assert!(
                         slice.contains(&format!("due = \"{expected_m}\""))
                             || slice.contains(&format!("milestone = \"{expected_m}\"")),

@@ -37,7 +37,7 @@ use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::reasons::HarnessReason;
 use frob_core::testkit::registry::{
     COUNTEREXAMPLES_PATH, ControlKind, ControlState, Controls, Counterexamples, KNOWN_ANSWERS_PATH,
-    PlanCase,
+    PlanCase, RELATIONS_PATH,
 };
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -343,6 +343,7 @@ fn copy_registry_tree(ws: &Path, dst: &Path) {
         RULE_GATES_PATH,
         SEED_MAP_PATH,
         SEED_FINDINGS_PATH,
+        RELATIONS_PATH,
     ] {
         let src = ws.join(rel);
         if src.is_file() {
@@ -355,6 +356,16 @@ fn copy_registry_tree(ws: &Path, dst: &Path) {
             &pilots,
             &dst.join("crates/frob-conformance/registry/pilots.toml"),
         );
+    }
+    // The pilot register refuses to load when a result's committed receipt is absent, so the
+    // copy carries the receipts its results name.
+    if let Ok(entries) = fs::read_dir(ws.join("receipts/pilots")) {
+        for entry in entries.flatten() {
+            let src = entry.path();
+            if src.extension().is_some_and(|ext| ext == "json") {
+                copy_file(&src, &dst.join("receipts/pilots").join(entry.file_name()));
+            }
+        }
     }
 }
 
@@ -1117,7 +1128,15 @@ fn sibling_numbers_have_rerun() {
     // Setting `rerun = true` WITHOUT `rerun_receipt` must fail with FactWithoutRerun.
     let ledger = AllocationLedger::load(&tmp).expect("load scratch allocations");
     let raw = fs::read_to_string(tmp.join(COUNTEREXAMPLES_PATH)).expect("read scratch cxs");
-    let bad_rerun = raw.replacen("rerun = false", "rerun = true", 1);
+    // CX-352's own `rerun = false`, not the catalogue's first (CX-017's, which cites a pilot).
+    let at = raw
+        .find("id = \"CX-352\"")
+        .expect("CX-352 in the scratch catalogue");
+    let bad_rerun = format!(
+        "{}{}",
+        &raw[..at],
+        raw[at..].replacen("rerun = false", "rerun = true", 1)
+    );
     let parsed_bad = Counterexamples::parse_str(&bad_rerun, COUNTEREXAMPLES_PATH).expect("parse");
     let mut opts_bad = CxValidationOptions::for_root(&tmp);
     opts_bad.allocations = Some(&ledger);
@@ -1139,10 +1158,14 @@ fn sibling_numbers_have_rerun() {
         "{\"bead\":\"BD-033\",\"gate\":\"INT-FSIM-05\",\"zero_translation_reproduces\":true}\n",
     )
     .expect("write receipt");
-    let good_rerun = raw.replacen(
-        "rerun = false",
-        &format!("rerun = true\nrerun_receipt = \"{receipt_rel}\""),
-        1,
+    let good_rerun = format!(
+        "{}{}",
+        &raw[..at],
+        raw[at..].replacen(
+            "rerun = false",
+            &format!("rerun = true\nrerun_receipt = \"{receipt_rel}\""),
+            1,
+        )
     );
     fs::write(tmp.join(COUNTEREXAMPLES_PATH), good_rerun).expect("write rerun=true cxs");
     let _ = seed_tree(&tmp, None).expect("re-seed after rerun receipt");

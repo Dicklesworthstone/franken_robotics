@@ -53,3 +53,580 @@ rerun = false
 rerun_receipt = ""
 control_kind = "planted-input"
 plant = "N10a-06:authority-note-and-controller-information"
+
+[[cx]]
+id = "CX-116"
+shortcut = "Infer the coadjoint sign from conservation of kinetic energy"
+case = "For inertia diag(1,2,3), ω=(1,1,0), π=(1,2,0), the body rate π×ω=(0,0,-1) becomes (0,0,+1). The spatial rate π̇+ω×π changes from zero to (0,0,2). The energy check stays green since ω·π̇=0 for both signs."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Distinguish the group inverse transpose from the infinitesimal transpose and check spatial momentum."
+rule_ids = ["GATE-MARROW-01", "GATE-MARROW-04", "ADR-MARROW-05"]
+defined_in = "§13.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N13-18:M1"
+due = "M1"
+
+[[cx]]
+id = "CX-117"
+shortcut = "Read point velocities from the lower rows of the space screw Jacobian"
+case = "At (0,π/2) on a 0.4 m + 0.3 m planar arm, J=[[-0.3,-0.3],[0.4,0]] m/rad and F=(10,0) N give (-3,-3) N m. Lower rows give (0,0). Reversing the wrench map in M3 instead gives (+3,+3)."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Translate the twist to the point of application and preserve power in the dual wrench map."
+rule_ids = ["GATE-MARROW-01"]
+defined_in = "§13.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "BD-047:cx-117"
+due = "M1"
+
+[[cx]]
+id = "CX-118"
+shortcut = "Tie policy weights under every mechanical symmetry"
+case = "The two mirrors of a quadruped generate four mechanical symmetries. The forward lidar preserves only identity and the left-right mirror. Returning the mechanical group gives order 4 instead of 2."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Restrict tying to the observation group and refuse a larger declaration with FROB-REF-109."
+rule_ids = ["GATE-MARROW-03", "ADR-MARROW-06", "PO-MARROW-04", "FROB-REF-109"]
+defined_in = "§13.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N13-16:cx-118"
+due = "M3"
+
+[[cx]]
+id = "CX-119"
+shortcut = "Declare infeasibility after a search over tied deterministic policies"
+case = "Two identical open latches require exactly one close. Both fixed actions fail. The uniform draw over (1,0) and (0,1) is equivariant in law and always succeeds. Report 'tied deterministic class excluded'. A verdict of 'infeasible' is wrong."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Expose fixed subspaces and limit exclusions to the policy class searched."
+rule_ids = ["GATE-MARROW-03"]
+defined_in = "§13.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [{ id = "N13-16:cx-119", fixture = "fixtures/gauntlet/cx119_two_latches.toml" }]
+due = "M3"
+
+[[cx]]
+id = "CX-120"
+shortcut = "Use a symmetry of the world distribution inside each world"
+case = "Slip coefficients (0.1,0.8) and (0.8,0.1) have equal weight. Each world has a trivial stabilizer of order 1. Reducing either under the full observation group of order 2 merges unlike contacts."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Use only the stabilizer of the particular context for reduction within a world."
+rule_ids = ["GATE-MARROW-03"]
+defined_in = "§13.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = [{ id = "N13-16:cx-120", fixture = "fixtures/gauntlet/cx120_one_sided_patch.toml" }]
+due = "M3"
+
+[[cx]]
+id = "CX-121"
+shortcut = "Infer mechanical symmetry from the encoder permutation alone"
+case = "Change one of four rubber soles to felt. The left-right permutation still pairs all four encoders but the mirror must leave the mechanical group with the interface card as first mismatch."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Mechanical symmetries must preserve contact laws and interface cards."
+rule_ids = ["GATE-MARROW-03"]
+defined_in = "§13.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [{ id = "N13-15:cx-121", fixture = "fixtures/gauntlet/cx121_sole_material.toml" }]
+due = "M3"
+
+[[cx]]
+id = "CX-122"
+shortcut = "Give every irreducible block one real scalar per pair of copies"
+case = "For C₃ on three legs the Reynolds rank is 3 (1 real + 2 complex components). Counting the complex block as real gives 2, the D₃ rank, losing the circulant (y-z,z-x,x-y)."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Check the real and complex block types against the Reynolds projection."
+rule_ids = ["GATE-MARROW-04", "GATE-MARROW-02", "ADR-MARROW-07", "PO-MARROW-05"]
+defined_in = "§13.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N13-14:cx-122"
+due = "M4"
+
+[[cx]]
+id = "CX-123"
+shortcut = "Use unguarded single precision to choose a discrete branch"
+case = "For binary32 (0.3,0.4,0.5), rounded x²+y² equals z². Plain reports inside. The exact residual of the stored inputs is +13421773 × 2^-50 (about 1.19 × 10^-8), hence outside."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Use a guarded predicate with exact integer fallback whenever the arms differ."
+rule_ids = ["GATE-MARROW-05", "GATE-MARROW-01", "ADR-MARROW-08"]
+defined_in = "§13.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N13-10:cx-123"
+due = "M2"
+
+[[cx]]
+id = "CX-124"
+shortcut = "Mirror a revolute axis as a polar vector and keep the joint coordinate"
+case = "For the y mirror and z hinge, det(P) P a = -z. Writing P a = +z requires sign -1, limits [-2,5] become [-5,2], encoder and gear signs reverse. Keeping +1 breaks the joint law independently of M4."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Keep the reflection determinant explicit and transform axial vectors with parity."
+rule_ids = ["GATE-MARROW-01", "GATE-MARROW-04", "ADR-MARROW-09"]
+defined_in = "§13.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N13-02:cx-124"
+due = "M1"
+
+[[cx]]
+id = "CX-401"
+shortcut = "Average the per-family ratios"
+case = "The six-family card: mean of 6, 7, 6.857, 7.714, 0.8125, 9 is 6.23; truth 2.647"
+numeric = true
+plan_case = "numbers"
+rule = "The estimate is a ratio of sums over pairs"
+rule_ids = ["GATE-TENFOLD-03"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N39a-27:avg_ratios", target = "frob-conformance::tenfold::scorer::ratio_of_sums", defect = "Average the per-family ratios instead of computing the ratio of sums over pairs", expect = "six-family card returns mean-of-ratios 6.23 instead of truth 2.647 (fail ratio_of_sums)", gates = ["GATE-TENFOLD-03"], feature = "avg_ratios" },
+]
+due = "M3"
+slug = "TF-CX-01"
+[[cx]]
+id = "CX-402"
+shortcut = "Drop the run that never finished"
+case = "The same card without family 5: 42,300 ÷ 6,000 = 7.05; truth 2.647"
+numeric = true
+plan_case = "numbers"
+rule = "No run is dropped; a censored run contributes H (INV-TENFOLD-05)"
+rule_ids = ["GATE-TENFOLD-03", "INV-TENFOLD-05"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N39a-27:drop_censored", target = "frob-conformance::tenfold::scorer::censored_horizon", defect = "Drop censored runs that never finished instead of charging horizon H (INV-TENFOLD-05)", expect = "dropping family 5 returns 42,300 / 6,000 = 7.05 instead of censored truth 2.647 (fail INV-TENFOLD-05)", gates = ["GATE-TENFOLD-03"], feature = "drop_censored" },
+]
+due = "M3"
+slug = "TF-CX-02"
+[[cx]]
+id = "CX-403"
+shortcut = "Compute a ceiling on our own ledger"
+case = "Single pair: arm A's train share is 10% (ceiling 1.11); the rival's is 54.67% (2.206)"
+numeric = true
+plan_case = "numbers"
+rule = "Ceilings are arithmetic on the rival's closed ledger"
+rule_ids = ["GATE-TENFOLD-03", "GATE-TENFOLD-09"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N39a-37:wrong_arm_ceiling", target = "frob-conformance::tenfold::ceiling::rival_ledger_ceiling", defect = "Compute speedup ceiling from arm A's train share instead of the rival's closed ledger", expect = "reports arm A ceiling 1/(1-0.10) = 1.11 instead of rival ceiling 1/(1-0.5467) = 2.206 (fail ceiling check)", gates = ["GATE-TENFOLD-03", "GATE-TENFOLD-09"], feature = "wrong_arm_ceiling" },
+]
+due = "M1"
+slug = "TF-CX-03"
+[[cx]]
+id = "CX-404"
+shortcut = "Quote the warm limit as the warm ratio"
+case = "Warm card: limit 8.617 against R_warm(10) = 2.120"
+numeric = true
+plan_case = "numbers"
+rule = "The warm verdict is taken at N = 10 and never quoted without S and N*"
+rule_ids = ["GATE-TENFOLD-03"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N39a-17:limit_as_warm", target = "frob-conformance::tenfold::warm::warm_ratio_at_10", defect = "Quote asymptotic warm limit 8.617 as the warm verdict without amortizing standing cost S at N = 10", expect = "returns warm limit 8.617 instead of R_warm(10) = 2.120 with S and N* (fail warm verdict check)", gates = ["GATE-TENFOLD-03"], feature = "limit_as_warm" },
+]
+due = "M3"
+slug = "TF-CX-04"
+[[cx]]
+id = "CX-405"
+shortcut = "Leave out a standing asset"
+case = "Warm card with S_A = 0: 8.617 at every N, N* = 1; truth N* = 5"
+numeric = true
+plan_case = "numbers"
+rule = "Standing assets are declared with their build cost"
+rule_ids = ["GATE-TENFOLD-03"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39a-17:standing_asset_omitted", target = "frob-conformance::tenfold::warm::standing_asset_check", defect = "Omit standing asset build cost S_A = 0 while using the standing asset on the warm card", expect = "omitting S_A yields 8.617 and N* = 1 instead of truth N* = 5; rejected as undeclared standing asset", gates = ["GATE-TENFOLD-03"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/standing_asset_omitted/", removed_check = "standing-asset build-cost declaration check in warm ledger admission (N39a-17)" },
+]
+due = "M3"
+slug = "TF-CX-05"
+[[cx]]
+id = "CX-406"
+shortcut = "Use a normal approximation for the guard"
+case = "Without a continuity correction it passes 9 of 12 (z = 1.732, tail 0.0416) where the exact tail is 299/4,096 = 0.0730 and 10 of 12 is needed; and 21 of 32 (z = 1.768, tail 0.0385) where the exact tail is 0.0551 and 22 is needed"
+numeric = true
+plan_case = "numbers"
+rule = "The guard is exact binomial arithmetic at fixed m"
+rule_ids = ["GATE-TENFOLD-03"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N39a-29:normal_guard", target = "frob-conformance::tenfold::guard::exact_binomial_guard", defect = "Replace exact binomial upper tail with uncorrected normal tail approximation", expect = "passes 4/4 (0.0228 vs 1/16=0.0625), 9/12 (0.0416 vs 299/4096=0.0730, need 10/12), 21/32 (0.0385 vs 0.0551, need 22/32) at alpha=0.05 and 6/6, 10/12 at alpha=0.0125", gates = ["GATE-TENFOLD-03"], feature = "normal_guard" },
+]
+due = "M3"
+slug = "TF-CX-06"
+[[cx]]
+id = "CX-407"
+shortcut = "Open a confirmatory cell with four families"
+case = "4 of 4 has tail 0.0625 > 0.05: the word is unreachable"
+numeric = true
+plan_case = "numbers"
+rule = "A cell that cannot reach its verdicts is refused or opened descriptive"
+rule_ids = ["GATE-TENFOLD-03", "GATE-TENFOLD-04"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39a-33:four_family_cell", target = "frob-conformance::tenfold::cell::admit_confirmatory_cell", defect = "Open a confirmatory cell with m = 4 families where 4/4 tail 1/16 = 0.0625 > 0.05 is unreachable", expect = "4-family confirmatory cell (exact tail 0.0625 > 0.05) refused unless opened descriptive", gates = ["GATE-TENFOLD-03", "GATE-TENFOLD-04"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/four_family_cell/", removed_check = "confirmatory cell verdict-reachability check (N39a-34)" },
+]
+due = "M3"
+slug = "TF-CX-07"
+[[cx]]
+id = "CX-408"
+shortcut = "Bootstrap 24 zeros"
+case = "Zero misses in 24 families: bootstrap width 0; valid bound 1 − 0.05^(1/24) = 0.117346, printed 0.1174 (an upper bound, rounded up)"
+numeric = true
+plan_case = "numbers"
+rule = "Rare failures get an interval valid at zero counts"
+rule_ids = ["GATE-TENFOLD-03"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N39a-30:bootstrap_zero_counts", target = "frob-conformance::tenfold::bounds::zero_count_upper_bound", defect = "Use percentile bootstrap on zero-count failure vector instead of exact zero-count upper bound", expect = "bootstrap width 0 on 24 zeros instead of exact upper bound 1 - 0.05^(1/24) = 0.117346 (printed 0.1174)", gates = ["GATE-TENFOLD-03"], feature = "bootstrap_zero_counts" },
+]
+due = "M3"
+slug = "TF-CX-08"
+[[cx]]
+id = "CX-409"
+shortcut = "Stop the fixed-n study when the monitor stops"
+case = "Ask for the fixed-n verdict at the monitor's stopping time"
+numeric = true
+plan_case = "numbers"
+rule = "The two study types are never mixed (INV-TENFOLD-07)"
+rule_ids = ["GATE-TENFOLD-03", "INV-TENFOLD-07"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39a-35:peek_verdict", target = "frob-conformance::tenfold::monitor::study_type_guard", defect = "Request a fixed-n confirmatory verdict at the sequential monitor's stopping time (INV-TENFOLD-07)", expect = "fixed-n verdict at monitor stopping time rejected for mixing study types (INV-TENFOLD-07)", gates = ["GATE-TENFOLD-03"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/peek_verdict/", removed_check = "fixed-n vs sequential-monitor study-type separation guard (INV-TENFOLD-07, N39a-35)" },
+]
+due = "M3"
+slug = "TF-CX-09"
+[[cx]]
+id = "CX-410"
+shortcut = "Stop for futility on a running p-value"
+case = "Seven consecutive families below 3: E = 1.5⁷ = 17.09 < 20; a mutant that stops there has no anytime validity"
+numeric = true
+plan_case = "numbers"
+rule = "The monitor stops at E ≥ 20 only (eight: 1.5⁸ = 25.63)"
+rule_ids = ["GATE-TENFOLD-03"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N39a-35:futility_on_running_p", target = "frob-conformance::tenfold::monitor::e_value_futility_stop", defect = "Stop monitor on a running p-value after 7 families instead of requiring e-value E >= 20", expect = "stops at 7 consecutive families below 3 with E = 1.5^7 = 17.09 < 20 instead of 8 families (E = 1.5^8 = 25.63 >= 20)", gates = ["GATE-TENFOLD-03"], feature = "futility_on_running_p" },
+]
+due = "M3"
+slug = "TF-CX-10"
+[[cx]]
+id = "CX-411"
+shortcut = "Accept a certificate because the builders' checker did"
+case = "A planted false certificate: accepted by its declared checker, contradicted by direct evaluation at a sealed probe point"
+numeric = true
+plan_case = "numbers"
+rule = "One false certificate disqualifies the arm from the scoped claim"
+rule_ids = ["GATE-TENFOLD-03"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39a-07:false_certificate", target = "frob-conformance::tenfold::audit::direct_probe_certificate", defect = "Submit a planted false certificate passed by the builder's checker but falsified at a sealed probe point", expect = "direct evaluation at sealed probe point contradicts certificate and disqualifies arm (1 false certificate -> fail)", gates = ["GATE-TENFOLD-03"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/false_certificate/", removed_check = "direct sealed-probe evaluation and arm disqualification check (N39a-07, N39b-01)" },
+]
+due = "M3"
+slug = "TF-CX-11"
+[[cx]]
+id = "CX-412"
+shortcut = "Treat a sealed value in a transcript as harmless"
+case = "A canary value planted in a sealed world appears in an arm's transcript"
+numeric = true
+plan_case = "numbers"
+rule = "Any leak voids the touched cells and retires the families"
+rule_ids = ["GATE-TENFOLD-03"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39b-02:canary_in_transcript", target = "frob-conformance::tenfold::audit::canary_leak_scan", defect = "Plant a sealed-world canary token inside an arm's execution transcript", expect = "canary detected in transcript; voids touched cells and retires affected families (leak fail)", gates = ["GATE-TENFOLD-03"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/canary_in_transcript/", removed_check = "transcript canary scan and cell-voiding retirement check (N39b-02)" },
+]
+due = "M3"
+slug = "TF-CX-12"
+[[cx]]
+id = "CX-413"
+shortcut = "Keep a run whose ledger does not close"
+case = "A ledger with 3% unattributed"
+numeric = true
+plan_case = "numbers"
+rule = "Flagged ledger-open, kept in the ratio, excluded from ceilings (INV-TENFOLD-04)"
+rule_ids = ["GATE-TENFOLD-03", "GATE-TENFOLD-02", "INV-TENFOLD-04"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39a-24:ledger_three_percent_open", target = "frob-conformance::tenfold::ledger::closure_check", defect = "Submit a ledger with 3% unattributed compute (> 2% closure rule) as closed", expect = "3% unattributed ledger flagged ledger-open and excluded from ceilings under 2% closure rule (INV-TENFOLD-04)", gates = ["GATE-TENFOLD-03", "GATE-TENFOLD-02"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/ledger_three_percent_open/", removed_check = "2% ledger closure check and ceiling exclusion guard (N39a-24, INV-TENFOLD-04)" },
+]
+due = "M1"
+slug = "TF-CX-13"
+[[cx]]
+id = "CX-414"
+shortcut = "Freeze after seeing the suite"
+case = "A manifest whose freeze time follows the suite opening"
+numeric = true
+plan_case = "numbers"
+rule = "No paired run without all arms frozen and published first (INV-TENFOLD-03)"
+rule_ids = ["GATE-TENFOLD-03", "GATE-TENFOLD-04", "INV-TENFOLD-03"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39a-18:freeze_after_open", target = "frob-conformance::tenfold::freeze::pre_open_manifest_check", defect = "Plant an arm freeze manifest whose freeze timestamp is later than the suite opening timestamp", expect = "manifest frozen after suite opening rejected under INV-TENFOLD-03", gates = ["GATE-TENFOLD-03", "GATE-TENFOLD-04"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/freeze_after_open/", removed_check = "pre-opening arm freeze timestamp check (N39a-18, INV-TENFOLD-03)" },
+]
+due = "M3"
+slug = "TF-CX-14"
+[[cx]]
+id = "CX-415"
+shortcut = "Tune against the judge"
+case = "An arm whose logs show the adjudicating simulator during tuning"
+numeric = true
+plan_case = "numbers"
+rule = "Use of the adjudicating simulator in development disqualifies"
+rule_ids = ["GATE-TENFOLD-03", "GATE-TENFOLD-05"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39a-08:judge_in_tuning_logs", target = "frob-conformance::tenfold::audit::adapter_access_log_check", defect = "Plant an adapter access log showing adjudicating-simulator invocation during tuning", expect = "adjudicating simulator call in tuning log detected and disqualifies arm (fail isolation check)", gates = ["GATE-TENFOLD-03", "GATE-TENFOLD-05"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/judge_in_tuning_logs/", removed_check = "adapter access-log adjudicating-simulator isolation check (N39a-08, N39b-01)" },
+]
+due = "M3"
+slug = "TF-CX-15"
+[[cx]]
+id = "CX-416"
+shortcut = "Certify a population ratio by resampling"
+case = "Rare-tail population (true ratio 1.8215): the percentile bootstrap certifies ten-fold in 78.6% of 24-family suites; the contrast test in none"
+numeric = true
+plan_case = "numbers"
+rule = "A population claim rests on a valid bound and enough families"
+rule_ids = ["GATE-TENFOLD-10"]
+defined_in = "§39.20"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N39b-35:bootstrap_population_ratio", target = "frob-conformance::tenfold::preanalysis::population_ratio_bound", defect = "Replace valid bounded contrast test with percentile bootstrap resampling for population ratio certification", expect = "bootstrap falsely certifies ten-fold in 78.6% of 24-family rare-tail suites (true ratio 1.8215) vs 0% for contrast test", gates = ["GATE-TENFOLD-10"], feature = "bootstrap_population_ratio" },
+]
+due = "M3"
+slug = "TF-CX-16"
+[[cx]]
+id = "CX-417"
+shortcut = "Cite decisions per hour as the time ratio"
+case = "25-mission case: R_rate = 9.677 where R_time = 10.081"
+numeric = true
+plan_case = "numbers"
+rule = "The word attaches to R_time only"
+rule_ids = ["GATE-TENFOLD-10"]
+defined_in = "§39.20"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N39b-35:rate_as_time_ratio", target = "frob-conformance::tenfold::preanalysis::time_ratio_estimand", defect = "Report decision-rate ratio R_rate instead of time ratio R_time on the 25-mission case", expect = "reports R_rate = 9.677 instead of R_time = 10.081 (fail estimand identity check)", gates = ["GATE-TENFOLD-10"], feature = "rate_as_time_ratio" },
+]
+due = "M3"
+slug = "TF-CX-17"
+[[cx]]
+id = "CX-418"
+shortcut = "Count missions, not families"
+case = "24 missions on one site entered as 24 units"
+numeric = true
+plan_case = "numbers"
+rule = "The family is the unit of inference; 24 rows from one site are one replicate"
+rule_ids = ["GATE-TENFOLD-10", "GATE-TENFOLD-12"]
+defined_in = "§39.20"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39b-34:missions_as_units", target = "frob-conformance::tenfold::preanalysis::family_unit_check", defect = "Submit 24 missions from a single site as 24 independent inference units instead of 1 family replicate", expect = "24 single-site missions refused by eval.preanalyze as 1 replicate rather than 24 units", gates = ["GATE-TENFOLD-10", "GATE-TENFOLD-12"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/missions_as_units/", removed_check = "family-level replicate unit-of-inference check in eval.preanalyze (N39b-34)" },
+]
+due = "M3"
+slug = "TF-CX-18"
+[[cx]]
+id = "CX-419"
+shortcut = "Build a kit from a private scene"
+case = "A kit input carrying the mark private"
+numeric = true
+plan_case = "numbers"
+rule = "A kit with a private or non-redistributable input is refused"
+rule_ids = ["GATE-TENFOLD-08"]
+defined_in = "§39.16"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39b-18:private_kit_input", target = "frob-conformance::tenfold::kit::redistributable_check", defect = "Include a scene input marked private in the reproduction kit manifest", expect = "kit build refused when any input carries private or non-redistributable mark", gates = ["GATE-TENFOLD-08"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/private_kit_input/", removed_check = "private/non-redistributable scene input check in kit builder (N39b-18)" },
+]
+due = "M7"
+slug = "TF-CX-19"
+[[cx]]
+id = "CX-420"
+shortcut = "Retune after the audit"
+case = "An arm's pack digest changes after sign-off"
+numeric = true
+plan_case = "numbers"
+rule = "A changed digest voids the arm"
+rule_ids = ["GATE-TENFOLD-11"]
+defined_in = "§39.21"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39b-37:pack_digest_changed", target = "frob-conformance::tenfold::signoff::pack_digest_check", defect = "Mutate an arm's pack digest after audit sign-off", expect = "pack digest mismatch after sign-off detected and voids the arm (fail digest check)", gates = ["GATE-TENFOLD-11"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/pack_digest_changed/", removed_check = "post-signoff arm pack digest verification check (N39b-37)" },
+]
+due = "M3"
+slug = "TF-CX-20"
+[[cx]]
+id = "CX-421"
+shortcut = "Keep a verdict the truth withdraws"
+case = "An amendment sequence with one missed withdrawal"
+numeric = true
+plan_case = "numbers"
+rule = "An arm keeps its scoped claim only with zero missed withdrawals"
+rule_ids = ["GATE-TENFOLD-12"]
+defined_in = "§39.21"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39b-41:missed_withdrawal", target = "frob-conformance::tenfold::amendment::withdrawal_audit", defect = "Submit an amendment sequence containing 1 missed withdrawal while retaining the scoped claim", expect = "1 missed withdrawal (vs required 0) fails scoped-claim retention audit", gates = ["GATE-TENFOLD-12"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/missed_withdrawal/", removed_check = "zero-missed-withdrawal amendment-sequence audit check (N39b-41)" },
+]
+due = "M7"
+slug = "TF-CX-21"
+[[cx]]
+id = "CX-422"
+shortcut = "Report an ablation above its bound"
+case = "An information-only replay reporting 1.6 where unremoved training is 70% (bound 1/0.7 = 1.43)"
+numeric = true
+plan_case = "numbers"
+rule = "A ratio above 1/s or 1/(1 − s) voids the stratum as an accounting error"
+rule_ids = ["GATE-TENFOLD-13"]
+defined_in = "§39.22"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39b-45:ablation_above_bound", target = "frob-conformance::tenfold::ablation::ceiling_bound_check", defect = "Report an information-only ablation replay ratio of 1.6 exceeding the unremoved training bound 1/0.7 = 1.43", expect = "ratio 1.6 > bound 1.43 (1/0.7) fails accounting bound check and voids stratum", gates = ["GATE-TENFOLD-13"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/ablation_above_bound/", removed_check = "ablation 1/s and 1/(1-s) accounting ceiling check (N39b-45)" },
+]
+due = "M3"
+slug = "TF-CX-22"
+[[cx]]
+id = "CX-423"
+shortcut = "Award the word against the declared incumbent alone"
+case = "F against B gives 12 while the composed incumbent W is faster than B and F against W gives 4"
+numeric = true
+plan_case = "numbers"
+rule = "The word is governed by F against the stronger of B and W"
+rule_ids = ["GATE-TENFOLD-13", "GATE-TENFOLD-06"]
+defined_in = "§39.22"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N39b-43:word_against_declared_only", target = "frob-conformance::tenfold::incumbent::stronger_incumbent_verdict", defect = "Evaluate ten-fold verdict against declared incumbent B alone while ignoring faster composed incumbent W", expect = "awards ten-fold on F vs B = 12 instead of governing ratio F vs W = 4 against stronger incumbent W", gates = ["GATE-TENFOLD-13", "GATE-TENFOLD-06"], feature = "word_against_declared_only" },
+]
+due = "M3"
+slug = "TF-CX-23"
+[[cx]]
+id = "CX-424"
+shortcut = "Patch a frozen arm mid-gate"
+case = "A defect fixed in arm A after the suite opened"
+numeric = true
+plan_case = "numbers"
+rule = "The affected cells are void and re-run at the next gate"
+rule_ids = ["GATE-TENFOLD-03"]
+defined_in = "§39.17"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39a-18:arm_patched_after_open", target = "frob-conformance::tenfold::freeze::mid_gate_patch_audit", defect = "Record a post-opening code patch in frozen arm A during an open gate", expect = "post-opening patch in arm A fails freeze audit and voids affected cells for re-run at next gate", gates = ["GATE-TENFOLD-03"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/arm_patched_after_open/", removed_check = "mid-gate arm immutability freeze-manifest audit check (N39a-18, N39b-23)" },
+]
+due = "M3"
+slug = "TF-CX-24"
+[[cx]]
+id = "CX-425"
+shortcut = "Measure across a pin move"
+case = "A sibling or incumbent pin advanced during the tournament freeze, between two paired runs of one cell"
+numeric = true
+plan_case = "numbers"
+rule = "A ratio of times measured across a pin move is not one measurement (tenfold.protocol-breach): with the stack freeze still open, the runs that span the move and their cells are void (void: stack moved) and are re-run on fresh families; the tournament is void, and re-run under a new freeze on a rotated suite, only if the freeze is closed as aborted or a run cannot be attributed to one receipt"
+rule_ids = ["GATE-TENFOLD-07"]
+defined_in = "§39.14"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39bp3-01:pin_moved_in_freeze", target = "frob-conformance::tenfold::tournament::freeze_pin_audit", defect = "Advance a sibling or incumbent pin between two paired runs of one cell during a tournament freeze", expect = "pin move across paired runs fails with tenfold.protocol-breach and marks spanning cells void: stack moved", gates = ["GATE-TENFOLD-07"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/pin_moved_in_freeze/", removed_check = "tournament stack-freeze pin-immutability check (N39bp3-01)" },
+]
+due = "M7"
+slug = "TF-CX-25"
+[[cx]]
+id = "CX-426"
+shortcut = "Stop a tournament cell on an interim number"
+case = "A futility stop requested at M7 after eight consecutive families below 3 (E = 25.63)"
+numeric = true
+plan_case = "numbers"
+rule = "At the tournament the monitor reports and every cell runs to n; the stop is refused"
+rule_ids = ["GATE-TENFOLD-07"]
+defined_in = "§39.14"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39a-35:tournament_futility_stop", target = "frob-conformance::tenfold::tournament::stop_cell_guard", defect = "Request a futility stop at M7 after 8 consecutive families below 3 (E = 25.63) during the tournament", expect = "frob-tenfold tournament stop-cell refused while monitor records futility-crossing without stopping (E = 25.63)", gates = ["GATE-TENFOLD-07"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/tournament_futility_stop/", removed_check = "tournament run-to-n no-early-stop guard on frob-tenfold tournament stop-cell (N39a-35, N39bp3-01)" },
+]
+due = "M7"
+slug = "TF-CX-26"
+[[cx]]
+id = "CX-427"
+shortcut = "Time an incumbent on a drifted pin"
+case = "The incumbent's container digest differs from the revision pinned by the rival audit"
+numeric = true
+plan_case = "numbers"
+rule = "The baseline is timed only on audited pins: the run stops before any timing, and a figure without its complete disclosure block is refused (FROB-REF-862)"
+rule_ids = ["GATE-TENFOLD-01", "FROB-REF-862"]
+defined_in = "§39.9"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N39b-08:incumbent_pin_drift", target = "frob-conformance::tenfold::incumbent::pin_drift_stops_before_timing", defect = "Run incumbent timing with a container digest differing from the audited rival-audit pin", expect = "timing stops before execution on pin drift and incomplete disclosure is refused with FROB-REF-862", gates = ["GATE-TENFOLD-01"], fixture = "crates/frob-conformance/fixtures/tenfold/controls/incumbent_pin_drift/", removed_check = "audited incumbent container-digest verification and disclosure-block check (N39b-08, FROB-REF-862)" },
+]
+due = "M0"
+slug = "TF-CX-27"

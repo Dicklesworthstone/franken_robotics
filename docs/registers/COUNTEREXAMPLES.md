@@ -8,5 +8,41 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-016 | §9 D-17 | GATE-GAUNT-09 | — | — | Assume a specialized method beats the generic one |
 | CX-017 | §9 D-18; §4 BET-08 | GATE-SPARK-08 | — | — | Decide a strict predicate in unguarded single precision |
 | CX-018 | §9 D-19 | — | — | — | Leave a model assumption in the prose around a claim |
+| CX-116 | §13.3 | GATE-MARROW-01, GATE-MARROW-04 | M1 | — | Infer the coadjoint sign from conservation of kinetic energy |
+| CX-117 | §13.3 | GATE-MARROW-01 | M1 | — | Read point velocities from the lower rows of the space screw Jacobian |
+| CX-118 | §13.4 | GATE-MARROW-03 | M3 | — | Tie policy weights under every mechanical symmetry |
+| CX-119 | §13.4 | GATE-MARROW-03 | M3 | — | Declare infeasibility after a search over tied deterministic policies |
+| CX-120 | §13.4 | GATE-MARROW-03 | M3 | — | Use a symmetry of the world distribution inside each world |
+| CX-121 | §13.4 | GATE-MARROW-03 | M3 | — | Infer mechanical symmetry from the encoder permutation alone |
+| CX-122 | §13.5 | GATE-MARROW-04, GATE-MARROW-02 | M4 | — | Give every irreducible block one real scalar per pair of copies |
+| CX-123 | §13.7 | GATE-MARROW-05, GATE-MARROW-01 | M2 | — | Use unguarded single precision to choose a discrete branch |
+| CX-124 | §13.3 | GATE-MARROW-01, GATE-MARROW-04 | M1 | — | Mirror a revolute axis as a polar vector and keep the joint coordinate |
+| CX-401 | §39.17 | GATE-TENFOLD-03 | M3 | — | Average the per-family ratios |
+| CX-402 | §39.17 | GATE-TENFOLD-03 | M3 | — | Drop the run that never finished |
+| CX-403 | §39.17 | GATE-TENFOLD-03, GATE-TENFOLD-09 | M1 | — | Compute a ceiling on our own ledger |
+| CX-404 | §39.17 | GATE-TENFOLD-03 | M3 | — | Quote the warm limit as the warm ratio |
+| CX-405 | §39.17 | GATE-TENFOLD-03 | M3 | — | Leave out a standing asset |
+| CX-406 | §39.17 | GATE-TENFOLD-03 | M3 | — | Use a normal approximation for the guard |
+| CX-407 | §39.17 | GATE-TENFOLD-03, GATE-TENFOLD-04 | M3 | — | Open a confirmatory cell with four families |
+| CX-408 | §39.17 | GATE-TENFOLD-03 | M3 | — | Bootstrap 24 zeros |
+| CX-409 | §39.17 | GATE-TENFOLD-03 | M3 | — | Stop the fixed-n study when the monitor stops |
+| CX-410 | §39.17 | GATE-TENFOLD-03 | M3 | — | Stop for futility on a running p-value |
+| CX-411 | §39.17 | GATE-TENFOLD-03 | M3 | — | Accept a certificate because the builders' checker did |
+| CX-412 | §39.17 | GATE-TENFOLD-03 | M3 | — | Treat a sealed value in a transcript as harmless |
+| CX-413 | §39.17 | GATE-TENFOLD-03, GATE-TENFOLD-02 | M1 | — | Keep a run whose ledger does not close |
+| CX-414 | §39.17 | GATE-TENFOLD-03, GATE-TENFOLD-04 | M3 | — | Freeze after seeing the suite |
+| CX-415 | §39.17 | GATE-TENFOLD-03, GATE-TENFOLD-05 | M3 | — | Tune against the judge |
+| CX-416 | §39.20 | GATE-TENFOLD-10 | M3 | — | Certify a population ratio by resampling |
+| CX-417 | §39.20 | GATE-TENFOLD-10 | M3 | — | Cite decisions per hour as the time ratio |
+| CX-418 | §39.20 | GATE-TENFOLD-10, GATE-TENFOLD-12 | M3 | — | Count missions, not families |
+| CX-419 | §39.16 | GATE-TENFOLD-08 | M7 | — | Build a kit from a private scene |
+| CX-420 | §39.21 | GATE-TENFOLD-11 | M3 | — | Retune after the audit |
+| CX-421 | §39.21 | GATE-TENFOLD-12 | M7 | — | Keep a verdict the truth withdraws |
+| CX-422 | §39.22 | GATE-TENFOLD-13 | M3 | — | Report an ablation above its bound |
+| CX-423 | §39.22 | GATE-TENFOLD-13, GATE-TENFOLD-06 | M3 | — | Award the word against the declared incumbent alone |
+| CX-424 | §39.17 | GATE-TENFOLD-03 | M3 | — | Patch a frozen arm mid-gate |
+| CX-425 | §39.14 | GATE-TENFOLD-07 | M7 | — | Measure across a pin move |
+| CX-426 | §39.14 | GATE-TENFOLD-07 | M7 | — | Stop a tournament cell on an interim number |
+| CX-427 | §39.9 | GATE-TENFOLD-01 | M0 | — | Time an incumbent on a drifted pin |
 
-Summary: 3 counterexamples.
+Summary: 39 counterexamples.

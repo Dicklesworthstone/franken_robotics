@@ -26,3 +26,23 @@ owner = "N38-CX"
 section = "§38.17, §38.18"
 count = 16
 status = "reserved"
+
+[[block]]
+registry = "cx"
+first = 401
+last = 427
+owner = "N39-CX"
+section = "§39.9, §39.14, §39.16, §39.17, §39.20, §39.21, §39.22"
+count = 27
+status = "filled"
+milestone = "M0"
+tags = ["TF-CX-01", "TF-CX-02", "TF-CX-03", "TF-CX-04", "TF-CX-05", "TF-CX-06", "TF-CX-07", "TF-CX-08", "TF-CX-09", "TF-CX-10", "TF-CX-11", "TF-CX-12", "TF-CX-13", "TF-CX-14", "TF-CX-15", "TF-CX-16", "TF-CX-17", "TF-CX-18", "TF-CX-19", "TF-CX-20", "TF-CX-21", "TF-CX-22", "TF-CX-23", "TF-CX-24", "TF-CX-25", "TF-CX-26", "TF-CX-27"]
+
+[[block]]
+registry = "cx"
+owner = "N13-CX"
+section = "§13.11"
+count = 1
+status = "reserved"
+milestone = "M1"
+tags = ["turn-count-is-state"]

@@ -178,10 +178,32 @@ fn first_blocks_exact() {
 
     let report = registry_alloc::validate(&ledger, ALLOCATIONS_PATH)
         .expect("live allocations.toml must validate");
-    assert_eq!(report.ka_blocks.len(), 1);
-    assert_eq!(report.cx_blocks.len(), 1);
+    assert!(!report.ka_blocks.is_empty());
+    assert!(!report.cx_blocks.is_empty());
     assert_eq!(report.ka_pending, 0);
-    assert_eq!(report.cx_pending, 0);
+    // A filed request has no usable number until the allocator runs.
+    let pending: Vec<_> = ledger
+        .blocks
+        .iter()
+        .filter(|b| b.registry == RegistryKind::Cx && b.is_pending())
+        .collect();
+    assert_eq!(report.cx_pending, pending.len());
+    if !pending.is_empty() {
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].owner, "N13-CX");
+        assert_eq!(pending[0].count, 1);
+        assert_eq!(pending[0].tags, ["turn-count-is-state"]);
+        let mut issued = ledger.clone();
+        let out = issue_pending(&mut issued, ALLOCATIONS_PATH).unwrap();
+        assert_eq!(out.newly_issued.len(), 1);
+        assert_eq!(out.newly_issued[0].first, report.cx_next_free);
+        assert_eq!(
+            validate_ledger(&issued, ALLOCATIONS_PATH)
+                .unwrap()
+                .cx_pending,
+            0
+        );
+    }
 
     let ka0 = &report.ka_blocks[0];
     assert_eq!(ka0.registry, RegistryKind::Ka);
@@ -190,7 +212,10 @@ fn first_blocks_exact() {
     assert_eq!(ka0.count, 14);
     assert_eq!(ka0.owner, "N38-KA");
     assert_eq!(ka0.status, BlockStatus::Reserved);
-    assert_eq!(report.ka_next_free, 850);
+    assert_eq!(
+        report.ka_next_free,
+        report.ka_blocks.last().expect("at least one ka block").last + 1
+    );
 
     let cx0 = &report.cx_blocks[0];
     assert_eq!(cx0.registry, RegistryKind::Cx);
@@ -199,7 +224,10 @@ fn first_blocks_exact() {
     assert_eq!(cx0.count, 16);
     assert_eq!(cx0.owner, "N38-CX");
     assert_eq!(cx0.status, BlockStatus::Reserved);
-    assert_eq!(report.cx_next_free, 401);
+    assert_eq!(
+        report.cx_next_free,
+        report.cx_blocks.last().expect("at least one cx block").last + 1
+    );
 
     // Round-4 Review Notes 1, 2, 3 reflected in the documented requests-on-file reference tables:
     let ka_explicit_sum: u64 = REQUESTS_ON_FILE_KA.iter().filter_map(|r| r.count).sum();
@@ -307,7 +335,13 @@ status = "reserved"
 fn unallocated_number_refused() {
     let ws = real_workspace_root();
     let root = scratch_dir("unallocated");
-    copy_live_allocations(&root);
+    // Keep both first-free probes unallocated even as live chapters issue blocks.
+    let mut initial = AllocationLedger::load(&ws).unwrap();
+    initial
+        .blocks
+        .retain(|b| matches!(b.owner.as_str(), "N38-KA" | "N38-CX"));
+    assert_eq!(initial.blocks.len(), 2);
+    write_file(&root, ALLOCATIONS_PATH, &initial.to_canonical_toml());
 
     // Known-answer loader: KA-850 with no block -> `reason=unallocated-number`.
     let seed = fs::read_to_string(ws.join(PLAN_TIME_SEED_FIXTURE_PATH)).expect("read 835 seed");

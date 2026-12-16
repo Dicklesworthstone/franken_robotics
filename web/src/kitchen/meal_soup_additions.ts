@@ -387,6 +387,8 @@ export class SoupStockAdditions {
     stop?: () => void;
   };
   private robotApproach = 0;
+  private valveStepsRemaining = 0;
+  private valveStance?: { shoulder: Vector3; stillS: number };
   private readonly robotOffset = new Vector3();
   private readonly dryPalm = new Vector3();
   private dryContactS = 0;
@@ -601,6 +603,8 @@ export class SoupStockAdditions {
   private resetRobotApproach() {
     this.clearRobotValve();
     this.robotApproach = this.alignmentTries = this.dryContactS = 0;
+    this.valveStepsRemaining = 0;
+    this.valveStance = undefined;
     this.robotOffset.set(0, 0, 0);
     this.alignment = undefined;
   }
@@ -663,6 +667,7 @@ export class SoupStockAdditions {
     const final = plan.stancePoint.clone().addScaledVector(this.forward, -0.375);
     const stage = this.robotApproach, stand = final.clone();
     if (stage < 2) stand.addScaledVector(this.forward, -0.30);
+    else if (this.valveStepsRemaining) stand.addScaledVector(this.forward, -0.10 * this.valveStepsRemaining);
     const target = plan.target;
     if (stage === 0) {
       // Raise the rubber hand on the aisle side of the griddle before aiming
@@ -695,6 +700,11 @@ export class SoupStockAdditions {
         // Leave the loaded face axially, retaining this accepted wrist pose
         // until the palm is off the guide. Turning early can press another fingertip into it.
         target.copy(palm).addScaledVector(this.forward, -0.0012);
+      } else if (vis.inWorld && active.phase === "press" && this.firstCharge.travelM > 0) {
+        // Once seated, correct only the measured axial error. A minimum
+        // 0.2 mm forward step can overshoot a nearly settled button on
+        // alternate world reads. Let the arm solver hold inside tolerance.
+        target.copy(palm).addScaledVector(this.forward, Math.max(-.0012, Math.min(.0012, remaining)));
       } else if (active.phase === "press" && remaining < -2 * meteringPositionToleranceM) {
         // An oblique first contact can open the guide too far. Unload along
         // its own axis until the measured opening returns to the metering band.
@@ -709,7 +719,8 @@ export class SoupStockAdditions {
       }
     }
     return {
-      key: plan.key + "/g1/" + stage + (this.alignment ? this.alignment.clear ? "/align" : "/retract" : ""),
+      key: plan.key + "/g1/" + stage + (this.valveStepsRemaining ? "/step/" + this.valveStepsRemaining : "") +
+        (this.alignment ? this.alignment.clear ? "/align" : "/retract" : ""),
       target,
       goal,
       stand: [stand.x, -stand.z] as [number, number],
@@ -1048,7 +1059,7 @@ export class SoupStockAdditions {
   }
   /** Read the resolved G1 rubber pad and the accepted CAD tool frame. Calling this
    * twice at the same kitchen time cannot draw or credit a second dose. */
-  observeRobotWater(b: KitchenMealService, a: MealAssignment, cad: KitchenCadFleet, dt: number) {
+  observeRobotWater(b: KitchenMealService, a: MealAssignment, cad: KitchenCadFleet, dt: number, worldSettled?: boolean) {
     const active = this.first.w, contact = this.robotValve, world = this.bearingWorld;
     if (
       a.id !== "soup-water" || !active || a.worker !== active.worker || !Number.isFinite(dt) ||
@@ -1075,7 +1086,27 @@ export class SoupStockAdditions {
       const distance = Math.hypot(base.x - plan.stand[0], -base.z - plan.stand[1]);
       const atStand = distance <= (this.robotApproach >= 2 ? 0.009 : 0.05);
       const reached = palm.distanceTo(plan.goal) < (this.robotApproach === 0 ? 0.040 : 0.021);
-      if (reached && atStand) this.robotApproach++;
+      // The side-on G1 cannot keep its planted stance across a 300 mm
+      // lateral command. Step within the biped's 150 mm docking reach.
+      // Each new goal needs its own route key and two supporting feet.
+      if (this.valveStepsRemaining) {
+        if (atStand && worldSettled) this.valveStepsRemaining--;
+      } else if (this.robotApproach === 2 && worldSettled !== undefined) {
+        // Both feet can be planted before the knees straighten. Keep
+        // the palm clear until the shoulder is still to within the
+        // metering tolerance for longer than the pre-rise pause.
+        const shoulder = cad.visuals.get(a.worker)?.posed.find(p => p.link.name === "right.shoulder.pitch")?.node;
+        if (atStand && worldSettled && shoulder) {
+          const at = shoulder.getWorldPosition(new Vector3());
+          if (!this.valveStance || at.distanceTo(this.valveStance.shoulder) > meteringPositionToleranceM) {
+            this.valveStance = {shoulder: at, stillS: 0};
+          } else this.valveStance.stillS += dt;
+          if (reached && this.valveStance.stillS >= .45) this.robotApproach++;
+        } else this.valveStance = undefined;
+      } else if (reached && atStand) {
+        if (this.robotApproach === 1 && worldSettled !== undefined) this.valveStepsRemaining = 2;
+        this.robotApproach++;
+      }
     }
     let depth = 0, onFace = false, frontGap = Infinity, dryPad: ValvePad | undefined;
     const away = new Vector3();

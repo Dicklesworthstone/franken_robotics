@@ -24,7 +24,10 @@ import {
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import type { SoupAdditionReceipt } from "./kitchen/meal_soup_additions";
 import { MealWorkcell } from "./kitchen/meal_workcell";
+import { DelayedWorldPhysics } from "./kitchen/shift_record";
 import { SpatialContactWorld, poseFromThreeMatrix } from "./kitchen/spatial_contacts";
+import { WorldFleet } from "./kitchen/world_fleet";
+import { worldRobotModels } from "./kitchen/world_models";
 
 const dir = new URL("../static/kitchen/", import.meta.url);
 const file = (p: string) => Bun.file(new URL(p, dir));
@@ -464,14 +467,7 @@ for (const condition of ["open", "guarded", "covered", "off-axis", "diagonal"] a
   }, 110000);
 }
 
-test("G1 soup-water withdrawal clears captured P50 upper_arm_L contact so P95 chef-line seats vegetables at 30 Hz and 32 Hz", async () => {
-  const name = "G1 soup-water withdrawal clears captured P50 upper_arm_L contact so P95 chef-line seats vegetables at 30 Hz and 32 Hz";
-  if (process.env.FROB_G1_RANGE_CLEAR_TEST !== "1") {
-    await runBun(process.execPath, ["test", "-t", name, import.meta.path], {
-      env: { ...process.env, FROB_G1_RANGE_CLEAR_TEST: "1" }, timeout: 240000,
-    });
-    return;
-  }
+async function fittedSoupRange() {
   await MeshoptDecoder.ready;
   addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
   expect(await initKitchenWasm()).toBeTruthy();
@@ -483,11 +479,7 @@ test("G1 soup-water withdrawal clears captured P50 upper_arm_L contact so P95 ch
   const { installEquipmentContacts } = await import(new URL("equipment.mjs", dir).href);
   const modelBytes = await file("assets/commissary_catering_3200.glb").arrayBuffer();
   const hardwareBytes = await file("fixtures/equipment_contacts.glb").arrayBuffer();
-  const prepPose = { x: 14.026553359838834, y: 8.454727438123458, yaw: 3.050195849331142 };
-  const lineStart = { x: 1.52, y: 13.048, yaw: Math.PI / 2 };
-
-  for (const hz of [30, 32] as const) {
-    const dt = 1 / hz;
+  return async () => {
     const kitchen = (await loader.parseAsync(modelBytes.slice(0), "")).scene;
     const hardware = (await loader.parseAsync(hardwareBytes.slice(0), "")).scene;
     installEquipmentContacts(kitchen, manifest, hardware);
@@ -516,6 +508,125 @@ test("G1 soup-water withdrawal clears captured P50 upper_arm_L contact so P95 ch
     batch.lots["dry-pasta"].holder = null;
 
     cell.start("hybrid", "minestrone", batch);
+    return {controller, cadFleet, props, cell, contacts, batch};
+  };
+}
+
+const stepTest = "G1 side-steps to the soup valve on planted feet with delayed world feedback";
+test(stepTest, async () => {
+  if (process.env.FROB_G1_VALVE_WORLD_TEST !== "1") {
+    await runBun(process.execPath, ["test", "-t", stepTest, import.meta.path], {
+      env: {...process.env, FROB_G1_VALVE_WORLD_TEST: "1"}, timeout: 240000,
+    });
+    return;
+  }
+  const range = await fittedSoupRange();
+  const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
+  bindings.initSync({module: await file("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
+  const fixtures = await file("world/fixture_twins.json").json();
+  const idle = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
+  for (const hz of [30, 32]) for (const guarded of [false, true]) {
+    const {controller, cadFleet, props, cell, contacts, batch} = await range();
+    const fleet = new WorldFleet(bindings, worldRobotModels(), fixtures);
+    const dt = 1 / hz, id = "g1-01";
+    const robot = controller.robots.find(r => r.id === id);
+    if (!robot) throw new Error("Missing G1 in the hybrid roster");
+    controller.robots = [robot];
+    // Start on the aisle side of the range. From here the simulated
+    // legs and accepted arm motion must deliver the entire stroke.
+    robot.pose.t = [13.751, 7.583, 0];
+    robot.yaw_rad = Math.PI / 2;
+    robot.pose.q = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
+    controller.useWorldPhysics(new DelayedWorldPhysics(fleet, 1));
+    controller.armPosture = worker => cadFleet.workArmAngles(worker);
+    let packet = controller.snapshot(), hits = 0, arrived = false, installed = false;
+    cadFleet.sync(packet.robots, id, null, false);
+    let metered = 0, firstWet = Infinity, lastWet = -Infinity;
+    const steps: number[] = [];
+    try {
+      for (let tick = 0; tick < 45 * hz; tick++) {
+        cell.beforeStep(dt, packet);
+        const job = batch.assignments.get(id);
+        if (guarded && !installed && job?.id === "soup-water") {
+          const button = props.soupAdditions.plan(batch, job, "g1")?.target;
+          if (!button) throw new Error("The guard needs the fitted valve face");
+          contacts.world.addFixture("closed-lever-guard", [{
+            node: "guard",
+            shape: {kind: "box", c: [button.x - .085, -button.z, button.y], half: [.012, .10, .10]},
+          }]);
+          installed = true;
+        }
+        packet = controller.step(dt, idle);
+        cell.afterStep(packet);
+        const reading = fleet.read(id);
+        if (!reading) throw new Error("Missing G1 whole-body reading");
+        const motion = contacts.last?.agents.get(id);
+        const water = props.soupAdditions.snapshot().firstWater;
+        if (motion?.contacts.some(c => c.b.fixture === "closed-lever-guard" && c.a.agent === id)) hits++;
+        if (water.flowKgS > 0) {
+          expect(arrived).toBe(true);
+          expect(motion?.touches.some(c => c.a.agent === id && c.a.link === "right.hand" &&
+            c.b.fixture === "vessel:soup-addition-water-valve" && c.compliant && c.gap_m < 0)).toBe(true);
+          firstWet = Math.min(firstWet, tick);
+          lastWet = tick;
+          if (Math.abs(water.valveTravelM - .0015) <= .0002) metered++;
+        }
+        if (job?.id === "soup-water") {
+          const goal = robot.goal_pos_m[0];
+          if (goal !== steps.at(-1)) steps.push(goal);
+          if (Math.hypot(robot.pose.t[0] - 14.051, robot.pose.t[1] - 7.583) <= .009) arrived = true;
+        }
+        expect(reading.fallen).toBe(false);
+        expect(reading.controller.qpFailures).toBe(0);
+        if (batch.completed.has("soup-water") && !cell["releasing"].has(id)) break;
+        if (guarded && hits >= hz) break;
+      }
+      const water = props.soupAdditions.snapshot().firstWater;
+      const drawTicks = water.peakFlowKgS > 0 ? lastWet - firstWet + 1 : 0;
+      const detail = JSON.stringify({hz, guarded, steps, pose: robot.pose.t, hits, metered, drawTicks, water});
+      expect(arrived, detail).toBe(true);
+      expect(steps.length).toBeGreaterThan(2);
+      for (let i = 1; i < steps.length; i++) expect(Math.abs(steps[i]! - steps[i - 1]!)).toBeLessThan(.15);
+      expect(water.spilled.waterKg + water.airborne.waterKg + water.valveTravelM + water.flowKgS).toBe(0);
+      if (guarded) {
+        expect(hits).toBeGreaterThanOrEqual(hz);
+        expect(water.peakValveTravelM + water.peakFlowKgS + water.received.waterKg).toBe(0);
+        expect(batch.completed.has("soup-water")).toBe(false);
+      } else {
+        expect(water.peakValveTravelM).toBeGreaterThanOrEqual(.0015);
+        expect(water.peakValveTravelM).toBeLessThan(.003);
+        const meteredKgS = 2.2 * 3.785411784 / 60 * (.0015 / .015);
+        expect(drawTicks).toBeGreaterThan(0);
+        expect(drawTicks * dt).toBeLessThan(1.25 * minestroneIngredients.firstWaterKg / meteredKgS);
+        expect(metered, detail).toBeGreaterThanOrEqual(.85 * drawTicks);
+        expect(water.complete).toBe(true);
+        expect(water.received.waterKg).toBeCloseTo(minestroneIngredients.firstWaterKg, 10);
+        expect(batch.history).toContainEqual(expect.objectContaining({id: "soup-water", worker: id}));
+        expect(cell["releasing"].has(id)).toBe(false);
+        expect(robot.pose.t[0]).toBeLessThan(13.751);
+        expect(contacts.world.gapsBetween({agent: id}, {fixture: "vessel:soup-addition-water-valve"}, .055)).toHaveLength(0);
+      }
+    } finally {
+      controller.useWorldPhysics(null);
+      cell.dispose();
+    }
+  }
+}, 250000);
+
+test("G1 soup-water withdrawal clears captured P50 upper_arm_L contact so P95 chef-line seats vegetables at 30 Hz and 32 Hz", async () => {
+  const name = "G1 soup-water withdrawal clears captured P50 upper_arm_L contact so P95 chef-line seats vegetables at 30 Hz and 32 Hz";
+  if (process.env.FROB_G1_RANGE_CLEAR_TEST !== "1") {
+    await runBun(process.execPath, ["test", "-t", name, import.meta.path], {
+      env: { ...process.env, FROB_G1_RANGE_CLEAR_TEST: "1" }, timeout: 240000,
+    });
+    return;
+  }
+  const range = await fittedSoupRange();
+  const prepPose = { x: 14.026553359838834, y: 8.454727438123458, yaw: 3.050195849331142 };
+  const lineStart = { x: 1.52, y: 13.048, yaw: Math.PI / 2 };
+  for (const hz of [30, 32] as const) {
+    const dt = 1 / hz;
+    const {controller, cadFleet, cell, contacts, batch} = await range();
     const internal = cell as unknown as {
       crew: import("./kitchen/kitchen_staff").KitchenStaffCrew;
       waiting: Map<string, [number, number]>;

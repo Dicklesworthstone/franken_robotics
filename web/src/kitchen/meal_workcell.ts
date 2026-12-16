@@ -4738,7 +4738,8 @@ export class MealWorkcell {
         continue;
       }
       if (a?.id === "soup-water" && w.archetype_id === "g1") {
-        const dose = this.props.soupAdditions.observeRobotWater(this.batch, a, cad, this.stepSeconds);
+        const dose = this.props.soupAdditions.observeRobotWater(this.batch, a, cad, this.stepSeconds,
+          w.joints.world_settled);
         const accepted = dose &&
           this.batch.receiveSoupAddition(w.id, dose.received, dose.spilled, dose.complete);
         this.ready.set(w.id, Boolean(accepted && dose?.complete));

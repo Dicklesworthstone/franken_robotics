@@ -5,14 +5,16 @@ import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
-import { type MovingFixtures, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
+import { fittedStaffRetreatClear, type MovingFixtures, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { KitchenWalkMap } from "./kitchen/meal_navigation";
+import { MealTraffic, staffTrafficAgent, trafficBlockers, trafficDispatch } from "./kitchen/meal_traffic";
 import { MealProps } from "./kitchen/meal_props";
 import { StockpotInlet } from "./kitchen/meal_pot_filler";
 import { stockpotOpening } from "./kitchen/meal_pour";
 import {
   KitchenMealService,
   mealStations,
+  type FloorPoint,
   type MealWorker,
   minestroneIngredients as recipe,
 } from "./kitchen/meal_service";
@@ -70,12 +72,93 @@ test("the soiled table supports both totes and leaves room for the returning veg
   }
 });
 
+// The trained run caught the P95's swinging left glove on rack 7 while
+// parking, then the route to the broth stayed pinned for 929.5 seconds.
+// These two incoming legs reproduce that contact with the current gait.
+// Preserve their precision. A shorter step catches the ring finger first.
+function walkFromRack(
+  hz: number, contacts: ServiceContacts, crew: KitchenStaffCrew, cad: KitchenCadFleet,
+  fleet: CommissaryFleetController, props: MealProps, batch: KitchenMealService,
+) {
+  const id = "chef-line", rack = "fx_speedrack_7", dt = 1 / hz, packet = fleet.snapshot();
+  const [x, y] = hz === 30 ? [10.64898998977027, 9.223413775649716] : [10.65108998977027, 9.222013775649716];
+  const goal: FloorPoint = [13.375999999826275, 7.8030000002051025];
+  const parking: FloorPoint = [x - 2.207662548710802, y - 3.468156912783597];
+  const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m, {
+    admitStaffRetreat: (cook, _fixture, to, yaw, arm) =>
+      fittedStaffRetreatClear(contacts.world, crew, cook, to, yaw, dt, undefined, arm),
+  });
+  let seq = 0;
+  crew.dispatch({ staff_id: id, seq: ++seq, preset: "p95", at: { x, y, yaw: -2.896365108481062 },
+    goal: { x: x - 3.8803284294100915, y: y - .97110827404148 }, activity: "walk" });
+  let elapsed = 0, revision = -1, stopped = 0, escaped = false;
+  let committedGapM = Infinity;
+  let atHit: FloorPoint | undefined;
+  for (let tick = 0; tick < 18 * hz; tick++) {
+    if (tick === (hz === 30 ? 13 : 14)) {
+      crew.dispatch({ staff_id: id, seq: ++seq, goal: { x: parking[0], y: parking[1] }, activity: "walk" });
+    }
+    const motions = crew.propose(dt), current = traffic.current(id);
+    if (current?.state === "yield" && current.braceArm) motions[0] = crew.steadyFreeArm(id, current.braceArm);
+    const accepted = contacts.resolve(cad, packet, packet, motions, () => {}, props.physical(batch, motions), new Map(), dt, [], undefined,
+      { pose: (actor, fraction) => crew.previewFraction(actor, fraction), physical: poses => props.physical(batch, poses) });
+    const result = contacts.last!.agents.get(id)!;
+    crew.commitFraction(id, accepted.get(id)!);
+    const frame = crew.frames()[0]!, at: FloorPoint = [frame.root.x, frame.root.y];
+    expect(frame.audit.stance_z_err_m).toBeLessThan(.001);
+    if (!atHit) {
+      const hit = result.contacts.find(c => c.a.link === "pinky_01_L" && c.b.fixture === rack && c.b.shape === 129);
+      if (!hit || result.fraction >= .001) continue;
+      const gaps = contacts.world.gapsBetween({ agent: id, link: "pinky_01_L" }, { fixture: rack, shape: 129 }, .001);
+      committedGapM = Math.min(...gaps.map(g => g.gap_m));
+      expect(committedGapM).toBeGreaterThan(0);
+      expect(committedGapM).toBeLessThan(.001);
+      expect(Math.hypot(at[0] - 10.18496149, at[1] - 8.65995285)).toBeLessThan(.007);
+      expect(Math.abs(frame.root.yaw + 2.110966945)).toBeLessThan(.001);
+      expect(Math.hypot(hit.point[0] - 10.49991, hit.point[1] - 8.56036, hit.point[2] - .786553)).toBeLessThan(.001);
+      atHit = at;
+      traffic.observe(0, [staffTrafficAgent(frame, "idle")]);
+      revision = traffic.plan(id, at, parking).revision;
+      traffic.dispatchedWalk(id, [parking]);
+    }
+    if (escaped && frame.phase === "standing" && Math.hypot(at[0] - goal[0], at[1] - goal[1]) < .05) {
+      console.info(JSON.stringify({ rack, hz, atHit, committedGapM, stopped, apron: at }));
+      return seq;
+    }
+    if (!current?.waitFor && !escaped && result.fraction < .02) stopped++;
+    elapsed += dt;
+    if (elapsed < .16 && current) continue;
+    traffic.observe(elapsed, [staffTrafficAgent(frame, escaped ? "crossing" : "idle")], trafficBlockers(contacts.last, contacts.doorIds));
+    elapsed = 0;
+    if (traffic.revision(id) === revision) continue;
+    // The broth assignment arrives during the step off the rack. It must
+    // not cancel separation or leave the cook walking toward the old bay.
+    const plan = traffic.plan(id, at, goal, 0);
+    revision = plan.revision;
+    const move = trafficDispatch(plan, at);
+    if (plan.waitFor === rack) {
+      expect(stopped).toBeGreaterThan(hz);
+      expect(plan.braceArm).toBe("L");
+      expect(move.facing).toBeCloseTo(frame.root.yaw, 8);
+    } else if (current?.waitFor === rack && move.toGoal) {
+      expect(Math.hypot(at[0] - atHit[0], at[1] - atHit[1])).toBeGreaterThan(.1);
+      expect(contacts.world.gapsBetween({ agent: id }, { fixture: rack }, .01)).toHaveLength(0);
+      escaped = true;
+    }
+    crew.dispatch({ staff_id: id, seq: ++seq, goal: { x: move.stand[0], y: move.stand[1], yaw: move.facing ?? move.yaw },
+      via: move.via.map(([x, y]) => ({ x, y })), walk_facing_rad: move.facing, activity: "walk" });
+  }
+  throw Error(JSON.stringify({ hz, atHit, stopped, escaped, root: crew.frames()[0]?.root, plan: traffic.current(id),
+    contact: contacts.last?.agents.get(id)?.contacts[0] }));
+}
+
 async function transfer(
   job: "soup-water" | "broth" | "beans-in",
   preset: "p05" | "p50" | "p95",
   fault?: "lid" | "parked-lid" | "no-rest" | "lost-rest" | "tray-on-rack",
   sameRoom?: { props?: MealProps; batch?: KitchenMealService },
   hz = 30,
+  fromRack = false,
 ) {
   const covered = fault === "lid", first = job === "soup-water";
   const b = sameRoom?.batch ?? new KitchenMealService(st, lab, "human");
@@ -120,6 +203,10 @@ async function transfer(
   };
   if (fault === "no-rest") removeSaddle();
   const kitchen = await model("assets/commissary_catering_3200.glb"), shell = manifest.room_shell;
+  if (fromRack) {
+    const { installEquipmentContacts } = await import(new URL("equipment.mjs", dir).href);
+    installEquipmentContacts(kitchen, manifest, await model("fixtures/equipment_contacts.glb"));
+  }
   const contacts = new ServiceContacts(
     kitchen,
     createKitchenMovers(kitchen, manifest),
@@ -137,6 +224,7 @@ async function transfer(
   const keyForJob = first ? "firstWater" : job === "broth" ? "broth" : "beans";
   const dose = adds.snapshot()[keyForJob].remainingDose;
   let approach = 0, seq = 0, last = "", stuck = 0, priorMass = 0, lifted = false, returned = false;
+  if (fromRack) seq = walkFromRack(hz, contacts, crew, cad, fleet, props, b);
   let receipt = adds.snapshot()[keyForJob];
   let handAwayFrames = 0, remainingWithHandAway: number | null = null;
   let unsupportedFrames = 0;
@@ -438,6 +526,8 @@ async function transfer(
 }
 
 for (const hz of [30, 32]) {
+  test(`the P95 clears the speed rack and delivers and returns the broth sources at ${hz} Hz`, () =>
+    transfer("broth", "p95", undefined, undefined, hz, true), 120_000);
   test(`p05 physically delivers and returns the broth sources at ${hz} Hz`, () =>
     transfer("broth", "p05", undefined, undefined, hz), 120_000);
   test(`p05 physically delivers and returns the bean tin at ${hz} Hz`, () =>

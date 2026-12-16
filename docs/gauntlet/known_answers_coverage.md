@@ -20,11 +20,14 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §32 Tether: CLI, daemon, MCP, dashboard, viewer | 12 | KA-755 to KA-766 | 7 | 0 |
 | §33 Suite consumption | 14 | KA-767 to KA-780 | 0 | 0 |
 | §38 | 14 | KA-836 to KA-849 | 0 | 0 |
-| **Total** | **233** | KA-001 to bd042-ka-658 | **24** | **11** |
+| §40 | 26 | KA-850 to KA-881 | 0 | 0 |
+| §42 | 1 | KA-878 | 0 | 0 |
+| §43 | 5 | KA-863 to KA-877 | 0 | 0 |
+| **Total** | **265** | KA-001 to bd042-ka-658 | **24** | **11** |
 
-By tier: G0 51 rows, G1 153, G2 3, G3 13, G4 6, G5 7 (sum 233).
+By tier: G0 83 rows, G1 153, G2 3, G3 13, G4 6, G5 7 (sum 265).
 
-By eligibility: eligible 38, obligation: tolerance 11, obligation: control 182, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 70, obligation: tolerance 11, obligation: control 182, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
 
 Shared-fixture `same_as` links: total 4 (printed 0, registry-only 4).
 

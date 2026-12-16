@@ -31,6 +31,8 @@ pub mod cx_conventions;
 pub mod cx_doctrine;
 #[path = "support/cx_marrow.rs"]
 pub mod cx_marrow;
+#[path = "support/register_known_answers.rs"]
+pub mod register_known_answers;
 
 fn main() -> ExitCode {
     match builtins::g0_table()
@@ -45,6 +47,7 @@ fn main() -> ExitCode {
         .and_then(cx_conventions::extend)
         .and_then(cx_marrow::extend)
         .and_then(status_accounting::extend_g0_table)
+        .and_then(register_known_answers::extend)
     {
         Ok(table) => tier_main(&table),
         Err(err) => {

@@ -4060,6 +4060,582 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-850"
+section = "§40.1"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Statuses of a gate part"
+truth = { kind = "text", value = "Seven: not-run, pass, fail, killed, blocked, no-claim, superseded" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-01: pass recorded without a registered control or outside the seven closed part statuses", nc = ["NC-0561"] }
+derivation = "docs/derivations/gate-register.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = "R-01"
+
+[[ka]]
+id = "KA-851"
+section = "§40.1"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Claim kinds"
+truth = { kind = "text", value = "Seven: Proof, Known answer, Parity, Fidelity, Design comparison, Reality, Performance; exactly one per gate" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-07: gate entered with a claim outside the seven closed kinds or with two claims", nc = ["NC-0561"] }
+derivation = "docs/derivations/gate-register.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = "R-02"
+
+[[ka]]
+id = "KA-852"
+section = "§40.1"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Recurring gates of the compiled register"
+truth = { kind = "text", value = "Four: GATE-GROUND-01, GATE-SAFE-01, GATE-GAUNT-01, GATE-TENFOLD-09" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-14: recurring flag cleared or due milestone shifted later without an ADR", nc = ["NC-0561"] }
+derivation = "docs/derivations/gate-register.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = "R-03"
+
+[[ka]]
+id = "KA-853"
+section = "§40.1"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Write-time refusals"
+truth = { kind = "text", value = "Ten reasons (pass without control; control not caught; self-certified; evidence unresolved; target as measurement; claim not one of seven; no-claim on a non-reality gate; blocked without question; killed without decision; duplicate or reused identifier)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-01 to RC-06: write-time refusal guard disabled on pass without control, uncaught control, self-certification, unresolved evidence, target as measurement, or invalid status", nc = ["NC-0561"] }
+derivation = "docs/derivations/gate-register.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = "R-04"
+
+[[ka]]
+id = "KA-854"
+section = "§40.2"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Rows per table"
+truth = { kind = "text", value = "Admission 32 and sibling admission 5; Lemma 7; Marrow 5; Skeleton 8; Sinew 9; Kinesis and fidelity 15; Phylum 8; Traction 10; Habitat 14; Sensorium 14; Spark, numerics and performance 23; Reflex, gaits and shields 17; Cortex 17; Arena and qualification 12; Augur 24; Nemesis 8; Autopsy 8; Atelier 16; Chronicle 13; Ground 10; Foundry 12; Tether 14; safety 10; workspace 4; Gauntlet 1 (sum 279 convergence rows); ten-fold 13" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-09: compiled register row dropped or off-by-one convergence sum (278 instead of 279)", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "R-05"
+
+[[ka]]
+id = "KA-855"
+section = "§40.2"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Claims over the 279 convergence rows"
+truth = { kind = "text", value = "Known answer 197; Design comparison 34; Performance 16; Fidelity 13; Parity 10; Proof 7; Reality 2" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-07: convergence row claim altered or omitted so the seven claim counts no longer sum to 279", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "R-06"
+
+[[ka]]
+id = "KA-856"
+section = "§40.2"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Gates with parts at more than one exit"
+truth = { kind = "text", value = "40 convergence rows (the 35 of the compiled tables and the five rows of N40-02 step 5: GATE-MARROW-01 M0/M1, GATE-HAB-01 and -13 M2/M3, GATE-ARENA-01 M2/M3/M4, GATE-LEMMA-03 M1/M2/M3/M4/M5/M8); 3 admission rows (INT-FSIM-07, INT-FMCP-01, INT-FDGR-01)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-08: multi-exit gate collapsed to a single part, dropping a later milestone exit", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "R-07"
+
+[[ka]]
+id = "KA-857"
+section = "§40.2"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Sibling admission gates that never block"
+truth = { kind = "text", value = "Five: INT-FTUI-01, INT-F3D-01, INT-FDGR-01, INT-FJAX-01, INT-FTX-01" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-60: optional sibling admission gate placed on the critical path as an exit blocker", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "R-08"
+
+[[ka]]
+id = "KA-858"
+section = "§40.2"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Reserved identifier"
+truth = { kind = "text", value = "INT-FSIM-12 is reserved and unused; a row with it is rejected" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "A planted row carrying reserved identifier INT-FSIM-12 (must be rejected when the reserved-id check is intact)", nc = ["NC-0561"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "R-09"
+
+[[ka]]
+id = "KA-859"
+section = "§40.3"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Kill-row modes and outcomes"
+truth = { kind = "text", value = "Modes: exit, pilot-before-funding, standing, rolling. Outcomes: not-fired, fired, not-reached, deferred. Standing or rolling in the compiled register and the ten-fold test: KILL-FSIM (M0, then rolling), KILL-MCP (M0, re-read at M1), KILL-AUGUR-FALSECERT (from M1), KILL-AUGUR-REUSE (from M3), KILL-TENFOLD-CERT and KILL-TENFOLD-LEAK (from M3)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-10, RC-11: invalid kill mode or outcome admitted or standing/rolling kill gate dropped from due checks", nc = ["NC-0561"] }
+derivation = "docs/derivations/gate-register.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = "R-10"
+
+[[ka]]
+id = "KA-860"
+section = "§40.4"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Parts due per exit, compiled tables, M0 to M8"
+truth = { kind = "text", value = "Admission 23, 4, 2, 6, 0, 4, 2, 0, 0 (sum 41); convergence 11, 60, 81, 81, 51, 26, 7, 0, 8 (sum 325; the plan prints 11, 59, 80, 77, 49, 25, 7, 0, 7, and the ten later parts of N40-02 step 5 add 1, 1, 4, 2, 1, 1); kill decisions 2, 4, 14, 28, 30, 18, 9, 0, 8 (sum 113)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-14: due part moved to a later milestone without an ADR, altering the nine-exit load vector", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "R-11"
+
+[[ka]]
+id = "KA-861"
+section = "§40.4"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Sum of kill decisions"
+truth = { kind = "text", value = "113 for 112 gates (KILL-MCP at M0 and M1)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-61: KILL-MCP re-read at M1 omitted from the compiled kill-decision sum (112 instead of 113)", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "R-12"
+
+[[ka]]
+id = "KA-862"
+section = "§40.4"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Due sets of the recurring gates"
+truth = { kind = "text", value = "GATE-GROUND-01 and GATE-SAFE-01 at M1 to M8; GATE-GAUNT-01 at M0 to M8; GATE-TENFOLD-09 at M1 to M8" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-14: recurring gate excluded from a due exit in its milestone range", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "R-13"
+
+[[ka]]
+id = "KA-863"
+section = "§43.1"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "The exit protocol"
+truth = { kind = "text", value = "Five requirements; twelve steps; six dispositions; at most four active Moonshot items" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-15 to RC-19: exit protocol requirement bypassed, step skipped, invalid disposition admitted, or fifth active Moonshot item accepted", nc = ["NC-0561"] }
+derivation = "docs/derivations/gate-register.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = "R-14"
+
+[[ka]]
+id = "KA-864"
+section = "§43.2"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "The milestone rows"
+truth = { kind = "text", value = "Nine; names, critical-path flags and exit observables as in N40-06; M7 needs M4 and neither M5 nor M6" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-20: milestone dependency altered so M7 depends on M5 or M6, or a milestone row omitted", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "R-15"
+
+[[ka]]
+id = "KA-865"
+section = "§43.2"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Planning arithmetic"
+truth = { kind = "text", value = "Critical path M0, M1, M2, M3, M4, M7: 2 + 5 + 6 + 6 + 8 + 6 = 33 weeks; M0 + M1 = 7 weeks; schedule threshold 1.5 x 7 = 10.5 weeks" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-37: critical-path duration sum or 1.5x schedule threshold miscomputed from milestone weeks", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = "R-16"
+
+[[ka]]
+id = "KA-866"
+section = "§40.6"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "The firewall rows"
+truth = { kind = "text", value = "Nine rows of needs, uses-if-admitted and if-missing, as in N40-07" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-23: dependency firewall row missing or an unadmitted sibling added as a required dependency", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "R-17"
+
+[[ka]]
+id = "KA-867"
+section = "§40.6"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Admission parts first needed per exit"
+truth = { kind = "text", value = "23, 4, 2, 6, 0, 4, 2, 0, 0, with the identifiers of N40-07" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-22: admission gate moved out of its first-needed milestone exit", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "R-18"
+
+[[ka]]
+id = "KA-868"
+section = "§40.6"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Shared fixtures"
+truth = { kind = "text", value = "Four groups of sizes 6, 3, 2, 2" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-25: shared-fixture group split or member dropped from the 6, 3, 2, 2 partition", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M2"
+printed = ""
+slug = "R-19"
+
+[[ka]]
+id = "KA-869"
+section = "§40.6"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Related thresholds"
+truth = { kind = "text", value = "Ten rows; numbers 1.25 and 1.6; 0.70 and 0.5; 2%; 10^-3 and 10^-4; 0.7 and 0.5; 1 and 6 GPU-minutes; 1.25 and 1.5; the audit bound 1 - delta^(1/m) (0.0950 at delta = 0.05, m = 30)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-26, RC-27: related threshold pair inverted or audit bound miscomputed", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M2"
+printed = ""
+slug = "R-20"
+
+[[ka]]
+id = "KA-870"
+section = "§40.7"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Recorded discrepancies"
+truth = { kind = "text", value = "25 resolved rows: 6 kill gates stated in two chapters; 4 admission gates stated twice; KILL-MCP stated once; 11 rows against the milestone skeleton; 3 found when the milestone lists were compared with the register" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-28 to RC-32: recorded discrepancy omitted or resolution category altered from 6+4+1+11+3 = 25", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M1"
+printed = ""
+slug = "R-21"
+
+[[ka]]
+id = "KA-871"
+section = "§40.7"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Gates of later subsections"
+truth = { kind = "text", value = "76 convergence gates and 25 kill gates; totals 37 admission, 355 convergence, 13 ten-fold, 1 schedule, 144 kill: 550 identifiers" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-33: late-subsection gate omitted or miscounted so seeded identifiers no longer total 550", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "R-22"
+
+[[ka]]
+id = "KA-872"
+section = "§40.7"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Late parts and late kill decisions per exit, M0 to M8"
+truth = { kind = "text", value = "Parts 8, 12, 23, 21, 16, 3, 4, 0, 3 (90 parts over 76 gates; GATE-FID-09 and GATE-WS-07 have three parts each, ten gates have two, GATE-MARROW-06 among them with its M1 and M2 parts); kill decisions 0, 1, 4, 6, 9, 0, 4, 0, 2 (26 for 25 gates)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-43: late convergence part or late kill decision dropped from the nine-exit totals (90 and 26)", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M1"
+printed = ""
+slug = "R-23"
+
+[[ka]]
+id = "KA-873"
+section = "§43.2"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Schedule-gate branches"
+truth = { kind = "text", value = "T = 7.0 -> met; T = 10.5 -> met; T = 11.5 with 3.0 qualifying weeks -> not met; T = 13.0 with 1.0 -> met with recorded slip; qualifying time stops when the upstream item lands or an interim posture applies; overlapping intervals count once" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-36: overlapping blocked intervals double-counted or branch threshold 10.5 weeks relaxed on GATE-PROG-SCHEDULE", nc = ["NC-0561"] }
+derivation = "docs/derivations/gate-register.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "R-24"
+
+[[ka]]
+id = "KA-874"
+section = "§40.5"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Kill gates in the ledger"
+truth = { kind = "text", value = "144 = 13 + 35 + 17 + 28 + 19 + 7 + 25" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-38: seeded kill-ledger group count altered so the seven groups no longer sum to 144", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M1"
+printed = ""
+slug = "R-25"
+
+[[ka]]
+id = "KA-875"
+section = "§40.5"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Kill decisions by exit, all sources"
+truth = { kind = "text", value = "Compiled 2, 4, 14, 28, 30, 18, 9, 0, 8; late 0, 1, 4, 6, 9, 0, 4, 0, 2; ten-fold rules at M1, M2, M3, M7" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-45: kill-decision exit schedule dropped or ten-fold decision milestone omitted", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M1"
+printed = ""
+slug = "R-26"
+
+[[ka]]
+id = "KA-876"
+section = "§40.5"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Bets"
+truth = { kind = "text", value = "37 rows; four with no kill gate (BET-08, BET-10, BET-12, BET-21); decisions due per milestone 2, 3, 7, 20, 14, 3, 1, 2, 1" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-46 to RC-48: bet declared held on not-run gate, unlisted decider cited, or failed bet left undecided without blocking", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M1"
+printed = ""
+slug = "R-27"
+
+[[ka]]
+id = "KA-877"
+section = "§43.12"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Fallback exits"
+truth = { kind = "text", value = "20 rows; 21 rehearsals; under all defaults the program exits M0 to M5 and M7" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-49, RC-50: fallback-exit row omitted or fallback rehearsal allowed without its kill decision or receipt", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "R-28"
+
+[[ka]]
+id = "KA-878"
+section = "§42.4"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Owner input"
+truth = { kind = "text", value = "The six questions that matter most fall due at M0, M0, M1, M2, M3 and before the M7 freeze; the all-defaults product has seven printed limits (exploratory GPU results; no family policy; cheap rungs that only discard; generic cards and assumed norms; no Reality claim; self-adjudicated; private)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-52 to RC-54: owner-input question due milestone shifted or one of the seven all-defaults printed limits dropped", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "R-29"
+
+[[ka]]
+id = "KA-879"
+section = "§40.7"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Recurring gates of later subsections"
+truth = { kind = "text", value = "Five: GATE-GAUNT-02, -05 and -10 (every exit from M0), GATE-GAUNT-03 (every exit from M2), GATE-WS-08 (every release); with KA-852 they are every row whose recurring flag is set" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "RC-14: late-subsection recurring gate missing its recurring flag or omitted from due exits", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "R-30"
+
+[[ka]]
+id = "KA-880"
+section = "§40.4"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Kill entries due beside the decision points of KA-875 (re-read entries and introduced rows), M0 to M8"
+truth = { kind = "text", value = "Re-read entries of exit rows 0, 0, 0, 3, 1, 0, 2, 0, 0 (six: KILL-POOL, KILL-LOOPELIM and KILL-LIMBKERNEL at M3; KILL-AUGUR-REGION at M4; KILL-DRESSING and KILL-HARDCONTACT at M6); rows entered by introduce amendments: thirteen (KILL-SEGMENT at M3; KILL-AUGUR-SOS, KILL-AUGUR-FAMILYKERNEL, KILL-TYRE at M4; KILL-RUT, KILL-TACTILE, KILL-TAXEL, KILL-SINEW-SEA, KILL-HULL, KILL-STRIBECK, KILL-GRANULAR, KILL-RUNTIMECLOSURE at M6; KILL-CONTINUUM at M8), decided 1 at M3, 3 at M4, 8 at M6, 1 at M8. Both are due and block like decisions and are counted apart from KA-860, KA-861, KA-871, KA-874, and KA-875" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted KILL-POOL entered with reread = [] so the re-read row reads 0, 0, 0, 2, 1, 0, 2, 0, 0 instead of 0, 0, 0, 3, 1, 0, 2, 0, 0", nc = ["NC-0562"] }
+derivation = "docs/derivations/gate-register.md"
+label = "FACT plan register tables"
+due = "M4"
+printed = ""
+slug = "R-31"
+
+[[ka]]
+id = "KA-881"
+section = "§40.3"
+owner = "GATE-GAUNT-10"
+fixture = "gate-register"
+same_as = ""
+case = "Decision scope kinds (beside KA-859)"
+truth = { kind = "text", value = "Eleven on kill rows in N40-03 order (plus morphology as 12th closed variant for KILL-SHIELD): cell (cell:<stratum>; KILL-TENFOLD-SPEED, -TIE, -ADJ, -REACH, KILL-AUGUR-TIE); algorithm (KILL-ALTALGO); half (cuts, quotient; KILL-AUGUR-CUTS); clause (finite, tray; KILL-COUPLING; screening, comparison; KILL-SYNTH-REGRESSOR); backend (batch-cpu, gpu-cuda, gpu-metal; KILL-D1, KILL-SHADOW, KILL-HARDCONTACT, KILL-ENSEMBLE, KILL-RUT); item (assets, actors; KILL-DRESSING); resolution (2x2, 4x4; KILL-TACTILE); kind (fluid, cloth, rod; KILL-LIVING); family (family:<name>; KILL-RESPONSE); mechanism (chain-cord, hinged-rug; KILL-PROXY); proofkind (proofkind:<kind>; KILL-AUGUR-FALSECERT). A scope of another kind than its row's scope_kind, or on a row with none, is refused decision-scope-invalid" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted scope = \"family:cuda\" accepted on a backend row when the scope-kind validation check is removed", nc = ["NC-0561"] }
+derivation = "docs/derivations/gate-register.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = "R-32"
+
+[[ka]]
 id = ""
 section = "C-32"
 owner = "BD-042"

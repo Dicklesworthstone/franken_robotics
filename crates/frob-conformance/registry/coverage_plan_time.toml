@@ -739,3 +739,45 @@ column = "tolerance"
 rows = ["KA-094", "KA-116", "KA-128", "KA-129", "KA-130", "KA-131", "KA-140"]
 bead = "N10-KA2"
 note = "The construction owners set seven open tolerances. KA-132 already had a tolerance, so its refinement leaves the count unchanged."
+
+[[change]]
+date = "2026-12-16"
+kind = "row-appended"
+chapter = "Gate register and milestones"
+column = "ka_rows"
+rows = [
+  "KA-850",
+  "KA-851",
+  "KA-852",
+  "KA-853",
+  "KA-854",
+  "KA-855",
+  "KA-856",
+  "KA-857",
+  "KA-858",
+  "KA-859",
+  "KA-860",
+  "KA-861",
+  "KA-862",
+  "KA-863",
+  "KA-864",
+  "KA-865",
+  "KA-866",
+  "KA-867",
+  "KA-868",
+  "KA-869",
+  "KA-870",
+  "KA-871",
+  "KA-872",
+  "KA-873",
+  "KA-874",
+  "KA-875",
+  "KA-876",
+  "KA-877",
+  "KA-878",
+  "KA-879",
+  "KA-880",
+  "KA-881",
+]
+bead = "N40-KA"
+note = "Allocated 32 gate-register and milestone-layer known answers KA-850 to KA-881 (exact tolerance, derivation on file, registered controls; 0 added obligations)."

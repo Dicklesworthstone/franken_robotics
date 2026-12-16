@@ -389,21 +389,74 @@ fn parse_milestone(m: &str) -> Option<u32> {
     m.trim().strip_prefix('M')?.parse::<u32>().ok()
 }
 
+/// Files that define tier-runner entries and control callbacks:
+/// - the tier binaries `crates/frob-conformance/tests/g*.rs`;
+/// - the support modules those binaries include with `#[path = "..."]`;
+/// - the library modules under `crates/frob-conformance/src` that build or extend a
+///   `TierTable` (`tiers/builtins.rs`, `status_accounting.rs`, …).
+///
+/// A support file that no tier binary includes binds nothing.
+fn runner_entry_sources(root: &Path) -> BTreeSet<PathBuf> {
+    let mut sources = BTreeSet::new();
+    let dir = root.join("crates/frob-conformance/tests");
+    if let Ok(rd) = fs::read_dir(&dir) {
+        for p in rd.flatten().map(|e| e.path()) {
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if !(name.starts_with('g') && name.ends_with(".rs")) {
+                continue;
+            }
+            if let Ok(src) = fs::read_to_string(&p) {
+                for line in src.lines() {
+                    if let Some(rel) = line
+                        .trim()
+                        .strip_prefix("#[path = \"")
+                        .and_then(|r| r.strip_suffix("\"]"))
+                    {
+                        sources.insert(dir.join(rel));
+                    }
+                }
+            }
+            sources.insert(p);
+        }
+    }
+    let mut lib = Vec::new();
+    walk_files(
+        &root.join("crates/frob-conformance/src"),
+        &["target"],
+        &mut lib,
+    );
+    for p in lib {
+        if p.extension().and_then(|s| s.to_str()) == Some("rs")
+            && fs::read_to_string(&p).is_ok_and(|src| strip_rust(&src, true).contains("TierTable"))
+        {
+            sources.insert(p);
+        }
+    }
+    sources
+}
+
 fn collect_runner_entries(root: &Path) -> BTreeSet<String> {
     let mut entries = BTreeSet::new();
-    let dir = root.join("crates/frob-conformance/tests");
-    let Ok(rd) = fs::read_dir(&dir) else { return entries };
-    for p in rd.flatten().map(|e| e.path()) {
-        let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if !(name.starts_with('g') && name.ends_with(".rs")) { continue; }
-        let Ok(src) = fs::read_to_string(&p) else { continue };
+    for p in runner_entry_sources(root) {
+        let Ok(src) = fs::read_to_string(&p) else {
+            continue;
+        };
         let clean = strip_rust(&src, false);
-        for tok in clean.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':')) {
-            let trimmed = tok.strip_prefix("ka:").or_else(|| tok.strip_prefix("mr:")).unwrap_or(tok);
-            if trimmed.starts_with("KA-") || trimmed.starts_with("CX-")
-                || trimmed.starts_with("NC-") || trimmed.starts_with("MR-")
+        for tok in
+            clean.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':'))
+        {
+            // `ka:<id>` / `mr:<id>` is an entry id whatever the row's key looks like
+            // (slugged rows such as `ka:bd042-ka-157@auditor` included).
+            if let Some(id) = tok.strip_prefix("ka:").or_else(|| tok.strip_prefix("mr:")) {
+                if !id.is_empty() {
+                    entries.insert(id.to_owned());
+                }
+            } else if tok.starts_with("KA-")
+                || tok.starts_with("CX-")
+                || tok.starts_with("NC-")
+                || tok.starts_with("MR-")
             {
-                entries.insert(trimmed.to_owned());
+                entries.insert(tok.to_owned());
             }
         }
     }
@@ -895,6 +948,47 @@ fn lint_catches_due_row_without_test() {
     .expect("write");
     let findings = run_lint(&ws, "M0");
     assert!(findings.iter().any(|f| f.rule == "due-row-without-test"), "expected due-row-without-test, got {findings:?}");
+}
+
+#[test]
+fn runner_entries_follow_tier_includes_and_lib_tables() {
+    let ws = scratch_ws("runner-entries");
+    let tests = ws.join("crates/frob-conformance/tests");
+    let src = ws.join("crates/frob-conformance/src");
+    fs::create_dir_all(tests.join("support")).expect("mkdir tests/support");
+    fs::create_dir_all(src.join("tiers")).expect("mkdir src/tiers");
+    fs::write(
+        tests.join("g9_demo.rs"),
+        "#[path = \"support/bound.rs\"]\nmod bound;\nfn main() {}\n",
+    )
+    .expect("write tier binary");
+    fs::write(
+        tests.join("support/bound.rs"),
+        "pub const ENTRY: &str = \"ka:KA-901@host\";\n",
+    )
+    .expect("write included support");
+    fs::write(
+        tests.join("support/orphan.rs"),
+        "pub const ENTRY: &str = \"ka:KA-902@host\";\n",
+    )
+    .expect("write orphan support");
+    fs::write(
+        src.join("tiers/table.rs"),
+        "pub fn extend(t: TierTable) -> TierTable { let _ = (\"ka:bd042-ka-903@auditor\", \"NC-0904\"); t }\n",
+    )
+    .expect("write lib table");
+    fs::write(
+        src.join("notes.rs"),
+        "pub const NOTE: &str = \"KA-905\";\n",
+    )
+    .expect("write unrelated lib file");
+    let entries = collect_runner_entries(&ws);
+    for bound in ["KA-901", "bd042-ka-903", "NC-0904"] {
+        assert!(entries.contains(bound), "{bound} must count as bound: {entries:?}");
+    }
+    for unbound in ["KA-902", "KA-905"] {
+        assert!(!entries.contains(unbound), "{unbound} must not count as bound: {entries:?}");
+    }
 }
 
 #[test]

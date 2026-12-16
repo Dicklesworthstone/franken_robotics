@@ -781,3 +781,53 @@ rows = [
 ]
 bead = "N40-KA"
 note = "Allocated 32 gate-register and milestone-layer known answers KA-850 to KA-881 (exact tolerance, derivation on file, registered controls; 0 added obligations)."
+
+[[change]]
+date = "2026-12-16"
+kind = "row-appended"
+chapter = "Delivery registers"
+column = "ka_rows"
+rows = [
+  "KA-882",
+  "KA-883",
+  "KA-884",
+  "KA-885",
+  "KA-886",
+  "KA-887",
+  "KA-888",
+  "KA-889",
+  "KA-890",
+  "KA-891",
+  "KA-892",
+  "KA-893",
+  "KA-894",
+  "KA-895",
+  "KA-896",
+  "KA-897",
+  "KA-898",
+  "KA-899",
+  "KA-900",
+  "KA-901",
+  "KA-902",
+  "KA-903",
+  "KA-904",
+  "KA-905",
+  "KA-906",
+  "KA-907",
+  "KA-908",
+  "KA-909",
+  "KA-910",
+  "KA-911",
+  "KA-912",
+  "KA-913",
+  "KA-914",
+  "KA-915",
+  "KA-916",
+  "KA-917",
+  "KA-918",
+  "KA-919",
+  "KA-920",
+  "KA-921",
+]
+bead = "N41-KA"
+note = "Allocated 40 delivery-register known answers KA-882 to KA-921 (exact/printed-digits tolerance, derivations on file, concrete planted controls pending N41-CX NC seeding; 0 added plan-time obligations)."

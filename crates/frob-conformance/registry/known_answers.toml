@@ -4636,6 +4636,726 @@ printed = ""
 slug = "R-32"
 
 [[ka]]
+id = "KA-882"
+section = "§41.1"
+owner = ""
+fixture = "delivery-premortem"
+same_as = ""
+case = "Pre-mortem stories"
+truth = { kind = "text", value = "27: stories 1 to 15 carried, 16 to 27 new (five about the thesis, 16 to 20; three about the evidence, 22 to 24; four about the program, 21 and 25 to 27)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted pre-mortem register dropping a new story or misclassifying a story group (X41-48)", nc = [] }
+derivation = "docs/derivations/delivery-premortem.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-01"
+
+[[ka]]
+id = "KA-883"
+section = "§41.2"
+owner = ""
+fixture = "delivery-premortem"
+same_as = ""
+case = "Reasons every gate could pass while the claim fails"
+truth = { kind = "text", value = "6, ranked by how early the signal is available; reason 1 is readable at the M0 exit" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted pre-mortem reading omitting one of the six failure reasons or reordering rank 1 past M0 (X41-48)", nc = [] }
+derivation = "docs/derivations/delivery-premortem.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-02"
+
+[[ka]]
+id = "KA-884"
+section = "§41.3, §41.5"
+owner = ""
+fixture = "delivery-risk-register"
+same_as = ""
+case = "Size of the risk register"
+truth = { kind = "text", value = "59 rows with no gap: RISK-01 to RISK-55 as printed, RISK-56 to RISK-59 assigned to the four late rows" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted risk register with a missing risk identifier or gap between RISK-01 and RISK-59 (X41-13)", nc = [] }
+derivation = "docs/derivations/delivery-risk-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-03"
+
+[[ka]]
+id = "KA-885"
+section = "§41.3, §41.5"
+owner = ""
+fixture = "delivery-risk-register"
+same_as = ""
+case = "Severity tally"
+truth = { kind = "text", value = "28 High, 29 Medium, 2 Low (printed rows 25, 28, 2; late rows 3 High, 1 Medium); by part of the register 7/6/2, 10/5/0, 4/11/0, 7/7/0" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted mutant N41-01:severity-tally-printed-rows-only tallying printed rows only as 25 High, 28 Medium, 2 Low and dropping the four late rows (X41-52)", nc = [] }
+derivation = "docs/derivations/delivery-risk-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-04"
+
+[[ka]]
+id = "KA-886"
+section = "§41.3, §41.4"
+owner = ""
+fixture = "delivery-risk-register"
+same_as = ""
+case = "Rows first readable per exit"
+truth = { kind = "text", value = "M0 21, M1 9, M2 11, M3 15, M4 1, M5 2, later 0; reviewed at the M0, M2 and M3 exits: 21, 41, 56" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted risk review omitting a readable risk at exit or mutating first_readable counts (X41-12)", nc = [] }
+derivation = "docs/derivations/delivery-risk-register.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-05"
+
+[[ka]]
+id = "KA-887"
+section = "§41.3, §41.4"
+owner = ""
+fixture = "delivery-risk-register"
+same_as = ""
+case = "Primary plants runnable per exit"
+truth = { kind = "text", value = "M0 20, M1 30, M2 39, M3 54, M4 57, M5 59; further observations due 1, 5, 3, 1 at M1 to M4; the full sweep fires 69" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted risk-plant staging dropping a due plant or omitting a further observation (X41-15, X41-17)", nc = [] }
+derivation = "docs/derivations/delivery-risk-register.md"
+label = "FACT plan register tables"
+due = "M5"
+printed = ""
+slug = "K41-06"
+
+[[ka]]
+id = "KA-888"
+section = "§41.3, §41.4"
+owner = ""
+fixture = "delivery-risk-register"
+same_as = ""
+case = "Outcomes of a fired signal"
+truth = { kind = "text", value = "Exactly three: a kill gate decided; an ADR that changes a mechanism or a scope; a written reason why neither applies" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted fired risk signal accepted without one of the three valid outcomes when outcome check is disabled (X41-11)", nc = [] }
+derivation = "docs/derivations/delivery-risk-register.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = "K41-07"
+
+[[ka]]
+id = "KA-889"
+section = "§41.5, §45.12"
+owner = "GATE-WS-07"
+fixture = "ws07-planted"
+same_as = ""
+case = "GATE-WS-07"
+truth = { kind = "text", value = "Four planted instances, each raising its signal in 100 of 100 runs; parts at M0 (two build rows), M2 (sampler row), M3 (suite row); zero alarms on the clean graph in 100 runs per mode" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted unflagged build defect or clean-graph false alarm breaking GATE-WS-07 100-of-100 detection (X41-01, X41-06)", nc = [] }
+derivation = "docs/derivations/ws07-planted.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "K41-08"
+
+[[ka]]
+id = "KA-890"
+section = "§41.5, §45.12"
+owner = ""
+fixture = "ws07-planted"
+same_as = ""
+case = "Sampler battery band"
+truth = { kind = "text", value = "Pairwise sign-agreement frequency inside 1/2 ± 0.005; the planted linear-phase sampler measures 0.6655" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted linear-phase sampler defect allowed through when pairwise sign-agreement check is disabled (X41-07)", nc = [] }
+derivation = "docs/derivations/ws07-planted.md"
+label = "FACT external sibling sampler"
+due = "M2"
+printed = ""
+slug = "K41-09"
+
+[[ka]]
+id = "KA-891"
+section = "§41.5, §45.12"
+owner = ""
+fixture = "rare-tail-1pct"
+same_as = ""
+case = "Rare-tail arm"
+truth = { kind = "text", value = "Deadline 1,000 s; the rival always 20 s; the candidate 1 s on 99% of families and 999 s on 1%. Candidate mean 0.99*1 + 0.01*999 = 10.98 s, population ratio 20 / 10.98 = 1.8215. A 24-family suite misses the tail with probability 0.99^24 = 0.78568, and a percentile bootstrap on such a sample reports 20" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted tail-blind 24-family percentile bootstrap passing the rare-tail suite arm when tail check is removed (X41-08)", nc = [] }
+derivation = "docs/derivations/rare-tail-1pct.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "K41-10"
+
+[[ka]]
+id = "KA-892"
+section = "§42.3"
+owner = ""
+fixture = "delivery-open-questions"
+same_as = ""
+case = "Size of the open-question register"
+truth = { kind = "text", value = "161 = 147 + 14; 147 = 141 raised by the subsystem chapters + 6 at program level; 14 adopted (OPEN-GAUNT-2 to -8, OPEN-TENFOLD-3 to -9); OPEN-TENFOLD-1 and -2 are aliases of OPEN-PROG-2" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted open-question register dropping an adopted row or breaking OPEN-TENFOLD-1/-2 alias resolution (X41-21)", nc = [] }
+derivation = "docs/derivations/delivery-open-questions.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-11"
+
+[[ka]]
+id = "KA-893"
+section = "§42.3"
+owner = ""
+fixture = "delivery-open-questions"
+same_as = ""
+case = "Rows by subsystem"
+truth = { kind = "text", value = "Lemma 6, Marrow 3, Skeleton 4, Sinew 4, Kinesis 6, Phylum 5, Traction 5, Habitat 8, Sensorium 5, Spark 6, Reflex with gaits and shields 8, Cortex 6, Arena 5, Augur 11, Nemesis 5, Autopsy 4, Atelier 6, Chronicle 5, Ground 5, Foundry 6, Tether 5, suite consumption 6, workspace 5, numerics 4, performance 4, safety 4 (sum 141); program 6. By part of the register: 17, 16, 19, 19, 20, 27, 23, 20" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted open-question register omitting a subsystem row or altering part totals (X41-21)", nc = [] }
+derivation = "docs/derivations/delivery-open-questions.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-12"
+
+[[ka]]
+id = "KA-894"
+section = "§42.3"
+owner = ""
+fixture = "delivery-open-questions"
+same_as = ""
+case = "Closed and decided rows"
+truth = { kind = "text", value = "Four: OPEN-SKEL-1 (closed by ADR-SKEL-02), OPEN-AUGUR-6 (settled by ADR-WS-02), OPEN-SUITE-2 and OPEN-TETHER-1 (decided by the owner on 2026-11-22)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted open-question register flipping a closed/decided row back to open or dropping its ADR (X41-21)", nc = [] }
+derivation = "docs/derivations/delivery-open-questions.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-13"
+
+[[ka]]
+id = "KA-895"
+section = "§42.3"
+owner = ""
+fixture = "delivery-open-questions"
+same_as = ""
+case = "Defaults confirmed by the gate register"
+truth = { kind = "text", value = "Four: OPEN-NUM-3 (cell side 8 m, offset in [-4, 4) m), OPEN-PERF-1 (tolerance 0.67; KILL-PARITY below 0.33), OPEN-REFLEX-2 (the pair 0.7 and 0.5), OPEN-ATEL-4 (two verbs, one engine)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted open-question default diverging from its gate-register confirmation value (X41-20)", nc = [] }
+derivation = "docs/derivations/delivery-open-questions.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-14"
+
+[[ka]]
+id = "KA-896"
+section = "§42.2"
+owner = ""
+fixture = "delivery-open-questions"
+same_as = ""
+case = "The owner's table"
+truth = { kind = "text", value = "22 rows naming 32 questions: 17 single rows and five grouped rows of 2, 3, 4, 2 and 4. One is a recorded decision (OPEN-SUITE-2). Every one of the 32 resolves to a bead labelled owner-decision: 15 in this unit's packets, 17 in chapter units" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted owner table dropping a grouped question or leaving an owner-decision bead unresolved (X41-19)", nc = [] }
+derivation = "docs/derivations/delivery-open-questions.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-15"
+
+[[ka]]
+id = "KA-897"
+section = "§42.2"
+owner = ""
+fixture = "delivery-open-questions"
+same_as = ""
+case = "The six that matter most, in due order"
+truth = { kind = "text", value = "OPEN-SPARK-1 and OPEN-SPARK-2 at M0; OPEN-PROG-4 at M1; OPEN-PROG-2 at M2; OPEN-CORTEX-1 at M3; OPEN-PROG-1 before the pins are frozen for M7" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted priority ordering sorting OPEN-PROG-1 out of M7 pin-freeze order or dropping one of the six (X41-19)", nc = [] }
+derivation = "docs/derivations/delivery-open-questions.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-16"
+
+[[ka]]
+id = "KA-898"
+section = "§42.4"
+owner = ""
+fixture = "delivery-open-questions"
+same_as = ""
+case = "The all-defaults product"
+truth = { kind = "text", value = "Seven limits (CPU-first with exploratory GPU results; no family policy; cheap rungs that only discard; generic cards and assumed norms; no Reality claim; a ratio labelled self-adjudicated; a private repository); exits M0 to M5 and M7 still reachable; one default can hold an exit (OPEN-TENFOLD-4 at M3, while no stratum of the partial gate has a record; with the strata that fit the default class recorded and the others not run with the reason, M3 exits under the default)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted all-defaults report dropping one of the seven printed limits or permitting M3 exit with zero strata recorded under OPEN-TENFOLD-4 (X41-24)", nc = [] }
+derivation = "docs/derivations/delivery-open-questions.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = "K41-17"
+
+[[ka]]
+id = "KA-899"
+section = "§42.1"
+owner = ""
+fixture = "delivery-open-questions"
+same_as = ""
+case = "Asked-at rule"
+truth = { kind = "text", value = "One milestone before the deadline; a deadline of M0 is asked at M0" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted open-question row with asked_at equal to a non-M0 deadline when asked-at check is removed (X41-19)", nc = [] }
+derivation = "docs/derivations/delivery-open-questions.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = "K41-18"
+
+[[ka]]
+id = "KA-900"
+section = "§45.10"
+owner = ""
+fixture = "delivery-seed-graph"
+same_as = ""
+case = "Seed graph size"
+truth = { kind = "text", value = "442 beads = 406 tasks + 27 epics + 9 exit reviews; by milestone 44, 103, 77, 95, 59, 34, 15, 7, 8; 1,091 dependency edges; one root, BD-001; every dependency points to a lower number" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted seed graph with an extra forward edge, cycle, or altered milestone total (X41-25)", nc = [] }
+derivation = "docs/derivations/delivery-seed-graph.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-19"
+
+[[ka]]
+id = "KA-901"
+section = "§45.10"
+owner = ""
+fixture = "delivery-seed-graph"
+same_as = ""
+case = "Exit chain"
+truth = { kind = "text", value = "BD-044 -> BD-147 -> BD-224 -> BD-319 -> BD-378 -> BD-412 -> BD-427 -> BD-434 -> BD-442 (the cumulative milestone sizes); BD-442 has 441 ancestors" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted exit chain missing an ancestor link so BD-442 has fewer than 441 ancestors (X41-25)", nc = [] }
+derivation = "docs/derivations/delivery-seed-graph.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-20"
+
+[[ka]]
+id = "KA-902"
+section = "§45.10"
+owner = ""
+fixture = "delivery-seed-graph"
+same_as = ""
+case = "Beads with no consumer but exit reviews"
+truth = { kind = "text", value = "44: by milestone 3, 1, 0, 5, 10, 5, 12, 1, 7" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted orphan bead detached from exit reviews changing the 44 leaf-bead milestone vector (X41-49)", nc = [] }
+derivation = "docs/derivations/delivery-seed-graph.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-21"
+
+[[ka]]
+id = "KA-903"
+section = "§45.10"
+owner = ""
+fixture = "delivery-seed-graph"
+same_as = ""
+case = "Longest chains"
+truth = { kind = "text", value = "37 beads with exit reviews, BD-001 to BD-442; 33 without, ending BD-317 -> BD-428 -> BD-430 -> BD-432 -> BD-433" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted edge perturbation shortening or breaking the 37/33 critical-path chains (X41-25)", nc = [] }
+derivation = "docs/derivations/delivery-seed-graph.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-22"
+
+[[ka]]
+id = "KA-904"
+section = "§45.10"
+owner = ""
+fixture = "delivery-seed-graph"
+same_as = ""
+case = "Widest beads"
+truth = { kind = "text", value = "BD-312 and BD-376, 24 dependencies each; exit reviews between 2 and 16" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted mutant N41-16:widest-by-dependents computing width on reversed edge direction (dependents instead of dependencies) and naming other beads (X41-53)", nc = [] }
+derivation = "docs/derivations/delivery-seed-graph.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-23"
+
+[[ka]]
+id = "KA-905"
+section = "§45.10"
+owner = ""
+fixture = "delivery-seed-graph"
+same_as = ""
+case = "Gate coverage of the seed"
+truth = { kind = "text", value = "421 identifiers = 278 convergence + 111 kill + 32 admission, each cited by a bead, with the five sibling admission gates and GATE-GAUNT-01; 118 beads cite none" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted seed graph dropping one gate citation so fewer than 421 gate identifiers are carried (X41-28)", nc = [] }
+derivation = "docs/derivations/delivery-seed-graph.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-24"
+
+[[ka]]
+id = "KA-906"
+section = "§45.10"
+owner = ""
+fixture = "delivery-seed-graph"
+same_as = ""
+case = "Gates that close in parts"
+truth = { kind = "text", value = "20 table rows covering 32 gate identifiers, each with a bead per part (the table in N41-16)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted partial-gate table omitting one part bead or collapsing two gate parts into one row (X41-28)", nc = [] }
+derivation = "docs/derivations/delivery-seed-graph.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-25"
+
+[[ka]]
+id = "KA-907"
+section = "§45.11"
+owner = ""
+fixture = "delivery-seed-graph"
+same_as = ""
+case = "Close reasons and the burst rule"
+truth = { kind = "text", value = "A closed set of six (pass, recorded, fallback, superseded, duplicate, withdrawn); more than five closes by one session in 60 s are listed; the recorded incident is 87 closes in 12 s with one reason" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted unrecognized close reason or 6-close-in-60s burst ignored when lifecycle audit is disabled (X41-27)", nc = [] }
+derivation = "docs/derivations/delivery-seed-graph.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "K41-26"
+
+[[ka]]
+id = "KA-908"
+section = "§46"
+owner = ""
+fixture = "delivery-first-session"
+same_as = ""
+case = "First session, shape"
+truth = { kind = "text", value = "Eight steps in order (1 to 5 and 8 carried, 6 and 7 new); six rows of what each observation decides over seven observations; it ends with four measurements, two sets of exact known answers with a control caught, and a two-second rollout" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted first-session record skipping step 6 or 7 or omitting an observation row (X41-33)", nc = [] }
+derivation = "docs/derivations/delivery-first-session.md"
+label = "FACT plan register tables"
+due = "M0"
+printed = ""
+slug = "K41-27"
+
+[[ka]]
+id = "KA-909"
+section = "§46"
+owner = ""
+fixture = "delivery-first-session"
+same_as = ""
+case = "First session, envelope"
+truth = { kind = "text", value = "16 GiB, 8 cores, one hour, one device; every build through the offload shim" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted envelope override exceeding 16 GiB / 8 cores / 3600 s or calling absolute /cargo path bypassing offload shim (X41-32)", nc = [] }
+derivation = "docs/derivations/delivery-first-session.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = "K41-28"
+
+[[ka]]
+id = "KA-910"
+section = "§46"
+owner = ""
+fixture = "delivery-first-session"
+same_as = ""
+case = "First session, kernel steps"
+truth = { kind = "text", value = "10^6 quaternions through a twenty-line Cayley step, bit for bit against a Rust loop on Metal and on both CUDA cards; the square-root comparison over all 2^32 inputs" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted kernel-step truncation reducing quaternion count below 10^6 or omitting a 2^32 sqrt lane (X41-50)", nc = [] }
+derivation = "docs/derivations/delivery-first-session.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = "K41-29"
+
+[[ka]]
+id = "KA-911"
+section = "§46"
+owner = ""
+fixture = "delivery-first-session"
+same_as = ""
+case = "First session, incumbent step"
+truth = { kind = "text", value = "Four phases on one RTX 4090; disclosure block of six fields (revision, driver, card, host load, cache warmth, repetition count); published context about 410 s to threshold, about 45 s of it compilation (a published FACT, not a value to reproduce)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted incumbent disclosure block dropping one of the six required fields or citing published 410 s as a measured comparison (X41-37)", nc = [] }
+derivation = "docs/derivations/delivery-first-session.md"
+label = "FACT external published benchmark"
+due = "M0"
+printed = ""
+slug = "K41-30"
+
+[[ka]]
+id = "KA-912"
+section = "§46"
+owner = ""
+fixture = "docking-fixture"
+same_as = "KA-024"
+case = "First session, docking family"
+truth = { kind = "text", value = "Grid 17 actuator bounds U at spacing 1/32 on [1/2, 1] by 33 error levels epsilon at spacing 1/64: 561 cells, admitted when epsilon < (U + 1/2)/4. 344 admitted, 217 excluded, 9 excluded cells exactly on the boundary. Even k gives 16 + k/2 cells (sum 180) and one boundary cell each (9), odd k gives 17 + (k - 1)/2 cells (sum 164)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted non-strict comparator epsilon <= (U + 1/2)/4 admitting the 9 boundary cells and yielding 353 admitted instead of 344 (X41-34)", nc = [] }
+derivation = "docs/derivations/docking-fixture.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = "K41-31"
+
+[[ka]]
+id = "KA-913"
+section = "§46"
+owner = ""
+fixture = "docking-fixture"
+same_as = "KA-023"
+case = "First session, docking witnesses"
+truth = { kind = "text", value = "Sequences (1/4, 1/2, -3/4) and (1/4, 0, -1/4) integrate exactly; at U = 3/4 and epsilon = 5/16 both worlds can read 15/16; every late-packet cell is excluded; the three-gain amendment's value is 1/65 m" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted docking witness sign flip or non-strict boundary classifier admitting a late-packet cell (X41-34)", nc = [] }
+derivation = "docs/derivations/docking-fixture.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = "K41-32"
+
+[[ka]]
+id = "KA-914"
+section = "§46"
+owner = ""
+fixture = "cart-sill-dock"
+same_as = ""
+case = "First session, analytic rows of the cart, sill and dock fixture"
+truth = { kind = "text", value = "Total masses 8.000 kg and 8.225 kg; tread force caps 40 N and 32 N; lip levers 36.000 mm and 40.694 mm at a 12 mm sill; friction demands 0.7500 and 0.6459 at front lift-off" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted perturbation to cart mass, wheel radius, or sill height altering the lip lever or friction demand beyond printed digits (X41-51)", nc = [] }
+derivation = "docs/derivations/cart-sill-dock.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = "K41-33"
+
+[[ka]]
+id = "KA-915"
+section = "§47.1"
+owner = ""
+fixture = "delivery-done"
+same_as = ""
+case = "Definition of done"
+truth = { kind = "text", value = "16 clauses; three things not required (no Moonshot item; no particular ratio; no calibration against hardware)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted done-checklist dropping one of the 16 clauses or introducing a forbidden Moonshot/ratio requirement (X41-38, X41-46)", nc = [] }
+derivation = "docs/derivations/delivery-done.md"
+label = "FACT plan register tables"
+due = "M1"
+printed = ""
+slug = "K41-34"
+
+[[ka]]
+id = "KA-916"
+section = "§47.2"
+owner = ""
+fixture = "delivery-done"
+same_as = ""
+case = "Rules for any release"
+truth = { kind = "text", value = "Nine; implemented is eight conditions per capability; a demo's commands finish in under 60 s on the CPU tier" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted release-checker relaxing the 9 release rules, 8 implemented conditions, or 60 s CPU demo limit (X41-40 to X41-43)", nc = [] }
+derivation = "docs/derivations/delivery-done.md"
+label = "FACT plan register tables"
+due = "M1"
+printed = ""
+slug = "K41-35"
+
+[[ka]]
+id = "KA-917"
+section = "§47.3"
+owner = ""
+fixture = "delivery-done"
+same_as = ""
+case = "The rubric"
+truth = { kind = "text", value = "Nine rows, M0 to M8, cumulative; a withdrawn capability stays visible as withdrawn with its ADR" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted rubric deleting a withdrawn capability instead of keeping it visible with its ADR (X41-44, X41-45)", nc = [] }
+derivation = "docs/derivations/delivery-done.md"
+label = "FACT plan register tables"
+due = "M1"
+printed = ""
+slug = "K41-36"
+
+[[ka]]
+id = "KA-918"
+section = "§47.4"
+owner = ""
+fixture = "delivery-done"
+same_as = ""
+case = "Kinds of evidence, in order"
+truth = { kind = "text", value = "Four: authorable at once (from M0); pinned external comparison (from the M0 phase ledger); operator or dataset (when the import lane has an admitted dataset); native device (when that device ran it, with no fallback on any claimed stage)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted release manifest claiming native-device evidence from a CPU receipt or fallback stage (X41-02, X41-03)", nc = [] }
+derivation = "docs/derivations/delivery-done.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "K41-37"
+
+[[ka]]
+id = "KA-919"
+section = "§47.4"
+owner = ""
+fixture = "delivery-done"
+same_as = ""
+case = "Complete dispositions"
+truth = { kind = "text", value = "Four beside settled: tied, infeasible, incomparable, inconclusive" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted release manifest listing an inconclusive study as a settled capability when disposition check is disabled (X41-05)", nc = [] }
+derivation = "docs/derivations/delivery-done.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "K41-38"
+
+[[ka]]
+id = "KA-920"
+section = "§47.4, §45.12"
+owner = "GATE-WS-08"
+fixture = "delivery-done"
+same_as = ""
+case = "GATE-WS-08"
+truth = { kind = "text", value = "Four planted cells, each rejected; the corrected manifest passes; recorded at M1 and re-run at every release" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted release manifest with CPU-for-device, fallback-stage, published-incumbent, or inconclusive cell accepted when GATE-WS-08 check is disabled (X41-02 to X41-05)", nc = [] }
+derivation = "docs/derivations/delivery-done.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "K41-39"
+
+[[ka]]
+id = "KA-921"
+section = "§47.1, §47.3"
+owner = ""
+fixture = "delivery-done"
+same_as = ""
+case = "Wording thresholds repeated by the done clauses"
+truth = { kind = "text", value = "Ten-fold only where the decision rule confirms it; a ratio between 3 and 10 is described by its value; under 3 by what a reader can audit; referee coverage under 80% names an adjudicator" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted release note claiming ten-fold without decision-rule confirmation or omitting adjudicator below 80% referee coverage (X41-38)", nc = [] }
+derivation = "docs/derivations/delivery-done.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "K41-40"
+
+[[ka]]
 id = ""
 section = "C-32"
 owner = "BD-042"

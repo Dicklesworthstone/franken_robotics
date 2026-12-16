@@ -21,15 +21,19 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §33 Suite consumption | 14 | KA-767 to KA-780 | 0 | 0 |
 | §38 | 14 | KA-836 to KA-849 | 0 | 0 |
 | §40 | 26 | KA-850 to KA-881 | 0 | 0 |
-| §42 | 1 | KA-878 | 0 | 0 |
+| §41 | 10 | KA-882 to KA-891 | 0 | 0 |
+| §42 | 9 | KA-878 to KA-899 | 0 | 0 |
 | §43 | 5 | KA-863 to KA-877 | 0 | 0 |
-| **Total** | **265** | KA-001 to bd042-ka-658 | **24** | **11** |
+| §45 | 8 | KA-900 to KA-907 | 0 | 0 |
+| §46 | 7 | KA-908 to KA-914 | 0 | 0 |
+| §47 | 7 | KA-915 to KA-921 | 0 | 0 |
+| **Total** | **305** | KA-001 to bd042-ka-658 | **24** | **11** |
 
-By tier: G0 83 rows, G1 153, G2 3, G3 13, G4 6, G5 7 (sum 265).
+By tier: G0 123 rows, G1 153, G2 3, G3 13, G4 6, G5 7 (sum 305).
 
-By eligibility: eligible 70, obligation: tolerance 11, obligation: control 182, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 70, obligation: tolerance 11, obligation: control 222, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
 
-Shared-fixture `same_as` links: total 4 (printed 0, registry-only 4).
+Shared-fixture `same_as` links: total 6 (printed 0, registry-only 6).
 
 | Row | Target | Fixture | Class |
 |---|---|---|---|
@@ -37,3 +41,5 @@ Shared-fixture `same_as` links: total 4 (printed 0, registry-only 4).
 | KA-034 | KA-018 | boundary-screen-65536 | registry-only |
 | KA-036 | KA-026 | docking-fixture | registry-only |
 | KA-838 | KA-096 | contact-strata | registry-only |
+| KA-912 | KA-024 | docking-fixture | registry-only |
+| KA-913 | KA-023 | docking-fixture | registry-only |

@@ -362,33 +362,52 @@ fn build_cx002_clean_export() -> (String, CloseAuditOptions<'static>) {
     };
     let mut receipts = Vec::new();
     let mut lines = Vec::new();
-    for i in 1..=3u32 {
-        let id = format!("BD-CLEAN-{i:02}");
-        let test_fn = format!("clean_hygiene_test_{i}");
-        let rcpt_id = format!("cafe000{i}");
-        catalog.insert(&test_fn, None::<String>);
+    let cases = [
+        (
+            "BD-CLEAN-01",
+            "energy_ledger_residual_passes",
+            "cafe0001",
+            "NC-0001",
+            "2026-03-10T12:05:00Z",
+        ),
+        (
+            "BD-CLEAN-02",
+            "contact_impulse_cone_passes",
+            "cafe0002",
+            "NC-0002",
+            "2026-03-10T12:10:00Z",
+        ),
+        (
+            "BD-CLEAN-03",
+            "rigid_cayley_map_derivative_passes",
+            "cafe0003",
+            "NC-0003",
+            "2026-03-10T12:15:00Z",
+        ),
+    ];
+    for (id, test_fn, rcpt_id, nc_id, ts) in cases {
+        catalog.insert(test_fn, None::<String>);
         receipts.push(ReceiptRecord {
-            id: rcpt_id.clone(),
+            id: rcpt_id.to_owned(),
             aliases: Vec::new(),
-            beads: vec![id.clone()],
+            beads: vec![id.to_owned()],
             commit: Some("aaaa1111".to_owned()),
             verdict: Some("pass".to_owned()),
             recorded_by: Some("session:reviewer".to_owned()),
             implemented_by: Vec::new(),
             controls: vec![ReceiptControlOutcome {
-                id: format!("NC-000{i}"),
+                id: nc_id.to_owned(),
                 caught: true,
             }],
         });
         let reason = format!("pass: cargo test -p frob-conformance {test_fn}; receipt {rcpt_id}");
-        let ts = format!("2026-03-10T12:{:02}:00Z", i * 5);
         lines.push(format!(
             "{{\"id\":{},\"origin\":\"synthetic\",\"title\":{},\"status\":\"closed\",\"close_reason\":{},\"closed_at\":{},\"closed_by\":\"session:reviewer\",\"implemented_by\":\"session:author\",\"test_plan\":{},\"labels\":[\"synthetic\"]}}",
-            json_str(&id),
+            json_str(id),
             json_str(&format!("[{id}] synthetic clean bead")),
             json_str(&reason),
-            json_str(&ts),
-            json_str(&test_fn),
+            json_str(ts),
+            json_str(test_fn),
         ));
     }
     let opts = CloseAuditOptions {

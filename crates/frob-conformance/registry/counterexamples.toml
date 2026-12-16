@@ -504,6 +504,117 @@ plant = "N13-02:cx-124"
 due = "M1"
 
 [[cx]]
+id = "CX-352"
+shortcut = "A branch on abs(omega) <= 1e-12 rad/s separates straight from curved motion"
+case = "theta = 32 rad, wheel speeds 1 and 1 + 6e-13 m/s, track 0.5 m, dt = 1/400 s: omega = 1.2e-12 rad/s takes the curved branch, omega*dt = 3e-15 rad is below half the spacing of doubles at 32 (2^-48 ~ 3.55e-15), theta' rounds to theta and both differences are exactly zero. Over 400 steps the true displacement is one metre, about (0.83422336, 0.55142668) m"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The half-angle chord form dp = v*dt*sinc(d/2)*(cos(theta + d/2), sin(theta + d/2)), with d = omega*dt, sinc(x) = sin(x)/x and sinc(0) = 1; INT-FSIM-05"
+rule_ids = ["INT-FSIM-05"]
+defined_in = "§33.11"
+same_as = ""
+label = "FACT: fs-mbd planar_drive near-straight branch (both differences zero); rerun bead BD-033 (receipts/admissions/INT-FSIM-05/<hash>.json)"
+rerun = false
+control_kind = "mutation"
+plant = [
+  { id = "BD-033:planar_drive_threshold_branch", target = "frob-conformance::suite::planar_drive_chord", defect = "Replace the half-angle chord form with a thresholded branch on abs(omega) <= 1e-12 rad/s", expect = "At theta = 32 rad, track 0.5 m, dt = 1/400 s, omega = 1.2e-12 rad/s, curved branch yields (0, 0) m over 400 steps instead of (0.83422336, 0.55142668) m (fails INT-FSIM-05)", gates = ["INT-FSIM-05"], feature = "planar_drive_threshold_branch" },
+]
+due = "M0"
+
+[[cx]]
+id = "CX-353"
+shortcut = "A stride tuple means the same thing in every array library"
+case = "A contiguous 2x2 single-precision view has strides (8, 4) in bytes and (2, 1) in elements; (8, 4) copied into an element-stride view over a 16-element buffer addresses element 12 at [1, 1], where element 3 belongs, in bounds. Byte origin 4 with strides (8, -4) addresses (1, 0, 3, 2), which unsigned strides cannot express"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A typed converter at the export boundary; no bare stride tuple crosses it; INT-FNP-02"
+rule_ids = ["INT-FNP-02"]
+defined_in = "§33.12"
+same_as = ""
+label = "FACT: stride conventions of sibling array libraries (bytes against elements); rerun bead BD-036 (INT-FNP-02 record)"
+rerun = false
+control_kind = "mutation"
+plant = [
+  { id = "BD-036:verbatim_stride_copy", target = "frob-conformance::suite::typed_stride_converter", defect = "Copy byte-stride tuple (8, 4) verbatim across the array export boundary as element strides", expect = "2x2 f32 view reads element 12 instead of element 3 at [1, 1] and unsigned strides fail byte origin 4 with (8, -4) -> (1, 0, 3, 2) (fails INT-FNP-02)", gates = ["INT-FNP-02"], feature = "verbatim_stride_copy" },
+]
+due = "M0"
+
+[[cx]]
+id = "CX-354"
+shortcut = "A dimension vector is all the typing a quantity needs"
+case = "A torque and an energy have the same vector (kilogram 1, metre 2, second -2); dimension checking alone cannot separate them"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Distinct aliases over one dimension; the compile-fail test adds a torque to an energy; INT-TOOLCHAIN-01"
+rule_ids = ["INT-TOOLCHAIN-01"]
+defined_in = "§33.14"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N33c-03:torque_plus_energy", target = "frob-core::qty::torque_plus_energy", defect = "Planted source file adding Torque::new(1.0) + Energy::new(1.0) across equal SI dimension (kg m^2 s^-2)", expect = "Compilation fails with E0308 mismatched types on crates/frob-core/tests/compile_fail/torque_plus_energy.rs (INT-TOOLCHAIN-01)", gates = ["INT-TOOLCHAIN-01"], fixture = "crates/frob-core/tests/compile_fail/torque_plus_energy.rs", removed_check = "distinct SI quantity newtype separation between Torque and Energy in frob-core::qty (N33c-03)" },
+]
+due = "M0"
+
+[[cx]]
+id = "CX-355"
+shortcut = "Import the mesh and trust it"
+case = "A corridor whose far half was never observed appears as empty space in a naive import, and a traversal certificate over it would be false; with the coverage mask the same query returns unknown (half-observed 10 m corridor, 160 of 320 voxels unknown at 0.5 m)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Unscanned space is unknown, never free; INT-FDGR-01"
+rule_ids = ["INT-FDGR-01"]
+defined_in = "§33.14"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = [
+  { id = "N33c-25:half_observed_corridor_no_mask", target = "frob-scene::import::coverage_mask_unknown_space", defect = "Importer ignores the coverage mask on the half-observed 10 m corridor (160 of 320 voxels unknown at 0.5 m)", expect = "Far-half traversal query must return unknown rather than free space; naive mask-ignoring import is rejected (INT-FDGR-01)", gates = ["INT-FDGR-01"], fixture = "N33c-25:half_observed_corridor_10m" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-356"
+shortcut = "A fallback that exists on paper is a fallback"
+case = "The worker-process fallback is exercised at M0 although inactive: a 2,000-step rollout through the worker must return bit-equal chunk digests, also after the worker is killed mid-job, and a worker built at a different commit must be refused"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Worker-process fallback parity and commit-identity refusal; INT-FSIM-18"
+rule_ids = ["INT-FSIM-18"]
+defined_in = "§33.15"
+same_as = ""
+label = "DESIGN"
+control_kind = "a-a"
+plant = [
+  { id = "BD-038:worker_commit_mismatch_rollout", target = "frob-fsim::worker::fallback_parity_and_commit_guard", defect = "Run the 2,000-step rollout in-process vs worker-process with mid-job kill and plant a worker built at a different commit", expect = "In-process and restarted worker chunk digests are bit-equal, and the mismatched-commit worker is refused (INT-FSIM-18)", gates = ["INT-FSIM-18"], fixture = "BD-038:worker_fallback_2000_steps" },
+]
+due = "M0"
+
+[[cx]]
+id = "CX-357"
+shortcut = "A sibling's training code can serve as an oracle or a baseline"
+case = "The suite's only PPO update reverses the clip branch for negative advantage (finite differences -0.25, -0.5, 0 where 0, -0.5, -1 are correct), forms the critic gradient from the stored value (0 where 2 is correct) and forwards two reset episodes as one sequence (ratio 1.582459 where 1 is correct)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Not linked, not an oracle, not a baseline; INT-FSIM-06; the same three probes test this project's PPO"
+rule_ids = ["INT-FSIM-06"]
+defined_in = "§33.11"
+same_as = "CX-252"
+label = "FACT: suite PPO update (finite differences -0.25, -0.5, 0; critic gradient 0; second ratio 1.582459); rerun bead BD-034 (receipts/admissions/INT-FSIM-06/<hash>.json)"
+rerun = false
+control_kind = "mutation"
+plant = [
+  { id = "BD-034:ppo_three_probes", target = "frob-conformance::suite::ppo_update_three_probes", defect = "Plant reversed negative-advantage clip branch, detached stored-value critic gradient, and cross-reset episode sequence in PPO update", expect = "All three probes reproduce defect (-0.25/-0.5/0 vs 0/-0.5/-1; critic grad 0 vs 2; ratio 1.582459 vs 1) and fail INT-FSIM-06", gates = ["INT-FSIM-06"], feature = "ppo_three_probes" },
+]
+due = "M0"
+
+[[cx]]
 id = "CX-401"
 shortcut = "Average the per-family ratios"
 case = "The six-family card: mean of 6, 7, 6.857, 7.714, 0.8125, 9 is 6.23; truth 2.647"
@@ -935,3 +1046,178 @@ plant = [
 ]
 due = "M0"
 slug = "TF-CX-27"
+
+[[cx]]
+id = "CX-428"
+shortcut = "A wrench's two vectors can be copied field by field into the sibling's wrench"
+case = "Body frame rotated 90 deg about z (body x is world y): a body-frame force (1, 0, 0) N means a push along world y; copied unconverted into force_world it pushes along world x, with the same magnitude and energy, and nothing faults"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "MixedWrench with exactly two constructors; the mixed-wrench probe (GATE-WS-06)"
+rule_ids = ["GATE-WS-06"]
+defined_in = "§33.6"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N33c-36:unconverted_wrench_copy", target = "frob-fsim::convert::mixed_wrench_frame_crossing", defect = "Use an unconverted field-by-field wrench constructor copying body-frame force (1, 0, 0) N directly into force_world", expect = "Under 90 deg z-rotation, force_world reads (1, 0, 0) N instead of (0, 1, 0) N and fails the mixed-wrench probe (GATE-WS-06)", gates = ["GATE-WS-06"], feature = "unconverted_wrench_copy" },
+]
+due = "M0"
+slug = "suite-wrench-copy"
+
+[[cx]]
+id = "CX-429"
+shortcut = "Correct marginals establish a correct sampler"
+case = "A Box-Muller cosine whose phase advances by the fixed fraction 0.167245 of a turn per draw: each channel is positive half the time, and adjacent channels agree in sign with probability 1 - 2*0.167245 = 0.665510 (reported counts 66,552, 66,552, 66,551 of 100,000)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The admission probe of the sampler row: a sibling's sampler is admitted on its joint law (rule P-12), never on correct marginals (GATE-WS-06)"
+rule_ids = ["GATE-WS-06"]
+defined_in = "§33.17"
+same_as = ""
+label = "FACT: sibling linear-phase action sampler (0.665510; counts 66,552, 66,552, 66,551); rerun bead N33c-37 (cx:CX-23-L1@host)"
+rerun = false
+control_kind = "mutation"
+plant = [
+  { id = "N33c-37:linear_phase_sampler", target = "frob_conformance::plants::linear_phase_sampler", defect = "Substitute the linear-phase Box-Muller sampler advancing phase by 0.167245 turns per draw", expect = "Adjacent channel sign agreement 0.665510 (66,552 / 100,000) fails joint-law admission probe on GATE-WS-06", gates = ["GATE-WS-06"], feature = "linear_phase_sampler" },
+]
+due = "M2"
+slug = "suite-sampler-marginals"
+
+[[cx]]
+id = "CX-430"
+shortcut = "A passing build means the pins are compatible"
+case = "franken_textiles pins serde_json = \"=1.0.151\" and FrankenSim's graph resolves 1.0.154; a build that never enables the cloth-oracle feature resolves, and the conflict appears only when the feature is first turned on"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Resolution is checked with every optional feature group enabled; the oracle runs as a worker process in its own workspace (GATE-WS-06)"
+rule_ids = ["GATE-WS-06"]
+defined_in = "§33.17"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "N33c-38:ftx_drape_optional_dep", target = "xtask::check_deps::json_exact_pin_conflict", defect = "Plant a dependency on ftx-drape (serde_json =1.0.151) behind an off-by-default feature alongside serde_json =1.0.154", expect = "All-features dependency resolution and pin_conflict_probe detect json.exact-pin-conflict on GATE-WS-06", gates = ["GATE-WS-06"], fixture = "scripts/admission/pin_conflict_probe.sh" },
+]
+due = "M0"
+slug = "suite-pins-compatible"
+
+[[cx]]
+id = "CX-431"
+shortcut = "A catalog robot model is the robot"
+case = "The G1 catalog builder keeps 30 links summing to 31.96314202 kg; the source assembly is reported at 33.34014202 kg over 38 links. At 9.81 m/s^2 a 320 N support passes on the reduction (313.5584 N) and fails on the assembly (327.0668 N)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A reduced model declares its omissions and is never the import-parity reference (GATE-WS-09)"
+rule_ids = ["GATE-WS-09"]
+defined_in = "§33.18"
+same_as = ""
+label = "FACT: G1 catalog builder's 30 links summing to 31.96314202 kg (vs 33.34014202 kg over 38 links); rerun bead N33c-41 (GATE-WS-09 probe)"
+rerun = false
+control_kind = "planted-design"
+plant = [
+  { id = "N33c-41:reduced_g1_support_320n", target = "frob-conformance::suite::g1_catalog_mass_parity", defect = "Offer the 320 N support design passing on the 30-link reduced G1 model (313.5584 N) without declared omissions", expect = "Full 38-link assembly weighs 327.0668 N > 320 N and rejects the undeclared reduced model on GATE-WS-09", gates = ["GATE-WS-09"], fixture = "N33c-41:g1_320n_support_fixture" },
+]
+due = "M0"
+slug = "suite-reduced-catalog"
+
+[[cx]]
+id = "CX-432"
+shortcut = "A sibling's \"ill-conditioned\" refusal means the pose is singular"
+case = "A pure translation of 33 m: the sibling's series refuses because the infinity norm of ad exceeds 32, while the differential is exactly I +/- ad/2 with determinant one (linear y component -/+ 16.5 m for a unit rotation rate about z)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A limit of an owner is reported as unsupported; frob-lie owns the closed form (GATE-WS-09)"
+rule_ids = ["GATE-WS-09"]
+defined_in = "§33.18"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N33c-42:twist_33m_se3_refusal", target = "frob-lie::se3::closed_form_differential", defect = "Present a pure 33 m translation twist where ||ad||_inf > 32 triggers sibling series refusal", expect = "Closed-form differential I +/- ad/2 has det = 1 and linear y = -/+ 16.5 m for unit omega_z, never misclassified as singular (GATE-WS-09)", gates = ["GATE-WS-09"], fixture = "N33c-42:pure_translation_33m_twist", removed_check = "closed-form SE(3) differential dispatch for ||ad||_inf > 32 in frob-lie (N33c-42)" },
+]
+due = "M0"
+slug = "suite-refusal-means-singular"
+
+[[cx]]
+id = "CX-433"
+shortcut = "A power balance detects a reversed transformer"
+case = "Two unit stores, efforts (2, 3), coefficient 4: rates (12, -8) from one entry point and (-12, 8) from the other; both give 2*12 + 3*(-8) = 0"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The signed motion witness; direction is an explicit typed argument (GATE-WS-09)"
+rule_ids = ["GATE-WS-09"]
+defined_in = "§33.18"
+same_as = ""
+label = "FACT: fs-phs transformer rates (12, -8) and (-12, 8) from the two entry points; rerun bead N33c-43 (GATE-WS-09 probe)"
+rerun = false
+control_kind = "mutation"
+plant = [
+  { id = "N33c-43:signed_coeff_legacy_adapter", target = "frob-fsim::conformance::phs_transformer_direction", defect = "Adapter forwards a signed coefficient to the legacy transformer entry point reversing rates (12, -8) to (-12, 8)", expect = "Signed motion witness catches reversed direction despite invariant zero power balance 2*12 + 3*(-8) = 0 (GATE-WS-09)", gates = ["GATE-WS-09"], feature = "signed_coeff_legacy_adapter" },
+]
+due = "M0"
+slug = "suite-power-detects-sign"
+
+[[cx]]
+id = "CX-434"
+shortcut = "A swept-sphere box built from the end positions encloses the motion"
+case = "A 1 m arm from -60 deg to +60 deg, tip radius 5 cm, obstacle at (1, 0) m: the chord lies on x = 0.5 m and its padded box reaches 0.55 m; the tip passes through the obstacle. The sagitta bound (0.5 m) reaches 1.05 m"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Arc-aware swept bounds for rotating links (GATE-WS-09 row 12, GATE-TRAC-12)"
+rule_ids = ["GATE-WS-09", "GATE-TRAC-12"]
+defined_in = "§33.18"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N33c-44:chord_only_swept_bound", target = "frob-fsim::conformance::arc_aware_swept_bound", defect = "Replace arc-aware sagitta bound with chord-only endpoint swept-sphere box", expect = "Chord box stops at x = 0.55 m and misses the obstacle at (1, 0) m while sagitta bound reaches 1.05 m (fails GATE-WS-09, GATE-TRAC-12)", gates = ["GATE-WS-09", "GATE-TRAC-12"], feature = "chord_only_swept_bound" },
+]
+due = "M2"
+slug = "suite-chord-bound"
+
+[[cx]]
+id = "CX-435"
+shortcut = "A value returned by a floating-point bound routine is a bound"
+case = "1 - 2^-50*x on abs(x) <= 2^28 is certified as 1 after its coefficient is trimmed (minimum 1 - 2^-22); 1 - x/2 on abs(x) <= 2^-55 returns 1 after a subtraction rounded to nearest (minimum 1 - 2^-56)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A bound is evaluated on the authored coefficients and its last operation is rounded outward (GATE-WS-09)"
+rule_ids = ["GATE-WS-09"]
+defined_in = "§33.18"
+same_as = ""
+label = "FACT: two values fs-sos returns (1 for both polynomials); rerun bead N33c-45 (GATE-WS-09 probe)"
+rerun = false
+control_kind = "planted-input"
+plant = [
+  { id = "N33c-45:trimmed_rounded_sos_polys", target = "frob-conformance::suite::outward_rounded_poly_bound", defect = "Offer the two polynomials 1 - 2^-50*x (|x| <= 2^28) and 1 - x/2 (|x| <= 2^-55) with uncertified floating-point bound 1", expect = "Outward-rounded authored-coefficient bound rejects 1 (true minima 1 - 2^-22 and 1 - 2^-56) on GATE-WS-09", gates = ["GATE-WS-09"], fixture = "N33c-45:fs_sos_two_polynomials", removed_check = "authored-coefficient outward-rounding bound guard over fs-sos polynomials (N33c-45)" },
+]
+due = "M0"
+slug = "suite-float-bound"
+
+[[cx]]
+id = "CX-436"
+shortcut = "A ray's hit parameter is a world distance"
+case = "Two planes on one ray: the foreground at 2 m in an instance of scale 1/2 reports 4; the background at 3 m in an instance of scale 3 reports 1; sorting local parameters returns the occluded plane, and a 2.5 m range gate keeps the background"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "s_W = s_L / ||A^-1 * d|| before sorting, gating or use as optical depth (GATE-WS-09 row 14, GATE-HAB-16)"
+rule_ids = ["GATE-WS-09", "GATE-HAB-16"]
+defined_in = "§33.18"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N33c-46:sort_local_ray_parameters", target = "frob-scene::ray::world_distance_conversion", defect = "Sort and range-gate ray hits by raw local parameter s_L instead of world distance s_W = s_L / ||A^-1 * d||", expect = "Local sort selects occluded 3 m background (s_L = 1) over 2 m foreground (s_L = 4) and 2.5 m range gate keeps background (fails GATE-WS-09, GATE-HAB-16)", gates = ["GATE-WS-09", "GATE-HAB-16"], feature = "sort_local_ray_parameters" },
+]
+due = "M2"
+slug = "suite-local-ray-parameter"

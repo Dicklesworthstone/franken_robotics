@@ -40,6 +40,17 @@ tags = ["TF-CX-01", "TF-CX-02", "TF-CX-03", "TF-CX-04", "TF-CX-05", "TF-CX-06", 
 
 [[block]]
 registry = "cx"
+first = 428
+last = 436
+owner = "N33-CX"
+section = "§33.6, §33.17, §33.18"
+count = 9
+status = "filled"
+milestone = "M0"
+tags = ["suite-wrench-copy", "suite-sampler-marginals", "suite-pins-compatible", "suite-reduced-catalog", "suite-refusal-means-singular", "suite-power-detects-sign", "suite-chord-bound", "suite-float-bound", "suite-local-ray-parameter"]
+
+[[block]]
+registry = "cx"
 owner = "N13-CX"
 section = "§13.11"
 count = 1

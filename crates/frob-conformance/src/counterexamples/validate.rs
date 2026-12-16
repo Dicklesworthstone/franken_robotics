@@ -443,15 +443,27 @@ pub fn validate_report(
             continue;
         };
 
-        // 1. `same_as`: must name an existing strictly earlier entry.
+        // 1. `same_as`: must name an existing strictly earlier entry (or, during partial-catalogue
+        //    validation before later chapter beads land, a strictly earlier plan-time entry inside
+        //    a chapter still in `pending_ranges`).
         let same_as = row.same_as.trim();
         if !same_as.is_empty() {
             match by_id.get(same_as).or_else(|| by_slug.get(same_as)).copied() {
-                None => errors.push(CxValidationError::new(
-                    &row.id,
-                    HarnessReason::SameAsInvalid,
-                    format!("`same_as` names missing entry `{same_as}`"),
-                )),
+                None => {
+                    let pending_earlier_plan_time = cx_number(same_as).is_some_and(|target_num| {
+                        target_num < row_num
+                            && pending_ranges
+                                .iter()
+                                .any(|&(start, end)| target_num >= start && target_num <= end)
+                    });
+                    if !pending_earlier_plan_time {
+                        errors.push(CxValidationError::new(
+                            &row.id,
+                            HarnessReason::SameAsInvalid,
+                            format!("`same_as` names missing entry `{same_as}`"),
+                        ));
+                    }
+                }
                 Some((target_num, target)) => {
                     if target_num >= row_num {
                         errors.push(CxValidationError::new(

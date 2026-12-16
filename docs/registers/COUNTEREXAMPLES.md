@@ -35,6 +35,12 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-122 | §13.5 | GATE-MARROW-04, GATE-MARROW-02 | M4 | — | Give every irreducible block one real scalar per pair of copies |
 | CX-123 | §13.7 | GATE-MARROW-05, GATE-MARROW-01 | M2 | — | Use unguarded single precision to choose a discrete branch |
 | CX-124 | §13.3 | GATE-MARROW-01, GATE-MARROW-04 | M1 | — | Mirror a revolute axis as a polar vector and keep the joint coordinate |
+| CX-352 | §33.11 | — | M0 | — | A branch on abs(omega) <= 1e-12 rad/s separates straight from curved motion |
+| CX-353 | §33.12 | — | M0 | — | A stride tuple means the same thing in every array library |
+| CX-354 | §33.14 | — | M0 | — | A dimension vector is all the typing a quantity needs |
+| CX-355 | §33.14 | — | M3 | — | Import the mesh and trust it |
+| CX-356 | §33.15 | — | M0 | — | A fallback that exists on paper is a fallback |
+| CX-357 | §33.11 | — | M0 | — | A sibling's training code can serve as an oracle or a baseline |
 | CX-401 | §39.17 | GATE-TENFOLD-03 | M3 | — | Average the per-family ratios |
 | CX-402 | §39.17 | GATE-TENFOLD-03 | M3 | — | Drop the run that never finished |
 | CX-403 | §39.17 | GATE-TENFOLD-03, GATE-TENFOLD-09 | M1 | — | Compute a ceiling on our own ledger |
@@ -62,5 +68,14 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-425 | §39.14 | GATE-TENFOLD-07 | M7 | — | Measure across a pin move |
 | CX-426 | §39.14 | GATE-TENFOLD-07 | M7 | — | Stop a tournament cell on an interim number |
 | CX-427 | §39.9 | GATE-TENFOLD-01 | M0 | — | Time an incumbent on a drifted pin |
+| CX-428 | §33.6 | GATE-WS-06 | M0 | — | A wrench's two vectors can be copied field by field into the sibling's wrench |
+| CX-429 | §33.17 | GATE-WS-06 | M2 | — | Correct marginals establish a correct sampler |
+| CX-430 | §33.17 | GATE-WS-06 | M0 | — | A passing build means the pins are compatible |
+| CX-431 | §33.18 | GATE-WS-09 | M0 | — | A catalog robot model is the robot |
+| CX-432 | §33.18 | GATE-WS-09 | M0 | — | A sibling's "ill-conditioned" refusal means the pose is singular |
+| CX-433 | §33.18 | GATE-WS-09 | M0 | — | A power balance detects a reversed transformer |
+| CX-434 | §33.18 | GATE-WS-09, GATE-TRAC-12 | M2 | — | A swept-sphere box built from the end positions encloses the motion |
+| CX-435 | §33.18 | GATE-WS-09 | M0 | — | A value returned by a floating-point bound routine is a bound |
+| CX-436 | §33.18 | GATE-WS-09, GATE-HAB-16 | M2 | — | A ray's hit parameter is a world distance |
 
-Summary: 57 counterexamples.
+Summary: 72 counterexamples.

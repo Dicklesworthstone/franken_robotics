@@ -242,7 +242,7 @@ e2e_step "readme_status_sync" "Verify generated README status table shows all 16
 e2e_cmd --name "cargo_xtask_check_generated" --expect-exit "0" -- \
   env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
   cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p xtask --bin xtask -- \
-    check-generated --json
+    check-generated --root "${E2E_REPO_ROOT}" --json
 e2e_assert_eq "check_generated_exit" "${E2E_LAST_EXIT}" "0"
 
 _readme_out="$(_verify_readme_tether_rows "${E2E_REPO_ROOT}/README.md")"

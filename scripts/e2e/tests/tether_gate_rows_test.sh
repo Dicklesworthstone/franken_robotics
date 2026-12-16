@@ -73,4 +73,9 @@ readme_check="$(_verify_readme_tether_rows "${REPO_ROOT}/README.md")"
 [ "${readme_check}" = "README_TETHER_ROWS=16" ] || fail "README check failed: ${readme_check}"
 pass "README.md contains all 16 open Tether gate rows with registered controls"
 
-printf 'ALL 8 CHECKS PASSED\n'
+# shellcheck disable=SC2016
+grep -F 'check-generated --root "${E2E_REPO_ROOT}" --json' "${TARGET}" >/dev/null \
+  || fail 'check-generated must pass --root E2E_REPO_ROOT (e2e_init runs inside E2E_WORK_DIR)'
+pass "check-generated passes explicit --root E2E_REPO_ROOT"
+
+printf 'ALL 9 CHECKS PASSED\n'

@@ -182,6 +182,125 @@ fn detect_heredoc_end(line: &str) -> Option<String> {
     None
 }
 
+/// True when a trimmed shell line ends a `for`/`while`/`until` loop.
+fn closes_loop(line: &str) -> bool {
+    line == "done"
+        || ["done ", "done;", "done)", "done<", "done|"]
+            .iter()
+            .any(|p| line.starts_with(p))
+        || line.ends_with("; done")
+        || line.contains("; done ")
+        || line.contains("; done;")
+}
+
+/// Plant names listed in a `for <var> in <names>; do … done` loop whose body calls
+/// `e2e_plant` on the loop variable. Such a loop checks every listed name, so the
+/// header check accepts them exactly as it accepts a literal `e2e_plant "<name>"`.
+/// A loop whose body never passes its own variable to `e2e_plant` checks nothing.
+fn plants_checked_in_loops(content: &str) -> std::collections::BTreeSet<String> {
+    let lines: Vec<&str> = content.lines().map(str::trim).collect();
+    let mut checked = std::collections::BTreeSet::new();
+    for (i, line) in lines.iter().enumerate() {
+        let Some((var, rest)) = line.strip_prefix("for ").and_then(|r| r.split_once(" in ")) else {
+            continue;
+        };
+        let var = var.trim();
+        if var.is_empty() || !var.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        let names = rest.split(';').next().unwrap_or_default();
+        let mut body = vec![rest];
+        if !closes_loop(line) {
+            let mut depth = 1usize;
+            for next in &lines[i + 1..] {
+                if ["for ", "while ", "until "]
+                    .iter()
+                    .any(|p| next.starts_with(p))
+                {
+                    depth += 1;
+                }
+                if closes_loop(next) {
+                    depth -= 1;
+                }
+                body.push(next);
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+        let quoted = [
+            format!("e2e_plant \"${var}\""),
+            format!("e2e_plant \"${{{var}}}\""),
+        ];
+        let bare = format!("e2e_plant ${var}");
+        // The bare form must end at a word boundary: `$plant` is not `$plant_name`.
+        let calls_bare = |b: &str| {
+            b.match_indices(bare.as_str()).any(|(at, _)| {
+                b[at + bare.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+            })
+        };
+        if body
+            .iter()
+            .any(|b| quoted.iter().any(|c| b.contains(c.as_str())) || calls_bare(b))
+        {
+            checked.extend(
+                names
+                    .split_whitespace()
+                    .map(|n| n.trim_matches(|c| c == '"' || c == '\'').to_owned()),
+            );
+        }
+    }
+    checked
+}
+
+#[test]
+fn plant_loops_count_as_checked() {
+    let script = "\
+for plant in alpha beta; do
+    count=1
+    if e2e_plant \"$plant\"; then
+        exit 1
+    fi
+done
+for other in gamma; do
+    for inner in x; do echo \"$inner\"; done
+    if e2e_plant \"${other}\"; then exit 1; fi
+done
+for name in delta epsilon; do
+    if e2e_plant \"$plant\"; then exit 1; fi
+done
+for one in zeta; do e2e_plant $one && exit 1; done
+for p in eta; do e2e_plant $p_x && exit 1; done
+";
+    let checked = plants_checked_in_loops(script);
+    let expected: std::collections::BTreeSet<String> = ["alpha", "beta", "gamma", "zeta"]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    assert_eq!(
+        checked, expected,
+        "delta/epsilon loop never passes `$name` to e2e_plant"
+    );
+
+    let defined: std::collections::BTreeSet<String> =
+        ["e2e_plant".to_owned()].into_iter().collect();
+    let header = "#!/usr/bin/env bash\n# e2e: bead=X plants=alpha,delta\n";
+    let errors = audit_e2e_script("probe.sh", &format!("{header}{script}"), &defined);
+    let plant_errors: Vec<&String> = errors
+        .iter()
+        .filter(|e| e.contains("header declares plant"))
+        .collect();
+    assert_eq!(
+        plant_errors.len(),
+        1,
+        "only `delta` is unchecked: {plant_errors:?}"
+    );
+    assert!(plant_errors[0].contains("`delta`"), "{plant_errors:?}");
+}
+
 fn audit_e2e_script(
     script_name: &str,
     content: &str,
@@ -222,6 +341,7 @@ fn audit_e2e_script(
     }
 
     // Header `plants=...` declarations must be checked by the script.
+    let loop_checked = plants_checked_in_loops(content);
     for line in content.lines().take(5) {
         if let Some(pos) = line.find("plants=") {
             let val: String = line[pos + "plants=".len()..]
@@ -237,6 +357,7 @@ fn audit_e2e_script(
                         && !content.contains(&needle_sq)
                         && !content.contains(&needle_bare)
                         && !content.contains("E2E_PLANT_FAILURE")
+                        && !loop_checked.contains(plant)
                     {
                         errors.push(format!(
                             "{script_name}: header declares plant `{plant}` but script never checks e2e_plant/E2E_PLANT_FAILURE"
@@ -376,12 +497,10 @@ fn audit_e2e_script(
                     }
                 }
             }
-            "e2e_expect_refusal" => {
-                if !args.iter().any(|t| t == "--") {
-                    errors.push(format!(
-                        "{script_name}:{lineno}: {cmd} missing `--` separator before command"
-                    ));
-                }
+            "e2e_expect_refusal" if !args.iter().any(|t| t == "--") => {
+                errors.push(format!(
+                    "{script_name}:{lineno}: {cmd} missing `--` separator before command"
+                ));
             }
             _ => {}
         }

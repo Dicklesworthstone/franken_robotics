@@ -3263,6 +3263,10 @@ export class MealWorkcell {
             }
             : parkRoute ? {yaw: Math.PI / 2, faceDockOnApproach: "at-apron", toleranceM: .035} : undefined,
         );
+        // The empty carrier must turn on the range apron. Its crew-clear
+        // approach can start down the opposite aisle from the traffic map's
+        // direct path to the pan. Measure progress along the path it got.
+        if (panPickup) this.traffic?.dispatchedWalk(worker.id, route);
       }
     }
   }

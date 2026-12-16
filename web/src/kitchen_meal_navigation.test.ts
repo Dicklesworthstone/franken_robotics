@@ -16,7 +16,7 @@ import { MealProps } from "./kitchen/meal_props";
 import { type FloorPoint, KitchenMealService, mealStations, type MealWorker } from "./kitchen/meal_service";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
-import { hullDistance, SEPARATION_DOCK_M, solidsFootprint } from "./kitchen/meal_traffic";
+import { hullDistance, MealTraffic, SEPARATION_DOCK_M, solidsFootprint, staffTrafficAgent, TRAFFIC_STALL_S } from "./kitchen/meal_traffic";
 import { articulatedRobotDef, SpatialContactWorld, bodyLinkShapes, composePose, interpolatePose, invertPose, kitchenLocalPoseFromThreeMatrix, planarPose, poseFromThreeMatrix, solidGap, staffAgentDef, staffProposal, type RigidPose, vesselAgentDef } from "./kitchen/spatial_contacts";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
@@ -1942,6 +1942,83 @@ const rackStops = [
   },
 ] as const;
 
+function drainedHotel(batch: KitchenMealService, props: MealProps, id: string) {
+  // Measured storage-start drain. Start with the hotel's full mass on the range.
+  for (const job of ["base", "water", "produce", "beans", "dry", "board-setup", "wash", "board", "soup-water",
+    "knife", "load-veg", "return-veg-tray", "pasta-in", "drain"] as const) batch.completed.add(job);
+  const drain = {sourceWaterKg: 5.620823252, retainedWaterKg: 1.027670213, freeWaterInBasketKg: 0,
+    drainedWaterKg: 4.593153039, runoffKg: 3.513761137, basketFoodKg: 0, pastaInPanKg: 1.736408291,
+    oilInPanKg: .054, pastaSpilledKg: 0, oilSpilledKg: 0, spilledKg: 0, complete: true};
+  batch["drained"] = drain;
+  batch.pastaHotel.add(drain.pastaInPanKg - drain.retainedWaterKg + drain.oilInPanKg, drain.retainedWaterKg, 87);
+  const pan = batch.lots["pasta-pan"];
+  pan.kg = batch.pastaHotel.contentsKg;
+  batch.assignments.set(id, {id: "pasta-pass", worker: id, station: "pasta", phase: "collect", progress: 0});
+  props.update(batch);
+  return pan;
+}
+
+test("Optimus follows the dispatched pasta aisle past the stall deadline and replans on a real stop", async () => {
+  await MeshoptDecoder.ready;
+  addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const {cell, batch, fleet, cad, props} = await storageWorkcell();
+  try {
+    cell.start("hybrid", "minestrone", batch);
+    const id = "optimus-01", traffic = cell["traffic"]!, dt = 1 / 32;
+    // Storage shift at 1459 s. The arm dog blocks the shortcut to the range.
+    for (const [who, x, y, yaw] of [
+      [id, 7.260961, 12.7291101, -.050809],
+      ["g1-01", 11.4355139, 8.5231942, .5118864],
+      ["quad-arm-01", 11.6928812, 11.398908, -1.4694136],
+    ] as const) {
+      const r = fleet.robots.find(r => r.id === who)!;
+      r.pose = {t: [x, y, 0], q: quatFromRpy(0, 0, yaw)};
+      r.yaw_rad = yaw;
+      cell["waiting"].set(who, [x, y]);
+      fleet.setTaskPath(who, [r.pose.t], "Waiting for service");
+    }
+    const pan = drainedHotel(batch, props, id);
+    const robot = fleet.robots.find(r => r.id === id)!;
+    let packet = fleet.snapshot();
+    cad.sync(packet.robots, id, null, false);
+    cell.beforeStep(dt, packet);
+    const plan = traffic.current(id)!;
+    expect(plan.state).toBe("go");
+    const route = robot.active_path.map(([x, y]): FloorPoint => [x, y]);
+    expect(route.at(-1)).toEqual(plan.goal);
+    expect(route[0]![1]).toBeLessThan(plan.route[0]![1] - 5);
+    const track = traffic["tracks"].get(id)!;
+    expect(track.dispatchedRoute).toEqual(route);
+    for (let t = 0; t < 12; t += dt) {
+      if (t > 0) cell.beforeStep(dt, packet);
+      packet = fleet.step(dt, idleCamera);
+      cell.afterStep(packet);
+      expect(cell["contacts"].last?.agents.get(id)?.fraction).toBe(1);
+      expect(traffic.revision(id)).toBe(plan.revision);
+    }
+    expect(pan.holder).toBeFalsy();
+    expect(robot.pose.t[1]).toBeLessThan(plan.goal[1] - .5);
+    // A working cook standing on the next leg still owns that space.
+    const occupied = new MealTraffic(cell["walkMap"], room.room_width_m, room.room_depth_m);
+    occupied.observe(0, [track.agent]);
+    const clear = occupied.plan(id, track.agent.position, plan.goal, plan.goalYaw);
+    occupied.dispatchedWalk(id, route);
+    const peer = "chef-line", at = {x: 7.5, y: robot.pose.t[1] - 1.1, yaw: Math.PI / 2};
+    const crew = new KitchenStaffCrew(cell["rigs"]);
+    crew.dispatch({staff_id: peer, seq: 1, preset: "p95", at, goal: at, activity: "prep"});
+    occupied.observe(.17, [track.agent, staffTrafficAgent(crew.frames()[0]!, "working")]);
+    const around = occupied.current(id)!;
+    expect(around.revision).toBeGreaterThan(clear.revision);
+    expect(around.state).toBe("detour");
+    expect(around.reason).toContain(peer);
+    expect(around.route.at(-1)).toEqual(plan.goal);
+    // Hold the accepted pose still for two watchdog periods.
+    for (let t = 0; t < 2 * TRAFFIC_STALL_S; t += dt) cell["observeTraffic"](dt, packet);
+    expect(traffic.events.some(e => e.id === id && e.reason === "stalled")).toBe(true);
+  } finally { cell.dispose(); }
+}, 30_000);
+
 for (const stop of rackStops) test.each([30, 32] as const)(
   `Optimus clears fx_speedrack_8 from tick ${stop.tick} and reaches the supported hotel at %i Hz (frob-o32eg)`,
   async hz => {
@@ -1960,18 +2037,7 @@ for (const stop of rackStops) test.each([30, 32] as const)(
       robot.pitch_rad = pitch;
       robot.yaw_rad = yaw;
       robot.joints = {...robot.joints, ...stop.joints, impact_brace: .28, leg_angles_rad: {...stop.joints.leg_angles_rad}};
-      // Measured storage-start drain. Start with the hotel's full mass on the range.
-      for (const job of ["base", "water", "produce", "beans", "dry", "board-setup", "wash", "board", "soup-water",
-        "knife", "load-veg", "return-veg-tray", "pasta-in", "drain"] as const) batch.completed.add(job);
-      const drain = {sourceWaterKg: 5.620823252, retainedWaterKg: 1.027670213, freeWaterInBasketKg: 0,
-        drainedWaterKg: 4.593153039, runoffKg: 3.513761137, basketFoodKg: 0, pastaInPanKg: 1.736408291,
-        oilInPanKg: .054, pastaSpilledKg: 0, oilSpilledKg: 0, spilledKg: 0, complete: true};
-      batch["drained"] = drain;
-      batch.pastaHotel.add(drain.pastaInPanKg - drain.retainedWaterKg + drain.oilInPanKg, drain.retainedWaterKg, 87);
-      const pan = batch.lots["pasta-pan"];
-      pan.kg = batch.pastaHotel.contentsKg;
-      batch.assignments.set(id, {id: "pasta-pass", worker: id, station: "pasta", phase: "collect", progress: 0});
-      props.update(batch);
+      const pan = drainedHotel(batch, props, id);
       let packet = fleet.snapshot();
       cad.sync(packet.robots, id, null, false);
       const dt = 1 / hz, dock: FloorPoint = [13.885539443026424, 8.633000000100596];

@@ -13,23 +13,24 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §7 North-Star scenarios | 8 | KA-019 to KA-026 | 7 | 0 |
 | §8 The seven claims and the claim product | 6 | KA-027 to KA-032 | 0 | 0 |
 | §9 Doctrine | 4 | KA-033 to KA-036 | 0 | 0 |
-| §10 The constructions | 59 | KA-037 to bd042-ka-160 | 0 | 0 |
+| §10 The constructions | 109 | KA-037 to bd042-ka-160 | 0 | 0 |
 | §11 Conventions | 16 | KA-191 to KA-206 | 0 | 4 |
 | §21 Spark: GPU backends and the kernel toolchain | 28 | KA-525 to KA-552 | 3 | 3 |
 | §25 Augur: mission queries and inverse design | 4 | bd042-ka-624 to bd042-ka-658 | 0 | 0 |
 | §32 Tether: CLI, daemon, MCP, dashboard, viewer | 12 | KA-755 to KA-766 | 7 | 0 |
 | §33 Suite consumption | 14 | KA-767 to KA-780 | 0 | 0 |
 | §38 | 14 | KA-836 to KA-849 | 0 | 0 |
-| **Total** | **183** | KA-001 to bd042-ka-658 | **24** | **11** |
+| **Total** | **233** | KA-001 to bd042-ka-658 | **24** | **11** |
 
-By tier: G0 44 rows, G1 117, G2 3, G3 6, G4 6, G5 7 (sum 183).
+By tier: G0 51 rows, G1 153, G2 3, G3 13, G4 6, G5 7 (sum 233).
 
-By eligibility: eligible 38, obligation: tolerance 11, obligation: control 132, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 38, obligation: tolerance 11, obligation: control 182, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
 
-Shared-fixture `same_as` links: total 3 (printed 0, registry-only 3).
+Shared-fixture `same_as` links: total 4 (printed 0, registry-only 4).
 
 | Row | Target | Fixture | Class |
 |---|---|---|---|
 | KA-033 | KA-019 | stance-family | registry-only |
 | KA-034 | KA-018 | boundary-screen-65536 | registry-only |
 | KA-036 | KA-026 | docking-fixture | registry-only |
+| KA-838 | KA-096 | contact-strata | registry-only |

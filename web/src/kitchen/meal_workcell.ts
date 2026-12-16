@@ -641,6 +641,9 @@ export class MealWorkcell {
       const assignment = b.assignments.get(agent.id), item = assignment && b.cargo(assignment.id);
       if (!item || b.lots[item].holder !== agent.id) return agent;
       agent.carrying_kg = this.carriedMass(agent.id, b.lots[item].kg);
+      if (agent.kind === "robot" && item === "pasta-pan") {
+        agent.loadedTurnM = this.loadedAisles.get(agent.id)?.radius;
+      }
       const mesh = this.props.cargo.get(item);
       if (mesh) {
         const rect = new Box3().setFromObject(mesh);
@@ -728,6 +731,28 @@ export class MealWorkcell {
     }
     const wide = tall ? this.tallCookAisles : this.transitMaps.get(worker.role);
     return this.aislePath(from, to, this.walkMap, wide, tall);
+  }
+  /** Start rotating the pan before the chassis reaches the rack at the
+   * mouth of the aisle. Keep the straight approach to the pass intact. */
+  private passEntry(from: FloorPoint, turn: FloorPoint, worker: MealWorker) {
+    const path = this.path(from, turn, worker);
+    const radius = this.loadedAisles.get(worker.id)?.radius;
+    const floor = this.transitMaps.get(worker.role);
+    const corner = path[0];
+    if (!radius || !floor || !corner || path.length < 3 ||
+        this.walkMap.clear(corner, corner, {halfX: radius, halfY: radius})) return path;
+    const dx = from[0] - corner[0], dy = from[1] - corner[1], distance = Math.hypot(dx, dy);
+    if (distance <= radius) return path;
+    // The opposite cabinet can cut into the outside of the bend. Try
+    // shorter leads only while every chord still fits the chassis.
+    for (const lead of [radius, .75 * radius, .5 * radius]) {
+      const start: FloorPoint = [corner[0] + dx * lead / distance, corner[1] + dy * lead / distance];
+      if (!floor.clear(from, start)) continue;
+      const straight = [start, ...path];
+      const rounded = loadedAisleEntry(straight, radius, floor);
+      if (rounded !== straight) return rounded;
+    }
+    return path;
   }
   private aislePath(
     from: FloorPoint,
@@ -2836,7 +2861,7 @@ export class MealWorkcell {
       const body = ARCHETYPE_CATALOG.optimus!;
       const radius = Math.hypot(body.hull_half_len_m, body.hull_half_wid_m) + .035;
       if (this.walkMap.clear(passTurn, passTurn, {halfX: radius, halfY: radius}) && this.walkMap.clear(passTurn, point)) {
-        passApproach = this.path(trafficVia.at(-1) ?? worker.position, passTurn, worker);
+        passApproach = this.passEntry(trafficVia.at(-1) ?? worker.position, passTurn, worker);
       }
     }
     const aroundCrew = (from: FloorPoint, to: FloorPoint) =>
@@ -3274,10 +3299,9 @@ export class MealWorkcell {
             }
             : parkRoute ? {yaw: Math.PI / 2, faceDockOnApproach: "at-apron", toleranceM: .035} : undefined,
         );
-        // The empty carrier must turn on the range apron. Its crew-clear
-        // approach can start down the opposite aisle from the traffic map's
-        // direct path to the pan. Measure progress along the path it got.
-        if (panPickup) this.traffic?.dispatchedWalk(worker.id, route);
+        // Both turns use fitted aisles. The traffic grid's direct path
+        // can start on the other side of the holding cabinet.
+        if (panPickup || loadedPass) this.traffic?.dispatchedWalk(worker.id, route);
       }
     }
   }

@@ -670,6 +670,8 @@ test("a released traffic reservation resumes the loaded aisle and a cook still o
   expect(cut[1]![0]).toBeCloseTo(12.10, 5);
   expect(cut[1]![1]).toBeCloseTo(10.50, 5);
   expect(robot.active_path.map(([x, y]) => [x, y])).toEqual(loaded);
+  const traffic = cell["traffic"]!, track = traffic["tracks"].get(id)!;
+  expect(track.dispatchedRoute ?? track.plan!.route).toEqual(loaded);
 
   // Hold the P95 at the accepted torso pose on the intercepted sidestep. The same motor command
   // that traverses free floor then strikes the lower torso before the first turn.

@@ -796,6 +796,39 @@ describe('meal traffic decisions with a robot', () => {
     return staffTrafficAgent(crew.frames()[0]!, activity);
   };
 
+  test('a loaded turning aisle stays reserved for the pan while a cook clears it', () => {
+    // The service-clock approach from the range. The shorter route around
+    // chef-line fits the chassis but sweeps the pan across the holding cabinet.
+    const robot = robotAgent('optimus-01', 'optimus', 13.37337, 8.59507, .733, 'crossing');
+    robot.carrying_kg = 2.61;
+    robot.footprint = convexHull([...robot.footprint, [14.45, 8.60], [14.45, 9]]);
+    const goal: FloorPoint = [5.891, 13.2215];
+    const route: FloorPoint[] = [[11.7, 9.3], [11.7, 11.3], [9.9, 12.9], [5.891, 13.048], goal];
+    const walk = walkMap();
+    const meet = (activity: 'idle' | 'working', loadedTurnM?: number) => {
+      const cook = personAgent('chef-line', 12.09281, 9.62853, 2.81806, activity);
+      const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+      const agents = [cook, {...robot, loadedTurnM}];
+      traffic.observe(0, agents);
+      traffic.plan(cook.id, cook.position, cook.position, cook.yaw);
+      traffic.plan(robot.id, robot.position, goal, Math.PI / 2);
+      traffic.dispatchedWalk(robot.id, route);
+      traffic.observe(.17, agents);
+      return {cook: traffic.current(cook.id)!, carrier: traffic.current(robot.id)!};
+    };
+    const shortcut = meet('idle').carrier;
+    expect(shortcut.state).toBe('detour');
+    const radius = 1.17;
+    expect(shortcut.route.some((p, i, path) =>
+      !walk.clear(path[i - 1] ?? robot.position, p, {halfX: radius, halfY: radius}))).toBe(true);
+    const idle = meet('idle', radius);
+    expect(idle.cook).toMatchObject({state: 'make-way', waitFor: robot.id});
+    expect(idle.carrier).toMatchObject({state: 'hold', waitFor: 'chef-line'});
+    const working = meet('working', radius);
+    expect(working.cook.waitFor).toBeNull();
+    expect(working.carrier).toMatchObject({state: 'hold', waitFor: 'chef-line'});
+  });
+
   test('a loaded dog brakes before a sidestep takes it inside the holding cabinet clearance', () => {
     // Seed 124, world 30 Hz. The route goes around the end of the cabinet,
     // but the loaded gait drifts west of its first turn while stepping north.

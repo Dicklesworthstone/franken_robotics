@@ -42,6 +42,8 @@ export interface TrafficAgent {
   activity: TrafficActivity;
   /** Mass carried [kg]; a two-handed load has the right of way over lighter traffic. */
   carrying_kg?: number;
+  /** Outer radius of the held vessel about the chassis, measured at lift. */
+  loadedTurnM?: number;
   /** How near the end of a route it counts as arrived [m] (default 0.12 for people, 0.25 for robots: the fleet's task tolerance). */
   stop_m?: number;
   /** Floor points the hands, tool or load of a working or withdrawing agent must sweep (kept clear). */
@@ -1075,7 +1077,13 @@ export class MealTraffic {
       if (!pinned && t.goal) {
         const {firm, movable} = this.routeZones(t);
         const around = this.search(t, t.goal, firm.concat(movable), []);
-        if (around && (!this.movable(other) || around.length <= pathLength(this.ahead(t)) + DETOUR_SLACK_M)) {
+        // The traffic grid checks chassis clearance against fixtures.
+        // When the pan would swing into steel, ask the idle peer to move
+        // off the fitted aisle before attempting a turn around them.
+        const radius = t.agent.loadedTurnM;
+        const fits = !radius || around?.route.every((p, i, route) =>
+          this.walk.clear(route[i - 1] ?? t.agent.position, p, {halfX: radius, halfY: radius}));
+        if (around && fits && (!this.movable(other) || around.length <= pathLength(this.ahead(t)) + DETOUR_SLACK_M)) {
           // A peer can occupy the workcell's wide aisle while the original
           // traffic search still has a clear shortcut. Dispatch the new detour.
           const detour = Boolean(t.dispatchedRoute) ||
@@ -1699,8 +1707,11 @@ export class MealTraffic {
     const firm: Zone[] = [], movable: Zone[] = [];
     for (const o of this.tracks.values()) {
       if (o === t || o.agent.id === except || !o.agent.footprint.length || this.moving(o) || this.keepsPath(t, o)) continue;
-      if (this.movable(o)) for (const z of this.bodyZones(o)) movable.push({...z, cost: MOVABLE_COST});
-      else firm.push(...this.bodyZones(o));
+      // Returning to a parking bay must not send a loaded carrier off its
+      // aisle while it holds for someone else to clear the route.
+      if (this.movable(o) && !(t.agent.activity === "idle" && o.agent.loadedTurnM)) {
+        for (const z of this.bodyZones(o)) movable.push({...z, cost: MOVABLE_COST});
+      } else firm.push(...this.bodyZones(o));
     }
     return {firm, movable};
   }

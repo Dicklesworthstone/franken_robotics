@@ -12,6 +12,12 @@ use frob_conformance::pilots::tactile_arrays::{
     numeric_disc_total_load_n, saturation_radius_m,
 };
 
+/// Planted defect selected by the e2e script's `--verify-plants` run (`FROB_PILOT_PLANT`). The
+/// named mutant then replaces the honest model in the truth checks below, which must fail.
+fn planted(name: &str) -> bool {
+    std::env::var("FROB_PILOT_PLANT").is_ok_and(|plant| plant == name)
+}
+
 #[test]
 fn hertz_total_load() {
     let fixture = HertzFixture::default();
@@ -23,16 +29,14 @@ fn hertz_total_load() {
 
     // Also verify all 6 taxel placements (d = 1 mm, 2 mm x centre, edge, corner) satisfy KA-523 (1e-12),
     // centre-of-pressure (< d/10), and proportional shear sum == Q.
+    let sampling = if planted("centre-sampling-taxel") {
+        TaxelSamplingMode::CentreSampleMutant
+    } else {
+        TaxelSamplingMode::IntegratedFootprint
+    };
     for pitch_m in [0.001, 0.002] {
         for placement in TaxelPlacement::ALL {
-            let rep = evaluate_taxel_grid(
-                &fixture,
-                pitch_m,
-                placement,
-                false,
-                3.0,
-                TaxelSamplingMode::IntegratedFootprint,
-            );
+            let rep = evaluate_taxel_grid(&fixture, pitch_m, placement, false, 3.0, sampling);
             assert!(
                 rep.rel_err_vs_p < KA_523_F64_REL_TOL,
                 "pitch={pitch_m} placement={placement:?} rel_err={} >= 1e-12",

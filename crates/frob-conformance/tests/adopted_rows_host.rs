@@ -13,10 +13,10 @@
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
-use std::ops::{Add, Div, Mul, Neg, Sub};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use frob_conformance::compendium::rat::Rat;
 use frob_conformance::known_answers::{
     Eligibility, RegistryReport, ValidationOptions, check_printouts_match, format_registry_toml,
     load_and_validate, load_derivation_file, parse_and_validate,
@@ -27,169 +27,10 @@ use frob_core::testkit::registry::{Controls, KnownAnswers, Row, Tolerance};
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
 // ---------------------------------------------------------------------------
-// Exact reduced rational helper (`i128` with cross-GCD cancellation)
+// Exact complex rational helper backed by arbitrary-precision `compendium::rat::Rat`
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Rat {
-    num: i128,
-    den: i128,
-}
-
-fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
-    while b != 0 {
-        let r = a % b;
-        a = b;
-        b = r;
-    }
-    a
-}
-
-impl Rat {
-    fn new(mut num: i128, mut den: i128) -> Self {
-        assert!(den != 0, "rational denominator must be non-zero");
-        if den < 0 {
-            num = num.checked_neg().expect("rational num neg overflow");
-            den = den.checked_neg().expect("rational den neg overflow");
-        }
-        if num == 0 {
-            return Self { num: 0, den: 1 };
-        }
-        let g = gcd_u128(num.unsigned_abs(), den.unsigned_abs());
-        let gi = i128::try_from(g).expect("gcd fits in i128");
-        Self {
-            num: num / gi,
-            den: den / gi,
-        }
-    }
-
-    fn from_int(v: i128) -> Self {
-        Self { num: v, den: 1 }
-    }
-
-    fn zero() -> Self {
-        Self { num: 0, den: 1 }
-    }
-
-    fn one() -> Self {
-        Self { num: 1, den: 1 }
-    }
-
-    fn to_f64(self) -> f64 {
-        (self.num as f64) / (self.den as f64)
-    }
-
-    fn cmp_exact(self, other: Self) -> std::cmp::Ordering {
-        use std::cmp::Ordering;
-        match (self.num < 0, other.num < 0) {
-            (true, false) => Ordering::Less,
-            (false, true) => Ordering::Greater,
-            (neg, _) => {
-                let lhs = mul_u128_wide(self.num.unsigned_abs(), other.den.unsigned_abs());
-                let rhs = mul_u128_wide(other.num.unsigned_abs(), self.den.unsigned_abs());
-                if neg { rhs.cmp(&lhs) } else { lhs.cmp(&rhs) }
-            }
-        }
-    }
-}
-
-fn mul_u128_wide(a: u128, b: u128) -> (u128, u128) {
-    let mask = u128::from(u64::MAX);
-    let a_lo = a & mask;
-    let a_hi = a >> 64;
-    let b_lo = b & mask;
-    let b_hi = b >> 64;
-
-    let lo_lo = a_lo * b_lo;
-    let lo_hi = a_lo * b_hi;
-    let hi_lo = a_hi * b_lo;
-    let hi_hi = a_hi * b_hi;
-
-    let mid = (lo_lo >> 64) + (lo_hi & mask) + (hi_lo & mask);
-    let lo = (lo_lo & mask) | ((mid & mask) << 64);
-    let hi = hi_hi + (lo_hi >> 64) + (hi_lo >> 64) + (mid >> 64);
-    (hi, lo)
-}
-
-impl PartialOrd for Rat {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Rat {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.cmp_exact(*other)
-    }
-}
-
-impl Neg for Rat {
-    type Output = Self;
-    fn neg(self) -> Self {
-        Self {
-            num: self.num.checked_neg().expect("rat neg overflow"),
-            den: self.den,
-        }
-    }
-}
-
-impl Add for Rat {
-    type Output = Self;
-    fn add(self, rhs: Self) -> Self {
-        let g = i128::try_from(gcd_u128(self.den.unsigned_abs(), rhs.den.unsigned_abs()))
-            .expect("gcd fits");
-        let a = self
-            .num
-            .checked_mul(rhs.den / g)
-            .expect("rat add lhs overflow");
-        let b = rhs
-            .num
-            .checked_mul(self.den / g)
-            .expect("rat add rhs overflow");
-        let num = a.checked_add(b).expect("rat add sum overflow");
-        let den = (self.den / g)
-            .checked_mul(rhs.den)
-            .expect("rat add den overflow");
-        Self::new(num, den)
-    }
-}
-
-impl Sub for Rat {
-    type Output = Self;
-    fn sub(self, rhs: Self) -> Self {
-        self + (-rhs)
-    }
-}
-
-impl Mul for Rat {
-    type Output = Self;
-    fn mul(self, rhs: Self) -> Self {
-        if self.num == 0 || rhs.num == 0 {
-            return Self::zero();
-        }
-        let g1 = i128::try_from(gcd_u128(self.num.unsigned_abs(), rhs.den.unsigned_abs()))
-            .expect("gcd1 fits");
-        let g2 = i128::try_from(gcd_u128(rhs.num.unsigned_abs(), self.den.unsigned_abs()))
-            .expect("gcd2 fits");
-        let num = (self.num / g1)
-            .checked_mul(rhs.num / g2)
-            .expect("rat mul num overflow");
-        let den = (self.den / g2)
-            .checked_mul(rhs.den / g1)
-            .expect("rat mul den overflow");
-        Self::new(num, den)
-    }
-}
-
-impl Div for Rat {
-    type Output = Self;
-    fn div(self, rhs: Self) -> Self {
-        assert!(rhs.num != 0, "rational division by zero");
-        self * Self::new(rhs.den, rhs.num)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct CRat {
     re: Rat,
     im: Rat,
@@ -200,31 +41,23 @@ impl CRat {
         Self { re, im }
     }
 
-    fn abs_sq(self) -> Rat {
-        self.re * self.re + self.im * self.im
+    fn abs_sq(&self) -> Rat {
+        &(&self.re * &self.re) + &(&self.im * &self.im)
     }
 
-    fn add(self, o: Self) -> Self {
-        Self::new(self.re + o.re, self.im + o.im)
+    fn add(&self, o: &Self) -> Self {
+        Self::new(&self.re + &o.re, &self.im + &o.im)
     }
 
-    fn mul(self, o: Self) -> Self {
+    fn mul(&self, o: &Self) -> Self {
         Self::new(
-            self.re * o.re - self.im * o.im,
-            self.re * o.im + self.im * o.re,
+            &(&self.re * &o.re) - &(&self.im * &o.im),
+            &(&self.re * &o.im) + &(&self.im * &o.re),
         )
     }
 
-    fn scale(self, s: Rat) -> Self {
-        Self::new(self.re * s, self.im * s)
-    }
-
-    fn div(self, o: Self) -> Self {
-        let d = o.abs_sq();
-        Self::new(
-            (self.re * o.re + self.im * o.im) / d,
-            (self.im * o.re - self.re * o.im) / d,
-        )
+    fn scale(&self, s: &Rat) -> Self {
+        Self::new(&self.re * s, &self.im * s)
     }
 }
 
@@ -1042,7 +875,7 @@ fn ka_843_view_alias() {
 // KA-844: Reality of a certified root (exact rational Smale alpha & gamma)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum SmaleExact {
     /// Dominating k = 2 term: exact `(beta^2, gamma^2, alpha^2)`.
     K2 {
@@ -1059,20 +892,20 @@ enum SmaleExact {
 }
 
 impl SmaleExact {
-    fn beta_f64(self) -> f64 {
+    fn beta_f64(&self) -> f64 {
         match self {
             Self::K2 { beta_sq, .. } | Self::K3 { beta_sq, .. } => beta_sq.to_f64().sqrt(),
         }
     }
 
-    fn gamma_f64(self) -> f64 {
+    fn gamma_f64(&self) -> f64 {
         match self {
             Self::K2 { gamma_sq, .. } => gamma_sq.to_f64().sqrt(),
             Self::K3 { gamma_fourth, .. } => gamma_fourth.to_f64().powf(0.25),
         }
     }
 
-    fn alpha_f64(self) -> f64 {
+    fn alpha_f64(&self) -> f64 {
         match self {
             Self::K2 { alpha_sq, .. } => alpha_sq.to_f64().sqrt(),
             Self::K3 { alpha_fourth, .. } => alpha_fourth.to_f64().powf(0.25),
@@ -1080,33 +913,35 @@ impl SmaleExact {
     }
 }
 
-fn smale_cubic_exact(z: CRat) -> SmaleExact {
+fn smale_cubic_exact(z: &CRat) -> SmaleExact {
     // f(z) = z^3 + z, f'(z) = 3 z^2 + 1, f''(z)/2! = 3 z, f'''(z)/3! = 1.
+    let three = Rat::from_int(3);
     let z2 = z.mul(z);
     let z3 = z2.mul(z);
     let fz = z3.add(z);
-    let fp = z2
-        .scale(Rat::from_int(3))
-        .add(CRat::new(Rat::one(), Rat::zero()));
-    let f2_half = z.scale(Rat::from_int(3));
-    let f3_sixth = CRat::new(Rat::one(), Rat::zero());
+    let fp = z2.scale(&three).add(&CRat::new(Rat::one(), Rat::zero()));
+    let f2_half = z.scale(&three);
 
-    let beta_sq = fz.div(fp).abs_sq();
-    let g2_sq = f2_half.div(fp).abs_sq();
-    let g3_fourth = f3_sixth.div(fp).abs_sq();
+    // Use |a / b|^2 = |a|^2 / |b|^2 in arbitrary-precision exact rationals.
+    let fp_sq = fp.abs_sq();
+    let beta_sq = &fz.abs_sq() / &fp_sq;
+    let g2_sq = &f2_half.abs_sq() / &fp_sq;
+    let g3_fourth = &Rat::one() / &fp_sq;
     // Compare g2^4 vs g3^4 in exact rationals (zero float rounding in term selection).
-    let g2_fourth = g2_sq * g2_sq;
+    let g2_fourth = &g2_sq * &g2_sq;
     if g2_fourth >= g3_fourth {
+        let alpha_sq = &beta_sq * &g2_sq;
         SmaleExact::K2 {
             beta_sq,
             gamma_sq: g2_sq,
-            alpha_sq: beta_sq * g2_sq,
+            alpha_sq,
         }
     } else {
+        let alpha_fourth = &(&beta_sq * &beta_sq) * &g3_fourth;
         SmaleExact::K3 {
             beta_sq,
             gamma_fourth: g3_fourth,
-            alpha_fourth: beta_sq * beta_sq * g3_fourth,
+            alpha_fourth,
         }
     }
 }
@@ -1114,16 +949,16 @@ fn smale_cubic_exact(z: CRat) -> SmaleExact {
 #[test]
 fn ka_844_alpha_values() {
     let z = CRat::new(Rat::new(1, 1000), Rat::new(1001, 1000));
-    let stats_z = smale_cubic_exact(z);
+    let stats_z = smale_cubic_exact(&z);
+    let beta = stats_z.beta_f64();
+    let gamma = stats_z.gamma_f64();
+    let alpha = stats_z.alpha_f64();
     let SmaleExact::K2 {
         gamma_sq, alpha_sq, ..
     } = stats_z
     else {
         panic!("expected k=2 term to dominate at z = 0.001 + 1.001i");
     };
-    let beta = stats_z.beta_f64();
-    let gamma = stats_z.gamma_f64();
-    let alpha = stats_z.alpha_f64();
     let thresh = 1.0 / (20.0 * gamma);
 
     assert!((beta - 0.001412).abs() < 5e-6, "beta = {beta}");
@@ -1134,20 +969,21 @@ fn ka_844_alpha_values() {
     // Robust reality test: alpha < 0.03 holds (exact rational check),
     // but |Im(z)| = 1.001 >> 1/(20*gamma) = 0.03340 ((20 * |Im(z)|)^2 * gamma^2 > 1).
     assert!(alpha_sq < Rat::new(9, 10_000));
-    let im_scaled_sq = (Rat::from_int(20) * z.im) * (Rat::from_int(20) * z.im);
+    let im_scaled = &Rat::from_int(20) * &z.im;
+    let im_scaled_sq = &im_scaled * &im_scaled;
     assert!(
-        im_scaled_sq * gamma_sq > Rat::one(),
+        &im_scaled_sq * &gamma_sq > Rat::one(),
         "robust reality test must reject +i as real"
     );
 
     // Negative control: evaluating alpha at Re(z) = 0.001 certifies root 0, NOT +i.
     // Here k = 3 dominates (g2 ~ 0.003, g3 ~ 1.0), checked in exact rationals.
     let re_z = CRat::new(Rat::new(1, 1000), Rat::zero());
-    let stats_re = smale_cubic_exact(re_z);
+    let stats_re = smale_cubic_exact(&re_z);
+    let alpha_re = stats_re.alpha_f64();
     let SmaleExact::K3 { alpha_fourth, .. } = stats_re else {
         panic!("expected k=3 term to dominate at Re(z) = 0.001");
     };
-    let alpha_re = stats_re.alpha_f64();
     assert!(
         (alpha_re - 0.0010000).abs() < 5e-7,
         "alpha(Re z) = {alpha_re}"
@@ -1163,60 +999,55 @@ fn ka_844_alpha_values() {
 // ---------------------------------------------------------------------------
 
 fn mat3_mul(a: &[[Rat; 3]; 3], b: &[[Rat; 3]; 3]) -> [[Rat; 3]; 3] {
-    let mut out = [[Rat::zero(); 3]; 3];
-    for i in 0..3 {
-        for j in 0..3 {
+    std::array::from_fn(|i| {
+        std::array::from_fn(|j| {
             let mut acc = Rat::zero();
             for k in 0..3 {
-                acc = acc + a[i][k] * b[k][j];
+                acc = &acc + &(&a[i][k] * &b[k][j]);
             }
-            out[i][j] = acc;
-        }
-    }
-    out
+            acc
+        })
+    })
 }
 
-fn mat3_vec(a: &[[Rat; 3]; 3], v: [Rat; 3]) -> [Rat; 3] {
-    let mut out = [Rat::zero(); 3];
-    for i in 0..3 {
-        out[i] = a[i][0] * v[0] + a[i][1] * v[1] + a[i][2] * v[2];
-    }
-    out
+fn mat3_vec(a: &[[Rat; 3]; 3], v: &[Rat; 3]) -> [Rat; 3] {
+    std::array::from_fn(|i| &(&(&a[i][0] * &v[0]) + &(&a[i][1] * &v[1])) + &(&a[i][2] * &v[2]))
 }
 
-fn cayley_se3_exact(w: [Rat; 3], v: [Rat; 3]) -> ([[Rat; 3]; 3], [Rat; 3]) {
+fn cayley_se3_exact(w: &[Rat; 3], v: &[Rat; 3]) -> ([[Rat; 3]; 3], [Rat; 3]) {
     // For w = (0, 0, w_z), (I - w_hat/2)^{-1} = [[1, -a, 0], [a, 1, 0], [0, 0, 1+a^2]] / (1+a^2)
     // where a = w_z / 2. Generalize via exact 3x3 cofactor inverse of M = I - w_hat/2.
     let half = Rat::new(1, 2);
-    let hw = [w[0] * half, w[1] * half, w[2] * half];
+    let hw = [&w[0] * &half, &w[1] * &half, &w[2] * &half];
     let minus = [
-        [Rat::one(), hw[2], -hw[1]],
-        [-hw[2], Rat::one(), hw[0]],
-        [hw[1], -hw[0], Rat::one()],
+        [Rat::one(), hw[2].clone(), -&hw[1]],
+        [-&hw[2], Rat::one(), hw[0].clone()],
+        [hw[1].clone(), -&hw[0], Rat::one()],
     ];
     let plus = [
-        [Rat::one(), -hw[2], hw[1]],
-        [hw[2], Rat::one(), -hw[0]],
-        [-hw[1], hw[0], Rat::one()],
+        [Rat::one(), -&hw[2], hw[1].clone()],
+        [hw[2].clone(), Rat::one(), -&hw[0]],
+        [-&hw[1], hw[0].clone(), Rat::one()],
     ];
-    let det = minus[0][0] * (minus[1][1] * minus[2][2] - minus[1][2] * minus[2][1])
-        - minus[0][1] * (minus[1][0] * minus[2][2] - minus[1][2] * minus[2][0])
-        + minus[0][2] * (minus[1][0] * minus[2][1] - minus[1][1] * minus[2][0]);
+    let m00 = &(&minus[1][1] * &minus[2][2]) - &(&minus[1][2] * &minus[2][1]);
+    let m01 = &(&minus[1][0] * &minus[2][2]) - &(&minus[1][2] * &minus[2][0]);
+    let m02 = &(&minus[1][0] * &minus[2][1]) - &(&minus[1][1] * &minus[2][0]);
+    let det = &(&(&minus[0][0] * &m00) - &(&minus[0][1] * &m01)) + &(&minus[0][2] * &m02);
     let inv = [
         [
-            (minus[1][1] * minus[2][2] - minus[1][2] * minus[2][1]) / det,
-            (minus[0][2] * minus[2][1] - minus[0][1] * minus[2][2]) / det,
-            (minus[0][1] * minus[1][2] - minus[0][2] * minus[1][1]) / det,
+            &m00 / &det,
+            &(&(&minus[0][2] * &minus[2][1]) - &(&minus[0][1] * &minus[2][2])) / &det,
+            &(&(&minus[0][1] * &minus[1][2]) - &(&minus[0][2] * &minus[1][1])) / &det,
         ],
         [
-            (minus[1][2] * minus[2][0] - minus[1][0] * minus[2][2]) / det,
-            (minus[0][0] * minus[2][2] - minus[0][2] * minus[2][0]) / det,
-            (minus[0][2] * minus[1][0] - minus[0][0] * minus[1][2]) / det,
+            &(&(&minus[1][2] * &minus[2][0]) - &(&minus[1][0] * &minus[2][2])) / &det,
+            &(&(&minus[0][0] * &minus[2][2]) - &(&minus[0][2] * &minus[2][0])) / &det,
+            &(&(&minus[0][2] * &minus[1][0]) - &(&minus[0][0] * &minus[1][2])) / &det,
         ],
         [
-            (minus[1][0] * minus[2][1] - minus[1][1] * minus[2][0]) / det,
-            (minus[0][1] * minus[2][0] - minus[0][0] * minus[2][1]) / det,
-            (minus[0][0] * minus[1][1] - minus[0][1] * minus[1][0]) / det,
+            &m02 / &det,
+            &(&(&minus[0][1] * &minus[2][0]) - &(&minus[0][0] * &minus[2][1])) / &det,
+            &(&(&minus[0][0] * &minus[1][1]) - &(&minus[0][1] * &minus[1][0])) / &det,
         ],
     ];
     let r = mat3_mul(&inv, &plus);
@@ -1228,7 +1059,7 @@ fn cayley_se3_exact(w: [Rat; 3], v: [Rat; 3]) -> ([[Rat; 3]; 3], [Rat; 3]) {
 fn ka_845_cayley_se3() {
     let w = [Rat::zero(), Rat::zero(), Rat::from_int(2)];
     let v = [Rat::one(), Rat::zero(), Rat::zero()];
-    let (r, p) = cayley_se3_exact(w, v);
+    let (r, p) = cayley_se3_exact(&w, &v);
 
     let expected_r = [
         [Rat::zero(), Rat::from_int(-1), Rat::zero()],
@@ -1250,8 +1081,8 @@ fn ka_845_cayley_se3() {
     assert_ne!(v, expected_p);
     let eps = Rat::new(1, 1000);
     let (_, p_eps) = cayley_se3_exact(
-        [Rat::zero(), Rat::zero(), w[2] * eps],
-        [v[0] * eps, Rat::zero(), Rat::zero()],
+        &[Rat::zero(), Rat::zero(), &w[2] * &eps],
+        &[&v[0] * &eps, Rat::zero(), Rat::zero()],
     );
     // True SE(3) Cayley has O(eps^2) y-drift (+eps^2), whereas unpaired (cay(w_hat), v) has 0 y-component.
     assert!(
@@ -1268,11 +1099,11 @@ fn ka_845_cayley_se3() {
 fn ka_846_erosion() {
     let a = (Rat::zero(), Rat::one());
     let e = (Rat::zero(), Rat::new(1, 10));
-    let neg_e = (-e.1, -e.0);
+    let neg_e = (-&e.1, -&e.0);
 
-    let erode = |cell: (Rat, Rat), err: (Rat, Rat)| (cell.0 - err.0, cell.1 - err.1);
-    let truth = erode(a, neg_e);
-    let ctrl = erode(a, e);
+    let erode = |cell: &(Rat, Rat), err: &(Rat, Rat)| (&cell.0 - &err.0, &cell.1 - &err.1);
+    let truth = erode(&a, &neg_e);
+    let ctrl = erode(&a, &e);
 
     assert_eq!(truth, (Rat::new(1, 10), Rat::one()));
     assert_eq!(ctrl, (Rat::zero(), Rat::new(9, 10)));
@@ -1280,12 +1111,12 @@ fn ka_846_erosion() {
     // Control admits 0.05 = 1/20, whose measurement can be -1/20 < 0 (outside [0, 1]).
     let x_bad = Rat::new(1, 20);
     assert!(x_bad >= ctrl.0 && x_bad <= ctrl.1);
-    assert!(x_bad - e.1 < a.0);
+    assert!(&x_bad - &e.1 < a.0);
 
     // Control rejects 0.95 = 19/20, whose measurements lie in [17/20, 19/20] subset [0, 1].
     let x_ok = Rat::new(19, 20);
     assert!(x_ok > ctrl.1);
-    assert!(x_ok - e.1 >= a.0 && x_ok - e.0 <= a.1);
+    assert!(&x_ok - &e.1 >= a.0 && &x_ok - &e.0 <= a.1);
 }
 
 // ---------------------------------------------------------------------------
@@ -1338,10 +1169,10 @@ fn ka_847_residual_bound_f32() {
 fn ka_848_face_mobility() {
     let h_l = Rat::one();
     let h_r = Rat::zero();
-    let h_l3 = h_l * h_l * h_l;
-    let h_r3 = h_r * h_r * h_r;
+    let h_l3 = &(&h_l * &h_l) * &h_l;
+    let h_r3 = &(&h_r * &h_r) * &h_r;
 
-    let arith = (h_l3 + h_r3) / Rat::from_int(2);
+    let arith = &(&h_l3 + &h_r3) / &Rat::from_int(2);
     assert_eq!(
         arith,
         Rat::new(1, 2),
@@ -1353,8 +1184,8 @@ fn ka_848_face_mobility() {
     assert_eq!(exp, Rat::new(1, 5));
 
     // Negative controls: harmonic and geometric means of cubes are exact 0.
-    let harm = (Rat::from_int(2) * h_l3 * h_r3) / (h_l3 + h_r3);
-    let geom_sq = h_l3 * h_r3;
+    let harm = &(&(&Rat::from_int(2) * &h_l3) * &h_r3) / &(&h_l3 + &h_r3);
+    let geom_sq = &h_l3 * &h_r3;
     assert_eq!(harm, Rat::zero());
     assert_eq!(geom_sq, Rat::zero());
 }
@@ -1363,35 +1194,38 @@ fn ka_848_face_mobility() {
 // KA-849: One edge of the extrinsic calibration graph (exact rationals)
 // ---------------------------------------------------------------------------
 
-fn cross_rat(a: [Rat; 3], b: [Rat; 3]) -> [Rat; 3] {
+fn cross_rat(a: &[Rat; 3], b: &[Rat; 3]) -> [Rat; 3] {
     [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
+        &(&a[1] * &b[2]) - &(&a[2] * &b[1]),
+        &(&a[2] * &b[0]) - &(&a[0] * &b[2]),
+        &(&a[0] * &b[1]) - &(&a[1] * &b[0]),
     ]
 }
 
-fn ad_pure_translation(p: [Rat; 3], omega: [Rat; 3], v: [Rat; 3]) -> ([Rat; 3], [Rat; 3]) {
+fn ad_pure_translation(p: &[Rat; 3], omega: &[Rat; 3], v: &[Rat; 3]) -> ([Rat; 3], [Rat; 3]) {
     let pxw = cross_rat(p, omega);
-    (omega, [pxw[0] + v[0], pxw[1] + v[1], pxw[2] + v[2]])
+    (
+        omega.clone(),
+        [&pxw[0] + &v[0], &pxw[1] + &v[1], &pxw[2] + &v[2]],
+    )
 }
 
 #[test]
 fn ka_849_edge_residual() {
     let p_12 = [Rat::one(), Rat::zero(), Rat::zero()];
-    let p_21 = [-p_12[0], -p_12[1], -p_12[2]];
+    let p_21 = [-&p_12[0], -&p_12[1], -&p_12[2]];
     let delta1_w = [Rat::zero(), Rat::zero(), Rat::new(1, 100)];
     let delta1_v = [Rat::zero(), Rat::zero(), Rat::zero()];
 
-    let (aw, av) = ad_pure_translation(p_21, delta1_w, delta1_v);
-    let r12_w = [-aw[0], -aw[1], -aw[2]];
-    let r12_v = [-av[0], -av[1], -av[2]];
+    let (aw, av) = ad_pure_translation(&p_21, &delta1_w, &delta1_v);
+    let r12_w = [-&aw[0], -&aw[1], -&aw[2]];
+    let r12_v = [-&av[0], -&av[1], -&av[2]];
     assert_eq!(r12_w, [Rat::zero(), Rat::zero(), Rat::new(-1, 100)]);
     assert_eq!(r12_v, [Rat::zero(), Rat::new(-1, 100), Rat::zero()]);
 
     // Negative control: using Ad(T_12) on the tail flips linear part to (0, +0.01, 0).
-    let (_, bad_v) = ad_pure_translation(p_12, delta1_w, delta1_v);
-    let r12_bad_v = [-bad_v[0], -bad_v[1], -bad_v[2]];
+    let (_, bad_v) = ad_pure_translation(&p_12, &delta1_w, &delta1_v);
+    let r12_bad_v = [-&bad_v[0], -&bad_v[1], -&bad_v[2]];
     assert_eq!(r12_bad_v, [Rat::zero(), Rat::new(1, 100), Rat::zero()]);
     assert_ne!(r12_bad_v, r12_v);
 }
@@ -1623,8 +1457,8 @@ fn computed_e2e_row_summary(
         ),
         "KA-844" => {
             let z = CRat::new(Rat::new(1, 1000), Rat::new(1001, 1000));
-            let s = smale_cubic_exact(z);
-            let sr = smale_cubic_exact(CRat::new(Rat::new(1, 1000), Rat::zero()));
+            let s = smale_cubic_exact(&z);
+            let sr = smale_cubic_exact(&CRat::new(Rat::new(1, 1000), Rat::zero()));
             (
                 "alpha=0.002114,gamma=1.4970,not_real",
                 format!(
@@ -1640,13 +1474,10 @@ fn computed_e2e_row_summary(
         "KA-845" => {
             let w = [Rat::zero(), Rat::zero(), Rat::from_int(2)];
             let v = [Rat::one(), Rat::zero(), Rat::zero()];
-            let (_, p) = cayley_se3_exact(w, v);
+            let (_, p) = cayley_se3_exact(&w, &v);
             (
                 "p=(1/2,1/2,0)",
-                format!(
-                    "p=({}/{},{}/{},{})",
-                    p[0].num, p[0].den, p[1].num, p[1].den, p[2].num
-                ),
+                format!("p=({},{},{})", p[0], p[1], p[2]),
                 "exact",
                 "p=(1,0,0)".to_owned(),
                 "dp=(1/2,-1/2,0)".to_owned(),

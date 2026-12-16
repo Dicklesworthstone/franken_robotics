@@ -8,6 +8,7 @@
 use std::io::{self, Write as _};
 use std::process::ExitCode;
 
+use frob_conformance::status_accounting;
 use frob_conformance::tiers::{builtins, tier_main};
 
 #[path = "support/c01.rs"]
@@ -40,6 +41,7 @@ fn main() -> ExitCode {
         .and_then(cx_doctrine::extend)
         .and_then(cx_conventions::extend)
         .and_then(cx_marrow::extend)
+        .and_then(status_accounting::extend_g0_table)
     {
         Ok(table) => tier_main(&table),
         Err(err) => {

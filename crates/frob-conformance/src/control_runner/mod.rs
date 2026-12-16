@@ -601,6 +601,10 @@ pub fn expect_matches(expect: &str, observed: &str) -> bool {
         "not cleared",
         "unsatisfiable",
         "defective",
+        "self-certified",
+        "control-not-caught",
+        "views-differ",
+        "claim-raise",
     ];
     let exp_slugs: Vec<&str> = REASON_SLUGS
         .iter()
@@ -1260,6 +1264,21 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
                     .join("\n"),
             }
         };
+    }
+    if ctrl.target == "frob-conformance::register::record::record_gate" {
+        return crate::status_accounting::evaluate_nc_0561(&text);
+    }
+    if ctrl.target == "frob-conformance::register::print::verify_readme_table" {
+        return crate::status_accounting::evaluate_nc_0562(&config.workspace_root, &text);
+    }
+    if ctrl
+        .target
+        .starts_with("frob-conformance::status_accounting::")
+    {
+        return crate::status_accounting::evaluate_fixture_control(ctrl);
+    }
+    if ctrl.id == "NC-0004" && ctrl.target.contains("check_registry") {
+        return crate::status_accounting::evaluate_nc_0004(&text);
     }
     if ctrl.target.contains("check_registry") {
         let gates = match GateRegistry::parse_str(&text, GATES_PATH) {

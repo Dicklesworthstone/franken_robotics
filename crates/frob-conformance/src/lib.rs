@@ -73,6 +73,9 @@
 //!   `frob.sibling-facts/1`), twelve probe kinds reading at pinned commits via `git show`,
 //!   report (`frob.sibling-facts.report/1`), `stale_fact` marking, posture reviews, and
 //!   pin-move disposition audit (`N33a-09`).
+//! - `status_accounting`: `GATE-GAUNT-10` status-accounting G0 entry, committed-view equality
+//!   check, scratch-repo self-certification and uncaught-control verifiers, and `NC-0004`/
+//!   `NC-0561`/`NC-0562` planted-input evaluators (`N38b-21`, `GATE-GAUNT-10`).
 //! - `tenfold`: ten-fold comparative benchmark harness skeleton, five harness records,
 //!   canonical bytes, append-only store, and dependency-free scorer boundary (`N39a-01`).
 //! - `thesis`: exact rational thesis ceiling calculators (`src/thesis/calc.rs`, strictly
@@ -141,6 +144,7 @@ pub mod relations;
 pub mod review_log;
 pub mod session_record;
 pub mod sibling_facts;
+pub mod status_accounting;
 pub mod tenfold;
 pub mod thesis;
 pub mod tier_matrix;

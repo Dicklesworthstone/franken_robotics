@@ -109,22 +109,20 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(frob_target_dir cx-perf)}"
 # Early-exit `--verify-plants` arms (run before Step 1 emits passing asserts so
 # `frob-e2e lint` stays 0 and every failed assert's name contains the active plant name;
 # `exit 0` lets `_e2e_finish` exit 1 if and only if the real check caught the plant).
-for _plant_spec in \
-  "drop-plant:GATE-GAUNT-01" \
-  "private-field:GATE-GAUNT-01" \
-  "digit-changed:GATE-TENFOLD-09" \
-  "missing-due-test:GATE-SPARK-19"; do
-  _pname="${_plant_spec%%:*}"
-  _pgate="${_plant_spec#*:}"
-  if e2e_plant "${_pname}"; then
-    e2e_step "plant-${_pname}" "Verify registry plant ${_pname} is rejected on isolated scratch copy (${_pgate})"
-    _in_workspace e2e_cmd --name "${_pname}:registry_check" --expect-exit "0,101" -- \
-      env FROB_TEST_SEED="${E2E_SEED}" FROB_N36_CX_MILESTONE="${TARGET_MILESTONE}" FROB_N36_CX_PLANT="${_pname}" \
-      "${CARGO_CONF[@]}" --test counterexamples_perf -- --ignored --exact --nocapture e2e_n36_cx_verify_and_seed
-    e2e_assert_eq "${_pname}:registry_check_exit" "${E2E_LAST_EXIT}" "0" --gate "${_pgate}"
-    exit 0
-  fi
-done
+_run_plant_arm() {
+  local _pname="$1" _pgate="$2"
+  e2e_step "plant-${_pname}" "Verify registry plant ${_pname} is rejected on isolated scratch copy (${_pgate})"
+  _in_workspace e2e_cmd --name "${_pname}:registry_check" --expect-exit "0,101" -- \
+    env FROB_TEST_SEED="${E2E_SEED}" FROB_N36_CX_MILESTONE="${TARGET_MILESTONE}" FROB_N36_CX_PLANT="${_pname}" \
+    "${CARGO_CONF[@]}" --test counterexamples_perf -- --ignored --exact --nocapture e2e_n36_cx_verify_and_seed
+  e2e_assert_eq "${_pname}:registry_check_exit" "${E2E_LAST_EXIT}" "0" --gate "${_pgate}"
+  exit 0
+}
+
+if e2e_plant "drop-plant"; then _run_plant_arm "drop-plant" "GATE-GAUNT-01"; fi
+if e2e_plant "private-field"; then _run_plant_arm "private-field" "GATE-GAUNT-01"; fi
+if e2e_plant "digit-changed"; then _run_plant_arm "digit-changed" "GATE-TENFOLD-09"; fi
+if e2e_plant "missing-due-test"; then _run_plant_arm "missing-due-test" "GATE-SPARK-19"; fi
 
 _cx_digest_start="$(_file_digest "${CX_LIVE}")"
 _controls_digest_start="$(_file_digest "${CONTROLS_LIVE}")"

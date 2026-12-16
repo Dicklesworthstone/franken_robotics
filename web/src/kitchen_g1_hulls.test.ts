@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { Vector3 } from "three";
+import { Euler, Quaternion, Vector3 } from "three";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { ConvexHull } from "three/examples/jsm/math/ConvexHull.js";
-import { G1_LINKS } from "./figures/g1_model";
+import { G1_JOINTS, G1_LINKS } from "./figures/g1_model";
 import { g1CollisionHull } from "./g1_collision_hulls";
-import { addRobot, readContacts, readLinkPoses, type KitchenWorldHandle } from "./kitchen/frankensim_world";
+import { addRobot, readContacts, readControllerState, readLinkPoses, type KitchenWorldHandle } from "./kitchen/frankensim_world";
 import { g1Urdf } from "./kitchen/robot_urdf";
 
 test("G1 hulls enclose every decoded mesh vertex within 26 points per link", async () => {
@@ -136,3 +136,86 @@ test("the shipped G1 stands on four to six contacts per sole and the floor carri
     world.free();
   }
 }, 60_000);
+
+// control.rs::push_trial gives every link the same lateral velocity change. WASM exposes forces,
+// so apply m*a at each link's mass centre over one substep. A pelvis-only pulse would give the
+// base almost three times the intended velocity change. Contacts can still act during this step.
+function lateralForces(world: KitchenWorldHandle, acceleration: number): Float64Array {
+  const poses = readLinkPoses(world), names = world.body_q_names("g1");
+  const parent = new Map(G1_JOINTS.map(j => [j.child, j]));
+  const force = new Float64Array(6 + names.length);
+  for (const link of Object.values(G1_LINKS)) {
+    let name = link.name;
+    const com = new Vector3(...link.com);
+    // The importer merges fixed links into their parent.
+    while (parent.get(name)?.type === "fixed") {
+      const j = parent.get(name)!;
+      com.applyEuler(new Euler(...j.rpy, "ZYX")).add(new Vector3(...j.xyz));
+      name = j.parent;
+    }
+    const [x, y, z, w, a, b, c] = poses.get(`g1/${name}`)!;
+    com.applyQuaternion(new Quaternion(a, b, c, w)).add(new Vector3(x, y, z));
+    const load = new Vector3(0, link.mass * acceleration, 0);
+    force[1]! += load.y;
+    // Project the moment about each ancestor onto its joint axis in the local frame.
+    for (;;) {
+      const [px, py, pz, qw, qx, qy, qz] = poses.get(`g1/${name}`)!;
+      const moment = com.clone().sub(new Vector3(px, py, pz)).cross(load)
+        .applyQuaternion(new Quaternion(qx, qy, qz, qw).invert());
+      const joint = parent.get(name);
+      if (!joint) {
+        force[3]! += moment.x;
+        force[4]! += moment.y;
+        force[5]! += moment.z;
+        break;
+      }
+      const i = names.indexOf(joint.name);
+      if (i < 0) throw new Error(`Missing movable G1 joint ${joint.name}`);
+      force[6 + i]! += moment.dot(new Vector3(...joint.axis!));
+      name = joint.parent;
+    }
+  }
+  return force;
+}
+
+test.each([10, 20])("the shipped G1 regains two-foot support after a %i N·s lateral whole-body pulse", async impulse => {
+  const world = await g1World(9.80665);
+  try {
+    const robot = g1Urdf();
+    world.add_floor(0, 0.8);
+    addRobot(world, "g1", robot, 0, 0, 0);
+    world.add_controller("g1");
+    for (let i = 0; i < 5; i++) world.step_controlled(0.5);
+    expect(readControllerState(world, "g1").standing).toBe(true);
+    const start = world.body_q("g1"), v = world.body_v("g1");
+
+    const dt = 0.002, deltaV = impulse / robot.massKg;
+    const force = lateralForces(world, deltaV / dt);
+    expect(force.length).toBe(v.length);
+    expect(force[1]! * dt).toBeCloseTo(impulse, 9);
+    world.set_feedforward("g1", force);
+    world.step(dt);
+    world.set_feedforward("g1", force.fill(0));
+    // Reject both a dropped command and a pulse applied only at the root.
+    expect(Math.abs((world.body_v("g1")[1]! - v[1]!) / deltaV - 1)).toBeLessThan(0.01);
+
+    let minHeight = Infinity, minUp = Infinity;
+    for (let i = 0; i < 200; i++) {
+      world.step_controlled(0.02);
+      const q = world.body_q("g1");
+      minHeight = Math.min(minHeight, q[2]! / start[2]!);
+      minUp = Math.min(minUp, 1 - 2 * (q[4]! ** 2 + q[5]! ** 2));
+    }
+    // The same height and tilt bounds as control.rs::upright, throughout the four seconds.
+    expect(minHeight).toBeGreaterThan(0.75);
+    expect(minUp).toBeGreaterThan(Math.cos(0.45));
+    const end = readControllerState(world, "g1");
+    expect(end.standing).toBe(true);
+    expect(end.feet.filter(f => f.stance && f.fz > 0)).toHaveLength(2);
+    expect(Math.hypot(...end.comVel)).toBeLessThan(0.01);
+    expect(end.qpFailures).toBe(0);
+    expect(world.narrowphase_error_count()).toBe(0);
+  } finally {
+    world.free();
+  }
+}, 30_000);

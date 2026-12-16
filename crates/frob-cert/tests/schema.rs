@@ -1266,3 +1266,22 @@ fn nested_rationals_supports_slash_form_and_rejects_unreduced_slash() {
     let err = validate_bundle_bytes(&bad_bytes, None, &COMPILED_LIMITS).unwrap_err();
     assert_eq!(err.rule, RuleId::NumRationalForm);
 }
+
+#[test]
+fn rational_exceeding_bigint_bit_limit_rejects_with_limits_exceeded() {
+    let mut doc = load_stance_json();
+    // 5000 decimal digits > 16384 bits (COMPILED_LIMITS.max_bigint_bits).
+    let huge_num = format!("1{}", "0".repeat(4999));
+    obj_set(
+        obj_get_mut(obj_get_mut(&mut doc, "domain"), "cell"),
+        "lo",
+        JsonValue::Arr(vec![
+            JsonValue::Str(huge_num),
+            JsonValue::Str("1".into()),
+        ]),
+    );
+    let bytes = recompute_single_merkle_and_serialize(&mut doc);
+    let err = validate_bundle_bytes(&bytes, None, &COMPILED_LIMITS).unwrap_err();
+    assert_eq!(err.rule, RuleId::LimitsExceeded);
+    assert_eq!(err.refusal, None);
+}

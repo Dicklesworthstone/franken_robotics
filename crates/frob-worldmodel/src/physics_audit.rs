@@ -249,6 +249,11 @@ pub fn audit_trajectory(
             });
         }
         total_arc_m += arc;
+        if !total_arc_m.is_finite() {
+            return Err(WorldModelError::PhysicsAuditInput {
+                detail: format!("non-finite cumulative arc length at segment {i}"),
+            });
+        }
         speeds.push(speed);
         seg_dts.push(dt);
     }
@@ -276,18 +281,51 @@ pub fn audit_trajectory(
         let dt_mid = 0.5 * (seg_dts[k - 1] + seg_dts[k]);
         let ax = (v_next - v_prev) / dt_mid;
         let ay = v_mid * v_mid * kappa;
-        let a_norm = ax.hypot(ay);
+        let mut a_norm = ax.hypot(ay);
+        let mut lat_accel = ay.abs();
+        let mut brake_decel = -ax;
+
+        // Detect direction reversals / acute switchbacks (> 90 deg) where unsigned speed
+        // differences and degenerate Menger curvature would otherwise hide braking/turning forces.
+        let dx1 = points[k].x_m - points[k - 1].x_m;
+        let dy1 = points[k].y_m - points[k - 1].y_m;
+        let dx2 = points[k + 1].x_m - points[k].x_m;
+        let dy2 = points[k + 1].y_m - points[k].y_m;
+        let len1 = dx1.hypot(dy1);
+        let len2 = dx2.hypot(dy2);
+        if len1 > 1e-15 && len2 > 1e-15 {
+            let ux1 = dx1 / len1;
+            let uy1 = dy1 / len1;
+            let ux2 = dx2 / len2;
+            let uy2 = dy2 / len2;
+            let cos_theta = (ux1 * ux2 + uy1 * uy2).clamp(-1.0, 1.0);
+            if cos_theta < 0.0 {
+                let sin_theta = (ux1 * uy2 - uy1 * ux2).clamp(-1.0, 1.0);
+                let ax_vec = (v_next * cos_theta - v_prev) / dt_mid;
+                let ay_vec = (v_next * sin_theta) / dt_mid;
+                let a_vec_norm = ax_vec.hypot(ay_vec);
+                if !(ax_vec.is_finite() && ay_vec.is_finite() && a_vec_norm.is_finite()) {
+                    return Err(WorldModelError::PhysicsAuditInput {
+                        detail: format!("non-finite reversal acceleration at waypoint {k}"),
+                    });
+                }
+                brake_decel = brake_decel.max(-ax_vec);
+                lat_accel = lat_accel.max(ay_vec.abs());
+                a_norm = a_norm.max(a_vec_norm);
+            }
+        }
+
         if !(ax.is_finite() && ay.is_finite() && a_norm.is_finite()) {
             return Err(WorldModelError::PhysicsAuditInput {
                 detail: format!("non-finite acceleration at waypoint {k}"),
             });
         }
 
-        if ay.abs() > max_lat_accel {
-            max_lat_accel = ay.abs();
+        if lat_accel > max_lat_accel {
+            max_lat_accel = lat_accel;
         }
-        if -ax > max_brake_decel {
-            max_brake_decel = -ax;
+        if brake_decel > max_brake_decel {
+            max_brake_decel = brake_decel;
         }
 
         if a_norm > obs_max_accel {
@@ -298,6 +336,12 @@ pub fn audit_trajectory(
             max_fric_viol = fric_viol;
         }
         sum_fric_viol += fric_viol;
+    }
+
+    if !sum_fric_viol.is_finite() {
+        return Err(WorldModelError::PhysicsAuditInput {
+            detail: "non-finite cumulative friction violation".to_owned(),
+        });
     }
 
     // Exact stopping-distance check when the trajectory decelerates substantially toward rest.
@@ -316,6 +360,11 @@ pub fn audit_trajectory(
     } else {
         0.0
     };
+    if !(v0_est.is_finite() && stopping_distance_shortfall_m.is_finite()) {
+        return Err(WorldModelError::PhysicsAuditInput {
+            detail: "non-finite stopping-distance calculation".to_owned(),
+        });
+    }
 
     let eps = 1e-6;
     let impossible_stop =
@@ -414,6 +463,117 @@ mod tests {
         ];
         let err = audit_trajectory("overflow", &huge, &kin, 0.85, STANDARD_GRAVITY_MPS2)
             .expect_err("overflowing speed/accel must error instead of passing as lawful");
+        assert!(matches!(err, WorldModelError::PhysicsAuditInput { .. }));
+    }
+
+    #[test]
+    fn audit_trajectory_catches_instantaneous_180_degree_reversal() {
+        let kin = VehicleKinematics::passenger_car();
+
+        // Exact 180-degree backtrack at 10 m/s over dt = 0.1 s requires 200 m/s^2 braking.
+        let full_rev = vec![
+            TrajectoryPoint {
+                x_m: 0.0,
+                y_m: 0.0,
+                t_s: 0.0,
+            },
+            TrajectoryPoint {
+                x_m: 1.0,
+                y_m: 0.0,
+                t_s: 0.1,
+            },
+            TrajectoryPoint {
+                x_m: 0.0,
+                y_m: 0.0,
+                t_s: 0.2,
+            },
+        ];
+        let score =
+            audit_trajectory("rev-180", &full_rev, &kin, 0.85, STANDARD_GRAVITY_MPS2).unwrap();
+        assert!((score.max_braking_decel_mps2 - 200.0).abs() < 1e-9);
+        assert!((score.observed_max_accel_norm_mps2 - 200.0).abs() < 1e-9);
+        assert!(score.impossible_stop);
+        assert!(!score.is_physically_lawful(1e-6));
+
+        // Partial 180-degree backtrack (10 m/s -> -5 m/s over 0.1 s) requires 150 m/s^2.
+        let partial_rev = vec![
+            TrajectoryPoint {
+                x_m: 0.0,
+                y_m: 0.0,
+                t_s: 0.0,
+            },
+            TrajectoryPoint {
+                x_m: 1.0,
+                y_m: 0.0,
+                t_s: 0.1,
+            },
+            TrajectoryPoint {
+                x_m: 0.5,
+                y_m: 0.0,
+                t_s: 0.2,
+            },
+        ];
+        let score_p = audit_trajectory(
+            "rev-partial",
+            &partial_rev,
+            &kin,
+            0.85,
+            STANDARD_GRAVITY_MPS2,
+        )
+        .unwrap();
+        assert!((score_p.max_braking_decel_mps2 - 150.0).abs() < 1e-9);
+        assert!(score_p.impossible_stop);
+        assert!(!score_p.is_physically_lawful(1e-6));
+
+        // Low-speed straight-line stop-and-reverse (0.5 m/s -> -0.5 m/s over 1.0 s = 1.0 m/s^2)
+        // stays within Coulomb friction limit on dry pavement.
+        let gentle_rev = vec![
+            TrajectoryPoint {
+                x_m: 0.0,
+                y_m: 0.0,
+                t_s: 0.0,
+            },
+            TrajectoryPoint {
+                x_m: 0.5,
+                y_m: 0.0,
+                t_s: 1.0,
+            },
+            TrajectoryPoint {
+                x_m: 0.0,
+                y_m: 0.0,
+                t_s: 2.0,
+            },
+        ];
+        let score_g =
+            audit_trajectory("rev-gentle", &gentle_rev, &kin, 0.85, STANDARD_GRAVITY_MPS2).unwrap();
+        assert!((score_g.max_braking_decel_mps2 - 1.0).abs() < 1e-9);
+        assert!(score_g.is_physically_lawful(1e-6));
+    }
+
+    #[test]
+    fn audit_trajectory_refuses_overflowing_stopping_distance() {
+        let kin = VehicleKinematics::passenger_car();
+        // Segment 0 has speed 1e160 m/s, segment 1 stops (speed 0) over 1 s:
+        // ax is finite (-1e160), but v0_est^2 overflows f64 to inf.
+        let huge_stop = vec![
+            TrajectoryPoint {
+                x_m: 0.0,
+                y_m: 0.0,
+                t_s: 0.0,
+            },
+            TrajectoryPoint {
+                x_m: 1e160,
+                y_m: 0.0,
+                t_s: 1.0,
+            },
+            TrajectoryPoint {
+                x_m: 1e160,
+                y_m: 0.0,
+                t_s: 2.0,
+            },
+        ];
+        let err = audit_trajectory("overflow-stop", &huge_stop, &kin, 0.85, STANDARD_GRAVITY_MPS2)
+            .expect_err("overflowing stopping_distance_shortfall_m must error");
         assert!(matches!(err, WorldModelError::PhysicsAuditInput { .. }));
     }
 }

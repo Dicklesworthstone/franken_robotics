@@ -619,14 +619,24 @@ pub fn decode_npz_with_limits(
     let mut total_entries = u64::from(read_u16_le(bytes, eocd_pos + 10)?);
     let mut cd_size = u64::from(read_u32_le(bytes, eocd_pos + 12)?);
     let mut cd_offset = u64::from(read_u32_le(bytes, eocd_pos + 16)?);
-    if disk_no != 0 || cd_disk != 0 {
-        return Err(WorldModelError::WorkerFault {
-            detail: "multi-disk .npz archives are unsupported".to_owned(),
-        });
-    }
+    let mut cd_upper_bound = eocd_pos;
 
     // Handle ZIP64 EOCD locator (20 bytes directly preceding EOCD) when present.
+    // Standard ZIP64 writers may store 0xFFFF sentinels in classic EOCD disk fields,
+    // so validate disk numbers against the ZIP64 locator and ZIP64 EOCD when present.
     if eocd_pos >= 20 && read_u32_le(bytes, eocd_pos - 20)? == ZIP64_LOCATOR_MAGIC {
+        let loc_cd_disk = read_u32_le(bytes, eocd_pos - 16)?;
+        let loc_total_disks = read_u32_le(bytes, eocd_pos - 4)?;
+        if loc_cd_disk != 0 || loc_total_disks > 1 {
+            return Err(WorldModelError::WorkerFault {
+                detail: "multi-disk ZIP64 .npz archives are unsupported".to_owned(),
+            });
+        }
+        if (disk_no != 0 && disk_no != 0xFFFF) || (cd_disk != 0 && cd_disk != 0xFFFF) {
+            return Err(WorldModelError::WorkerFault {
+                detail: "multi-disk .npz archives are unsupported".to_owned(),
+            });
+        }
         let z64_off = read_u64_le(bytes, eocd_pos - 12)?;
         let z64_off_usize = usize::try_from(z64_off).map_err(|_| WorldModelError::WorkerFault {
             detail: "ZIP64 EOCD offset overflows usize".to_owned(),
@@ -642,9 +652,21 @@ pub fn decode_npz_with_limits(
                 detail: "invalid ZIP64 End of Central Directory record in .npz".to_owned(),
             });
         }
+        let z64_disk_no = read_u32_le(bytes, z64_off_usize + 16)?;
+        let z64_cd_disk = read_u32_le(bytes, z64_off_usize + 20)?;
+        if z64_disk_no != 0 || z64_cd_disk != 0 {
+            return Err(WorldModelError::WorkerFault {
+                detail: "multi-disk ZIP64 .npz archives are unsupported".to_owned(),
+            });
+        }
         total_entries = read_u64_le(bytes, z64_off_usize + 32)?;
         cd_size = read_u64_le(bytes, z64_off_usize + 40)?;
         cd_offset = read_u64_le(bytes, z64_off_usize + 48)?;
+        cd_upper_bound = z64_off_usize;
+    } else if disk_no != 0 || cd_disk != 0 {
+        return Err(WorldModelError::WorkerFault {
+            detail: "multi-disk .npz archives are unsupported".to_owned(),
+        });
     }
 
     if total_entries > limits.max_npz_members as u64 {
@@ -666,7 +688,7 @@ pub fn decode_npz_with_limits(
         .ok_or_else(|| WorldModelError::WorkerFault {
             detail: ".npz central directory range overflow".to_owned(),
         })?;
-    if cd_end > eocd_pos {
+    if cd_end > cd_upper_bound {
         return Err(WorldModelError::WorkerFault {
             detail: ".npz central directory extends past EOCD".to_owned(),
         });
@@ -814,6 +836,14 @@ pub fn decode_npz_with_limits(
             });
         }
         let lflags = read_u16_le(bytes, lpos + 6)?;
+        if (lflags & 0x0001) != 0 {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "encrypted local file header for .npz member `{}` refused",
+                    m.name
+                ),
+            });
+        }
         let lmethod = read_u16_le(bytes, lpos + 8)?;
         if lmethod != 0 {
             return Err(WorldModelError::WorkerFault {
@@ -942,6 +972,13 @@ pub fn encode_npz_stored(
             (size as u32, 20u16)
         };
 
+        let fname_len = u16::try_from(fname.len()).map_err(|_| WorldModelError::WorkerFault {
+            detail: format!(".npz member name `{fname}` length overflows u16"),
+        })?;
+        let extra_len = u16::try_from(extra.len()).map_err(|_| WorldModelError::WorkerFault {
+            detail: ".npz local extra field length overflows u16".to_owned(),
+        })?;
+
         out.extend_from_slice(&ZIP_LOCAL_MAGIC.to_le_bytes());
         out.extend_from_slice(&ver_needed.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes()); // flags
@@ -951,8 +988,8 @@ pub fn encode_npz_stored(
         out.extend_from_slice(&crc.to_le_bytes());
         out.extend_from_slice(&size32.to_le_bytes());
         out.extend_from_slice(&size32.to_le_bytes());
-        out.extend_from_slice(&(fname.len() as u16).to_le_bytes());
-        out.extend_from_slice(&(extra.len() as u16).to_le_bytes());
+        out.extend_from_slice(&fname_len.to_le_bytes());
+        out.extend_from_slice(&extra_len.to_le_bytes());
         out.extend_from_slice(fname.as_bytes());
         out.extend_from_slice(&extra);
         out.extend_from_slice(&payload);
@@ -974,6 +1011,12 @@ pub fn encode_npz_stored(
         } else {
             (*size as u32, *local_offset as u32, 20u16)
         };
+        let fname_len = u16::try_from(fname.len()).map_err(|_| WorldModelError::WorkerFault {
+            detail: format!(".npz member name `{fname}` length overflows u16"),
+        })?;
+        let extra_len = u16::try_from(extra.len()).map_err(|_| WorldModelError::WorkerFault {
+            detail: ".npz central directory extra field length overflows u16".to_owned(),
+        })?;
 
         out.extend_from_slice(&ZIP_CD_MAGIC.to_le_bytes());
         out.extend_from_slice(&ver_needed.to_le_bytes()); // version made by
@@ -985,8 +1028,8 @@ pub fn encode_npz_stored(
         out.extend_from_slice(&crc.to_le_bytes());
         out.extend_from_slice(&size32.to_le_bytes());
         out.extend_from_slice(&size32.to_le_bytes());
-        out.extend_from_slice(&(fname.len() as u16).to_le_bytes());
-        out.extend_from_slice(&(extra.len() as u16).to_le_bytes());
+        out.extend_from_slice(&fname_len.to_le_bytes());
+        out.extend_from_slice(&extra_len.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes()); // comment len
         out.extend_from_slice(&0u16.to_le_bytes()); // disk start
         out.extend_from_slice(&0u16.to_le_bytes()); // int attrs
@@ -996,16 +1039,63 @@ pub fn encode_npz_stored(
         out.extend_from_slice(&extra);
     }
     let cd_size = (out.len() as u64) - cd_offset;
-    let count = cd_entries.len() as u16;
+    let total_entries = cd_entries.len() as u64;
+    let need_z64_eocd = force_zip64
+        || total_entries >= 0xFFFF
+        || cd_size >= 0xFFFF_FFFF
+        || cd_offset >= 0xFFFF_FFFF;
+
+    if need_z64_eocd {
+        let z64_eocd_offset = out.len() as u64;
+        // ZIP64 End of Central Directory record (56 bytes).
+        out.extend_from_slice(&ZIP64_EOCD_MAGIC.to_le_bytes());
+        out.extend_from_slice(&44u64.to_le_bytes());
+        out.extend_from_slice(&45u16.to_le_bytes());
+        out.extend_from_slice(&45u16.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&total_entries.to_le_bytes());
+        out.extend_from_slice(&total_entries.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+
+        // ZIP64 End of Central Directory locator (20 bytes).
+        out.extend_from_slice(&ZIP64_LOCATOR_MAGIC.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&z64_eocd_offset.to_le_bytes());
+        out.extend_from_slice(&1u32.to_le_bytes());
+    }
+
+    let (disk_field, count_field, cd_size_field, cd_off_field) = if need_z64_eocd {
+        (
+            0xFFFFu16,
+            u16::try_from(total_entries).unwrap_or(0xFFFF),
+            u32::try_from(cd_size).unwrap_or(0xFFFF_FFFF),
+            u32::try_from(cd_offset).unwrap_or(0xFFFF_FFFF),
+        )
+    } else {
+        (
+            0u16,
+            u16::try_from(total_entries).map_err(|_| WorldModelError::WorkerFault {
+                detail: ".npz entry count overflows u16".to_owned(),
+            })?,
+            u32::try_from(cd_size).map_err(|_| WorldModelError::WorkerFault {
+                detail: ".npz central directory size overflows u32".to_owned(),
+            })?,
+            u32::try_from(cd_offset).map_err(|_| WorldModelError::WorkerFault {
+                detail: ".npz central directory offset overflows u32".to_owned(),
+            })?,
+        )
+    };
 
     // EOCD
     out.extend_from_slice(&ZIP_EOCD_MAGIC.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&(cd_size as u32).to_le_bytes());
-    out.extend_from_slice(&(cd_offset as u32).to_le_bytes());
+    out.extend_from_slice(&disk_field.to_le_bytes());
+    out.extend_from_slice(&disk_field.to_le_bytes());
+    out.extend_from_slice(&count_field.to_le_bytes());
+    out.extend_from_slice(&count_field.to_le_bytes());
+    out.extend_from_slice(&cd_size_field.to_le_bytes());
+    out.extend_from_slice(&cd_off_field.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
 
     Ok(out)
@@ -1944,6 +2034,35 @@ mod tests {
         let z64_bytes = encode_npz_stored(&map, true).unwrap();
         let decoded = decode_npz(&z64_bytes).unwrap();
         assert_eq!(decoded, map);
+
+        // Verify ZIP64 EOCD & locator with 0xFFFF disk sentinels were emitted and accepted.
+        let eocd_pos = z64_bytes.len() - 22;
+        assert_eq!(read_u32_le(&z64_bytes, eocd_pos).unwrap(), ZIP_EOCD_MAGIC);
+        assert_eq!(read_u16_le(&z64_bytes, eocd_pos + 4).unwrap(), 0xFFFF);
+        assert_eq!(read_u16_le(&z64_bytes, eocd_pos + 6).unwrap(), 0xFFFF);
+        assert_eq!(
+            read_u32_le(&z64_bytes, eocd_pos - 20).unwrap(),
+            ZIP64_LOCATOR_MAGIC
+        );
+
+        // Multi-disk ZIP64 archive (total_disks = 2 in locator) must be refused.
+        let mut multi_disk_z64 = z64_bytes.clone();
+        let loc_disks_pos = eocd_pos - 4;
+        multi_disk_z64[loc_disks_pos..loc_disks_pos + 4].copy_from_slice(&2u32.to_le_bytes());
+        assert!(decode_npz(&multi_disk_z64).is_err());
+
+        // Local header encryption flag mismatch (CD clear, local encrypted bit set) must be refused.
+        let mut local_enc = encode_npz_stored(&map, false).unwrap();
+        local_enc[6..8].copy_from_slice(&0x0001u16.to_le_bytes());
+        assert!(decode_npz(&local_enc).is_err());
+
+        // Overlong member name (> u16::MAX) must error instead of silently truncating.
+        let mut overlong = BTreeMap::new();
+        overlong.insert(
+            "a".repeat(70_000),
+            NpyArray::new(vec![1], NpyDtype::F64, vec![1.0]).unwrap(),
+        );
+        assert!(encode_npz_stored(&overlong, false).is_err());
 
         // Enforce per-array cap against ZIP64 sizes.
         let tiny_limits = WmReadLimits {

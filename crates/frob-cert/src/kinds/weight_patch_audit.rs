@@ -17,7 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::bigint::BigInt;
+use crate::bigint::{ArithError, BigInt};
 use crate::blake3;
 use crate::interval::Interval;
 use crate::json::{JsonValue, parse_canonical};
@@ -418,12 +418,53 @@ fn req_bool(value: &JsonValue, key: &str, path: &str) -> Result<bool, RuleReject
     })
 }
 
-fn req_rational(value: &JsonValue, key: &str, path: &str) -> Result<Rational, RuleRejection> {
-    let field_path = format!("{path}.{key}");
-    parse_rational_pair(required(value, key, path)?, &field_path)
+fn map_arith_parse_err(err: ArithError, path: &str) -> RuleRejection {
+    match err {
+        ArithError::LimitsExceeded { .. } => {
+            RuleRejection::new(RuleId::LimitsExceeded, path, err.to_string())
+        }
+        other => RuleRejection::new(
+            RuleId::NumRationalForm,
+            path,
+            format!("invalid reduced rational: {other}"),
+        ),
+    }
 }
 
-fn parse_rational_pair(value: &JsonValue, path: &str) -> Result<Rational, RuleRejection> {
+fn map_arith_eval_err(err: ArithError, path: &str, context: &str) -> RuleRejection {
+    match err {
+        ArithError::LimitsExceeded { .. } => {
+            RuleRejection::new(RuleId::LimitsExceeded, path, err.to_string())
+        }
+        other => fail(path, format!("{context}: {other}")),
+    }
+}
+
+fn check_rational_bits(r: &Rational, max_bits: usize, path: &str) -> Result<(), RuleRejection> {
+    r.num()
+        .check_limit(max_bits)
+        .map_err(|e| map_arith_eval_err(e, path, "arithmetic limit"))?;
+    r.den()
+        .check_limit(max_bits)
+        .map_err(|e| map_arith_eval_err(e, path, "arithmetic limit"))?;
+    Ok(())
+}
+
+fn req_rational(
+    value: &JsonValue,
+    key: &str,
+    path: &str,
+    max_bits: usize,
+) -> Result<Rational, RuleRejection> {
+    let field_path = format!("{path}.{key}");
+    parse_rational_pair(required(value, key, path)?, &field_path, max_bits)
+}
+
+fn parse_rational_pair(
+    value: &JsonValue,
+    path: &str,
+    max_bits: usize,
+) -> Result<Rational, RuleRejection> {
     let items = value.as_arr().ok_or_else(|| {
         RuleRejection::new(
             RuleId::NumRationalForm,
@@ -438,23 +479,36 @@ fn parse_rational_pair(value: &JsonValue, path: &str) -> Result<Rational, RuleRe
             "rational array must have exactly 2 elements",
         ));
     }
-    let p = items[0].as_str().ok_or_else(|| {
+    let p_str = items[0].as_str().ok_or_else(|| {
         RuleRejection::new(RuleId::NumRationalForm, path, "numerator must be a string")
     })?;
-    let q = items[1].as_str().ok_or_else(|| {
+    let q_str = items[1].as_str().ok_or_else(|| {
         RuleRejection::new(
             RuleId::NumRationalForm,
             path,
             "denominator must be a string",
         )
     })?;
-    Rational::parse_pair_strict(p, q).map_err(|err| {
-        RuleRejection::new(
+    let p = BigInt::parse_strict_with_limit(p_str, max_bits)
+        .map_err(|err| map_arith_parse_err(err, path))?;
+    let q = BigInt::parse_strict_with_limit(q_str, max_bits)
+        .map_err(|err| map_arith_parse_err(err, path))?;
+    if !q.is_positive() {
+        return Err(RuleRejection::new(
             RuleId::NumRationalForm,
             path,
-            format!("invalid reduced rational: {err}"),
-        )
-    })
+            format!("invalid reduced rational: denominator must be positive, got {q_str:?}"),
+        ));
+    }
+    let g = p.gcd(&q).map_err(|err| map_arith_parse_err(err, path))?;
+    if !g.is_one() {
+        return Err(RuleRejection::new(
+            RuleId::NumRationalForm,
+            path,
+            format!("invalid reduced rational: {p_str}/{q_str} is not reduced (gcd = {g})"),
+        ));
+    }
+    Rational::new(p, q).map_err(|err| map_arith_parse_err(err, path))
 }
 
 fn is_lower_hex_64(s: &str) -> bool {
@@ -551,9 +605,10 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
 /// Independently verify a `weight-patch-audit` v1 payload in exact rational & interval arithmetic.
 pub fn verify_payload(
     payload: &JsonValue,
-    _limits: &Limits,
+    limits: &Limits,
 ) -> Result<AuditSummary, RuleRejection> {
     let path = "proof.payload";
+    let max_bits = limits.max_bigint_bits.min(COMPILED_LIMITS.max_bigint_bits);
     closed(payload, PAYLOAD_KEYS, path)?;
 
     let schema = req_str(payload, "schema", path)?;
@@ -630,8 +685,9 @@ pub fn verify_payload(
         ));
     }
     let edit_dof_ratio = Rational::from_i64_pair(edit_dof, params_total)
-        .map_err(|e| fail("proof.payload.edit_dof", format!("rational error: {e}")))?;
-    let max_edit_dof_ratio = req_rational(payload, "max_edit_dof_ratio", path)?;
+        .map_err(|e| map_arith_eval_err(e, "proof.payload.edit_dof", "rational error"))?;
+    check_rational_bits(&edit_dof_ratio, max_bits, "proof.payload.edit_dof")?;
+    let max_edit_dof_ratio = req_rational(payload, "max_edit_dof_ratio", path, max_bits)?;
     if max_edit_dof_ratio <= Rational::zero() {
         return Err(fail(
             "proof.payload.max_edit_dof_ratio",
@@ -648,26 +704,19 @@ pub fn verify_payload(
     }
 
     // Outward-rounded dyadic interval bounds (`prec = 64`).
-    let anchor_leakage = req_rational(payload, "anchor_leakage", path)?;
-    let eps_leak = req_rational(payload, "eps_leak", path)?;
+    let anchor_leakage = req_rational(payload, "anchor_leakage", path, max_bits)?;
+    let eps_leak = req_rational(payload, "eps_leak", path, max_bits)?;
     if anchor_leakage < Rational::zero() || eps_leak < Rational::zero() {
         return Err(fail(
             "proof.payload.anchor_leakage",
             "anchor_leakage and eps_leak must be >= 0",
         ));
     }
-    let leak_iv = Interval::from_rational(&anchor_leakage, INTERVAL_PREC).map_err(|e| {
-        fail(
-            "proof.payload.anchor_leakage",
-            format!("interval error: {e}"),
-        )
-    })?;
-    let leak_hi = leak_iv.hi_rational().map_err(|e| {
-        fail(
-            "proof.payload.anchor_leakage",
-            format!("interval error: {e}"),
-        )
-    })?;
+    let leak_iv = Interval::from_rational(&anchor_leakage, INTERVAL_PREC)
+        .map_err(|e| map_arith_eval_err(e, "proof.payload.anchor_leakage", "interval error"))?;
+    let leak_hi = leak_iv
+        .hi_rational()
+        .map_err(|e| map_arith_eval_err(e, "proof.payload.anchor_leakage", "interval error"))?;
     if leak_hi > eps_leak {
         return Err(fail(
             "proof.payload.anchor_leakage",
@@ -684,26 +733,19 @@ pub fn verify_payload(
             "symmetry_group_scope must be 'gamma-obs-only'",
         ));
     }
-    let symmetry_defect = req_rational(payload, "symmetry_defect", path)?;
-    let eps_sym = req_rational(payload, "eps_sym", path)?;
+    let symmetry_defect = req_rational(payload, "symmetry_defect", path, max_bits)?;
+    let eps_sym = req_rational(payload, "eps_sym", path, max_bits)?;
     if symmetry_defect < Rational::zero() || eps_sym < Rational::zero() {
         return Err(fail(
             "proof.payload.symmetry_defect",
             "symmetry_defect and eps_sym must be >= 0",
         ));
     }
-    let sym_iv = Interval::from_rational(&symmetry_defect, INTERVAL_PREC).map_err(|e| {
-        fail(
-            "proof.payload.symmetry_defect",
-            format!("interval error: {e}"),
-        )
-    })?;
-    let sym_hi = sym_iv.hi_rational().map_err(|e| {
-        fail(
-            "proof.payload.symmetry_defect",
-            format!("interval error: {e}"),
-        )
-    })?;
+    let sym_iv = Interval::from_rational(&symmetry_defect, INTERVAL_PREC)
+        .map_err(|e| map_arith_eval_err(e, "proof.payload.symmetry_defect", "interval error"))?;
+    let sym_hi = sym_iv
+        .hi_rational()
+        .map_err(|e| map_arith_eval_err(e, "proof.payload.symmetry_defect", "interval error"))?;
     if sym_hi > eps_sym {
         return Err(fail(
             "proof.payload.symmetry_defect",
@@ -713,19 +755,12 @@ pub fn verify_payload(
         ));
     }
 
-    let ulp_ratio = req_rational(payload, "ulp_fidelity_ratio", path)?;
-    let ulp_iv = Interval::from_rational(&ulp_ratio, INTERVAL_PREC).map_err(|e| {
-        fail(
-            "proof.payload.ulp_fidelity_ratio",
-            format!("interval error: {e}"),
-        )
-    })?;
-    let ulp_lo = ulp_iv.lo_rational().map_err(|e| {
-        fail(
-            "proof.payload.ulp_fidelity_ratio",
-            format!("interval error: {e}"),
-        )
-    })?;
+    let ulp_ratio = req_rational(payload, "ulp_fidelity_ratio", path, max_bits)?;
+    let ulp_iv = Interval::from_rational(&ulp_ratio, INTERVAL_PREC)
+        .map_err(|e| map_arith_eval_err(e, "proof.payload.ulp_fidelity_ratio", "interval error"))?;
+    let ulp_lo = ulp_iv
+        .lo_rational()
+        .map_err(|e| map_arith_eval_err(e, "proof.payload.ulp_fidelity_ratio", "interval error"))?;
     let half = Rational::from_i64_pair(1, 2).expect("1/2 is valid");
     if ulp_lo < half {
         return Err(fail(
@@ -734,8 +769,8 @@ pub fn verify_payload(
         ));
     }
 
-    let held_out_reg = req_rational(payload, "held_out_regression", path)?;
-    let max_reg = req_rational(payload, "max_regression", path)?;
+    let held_out_reg = req_rational(payload, "held_out_regression", path, max_bits)?;
+    let max_reg = req_rational(payload, "max_regression", path, max_bits)?;
     if held_out_reg < Rational::zero() || max_reg < Rational::zero() {
         return Err(fail(
             "proof.payload.held_out_regression",
@@ -750,13 +785,13 @@ pub fn verify_payload(
     }
 
     // Exact rational anytime-valid betting e-process transcript recomputation.
-    let alpha = req_rational(payload, "alpha", path)?;
+    let alpha = req_rational(payload, "alpha", path, max_bits)?;
     let one = Rational::one();
     let neg_one = Rational::from_i64(-1);
     if alpha <= Rational::zero() || alpha > one {
         return Err(fail("proof.payload.alpha", "alpha must lie in (0, 1]"));
     }
-    let declared_e_final = req_rational(payload, "declared_e_final", path)?;
+    let declared_e_final = req_rational(payload, "declared_e_final", path, max_bits)?;
     let steps = required(payload, "e_process_steps", path)?
         .as_arr()
         .ok_or_else(|| {
@@ -779,14 +814,25 @@ pub fn verify_payload(
             format!("e_process_steps exceeds maximum ({MAX_E_PROCESS_STEPS})"),
         ));
     }
+    let numeric_entries = 15usize.saturating_add(steps.len().saturating_mul(2));
+    if numeric_entries > limits.max_numeric_entries {
+        return Err(RuleRejection::new(
+            RuleId::LimitsExceeded,
+            "proof.payload.e_process_steps",
+            format!(
+                "payload numeric entries ({numeric_entries}) exceed max_numeric_entries ({})",
+                limits.max_numeric_entries
+            ),
+        ));
+    }
 
     let mut e_val = Rational::one();
     let mut parsed_steps = Vec::with_capacity(steps.len());
     for (idx, step) in steps.iter().enumerate() {
         let spath = format!("proof.payload.e_process_steps[{idx}]");
         closed(step, STEP_KEYS, &spath)?;
-        let lambda = req_rational(step, "lambda", &spath)?;
-        let outcome = req_rational(step, "outcome", &spath)?;
+        let lambda = req_rational(step, "lambda", &spath, max_bits)?;
+        let outcome = req_rational(step, "outcome", &spath, max_bits)?;
         if lambda < neg_one || lambda > one {
             return Err(fail(
                 &format!("{spath}.lambda"),
@@ -801,13 +847,13 @@ pub fn verify_payload(
         }
         let centered = outcome
             .sub(&half)
-            .map_err(|e| fail(&spath, format!("arithmetic error: {e}")))?;
+            .map_err(|e| map_arith_eval_err(e, &spath, "arithmetic error"))?;
         let prod = lambda
             .mul(&centered)
-            .map_err(|e| fail(&spath, format!("arithmetic error: {e}")))?;
+            .map_err(|e| map_arith_eval_err(e, &spath, "arithmetic error"))?;
         let factor = one
             .add(&prod)
-            .map_err(|e| fail(&spath, format!("arithmetic error: {e}")))?;
+            .map_err(|e| map_arith_eval_err(e, &spath, "arithmetic error"))?;
         if factor <= Rational::zero() {
             return Err(fail(
                 &spath,
@@ -816,7 +862,8 @@ pub fn verify_payload(
         }
         e_val = e_val
             .mul(&factor)
-            .map_err(|e| fail(&spath, format!("e-process overflow/limit: {e}")))?;
+            .map_err(|e| map_arith_eval_err(e, &spath, "e-process overflow/limit"))?;
+        check_rational_bits(&e_val, max_bits, &spath)?;
         parsed_steps.push((lambda, outcome));
     }
     if e_val != declared_e_final {
@@ -829,7 +876,8 @@ pub fn verify_payload(
     }
     let e_times_alpha = e_val
         .mul(&alpha)
-        .map_err(|e| fail("proof.payload.alpha", format!("arithmetic error: {e}")))?;
+        .map_err(|e| map_arith_eval_err(e, "proof.payload.alpha", "arithmetic error"))?;
+    check_rational_bits(&e_times_alpha, max_bits, "proof.payload.alpha")?;
     if e_times_alpha < one {
         return Err(fail(
             "proof.payload.declared_e_final",
@@ -1634,5 +1682,30 @@ mod tests {
         let err = verify_payload(&p, &COMPILED_LIMITS).expect_err("ulp < 1/2 must reject");
         assert_eq!(err.rule, RuleId::WeightPatchAuditCheckFailed);
         assert_eq!(err.path, "proof.payload.ulp_fidelity_ratio");
+    }
+
+    #[test]
+    fn verify_payload_enforces_caller_limits_with_limits_exceeded_rule() {
+        let p = sample_payload();
+
+        // Tight max_bigint_bits must reject with RuleId::LimitsExceeded, not NumRationalForm.
+        let tight_bits = Limits {
+            max_bigint_bits: 4,
+            ..COMPILED_LIMITS
+        };
+        let err_bits = verify_payload(&p, &tight_bits)
+            .expect_err("tight max_bigint_bits must reject sample payload");
+        assert_eq!(err_bits.rule, RuleId::LimitsExceeded);
+        assert_eq!(err_bits.refusal, None);
+
+        // Tight max_numeric_entries must reject with RuleId::LimitsExceeded.
+        let tight_entries = Limits {
+            max_numeric_entries: 16,
+            ..COMPILED_LIMITS
+        };
+        let err_entries = verify_payload(&p, &tight_entries)
+            .expect_err("tight max_numeric_entries must reject sample payload");
+        assert_eq!(err_entries.rule, RuleId::LimitsExceeded);
+        assert_eq!(err_entries.refusal, None);
     }
 }

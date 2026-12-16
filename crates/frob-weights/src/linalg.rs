@@ -185,8 +185,9 @@ impl Matrix {
     }
 }
 
-/// Canonicalize the sign of a column vector so its largest-magnitude entry is positive (D2).
-pub fn canonicalize_sign(v: &mut [f64]) {
+/// Canonicalize the sign of a column vector so its largest-magnitude entry is positive (D2),
+/// returning `true` when the vector's sign was negated.
+fn canonicalize_sign_flipped(v: &mut [f64]) -> bool {
     let max_abs = v.iter().map(|x| x.abs()).fold(0.0_f64, f64::max);
     if max_abs == 0.0 || !max_abs.is_finite() {
         for x in v.iter_mut() {
@@ -194,7 +195,7 @@ pub fn canonicalize_sign(v: &mut [f64]) {
                 *x = 0.0;
             }
         }
-        return;
+        return false;
     }
     let tie_tol = 1e-15 * max_abs;
     let mut best_idx = 0usize;
@@ -206,7 +207,8 @@ pub fn canonicalize_sign(v: &mut [f64]) {
             best_idx = i;
         }
     }
-    if best_abs > 0.0 && v[best_idx] < 0.0 {
+    let flipped = best_abs > 0.0 && v[best_idx] < 0.0;
+    if flipped {
         for x in v.iter_mut() {
             *x = -*x;
         }
@@ -216,6 +218,12 @@ pub fn canonicalize_sign(v: &mut [f64]) {
             *x = 0.0; // clear -0.0
         }
     }
+    flipped
+}
+
+/// Canonicalize the sign of a column vector so its largest-magnitude entry is positive (D2).
+pub fn canonicalize_sign(v: &mut [f64]) {
+    let _ = canonicalize_sign_flipped(v);
 }
 
 /// Exact cyclic Jacobi eigendecomposition for a real symmetric `n x n` matrix.
@@ -247,7 +255,7 @@ pub fn jacobi_symmetric_eigen(mat: &Matrix) -> Result<SymEigen, WeightsError> {
     let mut scale = 0.0_f64;
     for i in 0..n {
         for j in 0..n {
-            let sym = 0.5 * (mat.get(i, j) + mat.get(j, i));
+            let sym = 0.5 * mat.get(i, j) + 0.5 * mat.get(j, i);
             let abs_s = sym.abs();
             if abs_s > scale {
                 scale = abs_s;
@@ -257,58 +265,63 @@ pub fn jacobi_symmetric_eigen(mat: &Matrix) -> Result<SymEigen, WeightsError> {
     }
     let mut v = Matrix::identity(n);
 
-    let max_sweeps = 128usize;
-    let eps = if scale > 0.0 { 1e-14 * scale } else { 0.0 };
+    if scale > 0.0 {
+        for x in &mut a.data {
+            *x /= scale;
+        }
+        let max_sweeps = 128usize;
+        let eps = 1e-14_f64;
 
-    for _sweep in 0..max_sweeps {
-        let mut max_off = 0.0_f64;
-        for p in 0..n {
-            for q in (p + 1)..n {
-                let apq = a.get(p, q);
-                let abs_apq = apq.abs();
-                if abs_apq > max_off {
-                    max_off = abs_apq;
-                }
-                if abs_apq <= eps {
-                    continue;
-                }
-                let app = a.get(p, p);
-                let aqq = a.get(q, q);
-                let tau = (aqq - app) / (2.0 * apq);
-                let hypot = tau.hypot(1.0);
-                let t = if tau >= 0.0 {
-                    1.0 / (tau + hypot)
-                } else {
-                    -1.0 / (-tau + hypot)
-                };
-                let c = 1.0 / t.hypot(1.0);
-                let s = t * c;
-
-                a.set(p, p, app - t * apq);
-                a.set(q, q, aqq + t * apq);
-                a.set(p, q, 0.0);
-                a.set(q, p, 0.0);
-
-                for k in 0..n {
-                    if k != p && k != q {
-                        let akp = a.get(k, p);
-                        let akq = a.get(k, q);
-                        let np = c * akp - s * akq;
-                        let nq = s * akp + c * akq;
-                        a.set(k, p, np);
-                        a.set(p, k, np);
-                        a.set(k, q, nq);
-                        a.set(q, k, nq);
+        for _sweep in 0..max_sweeps {
+            let mut max_off = 0.0_f64;
+            for p in 0..n {
+                for q in (p + 1)..n {
+                    let apq = a.get(p, q);
+                    let abs_apq = apq.abs();
+                    if abs_apq > max_off {
+                        max_off = abs_apq;
                     }
-                    let vkp = v.get(k, p);
-                    let vkq = v.get(k, q);
-                    v.set(k, p, c * vkp - s * vkq);
-                    v.set(k, q, s * vkp + c * vkq);
+                    if abs_apq <= eps {
+                        continue;
+                    }
+                    let app = a.get(p, p);
+                    let aqq = a.get(q, q);
+                    let tau = (aqq - app) / (2.0 * apq);
+                    let hypot = tau.hypot(1.0);
+                    let t = if tau >= 0.0 {
+                        1.0 / (tau + hypot)
+                    } else {
+                        -1.0 / (-tau + hypot)
+                    };
+                    let c = 1.0 / t.hypot(1.0);
+                    let s = t * c;
+
+                    a.set(p, p, app - t * apq);
+                    a.set(q, q, aqq + t * apq);
+                    a.set(p, q, 0.0);
+                    a.set(q, p, 0.0);
+
+                    for k in 0..n {
+                        if k != p && k != q {
+                            let akp = a.get(k, p);
+                            let akq = a.get(k, q);
+                            let np = c * akp - s * akq;
+                            let nq = s * akp + c * akq;
+                            a.set(k, p, np);
+                            a.set(p, k, np);
+                            a.set(k, q, nq);
+                            a.set(q, k, nq);
+                        }
+                        let vkp = v.get(k, p);
+                        let vkq = v.get(k, q);
+                        v.set(k, p, c * vkp - s * vkq);
+                        v.set(k, q, s * vkp + c * vkq);
+                    }
                 }
             }
-        }
-        if max_off <= eps {
-            break;
+            if max_off <= eps {
+                break;
+            }
         }
     }
 
@@ -319,7 +332,17 @@ pub fn jacobi_symmetric_eigen(mat: &Matrix) -> Result<SymEigen, WeightsError> {
     let mut vectors = Matrix::zeros(n, n);
     let mut col_buf = vec![0.0; n];
     for (new_c, &old_c) in order.iter().enumerate() {
-        values.push(a.get(old_c, old_c));
+        let eig = if scale > 0.0 {
+            a.get(old_c, old_c) * scale
+        } else {
+            0.0
+        };
+        if !eig.is_finite() {
+            return Err(WeightsError::NonFinite {
+                context: "jacobi_symmetric_eigen".to_owned(),
+            });
+        }
+        values.push(eig);
         for r in 0..n {
             col_buf[r] = v.get(r, old_c);
         }
@@ -371,7 +394,24 @@ fn one_sided_jacobi_svd_tall(a: &Matrix) -> Result<ThinSvd, WeightsError> {
     let n = a.cols;
     debug_assert!(m >= n);
 
-    let mut b = a.clone();
+    let scale = a.data.iter().map(|x| x.abs()).fold(0.0_f64, f64::max);
+    if scale == 0.0 {
+        let mut u = Matrix::zeros(m, n);
+        for c in 0..n {
+            u.set(c, c, 1.0);
+        }
+        return Ok(ThinSvd {
+            u,
+            s: vec![0.0; n],
+            vt: Matrix::identity(n),
+        });
+    }
+
+    let mut b = Matrix {
+        rows: m,
+        cols: n,
+        data: a.data.iter().map(|&x| x / scale).collect(),
+    };
     let mut v = Matrix::identity(n);
 
     let tol = 1e-14_f64;
@@ -435,6 +475,9 @@ fn one_sided_jacobi_svd_tall(a: &Matrix) -> Result<ThinSvd, WeightsError> {
         norms[c] = sq.sqrt();
     }
 
+    let sigma_max_scaled = norms.iter().copied().fold(0.0_f64, f64::max);
+    let rank_tol = 1e-15 * sigma_max_scaled;
+
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&i, &j| norms[j].total_cmp(&norms[i]).then_with(|| i.cmp(&j)));
 
@@ -448,23 +491,24 @@ fn one_sided_jacobi_svd_tall(a: &Matrix) -> Result<ThinSvd, WeightsError> {
     let mut built_u: Vec<Vec<f64>> = Vec::with_capacity(n);
 
     for (new_idx, &old_c) in order.iter().enumerate() {
-        let sigma = norms[old_c];
+        let sigma_scaled = norms[old_c];
+        let sigma = sigma_scaled * scale;
+        if !sigma.is_finite() {
+            return Err(WeightsError::NonFinite {
+                context: "thin_svd".to_owned(),
+            });
+        }
         s.push(sigma);
 
         for r in 0..n {
             v_col[r] = v.get(r, old_c);
         }
-        let v_before = v_col.clone();
-        canonicalize_sign(&mut v_col);
-        let flipped = v_col
-            .iter()
-            .zip(v_before.iter())
-            .any(|(a_val, b_val)| (a_val + b_val).abs() < 1e-12 && a_val.abs() > 1e-12);
+        let flipped = canonicalize_sign_flipped(&mut v_col);
 
-        if sigma > 1e-15 {
+        if sigma_scaled > rank_tol {
             let sign = if flipped { -1.0 } else { 1.0 };
             for r in 0..m {
-                u_col[r] = sign * (b.get(r, old_c) / sigma);
+                u_col[r] = sign * (b.get(r, old_c) / sigma_scaled);
             }
         } else {
             // Find an orthonormal basis vector via modified Gram-Schmidt against built_u.
@@ -528,9 +572,14 @@ pub fn ridge_solve_svd(z: &Matrix, y: &[f64], alpha: f64) -> Result<Vec<f64>, We
     let mut scaled = vec![0.0; k];
     for j in 0..k {
         let sig = svd.s[j];
-        let denom = sig * sig + alpha;
-        scaled[j] = if denom > 0.0 {
-            (sig / denom) * ut_y[j]
+        scaled[j] = if sig > 0.0 {
+            let val = (1.0 / (sig + alpha / sig)) * ut_y[j];
+            if !val.is_finite() {
+                return Err(WeightsError::NonFinite {
+                    context: "ridge_solve_svd".to_owned(),
+                });
+            }
+            val
         } else {
             0.0
         };
@@ -541,6 +590,11 @@ pub fn ridge_solve_svd(z: &Matrix, y: &[f64], alpha: f64) -> Result<Vec<f64>, We
         for c in 0..z.cols {
             w[c] += svd.vt.get(j, c) * factor;
         }
+    }
+    if w.iter().any(|x| !x.is_finite()) {
+        return Err(WeightsError::NonFinite {
+            context: "ridge_solve_svd".to_owned(),
+        });
     }
     Ok(w)
 }
@@ -567,7 +621,7 @@ pub fn cholesky_lower(a: &Matrix) -> Result<Matrix, WeightsError> {
     let mut l = Matrix::zeros(n, n);
     for i in 0..n {
         for j in 0..=i {
-            let mut sum = 0.5 * (a.get(i, j) + a.get(j, i));
+            let mut sum = 0.5 * a.get(i, j) + 0.5 * a.get(j, i);
             for k in 0..j {
                 sum -= l.get(i, k) * l.get(j, k);
             }
@@ -719,5 +773,73 @@ mod tests {
         assert!((spectral_norm_2(&diag).unwrap() - 5.0).abs() < 1e-12);
         let empty = Matrix::zeros(0, 4);
         assert_eq!(spectral_norm_2(&empty).unwrap(), 0.0);
+    }
+
+    #[test]
+    fn thin_svd_handles_extreme_scales_and_large_scale_rank_deficiency() {
+        for scale in [1e-200_f64, 1e-18_f64, 1e200_f64] {
+            let a = Matrix::from_vec(2, 2, vec![2.0 * scale, scale, scale, 2.0 * scale]).unwrap();
+            let svd = thin_svd(&a).expect("scaled thin_svd must succeed");
+            assert!(
+                (svd.s[0] - 3.0 * scale).abs() <= 1e-12 * scale,
+                "scale={scale}: s0={}",
+                svd.s[0]
+            );
+            assert!(
+                (svd.s[1] - scale).abs() <= 1e-12 * scale,
+                "scale={scale}: s1={}",
+                svd.s[1]
+            );
+            let mut diag_s = Matrix::zeros(2, 2);
+            diag_s.set(0, 0, svd.s[0] / scale);
+            diag_s.set(1, 1, svd.s[1] / scale);
+            let recon_scaled = svd.u.matmul(&diag_s).unwrap().matmul(&svd.vt).unwrap();
+            let a_scaled = Matrix::from_vec(2, 2, vec![2.0, 1.0, 1.0, 2.0]).unwrap();
+            let err = recon_scaled.sub(&a_scaled).unwrap().frobenius_norm();
+            assert!(err < 1e-12, "scale={scale}: reconstruction err={err}");
+            let utu = svd.u.transpose().matmul(&svd.u).unwrap();
+            assert!(utu.sub(&Matrix::identity(2)).unwrap().frobenius_norm() < 1e-12);
+        }
+
+        // Large-scale rank-1 matrix: noise singular value must still complete U orthogonally.
+        let big = 1e18_f64;
+        let rank1 = Matrix::from_vec(2, 2, vec![big, big, big, big]).unwrap();
+        let svd = thin_svd(&rank1).expect("rank1 big svd");
+        let utu = svd.u.transpose().matmul(&svd.u).unwrap();
+        assert!(utu.sub(&Matrix::identity(2)).unwrap().frobenius_norm() < 1e-12);
+        let mut diag_s = Matrix::zeros(2, 2);
+        diag_s.set(0, 0, svd.s[0] / big);
+        diag_s.set(1, 1, svd.s[1] / big);
+        let recon = svd.u.matmul(&diag_s).unwrap().matmul(&svd.vt).unwrap();
+        let ones = Matrix::from_vec(2, 2, vec![1.0, 1.0, 1.0, 1.0]).unwrap();
+        assert!(recon.sub(&ones).unwrap().frobenius_norm() < 1e-12);
+
+        // Matrix whose true singular value overflows f64 must return NonFinite, not Ok(inf).
+        let huge = Matrix::from_vec(2, 2, vec![1e308, 1e308, 1e308, 1e308]).unwrap();
+        assert!(matches!(thin_svd(&huge), Err(WeightsError::NonFinite { .. })));
+    }
+
+    #[test]
+    fn jacobi_symmetric_eigen_handles_large_scales_without_overflow() {
+        let half_max = 0.6 * f64::MAX;
+        let a = Matrix::from_vec(2, 2, vec![half_max, 0.0, 0.0, 0.25 * f64::MAX]).unwrap();
+        let eig = jacobi_symmetric_eigen(&a).expect("near-f64::MAX diagonal must not overflow");
+        assert!((eig.values[0] - half_max).abs() <= 1e-12 * half_max);
+        assert!((eig.values[1] - 0.25 * f64::MAX).abs() <= 1e-12 * half_max);
+
+        // True eigenvalue 2e308 overflows f64 -> must return Err(NonFinite).
+        let huge = Matrix::from_vec(2, 2, vec![1e308, 1e308, 1e308, 1e308]).unwrap();
+        assert!(matches!(
+            jacobi_symmetric_eigen(&huge),
+            Err(WeightsError::NonFinite { .. })
+        ));
+    }
+
+    #[test]
+    fn ridge_solve_svd_handles_large_singular_values_without_squaring_overflow() {
+        let z = Matrix::from_vec(2, 2, vec![1e200, 0.0, 0.0, 1e200]).unwrap();
+        let w = ridge_solve_svd(&z, &[1e200, -2e200], 1.0).expect("ridge solve");
+        assert!((w[0] - 1.0).abs() < 1e-12, "w0={}", w[0]);
+        assert!((w[1] + 2.0).abs() < 1e-12, "w1={}", w[1]);
     }
 }

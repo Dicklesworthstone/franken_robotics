@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use crate::bigint::ArithError;
 use crate::blake3;
 use crate::json::{JsonValue, parse_canonical, parse_non_canonical, serialize_canonical};
 use crate::kinds::registry::{
@@ -1667,13 +1668,15 @@ fn parse_plant(val: &JsonValue) -> Result<PlantRef, RuleRejection> {
 }
 
 fn parse_rational_value(val: &JsonValue, path: &str) -> Result<Rational, RuleRejection> {
+    let map_err = |e: ArithError| match e {
+        ArithError::LimitsExceeded { .. } => {
+            RuleRejection::new(RuleId::LimitsExceeded, path, e.to_string())
+        }
+        _ => RuleRejection::new(RuleId::NumRationalForm, path, e.to_string()),
+    };
     match val {
-        JsonValue::Arr(_) => val.parse_rational_pair().map_err(|e| {
-            RuleRejection::new(RuleId::NumRationalForm, path, e.to_string())
-        }),
-        JsonValue::Str(_) => val.parse_rational_slash().map_err(|e| {
-            RuleRejection::new(RuleId::NumRationalForm, path, e.to_string())
-        }),
+        JsonValue::Arr(_) => val.parse_rational_pair().map_err(map_err),
+        JsonValue::Str(_) => val.parse_rational_slash().map_err(map_err),
         _ => Err(RuleRejection::new(
             RuleId::NumRationalForm,
             path,

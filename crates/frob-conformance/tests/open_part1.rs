@@ -62,7 +62,7 @@ fn scratch_dir(label: &str) -> PathBuf {
     dir
 }
 
-fn part1_rows<'a>(rows: &'a [OpenQuestionRow]) -> Vec<&'a OpenQuestionRow> {
+fn part1_rows(rows: &[OpenQuestionRow]) -> Vec<&OpenQuestionRow> {
     rows.iter()
         .filter(|r| PART1_SUBSYSTEMS.contains(&r.subsystem_code()))
         .collect()

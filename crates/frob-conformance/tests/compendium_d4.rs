@@ -27,6 +27,7 @@ use frob_core::testkit::evidence::{
     EvidenceKind, EvidenceRecord, EvidenceStatus, emit_if_configured,
 };
 
+#[allow(clippy::too_many_arguments)]
 fn emit_law(
     test_name: &str,
     row_name: &str,
@@ -57,6 +58,7 @@ fn emit_law(
     emit_if_configured(&rec);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_nc(
     test_name: &str,
     row_name: &str,
@@ -149,16 +151,16 @@ fn d4_phs_power_balance() {
             for row in 0..n {
                 for col in 0..n {
                     let mut sum = Rat::zero();
-                    for k in 0..n {
-                        sum = &sum + &(&b[k][row] * &b[k][col]);
+                    for b_k in &b[..n] {
+                        sum = &sum + &(&b_k[row] * &b_k[col]);
                     }
                     r_mat[row][col] = sum;
                 }
             }
             // Random symmetric positive-definite Q = diag(1..n) + S^T S
             let mut q = vec![vec![Rat::zero(); n]; n];
-            for i in 0..n {
-                q[i][i] = ri((i as i64) + 1);
+            for (i, q_row) in q.iter_mut().enumerate() {
+                q_row[i] = ri((i as i64) + 1);
             }
             for row in 0..n {
                 for col in (row + 1)..n {
@@ -508,8 +510,8 @@ fn d4_voltage_circle_base_and_top_speed() {
         && (mid_lhs - mid_rhs).abs() <= 1e-15
         && cur_err <= 1e-12
         && (ev.v_lim - 48.0 / 2.0_f64.sqrt()).abs() <= 1e-12
-        && (ev.omega_base - 3151.354_388_633_341_4).abs() <= 1e-6
-        && (omega_top - 5656.854_249_492_38).abs() <= 1e-6
+        && (ev.omega_base - 3_151.354_388_633_341_4).abs() <= 1e-6
+        && (omega_top - 5_656.854_249_492_38).abs() <= 1e-6
         && (iq_mid / p.i_max - 0.592).abs() < 0.01;
 
     emit_law(

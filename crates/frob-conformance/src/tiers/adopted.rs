@@ -518,7 +518,7 @@ mod tests {
             assert!(compare(&row, Site::Host, &wrong_unit).unwrap().is_err());
             let mut changed = row.clone();
             if matches!(id, "KA-836" | "KA-840") {
-                changed.case.push_str("0");
+                changed.case.push('0');
                 assert!(compare(&changed, Site::Host, &m).unwrap().is_err());
             }
             changed.tolerance = super::Tolerance::Abs("1".into());

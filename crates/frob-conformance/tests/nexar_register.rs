@@ -26,7 +26,15 @@ use frob_conformance::register::validate::{Kind, ValidationContext, parse_and_va
 
 const NEXAR_BETS: &[&str] = &["BET-WM-01", "BET-WSP-01"];
 
-const NEXAR_GATES: &[(&str, Claim, &str, &[(&str, &str)])] = &[
+/// (gate id, claim, plan section, (milestone, bead) parts).
+type NexarGate = (
+    &'static str,
+    Claim,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+const NEXAR_GATES: &[NexarGate] = &[
     (
         "GATE-WM-01",
         Claim::KnownAnswer,

@@ -62,10 +62,7 @@ fn free_body(_: &mut Ctx) -> Outcome {
             if s.second_order()
                 && s.reverse <= 1e-10
                 && s.momentum <= 1e-12
-                && s.energy_span <= 4e-6 =>
-        {
-            ()
-        }
+                && s.energy_span <= 4e-6 => {}
         other => return Outcome::fail(format!("KA-054 step halving: {other:?}")),
     }
     match flight::million_steps() {

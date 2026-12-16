@@ -23,6 +23,7 @@ use frob_core::testkit::evidence::{
     EvidenceKind, EvidenceRecord, EvidenceStatus, emit_if_configured,
 };
 
+#[allow(clippy::too_many_arguments)]
 fn emit_law(
     test_name: &str,
     row_name: &str,
@@ -53,6 +54,7 @@ fn emit_law(
     emit_if_configured(&rec);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_nc(
     test_name: &str,
     row_name: &str,
@@ -159,15 +161,14 @@ fn d10_sensitivity_matches_central_difference() {
 
     let analytic = two_spring_compliance_sensitivity(&load, &k1, &k2, &rho1, &rho2, 3)
         .expect("analytic sensitivity");
-    for idx in 0..2 {
+    for (idx, expected) in analytic.sensitivities[..2].iter().enumerate() {
         let cd =
             two_spring_central_difference_sensitivity(&load, &k1, &k2, &rho1, &rho2, 3, idx, &h)
                 .expect("central difference");
-        let err = (&cd.value - &analytic.sensitivities[idx].value).abs();
+        let err = (&cd.value - &expected.value).abs();
         assert!(
             err < tol,
-            "element {idx} central difference {cd:?} diverged from analytic {:?} by {err}",
-            analytic.sensitivities[idx]
+            "element {idx} central difference {cd:?} diverged from analytic {expected:?} by {err}"
         );
     }
 
@@ -477,7 +478,7 @@ fn d10_rainflow_residue_window_split() {
 fn d10_rainflow_windows_equal_whole_history() {
     // Deterministic seeded PRNG (xorshift64) testing 60 varied load histories across both
     // disjoint and overlapping multi-window splits against the independent whole-history batch counter.
-    let mut state: u64 = 0x5EED_D10_2026_1130;
+    let mut state: u64 = 0x05EE_DD10_2026_1130;
     let mut next_u64 = || -> u64 {
         state ^= state << 13;
         state ^= state >> 7;

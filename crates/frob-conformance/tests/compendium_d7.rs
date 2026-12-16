@@ -32,6 +32,7 @@ use frob_core::testkit::evidence::{
     EvidenceKind, EvidenceRecord, EvidenceStatus, emit_if_configured,
 };
 
+#[allow(clippy::too_many_arguments)]
 fn emit_law(
     test_name: &str,
     row_name: &str,
@@ -62,6 +63,7 @@ fn emit_law(
     emit_if_configured(&rec);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_nc(
     test_name: &str,
     row_name: &str,
@@ -502,7 +504,7 @@ fn d7_robustness_sound_vs_boolean() {
 
 #[test]
 fn d7_streaming_deque_equals_bruteforce() {
-    let mut state: u64 = 0xDE00_E001_2026_D7;
+    let mut state: u64 = 0x00DE_00E0_0120_26D7;
     let mut next_rat = || -> Rat {
         state ^= state << 13;
         state ^= state >> 7;

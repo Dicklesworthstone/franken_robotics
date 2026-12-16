@@ -70,6 +70,7 @@ fn write_file(root: &Path, rel: &str, body: &str) {
     fs::write(&full, body.as_bytes()).expect("write scratch file");
 }
 
+#[allow(clippy::too_many_arguments)]
 fn minimal_row_toml(
     id: &str,
     fixture: &str,

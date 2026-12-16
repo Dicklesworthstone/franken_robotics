@@ -34,6 +34,7 @@ use frob_core::testkit::evidence::{
     EvidenceKind, EvidenceRecord, EvidenceStatus, emit_if_configured,
 };
 
+#[allow(clippy::too_many_arguments)]
 fn emit_law(
     test_name: &str,
     row_name: &str,
@@ -1269,7 +1270,7 @@ fn d5_kleene_lfp_product_of_chains() {
     // with multiple fixed points: Kleene must converge non-decreasingly to the LEAST fixed point.
     let heights = [3usize, 4, 2];
     let f_codesign = |x: &[usize]| -> Vec<usize> {
-        let y0 = (x[1] / 2).max(1).min(3);
+        let y0 = (x[1] / 2).clamp(1, 3);
         let y1 = (x[0] + x[2]).min(4);
         let y2 = usize::from(x[1] >= 2).max(usize::from(x[0] >= 3)).min(2);
         vec![y0, y1, y2]

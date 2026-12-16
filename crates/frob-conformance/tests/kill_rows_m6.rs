@@ -1009,8 +1009,10 @@ decision = { outcome = "fired", adr = "docs/adr/ADR-KILL-SOIL-M4.md", date = "20
     fs::write(root.join("registries/gates.toml"), soil_fired.as_bytes())
         .expect("write soil-fired gates.toml");
 
-    let mut ctx = ValidationContext::default();
-    ctx.repo_root = Some(root.clone());
+    let ctx = ValidationContext {
+        repo_root: Some(root.clone()),
+        ..ValidationContext::default()
+    };
     let reg = parse_and_validate_bytes(soil_fired.as_bytes(), "scratch:soil_fired.toml", &ctx)
         .expect("register with KILL-SOIL fired must validate cleanly");
 

@@ -1,5 +1,10 @@
 +++
 [[row]]
+id = "KA-096"
+carrier = "SPEC-C-16, N10b-02"
+tests = ["frob-gait::laws_c16_symmetry::s17_strata_c2xc2", "frob-gait::laws_c16_symmetry::s17_transitions_free_action"]
+
+[[row]]
 id = "KA-838"
 tests = [
   "adopted_rows_host::ka_838_strata_counts (N38-KA)",
@@ -9,6 +14,11 @@ carrier = "N38b-40, N10b-02"
 +++
 
 # KA-838 (shared fixture with KA-096) — Contact Strata Under the Observation Subgroup (`contact-strata`)
+
+KA-096 TARGET (N10b-02). Each nonidentity element fixes nine states
+but moves every changed foot. Dropping any of the three fixed-state
+terms gives 99/4 instead of 27. Dividing the raw state count by four
+gives 81/4. Only the directed one-foot transitions have a free action.
 
 - **Section:** §38.17 (owner gate `GATE-FID-09`, subsystem §13.4, construction `C-16`)
 - **Tier / sites:** `G1 · host`

@@ -29,11 +29,78 @@ owing = "N00p1-13"
 id = "KA-036"
 tests = ["ka_doctrine::ka036_hand_bound (N09-KA)", "docking_third_gain_aliasing (N10b-08)"]
 carrier = "N10b-08, BD-041"
+
+[[row]]
+id = "KA-098"
+carrier = "SPEC-C-17"
+tests = ["frob-conformance::laws_c17::s10_per_world_evidence_rejected"]
+
+[[row]]
+id = "KA-099"
+carrier = "SPEC-C-17"
+tests = ["frob-conformance::laws_c17::s5_strict_boundary", "frob-conformance::laws_c17::s5_infimum_not_attained"]
+
+[[row]]
+id = "KA-103"
+carrier = "SPEC-C-18"
+tests = ["frob-conformance::laws_c18::s2_twelve_moves_docking"]
+
+[[row]]
+id = "KA-104"
+carrier = "SPEC-C-18"
+tests = ["frob-conformance::laws_c18::s1_monotonicity_finite", "frob-conformance::laws_c18::s2_twelve_moves_docking"]
+
+[[row]]
+id = "KA-105"
+carrier = "SPEC-C-18"
+tests = ["frob-conformance::laws_c18::s4_per_world_not_joint"]
+
+[[row]]
+id = "KA-108"
+carrier = "SPEC-C-19, N10b-08"
+tests = ["frob-conformance::laws_c19_docking::d1_terminal_identities"]
+
+[[row]]
+id = "KA-109"
+carrier = "SPEC-C-19, N10b-08"
+tests = ["frob-conformance::laws_c19_docking::d2_probe_interval"]
+
+[[row]]
+id = "KA-110"
+carrier = "SPEC-C-19, N10b-08"
+tests = ["frob-conformance::laws_c19_docking::d3_reading_sets", "frob-conformance::laws_c19_docking::d4_boundary_strict"]
+
+[[row]]
+id = "KA-111"
+carrier = "SPEC-C-19, N10b-08"
+tests = ["frob-conformance::laws_c19_docking::d5_late_packet"]
 +++
 
 # North-Star Active-Probing Docking Fixture (`docking-fixture`, KA-023 to KA-026)
 
 - **Authority:** §7 `NS-22`, Appendix M.5, `N00-KA`, `N10b-08`.
+
+## Construction checks on the same docking fixture
+
+- KA-098 and KA-105. The late reading leaves the first two commands
+  common to both gains. They cannot satisfy both terminal equations.
+  Separate successful policies do not establish joint feasibility.
+- KA-099 and KA-110. At U = 3/4 and ε = 5/16 the largest allowed probe
+  is 5/8. The closed observation intervals meet at 15/16. Their two
+  possible worlds require different second commands, −1/4 and −3/4.
+- KA-103 TARGET (SPEC-C-18). Decreasing error or increasing available
+  control preserves inclusion. Exchanging inclusion and exclusion
+  columns incorrectly preserves a witness when its assumptions weaken.
+- KA-104. Adding the hidden gain 33/32 preserves exclusions. An
+  inclusion needs a new check because compatible readings may overlap.
+- KA-108 TARGET (N10b-08). At p = 1/4 the last command must cancel
+  velocity. Reversing its sign doubles the remaining velocity.
+- KA-109 TARGET (N10b-08). The gain-two bound on the second command
+  yields p ≤ (U + 1/2)/2. Using U alone permits p = 3/4 at U = 3/4
+  and would require a second command of −1.
+- KA-111 TARGET (N10b-08). Reading the packet before committing the
+  second command changes the information available to the policy.
+  Such a witness cannot establish feasibility with a late packet.
 
 ## Dynamics and exact rational solution (DESIGN arithmetic)
 

@@ -40,7 +40,12 @@ if [[ $dry != 1 ]]; then
             e2e_assert_eq "planted invalid input $evidence" "$count" 0
             exit 1
         fi
-        e2e_assert_eq "caught $evidence" "$count" 1
+        if [[ $count != 1 ]]; then
+            e2e_assert_eq "reject $plant exactly once" "$count" 1
+            exit 1
+        fi
+        _e2e_emit_assert "$plant" negative-control pass --caught true --gate GATE-GAUNT-02 \
+            --observed "$evidence" --expected "KA_REJECT $plant"
     done
 fi
 e2e_step loader "Check the same registry with the suite loader"
@@ -59,21 +64,14 @@ for n in {191..206}; do
         206) tier=G3 target=g3_metamorphic ;;
         *) tier=G0 target=g0_laws ;;
     esac
-    e2e_step "$id" "Run $target directly and collect the registry receipt for each requested site"
-    # The bare selector fails on a missing carrier. Accept only this exact diagnostic
-    # as evidence of an unbound row, never an arbitrary nonzero command status.
-    e2e_cmd --name "$id" --expect-exit 0,101 -- "${suite[@]}" "$target" -- "$id"
-    bound=1
-    if [[ $dry != 1 && $E2E_LAST_EXIT != 0 ]]; then
-        if grep -Fq "empty selection for filter \`$id\`" "$E2E_LAST_STDERR" "$E2E_LAST_STDOUT"; then
-            bound=0
-        else
-            e2e_assert_eq "$id tier exit" "$E2E_LAST_EXIT" 0 --ka "$id"
-            exit 1
-        fi
-    fi
+    e2e_step "$id" "Collect the registry receipt and run bound $target entries"
+    # G1 dispatches to the declared tier and emits a receipt even without
+    # a binding. A bare selector with no matching test cannot emit one.
     e2e_tier g1_known_answers "ka:$id"
-    if [[ $dry == 1 ]]; then continue; fi
+    if [[ $dry == 1 ]]; then
+        e2e_tier "$target" "$id"
+        continue
+    fi
     e2e_assert_eq "$id registry exit" "$E2E_LAST_EXIT" 0 --ka "$id"
     e2e_assert_file "$id receipt" "$E2E_LAST_RECEIPT"
     [[ -f $E2E_LAST_RECEIPT ]] || exit 1
@@ -82,28 +80,37 @@ for n in {191..206}; do
     e2e_assert_eq "$id tier" "$declared" "$tier" --ka "$id"
     [[ -n $sites && -n $truth ]] || exit 2
     IFS=, read -ra site_list <<<"$sites"
+    e2e_assert_eq "$id site count" "$(jq -er '.entries | length' "$E2E_LAST_RECEIPT")" "${#site_list[@]}" --ka "$id"
     state=pass
-    index=0
+    index=0 bound=0
     for site in "${site_list[@]}"; do
         prefix="/entries/$index"
         row="$(e2e_get --file "$E2E_LAST_RECEIPT" "$prefix/id")"
         outcome="$(e2e_get --file "$E2E_LAST_RECEIPT" "$prefix/outcome")"
-        measured=none
+        measured="$(jq -er --argjson i "$index" '.entries[$i].measured.value // "none"' "$E2E_LAST_RECEIPT")"
+        if [[ $measured != none ]]; then bound=1; fi
         case "$outcome" in
             pass)
-                measured="$(e2e_get --file "$E2E_LAST_RECEIPT" "$prefix/measured/value")"
-                [[ $bound == 1 && $eligibility == eligible && -n $measured ]] || exit 1 ;;
+                [[ $eligibility == eligible && -n $measured && $measured != none ]] || exit 1 ;;
             fail|control-missed)
                 state=fail
                 measured="$(e2e_get --file "$E2E_LAST_RECEIPT" "$prefix/first_diff")" ;;
-            unbound|obligation|conditional|skipped)
+            unbound|obligation)
+                if [[ $state != fail && $measured == none ]]; then state=unbound; fi
+                if [[ $state == pass ]]; then state=not-run; fi ;;
+            conditional|skipped)
                 if [[ $state == pass ]]; then state=not-run; fi ;;
             *) exit 2 ;;
         esac
-        if [[ $state != fail && ( $bound == 0 || $outcome == unbound ) ]]; then state=unbound; fi
         e2e_assert_eq "$id@$site $tier $owner $eligibility $outcome row=$state measured=$measured expected=$truth tolerance=$tolerance" "$row" "ka:$id@$site" --ka "$id"
         index=$((index+1))
     done
+    if [[ $bound == 1 ]]; then
+        e2e_tier "$target" "$id"
+        e2e_assert_eq "$id tier exit" "$E2E_LAST_EXIT" 0 --ka "$id"
+        e2e_assert_file "$id direct receipt" "$E2E_LAST_RECEIPT"
+        e2e_assert_eq "$id direct selection" "$(e2e_get --file "$E2E_LAST_RECEIPT" /filter)" "$id" --ka "$id"
+    fi
     case "$state" in
         pass) passed=$((passed+1)) ;;
         fail) failed=$((failed+1)) ;;

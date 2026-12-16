@@ -16,8 +16,8 @@
 #                        - 2 xtask N34-25 checker-independence planted fixtures (CX-362)
 #                        - 1 xtask N34p4-01 intra-layer rank violation (CX-363)
 #   4. planted-defects   Verify all four declared registry plants on isolated scratch copies
-#                        through `e2e_expect_caught`: drop-plant, unknown-gate,
-#                        boundary-plant, and stale-tag.
+#                        through `e2e_cmd --expect-exit 0,101` + `_plant_output_proves_catch`:
+#                        drop-plant, unknown-gate, boundary-plant, and stale-tag.
 #   5. summary           Confirm live checkout counterexamples.toml, allocations.toml, and
 #                        controls.toml are untouched, emit caught/stale/missed metrics
 #                        against 16, and write summary evidence JSON.
@@ -228,9 +228,9 @@ EOF
   _clean_rc="${E2E_LAST_EXIT}"
   e2e_assert_eq "clean_${_feat}_pass" "${_clean_rc}" "0" --cx "${_cx}" --gate "${_gate}"
 
-  _in_workspace e2e_expect_caught "${_feat}" --cx "${_cx}" --gate "${_gate}" -- \
+  _in_workspace e2e_cmd --name "step3_mutant_${_feat}" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" \
-    "${CARGO_CORE[@]}" --features "gauntlet-mutations,${_feat}" -- --exact "${_test_fn}"
+    "${CARGO_CORE[@]}" --features "gauntlet-mutations,${_feat}" -- --exact "${_test_fn}" || true
   _mut_rc="${E2E_LAST_EXIT}"
   _mut_out="${E2E_WORK_DIR}/step3_${_feat}.combined.out"
   _combined_output_file "${_mut_out}"
@@ -277,9 +277,9 @@ for _pdef in \
   IFS='|' read -r _pname _pcx _pgate _preason _prow <<EOF
 ${_pdef}
 EOF
-  _in_workspace e2e_expect_caught "${_pname}" --cx "${_pcx}" --gate "${_pgate}" -- \
+  _in_workspace e2e_cmd --name "step4_${_pname}" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N34_CX_PLANT="${_pname}" \
-    "${CARGO_CONF[@]}" --test registry_cx_workspace -- --ignored --exact --nocapture e2e_n34_cx_verify_and_seed
+    "${CARGO_CONF[@]}" --test registry_cx_workspace -- --ignored --exact --nocapture e2e_n34_cx_verify_and_seed || true
   _pout="${E2E_WORK_DIR}/step4_${_pname}.combined.out"
   _combined_output_file "${_pout}"
   _pauth=0

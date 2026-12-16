@@ -282,6 +282,7 @@ const produce = props.cargo.get("produce")!;
 // Every cold service carries the rinsed tray. Its next trip to the kettle
 // cannot establish that both pads held it from the sink to the board.
 const checkBoard = values.opening === "storage" && (values.job === "board" || values.complete);
+const passFood = values.job === "soup-pass" ? "soup" : values.job === "pasta-pass" ? "pasta" : undefined;
 const checkRinse = checkBoard || (values.opening === "storage" && values.job === "wash");
 const washed = {worker:"",idleTicks:0,wetTicks:0,exposureS:0,peakCompressionM:0,peakAngleRad:0,
   foodRays:0,boardRays:0,supported:false,returned:false};
@@ -1141,6 +1142,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
           jobs: witness.completed,
           newlyCompleted: witness.history.slice(reportedJobs),
           boardTrayClear: checkBoard ? witness.boardTrayClear : undefined,
+          passPanClear: passFood ? witness.passPanClear[passFood] : undefined,
           pickupHandoffs: witness.pickupHandoffs,
           portions: witness.portions,
           servingHotel: props.tools.pan ? {step: props.tools.pan.step, held: props.tools.pan.held,
@@ -1197,8 +1199,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       (values.job !== "return-veg-tray" || emptyReturn.handClear &&
         !witness.releases.some(r => r.id === emptyReturn.worker && r.object === "produce")) &&
       (values.job !== "lemon-dressing" || !checkDressing || caddyTrip.ovenSupport) &&
-      (values.job !== "soup-pass" || !witness.releases.some(release => release.object === "soup-pan")) &&
-      (values.job !== "pasta-pass" || !witness.releases.some(release => release.object === "pasta-pan")) &&
+      (!passFood || witness.passPanClear[passFood]) &&
       (values.job !== "broccoli-stock" || !checkSteamPan || panTrip.sealedHeatJ > 0));
     if (stall || witnessed || witness.finished || witness.elapsedS >= limit || (values["stop-at-fall"] && recorder?.falls.length)) break;
   }
@@ -1241,6 +1242,7 @@ await writeShiftLine(
       a => a.worker === produceTrip.carrier && a.prop === "produce") } : undefined,
     jobs: final.completed,
     boardTrayClear: checkBoard ? final.boardTrayClear : undefined,
+    passPanClear: passFood ? final.passPanClear[passFood] : undefined,
     boardTrip: checkBoard ? { ...boardTrip, grasp: boardGrasp } : undefined,
     assignments: final.assignments,
     history: final.history,

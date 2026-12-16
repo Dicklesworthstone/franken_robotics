@@ -32,6 +32,14 @@ function runner(...args: string[]) {
 /** The runner's output without the contact solver's wall-clock `ms`, the one value it prints that no run repeats. */
 const exact = (stdout: string) => stdout.replace(/,"ms":[0-9.e+-]+/g, "");
 
+function expectPassWithdrawal(run: ReturnType<typeof runner>, food: "pasta" | "soup") {
+  const deposit = run.lines.map(line => JSON.parse(line)).find(row =>
+    row.newlyCompleted?.some((job: { id: string }) => job.id === food + "-pass"));
+  expect(deposit.releases).toContainEqual(expect.objectContaining({ id: "chef-prep", object: food + "-pan" }));
+  expect(deposit.passPanClear).toBe(false);
+  expect(run.final.passPanClear).toBe(true);
+}
+
 test("the fourth arm-dog joins the hybrid roster before the first tick and counts toward staffed hours", () => {
   const args = ["--opening", "storage", "--menu", "minestrone", "--seconds", "0.1"];
   for (const extra of [false, true]) {
@@ -252,6 +260,7 @@ for (const clock of ["service", "camera"]) {
     expect(run.status, run.stderr).toBe(0);
     const { jobs, pastaDrain: drain, hotPanTrips, staffBalance } = run.final;
     expect(jobs.slice(-2)).toEqual(["drain", "pasta-pass"]);
+    expectPassWithdrawal(run, "pasta");
     expect(drain).toMatchObject({ complete: true, spilledKg: 0 });
     const [trip] = hotPanTrips;
     expect(trip).toMatchObject({ pan: "pasta-pan", carrier: "chef-prep" });
@@ -322,6 +331,7 @@ for (const clock of ["service", "camera"]) {
     expect(run.status, run.stderr).toBe(0);
     const { jobs, hotPanTrips, soupTransfer, maxSoupGripErrorM, minSoupFreeboardKg, carriedSoupSpilledKg } = run.final;
     expect(jobs.slice(-2)).toEqual(["probe", "soup-pass"]);
+    expectPassWithdrawal(run, "soup");
     expect(soupTransfer).toMatchObject({ complete: true, spilledKg: 0, kettleOnRing: true });
     expect(soupTransfer.depositedKg).toBeGreaterThan(5);
     const [trip] = hotPanTrips;

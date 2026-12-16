@@ -4,6 +4,9 @@
 //! through one uniform compile → allocate → upload → plan → launch → read-back
 //! → receipt-validation sequence.
 
+// The harness returns frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
+#![allow(clippy::result_large_err)]
+
 use std::collections::BTreeMap;
 use std::time::Instant;
 

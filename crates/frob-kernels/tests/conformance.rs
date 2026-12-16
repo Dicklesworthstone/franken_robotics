@@ -158,5 +158,21 @@ fn contract_toml_validates_against_strict_toml_and_refusal_registry() {
         "reference-path"
     );
     safe.finish().unwrap();
+    // The Spark gate register's owner declarations (N21c-32) are read by frob-core's shared reader.
+    let _ = top.take("gate");
     top.finish().unwrap();
+
+    let decls = frob_core::contract::read_gate_decls_str(
+        CONTRACT_TOML,
+        "crates/frob-kernels/contract.toml",
+    )
+    .expect("[[gate]] blocks in frob-kernels/contract.toml must validate");
+    let ids: Vec<&str> = decls.iter().map(|d| d.id.as_str()).collect();
+    let mut expected: Vec<String> = (0..=14).map(|n| format!("GATE-SPARK-{n:02}")).collect();
+    expected.push("GATE-SPARK-23".to_owned());
+    expected.push("KILL-SLOT".to_owned());
+    assert_eq!(
+        ids, expected,
+        "frob-kernels owns the Spark gates N21c-32 registered"
+    );
 }

@@ -323,7 +323,7 @@ impl ShapeClassCaps {
                 nv_cap: nv,
                 link_cap: nv + 1,
                 contact_cap: nv * 2,
-                row_cap: ((nv * 6 + 7) / 8) * 8,
+                row_cap: (nv * 6).div_ceil(8) * 8,
                 sample_cap: 16,
                 actuator_cap: nv,
                 worlds: 64,
@@ -2131,7 +2131,7 @@ impl KernelRegistry {
                                 )));
                             }
                         };
-                        let mut lf = Fields::new(ltbl, &format!("{name}.lowers[{li}]"));
+                        let mut lf = Fields::new(ltbl, format!("{name}.lowers[{li}]"));
                         let arg = lf
                             .require_str("arg")
                             .map_err(|e| ManifestError::Registry(e.to_string()))?;
@@ -2185,7 +2185,7 @@ fn parse_origin_value(
             "kernel `{kernel}` has invalid string origin `{s}` (expected `skeleton`)"
         ))),
         TVal::Table(origin_tbl) => {
-            let mut of = Fields::new(origin_tbl, &format!("{kernel}.origin"));
+            let mut of = Fields::new(origin_tbl, format!("{kernel}.origin"));
             let kind = of.require_str("kind").map_err(|_| {
                 ManifestError::Registry(format!("kernel `{kernel}` origin missing `kind`"))
             })?;

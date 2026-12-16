@@ -4,6 +4,9 @@
 //! slabs using deterministic fixed logical-index partitioning across worker
 //! threads (zero `unsafe`; zero `mul_add`; prints nothing per L-7).
 
+// The CPU backend returns frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
+#![allow(clippy::result_large_err)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 

@@ -186,6 +186,7 @@ impl E2eLog {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // one STD-E2E assert record: every field is its own argument
 fn emit_assert(
     log: &mut E2eLog,
     step: &str,
@@ -509,7 +510,10 @@ fn run_harness_selftest(refusal_workers: Option<usize>) {
     });
 
     let path = log.path();
-    println!("BD-014 harness log: {}", path.display());
+    #[allow(clippy::print_stdout)] // names the harness log for the e2e reader
+    {
+        println!("BD-014 harness log: {}", path.display());
+    }
     let log_text = fs::read_to_string(&path).expect("read completed harness log");
     let mut lines = log_text.lines();
     let summary = lines.next_back().expect("summary");

@@ -3,6 +3,9 @@
 //! Dialect sources live as plain data under `crates/frob-kernels/dialect/` so
 //! the core workspace never depends on a GPU driver or annex crate.
 
+// Dialect checks return frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
+#![allow(clippy::result_large_err)]
+
 use frob_core::id::Blake3;
 use frob_core::refusal::Refusal;
 use frob_kir::FROB_PRELUDE_VERSION;

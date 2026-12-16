@@ -6,6 +6,9 @@
 //! `evidence.device.exploratory` is attached at the agent boundary (`N21a-02`)
 //! so stored receipts never need relabelling. Zero `unsafe`; prints nothing (L-7).
 
+// Receipt checks return frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
+#![allow(clippy::result_large_err)]
+
 use std::fmt;
 
 use frob_core::evidence::DetClass;

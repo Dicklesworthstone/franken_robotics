@@ -80,18 +80,18 @@ for tok in (
         raise SystemExit(f"missing {tok!r} in dry-run output:\n{out}")
 PY
 
-# 3. Verify isolated early-exit `--verify-plants` loop precedes Step 1 and uses plant-named assert + exit 0
+# 3. Verify isolated early-exit `--verify-plants` arms precede Step 1, check literal e2e_plant "<name>", and exit 0
 check "verify_plants_arms_isolated" python3 -B - "${E2E_SCRIPT}" <<'PY'
 import pathlib, sys
 text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
-plant_pos = text.find('if e2e_plant "${_pname}"; then')
+plant_pos = text.find('_run_plant_arm()')
 step1_pos = text.find('e2e_step "registry-tests"')
 assert plant_pos != -1 and step1_pos != -1 and plant_pos < step1_pos, "plant arms must precede Step 1"
 arm = text[plant_pos:step1_pos]
 assert 'e2e_assert_eq "${_pname}:registry_check_exit"' in arm, "plant assert must carry active plant name"
 assert 'exit 0' in arm, "plant arm must exit 0 cleanly for _e2e_finish"
 for p in ("drop-plant", "unknown-gate", "boundary-plant", "stale-tag"):
-    assert p in text[:step1_pos], f"missing plant {p} in early-exit arms"
+    assert f'e2e_plant "{p}"' in arm, f"missing literal e2e_plant \"{p}\" in early-exit arms"
 PY
 
 # 4. Verify helper functions can be sourced without side effects

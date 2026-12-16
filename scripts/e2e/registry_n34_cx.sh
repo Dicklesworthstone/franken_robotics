@@ -110,22 +110,20 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(frob_target_dir registry-n34-cx)}
 # Early-exit `--verify-plants` arms (run before Step 1 emits passing asserts so
 # `frob-e2e lint` stays 0 and every failed assert's name contains the active plant name;
 # `exit 0` lets `_e2e_finish` exit 1 if and only if the real check caught the plant).
-for _plant_spec in \
-  "drop-plant:GATE-GAUNT-01" \
-  "unknown-gate:GATE-GAUNT-01" \
-  "boundary-plant:GATE-GAUNT-01" \
-  "stale-tag:GATE-GAUNT-01"; do
-  _pname="${_plant_spec%%:*}"
-  _pgate="${_plant_spec#*:}"
-  if e2e_plant "${_pname}"; then
-    e2e_step "plant-${_pname}" "Verify registry plant ${_pname} is rejected on isolated scratch copy (${_pgate})"
-    _in_workspace e2e_cmd --name "${_pname}:registry_check" --expect-exit "0,101" -- \
-      env FROB_TEST_SEED="${E2E_SEED}" FROB_N34_CX_PLANT="${_pname}" \
-      "${CARGO_CONF[@]}" --test registry_cx_workspace -- --ignored --exact --nocapture e2e_n34_cx_verify_and_seed
-    e2e_assert_eq "${_pname}:registry_check_exit" "${E2E_LAST_EXIT}" "0" --gate "${_pgate}"
-    exit 0
-  fi
-done
+_run_plant_arm() {
+  local _pname="$1" _pgate="$2"
+  e2e_step "plant-${_pname}" "Verify registry plant ${_pname} is rejected on isolated scratch copy (${_pgate})"
+  _in_workspace e2e_cmd --name "${_pname}:registry_check" --expect-exit "0,101" -- \
+    env FROB_TEST_SEED="${E2E_SEED}" FROB_N34_CX_PLANT="${_pname}" \
+    "${CARGO_CONF[@]}" --test registry_cx_workspace -- --ignored --exact --nocapture e2e_n34_cx_verify_and_seed
+  e2e_assert_eq "${_pname}:registry_check_exit" "${E2E_LAST_EXIT}" "0" --gate "${_pgate}"
+  exit 0
+}
+
+if e2e_plant "drop-plant"; then _run_plant_arm "drop-plant" "GATE-GAUNT-01"; fi
+if e2e_plant "unknown-gate"; then _run_plant_arm "unknown-gate" "GATE-GAUNT-01"; fi
+if e2e_plant "boundary-plant"; then _run_plant_arm "boundary-plant" "GATE-GAUNT-01"; fi
+if e2e_plant "stale-tag"; then _run_plant_arm "stale-tag" "GATE-GAUNT-01"; fi
 
 _cx_digest_start="$(_file_digest "${CX_LIVE}")"
 _alloc_digest_start="$(_file_digest "${ALLOC_LIVE}")"

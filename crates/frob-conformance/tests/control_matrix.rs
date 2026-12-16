@@ -1005,6 +1005,7 @@ fn tier_target_binds_gate(root: &Path, tier_target: &str, gate_id: &str) -> bool
 
 #[test]
 #[ignore = "E2E CLI helper invoked by scripts/e2e/gauntlet_controls.sh"]
+#[allow(clippy::print_stdout)]
 fn e2e_select_gates() {
     let root = workspace_root();
     let ms_raw = env::var("FROB_MILESTONE").unwrap_or_else(|_| "M0".to_owned());
@@ -1075,6 +1076,7 @@ fn e2e_select_gates() {
 
 #[test]
 #[ignore = "E2E CLI helper invoked by scripts/e2e/gauntlet_controls.sh"]
+#[allow(clippy::print_stdout)]
 fn e2e_build_matrix() {
     let root = workspace_root();
     let ms_raw = env::var("FROB_MILESTONE").unwrap_or_else(|_| "M0".to_owned());
@@ -1237,6 +1239,7 @@ fn e2e_build_matrix() {
 
 #[test]
 #[ignore = "E2E CLI helper invoked by scripts/e2e/gauntlet_controls.sh"]
+#[allow(clippy::print_stdout)]
 fn e2e_plant_noop_control() {
     let root = workspace_root();
     let ms_raw = env::var("FROB_MILESTONE").unwrap_or_else(|_| "M0".to_owned());
@@ -1303,4 +1306,14 @@ state = "runnable"
     );
     println!("PLANT_NOOP_MISSED=1");
     println!("PLANT_NOOP_TRIPLE={}", matrix.triple);
+
+    if env::var("FROB_PLANT_NOOP_EXPECT_FAIL")
+        .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "TRUE"))
+    {
+        assert!(
+            mv.ok,
+            "noop-control plant rejected by matrix evaluator: {}",
+            mv.format_issues()
+        );
+    }
 }

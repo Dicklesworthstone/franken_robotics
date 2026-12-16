@@ -1219,17 +1219,28 @@ e2e_fixture() {
 }
 
 # ---------------------------------------------------------------------------
-# 14. e2e_tier <target> <filter> [--mutations]
+# 14. e2e_tier <target> <filter> [--mutations] [--expect-exit <csv>]
 # ---------------------------------------------------------------------------
 e2e_tier() {
-  [ "$#" -ge 2 ] || _e2e_harness_error "e2e_tier requires <target> <filter> [--mutations]"
-  local target="$1" filter="$2" mutations="0"
+  [ "$#" -ge 2 ] || _e2e_harness_error "e2e_tier requires <target> <filter> [--mutations] [--expect-exit <csv>]"
+  local target="$1" filter="$2" mutations="0" expect_exit="0"
   shift 2
-  if [ "${1:-}" = "--mutations" ]; then
-    mutations="1"
-    shift
-  fi
-  [ "$#" -eq 0 ] || _e2e_harness_error "e2e_tier: unexpected argument '$1'"
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --mutations)
+        mutations="1"
+        shift
+        ;;
+      --expect-exit)
+        [ "$#" -ge 2 ] || _e2e_harness_error "e2e_tier: --expect-exit requires a value"
+        expect_exit="$2"
+        shift 2
+        ;;
+      *)
+        _e2e_harness_error "e2e_tier: unexpected argument '$1'"
+        ;;
+    esac
+  done
 
   case "$target" in
     g0_laws|g1_known_answers|g2_parity|g3_metamorphic|g4_chaos|g5_determinism) ;;
@@ -1274,7 +1285,7 @@ e2e_tier() {
     --step "${E2E_CURRENT_STEP}"
     --seed "${E2E_SEED}"
     --name "tier:${target}"
-    --expect-exit "0"
+    --expect-exit "${expect_exit}"
     --tier-receipts-dir "${receipts_dir}"
   )
   if [ -n "${FROB_PRIVATE_ROOT:-}" ]; then

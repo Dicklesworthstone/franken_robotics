@@ -71,6 +71,17 @@ if grep -E 'e2e_cmd.*--test[[:space:]]+g[0-5]_' "${TARGET}" >/dev/null 2>&1; the
 else
   pass "no raw e2e_cmd tier binary invocation"
 fi
+if grep -E 'e2e_metric.*--nc\b' "${TARGET}" >/dev/null 2>&1; then
+  fail "e2e_metric does not accept --nc (causes harness exit 2)"
+else
+  pass "no invalid --nc option passed to e2e_metric"
+fi
+if grep -Fq 'e2e_expect_caught "detach-control" --gate "GATE-GAUNT-01" --nc "NC-0001"' "${TARGET}" \
+  && grep -Fq 'e2e_expect_caught "noop-control" --gate "GATE-GAUNT-01" --nc "NC-0543"' "${TARGET}"; then
+  pass "both self-check plants emit e2e_expect_caught for GATE-GAUNT-01"
+else
+  fail "both detach-control and noop-control must invoke e2e_expect_caught for GATE-GAUNT-01"
+fi
 
 # 6. Never deletes files or directories (AGENTS.md Rule 6)
 if grep -E '^[[:space:]]*[^#]*\b(rm|rmdir|unlink)\b' "${TARGET}" >/dev/null 2>&1; then

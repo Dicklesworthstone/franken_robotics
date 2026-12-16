@@ -76,6 +76,13 @@ _make_registry_scratch_tree() {
   if [ -d "${repo}/fixtures" ] && [ ! -e "${dst}/fixtures" ]; then
     ln -s "${repo}/fixtures" "${dst}/fixtures"
   fi
+  local crate_toml rel_crate
+  for crate_toml in "${repo}"/crates/*/Cargo.toml; do
+    [ -f "${crate_toml}" ] || continue
+    rel_crate="${crate_toml#"${repo}"/}"
+    mkdir -p "$(dirname "${dst}/${rel_crate}")"
+    cp "${crate_toml}" "${dst}/${rel_crate}"
+  done
 }
 
 # Plant 6(a): detach the only control of one passing gate in a scratch copy of gates.toml.
@@ -318,6 +325,7 @@ if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
 fi
 
 frob_disk_preflight "${E2E_WORK_DIR}" "1"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(frob_target_dir gauntlet-controls)}"
 
 export FROB_GAUNTLET_RECEIPTS_DIR="${FROB_GAUNTLET_RECEIPTS_DIR:-${E2E_REPO_ROOT}/target/gauntlet/receipts}"
 mkdir -p "${FROB_GAUNTLET_RECEIPTS_DIR}" "${E2E_REPO_ROOT}/target/gauntlet/controls"
@@ -385,7 +393,16 @@ while IFS= read -r _grp; do
     if [ "${_p_bound}" != "1" ] && [ "${_p_pass}" != "1" ]; then
       continue
     fi
-    FROB_MILESTONE="${MILESTONE}" _in_workspace e2e_tier "${_p_tier}" "${_p_gate}" --mutations
+    if [ "${_p_pass}" = "1" ]; then
+      # Passing gates must exit 0 cleanly and emit a valid canonical receipt.
+      FROB_MILESTONE="${MILESTONE}" _in_workspace e2e_tier "${_p_tier}" "${_p_gate}" --mutations
+    else
+      # Non-pass gates (e.g. GATE-GAUNT-02 with unbound non-host KA sites) may exit 101
+      # from their own capability entries while still executing and catching every
+      # negative control; Step 4 enforces the strict (caught == total, pass_without == 0)
+      # matrix threshold across every step-3 receipt.
+      FROB_MILESTONE="${MILESTONE}" _in_workspace e2e_tier "${_p_tier}" "${_p_gate}" --mutations --expect-exit "0,101"
+    fi
     if [ -n "${E2E_LAST_RECEIPT:-}" ]; then
       _checkpoint_record_receipt "${CHECKPOINT_FILE}" "${E2E_LAST_RECEIPT}"
     fi
@@ -445,7 +462,7 @@ while IFS=$'\t' read -r _tag _cid _gid _out; do
   if [ "${_out}" = "caught" ]; then
     _val=1
   fi
-  e2e_metric "pair_${_cid}_${_gid}" "${_val}" "${_out}" "==" "1" --gate "${_gid}" --nc "${_cid}"
+  e2e_metric "pair_${_cid}_${_gid}" "${_val}" "${_out}" "==" "1" --gate "GATE-GAUNT-01"
 done < "${_matrix_step4_out}"
 
 e2e_metric "pairs_caught" "${_pairs_caught}" "pairs" "==" "${_pairs_total}" --gate "GATE-GAUNT-01"
@@ -506,12 +523,12 @@ else
 fi
 
 # 6(b): noop-control
-_in_workspace e2e_cmd --name "plant_noop_control" -- \
-  env FROB_TEST_SEED="${E2E_SEED}" FROB_MILESTONE="${MILESTONE}" \
+_in_workspace e2e_expect_caught "noop-control" --gate "GATE-GAUNT-01" --nc "NC-0543" -- \
+  env FROB_TEST_SEED="${E2E_SEED}" FROB_MILESTONE="${MILESTONE}" FROB_PLANT_NOOP_EXPECT_FAIL="1" \
   "${CARGO_CONF[@]}" --test control_matrix -- --ignored --exact --nocapture e2e_plant_noop_control
 
 _noop_caught=0
-if [ "${E2E_LAST_EXIT}" -eq 0 ] && grep -Fq "PLANT_NOOP_MISSED=1" "${E2E_LAST_STDOUT}" 2>/dev/null; then
+if [ "${E2E_LAST_EXIT}" -ne 0 ] && grep -Fq "PLANT_NOOP_MISSED=1" "${E2E_LAST_STDOUT}" 2>/dev/null; then
   _noop_caught=1
 fi
 if e2e_plant "noop-control"; then
@@ -545,8 +562,10 @@ e2e_assert_eq "finalize_matrix_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-0
 
 _matrix_blake3="$(awk -F '\t' '$1 == "MATRIX_BLAKE3" { print $2; exit }' "${E2E_LAST_STDOUT}")"
 
-FROB_MILESTONE="${MILESTONE}" FROB_CONTROL_MATRIX_REQUIRE="1" \
-  _in_workspace e2e_tier "g1_known_answers" "GATE-GAUNT-01" --mutations
+export FROB_MILESTONE="${MILESTONE}"
+export FROB_CONTROL_MATRIX_REQUIRE="1"
+_in_workspace e2e_tier "g1_known_answers" "GATE-GAUNT-01" --mutations
+unset FROB_CONTROL_MATRIX_REQUIRE
 e2e_assert_eq "gate_entry_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 
 STEP7_RECEIPT="${E2E_LAST_RECEIPT:-}"

@@ -73,15 +73,25 @@ if [[ $dry != 1 ]]; then
     e2e_assert_eq verdict "$(e2e_get --file "$receipt" /gates/0/line)" pass --gate "$gate"
     for name in $(jq -er '.counts.known_answers | keys[]' "$receipt"); do
         value=$(e2e_get --file "$receipt" "/counts/known_answers/$name")
-        args=()
+        # Composition counts describe the run. Only gate criteria get a
+        # threshold. Keep the M3 obligation deadline explicit.
         case "$name" in
-            failed|unbound|controls_missed|skipped_sites) args=("==" 0);;
-            obligations_due_by_m3) if (( ${milestone#M} >= 3 )); then args=("==" 0); fi;;
-            due) args=(">" 0);;
+            failed|unbound|controls_missed|skipped_sites)
+                e2e_metric "$name" "$value" count == 0 --gate "$gate";;
+            due|controls_caught)
+                e2e_metric "$name" "$value" count ">" 0 --gate "$gate";;
+            obligations_due_by_m3)
+                if (( ${milestone#M} >= 3 )); then
+                    e2e_metric "$name" "$value" count == 0 --gate "$gate"
+                else
+                    e2e_metric "$name" "$value" count --observe
+                fi;;
+            *) e2e_metric "$name" "$value" count --observe;;
         esac
-        e2e_metric "$name" "$value" count "${args[@]}" --gate "$gate"
     done
     e2e_assert_eq denominator "$(jq -r '.counts.known_answers | .due == .passed+.failed+.unbound+.obligations+.conditional' "$receipt")" true
+    e2e_assert_eq eligible "$(jq -r '.counts.known_answers | .eligible == .passed+.failed+.unbound' "$receipt")" true
+    e2e_assert_eq controls-accounted "$(jq -r '.counts.known_answers | .controls_run == .controls_caught+.controls_missed' "$receipt")" true
     # Reconstruct the required pairs from the ledger independently. A receipt
     # missing an entire row can still have perfectly balanced internal totals.
     e2e_cmd --name coverage -- python3 -c '

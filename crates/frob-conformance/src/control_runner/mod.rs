@@ -1222,7 +1222,7 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
     }
     if matches!(
         ctrl.id.as_str(),
-        "NC-0563" | "NC-0564" | "NC-0567" | "NC-0571" | "NC-0573"
+        "NC-0563" | "NC-0564" | "NC-0567" | "NC-0571" | "NC-0572" | "NC-0573" | "NC-0574"
     ) {
         return crate::tiers::adopted::plant(ctrl, &text);
     }

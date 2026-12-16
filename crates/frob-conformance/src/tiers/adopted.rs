@@ -1,4 +1,4 @@
-//! Host bindings for the exact, composite answers in §38.17 and §38.18.
+//! Host bindings for the composite answers in §38.17 and §38.18.
 //! The registered truths are sentences. Render the measured components in
 //! their published notation, never by reading or interpolating the truth.
 use frob_core::registry::toml;
@@ -12,6 +12,9 @@ use crate::compendium::{
     rat::{Rat, Vec3, Vec6, mat3_eye, mat6_vec, r, ri, vec3_scale, vec3_sub},
 };
 use crate::control_runner::ControlEval;
+
+mod physical;
+pub use physical::{thermal, wheel};
 
 fn exact(fixture: &str, value: String, threshold: &str) -> Outcome {
     Outcome::Pass {
@@ -232,15 +235,27 @@ pub fn calibration() -> Outcome {
 }
 
 // assert_ka's scalar rational and table-of-counts parsers cannot represent
-// these composite strings. Require the entire exact witness, including all
+// these composite strings. Require the entire published witness, including all
 // components and the verdict, even if a cell is relabelled as free text.
 pub(super) fn compare(row: &Row, site: Site, m: &ReceiptMeasured) -> Option<Result<(), String>> {
     let (fixture, kind, control, inputs) = match row.id.as_str() {
+        "KA-836" => (
+            "thermal-runaway-card2",
+            "real",
+            "NC-0572",
+            "Thermal runaway, second card. Constant current I = 25.4 A; winding resistance R₀ = 0.54 Ω referenced to T₀ = 20 °C; temperature coefficient α = 0.00393 K⁻¹; heat capacity C = 140 J/K; conductance to ambient G = 1/2.2 W/K; ambient and initial winding temperature 25 °C; limit 120 °C",
+        ),
         "KA-838" => (
             "contact-strata",
             "counts",
             "NC-0573",
             "Four feet, each open, stick or slip (3⁴ = 81 states; 81·8 = 648 one-foot transitions)",
+        ),
+        "KA-840" => (
+            "wheel-sharp-lip",
+            "real",
+            "NC-0574",
+            "A single wheel at a sharp lip. Axle load W = 25 N; lip height h = 12 mm; pure drive couple M; a = √(2·r·h − h²), b = r − h; lift-off needs M = W·a and friction μ ≥ a/b",
         ),
         "KA-842" => (
             "unresolved-outcomes",
@@ -268,7 +283,16 @@ pub(super) fn compare(row: &Row, site: Site, m: &ReceiptMeasured) -> Option<Resu
         ),
         _ => return None,
     };
-    if !row.case.contains(inputs) {
+    let (unit, tolerance) = match row.id.as_str() {
+        "KA-836" => ("W,K,s", Tolerance::Abs("0.1".into())),
+        "KA-840" => ("mm,N·m", Tolerance::PrintedDigits(4)),
+        _ => ("exact", Tolerance::Exact),
+    };
+    let same_inputs = match row.id.as_str() {
+        "KA-836" | "KA-840" => row.case == inputs,
+        _ => row.case.contains(inputs),
+    };
+    if !same_inputs {
         return Some(Err(format!(
             "{} requires {inputs}, found {}",
             row.id, row.case
@@ -277,10 +301,10 @@ pub(super) fn compare(row: &Row, site: Site, m: &ReceiptMeasured) -> Option<Resu
     Some(
         if site == Site::Host
             && m.name == fixture
-            && m.unit == "exact"
+            && m.unit == unit
             && row.fixture == fixture
             && row.truth.kind == kind
-            && row.tolerance == Tolerance::Exact
+            && row.tolerance == tolerance
             && row.control.nc.iter().any(|id| id == control)
             && row.truth.value.as_str() == Some(m.value.as_str())
         {
@@ -401,6 +425,20 @@ pub(crate) fn plant(ctrl: &Control, text: &str) -> ControlEval {
             )
         }
         (
+            "NC-0572",
+            "frob-conformance::known_answers::corrected::thermal_runaway",
+            Some("resistance referenced to 25 C"),
+            Some("M1"),
+        ) if case.get("row").and_then(|v| v.as_int()) == Some(1) => {
+            let Some(evidence) = physical::thermal_shortcuts() else {
+                return missed();
+            };
+            (
+                "mismatch: 25 C resistance misses runaway time beyond 0.1 s on GATE-FID-09",
+                evidence,
+            )
+        }
+        (
             "NC-0573",
             "frob-conformance::known_answers::corrected::contact_strata",
             Some("the mechanical group"),
@@ -414,6 +452,20 @@ pub(crate) fn plant(ctrl: &Control, text: &str) -> ControlEval {
             (
                 "mismatch: mechanical group yields wrong exact contact strata count on GATE-FID-09",
                 format!("{mechanical:?} vs {observed:?}"),
+            )
+        }
+        (
+            "NC-0574",
+            "frob-conformance::known_answers::corrected::wheel_at_lip",
+            Some("torque alone"),
+            Some("M1"),
+        ) if case.get("row").and_then(|v| v.as_int()) == Some(5) => {
+            let Some(evidence) = physical::torque_shortcut() else {
+                return missed();
+            };
+            (
+                "mismatch: torque alone misclassifies exact wheel-at-lip admission on GATE-FID-09",
+                evidence,
             )
         }
         _ => return stale(),
@@ -437,6 +489,8 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let (known, _) = KnownAnswers::load(&root).unwrap();
         for (id, correct, wrong) in [
+            ("KA-836", "33.49 s", "34.08 s"),
+            ("KA-840", "only 75 mm", "both 60 and 75 mm"),
             ("KA-845", "−1", "1"),
             ("KA-845", "(1/2, 1/2, 0)", "(1, 0, 0)"),
             ("KA-846", "[1/10, 1]", "[0, 9/10]"),
@@ -448,13 +502,28 @@ mod tests {
             let mut m = ReceiptMeasured {
                 parity: None,
                 name: row.fixture.clone(),
-                unit: "exact".into(),
+                unit: match id {
+                    "KA-836" => "W,K,s",
+                    "KA-840" => "mm,N·m",
+                    _ => "exact",
+                }
+                .into(),
                 value: row.truth.value.as_str().unwrap().into(),
                 threshold: "exact".into(),
             };
             assert_eq!(compare(&row, Site::Host, &m), Some(Ok(())));
             assert!(compare(&row, Site::Auditor, &m).unwrap().is_err());
+            let mut wrong_unit = m.clone();
+            wrong_unit.unit = "other".into();
+            assert!(compare(&row, Site::Host, &wrong_unit).unwrap().is_err());
             let mut changed = row.clone();
+            if matches!(id, "KA-836" | "KA-840") {
+                changed.case.push_str("0");
+                assert!(compare(&changed, Site::Host, &m).unwrap().is_err());
+            }
+            changed.tolerance = super::Tolerance::Abs("1".into());
+            assert!(compare(&changed, Site::Host, &m).unwrap().is_err());
+            changed.tolerance = row.tolerance.clone();
             changed.case = "different inputs".into();
             assert!(compare(&changed, Site::Host, &m).unwrap().is_err());
             m.value = m.value.replace(correct, wrong);
@@ -470,7 +539,9 @@ mod tests {
         use frob_core::testkit::registry::Controls;
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let (controls, _) = Controls::load(&root).unwrap();
-        for id in ["NC-0563", "NC-0564", "NC-0567", "NC-0571", "NC-0573"] {
+        for id in [
+            "NC-0563", "NC-0564", "NC-0567", "NC-0571", "NC-0572", "NC-0573", "NC-0574",
+        ] {
             let c = controls.get(id).unwrap();
             let fixture = std::fs::read_to_string(root.join(c.fixture.as_ref().unwrap())).unwrap();
             let changed = fixture.replace("shortcut =", "absent =");

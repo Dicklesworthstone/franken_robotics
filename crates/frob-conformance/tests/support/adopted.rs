@@ -96,10 +96,22 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
         });
     };
     add(
+        "ka:KA-836@host",
+        Milestone::M1,
+        &["NC-0572"],
+        adopted::thermal,
+    );
+    add(
         "ka:KA-838@host",
         Milestone::M1,
         &["NC-0573"],
         adopted::contacts,
+    );
+    add(
+        "ka:KA-840@host",
+        Milestone::M1,
+        &["NC-0574"],
+        adopted::wheel,
     );
     add(
         "ka:KA-842@host",

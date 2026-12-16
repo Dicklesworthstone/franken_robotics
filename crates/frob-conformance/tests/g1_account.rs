@@ -13,8 +13,8 @@ use frob_conformance::control_runner::{
 };
 use frob_conformance::tiers::{
     Budget, ControlRunOutcome, ControlSpec, Ctx, Entry, GauntletReceipt, Measured, Milestone,
-    Outcome, RunError, RunOptions, SelectError, Site, Tier, TierRunOutput, TierTable, builtins,
-    g1::GATE, read_and_verify_receipt, run_tier, stance,
+    Outcome, ReceiptError, RunError, RunOptions, SelectError, Site, Tier, TierRunOutput, TierTable,
+    builtins, g1::GATE, read_and_verify_receipt, run_tier, stance,
 };
 use frob_core::testkit::registry::{Controls, KNOWN_ANSWERS_PATH, KnownAnswers};
 
@@ -234,6 +234,21 @@ due="M1"
     }
 }
 
+// The receipt writer and reader are independent trust boundaries. Use the
+// generic canonical encoder to present a well-formed forgery to the reader.
+fn reject_forgery(receipt: &GauntletReceipt) {
+    let rejected = |e: ReceiptError| {
+        assert!(
+            matches!(&e, ReceiptError::InvalidField { field, .. }
+            if field == "counts.known_answers"),
+            "{e}"
+        );
+    };
+    rejected(receipt.to_canonical_bytes().unwrap_err());
+    let bytes = frob_core::canon::to_canonical(receipt).unwrap();
+    rejected(GauntletReceipt::from_canonical_bytes(bytes.as_bytes()).unwrap_err());
+}
+
 #[test]
 fn account_counts() {
     let run = Suite::six().run("due:M1");
@@ -260,8 +275,7 @@ fn account_counts() {
     }
     let mut tampered = run.receipt;
     tampered.counts.known_answers.as_mut().unwrap().passed += 1;
-    let bytes = tampered.to_canonical_bytes().unwrap();
-    assert!(GauntletReceipt::from_canonical_bytes(bytes.as_bytes()).is_err());
+    reject_forgery(&tampered);
 }
 
 #[test]
@@ -487,13 +501,16 @@ fn order_and_single_row_replay() {
 #[test]
 fn forged_gate_and_duplicate_site_rejected() {
     let mut r = Suite::six().run("due:M1").receipt;
+    let original = r.to_canonical_bytes().unwrap();
+    assert_eq!(
+        GauntletReceipt::from_canonical_bytes(original.as_bytes()).unwrap(),
+        r
+    );
     r.gates[0].line = "pass".to_owned();
-    let bytes = r.to_canonical_bytes().unwrap();
-    assert!(GauntletReceipt::from_canonical_bytes(bytes.as_bytes()).is_err());
+    reject_forgery(&r);
     r.gates[0].line = "fail".to_owned();
     r.entries[1] = r.entries[0].clone();
-    let bytes = r.to_canonical_bytes().unwrap();
-    assert!(GauntletReceipt::from_canonical_bytes(bytes.as_bytes()).is_err());
+    reject_forgery(&r);
 }
 
 #[test]
@@ -621,6 +638,60 @@ fn adopted_exact_hosts_reach_milestone_receipts() {
 }
 
 #[test]
+fn physical_hosts_measure_both_cards_without_claiming_referee_results() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let (known, _) = KnownAnswers::load(&root).unwrap();
+    let table = adopted::extend(builtins::g1_table().unwrap()).unwrap();
+    for (key, nc, unit) in [
+        ("KA-836", "NC-0572", "W,K,s"),
+        ("KA-840", "NC-0574", "mm,N·m"),
+    ] {
+        let mut opts = RunOptions::for_scratch(root.clone(), scratch());
+        opts.milestone = Milestone::M1;
+        opts.filter = Some(format!("ka:{key}"));
+        let run = run_tier(&table, &opts).unwrap();
+        let (decoded, _) = read_and_verify_receipt(&run.receipt_path).unwrap();
+        let counts = decoded.counts.known_answers.unwrap();
+        assert_eq!(
+            (
+                counts.due,
+                counts.passed,
+                counts.unbound,
+                counts.controls_missed
+            ),
+            (1, 0, 1, 0),
+            "{}",
+            run.text_summary
+        );
+        assert_eq!(decoded.entries.len(), 2);
+        let at = |site| decoded.entries.iter().find(|e| e.site == site).unwrap();
+        let host = at(Site::Host);
+        assert_eq!(host.outcome, "pass", "{}", run.text_summary);
+        assert!(host.synthetic);
+        assert_eq!(
+            host.determinism,
+            Some(frob_core::evidence::DetClass::D0Exact)
+        );
+        let measured = host.measured.as_ref().unwrap();
+        let row = known.get(key).unwrap();
+        assert_eq!(measured.name, row.fixture);
+        assert_eq!(measured.unit, unit);
+        assert_eq!(Some(measured.value.as_str()), row.truth.value.as_str());
+        assert_eq!(at(Site::Referee).outcome, "unbound");
+        assert!(at(Site::Referee).measured.is_none());
+        assert!(
+            decoded
+                .controls
+                .iter()
+                .any(|c| c.id == nc && c.outcome == ControlRunOutcome::Caught)
+        );
+    }
+}
+
+#[test]
 fn calibration_host_cannot_supply_the_referee_observation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -669,7 +740,15 @@ fn adopted_shortcuts_must_produce_the_registered_defect() {
             "NC-0564",
             "discarding 98 unresolved trials prefers candidate",
         ),
+        (
+            "NC-0572",
+            "reference at 25 °C 34.08 s, frozen 39.92 s vs 33.49 s",
+        ),
         ("NC-0573", "(27, 162) vs (45, 324)"),
+        (
+            "NC-0574",
+            "60/75 mm: torque only [true, true] vs coupled [false, true]",
+        ),
         ("NC-0567", "y=1/100 vs -1/100 m"),
         ("NC-0571", "1/20 and 19/20: [true, false] vs [false, true]"),
     ] {

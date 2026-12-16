@@ -1178,9 +1178,13 @@ fn numbers_reproduce() {
     verify_case_literals(&cxs).expect("all CX-374..CX-383 case literals match arithmetic");
 
     // CX-374: 400 k env-steps/s at d = 10 = 4.0 M world-steps/s vs 2.0 M; 1.20 M * 4 = 4.8 M.
-    assert_eq!(400_000u64 * 10, 4_000_000);
-    assert!(4_000_000u64 > 2_000_000);
-    assert_eq!(1_200_000u64 * 4, 4_800_000);
+    let ws_a = q_mul(&q_int(400_000), &q_int(10));
+    let ws_b = q_int(2_000_000);
+    let ws_c = q_mul(&q_int(1_200_000), &q_int(4));
+    assert_eq!(ws_a, q_int(4_000_000));
+    assert!(ws_a > ws_b);
+    assert_eq!(ws_c, q_int(4_800_000));
+    assert!(ws_c > ws_a);
 
     // CX-375: 1/(1 - 0.87) = 100/13 ~ 7.7; 1/(1 - 0.29) = 100/71 ~ 1.4; 1/(1 - 0.13) = 100/87 ~ 1.15.
     let c_env = step_share_ceiling(&r(87, 100)).expect("s=0.87");

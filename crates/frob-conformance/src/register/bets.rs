@@ -149,12 +149,18 @@ impl<'a> BetDecisionContext<'a> {
                         summary.fallback = effective_fallback_text(g, dec);
                         if let Some(s) = scope_name {
                             summary.fired_scopes.insert(s.to_owned());
+                            if let Some((_, tail)) = s.split_once(':') {
+                                summary.fired_scopes.insert(tail.to_owned());
+                            }
                         }
                     }
                     KillOutcome::NotFired => match scope_name {
                         None => summary.explicit_not_fired = true,
                         Some(s) => {
                             summary.not_fired_scopes.insert(s.to_owned());
+                            if let Some((_, tail)) = s.split_once(':') {
+                                summary.not_fired_scopes.insert(tail.to_owned());
+                            }
                         }
                     },
                     KillOutcome::NotReached | KillOutcome::Deferred => {}
@@ -285,6 +291,9 @@ pub fn snapshot_from_register(register: &Register, exit_ms: &str) -> GateSnapsho
                         None => fired = true,
                         Some(s) => {
                             fired_scopes.insert(s.to_owned());
+                            if let Some((_, tail)) = s.split_once(':') {
+                                fired_scopes.insert(tail.to_owned());
+                            }
                         }
                     }
                 }
@@ -1221,6 +1230,7 @@ fn extract_bet_id_from_md_row(line: &str) -> Option<String> {
 
 /// Evaluate the complete `"Bets"` exit section and checks (a)–(d) (`N40-31` §3 & §4).
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn evaluate_bets_for_exit(
     bets: &BetRegister,
     register: &Register,
@@ -1352,7 +1362,7 @@ mod tests {
     };
     use crate::exit::{ExitQueryOptions, query_exit_in_memory, render_markdown};
     use crate::register::bets::{
-        BetDecisionContext, BetExitState, BetGateCitation, REASON_BET_DECIDER_NOT_LISTED,
+        BetDecisionContext, BetGateCitation, REASON_BET_DECIDER_NOT_LISTED,
         REASON_BET_HELD_ON_NOT_RUN, REASON_BET_README_DRIFT, REASON_BET_ROW_IN_GATES_TOML,
         REASON_FAILED_BET_UNDECIDED, audit_declared_bet_status, bet_status, build_reverse_index,
         check_all_identifiers_resolve, check_base_bet_invariants, check_bet_citation,
@@ -1379,6 +1389,7 @@ mod tests {
         (bets, snap, gates_bytes)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn set_part(
         snap: &mut GateSnapshot,
         gate_id: &str,
@@ -1995,13 +2006,17 @@ mod tests {
 
         // Hand-edit BET-12's exit state -> blocking item of "Bets" section naming BET-12.
         let mut readme_edited = readme_ok.clone();
-        let needle = "| `BET-12` | Narrow purity | Untested | untested: deciding gate not-run |";
+        let cur_b12 = section
+            .all_exit_states
+            .get("BET-12")
+            .expect("BET-12 in all_exit_states");
+        let needle = format!("| `BET-12` | Narrow purity | Untested | {cur_b12} |");
         let replacement = "| `BET-12` | Narrow purity | Untested | held (M1) |";
         assert!(
-            readme_edited.contains(needle),
-            "expected BET-12 row in generated table:\n{generated_table}"
+            readme_edited.contains(&needle),
+            "expected BET-12 row `{needle}` in generated table:\n{generated_table}"
         );
-        readme_edited = readme_edited.replacen(needle, replacement, 1);
+        readme_edited = readme_edited.replacen(&needle, replacement, 1);
 
         let drift_section = evaluate_bets_for_exit(
             &bets,

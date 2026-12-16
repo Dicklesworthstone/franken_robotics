@@ -3027,7 +3027,10 @@ export class MealWorkcell {
     let aim = target;
     if (target && yaw !== undefined) {
       this.claimedTarget.set(worker.id, target);
-      const aroundPaddle = washedPanPickup && cook?.preset === "p50" && this.produceExit?.retreat && ctrl.worldPhysics;
+      // A replacement cook reaches past the same paddle even if the
+      // previous carrier never gripped the tray or recorded an exit pose.
+      const aroundPaddle = washedPanPickup && cook?.preset === "p50" &&
+        (b.pickupHandoffs.some(h => h.job === "board") || (this.produceExit?.retreat && ctrl.worldPhysics));
       if (assignment && worker.role === "humanoid" && this.sinkPickup(assignment) &&
           !takesRaisedCaddyBail(worker.archetype, assignment) &&
           stage.step < (priorExit ? 7 : washedTray ? 4 : 3)) {
@@ -3335,8 +3338,8 @@ export class MealWorkcell {
     for (const robot of packet.robots) {
       const id = robot.id, a = batch.assignments.get(id), cargo = a && batch.cargo(a.id);
       const resolved = this.contacts.last?.agents.get(id);
-      const freeHand = resolved?.fraction === 1 && a?.id === "board" && a.station === "sink" &&
-        robot.archetype_id === "optimus" && robot.joints.world_root && robot.joints.world_settled === true;
+      const washedTray = a?.id === "board" && a.station === "sink" && robot.archetype_id === "optimus";
+      const freeHand = resolved?.fraction === 1 && washedTray && robot.joints.world_root && robot.joints.world_settled === true;
       const worldSettled = !robot.joints.world_root || robot.joints.world_settled === true;
       const dock = this.docks.get(id), stage = this.handStages.get(id);
       const target = this.claimedTarget.get(id), pose = robot.pose_blender_m;
@@ -3352,8 +3355,15 @@ export class MealWorkcell {
       const kinematicCandidate = Boolean(!freeHand && resolved && resolved.fraction >= .02 &&
         stoppedAtGoal && this.options.controller.isTaskDocked(id) && worldSettled &&
         !this.givingWay.has(id) && !this.intermediate.has(id));
-      if (a?.phase !== "collect" || !cargo || batch.lots[cargo].holder || this.ready.get(id) ||
+      // At the sink the wrist can reach the bar while the rigid thumb
+      // stops the index pad short. Keep observing that stopped reach.
+      // The vessel contact below still requires a missing opposed pinch.
+      const reached = this.ready.get(id);
+      const stoppedOnTray = washedTray && stoppedAtGoal && resolved && resolved.fraction < .02 &&
+        this.options.controller.isTaskDocked(id) && !this.givingWay.has(id) && !this.intermediate.has(id);
+      if (a?.phase !== "collect" || !cargo || batch.lots[cargo].holder || (reached && !stoppedOnTray) ||
           !resolved || (!freeHand && !kinematicCandidate && resolved.fraction >= .02) || Object.keys(resolved.carried).length ||
+          (washedTray && !this.contacts.supportsResting(cargo, this.stations.sink.fixture)) ||
           this.props.loadFor(batch, id) || !this.palm(id, this.at)) {
         this.blockedPickups.delete(id);
         continue;
@@ -3368,6 +3378,7 @@ export class MealWorkcell {
         Math.hypot(pose.x - prior.base[0], pose.y - prior.base[1]) < .01;
       const strike = freeHand || kinematicCandidate ? undefined : resolved.contacts.find(c => {
           if (c.a.agent !== id || c.compliant) return false;
+          if (reached && c.b.fixture !== "vessel:" + cargo) return false;
           if (c.b.fixture) return (c.b.fixture !== "vessel:" + cargo ||
             (atVesselReach && !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet))) &&
             /hand|finger|index|middle|thumb|jaw|gripper|wrist/i.test(c.a.link ?? "");
@@ -3409,7 +3420,7 @@ export class MealWorkcell {
         // pickup dock. Its reach then retracts without striking the tray.
         const sink = this.stations.sink.fixture;
         if (!stoppedAtGoal || atFinalReach || distance <= precisionDockM || distance > sinkStanceToleranceM ||
-            this.options.controller.isTaskDocked(id) || !this.contacts.supportsResting(cargo, sink)) {
+            this.options.controller.isTaskDocked(id)) {
           this.blockedPickups.delete(id);
           continue;
         }
@@ -3457,7 +3468,9 @@ export class MealWorkcell {
           (atFinalReach || (atVesselReach && strike.b.fixture === "vessel:" + cargo) ? stationary : prior.fixture === fixture);
         const seconds = continues ? prior.seconds + dt : dt;
         selfStop = !strike.b.fixture ? fixture : continues && stationary ? prior.selfStop : undefined;
-        unopposedPad = Boolean(continues && prior.unopposedPad);
+        // A hard thumb stop can coincide with compression of the other
+        // lining. Unload it with the normal pad withdrawal before backing up.
+        unopposedPad = Boolean(reached || (continues && prior.unopposedPad));
         this.blockedPickups.set(id, {
           job: a.id, fixture, seconds, selfStop, unopposedPad,
           hand: continues ? prior.hand : this.at.clone(),

@@ -777,6 +777,152 @@ test.each([30, 32])("Optimus unloads the rigid thumb shell before taking the was
   }
 }, 30_000);
 
+test.each([30, 32])("an in-dock thumb stop yields the washed tray only while the pinch is missing at %i Hz", async hz => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  try {
+    const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+    cell.start(batch.mode, batch.menu, batch);
+    for (const step of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(step);
+    const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+    controller.robots = [robot];
+    // Camera replay at 152.75 s (9tfni). The wrist has reached the bar.
+    // The normal reach seats both pads two frames later.
+    const {id} = robot, yaw = 1.570769605542175, dt = 1 / hz;
+    robot.pose = {t: [2.240960250378, 18.25254958647, 0], q: [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)]};
+    robot.yaw_rad = yaw;
+    const goal: [number, number] = [2.233218404154, 18.254539443235];
+    controller.setTaskPath(id, [[...goal, 0]], "Collect washed tray", {yaw: Math.PI / 2, toleranceM: .008});
+    const dock = robot.task;
+    if (!dock) throw new Error("Missing washed-tray pickup dock");
+    dock.holding = true;
+    expect(controller.isTaskDocked(id)).toBe(true);
+    const tray = new Matrix4().fromArray([
+      -.000672324068, -.00093872277, -.99999933339, 0, .000317804243, .999999508699, -.000938936602, 0,
+      .99999972349, -.000318435301, -.000672025407, 0, 2.093176453993, .926574698523, -18.906614298464, 1,
+    ]);
+    const job = {id: "board", worker: id, phase: "collect", progress: 0, station: "sink"} as const;
+    batch.assignments.set(id, job);
+    const lot = batch.lots.produce, kg = lot.kg;
+    lot.at = "sink";
+    const packet = controller.snapshot();
+    cadFleet.sync(packet.robots, id, null, false);
+    const grip = cadFleet.saveWorkGrip(id)!;
+    const left = [1.095316226503, -.110936147091, .076019681427, .396074072607, .222376406169,
+      -.498126954568, .435378559779, -.762363549819, -.876718082292, -.9, -1.035, -.9, -1.035,
+      -.9, -1.035, -.6132275390625, -.542718505859, -.651262207031];
+    cell["docks"].set(id, goal);
+    cell["handStages"].set(id, {key: "board/collect/sink/", step: 7, closing: true});
+    const restore = (angles: number[], lift = 0) => {
+      const pose = kitchenLocalPoseFromThreeMatrix(tray.clone().premultiply(new Matrix4().makeTranslation(0, lift, 0)));
+      localProps["deposited"].set("produce", {at: "sink", pose});
+      localProps.update(batch);
+      expect(cadFleet.restoreWorkGrip(id, {...grip, hand: 1, activeMask: 2, waistPitch: -.22,
+        angles: [grip.angles[0]!, angles]})).toBe(true);
+      const target = cell["target"](job)!;
+      cell["claimedTarget"].set(id, target);
+      contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), dt, []);
+      cell["ready"].set(id, cadFleet.workContactReached(id, target));
+    };
+    restore(left);
+    const crew = cell["workers"](packet), worker = crew.find(w => w.id === id)!;
+    expect(cell["ready"].get(id)).toBe(true);
+    expect(worker.handReady?.(job)).toBe(false);
+    expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
+
+    // Press the fitted distal shell toward the original steel until a
+    // repeated inward proposal admits no travel. Keep the other links still.
+    const world = contacts.world, link = "left.hand.thumb.ip";
+    const gap = world.gapsBetween({agent: id, link, shape: 1}, {agent: "produce", shape: 20}, .025)[0]!;
+    expect(gap.gap_m).toBeCloseTo(.00166705, 6);
+    const first = world.committedPose(id)?.links[link];
+    if (!first) throw new Error("Missing fitted thumb");
+    const to: RigidPose = {p: new Vector3(...first.p).addScaledVector(new Vector3(...gap.normal), -.003).toArray(), q: first.q};
+    for (let i = 0; i < 16; i++) {
+      const {root, links} = world.committedPose(id)!;
+      const motions: AgentProposal["links"] = {};
+      for (const [name, from] of Object.entries(links)) motions[name] = {from, to: name === link ? to : from};
+      contacts.last = world.resolve([{id, root: {from: root, to: root}, links: motions}]);
+      if (contacts.last.agents.get(id)?.fraction === 0) break;
+    }
+    const stop = contacts.last!;
+    const stopped = stop.agents.get(id);
+    expect(stopped?.fraction).toBe(0);
+    expect(stopped?.contacts.some(c => !c.compliant && c.a.link === link && c.b.fixture === "vessel:produce")).toBe(true);
+    const observe = (ticks: number) => {
+      contacts.last = stop;
+      for (let i = 0; i < ticks; i++) cell["clearBlockedPickups"](batch, crew, packet, dt);
+    };
+    observe(7 * hz);
+    expect(batch.pickupHandoffs).toHaveLength(0);
+    restore([1.095920559584, -.110679367479, .076136590661, .391388545194,
+      .221798330409, -.493659077767, .434065452697, ...left.slice(7)]);
+    expect(worker.handReady?.(job)).toBe(true);
+    observe(9 * hz);
+    expect(batch.pickupHandoffs).toHaveLength(0);
+    restore(left, .015);
+    expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(false);
+    observe(9 * hz);
+    expect(batch.pickupHandoffs).toHaveLength(0);
+    restore(left);
+    expect(cell["ready"].get(id)).toBe(true);
+    expect(worker.handReady?.(job)).toBe(false);
+    dock.holding = false;
+    observe(9 * hz);
+    expect(batch.pickupHandoffs).toHaveLength(0);
+    dock.holding = true;
+    lot.holder = id;
+    observe(9 * hz);
+    expect(batch.pickupHandoffs).toHaveLength(0);
+    lot.holder = null;
+    observe(8 * hz - 1);
+    expect(batch.pickupHandoffs).toHaveLength(0);
+    for (const member of crew) if (member !== worker) member.available = false;
+    observe(hz);
+    expect(batch.pickupHandoffs).toHaveLength(0);
+    const cook = crew.find(w => w.id === "chef-prep")!;
+    cook.available = true;
+    observe(1);
+    expect(batch.pickupHandoffs).toEqual([expect.objectContaining({worker: id, job: "board", fixture: "vessel:produce"})]);
+    expect(cell["releasing"].get(id)).toMatchObject({unheld: true, clearOfStation: false, blockedOnVessel: true});
+    expect(lot).toMatchObject({at: "sink", holder: null, kg});
+    batch.advance(dt, crew, "measured", ["sink"]);
+    expect(batch.assignments.has(cook.id)).toBe(false);
+    let frame = packet;
+    for (let tick = 0; tick < 15 * hz && ![...batch.assignments.values()].some(a => a.id === "board"); tick++) {
+      cell.beforeStep(dt, frame);
+      frame = controller.step(dt, idleCamera);
+      cell.afterStep(frame);
+      expect(lot).toMatchObject({at: "sink", holder: null, kg});
+      expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
+    }
+    const release = cell["releasing"].get(id);
+    expect(!release || release.clearOfStation, JSON.stringify({release, at: robot.pose.t,
+      contact: contacts.last?.agents.get(id)?.contacts[0], jobs: [...batch.assignments.values()]})).toBe(true);
+    expect(world.gapsBetween({agent: id}, {agent: "produce"}, .01)).toHaveLength(0);
+    expect(batch.assignments.get(cook.id)).toMatchObject({id: "board", phase: "collect", progress: 0});
+    expect(batch.completed.has("board")).toBe(false);
+    let heldTicks = 0;
+    for (let tick = 0; tick < 55 * hz && !batch.completed.has("board"); tick++) {
+      cell.beforeStep(dt, frame);
+      frame = controller.step(dt, idleCamera);
+      cell.afterStep(frame);
+      const holder = batch.lots.produce.holder;
+      if (holder) {
+        expect(holder).toBe(cook.id);
+        expect(lot.kg).toBe(kg);
+        expect(contacts.grasp.opposedPinch(cook.id, "produce", cadFleet)).toBe(true);
+        heldTicks++;
+      }
+    }
+    expect(batch.completed.has("board"), JSON.stringify(cell.snapshot()?.assignments)).toBe(true);
+    expect(heldTicks).toBeGreaterThan(hz);
+    expect(lot).toMatchObject({at: "board", holder: null, kg});
+    expect(contacts.supportsResting("produce", stations.board.fixture)).toBe(true);
+  } finally {
+    cell.dispose();
+  }
+}, 80_000);
+
 for (const retry of [false, true]) test.each([30, 32])(
   `a stalled sink stance yields only the supported unheld pickup at %i Hz${retry ? " on re-entry" : ""}`, async hz => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");

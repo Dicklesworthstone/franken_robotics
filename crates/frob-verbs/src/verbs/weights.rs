@@ -2649,7 +2649,9 @@ fn promote(
         |boundary| match (&fault_boundary, boundary) {
             (InterimFaultBoundary::BeforePublish, PublishBoundary::BeforePublish)
             | (InterimFaultBoundary::AfterPublish, PublishBoundary::AfterPublish) => {
-                std::process::exit(99);
+                // True hard crash (SIGABRT, exit 134 in frob-e2e/bash): skips Drop/cleanup and
+                // satisfies N32a-03 (`envelope::tests::no_exit_one`) because no path exits normally.
+                std::process::abort();
             }
             _ => Ok(()),
         },

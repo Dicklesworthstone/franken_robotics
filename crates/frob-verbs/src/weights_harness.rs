@@ -19,9 +19,9 @@ pub const INTERIM_GAUNTLET_ENV: &str = "FROB_WSP_INTERIM_GAUNTLET";
 /// Exact token required to enable the explicit interim gauntlet harness.
 pub const INTERIM_GAUNTLET_VALUE: &str = "interim-v1";
 
-/// Harness-only environment variable injecting an immediate process exit at the durable
-/// promotion publication boundary (`before-publish` or `after-publish`). Only consulted
-/// when [`INTERIM_GAUNTLET_ENV`] is set to [`INTERIM_GAUNTLET_VALUE`].
+/// Harness-only environment variable injecting an immediate abnormal abort (`SIGABRT`, exit 134)
+/// at the durable promotion publication boundary (`before-publish` or `after-publish`). Only
+/// consulted when [`INTERIM_GAUNTLET_ENV`] is set to [`INTERIM_GAUNTLET_VALUE`].
 pub const INTERIM_FAULT_BOUNDARY_ENV: &str = "FROB_WSP_INTERIM_FAULT_BOUNDARY";
 
 /// Resolved execution posture for M1 `weights.eval` / `weights.promote`.

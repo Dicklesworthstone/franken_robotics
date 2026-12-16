@@ -536,6 +536,24 @@ e2e_step() {
 # ---------------------------------------------------------------------------
 # 3. e2e_cmd [--name n] [--expect-exit 0,2] -- <command...>
 # ---------------------------------------------------------------------------
+# The tool reports the child's status separately from its own. A wrapper
+# such as env can run even though the driver it was asked to start cannot.
+# Keep those failures out of both plant assertions and expected rejections.
+_e2e_parse_run_result() {
+  local expected="${2:-}"
+  E2E_LAST_EXIT=""
+  _e2e_parse_kv_output "$1"
+  case "$E2E_LAST_EXIT" in
+    "") _e2e_harness_error "step $E2E_CURRENT_STEP: missing command status" ;;
+    126|127)
+      case ",$expected," in
+        *,"$E2E_LAST_EXIT",*) return 0 ;;
+      esac
+      _e2e_harness_error "step $E2E_CURRENT_STEP: driver unavailable (exit $E2E_LAST_EXIT)"
+      ;;
+  esac
+}
+
 e2e_cmd() {
   local name="" expect_exit="0"
   while [ "$#" -gt 0 ]; do
@@ -597,10 +615,10 @@ e2e_cmd() {
   else
     kv_out="$("${FROB_E2E_TOOL}" "${run_args[@]}" -- "$@")" || rc=$?
   fi
-  if [ "$rc" -eq 2 ]; then
-    _e2e_harness_error "frob-e2e run failed for command: $*"
+  if [ "$rc" -ne 0 ]; then
+    _e2e_harness_error "frob-e2e run failed for step $E2E_CURRENT_STEP (exit $rc)"
   fi
-  _e2e_parse_kv_output "$kv_out"
+  _e2e_parse_run_result "$kv_out" "$expect_exit"
 }
 
 # ---------------------------------------------------------------------------
@@ -931,10 +949,10 @@ e2e_expect_caught() {
 
   local kv_out rc=0
   kv_out="$("${FROB_E2E_TOOL}" "${run_args[@]}" -- "$@")" || rc=$?
-  if [ "$rc" -eq 2 ]; then
-    _e2e_harness_error "frob-e2e run failed for e2e_expect_caught $control"
+  if [ "$rc" -ne 0 ]; then
+    _e2e_harness_error "frob-e2e run failed for e2e_expect_caught $control (exit $rc)"
   fi
-  _e2e_parse_kv_output "$kv_out"
+  _e2e_parse_run_result "$kv_out"
 }
 
 # ---------------------------------------------------------------------------

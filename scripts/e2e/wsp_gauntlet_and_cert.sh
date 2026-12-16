@@ -1353,14 +1353,14 @@ e2e_expect_refusal FROB-REF-803 7 -- \
 e2e_assert_eq "durable_key_conflict_exit_7" "${E2E_LAST_EXIT}" "7"
 e2e_assert_json "durable_key_conflict_code_803" "/refusal/code" "FROB-REF-803"
 
-# 9f. Interrupt immediately BEFORE publication boundary -> only complete old Gen 0 readable; retry commits Gen 1.
-e2e_cmd --name "durable_crash_before_publish" --expect-exit 99 -- \
+# 9f. Interrupt immediately BEFORE publication boundary (SIGABRT -> exit 134) -> only complete old Gen 0 readable; retry commits Gen 1.
+e2e_cmd --name "durable_crash_before_publish" --expect-exit 134 -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 FROB_WSP_INTERIM_FAULT_BOUNDARY=before-publish \
   "${FROB_BIN}" weights promote "${DUR}/suite_a.json" \
   --anchor-bank "${DUR}/crash_before_bank.json" --eval-receipt "${DUR}/rec_a.json" \
   --expected-parent "${DUR_D0}" --out-cert "${DUR}/crash_before.frobcert" \
   --key dur-crash-before --json
-e2e_assert_eq "durable_crash_before_exit_99" "${E2E_LAST_EXIT}" "99"
+e2e_assert_eq "durable_crash_before_exit_134" "${E2E_LAST_EXIT}" "134"
 BEFORE_CERT_ABSENT="1"
 if [ -e "${DUR}/crash_before.frobcert" ]; then
   BEFORE_CERT_ABSENT="0"
@@ -1393,15 +1393,15 @@ e2e_expect_refusal FROB-REF-505 3 -- \
   --spec "${DUR}/undoing_spec.json" --anchor-bank "${DUR}/crash_before_bank.json" \
   --key dur-cb-post-undo --json
 
-# 9g. Interrupt immediately AFTER publication boundary -> complete new Gen 1 ALREADY readable
+# 9g. Interrupt immediately AFTER publication boundary (SIGABRT -> exit 134) -> complete new Gen 1 ALREADY readable
 #     from authoritative head.json; retry with same key replays cleanly, heals bank file, writes cert!
-e2e_cmd --name "durable_crash_after_publish" --expect-exit 99 -- \
+e2e_cmd --name "durable_crash_after_publish" --expect-exit 134 -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 FROB_WSP_INTERIM_FAULT_BOUNDARY=after-publish \
   "${FROB_BIN}" weights promote "${DUR}/suite_a.json" \
   --anchor-bank "${DUR}/crash_after_bank.json" --eval-receipt "${DUR}/rec_a.json" \
   --expected-parent "${DUR_D0}" --out-cert "${DUR}/crash_after.frobcert" \
   --key dur-crash-after --json
-e2e_assert_eq "durable_crash_after_exit_99" "${E2E_LAST_EXIT}" "99"
+e2e_assert_eq "durable_crash_after_exit_134" "${E2E_LAST_EXIT}" "134"
 AFTER_CERT_ABSENT="1"
 if [ -e "${DUR}/crash_after.frobcert" ]; then
   AFTER_CERT_ABSENT="0"

@@ -278,19 +278,33 @@ e2e_assert_eq "st_skip_only_exit" "${E2E_LAST_EXIT}" "77"
 # ---------------------------------------------------------------------------
 e2e_step "redaction_and_canaries" "Verify private/token canaries fail lint, private paths redact, and forbidden members fail emit"
 
+# The linter echoes the planted value. Keep the diagnostic in the outer
+# transcript without copying the test canary into its own stderr artifact.
+check_canary_lint() {
+  local name="$1" log="$2" kind="$3" reason=missing
+  e2e_expect_caught "$name" -- bash -o pipefail -c '
+    "$1" lint "$2" 2>&1 | sed -E "s/(FROB-(PRIVATE|TOKEN)-CANARY-)[[:xdigit:]]+/\\1[redacted]/g" >&2
+  ' _ "${FROB_E2E_TOOL}" "$log"
+  e2e_assert_eq "${name}_exit" "$E2E_LAST_EXIT" "1"
+  if grep -Fq "[redaction-violation] canary leaked: FROB-$kind-CANARY-[redacted]" "$E2E_LAST_STDERR"; then
+    reason=redaction-violation
+  fi
+  e2e_assert_eq "${name}_reason" "$reason" redaction-violation
+}
+
 e2e_cmd --name st_private_leak --expect-exit 0 -- \
   env "E2E_LOGS_ROOT=${INNER_LOGS}" "E2E_SCRATCH_ROOT=${INNER_SCRATCH}" \
   "FROB_E2E_TOOL=${FROB_E2E_TOOL}" \
   bash "${SELFTEST_DIR}/st_private_leak.sh"
 PRIV_LOG="$(latest_log_for "${INNER_LOGS}" "st_private_leak")"
-e2e_expect_caught "private_canary_in_log" -- "${FROB_E2E_TOOL}" lint "${PRIV_LOG}"
+check_canary_lint "private_canary_in_log" "${PRIV_LOG}" PRIVATE
 
 e2e_cmd --name st_token_leak --expect-exit 0 -- \
   env "E2E_LOGS_ROOT=${INNER_LOGS}" "E2E_SCRATCH_ROOT=${INNER_SCRATCH}" \
   "FROB_E2E_TOOL=${FROB_E2E_TOOL}" \
   bash "${SELFTEST_DIR}/st_token_leak.sh"
 TOK_LOG="$(latest_log_for "${INNER_LOGS}" "st_token_leak")"
-e2e_expect_caught "token_canary_in_log" -- "${FROB_E2E_TOOL}" lint "${TOK_LOG}"
+check_canary_lint "token_canary_in_log" "${TOK_LOG}" TOKEN
 
 # Private path redaction: path under FROB_PRIVATE_ROOT becomes <private:12hex>.
 PRIV_ROOT="${E2E_WORK_DIR}/fake_private_root"
@@ -415,12 +429,49 @@ e2e_cmd --name run_all_verify_plants -- \
     --script st_plant \
     --verify-plants
 
+# A wrapper can start successfully while its driver cannot. Neither a
+# plant-named command nor an expected rejection may take credit for that.
+MISSING_DRIVER="${E2E_WORK_DIR}/missing-driver"
+UNRUNNABLE_DRIVER="${E2E_WORK_DIR}/non-executable-driver"
+printf 'exit 0\n' > "${UNRUNNABLE_DRIVER}"
+for kind in command caught; do
+  if [ "$kind" = command ]; then
+    driver="$MISSING_DRIVER"
+    status=127
+  else
+    driver="$UNRUNNABLE_DRIVER"
+    status=126
+  fi
+  e2e_cmd --name "unavailable_driver_$kind" --expect-exit 2 -- \
+    env "E2E_LOGS_ROOT=${INNER_LOGS}" "E2E_SCRATCH_ROOT=${INNER_SCRATCH}" \
+    "FROB_E2E_TOOL=${FROB_E2E_TOOL}" E2E_PLANT_FAILURE=boundary bash -c '
+      set -euo pipefail
+      source "$1"
+      e2e_init "st_driver_$2" "STD-E2E"
+      e2e_step "driver" "Launch a wrapped driver"
+      if [ "$2" = command ]; then
+        e2e_cmd --name plant_boundary -- env "$3"
+      else
+        e2e_expect_caught "boundary" -- env "$3"
+      fi
+    ' _ "${SCRIPT_DIR}/lib.sh" "$kind" "$driver"
+  diagnostic=missing
+  if grep -Fq "driver unavailable (exit $status)" "${E2E_LAST_STDERR}"; then
+    diagnostic=reported
+  fi
+  e2e_assert_eq "driver_${kind}_diagnostic" "$diagnostic" reported
+done
+
+# An explicit check of a shell launch status is still a valid test.
+e2e_cmd --name expected_missing_driver --expect-exit 0,127 -- env "$MISSING_DRIVER"
+e2e_assert_eq "expected_missing_driver_exit" "${E2E_LAST_EXIT}" "127"
+
 # Negative control: --verify-plants catches a script whose declared plant does NOT make it fail.
 UNWIRED_DIR="${E2E_WORK_DIR}/unwired_scripts"
 mkdir -p "${UNWIRED_DIR}"
 cat > "${UNWIRED_DIR}/st_unwired_plant.sh" <<EOF
 #!/usr/bin/env bash
-# e2e: bead=STD-E2E milestone=M0 labels=selftest-fixture seed=1 needs=cpu plants=unwired
+# e2e: bead=STD-E2E milestone=M0 labels=selftest-fixture seed=1 needs=cpu plants=unwired,second
 set -euo pipefail
 source "${SCRIPT_DIR}/lib.sh"
 e2e_init "st_unwired_plant" "STD-E2E"
@@ -428,12 +479,22 @@ e2e_step "noop" "Declares plant unwired but never fails"
 e2e_assert_eq "always_pass" "1" "1"
 EOF
 chmod +x "${UNWIRED_DIR}/st_unwired_plant.sh"
-e2e_expect_caught "verify_plants_catches_unwired_plant" -- \
-  env "FROB_E2E_TOOL=${FROB_E2E_TOOL}" "E2E_SCRATCH_ROOT=${INNER_SCRATCH}" \
-  bash "${SCRIPT_DIR}/run-all.sh" \
-    --scripts-dir "${UNWIRED_DIR}" \
-    --logs-dir "${INNER_LOGS}/unwired_plants" \
-    --verify-plants
+for mode in all fast; do
+  set_args=(--verify-plants)
+  expected_plants="plant=unwired plant=second"
+  if [ "$mode" = fast ]; then
+    set_args+=(--fail-fast)
+    expected_plants="plant=unwired"
+  fi
+  e2e_expect_caught "verify_plants_catches_unwired_plant_$mode" -- \
+    env "FROB_E2E_TOOL=${FROB_E2E_TOOL}" "E2E_SCRATCH_ROOT=${INNER_SCRATCH}" \
+    bash "${SCRIPT_DIR}/run-all.sh" \
+      --scripts-dir "${UNWIRED_DIR}" \
+      --logs-dir "${INNER_LOGS}/unwired_plants_$mode" "${set_args[@]}"
+  e2e_assert_eq "unwired_${mode}_exit" "$E2E_LAST_EXIT" "1"
+  observed_plants="$(awk '/^FAIL / {print $3}' "$E2E_LAST_STDOUT" | paste -sd ' ' -)"
+  e2e_assert_eq "unwired_${mode}_failures" "$observed_plants" "$expected_plants"
+done
 
 # Negative control: --verify-plants refuses a planted run when an unrelated clean-path
 # assertion also fails (the old "any failed assert names the plant" rule passed this).

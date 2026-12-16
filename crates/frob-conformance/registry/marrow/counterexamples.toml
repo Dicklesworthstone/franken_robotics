@@ -1,0 +1,17 @@
+# Provisional N13-CX row. The issuer replaces only the id when the block is issued.
+[[cx]]
+id = "turn-count-is-state"
+slug = "turn-count-is-state"
+shortcut = "Save a revolute joint as pose and velocity alone"
+case = "For a 0.5 N m/rad spring at rest angle zero, stationary 0 and 2π have identical poses. At 2π the energy is π² J (9.8696 J) and torque is -π N m. Omitting k on restore loses π² J."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Serialize the turn count whenever a lifted law reads the joint."
+rule_ids = ["GATE-MARROW-06"]
+defined_in = "§13.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N13-35:turn-count-is-state"
+due = "M1"

@@ -1,0 +1,5 @@
+# synthetic, FL FR RL RR in order, left-right mirror
+id = "CX-121"
+mirror = [1, 0, 3, 2]
+encoders = ["ankle", "ankle", "ankle", "ankle"]
+sole = ["felt", "rubber", "rubber", "rubber"]

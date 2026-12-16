@@ -1,0 +1,4 @@
+# synthetic, equal weights on the two reflected worlds
+id = "CX-120"
+friction_milli = [100, 800]
+weights = [1, 1]

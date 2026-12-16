@@ -969,8 +969,27 @@ pub fn evaluate_control_default(
             }
         }
         ControlKind::PlantedInput => evaluate_planted_input(ctrl, config),
-        ControlKind::PlantedDesign => evaluate_planted_design(ctrl, config),
-        ControlKind::PlantedWorld => evaluate_planted_world(ctrl, config),
+        // A fixture's kind does not identify its evaluator. In particular the
+        // docking example has default gains and would reject a completely
+        // unrelated, well-formed world (e.g. the CX-120 slippery patch).
+        ControlKind::PlantedDesign
+            if ctrl.target
+                == "frob-conformance::control_runner::examples::classify_cart_design" =>
+        {
+            evaluate_planted_design(ctrl, config)
+        }
+        ControlKind::PlantedWorld
+            if ctrl.target
+                == "frob-conformance::control_runner::examples::verify_transported_docking_certificate" =>
+        {
+            evaluate_planted_world(ctrl, config)
+        }
+        ControlKind::PlantedDesign | ControlKind::PlantedWorld => ControlEval::Stale {
+            detail: format!(
+                "no {:?} evaluator registered for {}",
+                ctrl.kind, ctrl.target
+            ),
+        },
         ControlKind::Aa => evaluate_aa(ctrl, config),
     }
 }

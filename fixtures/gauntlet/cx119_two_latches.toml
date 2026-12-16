@@ -1,0 +1,4 @@
+# synthetic, mirror exchanges the left and right latches
+id = "CX-119"
+initial = [0, 0]
+required_closed = 1

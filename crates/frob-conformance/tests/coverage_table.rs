@@ -749,7 +749,7 @@ fn query_exit_tree_enforces_zero_by_m3_and_allows_m4_due() {
 }
 
 fn g1_ok_entry(_ctx: &mut Ctx) -> Outcome {
-    Outcome::pass(Measured::exact("ok", "1", "bool", "== 1"))
+    Outcome::pass(Measured::exact("ok", "25/501", "ratio", "== 25/501"))
 }
 
 fn g1_caught_ctrl(_ctx: &mut Ctx) -> ControlRunOutcome {
@@ -762,14 +762,18 @@ fn g1_runner_propagates_obligations_error_without_writing_receipt() {
     let deriv_rel = "docs/derivations/ka501_test.md";
     let deriv_path = ws.join(deriv_rel);
     fs::create_dir_all(deriv_path.parent().expect("deriv parent")).expect("mkdir deriv");
-    fs::write(&deriv_path, "# KA-501 test derivation\n").expect("write deriv");
+    fs::write(
+        &deriv_path,
+        "+++\nrows = [\"KA-501\"]\n+++\n\n# KA-501 test derivation\n",
+    )
+    .expect("write deriv");
 
     let ka_path = ws.join(KNOWN_ANSWERS_PATH);
     fs::create_dir_all(ka_path.parent().expect("ka parent")).expect("mkdir registry");
     fs::write(
         &ka_path,
         format!(
-            "schema = \"frob.known-answers/1\"\n\n\
+            "schema = \"frob.gauntlet.known-answers/1\"\n\n\
              [[ka]]\n\
              id = \"KA-501\"\n\
              section = \"§20.16\"\n\
@@ -842,16 +846,18 @@ fn all_controls_runner_surfaces_obligations_error_and_enforces_m3() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     let one_ctrl = Controls::parse_str(
-        "schema = \"frob.controls/1\"\n\n\
+        "schema = \"frob.gauntlet.controls/1\"\n\n\
          [[control]]\n\
          id = \"NC-0544\"\n\
          seed = \"GATE-GAUNT-02\"\n\
          gate = [\"GATE-GAUNT-02\"]\n\
-         kind = \"fixture\"\n\
+         kind = \"planted-input\"\n\
          target = \"frob-conformance::known_answers\"\n\
          defect = \"to-set row offered toward gate\"\n\
          expect = \"not-eligible\"\n\
-         fixture = \"fixtures/gauntlet/own_gaunt02_to_set.toml\"\n",
+         fixture = \"fixtures/gauntlet/own_gaunt02_to_set.toml\"\n\
+         due = \"M0\"\n\
+         state = \"runnable\"\n",
         "controls.toml",
     )
     .expect("parse synthetic GATE-GAUNT-02 control");

@@ -614,6 +614,11 @@ fi
 # Step 6: plant-uncaught-control — refuse missed control & hand-written pass (clause 3)
 # ---------------------------------------------------------------------------
 e2e_step "plant-uncaught-control" "Refuse missed control in recorder and reject hand-written pass in validator"
+# Steps 3-5 rewrote the clone's registers and views without committing them. Commit that
+# state (no Frob-Session trailer, so the session set is unchanged) so the missed-control
+# receipt below is produced on a clean tree. Otherwise the recorder refuses it as
+# receipt-dirty-tree before it reaches the control check this plant exercises.
+git -C "${CLONE}" commit -qa --allow-empty -m "e2e: snapshot clone after steps 3-5"
 _in_workspace e2e_cmd --name "produce_missed_receipt" --expect-exit "0" -- \
   env FROB_TEST_SEED="${E2E_SEED}" \
       FROB_CONFORMANCE_ROOT="${CLONE}" \

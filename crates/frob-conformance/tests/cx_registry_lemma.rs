@@ -435,7 +435,7 @@ fn removed_control_fails_check() {
 }
 
 #[test]
-fn cx108_swapped_ports_moment() {
+fn cx_108_swapped_ports_moment() {
     let forces = [160, 130, 110, 0];
     let moment = |[a, b, c, d]: [i64; 4]| {
         (
@@ -469,7 +469,7 @@ fn cx108_swapped_ports_moment() {
 }
 
 #[test]
-fn cx111_f32_reassociation() {
+fn cx_111_f32_reassociation() {
     let [a, b, c] = std::hint::black_box([1.0e8_f32, -1.0e8, 1.0]);
     assert_eq!(((a + b) + c).to_bits(), 1_f32.to_bits());
     assert_eq!((a + (b + c)).to_bits(), 0_f32.to_bits());
@@ -480,7 +480,7 @@ fn cx111_f32_reassociation() {
 }
 
 #[test]
-fn cx113_articulated_drift_changes_area() {
+fn cx_113_articulated_drift_changes_area() {
     // q' = q + hp/(1+q), p' = p. The lower row of the Jacobian is (0,1).
     let (q, p, h) = (ri(0), ri(1), r(1, 4));
     let mass = &ri(1) + &q;
@@ -490,7 +490,7 @@ fn cx113_articulated_drift_changes_area() {
 }
 
 #[test]
-fn cx114_docking_bound_at_three_quarters() {
+fn cx_114_docking_bound_at_three_quarters() {
     let mut q = d6::DockingQuery {
         u_max: r(3, 4),
         eps: r(1, 4),

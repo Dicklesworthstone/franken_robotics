@@ -32,6 +32,7 @@ use frob_core::testkit::evidence::{
     EvidenceKind, EvidenceRecord, EvidenceStatus, emit_if_configured,
 };
 
+#[allow(clippy::too_many_arguments)]
 fn emit_law(
     test_name: &str,
     row_name: &str,
@@ -62,6 +63,7 @@ fn emit_law(
     emit_if_configured(&rec);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_nc(
     test_name: &str,
     row_name: &str,

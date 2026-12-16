@@ -13,15 +13,17 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use frob_conformance::control_runner::{ControlEval, expect_matches};
 use frob_conformance::gates_v0::{GatePartStatus, GateRegistry};
 use frob_conformance::pilots::{
-    CONVENTION_15_RULE, LoadOptions, MechanismVerdict, PILOT_FUNDING_REASONS, PILOT_LOAD_REASONS,
-    PILOTS_PATH, PackageFundingStatus, PilotRegister, PilotStatus, PilotTier, RerunStatus,
-    WorkspacePackages, check_completeness, check_moonshot_status_change, effective_status,
-    fundable_all_in, fundable_bead_in, fundable_mechanism_in, fundable_package_in,
-    is_valid_pilot_id, load_pilots_expected, load_register, load_register_with_options,
-    parse_and_validate, pilot_result_supports_gate, rerun_status_in, resolve_fallback,
-    sampling_allowance_in, scan_gate_gaunt_08, workspace_root,
+    CONVENTION_15_RULE, GateGaunt08Scan, LoadOptions, MechanismVerdict, PILOT_FUNDING_REASONS,
+    PILOT_LOAD_REASONS, PILOTS_PATH, PackageFundingStatus, PilotRegister, PilotStatus, PilotTier,
+    RerunStatus, WorkspacePackages, check_completeness, check_funding_eligibility,
+    check_moonshot_status_change, effective_status, evaluate_funding_plant, fundable_all_in,
+    fundable_bead_in, fundable_mechanism_in, fundable_package_in, is_valid_pilot_id,
+    load_pilots_expected, load_register, load_register_with_options, parse_and_validate,
+    pilot_result_supports_gate, rerun_status_in, resolve_fallback, sampling_allowance_in,
+    scan_gate_gaunt_08, workspace_root,
 };
 use frob_conformance::reasons::{HarnessReason, ReasonRegistry};
 use frob_core::id::hash_blob;
@@ -3622,4 +3624,76 @@ fn habitat_farfield_pilot_registered_before_result() {
     let rcpt_bytes = fs::read(root.join(format!("receipts/pilots/{rcpt_hex}.json")))
         .expect("read committed habitat-farfield receipt");
     assert_eq!(hash_blob(&rcpt_bytes).to_hex(), rcpt_hex);
+}
+
+// ---------------------------------------------------------------------------
+// NC-0557 (GATE-GAUNT-08): funded Frontier work package with no pilot record
+// ---------------------------------------------------------------------------
+
+fn nc_0557_control_and_fixture() -> (frob_core::testkit::registry::Control, String) {
+    let root = workspace_root();
+    let (ctrls, _) =
+        frob_core::testkit::registry::Controls::load(&root).expect("load live controls.toml");
+    let ctrl = ctrls.get("NC-0557").expect("NC-0557 registered").clone();
+    assert_eq!(
+        ctrl.target,
+        "frob-conformance::pilots::check_funding_eligibility"
+    );
+    let fixture_rel = ctrl.fixture.clone().expect("NC-0557 fixture");
+    let text = fs::read_to_string(root.join(&fixture_rel)).expect("read NC-0557 fixture");
+    (ctrl, text)
+}
+
+#[test]
+fn nc_0557_funding_check_catches_funded_package_without_pilot() {
+    let root = workspace_root();
+    let (ctrl, text) = nc_0557_control_and_fixture();
+    let eval = evaluate_funding_plant(&ctrl.id, &text, |packages| {
+        check_funding_eligibility(&root, packages)
+    });
+    let ControlEval::Failed { observed } = eval else {
+        panic!("NC-0557 must be caught by the live funding check, got {eval:?}");
+    };
+    assert!(
+        observed.starts_with("missing: ") && observed.contains("`WP-SYN-99`"),
+        "{observed}"
+    );
+    assert!(
+        expect_matches(&ctrl.expect, &observed),
+        "observed `{observed}` does not match expect `{}`",
+        ctrl.expect
+    );
+}
+
+#[test]
+fn nc_0557_missed_when_funding_check_accepts_everything() {
+    let (ctrl, text) = nc_0557_control_and_fixture();
+    let mut scanned = Vec::new();
+    let eval = evaluate_funding_plant(&ctrl.id, &text, |packages| {
+        scanned.extend(packages.iter().map(|p| (*p).to_owned()));
+        Ok(GateGaunt08Scan {
+            packages_scanned: packages.len(),
+            violations: Vec::new(),
+        })
+    });
+    assert_eq!(scanned, ["WP-SYN-99"]);
+    assert!(
+        matches!(eval, ControlEval::DidNotFail { .. }),
+        "a funding check that accepts the plant must be a miss, got {eval:?}"
+    );
+}
+
+#[test]
+fn nc_0557_malformed_fixture_is_stale() {
+    let (ctrl, text) = nc_0557_control_and_fixture();
+    let with_pilot = text.replace("pilot_id = \"\"", "pilot_id = \"PILOT-SYN-01\"");
+    assert_ne!(with_pilot, text);
+    let solid = text.replace("tier = \"Frontier\"", "tier = \"Solid\"");
+    assert_ne!(solid, text);
+    for bad in [with_pilot.as_str(), solid.as_str(), "not = [toml"] {
+        let eval = evaluate_funding_plant(&ctrl.id, bad, |_| {
+            panic!("a malformed plant must not reach the funding check")
+        });
+        assert!(matches!(eval, ControlEval::Stale { .. }), "{eval:?}");
+    }
 }

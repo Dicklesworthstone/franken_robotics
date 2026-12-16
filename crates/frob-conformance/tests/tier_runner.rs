@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_conformance::compendium::rat::r;
+use frob_conformance::gates_v0::GateRegistry;
 use frob_conformance::reasons::{HarnessReason, workspace_root};
 use frob_conformance::tiers::builtins::{
     all_builtin_tables, check_level_series_exact, evaluate_docking_grid_exact, g4_table,
@@ -1148,6 +1149,7 @@ fn all_six_builtin_tiers_run_and_emit_valid_receipts() {
     let tables = all_builtin_tables().expect("all six builtin tables");
     assert_eq!(tables.len(), 6);
     let ws = scratch_dir("all-six-tiers");
+    let gates = GateRegistry::load(&workspace_root()).expect("load registries/gates.toml");
     for (tier, table) in &tables {
         let mut opts = RunOptions::for_scratch(
             workspace_root(),
@@ -1169,8 +1171,16 @@ fn all_six_builtin_tiers_run_and_emit_valid_receipts() {
         assert_eq!(verified.stack_receipt, BUILT_UNDER.receipt.to_string());
         assert_eq!(verified.stack_dev, BUILT_UNDER.dev);
         assert_eq!(verified.build_identity, BUILD_IDENTITY_MODE);
+        // A built-in entry may already run for a later gate (KA-781 measures the M1 gate
+        // GATE-WS-02 and reports an obligation until its row is registered); the claim
+        // here is about the gates due at M0.
+        let m0_gates: Vec<_> = verified
+            .gates
+            .iter()
+            .filter(|g| gates.get(&g.id).is_some_and(|row| row.milestone == "M0"))
+            .collect();
         assert!(
-            verified.gates.iter().all(|g| g.line == "pass"),
+            m0_gates.iter().all(|g| g.line == "pass"),
             "all built-in M0 gates in {} must pass with caught controls, got {:?}",
             tier.target_name(),
             verified.gates

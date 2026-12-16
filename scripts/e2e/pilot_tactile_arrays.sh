@@ -33,6 +33,21 @@ SCRATCH="${E2E_WORK_DIR}/scratch_tactile_arrays"
 mkdir -p "${SCRATCH}"
 
 # ---------------------------------------------------------------------------
+# Planted defect (`--verify-plants`): the oracle tests sample each taxel at its centre
+# (FROB_PILOT_PLANT) instead of integrating its footprint, so the KA-523 checks must fail.
+# ---------------------------------------------------------------------------
+if e2e_plant "centre-sampling-taxel"; then
+  e2e_step "plant_centre_sampling_taxel" "Run the oracle tests with centre-sampled taxels as the model under test"
+  e2e_cmd --name "plant_centre-sampling-taxel" -- \
+    env "FROB_TEST_SEED=18" "FROB_PILOT_PLANT=centre-sampling-taxel" "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+    "RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-31}" \
+    cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 2 -p frob-conformance \
+    --test pilot_tactile_arrays -- --nocapture
+  e2e_assert_eq "centre-sampling-taxel:oracle_tests_exit" "${E2E_LAST_EXIT}" "0"
+  exit 0
+fi
+
+# ---------------------------------------------------------------------------
 # Step 1: Standalone double-precision host Hertz fixture & unit tests
 # ---------------------------------------------------------------------------
 e2e_step "host_fixture" "Run standalone double-precision Hertz indentation oracle and unit tests"

@@ -1,7 +1,6 @@
 //! N09-CX catalogue checks. Only the integrity of the catalogue is measured here.
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
 
 use frob_conformance::counterexamples::{CxValidationOptions, extract_pilot_ids, validate};
 use frob_conformance::tiers::{
@@ -30,9 +29,9 @@ pub fn render(rows: &[Counterexample]) -> String {
     text
 }
 
-pub fn check(rows: &Counterexamples, root: &Path) -> Result<usize, String> {
-    let report = validate(rows, &CxValidationOptions::for_root(root))
-        .map_err(|errors| format!("{errors:?}"))?;
+pub fn check(rows: &Counterexamples, opts: &CxValidationOptions<'_>) -> Result<usize, String> {
+    let root = opts.root;
+    let report = validate(rows, opts).map_err(|errors| format!("{errors:?}"))?;
     let chapter = report
         .chapters
         .iter()
@@ -125,7 +124,7 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
             let root = &ctx.workspace_root;
             let count = Counterexamples::load(root)
                 .map_err(|e| e.to_string())
-                .and_then(|(rows, _)| check(&rows, root));
+                .and_then(|(rows, _)| check(&rows, &CxValidationOptions::for_root(root)));
             match count {
                 Ok(n) => Outcome::pass(Measured::exact(
                     "doctrine_cases",

@@ -34,6 +34,23 @@ SCRATCH="${E2E_WORK_DIR}/scratch_frontier_sensors"
 mkdir -p "${SCRATCH}"
 
 # ---------------------------------------------------------------------------
+# Planted defects (`--verify-plants`): the analytic tests run with the planted mutant in place
+# of the honest model (FROB_PILOT_PLANT), so their truth checks must fail.
+# ---------------------------------------------------------------------------
+for _plant in one-event-per-crossing one-way-extinction; do
+  if e2e_plant "${_plant}"; then
+    e2e_step "plant_${_plant}" "Run the analytic tests with the ${_plant} mutant as the model under test"
+    e2e_cmd --name "plant_${_plant}" -- \
+      env "FROB_TEST_SEED=0" "FROB_PILOT_PLANT=${_plant}" "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+      "RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-31}" \
+      cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 2 -p frob-conformance \
+      --test pilot_frontier_sensors -- --nocapture
+    e2e_assert_eq "${_plant}:analytic_tests_exit" "${E2E_LAST_EXIT}" "0"
+    exit 0
+  fi
+done
+
+# ---------------------------------------------------------------------------
 # Step 1: Read-only pilot register & funding status for N20a-30
 # ---------------------------------------------------------------------------
 e2e_step "register_check" "Check pilots.toml funding status for N20a-30 across event-camera, retro-bloom, and volume-backscatter"

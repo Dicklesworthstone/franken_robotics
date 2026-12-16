@@ -7,7 +7,7 @@
 //! `scripts/e2e/std_test_lint.sh`) and `FROB_STD_TEST_LINT_MILESTONE=M<n>` (default `M0`).
 //! Never deletes files or directories (COMMON.md 9b).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -389,25 +389,136 @@ fn parse_milestone(m: &str) -> Option<u32> {
     m.trim().strip_prefix('M')?.parse::<u32>().ok()
 }
 
+/// Files that define tier-runner entries and control callbacks:
+/// - the tier binaries `crates/frob-conformance/tests/g*.rs`;
+/// - the support modules those binaries include with `#[path = "..."]`;
+/// - the library modules under `crates/frob-conformance/src` that build or extend a
+///   `TierTable` (`tiers/builtins.rs`, `status_accounting.rs`, …).
+///
+/// A support file that no tier binary includes binds nothing.
+fn runner_entry_sources(root: &Path) -> BTreeSet<PathBuf> {
+    let mut sources = BTreeSet::new();
+    let dir = root.join("crates/frob-conformance/tests");
+    if let Ok(rd) = fs::read_dir(&dir) {
+        for p in rd.flatten().map(|e| e.path()) {
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if !(name.starts_with('g') && name.ends_with(".rs")) {
+                continue;
+            }
+            if let Ok(src) = fs::read_to_string(&p) {
+                for line in src.lines() {
+                    if let Some(rel) = line
+                        .trim()
+                        .strip_prefix("#[path = \"")
+                        .and_then(|r| r.strip_suffix("\"]"))
+                    {
+                        sources.insert(dir.join(rel));
+                    }
+                }
+            }
+            sources.insert(p);
+        }
+    }
+    let mut lib = Vec::new();
+    walk_files(
+        &root.join("crates/frob-conformance/src"),
+        &["target"],
+        &mut lib,
+    );
+    for p in lib {
+        if p.extension().and_then(|s| s.to_str()) == Some("rs")
+            && fs::read_to_string(&p).is_ok_and(|src| strip_rust(&src, true).contains("TierTable"))
+        {
+            sources.insert(p);
+        }
+    }
+    sources
+}
+
 fn collect_runner_entries(root: &Path) -> BTreeSet<String> {
     let mut entries = BTreeSet::new();
-    let dir = root.join("crates/frob-conformance/tests");
-    let Ok(rd) = fs::read_dir(&dir) else { return entries };
-    for p in rd.flatten().map(|e| e.path()) {
-        let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if !(name.starts_with('g') && name.ends_with(".rs")) { continue; }
-        let Ok(src) = fs::read_to_string(&p) else { continue };
+    for p in runner_entry_sources(root) {
+        let Ok(src) = fs::read_to_string(&p) else {
+            continue;
+        };
         let clean = strip_rust(&src, false);
-        for tok in clean.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':')) {
-            let trimmed = tok.strip_prefix("ka:").or_else(|| tok.strip_prefix("mr:")).unwrap_or(tok);
-            if trimmed.starts_with("KA-") || trimmed.starts_with("CX-")
-                || trimmed.starts_with("NC-") || trimmed.starts_with("MR-")
+        for tok in
+            clean.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':'))
+        {
+            // `ka:<id>` / `mr:<id>` is an entry id whatever the row's key looks like
+            // (slugged rows such as `ka:bd042-ka-157@auditor` included).
+            if let Some(id) = tok.strip_prefix("ka:").or_else(|| tok.strip_prefix("mr:")) {
+                if !id.is_empty() {
+                    entries.insert(id.to_owned());
+                }
+            } else if tok.starts_with("KA-")
+                || tok.starts_with("CX-")
+                || tok.starts_with("NC-")
+                || tok.starts_with("MR-")
             {
-                entries.insert(trimmed.to_owned());
+                entries.insert(tok.to_owned());
             }
         }
     }
     entries
+}
+
+/// Gates carried by runner entries: the items of every `gates: &[...]` list in a runner
+/// source, as string literals or `const NAME: &str = "GATE-..."` names (resolved in the
+/// same file first, then in any runner source). With `controls.toml` present the tier
+/// runner evaluates every registered control of each gate an entry touches, so a
+/// runnable control of one of these gates runs with that entry.
+fn collect_runner_gates(root: &Path) -> BTreeSet<String> {
+    fn gate_consts(clean: &str) -> BTreeMap<String, String> {
+        let mut consts = BTreeMap::new();
+        for line in clean.lines() {
+            let Some((_, rest)) = line.split_once("const ") else {
+                continue;
+            };
+            let Some((name, value)) = rest.split_once(": &str =") else {
+                continue;
+            };
+            let value = value.trim().trim_end_matches(';').trim();
+            if let Some(gate) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'))
+                && gate.starts_with("GATE-")
+            {
+                consts.insert(name.trim().to_owned(), gate.to_owned());
+            }
+        }
+        consts
+    }
+    let mut files = Vec::new();
+    let mut global = BTreeMap::new();
+    for p in runner_entry_sources(root) {
+        let Ok(src) = fs::read_to_string(&p) else {
+            continue;
+        };
+        let clean = strip_rust(&src, false);
+        let local = gate_consts(&clean);
+        global.extend(local.clone());
+        files.push((clean, local));
+    }
+    let mut gates = BTreeSet::new();
+    for (clean, local) in &files {
+        let mut rest = clean.as_str();
+        while let Some(start) = rest.find("gates: &[") {
+            rest = &rest[start + "gates: &[".len()..];
+            let Some(end) = rest.find(']') else {
+                break;
+            };
+            for item in rest[..end].split(',').map(str::trim) {
+                if let Some(lit) = item.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+                    if lit.starts_with("GATE-") {
+                        gates.insert(lit.to_owned());
+                    }
+                } else if let Some(gate) = local.get(item).or_else(|| global.get(item)) {
+                    gates.insert(gate.clone());
+                }
+            }
+            rest = &rest[end..];
+        }
+    }
+    gates
 }
 
 fn check_registry_bindings(
@@ -480,9 +591,15 @@ fn check_registry_bindings(
             });
         }
     }
+    let runner_gates = collect_runner_gates(root);
     for c in ctrls.all() {
         if c.state != ControlState::Runnable { continue; }
-        if c.due.as_deref().is_some_and(is_due) && !bound_ids.contains(&c.id) && !runner_entries.contains(&c.id) {
+        let gate_carried = c.gate.iter().any(|g| runner_gates.contains(g));
+        if c.due.as_deref().is_some_and(is_due)
+            && !bound_ids.contains(&c.id)
+            && !runner_entries.contains(&c.id)
+            && !gate_carried
+        {
             findings.push(Finding {
                 rule: "due-row-without-test",
                 path: registry::CONTROLS_PATH.into(),
@@ -895,6 +1012,94 @@ fn lint_catches_due_row_without_test() {
     .expect("write");
     let findings = run_lint(&ws, "M0");
     assert!(findings.iter().any(|f| f.rule == "due-row-without-test"), "expected due-row-without-test, got {findings:?}");
+}
+
+#[test]
+fn runner_entries_follow_tier_includes_and_lib_tables() {
+    let ws = scratch_ws("runner-entries");
+    let tests = ws.join("crates/frob-conformance/tests");
+    let src = ws.join("crates/frob-conformance/src");
+    fs::create_dir_all(tests.join("support")).expect("mkdir tests/support");
+    fs::create_dir_all(src.join("tiers")).expect("mkdir src/tiers");
+    fs::write(
+        tests.join("g9_demo.rs"),
+        "#[path = \"support/bound.rs\"]\nmod bound;\nfn main() {}\n",
+    )
+    .expect("write tier binary");
+    fs::write(
+        tests.join("support/bound.rs"),
+        "pub const ENTRY: &str = \"ka:KA-901@host\";\n",
+    )
+    .expect("write included support");
+    fs::write(
+        tests.join("support/orphan.rs"),
+        "pub const ENTRY: &str = \"ka:KA-902@host\";\n",
+    )
+    .expect("write orphan support");
+    fs::write(
+        src.join("tiers/table.rs"),
+        "pub fn extend(t: TierTable) -> TierTable { let _ = (\"ka:bd042-ka-903@auditor\", \"NC-0904\"); t }\n",
+    )
+    .expect("write lib table");
+    fs::write(src.join("notes.rs"), "pub const NOTE: &str = \"KA-905\";\n")
+        .expect("write unrelated lib file");
+    let entries = collect_runner_entries(&ws);
+    for bound in ["KA-901", "bd042-ka-903", "NC-0904"] {
+        assert!(
+            entries.contains(bound),
+            "{bound} must count as bound: {entries:?}"
+        );
+    }
+    for unbound in ["KA-902", "KA-905"] {
+        assert!(
+            !entries.contains(unbound),
+            "{unbound} must not count as bound: {entries:?}"
+        );
+    }
+}
+
+#[test]
+fn runner_gates_resolve_literals_and_consts() {
+    let ws = scratch_ws("runner-gates");
+    let tests = ws.join("crates/frob-conformance/tests");
+    let src = ws.join("crates/frob-conformance/src");
+    fs::create_dir_all(tests.join("support")).expect("mkdir tests/support");
+    fs::create_dir_all(&src).expect("mkdir src");
+    fs::write(
+        tests.join("g9_demo.rs"),
+        "#[path = \"support/law.rs\"]\nmod law;\nconst GATE: &str = \"GATE-DEMO-02\";\n\
+         fn e() { let _ = Entry { gates: &[GATE, \"GATE-DEMO-03\"], ..x() }; }\n",
+    )
+    .expect("write tier binary");
+    fs::write(
+        tests.join("support/law.rs"),
+        "const IDENTITY: &str = \"GATE-DEMO-01\";\n\
+         // gates: &[\"GATE-DEMO-08\"] in a comment does not count\n\
+         fn e() { let _ = Entry { gates: &[IDENTITY], ..x() }; }\n",
+    )
+    .expect("write included support");
+    fs::write(
+        src.join("table.rs"),
+        "pub const SHARED: &str = \"GATE-DEMO-04\";\n\
+         pub fn extend(t: TierTable) -> TierTable { let _ = Entry { gates: &[], ..x() }; t }\n",
+    )
+    .expect("write lib table");
+    fs::write(
+        tests.join("support/orphan.rs"),
+        "fn e() { let _ = Entry { gates: &[\"GATE-DEMO-05\"], ..x() }; }\n",
+    )
+    .expect("write orphan support");
+    fs::write(
+        src.join("notes.rs"),
+        "pub const NOTE: &str = \"GATE-DEMO-06\";\nfn f() { let _ = S { gates: &[NOTE] }; }\n",
+    )
+    .expect("write unrelated lib file");
+    let gates = collect_runner_gates(&ws);
+    let expected: BTreeSet<String> = ["GATE-DEMO-01", "GATE-DEMO-02", "GATE-DEMO-03"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(gates, expected);
 }
 
 #[test]

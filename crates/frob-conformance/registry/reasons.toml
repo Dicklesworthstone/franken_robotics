@@ -843,6 +843,38 @@ meaning = "A `plan_time_records` identifier that is not a record of the plan-tim
 repairs = ["Name an existing ledger record (`PILOT-PT-<nn>` or `PILOT-PT-S<n>`)", "Remove the unknown identifier"]
 exit = 101
 
+# ---------------------------------------------------------------------------
+# 12b. Control matrix of GATE-GAUNT-01 (4 reasons, N38b-09)
+# ---------------------------------------------------------------------------
+
+[[reason]]
+id = "ritual-run-rejected"
+tool = ["control-matrix", "N38b-09"]
+meaning = "The control matrix does not record both self-check plants (`detach-control` and `noop-control`) as caught, so the run cannot vouch for its own controls"
+repairs = ["Run `scripts/e2e/gauntlet_controls.sh <milestone>` so both self-check plants are planted and caught in the same run"]
+exit = 101
+
+[[reason]]
+id = "control-matrix-missing"
+tool = ["control-matrix", "N38b-09"]
+meaning = "The GATE-GAUNT-01 entry requires a control matrix for the milestone and none exists"
+repairs = ["Generate it with `scripts/e2e/gauntlet_controls.sh <milestone>`"]
+exit = 101
+
+[[reason]]
+id = "control-matrix-invalid"
+tool = ["control-matrix", "N38b-09"]
+meaning = "The control matrix cannot be read or fails its own digest verification"
+repairs = ["Regenerate the matrix with `scripts/e2e/gauntlet_controls.sh <milestone>`; never edit it by hand"]
+exit = 101
+
+[[reason]]
+id = "milestone-mismatch"
+tool = ["control-matrix", "N38b-09"]
+meaning = "The control matrix records a different milestone from the one the run requested"
+repairs = ["Regenerate the matrix for the requested milestone"]
+exit = 101
+
 # ===========================================================================
 # Delivery register harness reasons (N41-REF, 71 reasons: 70 table + Note 2)
 # Reused from §1-§12 (not redefined): self-certified, untyped, foreign-test,

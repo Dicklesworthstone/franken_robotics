@@ -17,19 +17,30 @@ use frob_conformance::pilots::frontier_sensors::{
     first_false_near_return_m, retro_is_saturated, retro_return_strength, simulate_event_step_edge,
 };
 
+/// Planted defect selected by the e2e script's `--verify-plants` run (`FROB_PILOT_PLANT`). The
+/// named mutant then replaces the honest model in the truth checks below, which must fail.
+fn planted(name: &str) -> bool {
+    std::env::var("FROB_PILOT_PLANT").is_ok_and(|plant| plant == name)
+}
+
 #[test]
 fn event_count_step_edge() {
+    let mode = if planted("one-event-per-crossing") {
+        EventCameraMode::OneEventPerCrossing
+    } else {
+        EventCameraMode::Honest
+    };
     // Plan worked point: rho = 4, C = 0.2 -> ln(4) = 1.38629..., floor(1.38629/0.2) = 6 per pixel.
-    let n_rho4 = event_count_per_pixel(4.0, 0.2, EventCameraMode::Honest);
+    let n_rho4 = event_count_per_pixel(4.0, 0.2, mode);
     assert_eq!(n_rho4, 6);
 
     // Over 100 pixels -> 600 events total.
     let fixture = EventStepFixture::default();
-    let stream = simulate_event_step_edge(&fixture, EventCameraMode::Honest);
+    let stream = simulate_event_step_edge(&fixture, mode);
     assert_eq!(stream.len(), 600);
 
     // Below threshold: rho = 1.2 -> ln(1.2) = 0.18232... < 0.2 -> 0 events.
-    let n_rho12 = event_count_per_pixel(1.2, 0.2, EventCameraMode::Honest);
+    let n_rho12 = event_count_per_pixel(1.2, 0.2, mode);
     assert_eq!(n_rho12, 0);
 
     // Negative control: one-event-per-crossing ignores contrast threshold and must disagree.
@@ -122,7 +133,12 @@ fn backscatter_first_gate() {
 fn backscatter_decay() {
     let fixture = BackscatterSlabFixture::default();
     let s = fixture.slab_entry_s0_m + 0.5;
-    let s_b_two_way = backscatter_gate_strength(&fixture, s, BackscatterMode::TwoWayExtinction);
+    let two_way = if planted("one-way-extinction") {
+        BackscatterMode::OneWayExtinction
+    } else {
+        BackscatterMode::TwoWayExtinction
+    };
+    let s_b_two_way = backscatter_gate_strength(&fixture, s, two_way);
     let expected_two_way = 0.10 * (-2.0_f64).exp() * (1.0 / 1.5_f64).powi(2);
     assert!((s_b_two_way - expected_two_way).abs() < 1.0e-12);
     assert!(

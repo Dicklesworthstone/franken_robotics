@@ -8,6 +8,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use doctrine::{IDS, TABLE, check, render};
+use frob_conformance::alloc::{AllocationLedger, BlockStatus};
 use frob_conformance::catalogue;
 use frob_conformance::control_runner::{
     ControlEval, ControlRunnerConfig, evaluate_control_default, expect_matches,
@@ -35,8 +36,21 @@ fn root() -> PathBuf {
 fn chapter() -> Vec<Counterexample> {
     let ws = root();
     let (all, _) = Counterexamples::load(&ws).unwrap();
-    assert_eq!(check(&all, &ws).unwrap(), 3);
+    assert_eq!(check(&all, &CxValidationOptions::for_root(&ws)).unwrap(), 3);
     IDS.map(|id| all.get(id).unwrap().clone()).to_vec()
+}
+
+/// The live allocation ledger with every filled or closed block downgraded to reserved.
+/// A catalogue copy holding only the Doctrine rows must not fail because a later
+/// chapter's filled block (N39-CX, CX-401 to CX-427) is absent from it.
+fn subset_allocations() -> AllocationLedger {
+    let mut ledger = AllocationLedger::load(&root()).unwrap();
+    for block in &mut ledger.blocks {
+        if matches!(block.status, BlockStatus::Filled | BlockStatus::Closed) {
+            block.status = BlockStatus::Reserved;
+        }
+    }
+    ledger
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -71,9 +85,15 @@ fn control<'a>(out: &'a SeedOutput, id: &str) -> &'a Control {
 fn reject(name: &str, raw: &str, reason: &str) {
     let dir = scratch(name);
     fs::write(dir.join(COUNTEREXAMPLES_PATH), raw).unwrap();
+    let ws = root();
+    let allocations = subset_allocations();
+    let opts = CxValidationOptions {
+        allocations: Some(&allocations),
+        ..CxValidationOptions::for_root(&ws)
+    };
     let error = Counterexamples::load(&dir)
         .map_err(|err| err.to_string())
-        .and_then(|(rows, _)| check(&rows, &root()))
+        .and_then(|(rows, _)| check(&rows, &opts))
         .unwrap_err();
     assert!(error.contains(reason), "{name}: {error}");
     writeln!(io::stdout().lock(), "CX_CAUGHT {name} {reason}").unwrap();
@@ -349,7 +369,11 @@ fn cx_doctrine_joint_receipts() {
     let ws = root();
     let mut rows = chapter();
     let reg = load_register(&ws).unwrap();
-    let opts = CxValidationOptions::with_pilots(&ws, &reg);
+    let allocations = subset_allocations();
+    let opts = CxValidationOptions {
+        allocations: Some(&allocations),
+        ..CxValidationOptions::with_pilots(&ws, &reg)
+    };
     // Use two already-reproduced pilots to test a fully licensed scratch
     // case without inventing a successful wheel run.
     let receipts =

@@ -639,7 +639,7 @@ fn blocked_needs_open_id() {
             "ok.toml",
             &ValidationContext::default(),
         )
-        .expect(&format!("blocked detail `{ok_detail}` must succeed"));
+        .unwrap_or_else(|e| panic!("blocked detail `{ok_detail}` must succeed: {e:?}"));
         let printed = reg
             .get("GATE-SPARK-01")
             .expect("gate")
@@ -877,7 +877,7 @@ fn import_lane_rests_at_no_claim() {
             "g10.toml",
             &ValidationContext::default(),
         )
-        .expect(&format!("GATE-GROUND-10 ({st}/{det}) must validate"));
+        .unwrap_or_else(|e| panic!("GATE-GROUND-10 ({st}/{det}) must validate: {e:?}"));
         for m in ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8"] {
             assert!(
                 reg.due_gates(m).is_empty(),

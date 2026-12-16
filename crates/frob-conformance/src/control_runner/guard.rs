@@ -23,8 +23,9 @@ use std::process::Command;
 use frob_core::registry::toml::{self, Value as TomlValue};
 use frob_core::testkit::registry::{ControlKind, Controls};
 
-use super::detect_annex_workspace;
 use super::mutation::resolve_crate_and_feature;
+use super::{detect_annex_workspace, is_not_yet_due};
+use crate::tiers::Milestone;
 
 /// Product binaries forbidden from carrying `conformance` or any mutation feature (`N38b-04`).
 pub const PRODUCT_BINARIES: &[&str] = &["frob", "frobd", "frob-mcp", "frob-verify"];
@@ -101,6 +102,10 @@ pub fn check_mutation_guard(
 ) -> Result<MutationGuardReport, String> {
     let (controls, _) = Controls::load(workspace_root)
         .map_err(|e| format!("load controls.toml for mutation_guard: {e}"))?;
+    let run_milestone = std::env::var("FROB_MILESTONE")
+        .ok()
+        .and_then(|s| Milestone::parse(&s))
+        .unwrap_or(Milestone::M0);
 
     let manifests = load_workspace_manifests(workspace_root)?;
     let by_name: BTreeMap<String, &ParsedCrateManifest> =
@@ -143,6 +148,12 @@ pub fn check_mutation_guard(
         controls_checked += 1;
 
         if !manifest.features.contains_key(&feat_name) {
+            // A control due after the run milestone may still await its owner's mutant
+            // (N38a-15 leaves owner sites unbound until M2). The control runner reports it
+            // not-yet-due, so its missing feature is reported once it falls due.
+            if is_not_yet_due(ctrl, run_milestone) {
+                continue;
+            }
             violations.push(GuardViolation {
                 crate_name: crate_name.clone(),
                 feature: feat_name.clone(),

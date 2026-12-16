@@ -209,6 +209,14 @@ fn copy_real_repo_to_scratch(label: &str) -> (PathBuf, PathBuf) {
             );
         }
     }
+    // An excluded out-of-core package that a workspace crate names as a path dependency
+    // (frob-conformance -> tools/pilots/docking_exact) must exist for `cargo metadata`.
+    let docking_exact = "tools/pilots/docking_exact";
+    copy_real_crate_for_metadata(
+        &real_root.join(docking_exact),
+        &scratch_repo.join(docking_exact),
+        &siblings_root,
+    );
 
     (base, scratch_repo)
 }
@@ -237,9 +245,19 @@ fn one_version_per_binary_clean_tree() {
     assert_eq!(jl.get("expected_version"), Some(&FactValue::str("1.0.154")));
 
     let binaries = fact_binaries(jl);
+    let mut names: Vec<&str> = binaries.iter().map(|b| fact_str(b, "binary")).collect();
+    names.sort_unstable();
     assert_eq!(
-        binaries.len(),
-        6,
+        names,
+        [
+            "frob",
+            "frob-e2e",
+            "frob-tenfold",
+            "frob-tenfold-score",
+            "frob-verify",
+            "pilot-coupling-budget",
+            "xtask",
+        ],
         "expected one report entry per core workspace binary, got {binaries:?}"
     );
     for b in &binaries {

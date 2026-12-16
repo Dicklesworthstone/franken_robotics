@@ -627,7 +627,27 @@ fn finish_run(
 
     let (receipt_path, receipt_hash) =
         write_receipt(&opts.receipts_dir, &receipt).map_err(RunError::Receipt)?;
-    let text_summary = format_text_summary_with_controls(&receipt, controls);
+    let mut text_summary = format_text_summary_with_controls(&receipt, controls);
+
+    // N38b-49: every G1 known-answer account regenerates `target/gauntlet/obligations.json`
+    // through the canonical burn-down function and prints the burn-down table when the full
+    // coverage inputs exist in `workspace_root` (skipped inside mutation children and minimal
+    // synthetic scratch workspaces).
+    let mutation_child =
+        cfg!(feature = "gauntlet-mutations") && env::var_os(MUTATION_CHILD).is_some();
+    if !mutation_child
+        && receipt.counts.known_answers.is_some()
+        && crate::known_answers::coverage::has_obligations_inputs(&opts.workspace_root)
+        && let Ok(written) = crate::known_answers::coverage::write_obligations_report(
+            &opts.workspace_root,
+            opts.milestone.as_str(),
+        )
+    {
+        text_summary.push('\n');
+        text_summary.push_str(
+            &crate::known_answers::coverage::render_obligations_markdown_table(&written.report),
+        );
+    }
 
     Ok(TierRunOutput {
         receipt,

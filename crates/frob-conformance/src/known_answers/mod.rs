@@ -12,6 +12,7 @@
 //! The CLI driver [`run_cli`] is invoked through `cargo run -p frob-conformance --example known_answers -- ...`.
 
 pub mod carried;
+pub mod coverage;
 pub mod derivation;
 pub mod printout;
 pub mod validate;
@@ -29,6 +30,20 @@ use frob_core::testkit::registry::{self as testkit_registry, KnownAnswers, Row, 
 pub use carried::{
     CARRIED_V02_COUNT, CARRIED_V02_PATH, CARRIED_V02_SCHEMA, CarriedAuditReport, CarriedItem,
     CarriedV02,
+};
+pub use coverage::{
+    COVERAGE_PLAN_TIME_PATH, COVERAGE_PLAN_TIME_SCHEMA, ChangeAudit, ChangeColumn, ChangeKind,
+    ChapterExpectation, ChapterObligations, ChapterWithoutRows, CoverageError, CoveragePlanTime,
+    CoverageTotals, DESIGN_CHAPTERS, DatedChange, ExitBurnDownSnapshot, MilestoneObligations,
+    OBLIGATIONS_REPORT_PATH, OBLIGATIONS_REPORT_SCHEMA, ObligationColumns, ObligationEntry,
+    ObligationsReport, ParsedObligationsSummary, WrittenObligationsReport,
+    check_adopted_rows_add_no_obligation, check_burn_down_monotone, check_changes_are_dated,
+    check_chapters_without_rows, check_column_sums, check_per_chapter_counts,
+    check_ranges_contiguous, check_row_eligible_for_gate, check_shared_fixture_marks, check_totals,
+    check_zero_by_m3, compute_obligations_report, compute_obligations_report_from_parts,
+    coverage_workspace_root, has_obligations_inputs, load_plan_time_seed,
+    parse_obligations_summary_json, render_obligations_markdown_table, validate_plan_time_seed,
+    write_obligations_report, write_obligations_report_to_path,
 };
 pub use derivation::{
     ConditionalOn, DerivationFile, DerivationFrontMatter, RereadRecord, ServedRowEntry,

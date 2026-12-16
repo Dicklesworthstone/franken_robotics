@@ -716,12 +716,34 @@ where
             report = report.recorded_control(&line.id, go);
         }
     }
+    // N38b-49: all-controls runs for the Gauntlet suite gates regenerate
+    // `target/gauntlet/obligations.json` through the same canonical burn-down function as G1.
+    if matches!(gate_id, "GATE-GAUNT-01" | "GATE-GAUNT-02")
+        && env::var_os(mutation::MUTATION_CHILD).is_none()
+    {
+        let _ = write_obligations_for_controls_run(&config.workspace_root, config.milestone);
+    }
     GateControlVerdict {
         gate_id: gate_id.to_owned(),
         milestone: config.milestone,
         lines,
         gate_line: report.finish(),
     }
+}
+
+/// Regenerate `target/gauntlet/obligations.json` during an all-controls run via the exact same
+/// canonical function used by G1 and milestone exit records (`N38b-49`).
+pub fn write_obligations_for_controls_run(
+    root: &Path,
+    milestone: Milestone,
+) -> Result<
+    Option<crate::known_answers::coverage::WrittenObligationsReport>,
+    crate::known_answers::coverage::CoverageError,
+> {
+    if !crate::known_answers::coverage::has_obligations_inputs(root) {
+        return Ok(None);
+    }
+    crate::known_answers::coverage::write_obligations_report(root, milestone.as_str()).map(Some)
 }
 
 /// Evaluate and emit each control once. The caller seals the gate after combining

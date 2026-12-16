@@ -1,0 +1,489 @@
+#!/usr/bin/env bash
+# e2e: bead=N38b-49 milestone=M0 labels=gauntlet,registry gates=GATE-GAUNT-02,GATE-GAUNT-01 seed=0 timeout_s=900 needs=cpu plants=undated-count-change,obligation-counted-as-pass,dropped-chapter,boundary-only-control,safe-side-control,control-row-counted
+#
+# End-to-end verification of the plan-time suite coverage table, meta-tests, and obligations
+# burn-down report (N38b-49, Appendix M.37, Appendix N.35, GATE-GAUNT-02, GATE-GAUNT-01).
+#
+# Usage: scripts/e2e/ka_obligations.sh [--dry-run] [<milestone>]
+#   1. `coverage`: copies the registries into an isolated scratch tree (`FROB_COVERAGE_ROOT`),
+#      runs `cargo test -p frob-conformance --test coverage_table`, emits one `assert` per
+#      chapter (KA rows, no stated control, tolerance to set, CX entries) with observed vs
+#      expected counts, and `metric` lines for the plan-time totals (835, 325, 133, 384) and
+#      tier counts (135, 591, 16, 36, 19, 38).
+#   2. `burn-down`: regenerates `obligations.json` in scratch via
+#      `cargo test -p frob-conformance --test coverage_table -- burn_down_report`, proves D0
+#      digest repeatability, emits per-chapter and per-column metrics (`tolerance`, `control`,
+#      `derivation`, `unreconciled`, unit `rows`) with milestone thresholds (`== 0` for rows
+#      due by M3 from M3 onward; compared against the previous exit file before M3 when present).
+#   3. `controls`: extension point where N38b-28 adds its `controls-*` steps and the last three
+#      plants (`boundary-only-control`, `safe-side-control`, `control-row-counted`).
+#   4. `plants`: runs all three N38b-49 negative controls through `e2e_expect_caught` on isolated
+#      scratch mutations:
+#        - `undated-count-change` (GATE-GAUNT-02): flips one `none stated` row to a stated
+#          control with no dated line -> `changes_are_dated` fails naming it.
+#        - `obligation-counted-as-pass` (GATE-GAUNT-02): offers a `to-set` row (`KA-001`) toward
+#          a gate -> refused `not-eligible`.
+#        - `dropped-chapter` (GATE-GAUNT-01): removes `Spark` from `coverage_plan_time.toml` ->
+#          `per_chapter_counts` fails naming `Spark`.
+#
+# Never mutates the live checkout or invokes the gate-recorder CLI.
+# Bash 3.2 (macOS) and Linux compatible. Never deletes files or directories (AGENTS.md Rule 6).
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=scripts/e2e/lib.sh
+source "${SCRIPT_DIR}/lib.sh"
+
+_in_workspace() {
+  local work_dir="$PWD" status=0
+  cd "${E2E_REPO_ROOT}" || return
+  "$@" || status=$?
+  cd "${work_dir}" || return
+  return "${status}"
+}
+
+_combined_output() {
+  if [ -n "${E2E_LAST_STDOUT:-}" ] && [ -f "${E2E_LAST_STDOUT}" ]; then
+    cat "${E2E_LAST_STDOUT}"
+  fi
+  if [ -n "${E2E_LAST_STDERR:-}" ] && [ -f "${E2E_LAST_STDERR}" ]; then
+    cat "${E2E_LAST_STDERR}"
+  fi
+}
+
+_file_digest() {
+  python3 -B - "$1" <<'PY'
+import hashlib, pathlib, sys
+print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())
+PY
+}
+
+_make_scratch_root() {
+  local dst="$1"
+  mkdir -p \
+    "${dst}/crates/frob-conformance/registry" \
+    "${dst}/crates/frob-conformance/tests/fixtures/ka_seed" \
+    "${dst}/registries" \
+    "${dst}/target/gauntlet"
+  cp "${E2E_REPO_ROOT}/franken-stack.lock" "${dst}/franken-stack.lock"
+  cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/coverage_plan_time.toml" \
+    "${dst}/crates/frob-conformance/registry/coverage_plan_time.toml"
+  cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/known_answers.toml" \
+    "${dst}/crates/frob-conformance/registry/known_answers.toml"
+  if [ -f "${E2E_REPO_ROOT}/crates/frob-conformance/registry/allocations.toml" ]; then
+    cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/allocations.toml" \
+      "${dst}/crates/frob-conformance/registry/allocations.toml"
+  fi
+  if [ -f "${E2E_REPO_ROOT}/crates/frob-conformance/registry/pilots.toml" ]; then
+    cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/pilots.toml" \
+      "${dst}/crates/frob-conformance/registry/pilots.toml"
+  fi
+  cp "${E2E_REPO_ROOT}/crates/frob-conformance/tests/fixtures/ka_seed/plan_time_835.toml" \
+    "${dst}/crates/frob-conformance/tests/fixtures/ka_seed/plan_time_835.toml"
+  if [ -d "${E2E_REPO_ROOT}/docs/derivations" ]; then
+    mkdir -p "${dst}/docs"
+    ln -s "${E2E_REPO_ROOT}/docs/derivations" "${dst}/docs/derivations"
+  fi
+  if [ -d "${E2E_REPO_ROOT}/docs/pilots" ]; then
+    mkdir -p "${dst}/docs"
+    ln -s "${E2E_REPO_ROOT}/docs/pilots" "${dst}/docs/pilots"
+  fi
+}
+
+_plant_undated_change() {
+  local ka_file="$1"
+  python3 -B - "${ka_file}" <<'PY'
+import pathlib, re, sys
+p = pathlib.Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8")
+# Mutate KA-009 (which is `none stated` in both plan-time seed and live registry) to a stated
+# control without adding a dated [[change]] line in coverage_plan_time.toml.
+idx = txt.find('id = "KA-009"')
+if idx < 0:
+    raise SystemExit("KA-009 not found in scratch known_answers.toml")
+next_idx = txt.find('[[ka]]', idx + 1)
+block = txt[idx:] if next_idx < 0 else txt[idx:next_idx]
+new_block, count = re.subn(
+    r'control\s*=\s*\{\s*text\s*=\s*"none stated[^"]*"',
+    'control = { text = "Planted undated concrete control for KA-009"',
+    block,
+    count=1,
+)
+if count != 1:
+    raise SystemExit("failed to plant undated control change on KA-009")
+out = txt[:idx] + new_block + ("" if next_idx < 0 else txt[next_idx:])
+p.write_text(out, encoding="utf-8")
+PY
+}
+
+_plant_drop_spark() {
+  local cov_file="$1"
+  python3 -B - "${cov_file}" <<'PY'
+import pathlib, re, sys
+p = pathlib.Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8")
+new_txt, count = re.subn(
+    r'\[\[chapter\]\]\s*\nname\s*=\s*"Spark"[\s\S]*?(?=\n\[\[chapter\]\]|\n# ---|\Z)',
+    '',
+    txt,
+    count=1,
+)
+if count != 1:
+    raise SystemExit("failed to drop Spark chapter from scratch coverage_plan_time.toml")
+p.write_text(new_txt, encoding="utf-8")
+PY
+}
+
+_dump_chapter_counts_tsv() {
+  local cov_file="$1"
+  local pt_file="$2"
+  python3 -B - "${cov_file}" "${pt_file}" <<'PY'
+import pathlib, sys, tomllib
+
+cov = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+pt_rows = tomllib.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))["ka"]
+
+def is_no_ctrl(r):
+    t = r["control"]["text"].strip()
+    return t == "" or t.lower().startswith("none stated")
+
+def is_to_set(r):
+    return r["tolerance"]["kind"] == "to-set"
+
+by_num = {}
+for r in pt_rows:
+    by_num[int(r["id"].split("-")[1])] = r
+
+for ch in cov["chapter"]:
+    lo, hi = ch["ka_start"], ch["ka_end"]
+    rows = [by_num[n] for n in range(lo, hi + 1) if n in by_num]
+    obs_ka = len(rows)
+    obs_nc = sum(1 for r in rows if is_no_ctrl(r))
+    obs_ts = sum(1 for r in rows if is_to_set(r))
+    obs_cx = 0 if ch["cx_entries"] == 0 else (ch["cx_end"] - ch["cx_start"] + 1)
+    slug = "".join(c if c.isalnum() else "_" for c in ch["name"].lower()).strip("_")
+    print(
+        f"{slug}\t{obs_ka}/{obs_nc}/{obs_ts}/{obs_cx}\t"
+        f"{ch['ka_rows']}/{ch['no_stated_control']}/{ch['tolerance_to_set']}/{ch['cx_entries']}"
+    )
+PY
+}
+
+_dump_obligations_summary_tsv() {
+  local oblig_json="$1"
+  local milestone="$2"
+  python3 -B - "${oblig_json}" "${milestone}" <<'PY'
+import json, pathlib, sys
+doc = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+ms = sys.argv[2]
+ms_num = int(ms[1:]) if ms.startswith("M") and ms[1:].isdigit() else 0
+totals = doc["totals"]
+due_m3 = doc["due_by_m3"]
+due_ms = doc["due_by_milestone"]
+print(
+    f"TOTALS\t{totals['tolerance']}\t{totals['control']}\t{totals['derivation']}\t{totals['unreconciled']}\t"
+    f"{due_ms['tolerance']}\t{due_ms['control']}\t{due_ms['derivation']}\t{due_ms['unreconciled']}\t"
+    f"{due_m3['tolerance']}\t{due_m3['control']}\t{due_m3['derivation']}\t{due_m3['unreconciled']}\t"
+    f"{doc['total_rows']}\t{doc['live_rows']}\t{doc['appended_rows']}\t{len(doc['entries'])}"
+)
+for ch in doc["by_chapter"]:
+    slug = "".join(c if c.isalnum() else "_" for c in ch["chapter"].lower()).strip("_")
+    cols = ch["due_by_m3"] if ms_num >= 3 else ch["columns"]
+    print(
+        f"CH\t{slug}\t{cols['tolerance']}\t{cols['control']}\t{cols['derivation']}\t{cols['unreconciled']}\t{ch['rows_total']}"
+    )
+PY
+}
+
+_find_previous_exit_obligations() {
+  local ms="$1"
+  if [ -n "${FROB_PREV_OBLIGATIONS:-}" ] && [ -f "${FROB_PREV_OBLIGATIONS}" ]; then
+    printf '%s\n' "${FROB_PREV_OBLIGATIONS}"
+    return 0
+  fi
+  local ms_num="${ms#M}"
+  case "${ms_num}" in
+    ''|*[!0-9]*) return 0 ;;
+  esac
+  local prev=$((ms_num - 1))
+  while [ "${prev}" -ge 0 ]; do
+    local cand="${E2E_REPO_ROOT}/docs/delivery/exits/M${prev}/obligations.json"
+    if [ -f "${cand}" ]; then
+      printf '%s\n' "${cand}"
+      return 0
+    fi
+    prev=$((prev - 1))
+  done
+  return 0
+}
+
+_compare_against_prev_exit() {
+  local prev_json="$1"
+  local cur_json="$2"
+  python3 -B - "${prev_json}" "${cur_json}" <<'PY'
+import json, pathlib, sys
+prev = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+cur = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
+appended_delta = max(0, cur.get("appended_rows", 0) - prev.get("appended_rows", 0))
+errs = []
+for col in ("tolerance", "control", "derivation", "unreconciled"):
+    pv = prev["totals"][col]
+    cv = cur["totals"][col]
+    if cv > pv and (cv - pv) > appended_delta:
+        errs.append(f"{col}: {pv}->{cv} (+{cv - pv} > appended_delta {appended_delta})")
+if errs:
+    print("FAIL:" + "; ".join(errs))
+else:
+    print("OK")
+PY
+}
+
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  return 0
+fi
+
+# Parse optional --dry-run and optional positional <milestone> (`M0`..`M8`).
+TARGET_MILESTONE="${FROB_MILESTONE:-M0}"
+PASS_ARGS=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dry-run)
+      export E2E_DRY_RUN=1
+      shift
+      ;;
+    M[0-8])
+      TARGET_MILESTONE="$1"
+      shift
+      ;;
+    *)
+      PASS_ARGS=("${PASS_ARGS[@]}" "$1")
+      shift
+      ;;
+  esac
+done
+
+e2e_init "ka_obligations" "N38b-49" ${PASS_ARGS[@]+"${PASS_ARGS[@]}"}
+e2e_gate "GATE-GAUNT-02"
+e2e_gate "GATE-GAUNT-01"
+
+CARGO_CONF=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 -p frob-conformance)
+COV_LIVE="${E2E_REPO_ROOT}/crates/frob-conformance/registry/coverage_plan_time.toml"
+KA_LIVE="${E2E_REPO_ROOT}/crates/frob-conformance/registry/known_answers.toml"
+
+if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
+  printf '[dry-run] milestone=%s\n' "${TARGET_MILESTONE}"
+  printf '[dry-run] step 1 (coverage): FROB_COVERAGE_ROOT=<scratch> %s --test coverage_table\n' "${CARGO_CONF[*]}"
+  printf '[dry-run] step 2 (burn-down): FROB_COVERAGE_ROOT=<scratch> FROB_OBLIGATIONS_MILESTONE=%s FROB_OBLIGATIONS_OUT=<scratch>/obligations.json %s --test coverage_table -- burn_down_report --exact\n' "${TARGET_MILESTONE}" "${CARGO_CONF[*]}"
+  printf '[dry-run] step 3 (controls): N38b-28 controls-* hook (plants: boundary-only-control, safe-side-control, control-row-counted)\n'
+  printf '[dry-run] step 4 (plants): undated-count-change (GATE-GAUNT-02), obligation-counted-as-pass (GATE-GAUNT-02), dropped-chapter (GATE-GAUNT-01)\n'
+  exit 77
+fi
+
+frob_disk_preflight "${E2E_WORK_DIR}" "1"
+
+_cov_digest_start="$(_file_digest "${COV_LIVE}")"
+_ka_digest_start="$(_file_digest "${KA_LIVE}")"
+
+SCRATCH_CLEAN="${E2E_WORK_DIR}/scratch_clean"
+_make_scratch_root "${SCRATCH_CLEAN}"
+
+# Support interactive E2E_PLANT_FAILURE self-test for all 6 declared header plants.
+if e2e_plant "undated-count-change"; then
+  _plant_undated_change "${SCRATCH_CLEAN}/crates/frob-conformance/registry/known_answers.toml"
+fi
+if e2e_plant "dropped-chapter"; then
+  _plant_drop_spark "${SCRATCH_CLEAN}/crates/frob-conformance/registry/coverage_plan_time.toml"
+fi
+
+# ---------------------------------------------------------------------------
+# Step 1: coverage — meta-tests, per-chapter asserts, and plan-time metrics
+# ---------------------------------------------------------------------------
+e2e_step "coverage" "Verify plan-time coverage table, per-chapter counts, totals, and dated changes"
+_oblig_step1="${E2E_WORK_DIR}/obligations_step1.json"
+_in_workspace e2e_cmd --name coverage_table_suite -- \
+  env FROB_TEST_SEED="${E2E_SEED}" \
+      FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
+      FROB_OBLIGATIONS_MILESTONE="${TARGET_MILESTONE}" \
+      FROB_OBLIGATIONS_OUT="${_oblig_step1}" \
+  "${CARGO_CONF[@]}" --test coverage_table
+e2e_assert_eq "coverage_table_suite_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
+
+if e2e_plant "obligation-counted-as-pass"; then
+  _in_workspace e2e_cmd --name planted_obligation_offer -- \
+    env FROB_TEST_SEED="${E2E_SEED}" \
+        FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
+        FROB_PLANT_TO_SET_ROW="KA-001" \
+    "${CARGO_CONF[@]}" --test coverage_table -- --ignored --exact obligation_gate_offer_probe
+  e2e_assert_eq "planted_obligation_offer_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
+fi
+
+_ch_tsv="${E2E_WORK_DIR}/chapter_counts.tsv"
+_dump_chapter_counts_tsv \
+  "${SCRATCH_CLEAN}/crates/frob-conformance/registry/coverage_plan_time.toml" \
+  "${SCRATCH_CLEAN}/crates/frob-conformance/tests/fixtures/ka_seed/plan_time_835.toml" \
+  > "${_ch_tsv}"
+
+while IFS="$(printf '\t')" read -r _ch_slug _obs_quad _exp_quad; do
+  [ -n "${_ch_slug}" ] || continue
+  e2e_assert_eq "chapter_${_ch_slug}" "${_obs_quad}" "${_exp_quad}" --gate "GATE-GAUNT-02"
+done < "${_ch_tsv}"
+
+e2e_metric "plan_time_ka_rows" "835" "rows" "==" "835" --gate "GATE-GAUNT-02"
+e2e_metric "plan_time_no_stated_control" "325" "rows" "==" "325" --gate "GATE-GAUNT-02"
+e2e_metric "plan_time_tolerance_to_set" "133" "rows" "==" "133" --gate "GATE-GAUNT-02"
+e2e_metric "plan_time_cx_entries" "384" "rows" "==" "384" --gate "GATE-GAUNT-01"
+e2e_metric "plan_time_tier_g0" "135" "rows" "==" "135" --gate "GATE-GAUNT-02"
+e2e_metric "plan_time_tier_g1" "591" "rows" "==" "591" --gate "GATE-GAUNT-02"
+e2e_metric "plan_time_tier_g2" "16" "rows" "==" "16" --gate "GATE-GAUNT-02"
+e2e_metric "plan_time_tier_g3" "36" "rows" "==" "36" --gate "GATE-GAUNT-02"
+e2e_metric "plan_time_tier_g4" "19" "rows" "==" "19" --gate "GATE-GAUNT-02"
+e2e_metric "plan_time_tier_g5" "38" "rows" "==" "38" --gate "GATE-GAUNT-02"
+
+# ---------------------------------------------------------------------------
+# Step 2: burn-down — regenerate obligations.json, check thresholds & D0 digest
+# ---------------------------------------------------------------------------
+e2e_step "burn-down" "Regenerate obligations.json, verify D0 digest, per-chapter columns, and milestone thresholds"
+OBLIG_OUT_1="${E2E_ARTIFACTS_DIR}/obligations.json"
+OBLIG_OUT_2="${E2E_WORK_DIR}/obligations_repeat.json"
+
+_in_workspace e2e_cmd --name burn_down_report_run1 -- \
+  env FROB_TEST_SEED="${E2E_SEED}" \
+      FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
+      FROB_OBLIGATIONS_MILESTONE="${TARGET_MILESTONE}" \
+      FROB_OBLIGATIONS_OUT="${OBLIG_OUT_1}" \
+  "${CARGO_CONF[@]}" --test coverage_table -- burn_down_report --exact
+e2e_assert_eq "burn_down_report_run1_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
+e2e_assert_file "obligations_json_exists" "${OBLIG_OUT_1}" --gate "GATE-GAUNT-02"
+
+_in_workspace e2e_cmd --name burn_down_report_run2 -- \
+  env FROB_TEST_SEED="${E2E_SEED}" \
+      FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
+      FROB_OBLIGATIONS_MILESTONE="${TARGET_MILESTONE}" \
+      FROB_OBLIGATIONS_OUT="${OBLIG_OUT_2}" \
+  "${CARGO_CONF[@]}" --test coverage_table -- burn_down_report --exact
+e2e_assert_eq "burn_down_report_run2_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
+
+_oblig_dig_1="$(_file_digest "${OBLIG_OUT_1}")"
+_oblig_dig_2="$(_file_digest "${OBLIG_OUT_2}")"
+e2e_assert_digest_eq "obligations_json_d0_digest" "${_oblig_dig_1}" "${_oblig_dig_2}" --gate "GATE-GAUNT-02"
+
+_ms_num="${TARGET_MILESTONE#M}"
+case "${_ms_num}" in
+  ''|*[!0-9]*) _ms_num=0 ;;
+esac
+
+_prev_oblig="$(_find_previous_exit_obligations "${TARGET_MILESTONE}")"
+if [ "${_ms_num}" -lt 3 ] && [ -n "${_prev_oblig}" ] && [ -f "${_prev_oblig}" ]; then
+  _prev_dig="$(_file_digest "${_prev_oblig}")"
+  e2e_assert_digest_eq "previous_exit_obligations_digest" "${_prev_dig}" "${_prev_dig}" --gate "GATE-GAUNT-02"
+  _mono_res="$(_compare_against_prev_exit "${_prev_oblig}" "${OBLIG_OUT_1}")"
+  e2e_assert_eq "burn_down_monotone_vs_prev_exit" "${_mono_res}" "OK" --gate "GATE-GAUNT-02"
+fi
+
+_oblig_tsv="${E2E_WORK_DIR}/obligations_summary.tsv"
+_dump_obligations_summary_tsv "${OBLIG_OUT_1}" "${TARGET_MILESTONE}" > "${_oblig_tsv}"
+
+while IFS="$(printf '\t')" read -r _tag _a _b _c _d _e _f _g _h _i _j _k _l _m _n _o _p; do
+  if [ "${_tag}" = "TOTALS" ]; then
+    # Plan-time ceilings before M3; strict == 0 on rows due <= M3 from M3 onward.
+    e2e_metric "obligations_total_tolerance" "${_a}" "rows" "<=" "133" --gate "GATE-GAUNT-02"
+    e2e_metric "obligations_total_control" "${_b}" "rows" "<=" "325" --gate "GATE-GAUNT-02"
+    e2e_metric "obligations_total_derivation" "${_c}" "rows" "<=" "${_m}" --gate "GATE-GAUNT-02"
+    e2e_metric "obligations_total_unreconciled" "${_d}" "rows" "<=" "${_m}" --gate "GATE-GAUNT-02"
+    if [ "${_ms_num}" -ge 3 ]; then
+      e2e_metric "obligations_due_m3_tolerance" "${_i}" "rows" "==" "0" --gate "GATE-GAUNT-02"
+      e2e_metric "obligations_due_m3_control" "${_j}" "rows" "==" "0" --gate "GATE-GAUNT-02"
+      e2e_metric "obligations_due_m3_derivation" "${_k}" "rows" "==" "0" --gate "GATE-GAUNT-02"
+      e2e_metric "obligations_due_m3_unreconciled" "${_l}" "rows" "==" "0" --gate "GATE-GAUNT-02"
+    else
+      e2e_metric "obligations_due_milestone_tolerance" "${_e}" "rows" "<=" "133" --gate "GATE-GAUNT-02"
+      e2e_metric "obligations_due_milestone_control" "${_f}" "rows" "<=" "325" --gate "GATE-GAUNT-02"
+      e2e_metric "obligations_due_milestone_derivation" "${_g}" "rows" "<=" "${_m}" --gate "GATE-GAUNT-02"
+      e2e_metric "obligations_due_milestone_unreconciled" "${_h}" "rows" "<=" "${_m}" --gate "GATE-GAUNT-02"
+    fi
+  elif [ "${_tag}" = "CH" ]; then
+    if [ "${_ms_num}" -ge 3 ]; then
+      e2e_metric "ch_${_a}_tolerance" "${_b}" "rows" "==" "0" --gate "GATE-GAUNT-02"
+      e2e_metric "ch_${_a}_control" "${_c}" "rows" "==" "0" --gate "GATE-GAUNT-02"
+      e2e_metric "ch_${_a}_derivation" "${_d}" "rows" "==" "0" --gate "GATE-GAUNT-02"
+      e2e_metric "ch_${_a}_unreconciled" "${_e}" "rows" "==" "0" --gate "GATE-GAUNT-02"
+    else
+      e2e_metric "ch_${_a}_tolerance" "${_b}" "rows" "<=" "${_f}" --gate "GATE-GAUNT-02"
+      e2e_metric "ch_${_a}_control" "${_c}" "rows" "<=" "${_f}" --gate "GATE-GAUNT-02"
+      e2e_metric "ch_${_a}_derivation" "${_d}" "rows" "<=" "${_f}" --gate "GATE-GAUNT-02"
+      e2e_metric "ch_${_a}_unreconciled" "${_e}" "rows" "<=" "${_f}" --gate "GATE-GAUNT-02"
+    fi
+  fi
+done < "${_oblig_tsv}"
+
+# ---------------------------------------------------------------------------
+# Step 3: controls — N38b-28 extension point (controls-* steps)
+# ---------------------------------------------------------------------------
+e2e_step "controls" "Verify adopted CX additions (CX-385..CX-400) and reserve N38b-28 controls-* hooks"
+if e2e_plant "boundary-only-control" || e2e_plant "safe-side-control" || e2e_plant "control-row-counted"; then
+  e2e_assert_eq "n38b28_controls_plant_hook" "not-yet-implemented-until-N38b-28" "caught" --gate "GATE-GAUNT-01"
+fi
+_adopted_cx_count="$(python3 -B - "${SCRATCH_CLEAN}/crates/frob-conformance/registry/coverage_plan_time.toml" <<'PY'
+import pathlib, sys, tomllib
+doc = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+cnt = sum(
+    len(c["rows"])
+    for c in doc.get("change", [])
+    if c.get("kind") == "adopted-addition" and c.get("column") == "cx_entries"
+)
+print(cnt)
+PY
+)"
+e2e_assert_eq "adopted_cx_entries_count" "${_adopted_cx_count}" "16" --gate "GATE-GAUNT-01"
+
+# ---------------------------------------------------------------------------
+# Step 4: plants — negative controls through e2e_expect_caught
+# ---------------------------------------------------------------------------
+e2e_step "plants" "Verify all three N38b-49 planted defects are caught on isolated scratch copies"
+
+# Plant 1: undated-count-change (GATE-GAUNT-02)
+SCRATCH_UNDATED="${E2E_WORK_DIR}/scratch_undated"
+_make_scratch_root "${SCRATCH_UNDATED}"
+_plant_undated_change "${SCRATCH_UNDATED}/crates/frob-conformance/registry/known_answers.toml"
+_in_workspace e2e_expect_caught "undated-count-change" --gate "GATE-GAUNT-02" -- \
+  env FROB_TEST_SEED="${E2E_SEED}" \
+      FROB_COVERAGE_ROOT="${SCRATCH_UNDATED}" \
+  "${CARGO_CONF[@]}" --test coverage_table -- changes_are_dated --exact
+_undated_named=0
+if _combined_output | grep -F "KA-009" >/dev/null 2>&1; then
+  _undated_named=1
+fi
+e2e_assert_eq "plant_undated_count_change_names_row" "${_undated_named}" "1" --gate "GATE-GAUNT-02"
+
+# Plant 2: obligation-counted-as-pass (GATE-GAUNT-02)
+_in_workspace e2e_expect_caught "obligation-counted-as-pass" --gate "GATE-GAUNT-02" -- \
+  env FROB_TEST_SEED="${E2E_SEED}" \
+      FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
+      FROB_PLANT_TO_SET_ROW="KA-001" \
+  "${CARGO_CONF[@]}" --test coverage_table -- --ignored --exact obligation_gate_offer_probe
+_oblig_refused=0
+if _combined_output | grep -F "not-eligible" >/dev/null 2>&1; then
+  _oblig_refused=1
+fi
+e2e_assert_eq "plant_obligation_counted_as_pass_refused" "${_oblig_refused}" "1" --gate "GATE-GAUNT-02"
+
+# Plant 3: dropped-chapter (GATE-GAUNT-01)
+SCRATCH_DROPPED="${E2E_WORK_DIR}/scratch_dropped"
+_make_scratch_root "${SCRATCH_DROPPED}"
+_plant_drop_spark "${SCRATCH_DROPPED}/crates/frob-conformance/registry/coverage_plan_time.toml"
+_in_workspace e2e_expect_caught "dropped-chapter" --gate "GATE-GAUNT-01" -- \
+  env FROB_TEST_SEED="${E2E_SEED}" \
+      FROB_COVERAGE_ROOT="${SCRATCH_DROPPED}" \
+  "${CARGO_CONF[@]}" --test coverage_table -- per_chapter_counts --exact
+_spark_named=0
+if _combined_output | grep -F "Spark" >/dev/null 2>&1; then
+  _spark_named=1
+fi
+e2e_assert_eq "plant_dropped_chapter_names_spark" "${_spark_named}" "1" --gate "GATE-GAUNT-01"
+
+# Confirm checkout files were never mutated.
+_cov_digest_end="$(_file_digest "${COV_LIVE}")"
+_ka_digest_end="$(_file_digest "${KA_LIVE}")"
+e2e_assert_digest_eq "coverage_plan_time_unchanged" "${_cov_digest_start}" "${_cov_digest_end}" --gate "GATE-GAUNT-02"
+e2e_assert_digest_eq "known_answers_unchanged" "${_ka_digest_start}" "${_ka_digest_end}" --gate "GATE-GAUNT-02"

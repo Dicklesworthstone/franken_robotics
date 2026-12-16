@@ -16,23 +16,27 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_conformance::bets::{
     BETS_REGISTRY_PATH, BetRegister, EXPECTED_DUE_COUNTS, GATES_REGISTRY_PATH, GatePartRecord,
     GateSnapshot, GateStatus, render_readme_bets_table, status_report,
 };
+use frob_conformance::controls::CONTROLS_PATH;
 use frob_conformance::exit::{
-    ExitQueryOptions, ExitVerdict, query_exit_in_memory, render_json, render_markdown,
-    validate_exit_report_json,
+    ExitQueryError, ExitQueryOptions, ExitVerdict, query_exit_in_memory, query_exit_tree,
+    render_json, render_markdown, validate_exit_report_json,
 };
 use frob_conformance::register::bets::{
     BetDecisionContext, BetGateCitation, REASON_BET_DECIDER_NOT_LISTED, REASON_BET_HELD_ON_NOT_RUN,
     REASON_BET_README_DRIFT, REASON_FAILED_BET_UNDECIDED, audit_declared_bet_status, bet_status,
     build_reverse_index, check_all_identifiers_resolve, check_base_bet_invariants,
     check_bet_citation, check_no_bet_table_in_gates_toml, check_readme_bets_table,
-    due_counts_by_milestone, evaluate_bets_for_exit,
+    due_counts_by_milestone, evaluate_bets_for_exit, snapshot_from_register,
 };
+use frob_conformance::register::milestones::MILESTONES_PATH;
 use frob_conformance::register::row::Status;
 use frob_conformance::register::validate::{Register, parse_register_bytes};
 use frob_core::testkit::registry::Controls;
@@ -491,4 +495,140 @@ impl BlockingBetExt for frob_conformance::exit::BlockingItem {
     fn bet_id_matches(&self, bet_id: &str) -> bool {
         self.gate_id == bet_id
     }
+}
+
+static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn scratch_fixture_dir(label: &str) -> PathBuf {
+    let base = env::var_os("BIG_SCRATCH")
+        .or_else(|| env::var_os("TMPDIR"))
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = base
+        .join("frob-bets-register-tests")
+        .join(format!("{label}-{}-{nanos}-{seq}", std::process::id()));
+    fs::create_dir_all(&dir).expect("create isolated fixture dir");
+    dir
+}
+
+fn copy_live_exit_registries(src_root: &Path, dst_root: &Path) {
+    for rel in [
+        GATES_REGISTRY_PATH,
+        MILESTONES_PATH,
+        CONTROLS_PATH,
+        BETS_REGISTRY_PATH,
+    ] {
+        let dst = dst_root.join(rel);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).expect("create fixture parent dir");
+        }
+        fs::copy(src_root.join(rel), &dst).expect("copy live registry into isolated fixture");
+    }
+}
+
+#[test]
+fn query_exit_tree_readme_check_good_malformed_and_missing() {
+    let root = repo_root();
+    let (bets, register, snap, _) = load_live();
+
+    // 1. Isolated fixture with live registries and generated valid M1 README table.
+    let tmp = scratch_fixture_dir("readme_wiring");
+    copy_live_exit_registries(&root, &tmp);
+
+    let gates_snap = snapshot_from_register(&register, "M1");
+    let ctx = BetDecisionContext::from_register(&register, "M1", Some(&tmp), None, BTreeMap::new());
+    let sec = evaluate_bets_for_exit(&bets, &register, &gates_snap, &ctx, "M1", &[], None, true);
+    let rep_m1 = status_report(&bets, &gates_snap, Some("M1"), Some(&sec.all_exit_states));
+    let table_md = render_readme_bets_table(&rep_m1, true);
+    let rep_m1_disk = status_report(&bets, &snap, Some("M1"), Some(&sec.all_exit_states));
+    assert_eq!(
+        table_md,
+        render_readme_bets_table(&rep_m1_disk, true),
+        "snapshot_from_register and GateSnapshot::from_bytes must produce identical README tables"
+    );
+
+    let valid_readme =
+        format!("# Isolated Fixture README\n\n<!-- bets:begin -->\n{table_md}<!-- bets:end -->\n");
+    fs::write(tmp.join("README.md"), valid_readme.as_bytes()).expect("write valid README.md");
+
+    let rep_good = query_exit_tree(&tmp, "M1", &ExitQueryOptions::default())
+        .expect("query_exit_tree M1 with valid generated README");
+    let good_bets = rep_good
+        .bets
+        .as_ref()
+        .expect("Bets section loaded from live bets.toml");
+    assert!(
+        !good_bets
+            .findings
+            .iter()
+            .any(|f| f.reason == REASON_BET_README_DRIFT),
+        "valid generated README must have zero bet-readme-drift findings, got: {:?}",
+        good_bets.findings
+    );
+    assert!(
+        !rep_good.has_blocking_reason(REASON_BET_README_DRIFT),
+        "valid generated README must not block with bet-readme-drift, got: {:?}",
+        rep_good.blocking
+    );
+
+    // 2. Edit ONLY the opening delimiter (`<!-- bets:begin -->` -> `<!-- bets:begn -->`):
+    //    query_exit_tree with default options MUST still pass the malformed README to check (d)
+    //    and block with `bet-readme-drift` rather than silently skipping the check.
+    let malformed_readme = valid_readme.replacen("<!-- bets:begin -->", "<!-- bets:begn -->", 1);
+    assert_ne!(malformed_readme, valid_readme);
+    fs::write(tmp.join("README.md"), malformed_readme.as_bytes())
+        .expect("write malformed opening-delimiter README.md");
+
+    let rep_malformed = query_exit_tree(&tmp, "M1", &ExitQueryOptions::default())
+        .expect("query_exit_tree M1 with malformed README returns blocking ExitReport");
+    assert_eq!(rep_malformed.verdict, ExitVerdict::NotReady);
+    let malformed_bets = rep_malformed
+        .bets
+        .as_ref()
+        .expect("Bets section present on malformed README run");
+    assert!(
+        malformed_bets
+            .findings
+            .iter()
+            .any(|f| f.bet_id == "README.md" && f.reason == REASON_BET_README_DRIFT),
+        "malformed opening delimiter must emit bet-readme-drift in bets.findings, got: {:?}",
+        malformed_bets.findings
+    );
+    assert!(
+        rep_malformed
+            .blocking
+            .iter()
+            .any(|b| b.gate_id == "README.md" && b.reason == REASON_BET_README_DRIFT),
+        "malformed opening delimiter must block exit with bet-readme-drift, got: {:?}",
+        rep_malformed.blocking
+    );
+
+    // 3. README with no bets markers at all must likewise block with `bet-readme-drift`.
+    fs::write(tmp.join("README.md"), "# Fixture without bets block\n")
+        .expect("write markerless README.md");
+    let rep_no_markers = query_exit_tree(&tmp, "M1", &ExitQueryOptions::default())
+        .expect("query_exit_tree M1 with markerless README returns blocking ExitReport");
+    assert_eq!(rep_no_markers.verdict, ExitVerdict::NotReady);
+    assert!(
+        rep_no_markers
+            .blocking
+            .iter()
+            .any(|b| b.gate_id == "README.md" && b.reason == REASON_BET_README_DRIFT),
+        "markerless README must block exit with bet-readme-drift, got: {:?}",
+        rep_no_markers.blocking
+    );
+
+    // 4. Isolated fixture with live bets.toml and unavailable README.md must fail explicitly at M1+.
+    let tmp_missing = scratch_fixture_dir("readme_missing");
+    copy_live_exit_registries(&root, &tmp_missing);
+    let err = query_exit_tree(&tmp_missing, "M1", &ExitQueryOptions::default())
+        .expect_err("query_exit_tree M1 with live bets.toml and missing README.md must fail");
+    assert!(
+        matches!(err, ExitQueryError::Io(ref msg) if msg.contains("README.md")),
+        "missing README.md with live bets.toml must return ExitQueryError::Io naming README.md, got: {err:?}"
+    );
 }

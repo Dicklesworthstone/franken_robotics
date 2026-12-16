@@ -1532,16 +1532,18 @@ pub fn query_exit_tree(
         effective_opts.bets = loaded_bets.as_ref();
         effective_opts.check_bet_ledgers = true;
     }
-    if effective_opts.readme_bets_text.is_none()
+    if effective_opts.bets.is_some()
+        && effective_opts.readme_bets_text.is_none()
         && parse_milestone_ord(milestone_str).is_some_and(|o| o >= 1)
     {
         let readme_path = root.join("README.md");
-        if readme_path.is_file()
-            && let Ok(txt) = fs::read_to_string(&readme_path)
-            && txt.contains(crate::bets::README_BETS_BEGIN)
-        {
-            effective_opts.readme_bets_text = Some(txt);
-        }
+        let txt = fs::read_to_string(&readme_path).map_err(|e| {
+            ExitQueryError::Io(format!(
+                "read `{}` required for `{milestone_str}` bets check (d) with live bet register: {e}",
+                readme_path.display()
+            ))
+        })?;
+        effective_opts.readme_bets_text = Some(txt);
     }
 
     query_exit_in_memory(

@@ -221,14 +221,18 @@ PY
 _reset_gate_test_acct_row() {
   local gates_file="$1"
   python3 -B - "${gates_file}" <<'PY'
-import pathlib, re, sys
+import pathlib, re, sys, tomllib
 
 p = pathlib.Path(sys.argv[1])
 text = p.read_text(encoding="utf-8")
-blocks = re.split(r"(?m)(?=^\[\[gate\]\]\s*$)", text)
+# Split at every top-level table header except [[gate.*]] / [gate.*] so a trailing
+# [[amendment]] / [[fallback_exit]] / [[shared_fixture]] block is never swallowed into
+# the last [[gate]] block after record_gate re-serializes gates.toml.
+blocks = re.split(r"(?m)(?=^(?:\[\[(?!gate\.)[^\]]+\]\]|\[(?!\[|gate\.)[^\]]+\])\s*$)", text)
 found = False
 for i, blk in enumerate(blocks):
-    if 'id = "GATE-TEST-ACCT"' in blk:
+    if blk.startswith("[[gate]]") and 'id = "GATE-TEST-ACCT"' in blk:
+        assert "[[amendment]]" not in blk, "GATE-TEST-ACCT block leaked into [[amendment]]"
         blk = re.sub(r'(?m)^status\s*=\s*"[^"]*"', 'status = "not-run"', blk)
         blk = re.sub(r'(?m)^measured\s*=\s*"[^"]*"', 'measured = ""', blk)
         blk = re.sub(r'(?m)^evidence\s*=\s*\[[^\]]*\]', 'evidence = []', blk)
@@ -239,7 +243,9 @@ for i, blk in enumerate(blocks):
         found = True
         break
 assert found, "GATE-TEST-ACCT block not found in scratch gates.toml"
-p.write_text("".join(blocks), encoding="utf-8")
+updated = "".join(blocks)
+tomllib.loads(updated)
+p.write_text(updated, encoding="utf-8")
 PY
 }
 
@@ -248,16 +254,17 @@ _apply_handwritten_pass_plant() {
   local fresh_session="${2:-session:e2e-fresh}"
   local impl_session="${3:-session:e2e-impl}"
   python3 -B - "${gates_file}" "${fresh_session}" "${impl_session}" <<'PY'
-import pathlib, re, sys
+import pathlib, re, sys, tomllib
 
 p = pathlib.Path(sys.argv[1])
 fresh = sys.argv[2]
 impl = sys.argv[3]
 text = p.read_text(encoding="utf-8")
-blocks = re.split(r"(?m)(?=^\[\[gate\]\]\s*$)", text)
+blocks = re.split(r"(?m)(?=^(?:\[\[(?!gate\.)[^\]]+\]\]|\[(?!\[|gate\.)[^\]]+\])\s*$)", text)
 found = False
 for i, blk in enumerate(blocks):
-    if 'id = "GATE-TEST-ACCT"' in blk:
+    if blk.startswith("[[gate]]") and 'id = "GATE-TEST-ACCT"' in blk:
+        assert "[[amendment]]" not in blk, "GATE-TEST-ACCT block leaked into [[amendment]]"
         blk = re.sub(r'(?m)^status\s*=\s*"[^"]*"', 'status = "pass"', blk, count=1)
         blk = re.sub(r'(?m)^measured\s*=\s*"[^"]*"', 'measured = "hand-written-pass"', blk, count=1)
         blk = re.sub(
@@ -270,7 +277,9 @@ for i, blk in enumerate(blocks):
         found = True
         break
 assert found, "GATE-TEST-ACCT block not found in scratch gates.toml"
-p.write_text("".join(blocks), encoding="utf-8")
+updated = "".join(blocks)
+tomllib.loads(updated)
+p.write_text(updated, encoding="utf-8")
 PY
 }
 
@@ -471,7 +480,7 @@ CLONE="${E2E_WORK_DIR}/scratch_clone"
 e2e_step "start" "Log checkout registries/gates.toml digest and prepare clean scratch clone"
 e2e_assert_file "checkout_gates_exists" "${CHECKOUT_GATES}" --gate "GATE-GAUNT-10"
 CHECKOUT_DIGEST_BEFORE="$(_hash_blake3_or_sha256 "${CHECKOUT_GATES}")"
-e2e_metric "checkout_gates_digest_before" "${CHECKOUT_DIGEST_BEFORE}" "hash" --gate "GATE-GAUNT-10"
+e2e_metric "checkout_gates_digest_before" "${CHECKOUT_DIGEST_BEFORE}" "hash" --observe
 
 _prepare_scratch_clone "${E2E_REPO_ROOT}" "${CLONE}" "${SESSION_IMPL}"
 e2e_assert_file "clone_gates_exists" "${CLONE}/registries/gates.toml" --gate "GATE-GAUNT-10"
@@ -546,6 +555,7 @@ e2e_assert_eq "record_fresh_session" "${_rec_sess}" "${SESSION_FRESH}" --gate "G
 # ---------------------------------------------------------------------------
 e2e_step "views" "Regenerate scratch views and verify README equals fresh generation (clause 1)"
 _in_workspace e2e_cmd --name "check_generated_write" --expect-exit "0" -- \
+  env -u FROB_MILESTONE \
   "${CARGO_RUN_XTASK[@]}" check-generated --root "${CLONE}" --json --write
 e2e_assert_json "check_generated_write_ok" "/ok" "true" --gate "GATE-GAUNT-10"
 
@@ -555,6 +565,7 @@ _in_workspace e2e_cmd --name "views_equal_check" --expect-exit "0" -- \
 e2e_assert_eq "views_equal_check_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
 
 _in_workspace e2e_cmd --name "check_generated_verify" --expect-exit "0" -- \
+  env -u FROB_MILESTONE \
   "${CARGO_RUN_XTASK[@]}" check-generated --root "${CLONE}" --json
 e2e_assert_json "check_generated_verify_ok" "/ok" "true" --gate "GATE-GAUNT-10"
 e2e_metric "views_equal" "1" "bool" "==" "1" --gate "GATE-GAUNT-10"
@@ -668,7 +679,7 @@ cp "${E2E_WORK_DIR}/clone_step4_controls.toml" "${CLONE}/crates/frob-conformance
 cp "${E2E_WORK_DIR}/clone_step4_README.md" "${CLONE}/README.md"
 
 EDITED_LINE="$(_apply_edit_readme_plant "${CLONE}/README.md")"
-e2e_metric "readme_edited_line" "${EDITED_LINE}" "line" --gate "GATE-GAUNT-10"
+e2e_metric "readme_edited_line" "${EDITED_LINE}" "line" ">=" "1" --gate "GATE-GAUNT-10"
 
 _in_workspace e2e_expect_caught "edit-readme-views" --gate "GATE-GAUNT-10" --nc "NC-0562" -- \
   env FROB_TEST_SEED="${E2E_SEED}" FROB_CONFORMANCE_ROOT="${CLONE}" \
@@ -681,6 +692,7 @@ if [ "${E2E_LAST_EXIT}" -ne 0 ] \
 fi
 
 _in_workspace e2e_expect_caught "edit-readme-xtask" --gate "GATE-GAUNT-10" --nc "NC-0562" -- \
+  env -u FROB_MILESTONE \
   "${CARGO_RUN_XTASK[@]}" check-generated --root "${CLONE}" --json
 _s7_xtask_caught=0
 if [ "${E2E_LAST_EXIT}" -eq 2 ] \

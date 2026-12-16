@@ -251,6 +251,7 @@ fn readme_status_block_marker_edge_cases_rejected() {
 
 #[test]
 #[ignore = "E2E CLI helper invoked by scripts/e2e/status_accounting.sh"]
+#[allow(clippy::print_stdout)]
 fn e2e_check_views() {
     let root = workspace_root();
     match check_committed_views_equal(&root) {
@@ -268,6 +269,7 @@ fn e2e_check_views() {
 
 #[test]
 #[ignore = "E2E CLI helper invoked by scripts/e2e/status_accounting.sh"]
+#[allow(clippy::print_stdout)]
 fn e2e_validate_register() {
     let root = workspace_root();
     let raw = fs::read(root.join(GATES_PATH)).expect("read registries/gates.toml");
@@ -307,6 +309,7 @@ fn e2e_validate_register() {
 
 #[test]
 #[ignore = "E2E CLI helper invoked by scripts/e2e/status_accounting.sh step 6"]
+#[allow(clippy::print_stdout)]
 fn e2e_produce_missed_receipt() {
     let root = workspace_root();
     let receipts_dir = env::var_os("FROB_GAUNTLET_RECEIPTS_DIR")

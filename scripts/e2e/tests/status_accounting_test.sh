@@ -154,5 +154,101 @@ case "${ED_LINE}" in
     ;;
 esac
 
+# Regression 1: _reset_gate_test_acct_row and _apply_handwritten_pass_plant must NOT strip
+# `commit` or corrupt trailing [[amendment]] blocks when GATE-TEST-ACCT is the last [[gate]].
+AMEND_GATES="${WORK_DIR}/reordered_gates.toml"
+cat > "${AMEND_GATES}" <<'EOF'
+schema = "frob.gates/1"
+
+[[gate]]
+id = "GATE-TEST-ACCT"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "clm:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+section = "38.15"
+threshold = "weakest-input class never raised above Estimated"
+milestone = "M0"
+tier = ["G0:host"]
+controls = ["NC-9901", "NC-9902"]
+
+[[gate.part]]
+milestone = "M0"
+status = "pass"
+measured = "weakest-input meet = Estimated"
+evidence = ["receipts/gates/abcd.json"]
+receipt = "abcd"
+commit = "11111111"
+recorded = { date = "2026-11-25", session = "session:e2e-fresh", implemented_by = "session:e2e-impl" }
+
+[[amendment]]
+id = "AMD-0001"
+date = "2026-11-24"
+commit = "deadbeef"
+reason = "preserve trailing amendment fields"
+EOF
+
+_reset_gate_test_acct_row "${AMEND_GATES}"
+_amend_ok="$(python3 -B - "${AMEND_GATES}" <<'PY'
+import pathlib, sys, tomllib
+doc = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+g = doc["gate"][0]
+p = g["part"][0]
+a = doc["amendment"][0]
+assert p["status"] == "not-run" and p["measured"] == "" and "commit" not in p and "receipt" not in p
+assert a["id"] == "AMD-0001" and a["commit"] == "deadbeef", f"amendment corrupted: {a}"
+print("OK")
+PY
+)"
+if [ "${_amend_ok}" = "OK" ]; then
+  pass "_reset_gate_test_acct_row preserves trailing [[amendment]] commit field"
+else
+  fail "_reset_gate_test_acct_row corrupted trailing [[amendment]]: ${_amend_ok}"
+fi
+
+_apply_handwritten_pass_plant "${AMEND_GATES}" "session:e2e-fresh" "session:e2e-impl"
+_amend_ok2="$(python3 -B - "${AMEND_GATES}" <<'PY'
+import pathlib, sys, tomllib
+doc = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+p = doc["gate"][0]["part"][0]
+a = doc["amendment"][0]
+assert p["status"] == "pass" and p["measured"] == "hand-written-pass"
+assert a["id"] == "AMD-0001" and a["commit"] == "deadbeef", f"amendment corrupted: {a}"
+print("OK")
+PY
+)"
+if [ "${_amend_ok2}" = "OK" ]; then
+  pass "_apply_handwritten_pass_plant preserves trailing [[amendment]] commit field"
+else
+  fail "_apply_handwritten_pass_plant corrupted trailing [[amendment]]: ${_amend_ok2}"
+fi
+
+# Regression 2: every --gate e2e_metric must carry a threshold operator (prevents [metric-no-threshold])
+_bad_metrics="$(python3 -B - "${TARGET}" <<'PY'
+import pathlib, re, sys
+bad = []
+for lineno, line in enumerate(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines(), 1):
+    s = line.strip()
+    if s.startswith("#") or "e2e_metric " not in s or "--gate" not in s:
+        continue
+    if not re.search(r'"(==|<=|>=|<|>)"', s):
+        bad.append(f"{lineno}: {s}")
+print("\n".join(bad))
+PY
+)"
+if [ -z "${_bad_metrics}" ]; then
+  pass "every --gate e2e_metric carries an explicit threshold operator"
+else
+  fail "unthresholded --gate e2e_metric found: ${_bad_metrics}"
+fi
+
+# Regression 3: check-generated invocations unset FROB_MILESTONE (avoids unrelated N13-REF M0 failure)
+_xtask_count="$(grep -Fc 'CARGO_RUN_XTASK[@]}" check-generated --root' "${TARGET}" || true)"
+_unset_count="$(grep -F -B 1 'CARGO_RUN_XTASK[@]}" check-generated --root' "${TARGET}" | grep -Fc 'env -u FROB_MILESTONE' || true)"
+if [ "${_xtask_count}" -ge 3 ] && [ "${_xtask_count}" -eq "${_unset_count}" ]; then
+  pass "all ${_xtask_count} check-generated invocations unset FROB_MILESTONE"
+else
+  fail "expected all check-generated invocations to use env -u FROB_MILESTONE (xtask=${_xtask_count}, unset=${_unset_count})"
+fi
+
 printf 'Summary: %d passed, %d failed\n' "${PASS}" "${FAIL}"
 [ "${FAIL}" -eq 0 ]

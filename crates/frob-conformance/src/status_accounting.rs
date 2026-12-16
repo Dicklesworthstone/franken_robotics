@@ -920,7 +920,7 @@ pub fn evaluate_fixture_control(ctrl: &Control) -> ControlEval {
         "frob-conformance::status_accounting::no_claim_raise_law" => {
             // Planted-input probe: verify weakest-input meet refuses any claim class above Estimated.
             match check_no_claim_raise_law() {
-                Ok(class) if class == EvidenceClass::Estimated => ControlEval::Failed {
+                Ok(EvidenceClass::Estimated) => ControlEval::Failed {
                     observed:
                         "claim-raise rejected: weakest-input meet stayed Estimated (never raised)"
                             .to_owned(),

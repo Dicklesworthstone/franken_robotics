@@ -5084,6 +5084,14 @@ export class MealWorkcell {
   snapshot() {
     if (!this.batch) return null;
     const b = this.batch;
+    // The batch logs a deposit before the carrier has withdrawn. Recheck
+    // the unheld load's actual support after the release motion finishes.
+    const resting = (cargo: "produce" | "soup-pan" | "pasta-pan", station: "board" | "pass") => {
+      const lot = b.lots[cargo];
+      return lot.at === station && lot.holder === null &&
+        ![...this.releasing.values()].some(r => r.object === cargo) &&
+        this.contacts.supportsResting(cargo, this.stations[station].fixture);
+    };
     return {
       mode: b.mode,
       menu: b.menu,
@@ -5093,11 +5101,11 @@ export class MealWorkcell {
       prepClockOut: b.prepClockOut,
       heatOnlyS: this.heatOnlyS,
       completed: b.history.map((entry) => entry.id),
-      // The batch records the deposit before the carrier has opened its
-      // fingers and backed away. Check support again after withdrawal.
-      boardTrayClear: b.completed.has("board") && b.lots.produce.at === "board" && b.lots.produce.holder === null &&
-        ![...this.releasing.values()].some(r => r.object === "produce") &&
-        this.contacts.supportsResting("produce", this.stations.board.fixture),
+      boardTrayClear: b.completed.has("board") && resting("produce", "board"),
+      passPanClear: {
+        soup: b.completed.has("soup-pass") && !b.soupHeldAtPass && resting("soup-pan", "pass"),
+        pasta: b.completed.has("pasta-pass") && resting("pasta-pan", "pass"),
+      },
       finished: b.finished,
       graspContacts: [...this.contacts.grasp.audit.values()],
       trayGrip: this.trayGripFor(this.options.controller.focal_robot),

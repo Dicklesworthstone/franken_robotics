@@ -57,7 +57,7 @@ List every hand-checkable fixture and known-answer row (`KA-nnn`) with its deriv
 
 State every failure mode, its typed refusal code (`FROB-REF-nnn`), its honest limits, and (where applicable) the `retired_when` observation that withdraws the optimization.
 
-- Failure case: `<degenerate or out-of-domain input>` -> refusal `FROB-REF-000`.
+- Failure case: `<degenerate or out-of-domain input>` -> refusal `FROB-REF-nnn`.
 - Threshold for fallback / kill trigger: `<trigger condition>` TARGET.
 - Retired when: `<observation that withdraws the optimization, or "not applicable (Solid)">`.
 

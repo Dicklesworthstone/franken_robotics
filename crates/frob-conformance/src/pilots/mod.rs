@@ -26,8 +26,10 @@ use std::path::{Path, PathBuf};
 
 use frob_core::canon::{CanonError, Canonical, Value as CanonValue, to_canonical};
 use frob_core::id::hash_blob;
+use frob_core::registry::toml::{self, Value as TomlValue};
 use frob_core::testkit::registry as testkit_registry;
 
+use crate::control_runner::ControlEval;
 use crate::gates_v0::GateRegistry;
 use crate::reasons::HarnessReason;
 
@@ -206,6 +208,88 @@ pub fn fundable_all_at(root: &Path) -> Result<AllPackagesFunding, PilotLoadError
     let gates = GateRegistry::load(root).ok();
     let ws = WorkspacePackages::load(root);
     Ok(fundable_all_in(&reg, gates.as_ref(), Some(root), None, &ws))
+}
+
+/// `GATE-GAUNT-08`'s funding check at `root`: scan the named funded Frontier or Moonshot
+/// work packages against the workspace pilot register. Every one needs a pilot record
+/// with a falsifier, a ceiling, a fallback and a passing result. Target of `NC-0557`.
+pub fn check_funding_eligibility(
+    root: &Path,
+    funded_upper_tier_packages: &[&str],
+) -> Result<GateGaunt08Scan, PilotLoadError> {
+    let reg = load_register(root)?;
+    let gates = GateRegistry::load(root).ok();
+    let ws = WorkspacePackages::load(root);
+    Ok(scan_gate_gaunt_08(
+        &reg,
+        funded_upper_tier_packages,
+        gates.as_ref(),
+        Some(root),
+        None,
+        &ws,
+    ))
+}
+
+/// Negative control `NC-0557` (`fixtures/gauntlet/own_gaunt08_pilots.toml`): mark the
+/// fixture's work package funded (a Frontier or Moonshot package with no pilot record)
+/// and run `scan` over it. The control is caught only when `scan` reports that package
+/// `missing`; a scan that accepts it is a miss, and a malformed fixture or an unreadable
+/// register is stale.
+pub fn evaluate_funding_plant(
+    control_id: &str,
+    fixture_text: &str,
+    scan: impl FnOnce(&[&str]) -> Result<GateGaunt08Scan, PilotLoadError>,
+) -> ControlEval {
+    let stale = |detail: String| ControlEval::Stale { detail };
+    let fixture = match toml::parse(fixture_text.as_bytes()) {
+        Ok(t) => t,
+        Err(e) => return stale(format!("{control_id} fixture parse error: {e}")),
+    };
+    let Some(TomlValue::Table(cases)) = fixture.get("cases") else {
+        return stale(format!("{control_id} fixture has no [cases] table"));
+    };
+    let Some(TomlValue::Table(case)) = cases.get(control_id) else {
+        return stale(format!(
+            "{control_id} fixture has no [cases.{control_id}] table"
+        ));
+    };
+    let field = |key: &str| case.get(key).and_then(TomlValue::as_str).map(str::trim);
+    let (Some(wp), Some(tier), Some(pilot_id)) =
+        (field("work_package"), field("tier"), field("pilot_id"))
+    else {
+        return stale(format!(
+            "{control_id} fixture case needs work_package, tier and pilot_id"
+        ));
+    };
+    if wp.is_empty() || !matches!(tier, "Frontier" | "Moonshot") || !pilot_id.is_empty() {
+        return stale(format!(
+            "{control_id} fixture must plant a funded Frontier or Moonshot package with an empty \
+             pilot_id, got work_package=`{wp}` tier=`{tier}` pilot_id=`{pilot_id}`"
+        ));
+    }
+    let report = match scan(&[wp]) {
+        Ok(r) => r,
+        Err(e) => return stale(format!("{control_id} funding check could not run: {e}")),
+    };
+    let caught: Vec<String> = report
+        .violations
+        .iter()
+        .filter(|v| v.work_package == wp && v.reason == HarnessReason::Missing)
+        .map(|v| format!("{}: {}", v.reason.as_str(), v.detail))
+        .collect();
+    if caught.is_empty() {
+        ControlEval::DidNotFail {
+            detail: format!(
+                "funding check accepted funded {tier} package `{wp}` with no pilot record \
+                 ({} other violation(s))",
+                report.violations.len()
+            ),
+        }
+    } else {
+        ControlEval::Failed {
+            observed: caught.join("\n"),
+        }
+    }
 }
 
 /// Run the completeness check at the active workspace (`pilots::complete`).

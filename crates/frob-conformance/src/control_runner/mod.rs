@@ -1232,6 +1232,11 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
     {
         return crate::tiers::stance::plant(ctrl, &text);
     }
+    if ctrl.target == "frob-conformance::pilots::check_funding_eligibility" {
+        return crate::pilots::evaluate_funding_plant(&ctrl.id, &text, |packages| {
+            crate::pilots::check_funding_eligibility(&config.workspace_root, packages)
+        });
+    }
     if ctrl.target == "frob-conformance::control_runner::run_controls_for_gate" {
         return evaluate_noop_control_plant(ctrl, config, fx_rel, &text);
     }

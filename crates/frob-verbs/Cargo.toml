@@ -37,7 +37,7 @@ conformance = []
 # Planted defects for GATE-TETHER-03 and GATE-TETHER-02 negative controls (N32a-03, NJL-01); never enabled in a build.
 gauntlet-mutations = []
 nc-bare-unknown-verb = ["gauntlet-mutations"]
-nc-second-envelope = ["gauntlet-mutations"]
+nc-second-envelope = ["gauntlet-mutations", "conformance"]
 nc-omit-805 = ["gauntlet-mutations"]
 nc-key-in-required = ["gauntlet-mutations"]
 nc-append-990 = ["gauntlet-mutations"]

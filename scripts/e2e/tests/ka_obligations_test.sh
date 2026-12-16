@@ -333,5 +333,30 @@ else
   fail "M3 open <= M3 row mismatch (got: ${_tsv_m3_open})"
 fi
 
+# 9. _plant_output_proves_catch refuses launch/compile/unrelated failures and accepts authentic catches
+_f_empty="${SCRATCH}/plant_empty.out"
+_f_compile="${SCRATCH}/plant_compile.out"
+_f_unrelated="${SCRATCH}/plant_unrelated.out"
+_f_wrong="${SCRATCH}/plant_wrong.out"
+_f_auth="${SCRATCH}/plant_auth.out"
+: > "${_f_empty}"
+printf 'error[E0432]: unresolved import\n' > "${_f_compile}"
+printf 'test changes_are_dated ... FAILED\nthread panicked at unexpected IO error\n' > "${_f_unrelated}"
+printf 'test changes_are_dated ... FAILED\nunrelated row KA-001\n' > "${_f_wrong}"
+printf 'test changes_are_dated ... FAILED\nundated control change on KA-009\n' > "${_f_auth}"
+
+_proof_ok=1
+if _plant_output_proves_catch 127 "changes_are_dated" "KA-009" "${_f_empty}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "changes_are_dated" "KA-009" "${_f_compile}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "changes_are_dated" "KA-009" "${_f_unrelated}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "changes_are_dated" "KA-009" "${_f_wrong}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 0 "changes_are_dated" "KA-009" "${_f_auth}"; then _proof_ok=0; fi
+if ! _plant_output_proves_catch 101 "changes_are_dated" "KA-009" "${_f_auth}"; then _proof_ok=0; fi
+if [ "${_proof_ok}" -eq 1 ]; then
+  pass "_plant_output_proves_catch refuses exit 127, compile errors, unrelated/wrong panics, and exit 0"
+else
+  fail "_plant_output_proves_catch accepted a bogus failure or rejected an authentic catch"
+fi
+
 printf 'ka_obligations_test.sh: %d passed, %d failed\n' "${PASS}" "${FAIL}"
 [ "${FAIL}" -eq 0 ]

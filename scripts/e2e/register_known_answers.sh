@@ -26,6 +26,46 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
+_combined_output_file() {
+  local dest="$1"
+  : > "${dest}"
+  if [ -n "${E2E_LAST_STDOUT:-}" ] && [ -f "${E2E_LAST_STDOUT}" ]; then
+    cat "${E2E_LAST_STDOUT}" >> "${dest}"
+  fi
+  if [ -n "${E2E_LAST_STDERR:-}" ] && [ -f "${E2E_LAST_STDERR}" ]; then
+    cat "${E2E_LAST_STDERR}" >> "${dest}"
+  fi
+}
+
+_plant_output_proves_catch() {
+  local exit_code="$1" test_fn="$2" expected_diag="$3" out_file="$4"
+  [ "${exit_code}" = "101" ] || return 1
+  [ -f "${out_file}" ] || return 1
+  grep -Fq "test ${test_fn} ... FAILED" "${out_file}" || return 1
+  grep -Fq "${expected_diag}" "${out_file}" || return 1
+  return 0
+}
+
+_verify_plant_catch() {
+  local plant="$1" test_fn="$2" expected_diag="$3" gate="$4" assert_name="$5"
+  local out_file="${E2E_WORK_DIR}/plant_${plant}.combined.out"
+  _combined_output_file "${out_file}"
+  if [ "${E2E_LAST_EXIT}" = "0" ]; then
+    e2e_assert_eq "${assert_name}" "0" "0" --gate "${gate}"
+    exit 0
+  fi
+  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "${test_fn}" "${expected_diag}" "${out_file}"; then
+    e2e_assert_eq "${assert_name}" "rejected:${expected_diag}" "accepted" --gate "${gate}"
+    exit 0
+  fi
+  e2e_assert_eq "harness_driver_execution_error" "exit=${E2E_LAST_EXIT}" "libtest_failure_with_diagnostic" --gate "${gate}"
+  exit 2
+}
+
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  return 0
+fi
+
 MILESTONE="${FROB_MILESTONE:-M0}"
 PASS_ARGS=()
 while [ "$#" -gt 0 ]; do
@@ -101,7 +141,8 @@ export FROB_TEST_SEED="${E2E_SEED:-0}"
 CARGO_TEST=(cargo test --manifest-path "${MANIFEST}" --offline -j 1 --config profile.dev.debug=0 --config profile.test.debug=0 -p frob-conformance)
 
 # ---------------------------------------------------------------------------
-# --verify-plants early-exit arms (before Step 1 while zero asserts have passed)
+# --verify-plants early-exit arms (before Step 1 while zero asserts have passed;
+# require exit 101 + named libtest FAILED + exact diagnostic so exit 127 / compile errors fail with exit 2).
 # ---------------------------------------------------------------------------
 if e2e_plant "off-by-one-278"; then
   e2e_step "plant_off_by_one_278" "Verify planted 278 convergence count fails sum_279"
@@ -114,11 +155,10 @@ mut = txt.replace("(sum 279 convergence rows)", "(sum 278 convergence rows)", 1)
 assert mut != txt, "expected 279 convergence count in KA-854"
 p.write_text(mut, encoding="utf-8")
 PY
-  _in_workspace e2e_cmd --name "plant_off-by-one-278" -- \
+  _in_workspace e2e_cmd --name "plant_off-by-one-278" --expect-exit "0,101" -- \
     env FROB_TEST_SEED=0 FROB_N40_KA_ROOT="${_p_root}" \
     "${CARGO_TEST[@]}" --test register_known_answers -- sum_279 --exact --nocapture || true
-  e2e_assert_eq "off-by-one-278:sum_279_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
-  exit 0
+  _verify_plant_catch "off-by-one-278" "sum_279" "278" "GATE-GAUNT-02" "off-by-one-278:sum_279_rejected"
 fi
 
 if e2e_plant "unbound-m0-row"; then
@@ -128,26 +168,24 @@ if e2e_plant "unbound-m0-row"; then
 import pathlib, sys
 p = pathlib.Path(sys.argv[1])
 txt = p.read_text(encoding="utf-8")
-mut = txt.replace('id = "KA-850"', 'id = "KA-899"', 1)
+mut = txt.replace('id = "KA-850"', 'id = "KA-9999"', 1)
 assert mut != txt, "expected KA-850 in known_answers.toml"
 p.write_text(mut, encoding="utf-8")
 PY
-  _in_workspace e2e_cmd --name "plant_unbound-m0-row" -- \
+  _in_workspace e2e_cmd --name "plant_unbound-m0-row" --expect-exit "0,101" -- \
     env FROB_TEST_SEED=0 FROB_MILESTONE="M0" FROB_N40_KA_ROOT="${_p_root}" \
     "${CARGO_TEST[@]}" --test register_known_answers -- all_rows_pinned --exact --nocapture || true
-  e2e_assert_eq "unbound-m0-row:all_rows_pinned_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
-  exit 0
+  _verify_plant_catch "unbound-m0-row" "all_rows_pinned" "KA-9999" "GATE-GAUNT-02" "unbound-m0-row:all_rows_pinned_rejected"
 fi
 
 if e2e_plant "provisional-tag-leak"; then
   e2e_step "plant_provisional_tag_leak" "Verify leaked provisional tag in derivation fails block_and_tags"
   _p_root="$(_make_scratch_root "plant_provisional_tag_leak")"
   printf '\nLeaked provisional tag R-01 in body.\n' >> "${_p_root}/docs/derivations/gate-register.md"
-  _in_workspace e2e_cmd --name "plant_provisional-tag-leak" -- \
+  _in_workspace e2e_cmd --name "plant_provisional-tag-leak" --expect-exit "0,101" -- \
     env FROB_TEST_SEED=0 FROB_N40_KA_ROOT="${_p_root}" \
     "${CARGO_TEST[@]}" --test register_known_answers -- block_and_tags --exact --nocapture || true
-  e2e_assert_eq "provisional-tag-leak:block_and_tags_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
-  exit 0
+  _verify_plant_catch "provisional-tag-leak" "block_and_tags" "ProvisionalTagPastDue" "GATE-GAUNT-10" "provisional-tag-leak:block_and_tags_rejected"
 fi
 
 # ---------------------------------------------------------------------------

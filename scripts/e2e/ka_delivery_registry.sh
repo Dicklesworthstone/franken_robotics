@@ -37,6 +37,42 @@ _in_workspace() {
   return "${status}"
 }
 
+_combined_output_file() {
+  local dest="$1"
+  : > "${dest}"
+  if [ -n "${E2E_LAST_STDOUT:-}" ] && [ -f "${E2E_LAST_STDOUT}" ]; then
+    cat "${E2E_LAST_STDOUT}" >> "${dest}"
+  fi
+  if [ -n "${E2E_LAST_STDERR:-}" ] && [ -f "${E2E_LAST_STDERR}" ]; then
+    cat "${E2E_LAST_STDERR}" >> "${dest}"
+  fi
+}
+
+_plant_output_proves_catch() {
+  local exit_code="$1" test_fn="$2" expected_diag="$3" out_file="$4"
+  [ "${exit_code}" = "101" ] || return 1
+  [ -f "${out_file}" ] || return 1
+  grep -Fq "test ${test_fn} ... FAILED" "${out_file}" || return 1
+  grep -Fq "${expected_diag}" "${out_file}" || return 1
+  return 0
+}
+
+_verify_plant_catch() {
+  local plant="$1" test_fn="$2" expected_diag="$3" gate="$4" assert_name="$5"
+  local out_file="${E2E_WORK_DIR}/plant_${plant}.combined.out"
+  _combined_output_file "${out_file}"
+  if [ "${E2E_LAST_EXIT}" = "0" ]; then
+    e2e_assert_eq "${assert_name}" "0" "0" --gate "${gate}"
+    exit 0
+  fi
+  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "${test_fn}" "${expected_diag}" "${out_file}"; then
+    e2e_assert_eq "${assert_name}" "rejected:${expected_diag}" "accepted" --gate "${gate}"
+    exit 0
+  fi
+  e2e_assert_eq "harness_driver_execution_error" "exit=${E2E_LAST_EXIT}" "libtest_failure_with_diagnostic" --gate "${gate}"
+  exit 2
+}
+
 _file_digest() {
   python3 -B - "$1" <<'PY'
 import hashlib, pathlib, sys
@@ -194,17 +230,17 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(frob_target_dir ka-delivery-regis
 
 _ka_digest_start="$(_file_digest "${KA_LIVE}")"
 
-# Early-exit --verify-plants arms (plant-named cmd and assert only, zero unrelated fails)
+# Early-exit --verify-plants arms (plant-named cmd and assert only, zero unrelated fails;
+# require exit 101 + named libtest FAILED + exact diagnostic so exit 127 / compile errors fail with exit 2).
 if e2e_plant "edited-row-value"; then
   e2e_step "plant_edited_row_value" "Mutate KA-884 truth 59 -> 58 in scratch known_answers.toml"
   SCRATCH_P1="${E2E_WORK_DIR}/plant_edited"
   _make_scratch_root "${SCRATCH_P1}"
   _plant_edited_row_value "${SCRATCH_P1}/crates/frob-conformance/registry/known_answers.toml"
-  _in_workspace e2e_cmd --name "plant_edited-row-value" -- \
+  _in_workspace e2e_cmd --name "plant_edited-row-value" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N41_KA_ROOT="${SCRATCH_P1}" \
-    "${CARGO_CONF[@]}" --test known_answers_delivery -- mutated_truth_fails_pin --exact
-  e2e_assert_eq "edited-row-value:mutated_truth_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
-  exit 0
+    "${CARGO_CONF[@]}" --test known_answers_delivery -- mutated_truth_fails_pin --exact --nocapture
+  _verify_plant_catch "edited-row-value" "mutated_truth_fails_pin" "59 rows" "GATE-GAUNT-02" "edited-row-value:mutated_truth_rejected"
 fi
 
 if e2e_plant "private-delivery-file"; then
@@ -212,11 +248,10 @@ if e2e_plant "private-delivery-file"; then
   SCRATCH_P2="${E2E_WORK_DIR}/plant_private"
   _make_scratch_root "${SCRATCH_P2}"
   _plant_private_delivery_file "${SCRATCH_P2}"
-  _in_workspace e2e_cmd --name "plant_private-delivery-file" -- \
+  _in_workspace e2e_cmd --name "plant_private-delivery-file" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N41_KA_ROOT="${SCRATCH_P2}" \
-    "${CARGO_CONF[@]}" --test known_answers_delivery -- forty_rows_load --exact
-  e2e_assert_eq "private-delivery-file:forty_rows_load_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-WS-07"
-  exit 0
+    "${CARGO_CONF[@]}" --test known_answers_delivery -- forty_rows_load --exact --nocapture
+  _verify_plant_catch "private-delivery-file" "forty_rows_load" "KaSecondFile" "GATE-WS-07" "private-delivery-file:forty_rows_load_rejected"
 fi
 
 if e2e_plant "tag-past-due"; then
@@ -224,11 +259,10 @@ if e2e_plant "tag-past-due"; then
   SCRATCH_P3="${E2E_WORK_DIR}/plant_tag"
   _make_scratch_root "${SCRATCH_P3}"
   _plant_tag_past_due "${SCRATCH_P3}"
-  _in_workspace e2e_cmd --name "plant_tag-past-due" -- \
+  _in_workspace e2e_cmd --name "plant_tag-past-due" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N41_KA_ROOT="${SCRATCH_P3}" \
-    "${CARGO_CONF[@]}" --test known_answers_delivery -- tags_mapped_in_table_order --exact
-  e2e_assert_eq "tag-past-due:tags_mapped_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-WS-08"
-  exit 0
+    "${CARGO_CONF[@]}" --test known_answers_delivery -- tags_mapped_in_table_order --exact --nocapture
+  _verify_plant_catch "tag-past-due" "tags_mapped_in_table_order" "ProvisionalTagPastDue" "GATE-WS-08" "tag-past-due:tags_mapped_rejected"
 fi
 
 # ---------------------------------------------------------------------------
@@ -277,21 +311,36 @@ _make_scratch_root "${SCRATCH_EDITED}"
 _plant_edited_row_value "${SCRATCH_EDITED}/crates/frob-conformance/registry/known_answers.toml"
 _in_workspace e2e_expect_caught "edited-row-value" --gate "GATE-GAUNT-02" -- \
   env FROB_TEST_SEED="${E2E_SEED}" FROB_N41_KA_ROOT="${SCRATCH_EDITED}" \
-  "${CARGO_CONF[@]}" --test known_answers_delivery -- mutated_truth_fails_pin --exact
+  "${CARGO_CONF[@]}" --test known_answers_delivery -- mutated_truth_fails_pin --exact --nocapture
+_p1_out="${E2E_WORK_DIR}/step3_edited.combined.out"
+_combined_output_file "${_p1_out}"
+_p1_ok=0
+if _plant_output_proves_catch "${E2E_LAST_EXIT}" "mutated_truth_fails_pin" "59 rows" "${_p1_out}"; then _p1_ok=1; fi
+e2e_assert_eq "step3_edited_row_value_proved" "${_p1_ok}" "1" --gate "GATE-GAUNT-02"
 
 SCRATCH_PRIVATE="${E2E_WORK_DIR}/scratch_private"
 _make_scratch_root "${SCRATCH_PRIVATE}"
 _plant_private_delivery_file "${SCRATCH_PRIVATE}"
 _in_workspace e2e_expect_caught "private-delivery-file" --gate "GATE-WS-07" -- \
   env FROB_TEST_SEED="${E2E_SEED}" FROB_N41_KA_ROOT="${SCRATCH_PRIVATE}" \
-  "${CARGO_CONF[@]}" --test known_answers_delivery -- forty_rows_load --exact
+  "${CARGO_CONF[@]}" --test known_answers_delivery -- forty_rows_load --exact --nocapture
+_p2_out="${E2E_WORK_DIR}/step3_private.combined.out"
+_combined_output_file "${_p2_out}"
+_p2_ok=0
+if _plant_output_proves_catch "${E2E_LAST_EXIT}" "forty_rows_load" "KaSecondFile" "${_p2_out}"; then _p2_ok=1; fi
+e2e_assert_eq "step3_private_delivery_file_proved" "${_p2_ok}" "1" --gate "GATE-WS-07"
 
 SCRATCH_TAG="${E2E_WORK_DIR}/scratch_tag"
 _make_scratch_root "${SCRATCH_TAG}"
 _plant_tag_past_due "${SCRATCH_TAG}"
 _in_workspace e2e_expect_caught "tag-past-due" --gate "GATE-WS-08" -- \
   env FROB_TEST_SEED="${E2E_SEED}" FROB_N41_KA_ROOT="${SCRATCH_TAG}" \
-  "${CARGO_CONF[@]}" --test known_answers_delivery -- tags_mapped_in_table_order --exact
+  "${CARGO_CONF[@]}" --test known_answers_delivery -- tags_mapped_in_table_order --exact --nocapture
+_p3_out="${E2E_WORK_DIR}/step3_tag.combined.out"
+_combined_output_file "${_p3_out}"
+_p3_ok=0
+if _plant_output_proves_catch "${E2E_LAST_EXIT}" "tags_mapped_in_table_order" "ProvisionalTagPastDue" "${_p3_out}"; then _p3_ok=1; fi
+e2e_assert_eq "step3_tag_past_due_proved" "${_p3_ok}" "1" --gate "GATE-WS-08"
 
 _ka_digest_end="$(_file_digest "${KA_LIVE}")"
 e2e_assert_digest_eq "known_answers_unchanged" "${_ka_digest_start}" "${_ka_digest_end}" --gate "GATE-GAUNT-02"

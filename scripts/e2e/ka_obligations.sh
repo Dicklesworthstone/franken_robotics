@@ -45,13 +45,43 @@ _in_workspace() {
   return "${status}"
 }
 
-_combined_output() {
+_combined_output_file() {
+  local dest="$1"
+  : > "${dest}"
   if [ -n "${E2E_LAST_STDOUT:-}" ] && [ -f "${E2E_LAST_STDOUT}" ]; then
-    cat "${E2E_LAST_STDOUT}"
+    cat "${E2E_LAST_STDOUT}" >> "${dest}"
   fi
   if [ -n "${E2E_LAST_STDERR:-}" ] && [ -f "${E2E_LAST_STDERR}" ]; then
-    cat "${E2E_LAST_STDERR}"
+    cat "${E2E_LAST_STDERR}" >> "${dest}"
   fi
+}
+
+# Prove a plant driver failure was an authentic libtest catch (exit 101,
+# named test FAILED, and expected defect diagnostic present) rather than a
+# missing binary (127), compile error, or unrelated panic.
+_plant_output_proves_catch() {
+  local exit_code="$1" test_fn="$2" expected_diag="$3" out_file="$4"
+  [ "${exit_code}" = "101" ] || return 1
+  [ -f "${out_file}" ] || return 1
+  grep -Fq "test ${test_fn} ... FAILED" "${out_file}" || return 1
+  grep -Fq "${expected_diag}" "${out_file}" || return 1
+  return 0
+}
+
+_verify_plant_catch() {
+  local plant="$1" test_fn="$2" expected_diag="$3" gate="$4" assert_name="$5"
+  local out_file="${E2E_WORK_DIR}/plant_${plant}.combined.out"
+  _combined_output_file "${out_file}"
+  if [ "${E2E_LAST_EXIT}" = "0" ]; then
+    e2e_assert_eq "${assert_name}" "0" "0" --gate "${gate}"
+    exit 0
+  fi
+  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "${test_fn}" "${expected_diag}" "${out_file}"; then
+    e2e_assert_eq "${assert_name}" "rejected:${expected_diag}" "accepted" --gate "${gate}"
+    exit 0
+  fi
+  e2e_assert_eq "harness_driver_execution_error" "exit=${E2E_LAST_EXIT}" "libtest_failure_with_diagnostic" --gate "${gate}"
+  exit 2
 }
 
 _file_digest() {
@@ -309,39 +339,36 @@ _make_scratch_root "${SCRATCH_CLEAN}"
 
 # Planted defects (`--verify-plants`): run before Step 1 while zero asserts have passed so
 # each arm mutates the scratch tree, runs only the single check targeting that defect under a
-# plant-named command & assert, and exits cleanly so `_e2e_finish` records exit 1 with zero
-# unrelated failed asserts and clean `frob-e2e lint`.
+# plant-named command & assert, and requires exit 101 + named libtest FAILED + exact defect
+# diagnostic (rejecting missing cargo 127, compile failures, and unrelated panics with exit 2).
 if e2e_plant "undated-count-change"; then
   e2e_step "plant_undated_count_change" "Mutate KA-009 to a stated control without a dated line; changes_are_dated must fail"
   _plant_undated_change "${SCRATCH_CLEAN}/crates/frob-conformance/registry/known_answers.toml"
-  _in_workspace e2e_cmd --name "plant_undated-count-change" -- \
+  _in_workspace e2e_cmd --name "plant_undated-count-change" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" \
         FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
-    "${CARGO_CONF[@]}" --test coverage_table -- changes_are_dated --exact
-  e2e_assert_eq "undated-count-change:changes_are_dated_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
-  exit 0
+    "${CARGO_CONF[@]}" --test coverage_table -- changes_are_dated --exact --nocapture
+  _verify_plant_catch "undated-count-change" "changes_are_dated" "KA-009" "GATE-GAUNT-02" "undated-count-change:changes_are_dated_rejected"
 fi
 
 if e2e_plant "obligation-counted-as-pass"; then
   e2e_step "plant_obligation_counted_as_pass" "Offer a to-set row (KA-001) toward a gate; probe must refuse it as not-eligible"
-  _in_workspace e2e_cmd --name "plant_obligation-counted-as-pass" -- \
+  _in_workspace e2e_cmd --name "plant_obligation-counted-as-pass" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" \
         FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
         FROB_PLANT_TO_SET_ROW="KA-001" \
-    "${CARGO_CONF[@]}" --test coverage_table -- --ignored --exact obligation_gate_offer_probe
-  e2e_assert_eq "obligation-counted-as-pass:gate_offer_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
-  exit 0
+    "${CARGO_CONF[@]}" --test coverage_table -- --ignored --exact --nocapture obligation_gate_offer_probe
+  _verify_plant_catch "obligation-counted-as-pass" "obligation_gate_offer_probe" "not-eligible" "GATE-GAUNT-02" "obligation-counted-as-pass:gate_offer_rejected"
 fi
 
 if e2e_plant "dropped-chapter"; then
   e2e_step "plant_dropped_chapter" "Remove Spark from coverage_plan_time.toml; per_chapter_counts must fail naming Spark"
   _plant_drop_spark "${SCRATCH_CLEAN}/crates/frob-conformance/registry/coverage_plan_time.toml"
-  _in_workspace e2e_cmd --name "plant_dropped-chapter" -- \
+  _in_workspace e2e_cmd --name "plant_dropped-chapter" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" \
         FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
-    "${CARGO_CONF[@]}" --test coverage_table -- per_chapter_counts --exact
-  e2e_assert_eq "dropped-chapter:per_chapter_counts_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
-  exit 0
+    "${CARGO_CONF[@]}" --test coverage_table -- per_chapter_counts --exact --nocapture
+  _verify_plant_catch "dropped-chapter" "per_chapter_counts" "Spark" "GATE-GAUNT-01" "dropped-chapter:per_chapter_counts_rejected"
 fi
 
 # ---------------------------------------------------------------------------
@@ -485,9 +512,11 @@ _plant_undated_change "${SCRATCH_UNDATED}/crates/frob-conformance/registry/known
 _in_workspace e2e_expect_caught "undated-count-change" --gate "GATE-GAUNT-02" -- \
   env FROB_TEST_SEED="${E2E_SEED}" \
       FROB_COVERAGE_ROOT="${SCRATCH_UNDATED}" \
-  "${CARGO_CONF[@]}" --test coverage_table -- changes_are_dated --exact
+  "${CARGO_CONF[@]}" --test coverage_table -- changes_are_dated --exact --nocapture
+_undated_out="${E2E_WORK_DIR}/step4_undated.combined.out"
+_combined_output_file "${_undated_out}"
 _undated_named=0
-if _combined_output | grep -F "KA-009" >/dev/null 2>&1; then
+if _plant_output_proves_catch "${E2E_LAST_EXIT}" "changes_are_dated" "KA-009" "${_undated_out}"; then
   _undated_named=1
 fi
 e2e_assert_eq "plant_undated_count_change_names_row" "${_undated_named}" "1" --gate "GATE-GAUNT-02"
@@ -497,9 +526,11 @@ _in_workspace e2e_expect_caught "obligation-counted-as-pass" --gate "GATE-GAUNT-
   env FROB_TEST_SEED="${E2E_SEED}" \
       FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
       FROB_PLANT_TO_SET_ROW="KA-001" \
-  "${CARGO_CONF[@]}" --test coverage_table -- --ignored --exact obligation_gate_offer_probe
+  "${CARGO_CONF[@]}" --test coverage_table -- --ignored --exact --nocapture obligation_gate_offer_probe
+_oblig_out="${E2E_WORK_DIR}/step4_oblig.combined.out"
+_combined_output_file "${_oblig_out}"
 _oblig_refused=0
-if _combined_output | grep -F "not-eligible" >/dev/null 2>&1; then
+if _plant_output_proves_catch "${E2E_LAST_EXIT}" "obligation_gate_offer_probe" "not-eligible" "${_oblig_out}"; then
   _oblig_refused=1
 fi
 e2e_assert_eq "plant_obligation_counted_as_pass_refused" "${_oblig_refused}" "1" --gate "GATE-GAUNT-02"
@@ -511,9 +542,11 @@ _plant_drop_spark "${SCRATCH_DROPPED}/crates/frob-conformance/registry/coverage_
 _in_workspace e2e_expect_caught "dropped-chapter" --gate "GATE-GAUNT-01" -- \
   env FROB_TEST_SEED="${E2E_SEED}" \
       FROB_COVERAGE_ROOT="${SCRATCH_DROPPED}" \
-  "${CARGO_CONF[@]}" --test coverage_table -- per_chapter_counts --exact
+  "${CARGO_CONF[@]}" --test coverage_table -- per_chapter_counts --exact --nocapture
+_spark_out="${E2E_WORK_DIR}/step4_spark.combined.out"
+_combined_output_file "${_spark_out}"
 _spark_named=0
-if _combined_output | grep -F "Spark" >/dev/null 2>&1; then
+if _plant_output_proves_catch "${E2E_LAST_EXIT}" "per_chapter_counts" "Spark" "${_spark_out}"; then
   _spark_named=1
 fi
 e2e_assert_eq "plant_dropped_chapter_names_spark" "${_spark_named}" "1" --gate "GATE-GAUNT-01"

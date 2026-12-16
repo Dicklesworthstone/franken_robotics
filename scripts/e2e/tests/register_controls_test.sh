@@ -186,17 +186,20 @@ test_plant_catch_proof() (
   f_empty="${tmp_dir}/empty.out"
   f_compile="${tmp_dir}/compile.out"
   f_unrelated="${tmp_dir}/unrelated.out"
+  f_wrong_row="${tmp_dir}/wrong_row.out"
   f_auth="${tmp_dir}/auth.out"
   : > "${f_empty}"
   printf 'error[E0425]: cannot find value in this scope\n' > "${f_compile}"
   printf 'test e2e_n40_cx_verify_and_seed ... FAILED\nthread panicked at unrelated IO error\n' > "${f_unrelated}"
-  printf 'test e2e_n40_cx_verify_and_seed ... FAILED\nvalidate_cx failed: [PlantMissing]\n' > "${f_auth}"
+  printf 'test e2e_n40_cx_verify_and_seed ... FAILED\nvalidate_cx failed: [CxValidationError { id: "CX-999", reason: PlantMissing }]\n' > "${f_wrong_row}"
+  printf 'test e2e_n40_cx_verify_and_seed ... FAILED\nvalidate_cx failed: [CxValidationError { id: "CX-438", reason: PlantMissing }]\n' > "${f_auth}"
 
-  if _plant_output_proves_catch 127 "e2e_n40_cx_verify_and_seed" "PlantMissing" "${f_empty}"; then exit 1; fi
-  if _plant_output_proves_catch 101 "e2e_n40_cx_verify_and_seed" "PlantMissing" "${f_compile}"; then exit 1; fi
-  if _plant_output_proves_catch 101 "e2e_n40_cx_verify_and_seed" "PlantMissing" "${f_unrelated}"; then exit 1; fi
-  if _plant_output_proves_catch 0 "e2e_n40_cx_verify_and_seed" "PlantMissing" "${f_auth}"; then exit 1; fi
-  _plant_output_proves_catch 101 "e2e_n40_cx_verify_and_seed" "PlantMissing" "${f_auth}"
+  if _plant_output_proves_catch 127 "e2e_n40_cx_verify_and_seed" "PlantMissing" "CX-438" "${f_empty}"; then exit 1; fi
+  if _plant_output_proves_catch 101 "e2e_n40_cx_verify_and_seed" "PlantMissing" "CX-438" "${f_compile}"; then exit 1; fi
+  if _plant_output_proves_catch 101 "e2e_n40_cx_verify_and_seed" "PlantMissing" "CX-438" "${f_unrelated}"; then exit 1; fi
+  if _plant_output_proves_catch 101 "e2e_n40_cx_verify_and_seed" "PlantMissing" "CX-438" "${f_wrong_row}"; then exit 1; fi
+  if _plant_output_proves_catch 0 "e2e_n40_cx_verify_and_seed" "PlantMissing" "CX-438" "${f_auth}"; then exit 1; fi
+  _plant_output_proves_catch 101 "e2e_n40_cx_verify_and_seed" "PlantMissing" "CX-438" "${f_auth}"
 )
 check "plant_catch_proves_authentic_libtest_diagnostic" test_plant_catch_proof
 

@@ -525,7 +525,12 @@ fn copy_rel(src_root: &Path, dst_root: &Path, rel: &str) {
 fn populate_exit_and_obligations_tree(dst: &Path) {
     let repo = repo_root();
     let cov = coverage_workspace_root();
-    for rel in [GATES_PATH, MILESTONES_PATH, CONTROLS_PATH] {
+    for rel in [
+        GATES_PATH,
+        MILESTONES_PATH,
+        CONTROLS_PATH,
+        "fixtures/gauntlet/own_gaunt02_known_answers.toml",
+    ] {
         copy_rel(&repo, dst, rel);
     }
     for rel in [
@@ -855,7 +860,7 @@ fn all_controls_runner_surfaces_obligations_error_and_enforces_m3() {
          target = \"frob-conformance::known_answers\"\n\
          defect = \"to-set row offered toward gate\"\n\
          expect = \"not-eligible\"\n\
-         fixture = \"fixtures/gauntlet/own_gaunt02_to_set.toml\"\n\
+         fixture = \"fixtures/gauntlet/own_gaunt02_known_answers.toml\"\n\
          due = \"M0\"\n\
          state = \"runnable\"\n",
         "controls.toml",

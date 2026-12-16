@@ -184,5 +184,29 @@ else
   fail "_plant_tag_past_due failed"
 fi
 
+_f_empty="${SCRATCH}/plant_empty.out"
+_f_compile="${SCRATCH}/plant_compile.out"
+_f_unrelated="${SCRATCH}/plant_unrelated.out"
+_f_wrong="${SCRATCH}/plant_wrong.out"
+_f_auth="${SCRATCH}/plant_auth.out"
+: > "${_f_empty}"
+printf 'error[E0432]: unresolved import\n' > "${_f_compile}"
+printf 'test forty_rows_load ... FAILED\nthread panicked at unexpected IO error\n' > "${_f_unrelated}"
+printf 'test forty_rows_load ... FAILED\nProvisionalTagPastDue\n' > "${_f_wrong}"
+printf 'test forty_rows_load ... FAILED\nKaError { reason: Some(KaSecondFile) }\n' > "${_f_auth}"
+
+_proof_ok=1
+if _plant_output_proves_catch 127 "forty_rows_load" "KaSecondFile" "${_f_empty}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "forty_rows_load" "KaSecondFile" "${_f_compile}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "forty_rows_load" "KaSecondFile" "${_f_unrelated}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "forty_rows_load" "KaSecondFile" "${_f_wrong}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 0 "forty_rows_load" "KaSecondFile" "${_f_auth}"; then _proof_ok=0; fi
+if ! _plant_output_proves_catch 101 "forty_rows_load" "KaSecondFile" "${_f_auth}"; then _proof_ok=0; fi
+if [ "${_proof_ok}" -eq 1 ]; then
+  pass "_plant_output_proves_catch refuses exit 127, compile errors, unrelated/wrong panics, and exit 0"
+else
+  fail "_plant_output_proves_catch accepted a bogus failure or rejected an authentic catch"
+fi
+
 printf 'ka_delivery_registry_test.sh: %d passed, %d failed\n' "${PASS}" "${FAIL}"
 [ "${FAIL}" -eq 0 ]

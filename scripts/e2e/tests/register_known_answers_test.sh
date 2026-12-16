@@ -126,5 +126,28 @@ else
   fail "live N40-KA registry verification failed"
 fi
 
+# Verify _plant_output_proves_catch refuses exit 127, compile errors, unrelated/wrong panics, and exit 0
+# shellcheck source=scripts/e2e/register_known_answers.sh
+source "${E2E_SCRIPT}"
+_SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/frob_n40_ka_selftest.XXXXXX")"
+: > "${_SCRATCH}/empty.out"
+printf 'error[E0432]: unresolved import\n' > "${_SCRATCH}/compile.out"
+printf 'test sum_279 ... FAILED\nthread panicked at unexpected IO error\n' > "${_SCRATCH}/unrelated.out"
+printf 'test sum_279 ... FAILED\nProvisionalTagPastDue\n' > "${_SCRATCH}/wrong.out"
+printf 'test sum_279 ... FAILED\nKA-854 stated convergence sum 278 disagrees with 279\n' > "${_SCRATCH}/auth.out"
+
+_proof_ok=1
+if _plant_output_proves_catch 127 "sum_279" "278" "${_SCRATCH}/empty.out"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "sum_279" "278" "${_SCRATCH}/compile.out"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "sum_279" "278" "${_SCRATCH}/unrelated.out"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "sum_279" "278" "${_SCRATCH}/wrong.out"; then _proof_ok=0; fi
+if _plant_output_proves_catch 0 "sum_279" "278" "${_SCRATCH}/auth.out"; then _proof_ok=0; fi
+if ! _plant_output_proves_catch 101 "sum_279" "278" "${_SCRATCH}/auth.out"; then _proof_ok=0; fi
+if [ "${_proof_ok}" -eq 1 ]; then
+  ok "_plant_output_proves_catch refuses exit 127, compile errors, unrelated/wrong panics, and exit 0"
+else
+  fail "_plant_output_proves_catch accepted a bogus failure or rejected an authentic catch"
+fi
+
 printf 'register_known_answers_test.sh: %d passed, %d failed\n' "${PASS}" "${FAIL}"
 [ "${FAIL}" -eq 0 ]

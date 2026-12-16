@@ -23,9 +23,14 @@ use frob_core::json::{self, Json, Limits};
 use frob_core::registry::toml::{self, Fields, Table, Value};
 use frob_core::testkit::registry::{Control, Controls};
 
+use crate::bets::{BETS_REGISTRY_PATH, BetRegister};
 use crate::control_runner::{CONTROL_HISTORY_PATH, ControlHistoryEntry, parse_history_ndjson};
 use crate::gates_v0::GATES_PATH;
 use crate::pilots::{PILOTS_PATH, PilotRegister, PilotResult, load_register};
+use crate::register::bets::{
+    BetDecisionContext, BetGateCitation, BetsExitSection, evaluate_bets_for_exit,
+    snapshot_from_register,
+};
 use crate::register::kill::{
     AmendmentField, KillDecision, KillDueContext, KillDueStatus, KillMode, KillOutcome, ScopeKind,
     adr_exists, decisions_in_force_at, due_kill_gates, effective_decided_milestone,
@@ -450,6 +455,7 @@ pub struct ExitReport {
     pub capabilities_removed: Vec<CapabilityRemovedEntry>,
     pub unscheduled: Vec<UnscheduledGateEntry>,
     pub blocking: Vec<BlockingItem>,
+    pub bets: Option<BetsExitSection>,
     pub never_failed_controls_count: usize,
     pub never_failed_control_ids: Vec<String>,
     pub shared_close_reasons_count: usize,
@@ -504,6 +510,18 @@ pub struct ExitQueryOptions<'a> {
     /// Optional additional capability-removal / printed-limit entries (e.g., open-question
     /// defaults, failed foundation admissions, written bet consequences; `N40-32`).
     pub capabilities_removed: Vec<CapabilityRemovedEntry>,
+    /// Optional bet register (`N40-31`, loaded automatically by [`query_exit_tree`] when present).
+    pub bets: Option<&'a BetRegister>,
+    /// Optional gate-to-bet citations to verify against the generated reverse index (`N40-31` §3(c)).
+    pub bet_citations: Vec<BetGateCitation>,
+    /// Optional README text used for check (d) (`N40-31` §3(d), README bets table currency).
+    pub readme_bets_text: Option<String>,
+    /// Override whether check (d) compares against the 7-column `Exit state` table (`None` ->
+    /// `true` from M1 onward, `false` at M0).
+    pub readme_include_exit_state: Option<bool>,
+    /// Whether identifier resolution check (b) also verifies base bet kill gates against the
+    /// compiled kill ledgers (`true` in [`query_exit_tree`]).
+    pub check_bet_ledgers: bool,
 }
 
 /// Compute a permutation-invariant canonical BLAKE3 digest of `register` (D0).
@@ -1337,6 +1355,49 @@ pub fn query_exit_in_memory(
     capabilities_removed.sort();
     capabilities_removed.dedup();
 
+    // Evaluate the "Bets" exit section and checks (a)-(d) when the bet register is provided
+    // (`N40-31` §3 & §4).
+    let bets_section = opts.bets.map(|bet_reg| {
+        let gates_snap = snapshot_from_register(register, exit_ms);
+        let mut variant_map = BTreeMap::new();
+        if let Some(v) = active_variant {
+            for vg in &v.gates {
+                variant_map.insert(vg.gate_id.clone(), vg.reason.clone());
+            }
+        }
+        let bet_ctx = BetDecisionContext::from_register(
+            register,
+            exit_ms,
+            opts.root,
+            opts.live_adrs.clone(),
+            variant_map,
+        );
+        let include_exit_state = opts.readme_include_exit_state.unwrap_or(exit_ord >= 1);
+        let readme_check = opts
+            .readme_bets_text
+            .as_deref()
+            .map(|txt| (txt, include_exit_state));
+        let sec = evaluate_bets_for_exit(
+            bet_reg,
+            register,
+            &gates_snap,
+            &bet_ctx,
+            exit_ms,
+            &opts.bet_citations,
+            readme_check,
+            opts.check_bet_ledgers,
+        );
+        for f in &sec.findings {
+            blocking.push(BlockingItem {
+                gate_id: f.bet_id.clone(),
+                scope: f.gate_id.clone().unwrap_or_default(),
+                reason: f.reason.clone(),
+                detail: f.detail.clone(),
+            });
+        }
+        sec
+    });
+
     // Canonical deterministic sorts across all report collections (D0).
     due_parts.sort_by(|a, b| {
         (
@@ -1395,6 +1456,7 @@ pub fn query_exit_in_memory(
         capabilities_removed,
         unscheduled,
         blocking,
+        bets: bets_section,
         never_failed_controls_count,
         never_failed_control_ids,
         shared_close_reasons_count,
@@ -1447,10 +1509,39 @@ pub fn query_exit_tree(
         None
     };
 
+    let loaded_bets = if opts.bets.is_none() {
+        let bets_path = root.join(BETS_REGISTRY_PATH);
+        if bets_path.is_file() {
+            Some(
+                BetRegister::from_path(&bets_path)
+                    .map_err(|e| ExitQueryError::Parse(e.to_string()))?,
+            )
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let mut effective_opts = opts.clone();
     effective_opts.root = Some(root);
     if effective_opts.exit_commit.is_none() {
         effective_opts.exit_commit = detect_git_head(root);
+    }
+    if effective_opts.bets.is_none() {
+        effective_opts.bets = loaded_bets.as_ref();
+        effective_opts.check_bet_ledgers = true;
+    }
+    if effective_opts.readme_bets_text.is_none()
+        && parse_milestone_ord(milestone_str).is_some_and(|o| o >= 1)
+    {
+        let readme_path = root.join("README.md");
+        if readme_path.is_file()
+            && let Ok(txt) = fs::read_to_string(&readme_path)
+            && txt.contains(crate::bets::README_BETS_BEGIN)
+        {
+            effective_opts.readme_bets_text = Some(txt);
+        }
     }
 
     query_exit_in_memory(

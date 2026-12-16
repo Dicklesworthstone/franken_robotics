@@ -7,6 +7,7 @@
 //! `write.rs` extend them additively with full `GateRow`, `Part`, `Kind`, `Needs`,
 //! cross-file receipt/control/artifact-graph validation, and atomic write-time refusal checks.
 
+pub mod bets;
 pub mod counts;
 pub mod habitat;
 pub mod kill;
@@ -23,6 +24,18 @@ pub mod spark;
 pub mod validate;
 pub mod write;
 
+pub use bets::{
+    BetDecisionContext, BetExitFinding, BetExitRowReport, BetExitState, BetGateCitation,
+    BetsExitSection, KillDecisionSummary, MULTI_KILL_BET_IDS, NEXAR_BET_KILL_IDS,
+    REASON_BET_DANGLING_GATE, REASON_BET_DANGLING_KILL, REASON_BET_DECIDER_NOT_LISTED,
+    REASON_BET_HELD_ON_NOT_RUN, REASON_BET_README_DRIFT, REASON_BET_ROW_IN_GATES_TOML,
+    REASON_FAILED_BET_UNDECIDED, all_ledger_kill_ids, audit_declared_bet_status,
+    base_and_no_kill_summary, bet_status, bet_status_from_register, build_reverse_index,
+    check_all_identifiers_resolve, check_base_bet_invariants, check_bet_citation,
+    check_bet_citations, check_no_bet_table_in_gates_toml, check_readme_bets_table,
+    due_counts_by_milestone, evaluate_bets_for_exit, has_due_deciding_part, is_bet_due_at_exit,
+    snapshot_from_register,
+};
 pub use counts::{
     CountMismatch, CountReport, CountRevision, GATE_COUNTS_PATH, GATE_COUNTS_SCHEMA,
     GateCountsExpectation, PlanInventory,

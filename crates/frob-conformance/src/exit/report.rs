@@ -252,6 +252,73 @@ pub fn render_markdown(report: &ExitReport) -> String {
         out.push('\n');
     }
 
+    // Bets section (`N40-31` §4: due bets, verdicts, exit states, and computed reverse index).
+    if let Some(ref bets) = report.bets {
+        out.push_str("## Bets\n\n");
+        let _ = writeln!(
+            out,
+            "- **Bet register digest:** `{}`",
+            bets.bet_register_digest
+        );
+        let _ = writeln!(
+            out,
+            "- **Due counts (M0..M8):** {}, {}, {}, {}, {}, {}, {}, {}, {}",
+            bets.due_counts[0],
+            bets.due_counts[1],
+            bets.due_counts[2],
+            bets.due_counts[3],
+            bets.due_counts[4],
+            bets.due_counts[5],
+            bets.due_counts[6],
+            bets.due_counts[7],
+            bets.due_counts[8],
+        );
+        out.push('\n');
+        if bets.due_bets.is_empty() {
+            out.push_str("_No bets due at this exit._\n\n");
+        } else {
+            out.push_str("| Bet | Deciding gates | Kill gates | Verdict | Exit state | Blocks |\n");
+            out.push_str("|---|---|---|---|---|---|\n");
+            for b in &bets.due_bets {
+                let decs = b.deciding_gates.join(", ");
+                let kills = if b.kill_gates.is_empty() {
+                    "—".to_owned()
+                } else {
+                    b.kill_gates.join(", ")
+                };
+                let blk = if b.blocks {
+                    b.blocking_reason.as_deref().unwrap_or("yes")
+                } else {
+                    "no"
+                };
+                let _ = writeln!(
+                    out,
+                    "| `{}` | {} | {} | {} | {} | {} |",
+                    md_cell(&b.bet_id),
+                    md_cell(&decs),
+                    md_cell(&kills),
+                    md_cell(&b.verdict_display),
+                    md_cell(&b.exit_state_display),
+                    md_cell(blk),
+                );
+            }
+            out.push('\n');
+        }
+
+        out.push_str("### Gate-to-Bet Reverse Index\n\n");
+        out.push_str("| Gate / Kill gate | Bets |\n");
+        out.push_str("|---|---|\n");
+        for (gate_id, bet_ids) in &bets.reverse_index {
+            let _ = writeln!(
+                out,
+                "| `{}` | {} |",
+                md_cell(gate_id),
+                md_cell(&bet_ids.join(", "))
+            );
+        }
+        out.push('\n');
+    }
+
     // Diagnostics: never-failed controls & shared close reasons (Step 5).
     out.push_str("## Exit Diagnostics\n\n");
     let _ = writeln!(
@@ -583,6 +650,85 @@ pub fn render_json(report: &ExitReport) -> String {
         out.push_str("  ");
     }
     out.push_str("],\n");
+
+    // `bets` (`N40-31` §4)
+    if let Some(ref bets) = report.bets {
+        out.push_str("  \"bets\": {\n");
+        push_json_str(&mut out, 4, "milestone", &bets.milestone, true);
+        push_json_str(
+            &mut out,
+            4,
+            "bet_register_digest",
+            &bets.bet_register_digest,
+            true,
+        );
+        push_json_usize9(&mut out, 4, "due_counts", &bets.due_counts, true);
+        out.push_str("    \"due_bets\": [");
+        if !bets.due_bets.is_empty() {
+            out.push('\n');
+            for (i, b) in bets.due_bets.iter().enumerate() {
+                out.push_str("      {\n");
+                push_json_str(&mut out, 8, "bet_id", &b.bet_id, true);
+                push_json_str(&mut out, 8, "bet_name", &b.bet_name, true);
+                push_json_str_array(&mut out, 8, "deciding_gates", &b.deciding_gates, true);
+                push_json_str_array(&mut out, 8, "kill_gates", &b.kill_gates, true);
+                push_json_str(&mut out, 8, "verdict_kind", &b.verdict_kind, true);
+                push_json_str(&mut out, 8, "verdict_display", &b.verdict_display, true);
+                push_json_str(&mut out, 8, "exit_state", b.exit_state.kind_str(), true);
+                push_json_str(
+                    &mut out,
+                    8,
+                    "exit_state_display",
+                    &b.exit_state_display,
+                    true,
+                );
+                push_json_bool(&mut out, 8, "blocks", b.blocks, true);
+                push_json_opt_str(
+                    &mut out,
+                    8,
+                    "blocking_reason",
+                    b.blocking_reason.as_deref(),
+                    false,
+                );
+                out.push_str("      }");
+                if i + 1 < bets.due_bets.len() {
+                    out.push(',');
+                }
+                out.push('\n');
+            }
+            out.push_str("    ");
+        }
+        out.push_str("],\n");
+        out.push_str("    \"reverse_index\": {");
+        if !bets.reverse_index.is_empty() {
+            out.push('\n');
+            let total = bets.reverse_index.len();
+            for (i, (gid, bids)) in bets.reverse_index.iter().enumerate() {
+                push_json_str_array(&mut out, 6, gid, bids, i + 1 < total);
+            }
+            out.push_str("    ");
+        }
+        out.push_str("},\n");
+        out.push_str("    \"findings\": [");
+        if !bets.findings.is_empty() {
+            out.push('\n');
+            for (i, f) in bets.findings.iter().enumerate() {
+                out.push_str("      {\n");
+                push_json_str(&mut out, 8, "bet_id", &f.bet_id, true);
+                push_json_opt_str(&mut out, 8, "gate_id", f.gate_id.as_deref(), true);
+                push_json_str(&mut out, 8, "reason", &f.reason, true);
+                push_json_str(&mut out, 8, "detail", &f.detail, false);
+                out.push_str("      }");
+                if i + 1 < bets.findings.len() {
+                    out.push(',');
+                }
+                out.push('\n');
+            }
+            out.push_str("    ");
+        }
+        out.push_str("]\n");
+        out.push_str("  },\n");
+    }
 
     // `load_table`
     let lt = &report.load_table;

@@ -3410,6 +3410,78 @@ test("the loaded Optimus retains its opposed grasp through the turn onto the pas
   cell.dispose();
 }, 65_000);
 
+test.each([30, 32])("the P95 cook lowers soup beside the parked pasta pan without trapping the right little finger at %i Hz", async hz => {
+  const {lab, stations, localProps, cell, controller, cadFleet, contacts} = await fittedWorkcell();
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "pass");
+  localProps.update(batch);
+  const id = "chef-line", dt = 1 / hz, packet = controller.snapshot();
+  const job = {id: "soup-pass", worker: id, phase: "deliver", station: "pass", progress: 0} as const;
+  batch.assignments.set(id, job);
+  Object.assign(batch.lots["soup-pan"], {at: "soup", kg: 5.339187949, holder: id});
+  const load = localProps.loadFor(batch, id)!;
+  const nominal = localProps.soupPassPlan(batch, job)!;
+  expect(load.kg).toBeCloseTo(batch.lots["soup-pan"].kg + .82, 8);
+  // Measured Optimus set-down and P95 stance on each clock in the delayed minestrone shift.
+  const at = hz === 30 ? {x: 5.1892353734, y: 13.4006372726, yaw: stations.pass.yaw}
+    : {x: 5.1893518122, y: 13.4007685068, yaw: stations.pass.yaw};
+  const parked: RigidPose = hz === 30 ? {
+    p: [5.727766713001345, 13.922884792041163, .9166037542090069],
+    q: [.0027860203630958313, .0017295204070132963, .7082997049895439, .7059042249210749],
+  } : {
+    p: [5.722452787914196, 13.924199757661324, .9172575141468257],
+    q: [.004915271898426833, .0033694120396464693, .7094924446123835, .7046878445117496],
+  };
+  const nominalPastaX = localProps.cargo.get("pasta-pan")!.position.x;
+  // Extra room beside the right hand must not pull the soup away from its mark.
+  localProps.accept("pasta-pan", planarPose(5.78, parked.p[1], at.yaw, parked.p[2]));
+  localProps.update(batch);
+  expect(localProps.soupPassPlan(batch, job)).toEqual(nominal);
+  localProps.accept("pasta-pan", parked);
+  localProps.update(batch);
+  const adjusted = localProps.soupPassPlan(batch, job)!;
+  expect(adjusted.stancePoint).toEqual(nominal.stancePoint);
+  expect(nominal.target.x - adjusted.target.x).toBeCloseTo(nominalPastaX - parked.p[0], 7);
+  expect(adjusted.leftTarget.distanceTo(adjusted.target)).toBeCloseTo(Math.hypot(.249, .190), 7);
+  const worker = cell["crew"];
+  // Replay a stale aim first. A blocked descent cannot count as support.
+  for (const plan of [nominal, adjusted]) {
+    const dispatch = (seq: number, lift: number) => {
+      const point = (v: Vector3) => ({x: v.x, y: -v.z, z: v.y + lift});
+      worker.dispatch({staff_id: id, preset: "p95", seq, at, goal: at, activity: "prep",
+        gesture: "touch", carry_hand: "both", preserve_work_grip: seq > 1,
+        work_point: point(plan.target), left_work_point: point(plan.leftTarget),
+        load: {id: "soup-pan", mass_kg: load.kg, size_m: load.size_m!}});
+    };
+    dispatch(1, .085);
+    for (let i = 0; i < 2 * hz; ++i) worker.step(dt);
+    const centre = plan.target.clone().lerp(plan.leftTarget, .5);
+    localProps.accept("soup-pan", planarPose(centre.x, -centre.z, at.yaw, stations.pass.work[2] + .089));
+    dispatch(2, -.004);
+    let stop: AgentResolution | undefined;
+    for (let i = 0; i < hz; ++i) {
+      const motion = worker.propose(dt);
+      const pans = localProps.physical(batch, motion).filter(p => p.id === "soup-pan" || p.id === "pasta-pan");
+      contacts.resolve(cadFleet, packet, packet, motion, () => {}, pans, new Map([[id, "soup-pan"]]), dt, []);
+      const step = contacts.last?.agents.get(id);
+      const held = step?.carried["soup-pan"];
+      if (!step || !held) throw new Error("Lost the loaded soup pan during descent");
+      localProps.accept("soup-pan", held);
+      worker.commitFraction(id, step.fraction);
+      expect(localProps.hotPan.atGrip(worker.frames()[0]!)).toBe(true);
+      if (step.fraction < 1) { stop = step; break; }
+    }
+    if (!stop) throw new Error("Descent never reached the neighboring pan or the worktop");
+    const blocked = stop.contacts.some(c => c.b.fixture === "vessel:pasta-pan" && /^pinky_\d+_R$/.test(c.a.link ?? ""));
+    expect(blocked).toBe(plan === nominal);
+    expect(localProps.nearSeat(batch, job)).toBe(plan === adjusted);
+    expect(contacts.supportsPlacement("soup-pan", id, stations.pass.fixture)).toBe(plan === adjusted);
+    expect(contacts.supportsResting("pasta-pan", stations.pass.fixture)).toBe(true);
+    worker.release(id);
+    contacts.reset();
+  }
+  cell.dispose();
+}, 30_000);
+
 test("Optimus sets the full pasta hotel on the steel pass and backs its open hand clear", async () => {
   const {cell, batch, controller, cadFleet, contacts, robot, pan, lot} = await driveLoadedPastaToPass();
   const id = robot.id, table = "fx_preptable_prep_4", position = new Vector3();

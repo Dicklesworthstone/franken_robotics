@@ -17,7 +17,7 @@ import { ServingPan } from "./kitchen/serving_pan";
 import { ServiceContacts } from "./kitchen/meal_contacts";
 import { FRAME_PERIOD_S } from "./kitchen/weighted_camera";
 import { fixedControlFor, GRASP_SURFACE_TOLERANCE_M, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
-import { bodyLinkShapes, poseFromThreeMatrix, solidGap, type ContactPoint, type RestingSupport, type Vec3 } from "./kitchen/spatial_contacts";
+import { bodyLinkShapes, poseFromThreeMatrix, solidGap, type ContactPoint, type RestingSupport, type RigidPose, type Vec3 } from "./kitchen/spatial_contacts";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { addPack } from "./figures/three-kit";
 import type { MovingFixtures } from "./kitchen/meal_contacts";
@@ -392,6 +392,7 @@ const soupCapacity = new ServingPan(props.cargo.get("soup-pan")!);
 const soupAttitude = new Quaternion();
 let minSoupFreeboardKg: number | undefined;
 let maxSoupGripErrorM = 0;
+let parkedPasta: RigidPose | undefined;
 const wristPosition = new Vector3(), wristRotation = new Quaternion(), gripToPan = new Quaternion();
 let trayStance: { x: number; y: number } | undefined;
 let trayReleaseM: number | undefined;
@@ -916,6 +917,12 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       if (rest) trip.support = {node: rest.b.node, normalZ: rest.normal[2], gapM: rest.gap_m};
     }
   }
+  if (values.job === "soup-pass" && batch.completed.has("pasta-pass") && (parkedPasta || batch.lots["soup-pan"].holder)) {
+    const pose = contacts.world.committedPose("pasta-pan")?.root;
+    assert(pose, "The parked pasta pan must remain in the contact world");
+    parkedPasta ??= pose;
+    assert.deepEqual(pose, parkedPasta, `The parked pasta pan moved at tick ${packet.tick}`);
+  }
   for (const trip of trips) {
     if (trip.support) continue;
     for (const actor of contacts.last?.agents.values() ?? []) {
@@ -1258,6 +1265,7 @@ await report(
     emptyTrayReturn: checkEmptyReturn ? emptyReturn : undefined,
     minSoupFreeboardKg,
     maxSoupGripErrorM,
+    parkedPasta,
     hotPanTrips: trips.map(({ first: _first, gripToPan: _gripToPan, pickupChassis: _pickupChassis, ...trip }) => trip),
     fixedControls: controls.length ? controls : undefined,
     carriedSoupSpilledKg: final.carriedSoupSpilledKg,
@@ -1292,14 +1300,14 @@ if (values["check-torso-clearance"]) {
   assert(heldTicks > 0, "The replay did not exercise a cook carrying a prop");
 }
 if (values.job) assert(witnessed, "No witnessed completion of " + values.job);
+if (recorder && (values.job === "board" || values.job === "soup-pass")) {
+  const world = recorder.report();
+  assert.equal(world.falls.length, 0, "A robot fell before the carrier cleared the load");
+  assert.equal(world.qpFailures.total, 0, "Controller failed during " + values.job);
+  assert.equal(world.narrowphaseErrors.total, 0, "Contact solver failed during " + values.job);
+  assert(!final.pickupHandoffs.some(h => h.job === values.job), "The assigned carrier must finish " + values.job);
+}
 if (checkBoard) {
-  if (values.job === "board" && recorder) {
-    const world = recorder.report();
-    assert.equal(world.falls.length, 0, "A robot fell before the board hand cleared");
-    assert.equal(world.qpFailures.total, 0, "Controller failed during the board run");
-    assert.equal(world.narrowphaseErrors.total, 0, "Contact solver failed during the board run");
-    assert(!final.pickupHandoffs.some(h => h.job === "board"), "The assigned carrier must finish the board run");
-  }
   assert(boardTrip.opposedAtSink && boardTrip.carriedTicks > 30 && boardTrip.travelM > 2 &&
     boardTrip.support && boardTrip.departureGapM > 0);
   assert.equal(boardTrip.opposedTicks, boardTrip.carriedTicks, "Both pads must oppose the same original bar throughout the carry");
@@ -1357,6 +1365,10 @@ for (const trip of trips) {
   }
   assert(trip.loadedKg > 0 && trip.maxTiltRad < 8 * Math.PI / 180, trip.pan + " must travel loaded and upright");
   if (trip.food === "soup") {
+    if (parkedPasta) {
+      assert(contacts.world.restingSupport("pasta-pan", null, deliveredAt, .002, .88),
+        "The pasta pan must still rest on the pass after the soup hand clears");
+    }
     assert(maxSoupGripErrorM <= 0.015, "An accepted hand left its physical flange before the pan was seated");
     assert(minSoupFreeboardKg !== undefined && minSoupFreeboardKg >= 0, "Stock overtopped the flanges during the hot carry");
     if (!carrier) {

@@ -29,6 +29,7 @@ const material=(hex:number,metalness=0)=>new MeshStandardMaterial({color:hex,rou
 const bowlSteel=material(0xb9c9d0,0.72), tomatoRed=material(0xa94124), green=material(0x588940);
 const ivory=material(0xe9d5a8), yellow=material(0xe7be65), harvest=material(0xe67a27), celery=material(0x9abe68);
 const brushKnobRadiusM=0.025, brushPinchOffsetM=0.053;
+const passAlongM={"soup-pan":-0.502,"pasta-pan":-0.150,"side-pan":0.257};
 function part(parent: Object3D, geometry: Mesh["geometry"], mat: MeshStandardMaterial, x:number,y:number,z:number) {
   const mesh=new Mesh(geometry,mat); mesh.position.set(x,y,z); parent.add(mesh); return mesh;
 }
@@ -626,8 +627,7 @@ export class MealProps {
     }
     if(at==="pass"&&(id==="soup-pan"||id==="pasta-pan"||id==="side-pan")){
       // Leave space between the rolled edges of the full broccoli GN and the half pasta hotel.
-      const along=id==="soup-pan"?-0.502:id==="pasta-pan"?-0.150:0.257;
-      this.place(node,this.stations[at],along,-0.207);
+      this.place(node,this.stations[at],passAlongM[id],-0.207);
       // Present the long broccoli insert with its raised lifting bail away from the ladle working edge.
       if(id==="side-pan")node.rotateY(Math.PI);
       return;
@@ -778,8 +778,22 @@ export class MealProps {
     this.seat(this.seatProbe,"soup-pan",a.station);
     const grips=a.phase==="collect"?this.hotPan.grips():this.hotPan.gripsAt(this.seatProbe.position,this.seatProbe.quaternion);
     const held=batch.lots["soup-pan"].holder===a.worker;
+    const stancePoint=grips.right.clone().lerp(grips.left,0.5);
+    const pasta=this.deposited.get("pasta-pan");
+    if(a.phase==="deliver"&&pasta?.at==="pass"&&!batch.lots["pasta-pan"].holder){
+      // The pasta pan can settle closer than its mark, occupying the space
+      // for the right little finger. Restore the spacing along the counter
+      // with both hands. Keep the approach, depth and support check unchanged.
+      const {work,yaw}=this.stations.pass;
+      const tangent=new Vector3(Math.sin(yaw),0,Math.cos(yaw));
+      const [x,y]=pasta.pose.p;
+      const along=(x-work[0])*tangent.x-(y-work[1])*tangent.z;
+      const shift=Math.min(0,along-passAlongM["pasta-pan"]);
+      grips.right.addScaledVector(tangent,shift);
+      grips.left.addScaledVector(tangent,shift);
+    }
     return {key:"soup-pan/"+a.phase,toolId:"soup-pan" as const,gesture:"touch" as const,held,
-      preserveGripDuringWalk:held,target:grips.right,leftTarget:grips.left,stancePoint:grips.right.clone().lerp(grips.left,0.5)};
+      preserveGripDuringWalk:held,target:grips.right,leftTarget:grips.left,stancePoint};
   }
   /** Stage the pinch one knob radius back, level with the centre of the brush handle. */
   boardBrushEntry() {

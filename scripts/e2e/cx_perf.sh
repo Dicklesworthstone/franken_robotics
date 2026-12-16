@@ -13,8 +13,9 @@
 #                       pass, then fail under `--features gauntlet-mutations,units-without-decimation`)
 #                       and landed CX-383 referee-coverage guard (`referee_cannot_cover_everything`).
 #   4. planted-defects  Verify all four declared registry plants on isolated scratch copies
-#                       through `e2e_expect_caught`: drop-plant, private-field,
-#                       digit-changed (575.7 -> 557.7), and missing-due-test.
+#                       through `e2e_cmd --expect-exit 0,101` + `_plant_output_proves_catch`:
+#                       drop-plant, private-field, digit-changed (575.7 -> 557.7), and
+#                       missing-due-test.
 #   5. summary          Confirm live checkout counterexamples.toml and controls.toml are
 #                       unchanged, emit metrics, and write evidence JSON.
 #
@@ -220,9 +221,9 @@ _in_workspace e2e_cmd --name "clean_cx374_units" --expect-exit "0" -- \
 _clean_rc="${E2E_LAST_EXIT}"
 e2e_assert_eq "clean_cx374_units_pass" "${_clean_rc}" "0" --cx "CX-374" --gate "GATE-SPARK-19"
 
-_in_workspace e2e_expect_caught "units-without-decimation" --cx "CX-374" --gate "GATE-SPARK-19" -- \
+_in_workspace e2e_cmd --name "step3_units-without-decimation" --expect-exit "0,101" -- \
   env FROB_TEST_SEED="${E2E_SEED}" \
-  "${CARGO_CORE[@]}" --features "gauntlet-mutations,units-without-decimation" -- --exact "perf::units::tests::native_world_steps_not_comparable"
+  "${CARGO_CORE[@]}" --features "gauntlet-mutations,units-without-decimation" -- --exact "perf::units::tests::native_world_steps_not_comparable" || true
 _mut_out="${E2E_WORK_DIR}/step3_units_without_decimation.combined.out"
 _combined_output_file "${_mut_out}"
 _mut_auth=0
@@ -251,9 +252,9 @@ for _pdef in \
   IFS='|' read -r _pname _pcx _pgate _preason _prow <<EOF
 ${_pdef}
 EOF
-  _in_workspace e2e_expect_caught "${_pname}" --cx "${_pcx}" --gate "${_pgate}" -- \
+  _in_workspace e2e_cmd --name "step4_${_pname}" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N36_CX_MILESTONE="${TARGET_MILESTONE}" FROB_N36_CX_PLANT="${_pname}" \
-    "${CARGO_CONF[@]}" --test counterexamples_perf -- --ignored --exact --nocapture e2e_n36_cx_verify_and_seed
+    "${CARGO_CONF[@]}" --test counterexamples_perf -- --ignored --exact --nocapture e2e_n36_cx_verify_and_seed || true
   _pout="${E2E_WORK_DIR}/step4_${_pname}.combined.out"
   _combined_output_file "${_pout}"
   _pauth=0

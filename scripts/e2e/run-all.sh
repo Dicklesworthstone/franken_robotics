@@ -366,6 +366,9 @@ run_one_invocation() {
       [ "$FAIL_FAST" = "1" ] && exit 1
     fi
   fi
+  # OVERALL_RC carries the result. Don't let a false --fail-fast test
+  # trigger errexit and silently skip the remaining scripts or plants.
+  return 0
 }
 
 while IFS= read -r row; do

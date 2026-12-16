@@ -282,6 +282,8 @@ e2e_step "redaction_and_canaries" "Verify private/token canaries fail lint, priv
 # transcript without copying the test canary into its own stderr artifact.
 check_canary_lint() {
   local name="$1" log="$2" kind="$3" reason=missing
+  # The child shell expands its own positional parameters.
+  # shellcheck disable=SC2016
   e2e_expect_caught "$name" -- bash -o pipefail -c '
     "$1" lint "$2" 2>&1 | sed -E "s/(FROB-(PRIVATE|TOKEN)-CANARY-)[[:xdigit:]]+/\\1[redacted]/g" >&2
   ' _ "${FROB_E2E_TOOL}" "$log"
@@ -442,6 +444,8 @@ for kind in command caught; do
     driver="$UNRUNNABLE_DRIVER"
     status=126
   fi
+  # Pass the path as an argument to the child, even when it contains spaces.
+  # shellcheck disable=SC2016
   e2e_cmd --name "unavailable_driver_$kind" --expect-exit 2 -- \
     env "E2E_LOGS_ROOT=${INNER_LOGS}" "E2E_SCRATCH_ROOT=${INNER_SCRATCH}" \
     "FROB_E2E_TOOL=${FROB_E2E_TOOL}" E2E_PLANT_FAILURE=boundary bash -c '

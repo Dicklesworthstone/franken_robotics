@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-486 / RC-49, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-486"
+slug = "RC-49"
+plant = "device-only-gate-in-m2"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "add_device_only_gate_m2"
+catching_beads = ["N40-32", "N40-33"]
+catching_test = "rc49_device_only_gate_in_m2_fails_and_names_blocker"
+expected_reason = "device-only-gate-in-m2"
+defect = "A device-only gate added to the M2 due set with no CPU part and no variant listing"
+removed_check = "fallback-exit rehearsal check refusing an unlisted device-only gate that blocks the M2 no-GPU variant"

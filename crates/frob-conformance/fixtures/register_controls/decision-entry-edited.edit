@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-494 / RC-57, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-494"
+slug = "RC-57"
+plant = "decision-entry-edited"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "edit_earlier_kill_decision_in_place"
+catching_beads = ["N40-03"]
+catching_test = "decision_array"
+expected_reason = "decision-entry-edited"
+defect = "A kill row's M3 decision entry edited in place to the M7 outcome instead of a new entry appended"
+removed_check = "append-only kill-decision history check refusing in-place edits of earlier exit decision entries"

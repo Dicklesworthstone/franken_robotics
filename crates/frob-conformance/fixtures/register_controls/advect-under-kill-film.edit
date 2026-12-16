@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-476 / RC-39, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-476"
+slug = "RC-39"
+plant = "advect-under-kill-film"
+due = "M1"
+target_file = "registries/gates.toml"
+operation = "merge_advect_into_kill_film"
+catching_beads = ["N40-24"]
+catching_test = "film_and_advect_are_two"
+expected_reason = "changed-without-amendment"
+defect = "Habitat's advected-film trigger entered under KILL-FILM"
+removed_check = "body-ledger check keeping KILL-FILM (Traction) and KILL-ADVECT (Habitat) distinct"

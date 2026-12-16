@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-480 / RC-43, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-480"
+slug = "RC-43"
+plant = "late-kill-without-decision-point"
+due = "M1"
+target_file = "registries/gates.toml"
+operation = "late_kill_empty_decided"
+catching_beads = ["N40-29"]
+catching_test = "late_kill_takes_neighbour_milestone"
+expected_reason = "kill-missing-decided"
+defect = "A late kill row with an empty decision point"
+removed_check = "late kill-row validator refusing an empty decision point with no resolvable neighbour gate milestone"

@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-470 / RC-33, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-470"
+slug = "RC-33"
+plant = "late-gate-missing-from-exit"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "delete_late_gate_row"
+catching_beads = ["N40-10"]
+catching_test = "late_parts_by_exit"
+expected_reason = "late-gate-count-mismatch"
+defect = "A late gate absent from its exit's report"
+removed_check = "late-subsection gate completeness check refusing omission of any of the 76 late gates from exit reports"

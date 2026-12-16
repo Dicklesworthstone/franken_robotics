@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-496 / RC-59, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-496"
+slug = "RC-59"
+plant = "calendar-copies-default"
+due = "M0"
+target_file = "registries/open.toml"
+operation = "owner_input_copies_different_default"
+catching_beads = ["N40-35"]
+catching_test = "calendar_copies_nothing"
+expected_reason = "calendar-copies-default"
+defect = "An `[[owner_input]]` row carrying a `default` that differs from its question's `[[open]]` row"
+removed_check = "owner-calendar schema check refusing duplicated or conflicting `default` text on [[owner_input]] rows"

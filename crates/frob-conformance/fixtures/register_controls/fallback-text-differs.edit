@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-448 / RC-11, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-448"
+slug = "RC-11"
+plant = "fallback-text-differs"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "kill_fallback_text_mutated"
+catching_beads = ["N40-03"]
+catching_test = "fallback_form_verbatim"
+expected_reason = "changed-without-amendment"
+defect = "A fallback text differing from the amendment replay"
+removed_check = "rule 2 replay check requiring fallback text to match the seeded row and dated amendments"

@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-489 / RC-52, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-489"
+slug = "RC-52"
+plant = "decided-by-silence"
+due = "M0"
+target_file = "registries/open.toml"
+operation = "question_past_deadline_no_adr"
+catching_beads = ["N40-35"]
+catching_test = "owner_row_closes_by_owner_adr"
+expected_reason = "decided-by-silence"
+defect = "A question past its deadline with no ADR and work proceeding on the generous answer"
+removed_check = "owner-input calendar check refusing work that relies on an unanswered question past its deadline"

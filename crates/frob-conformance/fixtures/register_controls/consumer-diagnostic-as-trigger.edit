@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-469 / RC-32, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-469"
+slug = "RC-32"
+plant = "consumer-diagnostic-as-trigger"
+due = "M1"
+target_file = "crates/frob-conformance/registry/resolved_discrepancies.toml"
+operation = "consumer_ess_as_trigger"
+catching_beads = ["N40-09"]
+catching_test = "owner_matches_register"
+expected_reason = "consumer-trigger-override"
+defect = "A consumer declaration turning the effective-sample-size diagnostic of KILL-DR into a trigger"
+removed_check = "register-chapter lint refusing consumer restatements that promote a diagnostic into a kill trigger"

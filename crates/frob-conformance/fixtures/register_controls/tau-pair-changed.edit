@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-464 / RC-27, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-464"
+slug = "RC-27"
+plant = "tau-pair-changed"
+due = "M2"
+target_file = "registries/gates.toml"
+operation = "change_tau_pair_06_03"
+catching_beads = ["N40-08"]
+catching_test = "tau_pair_invariant"
+expected_reason = "tau-pair-mismatch"
+defect = "The pair (0.6, 0.3) entered for a rule that depends on τ"
+removed_check = "related-threshold check enforcing the single canonical (0.7, 0.5) tau pair everywhere"

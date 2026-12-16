@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-463 / RC-26, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-463"
+slug = "RC-26"
+plant = "port-balance-bound-loosened"
+due = "M2"
+target_file = "registries/gates.toml"
+operation = "loosen_sinew02_bound"
+catching_beads = ["N40-08"]
+catching_test = "related_threshold_tighter_preserved"
+expected_reason = "related-threshold-relaxed"
+defect = "GATE-SINEW-02's bound changed to 10⁻³"
+removed_check = "related-threshold check refusing relaxation of GATE-SINEW-02's tighter bound to the wider ledger bound"

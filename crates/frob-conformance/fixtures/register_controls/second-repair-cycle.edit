@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-493 / RC-56, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-493"
+slug = "RC-56"
+plant = "second-repair-cycle"
+due = "M1"
+target_file = "registries/gates.toml"
+operation = "second_repair_without_deferred_adr"
+catching_beads = ["N40-37"]
+catching_test = "second_repair_cycle_requires_deferred_adr"
+expected_reason = "second-repair-cycle"
+defect = "A second repair cycle with no `deferred` ADR"
+removed_check = "kill-lifecycle check refusing a second repair cycle without a recorded `deferred` decision ADR"

@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-478 / RC-41, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-478"
+slug = "RC-41"
+plant = "false-cert-kind-in-service"
+due = "M1"
+target_file = "registries/gates.toml"
+operation = "false_cert_leaves_kind_in_service"
+catching_beads = ["N40-26"]
+catching_test = "falsecert_procedure"
+expected_reason = "false-cert-kind-in-service"
+defect = "A false certificate recorded and its proof kind left in service"
+removed_check = "KILL-AUGUR-FALSECERT procedure check refusing a proof kind left InService after a false certificate"

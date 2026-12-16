@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-506 / RC-69, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-506"
+slug = "RC-69"
+plant = "second-entry-without-reading"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "kill_shortgrad_duplicate_m6_entry"
+catching_beads = ["N40-03"]
+catching_test = "second_reading_named_final"
+expected_reason = "decision-entry-duplicate"
+defect = "Two decision entries for one scope at one exit (KILL-SHORTGRAD at M6), the second with no `reading`"
+removed_check = "N40-03 duplicate-reading check refusing two decision entries for one scope and exit with the same or absent `reading`"

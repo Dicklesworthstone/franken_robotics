@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-453 / RC-16, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-453"
+slug = "RC-16"
+plant = "shared-close-reason"
+due = "M0"
+target_file = "receipts/exits/close_log.jsonl"
+operation = "duplicate_close_reason"
+catching_beads = ["N40-05"]
+catching_test = "shared_close_reason_refused"
+expected_reason = "shared-reason"
+defect = "Two bead logs with byte-equal close reasons"
+removed_check = "close-audit check flagging byte-equal or template-identical close reasons across beads"

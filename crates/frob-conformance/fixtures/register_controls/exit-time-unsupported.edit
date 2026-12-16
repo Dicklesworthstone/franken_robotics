@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-458 / RC-21, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-458"
+slug = "RC-21"
+plant = "exit-time-unsupported"
+due = "M0"
+target_file = "registries/milestones.toml"
+operation = "unsupported_exit_timestamp"
+catching_beads = ["N40-06", "N40-11"]
+catching_test = "elapsed_weeks"
+expected_reason = "exit-time-unsupported"
+defect = "An `exited` time the bead logs do not support"
+removed_check = "milestone timestamp check requiring start and exit timestamps to be derived from committed bead logs"

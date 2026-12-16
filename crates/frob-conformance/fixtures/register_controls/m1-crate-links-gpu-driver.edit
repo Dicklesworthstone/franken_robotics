@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-460 / RC-23, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-460"
+slug = "RC-23"
+plant = "m1-crate-links-gpu-driver"
+due = "M0"
+target_file = "registries/siblings.toml"
+operation = "m1_crate_adds_gpu_dep"
+catching_beads = ["N40-07"]
+catching_test = "firewall_report_matches_fixture"
+expected_reason = "firewall-violation"
+defect = "An M1 crate linking a GPU driver package"
+removed_check = "milestone dependency firewall check refusing GPU driver crates on M1 CPU-only targets"

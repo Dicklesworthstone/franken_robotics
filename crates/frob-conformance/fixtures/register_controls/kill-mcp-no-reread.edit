@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-498 / RC-61, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-498"
+slug = "RC-61"
+plant = "kill-mcp-no-reread"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "kill_mcp_empty_reread"
+catching_beads = ["N40-04", "N40-27"]
+catching_test = "kill_decisions_sum_113"
+expected_reason = "kill-decisions-sum-mismatch"
+defect = "KILL-MCP entered with `reread = []`"
+removed_check = "exit load table and record-ledger check enforcing KILL-MCP M1 re-read (113 decisions across 112 gates)"

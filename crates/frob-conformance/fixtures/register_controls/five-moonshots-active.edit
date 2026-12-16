@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-456 / RC-19, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-456"
+slug = "RC-19"
+plant = "five-moonshots-active"
+due = "M0"
+target_file = "registries/milestones.toml"
+operation = "five_active_moonshots"
+catching_beads = ["N40-05"]
+catching_test = "moonshot_cap_four"
+expected_reason = "moonshot-cap-exceeded"
+defect = "Five items active at one commit"
+removed_check = "exit protocol cap check refusing more than four simultaneously active Moonshot items"

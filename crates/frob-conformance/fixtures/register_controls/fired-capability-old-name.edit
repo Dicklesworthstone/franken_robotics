@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-449 / RC-12, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-449"
+slug = "RC-12"
+plant = "fired-capability-old-name"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "fired_kill_keeps_old_name"
+catching_beads = ["N40-03", "N40-37"]
+catching_test = "fallback_named"
+expected_reason = "decision-fallback-form-invalid"
+defect = "A fired gate whose capability still prints under its original name"
+removed_check = "status-view and kill-decision check requiring fired capabilities to print under their fallback name"

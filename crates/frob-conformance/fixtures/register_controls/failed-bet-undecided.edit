@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-485 / RC-48, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-485"
+slug = "RC-48"
+plant = "failed-bet-undecided"
+due = "M1"
+target_file = "crates/frob-conformance/registry/bets.toml"
+operation = "failed_bet_undecided_at_exit"
+catching_beads = ["N40-31"]
+catching_test = "rc48_failed_bet_undecided_blocks_m3_report"
+expected_reason = "failed-bet-undecided"
+defect = "A bet with a failed decider and no decision at its exit"
+removed_check = "exit-report bet check blocking milestone exit when a bet has a failed decider and no recorded decision"

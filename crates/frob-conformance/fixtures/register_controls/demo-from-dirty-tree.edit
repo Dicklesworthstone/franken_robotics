@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-452 / RC-15, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-452"
+slug = "RC-15"
+plant = "demo-from-dirty-tree"
+due = "M0"
+target_file = "receipts/exits/m0_demo.json"
+operation = "dirty_tree_receipt"
+catching_beads = ["N40-05"]
+catching_test = "dirty_tree_demo_refused"
+expected_reason = "receipt-dirty-tree"
+defect = "A demonstration receipt from a tree with uncommitted changes"
+removed_check = "exit protocol check refusing demonstration receipts produced from a dirty worktree"

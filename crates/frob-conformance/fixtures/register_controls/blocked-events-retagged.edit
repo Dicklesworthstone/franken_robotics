@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-473 / RC-36, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-473"
+slug = "RC-36"
+plant = "blocked-events-retagged"
+due = "M1"
+target_file = "receipts/schedule/blocked_events.ndjson"
+operation = "retag_blocked_event_own_work"
+catching_beads = ["N40-11"]
+catching_test = "blocked_events_append_only"
+expected_reason = "blocked-event-retagged"
+defect = "Blocked events retagged from `sibling-primitive-missing` to `own-work`"
+removed_check = "schedule-gate append-only log check refusing retroactive retagging of blocked-event attribution"

@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-501 / RC-64, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-501"
+slug = "RC-64"
+plant = "default-behind-not-run-unnamed"
+due = "M0"
+target_file = "registries/open.toml"
+operation = "defaulted_open_tenfold_4_unnamed"
+catching_beads = ["N40-35"]
+catching_test = "default_behind_not_run_gate_named"
+expected_reason = "open-default-blocks-exit"
+defect = "A scratch M3 exit with GATE-TENFOLD-06 `not-run` and OPEN-TENFOLD-4 `defaulted`, the report naming no question"
+removed_check = "owner-calendar clause (f) check requiring a blocked not-run gate report to name its blocking defaulted question"

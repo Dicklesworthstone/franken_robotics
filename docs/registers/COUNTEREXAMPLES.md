@@ -109,5 +109,75 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-435 | §33.18 | GATE-WS-09 | M0 | — | A value returned by a floating-point bound routine is a bound |
 | CX-436 | §33.18 | GATE-WS-09, GATE-HAB-16 | M2 | — | A ray's hit parameter is a world distance |
 | CX-437 | §34.9 | GATE-WS-05 | M0 | — | A passing build means the JSON library behaves the same everywhere |
+| CX-438 | §40.1 | GATE-GAUNT-10, GATE-GAUNT-01 | M0 | — | Record a pass now and register the control later |
+| CX-439 | §40.1 | GATE-GAUNT-10, GATE-GAUNT-01 | M0 | — | The passing test ran, so the gate passed |
+| CX-440 | §40.1 | GATE-GAUNT-10 | M0 | — | The implementer knows best whether it passed |
+| CX-441 | §40.1 | GATE-GAUNT-10 | M0 | — | Cite the receipt; nobody will follow the link |
+| CX-442 | §40.1 | GATE-GAUNT-10 | M0 | — | The target is what we measured, near enough |
+| CX-443 | §40.1 | GATE-GAUNT-10 | M0 | — | Fix the status table by hand; regeneration is slow |
+| CX-444 | §40.1 | GATE-GAUNT-10 | M0 | — | A gate can be both a known answer and a performance claim |
+| CX-445 | §40.1 | GATE-GAUNT-10 | M0 | — | The mechanism slipped, so the gate's milestone slips with it |
+| CX-446 | §40.1 | GATE-GAUNT-10 | M0 | — | A gate nobody can pass can be left out of the table |
+| CX-447 | §40.1 | GATE-GAUNT-10 | M0 | — | The trigger was a guess; adjust it now that we have data |
+| CX-448 | §40.1 | GATE-GAUNT-10 | M0 | — | The fallback wording can be tidied at decision time |
+| CX-449 | §40.1 | GATE-GAUNT-10 | M0 | — | Keep the capability's name; add a footnote about the fallback |
+| CX-450 | §40.1 | GATE-GAUNT-10 | M0 | — | The decision is obvious; the ADR need not cite numbers |
+| CX-451 | §40.1 | GATE-GAUNT-10 | M0 | — | A gate that is not ready is simply not due |
+| CX-452 | §43.2 | GATE-GAUNT-10 | M0 | — | The demonstration ran on my machine |
+| CX-453 | §43.2 | GATE-GAUNT-10 | M0 | — | Close the remaining beads with the same note |
+| CX-454 | §43.2 | GATE-GAUNT-10 | M0 | — | The risk fired, but it is under control |
+| CX-455 | §43.2 | GATE-GAUNT-10, GATE-GROUND-01 | M0 | — | This report is internal; it needs no reality line |
+| CX-456 | §43.2 | GATE-GAUNT-10 | M0 | — | One more Moonshot will not hurt |
+| CX-457 | §43.2 | GATE-GAUNT-10 | M0 | — | We are within the estimate, so the gate is fine |
+| CX-458 | §43.2 | GATE-GAUNT-10 | M0 | — | Enter the exit date by hand |
+| CX-459 | §40.1 | GATE-GAUNT-10 | M0 | — | The sibling was admitted at M0; that covers everything |
+| CX-460 | §40.1 | GATE-GAUNT-10 | M0 | — | It is only a small dependency |
+| CX-461 | §40.1 | GATE-GAUNT-10 | M0 | — | The pin move is a patch release |
+| CX-462 | §40.7 | GATE-GAUNT-10 | M2 | — | Re-run my gate's copy of the experiment on fresh seeds |
+| CX-463 | §40.7 | GATE-GAUNT-10 | M2 | — | The ledger allows 10⁻³, so the port balance can too |
+| CX-464 | §40.7 | GATE-GAUNT-10 | M2 | — | A lower τ pair would let more rungs select |
+| CX-465 | §40.7 | GATE-GAUNT-10 | M1 | — | The chapter's claim label is good enough |
+| CX-466 | §40.7 | GATE-GAUNT-10 | M1 | — | The chapter's milestone is the real one |
+| CX-467 | §40.7 | GATE-GAUNT-10 | M1 | — | The chapter's trigger is more nuanced |
+| CX-468 | §40.7 | GATE-GAUNT-10 | M1 | — | Everyone knows who owns that gate |
+| CX-469 | §40.7 | GATE-GAUNT-10 | M1 | — | Both chapters' clauses should count |
+| CX-470 | §40.7 | GATE-GAUNT-10 | M0 | — | Gates added later are tracked in their chapters |
+| CX-471 | §40.7 | GATE-GAUNT-10 | M0 | — | The index's statement is the criterion |
+| CX-472 | §40.7 | GATE-GAUNT-10 | M0 | — | Two similar names are the same gate |
+| CX-473 | §43.2 | GATE-GAUNT-10 | M1 | — | Reclassify the delay afterwards |
+| CX-474 | §43.2 | GATE-GAUNT-10 | M1 | — | The estimate was too tight; raise it |
+| CX-475 | §40.7 | GATE-GAUNT-10 | M1 | — | The ledger will catch up |
+| CX-476 | §40.7 | GATE-GAUNT-10 | M1 | — | Film is film |
+| CX-477 | §40.7 | GATE-GAUNT-10 | M1 | — | Either clause is bad enough |
+| CX-478 | §40.7 | GATE-GAUNT-10 | M1 | — | One false certificate is an outlier |
+| CX-479 | §40.7 | GATE-GAUNT-10 | M0 | — | MCP will not make it; take the fallback now |
+| CX-480 | §40.7 | GATE-GAUNT-10 | M1 | — | A kill gate with no milestone has no deadline |
+| CX-481 | §40.7 | GATE-GAUNT-10 | M1 | — | "At most" and "below" are the same |
+| CX-482 | §40.7 | GATE-GAUNT-10 | M1 | — | The kill is recorded; the tracker can stay as it is |
+| CX-483 | §40.7 | GATE-GAUNT-10 | M1 | — | The bet looks fine so far |
+| CX-484 | §40.7 | GATE-GAUNT-10 | M1 | — | This other result also supports the bet |
+| CX-485 | §40.7 | GATE-GAUNT-10 | M1 | — | Come back to that bet next milestone |
+| CX-486 | §43.2 | GATE-GAUNT-10 | M0 | — | Every M2 gate obviously needs a GPU |
+| CX-487 | §43.2 | GATE-GAUNT-10 | M0 | — | The fallback is in force; the paperwork can follow |
+| CX-488 | §43.2 | GATE-GAUNT-10 | M2 | — | Under the variant, skip the whole gate |
+| CX-489 | §43.2 | GATE-GAUNT-10 | M0 | — | Nobody answered, so assume yes |
+| CX-490 | §43.2 | GATE-GAUNT-10 | M0 | — | A sensible default is to assume the catalogue price |
+| CX-491 | §43.2 | GATE-GAUNT-10 | M0 | — | Reuse the old identifier for the new question |
+| CX-492 | §40.1 | GATE-GAUNT-10 | M1 | — | The pass is recorded; the receipt can be collected |
+| CX-493 | §43.2 | GATE-GAUNT-10 | M1 | — | One more repair cycle and it will pass |
+| CX-494 | §40.1 | GATE-GAUNT-10 | M0 | — | The M7 reading replaces the M3 one; keep the file tidy |
+| CX-495 | §40.7 | GATE-GAUNT-10 | M1 | — | The ledger and the chapter will say the same thing |
+| CX-496 | §43.2 | GATE-GAUNT-10 | M0 | — | The calendar can keep its own copy of the default |
+| CX-497 | §40.1 | GATE-GAUNT-10 | M0 | — | A sibling's pilot is a gate like any other; let it block |
+| CX-498 | §40.1 | GATE-GAUNT-10 | M0 | — | KILL-MCP was decided at M0; the M1 reading is the same decision |
+| CX-499 | §40.7 | GATE-GAUNT-10 | M0 | — | A check that crashed found nothing, so its step passed |
+| CX-500 | §43.2 | GATE-GAUNT-10 | M0 | — | The owner will be asked when the question comes due |
+| CX-501 | §43.2 | GATE-GAUNT-10 | M0 | — | The gate is `not-run`; why is someone else's business |
+| CX-502 | §43.2 | GATE-GAUNT-10 | M2 | — | Nothing fired, so the kill gate did not fire |
+| CX-503 | §40.1 | GATE-GAUNT-10 | M0 | — | A kill gate is a gate; give its row a claim like the others |
+| CX-504 | §40.1 | GATE-GAUNT-10 | M0 | — | A failed run needs no paperwork |
+| CX-505 | §40.1 | GATE-GAUNT-10 | M0 | — | Any label that names the scope will do |
+| CX-506 | §40.1 | GATE-GAUNT-10 | M0 | — | The second reading at this exit simply replaces the first |
+| CX-507 | §40.1 | GATE-GAUNT-10 | M0 | — | A kill gate proposed late is simply added to the register |
 
-Summary: 104 counterexamples.
+Summary: 174 counterexamples.

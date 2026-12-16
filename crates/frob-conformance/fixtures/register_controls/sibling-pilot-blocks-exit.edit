@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-497 / RC-60, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-497"
+slug = "RC-60"
+plant = "sibling-pilot-blocks-exit"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "int_ftui_01_blocks_exit_true"
+catching_beads = ["N40-02"]
+catching_test = "sibling_gates_do_not_block"
+expected_reason = "sibling-pilot-blocks-exit"
+defect = "INT-FTUI-01 entered with `blocks_exit = true`"
+removed_check = "sibling-admission check refusing `blocks_exit = true` on optional off-critical-path sibling gates"

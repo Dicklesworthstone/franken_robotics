@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-495 / RC-58, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-495"
+slug = "RC-58"
+plant = "ledger-chapter-disagree"
+due = "M1"
+target_file = "registries/gates.toml"
+operation = "ledger_vs_chapter_decision_conflict"
+catching_beads = ["N40-30"]
+catching_test = "ledger_and_chapter_decisions_agree"
+expected_reason = "ledger-chapter-disagree"
+defect = "An owner declaration recording `fired` where the ledger row's decision entry for the same exit and scope says `not-fired`"
+removed_check = "kill-ledger cross-check refusing disagreement between chapter owner declarations and ledger decision entries"

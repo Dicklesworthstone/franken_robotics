@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-474 / RC-37, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-474"
+slug = "RC-37"
+plant = "estimate-raised-silently"
+due = "M1"
+target_file = "registries/milestones.toml"
+operation = "raise_estimate_weeks_no_amendment"
+catching_beads = ["N40-11"]
+catching_test = "estimate_requires_dated_amendment"
+expected_reason = "estimate-changed-without-amendment"
+defect = "`estimate_weeks` raised with no dated amendment"
+removed_check = "schedule-gate amendment check refusing silent increases to milestone estimate_weeks"

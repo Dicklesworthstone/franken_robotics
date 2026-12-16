@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-475 / RC-38, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-475"
+slug = "RC-38"
+plant = "kill-gate-missing-from-ledger"
+due = "M1"
+target_file = "registries/gates.toml"
+operation = "drop_kill_from_ledger"
+catching_beads = ["N40-30"]
+catching_test = "ledger_lists_every_kill_once"
+expected_reason = "kill-missing-from-ledger"
+defect = "A kill gate declared by a crate and absent from the ledger"
+removed_check = "fallback-ledger completeness check refusing any declared kill gate absent from the ledger"

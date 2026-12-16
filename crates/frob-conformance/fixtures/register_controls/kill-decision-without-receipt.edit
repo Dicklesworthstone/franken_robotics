@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-450 / RC-13, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-450"
+slug = "RC-13"
+plant = "kill-decision-without-receipt"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "kill_decision_empty_receipts"
+catching_beads = ["N40-03", "N40-30"]
+catching_test = "rc13_kill_decision_without_receipt_is_refused"
+expected_reason = "evidence-unresolved"
+defect = "A kill decision with no receipt cited"
+removed_check = "kill-decision check refusing a fired/not-fired decision ADR with no cited receipt"

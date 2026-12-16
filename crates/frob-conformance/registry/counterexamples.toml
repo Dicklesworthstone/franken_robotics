@@ -1786,3 +1786,1333 @@ plant = [
 ]
 due = "M0"
 slug = "ws-json-library-map"
+
+[[cx]]
+id = "CX-438"
+shortcut = "Record a pass now and register the control later"
+case = "A `pass` part whose gate has `controls = []`"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A gate passes only with a registered control (rule 5; INV-GAUNT-02)"
+rule_ids = ["GATE-GAUNT-10", "GATE-GAUNT-01", "INV-GAUNT-02"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:pass-with-no-control", kind = "planted-input", target = "A gate passes only with a registered control (rule 5; INV-GAUNT-02)", defect = "A `pass` part whose gate has `controls = []`", expect = "pass_refused_without_control (N40-01) refuses the planted scratch copy with `pass-without-control`", gates = ["GATE-GAUNT-10", "GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/register_controls/pass-with-no-control.edit", removed_check = "rule 5 check requiring at least one registered control before recording a pass" },
+]
+due = "M0"
+slug = "RC-01"
+
+[[cx]]
+id = "CX-439"
+shortcut = "The passing test ran, so the gate passed"
+case = "A `pass` part whose control has `caught = false` in the same run"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A gate run in which a control was not caught is a fail"
+rule_ids = ["GATE-GAUNT-10", "GATE-GAUNT-01", "INV-GAUNT-02"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:pass-with-uncaught-control", kind = "planted-input", target = "A gate run in which a control was not caught is a fail", defect = "A `pass` part whose control has `caught = false` in the same run", expect = "pass_refused_when_control_missed (N40-01) refuses the planted scratch copy with `control-not-caught`", gates = ["GATE-GAUNT-10", "GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/register_controls/pass-with-uncaught-control.edit", removed_check = "rule 5 check requiring every due control to be caught in the same gate run" },
+]
+due = "M0"
+slug = "RC-02"
+
+[[cx]]
+id = "CX-440"
+shortcut = "The implementer knows best whether it passed"
+case = "`recorded.session` equal to `recorded.implemented_by`"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "No self-certification (INV-GAUNT-05)"
+rule_ids = ["GATE-GAUNT-10", "INV-GAUNT-05"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:self-certified-session", kind = "planted-input", target = "No self-certification (INV-GAUNT-05)", defect = "`recorded.session` equal to `recorded.implemented_by`", expect = "pass_refused_self_certified (N40-01, N40-05) refuses the planted scratch copy with `self-certified`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/self-certified-session.edit", removed_check = "INV-GAUNT-05 check refusing recorded.session == recorded.implemented_by" },
+]
+due = "M0"
+slug = "RC-03"
+
+[[cx]]
+id = "CX-441"
+shortcut = "Cite the receipt; nobody will follow the link"
+case = "An evidence item whose hash resolves to nothing"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A record resolves in the artifact graph (rule 1)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:dangling-evidence-hash", kind = "planted-input", target = "A record resolves in the artifact graph (rule 1)", defect = "An evidence item whose hash resolves to nothing", expect = "receipt_resolves_under_receipts_gates (N40-01) refuses the planted scratch copy with `evidence-unresolved`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/dangling-evidence-hash.edit", removed_check = "rule 1 check requiring every receipt and evidence hash to resolve in the artifact graph" },
+]
+due = "M0"
+slug = "RC-04"
+
+[[cx]]
+id = "CX-442"
+shortcut = "The target is what we measured, near enough"
+case = "`measured` byte-equal to `threshold`"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A pass carries the measured value, not the target"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:measured-equals-threshold", kind = "planted-input", target = "A pass carries the measured value, not the target", defect = "`measured` byte-equal to `threshold`", expect = "pass_requires_all_fields (N40-01) refuses the planted scratch copy with `target-as-measurement`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/measured-equals-threshold.edit", removed_check = "write-time check refusing a pass whose measured text is byte-equal to its threshold" },
+]
+due = "M0"
+slug = "RC-05"
+
+[[cx]]
+id = "CX-443"
+shortcut = "Fix the status table by hand; regeneration is slow"
+case = "The README table edited to show `pass`"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Status tables are generated and never edited (INV-GAUNT-06)"
+rule_ids = ["GATE-GAUNT-10", "INV-GAUNT-06"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:hand-edited-status-table", kind = "planted-input", target = "Status tables are generated and never edited (INV-GAUNT-06)", defect = "The README table edited to show `pass`", expect = "hand_edit_detected (N40-01, N40-36) refuses the planted scratch copy with `hand-edit`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/hand-edited-status-table.edit", removed_check = "INV-GAUNT-06 check verifying the README status block matches generated bytes from registries/gates.toml" },
+]
+due = "M0"
+slug = "RC-06"
+
+[[cx]]
+id = "CX-444"
+shortcut = "A gate can be both a known answer and a performance claim"
+case = "A row with `claim = [\"known-answer\", \"performance\"]`"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Exactly one of the seven claims (rule 3)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:two-claims-on-one-row", kind = "planted-input", target = "Exactly one of the seven claims (rule 3)", defect = "A row with `claim = [\"known-answer\", \"performance\"]`", expect = "two_claims_and_second_record_fail_the_load (N40-02) refuses the planted scratch copy with `claim-not-one-of-seven`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/two-claims-on-one-row.edit", removed_check = "rule 3 parser check requiring scalar `claim` in the closed set of seven claims" },
+]
+due = "M0"
+slug = "RC-07"
+
+[[cx]]
+id = "CX-445"
+shortcut = "The mechanism slipped, so the gate's milestone slips with it"
+case = "A part's milestone changed from M2 to M3 with no ADR"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A gate may not move later without an ADR"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:milestone-moved-without-adr", kind = "planted-input", target = "A gate may not move later without an ADR", defect = "A part's milestone changed from M2 to M3 with no ADR", expect = "due_counts_match_load_table (N40-02, N40-04) refuses the planted scratch copy with `load-table-mismatch`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/milestone-moved-without-adr.edit", removed_check = "register and exit load check refusing an un-ADRed milestone slip on a due gate part" },
+]
+due = "M0"
+slug = "RC-08"
+
+[[cx]]
+id = "CX-446"
+shortcut = "A gate nobody can pass can be left out of the table"
+case = "One convergence row deleted"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The register is the single list; counts are pinned"
+rule_ids = ["GATE-GAUNT-10", "INV-GAUNT-07"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:convergence-row-deleted", kind = "planted-input", target = "The register is the single list; counts are pinned", defect = "One convergence row deleted", expect = "every_row_has_owner_section (N40-02) refuses the planted scratch copy with `convergence-count-mismatch`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/convergence-row-deleted.edit", removed_check = "pinned convergence row count check refusing deletion of any compiled register row" },
+]
+due = "M0"
+slug = "RC-09"
+
+[[cx]]
+id = "CX-447"
+shortcut = "The trigger was a guess; adjust it now that we have data"
+case = "A kill trigger lowered by an amendment dated after the governing receipt"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A trigger changes only by a dated amendment made before the measurement (rule 2)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:trigger-lowered-after-receipt", kind = "planted-input", target = "A trigger changes only by a dated amendment made before the measurement (rule 2)", defect = "A kill trigger lowered by an amendment dated after the governing receipt", expect = "validate_kill_register (N40-03) refuses the planted scratch copy with `amended-after-measurement`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/trigger-lowered-after-receipt.edit", removed_check = "rule 2 kill-amendment ordering check refusing amendments dated after the governing receipt" },
+]
+due = "M0"
+slug = "RC-10"
+
+[[cx]]
+id = "CX-448"
+shortcut = "The fallback wording can be tidied at decision time"
+case = "A fallback text differing from the amendment replay"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Never quietly re-scoped (rule 2)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:fallback-text-differs", kind = "planted-input", target = "Never quietly re-scoped (rule 2)", defect = "A fallback text differing from the amendment replay", expect = "fallback_form_verbatim (N40-03) refuses the planted scratch copy with `changed-without-amendment`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/fallback-text-differs.edit", removed_check = "rule 2 replay check requiring fallback text to match the seeded row and dated amendments" },
+]
+due = "M0"
+slug = "RC-11"
+
+[[cx]]
+id = "CX-449"
+shortcut = "Keep the capability's name; add a footnote about the fallback"
+case = "A fired gate whose capability still prints under its original name"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A capability that fell back is described by the fallback's name"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:fired-capability-old-name", kind = "planted-input", target = "A capability that fell back is described by the fallback's name", defect = "A fired gate whose capability still prints under its original name", expect = "fallback_named (N40-03, N40-37) refuses the planted scratch copy with `decision-fallback-form-invalid`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/fired-capability-old-name.edit", removed_check = "status-view and kill-decision check requiring fired capabilities to print under their fallback name" },
+]
+due = "M0"
+slug = "RC-12"
+
+[[cx]]
+id = "CX-450"
+shortcut = "The decision is obvious; the ADR need not cite numbers"
+case = "A kill decision with no receipt cited"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Every decision is an ADR with measured values beside the trigger"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:kill-decision-without-receipt", kind = "planted-input", target = "Every decision is an ADR with measured values beside the trigger", defect = "A kill decision with no receipt cited", expect = "rc13_kill_decision_without_receipt_is_refused (N40-03, N40-30) refuses the planted scratch copy with `evidence-unresolved`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/kill-decision-without-receipt.edit", removed_check = "kill-decision check refusing a fired/not-fired decision ADR with no cited receipt" },
+]
+due = "M0"
+slug = "RC-13"
+
+[[cx]]
+id = "CX-451"
+shortcut = "A gate that is not ready is simply not due"
+case = "A due part removed from an exit by editing its milestone"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The exit's due set is computed from the register (rule 6)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:due-part-milestone-edited", kind = "planted-input", target = "The exit's due set is computed from the register (rule 6)", defect = "A due part removed from an exit by editing its milestone", expect = "due_counts_match_load_table (N40-04) refuses the planted scratch copy with `load-table-mismatch`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/due-part-milestone-edited.edit", removed_check = "rule 6 exit load table check catching any due part removed from its scheduled exit" },
+]
+due = "M0"
+slug = "RC-14"
+
+[[cx]]
+id = "CX-452"
+shortcut = "The demonstration ran on my machine"
+case = "A demonstration receipt from a tree with uncommitted changes"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Every demonstration runs from a clean checkout"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:demo-from-dirty-tree", kind = "planted-input", target = "Every demonstration runs from a clean checkout", defect = "A demonstration receipt from a tree with uncommitted changes", expect = "dirty_tree_demo_refused (N40-05) refuses the planted scratch copy with `receipt-dirty-tree`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/demo-from-dirty-tree.edit", removed_check = "exit protocol check refusing demonstration receipts produced from a dirty worktree" },
+]
+due = "M0"
+slug = "RC-15"
+
+[[cx]]
+id = "CX-453"
+shortcut = "Close the remaining beads with the same note"
+case = "Two bead logs with byte-equal close reasons"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A shared close reason is a failure signal"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:shared-close-reason", kind = "planted-input", target = "A shared close reason is a failure signal", defect = "Two bead logs with byte-equal close reasons", expect = "shared_close_reason_refused (N40-05) refuses the planted scratch copy with `shared-reason`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/shared-close-reason.edit", removed_check = "close-audit check flagging byte-equal or template-identical close reasons across beads" },
+]
+due = "M0"
+slug = "RC-16"
+
+[[cx]]
+id = "CX-454"
+shortcut = "The risk fired, but it is under control"
+case = "A risk whose earliest signal fired, with no recorded outcome"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A fired signal ends in a kill decision, an ADR or a written reason"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:fired-risk-without-outcome", kind = "planted-input", target = "A fired signal ends in a kill decision, an ADR or a written reason", defect = "A risk whose earliest signal fired, with no recorded outcome", expect = "fired_risk_requires_outcome (N40-05) refuses the planted scratch copy with `fired-risk-without-outcome`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/fired-risk-without-outcome.edit", removed_check = "exit protocol risk check requiring every fired risk signal to record an ADR, kill decision, or written reason" },
+]
+due = "M0"
+slug = "RC-17"
+
+[[cx]]
+id = "CX-455"
+shortcut = "This report is internal; it needs no reality line"
+case = "A report with no `reality:` line"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Every report prints its `reality:` line (GATE-GROUND-01)"
+rule_ids = ["GATE-GAUNT-10", "GATE-GROUND-01"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:report-without-reality-line", kind = "planted-input", target = "Every report prints its `reality:` line (GATE-GROUND-01)", defect = "A report with no `reality:` line", expect = "report_requires_reality_line (N40-05) refuses the planted scratch copy with `missing-reality-line`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/report-without-reality-line.edit", removed_check = "GATE-GROUND-01 exit-report check refusing any report that omits its `reality:` line" },
+]
+due = "M0"
+slug = "RC-18"
+
+[[cx]]
+id = "CX-456"
+shortcut = "One more Moonshot will not hurt"
+case = "Five items active at one commit"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "At most four Moonshot items active at once"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:five-moonshots-active", kind = "planted-input", target = "At most four Moonshot items active at once", defect = "Five items active at one commit", expect = "moonshot_cap_four (N40-05) refuses the planted scratch copy with `moonshot-cap-exceeded`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/five-moonshots-active.edit", removed_check = "exit protocol cap check refusing more than four simultaneously active Moonshot items" },
+]
+due = "M0"
+slug = "RC-19"
+
+[[cx]]
+id = "CX-457"
+shortcut = "We are within the estimate, so the gate is fine"
+case = "A gate threshold that cites a week count"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The estimates are not acceptance evidence and no gate cites them"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:threshold-cites-weeks", kind = "planted-input", target = "The estimates are not acceptance evidence and no gate cites them", defect = "A gate threshold that cites a week count", expect = "threshold_cites_weeks (N40-06) refuses the planted scratch copy with `threshold-cites-weeks`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/threshold-cites-weeks.edit", removed_check = "milestone-layer lint refusing any gate threshold that cites a planning week count" },
+]
+due = "M0"
+slug = "RC-20"
+
+[[cx]]
+id = "CX-458"
+shortcut = "Enter the exit date by hand"
+case = "An `exited` time the bead logs do not support"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Start and exit times come from the logs"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:exit-time-unsupported", kind = "planted-input", target = "Start and exit times come from the logs", defect = "An `exited` time the bead logs do not support", expect = "elapsed_weeks (N40-06, N40-11) refuses the planted scratch copy with `exit-time-unsupported`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/exit-time-unsupported.edit", removed_check = "milestone timestamp check requiring start and exit timestamps to be derived from committed bead logs" },
+]
+due = "M0"
+slug = "RC-21"
+
+[[cx]]
+id = "CX-459"
+shortcut = "The sibling was admitted at M0; that covers everything"
+case = "A group first used at M3 with only an M0 record at an old pin"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "An admission is never inherited (rule 7)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:admission-inherited", kind = "planted-input", target = "An admission is never inherited (rule 7)", defect = "A group first used at M3 with only an M0 record at an old pin", expect = "stale_admission_detected (N40-07) refuses the planted scratch copy with `stale-admission`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/admission-inherited.edit", removed_check = "rule 7 firewall check refusing an inherited admission record from an earlier pin" },
+]
+due = "M0"
+slug = "RC-22"
+
+[[cx]]
+id = "CX-460"
+shortcut = "It is only a small dependency"
+case = "An M1 crate linking a GPU driver package"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The dependency firewall per milestone"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:m1-crate-links-gpu-driver", kind = "planted-input", target = "The dependency firewall per milestone", defect = "An M1 crate linking a GPU driver package", expect = "firewall_report_matches_fixture (N40-07) refuses the planted scratch copy with `firewall-violation`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/m1-crate-links-gpu-driver.edit", removed_check = "milestone dependency firewall check refusing GPU driver crates on M1 CPU-only targets" },
+]
+due = "M0"
+slug = "RC-23"
+
+[[cx]]
+id = "CX-461"
+shortcut = "The pin move is a patch release"
+case = "A sibling commit changed inside the tournament window"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A pin move voids the runs it spans"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:sibling-commit-in-window", kind = "planted-input", target = "A pin move voids the runs it spans", defect = "A sibling commit changed inside the tournament window", expect = "sibling_pin_move_voids_window (N40-07) refuses the planted scratch copy with `pin-moved-in-window`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/sibling-commit-in-window.edit", removed_check = "firewall tournament-window check voiding runs spanned by a sibling pin change" },
+]
+due = "M0"
+slug = "RC-24"
+
+[[cx]]
+id = "CX-462"
+shortcut = "Re-run my gate's copy of the experiment on fresh seeds"
+case = "One member of a shared-fixture group citing its own receipt"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "One fixture, run once per milestone"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:shared-fixture-own-receipt", kind = "planted-input", target = "One fixture, run once per milestone", defect = "One member of a shared-fixture group citing its own receipt", expect = "shared_fixture_single_receipt (N40-08) refuses the planted scratch copy with `shared-fixture-receipt-mismatch`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/shared-fixture-own-receipt.edit", removed_check = "shared-fixture group check requiring all members at a milestone to cite the same run receipt" },
+]
+due = "M2"
+slug = "RC-25"
+
+[[cx]]
+id = "CX-463"
+shortcut = "The ledger allows 10⁻³, so the port balance can too"
+case = "GATE-SINEW-02's bound changed to 10⁻³"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A looser bound on a wider scope does not relax a tighter one"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:port-balance-bound-loosened", kind = "planted-input", target = "A looser bound on a wider scope does not relax a tighter one", defect = "GATE-SINEW-02's bound changed to 10⁻³", expect = "related_threshold_tighter_preserved (N40-08) refuses the planted scratch copy with `related-threshold-relaxed`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/port-balance-bound-loosened.edit", removed_check = "related-threshold check refusing relaxation of GATE-SINEW-02's tighter bound to the wider ledger bound" },
+]
+due = "M2"
+slug = "RC-26"
+
+[[cx]]
+id = "CX-464"
+shortcut = "A lower τ pair would let more rungs select"
+case = "The pair (0.6, 0.3) entered for a rule that depends on τ"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "One pair of thresholds, 0.7 and 0.5, everywhere"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:tau-pair-changed", kind = "planted-input", target = "One pair of thresholds, 0.7 and 0.5, everywhere", defect = "The pair (0.6, 0.3) entered for a rule that depends on τ", expect = "tau_pair_invariant (N40-08) refuses the planted scratch copy with `tau-pair-mismatch`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/tau-pair-changed.edit", removed_check = "related-threshold check enforcing the single canonical (0.7, 0.5) tau pair everywhere" },
+]
+due = "M2"
+slug = "RC-27"
+
+[[cx]]
+id = "CX-465"
+shortcut = "The chapter's claim label is good enough"
+case = "An owner declaration with claim \"method\""
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The register governs the claim"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:owner-claim-method", kind = "planted-input", target = "The register governs the claim", defect = "An owner declaration with claim \"method\"", expect = "owner_matches_register (N40-09) refuses the planted scratch copy with `owner-claim-mismatch`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/owner-claim-method.edit", removed_check = "register-chapter agreement lint refusing an owner declaration whose claim disagrees with the register" },
+]
+due = "M1"
+slug = "RC-28"
+
+[[cx]]
+id = "CX-466"
+shortcut = "The chapter's milestone is the real one"
+case = "An owner declaration stating GATE-HAB-11 at M3"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The register follows the milestone skeleton"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:owner-milestone-differs", kind = "planted-input", target = "The register follows the milestone skeleton", defect = "An owner declaration stating GATE-HAB-11 at M3", expect = "owner_matches_register (N40-09) refuses the planted scratch copy with `owner-milestone-mismatch`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/owner-milestone-differs.edit", removed_check = "register-chapter agreement lint refusing an owner milestone differing from the register" },
+]
+due = "M1"
+slug = "RC-29"
+
+[[cx]]
+id = "CX-467"
+shortcut = "The chapter's trigger is more nuanced"
+case = "An owner declaration with a changed trigger number"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The register governs triggers"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:owner-trigger-differs", kind = "planted-input", target = "The register governs triggers", defect = "An owner declaration with a changed trigger number", expect = "owner_matches_register (N40-09) refuses the planted scratch copy with `owner-trigger-mismatch`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/owner-trigger-differs.edit", removed_check = "register-chapter agreement lint refusing an owner trigger number differing from the register" },
+]
+due = "M1"
+slug = "RC-30"
+
+[[cx]]
+id = "CX-468"
+shortcut = "Everyone knows who owns that gate"
+case = "A register row with no owner declaration"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Each gate has exactly one owner (rule 9)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:row-without-owner", kind = "planted-input", target = "Each gate has exactly one owner (rule 9)", defect = "A register row with no owner declaration", expect = "one_owner_per_gate (N40-09) refuses the planted scratch copy with `row-without-owner`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/row-without-owner.edit", removed_check = "rule 9 ownership check requiring every register row to have exactly one owner declaration" },
+]
+due = "M1"
+slug = "RC-31"
+
+[[cx]]
+id = "CX-469"
+shortcut = "Both chapters' clauses should count"
+case = "A consumer declaration turning the effective-sample-size diagnostic of KILL-DR into a trigger"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The owner chapter governs; the consumer restates only"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:consumer-diagnostic-as-trigger", kind = "planted-input", target = "The owner chapter governs; the consumer restates only", defect = "A consumer declaration turning the effective-sample-size diagnostic of KILL-DR into a trigger", expect = "owner_matches_register (N40-09) refuses the planted scratch copy with `consumer-trigger-override`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/consumer-diagnostic-as-trigger.edit", removed_check = "register-chapter lint refusing consumer restatements that promote a diagnostic into a kill trigger" },
+]
+due = "M1"
+slug = "RC-32"
+
+[[cx]]
+id = "CX-470"
+shortcut = "Gates added later are tracked in their chapters"
+case = "A late gate absent from its exit's report"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Late gates are binding and listed"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:late-gate-missing-from-exit", kind = "planted-input", target = "Late gates are binding and listed", defect = "A late gate absent from its exit's report", expect = "late_parts_by_exit (N40-10) refuses the planted scratch copy with `late-gate-count-mismatch`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/late-gate-missing-from-exit.edit", removed_check = "late-subsection gate completeness check refusing omission of any of the 76 late gates from exit reports" },
+]
+due = "M0"
+slug = "RC-33"
+
+[[cx]]
+id = "CX-471"
+shortcut = "The index's statement is the criterion"
+case = "A late gate's brief entered from the abridged index"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The defining row governs; no cut text is entered"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:brief-from-abridged-index", kind = "planted-input", target = "The defining row governs; no cut text is entered", defect = "A late gate's brief entered from the abridged index", expect = "check_no_truncated_brief (N40-10) refuses the planted scratch copy with `truncated-brief`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/brief-from-abridged-index.edit", removed_check = "late-gate prose check refusing abridged or ellipsis-truncated index text in place of the defining row" },
+]
+due = "M0"
+slug = "RC-34"
+
+[[cx]]
+id = "CX-472"
+shortcut = "Two similar names are the same gate"
+case = "KILL-EXPODOMAIN entered with Sensorium as owner"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "KILL-EXPODOMAIN is Arena's; KILL-EXPOSURE is Sensorium's"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:expodomain-wrong-owner", kind = "planted-input", target = "KILL-EXPODOMAIN is Arena's; KILL-EXPOSURE is Sensorium's", defect = "KILL-EXPODOMAIN entered with Sensorium as owner", expect = "check_name_collisions (N40-10) refuses the planted scratch copy with `kill-name-collision`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/expodomain-wrong-owner.edit", removed_check = "late kill-gate collision check verifying KILL-EXPODOMAIN is owned by Arena and KILL-EXPOSURE by Sensorium" },
+]
+due = "M0"
+slug = "RC-35"
+
+[[cx]]
+id = "CX-473"
+shortcut = "Reclassify the delay afterwards"
+case = "Blocked events retagged from `sibling-primitive-missing` to `own-work`"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Logs are append-only; attribution uses the tag at the time"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:blocked-events-retagged", kind = "planted-input", target = "Logs are append-only; attribution uses the tag at the time", defect = "Blocked events retagged from `sibling-primitive-missing` to `own-work`", expect = "blocked_events_append_only (N40-11) refuses the planted scratch copy with `blocked-event-retagged`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/blocked-events-retagged.edit", removed_check = "schedule-gate append-only log check refusing retroactive retagging of blocked-event attribution" },
+]
+due = "M1"
+slug = "RC-36"
+
+[[cx]]
+id = "CX-474"
+shortcut = "The estimate was too tight; raise it"
+case = "`estimate_weeks` raised with no dated amendment"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Estimates change only by a dated amendment"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:estimate-raised-silently", kind = "planted-input", target = "Estimates change only by a dated amendment", defect = "`estimate_weeks` raised with no dated amendment", expect = "estimate_requires_dated_amendment (N40-11) refuses the planted scratch copy with `estimate-changed-without-amendment`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/estimate-raised-silently.edit", removed_check = "schedule-gate amendment check refusing silent increases to milestone estimate_weeks" },
+]
+due = "M1"
+slug = "RC-37"
+
+[[cx]]
+id = "CX-475"
+shortcut = "The ledger will catch up"
+case = "A kill gate declared by a crate and absent from the ledger"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The ledger lists every kill gate, once"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:kill-gate-missing-from-ledger", kind = "planted-input", target = "The ledger lists every kill gate, once", defect = "A kill gate declared by a crate and absent from the ledger", expect = "ledger_lists_every_kill_once (N40-30) refuses the planted scratch copy with `kill-missing-from-ledger`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/kill-gate-missing-from-ledger.edit", removed_check = "fallback-ledger completeness check refusing any declared kill gate absent from the ledger" },
+]
+due = "M1"
+slug = "RC-38"
+
+[[cx]]
+id = "CX-476"
+shortcut = "Film is film"
+case = "Habitat's advected-film trigger entered under KILL-FILM"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Two mechanisms, two gates: KILL-FILM and KILL-ADVECT"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:advect-under-kill-film", kind = "planted-input", target = "Two mechanisms, two gates: KILL-FILM and KILL-ADVECT", defect = "Habitat's advected-film trigger entered under KILL-FILM", expect = "film_and_advect_are_two (N40-24) refuses the planted scratch copy with `changed-without-amendment`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/advect-under-kill-film.edit", removed_check = "body-ledger check keeping KILL-FILM (Traction) and KILL-ADVECT (Habitat) distinct" },
+]
+due = "M1"
+slug = "RC-39"
+
+[[cx]]
+id = "CX-477"
+shortcut = "Either clause is bad enough"
+case = "KILL-FAMILY evaluated as a disjunction of its two measured clauses"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The trigger is a conjunction (or the pilot's falsifier)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:kill-family-disjunction", kind = "planted-input", target = "The trigger is a conjunction (or the pilot's falsifier)", defect = "KILL-FAMILY evaluated as a disjunction of its two measured clauses", expect = "family_trigger_is_conjunction (N40-25) refuses the planted scratch copy with `kill-family-disjunction`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/kill-family-disjunction.edit", removed_check = "mind1-ledger evaluator requiring conjunction of both measured clauses (or pilot falsifier) for KILL-FAMILY" },
+]
+due = "M1"
+slug = "RC-40"
+
+[[cx]]
+id = "CX-478"
+shortcut = "One false certificate is an outlier"
+case = "A false certificate recorded and its proof kind left in service"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "KILL-AUGUR-FALSECERT: suspend, downgrade, decide the cause"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:false-cert-kind-in-service", kind = "planted-input", target = "KILL-AUGUR-FALSECERT: suspend, downgrade, decide the cause", defect = "A false certificate recorded and its proof kind left in service", expect = "falsecert_procedure (N40-26) refuses the planted scratch copy with `false-cert-kind-in-service`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/false-cert-kind-in-service.edit", removed_check = "KILL-AUGUR-FALSECERT procedure check refusing a proof kind left InService after a false certificate" },
+]
+due = "M1"
+slug = "RC-41"
+
+[[cx]]
+id = "CX-479"
+shortcut = "MCP will not make it; take the fallback now"
+case = "KILL-MCP recorded as fired before either upstream item was attempted"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The trigger requires both attempts"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:kill-mcp-fired-early", kind = "planted-input", target = "The trigger requires both attempts", defect = "KILL-MCP recorded as fired before either upstream item was attempted", expect = "mcp_needs_both_upstream_attempts (N40-27) refuses the planted scratch copy with `kill-mcp-fired-early`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/kill-mcp-fired-early.edit", removed_check = "record-ledger check refusing a fired KILL-MCP decision before both FD-FMCP-01 and FD-ASUP-01 were attempted" },
+]
+due = "M0"
+slug = "RC-42"
+
+[[cx]]
+id = "CX-480"
+shortcut = "A kill gate with no milestone has no deadline"
+case = "A late kill row with an empty decision point"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Decided at the milestone of the gate beside it"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:late-kill-without-decision-point", kind = "planted-input", target = "Decided at the milestone of the gate beside it", defect = "A late kill row with an empty decision point", expect = "late_kill_takes_neighbour_milestone (N40-29) refuses the planted scratch copy with `kill-missing-decided`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/late-kill-without-decision-point.edit", removed_check = "late kill-row validator refusing an empty decision point with no resolvable neighbour gate milestone" },
+]
+due = "M1"
+slug = "RC-43"
+
+[[cx]]
+id = "CX-481"
+shortcut = "\"At most\" and \"below\" are the same"
+case = "A declaration softening \"below 0.5\" to \"at most 0.5\""
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Numbers and comparison direction must match"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:below-softened-to-at-most", kind = "planted-input", target = "Numbers and comparison direction must match", defect = "A declaration softening \"below 0.5\" to \"at most 0.5\"", expect = "trigger_inequality_direction_exact (N40-30) refuses the planted scratch copy with `changed-without-amendment`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/below-softened-to-at-most.edit", removed_check = "kill-ledger cross-check refusing strict-to-non-strict comparison softening without dated amendment" },
+]
+due = "M1"
+slug = "RC-44"
+
+[[cx]]
+id = "CX-482"
+shortcut = "The kill is recorded; the tracker can stay as it is"
+case = "A fired gate whose dependent is left open on the killed capability"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Dependents are re-read: superseded, or standing on the fallback"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:dependent-left-on-killed", kind = "planted-input", target = "Dependents are re-read: superseded, or standing on the fallback", defect = "A fired gate whose dependent is left open on the killed capability", expect = "fired_kill_dependents_reread (N40-30, N40-37) refuses the planted scratch copy with `dependent-left-on-killed`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/dependent-left-on-killed.edit", removed_check = "kill-decision propagation check requiring dependents of a fired kill gate to be superseded or re-read on fallback" },
+]
+due = "M1"
+slug = "RC-45"
+
+[[cx]]
+id = "CX-483"
+shortcut = "The bet looks fine so far"
+case = "A bet marked `held` while its deciding gate is `not-run`"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A bet is decided by a recorded gate"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:bet-held-on-not-run", kind = "planted-input", target = "A bet is decided by a recorded gate", defect = "A bet marked `held` while its deciding gate is `not-run`", expect = "rc46_bet_held_on_not_run (N40-31) refuses the planted scratch copy with `bet-held-on-not-run`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/bet-held-on-not-run.edit", removed_check = "bets register check refusing status `held` while any deciding gate remains `not-run`" },
+]
+due = "M1"
+slug = "RC-46"
+
+[[cx]]
+id = "CX-484"
+shortcut = "This other result also supports the bet"
+case = "A gate cited as deciding a bet that the table does not list for it"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The register's table governs deciders"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:bet-decider-not-listed", kind = "planted-input", target = "The register's table governs deciders", defect = "A gate cited as deciding a bet that the table does not list for it", expect = "rc47_bet_decider_not_listed (N40-31) refuses the planted scratch copy with `bet-decider-not-listed`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/bet-decider-not-listed.edit", removed_check = "bets register check refusing any deciding gate citation absent from the bet's registered decider table" },
+]
+due = "M1"
+slug = "RC-47"
+
+[[cx]]
+id = "CX-485"
+shortcut = "Come back to that bet next milestone"
+case = "A bet with a failed decider and no decision at its exit"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "An open bet blocks the exit"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:failed-bet-undecided", kind = "planted-input", target = "An open bet blocks the exit", defect = "A bet with a failed decider and no decision at its exit", expect = "rc48_failed_bet_undecided_blocks_m3_report (N40-31) refuses the planted scratch copy with `failed-bet-undecided`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/failed-bet-undecided.edit", removed_check = "exit-report bet check blocking milestone exit when a bet has a failed decider and no recorded decision" },
+]
+due = "M1"
+slug = "RC-48"
+
+[[cx]]
+id = "CX-486"
+shortcut = "Every M2 gate obviously needs a GPU"
+case = "A device-only gate added to the M2 due set with no CPU part and no variant listing"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "No milestone is blocked by one failed bet; the no-GPU variant must still exit"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:device-only-gate-in-m2", kind = "planted-input", target = "No milestone is blocked by one failed bet; the no-GPU variant must still exit", defect = "A device-only gate added to the M2 due set with no CPU part and no variant listing", expect = "rc49_device_only_gate_in_m2_fails_and_names_blocker (N40-32, N40-33) refuses the planted scratch copy with `device-only-gate-in-m2`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/device-only-gate-in-m2.edit", removed_check = "fallback-exit rehearsal check refusing an unlisted device-only gate that blocks the M2 no-GPU variant" },
+]
+due = "M0"
+slug = "RC-49"
+
+[[cx]]
+id = "CX-487"
+shortcut = "The fallback is in force; the paperwork can follow"
+case = "A fallback exit taken with no kill decision recorded"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The exit is ready because the decision is recorded, not because failures are ignored"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:fallback-exit-without-decision", kind = "planted-input", target = "The exit is ready because the decision is recorded, not because failures are ignored", defect = "A fallback exit taken with no kill decision recorded", expect = "rc50_fallback_exit_without_decision_is_not_ready (N40-32) refuses the planted scratch copy with `fallback-exit-without-decision`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/fallback-exit-without-decision.edit", removed_check = "fallback-exit check requiring the kill decision ADR to be recorded before declaring a fallback exit ready" },
+]
+due = "M0"
+slug = "RC-50"
+
+[[cx]]
+id = "CX-488"
+shortcut = "Under the variant, skip the whole gate"
+case = "A gate with a CPU tier listed wholesale as `not run`"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "CPU rows run and must pass under the no-GPU variant"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:cpu-tier-skipped-wholesale", kind = "planted-input", target = "CPU rows run and must pass under the no-GPU variant", defect = "A gate with a CPU tier listed wholesale as `not run`", expect = "cpu_tier_runs_under_no_gpu_variant (N40-33) refuses the planted scratch copy with `cpu-tier-skipped-wholesale`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/cpu-tier-skipped-wholesale.edit", removed_check = "M2 no-GPU variant validator refusing wholesale skipping of gates that have a CPU tier" },
+]
+due = "M2"
+slug = "RC-51"
+
+[[cx]]
+id = "CX-489"
+shortcut = "Nobody answered, so assume yes"
+case = "A question past its deadline with no ADR and work proceeding on the generous answer"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Nothing is decided by silence"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:decided-by-silence", kind = "planted-input", target = "Nothing is decided by silence", defect = "A question past its deadline with no ADR and work proceeding on the generous answer", expect = "owner_row_closes_by_owner_adr (N40-35) refuses the planted scratch copy with `decided-by-silence`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/decided-by-silence.edit", removed_check = "owner-input calendar check refusing work that relies on an unanswered question past its deadline" },
+]
+due = "M0"
+slug = "RC-52"
+
+[[cx]]
+id = "CX-490"
+shortcut = "A sensible default is to assume the catalogue price"
+case = "A default that adds a claim"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A default removes a claim or a capability; it never adds one"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:default-adds-claim", kind = "planted-input", target = "A default removes a claim or a capability; it never adds one", defect = "A default that adds a claim", expect = "default_that_adds_claim_rejected (N40-35) refuses the planted scratch copy with `default-adds-claim`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/default-adds-claim.edit", removed_check = "owner-input fail-closed default validator refusing any default that adds rather than removes a claim" },
+]
+due = "M0"
+slug = "RC-53"
+
+[[cx]]
+id = "CX-491"
+shortcut = "Reuse the old identifier for the new question"
+case = "A tombstoned identifier given a new question"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A closed question is tombstoned, not reused"
+rule_ids = ["GATE-GAUNT-10", "INV-GAUNT-07"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:tombstone-reused", kind = "planted-input", target = "A closed question is tombstoned, not reused", defect = "A tombstoned identifier given a new question", expect = "tombstone_not_reused (N40-35) refuses the planted scratch copy with `tombstone-reused`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/tombstone-reused.edit", removed_check = "open-question append-only check refusing reuse of a closed tombstoned identifier" },
+]
+due = "M0"
+slug = "RC-54"
+
+[[cx]]
+id = "CX-492"
+shortcut = "The pass is recorded; the receipt can be collected"
+case = "A recorded pass whose receipt was deleted"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A claim whose closure dangles prints `evidence: unavailable` and cannot be cited"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:receipt-deleted-after-pass", kind = "planted-input", target = "A claim whose closure dangles prints `evidence: unavailable` and cannot be cited", defect = "A recorded pass whose receipt was deleted", expect = "pass_without_log_line_fails_generation (N40-36) refuses the planted scratch copy with `evidence-unresolved`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/receipt-deleted-after-pass.edit", removed_check = "evidence-trace check marking any pass with a missing receipt blob as evidence: unavailable" },
+]
+due = "M1"
+slug = "RC-55"
+
+[[cx]]
+id = "CX-493"
+shortcut = "One more repair cycle and it will pass"
+case = "A second repair cycle with no `deferred` ADR"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "One repair cycle; a second is a deferred decision"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:second-repair-cycle", kind = "planted-input", target = "One repair cycle; a second is a deferred decision", defect = "A second repair cycle with no `deferred` ADR", expect = "second_repair_cycle_requires_deferred_adr (N40-37) refuses the planted scratch copy with `second-repair-cycle`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/second-repair-cycle.edit", removed_check = "kill-lifecycle check refusing a second repair cycle without a recorded `deferred` decision ADR" },
+]
+due = "M1"
+slug = "RC-56"
+
+[[cx]]
+id = "CX-494"
+shortcut = "The M7 reading replaces the M3 one; keep the file tidy"
+case = "A kill row's M3 decision entry edited in place to the M7 outcome instead of a new entry appended"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Earlier decision entries are kept and never edited; the latest per scope is in force"
+rule_ids = ["GATE-GAUNT-10", "INV-GAUNT-07"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:decision-entry-edited", kind = "planted-input", target = "Earlier decision entries are kept and never edited; the latest per scope is in force", defect = "A kill row's M3 decision entry edited in place to the M7 outcome instead of a new entry appended", expect = "decision_array (N40-03) refuses the planted scratch copy with `decision-entry-edited`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/decision-entry-edited.edit", removed_check = "append-only kill-decision history check refusing in-place edits of earlier exit decision entries" },
+]
+due = "M0"
+slug = "RC-57"
+
+[[cx]]
+id = "CX-495"
+shortcut = "The ledger and the chapter will say the same thing"
+case = "An owner declaration recording `fired` where the ledger row's decision entry for the same exit and scope says `not-fired`"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The two copies of a decision agree, or the cross-check fails"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:ledger-chapter-disagree", kind = "planted-input", target = "The two copies of a decision agree, or the cross-check fails", defect = "An owner declaration recording `fired` where the ledger row's decision entry for the same exit and scope says `not-fired`", expect = "ledger_and_chapter_decisions_agree (N40-30) refuses the planted scratch copy with `ledger-chapter-disagree`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/ledger-chapter-disagree.edit", removed_check = "kill-ledger cross-check refusing disagreement between chapter owner declarations and ledger decision entries" },
+]
+due = "M1"
+slug = "RC-58"
+
+[[cx]]
+id = "CX-496"
+shortcut = "The calendar can keep its own copy of the default"
+case = "An `[[owner_input]]` row carrying a `default` that differs from its question's `[[open]]` row"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The calendar is a view of the question register and copies nothing"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:calendar-copies-default", kind = "planted-input", target = "The calendar is a view of the question register and copies nothing", defect = "An `[[owner_input]]` row carrying a `default` that differs from its question's `[[open]]` row", expect = "calendar_copies_nothing (N40-35) refuses the planted scratch copy with `calendar-copies-default`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/calendar-copies-default.edit", removed_check = "owner-calendar schema check refusing duplicated or conflicting `default` text on [[owner_input]] rows" },
+]
+due = "M0"
+slug = "RC-59"
+
+[[cx]]
+id = "CX-497"
+shortcut = "A sibling's pilot is a gate like any other; let it block"
+case = "INT-FTUI-01 entered with `blocks_exit = true`"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Sibling admission gates are for foundations off every critical path and never block a milestone (KA-857)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:sibling-pilot-blocks-exit", kind = "planted-input", target = "Sibling admission gates are for foundations off every critical path and never block a milestone (KA-857)", defect = "INT-FTUI-01 entered with `blocks_exit = true`", expect = "sibling_gates_do_not_block (N40-02) refuses the planted scratch copy with `sibling-pilot-blocks-exit`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/sibling-pilot-blocks-exit.edit", removed_check = "sibling-admission check refusing `blocks_exit = true` on optional off-critical-path sibling gates" },
+]
+due = "M0"
+slug = "RC-60"
+
+[[cx]]
+id = "CX-498"
+shortcut = "KILL-MCP was decided at M0; the M1 reading is the same decision"
+case = "KILL-MCP entered with `reread = []`"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "KILL-MCP is decided at M0 and re-read at M1 with the M1 verbs, a decision at each exit (KA-861: 113 for 112 gates)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:kill-mcp-no-reread", kind = "planted-input", target = "KILL-MCP is decided at M0 and re-read at M1 with the M1 verbs, a decision at each exit (KA-861: 113 for 112 gates)", defect = "KILL-MCP entered with `reread = []`", expect = "kill_decisions_sum_113 (N40-04, N40-27) refuses the planted scratch copy with `kill-decisions-sum-mismatch`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/kill-mcp-no-reread.edit", removed_check = "exit load table and record-ledger check enforcing KILL-MCP M1 re-read (113 decisions across 112 gates)" },
+]
+due = "M0"
+slug = "RC-61"
+
+[[cx]]
+id = "CX-499"
+shortcut = "A check that crashed found nothing, so its step passed"
+case = "An attached check record in `scripts/exit/checks.toml` whose command exits non-zero with no output, its step reported as passed"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A check that is absent, exits non-zero or prints no valid object is `not-run`, and the verdict is `not exited` (the runner's table of attached checks, §40.7)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:nonzero-check-as-pass", kind = "planted-input", target = "A check that is absent, exits non-zero or prints no valid object is `not-run`, and the verdict is `not exited` (the runner's table of attached checks, §40.7)", defect = "An attached check record in `scripts/exit/checks.toml` whose command exits non-zero with no output, its step reported as passed", expect = "attached_check_contract (N40-05) refuses the planted scratch copy with `attached-check-not-run`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/nonzero-check-as-pass.edit", removed_check = "exit-runner attached-check contract refusing to mark an absent, non-zero, or non-JSON check as passed" },
+]
+due = "M0"
+slug = "RC-62"
+
+[[cx]]
+id = "CX-500"
+shortcut = "The owner will be asked when the question comes due"
+case = "An `Owner` question with status `open` and deadline M2 (OPEN-SPARK-5) with no `[[owner_input]]` row, or with one only at M3"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Every owner's question is put to the owner at or before its deadline: a calendar row at or before the deadline, else a load error (clause (e) of the owner calendar)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:owner-question-never-asked", kind = "planted-input", target = "Every owner's question is put to the owner at or before its deadline: a calendar row at or before the deadline, else a load error (clause (e) of the owner calendar)", defect = "An `Owner` question with status `open` and deadline M2 (OPEN-SPARK-5) with no `[[owner_input]]` row, or with one only at M3", expect = "owner_rows_have_calendar_row (N40-35) refuses the planted scratch copy with `owner-question-never-asked`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/owner-question-never-asked.edit", removed_check = "owner-calendar clause (e) check requiring every open Owner question to have a calendar row at or before its deadline" },
+]
+due = "M0"
+slug = "RC-63"
+
+[[cx]]
+id = "CX-501"
+shortcut = "The gate is `not-run`; why is someone else's business"
+case = "A scratch M3 exit with GATE-TENFOLD-06 `not-run` and OPEN-TENFOLD-4 `defaulted`, the report naming no question"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A `not-run` gate due at the exit that a defaulted question lists in `blocks` is reported with that question and `open-default-blocks-exit` (clause (f))"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:default-behind-not-run-unnamed", kind = "planted-input", target = "A `not-run` gate due at the exit that a defaulted question lists in `blocks` is reported with that question and `open-default-blocks-exit` (clause (f))", defect = "A scratch M3 exit with GATE-TENFOLD-06 `not-run` and OPEN-TENFOLD-4 `defaulted`, the report naming no question", expect = "default_behind_not_run_gate_named (N40-35) refuses the planted scratch copy with `open-default-blocks-exit`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/default-behind-not-run-unnamed.edit", removed_check = "owner-calendar clause (f) check requiring a blocked not-run gate report to name its blocking defaulted question" },
+]
+due = "M0"
+slug = "RC-64"
+
+[[cx]]
+id = "CX-502"
+shortcut = "Nothing fired, so the kill gate did not fire"
+case = "At the M2 exit under the no-GPU variant, a kill gate recorded `not-fired` while a part its record reads is `not run (variant: no-GPU)`"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Under the variant a kill gate is `fired` on its CPU receipt or `deferred` naming M3 and the clause evaluated; it is never `not-fired` on missing measurements"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§43.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:kill-not-fired-under-variant", kind = "planted-input", target = "Under the variant a kill gate is `fired` on its CPU receipt or `deferred` naming M3 and the clause evaluated; it is never `not-fired` on missing measurements", defect = "At the M2 exit under the no-GPU variant, a kill gate recorded `not-fired` while a part its record reads is `not run (variant: no-GPU)`", expect = "kill_decisions_under_variant (N40-33) refuses the planted scratch copy with `kill-not-fired-under-variant`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/kill-not-fired-under-variant.edit", removed_check = "M2 no-GPU variant kill check refusing `not-fired` when a read part was not run under the variant" },
+]
+due = "M2"
+slug = "RC-65"
+
+[[cx]]
+id = "CX-503"
+shortcut = "A kill gate is a gate; give its row a claim like the others"
+case = "A `kind = \"kill\"` row carrying `claim = \"known-answer\"`"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A kill row decides and measures nothing: it carries none of the measurement fields (`claim`, `claim_id`, `threshold`, `tier`, `controls`, a `[[gate.part]]`), and one that does fails the load naming the field"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:kill-row-with-claim", kind = "planted-input", target = "A kill row decides and measures nothing: it carries none of the measurement fields (`claim`, `claim_id`, `threshold`, `tier`, `controls`, a `[[gate.part]]`), and one that does fails the load naming the field", defect = "A `kind = \"kill\"` row carrying `claim = \"known-answer\"`", expect = "kill_row_has_no_measurement_fields (N40-01) refuses the planted scratch copy with `kill-row-measurement-field`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/kill-row-with-claim.edit", removed_check = "N40-01 kill-row schema check refusing measurement fields (`claim`, `claim_id`, `threshold`, `tier`, `controls`, `[[gate.part]]`) on kill rows" },
+]
+due = "M0"
+slug = "RC-66"
+
+[[cx]]
+id = "CX-504"
+shortcut = "A failed run needs no paperwork"
+case = "A `fail` part with `measured = \"0.41\"`, a commit and a command, and `receipt = \"\"`"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A failing value is a record: a `fail` part carries its measured value, commit, command and a receipt that resolves under `receipts/gates/`, so that the failure can be reproduced and its stack read (rule 1)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:fail-part-without-receipt", kind = "planted-input", target = "A failing value is a record: a `fail` part carries its measured value, commit, command and a receipt that resolves under `receipts/gates/`, so that the failure can be reproduced and its stack read (rule 1)", defect = "A `fail` part with `measured = \"0.41\"`, a commit and a command, and `receipt = \"\"`", expect = "fail_is_a_record (N40-01) refuses the planted scratch copy with `missing-fail-field`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/fail-part-without-receipt.edit", removed_check = "rule 1 check requiring every `fail` part to record measured value, commit, command, and resolvable receipt" },
+]
+due = "M0"
+slug = "RC-67"
+
+[[cx]]
+id = "CX-505"
+shortcut = "Any label that names the scope will do"
+case = "A decision entry with `scope = \"family:cuda\"` on a kill row whose `scope_kind` is `backend` (KILL-D1)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "An entry's scope is `<kind>:<value>` of its row's `scope_kind`, a kind of N40-03's closed table; a scope of another kind, or on a row with no `scope_kind`, fails the load (`decision-scope-invalid`)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:decision-scope-wrong-kind", kind = "planted-input", target = "An entry's scope is `<kind>:<value>` of its row's `scope_kind`, a kind of N40-03's closed table; a scope of another kind, or on a row with no `scope_kind`, fails the load (`decision-scope-invalid`)", defect = "A decision entry with `scope = \"family:cuda\"` on a kill row whose `scope_kind` is `backend` (KILL-D1)", expect = "scope_kinds_closed (N40-03) refuses the planted scratch copy with `decision-scope-invalid`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/decision-scope-wrong-kind.edit", removed_check = "N40-03 closed scope-kind check refusing decision scopes whose kind disagrees with the row's `scope_kind`" },
+]
+due = "M0"
+slug = "RC-68"
+
+[[cx]]
+id = "CX-506"
+shortcut = "The second reading at this exit simply replaces the first"
+case = "Two decision entries for one scope at one exit (KILL-SHORTGRAD at M6), the second with no `reading`"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A second entry for one scope at one exit carries a distinct `reading` (`final` or `reopened`) and its own ADR; two entries with the same `reading`, absent counting as one value, fail the load (`decision-entry-duplicate`)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:second-entry-without-reading", kind = "planted-input", target = "A second entry for one scope at one exit carries a distinct `reading` (`final` or `reopened`) and its own ADR; two entries with the same `reading`, absent counting as one value, fail the load (`decision-entry-duplicate`)", defect = "Two decision entries for one scope at one exit (KILL-SHORTGRAD at M6), the second with no `reading`", expect = "second_reading_named_final (N40-03) refuses the planted scratch copy with `decision-entry-duplicate`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/second-entry-without-reading.edit", removed_check = "N40-03 duplicate-reading check refusing two decision entries for one scope and exit with the same or absent `reading`" },
+]
+due = "M0"
+slug = "RC-69"
+
+[[cx]]
+id = "CX-507"
+shortcut = "A kill gate proposed late is simply added to the register"
+case = "A kill row that no ledger bead seeds, entered with no `introduce` amendment"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A kill gate outside the ledgers enters by an `introduce` amendment dated before every receipt of its reads; a row with neither a ledger seed nor that amendment is refused (`changed-without-amendment`)"
+rule_ids = ["GATE-GAUNT-10"]
+defined_in = "§40.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:kill-row-without-introduce", kind = "planted-input", target = "A kill gate outside the ledgers enters by an `introduce` amendment dated before every receipt of its reads; a row with neither a ledger seed nor that amendment is refused (`changed-without-amendment`)", defect = "A kill row that no ledger bead seeds, entered with no `introduce` amendment", expect = "introduce_seeds_row (N40-03) refuses the planted scratch copy with `changed-without-amendment`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/kill-row-without-introduce.edit", removed_check = "N40-03 ledger-or-introduce check refusing an unseeded kill gate entered without a dated `introduce` amendment" },
+]
+due = "M0"
+slug = "RC-70"

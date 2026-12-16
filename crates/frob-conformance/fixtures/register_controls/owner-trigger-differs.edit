@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-467 / RC-30, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-467"
+slug = "RC-30"
+plant = "owner-trigger-differs"
+due = "M1"
+target_file = "crates/frob-conformance/registry/resolved_discrepancies.toml"
+operation = "owner_decl_trigger_number_changed"
+catching_beads = ["N40-09"]
+catching_test = "owner_matches_register"
+expected_reason = "owner-trigger-mismatch"
+defect = "An owner declaration with a changed trigger number"
+removed_check = "register-chapter agreement lint refusing an owner trigger number differing from the register"

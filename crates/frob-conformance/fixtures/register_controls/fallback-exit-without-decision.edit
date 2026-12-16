@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-487 / RC-50, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-487"
+slug = "RC-50"
+plant = "fallback-exit-without-decision"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "fallback_exit_missing_kill_decision"
+catching_beads = ["N40-32"]
+catching_test = "rc50_fallback_exit_without_decision_is_not_ready"
+expected_reason = "fallback-exit-without-decision"
+defect = "A fallback exit taken with no kill decision recorded"
+removed_check = "fallback-exit check requiring the kill decision ADR to be recorded before declaring a fallback exit ready"

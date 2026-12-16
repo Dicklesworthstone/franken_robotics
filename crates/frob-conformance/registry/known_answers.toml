@@ -4070,7 +4070,7 @@ truth = { kind = "text", value = "Seven: not-run, pass, fail, killed, blocked, n
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-01: pass recorded without a registered control or outside the seven closed part statuses", nc = ["NC-0561"] }
+control = { text = "CX-438: pass recorded without a registered control or outside the seven closed part statuses", nc = ["NC-0561"] }
 derivation = "docs/derivations/gate-register.md"
 label = "DESIGN"
 due = "M0"
@@ -4088,7 +4088,7 @@ truth = { kind = "text", value = "Seven: Proof, Known answer, Parity, Fidelity, 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-07: gate entered with a claim outside the seven closed kinds or with two claims", nc = ["NC-0561"] }
+control = { text = "CX-444: gate entered with a claim outside the seven closed kinds or with two claims", nc = ["NC-0561"] }
 derivation = "docs/derivations/gate-register.md"
 label = "DESIGN"
 due = "M0"
@@ -4106,7 +4106,7 @@ truth = { kind = "text", value = "Four: GATE-GROUND-01, GATE-SAFE-01, GATE-GAUNT
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-14: recurring flag cleared or due milestone shifted later without an ADR", nc = ["NC-0561"] }
+control = { text = "CX-451: recurring flag cleared or due milestone shifted later without an ADR", nc = ["NC-0561"] }
 derivation = "docs/derivations/gate-register.md"
 label = "DESIGN"
 due = "M0"
@@ -4124,7 +4124,7 @@ truth = { kind = "text", value = "Ten reasons (pass without control; control not
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-01 to RC-06: write-time refusal guard disabled on pass without control, uncaught control, self-certification, unresolved evidence, target as measurement, or invalid status", nc = ["NC-0561"] }
+control = { text = "CX-438 to CX-443: write-time refusal guard disabled on pass without control, uncaught control, self-certification, unresolved evidence, target as measurement, or invalid status", nc = ["NC-0561"] }
 derivation = "docs/derivations/gate-register.md"
 label = "DESIGN"
 due = "M0"
@@ -4142,7 +4142,7 @@ truth = { kind = "text", value = "Admission 32 and sibling admission 5; Lemma 7;
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-09: compiled register row dropped or off-by-one convergence sum (278 instead of 279)", nc = ["NC-0562"] }
+control = { text = "CX-446: compiled register row dropped or off-by-one convergence sum (278 instead of 279)", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -4160,7 +4160,7 @@ truth = { kind = "text", value = "Known answer 197; Design comparison 34; Perfor
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-07: convergence row claim altered or omitted so the seven claim counts no longer sum to 279", nc = ["NC-0562"] }
+control = { text = "CX-444: convergence row claim altered or omitted so the seven claim counts no longer sum to 279", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -4178,7 +4178,7 @@ truth = { kind = "text", value = "40 convergence rows (the 35 of the compiled ta
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-08: multi-exit gate collapsed to a single part, dropping a later milestone exit", nc = ["NC-0562"] }
+control = { text = "CX-445: multi-exit gate collapsed to a single part, dropping a later milestone exit", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -4196,7 +4196,7 @@ truth = { kind = "text", value = "Five: INT-FTUI-01, INT-F3D-01, INT-FDGR-01, IN
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-60: optional sibling admission gate placed on the critical path as an exit blocker", nc = ["NC-0562"] }
+control = { text = "CX-497: optional sibling admission gate placed on the critical path as an exit blocker", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -4232,7 +4232,7 @@ truth = { kind = "text", value = "Modes: exit, pilot-before-funding, standing, r
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-10, RC-11: invalid kill mode or outcome admitted or standing/rolling kill gate dropped from due checks", nc = ["NC-0561"] }
+control = { text = "CX-447, CX-448: invalid kill mode or outcome admitted or standing/rolling kill gate dropped from due checks", nc = ["NC-0561"] }
 derivation = "docs/derivations/gate-register.md"
 label = "DESIGN"
 due = "M0"
@@ -4250,7 +4250,7 @@ truth = { kind = "text", value = "Admission 23, 4, 2, 6, 0, 4, 2, 0, 0 (sum 41);
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-14: due part moved to a later milestone without an ADR, altering the nine-exit load vector", nc = ["NC-0562"] }
+control = { text = "CX-451: due part moved to a later milestone without an ADR, altering the nine-exit load vector", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -4268,7 +4268,7 @@ truth = { kind = "text", value = "113 for 112 gates (KILL-MCP at M0 and M1)" }
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-61: KILL-MCP re-read at M1 omitted from the compiled kill-decision sum (112 instead of 113)", nc = ["NC-0562"] }
+control = { text = "CX-498: KILL-MCP re-read at M1 omitted from the compiled kill-decision sum (112 instead of 113)", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -4286,7 +4286,7 @@ truth = { kind = "text", value = "GATE-GROUND-01 and GATE-SAFE-01 at M1 to M8; G
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-14: recurring gate excluded from a due exit in its milestone range", nc = ["NC-0562"] }
+control = { text = "CX-451: recurring gate excluded from a due exit in its milestone range", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -4304,7 +4304,7 @@ truth = { kind = "text", value = "Five requirements; twelve steps; six dispositi
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-15 to RC-19: exit protocol requirement bypassed, step skipped, invalid disposition admitted, or fifth active Moonshot item accepted", nc = ["NC-0561"] }
+control = { text = "CX-452 to CX-456: exit protocol requirement bypassed, step skipped, invalid disposition admitted, or fifth active Moonshot item accepted", nc = ["NC-0561"] }
 derivation = "docs/derivations/gate-register.md"
 label = "DESIGN"
 due = "M0"
@@ -4322,7 +4322,7 @@ truth = { kind = "text", value = "Nine; names, critical-path flags and exit obse
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-20: milestone dependency altered so M7 depends on M5 or M6, or a milestone row omitted", nc = ["NC-0562"] }
+control = { text = "CX-457: milestone dependency altered so M7 depends on M5 or M6, or a milestone row omitted", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -4340,7 +4340,7 @@ truth = { kind = "text", value = "Critical path M0, M1, M2, M3, M4, M7: 2 + 5 + 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-37: critical-path duration sum or 1.5x schedule threshold miscomputed from milestone weeks", nc = ["NC-0562"] }
+control = { text = "CX-474: critical-path duration sum or 1.5x schedule threshold miscomputed from milestone weeks", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "DESIGN"
 due = "M0"
@@ -4358,7 +4358,7 @@ truth = { kind = "text", value = "Nine rows of needs, uses-if-admitted and if-mi
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-23: dependency firewall row missing or an unadmitted sibling added as a required dependency", nc = ["NC-0562"] }
+control = { text = "CX-460: dependency firewall row missing or an unadmitted sibling added as a required dependency", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -4376,7 +4376,7 @@ truth = { kind = "text", value = "23, 4, 2, 6, 0, 4, 2, 0, 0, with the identifie
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-22: admission gate moved out of its first-needed milestone exit", nc = ["NC-0562"] }
+control = { text = "CX-459: admission gate moved out of its first-needed milestone exit", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -4394,7 +4394,7 @@ truth = { kind = "text", value = "Four groups of sizes 6, 3, 2, 2" }
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-25: shared-fixture group split or member dropped from the 6, 3, 2, 2 partition", nc = ["NC-0562"] }
+control = { text = "CX-462: shared-fixture group split or member dropped from the 6, 3, 2, 2 partition", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M2"
@@ -4412,7 +4412,7 @@ truth = { kind = "text", value = "Ten rows; numbers 1.25 and 1.6; 0.70 and 0.5; 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-26, RC-27: related threshold pair inverted or audit bound miscomputed", nc = ["NC-0562"] }
+control = { text = "CX-463, CX-464: related threshold pair inverted or audit bound miscomputed", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M2"
@@ -4430,7 +4430,7 @@ truth = { kind = "text", value = "25 resolved rows: 6 kill gates stated in two c
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-28 to RC-32: recorded discrepancy omitted or resolution category altered from 6+4+1+11+3 = 25", nc = ["NC-0562"] }
+control = { text = "CX-465 to CX-469: recorded discrepancy omitted or resolution category altered from 6+4+1+11+3 = 25", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M1"
@@ -4448,7 +4448,7 @@ truth = { kind = "text", value = "76 convergence gates and 25 kill gates; totals
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-33: late-subsection gate omitted or miscounted so seeded identifiers no longer total 550", nc = ["NC-0562"] }
+control = { text = "CX-470: late-subsection gate omitted or miscounted so seeded identifiers no longer total 550", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -4466,7 +4466,7 @@ truth = { kind = "text", value = "Parts 8, 12, 23, 21, 16, 3, 4, 0, 3 (90 parts 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-43: late convergence part or late kill decision dropped from the nine-exit totals (90 and 26)", nc = ["NC-0562"] }
+control = { text = "CX-480: late convergence part or late kill decision dropped from the nine-exit totals (90 and 26)", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M1"
@@ -4484,7 +4484,7 @@ truth = { kind = "text", value = "T = 7.0 -> met; T = 10.5 -> met; T = 11.5 with
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-36: overlapping blocked intervals double-counted or branch threshold 10.5 weeks relaxed on GATE-PROG-SCHEDULE", nc = ["NC-0561"] }
+control = { text = "CX-473: overlapping blocked intervals double-counted or branch threshold 10.5 weeks relaxed on GATE-PROG-SCHEDULE", nc = ["NC-0561"] }
 derivation = "docs/derivations/gate-register.md"
 label = "DESIGN"
 due = "M1"
@@ -4502,7 +4502,7 @@ truth = { kind = "text", value = "144 = 13 + 35 + 17 + 28 + 19 + 7 + 25" }
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-38: seeded kill-ledger group count altered so the seven groups no longer sum to 144", nc = ["NC-0562"] }
+control = { text = "CX-475: seeded kill-ledger group count altered so the seven groups no longer sum to 144", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M1"
@@ -4520,7 +4520,7 @@ truth = { kind = "text", value = "Compiled 2, 4, 14, 28, 30, 18, 9, 0, 8; late 0
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-45: kill-decision exit schedule dropped or ten-fold decision milestone omitted", nc = ["NC-0562"] }
+control = { text = "CX-482: kill-decision exit schedule dropped or ten-fold decision milestone omitted", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M1"
@@ -4538,7 +4538,7 @@ truth = { kind = "text", value = "37 rows; four with no kill gate (BET-08, BET-1
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-46 to RC-48: bet declared held on not-run gate, unlisted decider cited, or failed bet left undecided without blocking", nc = ["NC-0562"] }
+control = { text = "CX-483 to CX-485: bet declared held on not-run gate, unlisted decider cited, or failed bet left undecided without blocking", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M1"
@@ -4556,7 +4556,7 @@ truth = { kind = "text", value = "20 rows; 21 rehearsals; under all defaults the
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-49, RC-50: fallback-exit row omitted or fallback rehearsal allowed without its kill decision or receipt", nc = ["NC-0562"] }
+control = { text = "CX-486, CX-487: fallback-exit row omitted or fallback rehearsal allowed without its kill decision or receipt", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -4574,7 +4574,7 @@ truth = { kind = "text", value = "The six questions that matter most fall due at
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-52 to RC-54: owner-input question due milestone shifted or one of the seven all-defaults printed limits dropped", nc = ["NC-0562"] }
+control = { text = "CX-489 to CX-491: owner-input question due milestone shifted or one of the seven all-defaults printed limits dropped", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -4592,7 +4592,7 @@ truth = { kind = "text", value = "Five: GATE-GAUNT-02, -05 and -10 (every exit f
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "RC-14: late-subsection recurring gate missing its recurring flag or omitted from due exits", nc = ["NC-0562"] }
+control = { text = "CX-451: late-subsection recurring gate missing its recurring flag or omitted from due exits", nc = ["NC-0562"] }
 derivation = "docs/derivations/gate-register.md"
 label = "FACT plan register tables"
 due = "M0"

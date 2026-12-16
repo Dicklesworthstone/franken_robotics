@@ -62,6 +62,17 @@ tags = ["ws-json-library-map"]
 
 [[block]]
 registry = "cx"
+first = 438
+last = 507
+owner = "N40-CX"
+section = "§40.1, §40.7, §43.2"
+count = 70
+status = "filled"
+milestone = "M0"
+tags = ["RC-01", "RC-02", "RC-03", "RC-04", "RC-05", "RC-06", "RC-07", "RC-08", "RC-09", "RC-10", "RC-11", "RC-12", "RC-13", "RC-14", "RC-15", "RC-16", "RC-17", "RC-18", "RC-19", "RC-20", "RC-21", "RC-22", "RC-23", "RC-24", "RC-25", "RC-26", "RC-27", "RC-28", "RC-29", "RC-30", "RC-31", "RC-32", "RC-33", "RC-34", "RC-35", "RC-36", "RC-37", "RC-38", "RC-39", "RC-40", "RC-41", "RC-42", "RC-43", "RC-44", "RC-45", "RC-46", "RC-47", "RC-48", "RC-49", "RC-50", "RC-51", "RC-52", "RC-53", "RC-54", "RC-55", "RC-56", "RC-57", "RC-58", "RC-59", "RC-60", "RC-61", "RC-62", "RC-63", "RC-64", "RC-65", "RC-66", "RC-67", "RC-68", "RC-69", "RC-70"]
+
+[[block]]
+registry = "cx"
 owner = "N13-CX"
 section = "§13.11"
 count = 1

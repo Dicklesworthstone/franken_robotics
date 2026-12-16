@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-468 / RC-31, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-468"
+slug = "RC-31"
+plant = "row-without-owner"
+due = "M1"
+target_file = "registries/gates.toml"
+operation = "register_row_missing_owner"
+catching_beads = ["N40-09"]
+catching_test = "one_owner_per_gate"
+expected_reason = "row-without-owner"
+defect = "A register row with no owner declaration"
+removed_check = "rule 9 ownership check requiring every register row to have exactly one owner declaration"

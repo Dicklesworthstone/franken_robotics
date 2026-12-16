@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-445 / RC-08, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-445"
+slug = "RC-08"
+plant = "milestone-moved-without-adr"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "shift_part_m2_to_m3_no_adr"
+catching_beads = ["N40-02", "N40-04"]
+catching_test = "due_counts_match_load_table"
+expected_reason = "load-table-mismatch"
+defect = "A part's milestone changed from M2 to M3 with no ADR"
+removed_check = "register and exit load check refusing an un-ADRed milestone slip on a due gate part"

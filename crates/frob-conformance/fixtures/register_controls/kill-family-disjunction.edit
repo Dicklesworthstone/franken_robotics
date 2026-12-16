@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-477 / RC-40, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-477"
+slug = "RC-40"
+plant = "kill-family-disjunction"
+due = "M1"
+target_file = "registries/gates.toml"
+operation = "kill_family_single_clause_fire"
+catching_beads = ["N40-25"]
+catching_test = "family_trigger_is_conjunction"
+expected_reason = "kill-family-disjunction"
+defect = "KILL-FAMILY evaluated as a disjunction of its two measured clauses"
+removed_check = "mind1-ledger evaluator requiring conjunction of both measured clauses (or pilot falsifier) for KILL-FAMILY"

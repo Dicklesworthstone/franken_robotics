@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-440 / RC-03, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-440"
+slug = "RC-03"
+plant = "self-certified-session"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "pass_with_self_certified_session"
+catching_beads = ["N40-01", "N40-05"]
+catching_test = "pass_refused_self_certified"
+expected_reason = "self-certified"
+defect = "`recorded.session` equal to `recorded.implemented_by`"
+removed_check = "INV-GAUNT-05 check refusing recorded.session == recorded.implemented_by"

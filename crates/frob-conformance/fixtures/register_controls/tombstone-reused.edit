@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-491 / RC-54, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-491"
+slug = "RC-54"
+plant = "tombstone-reused"
+due = "M0"
+target_file = "registries/open.toml"
+operation = "reuse_tombstoned_open_id"
+catching_beads = ["N40-35"]
+catching_test = "tombstone_not_reused"
+expected_reason = "tombstone-reused"
+defect = "A tombstoned identifier given a new question"
+removed_check = "open-question append-only check refusing reuse of a closed tombstoned identifier"

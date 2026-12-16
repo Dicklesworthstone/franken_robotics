@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-481 / RC-44, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-481"
+slug = "RC-44"
+plant = "below-softened-to-at-most"
+due = "M1"
+target_file = "registries/gates.toml"
+operation = "soften_below_to_at_most"
+catching_beads = ["N40-30"]
+catching_test = "trigger_inequality_direction_exact"
+expected_reason = "changed-without-amendment"
+defect = "A declaration softening \"below 0.5\" to \"at most 0.5\""
+removed_check = "kill-ledger cross-check refusing strict-to-non-strict comparison softening without dated amendment"

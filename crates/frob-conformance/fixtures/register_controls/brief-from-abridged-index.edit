@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-471 / RC-34, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-471"
+slug = "RC-34"
+plant = "brief-from-abridged-index"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "truncate_late_gate_brief"
+catching_beads = ["N40-10"]
+catching_test = "check_no_truncated_brief"
+expected_reason = "truncated-brief"
+defect = "A late gate's brief entered from the abridged index"
+removed_check = "late-gate prose check refusing abridged or ellipsis-truncated index text in place of the defining row"

@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-500 / RC-63, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-500"
+slug = "RC-63"
+plant = "owner-question-never-asked"
+due = "M0"
+target_file = "registries/open.toml"
+operation = "open_spark_5_missing_calendar_row"
+catching_beads = ["N40-35"]
+catching_test = "owner_rows_have_calendar_row"
+expected_reason = "owner-question-never-asked"
+defect = "An `Owner` question with status `open` and deadline M2 (OPEN-SPARK-5) with no `[[owner_input]]` row, or with one only at M3"
+removed_check = "owner-calendar clause (e) check requiring every open Owner question to have a calendar row at or before its deadline"

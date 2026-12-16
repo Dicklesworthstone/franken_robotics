@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-455 / RC-18, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-455"
+slug = "RC-18"
+plant = "report-without-reality-line"
+due = "M0"
+target_file = "receipts/exits/exit_report.md"
+operation = "strip_reality_line"
+catching_beads = ["N40-05"]
+catching_test = "report_requires_reality_line"
+expected_reason = "missing-reality-line"
+defect = "A report with no `reality:` line"
+removed_check = "GATE-GROUND-01 exit-report check refusing any report that omits its `reality:` line"

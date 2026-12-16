@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-472 / RC-35, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-472"
+slug = "RC-35"
+plant = "expodomain-wrong-owner"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "expodomain_sensorium_owner"
+catching_beads = ["N40-10"]
+catching_test = "check_name_collisions"
+expected_reason = "kill-name-collision"
+defect = "KILL-EXPODOMAIN entered with Sensorium as owner"
+removed_check = "late kill-gate collision check verifying KILL-EXPODOMAIN is owned by Arena and KILL-EXPOSURE by Sensorium"

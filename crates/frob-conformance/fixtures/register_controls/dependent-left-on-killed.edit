@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-482 / RC-45, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-482"
+slug = "RC-45"
+plant = "dependent-left-on-killed"
+due = "M1"
+target_file = "registries/gates.toml"
+operation = "fired_kill_leaves_dependent_open"
+catching_beads = ["N40-30", "N40-37"]
+catching_test = "fired_kill_dependents_reread"
+expected_reason = "dependent-left-on-killed"
+defect = "A fired gate whose dependent is left open on the killed capability"
+removed_check = "kill-decision propagation check requiring dependents of a fired kill gate to be superseded or re-read on fallback"

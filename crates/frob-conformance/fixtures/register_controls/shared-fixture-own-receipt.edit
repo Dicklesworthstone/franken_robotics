@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-462 / RC-25, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-462"
+slug = "RC-25"
+plant = "shared-fixture-own-receipt"
+due = "M2"
+target_file = "registries/gates.toml"
+operation = "shared_fixture_divergent_receipt"
+catching_beads = ["N40-08"]
+catching_test = "shared_fixture_single_receipt"
+expected_reason = "shared-fixture-receipt-mismatch"
+defect = "One member of a shared-fixture group citing its own receipt"
+removed_check = "shared-fixture group check requiring all members at a milestone to cite the same run receipt"

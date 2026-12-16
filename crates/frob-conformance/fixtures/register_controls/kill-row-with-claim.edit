@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-503 / RC-66, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-503"
+slug = "RC-66"
+plant = "kill-row-with-claim"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "kill_row_adds_claim_field"
+catching_beads = ["N40-01"]
+catching_test = "kill_row_has_no_measurement_fields"
+expected_reason = "kill-row-measurement-field"
+defect = "A `kind = \"kill\"` row carrying `claim = \"known-answer\"`"
+removed_check = "N40-01 kill-row schema check refusing measurement fields (`claim`, `claim_id`, `threshold`, `tier`, `controls`, `[[gate.part]]`) on kill rows"

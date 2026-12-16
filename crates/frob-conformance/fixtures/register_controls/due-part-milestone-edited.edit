@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-451 / RC-14, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-451"
+slug = "RC-14"
+plant = "due-part-milestone-edited"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "edit_m0_part_to_m1"
+catching_beads = ["N40-04"]
+catching_test = "due_counts_match_load_table"
+expected_reason = "load-table-mismatch"
+defect = "A due part removed from an exit by editing its milestone"
+removed_check = "rule 6 exit load table check catching any due part removed from its scheduled exit"

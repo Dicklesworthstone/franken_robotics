@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-492 / RC-55, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-492"
+slug = "RC-55"
+plant = "receipt-deleted-after-pass"
+due = "M1"
+target_file = "receipts/gates"
+operation = "missing_pass_receipt_blob"
+catching_beads = ["N40-36"]
+catching_test = "pass_without_log_line_fails_generation"
+expected_reason = "evidence-unresolved"
+defect = "A recorded pass whose receipt was deleted"
+removed_check = "evidence-trace check marking any pass with a missing receipt blob as evidence: unavailable"

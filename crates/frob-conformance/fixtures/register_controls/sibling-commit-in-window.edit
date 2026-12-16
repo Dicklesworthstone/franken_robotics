@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-461 / RC-24, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-461"
+slug = "RC-24"
+plant = "sibling-commit-in-window"
+due = "M0"
+target_file = "franken-stack.lock"
+operation = "move_sibling_pin_in_window"
+catching_beads = ["N40-07"]
+catching_test = "sibling_pin_move_voids_window"
+expected_reason = "pin-moved-in-window"
+defect = "A sibling commit changed inside the tournament window"
+removed_check = "firewall tournament-window check voiding runs spanned by a sibling pin change"

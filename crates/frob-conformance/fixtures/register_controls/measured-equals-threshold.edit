@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-442 / RC-05, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-442"
+slug = "RC-05"
+plant = "measured-equals-threshold"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "pass_with_measured_eq_threshold"
+catching_beads = ["N40-01"]
+catching_test = "pass_requires_all_fields"
+expected_reason = "target-as-measurement"
+defect = "`measured` byte-equal to `threshold`"
+removed_check = "write-time check refusing a pass whose measured text is byte-equal to its threshold"

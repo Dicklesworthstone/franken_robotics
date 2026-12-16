@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-454 / RC-17, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-454"
+slug = "RC-17"
+plant = "fired-risk-without-outcome"
+due = "M0"
+target_file = "registries/risks.toml"
+operation = "fired_risk_empty_outcome"
+catching_beads = ["N40-05"]
+catching_test = "fired_risk_requires_outcome"
+expected_reason = "fired-risk-without-outcome"
+defect = "A risk whose earliest signal fired, with no recorded outcome"
+removed_check = "exit protocol risk check requiring every fired risk signal to record an ADR, kill decision, or written reason"

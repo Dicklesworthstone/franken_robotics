@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-447 / RC-10, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-447"
+slug = "RC-10"
+plant = "trigger-lowered-after-receipt"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "kill_amendment_after_receipt"
+catching_beads = ["N40-03"]
+catching_test = "validate_kill_register"
+expected_reason = "amended-after-measurement"
+defect = "A kill trigger lowered by an amendment dated after the governing receipt"
+removed_check = "rule 2 kill-amendment ordering check refusing amendments dated after the governing receipt"

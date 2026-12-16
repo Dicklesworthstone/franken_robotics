@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-479 / RC-42, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-479"
+slug = "RC-42"
+plant = "kill-mcp-fired-early"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "kill_mcp_fired_without_upstream_attempts"
+catching_beads = ["N40-27"]
+catching_test = "mcp_needs_both_upstream_attempts"
+expected_reason = "kill-mcp-fired-early"
+defect = "KILL-MCP recorded as fired before either upstream item was attempted"
+removed_check = "record-ledger check refusing a fired KILL-MCP decision before both FD-FMCP-01 and FD-ASUP-01 were attempted"

@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-444 / RC-07, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-444"
+slug = "RC-07"
+plant = "two-claims-on-one-row"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "gate_with_two_claims"
+catching_beads = ["N40-02"]
+catching_test = "two_claims_and_second_record_fail_the_load"
+expected_reason = "claim-not-one-of-seven"
+defect = "A row with `claim = [\"known-answer\", \"performance\"]`"
+removed_check = "rule 3 parser check requiring scalar `claim` in the closed set of seven claims"

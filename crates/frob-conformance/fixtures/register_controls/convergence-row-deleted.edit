@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-446 / RC-09, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-446"
+slug = "RC-09"
+plant = "convergence-row-deleted"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "delete_convergence_row"
+catching_beads = ["N40-02"]
+catching_test = "every_row_has_owner_section"
+expected_reason = "convergence-count-mismatch"
+defect = "One convergence row deleted"
+removed_check = "pinned convergence row count check refusing deletion of any compiled register row"

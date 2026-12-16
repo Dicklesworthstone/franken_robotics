@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-457 / RC-20, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-457"
+slug = "RC-20"
+plant = "threshold-cites-weeks"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "gate_threshold_cites_weeks"
+catching_beads = ["N40-06"]
+catching_test = "threshold_cites_weeks"
+expected_reason = "threshold-cites-weeks"
+defect = "A gate threshold that cites a week count"
+removed_check = "milestone-layer lint refusing any gate threshold that cites a planning week count"

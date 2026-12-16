@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-465 / RC-28, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-465"
+slug = "RC-28"
+plant = "owner-claim-method"
+due = "M1"
+target_file = "crates/frob-conformance/registry/resolved_discrepancies.toml"
+operation = "owner_decl_claim_method"
+catching_beads = ["N40-09"]
+catching_test = "owner_matches_register"
+expected_reason = "owner-claim-mismatch"
+defect = "An owner declaration with claim \"method\""
+removed_check = "register-chapter agreement lint refusing an owner declaration whose claim disagrees with the register"

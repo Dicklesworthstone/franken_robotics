@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-484 / RC-47, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-484"
+slug = "RC-47"
+plant = "bet-decider-not-listed"
+due = "M1"
+target_file = "crates/frob-conformance/registry/bets.toml"
+operation = "bet_cites_unlisted_decider"
+catching_beads = ["N40-31"]
+catching_test = "rc47_bet_decider_not_listed"
+expected_reason = "bet-decider-not-listed"
+defect = "A gate cited as deciding a bet that the table does not list for it"
+removed_check = "bets register check refusing any deciding gate citation absent from the bet's registered decider table"

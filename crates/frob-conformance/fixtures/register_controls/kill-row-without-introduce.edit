@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-507 / RC-70, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-507"
+slug = "RC-70"
+plant = "kill-row-without-introduce"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "unseeded_kill_without_introduce"
+catching_beads = ["N40-03"]
+catching_test = "introduce_seeds_row"
+expected_reason = "changed-without-amendment"
+defect = "A kill row that no ledger bead seeds, entered with no `introduce` amendment"
+removed_check = "N40-03 ledger-or-introduce check refusing an unseeded kill gate entered without a dated `introduce` amendment"

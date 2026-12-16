@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-505 / RC-68, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-505"
+slug = "RC-68"
+plant = "decision-scope-wrong-kind"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "kill_d1_family_cuda_scope"
+catching_beads = ["N40-03"]
+catching_test = "scope_kinds_closed"
+expected_reason = "decision-scope-invalid"
+defect = "A decision entry with `scope = \"family:cuda\"` on a kill row whose `scope_kind` is `backend` (KILL-D1)"
+removed_check = "N40-03 closed scope-kind check refusing decision scopes whose kind disagrees with the row's `scope_kind`"

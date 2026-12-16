@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-438 / RC-01, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-438"
+slug = "RC-01"
+plant = "pass-with-no-control"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "pass_with_empty_controls"
+catching_beads = ["N40-01"]
+catching_test = "pass_refused_without_control"
+expected_reason = "pass-without-control"
+defect = "A `pass` part whose gate has `controls = []`"
+removed_check = "rule 5 check requiring at least one registered control before recording a pass"

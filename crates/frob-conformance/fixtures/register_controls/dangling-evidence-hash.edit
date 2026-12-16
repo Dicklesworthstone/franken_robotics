@@ -1,0 +1,16 @@
+# synthetic
+# Register-control scratch-copy edit script (CX-441 / RC-04, N40-CX).
+# Applied ONLY to an isolated scratch copy; never mutates the live register.
+schema = "frob.register-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-441"
+slug = "RC-04"
+plant = "dangling-evidence-hash"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "pass_with_dangling_evidence"
+catching_beads = ["N40-01"]
+catching_test = "receipt_resolves_under_receipts_gates"
+expected_reason = "evidence-unresolved"
+defect = "An evidence item whose hash resolves to nothing"
+removed_check = "rule 1 check requiring every receipt and evidence hash to resolve in the artifact graph"

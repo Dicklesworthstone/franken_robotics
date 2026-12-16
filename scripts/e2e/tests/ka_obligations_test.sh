@@ -43,12 +43,37 @@ for token in \
   "gates=GATE-GAUNT-02,GATE-GAUNT-01" \
   "seed=0" \
   "needs=cpu" \
-  "plants=undated-count-change,obligation-counted-as-pass,dropped-chapter,boundary-only-control,safe-side-control,control-row-counted"; do
+  "plants=undated-count-change,obligation-counted-as-pass,dropped-chapter"; do
   case "${HEADER_LINE}" in
     *"${token}"*) pass "header contains ${token}" ;;
     *) fail "header missing ${token} (got: ${HEADER_LINE})" ;;
   esac
 done
+
+# Ensure N38b-28 placeholder plants are not falsely declared before N38b-28 implements them
+for unimpl in "boundary-only-control" "safe-side-control" "control-row-counted"; do
+  case "${HEADER_LINE}" in
+    *"${unimpl}"*) fail "header must not declare unimplemented N38b-28 plant ${unimpl}" ;;
+    *) pass "header omits unimplemented N38b-28 plant ${unimpl}" ;;
+  esac
+done
+
+# Ensure each declared plant has a dedicated early-exit --verify-plants arm with plant-named cmd & assert
+for plant in "undated-count-change" "obligation-counted-as-pass" "dropped-chapter"; do
+  if grep -Fq -- "e2e_plant \"${plant}\"" "${TARGET}" \
+    && grep -Fq -- "--name \"plant_${plant}\"" "${TARGET}" \
+    && grep -Fq -- "\"${plant}:" "${TARGET}"; then
+    pass "--verify-plants arm for ${plant} uses plant-named cmd and assert"
+  else
+    fail "--verify-plants arm for ${plant} missing plant-named cmd or assert"
+  fi
+done
+
+if grep -Fq 'receipts/pilots' "${TARGET}"; then
+  pass "_make_scratch_root links receipts/pilots for pilot register verification"
+else
+  fail "_make_scratch_root missing receipts/pilots link"
+fi
 
 # 3. Rule 2 (isolated target dir), Rule 3 (disk preflight), Rule 6 (no deletions), no self-recording
 if grep -Fq 'frob_target_dir ka-obligations' "${TARGET}"; then

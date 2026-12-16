@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N38b-49 milestone=M0 labels=gauntlet,registry gates=GATE-GAUNT-02,GATE-GAUNT-01 seed=0 timeout_s=900 needs=cpu plants=undated-count-change,obligation-counted-as-pass,dropped-chapter,boundary-only-control,safe-side-control,control-row-counted
+# e2e: bead=N38b-49 milestone=M0 labels=gauntlet,registry gates=GATE-GAUNT-02,GATE-GAUNT-01 seed=0 timeout_s=900 needs=cpu plants=undated-count-change,obligation-counted-as-pass,dropped-chapter
 #
 # End-to-end verification of the plan-time suite coverage table, meta-tests, and obligations
 # burn-down report (N38b-49, Appendix M.37, Appendix N.35, GATE-GAUNT-02, GATE-GAUNT-01).
@@ -15,10 +15,12 @@
 #      digest repeatability, emits per-chapter and per-column metrics (`tolerance`, `control`,
 #      `derivation`, `unreconciled`, unit `rows`) with milestone thresholds (`== 0` for rows
 #      due by M3 from M3 onward; compared against the previous exit file before M3 when present).
-#   3. `controls`: extension point where N38b-28 adds its `controls-*` steps and the last three
-#      plants (`boundary-only-control`, `safe-side-control`, `control-row-counted`).
+#   3. `controls`: verifies adopted CX additions (CX-385..CX-400); N38b-28 adds its
+#      `controls-*` steps and its three plants (`boundary-only-control`, `safe-side-control`,
+#      `control-row-counted`) to the header and script when implemented.
 #   4. `plants`: runs all three N38b-49 negative controls through `e2e_expect_caught` on isolated
-#      scratch mutations:
+#      scratch mutations (and verifies each under `--verify-plants` via early-exit plant-named
+#      asserts):
 #        - `undated-count-change` (GATE-GAUNT-02): flips one `none stated` row to a stated
 #          control with no dated line -> `changes_are_dated` fails naming it.
 #        - `obligation-counted-as-pass` (GATE-GAUNT-02): offers a `to-set` row (`KA-001`) toward
@@ -88,6 +90,12 @@ _make_scratch_root() {
   if [ -d "${E2E_REPO_ROOT}/docs/pilots" ]; then
     mkdir -p "${dst}/docs"
     ln -s "${E2E_REPO_ROOT}/docs/pilots" "${dst}/docs/pilots"
+  fi
+  # The pilot register loader checks each result's committed receipt by hash
+  # (pilot-receipt-uncommitted otherwise), so the scratch root needs the receipts too.
+  if [ -d "${E2E_REPO_ROOT}/receipts/pilots" ]; then
+    mkdir -p "${dst}/receipts"
+    ln -s "${E2E_REPO_ROOT}/receipts/pilots" "${dst}/receipts/pilots"
   fi
 }
 
@@ -275,7 +283,7 @@ if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] milestone=%s\n' "${TARGET_MILESTONE}"
   printf '[dry-run] step 1 (coverage): FROB_COVERAGE_ROOT=<scratch> %s --test coverage_table\n' "${CARGO_CONF[*]}"
   printf '[dry-run] step 2 (burn-down): FROB_COVERAGE_ROOT=<scratch> FROB_OBLIGATIONS_MILESTONE=%s FROB_OBLIGATIONS_OUT=<scratch>/obligations.json %s --test coverage_table -- burn_down_report --exact\n' "${TARGET_MILESTONE}" "${CARGO_CONF[*]}"
-  printf '[dry-run] step 3 (controls): N38b-28 controls-* hook (plants: boundary-only-control, safe-side-control, control-row-counted)\n'
+  printf '[dry-run] step 3 (controls): verify adopted CX entries (N38b-28 adds controls-* steps)\n'
   printf '[dry-run] step 4 (plants): undated-count-change (GATE-GAUNT-02), obligation-counted-as-pass (GATE-GAUNT-02), dropped-chapter (GATE-GAUNT-01)\n'
   exit 77
 fi
@@ -289,12 +297,41 @@ _ka_digest_start="$(_file_digest "${KA_LIVE}")"
 SCRATCH_CLEAN="${E2E_WORK_DIR}/scratch_clean"
 _make_scratch_root "${SCRATCH_CLEAN}"
 
-# Support interactive E2E_PLANT_FAILURE self-test for all 6 declared header plants.
+# Planted defects (`--verify-plants`): run before Step 1 while zero asserts have passed so
+# each arm mutates the scratch tree, runs only the single check targeting that defect under a
+# plant-named command & assert, and exits cleanly so `_e2e_finish` records exit 1 with zero
+# unrelated failed asserts and clean `frob-e2e lint`.
 if e2e_plant "undated-count-change"; then
+  e2e_step "plant_undated_count_change" "Mutate KA-009 to a stated control without a dated line; changes_are_dated must fail"
   _plant_undated_change "${SCRATCH_CLEAN}/crates/frob-conformance/registry/known_answers.toml"
+  _in_workspace e2e_cmd --name "plant_undated-count-change" -- \
+    env FROB_TEST_SEED="${E2E_SEED}" \
+        FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
+    "${CARGO_CONF[@]}" --test coverage_table -- changes_are_dated --exact
+  e2e_assert_eq "undated-count-change:changes_are_dated_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
+  exit 0
 fi
+
+if e2e_plant "obligation-counted-as-pass"; then
+  e2e_step "plant_obligation_counted_as_pass" "Offer a to-set row (KA-001) toward a gate; probe must refuse it as not-eligible"
+  _in_workspace e2e_cmd --name "plant_obligation-counted-as-pass" -- \
+    env FROB_TEST_SEED="${E2E_SEED}" \
+        FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
+        FROB_PLANT_TO_SET_ROW="KA-001" \
+    "${CARGO_CONF[@]}" --test coverage_table -- --ignored --exact obligation_gate_offer_probe
+  e2e_assert_eq "obligation-counted-as-pass:gate_offer_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
+  exit 0
+fi
+
 if e2e_plant "dropped-chapter"; then
+  e2e_step "plant_dropped_chapter" "Remove Spark from coverage_plan_time.toml; per_chapter_counts must fail naming Spark"
   _plant_drop_spark "${SCRATCH_CLEAN}/crates/frob-conformance/registry/coverage_plan_time.toml"
+  _in_workspace e2e_cmd --name "plant_dropped-chapter" -- \
+    env FROB_TEST_SEED="${E2E_SEED}" \
+        FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
+    "${CARGO_CONF[@]}" --test coverage_table -- per_chapter_counts --exact
+  e2e_assert_eq "dropped-chapter:per_chapter_counts_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+  exit 0
 fi
 
 # ---------------------------------------------------------------------------
@@ -309,15 +346,6 @@ _in_workspace e2e_cmd --name coverage_table_suite -- \
       FROB_OBLIGATIONS_OUT="${_oblig_step1}" \
   "${CARGO_CONF[@]}" --test coverage_table
 e2e_assert_eq "coverage_table_suite_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
-
-if e2e_plant "obligation-counted-as-pass"; then
-  _in_workspace e2e_cmd --name planted_obligation_offer -- \
-    env FROB_TEST_SEED="${E2E_SEED}" \
-        FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
-        FROB_PLANT_TO_SET_ROW="KA-001" \
-    "${CARGO_CONF[@]}" --test coverage_table -- --ignored --exact obligation_gate_offer_probe
-  e2e_assert_eq "planted_obligation_offer_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
-fi
 
 _ch_tsv="${E2E_WORK_DIR}/chapter_counts.tsv"
 _dump_chapter_counts_tsv \
@@ -419,12 +447,9 @@ while IFS="$(printf '\t')" read -r _tag _a _b _c _d _e _f _g _h _i _j _k _l _m _
 done < "${_oblig_tsv}"
 
 # ---------------------------------------------------------------------------
-# Step 3: controls — N38b-28 extension point (controls-* steps)
+# Step 3: controls — adopted CX additions (N38b-28 adds controls-* steps here)
 # ---------------------------------------------------------------------------
-e2e_step "controls" "Verify adopted CX additions (CX-385..CX-400) and reserve N38b-28 controls-* hooks"
-if e2e_plant "boundary-only-control" || e2e_plant "safe-side-control" || e2e_plant "control-row-counted"; then
-  e2e_assert_eq "n38b28_controls_plant_hook" "not-yet-implemented-until-N38b-28" "caught" --gate "GATE-GAUNT-01"
-fi
+e2e_step "controls" "Verify adopted CX additions (CX-385..CX-400; N38b-28 adds controls-* steps)"
 _adopted_cx_count="$(python3 -B - "${SCRATCH_CLEAN}/crates/frob-conformance/registry/coverage_plan_time.toml" <<'PY'
 import pathlib, sys, tomllib
 doc = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))

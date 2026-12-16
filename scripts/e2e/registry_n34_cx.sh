@@ -60,6 +60,27 @@ _kv_field() {
   return 1
 }
 
+_combined_output_file() {
+  local dest="$1"
+  : > "${dest}"
+  if [ -n "${E2E_LAST_STDOUT:-}" ] && [ -f "${E2E_LAST_STDOUT}" ]; then
+    cat "${E2E_LAST_STDOUT}" >> "${dest}"
+  fi
+  if [ -n "${E2E_LAST_STDERR:-}" ] && [ -f "${E2E_LAST_STDERR}" ]; then
+    cat "${E2E_LAST_STDERR}" >> "${dest}"
+  fi
+}
+
+_plant_output_proves_catch() {
+  local exit_code="$1" driver_fn="$2" expected_reason="$3" expected_row="$4" out_file="$5"
+  [ "${exit_code}" = "101" ] || return 1
+  [ -f "${out_file}" ] || return 1
+  grep -Fq "test ${driver_fn} ... FAILED" "${out_file}" || return 1
+  grep -Fq "${expected_reason}" "${out_file}" || return 1
+  grep -Fq "${expected_row}" "${out_file}" || return 1
+  return 0
+}
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 0
 fi
@@ -109,21 +130,33 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(frob_target_dir registry-n34-cx)}
 
 # Early-exit `--verify-plants` arms (run before Step 1 emits passing asserts so
 # `frob-e2e lint` stays 0 and every failed assert's name contains the active plant name;
-# `exit 0` lets `_e2e_finish` exit 1 if and only if the real check caught the plant).
+# requires exit 101 + named libtest failure + specific row & rejection diagnostic so
+# missing cargo (127), compile errors, RCH refusals, and unrelated panics fail closed
+# with `harness_driver_execution_error` + exit 2, never as a false caught plant).
 _run_plant_arm() {
-  local _pname="$1" _pgate="$2"
+  local _pname="$1" _pgate="$2" _preason="$3" _prow="$4"
   e2e_step "plant-${_pname}" "Verify registry plant ${_pname} is rejected on isolated scratch copy (${_pgate})"
   _in_workspace e2e_cmd --name "${_pname}:registry_check" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N34_CX_PLANT="${_pname}" \
     "${CARGO_CONF[@]}" --test registry_cx_workspace -- --ignored --exact --nocapture e2e_n34_cx_verify_and_seed
-  e2e_assert_eq "${_pname}:registry_check_exit" "${E2E_LAST_EXIT}" "0" --gate "${_pgate}"
-  exit 0
+  local _out_file="${E2E_WORK_DIR}/plant_${_pname}.combined.out"
+  _combined_output_file "${_out_file}"
+  if [ "${E2E_LAST_EXIT}" = "0" ]; then
+    e2e_assert_eq "${_pname}:registry_check_exit" "0" "0" --gate "${_pgate}"
+    exit 0
+  fi
+  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "e2e_n34_cx_verify_and_seed" "${_preason}" "${_prow}" "${_out_file}"; then
+    e2e_assert_eq "${_pname}:registry_check_rejected" "rejected:${_preason}:${_prow}" "accepted" --gate "${_pgate}"
+    exit 0
+  fi
+  e2e_assert_eq "harness_driver_execution_error" "exit=${E2E_LAST_EXIT}" "libtest_failure_with_diagnostic" --gate "${_pgate}"
+  exit 2
 }
 
-if e2e_plant "drop-plant"; then _run_plant_arm "drop-plant" "GATE-GAUNT-01"; fi
-if e2e_plant "unknown-gate"; then _run_plant_arm "unknown-gate" "GATE-GAUNT-01"; fi
-if e2e_plant "boundary-plant"; then _run_plant_arm "boundary-plant" "GATE-GAUNT-01"; fi
-if e2e_plant "stale-tag"; then _run_plant_arm "stale-tag" "GATE-GAUNT-01"; fi
+if e2e_plant "drop-plant"; then _run_plant_arm "drop-plant" "GATE-GAUNT-01" "PlantMissing" "CX-363"; fi
+if e2e_plant "unknown-gate"; then _run_plant_arm "unknown-gate" "GATE-GAUNT-01" "unknown-gate" "GATE-WS-999"; fi
+if e2e_plant "boundary-plant"; then _run_plant_arm "boundary-plant" "GATE-GAUNT-01" "boundary-not-control" "CX-359"; fi
+if e2e_plant "stale-tag"; then _run_plant_arm "stale-tag" "GATE-GAUNT-01" "ProvisionalTagPastDue" "ws-json-library-map"; fi
 
 _cx_digest_start="$(_file_digest "${CX_LIVE}")"
 _alloc_digest_start="$(_file_digest "${ALLOC_LIVE}")"
@@ -199,7 +232,14 @@ EOF
     env FROB_TEST_SEED="${E2E_SEED}" \
     "${CARGO_CORE[@]}" --features "gauntlet-mutations,${_feat}" -- --exact "${_test_fn}"
   _mut_rc="${E2E_LAST_EXIT}"
-  if [ "${_clean_rc}" -eq 0 ] && [ "${_mut_rc}" -ne 0 ]; then
+  _mut_out="${E2E_WORK_DIR}/step3_${_feat}.combined.out"
+  _combined_output_file "${_mut_out}"
+  _mut_auth=0
+  if _plant_output_proves_catch "${_mut_rc}" "${_test_fn}" "FAILED" "${_test_fn}" "${_mut_out}"; then
+    _mut_auth=1
+  fi
+  e2e_assert_eq "mutant_${_feat}_authentic_catch" "${_mut_auth}" "1" --cx "${_cx}" --gate "${_gate}"
+  if [ "${_clean_rc}" -eq 0 ] && [ "${_mut_auth}" -eq 1 ]; then
     _caught_count=$((_caught_count + 1))
   else
     _missed_count=$((_missed_count + 1))
@@ -230,16 +270,23 @@ done
 # ---------------------------------------------------------------------------
 e2e_step "planted-defects" "Verify drop-plant, unknown-gate, boundary-plant, and stale-tag are each rejected"
 for _pdef in \
-  "drop-plant|CX-363|GATE-WS-01" \
-  "unknown-gate|CX-363|GATE-GAUNT-01" \
-  "boundary-plant|CX-359|GATE-WS-02" \
-  "stale-tag|CX-437|GATE-WS-05"; do
-  IFS='|' read -r _pname _pcx _pgate <<EOF
+  "drop-plant|CX-363|GATE-WS-01|PlantMissing|CX-363" \
+  "unknown-gate|CX-363|GATE-GAUNT-01|unknown-gate|GATE-WS-999" \
+  "boundary-plant|CX-359|GATE-WS-02|boundary-not-control|CX-359" \
+  "stale-tag|CX-437|GATE-WS-05|ProvisionalTagPastDue|ws-json-library-map"; do
+  IFS='|' read -r _pname _pcx _pgate _preason _prow <<EOF
 ${_pdef}
 EOF
   _in_workspace e2e_expect_caught "${_pname}" --cx "${_pcx}" --gate "${_pgate}" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N34_CX_PLANT="${_pname}" \
     "${CARGO_CONF[@]}" --test registry_cx_workspace -- --ignored --exact --nocapture e2e_n34_cx_verify_and_seed
+  _pout="${E2E_WORK_DIR}/step4_${_pname}.combined.out"
+  _combined_output_file "${_pout}"
+  _pauth=0
+  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "e2e_n34_cx_verify_and_seed" "${_preason}" "${_prow}" "${_pout}"; then
+    _pauth=1
+  fi
+  e2e_assert_eq "plant_${_pname}_authentic_catch" "${_pauth}" "1" --cx "${_pcx}" --gate "${_pgate}"
 done
 
 # ---------------------------------------------------------------------------

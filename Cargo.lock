@@ -719,6 +719,7 @@ dependencies = [
  "frob-fsim",
  "frob-kir",
  "frob-lie",
+ "frob-mission",
  "frob-scene",
  "frob-verbs",
  "fsci-integrate",

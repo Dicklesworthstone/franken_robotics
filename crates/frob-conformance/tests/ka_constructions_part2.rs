@@ -11,6 +11,7 @@ use frob_conformance::{
         d5,
         rat::{Rat, r, ri},
     },
+    counterexamples::{RuleGates, SeedFindings, SeedInput, SeedMap, SeedOutput, seed_in_memory},
     gates_v0::GateRegistry,
     known_answers::{
         DerivationFile, Eligibility, ValidationOptions, check_printouts_match,
@@ -18,15 +19,17 @@ use frob_conformance::{
         load_and_validate, load_derivation_file, load_plan_time_seed, parse_and_validate,
         parse_derivation_bytes,
     },
+    pilots::load_register,
     reasons::{HarnessReason, workspace_root},
     tiers::{Ctx, Milestone, Outcome, Site, Tier, TierTable},
 };
 use frob_core::{
     id::hash_blob,
     registry::toml,
-    testkit::registry::{KnownAnswers, Row, Tolerance},
+    testkit::registry::{ControlState, Controls, Counterexamples, KnownAnswers, Row, Tolerance},
 };
 use std::{
+    collections::BTreeSet,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -148,6 +151,86 @@ fn ka2_obligations_have_owners() {
             .unwrap()
             .unwrap();
         assert!(has_owner(row, &doc), "{} in {}", row.id, row.derivation);
+    }
+}
+
+// A stated control can resolve to an obligation. Never publish the
+// in-memory allocation or infer a catch from the presence of an ID.
+fn resolved_controls(row: &Row, seeded: &SeedOutput) -> Option<usize> {
+    let mut seen = BTreeSet::new();
+    let mut runnable = 0;
+    for id in &row.control.nc {
+        let control = seeded.controls.iter().find(|c| c.id == *id)?;
+        if !seen.insert(id)
+            || !seeded.seed_map.has_mapping_for_nc(&row.id, id)
+            || !control.gate.contains(&row.owner)
+            || control.target.trim().is_empty()
+            || control.defect.trim().is_empty()
+            || control.expect.trim().is_empty()
+        {
+            return None;
+        }
+        runnable += usize::from(control.state == ControlState::Runnable);
+    }
+    (!seen.is_empty()).then_some(runnable)
+}
+
+#[test]
+fn ka2_controls_resolve() {
+    let root = workspace_root();
+    let gates = GateRegistry::load(&root).unwrap();
+    let (mut rule_gates, found) = RuleGates::load(&root).unwrap();
+    if !found {
+        rule_gates = RuleGates::derive_from_workspace(&root, &gates);
+    }
+    let pilots = load_register(&root).unwrap();
+    let known = load();
+    let seeded = seed_in_memory(SeedInput {
+        root: &root,
+        counterexamples: Counterexamples::load(&root).unwrap().0,
+        known_answers: known.clone(),
+        controls: Controls::load(&root).unwrap().0,
+        gates,
+        rule_gates,
+        seed_map: SeedMap::load(&root).unwrap().0,
+        existing_findings: SeedFindings::load(&root).unwrap().0,
+        pilots: Some(&pilots),
+    })
+    .unwrap();
+    assert_eq!(chapter(&known).count(), 50);
+    for original in chapter(&known) {
+        let row = seeded
+            .known_answers
+            .iter()
+            .find(|r| r.id == original.id)
+            .unwrap();
+        let runnable = resolved_controls(row, &seeded)
+            .unwrap_or_else(|| panic!("{} unresolved or misrouted controls", row.id));
+        assert_eq!(row.owner, original.owner);
+        assert!(
+            original
+                .control
+                .nc
+                .iter()
+                .all(|id| row.control.nc.contains(id))
+        );
+        writeln!(
+            io::stdout().lock(),
+            "KA2_SEED {} {} {} {} {runnable}",
+            row.id,
+            row.owner,
+            original.control.nc.len(),
+            row.control.nc.len()
+        )
+        .unwrap();
+        let mut wrong = row.clone();
+        wrong.owner.clear();
+        assert_eq!(resolved_controls(&wrong, &seeded), None);
+        wrong.owner.clone_from(&row.owner);
+        wrong.control.nc.push(row.control.nc[0].clone());
+        assert_eq!(resolved_controls(&wrong, &seeded), None);
+        wrong.control.nc = vec!["NC-missing".into()];
+        assert_eq!(resolved_controls(&wrong, &seeded), None);
     }
 }
 
@@ -442,10 +525,12 @@ fn ka2_arithmetic_spot_checks() {
 fn ka2_host_missions_match_registry() {
     let ka = load();
     for (tier, ids) in [
-        (Tier::G0Laws, &[107, 112][..]),
+        (Tier::G0Laws, &[102, 106, 107, 112][..]),
         (
             Tier::G1KnownAnswers,
-            &[98, 101, 105, 108, 109, 110, 111, 113, 117, 118][..],
+            &[
+                98, 99, 100, 101, 103, 104, 105, 108, 109, 110, 111, 113, 116, 117, 118,
+            ][..],
         ),
     ] {
         let table = construction_missions::extend(TierTable::new(tier, &[]).unwrap()).unwrap();
@@ -458,7 +543,11 @@ fn ka2_host_missions_match_registry() {
             assert_eq!(entry.site, Site::Host);
             assert_eq!(Some(tier), Tier::parse(&row.tier));
             assert_eq!(Some(entry.milestone), Milestone::parse(&row.due));
-            assert_eq!(row.tolerance, Tolerance::Exact);
+            if *n == 116 {
+                assert_eq!(row.tolerance, Tolerance::Abs("1e-8".into()));
+            } else {
+                assert_eq!(row.tolerance, Tolerance::Exact);
+            }
             let mut ctx = Ctx {
                 seed: 1806,
                 tier,
@@ -478,6 +567,16 @@ fn ka2_host_missions_match_registry() {
                 panic!("{id} {outcome:?}");
             };
             assert!(!m.value.is_empty() && m.value == m.threshold, "{id} {m:?}");
+            match *n {
+                99 => assert_eq!(m.value, "0,1/18446744073709551616"),
+                100 => assert_eq!(m.value, "{18: 380, 19: 20}"),
+                102 => assert_eq!(m.value, "5"),
+                103 => assert_eq!(m.value, "4"),
+                104 => assert_eq!(m.value, "1/65"),
+                106 => assert_eq!(m.value, "1"),
+                116 => assert_eq!(m.value, "4/4/6"),
+                _ => {}
+            }
         }
     }
 }

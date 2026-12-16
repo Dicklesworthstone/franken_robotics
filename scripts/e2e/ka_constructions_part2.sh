@@ -60,6 +60,9 @@ if [[ $dry != 1 ]]; then
     e2e_metric open-tolerances "$unset_tolerances" rows == 0 --gate "$gate"
     e2e_metric open-controls "$unset_controls" rows == 0 --gate "$gate"
     e2e_metric unseeded "$unseeded" rows --observe
+    seed_rows="$(awk '/KA2_SEED KA-/{n++}END{print n+0}' "$chapter")"
+    e2e_assert_eq "seeded chapter rows" "$seed_rows" 50
+    [[ $seed_rows == 50 ]] || exit 1
     for plant in to-set-eligible owner-missing printed-edit duplicate split-fixture; do
         marker="KA2_REJECT $plant "
         file="$(awk -v k="$marker" 'index($0,k){print substr($0,index($0,k)+length(k))}' "$chapter")"
@@ -136,6 +139,15 @@ while IFS=$'\t' read -r id tier sites due owner controls truth; do
     read -r declared listed when spec eligible tolerance <<<"$info"
     require_equal "$id selection" "$declared $listed $when $spec" "$tier $sites $due $owner" --ka "$id"
     [[ -n $tolerance && -n $truth && $eligible =~ ^eligible=(true|false)$ ]] || exit 1
+    seed_info="$(awk -v k="KA2_SEED $id " 'index($0,k){print substr($0,index($0,k)+length(k))}' "$chapter")"
+    [[ $seed_info =~ ^[^[:space:]]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]] || exit 1
+    read -r seed_owner present allocated runnable <<<"$seed_info"
+    require_equal "$id control owner" "$seed_owner" "$owner" --ka "$id"
+    declared_nc=()
+    if [[ $controls != - ]]; then IFS=, read -ra declared_nc <<<"$controls"; fi
+    require_equal "$id controls, in-memory allocation=$allocated runnable=$runnable" \
+        "$present" "${#declared_nc[@]}" --ka "$id"
+    (( allocated > 0 && present <= allocated && runnable <= allocated )) || exit 1
     if (( ${due#M} > ${FROB_MILESTONE#M} )); then
         pending=$((pending+1))
         printf '%s\t%s\t%s\n' "$due" "$owner" "$id" >> "$pending_file"
@@ -174,12 +186,10 @@ while IFS=$'\t' read -r id tier sites due owner controls truth; do
             *) e2e_assert_eq "$id@$site $detail in $receipt" "$outcome" pass --ka "$id"; exit 1 ;;
         esac
     done
-    case "$id" in
-        KA-096|KA-098|KA-101|KA-105|KA-10[7-9]|KA-11[0-378]|KA-12[3-7])
-            host="$(jq -er '[.entries[]|select(.site=="host" and .measured!=null)]|length' "$receipt")"
-            e2e_assert_eq "$id host witness in $receipt" "$host" 1 --ka "$id"
-            [[ $host == 1 ]] || exit 1 ;;
-    esac
+    if [[ $due == M1 || $id == KA-096 || $id == KA-107 || $id == KA-127 ]]; then
+        host="$(jq -er '[.entries[]|select(.site=="host" and .measured!=null)]|length' "$receipt")"
+        require_equal "$id host witness in $receipt" "$host" 1 --ka "$id"
+    fi
     if ((bound)); then
         e2e_tier "$target" "$id" --mutations
         verify_receipt "$id" "$tier"

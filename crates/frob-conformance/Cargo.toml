@@ -222,6 +222,7 @@ franken-kernel = { path = "../../../asupersync/franken_kernel", default-features
 # Enabling the mutation umbrella for these imports would forbid release tests.
 frob-kir = { path = "../frob-kir", default-features = false }
 frob-lie = { path = "../frob-lie", default-features = false }
+frob-mission = { path = "../frob-mission" }
 frob-scene = { path = "../frob-scene", default-features = false }
 fsci-integrate = { path = "../../../frankenscipy/crates/fsci-integrate", default-features = false }
 fsci-opt = { path = "../../../frankenscipy/crates/fsci-opt", default-features = false }

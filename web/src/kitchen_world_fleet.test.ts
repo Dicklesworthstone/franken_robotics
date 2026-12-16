@@ -6,12 +6,13 @@ import { makers, type Body } from "./figures/bodies";
 import { G1_JOINTS } from "./figures/g1_model";
 import type { KitchenWorldBindings, KitchenWorldHandle } from "./kitchen/frankensim_world";
 import { initKitchenWasm } from "./kitchen/badas_edge";
-import { BUILTIN_COMMISSARY, CommissaryFleetController, quadArmFolded, quadTurnToDock } from "./kitchen/lie_fleet";
+import { BUILTIN_COMMISSARY, CommissaryFleetController, correctMissedStance, quadArmFolded, quadTurnToDock,
+  type StanceRetry, type Vec3 } from "./kitchen/lie_fleet";
 import { addJointTorques, figureJointName, loadShares, WORLD_SUBSTEP_S, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { COLLISION_N, sampleFromWorld, type FloorBox, type SafetySample } from "./kitchen/safety_labels";
 import { contactKpi, worldContactStats, worldOptionsFrom, worldSlipStats, worldTorqueStats } from "./kitchen/world_view";
-import { addStance, noSlip, SLIP_M, type FloorZone, type SlipTotals } from "./kitchen/floor_zones";
+import { addStance, noSlip, parseFloorZones, SLIP_M, type FloorZone, type SlipTotals } from "./kitchen/floor_zones";
 import { WorldWorkerFleet } from "./kitchen/world_worker_fleet";
 import { fixedMechanicsSteps, FRAME_PERIOD_S, OPTICAL_STEP_S } from "./kitchen/weighted_camera";
 import { DelayedWorldPhysics, packetSafetySample, SafetyTally } from "./kitchen/shift_record";
@@ -574,6 +575,76 @@ async function walkFleet(goals: Record<string, string>, budgetS: number) {
     return { id, left, arrivedS: arrived.get(id), reading };
   });
 }
+
+test("Optimus corrects a missed wet rinse stance only after a supported stop, without moving the dock", async () => {
+  // Station measured in the 07c2b7bc cold minestrone run with two delayed readings.
+  const id = "optimus-01", yaw = Math.PI / 2, dt = 1 / 30;
+  const goal: Vec3 = [2.587, 18.278, yaw], tolerance = .020;
+  const world = new WorldFleet(await bindings(), worldRobotModels(), null, {floorZones: parseFloorZones("shift")});
+  world.sync([{id, archetype: "optimus", x: 2.635104, y: 18.254791, yaw}], []);
+  world.command(id, 0, 0, 0);
+  for (let i = 0; i < 90; i++) world.step(dt);
+  const reading = world.read(id)!;
+  const distance = (p: readonly number[]) => Math.hypot(p[0]! - goal[0], p[1]! - goal[1]);
+  expect(distance(reading.station)).toBeGreaterThan(tolerance);
+  const retry: StanceRetry = {stillS: 0, attempts: 0};
+  const sample = (r: WorldRobotReading | null) => correctMissedStance(retry, goal, tolerance, r, dt);
+  const lifted = reading.controller.feet.map((foot, i) => i ? foot : {...foot, fz: 0});
+  for (const rejected of [null, {...reading, station: [goal[0], goal[1]] as [number, number]}, {...reading, fallen: true},
+    {...reading, vxBody: .03}, {...reading, yawRate: .06}, {...reading, controller: {...reading.controller, feet: lifted}}]) {
+    for (let i = 0; i < 59; i++) sample(reading);
+    expect(sample(rejected)).toEqual(goal);
+    expect(retry.stillS).toBe(0);
+  }
+  for (let i = 0; i < 61; i++) sample(reading);
+  expect(retry.attempts).toBe(1);
+  const first = retry.stance;
+  if (!first) throw new Error("Expected a corrective stance after two seconds of planted support");
+  expect(distance(first)).toBeCloseTo(tolerance / 2, 10);
+  expect(first[0]).toBeLessThan(goal[0]);
+  expect(first[1]).toBeGreaterThan(goal[1]);
+  const missed = {...retry};
+  const slipped = {...retry};
+  const held = {...reading, station: [goal[0], goal[1]] as [number, number]};
+  // The same near-edge station is too marginal to start a long reach,
+  // but is no reason to move the feet under an already working arm.
+  const edge = {...reading, station: [goal[0], goal[1] - .019] as [number, number]};
+  const arriving: StanceRetry = {stillS: 0, attempts: 0};
+  for (let i = 0; i < 61; i++) correctMissedStance(arriving, goal, tolerance, edge, dt);
+  expect(arriving.attempts).toBe(1);
+  expect(arriving.stance![1]).toBeCloseTo(goal[1] + tolerance, 10);
+  const observe = (r: WorldRobotReading) => correctMissedStance(slipped, goal, tolerance, r, dt);
+  expect(observe(held)).toEqual(first);
+  for (let i = 0; i < 90; i++) expect(observe(edge)).toEqual(first);
+  expect(slipped.stillS).toBe(0);
+  for (let i = 0; i < 59; i++) observe(reading);
+  expect(slipped.returns).toBeUndefined();
+  expect(observe(held)).toEqual(first);
+  for (let i = 0; i < 61; i++) observe(reading);
+  expect(slipped).toMatchObject({returns: 1, attempts: 0});
+  expect(slipped.stance).toBeUndefined();
+  for (let cycle = 0; cycle < 5; cycle++) {
+    for (let i = 0; i < 61; i++) observe(reading);
+    observe(held);
+    for (let i = 0; i < 61; i++) observe(reading);
+  }
+  expect(slipped.returns).toBe(3);
+  expect(slipped.attempts).toBe(3);
+  for (let i = 0; i < 300; i++) {
+    const stance = sample(world.read(id)!);
+    expect(distance(stance)).toBeLessThanOrEqual(tolerance + 1e-12);
+    world.stance(id, stance);
+    world.step(dt);
+    expect(world.read(id)!.fallen).toBe(false);
+  }
+  expect(goal).toEqual([2.587, 18.278, yaw]);
+  expect(distance(world.read(id)!.station)).toBeLessThan(tolerance);
+  world.dispose();
+  // A persistent miss must not keep resetting the gait indefinitely.
+  for (let i = 0; i < 300; i++) correctMissedStance(missed, goal, tolerance, reading, dt);
+  expect(missed.attempts).toBe(3);
+  expect(distance(missed.stance!)).toBeCloseTo(tolerance, 10);
+}, 60_000);
 
 test("each service robot docks at a station to the meal's tightest tolerance and holds it, walking in FrankenSim's world", async () => {
   // Meal tasks dock within a tolerance and 0.035 rad of a heading, then stand still (`isTaskDocked`); the tightest are

@@ -2367,6 +2367,16 @@ export class MealWorkcell {
     }
     const washedTray = worker.archetype === "optimus" && assignment?.id === "board";
     const priorExit = washedTray && this.produceExit?.worker === worker.id && this.produceExit.retreat ? this.produceExit : undefined;
+    // Losing the wet dock retracts the working hand. A slide under the paddle
+    // assumes an already raised wrist. Approach above the lip again after
+    // withdrawal, and measure a new stance and contact before opening the valve.
+    if (assignment?.id === "wash" && worker.archetype === "optimus" && stage.step > 0 &&
+        ctrl.worldPhysics?.has(worker.id) && this.options.cadFleet.visuals.get(worker.id)?.workGrip?.active() === false &&
+        this.palm(worker.id, this.at) && this.at.y < this.target(assignment).y - .14) {
+      stage.step = 0;
+      stage.rinseStance = undefined;
+      stage.rinseAnchor = undefined;
+    }
     // A lost stance can return the empty arm to gait without changing
     // the assignment. Restart before looking up the cached route: from
     // below the first waypoint a straight reach strikes the sink rim.
@@ -4160,6 +4170,11 @@ export class MealWorkcell {
         (a?.id === "wash" || retrieve || atShelf || alignPickup) &&
         !this.options.controller.isTaskDocked(r.id)
       ) {
+        requested = null;
+      }
+      if (requested && a?.id === "wash" && r.archetype_id === "optimus" && r.joints.world_root &&
+          this.handStages.get(r.id)?.step === 0 && !cad.visuals.get(r.id)?.workGrip?.active() &&
+          Math.hypot(r.pose_blender_m.x - r.goal_pos_m[0], r.pose_blender_m.y - r.goal_pos_m[1]) > sinkStanceToleranceM / 2) {
         requested = null;
       }
       if (

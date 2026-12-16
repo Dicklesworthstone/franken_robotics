@@ -1375,8 +1375,8 @@ test("a single pad on the cooler bar yields to the cook after a sustained hard s
   cell.dispose();
 }, 120_000);
 
-for (const hz of [30, 32]) {
-  test(`Optimus returns under the lost rinse paddle and finishes washing at ${hz} Hz`, async () => {
+for (const hz of [30, 32]) for (const lostStage of [1, 2]) {
+  test(`Optimus returns under the lost rinse paddle and finishes washing at ${hz} Hz from stage ${lostStage}`, async () => {
     expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
     const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
     bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
@@ -1400,7 +1400,9 @@ for (const hz of [30, 32]) {
     robot.pose.t = [2.586743041101895, 18.275535988650038, 0];
     robot.pose.q = [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)];
     robot.yaw_rad = yaw;
-    cell["handStages"].set(id, {key: "wash/collect/sink/", step: 2});
+    // A wet-floor slip can retract the hand either on the slide below
+    // the lever (stage 1) or with the paddle already engaged (stage 2).
+    cell["handStages"].set(id, {key: "wash/collect/sink/", step: lostStage});
     cell["releasing"].set(id, {object: "rinse-sprayer", job: "wash", station: "sink", stance: [2.587, 18.278], yaw});
 
     let packet = controller.snapshot(), reentered = false, slidUnder = false;
@@ -1433,7 +1435,7 @@ for (const hz of [30, 32]) {
       if (slidUnder) continue;
       const task = cell.snapshot()!.assignments.find(a => a.worker === id)!;
       if (tick === 0) {
-        expect(task.approachStage).toBe(2);
+        expect(task.approachStage).toBe(lostStage);
         expect(task.target).toEqual([2.387, 1.055, -18.865]);
         expect(task.gripErrorM).toBeGreaterThan(.5);
       }

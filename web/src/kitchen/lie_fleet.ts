@@ -139,6 +139,8 @@ export interface StanceRetry {
   stillS: number;
   attempts: number;
   stance?: Vec3;
+  acquired?: boolean;
+  returns?: number;
 }
 
 /** A placement can end with both feet planted short of the dock on a wet floor.
@@ -149,13 +151,27 @@ export function correctMissedStance(retry: StanceRetry, goal: Vec3, toleranceM: 
   const [x, y, yaw] = goal;
   const dx = x - (reading?.station[0] ?? x), dy = y - (reading?.station[1] ?? y);
   const error = Math.hypot(dx, dy);
-  const still = reading && !reading.fallen && error > toleranceM && reading.controller.standing &&
+  const still = reading && !reading.fallen && reading.controller.standing &&
     reading.controller.feet.length === 2 && reading.controller.feet.every(foot => foot.stance && foot.fz > 0) &&
     Math.hypot(reading.vxBody, reading.vyBody) < .025 && Math.abs(reading.yawRate) < .055;
-  retry.stillS = still ? retry.stillS + dt : 0;
+  // Start a long reach with room for the standing drift. Once inside the
+  // inner half, use the full task tolerance until the hand has to withdraw.
+  if (still && error <= toleranceM / 2) retry.acquired = true;
+  retry.stillS = still && error > (retry.acquired ? toleranceM : toleranceM / 2) ? retry.stillS + dt : 0;
+  // A foot can slip again during the long rinse. Once a correction actually
+  // worked, its offset describes the old approach. Start from the centre on
+  // the next supported miss instead of accumulating that offset into a reach.
+  if (retry.acquired && retry.stillS >= 2 && (retry.returns ?? 0) < 3) {
+    retry.returns = (retry.returns ?? 0) + 1;
+    retry.acquired = false;
+    retry.stance = undefined;
+    retry.stillS = 0;
+    retry.attempts = 0;
+  }
   if (retry.attempts < 3 && retry.stillS >= 2) {
-    // Add at most half a dock radius per approach, capped at one radius in total.
-    const step = .5 * toleranceM / error;
+    // From near the edge, a half-radius nudge can still be inside the
+    // standing deadband. Keep the total correction within one radius.
+    const step = (error <= toleranceM ? 1 : .5) * toleranceM / error;
     const ax = (retry.stance ?? goal)[0] - x + dx * step, ay = (retry.stance ?? goal)[1] - y + dy * step;
     const scale = toleranceM / Math.max(toleranceM, Math.hypot(ax, ay));
     retry.stance = [x + ax * scale, y + ay * scale, yaw];

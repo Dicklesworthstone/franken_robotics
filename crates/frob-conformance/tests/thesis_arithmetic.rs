@@ -64,7 +64,7 @@ fn r(num: i64, den: i64) -> frob_conformance::thesis::Q {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn ka009_completion() {
+fn ka_009_completion() {
     let cap_12pct = completion_cap(&r(3, 25)).expect("q = 3/25");
     assert_eq!(cap_12pct, r(25, 3));
     assert_eq!(format_decimal_rounded(&cap_12pct, 2), "8.33");
@@ -74,7 +74,7 @@ fn ka009_completion() {
 }
 
 #[test]
-fn ka009_restricted_mean() {
+fn ka_009_restricted_mean() {
     let h = q_int(8);
 
     // Candidate: 88 resolved at 1/2 h, 12 unresolved.
@@ -168,7 +168,7 @@ fn ka009_restricted_mean() {
 }
 
 #[test]
-fn ka010_step_share() {
+fn ka_010_step_share() {
     let c87 = step_share_ceiling(&r(87, 100)).expect("s=0.87");
     assert_eq!(c87, r(100, 13));
     assert_eq!(format_decimal_rounded(&c87, 2), "7.69");
@@ -195,7 +195,7 @@ fn ka010_step_share() {
 }
 
 #[test]
-fn ka011_cycle() {
+fn ka_011_cycle() {
     assert_eq!(
         cycle_ratio(&q_int(360), &q_int(120)).expect("360/120"),
         q_int(3)
@@ -211,7 +211,7 @@ fn ka011_cycle() {
 }
 
 #[test]
-fn ka012_turn_cap() {
+fn ka_012_turn_cap() {
     assert_eq!(turn_cap(&q_int(300), &q_int(60)).expect("300,60"), q_int(6));
     assert_eq!(
         turn_cap(&q_int(300), &q_int(120)).expect("300,120"),
@@ -228,7 +228,7 @@ fn ka012_turn_cap() {
 }
 
 #[test]
-fn ka013_compute() {
+fn ka_013_compute() {
     let c_inc = q_int(410);
     let c_train = q_int(410);
     let goal = q_int(10);
@@ -267,7 +267,7 @@ fn ka013_compute() {
 }
 
 #[test]
-fn ka014_general() {
+fn ka_014_general() {
     let res1 = general_bound(&r(97, 100), &Speedup::Finite(q_int(40)), &r(1, 50))
         .expect("f=0.97, r=40, h=0.02");
     assert_eq!(res1.ceiling, r(4000, 297));
@@ -283,7 +283,7 @@ fn ka014_general() {
 }
 
 #[test]
-fn ka014_boundary() {
+fn ka_014_boundary() {
     let res =
         general_bound(&r(23, 25), &Speedup::Infinite, &r(1, 50)).expect("f=23/25, r=inf, h=1/50");
     assert_eq!(res.ceiling, q_int(10));
@@ -295,14 +295,14 @@ fn ka014_boundary() {
 }
 
 #[test]
-fn ka015_pruning() {
+fn ka_015_pruning() {
     let cap = pruning_cap(&r(4, 25)).expect("p = 4/25");
     assert_eq!(cap, r(25, 21));
     assert_eq!(format_decimal_rounded(&cap, 2), "1.19");
 }
 
 #[test]
-fn ka016_paired() {
+fn ka_016_paired() {
     let g70 = paired_gain(&r(7, 10)).expect("rho=0.7");
     assert_eq!(g70, r(100, 51));
     assert_eq!(format_decimal_rounded(&g70, 2), "1.96");
@@ -317,7 +317,7 @@ fn ka016_paired() {
 }
 
 #[test]
-fn ka001_residual() {
+fn ka_001_residual() {
     let ceil = residual_ceiling(&q_int(8428), &q_int(5757)).expect("8428/5757");
     assert_eq!(ceil, r(8428, 5757));
     assert_eq!(format_decimal_rounded(&ceil, 4), "1.4640");

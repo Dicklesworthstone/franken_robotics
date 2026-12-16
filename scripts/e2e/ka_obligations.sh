@@ -89,6 +89,12 @@ _make_scratch_root() {
     mkdir -p "${dst}/docs"
     ln -s "${E2E_REPO_ROOT}/docs/pilots" "${dst}/docs/pilots"
   fi
+  # The pilot register loader checks each result's committed receipt by hash
+  # (pilot-receipt-uncommitted otherwise), so the scratch root needs the receipts too.
+  if [ -d "${E2E_REPO_ROOT}/receipts/pilots" ]; then
+    mkdir -p "${dst}/receipts"
+    ln -s "${E2E_REPO_ROOT}/receipts/pilots" "${dst}/receipts/pilots"
+  fi
 }
 
 _plant_undated_change() {

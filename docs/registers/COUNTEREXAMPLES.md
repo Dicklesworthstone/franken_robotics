@@ -16,6 +16,16 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-103 | §11.7 | GATE-SENS-04 | M1 | — | Fire a 30 Hz policy every thirteenth 400 Hz physics tick |
 | CX-104 | §11.8 | GATE-SENS-04 | M1 | — | Point-sample force instead of integrating the exposure |
 | CX-105 | §11.8 | GATE-SENS-04 | M1 | — | Admit a packet by its sensor timestamp |
+| CX-106 | §12.4, §12.7 | GATE-LEMMA-03 | M0 | — | Accept a proof solely because the hashes agree |
+| CX-107 | §12.4, §12.7 | GATE-LEMMA-03 | M0 | — | Reuse a certificate for another quantifier prefix |
+| CX-108 | §12.4 | GATE-LEMMA-03 | M1 | — | Accept a stance witness independently of its port order |
+| CX-109 | §12.2, C-31 | GATE-LEMMA-06 | M0 | — | Promote an exact calculation over an estimated input |
+| CX-110 | §12.4, §12.5 | GATE-LEMMA-03 | M3 | — | Use a study receipt as proof the episodes ran |
+| CX-111 | §12.7, §12.4 | GATE-LEMMA-03 | M2 | — | Classify reassociation as a bit-exact rewrite |
+| CX-112 | §12.3, §12.5 | GATE-LEMMA-06 | M1 | — | Infer floating-point equivariance from an exact kernel proof |
+| CX-113 | §12.3 | GATE-LEMMA-06 | M1 | — | Transfer the rigid-body symplectic claim to an articulated split |
+| CX-114 | §12.4, §12.3 | GATE-LEMMA-03 | M0 | — | Return an open threshold as an attained optimum |
+| CX-115 | §12.2, §12.7 | GATE-LEMMA-06 | M0 | — | Treat absent authorization fields as neutral |
 | CX-116 | §13.3 | GATE-MARROW-01, GATE-MARROW-04 | M1 | — | Infer the coadjoint sign from conservation of kinetic energy |
 | CX-117 | §13.3 | GATE-MARROW-01 | M1 | — | Read point velocities from the lower rows of the space screw Jacobian |
 | CX-118 | §13.4 | GATE-MARROW-03 | M3 | — | Tie policy weights under every mechanical symmetry |
@@ -53,4 +63,4 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-426 | §39.14 | GATE-TENFOLD-07 | M7 | — | Stop a tournament cell on an interim number |
 | CX-427 | §39.9 | GATE-TENFOLD-01 | M0 | — | Time an incumbent on a drifted pin |
 
-Summary: 47 counterexamples.
+Summary: 57 counterexamples.

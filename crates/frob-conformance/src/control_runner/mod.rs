@@ -22,6 +22,7 @@
 pub mod examples;
 pub mod guard;
 pub mod history;
+mod lemma;
 pub mod mutation;
 
 use std::env;
@@ -546,6 +547,13 @@ pub fn expect_matches(expect: &str, observed: &str) -> bool {
     let obs = observed.trim();
     if exp.is_empty() || obs.is_empty() {
         return false;
+    }
+    // A refusal from a different rule or field is not the planted defect.
+    if exp.starts_with("lemma reject ") {
+        return exp == obs;
+    }
+    if exp == "expected Reject(kind.unknown, FROB-REF-823), got Accept" {
+        return obs.lines().any(|line| line.trim() == exp);
     }
     let exp_lower = exp.to_ascii_lowercase();
     let obs_lower = obs.to_ascii_lowercase();
@@ -1206,6 +1214,9 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
     };
 
     // Route by target / fixture content.
+    if fx_rel == lemma::FIXTURE {
+        return lemma::evaluate(ctrl, &config.workspace_root, &text);
+    }
     if ctrl.target == "frob-conformance::known_answers::evaluate_row" {
         return crate::tiers::g1::plant(&config.workspace_root, &ctrl.id, &text);
     }

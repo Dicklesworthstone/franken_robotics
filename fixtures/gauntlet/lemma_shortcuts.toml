@@ -1,0 +1,38 @@
+# synthetic
+# Select the auditor's canonical specimens. Rule, field and refusal are
+# pinned in each counterexample plant independently of the corpus.
+
+[[bundle]]
+case = "CX-106"
+target = "frob-cert::tests::schema::golden_mutants_manifest_all_match"
+file = "reject-kind.unknown-fabricated.frobcert"
+
+[[bundle]]
+case = "CX-107"
+target = "frob-cert::tests::schema::quantifier_reorder_rejects"
+file = "reject-query.prefix-quantifiers-reordered.frobcert"
+
+[[bundle]]
+case = "CX-108"
+target = "frob-cert::tests::schema::moment_as_torque_rejects"
+file = "reject-field.type-moment-as-torque.frobcert"
+
+[[bundle]]
+case = "CX-109"
+target = "frob-cert::tests::schema::class_above_assumption_rejects"
+file = "reject-class.above-input-estimated.frobcert"
+
+[[bundle]]
+case = "CX-114"
+target = "frob-cert::tests::schema::minimum_without_lower_bound_rejects"
+file = "reject-claim.minimum-unbounded-open-claimed-attained.frobcert"
+
+[[bundle]]
+case = "CX-115"
+target = "frob-cert::tests::schema::flag_missing_rejects"
+file = "reject-flags.missing-signoff.frobcert"
+
+[[bundle]]
+case = "CX-115"
+target = "frob-cert::tests::schema::flag_true_rejects"
+file = "reject-flags.true-execution-authorized.frobcert"

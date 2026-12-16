@@ -9,7 +9,8 @@
 //!   one control per build.
 //! - A control whose target is a law suite (`crates/<crate>/tests/laws_c<nn>.rs`)
 //!   is built in its owning crate via `cargo test -p <crate> --features <feature> --test laws_c<nn>`
-//!   (without `gauntlet-mutations`, except when staged inside `frob-conformance`).
+//!   (the `frob-conformance` and `frob-cert` crates also require `gauntlet-mutations`).
+//! - CX-106 selects exactly the unknown-kind regression in the certificate schema suite.
 //! - A control whose target names an annex workspace is routed through `DRIVERS`
 //!   (or reported `stale` if none is registered).
 //! - Always invokes `cargo` through PATH (`rch` build offload), never by absolute path.
@@ -197,6 +198,18 @@ pub fn resolve_mutation_route(
         });
     }
 
+    // CX-106 lives in the schema integration suite, outside the G0 law suites.
+    if control.target == "frob-cert::tests::schema::unknown_kind_consistent_hashes_rejects"
+        && crate_name == "frob-cert"
+        && feature == "shortcut-accept-on-hashes"
+    {
+        return Ok(MutationRoute::LawSuite {
+            crate_name,
+            feature,
+            test_target: "schema".to_owned(),
+            test_name: Some("unknown_kind_consistent_hashes_rejects".to_owned()),
+        });
+    }
     if let Some(law) = parse_law_suite_target(&control.target) {
         return Ok(MutationRoute::LawSuite {
             crate_name: law.crate_name,
@@ -302,7 +315,7 @@ pub fn inspect_cargo_args(
             args.push("-p".to_owned());
             args.push(crate_name.clone());
             args.push("--features".to_owned());
-            if crate_name == "frob-conformance" {
+            if crate_name == "frob-conformance" || crate_name == "frob-cert" {
                 args.push(format!("gauntlet-mutations,{feature}"));
             } else {
                 args.push(feature.clone());
@@ -311,6 +324,9 @@ pub fn inspect_cargo_args(
             args.push(test_target.clone());
             if let Some(tn) = test_name {
                 args.push("--".to_owned());
+                if crate_name == "frob-cert" {
+                    args.push("--exact".to_owned());
+                }
                 args.push(tn.clone());
             }
         }

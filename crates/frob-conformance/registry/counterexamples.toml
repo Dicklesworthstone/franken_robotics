@@ -183,6 +183,183 @@ plant = "N13-06:cx-105"
 due = "M1"
 
 [[cx]]
+id = "CX-106"
+shortcut = "Accept a proof solely because the hashes agree"
+case = "An unknown proof kind has a consistent Merkle root and zero registered checkers. Reject at proof.kind with FROB-REF-823."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Check the closed, versioned kind registry before dispatch."
+rule_ids = ["GATE-LEMMA-03", "ADR-LEMMA-04", "INV-LEMMA-04", "FROB-REF-823"]
+defined_in = "§12.4, §12.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N12-02:shortcut-accept-on-hashes", target = "frob-cert::tests::schema::unknown_kind_consistent_hashes_rejects", expect = "expected Reject(kind.unknown, FROB-REF-823), got Accept" },
+  { id = "N12-34:reject-kind.unknown", kind = "planted-input", target = "frob-cert::tests::schema::golden_mutants_manifest_all_match", expect = "lemma reject kind.unknown proof.kind FROB-REF-823", fixture = "fixtures/gauntlet/lemma_shortcuts.toml" },
+]
+due = "M0"
+
+[[cx]]
+id = "CX-107"
+shortcut = "Reuse a certificate for another quantifier prefix"
+case = "At U=3/4 and ε=1/4 the on-time docking cell is feasible. Swapping the quantifiers changes the query despite consistent hashes. Reject claim.quantifiers with FROB-REF-826."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Match prefix, domain and assumptions to the requested inclusion."
+rule_ids = ["GATE-LEMMA-03", "FROB-REF-826"]
+defined_in = "§12.4, §12.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N12-34:reject-query.prefix", kind = "planted-input", target = "frob-cert::tests::schema::quantifier_reorder_rejects", expect = "lemma reject query.prefix claim.quantifiers FROB-REF-826", fixture = "fixtures/gauntlet/lemma_shortcuts.toml" },
+]
+due = "M0"
+
+[[cx]]
+id = "CX-108"
+shortcut = "Accept a stance witness independently of its port order"
+case = "For forces (160,130,110,0) N at [++, +−, −+, −−], swapping ports 2 and 3 keeps 400 N but changes Σxf from 60 to 140/3 N·m. Reject an undeclared positive floor, passive authority or (60,30) used as support torque instead of (30,−60,0)."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Type the frame, origin, sign and units. Re-evaluate the primitive equations at the declared ports."
+rule_ids = ["GATE-LEMMA-03", "FROB-REF-829", "T-22"]
+defined_in = "§12.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N12-34:reject-lp-primal.port-order", target = "frob-cert::tests::lp_primal::port_order_is_bound_and_swapped_coordinates_break_the_moments" },
+  { id = "N12-34:reject-side.force-floor", target = "frob-cert::tests::lp_primal::force_floors_and_capacities_are_query_bound_and_enforced" },
+  { id = "N12-34:reject-field.authority", target = "frob-cert::tests::lp_primal::passive_authority_is_never_inferred_from_active_force_witnesses" },
+  { id = "N12-34:reject-field.type-torque", kind = "planted-input", target = "frob-cert::tests::schema::moment_as_torque_rejects", expect = "lemma reject field.type proof.payload.torque FROB-REF-829", fixture = "fixtures/gauntlet/lemma_shortcuts.toml" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-109"
+shortcut = "Promote an exact calculation over an estimated input"
+case = "One Estimated material card caps an otherwise exact rational argument at Estimated. An exact simulated energy sum with that input has the same cap. Reject an upgrade with FROB-REF-834."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Combine claims at the weakest input class. A claim product cannot be turned into a proof."
+rule_ids = ["GATE-LEMMA-06", "INV-LEMMA-02", "FROB-REF-834"]
+defined_in = "§12.2, C-31"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N12-11:reject-class.above-input", kind = "planted-input", target = "frob-cert::tests::schema::class_above_assumption_rejects", expect = "lemma reject class.above-input assumptions[1].class FROB-REF-834", fixture = "fixtures/gauntlet/lemma_shortcuts.toml" },
+]
+due = "M0"
+
+[[cx]]
+id = "CX-110"
+shortcut = "Use a study receipt as proof the episodes ran"
+case = "Recomputing 3 successes in 4 episodes gives 3/4. Rechecking e-values and spent α still cannot attest that any episode happened."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A sample-coverage result is at most Tested."
+rule_ids = ["GATE-LEMMA-03", "ADR-LEMMA-06"]
+defined_in = "§12.4, §12.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "N12-13:sample-coverage-proof"
+due = "M3"
+
+[[cx]]
+id = "CX-111"
+shortcut = "Classify reassociation as a bit-exact rewrite"
+case = "In f32 with a=10⁸, b=−10⁸ and c=1, (a+b)+c=1 but a+(b+c)=0. Reject the class-E trace with rewrite.rule-not-class-e."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Replay only the closed class-E rules. An identity over the reals does not guarantee identical bits."
+rule_ids = ["GATE-LEMMA-03", "T-27"]
+defined_in = "§12.7, §12.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "N12p2-02:rewrite.rule-not-class-e"
+due = "M2"
+
+[[cx]]
+id = "CX-112"
+shortcut = "Infer floating-point equivariance from an exact kernel proof"
+case = "The rational identity (2²⁴+1)−2²⁴=1 returns 0 in binary32. A straight-line proof over rationals and square roots does not model this rounding."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Refuse the Proof claim and measure dimensioned residuals and power-of-two scaling."
+rule_ids = ["GATE-LEMMA-06", "FROB-REF-834", "T-10"]
+defined_in = "§12.3, §12.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "N12-07:floating-kernel-proof"
+due = "M1"
+
+[[cx]]
+id = "CX-113"
+shortcut = "Transfer the rigid-body symplectic claim to an articulated split"
+case = "For m(q)=1+q, a zero-kick drift q′=q+h p/(1+q), p′=p at q=0, p=1, h=1/4 has Jacobian determinant 3/4. It is not the variational step."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Refuse the articulated symplectic claim and measure energy behaviour."
+rule_ids = ["GATE-LEMMA-06", "FROB-REF-834", "T-14"]
+defined_in = "§12.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "N12-07:articulated-symplectic-proof"
+due = "M1"
+
+[[cx]]
+id = "CX-114"
+shortcut = "Return an open threshold as an attained optimum"
+case = "For U in [1/2,1] the packet must be on time and ε<(U+1/2)/4. At U=3/4 both readings meet at 15/16 when ε=5/16. The supremum is excluded. The stance width 3/14 m is attained."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Require an incumbent and matching lower bound for a minimum. Report open thresholds with a feasible candidate and its gap."
+rule_ids = ["GATE-LEMMA-03", "T-23"]
+defined_in = "§12.4, §12.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N12-03:reject-claim.minimum-unbounded", kind = "planted-input", target = "frob-cert::tests::schema::minimum_without_lower_bound_rejects", expect = "lemma reject claim.minimum-unbounded claim.cost_bounds -", fixture = "fixtures/gauntlet/lemma_shortcuts.toml" },
+]
+due = "M0"
+
+[[cx]]
+id = "CX-115"
+shortcut = "Treat absent authorization fields as neutral"
+case = "Reject both a missing hardware_safety_signoff and execution_authorized=true with FROB-REF-833. All 3 flags must be present and false."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "No exported artifact can grant authorization. All flags are mandatory."
+rule_ids = ["GATE-LEMMA-06", "INV-LEMMA-03", "FROB-REF-833"]
+defined_in = "§12.2, §12.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N12-34:reject-flags.missing", kind = "planted-input", target = "frob-cert::tests::schema::flag_missing_rejects", expect = "lemma reject flags.missing authorization.hardware_safety_signoff FROB-REF-833", fixture = "fixtures/gauntlet/lemma_shortcuts.toml" },
+  { id = "N12-34:reject-flags.true", kind = "planted-input", target = "frob-cert::tests::schema::flag_true_rejects", expect = "lemma reject flags.true authorization.execution_authorized FROB-REF-833", fixture = "fixtures/gauntlet/lemma_shortcuts.toml" },
+]
+due = "M0"
+
+[[cx]]
 id = "CX-116"
 shortcut = "Infer the coadjoint sign from conservation of kinetic energy"
 case = "For inertia diag(1,2,3), ω=(1,1,0), π=(1,2,0), the body rate π×ω=(0,0,-1) becomes (0,0,+1). The spatial rate π̇+ω×π changes from zero to (0,0,2). The energy check stays green since ω·π̇=0 for both signs."

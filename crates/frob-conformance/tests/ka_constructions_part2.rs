@@ -5,6 +5,8 @@
 mod construction_missions;
 #[path = "support/construction_orbits.rs"]
 mod construction_orbits;
+#[path = "support/construction_scaling.rs"]
+mod construction_scaling;
 
 use frob_conformance::{
     compendium::{
@@ -519,6 +521,79 @@ fn ka2_arithmetic_spot_checks() {
     let min = x.clone() + x.powu(2) / ri(2);
     let max = min.clone() + x.powu(3) / (ri(3) * (ri(1) - x));
     assert!(ri(29_955) * max < lo && ri(29_956) * min > hi);
+}
+
+#[test]
+fn ka2_scaling_and_audit_hosts_match_registry() {
+    use frob_core::{evidence::DetClass, testkit::CmpOp};
+    let seed = frob_conformance::tiers::RunOptions::from_env().seed;
+    let ka = load();
+    let mut seen = BTreeSet::new();
+    for (tier, ids) in [
+        (Tier::G0Laws, &[135, 137, 141][..]),
+        (
+            Tier::G1KnownAnswers,
+            &[114, 115, 119, 120, 121, 132, 133, 134, 136, 138, 139, 140][..],
+        ),
+        (Tier::G3Metamorphic, &[122][..]),
+    ] {
+        let table = construction_scaling::extend(TierTable::new(tier, &[]).unwrap()).unwrap();
+        assert_eq!(table.entries().len(), ids.len());
+        for &n in ids {
+            let id = format!("KA-{n:03}");
+            assert!(seen.insert(id.clone()));
+            let row = ka.get(&id).unwrap();
+            let entry = table.get(&format!("ka:{id}@host")).unwrap();
+            assert_eq!(entry.gates, [row.owner.as_str()]);
+            assert_eq!(entry.site, Site::Host);
+            assert!(row.sites.iter().any(|s| s == "host"));
+            assert_eq!(Some(tier), Tier::parse(&row.tier));
+            assert_eq!(Some(entry.milestone), Milestone::parse(&row.due));
+            let mut ctx = Ctx {
+                seed,
+                tier,
+                site: Site::Host,
+                milestone: entry.milestone,
+                workspace_root: workspace_root(),
+                requested_count: None,
+                target_count: None,
+            };
+            let result = (entry.run)(&mut ctx);
+            let Outcome::Pass {
+                measured: Some(m),
+                synthetic: true,
+                determinism: Some(class),
+            } = result
+            else {
+                panic!("{id} seed={seed} {result:?}");
+            };
+            assert!(m.met && !m.value.is_empty(), "{id} {m:?}");
+            match n {
+                132 | 135 | 140 | 141 => {
+                    let (tol, limit) = match n {
+                        132 => (Tolerance::Rel("0.03".into()), 0.03),
+                        140 => (Tolerance::Gate(row.owner.clone()), 2.),
+                        _ => (Tolerance::Gate(row.owner.clone()), 0.05),
+                    };
+                    assert_eq!(row.tolerance, tol);
+                    assert_eq!(class, DetClass::D3Tolerance);
+                    assert_eq!(m.threshold_op, Some(CmpOp::Le));
+                    assert_eq!(m.threshold_value.unwrap().parse::<f64>().unwrap(), limit);
+                    assert!(
+                        (0.0..=limit).contains(&m.value.parse::<f64>().unwrap()),
+                        "{id}"
+                    );
+                }
+                _ => {
+                    assert_eq!(row.tolerance, Tolerance::Exact);
+                    assert_eq!(class, DetClass::D0Exact);
+                    assert_eq!(m.value, m.threshold, "{id}");
+                }
+            }
+            writeln!(io::stdout().lock(), "KA2_HOST {id} {}", m.value).unwrap();
+        }
+    }
+    assert_eq!(seen.len(), 16);
 }
 
 #[test]

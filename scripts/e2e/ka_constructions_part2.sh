@@ -44,7 +44,10 @@ done
 
 # Use the loader's computed eligibility. The TOML projection below supplies
 # selector arguments and echoes the original truth in the per-site log.
-rows="$(python3 -B -c '
+# Keep the complete selector list in this run's scratch. A large Bash
+# here-string can block before the first read on hosts with small pipes.
+rows="$E2E_WORK_DIR/ka2-selectors.tsv"
+python3 -B -c '
 import sys,tomllib
 with open(sys.argv[1],"rb") as source:
     data=tomllib.load(source)["ka"]
@@ -52,8 +55,23 @@ for i in range(92,142):
     row,=[r for r in data if r["id"]==f"KA-{i:03}"]
     print(row["id"],row["tier"],",".join(row["sites"]),row["due"],row["owner"],
           ",".join(row["control"]["nc"]) or "-",row["truth"]["value"],sep="\t")
-' "$registry")"
+' "$registry" > "$rows"
+
+# Read only complete records. The test harness can prefix the first line
+# with a test name. Each new host must have exactly one observation even
+# when the requested milestone precedes the row's due date.
+chapter_hosts() {
+    awk 'match($0,/KA2_HOST KA-[0-9][0-9][0-9] /) {
+        id=substr($0,RSTART+9,6)
+        value=substr($0,RSTART+RLENGTH)
+        if (id !~ /^KA-(11[459]|12[012]|13[0-9]|14[01])$/ || ++seen[id]!=1 || !length(value)) exit 1
+        print id, value
+        n++
+    } END {if (n!=16) exit 1}' "$1"
+}
+
 if [[ $dry != 1 ]]; then
+    hosts="$(chapter_hosts "$chapter")"
     counts="$(awk -v k='KA2_COUNTS ' 'index($0,k){print substr($0,index($0,k)+length(k))}' "$chapter")"
     [[ $counts =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] || exit 1
     read -r unset_tolerances unset_controls unseeded <<<"$counts"
@@ -95,6 +113,25 @@ verify_receipt() {
     require_equal "$selector exit" "$E2E_LAST_EXIT" "$(jq -er 'if any(.gates[]; .line=="fail") then 101 else 0 end' "$path")"
 }
 
+# An outstanding registry obligation may carry an observation. Its direct
+# execution must pass and reproduce the entire observation, including
+# precision, threshold, reduction and synthetic origin, exactly once.
+direct_matches() {
+    jq -e --slurpfile reg "$1" '
+        def witness: del(.outcome,.first_diff);
+        [$reg[0].entries[] | select(.measured!=null)] as $required |
+        .entries as $direct |
+        ($required|length)>0 and
+        ($required|length)==([$direct[]|select(.measured!=null)]|length) and
+        all($required[];
+            . as $r |
+            [$direct[]|select(.id==$r.id)] as $matches |
+            ($matches|length)==1 and
+            $matches[0].outcome=="pass" and
+            $matches[0].first_diff==null and
+            ($matches[0]|witness)==($r|witness))' "$2"
+}
+
 # G1 owns the count only. The second half of KA-127 requires a G5
 # binding and a passing digest comparison at every declared execution site.
 replay() {
@@ -121,7 +158,7 @@ replay() {
 
 passed=0 pending=0 unbound=0 obligations=0 replay_pending=0 failed=0 skipped=0
 pending_file="$E2E_WORK_DIR/pending.tsv"
-while IFS=$'\t' read -r id tier sites due owner controls truth; do
+while IFS=$'\t' read -r id tier sites due owner controls truth <&3; do
     case "$tier" in
         G0) target=g0_laws ;;
         G1) target=g1_known_answers ;;
@@ -186,19 +223,23 @@ while IFS=$'\t' read -r id tier sites due owner controls truth; do
             *) e2e_assert_eq "$id@$site $detail in $receipt" "$outcome" pass --ka "$id"; exit 1 ;;
         esac
     done
-    if [[ $due == M1 || $id == KA-096 || $id == KA-107 || $id == KA-127 ]]; then
+    if [[ $due =~ ^M[123]$ || $id == KA-096 ]]; then
         host="$(jq -er '[.entries[]|select(.site=="host" and .measured!=null)]|length' "$receipt")"
         require_equal "$id host witness in $receipt" "$host" 1 --ka "$id"
+        expected="$(awk -v k="$id " 'index($0,k)==1 {print substr($0,length(k)+1)}' <<<"$hosts")"
+        if [[ -n $expected ]]; then
+            observed="$(jq -er '.entries[] | select(.site=="host" and .synthetic==true) | .measured.value' "$receipt")"
+            require_equal "$id chapter vs registry" "$observed" "$expected" --ka "$id"
+        fi
     fi
     if ((bound)); then
         e2e_tier "$target" "$id" --mutations
         verify_receipt "$id" "$tier"
         [[ $E2E_LAST_EXIT == 0 ]] || exit 1
-        # A direct selector cannot silently return a different witness.
-        same="$(jq -er --slurpfile reg "$receipt" '
-          [.entries[] | [.id,.measured.value]] as $observed |
-          [$reg[0].entries[] | select(.measured!=null) | [.id,.measured.value]] - $observed | length' "$E2E_LAST_RECEIPT")"
-        require_equal "$id missing or changed direct measurements" "$same" 0 --ka "$id"
+        if ! direct_matches "$receipt" "$E2E_LAST_RECEIPT" >/dev/null; then
+            e2e_assert_eq "$id direct vs registry $E2E_LAST_RECEIPT $receipt" mismatch match --ka "$id"
+            exit 1
+        fi
     fi
     if [[ $id == KA-127 ]]; then replay; fi
     state="$(jq -er '.counts.known_answers |
@@ -220,7 +261,7 @@ while IFS=$'\t' read -r id tier sites due owner controls truth; do
     if [[ $state != pass && $state != fail ]]; then
         printf '%s\t%s\t%s\n' "$due" "$owner" "$id" >> "$pending_file"
     fi
-done <<<"$rows"
+done 3< "$rows"
 if [[ $dry == 1 ]]; then exit 77; fi
 e2e_step summary "KA-092 through KA-141"
 after="$(digest)"

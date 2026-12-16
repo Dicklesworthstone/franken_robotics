@@ -1638,6 +1638,14 @@ pub fn matrices_deterministic_equal(a: &ControlMatrix, b: &ControlMatrix) -> Res
 /// `GATE-GAUNT-01`, mirroring `control_runner`'s `evaluate_noop_control_plant`
 /// so minimal scratch tables without `controls.toml` still exercise the real check.
 pub fn run_control_nc_0543(ctx: &mut Ctx) -> ControlRunOutcome {
+    const FIXTURE_REL: &str = "fixtures/gauntlet/own_gaunt01_noop_control.toml";
+    const FALLBACK_FIXTURE: &str = "# synthetic\n\
+# Planted negative-control fixture for GATE-GAUNT-01 (N38b-23, §38.15).\n\
+\n\
+[cases.NC-0543]\n\
+defect = \"control mutation replaced by a no-op that leaves gate check passing\"\n\
+plant = \"noop-control\"\n\
+expect = \"missed: control runner reports control survived (not caught)\"\n";
     const PROBE_CONTROLS: &str = r#"schema = "frob.gauntlet.controls/1"
 
 [[control]]
@@ -1655,7 +1663,23 @@ state = "runnable"
     let Ok(probe_controls) = Controls::parse_str(PROBE_CONTROLS, "nc-0543-probe") else {
         return ControlRunOutcome::Stale;
     };
-    let mut cfg = ControlRunnerConfig::new(ctx.workspace_root.clone(), ctx.milestone);
+    let probe_root = if ctx.workspace_root.join(FIXTURE_REL).is_file() {
+        ctx.workspace_root.clone()
+    } else {
+        let fallback_root = ctx.workspace_root.join(".nc0543-probe");
+        let fx_path = fallback_root.join(FIXTURE_REL);
+        if !fx_path.is_file() {
+            let Some(parent) = fx_path.parent() else {
+                return ControlRunOutcome::Stale;
+            };
+            if fs::create_dir_all(parent).is_err() || fs::write(&fx_path, FALLBACK_FIXTURE).is_err()
+            {
+                return ControlRunOutcome::Stale;
+            }
+        }
+        fallback_root
+    };
+    let mut cfg = ControlRunnerConfig::new(probe_root, ctx.milestone);
     cfg.evidence_dir = None;
     let verdict = run_controls_for_gate(GATE_GAUNT_01, true, &probe_controls, &cfg, |_c, _cfg| {
         ControlEval::DidNotFail {

@@ -708,3 +708,12 @@ column = "ka_rows"
 rows = ["bd042-ka-624", "bd042-ka-625", "bd042-ka-626", "bd042-ka-658"]
 bead = "BD-042"
 note = "Unnumbered BD-042 Augur stance-audit rows (each with control and tolerance; 0 added obligations)."
+
+[[change]]
+date = "2026-12-15"
+kind = "obligation-closed"
+chapter = "Conventions"
+column = "control"
+rows = ["KA-196", "KA-198", "KA-202", "KA-203", "KA-204", "KA-205"]
+bead = "N11-KA"
+note = "N13-02, N13-04 and N13-06 supply the missing parity, inertia and clock controls. NC allocation and execution remain separate."

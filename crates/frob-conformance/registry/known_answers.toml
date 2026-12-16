@@ -1648,6 +1648,294 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-191"
+section = "§11.2"
+owner = "GATE-MARROW-01"
+fixture = "convention-coadjoint"
+same_as = ""
+case = "Euler–Poincaré sign for a free body with the frame origin at the centre of mass: π = I·ω and ℓ = m·v in μ̇ = ad*_ξ μ with ad*_ξ = ad_ξᵀ"
+truth = { kind = "text", value = "Euler's equation I·ω̇ = (I·ω) × ω and v̇ = v × ω; the world-frame velocity R·v of a force-free body is constant, because d(R·v)/dt = R·(ω × v + v̇) = 0" }
+tolerance = { kind = "to-set" }
+tier = "G0"
+sites = ["host"]
+control = { text = "With the opposite sign d(R·v)/dt would be 2R·(ω × v). Plant N13-18:M1.", nc = [] }
+derivation = "docs/derivations/convention-coadjoint.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-192"
+section = "§11.2"
+owner = "GATE-MARROW-01"
+fixture = "convention-coadjoint"
+same_as = ""
+case = "Coadjoint as the dual map (T-16)"
+truth = { kind = "text", value = "⟨ad_ξᵀ μ, η⟩ = ⟨μ, [ξ, η]⟩, a polynomial identity in eighteen variables; ad*_ξ μ = (π × ω + ℓ × v, ℓ × ω)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "The map −ad_ξᵀ written as ad*. Plant N13-18:M1.", nc = [] }
+derivation = "docs/derivations/convention-coadjoint.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-193"
+section = "§11.3"
+owner = "GATE-MARROW-01"
+fixture = "convention-frame-maps"
+same_as = ""
+case = "Wrench pushforward with R = I and p = (1, 0, 0) m applied to the wrench (0, (0, 0, 1) N) in b"
+truth = { kind = "text", value = "Torque p × f = (0, −1, 0) N·m and the same force" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Transporting the wrench as a twist loses the moment arm and produces zero torque. Plant BD-047:cx-099.", nc = [] }
+derivation = "docs/derivations/convention-frame-maps.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-194"
+section = "§11.3"
+owner = "GATE-MARROW-01"
+fixture = "convention-frame-maps"
+same_as = ""
+case = "Laws of the three typed frame maps"
+truth = { kind = "text", value = "Ad(gh) = Ad(g)·Ad(h); ⟨Ad_g⁻ᵀ w, Ad_g ξ⟩ = ⟨w, ξ⟩; the pullback Ad_gᵀ inverts the pushforward" }
+tolerance = { kind = "to-set" }
+tier = "G0"
+sites = ["host"]
+control = { text = "A function that accepts one map type where another is expected must not compile. Plant BD-047:wrong-map-type.", nc = [] }
+derivation = "docs/derivations/convention-frame-maps.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-195"
+section = "§11.4"
+owner = "GATE-MARROW-01"
+fixture = "convention-parity"
+same_as = ""
+case = "Reflection parity under the sagittal mirror P = diag(1, −1, 1)"
+truth = { kind = "text", value = "A pitch axis e_y maps to itself, a roll axis e_x to −e_x and a yaw axis e_z to −e_z; a wheel rolling forward keeps its angular momentum; a robot turning left becomes a robot turning right" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Treat angular velocity as polar and leave the yaw rate unchanged. Plant N13-18:M4.", nc = [] }
+derivation = "docs/derivations/convention-parity.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-196"
+section = "§11.4"
+owner = "GATE-MARROW-01"
+fixture = "convention-parity"
+same_as = ""
+case = "Parity map of an improper isometry (T-16)"
+truth = { kind = "text", value = "T(P) = diag(det(P)·P, P) preserves the pairing, because det(P)² = 1, and the bracket" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Omit the determinant on angular components (supplied by the test bead). Plant N13-18:M4.", nc = [] }
+derivation = "docs/derivations/convention-parity.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-197"
+section = "§11.5"
+owner = "GATE-SKEL-04"
+fixture = "convention-inertia"
+same_as = ""
+case = "Shell rule in the thin limit"
+truth = { kind = "text", value = "As t → 0 a spherical shell of radius r tends to I = (2/3)·m·r², against (2/5)·m·r² for the solid ball" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Default an unfilled torso to solid (FROB-REF-168). For the aluminium enclosure this changes 3.45 kg to 64.8 kg, a factor of 18.8. Plant N13-04:solid-torso.", nc = [] }
+derivation = "docs/derivations/convention-inertia.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-198"
+section = "§11.5"
+owner = "GATE-SKEL-04"
+fixture = "convention-inertia"
+same_as = ""
+case = "Pseudo-inertia round trip"
+truth = { kind = "text", value = "𝖯 = [[Σ, h], [hᵀ, m]] with Ī = tr(Σ)·I − Σ and Σ = ½·tr(Ī)·I − Ī; the parameters are consistent exactly when 𝖯 ≻ 0" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Accept a pseudo-inertia with one negative eigenvalue (supplied by the test bead). Plant N13-04:negative-eigenvalue.", nc = [] }
+derivation = "docs/derivations/convention-inertia.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-199"
+section = "§11.5"
+owner = "GATE-SKEL-04"
+fixture = "convention-inertia"
+same_as = ""
+case = "Mass-support bound for a body whose mass lies in a ball of centre o and radius ρ"
+truth = { kind = "text", value = "‖c − o‖² + tr(I_C)/(2m) ≤ ρ², the left side being the mass-weighted mean squared distance from o, since ∫‖x − c‖² dm = tr(Σ_C) = ½·tr(I_C)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "The bound applied to an unrelated collision proxy instead of the declared mass envelope. Plant N13-04:collision-proxy.", nc = [] }
+derivation = "docs/derivations/convention-inertia.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-200"
+section = "§11.6"
+owner = "GATE-MARROW-01"
+fixture = "convention-curvature"
+same_as = ""
+case = "Curvature sign: the constant connection 𝔸₁ = e_x, 𝔸₂ = e_y on SO(3)"
+truth = { kind = "text", value = "The curl vanishes and (D𝔸)₁₂ = −e_z, so a small loop of area da rotates the body by +da about z; directly, exp(−a·e_x)·exp(−b·e_y)·exp(a·e_x)·exp(b·e_y) ≈ exp(a·b·e_z)" }
+tolerance = { kind = "to-set" }
+tier = "G0"
+sites = ["host"]
+control = { text = "A formula with +[𝔸ᵢ, 𝔸ⱼ] predicts −da and is wrong by twice the answer. Plant N13-18:M7.", nc = [] }
+derivation = "docs/derivations/convention-curvature.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-201"
+section = "§11.7"
+owner = "GATE-SENS-04"
+fixture = "convention-clocks"
+same_as = ""
+case = "Rational clocks: physics at 400 Hz, an IMU at 100 Hz and a policy at 30 Hz"
+truth = { kind = "text", value = "L = 1,200 and periods of 3, 12 and 40 base units; the policy tick at unit 40 falls one unit after the physics boundary at 39 and two before the one at 42; the pattern repeats every 120 units, 0.1 s" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Rounding the policy to every thirteenth physics step. Plant N13-06:cx-103.", nc = [] }
+derivation = "docs/derivations/convention-clocks.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-202"
+section = "§11.7"
+owner = "GATE-SENS-04"
+fixture = "convention-clocks"
+same_as = ""
+case = "Firing count of a periodic process"
+truth = { kind = "text", value = "The number of firings of process i up to clock n is ⌊(n − φᵢ)/Nᵢ⌋ + 1 exactly" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Compare event times in binary floating point (supplied by the test bead). Plant N13-06:float-time.", nc = [] }
+derivation = "docs/derivations/convention-clocks.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-203"
+section = "§11.7"
+owner = "GATE-SENS-04"
+fixture = "convention-clocks"
+same_as = ""
+case = "Replay from a checkpoint taken just after a shutter opens, after a dropped packet, or just before a controller update"
+truth = { kind = "text", value = "The same packet history as the uninterrupted run" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Omit the pending packet queue from the checkpoint (supplied by the test bead). Plant N13-06:omit-queue.", nc = [] }
+derivation = "docs/derivations/convention-clocks.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-204"
+section = "§11.8"
+owner = "GATE-SENS-04"
+fixture = "convention-observations"
+same_as = ""
+case = "Force sensor over two adjacent half-open 10 ms exposures"
+truth = { kind = "text", value = "An interior impulse of 0.2 N·s contributes 20 N once. The plan assigns b to the ending window (a,b]. Pending N20a-49, OpensAt [a,b) assigns b to the opening window." }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Count the shared endpoint twice with two closed windows (supplied by the test bead). Plant N13-06:closed-closed.", nc = [] }
+derivation = "docs/derivations/convention-observations.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-205"
+section = "§11.8"
+owner = "GATE-SENS-04"
+fixture = "convention-observations"
+same_as = ""
+case = "Packet timing in the docking fixture"
+truth = { kind = "text", value = "The same packet is on time when its arrival precedes the second decision and worthless when it follows the third command" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Order packets by timestamp instead of arrival (supplied by the test bead). Plant N13-06:cx-105.", nc = [] }
+derivation = "docs/derivations/convention-observations.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-206"
+section = "§11.8"
+owner = "GATE-SENS-04"
+fixture = "convention-observations"
+same_as = ""
+case = "Causality of observations"
+truth = { kind = "text", value = "A packet is never visible before its arrival; private truth behind a disconnected sensor cannot change an action; an out-of-order arrival never changes a past decision or the observation delivered at that decision" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Expose a pending packet or disclose disconnected private truth. Plant N13-06:read-early (read before arrival) and N13-06:private-truth.", nc = [] }
+derivation = "docs/derivations/convention-observations.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
 id = "KA-525"
 section = "§21.23, §21.24"
 owner = "GATE-SPARK-00"

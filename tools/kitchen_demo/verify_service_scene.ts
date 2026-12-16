@@ -399,6 +399,9 @@ try {
   let last = await stats(), lastLog = -Infinity;
   let checkedTrayGrip = false;
   const checkBoard = values.job === "board" && values.mode === "hybrid" && values.opening === "storage";
+  const passFood = values.job === "soup-pass" ? "soup" : values.job === "pasta-pass" ? "pasta" : undefined;
+  // A later portion or --complete can empty and move a correctly delivered pan.
+  let panDelivery: { food: "soup" | "pasta"; atS: number; kg: number } | undefined;
   const traceDryRoster = values.mode === "hybrid" && values.opening === "storage" &&
     (values["fourth-optimus"] || values.job === "dry");
   let boardCarrier: string | undefined;
@@ -505,6 +508,11 @@ try {
       const held = last.meal.lots.produce.holder;
       if (held && last.meal.assignments.some((a: {id: string; phase: string; worker: string}) =>
         a.id === "board" && a.phase === "deliver" && a.worker === held)) boardCarrier = held;
+    }
+    if (passFood && !panDelivery && last.meal.passPanClear?.[passFood]) {
+      const pan = last.meal.lots[passFood + "-pan"];
+      assert(pan.at === "pass" && pan.holder === null && pan.kg > 0, "The delivered pan must contain food");
+      panDelivery = { food: passFood, atS: last.meal.elapsedS, kg: pan.kg };
     }
     if (traceDryRoster) {
       const dryLot = last.meal.lots?.["dry-pasta"];
@@ -633,6 +641,7 @@ try {
     if (
       last.meal.elapsedS >= seconds && (!values.job || last.meal.completed.includes(values.job)) &&
       (!checkBoard || last.meal.boardTrayClear) &&
+      (!passFood || panDelivery) &&
       (!values["fourth-optimus"] || last.meal.completed.includes("beans") && last.meal.completed.includes("dry")) && dryClear &&
       (!values["control-job"] || last.meal.completed.includes(controlJob)) &&
       (!values.checkpoint || last.robotIds.every(observedTwoControls) && hasCameraDrivenDelivery(last.meal.history)) &&
@@ -650,6 +659,7 @@ try {
           assignments: last.meal.assignments,
           boardCarrier: last.boardCarrier,
           boardTrayClear: checkBoard ? last.meal.boardTrayClear : undefined,
+          passPanClear: passFood ? last.meal.passPanClear?.[passFood] : undefined,
           firstWater: values.job === "soup-water" ? last.meal.soupAdditions.firstWater : undefined,
           releases: last.meal.releases,
           traffic: last.meal.traffic?.agents.map((
@@ -724,6 +734,10 @@ try {
   }
   if (values.screenshot) await page.screenshot({ path: values.screenshot });
   if (recording) await page.screencast.stop();
+  const deliveryWorld = (checkBoard || passFood) && final.worldPhysics ? {
+    firstFall: final.worldPhysics.firstFall, fleetFall: final.worldPhysics.fleetFall,
+    droppedS: final.worldPhysics.droppedS, mergedS: final.worldPhysics.mergedS,
+  } : undefined;
   await writeShiftLine(
     JSON.stringify({
       renderer: final.renderer,
@@ -738,10 +752,9 @@ try {
       timeoutS: timeout,
       meal: final.meal,
       boardCarrier: final.boardCarrier,
-      boardWorld: checkBoard && final.worldPhysics ? {
-        firstFall: final.worldPhysics.firstFall, fleetFall: final.worldPhysics.fleetFall,
-        droppedS: final.worldPhysics.droppedS, mergedS: final.worldPhysics.mergedS,
-      } : undefined,
+      boardWorld: checkBoard ? deliveryWorld : undefined,
+      passWorld: passFood ? deliveryWorld : undefined,
+      panDelivery,
       ...(dryRosterTrace ? { dryRosterTrace } : {}),
       sampledSelfContacts: [...stops.values()],
       ...(values["advance-cooking"] ? { unattendedCooking: { advances: heatAdvances, seconds: advancedSeconds } } : {}),
@@ -865,6 +878,18 @@ try {
       assert.equal(dryHandoffs.length, 0, "Three-robot quad-arm dry positive control should have no dry refusal");
     }
   }
+  if (passFood) {
+    assert(panDelivery, "The released pan must rest on the pass");
+    if (passFood === "soup") {
+      assert.equal(final.meal.carriedSoupSpilledKg, 0, "Hot soup spilled during delivery");
+      assert(final.meal.soupTransfer.complete && final.meal.soupTransfer.depositedKg > 0,
+        "The pan must receive soup from the kettle");
+    }
+  }
+  if ((checkBoard || passFood) && final.worldPhysics) {
+    assert(!final.worldPhysics.firstFall && !final.worldPhysics.fleetFall, "A robot fell before delivery clearance");
+    if ("droppedS" in final.worldPhysics) assert.equal(final.worldPhysics.droppedS, 0, "Lost world time before delivery clearance");
+  }
   if (checkBoard) {
     const wash = final.meal.history.find((step: {id: string}) => step.id === "wash");
     const board = final.meal.history.find((step: {id: string}) => step.id === "board");
@@ -873,10 +898,6 @@ try {
     assert.equal(final.meal.lots.produce.at, "board");
     assert.equal(final.meal.lots.produce.holder, null);
     assert.equal(final.meal.boardTrayClear, true, "The tray needs board support after the carrier withdraws");
-    if (final.worldPhysics) {
-      assert(!final.worldPhysics.firstFall && !final.worldPhysics.fleetFall, "A robot fell before board clearance");
-      if ("droppedS" in final.worldPhysics) assert.equal(final.worldPhysics.droppedS, 0, "Lost world time before board clearance");
-    }
     assert(!final.meal.releases.some((r: {id: string; object: string}) =>
       r.id === wash.worker && r.object === "rinse-sprayer"), "The washer must finish withdrawing from the sprayer");
     for (const [worker, prop] of [[wash.worker, "rinse-sprayer"], [board.worker, "produce"]]) {

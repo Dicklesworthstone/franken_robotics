@@ -1171,11 +1171,22 @@ export class MealWorkcell {
         // Lift a seated tray with the wrist attitude that secured its handle.
         // Rotating here sweeps the produce tray into the shelf or the pasta hotel into the bean carrier.
         const attitude = new Quaternion();
-        if (this.options.cadFleet.readToolFrame(id, this.at, attitude)) motion.liftAttitude = attitude;
+        if (this.options.cadFleet.readToolFrame(id, this.at, attitude)) {
+          motion.liftAttitude = attitude;
+          if (cargo === "pasta-pan" && this.options.controller.worldPhysics?.has(id)) {
+            // The walking stance lowers the loaded hand over the grate.
+            // Leave clearance for the knee bend before taking the first step.
+            motion.liftHeight = lift.y = this.at.y + .080;
+            motion.loadUpInWrist = new Vector3(0, 1, 0)
+              .applyQuaternion(this.props.cargo.get(cargo)!.getWorldQuaternion(new Quaternion()))
+              .applyQuaternion(attitude.clone().invert());
+          }
+        }
       }
     }
     const goal = motion.steps[motion.index];
-    if (goal && this.palm(id, this.at) && this.at.distanceTo(goal) < 0.025) {
+    if (goal && this.palm(id, this.at) && (cargo === "pasta-pan" && motion.liftHeight !== undefined
+        ? this.at.y >= motion.liftHeight - .003 : this.at.distanceTo(goal) < 0.025)) {
       motion.index++;
       if (motion.index === motion.steps.length) {
         const vis = this.options.cadFleet.visuals.get(id);
@@ -3684,7 +3695,7 @@ export class MealWorkcell {
           // At full extension over the sink, wrist IK folds the loaded
           // hand into its own forearm. Counter the first knee bend with
           // the shoulder and elbow, keeping the grip on the tray bar.
-          if (withdraw.source === "sink" && a?.id === "board" && withdraw.loadUpInWrist &&
+          if ((withdraw.source === "sink" && a?.id === "board" || withdraw.source === "pasta" && a?.id === "pasta-pass") && withdraw.loadUpInWrist &&
               r.archetype_id === "optimus") {
             cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, Math.max(0, height - this.at.y));
             continue;
@@ -4318,7 +4329,8 @@ export class MealWorkcell {
         ? -.05
         : (!withdraw?.dryLifted && r.joints.world_root ? .06 : .02);
       const dryPitch = dryLean === undefined ? dryPitchTarget : dryLean + Math.max(-.15 * this.stepSeconds, Math.min(.15 * this.stepSeconds, dryPitchTarget - dryLean));
-      const pitch = lowBoard || loweringToSink || reapproach ? trayPitch : dryPantry ? -.30 : dryRange ? dryPitch :
+      const hotelLift = a?.id === "pasta-pass" && withdraw?.liftHeight !== undefined && !withdraw.cleared;
+      const pitch = hotelLift ? .06 : lowBoard || loweringToSink || reapproach ? trayPitch : dryPantry ? -.30 : dryRange ? dryPitch :
         dressSink ? -.15 : dressCombi ? .08 : lemonDock ? -.15 : returning?.pitch;
       const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach")
         : r.archetype_id === "optimus" && a?.id === "wash" ? "approach" : undefined;
@@ -4439,7 +4451,8 @@ export class MealWorkcell {
           }
         }
       }
-      const dryMove = (dryPantry || dryRange) ? this.contacts.last?.agents.get(r.id) : undefined;
+      const dryMove = (dryPantry || dryRange || hotelLift)
+        ? this.contacts.last?.agents.get(r.id) : undefined;
       const carrySelfContacts = dryMove && dryMove.fraction < 0.95
         ? dryMove.contacts.filter(c => !c.compliant && c.a.agent === r.id && c.b.agent === r.id)
         : undefined;

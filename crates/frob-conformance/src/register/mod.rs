@@ -84,8 +84,8 @@ pub use spark::{
     spark_gate_spec, spark_kill_spec, spark_rows_due_at,
 };
 pub use validate::{
-    ADDITIVE_TOP_TABLES, AdmissionFields, COMPILED_RECURRING_GATES, GateRow, KillFields, Kind,
-    LATE_RECURRING_GATES, Needs, Part, Register, ValidationContext, Violation,
+    ADDITIVE_TOP_TABLES, AdmissionFields, COMPILED_RECURRING_GATES, FallbackExitRow, GateRow,
+    KillFields, Kind, LATE_RECURRING_GATES, Needs, Part, Register, ValidationContext, Violation,
     check_append_only_ids, has_valid_killed_decision, is_known_recurring_gate,
     is_session_implementer, is_valid_blocked_detail, is_valid_pilot_id, is_valid_source_citation,
     load, load_with_context, parse_and_validate_bytes, parse_register_bytes, validate,

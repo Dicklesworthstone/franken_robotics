@@ -510,9 +510,16 @@ impl BaseDocument {
             .opt_array("gate")
             .map_err(|e| BaseRowError::new(file, None, e.to_string()))?
             .unwrap_or_default();
-        // Tolerate additive register-layer top-level fields owned by N40-01 (the reserved
-        // identifiers and the kill-gate amendments); `register::validate` reads them.
-        for additive in ["retired_ids", "amendment"] {
+        // Tolerate additive register-layer top-level fields owned by N40-01 / N40-08 / N40-32 / N40-33;
+        // `register::validate` reads and validates them.
+        for additive in [
+            "retired_ids",
+            "amendment",
+            "shared_fixture",
+            "related_threshold",
+            "fallback_exit",
+            "variant",
+        ] {
             let _ = top.take(additive);
         }
         top.finish()

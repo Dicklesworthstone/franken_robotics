@@ -219,8 +219,15 @@ impl GateRegistry {
             .opt_array("gate")
             .map_err(|e| GateLoadError::new(file, None, e.to_string()))?
             .unwrap_or_default();
-        // Tolerate additive register-layer top-level fields owned by N40-01.
-        for additive in ["retired_ids", "amendment"] {
+        // Tolerate additive register-layer top-level fields owned by N40-01 / N40-08 / N40-32 / N40-33.
+        for additive in [
+            "retired_ids",
+            "amendment",
+            "shared_fixture",
+            "related_threshold",
+            "fallback_exit",
+            "variant",
+        ] {
             let _ = top.take(additive);
         }
         top.finish()

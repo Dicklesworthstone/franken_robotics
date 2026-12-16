@@ -2620,6 +2620,258 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-836"
+section = "§38.17"
+owner = "GATE-FID-09"
+fixture = "thermal-runaway-card2"
+same_as = ""
+case = "Thermal runaway, second card. Constant current I = 25.4 A; winding resistance R₀ = 0.54 Ω referenced to T₀ = 20 °C; temperature coefficient α = 0.00393 K⁻¹; heat capacity C = 140 J/K; conductance to ambient G = 1/2.2 W/K; ambient and initial winding temperature 25 °C; limit 120 °C"
+truth = { kind = "real", value = "Loss 348.4 W at 20 °C, 485.3 W at 120 °C; s = 1.369 W/K, P_amb = 355.2 W, G = 0.4545 W/K, λ = 0.006533 s⁻¹, t_lim = 33.49 s; ratio 12→16 cuts loss 43.75%, s = 0.770 W/K, λ = 0.002254 s⁻¹; ratio 22 gives s = 0.407 W/K, λ = −0.000337 s⁻¹, θ_eq = 2,240 K, T(45 s) = 58.7 °C, t_lim = 128.6 s" }
+tolerance = { kind = "abs", value = "0.1" }
+tier = "G1"
+sites = ["host", "referee"]
+control = { text = "Reading R₀ as referenced to 25 °C gives 34.08 s; the constant-resistance model (resistance frozen at its 25 °C value) gives 39.92 s; both fall outside 0.1 s. Plant N38b-40:cx-385", nc = ["NC-0572"] }
+derivation = "docs/derivations/thermal-runaway-card2.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-837"
+section = "§38.17"
+owner = "GATE-FID-09"
+fixture = "plate-sinkage"
+same_as = ""
+case = "Plate sinkage, power law p = (k_c/b + k_φ)·zⁿ with n = 0.5; k_c = 0.41 kN/m^1.5; k_φ = 21.6 kN/m^2.5; two tracks of length 0.55 m and width b; g = 9.81 m/s²"
+truth = { kind = "real", value = "45 kg on 8 cm: p = 5.0165 kPa (5,016.48 Pa), modulus 26.725, z = 0.035234 m (3.52 cm); 75 kg on 8 cm: p = 8.361 kPa, z = 0.097872 m (9.79 cm); 75 kg on 12 cm: p = 5.574 kPa, modulus 25.017, z = 0.049643 m (4.96 cm)" }
+tolerance = { kind = "abs", value = "1e-5" }
+tier = "G1"
+sites = ["host", "strict"]
+control = { text = "The same constants with n = 0.7 give 0.091646, 0.190127 and 0.117076 m (9.16, 19.01 and 11.71 cm), computed from the unrounded p: a mistranscribed exponent is caught. Plant N38b-43:cx-386", nc = ["NC-0575"] }
+derivation = "docs/derivations/plate-sinkage.md"
+label = "DESIGN"
+due = "M4"
+printed = "9.17, 19.01 and 11.71 cm"
+slug = ""
+
+[[ka]]
+id = "KA-838"
+section = "§38.17"
+owner = "GATE-FID-09"
+fixture = "contact-strata"
+same_as = ""
+case = "Contact strata under the observation subgroup. Four feet, each open, stick or slip (3⁴ = 81 states; 81·8 = 648 one-foot transitions)"
+truth = { kind = "counts", value = "Under the four-element leg-permutation group (C₂ × C₂): 27 strata and 162 transitions; under the two-element observation subgroup left by a forward-facing sensor: 45 strata and 324 transitions" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Using the mechanical group where the observation subgroup is required collapses 45 strata to 27. Plant N38b-40:cx-387", nc = ["NC-0573"] }
+derivation = "docs/derivations/contact-strata.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-839"
+section = "§38.17"
+owner = "GATE-FID-09"
+fixture = "saturation-real-roots"
+same_as = ""
+case = "Reality of roots at saturation. A Stewart–Gough platform instance with 40 real assembly modes; a serial six-revolute instance with 16 real inverse-kinematics solutions"
+truth = { kind = "counts", value = "The continuation lane certifies 40 of 40 and 16 of 16 roots as real by the conjugate-ball test" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A checker that calls a root real when its imaginary part is below a tolerance, instead of by ball disjointness, is caught on a planted near-real conjugate pair. Plant N38b-45:cx-388", nc = [] }
+derivation = "docs/derivations/saturation-real-roots.md"
+label = "FACT (literature: Dietmaier 1998; Manseur and Doty 1989; to be re-run or re-read)"
+due = "M8"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-840"
+section = "§38.17"
+owner = "GATE-FID-09"
+fixture = "wheel-sharp-lip"
+same_as = ""
+case = "A single wheel at a sharp lip. Axle load W = 25 N; lip height h = 12 mm; pure drive couple M; a = √(2·r·h − h²), b = r − h; lift-off needs M = W·a and friction μ ≥ a/b"
+truth = { kind = "real", value = "r = 60 mm: a = 36 mm, b = 48 mm, M = 0.900 N·m, μ ≥ 0.7500; r = 75 mm: a = 40.69 mm, b = 63 mm, M = 1.017 N·m, μ ≥ 0.6459; with μ = 0.70 and 1.2 N·m cap only 75 mm admitted; with μ = 0.80 and 0.95 N·m cap only 60 mm admitted" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G1"
+sites = ["host", "referee"]
+control = { text = "A check of torque alone admits both wheels in the first condition. Plant N38b-40:cx-389", nc = ["NC-0574"] }
+derivation = "docs/derivations/wheel-sharp-lip.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-841"
+section = "§38.18"
+owner = "GATE-GAUNT-11"
+fixture = "moment-merge-f32"
+same_as = ""
+case = "Moment merge in single precision. Two equal-size shards of constants: 4,095 and 4,097; −1 and +1; 8,191 and 8,193"
+truth = { kind = "real", value = "Population variance 1 in each case (bit-exact f32 1.0) by centred merge of (n, μ, S) with d = 2, S_a = S_b = 0, S/n = 1" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["strict", "cuda", "metal"]
+control = { text = "The raw second moment minus the squared mean returns 0 for the first and third pairs, because 4,096² + 1 = 16,777,217 and 8,192² + 1 = 67,108,865 are not representable in single precision, and 1 for the second. Plant N38b-41:cx-390", nc = [] }
+derivation = "docs/derivations/moment-merge-f32.md"
+label = "FACT (recorded planning pilot; to be re-run or re-read)"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-842"
+section = "§38.18"
+owner = "GATE-GAUNT-11"
+fixture = "unresolved-outcomes"
+same_as = ""
+case = "Unresolved outcomes in a comparison. Baseline: 60 successes in 100 valid trials. Candidate: 2 successes in 2 valid trials and 98 unresolved"
+truth = { kind = "verdict", value = "Complete-case rate 100%; success rate in [2%, 100%]; verdict: no preference; unresolved counts reported per arm and re-run on referee before ranking promotion" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A ranking on complete cases prefers the candidate. Plant N38b-40:cx-391", nc = ["NC-0564"] }
+derivation = "docs/derivations/unresolved-outcomes.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-843"
+section = "§38.18"
+owner = "GATE-GAUNT-11"
+fixture = "writable-view-alias"
+same_as = ""
+case = "Independence of a writable view. A 2×2 view with element strides (1, 1)"
+truth = { kind = "verdict", value = "Index [0, 1] and [1, 0] both map to offset 1; stores of 7 and 11 leave 7 or 11 by order; view is refused for writing (injective index map, declared reduction, or separate storage required)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "cuda", "metal"]
+control = { text = "A check of address bounds alone admits it. Plant N38b-41:cx-392", nc = ["NC-0566"] }
+derivation = "docs/derivations/writable-view-alias.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-844"
+section = "§38.18"
+owner = "GATE-GAUNT-11"
+fixture = "certified-root-reality"
+same_as = ""
+case = "Reality of a certified root. f(z) = z³ + z at z = 0.001 + 1.001·i with exact rational Smale α and γ"
+truth = { kind = "real", value = "α(f, z) = 0.002114 (β = 0.001412, γ = 1.4970) certifies root +i; α(f, Re z) = 0.0010000 certifies 0 (a different root); ‖z − Re z‖ = 1.001 > 1/(20·γ) = 0.03340 so robust reality test does not call +i real" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G1"
+sites = ["host", "auditor"]
+control = { text = "A test that infers reality from α(f, Re z) alone calls +i real. Plant N38b-45:cx-393", nc = ["NC-0570"] }
+derivation = "docs/derivations/certified-root-reality.md"
+label = "DESIGN"
+due = "M8"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-845"
+section = "§38.18"
+owner = "GATE-GAUNT-11"
+fixture = "cayley-se3"
+same_as = ""
+case = "The Cayley map on the rigid-motion group SE(3). ω = (0, 0, 2), v = (1, 0, 0); cay(x) = (I − x/2)⁻¹·(I + x/2)"
+truth = { kind = "rational", value = "Rotation cay(ω̂) = [[0, −1, 0], [1, 0, 0], [0, 0, 1]] (quarter turn about z); translation (I − ω̂/2)⁻¹·v = (1/2, 1/2, 0)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The map that pairs cay(ω̂) with v unchanged returns (1, 0, 0) and fails the differential test (the derivative of the map compared with finite differences of the group action). Plant N38b-39:cx-394", nc = ["NC-0563"] }
+derivation = "docs/derivations/cayley-se3.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-846"
+section = "§38.18"
+owner = "GATE-GAUNT-11"
+fixture = "tube-erosion-one-sided"
+same_as = ""
+case = "Tube erosion with a one-sided error. One dimension; measured state cell [0, 1]; true state = measured + e with e ∈ E = [0, 0.1]; A ⊖ B = {x : x + B ⊆ A}"
+truth = { kind = "rational", value = "Admissible true successors are [1/10, 1] ([0.1, 1.0]), the erosion by −E" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Erosion by E gives [0, 0.9]: it admits 0.05, whose measurement can be −0.05, and rejects 0.95, whose measurements lie in [0.85, 0.95]. Plant N38b-45:cx-395", nc = ["NC-0571"] }
+derivation = "docs/derivations/tube-erosion-one-sided.md"
+label = "DESIGN"
+due = "M8"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-847"
+section = "§38.18"
+owner = "GATE-GAUNT-11"
+fixture = "residual-bound-f32"
+same_as = ""
+case = "Residual bound in single precision. H = 3, b = 1 (n = 1; unit roundoff u = 2⁻²⁴)"
+truth = { kind = "real", value = "x̂ = 0.33333334 (0x3EAAAAAB); computed residual b − H·x̂ = 0 exact; true error = 9.934 × 10⁻⁹; ρ = 2.384 × 10⁻⁷; bound (‖r̂‖ + ρ)/λ_lo = 7.947 × 10⁻⁸ with λ_lo = 3" }
+tolerance = { kind = "printed-digits", digits = 2 }
+tier = "G1"
+sites = ["strict", "cuda", "metal"]
+control = { text = "The bound without ρ claims zero error. Plant N38b-43:cx-396", nc = ["NC-0568"] }
+derivation = "docs/derivations/residual-bound-f32.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-848"
+section = "§38.18"
+owner = "GATE-GAUNT-11"
+fixture = "film-front-dry-cell"
+same_as = ""
+case = "Film front at a dry cell. Two cells with film thickness h = (1 mm, 0); gravity spreading flux ∝ h_f³·∇h with face mobility h_f³"
+truth = { kind = "real", value = "Arithmetic mean of cubes h_f³ = ½·(h_L³ + h_R³) = 0.5 mm³, so volume crosses the face and the planar front follows t^(1/5)" }
+tolerance = { kind = "rel", value = "0.02" }
+tier = "G1"
+sites = ["host", "strict"]
+control = { text = "A harmonic or geometric mean of the cubes gives zero flux, and the spill never reaches the dry cell. Plant N38b-44:cx-397", nc = ["NC-0569"] }
+derivation = "docs/derivations/film-front-dry-cell.md"
+label = "DESIGN"
+due = "M6"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-849"
+section = "§38.18"
+owner = "GATE-GAUNT-11"
+fixture = "extrinsic-graph-edge"
+same_as = ""
+case = "One edge of the extrinsic calibration graph. Predicted pose of sensor 2 in sensor 1: translation (1, 0, 0) m; sensor 1 mount rotated δ₁ = 0.01 rad about z; sensor 2 exact; r₁₂ ≈ δ₂ − Ad(T̂₂₁)·δ₁"
+truth = { kind = "rational", value = "r₁₂ = −Ad(T̂₂₁)·δ₁ has angular part (0, 0, −0.01) rad and linear part (0, −0.01, 0) m (sensor 2 appears at (1, −0.01, 0) m)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee"]
+control = { text = "Using Ad(T̂₁₂) on the tail gives a linear part of (0, +0.01, 0) m. Plant N38b-42:cx-398", nc = ["NC-0567"] }
+derivation = "docs/derivations/extrinsic-graph-edge.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
 id = ""
 section = "C-32"
 owner = "BD-042"

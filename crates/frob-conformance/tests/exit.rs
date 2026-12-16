@@ -526,6 +526,7 @@ mod exit {
             retired_ids: Vec::new(),
             gates: vec![g],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let ctrls_ok = mk_controls(vec![mk_control(
@@ -589,6 +590,7 @@ mod exit {
                 vec![mk_part("M0", Status::Pass)],
             )],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let r1 = query_exit_in_memory("M0", &r1_reg, None, &ctrls_caught, &[], None, &opts)
@@ -633,6 +635,7 @@ mod exit {
             retired_ids: Vec::new(),
             gates: vec![g3, kg3],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let r3 = query_exit_in_memory("M0", &r3_reg, None, &ctrls_caught, &[], None, &opts)
@@ -686,6 +689,7 @@ mod exit {
             retired_ids: Vec::new(),
             gates: vec![g4, kg4],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let r4 = query_exit_in_memory("M0", &r4_reg, None, &ctrls_caught, &[], None, &opts)
@@ -718,6 +722,7 @@ mod exit {
                 vec![mk_part("M0", Status::Fail)],
             )],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let r6 = query_exit_in_memory("M0", &r6_reg, None, &ctrls_caught, &[], None, &opts)
@@ -737,6 +742,7 @@ mod exit {
                 vec![mk_part("M0", Status::NotRun)],
             )],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let r7_blk = query_exit_in_memory("M0", &r7_reg, None, &ctrls_caught, &[], None, &opts)
@@ -775,6 +781,7 @@ mod exit {
                 vec![p8],
             )],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let r8 = query_exit_in_memory("M0", &r8_reg, None, &ctrls_caught, &[], None, &opts)
@@ -794,6 +801,7 @@ mod exit {
                 vec![mk_part("M0", Status::NoClaim)],
             )],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let r9 = query_exit_in_memory("M0", &r9_reg, None, &ctrls_caught, &[], None, &opts)
@@ -815,6 +823,7 @@ mod exit {
             retired_ids: Vec::new(),
             gates: vec![g10],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let r10 = query_exit_in_memory("M3", &r10_reg, None, &ctrls_caught, &[], None, &opts)
@@ -835,6 +844,7 @@ mod exit {
                 vec![],
             )],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let r11 = query_exit_in_memory("M0", &r11_reg, None, &ctrls_caught, &[], None, &opts)
@@ -854,6 +864,7 @@ mod exit {
                 vec![mk_part("M4", Status::Pass)],
             )],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let r12 = query_exit_in_memory("M5", &r12_reg, None, &ctrls_caught, &[], None, &opts)
@@ -872,6 +883,7 @@ mod exit {
                 vec![mk_part("M1", Status::NotRun)],
             )],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let r13 = query_exit_in_memory("M0", &r13_reg, None, &ctrls_caught, &[], None, &opts)
@@ -893,6 +905,7 @@ mod exit {
                 vec![p14],
             )],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let r14 = query_exit_in_memory("M3", &r14_reg, None, &ctrls_caught, &[], None, &opts)
@@ -925,6 +938,7 @@ mod exit {
                 )
             }],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
 
@@ -1070,6 +1084,7 @@ mod exit {
             retired_ids: Vec::new(),
             gates: vec![g, kg],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let ctrls = mk_controls(vec![mk_control(
@@ -1136,6 +1151,7 @@ mod exit {
                 vec![p],
             )],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let ctrls = mk_controls(vec![mk_control(
@@ -1170,6 +1186,7 @@ mod exit {
                 vec![mk_part("M5", Status::NoClaim)],
             )],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let rep = query_exit_in_memory(
@@ -1196,6 +1213,7 @@ mod exit {
                 vec![mk_part("M5", Status::NoClaim)],
             )],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let err = query_exit_in_memory(
@@ -1232,6 +1250,7 @@ mod exit {
             retired_ids: Vec::new(),
             gates: vec![g],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let rep = query_exit_in_memory(
@@ -1268,6 +1287,7 @@ mod exit {
                 vec![mk_part("M4", Status::Pass)],
             )],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let ctrls = mk_controls(vec![mk_control(
@@ -1301,6 +1321,7 @@ mod exit {
                 vec![mk_part("M2", Status::NotRun)],
             )],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let opts = live_opts();
@@ -1368,6 +1389,7 @@ reason = "GPU hardware absent on M2 host-only exit"
                 vec![mk_part("M0", Status::NotRun)],
             )],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let rep = query_exit_in_memory("M0", &reg, None, &ctrls, &history, None, &live_opts())
@@ -1452,6 +1474,7 @@ reason = "GPU hardware absent on M2 host-only exit"
             retired_ids: Vec::new(),
             gates: vec![g1.clone()],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let rep_ready =
@@ -1472,6 +1495,7 @@ reason = "GPU hardware absent on M2 host-only exit"
             retired_ids: Vec::new(),
             gates: vec![g1, g2],
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let rep_ext =
@@ -1680,6 +1704,7 @@ reason = "GPU hardware absent on M2 host-only exit"
             retired_ids: Vec::new(),
             gates: nexar_gates,
             amendments: Vec::new(),
+            fallback_exits: Vec::new(),
             has_register_layer_fields: true,
         };
         let ctrls_nexar = mk_controls(nexar_ctrls);

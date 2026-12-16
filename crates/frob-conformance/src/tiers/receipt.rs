@@ -522,8 +522,13 @@ pub(super) fn format_text_summary_with_controls(
         if let Some(red) = e.reduced {
             out.push_str(&format!(" (reduced: {} of {})", red.count, red.target));
         }
-        if receipt.counts.known_answers.is_some() && let Some(m) = &e.measured {
-            out.push_str(&format!(" {}={} {} ({})", m.name, m.value, m.unit, m.threshold));
+        if receipt.counts.known_answers.is_some()
+            && let Some(m) = &e.measured
+        {
+            out.push_str(&format!(
+                " {}={} {} ({})",
+                m.name, m.value, m.unit, m.threshold
+            ));
         }
         if let Some(m) = &e.measured
             && let Some(p) = &m.parity
@@ -643,7 +648,11 @@ fn validate_receipt_invariants(r: &GauntletReceipt) -> Result<(), ReceiptError> 
             e.outcome.as_str(),
             "pass" | "fail" | "refused" | "skipped" | "no-claim" | "obligation"
         ) && !(r.counts.known_answers.is_some()
-            && matches!(e.outcome.as_str(), "unbound" | "conditional" | "control-missed")) {
+            && matches!(
+                e.outcome.as_str(),
+                "unbound" | "conditional" | "control-missed"
+            ))
+        {
             return Err(ReceiptError::InvalidField {
                 field: format!("entries[{}].outcome", e.id),
                 detail: format!("unknown entry outcome `{}`", e.outcome),
@@ -747,14 +756,26 @@ fn decode_receipt_json(val: &Json<'_>) -> Result<GauntletReceipt, ReceiptError> 
     check_allowed_keys(
         counts_val,
         "counts",
-        &["fail", "known_answers", "obligations", "pass", "refused", "skipped"],
+        &[
+            "fail",
+            "known_answers",
+            "obligations",
+            "pass",
+            "refused",
+            "skipped",
+        ],
     )?;
     let counts = ReceiptCounts {
-        known_answers: counts_val.get("known_answers").map(|v| {
-            let mut account = super::g1::Account::default();
-            account.read_metrics(|key| req_u64(v, key))?;
-            Ok::<_, ReceiptError>(account)
-        }).transpose()?,
+        known_answers: counts_val
+            .get("known_answers")
+            .map(|v| {
+                let mut account = super::g1::Account::default();
+                let keys = account.metrics().map(|(name, _)| name).collect::<Vec<_>>();
+                check_allowed_keys(v, "counts.known_answers", &keys)?;
+                account.read_metrics(|key| req_u64(v, key))?;
+                Ok::<_, ReceiptError>(account)
+            })
+            .transpose()?,
         pass: req_u64(counts_val, "pass")?,
         fail: req_u64(counts_val, "fail")?,
         refused: req_u64(counts_val, "refused")?,

@@ -7,7 +7,7 @@
 use std::io::{self, Write as _};
 use std::process::ExitCode;
 
-use frob_conformance::tiers::{builtins, tier_main};
+use frob_conformance::tiers::{builtins, stance, tier_main};
 
 #[path = "support/c14.rs"]
 pub mod c14;
@@ -18,6 +18,7 @@ fn main() -> ExitCode {
     match builtins::g2_table()
         .and_then(c14::extend)
         .and_then(ka_doctrine::extend)
+        .and_then(stance::extend_parity)
     {
         Ok(table) => tier_main(&table),
         Err(err) => {

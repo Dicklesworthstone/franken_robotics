@@ -10295,3 +10295,143 @@ new = "{ trigger = \"the pilot N20a-35 attributes under a fifth of estimated-sta
 reason = "§20.11 Frontier sensor placement scored by observability Gramian (N20a-36, pilot N20a-35; N38a-37 round-4 note 2, slice S-10)."
 date = "2026-12-03T12:00:00Z"
 commit = "326f3030d5903340c81d259d1cdfa05e5b66cc95"
+
+[[fallback_exit]]
+milestone = "M0"
+failure = "BET-04: FrankenSim is consumable by path"
+kill_gates = ["KILL-FSIM"]
+exit_with = "The worker process; the lift only if that fails"
+lost = "In-process referee; job latency of the worker"
+
+[[fallback_exit]]
+milestone = "M0"
+failure = "INT-FMCP-01 cannot pass within the M0 budget after FD-FMCP-01 and FD-ASUP-01 have been attempted"
+kill_gates = ["KILL-MCP"]
+exit_with = "`frob-mcp` as its own workspace over a local socket to `frobd`; then the CLI, which is complete on its own"
+lost = "In-process MCP; then the MCP surface"
+
+[[fallback_exit]]
+milestone = "M1"
+failure = "A symbolic, proof or GPU foundation fails admission"
+kill_gates = ["record:failed-admission"]
+exit_with = "The same M1: it needs FrankenSim, asupersync and FrankenSQLite only"
+lost = "Kernel certificates at M1; nothing of the mission slice"
+
+[[fallback_exit]]
+milestone = "M1"
+failure = "BET-19 on the first slice: a conventional program answers the docking query as well"
+kill_gates = ["KILL-AUGUR-TIE"]
+exit_with = "That program behind the same verbs, schema and checker"
+lost = "The claim of exclusive expressivity on that family"
+
+[[fallback_exit]]
+milestone = "M2"
+failure = "OPEN-SPARK-1 unratified, or both device families fail"
+kill_gates = ["variant:m2-no-gpu"]
+exit_with = "The no-GPU variant"
+lost = "Device Performance and Parity claims; NS-10; device halves of NS-02, NS-14"
+
+[[fallback_exit]]
+milestone = "M2"
+failure = "BET-18: mixed batches lose"
+kill_gates = ["KILL-PHYLUM", "KILL-BUCKET"]
+exit_with = "Per-family templates with per-world parameter variants"
+lost = "Mixed-topology cohorts as the engine"
+
+[[fallback_exit]]
+milestone = "M2"
+failure = "BET-09: Metal is not a rollout tier"
+kill_gates = ["KILL-METAL"]
+exit_with = "CUDA trains; the Mac keeps the world bank, proof, replay and `batch-cpu`"
+lost = "Training on the Mac's GPU"
+
+[[fallback_exit]]
+milestone = "M2"
+failure = "BET-34: the referee covers too little"
+kill_gates = ["GATE-FID-03", "KILL-SHADOW"]
+exit_with = "The `strict` profile as named adjudicator, with results that say so"
+lost = "Referee adjudication for the uncovered classes"
+
+[[fallback_exit]]
+milestone = "M3"
+failure = "BET-06: baselines fail on many morphologies"
+kill_gates = ["KILL-BASELINE"]
+exit_with = "The sampling fallback and training for the classes that fail"
+lost = "Baseline synthesis for those classes"
+
+[[fallback_exit]]
+milestone = "M3"
+failure = "BET-21: the blinded lane does not hold its error rate"
+kill_gates = ["consequence:BET-21"]
+exit_with = "Fixed-n exact confirmation with a cap on submissions"
+lost = "The word \"qualified\"; adaptive resubmission"
+
+[[fallback_exit]]
+milestone = "M3"
+failure = "BET-22, BET-23: adversarial search or attribution underperforms"
+kill_gates = ["KILL-NEMESIS", "KILL-MCW", "KILL-AUTOPSY"]
+exit_with = "Randomization with shrinking and the guard; single-factor re-runs"
+lost = "Search methods; coalitions and Shapley summaries"
+
+[[fallback_exit]]
+milestone = "M3"
+failure = "No neutral party is named (OPEN-PROG-2)"
+kill_gates = ["OPEN-PROG-2"]
+exit_with = "A partial gate labelled `self-adjudicated`"
+lost = "The words \"independently accepted\""
+
+[[fallback_exit]]
+milestone = "M4"
+failure = "BET-15, or no compute envelope (OPEN-CORTEX-1)"
+kill_gates = ["KILL-FAMILY", "OPEN-CORTEX-1", "variant:m4-no-family-policy"]
+exit_with = "The variant with no family policy"
+lost = "Family policies; NS-19"
+
+[[fallback_exit]]
+milestone = "M4"
+failure = "BET-17: rank agreement is low"
+kill_gates = ["KILL-RANK", "KILL-LADDER"]
+exit_with = "Cheap rungs that discard only; the fixed halving table"
+lost = "Selection by cheap rungs; calibrated allocation"
+
+[[fallback_exit]]
+milestone = "M4"
+failure = "BET-20: region certificates decide too little"
+kill_gates = ["KILL-AUGUR-REGION"]
+exit_with = "Dual witnesses, monotone bounds and sampled coverage labelled `Estimated`"
+lost = "Region certificates"
+
+[[fallback_exit]]
+milestone = "M5"
+failure = "BET-11: certificate coverage is unaffordable"
+kill_gates = ["KILL-LEMMA"]
+exit_with = "Exact-rational randomized tests recorded as `Tested`"
+lost = "The word \"certificate\" in kernel manifests"
+
+[[fallback_exit]]
+milestone = "M5"
+failure = "BET-28, or no data arrives"
+kill_gates = ["KILL-BAND", "OPEN-GAUNT-1", "OPEN-GROUND-2"]
+exit_with = "`reality: no-claim`, recorded as the state"
+lost = "Reality bands"
+
+[[fallback_exit]]
+milestone = "M5"
+failure = "BET-29: generative structure saves too little"
+kill_gates = ["KILL-TOPOPT"]
+exit_with = "Beam sizing and the structural margin analysis"
+lost = "Three-dimensional topology optimization"
+
+[[fallback_exit]]
+milestone = "M7"
+failure = "BET-13: the ratio is under ten"
+kill_gates = ["KILL-TENFOLD-SPEED"]
+exit_with = "The measured ratio, published per stratum with the wording BET-13 fixes"
+lost = "The word \"ten-fold\" for that stratum"
+
+[[fallback_exit]]
+milestone = "M7"
+failure = "BET-14: the composed incumbent ties"
+kill_gates = ["KILL-TENFOLD-TIE"]
+exit_with = "The layer over that engine for the stratum, and a report that says so"
+lost = "The claim that the mechanisms need this engine, for that stratum"

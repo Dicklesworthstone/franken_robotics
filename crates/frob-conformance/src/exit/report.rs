@@ -111,6 +111,23 @@ pub fn render_markdown(report: &ExitReport) -> String {
         out.push('\n');
     }
 
+    // Capabilities removed / fallback limits section (`N40-32` step 2.4 & step 3).
+    if !report.capabilities_removed.is_empty() {
+        out.push_str("## Capabilities Removed\n\n");
+        out.push_str("| Source | Fallback adopted | Lost capability / printed limit |\n");
+        out.push_str("|---|---|---|\n");
+        for c in &report.capabilities_removed {
+            let _ = writeln!(
+                out,
+                "| `{}` | {} | {} |",
+                md_cell(&c.source),
+                md_cell(&c.fallback),
+                md_cell(&c.lost),
+            );
+        }
+        out.push('\n');
+    }
+
     // Blocking list (Step 5).
     out.push_str("## Blocking List\n\n");
     if report.blocking.is_empty() {
@@ -500,6 +517,25 @@ pub fn render_json(report: &ExitReport) -> String {
             push_json_str(&mut out, 6, "printed_status", &v.printed_status, false);
             out.push_str("    }");
             if i + 1 < report.variants_excluded.len() {
+                out.push(',');
+            }
+            out.push('\n');
+        }
+        out.push_str("  ");
+    }
+    out.push_str("],\n");
+
+    // `capabilities_removed`
+    out.push_str("  \"capabilities_removed\": [");
+    if !report.capabilities_removed.is_empty() {
+        out.push('\n');
+        for (i, c) in report.capabilities_removed.iter().enumerate() {
+            out.push_str("    {\n");
+            push_json_str(&mut out, 6, "source", &c.source, true);
+            push_json_str(&mut out, 6, "fallback", &c.fallback, true);
+            push_json_str(&mut out, 6, "lost", &c.lost, false);
+            out.push_str("    }");
+            if i + 1 < report.capabilities_removed.len() {
                 out.push(',');
             }
             out.push('\n');

@@ -160,7 +160,12 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
     run_with_peers(table, &[], opts)
 }
 
-fn run_with_peers(table: &TierTable, peers: &[TierTable], opts: &RunOptions) -> Result<TierRunOutput, RunError> {
+/// Execute a tier with additional binding tables for cross-tier G1 selection.
+pub fn run_with_peers(
+    table: &TierTable,
+    peers: &[TierTable],
+    opts: &RunOptions,
+) -> Result<TierRunOutput, RunError> {
     let g3 = table.tier() == super::Tier::G3Metamorphic;
     let mut selection = opts.clone();
     let mut mutant = None;
@@ -554,10 +559,21 @@ fn run_with_peers(table: &TierTable, peers: &[TierTable], opts: &RunOptions) -> 
         });
     }
 
-    finish_run(table, opts, &controls, started, timer, RunData {
-        filter: selected.filter_label, entries: receipt_entries,
-        controls: receipt_controls, gates: receipt_gates, counts, has_failure,
-    })
+    finish_run(
+        table,
+        opts,
+        &controls,
+        started,
+        timer,
+        RunData {
+            filter: selected.filter_label,
+            entries: receipt_entries,
+            controls: receipt_controls,
+            gates: receipt_gates,
+            counts,
+            has_failure,
+        },
+    )
 }
 
 pub(super) struct RunData {

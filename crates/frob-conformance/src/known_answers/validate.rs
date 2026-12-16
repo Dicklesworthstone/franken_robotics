@@ -1008,6 +1008,28 @@ pub fn validate_tier_sites_and_refs(
 
     for row in rows {
         let rkey = row_key(row);
+        // N38a-12: absolute and relative error budgets belong to real
+        // measurements. They cannot relax an exact count or rational proof.
+        if matches!(row.tolerance, Tolerance::Abs(_) | Tolerance::Rel(_))
+            && matches!(
+                row.truth.kind.as_str(),
+                "counts"
+                    | "int"
+                    | "integer"
+                    | "rational"
+                    | "bool"
+                    | "boolean"
+                    | "verdict"
+                    | "digest"
+            )
+        {
+            return Err(KaError::new(
+                file,
+                Some(rkey.to_owned()),
+                None,
+                format!("cannot widen {} truth to {}", row.truth.kind, row.tolerance),
+            ));
+        }
         let Some(tier) = Tier::parse(row.tier.trim()) else {
             return Err(KaError::new(
                 file,

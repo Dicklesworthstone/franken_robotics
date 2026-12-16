@@ -422,6 +422,15 @@ impl LoadTable {
     }
 }
 
+/// One capability removed or printed limit at a milestone exit (fired fallback, active variant,
+/// failed admission, written bet consequence, or open-question default; `N40-32` step 2.4 & step 3).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CapabilityRemovedEntry {
+    pub source: String,
+    pub fallback: String,
+    pub lost: String,
+}
+
 /// Complete deterministic exit report produced by [`query_exit_in_memory`] / [`query_exit_tree`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExitReport {
@@ -438,6 +447,7 @@ pub struct ExitReport {
     pub due: Vec<DuePartReport>,
     pub kills: Vec<DueKillReport>,
     pub variants_excluded: Vec<VariantExcludedEntry>,
+    pub capabilities_removed: Vec<CapabilityRemovedEntry>,
     pub unscheduled: Vec<UnscheduledGateEntry>,
     pub blocking: Vec<BlockingItem>,
     pub never_failed_controls_count: usize,
@@ -491,6 +501,9 @@ pub struct ExitQueryOptions<'a> {
     pub bead_close_reasons: Option<BTreeMap<String, String>>,
     /// Optional explicit demonstration receipt resolution override.
     pub demonstration_receipts_present: Option<bool>,
+    /// Optional additional capability-removal / printed-limit entries (e.g., open-question
+    /// defaults, failed foundation admissions, written bet consequences; `N40-32`).
+    pub capabilities_removed: Vec<CapabilityRemovedEntry>,
 }
 
 /// Compute a permutation-invariant canonical BLAKE3 digest of `register` (D0).
@@ -515,6 +528,7 @@ pub fn canonical_register_digest(register: &Register) -> Blake3 {
     canonical
         .amendments
         .sort_by(|a, b| (a.date.as_str(), a.id.as_str()).cmp(&(b.date.as_str(), b.id.as_str())));
+    canonical.fallback_exits.sort();
     let rendered = canonical.print_toml();
     hash_blob(rendered.as_bytes())
 }
@@ -1289,6 +1303,40 @@ pub fn query_exit_in_memory(
         });
     }
 
+    // Collect capabilities removed from fired [[fallback_exit]] rows, active variants,
+    // and caller-supplied default/consequence limits (`N40-32` step 2.4 & step 3).
+    let mut capabilities_removed = opts.capabilities_removed.clone();
+    for fb in &register.fallback_exits {
+        let fb_ord = parse_milestone_ord(&fb.milestone);
+        if fb_ord.is_some_and(|o| o > exit_ord) {
+            continue;
+        }
+        let mut matched_source: Option<String> = None;
+        for ref_id in &fb.kill_gates {
+            if let Some(vid) = ref_id.strip_prefix("variant:") {
+                if active_variant.is_some_and(|v| v.id == vid) {
+                    matched_source = Some(ref_id.clone());
+                    break;
+                }
+            } else if let Some(kg) = register.get(ref_id).filter(|g| g.is_kill()) {
+                let in_force = decisions_in_force_at(kg, register, exit_ms);
+                if in_force.values().any(|d| d.outcome == KillOutcome::Fired) {
+                    matched_source = Some(kg.id.clone());
+                    break;
+                }
+            }
+        }
+        if let Some(source) = matched_source {
+            capabilities_removed.push(CapabilityRemovedEntry {
+                source,
+                fallback: fb.exit_with.clone(),
+                lost: fb.lost.clone(),
+            });
+        }
+    }
+    capabilities_removed.sort();
+    capabilities_removed.dedup();
+
     // Canonical deterministic sorts across all report collections (D0).
     due_parts.sort_by(|a, b| {
         (
@@ -1344,6 +1392,7 @@ pub fn query_exit_in_memory(
         due: due_parts,
         kills,
         variants_excluded,
+        capabilities_removed,
         unscheduled,
         blocking,
         never_failed_controls_count,
@@ -1638,32 +1687,36 @@ fn evaluate_measured_part(
                     variant_reason: None,
                     disposition_slot: Some(String::new()),
                 },
-                Err((reason, detail)) if reason == "fallback-without-adr" => DuePartReport {
-                    gate_id: g.id.clone(),
-                    kind: g.effective_kind(),
-                    claim: g.claim,
-                    milestone: exit_ms.to_owned(),
-                    scope,
-                    threshold_brief,
-                    raw_status,
-                    printed_status: "fail".to_owned(),
-                    measured,
-                    receipt_hash,
-                    receipt_commit,
-                    controls_registered,
-                    controls_caught,
-                    recording_session,
-                    implementing_session,
-                    evidence_resolves,
-                    blocks: true,
-                    blocking_reason: Some(reason),
-                    blocking_detail: Some(detail),
-                    is_recurring: g.recurring,
-                    is_sibling_non_blocking: false,
-                    is_pilot_part: false,
-                    variant_reason: None,
-                    disposition_slot: Some(String::new()),
-                },
+                Err((reason, detail))
+                    if reason == "fallback-without-adr" || reason == "evidence-unresolved" =>
+                {
+                    DuePartReport {
+                        gate_id: g.id.clone(),
+                        kind: g.effective_kind(),
+                        claim: g.claim,
+                        milestone: exit_ms.to_owned(),
+                        scope,
+                        threshold_brief,
+                        raw_status,
+                        printed_status: "fail".to_owned(),
+                        measured,
+                        receipt_hash,
+                        receipt_commit,
+                        controls_registered,
+                        controls_caught,
+                        recording_session,
+                        implementing_session,
+                        evidence_resolves,
+                        blocks: true,
+                        blocking_reason: Some(reason),
+                        blocking_detail: Some(detail),
+                        is_recurring: g.recurring,
+                        is_sibling_non_blocking: false,
+                        is_pilot_part: false,
+                        variant_reason: None,
+                        disposition_slot: Some(String::new()),
+                    }
+                }
                 Err(_) => {
                     let (printed, reason, detail) = classify_fail_against_kill_readers(
                         g,
@@ -2482,6 +2535,17 @@ fn find_fired_kill_for_gate(
                         format!(
                             "killed gate `{}` names fired kill `{}` whose ADR `{}` does not resolve",
                             g.id, kg.id, d.adr
+                        ),
+                    ));
+                }
+                if d.receipts.is_empty()
+                    || d.receipts.iter().any(|r| !evidence_item_resolves(r, opts))
+                {
+                    return Err((
+                        "evidence-unresolved".to_owned(),
+                        format!(
+                            "kill decision `{}` for gate `{}` at `{exit_ms}` cites no resolving measurement receipt (RC-13)",
+                            kg.id, g.id
                         ),
                     ));
                 }

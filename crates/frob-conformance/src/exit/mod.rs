@@ -23,6 +23,7 @@
 //!   and CLI driver for `--example risks`.
 
 pub mod close_audit;
+pub mod fallback_exits;
 pub mod open;
 pub mod query;
 pub mod report;
@@ -37,15 +38,29 @@ pub use close_audit::{
     normalize_close_reason, parse_bead_log_ndjson, parse_export_str, parse_rfc3339_ms,
     parse_typed_close_reason, write_close_audit_report,
 };
+pub use fallback_exits::{
+    ALL_DEFAULTS_LIMITS, ALL_DEFAULTS_MILESTONES, AllDefaultsReport, BetCoverageReport,
+    BetCoverageStatus, ChainRehearsalOutcome, EXPECTED_FALLBACK_EXIT_COUNT,
+    EXPECTED_REHEARSAL_COUNT, FallbackRowId, M2_NO_GPU_VARIANT_GATES, M3_NO_GPU_INHERITED_GATES,
+    M4_NO_FAMILY_VARIANT_GATES, REASON_DEVICE_ONLY_GATE_IN_M2,
+    REASON_FALLBACK_EXIT_WITHOUT_DECISION, REASON_KILL_DECISION_WITHOUT_RECEIPT, REHEARSAL_COMMIT,
+    REHEARSAL_RECEIPT, RehearsalOutcome, canonical_fallback_exit_rows, check_bet_coverage,
+    is_cpu_tier_token, is_device_only_gate, is_device_tier_token, is_m0_ledger_group,
+    ledger_group_for_kill, load_or_fixture_m2_no_gpu_variant, load_or_fixture_m4_no_family_variant,
+    plant_device_only_gate_in_m2, rehearsal_summary_json, rehearse_all_defaults,
+    rehearse_chain_m2_then_m3, rehearse_chain_m4_then_m7, rehearse_m1_schedule_gate_exception,
+    rehearse_row, rehearse_row_without_receipt, strip_m1_ledger_groups,
+    validate_fallback_exit_table,
+};
 
 pub use query::{
-    BlockingItem, DueKillReport, DuePartReport, EXIT_REPORT_SCHEMA, EXPECTED_ADMISSION_LOAD,
-    EXPECTED_CONVERGENCE_LOAD, EXPECTED_CONVERGENCE_PRINTED_TABLE, EXPECTED_EXIT_REREAD_COUNTS,
-    EXPECTED_KILL_LOAD, ExitQueryError, ExitQueryOptions, ExitReport, ExitVerdict, KillDueCategory,
-    LoadTable, NEXAR_KILL_IDS, PROGRAM_OMITTED_PARTS, STEP5_LATER_PARTS, UNSCHEDULED_GATES,
-    UnscheduledGateEntry, VARIANT_RECORD_SCHEMA, VariantExcludedEntry, VariantGateEntry,
-    VariantRecord, all_recurring_gate_ids, canonical_register_digest, compute_load_table,
-    query_exit_in_memory, query_exit_tree,
+    BlockingItem, CapabilityRemovedEntry, DueKillReport, DuePartReport, EXIT_REPORT_SCHEMA,
+    EXPECTED_ADMISSION_LOAD, EXPECTED_CONVERGENCE_LOAD, EXPECTED_CONVERGENCE_PRINTED_TABLE,
+    EXPECTED_EXIT_REREAD_COUNTS, EXPECTED_KILL_LOAD, ExitQueryError, ExitQueryOptions, ExitReport,
+    ExitVerdict, KillDueCategory, LoadTable, NEXAR_KILL_IDS, PROGRAM_OMITTED_PARTS,
+    STEP5_LATER_PARTS, UNSCHEDULED_GATES, UnscheduledGateEntry, VARIANT_RECORD_SCHEMA,
+    VariantExcludedEntry, VariantGateEntry, VariantRecord, all_recurring_gate_ids,
+    canonical_register_digest, compute_load_table, query_exit_in_memory, query_exit_tree,
 };
 pub use report::{
     EXIT_REPORT_RECEIPT_SCHEMA, WrittenExitReport, render_json, render_markdown,

@@ -4,32 +4,61 @@
 //!
 //! Run as: `FROB_TEST_SEED=<seed> cargo test -p frob-conformance --test g1_known_answers -- <filter>`.
 //! Builds on host with no device annex (`cuda` / `metal`).
+//! Use `due:M1` for a cumulative run across tiers, or `ch:20`, `site:host`,
+//! `gate:GATE-GAUNT-02` or `ka:KA-037` for a registry subset. A bare KA
+//! number and a fully qualified entry id still select the direct carrier.
 
 use std::io::{self, Write as _};
 use std::process::ExitCode;
 
-use frob_conformance::tiers::{builtins, tier_main};
+use frob_conformance::tiers::{
+    TableError, TierTable, builtins, runner::tier_main_with_peers, stance,
+};
 
 #[path = "support/c01.rs"]
 pub mod c01;
+#[path = "support/c02.rs"]
+mod c02;
 #[path = "support/c05.rs"]
 pub mod c05;
 #[path = "support/c12.rs"]
 pub mod c12;
+#[path = "support/c14.rs"]
+pub mod c14;
 #[path = "support/c15.rs"]
 pub mod c15;
 #[path = "support/ka_doctrine.rs"]
 pub mod ka_doctrine;
 
-fn main() -> ExitCode {
-    match builtins::g1_table()
+fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
+    let g1 = builtins::g1_table()
         .and_then(c01::extend)
         .and_then(c05::extend)
         .and_then(c12::extend)
         .and_then(c15::extend)
         .and_then(ka_doctrine::extend)
-    {
-        Ok(table) => tier_main(&table),
+        .and_then(stance::extend)?;
+    let g0 = builtins::g0_table()
+        .and_then(c01::extend)
+        .and_then(c02::extend)
+        .and_then(c05::extend)
+        .and_then(c12::extend)
+        .and_then(c14::extend)
+        .and_then(c15::extend)?;
+    let g2 = builtins::g2_table()
+        .and_then(c14::extend)
+        .and_then(ka_doctrine::extend)
+        .and_then(stance::extend_parity)?;
+    let g3 = c02::extend(builtins::g3_table()?)?;
+    Ok((
+        g1,
+        [g0, g2, g3, builtins::g4_table()?, builtins::g5_table()?],
+    ))
+}
+
+fn main() -> ExitCode {
+    match tables() {
+        Ok((table, peers)) => tier_main_with_peers(&table, &peers),
         Err(err) => {
             let _ = writeln!(io::stderr(), "g1_known_answers table error: {err}");
             ExitCode::from(101)

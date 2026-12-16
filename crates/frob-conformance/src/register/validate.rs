@@ -260,7 +260,21 @@ impl GateRow {
     }
 }
 
-/// Complete loaded `registries/gates.toml` register (`frob.gates/1`, `N40-01`, `N40-03`).
+/// One `[[fallback_exit]]` row in `registries/gates.toml` (`N40-32`, §43.12).
+///
+/// Records a milestone fallback exit for a failed bet, admission, or owner decision, naming
+/// the kill gates or records that authorize it, what the milestone ships under the fallback,
+/// and the lost capability printed on the exit record.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FallbackExitRow {
+    pub milestone: String,
+    pub failure: String,
+    pub kill_gates: Vec<String>,
+    pub exit_with: String,
+    pub lost: String,
+}
+
+/// Complete loaded `registries/gates.toml` register (`frob.gates/1`, `N40-01`, `N40-03`, `N40-32`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Register {
     pub schema: String,
@@ -268,6 +282,8 @@ pub struct Register {
     pub gates: Vec<GateRow>,
     /// Append-only dated amendments (`[[amendment]]`, `N40-03` step 4).
     pub amendments: Vec<Amendment>,
+    /// Fallback exit rows (`[[fallback_exit]]`, `N40-32` step 1).
+    pub fallback_exits: Vec<FallbackExitRow>,
     /// True if any row explicitly carried register-layer fields (`kind` / `recurring`).
     pub has_register_layer_fields: bool,
 }
@@ -468,6 +484,16 @@ impl Register {
         }
         for a in &self.amendments {
             kill::push_amendment_toml(&mut out, a);
+        }
+        for fb in &self.fallback_exits {
+            out.push_str("\n[[fallback_exit]]\n");
+            push_kv_str(&mut out, "milestone", &fb.milestone);
+            push_kv_str(&mut out, "failure", &fb.failure);
+            out.push_str("kill_gates = ");
+            push_str_array(&mut out, &fb.kill_gates);
+            out.push('\n');
+            push_kv_str(&mut out, "exit_with", &fb.exit_with);
+            push_kv_str(&mut out, "lost", &fb.lost);
         }
         out
     }
@@ -680,10 +706,24 @@ pub fn parse_register_bytes(bytes: &[u8], file: &str) -> Result<Register, Vec<Vi
         }
     };
 
+    let raw_fallback_exits = match top.opt_array("fallback_exit") {
+        Ok(Some(arr)) => arr,
+        Ok(None) => Vec::new(),
+        Err(e) => {
+            return Err(vec![Violation::schema(
+                "schema-invalid",
+                None,
+                Some("fallback_exit"),
+                e.to_string(),
+                "encode [[fallback_exit]] entries as an array of tables",
+            )]);
+        }
+    };
+
     // Admit remaining additive top-level table arrays defined by sibling N40 beads; any other
     // unknown top-level table or field fails `top.finish()`.
     for &table_name in ADDITIVE_TOP_TABLES {
-        if table_name == "amendment" {
+        if matches!(table_name, "amendment" | "fallback_exit") {
             continue;
         }
         if let Some(sp) = top.take(table_name)
@@ -769,6 +809,27 @@ pub fn parse_register_bytes(bytes: &[u8], file: &str) -> Result<Register, Vec<Vi
         }
     }
 
+    let mut fallback_exits = Vec::with_capacity(raw_fallback_exits.len());
+    for (idx, sp) in raw_fallback_exits.into_iter().enumerate() {
+        let tbl = match sp.value {
+            Value::Table(t) => t,
+            other => {
+                violations.push(Violation::schema(
+                    "schema-invalid",
+                    Some(format!("fallback_exit[{idx}]")),
+                    None,
+                    format!("expected table, got {}", other.type_name()),
+                    "encode each [[fallback_exit]] entry as a TOML table",
+                ));
+                continue;
+            }
+        };
+        match parse_fallback_exit_table(tbl, idx, file) {
+            Ok(row) => fallback_exits.push(row),
+            Err(mut errs) => violations.append(&mut errs),
+        }
+    }
+
     if !violations.is_empty() {
         return Err(violations);
     }
@@ -778,8 +839,107 @@ pub fn parse_register_bytes(bytes: &[u8], file: &str) -> Result<Register, Vec<Vi
         retired_ids,
         gates,
         amendments,
+        fallback_exits,
         has_register_layer_fields,
     })
+}
+
+fn parse_fallback_exit_table(
+    tbl: Table,
+    idx: usize,
+    file: &str,
+) -> Result<FallbackExitRow, Vec<Violation>> {
+    let tag = format!("fallback_exit[{idx}]");
+    let mut f = Fields::new(tbl, &tag);
+    let mut errs = Vec::new();
+    let req_str = |f: &mut Fields, key: &'static str, errs: &mut Vec<Violation>| -> String {
+        match f.require_str(key) {
+            Ok(v) if !v.trim().is_empty() => v,
+            Ok(_) => {
+                errs.push(Violation::schema(
+                    "schema-invalid",
+                    Some(tag.clone()),
+                    Some(key),
+                    format!("{file}: {tag}.{key} must be a non-empty string"),
+                    "supply a non-empty string value",
+                ));
+                String::new()
+            }
+            Err(e) => {
+                errs.push(Violation::schema(
+                    "schema-invalid",
+                    Some(tag.clone()),
+                    Some(key),
+                    format!("{file}: {e}"),
+                    "supply all required [[fallback_exit]] string fields",
+                ));
+                String::new()
+            }
+        }
+    };
+    let milestone = req_str(&mut f, "milestone", &mut errs);
+    if !milestone.is_empty() && parse_milestone_ord(&milestone).is_none() {
+        errs.push(Violation::schema(
+            "schema-invalid",
+            Some(tag.clone()),
+            Some("milestone"),
+            format!("{file}: {tag}.milestone `{milestone}` must be M0..=M8"),
+            "set milestone to M0..=M8",
+        ));
+    }
+    let failure = req_str(&mut f, "failure", &mut errs);
+    let kill_gates = match f.require_array("kill_gates") {
+        Ok(arr) => match parse_str_vec(arr, Some(&tag), "kill_gates") {
+            Ok(v) => {
+                if v.is_empty() || v.iter().any(|s| s.trim().is_empty()) {
+                    errs.push(Violation::schema(
+                        "schema-invalid",
+                        Some(tag.clone()),
+                        Some("kill_gates"),
+                        format!("{file}: {tag}.kill_gates must list at least one non-empty record"),
+                        "list the governing kill gate(s), variant, or decision record",
+                    ));
+                }
+                v
+            }
+            Err(mut ve) => {
+                errs.append(&mut ve);
+                Vec::new()
+            }
+        },
+        Err(e) => {
+            errs.push(Violation::schema(
+                "schema-invalid",
+                Some(tag.clone()),
+                Some("kill_gates"),
+                format!("{file}: {e}"),
+                "encode kill_gates as an array of strings",
+            ));
+            Vec::new()
+        }
+    };
+    let exit_with = req_str(&mut f, "exit_with", &mut errs);
+    let lost = req_str(&mut f, "lost", &mut errs);
+    if let Err(e) = f.finish() {
+        errs.push(Violation::schema(
+            "unknown-field",
+            Some(tag),
+            None,
+            format!("{file}: {e}"),
+            "remove unknown field from [[fallback_exit]]",
+        ));
+    }
+    if errs.is_empty() {
+        Ok(FallbackExitRow {
+            milestone,
+            failure,
+            kill_gates,
+            exit_with,
+            lost,
+        })
+    } else {
+        Err(errs)
+    }
 }
 
 /// Run all nine register rules, write-time refusal checks, and kill-gate amendment/decision

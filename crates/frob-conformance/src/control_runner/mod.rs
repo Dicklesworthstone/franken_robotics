@@ -1161,6 +1161,15 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
     };
 
     // Route by target / fixture content.
+    if ctrl.target == "frob-conformance::known_answers::evaluate_row" {
+        return crate::tiers::g1::plant(&config.workspace_root, &ctrl.id, &text);
+    }
+    if ctrl
+        .target
+        .starts_with("frob-conformance::pilots::stance::")
+    {
+        return crate::tiers::stance::plant(ctrl, &text);
+    }
     if ctrl.target == "frob-conformance::control_runner::run_controls_for_gate" {
         return evaluate_noop_control_plant(ctrl, config, fx_rel, &text);
     }

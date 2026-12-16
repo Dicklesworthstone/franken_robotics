@@ -1,0 +1,50 @@
+{
+ "archive_digest": "0326e89d76b88a2aa7d198d53556f80ab131fe5a902113dd37f7f32e93b09a4f",
+ "archive_revision": "a635b91",
+ "bead": "BD-043",
+ "bundle_receipt": {
+  "path": "pusher/audit_pilot/timing_ceiling.out",
+  "sha256": "bb73ac040b895a062eaca0c8cf23e8b3dfcbd61d690340965605e63d5219f5d9"
+ },
+ "commands": [
+  "git show a635b91:planning/astra-10x-reproduction.zip",
+  "python3 -B tools/pilots/augur_rerun.py run --cited-root <a635b91> --wt-root <working tree> --out <scratch>",
+  "(cd pusher/audit_pilot && python3 -B timing_ceiling.py)",
+  "(cd pusher/audit_pilot && python3 -B z3_qe_produce.py)"
+ ],
+ "commit": "048c01a3",
+ "date": "2026-12-16",
+ "driver_stdout_sha256": {
+  "timing_ceiling": "7a2cab2325a547cc583f5a423c71f3e45a80aca477e76332b33b948de76d1a3f",
+  "z3_qe_produce": "53a03c024fbd1afb67071a5daa4d3ce994d055cc9e71e93d4a84740f1dd846e1"
+ },
+ "environment": "Darwin-arm64; CPython 3.15.0; NumPy 2.5.4; SciPy 1.18.1; Z3 version 4.15.4 - 64 bit; load average 31.81 25.42 18.00",
+ "hardware_fingerprint": "Darwin-arm64; Apple M5 Ultra; 36 logical cores",
+ "protocol_blake3": "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83",
+ "seed": "",
+ "site": "host",
+ "synthetic": true,
+ "timing": {
+  "medians_us": {
+   "composed": {
+    "batch": "809.3",
+    "parse_solve_json": "302.2",
+    "solve": "200.2"
+   },
+   "specialized": {
+    "batch": "643.2",
+    "parse_solve_json": "125.6",
+    "solve": "31.1"
+   }
+  },
+  "printed_ceiling_line": "1.32"
+ },
+ "values": {
+  "composed_full_median": "809.3",
+  "non_solver_residual": "612.1",
+  "qe_direct_queries_answered": "8",
+  "qe_direct_queries_total": "12",
+  "specialized_full_median": "643.2",
+  "specialized_solve_only_median": "31.1"
+ }
+}

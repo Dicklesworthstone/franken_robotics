@@ -46,6 +46,7 @@ on_calibration = "reference-path"
 gauntlet-mutations = { tier = "S" }
 conformance = { tier = "S" }
 cx-262 = { tier = "S" }
+cx-283 = { tier = "S" }
 plant-coadjoint-minus = { tier = "S" }
 severity-tally-printed-rows-only = { tier = "S" }
 cuda = { tier = "S" }

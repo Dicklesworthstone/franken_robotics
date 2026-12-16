@@ -8,6 +8,7 @@
 //! The CLI driver [`run_cli`] is invoked exclusively through the declared example
 //! target `cargo run -p frob-conformance --example pilots -- ...`.
 
+pub mod augur;
 pub mod complete;
 pub mod exposure;
 pub mod frontier_sensors;
@@ -339,10 +340,11 @@ pub fn run_cli<W1: Write, W2: Write>(
         "plan-time-report" => cli_plan_time_report(&args[1..], stdout, stderr),
         "stance-json" => cli_stance_json(&args[1..], stdout, stderr),
         "stance-check" => cli_stance_check(&args[1..], stdout, stderr),
+        "augur-sill" => cli_augur_sill(&args[1..], stdout, stderr),
         "-h" | "--help" | "help" => {
             let _ = writeln!(
                 stdout,
-                "usage:\n  pilots fundable (--all | --package <WP-nn> | --bead <key>) [--json] [--require-fundable] [--root <dir>]\n  pilots complete [--json] [--root <dir>]\n  pilots check [--prev <path>] [--json] [--root <dir>]\n  pilots set-status --id <PILOT-ID> --status <status> [--milestone <Mn>] [--write] [--json] [--root <dir>]\n  pilots printout [--write | --check] [--root <dir>]\n  pilots hash <path>\n  pilots append-result <record> --result <file.json> [--registry <path>] [--root <dir>] [--json]\n  pilots rerun-status <record|SRC-CHK-nn> [--json] [--registry <path>] [--root <dir>]\n  pilots plan-time-report [--check-complete] [--require-all-rerun] [--cross] [--json] [--registry <path>] [--root <dir>]"
+                "usage:\n  pilots fundable (--all | --package <WP-nn> | --bead <key>) [--json] [--require-fundable] [--root <dir>]\n  pilots complete [--json] [--root <dir>]\n  pilots check [--prev <path>] [--json] [--root <dir>]\n  pilots set-status --id <PILOT-ID> --status <status> [--milestone <Mn>] [--write] [--json] [--root <dir>]\n  pilots printout [--write | --check] [--root <dir>]\n  pilots hash <path>\n  pilots append-result <record> --result <file.json> [--registry <path>] [--root <dir>] [--json]\n  pilots rerun-status <record|SRC-CHK-nn> [--json] [--registry <path>] [--root <dir>]\n  pilots plan-time-report [--check-complete] [--require-all-rerun] [--cross] [--json] [--registry <path>] [--root <dir>]\n  pilots augur-sill --result <file.json> [--registry <path>] [--root <dir>]"
             );
             Ok(())
         }
@@ -1149,6 +1151,98 @@ fn cli_stance_json<W1: Write, W2: Write>(
     }
     let rep = stance::run_stance_pilot();
     let _ = write!(stdout, "{}", stance::render_p01_json(&rep));
+    Ok(())
+}
+
+/// `pilots augur-sill --result <file.json> [--registry <path>] [--root <dir>]` (BD-043):
+/// derive the sill counts from a result document's 156 pairs and compare them with the
+/// expected values of `PILOT-PT-16`. Prints `reproduced` or `differs (<first difference>)`
+/// after the counts; exits non-zero only on a harness error. A build with the feature
+/// `cx-283` carries the plant `BD-043:cx-283`.
+fn cli_augur_sill<W1: Write, W2: Write>(
+    args: &[String],
+    stdout: &mut W1,
+    stderr: &mut W2,
+) -> Result<(), u8> {
+    let mut result_file: Option<PathBuf> = None;
+    let mut registry_arg: Option<PathBuf> = None;
+    let mut root_arg: Option<PathBuf> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        let slot = match args[i].as_str() {
+            "--result" => &mut result_file,
+            "--registry" => &mut registry_arg,
+            "--root" => &mut root_arg,
+            other => {
+                let _ = writeln!(stderr, "pilots augur-sill: unknown option `{other}`");
+                return Err(3);
+            }
+        };
+        i += 1;
+        *slot = args.get(i).map(PathBuf::from);
+        i += 1;
+    }
+    let Some(result_file) = result_file else {
+        let _ = writeln!(stderr, "pilots augur-sill: missing --result <file.json>");
+        return Err(3);
+    };
+    let bytes = match fs::read(&result_file) {
+        Ok(b) => b,
+        Err(e) => {
+            let _ = writeln!(
+                stderr,
+                "pilots augur-sill: read `{}` failed: {e}",
+                result_file.display()
+            );
+            return Err(101);
+        }
+    };
+    let pairs = match augur::parse_sill_pairs(&bytes) {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = writeln!(stderr, "pilots augur-sill: {e}");
+            return Err(101);
+        }
+    };
+    let root = root_arg.unwrap_or_else(workspace_root);
+    let reg = match load_register_from_path_or_root(registry_arg.as_deref(), &root) {
+        Ok((reg, _, _)) => reg,
+        Err(e) => {
+            let _ = writeln!(stderr, "{e}");
+            return Err(101);
+        }
+    };
+    let Some(rec) = reg.get(augur::SILL_RECORD) else {
+        let _ = writeln!(
+            stderr,
+            "pilots augur-sill: no record `{}`",
+            augur::SILL_RECORD
+        );
+        return Err(101);
+    };
+    let counts = augur::sill_counts(&pairs);
+    let _ = writeln!(
+        stdout,
+        "cases={} pass_both={} fail_both={} agree={} static_rejections_succeed={} static_admissions_fail={} plant_cx_283={}",
+        counts.total,
+        counts.pass_both,
+        counts.fail_both,
+        counts.agree,
+        counts.rejected_succeed,
+        counts.admitted_fail,
+        augur::CX_283_PLANTED
+    );
+    match augur::compare_sill(&counts, &rec.expected) {
+        Ok(()) if counts.identity_holds() => {
+            let _ = writeln!(stdout, "reproduced");
+        }
+        Ok(()) => {
+            let _ = writeln!(stdout, "differs (the four classes do not sum to the cases)");
+        }
+        Err(diff) => {
+            let _ = writeln!(stdout, "differs ({diff})");
+        }
+    }
     Ok(())
 }
 

@@ -1174,7 +1174,7 @@ fn one_identity_only_here() {
 
 #[test]
 fn completeness_all_twenty_and_header_disclaimer() {
-    let (root, mut reg) = load_live_register();
+    let (root, reg) = load_live_register();
     let scratch = scratch_dir("complete_20");
 
     // With all results cleared (seed baseline), requiring all 20 fails naming all 20.
@@ -1187,17 +1187,28 @@ fn completeness_all_twenty_and_header_disclaimer() {
     assert_eq!(seed_initial.missing_reruns.len(), 20);
     assert!(!seed_initial.gate_gaunt_08_rerun_clause_met);
 
-    // Live ledger has 20 total tracked rows (reproduced + not_run == 20, 0 differing).
+    // Live ledger has 20 tracked rows: reproduced, differing (a recorded difference, such as
+    // PILOT-PT-09's host timings under BD-043) and not run.
     let initial = check_plan_time_ledger(&reg, &root, false).expect("check live initial");
     assert!(
         initial.is_ok(),
         "live ledger must be valid: {:?}",
         initial.findings
     );
-    assert_eq!(initial.differing_count, 0);
-    assert_eq!(initial.reproduced_count + initial.not_run_count, 20);
+    let live_differs = PLAN_TIME_TWENTY_IDS
+        .iter()
+        .filter(|id| rerun_status_in(&reg, id, Some(&root), None) == Some(RerunStatus::Differs))
+        .count();
+    assert_eq!(initial.differing_count, live_differs);
+    assert_eq!(
+        initial.reproduced_count + initial.differing_count + initial.not_run_count,
+        20
+    );
 
-    // Append reproducing results for any remaining not-run plan-time rows (leaving S4 not-run).
+    // The completeness logic runs on the seed state, so it does not depend on which rows main
+    // has re-run or on whether a recorded re-run differs: append reproducing results to all
+    // twenty plan-time rows (leaving S4 not-run).
+    let mut reg = seed_reg;
     for id in PLAN_TIME_TWENTY_IDS {
         let rec_clone = reg.get(id).expect("row").clone();
         if !rec_clone.results.is_empty() {

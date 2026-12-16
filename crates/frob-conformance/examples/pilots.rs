@@ -14,6 +14,7 @@
 //!   cargo run -p frob-conformance --example pilots -- append-result <record> --result <file.json> [--registry <path>]
 //!   cargo run -p frob-conformance --example pilots -- rerun-status <record|SRC-CHK-nn> --json [--registry <path>]
 //!   cargo run -p frob-conformance --example pilots -- plan-time-report [--check-complete] [--require-all-rerun] [--cross] [--json] [--registry <path>]
+//!   cargo run -p frob-conformance --example pilots -- augur-sill --result <file.json> [--registry <path>]
 
 use std::env;
 use std::io;

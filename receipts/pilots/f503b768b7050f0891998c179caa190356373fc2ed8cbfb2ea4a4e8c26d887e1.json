@@ -1,0 +1,33 @@
+{
+ "archive_digest": "9620da42ec82c175209bbcea21ec71d376da31b687f4f2729e36c20476cd7980",
+ "archive_revision": "47e8e89",
+ "bead": "BD-043",
+ "bundle_receipt": {
+  "path": "followups/r2_contracts.py",
+  "sha256": "df20459202096beff596d3868a41db13149696923818a5bb682a77e572eca35a"
+ },
+ "commands": [
+  "cp planning/astra-10x-reproduction.zip",
+  "python3 -B tools/pilots/augur_rerun.py run --cited-root <a635b91> --wt-root <working tree> --out <scratch>",
+  "(cd followups && python3 -B r2_contracts.py)",
+  "(cd followups && python3 -B r4_contracts.py)"
+ ],
+ "commit": "048c01a3",
+ "date": "2026-12-16",
+ "driver_stdout_sha256": {
+  "r2_contracts": "de76dc372629b4e3d6409d4db8cad46074c6d3492db3f3e0e7646c2dae03f68d",
+  "r4_contracts": "acc473ed8c9bed21cf86405623e3ef7a407fb0b4b30f213c99362da91e38bfe7"
+ },
+ "environment": "Darwin-arm64; CPython 3.15.0; NumPy 2.5.4; SciPy 1.18.1; Z3 version 4.15.4 - 64 bit; load average 31.81 25.42 18.00",
+ "hardware_fingerprint": "Darwin-arm64; Apple M5 Ultra; 36 logical cores",
+ "protocol_blake3": "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83",
+ "seed": "",
+ "site": "host",
+ "synthetic": true,
+ "values": {
+  "cited_output_byte_equal": "true",
+  "counterexamples_printed": "all",
+  "drivers_exit_zero": "true",
+  "named_counterexample_cases": "6"
+ }
+}

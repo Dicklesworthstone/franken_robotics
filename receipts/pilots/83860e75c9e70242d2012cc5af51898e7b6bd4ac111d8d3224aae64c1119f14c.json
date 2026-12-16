@@ -1,0 +1,1442 @@
+{
+ "archive_digest": "9620da42ec82c175209bbcea21ec71d376da31b687f4f2729e36c20476cd7980",
+ "archive_revision": "47e8e89",
+ "bead": "BD-043",
+ "bundle_receipt": {
+  "path": "sill/pilot_quick.json",
+  "sha256": "165d5ea4c96863a37ef0ee4f91e7db66b0c7844509119a14965a5d5dfb4d0c0b"
+ },
+ "commands": [
+  "cp planning/astra-10x-reproduction.zip",
+  "python3 -B tools/pilots/augur_rerun.py run --cited-root <a635b91> --wt-root <working tree> --out <scratch>",
+  "(cd sill && python3 -B planar_sill_pilot.py --quick --tag quick --out /private/tmp/claude-501/s/531849354338/scratchpad/bd043/run2/wt/planar_quick.json)",
+  "(cd sill && python3 -B quasistatic_sill.py)"
+ ],
+ "commit": "048c01a3",
+ "date": "2026-12-16",
+ "driver_stdout_sha256": {
+  "planar_sill_pilot": "bfa36f1ce8b28aa141568aa335361a64646de37857f79aa0f094d023f92cf1ac",
+  "quasistatic_sill": "46b25aebb6bf617d6a189a485536ef247efc9cb386e8f9f596fc680e50cd706d"
+ },
+ "environment": "Darwin-arm64; CPython 3.15.0; NumPy 2.5.4; SciPy 1.18.1; Z3 version 4.15.4 - 64 bit; load average 31.81 25.42 18.00",
+ "hardware_fingerprint": "Darwin-arm64; Apple M5 Ultra; 36 logical cores",
+ "protocol_blake3": "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83",
+ "seed": "",
+ "sill_pairs": [
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.35,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.4,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.45,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.5,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.55,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.6,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.65,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.7,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.75,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.8,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.85,
+   "outcome": "timeout",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.9,
+   "outcome": "timeout",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.95,
+   "outcome": "timeout",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.35,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.4,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.45,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.5,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.55,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.6,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.65,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.7,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.75,
+   "outcome": "timeout",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.8,
+   "outcome": "timeout",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.85,
+   "outcome": "timeout",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.9,
+   "outcome": "timeout",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.95,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.35,
+   "outcome": "stall",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.4,
+   "outcome": "stall",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.45,
+   "outcome": "stall",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.5,
+   "outcome": "stall",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.55,
+   "outcome": "stall",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.6,
+   "outcome": "stall",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.65,
+   "outcome": "stall",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.7,
+   "outcome": "timeout",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.75,
+   "outcome": "timeout",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.8,
+   "outcome": "timeout",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.85,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.9,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "pass"
+  },
+  {
+   "design": "A",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.95,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "pass"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.35,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.4,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.45,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.5,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.55,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.6,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.65,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.7,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.75,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.8,
+   "outcome": "stall",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.85,
+   "outcome": "timeout",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.9,
+   "outcome": "timeout",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.95,
+   "outcome": "timeout",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.35,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.4,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.45,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.5,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.55,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.6,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.65,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.7,
+   "outcome": "stall",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.75,
+   "outcome": "timeout",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.8,
+   "outcome": "timeout",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.85,
+   "outcome": "timeout",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.9,
+   "outcome": "timeout",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.95,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.35,
+   "outcome": "stall",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.4,
+   "outcome": "stall",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.45,
+   "outcome": "stall",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.5,
+   "outcome": "stall",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.55,
+   "outcome": "stall",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.6,
+   "outcome": "stall",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.65,
+   "outcome": "stall",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.7,
+   "outcome": "timeout",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.75,
+   "outcome": "timeout",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.8,
+   "outcome": "timeout",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.85,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "A",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.9,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "pass"
+  },
+  {
+   "design": "A",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.95,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "pass"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.35,
+   "outcome": "timeout",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.4,
+   "outcome": "timeout",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.45,
+   "outcome": "timeout",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.5,
+   "outcome": "timeout",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.55,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.6,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.65,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.7,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.75,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.8,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.85,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.9,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.95,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.35,
+   "outcome": "timeout",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.4,
+   "outcome": "timeout",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.45,
+   "outcome": "timeout",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.5,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.55,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.6,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.65,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.7,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.75,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.8,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.85,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.9,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.95,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.35,
+   "outcome": "timeout",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "fillet",
+   "mu": 0.4,
+   "outcome": "timeout",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.45,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.5,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.55,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.6,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.65,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.7,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.75,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.8,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.85,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "pass"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.9,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "pass"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "fillet",
+   "mu": 0.95,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "pass"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.35,
+   "outcome": "timeout",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.4,
+   "outcome": "timeout",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.45,
+   "outcome": "timeout",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.5,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.55,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.6,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.65,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.7,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.75,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.8,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.85,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.9,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.95,
+   "outcome": "success",
+   "pdx": -0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.35,
+   "outcome": "timeout",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.4,
+   "outcome": "timeout",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.45,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.5,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.55,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.6,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.65,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.7,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.75,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.8,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.85,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.9,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.95,
+   "outcome": "success",
+   "pdx": 0.0,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.35,
+   "outcome": "timeout",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.4,
+   "outcome": "timeout",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "fail",
+   "edge": "sharp",
+   "mu": 0.45,
+   "outcome": "timeout",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.5,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.55,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.6,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.65,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.7,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.75,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.8,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.85,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.9,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  },
+  {
+   "design": "B",
+   "dynamic": "success",
+   "edge": "sharp",
+   "mu": 0.95,
+   "outcome": "success",
+   "pdx": 0.04,
+   "static": "fail"
+  }
+ ],
+ "site": "host",
+ "synthetic": true,
+ "values": {
+  "cases_agree": "94",
+  "cases_fail_both": "87",
+  "cases_pass_both": "7",
+  "cases_total": "156",
+  "planar_labels_equal_archived": "true",
+  "static_admissions_fail_dynamically": "0",
+  "static_rejections_succeed_dynamically": "62"
+ }
+}

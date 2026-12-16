@@ -214,8 +214,8 @@ rule_ids = ["BET-28", "KA-017"]
 defined_in = "§4 BET-28"
 same_as = ""
 label = "FACT planning pilot PILOT-PT-03 (BD-043)"
-rerun = false
-rerun_receipt = ""
+rerun = true
+rerun_receipt = "blake3:6a2b11ba6d664214d55a3fc9eb81d36a88d9408440a686460039a297e2726961"
 control_kind = "planted-world"
 plant = [{ id = "BET-28:omitted-law-band-issued", expect = "calibration band issued on the 225 omitted-law cases (0 of 225 correct) fails exchangeability alarm check" }]
 due = "M5"

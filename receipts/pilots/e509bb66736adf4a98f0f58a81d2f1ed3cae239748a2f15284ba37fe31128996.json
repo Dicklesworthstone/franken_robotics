@@ -1,0 +1,96 @@
+{
+ "archive_digest": "9620da42ec82c175209bbcea21ec71d376da31b687f4f2729e36c20476cd7980",
+ "archive_revision": "47e8e89",
+ "bead": "BD-043",
+ "bundle_receipt": {
+  "path": "pusher/PILOT_RUN.json",
+  "sha256": "00357900c79de7bfdab3f3ba3e1502fc6bc69205c5891963d1fc173182c8ab06"
+ },
+ "commands": [
+  "cp planning/astra-10x-reproduction.zip",
+  "python3 -B tools/pilots/augur_rerun.py run --cited-root <a635b91> --wt-root <working tree> --out <scratch>",
+  "(cd pusher && python3 -B pilot.py --arm specialized)",
+  "(cd pusher && python3 -B pilot.py --arm composed)",
+  "(cd pusher && python3 -B pilot.py)",
+  "(cd pusher && python3 -B check_locked_pusher_z3.py)"
+ ],
+ "commit": "048c01a3",
+ "date": "2026-12-16",
+ "driver_stdout_sha256": {
+  "check_locked_pusher_z3": "029ad9c380266952a671c1653161489c38ae0539887745f93d79b235ca863be6",
+  "pilot": "a2157840bfa01741dead43c07ad0e5dd5cd56acdfce0b3f9758ef3a57dccac0b",
+  "pilot-composed": "078648c56e8410b7dd7ccb37bbf03aa10dd3f715c469074870551b7cd90c3587",
+  "pilot-specialized": "078648c56e8410b7dd7ccb37bbf03aa10dd3f715c469074870551b7cd90c3587"
+ },
+ "environment": "Darwin-arm64; CPython 3.15.0; NumPy 2.5.4; SciPy 1.18.1; Z3 version 4.15.4 - 64 bit; load average 31.81 25.42 18.00",
+ "hardware_fingerprint": "Darwin-arm64; Apple M5 Ultra; 36 logical cores",
+ "protocol_blake3": "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83",
+ "seed": "",
+ "site": "host",
+ "synthetic": true,
+ "timing": {
+  "cold_median_ns": {
+   "composed": 65255584,
+   "specialized": 65472875
+  },
+  "cold_trial_ratios": [
+   1.0301795652704122,
+   1.0065923917679478,
+   0.9966812057665102,
+   0.9239925341187546,
+   1.0426754637302447,
+   0.9453496413729041,
+   0.9775486782479152,
+   1.0961197571083203,
+   1.104808920115375
+  ],
+  "receipt_cold_trial_ratios": [
+   1.4944452073265357,
+   1.1421048000336147,
+   0.7430235686694913,
+   0.9377273531667224,
+   1.0069874690435112,
+   1.055149960757753,
+   1.22200834687784,
+   0.8861073712780514,
+   0.8856634468551524
+  ],
+  "receipt_warm_trial_ratios": [
+   1.1973489209427877,
+   1.3377839242972904,
+   1.4240777173505534,
+   1.2603758731875272,
+   1.4157491435370724,
+   1.3729688793505266,
+   1.2937611624879226,
+   1.2259564454787004,
+   1.2182424008448594
+  ],
+  "warm_median_ns": {
+   "composed": 824797.08,
+   "specialized": 630523.75
+  },
+  "warm_trial_ratios": [
+   1.377373499282839,
+   1.1941917495270267,
+   1.1984064834988373,
+   1.1981627124629695,
+   1.4084890110828394,
+   1.1317838609093707,
+   1.5744948247653492,
+   1.2118065192432486,
+   1.6826834021080572
+  ]
+ },
+ "values": {
+  "bad_certificates_rejected": "6",
+  "bad_certificates_total": "6",
+  "intervals_matched_per_arm": "20",
+  "intervals_total_per_arm": "20",
+  "median_time_ratio_cold": "0.996681",
+  "median_time_ratio_warm": "1.308114",
+  "smt_mismatch_queries_total": "20",
+  "smt_mismatch_queries_unsat": "20",
+  "smt_over_exclusion_mutant": "sat"
+ }
+}

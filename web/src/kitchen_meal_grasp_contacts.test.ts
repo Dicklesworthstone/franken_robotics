@@ -708,7 +708,12 @@ for (const drift of [false, true]) test.each([30, 32])(
   }
 }, 30_000);
 
-test.each([30, 32])("Optimus unloads the rigid thumb shell before taking the washed tray at %i Hz", async hz => {
+test.each([30, 32])("Optimus unloads the rigid thumb shell before taking the washed tray at %i Hz",
+  hz => recoverWashedTray(hz, "thumb"), 30_000);
+test.each([30, 32])("Optimus seats the washed tray at full elbow extension at %i Hz",
+  hz => recoverWashedTray(hz, "elbow"), 30_000);
+
+async function recoverWashedTray(hz: number, limit: "thumb" | "elbow") {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
   const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
   cell.start(batch.mode, batch.menu, batch);
@@ -716,16 +721,19 @@ test.each([30, 32])("Optimus unloads the rigid thumb shell before taking the was
   const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
   const {id} = robot, dt = 1 / hz;
   controller.robots = [robot];
-  // Service-clock replay on the second reach. The wrist is within the
-  // handle tolerance but the index lining is still about .17 mm short.
-  // At t280 the accepted contact is still on the preceding chassis
-  // read. Apply the later knee drop only after establishing those gaps.
+  // Service-clock second reach at t280, before the knee drop. For the full-extension case
+  // fit the camera run's wrist position relative to this same supported bar.
   robot.pose.t = [2.236555352737, 18.25336698297, 0];
   robot.yaw_rad = 1.570779159308;
   robot.pitch_rad = .00018521624;
   robot.roll_rad = -.00002199595;
   robot.joints.physics = "frankensim-world";
   robot.joints.world_root = [.00011144516, -.00000503514, .972855474];
+  if (limit === "elbow") {
+    robot.pose.t = [2.233, 18.24826, 0];
+    robot.yaw_rad = Math.PI / 2;
+    robot.joints.world_root = [.001222, .00042, .967167];
+  }
   robot.joints.world_settled = true;
   robot.joints.leg_angles_rad = {"waist.pitch": -.220005339775, "waist.yaw": .00000016763};
   const job = {id: "board", worker: id, phase: "collect", progress: 0, station: "sink"} as const;
@@ -747,9 +755,12 @@ test.each([30, 32])("Optimus unloads the rigid thumb shell before taking the was
   const prior = cadFleet.saveWorkGrip(id)!;
   const left = [1.210277119833, -.100509880448, -.14663898812, .124974789514, .448900556358, -.323414830814, .413838263779,
     -.77315673828125, -.8891302490234375, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.6132275390625, -.54271850586, -.65126220703];
+  // First reach at 310.875 s in the camera run. Replay the measured arm against the fitted sink fixture.
+  if (limit === "elbow") left.splice(0, 7, 1.271576667302, -.110654949961, -.196024188933, .03,
+    .493397017757, -.29533347901, .403481107166);
   expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2, angles: [prior.angles[0]!, left],
     waistPitch: -.22, waistYaw: 0, carryAttitude: [-.07828200545, .1398985487, -.40820895295, .89870227241]})).toBe(true);
-  cell["handStages"].set(id, {key: "board/collect/sink/", step: 7, closing: true, sinkRetry: true});
+  cell["handStages"].set(id, {key: "board/collect/sink/", step: 7, closing: true, sinkRetry: limit === "thumb"});
   cell["direct"](cell["workers"](frame).find(w => w.id === id)!, job);
   robot.task!.holding = true;
   frame = controller.snapshot();
@@ -757,14 +768,23 @@ test.each([30, 32])("Optimus unloads the rigid thumb shell before taking the was
   try {
     const pads = contacts.grasp.pinchWitnesses(id, "produce", cadFleet, .002);
     if (!pads) throw new Error("The recorded lining pair must straddle the washed tray handle");
-    expect(pads.index.gap_m).toBeGreaterThan(.0001);
-    expect(pads.thumb.gap_m).toBeLessThan(-.0004);
+    if (limit === "elbow") {
+      expect(cadFleet.workJointMargins(id)).toMatchObject({limitingJoint: "left.elbow", minMarginRad: 0});
+      expect(pads.index.gap_m).toBeLessThan(-.0004);
+      expect(pads.thumb.gap_m).toBeGreaterThan(.0004);
+      const compression = -(pads.index.gap_m + pads.thumb.gap_m);
+      expect(compression).toBeGreaterThan(0);
+      expect(compression).toBeLessThan(contacts.grasp.give / 8);
+    } else {
+      expect(pads.index.gap_m).toBeGreaterThan(.0001);
+      expect(pads.thumb.gap_m).toBeLessThan(-.0004);
+    }
     expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(false);
     expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
     for (let tick = 0; tick < 6 * hz && !batch.lots.produce.holder; tick++) {
       cell.beforeStep(dt, frame);
       const drop = Math.min(1, (tick + 1) * dt / .25);
-      robot.joints.world_root = [.00011144516 * (1 - drop), -.00000503514, .972855474 - .005513765 * drop];
+      if (limit === "thumb") robot.joints.world_root = [.00011144516 * (1 - drop), -.00000503514, .972855474 - .005513765 * drop];
       const next = controller.snapshot();
       cell["accept"](frame, next);
       frame = next;
@@ -776,7 +796,7 @@ test.each([30, 32])("Optimus unloads the rigid thumb shell before taking the was
   } finally {
     cell.dispose();
   }
-}, 30_000);
+}
 
 test.each([30, 32])("an in-dock thumb stop yields the washed tray only while the pinch is missing at %i Hz", async hz => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");

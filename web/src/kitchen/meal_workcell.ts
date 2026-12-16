@@ -4417,6 +4417,7 @@ export class MealWorkcell {
           this.props.cargo.get("produce")!.getWorldQuaternion(new Quaternion()).multiply(returning.attitude) : undefined));
       const closingOnBar = precisionTray && a.phase === "collect" && stage?.closing;
       let seatPinch = false;
+      let fineSeat = false;
       let holdWrist = false;
       let gripStep = this.stepSeconds;
       let seatContacts: WorkGripOptions["seatContacts"];
@@ -4435,7 +4436,12 @@ export class MealWorkcell {
           // On the 18 mm caddy bail one pad can bottom out before the other seats.
           // When the compression covers the opposing air gap, roll the wrist with the
           // existing aperture. Pickup still requires both linings to touch the same bar.
-          seatPinch = cargo === "side-lemons" || cargo === "side-dressing" || (atShelf && cargo === "produce") || (dryPantry && cargo === "dry-pasta")
+          // At full reach the sink bar can sit between a compressed index pad and a free thumb.
+          // Use the available compression to seat the other pad at the measured wrist angle.
+          const atExtension = retrieve && netGapM < 0 && cad.workJointMargins(r.id)?.joints.some(
+            j => j.name.endsWith(".elbow") && j.side === "low" && j.marginRad < .002);
+          fineSeat = !!atExtension || (atShelf && cargo === "produce") || (dryPantry && cargo === "dry-pasta");
+          seatPinch = cargo === "side-lemons" || cargo === "side-dressing" || fineSeat
             ? netGapM < 0 : loose.gap_m <= this.contacts.world.skin && netGapM < -2 * preloadM;
           // Slow the last few millimetres of closure. A full-speed finger step
           // can use all the lining travel before the wrist can centre the bar.
@@ -4457,16 +4463,17 @@ export class MealWorkcell {
           } else if (seatPinch && loose.gap_m <= GRASP_SURFACE_TOLERANCE_M) {
             // Both linings already bear on the same bar. Hold that grasp through the pickup dwell.
             requested = this.at.clone();
-            holdWrist = Boolean(reapproach && stage.settleAtCap);
+            holdWrist = Boolean(atExtension || (reapproach && stage.settleAtCap));
           } else if (seatPinch) {
             const n = loose.normal;
-            // At the cooler or pantry the pads can have only a few micrometres of combined
+            // At the cooler, pantry or sink the pads can have only a few micrometres of combined
             // compression. Asking for more on the loose side lifts the other pad
             // off the bar, alternating the loaded finger every control tick.
-            const preload = (atShelf && cargo === "produce") || (dryPantry && cargo === "dry-pasta")
+            const preload = fineSeat
               ? Math.min(preloadM / 4, -netGapM / 2) : preloadM;
             const close = Math.max(0, loose.gap_m + preload);
             requested = this.at.clone().addScaledVector(new Vector3(n[0], n[2], -n[1]), -close);
+            if (atExtension) holdWrist = true;
             const shell = this.contacts.world.gapsBetween({agent: r.id, link: loose.a.link},
               {agent: cargo, shape: loose.b.shape}, preloadM).find(c => c.a.shape !== loose.a.shape) ??
               (hardShell && (hardShell.a.link === loose.a.link || hardShell.a.link === firm.a.link) ? hardShell : undefined);
@@ -4522,7 +4529,7 @@ export class MealWorkcell {
         { attitude: liftAttitude ?? gentleSeat ?? (!seatPinch ? dryPantryAttitude : undefined),
           precision: seatPinch ? "carry" : precision, seatContacts,
           selfContacts: carrySelfContacts?.length ? carrySelfContacts : undefined,
-          positionToleranceM: seatPinch && ((atShelf && a?.id === "produce") || (dryPantry && a?.id === "dry")) ? GRASP_SURFACE_TOLERANCE_M :
+          positionToleranceM: seatPinch && fineSeat ? GRASP_SURFACE_TOLERANCE_M :
             seatPinch || lowBoard || Boolean(gentleSeat) || (wash && r.joints.world_root && stage && stage.step >= 2)
             ? this.contacts.grasp.give / 64 : undefined,
           returnToGait: r.archetype_id === "g1" || r.archetype_id === "optimus",

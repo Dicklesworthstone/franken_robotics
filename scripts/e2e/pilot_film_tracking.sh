@@ -71,6 +71,31 @@ if [ ! -x "${PILOT_BIN}" ]; then
 fi
 e2e_assert_file "pilot_bin_exists" "${PILOT_BIN}" --gate "KILL-ADVECT"
 
+# Planted defects (`--verify-plants`): each arm hands one step-3 control the wrong input (the
+# other planted box, or the untampered protocol), so that control's plant-named check must fail.
+if e2e_plant "no-tracking-box"; then
+  e2e_step "plant_no_tracking_box" "Hand the no-tracking control the positive box; its falsifier-holds check must fail"
+  e2e_cmd --name "plant_no-tracking-box" -- "${PILOT_BIN}" --planted positive
+  e2e_assert_json "no-tracking-box:verdict_falsifier_holds" "/verdict" "falsifier-holds" --gate "KILL-ADVECT"
+  exit 0
+fi
+if e2e_plant "worked-positive-box"; then
+  e2e_step "plant_worked_positive_box" "Hand the positive-box control the negative box; its falsifier-rejected check must fail"
+  e2e_cmd --name "plant_worked-positive-box" -- "${PILOT_BIN}" --planted negative
+  e2e_assert_json "worked-positive-box:verdict_falsifier_rejected" "/verdict" "falsifier-rejected" --gate "KILL-ADVECT"
+  exit 0
+fi
+if e2e_plant "edited-protocol"; then
+  e2e_step "plant_edited_protocol" "Hand the tamper control the registered protocol; its refusal check must fail"
+  e2e_cmd --name "plant_edited-protocol" -- "${PILOT_BIN}" --protocol "${PROTOCOL_FILE}" --out-json "${SCRATCH}/plant_untampered.json"
+  _plant_refused="0"
+  if grep -F "protocol-edited-after-registration" "${E2E_LAST_STDERR}" >/dev/null 2>&1; then
+    _plant_refused="1"
+  fi
+  e2e_assert_eq "edited-protocol:refusal_reason" "${_plant_refused}" "1" --gate "KILL-ADVECT"
+  exit 0
+fi
+
 RUN1_JSON="${SCRATCH}/receipt_run1.json"
 RUN2_JSON="${SCRATCH}/receipt_run2.json"
 

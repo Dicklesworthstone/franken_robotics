@@ -148,7 +148,11 @@ impl CoverageError {
 
 impl fmt::Display for CoverageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "coverage check `{}` failed: {}", self.check, self.message)
+        write!(
+            f,
+            "coverage check `{}` failed: {}",
+            self.check, self.message
+        )
     }
 }
 
@@ -300,9 +304,8 @@ impl CoveragePlanTime {
 
     /// Parse `coverage_plan_time.toml` bytes in the strict `frob_core::registry::toml` subset.
     pub fn parse_bytes(bytes: &[u8], file: &str) -> Result<Self, CoverageError> {
-        let root = toml::parse(bytes).map_err(|e| {
-            CoverageError::new("parse_coverage_plan_time", format!("{file}: {e}"))
-        })?;
+        let root = toml::parse(bytes)
+            .map_err(|e| CoverageError::new("parse_coverage_plan_time", format!("{file}: {e}")))?;
         let mut top = Fields::new(root, "coverage_plan_time");
         let schema = top
             .require_str("schema")
@@ -412,11 +415,7 @@ impl CoveragePlanTime {
     pub fn classify_row(&self, row: &Row) -> (String, String, String) {
         if let Some(num) = ka_number(&row.id) {
             if let Some(ch) = self.chapter_for_ka_number(num) {
-                return (
-                    ch.name.clone(),
-                    ch.section.clone(),
-                    ch.owner_bead.clone(),
-                );
+                return (ch.name.clone(), ch.section.clone(), ch.owner_bead.clone());
             }
             if (ADOPTED_KA_START..=ADOPTED_KA_END).contains(&num) {
                 return (
@@ -429,11 +428,7 @@ impl CoveragePlanTime {
         let sec = row.section.trim();
         if sec.starts_with("C-") {
             if let Some(ch) = self.chapters.iter().find(|c| c.section == "§10") {
-                return (
-                    ch.name.clone(),
-                    ch.section.clone(),
-                    ch.owner_bead.clone(),
-                );
+                return (ch.name.clone(), ch.section.clone(), ch.owner_bead.clone());
             }
             return (
                 "The constructions".to_owned(),
@@ -446,11 +441,7 @@ impl CoveragePlanTime {
             if !digits.is_empty() {
                 let sec_tag = format!("§{digits}");
                 if let Some(ch) = self.chapters.iter().find(|c| c.section == sec_tag) {
-                    return (
-                        ch.name.clone(),
-                        ch.section.clone(),
-                        ch.owner_bead.clone(),
-                    );
+                    return (ch.name.clone(), ch.section.clone(), ch.owner_bead.clone());
                 }
                 if digits == "38" {
                     return (
@@ -469,11 +460,7 @@ impl CoveragePlanTime {
             .find(|c| c.rows.iter().any(|r| r == key))
         {
             if let Some(ch) = self.chapters.iter().find(|c| c.name == dc.chapter) {
-                return (
-                    ch.name.clone(),
-                    ch.section.clone(),
-                    dc.bead.clone(),
-                );
+                return (ch.name.clone(), ch.section.clone(), dc.bead.clone());
             }
             return (dc.chapter.clone(), sec.to_owned(), dc.bead.clone());
         }
@@ -491,9 +478,9 @@ fn require_nonneg_usize(
     ctx: &str,
     file: &str,
 ) -> Result<usize, CoverageError> {
-    let raw = fields
-        .require_int(key)
-        .map_err(|e| CoverageError::new("parse_coverage_plan_time", format!("{file}: {ctx}: {e}")))?;
+    let raw = fields.require_int(key).map_err(|e| {
+        CoverageError::new("parse_coverage_plan_time", format!("{file}: {ctx}: {e}"))
+    })?;
     usize::try_from(raw).map_err(|_| {
         CoverageError::new(
             "parse_coverage_plan_time",
@@ -508,9 +495,9 @@ fn require_nonneg_u64(
     ctx: &str,
     file: &str,
 ) -> Result<u64, CoverageError> {
-    let raw = fields
-        .require_int(key)
-        .map_err(|e| CoverageError::new("parse_coverage_plan_time", format!("{file}: {ctx}: {e}")))?;
+    let raw = fields.require_int(key).map_err(|e| {
+        CoverageError::new("parse_coverage_plan_time", format!("{file}: {ctx}: {e}"))
+    })?;
     u64::try_from(raw).map_err(|_| {
         CoverageError::new(
             "parse_coverage_plan_time",
@@ -576,9 +563,8 @@ fn parse_totals(tbl: toml::Table, file: &str) -> Result<CoverageTotals, Coverage
     let raw_shared = f
         .require_array("shared_fixture_rows")
         .map_err(|e| CoverageError::new("parse_coverage_plan_time", format!("{file}: {e}")))?;
-    let shared_fixture_rows =
-        parse_string_array(raw_shared, "totals.shared_fixture_rows", file)
-            .map_err(|e| f.fail(e))?;
+    let shared_fixture_rows = parse_string_array(raw_shared, "totals.shared_fixture_rows", file)
+        .map_err(|e| f.fail(e))?;
 
     f.finish()
         .map_err(|e| CoverageError::new("parse_coverage_plan_time", format!("{file}: {e}")))?;
@@ -697,7 +683,11 @@ fn parse_chapter_without_rows(
     })
 }
 
-fn parse_dated_change(tbl: toml::Table, idx: usize, file: &str) -> Result<DatedChange, CoverageError> {
+fn parse_dated_change(
+    tbl: toml::Table,
+    idx: usize,
+    file: &str,
+) -> Result<DatedChange, CoverageError> {
     let ctx = format!("change[{idx}]");
     let mut f = Fields::new(tbl, ctx.clone());
     let date = f
@@ -733,8 +723,7 @@ fn parse_dated_change(tbl: toml::Table, idx: usize, file: &str) -> Result<DatedC
     let raw_rows = f
         .require_array("rows")
         .map_err(|e| CoverageError::new("parse_coverage_plan_time", format!("{file}: {e}")))?;
-    let rows =
-        parse_string_array(raw_rows, &format!("{ctx}.rows"), file).map_err(|e| f.fail(e))?;
+    let rows = parse_string_array(raw_rows, &format!("{ctx}.rows"), file).map_err(|e| f.fail(e))?;
     if rows.is_empty() {
         return Err(f.fail(CoverageError::new(
             "parse_coverage_plan_time",
@@ -999,7 +988,10 @@ pub fn check_chapters_without_rows(exp: &CoveragePlanTime) -> Result<(), Coverag
     let mut without_rows: BTreeMap<&str, &ChapterWithoutRows> = BTreeMap::new();
     for entry in &exp.chapters_without_rows {
         if without_rows.insert(entry.name.as_str(), entry).is_some() {
-            errs.push(format!("duplicate chapters_without_rows entry `{}`", entry.name));
+            errs.push(format!(
+                "duplicate chapters_without_rows entry `{}`",
+                entry.name
+            ));
         }
         if entry.reason.trim().is_empty() {
             errs.push(format!(
@@ -1070,11 +1062,18 @@ pub fn check_per_chapter_counts(
     let mut observed = Vec::with_capacity(exp.chapters.len());
 
     // First verify no design chapter with rows in `plan_time_rows` was dropped from `exp`.
-    let covered_ka: Vec<(u64, u64)> = exp.chapters.iter().map(|c| (c.ka_start, c.ka_end)).collect();
+    let covered_ka: Vec<(u64, u64)> = exp
+        .chapters
+        .iter()
+        .map(|c| (c.ka_start, c.ka_end))
+        .collect();
     let mut uncovered_by_chapter: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for row in plan_time_rows {
         let Some(num) = ka_number(&row.id) else {
-            diffs.push(format!("non-numbered row `{}` in plan-time seed", row_key(row)));
+            diffs.push(format!(
+                "non-numbered row `{}` in plan-time seed",
+                row_key(row)
+            ));
             continue;
         };
         let is_covered = covered_ka.iter().any(|&(lo, hi)| num >= lo && num <= hi);
@@ -1123,7 +1122,10 @@ pub fn check_per_chapter_counts(
         let obs_cx = if ch.cx_entries == 0 && ch.cx_start == 0 && ch.cx_end == 0 {
             0
         } else {
-            cx_by_range.get(&(ch.cx_start, ch.cx_end)).copied().unwrap_or(0)
+            cx_by_range
+                .get(&(ch.cx_start, ch.cx_end))
+                .copied()
+                .unwrap_or(0)
         };
 
         let mut ch_diffs = Vec::new();
@@ -1280,9 +1282,7 @@ pub fn check_shared_fixture_marks(
     if observed_ids != expected_ids {
         return Err(CoverageError::new(
             "shared_fixture_marks_are_14",
-            format!(
-                "observed printed same_as rows {observed_ids:?} != expected {expected_ids:?}"
-            ),
+            format!("observed printed same_as rows {observed_ids:?} != expected {expected_ids:?}"),
         ));
     }
     Ok(())
@@ -1496,14 +1496,18 @@ pub fn check_adopted_rows_add_no_obligation(
             ));
         }
         let Some(row) = live_map.get(id.as_str()) else {
-            errs.push(format!("adopted row `{id}` missing from known_answers.toml"));
+            errs.push(format!(
+                "adopted row `{id}` missing from known_answers.toml"
+            ));
             continue;
         };
         if is_no_stated_control(&row.control) {
             errs.push(format!("adopted row `{id}` has no stated negative control"));
         }
         if is_boundary_only(&row.control) {
-            errs.push(format!("adopted row `{id}` has only a boundary-only control"));
+            errs.push(format!(
+                "adopted row `{id}` has only a boundary-only control"
+            ));
         }
         if matches!(row.tolerance, Tolerance::ToSet) {
             errs.push(format!("adopted row `{id}` has tolerance `to-set`"));
@@ -1798,7 +1802,11 @@ impl ObligationsReport {
 
     /// Extract a monotonicity snapshot for comparing consecutive milestone exits.
     #[must_use]
-    pub fn to_snapshot(&self, appended_rows_since_prev: usize, digest: Option<String>) -> ExitBurnDownSnapshot {
+    pub fn to_snapshot(
+        &self,
+        appended_rows_since_prev: usize,
+        digest: Option<String>,
+    ) -> ExitBurnDownSnapshot {
         ExitBurnDownSnapshot {
             milestone: self.milestone.clone(),
             columns: self.totals,
@@ -1903,7 +1911,8 @@ pub fn compute_obligations_report_from_parts(
 
     // Build effective suite: all plan-time rows overlaid with live rows where entered, plus any
     // adopted or appended live rows not in the plan-time seed.
-    let mut effective: Vec<(&Row, bool)> = Vec::with_capacity(plan_time_rows.len() + live_rows.len());
+    let mut effective: Vec<(&Row, bool)> =
+        Vec::with_capacity(plan_time_rows.len() + live_rows.len());
     for pt in plan_time_rows {
         let key = row_key(pt);
         if let Some(live) = live_by_key.get(key) {
@@ -1973,9 +1982,8 @@ pub fn compute_obligations_report_from_parts(
         // Check derivation file on disk.
         let deriv_key = row.derivation.trim().to_owned();
         if !deriv_key.is_empty() && !deriv_cache.contains_key(&deriv_key) {
-            let parsed = load_derivation_file(root, &deriv_key).map_err(|e| {
-                CoverageError::new("compute_obligations_report", e.to_string())
-            })?;
+            let parsed = load_derivation_file(root, &deriv_key)
+                .map_err(|e| CoverageError::new("compute_obligations_report", e.to_string()))?;
             deriv_cache.insert(deriv_key.clone(), parsed);
         }
         let deriv = deriv_cache.get(&deriv_key).and_then(Option::as_ref);
@@ -2003,7 +2011,10 @@ pub fn compute_obligations_report_from_parts(
             if !deriv_ok {
                 row_cols.derivation = 1;
                 active_cols.push("derivation".to_owned());
-                col_beads.insert("derivation".to_owned(), BEAD_OBLIGATION_DERIVATION.to_owned());
+                col_beads.insert(
+                    "derivation".to_owned(),
+                    BEAD_OBLIGATION_DERIVATION.to_owned(),
+                );
             }
             let mut unrec = !row.printed.trim().is_empty();
             let is_fact = row.label.trim() == "FACT" || row.label.trim().starts_with("FACT ");
@@ -2016,7 +2027,8 @@ pub fn compute_obligations_report_from_parts(
                     loaded_pilots = load_register(root).ok();
                 }
                 if let Some(ref reg) = loaded_pilots
-                    && rerun_status_in(reg, pilot_id, Some(root), None) == Some(RerunStatus::Differs)
+                    && rerun_status_in(reg, pilot_id, Some(root), None)
+                        == Some(RerunStatus::Differs)
                 {
                     unrec = true;
                 }
@@ -2155,10 +2167,7 @@ pub fn write_obligations_report_to_path(
 
     static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_name = format!(
-        ".obligations-{}-{seq}.tmp",
-        std::process::id()
-    );
+    let tmp_name = format!(".obligations-{}-{seq}.tmp", std::process::id());
     let tmp_path = dest
         .parent()
         .map_or_else(|| PathBuf::from(&tmp_name), |p| p.join(&tmp_name));
@@ -2181,7 +2190,11 @@ pub fn write_obligations_report_to_path(
     fs::rename(&tmp_path, dest).map_err(|e| {
         CoverageError::new(
             "write_obligations_report",
-            format!("rename `{}` -> `{}`: {e}", tmp_path.display(), dest.display()),
+            format!(
+                "rename `{}` -> `{}`: {e}",
+                tmp_path.display(),
+                dest.display()
+            ),
         )
     })?;
 
@@ -2267,7 +2280,11 @@ pub fn check_burn_down_monotone(history: &[ExitBurnDownSnapshot]) -> Result<(), 
         for (col_name, prev_val, cur_val) in [
             ("tolerance", prev.columns.tolerance, cur.columns.tolerance),
             ("control", prev.columns.control, cur.columns.control),
-            ("derivation", prev.columns.derivation, cur.columns.derivation),
+            (
+                "derivation",
+                prev.columns.derivation,
+                cur.columns.derivation,
+            ),
             (
                 "unreconciled",
                 prev.columns.unreconciled,
@@ -2390,10 +2407,7 @@ pub fn parse_obligations_summary_json(
                 .and_then(|s| s.value.as_int53().ok())
                 .and_then(|n| usize::try_from(n).ok())
                 .ok_or_else(|| {
-                    CoverageError::new(
-                        "parse_obligations_json",
-                        format!("missing `{k}.{name}`"),
-                    )
+                    CoverageError::new("parse_obligations_json", format!("missing `{k}.{name}`"))
                 })
         };
         Ok(ObligationColumns {
@@ -2431,10 +2445,7 @@ pub fn parse_obligations_summary_json(
 }
 
 /// Convenience helper for validating the plan-time seed without second-file scanning.
-pub fn validate_plan_time_seed(
-    root: &Path,
-    rows: &[Row],
-) -> Result<RegistryReport, CoverageError> {
+pub fn validate_plan_time_seed(root: &Path, rows: &[Row]) -> Result<RegistryReport, CoverageError> {
     let mut opts = ValidationOptions::for_root(root);
     opts.file = PLAN_TIME_SEED_FIXTURE_PATH;
     opts.check_second_files = false;

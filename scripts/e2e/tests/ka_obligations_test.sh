@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# Build-free self-test for scripts/e2e/ka_obligations.sh (N38b-49).
+# Verifies STD-E2E header/contract, Rule 2/3/6 compliance, dry-run exit 77,
+# run-all.sh --label registry selection, chapter-count helper, burn-down
+# monotonicity comparator, and both scratch plant mutators without running cargo.
+# Bash 3.2 (macOS) and Linux compatible. Never deletes files or directories (AGENTS.md Rule 6).
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd -P)"
+TARGET="${REPO_ROOT}/scripts/e2e/ka_obligations.sh"
+RUN_ALL="${REPO_ROOT}/scripts/e2e/run-all.sh"
+
+PASS=0
+FAIL=0
+
+pass() {
+  PASS=$((PASS + 1))
+  printf '  PASS: %s\n' "$1"
+}
+
+fail() {
+  FAIL=$((FAIL + 1))
+  printf '  FAIL: %s\n' "$1" >&2
+}
+
+printf 'ka_obligations_test.sh: auditing %s\n' "${TARGET}"
+
+# 1. File exists and is executable
+if [ -x "${TARGET}" ]; then
+  pass "ka_obligations.sh is executable"
+else
+  fail "ka_obligations.sh is missing or not executable"
+fi
+
+# 2. Required STD-E2E header fields
+HEADER_LINE="$(sed -n '2p' "${TARGET}")"
+for token in \
+  "bead=N38b-49" \
+  "milestone=M0" \
+  "labels=gauntlet,registry" \
+  "gates=GATE-GAUNT-02,GATE-GAUNT-01" \
+  "seed=0" \
+  "needs=cpu" \
+  "plants=undated-count-change,obligation-counted-as-pass,dropped-chapter,boundary-only-control,safe-side-control,control-row-counted"; do
+  case "${HEADER_LINE}" in
+    *"${token}"*) pass "header contains ${token}" ;;
+    *) fail "header missing ${token} (got: ${HEADER_LINE})" ;;
+  esac
+done
+
+# 3. Rule 2 (isolated target dir), Rule 3 (disk preflight), Rule 6 (no deletions), no self-recording
+if grep -Fq 'frob_target_dir ka-obligations' "${TARGET}"; then
+  pass "exports isolated CARGO_TARGET_DIR via frob_target_dir (Rule 2)"
+else
+  fail "missing frob_target_dir isolation (Rule 2)"
+fi
+
+if grep -Fq 'frob_disk_preflight' "${TARGET}"; then
+  pass "runs frob_disk_preflight before cargo work (Rule 3)"
+else
+  fail "missing frob_disk_preflight (Rule 3)"
+fi
+
+if grep -E '^[[:space:]]*[^#]*\b(rm|rmdir|unlink)\b' "${TARGET}" >/dev/null 2>&1; then
+  fail "ka_obligations.sh contains a deleting command (violates Rule 6)"
+else
+  pass "no deleting commands in ka_obligations.sh (Rule 6)"
+fi
+
+if grep -E '^[[:space:]]*[^#]*record_gate' "${TARGET}" >/dev/null 2>&1; then
+  fail "ka_obligations.sh must never invoke record_gate (STD-E2E self-recording rule)"
+else
+  pass "never invokes record_gate"
+fi
+
+# 4. STD-E2E lint invariants: both declared gates have e2e_expect_caught; no unthresholded --gate e2e_metric
+if grep -Fq 'e2e_expect_caught "undated-count-change" --gate "GATE-GAUNT-02"' "${TARGET}" \
+  && grep -Fq 'e2e_expect_caught "obligation-counted-as-pass" --gate "GATE-GAUNT-02"' "${TARGET}" \
+  && grep -Fq 'e2e_expect_caught "dropped-chapter" --gate "GATE-GAUNT-01"' "${TARGET}"; then
+  pass "all three N38b-49 plants call e2e_expect_caught covering GATE-GAUNT-02 and GATE-GAUNT-01"
+else
+  fail "missing e2e_expect_caught coverage for GATE-GAUNT-02 or GATE-GAUNT-01"
+fi
+
+_bad_metrics="$(python3 -B - "${TARGET}" <<'PY'
+import pathlib, re, sys
+bad = []
+for lineno, line in enumerate(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines(), 1):
+    s = line.strip()
+    if s.startswith("#") or "e2e_metric " not in s or "--gate" not in s:
+        continue
+    if not re.search(r'"(==|<=|>=|<|>)"', s):
+        bad.append(f"{lineno}: {s}")
+print("\n".join(bad))
+PY
+)"
+if [ -z "${_bad_metrics}" ]; then
+  pass "every --gate e2e_metric carries an explicit threshold operator"
+else
+  fail "unthresholded --gate e2e_metric found: ${_bad_metrics}"
+fi
+
+# 5. Selected by run-all.sh --label registry --milestone M0 --list
+_list_out="$("/bin/bash" "${RUN_ALL}" --label registry --milestone M0 --list 2>&1)" || true
+if printf '%s\n' "${_list_out}" | grep -Fq "ka_obligations.sh"; then
+  pass "selected by run-all.sh --label registry --milestone M0 --list"
+else
+  fail "run-all.sh --label registry --milestone M0 --list did not list ka_obligations.sh"
+fi
+
+# 6. --dry-run exits 77 and mentions all four steps
+_dry_rc=0
+_dry_out="$("/bin/bash" "${TARGET}" --dry-run 2>&1)" || _dry_rc=$?
+if [ "${_dry_rc}" -eq 77 ]; then
+  pass "--dry-run exits 77"
+else
+  fail "--dry-run exited ${_dry_rc}, expected 77"
+fi
+for step_tok in "step 1 (coverage)" "step 2 (burn-down)" "step 3 (controls)" "step 4 (plants)"; do
+  if printf '%s\n' "${_dry_out}" | grep -Fq "${step_tok}"; then
+    pass "--dry-run reports ${step_tok}"
+  else
+    fail "--dry-run missing ${step_tok}"
+  fi
+done
+
+# 7. Source library helpers and test them on isolated scratch copies under TMPDIR
+# shellcheck source=scripts/e2e/ka_obligations.sh
+source "${TARGET}"
+
+SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/frob_ka_oblig_selftest.XXXXXX")"
+
+_tsv="${SCRATCH}/chapters.tsv"
+_dump_chapter_counts_tsv \
+  "${REPO_ROOT}/crates/frob-conformance/registry/coverage_plan_time.toml" \
+  "${REPO_ROOT}/crates/frob-conformance/tests/fixtures/ka_seed/plan_time_835.toml" \
+  > "${_tsv}"
+_ch_count="$(wc -l < "${_tsv}" | tr -d ' ')"
+if [ "${_ch_count}" -eq 35 ]; then
+  pass "_dump_chapter_counts_tsv emits 35 chapters"
+else
+  fail "_dump_chapter_counts_tsv emitted ${_ch_count} chapters, expected 35"
+fi
+_ch_bad="$(awk -F "$(printf '\t')" '$2 != $3 { print $1 ":" $2 "!=" $3 }' "${_tsv}")"
+if [ -z "${_ch_bad}" ]; then
+  pass "all 35 plan-time chapters match expected (KA, no-ctrl, to-set, CX) quads"
+else
+  fail "chapter quad mismatch: ${_ch_bad}"
+fi
+
+# Test _plant_undated_change on scratch KA file
+cp "${REPO_ROOT}/crates/frob-conformance/registry/known_answers.toml" "${SCRATCH}/ka.toml"
+_plant_undated_change "${SCRATCH}/ka.toml"
+if grep -A 15 'id = "KA-009"' "${SCRATCH}/ka.toml" | grep -Fq "Planted undated concrete control for KA-009"; then
+  pass "_plant_undated_change mutates KA-009 in scratch copy"
+else
+  fail "_plant_undated_change did not mutate KA-009"
+fi
+
+# Test _plant_drop_spark on scratch coverage file
+cp "${REPO_ROOT}/crates/frob-conformance/registry/coverage_plan_time.toml" "${SCRATCH}/cov.toml"
+_plant_drop_spark "${SCRATCH}/cov.toml"
+if grep -Fq 'name = "Spark"' "${SCRATCH}/cov.toml"; then
+  fail "_plant_drop_spark left Spark in scratch copy"
+else
+  pass "_plant_drop_spark removes Spark chapter in scratch copy"
+fi
+
+# Test _compare_against_prev_exit monotonicity (310 -> 312 fails with 0 appended, passes with 2)
+printf '{"totals":{"tolerance":100,"control":310,"derivation":100,"unreconciled":0},"appended_rows":0}\n' > "${SCRATCH}/prev.json"
+printf '{"totals":{"tolerance":100,"control":312,"derivation":100,"unreconciled":0},"appended_rows":0}\n' > "${SCRATCH}/cur_bad.json"
+printf '{"totals":{"tolerance":100,"control":312,"derivation":100,"unreconciled":0},"appended_rows":2}\n' > "${SCRATCH}/cur_ok.json"
+
+_mono_bad="$(_compare_against_prev_exit "${SCRATCH}/prev.json" "${SCRATCH}/cur_bad.json")"
+case "${_mono_bad}" in
+  FAIL:*control*) pass "_compare_against_prev_exit rejects +2 control rise with 0 appended rows" ;;
+  *) fail "_compare_against_prev_exit should reject rise (got: ${_mono_bad})" ;;
+esac
+
+_mono_ok="$(_compare_against_prev_exit "${SCRATCH}/prev.json" "${SCRATCH}/cur_ok.json")"
+if [ "${_mono_ok}" = "OK" ]; then
+  pass "_compare_against_prev_exit accepts +2 control rise with 2 appended rows"
+else
+  fail "_compare_against_prev_exit should accept rise with 2 appended rows (got: ${_mono_ok})"
+fi
+
+printf 'ka_obligations_test.sh: %d passed, %d failed\n' "${PASS}" "${FAIL}"
+[ "${FAIL}" -eq 0 ]

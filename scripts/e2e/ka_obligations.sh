@@ -267,7 +267,7 @@ e2e_init "ka_obligations" "N38b-49" ${PASS_ARGS[@]+"${PASS_ARGS[@]}"}
 e2e_gate "GATE-GAUNT-02"
 e2e_gate "GATE-GAUNT-01"
 
-CARGO_CONF=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 -p frob-conformance)
+CARGO_CONF=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 --config profile.dev.debug=0 --config profile.test.debug=0 -p frob-conformance)
 COV_LIVE="${E2E_REPO_ROOT}/crates/frob-conformance/registry/coverage_plan_time.toml"
 KA_LIVE="${E2E_REPO_ROOT}/crates/frob-conformance/registry/known_answers.toml"
 
@@ -281,6 +281,7 @@ if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
 fi
 
 frob_disk_preflight "${E2E_WORK_DIR}" "1"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(frob_target_dir ka-obligations)}"
 
 _cov_digest_start="$(_file_digest "${COV_LIVE}")"
 _ka_digest_start="$(_file_digest "${KA_LIVE}")"

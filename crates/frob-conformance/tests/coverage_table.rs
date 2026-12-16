@@ -287,8 +287,7 @@ fn zero_by_m3_enforced() {
     )
     .expect("compute synthetic report (due M2)");
     // Before M3, open obligations are reported rather than failing the M3 gate.
-    check_zero_by_m3(&rep_m2_due, Milestone::M2)
-        .expect("M2 run should not enforce zero-by-M3 yet");
+    check_zero_by_m3(&rep_m2_due, Milestone::M2).expect("M2 run should not enforce zero-by-M3 yet");
     // At M3, an open row due at M2 MUST fail GATE-GAUNT-02.
     let err = check_zero_by_m3(&rep_m2_due, Milestone::M3)
         .expect_err("open obligation due at M2 must fail at M3");

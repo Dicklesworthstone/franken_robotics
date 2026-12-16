@@ -436,6 +436,9 @@ fn copy_registry_tree(src: &Path, dst: &Path) {
         "crates/frob-conformance/registry/constructions.toml",
         "crates/frob-conformance/registry/bets.toml",
         "crates/frob-conformance/registry/obligations.toml",
+        "crates/frob-conformance/registry/carried_v02.toml",
+        "crates/frob-conformance/registry/control_history.ndjson",
+        "crates/frob-conformance/registry/control_reviews.toml",
         DERIVATION_PATH,
         IDMAP_PATH,
     ];
@@ -622,8 +625,16 @@ fn normal_critical(m: u32, alpha: f64, continuity: bool) -> Option<u32> {
 }
 
 fn validate_tenfold_root(root: &Path) -> Result<(usize, BTreeMap<String, usize>, usize), String> {
-    let (cxs, _) = Counterexamples::load(root).map_err(|e| format!("load counterexamples: {e}"))?;
     let ledger = AllocationLedger::load(root).map_err(|e| format!("load allocations: {e}"))?;
+    if let Err(violations) = validate_provisional_tags(root, &ledger, "M0", &[]) {
+        return Err(violations
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; "));
+    }
+
+    let (cxs, _) = Counterexamples::load(root).map_err(|e| format!("load counterexamples: {e}"))?;
     let mut cx_opts = CxValidationOptions::for_root(root);
     cx_opts.allocations = Some(&ledger);
     validate_cx(&cxs, &cx_opts).map_err(|errs| {
@@ -632,14 +643,6 @@ fn validate_tenfold_root(root: &Path) -> Result<(usize, BTreeMap<String, usize>,
             .collect::<Vec<_>>()
             .join("; ")
     })?;
-
-    if let Err(violations) = validate_provisional_tags(root, &ledger, "M0", &[]) {
-        return Err(violations
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; "));
-    }
 
     let gates = GateRegistry::load(root).map_err(|e| format!("load gates: {e}"))?;
     for spec in &TENFOLD_SPECS {
@@ -902,9 +905,9 @@ fn each_gate_has_control() {
 
     let out1 = seed_tree(&tmp, None).expect("first seeding pass must succeed");
     assert!(
-        out1.newly_allocated_controls.len() >= 27,
-        "expected >= 27 newly seeded controls, got {}",
-        out1.newly_allocated_controls.len()
+        out1.validation.is_ok(),
+        "seeded counterexample validation must succeed: {:?}",
+        out1.validation.errors
     );
     let ctrl_after_1 = fs::read(tmp.join(CONTROLS_PATH)).expect("read seeded controls");
     let map_after_1 = fs::read(tmp.join(SEED_MAP_PATH)).expect("read seeded map");

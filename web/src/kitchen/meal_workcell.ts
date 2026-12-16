@@ -5093,6 +5093,11 @@ export class MealWorkcell {
       prepClockOut: b.prepClockOut,
       heatOnlyS: this.heatOnlyS,
       completed: b.history.map((entry) => entry.id),
+      // The batch records the deposit before the carrier has opened its
+      // fingers and backed away. Check support again after withdrawal.
+      boardTrayClear: b.completed.has("board") && b.lots.produce.at === "board" && b.lots.produce.holder === null &&
+        ![...this.releasing.values()].some(r => r.object === "produce") &&
+        this.contacts.supportsResting("produce", this.stations.board.fixture),
       finished: b.finished,
       graspContacts: [...this.contacts.grasp.audit.values()],
       trayGrip: this.trayGripFor(this.options.controller.focal_robot),

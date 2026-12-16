@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { observeCheckpointWorker } from "./observe_checkpoint_worker.mjs";
+import { writeShiftLine } from "../../web/src/kitchen/shift_report";
 
 const { chromium } = createRequire(new URL("../../web/package.json", import.meta.url))("playwright-core");
 const { values } = parseArgs({
@@ -129,6 +130,14 @@ try {
         frame.stoppedPoses = Object.fromEntries(packet.robots.filter((r: any) => stopped.has(r.id)).map((r: any) =>
           [r.id, {root: r.pose_blender_m, joints: r.joints}]));
       }
+      const board = frame.meal?.assignments.find((a: {id: string; phase: string}) =>
+        a.id === "board" && a.phase === "deliver");
+      const carrier = board && packet.robots.find((r: {id: string}) => r.id === board.worker);
+      if (carrier) frame.boardCarrier = {
+        id: carrier.id, tick: frame.tick, yawRad: carrier.pose_blender_m.yaw,
+        targetYawRad: carrier.desired_pose_blender_m.yaw, massKg: carrier.payload?.mass_kg,
+        feetSettled: carrier.joints.world_settled,
+      };
       if (!checkpoint) return frame;
       frame.controls = packet.robots.map((r: any) => ({
         id: r.id,
@@ -229,7 +238,7 @@ try {
     const resumed = await stats();
     assert(!resumed.error, resumed.error);
     checkRenderer(resumed);
-    console.log(JSON.stringify({loadedCad: {framesBeforePack, resumedTick: resumed.tick, cameras: resumed.crewCameras}}));
+    await writeShiftLine(JSON.stringify({loadedCad: {framesBeforePack, resumedTick: resumed.tick, cameras: resumed.crewCameras}}));
   }
   assert.equal(first.physicsBackend, "rust-wasm-delassus-frob-lie");
   assert.equal(first.meal.people.length, 2);
@@ -319,12 +328,12 @@ try {
     assert.equal(still.meal.elapsedS, held.meal.elapsedS);
     assert.deepEqual(still.meal.people, held.meal.people);
     assert.equal(await page.locator("#meal-heat").isDisabled(), true);
-    console.log(JSON.stringify({ cameraHeld: { tick: held.tick, mealSeconds: held.meal.elapsedS } }));
+    await writeShiftLine(JSON.stringify({ cameraHeld: { tick: held.tick, mealSeconds: held.meal.elapsedS } }));
     await page.getByRole("button", {name: "Retry model loading"}).click();
     await waitForCrew(generation);
     const resumed = await stats();
     assert(resumed.tick > held.tick && resumed.meal.elapsedS > held.meal.elapsedS);
-    console.log(
+    await writeShiftLine(
       JSON.stringify({
         reconnected: {
           heldTick: held.tick,
@@ -488,7 +497,7 @@ try {
       assert.equal(await panel.locator("#tray-weight").textContent(), `${grip.massKg.toFixed(2)} kg · ${grip.weightN.toFixed(1)} N`);
       assert.equal(await panel.locator("#tray-moment").textContent(), `${grip.gravityMomentNm.toFixed(2)} N·m`);
       assert.equal(await panel.locator("#tray-twist").textContent(), `${grip.twistNm.toFixed(2)} N·m`);
-      console.log(JSON.stringify({trayGrip: grip, tick, selectedWhilePaused: [other, carrier]}));
+      await writeShiftLine(JSON.stringify({trayGrip: grip, tick, selectedWhilePaused: [other, carrier]}));
       checkedTrayGrip = true;
       await pause.click();
     }
@@ -550,7 +559,7 @@ try {
     for (const {robot, a, b, aShape, bShape, gapM, trialGapM, committedGapM} of last.selfContacts ?? []) {
       assert(last.robotIds.includes(robot) && a && b && a !== b && Number.isFinite(gapM));
       const links = [a, b].sort(), key = [robot, ...links].join("/");
-      if (!stops.has(key)) console.log(JSON.stringify({firstSelfContact: {
+      if (!stops.has(key)) await writeShiftLine(JSON.stringify({firstSelfContact: {
         robot, links, tick: last.tick, gapM, committedGapM, pose: last.stoppedPoses?.[robot],
       }}));
       const stop = stops.get(key) ?? {
@@ -623,6 +632,7 @@ try {
       !last.meal.releases?.some((r: { object: string }) => r.object === "dry-pasta");
     if (
       last.meal.elapsedS >= seconds && (!values.job || last.meal.completed.includes(values.job)) &&
+      (!checkBoard || last.meal.boardTrayClear) &&
       (!values["fourth-optimus"] || last.meal.completed.includes("beans") && last.meal.completed.includes("dry")) && dryClear &&
       (!values["control-job"] || last.meal.completed.includes(controlJob)) &&
       (!values.checkpoint || last.robotIds.every(observedTwoControls) && hasCameraDrivenDelivery(last.meal.history)) &&
@@ -632,12 +642,14 @@ try {
       break;
     }
     if (performance.now() - lastLog > 12000) {
-      console.log(
+      await writeShiftLine(
         JSON.stringify({
           elapsedS: last.meal.elapsedS,
           completed: last.meal.completed,
           portions: last.meal.portions,
           assignments: last.meal.assignments,
+          boardCarrier: last.boardCarrier,
+          boardTrayClear: checkBoard ? last.meal.boardTrayClear : undefined,
           firstWater: values.job === "soup-water" ? last.meal.soupAdditions.firstWater : undefined,
           releases: last.meal.releases,
           traffic: last.meal.traffic?.agents.map((
@@ -712,7 +724,7 @@ try {
   }
   if (values.screenshot) await page.screenshot({ path: values.screenshot });
   if (recording) await page.screencast.stop();
-  console.log(
+  await writeShiftLine(
     JSON.stringify({
       renderer: final.renderer,
       rendererRoute: final.rendererRoute,
@@ -725,6 +737,11 @@ try {
       timedOut,
       timeoutS: timeout,
       meal: final.meal,
+      boardCarrier: final.boardCarrier,
+      boardWorld: checkBoard && final.worldPhysics ? {
+        firstFall: final.worldPhysics.firstFall, fleetFall: final.worldPhysics.fleetFall,
+        droppedS: final.worldPhysics.droppedS, mergedS: final.worldPhysics.mergedS,
+      } : undefined,
       ...(dryRosterTrace ? { dryRosterTrace } : {}),
       sampledSelfContacts: [...stops.values()],
       ...(values["advance-cooking"] ? { unattendedCooking: { advances: heatAdvances, seconds: advancedSeconds } } : {}),
@@ -855,6 +872,11 @@ try {
       "The washed tray must travel in its carrier's grip from the sink to the board");
     assert.equal(final.meal.lots.produce.at, "board");
     assert.equal(final.meal.lots.produce.holder, null);
+    assert.equal(final.meal.boardTrayClear, true, "The tray needs board support after the carrier withdraws");
+    if (final.worldPhysics) {
+      assert(!final.worldPhysics.firstFall && !final.worldPhysics.fleetFall, "A robot fell before board clearance");
+      if ("droppedS" in final.worldPhysics) assert.equal(final.worldPhysics.droppedS, 0, "Lost world time before board clearance");
+    }
     assert(!final.meal.releases.some((r: {id: string; object: string}) =>
       r.id === wash.worker && r.object === "rinse-sprayer"), "The washer must finish withdrawing from the sprayer");
     for (const [worker, prop] of [[wash.worker, "rinse-sprayer"], [board.worker, "produce"]]) {
@@ -1058,7 +1080,7 @@ try {
     await holdAcrossDraws();
     const settled = await read();
     assert.deepEqual(settled, advanced);
-    console.log(JSON.stringify({previewClock: {held, changed, advanced}}));
+    await writeShiftLine(JSON.stringify({previewClock: {held, changed, advanced}}));
     await pause.click();
     for (const speed of [1, 2]) {
       const samples = await page.evaluate(async (speed: number) => {
@@ -1084,7 +1106,7 @@ try {
         assert.equal(next.exposure_tick - prior.exposure_tick, periods * 4);
         assert(Math.abs(next.capture_time_s - prior.capture_time_s - 0.125 * periods) < 1e-6);
       }
-      console.log(JSON.stringify({previewSpeed: speed, samples}));
+      await writeShiftLine(JSON.stringify({previewSpeed: speed, samples}));
     }
     if (params.get("physics") !== "planar") {
       const world = (await stats()).worldPhysics;
@@ -1092,7 +1114,7 @@ try {
       const thread = params.get("worldThread") ?? "worker";
       if (thread === "worker") assert.equal(world.droppedS, 0, "Camera pacing dropped physics time");
       if (thread === "page") assert(world.pairs?.length > 0, "The page-thread world has no contact pairs");
-      console.log(JSON.stringify({previewWorld: {thread, builds: world.builds, droppedS: world.droppedS, pairs: world.pairs?.length}}));
+      await writeShiftLine(JSON.stringify({previewWorld: {thread, builds: world.builds, droppedS: world.droppedS, pairs: world.pairs?.length}}));
     }
     assert.deepEqual(errors, []);
   }

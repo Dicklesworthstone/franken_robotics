@@ -10,6 +10,14 @@ import type { ResolvedFactors } from "./shift_factors";
 import type { RestingSupport } from "./spatial_contacts";
 import { activeJobNote, activeJobs, menuServed, type ActiveJob } from "./shift_stats";
 
+/** Finish the record before the next sample or diagnostic. When stdout and stderr share
+ * a pipe, Bun's console.log can leave only the first pipe buffer of a long shift record. */
+export function writeShiftLine(line: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    process.stdout.write(line + "\n", (error) => error ? reject(error) : resolve());
+  });
+}
+
 export interface JobTime {
   id: string;
   atS: number;

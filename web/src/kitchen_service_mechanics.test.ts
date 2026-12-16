@@ -371,6 +371,13 @@ test("a cold hybrid shift records the opposed carry from the sink through releas
   const args = ["--mode", "hybrid", "--menu", "minestrone", "--record", "--interval", "300"];
   const run = runner(...args, "--job", "board", "--seconds", "300");
   expect(run.status, run.stderr).toBe(0);
+  // Job history advances before the fingers have withdrawn. The browser
+  // must distinguish that interval from the supported, unheld tray.
+  const deposit = run.lines.map(line => JSON.parse(line)).find(row =>
+    row.newlyCompleted?.some((job: { id: string }) => job.id === "board"));
+  expect(deposit.releases).toContainEqual(expect.objectContaining({id: "optimus-01", object: "produce"}));
+  expect(deposit.boardTrayClear).toBe(false);
+  expect(run.final.boardTrayClear).toBe(true);
   const trip = run.final.boardTrip;
   expect(trip).toMatchObject({ worker: "optimus-01", opposedAtSink: true,
     grasp: { enforced: true, overlapTicks: { forbidden: 0, "past-give": 0 } } });

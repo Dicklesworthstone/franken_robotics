@@ -36,16 +36,8 @@ import { appendFileSync } from "node:fs";
 import { factorValue, labourMultiples, parseFactorFile, parsePins, resolveFactors, scaleRobotSpeedCaps, shiftTiming, startJitter } from "./kitchen/shift_factors";
 import { setScenarioWalkSpeed } from "./kitchen/kitchen_staff";
 import { SeverityCollector } from "./kitchen/severity_collector";
+import { writeShiftLine } from "./kitchen/shift_report";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
-
-// The shift can run for minutes without yielding. With stderr sharing the stdout pipe, Bun's
-// console.log can leave just the first 512 bytes of a long record. Finish writing before resuming
-// the solver or printing a diagnostic to the same pipe.
-function report(line: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    process.stdout.write(line + "\n", (error) => error ? reject(error) : resolve());
-  });
-}
 
 const { values } = parseArgs({
   options: {
@@ -1143,11 +1135,12 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       panTrip.sealedHeatJ = Math.max(panTrip.sealedHeatJ, witness.side.steamHeatJ);
     }
     if (witness.elapsedS >= reportAt || witness.history.length > reportedJobs || witness.finished) {
-      await report(
+      await writeShiftLine(
         JSON.stringify({
           t: witness.elapsedS,
           jobs: witness.completed,
           newlyCompleted: witness.history.slice(reportedJobs),
+          boardTrayClear: checkBoard ? witness.boardTrayClear : undefined,
           pickupHandoffs: witness.pickupHandoffs,
           portions: witness.portions,
           servingHotel: props.tools.pan ? {step: props.tools.pan.step, held: props.tools.pan.held,
@@ -1221,7 +1214,7 @@ if (values.complete && final.finished && hasPrepHandoff(values.mode) && values.o
 const g1ValveDrawS = g1Fill && Number.isFinite(g1Fill.lastWetS) ? g1Fill.lastWetS - g1Fill.firstWetS : undefined;
 const paddle = checkRinse ? final.graspContacts.find(p => p.worker === washed.worker && p.prop === "rinse-sprayer") : undefined;
 const boardGrasp = checkBoard ? final.graspContacts.find(a => a.worker === boardTrip.worker && a.prop === "produce") : undefined;
-await report(
+await writeShiftLine(
   JSON.stringify({
     mode: final.mode,
     extraArmDog: extraArmDog && {
@@ -1247,6 +1240,7 @@ await report(
     produceTrip: checkProduce ? { ...produceTrip, grasp: final.graspContacts.find(
       a => a.worker === produceTrip.carrier && a.prop === "produce") } : undefined,
     jobs: final.completed,
+    boardTrayClear: checkBoard ? final.boardTrayClear : undefined,
     boardTrip: checkBoard ? { ...boardTrip, grasp: boardGrasp } : undefined,
     assignments: final.assignments,
     history: final.history,

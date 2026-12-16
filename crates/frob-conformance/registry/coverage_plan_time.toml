@@ -717,3 +717,25 @@ column = "control"
 rows = ["KA-196", "KA-198", "KA-202", "KA-203", "KA-204", "KA-205"]
 bead = "N11-KA"
 note = "N13-02, N13-04 and N13-06 supply the missing parity, inertia and clock controls. NC allocation and execution remain separate."
+
+[[change]]
+date = "2026-12-16"
+kind = "obligation-closed"
+chapter = "The constructions"
+column = "control"
+rows = [
+  "KA-093", "KA-096", "KA-103", "KA-107", "KA-108", "KA-109", "KA-111", "KA-112",
+  "KA-115", "KA-116", "KA-118", "KA-119", "KA-121", "KA-125", "KA-126", "KA-129",
+  "KA-130", "KA-132", "KA-133", "KA-134", "KA-138", "KA-139", "KA-140",
+]
+bead = "N10-KA2"
+note = "C-16 through C-27 now specify 23 missing control texts. N38b-05 owns control IDs and execution remains pending."
+
+[[change]]
+date = "2026-12-16"
+kind = "obligation-closed"
+chapter = "The constructions"
+column = "tolerance"
+rows = ["KA-094", "KA-116", "KA-128", "KA-129", "KA-130", "KA-131", "KA-140"]
+bead = "N10-KA2"
+note = "The construction owners set seven open tolerances. KA-132 already had a tolerance, so its refinement leaves the count unchanged."

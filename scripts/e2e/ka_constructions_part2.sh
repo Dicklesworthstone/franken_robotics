@@ -29,7 +29,7 @@ registry=crates/frob-conformance/registry/known_answers.toml
 digest() { shasum -a 256 "$registry" | awk '{print $1}'; }
 before="$(digest)"
 suite=(cargo test --manifest-path "$E2E_REPO_ROOT/Cargo.toml" -j 1 -p frob-conformance --test)
-for target in ka_constructions_part2 known_answer_registry known_answers_printout; do
+for target in ka_constructions_part2 known_answer_registry known_answers_printout coverage_table; do
     e2e_step "$target" "Check construction answers, schema and generated views"
     e2e_cmd --name "$target" -- "${suite[@]}" "$target" -- --test-threads=1 --nocapture --format=pretty
     if [[ $dry != 1 ]]; then

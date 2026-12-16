@@ -672,6 +672,39 @@ test("a released traffic reservation resumes the loaded aisle and a cook still o
   expect(robot.active_path.map(([x, y]) => [x, y])).toEqual(loaded);
   const traffic = cell["traffic"]!, track = traffic["tracks"].get(id)!;
   expect(track.dispatchedRoute ?? track.plan!.route).toEqual(loaded);
+  expect(track.agent.loadedTurnM).toBe(radius);
+
+  // From farther back at the range the robot arrives at the same rack
+  // facing west. Turning on the spot sweeps the forward rim into its post.
+  const range: FloorPoint = [13.325, 8.635];
+  const square = cell["path"](range, turn, worker);
+  const bend = cell["passEntry"](range, turn, worker);
+  expect(bend.slice(-square.length + 1)).toEqual(square.slice(1));
+  const floor = cell["transitMaps"].get(worker.role)!;
+  expect(bend.every((p, i) => floor.clear(bend[i - 1] ?? range, p))).toBe(true);
+  // Carry the measured pan-to-base transform from the stopped service
+  // frame (1581.033 s) through the turn against the fitted steel.
+  const mount = composePose(invertPose(planarPose(11.716732, 9.319141, 2.079404)), {
+    p: [11.174825, 9.912955, 1.049419], q: [.03602738, -.01972954, .87409060, .48402313],
+  });
+  const steel = ["fx_speedrack_8", "fx_holding_cab_1"].flatMap(name => cell["contacts"].world.fixtureSolids(name));
+  const shell = visibleSolids(pan);
+  const entryGap = (path: FloorPoint[]) => {
+    let gap = Infinity;
+    const heading = (a: FloorPoint, b: FloorPoint) => Math.atan2(b[1] - a[1], b[0] - a[0]);
+    for (let i = 0; i < path.length - square.length + 1; i++) {
+      const p = path[i]!, before = heading(path[i - 1] ?? range, p), after = heading(p, path[i + 1]!);
+      for (let j = 0; j <= 16; j++) {
+        const pose = composePose(planarPose(...p, before + (after - before) * j / 16), mount);
+        for (const shape of shell) for (const part of steel) {
+          gap = Math.min(gap, solidGap(shape, pose, part.solid, null).gap);
+        }
+      }
+    }
+    return gap;
+  };
+  expect(entryGap(square)).toBeLessThan(0);
+  expect(entryGap(bend)).toBeGreaterThan(0);
 
   // Hold the P95 at the accepted torso pose on the intercepted sidestep. The same motor command
   // that traverses free floor then strikes the lower torso before the first turn.

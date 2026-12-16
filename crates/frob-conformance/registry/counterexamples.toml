@@ -55,6 +55,134 @@ control_kind = "planted-input"
 plant = "N10a-06:authority-note-and-controller-information"
 
 [[cx]]
+id = "CX-098"
+shortcut = "Negate the infinitesimal transpose in free-body transport"
+case = "At R=I, m=1, ω=(1,1,0), v=(0,0,1) and I=diag(1,2,3), v̇=v×ω gives zero world acceleration. Negating coad gives 2R(ω×v)=(2,-2,0) m/s² and flips π̇ from (0,0,-1) to (0,0,1)."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Use ad*_ξ = ad_ξᵀ and μ̇ = ad*_ξ μ + w with a body twist."
+rule_ids = ["GATE-MARROW-01", "GATE-MARROW-04", "T-16", "PO-MARROW-01"]
+defined_in = "§11.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N13-18:M1"
+due = "M1"
+
+[[cx]]
+id = "CX-099"
+shortcut = "Push a wrench through the twist matrix"
+case = "At R=I and p=(1,0,0) m, a unit z force with zero moment gains p×f=(0,-1,0) N m under Ad_g⁻ᵀ. Ad_g loses the arm and gives (0,0,0). The typed compile-fail check belongs to KA-194."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Separate TwistMap, WrenchPushforward and WrenchPullback to preserve the power pairing."
+rule_ids = ["GATE-MARROW-01"]
+defined_in = "§11.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "BD-047:cx-099"
+due = "M1"
+
+[[cx]]
+id = "CX-100"
+shortcut = "Reflect angular velocity as a polar vector"
+case = "For P=diag(1,-1,1), det(P)P maps yaw e_z to -e_z and pitch e_y to e_y. Applying P alone leaves yaw unchanged and reverses pitch."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Use P for linear velocity and det(P)P for angular velocity."
+rule_ids = ["GATE-MARROW-01", "GATE-MARROW-04"]
+defined_in = "§11.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N13-18:M4"
+due = "M1"
+
+[[cx]]
+id = "CX-101"
+shortcut = "Default an enclosure with undeclared fill to a solid"
+case = "A sphere has I/(mr²) = 2/3 in the thin-shell limit versus 2/5 solid. A 400×300×200 mm aluminium enclosure at 2700 kg/m³ weighs 64.8 kg solid versus 3.45 kg with a 2.5 mm wall, a factor of 18.8. Refuse the undeclared solid fill with FROB-REF-168."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Require an explicit fill declaration above the part-class plausibility bound."
+rule_ids = ["FROB-REF-168", "§11.5"]
+defined_in = "§11.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [{ id = "N13-04:cx-101", fixture = "fixtures/gauntlet/cx101_enclosure.toml" }]
+due = "M1"
+
+[[cx]]
+id = "CX-102"
+shortcut = "Add the connection bracket for a negative reconstruction velocity"
+case = "A₁=e_x and A₂=e_y are constant on SO(3). Curvature is -e_z. The commutator exp(-a e_x) exp(-b e_y) exp(a e_x) exp(b e_y) rotates by +ab about z to second order. Adding the bracket predicts -ab, an error of 2ab."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "For ξ = −A(s)·ṡ subtract the bracket from the curl."
+rule_ids = ["GATE-MARROW-01", "GATE-MARROW-04", "T-20"]
+defined_in = "§11.6"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N13-18:M7"
+due = "M1"
+
+[[cx]]
+id = "CX-103"
+shortcut = "Fire a 30 Hz policy every thirteenth 400 Hz physics tick"
+case = "At 1200 units/s the periods are 3 and 40. The first policy tick lies between 39 and 42. Rounding to 39 units gives 32.5 ms instead of 100/3 ms and 30.77 Hz instead of 30 Hz."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Keep rational periods as integer phases on the shared base clock."
+rule_ids = ["GATE-SENS-04"]
+defined_in = "§11.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [{ id = "N13-06:cx-103", fixture = "fixtures/gauntlet/cx103_schedule.toml" }]
+due = "M1"
+
+[[cx]]
+id = "CX-104"
+shortcut = "Point-sample force instead of integrating the exposure"
+case = "An impulse of 0.2 N s inside a 10 ms window contributes 20 N and its neighbour gets 0 N. Point sampling misses it. The plan uses (a,b] at b. Pending N20a-49, OpensAt [a,b) assigns b to the next window. Closed-closed windows count 20 N twice (KA-204)."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Integrate impulses once per half-open exposure and divide by its duration."
+rule_ids = ["GATE-SENS-04"]
+defined_in = "§11.8"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N13-06:cx-104"
+due = "M1"
+
+[[cx]]
+id = "CX-105"
+shortcut = "Admit a packet by its sensor timestamp"
+case = "With decisions at 10, 20 and 30, the same gain-2 docking packet stamped 10 arrives at 19 or 31. Only the first can change command 2. Admitting the late packet by timestamp changes the past command digest."
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Expose a packet only when its arrival is no later than the decision."
+rule_ids = ["GATE-SENS-04"]
+defined_in = "§11.8"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N13-06:cx-105"
+due = "M1"
+
+[[cx]]
 id = "CX-116"
 shortcut = "Infer the coadjoint sign from conservation of kinetic energy"
 case = "For inertia diag(1,2,3), ω=(1,1,0), π=(1,2,0), the body rate π×ω=(0,0,-1) becomes (0,0,+1). The spatial rate π̇+ω×π changes from zero to (0,0,2). The energy check stays green since ω·π̇=0 for both signs."

@@ -8,6 +8,14 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-016 | §9 D-17 | GATE-GAUNT-09 | — | — | Assume a specialized method beats the generic one |
 | CX-017 | §9 D-18; §4 BET-08 | GATE-SPARK-08 | — | — | Decide a strict predicate in unguarded single precision |
 | CX-018 | §9 D-19 | — | — | — | Leave a model assumption in the prose around a claim |
+| CX-098 | §11.2 | GATE-MARROW-01, GATE-MARROW-04 | M1 | — | Negate the infinitesimal transpose in free-body transport |
+| CX-099 | §11.3 | GATE-MARROW-01 | M1 | — | Push a wrench through the twist matrix |
+| CX-100 | §11.4 | GATE-MARROW-01, GATE-MARROW-04 | M1 | — | Reflect angular velocity as a polar vector |
+| CX-101 | §11.5 | — | M1 | — | Default an enclosure with undeclared fill to a solid |
+| CX-102 | §11.6 | GATE-MARROW-01, GATE-MARROW-04 | M1 | — | Add the connection bracket for a negative reconstruction velocity |
+| CX-103 | §11.7 | GATE-SENS-04 | M1 | — | Fire a 30 Hz policy every thirteenth 400 Hz physics tick |
+| CX-104 | §11.8 | GATE-SENS-04 | M1 | — | Point-sample force instead of integrating the exposure |
+| CX-105 | §11.8 | GATE-SENS-04 | M1 | — | Admit a packet by its sensor timestamp |
 | CX-116 | §13.3 | GATE-MARROW-01, GATE-MARROW-04 | M1 | — | Infer the coadjoint sign from conservation of kinetic energy |
 | CX-117 | §13.3 | GATE-MARROW-01 | M1 | — | Read point velocities from the lower rows of the space screw Jacobian |
 | CX-118 | §13.4 | GATE-MARROW-03 | M3 | — | Tie policy weights under every mechanical symmetry |
@@ -45,4 +53,4 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-426 | §39.14 | GATE-TENFOLD-07 | M7 | — | Stop a tournament cell on an interim number |
 | CX-427 | §39.9 | GATE-TENFOLD-01 | M0 | — | Time an incumbent on a drifted pin |
 
-Summary: 39 counterexamples.
+Summary: 47 counterexamples.

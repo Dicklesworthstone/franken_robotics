@@ -22,6 +22,8 @@ pub mod c12;
 pub mod c14;
 #[path = "support/c15.rs"]
 pub mod c15;
+#[path = "support/cx_conventions.rs"]
+pub mod cx_conventions;
 #[path = "support/cx_doctrine.rs"]
 pub mod cx_doctrine;
 #[path = "support/cx_marrow.rs"]
@@ -36,6 +38,7 @@ fn main() -> ExitCode {
         .and_then(c14::extend)
         .and_then(c15::extend)
         .and_then(cx_doctrine::extend)
+        .and_then(cx_conventions::extend)
         .and_then(cx_marrow::extend)
     {
         Ok(table) => tier_main(&table),

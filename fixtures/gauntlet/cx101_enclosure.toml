@@ -1,0 +1,8 @@
+# synthetic
+case = "CX-101"
+part_class = "enclosure"
+outer_mm = [400, 300, 200]
+density_kg_m3 = 2700
+model = "solid"
+fill_declared = false
+comparison_wall_um = 2500

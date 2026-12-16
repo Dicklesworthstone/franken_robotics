@@ -1,0 +1,5 @@
+# synthetic
+case = "CX-103"
+physics_hz = 400
+policy_hz = 30
+rounded_steps = 13

@@ -17,10 +17,16 @@ export FROB_TEST_SEED="$E2E_SEED" FROB_MILESTONE="${FROB_MILESTONE:-M1}"
 [[ $FROB_MILESTONE =~ ^M[0-9]+$ ]] || exit 2
 if [[ $dry != 1 ]]; then
     CARGO_TARGET_DIR="$(frob_target_dir "frob-ka1-$E2E_RUN_ID")"
-    export CARGO_TARGET_DIR RCH_REQUIRE_REMOTE=1 CARGO_BUILD_JOBS=1
+    # Each selector still executes its own controls. Only their compiled
+    # dependencies persist under this run's separate control-runner target.
+    export CARGO_TARGET_DIR CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR" RCH_REQUIRE_REMOTE=1 CARGO_BUILD_JOBS=1
+    export CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
+    export FROB_TEST_EVIDENCE_DIR="${FROB_TEST_EVIDENCE_DIR:-$E2E_ARTIFACTS_DIR/controls}"
     export FROB_GAUNTLET_RECEIPTS_DIR="$E2E_WORK_DIR/receipts" FROB_KA_SCRATCH="$E2E_WORK_DIR/inputs"
     mkdir -p "$CARGO_TARGET_DIR"
-    frob_disk_preflight "$CARGO_TARGET_DIR" 5
+    # The verifier measured about 4 GiB per cold target before debug stripping.
+    # Budget for the main and mutation targets plus distinct feature variants.
+    frob_disk_preflight "$CARGO_TARGET_DIR" 16
 fi
 registry=crates/frob-conformance/registry/known_answers.toml
 digest() { shasum -a 256 "$registry" | awk '{print $1}'; }
@@ -112,6 +118,9 @@ while IFS=$'\t' read -r id tier sites due controls kind truth; do
     IFS=, read -ra site_list <<<"$sites"
     e2e_assert_eq "$id sites" "$(jq -er '.entries|length' "$receipt")" "${#site_list[@]}" --ka "$id"
     checks="$(jq -cr '[.controls[]|[.id,.outcome]]' "$receipt")"
+    if jq -e 'any(.controls[]; .outcome=="stale")' "$receipt" >/dev/null; then
+        printf '%s stale control in %s, see observations in %s\n' "$id" "$receipt" "$FROB_TEST_EVIDENCE_DIR" >&2
+    fi
     if [[ $eligible == eligible=true ]]; then
         caught="$(jq -r --arg ids "$controls" '
             [.controls[] | select(.outcome=="caught") | .id] as $caught |

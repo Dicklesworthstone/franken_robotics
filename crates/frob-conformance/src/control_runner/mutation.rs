@@ -348,6 +348,29 @@ pub fn inspect_cargo_args(
     args
 }
 
+// A tier process lasts one selector. For an isolated E2E run, keep the
+// compiled dependencies across selectors, never the result of a test.
+// Require the run's own target, not a user's global Cargo directory.
+fn mutation_target() -> PathBuf {
+    if let Ok(run) = env::var("E2E_RUN_ID")
+        && !run.is_empty()
+        && let Some(parent) = env::var_os("CARGO_TARGET_DIR").map(PathBuf::from)
+        && parent.is_absolute()
+        && parent
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(&format!("-{run}")))
+        && env::var_os("CARGO_BUILD_BUILD_DIR").is_none_or(|dir| Path::new(&dir) == parent)
+    {
+        return parent.join("control-runner");
+    }
+    let base = env::var_os("RCH_TARGET_BASE")
+        .or_else(|| env::var_os("TMPDIR"))
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir);
+    base.join(format!("frob-control-runner-{}", std::process::id()))
+}
+
 /// Construct a `std::process::Command` invoking PATH `cargo` (never an absolute path)
 /// with an isolated `CARGO_TARGET_DIR`.
 #[must_use]
@@ -360,13 +383,9 @@ pub fn build_cargo_command(
     let args = inspect_cargo_args(workspace_root, route, offline);
     let mut cmd = Command::new("cargo");
     cmd.args(&args).current_dir(workspace_root);
-    let isolated_target = target_dir.map(PathBuf::from).unwrap_or_else(|| {
-        let base = env::var_os("RCH_TARGET_BASE")
-            .or_else(|| env::var_os("TMPDIR"))
-            .map(PathBuf::from)
-            .unwrap_or_else(env::temp_dir);
-        base.join(format!("frob-control-runner-{}", std::process::id()))
-    });
+    let isolated_target = target_dir
+        .map(PathBuf::from)
+        .unwrap_or_else(mutation_target);
     // E2E lanes set both directories. Inheriting the parent's build directory
     // can block the child on a lock held by the Cargo process waiting for it.
     cmd.env("CARGO_TARGET_DIR", &isolated_target)

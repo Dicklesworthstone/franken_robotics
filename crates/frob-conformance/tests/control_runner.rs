@@ -410,6 +410,77 @@ due = "M0"
     assert_eq!(*verdict.gate_line.outcome(), GateOutcome::Pass);
 }
 
+// Exercise the actual command builder in independent tier processes. Setting
+// these variables in the test process would race parallel tests.
+#[test]
+fn mutation_targets_follow_the_isolated_run() {
+    if let Some(feature) = env::var_os("FROB_TEST_TARGET_PROBE") {
+        let parent = PathBuf::from(env::var_os("CARGO_TARGET_DIR").unwrap());
+        let feature = feature.into_string().unwrap();
+        let route = MutationRoute::LawSuite {
+            crate_name: "frob-conformance".into(),
+            feature: feature.clone(),
+            test_target: "laws_c12".into(),
+            test_name: None,
+        };
+        let expected = env::var_os("FROB_TEST_TARGET_EXPECTED")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(env::var_os("RCH_TARGET_BASE").unwrap())
+                    .join(format!("frob-control-runner-{}", std::process::id()))
+            });
+        let explicit = parent.join("explicit");
+        for (override_dir, target) in [(None, &expected), (Some(explicit.as_path()), &explicit)] {
+            let cmd = frob_conformance::control_runner::build_cargo_command(
+                &workspace_root(),
+                &route,
+                override_dir,
+                true,
+            );
+            assert_ne!(target, &parent);
+            for key in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
+                let setting = cmd.get_envs().find(|(name, _)| *name == key).unwrap();
+                assert_eq!(setting.1, Some(target.as_os_str()));
+            }
+            let mut args = cmd.get_args();
+            assert!(args.any(|arg| arg == "--features"));
+            assert_eq!(
+                args.next().unwrap().to_str().unwrap(),
+                format!("gauntlet-mutations,{feature}")
+            );
+            assert!(!args.any(|arg| arg == "--features"));
+        }
+        return;
+    }
+
+    let base = isolated_target_dir("run-isolation");
+    let probe = |target: &str, run: &str, feature: &str, shared: bool| {
+        let parent = base.join(target);
+        let mut child = std::process::Command::new(env::current_exe().unwrap());
+        child
+            .args(["--exact", "mutation_targets_follow_the_isolated_run"])
+            .env("FROB_TEST_TARGET_PROBE", feature)
+            .env("RCH_TARGET_BASE", &base)
+            .env("E2E_RUN_ID", run)
+            .env("CARGO_TARGET_DIR", &parent)
+            .env("CARGO_BUILD_BUILD_DIR", &parent)
+            .env_remove("FROB_TEST_TARGET_EXPECTED");
+        if shared {
+            child.env("FROB_TEST_TARGET_EXPECTED", parent.join("control-runner"));
+        }
+        let result = child.output().unwrap();
+        assert!(
+            result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+            "{result:?}"
+        );
+    };
+    probe("frob-ka1-run1", "run1", "nc-0534", true);
+    probe("frob-ka1-run1", "run1", "nc-0535", true);
+    probe("frob-ka1-run2", "run2", "nc-0534", true);
+    probe("frob-ka1-run1", "run2", "nc-0534", false);
+    probe("global", "", "nc-0534", false);
+}
+
 // ============================================================================
 // 2. Missed, caught-unexpected, and stale outcomes (real scratch builds)
 // ============================================================================

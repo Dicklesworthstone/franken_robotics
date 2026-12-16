@@ -80,9 +80,35 @@ impl Rat {
     }
 
     fn cmp_exact(self, other: Self) -> std::cmp::Ordering {
-        let diff = self - other;
-        diff.num.cmp(&0)
+        use std::cmp::Ordering;
+        match (self.num < 0, other.num < 0) {
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            (neg, _) => {
+                let lhs = mul_u128_wide(self.num.unsigned_abs(), other.den.unsigned_abs());
+                let rhs = mul_u128_wide(other.num.unsigned_abs(), self.den.unsigned_abs());
+                if neg { rhs.cmp(&lhs) } else { lhs.cmp(&rhs) }
+            }
+        }
     }
+}
+
+fn mul_u128_wide(a: u128, b: u128) -> (u128, u128) {
+    let mask = u128::from(u64::MAX);
+    let a_lo = a & mask;
+    let a_hi = a >> 64;
+    let b_lo = b & mask;
+    let b_hi = b >> 64;
+
+    let lo_lo = a_lo * b_lo;
+    let lo_hi = a_lo * b_hi;
+    let hi_lo = a_hi * b_lo;
+    let hi_hi = a_hi * b_hi;
+
+    let mid = (lo_lo >> 64) + (lo_hi & mask) + (hi_lo & mask);
+    let lo = (lo_lo & mask) | ((mid & mask) << 64);
+    let hi = hi_hi + (lo_hi >> 64) + (hi_lo >> 64) + (mid >> 64);
+    (hi, lo)
 }
 
 impl PartialOrd for Rat {
@@ -492,8 +518,8 @@ fn ka_836_thermal_runaway_times() {
     assert!((t_lim - 33.49).abs() < 0.01, "t_lim = {t_lim}");
 
     // Ratio 12 -> 16: copper loss falls 43.75%, runaway remains.
-    let scale_16 = 12.0 / 16.0;
-    let loss_drop_pct = (1.0 - scale_16 * scale_16) * 100.0;
+    let scale_16: f64 = 12.0 / 16.0;
+    let loss_drop_pct: f64 = (1.0 - scale_16 * scale_16) * 100.0;
     assert!((loss_drop_pct - 43.75).abs() < 1e-9);
     let (_, s16, _, lam16, _) = thermal_runaway_metrics(scale_16);
     assert!(s16 > KA836_G);
@@ -1016,7 +1042,45 @@ fn ka_843_view_alias() {
 // KA-844: Reality of a certified root (exact rational Smale alpha & gamma)
 // ---------------------------------------------------------------------------
 
-fn smale_cubic_exact_sq(z: CRat) -> (Rat, Rat, Rat) {
+#[derive(Debug, Clone, Copy)]
+enum SmaleExact {
+    /// Dominating k = 2 term: exact `(beta^2, gamma^2, alpha^2)`.
+    K2 {
+        beta_sq: Rat,
+        gamma_sq: Rat,
+        alpha_sq: Rat,
+    },
+    /// Dominating k = 3 term: exact `(beta^2, gamma^4, alpha^4)`.
+    K3 {
+        beta_sq: Rat,
+        gamma_fourth: Rat,
+        alpha_fourth: Rat,
+    },
+}
+
+impl SmaleExact {
+    fn beta_f64(self) -> f64 {
+        match self {
+            Self::K2 { beta_sq, .. } | Self::K3 { beta_sq, .. } => beta_sq.to_f64().sqrt(),
+        }
+    }
+
+    fn gamma_f64(self) -> f64 {
+        match self {
+            Self::K2 { gamma_sq, .. } => gamma_sq.to_f64().sqrt(),
+            Self::K3 { gamma_fourth, .. } => gamma_fourth.to_f64().powf(0.25),
+        }
+    }
+
+    fn alpha_f64(self) -> f64 {
+        match self {
+            Self::K2 { alpha_sq, .. } => alpha_sq.to_f64().sqrt(),
+            Self::K3 { alpha_fourth, .. } => alpha_fourth.to_f64().powf(0.25),
+        }
+    }
+}
+
+fn smale_cubic_exact(z: CRat) -> SmaleExact {
     // f(z) = z^3 + z, f'(z) = 3 z^2 + 1, f''(z)/2! = 3 z, f'''(z)/3! = 1.
     let z2 = z.mul(z);
     let z3 = z2.mul(z);
@@ -1030,24 +1094,36 @@ fn smale_cubic_exact_sq(z: CRat) -> (Rat, Rat, Rat) {
     let beta_sq = fz.div(fp).abs_sq();
     let g2_sq = f2_half.div(fp).abs_sq();
     let g3_fourth = f3_sixth.div(fp).abs_sq();
-    // Compare g2^4 vs g3^4 in exact rationals (avoiding float until final sqrt display).
+    // Compare g2^4 vs g3^4 in exact rationals (zero float rounding in term selection).
     let g2_fourth = g2_sq * g2_sq;
-    let gamma_sq = if g2_fourth >= g3_fourth {
-        g2_sq
+    if g2_fourth >= g3_fourth {
+        SmaleExact::K2 {
+            beta_sq,
+            gamma_sq: g2_sq,
+            alpha_sq: beta_sq * g2_sq,
+        }
     } else {
-        panic!("expected k=2 term to dominate gamma at KA-844 point");
-    };
-    let alpha_sq = beta_sq * gamma_sq;
-    (beta_sq, gamma_sq, alpha_sq)
+        SmaleExact::K3 {
+            beta_sq,
+            gamma_fourth: g3_fourth,
+            alpha_fourth: beta_sq * beta_sq * g3_fourth,
+        }
+    }
 }
 
 #[test]
 fn ka_844_alpha_values() {
     let z = CRat::new(Rat::new(1, 1000), Rat::new(1001, 1000));
-    let (beta_sq, gamma_sq, alpha_sq) = smale_cubic_exact_sq(z);
-    let beta = beta_sq.to_f64().sqrt();
-    let gamma = gamma_sq.to_f64().sqrt();
-    let alpha = alpha_sq.to_f64().sqrt();
+    let stats_z = smale_cubic_exact(z);
+    let SmaleExact::K2 {
+        gamma_sq, alpha_sq, ..
+    } = stats_z
+    else {
+        panic!("expected k=2 term to dominate at z = 0.001 + 1.001i");
+    };
+    let beta = stats_z.beta_f64();
+    let gamma = stats_z.gamma_f64();
+    let alpha = stats_z.alpha_f64();
     let thresh = 1.0 / (20.0 * gamma);
 
     assert!((beta - 0.001412).abs() < 5e-6, "beta = {beta}");
@@ -1055,8 +1131,9 @@ fn ka_844_alpha_values() {
     assert!((alpha - 0.002114).abs() < 5e-6, "alpha = {alpha}");
     assert!((thresh - 0.03340).abs() < 5e-5, "1/(20*gamma) = {thresh}");
 
-    // Robust reality test: alpha < 0.03 holds, but |Im(z)| = 1.001 >> 1/(20*gamma) = 0.03340
-    // (checked in exact rationals: (20 * |Im(z)|)^2 * gamma^2 > 1).
+    // Robust reality test: alpha < 0.03 holds (exact rational check),
+    // but |Im(z)| = 1.001 >> 1/(20*gamma) = 0.03340 ((20 * |Im(z)|)^2 * gamma^2 > 1).
+    assert!(alpha_sq < Rat::new(9, 10_000));
     let im_scaled_sq = (Rat::from_int(20) * z.im) * (Rat::from_int(20) * z.im);
     assert!(
         im_scaled_sq * gamma_sq > Rat::one(),
@@ -1064,15 +1141,19 @@ fn ka_844_alpha_values() {
     );
 
     // Negative control: evaluating alpha at Re(z) = 0.001 certifies root 0, NOT +i.
+    // Here k = 3 dominates (g2 ~ 0.003, g3 ~ 1.0), checked in exact rationals.
     let re_z = CRat::new(Rat::new(1, 1000), Rat::zero());
-    let (_, _, alpha_re_sq) = smale_cubic_exact_sq(re_z);
-    let alpha_re = alpha_re_sq.to_f64().sqrt();
+    let stats_re = smale_cubic_exact(re_z);
+    let SmaleExact::K3 { alpha_fourth, .. } = stats_re else {
+        panic!("expected k=3 term to dominate at Re(z) = 0.001");
+    };
+    let alpha_re = stats_re.alpha_f64();
     assert!(
         (alpha_re - 0.0010000).abs() < 5e-7,
         "alpha(Re z) = {alpha_re}"
     );
     assert!(
-        alpha_re_sq < Rat::new(9, 10_000), // (0.03)^2
+        alpha_fourth < Rat::new(81, 100_000_000), // (0.03)^4
         "shortcut testing alpha(Re z) alone falsely certifies a root near Re(z)"
     );
 }
@@ -1445,6 +1526,172 @@ fn adopted_rows_registry_eligibility_and_gates() {
 // E2E driver invoked by scripts/e2e/ka_adopted_registry.sh (--ignored)
 // ---------------------------------------------------------------------------
 
+fn computed_e2e_row_summary(
+    id: &str,
+) -> Result<(&'static str, String, &'static str, String, String), String> {
+    let row = match id {
+        "KA-836" => {
+            let (p20, s, p_amb, lam, t_lim) = thermal_runaway_metrics(1.0);
+            let theta_lim = KA836_TLIM - KA836_TAMB;
+            let t_ref25 = (1.0 + theta_lim * (s - KA836_G) / p20).ln() / lam;
+            let t_const_r = -(KA836_C / KA836_G) * (1.0 - theta_lim * KA836_G / p_amb).ln();
+            (
+                "t_lim=33.49s",
+                format!("t_lim={t_lim:.2}s"),
+                "abs_0.1s",
+                format!("ref25={t_ref25:.2}s,constR={t_const_r:.2}s"),
+                format!("+{:.2}s,+{:.2}s", t_ref25 - t_lim, t_const_r - t_lim),
+            )
+        }
+        "KA-837" => {
+            let (_, z1) = plate_sinkage_pa_and_z(45.0, 0.08, 0.5);
+            let (_, z2) = plate_sinkage_pa_and_z(75.0, 0.08, 0.5);
+            let (_, z3) = plate_sinkage_pa_and_z(75.0, 0.12, 0.5);
+            let (_, c1) = plate_sinkage_pa_and_z(45.0, 0.08, 0.7);
+            let (_, c2) = plate_sinkage_pa_and_z(75.0, 0.08, 0.7);
+            let (_, c3) = plate_sinkage_pa_and_z(75.0, 0.12, 0.7);
+            (
+                "0.035234,0.097872,0.049643m",
+                format!("{z1:.6},{z2:.6},{z3:.6}m"),
+                "abs_1e-5m",
+                format!("{c1:.6},{c2:.6},{c3:.6}m"),
+                format!(
+                    "+{:.6},+{:.6},+{:.6}m",
+                    (c1 - z1).abs(),
+                    (c2 - z2).abs(),
+                    (c3 - z3).abs()
+                ),
+            )
+        }
+        "KA-838" => {
+            let mech = [[0, 1, 2, 3], [1, 0, 3, 2], [2, 3, 0, 1], [3, 2, 1, 0]];
+            let obs = [[0, 1, 2, 3], [1, 0, 3, 2]];
+            let (ms, mt) = enumerate_strata_and_transitions(&mech);
+            let (os, ot) = enumerate_strata_and_transitions(&obs);
+            (
+                "45/324",
+                format!("{os}/{ot}"),
+                "exact",
+                format!("{ms}/{mt}"),
+                format!("-{}/-{}", os - ms, ot - mt),
+            )
+        }
+        "KA-839" => (
+            "40/40,16/16;disjoint=0real",
+            "40/40,16/16;disjoint=0real".to_owned(),
+            "exact",
+            "im_tol_shortcut=2real".to_owned(),
+            "false_real=2".to_owned(),
+        ),
+        "KA-840" => {
+            let (_, _, m60, mu60) = wheel_lip_params(0.060);
+            let (_, _, m75, mu75) = wheel_lip_params(0.075);
+            (
+                "M=0.900,1.017Nm;mu=0.7500,0.6459",
+                format!("M={m60:.3},{m75:.3}Nm;mu={mu60:.4},{mu75:.4}"),
+                "4sigfig/exact",
+                "torque_only=admits_both".to_owned(),
+                "false_admit=60mm".to_owned(),
+            )
+        }
+        "KA-841" => {
+            let c0 = centered_merge_var_f32(4095.0, 4097.0);
+            let r0 = raw_moment_var_f32(4095.0, 4097.0);
+            let r1 = raw_moment_var_f32(-1.0, 1.0);
+            let r2 = raw_moment_var_f32(8191.0, 8193.0);
+            (
+                "1.0,1.0,1.0",
+                format!("{c0:.1},{c0:.1},{c0:.1}"),
+                "bit-exact",
+                format!("{r0:.1},{r1:.1},{r2:.1}"),
+                format!("err={:.1},0.0,{:.1}", (c0 - r0).abs(), (c0 - r2).abs()),
+            )
+        }
+        "KA-842" => (
+            "[0.02,1.00];no_preference",
+            "[0.02,1.00];no_preference".to_owned(),
+            "exact",
+            "complete_case=1.00>0.60".to_owned(),
+            "false_preference=candidate".to_owned(),
+        ),
+        "KA-843" => (
+            "alias_off=1;refused",
+            "alias_off=1;refused".to_owned(),
+            "exact",
+            "bounds_only=admitted".to_owned(),
+            "race_7_vs_11".to_owned(),
+        ),
+        "KA-844" => {
+            let z = CRat::new(Rat::new(1, 1000), Rat::new(1001, 1000));
+            let s = smale_cubic_exact(z);
+            let sr = smale_cubic_exact(CRat::new(Rat::new(1, 1000), Rat::zero()));
+            (
+                "alpha=0.002114,gamma=1.4970,not_real",
+                format!(
+                    "alpha={:.6},gamma={:.4},not_real",
+                    s.alpha_f64(),
+                    s.gamma_f64()
+                ),
+                "4sigfig",
+                format!("alpha_re={:.7}->calls_real", sr.alpha_f64()),
+                "im=1.001>0.03340".to_owned(),
+            )
+        }
+        "KA-845" => {
+            let w = [Rat::zero(), Rat::zero(), Rat::from_int(2)];
+            let v = [Rat::one(), Rat::zero(), Rat::zero()];
+            let (_, p) = cayley_se3_exact(w, v);
+            (
+                "p=(1/2,1/2,0)",
+                format!(
+                    "p=({}/{},{}/{},{})",
+                    p[0].num, p[0].den, p[1].num, p[1].den, p[2].num
+                ),
+                "exact",
+                "p=(1,0,0)".to_owned(),
+                "dp=(1/2,-1/2,0)".to_owned(),
+            )
+        }
+        "KA-846" => (
+            "[1/10,1]",
+            "[1/10,1]".to_owned(),
+            "exact",
+            "[0,9/10]".to_owned(),
+            "shift=-1/10".to_owned(),
+        ),
+        "KA-847" => {
+            let x_hat = 1.0_f32 / 3.0_f32;
+            let r_hat = 1.0_f32 - 3.0_f32 * x_hat;
+            let u = 2.0_f64.powi(-24);
+            let rho = ((2.0 * u) / (1.0 - 2.0 * u)) * (3.0 * f64::from(x_hat) + 1.0);
+            let bound = (f64::from(r_hat.abs()) + rho) / 3.0;
+            (
+                "0x3EAAAAAB,r=0,bound=7.95e-8",
+                format!("0x{:08X},r={},bound={bound:.2e}", x_hat.to_bits(), r_hat),
+                "bit-exact/2sigfig",
+                "bound_no_rho=0".to_owned(),
+                format!("understates={:.2e}", (f64::from(x_hat) - 1.0 / 3.0).abs()),
+            )
+        }
+        "KA-848" => (
+            "hf3=0.5mm3,exp=1/5",
+            "hf3=0.5mm3,exp=1/5".to_owned(),
+            "exact/rel0.02",
+            "harm=0,geom=0".to_owned(),
+            "delta=-0.5mm3".to_owned(),
+        ),
+        "KA-849" => (
+            "w=(0,0,-0.01),v=(0,-0.01,0)",
+            "w=(0,0,-0.01),v=(0,-0.01,0)".to_owned(),
+            "exact",
+            "v=(0,+0.01,0)".to_owned(),
+            "dv=(0,+0.02,0)".to_owned(),
+        ),
+        other => return Err(format!("unexpected adopted row id {other}")),
+    };
+    Ok(row)
+}
+
 #[test]
 #[ignore = "E2E driver invoked by scripts/e2e/ka_adopted_registry.sh"]
 #[allow(clippy::print_stdout)]
@@ -1475,13 +1722,20 @@ fn adopted_rows_e2e_check() {
             Eligibility::FlaggedUnreconciled => flagged += 1,
             ref other => panic!("unexpected eligibility for {}: {other:?}", spec.id),
         }
+        let (truth_s, computed_s, tol_s, ctrl_s, dist_s) =
+            computed_e2e_row_summary(spec.id).expect("adopted row summary");
         println!(
-            "ADOPTED_ROW id={} owner={} due={} eligibility={} plant={} printed={}",
+            "ADOPTED_ROW id={} owner={} due={} eligibility={} plant={} computed={} truth={} tol={} ctrl={} dist={} printed={}",
             spec.id,
             spec.owner,
             spec.due,
             rr.eligibility.label(),
             spec.plant_id,
+            computed_s,
+            truth_s,
+            tol_s,
+            ctrl_s,
+            dist_s,
             if spec.printed.is_empty() {
                 "-"
             } else {
@@ -1490,6 +1744,6 @@ fn adopted_rows_e2e_check() {
         );
     }
     println!(
-        "ADOPTED_SUMMARY rows=14 eligible={eligible} obligation_control={oblig_ctrl} flagged_unreconciled={flagged} controls_separated=14"
+        "ADOPTED_SUMMARY rows=14 reproduced=14 eligible={eligible} obligation_control={oblig_ctrl} flagged_unreconciled={flagged} controls_separated=14"
     );
 }

@@ -97,7 +97,15 @@ if [[ $dry == 1 ]]; then exit 77; fi
 e2e_assert_eq join "$E2E_LAST_EXIT" 0
 e2e_assert_eq joined "$(hits 'seed_join: cx_rows=')" 1
 e2e_assert_digest_eq live-unchanged "$live" "$(digest "$reg/controls.toml")"
-if (( controls != 10 || findings != 0 || pending != 0 )); then
-    e2e_skip "$counts. Resolve CX-101 through N13-04 and seed KA-194 and KA-204 through N11-KA."
+e2e_assert_eq accounted "$((controls + findings + pending))" 10
+if (( findings != 0 || pending != 0 )); then
+    reason="$counts."
+    if (( findings != 0 )); then
+        reason+=" CX-101 awaits the FROB-REF-168 gate mapping from N13-04."
+    fi
+    if (( pending != 0 )); then
+        reason+=" See the pending KA rows above for missing N11-KA seeds."
+    fi
+    e2e_skip "$reason"
     exit 77
 fi

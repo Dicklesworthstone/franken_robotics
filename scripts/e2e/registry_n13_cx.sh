@@ -36,10 +36,13 @@ if e2e_plant unresolved-slug; then
     exit 0
 fi
 e2e_step laws "Check the exact Marrow witnesses through G0"
-e2e_cmd --name laws -- "${suite[@]}" g0_laws -- cx_registry_marrow cx_entries_have_kind cx_marrow cx_controls_fire cx_blind cx_late
+e2e_tier g0_laws cx_registry_marrow
 if [[ $dry != 1 ]]; then
     e2e_assert_eq laws "$E2E_LAST_EXIT" 0 --gate "$gate"
     [[ $E2E_LAST_EXIT == 0 ]] || exit 1
+    e2e_assert_file host-receipt "$E2E_LAST_RECEIPT"
+    e2e_assert_eq selected "$(e2e_get --file "$E2E_LAST_RECEIPT" /entries/0/id)" law:cx_marrow@host
+    e2e_assert_eq outcome "$(e2e_get --file "$E2E_LAST_RECEIPT" /entries/0/outcome)" pass
 fi
 
 e2e_step chapter "Check the chapter join and report the latest recorded observations"
@@ -48,6 +51,15 @@ if [[ $dry != 1 ]]; then
     e2e_assert_eq chapter "$E2E_LAST_EXIT" 0 --gate "$gate"
     [[ $E2E_LAST_EXIT == 0 ]] || exit 1
     e2e_assert_eq chapter-tests "$(hits '6 passed; 0 failed')" 1
+    # cx_late_slug_mapped emits this only after the real loader rejects the
+    # scratch catalogue. Historical last_caught values are never this run's proof.
+    rejected="$(hits 'MARROW_REJECT unresolved-slug')"
+    if [[ $rejected != 1 ]]; then
+        e2e_assert_eq "expected one rejected unresolved slug" "$rejected" 1 --gate "$gate"
+        exit 1
+    fi
+    _e2e_emit_assert unresolved-slug negative-control pass --caught true --gate "$gate" \
+        --observed "$rejected" --expected 1
     summary="$(awk '/MARROW_COUNTS / {print substr($0,index($0,"MARROW_COUNTS "))}' "$E2E_LAST_STDOUT")"
     e2e_assert_eq "Known answer Tested G0 host D0 $summary" "$(hits 'MARROW_COUNTS entries=9+1 controls=10 ')" 1
     e2e_metric plan-entries "$(hits 'MARROW_ROW CX-1')" rows == 9

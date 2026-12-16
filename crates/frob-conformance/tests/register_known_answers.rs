@@ -31,7 +31,7 @@ use frob_conformance::known_answers::coverage::{
     CoveragePlanTime, check_changes_are_dated, load_plan_time_seed,
 };
 use frob_conformance::known_answers::{
-    Eligibility, ValidationOptions, check_printouts_match, load_and_validate,
+    Eligibility, ValidationOptions, check_printouts_match, load_and_validate, pending_ka_ranges,
     validate_ids_and_history,
 };
 use frob_conformance::reasons::HarnessReason;
@@ -292,7 +292,7 @@ fn all_controls_bite() {
         .expect("find GATE-LEMMA-06 block");
     let after = &raw_gates[drop_start + 1..];
     let next_block = after[1..]
-        .find("\n[[")
+        .find("\n[[gate]]")
         .map(|o| drop_start + 1 + 1 + o)
         .unwrap_or(raw_gates.len());
     let mut mutated_gates = String::with_capacity(raw_gates.len());
@@ -315,8 +315,11 @@ fn all_controls_bite() {
         "dropping GATE-LEMMA-06 must fail KA-854, KA-855, KA-860, KA-871; failed: {failed_ids:?}"
     );
     assert!(
-        !failed_ids.contains(&"KA-850") && !failed_ids.contains(&"KA-876"),
-        "unaffected rows KA-850 and KA-876 must remain green; failed: {failed_ids:?}"
+        !failed_ids.contains(&"KA-850")
+            && !failed_ids.contains(&"KA-856")
+            && !failed_ids.contains(&"KA-875")
+            && !failed_ids.contains(&"KA-876"),
+        "unaffected rows KA-850, KA-856, KA-875, KA-876 must remain green; failed: {failed_ids:?}"
     );
 
     // 6. Plant off-by-one truth (278 instead of 279 in KA-854) in a scratch tree -> eval_ka_854 fails.
@@ -345,17 +348,21 @@ fn all_controls_bite() {
 fn ids_append_only() {
     let root = active_root();
     let (ka, _) = KnownAnswers::load(&root).expect("load known_answers.toml");
+    let ledger = AllocationLedger::load(&root).expect("load allocations.toml");
     let base = ka.all();
-    validate_ids_and_history(Some(base), base, KNOWN_ANSWERS_PATH, true)
+    validate_ids_and_history(Some(base), base, KNOWN_ANSWERS_PATH, false)
         .expect("identical history must pass append-only check");
+    let pending = pending_ka_ranges(base);
+    validate_ka_rows(&ledger, base, KNOWN_ANSWERS_PATH, true, Some(&pending))
+        .expect("identical history must pass contiguity check outside pending chapter ranges");
 
-    // 1. Renumbering KA-850 -> KA-882 must fail with `removed`.
+    // 1. Renumbering KA-850 -> KA-9999 must fail with `removed`.
     let mut renumbered = base.to_vec();
     let target = renumbered
         .iter_mut()
         .find(|r| r.id == "KA-850")
         .expect("KA-850 present");
-    target.id = "KA-882".to_owned();
+    target.id = "KA-9999".to_owned();
     let err_renum = validate_ids_and_history(Some(base), &renumbered, KNOWN_ANSWERS_PATH, false)
         .expect_err("renumbering KA-850 must fail");
     assert_eq!(err_renum.reason, Some(HarnessReason::Removed));
@@ -413,11 +420,11 @@ fn due_counts() {
         }
     };
     assert_eq!(
-        classify_binding("KA-899", Milestone::M0, Milestone::M0),
+        classify_binding("KA-9999", Milestone::M0, Milestone::M0),
         "unbound"
     );
     assert_eq!(
-        classify_binding("KA-899", Milestone::M1, Milestone::M0),
+        classify_binding("KA-9999", Milestone::M1, Milestone::M0),
         "not yet due"
     );
     assert_eq!(
@@ -448,7 +455,8 @@ fn block_and_tags() {
     assert_eq!(blk.tags, expected_tags);
 
     let (ka, _) = KnownAnswers::load(&root).expect("load known_answers.toml");
-    validate_ka_rows(&ledger, ka.all(), KNOWN_ANSWERS_PATH, true, None)
+    let pending = pending_ka_ranges(ka.all());
+    validate_ka_rows(&ledger, ka.all(), KNOWN_ANSWERS_PATH, true, Some(&pending))
         .expect("KA rows must validate against allocations.toml");
 
     let rows = n40_rows(&ka);

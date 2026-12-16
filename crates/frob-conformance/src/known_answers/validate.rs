@@ -21,8 +21,9 @@ use frob_core::testkit::registry::{
 use crate::alloc::{AllocationLedger, validate_ka_rows};
 use crate::known_answers::derivation::{DerivationFile, load_derivation_file};
 use crate::known_answers::{
-    PLAN_TIME_NO_CONTROL, PLAN_TIME_PRINTED_SAME_AS, PLAN_TIME_ROW_COUNT, PLAN_TIME_TIERS,
-    PLAN_TIME_TO_SET, PRINTED_SAME_AS_PAIRS, ka_number, row_key,
+    PLAN_TIME_NO_CONTROL, PLAN_TIME_PRINTED_SAME_AS, PLAN_TIME_ROW_COUNT,
+    PLAN_TIME_SEED_FIXTURE_PATH, PLAN_TIME_TIERS, PLAN_TIME_TO_SET, PRINTED_SAME_AS_PAIRS,
+    ka_number, row_key,
 };
 use crate::pilots::{PilotRegister, RerunStatus, load_register, rerun_status_in};
 use crate::reasons::HarnessReason;
@@ -1162,7 +1163,10 @@ fn validate_rows_inner(
     if run_second_file_scan {
         scan_second_files(opts.root)?;
     }
-    let loaded_alloc = if opts.allocations.is_none() {
+    // The frozen 835-row plan-time seed fixture (`KA-001..=KA-835`) predates post-plan-time
+    // allocation blocks (`KA > 835`), so do not auto-load live `allocations.toml` against it
+    // unless the caller explicitly provides `opts.allocations`.
+    let loaded_alloc = if opts.allocations.is_none() && opts.file != PLAN_TIME_SEED_FIXTURE_PATH {
         AllocationLedger::load_optional(opts.root)
             .map_err(|e| KaError::new(e.file, e.target, Some(e.reason), e.message))?
     } else {

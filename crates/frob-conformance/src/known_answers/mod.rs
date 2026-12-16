@@ -57,8 +57,9 @@ pub use validate::{
     CountDiff, Eligibility, EligibilityCounts, KaError, KaFlag, PLAN_TIME_MAX_ID, RegistryReport,
     RowChange, RowReport, SameAsEntry, SameAsReport, TierCounts, ValidationOptions,
     assert_plan_time_counts, diff_counts, is_boundary_only, is_no_stated_control,
-    is_printed_same_as, load_and_validate, parse_and_validate, scan_second_files,
-    validate_ids_and_history, validate_rows, validate_same_as, validate_tier_sites_and_refs,
+    is_printed_same_as, load_and_validate, parse_and_validate, pending_ka_ranges,
+    scan_second_files, validate_ids_and_history, validate_rows, validate_same_as,
+    validate_tier_sites_and_refs,
 };
 
 /// Canonical workspace-relative path of the single known-answer registry file.

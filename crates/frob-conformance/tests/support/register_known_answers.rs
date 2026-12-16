@@ -1018,7 +1018,10 @@ pub fn eval_ka_875(root: &Path) -> Result<String, String> {
     if lt.kill_plan != [2, 4, 14, 28, 30, 18, 9, 0, 8] || late != [0, 1, 4, 6, 9, 0, 4, 0, 2] {
         return Err(format!("compiled={:?} late={late:?}", lt.kill_plan));
     }
-    let tf_ms: BTreeSet<&str> = ledger_tenfold::SEEDS.iter().map(|s| s.decided).collect();
+    let tf_ms: BTreeSet<&str> = ledger_tenfold::SEEDS
+        .iter()
+        .flat_map(|s| std::iter::once(s.decided).chain(s.reread.iter().copied()))
+        .collect();
     for m in ["M1", "M2", "M3", "M7"] {
         if !tf_ms.contains(m) {
             return Err(format!(

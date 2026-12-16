@@ -698,6 +698,55 @@ fn not_run_without_control_is_not_eligible() {
     assert!(report.format_summary().contains("not-eligible"));
 }
 
+/// A part of `sample_gate` with status `blocked` and the given `detail` line (or none).
+fn blocked_gate(id: &str, detail: Option<&str>) -> GateRegistry {
+    let mut body = sample_gate(id, "M2", "", "blocked", "");
+    if let Some(d) = detail {
+        body.push_str(&format!("detail = \"{d}\"\n"));
+    }
+    parse_gates(&body)
+}
+
+#[test]
+fn blocked_claim_reading_without_control_is_not_eligible() {
+    // N40-10's fail-closed state: a part blocked on an unconfirmed claim reading measured nothing.
+    let gates = blocked_gate("GATE-TEST-08", Some("claim-reading: N16c-05"));
+    let report = check_registry(&gates, &Controls::default());
+    assert!(
+        report.is_ok(),
+        "a claim-reading block without control must not fail: {:?}",
+        report.findings
+    );
+    let ne = report
+        .not_eligible
+        .iter()
+        .find(|ne| ne.gate_id == "GATE-TEST-08")
+        .unwrap_or_else(|| {
+            panic!(
+                "expected GATE-TEST-08 in not_eligible: {:?}",
+                report.not_eligible
+            )
+        });
+    assert_eq!(ne.reason, "blocked: claim reading pending (N16c-05)");
+}
+
+#[test]
+fn blocked_for_another_reason_still_needs_a_control() {
+    // BD-025: any status but `not-run` needs a due control; only N40-10's claim-reading block is exempt.
+    for detail in [None, Some("claim-reading:"), Some("waiting on the owner")] {
+        let gates = blocked_gate("GATE-TEST-09", detail);
+        let report = check_registry(&gates, &Controls::default());
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.record == "GATE-TEST-09" && f.reason == ControlReason::NoControl),
+            "blocked with detail {detail:?} and no control must fail no-control: {:?}",
+            report.findings
+        );
+    }
+}
+
 #[test]
 fn obligation_control_does_not_support_pass() {
     // 1) Status `pass` with only an `obligation` control -> no-control.

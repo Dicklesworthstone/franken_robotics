@@ -669,6 +669,7 @@ pub fn check_registry(gates: &GateRegistry, controls: &Controls) -> RegistryChec
                 }
             }
 
+            let claim_block = claim_reading_block(part.detail.as_deref());
             match part.status {
                 GatePartStatus::NotRun => {
                     if due_runnable.is_empty() {
@@ -726,6 +727,21 @@ pub fn check_registry(gates: &GateRegistry, controls: &Controls) -> RegistryChec
                             }
                         }
                     }
+                }
+                GatePartStatus::Blocked
+                    if due_runnable.is_empty()
+                        && due_obligation.is_empty()
+                        && claim_block.is_some() =>
+                {
+                    // N40-10's fail-closed state for an unconfirmed claim reading: nothing was
+                    // measured and the part cannot pass, so, like `not-run` under BD-025, it is listed
+                    // as not eligible instead of failing the structural half of INV-GAUNT-02.
+                    let bead = claim_block.unwrap_or("");
+                    not_eligible.push(NotEligiblePart {
+                        gate_id: (*gate_id).to_owned(),
+                        milestone: part.milestone.clone(),
+                        reason: format!("blocked: claim reading pending ({bead})"),
+                    });
                 }
                 _ => {
                     // Non-not-run statuses (fail, killed, blocked, no-claim, superseded):
@@ -900,6 +916,12 @@ fn push_escaped_str(out: &mut String, val: &str) {
         }
     }
     out.push('"');
+}
+
+/// The bead named by an N40-10 claim-reading block (`detail = "claim-reading: <bead>"`), if any.
+fn claim_reading_block(detail: Option<&str>) -> Option<&str> {
+    let bead = detail?.trim().strip_prefix("claim-reading:")?.trim();
+    (!bead.is_empty()).then_some(bead)
 }
 
 fn expect_states_observable(expect: &str) -> bool {

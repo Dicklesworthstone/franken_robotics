@@ -391,7 +391,7 @@ try {
     meal.portions.soup + meal.portions.pasta + meal.portions.broccoli;
   const start = performance.now();
   let heatAdvances = 0, advancedSeconds = 0;
-  type CommittedPair = {tick: number; shapes: number[]; gapM: number; trialGapM: number};
+  type CommittedPair = {tick: number; shapes: number[]; gapM: number; trialGapM: number; pose: unknown};
   const stops = new Map<string, {
     robot: string; links: string[]; firstTick: number; lastTick: number;
     minGapM: number; closestCommitted: CommittedPair | null;
@@ -580,7 +580,10 @@ try {
         assert(Number.isSafeInteger(aShape) && aShape >= 0 && Number.isSafeInteger(bShape) && bShape >= 0);
         if (!stop.closestCommitted || committedGapM < stop.closestCommitted.gapM) {
           const shapes = links[0] === a ? [aShape, bShape] : [bShape, aShape];
-          stop.closestCommitted = {tick: last.tick, shapes, gapM: committedGapM, trialGapM};
+          // The first blocked proposal can precede the tightest accepted stance by several ticks.
+          const pose = last.stoppedPoses?.[robot];
+          assert(pose?.root && pose.joints, `Missing committed pose for ${robot} at tick ${last.tick}`);
+          stop.closestCommitted = {tick: last.tick, shapes, gapM: committedGapM, trialGapM, pose};
         }
       }
       stops.set(key, stop);

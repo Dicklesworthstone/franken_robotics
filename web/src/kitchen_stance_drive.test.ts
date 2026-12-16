@@ -543,7 +543,12 @@ test("G1 clears the pelvis motor cover while turning away from the stockpot", ()
   rig.dispose();
 });
 
-test.each([30, 32])("G1 clears its captured soup-water yield hip-cover contact and walks to the goal at %i Hz (frob-p3gch)", hz => {
+test.each([30, 32])("G1 clears its captured soup-water yield hip-cover contact and walks to the goal at %i Hz (frob-p3gch)",
+  hz => replayHipYield(hz, false));
+test.each([30, 32])("G1 can yield and leave a reconstructed 3.19 nm hip-cover gap at %i Hz (frob-p3gch)",
+  hz => replayHipYield(hz, true));
+
+function replayHipYield(hz: number, nearTouch: boolean) {
   // Verbatim trained-final/browser.log tick 6568 captured G1 state on soup-water yield:
   // left.hip.roll solid 0 met base solid 0 at gap +2.185 µm, 1.348 m from goal [13.751, 7.583].
   const dt = 1 / hz;
@@ -584,11 +589,30 @@ test.each([30, 32])("G1 clears its captured soup-water yield hip-cover contact a
     return {links, root, soles: rig.soles!.reading!, hipGap};
   };
 
-  const initial = readPose(snap0, 0);
+  let initial = readPose(snap0, 0);
   expect(initial.hipGap).toBeCloseTo(2.1854776875e-6, 10);
+  // Tick 6572 recorded the minimum committed gap but no second pose.
+  // Reconstruct only that clearance by rolling the captured hip inward.
+  const roll = "left.hip.roll", angles = {...tick6568.angles!};
+  if (nearTouch) {
+    const target = 3.188743369733513e-9;
+    let clear = angles[roll]!, closed = clear - .015;
+    const probe = structuredClone(snap0);
+    for (let i = 0; i < 32; i++) {
+      const mid = (clear + closed) / 2;
+      probe.robots[0]!.joints.leg_angles_rad = {...angles, [roll]: mid};
+      if (readPose(probe, -1).hipGap > target) clear = mid;
+      else closed = mid;
+    }
+    angles[roll] = clear;
+    g1.joints.leg_angles_rad = {...angles};
+    initial = readPose(fleet.snapshot(), 0);
+    expect(initial.hipGap).toBeGreaterThan(0);
+    expect(initial.hipGap).toBeCloseTo(target, 11);
+  }
   // Negative control: stepping left.hip.roll further inward from the captured stance stops at TOI 0 on base.
   const inwardSnap = structuredClone(snap0);
-  inwardSnap.robots[0]!.joints.leg_angles_rad = {...tick6568.angles, "left.hip.roll": tick6568.angles!["left.hip.roll"]! - 0.015};
+  inwardSnap.robots[0]!.joints.leg_angles_rad = {...angles, [roll]: angles[roll]! - .015};
   const inward = readPose(inwardSnap, 1);
   expect(inward.hipGap).toBeLessThan(0);
   world.setAgentPose("g1-01", initial.root, initial.links);
@@ -613,7 +637,7 @@ test.each([30, 32])("G1 clears its captured soup-water yield hip-cover contact a
 
   // Phase 1: metered hold/yield at captured pose opens left.hip.roll/base clearance cleanly.
   fleet.setTaskPath("g1-01", [[tick6568.x, tick6568.y, 0]], "Yield to quad-arm-01");
-  let pkt = snap0, prevAngles = {...tick6568.angles!};
+  let pkt = fleet.snapshot(), prevAngles = angles;
   for (let i = 1; i <= 10; i++) {
     pkt = fleet.step(dt, noPrediction);
     const cur = readPose(pkt, i), ang = pkt.robots[0]!.joints.leg_angles_rad!;
@@ -650,7 +674,7 @@ test.each([30, 32])("G1 clears its captured soup-water yield hip-cover contact a
   expect(maxUrdfErr).toBeLessThan(1e-8);
   expect(maxRate).toBeLessThanOrEqual(1.000001);
   cad.sync([], "", null, false);
-});
+}
 
 test("G1 can step clear of the recorded knee-cap contact and still rejects a further inward motion", () => {
   const rig = humanoidRig("g1");

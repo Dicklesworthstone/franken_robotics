@@ -8,13 +8,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use frob_conformance::control_runner::paired_lower_bound_95;
+use frob_conformance::control_runner::{
+    ControlEval, ControlRunnerConfig, evaluate_control_default, paired_lower_bound_95,
+};
 use frob_conformance::tiers::{
     Budget, ControlRunOutcome, ControlSpec, Ctx, Entry, GauntletReceipt, Measured, Milestone,
-    Outcome, RunOptions, Site, Tier, TierRunOutput, TierTable, builtins, g1::GATE,
-    read_and_verify_receipt, run_tier, stance,
+    Outcome, RunError, RunOptions, SelectError, Site, Tier, TierRunOutput, TierTable, builtins,
+    g1::GATE, read_and_verify_receipt, run_tier, stance,
 };
-use frob_core::testkit::registry::KNOWN_ANSWERS_PATH;
+use frob_core::testkit::registry::{Controls, KNOWN_ANSWERS_PATH, KnownAnswers};
+
+#[path = "support/adopted.rs"]
+mod adopted;
 
 fn scratch() -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -546,4 +551,144 @@ fn registered_stance_boundaries_and_controls() {
     let closed = run_tier(&table, &opts).unwrap();
     assert_eq!(closed.receipt.counts.known_answers.unwrap().conditional, 1);
     assert!(closed.text_summary.contains("BD-031: escape-hatch"));
+}
+
+#[test]
+fn adopted_exact_hosts_reach_milestone_receipts() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let (known, _) = KnownAnswers::load(&root).unwrap();
+    let table = adopted::extend(builtins::g1_table().unwrap()).unwrap();
+    let mut opts = RunOptions::for_scratch(root, scratch());
+    for (key, due, nc, marker) in [
+        ("KA-845", Milestone::M0, "NC-0563", "(1/2, 1/2, 0)"),
+        (
+            "KA-838",
+            Milestone::M1,
+            "NC-0573",
+            "45 strata and 324 transitions",
+        ),
+        (
+            "KA-842",
+            Milestone::M1,
+            "NC-0564",
+            "[2%, 100%]; verdict: no preference",
+        ),
+        ("KA-846", Milestone::M8, "NC-0571", "[1/10, 1]"),
+    ] {
+        opts.filter = Some(format!("ka:{key}"));
+        if due > Milestone::M0 {
+            opts.milestone = Milestone::M0;
+            assert!(matches!(
+                run_tier(&table, &opts),
+                Err(RunError::Selection(SelectError::EmptySelection { .. }))
+            ));
+        }
+        opts.milestone = due;
+        let run = run_tier(&table, &opts).unwrap();
+        let (decoded, _) = read_and_verify_receipt(&run.receipt_path).unwrap();
+        assert_eq!(decoded, run.receipt);
+        let counts = decoded.counts.known_answers.unwrap();
+        assert_eq!(
+            (
+                counts.due,
+                counts.eligible,
+                counts.passed,
+                counts.controls_missed
+            ),
+            (1, 1, 1, 0),
+            "{}",
+            run.text_summary
+        );
+        let [entry] = decoded.entries.as_slice() else {
+            panic!("expected one site on {key}")
+        };
+        assert_eq!(entry.id, format!("ka:{key}@host"));
+        assert_eq!(entry.site, Site::Host);
+        assert_eq!(entry.outcome, "pass");
+        assert!(entry.synthetic);
+        let measured = entry.measured.as_ref().unwrap();
+        let row = known.get(key).unwrap();
+        assert_eq!(measured.name, row.fixture);
+        assert_eq!(Some(measured.value.as_str()), row.truth.value.as_str());
+        assert!(measured.value.contains(marker));
+        let mut controls = decoded.controls.iter().filter(|c| c.id == nc);
+        assert_eq!(controls.next().unwrap().outcome, ControlRunOutcome::Caught);
+        assert!(controls.next().is_none());
+    }
+}
+
+#[test]
+fn calibration_host_cannot_supply_the_referee_observation() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let table = adopted::extend(builtins::g1_table().unwrap()).unwrap();
+    let mut opts = RunOptions::for_scratch(root, scratch());
+    opts.milestone = Milestone::M3;
+    opts.filter = Some("ka:KA-849".into());
+    let run = run_tier(&table, &opts).unwrap();
+    let (decoded, _) = read_and_verify_receipt(&run.receipt_path).unwrap();
+    let counts = decoded.counts.known_answers.unwrap();
+    assert_eq!((counts.due, counts.passed, counts.unbound), (1, 0, 1));
+    assert_eq!(decoded.entries.len(), 2);
+    let at = |site| decoded.entries.iter().find(|e| e.site == site).unwrap();
+    assert_eq!(at(Site::Host).outcome, "pass", "{}", run.text_summary);
+    assert!(
+        at(Site::Host)
+            .measured
+            .as_ref()
+            .unwrap()
+            .value
+            .contains("(0, −0.01, 0) m")
+    );
+    assert_eq!(at(Site::Referee).outcome, "unbound");
+    assert!(at(Site::Referee).measured.is_none());
+    assert!(
+        decoded
+            .controls
+            .iter()
+            .any(|c| c.id == "NC-0567" && c.outcome == ControlRunOutcome::Caught)
+    );
+}
+
+#[test]
+fn adopted_shortcuts_must_produce_the_registered_defect() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let (controls, _) = Controls::load(&root).unwrap();
+    let config = ControlRunnerConfig::new(root, Milestone::M8);
+    for (id, witness) in [
+        ("NC-0563", "d/dv₁=[1, 0, 0] vs [1/2, 1/2, 0]"),
+        (
+            "NC-0564",
+            "discarding 98 unresolved trials prefers candidate",
+        ),
+        ("NC-0573", "(27, 162) vs (45, 324)"),
+        ("NC-0567", "y=1/100 vs -1/100 m"),
+        ("NC-0571", "1/20 and 19/20: [true, false] vs [false, true]"),
+    ] {
+        let mut c = controls.get(id).unwrap().clone();
+        let ControlEval::Failed { observed } = evaluate_control_default(&c, &c.gate[0], &config)
+        else {
+            panic!("{id} did not catch its shortcut")
+        };
+        assert!(observed.contains(witness), "{observed}");
+        c.expect = "mismatch: unrelated shortcut".into();
+        assert!(matches!(
+            evaluate_control_default(&c, &c.gate[0], &config),
+            ControlEval::Stale { .. }
+        ));
+        c.expect.clone_from(&controls.get(id).unwrap().expect);
+        c.target.push_str("_wrong");
+        assert!(matches!(
+            evaluate_control_default(&c, &c.gate[0], &config),
+            ControlEval::Stale { .. }
+        ));
+    }
 }

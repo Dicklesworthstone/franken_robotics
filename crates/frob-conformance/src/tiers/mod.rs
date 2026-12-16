@@ -47,6 +47,7 @@
 //! };
 //! ```
 
+pub mod adopted;
 pub mod builtins;
 pub mod g1;
 pub mod receipt;

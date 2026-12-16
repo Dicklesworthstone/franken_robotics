@@ -275,6 +275,9 @@ fn compare(row: &Row, site: Site, measured: &ReceiptMeasured) -> Result<(), Stri
     if value.is_empty() || measured.threshold.trim().is_empty() {
         return Err("missing observation or threshold".into());
     }
+    if let Some(result) = super::adopted::compare(row, site, measured) {
+        return result;
+    }
     let observed = match row.truth.kind.as_str() {
         "digest" | "verdict" => {
             return if row.truth.value.as_str() == Some(value) {

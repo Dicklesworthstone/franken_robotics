@@ -15,6 +15,8 @@ use frob_conformance::tiers::{
     TableError, TierTable, builtins, runner::tier_main_with_peers, stance,
 };
 
+#[path = "support/adopted.rs"]
+mod adopted;
 #[path = "support/c01.rs"]
 pub mod c01;
 #[path = "support/c02.rs"]
@@ -37,7 +39,8 @@ fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
         .and_then(c12::extend)
         .and_then(c15::extend)
         .and_then(ka_doctrine::extend)
-        .and_then(stance::extend)?;
+        .and_then(stance::extend)
+        .and_then(adopted::extend)?;
     let g0 = builtins::g0_table()
         .and_then(c01::extend)
         .and_then(c02::extend)

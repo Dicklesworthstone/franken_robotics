@@ -1183,6 +1183,12 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
     if ctrl.target == "frob-conformance::known_answers::evaluate_row" {
         return crate::tiers::g1::plant(&config.workspace_root, &ctrl.id, &text);
     }
+    if matches!(
+        ctrl.id.as_str(),
+        "NC-0563" | "NC-0564" | "NC-0567" | "NC-0571" | "NC-0573"
+    ) {
+        return crate::tiers::adopted::plant(ctrl, &text);
+    }
     if ctrl
         .target
         .starts_with("frob-conformance::pilots::stance::")

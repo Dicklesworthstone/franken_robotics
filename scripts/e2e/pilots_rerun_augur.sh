@@ -76,11 +76,6 @@ elif op == "flip":
     data = bytearray(open(path, "rb").read())
     data[len(data) // 2] ^= 0x01
     open(path, "wb").write(data)
-elif op == "digest-check":
-    got = hashlib.sha256(open(path, "rb").read()).hexdigest()
-    if got != sys.argv[3]:
-        raise SystemExit(f"flipped-archive-byte: digest {got} != recorded {sys.argv[3]}")
-    print("digest ok")
 elif op == "extract":
     dst = sys.argv[3]
     with zipfile.ZipFile(path) as zf:
@@ -99,19 +94,10 @@ PY
 cat > "${HELPERS}/ledger.py" <<'PY'
 """receipt <ledger> <record> <digest>: the BD-043 result's receipt path on that archive digest.
 values <ledger> <record> <digest>: its observed values, one `name<TAB>value` per line.
-alter <ledger>: raise PILOT-PT-03's expected in_class_correct from 675 to 676 (plant).
-append-must-reproduce <pilots> <ledger> <record> <doc> <root>: append, exit 1 unless reproduced."""
-import subprocess, sys, tomllib
+alter <ledger>: raise PILOT-PT-03's expected in_class_correct from 675 to 676 (plant)."""
+import sys, tomllib
 
 op, ledger = sys.argv[1], sys.argv[2]
-if op == "append-must-reproduce":
-    pilots, ledger, record, doc, root = sys.argv[2:7]
-    out = subprocess.run([pilots, "append-result", record, "--result", doc, "--registry", ledger, "--root", root],
-                         capture_output=True, text=True)
-    print(out.stdout.strip())
-    if out.returncode != 0 or not out.stdout.startswith("reproduced"):
-        raise SystemExit(f"altered-expectation: {record} reads {out.stdout.strip() or out.stderr.strip()}")
-    raise SystemExit(0)
 if op == "alter":
     text = open(ledger, encoding="utf-8").read()
     old = '{ name = "in_class_correct", value = "675"'
@@ -343,30 +329,52 @@ for rec in ${RECORDS}; do
 done
 
 if [ -z "${PLANTED}" ]; then
+  # The harness counts any nonzero exit as caught. The checks therefore exit 3 only for the
+  # defect itself, with a `caught:` line naming it, and 2 for anything else (an unreadable
+  # archive, a missing or failing appender, unexpected output). Exit 2 stops this run as a
+  # harness error; only exit 3 with the exact line is recorded as caught.
+  _control_verdict() {
+    local name="$1" marker="$2"
+    case "${E2E_LAST_EXIT}" in
+      0 | 3) ;;
+      *) _e2e_harness_error "${name}: check exited ${E2E_LAST_EXIT}: $(tail -n 1 "${E2E_LAST_STDOUT}" 2>/dev/null)" ;;
+    esac
+    CONTROL_VERDICT="missed"
+    if [ "${E2E_LAST_EXIT}" = "3" ] && grep -qF "${marker}" "${E2E_LAST_STDOUT}"; then
+      CONTROL_VERDICT="caught"
+    fi
+  }
+
   # Inline control 1: one flipped byte in a scratch copy of the archive fails the digest step.
   FLIPPED_ZIP="${SCRATCH}/archives/flipped_${WORK_REV}.zip"
   cp "${WORK_ZIP}" "${FLIPPED_ZIP}"
   python3 -B -I "${HELPERS}/archive.py" flip "${FLIPPED_ZIP}"
   e2e_expect_caught "plant_flipped_archive_byte" --gate "GATE-GAUNT-08" -- \
-    python3 -B -I "${HELPERS}/archive.py" digest-check "${FLIPPED_ZIP}" "${WORK_SHA}"
-  e2e_assert_eq "plant_flipped_archive_byte_exit" "$([ "${E2E_LAST_EXIT}" != "0" ] && echo caught || echo missed)" "caught" --gate "GATE-GAUNT-08"
+    python3 -B "${TOOL}" digest-check "${FLIPPED_ZIP}" "${WORK_SHA}"
+  _control_verdict "plant_flipped_archive_byte" "caught: digest "
+  e2e_assert_eq "plant_flipped_archive_byte_verdict" "${CONTROL_VERDICT}" "caught" --gate "GATE-GAUNT-08"
 
-  # Inline control 2: PILOT-PT-03's expected in_class_correct raised to 676 makes the row differ.
+  # Inline control 2: PILOT-PT-03's expected in_class_correct raised to 676 makes the
+  # appended result differ on exactly that field.
   ALTERED_DIR="${SCRATCH}/ledger_altered"
   mkdir -p "${ALTERED_DIR}"
   cp "${LEDGER}" "${ALTERED_DIR}/pilots.toml"
   python3 -B -I "${HELPERS}/ledger.py" alter "${ALTERED_DIR}/pilots.toml"
   ALTERED_DOC="${SCRATCH}/results/$(printf '%s' "${REVS}" | awk '{print $1}' | cut -d: -f1)/PILOT-PT-03.json"
   e2e_expect_caught "plant_altered_expectation" --gate "GATE-GAUNT-08" -- \
-    python3 -B -I "${HELPERS}/ledger.py" append-must-reproduce "${PILOTS}" "${ALTERED_DIR}/pilots.toml" \
-    PILOT-PT-03 "${ALTERED_DOC}" "${E2E_REPO_ROOT}"
-  e2e_assert_eq "plant_altered_expectation_exit" "$([ "${E2E_LAST_EXIT}" != "0" ] && echo caught || echo missed)" "caught" --gate "GATE-GAUNT-08"
+    python3 -B "${TOOL}" append-check --pilots "${PILOTS}" --registry "${ALTERED_DIR}/pilots.toml" \
+    --root "${E2E_REPO_ROOT}" --record PILOT-PT-03 --result "${ALTERED_DOC}" --field in_class_correct
+  _control_verdict "plant_altered_expectation" "caught: PILOT-PT-03 differs (in_class_correct (exact): expected \`676\`, observed \`675\`"
+  e2e_assert_eq "plant_altered_expectation_verdict" "${CONTROL_VERDICT}" "caught" --gate "GATE-GAUNT-08"
 fi
 
 # ---------------------------------------------------------------------------
 # Step 9: the Rust suite against the recorded results.
 # ---------------------------------------------------------------------------
 e2e_step "step9_rust_suite" "cargo test -p frob-conformance --test pilots_rerun"
+# The control checks themselves: caught, clean, and unavailable cases (build-free).
+e2e_cmd --name "control_check_unit_tests" -- python3 -B "${E2E_REPO_ROOT}/tools/pilots/test_augur_rerun.py"
+e2e_assert_eq "control_check_unit_tests_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-08"
 if [ -z "${PLANTED}" ]; then
   e2e_cmd --name "cargo_test_pilots_rerun" -- \
     env "CARGO_TARGET_DIR=${CARGO_DIR}" cargo test --manifest-path "${MANIFEST}" -j 2 -p frob-conformance --test pilots_rerun

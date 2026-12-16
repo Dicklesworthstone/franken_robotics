@@ -13,6 +13,14 @@ Usage:
   python3 -B tools/pilots/augur_rerun.py results --observed DIR/<label>/observed.json \
       --registry crates/frob-conformance/registry/pilots.toml --revision REV --digest SHA256 \
       [--cited] --commit SHA --date YYYY-MM-DD --fingerprint TEXT --load TEXT --out DIR
+  python3 -B tools/pilots/augur_rerun.py compare --observed FILE --registry FILE
+  python3 -B tools/pilots/augur_rerun.py digest-check ARCHIVE SHA256
+  python3 -B tools/pilots/augur_rerun.py append-check --pilots BIN --registry FILE --root DIR \
+      --record ID --result FILE --field NAME
+
+The two checks exit 0 when no defect is seen, 3 when the defect is caught (with a
+`caught:` line), and 2 on a harness error (unreadable archive, missing or failing
+appender, unexpected output), which a control must never count as caught.
 
 Output, per revision label (`a635b91`, `wt`):
   <out>/<label>/observed.json   records, suite exit codes, runs, bundle receipt digests
@@ -532,6 +540,52 @@ def compare(args: argparse.Namespace) -> int:
     return 0
 
 
+# Exit codes of the two control checks. A caught defect has its own code and an exact
+# marker line, so that a missing file, a missing executable or a crash (CLEAN never,
+# HARNESS always) is never read as a caught defect.
+CLEAN, CAUGHT, HARNESS = 0, 3, 2
+
+
+def digest_check(args: argparse.Namespace) -> int:
+    """CAUGHT when the archive's SHA-256 differs from the recorded digest; HARNESS when the
+    archive cannot be read."""
+    try:
+        got = hashlib.sha256(args.archive.read_bytes()).hexdigest()
+    except OSError as e:
+        print(f"harness error: cannot read {args.archive}: {e}")
+        return HARNESS
+    if got == args.sha256:
+        print("digest matches the recorded pair")
+        return CLEAN
+    print(f"caught: digest {got} != recorded {args.sha256}")
+    return CAUGHT
+
+
+def append_check(args: argparse.Namespace) -> int:
+    """Append one result document to a (scratch) ledger. CAUGHT when the ledger derives
+    `differs` naming `--field`; CLEAN when it derives `reproduced`; HARNESS when the
+    appender cannot run, fails, or prints anything else."""
+    argv = [str(args.pilots), "append-result", args.record, "--result", str(args.result),
+            "--registry", str(args.registry), "--root", str(args.root)]
+    try:
+        out = subprocess.run(argv, capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"harness error: cannot run {args.pilots}: {e}")
+        return HARNESS
+    line = out.stdout.strip().splitlines()[-1] if out.stdout.strip() else ""
+    if out.returncode != 0:
+        print(f"harness error: append-result exited {out.returncode}: {out.stderr.strip()[-400:]}")
+        return HARNESS
+    if line == "reproduced" or line.startswith("reproduced ("):
+        print(f"not caught: {args.record} reads {line}")
+        return CLEAN
+    if line.startswith("differs (") and f"{args.field} (" in line:
+        print(f"caught: {args.record} {line}")
+        return CAUGHT
+    print(f"harness error: unexpected append-result output {line!r}")
+    return HARNESS
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="mode", required=True)
@@ -554,11 +608,25 @@ def main() -> int:
     cmp_p = sub.add_parser("compare", help="list each expected value with its observed value")
     cmp_p.add_argument("--observed", type=Path, required=True)
     cmp_p.add_argument("--registry", type=Path, required=True)
+    dig_p = sub.add_parser("digest-check", help="exit 3 when an archive's SHA-256 differs from the record")
+    dig_p.add_argument("archive", type=Path)
+    dig_p.add_argument("sha256")
+    app_p = sub.add_parser("append-check", help="exit 3 when an appended result reads differs on --field")
+    app_p.add_argument("--pilots", type=Path, required=True)
+    app_p.add_argument("--registry", type=Path, required=True)
+    app_p.add_argument("--root", type=Path, required=True)
+    app_p.add_argument("--record", required=True)
+    app_p.add_argument("--result", type=Path, required=True)
+    app_p.add_argument("--field", required=True)
     args = ap.parse_args()
     if args.mode == "results":
         return write_results(args)
     if args.mode == "compare":
         return compare(args)
+    if args.mode == "digest-check":
+        return digest_check(args)
+    if args.mode == "append-check":
+        return append_check(args)
     env = {
         "python": platform.python_version(),
         "platform": f"{platform.system()}-{platform.machine()}",

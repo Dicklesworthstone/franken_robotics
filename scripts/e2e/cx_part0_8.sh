@@ -8,9 +8,9 @@
 #                      10 named unit tests and all 15 CX-001..CX-015 registry bindings.
 #   2. controls-run    Seed an isolated scratch copy twice (verifying D0 idempotency),
 #                      run every built M0 control against clean vs planted input/mutant,
-#                      log each obligation (CX-001, CX-003, CX-012, CX-013) with its
-#                      supplier and owing bead, and log later-milestone controls honestly
-#                      as `not yet` (neither run nor counted as caught).
+#                      log each remaining obligation (derived from pilots.toml + CX-012)
+#                      with its supplier and owing bead, and log later-milestone controls
+#                      honestly as `not yet` (neither run nor counted as caught).
 #   3. self-control    Verify N00-CX's own negative control (PO-GAUNT-03): stripping all
 #                      resolvable gates from CX-007 is caught as a `rule-without-gate`
 #                      finding in `seed_findings.toml` (never silently dropped).
@@ -81,6 +81,7 @@ export FROB_TEST_SEED="${E2E_SEED}"
 CARGO_CONF=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 --config profile.dev.debug=0 --config profile.test.debug=0 -p frob-conformance)
 CX_LIVE="${E2E_REPO_ROOT}/crates/frob-conformance/registry/counterexamples.toml"
 CONTROLS_LIVE="${E2E_REPO_ROOT}/crates/frob-conformance/registry/controls.toml"
+PILOTS_LIVE="${E2E_REPO_ROOT}/crates/frob-conformance/registry/pilots.toml"
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] bead=N00-CX seed=%s gate=GATE-GAUNT-01\n' "${E2E_SEED}"
@@ -176,10 +177,32 @@ while IFS= read -r _line; do
   esac
 done < "${_ctrl_out}"
 
+_expected_obligations="$(python3 -B - "${CX_LIVE}" "${PILOTS_LIVE}" <<'PY'
+import pathlib, re, sys, tomllib
+
+cx_doc = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+pilots_doc = tomllib.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
+pilots = {p["id"]: p for p in pilots_doc.get("pilot", [])}
+by_id = {r["id"]: r for r in cx_doc.get("cx", [])}
+obl = 0
+for i in range(1, 16):
+    cid = f"CX-{i:03d}"
+    row = by_id[cid]
+    if not row["numeric"] and not row.get("case_supplied_by", "").strip():
+        obl += 1
+    elif row["label"].startswith("FACT "):
+        pids = re.findall(r"PILOT-[A-Z0-9-]+", row["label"])
+        if not pids or not all(pilots.get(p, {}).get("status") == "reproduced" for p in pids):
+            obl += 1
+print(obl)
+PY
+)"
+_expected_not_yet=$((16 - 7 - _expected_obligations))
+
 e2e_metric "controls_run" "${_controls_run}" "controls" "==" "7" --gate "GATE-GAUNT-01"
 e2e_metric "controls_caught" "${_controls_caught}" "controls" "==" "7" --gate "GATE-GAUNT-01"
-e2e_metric "controls_not_yet" "${_controls_not_yet}" "controls" "==" "5" --gate "GATE-GAUNT-01"
-e2e_metric "controls_obligations" "${_controls_obligations}" "controls" "==" "4" --gate "GATE-GAUNT-01"
+e2e_metric "controls_not_yet" "${_controls_not_yet}" "controls" "==" "${_expected_not_yet}" --gate "GATE-GAUNT-01"
+e2e_metric "controls_obligations" "${_controls_obligations}" "controls" "==" "${_expected_obligations}" --gate "GATE-GAUNT-01"
 
 # ---------------------------------------------------------------------------
 # Step 3: self-control — N00-CX negative control (CX-007 without a gate)

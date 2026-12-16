@@ -10,6 +10,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd -P)"
 E2E_SCRIPT="${REPO_ROOT}/scripts/e2e/cx_part0_8.sh"
 CX_TOML="${REPO_ROOT}/crates/frob-conformance/registry/counterexamples.toml"
 CX_MD="${REPO_ROOT}/docs/registers/COUNTEREXAMPLES.md"
+PILOTS_TOML="${REPO_ROOT}/crates/frob-conformance/registry/pilots.toml"
 TEST_RS="${REPO_ROOT}/crates/frob-conformance/tests/cx_part0_8.rs"
 
 PASS=0
@@ -92,12 +93,15 @@ check "source_kv_field_helper" /bin/bash -c "
 "
 
 # 5. Registry structural validation for CX-001..CX-015 & byte-exact COUNTEREXAMPLES.md parity
-check "cx_001_to_015_registry_and_printout" python3 -B - "${CX_TOML}" "${CX_MD}" <<'PY'
-import pathlib, sys, tomllib
+check "cx_001_to_015_registry_and_printout" python3 -B - "${CX_TOML}" "${CX_MD}" "${PILOTS_TOML}" <<'PY'
+import pathlib, re, sys, tomllib
 
 toml_path = pathlib.Path(sys.argv[1])
 md_path = pathlib.Path(sys.argv[2])
+pilots_path = pathlib.Path(sys.argv[3])
 doc = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+pilots_doc = tomllib.loads(pilots_path.read_text(encoding="utf-8"))
+pilots = {p["id"]: p for p in pilots_doc.get("pilot", [])}
 assert doc.get("schema") == "frob.gauntlet.counterexamples/1"
 
 by_id = {row["id"]: row for row in doc["cx"]}
@@ -116,7 +120,13 @@ for cid in expected_ids:
         assert row["numeric"] is True, f"{cid} numeric must be true"
     if cid in ("CX-001", "CX-003", "CX-013"):
         assert row["label"].startswith("FACT "), f"{cid} must be FACT"
-        assert row.get("rerun") is False, f"{cid} rerun must be false"
+        pids = re.findall(r"PILOT-[A-Z0-9-]+", row["label"])
+        assert pids, f"{cid} FACT label must cite PILOT-*"
+        exp_rerun = all(pilots.get(p, {}).get("status") == "reproduced" for p in pids)
+        assert row.get("rerun") is exp_rerun, f"{cid} rerun must be {exp_rerun} (pilots {pids})"
+        assert bool(row.get("rerun_receipt", "").strip()) is exp_rerun, (
+            f"{cid} rerun_receipt presence must match rerun={exp_rerun}"
+        )
     else:
         assert row["label"] == "DESIGN", f"{cid} must be DESIGN"
         assert "rerun" not in row, f"{cid} DESIGN must not set rerun"

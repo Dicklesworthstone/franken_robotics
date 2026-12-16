@@ -33,9 +33,10 @@ use frob_conformance::controls::{
     CONTROLS_PATH, ControlReason, check_registry, load_and_validate, serialize_controls_file,
 };
 use frob_conformance::counterexamples::{
-    CxValidationOptions, JoinOptions, RULE_GATES_PATH, SEED_FINDINGS_PATH, SEED_MAP_PATH,
-    SeedFindingKind, SeedFindings, THESIS_FIXTURES, join_tree, seed_tree,
-    serialize_counterexamples_file, validate as validate_cx,
+    CERTIFIERS_PATH, CxValidationOptions, JoinOptions, RULE_GATES_PATH, SAFETY_CATALOGUE_PATH,
+    SEED_FINDINGS_PATH, SEED_MAP_PATH, SeedFindingKind, SeedFindings, THESIS_FIXTURES,
+    extract_pilot_ids, is_cx_obligation, join_tree, seed_tree, serialize_counterexamples_file,
+    validate as validate_cx,
 };
 use frob_conformance::doctrine::DoctrineReason;
 use frob_conformance::doctrine::d10::{SpeedFactor, check_factor_work_sets};
@@ -44,6 +45,9 @@ use frob_conformance::exit::close_audit::{
     CloseAuditOptions, ReceiptControlOutcome, ReceiptRecord, TestCatalog, audit_export_str,
 };
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
+use frob_conformance::pilots::{
+    PilotRegister, RerunStatus, load_register as load_pilots, rerun_status_in,
+};
 use frob_conformance::reasons::HarnessReason;
 use frob_conformance::thesis::calc::{
     CODE_CLAIM_EXCEEDS_CEILING, CODE_COMPOSE_REMOVED_WORK, Lever, MissionTime, RmtOutcome, Speedup,
@@ -73,7 +77,39 @@ const PART0_8_IDS: [&str; 15] = [
     "CX-010", "CX-011", "CX-012", "CX-013", "CX-014", "CX-015",
 ];
 
-const OBLIGATION_IDS: [&str; 4] = ["CX-001", "CX-003", "CX-012", "CX-013"];
+fn expected_fact_rerun(row: &Counterexample, pilots: &PilotRegister, root: &Path) -> bool {
+    let pilot_ids = extract_pilot_ids(&row.label);
+    assert!(
+        !pilot_ids.is_empty(),
+        "FACT row {} must cite at least one PILOT-… identifier in label `{}`",
+        row.id,
+        row.label
+    );
+    pilot_ids.iter().all(|pid| {
+        rerun_status_in(pilots, pid, Some(root), None).unwrap_or(RerunStatus::NotRun)
+            == RerunStatus::Reproduced
+    })
+}
+
+fn expected_control_state(
+    row: &Counterexample,
+    pilots: &PilotRegister,
+    root: &Path,
+) -> ControlState {
+    if row.id == "CX-012" {
+        if !row.numeric && row.case_supplied_by.trim().is_empty() {
+            return ControlState::Obligation;
+        }
+        return ControlState::Runnable;
+    }
+    if matches!(row.id.as_str(), "CX-001" | "CX-003" | "CX-013") {
+        if expected_fact_rerun(row, pilots, root) {
+            return ControlState::Runnable;
+        }
+        return ControlState::Obligation;
+    }
+    ControlState::Runnable
+}
 
 fn real_workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -140,6 +176,8 @@ fn copy_registry_tree(src: &Path, dst: &Path, include_allocations: bool) {
         "registries/decisions.toml",
         "registries/refusals.toml",
         "registries/invariants.toml",
+        CERTIFIERS_PATH,
+        SAFETY_CATALOGUE_PATH,
         COUNTEREXAMPLES_PATH,
         KNOWN_ANSWERS_PATH,
         CONTROLS_PATH,
@@ -148,6 +186,8 @@ fn copy_registry_tree(src: &Path, dst: &Path, include_allocations: bool) {
         SEED_FINDINGS_PATH,
         "crates/frob-conformance/registry/relations.toml",
         "crates/frob-conformance/registry/pilots.toml",
+        "crates/frob-conformance/registry/certifiers.toml",
+        "crates/frob-conformance/registry/safety.toml",
         "crates/frob-conformance/registry/constructions.toml",
         "crates/frob-conformance/registry/bets.toml",
         "crates/frob-conformance/registry/obligations.toml",
@@ -437,6 +477,7 @@ fn catalogue_has_cx_001_to_015() {
 
     // Every entry CX-001..CX-015 exists in order with plan_case = "numbers" and valid planting beads.
     let idmap = fs::read_to_string(ws.join(IDMAP_PATH)).expect("read idmap.json");
+    let pilots = load_pilots(&ws).expect("load live pilots.toml");
     let rows = part0_8_rows(&cxs);
     assert_eq!(rows.len(), 15);
     for (idx, row) in rows.iter().enumerate() {
@@ -468,7 +509,19 @@ fn catalogue_has_cx_001_to_015() {
         }
         if matches!(row.id.as_str(), "CX-001" | "CX-003" | "CX-013") {
             assert!(row.label.starts_with("FACT "), "{} must be FACT", row.id);
-            assert_eq!(row.rerun, Some(false), "{} rerun must be false", row.id);
+            let exp_rerun = expected_fact_rerun(row, &pilots, &ws);
+            assert_eq!(
+                row.rerun,
+                Some(exp_rerun),
+                "{} rerun must agree with pilots.toml (expected {exp_rerun})",
+                row.id
+            );
+            assert_eq!(
+                !row.rerun_receipt.trim().is_empty(),
+                exp_rerun,
+                "{} rerun_receipt presence must match rerun={exp_rerun}",
+                row.id
+            );
         } else {
             assert_eq!(row.label, "DESIGN", "{} must be DESIGN", row.id);
             assert_eq!(row.rerun, None, "{} DESIGN must not set rerun", row.id);
@@ -584,9 +637,18 @@ fn every_registered_cx_has_a_control() {
         .unwrap_or_else(|errs| panic!("BD-025 rejected seeded controls: {errs:?}"));
 
     // Every one of CX-001..CX-015 has at least one seeded control (16 total; CX-007 has 2 plants).
+    let (live_cxs, _) = Counterexamples::load(&ws).expect("load live counterexamples.toml");
+    let pilots = load_pilots(&ws).expect("load live pilots.toml");
     let mut total_part0_8_controls = 0usize;
     let mut cx012_ctrl = None;
     for id in PART0_8_IDS {
+        let row = live_cxs.get(id).expect("Part 0-8 row present");
+        let exp_state = expected_control_state(row, &pilots, &ws);
+        assert_eq!(
+            is_cx_obligation(row),
+            exp_state == ControlState::Obligation,
+            "{id} obligation predicate must agree with pilots.toml"
+        );
         let matched: Vec<_> = validated.all().iter().filter(|c| c.seed == id).collect();
         let expected_count = if id == "CX-007" { 2 } else { 1 };
         assert_eq!(matched.len(), expected_count, "{id} seeded control count");
@@ -600,21 +662,11 @@ fn every_registered_cx_has_a_control() {
             for gid in &c.gate {
                 assert!(gates.get(gid).is_some(), "{id} unknown gate `{gid}`");
             }
-            if OBLIGATION_IDS.contains(&id) {
-                assert_eq!(
-                    c.state,
-                    ControlState::Obligation,
-                    "{id} ({}) must be seeded as obligation",
-                    c.id
-                );
-            } else {
-                assert_eq!(
-                    c.state,
-                    ControlState::Runnable,
-                    "{id} ({}) must be seeded as runnable",
-                    c.id
-                );
-            }
+            assert_eq!(
+                c.state, exp_state,
+                "{id} ({}) seeded control state must match pilots.toml",
+                c.id
+            );
         }
         if id == "CX-012" {
             cx012_ctrl = Some(matched[0].clone());
@@ -1192,8 +1244,11 @@ fn cx_001_shared_work_ceiling_and_pilot_obligation() {
 
     let ws = real_workspace_root();
     let (cxs, _) = Counterexamples::load(&ws).expect("load cxs");
+    let pilots = load_pilots(&ws).expect("load pilots");
     let row = cxs.get("CX-001").expect("CX-001");
-    assert_eq!(row.rerun, Some(false));
+    let exp_rerun = expected_fact_rerun(row, &pilots, &ws);
+    assert_eq!(row.rerun, Some(exp_rerun));
+    assert_eq!(!row.rerun_receipt.trim().is_empty(), exp_rerun);
     assert!(row.rule_ids.iter().any(|r| r == "GATE-TENFOLD-09"));
     assert!(row.rule_ids.iter().any(|r| r == "FROB-REF-866"));
 }
@@ -1228,8 +1283,11 @@ fn cx_002_tracker_hygiene_catches_87_closures_in_12s() {
 fn cx_003_draft_rule_power_and_tenfold_03() {
     let ws = real_workspace_root();
     let (cxs, _) = Counterexamples::load(&ws).expect("load cxs");
+    let pilots = load_pilots(&ws).expect("load pilots");
     let row = cxs.get("CX-003").expect("CX-003");
-    assert_eq!(row.rerun, Some(false));
+    let exp_rerun = expected_fact_rerun(row, &pilots, &ws);
+    assert_eq!(row.rerun, Some(exp_rerun));
+    assert_eq!(!row.rerun_receipt.trim().is_empty(), exp_rerun);
     assert!(row.label.contains("PILOT-PT-14"));
     assert!(row.rule_ids.iter().any(|r| r == "BET-13"));
     assert!(row.rule_ids.iter().any(|r| r == "GATE-TENFOLD-03"));
@@ -1454,8 +1512,11 @@ fn cx_012_preslip_aliasing_obligation() {
 fn cx_013_omitted_law_pilot_obligation() {
     let ws = real_workspace_root();
     let (cxs, _) = Counterexamples::load(&ws).expect("load cxs");
+    let pilots = load_pilots(&ws).expect("load pilots");
     let row = cxs.get("CX-013").expect("CX-013");
-    assert_eq!(row.rerun, Some(false));
+    let exp_rerun = expected_fact_rerun(row, &pilots, &ws);
+    assert_eq!(row.rerun, Some(exp_rerun));
+    assert_eq!(!row.rerun_receipt.trim().is_empty(), exp_rerun);
     assert!(row.label.contains("PILOT-PT-03"));
     assert_eq!(row.control_kind, ControlKind::PlantedWorld);
     assert!(row.rule_ids.iter().any(|r| r == "BET-28"));
@@ -1788,10 +1849,14 @@ fn e2e_part0_8_controls() {
                 _ => {
                     not_yet_count += 1;
                     let (mech, ms) = match id {
+                        "CX-001" => ("BD-354/N00-17", "M0"),
+                        "CX-003" => ("N38a-11", "M3"),
                         "CX-008" => ("N00-19", "M3"),
                         "CX-009" => ("BET-27", "M4"),
                         "CX-010" => ("BET-20", "M3"),
                         "CX-011" => ("BET-31", "M3"),
+                        "CX-012" => ("N22c-27/BET-25", "M4"),
+                        "CX-013" => ("BET-28", "M5"),
                         "CX-015" => ("N00-27/BET-19", "M1"),
                         _ => ("unknown", "M1"),
                     };
@@ -1834,10 +1899,17 @@ fn e2e_part0_8_controls() {
         self_caught,
         "N00-CX self control cx007-no-gate must be caught"
     );
+    let (live_cxs, _) = Counterexamples::load(&ws).expect("load live cxs for counts");
+    let pilots = load_pilots(&ws).expect("load live pilots for counts");
+    let expected_obligations = part0_8_rows(&live_cxs)
+        .iter()
+        .filter(|row| expected_control_state(row, &pilots, &ws) == ControlState::Obligation)
+        .count();
     assert_eq!(run_count, 7);
     assert_eq!(caught_count, 7);
-    assert_eq!(not_yet_count, 5);
-    assert_eq!(obligation_count, 4);
+    assert_eq!(obligation_count, expected_obligations);
+    assert_eq!(not_yet_count, 16 - run_count - obligation_count);
+    assert_eq!(run_count + not_yet_count + obligation_count, 16);
     println!(
         "CX_SUMMARY entries=15 controls=16 run={run_count} caught={caught_count} not_yet={not_yet_count} obligations={obligation_count} findings=0"
     );

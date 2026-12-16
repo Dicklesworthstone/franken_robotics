@@ -2781,6 +2781,8 @@ test.each([30, 32])("Optimus lifts the pasta pan with both pads seated through d
   const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
   const {id} = robot, dt = 1 / hz;
   controller.robots = [robot];
+  // Start empty on the turning apron. The workcell owns the approach,
+  // hand closure, full hotel lift and first loaded stride.
   robot.pose = {t: [13.23554, 8.633, 0], q: [0, 0, 0, 1]};
   robot.yaw_rad = 0;
   controller.useWorldPhysics(new DelayedWorldPhysics(new WorldFleet(bindings, worldRobotModels(), fixtures), 1));
@@ -2790,40 +2792,58 @@ test.each([30, 32])("Optimus lifts the pasta pan with both pads seated through d
     batch.completed.add("return-veg-tray");
     batch.assignments.set(id, {id: "pasta-pass", worker: id, station: "pasta", phase: "collect", progress: 0});
     localProps.update(batch);
-    const hotel = localProps.cargo.get("pasta-pan")!, at = new Vector3();
-    const start = hotel.getWorldPosition(at).clone();
+    const hotel = localProps.cargo.get("pasta-pan")!, bounds = new Box3();
+    const grate = controller.map.static_aabbs.find(b => b.id === stations.pasta.fixture)!;
     const range = "fx_" + stations.pasta.fixture.replaceAll("-", "_");
-    let minGap = Infinity, maxTilt = 0;
-    let packet = controller.snapshot(), held = 0, stalled = 0;
+    let minGap = Infinity, maxTilt = 0, held = 0, moving = 0;
+    const hand = new Vector3(), wrist = new Quaternion(), relative = new Quaternion();
+    let pickup: Quaternion | undefined;
+    let supported = false, clipped = false, start: Vec3 | undefined, dockX = 0;
+    let packet = controller.snapshot();
     cadFleet.sync(packet.robots, id, null, false);
     for (let i = 0; i < 28 * hz; i++) {
       cell.beforeStep(dt, packet);
       packet = controller.step(dt, idleCamera);
       cell.afterStep(packet);
       const step = contacts.last!.agents.get(id)!;
-      if (i % (hz*3) === 0 && !held) console.log('lift approach', i, cell.snapshot()!.assignments.find(x => x.worker === id)?.gripErrorM, JSON.stringify(step.contacts[0]));
-      if (!held && i === 18 * hz) break;
-      if (step.carried["pasta-pan"] && (held % 12 === 0 || held < 8 || (step.fraction === 0 && stalled === 0))) {
-        if (!held) console.log("lift pose", JSON.stringify(cadFleet.saveWorkGrip(id)), JSON.stringify(cell["withdrawals"].get(id)?.liftAttitude));
-        const p = contacts.grasp.pinchWitnesses(id, "pasta-pan", cadFleet, .02);
-        console.log("lift", hz, i, step.fraction.toFixed(2), robot.pose.t[0].toFixed(3), hotel.getWorldPosition(at).sub(start).toArray().map(x=>Math.round(x*1000)),
-          p?.index.gap_m.toFixed(6), p?.thumb.gap_m.toFixed(6),cell["withdrawals"].get(id)?.index, JSON.stringify(step.contacts[0]));
+      const load = step.carried["pasta-pan"];
+      if (!load) {
+        expect(held).toBe(0);
+        supported ||= contacts.supportsResting("pasta-pan", stations.pasta.fixture);
+        continue;
       }
-      if (!step.carried["pasta-pan"]) continue;
-      const {p, q} = step.carried["pasta-pan"];
+      const {p, q} = load;
+      if (!start) {
+        expect(supported).toBe(true);
+        start = p;
+        dockX = robot.pose.t[0];
+      }
+      expect(batch.lots["pasta-pan"].holder).toBe(id);
+      expect(batch.lots["pasta-pan"].kg).toBeCloseTo(1.790408291, 8);
+      expect(contacts.grasp.opposedPinch(id, "pasta-pan", cadFleet)).toBe(true);
+      expect(cadFleet.readToolFrame(id, hand, wrist)).toBe(true);
+      relative.set(q[0], q[2], -q[1], q[3]).premultiply(wrist.invert());
+      pickup ??= relative.clone();
+      expect(relative.angleTo(pickup)).toBeLessThan(.035);
+      // The forearm clips the wrist on the way up. The next frame must
+      // keep the very same bar between the two pads after the refit.
+      clipped ||= step.fraction > 0 && step.fraction < 1 && step.contacts.some(c =>
+        c.a.agent === id && c.b.agent === id && !c.compliant);
       maxTilt = Math.max(maxTilt, 2 * Math.asin(Math.hypot(q[0], q[1])));
-      if (Math.hypot(p[0] - start.x, p[1] + start.z) >= .015) {
+      if (Math.max(Math.abs(robot.pose.t[0] - dockX), Math.hypot(p[0] - start[0], p[1] - start[1])) >= .015) {
+        moving++;
         minGap = Math.min(minGap, .12, ...contacts.world.gapsBetween({agent: "pasta-pan"}, {fixture: range}, .12).map(c => c.gap_m));
       }
-      stalled = step.fraction === 0 ? stalled + 1 : 0;
-      if (stalled > hz) break;
       held++;
-      expect(contacts.grasp.opposedPinch(id, "pasta-pan", cadFleet)).toBe(true);
       if (cell["withdrawals"].get(id)?.cleared) break;
     }
-    console.log("lift metrics", hz, held, minGap, maxTilt);
+    expect(clipped).toBe(true);
     expect(held).toBeGreaterThan(hz);
+    expect(moving).toBeGreaterThan(hz);
+    expect(minGap).toBeGreaterThan(.04);
+    expect(maxTilt).toBeLessThan(8 * Math.PI / 180);
     expect(cell["withdrawals"].get(id)?.cleared).toBe(true);
+    expect(bounds.setFromObject(hotel, true).max.x).toBeLessThan(grate.min_m[0]);
     expect(batch.pickupHandoffs).toHaveLength(0);
   } finally {
     controller.useWorldPhysics(null);

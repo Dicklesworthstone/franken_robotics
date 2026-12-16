@@ -1176,8 +1176,8 @@ export class MealWorkcell {
           if (cargo === "pasta-pan" && this.options.controller.worldPhysics?.has(id)) {
             // The walking stance lowers the loaded hand over the grate.
             // Leave clearance for the knee bend before taking the first step.
-            motion.liftHeight = lift.y = this.at.y + .135;
-            attitude.premultiply(new Quaternion().setFromAxisAngle(new Vector3(Math.sin(yaw), 0, Math.cos(yaw)), .090));
+            motion.liftHeight = lift.y = this.at.y + .115;
+            attitude.premultiply(new Quaternion().setFromAxisAngle(new Vector3(Math.sin(yaw), 0, Math.cos(yaw)), .080));
             motion.loadUpInWrist = new Vector3(0, 1, 0)
               .applyQuaternion(this.props.cargo.get(cargo)!.getWorldQuaternion(new Quaternion()))
               .applyQuaternion(attitude.clone().invert());
@@ -1186,11 +1186,7 @@ export class MealWorkcell {
       }
     }
     const goal = motion.steps[motion.index];
-    const rangeLift = cargo === "pasta-pan" && motion.liftHeight !== undefined;
-    if (goal && this.palm(id, this.at) && (rangeLift
-        ? this.at.y >= goal.y - .025 && this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet) &&
-          !this.contacts.world.gapsBetween({agent: cargo}, {fixture: "fx_" + this.stations.pasta.fixture.replaceAll("-", "_")}, .110).length
-        : this.at.distanceTo(goal) < 0.025)) {
+    if (goal && this.palm(id, this.at) && this.at.distanceTo(goal) < 0.025) {
       motion.index++;
       if (motion.index === motion.steps.length) {
         const vis = this.options.cadFleet.visuals.get(id);
@@ -3699,14 +3695,15 @@ export class MealWorkcell {
           // At full extension over the sink, wrist IK folds the loaded
           // hand into its own forearm. Counter the first knee bend with
           // the shoulder and elbow, keeping the grip on the tray bar.
-          if ((withdraw.source === "sink" && a?.id === "board" || withdraw.source === "pasta" && a?.id === "pasta-pass") && withdraw.loadUpInWrist &&
+          if ((withdraw.source === "sink" && a?.id === "board" ||
+              withdraw.source === "pasta" && a?.id === "pasta-pass" && this.at.y >= height) && withdraw.loadUpInWrist &&
               r.archetype_id === "optimus") {
             cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, Math.max(0, height - this.at.y));
             continue;
           }
           const target = this.at.clone();
           target.y += Math.min(.24 * this.stepSeconds, Math.max(0, height - target.y));
-          cad.setWorkTarget(r.id, target, .024, this.stepSeconds, withdraw.liftGrip?.waistPitch,
+          cad.setWorkTarget(r.id, target, .024, this.stepSeconds, a?.id === "pasta-pass" ? .06 : withdraw.liftGrip?.waistPitch,
             { attitude: withdraw.liftAttitude, precision: "carry" });
         }
         continue;

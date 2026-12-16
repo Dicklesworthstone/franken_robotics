@@ -623,6 +623,7 @@ fn base_selection() {
 }
 
 #[test]
+#[allow(clippy::print_stderr)]
 fn clean_tree_identifiers_lint() {
     let root = subject_root();
     let custom_root = env::var_os("FROB_IDS_ROOT").is_some();

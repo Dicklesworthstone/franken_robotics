@@ -205,6 +205,7 @@ fn cost_estimate_candidate_fraction() {
 }
 
 #[test]
+#[allow(clippy::print_stdout)]
 fn full_sweep_matches_closed_form_and_verdict() {
     let cfg = ExposureSweepConfig::default();
     let report = run_pilot(&cfg, FourSampleMode::Honest);

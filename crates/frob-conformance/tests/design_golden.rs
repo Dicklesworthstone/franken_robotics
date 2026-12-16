@@ -58,6 +58,7 @@ fn copy_corpus_to_scratch(src: &Path, dst: &Path) {
 }
 
 #[test]
+#[allow(clippy::print_stdout)]
 fn harness_accepts_reference() {
     let root = workspace_root();
     let summary = check(&root, |bytes| invoke_reference(&root, "ref", bytes)).unwrap_or_else(|ms| {

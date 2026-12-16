@@ -199,10 +199,15 @@ const bounds = (k: number, n: number): [number, number] => {
 /** A set of episodes against the same seeds' dry ones. */
 export function summarizeCell(episodes: readonly Episode[], dry: readonly Episode[]): CellSummary {
   const n = episodes.length, key = (e: Episode) => `${e.robot}/${e.zone}/${e.seed}`;
+  if (!n) throw new Error("empty crossing cell");
   const base = new Map(dry.map((e) => [key(e), e]));
+  if (base.size !== dry.length) throw new Error("duplicate dry episode");
+  const seen = new Set<string>();
   const pairs = episodes.map((e) => {
-    const d = base.get(key(e));
-    if (!d) throw new Error(`no dry episode for ${key(e)}`);
+    const id = key(e), d = base.get(id);
+    if (!d) throw new Error(`no dry episode for ${id}`);
+    if (seen.has(id)) throw new Error(`duplicate crossing for ${id}`);
+    seen.add(id);
     return [e, d] as const;
   });
   const fell = episodes.filter((e) => e.fell).length, changed = pairs.filter(([e, d]) => e.fell !== d.fell || e.finished !== d.finished).length;
@@ -223,6 +228,7 @@ export function summarizeCell(episodes: readonly Episode[], dry: readonly Episod
 /** KILL-FILM on the crossings: the share of outcomes the cited wet friction changes, over every robot and both zones. */
 export function killFilm(episodes: readonly Episode[]) {
   const dry = episodes.filter((e) => e.mu === DRY), wet = episodes.filter((e) => e.mu === CITED_WET);
+  if (wet.length !== dry.length) throw new Error(`unpaired crossings: ${wet.length} wet, ${dry.length} dry`);
   const all = summarizeCell(wet, dry);
   return { friction: CITED_WET, against: DRY, episodes: all.episodes, changed: all.changed, changedShare: all.changedShare,
     changedBounds: all.changedBounds, threshold: KILL_SHARE, wetZonesJoinTheShift: all.changed >= KILL_SHARE * all.episodes };
@@ -270,12 +276,16 @@ export const nearSink = ([x, y]: readonly [number, number]) => x >= SINK_BOUNDS[
 /** A segment's summary: its last summary line if it exited 0; if it was stopped at its wall limit, what its record shows
  * by its last interval (censored); otherwise nothing. */
 export function mealSummary({ meta, lines }: MealRecord): MealSummary | null {
-  const summary = [...lines].reverse().find((l) => l.world !== undefined && l.elapsed !== undefined);
-  if (summary && meta.exit === 0) return { jobs: summary.jobs ?? [], stall: summary.stall ?? null, digest: summary.digest ?? null, world: summary.world! };
-  const last = [...lines].reverse().find((l) => l.t !== undefined && l.jobs !== undefined);
-  if (meta.exit === 124 && last) {
-    return { censoredAtS: round(last.t!, 1), jobs: last.jobs!, stall: null, digest: null,
-      world: { falls: lines.flatMap((l) => (l.fall ? [l.fall] : [])), qpFailures: { total: 0 }, floor: null } };
+  const summary = lines.at(-1);
+  if (meta.exit === 0 && summary?.world && Number.isFinite(summary.elapsed) && Array.isArray(summary.jobs) && summary.digest) {
+    return { jobs: summary.jobs, stall: summary.stall ?? null, digest: summary.digest, world: summary.world };
+  }
+  if (meta.exit === 124) {
+    const last = lines.findLast(l => Number.isFinite(l.t) && Array.isArray(l.jobs));
+    if (!last?.jobs || last.t === undefined) return null;
+    const end = last.t;
+    return { censoredAtS: round(end, 1), jobs: last.jobs, stall: null, digest: null,
+      world: { falls: lines.flatMap(l => l.fall && l.fall.t <= end ? [l.fall] : []), qpFailures: { total: 0 }, floor: null } };
   }
   return null;
 }
@@ -301,14 +311,16 @@ export interface MealRow {
  * W (wash done), F (Optimus fell at the sink), f (Optimus fell elsewhere), o (another robot fell), S (stall report); in a
  * censored segment a job not done is "?", and "(cN)" says when it was cut off [s].
  */
-export function judgeMeal(batch: (name: string) => MealRecord | null, rerun: ((name: string) => MealRecord | null) | null, seeds = MEAL_SEEDS) {
+export function judgeMeal(batch: (name: string) => MealRecord | null, rerun: ((name: string) => MealRecord | null) | null, seeds = MEAL_SEEDS, first = 1) {
   const rows: Record<string, MealRow> = {}, segments = [], outcome = new Map<string, string>();
+  const facts = new Map<string, (boolean | null)[]>();
+  const ids = Array.from({ length: seeds }, (_, i) => first + i);
   for (const mu of FRICTIONS) {
     const r: MealRow = rows[String(mu)] = { segments: 0, optimusFallsAtSink: 0, optimusFallsElsewhere: 0, otherFalls: 0, produceDelivered: 0,
       produceAtS: [], washDone: 0, slips: {}, qpFailures: 0, missing: [], rerun: [] };
-    for (let seed = 1; seed <= seeds; seed++) {
+    for (const seed of ids) {
       const name = `meal-mu${mu}-s${seed}`;
-      let record = batch(name), summary = record && mealSummary(record);
+      let record = batch(name), summary = record?.meta.exit === 0 ? mealSummary(record) : null;
       if (!summary && rerun) {
         record = rerun(name);
         summary = record && mealSummary(record);
@@ -351,16 +363,27 @@ export function judgeMeal(batch: (name: string) => MealRecord | null, rerun: ((n
         rerun: r.rerun.includes(seed), ...(cut === undefined ? {} : { censoredAtS: cut }) });
       if (cut !== undefined) (r.censored ??= []).push({ seed, atS: cut });
       const notDone = cut === undefined ? "-" : "?";
+      // Positive events stand at the cutoff. Absence after a timeout is unknown.
+      facts.set(`${seed}/${mu}`, [produce, wash, atSink > 0, elsewhere > 0, other > 0, Boolean(summary.stall)]
+        .map(observed => observed || cut === undefined ? observed : null));
       outcome.set(`${seed}/${mu}`, (produce ? "D" : notDone) + (wash ? "W" : notDone) + (atSink ? "F" : "") + (elsewhere ? "f" : "") + (other ? "o" : "") +
         (summary.stall ? "S" : "") + (cut === undefined ? "" : `(c${cut.toFixed(0)})`));
     }
   }
-  const bySeed = Object.fromEntries(Array.from({ length: seeds }, (_, i) => [String(i + 1),
-    Object.fromEntries(FRICTIONS.map((mu) => [String(mu), outcome.get(`${i + 1}/${mu}`) ?? null]))]));
-  // Seed by seed against the dry floor: which seeds' outcomes change.
+  const bySeed = Object.fromEntries(ids.map(seed => [String(seed),
+    Object.fromEntries(FRICTIONS.map(mu => [String(mu), outcome.get(`${seed}/${mu}`) ?? null]))]));
+  // Compare observed events, never the printed cutoff time or a "?".
   const paired = Object.fromEntries(FRICTIONS.filter((mu) => mu !== DRY).map((mu) => {
-    const both = Array.from({ length: seeds }, (_, i) => i + 1).filter((s) => outcome.has(`${s}/${DRY}`) && outcome.has(`${s}/${mu}`));
-    return [String(mu), { pairs: both.length, changed: both.filter((s) => outcome.get(`${s}/${DRY}`) !== outcome.get(`${s}/${mu}`)) }];
+    let pairs = 0;
+    const changed: number[] = [], unknown: number[] = [];
+    for (const seed of ids) {
+      const dry = facts.get(`${seed}/${DRY}`), wet = facts.get(`${seed}/${mu}`);
+      if (!dry || !wet) continue;
+      pairs++;
+      if (dry.some((v, i) => v !== null && wet[i] !== null && wet[i] !== v)) changed.push(seed);
+      else if (dry.includes(null) || wet.includes(null)) unknown.push(seed);
+    }
+    return [String(mu), { pairs, changed, ...(unknown.length ? { unknown } : {}) }];
   }));
   return { definitions: MEAL_DEFINITIONS, rows, segments, bySeed, paired };
 }
@@ -369,6 +392,53 @@ async function loadBindings(dir: string): Promise<KitchenWorldBindings> {
   const b = await import(join(dir, "frob_kitchen_world.js"));
   b.initSync({ module: new WebAssembly.Module(readFileSync(join(dir, "frob_kitchen_world_bg.wasm"))) });
   return b as KitchenWorldBindings;
+}
+
+// The cell writer emits one header, the requested contiguous seed range and
+// one fresh run of its first seed. A receipt alone cannot establish a repeat.
+function readCrossings(dir: string, predictionsSha256: string, resume?: { first: number; count: number; module: string }) {
+  const episodes: Episode[] = [], repeats: { cell: string; same: boolean }[] = [];
+  const pending = [];
+  let range = resume;
+  for (const robot of ROBOTS) for (const zone of ZONES) for (const mu of FRICTIONS) {
+    const name = `${robot}-${zone}-${mu}`, path = join(dir, name);
+    if (resume && !existsSync(path + ".meta.json")) {
+      pending.push({ robot, zone, mu, name });
+      continue;
+    }
+    const meta = JSON.parse(readFileSync(path + ".meta.json", "utf8"));
+    const { first, episodes: count, module } = meta;
+    if (meta.status !== 0 || meta.robot !== robot || meta.zone !== zone || meta.mu !== mu ||
+        meta.predictionsSha256 !== predictionsSha256 || typeof module !== "string" || !/^[a-f0-9]{64}$/.test(module) ||
+        !Number.isSafeInteger(first) || !Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(first + count - 1)) {
+      throw new Error(`${name}: invalid receipt or different predictions`);
+    }
+    range ??= { first, count, module };
+    if (range.first !== first || range.count !== count || range.module !== module) {
+      throw new Error(`${name}: different seed range or world module`);
+    }
+    const lines = readFileSync(path + ".jsonl", "utf8").trim().split("\n").map(l => JSON.parse(l));
+    const header = lines[0];
+    if (header?.module !== module || header.predictionsSha256 !== predictionsSha256 || lines.length !== count + 2) {
+      throw new Error(`${name}: log does not match its receipt, expected ${count} episodes and a repeat`);
+    }
+    const own: Episode[] = lines.slice(1, -1);
+    for (const [i, e] of own.entries()) {
+      if (e?.robot !== robot || e.zone !== zone || e.mu !== mu || e.seed !== first + i ||
+          typeof e.fell !== "boolean" || typeof e.finished !== "boolean" || typeof e.digest !== "string" || !/^[a-f0-9]{16}$/.test(e.digest) ||
+          ![e.endS, e.qpFailures, e.slip?.stances, e.slip?.slips, e.slip?.slipM, e.slip?.maxSlipM, e.slip?.slideM, e.slip?.peakUse]
+            .every(v => Number.isFinite(v) && v >= 0)) {
+        throw new Error(`${name}: invalid episode for seed ${first + i}`);
+      }
+    }
+    const again = lines.at(-1)?.repeat;
+    repeats.push({ cell: name, same: again?.seed === first && again.digest === own[0]!.digest });
+    episodes.push(...own);
+  }
+  const failed = repeats.filter(r => !r.same);
+  if (failed.length) throw new Error(`missing or unequal first-seed repeat: ${failed.map(r => r.cell).join(", ")}`);
+  if (!range) throw new Error("empty crossing plan");
+  return { episodes, module: range.module, repeats, pending };
 }
 
 async function main() {
@@ -384,10 +454,14 @@ async function main() {
     },
   });
   const frozen = frozenPredictions(), pkg = resolve(values.package!);
-  const wasm = createHash("sha256").update(readFileSync(join(pkg, "frob_kitchen_world_bg.wasm"))).digest("hex");
+  // An archived sweep's module comes from its validated logs, not today's local build.
+  const wasm = positionals[0] === "analyze" ? undefined :
+    createHash("sha256").update(readFileSync(join(pkg, "frob_kitchen_world_bg.wasm"))).digest("hex");
   console.log(JSON.stringify({ predictions: frozen.path, predictionsSha256: frozen.sha256, module: wasm, at: new Date().toISOString() }));
-  const n = Number(values.episodes), first = Number(values["first-seed"]);
-  if (!(Number.isInteger(n) && n >= 1 && Number.isInteger(first))) throw new Error("--episodes and --first-seed are whole numbers");
+  const n = Number(values.episodes), first = Number(values["first-seed"]), seeds = Number(values.seeds);
+  if (!Number.isSafeInteger(first) || ![n, seeds].every(v => Number.isSafeInteger(v) && v >= 1 && Number.isSafeInteger(first + v - 1))) {
+    throw new Error("--episodes and --seeds must be positive integers with a safe integer seed range");
+  }
 
   if (positionals[0] === "cell") {
     const robot = ROBOTS.find((r) => r === values.robot), zone = ZONES.find((z) => z === values.zone), mu = FRICTIONS.find((m) => m === Number(values.mu));
@@ -406,10 +480,14 @@ async function main() {
 
   if (positionals[0] === "crossings") {
     if (!values.out) throw new Error("crossings needs --out DIR");
+    const parallel = Number(values.parallel), cores = Number(values.cores);
+    if (![parallel, cores].every(v => Number.isInteger(v) && v > 0) || parallel > 4 || parallel * cores > 8) {
+      throw new Error("crossings needs 1 to 4 workers with at most 8 cores in total");
+    }
     const out = resolve(values.out);
     mkdirSync(out, { recursive: true });
-    const cells = ROBOTS.flatMap((robot) => ZONES.flatMap((zone) => FRICTIONS.map((mu) => ({ robot, zone, mu, name: `${robot}-${zone}-${mu}` }))))
-      .filter((c) => !existsSync(join(out, c.name + ".meta.json")));
+    const { pending: cells } = readCrossings(out, frozen.sha256, { first, count: n, module: wasm! });
+    const failed: string[] = [];
     const next = async (): Promise<void> => {
       const c = cells.shift();
       if (!c) return;
@@ -424,15 +502,17 @@ async function main() {
       const wallS = round((performance.now() - t0) / 1e3, 1);
       console.log(JSON.stringify({ cell: c.name, status, wallS }));
       if (status === 0) writeFileSync(join(out, c.name + ".meta.json"), JSON.stringify({ ...c, status, wallS, episodes: n, first, module: wasm, predictionsSha256: frozen.sha256 }) + "\n");
+      else failed.push(c.name);
       return next();
     };
-    await Promise.all(Array.from({ length: Number(values.parallel) }, next));
+    await Promise.all(Array.from({ length: parallel }, next));
+    if (failed.length) throw new Error(`failed crossings: ${failed.join(", ")}`);
     return;
   }
 
   if (positionals[0] === "meal-jobs") {
     if (!values.out) throw new Error("meal-jobs needs --out FILE");
-    const jobs = FRICTIONS.flatMap((mu) => Array.from({ length: Number(values.seeds) }, (_, i) => ({
+    const jobs = FRICTIONS.flatMap((mu) => Array.from({ length: seeds }, (_, i) => ({
       name: `meal-mu${mu}-s${first + i}`,
       args: ["--menu", "minestrone", "--mode", "hybrid", "--physics", "world", "--seconds", values.seconds!, "--interval", "30", "--record",
         "--stall-s", String(Number(values.seconds) + 1), "--factors", join(repo, "web/src/kitchen/shift_factors.json"), "--seed", String(first + i),
@@ -444,17 +524,7 @@ async function main() {
 
   if (positionals[0] === "analyze") {
     if (!values.crossings || !values.out) throw new Error("analyze needs --crossings DIR and --out FILE");
-    const episodes: Episode[] = [], repeats: { cell: string; same: boolean }[] = [], modules = new Set<string>();
-    for (const robot of ROBOTS) for (const zone of ZONES) for (const mu of FRICTIONS) {
-      const name = `${robot}-${zone}-${mu}`, meta = JSON.parse(readFileSync(join(values.crossings, name + ".meta.json"), "utf8"));
-      if (meta.predictionsSha256 !== frozen.sha256) throw new Error(`${name} ran against other predictions`);
-      modules.add(meta.module);
-      const lines = readFileSync(join(values.crossings, name + ".jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-      const own = lines.filter((l) => l.digest) as Episode[], repeat = lines.find((l) => l.repeat)?.repeat;
-      repeats.push({ cell: name, same: repeat?.digest === own.find((e) => e.seed === repeat?.seed)?.digest });
-      episodes.push(...own);
-    }
-    if (modules.size !== 1) throw new Error(`the cells ran on ${modules.size} modules: ${[...modules].join(", ")}`);
+    const { episodes, module, repeats } = readCrossings(values.crossings, frozen.sha256);
     const dry = episodes.filter((e) => e.mu === DRY);
     const table = ROBOTS.flatMap((robot) => [...ZONES, "both" as const].flatMap((zone) => FRICTIONS.map((mu) => ({
       robot, zone, mu, ...summarizeCell(episodes.filter((e) => e.robot === robot && e.mu === mu && (zone === "both" || e.zone === zone)), dry) }))));
@@ -465,8 +535,8 @@ async function main() {
       return { meta: JSON.parse(readFileSync(meta, "utf8")) as MealMeta, lines };
     };
     const meal = values.meal ? { predicted: frozen.predictions.predicted_meal,
-      ...judgeMeal(readMeal(values.meal), values["meal-rerun"] ? readMeal(values["meal-rerun"]) : null, Number(values.seeds)) } : null;
-    const result = { predictionsSha256: frozen.sha256, module: [...modules][0], repeatsEqual: repeats.every((r) => r.same), repeats: repeats.filter((r) => !r.same),
+      ...judgeMeal(readMeal(values.meal), values["meal-rerun"] ? readMeal(values["meal-rerun"]) : null, seeds, first) } : null;
+    const result = { predictionsSha256: frozen.sha256, module, repeatsEqual: repeats.every((r) => r.same), repeats: repeats.filter((r) => !r.same),
       killFilm: killFilm(episodes), table, ...(meal ? { meal } : {}) };
     writeFileSync(values.out, JSON.stringify(result, null, 1) + "\n");
     console.log(`| robot | zone | mu | fell | finished | slips/ep | mean stance slip mm | max slip mm | peak use | QP failures | outcomes changed | median delay s |`);
@@ -475,7 +545,7 @@ async function main() {
       console.log(`| ${t.robot} | ${t.zone} | ${t.mu} | ${t.fell}/${t.episodes} | ${t.finished} | ${t.slipsPerEpisode} | ${t.meanStanceSlipMm} | ${t.maxSlipMm} | ` +
         `${t.peakUse} | ${t.qpFailures} | ${(100 * t.changedShare).toFixed(1)} % | ${t.medianDelayS ?? "-"} |`);
     }
-    console.log(JSON.stringify({ repeatsEqual: result.repeatsEqual, killFilm: result.killFilm }));
+    console.log(JSON.stringify({ module, repeatsEqual: result.repeatsEqual, killFilm: result.killFilm }));
     if (meal) {
       const p = meal.predicted;
       console.log("\n| friction | segments | Optimus falls at the sink (predicted) | Optimus falls elsewhere | other robots fell | produce delivered (predicted) | wash done | QP failures |");

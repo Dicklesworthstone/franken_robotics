@@ -5,8 +5,8 @@
   "scripts": {
     "build": "bun src/build.ts && pagefind --site out --quiet && bun src/check.ts",
     "test": "tsc && bun run test:recordings && bun run test:patrol && bun run test:shifts && bun test --parallel=3 src",
-    "test:patrol": "bun test ../tools/kitchen_demo/verify_control_response.test.ts",
-    "test:shifts": "bun test ../tools/kitchen_demo/shift_screen.test.ts",
+    "test:patrol": "bun test ../tools/kitchen_demo/verify_control_response.test.ts ../tools/kitchen_demo/docking_geometry.test.ts ../tools/kitchen_demo/docking_transfer.test.ts ../tools/kitchen_demo/world_shrinker.test.ts",
+    "test:shifts": "bun test ../tools/kitchen_demo/shift_screen.test.ts ../tools/kitchen_demo/commissary_shift.test.ts ../tools/kitchen_demo/friction_sweep.test.ts",
     "test:recordings": "node --test --test-concurrency=2 ../tools/kitchen_demo/capsule_clearance_gate.test.mjs ../tools/kitchen_demo/capture_eye_trajectory.test.mjs ../tools/kitchen_demo/capture_hazard_twins.test.mjs ../tools/kitchen_demo/observe_checkpoint_worker.test.mjs ../tools/kitchen_demo/paired_study.test.mjs ../tools/kitchen_demo/paired_study_sweep.test.mjs ../tools/kitchen_demo/recorded_study.test.mjs",
     "dev": "bun run build && wrangler dev",
     "stills": "bun src/stills.ts",

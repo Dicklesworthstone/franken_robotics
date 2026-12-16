@@ -197,7 +197,7 @@ label = "DESIGN"
 control_kind = "mutation"
 plant = [
   { id = "N12-02:shortcut-accept-on-hashes", target = "frob-cert::tests::schema::unknown_kind_consistent_hashes_rejects", expect = "expected Reject(kind.unknown, FROB-REF-823), got Accept" },
-  { id = "N12-34:reject-kind.unknown", kind = "planted-input", target = "frob-cert::tests::schema::golden_mutants_manifest_all_match", expect = "lemma reject kind.unknown proof.kind FROB-REF-823", fixture = "fixtures/gauntlet/lemma_shortcuts.toml" },
+  { id = "N12-34:reject-kind.unknown", kind = "planted-input", target = "frob-cert::tests::schema::golden_mutants_manifest_all_match", expect = "lemma reject kind.unknown proof.kind FROB-REF-823", fixture = "fixtures/gauntlet/lemma_shortcuts.toml", removed_check = "Lemma auditor's closed, versioned kind-registry check before dispatch (kind.unknown, FROB-REF-823)" },
 ]
 due = "M0"
 
@@ -215,7 +215,7 @@ same_as = ""
 label = "DESIGN"
 control_kind = "planted-input"
 plant = [
-  { id = "N12-34:reject-query.prefix", kind = "planted-input", target = "frob-cert::tests::schema::quantifier_reorder_rejects", expect = "lemma reject query.prefix claim.quantifiers FROB-REF-826", fixture = "fixtures/gauntlet/lemma_shortcuts.toml" },
+  { id = "N12-34:reject-query.prefix", kind = "planted-input", target = "frob-cert::tests::schema::quantifier_reorder_rejects", expect = "lemma reject query.prefix claim.quantifiers FROB-REF-826", fixture = "fixtures/gauntlet/lemma_shortcuts.toml", removed_check = "Lemma auditor's quantifier-prefix match against the requested inclusion (query.prefix, FROB-REF-826)" },
 ]
 due = "M0"
 
@@ -236,7 +236,7 @@ plant = [
   { id = "N12-34:reject-lp-primal.port-order", target = "frob-cert::tests::lp_primal::port_order_is_bound_and_swapped_coordinates_break_the_moments" },
   { id = "N12-34:reject-side.force-floor", target = "frob-cert::tests::lp_primal::force_floors_and_capacities_are_query_bound_and_enforced" },
   { id = "N12-34:reject-field.authority", target = "frob-cert::tests::lp_primal::passive_authority_is_never_inferred_from_active_force_witnesses" },
-  { id = "N12-34:reject-field.type-torque", kind = "planted-input", target = "frob-cert::tests::schema::moment_as_torque_rejects", expect = "lemma reject field.type proof.payload.torque FROB-REF-829", fixture = "fixtures/gauntlet/lemma_shortcuts.toml" },
+  { id = "N12-34:reject-field.type-torque", kind = "planted-input", target = "frob-cert::tests::schema::moment_as_torque_rejects", expect = "lemma reject field.type proof.payload.torque FROB-REF-829", fixture = "fixtures/gauntlet/lemma_shortcuts.toml", removed_check = "Lemma auditor's typed-field check that a moment is not accepted as a torque (field.type, FROB-REF-829)" },
 ]
 due = "M1"
 
@@ -254,7 +254,7 @@ same_as = ""
 label = "DESIGN"
 control_kind = "planted-input"
 plant = [
-  { id = "N12-11:reject-class.above-input", kind = "planted-input", target = "frob-cert::tests::schema::class_above_assumption_rejects", expect = "lemma reject class.above-input assumptions[1].class FROB-REF-834", fixture = "fixtures/gauntlet/lemma_shortcuts.toml" },
+  { id = "N12-11:reject-class.above-input", kind = "planted-input", target = "frob-cert::tests::schema::class_above_assumption_rejects", expect = "lemma reject class.above-input assumptions[1].class FROB-REF-834", fixture = "fixtures/gauntlet/lemma_shortcuts.toml", removed_check = "Lemma auditor's class check that no result outranks its weakest input (class.above-input, FROB-REF-834)" },
 ]
 due = "M0"
 
@@ -354,8 +354,8 @@ same_as = ""
 label = "DESIGN"
 control_kind = "planted-input"
 plant = [
-  { id = "N12-34:reject-flags.missing", kind = "planted-input", target = "frob-cert::tests::schema::flag_missing_rejects", expect = "lemma reject flags.missing authorization.hardware_safety_signoff FROB-REF-833", fixture = "fixtures/gauntlet/lemma_shortcuts.toml" },
-  { id = "N12-34:reject-flags.true", kind = "planted-input", target = "frob-cert::tests::schema::flag_true_rejects", expect = "lemma reject flags.true authorization.execution_authorized FROB-REF-833", fixture = "fixtures/gauntlet/lemma_shortcuts.toml" },
+  { id = "N12-34:reject-flags.missing", kind = "planted-input", target = "frob-cert::tests::schema::flag_missing_rejects", expect = "lemma reject flags.missing authorization.hardware_safety_signoff FROB-REF-833", fixture = "fixtures/gauntlet/lemma_shortcuts.toml", removed_check = "Lemma auditor's authorization-flag check that refuses a missing flag (flags.missing, FROB-REF-833)" },
+  { id = "N12-34:reject-flags.true", kind = "planted-input", target = "frob-cert::tests::schema::flag_true_rejects", expect = "lemma reject flags.true authorization.execution_authorized FROB-REF-833", fixture = "fixtures/gauntlet/lemma_shortcuts.toml", removed_check = "Lemma auditor's authorization-flag check that refuses a flag set true (flags.true, FROB-REF-833)" },
 ]
 due = "M0"
 

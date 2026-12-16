@@ -864,6 +864,123 @@ plant = [
 due = "M0"
 
 [[cx]]
+id = "CX-358"
+shortcut = "Hash the file as written"
+case = "Two files that differ in key order or white space, such as {\"b\":1,\"a\":2} and {\"a\":2,\"b\":1}, would be two designs, and every memoized analysis of the first would miss on the second"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Canonical serialization before hashing (§34.9); GATE-WS-02"
+rule_ids = ["GATE-WS-02", "GATE-WS-05"]
+defined_in = "§34.9"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N34-18:writer-no-key-sort", kind = "mutation", target = "the canonical writer of frob-core", defect = "key sorting disabled", expect = "the two files {\"b\":1,\"a\":2} and {\"a\":2,\"b\":1} receive two identities and fail GATE-WS-02 and GATE-WS-05", gates = ["GATE-WS-02", "GATE-WS-05"], feature = "frob-core/writer-no-key-sort" },
+  { id = "N34-18:identity-on-raw-bytes", kind = "mutation", target = "the identity function", defect = "identity computed on the file's raw bytes", expect = "the respelled file changes identity and fails GATE-WS-05 canonical identity equality", gates = ["GATE-WS-05"], feature = "frob-core/identity-on-raw-bytes" },
+  { id = "N34-18:utf16-sort", kind = "mutation", target = "the canonical writer of frob-core (frob_core::canon, writer rule 2)", defect = "members sorted by UTF-16 code unit instead of by code point", expect = "names outside the basic plane sort differently and a file receives a second identity, so the supplementary-plane ordering test fails on GATE-WS-05", gates = ["GATE-WS-05"], feature = "frob-core/utf16-sort" },
+  { id = "N34-18:escape-all-non-ascii", kind = "mutation", target = "the canonical writer (frob_core::canon, writer rule 3)", defect = "every non-ASCII code point written as \\uXXXX instead of the minimal escapes", expect = "the same text is written as other bytes and receives another identity, so minimal_escapes fails on GATE-WS-05", gates = ["GATE-WS-05"], feature = "frob-core/escape-all-non-ascii" },
+]
+due = "M0"
+
+[[cx]]
+id = "CX-359"
+shortcut = "Hash the in-memory value"
+case = "A hash of a debug rendering or of a struct's layout changes with the compiler, so the same design would change identity at a pin move and every cached result would be orphaned"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Identity is the hash of the canonical bytes (§34.9)"
+rule_ids = ["GATE-WS-02"]
+defined_in = "§34.9"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N34-18:debug-render-identity", kind = "planted-input", target = "the fixture identities of each format", defect = "a fixture whose expected identity was produced by a debug-rendering hash", expect = "the comparison must fail on GATE-WS-02", gates = ["GATE-WS-02"], removed_check = "canonical-byte identity comparison rejecting a debug-rendering hash fixture" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-360"
+shortcut = "The view is lossless, so hash either form"
+case = "The S-expression and the JSON of one design are different bytes; a cache keyed on whichever arrived first holds two entries for one design and two verdicts a reader could cite as independent"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Only the canonical JSON is hashed; a view has no identity (§34.9)"
+rule_ids = ["GATE-WS-02"]
+defined_in = "§34.9"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N34-24:view-converted-silently", kind = "mutation", target = "the identity-required parameters of frob-verbs", defect = "the path converts a view silently", expect = "the S-expression and the JSON of one design get 2 cache entries and fail GATE-WS-02", gates = ["GATE-WS-02"], feature = "frob-verbs/view-converted-silently" },
+  { id = "N34-19:view-has-identity", kind = "mutation", target = "the View type", defect = "an identity method added", expect = "a compile-fail test must not compile and fails GATE-WS-02 if View exposes identity", gates = ["GATE-WS-02"], feature = "frob-core/view-has-identity" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-361"
+shortcut = "Tolerate unknown fields"
+case = "A reader that ignores an unknown required field such as a contact-law selector simulates a different robot from the one described and reports it under the same identity"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Unknown required fields are refused (§34.9); a reader never parses on a best-effort basis"
+rule_ids = ["GATE-WS-02", "GATE-WS-05", "GATE-GAUNT-06"]
+defined_in = "§34.9; §34.14"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N34-22:reader-ignores-unknown", kind = "mutation", target = "an owner reader of the format registry", defect = "one unknown required member ignored", expect = "the mutation clause of GATE-WS-02 finds an accepted change with an unchanged identity and fails", gates = ["GATE-WS-02"], feature = "frob-core/reader-ignores-unknown" },
+  { id = "N34-17:dup-first-wins", kind = "mutation", target = "the reader of frob_core::json (the duplicate-member rule of §34.14)", defect = "an object with a repeated name keeps the first value and is admitted", expect = "{\"wheel_radius_mm\": 60, \"wheel_radius_mm\": 75} is admitted where duplicate-member must refuse it, dup_plain fails and the GATE-WS-05 run admits the 160 duplicates", gates = ["GATE-WS-05"], feature = "frob-core/dup-first-wins" },
+  { id = "N34-17:dup-last-wins", kind = "mutation", target = "the reader of frob_core::json (the duplicate-member rule of §34.14)", defect = "an object with a repeated name keeps the last value and is admitted", expect = "{\"wheel_radius_mm\": 60, \"wheel_radius_mm\": 75} is admitted where duplicate-member must refuse it, dup_plain fails and the GATE-WS-05 and GATE-GAUNT-06 runs admit the 160 duplicates", gates = ["GATE-WS-05", "GATE-GAUNT-06"], feature = "frob-core/dup-last-wins" },
+  { id = "N34-17:skip-escape-decode", kind = "mutation", target = "the reader of frob_core::json (the duplicate-member rule of §34.14)", defect = "names compared before escape decoding", expect = "{\"a\":1,\"\\u0061\":2} is admitted, dup_after_escape fails and the GATE-WS-05 run admits the 80 duplicates that differ only by escapes", gates = ["GATE-WS-05"], feature = "frob-core/skip-escape-decode" },
+]
+due = "M0"
+
+[[cx]]
+id = "CX-362"
+shortcut = "Reuse frob-core's hashing in the checker"
+case = "A canonicalization defect in frob-core that drops a field before hashing would be reproduced by the checker, and a bundle whose statement differs from the one the proposer evaluated would pass; with two implementations the hashes disagree and the bundle is rejected"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "INV-LEMMA-05: frob-cert depends on the standard library only, and no producer depends on it (INV-WS-02); GATE-WS-03"
+rule_ids = ["GATE-WS-03", "GATE-AUGUR-06", "INV-LEMMA-05", "INV-WS-02"]
+defined_in = "§34.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N34-25:cert-depends-on-core", kind = "planted-input", target = "the manifest of a scratch frob-cert", defect = "a dependency on frob-core added", expect = "check-deps must refuse it under INV-LEMMA-05 and GATE-WS-03", gates = ["GATE-WS-03"], removed_check = "check-deps std-only auditor dependency check refusing frob-core in frob-cert Cargo.toml" },
+  { id = "N34-25:cert-pasted-function", kind = "planted-input", target = "the source of a scratch frob-cert", defect = "a function pasted from frob-core", expect = "the shared-source scan must refuse it under GATE-WS-03", gates = ["GATE-WS-03"], removed_check = "check-deps shared-source scan refusing functions pasted from frob-core into frob-cert" },
+  { id = "N25b-05:shared-canonicalizer-drops-field", kind = "mutation", target = "one canonicalizer shared by producer and checker", defect = "a field dropped before hashing", expect = "a bundle whose statement differs is accepted, where two independent implementations disagree and reject it on GATE-WS-03 and GATE-AUGUR-06", gates = ["GATE-WS-03", "GATE-AUGUR-06"], feature = "frob-cert/shared-canonicalizer-drops-field" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-363"
+shortcut = "Crates inside one layer need no order"
+case = "frob-arena could depend on frob-opt for comparison while frob-opt depends on frob-arena for batteries; Cargo rejects the cycle only after both are written"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The intra-layer rank of rule L-1; check-layers; GATE-WS-01"
+rule_ids = ["GATE-WS-01", "L-1"]
+defined_in = "§34.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N34p4-01:edge-against-rank", kind = "planted-input", target = "a manifest in a scratch copy", defect = "an intra-layer edge against rank", expect = "check-layers must refuse it (plant 2 of the seven of GATE-WS-01)", gates = ["GATE-WS-01"], removed_check = "check-layers intra-layer rank ordering check (L-1) refusing edges against rank" },
+]
+due = "M0"
+
+[[cx]]
 id = "CX-401"
 shortcut = "Average the per-family ratios"
 case = "The six-family card: mean of 6, 7, 6.857, 7.714, 0.8125, 9 is 6.23; truth 2.647"
@@ -1470,3 +1587,22 @@ plant = [
 ]
 due = "M2"
 slug = "suite-local-ray-parameter"
+
+[[cx]]
+id = "CX-437"
+shortcut = "A passing build means the JSON library behaves the same everywhere"
+case = "{\"b\": 1, \"a\": 2} re-serialized through a library map is {\"a\":2,\"b\":1} in one build and {\"b\":1,\"a\":2} in another, when an unrelated crate turns on insertion-order maps by feature unification"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Canonical bytes come from the project's own writer, never from a library map; the JSON library's version and unified feature set are pinned per binary"
+rule_ids = ["GATE-WS-05", "D-9"]
+defined_in = "§34.9"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N34-21:library-map-insertion-order", kind = "mutation", target = "the conformance crate's mutant writer that serializes through the library's map (N34-21)", defect = "serializes through the library's map under preserve_order feature unification", expect = "the digests diverge across the 4 feature configurations under preserve_order and fail GATE-WS-05", gates = ["GATE-WS-05"], feature = "frob-conformance/library-map-insertion-order" },
+]
+due = "M0"
+slug = "ws-json-library-map"

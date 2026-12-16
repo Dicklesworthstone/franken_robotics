@@ -51,6 +51,17 @@ tags = ["suite-wrench-copy", "suite-sampler-marginals", "suite-pins-compatible",
 
 [[block]]
 registry = "cx"
+first = 437
+last = 437
+owner = "N34-CX"
+section = "§34.9"
+count = 1
+status = "filled"
+milestone = "M0"
+tags = ["ws-json-library-map"]
+
+[[block]]
+registry = "cx"
 owner = "N13-CX"
 section = "§13.11"
 count = 1

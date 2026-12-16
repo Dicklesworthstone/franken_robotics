@@ -56,6 +56,12 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-355 | §33.14 | — | M3 | — | Import the mesh and trust it |
 | CX-356 | §33.15 | — | M0 | — | A fallback that exists on paper is a fallback |
 | CX-357 | §33.11 | — | M0 | — | A sibling's training code can serve as an oracle or a baseline |
+| CX-358 | §34.9 | GATE-WS-02, GATE-WS-05 | M0 | — | Hash the file as written |
+| CX-359 | §34.9 | GATE-WS-02 | M1 | — | Hash the in-memory value |
+| CX-360 | §34.9 | GATE-WS-02 | M1 | — | The view is lossless, so hash either form |
+| CX-361 | §34.9; §34.14 | GATE-WS-02, GATE-WS-05, GATE-GAUNT-06 | M0 | — | Tolerate unknown fields |
+| CX-362 | §34.11 | GATE-WS-03, GATE-AUGUR-06 | M1 | — | Reuse frob-core's hashing in the checker |
+| CX-363 | §34.3 | GATE-WS-01 | M0 | — | Crates inside one layer need no order |
 | CX-401 | §39.17 | GATE-TENFOLD-03 | M3 | — | Average the per-family ratios |
 | CX-402 | §39.17 | GATE-TENFOLD-03 | M3 | — | Drop the run that never finished |
 | CX-403 | §39.17 | GATE-TENFOLD-03, GATE-TENFOLD-09 | M1 | — | Compute a ceiling on our own ledger |
@@ -92,5 +98,6 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-434 | §33.18 | GATE-WS-09, GATE-TRAC-12 | M2 | — | A swept-sphere box built from the end positions encloses the motion |
 | CX-435 | §33.18 | GATE-WS-09 | M0 | — | A value returned by a floating-point bound routine is a bound |
 | CX-436 | §33.18 | GATE-WS-09, GATE-HAB-16 | M2 | — | A ray's hit parameter is a world distance |
+| CX-437 | §34.9 | GATE-WS-05 | M0 | — | A passing build means the JSON library behaves the same everywhere |
 
-Summary: 87 counterexamples.
+Summary: 94 counterexamples.

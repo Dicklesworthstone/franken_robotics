@@ -11,9 +11,14 @@ use frob_conformance::tiers::{builtins, tier_main};
 
 #[path = "support/c02.rs"]
 mod c02;
+#[path = "support/construction_mechanics.rs"]
+mod construction_mechanics;
 
 fn main() -> ExitCode {
-    match builtins::g3_table().and_then(c02::extend) {
+    match builtins::g3_table()
+        .and_then(c02::extend)
+        .and_then(construction_mechanics::extend)
+    {
         Ok(table) => tier_main(&table),
         Err(err) => {
             let _ = writeln!(io::stderr(), "g3_metamorphic table error: {err}");

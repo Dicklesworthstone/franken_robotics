@@ -14,6 +14,7 @@ use frob_conformance::{
     },
     pilots::load_register,
     reasons::HarnessReason,
+    tiers::{Ctx, Milestone, Outcome, Site, Tier, TierTable},
 };
 use frob_core::{
     id::hash_blob,
@@ -26,6 +27,9 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
+
+#[path = "support/construction_mechanics.rs"]
+mod construction_mechanics;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -212,6 +216,105 @@ fn matches_baseline(rows: &KnownAnswers) -> bool {
 fn ka1_printed_values_unchanged() {
     let rows = KnownAnswers::load(&root()).unwrap().0;
     assert!(matches_baseline(&rows));
+}
+
+#[test]
+fn ka1_mechanics_hosts_match_registry() {
+    use frob_core::evidence::DetClass;
+    let ws = root();
+    let rows = KnownAnswers::load(&ws).unwrap().0;
+    assert!(matches_baseline(&rows));
+    let mut seen = BTreeSet::new();
+    for tier in [Tier::G0Laws, Tier::G1KnownAnswers, Tier::G3Metamorphic] {
+        let table = construction_mechanics::extend(TierTable::new(tier, &[]).unwrap()).unwrap();
+        for entry in table.entries() {
+            let id = entry
+                .id
+                .strip_prefix("ka:")
+                .unwrap()
+                .strip_suffix("@host")
+                .unwrap();
+            let row = rows.get(id).unwrap();
+            assert!(seen.insert(id), "duplicate {id}");
+            assert_eq!(row.tier, tier.code(), "{id}");
+            assert_eq!(entry.site, Site::Host);
+            assert!(row.sites.iter().any(|site| site == "host"), "{id}");
+            assert_eq!(entry.gates, [row.owner.as_str()], "{id}");
+            assert_eq!(Some(entry.milestone), Milestone::parse(&row.due), "{id}");
+            let mut ctx = Ctx {
+                seed: 0,
+                tier,
+                site: Site::Host,
+                milestone: entry.milestone,
+                workspace_root: ws.clone(),
+                requested_count: None,
+                target_count: None,
+            };
+            let outcome = (entry.run)(&mut ctx);
+            let Outcome::Pass {
+                measured: Some(m),
+                synthetic: true,
+                determinism: Some(class),
+            } = outcome
+            else {
+                panic!("{id} {outcome:?}");
+            };
+            assert!(m.met && !m.value.is_empty(), "{id} {m:?}");
+            match (&row.tolerance, id) {
+                (Tolerance::Rel(_), "KA-066") => {
+                    // This site uses exact rational dynamics. The floating
+                    // tolerance belongs to the additional referee sites.
+                    assert_eq!(class, DetClass::D0Exact);
+                    assert_eq!(m.value, "(true, true)");
+                }
+                (Tolerance::Abs(bound) | Tolerance::Rel(bound), _) => {
+                    assert_eq!(class, DetClass::D3Tolerance, "{id}");
+                    let error = m.value.parse::<f64>().unwrap();
+                    let limit = bound.parse::<f64>().unwrap();
+                    assert_eq!(
+                        m.threshold_value.as_ref().unwrap().parse::<f64>().unwrap(),
+                        limit,
+                        "{id}"
+                    );
+                    assert!((0.0..=limit).contains(&error), "{id} {m:?}");
+                }
+                // The registry's exact host identity also has a floating projection check.
+                (Tolerance::Exact, "KA-056") => {
+                    assert_eq!(m.unit, "ulp");
+                    assert!(m.value.parse::<f64>().unwrap() <= 64.);
+                }
+                (Tolerance::Exact, _) | (Tolerance::Gate(_), "KA-049") => {
+                    assert_eq!(class, DetClass::D0Exact, "{id}");
+                    assert_eq!(m.value, m.threshold, "{id}");
+                }
+                other => panic!("unexpected tolerance {other:?}"),
+            }
+            match id {
+                "KA-044" => assert_eq!(m.value, "true,3/250,false"),
+                "KA-045" => assert_eq!(m.value, "true,1/100,true"),
+                "KA-046" => assert_eq!(m.value, format!("{},{}", r(648, 10), r(275967, 80000))),
+                "KA-049" => assert_eq!(m.value, "-3/10,-3/10"),
+                "KA-067" => assert_eq!(m.value, "[1, 1, 4]"),
+                "KA-070" => assert_eq!(m.value, "4,2"),
+                "KA-072" => assert_eq!(m.value, "8,23/6,26/8,3"),
+                "KA-073" => assert_eq!(m.value, "1/2,[0, 1/4],3/4"),
+                "KA-079" => assert_eq!(m.value, "96"),
+                "KA-084" => assert_eq!(m.value, "1,0"),
+                _ => {}
+            }
+            writeln!(io::stdout().lock(), "KA1_HOST {id} {}", m.value).unwrap();
+        }
+    }
+    let expected = [
+        43, 44, 45, 46, 48, 49, 50, 51, 56, 58, 59, 60, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72,
+        73, 74, 77, 79, 80, 83, 84,
+    ];
+    assert!(
+        seen.iter()
+            .copied()
+            .eq(expected.map(|i| format!("KA-{i:03}"))),
+        "{seen:?}"
+    );
 }
 
 #[test]

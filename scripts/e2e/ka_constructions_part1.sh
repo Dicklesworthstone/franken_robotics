@@ -12,6 +12,23 @@ e2e_init ka_constructions_part1 N10-KA1 "$@"
 cd "$E2E_REPO_ROOT" || exit 2
 gate=GATE-GAUNT-02
 e2e_gate "$gate"
+# An outstanding obligation exits 77. Never let it hide a failed assertion.
+require_equal() {
+    e2e_assert_eq "$@"
+    [[ $2 == "$3" ]] || exit 1
+}
+
+verify_receipt() {
+    local selector=$1 expected_tier=$2 path=$E2E_LAST_RECEIPT hash
+    e2e_assert_file "$selector receipt" "$path"
+    [[ -f $path ]] || exit 1
+    hash="$(b3sum --no-names "$path")"
+    require_equal "$selector digest" "${path##*/}" "$hash.json"
+    require_equal "$selector filter" "$(jq -er .filter "$path")" "$selector"
+    require_equal "$selector tier" "$(jq -er .tier "$path")" "$expected_tier"
+    require_equal "$selector seed" "$(jq -er .seed "$path")" "$E2E_SEED"
+    require_equal "$selector exit" "$E2E_LAST_EXIT" "$(jq -er 'if any(.gates[]; .line=="fail") then 101 else 0 end' "$path")"
+}
 dry=${E2E_DRY_RUN:-0}
 export FROB_TEST_SEED="$E2E_SEED" FROB_MILESTONE="${FROB_MILESTONE:-M1}"
 [[ $FROB_MILESTONE =~ ^M[0-9]+$ ]] || exit 2
@@ -36,11 +53,13 @@ e2e_step registry "Load the construction rows, seed in memory and reject four sc
 e2e_cmd --name chapter -- "${suite[@]}" ka_constructions_part1 -- --test-threads=1 --nocapture --format=pretty
 if [[ $dry != 1 ]]; then
     chapter=$E2E_LAST_STDOUT
-    e2e_assert_eq chapter "$E2E_LAST_EXIT" 0
-    [[ $E2E_LAST_EXIT == 0 ]] || exit 1
+    require_equal chapter "$E2E_LAST_EXIT" 0
     for label in KA1_ROW KA1_SEED; do
-        e2e_assert_eq "$label" "$(awk -v k="$label KA-" 'index($0,k){n++}END{print n+0}' "$chapter")" 55
+        require_equal "$label" "$(awk -v k="$label KA-" 'index($0,k){n++}END{print n+0}' "$chapter")" 55
     done
+    require_equal "distinct mechanics hosts" "$(awk 'match($0,/KA1_HOST KA-[0-9][0-9][0-9] /){
+        id=substr($0,RSTART+9,6); if(seen[id]++) duplicate=1; n++
+    } END{print duplicate ? "duplicate" : n+0}' "$chapter")" 30
     for plant in boundary-control printed-edit renumber duplicate; do
         marker="KA1_REJECT $plant KA-059 "
         evidence="$(awk -v k="$marker" 'index($0,k){print substr($0,index($0,k))}' "$chapter")"
@@ -49,8 +68,7 @@ if [[ $dry != 1 ]]; then
             e2e_assert_eq "planted invalid input $evidence" "$seen" 0
             exit 1
         fi
-        e2e_assert_eq "reject $plant exactly once" "$seen" 1
-        [[ $seen == 1 ]] || exit 1
+        require_equal "reject $plant exactly once" "$seen" 1
         _e2e_emit_assert "$plant" negative-control pass --caught true --gate "$gate" --observed "$evidence" --expected "$marker"
     done
 fi
@@ -58,9 +76,8 @@ for target in known_answer_registry known_answers_printout; do
     e2e_step "$target" "Validate the registry and its committed views"
     e2e_cmd --name "$target" -- "${suite[@]}" "$target" -- --test-threads=1 --format=pretty
     if [[ $dry != 1 ]]; then
-        e2e_assert_eq "$target" "$E2E_LAST_EXIT" 0
-        [[ $E2E_LAST_EXIT == 0 ]] || exit 1
-        e2e_assert_eq "$target ran tests" "$(awk '/^test .* \.\.\. ok$/{n++}END{print (n>0)}' "$E2E_LAST_STDOUT")" 1
+        require_equal "$target" "$E2E_LAST_EXIT" 0
+        require_equal "$target ran tests" "$(awk '/^test .* \.\.\. ok$/{n++}END{print (n>0)}' "$E2E_LAST_STDOUT")" 1
     fi
 done
 
@@ -93,7 +110,7 @@ while IFS=$'\t' read -r id tier sites due controls kind truth; do
     fi
     info="$(awk -v k="KA1_ROW $id " 'index($0,k){print substr($0,index($0,k)+length(k))}' "$chapter")"
     read -r declared listed when spec eligible tolerance <<<"$info"
-    e2e_assert_eq "$id selection" "$declared $listed $when" "$tier $sites $due" --ka "$id"
+    require_equal "$id selection" "$declared $listed $when" "$tier $sites $due" --ka "$id"
     [[ -n $spec && -n $truth && -n $tolerance ]] || exit 2
     if [[ $controls == - ]]; then unseeded=$((unseeded+1)); fi
     if [[ $kind == to-set ]]; then unset_tolerances=$((unset_tolerances+1)); fi
@@ -101,22 +118,16 @@ while IFS=$'\t' read -r id tier sites due controls kind truth; do
         pending=$((pending+1))
         index=${due#M}
         pending_by_milestone[index]=$(("${pending_by_milestone[index]:-0}"+1))
-        e2e_assert_eq "$id $spec $eligible pending until $due" "$when" "$due" --ka "$id"
+        require_equal "$id $spec $eligible pending until $due" "$when" "$due" --ka "$id"
         continue
     fi
     # Registry dispatch visits even sites with no direct entry. A missing
     # binding on an eligible row fails G1. Require its actual failure receipt.
     e2e_tier g1_known_answers "ka:$id" --mutations --expect-exit 0,101
+    verify_receipt "ka:$id" G1
     receipt=$E2E_LAST_RECEIPT
-    status=$E2E_LAST_EXIT
-    e2e_assert_file "$id receipt" "$receipt"
-    [[ -f $receipt ]] || exit 1
-    e2e_assert_eq "$id digest" "$(b3sum --no-names "$receipt").json" "${receipt##*/}"
-    e2e_assert_eq "$id filter" "$(e2e_get --file "$receipt" /filter)" "ka:$id" --ka "$id"
-    expected_exit="$(jq -er 'if .gates[0].line=="fail" then 101 else 0 end' "$receipt")"
-    e2e_assert_eq "$id reported exit" "$status" "$expected_exit" --ka "$id"
     IFS=, read -ra site_list <<<"$sites"
-    e2e_assert_eq "$id sites" "$(jq -er '.entries|length' "$receipt")" "${#site_list[@]}" --ka "$id"
+    require_equal "$id sites" "$(jq -er '.entries|length' "$receipt")" "${#site_list[@]}" --ka "$id"
     checks="$(jq -cr '[.controls[]|[.id,.outcome]]' "$receipt")"
     if jq -e 'any(.controls[]; .outcome=="stale")' "$receipt" >/dev/null; then
         printf '%s stale control in %s, see observations in %s\n' "$id" "$receipt" "$FROB_TEST_EVIDENCE_DIR" >&2
@@ -125,16 +136,26 @@ while IFS=$'\t' read -r id tier sites due controls kind truth; do
         caught="$(jq -r --arg ids "$controls" '
             [.controls[] | select(.outcome=="caught") | .id] as $caught |
             ($ids|split(",")) - $caught | length' "$receipt")"
-        e2e_assert_eq "$id missing catches for $controls" "$caught" 0 --ka "$id"
+        require_equal "$id missing catches for $controls" "$caught" 0 --ka "$id"
     fi
+    # All declared host sites now have computations. A row can remain
+    # ineligible for its missing control even after that computation runs.
+    witness="$(awk -v k="KA1_HOST $id " 'index($0,k){print substr($0,index($0,k)+length(k))}' "$chapter")"
     bound=0
     for site in "${site_list[@]}"; do
         entry="$(jq -ce --arg site "$site" '[.entries[]|select(.site==$site)]|select(length==1)|.[0]' "$receipt")"
         measured="$(jq -er '.measured.value // "none"' <<<"$entry")"
         outcome="$(jq -er '.outcome' <<<"$entry")"
         if [[ $measured != none ]]; then bound=1; fi
-        e2e_assert_eq "$id@$site $spec $eligible $outcome observed=$measured expected=$truth tolerance=$tolerance controls=$checks" \
+        require_equal "$id@$site $spec $eligible $outcome observed=$measured expected=$truth tolerance=$tolerance controls=$checks" \
             "$(jq -er '.id' <<<"$entry")" "ka:$id@$site" --ka "$id"
+        if [[ $site == host ]]; then
+            require_equal "$id host measurement in $receipt" \
+                "$(jq -r '(.measured.value | strings | length) > 0' <<<"$entry")" true --ka "$id"
+            if [[ -n $witness ]]; then
+                require_equal "$id chapter vs registry" "$measured" "$witness" --ka "$id"
+            fi
+        fi
         case "$outcome" in
             pass) [[ $eligible == eligible=true && $measured != none ]] || exit 1 ;;
             unbound) [[ $measured == none ]] || exit 1 ;;
@@ -144,9 +165,12 @@ while IFS=$'\t' read -r id tier sites due controls kind truth; do
     done
     if ((bound)); then
         e2e_tier "$target" "$id" --mutations
-        e2e_assert_eq "$id direct exit" "$E2E_LAST_EXIT" 0 --ka "$id"
-        e2e_assert_file "$id direct receipt" "$E2E_LAST_RECEIPT"
-        e2e_assert_eq "$id direct selection" "$(e2e_get --file "$E2E_LAST_RECEIPT" /filter)" "$id" --ka "$id"
+        verify_receipt "$id" "$tier"
+        require_equal "$id direct exit" "$E2E_LAST_EXIT" 0 --ka "$id"
+        missing="$(jq -er --slurpfile reg "$receipt" '
+          [.entries[] | select(.outcome=="pass") | [.id,.site,.measured]] as $observed |
+          [$reg[0].entries[] | select(.measured!=null) | [.id,.site,.measured]] - $observed | length' "$E2E_LAST_RECEIPT")"
+        require_equal "$id missing or changed direct measurements" "$missing" 0 --ka "$id"
     fi
     state="$(jq -er '.counts.known_answers |
         if .due!=1 or .controls_missed>0 or .failed>0 or .skipped_sites>0 then "fail"
@@ -162,8 +186,10 @@ while IFS=$'\t' read -r id tier sites due controls kind truth; do
     esac
 done <<<"$rows"
 if [[ $dry == 1 ]]; then exit 77; fi
-e2e_assert_digest_eq registry "$before" "$(digest)"
-e2e_assert_eq denominator "$((passed+unbound+failed+pending+obligations))" 55
+after="$(digest)"
+e2e_assert_digest_eq registry "$before" "$after"
+[[ $before == "$after" ]] || exit 1
+require_equal denominator "$((passed+unbound+failed+pending+obligations))" 55
 e2e_metric rows-passed "$passed" rows --observe
 e2e_metric rows-failed "$failed" rows == 0 --gate "$gate"
 e2e_metric rows-pending "$pending" rows --observe
@@ -176,7 +202,7 @@ e2e_metric rows-unbound "$unbound" rows --observe
 e2e_metric obligations "$obligations" rows --observe
 e2e_metric open-tolerances "$unset_tolerances" rows == 0 --gate "$gate"
 e2e_metric unseeded "$unseeded" rows --observe
-if ((failed)); then exit 1; fi
+if ((failed || unset_tolerances)); then exit 1; fi
 if ((unseeded || unbound || obligations)); then
     e2e_skip "N10-KA1 passed=$passed pending=$pending unbound=$unbound obligations=$obligations unseeded=$unseeded"
     exit 77

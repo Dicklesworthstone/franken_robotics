@@ -32,6 +32,7 @@ use frob_conformance::alloc::{
     ALLOCATIONS_PATH, AllocationLedger, BlockStatus, RegistryKind, validate_ledger,
     validate_provisional_tags,
 };
+use frob_conformance::bets::{BETS_REGISTRY_PATH, BetRegister};
 use frob_conformance::catalogue;
 use frob_conformance::controls::{CONTROLS_PATH, load_and_validate};
 use frob_conformance::counterexamples::{
@@ -46,7 +47,6 @@ use frob_conformance::exit::{
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::pilots::load_register as load_pilots;
 use frob_conformance::reasons::HarnessReason;
-use frob_conformance::register::bets::{BETS_REGISTRY_PATH, BetRegister};
 use frob_conformance::register::kill::{
     Amendment, AmendmentField, DecisionReading, KillDecision, KillMode, KillOutcome,
     KillValidationContext, ScopeKind, SeededKillRow, validate_kill_register,
@@ -1183,7 +1183,7 @@ fn find_reason(violations: &[Violation], expected: &str) -> Option<String> {
     violations
         .iter()
         .find(|v| v.reason == expected)
-        .map(|v| v.reason.clone())
+        .map(|v| v.reason.to_owned())
 }
 
 /// Run the real production checker for one closed-bead operation on an isolated scratch tree.

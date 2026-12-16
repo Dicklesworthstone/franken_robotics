@@ -63,6 +63,7 @@ check_contains "uses_disk_preflight" "${E2E_SCRIPT}" "frob_disk_preflight"
 check_not_contains "no_record_gate" "${E2E_SCRIPT}" "record_gate"
 check_not_contains "no_rm_rf" "${E2E_SCRIPT}" "rm -rf"
 check_not_contains "no_abs_cargo" "${E2E_SCRIPT}" "/cargo"
+check_not_contains "no_generic_e2e_expect_caught" "${E2E_SCRIPT}" "e2e_expect_caught"
 check "no_private_register_toml" test ! -e "${REPO_ROOT}/crates/frob-conformance/registry/counterexamples/register.toml"
 
 # 2. Dry-run mode exits 77 and supports --milestone <m>

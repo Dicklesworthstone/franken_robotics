@@ -12,8 +12,9 @@
 #                       due closed-bead plant on a fresh scratch copy, assert caught/pending/stale
 #                       accounting at TARGET_MILESTONE, and confirm live gates.toml unchanged.
 #   3. planted-defects  Verify all four declared plants on isolated scratch copies through
-#                       `e2e_expect_caught`: inert-plant (no-op edit script must be reported
-#                       not caught), drop-plant, private-field (`caught_by`), and stale-tag.
+#                       `e2e_cmd --expect-exit 0,101` + `_plant_output_proves_catch`: inert-plant
+#                       (no-op edit script must be reported not caught), drop-plant,
+#                       private-field (`caught_by`), and stale-tag.
 #   4. summary          Confirm live checkout registries are byte-unchanged, emit metrics
 #                       (caught/due/pending/stale), and write evidence JSON.
 #
@@ -241,7 +242,7 @@ for _pdef in \
   IFS='|' read -r _pname _pcx _pgate _preason _prow <<EOF
 ${_pdef}
 EOF
-  _in_workspace e2e_expect_caught "${_pname}" --cx "${_pcx}" --gate "${_pgate}" -- \
+  _in_workspace e2e_cmd --name "step3_${_pname}" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N40_CX_MILESTONE="${TARGET_MILESTONE}" FROB_N40_CX_PLANT="${_pname}" \
     "${CARGO_CONF[@]}" --test register_controls -- --ignored --exact --nocapture e2e_n40_cx_verify_and_seed
   _pout="${E2E_WORK_DIR}/step3_${_pname}.combined.out"

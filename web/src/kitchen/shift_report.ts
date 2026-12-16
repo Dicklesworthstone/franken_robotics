@@ -34,7 +34,8 @@ export interface ShiftSummary {
   /** finished: the menu was served; stalled: the runner's stall report; aborted: a physical check failed before the
    * final receipt; fell: `--stop-at-fall` ended it at its first fall; limit: the simulated time limit came first.
    * A partial log is interrupted unless the envelope identifies a wall or memory limit. */
-  outcome: "finished" | "stalled" | "aborted" | "fell" | "limit" | "wall" | "memory" | "interrupted";
+  outcome: "finished" | "milestone" | "stalled" | "aborted" | "fell" | "limit" | "wall" | "memory" | "interrupted";
+  witnessedJob?: string;
   elapsedS: number;
   ticks: number;
   digest: string;
@@ -165,7 +166,12 @@ export function summarizeShift(text: string, stderr = ""): ShiftSummary {
   const aborted = (abortLine?.aborted ?? null) as ShiftSummary["aborted"];
   const stall = (record.stall ?? null) as ShiftSummary["stall"];
   const finished = final && menuServed(final);
-  const outcome: ShiftSummary["outcome"] = aborted && !aborted.finalChecks ? "aborted" : stall ? "stalled" : finished ? "finished" : record.stoppedAtFall ? "fell" : "limit";
+  // A completed job may still be waiting for a hand to release. Only the
+  // runner can witness the requested stop, and a late check can reject it.
+  const job = final?.witnessedJob;
+  const witnessedJob = typeof job === "string" && history.some(row => row.id === job) ? job : undefined;
+  const outcome: ShiftSummary["outcome"] = aborted && !aborted.finalChecks ? "aborted" : stall ? "stalled" :
+    finished ? "finished" : record.stoppedAtFall ? "fell" : witnessedJob ? (aborted ? "aborted" : "milestone") : "limit";
   const staffed = final?.staffedHours as { cooks: number } | undefined, work = final?.workHours as { cooks: number; robots: number } | undefined;
   return {
     physics: String(record.physics ?? "planar"),
@@ -175,11 +181,12 @@ export function summarizeShift(text: string, stderr = ""): ShiftSummary {
     mode: String(record.mode ?? final?.mode ?? ""),
     menu: String(record.menu ?? final?.menu ?? ""),
     outcome,
+    ...(outcome === "milestone" && { witnessedJob }),
     elapsedS: Number(final?.elapsed ?? aborted?.t ?? NaN),
     ticks: Number(record.ticks ?? 0),
     digest: String(record.digest ?? ""),
     jobs: history,
-    active: activeJobs(final?.assignments),
+    active: activeJobs(final?.assignments ?? abortLine?.assignments),
     falls,
     stall,
     aborted,
@@ -273,6 +280,7 @@ export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
     ? `- outcome: **${s.outcome}** (${s.outcome === "interrupted" ? "" : "stopped from outside, "}no final receipt); last report at ${f(s.elapsedS)} s of meal time, digest there \`${s.digest}\``
     : `- outcome: **${s.outcome}** at ${f(s.elapsedS)} s of meal time, ${s.ticks} ticks; digest \`${s.digest}\``);
   if (partial) out.push(`- falls recorded: ${s.falls.length}`);
+  if (s.witnessedJob) out.push(`- Witnessed completion of ${s.witnessedJob}`);
   if (s.stall) {
     out.push(`- stall at tick ${s.stall.tick} (${f(s.stall.t)} s), no progress since ${f(s.stall.sinceS)} s; fallen: ${s.stall.fallen.join(", ") || "none"}`);
     for (const a of s.stall.assignments) out.push(`  - blocking: ${a.job} (${a.phase}) held by ${a.worker}${a.fallen ? " (fallen)" : ""}, progress ${f(a.progress, 2)}`);

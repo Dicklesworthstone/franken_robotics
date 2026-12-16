@@ -79,6 +79,11 @@ test("an unfinished shift reports the latest physical approach without carrying 
   expect(end).toContain("8.33 mm from goal");
   expect(end).not.toContain("stage 2");
   expect(report(frame, { ...final, assignments: [] })).not.toContain("board/collect");
+  const abort = {aborted: {tick: 6006, t: 200.2, finalChecks: false, error: "Rinse collision"}};
+  expect(report(frame, abort)).not.toContain("board/collect");
+  const interrupted = report(frame, {...abort, assignments: [{...pickup, id: "wash", approachStage: 1}]});
+  expect(interrupted).toContain("optimus-01 wash/collect at sink, stage 1");
+  expect(interrupted).not.toContain("board/collect");
 });
 
 test("the shift counts each transfer once even when its receipt also reports the last step or components", () => {
@@ -128,6 +133,19 @@ test("a stall, an abort, a served menu and a run cut off mid-line are each told 
   expect(summarizeShift(log(periodic, final) + '{"t": 1').digest).toBe("0123456789abcdef");
   expect(() => summarizeShift('{"t": 1\n' + log(final))).toThrow(/line 1 is not JSON/);
   expect(() => summarizeShift(log({ schema: "frob.e2elog/1" }))).toThrow(/no final receipt/);
+});
+
+test("a single-job stop needs a release witness and history, and a failed check overrides it", () => {
+  const receipt = {...final, witnessedJob: "board-setup"};
+  const milestone = summarizeShift(log(receipt));
+  expect(milestone.outcome).toBe("milestone");
+  expect(shiftReportMarkdown("brush", milestone)).toContain("Witnessed completion of board-setup");
+  expect(runOutputs(receipt).finished).toBe(false);
+  expect(summarizeShift(log(final)).outcome).toBe("limit");
+  expect(summarizeShift(log({...receipt, history: []})).outcome).toBe("limit");
+  const rejected = summarizeShift(log(receipt, {aborted: {tick: 9000, t: 1500, finalChecks: true, error: "grip"}}));
+  expect(rejected.outcome).toBe("aborted");
+  expect(rejected.witnessedJob).toBeUndefined();
 });
 
 test("a run stopped by the wall limit is summarized from its periodic reports and fall lines", () => {

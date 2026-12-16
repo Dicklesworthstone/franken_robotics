@@ -15,9 +15,9 @@ const shiftEnv = process.platform === "linux" && process.env.BUN_JSC_useWasmFast
 function result(stdout: string, stderr: string, status: number | null) {
   const lines = stdout.split("\n").filter((l) => l.startsWith("{"));
   const final = JSON.parse(lines.at(-1) ?? "{}");
-  // A missed job appends an abort record after the receipt. Preserve the
-  // worker and contact that stopped progress, even for an earlier job.
-  const active = final.aborted?.finalChecks ? summarizeShift(stdout).active ?? [] : [];
+  // An early failure can precede even the first sample. A missed job
+  // appends the abort after the receipt, which has the contact details.
+  const active = final.aborted ? summarizeShift(stdout).active ?? [] : [];
   const diagnostic = [...active.map(activeJobNote), stderr].join("\n");
   return { status, stdout, stderr, lines, final, diagnostic };
 }
@@ -110,6 +110,7 @@ for (const clock of ["service", "camera"]) {
       "--prep-preset", "p05", "--clock", clock, "--job", "board-setup", "--seconds", "60");
     expect(run.status, run.stderr).toBe(0);
     expect(run.final.jobs).toContain("board-setup");
+    expect(summarizeShift(run.stdout)).toMatchObject({outcome: "milestone", witnessedJob: "board-setup"});
     const [brush] = run.final.fixedControls;
     expect(brush).toMatchObject({ prop: "board-brush", worker: "chef-prep", released: true });
     expect(brush.workS).toBeCloseTo(22, 6);
@@ -407,10 +408,26 @@ test("a complete cold service tracks the tray from startup without claiming an u
   expect(run.status).toBe(1);
   const summary = summarizeShift(run.stdout);
   expect(summary.aborted?.finalChecks).toBe(true);
+  expect(summary.aborted?.error).toContain("Washed tray did not reach the board");
   expect(run.diagnostic).toContain("chef-line produce/collect at cooler");
   expect(run.diagnostic).toContain(run.stderr);
   expect(summary.boardTrip).toMatchObject({ carriedTicks: 0, opposedTicks: 0, support: null });
   expect(shiftReportMarkdown("short", summary)).not.toContain("carried the washed tray");
+}, 60_000);
+
+test("an abort before the first sample preserves the assignments at the failing tick", () => {
+  const dir = mkdtempSync(`${process.env.BIG_SCRATCH ?? process.env.TMPDIR ?? "/tmp"}/frob-abort-`);
+  const run = runner("--mode", "hybrid", "--menu", "minestrone", "--seconds", "0.1", "--record",
+    "--body-models", `${dir}/missing/readings.jsonl`);
+  expect(run.status).toBe(1);
+  expect(run.lines).toHaveLength(1);
+  expect(run.final.aborted).toMatchObject({tick: 1, finalChecks: false, error: expect.stringContaining("ENOENT")});
+  expect(run.diagnostic).toContain("optimus-01 produce/collect at cooler");
+  expect(run.diagnostic).toContain(run.stderr);
+  const summary = summarizeShift(run.stdout);
+  expect(summary.outcome).toBe("aborted");
+  expect(summary.jobs).toEqual([]);
+  expect(summary.active).toHaveLength(4);
 }, 60_000);
 
 test("a camera-clock shift emits whole JSON lines through a shared stdout and stderr pipe", () => {

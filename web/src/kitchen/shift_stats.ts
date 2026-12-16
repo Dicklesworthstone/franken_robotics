@@ -84,7 +84,7 @@ export function activeJobNote(a: ActiveJob): string {
 /** Why a run did not serve its menu. */
 export interface UnservedRun {
   /** Only a final receipt, stall or abort establishes a simulated end time. */
-  kind: "stalled" | "aborted" | "ended" | "timeout" | "interrupted";
+  kind: "stalled" | "aborted" | "ended" | "timeout" | "memory" | "interrupted";
   /** Meal time of the last progress, for a stall, and at the end of the run [s]. */
   sinceS: number | null;
   atS: number | null;
@@ -99,7 +99,8 @@ export interface UnservedRun {
 }
 
 /** The outcome of a run that did not serve, from all its receipts (the runner's JSON lines, in order). */
-export function unservedRun(receipts: readonly Record<string, unknown>[], exit?: number | null): UnservedRun {
+export function unservedRun(receipts: readonly Record<string, unknown>[], exit?: number | null,
+    stop?: "memory" | "wall"): UnservedRun {
   const last = <T>(key: string) => receipts.findLast((r) => r[key] !== undefined && r[key] !== null)?.[key] as T | undefined;
   const stall = last<{ t: number; sinceS: number; fallen: string[]; assignments: { worker: string; job: string; phase: string }[] }>("stall");
   const aborted = last<{ t: number; error: string }>("aborted");
@@ -115,7 +116,8 @@ export function unservedRun(receipts: readonly Record<string, unknown>[], exit?:
     // Don't splice a previous contact into a newer sample or treat a wall cutoff as a physical stall.
     const sample = receipts.findLast(r => Number.isFinite(r.t));
     return {
-      kind: exit === 124 ? "timeout" : "interrupted", sinceS: null, atS: null,
+      kind: stop === "memory" ? "memory" : stop === "wall" || exit === 124 ? "timeout" : "interrupted",
+      sinceS: null, atS: null,
       lastSampleS: typeof sample?.t === "number" ? sample.t : null,
       jobs: activeJobs(sample?.assign),
       contacts: describe((sample?.contacts as Contact[] | undefined) ?? []), fallen: [], error: null,
@@ -124,7 +126,7 @@ export function unservedRun(receipts: readonly Record<string, unknown>[], exit?:
   const atS = stall?.t ?? aborted?.t ?? last<number>("elapsed") ?? last<number>("t") ?? null;
   // A stall names the workers at that tick. Only enrich them with readings
   // from that same assignment, never the previous job or a periodic sample.
-  const active = activeJobs(final?.assignments);
+  const active = activeJobs(final?.assignments ?? receipts.findLast(r => r.aborted)?.assignments);
   const jobs = stall?.assignments?.map(({ worker, job, phase }) =>
     active.find(a => a.worker === worker && a.job === job && a.phase === phase) ?? { worker, job, phase }) ?? active;
   const sample = atS == null ? undefined : receipts.findLast(r => r.t === atS);
@@ -143,8 +145,8 @@ export function unservedNote(u: UnservedRun): string {
   if (u.kind === "aborted") return `aborted at ${u.atS?.toFixed(0)} s: ${u.error}${active}`;
   if (u.kind === "ended") return `ended at ${u.atS?.toFixed(0) ?? "?"} s unserved${active}`;
   const contacts = u.contacts.length ? `; ${u.contacts.slice(0, 2).join("; ")}` : "";
-  if (u.kind === "timeout" || u.kind === "interrupted") {
-    const reason = u.kind === "timeout" ? "wall timeout" : "interrupted";
+  if (u.kind === "timeout" || u.kind === "memory" || u.kind === "interrupted") {
+    const reason = u.kind === "timeout" ? "wall timeout" : u.kind === "memory" ? "memory limit" : "interrupted";
     if (u.lastSampleS == null) return `${reason}, no sample`;
     return `${reason}, last sample at ${u.lastSampleS.toFixed(0)} s${active}${contacts}`;
   }

@@ -178,6 +178,14 @@ test("a wall timeout keeps the last observed task without inventing a stall or a
   const newer = unservedRun([frame, { t: 1500, assign: [] }], 1);
   expect(newer).toMatchObject({ kind: "interrupted", lastSampleS: 1500, jobs: [], contacts: [] });
   expect(unservedNote(unservedRun([], 124))).toContain("no sample");
+  expect(unservedNote(unservedRun([], 137, "memory"))).toBe("memory limit, no sample");
+  expect(unservedRun([frame], 137, "wall").kind).toBe("timeout");
+  expect(unservedRun([frame], 137).kind).toBe("interrupted");
+  const assignments = [{id: "wash", worker: "optimus-01", phase: "collect", station: "sink"}];
+  const failed = unservedRun([frame, {aborted: {t: 1450, error: "contact"}, assignments}], 137, "memory");
+  expect(failed.kind).toBe("aborted");
+  expect(unservedNote(failed)).toContain("optimus-01 wash/collect at sink");
+  expect(unservedNote(failed)).not.toContain("load-veg");
   expect(unservedRun([frame, { aborted: { t: 1450, error: "physical check" } }], 124).kind).toBe("aborted");
   expect(unservedRun([frame, { history: [], elapsed: 1510 }], 0).atS).toBe(1510);
 });

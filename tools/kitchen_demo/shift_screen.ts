@@ -302,7 +302,10 @@ if (positionals[0] === "morris" && values.out) {
       try { return [JSON.parse(l)]; } catch { return []; }
     });
     const final = receipts.findLast((r) => r.history !== undefined);
-    if (!final || !runOutputs(final).finished) unserved.push({ name: job.name, ...unservedRun(receipts, meta.exit) });
+    if (!final || !runOutputs(final).finished) {
+      const stop = !final && existsSync(paths.err) ? envelopeStop(readFileSync(paths.err, "utf8")) : undefined;
+      unserved.push({ name: job.name, ...unservedRun(receipts, meta.exit, stop) });
+    }
     if (!final) {
       outputs.set(job.name, null);
       notes.set(job.name, `exit ${meta.exit}, no final receipt, ${unservedNote(unserved.at(-1)!)}`);

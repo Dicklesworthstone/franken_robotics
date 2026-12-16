@@ -410,6 +410,19 @@ test("an interrupted curve shift exposes the last pickup and stays out of the co
   expect(run.stdout).toContain("chef-prep load-veg/collect");
   expect(run.stdout).toContain("index_01_R against prep-table");
   expect(run.stdout).not.toContain("ended at 1446");
+  writeFileSync(paths.meta, JSON.stringify({ ...job, run: job.name, exit: 137, wallS: 1720 }));
+  const signal = screen("analyze", "--runs", dir);
+  expect(signal.status, signal.stderr).toBe(0);
+  expect(read(join(dir, "analysis.json")).unserved[0].kind).toBe("interrupted");
+  writeFileSync(paths.err, JSON.stringify({schema: "frob.e2elog/1", script: "envelope", event: "assert",
+    name: "envelope:memory", status: "fail"}));
+  const limited = screen("analyze", "--runs", dir);
+  expect(limited.status, limited.stderr).toBe(0);
+  expect(limited.stdout).toContain("memory limit, last sample at 1446 s");
+  expect(limited.stdout).toContain("chef-prep load-veg/collect");
+  const stopped = read(join(dir, "analysis.json"));
+  expect(stopped.unserved).toMatchObject([{name: job.name, kind: "memory", atS: null}]);
+  expect(stopped.curve.points[0].y).toBeNull();
 }, 180_000);
 
 test("crew comparisons reject a self-pair and repeated observations in a saved plan", () => {

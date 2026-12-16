@@ -520,7 +520,12 @@ if (recording) {
     process.exitCode = 1;
     void duty?.finish().catch(e => console.error(e));
     const receipt = JSON.stringify({ aborted: { tick: ticksRun, t: batch.elapsedS, finalChecks: shiftReported,
-      error: String((error as Error)?.message ?? error) }, ...scenario, ...shiftRecord() });
+      error: String((error as Error)?.message ?? error) },
+      // The last periodic sample can predate the failing job. Read the
+      // scheduler directly without running the failed contact step again.
+      assignments: shiftReported ? undefined : Array.from(batch.assignments.values(),
+        ({id, worker, phase, station, progress}) => ({id, worker, phase, station, progress})),
+      ...scenario, ...shiftRecord() });
     process.stdout.write(receipt + "\n", (writeError) => {
       if (writeError) console.error(writeError);
       console.error(error);
@@ -1229,6 +1234,7 @@ await writeShiftLine(
     },
     opening: final.startAt,
     menu: final.menu,
+    witnessedJob: witnessed ? values.job : undefined,
     mechanicsStepS: dt,
     elapsed: final.elapsedS,
     prepClockOut: final.prepClockOut,
@@ -1307,7 +1313,9 @@ if (recorder && (values.job === "board" || values.job === "soup-pass")) {
 }
 if (checkBoard) {
   assert(boardTrip.opposedAtSink && boardTrip.carriedTicks > 30 && boardTrip.travelM > 2 &&
-    boardTrip.support && boardTrip.departureGapM > 0);
+    boardTrip.support && boardTrip.departureGapM > 0,
+    `Washed tray did not reach the board with verified grip and support (opposed at sink ${boardTrip.opposedAtSink}, ` +
+    `${boardTrip.carriedTicks} carried ticks, ${boardTrip.travelM} m, supported ${!!boardTrip.support}, departure gap ${boardTrip.departureGapM} m)`);
   assert.equal(boardTrip.opposedTicks, boardTrip.carriedTicks, "Both pads must oppose the same original bar throughout the carry");
   assert(boardTrip.peakPadCompressionM <= PAD_GIVE_M + GRASP_SURFACE_TOLERANCE_M);
   if (boardTrip.cook) {

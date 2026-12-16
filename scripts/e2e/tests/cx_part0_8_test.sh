@@ -92,24 +92,28 @@ check "source_kv_field_helper" /bin/bash -c "
   test \"\${val2}\" = 'reflex-untimely'
 "
 
-check "plant_output_proves_catch_fail_closed" /bin/bash -c "
+test_plant_output_proves_catch_fail_closed() (
   set -euo pipefail
-  source '${E2E_SCRIPT}'
+  target="$1"
+  # shellcheck source=scripts/e2e/cx_part0_8.sh
+  source "${target}"
   diag='cx007-no-gate caught: CX-007 rule-without-gate (2 findings, 0 seeded controls)'
-  tmp=\"\$(mktemp -d \"\${TMPDIR:-/tmp}/frob_cx_part0_8_proof.XXXXXX\")\"
-  : > \"\${tmp}/empty.out\"
-  printf 'error[E0432]: unresolved import\n' > \"\${tmp}/compile.out\"
-  printf 'test all_controls_runner_surfaces_obligations_error_and_enforces_m3 ... FAILED\nStaleControl(\"NC-0544\")\n' > \"\${tmp}/unrelated_nc0544.out\"
-  printf 'test e2e_part0_8_controls ... FAILED\ncx007-no-gate unexpected non-CX-007 finding(s)\n' > \"\${tmp}/wrong_finding.out\"
-  printf 'test e2e_part0_8_controls ... FAILED\n%s\n' \"\${diag}\" > \"\${tmp}/authentic.out\"
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/frob_cx_part0_8_proof.XXXXXX")"
+  : > "${tmp}/empty.out"
+  printf 'error[E0432]: unresolved import\n' > "${tmp}/compile.out"
+  printf 'test all_controls_runner_surfaces_obligations_error_and_enforces_m3 ... FAILED\nStaleControl("NC-0544")\n' > "${tmp}/unrelated_nc0544.out"
+  printf 'test e2e_part0_8_controls ... FAILED\ncx007-no-gate unexpected non-CX-007 finding(s)\n' > "${tmp}/wrong_finding.out"
+  printf 'test e2e_part0_8_controls ... FAILED\n%s\n' "${diag}" > "${tmp}/authentic.out"
 
-  ! _plant_output_proves_catch 127 'e2e_part0_8_controls' \"\${diag}\" \"\${tmp}/empty.out\"
-  ! _plant_output_proves_catch 101 'e2e_part0_8_controls' \"\${diag}\" \"\${tmp}/compile.out\"
-  ! _plant_output_proves_catch 101 'e2e_part0_8_controls' \"\${diag}\" \"\${tmp}/unrelated_nc0544.out\"
-  ! _plant_output_proves_catch 101 'e2e_part0_8_controls' \"\${diag}\" \"\${tmp}/wrong_finding.out\"
-  ! _plant_output_proves_catch 0   'e2e_part0_8_controls' \"\${diag}\" \"\${tmp}/authentic.out\"
-  _plant_output_proves_catch   101 'e2e_part0_8_controls' \"\${diag}\" \"\${tmp}/authentic.out\"
-"
+  if _plant_output_proves_catch 127 'e2e_part0_8_controls' "${diag}" "${tmp}/empty.out"; then exit 1; fi
+  if _plant_output_proves_catch 101 'e2e_part0_8_controls' "${diag}" "${tmp}/compile.out"; then exit 1; fi
+  if _plant_output_proves_catch 101 'e2e_part0_8_controls' "${diag}" "${tmp}/unrelated_nc0544.out"; then exit 1; fi
+  if _plant_output_proves_catch 101 'e2e_part0_8_controls' "${diag}" "${tmp}/wrong_finding.out"; then exit 1; fi
+  if _plant_output_proves_catch 0 'e2e_part0_8_controls' "${diag}" "${tmp}/authentic.out"; then exit 1; fi
+  _plant_output_proves_catch 101 'e2e_part0_8_controls' "${diag}" "${tmp}/authentic.out"
+)
+# shellcheck disable=SC2031
+check "plant_output_proves_catch_fail_closed" test_plant_output_proves_catch_fail_closed "${E2E_SCRIPT}"
 
 # 5. Registry structural validation for CX-001..CX-015 & byte-exact COUNTEREXAMPLES.md parity
 check "cx_001_to_015_registry_and_printout" python3 -B - "${CX_TOML}" "${CX_MD}" "${PILOTS_TOML}" <<'PY'

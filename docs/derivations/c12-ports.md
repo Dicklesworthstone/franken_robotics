@@ -33,6 +33,12 @@ carrier = "SPEC-C-12"
 
 # Port composition, rational gear law, and step energy balance (`C-12`)
 
+**TARGET**
+
+- KA-075 omitting the mount transform changes the world pose of an attached part and breaks composition.
+- KA-076 budgets 10⁻⁹ relative for the referee and 10⁻⁴ per episode for single precision to account for the precision of the accumulated port work.
+- KA-078 changing the gear effort sign doubles the transmitted power in the sum of the two port powers.
+
 ## KA-075 — Five design functors
 
 Every design term is an operadic tree over six typed leaf components and power-conserving

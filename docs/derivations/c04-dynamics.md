@@ -1,9 +1,37 @@
 +++
-rows = ["KA-047", "KA-048", "KA-049", "KA-050", "KA-051"]
-pending = "SPEC-C-04"
+[[row]]
+id = "KA-047"
+carrier = "SPEC-C-04"
+tests = ["frob-dyn::laws_c04::s4_ballistic", "frob-dyn::laws_c04::s5_angular_impulse"]
+
+[[row]]
+id = "KA-048"
+carrier = "SPEC-C-04"
+tests = ["frob-dyn::laws_c04::s2_kinetic_energy", "frob-dyn::laws_c04::s3_skew"]
+
+[[row]]
+id = "KA-049"
+carrier = "SPEC-C-04"
+tests = ["frob-dyn::laws_c04::s6_two_link_fixture"]
+
+[[row]]
+id = "KA-050"
+carrier = "SPEC-C-04"
+tests = ["frob-dyn::laws_c04::s6_point_column"]
+
+[[row]]
+id = "KA-051"
+carrier = "SPEC-C-04"
+tests = ["frob-dyn::laws_c04::s7_limb_packet_psd"]
 +++
 
 # Momentum, point velocities and port reduction
+
+**TARGET**
+
+- KA-047 budgets 10⁻¹² for the discrete parabola and 10⁻⁹ for accumulated impulse. An omitted parent reaction survives the cancellation of internal forces.
+- KA-048 checks skew symmetry exactly on rational inputs and to 10⁻¹⁰ relative after binary64 transforms. Replacing C by Ṁ leaves a symmetric term.
+- KA-049 uses one expression graph. D1 requires equal bits, while D3 permits four ULPs for the evaluated point columns. The power pairing independently checks the moment arm.
 
 These are the N10-KA1 reference values. SPEC-C-04 owns the executable checks.
 

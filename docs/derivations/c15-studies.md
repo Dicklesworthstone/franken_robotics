@@ -22,6 +22,12 @@ carrier = "SPEC-C-15"
 
 # Paired study decisions
 
+**TARGET**
+
+- KA-088 allows the rounded three-standard-error excess of 65 over 500 null crossings. Choosing bets after the outcome violates predictability and can inflate the crossing rate.
+- KA-089 inverting the exceedance factor rewards the event that should reduce the evidence. The first promotion index catches that reversal.
+- KA-091 spending the full level at each request yields an unbounded sum. The telescoping allocation gives an exact check at each finite horizon.
+
 ## KA-088
 
 Use the high bit of SplitMix64 with stream start seed + 500·65537·i

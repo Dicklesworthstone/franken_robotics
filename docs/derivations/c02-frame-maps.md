@@ -17,6 +17,12 @@ carrier = "SPEC-C-02"
 
 # Changing the origin of a motion and a load
 
+**TARGET**
+
+- KA-040 checks composition over rationals first. The 64 ULP binary64 and 16 ULP binary32 allowances cover rounding in the two evaluation orders.
+- KA-041 applies the same budgets to power after dual transport. A nonzero offset exposes use of the motion map on both factors.
+- KA-042 allows 128 scaled ULPs for the two chart transitions. Removing the 0.001 rad margin admits an ill-conditioned derivative even when the endpoint poses agree.
+
 For the host fixture let g translate by (1,0,0), and let h use quaternion
 (½,½,½,½) and translation (0,2,1). Its rotation cycles the basis axes.
 Write ξ = (0,1,2,3,4,5) in angular-first order and apply a unit force

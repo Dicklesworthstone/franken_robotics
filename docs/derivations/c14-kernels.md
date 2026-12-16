@@ -17,6 +17,11 @@ carrier = "SPEC-C-14"
 
 # Arithmetic fixtures for C-14
 
+**TARGET**
+
+- KA-085 changing the half coefficient alters the emitted Cayley map while leaving the independent symbolic evaluation intact.
+- KA-086 checks the polynomial pairing exactly. The binary64 bound of 64 ULPs uses the sum of absolute terms so a near-zero dot product cannot dominate the comparison. A sign flip in the transpose breaks duality.
+
 ## KA-085
 
 Take h = 1/8 and q = Q/2 with Q = (s,t) having four independent ±1

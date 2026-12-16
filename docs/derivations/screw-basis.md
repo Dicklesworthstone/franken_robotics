@@ -7,6 +7,8 @@ carrier = "SPEC-C-01"
 
 # Exact screw families and T-11 witnesses
 
+**KA-039 · TARGET.** Dropping the linear bracket makes rotation about x and translation along y appear closed. Their commutator produces translation along z, outside the span.
+
 Let Rᵢ = (eᵢ,0), Tᵢ = (0,eᵢ), H = Rz + (2/3)Tz. The canonical
 generators for the twelve rows of C-01 in table order are
 

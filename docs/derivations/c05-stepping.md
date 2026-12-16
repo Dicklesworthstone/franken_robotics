@@ -17,6 +17,11 @@ carrier = "SPEC-C-05"
 
 # A rotation step and its independent checks
 
+**TARGET**
+
+- KA-053 measures the normalized residual in ULPs at one. Without normalization the separate 8u√N bound tracks accumulated rounding. Applying the four-ULP limit to that trajectory exposes omission of normalization.
+- KA-054 checks momentum at 10⁻¹² relative and order within 0.1 of two. Step halving distinguishes a sign error in the differential from bounded energy oscillation.
+
 ## KA-052
 
 Write the half-angle vector as w/n with n positive. Put W = [w]×,

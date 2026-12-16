@@ -1,9 +1,32 @@
 +++
-rows = ["KA-043", "KA-044", "KA-045", "KA-046"]
-pending = "SPEC-C-03"
+[[row]]
+id = "KA-043"
+carrier = "SPEC-C-03"
+tests = ["frob-algebra::laws_c03::s1_roundtrip_exact", "frob-algebra::laws_c03::s2_triangle_violation"]
+
+[[row]]
+id = "KA-044"
+carrier = "SPEC-C-03"
+tests = ["frob-algebra::laws_c03::s3_mass_support_refused"]
+
+[[row]]
+id = "KA-045"
+carrier = "SPEC-C-03"
+tests = ["frob-algebra::laws_c03::s3_mass_support_equality"]
+
+[[row]]
+id = "KA-046"
+carrier = "SPEC-C-03"
+tests = ["frob-algebra::laws_c03::s6_shell_closed_forms", "frob-algebra::laws_c03::s7_solid_enclosure_flagged"]
 +++
 
 # Inertia and enclosing volume
+
+**TARGET**
+
+- KA-043 uses an exact block inverse over rationals and a relative 10⁻¹² budget for the binary64 round trip, which includes cancellation in the trace.
+- KA-045 reaches equality at the sphere radius. Dropping the factor ½ incorrectly rejects this realizable shell.
+- KA-046 uses exact rational volumes because a rounded 3.45 kg cannot distinguish the specified wall from a nearby thickness.
 
 These are the N10-KA1 reference values. SPEC-C-03 owns the executable checks.
 

@@ -79,10 +79,25 @@ fn write_file(root: &Path, rel: &str, body: &str) {
     fs::write(&full, body.as_bytes()).expect("write scratch file");
 }
 
-fn copy_live_allocations(dst: &Path) {
-    let src = real_workspace_root().join(ALLOCATIONS_PATH);
-    let body = fs::read_to_string(&src).expect("read live allocations.toml");
-    write_file(dst, ALLOCATIONS_PATH, &body);
+fn write_initial_reserved_allocations(dst: &Path) {
+    // Isolate synthetic single-row allocation tests to the two initial reserved
+    // post-plan blocks (N38-KA 836..=849, N38-CX 385..=400) so later chapters
+    // transitioning blocks to `filled` (such as N39-CX 401..=427) never break
+    // synthetic fixtures that intentionally omit those chapters' rows.
+    let mut initial =
+        AllocationLedger::load(&real_workspace_root()).expect("read live allocations.toml");
+    initial
+        .blocks
+        .retain(|b| matches!(b.owner.as_str(), "N38-KA" | "N38-CX"));
+    assert_eq!(
+        initial.blocks.len(),
+        2,
+        "live allocations.toml must contain N38-KA and N38-CX initial blocks"
+    );
+    for b in &mut initial.blocks {
+        b.status = BlockStatus::Reserved;
+    }
+    write_file(dst, ALLOCATIONS_PATH, &initial.to_canonical_toml());
 }
 
 struct KaRowSpec<'a> {
@@ -335,13 +350,7 @@ status = "reserved"
 fn unallocated_number_refused() {
     let ws = real_workspace_root();
     let root = scratch_dir("unallocated");
-    // Keep both first-free probes unallocated even as live chapters issue blocks.
-    let mut initial = AllocationLedger::load(&ws).unwrap();
-    initial
-        .blocks
-        .retain(|b| matches!(b.owner.as_str(), "N38-KA" | "N38-CX"));
-    assert_eq!(initial.blocks.len(), 2);
-    write_file(&root, ALLOCATIONS_PATH, &initial.to_canonical_toml());
+    write_initial_reserved_allocations(&root);
 
     // Known-answer loader: KA-850 with no block -> `reason=unallocated-number`.
     let seed = fs::read_to_string(ws.join(PLAN_TIME_SEED_FIXTURE_PATH)).expect("read 835 seed");
@@ -391,7 +400,7 @@ fn unallocated_number_refused() {
 fn foreign_block_refused() {
     let ws = real_workspace_root();
     let root = scratch_dir("foreign_block");
-    copy_live_allocations(&root);
+    write_initial_reserved_allocations(&root);
 
     // Sensor chapter (§20.16) row numbered KA-840 inside N38-KA's (§38.17, §38.18) block.
     let seed = fs::read_to_string(ws.join(PLAN_TIME_SEED_FIXTURE_PATH)).expect("read 835 seed");
@@ -445,7 +454,7 @@ fn foreign_block_refused() {
 fn hole_inside_reserved_block_allowed() {
     let ws = real_workspace_root();
     let root = scratch_dir("hole_inside_reserved");
-    copy_live_allocations(&root);
+    write_initial_reserved_allocations(&root);
 
     // KA-001..=KA-835 + KA-845 (§38.17) while 836..=849 is `reserved` (836..=844 and 846..=849 absent).
     let seed = fs::read_to_string(ws.join(PLAN_TIME_SEED_FIXTURE_PATH)).expect("read 835 seed");
@@ -486,7 +495,7 @@ fn hole_inside_reserved_block_allowed() {
 fn hole_outside_block_refused() {
     let ws = real_workspace_root();
     let root = scratch_dir("hole_outside_block");
-    copy_live_allocations(&root);
+    write_initial_reserved_allocations(&root);
 
     // Delete KA-412 from the 835-row plan-time fixture -> `reason=missing-number`.
     let seed = fs::read_to_string(ws.join(PLAN_TIME_SEED_FIXTURE_PATH)).expect("read 835 seed");

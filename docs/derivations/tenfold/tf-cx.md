@@ -29,7 +29,7 @@ Every planted defect yields an observation strictly separated from the true valu
 | `CX-413` | `N39a-24:ledger_three_percent_open` | Ledger with $3\%$ unattributed kept in ceilings | Exceeds $2\%$ closure rule: flagged `ledger-open`, excluded from ceilings (`INV-TENFOLD-04`) | `GATE-TENFOLD-03`, `GATE-TENFOLD-02` |
 | `CX-414` | `N39a-18:freeze_after_open` | Arm freeze timestamp strictly after suite opening | Rejected; all arms frozen before suite opening (`INV-TENFOLD-03`) | `GATE-TENFOLD-03`, `GATE-TENFOLD-04` |
 | `CX-415` | `N39a-08:judge_in_tuning_logs` | Tuning access log invokes adjudicating simulator | Disqualifies arm for judge-isolation breach | `GATE-TENFOLD-03`, `GATE-TENFOLD-05` |
-| `CX-416` | `N39b-35:bootstrap_population_ratio` | Percentile bootstrap certifies ten-fold in $78.6\%$ of 24-family rare-tail suites | True population ratio $1.8215$; valid contrast test certifies $0\%$ | `GATE-TENFOLD-10` |
+| `CX-416` | `N39b-35:bootstrap_population_ratio` | Percentile bootstrap certifies ten-fold in 78.6% of 24-family rare-tail suites | True population ratio $1.8215$; valid contrast test certifies 0% | `GATE-TENFOLD-10` |
 | `CX-417` | `N39b-35:rate_as_time_ratio` | 25-mission decision-rate ratio $R_{\text{rate}} = 9.677$ quoted as time ratio | Required estimand $R_{\text{time}} = 10.081$ | `GATE-TENFOLD-10` |
 | `CX-418` | `N39b-34:missions_as_units` | 24 missions on 1 site entered as $24$ independent units | 1 family replicate (not 24); refused by `eval.preanalyze` | `GATE-TENFOLD-10`, `GATE-TENFOLD-12` |
 | `CX-419` | `N39b-18:private_kit_input` | Kit input marked `private` accepted | Non-redistributable/private kit input refused | `GATE-TENFOLD-08` |

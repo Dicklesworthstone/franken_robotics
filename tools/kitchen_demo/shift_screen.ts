@@ -45,7 +45,7 @@ import {
 } from "../../web/src/kitchen/shift_screening";
 import { breakEvenPercent, clopperPearson, runOutputs, tallyFirstFalls, unservedNote, unservedRun, worldSegmentObserved, type BatchJob, type RunOutputs, type UnservedRun } from "../../web/src/kitchen/shift_stats";
 import { fallSignsNote } from "../../web/src/kitchen/shift_record";
-import { summarizeShift } from "../../web/src/kitchen/shift_report";
+import { envelopeStop, summarizeShift } from "../../web/src/kitchen/shift_report";
 import { parseFloorZones } from "../../web/src/kitchen/floor_zones";
 import { robotOutputs, type DivergenceInputs } from "../../web/src/kitchen/shift_divergence";
 
@@ -240,8 +240,9 @@ if (positionals[0] === "morris" && values.out) {
     source = checkInputs(job, meta, source);
     const text = readFileSync(paths.log, "utf8");
     let s: ReturnType<typeof summarizeShift> | null = null;
-    try { s = summarizeShift(text); } catch { /* no receipt at all: counted as not run */ }
-    if (!s) { members.push({ name: job.name, seed, exit: meta.exit, wallS: meta.wallS, outcome: "no receipt", reachedS: 0, ticks: 0, digest: "",
+    const stderr = existsSync(paths.err) ? readFileSync(paths.err, "utf8") : "";
+    try { s = summarizeShift(text, stderr); } catch { /* no receipt at all: counted as not run */ }
+    if (!s) { members.push({ name: job.name, seed, exit: meta.exit, wallS: meta.wallS, outcome: envelopeStop(stderr) ?? "no receipt", reachedS: 0, ticks: 0, digest: "",
       exposed: false, falls: [], values: {}, qpFailures: null }); continue; }
     if (s.factors && s.factors.seed !== seed) throw new Error(`${job.name}: recorded seed ${s.factors.seed} differs from planned seed ${seed}`);
     if (s.physics === "planar" || (s.mode && s.mode !== plan.mode) || (s.menu && s.menu !== plan.menu)) {

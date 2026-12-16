@@ -29,7 +29,7 @@ import { advanceContactStance, advanceGaitBlend, appendOptimusFootprint, waistTu
 import { driveStance, nominalLegAngles, type LegAngles, type LegContactRelief, type LegSample } from "./stance_drive";
 import { coldRoomWalls } from "./cold_room_walls";
 import { spotBody } from "./spot_body";
-import type { WorldPhysics } from "./world_fleet";
+import type { WorldPhysics, WorldRobotReading } from "./world_fleet";
 import { hazardFloorBoxes } from "./floor_zones";
 import { worldElapsed } from "./world_clock";
 import { movingClearance, physicalFixtures, type FixtureMotion } from "./moving_fixtures";
@@ -134,6 +134,36 @@ type DockFacing = boolean | "at-apron" | "throughout";
 
 export type Quat = [x: number, y: number, z: number, w: number];
 export type Vec3 = [number, number, number];
+
+export interface StanceRetry {
+  stillS: number;
+  attempts: number;
+  stance?: Vec3;
+}
+
+/** A placement can end with both feet planted short of the dock on a wet floor.
+ * Correct from the measured station only after a quiet, fully supported stop.
+ * Keep the aim fixed between attempts and never move the task's actual goal. */
+export function correctMissedStance(retry: StanceRetry, goal: Vec3, toleranceM: number,
+    reading: WorldRobotReading | null, dt: number): Vec3 {
+  const [x, y, yaw] = goal;
+  const dx = x - (reading?.station[0] ?? x), dy = y - (reading?.station[1] ?? y);
+  const error = Math.hypot(dx, dy);
+  const still = reading && !reading.fallen && error > toleranceM && reading.controller.standing &&
+    reading.controller.feet.length === 2 && reading.controller.feet.every(foot => foot.stance && foot.fz > 0) &&
+    Math.hypot(reading.vxBody, reading.vyBody) < .025 && Math.abs(reading.yawRate) < .055;
+  retry.stillS = still ? retry.stillS + dt : 0;
+  if (retry.attempts < 3 && retry.stillS >= 2) {
+    // Add at most half a dock radius per approach, capped at one radius in total.
+    const step = .5 * toleranceM / error;
+    const ax = (retry.stance ?? goal)[0] - x + dx * step, ay = (retry.stance ?? goal)[1] - y + dy * step;
+    const scale = toleranceM / Math.max(toleranceM, Math.hypot(ax, ay));
+    retry.stance = [x + ax * scale, y + ay * scale, yaw];
+    retry.attempts++;
+    retry.stillS = 0;
+  }
+  return retry.stance ?? goal;
+}
 
 export interface Se3Pose {
   q: Quat;
@@ -832,6 +862,7 @@ interface InternalRobot {
   active_path: Vec3[];
   active_path_idx: number;
   task: { dockYaw: number; toleranceM: number; precision: boolean; holding: boolean; faceDockOnApproach: DockFacing; reverseWaypoint?: number;
+    retry?: StanceRetry;
     /** A docked robot in FrankenSim's world is stepping back toward the centre of its station. */
     recentring?: boolean } | null;
   workArm: { angles: number[]; opening: number } | undefined;
@@ -1739,6 +1770,7 @@ export class CommissaryFleetController {
    * back along the final segment, keeping the front toward the bay. */
   setTaskPath(robotId: string, waypoints: Vec3[], label: string, docking?: {
     yaw?: number; toleranceM: number; faceDockOnApproach?: DockFacing; reverseApproach?: boolean;
+    retryEmptyStance?: boolean;
   }): void {
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) throw new Error(`unknown robot ${robotId}`);
@@ -1773,6 +1805,7 @@ export class CommissaryFleetController {
     robot.mission_leg = label;
     robot.task = { dockYaw: docking?.yaw ?? dockYaw, toleranceM: docking?.toleranceM ?? TASK_WAYPOINT_RADIUS_M,
       precision: !!docking, holding: false,
+      ...(docking?.retryEmptyStance && { retry: {stillS: 0, attempts: 0} }),
       ...(backOut ? {reverseWaypoint: path.length - 1} : {}),
       faceDockOnApproach: (motion === "legged" || motion === "holonomic") && (docking?.faceDockOnApproach ?? false) };
   }
@@ -2879,6 +2912,12 @@ export class CommissaryFleetController {
           Math.abs(wrapAngle(dockYaw - priorStance[2])) <= 0.03
           ? priorStance : [x, y, dockYaw];
         if (backing) stance = [(x + robot.pose.t[0]) / 2, (y + robot.pose.t[1]) / 2, dockYaw];
+        // The planar proposal already contains the next walking command.
+        // Only the world's reading tells us whether the feet have stopped.
+        const retry = robot.task!.retry;
+        if (retry && humanoid && !robot.payload?.mass_kg) {
+          stance = correctMissedStance(retry, stance, toleranceM, wasDocking && f === 1 ? fleet.read(robot.id) : null, dt);
+        }
         this.worldDocking.set(robot.id, stance);
       } else this.worldDocking.delete(robot.id);
       const turnToDock = robot.archetype_id === "quad-arm" && finalLeg && !dock

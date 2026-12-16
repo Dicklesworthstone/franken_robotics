@@ -46,12 +46,35 @@ test("a single world shift uses the batch memory default and records all three r
   expect(run.status, run.stderr + (existsSync(paths.err) ? readFileSync(paths.err, "utf8") : "")).toBe(0);
   const meta = read(paths.meta);
   expect(meta.wasmFastMemory).toBe(shiftWorkerDefaults(process.platform).wasmFastMemory);
-  expect(meta).toMatchObject({ exit: 0, physics: "world", readDelay: 3 });
+  expect(meta.jscRamSize).toBe(process.env.BUN_JSC_forceRAMSize);
+  expect(meta).toMatchObject({ exit: 0, physics: "world", readDelay: 3, mechanicsStepS: 1 / 30, outcome: "limit" });
   const shift = summarizeShift(readFileSync(paths.log, "utf8"));
   expect(shift.ticks).toBe(60);
   for (const [id, count] of [["g1-01", 29], ["optimus-01", 54], ["quad-arm-01", 19]] as const)
     expect(Object.keys(shift.torques?.[id] ?? {})).toHaveLength(count);
 }, 240_000);
+
+test("a 2 GiB world shift keeps its first reading and the same motion with a smaller heap", () => {
+  const { BUN_JSC_forceRAMSize: _, ...env } = process.env;
+  function run(hint?: string) {
+    const dir = scratch(), paths = shiftPaths(dir, "minestrone-hybrid-world-d2-1s");
+    const child = spawnSync("sh", [join(import.meta.dir, "world_shift.sh"), dir, "minestrone", "hybrid",
+      "world", "2", "1", "--floor-zones", "shift"], {
+      env: { ...env, ...(hint && { BUN_JSC_forceRAMSize: hint }), WALL_S: "180", MEM_GIB: "2", CORES: "1" },
+      encoding: "utf8", timeout: 210_000,
+    });
+    expect(child.status, child.stderr + (existsSync(paths.err) ? readFileSync(paths.err, "utf8") : "")).toBe(0);
+    expect(read(paths.meta)).toMatchObject({ jscRamSize: hint ?? "536870912", mechanicsStepS: 1 / 30, readDelay: 2 });
+    const log = readFileSync(paths.log, "utf8");
+    expect(summarizeShift(log.split("\n")[0]!)).toMatchObject({ physics: "world", menu: "minestrone", mode: "hybrid",
+      readDelayTicks: 2, mechanicsStepS: 1 / 30, ticks: 1, outcome: "interrupted" });
+    const result = summarizeShift(log);
+    expect(result.ticks).toBe(30);
+    expect(result.digest).toMatch(/^[0-9a-f]{16}$/);
+    return result.digest;
+  }
+  expect(run()).toBe(run("402653184"));
+}, 430_000);
 
 test("partial factor files produce runnable world and planar jobs without pins for absent factors", () => {
   const dir = scratch(), path = join(dir, "labour.json");
@@ -101,15 +124,17 @@ test("world analysis distinguishes a cut-short 32 Hz run from a full segment and
   for (const seed of [1, 2]) {
     const prefix = join(dir, "world-s" + seed);
     const { name, args, factorSha256 } = jobs[seed - 1];
-    writeFileSync(prefix + ".meta.json", JSON.stringify({ run: name, args, factorSha256, exit: 124, wallS: 60 }));
+    writeFileSync(prefix + ".meta.json", JSON.stringify({ run: name, args, factorSha256, exit: seed === 1 ? 137 : 124, wallS: 60 }));
+    writeFileSync(prefix + ".stderr.log", JSON.stringify({ schema: "frob.e2elog/1", event: "assert", script: "envelope",
+      status: "fail", name: seed === 1 ? "envelope:memory" : "envelope:wall_time" }));
     writeFileSync(prefix + ".jsonl", line(seed, seed === 1 ? 31 : 32));
   }
   const run = analyze();
   expect(run.status, run.stderr).toBe(0);
   const { members, bound } = read(join(dir, "analysis.json"));
   expect(bound).toMatchObject({ n: 1, k: 0 });
-  expect(members[0]).toMatchObject({ exposed: false, ticks: 31, values: { "read-delay": 2 } });
-  expect(members[1]).toMatchObject({ exposed: true, ticks: 32, mechanicsStepS: 1 / 32 });
+  expect(members[0]).toMatchObject({ outcome: "memory", exposed: false, ticks: 31, values: { "read-delay": 2 } });
+  expect(members[1]).toMatchObject({ outcome: "wall", exposed: true, ticks: 32, mechanicsStepS: 1 / 32 });
   writeFileSync(join(dir, "world-s1.jsonl"), line(99, 32));
   const wrong = analyze();
   expect(wrong.status).not.toBe(0);

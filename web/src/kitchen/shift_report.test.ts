@@ -16,6 +16,7 @@ const final = { mode: "hybrid", menu: "minestrone", elapsed: 1500, jobs: ["board
   carriedSoupSpilledKg: 0.25, soupTransfer: { spilledKg: 0.5, probeC: null }, pastaTransfer: { spilledTotalKg: 1, spilledHeatJ: 9 },
   physics: "world", readDelayTicks: 2, ticks: 9000, digest: "0123456789abcdef", stall: null, world };
 const log = (...lines: unknown[]) => lines.map((l) => JSON.stringify(l)).join("\n") + "\n";
+const breach = { schema: "frob.e2elog/1", script: "envelope", event: "assert", status: "fail", name: "envelope:wall_time" };
 
 test("a soup milestone only finishes the broccoli menu once both serving jobs and all portions are recorded", () => {
   const receipt = { ...final, menu: "soup-and-broccoli", physics: "planar", world: undefined,
@@ -42,6 +43,8 @@ test("a world run's log becomes its summary: outcome, digest, falls, failures, c
   expect(s.falls).toEqual([fall]);
   expect(s.spilledKg).toBeCloseTo(1.75, 12); // Spilled masses only: no heat, no totals counted twice.
   expect(s.temperaturesC).toEqual({ soup: 22, pasta: 18 });
+  const temperaturesC = { soup: 62, pasta: 59 };
+  expect(summarizeShift(log(periodic, { ...final, temperaturesC })).temperaturesC).toEqual(temperaturesC);
   const md = shiftReportMarkdown("run", s);
   expect(md).toContain("outcome: **limit**");
   expect(md).toContain("| 3876 | 129.2 | optimus-01 | produce |");
@@ -129,7 +132,7 @@ test("a stall, an abort, a served menu and a run cut off mid-line are each told 
 
 test("a run stopped by the wall limit is summarized from its periodic reports and fall lines", () => {
   const later = { ...periodic, t: 1066, digest: "abcd", newlyCompleted: [{ id: "base", atS: 124.2, worker: "quad-arm-01" }] };
-  const s = summarizeShift(log(periodic, { fall }, later) + '{"t": 1067, "jobs"');
+  const s = summarizeShift(log(periodic, { fall }, later) + '{"t": 1067, "jobs"', log(breach));
   expect(s).toMatchObject({ outcome: "wall", physics: "world", elapsedS: 1066, digest: "abcd", stall: null, aborted: null });
   expect(s.jobs.map((j) => j.id)).toEqual(["board-setup", "base"]);
   expect(s.falls).toEqual([fall]);
@@ -138,17 +141,32 @@ test("a run stopped by the wall limit is summarized from its periodic reports an
   expect(md).toContain("| 3876 | 129.2 | optimus-01 | produce |");
 });
 
+test("a missing final receipt is not by itself evidence of a wall or memory limit", () => {
+  const partial = log(periodic, { fall }) + '{"history":';
+  const memory = { ...breach, name: "envelope:memory" };
+  const stderr = "warning\n{broken\n" + log(memory);
+  expect(() => summarizeShift("", stderr)).toThrow(/no final receipt.*envelope memory limit/);
+  const stopped = summarizeShift(partial, stderr);
+  expect(stopped).toMatchObject({ outcome: "memory", falls: [fall], elapsedS: 120, stall: null });
+  expect(shiftReportMarkdown("short", stopped)).toContain("outcome: **memory** (stopped from outside, no final receipt)");
+  for (const err of [undefined, "", "envelope:memory", log({ ...memory, status: "pass" }),
+    log({ ...memory, script: "other" }), log({ ...breach, event: "metric" }), log({ ...memory, schema: "other" })]) {
+    expect(summarizeShift(partial, err).outcome).toBe("interrupted");
+  }
+  expect(summarizeShift(log(final), stderr).outcome).toBe("limit");
+});
+
 test("the recorded clock and factors survive an early fall, a failed check and a truncated report", () => {
   const factors = { seed: 5, values: { "read-delay": 3 }, inactive: [], how: { "read-delay": "drawn" },
     provenance: { "read-delay": "generic" } };
   const settings = { ticks: 3877, readDelayTicks: 3, mechanicsStepS: 1 / 30, mode: "hybrid", menu: "minestrone", factors };
   const frame = { ...periodic, worldReadback: settings };
   const aborted = { ...settings, physics: "world", world, aborted: { tick: 3877, t: 129.23, finalChecks: false, error: "contact" } };
-  const wall = summarizeShift(log(frame, { fall }) + '{"history":');
+  const wall = summarizeShift(log(frame, { fall }) + '{"history":', log(breach));
   expect(wall).toMatchObject({ ...settings, outcome: "wall" });
   expect(shiftReportMarkdown("partial", wall)).toContain("minestrone, hybrid crew, world physics, reading delay 3 ticks");
   expect(worldSegmentObserved(wall, 1500)).toBe(true);
-  const onlyFall = summarizeShift(log({ fall }) + '{"t":');
+  const onlyFall = summarizeShift(log({ fall }) + '{"t":', log(breach));
   expect(onlyFall).toMatchObject({ physics: "world", outcome: "wall", elapsedS: fall.t, falls: [fall] });
   expect(worldSegmentObserved(onlyFall, 1500)).toBe(true);
   expect(worldSegmentObserved(summarizeShift(log(frame)), 1500)).toBe(false);
@@ -226,13 +244,15 @@ test("the last whole reading survives a wall limit and a later terminal record w
     maxSlipM: .041, slipM: .062, slideM: .113, slideS: .025, loadedS: 3.5, peakUse: .982, minMu: .14 } } };
   const last = { ...periodic, t: 130, digest: "ef", newlyCompleted: [{ id: "base", atS: 121, worker: "dog" }],
     worldReadback: { ticks: 3900, readDelayTicks: 3, torques, floor } };
-  const wall = summarizeShift(log(periodic, last) + '{"t":132,"worldReadback":');
+  const wall = summarizeShift(log(periodic, last) + '{"t":132,"worldReadback":', log(breach));
   expect(wall).toMatchObject({ outcome: "wall", ticks: 3900, physics: "world", readDelayTicks: 3, torques, floor });
   const text = shiftReportMarkdown("interrupted", wall);
   expect(text).toContain("1 of 1 measured joints exceeded");
   expect(text).toContain("5 · unassigned | 9 · dry / deliver");
   expect(text).toContain("sink μ=0.14");
   expect(text).toContain("ended stances only");
+  const memory = summarizeShift(log(last), log({ ...breach, name: "envelope:memory" }));
+  expect(shiftReportMarkdown("memory", memory)).toContain("ended stances only");
   expect(text).toContain("| dog | 1 / 5 | 41.0 | 0.062 | 0.113 | 0.025 | 3.500 | 0.982 | 0.140 |");
   const terminal = { ...world, floor: { zones: [], slip: { dog: noSlip() } },
     torques: { dog: { thigh: { ...joint, energyJ: 20 } } } };

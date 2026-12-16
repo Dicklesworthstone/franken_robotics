@@ -483,7 +483,7 @@ test("a delayed shift reports physical joint peaks and energy matching the raw d
   expect(summary.torques).toEqual(measured.final.world.torques);
   expect(summary.torqueModels).toEqual(measured.final.world.torqueModels);
   const partial = summarizeShift(logged.lines[0]! + '\n{"unfinished":');
-  expect(partial).toMatchObject({ outcome: "wall", physics: "world", ticks: 1, readDelayTicks: 3 });
+  expect(partial).toMatchObject({ outcome: "interrupted", physics: "world", ticks: 1, readDelayTicks: 3, mechanicsStepS: 1 / 30 });
   expect(partial.torques?.["g1-01"]?.["left.knee"]?.peakAt?.tick).toBe(0);
   expect(partial.torqueModels).toEqual(Object.fromEntries(Object.entries(summary.torqueModels ?? {})
     .map(([id, model]) => [id, { ...model, sampledTicks: 1 }])));
@@ -591,15 +591,19 @@ test("a labour-only world run preserves the requested delay and the motion of th
   for (const run of [plain, measured]) {
     expect(run.status, run.stderr).toBe(0);
     expect(run.final).toMatchObject({ ticks: 15, readDelayTicks: 3 });
+    expect(run.final.temperaturesC).toMatchObject({ soup: expect.any(Number), pasta: expect.any(Number) });
+    expect(summarizeShift(run.lines.at(-1)!).temperaturesC).toEqual(run.final.temperaturesC);
+    const first = summarizeShift(run.lines[0]! + '\n{"unfinished":');
+    expect(first).toMatchObject({ outcome: "interrupted", physics: "world", menu: "minestrone", mode: "hybrid",
+      readDelayTicks: 3, mechanicsStepS: 1 / 30, ticks: 1 });
+    expect(first.factors).toEqual(run.final.factors);
   }
   expect(measured.final.digest).toBe(plain.final.digest);
   expect(measured.final.safety).toEqual(plain.final.safety);
   expect(measured.final.world).toEqual(plain.final.world);
-  const wall = summarizeShift(measured.lines[0]! + '\n{"unfinished":');
-  expect(wall).toMatchObject({ outcome: "wall", physics: "world", readDelayTicks: 3, mechanicsStepS: 1 / 30,
-    ticks: 1, factors: { seed: 0, values: { labour: 1 } } });
-  expect(wall.factors).toEqual(measured.final.factors);
-  expect(shiftReportMarkdown("partial", wall)).toContain("Seed 0 · 30 Hz · labour=1");
+  const partial = summarizeShift(measured.lines[0]! + '\n{"unfinished":');
+  expect(partial.factors).toMatchObject({ seed: 0, values: { labour: 1 } });
+  expect(shiftReportMarkdown("partial", partial)).toContain("Seed 0 · 30 Hz · labour=1");
 }, 300_000);
 
 test("factor brackets: nominal factors leave the receipt unchanged, a seed repeats exactly, and seeds differ", () => {

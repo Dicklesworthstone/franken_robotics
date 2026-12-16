@@ -3307,6 +3307,7 @@ export class MealWorkcell {
           assignment && yaw !== undefined
             ? {
               yaw,
+              retryEmptyStance: articulatedSink && assignment.id === "wash" && assignment.phase === "collect",
               faceDockOnApproach: dryDelivery && loadMotion?.placingOnPass
                 ? "throughout"
                 : !dryTurnPhase && (squareAtApron || passApproach?.length || valve && worker.role === "mobile-arm")

@@ -20,6 +20,7 @@
 #      web/src/kitchen_service_mechanics.ts, e.g. a copy of a committed revision), APPROVAL (an approved row of
 #      registries/compute_envelope.toml, e.g. R-E0-LONG-KITCHEN-2026-12-11; needed for WALL_S above 3600).
 #      BUN_JSC_useWasmFastMemory defaults to false on Linux, as in shift_batch.ts.
+#      For MEM_GIB=2 world runs, BUN_JSC_forceRAMSize defaults to 512 MiB for GC sizing.
 # Prints the run's report (web/src/kitchen/shift_report.ts) and exits with the runner's status.
 # Never deletes files.
 set -eu
@@ -45,6 +46,11 @@ case "$physics" in world|planar) ;; *) printf 'PHYSICS must be world or planar, 
 # exhaust Linux's address-space limit even when resident memory is low.
 if [ "$(uname -s)" = Linux ]; then
   export BUN_JSC_useWasmFastMemory="${BUN_JSC_useWasmFastMemory-false}"
+fi
+# With a large host heap, JSC can grow past 2 GiB before collecting even the
+# first minute of service. Leave room for Wasm. The envelope still limits RSS.
+if [ "$physics" = world ] && [ "$mem" = 2 ]; then
+  export BUN_JSC_forceRAMSize="${BUN_JSC_forceRAMSize-536870912}"
 fi
 mkdir -p "$out"
 name="${menu}-${mode}-${physics}"
@@ -79,16 +85,19 @@ printf 'run %s: ended %s after %s s, exit %s\n' "$name" "$ended" "$((t1 - t0))" 
 # The filename retains the requested delay. A factor can set a different effective delay.
 # Read the recorded value so a failed or interrupted run never gets a guessed setting.
 bun -e '
-  const [modulePath, log, meta, run, menu, mode, physics, delay, span, started, ended, wall, status, commit, runner, runnerBlob, approval] = process.argv.slice(1);
-  const { summarizeShift, shiftReportMarkdown } = await import(modulePath);
+  const [modulePath, log, err, meta, run, menu, mode, physics, delay, span, started, ended, wall, status, commit, runner, runnerBlob, approval] = process.argv.slice(1);
+  const { envelopeStop, summarizeShift, shiftReportMarkdown } = await import(modulePath);
+  const stderr = await Bun.file(err).text();
   let shift;
-  try { shift = summarizeShift(await Bun.file(log).text()); }
+  try { shift = summarizeShift(await Bun.file(log).text(), stderr); }
   catch (error) { console.error("No timing available for " + run, error); }
   await Bun.write(meta, JSON.stringify({ run, menu, mode, physics, requestedReadDelay: Number(delay),
     wasmFastMemory: process.env.BUN_JSC_useWasmFastMemory,
+    jscRamSize: process.env.BUN_JSC_forceRAMSize,
+    outcome: shift?.outcome ?? envelopeStop(stderr) ?? null,
     readDelay: shift?.readDelayTicks ?? null, mechanicsStepS: shift?.mechanicsStepS ?? null,
     factors: shift?.factors, span, started, ended, wallS: Number(wall), exit: Number(status), commit, runner, runnerBlob, approval }) + "\n");
   if (shift) console.log(shiftReportMarkdown(run, shift));
-' "$repo/web/src/kitchen/shift_report.ts" "$log" "$meta" "$name" "$menu" "$mode" "$physics" "$delay" "$seconds" \
+' "$repo/web/src/kitchen/shift_report.ts" "$log" "$err" "$meta" "$name" "$menu" "$mode" "$physics" "$delay" "$seconds" \
   "$started" "$ended" "$((t1 - t0))" "$status" "$commit" "$runner" "$blob" "$approval"
 exit "$status"

@@ -260,7 +260,7 @@ const input = {
   accel_mps2: 0,
   speed_mps: 0,
 };
-const scenario = runFactors && { menu: values.menu, mode: values.mode, mechanicsStepS: dt, factors: runFactors };
+const scenario = { menu: values.menu, mode: values.mode, mechanicsStepS: dt, factors: runFactors };
 let packet = controller.snapshot(),
   reportAt = 0,
   reportedJobs = 0,
@@ -1155,6 +1155,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
             subgoal: r.raw_subgoal_blender_m,
             desired: r.desired_pose_blender_m,
             held: controller.isTaskDocked(r.id),
+            stanceCorrection: controller.robots.find(robot => robot.id === r.id)?.task?.retry?.stance,
             bumperN: r.mechanics.contact.bumper_force_n,
             clearance: r.wm_fusion.min_clearance_m,
             effort: r.mechanics.actuators,
@@ -1179,9 +1180,9 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
             reason,
           })),
           ms: witness.contactStats?.ms,
-          // A wall limit can interrupt the shift before the final receipt. Only finished stances
+          // Keep the effective clock and delay even without sensors or factors. Only finished stances
           // are in this snapshot. Closing a live stance here would change the slip measurement.
-          ...(worldFleet && (torques || floor || scenario) ? {
+          ...(worldFleet ? {
             worldReadback: { ticks: ticksRun, readDelayTicks: readDelay, ...scenario, torques, torqueModels, floor },
           } : {}),
           ...(digest ? { digest: digest.hex(), falls: recorder?.falls.length, fallen: recorder?.fallen } : {}),
@@ -1249,6 +1250,7 @@ await writeShiftLine(
     pickupHandoffs: final.pickupHandoffs,
     served: final.dishes,
     portions: final.portions,
+    temperaturesC: final.temperaturesC,
     side: final.side,
     staffedHours: { cooks: final.humanOnShiftS / 3600, robots: final.robotOnShiftS / 3600 },
     workHours: { cooks: final.humanWorkS / 3600, robots: final.robotWorkS / 3600 },

@@ -8,5 +8,7 @@ if (!paths.length) {
   process.exit(2);
 }
 for (const path of paths) {
-  console.log(shiftReportMarkdown(basename(path, ".jsonl"), summarizeShift(await Bun.file(path).text())));
+  const err = path.endsWith(".jsonl") ? Bun.file(path.slice(0, -6) + ".stderr.log") : undefined;
+  const stderr = err && await err.exists() ? await err.text() : "";
+  console.log(shiftReportMarkdown(basename(path, ".jsonl"), summarizeShift(await Bun.file(path).text(), stderr)));
 }

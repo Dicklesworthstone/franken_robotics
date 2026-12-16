@@ -32,9 +32,9 @@ export interface ShiftSummary {
   mode: string;
   menu: string;
   /** finished: the menu was served; stalled: the runner's stall report; aborted: a physical check failed before the
-   * final receipt; fell: `--stop-at-fall` ended it at its first fall; limit: the time limit came first; wall: the run
-   * was stopped from outside (the envelope's wall limit) and only its periodic reports and fall lines remain. */
-  outcome: "finished" | "stalled" | "aborted" | "fell" | "limit" | "wall";
+   * final receipt; fell: `--stop-at-fall` ended it at its first fall; limit: the simulated time limit came first.
+   * A partial log is interrupted unless the envelope identifies a wall or memory limit. */
+  outcome: "finished" | "stalled" | "aborted" | "fell" | "limit" | "wall" | "memory" | "interrupted";
   elapsedS: number;
   ticks: number;
   digest: string;
@@ -99,8 +99,21 @@ function sumSpilled(final: Line): number {
   return kg;
 }
 
+/** The envelope writes its limit assertion alongside Bun's diagnostics. A signal alone
+ * cannot tell a memory stop from a cancelled job. */
+export function envelopeStop(stderr: string): "wall" | "memory" | undefined {
+  for (const line of stderr.split("\n").reverse()) {
+    if (!line.startsWith("{")) continue;
+    let row;
+    try { row = JSON.parse(line); } catch { continue; }
+    if (row.schema !== "frob.e2elog/1" || row.script !== "envelope" || row.event !== "assert" || row.status !== "fail") continue;
+    if (row.name === "envelope:wall_time") return "wall";
+    if (row.name === "envelope:memory") return "memory";
+  }
+}
+
 /** Parse a shift log, falling back to the last whole periodic report if the run was interrupted. */
-export function summarizeShift(text: string): ShiftSummary {
+export function summarizeShift(text: string, stderr = ""): ShiftSummary {
   const raw = text.split("\n");
   const last = raw.findLastIndex((l) => l.trim() !== "");
   const lines: Line[] = raw.flatMap((l, i) => {
@@ -120,15 +133,19 @@ export function summarizeShift(text: string): ShiftSummary {
   const history = ((final?.history ?? lines.flatMap(l => (l.newlyCompleted ?? []) as JobTime[])) as JobTime[])
     .map(({ id, atS, worker }) => ({ id, atS, worker }));
   if (!record) {
-    // Stopped from outside (the envelope's wall limit): what the periodic reports and fall lines recorded.
+    // Keep the periodic snapshot and every recorded fall, including any after that snapshot.
     const falls = lines.filter(l => "fall" in l).map(l => l.fall as FallRecord);
-    if (!periodic && !falls.length) throw new Error("the log holds no final receipt, abort record or periodic report");
+    const stop = envelopeStop(stderr);
+    if (!periodic && !falls.length) {
+      const reason = stop ? ` (envelope ${stop} limit)` : "";
+      throw new Error("the log holds no final receipt, abort record or periodic report" + reason);
+    }
     const measured = periodic?.worldReadback as WorldReadback | undefined;
     return {
       physics: measured || falls.length ? "world" : "unknown",
       readDelayTicks: measured?.readDelayTicks ?? Number.NaN, mode: measured?.mode ?? "", menu: measured?.menu ?? "",
       mechanicsStepS: measured?.mechanicsStepS, factors: measured?.factors,
-      outcome: "wall", elapsedS: Number(periodic?.t ?? falls.at(-1)?.t), ticks: measured?.ticks ?? Number.NaN, digest: String(periodic?.digest ?? ""),
+      outcome: stop ?? "interrupted", elapsedS: Number(periodic?.t ?? falls.at(-1)?.t), ticks: measured?.ticks ?? Number.NaN, digest: String(periodic?.digest ?? ""),
       jobs: history,
       active: activeJobs(periodic?.assign),
       ...(measured?.torques && { torques: measured.torques }),
@@ -176,7 +193,7 @@ export function summarizeShift(text: string): ShiftSummary {
     ...(world?.torqueModels && { torqueModels: world.torqueModels }),
     ...(world?.floor && { floor: world.floor }),
     portions: (final?.portions ?? null) as Record<string, number> | null,
-    temperaturesC: (periodic?.temperaturesC ?? null) as Record<string, number> | null,
+    temperaturesC: (final?.temperaturesC ?? periodic?.temperaturesC ?? null) as Record<string, number> | null,
     probeC: ((final?.soupTransfer as { probeC?: number | null } | undefined)?.probeC ?? null),
     sideC: ((final?.side as { temperatureC?: number } | undefined)?.temperatureC ?? null),
     staffedCookS: staffed ? staffed.cooks * 3600 : null,
@@ -251,10 +268,11 @@ export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
     const draws = Object.entries(values).map(([id, v]) => `${id}=${v}${inactive.includes(id) ? " (inactive)" : ""}`);
     out.push(`- ${seed === null ? "No seed" : "Seed " + seed}${rate} · ${draws.join(", ")}`);
   }
-  out.push(s.outcome === "wall"
-    ? `- outcome: **wall** (stopped from outside, no final receipt); last report at ${f(s.elapsedS)} s of meal time, digest there \`${s.digest}\``
+  const partial = s.outcome === "wall" || s.outcome === "memory" || s.outcome === "interrupted";
+  out.push(partial
+    ? `- outcome: **${s.outcome}** (${s.outcome === "interrupted" ? "" : "stopped from outside, "}no final receipt); last report at ${f(s.elapsedS)} s of meal time, digest there \`${s.digest}\``
     : `- outcome: **${s.outcome}** at ${f(s.elapsedS)} s of meal time, ${s.ticks} ticks; digest \`${s.digest}\``);
-  if (s.outcome === "wall") out.push(`- falls recorded: ${s.falls.length}`);
+  if (partial) out.push(`- falls recorded: ${s.falls.length}`);
   if (s.stall) {
     out.push(`- stall at tick ${s.stall.tick} (${f(s.stall.t)} s), no progress since ${f(s.stall.sinceS)} s; fallen: ${s.stall.fallen.join(", ") || "none"}`);
     for (const a of s.stall.assignments) out.push(`  - blocking: ${a.job} (${a.phase}) held by ${a.worker}${a.fallen ? " (fallen)" : ""}, progress ${f(a.progress, 2)}`);
@@ -278,7 +296,7 @@ export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
     }
     if (s.floor) {
       const zones = s.floor.zones.map(z => `${z.id} μ=${z.mu}`).join(", ") || "no floor zones";
-      const scope = s.outcome === "wall" ? "ended stances only" : "including stances cut short at the end";
+      const scope = partial ? "ended stances only" : "including stances cut short at the end";
       out.push("", `**Foot slip** · ${zones} · ${scope}. A slip exceeds ${1000 * SLIP_M} mm from the planted position.`, "",
         "| robot | slips / stances | max slip mm | total slip m | sliding path m | sliding s | loaded foot s | peak friction use | min μ |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|");

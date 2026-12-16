@@ -56,6 +56,7 @@ fn scratch_dir(label: &str) -> PathBuf {
 // ============================================================================
 
 #[test]
+#[allow(clippy::print_stdout)]
 fn oracle_register_clean_tree() {
     let root = workspace_root();
     let reg =

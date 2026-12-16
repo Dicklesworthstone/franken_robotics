@@ -478,6 +478,7 @@ fn git_base_distinguishes_unavailable_absent_and_present() {
 }
 
 #[test]
+#[allow(clippy::print_stderr)]
 fn review_log_clean_tree() {
     let root = repo_root();
     let current = ReviewLog::load(&root).expect("load docs/provenance/review_log.toml");

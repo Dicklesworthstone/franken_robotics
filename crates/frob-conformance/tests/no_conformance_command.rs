@@ -355,11 +355,11 @@ fn command_word_index(seg: &[String]) -> Option<usize> {
             continue;
         }
         // Handle wrappers such as `e2e_cmd --name foo -- <cmd...>` or `frob_envelope_run ... -- <cmd...>`.
-        if matches!(tok, "e2e_cmd" | "e2e_expect_caught" | "frob_envelope_run") {
-            if let Some(pos) = seg[i..].iter().position(|t| t == "--") {
-                i = i + pos + 1;
-                continue;
-            }
+        if matches!(tok, "e2e_cmd" | "e2e_expect_caught" | "frob_envelope_run")
+            && let Some(pos) = seg[i..].iter().position(|t| t == "--")
+        {
+            i = i + pos + 1;
+            continue;
         }
         return Some(i);
     }
@@ -458,7 +458,7 @@ fn check_cargo_command(
         break;
     }
     let subcmd = cmd.get(sub_idx).map(|s| unquote_token(s)).unwrap_or("");
-    let args = if sub_idx + 1 <= cmd.len() {
+    let args = if sub_idx < cmd.len() {
         &cmd[sub_idx + 1..]
     } else {
         &[]
@@ -663,6 +663,7 @@ fn scan_workspace(root: &Path) -> (usize, Vec<CommandFinding>) {
 }
 
 #[test]
+#[allow(clippy::print_stdout)]
 fn no_conformance_command_clean_tree() {
     let root = workspace_root();
     let (scanned, findings) = scan_workspace(&root);

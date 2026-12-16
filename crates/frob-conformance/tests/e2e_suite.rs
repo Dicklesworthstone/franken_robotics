@@ -312,6 +312,7 @@ fn run_all(label: &str, args: &[&str]) -> (Output, String) {
 
 #[test]
 #[ignore = "full e2e suite, many minutes; run with `-- --ignored`"]
+#[allow(clippy::print_stdout)]
 fn suite_passes_with_the_cargo_built_tool() {
     let filter_env = std::env::var("FROB_E2E_SUITE_SCRIPT").ok();
     for filter in script_filter_batches(filter_env.as_deref()) {
@@ -344,6 +345,7 @@ fn suite_passes_with_the_cargo_built_tool() {
 
 #[test]
 #[ignore = "every declared plant of the e2e suite, many minutes; run with `-- --ignored`"]
+#[allow(clippy::print_stdout)]
 fn suite_catches_every_declared_plant() {
     let filter_env = std::env::var("FROB_E2E_SUITE_SCRIPT").ok();
     for filter in script_filter_batches(filter_env.as_deref()) {

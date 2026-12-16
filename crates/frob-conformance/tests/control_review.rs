@@ -27,6 +27,7 @@ use frob_conformance::tiers::Milestone;
 use frob_core::testkit::registry::Controls;
 
 #[test]
+#[allow(clippy::print_stdout)]
 fn control_review_workspace() {
     let root = workspace_root();
     let gates = GateRegistry::load(&root).expect("load registries/gates.toml");

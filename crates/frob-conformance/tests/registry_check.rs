@@ -83,6 +83,7 @@ fn parse_gates(body: &str) -> GateRegistry {
 // ============================================================================
 
 #[test]
+#[allow(clippy::print_stdout)]
 fn registry_check_clean_tree() {
     let root = workspace_root();
     let gates = GateRegistry::load(&root).expect("load registries/gates.toml");

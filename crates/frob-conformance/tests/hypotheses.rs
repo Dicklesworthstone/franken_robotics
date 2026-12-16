@@ -601,6 +601,7 @@ fn h22b_gain_known_answer() {
 }
 
 #[test]
+#[allow(clippy::print_stderr)]
 fn exit_review_report_change_rule_and_repo_tree_lint() {
     let root = repo_root();
     let reg = HypothesisRegister::from_path(

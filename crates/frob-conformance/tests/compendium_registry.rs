@@ -47,6 +47,7 @@ fn copy_d1_to_scratch(src_root: &Path, dst_root: &Path) {
 }
 
 #[test]
+#[allow(clippy::print_stdout)]
 fn rows_resolve_oracle_test_and_control() {
     let root = registry::workspace_root().expect("locate workspace root");
     let sections = registry::load_present_sections(&root).expect("load compendium sections");

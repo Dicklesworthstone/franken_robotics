@@ -1,5 +1,8 @@
 //! M0 operator handlers and registry-backed help shared by the surfaces.
 
+// Handlers return frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
+#![allow(clippy::result_large_err)]
+
 use frob_core::{
     canon,
     evidence::{

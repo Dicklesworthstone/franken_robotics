@@ -1,5 +1,8 @@
 //! M0 catalog referee run (BD-024).
 
+// The handler returns frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
+#![allow(clippy::result_large_err)]
+
 use std::sync::Arc;
 
 use frob_core::refusal::{Repair, RetryPolicy};

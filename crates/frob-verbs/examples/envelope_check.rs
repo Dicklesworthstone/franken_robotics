@@ -8,6 +8,9 @@
 //! the invalid line and is absent for stream-level failures. Exits 0 when the output is valid,
 //! 1 when it is not, 2 on a usage or I/O error.
 
+// A console program: its verdict line and usage errors are its output (L-7 covers libraries).
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+
 use std::process::ExitCode;
 
 use frob_core::canon::{self, CanonError, Canonical, Value};

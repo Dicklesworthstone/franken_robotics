@@ -8,6 +8,9 @@
 //! Also compiles and passes under `--no-default-features --features registry-only` where
 //! `Socket` is exposed and `InProcess` is absent (ADR-TETHER-02).
 
+// Fixture handlers return frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
+#![allow(clippy::result_large_err)]
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;

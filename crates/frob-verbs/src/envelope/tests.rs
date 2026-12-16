@@ -8,6 +8,9 @@
 //! their bytes do not move with `receipts/HEAD`; `stack_receipt_on_every_envelope` checks
 //! the production stamp.
 
+// Test handlers return frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
+#![allow(clippy::result_large_err)]
+
 use std::fs;
 use std::path::Path;
 use std::sync::Once;
@@ -1998,6 +2001,7 @@ fn control_second_envelope_serve() {
 }
 
 #[test]
+#[allow(clippy::type_complexity)] // one table of (verb, boxed handler, exit, refusal) cases
 fn guard_maps_handler_failures() {
     quiet_planted_panics();
     let reg = mirror();

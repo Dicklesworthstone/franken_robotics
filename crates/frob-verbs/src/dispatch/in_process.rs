@@ -13,6 +13,9 @@
 //! Determinism D0 apart from `cost.wall_ms` and the `executor` warning; prints nothing
 //! (L-7); zero `unsafe`.
 
+// Dispatch returns frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
+#![allow(clippy::result_large_err)]
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
@@ -264,13 +267,13 @@ impl InProcess {
         }
         if in_process_run_warnings {
             env = env.with_warning(Warning::executor_in_process());
-            if !self.has_local_ledger {
-                if let Ok(w) = Warning::new(
+            if !self.has_local_ledger
+                && let Ok(w) = Warning::new(
                     "no-job-record",
                     "no local job ledger attached at M0; run has no persisted job record",
-                ) {
-                    env = env.with_warning(w);
-                }
+                )
+            {
+                env = env.with_warning(w);
             }
         }
 

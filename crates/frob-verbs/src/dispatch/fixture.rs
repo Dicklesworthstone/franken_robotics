@@ -10,6 +10,9 @@
 //! Works under BOTH default `handlers` and `--no-default-features --features registry-only`
 //! (ADR-TETHER-02).
 
+// Fixture handlers return frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
+#![allow(clippy::result_large_err)]
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

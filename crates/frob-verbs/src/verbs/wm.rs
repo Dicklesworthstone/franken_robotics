@@ -5,6 +5,9 @@
 //!   `domain-gap`), `wm.dream-vs-referee`, `wm.decode-check`, `wm.rollout`, `wm.head-refine`,
 //!   `wm.export-audit`, and `wm.render-set`.
 
+// Handlers return frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
+#![allow(clippy::result_large_err)]
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::env;

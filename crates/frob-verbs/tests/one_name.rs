@@ -1,5 +1,8 @@
 //! NJL-04: registry aliases and their staged replacement targets.
 
+// The test reports clusters whose replacement is not yet due on stdout, for the e2e log.
+#![allow(clippy::print_stdout)]
+
 use std::collections::BTreeSet;
 
 use frob_verbs::registry::{

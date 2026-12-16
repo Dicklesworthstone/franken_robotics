@@ -4,6 +4,9 @@
 //! verbs (`weights.inspect`, `weights.diff`, `weights.xray`, `weights.dormant`, `weights.patch`,
 //! `weights.compose`, `weights.bisect`, `weights.eval`, `weights.promote`).
 
+// Handlers return frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
+#![allow(clippy::result_large_err)]
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;

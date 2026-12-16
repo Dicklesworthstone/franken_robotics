@@ -318,12 +318,14 @@ impl Parser<'_> {
             'r' => Escaped::Char('\r'),
             't' => Escaped::Char('\t'),
             'u' => {
-                let hex: String = self
+                let slice = self
                     .chars
                     .get(self.pos..self.pos + 4)
-                    .ok_or_else(|| self.err("short \\u escape"))?
-                    .iter()
-                    .collect();
+                    .ok_or_else(|| self.err("short \\u escape"))?;
+                if !slice.iter().all(char::is_ascii_hexdigit) {
+                    return Err(self.err("bad \\u escape"));
+                }
+                let hex: String = slice.iter().collect();
                 let v = u32::from_str_radix(&hex, 16).map_err(|_| self.err("bad \\u escape"))?;
                 self.pos += 4;
                 Escaped::Char(char::from_u32(v).ok_or_else(|| self.err("surrogate in \\u escape"))?)
@@ -555,9 +557,10 @@ mod tests {
     fn pattern_rejects_unsupported_syntax() {
         for bad in [
             "(?=a)", "\\1", "\\b", "a{2,1}", "a**", "a+?", "[a", "(a", "a)", "*a", "[z-a]",
-            "(ab){65}",
+            "(ab){65}", "\\u+001", "\\u-001", "\\u001",
         ] {
             assert!(Pattern::compile(bad).is_err(), "{bad} must be refused");
         }
+        assert!(m("^\\u0041$", "A"));
     }
 }

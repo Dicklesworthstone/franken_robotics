@@ -1084,6 +1084,49 @@ mod tests {
     }
 
     #[test]
+    fn on_cancel_wire_encoding_uses_cancel_job() {
+        let req = Request::new(
+            "design.check",
+            Tree::parse(br#"{"design":"quad-a"}"#).unwrap(),
+        )
+        .with_common(CommonArgs {
+            on_cancel: OnCancel::Cancel,
+            ..CommonArgs::default()
+        });
+        let enc = encode_request("9", &req).expect("encode cancel_job request");
+        assert!(
+            enc.as_str().contains(r#""on_cancel":"cancel_job""#),
+            "wire frame must encode OnCancel::Cancel as cancel_job, got {}",
+            enc.as_str()
+        );
+        let ClientFrame::Request {
+            id,
+            request: decoded,
+        } = decode_client_frame(enc.as_bytes()).expect("decode cancel_job request")
+        else {
+            panic!("expected request frame");
+        };
+        assert_eq!(id, "9");
+        assert_eq!(decoded.common.on_cancel, OnCancel::Cancel);
+
+        for legacy in ["cancel", "leave_running"] {
+            let raw = format!(
+                r#"{{"rpc":"frob.rpc/1","id":"9","verb":"design.check","args":{{}},"common":{{"on_cancel":"{legacy}"}}}}"#
+            );
+            let err = decode_client_frame(raw.as_bytes())
+                .expect_err("non-normative on_cancel wire value must be refused");
+            assert!(
+                matches!(
+                    err,
+                    RpcFrameError::Malformed { ref pointer, .. }
+                        if pointer == "/common/on_cancel"
+                ),
+                "unexpected error for {legacy}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
     fn oversize_frame_refused() {
         let refusals = fixture::synthetic_refusals();
         let backend = fixture::synthetic_dispatch_service();

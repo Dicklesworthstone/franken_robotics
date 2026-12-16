@@ -234,7 +234,7 @@ impl OnCancel {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Leave => "leave",
-            Self::Cancel => "cancel",
+            Self::Cancel => "cancel_job",
         }
     }
 
@@ -242,7 +242,7 @@ impl OnCancel {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "leave" => Some(Self::Leave),
-            "cancel" => Some(Self::Cancel),
+            "cancel_job" => Some(Self::Cancel),
             _ => None,
         }
     }

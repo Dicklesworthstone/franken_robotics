@@ -35,6 +35,29 @@ _in_workspace() {
   return "${status}"
 }
 
+_combined_output_file() {
+  local dest="$1"
+  : > "${dest}"
+  if [ -n "${E2E_LAST_STDOUT:-}" ] && [ -f "${E2E_LAST_STDOUT}" ]; then
+    cat "${E2E_LAST_STDOUT}" >> "${dest}"
+  fi
+  if [ -n "${E2E_LAST_STDERR:-}" ] && [ -f "${E2E_LAST_STDERR}" ]; then
+    cat "${E2E_LAST_STDERR}" >> "${dest}"
+  fi
+}
+
+# Prove a plant driver failure was an authentic libtest catch (exit 101,
+# named test FAILED, and intended CX-007 rule-without-gate diagnostic present)
+# rather than exit 127, compile/RCH failure, or an unrelated test panic.
+_plant_output_proves_catch() {
+  local exit_code="$1" test_fn="$2" expected_diag="$3" out_file="$4"
+  [ "${exit_code}" = "101" ] || return 1
+  [ -f "${out_file}" ] || return 1
+  grep -Fq "test ${test_fn} ... FAILED" "${out_file}" || return 1
+  grep -Fq "${expected_diag}" "${out_file}" || return 1
+  return 0
+}
+
 _file_digest() {
   python3 -B - "$1" <<'PY'
 import hashlib, pathlib, sys
@@ -95,16 +118,29 @@ fi
 frob_disk_preflight "${E2E_WORK_DIR}" "1"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(frob_target_dir cx-part0-8)}"
 
+CX007_EXPECTED_DIAG="cx007-no-gate caught: CX-007 rule-without-gate (2 findings, 0 seeded controls)"
+
 # Early-exit `--verify-plants` arm (runs before Step 1 emits passing asserts on GATE-GAUNT-01
 # so `frob-e2e lint` stays 0 and every failed assert's name carries the active plant name;
-# `exit 0` lets `_e2e_finish` exit 1 if and only if the real check caught the plant).
+# requires exit 101 + named libtest FAILED + exact CX-007 rule-without-gate diagnostic,
+# failing closed with harness_driver_execution_error + exit 2 on launch/build/unrelated errors).
 if e2e_plant "cx007-no-gate"; then
   e2e_step "plant-cx007-no-gate" "Verify CX-007 without a gate produces a rule-without-gate finding (PO-GAUNT-03, GATE-GAUNT-01)"
   _in_workspace e2e_cmd --name "cx007-no-gate:seed_check" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_CX_PART0_8_PLANT="cx007-no-gate" \
     "${CARGO_CONF[@]}" --test cx_part0_8 -- --ignored --exact --nocapture e2e_part0_8_controls
-  e2e_assert_eq "cx007-no-gate:zero_findings" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
-  exit 0
+  _plant_out="${E2E_WORK_DIR}/plant_cx007_no_gate.combined.out"
+  _combined_output_file "${_plant_out}"
+  if [ "${E2E_LAST_EXIT}" = "0" ]; then
+    e2e_assert_eq "cx007-no-gate:zero_findings" "0" "0" --gate "GATE-GAUNT-01"
+    exit 0
+  fi
+  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "e2e_part0_8_controls" "${CX007_EXPECTED_DIAG}" "${_plant_out}"; then
+    e2e_assert_eq "cx007-no-gate:rule_without_gate" "rejected:${CX007_EXPECTED_DIAG}" "accepted" --gate "GATE-GAUNT-01"
+    exit 0
+  fi
+  e2e_assert_eq "harness_driver_execution_error" "exit=${E2E_LAST_EXIT}" "libtest_failure_with_diagnostic" --gate "GATE-GAUNT-01"
+  exit 2
 fi
 
 _cx_digest_start="$(_file_digest "${CX_LIVE}")"
@@ -211,6 +247,13 @@ e2e_step "self-control" "Verify CX-007 stripped of gates is caught as a rule-wit
 _in_workspace e2e_expect_caught "cx007-no-gate" --gate "GATE-GAUNT-01" --cx "CX-007" -- \
   env FROB_TEST_SEED="${E2E_SEED}" FROB_CX_PART0_8_PLANT="cx007-no-gate" \
   "${CARGO_CONF[@]}" --test cx_part0_8 -- --ignored --exact --nocapture e2e_part0_8_controls
+_step3_out="${E2E_WORK_DIR}/step3_cx007_no_gate.combined.out"
+_combined_output_file "${_step3_out}"
+_step3_proved=0
+if _plant_output_proves_catch "${E2E_LAST_EXIT}" "e2e_part0_8_controls" "${CX007_EXPECTED_DIAG}" "${_step3_out}"; then
+  _step3_proved=1
+fi
+e2e_assert_eq "step3_cx007_no_gate_proved" "${_step3_proved}" "1" --cx "CX-007" --gate "GATE-GAUNT-01"
 
 # ---------------------------------------------------------------------------
 # Step 4: summary — confirm live registries untouched and emit evidence JSON

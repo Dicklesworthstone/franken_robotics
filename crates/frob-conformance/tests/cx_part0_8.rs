@@ -1656,15 +1656,37 @@ fn e2e_part0_8_controls() {
         .collect();
 
     if plant == "cx007-no-gate" {
+        let cx007_controls = out1.controls.iter().filter(|c| c.seed == "CX-007").count();
+        let cx007_rule_without_gate: Vec<_> = findings
+            .findings
+            .iter()
+            .filter(|f| f.entry == "CX-007" && f.reason == SeedFindingKind::RuleWithoutGate)
+            .collect();
+        let other_part0_8_findings: Vec<_> = part0_8_findings
+            .iter()
+            .filter(|f| f.entry != "CX-007" || f.reason != SeedFindingKind::RuleWithoutGate)
+            .collect();
+        let dispositions_ok = cx007_rule_without_gate
+            .iter()
+            .all(|f| f.dispositions == ["gate-added", "withdrawn"]);
         println!(
-            "CX_PLANT_CHECK plant=cx007-no-gate findings={} controls_cx007={}",
-            part0_8_findings.len(),
-            out1.controls.iter().filter(|c| c.seed == "CX-007").count()
+            "CX_PLANT_CHECK plant=cx007-no-gate cx007_rule_without_gate={} controls_cx007={} other_findings={}",
+            cx007_rule_without_gate.len(),
+            cx007_controls,
+            other_part0_8_findings.len()
         );
+        if cx007_controls == 0
+            && cx007_rule_without_gate.len() == 2
+            && other_part0_8_findings.is_empty()
+            && dispositions_ok
+        {
+            panic!(
+                "cx007-no-gate caught: CX-007 rule-without-gate (2 findings, 0 seeded controls)"
+            );
+        }
         assert!(
-            part0_8_findings.is_empty(),
-            "cx007-no-gate caught: {} finding(s) recorded in seed_findings.toml for CX-007",
-            part0_8_findings.len()
+            other_part0_8_findings.is_empty(),
+            "cx007-no-gate unexpected non-CX-007 finding(s): {other_part0_8_findings:?}"
         );
         return;
     }

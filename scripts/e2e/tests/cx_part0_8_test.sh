@@ -82,7 +82,7 @@ assert 'e2e_assert_eq "cx007-no-gate:' in arm, "plant assert must include active
 assert 'exit 0' in arm, "plant arm must exit 0 so _e2e_finish records exit 1 cleanly"
 PY
 
-# 4. Verify helper functions can be sourced without side effects
+# 4. Verify helper functions can be sourced without side effects and fail closed on bogus catches
 check "source_kv_field_helper" /bin/bash -c "
   set -euo pipefail
   source '${E2E_SCRIPT}'
@@ -90,6 +90,25 @@ check "source_kv_field_helper" /bin/bash -c "
   test \"\${val}\" = 'CX-002'
   val2=\"\$(_kv_field 'CX_OBLIGATION seed=CX-012 supplier=reflex-untimely owing=N22-CX/N22c-27' 'supplier')\"
   test \"\${val2}\" = 'reflex-untimely'
+"
+
+check "plant_output_proves_catch_fail_closed" /bin/bash -c "
+  set -euo pipefail
+  source '${E2E_SCRIPT}'
+  diag='cx007-no-gate caught: CX-007 rule-without-gate (2 findings, 0 seeded controls)'
+  tmp=\"\$(mktemp -d \"\${TMPDIR:-/tmp}/frob_cx_part0_8_proof.XXXXXX\")\"
+  : > \"\${tmp}/empty.out\"
+  printf 'error[E0432]: unresolved import\n' > \"\${tmp}/compile.out\"
+  printf 'test all_controls_runner_surfaces_obligations_error_and_enforces_m3 ... FAILED\nStaleControl(\"NC-0544\")\n' > \"\${tmp}/unrelated_nc0544.out\"
+  printf 'test e2e_part0_8_controls ... FAILED\ncx007-no-gate unexpected non-CX-007 finding(s)\n' > \"\${tmp}/wrong_finding.out\"
+  printf 'test e2e_part0_8_controls ... FAILED\n%s\n' \"\${diag}\" > \"\${tmp}/authentic.out\"
+
+  ! _plant_output_proves_catch 127 'e2e_part0_8_controls' \"\${diag}\" \"\${tmp}/empty.out\"
+  ! _plant_output_proves_catch 101 'e2e_part0_8_controls' \"\${diag}\" \"\${tmp}/compile.out\"
+  ! _plant_output_proves_catch 101 'e2e_part0_8_controls' \"\${diag}\" \"\${tmp}/unrelated_nc0544.out\"
+  ! _plant_output_proves_catch 101 'e2e_part0_8_controls' \"\${diag}\" \"\${tmp}/wrong_finding.out\"
+  ! _plant_output_proves_catch 0   'e2e_part0_8_controls' \"\${diag}\" \"\${tmp}/authentic.out\"
+  _plant_output_proves_catch   101 'e2e_part0_8_controls' \"\${diag}\" \"\${tmp}/authentic.out\"
 "
 
 # 5. Registry structural validation for CX-001..CX-015 & byte-exact COUNTEREXAMPLES.md parity

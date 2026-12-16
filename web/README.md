@@ -15,7 +15,9 @@ bun run dev
 
 `bun run build` reads the plan, writes static pages to `out/`, indexes them with Pagefind, and then checks every internal link, the share cards, search coverage and the Markdown download. Pages can be read with JavaScript disabled. The story and construction catalogues are extracted from §7 and §10 while building, and the build stops if either section changes shape.
 
-`bun run test` type-checks the site, runs the offline kitchen recording tests with Node.js 20 or newer, then runs the patrol, figure and simulation tests with Bun. In `web/`, use `bun run test:recordings` for the recording tools or `bun run test:patrol` for the controller replay. Both run without Chrome or model weights.
+`bun run test` type-checks the site, runs the offline kitchen recording tests with Node.js 20 or newer, then runs the patrol, shift, figure and simulation tests with Bun. In `web/`, use `bun run test:recordings` for the recording tools, `bun run test:patrol` for the controller replay or `bun run test:shifts` for shift planning and analysis. All three run without Chrome or model weights.
+
+The shift tests run a short world simulation, check that interrupted batches resume without losing results and verify which measured ranges apply to a partial shift. From the repository root, select the test file directly with `bun test ./tools/kitchen_demo/shift_screen.test.ts`.
 
 The patrol tests feed two camera windows to the replay command and measure when the simulated robot first changes course. They also check that the command rejects stale, incomplete or mixed predictions. From the repository root, use `bun test ./tools/kitchen_demo/verify_control_response.test.ts`. Keep the leading `./` to select the file directly. On macOS with Bun 1.4.0, searching from the root by filename can fail with `EBADF` before the replay starts.
 

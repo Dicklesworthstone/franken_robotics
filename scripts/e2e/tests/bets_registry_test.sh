@@ -73,14 +73,16 @@ else
   pass "never invokes record_gate"
 fi
 
-# 4. --verify-plants arms check all 3 plants literally with plant-named cmd & assert
+# 4. --verify-plants arms check all 3 plants literally with plant-named cmd & authentic diagnostic proof
 # shellcheck disable=SC2016
 if grep -Fq 'e2e_plant "bet-held-on-not-run"' "${TARGET}" \
   && grep -Fq 'e2e_plant "bet-decider-not-listed"' "${TARGET}" \
   && grep -Fq 'e2e_plant "failed-bet-undecided"' "${TARGET}" \
   && grep -Fq -- '--name "plant_${plant}"' "${TARGET}" \
-  && grep -Fq '"${plant}:driver_exit"' "${TARGET}"; then
-  pass "--verify-plants arms cover all 3 plants literally with plant-named cmd and assert"
+  && grep -Fq '"${plant}:driver_rejected"' "${TARGET}" \
+  && grep -Fq '_plant_output_proves_catch' "${TARGET}" \
+  && grep -Fq 'harness_driver_execution_error' "${TARGET}"; then
+  pass "--verify-plants arms cover all 3 plants literally and require libtest failure + plant diagnostic"
 else
   fail "--verify-plants arms incomplete"
 fi
@@ -140,6 +142,33 @@ if [ "${_n_ms}" -eq 9 ] && [ -z "${_bad_due}" ]; then
   pass "live bets.toml due counts match M0..M8 = 2,3,7,20,14,3,1,2,1"
 else
   fail "due counts mismatch (rows=${_n_ms}, bad=${_bad_due})"
+fi
+
+# 9. Verify _plant_output_proves_catch rejects missing cargo (127), compile errors, unrelated/wrong panics, and exit 0
+_proof_tmp="$(mktemp -d "${TMPDIR:-/tmp}/bets-plant-proof.XXXXXX")"
+_f_empty="${_proof_tmp}/empty.out"
+_f_compile="${_proof_tmp}/compile.out"
+_f_unrelated="${_proof_tmp}/unrelated.out"
+_f_wrong_plant="${_proof_tmp}/wrong_plant.out"
+_f_auth="${_proof_tmp}/auth.out"
+: > "${_f_empty}"
+printf 'error[E0425]: cannot find value in this scope\n' > "${_f_compile}"
+printf 'test bets_registry_e2e_driver ... FAILED\nthread panicked at unexpected IO error\n' > "${_f_unrelated}"
+printf 'test bets_registry_e2e_driver ... FAILED\nreason=bet-decider-not-listed [BET-09]\n' > "${_f_wrong_plant}"
+printf 'test bets_registry_e2e_driver ... FAILED\nreason=bet-held-on-not-run [BET-09]\n' > "${_f_auth}"
+
+_proof_ok=1
+if _plant_output_proves_catch 127 "bets_registry_e2e_driver" "reason=bet-held-on-not-run" "${_f_empty}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "bets_registry_e2e_driver" "reason=bet-held-on-not-run" "${_f_compile}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "bets_registry_e2e_driver" "reason=bet-held-on-not-run" "${_f_unrelated}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "bets_registry_e2e_driver" "reason=bet-held-on-not-run" "${_f_wrong_plant}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 0 "bets_registry_e2e_driver" "reason=bet-held-on-not-run" "${_f_auth}"; then _proof_ok=0; fi
+if ! _plant_output_proves_catch 101 "bets_registry_e2e_driver" "reason=bet-held-on-not-run" "${_f_auth}"; then _proof_ok=0; fi
+
+if [ "${_proof_ok}" -eq 1 ]; then
+  pass "_plant_output_proves_catch refuses exit 127, compile failures, wrong/unrelated panics, and exit 0"
+else
+  fail "_plant_output_proves_catch accepted a bogus failure or rejected an authentic plant catch"
 fi
 
 printf 'bets_registry_test.sh: %d passed, %d failed\n' "${PASS}" "${FAIL}"

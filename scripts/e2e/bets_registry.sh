@@ -36,13 +36,24 @@ _in_workspace() {
   return "${status}"
 }
 
-_combined_output() {
+_combined_output_file() {
+  local dest="$1"
+  : > "${dest}"
   if [ -n "${E2E_LAST_STDOUT:-}" ] && [ -f "${E2E_LAST_STDOUT}" ]; then
-    cat "${E2E_LAST_STDOUT}"
+    cat "${E2E_LAST_STDOUT}" >> "${dest}"
   fi
   if [ -n "${E2E_LAST_STDERR:-}" ] && [ -f "${E2E_LAST_STDERR}" ]; then
-    cat "${E2E_LAST_STDERR}"
+    cat "${E2E_LAST_STDERR}" >> "${dest}"
   fi
+}
+
+_plant_output_proves_catch() {
+  local exit_code="$1" driver_fn="$2" expected_diag="$3" out_file="$4"
+  [ "${exit_code}" = "101" ] || return 1
+  [ -f "${out_file}" ] || return 1
+  grep -Fq "test ${driver_fn} ... FAILED" "${out_file}" || return 1
+  grep -Fq "${expected_diag}" "${out_file}" || return 1
+  return 0
 }
 
 _file_digest() {
@@ -94,29 +105,42 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(frob_target_dir bets-registry)}"
 
 _verify_single_plant() {
   local plant="$1"
+  local expected_diag="$2"
   e2e_step "plant_${plant}" "Verify planted defect ${plant} is refused by bets_registry_e2e_driver"
-  _in_workspace e2e_cmd --name "plant_${plant}" -- \
+  _in_workspace e2e_cmd --name "plant_${plant}" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" \
         FROB_BETS_E2E_PLANT="${plant}" \
     "${CARGO_CONF[@]}" --test bets_register -- --ignored --exact --nocapture bets_registry_e2e_driver
-  e2e_assert_eq "${plant}:driver_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
-  exit 0
+  local out_file="${E2E_WORK_DIR}/plant_${plant}.combined.out"
+  _combined_output_file "${out_file}"
+  if [ "${E2E_LAST_EXIT}" = "0" ]; then
+    e2e_assert_eq "${plant}:driver_exit" "0" "0" --gate "GATE-GAUNT-10"
+    exit 0
+  fi
+  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "bets_registry_e2e_driver" "${expected_diag}" "${out_file}"; then
+    e2e_assert_eq "${plant}:driver_rejected" "rejected:${expected_diag}" "accepted" --gate "GATE-GAUNT-10"
+    exit 0
+  fi
+  e2e_assert_eq "harness_driver_execution_error" "exit=${E2E_LAST_EXIT}" "libtest_failure_with_diagnostic" --gate "GATE-GAUNT-10"
+  exit 2
 }
 
 # ---------------------------------------------------------------------------
 # Planted defects (`--verify-plants`): run before Step 1 while zero asserts
 # have passed so each arm runs only its targeted plant under a plant-named
-# command and assert, exiting 0 so `_e2e_finish` records exit 1, zero
-# unrelated failed asserts, and clean `frob-e2e lint`.
+# command and assert. Requires exit 101 + named libtest failure + exact
+# rejection diagnostic so missing cargo (127), compile failures, and unrelated
+# panics fail with `harness_driver_execution_error` + exit 2, never as a false
+# caught plant.
 # ---------------------------------------------------------------------------
 if e2e_plant "bet-held-on-not-run"; then
-  _verify_single_plant "bet-held-on-not-run"
+  _verify_single_plant "bet-held-on-not-run" "reason=bet-held-on-not-run"
 fi
 if e2e_plant "bet-decider-not-listed"; then
-  _verify_single_plant "bet-decider-not-listed"
+  _verify_single_plant "bet-decider-not-listed" "reason=bet-decider-not-listed"
 fi
 if e2e_plant "failed-bet-undecided"; then
-  _verify_single_plant "failed-bet-undecided"
+  _verify_single_plant "failed-bet-undecided" "reason=failed-bet-undecided"
 fi
 
 _bets_digest_start="$(_file_digest "${BETS_LIVE}")"
@@ -148,20 +172,23 @@ _in_workspace e2e_cmd --name bets_registry_e2e_driver -- \
   "${CARGO_CONF[@]}" --test bets_register -- --ignored --exact --nocapture bets_registry_e2e_driver
 e2e_assert_eq "bets_registry_e2e_driver_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
 
+_driver_out="${E2E_WORK_DIR}/driver.combined.out"
+_combined_output_file "${_driver_out}"
+
 _driver_ok=0
-if _combined_output | grep -F "BETS_REGISTRY_E2E_OK=1" >/dev/null 2>&1; then
+if grep -Fq "BETS_REGISTRY_E2E_OK=1" "${_driver_out}"; then
   _driver_ok=1
 fi
 e2e_assert_eq "driver_marker_ok" "${_driver_ok}" "1" --gate "GATE-GAUNT-10"
 
 _b18_before=0
-if _combined_output | grep -F "BET18_BEFORE=open" >/dev/null 2>&1; then
+if grep -Fq "BET18_BEFORE=open" "${_driver_out}"; then
   _b18_before=1
 fi
 e2e_assert_eq "bet18_failed_short_open_before_adr" "${_b18_before}" "1" --gate "GATE-GAUNT-10"
 
 _b18_after=0
-if _combined_output | grep -F "BET18_AFTER=failed-short" >/dev/null 2>&1; then
+if grep -Fq "BET18_AFTER=failed-short" "${_driver_out}"; then
   _b18_after=1
 fi
 e2e_assert_eq "bet18_failed_short_resolved_after_adr" "${_b18_after}" "1" --gate "GATE-GAUNT-10"
@@ -182,7 +209,7 @@ done < "${_due_tsv}"
 _run_bets_plant() {
   local plant="$1"
   local cx="$2"
-  local expected_reason="$3"
+  local expected_diag="$3"
 
   e2e_step "plant_${plant}" "Verify planted defect rejected (${cx}): ${plant}"
   _in_workspace e2e_expect_caught "${plant}" --gate "GATE-GAUNT-10" --cx "${cx}" -- \
@@ -190,16 +217,18 @@ _run_bets_plant() {
         FROB_BETS_E2E_PLANT="${plant}" \
     "${CARGO_CONF[@]}" --test bets_register -- --ignored --exact --nocapture bets_registry_e2e_driver
 
+  local out_file="${E2E_WORK_DIR}/step3_${plant}.combined.out"
+  _combined_output_file "${out_file}"
   local matched=0
-  if _combined_output | grep -F "${expected_reason}" >/dev/null 2>&1; then
+  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "bets_registry_e2e_driver" "${expected_diag}" "${out_file}"; then
     matched=1
   fi
   e2e_assert_eq "plant_${plant}_reason" "${matched}" "1" --gate "GATE-GAUNT-10"
 }
 
-_run_bets_plant "bet-held-on-not-run" "RC-46" "bet-held-on-not-run"
-_run_bets_plant "bet-decider-not-listed" "RC-47" "bet-decider-not-listed"
-_run_bets_plant "failed-bet-undecided" "RC-48" "failed-bet-undecided"
+_run_bets_plant "bet-held-on-not-run" "RC-46" "reason=bet-held-on-not-run"
+_run_bets_plant "bet-decider-not-listed" "RC-47" "reason=bet-decider-not-listed"
+_run_bets_plant "failed-bet-undecided" "RC-48" "reason=failed-bet-undecided"
 
 # ---------------------------------------------------------------------------
 # Step 4: Confirm registries unchanged & emit D0 evidence JSON

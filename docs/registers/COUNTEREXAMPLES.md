@@ -62,6 +62,16 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-361 | §34.9; §34.14 | GATE-WS-02, GATE-WS-05, GATE-GAUNT-06 | M0 | — | Tolerate unknown fields |
 | CX-362 | §34.11 | GATE-WS-03, GATE-AUGUR-06 | M1 | — | Reuse frob-core's hashing in the checker |
 | CX-363 | §34.3 | GATE-WS-01 | M0 | — | Crates inside one layer need no order |
+| CX-374 | §36.2; §36.4 | GATE-SPARK-19 | M0 | — | Env-steps and world-steps can be quoted side by side without a decimation |
+| CX-375 | §36.1; §36.4 | GATE-TENFOLD-09 | M0 | — | A faster environment step delivers the ten-fold |
+| CX-376 | §36.5 | GATE-TENFOLD-09 | M0 | — | A pruning ratio multiplies with a device speedup |
+| CX-377 | §36.5 | GATE-TENFOLD-09, GATE-SPARK-21 | M0 | — | Family batching gives a large speedup by itself |
+| CX-378 | §36.5; §39.8 | GATE-TENFOLD-09 | M0 | — | Optimize the component first and measure the gain afterwards |
+| CX-379 | §36.3; §36.6 | GATE-SPARK-20, KILL-SHARD | M2 | — | Two cards train twice as fast |
+| CX-380 | §36.13 | GATE-SPARK-20 | M2 | — | Gradients from shards can be combined as the mean of shard means |
+| CX-381 | §36.10; §36.12 | GATE-SPARK-22 | M2 | — | Device memory limits the number of worlds |
+| CX-382 | §36.11 | GATE-SPARK-22 | M2 | — | A derived bandwidth ceiling can be used as a planning figure |
+| CX-383 | §36.3; §36.9 | GATE-FID-07 | M1 | — | The referee can check every device world |
 | CX-401 | §39.17 | GATE-TENFOLD-03 | M3 | — | Average the per-family ratios |
 | CX-402 | §39.17 | GATE-TENFOLD-03 | M3 | — | Drop the run that never finished |
 | CX-403 | §39.17 | GATE-TENFOLD-03, GATE-TENFOLD-09 | M1 | — | Compute a ceiling on our own ledger |
@@ -100,4 +110,4 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-436 | §33.18 | GATE-WS-09, GATE-HAB-16 | M2 | — | A ray's hit parameter is a world distance |
 | CX-437 | §34.9 | GATE-WS-05 | M0 | — | A passing build means the JSON library behaves the same everywhere |
 
-Summary: 94 counterexamples.
+Summary: 104 counterexamples.

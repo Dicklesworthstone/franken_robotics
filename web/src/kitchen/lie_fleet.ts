@@ -139,9 +139,11 @@ export interface StanceRetry {
   stillS: number;
   attempts: number;
   stance?: Vec3;
-  acquired?: boolean;
+  centredS?: number;
   returns?: number;
 }
+
+const centredForReach = (retry: StanceRetry) => (retry.centredS ?? 0) >= 1;
 
 /** A placement can end with both feet planted short of the dock on a wet floor.
  * Correct from the measured station only after a quiet, fully supported stop.
@@ -151,30 +153,31 @@ export function correctMissedStance(retry: StanceRetry, goal: Vec3, toleranceM: 
   const [x, y, yaw] = goal;
   const dx = x - (reading?.station[0] ?? x), dy = y - (reading?.station[1] ?? y);
   const error = Math.hypot(dx, dy);
+  const feet = reading?.controller.feet;
   const still = reading && !reading.fallen && reading.controller.standing &&
-    reading.controller.feet.length === 2 && reading.controller.feet.every(foot => foot.stance && foot.fz > 0) &&
+    feet?.length === 2 && feet.every(foot => foot.stance && foot.fz > 0) &&
     Math.hypot(reading.vxBody, reading.vyBody) < .025 && Math.abs(reading.yawRate) < .055;
   // Start a long reach with room for the standing drift. Once inside the
   // inner half, use the full task tolerance until the hand has to withdraw.
-  if (still && error <= toleranceM / 2) retry.acquired = true;
-  retry.stillS = still && error > (retry.acquired ? toleranceM : toleranceM / 2) ? retry.stillS + dt : 0;
+  const acquired = centredForReach(retry);
+  if (!acquired) retry.centredS = still && error <= toleranceM / 2 ? (retry.centredS ?? 0) + dt : 0;
+  retry.stillS = still && error > (acquired ? toleranceM : toleranceM / 2) ? retry.stillS + dt : 0;
   // A foot can slip again during the long rinse. Once a correction actually
   // worked, its offset describes the old approach. Start from the centre on
   // the next supported miss instead of accumulating that offset into a reach.
-  if (retry.acquired && retry.stillS >= 2 && (retry.returns ?? 0) < 3) {
+  if (acquired && retry.stance && retry.stillS >= 2 && (retry.returns ?? 0) < 3) {
     retry.returns = (retry.returns ?? 0) + 1;
-    retry.acquired = false;
+    retry.centredS = 0;
     retry.stance = undefined;
     retry.stillS = 0;
     retry.attempts = 0;
   }
-  if (retry.attempts < 3 && retry.stillS >= 2) {
-    // From near the edge, a half-radius nudge can still be inside the
-    // standing deadband. Keep the total correction within one radius.
-    const step = (error <= toleranceM ? 1 : .5) * toleranceM / error;
-    const ax = (retry.stance ?? goal)[0] - x + dx * step, ay = (retry.stance ?? goal)[1] - y + dy * step;
-    const scale = toleranceM / Math.max(toleranceM, Math.hypot(ax, ay));
-    retry.stance = [x + ax * scale, y + ay * scale, yaw];
+  if (retry.attempts < 3 && retry.stillS >= 2 && error > 0) {
+    // Alternate a measured correction with the original centre. Aiming
+    // at the very edge of the dock leaves no room for the next foot slip.
+    const step = .5 * toleranceM / error;
+    retry.stance = retry.stance ? undefined : [x + dx * step, y + dy * step, yaw];
+    retry.centredS = 0;
     retry.attempts++;
     retry.stillS = 0;
   }
@@ -1814,6 +1817,12 @@ export class CommissaryFleetController {
         break;
       }
     }
+    // Returning a retracted wrist to its first waypoint reissues the floor
+    // route. It must not give a stalled approach another set of foot placements.
+    const sameDock = docking?.retryEmptyStance && robot.task?.retry && robot.goal_waypoint === label &&
+      robot.task.dockYaw === (docking.yaw ?? dockYaw) && robot.task.toleranceM === docking.toleranceM &&
+      robot.goal_pos_m[0] === goal[0] && robot.goal_pos_m[1] === goal[1];
+    const retry = sameDock ? robot.task?.retry : undefined;
     robot.active_path = path;
     robot.active_path_idx = 0;
     robot.goal_pos_m = [...goal];
@@ -1821,7 +1830,7 @@ export class CommissaryFleetController {
     robot.mission_leg = label;
     robot.task = { dockYaw: docking?.yaw ?? dockYaw, toleranceM: docking?.toleranceM ?? TASK_WAYPOINT_RADIUS_M,
       precision: !!docking, holding: false,
-      ...(docking?.retryEmptyStance && { retry: {stillS: 0, attempts: 0} }),
+      ...(docking?.retryEmptyStance && { retry: {attempts: retry?.attempts ?? 0, returns: retry?.returns ?? 0, stillS: 0, centredS: 0} }),
       ...(backOut ? {reverseWaypoint: path.length - 1} : {}),
       faceDockOnApproach: (motion === "legged" || motion === "holonomic") && (docking?.faceDockOnApproach ?? false) };
   }
@@ -1830,7 +1839,7 @@ export class CommissaryFleetController {
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) throw new Error(`unknown robot ${robotId}`);
     const task = robot.task;
-    return !!task?.holding && robot.joints.world_settled !== false
+    return !!task?.holding && robot.joints.world_settled !== false && (!task.retry || centredForReach(task.retry))
       && Math.hypot(robot.pose.t[0] - robot.goal_pos_m[0], robot.pose.t[1] - robot.goal_pos_m[1]) <= task.toleranceM
       && (ARCHETYPE_CATALOG[robot.archetype_id]?.motionClass === "ackermann" || Math.abs(wrapAngle(task.dockYaw - robot.yaw_rad)) < 0.035)
       && Math.hypot(...robot.linear_vel_mps) < 0.025 && Math.abs(robot.angular_vel_rps[2]) < 0.055;
@@ -2918,7 +2927,7 @@ export class CommissaryFleetController {
           : away < BIPED_STANCE_REACH_M && Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < BIPED_STANCE_YAW_RAD));
       let stance: Vec3 | null = null;
       if (dock) {
-        const [x, y] = robot.goal_pos_m, {dockYaw, toleranceM} = robot.task!;
+        const [x, y] = robot.goal_pos_m, {dockYaw, toleranceM, retry} = robot.task!;
         // A lift starts at the measured station, a few mm from the commanded pickup pose.
         // Sending that noise as a new target resets the biped's foot placement sequence
         // under load. Keep the original reference within the controller's 6 mm / 0.03 rad
@@ -2930,7 +2939,6 @@ export class CommissaryFleetController {
         if (backing) stance = [(x + robot.pose.t[0]) / 2, (y + robot.pose.t[1]) / 2, dockYaw];
         // The planar proposal already contains the next walking command.
         // Only the world's reading tells us whether the feet have stopped.
-        const retry = robot.task!.retry;
         if (retry && humanoid && !robot.payload?.mass_kg) {
           stance = correctMissedStance(retry, stance, toleranceM, wasDocking && f === 1 ? fleet.read(robot.id) : null, dt);
         }

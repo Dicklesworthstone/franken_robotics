@@ -125,6 +125,7 @@ interface Withdrawal {
 const drainboardSettleS = .45;
 // control.rs dock_off holds planted feet within 20 mm while an arm works.
 const sinkStanceToleranceM = .020;
+const rinseApproachM = .22;
 const precisionDockM = .008;
 const walkInLeaves = {
   cooler: "fx_walkin_cooler_14x16_cam_door",
@@ -3140,7 +3141,7 @@ export class MealWorkcell {
         // Raise the hand on the aisle side of the steel lip. Leave room for
         // the knees to straighten before sliding the index under the lever.
         aim = target.clone().addScaledVector(left, 0.040);
-        if (stage.step === 0) aim.addScaledVector(inward, articulatedSink ? -.22 : -.13);
+        if (stage.step === 0) aim.addScaledVector(inward, articulatedSink ? -rinseApproachM : -.13);
         aim.y -= articulatedSink ? .030 : stage.step === 0 ? .040 : .035;
         this.intermediate.set(worker.id, aim);
       } else if (!valve && stage.step < 2 && (!pour || pour.phase === "approach")) {
@@ -4172,11 +4173,6 @@ export class MealWorkcell {
       ) {
         requested = null;
       }
-      if (requested && a?.id === "wash" && r.archetype_id === "optimus" && r.joints.world_root &&
-          this.handStages.get(r.id)?.step === 0 && !cad.visuals.get(r.id)?.workGrip?.active() &&
-          Math.hypot(r.pose_blender_m.x - r.goal_pos_m[0], r.pose_blender_m.y - r.goal_pos_m[1]) > sinkStanceToleranceM / 2) {
-        requested = null;
-      }
       if (
         (retrieve || (a?.id === "produce" && atShelf && a.phase === "collect")) && requested &&
         (this.handStages.get(r.id)?.step ?? 0) > 0 &&
@@ -4327,6 +4323,19 @@ export class MealWorkcell {
         // accelerates the hand into the paddle faster than its motors can stop.
         const delta = requested.clone().sub(this.at).clampLength(0, .11 * this.stepSeconds);
         requested = this.at.clone().add(delta);
+      }
+      if (wash && !requested && stage?.step === 1 && r.joints.world_root &&
+          !this.options.controller.isTaskDocked(r.id) && cad.visuals.get(r.id)?.workGrip?.active() &&
+          cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
+        // A slip midway under the paddle must not drop the open hand onto
+        // the sink. Back along the approach until the fingers clear the lip.
+        const yaw = r.pose_blender_m.yaw;
+        const out = new Vector3(-Math.cos(yaw), 0, Math.sin(yaw));
+        const lever = this.props.rinse.lever.getWorldPosition(new Vector3());
+        const back = this.at.clone().sub(lever).dot(out);
+        if (back < rinseApproachM && this.at.y > lever.y - .14) {
+          requested = this.at.clone().addScaledVector(out, Math.min(rinseApproachM - back, .22 * this.stepSeconds));
+        }
       }
       if (wash && requested && stage && stage.step >= 2) {
         requested = null;

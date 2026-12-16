@@ -576,6 +576,24 @@ async function walkFleet(goals: Record<string, string>, budgetS: number) {
   });
 }
 
+test("replanning the same rinse dock preserves spent corrections but requires fresh support", () => {
+  const fleet = new CommissaryFleetController(undefined, "service");
+  const id = "optimus-01", robot = fleet.robots.find(r => r.id === id)!;
+  const goal: Vec3 = [2.587, 18.278, 0];
+  const dock = {yaw: Math.PI / 2, toleranceM: .020, retryEmptyStance: true};
+  fleet.setTaskPath(id, [goal], "Wash", dock);
+  const retry = robot.task?.retry;
+  if (!retry) throw new Error("Missing retry state for the rinse approach");
+  const stance: Vec3 = [goal[0], goal[1] + .01, dock.yaw];
+  Object.assign(retry, {attempts: 3, returns: 1, stance, stillS: 1.98, centredS: 1});
+  fleet.setTaskPath(id, [[2.5, 18, 0], goal], "Wash", dock);
+  expect(robot.task?.retry).toEqual({attempts: 3, returns: 1, stillS: 0, centredS: 0});
+  fleet.setTaskPath(id, [[goal[0] + .2, goal[1], 0]], "Wash", dock);
+  expect(robot.task?.retry).toEqual({attempts: 0, returns: 0, stillS: 0, centredS: 0});
+  fleet.setTaskPath(id, [goal], "Carry", {yaw: dock.yaw, toleranceM: dock.toleranceM});
+  expect(robot.task?.retry).toBeUndefined();
+});
+
 test("Optimus corrects a missed wet rinse stance only after a supported stop, without moving the dock", async () => {
   // Station measured in the 07c2b7bc cold minestrone run with two delayed readings.
   const id = "optimus-01", yaw = Math.PI / 2, dt = 1 / 30;
@@ -584,12 +602,18 @@ test("Optimus corrects a missed wet rinse stance only after a supported stop, wi
   world.sync([{id, archetype: "optimus", x: 2.635104, y: 18.254791, yaw}], []);
   world.command(id, 0, 0, 0);
   for (let i = 0; i < 90; i++) world.step(dt);
-  const reading = world.read(id)!;
+  const measured = () => {
+    const robot = world.read(id);
+    if (!robot) throw new Error("Lost the Optimus world reading during the wet approach");
+    return robot;
+  };
+  const reading = measured();
   const distance = (p: readonly number[]) => Math.hypot(p[0]! - goal[0], p[1]! - goal[1]);
   expect(distance(reading.station)).toBeGreaterThan(tolerance);
   const retry: StanceRetry = {stillS: 0, attempts: 0};
   const sample = (r: WorldRobotReading | null) => correctMissedStance(retry, goal, tolerance, r, dt);
-  const lifted = reading.controller.feet.map((foot, i) => i ? foot : {...foot, fz: 0});
+  const {feet} = reading.controller;
+  const lifted = feet.map((foot, i) => i ? foot : {...foot, fz: 0});
   for (const rejected of [null, {...reading, station: [goal[0], goal[1]] as [number, number]}, {...reading, fallen: true},
     {...reading, vxBody: .03}, {...reading, yawRate: .06}, {...reading, controller: {...reading.controller, feet: lifted}}]) {
     for (let i = 0; i < 59; i++) sample(reading);
@@ -612,9 +636,13 @@ test("Optimus corrects a missed wet rinse stance only after a supported stop, wi
   const arriving: StanceRetry = {stillS: 0, attempts: 0};
   for (let i = 0; i < 61; i++) correctMissedStance(arriving, goal, tolerance, edge, dt);
   expect(arriving.attempts).toBe(1);
-  expect(arriving.stance![1]).toBeCloseTo(goal[1] + tolerance, 10);
+  expect(arriving.stance![1]).toBeCloseTo(goal[1] + tolerance / 2, 10);
   const observe = (r: WorldRobotReading) => correctMissedStance(slipped, goal, tolerance, r, dt);
-  expect(observe(held)).toEqual(first);
+  for (let i = 0; i < 29; i++) expect(observe(held)).toEqual(first);
+  expect(observe(edge)).toEqual(first);
+  expect(slipped.centredS).toBe(0);
+  for (let i = 0; i < 31; i++) expect(observe(held)).toEqual(first);
+  expect(slipped.centredS).toBeGreaterThanOrEqual(1);
   for (let i = 0; i < 90; i++) expect(observe(edge)).toEqual(first);
   expect(slipped.stillS).toBe(0);
   for (let i = 0; i < 59; i++) observe(reading);
@@ -625,25 +653,25 @@ test("Optimus corrects a missed wet rinse stance only after a supported stop, wi
   expect(slipped.stance).toBeUndefined();
   for (let cycle = 0; cycle < 5; cycle++) {
     for (let i = 0; i < 61; i++) observe(reading);
-    observe(held);
+    for (let i = 0; i < 31; i++) observe(held);
     for (let i = 0; i < 61; i++) observe(reading);
   }
   expect(slipped.returns).toBe(3);
   expect(slipped.attempts).toBe(3);
   for (let i = 0; i < 300; i++) {
-    const stance = sample(world.read(id)!);
+    const stance = sample(measured());
     expect(distance(stance)).toBeLessThanOrEqual(tolerance + 1e-12);
     world.stance(id, stance);
     world.step(dt);
-    expect(world.read(id)!.fallen).toBe(false);
+    expect(measured().fallen).toBe(false);
   }
   expect(goal).toEqual([2.587, 18.278, yaw]);
-  expect(distance(world.read(id)!.station)).toBeLessThan(tolerance);
+  expect(distance(measured().station)).toBeLessThan(tolerance);
   world.dispose();
   // A persistent miss must not keep resetting the gait indefinitely.
   for (let i = 0; i < 300; i++) correctMissedStance(missed, goal, tolerance, reading, dt);
   expect(missed.attempts).toBe(3);
-  expect(distance(missed.stance!)).toBeCloseTo(tolerance, 10);
+  expect(distance(missed.stance!)).toBeCloseTo(tolerance / 2, 10);
 }, 60_000);
 
 test("each service robot docks at a station to the meal's tightest tolerance and holds it, walking in FrankenSim's world", async () => {

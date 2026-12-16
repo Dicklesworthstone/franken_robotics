@@ -52,7 +52,20 @@ test("the table compares every job either run did, the shift's outputs and each 
   expect(md).toContain(`${rows.filter((r) => r.flagged).length} of ${rows.length} outputs diverge`);
   expect(md).toContain("| job produce done at [s] | 46.40 | – | – | – | – | missing |");
   expect(md).not.toContain("different meal times");
+  expect(() => divergenceMarkdown("t", planar, { ...world, digest: "" }, rows)).toThrow(/digest/);
   expect(divergenceMarkdown("t", planar, { ...world, elapsedS: 1178 }, rows)).toContain("totals cover 1500.0 s and 1178.0 s");
+});
+
+test("a comparison cannot borrow the last complete receipt from a broken or concatenated log", () => {
+  const served = JSON.stringify({
+    physics: "world", mode: "hybrid", menu: "minestrone", digest: world.digest, elapsed: world.elapsedS,
+    history: world.jobs, jobs: ["serve"], portions: { soup: 25, pasta: 25, broccoli: 0 },
+    safety: { contactPoints: 410, contactTicks: 119, byRobot: world.robots },
+  });
+  expect(divergenceInputs(`{"t":10,"label":"history"}\n${served}\n`).digest).toBe(world.digest);
+  expect(() => divergenceInputs(`${served}\n{"aborted":{"tick":48000,"finalChecks":tr`)).toThrow(/incomplete|truncated/);
+  expect(() => divergenceInputs(`${served}\n{"t":1}\n`)).toThrow(/after|last/);
+  expect(() => divergenceInputs(`${served}\n${served}\n`)).toThrow(/concatenated/);
 });
 
 test("a run's inputs are read from its log and need the safety record", () => {

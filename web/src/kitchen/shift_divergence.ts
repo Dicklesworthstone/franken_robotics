@@ -167,7 +167,17 @@ export function divergenceInputs(text: string): RecordedRun {
   // A late failure leaves the recorded job history available for diagnosis,
   // but the shift cannot be used as a measured physics comparison.
   if (s.aborted) throw new Error(`shift failed at tick ${s.aborted.tick}: ${s.aborted.error}`);
-  const final = text.split("\n").filter((l) => l.startsWith("{") && l.includes('"history"')).map((l) => JSON.parse(l) as Record<string, unknown>).at(-1);
+  // summarizeShift can diagnose interrupted runs using the last whole line.
+  // For a comparison the receipt must end the run, even if the next record
+  // was cut short before its abort reason could be read.
+  let final: Record<string, unknown> | undefined;
+  for (const line of text.split("\n")) {
+    if (!line.startsWith("{")) continue;
+    if (final) throw new Error("incomplete or concatenated shift log: record after the final receipt");
+    if (!line.includes('"history"')) continue;
+    const record = JSON.parse(line) as Record<string, unknown>;
+    if ("history" in record) final = record;
+  }
   const safety = final?.safety as { contactPoints: number; contactTicks: number; byRobot: DivergenceInputs["robots"] } | undefined;
   if (!safety) throw new Error("the log has no safety record: run the shift with --record");
   return {
@@ -189,6 +199,7 @@ export function divergenceMarkdown(
   labels: readonly [string, string] = ["planar", "world"],
 ): string {
   const [baseLabel, candLabel] = labels;
+  if (!planar.digest.trim() || !world.digest.trim()) throw new Error("the comparison needs both shift digests");
   const flagged = rows.filter((r) => r.flagged);
   const out = [`# ${title}`, "",
     `- ${baseLabel} digest \`${planar.digest}\`, ${fmt(planar.elapsedS, 1)} s${planar.finished ? " (served)" : ""}`,

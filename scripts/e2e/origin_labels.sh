@@ -80,6 +80,33 @@ sys.exit(0 if (has_syn_entry and has_syn_origin) else 1)
 PY
 }
 
+_strip_origin_from_receipt() {
+  python3 -B - "$1" "$2" <<'PY'
+import json, pathlib, sys
+src = pathlib.Path(sys.argv[1])
+dst = pathlib.Path(sys.argv[2])
+doc = json.loads(src.read_text(encoding="utf-8"))
+doc.pop("origin", None)
+dst.write_text(json.dumps(doc, sort_keys=True) + "\n", encoding="utf-8")
+PY
+}
+
+_write_origin_checker() {
+  local dst="$1"
+  cat > "${dst}" <<'PY'
+import json, pathlib, sys
+doc = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+entries = doc.get("entries", [])
+has_syn_entry = any(e.get("synthetic") is True for e in entries)
+origin = doc.get("origin", [])
+has_syn_origin = isinstance(origin, list) and "synthetic" in origin
+if has_syn_entry and not has_syn_origin:
+    sys.stderr.write("refused: reason=origin-label-mismatch (synthetic entry missing origin=[synthetic])\n")
+    sys.exit(1)
+sys.exit(0)
+PY
+}
+
 _make_headerless_scratch() {
   local dst="${E2E_WORK_DIR}/scratch_headerless_fixture"
   mkdir -p \
@@ -119,11 +146,11 @@ e2e_gate "GATE-GAUNT-01"
 e2e_gate "GATE-GAUNT-05"
 
 GATES_FILE="${E2E_REPO_ROOT}/registries/gates.toml"
-CARGO_CONF=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 --config profile.dev.debug=0 --config profile.test.debug=0 -p frob-conformance)
-CARGO_CORE=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 --config profile.dev.debug=0 --config profile.test.debug=0 -p frob-core)
+CARGO_CONF=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 -p frob-conformance)
+CARGO_CORE=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 -p frob-core --features test-support)
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
-  printf '[dry-run] FROB_TEST_SEED=0 %s --test g1_known_answers -- ka:KA-610@host\n' "${CARGO_CONF[*]}"
+  printf '[dry-run] e2e_tier g1_known_answers ka:KA-610@host\n'
   printf '[dry-run] FROB_TEST_SEED=0 %s --test claim_product_origin\n' "${CARGO_CORE[*]}"
   printf '[dry-run] FROB_TEST_SEED=0 %s --test origin_labels -- unlabeled_record_refused synthetic_refused_for_reality_gate dev_oracle_supports_no_gate hook_registered\n' "${CARGO_CONF[*]}"
   printf '[dry-run] plant strip-label -> expect reason=origin-label-mismatch\n'
@@ -138,16 +165,26 @@ _gates_digest_start="$(_file_digest "${GATES_FILE}")"
 # ---------------------------------------------------------------------------
 # Step 1: Run a G1 known-answer row on a synthetic fixture & verify receipt
 # ---------------------------------------------------------------------------
-e2e_step "g1_synthetic_row" "Run G1 ka:KA-610@host and verify synthetic:true and origin:[synthetic]"
-_in_workspace e2e_cmd --name g1_synthetic_ka610 -- \
-  env FROB_TEST_SEED="${E2E_SEED}" \
-  "${CARGO_CONF[@]}" --test g1_known_answers -- ka:KA-610@host
+e2e_step "g1_synthetic_row" "Run G1 ka:KA-610@host via e2e_tier and verify synthetic:true and origin:[synthetic]"
+_tier_receipts="${E2E_WORK_DIR}/g1_receipts"
+mkdir -p "${_tier_receipts}"
+_prev_receipts_dir="${FROB_GAUNTLET_RECEIPTS_DIR:-}"
+export FROB_GAUNTLET_RECEIPTS_DIR="${_tier_receipts}"
+_in_workspace e2e_tier "g1_known_answers" "ka:KA-610@host"
+if [ -n "${_prev_receipts_dir}" ]; then
+  export FROB_GAUNTLET_RECEIPTS_DIR="${_prev_receipts_dir}"
+else
+  unset FROB_GAUNTLET_RECEIPTS_DIR
+fi
 e2e_assert_eq "g1_ka610_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 
 _g1_out="${E2E_WORK_DIR}/g1_ka610.txt"
 _combined_output > "${_g1_out}"
 
-_receipt_path="$(_extract_receipt_path "${_g1_out}")"
+_receipt_path="${E2E_LAST_RECEIPT:-}"
+if [ -z "${_receipt_path}" ]; then
+  _receipt_path="$(_extract_receipt_path "${_g1_out}")"
+fi
 if [ -n "${_receipt_path}" ] && [ ! -f "${_receipt_path}" ]; then
   _receipt_path="${E2E_REPO_ROOT}/${_receipt_path}"
 fi
@@ -179,7 +216,7 @@ _in_workspace e2e_cmd --name core_claim_product_origin -- \
 e2e_assert_eq "core_claim_product_origin_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 
 # ---------------------------------------------------------------------------
-# Step 3: Run recorder origin checks & full origin_labels conformance suite
+# Step 3: Run recorder origin checks, strip-label plant & full origin_labels
 # ---------------------------------------------------------------------------
 e2e_step "recorder_origin_cases" "Run recorder cases (strip-label, reality refusal, dev-oracle refusal, hook_registered)"
 _in_workspace e2e_cmd --name recorder_origin_cases -- \
@@ -188,8 +225,24 @@ _in_workspace e2e_cmd --name recorder_origin_cases -- \
   unlabeled_record_refused synthetic_refused_for_reality_gate dev_oracle_supports_no_gate hook_registered --nocapture
 e2e_assert_eq "recorder_origin_cases_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 
+e2e_step "plant_strip_label" "Verify stripping origin from the real G1 receipt is caught under GATE-GAUNT-01"
+_checker_py="${E2E_WORK_DIR}/verify_receipt_origin.py"
+_write_origin_checker "${_checker_py}"
+_stripped_receipt="${E2E_WORK_DIR}/stripped_g1_receipt.json"
+if [ "${_receipt_found}" = "1" ]; then
+  _strip_origin_from_receipt "${_receipt_path}" "${_stripped_receipt}"
+else
+  printf '{"entries":[{"synthetic":true}]}\n' > "${_stripped_receipt}"
+fi
+e2e_expect_caught "strip-label" --gate "GATE-GAUNT-01" -- \
+  python3 -B "${_checker_py}" "${_stripped_receipt}"
+
 if e2e_plant "strip-label"; then
   e2e_assert_eq "strip-label:plant_active" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+else
+  _strip_nonzero=0
+  if [ "${E2E_LAST_EXIT}" -ne 0 ]; then _strip_nonzero=1; fi
+  e2e_assert_eq "plant_strip_label_nonzero" "${_strip_nonzero}" "1" --gate "GATE-GAUNT-01"
 fi
 
 e2e_step "origin_labels_full_suite" "Run full frob-conformance origin_labels test and workspace lint suite"

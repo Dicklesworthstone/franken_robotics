@@ -3436,6 +3436,12 @@ test.each([30, 32])("the P95 cook lowers soup beside the parked pasta pan withou
   localProps.accept("pasta-pan", planarPose(5.78, parked.p[1], at.yaw, parked.p[2]));
   localProps.update(batch);
   expect(localProps.soupPassPlan(batch, job)).toEqual(nominal);
+  // The short cook touches down 3.2 mm inside the pasta mark at 30 Hz.
+  // Keep the soup in reach for the last two-handed pour.
+  const settled = planarPose(5.747809299945826, 13.902390019989499, at.yaw, .9164743057151186);
+  localProps.accept("pasta-pan", settled);
+  localProps.update(batch);
+  expect(localProps.soupPassPlan(batch, job)).toEqual(nominal);
   localProps.accept("pasta-pan", parked);
   localProps.update(batch);
   const adjusted = localProps.soupPassPlan(batch, job)!;
@@ -3443,8 +3449,16 @@ test.each([30, 32])("the P95 cook lowers soup beside the parked pasta pan withou
   expect(nominal.target.x - adjusted.target.x).toBeCloseTo(nominalPastaX - parked.p[0], 7);
   expect(adjusted.leftTarget.distanceTo(adjusted.target)).toBeCloseTo(Math.hypot(.249, .190), 7);
   const worker = cell["crew"];
-  // Replay a stale aim first. A blocked descent cannot count as support.
-  for (const plan of [nominal, adjusted]) {
+  // Aim at the stale mark once to prove the finger blocks that descent.
+  // Straddle the 80 mm clearance by 0.1 mm, avoiding rounding at equality.
+  const inside = planarPose(nominalPastaX - .0071, settled.p[1], at.yaw, settled.p[2]);
+  const outside = planarPose(nominalPastaX - .0069, settled.p[1], at.yaw, settled.p[2]);
+  for (const [pose, trapped] of [[parked, true], [parked, false], [inside, false], [outside, false]] as const) {
+    localProps.accept("pasta-pan", pose);
+    localProps.update(batch);
+    const plan = trapped ? nominal : localProps.soupPassPlan(batch, job)!;
+    if (pose === outside) expect(plan).toEqual(nominal);
+    if (pose === inside) expect(nominal.target.x - plan.target.x).toBeCloseTo(.0071, 7);
     const dispatch = (seq: number, lift: number) => {
       const point = (v: Vector3) => ({x: v.x, y: -v.z, z: v.y + lift});
       worker.dispatch({staff_id: id, preset: "p95", seq, at, goal: at, activity: "prep",
@@ -3472,9 +3486,9 @@ test.each([30, 32])("the P95 cook lowers soup beside the parked pasta pan withou
     }
     if (!stop) throw new Error("Descent never reached the neighboring pan or the worktop");
     const blocked = stop.contacts.some(c => c.b.fixture === "vessel:pasta-pan" && /^pinky_\d+_R$/.test(c.a.link ?? ""));
-    expect(blocked).toBe(plan === nominal);
-    expect(localProps.nearSeat(batch, job)).toBe(plan === adjusted);
-    expect(contacts.supportsPlacement("soup-pan", id, stations.pass.fixture)).toBe(plan === adjusted);
+    expect(blocked).toBe(trapped);
+    expect(localProps.nearSeat(batch, job)).toBe(!trapped);
+    expect(contacts.supportsPlacement("soup-pan", id, stations.pass.fixture)).toBe(!trapped);
     expect(contacts.supportsResting("pasta-pan", stations.pass.fixture)).toBe(true);
     worker.release(id);
     contacts.reset();

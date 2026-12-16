@@ -781,16 +781,19 @@ export class MealProps {
     const stancePoint=grips.right.clone().lerp(grips.left,0.5);
     const pasta=this.deposited.get("pasta-pan");
     if(a.phase==="deliver"&&pasta?.at==="pass"&&!batch.lots["pasta-pan"].holder){
-      // The pasta pan can settle closer than its mark, occupying the space
-      // for the right little finger. Restore the spacing along the counter
-      // with both hands. Keep the approach, depth and support check unchanged.
+      // Keep the ladle's intended reach while there is room for the hand.
+      // Both half hotels present their 265 mm side along the counter. If
+      // less than 80 mm remains between rims, restore the full spacing.
       const {work,yaw}=this.stations.pass;
       const tangent=new Vector3(Math.sin(yaw),0,Math.cos(yaw));
       const [x,y]=pasta.pose.p;
       const along=(x-work[0])*tangent.x-(y-work[1])*tangent.z;
-      const shift=Math.min(0,along-passAlongM["pasta-pan"]);
-      grips.right.addScaledVector(tangent,shift);
-      grips.left.addScaledVector(tangent,shift);
+      const rimGapM=along-passAlongM["soup-pan"]-0.265;
+      if(rimGapM<0.080){
+        const shift=along-passAlongM["pasta-pan"];
+        grips.right.addScaledVector(tangent,shift);
+        grips.left.addScaledVector(tangent,shift);
+      }
     }
     return {key:"soup-pan/"+a.phase,toolId:"soup-pan" as const,gesture:"touch" as const,held,
       preserveGripDuringWalk:held,target:grips.right,leftTarget:grips.left,stancePoint};

@@ -5,6 +5,21 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 
 | Counterexample | Section | Gates | Due | Controls | Summary |
 |---|---|---|---|---|---|
+| CX-001 | §0.7; §2.3 item 6; §2.5 | GATE-TENFOLD-09 | M0 | — | Run a speed comparison first and account for the shared work afterwards |
+| CX-002 | §0.7 | GATE-GAUNT-01 | M0 | — | Treat a closed bead as an accepted capability |
+| CX-003 | §2.1 | GATE-TENFOLD-03 | M3 | — | Declare ten-fold when the point estimate is at least 10 on every brief |
+| CX-004 | §2.3 item 1 | GATE-TENFOLD-09, GATE-GAUNT-08 | M0 | — | Seek the ten-fold in a faster simulator step |
+| CX-005 | §2.3 items 2 and 3 | GATE-TENFOLD-09 | M1 | — | Decide one design per agent turn and rely on a fast cycle |
+| CX-006 | §2.2; §2.3 item 4; §2.5 | GATE-TENFOLD-09 | M1 | — | Rely on pruning bad designs to cut compute per decision |
+| CX-007 | §2.3 item 5 | GATE-TENFOLD-09 | M0 | — | Multiply a pruning ratio by a GPU speedup |
+| CX-008 | §2.1; §2.3 item 7 | GATE-TENFOLD-03 | M3 | — | Report speed on the missions that finished |
+| CX-009 | §2.5 | — | M4 | — | Use a sampling controller as the evaluator because it needs no training |
+| CX-010 | §4 BET-20; numbers in C-17 | — | M3 | — | Midpoint counterexample: admit the midpoint of two feasible designs to an inner set |
+| CX-011 | §4 BET-31; numbers in C-12 | — | M3 | — | Coupled-bus fixture: merge two modules because their local summaries are identical |
+| CX-012 | §4 BET-25 | GATE-SHIELD-06 | M4 | — | Pre-slip aliasing fixture: enforce a safety budget with a monitor alone |
+| CX-013 | §4 BET-28 | — | M5 | — | Omitted-law fixture: issue a calibration band because every in-family residual check passes |
+| CX-014 | §8.2 | GATE-LEMMA-06 | M0 | — | Report a result at the class of its strongest input |
+| CX-015 | §8.3 rule 8; §4 BET-19; numbers in C-17, C-19 | GATE-LEMMA-03 | M1 | — | Quantifier-order fixture: treat "for every world some controller works" as "one controller works for every world" |
 | CX-016 | §9 D-17 | GATE-GAUNT-09 | — | — | Assume a specialized method beats the generic one |
 | CX-017 | §9 D-18; §4 BET-08 | GATE-SPARK-08 | — | — | Decide a strict predicate in unguarded single precision |
 | CX-018 | §9 D-19 | — | — | — | Leave a model assumption in the prose around a claim |
@@ -78,4 +93,4 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-435 | §33.18 | GATE-WS-09 | M0 | — | A value returned by a floating-point bound routine is a bound |
 | CX-436 | §33.18 | GATE-WS-09, GATE-HAB-16 | M2 | — | A ray's hit parameter is a world distance |
 
-Summary: 72 counterexamples.
+Summary: 87 counterexamples.

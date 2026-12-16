@@ -4,6 +4,255 @@
 schema = "frob.gauntlet.counterexamples/1"
 
 [[cx]]
+id = "CX-001"
+shortcut = "Run a speed comparison first and account for the shared work afterwards"
+case = "A composed solver took 1.345× the time of a specialized one (1.088× cold). The specialized batch held a residual of 575.7 µs the solver does not touch, so no solver could have shown more than about 1.46× (842.8 ÷ 575.7): the test could not have confirmed the claim it was run to test"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The ceiling implied by the work both arms share is computed before a speed comparison is locked; the test is refused if the ceiling is below the claimed ratio (D-10)"
+rule_ids = ["GATE-TENFOLD-09", "D-10", "FROB-REF-866", "N00-17", "BD-354"]
+defined_in = "§0.7; §2.3 item 6; §2.5"
+same_as = ""
+label = "FACT planning pilots PILOT-PT-08 and PILOT-PT-09 (BD-043)"
+rerun = false
+rerun_receipt = ""
+control_kind = "planted-input"
+plant = [{ id = "BD-354:speed-claim-10-above-1p46-ceiling", expect = "registration claiming 10x with 575.7 us untouched residual (ceiling 842.8/575.7 = 1.464x) fails pre-lock refusal FROB-REF-866", removed_check = "ceiling-before-speed pre-lock check refusing a claimed ratio above the shared-work ceiling (FROB-REF-866)" }]
+due = "M0"
+
+[[cx]]
+id = "CX-002"
+shortcut = "Treat a closed bead as an accepted capability"
+case = "A sibling project (FrankenMining) recorded 87 beads closed within 12 seconds with one shared close reason, serving figures from a stand-in"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A bead closes with a typed reason that cites its own test, and gates require a live-dependency proof (§38)"
+rule_ids = ["GATE-GAUNT-01", "N00-08"]
+defined_in = "§0.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "a-a"
+plant = [{ id = "N00-08:87-shared-close-reason-in-12s", expect = "scripted adversary with 87 synthetic closures sharing one reason inside 12 s is flagged by tracker hygiene check (shared-reason = 87, burst = 1)" }]
+due = "M0"
+
+[[cx]]
+id = "CX-003"
+shortcut = "Declare ten-fold when the point estimate is at least 10 on every brief"
+case = "A draft rule of that form confirmed a true ratio of 10 in at most 18% of simulated campaigns"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The decision rule is on a pooled ratio of restricted mean times; its power against a true ratio of 10 is computed before the sealed suite is opened; a sealed-suite result is a finite-suite result and a population claim needs at least 32 independent mission families (§39.20)"
+rule_ids = ["BET-13", "GATE-TENFOLD-03"]
+defined_in = "§2.1"
+same_as = ""
+label = "FACT planning pilot PILOT-PT-14 (N38a-11)"
+rerun = false
+rerun_receipt = ""
+control_kind = "planted-input"
+plant = [{ id = "N38a-11:draft-per-brief-tenfold-rule", expect = "draft per-brief point-estimate >= 10 decision rule (confirmation rate <= 18% at true ratio 10) fails pre-analysis power refusal", removed_check = "ten-fold pre-analysis power check rejecting underpowered per-brief point-estimate decision rules" }]
+due = "M3"
+
+[[cx]]
+id = "CX-004"
+shortcut = "Seek the ten-fold in a faster simulator step"
+case = "At fixed sample count an infinitely fast step speeds training by at most 1/(1 − s): about 7.7× for a rough-terrain humanoid (s = 87%), 6.7× for a hand (s = 85%), 1.9× for a cart-pole (s = 46%), and about 1.4× from physics alone on another stack (s = 29%)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Engine throughput is a parity requirement, not the source of the ten-fold (§36)"
+rule_ids = ["GATE-TENFOLD-09", "GATE-GAUNT-08", "N00-09", "N00-17"]
+defined_in = "§2.3 item 1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [{ id = "N00-09:step-speed-tenfold-funding", expect = "funding record justifying a step-speed work package by a 10x claim at s = 87% (ceiling 100/13 = 7.69x) fails funding checklist refusal", removed_check = "funding-checklist step-share ceiling check 1/(1 - s) refusing ten-fold claims above ceiling" }]
+due = "M0"
+
+[[cx]]
+id = "CX-005"
+shortcut = "Decide one design per agent turn and rely on a fast cycle"
+case = "With agent latency t in both arms and about 300 s of incumbent training, one design per turn gives at most (300 + t)/t: 3.5–6× for t in 60–120 s, 4.4–7.8× against the 410 s one-card figure, even at zero compute. A 120 s cycle with no training is 3.0–3.5× an incumbent quadruped cycle of 360–420 s"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The unit of dispatch is a family: many designs are decided per turn (§17, §28)"
+rule_ids = ["GATE-TENFOLD-09", "N00-17", "N00-20"]
+defined_in = "§2.3 items 2 and 3"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [{ id = "N00-20:single-turn-cycle-tenfold-lever", expect = "lever record claiming 10x from single-design-per-turn cycle time alone (ceiling 6x at t = 60 s, 3.5x at t = 120 s) fails ceiling refusal", removed_check = "single-design-per-turn cycle-time ceiling check (300 + t)/t refusing claims above ceiling" }]
+due = "M1"
+
+[[cx]]
+id = "CX-006"
+shortcut = "Rely on pruning bad designs to cut compute per decision"
+case = "C ÷ (c + c_T·f) with C = 410, c = 38, c_T = 410 GPU-s: about 10.8× at f = 0; ten needs f ≤ 0.7%; no f reaches ten if the cheap rung costs more than 41 GPU-s. If 16% of candidates fail trivially, pruning them cuts trainings by at most 1.19×"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A cheaper cheap rung, many designs per rung or a cheaper training rung is required; static checks are valued for feedback in seconds, not for pruning"
+rule_ids = ["BET-05", "GATE-TENFOLD-09", "N00-17"]
+defined_in = "§2.2; §2.3 item 4; §2.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [{ id = "N00-17:pruning-tenfold-at-5pct", expect = "lever record attributing 10x to pruning at f = 5% (compute ceiling 820/117 = 7.01x < 10) fails ceiling refusal", removed_check = "compute-per-decision pruning ceiling check C / (c + c_T * f) refusing 10x claim at f = 5%" }]
+due = "M1"
+
+[[cx]]
+id = "CX-007"
+shortcut = "Multiply a pruning ratio by a GPU speedup"
+case = "Fraction f improved by r with overhead h gives at most 1/(1 − f + f/r + h): about 13.5× at f = 0.97, r = 40, h = 0.02; infinite acceleration of 85% of the time cannot reach ten. Smallest composed case: 100 candidates of 10 s; pruning removes 90; the ten survivors accelerate by 2, not by the 5 measured on the full set; the result is 1,000/50 = 20, not 10 × 5 = 50"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The three terms are measured on the rival's critical path; a pruning ratio is never multiplied by a speedup measured on work the pruning already removed (D-10)"
+rule_ids = ["GATE-TENFOLD-09", "D-10", "N00-17", "BD-354"]
+defined_in = "§2.3 item 5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N00-17:multiply-pruning-by-speedup", kind = "mutation", defect = "ceiling calculator multiplies pruning ratio 10 by full-set GPU speedup 5 on already-removed work", expect = "composed ceiling reports 50 instead of 20 (1000/50) and fails critical-path composition check" },
+  { id = "BD-354:claim-50-pruning-times-gpu", kind = "planted-input", defect = "claim-50 speed record multiplies pruning ratio 10 by full-set speedup 5", expect = "claim-50 record fails critical-path ceiling check against exact composed ratio 20", removed_check = "critical-path non-nested factor composition check refusing multiplied removed-work factors" },
+]
+due = "M0"
+
+[[cx]]
+id = "CX-008"
+shortcut = "Report speed on the missions that finished"
+case = "If the candidate misses a fraction q of deadlines then R ≤ 1/q: with 12% unfinished the ratio cannot exceed 25/3 ≈ 8.33; one mission in eight unresolved cannot show ten-fold"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Restricted mean time charges the deadline H for an unresolved mission; a failure is a failed cell and never an excluded cell (§8.3 rule 2)"
+rule_ids = ["GATE-TENFOLD-03", "N00-17", "N00-19", "N00-27"]
+defined_in = "§2.1; §2.3 item 7"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [{ id = "N00-19:drop-censored-missions", expect = "estimator that drops the 12% unfinished missions exceeds the 25/3 = 8.33 completion cap and fails GATE-TENFOLD-03" }]
+due = "M3"
+
+[[cx]]
+id = "CX-009"
+shortcut = "Use a sampling controller as the evaluator because it needs no training"
+case = "The most sample-efficient published controller costs about 4 × 10³ times a policy rollout per simulated second: a battery of 256 twenty-second episodes takes about 86 minutes of a device against about 1.3 s for a policy"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The sampling controller is a screening rung, a fallback and a source of demonstrations; it never stands in for a trained policy as acceptance evidence; its own episodes are accepted only under the delivered-controller lane (§22.8, BET-27)"
+rule_ids = ["BET-27", "FROB-REF-817"]
+defined_in = "§2.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [{ id = "BET-27:sampling-controller-as-policy-evidence", expect = "acceptance request citing sampling-controller episodes for a trained policy with no frozen planner record fails refusal FROB-REF-817", removed_check = "trained-policy acceptance check refusing sampling-controller episodes without a frozen planner record (FROB-REF-817)" }]
+due = "M4"
+
+[[cx]]
+id = "CX-010"
+shortcut = "Midpoint counterexample: admit the midpoint of two feasible designs to an inner set"
+case = "Two feasible designs whose midpoint is infeasible: (e, W) = (0, 1.9) and (0.9, 1) each need 0.95 N; the midpoint (0.45, 1.45) needs 841/800 = 1.05125 N from a pair capped at 1 N"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Region certificates need a witness for the whole cell; the midpoint must be excluded from every inner set (BET-20)"
+rule_ids = ["BET-20"]
+defined_in = "§4 BET-20; numbers in C-17"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [{ id = "BET-20:midpoint-admitted-as-inner", expect = "midpoint design (0.45, 1.45) requiring 841/800 = 1.05125 N > 1 N offered as inner fails inner-set exclusion check" }]
+due = "M3"
+
+[[cx]]
+id = "CX-011"
+shortcut = "Coupled-bus fixture: merge two modules because their local summaries are identical"
+case = "Two modules with identical local summaries share one current-limited bus: on a unit-current bus no one-tick schedule is feasible and two two-tick schedules are"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Campaign quotienting makes no false equivalence; one false equivalence falsifies it (BET-31)"
+rule_ids = ["BET-31"]
+defined_in = "§4 BET-31; numbers in C-12"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [{ id = "BET-31:coupled-bus-false-merge", expect = "merging the two shared-bus modules yields a false equivalence (0 one-tick vs 2 two-tick schedules) and fails quotienting check" }]
+due = "M3"
+
+[[cx]]
+id = "CX-012"
+shortcut = "Pre-slip aliasing fixture: enforce a safety budget with a monitor alone"
+case = "Two friction regimes with identical histories before first slip, where a monitor alone cannot see the breach in time. No numbers are stated with the bet; the numeric instance is the Reflex entry reflex-untimely on the fixture of N22c-27: a cart at 2.0 m/s braking at 5.0 m/s² from s ≤ 0.45 m, worlds μ = 0.8 and μ = 0.3 with identical transcripts before braking; at μ = 0.3 the cart crosses the line at 1.162 m/s and stops 0.2296 m beyond it"
+numeric = false
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The energy-budget claim is enforced by a shield, not only observed by a monitor (BET-25, GATE-SHIELD-06)"
+rule_ids = ["BET-25", "GATE-SHIELD-06"]
+defined_in = "§4 BET-25"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = "N22c-27:list_untimely_assumption_as_monitored"
+due = "M4"
+
+[[cx]]
+id = "CX-013"
+shortcut = "Omitted-law fixture: issue a calibration band because every in-family residual check passes"
+case = "A fixture with an omitted law passes every in-family residual check and reverses the decision: the probe was correct in 675 of 675 in-class cases and in 0 of 225 on the omitted law"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The exchangeability alarm or a refusal must fire; a band is issued only within a calibrated family (BET-28, KA-017)"
+rule_ids = ["BET-28", "KA-017"]
+defined_in = "§4 BET-28"
+same_as = ""
+label = "FACT planning pilot PILOT-PT-03 (BD-043)"
+rerun = false
+rerun_receipt = ""
+control_kind = "planted-world"
+plant = [{ id = "BET-28:omitted-law-band-issued", expect = "calibration band issued on the 225 omitted-law cases (0 of 225 correct) fails exchangeability alarm check" }]
+due = "M5"
+
+[[cx]]
+id = "CX-014"
+shortcut = "Report a result at the class of its strongest input"
+case = "A design comparison consumes a Certified kernel identity, a friction coefficient from a card field marked assumed (Estimated) and a paired anytime-valid study on the GPU tier under class D2 (Tested). The product is a Design comparison of class Estimated, its weakest input is the friction field, its reality scope is no-claim"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The weakest input wins by construction of the type: no conversion into Proved, no setter for the class, no constructor that takes a class (§8.3 rule 5, BD-005, N00-27)"
+rule_ids = ["GATE-LEMMA-06", "BD-005", "N00-27", "KA-027", "KA-028"]
+defined_in = "§8.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [{ id = "BD-005:combine-takes-maximum-class", defect = "ClaimProduct::combine takes the maximum input class instead of the weakest input class, or adds conversion/setter/constructor bypassing Estimated", expect = "combining Certified, Estimated (assumed friction), and Tested (GPU D2) reports Certified/Tested instead of Estimated and fails GATE-LEMMA-06" }]
+due = "M0"
+
+[[cx]]
+id = "CX-015"
+shortcut = "Quantifier-order fixture: treat \"for every world some controller works\" as \"one controller works for every world\""
+case = "A plant in which every build has a command that works and no single command works for all: docking with a late packet, gains 1 and 2, whose required commands differ by 1/2 (the common prefix must satisfy 2·u₁ + u₂ = 1 for gain 1 and = 1/2 for gain 2)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Quantifiers are part of the claim; evidence for the easier order is rejected; the auditor rejects a changed quantifier even when every hash is consistent (§8.3 rule 8, BET-19, N00-27)"
+rule_ids = ["BET-19", "GATE-LEMMA-03", "FROB-REF-826", "FROB-REF-881", "N00-27", "KA-032"]
+defined_in = "§8.3 rule 8; §4 BET-19; numbers in C-17, C-19"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [{ id = "N00-27:reordered-quantifier-certificate", expect = "certificate offered with reordered quantifiers fails auditor and combine refusal (FROB-REF-826, FROB-REF-881)", removed_check = "claim quantifier-prefix agreement check rejecting reordered quantifiers even with consistent hashes (FROB-REF-826, FROB-REF-881)" }]
+due = "M1"
+
+[[cx]]
 id = "CX-016"
 shortcut = "Assume a specialized method beats the generic one"
 case = "On the static-stance family (400 N on four point feet at (±a, ±b) with a = 1/3 m; centre of mass anywhere in a rectangle of half-sizes 150 mm and 75 mm; each foot commanding any force in [0, 160] N; minimize the half-width b) a lifted robust linear program and the specialized projection each reach the optimum in one solve and return the same optimum, b = 3/14 m"

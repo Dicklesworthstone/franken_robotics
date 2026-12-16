@@ -2082,7 +2082,7 @@ fn check_allowed_keys(val: &Json<'_>, parent: &str, allowed: &[&str]) -> Result<
     Ok(())
 }
 
-fn req_array<'a>(val: &'a Json<'a>, key: &str) -> Result<&'a [Json<'a>], MatrixError> {
+fn req_array<'a, 'b>(val: &'b Json<'a>, key: &str) -> Result<&'b [json::Spanned<'a>], MatrixError> {
     val.get(key)
         .and_then(|v| v.as_array())
         .ok_or_else(|| MatrixError::InvalidField {

@@ -33,6 +33,8 @@ pub mod cx_conventions;
 pub mod cx_doctrine;
 #[path = "support/cx_marrow.rs"]
 pub mod cx_marrow;
+#[path = "support/delivery_known_answers.rs"]
+pub mod delivery_known_answers;
 #[path = "support/register_known_answers.rs"]
 pub mod register_known_answers;
 
@@ -51,6 +53,7 @@ fn main() -> ExitCode {
         .and_then(cx_marrow::extend)
         .and_then(status_accounting::extend_g0_table)
         .and_then(register_known_answers::extend)
+        .and_then(delivery_known_answers::extend_g0_table)
     {
         Ok(table) => tier_main(&table),
         Err(err) => {

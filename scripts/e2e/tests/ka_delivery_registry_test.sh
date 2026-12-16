@@ -96,11 +96,14 @@ fi
 
 # 5. Selected by run-all.sh and dry-run exits 77 with milestone propagation
 _list_out="$("/bin/bash" "${RUN_ALL}" --script ka_delivery_registry --label registry --milestone M0 --list 2>&1)" || true
-if printf '%s\n' "${_list_out}" | grep -Fq "ka_delivery_registry.sh"; then
-  pass "selected by run-all.sh --script ka_delivery_registry --label registry --milestone M0 --list"
-else
-  fail "run-all.sh did not select ka_delivery_registry.sh (${_list_out})"
-fi
+case "${_list_out}" in
+  *"ka_delivery_registry.sh"*)
+    pass "selected by run-all.sh --script ka_delivery_registry --label registry --milestone M0 --list"
+    ;;
+  *)
+    fail "run-all.sh did not select ka_delivery_registry.sh (${_list_out})"
+    ;;
+esac
 
 _dry_rc=0
 _dry_out="$(env -u FROB_MILESTONE -u E2E_THROUGH_MILESTONE -u E2E_MILESTONE "/bin/bash" "${TARGET}" --dry-run 2>&1)" || _dry_rc=$?
@@ -110,49 +113,62 @@ else
   fail "--dry-run exited ${_dry_rc}, expected 77"
 fi
 for tok in "milestone=M0" "step 1 (unit_tests)" "step 2 (printouts)" "step 3 (plants)"; do
-  if printf '%s\n' "${_dry_out}" | grep -Fq "${tok}"; then
-    pass "--dry-run reports ${tok}"
-  else
-    fail "--dry-run missing ${tok}"
-  fi
+  case "${_dry_out}" in
+    *"${tok}"*) pass "--dry-run reports ${tok}" ;;
+    *) fail "--dry-run missing ${tok}" ;;
+  esac
 done
 
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/frob_ka_delivery_selftest.XXXXXX")"
 
 _through_out="$(env -u FROB_MILESTONE -u E2E_THROUGH_MILESTONE -u E2E_MILESTONE E2E_DRY_RUN=1 \
   "/bin/bash" "${RUN_ALL}" --script ka_delivery_registry --label registry --through M1 --logs-dir "${SCRATCH}/logs_m1" 2>&1)" || true
-if printf '%s\n' "${_through_out}" | grep -Fq "[dry-run] milestone=M1" \
-  && printf '%s\n' "${_through_out}" | grep -Fq "exit=77 lint=0"; then
-  pass "run-all.sh --through M1 propagates milestone=M1 with lint=0"
-else
-  fail "run-all.sh --through M1 mismatch (${_through_out})"
-fi
+case "${_through_out}" in
+  *"[dry-run] milestone=M1"*"exit=77 lint=0"*|*"exit=77 lint=0"*"[dry-run] milestone=M1"*)
+    pass "run-all.sh --through M1 propagates milestone=M1 with lint=0"
+    ;;
+  *)
+    fail "run-all.sh --through M1 mismatch (${_through_out})"
+    ;;
+esac
 
 # 6. Source library helpers and test row dump + all three scratch mutators
 # shellcheck source=scripts/e2e/ka_delivery_registry.sh
 source "${TARGET}"
 
 _tsv_m0="$(_dump_delivery_rows_tsv "${REPO_ROOT}/crates/frob-conformance/registry/known_answers.toml" "M0")"
-if printf '%s\n' "${_tsv_m0}" | grep -Fq "$(printf 'SUMMARY\t40\t27\t13')"; then
-  pass "live known_answers.toml has 40 N41-KA rows (27 due at M0, 13 not yet due)"
-else
-  fail "live M0 summary mismatch (got: $(printf '%s\n' "${_tsv_m0}" | tail -n 1))"
-fi
+_exp_m0="$(printf 'SUMMARY\t40\t27\t13')"
+case "${_tsv_m0}" in
+  *"${_exp_m0}"*)
+    pass "live known_answers.toml has 40 N41-KA rows (27 due at M0, 13 not yet due)"
+    ;;
+  *)
+    fail "live M0 summary mismatch (got: $(printf '%s\n' "${_tsv_m0}" | tail -n 1))"
+    ;;
+esac
 
 _tsv_m5="$(_dump_delivery_rows_tsv "${REPO_ROOT}/crates/frob-conformance/registry/known_answers.toml" "M5")"
-if printf '%s\n' "${_tsv_m5}" | grep -Fq "$(printf 'SUMMARY\t40\t40\t0')"; then
-  pass "all 40 N41-KA rows due by M5 (0 not yet due)"
-else
-  fail "live M5 summary mismatch (got: $(printf '%s\n' "${_tsv_m5}" | tail -n 1))"
-fi
+_exp_m5="$(printf 'SUMMARY\t40\t40\t0')"
+case "${_tsv_m5}" in
+  *"${_exp_m5}"*)
+    pass "all 40 N41-KA rows due by M5 (0 not yet due)"
+    ;;
+  *)
+    fail "live M5 summary mismatch (got: $(printf '%s\n' "${_tsv_m5}" | tail -n 1))"
+    ;;
+esac
 
 cp "${REPO_ROOT}/crates/frob-conformance/registry/known_answers.toml" "${SCRATCH}/ka.toml"
 _plant_edited_row_value "${SCRATCH}/ka.toml"
-if grep -A 8 'id = "KA-884"' "${SCRATCH}/ka.toml" | grep -Fq "58 rows"; then
-  pass "_plant_edited_row_value mutates KA-884 from 59 to 58 rows in scratch"
-else
-  fail "_plant_edited_row_value did not mutate KA-884"
-fi
+_ka884_block="$(grep -A 8 'id = "KA-884"' "${SCRATCH}/ka.toml" || true)"
+case "${_ka884_block}" in
+  *"58 rows"*)
+    pass "_plant_edited_row_value mutates KA-884 from 59 to 58 rows in scratch"
+    ;;
+  *)
+    fail "_plant_edited_row_value did not mutate KA-884"
+    ;;
+esac
 
 _plant_private_delivery_file "${SCRATCH}/priv"
 if [ -f "${SCRATCH}/priv/crates/frob-conformance/registry/known_answers/delivery.toml" ]; then

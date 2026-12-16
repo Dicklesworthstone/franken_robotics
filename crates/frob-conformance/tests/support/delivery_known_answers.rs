@@ -1100,7 +1100,7 @@ pub fn eval_ka_913(_root: &Path) -> Result<String, String> {
     let zero = Rat::zero();
     let (x1, v1) = integrate_docking_exact(1, [r(1, 4), r(1, 2), r(-3, 4)]);
     let (x2, v2) = integrate_docking_exact(2, [r(1, 4), Rat::zero(), r(-1, 4)]);
-    if (x1, v1) != (one.clone(), zero.clone()) || (x2, v2) != (one, zero) {
+    if (&x1, &v1) != (&one, &zero) || (&x2, &v2) != (&one, &zero) {
         return Err(format!(
             "KA-913 docking witness integration failed: g1=({x1:?},{v1:?}), g2=({x2:?},{v2:?})"
         ));
@@ -1272,24 +1272,29 @@ const RUNNERS: [fn(&mut Ctx) -> Outcome; 40] = [
 ];
 
 fn run_all_delivery_known_answers(ctx: &mut Ctx) -> Outcome {
+    let mut due_count = 0usize;
     for b in DELIVERY_KA_ROWS {
-        if b.due <= ctx.milestone
-            && let Err(e) = (b.eval)(&ctx.workspace_root)
-        {
-            return Outcome::fail(format!("{}: {e}", b.id));
+        if b.due <= ctx.milestone {
+            due_count += 1;
+            if let Err(e) = (b.eval)(&ctx.workspace_root) {
+                return Outcome::fail(format!("{}: {e}", b.id));
+            }
         }
     }
     Outcome::pass(Measured::exact(
         "delivery_known_answers_checked",
-        "40",
+        due_count.to_string(),
         "rows",
-        "== 40",
+        format!("== {due_count}"),
     ))
 }
 
 /// Extend a G0 `TierTable` with `ka:KA-882@host`..`ka:KA-921@host` and the umbrella
 /// `delivery_known_answers` entry (`N41-KA`).
 pub fn extend_g0_table(base: TierTable) -> Result<TierTable, TableError> {
+    if base.tier() != Tier::G0Laws {
+        return Ok(base);
+    }
     let mut entries = base.entries().to_vec();
     for (idx, b) in DELIVERY_KA_ROWS.iter().enumerate() {
         let gates: &'static [&'static str] = match b.owner_gate {
@@ -1320,6 +1325,7 @@ pub fn extend_g0_table(base: TierTable) -> Result<TierTable, TableError> {
         target_count: None,
         run: run_all_delivery_known_answers,
     });
-    let controls = base.controls().to_vec();
-    Ok(TierTable::new(Tier::G0Laws, &entries)?.with_controls(&controls))
+    TierTable::new(Tier::G0Laws, &entries)?
+        .with_controls(base.controls())
+        .with_extensions(base.extensions())
 }

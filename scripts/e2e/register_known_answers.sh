@@ -13,7 +13,8 @@
 #      asserting every due row passes (23/23 at M0; 29/29 at M1; 31/31 at M2..M3;
 #      32/32 from M4) with not-yet-due rows listed apart with their owning beads.
 #   3. Plant the off-by-one convergence count (278 instead of 279 in KA-854) in an
-#      isolated scratch copy and assert `sum_279` fails (`e2e_expect_caught`).
+#      isolated scratch copy and prove `sum_279` fails with the KA-854 convergence-sum
+#      diagnostic (`e2e_cmd --expect-exit 0,101` + `_assert_step_plant_catch`).
 #   4. Emit the evidence block (claim=known-answer, class=Tested, tier=G0:host,
 #      determinism=D0, seed=0), register digest, and structured NDJSON summary
 #      naming GATE-GAUNT-02 and GATE-GAUNT-10.
@@ -25,6 +26,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
+
+SUM_279_EXPECTED_DIAG="KA-854 stated convergence sum 278"
 
 _combined_output_file() {
   local dest="$1"
@@ -44,6 +47,18 @@ _plant_output_proves_catch() {
   grep -Fq "test ${test_fn} ... FAILED" "${out_file}" || return 1
   grep -Fq "${expected_diag}" "${out_file}" || return 1
   return 0
+}
+
+_assert_step_plant_catch() {
+  local plant="$1" test_fn="$2" expected_diag="$3" gate="$4" assert_name="$5"
+  local out_file="${E2E_WORK_DIR}/step_${plant}.combined.out"
+  _combined_output_file "${out_file}"
+  local proved=0
+  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "${test_fn}" "${expected_diag}" "${out_file}"; then
+    proved=1
+  fi
+  e2e_assert_eq "${assert_name}" "${proved}" "1" --gate "${gate}"
+  [ "${proved}" -eq 1 ]
 }
 
 _verify_plant_catch() {
@@ -158,7 +173,7 @@ PY
   _in_workspace e2e_cmd --name "plant_off-by-one-278" --expect-exit "0,101" -- \
     env FROB_TEST_SEED=0 FROB_N40_KA_ROOT="${_p_root}" \
     "${CARGO_TEST[@]}" --test register_known_answers -- sum_279 --exact --nocapture || true
-  _verify_plant_catch "off-by-one-278" "sum_279" "278" "GATE-GAUNT-02" "off-by-one-278:sum_279_rejected"
+  _verify_plant_catch "off-by-one-278" "sum_279" "${SUM_279_EXPECTED_DIAG}" "GATE-GAUNT-02" "off-by-one-278:sum_279_rejected"
 fi
 
 if e2e_plant "unbound-m0-row"; then
@@ -230,9 +245,10 @@ mut = txt.replace("(sum 279 convergence rows)", "(sum 278 convergence rows)", 1)
 assert mut != txt, "expected 279 convergence count in KA-854"
 p.write_text(mut, encoding="utf-8")
 PY
-_in_workspace e2e_expect_caught "off-by-one-278" --gate "GATE-GAUNT-02" -- \
+_in_workspace e2e_cmd --name "step3_off-by-one-278" --expect-exit "0,101" -- \
   env FROB_TEST_SEED=0 FROB_N40_KA_ROOT="${_ctrl_root}" \
-  "${CARGO_TEST[@]}" --test register_known_answers -- sum_279 --exact --nocapture
+  "${CARGO_TEST[@]}" --test register_known_answers -- sum_279 --exact --nocapture || true
+_assert_step_plant_catch "off-by-one-278" "sum_279" "${SUM_279_EXPECTED_DIAG}" "GATE-GAUNT-02" "step3_off_by_one_278_proved" || true
 
 # ---------------------------------------------------------------------------
 # Step 4: Evidence block (claim=known-answer, class=Tested, G0:host, D0, seed=0)

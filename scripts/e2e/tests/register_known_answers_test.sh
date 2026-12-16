@@ -52,7 +52,11 @@ for _p in off-by-one-278 unbound-m0-row provisional-tag-leak; do
   check "targeted --name plant_${_p} in script" grep -Fq -- "--name \"plant_${_p}\"" "${E2E_SCRIPT}"
 done
 
-check "inline e2e_expect_caught for off-by-one-278" grep -Fq 'e2e_expect_caught "off-by-one-278"' "${E2E_SCRIPT}"
+check "Step 3 uses e2e_cmd --expect-exit 0,101 (never generic e2e_expect_caught)" bash -c "
+  grep -Fq -- '--name \"step3_off-by-one-278\" --expect-exit \"0,101\"' '${E2E_SCRIPT}' &&
+  grep -Fq '_assert_step_plant_catch \"off-by-one-278\" \"sum_279\"' '${E2E_SCRIPT}' &&
+  ! grep -Fq 'e2e_expect_caught' '${E2E_SCRIPT}'
+"
 check "no absolute /cargo path in script" bash -c "! grep -Eq '/cargo([[:space:]]|$)' '${E2E_SCRIPT}'"
 
 # Verify --dry-run exits 77 and prints all 4 steps
@@ -126,27 +130,81 @@ else
   fail "live N40-KA registry verification failed"
 fi
 
-# Verify _plant_output_proves_catch refuses exit 127, compile errors, unrelated/wrong panics, and exit 0
+# Verify _plant_output_proves_catch and Step 3 _assert_step_plant_catch behaviorally:
+# an unrelated exit 101 (e.g. compile failure), exit 127, bare 278 without KA-854 diagnostic,
+# wrong panic, and exit 0 MUST fail with normal polarity (observed=0 expected=1), while an
+# authentic sum_279 libtest failure with KA-854 convergence sum diagnostic MUST pass (1 == 1).
 # shellcheck source=scripts/e2e/register_known_answers.sh
 source "${E2E_SCRIPT}"
 _SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/frob_n40_ka_selftest.XXXXXX")"
 : > "${_SCRATCH}/empty.out"
-printf 'error[E0432]: unresolved import\n' > "${_SCRATCH}/compile.out"
-printf 'test sum_279 ... FAILED\nthread panicked at unexpected IO error\n' > "${_SCRATCH}/unrelated.out"
+printf 'error[E0432]: unresolved import at line 278\n' > "${_SCRATCH}/compile.out"
+printf 'test sum_279 ... FAILED\nthread panicked at unexpected IO error (line 278)\n' > "${_SCRATCH}/unrelated.out"
 printf 'test sum_279 ... FAILED\nProvisionalTagPastDue\n' > "${_SCRATCH}/wrong.out"
 printf 'test sum_279 ... FAILED\nKA-854 stated convergence sum 278 disagrees with 279\n' > "${_SCRATCH}/auth.out"
 
 _proof_ok=1
-if _plant_output_proves_catch 127 "sum_279" "278" "${_SCRATCH}/empty.out"; then _proof_ok=0; fi
-if _plant_output_proves_catch 101 "sum_279" "278" "${_SCRATCH}/compile.out"; then _proof_ok=0; fi
-if _plant_output_proves_catch 101 "sum_279" "278" "${_SCRATCH}/unrelated.out"; then _proof_ok=0; fi
-if _plant_output_proves_catch 101 "sum_279" "278" "${_SCRATCH}/wrong.out"; then _proof_ok=0; fi
-if _plant_output_proves_catch 0 "sum_279" "278" "${_SCRATCH}/auth.out"; then _proof_ok=0; fi
-if ! _plant_output_proves_catch 101 "sum_279" "278" "${_SCRATCH}/auth.out"; then _proof_ok=0; fi
+if _plant_output_proves_catch 127 "sum_279" "${SUM_279_EXPECTED_DIAG}" "${_SCRATCH}/empty.out"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "sum_279" "${SUM_279_EXPECTED_DIAG}" "${_SCRATCH}/compile.out"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "sum_279" "${SUM_279_EXPECTED_DIAG}" "${_SCRATCH}/unrelated.out"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "sum_279" "${SUM_279_EXPECTED_DIAG}" "${_SCRATCH}/wrong.out"; then _proof_ok=0; fi
+if _plant_output_proves_catch 0 "sum_279" "${SUM_279_EXPECTED_DIAG}" "${_SCRATCH}/auth.out"; then _proof_ok=0; fi
+if ! _plant_output_proves_catch 101 "sum_279" "${SUM_279_EXPECTED_DIAG}" "${_SCRATCH}/auth.out"; then _proof_ok=0; fi
 if [ "${_proof_ok}" -eq 1 ]; then
   ok "_plant_output_proves_catch refuses exit 127, compile errors, unrelated/wrong panics, and exit 0"
 else
   fail "_plant_output_proves_catch accepted a bogus failure or rejected an authentic catch"
+fi
+
+# Behavioral replay of Step 3 `_assert_step_plant_catch` against a real failing shell command
+# returning exit 101 with an unrelated compile failure on stderr (and against an authentic catch).
+_step3_behavioral_ok=1
+if ! (
+  set -euo pipefail
+  E2E_WORK_DIR="${_SCRATCH}/step3_work"
+  mkdir -p "${E2E_WORK_DIR}"
+  _spy_log="${E2E_WORK_DIR}/asserts.log"
+  e2e_assert_eq() {
+    printf '%s|%s|%s\n' "$1" "$2" "$3" >> "${_spy_log}"
+  }
+
+  # Case A: unrelated exit 101 compile failure on stderr MUST fail Step 3 (observed=0 expected=1)
+  E2E_LAST_STDOUT="${E2E_WORK_DIR}/case_a.stdout"
+  E2E_LAST_STDERR="${E2E_WORK_DIR}/case_a.stderr"
+  E2E_LAST_EXIT=0
+  /bin/sh -c 'echo "negative control only: unrelated compile failure" >&2; exit 101' \
+    > "${E2E_LAST_STDOUT}" 2> "${E2E_LAST_STDERR}" || E2E_LAST_EXIT=$?
+  if _assert_step_plant_catch "off-by-one-278" "sum_279" "${SUM_279_EXPECTED_DIAG}" "GATE-GAUNT-02" "step3_off_by_one_278_proved"; then
+    exit 1
+  fi
+  if ! grep -Fqx 'step3_off_by_one_278_proved|0|1' "${_spy_log}"; then exit 1; fi
+
+  # Case B: exit 127 (cargo missing) MUST fail Step 3 (observed=0 expected=1)
+  : > "${_spy_log}"
+  : > "${E2E_LAST_STDOUT}"
+  printf 'cargo: command not found\n' > "${E2E_LAST_STDERR}"
+  E2E_LAST_EXIT=127
+  if _assert_step_plant_catch "off-by-one-278" "sum_279" "${SUM_279_EXPECTED_DIAG}" "GATE-GAUNT-02" "step3_off_by_one_278_proved"; then
+    exit 1
+  fi
+  if ! grep -Fqx 'step3_off_by_one_278_proved|0|1' "${_spy_log}"; then exit 1; fi
+
+  # Case C: authentic sum_279 libtest failure on stdout + KA-854 panic on stderr MUST pass (1 == 1)
+  : > "${_spy_log}"
+  E2E_LAST_EXIT=0
+  /bin/sh -c 'printf "test sum_279 ... FAILED\n"; printf "KA-854 stated convergence sum 278 disagrees with 279\n" >&2; exit 101' \
+    > "${E2E_LAST_STDOUT}" 2> "${E2E_LAST_STDERR}" || E2E_LAST_EXIT=$?
+  if ! _assert_step_plant_catch "off-by-one-278" "sum_279" "${SUM_279_EXPECTED_DIAG}" "GATE-GAUNT-02" "step3_off_by_one_278_proved"; then
+    exit 1
+  fi
+  if ! grep -Fqx 'step3_off_by_one_278_proved|1|1' "${_spy_log}"; then exit 1; fi
+); then
+  _step3_behavioral_ok=0
+fi
+if [ "${_step3_behavioral_ok}" -eq 1 ]; then
+  ok "Step 3 _assert_step_plant_catch behaviorally rejects unrelated 101 and exit 127, accepts authentic sum_279 catch"
+else
+  fail "Step 3 _assert_step_plant_catch behavioral check failed"
 fi
 
 printf 'register_known_answers_test.sh: %d passed, %d failed\n' "${PASS}" "${FAIL}"

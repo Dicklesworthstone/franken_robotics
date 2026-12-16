@@ -17,7 +17,7 @@ import { type FloorPoint, KitchenMealService, mealStations, type MealWorker } fr
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { hullDistance, MealTraffic, SEPARATION_DOCK_M, solidsFootprint, staffTrafficAgent, TRAFFIC_STALL_S } from "./kitchen/meal_traffic";
-import { articulatedRobotDef, SpatialContactWorld, bodyLinkShapes, composePose, interpolatePose, invertPose, kitchenLocalPoseFromThreeMatrix, planarPose, poseFromThreeMatrix, solidGap, staffAgentDef, staffProposal, type RigidPose, vesselAgentDef } from "./kitchen/spatial_contacts";
+import { articulatedRobotDef, SpatialContactWorld, bodyLinkShapes, composePose, interpolatePose, invertPose, kitchenLocalPoseFromThreeMatrix, planarPose, poseFromThreeMatrix, rigidLinkClearance, solidGap, staffAgentDef, staffProposal, type RigidPose, vesselAgentDef } from "./kitchen/spatial_contacts";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 const assets = "../static/kitchen/assets/commissary_catering_3200.";
@@ -688,23 +688,30 @@ test("a released traffic reservation resumes the loaded aisle and a cook still o
     p: [11.174825, 9.912955, 1.049419], q: [.03602738, -.01972954, .87409060, .48402313],
   });
   const steel = ["fx_speedrack_8", "fx_holding_cab_1"].flatMap(name => cell["contacts"].world.fixtureSolids(name));
-  const shell = visibleSolids(pan);
-  const entryGap = (path: FloorPoint[]) => {
-    let gap = Infinity;
+  const shell = visibleSolids(pan), fixtures = steel.map(part => part.solid);
+  const entryClear = (from: FloorPoint, path: FloorPoint[], clearance: number) => {
+    const clear = rigidLinkClearance(shell, fixtures, clearance), fixed = planarPose(0, 0, 0);
     const heading = (a: FloorPoint, b: FloorPoint) => Math.atan2(b[1] - a[1], b[0] - a[0]);
     for (let i = 0; i < path.length - square.length + 1; i++) {
-      const p = path[i]!, before = heading(path[i - 1] ?? range, p), after = heading(p, path[i + 1]!);
-      for (let j = 0; j <= 16; j++) {
-        const pose = composePose(planarPose(...p, before + (after - before) * j / 16), mount);
-        for (const shape of shell) for (const part of steel) {
-          gap = Math.min(gap, solidGap(shape, pose, part.solid, null).gap);
-        }
+      const p = path[i]!, before = heading(path[i - 1] ?? from, p), after = heading(p, path[i + 1]!);
+      const sweep = Math.atan2(Math.sin(after - before), Math.cos(after - before));
+      const steps = Math.max(1, Math.ceil(Math.abs(sweep) * radius / .001));
+      for (let j = 0; j <= steps; j++) {
+        const pose = composePose(planarPose(...p, before + sweep * j / steps), mount);
+        if (!clear(pose, fixed)) return false;
       }
     }
-    return gap;
+    return true;
   };
-  expect(entryGap(square)).toBeLessThan(0);
-  expect(entryGap(bend)).toBeGreaterThan(0);
+  expect(entryClear(range, square, 0)).toBe(false);
+  expect(entryClear(range, bend, .0015)).toBe(true);
+  // The G1's second crossing paused the 32 Hz carrier inside the bend.
+  const paused: FloorPoint = [12.046772, 9.312147];
+  const resumed = cell["passEntry"](paused, turn, worker);
+  expect(entryClear(paused, cell["path"](paused, turn, worker), 0)).toBe(false);
+  expect(entryClear(paused, resumed, .0015)).toBe(true);
+  expect(resumed.slice(1 - square.length)).toEqual(square.slice(1));
+  expect(resumed.every((p, i) => floor.clear(resumed[i - 1] ?? paused, p))).toBe(true);
 
   // Hold the P95 at the accepted torso pose on the intercepted sidestep. The same motor command
   // that traverses free floor then strikes the lower torso before the first turn.

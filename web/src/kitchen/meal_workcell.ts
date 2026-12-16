@@ -314,7 +314,10 @@ export class MealWorkcell {
   private cuttingWorker?: string;
   private vegetableTransfer?: VegetableTransfer & { phase: string };
   private carryLocal = new Map<string, Vector3>();
-  private loadedAisles = new Map<string, { radius: number; maps: KitchenWalkMap[]; cookware: KitchenAabb[] }>();
+  private loadedAisles = new Map<string, {
+    radius: number; maps: KitchenWalkMap[]; cookware: KitchenAabb[];
+    bend?: {corner: FloorPoint; next: FloorPoint; points: FloorPoint[]};
+  }>();
   private withdrawals = new Map<string, Withdrawal>();
   private releasing = new Map<
     string,
@@ -736,13 +739,28 @@ export class MealWorkcell {
    * mouth of the aisle. Keep the straight approach to the pass intact. */
   private passEntry(from: FloorPoint, turn: FloorPoint, worker: MealWorker) {
     const path = this.path(from, turn, worker);
-    const radius = this.loadedAisles.get(worker.id)?.radius;
+    const load = this.loadedAisles.get(worker.id);
     const floor = this.transitMaps.get(worker.role);
-    const corner = path[0];
-    if (!radius || !floor || !corner || path.length < 3 ||
-        this.walkMap.clear(corner, corner, {halfX: radius, halfY: radius})) return path;
+    const [corner, next] = path;
+    if (!load || !floor || !corner || !next || path.length < 3) return path;
+    const {radius, bend} = load;
+    if (this.walkMap.clear(corner, corner, {halfX: radius, halfY: radius})) return path;
     const dx = from[0] - corner[0], dy = from[1] - corner[1], distance = Math.hypot(dx, dy);
-    if (distance <= radius) return path;
+    // After a traffic hold inside the bend, shortening the curve to the
+    // remaining distance swings the rim into the rack. Rejoin the first
+    // unpassed chord only if we are taking the same aisle and it is clear.
+    if (distance <= radius) {
+      if (bend && bend.corner[0] === corner[0] && bend.corner[1] === corner[1] &&
+          bend.next[0] === next[0] && bend.next[1] === next[1]) {
+        const i = bend.points.findIndex(([x, y], j, points) => {
+          const prev = points[j - 1];
+          return prev && (x - from[0]) * (x - prev[0]) + (y - from[1]) * (y - prev[1]) > 0 &&
+            floor.clear(from, [x, y]);
+        });
+        if (i >= 0) return [...bend.points.slice(i), ...path.slice(1)];
+      }
+      return path;
+    }
     // The opposite cabinet can cut into the outside of the bend. Try
     // shorter leads only while every chord still fits the chassis.
     for (const lead of [radius, .75 * radius, .5 * radius]) {
@@ -750,7 +768,10 @@ export class MealWorkcell {
       if (!floor.clear(from, start)) continue;
       const straight = [start, ...path];
       const rounded = loadedAisleEntry(straight, radius, floor);
-      if (rounded !== straight) return rounded;
+      if (rounded !== straight) {
+        load.bend = {corner, next, points: rounded.slice(0, 1 - path.length)};
+        return rounded;
+      }
     }
     return path;
   }

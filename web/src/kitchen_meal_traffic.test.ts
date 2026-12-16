@@ -796,6 +796,21 @@ describe('meal traffic decisions with a robot', () => {
     return staffTrafficAgent(crew.frames()[0]!, activity);
   };
 
+  function passTraffic(robot: TrafficAgent, cook: TrafficAgent, route: FloorPoint[]) {
+    const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m);
+    const agents = [cook, robot];
+    traffic.observe(0, agents);
+    traffic.plan(cook.id, cook.position, cook.position, cook.yaw);
+    traffic.plan(robot.id, robot.position, route.at(-1)!, Math.PI / 2);
+    traffic.dispatchedWalk(robot.id, route);
+    traffic.observe(.17, agents);
+    return {cook: traffic.current(cook.id)!, carrier: traffic.current(robot.id)!};
+  }
+
+  // Measured camera-clock dispatch from the range around the speed rack.
+  const rangeToPass: FloorPoint[] = [[12.37, 9.028], [12.077, 9.192], [11.868, 9.413],
+    [11.742, 9.69], [11.7, 10.023], [11.7, 11.3], [9.9, 12.9], [5.891, 13.048], [5.891, 13.2215]];
+
   test('a loaded turning aisle stays reserved for the pan while a cook clears it', () => {
     // The service-clock approach from the range. The shorter route around
     // chef-line fits the chassis but sweeps the pan across the holding cabinet.
@@ -807,14 +822,7 @@ describe('meal traffic decisions with a robot', () => {
     const walk = walkMap();
     const meet = (activity: 'idle' | 'working', loadedTurnM?: number) => {
       const cook = personAgent('chef-line', 12.09281, 9.62853, 2.81806, activity);
-      const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
-      const agents = [cook, {...robot, loadedTurnM}];
-      traffic.observe(0, agents);
-      traffic.plan(cook.id, cook.position, cook.position, cook.yaw);
-      traffic.plan(robot.id, robot.position, goal, Math.PI / 2);
-      traffic.dispatchedWalk(robot.id, route);
-      traffic.observe(.17, agents);
-      return {cook: traffic.current(cook.id)!, carrier: traffic.current(robot.id)!};
+      return passTraffic({...robot, loadedTurnM}, cook, route);
     };
     const shortcut = meet('idle').carrier;
     expect(shortcut.state).toBe('detour');
@@ -827,6 +835,59 @@ describe('meal traffic decisions with a robot', () => {
     const working = meet('working', radius);
     expect(working.cook.waitFor).toBeNull();
     expect(working.carrier).toMatchObject({state: 'hold', waitFor: 'chef-line'});
+  });
+
+  test('the loaded turning aisle includes the sweep beside the carrier before its first step', () => {
+    // Camera clock at the range. The path leads away from chef-line, but
+    // the pan crossed the cook's upper torso for 11 ticks as the base turned.
+    const robot = robotAgent('optimus-01', 'optimus', 13.348, 8.632, 0, 'crossing');
+    robot.carrying_kg = 2.61;
+    robot.footprint = convexHull([...robot.footprint, [14.26, 8.76], [14.2, 8.38]]);
+    const at = {x: 13.807, y: 9.759, yaw: .998};
+    const crew = new KitchenStaffCrew(rigs);
+    crew.dispatch({staff_id: 'chef-line', seq: 1, preset: 'p95', at, goal: at, activity: 'walk'});
+    const meet = (activity: 'idle' | 'working') => passTraffic(robot, staffTrafficAgent(crew.frames()[0]!, activity), rangeToPass);
+    expect(meet('idle').carrier.state).toBe('go');
+    robot.loadedTurnM = .964602;
+    const idle = meet('idle');
+    expect(idle.cook).toMatchObject({state: 'make-way', waitFor: robot.id});
+    expect(idle.carrier).toMatchObject({state: 'hold', waitFor: 'chef-line'});
+    const working = meet('working');
+    expect(working.cook.waitFor).toBeNull();
+    expect(working.carrier).toMatchObject({state: 'hold', waitFor: 'chef-line'});
+    // After a half-turn the same load is pointing down the aisle. The
+    // carrier can leave without sending a bystander across the route.
+    robot.yaw = Math.PI;
+    robot.footprint = robot.footprint.map(([x, y]) => [2 * robot.position[0] - x, 2 * robot.position[1] - y]);
+    const aligned = meet('idle');
+    expect(aligned.carrier.state).toBe('go');
+    expect(aligned.cook.waitFor).toBeNull();
+  });
+
+  test('the loaded turning aisle stays clear when a yielding G1 stops short of its bay', () => {
+    const robot = robotAgent('optimus-01', 'optimus', 13.38, 8.78, 2.688, 'crossing');
+    robot.carrying_kg = 2.61;
+    robot.loadedTurnM = .964602;
+    const g1 = robotAgent('g1-01', 'g1', 11.59, 8.87, 1.86, 'idle');
+    const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m);
+    traffic.observe(0, [robot, g1]);
+    traffic.plan(g1.id, g1.position, g1.position);
+    traffic.plan(robot.id, robot.position, rangeToPass.at(-1)!, Math.PI / 2);
+    traffic.dispatchedWalk(robot.id, rangeToPass);
+    // The G1 has reached its navigation tolerance, but its shoulder is
+    // still in the way. A chassis-only replan would lead into it.
+    traffic['setPlan'](plannedTrack(traffic, g1.id), 'make-way', [[11.55, 8.70]], robot.id, 'clear the aisle');
+    traffic.observe(.17, [robot, g1]);
+    expect(traffic.current(robot.id)).toMatchObject({state: 'hold', waitFor: g1.id});
+    const next = traffic.current(g1.id)!;
+    expect(next).toMatchObject({state: 'make-way', waitFor: robot.id});
+    const bay = next.route.at(-1)!;
+    expect(Math.hypot(bay[0] - g1.position[0], bay[1] - g1.position[1])).toBeGreaterThan(.25);
+    const clear = robotAgent(g1.id, 'g1', ...bay, g1.yaw, 'idle');
+    traffic.observe(.17, [robot, clear]);
+    expect(traffic.current(robot.id)?.state).toBe('hold');
+    traffic.observe(.17, [robot, clear]); // Past the quarter-second hold recheck.
+    expect(traffic.current(robot.id)).toMatchObject({state: 'go', waitFor: null});
   });
 
   test('a loaded dog brakes before a sidestep takes it inside the holding cabinet clearance', () => {

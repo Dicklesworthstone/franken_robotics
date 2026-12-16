@@ -513,7 +513,7 @@ function frontExtent(a: TrafficAgent) {
 }
 /** Distance from the root to the farthest point of the footprint: the circle a turn in place sweeps. */
 function turnRadius(a: TrafficAgent) {
-  let r = MIN_HALF_WIDTH_M;
+  let r = Math.max(MIN_HALF_WIDTH_M, a.loadedTurnM ?? 0);
   for (const p of a.footprint) r = Math.max(r, Math.hypot(p[0] - a.position[0], p[1] - a.position[1]));
   return r;
 }
@@ -927,12 +927,18 @@ export class MealTraffic {
     let best: Track | null = null;
     let bestS = Infinity;
     const sweep = samples(path, this.cell, limit);
+    // Leaving the range facing away from the first leg sweeps the pan
+    // beside the robot. Once facing down the aisle, reserve its width
+    // again so a robot beside the straight leg need not cross our path.
+    const first = sweep[0]?.dir;
+    const reversing = first && first[0] * Math.cos(a.yaw) + first[1] * Math.sin(a.yaw) < 0;
+    const pivot = a.loadedTurnM && reversing ? turnRadius(a) : r;
     for (const o of this.tracks.values()) {
       if (o === t || !o.agent.footprint.length || !counts(o)) continue;
       const zones = this.bodyZones(o);
       for (const {p, s, dir} of sweep) {
         if (s >= bestS) break;
-        if (minClearance(p, zones, r) >= 0) continue;
+        if (minClearance(p, zones, s === 0 ? pivot : r) >= 0) continue;
         // Someone walking away along the same way is followed, not routed around.
         const away = o.speed > 0.15 && o.velocity[0] * dir[0] + o.velocity[1] * dir[1] > 0.6 * o.speed;
         if (!away) {
@@ -1023,6 +1029,15 @@ export class MealTraffic {
         return;
       }
       if (!pinned && t.plan?.facing !== undefined && t.plan.waitFor?.startsWith("fx_")) return;
+      // A robot can finish its sidestep short of the bay, or turn a
+      // shoulder back into the aisle. The loaded carrier still has to
+      // take the fitted bend, even if the grid finds a shorter way around.
+      if (!pinned && t.agent.loadedTurnM && other.agent.kind === "robot" && other.plan?.state === "make-way" &&
+          this.giveWay(other, t, "make-way", `clear ${t.agent.id}'s way`) && this.moving(other)) {
+        handled.add(other.agent.id);
+        this.setPlan(t, "hold", [t.agent.position], other.agent.id, `${other.agent.id} making way`);
+        return;
+      }
       if (!pinned && this.replan(t, `around ${other.agent.id}`, false)) return;
       const away = blocked?.away?.[other.agent.id];
       const back = pinned ? this.stepBack(t, other, away, Boolean(away)) : null;

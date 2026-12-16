@@ -127,7 +127,7 @@ else
   fail "unthresholded --gate e2e_metric found: ${_bad_metrics}"
 fi
 
-# 5. Selected by run-all.sh --label registry --milestone M0 --list
+# 5. Milestone selection & propagation through run-all.sh (M0 exact, M3 exact rejected, --through M3 propagated)
 _list_out="$("/bin/bash" "${RUN_ALL}" --label registry --milestone M0 --list 2>&1)" || true
 if printf '%s\n' "${_list_out}" | grep -Fq "ka_obligations.sh"; then
   pass "selected by run-all.sh --label registry --milestone M0 --list"
@@ -135,21 +135,70 @@ else
   fail "run-all.sh --label registry --milestone M0 --list did not list ka_obligations.sh"
 fi
 
-# 6. --dry-run exits 77 and mentions all four steps
+_m3_exact_rc=0
+_m3_exact_out="$("/bin/bash" "${RUN_ALL}" --script ka_obligations --label registry --milestone M3 --list 2>&1)" || _m3_exact_rc=$?
+if [ "${_m3_exact_rc}" -eq 2 ]; then
+  pass "run-all.sh --milestone M3 preserves exact STD-E2E selection (exit 2)"
+else
+  fail "run-all.sh --script ka_obligations --milestone M3 --list expected exit 2, got ${_m3_exact_rc} (${_m3_exact_out})"
+fi
+
+_through_list_rc=0
+_through_list_out="$("/bin/bash" "${RUN_ALL}" --script ka_obligations --label registry --through M3 --list 2>&1)" || _through_list_rc=$?
+if [ "${_through_list_rc}" -eq 0 ] && printf '%s\n' "${_through_list_out}" | grep -Fq "ka_obligations.sh"; then
+  pass "selected by run-all.sh --script ka_obligations --label registry --through M3 --list"
+else
+  fail "run-all.sh --through M3 --list failed (rc=${_through_list_rc}, out=${_through_list_out})"
+fi
+
+# 6. --dry-run exits 77, reports all four steps, and routes M0 / --through M3 target milestone
 _dry_rc=0
-_dry_out="$("/bin/bash" "${TARGET}" --dry-run 2>&1)" || _dry_rc=$?
+_dry_out="$(env -u FROB_MILESTONE -u E2E_THROUGH_MILESTONE -u E2E_MILESTONE "/bin/bash" "${TARGET}" --dry-run 2>&1)" || _dry_rc=$?
 if [ "${_dry_rc}" -eq 77 ]; then
   pass "--dry-run exits 77"
 else
   fail "--dry-run exited ${_dry_rc}, expected 77"
 fi
-for step_tok in "step 1 (coverage)" "step 2 (burn-down)" "step 3 (controls)" "step 4 (plants)"; do
+for step_tok in "milestone=M0" "FROB_OBLIGATIONS_MILESTONE=M0" "step 1 (coverage)" "step 2 (burn-down)" "step 3 (controls)" "step 4 (plants)"; do
   if printf '%s\n' "${_dry_out}" | grep -Fq "${step_tok}"; then
     pass "--dry-run reports ${step_tok}"
   else
     fail "--dry-run missing ${step_tok}"
   fi
 done
+
+SCRATCH_RUNALL="$(mktemp -d "${TMPDIR:-/tmp}/frob_ka_oblig_runall.XXXXXX")"
+
+_runall_m3_out="$(env -u FROB_MILESTONE -u E2E_THROUGH_MILESTONE -u E2E_MILESTONE E2E_DRY_RUN=1 \
+  "/bin/bash" "${RUN_ALL}" --script ka_obligations --label registry --through M3 --logs-dir "${SCRATCH_RUNALL}/logs_m3" 2>&1)" || true
+if printf '%s\n' "${_runall_m3_out}" | grep -Fq "[dry-run] milestone=M3" \
+  && printf '%s\n' "${_runall_m3_out}" | grep -Fq "FROB_OBLIGATIONS_MILESTONE=M3" \
+  && printf '%s\n' "${_runall_m3_out}" | grep -Fq "SKIP  ka_obligations" \
+  && printf '%s\n' "${_runall_m3_out}" | grep -Fq "exit=77 lint=0"; then
+  pass "run-all.sh --through M3 propagates milestone=M3 and FROB_OBLIGATIONS_MILESTONE=M3 with lint=0"
+else
+  fail "run-all.sh --through M3 did not propagate M3 cleanly (out: ${_runall_m3_out})"
+fi
+
+_runall_m0_out="$(env -u FROB_MILESTONE -u E2E_THROUGH_MILESTONE -u E2E_MILESTONE E2E_DRY_RUN=1 \
+  "/bin/bash" "${RUN_ALL}" --script ka_obligations --label registry --milestone M0 --logs-dir "${SCRATCH_RUNALL}/logs_m0" 2>&1)" || true
+if printf '%s\n' "${_runall_m0_out}" | grep -Fq "[dry-run] milestone=M0" \
+  && printf '%s\n' "${_runall_m0_out}" | grep -Fq "FROB_OBLIGATIONS_MILESTONE=M0" \
+  && printf '%s\n' "${_runall_m0_out}" | grep -Fq "exit=77 lint=0"; then
+  pass "run-all.sh --milestone M0 preserves milestone=M0 and FROB_OBLIGATIONS_MILESTONE=M0 with lint=0"
+else
+  fail "run-all.sh --milestone M0 dry-run mismatch (out: ${_runall_m0_out})"
+fi
+
+_pos_m3_rc=0
+_pos_m3_out="$(env -u FROB_MILESTONE -u E2E_THROUGH_MILESTONE -u E2E_MILESTONE "/bin/bash" "${TARGET}" --dry-run M3 2>&1)" || _pos_m3_rc=$?
+if [ "${_pos_m3_rc}" -eq 77 ] \
+  && printf '%s\n' "${_pos_m3_out}" | grep -Fq "[dry-run] milestone=M3" \
+  && printf '%s\n' "${_pos_m3_out}" | grep -Fq "FROB_OBLIGATIONS_MILESTONE=M3"; then
+  pass "positional M3 arg selects milestone=M3 and FROB_OBLIGATIONS_MILESTONE=M3"
+else
+  fail "positional M3 arg failed (rc=${_pos_m3_rc}, out=${_pos_m3_out})"
+fi
 
 # 7. Source library helpers and test them on isolated scratch copies under TMPDIR
 # shellcheck source=scripts/e2e/ka_obligations.sh
@@ -209,6 +258,70 @@ if [ "${_mono_ok}" = "OK" ]; then
   pass "_compare_against_prev_exit accepts +2 control rise with 2 appended rows"
 else
   fail "_compare_against_prev_exit should accept rise with 2 appended rows (got: ${_mono_ok})"
+fi
+
+# 8. M3 zero-obligation vs M4-due control in _dump_obligations_summary_tsv
+cat > "${SCRATCH}/oblig_m4_only.json" <<'JSON'
+{
+  "totals": {"tolerance": 0, "control": 2, "derivation": 0, "unreconciled": 0},
+  "due_by_milestone": {"tolerance": 0, "control": 0, "derivation": 0, "unreconciled": 0},
+  "due_by_m3": {"tolerance": 0, "control": 0, "derivation": 0, "unreconciled": 0},
+  "total_rows": 835,
+  "live_rows": 265,
+  "appended_rows": 54,
+  "entries": [{"row": "KA-900", "due": "M4", "columns": ["control"]}],
+  "by_chapter": [
+    {
+      "chapter": "Spark",
+      "rows_total": 28,
+      "columns": {"tolerance": 0, "control": 2, "derivation": 0, "unreconciled": 0},
+      "due_by_m3": {"tolerance": 0, "control": 0, "derivation": 0, "unreconciled": 0}
+    }
+  ]
+}
+JSON
+
+cat > "${SCRATCH}/oblig_m3_open.json" <<'JSON'
+{
+  "totals": {"tolerance": 0, "control": 1, "derivation": 0, "unreconciled": 0},
+  "due_by_milestone": {"tolerance": 0, "control": 1, "derivation": 0, "unreconciled": 0},
+  "due_by_m3": {"tolerance": 0, "control": 1, "derivation": 0, "unreconciled": 0},
+  "total_rows": 835,
+  "live_rows": 265,
+  "appended_rows": 54,
+  "entries": [{"row": "KA-009", "due": "M2", "columns": ["control"]}],
+  "by_chapter": [
+    {
+      "chapter": "Spark",
+      "rows_total": 28,
+      "columns": {"tolerance": 0, "control": 1, "derivation": 0, "unreconciled": 0},
+      "due_by_m3": {"tolerance": 0, "control": 1, "derivation": 0, "unreconciled": 0}
+    }
+  ]
+}
+JSON
+
+_tsv_m4_at_m3="$(_dump_obligations_summary_tsv "${SCRATCH}/oblig_m4_only.json" "M3")"
+if printf '%s\n' "${_tsv_m4_at_m3}" | grep -Fq "$(printf 'CH\tspark\t0\t0\t0\t0\t28')" \
+  && printf '%s\n' "${_tsv_m4_at_m3}" | grep -Fq "$(printf 'TOTALS\t0\t2\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t')"; then
+  pass "M4-due control: open M4 rows emit due_by_m3=0/0/0/0 and pass M3 chapter == 0 checks"
+else
+  fail "M4-due control at M3 mismatch (got: ${_tsv_m4_at_m3})"
+fi
+
+_tsv_m4_at_m0="$(_dump_obligations_summary_tsv "${SCRATCH}/oblig_m4_only.json" "M0")"
+if printf '%s\n' "${_tsv_m4_at_m0}" | grep -Fq "$(printf 'CH\tspark\t0\t2\t0\t0\t28')"; then
+  pass "M0 summary reports full chapter columns (2 open M4 rows visible before M3)"
+else
+  fail "M0 summary mismatch (got: ${_tsv_m4_at_m0})"
+fi
+
+_tsv_m3_open="$(_dump_obligations_summary_tsv "${SCRATCH}/oblig_m3_open.json" "M3")"
+if printf '%s\n' "${_tsv_m3_open}" | grep -Fq "$(printf 'CH\tspark\t0\t1\t0\t0\t28')" \
+  && printf '%s\n' "${_tsv_m3_open}" | grep -Fq "$(printf 'TOTALS\t0\t1\t0\t0\t0\t1\t0\t0\t0\t1\t0\t0\t')"; then
+  pass "M3 open <= M3 row emits due_by_m3 control=1 (caught by M3 == 0 threshold)"
+else
+  fail "M3 open <= M3 row mismatch (got: ${_tsv_m3_open})"
 fi
 
 printf 'ka_obligations_test.sh: %d passed, %d failed\n' "${PASS}" "${FAIL}"

@@ -289,12 +289,24 @@ run_one_invocation() {
   if [ -z "$plant" ]; then
     env_cmd=("${env_cmd[@]}" -u E2E_PLANT_FAILURE)
   fi
+  if [ -z "$THROUGH" ]; then
+    env_cmd=("${env_cmd[@]}" -u E2E_THROUGH_MILESTONE)
+  fi
+  if [ -z "$MILESTONE" ]; then
+    env_cmd=("${env_cmd[@]}" -u E2E_MILESTONE)
+  fi
   env_cmd=("${env_cmd[@]}" "E2E_LOGS_ROOT=${LOGS_DIR}" "FROB_E2E_TOOL=${FROB_E2E_TOOL}")
   if [ "$SMALL_MODE" = "1" ]; then
     env_cmd=("${env_cmd[@]}" "E2E_SMALL=1")
   fi
   if [ -n "$DEVICES" ]; then
     env_cmd=("${env_cmd[@]}" "E2E_DEVICES=${DEVICES}")
+  fi
+  if [ -n "$THROUGH" ]; then
+    env_cmd=("${env_cmd[@]}" "E2E_THROUGH_MILESTONE=${THROUGH}")
+  fi
+  if [ -n "$MILESTONE" ]; then
+    env_cmd=("${env_cmd[@]}" "E2E_MILESTONE=${MILESTONE}")
   fi
   if [ -n "$plant" ]; then
     env_cmd=("${env_cmd[@]}" "E2E_PLANT_FAILURE=${plant}")

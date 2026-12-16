@@ -730,10 +730,44 @@ where
     }
     // N38b-49: all-controls runs for the Gauntlet suite gates regenerate
     // `target/gauntlet/obligations.json` through the same canonical burn-down function as G1.
+    // Never discard write/reconciliation errors, and enforce zero-by-M3 on `GATE-GAUNT-02` from M3.
     if matches!(gate_id, "GATE-GAUNT-01" | "GATE-GAUNT-02")
         && env::var_os(mutation::MUTATION_CHILD).is_none()
     {
-        let _ = write_obligations_for_controls_run(&config.workspace_root, config.milestone);
+        match write_obligations_for_controls_run(&config.workspace_root, config.milestone) {
+            Ok(Some(written)) => {
+                report = report.measured(
+                    "obligations_report_written",
+                    "1",
+                    "bool",
+                    Threshold::eq("1"),
+                );
+                if gate_id == "GATE-GAUNT-02" && config.milestone >= Milestone::M3 {
+                    let overdue = match crate::known_answers::coverage::check_zero_by_m3(
+                        &written.report,
+                        config.milestone,
+                    ) {
+                        Ok(()) => 0,
+                        Err(_) => written.report.due_by_m3.total().max(1),
+                    };
+                    report = report.measured(
+                        "obligations_due_by_m3",
+                        overdue.to_string(),
+                        "rows",
+                        Threshold::eq("0"),
+                    );
+                }
+            }
+            Ok(None) => {}
+            Err(_) => {
+                report = report.measured(
+                    "obligations_report_written",
+                    "0",
+                    "bool",
+                    Threshold::eq("1"),
+                );
+            }
+        }
     }
     GateControlVerdict {
         gate_id: gate_id.to_owned(),

@@ -252,7 +252,9 @@ if [ "${BASH_SOURCE[0]}" != "$0" ]; then
 fi
 
 # Parse optional --dry-run and optional positional <milestone> (`M0`..`M8`).
-TARGET_MILESTONE="${FROB_MILESTONE:-M0}"
+# Priority: positional M[0-8] > E2E_THROUGH_MILESTONE (run-all.sh --through) >
+# FROB_MILESTONE > E2E_MILESTONE (run-all.sh --milestone) > M0.
+TARGET_MILESTONE="${E2E_THROUGH_MILESTONE:-${FROB_MILESTONE:-${E2E_MILESTONE:-M0}}}"
 PASS_ARGS=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -270,6 +272,14 @@ while [ "$#" -gt 0 ]; do
       ;;
   esac
 done
+
+case "${TARGET_MILESTONE}" in
+  M[0-8]) ;;
+  *)
+    printf 'ka_obligations.sh: invalid target milestone: %s (expected M0..M8)\n' "${TARGET_MILESTONE}" >&2
+    exit 2
+    ;;
+esac
 
 e2e_init "ka_obligations" "N38b-49" ${PASS_ARGS[@]+"${PASS_ARGS[@]}"}
 e2e_gate "GATE-GAUNT-02"

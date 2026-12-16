@@ -911,21 +911,28 @@ pub fn write_exit_report(
     );
     receipt.push_str("}\n");
 
+    // N38b-49: attach the canonical obligations burn-down report (`obligations.json`) BEFORE
+    // sealing the exit receipt when the coverage registries exist in `root`, and propagate any
+    // failure so an exit never silently loses its burn-down report.
+    if crate::known_answers::coverage::has_obligations_inputs(root) {
+        let obligations_path = out_dir.join("obligations.json");
+        crate::known_answers::coverage::write_obligations_report_to_path(
+            root,
+            ms,
+            &obligations_path,
+        )
+        .map_err(|e| {
+            ExitQueryError::Io(format!(
+                "write obligations report `{}`: {e}",
+                obligations_path.display()
+            ))
+        })?;
+    }
+
     let receipt_hash = hash_blob(receipt.as_bytes()).to_hex();
     let receipt_path = receipts_dir.join(format!("{receipt_hash}.json"));
     fs::write(&receipt_path, receipt.as_bytes())
         .map_err(|e| ExitQueryError::Io(format!("write `{}`: {e}", receipt_path.display())))?;
-
-    // N38b-49: attach the canonical obligations burn-down report (`obligations.json`) to every
-    // milestone-exit directory when the coverage registries are present in `root`.
-    if crate::known_answers::coverage::has_obligations_inputs(root) {
-        let obligations_path = out_dir.join("obligations.json");
-        let _ = crate::known_answers::coverage::write_obligations_report_to_path(
-            root,
-            ms,
-            &obligations_path,
-        );
-    }
 
     Ok(WrittenExitReport {
         markdown_path: md_path,

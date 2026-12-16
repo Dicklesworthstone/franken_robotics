@@ -625,29 +625,38 @@ fn finish_run(
         build_identity: BUILD_IDENTITY_MODE.to_owned(),
     };
 
-    let (receipt_path, receipt_hash) =
-        write_receipt(&opts.receipts_dir, &receipt).map_err(RunError::Receipt)?;
     let mut text_summary = format_text_summary_with_controls(&receipt, controls);
 
     // N38b-49: every G1 known-answer account regenerates `target/gauntlet/obligations.json`
-    // through the canonical burn-down function and prints the burn-down table when the full
-    // coverage inputs exist in `workspace_root` (skipped inside mutation children and minimal
-    // synthetic scratch workspaces).
+    // through the canonical burn-down function and prints the burn-down table BEFORE sealing the
+    // receipt when the full coverage inputs exist in `workspace_root` (skipped inside mutation
+    // children and minimal synthetic scratch workspaces). Write/reconciliation errors fail the run.
     let mutation_child =
         cfg!(feature = "gauntlet-mutations") && env::var_os(MUTATION_CHILD).is_some();
     if !mutation_child
         && receipt.counts.known_answers.is_some()
         && crate::known_answers::coverage::has_obligations_inputs(&opts.workspace_root)
-        && let Ok(written) = crate::known_answers::coverage::write_obligations_report(
-            &opts.workspace_root,
-            opts.milestone.as_str(),
-        )
     {
+        let oblig_ms = receipt
+            .filter
+            .strip_prefix("due:")
+            .and_then(Milestone::parse)
+            .unwrap_or(opts.milestone);
+        let written = crate::known_answers::coverage::write_obligations_report(
+            &opts.workspace_root,
+            oblig_ms.as_str(),
+        )
+        .map_err(|e| {
+            RunError::Receipt(ReceiptError::Io(format!("write obligations report: {e}")))
+        })?;
         text_summary.push('\n');
         text_summary.push_str(
             &crate::known_answers::coverage::render_obligations_markdown_table(&written.report),
         );
     }
+
+    let (receipt_path, receipt_hash) =
+        write_receipt(&opts.receipts_dir, &receipt).map_err(RunError::Receipt)?;
 
     Ok(TierRunOutput {
         receipt,

@@ -9,25 +9,55 @@
 
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use frob_conformance::control_runner::write_obligations_for_controls_run;
+use frob_conformance::control_runner::{
+    ControlEval, ControlRunnerConfig, run_controls_for_gate, write_obligations_for_controls_run,
+};
+use frob_conformance::controls::CONTROLS_PATH;
+use frob_conformance::exit::{
+    ExitQueryError, ExitQueryOptions, ExitVerdict, query_exit_in_memory, query_exit_tree,
+    write_exit_report,
+};
+use frob_conformance::gates_v0::GATES_PATH;
 use frob_conformance::known_answers::coverage::{
-    CoveragePlanTime, ExitBurnDownSnapshot, OBLIGATIONS_REPORT_SCHEMA, ObligationColumns,
-    check_adopted_rows_add_no_obligation, check_burn_down_monotone, check_changes_are_dated,
-    check_chapters_without_rows, check_column_sums, check_per_chapter_counts,
-    check_ranges_contiguous, check_row_eligible_for_gate, check_shared_fixture_marks, check_totals,
-    check_zero_by_m3, compute_obligations_report_from_parts, coverage_workspace_root,
-    load_plan_time_seed, parse_obligations_summary_json, render_obligations_markdown_table,
-    validate_plan_time_seed, write_obligations_report, write_obligations_report_to_path,
+    COVERAGE_PLAN_TIME_PATH, CoveragePlanTime, ExitBurnDownSnapshot, OBLIGATIONS_REPORT_SCHEMA,
+    ObligationColumns, check_adopted_rows_add_no_obligation, check_burn_down_monotone,
+    check_changes_are_dated, check_chapters_without_rows, check_column_sums,
+    check_per_chapter_counts, check_ranges_contiguous, check_row_eligible_for_gate,
+    check_shared_fixture_marks, check_totals, check_zero_by_m3,
+    compute_obligations_report_from_parts, coverage_workspace_root, load_plan_time_seed,
+    parse_obligations_summary_json, render_obligations_markdown_table, validate_plan_time_seed,
+    write_obligations_report, write_obligations_report_to_path,
 };
 use frob_conformance::known_answers::{
-    Eligibility, ValidationOptions, is_no_stated_control, load_and_validate, row_key, validate_rows,
+    Eligibility, KNOWN_ANSWERS_PATH, PLAN_TIME_SEED_FIXTURE_PATH, ValidationOptions,
+    is_no_stated_control, load_and_validate, row_key, validate_rows,
 };
-use frob_conformance::tiers::Milestone;
-use frob_core::testkit::registry::{KnownAnswers, Tolerance};
+use frob_conformance::register::milestones::MILESTONES_PATH;
+use frob_conformance::register::validate::parse_register_bytes;
+use frob_conformance::tiers::{
+    Budget, ControlRunOutcome, ControlSpec, Ctx, Entry, Measured, Milestone, Outcome, ReceiptError,
+    RunError, RunOptions, Site, Tier, TierTable, run_tier,
+};
+use frob_core::testkit::GateOutcome;
+use frob_core::testkit::registry::{Controls, KnownAnswers, Tolerance};
+
+/// Serializes tests in this binary that invoke `write_obligations_report` (which honors
+/// `FROB_OBLIGATIONS_OUT` when set by `scripts/e2e/ka_obligations.sh`) so parallel test threads
+/// cannot overwrite each other's output file.
+static OBLIGATIONS_OUT_LOCK: Mutex<()> = Mutex::new(());
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("locate workspace root")
+        .to_path_buf()
+}
 
 fn scratch_dir(tag: &str) -> PathBuf {
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -383,6 +413,9 @@ fn adopted_rows_add_no_obligation() {
 
 #[test]
 fn burn_down_report() {
+    let _guard = OBLIGATIONS_OUT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let root = coverage_workspace_root();
     let ms_raw = env::var("FROB_OBLIGATIONS_MILESTONE").unwrap_or_else(|_| "M0".to_owned());
     let run_ms = Milestone::parse(&ms_raw).expect("valid FROB_OBLIGATIONS_MILESTONE");
@@ -474,4 +507,396 @@ fn obligation_gate_offer_probe() {
     if let Err(reason) = check_row_eligible_for_gate(row, rr) {
         panic!("{reason}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Production-path wiring tests (`N38b-49`): exit writer ordering & errors,
+// exit query zero-by-M3 + M4-due control, G1 runner & all-controls runner.
+// ---------------------------------------------------------------------------
+
+fn copy_rel(src_root: &Path, dst_root: &Path, rel: &str) {
+    let dst = dst_root.join(rel);
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).expect("create fixture parent dir");
+    }
+    fs::copy(src_root.join(rel), &dst).expect("copy fixture file");
+}
+
+fn populate_exit_and_obligations_tree(dst: &Path) {
+    let repo = repo_root();
+    let cov = coverage_workspace_root();
+    for rel in [GATES_PATH, MILESTONES_PATH, CONTROLS_PATH] {
+        copy_rel(&repo, dst, rel);
+    }
+    for rel in [
+        COVERAGE_PLAN_TIME_PATH,
+        PLAN_TIME_SEED_FIXTURE_PATH,
+        KNOWN_ANSWERS_PATH,
+    ] {
+        copy_rel(&cov, dst, rel);
+    }
+    #[cfg(unix)]
+    for dir_rel in ["docs/derivations", "docs/pilots", "receipts/pilots"] {
+        let src = repo.join(dir_rel);
+        let link = dst.join(dir_rel);
+        if src.is_dir() && !link.exists() {
+            if let Some(parent) = link.parent() {
+                fs::create_dir_all(parent).expect("create symlink parent dir");
+            }
+            std::os::unix::fs::symlink(&src, &link).expect("symlink docs/receipts dir");
+        }
+    }
+}
+
+#[test]
+fn write_exit_report_writes_obligations_before_receipt_and_propagates_errors() {
+    // 1. Clean isolated root: write_exit_report writes `obligations.json` byte-identically
+    //    alongside the exit receipt.
+    let ws_ok = scratch_dir("exit_oblig_ok");
+    populate_exit_and_obligations_tree(&ws_ok);
+    let rep_m0 = query_exit_tree(&ws_ok, "M0", &ExitQueryOptions::default())
+        .expect("query_exit_tree M0 on clean obligations tree");
+    let written = write_exit_report(&ws_ok, &rep_m0)
+        .expect("write_exit_report M0 with clean obligations inputs");
+    let oblig_path = ws_ok.join("docs/delivery/exits/M0/obligations.json");
+    assert!(
+        oblig_path.is_file(),
+        "write_exit_report must write obligations.json"
+    );
+    assert!(
+        written.receipt_path.is_file(),
+        "write_exit_report must write exit receipt"
+    );
+    let expected_path = ws_ok.join("expected_obligations.json");
+    write_obligations_report_to_path(&ws_ok, "M0", &expected_path)
+        .expect("canonical write_obligations_report_to_path");
+    assert_eq!(
+        fs::read(&oblig_path).expect("read exit obligations.json"),
+        fs::read(&expected_path).expect("read expected obligations.json"),
+        "exit obligations.json must be byte-identical to canonical producer"
+    );
+
+    // 2. Unwritable `obligations.json` (blocked by a directory): write_exit_report MUST return
+    //    Err(ExitQueryError::Io) and emit ZERO exit receipts.
+    let ws_blocked = scratch_dir("exit_oblig_blocked");
+    populate_exit_and_obligations_tree(&ws_blocked);
+    fs::create_dir_all(ws_blocked.join("docs/delivery/exits/M0/obligations.json"))
+        .expect("create blocking directory at obligations.json");
+    let err_blocked = write_exit_report(&ws_blocked, &rep_m0)
+        .expect_err("write_exit_report must fail when obligations.json cannot be written");
+    assert!(
+        matches!(err_blocked, ExitQueryError::Io(ref msg) if msg.contains("obligations")),
+        "expected ExitQueryError::Io naming obligations, got: {err_blocked:?}"
+    );
+    let receipts_blocked = ws_blocked.join("docs/delivery/exits/M0/receipts");
+    let blocked_count = fs::read_dir(&receipts_blocked)
+        .map(|it| it.count())
+        .unwrap_or(0);
+    assert_eq!(
+        blocked_count, 0,
+        "write_exit_report must not write a receipt before obligations.json succeeds"
+    );
+
+    // 3. Malformed `coverage_plan_time.toml` (all three input paths present): write_exit_report
+    //    MUST fail explicitly and emit ZERO exit receipts.
+    let ws_corrupt = scratch_dir("exit_oblig_corrupt");
+    populate_exit_and_obligations_tree(&ws_corrupt);
+    fs::write(
+        ws_corrupt.join(COVERAGE_PLAN_TIME_PATH),
+        "malformed = [unclosed\n",
+    )
+    .expect("corrupt coverage_plan_time.toml");
+    let err_corrupt = write_exit_report(&ws_corrupt, &rep_m0)
+        .expect_err("write_exit_report must fail on malformed coverage_plan_time.toml");
+    assert!(
+        matches!(err_corrupt, ExitQueryError::Io(ref msg) if msg.contains("obligations")),
+        "expected ExitQueryError::Io naming obligations, got: {err_corrupt:?}"
+    );
+    let receipts_corrupt = ws_corrupt.join("docs/delivery/exits/M0/receipts");
+    let corrupt_count = fs::read_dir(&receipts_corrupt)
+        .map(|it| it.count())
+        .unwrap_or(0);
+    assert_eq!(
+        corrupt_count, 0,
+        "write_exit_report must write zero receipts when obligations computation fails"
+    );
+}
+
+#[test]
+fn query_exit_tree_enforces_zero_by_m3_and_allows_m4_due() {
+    let ws = scratch_dir("exit_query_m3");
+    populate_exit_and_obligations_tree(&ws);
+
+    // 1. At M0, open obligations are reported rather than blocking via obligations-overdue-m3.
+    let rep_m0 = query_exit_tree(&ws, "M0", &ExitQueryOptions::default())
+        .expect("query_exit_tree M0 with obligations inputs");
+    assert!(
+        !rep_m0.has_blocking_reason("obligations-overdue-m3"),
+        "M0 exit must not enforce zero-by-M3 blocking"
+    );
+
+    // 2. At M3, live open obligations due <= M3 MUST block GATE-GAUNT-02 in production.
+    let rep_m3 = query_exit_tree(&ws, "M3", &ExitQueryOptions::default())
+        .expect("query_exit_tree M3 with obligations inputs");
+    assert_eq!(rep_m3.verdict, ExitVerdict::NotReady);
+    assert!(
+        rep_m3
+            .blocking
+            .iter()
+            .any(|b| b.gate_id == "GATE-GAUNT-02" && b.reason == "obligations-overdue-m3"),
+        "M3 exit must block GATE-GAUNT-02 with obligations-overdue-m3, got: {:?}",
+        rep_m3.blocking
+    );
+
+    // 3. M4-due control in production query_exit_in_memory: an open obligation due at M4 does NOT
+    //    block M3, while the exact same obligation moved to due=M2 DOES block M3 on GATE-GAUNT-02.
+    let cov_root = coverage_workspace_root();
+    let exp = CoveragePlanTime::load(&cov_root).expect("load coverage_plan_time.toml");
+    let (live, _) = KnownAnswers::load(&cov_root).expect("load known_answers.toml");
+    let gates_bytes = fs::read(repo_root().join(GATES_PATH)).expect("read gates.toml");
+    let register = parse_register_bytes(&gates_bytes, GATES_PATH).expect("parse gates.toml");
+    let ctrls = Controls::default();
+
+    let mut row = live
+        .all()
+        .iter()
+        .find(|r| r.id == "KA-845")
+        .or_else(|| live.all().first())
+        .expect("live registry non-empty")
+        .clone();
+    row.tolerance = Tolerance::ToSet;
+    row.printed.clear();
+    row.due = "M4".to_owned();
+
+    let rep_m4_only = compute_obligations_report_from_parts(
+        &cov_root,
+        Milestone::M3,
+        &exp,
+        std::slice::from_ref(&row),
+        std::slice::from_ref(&row),
+        0,
+        0,
+    )
+    .expect("compute synthetic M4-only report");
+    assert!(rep_m4_only.due_by_m3.is_zero());
+    assert!(rep_m4_only.totals.tolerance >= 1);
+
+    let exit_m4_only = query_exit_in_memory(
+        "M3",
+        &register,
+        None,
+        &ctrls,
+        &[],
+        None,
+        &ExitQueryOptions {
+            obligations: Some(&rep_m4_only),
+            ..ExitQueryOptions::default()
+        },
+    )
+    .expect("query_exit_in_memory M3 with M4-only obligation");
+    assert!(
+        !exit_m4_only.has_blocking_reason("obligations-overdue-m3"),
+        "M4-due open obligation must remain allowed at M3"
+    );
+
+    row.due = "M2".to_owned();
+    let rep_m2_due = compute_obligations_report_from_parts(
+        &cov_root,
+        Milestone::M3,
+        &exp,
+        std::slice::from_ref(&row),
+        std::slice::from_ref(&row),
+        0,
+        0,
+    )
+    .expect("compute synthetic M2-due report");
+    let exit_m2_due = query_exit_in_memory(
+        "M3",
+        &register,
+        None,
+        &ctrls,
+        &[],
+        None,
+        &ExitQueryOptions {
+            obligations: Some(&rep_m2_due),
+            ..ExitQueryOptions::default()
+        },
+    )
+    .expect("query_exit_in_memory M3 with M2-due obligation");
+    assert_eq!(exit_m2_due.verdict, ExitVerdict::NotReady);
+    assert!(
+        exit_m2_due
+            .blocking
+            .iter()
+            .any(|b| b.gate_id == "GATE-GAUNT-02" && b.reason == "obligations-overdue-m3"),
+        "M2-due open obligation must block M3 exit on GATE-GAUNT-02"
+    );
+
+    // 4. Malformed coverage_plan_time.toml with all three inputs present fails query_exit_tree.
+    let ws_bad = scratch_dir("exit_query_corrupt");
+    populate_exit_and_obligations_tree(&ws_bad);
+    fs::write(
+        ws_bad.join(COVERAGE_PLAN_TIME_PATH),
+        "malformed = [unclosed\n",
+    )
+    .expect("corrupt coverage_plan_time.toml");
+    let err = query_exit_tree(&ws_bad, "M3", &ExitQueryOptions::default())
+        .expect_err("query_exit_tree must fail on malformed coverage_plan_time.toml");
+    assert!(
+        matches!(err, ExitQueryError::Parse(ref msg) if msg.contains("obligations")),
+        "expected ExitQueryError::Parse naming obligations, got: {err:?}"
+    );
+}
+
+fn g1_ok_entry(_ctx: &mut Ctx) -> Outcome {
+    Outcome::pass(Measured::exact("ok", "1", "bool", "== 1"))
+}
+
+fn g1_caught_ctrl(_ctx: &mut Ctx) -> ControlRunOutcome {
+    ControlRunOutcome::Caught
+}
+
+#[test]
+fn g1_runner_propagates_obligations_error_without_writing_receipt() {
+    let ws = scratch_dir("g1_oblig_err");
+    let deriv_rel = "docs/derivations/ka501_test.md";
+    let deriv_path = ws.join(deriv_rel);
+    fs::create_dir_all(deriv_path.parent().expect("deriv parent")).expect("mkdir deriv");
+    fs::write(&deriv_path, "# KA-501 test derivation\n").expect("write deriv");
+
+    let ka_path = ws.join(KNOWN_ANSWERS_PATH);
+    fs::create_dir_all(ka_path.parent().expect("ka parent")).expect("mkdir registry");
+    fs::write(
+        &ka_path,
+        format!(
+            "schema = \"frob.known-answers/1\"\n\n\
+             [[ka]]\n\
+             id = \"KA-501\"\n\
+             section = \"§20.16\"\n\
+             owner = \"GATE-GAUNT-02\"\n\
+             fixture = \"analytic-501\"\n\
+             case = \"analytic-501\"\n\
+             truth = {{ kind = \"rational\", value = \"25/501\" }}\n\
+             tolerance = {{ kind = \"exact\" }}\n\
+             tier = \"G1\"\n\
+             sites = [\"host\"]\n\
+             control = {{ text = \"drop last boundary\", nc = [\"NC-0001\"] }}\n\
+             derivation = \"{deriv_rel}\"\n\
+             label = \"DESIGN\"\n\
+             due = \"M1\"\n"
+        ),
+    )
+    .expect("write minimal known_answers.toml");
+
+    // Place the remaining two coverage input paths so has_obligations_inputs(&ws) is true, with
+    // a malformed coverage_plan_time.toml so write_obligations_report fails deterministically.
+    let pt_path = ws.join(PLAN_TIME_SEED_FIXTURE_PATH);
+    fs::create_dir_all(pt_path.parent().expect("pt parent")).expect("mkdir ka_seed");
+    fs::write(&pt_path, "schema = \"frob.known-answers/1\"\n").expect("write seed");
+    fs::write(ws.join(COVERAGE_PLAN_TIME_PATH), "malformed = [unclosed\n")
+        .expect("write malformed coverage_plan_time.toml");
+
+    static ENTRIES: &[Entry] = &[Entry {
+        id: "ka:KA-501@host",
+        tier: Tier::G1KnownAnswers,
+        site: Site::Host,
+        gates: &["GATE-GAUNT-02"],
+        controls: &["NC-0001"],
+        milestone: Milestone::M1,
+        budget: Budget::DEFAULT,
+        target_count: None,
+        run: g1_ok_entry,
+    }];
+    static CONTROLS: &[ControlSpec] = &[ControlSpec {
+        id: "NC-0001",
+        gate: "GATE-GAUNT-02",
+        run: g1_caught_ctrl,
+    }];
+    let table = TierTable::new(Tier::G1KnownAnswers, ENTRIES)
+        .expect("build G1 table")
+        .with_controls(CONTROLS);
+    let receipts_dir = ws.join("receipts");
+    let mut opts = RunOptions::for_scratch(ws.clone(), receipts_dir.clone());
+    opts.milestone = Milestone::M1;
+    opts.filter = Some("ka:KA-501".to_owned());
+
+    let err = run_tier(&table, &opts)
+        .expect_err("G1 runner must propagate write_obligations_report error");
+    assert!(
+        matches!(err, RunError::Receipt(ReceiptError::Io(ref msg)) if msg.contains("obligations")),
+        "expected RunError::Receipt(ReceiptError::Io) naming obligations, got: {err:?}"
+    );
+    let receipt_count = fs::read_dir(&receipts_dir)
+        .map(|it| it.count())
+        .unwrap_or(0);
+    assert_eq!(
+        receipt_count, 0,
+        "G1 runner must write zero receipts when obligations report generation fails"
+    );
+}
+
+#[test]
+fn all_controls_runner_surfaces_obligations_error_and_enforces_m3() {
+    let _guard = OBLIGATIONS_OUT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    let one_ctrl = Controls::parse_str(
+        "schema = \"frob.controls/1\"\n\n\
+         [[control]]\n\
+         id = \"NC-0544\"\n\
+         seed = \"GATE-GAUNT-02\"\n\
+         gate = [\"GATE-GAUNT-02\"]\n\
+         kind = \"fixture\"\n\
+         target = \"frob-conformance::known_answers\"\n\
+         defect = \"to-set row offered toward gate\"\n\
+         expect = \"not-eligible\"\n\
+         fixture = \"fixtures/gauntlet/own_gaunt02_to_set.toml\"\n",
+        "controls.toml",
+    )
+    .expect("parse synthetic GATE-GAUNT-02 control");
+
+    let caught_eval = |_c: &frob_core::testkit::registry::Control, _cfg: &ControlRunnerConfig| {
+        ControlEval::Failed {
+            observed: "not-eligible".to_owned(),
+        }
+    };
+
+    // 1. Clean workspace at M0 passes GATE-GAUNT-02 and regenerates obligations.json.
+    let ws_ok = scratch_dir("ctrl_oblig_ok");
+    populate_exit_and_obligations_tree(&ws_ok);
+    let cfg_m0 = ControlRunnerConfig::new(ws_ok.clone(), Milestone::M0);
+    let v_m0 = run_controls_for_gate("GATE-GAUNT-02", true, &one_ctrl, &cfg_m0, caught_eval);
+    assert_eq!(
+        *v_m0.gate_line.outcome(),
+        GateOutcome::Pass,
+        "clean GATE-GAUNT-02 all-controls run at M0 must pass"
+    );
+
+    // 2. Clean workspace at M3 with open <= M3 obligations FAILS GATE-GAUNT-02 via check_zero_by_m3.
+    let cfg_m3 = ControlRunnerConfig::new(ws_ok, Milestone::M3);
+    let v_m3 = run_controls_for_gate("GATE-GAUNT-02", true, &one_ctrl, &cfg_m3, caught_eval);
+    assert_eq!(
+        *v_m3.gate_line.outcome(),
+        GateOutcome::Fail,
+        "GATE-GAUNT-02 all-controls run at M3 must fail while due_by_m3 obligations remain open"
+    );
+
+    // 3. Corrupted coverage_plan_time.toml with all three inputs present MUST fail GATE-GAUNT-02
+    //    instead of silently discarding the write_obligations_for_controls_run error.
+    let ws_corrupt = scratch_dir("ctrl_oblig_corrupt");
+    populate_exit_and_obligations_tree(&ws_corrupt);
+    fs::write(
+        ws_corrupt.join(COVERAGE_PLAN_TIME_PATH),
+        "malformed = [unclosed\n",
+    )
+    .expect("corrupt coverage_plan_time.toml");
+    let cfg_corrupt = ControlRunnerConfig::new(ws_corrupt, Milestone::M0);
+    let v_corrupt =
+        run_controls_for_gate("GATE-GAUNT-02", true, &one_ctrl, &cfg_corrupt, caught_eval);
+    assert_eq!(
+        *v_corrupt.gate_line.outcome(),
+        GateOutcome::Fail,
+        "GATE-GAUNT-02 all-controls run must fail when obligations report write fails"
+    );
 }

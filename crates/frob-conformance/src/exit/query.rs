@@ -522,6 +522,11 @@ pub struct ExitQueryOptions<'a> {
     /// Whether identifier resolution check (b) also verifies base bet kill gates against the
     /// compiled kill ledgers (`true` in [`query_exit_tree`]).
     pub check_bet_ledgers: bool,
+    /// Optional obligations burn-down report (`N38b-49`, loaded automatically by
+    /// [`query_exit_tree`] when coverage inputs exist in `root`). At `M3..=M8`,
+    /// [`crate::known_answers::coverage::check_zero_by_m3`] is enforced as a blocking check on
+    /// `GATE-GAUNT-02`.
+    pub obligations: Option<&'a crate::known_answers::coverage::ObligationsReport>,
 }
 
 /// Compute a permutation-invariant canonical BLAKE3 digest of `register` (D0).
@@ -1398,6 +1403,21 @@ pub fn query_exit_in_memory(
         sec
     });
 
+    // Enforce `GATE-GAUNT-02` zero-by-M3 obligations rule (`N38b-49`) when an obligations report
+    // is supplied (or loaded automatically by `query_exit_tree`). Rows due at M4 or later remain
+    // allowed at M3 (`check_zero_by_m3` inspects `due_by_m3` only).
+    if let Some(oblig_rep) = opts.obligations
+        && let Some(tier_ms) = crate::tiers::Milestone::parse(exit_ms)
+        && let Err(err) = crate::known_answers::coverage::check_zero_by_m3(oblig_rep, tier_ms)
+    {
+        blocking.push(BlockingItem {
+            gate_id: "GATE-GAUNT-02".to_owned(),
+            scope: String::new(),
+            reason: "obligations-overdue-m3".to_owned(),
+            detail: err.message,
+        });
+    }
+
     // Canonical deterministic sorts across all report collections (D0).
     due_parts.sort_by(|a, b| {
         (
@@ -1523,6 +1543,18 @@ pub fn query_exit_tree(
         None
     };
 
+    let loaded_obligations = if opts.obligations.is_none()
+        && crate::known_answers::coverage::has_obligations_inputs(root)
+    {
+        let rep = crate::known_answers::coverage::compute_obligations_report(root, milestone_str)
+            .map_err(|e| ExitQueryError::Parse(format!("compute obligations report: {e}")))?;
+        rep.check_coverage_reconciliation()
+            .map_err(|e| ExitQueryError::Parse(format!("obligations reconciliation: {e}")))?;
+        Some(rep)
+    } else {
+        None
+    };
+
     let mut effective_opts = opts.clone();
     effective_opts.root = Some(root);
     if effective_opts.exit_commit.is_none() {
@@ -1531,6 +1563,9 @@ pub fn query_exit_tree(
     if effective_opts.bets.is_none() {
         effective_opts.bets = loaded_bets.as_ref();
         effective_opts.check_bet_ledgers = true;
+    }
+    if effective_opts.obligations.is_none() {
+        effective_opts.obligations = loaded_obligations.as_ref();
     }
     if effective_opts.bets.is_some()
         && effective_opts.readme_bets_text.is_none()

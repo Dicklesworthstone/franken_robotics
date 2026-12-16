@@ -75,8 +75,10 @@ e2e_assert_file "controller_fixture_report_written" "${FIXTURE_REPORT}"
 # ---------------------------------------------------------------------------
 e2e_step "verify_fixture_report" "Validate digests, cadence, divergence checks, and zero raw frame payloads"
 VERIFY_SUMMARY="${E2E_WORK_DIR}/verify_summary.txt"
-e2e_cmd --name "python_verify_fixture_report" -- \
-  python3 - "${FIXTURE_REPORT}" "${VERIFY_SUMMARY}" <<'PY'
+VERIFY_PY="${E2E_WORK_DIR}/verify_fixture_report.py"
+# The checker is written to a file first: e2e_cmd runs its child with a null stdin, so a
+# here-document piped into `python3 -` would run an empty program and pass without checking.
+cat > "${VERIFY_PY}" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -138,7 +140,10 @@ for stride in (1, 2):
 summary_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 print("\n".join(lines))
 PY
+e2e_cmd --name "python_verify_fixture_report" -- \
+  python3 "${VERIFY_PY}" "${FIXTURE_REPORT}" "${VERIFY_SUMMARY}"
 e2e_assert_eq "fixture_report_valid" "${E2E_LAST_EXIT}" "0"
+e2e_assert_file "fixture_report_summary_written" "${VERIFY_SUMMARY}"
 e2e_metric "fixture_ticks" "200" "ticks"
 e2e_metric "stride2_inferences" "8" "inferences"
 

@@ -1722,8 +1722,9 @@ pub fn rehearse_chain_m2_then_m3(
         &opts_m2,
     )?;
 
-    // Stage 2: M3 inherits M2's fired decisions + CPU-only partial-gate posture.
-    let mut env_m3 = build_synthetic_passing_env(&prop_m2, "M3", controls, pilots);
+    // Stage 2: M3 inherits M2's fired decisions, synthesized controls/pilots, and CPU-only posture.
+    let mut env_m3 =
+        build_synthetic_passing_env(&prop_m2, "M3", &env_m2.controls, Some(&env_m2.pilots));
     let v_m3 = m3_inherited_no_gpu_variant();
     env_m3.live_adrs.insert(v_m3.adr.clone());
     for vg in &v_m3.gates {
@@ -1829,8 +1830,9 @@ pub fn rehearse_chain_m4_then_m7(
         &opts_m4,
     )?;
 
-    // Stage 2: M7 inherits M4's fired decisions and capability limits.
-    let mut env_m7 = build_synthetic_passing_env(&prop_m4, "M7", controls, pilots);
+    // Stage 2: M7 inherits M4's fired decisions, synthesized controls/pilots, and capability limits.
+    let mut env_m7 =
+        build_synthetic_passing_env(&prop_m4, "M7", &env_m4.controls, Some(&env_m4.pilots));
     for kid in [
         "KILL-FAMILY",
         "KILL-RANK",

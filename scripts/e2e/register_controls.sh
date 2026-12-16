@@ -55,6 +55,26 @@ _kv_field() {
   return 1
 }
 
+_combined_output_file() {
+  local dest="$1"
+  : > "${dest}"
+  if [ -n "${E2E_LAST_STDOUT:-}" ] && [ -f "${E2E_LAST_STDOUT}" ]; then
+    cat "${E2E_LAST_STDOUT}" >> "${dest}"
+  fi
+  if [ -n "${E2E_LAST_STDERR:-}" ] && [ -f "${E2E_LAST_STDERR}" ]; then
+    cat "${E2E_LAST_STDERR}" >> "${dest}"
+  fi
+}
+
+_plant_output_proves_catch() {
+  local exit_code="$1" driver_fn="$2" expected_diag="$3" out_file="$4"
+  [ "${exit_code}" = "101" ] || return 1
+  [ -f "${out_file}" ] || return 1
+  grep -Fq "test ${driver_fn} ... FAILED" "${out_file}" || return 1
+  grep -Fq "${expected_diag}" "${out_file}" || return 1
+  return 0
+}
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 0
 fi
@@ -109,21 +129,33 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(frob_target_dir register-controls
 
 # Early-exit `--verify-plants` arms (run before Step 1 emits passing asserts so
 # `frob-e2e lint` stays 0 and every failed assert's name contains the active plant name;
-# `exit 0` lets `_e2e_finish` exit 1 if and only if the real check caught the plant).
+# requires exit 101 + named libtest failure + plant-specific rejection diagnostic so
+# missing cargo (127), compile errors, and unrelated panics fail as harness errors, never
+# as a false "caught").
 _run_plant_arm() {
-  local _pname="$1" _pgate="$2"
+  local _pname="$1" _pgate="$2" _pdiag="$3"
   e2e_step "plant-${_pname}" "Verify registry plant ${_pname} is rejected on isolated scratch copy (${_pgate})"
   _in_workspace e2e_cmd --name "${_pname}:registry_check" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N40_CX_MILESTONE="${TARGET_MILESTONE}" FROB_N40_CX_PLANT="${_pname}" \
     "${CARGO_CONF[@]}" --test register_controls -- --ignored --exact --nocapture e2e_n40_cx_verify_and_seed
-  e2e_assert_eq "${_pname}:registry_check_exit" "${E2E_LAST_EXIT}" "0" --gate "${_pgate}"
-  exit 0
+  local _out_file="${E2E_WORK_DIR}/plant_${_pname}.combined.out"
+  _combined_output_file "${_out_file}"
+  if [ "${E2E_LAST_EXIT}" = "0" ]; then
+    e2e_assert_eq "${_pname}:registry_check_exit" "0" "0" --gate "${_pgate}"
+    exit 0
+  fi
+  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "e2e_n40_cx_verify_and_seed" "${_pdiag}" "${_out_file}"; then
+    e2e_assert_eq "${_pname}:registry_check_rejected" "rejected:${_pdiag}" "accepted" --gate "${_pgate}"
+    exit 0
+  fi
+  e2e_assert_eq "harness_driver_execution_error" "exit=${E2E_LAST_EXIT}" "libtest_failure_with_diagnostic" --gate "${_pgate}"
+  exit 2
 }
 
-if e2e_plant "inert-plant"; then _run_plant_arm "inert-plant" "GATE-GAUNT-01"; fi
-if e2e_plant "drop-plant"; then _run_plant_arm "drop-plant" "GATE-GAUNT-01"; fi
-if e2e_plant "private-field"; then _run_plant_arm "private-field" "GATE-GAUNT-10"; fi
-if e2e_plant "stale-tag"; then _run_plant_arm "stale-tag" "GATE-GAUNT-10"; fi
+if e2e_plant "inert-plant"; then _run_plant_arm "inert-plant" "GATE-GAUNT-01" "N40-CX binding check not caught"; fi
+if e2e_plant "drop-plant"; then _run_plant_arm "drop-plant" "GATE-GAUNT-01" "PlantMissing"; fi
+if e2e_plant "private-field"; then _run_plant_arm "private-field" "GATE-GAUNT-10" "caught_by"; fi
+if e2e_plant "stale-tag"; then _run_plant_arm "stale-tag" "GATE-GAUNT-10" "ProvisionalTagPastDue"; fi
 
 _gates_digest_start="$(_file_digest "${GATES_LIVE}")"
 _cx_digest_start="$(_file_digest "${CX_LIVE}")"
@@ -201,16 +233,23 @@ e2e_assert_digest_eq "scratch_controls_second_seed_noop" "${_ctrl1_blake3}" "${_
 # ---------------------------------------------------------------------------
 e2e_step "planted-defects" "Verify inert-plant, drop-plant, private-field, and stale-tag are each rejected"
 for _pdef in \
-  "inert-plant|CX-438|GATE-GAUNT-01" \
-  "drop-plant|CX-438|GATE-GAUNT-01" \
-  "private-field|CX-438|GATE-GAUNT-10" \
-  "stale-tag|CX-438|GATE-GAUNT-10"; do
-  IFS='|' read -r _pname _pcx _pgate <<EOF
+  "inert-plant|CX-438|GATE-GAUNT-01|N40-CX binding check not caught" \
+  "drop-plant|CX-438|GATE-GAUNT-01|PlantMissing" \
+  "private-field|CX-438|GATE-GAUNT-10|caught_by" \
+  "stale-tag|CX-438|GATE-GAUNT-10|ProvisionalTagPastDue"; do
+  IFS='|' read -r _pname _pcx _pgate _pdiag <<EOF
 ${_pdef}
 EOF
   _in_workspace e2e_expect_caught "${_pname}" --cx "${_pcx}" --gate "${_pgate}" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N40_CX_MILESTONE="${TARGET_MILESTONE}" FROB_N40_CX_PLANT="${_pname}" \
     "${CARGO_CONF[@]}" --test register_controls -- --ignored --exact --nocapture e2e_n40_cx_verify_and_seed
+  _pout="${E2E_WORK_DIR}/step3_${_pname}.combined.out"
+  _combined_output_file "${_pout}"
+  _pauth=0
+  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "e2e_n40_cx_verify_and_seed" "${_pdiag}" "${_pout}"; then
+    _pauth=1
+  fi
+  e2e_assert_eq "plant_${_pname}_authentic_catch" "${_pauth}" "1" --cx "${_pcx}" --gate "${_pgate}"
 done
 
 # ---------------------------------------------------------------------------

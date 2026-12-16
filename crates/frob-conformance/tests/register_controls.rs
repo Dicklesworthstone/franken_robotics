@@ -64,8 +64,8 @@ use frob_conformance::register::milestones::{
 };
 use frob_conformance::register::print::{first_differing_line, readme_table};
 use frob_conformance::register::{
-    Claim, Kind, Part, Recorded, Register, Status, ValidationContext, Violation,
-    load as load_register, parse_register_bytes, validate as validate_register,
+    GateRow, Part, Recorded, Register, Status, ValidationContext, Violation, load as load_register,
+    parse_register_bytes, validate as validate_register,
 };
 use frob_core::id::hash_blob;
 use frob_core::proof::ProofKind;
@@ -777,7 +777,7 @@ const REGISTER_CONTROLS_TABLE: &[RegisterControlSpec] = &[
         catching_beads: &["N40-01"],
         catching_test: "fail_is_a_record",
         operation: "fail_part_empty_receipt",
-        expected_reason: "missing-fail-field",
+        expected_reason: "evidence-unresolved",
         catching_bead_closed: true,
     },
     RegisterControlSpec {
@@ -1102,15 +1102,29 @@ fn clean_pass_register(root: &Path, caught: bool) -> (Register, String, Validati
     (reg, receipt_hex, ctx)
 }
 
+fn sync_decision_adrs(root: &Path, g: &mut GateRow) {
+    let decided = g.kill.decided.as_deref();
+    for entry in &mut g.kill.decisions {
+        if let Some(exp) = entry.expected_adr_path(&g.id, decided) {
+            let full = root.join(&exp);
+            if let Some(parent) = full.parent() {
+                fs::create_dir_all(parent).expect("mkdir adr parent");
+            }
+            fs::write(&full, format!("# {exp}\n")).expect("write stub adr");
+            entry.adr = exp;
+        }
+    }
+}
+
 fn clean_kill_register(root: &Path) -> (Register, String, ValidationContext) {
     let receipt_hex = commit_receipt(
         root,
         "{\"schema\":\"frob.gauntlet.receipt/1\",\"gate\":\"GATE-KIN-01\",\"ok\":false}\n",
     );
-    let adr_rel = "docs/adr/ADR-KILL-SYN-01.md";
+    let adr_rel = "docs/adr/ADR-KILL-SYN-01-M3.md";
     let adr_path = root.join(adr_rel);
     fs::create_dir_all(adr_path.parent().expect("adr parent")).expect("mkdir adr");
-    fs::write(&adr_path, "# ADR-KILL-SYN-01\n").expect("write adr");
+    fs::write(&adr_path, "# ADR-KILL-SYN-01-M3\n").expect("write adr");
 
     let toml = format!(
         "schema = \"frob.gates/1\"\n\n\
@@ -1132,7 +1146,9 @@ fn clean_kill_register(root: &Path) -> (Register, String, ValidationContext) {
          receipts = [\"{receipt_hex}\"]\n\
          exit = \"M3\"\n"
     );
-    let reg = parse_register_bytes(toml.as_bytes(), "scratch-kill.toml").expect("parse kill reg");
+    let mut reg =
+        parse_register_bytes(toml.as_bytes(), "scratch-kill.toml").expect("parse kill reg");
+    sync_decision_adrs(root, &mut reg.gates[0]);
     let mut seeded = BTreeMap::new();
     seeded.insert(
         "KILL-SYN-01".to_owned(),
@@ -1146,6 +1162,8 @@ fn clean_kill_register(root: &Path) -> (Register, String, ValidationContext) {
     );
     let mut ts = BTreeMap::new();
     ts.insert(receipt_hex.clone(), "2026-11-24T12:00:00Z".to_owned());
+    let mut gate_ts = BTreeMap::new();
+    gate_ts.insert("GATE-KIN-01".to_owned(), "2026-11-24T12:00:00Z".to_owned());
     let mut ctx = ValidationContext {
         repo_root: Some(root.to_path_buf()),
         enforce_recurring_flags: false,
@@ -1154,6 +1172,7 @@ fn clean_kill_register(root: &Path) -> (Register, String, ValidationContext) {
     ctx.kill = KillValidationContext {
         seeded_kill_rows: Some(seeded),
         receipt_timestamps: ts,
+        gate_earliest_receipt_ts: gate_ts,
         check_adr_files_exist: true,
         ..KillValidationContext::default()
     };
@@ -1258,15 +1277,19 @@ threshold = \"err <= 1e-12\"
 milestone = \"M0\"
 tier = [\"G0:host\"]
 controls = [\"NC-0001\"]
+
+[[gate.part]]
+milestone = \"M0\"
+status = \"not-run\"
 ";
             let rendered = readme_table(toml.as_bytes()).expect("render status table");
             let observed = if apply_defect {
-                let edited = rendered.replacen("| not run ", "| pass ", 1);
-                if edited == rendered {
-                    rendered.replacen("| open ", "| pass ", 1)
-                } else {
-                    edited
-                }
+                let edited = rendered.replacen("| open ", "| pass ", 1);
+                assert_ne!(
+                    edited, rendered,
+                    "hand_edit_readme_status_pass must mutate a rendered status cell"
+                );
+                edited
             } else {
                 rendered.clone()
             };
@@ -1296,7 +1319,13 @@ controls = [\"NC-0001\"]
             );
             match parse_register_bytes(toml.as_bytes(), "scratch-two-claims.toml") {
                 Ok(_) => Ok(()),
-                Err(_) => Err("claim-not-one-of-seven".to_owned()),
+                Err(errs) => {
+                    if let Some(r) = find_reason(&errs, "claim-not-one-of-seven") {
+                        Err(r)
+                    } else {
+                        Err(format!("unexpected parse errors: {errs:?}"))
+                    }
+                }
             }
         }
         "shift_part_m2_to_m3_no_adr" => {
@@ -1305,16 +1334,13 @@ controls = [\"NC-0001\"]
                 let g = reg
                     .gates
                     .iter_mut()
-                    .find(|g| {
-                        g.effective_kind() == Kind::Convergence
-                            && g.parts.iter().any(|p| p.milestone == "M2")
-                    })
-                    .expect("find M2 convergence gate");
+                    .find(|g| g.id == "GATE-LEMMA-03")
+                    .expect("find compiled M2 convergence gate GATE-LEMMA-03");
                 let p = g
                     .parts
                     .iter_mut()
                     .find(|p| p.milestone == "M2")
-                    .expect("M2 part");
+                    .expect("GATE-LEMMA-03 M2 part");
                 p.milestone = "M3".to_owned();
             }
             let lt = compute_load_table(&reg);
@@ -1325,11 +1351,11 @@ controls = [\"NC-0001\"]
         }
         "delete_convergence_row" => {
             let mut reg = load_register(&ws.join(GATES_PATH)).expect("load gates.toml");
-            let clean_total = reg.gates.len();
             if apply_defect {
                 reg.gates.retain(|g| g.id != "GATE-LEMMA-06");
             }
-            if reg.gates.len() != clean_total || reg.gates.len() != 550 {
+            let lt = compute_load_table(&reg);
+            if lt.convergence != EXPECTED_CONVERGENCE_LOAD {
                 return Err("convergence-count-mismatch".to_owned());
             }
             Ok(())
@@ -1484,9 +1510,9 @@ controls = [\"NC-0001\"]
                 let victim = LATE_CONVERGENCE_IDS[0];
                 reg.gates.retain(|g| g.id != victim);
             }
-            let (conv, kills) = late_counts(&reg);
+            let counts = late_counts(&reg);
             let parts_sum: usize = late_parts_by_exit(&reg).iter().sum();
-            if conv != 76 || kills != 25 || parts_sum != 90 {
+            if counts.late_convergence != 76 || counts.late_kill != 25 || parts_sum != 90 {
                 return Err("late-gate-count-mismatch".to_owned());
             }
             Ok(())
@@ -1626,8 +1652,11 @@ controls = [\"NC-0001\"]
                 });
             }
             let errs = ledger_record::check_record_rows(&reg, Some(&upstream));
+            if let Some(r) = find_reason(&errs, "kill-mcp-fired-early") {
+                return Err(r);
+            }
             if !errs.is_empty() {
-                return Err("kill-mcp-fired-early".to_owned());
+                return Err(format!("unexpected errors: {errs:?}"));
             }
             Ok(())
         }
@@ -1672,7 +1701,7 @@ controls = [\"NC-0001\"]
                 Some(ws),
             )
             .expect("rehearse M2NoGpu");
-            if outcome.with_decision.verdict != ExitVerdict::Ready {
+            if outcome.with_decision.verdict != ExitVerdict::ExitReady {
                 return Err(outcome
                     .diagnostic_reason
                     .unwrap_or_else(|| REASON_DEVICE_ONLY_GATE_IN_M2.to_owned()));
@@ -1701,7 +1730,7 @@ controls = [\"NC-0001\"]
             } else {
                 &outcome.with_decision
             };
-            if report.verdict != ExitVerdict::Ready {
+            if report.verdict != ExitVerdict::ExitReady {
                 return Err("fallback-exit-without-decision".to_owned());
             }
             Ok(())
@@ -1777,18 +1806,44 @@ controls = [\"NC-0001\"]
             Ok(())
         }
         "kill_row_adds_claim_field" => {
-            let (mut reg, _, ctx) = clean_kill_register(&scratch);
-            if apply_defect {
-                reg.gates[0].claim = Some(Claim::KnownAnswer);
+            let claim_line = if apply_defect {
+                "claim = \"known-answer\"\n"
+            } else {
+                ""
+            };
+            let toml = format!(
+                "schema = \"frob.gates/1\"\n\n\
+                 [[gate]]\n\
+                 id = \"KILL-SYN-CLAIM\"\n\
+                 kind = \"kill\"\n\
+                 section = \"40.1\"\n\
+                 {claim_line}\
+                 trigger = \"ratio below 0.5\"\n\
+                 fallback = \"ship fallback-worker-v1 mode\"\n\
+                 decided = \"M3\"\n\
+                 mode = \"exit\"\n\
+                 reads = [\"GATE-KIN-01\"]\n"
+            );
+            match parse_register_bytes(toml.as_bytes(), "scratch-kill-claim.toml") {
+                Ok(reg) => {
+                    let ctx = ValidationContext {
+                        enforce_recurring_flags: false,
+                        ..ValidationContext::default()
+                    };
+                    let errs = validate_register(&reg, &ctx);
+                    if !errs.is_empty() {
+                        return Err(format!("unexpected errors: {errs:?}"));
+                    }
+                    Ok(())
+                }
+                Err(errs) => {
+                    if let Some(r) = find_reason(&errs, "kill-row-measurement-field") {
+                        Err(r)
+                    } else {
+                        Err(format!("unexpected parse errors: {errs:?}"))
+                    }
+                }
             }
-            let errs = validate_register(&reg, &ctx);
-            if let Some(r) = find_reason(&errs, "kill-row-measurement-field") {
-                return Err(r);
-            }
-            if !errs.is_empty() {
-                return Err(format!("unexpected errors: {errs:?}"));
-            }
-            Ok(())
         }
         "fail_part_empty_receipt" => {
             let (mut reg, receipt_hex, ctx) = clean_pass_register(&scratch, true);
@@ -1818,7 +1873,7 @@ controls = [\"NC-0001\"]
                 open_question: None,
             };
             let errs = validate_register(&reg, &ctx);
-            if let Some(r) = find_reason(&errs, "missing-fail-field") {
+            if let Some(r) = find_reason(&errs, "evidence-unresolved") {
                 return Err(r);
             }
             if !errs.is_empty() {
@@ -1836,6 +1891,7 @@ controls = [\"NC-0001\"]
             } else {
                 "backend:gpu-cuda".to_owned()
             });
+            sync_decision_adrs(&scratch, &mut reg.gates[0]);
             let errs = validate_register(&reg, &ctx);
             if let Some(r) = find_reason(&errs, "decision-scope-invalid") {
                 return Err(r);
@@ -1852,11 +1908,9 @@ controls = [\"NC-0001\"]
             reg.gates[0].kill.decided = Some("M6".to_owned());
             reg.gates[0].kill.reread.clear();
             reg.gates[0].kill.decisions[0].exit = Some("M6".to_owned());
-            let adr2_rel = "docs/adr/ADR-KILL-SHORTGRAD-FINAL.md";
-            fs::write(scratch.join(adr2_rel), "# ADR-KILL-SHORTGRAD final\n").expect("write adr2");
             reg.gates[0].kill.decisions.push(KillDecision {
                 outcome: KillOutcome::NotFired,
-                adr: adr2_rel.to_owned(),
+                adr: String::new(),
                 date: "2026-11-25".to_owned(),
                 session: "s2".to_owned(),
                 receipts: vec![receipt_hex],
@@ -1871,6 +1925,7 @@ controls = [\"NC-0001\"]
                 reason: None,
                 fallback_form: None,
             });
+            sync_decision_adrs(&scratch, &mut reg.gates[0]);
             let mut errs = Vec::new();
             validate_kill_register(&reg, &ctx, &mut errs);
             if let Some(r) = find_reason(&errs, "decision-entry-duplicate") {
@@ -1885,18 +1940,22 @@ controls = [\"NC-0001\"]
             let (mut reg, _, mut ctx) = clean_kill_register(&scratch);
             ctx.kill.seeded_kill_rows = Some(BTreeMap::new());
             reg.gates[0].id = "KILL-CUSTOM-LATE".to_owned();
+            sync_decision_adrs(&scratch, &mut reg.gates[0]);
             if !apply_defect {
+                let intro_seed = SeededKillRow {
+                    trigger: "ratio below 0.5".to_owned(),
+                    fallback: "ship fallback-worker-v1 mode".to_owned(),
+                    decided: Some("M3".to_owned()),
+                    mode: KillMode::Exit,
+                    reads: vec!["GATE-KIN-01".to_owned()],
+                };
                 reg.amendments.push(Amendment {
                     id: "AMD-INTRO-01".to_owned(),
                     gate: "KILL-CUSTOM-LATE".to_owned(),
                     field: AmendmentField::Introduce,
                     old: String::new(),
                     new: frob_conformance::register::kill::format_introduce_inline_table(
-                        "ratio below 0.5",
-                        "ship fallback-worker-v1 mode",
-                        Some("M3"),
-                        KillMode::Exit,
-                        &["GATE-KIN-01".to_owned()],
+                        &intro_seed,
                     ),
                     reason: "introduce late kill gate".to_owned(),
                     date: "2026-11-20".to_owned(),
@@ -2836,11 +2895,17 @@ fn e2e_n40_cx_verify_and_seed() {
             fs::write(&cx_path, bad).expect("write private-field");
         }
         "stale-tag" => {
-            let cx_path = tmp.join(COUNTEREXAMPLES_PATH);
-            let orig = fs::read_to_string(&cx_path).expect("read cx");
-            let bad = orig.replacen("id = \"CX-438\"\n", "id = \"RC-01\"\n", 1);
+            // Re-introduce provisional tag `RC-01` into KA-850's control text so the file parses
+            // and passes schema checks, proving Rule 5 (`validate_provisional_tags`) catches it.
+            let ka_path = tmp.join(KNOWN_ANSWERS_PATH);
+            let orig = fs::read_to_string(&ka_path).expect("read known_answers.toml");
+            let bad = orig.replacen(
+                "control = { text = \"CX-438:",
+                "control = { text = \"RC-01:",
+                1,
+            );
             assert_ne!(bad, orig);
-            fs::write(&cx_path, bad).expect("write stale-tag");
+            fs::write(&ka_path, bad).expect("write stale-tag");
         }
         "" => {}
         other => panic!("unknown FROB_N40_CX_PLANT `{other}`"),

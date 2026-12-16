@@ -177,7 +177,30 @@ assert not rc_pat.search(ka_text), "RC-NN tag leaked in known_answers.toml"
 assert not rc_pat.search(ka_md_text), "RC-NN tag leaked in docs/gauntlet/known_answers.md"
 PY
 
-# 6. Verify all 7 named unit tests, 70 cx_<nnn>_* bindings, and zero RC-NN tokens in Rust fn names
+# 6. Verify _plant_output_proves_catch rejects missing-cargo (127), compile errors, and unrelated panics
+test_plant_catch_proof() (
+  set -euo pipefail
+  # shellcheck source=scripts/e2e/register_controls.sh
+  source "${E2E_SCRIPT}"
+  tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/rc-plant-proof.XXXXXX")"
+  f_empty="${tmp_dir}/empty.out"
+  f_compile="${tmp_dir}/compile.out"
+  f_unrelated="${tmp_dir}/unrelated.out"
+  f_auth="${tmp_dir}/auth.out"
+  : > "${f_empty}"
+  printf 'error[E0425]: cannot find value in this scope\n' > "${f_compile}"
+  printf 'test e2e_n40_cx_verify_and_seed ... FAILED\nthread panicked at unrelated IO error\n' > "${f_unrelated}"
+  printf 'test e2e_n40_cx_verify_and_seed ... FAILED\nvalidate_cx failed: [PlantMissing]\n' > "${f_auth}"
+
+  if _plant_output_proves_catch 127 "e2e_n40_cx_verify_and_seed" "PlantMissing" "${f_empty}"; then exit 1; fi
+  if _plant_output_proves_catch 101 "e2e_n40_cx_verify_and_seed" "PlantMissing" "${f_compile}"; then exit 1; fi
+  if _plant_output_proves_catch 101 "e2e_n40_cx_verify_and_seed" "PlantMissing" "${f_unrelated}"; then exit 1; fi
+  if _plant_output_proves_catch 0 "e2e_n40_cx_verify_and_seed" "PlantMissing" "${f_auth}"; then exit 1; fi
+  _plant_output_proves_catch 101 "e2e_n40_cx_verify_and_seed" "PlantMissing" "${f_auth}"
+)
+check "plant_catch_proves_authentic_libtest_diagnostic" test_plant_catch_proof
+
+# 7. Verify all 7 named unit tests, 70 cx_<nnn>_* bindings, and zero RC-NN tokens in Rust fn names
 check "named_tests_70_bindings_and_no_rc_fn" python3 -B - "${TEST_RS}" <<'PY'
 import pathlib, re, sys
 src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")

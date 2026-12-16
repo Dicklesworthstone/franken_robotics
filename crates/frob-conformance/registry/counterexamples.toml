@@ -3055,7 +3055,7 @@ same_as = ""
 label = "DESIGN"
 control_kind = "planted-input"
 plant = [
-  { id = "N40-CX:fail-part-without-receipt", kind = "planted-input", target = "A failing value is a record: a `fail` part carries its measured value, commit, command and a receipt that resolves under `receipts/gates/`, so that the failure can be reproduced and its stack read (rule 1)", defect = "A `fail` part with `measured = \"0.41\"`, a commit and a command, and `receipt = \"\"`", expect = "fail_is_a_record (N40-01) refuses the planted scratch copy with `missing-fail-field`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/fail-part-without-receipt.edit", removed_check = "rule 1 check requiring every `fail` part to record measured value, commit, command, and resolvable receipt" },
+  { id = "N40-CX:fail-part-without-receipt", kind = "planted-input", target = "A failing value is a record: a `fail` part carries its measured value, commit, command and a receipt that resolves under `receipts/gates/`, so that the failure can be reproduced and its stack read (rule 1)", defect = "A `fail` part with `measured = \"0.41\"`, a commit and a command, and `receipt = \"\"`", expect = "fail_is_a_record (N40-01) refuses the planted scratch copy with `evidence-unresolved`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/fail-part-without-receipt.edit", removed_check = "rule 1 check requiring every `fail` part to record measured value, commit, command, and resolvable receipt" },
 ]
 due = "M0"
 slug = "RC-67"

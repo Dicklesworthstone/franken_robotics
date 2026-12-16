@@ -13,6 +13,7 @@ import { COLLISION_N, sampleFromWorld, type FloorBox, type SafetySample } from "
 import { contactKpi, worldContactStats, worldOptionsFrom, worldSlipStats, worldTorqueStats } from "./kitchen/world_view";
 import { addStance, noSlip, SLIP_M, type FloorZone, type SlipTotals } from "./kitchen/floor_zones";
 import { WorldWorkerFleet } from "./kitchen/world_worker_fleet";
+import { fixedMechanicsSteps, FRAME_PERIOD_S, OPTICAL_STEP_S } from "./kitchen/weighted_camera";
 import { DelayedWorldPhysics, packetSafetySample, SafetyTally } from "./kitchen/shift_record";
 import { worldRobotModels } from "./kitchen/world_models";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -138,7 +139,7 @@ test("an arm posture the task layer names (figure joints) is reached by the robo
 const IDLE = { collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, source: "idle", frame_seq: 0, latency_ms: 0 };
 
 // Run the page's worker with the shipped world. Only the browser's fetch of the WASM changes to a file read.
-async function withWorldWorker(run: (world: WorldWorkerFleet, drain: () => Promise<void>) => Promise<void>) {
+async function withWorldWorker(run: (world: WorldWorkerFleet, drain: (capacity?: 1 | 3) => Promise<void>) => Promise<void>) {
   const pkg = new URL("../static/kitchen/world/", import.meta.url);
   const url = URL.createObjectURL(new Blob([`
     import { initSync } from "${pkg}frob_kitchen_world.js";
@@ -147,10 +148,10 @@ async function withWorldWorker(run: (world: WorldWorkerFleet, drain: () => Promi
   `], { type: "text/javascript" }));
   const path = fileURLToPath(new URL("./kitchen/world_worker.ts", import.meta.url));
   const world = new WorldWorkerFleet(path, url, worldRobotModels());
-  const drain = async () => {
+  const drain = async (capacity: 1 | 3 = 3) => {
     const deadline = performance.now() + 3000;
-    while (world.room() !== 3 && performance.now() < deadline) await Bun.sleep(1);
-    expect(world.room(), world.error ?? "world ticks in flight").toBe(3);
+    while (world.room() !== capacity && performance.now() < deadline) await Bun.sleep(1);
+    expect(world.room(), world.error ?? "world ticks in flight").toBe(capacity);
   };
   try {
     await drain();
@@ -251,7 +252,8 @@ test("a worker reply in flight across a body swap can still update the unchanged
     world.posture(old.id, { "right.shoulder.roll": -.4 });
     world.stance(old.id, [1.05, 1, .05]);
     world.step(.032);
-    await drain();
+    expect(world.room()).toBe(0);
+    await drain(1);
     const before = world.read(kept.id);
     const oldJoints = world.figureJoints(old.id);
     expect(before).not.toBeNull();
@@ -259,6 +261,7 @@ test("a worker reply in flight across a body swap can still update the unchanged
     world.step(.032);
     // No yield until the new roster is in place. The next reply still describes two G1s.
     world.sync([replacement, kept], []);
+    expect(world.room()).toBe(2); // the retired body's loaded stance no longer limits the new roster
     expect(world.read(old.id)).toBeNull();
     expect(world.figureJoints(old.id)).toEqual([]);
     expect(world.read(kept.id)).toBe(before);
@@ -300,6 +303,67 @@ test("a worker reply in flight across a body swap can still update the unchanged
     await drain();
     expect(world.figureJoints(old.id)).toEqual([]);
     expect(world.read(kept.id)).not.toBeNull();
+  }));
+
+test("a loaded dock waits for fresh world support on all four ticks of a camera exposure", () =>
+  withWorldWorker(async (world, drain) => {
+    const fleet = new CommissaryFleetController(undefined, "service");
+    fleet.useWorldPhysics(world);
+    const id = "optimus-01";
+    const robot = fleet.robots.find(r => r.id === id)!;
+    fleet.setTaskPath(id, [robot.pose.t], "board", {yaw: robot.yaw_rad, toleranceM: .008});
+    fleet.step(OPTICAL_STEP_S, IDLE);
+    await drain();
+    expect(world.room()).toBe(3); // empty hands
+    fleet.setPayload(id, 2.165518, [.32, .14, 0], true);
+    const start = fleet.sim_time_s;
+    const readings = new Set<WorldRobotReading>();
+    for (let tick = 0; tick < 4; tick++) {
+      const due = FRAME_PERIOD_S - (fleet.sim_time_s - start);
+      expect(fixedMechanicsSteps(1, OPTICAL_STEP_S, due).steps).toBe(4 - tick);
+      const before = world.read(id)!;
+      expect(before).not.toBeNull();
+      readings.add(before);
+      fleet.step(OPTICAL_STEP_S, IDLE);
+      expect(world.room()).toBe(0);
+      const held = fleet.snapshot();
+      // A second call in this same draw cannot have received the worker's response.
+      expect(fleet.step(OPTICAL_STEP_S, IDLE)).toEqual(held);
+      expect(world.read(id)).toBe(before);
+      await drain(1);
+      expect(world.read(id)).not.toBe(before);
+    }
+    expect(readings.size).toBe(4);
+    expect(fleet.sim_time_s - start).toBe(FRAME_PERIOD_S);
+    fleet.setTaskPath(id, [[robot.pose.t[0] + 1, robot.pose.t[1], 0]], "travel");
+    fleet.step(OPTICAL_STEP_S, IDLE);
+    expect(world.room()).toBe(2); // a loaded walk can still pipeline
+    await drain();
+    expect(world.error).toBeNull();
+    expect(world.droppedS).toBe(0);
+    expect(world.mergedS).toBe(0);
+  }));
+
+test("a dock entered mid-draw drains earlier travel and releases capacity with the load", () =>
+  withWorldWorker(async (world, drain) => {
+    const carrier = {id: "tray", archetype: "optimus", x: 2, y: 2, yaw: 0};
+    const other = {id: "empty", archetype: "g1", x: 4, y: 4, yaw: 0};
+    world.sync([carrier, other], []);
+    world.stance(other.id, [4, 4, 0]);
+    world.payload(carrier.id, 2);
+    world.step(1 / 30);
+    expect(world.room()).toBe(2); // a different robot is at its dock
+    world.stance(carrier.id, [2.01, 2, 0]);
+    world.step(1 / 30);
+    expect(world.room()).toBe(0);
+    await drain(1);
+    expect(world.read(carrier.id)?.fallen).toBe(false);
+    world.payload(carrier.id, 0);
+    world.step(1 / 30);
+    expect(world.room()).toBe(2);
+    await drain();
+    expect(world.error).toBeNull();
+    expect(world.mergedS + world.droppedS).toBe(0);
   }));
 
 test("three rejected fixture ticks release worker capacity and the next valid tick advances exactly once", () =>

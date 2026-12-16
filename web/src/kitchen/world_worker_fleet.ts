@@ -145,7 +145,11 @@ export class WorldWorkerFleet implements WorldPhysics {
   room(): number {
     this.requireWorker();
     // Before the world is loaded the robots are on the planar mechanics, which keep any pace.
-    return this.ready ? Math.max(0, MAX_IN_FLIGHT - (this.seq - this.acked)) : Infinity;
+    if (!this.ready) return Infinity;
+    // A loaded stance needs a new measurement of foot support before the next arm correction.
+    // Several ticks in one draw would all see the same pose, even on a fast worker.
+    const placing = this.roster.some(({ id }) => this.stances.get(id) && (this.payloads.get(id)?.[0] ?? 0) > 0);
+    return Math.max(0, (placing ? 1 : MAX_IN_FLIGHT) - (this.seq - this.acked));
   }
 
   step(dt: number, moving?: readonly FixtureMotion[]) {

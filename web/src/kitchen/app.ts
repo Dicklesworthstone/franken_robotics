@@ -2080,11 +2080,7 @@ async function renderFrame(now: number) {
       // ticks only as often as the world can step, so the robots, the staff and the meal stay in step (on a slow
       // phone the kitchen runs below real time). Handed a frame's worth of ticks at once, the world's worker merged
       // and then dropped them, and the fleet steered on readings ever further behind: Optimus wandered and fell.
-      const room = controller.worldPhysics?.room() ?? Infinity;
-      if (substeps > room) {
-        substeps = room;
-        simDt = substeps * tickS;
-      }
+      substeps = Math.min(substeps, controller.worldPhysics?.room() ?? Infinity);
       for (let n = 0; n < substeps; n++) {
         for (const [id, {camera}] of crewCameras.streams) {
           const sample = controlCamera ? negativeControlCommand(camera.controlPrediction, controller.sim_time_s)
@@ -2096,6 +2092,8 @@ async function renderFrame(now: number) {
         state = controller.step(tickS, idle, crewInputs);
         meal?.afterStep(state);
         sampleRecordedWorld(state, tickS);
+        // A loaded stance can begin mid-draw. Stop before advancing the meal on the same support reading.
+        if (controller.worldPhysics?.room() === 0) substeps = n + 1;
         if (cadFleet && n + 1 < substeps && (evaluateLockstep || state.robots.some(r => hasCadSoles(r.archetype_id)))) {
           // The workcell has already restored the accepted rig. Patrol normally poses just once per draw; an evaluation
           // poses every tick, so what its cameras see cannot depend on how many ticks a draw spans.
@@ -2112,6 +2110,7 @@ async function renderFrame(now: number) {
           if (id === focal) applied = stream.applied;
         }
       }
+      simDt = substeps * tickS;
       stateTransport = 'Local SE(3) controller';
       receivedAt = now;
     }

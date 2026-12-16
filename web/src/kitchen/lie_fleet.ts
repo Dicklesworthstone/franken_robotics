@@ -1874,10 +1874,8 @@ export class CommissaryFleetController {
     translationLaw: TranslationLaw = "log"): FleetPacket {
     // Check terminal worker failures before changing any pose or clock. A world
     // that failed to load must not silently continue on the planar mechanics.
-    const worldRoom = this.worldFleet?.room();
-    // Hold the entire tick under worker backpressure. Two successive hinge arcs cannot be
-    // represented by sending just the final arc with the time of both.
-    if (this.sceneSweepsFixtures && this.worldFleet?.movingBoxSupport && !worldRoom) return this.snapshot();
+    // Hold the whole tick while waiting for fresh support or space for the next fixture sweep.
+    if (this.worldFleet?.room() === 0) return this.snapshot();
     const dt = Math.max(1e-4, Math.min(0.1, Number.isFinite(dtS) ? dtS : 1 / 30));
     const obstacles = this.activeObstacles();
     // Route avoidance below still uses the conservative envelope. Only the scene contact

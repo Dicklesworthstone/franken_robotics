@@ -730,8 +730,10 @@ export class ServiceContacts {
         if (!targetIntrudes && !peerIntrudes) continue;
       }
       measured.set(robot.id, {root: body.root, links: body.links, grip: body.grip});
-      if (reaching && body.grip && body.pinch) {
-        // The grip frame goes back with its wrist, so a pickup from here keeps the hand on the handle as accepted.
+      if (body.grip && body.pinch) {
+        // Start the grip at the same instant as its wrist. A clipped lift
+        // can rebind an already held pan on the next tick. Binding the
+        // accepted steel to the newer world wrist slips it out of the pads.
         const wrist = body.pinch.link, b = body.links[wrist], a = accepted.links[wrist];
         if (a && b) body.grip = composePose(composePose(a, invertPose(b)), body.grip);
       }

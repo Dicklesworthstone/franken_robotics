@@ -1176,7 +1176,8 @@ export class MealWorkcell {
           if (cargo === "pasta-pan" && this.options.controller.worldPhysics?.has(id)) {
             // The walking stance lowers the loaded hand over the grate.
             // Leave clearance for the knee bend before taking the first step.
-            motion.liftHeight = lift.y = this.at.y + .080;
+            motion.liftHeight = lift.y = this.at.y + .135;
+            attitude.premultiply(new Quaternion().setFromAxisAngle(new Vector3(Math.sin(yaw), 0, Math.cos(yaw)), .090));
             motion.loadUpInWrist = new Vector3(0, 1, 0)
               .applyQuaternion(this.props.cargo.get(cargo)!.getWorldQuaternion(new Quaternion()))
               .applyQuaternion(attitude.clone().invert());
@@ -1185,8 +1186,11 @@ export class MealWorkcell {
       }
     }
     const goal = motion.steps[motion.index];
-    if (goal && this.palm(id, this.at) && (cargo === "pasta-pan" && motion.liftHeight !== undefined
-        ? this.at.y >= motion.liftHeight - .003 : this.at.distanceTo(goal) < 0.025)) {
+    const rangeLift = cargo === "pasta-pan" && motion.liftHeight !== undefined;
+    if (goal && this.palm(id, this.at) && (rangeLift
+        ? this.at.y >= goal.y - .025 && this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet) &&
+          !this.contacts.world.gapsBetween({agent: cargo}, {fixture: "fx_" + this.stations.pasta.fixture.replaceAll("-", "_")}, .110).length
+        : this.at.distanceTo(goal) < 0.025)) {
       motion.index++;
       if (motion.index === motion.steps.length) {
         const vis = this.options.cadFleet.visuals.get(id);

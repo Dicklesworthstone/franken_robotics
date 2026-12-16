@@ -2770,6 +2770,67 @@ test("a fingertip or the overhang of a carried load can occupy a dock while the 
   expect(clear(1.56, true)).toBe(false);
 });
 
+test.each([30, 32])("Optimus lifts the pasta pan with both pads seated through delayed world withdrawal at %i Hz", async hz => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
+  bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
+  const fixtures = await asset("world/fixture_twins.json").json();
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  const {id} = robot, dt = 1 / hz;
+  controller.robots = [robot];
+  robot.pose = {t: [13.23554, 8.633, 0], q: [0, 0, 0, 1]};
+  robot.yaw_rad = 0;
+  controller.useWorldPhysics(new DelayedWorldPhysics(new WorldFleet(bindings, worldRobotModels(), fixtures), 1));
+  controller.armPosture = who => cadFleet.workArmAngles(who);
+  try {
+    finishRecordedDrain(batch);
+    batch.completed.add("return-veg-tray");
+    batch.assignments.set(id, {id: "pasta-pass", worker: id, station: "pasta", phase: "collect", progress: 0});
+    localProps.update(batch);
+    const hotel = localProps.cargo.get("pasta-pan")!, at = new Vector3();
+    const start = hotel.getWorldPosition(at).clone();
+    const range = "fx_" + stations.pasta.fixture.replaceAll("-", "_");
+    let minGap = Infinity, maxTilt = 0;
+    let packet = controller.snapshot(), held = 0, stalled = 0;
+    cadFleet.sync(packet.robots, id, null, false);
+    for (let i = 0; i < 28 * hz; i++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, idleCamera);
+      cell.afterStep(packet);
+      const step = contacts.last!.agents.get(id)!;
+      if (i % (hz*3) === 0 && !held) console.log('lift approach', i, cell.snapshot()!.assignments.find(x => x.worker === id)?.gripErrorM, JSON.stringify(step.contacts[0]));
+      if (!held && i === 18 * hz) break;
+      if (step.carried["pasta-pan"] && (held % 12 === 0 || held < 8 || (step.fraction === 0 && stalled === 0))) {
+        if (!held) console.log("lift pose", JSON.stringify(cadFleet.saveWorkGrip(id)), JSON.stringify(cell["withdrawals"].get(id)?.liftAttitude));
+        const p = contacts.grasp.pinchWitnesses(id, "pasta-pan", cadFleet, .02);
+        console.log("lift", hz, i, step.fraction.toFixed(2), robot.pose.t[0].toFixed(3), hotel.getWorldPosition(at).sub(start).toArray().map(x=>Math.round(x*1000)),
+          p?.index.gap_m.toFixed(6), p?.thumb.gap_m.toFixed(6),cell["withdrawals"].get(id)?.index, JSON.stringify(step.contacts[0]));
+      }
+      if (!step.carried["pasta-pan"]) continue;
+      const {p, q} = step.carried["pasta-pan"];
+      maxTilt = Math.max(maxTilt, 2 * Math.asin(Math.hypot(q[0], q[1])));
+      if (Math.hypot(p[0] - start.x, p[1] + start.z) >= .015) {
+        minGap = Math.min(minGap, .12, ...contacts.world.gapsBetween({agent: "pasta-pan"}, {fixture: range}, .12).map(c => c.gap_m));
+      }
+      stalled = step.fraction === 0 ? stalled + 1 : 0;
+      if (stalled > hz) break;
+      held++;
+      expect(contacts.grasp.opposedPinch(id, "pasta-pan", cadFleet)).toBe(true);
+      if (cell["withdrawals"].get(id)?.cleared) break;
+    }
+    console.log("lift metrics", hz, held, minGap, maxTilt);
+    expect(held).toBeGreaterThan(hz);
+    expect(cell["withdrawals"].get(id)?.cleared).toBe(true);
+    expect(batch.pickupHandoffs).toHaveLength(0);
+  } finally {
+    controller.useWorldPhysics(null);
+    cell.dispose();
+  }
+}, 90_000);
+
 async function pickUpSupportedPasta(parkBeansAtRange = false) {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();

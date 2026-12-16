@@ -822,6 +822,11 @@ fn scan_forbidden_gate_decl_parser_keys(dir: &Path) -> Vec<(PathBuf, usize, &'st
                         continue;
                     }
                     for &needle in FORBIDDEN_KEY_LITERALS {
+                        // `field: "<key>"` names the field in a finding (e.g. the N40-05
+                        // agreement report); it reads nothing from a `[[gate]]` block.
+                        if trimmed.starts_with(&format!("field: {needle}")) {
+                            continue;
+                        }
                         if line.contains(needle) {
                             hits.push((p.clone(), idx + 1, needle));
                         }

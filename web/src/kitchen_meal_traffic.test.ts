@@ -921,6 +921,111 @@ describe('meal traffic decisions with a robot', () => {
     expect(decide(from, undefined, true).current('quad-arm-01')!.state).toBe('make-way');
   });
 
+  async function macaroniCarton() {
+    const manifest = await Bun.file(new URL(`${asset}.scene3d.v1.json`, import.meta.url)).json();
+    const loader = new GLTFLoader(), props = await MealProps.load(mealStations(manifest.fixtures), async id => {
+      const file = Bun.file(new URL(`../static/kitchen/meal/${id}.glb`, import.meta.url));
+      return (await loader.parseAsync(await file.arrayBuffer(), '')).scene;
+    });
+    return visibleSolids(props.cargo.get('dry-pasta')!);
+  }
+
+  test.each([30, 32])('a stopped pantry cook can yield the separation step to the loaded dog at %i Hz (m98lu)', async hz => {
+    const carton = await macaroniCarton();
+    // The two held roots and carton from the three-camera pantry stop.
+    const from: RigidPose = {p: [12.48187443665,1.42828042989,.95120009143],
+      q: [-.00040042204,.00301257653,.13019077697,.99148430428]};
+    const at = {x: 12.70003590893, y: 1.77151953753, yaw: -2.52124706998};
+    const crew = new KitchenStaffCrew(rigs), dt = 1 / hz;
+    expect(crew.dispatch({staff_id: 'chef-line', seq: 1, preset: 'p95', at, goal: at, activity: 'walk'})).toBe(true);
+    const cook = staffTrafficAgent(crew.frames()[0]!, 'crossing');
+    const person = crew.propose(dt)[0]!, torso = staffProposal(person).links.torso_lower?.from;
+    const torsoShape = staffAgentDef(cook.id, person.volumes_from).links.find(l => l.id === 'torso_lower')?.shapes;
+    if (!torso || !torsoShape?.length) throw new Error('Missing P95 lower torso in pantry replay');
+    const dog = robotAgent('quad-arm-01', 'quad-arm', 11.90537061879, 1.29057867935, .261, 'crossing');
+    dog.carrying_kg = 1.159738078125;
+    dog.footprint = convexHull([...dog.footprint, ...solidsFootprint(carton.map(shape => ({shape, pose: from})))]);
+    // A freshly dispatched P95 torso differs slightly from the walking pose.
+    // Advance to the first hard stop using the fitted carton and capsule.
+    const gap = solidGap(carton[1]!, from, torsoShape[0]!, torso);
+    expect(gap.gap).toBeCloseTo(.001672, 6);
+    const shift = (r: RigidPose, x: number, y: number): RigidPose =>
+      ({p: [r.p[0] + x, r.p[1] + y, r.p[2]], q: r.q});
+    // The traffic map uses the whole chassis footprint. Isolate the actual
+    // two contacting parts here, with the carton attached to its carrier.
+    let base = planarPose(dog.position[0], dog.position[1], dog.yaw), load = from;
+    const contactWorld = () => {
+      const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+      world.registerAgent({id: dog.id, kind: 'robot', links: []});
+      world.setAgentPose(dog.id, base);
+      world.registerAgent(vesselAgentDef('dry-pasta', [0,0,0], carton));
+      world.attachVessel('dry-pasta', dog.id);
+      world.registerAgent({id: cook.id, kind: 'human', links: [{id: 'torso_lower', shapes: torsoShape}]});
+      world.setAgentPose(cook.id, torso);
+      return world;
+    };
+    const world = contactWorld();
+    const sweep = (x: number, y: number, scene = world) => {
+      const root = {from: base, to: shift(base, x, y)};
+      return scene.resolve([
+        {id: dog.id, root, links: {}, carried: {'dry-pasta': {from: load, to: shift(load, x, y)}}},
+        {id: cook.id, root: {from: torso, to: torso}, links: {torso_lower: {from: torso, to: torso}}},
+      ]);
+    };
+    const inward = () => sweep(-.003 * gap.n[0], -.003 * gap.n[1]);
+    let stopped = inward();
+    for (let i = 0; i < 8; i++) {
+      const motion = stopped.agents.get(dog.id)!;
+      if (!motion.fraction) break;
+      base = motion.root;
+      load = motion.carried['dry-pasta']!;
+      stopped = inward();
+    }
+    expect(stopped.agents.get(dog.id)?.fraction).toBe(0);
+    const hit = stopped.contacts[0]!;
+    expect([hit.a.agent, hit.a.shape, hit.b.link, hit.toi]).toEqual(['dry-pasta', 1, 'torso_lower', 0]);
+    expect(hit.gap_m).toBeGreaterThan(0);
+    expect(hit.gap_m).toBeLessThan(world.skin);
+    const stop = trafficBlockers(stopped), away = stop.get(dog.id)?.away?.[cook.id];
+    if (!away) throw new Error('Carton strike did not reach the carrier’s traffic plan');
+    expect(stop.get(cook.id)?.agents).toEqual([dog.id]);
+    expect(stop.get(cook.id)?.fraction).toBe(0);
+    const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m);
+    const pair = [cook, dog];
+    traffic.observe(0, pair);
+    traffic.plan(dog.id, dog.position, [13.547,9.533], 0);
+    traffic.plan(cook.id, cook.position, [11.2495,1.115], Math.PI / 2);
+    const held = plannedTrack(traffic, dog.id), clearing = plannedTrack(traffic, cook.id);
+    held.plan = {...held.plan, state: 'hold', waitFor: cook.id, route: [dog.position], facing: dog.yaw};
+    clearing.plan = {...clearing.plan, state: 'make-way', waitFor: dog.id, facing: cook.yaw,
+      route: [[at.x - .42 * away[0], at.y - .42 * away[1]]]};
+    const sense = Math.ceil(.16 * hz) * dt;
+    for (let t = 0; t < TRAFFIC_STALL_S + .65; t += sense) {
+      traffic.observe(sense, pair, stop);
+      if (t < TRAFFIC_STALL_S) expect(held.plan.state).toBe('hold');
+    }
+    expect(held.plan).toMatchObject({state: 'make-way', waitFor: cook.id, facing: dog.yaw, goal: [13.547,9.533]});
+    expect(clearing.plan).toMatchObject({state: 'hold', waitFor: dog.id});
+    const target = held.plan.route[0]!, dx = target[0] - dog.position[0], dy = target[1] - dog.position[1];
+    expect(dx * away[0] + dy * away[1]).toBeGreaterThan(.1);
+    expect(walkMap().clear(dog.position, target)).toBe(true);
+    const open = sweep(dx, dy);
+    expect(open.contacts).toHaveLength(0);
+    expect(open.agents.get(dog.id)?.fraction).toBe(1);
+    expect(open.agents.get(dog.id)?.carried['dry-pasta']).toEqual(shift(load, dx, dy));
+    expect(solidGap(carton[1]!, shift(load, dx, dy), torsoShape[0]!, torso).gap).toBeGreaterThan(.1);
+    // An additional obstruction behind the load must still clip the same retreat.
+    const blocked = contactWorld();
+    const hull = solidsFootprint(carton.map(shape => ({shape, pose: load})));
+    const south = Math.min(...hull.map(p => p[1]));
+    blocked.addFixture('blocked-exit', [{shape: {kind: 'box', c: [load.p[0],south-.04,load.p[2]], half: [.6,.01,.5]}}]);
+    const closed = sweep(dx, dy, blocked).agents.get(dog.id)!;
+    expect(closed.fraction).toBeGreaterThan(0);
+    expect(closed.fraction).toBeLessThan(1);
+    expect(closed.contacts.some(c => c.b.fixture === 'blocked-exit')).toBe(true);
+    expect(closed.carried['dry-pasta']).toBeDefined();
+  });
+
   test('the loaded dog routes its macaroni carton around the cook on its actual driven aisle', async () => {
     // The cold 32 Hz shift at tick 3620. The chassis, extended wrist and held
     // carton formed this measured floor hull while the drive aimed at (13.3, 6.1).
@@ -953,12 +1058,7 @@ describe('meal traffic decisions with a robot', () => {
     const farther = {...dog, position: clearOfCook(dog.position), footprint: dog.footprint.map(clearOfCook)};
     expect(decision(route, farther).state).toBe('go');
 
-    const manifest = await Bun.file(new URL(`${asset}.scene3d.v1.json`, import.meta.url)).json();
-    const loader = new GLTFLoader(), props = await MealProps.load(mealStations(manifest.fixtures), async id => {
-      const file = Bun.file(new URL(`../static/kitchen/meal/${id}.glb`, import.meta.url));
-      return (await loader.parseAsync(await file.arrayBuffer(), '')).scene;
-    });
-    const carton = visibleSolids(props.cargo.get('dry-pasta')!);
+    const carton = await macaroniCarton();
     const crew = new KitchenStaffCrew(rigs);
     const at = {x: cook.position[0], y: cook.position[1], yaw: cook.yaw};
     crew.dispatch({staff_id: cook.id, seq: 1, preset: 'p50', at, goal: at, activity: 'walk'});

@@ -38,6 +38,7 @@ import {
   type SolidShape,
   solidGap,
   SpatialContactWorld,
+  staffProposal,
   type Vec3,
   vesselAgentDef,
 } from "./kitchen/spatial_contacts";
@@ -4225,3 +4226,106 @@ test("the carried tray stops at the steel chassis when the load itself is first 
   expect(unswept.fraction).toBe(1);
   expect(gap(unswept.carried.tray!)).toBeLessThan(-.002);
 });
+
+const pantryDelivery = "the pantry pair separates and the loaded arm dog delivers at %i Hz";
+test.each([30, 32])(pantryDelivery + " (m98lu)", async hz => {
+  // Match the three-camera fleet without changing the other cases' mesh registry.
+  const {kitchenRobotBody} = await import("./kitchen/contact_footprints");
+  const {addPack, meshesReady} = await import("./figures/three-kit");
+  const g1 = kitchenRobotBody("g1");
+  if (!meshesReady(g1)) {
+    if (!process.env.FROB_PANTRY_MESH) {
+      const child = Bun.spawn([process.execPath, "test", import.meta.path, "-t", pantryDelivery.replace("%i", String(hz))], {
+        env: {...process.env, FROB_PANTRY_MESH: "1"}, stdio: ["inherit", "inherit", "inherit"], timeout: 145_000,
+      });
+      expect(await child.exited).toBe(0);
+      expect(meshesReady(g1)).toBe(false);
+      return;
+    }
+    const {MeshoptDecoder} = await import("three/examples/jsm/libs/meshopt_decoder.module.js");
+    await MeshoptDecoder.ready;
+    const pack = await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer();
+    addPack("g1", new Uint8Array(pack), MeshoptDecoder);
+    expect(meshesReady(g1)).toBe(true);
+  }
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const {lab, stations, controller, cadFleet, contacts, cell} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  // Isolate the two pantry jobs. Introduce the bean pickup at the measured
+  // crossing only once the dog has actually grasped the carton.
+  for (const done of ["board-setup", "base", "water", "produce", "beans", "wash", "board",
+    "soup-water", "knife", "load-veg", "return-veg-tray"] as const) batch.completed.add(done);
+  batch.lots.base.at = "soup";
+  batch.lots.produce.at = "soup";
+  cell.start("hybrid", "minestrone", batch);
+  try {
+    const dt = 1 / hz, id = "quad-arm-01", cook = "chef-line";
+    const lot = batch.lots["dry-pasta"], kg = lot.kg;
+    const dog = controller.robots.find(r => r.id === id)!;
+    let packet = controller.snapshot(), routed = false, staged = false;
+    let torsoFraction = 1, stopped = false, separated = false, loaded = 0;
+    for (let tick = 0; tick < 140 * hz; tick++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, idleCamera);
+      cell.afterStep(packet);
+      const a = batch.assignments.get(id);
+      // Send the carrier along the witnessed east aisle instead of the
+      // bypass. No new path or pose is imposed after the encounter.
+      if (!routed && a?.id === "dry" && a.phase === "deliver" &&
+          cell["withdrawals"].get(id)?.cleared && cell["traffic"]?.current(id)?.state === "go") {
+        expect(lot.holder).toBe(id);
+        routed = true;
+        controller.setTaskPath(id, [[11.42,1.145,0], [13.25,1.63,0], [13.3,6.1,0], [13.547,9.533,0]],
+          batch.label("dry"), {yaw: 0, toleranceM: .008});
+      }
+      if (routed && !staged && dog.pose.t[0] > 11.68) {
+        staged = true;
+        const at = {x: 12.70003590893, y: 1.77151953753, yaw: -2.52124706998};
+        const probe = new KitchenStaffCrew(cell["rigs"]);
+        expect(probe.dispatch({staff_id: cook, seq: 1, preset: "p95", at, goal: at, activity: "walk"})).toBe(true);
+        const seed = probe.propose(dt)[0]!, pose = staffProposal(seed);
+        const links = Object.fromEntries(Object.entries(pose.links).map(([k, v]) => [k, v.from]));
+        contacts.world.setAgentPose(cook, pose.root.from, {...links, ...seed.hands?.from});
+        cell["crew"]["members"].set(cook, probe["members"].get(cook)!);
+        cell["people"] = cell["crew"].frames();
+        cell["waiting"].set(cook, [at.x, at.y]);
+        expect(batch.lots.beans).toMatchObject({at: "pantry", holder: null});
+        expect(batch.assignments.has(cook)).toBe(false);
+        batch.completed.delete("beans");
+        batch.assignments.set(cook, {id: "beans", worker: cook, phase: "collect", progress: 0, station: "pantry"});
+      }
+      const motion = contacts.last?.agents.get(id);
+      if (motion?.carried["dry-pasta"]) {
+        loaded++;
+        expect(contacts.grasp.opposedPinch(id, "dry-pasta", cadFleet)).toBe(true);
+        expect(lot.kg).toBe(kg);
+        if (!staged) continue;
+        const strike = motion.contacts.find(c => c.a.agent === "dry-pasta" && c.b.agent === cook);
+        if (strike) {
+          expect(strike.gap_m).toBeGreaterThanOrEqual(-1e-4);
+          // At 30 Hz the carton creeps along the torso and stops on the
+          // forearm. At 32 Hz the torso itself arrests the carrier.
+          if (strike.b.link === "torso_lower" && strike.a.shape === 1) {
+            torsoFraction = Math.min(torsoFraction, motion.fraction);
+          }
+          if (torsoFraction < 1 && motion.fraction === 0) stopped = true;
+        } else if (stopped && motion.fraction === 1 && dog.pose.t[1] > 3) {
+          separated = true;
+        }
+      }
+      if (batch.completed.has("dry") && batch.completed.has("beans")) break;
+    }
+    expect(torsoFraction).toBeLessThan(.001);
+    expect(stopped).toBe(true);
+    expect(separated).toBe(true);
+    expect(loaded).toBeGreaterThan(hz);
+    expect(batch.history, JSON.stringify(cell.snapshot()?.assignments)).toContainEqual(expect.objectContaining({id: "dry", worker: id}));
+    expect(batch.history).toContainEqual(expect.objectContaining({id: "beans", worker: cook}));
+    expect(batch.pickupHandoffs).toHaveLength(0);
+    expect(kg).toBeCloseTo(.762738078125, 9);
+    expect(lot).toMatchObject({at: "pasta", holder: null, kg});
+    expect(contacts.supportsResting("dry-pasta", stations.pasta.fixture)).toBe(true);
+  } finally {
+    cell.dispose();
+  }
+}, 150_000);

@@ -56,6 +56,27 @@ _kv_field() {
   return 1
 }
 
+_combined_output_file() {
+  local dest="$1"
+  : > "${dest}"
+  if [ -n "${E2E_LAST_STDOUT:-}" ] && [ -f "${E2E_LAST_STDOUT}" ]; then
+    cat "${E2E_LAST_STDOUT}" >> "${dest}"
+  fi
+  if [ -n "${E2E_LAST_STDERR:-}" ] && [ -f "${E2E_LAST_STDERR}" ]; then
+    cat "${E2E_LAST_STDERR}" >> "${dest}"
+  fi
+}
+
+_plant_output_proves_catch() {
+  local exit_code="$1" driver_fn="$2" expected_reason="$3" expected_row="$4" out_file="$5"
+  [ "${exit_code}" = "101" ] || return 1
+  [ -f "${out_file}" ] || return 1
+  grep -Fq "test ${driver_fn} ... FAILED" "${out_file}" || return 1
+  grep -Fq "${expected_reason}" "${out_file}" || return 1
+  grep -Fq "${expected_row}" "${out_file}" || return 1
+  return 0
+}
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 0
 fi
@@ -108,21 +129,33 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(frob_target_dir cx-perf)}"
 
 # Early-exit `--verify-plants` arms (run before Step 1 emits passing asserts so
 # `frob-e2e lint` stays 0 and every failed assert's name contains the active plant name;
-# `exit 0` lets `_e2e_finish` exit 1 if and only if the real check caught the plant).
+# requires exit 101 + named libtest failure + specific row & rejection diagnostic so
+# missing cargo (127), compile errors, RCH refusals, and unrelated panics fail closed
+# with `harness_driver_execution_error` + exit 2, never as a false caught plant).
 _run_plant_arm() {
-  local _pname="$1" _pgate="$2"
+  local _pname="$1" _pgate="$2" _preason="$3" _prow="$4"
   e2e_step "plant-${_pname}" "Verify registry plant ${_pname} is rejected on isolated scratch copy (${_pgate})"
   _in_workspace e2e_cmd --name "${_pname}:registry_check" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N36_CX_MILESTONE="${TARGET_MILESTONE}" FROB_N36_CX_PLANT="${_pname}" \
     "${CARGO_CONF[@]}" --test counterexamples_perf -- --ignored --exact --nocapture e2e_n36_cx_verify_and_seed
-  e2e_assert_eq "${_pname}:registry_check_exit" "${E2E_LAST_EXIT}" "0" --gate "${_pgate}"
-  exit 0
+  local _out_file="${E2E_WORK_DIR}/plant_${_pname}.combined.out"
+  _combined_output_file "${_out_file}"
+  if [ "${E2E_LAST_EXIT}" = "0" ]; then
+    e2e_assert_eq "${_pname}:registry_check_exit" "0" "0" --gate "${_pgate}"
+    exit 0
+  fi
+  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "e2e_n36_cx_verify_and_seed" "${_preason}" "${_prow}" "${_out_file}"; then
+    e2e_assert_eq "${_pname}:registry_check_rejected" "rejected:${_preason}:${_prow}" "accepted" --gate "${_pgate}"
+    exit 0
+  fi
+  e2e_assert_eq "harness_driver_execution_error" "exit=${E2E_LAST_EXIT}" "libtest_failure_with_diagnostic" --gate "${_pgate}"
+  exit 2
 }
 
-if e2e_plant "drop-plant"; then _run_plant_arm "drop-plant" "GATE-GAUNT-01"; fi
-if e2e_plant "private-field"; then _run_plant_arm "private-field" "GATE-GAUNT-01"; fi
-if e2e_plant "digit-changed"; then _run_plant_arm "digit-changed" "GATE-TENFOLD-09"; fi
-if e2e_plant "missing-due-test"; then _run_plant_arm "missing-due-test" "GATE-SPARK-19"; fi
+if e2e_plant "drop-plant"; then _run_plant_arm "drop-plant" "GATE-GAUNT-01" "PlantMissing" "CX-374"; fi
+if e2e_plant "private-field"; then _run_plant_arm "private-field" "GATE-GAUNT-01" "Counterexamples::load failed" "owner"; fi
+if e2e_plant "digit-changed"; then _run_plant_arm "digit-changed" "GATE-TENFOLD-09" "CX-378 arithmetic mismatch" "557.7"; fi
+if e2e_plant "missing-due-test"; then _run_plant_arm "missing-due-test" "GATE-SPARK-19" "missing due test(s):" "ordering_known_answer"; fi
 
 _cx_digest_start="$(_file_digest "${CX_LIVE}")"
 _controls_digest_start="$(_file_digest "${CONTROLS_LIVE}")"
@@ -190,7 +223,14 @@ e2e_assert_eq "clean_cx374_units_pass" "${_clean_rc}" "0" --cx "CX-374" --gate "
 _in_workspace e2e_expect_caught "units-without-decimation" --cx "CX-374" --gate "GATE-SPARK-19" -- \
   env FROB_TEST_SEED="${E2E_SEED}" \
   "${CARGO_CORE[@]}" --features "gauntlet-mutations,units-without-decimation" -- --exact "perf::units::tests::native_world_steps_not_comparable"
-if [ "${_clean_rc}" -eq 0 ] && [ "${E2E_LAST_EXIT}" -ne 0 ]; then
+_mut_out="${E2E_WORK_DIR}/step3_units_without_decimation.combined.out"
+_combined_output_file "${_mut_out}"
+_mut_auth=0
+if _plant_output_proves_catch "${E2E_LAST_EXIT}" "perf::units::tests::native_world_steps_not_comparable" "FAILED" "native_world_steps_not_comparable" "${_mut_out}"; then
+  _mut_auth=1
+fi
+e2e_assert_eq "mutant_units_without_decimation_authentic_catch" "${_mut_auth}" "1" --cx "CX-374" --gate "GATE-SPARK-19"
+if [ "${_clean_rc}" -eq 0 ] && [ "${_mut_auth}" -eq 1 ]; then
   _variants_caught=$((_variants_caught + 1))
 fi
 
@@ -204,16 +244,23 @@ e2e_assert_eq "guard_cx383_referee_coverage_pass" "${E2E_LAST_EXIT}" "0" --cx "C
 # ---------------------------------------------------------------------------
 e2e_step "planted-defects" "Verify drop-plant, private-field, digit-changed, and missing-due-test are each rejected"
 for _pdef in \
-  "drop-plant|CX-374|GATE-GAUNT-01" \
-  "private-field|CX-374|GATE-GAUNT-01" \
-  "digit-changed|CX-378|GATE-TENFOLD-09" \
-  "missing-due-test|CX-374|GATE-SPARK-19"; do
-  IFS='|' read -r _pname _pcx _pgate <<EOF
+  "drop-plant|CX-374|GATE-GAUNT-01|PlantMissing|CX-374" \
+  "private-field|CX-374|GATE-GAUNT-01|Counterexamples::load failed|owner" \
+  "digit-changed|CX-378|GATE-TENFOLD-09|CX-378 arithmetic mismatch|557.7" \
+  "missing-due-test|CX-374|GATE-SPARK-19|missing due test(s):|ordering_known_answer"; do
+  IFS='|' read -r _pname _pcx _pgate _preason _prow <<EOF
 ${_pdef}
 EOF
   _in_workspace e2e_expect_caught "${_pname}" --cx "${_pcx}" --gate "${_pgate}" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N36_CX_MILESTONE="${TARGET_MILESTONE}" FROB_N36_CX_PLANT="${_pname}" \
     "${CARGO_CONF[@]}" --test counterexamples_perf -- --ignored --exact --nocapture e2e_n36_cx_verify_and_seed
+  _pout="${E2E_WORK_DIR}/step4_${_pname}.combined.out"
+  _combined_output_file "${_pout}"
+  _pauth=0
+  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "e2e_n36_cx_verify_and_seed" "${_preason}" "${_prow}" "${_pout}"; then
+    _pauth=1
+  fi
+  e2e_assert_eq "plant_${_pname}_authentic_catch" "${_pauth}" "1" --cx "${_pcx}" --gate "${_pgate}"
 done
 
 # ---------------------------------------------------------------------------

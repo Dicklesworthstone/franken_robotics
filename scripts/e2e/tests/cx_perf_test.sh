@@ -81,7 +81,7 @@ for tok in (
         raise SystemExit(f"missing {tok!r} in dry-run output:\n{out}")
 PY
 
-# 3. Verify isolated early-exit `--verify-plants` arms precede Step 1, check literal e2e_plant "<name>", and exit 0
+# 3. Verify isolated early-exit `--verify-plants` arms precede Step 1, check literal e2e_plant "<name>", and require diagnostic proof
 check "verify_plants_arms_isolated" python3 -B - "${E2E_SCRIPT}" <<'PY'
 import pathlib, sys
 text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
@@ -89,8 +89,10 @@ plant_pos = text.find('_run_plant_arm()')
 step1_pos = text.find('e2e_step "catalogue-tests"')
 assert plant_pos != -1 and step1_pos != -1 and plant_pos < step1_pos, "plant arms must precede Step 1"
 arm = text[plant_pos:step1_pos]
-assert 'e2e_assert_eq "${_pname}:registry_check_exit"' in arm, "plant assert must carry active plant name"
-assert 'exit 0' in arm, "plant arm must exit 0 cleanly for _e2e_finish"
+assert 'e2e_assert_eq "${_pname}:registry_check_rejected"' in arm, "plant assert must carry active plant name"
+assert '_plant_output_proves_catch' in arm, "plant arm must require libtest failure + specific diagnostic"
+assert 'harness_driver_execution_error' in arm, "plant arm must fail closed on launch/build/unrelated errors"
+assert 'exit 0' in arm and 'exit 2' in arm, "plant arm must exit 0 on authentic catch and 2 on harness error"
 for p in ("drop-plant", "private-field", "digit-changed", "missing-due-test"):
     assert f'e2e_plant "{p}"' in arm, f"missing literal e2e_plant \"{p}\" in early-exit arms"
 PY
@@ -102,6 +104,34 @@ check "source_kv_field_helper" /bin/bash -c "
   val=\"\$(_kv_field 'PERF_CX_SUMMARY rows=10 landed=2 not_yet=8' 'rows')\"
   test \"\${val}\" = '10'
 "
+
+# 4b. Verify _plant_output_proves_catch refuses exit 127, compile errors, unrelated panics, earlier lookup panic, and exit 0
+test_plant_catch_proof() (
+  set -euo pipefail
+  target="$1"
+  # shellcheck source=scripts/e2e/cx_perf.sh
+  source "${target}"
+  tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/n36-plant-proof.XXXXXX")"
+  f_empty="${tmp_dir}/empty.out"
+  f_compile="${tmp_dir}/compile.out"
+  f_unrelated="${tmp_dir}/unrelated.out"
+  f_early_panic="${tmp_dir}/early_panic.out"
+  f_auth="${tmp_dir}/auth.out"
+  : > "${f_empty}"
+  printf 'error[E0425]: cannot find value\n' > "${f_compile}"
+  printf 'test coverage_table ... FAILED\nNC-0544 unrelated failure\n' > "${f_unrelated}"
+  printf 'test e2e_n36_cx_verify_and_seed ... FAILED\nordering_known_answer must exist before removing it\n' > "${f_early_panic}"
+  printf 'test e2e_n36_cx_verify_and_seed ... FAILED\nmissing due test(s): ["ordering_known_answer"]\n' > "${f_auth}"
+
+  if _plant_output_proves_catch 127 "e2e_n36_cx_verify_and_seed" "missing due test(s):" "ordering_known_answer" "${f_empty}"; then exit 1; fi
+  if _plant_output_proves_catch 101 "e2e_n36_cx_verify_and_seed" "missing due test(s):" "ordering_known_answer" "${f_compile}"; then exit 1; fi
+  if _plant_output_proves_catch 101 "e2e_n36_cx_verify_and_seed" "missing due test(s):" "ordering_known_answer" "${f_unrelated}"; then exit 1; fi
+  if _plant_output_proves_catch 101 "e2e_n36_cx_verify_and_seed" "missing due test(s):" "ordering_known_answer" "${f_early_panic}"; then exit 1; fi
+  if _plant_output_proves_catch 0 "e2e_n36_cx_verify_and_seed" "missing due test(s):" "ordering_known_answer" "${f_auth}"; then exit 1; fi
+  _plant_output_proves_catch 101 "e2e_n36_cx_verify_and_seed" "missing due test(s):" "ordering_known_answer" "${f_auth}"
+)
+# shellcheck disable=SC2031
+check "plant_catch_proves_authentic_libtest_diagnostic" test_plant_catch_proof "${E2E_SCRIPT}"
 
 # 5. Registry structural check: CX-374..CX-383 schema, plants, gates, kill gate, beads, MD parity
 check "n36_cx_catalogue_and_printout" python3 -B - "${CX_TOML}" "${CX_MD}" "${GATES_TOML}" "${IDMAP_JSON}" <<'PY'

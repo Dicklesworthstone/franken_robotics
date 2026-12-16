@@ -28,10 +28,13 @@ if [[ $dry != 1 ]]; then
 fi
 
 e2e_step laws "Recompute conventions from the host frame, inertia, connection and docking laws"
-e2e_cmd --name laws -- "${suite[@]}" g0_laws -- cx_registry_conventions cx_conventions cx_controls_have
+e2e_tier g0_laws cx_registry_conventions
 if [[ $dry != 1 ]]; then
     e2e_assert_eq laws "$E2E_LAST_EXIT" 0
     [[ $E2E_LAST_EXIT == 0 ]] || exit 1
+    e2e_assert_file host-receipt "$E2E_LAST_RECEIPT"
+    e2e_assert_eq selected "$(e2e_get --file "$E2E_LAST_RECEIPT" /entries/0/id)" law:cx_conventions@host
+    e2e_assert_eq outcome "$(e2e_get --file "$E2E_LAST_RECEIPT" /entries/0/outcome)" pass
 fi
 
 e2e_step chapter "Check the eight entries and plant five defects on private copies"
@@ -46,7 +49,12 @@ if [[ $dry != 1 ]]; then
             e2e_assert_eq "$name rejected by chapter" "$count" 0
             exit 1
         fi
-        e2e_assert_eq "$name caught" "$count" 1
+        if [[ $count != 1 ]]; then
+            e2e_assert_eq "$name must be rejected exactly once" "$count" 1
+            exit 1
+        fi
+        _e2e_emit_assert "$name" negative-control pass --caught true --gate GATE-GAUNT-01 \
+            --observed "$count" --expected 1
     done
     for id in CX-098 CX-099 CX-100 CX-101 CX-102 CX-103 CX-104 CX-105 KA-194 KA-204; do
         row="$(awk -v id=" $id " '/CONVENTIONS_(ROW|KA) / && index($0,id) {print substr($0,index($0,"CONVENTIONS_"))}' "$E2E_LAST_STDOUT")"

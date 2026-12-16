@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use frob_conformance::alloc::{AllocationLedger, BlockStatus};
 use frob_conformance::controls::{CONTROLS_PATH, ControlReason, check_registry, load_and_validate};
 use frob_conformance::counterexamples::{
     CxValidationOptions, PLAN_TIME_CX_CHAPTERS, PLAN_TIME_CX_COUNT,
@@ -1266,6 +1267,14 @@ fn pilot_entry_agrees_with_register() {
         .expect("workspace root")
         .to_path_buf();
     let real_reg = load_register(&real_root).expect("load live pilots.toml");
+    // The one-row copy omits every other chapter, so validate it against the live ledger
+    // with filled and closed blocks downgraded to reserved (N39-CX fills CX-401..CX-427).
+    let mut allocations = AllocationLedger::load(&real_root).expect("load live allocations.toml");
+    for block in &mut allocations.blocks {
+        if matches!(block.status, BlockStatus::Filled | BlockStatus::Closed) {
+            block.status = BlockStatus::Reserved;
+        }
+    }
     let pt06_orig = real_reg
         .get("PILOT-PT-06")
         .expect("PILOT-PT-06 present in live register")
@@ -1308,7 +1317,10 @@ plant = "N25-CX:cx-384"
     }
     let errs_reg = validate(
         &cxs,
-        &CxValidationOptions::with_pilots(&real_root, &reg_registered),
+        &CxValidationOptions {
+            allocations: Some(&allocations),
+            ..CxValidationOptions::with_pilots(&real_root, &reg_registered)
+        },
     )
     .expect_err("registered pilot + rerun=true must fail");
     assert!(
@@ -1323,7 +1335,10 @@ plant = "N25-CX:cx-384"
     // 2. Record is `reproduced` + matching `rerun_receipt` -> loads cleanly.
     let rep_ok = validate(
         &cxs,
-        &CxValidationOptions::with_pilots(&real_root, &real_reg),
+        &CxValidationOptions {
+            allocations: Some(&allocations),
+            ..CxValidationOptions::with_pilots(&real_root, &real_reg)
+        },
     )
     .expect("reproduced pilot + matching receipt must load");
     assert_eq!(rep_ok.runnable, vec!["CX-384".to_owned()]);
@@ -1340,7 +1355,10 @@ plant = "N25-CX:cx-384"
     }
     let errs_diff = validate(
         &cxs,
-        &CxValidationOptions::with_pilots(&real_root, &reg_differs),
+        &CxValidationOptions {
+            allocations: Some(&allocations),
+            ..CxValidationOptions::with_pilots(&real_root, &reg_differs)
+        },
     )
     .expect_err("differs pilot + rerun=true must fail");
     assert!(

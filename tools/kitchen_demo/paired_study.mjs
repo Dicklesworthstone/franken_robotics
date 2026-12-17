@@ -58,6 +58,12 @@ export function validatePlan(plan) {
   need(Array.isArray(secondary) && secondary.every(s => s.metric in METRICS && typeof s.definition === 'string'),
     'secondary metrics');
   need(typeof exclusion?.rule === 'string' && exclusion.rule.length > 20, 'exclusion rule');
+  const minimum = exclusion.minimum_included_per_hazard;
+  need(Number.isSafeInteger(minimum) && minimum >= (physics === 'world' || plan.factors ? 3 : 10) &&
+    minimum <= seeds.pairs, 'exclusion.minimum_included_per_hazard');
+  need(contrasts.some(([a, b]) => a === 'apply' && b === 'observe') &&
+    (primary.contrast ?? 'apply_minus_observe') === 'apply_minus_observe', 'primary contrast must be apply_minus_observe');
+  need(new Set(planMetrics(plan)).size === 1 + secondary.length, 'distinct primary and secondary metrics');
   need(Number.isInteger(statistics?.bootstrap?.resamples) && statistics.bootstrap.resamples >= 1000 &&
     finite(statistics.bootstrap.level) && statistics.bootstrap.level > 0 && statistics.bootstrap.level < 1 &&
     Number.isInteger(statistics.bootstrap.seed) && finite(statistics.tie_tolerance) && statistics.tie_tolerance >= 0,
@@ -343,13 +349,13 @@ export function pairRow({hazard, seed, index, arms, factor}, plan) {
   return {hazard, seed, index, ...(factor && {factor}), status: 'included', arms, differences};
 }
 
-/** Per-hazard (and per factor level) paired statistics of every planned contrast and metric. */
-export function summarize(rows, plan, key = r => r.hazard) {
-  const groups = new Map();
+/** Project the whole registered schedule, including groups with no observations. Missing seeds
+ * contribute neither zero differences nor exclusions. Preserve the order of the bootstrap inputs. */
+export function summarize(rows, plan) {
+  const groups = new Map(plan.hazards.map(h => [h, []]));
   for (const row of rows) {
-    const k = key(row);
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(row);
+    check(groups.has(row.hazard), 'unplanned hazard ' + row.hazard);
+    groups.get(row.hazard).push(row);
   }
   const out = {};
   for (const [k, group] of groups) {
@@ -363,15 +369,28 @@ export function summarize(rows, plan, key = r => r.hazard) {
       }
       contrasts[name] = cell;
     }
-    out[k] = {pairs: group.length, included: included.length, excluded: group.length - included.length, contrasts};
+    const seeds = group.map(r => r.seed).sort((a, b) => a - b);
+    const {first, pairs} = plan.seeds;
+    check(seeds.every((s, i) => Number.isInteger(s) && s >= first && s < first + pairs && s !== seeds[i - 1]),
+      k + ' duplicate or unplanned seed');
+    let next = first;
+    for (const seed of seeds) {
+      if (seed !== next) break;
+      next++;
+    }
+    const excluded = group.filter(r => r.status === 'excluded').map(r => r.seed).sort((a, b) => a - b);
+    const unmeasured = Object.fromEntries(planMetrics(plan).map(m => [m, included
+      .filter(r => !finite(r.differences.apply_minus_observe[m])).map(r => r.seed).sort((a, b) => a - b)]));
+    out[k] = {pairs: group.length, included: included.length, excluded: excluded.length, contrasts,
+      coverage: {scheduled: pairs, first_seed: first, missing: pairs - seeds.length,
+        first_missing: next < first + pairs ? next : null, excluded_seeds: excluded, unmeasured}};
   }
   return out;
 }
 
-/** The plan's falsifier: at the declared size, no hazard and metric of the primary contrast (apply minus observe) has
- * an interval excluding zero. The other contrast is the negative control: it calibrates the metrics' range, so its
- * cells are listed under `calibration` and never count as an effect of applying BADAS. */
-export function falsifier(summary, plan, minimumN = 10) {
+/** Check the arithmetic of old reports before replacing their subset verdict in memory. */
+function historicalFalsifier(summary, plan) {
+  const minimumN = 10;
   const primary = plan.primary.contrast ?? plan.contrasts[0].join('_minus_');
   const cells = [];
   for (const [group, s] of Object.entries(summary)) {
@@ -392,6 +411,50 @@ export function falsifier(summary, plan, minimumN = 10) {
     verdict: !allSized ? 'not evaluated: fewer than ' + minimumN + ' included pairs in a group'
       : detected.length ? 'effect detected in ' + detected.length + ' of ' + sized.length + ' cells'
         : 'no detectable effect at this scale'};
+}
+
+/** The interval rule covers all five apply-minus-observe metrics. Only the primary metric is
+ * confirmatory. Controls calibrate the range and never enter that decision. */
+export function falsifier(summary, plan, runner) {
+  validatePlan(plan);
+  check(runner === undefined || (runner && typeof runner === 'object' && !Array.isArray(runner)),
+    'the registered plan alone sets the minimum');
+  const minimum = plan.exclusion.minimum_included_per_hazard, contrast = 'apply_minus_observe';
+  const groups = {}, descriptive = [], calibration = [], metrics = planMetrics(plan), seen = [];
+  let first = null;
+  for (const hazard of plan.hazards) {
+    const s = summary[hazard], c = s?.coverage;
+    if (s?.pairs) seen.push(hazard);
+    const cells = s?.contrasts[contrast];
+    const usable = Object.fromEntries(metrics.map(m => [m, cells?.[m]?.n ?? 0]));
+    const short = metrics.find(m => usable[m] < minimum || !cells[m].ci);
+    const accounted = c && c.scheduled === plan.seeds.pairs && c.first_seed === plan.seeds.first &&
+      c.missing === 0 && s.pairs === plan.seeds.pairs;
+    const status = !s?.pairs ? 'absent' : !accounted ? 'interrupted' : !s.included ? 'all-excluded' :
+      short ? 'undersized' : 'complete';
+    groups[hazard] = {status, scheduled: plan.seeds.pairs, seen: s?.pairs ?? 0, included: s?.included ?? 0,
+      excluded: s?.excluded ?? 0, missing: c?.missing ?? plan.seeds.pairs, usable};
+    if (!first && status !== 'complete') {
+      const seed = c?.first_missing ?? c?.unmeasured[short]?.[0] ?? c?.excluded_seeds[0] ?? plan.seeds.first;
+      first = {hazard, seed, metric: short ?? plan.primary.metric, status};
+    }
+    for (const [name, observations] of Object.entries(s?.contrasts ?? {})) {
+      for (const [metric, st] of Object.entries(observations)) {
+        if (st.n < minimum || !st.ci || (st.ci[0] <= 0 && st.ci[1] >= 0)) continue;
+        const list = name === contrast ? descriptive : calibration;
+        list.push({group: hazard, contrast: name, metric, n: st.n, mean: st.mean, ci: st.ci});
+      }
+    }
+  }
+  const reason = first?.status ?? (runner?.stopped ? 'stopped replication' :
+    plan.factors ? 'factor comparison required' : plan.physics === 'world' ? 'descriptive world check' :
+      runner && !runner.replication ? 'legacy replication unknown' : null);
+  const detected = reason ? [] : descriptive.filter(d => d.metric === plan.primary.metric);
+  const verdict = reason ? 'not evaluated: ' + reason : detected.length ? 'primary interval excludes zero' :
+    descriptive.length ? 'only descriptive secondary intervals exclude zero' : 'no detectable effect at this scale';
+  return {scope: reason ? 'descriptive' : 'study', minimum_n: minimum, contrast, primary_metric: plan.primary.metric,
+    required_groups: plan.hazards, seen_groups: seen, groups, first_ineligible: first, every_group_sized: !first,
+    detected, descriptive, calibration, verdict};
 }
 
 export const PLANAR_ENGINE = 'rust-wasm-delassus-frob-lie';
@@ -444,6 +507,7 @@ function validateRunner(runner, plan, key) {
     same(inputs, studyInputs(plan.physics, params), key + ' runner.inputs');
   }
   validateBatch(plan, {first: runner.first_seed, pairs: runner.pairs, hazards: runner.hazards, robot: runner.robot});
+  check(runner.stopped === undefined || typeof runner.stopped === 'boolean', key + ' runner.stopped');
   if (runner.batches !== undefined) {
     check(Array.isArray(runner.batches) && runner.batches.length, key + ' runner.batches');
     for (const [i, batch] of runner.batches.entries()) {
@@ -451,6 +515,7 @@ function validateRunner(runner, plan, key) {
       same(conditions(batch), conditions(runner), field);
       validateRunner(batch, plan, field);
     }
+    check(Boolean(runner.stopped) === runner.batches.some(b => b.stopped), key + ' inconsistent stopped replication');
   }
 }
 
@@ -486,13 +551,13 @@ export function mergeReports(reports, readEpisode) {
   const summary = summarize(pairs, plan), starts = reports.map(r => r.runner.started), ends = reports.map(r => r.runner.finished);
   const status = !readEpisode ? 'summary-only' : legacy ? 'legacy-insufficient-provenance' :
     checked ? 'episodes-verified' : 'no-included-episodes';
+  const runner = {...batches[0], started: starts.sort()[0], finished: ends.sort().at(-1),
+    hazards: plan.hazards.filter(h => pairs.some(p => p.hazard === h)), first_seed: Math.min(...pairs.map(p => p.seed)),
+    pairs: new Set(pairs.map(p => p.seed)).size, batches, stopped: batches.some(b => b.stopped)};
   return validateReport({schema: REPORT_SCHEMA, reality: 'no-claim', physics: first.physics, speed: first.speed,
     plan: {...first.plan, path: reports.map(r => r.plan.path).sort()[0]},
     verification: {status, checked, verified: legacy ? 0 : checked, ...(legacy && {limitation: 'missing replication and capture inputs'})},
-    runner: {...batches[0], started: starts.sort()[0], finished: ends.sort().at(-1),
-    hazards: plan.hazards.filter(h => pairs.some(p => p.hazard === h)), first_seed: Math.min(...pairs.map(p => p.seed)),
-    pairs: new Set(pairs.map(p => p.seed)).size, batches},
-  pairs, exclusions, summary, falsifier: falsifier(summary, plan)});
+    runner, pairs, exclusions, summary, falsifier: falsifier(summary, plan, runner)});
 }
 
 /** A factor level against the default level of the same plan, seed by seed and arm by arm: the level's metric minus
@@ -601,7 +666,20 @@ export function validateReport(report, readEpisode) {
   // Merges consume the stored differences. Reproduce those and all deterministic
   // statistics before trusting any of the supplied results.
   const summary = summarize(report.pairs, plan);
+  const decision = falsifier(summary, plan, runner ?? {});
+  if (!runner?.replication && report.falsifier && !Object.hasOwn(report.falsifier, 'scope')) {
+    // Old reports stored only observed groups. Validate the original arithmetic and verdict
+    // without allowing them to stand in for the registered decision.
+    const old = {};
+    for (const {hazard} of report.pairs) {
+      const {coverage: _coverage, ...stats} = summary[hazard];
+      old[hazard] = stats;
+    }
+    same(report.summary, old, 'historical summary');
+    same(report.falsifier, historicalFalsifier(old, plan), 'historical falsifier');
+    return {...report, summary, falsifier: decision, verification: {status: 'summary-only', limitation: 'legacy replication unknown'}};
+  }
   check(canonical(report.summary) === canonical(summary), 'summary differs from paired observations');
-  check(canonical(report.falsifier) === canonical(falsifier(summary, plan)), 'inconsistent falsifier verdict');
+  check(canonical(report.falsifier) === canonical(decision), 'inconsistent falsifier verdict');
   return report;
 }

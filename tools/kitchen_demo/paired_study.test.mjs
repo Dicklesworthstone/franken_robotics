@@ -98,8 +98,8 @@ test('an episode digest ignores the wall clock and latency but nothing physical'
   assert.notEqual(episodeDigest({...episode, predictions: [{frame: 16, risk: 0.1000001, latencyMs: 40}]}), episodeDigest(episode));
 });
 
-function captureBatch(seed = 1, physics = 'planar', replication = 'study-A', page = 'c') {
-  const protocol = {...plan, physics, horizon: {...plan.horizon, windows: 2},
+function captureBatch(seed = 1, physics = 'planar', replication = 'study-A', page = 'c', schedule = plan) {
+  const protocol = {...schedule, physics, horizon: {...schedule.horizon, windows: 2, sim_s: 4},
     statistics: {...plan.statistics, bootstrap: {...plan.statistics.bootstrap, resamples: 1000}}};
   const runner = {url: 'http://localhost/kitchen/', page_sha256: page.repeat(64), robot: plan.robot, params: {}, factor: null,
     inputs: studyInputs(physics, {}), replication, started: '2026-01-02T00:00:00Z', finished: '2026-01-02T01:00:00Z',
@@ -237,7 +237,7 @@ test('disjoint splits bind one predeclared attempt independent of order and rech
 });
 
 test('merge CLI checks each raw file before publishing and diagnoses the first changed field', {timeout: 45000}, () => {
-  const root = mkdtempSync(join(tmpdir(), 'paired-study-'));
+  const root = mkdtempSync(join(process.env.BIG_SCRATCH || tmpdir(), 'paired-study-'));
   const cli = fileURLToPath(new URL('./evaluate_camera_policy.mjs', import.meta.url));
   const batches = [captureBatch(1), captureBatch(2)];
   const run = (name, change, expected) => {
@@ -281,6 +281,47 @@ test('merge CLI checks each raw file before publishing and diagnoses the first c
   run('replication', b => b.episodes.apply.capture.replication = 'restart', /none\/1\/apply.*capture.replication/);
 });
 
+test('merge CLI gives one-shot and shuffled splits the same scope and propagates a stopped batch', {timeout: 20000}, () => {
+  const dir = mkdtempSync(join(process.env.BIG_SCRATCH || tmpdir(), 'scope-'));
+  const cli = fileURLToPath(new URL('./evaluate_camera_policy.mjs', import.meta.url));
+  const schedule = {...plan, hazards: ['none'], seeds: {...plan.seeds, pairs: 10}};
+  const parts = Array.from({length: 10}, (_, i) => captureBatch(i + 1, 'planar', 'test', 'a', schedule).report);
+  const one = structuredClone(parts[0]);
+  one.runner.pairs = 10;
+  one.pairs = parts.map((r, index) => ({...r.pairs[0], index}));
+  one.summary = summarize(one.pairs, one.plan.plan);
+  one.falsifier = falsifier(one.summary, one.plan.plan, one.runner);
+  const run = (name, reports) => {
+    const out = join(dir, name + '.json');
+    const args = reports.flatMap((r, i) => {
+      const path = join(dir, name + '-' + i + '.json');
+      writeFileSync(path, JSON.stringify(r), {flag: 'wx'});
+      return ['--merge', path];
+    });
+    const result = spawnSync(process.execPath, [cli, ...args, '--out', out], {encoding: 'utf8', timeout: 5000});
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    const saved = JSON.parse(readFileSync(out, 'utf8'));
+    assert.deepEqual(saved.falsifier, JSON.parse(result.stdout).falsifier);
+    assert.equal(JSON.parse(result.stderr).plan_sha256, saved.plan.sha256);
+    return saved;
+  };
+  const full = run('one', [one]), shuffled = [3, 9, 6, 0, 7, 1, 4, 8, 5, 2].map(i => parts[i]);
+  assert.equal(full.falsifier.scope, 'study');
+  assert.equal(full.falsifier.verdict, 'no detectable effect at this scale');
+  assert.equal(full.falsifier.groups.none.usable.min_clearance_m, 10);
+  const split = run('split', shuffled);
+  assert.deepEqual(split.summary, full.summary);
+  assert.deepEqual(split.falsifier, full.falsifier);
+  shuffled[1].runner.stopped = true;
+  const stopped = run('stop', shuffled);
+  assert.equal(stopped.runner.stopped, true);
+  assert.equal(stopped.falsifier.scope, 'descriptive');
+  assert.match(stopped.falsifier.verdict, /stopped replication/);
+  stopped.runner.stopped = false;
+  assert.throws(() => validateReport(stopped), /inconsistent stopped replication/);
+});
+
 function armResult(seed, metrics) {
   return {seed, firstClipSha256: 'a'.repeat(64), digest: 'b'.repeat(64), metrics};
 }
@@ -304,7 +345,7 @@ function syntheticReport(n, effect) {
     summary, falsifier: falsifier(summary, plan)};
 }
 
-test('the report schema accepts a complete study and rejects each missing part', () => {
+test('the report schema keeps a positive local estimate descriptive and rejects missing parts', () => {
   const report = syntheticReport(10, 0.02);
   validateReport(report);
   assert.equal(report.summary.none.included, 10);
@@ -313,7 +354,12 @@ test('the report schema accepts a complete study and rejects each missing part',
   assert.equal(cell.sign.positive, 10);
   assert.equal(cell.sign.p, 2 / 1024);
   assert.equal(cell.ci_contains_zero, false);
-  assert.match(report.falsifier.verdict, /effect detected/);
+  assert.equal(report.falsifier.scope, 'descriptive');
+  assert.equal(report.falsifier.descriptive.length, 5);
+  assert.deepEqual(report.falsifier.detected, []);
+  assert.equal(report.summary.wet_floor.contrasts.apply_minus_observe.min_clearance_m.mean, null);
+  assert.equal(report.summary.wet_floor.contrasts.apply_minus_observe.min_clearance_m.ci, null);
+  assert.equal(report.falsifier.groups.wet_floor.status, 'absent');
   const bad = [
     r => ({...r, reality: 'measured'}), r => ({...r, speed: ''}),
     r => ({...r, plan: {...r.plan, sha256: '0'.repeat(64)}}), r => ({...r, exclusions: []}),
@@ -343,6 +389,9 @@ test('reports and merges reject stale contrasts, invented exclusions and changed
     r => r.summary.none.contrasts.apply_minus_observe.min_clearance_m.ci = [77, 88],
     r => r.summary.none.contrasts.apply_minus_observe.goal_progress_m.sign.p = .75,
     r => r.summary.none.included++,
+    r => r.summary.wet_floor = undefined,
+    r => r.falsifier.scope = 'study',
+    r => r.falsifier.groups.speedrack_aisle = undefined,
     r => r.summary = {},
     r => r.falsifier.verdict = 'no detectable effect at this scale',
   ]) {
@@ -353,26 +402,88 @@ test('reports and merges reject stale contrasts, invented exclusions and changed
   }
 });
 
-test('the falsifier reports no detectable effect only when every sized interval contains zero', () => {
+test('the falsifier reports no detectable effect only when every registered interval contains zero', () => {
+  const single = {...plan, hazards: ['none'], seeds: {...plan.seeds, pairs: 11}};
   const none = syntheticReport(10, 0);
   // Applying BADAS changes nothing while the negative control moves every metric: that is no effect of BADAS.
-  const f = falsifier(none.summary, plan);
+  const assess = rows => falsifier(summarize(rows, single), single);
+  const f = assess(none.pairs);
+  assert.equal(f.scope, 'study');
+  assert.equal(none.falsifier.scope, 'descriptive');
   assert.equal(f.contrast, 'apply_minus_observe');
   assert.equal(f.verdict, 'no detectable effect at this scale');
   assert.deepEqual(f.detected, []);
   assert.equal(f.calibration.length, 1 + plan.secondary.length);
   assert(f.calibration.every(c => c.contrast === 'control_minus_observe'));
   // With an effect, only the apply contrast's cells are counted.
-  const effect = falsifier(syntheticReport(10, 0.02).summary, plan);
-  assert.equal(effect.verdict, 'effect detected in 5 of 5 cells');
+  const effect = assess(syntheticReport(10, 0.02).pairs);
+  assert.equal(effect.verdict, 'primary interval excludes zero');
+  assert.equal(effect.descriptive.length, 5);
+  assert.deepEqual(effect.detected.map(d => d.metric), ['min_clearance_m']);
   assert(effect.detected.every(c => c.contrast === 'apply_minus_observe'));
+  const secondary = structuredClone(none.pairs);
+  for (const r of secondary.slice(0, 10)) r.differences.apply_minus_observe.goal_progress_m = .2;
+  assert.match(assess(secondary).verdict, /only descriptive secondary/);
+  assert.deepEqual(assess(secondary).detected, []);
+  const endpoint = structuredClone(none.pairs);
+  endpoint[0].differences.apply_minus_observe.min_clearance_m = 1;
+  const touching = summarize(endpoint, single);
+  assert.equal(touching.none.contrasts.apply_minus_observe.min_clearance_m.ci[0], 0);
+  assert.equal(falsifier(touching, single).verdict, 'no detectable effect at this scale');
   assert.match(falsifier(syntheticReport(4, 0.02).summary, plan).verdict, /not evaluated/);
   assert.match(falsifier({}, plan).verdict, /not evaluated/);
   none.pairs[0].differences.apply_minus_observe.min_clearance_m = null;
-  const partial = summarize(none.pairs, plan);
+  const partial = summarize(none.pairs, single);
   assert.equal(partial.none.included, 10);
   assert.equal(partial.none.contrasts.apply_minus_observe.min_clearance_m.n, 9);
-  assert.match(falsifier(partial, plan).verdict, /not evaluated/);
+  assert.match(falsifier(partial, single).verdict, /not evaluated/);
+  assert.deepEqual(falsifier(partial, single).first_ineligible,
+    {hazard: 'none', seed: 1, metric: 'min_clearance_m', status: 'undersized'});
+});
+
+test('every proper hazard subset, a dropped seed, a stopped replication and short cells withhold the decision', () => {
+  const assess = (rows, p = plan, runner) => falsifier(summarize(rows, p), p, runner);
+  const group = (hazard, n, delta = 0) => {
+    const rows = syntheticReport(n, delta).pairs.slice(0, n).map(r => ({...r, hazard}));
+    for (let seed = n + 1; seed <= 16; seed++) rows.push({hazard, seed, status: 'excluded'});
+    return rows;
+  };
+  const rows = plan.hazards.flatMap(h => group(h, 10));
+  for (let mask = 0; mask < 7; mask++) {
+    const subset = rows.filter(r => mask & (1 << plan.hazards.indexOf(r.hazard)));
+    const d = assess(subset);
+    assert.equal(d.scope, 'descriptive');
+    assert.equal(d.first_ineligible.status, 'absent');
+    assert.equal(d.every_group_sized, false);
+  }
+  assert.equal(assess(rows).verdict, 'no detectable effect at this scale');
+  assert.equal(assess(plan.hazards.flatMap(h => group(h, 10, .02))).detected.length, 3);
+  assert.match(assess(rows, plan, {stopped: true, replication: 'A'}).verdict, /stopped/);
+  assert.match(assess(rows, plan, {}).verdict, /legacy/);
+  assert.equal(assess(rows.slice(0, -1)).first_ineligible.seed, 16);
+  const short = assess([...group('none', 9), ...rows.slice(16)]);
+  assert.equal(short.groups.none.usable.min_clearance_m, 9);
+  assert.equal(short.first_ineligible.status, 'undersized');
+  assert.equal(assess([...group('none', 0), ...rows.slice(16)]).groups.none.status, 'all-excluded');
+  const strict = assess(rows, {...plan, exclusion: {...plan.exclusion, minimum_included_per_hazard: 16}});
+  assert.equal(strict.minimum_n, 16);
+  assert.equal(strict.every_group_sized, false);
+  for (const n of [undefined, 0, 3, 9, 10.5, 17, '10']) {
+    assert.throws(() => validatePlan({...plan, exclusion: {...plan.exclusion, minimum_included_per_hazard: n}}), /minimum/);
+  }
+  assert.throws(() => falsifier({}, plan, 3), /minimum/);
+  assert.throws(() => validatePlan({...plan, primary: {...plan.primary, contrast: 'control_minus_observe'}}), /contrast/);
+});
+
+test('a complete three-pair world check remains descriptive', async () => {
+  const world = JSON.parse(await readFile(new URL('./paired_study_world_plan.json', import.meta.url), 'utf8'));
+  const rows = world.hazards.flatMap(hazard => syntheticReport(3, .02).pairs.slice(0, 3).map(p => ({...p, hazard})));
+  const result = falsifier(summarize(rows, world), world);
+  assert.equal(result.minimum_n, 3);
+  assert.equal(result.every_group_sized, true);
+  assert.equal(result.scope, 'descriptive');
+  assert.match(result.verdict, /world check/);
+  assert.deepEqual(result.detected, []);
 });
 
 test('batches of one study merge into the report a single run would give', () => {

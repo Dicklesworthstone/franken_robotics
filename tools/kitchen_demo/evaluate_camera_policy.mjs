@@ -387,7 +387,7 @@ async function study(context, plan, planPath) {
     return {schema: REPORT_SCHEMA, reality: 'no-claim', speed: speedProvenance(pageParams),
       physics: physicsSection(plan.physics, values.robot), plan: {path: planPath, sha256: hash, plan},
       runner: {...runner, started, finished: new Date().toISOString()},
-      pairs: rows, exclusions, summary, falsifier: falsifier(summary, plan)};
+      pairs: rows, exclusions, summary, falsifier: falsifier(summary, plan, runner)};
   };
   // Pairs run `--concurrency` at a time (each in its own page, arms in order); lockstep episodes do not depend on it.
   const queue = hazards.flatMap(hazard => Array.from({length: pairs}, (_, index) => ({hazard, index, seed: first + index})));
@@ -423,7 +423,15 @@ async function study(context, plan, planPath) {
   }
   const concurrency = Number(values.concurrency);
   assert(Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 4, 'Choose 1 to 4 concurrent pairs');
-  await Promise.all(Array.from({length: concurrency}, worker));
+  try {
+    await Promise.all(Array.from({length: concurrency}, worker));
+  } catch (error) {
+    // Keep an interrupted attempt identifiable even if another batch later supplies its missing seeds.
+    runner.stopped = true;
+    queue.length = 0;
+    if (rows.length) writeJson(values.out, report());
+    throw error;
+  }
   exclusions.sort((a, b) => order.get(a.hazard + '/' + a.seed) - order.get(b.hazard + '/' + b.seed));
   const final = validateReport(report());
   writeJson(values.out, final);

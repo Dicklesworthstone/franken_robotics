@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {parseArgs} from 'node:util';
-import {factorEffect, validateReport} from './paired_study.mjs';
+import {factorEffect, planMetrics, validateReport} from './paired_study.mjs';
 
 export const SWEEP_SCHEMA = 'frob.kitchen.paired-study-sweep/1';
 
@@ -18,9 +18,8 @@ export function matchesBase(base, report) {
   const rows = [];
   for (const pair of report.pairs.filter(p => p.status === 'included')) {
     const b = index.get(pair.hazard + '/' + pair.seed);
-    if (!b) continue;
-    for (const arm of Object.keys(pair.arms)) {
-      if (!b.arms[arm]) continue;
+    for (const arm of report.plan.plan.arms) {
+      if (!b?.arms[arm]) return {compared: rows.length, identical: false, rows};
       rows.push({hazard: pair.hazard, seed: pair.seed, arm, base: b.arms[arm].digest, level: pair.arms[arm].digest,
         identical: b.arms[arm].digest === pair.arms[arm].digest});
     }
@@ -29,26 +28,39 @@ export function matchesBase(base, report) {
 }
 
 /** The bead's falsifier: no non-default level moves any metric by as much as its interval's width. */
-export function sweepFalsifier(levels) {
-  const moved = [];
+export function sweepFalsifier(levels, plan, stopped) {
+  const moved = [], missing = [], minimum = plan.exclusion.minimum_included_per_hazard;
+  for (const [factor, spec] of Object.entries(plan.factors)) {
+    for (const [name, params] of Object.entries(spec.levels)) {
+      if (Object.keys(params).length && !levels.some(l => l.factor === factor && l.level === name)) {
+        missing.push({factor, level: name});
+      }
+    }
+  }
+  let degenerate = false;
   for (const level of levels) {
+    if (!level.complete) continue;
     for (const [arm, metrics] of Object.entries(level.effect.effects)) {
       for (const [metric, st] of Object.entries(metrics)) {
-        if (!st.ci || st.mean === null) continue;
         const width = st.ci[1] - st.ci[0];
+        if (width === 0 && st.mean === 0) degenerate = true;
         if (Math.abs(st.mean) >= width && Math.abs(st.mean) > 0) moved.push({factor: level.factor, level: level.level, arm, metric,
           mean: st.mean, ci: st.ci});
       }
     }
   }
-  return {moved, verdict: moved.length ? 'some levels move metrics by at least their interval width'
-    : 'these idealisations do not matter at this scale'};
+  const reason = stopped ? 'stopped replication' : levels.some(l => !l.complete) ? 'insufficient common support' :
+    missing.length ? 'missing registered levels' : !moved.length && degenerate ? 'zero change at zero interval width' : null;
+  return {scope: reason ? 'descriptive' : 'factor-sweep', minimum_n: minimum, missing_levels: missing,
+    moved: reason ? [] : moved, verdict: reason ? 'not evaluated: ' + reason :
+      moved.length ? 'some levels move metrics by at least their interval width' : 'these idealisations do not matter at this scale'};
 }
 
 export function sweep(base, defaults, levels) {
   validateReport(base);
   assert(defaults.length && levels.length, 'A sweep needs a default level and a treatment');
   const plan = defaults[0].plan;
+  const protocol = plan.plan;
   const addresses = r => r.pairs.map(p => p.hazard + '/' + p.seed).sort();
   const seeds = addresses(defaults[0]);
   const baseRows = new Map(base.pairs.map(p => [p.hazard + '/' + p.seed, p.status]));
@@ -56,6 +68,7 @@ export function sweep(base, defaults, levels) {
   for (const r of [...defaults, ...levels]) {
     validateReport(r);
     assert(r.runner.factor && !base.runner.factor, 'A sweep requires a base and registered factor levels');
+    assert(protocol.arms.every(arm => base.plan.plan.arms.includes(arm)), 'Base is missing a planned sweep arm');
     assert.equal(r.plan.sha256, plan.sha256, 'Every level must run the same sweep plan');
     assert.deepEqual(addresses(r), seeds, 'Every level must run the same hazard and seed addresses');
     for (const field of ['page_sha256', 'robot', 'replication']) {
@@ -72,6 +85,9 @@ export function sweep(base, defaults, levels) {
     }
   }
   const byFactor = new Map(defaults.map(d => [d.runner.factor.name, d]));
+  assert.equal(byFactor.size, defaults.length, 'Duplicate default level');
+  assert.equal(new Set(levels.map(r => JSON.stringify([r.runner.factor.name, r.runner.factor.level]))).size,
+    levels.length, 'Duplicate treatment level');
   const identity = defaults.map(d => ({factor: d.runner.factor.name, level: d.runner.factor.level, ...matchesBase(base, d)}));
   assert(identity.every(d => d.identical), 'Every default level must repeat the base study bit for bit');
   const out = levels.map(l => {
@@ -80,11 +96,17 @@ export function sweep(base, defaults, levels) {
     const d = byFactor.get(factor.name) ?? defaults.find(x => Object.keys(x.runner.factor.params).length === 0);
     assert(d, 'Each level needs its factor\'s default level');
     assert(Object.keys(factor.params).length, 'A treatment must change a declared parameter');
-    return {factor: factor.name, level: factor.level, params: factor.params, effect: factorEffect(d, l)};
+    const effect = factorEffect(d, l, planMetrics(protocol));
+    const minimum = protocol.exclusion.minimum_included_per_hazard;
+    const complete = seeds.length === protocol.hazards.length * protocol.seeds.pairs &&
+      protocol.hazards.every(h => effect.rows.filter(r => r.hazard === h).length >= minimum) &&
+      protocol.arms.every(arm => planMetrics(protocol).every(m => effect.effects[arm][m].n >= minimum));
+    return {factor: factor.name, level: factor.level, params: factor.params, effect, complete};
   });
   return {schema: SWEEP_SCHEMA, reality: 'no-claim', plan_sha256: plan.sha256, base_plan_sha256: base.plan.sha256,
     verification: {status: 'summary-only', replication: base.runner.replication ?? null},
-    default_matches_base: identity, levels: out, falsifier: sweepFalsifier(out)};
+    default_matches_base: identity, levels: out,
+    falsifier: sweepFalsifier(out, protocol, [base, ...defaults, ...levels].some(r => r.runner.stopped))};
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -95,7 +117,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   writeFileSync(values.out, JSON.stringify(result, null, 1) + '\n');
   console.log(JSON.stringify({out: values.out, verification: result.verification,
     default_matches_base: result.default_matches_base.map(({rows: _rows, ...r}) => r),
-    falsifier: result.falsifier.verdict, levels: result.levels.map(l => ({factor: l.factor, level: l.level, pairs: l.effect.pairs,
+    falsifier: result.falsifier, levels: result.levels.map(l => ({factor: l.factor, level: l.level, complete: l.complete,
+      pairs: l.effect.pairs,
       effects: Object.fromEntries(Object.entries(l.effect.effects).map(([arm, m]) => [arm, Object.fromEntries(
-        Object.entries(m).map(([k, v]) => [k, {mean: v.mean, ci: v.ci, p: v.sign.p}]))]))}))}));
+        Object.entries(m).map(([k, v]) => [k, {n: v.n, mean: v.mean, ci: v.ci, p: v.sign.p}]))]))}))}));
 }

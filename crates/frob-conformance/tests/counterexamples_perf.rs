@@ -699,13 +699,13 @@ fn verify_case_literals(cxs: &Counterexamples) -> Result<(), Vec<String>> {
     // other and with exact 575.7, full equals 842.8, and exact 842.8 / 575.7 rounds to 1.46.
     // Catches every single-occurrence mutation (e.g. changing only the first `575.7` to `557.7`).
     if let Some(r378) = cxs.get("CX-378") {
-        let take_dec = |s: &str| -> Option<&str> {
+        fn take_dec(s: &str) -> Option<&str> {
             let trimmed = s.trim_start();
             let tok = trimmed
                 .split(|c: char| !c.is_ascii_digit() && c != '.')
                 .next()?;
             (!tok.is_empty() && tok.bytes().any(|b| b.is_ascii_digit())).then_some(tok)
-        };
+        }
         let stated_resid_opt = r378
             .case
             .find("residual of ")

@@ -3,7 +3,7 @@ use frob_conformance::{
     compendium::{
         d7::{self, Robustness},
         d8::SplitMix64,
-        rat::{Rat, r, ri},
+        rat::{r, ri},
     },
     tiers::{Budget, Ctx, Entry, Measured, Milestone, Outcome, Site, TableError, Tier, TierTable},
 };

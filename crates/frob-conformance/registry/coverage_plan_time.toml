@@ -898,3 +898,15 @@ column = "ka_rows"
 rows = ["sinew-late-01", "sinew-late-02"]
 bead = "N15-KA"
 note = "Two §15.15 coupled-transmission one-rotor rows (GATE-SINEW-10) await their N38a-40 allocation."
+
+[[change]]
+date = "2026-12-17"
+kind = "row-appended"
+chapter = "Arena"
+column = "ka_rows"
+rows = [
+  "KA-ARENA-W1", "KA-ARENA-W2", "KA-ARENA-A1", "KA-ARENA-A2",
+  "KA-ARENA-I1", "KA-ARENA-I2", "KA-ARENA-E1", "KA-ARENA-E2",
+]
+bead = "N24-KA"
+note = "Eight late Arena known-answer rows (§24.19 to §24.23: wrench slice, task audit, item bank, exposure domains) await their N38a-40 allocation; the 11 plan-time none-stated Arena controls remain owed to N38b-33."

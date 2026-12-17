@@ -9,7 +9,7 @@ tests = [
 # Cart, Sill, and Dock Analytic Constants Known Answer (KA-914)
 
 - **Allocation block:** `KA-914` (`N41-KA`, `§46`, `N41-24`)
-- **Fixture:** `cart-sill-dock` (restates fixture 1 constants of `§24.10` / `KA-602`, `KA-603`, `KA-605`; `same_as = "KA-602"` is set in `N24-KA`'s commit that enters `KA-602` at `M1` so the loader's rule that `same_as` names an existing earlier row holds at every commit)
+- **Fixture:** `cart-sill-dock` (restates fixture 1 constants of `§24.10` / `KA-602`, `KA-603`, `KA-605`; `same_as = "KA-602"` is set by `N24-KA` now that `KA-602` is in `known_answers.toml`; `docs/derivations/fixture-cart-sill-dock/ka-602.md` also lists `KA-914` in its front matter)
 - **Tier / site:** `G0 · host` (determinism class `D0`)
 - **Tolerance:** `printed-digits(4)` — **rule 2 of N38b-27: printed digits**
 - **Label:** `DESIGN`

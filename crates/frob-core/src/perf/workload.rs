@@ -105,10 +105,24 @@ const fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
 
 /// Strictly positive, already-reduced exact rational `num / den` (`num > 0`, `den > 0`,
 /// `gcd(num, den) == 1`). Never silently reduces unreduced inputs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rational {
     num: u64,
     den: u64,
+}
+
+impl Ord for Rational {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let lhs = u128::from(self.num) * u128::from(other.den);
+        let rhs = u128::from(other.num) * u128::from(self.den);
+        lhs.cmp(&rhs)
+    }
+}
+
+impl PartialOrd for Rational {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl Rational {
@@ -1498,5 +1512,26 @@ status = "default"
         ] {
             assert!(Rational::parse(bad).is_err(), "expected error for `{bad}`");
         }
+    }
+
+    #[test]
+    fn rational_ord_is_mathematical_not_lexicographic() {
+        let r_1_500 = Rational::new(1, 500).unwrap();
+        let r_1_3 = Rational::new(1, 3).unwrap();
+        let r_1_2 = Rational::new(1, 2).unwrap();
+        let r_2_3 = Rational::new(2, 3).unwrap();
+        let r_1_1 = Rational::new(1, 1).unwrap();
+        let r_3_2 = Rational::new(3, 2).unwrap();
+        assert!(r_1_500 < r_1_3);
+        assert!(r_1_3 < r_1_2);
+        assert!(r_1_2 < r_2_3);
+        assert!(r_2_3 < r_1_1);
+        assert!(r_1_1 < r_3_2);
+
+        // Overflow-free u128 cross-multiplication near u64::MAX.
+        let near_one_lo = Rational::new(u64::MAX - 2, u64::MAX - 1).unwrap();
+        let near_one_hi = Rational::new(u64::MAX - 1, u64::MAX).unwrap();
+        assert!(near_one_lo < near_one_hi);
+        assert!(near_one_hi < r_1_1);
     }
 }

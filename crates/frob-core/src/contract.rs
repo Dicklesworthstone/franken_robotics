@@ -1284,7 +1284,21 @@ pub mod gate_decl {
                         Some(s)
                     }
                 }
-                None => default_exit.map(str::to_owned),
+                None => match default_exit {
+                    Some(ex) => Some(ex.to_owned()),
+                    None => {
+                        errs.push(GateDeclError::new(
+                            GateDeclErrorKind::Schema,
+                            eline,
+                            ecol,
+                            gid.map(str::to_owned),
+                            format!(
+                                "`decision[{idx}]` requires `exit` (M0..M8) when block-level `decided` is absent"
+                            ),
+                        ));
+                        None
+                    }
+                },
             };
 
             let scope = match take_opt_str(&mut df, "scope", gid, errs) {
@@ -1479,7 +1493,7 @@ pub mod gate_decl {
                 }
             }
 
-            if let (Some(outcome), Some((adr_path, _, _))) = (outcome, adr) {
+            if let (Some(outcome), Some((adr_path, _, _)), Some(exit)) = (outcome, adr, exit) {
                 decisions.push(KillDecision {
                     outcome,
                     adr: adr_path,
@@ -1489,7 +1503,7 @@ pub mod gate_decl {
                     measured,
                     deferred_to: deferred_to.map(|(s, _, _)| s),
                     reason: reason.map(|(s, _, _)| s),
-                    exit: exit.unwrap_or_default(),
+                    exit,
                     scope,
                     reading,
                     line: eline,
@@ -1787,6 +1801,7 @@ pub mod gate_decl {
     }
 
     fn escape_toml_str(s: &str) -> String {
+        use std::fmt::Write as _;
         let mut out = String::with_capacity(s.len() + 2);
         out.push('"');
         for ch in s.chars() {
@@ -1796,6 +1811,9 @@ pub mod gate_decl {
                 '\n' => out.push_str("\\n"),
                 '\r' => out.push_str("\\r"),
                 '\t' => out.push_str("\\t"),
+                c if (c as u32) < 0x20 || c == '\x7f' => {
+                    let _ = write!(out, "\\u{:04x}", c as u32);
+                }
                 c => out.push(c),
             }
         }
@@ -2465,6 +2483,44 @@ bet = "BET-01"
             assert_eq!(ch.form_hash.as_deref(), Some("b3:0123456789abcdef"));
             assert_eq!(ch.strata_fixture.as_deref(), Some("strata-v1"));
             assert_eq!(ch.bet.as_deref(), Some("BET-01"));
+        }
+
+        #[test]
+        fn decision_requires_exit_without_decided_and_escapes_control_chars() {
+            let consumer_missing_exit = r#"
+[[gate]]
+id = "KILL-NOEXIT"
+role = "consumer"
+decision = { outcome = "fired", adr = "docs/adr/totally-wrong-path.md" }
+"#;
+            let err = read_gate_decls_str(consumer_missing_exit, "noexit.toml")
+                .expect_err("decision without exit or decided must fail");
+            assert_eq!(err.kind, GateDeclErrorKind::Schema);
+            assert!(err.message.contains("exit"), "got {}", err.message);
+
+            let decl = GateDecl {
+                id: "KILL-ESC".to_owned(),
+                role: GateRole::Owner,
+                is_kill: true,
+                claim: None,
+                milestone_parts: Vec::new(),
+                threshold_numbers: Vec::new(),
+                threshold_numbers_present: false,
+                trigger: Some("ctrl:\x08\x0c\x01\x7f".to_owned()),
+                fallback: Some("fb".to_owned()),
+                decided: Some("M2".to_owned()),
+                mode: Some(KillMode::Exit),
+                reads: Vec::new(),
+                reread: Vec::new(),
+                decision: Vec::new(),
+                chapter: ChapterFields::default(),
+                line: 1,
+                column: 1,
+            };
+            let rendered = render_gate_decl_toml(&decl);
+            let parsed = read_gate_decls_str(&rendered, "esc.toml")
+                .expect("rendered control characters must be valid TOML");
+            assert_eq!(parsed[0].trigger.as_deref(), Some("ctrl:\x08\x0c\x01\x7f"));
         }
     }
 }

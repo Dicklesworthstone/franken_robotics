@@ -146,68 +146,98 @@ impl ExprDag {
 
     fn canon_visit(
         &self,
-        idx: usize,
+        root_idx: usize,
         memo: &mut BTreeMap<usize, usize>,
         intern: &mut BTreeMap<CanonNode, usize>,
         out: &mut Vec<CanonNode>,
     ) -> usize {
-        if let Some(&cid) = memo.get(&idx) {
-            return cid;
+        let mut stack: Vec<(usize, bool)> = vec![(root_idx, false)];
+        while let Some((idx, expanded)) = stack.pop() {
+            if memo.contains_key(&idx) {
+                continue;
+            }
+            let Some(node) = self.nodes.get(idx) else {
+                memo.insert(idx, 0);
+                continue;
+            };
+            if !expanded {
+                stack.push((idx, true));
+                match node {
+                    ExprNode::Const(_) | ExprNode::Var { .. } => {}
+                    ExprNode::Sum(cs)
+                    | ExprNode::Product(cs)
+                    | ExprNode::Min(cs)
+                    | ExprNode::Max(cs) => {
+                        for c in cs.iter().rev() {
+                            if !memo.contains_key(&c.0) {
+                                stack.push((c.0, false));
+                            }
+                        }
+                    }
+                    ExprNode::Neg(a)
+                    | ExprNode::Pow(a, _)
+                    | ExprNode::Sqrt(a)
+                    | ExprNode::Abs(a) => {
+                        if !memo.contains_key(&a.0) {
+                            stack.push((a.0, false));
+                        }
+                    }
+                    ExprNode::Quotient(a, b) => {
+                        if !memo.contains_key(&b.0) {
+                            stack.push((b.0, false));
+                        }
+                        if !memo.contains_key(&a.0) {
+                            stack.push((a.0, false));
+                        }
+                    }
+                }
+                continue;
+            }
+            let canon = match node {
+                ExprNode::Const(r) => CanonNode::Const(*r),
+                ExprNode::Var { name, unit } => {
+                    CanonNode::Var(name.clone(), unit.as_str().to_owned())
+                }
+                ExprNode::Sum(cs) => CanonNode::Sum(
+                    cs.iter()
+                        .map(|c| memo.get(&c.0).copied().unwrap_or(0))
+                        .collect(),
+                ),
+                ExprNode::Product(cs) => CanonNode::Product(
+                    cs.iter()
+                        .map(|c| memo.get(&c.0).copied().unwrap_or(0))
+                        .collect(),
+                ),
+                ExprNode::Neg(a) => CanonNode::Neg(memo.get(&a.0).copied().unwrap_or(0)),
+                ExprNode::Quotient(a, b) => CanonNode::Quotient(
+                    memo.get(&a.0).copied().unwrap_or(0),
+                    memo.get(&b.0).copied().unwrap_or(0),
+                ),
+                ExprNode::Pow(a, e) => CanonNode::Pow(memo.get(&a.0).copied().unwrap_or(0), *e),
+                ExprNode::Sqrt(a) => CanonNode::Sqrt(memo.get(&a.0).copied().unwrap_or(0)),
+                ExprNode::Abs(a) => CanonNode::Abs(memo.get(&a.0).copied().unwrap_or(0)),
+                ExprNode::Min(cs) => CanonNode::Min(
+                    cs.iter()
+                        .map(|c| memo.get(&c.0).copied().unwrap_or(0))
+                        .collect(),
+                ),
+                ExprNode::Max(cs) => CanonNode::Max(
+                    cs.iter()
+                        .map(|c| memo.get(&c.0).copied().unwrap_or(0))
+                        .collect(),
+                ),
+            };
+            let cid = if let Some(&existing) = intern.get(&canon) {
+                existing
+            } else {
+                let next = out.len();
+                intern.insert(canon.clone(), next);
+                out.push(canon);
+                next
+            };
+            memo.insert(idx, cid);
         }
-        let Some(node) = self.nodes.get(idx) else {
-            return 0;
-        };
-        let canon = match node {
-            ExprNode::Const(r) => CanonNode::Const(*r),
-            ExprNode::Var { name, unit } => CanonNode::Var(name.clone(), unit.as_str().to_owned()),
-            ExprNode::Sum(cs) => {
-                let kids = cs
-                    .iter()
-                    .map(|c| self.canon_visit(c.0, memo, intern, out))
-                    .collect();
-                CanonNode::Sum(kids)
-            }
-            ExprNode::Product(cs) => {
-                let kids = cs
-                    .iter()
-                    .map(|c| self.canon_visit(c.0, memo, intern, out))
-                    .collect();
-                CanonNode::Product(kids)
-            }
-            ExprNode::Neg(a) => CanonNode::Neg(self.canon_visit(a.0, memo, intern, out)),
-            ExprNode::Quotient(a, b) => {
-                let ca = self.canon_visit(a.0, memo, intern, out);
-                let cb = self.canon_visit(b.0, memo, intern, out);
-                CanonNode::Quotient(ca, cb)
-            }
-            ExprNode::Pow(a, e) => CanonNode::Pow(self.canon_visit(a.0, memo, intern, out), *e),
-            ExprNode::Sqrt(a) => CanonNode::Sqrt(self.canon_visit(a.0, memo, intern, out)),
-            ExprNode::Abs(a) => CanonNode::Abs(self.canon_visit(a.0, memo, intern, out)),
-            ExprNode::Min(cs) => {
-                let kids = cs
-                    .iter()
-                    .map(|c| self.canon_visit(c.0, memo, intern, out))
-                    .collect();
-                CanonNode::Min(kids)
-            }
-            ExprNode::Max(cs) => {
-                let kids = cs
-                    .iter()
-                    .map(|c| self.canon_visit(c.0, memo, intern, out))
-                    .collect();
-                CanonNode::Max(kids)
-            }
-        };
-        let cid = if let Some(&existing) = intern.get(&canon) {
-            existing
-        } else {
-            let next = out.len();
-            intern.insert(canon.clone(), next);
-            out.push(canon);
-            next
-        };
-        memo.insert(idx, cid);
-        cid
+        memo.get(&root_idx).copied().unwrap_or(0)
     }
 }
 
@@ -399,5 +429,42 @@ impl Equation {
         enc.tag(b"eq");
         enc.str(&self.text);
         self.dag.encode_canonical(enc);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iterative_canonicalization_handles_deep_chains_and_preserves_structural_identity() {
+        // Deep chain (20_000 nodes) must canonicalize without stack overflow.
+        let mut b = ExprBuilder::new();
+        let mut cur = b.constant(Ratio::from_int(1));
+        for _ in 0..20_000 {
+            cur = b.neg(cur);
+        }
+        let deep = b.build(cur).expect("valid deep DAG");
+        assert_eq!(deep.digest(), deep.digest());
+
+        // Structurally identical diamonds with different insertion order & dead nodes must hash identically.
+        let mut b1 = ExprBuilder::new();
+        let c1 = b1.constant(Ratio::from_int(7));
+        let n1 = b1.neg(c1);
+        let a1 = b1.abs(c1);
+        let r1 = b1.sum(vec![n1, a1]);
+        let dag1 = b1.build(r1).unwrap();
+
+        let mut b2 = ExprBuilder::new();
+        let _dead = b2.constant(Ratio::from_int(999));
+        let c2_a = b2.constant(Ratio::from_int(7));
+        let c2_b = b2.constant(Ratio::from_int(7));
+        let a2 = b2.abs(c2_b);
+        let n2 = b2.neg(c2_a);
+        let r2 = b2.sum(vec![n2, a2]);
+        let dag2 = b2.build(r2).unwrap();
+
+        assert_eq!(dag1.canonical_bytes(), dag2.canonical_bytes());
+        assert_eq!(dag1.digest(), dag2.digest());
     }
 }

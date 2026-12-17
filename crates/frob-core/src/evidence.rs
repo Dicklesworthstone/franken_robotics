@@ -688,6 +688,11 @@ impl ClaimProduct {
         reality: RealityScope,
         conditions: FlagSet,
     ) -> Self {
+        let reality = if conditions.has_origin_label() {
+            RealityScope::NoClaim
+        } else {
+            reality
+        };
         Self {
             kind,
             class,
@@ -712,11 +717,6 @@ impl ClaimProduct {
         reality: RealityScope,
         conditions: FlagSet,
     ) -> Self {
-        let effective_reality = if conditions.has_origin_label() {
-            RealityScope::NoClaim
-        } else {
-            reality
-        };
         Self::leaf_with_class(
             kind,
             EvidenceClass::Estimated,
@@ -724,7 +724,7 @@ impl ClaimProduct {
             scope,
             tier,
             determinism,
-            effective_reality,
+            reality,
             conditions,
         )
     }
@@ -1550,6 +1550,49 @@ mod tests {
         ] {
             assert_eq!(TierMeet::Static.meet(&t), t);
             assert_eq!(t.meet(&TierMeet::Static), t);
+        }
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn doorway_constructors_force_no_claim_when_origin_label_is_set() {
+        let input = InputRef::new(hash_blob(b"syn"), "/syn");
+        let calibrated = RealityScope::CalibratedFamily("real-track".into());
+        for flag in [
+            ConditionFlag::OriginSynthetic,
+            ConditionFlag::OriginDevelopmentOracle,
+        ] {
+            let conds = FlagSet::from_flags([flag]);
+            let tested = ClaimProduct::tested(
+                ClaimKind::Reality,
+                input.clone(),
+                Scope::default(),
+                TierMeet::Referee,
+                DetClass::D0Exact,
+                calibrated.clone(),
+                conds.clone(),
+            );
+            assert_eq!(tested.reality(), &RealityScope::NoClaim);
+
+            let cert = ClaimProduct::proof_certified(
+                input.clone(),
+                Scope::default(),
+                TierMeet::Static,
+                DetClass::D0Exact,
+                calibrated.clone(),
+                conds.clone(),
+            );
+            assert_eq!(cert.reality(), &RealityScope::NoClaim);
+
+            let proved = ClaimProduct::proof_proved(
+                input.clone(),
+                Scope::default(),
+                TierMeet::Static,
+                DetClass::D0Exact,
+                calibrated.clone(),
+                conds,
+            );
+            assert_eq!(proved.reality(), &RealityScope::NoClaim);
         }
     }
 }

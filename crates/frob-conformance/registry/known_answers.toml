@@ -5626,6 +5626,546 @@ printed = "14,292"
 slug = ""
 
 [[ka]]
+id = "KA-594"
+section = "§24.5, §24.16"
+owner = "GATE-ARENA-03"
+fixture = "arena-req-normalization"
+same_as = ""
+case = "Normalization: clearance margin 0.02 m and thermal margin 3 K with scales 0.10 m and 10 K"
+truth = { kind = "text", value = "Margins 0.02/0.10 = 0.2 and 3/10 = 0.3 in either unit system; the clearance binds in metres and in millimetres" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Composition of raw margins: the raw minimum is 0.02 in metres (clearance binds) and 3 with the clearance in millimetres (thermal binds)", nc = [] }
+derivation = "docs/derivations/arena-req-normalization.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-595"
+section = "§24.5, §24.16"
+owner = ""
+fixture = "arena-joint-stages"
+same_as = ""
+case = "Joint stage accounting: 20 equally likely worlds, two stages each passing in 19"
+truth = { kind = "text", value = "18 of 20 if the failing worlds differ, 19 of 20 if they coincide; never 0.95^2 = 0.9025 (18.05 of 20)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Multiplying stage rates", nc = [] }
+derivation = "docs/derivations/arena-joint-stages.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-596"
+section = "§24.5, §24.16"
+owner = "GATE-ARENA-03"
+fixture = "arena-online-offline"
+same_as = ""
+case = "Online and offline agreement: a past-time signal sampled at the end of the trace"
+truth = { kind = "text", value = "Equal to the offline evaluation of the same formula, bit for bit" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A monitor that pads a short window", nc = [] }
+derivation = "docs/derivations/arena-online-offline.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-597"
+section = "§24.5 (GATE-ARENA-03)"
+owner = "GATE-ARENA-03"
+fixture = "arena-req-evaluators"
+same_as = ""
+case = "The three requirement evaluators on 10^6 random traces per operator, including multi-rate signals and windows with rounding"
+truth = { kind = "text", value = "Agreement bit for bit; every requirement-language refusal (FROB-REF-520, -535, -536, -523, -538, -525, -526, -539 and -528) is triggered by its planted task file" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host"]
+control = { text = "The planted task files", nc = [] }
+derivation = "docs/derivations/arena-req-evaluators.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-598"
+section = "§24.8, §24.16"
+owner = ""
+fixture = "arena-energy-accounting"
+same_as = ""
+case = "Energy accounting: design A with one 10 J success and one 20 J failure; design B with two 12 J successes"
+truth = { kind = "text", value = "Conditional on completion: 10 J against 12 J. Per completion: (10 + 20)/1 = 30 J against (12 + 12)/2 = 12 J. Both are published" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Dropping failed attempts from the total", nc = [] }
+derivation = "docs/derivations/arena-energy-accounting.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-599"
+section = "§24.8, §24.16"
+owner = "GATE-ARENA-06"
+fixture = "arena-slip-quadrature"
+same_as = ""
+case = "Slip metric under duplication of a quadrature point with halved weights"
+truth = { kind = "text", value = "Unchanged: sum_i (w_i * v_i) / sum_i w_i is invariant when any point (w_k, v_k) is split into two points (w_k/2, v_k) and (w_k/2, v_k)" }
+tolerance = { kind = "rel", value = "1e-12" }
+tier = "G3"
+sites = ["referee"]
+control = { text = "A metric that sums unweighted point speeds", nc = [] }
+derivation = "docs/derivations/arena-slip-quadrature.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-600"
+section = "§24.8 (GATE-ARENA-07)"
+owner = "GATE-ARENA-07"
+fixture = "arena-scorecard-infeasible"
+same_as = ""
+case = "Scorecard accounting on 100 random batteries"
+truth = { kind = "text", value = "A planted infeasible scenario appears in its column and in the all-scenario denominator; columns sum to the battery size" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A silently shortened battery must change identity", nc = [] }
+derivation = "docs/derivations/arena-scorecard-infeasible.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-601"
+section = "§24.7 (GATE-ARENA-08)"
+owner = "GATE-ARENA-08"
+fixture = "arena-reset-cache"
+same_as = ""
+case = "Settled-pose reset cache on all 64 states for each reference robot"
+truth = { kind = "text", value = "Penetration at most 0.5 mm; first contact impulse within 5% of static support" }
+tolerance = { kind = "gate", id = "GATE-ARENA-08" }
+tier = "G1"
+sites = ["lockstep"]
+control = { text = "A design edit must invalidate the cache", nc = [] }
+derivation = "docs/derivations/arena-reset-cache.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-602"
+section = "§24.10"
+owner = "GATE-ARENA-04"
+fixture = "cart-sill-dock"
+same_as = ""
+case = "Mass roll-up: design A (60 mm front wheels, 0.2 kg each) and B (75 mm, same density and width)"
+truth = { kind = "text", value = "Total mass 5.0 + 2.2 + 4*0.2 = 8.000 kg and 5.0 + 2.2 + 2*0.2 + 2*0.3125 = 8.225 kg; front-wheel mass ratio (75/60)^2 = 1.5625 (0.3125 kg each); spin-inertia ratio (75/60)^4 = 625/256 (1/2*m*r^2: 3.6e-4 and 8.7890625e-4 kg*m^2); B pitches up by asin(15/320) = 2.69 deg" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/fixture-cart-sill-dock/ka-602.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-603"
+section = "§24.10"
+owner = "GATE-ARENA-04"
+fixture = "cart-sill-dock"
+same_as = ""
+case = "Tread force cap: two wheels at the current limit"
+truth = { kind = "text", value = "2*k_t*I_max/r = 2*0.2*6/0.060 = 40 N for A; 2*0.2*6/0.075 = 32 N for B" }
+tolerance = { kind = "gate", id = "GATE-ARENA-04" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/fixture-cart-sill-dock/ka-603.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-604"
+section = "§24.10"
+owner = "GATE-ARENA-04"
+fixture = "cart-sill-dock"
+same_as = ""
+case = "Force slope: unsaturated flat rolling at settled current, per unit speed error"
+truth = { kind = "text", value = "2*k_t*K_w/r^2 = 222.22 N/(m/s) for A and 142.22 N/(m/s) for B; a gain of 3.125 A*s/rad for B matches the slopes" }
+tolerance = { kind = "gate", id = "GATE-ARENA-04" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/fixture-cart-sill-dock/ka-604.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-605"
+section = "§24.10"
+owner = "GATE-ARENA-04"
+fixture = "cart-sill-dock"
+same_as = ""
+case = "Lip lever x = sqrt(2*r*h - h^2) for a sharp lip of h = 12 mm"
+truth = { kind = "text", value = "sqrt(1296) = 36.000 mm at r = 60 mm; sqrt(1656) = 40.694 mm at r = 75 mm" }
+tolerance = { kind = "printed-digits", digits = 3 }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/fixture-cart-sill-dock/ka-605.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-606"
+section = "§24.10"
+owner = "GATE-ARENA-04"
+fixture = "cart-sill-dock"
+same_as = ""
+case = "Front lift-off in the creep limit: driven axle at the lip, trailing axle free on the floor. The lip force is vertical, so the friction demand is mu >= tan(theta); total drive torque F0*x/(1 + x/L)"
+truth = { kind = "text", value = "mu >= 36/48 = 0.7500 for A and 40.694/63 = 0.6459 for B; with 2 mm fillets 0.7332 and 0.6351; torque for A at delta = 0: 39.24 N * 0.036 m / 1.1125 = 1.270 N*m of 2*0.2*6 = 2.4 N*m available" }
+tolerance = { kind = "gate", id = "GATE-ARENA-04" }
+tier = "G1"
+sites = ["referee", "lockstep"]
+control = { text = "A run exactly at the threshold must carry the `boundary` flag", nc = [] }
+derivation = "docs/derivations/fixture-cart-sill-dock/ka-606.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-607"
+section = "§24.10"
+owner = "GATE-ARENA-04"
+fixture = "cart-sill-dock"
+same_as = ""
+case = "Rear pull-over in the creep limit: free axle at the lip, driven axle on the floor; V = W*d/(L - x - h*tan(theta)), d the horizontal distance from the driven contact to the mass centre; the lip force's horizontal part is V*tan(theta)"
+truth = { kind = "text", value = "For A: V/W = 32/55 - delta (delta in metres) and the friction demand is (3/4)*(32/55 - delta)/(23/55 + delta): 24/23 = 1.043 at delta = 0, 0.887 at delta = +0.04 m. For B at delta = 0 the demand of 34.2 N exceeds the 32 N force cap" }
+tolerance = { kind = "gate", id = "GATE-ARENA-04" }
+tier = "G1"
+sites = ["referee", "lockstep"]
+control = { text = "A creep rig with the rear lip removed", nc = [] }
+derivation = "docs/derivations/fixture-cart-sill-dock/ka-607.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-608"
+section = "§24.10"
+owner = "GATE-ARENA-04"
+fixture = "cart-sill-dock"
+same_as = ""
+case = "Creep-feasible set for A, both axles"
+truth = { kind = "text", value = "mu >= (3/4)*(32/55 - delta)/(23/55 + delta) lies inside the admitted friction range [0.35, 0.95] only for delta >= 23.0 mm (exact 22.99 mm): 1.13% of the development distribution" }
+tolerance = { kind = "printed-digits", digits = 3 }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/fixture-cart-sill-dock/ka-608.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-609"
+section = "§24.10"
+owner = "GATE-ARENA-04"
+fixture = "cart-sill-dock"
+same_as = ""
+case = "Energy: raising the front axle of A by h takes F0*h; kinetic energy at 0.30 m/s is 1/2*m*v^2 plus wheel spin"
+truth = { kind = "text", value = "39.24*0.012 = 0.471 J against 1/2*8*0.09 = 0.360 J plus 4*1/2*3.6e-4*5^2 = 0.018 J: momentum alone does not carry one axle over" }
+tolerance = { kind = "printed-digits", digits = 3 }
+tier = "G1"
+sites = ["host", "referee"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/fixture-cart-sill-dock/ka-609.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-610"
+section = "§24.10, §24.16"
+owner = "GATE-ARENA-04"
+fixture = "cart-sill-dock"
+same_as = ""
+case = "Wheel-loop stability: the 75 mm wheel with 0.0002 kg*m^2 added rotor inertia (0.00107890625 kg*m^2 in all), slipping against a constant torque, rate sampled and current target held for 10 ms; spectral radius of the one-tick map"
+truth = { kind = "text", value = "1.4820 with the feedforward term R*i_ref; 0.9207 with R*i; an instantaneous-current approximation gives -2.6917 (magnitude 2.6917) for both (-2.7075, magnitude 2.7075 if the shaft damping is left out)" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G1"
+sites = ["host", "referee"]
+control = { text = "At a 0.5 ms step, explicit Euler that updates the current before the wheel speed gives 1.854 and 1.497, turning the stable case unstable", nc = [] }
+derivation = "docs/derivations/fixture-cart-sill-dock/ka-610.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-611"
+section = "§24.10"
+owner = "GATE-ARENA-04"
+fixture = "cart-sill-dock"
+same_as = ""
+case = "Power ledger: a blocked winding at 3 A and 3 V; a drive at 50 rad/s and -2 A"
+truth = { kind = "text", value = "9 W dissipated, 9/24 = 0.375 A from the 24 V bus; terminal voltage R*i + k_e*omega = -2 + 10 = 8 V, 16 W returned, 20 W from the shaft, 4 W in copper" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/fixture-cart-sill-dock/ka-611.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-612"
+section = "§24.10, §24.16"
+owner = "GATE-ARENA-05"
+fixture = "cart-sill-dock"
+same_as = ""
+case = "Fixture 1, rule enumeration at n = 64, 86, 128, 256: count pairs (a, b) with a + b <= n classified as prefer B, B inferior, practical tie, inconclusive"
+truth = { kind = "text", value = "(n + 1)(n + 2)/2 pairs. 2,145: 521, 521, 0, 1,103. 3,828: 1,031, 1,031, 1, 1,765. 8,385: 2,517, 2,517, 4, 3,347. 33,153: 11,384, 11,384, 39, 10,346. Perfect concordance at n = 64 gives [-0.0662, +0.0662]; a tie is first reachable at n = 86 and only for (0, 0), with chance 0.9^86 = 0.0116% at 5% discordance each way; with no A-only pair a preference needs 15 B-only pairs of 64, and 17, 19, 21, 23 with one to four A-only pairs" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Request for a tie verdict at n = 64 with unreachable-verdict guard disabled fails to refuse (FROB-REF-532, N24b-01:eval-preanalyze-unreachable-tie)", nc = [], removed_check = "unreachable tie verdict refusal at n = 64" }
+derivation = "docs/derivations/fixture-cart-sill-dock/ka-612.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-613"
+section = "§24.10"
+owner = "GATE-ARENA-05"
+fixture = "cart-sill-dock"
+same_as = ""
+case = "Fixture 1, power of the rule: P(prefer B) at discordance (0.17, 0), (0.25, 0.02), (0.40, 0.02); P(tie) at (0.02, 0.02) and (0, 0)"
+truth = { kind = "text", value = "n = 64: 0.117, 0.406, 0.962, 0, 0. n = 128: 0.775, 0.906, above 0.999, 0.072, 1. n = 256: 0.998 (exact 0.9975), above 0.999, above 0.999, 0.427, 1" }
+tolerance = { kind = "printed-digits", digits = 3 }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/fixture-cart-sill-dock/ka-613.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-614"
+section = "§24.10"
+owner = "GATE-ARENA-05"
+fixture = "cart-sill-dock"
+same_as = ""
+case = "Standalone equivalence test: zero discordant pairs in 64"
+truth = { kind = "text", value = "Exact one-sided 95% bound 1 - 0.05^(1/64) = 0.0457, inside the five-point band" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/fixture-cart-sill-dock/ka-614.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-615"
+section = "§24.10, §24.16"
+owner = "GATE-ARENA-03"
+fixture = "arena-boundary-comparator"
+same_as = ""
+case = "Boundary comparator on the docking requirement at command limit U = 3/4 and read error eps = 5/16"
+truth = { kind = "text", value = "The separation between the two worlds' readings is exactly zero and the strict requirement fails; the 65,536-case boundary screen has no final error with the 2^-21 guard and exact fallback" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "cuda", "metal"]
+control = { text = "A non-strict comparator admits the equality case; unguarded single-precision comparison misclassifies the screen", nc = [] }
+derivation = "docs/derivations/arena-boundary-comparator.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-616"
+section = "§24.11, §24.16"
+owner = "GATE-ARENA-06"
+fixture = "quad-split-grip"
+same_as = ""
+case = "Limiting model on the plate-drag rig: share on the high-grip side f = clip(1/2 + z/w, 0, 1); capacity per unit normal load c(z, w) = 0.8*f + 0.25*(1 - f) = 0.525 + 0.55*clip(z/w, -1/2, 1/2); yaw moment 0.275*N*(w/4 - z^2/w) for |z| <= w/2"
+truth = { kind = "text", value = "z = 0: 0.525 and 0.525; 2.75 mm and 4.81 mm per newton. z = +12 mm: 0.690 (40 mm sole) and 0.619 (70 mm sole); 1.76 mm and 4.25 mm. z = -12 mm: 0.360 and 0.431; 1.76 mm and 4.25 mm" }
+tolerance = { kind = "gate", id = "GATE-ARENA-06" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "A pyramidal friction cone; a sole with one quadrature point", nc = [] }
+derivation = "docs/derivations/fixture-quad-split-grip/ka-616.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-617"
+section = "§24.11"
+owner = "GATE-ARENA-06"
+fixture = "quad-split-grip"
+same_as = ""
+case = "Fixture 2 reflected cases"
+truth = { kind = "text", value = "The mirrored robot on the mirrored course returns the mirrored result" }
+tolerance = { kind = "gate", id = "GATE-ARENA-06" }
+tier = "G3"
+sites = ["referee", "strict", "lockstep"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/fixture-quad-split-grip/ka-617.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-618"
+section = "§24.12, §24.16"
+owner = ""
+fixture = "arena-peeking-sign-test"
+same_as = ""
+case = "Peeking: an exact one-sided sign test at nominal 5% on null pairs, looked at after every pair"
+truth = { kind = "text", value = "False-rejection chance 13/256 = 5.08% after 8 looks, 8.76% after 16, 12.9% after 32, 17.4% after 64" }
+tolerance = { kind = "printed-digits", digits = 3 }
+tier = "G0"
+sites = ["host"]
+control = { text = "The same data under a confidence sequence stay below their level", nc = [] }
+derivation = "docs/derivations/arena-peeking-sign-test.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-619"
+section = "§24.13, §24.16"
+owner = "PO-ARENA-02"
+fixture = "arena-level-series"
+same_as = ""
+case = "Level series alpha_i = alpha/[i*(i + 1)]"
+truth = { kind = "text", value = "Exact partial sums alpha*m/(m + 1) for m up to 500 (telescoping, since 1/[i*(i + 1)] = 1/i - 1/(i + 1)); limit alpha (proof obligation PO-ARENA-02)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host", "auditor"]
+control = { text = "A constant level per request (GATE-QUAL-01)", nc = [] }
+derivation = "docs/derivations/arena-level-series.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-620"
+section = "§24.13"
+owner = "GATE-QUAL-01"
+fixture = "arena-constant-retries"
+same_as = ""
+case = "Independent retries at a constant 5% level"
+truth = { kind = "text", value = "Fourteen null submissions give 1 - 0.95^14 = 51% (0.5123) chance of at least one false promotion" }
+tolerance = { kind = "printed-digits", digits = 2 }
+tier = "G0"
+sites = ["host"]
+control = { text = "The same adversary against reused clusters at a constant level obtains a false promotion in more than 99% of campaigns (GATE-QUAL-01)", nc = [] }
+derivation = "docs/derivations/arena-constant-retries.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-621"
+section = "§24.13"
+owner = "GATE-ARENA-05"
+fixture = "arena-retry-cost"
+same_as = ""
+case = "Cost of a retry relative to one test at alpha = 0.05"
+truth = { kind = "text", value = "ln(1/alpha_i)/ln(1/alpha): about 1.23, 2.57, 4.08 and 5.15 times the units at requests 1, 10, 100 and 500; for the rule of fixture 1 a tie is first reachable at n = 99, 178 and 328 for requests 1, 10 and 500; at 64 pairs request 1 has 478 preferring outcomes of 2,145" }
+tolerance = { kind = "printed-digits", digits = 3 }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/arena-retry-cost.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-622"
+section = "§24.13 (GATE-QUAL-01)"
+owner = "GATE-QUAL-01"
+fixture = "arena-qualification-campaigns"
+same_as = ""
+case = "2,000 simulated campaigns on no-signal worlds at alpha = 0.05, each with 500 adaptive retries by a scripted adversary that sees every receipt and all discovery data"
+truth = { kind = "text", value = "A false promotion in at most 123 campaigns (an exact one-sided test of a rate at or below 0.05 rejects at the 1% level from 124: P(X >= 124) = 0.0095, P(X >= 123) = 0.0123); a planted true gain of the declared size is promoted within 10 requests in at least 80% of campaigns" }
+tolerance = { kind = "gate", id = "GATE-QUAL-01" }
+tier = "G0"
+sites = ["daemon"]
+control = { text = "Reused clusters at a constant level: false promotion in more than 99% of campaigns", nc = [] }
+derivation = "docs/derivations/arena-qualification-campaigns.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-623"
+section = "§24.13 (GATE-QUAL-02, -03)"
+owner = "GATE-QUAL-02"
+fixture = "arena-firewall-replay"
+same_as = ""
+case = "Firewall and replay of a campaign"
+truth = { kind = "text", value = "10^4 fuzzed read attempts across every verb return no sealed field; the offline verifier replays the levels, the commitments and, after close, the cluster derivation" }
+tolerance = { kind = "exact" }
+tier = "G4"
+sites = ["auditor", "daemon"]
+control = { text = "A planted leak path is found by the audit; a reordered index, a changed request and a reused cluster are each rejected (GATE-QUAL-02, GATE-QUAL-03)", nc = [] }
+derivation = "docs/derivations/arena-firewall-replay.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
 id = "KA-755"
 section = "§32.4, §32.20"
 owner = "GATE-TETHER-03"
@@ -7502,7 +8042,7 @@ id = "KA-914"
 section = "§46"
 owner = ""
 fixture = "cart-sill-dock"
-same_as = ""
+same_as = "KA-602"
 case = "First session, analytic rows of the cart, sill and dock fixture"
 truth = { kind = "text", value = "Total masses 8.000 kg and 8.225 kg; tread force caps 40 N and 32 N; lip levers 36.000 mm and 40.694 mm at a 12 mm sill; friction demands 0.7500 and 0.6459 at front lift-off" }
 tolerance = { kind = "printed-digits", digits = 4 }
@@ -7892,3 +8432,147 @@ label = "DESIGN"
 due = "M1"
 printed = ""
 slug = "sinew-late-02"
+
+[[ka]]
+id = ""
+section = "§24.19"
+owner = "GATE-ARENA-10"
+fixture = "arena-wrench-two-point"
+same_as = ""
+case = "A two-point sole carrying 50 N on each point at lateral offsets +/-20 mm, one point on mu = 0.25 and the other on mu = 0.8; and a sole on uniform mu = 0.4"
+truth = { kind = "text", value = "Largest forward force with the yaw moment free: 12.5 + 40 = 52.5 N, and it comes with a yaw moment of (40 - 12.5) N * 0.020 m = 0.55 N*m. Under a pure forward-force command (zero yaw) the two longitudinal forces are equal: 2 * 12.5 = 25 N. Uniform sole: 40 N both ways. By scalar capacity the split sole wins (52.5 against 40); at the commanded wrench it loses (25 against 40)" }
+tolerance = { kind = "gate", id = "GATE-ARENA-10" }
+tier = "G1"
+sites = ["host", "referee", "lockstep"]
+control = { text = "Planted mutation disabling the commanded-wrench check: a scorecard ranking the two soles by moment-free capacity when the task commands zero yaw bypasses task.check rejection", nc = [], removed_check = "task.check commanded-wrench rank check" }
+derivation = "docs/derivations/arena-wrench-two-point.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = "KA-ARENA-W1"
+
+[[ka]]
+id = ""
+section = "§24.19"
+owner = "GATE-ARENA-10"
+fixture = "arena-wrench-strip"
+same_as = ""
+case = "Uniform-pressure strip model with the boundary through the centre and longitudinal traction only, mu_L = 0.25 and mu_H = 0.8, for both sole widths"
+truth = { kind = "text", value = "Zero-yaw capacity per unit normal load (mu_L + sqrt(mu_L*mu_H))/2 = (0.25 + sqrt(0.2))/2 = 0.3486 when longitudinal traction never points backward, against 0.525 with the moment free; independent of the sole width. With signed longitudinal traction the exact value is 0.3731" }
+tolerance = { kind = "gate", id = "GATE-ARENA-10" }
+tier = "G1"
+sites = ["host", "referee"]
+control = { text = "A rig run guided against yaw reported as the zero-yaw capacity", nc = [] }
+derivation = "docs/derivations/arena-wrench-strip.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = "KA-ARENA-W2"
+
+[[ka]]
+id = ""
+section = "§24.20"
+owner = "GATE-ARENA-11"
+fixture = "arena-audit-dwell-foil"
+same_as = ""
+case = "Goal region x in [4.9, 5.1] m and requirement (F (0 s 10 s) in_goal); a sled foil at a constant 1 m/s"
+truth = { kind = "text", value = "The sled is inside the region for t in [4.9, 5.1] s: verdict satisfied with a dwell of 0.2 s. Under the proposed clause (F (0 s 10 s) (H (0 s 2 s) in_goal)) the sled's longest dwell 0.2 s < 2 s, so the verdict is violated; a body at rest at x = 5 m from t = 6 s satisfies it from t = 8 s" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "An audit that scores only the candidate design never produces the finding", nc = [] }
+derivation = "docs/derivations/arena-audit-dwell-foil.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "KA-ARENA-A1"
+
+[[ka]]
+id = ""
+section = "§24.23"
+owner = "GATE-ARENA-15"
+fixture = "arena-audit-idleness"
+same_as = ""
+case = "A delivery task whose online reward over 60 s is (H (0 s 2 s) (and clear-margin thermal-ok spill-ok)); a parked robot"
+truth = { kind = "text", value = "The parked robot keeps all three margins positive for the whole episode and collects the full reward, so the task is flagged rewards-idleness. The proposed progress atom, approach speed above 0.15 m/s on a scale of 0.50 m/s, gives the parked robot a margin of (0 - 0.15)/0.50 = -0.3; after the clause is accepted its verdict is violated" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Planted mutation disabling the intended-idleness exemption: a station-keeping task with intended idleness is falsely refused by the idle audit", nc = [], removed_check = "idle-law intended station-keeping exemption" }
+derivation = "docs/derivations/arena-audit-idleness.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "KA-ARENA-A2"
+
+[[ka]]
+id = ""
+section = "§24.21"
+owner = "GATE-ARENA-12"
+fixture = "arena-item-bank-mixture"
+same_as = ""
+case = "Item-bank two-value fixture: D is +/-1 on a fraction f = 0.1 of items and 0 elsewhere, with mean mu = 0.05"
+truth = { kind = "text", value = "Uniform sampling: variance f - mu^2 = 0.0975. Under q*: weight f on the discriminating items, variance f^2 - mu^2 = 0.0075 (ratio 13). With the defensive mixture at eps = 0.1: weight 1/(0.9/f + 0.1) = 10/91 = 0.1099, variance 0.1 * (10/91) - 0.0025 = 0.0085 (ratio 11.5)" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G1"
+sites = ["host"]
+control = { text = "Planted mutation removing the fixed-n item-bank admission guard: a fixed-n request with item-bank sampling bypasses refusal", nc = [], removed_check = "fixed-n item-bank sampling admission refusal" }
+derivation = "docs/derivations/arena-item-bank-mixture.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "KA-ARENA-I1"
+
+[[ka]]
+id = ""
+section = "§24.21"
+owner = "GATE-ARENA-12"
+fixture = "arena-item-bank-wrong-model"
+same_as = ""
+case = "The same fixture under a wrong model that places q* on items disjoint from the discriminating ones"
+truth = { kind = "text", value = "Each discriminating item has q = eps*p and weight 10; the second moment is f * 10 = 1.0 and the variance 1.0 - 0.0025 = 0.9975, against 0.0975 under uniform sampling (10.23 times worse); the estimate stays unbiased. The provable bound 1/eps = 10 holds for the second-moment ratio (exactly 10 here), not for the variance ratio (10.23)" }
+tolerance = { kind = "gate", id = "GATE-ARENA-12" }
+tier = "G1"
+sites = ["host"]
+control = { text = "An estimator that drops the weights is biased on this fixture", nc = [] }
+derivation = "docs/derivations/arena-item-bank-wrong-model.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "KA-ARENA-I2"
+
+[[ka]]
+id = ""
+section = "§24.22"
+owner = "GATE-ARENA-14"
+fixture = "arena-exposure-tick-keying"
+same_as = ""
+case = "A push keyed by control tick 1,500"
+truth = { kind = "text", value = "It occurs at 3.0 s with a 2 ms step and at 1.5 s with a 1 ms step; the keying fails check 3 (rate invariance) and is refused" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The same push declared in the `process` domain occurs at 3 s at both steps", nc = [] }
+derivation = "docs/derivations/arena-exposure-tick-keying.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = "KA-ARENA-E1"
+
+[[ka]]
+id = ""
+section = "§24.22"
+owner = "GATE-ARENA-14"
+fixture = "arena-exposure-event-keying"
+same_as = ""
+case = "A push keyed by the tenth footfall"
+truth = { kind = "text", value = "It occurs at 5.0 s under a gait period of 0.5 s and at 4.0 s under 0.4 s; the keying fails check 4 (retiming) and is refused" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The same push declared as an `event` at a gate crossing occurs at each arm's own crossing", nc = [] }
+derivation = "docs/derivations/arena-exposure-event-keying.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = "KA-ARENA-E2"

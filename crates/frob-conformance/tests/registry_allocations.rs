@@ -218,6 +218,20 @@ fn first_blocks_exact() {
             "N15-KA",
             &["sinew-late-01", "sinew-late-02"][..],
         ),
+        (
+            RegistryKind::Ka,
+            "N24-KA",
+            &[
+                "KA-ARENA-W1",
+                "KA-ARENA-W2",
+                "KA-ARENA-A1",
+                "KA-ARENA-A2",
+                "KA-ARENA-I1",
+                "KA-ARENA-I2",
+                "KA-ARENA-E1",
+                "KA-ARENA-E2",
+            ][..],
+        ),
     ] {
         let requests: Vec<_> = ledger
             .blocks

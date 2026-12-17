@@ -119,3 +119,12 @@ count = 2
 status = "reserved"
 milestone = "M1"
 tags = ["sinew-late-01", "sinew-late-02"]
+
+[[block]]
+registry = "ka"
+owner = "N24-KA"
+section = "§24.19, §24.20, §24.21, §24.22, §24.23"
+count = 8
+status = "reserved"
+milestone = "M1"
+tags = ["KA-ARENA-W1", "KA-ARENA-W2", "KA-ARENA-A1", "KA-ARENA-A2", "KA-ARENA-I1", "KA-ARENA-I2", "KA-ARENA-E1", "KA-ARENA-E2"]

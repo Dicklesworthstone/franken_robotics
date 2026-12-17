@@ -18,6 +18,7 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §13 Marrow: the algebraic core | 37 | KA-228 to turn-D | 0 | 3 |
 | §15 Sinew: actuators, transmissions, power | 47 | KA-293 to sinew-late-02 | 0 | 6 |
 | §21 Spark: GPU backends and the kernel toolchain | 28 | KA-525 to KA-552 | 3 | 3 |
+| §24 Arena: tasks, requirements, fixtures, metrics, qualification | 38 | KA-594 to KA-ARENA-E2 | 11 | 0 |
 | §25 Augur: mission queries and inverse design | 4 | bd042-ka-624 to bd042-ka-658 | 0 | 0 |
 | §32 Tether: CLI, daemon, MCP, dashboard, viewer | 12 | KA-755 to KA-766 | 7 | 0 |
 | §33 Suite consumption | 14 | KA-767 to KA-780 | 0 | 0 |
@@ -29,13 +30,13 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §45 | 8 | KA-900 to KA-907 | 0 | 0 |
 | §46 | 7 | KA-908 to KA-914 | 0 | 0 |
 | §47 | 7 | KA-915 to KA-921 | 0 | 0 |
-| **Total** | **438** | KA-001 to sinew-late-02 | **24** | **20** |
+| **Total** | **476** | KA-001 to KA-ARENA-E2 | **35** | **20** |
 
-By tier: G0 152 rows, G1 247, G2 6, G3 14, G4 8, G5 11 (sum 438).
+By tier: G0 156 rows, G1 277, G2 6, G3 16, G4 9, G5 12 (sum 476).
 
-By eligibility: eligible 71, obligation: tolerance 20, obligation: control 345, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 71, obligation: tolerance 20, obligation: control 383, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
 
-Shared-fixture `same_as` links: total 7 (printed 1, registry-only 6).
+Shared-fixture `same_as` links: total 8 (printed 1, registry-only 7).
 
 | Row | Target | Fixture | Class |
 |---|---|---|---|
@@ -46,3 +47,4 @@ Shared-fixture `same_as` links: total 7 (printed 1, registry-only 6).
 | KA-838 | KA-096 | contact-strata | registry-only |
 | KA-912 | KA-024 | docking-fixture | registry-only |
 | KA-913 | KA-023 | docking-fixture | registry-only |
+| KA-914 | KA-602 | cart-sill-dock | registry-only |

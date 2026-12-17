@@ -754,23 +754,95 @@ fn parse_family_row(
     path: &str,
     fallback_label: &str,
 ) -> Result<FamilyRow, EvMatrixError> {
+    // Extract every field and finish `Fields` before domain validation or child
+    // table parsing so no early `Err` can drop an active `Fields` guard and panic
+    // in debug builds.
     let mut f = Fields::new(tbl, fallback_label);
     let id = f
         .require_str("id")
         .map_err(|e| EvMatrixError::from_toml(path, Some(fallback_label), &e))?;
+    let subj = Some(id.as_str());
+    let table_str = f
+        .require_str("table")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let family = f
+        .require_str("family")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let where_raw = f
+        .require_array("where")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let impact_raw = f
+        .require_int("impact")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let confidence_raw = f
+        .require_int("confidence")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let effort_raw = f
+        .require_int("effort")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let score_str = f
+        .require_str("score")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let decision_str = f
+        .require_str("decision")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let tiers_raw = f
+        .require_array("tiers")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let decision_text = f
+        .require_str("decision_text")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let kill_gates_raw = f
+        .opt_array("kill_gates")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let gates_raw = f
+        .opt_array("gates")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let bets_raw = f
+        .opt_array("bets")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let killed_idea_raw = f
+        .opt_array("killed_idea")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let reason = f
+        .opt_str("reason")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
+        .unwrap_or_default();
+    let reopen_on = f
+        .opt_str("reopen_on")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
+        .unwrap_or_default();
+    let needed_by = f
+        .opt_str("needed_by")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
+        .unwrap_or_default();
+    let carried = f
+        .opt_bool("carried")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
+        .unwrap_or(false);
+    let rescored_from = f
+        .opt_str("rescored_from")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
+        .unwrap_or_default();
+    let queue_raw = f
+        .opt_array("queue")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let raw_history = f
+        .opt_array("history")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
+        .unwrap_or_default();
+    f.finish()
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+
     if !is_valid_family_id(&id) {
         return Err(EvMatrixError::new(
             EvMatrixErrorCode::Schema,
             path,
-            Some(&id),
+            subj,
             format!("invalid family id `{id}` (expected `EV-Snn`, `EV-Fnn`, or `EV-Pnn`)"),
         ));
     }
-    let subj = Some(id.as_str());
 
-    let table_str = f
-        .require_str("table")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
     let table = EvTable::parse(&table_str).ok_or_else(|| {
         EvMatrixError::new(
             EvMatrixErrorCode::Schema,
@@ -782,9 +854,6 @@ fn parse_family_row(
         )
     })?;
 
-    let family = f
-        .require_str("family")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
     if family.trim().is_empty() {
         return Err(EvMatrixError::new(
             EvMatrixErrorCode::Schema,
@@ -794,39 +863,11 @@ fn parse_family_row(
         ));
     }
 
-    let where_raw = f
-        .require_array("where")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
     let where_refs = parse_str_list(where_raw, path, &id, "where", true)?;
+    let impact = parse_factor(impact_raw, path, &id, "impact", 1)?;
+    let confidence = parse_factor(confidence_raw, path, &id, "confidence", 1)?;
+    let effort = parse_factor(effort_raw, path, &id, "effort", 1)?;
 
-    let impact = parse_factor(
-        f.require_int("impact")
-            .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?,
-        path,
-        &id,
-        "impact",
-        1,
-    )?;
-    let confidence = parse_factor(
-        f.require_int("confidence")
-            .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?,
-        path,
-        &id,
-        "confidence",
-        1,
-    )?;
-    let effort = parse_factor(
-        f.require_int("effort")
-            .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?,
-        path,
-        &id,
-        "effort",
-        1,
-    )?;
-
-    let score_str = f
-        .require_str("score")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
     if !is_valid_score_str(&score_str) {
         return Err(EvMatrixError::new(
             EvMatrixErrorCode::Schema,
@@ -838,9 +879,6 @@ fn parse_family_row(
         ));
     }
 
-    let decision_str = f
-        .require_str("decision")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
     let decision = EvDecision::parse(&decision_str).ok_or_else(|| {
         EvMatrixError::new(
             EvMatrixErrorCode::Schema,
@@ -850,9 +888,6 @@ fn parse_family_row(
         )
     })?;
 
-    let tiers_raw = f
-        .require_array("tiers")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
     let tier_strs = parse_str_list(tiers_raw, path, &id, "tiers", true)?;
     let mut tiers = Vec::with_capacity(tier_strs.len());
     let mut seen_tiers = BTreeSet::new();
@@ -876,9 +911,6 @@ fn parse_family_row(
         tiers.push(t);
     }
 
-    let decision_text = f
-        .require_str("decision_text")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
     if decision_text.trim().is_empty() {
         return Err(EvMatrixError::new(
             EvMatrixErrorCode::Schema,
@@ -888,7 +920,10 @@ fn parse_family_row(
         ));
     }
 
-    let kill_gates = parse_opt_str_list(&mut f, "kill_gates", path, &id)?;
+    let kill_gates = match kill_gates_raw {
+        Some(arr) => parse_str_list(arr, path, &id, "kill_gates", true)?,
+        None => Vec::new(),
+    };
     for kg in &kill_gates {
         if !is_valid_kill_gate_id(kg) {
             return Err(EvMatrixError::new(
@@ -899,9 +934,18 @@ fn parse_family_row(
             ));
         }
     }
-    let gates = parse_opt_str_list(&mut f, "gates", path, &id)?;
-    let bets = parse_opt_str_list(&mut f, "bets", path, &id)?;
-    let killed_idea = parse_opt_str_list(&mut f, "killed_idea", path, &id)?;
+    let gates = match gates_raw {
+        Some(arr) => parse_str_list(arr, path, &id, "gates", true)?,
+        None => Vec::new(),
+    };
+    let bets = match bets_raw {
+        Some(arr) => parse_str_list(arr, path, &id, "bets", true)?,
+        None => Vec::new(),
+    };
+    let killed_idea = match killed_idea_raw {
+        Some(arr) => parse_str_list(arr, path, &id, "killed_idea", true)?,
+        None => Vec::new(),
+    };
     for ki in &killed_idea {
         if !is_valid_killed_idea_id(ki) {
             return Err(EvMatrixError::new(
@@ -913,26 +957,6 @@ fn parse_family_row(
         }
     }
 
-    let reason = f
-        .opt_str("reason")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
-        .unwrap_or_default();
-    let reopen_on = f
-        .opt_str("reopen_on")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
-        .unwrap_or_default();
-    let needed_by = f
-        .opt_str("needed_by")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
-        .unwrap_or_default();
-    let carried = f
-        .opt_bool("carried")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
-        .unwrap_or(false);
-    let rescored_from = f
-        .opt_str("rescored_from")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
-        .unwrap_or_default();
     if !rescored_from.is_empty() && !is_valid_score_str(&rescored_from) {
         return Err(EvMatrixError::new(
             EvMatrixErrorCode::Schema,
@@ -942,7 +966,10 @@ fn parse_family_row(
         ));
     }
 
-    let queue = parse_opt_str_list(&mut f, "queue", path, &id)?;
+    let queue = match queue_raw {
+        Some(arr) => parse_str_list(arr, path, &id, "queue", true)?,
+        None => Vec::new(),
+    };
     for mq in &queue {
         if !is_valid_queue_id(mq) {
             return Err(EvMatrixError::new(
@@ -954,10 +981,6 @@ fn parse_family_row(
         }
     }
 
-    let raw_history = f
-        .opt_array("history")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
-        .unwrap_or_default();
     let mut history = Vec::with_capacity(raw_history.len());
     for (hidx, item) in raw_history.into_iter().enumerate() {
         let hlabel = format!("{id}.history[{hidx}]");
@@ -977,9 +1000,6 @@ fn parse_family_row(
         };
         history.push(parse_history_entry(htbl, path, &hlabel)?);
     }
-
-    f.finish()
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
 
     Ok(FamilyRow {
         id,
@@ -1018,6 +1038,52 @@ fn parse_history_entry(
     let exit = f
         .require_str("exit")
         .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let impact_raw = f
+        .opt_int("impact")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
+        .unwrap_or(0);
+    let confidence_raw = f
+        .opt_int("confidence")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
+        .unwrap_or(0);
+    let effort_raw = f
+        .opt_int("effort")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
+        .unwrap_or(0);
+    let score_str = f
+        .opt_str("score")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
+        .unwrap_or_default();
+    let decision_raw = f
+        .opt_str("decision")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
+        .unwrap_or_default();
+    let reason = f
+        .opt_str("reason")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
+        .unwrap_or_default();
+    let evidence_raw = f
+        .opt_array("evidence")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let session = f
+        .opt_str("session")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
+        .unwrap_or_default();
+    let unchanged = f
+        .opt_bool("unchanged")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
+        .unwrap_or(false);
+    let looked_at_raw = f
+        .opt_array("looked_at")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let table_move = f
+        .opt_str("move")
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
+        .unwrap_or_default();
+
+    f.finish()
+        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+
     if !is_valid_exit_id(&exit) {
         return Err(EvMatrixError::new(
             EvMatrixErrorCode::Schema,
@@ -1027,38 +1093,10 @@ fn parse_history_entry(
         ));
     }
 
-    let impact = parse_factor(
-        f.opt_int("impact")
-            .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
-            .unwrap_or(0),
-        path,
-        label,
-        "impact",
-        0,
-    )?;
-    let confidence = parse_factor(
-        f.opt_int("confidence")
-            .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
-            .unwrap_or(0),
-        path,
-        label,
-        "confidence",
-        0,
-    )?;
-    let effort = parse_factor(
-        f.opt_int("effort")
-            .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
-            .unwrap_or(0),
-        path,
-        label,
-        "effort",
-        0,
-    )?;
+    let impact = parse_factor(impact_raw, path, label, "impact", 0)?;
+    let confidence = parse_factor(confidence_raw, path, label, "confidence", 0)?;
+    let effort = parse_factor(effort_raw, path, label, "effort", 0)?;
 
-    let score_str = f
-        .opt_str("score")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
-        .unwrap_or_default();
     if !score_str.is_empty() && !is_valid_score_str(&score_str) {
         return Err(EvMatrixError::new(
             EvMatrixErrorCode::Schema,
@@ -1068,10 +1106,6 @@ fn parse_history_entry(
         ));
     }
 
-    let decision_raw = f
-        .opt_str("decision")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
-        .unwrap_or_default();
     let decision = if decision_raw.is_empty() {
         None
     } else {
@@ -1085,27 +1119,14 @@ fn parse_history_entry(
         })?)
     };
 
-    let reason = f
-        .opt_str("reason")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
-        .unwrap_or_default();
-    let evidence = parse_opt_str_list(&mut f, "evidence", path, label)?;
-    let session = f
-        .opt_str("session")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
-        .unwrap_or_default();
-    let unchanged = f
-        .opt_bool("unchanged")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
-        .unwrap_or(false);
-    let looked_at = parse_opt_str_list(&mut f, "looked_at", path, label)?;
-    let table_move = f
-        .opt_str("move")
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
-        .unwrap_or_default();
-
-    f.finish()
-        .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    let evidence = match evidence_raw {
+        Some(arr) => parse_str_list(arr, path, label, "evidence", true)?,
+        None => Vec::new(),
+    };
+    let looked_at = match looked_at_raw {
+        Some(arr) => parse_str_list(arr, path, label, "looked_at", true)?,
+        None => Vec::new(),
+    };
 
     let entry = HistoryEntry {
         exit,
@@ -1641,4 +1662,58 @@ pub fn extract_constructions(where_refs: &[String]) -> BTreeSet<u8> {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn family_and_history_validation_errors_return_err_without_fields_drop_panic() {
+        // Invalid family id with remaining unconsumed keys in the table must return `Err`,
+        // not panic inside `Fields::drop`.
+        let bad_id = concat!(
+            "schema = \"frob.ev-matrix/1\"\n",
+            "[[family]]\n",
+            "id = \"BAD-ID\"\n",
+            "table = \"solid\"\n",
+            "family = \"test\"\n",
+            "where = [\"C-01\"]\n",
+            "impact = 4\n",
+            "confidence = 4\n",
+            "effort = 2\n",
+            "score = \"8.0\"\n",
+            "decision = \"build\"\n",
+            "tiers = [\"S\"]\n",
+            "decision_text = \"ok\"\n",
+        );
+        let err =
+            parse_raw_str(bad_id, "test.toml").expect_err("invalid family id must return Err");
+        assert_eq!(err.code, EvMatrixErrorCode::Schema);
+
+        // Invalid nested `[[family.history]]` entry (bad exit milestone + bad score) must also
+        // return `Err` cleanly while the parent `[[family]]` table is already finished.
+        let bad_history = concat!(
+            "schema = \"frob.ev-matrix/1\"\n",
+            "[[family]]\n",
+            "id = \"EV-S01\"\n",
+            "table = \"solid\"\n",
+            "family = \"test\"\n",
+            "where = [\"C-01\"]\n",
+            "impact = 4\n",
+            "confidence = 4\n",
+            "effort = 2\n",
+            "score = \"8.0\"\n",
+            "decision = \"build\"\n",
+            "tiers = [\"S\"]\n",
+            "decision_text = \"ok\"\n",
+            "[[family.history]]\n",
+            "exit = \"M99\"\n",
+            "score = \"bad\"\n",
+            "reason = \"stale\"\n",
+        );
+        let herr = parse_raw_str(bad_history, "test.toml")
+            .expect_err("invalid history entry must return Err without panic");
+        assert_eq!(herr.code, EvMatrixErrorCode::Schema);
+    }
 }

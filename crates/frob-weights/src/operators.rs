@@ -75,6 +75,11 @@ impl AnalyticalModuleKind {
                     });
                 }
                 let slope = *tau_max / (*t_max - *t_warn);
+                if !slope.is_finite() {
+                    return Err(WeightsError::NonFinite {
+                        context: "TorqueThermalBarrier slope overflow".to_owned(),
+                    });
+                }
                 // Input: [T] -> h1 = ReLU(T - t_warn), h2 = ReLU(T - t_max)
                 // Output: tau_max - slope * h1 + slope * h2 (exact zero error everywhere!)
                 let l1 = DenseLayer {
@@ -117,6 +122,11 @@ impl AnalyticalModuleKind {
                     });
                 }
                 let step_lim = *rate_max_rad_s * *dt_s;
+                if !step_lim.is_finite() {
+                    return Err(WeightsError::NonFinite {
+                        context: "AckermannSteerRate step limit overflow".to_owned(),
+                    });
+                }
                 // Input: [delta_cmd, delta_prev].
                 // Layer 1 (4 ReLU + 2 passthrough identities):
                 //   h0 = ReLU((cmd - prev) - step_lim)
@@ -177,6 +187,14 @@ impl AnalyticalModuleKind {
                 gravity_mps2,
                 facets,
             } => {
+                const MAX_FRICTION_CIRCLE_FACETS: usize = 4096;
+                if *facets > MAX_FRICTION_CIRCLE_FACETS {
+                    return Err(WeightsError::ShapeMismatch {
+                        context: "FrictionCircle facets exceeds compile cap".to_owned(),
+                        expected: vec![MAX_FRICTION_CIRCLE_FACETS],
+                        observed: vec![*facets],
+                    });
+                }
                 let n = (*facets).max(8);
                 if !(mu.is_finite() && gravity_mps2.is_finite() && *mu > 0.0 && *gravity_mps2 > 0.0)
                 {
@@ -206,6 +224,11 @@ impl AnalyticalModuleKind {
                 let step = 2.0 * std::f64::consts::PI / (n as f64);
                 let c = step.cos();
                 let denom = 1.0 - c * c;
+                if !(h.is_finite() && denom > 0.0 && (c / denom).is_finite()) {
+                    return Err(WeightsError::NonFinite {
+                        context: "FrictionCircle polytope geometry overflow".to_owned(),
+                    });
+                }
                 let normals: Vec<(f64, f64)> = (0..n)
                     .map(|k| {
                         let theta = (k as f64) * step;
@@ -380,6 +403,12 @@ impl AnalyticalModuleKind {
                     prev_slope = s;
                 }
                 let f_init = (knots[0] * knots[0]) / (2.0 * *d_min_m);
+                let f_init_shifted = f_init - *a_max_mps2;
+                if !(f_init.is_finite() && f_init_shifted.is_finite()) {
+                    return Err(WeightsError::NonFinite {
+                        context: "StoppingDistance initial bias overflow".to_owned(),
+                    });
+                }
                 let l1 = DenseLayer {
                     name: "stop_pwl_knots".to_owned(),
                     weight: Matrix::from_vec(knots.len() - 1, 1, w1)?,
@@ -394,7 +423,7 @@ impl AnalyticalModuleKind {
                 let l2 = DenseLayer {
                     name: "stop_clamp_hidden".to_owned(),
                     weight: Matrix::from_vec(2, w2.len(), w2_mat)?,
-                    bias: vec![f_init, f_init - *a_max_mps2],
+                    bias: vec![f_init, f_init_shifted],
                     activation: Activation::Relu,
                 };
                 let l3 = DenseLayer {
@@ -491,6 +520,11 @@ pub fn check_cosmetic_twin_invariance(
     let mut min_fail_margin = f64::INFINITY;
     for (idx, z) in cosmetic_failure_twins.iter().enumerate() {
         let margin = dot(z)? - threshold_tau;
+        if !margin.is_finite() {
+            return Err(WeightsError::NonFinite {
+                context: format!("cosmetic failure twin #{idx} margin"),
+            });
+        }
         if margin < min_fail_margin {
             min_fail_margin = margin;
         }
@@ -506,6 +540,11 @@ pub fn check_cosmetic_twin_invariance(
     let mut max_safe_act = f64::NEG_INFINITY;
     for (idx, z) in physical_safe_twins.iter().enumerate() {
         let act = dot(z)? - threshold_tau;
+        if !act.is_finite() {
+            return Err(WeightsError::NonFinite {
+                context: format!("physical-safe twin #{idx} activation"),
+            });
+        }
         if act > max_safe_act {
             max_safe_act = act;
         }
@@ -909,7 +948,7 @@ impl WeightPatch {
             meta.get(key)
                 .and_then(|v| v.as_f64_lexeme().ok())
                 .map(|(_, value)| value)
-                .filter(|v| *v >= 0.0)
+                .filter(|v| v.is_finite() && *v >= 0.0)
                 .ok_or_else(|| invalid_patch(key))
         };
         let parent_id = parent.compute_weight_id();
@@ -2238,11 +2277,32 @@ pub fn audit_patch_stack_interference(
             let mat = reshape_delta_matrix(&shape, data)?;
             let spec = delta_spectral_norm(mat)?;
             let frob = data.iter().copied().fold(0.0_f64, f64::hypot);
+            if !frob.is_finite() {
+                return Err(WeightsError::NonFinite {
+                    context: format!(
+                        "audit_patch_stack_interference Frobenius norm for `{tensor}`"
+                    ),
+                });
+            }
             per_patch_spectral_norms.push(spec);
             per_patch_frobenius_norms.push(frob);
             triangle_spectral_bound += spec;
+            if !triangle_spectral_bound.is_finite() {
+                return Err(WeightsError::NonFinite {
+                    context: format!(
+                        "audit_patch_stack_interference triangle spectral bound for `{tensor}`"
+                    ),
+                });
+            }
             for (acc, &v) in sum_delta.iter_mut().zip(data.iter()) {
                 *acc += v;
+                if !acc.is_finite() {
+                    return Err(WeightsError::NonFinite {
+                        context: format!(
+                            "audit_patch_stack_interference combined delta sum for `{tensor}`"
+                        ),
+                    });
+                }
             }
         }
 
@@ -2265,6 +2325,13 @@ pub fn audit_patch_stack_interference(
                 gram.set(b, a, dot);
                 if a != b {
                     net_cross_energy += 2.0 * dot;
+                    if !net_cross_energy.is_finite() {
+                        return Err(WeightsError::NonFinite {
+                            context: format!(
+                                "audit_patch_stack_interference net cross energy for `{tensor}`"
+                            ),
+                        });
+                    }
                     let cos = absolute_cosine(&tensor, da, db, fa, fb)?;
                     max_pairwise_cosine = max_pairwise_cosine.max(cos);
                 }
@@ -2274,11 +2341,23 @@ pub fn audit_patch_stack_interference(
         let combined_mat = reshape_delta_matrix(&shape, &sum_delta)?;
         let combined_spectral_norm = delta_spectral_norm(combined_mat)?;
         let combined_frobenius_norm = sum_delta.iter().copied().fold(0.0_f64, f64::hypot);
+        if !combined_frobenius_norm.is_finite() {
+            return Err(WeightsError::NonFinite {
+                context: format!(
+                    "audit_patch_stack_interference combined Frobenius norm for `{tensor}`"
+                ),
+            });
+        }
         let spectral_alignment_ratio = if triangle_spectral_bound > 0.0 {
             (combined_spectral_norm / triangle_spectral_bound).min(1.0)
         } else {
             0.0
         };
+        if !spectral_alignment_ratio.is_finite() {
+            return Err(WeightsError::NonFinite {
+                context: format!("audit_patch_stack_interference alignment ratio for `{tensor}`"),
+            });
+        }
 
         max_spectral_alignment_ratio = max_spectral_alignment_ratio.max(spectral_alignment_ratio);
         max_combined_spectral_norm = max_combined_spectral_norm.max(combined_spectral_norm);
@@ -2997,6 +3076,49 @@ mod tests {
         assert!(matches!(
             apply_surgical_patch(&parent, &op, &ctx),
             Err(WeightsError::ShapeMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn operators_reject_compile_overflow_excessive_facets_and_margin_overflow() {
+        assert!(matches!(
+            AnalyticalModuleKind::TorqueThermalBarrier {
+                t_warn: 0.0,
+                t_max: 1e-308,
+                tau_max: 1e20,
+            }
+            .compile(),
+            Err(WeightsError::NonFinite { .. })
+        ));
+        assert!(matches!(
+            AnalyticalModuleKind::AckermannSteerRate {
+                wheelbase_m: 2.5,
+                delta_max_rad: 0.5,
+                rate_max_rad_s: 1e200,
+                dt_s: 1e200,
+            }
+            .compile(),
+            Err(WeightsError::NonFinite { .. })
+        ));
+        assert!(matches!(
+            AnalyticalModuleKind::FrictionCircle {
+                mu: 0.8,
+                gravity_mps2: 9.81,
+                facets: 100_000,
+            }
+            .compile(),
+            Err(WeightsError::ShapeMismatch { .. })
+        ));
+
+        // Margin overflow (`dot - (-1e308) -> +Inf`) must fail closed instead of passing `> min_margin`.
+        assert!(matches!(
+            check_cosmetic_twin_invariance(&[1.0], -1e308, &[vec![1e308]], &[], 0.1),
+            Err(WeightsError::NonFinite { .. })
+        ));
+        // Safe-twin activation underflow (`dot - 1e308 -> -Inf`) must fail closed instead of passing `<= 0`.
+        assert!(matches!(
+            check_cosmetic_twin_invariance(&[1.0], 1e308, &[vec![1e308]], &[vec![-1e308]], -1.0),
+            Err(WeightsError::NonFinite { .. })
         ));
     }
 }

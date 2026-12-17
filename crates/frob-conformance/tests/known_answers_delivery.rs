@@ -388,20 +388,25 @@ fn shared_fixtures() {
 
     let ka914 = by_id.get("KA-914").expect("KA-914");
     assert_eq!(ka914.fixture, "cart-sill-dock");
-    assert_eq!(ka914.same_as, "");
+    assert_eq!(ka914.same_as, "KA-602");
     assert_eq!(ka914.derivation, "docs/derivations/cart-sill-dock.md");
 
     let ka891 = by_id.get("KA-891").expect("KA-891");
     assert_eq!(ka891.fixture, "rare-tail-1pct");
     assert_eq!(ka891.derivation, "docs/derivations/rare-tail-1pct.md");
 
-    // Shared-fixture report must record KA-912 -> KA-024 and KA-913 -> KA-023 row-by-row.
+    // Shared-fixture report must record KA-912 -> KA-024, KA-913 -> KA-023, and KA-914 -> KA-602 row-by-row.
     assert!(report.same_as.entries.iter().any(|e| e.row_id == "KA-912"
         && e.target_id == "KA-024"
         && e.fixture == "docking-fixture"));
     assert!(report.same_as.entries.iter().any(|e| e.row_id == "KA-913"
         && e.target_id == "KA-023"
         && e.fixture == "docking-fixture"));
+    assert!(
+        report.same_as.entries.iter().any(|e| e.row_id == "KA-914"
+            && e.target_id == "KA-602"
+            && e.fixture == "cart-sill-dock")
+    );
 
     // Higher-number rule for `rare-tail-1pct` between N41-KA and N39-KA in both allocation orders:
     // whichever row gets the higher KA number carries `same_as` naming the lower.

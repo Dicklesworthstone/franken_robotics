@@ -399,6 +399,9 @@ impl SourceRecord {
     #[must_use]
     pub fn reading_for_subject(&self, subject: &str) -> Option<&Reading> {
         let needle = subject.trim().to_lowercase();
+        if needle.is_empty() {
+            return None;
+        }
         self.readings.iter().find(|r| {
             r.covers.to_lowercase().contains(&needle)
                 || r.figures
@@ -593,12 +596,38 @@ fn is_valid_nv_id(id: &str) -> bool {
 
 fn is_valid_iso_date(s: &str) -> bool {
     let b = s.as_bytes();
-    b.len() == 10
+    if !(b.len() == 10
         && b[4] == b'-'
         && b[7] == b'-'
         && b[0..4].iter().all(u8::is_ascii_digit)
         && b[5..7].iter().all(u8::is_ascii_digit)
-        && b[8..10].iter().all(u8::is_ascii_digit)
+        && b[8..10].iter().all(u8::is_ascii_digit))
+    {
+        return false;
+    }
+    let Ok(year) = s[0..4].parse::<u32>() else {
+        return false;
+    };
+    let Ok(month) = s[5..7].parse::<u32>() else {
+        return false;
+    };
+    let Ok(day) = s[8..10].parse::<u32>() else {
+        return false;
+    };
+    let leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+        _ => return false,
+    };
+    (1..=max_day).contains(&day)
 }
 
 fn is_valid_local_role(s: &str) -> bool {
@@ -1152,6 +1181,14 @@ pub fn parse_bytes(
                 format!("source `{id}`: `topic` and `title` must be non-empty"),
             ));
         }
+        if !is_valid_iso_date(&read_on) {
+            return Err(SourceRegistryError::schema(
+                file,
+                format!(
+                    "source `{id}`: `read_on` must be a valid YYYY-MM-DD date, got `{read_on}`"
+                ),
+            ));
+        }
         if locator.trim().is_empty() && !unlocated {
             return Err(SourceRegistryError::new(
                 SourceErrorCode::UnlocatedWithoutFlag,
@@ -1401,4 +1438,57 @@ pub fn parse_bytes(
         reread_digests,
         by_id,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iso_date_validation_rejects_impossible_calendar_dates_and_bad_source_read_on() {
+        assert!(is_valid_iso_date("2026-11-21"));
+        assert!(is_valid_iso_date("2024-02-29"));
+        assert!(is_valid_iso_date("2000-02-29"));
+        for bad in [
+            "2026-00-10",
+            "2026-13-01",
+            "2026-02-29",
+            "1900-02-29",
+            "2026-04-31",
+            "2026-11-00",
+        ] {
+            assert!(!is_valid_iso_date(bad), "expected `{bad}` to be rejected");
+        }
+
+        let bad_row = concat!(
+            "schema = \"frob.sources/1\"\n",
+            "read_on_default = \"2026-11-21\"\n",
+            "local_root = \"/Users/test/projects\"\n",
+            "[[source]]\n",
+            "id = \"PUB-01\"\n",
+            "kind = \"published\"\n",
+            "topic = \"demo\"\n",
+            "title = \"Demo\"\n",
+            "locator = \"https://example.org/demo\"\n",
+            "read_on = \"2026-02-30\"\n",
+            "[[source.reading]]\n",
+            "covers = \"torque limit\"\n",
+            "mark = \"read\"\n",
+        );
+        let opts = LoadOptions {
+            plan_check_status: None,
+            stack_lock_commits: BTreeMap::new(),
+        };
+        let err = parse_bytes(bad_row.as_bytes(), "sources.toml", &opts)
+            .expect_err("impossible per-source read_on must be rejected");
+        assert_eq!(err.code, SourceErrorCode::Schema);
+        assert!(err.detail.contains("read_on"));
+
+        let good_row = bad_row.replace("2026-02-30", "2026-11-21");
+        let reg = parse_bytes(good_row.as_bytes(), "sources.toml", &opts).expect("valid register");
+        let rec = reg.get("PUB-01").expect("PUB-01 present");
+        assert!(rec.reading_for_subject("torque").is_some());
+        assert!(rec.reading_for_subject("").is_none());
+        assert!(rec.reading_for_subject("   ").is_none());
+    }
 }

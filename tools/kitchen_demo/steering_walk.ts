@@ -1,6 +1,7 @@
 /** Frozen steering_study heads on the kitchen's articulated walkers.
  * bun tools/kitchen_demo/steering_walk.ts SOURCE RUNS_BLAKE3 OUT controls
  * Repeat with each training seed in place of controls, then with analyze.
+ * Use analyze-v1 for the original trunk-only files from 598c4c70.
  * OUT is a fresh directory. Each shard gets its own exclusive file.
  */
 import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -11,13 +12,15 @@ import {worldRobotModels} from '../../web/src/kitchen/world_models';
 import {breaker, centreline, digest, forward, project, reload, type Action, type Arm, type Observation} from './steering_policy';
 import {arms, clipLength, seeds, summarize, interval, type Point} from './steering_results';
 import {controller, drive, teacher} from './steering_study';
+import {sample, transport, type Mode, type Soles, type Walker} from './steering_support';
 
 const walkers = ['g1', 'optimus'] as const;
-type Walker = typeof walkers[number];
 type Method = Arm | 'zero' | 'teacher';
 type Condition = 'dry' | 'wet' | 'load';
 const checkpoints = [96, 768];
 const starts = [[.28, .20], [-.28, -.20], [.60, -.12], [-.60, .12]] as const;
+export const extraStarts = [[.42, .10], [-.42, -.10], [.70, -.16], [-.70, .16]] as const;
+const courses = [...starts, ...extraStarts];
 const x0 = 10, y0 = 12, hz = 30, horizon = 16 * hz, loadTick = 2 * hz;
 const wet = {id: 'left', bounds: [x0 + .1, y0, x0 + 2, y0 + 1.4], mu: .28, outer: .03, width: .06, smooth: true} as const;
 const world = join(import.meta.dir, '../../web/static/kitchen/world/frob_kitchen_world');
@@ -87,6 +90,7 @@ export interface Trial {
   steps: number;
   model: string | null;
   raw: string | null;
+  frame?: Mode;
 }
 
 export function schedule(id: Archive['id'], shard: string): Trial[] {
@@ -114,15 +118,18 @@ const cpu = () => { const {user, system} = process.cpuUsage(); return user + sys
 const passed = (progress: number, error: number, heading: number, peak: number, force: number, fallen: boolean) =>
   progress >= 3 && Math.abs(error) <= .07 && Math.abs(heading) <= .08 && peak <= 1.3 && force === 0 && !fallen;
 
-export function walk(b: KitchenWorldBindings, trial: Trial, heads: Archive['heads'], ticks = horizon) {
+// A candidate may drive the real episode. verify() always replays the
+// declared weights independently, even when the controller is replaced.
+export function walk(b: KitchenWorldBindings, trial: Trial, heads: Archive['heads'], ticks = horizon,
+  makeController: typeof controller = controller) {
   const {body, condition, start, arm, model, raw} = trial;
-  const [offset, yaw] = starts[start]!;
+  const [offset, yaw] = courses[start]!;
   const ctx = centreline('ackermann');
   if (condition === 'wet') ctx.terrain = 'patch';
   const original = raw ? heads.get(raw) : undefined;
   const weights = model ? heads.get(model) : undefined;
   if (arm !== 'teacher' && arm !== 'zero' && (!weights || !original)) throw new Error('missing head');
-  const actor = arm === 'teacher' || arm === 'zero' ? null : controller(weights!, arm, 'ackermann', original!);
+  const actor = arm === 'teacher' || arm === 'zero' ? null : makeController(weights!, arm, 'ackermann', original!);
   const begin = cpu();
   let clock = WORLD_SETTLE_S, span = 0;
   const fleet = new WorldFleet(b, worldRobotModels(), null, {
@@ -132,6 +139,7 @@ export function walk(b: KitchenWorldBindings, trial: Trial, heads: Archive['head
     fleet.sync([{id: body, archetype: body, x: x0, y: y0 + offset, yaw}], []);
     let r = fleet.read(body)!;
     const initial = pose(r), initialFailures = r.controller.qpFailures;
+    let reference: Soles | undefined;
     let peak = Math.max(Math.abs(offset), Math.abs(r.station[1] - y0)), fallen = r.fallen;
     let firstFallback: number | null = null, supportChanges = 0;
     const trace = [];
@@ -146,7 +154,10 @@ export function walk(b: KitchenWorldBindings, trial: Trial, heads: Archive['head
       const action: Action = arm === 'teacher' ? teacher(input) : arm === 'zero' ? [0, 0, 0] : actor!.decide(input, ctx);
       if (reason && (arm === 'paired' || arm === 'tied')) firstFallback ??= k;
       const request = twist(action);
-      fleet.command(body, request.vx, 0, request.omega);
+      const soles = trial.frame && sample(fleet, body, r);
+      const issued = trial.frame && soles && transport(trial.frame, request, reason,
+        yaw, reference ??= soles, soles, t0, r.yaw, feet);
+      fleet.command(body, issued?.vx ?? request.vx, issued?.vy ?? 0, request.omega);
       fleet.step(elapsed(k + 1) - elapsed(k));
       r = fleet.read(body)!;
       if (Math.abs(clock - WORLD_SETTLE_S - elapsed(k + 1)) > 1e-8 || Math.abs(span - elapsed(k + 1)) > 1e-8) {
@@ -157,7 +168,7 @@ export function walk(b: KitchenWorldBindings, trial: Trial, heads: Archive['head
       if (r.controller.feet.some((f, i) => Number(f.stance) !== feet[i]![0])) supportChanges++;
       fallen ||= r.fallen;
       peak = Math.max(peak, Math.abs(r.station[1] - y0));
-      trace.push({k, t0, before, feet, input, reason, action, request, t1: clock, after,
+      trace.push({k, t0, before, feet, input, reason, action, request, ...(issued && {soles, issued}), t1: clock, after,
         force: r.bumper.sinceSpawn.peakN, fallen: r.fallen});
     }
     const joints = Object.values(r.torque!);
@@ -189,7 +200,9 @@ export function verify(row: Run, trial: Trial, heads: Archive['heads'], ticks = 
   const ctx = centreline('ackermann');
   if (trial.condition === 'wet') ctx.terrain = 'patch';
   let before = o.initial, first: number | null = null, fallback = 0;
-  let peak = Math.max(Math.abs(starts[trial.start]![0]), Math.abs(before[1]! - y0));
+  const [offset, yaw] = courses[trial.start]!;
+  let peak = Math.max(Math.abs(offset), Math.abs(before[1]! - y0));
+  const reference = trace[0]?.soles;
   const head = (x: Observation) => forward(heads.get(trial.model!)!, x);
   for (const [k, t] of trace.entries()) {
     if (t.k !== k || !Number.isFinite(t.t0) || !Number.isFinite(t.t1) ||
@@ -211,6 +224,12 @@ export function verify(row: Run, trial: Trial, heads: Archive['heads'], ticks = 
     if (t.reason !== reason || jsonHash([t.input, t.action, t.request]) !== jsonHash([x, action, twist(action)])) {
       throw new Error('mismatched sensor, context or actuation');
     }
+    if (trial.frame) {
+      if (!reference || reference.body !== trial.body || !t.soles || !t.issued ||
+          Math.abs(reference.time - WORLD_SETTLE_S) > 1e-8 ||
+          jsonHash(t.issued) !== jsonHash(transport(trial.frame, t.request, reason, yaw,
+            reference, t.soles, t.t0, before[2]!, t.feet))) throw new Error('unverified support command');
+    } else if (t.issued || t.soles) throw new Error('unexpected support command');
     if (t.force > 0) ctx.contact = 'bumper';
     peak = Math.max(peak, Math.abs(t.after[1]! - y0));
     before = t.after;
@@ -234,7 +253,7 @@ export function matched(trials: Trial[], rows: Run[], heads: Archive['heads'], t
   return trials.map((t, i) => verify(rows[i]!, t, heads, ticks));
 }
 
-function setup(archive: Archive) {
+export function setup(archive: Pick<Archive, 'expected'>) {
   const models = worldRobotModels();
   const robotIds = walkers.map(id => ({id, urdf: digest(models[id]!.urdf), physical: jsonHash(models[id])}));
   const hashes = ['steering_walk.ts', '../../web/src/kitchen/world_fleet.ts', '../../web/src/kitchen/floor_zones.ts',
@@ -277,12 +296,18 @@ function compare(rows: Result[]) {
 if (import.meta.main) {
   const [dir, expected, out, shard] = process.argv.slice(2);
   const shards = ['controls', ...seeds.map(String)];
-  if (!dir || !expected || !out || !shard || ![...shards, 'analyze'].includes(shard)) {
-    throw new Error('Usage: bun steering_walk.ts SOURCE RUNS_BLAKE3 OUT controls|SEED|analyze');
+  if (!dir || !expected || !out || !shard || ![...shards, 'analyze', 'analyze-v1'].includes(shard)) {
+    throw new Error('Usage: bun steering_walk.ts SOURCE RUNS_BLAKE3 OUT controls|SEED|analyze|analyze-v1');
   }
-  const archive = source(dir, expected), protocol = setup(archive);
+  const archive = source(dir, expected), current = setup(archive);
+  // Only the original evaluator's exact digest is accepted for v1. World,
+  // source, body, seed order and replay validation stay identical.
+  const protocol = shard === 'analyze-v1' ? {...current, hashes: [
+    ['steering_walk.ts','a5b3d6b2a20f9ecac6614f7e86401d5fb44bfb5241647b48b587d95577b57557'],
+    ...current.hashes.slice(1),
+  ]} : current;
   const file = (name: string) => join(out, 'walk-' + name + '.jsonl');
-  if (shard === 'analyze') {
+  if (shard === 'analyze' || shard === 'analyze-v1') {
     const rows = shards.flatMap(name => {
       const [record, ...runs] = readFileSync(file(name), 'utf8').trim().split('\n').map(line => JSON.parse(line));
       if (jsonHash(record) !== jsonHash(protocol)) throw new Error('shard protocol mismatch');

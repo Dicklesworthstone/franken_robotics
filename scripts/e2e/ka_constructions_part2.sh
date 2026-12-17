@@ -116,24 +116,41 @@ verify_receipt() {
 # An outstanding registry obligation may carry an observation. Its direct
 # execution must pass and reproduce the entire observation, including
 # precision, threshold, reduction and synthetic origin, exactly once.
+# Unbound registry sites can be absent from a direct run. If reported
+# they must still be declared, unique, and explicitly pending.
 direct_matches() {
     jq -e --slurpfile reg "$1" '
         def witness: del(.outcome,.first_diff);
-        [$reg[0].entries[] | select(.measured!=null)] as $required |
-        .entries as $direct |
+        [$reg[0].entries[] | [.id,.site]] as $declared |
+        [$reg[0].entries[] | select(.measured!=null) | witness] as $required |
+        .entries |
+        type=="array" and
         ($required|length)>0 and
-        ($required|length)==([$direct[]|select(.measured!=null)]|length) and
-        all($required[];
-            . as $r |
-            [$direct[]|select(.id==$r.id)] as $matches |
-            ($matches|length)==1 and
-            $matches[0].outcome=="pass" and
-            $matches[0].first_diff==null and
-            ($matches[0]|witness)==($r|witness))' "$2"
+        (map(.id)|unique|length)==length and
+        all(.[];
+            [.id,.site] as $key | ($declared|index([$key]))!=null and
+            (if .measured==null then .outcome=="skipped" or .outcome=="obligation"
+             else .outcome=="pass" and .first_diff==null end)) and
+        (map(select(.measured!=null) | witness) | sort_by(.id))==($required | sort_by(.id))' "$2"
 }
 
 # G1 owns the count only. The second half of KA-127 requires a G5
 # binding and a passing digest comparison at every declared execution site.
+replay_missing() {
+    jq -er '
+        ["host","referee","strict","lockstep","cuda","metal"] as $sites |
+        .entries |
+        select(type=="array" and (map(.site)|unique|length)==length and
+            all(.[];
+                .site as $s | ($sites|index($s))!=null and .id==("ka:KA-127@"+$s) and
+                (if .measured==null then .outcome=="skipped" or .outcome=="obligation"
+                 else .outcome=="pass" and .first_diff==null and
+                     (.measured | type=="object" and
+                      all(.name,.value,.unit,.threshold; type=="string") and .value!="")
+                 end))) |
+        ($sites - map(select(.outcome=="pass") | .site)) | join(",")' "$1"
+}
+
 replay() {
     e2e_step replay "KA-127 merged ballast pairs"
     e2e_cmd --name g5-entries -- "${suite[@]}" g5_determinism --features gauntlet-mutations -- --list
@@ -146,14 +163,16 @@ replay() {
     fi
     e2e_tier g5_determinism KA-127 --mutations
     verify_receipt KA-127 G5
-    local receipt=$E2E_LAST_RECEIPT site
+    local receipt=$E2E_LAST_RECEIPT missing_sites
     [[ $E2E_LAST_EXIT == 0 ]] || exit 1
-    for site in host referee strict lockstep cuda metal; do
-        if ! jq -e --arg s "$site" '[.entries[]|select(.site==$s and .id==("ka:KA-127@"+$s) and .outcome=="pass" and .measured!=null)] | length==1' "$receipt" >/dev/null; then
-            e2e_skip "KA-127 G5 replay incomplete at $site in $receipt"
-            replay_pending=1
-        fi
-    done
+    if ! missing_sites="$(replay_missing "$receipt")"; then
+        e2e_assert_eq "KA-127 G5 replay sites in $receipt" invalid valid --ka KA-127
+        exit 1
+    fi
+    if [[ -n $missing_sites ]]; then
+        e2e_skip "KA-127 G5 replay incomplete at $missing_sites in $receipt"
+        replay_pending=1
+    fi
 }
 
 passed=0 pending=0 unbound=0 obligations=0 replay_pending=0 failed=0 skipped=0

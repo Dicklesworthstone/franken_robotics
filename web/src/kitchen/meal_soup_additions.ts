@@ -683,12 +683,14 @@ export class SoupStockAdditions {
       const fromChassis = final.clone().sub(vis.container.getWorldPosition(new Vector3()));
       const remaining = Math.min(0.30, Math.max(0, fromChassis.dot(this.forward)));
       target.addScaledVector(this.forward, -(stage === 2 ? 0.14 : 0.065) - remaining);
-    } else {
+    } else if (active.phase !== "unpress") {
       // The leading fingertips of the fixed rubber palm project forward of
       // its control vertex. The independent face sensor measures their contact.
+      // On withdrawal the goal already denotes the clear palm position.
+      // A further 25 mm would overshoot the 20 mm arrival window.
       target.addScaledVector(this.forward, -0.025);
     }
-    if (stage >= 3 && this.first.w?.phase !== "unpress") target.add(this.robotOffset);
+    if (stage >= 3 && active.phase !== "unpress") target.add(this.robotOffset);
     if (this.alignment) target.copy(this.alignment.clear ? this.alignment.shift : this.alignment.retreat);
     const goal = target.clone(), palm = new Vector3(), wrist = new Quaternion();
     const approachingFace = stage >= 3 && active.phase === "valve" && !!this.robotValve?.active && !this.alignment;
@@ -1017,6 +1019,21 @@ export class SoupStockAdditions {
       .premultiply(this.tap.matrixWorld).invert().multiply(pad.node.matrixWorld).multiply(pad.mounting);
     return rubberTravel(pad.geometry, transform);
   }
+  /** Only continuous, stationary contact with a dry rim warrants a retry. */
+  private dryContactReady(palm: Vector3 | undefined, skin: number, dt: number) {
+    if (!palm) {
+      this.dryContactS = 0;
+      return false;
+    }
+    if (this.dryContactS === 0 || this.dryPalm.distanceToSquared(palm) > skin ** 2) {
+      this.dryPalm.copy(palm);
+      this.dryContactS = 0;
+    }
+    this.dryContactS += dt;
+    if (this.dryContactS < 0.30) return false;
+    this.dryContactS = 0;
+    return true;
+  }
   private alignRubber(pad: ValvePad, palm: Vector3, normal: Vector3) {
     // A box corner can reach the stem while every real fingertip misses the
     // face. Use the actual OEM vertices to centre reachable rubber, clearing
@@ -1038,8 +1055,14 @@ export class SoupStockAdditions {
     }
     if (!Number.isFinite(best) || correction.lengthSq() < 0.003 ** 2) return;
     correction.clampLength(0, 0.030);
-    const retreat = palm.clone().addScaledVector(normal, 0.050);
-    this.alignment = { retreat, shift: retreat.clone().add(correction), correction, clear: false };
+    const clearance = 0.050;
+    const retreat = palm.clone().addScaledVector(normal, clearance);
+    // The retreat follows the contact normal, which can point across the
+    // rim. Centre from the measured palm with full axial clearance.
+    // Otherwise the normal's sideways component cancels the correction
+    // and the fingers enter the guide sideways on the return stroke.
+    const shift = palm.clone().add(correction).addScaledVector(this.forward, -clearance);
+    this.alignment = { retreat, shift, correction, clear: false };
     this.alignmentTries++;
   }
   private bulkSurface(b: KitchenMealService) {
@@ -1148,20 +1171,9 @@ export class SoupStockAdditions {
           this.firstCharge.drawn === 0 && frontGap <= world.skin && !onFace && depth === 0) dryPad = pad;
       }
     }
-    // A registered convex palm can graze the rim while its actual fingers miss
-    // the face. Wait for a stationary dry approach before backing off and
-    // centring the real rubber. Approaching and separated frames cannot accrue dwell.
-    if (dryPad && world) {
-      if (this.dryContactS === 0 || this.dryPalm.distanceToSquared(palm) > world.skin ** 2) {
-        this.dryPalm.copy(palm);
-        this.dryContactS = 0;
-      }
-      this.dryContactS += dt;
-      if (this.dryContactS >= 0.30) {
-        this.alignRubber(dryPad, palm, away);
-        this.dryContactS = 0;
-      }
-    } else this.dryContactS = 0;
+    if (this.dryContactReady(dryPad ? palm : undefined, world?.skin ?? 0, dt) && dryPad) {
+      this.alignRubber(dryPad, palm, away);
+    }
     const arrived = working && (active.phase === "valve" && onFace ||
       this.valveTarget(active.phase).point.distanceTo(palm) < 0.020);
     return this.meterValve(

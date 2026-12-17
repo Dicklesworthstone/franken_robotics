@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Box3, Group, Mesh, Scene, Vector3 } from "three";
+import { Box3, BoxGeometry, Group, Matrix4, Mesh, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -39,6 +39,55 @@ const { createKitchenMovers, addRichKitchenProps }: {
   createKitchenMovers: (g: Group, m: unknown) => MovingFixtures;
   addRichKitchenProps: (s: Scene, w: number, d: number, h: number) => Group;
 } = await import(new URL("kitchen_scene.mjs", dir).href);
+
+test("dry valve alignment waits for 300 ms of uninterrupted contact at the accepted palm", async () => {
+  const { soupAdditions: tap } = await MealProps.load(st, name => model("meal/" + name + ".glb"));
+  const palm = new Vector3(), skin = .001;
+  const ready = (at: Vector3 | undefined, dt: number) => tap["dryContactReady"](at, skin, dt);
+  for (const hz of [30, 32]) {
+    const n = Math.ceil(.30 * hz);
+    for (let i = 1; i < n; i++) expect(ready(palm, 1 / hz)).toBe(false);
+    expect(ready(palm, 1 / hz)).toBe(true);
+    expect(ready(palm, 1 / hz)).toBe(false);
+    expect(ready(undefined, 1 / hz)).toBe(false);
+  }
+  expect(ready(palm, .15)).toBe(false);
+  expect(ready(palm, .15)).toBe(true);
+  expect(ready(palm, .20)).toBe(false);
+  expect(ready(undefined, .01)).toBe(false);
+  expect(ready(palm, .20)).toBe(false);
+  const moved = new Vector3(skin * 1.01, 0, 0);
+  expect(ready(moved, .15)).toBe(false);
+  expect(ready(moved, .15)).toBe(true);
+});
+
+test("a glancing G1 retreat centres the rubber from the dry contact, clear of the valve face", async () => {
+  const { soupAdditions: tap } = await MealProps.load(st, name => model("meal/" + name + ".glb"));
+  const button = tap["button"], axis = tap["forward"];
+  // Measured 32 Hz rim contact, and neighbouring approaches from both sides.
+  const normal = new Vector3(-.7447, .4613, .4823).normalize();
+  const palm = button.clone().addScaledVector(axis, -.025);
+  const node = new Group();
+  const pad = { node, geometry: new BoxGeometry(.002, .002, .002), mounting: new Matrix4(),
+    selector: { agent: "g1-01", link: "right.hand", shape: [0] } };
+  for (const lateral of [-.019, .017, .019, .021]) {
+    node.position.copy(button).addScaledVector(axis, .006);
+    node.position.y += .024;
+    node.position.z += lateral;
+    expect(tap["padTravel"](pad)).toBe(0);
+    tap["alignRubber"](pad, palm, normal);
+    const { retreat, shift, correction } = tap["alignment"]!;
+    expect(retreat.distanceTo(palm)).toBeCloseTo(.050, 10);
+    expect(shift.clone().sub(palm).dot(axis)).toBeCloseTo(-.050, 10);
+    expect(correction.length()).toBeLessThanOrEqual(.030 + 1e-12);
+    const centre = node.position.clone().add(shift.clone().sub(palm));
+    node.position.copy(centre);
+    expect(tap["padTravel"](pad)).toBe(0);
+    node.position.addScaledVector(axis, .050);
+    expect(tap["padTravel"](pad)).toBeCloseTo(.007, 8);
+  }
+  expect(tap.snapshot().firstWater.remainingDose.waterKg).toBe(recipe.firstWaterKg);
+});
 
 test("the soiled table supports both totes and leaves room for the returning vegetable pan", async () => {
   const bounds = manifest.fixtures.find((f: { fixture_id: string }) => f.fixture_id === st["dish-return"].fixture).world_aabb_m;

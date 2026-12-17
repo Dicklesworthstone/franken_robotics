@@ -568,6 +568,8 @@ for (const hz of [30, 32]) {
     let fromX: number | undefined, firstStowM: number | undefined, minRailM = Infinity, handOnTote = false;
     const previous = new Map<string, Quaternion>();
     let maxRate = 0, fastest = "", loweringTicks = 0, priorMask: number | undefined;
+    let lastStage = "", integratedKg = 0, firstWet = -1, lastWet = -1, metered = 0;
+    const trace = process.env.FROB_TRACE_G1_VALVE === "1";
     for (let tick = 0; tick < hz * 75 && !clear; tick++) {
       cell.beforeStep(dt, packet);
       packet = controller.step(dt, input);
@@ -575,11 +577,37 @@ for (const hz of [30, 32]) {
       const r = packet.robots.find(r => r.id === id)!.pose_blender_m, dose = props.soupAdditions.snapshot().firstWater;
       const release = cell["releasing"].get(id), accepted = contacts.last!.agents.get(id)!;
       const mask = cadFleet.saveWorkGrip(id)?.activeMask;
+      if (trace) {
+        const tap = props.soupAdditions, pad = tap["robotValve"]?.active;
+        const stage = [tap["robotApproach"], tap["alignmentTries"], tap["alignment"]?.clear, !!pad,
+          tap["first"].w?.phase, dose.flowKgS > 0, !!release, mask].join("/");
+        if (lastStage !== stage || tick % hz === 0) {
+          lastStage = stage;
+          const palm = new Vector3();
+          cadFleet.readToolFrame(id, palm, new Quaternion());
+          const gap = pad && contacts.world.gapsBetween(pad.selector, tap["leverSelector"](), .003)[0];
+          console.log(JSON.stringify({hz, tick, stage, palm: palm.sub(tap["button"]).toArray(),
+            offset: tap["robotOffset"].toArray(), correction: tap["alignment"]?.correction.toArray(),
+            travel: pad && tap["padTravel"](pad), gap: gap?.gap_m, normal: gap?.normal,
+            fraction: accepted.fraction, contact: accepted.contacts.map(c => [c.a.link, c.b.fixture]),
+            kg: b.firstWater.receivedKg, rate: dose.flowKgS, lever: dose.valveTravelM,
+            x: r.x, blocked, firstStowM}));
+        }
+      }
       if (dose.flowKgS > 0) {
+        if (firstWet < 0) firstWet = tick;
+        lastWet = tick;
+        if (Math.abs(dose.valveTravelM - .0015) <= .0002) metered++;
+        expect(accepted.touches.some(c => c.a.link === "right.hand" && c.compliant &&
+          c.b.fixture === "vessel:soup-addition-water-valve" && c.gap_m < 0)).toBe(true);
+        const assignment = b.assignments.get(id)!;
+        expect(props.soupAdditions.observeRobotWater(b, assignment, cadFleet, dt)).toEqual(dose);
         wet++;
         expect(release).toBeUndefined();
         expect(mask).toBe(1);
       }
+      integratedKg += dose.flowKgS * dt;
+      expect(dose.received.waterKg + dose.airborne.waterKg + dose.spilled.waterKg).toBeCloseTo(integratedKg, 10);
       if (!dose.complete) continue;
       let activeTick = false;
       for (const posed of cadFleet.visuals.get(id)!.posed) {
@@ -623,6 +651,15 @@ for (const hz of [30, 32]) {
       if (mask === 0) firstStowM ??= fromX - r.x;
       clear = !release && mask === 0 && fromX - r.x > .55;
     }
+    const water = props.soupAdditions.snapshot().firstWater;
+    const clearance = contacts.world.gapsBetween(actor, {fixture: "vessel:soup-addition-water-valve"}, .055);
+    if (trace) console.log(JSON.stringify({event: "withdrawal", hz, firstWet, lastWet, wet, metered, integratedKg,
+      peakTravelM: water.peakValveTravelM, blocked, minRailM, firstStowM, maxRate, clear, within55mm: clearance.length}));
+    expect(clearance).toHaveLength(0);
+    expect(water.peakValveTravelM).toBeGreaterThanOrEqual(.0015);
+    expect(water.peakValveTravelM).toBeLessThan(.003);
+    expect(metered).toBeGreaterThanOrEqual(.85 * (lastWet - firstWet + 1));
+    expect(integratedKg).toBeCloseTo(minestroneIngredients.firstWaterKg, 10);
     expect(wet).toBeGreaterThan(5 * hz);
     expect(b.completed.has("soup-water")).toBe(true);
     expect(b.firstWater.receivedKg).toBeCloseTo(minestroneIngredients.firstWaterKg, 10);

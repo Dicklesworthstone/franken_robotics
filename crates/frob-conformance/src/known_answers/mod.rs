@@ -12,6 +12,7 @@
 //! The CLI driver [`run_cli`] is invoked through `cargo run -p frob-conformance --example known_answers -- ...`.
 
 pub mod carried;
+pub mod control_obligations;
 pub mod coverage;
 pub mod derivation;
 pub mod printout;
@@ -31,6 +32,16 @@ pub use carried::{
     CARRIED_V02_COUNT, CARRIED_V02_PATH, CARRIED_V02_SCHEMA, CarriedAuditReport, CarriedItem,
     CarriedV02,
 };
+pub use control_obligations::{
+    AlternateDispositionKind, AlternateDispositionRecord, BOUNDARY_REPLACEMENT_ROWS,
+    BoundaryReplacementRecord, CONTROL_OBLIGATIONS_PLAN_TIME_PATH,
+    CONTROL_OBLIGATIONS_PLAN_TIME_SCHEMA, ChapterControlObligations, ControlObligationsError,
+    ControlObligationsPlanTime, ControlObligationsTotals,
+    PLAN_TIME_CONTROL_OBLIGATION_CHAPTER_COUNTS, STANDARD_GRAVITY_M_S2,
+    VerifiedBoundaryReplacement, film_h_max_mm, row_has_valid_registered_control,
+    verify_boundary_replacements_in_registries, verify_plan_time_list_matches_registry,
+    zero_failure_approx_floor_episodes, zero_failure_exact_episodes,
+};
 pub use coverage::{
     COVERAGE_PLAN_TIME_PATH, COVERAGE_PLAN_TIME_SCHEMA, ChangeAudit, ChangeColumn, ChangeKind,
     ChapterExpectation, ChapterObligations, ChapterWithoutRows, CoverageError, CoveragePlanTime,
@@ -41,9 +52,9 @@ pub use coverage::{
     check_chapters_without_rows, check_column_sums, check_per_chapter_counts,
     check_ranges_contiguous, check_row_eligible_for_gate, check_shared_fixture_marks, check_totals,
     check_zero_by_m3, compute_obligations_report, compute_obligations_report_from_parts,
-    coverage_workspace_root, has_obligations_inputs, load_plan_time_seed,
-    parse_obligations_summary_json, render_obligations_markdown_table, validate_plan_time_seed,
-    write_obligations_report, write_obligations_report_to_path,
+    compute_obligations_report_with_controls, coverage_workspace_root, has_obligations_inputs,
+    load_plan_time_seed, parse_obligations_summary_json, render_obligations_markdown_table,
+    validate_plan_time_seed, write_obligations_report, write_obligations_report_to_path,
 };
 pub use derivation::{
     ConditionalOn, DerivationFile, DerivationFrontMatter, RereadRecord, ServedRowEntry,

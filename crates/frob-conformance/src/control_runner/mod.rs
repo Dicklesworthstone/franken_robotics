@@ -1512,6 +1512,12 @@ fn evaluate_aa(ctrl: &Control, config: &ControlRunnerConfig) -> ControlEval {
             };
         }
     };
+    if ctrl
+        .target
+        .starts_with("frob-conformance::pilots::stance::")
+    {
+        return crate::tiers::stance::plant(ctrl, &text);
+    }
     match examples::evaluate_aa_fixture(&text) {
         Ok(not_cleared_msg) => ControlEval::Failed {
             observed: not_cleared_msg,

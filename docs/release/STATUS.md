@@ -12,7 +12,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-GAUNT-01 | known-answer | open |  | 0 of 7 caught | — |
 | GATE-GAUNT-02 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-GAUNT-05 | known-answer | open |  | 0 of 4 caught | — |
-| GATE-GAUNT-08 | known-answer | open |  | 0 of 4 caught | — |
+| GATE-GAUNT-08 | known-answer | open |  | 0 of 6 caught | — |
 | GATE-GAUNT-10 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-LEMMA-00 | proof | open |  | **none registered** | — |
 | GATE-LEMMA-06 | known-answer | open |  | **none registered** | — |
@@ -112,7 +112,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SENS-04 | known-answer | open |  | **none registered** | — |
 | GATE-SENS-05 | known-answer | open |  | **none registered** | — |
 | GATE-SENS-08 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-09 | known-answer | open |  | **none registered** | — |
+| GATE-SENS-09 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SENS-12 | known-answer | open |  | **none registered** | — |
 | GATE-SINEW-01 | known-answer | open |  | **none registered** | — |
 | GATE-SINEW-02 | known-answer | open |  | 0 of 4 caught | — |
@@ -384,9 +384,9 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SAFE-09 | known-answer | open |  | **none registered** | — |
 | GATE-SENS-07 | known-answer | open |  | **none registered** | — |
 | GATE-SENS-08 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-09 | known-answer | open |  | **none registered** | — |
+| GATE-SENS-09 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SENS-10 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-11 | known-answer | open |  | **none registered** | — |
+| GATE-SENS-11 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SENS-14 | known-answer | open |  | **none registered** | — |
 | GATE-SENS-16 | known-answer | open |  | **none registered** | — |
 | GATE-SKEL-03 | known-answer | open |  | **none registered** | — |
@@ -663,7 +663,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-AUGUR-21 | known-answer | open |  | **none registered** | — |
 | GATE-CORTEX-22 | design-comparison | open |  | **none registered** | — |
 | GATE-FOUNDRY-12 | fidelity | open |  | **none registered** | — |
-| GATE-HAB-07 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-HAB-07 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-HAB-08 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-HAB-09 | fidelity | open |  | 0 of 1 caught | — |
 | GATE-HAB-15 | design-comparison | open |  | 0 of 1 caught | — |

@@ -594,7 +594,7 @@ truth = { kind = "text", value = "Each takes one solve and finds minimum half-wi
 tolerance = { kind = "exact" }
 tier = "G2"
 sites = ["host"]
-control = { text = "The nominal program with only the centre load has no positive minimum", nc = [] }
+control = { text = "The nominal program with only the centre load has no positive minimum", nc = ["NC-0620", "NC-0621"] }
 derivation = "docs/derivations/stance-family.md"
 label = "FACT pilot PILOT-PT-01"
 due = "M0"

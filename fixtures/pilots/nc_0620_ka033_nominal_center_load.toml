@@ -1,0 +1,20 @@
+# synthetic
+# Planted negative-control fixture for NC-0620 (N09-KA, N38b-28, KA-033, GATE-GAUNT-08):
+# The lifted robust linear program on the 400 N stance family with its robust load set
+# replaced by the centre of the rectangle (400 N, 0 N·m, 0 N·m). Under the centre load
+# alone, four equal 100 N forces balance the body for every half-width b > 0 (e.g.
+# b = 1/1000 m, v = 1000 m^-1), so the nominal program attains no positive minimum and
+# disagrees with the exact projection optimum b* = 3/14 m.
+
+schema = "frob.pilot.stance.control/1"
+control_id = "NC-0620"
+defect = "nominal-center-load-comparator"
+u = 3
+v = 1000
+capacities = [160, 160, 160, 160]
+weight_n = 400
+px_nm = 0
+py_nm = 0
+nominal_forces_n = [100, 100, 100, 100]
+expected_boundary_num = 3
+expected_boundary_den = 14

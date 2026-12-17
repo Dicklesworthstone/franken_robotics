@@ -2355,3 +2355,66 @@ expect = "determinism check fails GATE-TETHER-16 with digest mismatch across two
 feature = "tether-stamp-export-time"
 due = "M3"
 state = "obligation"
+
+[[control]]
+id = "NC-0617"
+seed = "KA-444"
+gate = ["GATE-HAB-07"]
+kind = "mutation"
+target = "N19b-08:ka-444-film-admission-limit"
+defect = "Remove the film admission limit check (or drop the factor 3/4 from h_max) on the explicit advected-film update"
+expect = "admits a 4 mm water film producing negative thickness within ten explicit steps (or computes 2.73 mm against true 2.48 mm, failing KA-444)"
+feature = "ka-444-film-admission-limit"
+due = "M6"
+state = "obligation"
+removed_check = "film admission limit"
+
+[[control]]
+id = "NC-0618"
+seed = "KA-489"
+gate = ["GATE-SENS-09"]
+kind = "mutation"
+target = "N20a-37:ka-489-disjointness-check"
+defect = "Remove the success-set disjointness check from the T-junction observation-alias witness checker"
+expect = "accepts the 29 m T-junction witness and certifies bound 1/2 for a mission solvable by left-return-right (9.5 + 9.5 + 10 = 29 m), failing KA-489"
+feature = "ka-489-disjointness-check"
+due = "M1"
+state = "obligation"
+removed_check = "success-set disjointness"
+
+[[control]]
+id = "NC-0619"
+seed = "KA-496"
+gate = ["GATE-SENS-11"]
+kind = "mutation"
+target = "N20b-05:ka-496-tree-graph-support"
+defect = "Remove the graph-support check for fault localization on a tree pose graph with a planted 2 deg and 15 mm bump"
+expect = "attributes the planted bump to an arbitrary node with residual 0 on a tree, failing 100-of-100 seed attribution on KA-496"
+feature = "ka-496-tree-graph-support"
+due = "M3"
+state = "obligation"
+removed_check = "graph-support check for fault localization"
+
+[[control]]
+id = "NC-0620"
+seed = "KA-033"
+gate = ["GATE-GAUNT-08"]
+kind = "planted-input"
+target = "frob-conformance::pilots::stance::nominal_center_load_comparator"
+defect = "Lifted robust linear program on the 400 N stance family with its robust load set replaced by the centre of the rectangle (400 N, 0, 0), the nominal program, where four 100 N forces balance the load for every b > 0"
+expect = "nominal centre-load program admits b = 1/1000 m with no positive minimum and disagrees with exact projection optimum 3/14 m on KA-033"
+fixture = "fixtures/pilots/nc_0620_ka033_nominal_center_load.toml"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0621"
+seed = "KA-033"
+gate = ["GATE-GAUNT-08"]
+kind = "a-a"
+target = "frob-conformance::pilots::stance::weak_arm_comparator"
+defect = "Generic comparator on the 400 N stance family run against a weak support-polygon plus total-capacity arm (falsely accepting 1,596 of 2,304 bodies) instead of the strongest conventional lifted robust linear program"
+expect = "a-a comparison against weak support-polygon arm falsely accepts 1,596 bodies and is flagged as not the strongest conventional alternative on KA-033"
+fixture = "fixtures/pilots/nc_0621_ka033_weak_arm_aa.toml"
+due = "M0"
+state = "runnable"

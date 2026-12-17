@@ -68,7 +68,7 @@ section = "38.15"
 threshold = "Pilots: no Frontier or Moonshot work package is funded without a pilot record that has a falsifier, a computed ceiling, a fallback and a result; the plan-time pilots of §38.5 re-run at M0 and reproduce every count exactly and every timing ratio inside its recorded band"
 milestone = "M0"
 tier = ["G0:host"]
-controls = ["NC-0003", "NC-0431", "NC-0432", "NC-0557"]
+controls = ["NC-0003", "NC-0431", "NC-0432", "NC-0557", "NC-0620", "NC-0621"]
 
 [[gate.part]]
 milestone = "M0"
@@ -2225,7 +2225,7 @@ section = "19.19"
 threshold = "Advected film [F]: relative volume residual at most 10⁻⁶ over 10⁵ steps with pickup and redeposition; spreading exponent within 2% of 1/8; the non-conservative control fails; no cross-world leak in 10⁶ world-episodes."
 milestone = "M6"
 tier = ["G1:host", "G4:host"]
-controls = ["NC-0439"]
+controls = ["NC-0439", "NC-0617"]
 
 [[gate.part]]
 milestone = "M6"
@@ -2549,7 +2549,7 @@ section = "20.21"
 threshold = "Alias witness: the T-junction and the late-packet docking witnesses are found and pass the checker; on 64 planted layouts every planted alias is found and no false witness is reported."
 milestone = "M1"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0618"]
 
 [[gate.part]]
 milestone = "M1"
@@ -2593,7 +2593,7 @@ section = "20.21"
 threshold = "Calibration: the triangle and four-sensor residual patterns; the planted bump recovered within 0.1° and 1 mm and attributed to the right node in 100 of 100 seeds."
 milestone = "M3"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0619"]
 
 [[gate.part]]
 milestone = "M3"

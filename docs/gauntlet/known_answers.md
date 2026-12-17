@@ -70,7 +70,7 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 
 | KA | Where stated | The case | The truth | Tolerance | Tier | Negative control |
 |---|---|---|---|---|---|---|
-| KA-033 | §9 D-17 (GATE-GAUNT-08) ≡ KA-019 | Compare the lifted robust program and the projection on the 400 N stance family | Each takes one solve and finds minimum half-width 3/14 m | exact | G2 · host | The nominal program with only the centre load has no positive minimum |
+| KA-033 | §9 D-17 (GATE-GAUNT-08) ≡ KA-019 | Compare the lifted robust program and the projection on the 400 N stance family | Each takes one solve and finds minimum half-width 3/14 m | exact | G2 · host | The nominal program with only the centre load has no positive minimum [NC-0620, NC-0621] |
 | KA-034 | §9 D-18 (GATE-GAUNT-08) ≡ KA-018 | Strict inequality decisions on 65536 boundary cases | Unguarded f32 gives 452 false admissions and 23438 false exclusions. The guarded and exact kernels each give zero errors. | exact | G1 · host, referee, strict, lockstep, cuda, metal | Remove the guard from the single-precision comparison |
 | KA-035 | §9 D-19 (GATE-GAUNT-08) | Sampled wheel loop with winding feed-forward from reference versus measured current | One-tick radii 1.4820 and 0.9207 (1.48 and 0.92 at two digits), exactly 24 of 156 labels change | to the printed digits (4) | G1 · host | Omit the typed feed-forward law from the claim |
 | KA-036 | §9 D-19 (GATE-GAUNT-08) ≡ KA-026 | Admit the third hidden gain 33/32 alongside 1 and 2 on the three-tick docking grid | All 34590 positive labels per grid reverse. Exact docking is infeasible with worst-case error at least 1/65 m. | exact | G1 · host | Carry inclusions forward after enlarging the world set |

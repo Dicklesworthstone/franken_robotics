@@ -200,5 +200,10 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0614 | GATE-TETHER-15 | GATE-TETHER-15 | a-a | M3 | obligation | — | N32b-39:tether-15-invented-cause-arm |
 | NC-0615 | GATE-TETHER-16 | GATE-TETHER-16 | mutation | M3 | obligation | — | N32b-43:tether-16-binary-payload-budget |
 | NC-0616 | GATE-TETHER-16 | GATE-TETHER-16 | mutation | M3 | obligation | — | N32b-43:tether-16-stamp-export-time |
+| NC-0617 | KA-444 | GATE-HAB-07 | mutation | M6 | obligation | — | N19b-08:ka-444-film-admission-limit |
+| NC-0618 | KA-489 | GATE-SENS-09 | mutation | M1 | obligation | — | N20a-37:ka-489-disjointness-check |
+| NC-0619 | KA-496 | GATE-SENS-11 | mutation | M3 | obligation | — | N20b-05:ka-496-tree-graph-support |
+| NC-0620 | KA-033 | GATE-GAUNT-08 | planted-input | M0 | runnable | — | frob-conformance::pilots::stance::nominal_center_load_comparator |
+| NC-0621 | KA-033 | GATE-GAUNT-08 | a-a | M0 | runnable | — | frob-conformance::pilots::stance::weak_arm_comparator |
 
-Summary: 195 controls (obligation: 66, runnable: 129; history records: 0).
+Summary: 200 controls (obligation: 69, runnable: 131; history records: 0).

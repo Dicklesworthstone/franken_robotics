@@ -43,23 +43,21 @@ for token in \
   "gates=GATE-GAUNT-02,GATE-GAUNT-01" \
   "seed=0" \
   "needs=cpu" \
-  "plants=undated-count-change,obligation-counted-as-pass,dropped-chapter"; do
+  "plants=undated-count-change,obligation-counted-as-pass,dropped-chapter,boundary-only-control,safe-side-control,control-row-counted"; do
   case "${HEADER_LINE}" in
     *"${token}"*) pass "header contains ${token}" ;;
     *) fail "header missing ${token} (got: ${HEADER_LINE})" ;;
   esac
 done
 
-# Ensure N38b-28 placeholder plants are not falsely declared before N38b-28 implements them
-for unimpl in "boundary-only-control" "safe-side-control" "control-row-counted"; do
-  case "${HEADER_LINE}" in
-    *"${unimpl}"*) fail "header must not declare unimplemented N38b-28 plant ${unimpl}" ;;
-    *) pass "header omits unimplemented N38b-28 plant ${unimpl}" ;;
-  esac
-done
-
-# Ensure each declared plant has a dedicated early-exit --verify-plants arm with plant-named cmd & assert
-for plant in "undated-count-change" "obligation-counted-as-pass" "dropped-chapter"; do
+# Ensure every declared plant (3 N38b-49 + 3 N38b-28) has an early-exit --verify-plants arm with plant-named cmd & assert
+for plant in \
+  "undated-count-change" \
+  "obligation-counted-as-pass" \
+  "dropped-chapter" \
+  "boundary-only-control" \
+  "safe-side-control" \
+  "control-row-counted"; do
   if grep -Fq -- "e2e_plant \"${plant}\"" "${TARGET}" \
     && grep -Fq -- "--name \"plant_${plant}\"" "${TARGET}" \
     && grep -Fq -- "\"${plant}:" "${TARGET}"; then
@@ -69,10 +67,21 @@ for plant in "undated-count-change" "obligation-counted-as-pass" "dropped-chapte
   fi
 done
 
-if grep -Fq 'receipts/pilots' "${TARGET}"; then
-  pass "_make_scratch_root links receipts/pilots for pilot register verification"
+# Verify all four N38b-28 controls-* steps are implemented
+for step_name in "controls-rule" "controls-boundary" "controls-ka033" "controls-burn-down"; do
+  if grep -Fq -- "e2e_step \"${step_name}\"" "${TARGET}"; then
+    pass "defines N38b-28 step ${step_name}"
+  else
+    fail "missing N38b-28 step ${step_name}"
+  fi
+done
+
+if grep -Fq 'receipts/pilots' "${TARGET}" \
+  && grep -Fq 'control_obligations_plan_time.toml' "${TARGET}" \
+  && grep -Fq 'registries/gates.toml' "${TARGET}"; then
+  pass "_make_scratch_root stages receipts/pilots, control_obligations_plan_time.toml, and gates.toml"
 else
-  fail "_make_scratch_root missing receipts/pilots link"
+  fail "_make_scratch_root missing required staged files"
 fi
 
 # 3. Rule 2 (isolated target dir), Rule 3 (disk preflight), Rule 6 (no deletions), no self-recording
@@ -100,13 +109,23 @@ else
   pass "never invokes record_gate"
 fi
 
-# 4. STD-E2E lint invariants: both declared gates have e2e_expect_caught; no unthresholded --gate e2e_metric
-if grep -Fq 'e2e_expect_caught "undated-count-change" --gate "GATE-GAUNT-02"' "${TARGET}" \
-  && grep -Fq 'e2e_expect_caught "obligation-counted-as-pass" --gate "GATE-GAUNT-02"' "${TARGET}" \
-  && grep -Fq 'e2e_expect_caught "dropped-chapter" --gate "GATE-GAUNT-01"' "${TARGET}"; then
-  pass "all three N38b-49 plants call e2e_expect_caught covering GATE-GAUNT-02 and GATE-GAUNT-01"
+# 4. STD-E2E lint invariants: all six plants use e2e_assert_libtest_control (no generic e2e_expect_caught);
+#    no unthresholded --gate e2e_metric; no unregistered reason= tokens.
+if grep -E '^[[:space:]]*[^#]*\be2e_expect_caught\b' "${TARGET}" >/dev/null 2>&1; then
+  fail "ka_obligations.sh must use e2e_assert_libtest_control instead of generic e2e_expect_caught"
 else
-  fail "missing e2e_expect_caught coverage for GATE-GAUNT-02 or GATE-GAUNT-01"
+  pass "no generic e2e_expect_caught calls (hardened with e2e_assert_libtest_control)"
+fi
+
+if grep -Fq 'e2e_assert_libtest_control "undated-count-change" "GATE-GAUNT-02"' "${TARGET}" \
+  && grep -Fq 'e2e_assert_libtest_control "obligation-counted-as-pass" "GATE-GAUNT-02"' "${TARGET}" \
+  && grep -Fq 'e2e_assert_libtest_control "dropped-chapter" "GATE-GAUNT-01"' "${TARGET}" \
+  && grep -Fq 'e2e_assert_libtest_control "boundary-only-control" "GATE-GAUNT-01"' "${TARGET}" \
+  && grep -Fq 'e2e_assert_libtest_control "safe-side-control" "GATE-GAUNT-01"' "${TARGET}" \
+  && grep -Fq 'e2e_assert_libtest_control "control-row-counted" "GATE-GAUNT-01"' "${TARGET}"; then
+  pass "all six plants call e2e_assert_libtest_control covering GATE-GAUNT-02 and GATE-GAUNT-01"
+else
+  fail "missing e2e_assert_libtest_control coverage for one or more plants"
 fi
 
 _bad_metrics="$(python3 -B - "${TARGET}" <<'PY'

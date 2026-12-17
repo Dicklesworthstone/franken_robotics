@@ -19,7 +19,13 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 
-use frob_core::testkit::registry::{Control, ControlKind, ControlState, Controls};
+use frob_cert::bigint::BigInt;
+use frob_cert::rational::Rational;
+use frob_core::registry::toml::Value;
+use frob_core::testkit::registry::{
+    Control, ControlKind, ControlState, Controls, KNOWN_ANSWERS_PATH, KnownAnswers, Row, Safe,
+    Tolerance,
+};
 
 use crate::gates_v0::{GatePartStatus, GateRegistry, GateRow, parse_milestone_num};
 
@@ -46,6 +52,7 @@ pub enum ControlReason {
     FixtureMissing,
     DefectOrExpectEmpty,
     BoundaryNotControl,
+    CannotFail,
     UnknownSeedForm,
     PermanentControlRemoved,
     // Registry check reasons (4)
@@ -72,6 +79,7 @@ impl ControlReason {
             Self::FixtureMissing => "fixture-missing",
             Self::DefectOrExpectEmpty => "defect-or-expect-empty",
             Self::BoundaryNotControl => "boundary-not-control",
+            Self::CannotFail => "cannot-fail",
             Self::UnknownSeedForm => "unknown-seed-form",
             Self::PermanentControlRemoved => "permanent-control-removed",
             Self::NoControl => "no-control",
@@ -272,12 +280,40 @@ pub fn is_valid_seed_form(seed: &str, permanent: bool) -> bool {
 }
 
 /// Parse `controls.toml` via the single parser (`frob_core::testkit::registry::Controls`)
-/// and run all six loader validation rules against `previous`, `gates`, and `workspace_root`.
+/// and run all loader validation rules against `previous`, `gates`, and `workspace_root`.
+///
+/// When `workspace_root` contains `crates/frob-conformance/registry/known_answers.toml`,
+/// Rule 3 (`cannot-fail`, `N38b-28`) is also enforced against those known-answer rows.
 pub fn load_and_validate(
     toml_text: &str,
     file: &str,
     previous: Option<&Controls>,
     gates: &GateRegistry,
+    workspace_root: &Path,
+) -> Result<Controls, Vec<ControlFinding>> {
+    let loaded_ka = if workspace_root.join(KNOWN_ANSWERS_PATH).is_file() {
+        KnownAnswers::load(workspace_root).ok().map(|(ka, _)| ka)
+    } else {
+        None
+    };
+    load_and_validate_with_known_answers(
+        toml_text,
+        file,
+        previous,
+        gates,
+        loaded_ka.as_ref(),
+        workspace_root,
+    )
+}
+
+/// Parse `controls.toml` via the single parser and run all loader validation rules,
+/// including `N38b-28` Rule 3 (`cannot-fail`) against `known_answers` when supplied.
+pub fn load_and_validate_with_known_answers(
+    toml_text: &str,
+    file: &str,
+    previous: Option<&Controls>,
+    gates: &GateRegistry,
+    known_answers: Option<&KnownAnswers>,
     workspace_root: &Path,
 ) -> Result<Controls, Vec<ControlFinding>> {
     let controls = match Controls::parse_str(toml_text, file) {
@@ -292,7 +328,8 @@ pub fn load_and_validate(
             }]);
         }
     };
-    let findings = validate(&controls, previous, gates, workspace_root);
+    let findings =
+        validate_with_known_answers(&controls, previous, gates, known_answers, workspace_root);
     if findings.is_empty() {
         Ok(controls)
     } else {
@@ -318,6 +355,19 @@ pub fn validate(
     controls: &Controls,
     previous: Option<&Controls>,
     gates: &GateRegistry,
+    workspace_root: &Path,
+) -> Vec<ControlFinding> {
+    validate_with_known_answers(controls, previous, gates, None, workspace_root)
+}
+
+/// Validate parsed `Controls` rows against Rules 1–6 of `BD-025` plus `N38b-28` Rule 3
+/// (`cannot-fail` against `known_answers` when provided).
+#[must_use]
+pub fn validate_with_known_answers(
+    controls: &Controls,
+    previous: Option<&Controls>,
+    gates: &GateRegistry,
+    known_answers: Option<&KnownAnswers>,
     workspace_root: &Path,
 ) -> Vec<ControlFinding> {
     let mut findings = Vec::new();
@@ -565,19 +615,39 @@ pub fn validate(
             });
         }
 
-        // Rule 5: a control is a defect, not a boundary.
-        if c.kind == ControlKind::PlantedInput
-            && c.removed_check
-                .as_deref()
-                .is_none_or(|s| s.trim().is_empty())
-            && (defect_restates_boundary_refusal(&c.defect)
-                || expect_is_product_boundary_refusal(&c.expect))
+        // Rule 5: a control is a defect, not a boundary (BD-025 + N38b-28 rule 1).
+        let no_removed_check = c
+            .removed_check
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty());
+        if no_removed_check
+            && ((c.kind == ControlKind::PlantedInput
+                && (defect_restates_boundary_refusal(&c.defect)
+                    || expect_is_product_boundary_refusal(&c.expect)))
+                || expect_is_bare_or_direct_boundary_refusal(&c.expect))
         {
             findings.push(ControlFinding {
                 record: c.id.clone(),
                 reason: ControlReason::BoundaryNotControl,
-                detail: "planted-input control restates a product boundary refusal without naming `removed_check`".to_owned(),
+                detail: format!(
+                    "reason=boundary-not-control control `{}` ({}) restates a product boundary refusal without naming `removed_check`",
+                    c.id, c.seed
+                ),
             });
+        }
+
+        // Rule 3 of N38b-28 (`cannot-fail`): when a control is seeded by a known-answer row
+        // with a scalar numeric truth and states a planted numeric value in `expect`, that value
+        // must lie strictly on the unsafe side (if `safe` is declared) and outside the row's
+        // tolerance. Rows with prose truths are checked dynamically by running the control.
+        if let Some(ka) = known_answers
+            && c.seed.starts_with("KA-")
+            && let Some(row) = ka.get(&c.seed)
+            && row_truth_rational(row).is_some()
+            && let Some(planted_str) = extract_planted_numeric_from_expect(&c.expect)
+            && let Err(finding) = check_planted_value_against_row(&c.id, &planted_str, row)
+        {
+            findings.push(finding);
         }
 
         // Rule 6: seed form closed.
@@ -986,6 +1056,491 @@ fn expect_is_product_boundary_refusal(expect: &str) -> bool {
     lower.contains("request is refused")
         || lower.contains("refused at the limit")
         || lower.contains("returns product refusal")
+}
+
+/// Detects a bare or direct boundary-refusal expectation (`N38b-28` Rule 1) on any control
+/// kind when `removed_check` is omitted — e.g. `expect = "FROB-REF-307"` or `"A 4 mm film of
+/// water is refused with FROB-REF-307"` — while still allowing genuine mutation controls whose
+/// `expect` states that a defect causes unsound acceptance where a `FROB-REF-nnn` refusal was
+/// required (such as `NC-0430`).
+fn expect_is_bare_or_direct_boundary_refusal(expect: &str) -> bool {
+    let trimmed = expect.trim().trim_matches('`').trim();
+    if is_bare_ref_code(trimmed) {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    const DEFECT_CUES: &[&str] = &[
+        "accepted where",
+        "admitted where",
+        "fails to refuse",
+        "fails to reject",
+        "not refused",
+        "bypasses",
+        "without refusal",
+        "instead of",
+        "fails:",
+        "must fail",
+        "failed",
+    ];
+    if trimmed.contains("FROB-REF-") {
+        return !DEFECT_CUES.iter().any(|cue| lower.contains(cue));
+    }
+    const DIRECT_BOUNDARY: &[&str] = &[
+        "refused at the limit",
+        "refused or sub-cycled",
+        "witness is rejected",
+        "refuses localization",
+        "request is refused",
+    ];
+    DIRECT_BOUNDARY.iter().any(|p| lower.contains(p))
+        && !DEFECT_CUES.iter().any(|cue| lower.contains(cue))
+}
+
+fn is_bare_ref_code(s: &str) -> bool {
+    s.strip_prefix("FROB-REF-")
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Result of checking a planted numeric control value against a known-answer row (`N38b-28` Rule 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rule3Gap {
+    pub record: String,
+    pub row_id: String,
+    pub planted: String,
+    pub truth: String,
+    pub gap_exact: String,
+    pub gap_decimal: String,
+    pub tolerance: String,
+}
+
+impl fmt::Display for Rule3Gap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} ({}): planted {} vs truth {} (gap {} ≈ {}, outside {})",
+            self.record,
+            self.row_id,
+            self.planted,
+            self.truth,
+            self.gap_exact,
+            self.gap_decimal,
+            self.tolerance
+        )
+    }
+}
+
+/// Parse an integer (optionally comma-grouped thousands like `29,957`), decimal (`7.70`),
+/// scientific notation (`1e-4`), or exact fraction (`100/13`) into a canonical [`Rational`].
+#[must_use]
+pub fn parse_exact_rational(raw: &str) -> Option<Rational> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let Some((num_s, den_s)) = s.split_once('/') {
+        if den_s.contains('/') {
+            return None;
+        }
+        let a = parse_decimal_or_int_rational(num_s.trim())?;
+        let b = parse_decimal_or_int_rational(den_s.trim())?;
+        if b.is_zero() {
+            return None;
+        }
+        return a.div(&b).ok();
+    }
+    parse_decimal_or_int_rational(s)
+}
+
+fn strip_thousands_commas(s: &str) -> Option<String> {
+    if !s.contains(',') {
+        return Some(s.to_owned());
+    }
+    let parts: Vec<&str> = s.split(',').collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    if parts[0].is_empty() || parts[0].len() > 3 || !parts[0].bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    for p in &parts[1..] {
+        if p.len() != 3 || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+    }
+    Some(parts.concat())
+}
+
+fn parse_decimal_or_int_rational(s: &str) -> Option<Rational> {
+    let (neg, rest) = if let Some(r) = s.strip_prefix('-') {
+        (true, r)
+    } else if let Some(r) = s.strip_prefix('+') {
+        (false, r)
+    } else {
+        (false, s)
+    };
+    if rest.is_empty() {
+        return None;
+    }
+    let (mant, exp10): (&str, i32) = match rest.find(['e', 'E']) {
+        Some(idx) => {
+            let exp_s = &rest[idx + 1..];
+            let exp = exp_s.parse::<i32>().ok()?;
+            (&rest[..idx], exp)
+        }
+        None => (rest, 0),
+    };
+    let (int_part, frac_part) = match mant.split_once('.') {
+        Some((a, b)) => {
+            if b.contains('.') || b.contains(',') || !b.bytes().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            (a, b)
+        }
+        None => (mant, ""),
+    };
+    let clean_int = if int_part.is_empty() {
+        if frac_part.is_empty() {
+            return None;
+        }
+        String::new()
+    } else {
+        strip_thousands_commas(int_part)?
+    };
+    if !clean_int.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let digits = format!("{clean_int}{frac_part}");
+    if digits.is_empty() {
+        return None;
+    }
+    let trimmed_digits = digits.trim_start_matches('0');
+    if trimmed_digits.is_empty() {
+        return Some(Rational::zero());
+    }
+    let mag = BigInt::parse_strict(trimmed_digits).ok()?;
+    let signed_mag = if neg { mag.negate() } else { mag };
+    let net_exp = exp10.checked_sub(i32::try_from(frac_part.len()).ok()?)?;
+    if net_exp >= 0 {
+        let pow = BigInt::from_i64(10)
+            .pow_u32(u32::try_from(net_exp).ok()?)
+            .ok()?;
+        let num = signed_mag.mul(&pow).ok()?;
+        Rational::new(num, BigInt::one()).ok()
+    } else {
+        let pow = BigInt::from_i64(10)
+            .pow_u32(u32::try_from(-net_exp).ok()?)
+            .ok()?;
+        Rational::new(signed_mag, pow).ok()
+    }
+}
+
+/// Format a non-negative [`Rational`] to `places` decimal places using pure integer arithmetic (D0).
+#[must_use]
+pub fn format_rational_decimal(r: &Rational, places: u32) -> String {
+    let neg = r.is_negative();
+    let abs_r = r.abs();
+    let Ok(scale) = BigInt::from_i64(10).pow_u32(places) else {
+        return r.to_slash_string();
+    };
+    let Ok(scaled_num) = abs_r.num().mul(&scale) else {
+        return r.to_slash_string();
+    };
+    let Ok((q, rem)) = scaled_num.div_rem_trunc(abs_r.den()) else {
+        return r.to_slash_string();
+    };
+    let Ok(two_rem) = rem.mul(&BigInt::from_i64(2)) else {
+        return r.to_slash_string();
+    };
+    let rounded = if two_rem >= *abs_r.den() {
+        q.add(&BigInt::one()).unwrap_or(q)
+    } else {
+        q
+    };
+    let digits = rounded.to_decimal_string();
+    let p = places as usize;
+    let sign = if neg && !rounded.is_zero() { "-" } else { "" };
+    if p == 0 {
+        return format!("{sign}{digits}");
+    }
+    if digits.len() <= p {
+        let zeros = "0".repeat(p - digits.len());
+        format!("{sign}0.{zeros}{digits}")
+    } else {
+        let split = digits.len() - p;
+        format!("{sign}{}.{}", &digits[..split], &digits[split..])
+    }
+}
+
+/// Extract a scalar exact rational from a known-answer row's `truth.value`, if numeric.
+#[must_use]
+pub fn row_truth_rational(row: &Row) -> Option<(String, Rational)> {
+    match &row.truth.value {
+        Value::Int(n) => Some((n.to_string(), Rational::from_i64(*n))),
+        Value::Str(s) => parse_exact_rational(s).map(|r| (s.trim().to_owned(), r)),
+        _ => None,
+    }
+}
+
+/// Extract a planted numeric observable from a control's `expect` string when `expect` is either
+/// a direct numeric value or uses an explicit reported-value cue (`reports`, `gives`, `returns`,
+/// `yields`, `computes`, `planted`, `value`, `→`, `->`).
+#[must_use]
+pub fn extract_planted_numeric_from_expect(expect: &str) -> Option<String> {
+    let trimmed = expect.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(tok) = clean_numeric_token(trimmed) {
+        return Some(tok);
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    const CUES: &[&str] = &[
+        "reports ",
+        "gives ",
+        "returns ",
+        "yields ",
+        "computes ",
+        "planted ",
+        "value ",
+        "-> ",
+        "→ ",
+    ];
+    for cue in CUES {
+        if let Some(pos) = lower.find(cue) {
+            let after = &trimmed[pos + cue.len()..];
+            // Scan up to the first comparator word (`where`, `against`, `vs`, `instead`) or `;`.
+            for raw_tok in after.split_whitespace().take(6) {
+                let low_tok = raw_tok.to_ascii_lowercase();
+                if matches!(
+                    low_tok.as_str(),
+                    "where" | "against" | "vs" | "vs." | "instead" | "true"
+                ) {
+                    break;
+                }
+                if let Some(tok) = clean_numeric_token(raw_tok) {
+                    return Some(tok);
+                }
+                if raw_tok.ends_with(';') || raw_tok.ends_with('.') {
+                    break;
+                }
+            }
+        }
+    }
+    None
+}
+
+fn clean_numeric_token(raw: &str) -> Option<String> {
+    let stripped = raw
+        .trim()
+        .trim_matches(['(', ')', '[', ']', '"', '\'', '`'])
+        .trim_end_matches(['.', ';', ':', ',', 'x', '×', 'X']);
+    if stripped.is_empty() || !stripped.bytes().any(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    parse_exact_rational(stripped).map(|_| stripped.to_owned())
+}
+
+/// Enforce `N38b-28` Rule 3 (`cannot-fail`) for a planted value against a known-answer row:
+/// - If `row.safe` is declared (`higher` or `lower`), the planted value MUST lie strictly on the
+///   unsafe side; otherwise rejected with `ControlReason::CannotFail` printing both numbers.
+/// - The planted value MUST differ from the row's truth by strictly more than `row.tolerance`;
+///   otherwise rejected with `ControlReason::CannotFail` printing both numbers.
+pub fn check_planted_value_against_row(
+    record_id: &str,
+    planted: &str,
+    row: &Row,
+) -> Result<Rule3Gap, ControlFinding> {
+    let row_id = if !row.id.is_empty() {
+        row.id.as_str()
+    } else {
+        row.slug.as_str()
+    };
+    let Some(planted_rat) = parse_exact_rational(planted) else {
+        return Err(ControlFinding {
+            record: record_id.to_owned(),
+            reason: ControlReason::CannotFail,
+            detail: format!(
+                "reason=cannot-fail planted value `{planted}` on `{row_id}` is not a valid exact number"
+            ),
+        });
+    };
+    let Some((truth_str, truth_rat)) = row_truth_rational(row) else {
+        return Err(ControlFinding {
+            record: record_id.to_owned(),
+            reason: ControlReason::CannotFail,
+            detail: format!(
+                "reason=cannot-fail row `{row_id}` truth `{:?}` is not a scalar number for planted value `{planted}`",
+                row.truth.value
+            ),
+        });
+    };
+
+    // 1. Safe-direction check (`safe = "higher"` / `safe = "lower"`, N38b-28 & N38b-57).
+    if let Some(safe_dir) = row.safe {
+        match safe_dir {
+            Safe::Higher if planted_rat >= truth_rat => {
+                return Err(ControlFinding {
+                    record: record_id.to_owned(),
+                    reason: ControlReason::CannotFail,
+                    detail: format!(
+                        "reason=cannot-fail planted value {planted} is on the safe side (safe=higher) of truth {truth_str} ({planted} >= {truth_str} on {row_id})"
+                    ),
+                });
+            }
+            Safe::Lower if planted_rat <= truth_rat => {
+                return Err(ControlFinding {
+                    record: record_id.to_owned(),
+                    reason: ControlReason::CannotFail,
+                    detail: format!(
+                        "reason=cannot-fail planted value {planted} is on the safe side (safe=lower) of truth {truth_str} ({planted} <= {truth_str} on {row_id})"
+                    ),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    // 2. Tolerance check: |planted - truth| must strictly exceed the row's tolerance.
+    let gap = planted_rat
+        .sub(&truth_rat)
+        .map_err(|e| ControlFinding {
+            record: record_id.to_owned(),
+            reason: ControlReason::CannotFail,
+            detail: format!(
+                "reason=cannot-fail exact arithmetic overflow comparing {planted} against {truth_str}: {e}"
+            ),
+        })?
+        .abs();
+
+    let tol_bound: Rational = match &row.tolerance {
+        Tolerance::Exact | Tolerance::Gate(_) | Tolerance::ToSet => Rational::zero(),
+        Tolerance::Abs(q) => parse_exact_rational(q)
+            .ok_or_else(|| ControlFinding {
+                record: record_id.to_owned(),
+                reason: ControlReason::CannotFail,
+                detail: format!("reason=cannot-fail invalid abs tolerance `{q}` on `{row_id}`"),
+            })?
+            .abs(),
+        Tolerance::Rel(q) => {
+            let rel = parse_exact_rational(q)
+                .ok_or_else(|| ControlFinding {
+                    record: record_id.to_owned(),
+                    reason: ControlReason::CannotFail,
+                    detail: format!("reason=cannot-fail invalid rel tolerance `{q}` on `{row_id}`"),
+                })?
+                .abs();
+            rel.mul(&truth_rat.abs()).map_err(|e| ControlFinding {
+                record: record_id.to_owned(),
+                reason: ControlReason::CannotFail,
+                detail: format!("reason=cannot-fail tolerance overflow on `{row_id}`: {e}"),
+            })?
+        }
+        Tolerance::PrintedDigits(n) => {
+            let pow10 = BigInt::from_i64(10)
+                .pow_u32(*n)
+                .and_then(|p| p.mul(&BigInt::from_i64(2)))
+                .map_err(|e| ControlFinding {
+                    record: record_id.to_owned(),
+                    reason: ControlReason::CannotFail,
+                    detail: format!(
+                        "reason=cannot-fail printed-digits({n}) overflow on `{row_id}`: {e}"
+                    ),
+                })?;
+            Rational::new(BigInt::one(), pow10).map_err(|e| ControlFinding {
+                record: record_id.to_owned(),
+                reason: ControlReason::CannotFail,
+                detail: format!("reason=cannot-fail printed-digits({n}) error on `{row_id}`: {e}"),
+            })?
+        }
+    };
+
+    if gap <= tol_bound {
+        let gap_dec = format_rational_decimal(&gap, 4);
+        let truth_dec = format_rational_decimal(&truth_rat, 4);
+        return Err(ControlFinding {
+            record: record_id.to_owned(),
+            reason: ControlReason::CannotFail,
+            detail: format!(
+                "reason=cannot-fail planted value {planted} lies within tolerance {} of truth {truth_str} (≈ {truth_dec}, gap {} ≈ {gap_dec} on {row_id})",
+                row.tolerance,
+                gap.to_slash_string(),
+            ),
+        });
+    }
+
+    Ok(Rule3Gap {
+        record: record_id.to_owned(),
+        row_id: row_id.to_owned(),
+        planted: planted.trim().to_owned(),
+        truth: truth_str,
+        gap_exact: gap.to_slash_string(),
+        gap_decimal: format_rational_decimal(&gap, 4),
+        tolerance: row.tolerance.to_string(),
+    })
+}
+
+/// Check whether a single `Control` passes all `N38b-28` loader rules against `gates`
+/// (and optionally its seeded `KnownAnswers` row).
+#[must_use]
+pub fn control_passes_loader_rule(
+    control: &Control,
+    gates: &GateRegistry,
+    row: Option<&Row>,
+    workspace_root: &Path,
+) -> bool {
+    let single = Controls::parse_str(
+        &serialize_controls_file(std::slice::from_ref(control)),
+        CONTROLS_PATH,
+    );
+    let Ok(ctrls) = single else {
+        return false;
+    };
+    let findings = validate(&ctrls, None, gates, workspace_root);
+    if !findings.is_empty() {
+        return false;
+    }
+    if let Some(ka_row) = row
+        && row_truth_rational(ka_row).is_some()
+        && let Some(planted) = extract_planted_numeric_from_expect(&control.expect)
+        && check_planted_value_against_row(&control.id, &planted, ka_row).is_err()
+    {
+        return false;
+    }
+    true
+}
+
+/// Refuse counting any known-answer row toward `gate_id` unless at least one registered NC
+/// record with `seed = row_id` (or referenced in `row.control.nc`) exists in `controls`,
+/// passes the loader's rule, and names `gate_id` (`N38b-28` Acceptance Criterion 5).
+pub fn check_gate_row_has_registered_control(
+    gate_id: &str,
+    row: &Row,
+    controls: &Controls,
+    gates: &GateRegistry,
+    workspace_root: &Path,
+) -> Result<Vec<String>, String> {
+    let row_id = if !row.id.is_empty() {
+        row.id.as_str()
+    } else {
+        row.slug.as_str()
+    };
+    let matching: Vec<String> = controls
+        .all()
+        .iter()
+        .filter(|c| {
+            (c.seed == row_id || row.control.nc.iter().any(|id| id == &c.id))
+                && c.gate.iter().any(|g| g == gate_id)
+                && control_passes_loader_rule(c, gates, Some(row), workspace_root)
+        })
+        .map(|c| c.id.clone())
+        .collect();
+    if matching.is_empty() {
+        Err(format!(
+            "reason=not-eligible row `{row_id}` has no registered control for gate `{gate_id}`"
+        ))
+    } else {
+        Ok(matching)
+    }
 }
 
 fn verify_crate_declares_feature(

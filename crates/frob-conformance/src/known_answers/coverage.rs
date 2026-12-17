@@ -23,11 +23,13 @@ use frob_core::canon::{CanonError, Canonical, Value as CanonValue, to_canonical}
 use frob_core::id::hash_blob;
 use frob_core::json::{self, Limits};
 use frob_core::registry::toml::{self, Fields, Value as TomlValue};
-use frob_core::testkit::registry::{KNOWN_ANSWERS_PATH, KnownAnswers, Row, Tolerance};
+use frob_core::testkit::registry::{Controls, KNOWN_ANSWERS_PATH, KnownAnswers, Row, Tolerance};
 
 use crate::counterexamples::chapters::{
     PLAN_TIME_CX_CHAPTERS, PLAN_TIME_CX_COUNT, PLAN_TIME_SAME_AS_COUNT, PLAN_TIME_WORD_ONLY_COUNT,
 };
+use crate::gates_v0::GateRegistry;
+use crate::known_answers::control_obligations::row_has_valid_registered_control;
 use crate::known_answers::derivation::{DerivationFile, load_derivation_file};
 use crate::known_answers::validate::{
     Eligibility, RegistryReport, RowReport, TierCounts, ValidationOptions, is_boundary_only,
@@ -1906,26 +1908,87 @@ pub fn compute_obligations_report_from_parts(
     dated_control_closures: usize,
     dated_tolerance_closures: usize,
 ) -> Result<ObligationsReport, CoverageError> {
+    compute_obligations_report_impl(
+        root,
+        run_ms,
+        exp,
+        plan_time_rows,
+        live_rows,
+        dated_control_closures,
+        dated_tolerance_closures,
+        None,
+    )
+}
+
+/// Compute the canonical [`ObligationsReport`] (`target/gauntlet/obligations.json` schema) while
+/// enforcing the `N38b-28` registered-control closure rule on the `"control"` column: a plan-time
+/// `none stated` row closes in `"control"` only when `controls` contains a valid NC record with
+/// `seed = "KA-nnn"` passing the control loader's rule and naming the row's gate.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_obligations_report_with_controls(
+    root: &Path,
+    run_ms: Milestone,
+    exp: &CoveragePlanTime,
+    plan_time_rows: &[Row],
+    live_rows: &[Row],
+    dated_tolerance_closures: usize,
+    controls: &Controls,
+    gates: &GateRegistry,
+) -> Result<ObligationsReport, CoverageError> {
+    let live_by_key: BTreeMap<&str, &Row> = live_rows.iter().map(|r| (row_key(r), r)).collect();
+    let mut closed_controls = 0usize;
+    for pt in plan_time_rows {
+        if is_no_stated_control(&pt.control) {
+            let eff = live_by_key.get(row_key(pt)).copied().unwrap_or(pt);
+            if row_has_valid_registered_control(eff, controls, gates, root) {
+                closed_controls += 1;
+            }
+        }
+    }
+    compute_obligations_report_impl(
+        root,
+        run_ms,
+        exp,
+        plan_time_rows,
+        live_rows,
+        closed_controls,
+        dated_tolerance_closures,
+        Some((controls, gates)),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_obligations_report_impl(
+    root: &Path,
+    run_ms: Milestone,
+    exp: &CoveragePlanTime,
+    plan_time_rows: &[Row],
+    live_rows: &[Row],
+    dated_control_closures: usize,
+    dated_tolerance_closures: usize,
+    control_verification: Option<(&Controls, &GateRegistry)>,
+) -> Result<ObligationsReport, CoverageError> {
     let live_by_key: BTreeMap<&str, &Row> = live_rows.iter().map(|r| (row_key(r), r)).collect();
     let pt_keys: BTreeSet<&str> = plan_time_rows.iter().map(row_key).collect();
 
     // Build effective suite: all plan-time rows overlaid with live rows where entered, plus any
     // adopted or appended live rows not in the plan-time seed.
-    let mut effective: Vec<(&Row, bool)> =
+    let mut effective: Vec<(&Row, bool, bool)> =
         Vec::with_capacity(plan_time_rows.len() + live_rows.len());
     for pt in plan_time_rows {
         let key = row_key(pt);
+        let pt_no_ctrl = is_no_stated_control(&pt.control);
         if let Some(live) = live_by_key.get(key) {
-            effective.push((*live, true));
+            effective.push((*live, true, pt_no_ctrl));
         } else {
-            effective.push((pt, false));
+            effective.push((pt, false, pt_no_ctrl));
         }
     }
     let mut appended_rows = 0usize;
     for live in live_rows {
         let key = row_key(live);
         if !pt_keys.contains(key) {
-            effective.push((live, true));
+            effective.push((live, true, false));
             appended_rows += 1;
         }
     }
@@ -1956,7 +2019,7 @@ pub fn compute_obligations_report_from_parts(
     let mut deriv_cache: BTreeMap<String, Option<DerivationFile>> = BTreeMap::new();
     let mut loaded_pilots: Option<PilotRegister> = None;
 
-    for &(row, is_live) in &effective {
+    for &(row, is_live, pt_no_ctrl) in &effective {
         let key = row_key(row).to_owned();
         let (ch_name, ch_sec, ch_owner) = exp.classify_row(row);
         let ch_idx = if let Some(&idx) = chapter_order.get(&ch_name) {
@@ -2002,7 +2065,17 @@ pub fn compute_obligations_report_from_parts(
                 active_cols.push("tolerance".to_owned());
                 col_beads.insert("tolerance".to_owned(), BEAD_OBLIGATION_TOLERANCE.to_owned());
             }
-            if is_no_stated_control(&row.control) {
+            let control_open = match control_verification {
+                Some((ctrls, gates)) => {
+                    if pt_no_ctrl {
+                        !row_has_valid_registered_control(row, ctrls, gates, root)
+                    } else {
+                        is_no_stated_control(&row.control)
+                    }
+                }
+                None => is_no_stated_control(&row.control),
+            };
+            if control_open {
                 row_cols.control = 1;
                 active_cols.push("control".to_owned());
                 col_beads.insert("control".to_owned(), BEAD_OBLIGATION_CONTROL.to_owned());

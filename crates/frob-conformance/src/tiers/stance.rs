@@ -409,6 +409,51 @@ fn observe_plant(c: &Control, t: &Table) -> Option<ControlEval> {
                 ),
             })
         }
+        ("NC-0620", "nominal-center-load-comparator")
+            if c.target.ends_with("::nominal_center_load_comparator") =>
+        {
+            let nominal_forces = four(t, "nominal_forces_n")?.map(Q::from_i64);
+            let exp_b =
+                Q::from_i64_pair(int("expected_boundary_num")?, int("expected_boundary_den")?)
+                    .ok()?;
+            let (_, b_star) = stance::solve_exact_boundary();
+            let b_nominal = Q::from_i64_pair(1, int("v")?).ok()?;
+            if b_star != exp_b
+                || b_nominal >= b_star
+                || stance::verify_primal_witness(&d, &w, &nominal_forces).is_err()
+            {
+                return Some(missed());
+            }
+            Some(ControlEval::Failed {
+                observed: format!(
+                    "nominal centre-load program admits b = {b_nominal} m with [{},{},{},{}] N (no positive minimum) and disagrees with exact projection optimum {b_star} m on KA-033",
+                    nominal_forces[0], nominal_forces[1], nominal_forces[2], nominal_forces[3]
+                ),
+            })
+        }
+        ("NC-0621", "weak-arm-comparator-aa") if c.target.ends_with("::weak_arm_comparator") => {
+            let (lo, hi) = stance::interval_bounds(&d, &w);
+            let report = family();
+            let n = report.weak_false_approvals;
+            if !stance::weak_screen_covers_mission(&d, &stance::standard_mission_vertices())
+                || lo <= hi
+                || lo != Q::from_i64(int("expected_t_lo")?)
+                || hi != Q::from_i64(int("expected_t_hi")?)
+                || i64::try_from(n).ok()? != int("expected_grid_false_accepts")?
+                || report.weak_counterexample.design != d
+                || report.weak_counterexample.wrench != w
+            {
+                return Some(missed());
+            }
+            Some(ControlEval::Failed {
+                observed: format!(
+                    "a-a comparison against weak support-polygon arm falsely accepts {},{:03} bodies (first counterexample u=v={}, t_lo={lo} > t_hi={hi}): flagged as not the strongest conventional alternative on KA-033",
+                    n / 1000,
+                    n % 1000,
+                    d.u
+                ),
+            })
+        }
         _ => None,
     }
 }

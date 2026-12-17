@@ -1,0 +1,494 @@
+# FrankenRobotics Plan-Time Negative-Control Obligations Data (N38b-28, OPEN-GAUNT-3).
+#
+# Holds the 325 plan-time known-answer rows printed `none stated` across 29 chapters,
+# the history of the 3 boundary-behaviour replacements (KA-444, KA-489, KA-496; not counted
+# among the 325), and the recorded dispositions of the 15 first-row alternates.
+# Written strictly in the `frob-core::registry::toml` subset (N34p2-01).
+
+schema = "frob.gauntlet.control-obligations-plan-time/1"
+
+[totals]
+rows = 325
+chapters = 29
+boundary_replacements = 3
+first_fifteen_alternates = 15
+
+# ---------------------------------------------------------------------------
+# 29 chapters with plan-time `none stated` rows (exact total: 325)
+# ---------------------------------------------------------------------------
+
+[[chapter]]
+name = "The ten-fold thesis"
+section = "§2"
+owner_bead = "N00-KA"
+control_bead = "N38b-28"
+count = 7
+rows = ["KA-009", "KA-010", "KA-011", "KA-012", "KA-013", "KA-015", "KA-016"]
+
+[[chapter]]
+name = "North-Star scenarios"
+section = "§7"
+owner_bead = "N00-KA"
+control_bead = "N38b-28"
+count = 7
+rows = ["KA-019", "KA-020", "KA-021", "KA-023", "KA-024", "KA-025", "KA-026"]
+
+[[chapter]]
+name = "Doctrine"
+section = "§9"
+owner_bead = "N09-KA"
+control_bead = "N38b-28"
+count = 1
+rows = ["KA-033"]
+
+[[chapter]]
+name = "The constructions"
+section = "§10"
+owner_bead = "N10-KA1"
+control_bead = "N38b-29"
+count = 72
+rows = [
+  "KA-039", "KA-042", "KA-045", "KA-047", "KA-048", "KA-053", "KA-054", "KA-056",
+  "KA-058", "KA-059", "KA-061", "KA-064", "KA-067", "KA-071", "KA-072", "KA-073",
+  "KA-075", "KA-077", "KA-078", "KA-081", "KA-082", "KA-083", "KA-085", "KA-086",
+  "KA-088", "KA-089", "KA-091", "KA-093", "KA-096", "KA-103", "KA-107", "KA-108",
+  "KA-109", "KA-111", "KA-112", "KA-115", "KA-116", "KA-118", "KA-119", "KA-121",
+  "KA-125", "KA-126", "KA-129", "KA-130", "KA-132", "KA-133", "KA-134", "KA-138",
+  "KA-139", "KA-140", "KA-143", "KA-144", "KA-145", "KA-147", "KA-148", "KA-150",
+  "KA-152", "KA-164", "KA-167", "KA-168", "KA-169", "KA-171", "KA-174", "KA-176",
+  "KA-177", "KA-179", "KA-180", "KA-181", "KA-182", "KA-183", "KA-185", "KA-187",
+]
+
+[[chapter]]
+name = "Conventions"
+section = "§11"
+owner_bead = "N11-KA"
+control_bead = "N38b-30"
+count = 6
+rows = ["KA-196", "KA-198", "KA-202", "KA-203", "KA-204", "KA-205"]
+
+[[chapter]]
+name = "Lemma"
+section = "§12"
+owner_bead = "N12-KA"
+control_bead = "N38b-30"
+count = 6
+rows = ["KA-210", "KA-222", "KA-223", "KA-224", "KA-225", "KA-226"]
+
+[[chapter]]
+name = "Marrow"
+section = "§13"
+owner_bead = "N13-KA"
+control_bead = "N38b-30"
+count = 6
+rows = ["KA-240", "KA-241", "KA-246", "KA-250", "KA-255", "KA-257"]
+
+[[chapter]]
+name = "Skeleton"
+section = "§14"
+owner_bead = "N14-KA"
+control_bead = "N38b-30"
+count = 7
+rows = ["KA-262", "KA-263", "KA-269", "KA-287", "KA-288", "KA-290", "KA-292"]
+
+[[chapter]]
+name = "Sinew"
+section = "§15"
+owner_bead = "N15-KA"
+control_bead = "N38b-31"
+count = 25
+rows = [
+  "KA-293", "KA-296", "KA-297", "KA-298", "KA-299", "KA-303", "KA-311", "KA-314",
+  "KA-315", "KA-316", "KA-318", "KA-319", "KA-321", "KA-323", "KA-327", "KA-328",
+  "KA-329", "KA-330", "KA-331", "KA-332", "KA-333", "KA-334", "KA-335", "KA-336",
+  "KA-337",
+]
+
+[[chapter]]
+name = "Kinesis"
+section = "§16"
+owner_bead = "N16-KA"
+control_bead = "N38b-31"
+count = 11
+rows = [
+  "KA-343", "KA-345", "KA-348", "KA-352", "KA-356", "KA-357", "KA-358", "KA-359",
+  "KA-360", "KA-361", "KA-362",
+]
+
+[[chapter]]
+name = "Phylum"
+section = "§17"
+owner_bead = "N17-KA"
+control_bead = "N38b-31"
+count = 9
+rows = [
+  "KA-368", "KA-369", "KA-370", "KA-371", "KA-372", "KA-374", "KA-376", "KA-383",
+  "KA-386",
+]
+
+[[chapter]]
+name = "Traction"
+section = "§18"
+owner_bead = "N18-KA"
+control_bead = "N38b-31"
+count = 24
+rows = [
+  "KA-387", "KA-388", "KA-389", "KA-391", "KA-392", "KA-393", "KA-394", "KA-395",
+  "KA-397", "KA-398", "KA-402", "KA-405", "KA-406", "KA-407", "KA-411", "KA-414",
+  "KA-415", "KA-416", "KA-417", "KA-419", "KA-422", "KA-423", "KA-424", "KA-425",
+]
+
+[[chapter]]
+name = "Habitat"
+section = "§19"
+owner_bead = "N19-KA"
+control_bead = "N38b-32"
+count = 21
+rows = [
+  "KA-427", "KA-428", "KA-432", "KA-433", "KA-435", "KA-437", "KA-439", "KA-445",
+  "KA-449", "KA-450", "KA-451", "KA-453", "KA-454", "KA-455", "KA-457", "KA-459",
+  "KA-460", "KA-461", "KA-462", "KA-463", "KA-464",
+]
+
+[[chapter]]
+name = "Sensorium"
+section = "§20"
+owner_bead = "N20-KA"
+control_bead = "N38b-32"
+count = 35
+rows = [
+  "KA-469", "KA-470", "KA-474", "KA-480", "KA-482", "KA-485", "KA-487", "KA-488",
+  "KA-490", "KA-491", "KA-492", "KA-494", "KA-499", "KA-500", "KA-502", "KA-503",
+  "KA-505", "KA-506", "KA-508", "KA-509", "KA-510", "KA-511", "KA-512", "KA-513",
+  "KA-514", "KA-515", "KA-516", "KA-517", "KA-518", "KA-519", "KA-520", "KA-521",
+  "KA-522", "KA-523", "KA-524",
+]
+
+[[chapter]]
+name = "Spark"
+section = "§21"
+owner_bead = "N21-KA"
+control_bead = "N38b-32"
+count = 14
+rows = [
+  "KA-531", "KA-540", "KA-541", "KA-542", "KA-543", "KA-544", "KA-545", "KA-546",
+  "KA-547", "KA-548", "KA-549", "KA-550", "KA-551", "KA-552",
+]
+
+[[chapter]]
+name = "Reflex"
+section = "§22"
+owner_bead = "N22-KA"
+control_bead = "N38b-33"
+count = 4
+rows = ["KA-559", "KA-561", "KA-567", "KA-569"]
+
+[[chapter]]
+name = "Cortex"
+section = "§23"
+owner_bead = "N23-KA"
+control_bead = "N38b-33"
+count = 1
+rows = ["KA-589"]
+
+[[chapter]]
+name = "Arena"
+section = "§24"
+owner_bead = "N24-KA"
+control_bead = "N38b-33"
+count = 11
+rows = [
+  "KA-602", "KA-603", "KA-604", "KA-605", "KA-608", "KA-609", "KA-611", "KA-613",
+  "KA-614", "KA-617", "KA-621",
+]
+
+[[chapter]]
+name = "Augur"
+section = "§25"
+owner_bead = "N25-KA"
+control_bead = "N38b-33"
+count = 8
+rows = ["KA-636", "KA-645", "KA-649", "KA-652", "KA-653", "KA-655", "KA-657", "KA-658"]
+
+[[chapter]]
+name = "Autopsy"
+section = "§27"
+owner_bead = "N27-KA"
+control_bead = "N38b-33"
+count = 2
+rows = ["KA-674", "KA-676"]
+
+[[chapter]]
+name = "Atelier"
+section = "§28"
+owner_bead = "N28-KA"
+control_bead = "N38b-33"
+count = 3
+rows = ["KA-694", "KA-703", "KA-706"]
+
+[[chapter]]
+name = "Chronicle"
+section = "§29"
+owner_bead = "N29-KA"
+control_bead = "N38b-34"
+count = 1
+rows = ["KA-718"]
+
+[[chapter]]
+name = "Ground"
+section = "§30"
+owner_bead = "N30-KA"
+control_bead = "N38b-34"
+count = 4
+rows = ["KA-727", "KA-729", "KA-731", "KA-734"]
+
+[[chapter]]
+name = "Foundry"
+section = "§31"
+owner_bead = "N31-KA"
+control_bead = "N38b-34"
+count = 4
+rows = ["KA-747", "KA-750", "KA-753", "KA-754"]
+
+[[chapter]]
+name = "Tether"
+section = "§32"
+owner_bead = "N32-KA"
+control_bead = "N38b-34"
+count = 7
+rows = ["KA-755", "KA-757", "KA-759", "KA-760", "KA-761", "KA-762", "KA-766"]
+
+[[chapter]]
+name = "Suite consumption"
+section = "§33"
+owner_bead = "N33-KA"
+control_bead = "N38b-34"
+count = 1
+rows = ["KA-776"]
+
+[[chapter]]
+name = "Numerics"
+section = "§35"
+owner_bead = "N35-KA"
+control_bead = "N38b-34"
+count = 10
+rows = [
+  "KA-791", "KA-792", "KA-794", "KA-795", "KA-797", "KA-799", "KA-802", "KA-803",
+  "KA-804", "KA-805",
+]
+
+[[chapter]]
+name = "Performance"
+section = "§36"
+owner_bead = "N36-KA"
+control_bead = "N38b-34"
+count = 15
+rows = [
+  "KA-808", "KA-810", "KA-812", "KA-815", "KA-816", "KA-817", "KA-818", "KA-819",
+  "KA-820", "KA-821", "KA-822", "KA-823", "KA-824", "KA-825", "KA-826",
+]
+
+[[chapter]]
+name = "Safety"
+section = "§37"
+owner_bead = "N37-KA"
+control_bead = "N38b-34"
+count = 3
+rows = ["KA-830", "KA-832", "KA-835"]
+
+# ---------------------------------------------------------------------------
+# Three boundary-behaviour rows replaced by registered mutations (not in 325)
+# ---------------------------------------------------------------------------
+
+[[boundary_replacement]]
+ka = "KA-444"
+gate = "GATE-HAB-07"
+nc = "NC-0617"
+kind = "mutation"
+due = "M6"
+mechanism_bead = "N19b-08"
+removed_check = "film admission limit"
+stated_boundary_text = "A 4 mm film of water is refused or sub-cycled at admission (`FROB-REF-307`)"
+history_flag = "boundary-only"
+replacement = "Remove the film admission check so a 4 mm water film is admitted and produces negative thickness within ten explicit steps; alternatively drop factor 3/4 giving 2.73 mm against true 2.48 mm (printed 2.5 mm)"
+
+[[boundary_replacement]]
+ka = "KA-489"
+gate = "GATE-SENS-09"
+nc = "NC-0618"
+kind = "mutation"
+due = "M1"
+mechanism_bead = "N20a-37"
+removed_check = "success-set disjointness"
+stated_boundary_text = "With a 29 m budget the witness is rejected"
+history_flag = "boundary-only"
+replacement = "Remove the alias checker disjointness test so the 29 m variant is accepted and certifies bound 1/2 for a mission solvable by left-return-right (9.5 + 9.5 + 10 = 29 m)"
+
+[[boundary_replacement]]
+ka = "KA-496"
+gate = "GATE-SENS-11"
+nc = "NC-0619"
+kind = "mutation"
+due = "M3"
+mechanism_bead = "N20b-05"
+removed_check = "graph-support check for fault localization"
+stated_boundary_text = "A tree refuses localization (`FROB-REF-446`)"
+history_flag = "boundary-only"
+replacement = "Remove the tree graph-support check so the solver attributes the planted 2 deg and 15 mm bump to an arbitrary node with zero residual, failing 100-of-100 seed attribution"
+
+# ---------------------------------------------------------------------------
+# First 15 rows: alternate proposals and recorded dispositions (N38b-28)
+# 6 match the owner's registered control; 9 differ (8 declined with dated
+# notes pending owners N00-33 / N00p1-13; KA-033 a-a registered as NC-0621).
+# ---------------------------------------------------------------------------
+
+[[alternate_disposition]]
+ka = "KA-009"
+owner_bead = "N00-33"
+differs_from_owner = true
+kind = "mutation"
+defect = "unfinished missions dropped from candidate mean instead of charged deadline -> ratio above 8.33 accepted"
+disposition = "declined"
+date = "2026-12-16"
+note = "Declined as duplicate non-owed alternate on 2026-12-16; owner N00-33 registers dropping unresolved missions from both arms (reports 10 > 25/3)."
+
+[[alternate_disposition]]
+ka = "KA-010"
+owner_bead = "N00-33"
+differs_from_owner = false
+kind = "mutation"
+defect = "ceiling computed as 1/s -> 1.15 at s = 87% against 100/13 = 7.69"
+disposition = "same-as-owner"
+date = "2026-12-16"
+note = "Same defect as N00-33 registered control (1/s); adds no second control."
+
+[[alternate_disposition]]
+ka = "KA-011"
+owner_bead = "N00-33"
+differs_from_owner = true
+kind = "mutation"
+defect = "candidate cycle counted without agent latency (60 s) -> 6-7x"
+disposition = "declined"
+date = "2026-12-16"
+note = "Declined as duplicate non-owed alternate on 2026-12-16; owner N00-33 registers omitting agent turn from incumbent cycle (2.5 at both ends)."
+
+[[alternate_disposition]]
+ka = "KA-012"
+owner_bead = "N00-33"
+differs_from_owner = false
+kind = "mutation"
+defect = "latency omitted from incumbent arm: 300/t -> 5.0 at t = 60 s against 6.0"
+disposition = "same-as-owner"
+date = "2026-12-16"
+note = "Same defect as N00-33 registered control (300/t); adds no second control."
+
+[[alternate_disposition]]
+ka = "KA-013"
+owner_bead = "N00-33"
+differs_from_owner = true
+kind = "mutation"
+defect = "promoted fraction cost c_T*f omitted -> 10.8x at every f against 7.0x at f = 5%"
+disposition = "declined"
+date = "2026-12-16"
+note = "Declined as duplicate non-owed alternate on 2026-12-16; owner N00-33 registers ignoring cheap rung C / (c_T*f)."
+
+[[alternate_disposition]]
+ka = "KA-015"
+owner_bead = "N00-33"
+differs_from_owner = true
+kind = "mutation"
+defect = "1/0.16 -> 6.25x against 25/21 = 1.19x"
+disposition = "declined"
+date = "2026-12-16"
+note = "Declined as duplicate non-owed alternate on 2026-12-16; owner N00-33 registers pruning cap returning 1 + p (1.16)."
+
+[[alternate_disposition]]
+ka = "KA-016"
+owner_bead = "N00-33"
+differs_from_owner = false
+kind = "mutation"
+defect = "1/(1 - rho) -> 3.33x at rho = 0.7 against 100/51 = 1.96x"
+disposition = "same-as-owner"
+date = "2026-12-16"
+note = "Same defect as N00-33 registered control (1/(1 - rho)); adds no second control."
+
+[[alternate_disposition]]
+ka = "KA-019"
+owner_bead = "N00p1-13"
+differs_from_owner = true
+kind = "planted-design"
+defect = "body with b = 0.21 m accepted by support-polygon+capacity screen offered as inclusion -> must be excluded"
+disposition = "declined"
+date = "2026-12-16"
+note = "Declined as duplicate non-owed alternate on 2026-12-16; owner N00p1-13 registers witness (160, 130, 105, 5) N and b = 3/14 - 1/1000."
+
+[[alternate_disposition]]
+ka = "KA-020"
+owner_bead = "N00p1-13"
+differs_from_owner = false
+kind = "planted-input"
+defect = "dual witness with one multiplier perturbed -> exclusion rejected"
+disposition = "same-as-owner"
+date = "2026-12-16"
+note = "Same defect as N00p1-13 registered control (one dual multiplier perturbed); adds no second control."
+
+[[alternate_disposition]]
+ka = "KA-021"
+owner_bead = "N00p1-13"
+differs_from_owner = true
+kind = "planted-design"
+defect = "same body under equal passive springs (175, 115, 85, 25) N offered as inclusion -> must be refused"
+disposition = "declined"
+date = "2026-12-16"
+note = "Declined as duplicate non-owed alternate on 2026-12-16; owner N00p1-13 registers classifier applying upper force bound 140 N."
+
+[[alternate_disposition]]
+ka = "KA-023"
+owner_bead = "N00p1-13"
+differs_from_owner = true
+kind = "mutation"
+defect = "controller without identifying first command -> docks in one world only"
+disposition = "declined"
+date = "2026-12-16"
+note = "Declined as duplicate non-owed alternate on 2026-12-16; owner N00p1-13 registers docking solver applying command bound to first two ticks only."
+
+[[alternate_disposition]]
+ka = "KA-024"
+owner_bead = "N00p1-13"
+differs_from_owner = false
+kind = "planted-input"
+defect = "boundary cell eps = (U + 1/2)/4 offered as admitted -> must be excluded"
+disposition = "same-as-owner"
+date = "2026-12-16"
+note = "Same defect as N00p1-13 registered control (strict bound closed); adds no second control."
+
+[[alternate_disposition]]
+ka = "KA-025"
+owner_bead = "N00p1-13"
+differs_from_owner = false
+kind = "planted-input"
+defect = "policy reading undelivered packet -> docks in both worlds, refused as non-causal"
+disposition = "same-as-owner"
+date = "2026-12-16"
+note = "Same defect as N00p1-13 registered control (policy reading late packet); adds no second control."
+
+[[alternate_disposition]]
+ka = "KA-026"
+owner_bead = "N00p1-13"
+differs_from_owner = true
+kind = "planted-world"
+defect = "certificate proved for {1, 2} offered unchanged after third gain 33/32 added -> must be withdrawn"
+disposition = "declined"
+date = "2026-12-16"
+note = "Declined as duplicate non-owed alternate on 2026-12-16; owner N00p1-13 registers amendment handler keeping certificates whose hypothesis support changed."
+
+[[alternate_disposition]]
+ka = "KA-033"
+owner_bead = "N09-KA"
+differs_from_owner = true
+kind = "a-a"
+defect = "comparison run against weak support-polygon screen arm wrongly accepting 1,596 bodies -> flagged as not strongest conventional alternative"
+disposition = "registered"
+date = "2026-12-16"
+nc = "NC-0621"
+note = "Accepted and registered on 2026-12-16 as second control NC-0621 alongside N09-KA registered control NC-0620 (nominal centre-load program)."

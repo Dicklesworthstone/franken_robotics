@@ -1,0 +1,21 @@
+# synthetic
+# Planted negative-control fixture for NC-0621 (N38b-28 accepted a-a alternate for KA-033,
+# GATE-GAUNT-08): comparing the exact stance projection against a weak support-polygon
+# plus total-capacity arm instead of the strongest conventional alternative (the lifted
+# robust linear program). Across the 2,304-body validation grid the weak arm falsely
+# accepts 1,596 bodies (first counterexample u = v = 2, capacities [80, 80, 80, 160] N
+# at (400, 60, 30) where exact bounds conflict t_lo = 180 > t_hi = 80), so the a-a
+# comparison must be flagged as not the strongest conventional alternative.
+
+schema = "frob.pilot.stance.control/1"
+control_id = "NC-0621"
+defect = "weak-arm-comparator-aa"
+u = 2
+v = 2
+capacities = [80, 80, 80, 160]
+weight_n = 400
+px_nm = 60
+py_nm = 30
+expected_t_lo = 180
+expected_t_hi = 80
+expected_grid_false_accepts = 1596

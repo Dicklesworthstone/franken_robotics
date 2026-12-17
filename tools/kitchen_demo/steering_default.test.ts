@@ -115,6 +115,23 @@ test('the default lane uses local measurements and never applies a wheel gain to
   }
 });
 
+test('a curved lane keeps the projected head and skips curvature on the first raw fallback',()=>{
+  const frame: Lane = {x:0,y:0,yaw:0,revision:1,units:'m,rad',curve:{kind:'arc',curvaturePerM:.25}};
+  const r = {x:0,y:0,yaw:0,vxBody:.2,tick:0,revision:1};
+  const {cp} = archive();
+  for (const platform of ['ackermann','diff-drive','g1','optimus'] as const) {
+    const body = platform === 'diff-drive' ? platform : 'ackermann';
+    const actor = lanePolicy(frame,platform,cp), ctx = centreline(body);
+    const dry = drive(body,actor.at(0,r,ctx).action);
+    expect(dry.omega/dry.vx).toBeCloseTo(.25,12);
+    const lost = actor.at(0,r,{...ctx,payloadY:.12});
+    expect(lost.action).toEqual(forward(cp.weights().backup,lost.input));
+    expect(actor.counts()).toEqual({calls:3,fallback:1});
+    const stop = lanePolicy(frame,platform,archive(planted(.4,.1,.4)).cp);
+    expect(drive(body,stop.at(0,r,ctx).action).vx).toBe(0);
+  }
+});
+
 test('recover the weak steering checkpoint on both native chassis and replay the raw wet course',async () => {
   const plant = await native(), seed = 350127;
   try {

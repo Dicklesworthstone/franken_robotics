@@ -1,4 +1,5 @@
-/** Run once per body (ackermann, diff-drive, g1, optimus).
+/** No arguments runs the default planner on all four bodies.
+ * Archived comparison, once per body (ackermann, diff-drive, g1, optimus):
  * bun tools/kitchen_demo/steering_lane_study.ts FRAMES_DIR BODY
  * Uses the original support study's first and last seeds. No training. */
 import {readFileSync} from 'node:fs';
@@ -12,12 +13,12 @@ import {breaker, centreline, digest, forward, reload, type Action, type Body, ty
 import {clipLength, ticks} from './steering_results';
 import {controller, drive, heldOut, native, track} from './steering_study';
 import {sample, transport, type Soles, type Walker} from './steering_support';
-import {bindings, elapsed, twist, verify, walk, type Trial} from './steering_walk';
+import {bindings, elapsed, extraStarts, setup, twist, verify, walk, type Trial} from './steering_walk';
 
 const source = '5d0863cc4eddf1c367da16d0b5e25daa62ecd703d22e35668d18994a52052f89';
 type Panel = ReturnType<typeof openPanel>;
 type Platform = Body | Walker;
-type Mode = 'full' | 'no-position' | 'no-heading';
+type Mode = 'default' | 'full' | 'no-position' | 'no-heading';
 type Condition = 'dry' | 'wet' | 'load';
 type Plant = Awaited<ReturnType<typeof native>>;
 type World = Awaited<ReturnType<typeof bindings>>;
@@ -44,13 +45,44 @@ function near(a: number, b: number, what: string) {
   if (!Number.isFinite(a) || !Number.isFinite(b) || Math.abs(a-b) > 1e-11) throw new Error('mismatched '+what);
 }
 
+// Independent scoring in the initial tangent frame. Use the circle centre
+// or bisect the normal equation instead of replaying the planner's solver.
+function reference(frame: Lane, p: Pose) {
+  const {curve} = frame;
+  if (!curve) return {...p,k:0};
+  if (curve.kind === 'arc') {
+    const k = curve.curvaturePerM, r = 1/k;
+    const a = Math.atan2(p.x*Math.sign(k),(r-p.y)*Math.sign(k));
+    return {x:a*r,y:r-Math.sign(k)*Math.hypot(p.x,r-p.y),yaw:wrap(p.yaw-a),k};
+  }
+  const w = 2*Math.PI/curve.wavelengthM, a = curve.amplitudeM;
+  let lo = p.x-2, hi = p.x+2;
+  for (let i=0;i<50;i++) {
+    const u = (lo+hi)/2;
+    if (u-p.x+(a*(1-Math.cos(w*u))-p.y)*a*w*Math.sin(w*u) < 0) lo = u;
+    else hi = u;
+  }
+  const x = (lo+hi)/2, angle = Math.atan(a*w*Math.sin(w*x));
+  return {x,y:(p.y-a*(1-Math.cos(w*x)))/Math.cos(angle),yaw:wrap(p.yaw-angle),
+    k:a*w*w*Math.cos(w*x)*Math.cos(angle)**3};
+}
+
+function relative(frame: Lane, p: Pose): Pose {
+  if (!frame.curve) return p;
+  const {x,y,yaw} = reference(frame,p);
+  return {x,y,yaw};
+}
+
 // Both mutants corrupt the feedback only. Launch, native state, scoring
 // and the measured world-frame support axes always use the real frame.
 function planner(frame: Lane, body: Platform, head: Head, mode: Mode) {
   const chassis = isWalker(body) ? 'ackermann' : body;
   const ctx = centreline(chassis), axis = original(body);
   const path = lane(frame);
-  const actor = head && lanePolicy(frame,chassis,head.tied,head.raw);
+  const actor = mode === 'default' ? lanePolicy(frame,body) : head && lanePolicy(frame,chassis,head.tied,head.raw);
+  const tug = ARCHETYPE_CATALOG.ackermann;
+  if (!tug) throw new Error('missing tug physics');
+  const wheelbase = tug.wheelbase_m;
   let firstFallback: number|null = null;
   const c = Math.cos(frame.yaw), s = Math.sin(frame.yaw);
   function step(k: number, r: Motion) {
@@ -63,7 +95,22 @@ function planner(frame: Lane, body: Platform, head: Head, mode: Mode) {
     const input = decision?.input ?? path.observe(k,measured);
     const action = decision?.action ?? fixed(input);
     if (decision && decision.reason !== reason) throw new Error('changed context');
-    if (reason && head) firstFallback ??= k;
+    if (reason && actor) firstFallback ??= k;
+    if (mode === 'default') {
+      const p = reference(frame,path.local(r));
+      const y = -p.y*Math.cos(p.yaw)-1.15*Math.sin(p.yaw);
+      near(input[0],y,'default lateral observation');
+      near(input[1],r.vxBody,'default speed');
+      const steer = Math.max(-.52,Math.min(.52,Math.tanh(y)));
+      const angle = Math.atan2(Math.tan(steer)+p.k*wheelbase,1);
+      const speed = isWalker(body) ? 1 : Math.max(0,Math.min(1,r.vxBody+.10));
+      const expected: Action = reason ? [0,0,1] : [angle,speed,0];
+      const command = (a: Action) => isWalker(body) ? twist(a) : drive(body,a);
+      const request = command(action), wanted = command(expected);
+      near(request.vx,wanted.vx,'default speed command');
+      near(request.omega,wanted.omega,'default turn command');
+      return {request,reason};
+    }
 
     // Reconstruct the signed distance from the world normal. Compute the
     // bearing from dot and cross products, independently of angle wrapping.
@@ -89,26 +136,37 @@ function planner(frame: Lane, body: Platform, head: Head, mode: Mode) {
   function finish(condition: Condition, n: number, loadTick: number) {
     const expected = condition === 'wet' ? 0 : condition === 'load' ? loadTick : null;
     const fallback = actor?.counts().fallback ?? 0;
-    if (actor && (actor.counts().calls !== n || (expected !== null &&
-        (firstFallback !== expected || fallback !== n-expected)))) throw new Error('incorrect fallback timing');
+    if (actor && (actor.counts().calls !== (mode === 'default' ? 0 : n) ||
+        firstFallback !== expected || fallback !== (expected === null ? 0 : n-expected))) {
+      throw new Error('incorrect fallback timing');
+    }
     return {firstFallback,fallback};
   }
   return {ctx,path,step,finish};
 }
 
-function score(poses: Motion[], commands: Command[], peak: number, force: number, fallen: boolean) {
+function score(frame: Lane, poses: Motion[], commands: Command[], peak: number, force: number, fallen: boolean) {
   const {x,y,yaw} = poses.at(-1)!;
   if (poses.length !== commands.length+1 || ![peak,force].every(Number.isFinite) ||
       poses.some(p=>!Object.values(p).every(Number.isFinite)) ||
       commands.some(p=>!Object.values(p).every(Number.isFinite))) throw new Error('invalid trace');
-  const pass = x >= 3 && Math.abs(y) <= .07 && Math.abs(yaw) <= .08 && peak <= 1.3 && force === 0 && !fallen;
-  return {poses,commands,pass,progress:x,error:y,heading:yaw,peak,force,fallen};
+  let progress = x;
+  if (frame.curve?.kind === 'sine') {
+    const w = 2*Math.PI/frame.curve.wavelengthM, a = frame.curve.amplitudeM;
+    progress = 0;
+    for (let i=0;i<512;i++) progress += x/512*Math.hypot(1,a*w*Math.sin(w*x*(i+.5)/512));
+  }
+  const pass = progress >= 3 && Math.abs(y) <= .07 && Math.abs(yaw) <= .08 && peak <= 1.3 && force === 0 && !fallen;
+  return {poses,commands,pass,progress,error:y,heading:yaw,peak,force,fallen};
 }
 
-function wheels(plant: Plant, body: Body, start: number, frame: Lane, head: Head, mode: Mode, condition: Condition) {
+function wheels(plant: Plant, body: Body, initial: readonly [number,number,number], frame: Lane,
+  head: Head, mode: Mode, condition: Condition) {
   const s = ARCHETYPE_CATALOG[body]!, {path,step,ctx,finish} = planner(frame,body,head,mode);
-  const [offset,heading,v] = heldOut[start]!;
-  const spawn = path.world({x:0,y:offset,yaw:heading}), goal = path.world({x:4,y:0,yaw:0});
+  const [offset,heading,v] = initial;
+  const k = frame.curve?.kind === 'arc' ? frame.curve.curvaturePerM : 0;
+  const spawn = path.world({x:0,y:offset,yaw:heading});
+  const goal = path.world(k ? {x:Math.sin(4*k)/k,y:(1-Math.cos(4*k))/k,yaw:4*k} : {x:4,y:0,yaw:0});
   const wet = condition === 'wet';
   if (wet) ctx.terrain = 'patch';
   plant.clear_state();
@@ -120,7 +178,7 @@ function wheels(plant: Plant, body: Body, start: number, frame: Lane, head: Head
     goal.x,goal.y,goal.yaw,0,0,0,s.stall_torque_nm/(s.wheel_radius_m*s.mass_kg));
   const read = (): Motion => ({x:state[1]!,y:state[2]!,yaw:state[3]!,
     vxBody:state[4]!,vyBody:state[5]!,yawRate:state[6]!});
-  const local = () => ({...read(),...path.local(read())});
+  const local = () => ({...read(),...relative(frame,path.local(read()))});
   const poses = [local()], commands: Command[] = [];
   let peak = Math.abs(offset), force = 0, slip = 0, split = 0, minMu = Infinity;
   for (let k=0;k<ticks;k++) {
@@ -141,11 +199,11 @@ function wheels(plant: Plant, body: Body, start: number, frame: Lane, head: Head
     }
     poses.push(local());
   }
-  return {...score(poses,commands,peak,force,false),...finish(condition,ticks,0),slip,minMu,split,
+  return {...score(frame,poses,commands,peak,force,false),...finish(condition,ticks,0),slip,minMu,split,
     jointOverS:null,qpFailures:null,peakRatio:null,slideM:null};
 }
 
-function biped(b: World, protocol: Panel['protocol'], body: Walker, start: number, frame: Lane,
+function biped(b: World, protocol: ReturnType<typeof setup>, body: Walker, start: number, frame: Lane,
   head: Head, mode: Mode, condition: Condition) {
   const {path,step,ctx,finish} = planner(frame,body,head,mode);
   const {starts,horizon,wet,loadTick} = protocol;
@@ -160,9 +218,9 @@ function biped(b: World, protocol: Panel['protocol'], body: Walker, start: numbe
     let r = fleet.read(body)!;
     const read = (): Motion => ({x:r.station[0],y:r.station[1],yaw:r.yaw,
       vxBody:r.vxBody,vyBody:r.vyBody,yawRate:r.yawRate});
-    const local = () => ({...read(),...path.local(read())});
-    const poses = [local()], commands: Command[] = [];
-    let fallen = r.fallen, peak = Math.max(Math.abs(offset),Math.abs(poses[0]!.y));
+    const local = () => ({...read(),...relative(frame,path.local(read()))});
+    const initial = local(), poses = [initial], commands: Command[] = [];
+    let fallen = r.fallen, peak = Math.max(Math.abs(offset),Math.abs(initial.y));
     const initialFailures = r.controller.qpFailures;
     let reference: Soles|undefined;
     for (let k=0;k<horizon;k++) {
@@ -199,7 +257,7 @@ function biped(b: World, protocol: Panel['protocol'], body: Walker, start: numbe
     if (![jointOverS,peakRatio,qpFailures,r.slip.slips,r.slip.slideM].every(Number.isFinite)) {
       throw new Error('nonfinite physical readback');
     }
-    return {...score(poses,commands,peak,r.bumper.sinceSpawn.peakN,fallen),...finish(condition,horizon,loadTick),
+    return {...score(frame,poses,commands,peak,r.bumper.sinceSpawn.peakN,fallen),...finish(condition,horizon,loadTick),
       slip:r.slip.slips,slideM:r.slip.slideM,jointOverS,peakRatio,qpFailures};
   } finally {
     fleet.dispose();
@@ -296,7 +354,7 @@ export async function study(dir: string, body: Platform) {
       for (let start=0;start<count;start++) {
         const run = (frame: Lane, mode: Mode = 'full', condition: Condition = 'dry') => isWalker(body)
           ? biped(b!,protocol,body,start,frame,head,mode,condition)
-          : wheels(plant!,body,start,frame,head,mode,condition);
+          : wheels(plant!,body,heldOut[start]!,frame,head,mode,condition);
         const axis = original(body), base = run(axis);
         if (head) verifyAxis(body,start,head,base,plant,b);
         passed += +base.pass;
@@ -333,8 +391,49 @@ export async function study(dir: string, body: Platform) {
     controls:rows.filter(r=>r.condition !== 'dry').map(r=>[r.condition,r.firstFallback,r.fallback]),rows};
 }
 
+const platforms = ['ackermann','diff-drive','g1','optimus'] as const;
+
+/** Exercise the normal no-checkpoint entry point on the shipped simulators.
+ * Keep the archived fixed control and its historical speed schedule separate. */
+export async function defaultStudy(body: Platform) {
+  if (!platforms.includes(body)) throw new Error('unknown body');
+  const walker = isWalker(body), protocol = setup({expected:''});
+  const plant = walker ? undefined : await native();
+  const b = walker ? await bindings() : undefined;
+  const axis = original(body);
+  const wheelStarts = [...heldOut,...[...protocol.starts,...extraStarts].map(([y,a])=>[y,a,0] as const)];
+  const frames: Lane[] = [axis];
+  for (const sign of [1,-1]) {
+    for (const k of [.25,.5]) frames.push({...axis,revision:frames.length+1,
+      curve:{kind:'arc',curvaturePerM:sign*k}});
+    frames.push({...axis,revision:frames.length+1,
+      curve:{kind:'sine',amplitudeM:sign*2/Math.PI**2,wavelengthM:4}});
+  }
+  function run(frame: Lane, start: number, condition: Condition) {
+    const {poses,commands,...outcome} = isWalker(body)
+      ? biped(b!,protocol,body,start,frame,null,'default',condition)
+      : wheels(plant!,body,wheelStarts[start]!,frame,null,'default',condition);
+    return {frame,start,condition,...outcome,trace:digest(JSON.stringify([poses,commands]))};
+  }
+  try {
+    const starts = walker ? protocol.starts : wheelStarts;
+    const runs = frames.flatMap(frame => starts.map((_,i)=>run(frame,i,'dry')));
+    const controls = [run({...frames[1]!,y:walker ? axis.y : 7.2},0,'wet')];
+    if (walker) controls.push(run(frames[1]!,0,'load'));
+    const passes = runs.filter(r=>r.pass).length;
+    const clean = runs.every(r=>!r.slip && !r.force && !r.fallen && !r.jointOverS && !r.qpFailures && !r.fallback);
+    return {body,passes,count:runs.length,clean,runs,controls};
+  } finally {
+    plant?.free?.();
+  }
+}
+
 if (import.meta.main) {
   const [dir,body] = process.argv.slice(2);
-  if (!dir || !body) throw new Error('expected archived panel directory and body');
-  await writeAnalysis(await study(dir,body as Platform));
+  if (dir && body) await writeAnalysis(await study(dir,body as Platform));
+  else for (const platform of dir ? [dir as Platform] : platforms) {
+    const result = await defaultStudy(platform);
+    await writeAnalysis(result);
+    if (!result.clean || result.passes !== result.count) process.exitCode = 1;
+  }
 }

@@ -268,36 +268,53 @@ python scripts/workers/nexar_wm_paired_replay.py \
   --model-dir "$BADAS_MODEL_DIR" --scratch-dir "$PRIVATE_SCRATCH" --device mps
 ```
 
-## Offline straight-lane steering
+## Offline lane steering
 
-The [frozen tug planner](../tools/kitchen_demo/steering_lane.ts) accepts a pinned panel from
-`bun tools/kitchen_demo/steering_default_study.ts fit NEW_DIR`. Keep the panel digest printed by
-the fit. Load the augmented and raw heads together once per episode. This Bun example takes the
-panel directory and its digest as arguments and uses the first seed of the confirmation panel.
+The [lane planner](../tools/kitchen_demo/steering_lane.ts) follows straight lines, circular arcs
+and S-bends without training. It adds the lane's signed curvature to a fixed steering response
+in the local tangent frame. Run the four-body simulation from the repository root with
+`bun tools/kitchen_demo/steering_lane_study.ts`. Pass `ackermann`, `diff-drive`, `g1` or
+`optimus` to run one body. Each JSON line contains the dry runs and the fault controls.
+
+This example starts on a left turn of radius four metres.
 
 ```ts
-import {lanePolicy, loadCheckpoint} from './tools/kitchen_demo/steering_lane';
+import {lanePolicy, type Lane} from './tools/kitchen_demo/steering_lane';
 import {centreline} from './tools/kitchen_demo/steering_policy';
 
-const [dir, panelPin] = Bun.argv.slice(2);
-if (!dir || !panelPin) throw new Error('Expected a panel directory and digest');
-const frame = {x: 0, y: 0, yaw: 0, units: 'm,rad' as const, revision: 1};
-const model = loadCheckpoint(dir, panelPin, 410011, 96);
-const planner = lanePolicy(frame, 'diff-drive', model);
+const frame: Lane = {
+  x: 0, y: 0, yaw: 0, units: 'm,rad', revision: 1,
+  curve: {kind: 'arc', curvaturePerM: 0.25},
+};
+const planner = lanePolicy(frame, 'diff-drive');
 const ctx = centreline('diff-drive'); // Dry, centred, unloaded example only.
-const result = planner.at(0, {x: 0, y: 0.2, yaw: 0, vxBody: 0, tick: 0, revision: 1}, ctx);
+const result = planner.at(0, {x: 0, y: 0, yaw: 0, vxBody: 0, tick: 0, revision: 1}, ctx);
 console.log(result);
 ```
 
-Pass the actual context on every tick. A wet patch, off-centre load or contact selects the raw
-backup immediately. Stale readings and invalid channels throw. Explicit tied/raw model pairs still
-use the compact evaluator.
+Omit `curve` for a straight lane. A negative curvature turns right. For a smooth S-bend use
+`curve: {kind: 'sine', amplitudeM: 0.2, wavelengthM: 4}`. In the starting frame the centreline
+is `y = amplitudeM * (1 - cos(2πx / wavelengthM))`. The maximum absolute curvature is 0.5 per
+metre. Recreate the planner with a new revision when the route changes.
 
-The default compares both lateral signs at the measured speed. Wheels use two extra evaluations at
-load to calibrate steering and limit changes in requested speed to 0.10 m/s per tick during motion.
-Stop requests take effect immediately. A model that holds the brake at rest can still fail to start,
-as seed 340071 did after 96 transitions. G1 and Optimus retain their own twist limits and support
-transport. This offline controller leaves browser BADAS navigation unchanged.
+Pass the actual context every tick. On a wet patch, off-centre load or contact the fixed planner
+requests a stop immediately. Wheels can still slip while braking on the wet floor. The study
+reports those controls separately from its dry runs. Stale readings, ambiguous projections and invalid channels throw.
+Wheels ramp up by at most 0.10 m/s per decision. G1 and Optimus use their own twist limits and
+support transport. This offline controller leaves browser BADAS navigation unchanged.
+
+### Replaying learned steering
+
+For a frozen policy, run `bun tools/kitchen_demo/steering_default_study.ts fit NEW_DIR` and keep
+the printed panel digest. Import `loadCheckpoint` from the lane planner, load the augmented and
+raw heads together with `const model = loadCheckpoint(dir, panelPin, 410011, 96)`, and pass
+`model` as the third argument to `lanePolicy`. The planner compares both lateral signs at the
+measured speed and uses two extra evaluations at load to calibrate wheel steering. A broken
+context selects the raw backup on that tick, without curvature correction. Explicit tied/raw
+model pairs still use the compact evaluator.
+
+Stop requests take effect immediately. A model that holds the brake at rest can still fail to
+start, as seed 340071 did after 96 transitions.
 
 ## Layout
 

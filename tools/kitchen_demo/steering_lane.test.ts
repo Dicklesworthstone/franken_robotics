@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {lane,lanePolicy,wrap,type Lane,type Pose} from './steering_lane';
 import {centreline,forward,freeze,initial,reload,type Context} from './steering_policy';
 import {drive} from './steering_study';
+import {defaultStudy} from './steering_lane_study';
 
 const frame: Lane = {x:15,y:15,yaw:.731,revision:7,units:'m,rad'};
 const pose = {x:2.8,y:-.37,yaw:.21};
@@ -19,6 +20,78 @@ function same(p: Pose,q: Pose) {
   expect(p.y).toBeCloseTo(q.y,12);
   expect(Math.abs(wrap(p.yaw-q.yaw))).toBeLessThan(1e-12);
 }
+
+test('the default follows a signed arc in any launch frame without a checkpoint',()=>{
+  for (const k of [-.5,-.25,.25,.5]) for (const yaw of [0,.731,Math.PI,-Math.PI]) {
+    const curve = {kind:'arc' as const,curvaturePerM:k};
+    const arc = {...frame,yaw,curve}, path = lane(arc);
+    const theta = k*3, tangent = {x:Math.sin(theta)/k,y:(1-Math.cos(theta))/k,yaw:theta};
+    const reading = {...path.world(tangent),vxBody:.2,tick:4,revision:frame.revision};
+    for (const platform of ['ackermann','diff-drive','g1','optimus'] as const) {
+      const walker = platform === 'g1' || platform === 'optimus';
+      const body = walker ? 'ackermann' : platform;
+      const actor = lanePolicy(arc,platform);
+      const {action,input,reason} = actor.at(4,reading,centreline(body));
+      expect(input[0]).toBeCloseTo(0,12);
+      expect(reason).toBeNull();
+      const {vx,omega} = drive(body,action);
+      expect(vx).toBeCloseTo(walker ? 1 : .3,12);
+      expect(omega/vx).toBeCloseTo(k,12);
+      expect(actor.counts()).toEqual({calls:0,fallback:0});
+    }
+    curve.curvaturePerM = -k;
+    expect(path.measure(4,reading).curvature).toBe(k);
+  }
+});
+
+test('the S bend projects a displaced reading onto the normal and reverses turn at the crest',()=>{
+  const curve = {kind:'sine' as const,amplitudeM:2/Math.PI**2,wavelengthM:4};
+  const path = lane({...frame,curve});
+  for (const u of [0,.25,1,2,3,3.9]) {
+    const phase = Math.PI*u/2, tangent = Math.atan(Math.sin(phase)/Math.PI);
+    const centre = curve.amplitudeM*(1-Math.cos(phase));
+    for (const d of [-.7,0,.5]) {
+      const p = path.world({x:u-d*Math.sin(tangent),y:centre+d*Math.cos(tangent),yaw:tangent+.1});
+      const {input,curvature} = path.measure(0,{...p,vxBody:.1,tick:0,revision:frame.revision});
+      expect(input[0]).toBeCloseTo(-d*Math.cos(.1)-1.15*Math.sin(.1),10);
+      expect(curvature).toBeCloseTo(.5*Math.cos(phase)*Math.cos(tangent)**3,10);
+    }
+  }
+});
+
+test('decline singular or stale geometry and stop the untrained controller on the triggering tick',()=>{
+  for (const curve of [{kind:'arc',curvaturePerM:Infinity},{kind:'arc',curvaturePerM:.51},
+    {kind:'sine',amplitudeM:1,wavelengthM:0},{kind:'sine',amplitudeM:NaN,wavelengthM:4},
+    {kind:'other'},null]) {
+    expect(()=>lanePolicy({...frame,curve} as Lane,'ackermann')).toThrow();
+  }
+  const arc: Lane = {...frame,curve:{kind:'arc',curvaturePerM:.5}};
+  const actor = lanePolicy(arc,'ackermann'), ctx = centreline('ackermann');
+  const reading = (y: number) => ({...lane(frame).world({x:0,y,yaw:0}),vxBody:.5,tick:1,revision:7});
+  expect(()=>actor.at(1,reading(2),ctx)).toThrow('ambiguous');
+  expect(()=>actor.at(2,reading(.2),ctx)).toThrow('stale');
+  expect(()=>actor.at(1,reading(.2),{...ctx,sensorY:NaN})).toThrow('invalid');
+  expect(()=>actor.at(1,reading(0),{...ctx,signs:[]})).toThrow('channel');
+  const good = actor.at(1,reading(.2),ctx);
+  expect(good.action[1]).toBe(.6);
+  for (const fault of [{terrain:'patch'},{contact:'bumper'},{payloadY:.1},{calibration:'old'}] as const) {
+    const bad = actor.at(1,reading(.2),{...ctx,...fault});
+    expect(bad.reason).not.toBeNull();
+    expect(bad.action).toEqual([0,0,1]);
+    expect(actor.at(1,reading(.2),ctx)).toEqual(good);
+  }
+  expect(actor.counts()).toEqual({calls:0,fallback:4});
+});
+
+test('native wheel defaults finish straight, signed circles and S bends and stop on the spill',async ()=>{
+  for (const body of ['ackermann','diff-drive'] as const) {
+    const result = await defaultStudy(body);
+    expect(result.count).toBe(196);
+    expect(result.passes).toBe(result.count);
+    expect(result.clean).toBeTrue();
+    expect(result.controls.map(c=>[c.firstFallback,c.fallback])).toEqual([[0,150]]);
+  }
+});
 
 test('SE(2) round trips, composition and body twist across the heading cut',()=>{
   const base = lane(frame);

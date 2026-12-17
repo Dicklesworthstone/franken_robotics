@@ -129,6 +129,19 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-122 | §13.5 | GATE-MARROW-04, GATE-MARROW-02 | M4 | — | Give every irreducible block one real scalar per pair of copies |
 | CX-123 | §13.7 | GATE-MARROW-05, GATE-MARROW-01 | M2 | — | Use unguarded single precision to choose a discrete branch |
 | CX-124 | §13.3 | GATE-MARROW-01, GATE-MARROW-04 | M1 | — | Mirror a revolute axis as a polar vector and keep the joint coordinate |
+| CX-246 | §23.3 | GATE-CORTEX-06, GATE-CORTEX-07 | M2 | — | One `done` flag is enough for bootstrap targets |
+| CX-247 | §23.3 | GATE-CORTEX-06 | M2 | — | A per-step reward is the same reward at any control rate |
+| CX-248 | §23.3 | GATE-CORTEX-07 | M2 | — | A per-step discount is the same discount at any control rate |
+| CX-249 | §23.6 | GATE-CORTEX-07 | M2 | — | The density of the sampled Gaussian is the likelihood of the applied clipped action |
+| CX-250 | §23.6 | GATE-CORTEX-07 | M2 | — | The clipped surrogate's branch test is the same for both signs of the advantage |
+| CX-251 | §23.6 | GATE-CORTEX-07 | M2 | — | The value loss may use the value stored at collection |
+| CX-252 | §23.6 | GATE-CORTEX-07 | M2 | — | Concatenated episodes may be evaluated as one sequence |
+| CX-253 | §23.9 | GATE-CORTEX-08 | M2 | — | Average the shard means |
+| CX-254 | §23.9 | GATE-CORTEX-08 | M2 | — | Normalize with each shard's own variance |
+| CX-255 | §23.4 | GATE-CORTEX-09 | M2 | — | Copy stride numbers between array libraries |
+| CX-256 | §23.5 | GATE-CORTEX-10 | M2 | — | Take the minimum of raw margins in mixed units |
+| CX-257 | §23.16, §23.21 | GATE-CORTEX-01, GATE-CORTEX-14 | M2 | — | A learning gate passes when the pipeline runs |
+| CX-258 | §23.16 | GATE-CORTEX-04, GATE-CORTEX-15 | M2 | — | A ranking found under a pyramidal (box) friction cone is a ranking |
 | CX-352 | §33.11 | — | M0 | — | A branch on abs(omega) <= 1e-12 rad/s separates straight from curved motion |
 | CX-353 | §33.12 | — | M0 | — | A stride tuple means the same thing in every array library |
 | CX-354 | §33.14 | — | M0 | — | A dimension vector is all the typing a quantity needs |
@@ -258,5 +271,10 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-505 | §40.1 | GATE-GAUNT-10 | M0 | — | Any label that names the scope will do |
 | CX-506 | §40.1 | GATE-GAUNT-10 | M0 | — | The second reading at this exit simply replaces the first |
 | CX-507 | §40.1 | GATE-GAUNT-10 | M0 | — | A kill gate proposed late is simply added to the register |
+| CX-508 | §23.25 | GATE-CORTEX-18, GATE-WS-06, GATE-WS-07 | M2 | — | A sampler with correct marginals samples the law the likelihood assumes |
+| CX-509 | §23.26 | GATE-CORTEX-19 | M2 | — | A reward handed to the actor is not an observation |
+| CX-510 | §23.27 | GATE-CORTEX-20, GATE-CORTEX-05 | M2 | — | The first evaluation look that clears the target is the time of attainment |
+| CX-511 | §23.28 | GATE-CORTEX-21 | M2 | — | A rung with Kendall tau above 0.7 near the top keeps the winner |
+| CX-512 | §23.29 | GATE-CORTEX-22 | M2 | — | A gradient through a long differentiable rollout tells the optimizer where to go |
 
-Summary: 253 counterexamples.
+Summary: 271 counterexamples.

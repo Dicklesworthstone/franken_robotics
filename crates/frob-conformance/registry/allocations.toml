@@ -73,6 +73,17 @@ tags = ["RC-01", "RC-02", "RC-03", "RC-04", "RC-05", "RC-06", "RC-07", "RC-08", 
 
 [[block]]
 registry = "cx"
+first = 508
+last = 512
+owner = "N23-CX"
+section = "§23.25 to §23.29"
+count = 5
+status = "filled"
+milestone = "M2"
+tags = ["CX-23-L1", "CX-23-L2", "CX-23-L3", "CX-23-L4", "CX-23-L5"]
+
+[[block]]
+registry = "cx"
 owner = "N13-CX"
 section = "§13.11"
 count = 1

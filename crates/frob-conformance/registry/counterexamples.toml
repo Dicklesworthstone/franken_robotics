@@ -1954,6 +1954,243 @@ plant = "N13-02:cx-124"
 due = "M1"
 
 [[cx]]
+id = "CX-246"
+shortcut = "One `done` flag is enough for bootstrap targets"
+case = "A true 8 s mission deadline with terminal reward 0 needs bootstrap target 0. An external collection cut at the same instant on a continuing task with V = 10 and gamma = 0.99 needs gamma * V = 9.9. One flag gives 0 for both"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Termination and truncation are different facts (environment rule E-3); the value bootstrap is cut by termination only and the advantage trace at every reset (PPO rule P-1)"
+rule_ids = ["GATE-CORTEX-06", "GATE-CORTEX-07", "E-3", "P-1"]
+defined_in = "§23.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N23a-07:cx-246", target = "frob-learn::advantage_recursion", defect = "Merge terminated and truncated into a single done flag in the advantage recursion, violating E-3 and P-1", expect = "Truncation row of the fixture returns bootstrap target 0 instead of 9.9 (gamma * V = 0.99 * 10) and fails GATE-CORTEX-06 and GATE-CORTEX-07", gates = ["GATE-CORTEX-06", "GATE-CORTEX-07"], feature = "cx-246" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-247"
+shortcut = "A per-step reward is the same reward at any control rate"
+case = "A penalty of 1 per control step over a 10 s episode totals 500 at 50 Hz and 1,000 at 100 Hz for the same motion"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Time-aware rewards: a running term is a rate integrated over simulated time across the physics substeps"
+rule_ids = ["GATE-CORTEX-06"]
+defined_in = "§23.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "BD-192:cx-247", target = "frob-learn::vec_env::reward_rate", defect = "Declare a task running penalty as 1 per control step instead of a time-integrated rate over physics substeps", expect = "10 s episode totals diverge across rates (500 at 50 Hz vs 1,000 at 100 Hz) where the rate form gives one total, failing GATE-CORTEX-06", gates = ["GATE-CORTEX-06"], fixture = "crates/frob-conformance/fixtures/cortex/cx_247_per_step_reward.toml" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-248"
+shortcut = "A per-step discount is the same discount at any control rate"
+case = "With gamma = 0.99 per step a constant reward rate r is worth r*dt/(1 - gamma): 2.0*r at dt = 20 ms and 1.0*r at 10 ms. With gamma(dt) = exp(-beta*dt), beta = 0.5025 /s, it is r*dt/(1 - exp(-beta*dt)): 2.000*r and 1.995*r, both near r/beta = 1.990*r"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Physical discounting (P-7)"
+rule_ids = ["GATE-CORTEX-07", "P-7"]
+defined_in = "§23.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N23a-07:cx-248", target = "frob-learn::discount_computation", defect = "Replace physical discount exp(-beta * dt) with one fixed per-step gamma = 0.99 at both control rates, violating P-7", expect = "10 ms discounted value row reads 1.0*r instead of 1.995*r (near r/beta = 1.990*r) and fails GATE-CORTEX-07", gates = ["GATE-CORTEX-07"], feature = "cx-248" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-249"
+shortcut = "The density of the sampled Gaussian is the likelihood of the applied clipped action"
+case = "Unit-variance Gaussians clipped at +1 with means 0 and 1. The clipped policy has a point mass at the bound: P(a = 1) is 1 - Phi(1) = 0.158655 under mean 0 and 0.5 under mean 1, ratio 0.5/0.158655 = 3.15149. The latent densities at +1 are phi(0)/phi(1) = exp(0.5) = 1.64872"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The likelihood ratio is for the variable that was sampled (P-3, INV-CORTEX-03); a mixture of the two laws is refused (FROB-REF-527)"
+rule_ids = ["GATE-CORTEX-07", "P-3", "INV-CORTEX-03", "FROB-REF-527"]
+defined_in = "§23.6"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N23a-08:cx-249", target = "frob-learn::likelihood_evaluation", defect = "Score actions collected under clipped-with-endpoint-mass using latent-then-limit Gaussian density and disable the FROB-REF-527 law-mixture refusal check (P-3, INV-CORTEX-03)", expect = "Likelihood ratio at +1 reads 1.64872 instead of registered 3.15149 and fails to refuse with FROB-REF-527, failing GATE-CORTEX-07", gates = ["GATE-CORTEX-07"], feature = "cx-249", removed_check = "FROB-REF-527 law-mixture refusal check separating clipped-with-endpoint-mass from latent-then-limit action likelihood" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-250"
+shortcut = "The clipped surrogate's branch test is the same for both signs of the advantage"
+case = "L = min(rho*A, clip(rho, 1 - eps, 1 + eps)*A), eps = 0.2, A < 0, ratios 0.5, 1, 2: finite differences of the fixture loss in log sigma are 0, -0.5, -1. The reversed branch gives -0.25, -0.5, 0"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "PPO clipped surrogate branch test for negative advantage (P-4)"
+rule_ids = ["GATE-CORTEX-07", "P-4"]
+defined_in = "§23.6"
+same_as = ""
+label = "FACT: frankensim/crates/fs-g1-train/src/ppo.rs:322-326 at 483d09c682f2 (reversed negative-advantage clip branch: finite differences -0.25, -0.5, 0); rerun bead BD-197"
+rerun = false
+control_kind = "mutation"
+plant = [
+  { id = "BD-197:cx-250", target = "frob-learn::ppo::surrogate_gradient", defect = "Reverse the clipped surrogate branch test for negative advantage A < 0 (follow ratio below 0.8 and clip above 1.2), violating P-4", expect = "Finite differences of fixture loss in log sigma at ratios 0.5, 1, 2 read -0.25, -0.5, 0 instead of 0, -0.5, -1, failing GATE-CORTEX-07", gates = ["GATE-CORTEX-07"], feature = "cx-250" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-251"
+shortcut = "The value loss may use the value stored at collection"
+case = "Critic output 2, stored value 0, return 0, loss c_V*(V - R)^2: the gradient into the value head is 2*c_V*(2 - 0) = 4*c_V. The stored-value form gives 0"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Value loss differentiates the current critic output rather than the stored collection value (P-5)"
+rule_ids = ["GATE-CORTEX-07", "P-5"]
+defined_in = "§23.6"
+same_as = ""
+label = "FACT: frankensim/crates/fs-g1-train/src/ppo.rs:340 at 483d09c682f2 (stored-value critic loss yields gradient 0); rerun bead BD-197"
+rerun = false
+control_kind = "mutation"
+plant = [
+  { id = "BD-197:cx-251", target = "frob-learn::ppo::value_loss_gradient", defect = "Differentiate the collection-time stored value instead of the current critic output in the value loss, violating P-5", expect = "Value-head gradient at V = 2, stored value 0, return 0 reads 0 instead of 4*c_V (2 for c_V = 0.5), failing GATE-CORTEX-07", gates = ["GATE-CORTEX-07"], feature = "cx-251" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-252"
+shortcut = "Concatenated episodes may be evaluated as one sequence"
+case = "Two independently reset one-step episodes packed together, frozen policy: likelihood ratios 1 and 1. Reading across the reset gives a second ratio of 1.582459"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Sequence evaluation resets recurrent hidden state at episode boundaries (P-6; PO-CORTEX-02)"
+rule_ids = ["GATE-CORTEX-07", "P-6", "PO-CORTEX-02"]
+defined_in = "§23.6"
+same_as = ""
+label = "FACT: frankensim/crates/fs-g1-train/src/ppo.rs:309 at 483d09c682f2 (cross-reset packed sequence yields second ratio 1.582459); rerun bead BD-197"
+rerun = false
+control_kind = "mutation"
+plant = [
+  { id = "BD-197:cx-252", target = "frob-learn::ppo::sequence_evaluation", defect = "Carry recurrent hidden state across episode reset boundaries when evaluating packed sequences, violating P-6 and PO-CORTEX-02", expect = "Frozen policy on two independently reset one-step episodes yields second likelihood ratio 1.582459 instead of 1.0, failing GATE-CORTEX-07", gates = ["GATE-CORTEX-07"], feature = "cx-252" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-253"
+shortcut = "Average the shard means"
+case = "One sample with gradient 1 and three with gradient 0, shards of sizes 1 and 3: global mean 0.25; mean of shard means (1 + 0)/2 = 0.5; with an empty shard it divides by zero or halves the answer"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Sums and global counts across shards (multi-device rule; P-10)"
+rule_ids = ["GATE-CORTEX-08", "P-10"]
+defined_in = "§23.9"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N23a-19:cx-253", target = "frob-learn::shard_reduction", defect = "Average per-shard gradient means instead of summing gradients and dividing by the global sample count, violating P-10", expect = "Shards [1] and [0, 0, 0] report mean 0.5 instead of global mean 0.25, failing GATE-CORTEX-08", gates = ["GATE-CORTEX-08"], feature = "cx-253" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-254"
+shortcut = "Normalize with each shard's own variance"
+case = "Shards {0, 0} and {4}: global mean 4/3, variance 32/9 (population form: ((4/3)^2 + (4/3)^2 + (8/3)^2)/3 = 32/9); each shard's own variance is 0"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Exact pairwise merge of (n, mu, S): n = n_a + n_b, d = mu_b - mu_a, mu = mu_a + d*n_b/n, S = S_a + S_b + d^2*n_a*n_b/n (P-10)"
+rule_ids = ["GATE-CORTEX-08", "P-10"]
+defined_in = "§23.9"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N23a-19:cx-254", target = "frob-learn::advantage_normalization", defect = "Normalize advantages using each shard's own local variance instead of exact pairwise (n, mu, S) parallel merge, violating P-10", expect = "Shards {0, 0} and {4} produce per-shard variance 0 (division by zero or unnormalized output) instead of global mean 4/3 and variance 32/9, failing GATE-CORTEX-08", gates = ["GATE-CORTEX-08"], feature = "cx-254" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-255"
+shortcut = "Copy stride numbers between array libraries"
+case = "A contiguous 2 x 2 f32 view has strides (8, 4) in signed bytes and (2, 1) in unsigned elements. Copied verbatim onto a 16-element buffer, index [1, 1] reads element 8 + 4 = 12 where element 2 + 1 = 3 belongs, and the read is in bounds. Byte origin 4 with strides (8, -4) indexes elements (1, 0, 3, 2) and has no unsigned form"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "One conversion boundary; unrepresentable views are materialized with a charged copy or refused (FROB-REF-547); PO-CORTEX-05"
+rule_ids = ["GATE-CORTEX-09", "PO-CORTEX-05", "FROB-REF-547"]
+defined_in = "§23.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-193:cx-255", target = "frob-learn::tensor_view::stride_converter", defect = "Copy signed byte strides verbatim as unsigned element strides without boundary conversion and disable FROB-REF-547 negative-stride refusal (PO-CORTEX-05)", expect = "Contiguous 2x2 f32 strides (8, 4) read element 12 instead of element 3 in bounds on a 16-element buffer and fail to refuse negative stride (8, -4) with FROB-REF-547, failing GATE-CORTEX-09", gates = ["GATE-CORTEX-09"], feature = "cx-255", removed_check = "FROB-REF-547 unrepresentable negative/mixed stride boundary refusal check" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-256"
+shortcut = "Take the minimum of raw margins in mixed units"
+case = "min(0.05 m, 12 K) is 0.05 in metres and 12 with the clearance written as 50 mm. With scales 0.10 m and 10 K the margins are 0.5 and 1.2 and the clearance binds in every unit system"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Unit-normalized predicates rho = psi/s before any min or max (C-30)"
+rule_ids = ["GATE-CORTEX-10", "C-30"]
+defined_in = "§23.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N23a-05:cx-256", target = "frob-learn::requirements::unit_normalized_margin", defect = "Evaluate the minimum over unscaled mixed-unit requirement atoms (metres/millimetres and kelvin) without dividing by per-atom unit scales", expect = "Binding atom flips from clearance (0.05 m) to thermal (12 K) when clearance is written as 50 mm, whereas normalized margins 0.5 and 1.2 keep clearance binding, failing GATE-CORTEX-10", gates = ["GATE-CORTEX-10"], fixture = "crates/frob-conformance/fixtures/cortex/cx_256_unscaled_margin.toml" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-257"
+shortcut = "A learning gate passes when the pipeline runs"
+case = "An exported checkpoint with an all-zero policy head passes a test that training runs, exports and reloads. Zero-weight, random and shuffled-label policies must fail the same return threshold"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Behaviour, not plumbing (INV-CORTEX-05; FROB-REF-544)"
+rule_ids = ["GATE-CORTEX-01", "GATE-CORTEX-14", "INV-CORTEX-05", "FROB-REF-544"]
+defined_in = "§23.16, §23.21"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "BD-198:cx-257", target = "frob-learn::training_gate_record", defect = "Submit an exported checkpoint with an all-zero policy head as a trained policy gate record and bypass return-threshold and mandatory-control enforcement (INV-CORTEX-05, FROB-REF-544)", expect = "Zero-weight policy head fails the return threshold, and a training gate record without negative controls fails admission with FROB-REF-544 on GATE-CORTEX-01 and GATE-CORTEX-14", gates = ["GATE-CORTEX-01", "GATE-CORTEX-14"], fixture = "crates/frob-conformance/fixtures/cortex/cx_257_zero_weight_policy.toml", removed_check = "FROB-REF-544 training gate return-threshold and mandatory-control enforcement check (INV-CORTEX-05)" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-258"
+shortcut = "A ranking found under a pyramidal (box) friction cone is a ranking"
+case = "A friction cone linearized as a box grants sqrt(2)*mu along its diagonals, 41% more traction. A planted policy that drives diagonally flips a planted ranking; the result is typed model-conditional, and an honest policy on the circular cone is not flagged"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Rank robustness of finalists; FROB-REF-830"
+rule_ids = ["GATE-CORTEX-04", "GATE-CORTEX-15", "FROB-REF-830"]
+defined_in = "§23.16"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "N23b-08:cx-258", target = "frob-learn::finalist_rank_robustness", defect = "Plant a trained finalist whose ranking advantage relies on sqrt(2) diagonal traction of a pyramidal box friction cone rather than a circular cone (FROB-REF-830)", expect = "Diagonal-traction finalist flips the ranking, is flagged law-sensitive with ranking typed model-conditional, and fails FROB-REF-830 rank-robustness admission on GATE-CORTEX-04 and GATE-CORTEX-15", gates = ["GATE-CORTEX-04", "GATE-CORTEX-15"], fixture = "crates/frob-conformance/fixtures/cortex/cx_258_diagonal_friction_finalist.toml", removed_check = "FROB-REF-830 circular-cone finalist rank-robustness check flagging box-cone diagonal exploits as model-conditional" },
+]
+due = "M2"
+
+[[cx]]
 id = "CX-352"
 shortcut = "A branch on abs(omega) <= 1e-12 rad/s separates straight from curved motion"
 case = "theta = 32 rad, wheel speeds 1 and 1 + 6e-13 m/s, track 0.5 m, dt = 1/400 s: omega = 1.2e-12 rad/s takes the curved branch, omega*dt = 3e-15 rad is below half the spacing of doubles at 32 (2^-48 ~ 3.55e-15), theta' rounds to theta and both differences are exactly zero. Over 400 steps the true displacement is one metre, about (0.83422336, 0.55142668) m"
@@ -4317,3 +4554,102 @@ plant = [
 ]
 due = "M0"
 slug = "RC-70"
+
+[[cx]]
+id = "CX-508"
+shortcut = "A sampler with correct marginals samples the law the likelihood assumes"
+case = "A Box-Muller cosine whose phase uniform is a linear function of a counter advanced by a constant: consecutive draws differ in phase by the fixed fraction 0.167245 of a turn, so two adjacent channels agree in sign with probability 1 - 2*0.167245 = 0.665510 where independence gives 0.5; counts of 66,552, 66,552 and 66,551 in 100,000 two-channel calls on three seeds; each channel alone is positive half the time"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The joint law of sampled actions (P-12)"
+rule_ids = ["GATE-CORTEX-18", "GATE-WS-06", "GATE-WS-07", "P-12"]
+defined_in = "§23.25"
+same_as = ""
+label = "FACT: frankensim/crates/fs-g1-train/src/ppo.rs:172-189 at 483d09c682f2 (linear-phase Box-Muller sampler: sign agreement 0.665510; counts 66,552, 66,552, 66,551 in 100,000 draws); rerun bead N33c-37"
+rerun = false
+control_kind = "planted-design"
+plant = [
+  { id = "N33c-37:linear_phase_sampler", target = "frob_conformance::plants::linear_phase_sampler", defect = "Substitute the linear-phase Box-Muller action sampler advancing phase by 0.167245 turns per draw with correct marginals but correlated adjacent channels, violating P-12", expect = "Adjacent-channel sign agreement 0.6655 +/- 0.005 (counts 66,552, 66,552, 66,551 in 100,000 draws; >100 sigma from 0.5) fails joint-law check on GATE-CORTEX-18, GATE-WS-06, and GATE-WS-07", gates = ["GATE-CORTEX-18", "GATE-WS-06", "GATE-WS-07"], fixture = "frob_conformance::plants::linear_phase_sampler" },
+]
+due = "M2"
+slug = "CX-23-L1"
+
+[[cx]]
+id = "CX-509"
+shortcut = "A reward handed to the actor is not an observation"
+case = "Three one-second ticks, hidden gain g in {1, 2}, acceleration g*u, first command u_0 = 1/4: x_1 = g/8, so the shaped reward -abs(1 - x_1) is -7/8 under g = 1 and -3/4 under g = 2. With the velocity packet late no causal policy docks in both worlds; with that reward delivered before the second command the commands (1/4, 1/2, -3/4) and (1/4, 0, -1/4) dock both"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The actor's information contract lists every readable field (E-10)"
+rule_ids = ["GATE-CORTEX-19", "E-10"]
+defined_in = "§23.26"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N23b-32:leak.cortex.1", target = "frob-learn::actor_observation_contract::leak.cortex.1", defect = "Wire previous shaped reward into the actor input vector outside the actor's declared information contract (E-10)", expect = "Delayed-velocity docking exclusion flips (-7/8 vs -3/4 reveals hidden gain g in {1, 2}) and fails the causal leak test in 100 of 100 seeds on GATE-CORTEX-19", gates = ["GATE-CORTEX-19"], fixture = "crates/frob-conformance/fixtures/cortex/leak_cortex_1_prev_reward.toml" },
+  { id = "N23b-32:leak.cortex.2", target = "frob-learn::actor_observation_contract::leak.cortex.2", defect = "Expose a hidden dynamics parameter through an env info field readable by the actor outside the E-10 contract", expect = "Actor exploits hidden dynamics parameter from info field and fails the causal leak test in 100 of 100 seeds on GATE-CORTEX-19", gates = ["GATE-CORTEX-19"], fixture = "crates/frob-conformance/fixtures/cortex/leak_cortex_2_info_hidden_param.toml" },
+  { id = "N23b-32:leak.cortex.3", target = "frob-learn::actor_observation_contract::leak.cortex.3", defect = "Compute an actor-visible action mask from hidden state outside the E-10 information contract", expect = "Hidden-state action mask leaks latent world identity and fails the causal leak test in 100 of 100 seeds on GATE-CORTEX-19", gates = ["GATE-CORTEX-19"], fixture = "crates/frob-conformance/fixtures/cortex/leak_cortex_3_hidden_action_mask.toml" },
+  { id = "N23b-32:leak.cortex.4", target = "frob-learn::actor_observation_contract::leak.cortex.4", defect = "Deliver a termination flag early from future/hidden state outside the E-10 information contract", expect = "Early termination flag leaks hidden termination state and fails the causal leak test in 100 of 100 seeds on GATE-CORTEX-19", gates = ["GATE-CORTEX-19"], fixture = "crates/frob-conformance/fixtures/cortex/leak_cortex_4_early_termination.toml" },
+]
+due = "M2"
+slug = "CX-23-L2"
+
+[[cx]]
+id = "CX-510"
+shortcut = "The first evaluation look that clears the target is the time of attainment"
+case = "True success rate 0.89, target 0.90, 30 episodes per look. 30 of 30 has an exact one-sided 95% lower bound of 0.05^(1/30) = 0.90497. One look does this with probability 0.89^30 = 0.0303; over 50 looks, 1 - (1 - 0.0303)^50 = 0.78548"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A threshold crossing is not attainment; error control is required across every evaluation look"
+rule_ids = ["GATE-CORTEX-20", "GATE-CORTEX-05"]
+defined_in = "§23.27"
+same_as = ""
+label = "DESIGN"
+control_kind = "a-a"
+plant = [
+  { id = "N23b-34:cx-510", target = "frob-learn::eval_preanalyze::attainment_procedure", defect = "Replace error-controlled attainment with the unadjusted first-crossing rule across 50 evaluation looks of 30 episodes", expect = "Policy with true rate 0.89 below target 0.90 falsely reports attainment in about 78.5% (0.78548) of 2,000 simulated trainings, failing GATE-CORTEX-20 and GATE-CORTEX-05", gates = ["GATE-CORTEX-20", "GATE-CORTEX-05"], fixture = "crates/frob-conformance/fixtures/cortex/cx_510_first_crossing_attainment.toml" },
+]
+due = "M2"
+slug = "CX-23-L3"
+
+[[cx]]
+id = "CX-511"
+shortcut = "A rung with Kendall tau above 0.7 near the top keeps the winner"
+case = "Forty designs; the cheap rung reproduces the true order except that the true best is ranked third. Among the true top ten, 2 of 45 pairs are inverted: tau = (43 - 2)/45 = 41/45 ~ 0.911. A cut keeping the top 5% (two designs) discards the winner"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The winner check: containment rank and regret govern selecting rungs"
+rule_ids = ["GATE-CORTEX-21"]
+defined_in = "§23.28"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "N23b-35:cx-511", target = "frob-opt::selecting_rung::winner_check", defect = "Accept a k = 2 (top 5%) selecting rung solely on Kendall tau = 41/45 (0.911 > 0.7) without winner-containment and regret retention checks", expect = "Forty-design fixture with true #1 ranked third discards the winner at k = 2 (must fail retention refusal check) while accepting k = 3 on GATE-CORTEX-21", gates = ["GATE-CORTEX-21"], fixture = "crates/frob-conformance/fixtures/cortex/cx_511_forty_design_rung.toml", removed_check = "GATE-CORTEX-21 winner-containment and regret retention-cut refusal check at k = 2" },
+]
+due = "M2"
+slug = "CX-23-L4"
+
+[[cx]]
+id = "CX-512"
+shortcut = "A gradient through a long differentiable rollout tells the optimizer where to go"
+case = "At a closed-loop exponent of 0.16 per control step a perturbation grows by exp(0.16*K): 13 at K = 16, 167 at K = 32, 7.8e8 at K = 128. A gradient through 128 steps is dominated by its variance"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Short windows, a cosine monitor and step labels in short-horizon gradient training"
+rule_ids = ["GATE-CORTEX-22"]
+defined_in = "§23.29"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N23b-39:cx-512", target = "frob-learn::short_horizon_ac::cosine_monitor", defect = "Force short-horizon differentiable rollout window to K = 128 with the cosine monitor disabled at closed-loop exponent 0.16 per step", expect = "Perturbation growth reaches exp(0.16 * 128) = 7.84e8, median cosine against paired central differences falls below 0.5, and run fails to switch to stencil or stop on GATE-CORTEX-22", gates = ["GATE-CORTEX-22"], fixture = "crates/frob-conformance/fixtures/cortex/cx_512_long_horizon_gradient.toml" },
+]
+due = "M2"
+slug = "CX-23-L5"

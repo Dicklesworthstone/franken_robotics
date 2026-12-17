@@ -1318,24 +1318,30 @@ pub fn parse_planted_numeric_observation(expect: &str) -> PlantedNumericObservat
         return PlantedNumericObservation::Single(tok);
     }
 
-    let (lhs, _rhs) = split_before_comparator(trimmed);
+    // 1. Explicit report cues anywhere in `expect` ALWAYS take precedence over unrelated
+    //    context numbers (e.g. "at sample 1 where 100/13 is true, reports: 7.70").
+    //    Truth-qualified noun/arrow cues ("expected value:", "truth ->") are excluded so
+    //    reference values are never confused with planted reports.
     let mut candidates: Vec<(String, Rational)> = Vec::new();
-
-    collect_cue_candidates(lhs, &mut candidates);
-    if !candidates.is_empty() {
-        return classify_candidates(candidates);
-    }
-    if !lhs.trim().is_empty() {
-        collect_clause_candidates(lhs, &mut candidates);
-        if !candidates.is_empty() {
-            return classify_candidates(candidates);
-        }
-    }
-    // Fallback when a truth clause precedes the cue (e.g. "where 100/13 is true, reports: 7.70").
     collect_cue_candidates(trimmed, &mut candidates);
     if !candidates.is_empty() {
         return classify_candidates(candidates);
     }
+
+    // 2. Without any explicit report cue, only accept a cue-less leading numeric observation
+    //    before the first comparator (e.g. "7.70 instead of 100/13" or "x=7.70 vs 100/13"),
+    //    never an arbitrary embedded context number like "at sample 1 where 100/13 is true".
+    let (lhs, _rhs) = split_before_comparator(trimmed);
+    let lhs_trimmed = lhs.trim();
+    if let Some(first_tok) = lhs_trimmed.split_whitespace().next()
+        && extract_token_numeric(first_tok).is_some()
+    {
+        collect_clause_candidates(lhs_trimmed, &mut candidates);
+        if !candidates.is_empty() {
+            return classify_candidates(candidates);
+        }
+    }
+
     PlantedNumericObservation::Missing
 }
 
@@ -1417,25 +1423,29 @@ fn split_before_comparator(text: &str) -> (&str, &str) {
     (text, "")
 }
 
+fn extract_token_numeric(raw_tok: &str) -> Option<String> {
+    if let Some(tok) = clean_numeric_token(raw_tok) {
+        return Some(tok);
+    }
+    let (_, rhs) = raw_tok
+        .split_once('=')
+        .or_else(|| raw_tok.split_once(':'))
+        .filter(|(lhs, rhs)| {
+            !lhs.is_empty()
+                && !rhs.is_empty()
+                && lhs
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        })?;
+    clean_numeric_token(rhs)
+}
+
 fn collect_clause_candidates(slice: &str, out: &mut Vec<(String, Rational)>) {
     for raw_tok in slice.split_whitespace() {
         if is_comparator_keyword(raw_tok) {
             break;
         }
-        if let Some(tok) = clean_numeric_token(raw_tok) {
-            push_unique_candidate(out, tok);
-        } else if let Some((_, rhs)) = raw_tok
-            .split_once('=')
-            .or_else(|| raw_tok.split_once(':'))
-            .filter(|(lhs, rhs)| {
-                !lhs.is_empty()
-                    && !rhs.is_empty()
-                    && lhs
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
-            })
-            && let Some(tok) = clean_numeric_token(rhs)
-        {
+        if let Some(tok) = extract_token_numeric(raw_tok) {
             push_unique_candidate(out, tok);
         }
         if raw_tok.ends_with(';') || raw_tok.ends_with('.') {
@@ -1444,8 +1454,24 @@ fn collect_clause_candidates(slice: &str, out: &mut Vec<(String, Rational)>) {
     }
 }
 
+fn preceded_by_truth_qualifier(prefix: &str) -> bool {
+    let before = prefix.trim_end_matches([' ', '\t']);
+    if before.is_empty() || before.ends_with([',', ';', '.', '(', ')', '[', ']', ':']) {
+        return false;
+    }
+    let word = before
+        .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        word.as_str(),
+        "true" | "truth" | "expected" | "required" | "exact" | "reference" | "correct"
+    )
+}
+
 fn collect_cue_candidates(slice: &str, out: &mut Vec<(String, Rational)>) {
-    const WORD_CUES: &[&str] = &[
+    const REPORT_VERB_CUES: &[&str] = &[
         "reports",
         "report",
         "gives",
@@ -1453,7 +1479,6 @@ fn collect_cue_candidates(slice: &str, out: &mut Vec<(String, Rational)>) {
         "yields",
         "computes",
         "planted",
-        "value",
         "outputs",
         "produces",
         "predicts",
@@ -1463,8 +1488,8 @@ fn collect_cue_candidates(slice: &str, out: &mut Vec<(String, Rational)>) {
         "measures",
         "estimates",
         "observed",
-        "result",
     ];
+    const NOUN_CUES: &[&str] = &["value", "result"];
 
     let lower = slice.to_ascii_lowercase();
     let mut pos = 0usize;
@@ -1474,7 +1499,8 @@ fn collect_cue_candidates(slice: &str, out: &mut Vec<(String, Rational)>) {
         let rest_slice = &slice[pos..];
         let rest_lower = &lower[pos..];
 
-        // Standalone arrow cue (`->` or `→`).
+        // Standalone arrow cue (`->` or `→`), skipped when immediately qualified as a truth target
+        // (e.g. `truth -> 100/13`).
         let arrow_len = if rest_slice.starts_with("->") {
             Some(2)
         } else if rest_slice.starts_with('→') {
@@ -1484,7 +1510,9 @@ fn collect_cue_candidates(slice: &str, out: &mut Vec<(String, Rational)>) {
         };
         if let Some(alen) = arrow_len {
             let after_arrow = consume_cue_separators(&slice[pos + alen..]);
-            collect_clause_candidates(after_arrow, out);
+            if !preceded_by_truth_qualifier(&slice[..pos]) {
+                collect_clause_candidates(after_arrow, out);
+            }
             let consumed = slice.len() - after_arrow.len();
             prev_char = slice[..consumed].chars().next_back();
             pos = consumed;
@@ -1493,15 +1521,29 @@ fn collect_cue_candidates(slice: &str, out: &mut Vec<(String, Rational)>) {
 
         // Word-boundary cue followed by at least one separator (`whitespace`, `:`, `=`, `->`, `→`).
         let at_word_start = prev_char.is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
-        if at_word_start && let Some(cue) = WORD_CUES.iter().find(|c| rest_lower.starts_with(*c)) {
-            let after_word = &slice[pos + cue.len()..];
-            let after_sep = consume_cue_separators(after_word);
-            if after_sep.len() < after_word.len() {
-                collect_clause_candidates(after_sep, out);
-                let consumed = slice.len() - after_sep.len();
-                prev_char = slice[..consumed].chars().next_back();
-                pos = consumed;
-                continue;
+        if at_word_start {
+            let matched = REPORT_VERB_CUES
+                .iter()
+                .find(|c| rest_lower.starts_with(*c))
+                .map(|c| (*c, false))
+                .or_else(|| {
+                    NOUN_CUES
+                        .iter()
+                        .find(|c| rest_lower.starts_with(*c))
+                        .map(|c| (*c, true))
+                });
+            if let Some((cue, is_noun)) = matched {
+                let after_word = &slice[pos + cue.len()..];
+                let after_sep = consume_cue_separators(after_word);
+                if after_sep.len() < after_word.len() {
+                    if !is_noun || !preceded_by_truth_qualifier(&slice[..pos]) {
+                        collect_clause_candidates(after_sep, out);
+                    }
+                    let consumed = slice.len() - after_sep.len();
+                    prev_char = slice[..consumed].chars().next_back();
+                    pos = consumed;
+                    continue;
+                }
             }
         }
 

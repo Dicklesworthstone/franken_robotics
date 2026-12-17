@@ -364,6 +364,8 @@ fn control_inside_tolerance_rejected() {
         "reports=7.70 where 100/13 is true",
         "reports -> 7.70 where 100/13 is true",
         "reports→7.70 where 100/13 is true",
+        "at sample 1 where 100/13 is true, reports: 7.70",
+        "at sample 1 where expected value is 100/13, reports: 7.70",
     ] {
         let bad_toml = ctrl_toml.replace("reports 7.70 where 100/13 is true", bad_expect);
         let err_mem = load_and_validate_with_known_answers(
@@ -399,27 +401,31 @@ fn control_inside_tolerance_rejected() {
         );
     }
 
-    // Valid outside-tolerance control with punctuation is accepted on all three paths.
-    let ok_punct_toml = ctrl_toml.replace(
-        "reports 7.70 where 100/13 is true",
+    // Valid outside-tolerance controls with punctuation or numbered prefix before the truth clause
+    // are accepted on all three paths.
+    for ok_expect in [
         "reports: 1.15 where 100/13 is true",
-    );
-    load_and_validate_with_known_answers(
-        &ok_punct_toml,
-        CONTROLS_PATH,
-        None,
-        &gates,
-        Some(&ka),
-        &root,
-    )
-    .expect("in-memory loader must accept punctuated outside-tolerance control");
-    load_and_validate_controls(&ok_punct_toml, CONTROLS_PATH, None, &gates, &scratch_ws)
-        .expect("disk loader must accept punctuated outside-tolerance control");
-    let parsed_ok = Controls::parse_str(&ok_punct_toml, CONTROLS_PATH).expect("parse ok ctrl");
-    assert!(
-        control_passes_loader_rule(&parsed_ok.all()[0], &gates, Some(ka_row), &scratch_ws),
-        "control_passes_loader_rule must accept punctuated outside-tolerance control"
-    );
+        "at sample 1 where 100/13 is true, reports: 1.15",
+        "at sample 1 where expected value is 100/13, reports: 1.15",
+    ] {
+        let ok_punct_toml = ctrl_toml.replace("reports 7.70 where 100/13 is true", ok_expect);
+        load_and_validate_with_known_answers(
+            &ok_punct_toml,
+            CONTROLS_PATH,
+            None,
+            &gates,
+            Some(&ka),
+            &root,
+        )
+        .unwrap_or_else(|e| panic!("in-memory loader must accept `{ok_expect}`: {e:?}"));
+        load_and_validate_controls(&ok_punct_toml, CONTROLS_PATH, None, &gates, &scratch_ws)
+            .unwrap_or_else(|e| panic!("disk loader must accept `{ok_expect}`: {e:?}"));
+        let parsed_ok = Controls::parse_str(&ok_punct_toml, CONTROLS_PATH).expect("parse ok ctrl");
+        assert!(
+            control_passes_loader_rule(&parsed_ok.all()[0], &gates, Some(ka_row), &scratch_ws),
+            "control_passes_loader_rule must accept `{ok_expect}`"
+        );
+    }
 }
 
 // ============================================================================
@@ -641,65 +647,77 @@ fn safe_side_control_rejected() {
         "expected cannot-fail with both numbers, got: {findings:?}"
     );
 
-    // Punctuated safe-side control (`reports: 29,957 ...`) must be rejected on both public loader
-    // paths and `control_passes_loader_rule`, while unsafe-side (`reports: 29,955 ...`) passes.
+    // Punctuated safe-side controls (including numbered prefix before truth clause) must be
+    // rejected on both public loader paths and `control_passes_loader_rule`, while unsafe-side
+    // equivalents pass on all three paths.
     let scratch_ws = scratch_workspace_with_ka("safe-side-punct", ka_toml);
     let ka_row = ka.get("KA-998").expect("KA-998 in synthetic KA");
-    let bad_punct = ctrl_toml.replace(
-        "reports 29,957 episodes where 29956 is required",
+    for bad_expect in [
         "reports: 29,957 episodes where 29956 is required",
-    );
-    let err_mem = load_and_validate_with_known_answers(
-        &bad_punct,
-        CONTROLS_PATH,
-        None,
-        &gates,
-        Some(&ka),
-        &root,
-    )
-    .expect_err("in-memory loader must reject punctuated safe-side control");
-    assert!(
-        err_mem.iter().any(|f| f.reason == ControlReason::CannotFail
-            && f.detail.contains("29,957")
-            && f.detail.contains("29956")),
-        "expected CannotFail printing 29,957 and 29956, got: {err_mem:?}"
-    );
-    let err_disk = load_and_validate_controls(&bad_punct, CONTROLS_PATH, None, &gates, &scratch_ws)
-        .expect_err("disk loader must reject punctuated safe-side control");
-    assert!(
-        err_disk
-            .iter()
-            .any(|f| f.reason == ControlReason::CannotFail
+        "at sample 1 where 29956 is required, reports: 29,957 episodes",
+    ] {
+        let bad_punct = ctrl_toml.replace(
+            "reports 29,957 episodes where 29956 is required",
+            bad_expect,
+        );
+        let err_mem = load_and_validate_with_known_answers(
+            &bad_punct,
+            CONTROLS_PATH,
+            None,
+            &gates,
+            Some(&ka),
+            &root,
+        )
+        .expect_err("in-memory loader must reject punctuated safe-side control");
+        assert!(
+            err_mem.iter().any(|f| f.reason == ControlReason::CannotFail
                 && f.detail.contains("29,957")
                 && f.detail.contains("29956")),
-        "disk loader expected CannotFail printing 29,957 and 29956, got: {err_disk:?}"
-    );
-    let parsed_bad = Controls::parse_str(&bad_punct, CONTROLS_PATH).expect("parse bad safe-side");
-    assert!(
-        !control_passes_loader_rule(&parsed_bad.all()[0], &gates, Some(ka_row), &scratch_ws),
-        "control_passes_loader_rule must reject punctuated safe-side control"
-    );
+            "expected CannotFail printing 29,957 and 29956 for `{bad_expect}`, got: {err_mem:?}"
+        );
+        let err_disk =
+            load_and_validate_controls(&bad_punct, CONTROLS_PATH, None, &gates, &scratch_ws)
+                .expect_err("disk loader must reject punctuated safe-side control");
+        assert!(
+            err_disk
+                .iter()
+                .any(|f| f.reason == ControlReason::CannotFail
+                    && f.detail.contains("29,957")
+                    && f.detail.contains("29956")),
+            "disk loader expected CannotFail printing 29,957 and 29956 for `{bad_expect}`, got: {err_disk:?}"
+        );
+        let parsed_bad =
+            Controls::parse_str(&bad_punct, CONTROLS_PATH).expect("parse bad safe-side");
+        assert!(
+            !control_passes_loader_rule(&parsed_bad.all()[0], &gates, Some(ka_row), &scratch_ws),
+            "control_passes_loader_rule must reject `{bad_expect}`"
+        );
+    }
 
-    let ok_unsafe_punct = ctrl_toml.replace(
-        "reports 29,957 episodes where 29956 is required",
+    for ok_expect in [
         "reports: 29,955 episodes where 29956 is required",
-    );
-    load_and_validate_with_known_answers(
-        &ok_unsafe_punct,
-        CONTROLS_PATH,
-        None,
-        &gates,
-        Some(&ka),
-        &root,
-    )
-    .expect("in-memory loader must accept punctuated unsafe-side control");
-    load_and_validate_controls(&ok_unsafe_punct, CONTROLS_PATH, None, &gates, &scratch_ws)
-        .expect("disk loader must accept punctuated unsafe-side control");
-    let parsed_ok = Controls::parse_str(&ok_unsafe_punct, CONTROLS_PATH).expect("parse ok unsafe");
-    assert!(
-        control_passes_loader_rule(&parsed_ok.all()[0], &gates, Some(ka_row), &scratch_ws),
-        "control_passes_loader_rule must accept punctuated unsafe-side control"
-    );
+        "at sample 1 where 29956 is required, reports: 29,955 episodes",
+    ] {
+        let ok_unsafe_punct =
+            ctrl_toml.replace("reports 29,957 episodes where 29956 is required", ok_expect);
+        load_and_validate_with_known_answers(
+            &ok_unsafe_punct,
+            CONTROLS_PATH,
+            None,
+            &gates,
+            Some(&ka),
+            &root,
+        )
+        .unwrap_or_else(|e| panic!("in-memory loader must accept `{ok_expect}`: {e:?}"));
+        load_and_validate_controls(&ok_unsafe_punct, CONTROLS_PATH, None, &gates, &scratch_ws)
+            .unwrap_or_else(|e| panic!("disk loader must accept `{ok_expect}`: {e:?}"));
+        let parsed_ok =
+            Controls::parse_str(&ok_unsafe_punct, CONTROLS_PATH).expect("parse ok unsafe");
+        assert!(
+            control_passes_loader_rule(&parsed_ok.all()[0], &gates, Some(ka_row), &scratch_ws),
+            "control_passes_loader_rule must accept `{ok_expect}`"
+        );
+    }
 
     // Also verify safe = "lower" (e.g. a claimed failure probability): lower/equal is safe-side.
     let lower_row = synthetic_numeric_row(
@@ -745,10 +763,16 @@ fn rule3_rejects_missing_ambiguous_and_corrupt_ka_registry() {
     )
     .expect("parse gate");
 
-    // 1. Missing planted numeric observation on scalar row -> CannotFail on all loader paths.
+    // 1. Missing planted numeric observation (including numbered context with no report cue)
+    //    on scalar row -> CannotFail on all loader paths.
     let missing_expect = "KA-010 fails: observed value leaves tolerance";
     assert_eq!(
         parse_planted_numeric_observation(missing_expect),
+        PlantedNumericObservation::Missing
+    );
+    let context_only_expect = "at sample 1 where 100/13 is true";
+    assert_eq!(
+        parse_planted_numeric_observation(context_only_expect),
         PlantedNumericObservation::Missing
     );
     // 2. Ambiguous planted numeric observations on scalar row -> CannotFail on all loader paths.
@@ -762,8 +786,19 @@ fn rule3_rejects_missing_ambiguous_and_corrupt_ka_registry() {
         parse_planted_numeric_observation(ambig_multi_cue),
         PlantedNumericObservation::Ambiguous(ref vals) if vals.len() == 2
     ));
+    let ambig_across_where = "reports: 1.15 where 100/13 is true, and reports: 7.70";
+    assert!(matches!(
+        parse_planted_numeric_observation(ambig_across_where),
+        PlantedNumericObservation::Ambiguous(ref vals) if vals.len() == 2
+    ));
 
-    for bad_expect in [missing_expect, ambig_expect, ambig_multi_cue] {
+    for bad_expect in [
+        missing_expect,
+        context_only_expect,
+        ambig_expect,
+        ambig_multi_cue,
+        ambig_across_where,
+    ] {
         let ctrl_toml = format!(
             "schema = \"frob.gauntlet.controls/1\"\n\n\
              [[control]]\n\

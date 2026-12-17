@@ -2722,14 +2722,14 @@ test("the loaded board approach keeps its precision dock clear on both sides of 
     expect(walk).toEqual(work);
     expect(dock).toMatchObject(work);
     expect(dock["right.shoulder.pitch"]).toBeLessThan(0);
-    for (const delay of [0, 1, 2]) {
+    for (const delay of [0, 1, 2, 3]) {
       const feedback = new DelayedWorldPhysics(fleet, delay);
       const planted = controller["worldArmPosture"](robot, feedback, true, false)!;
       expect(planted).toMatchObject(work);
       expect(planted["right.shoulder.roll"]).toBe(dock["right.shoulder.roll"]);
       expect(planted["right.shoulder.pitch"]).toBe(delay ? undefined : dock["right.shoulder.pitch"]);
     }
-    const thumbGap = (pitch: number) => {
+    const thumbGap = (pitch: number, wet = false) => {
       // The pelvis at the first thumb impact in the zero-delay supply run.
       const r = controller.snapshot().robots[0]!;
       r.pose_blender_m.x = 1.844;
@@ -2737,6 +2737,19 @@ test("the loaded board approach keeps its precision dock clear on both sides of 
       r.pose_blender_m.yaw = Math.PI / 2;
       r.joints = {...r.joints, physics: "frankensim-world", world_root: [0, 0, .908],
         leg_angles_rad: {...dock, "right.shoulder.pitch": pitch}};
+      if (wet) {
+        // D3, tick 12473. The bumper recorded 1540 N on the right thumb
+        // at y=13.73398. Replay the chain with only shoulder pitch changed.
+        Object.assign(r.pose_blender_m, {x: 1.8987832, y: 13.3224226, yaw: 1.5747887, roll: .0061123, pitch: -.0046854});
+        r.joints.world_root = [0, 0, .8851525];
+        r.joints.leg_angles_rad = {
+          "waist.yaw": -.0084752, "waist.pitch": -.2707545,
+          "right.shoulder.pitch": pitch, "right.shoulder.roll": -.0961047, "right.shoulder.yaw": .003877,
+          "right.elbow": .2995537, "right.forearm.roll": -.0919242, "right.wrist.pitch": .2853474,
+          "right.wrist.yaw": .0045831, "right.hand.thumb.cmc": .4924978, "right.hand.thumb.mcp": .2139993,
+          "right.hand.thumb.ip": .2613253,
+        };
+      }
       cadFleet.sync([r], id, null, false);
       cadFleet.group.updateMatrixWorld(true);
       const thumb = cadFleet.visuals.get(id)!.posed.find(p => p.link.name === "right.hand.thumb.cmc")!;
@@ -2744,6 +2757,23 @@ test("the loaded board approach keeps its precision dock clear on both sides of 
     };
     expect(thumbGap(.24)).toBeLessThan(0);
     expect(thumbGap(dock["right.shoulder.pitch"]!)).toBeGreaterThan(0);
+    // The distant observation above must not enable a late shoulder
+    // command. Once inside the final stance, keep it through unloading.
+    const [x, y] = robot.goal_pos_m;
+    fleet.sync([{id, archetype: "optimus", x, y, yaw: task.dockYaw, spawnSeq: 1}], []);
+    const delayed = new DelayedWorldPhysics(fleet, 3);
+    const near = delayed.read(id)!;
+    expect(Math.hypot(near.station[0] - x, near.station[1] - y)).toBeLessThan(.15);
+    const posture = () => controller["worldArmPosture"](robot, delayed, true, false)!;
+    const loaded = posture();
+    expect(loaded).toEqual(dock);
+    expect(thumbGap(.6841885, true)).toBeLessThan(0);
+    expect(thumbGap(loaded["right.shoulder.pitch"]!, true)).toBeGreaterThan(0);
+    controller.setPayload(id, 0);
+    expect(posture()).toEqual(loaded);
+    expect(controller["worldArmPosture"](robot, delayed, false, true)).toEqual(work);
+    controller.setTaskPath(id, [[x, y, 0]], "Empty approach", {yaw: task.dockYaw, toleranceM: .008});
+    expect(posture()).toEqual(work);
     const body = ARCHETYPE_CATALOG.optimus!;
     for (const yaw of [task.dockYaw - .035, task.dockYaw + .035]) {
       const front = robot.goal_pos_m[1] + task.toleranceM +
@@ -2751,6 +2781,70 @@ test("the loaded board approach keeps its precision dock clear on both sides of 
       expect(front).toBeLessThanOrEqual(face + 1e-12);
     }
     expect(cell["ready"].get(id)).not.toBe(true);
+  } finally {
+    controller.useWorldPhysics(null);
+    cell.dispose();
+  }
+}, 30_000);
+
+test("Optimus waits for the measured waist after its open hand clears the board", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
+  bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
+  const world = new WorldFleet(bindings, worldRobotModels(), await asset("world/fixture_twins.json").json());
+  const delayed = new DelayedWorldPhysics(world, 3);
+  const {lab, stations, controller, cadFleet, cell} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!, {id} = robot;
+  controller.robots = [robot];
+  controller.useWorldPhysics(delayed);
+  try {
+    // The accepted open left hand at the D3 board. The original retreat
+    // started as the waist was coming up from -.334 rad.
+    const stance: [number, number] = [1.895, 13.24354], yaw = Math.PI / 2;
+    robot.pose.t = [...stance, 0];
+    robot.yaw_rad = yaw;
+    const packet = controller.snapshot();
+    cadFleet.sync(packet.robots, id, null, false);
+    const grip = cadFleet.saveWorkGrip(id)!;
+    const left = [.989412, -.115512, .493916, .914928, -.323862, -.767459, .042480,
+      -.334802, -.385023, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.411909, -.242365, -.290837];
+    const target = new Vector3();
+    const pose = (waistPitch: number) => {
+      expect(cadFleet.restoreWorkGrip(id, {...grip, hand: 1, activeMask: 2, angles: [grip.angles[0]!, left], waistPitch})).toBe(true);
+      expect(cadFleet.readToolFrame(id, target, new Quaternion())).toBe(true);
+      expect(cadFleet.workContactReached(id, target, .055)).toBe(true);
+      delayed.posture(id, optimusDockPosture(cadFleet.workArmAngles(id), 0, "reach"));
+    };
+    delayed.sync([{id, archetype: "optimus", x: stance[0], y: stance[1], yaw}], []);
+    delayed.stance(id, [...stance, yaw]);
+    const worker = cell["workers"](packet).find(w => w.id === id)!;
+    cell["releasing"].set(id, {job: "board", station: "board", object: "produce", stance, yaw, target});
+    const release = cell["releasing"].get(id)!;
+    pose(-.20);
+    delayed.read(id);
+    for (let i = 0; i < 45; i++) delayed.step(.032);
+    expect(delayed.read(id)?.angles["waist.pitch"]).toBeLessThan(-.15);
+    cell["releasingHandle"](worker);
+    expect(release.liftingPastEnd).toBe(true);
+    expect(release.exit).toBeUndefined();
+    pose(0);
+    // Only the command is upright. The last observation is still bent.
+    cell["releasingHandle"](worker);
+    expect(release.exit).toBeUndefined();
+    for (let tick = 0; tick < 120 && !release.exit; tick++) {
+      delayed.step(.032);
+      expect(world.read(id)?.fallen).toBe(false);
+      cell["releasingHandle"](worker);
+    }
+    expect(release.exit).toBeDefined();
+    const measured = delayed.read(id);
+    if (!measured) throw new Error("Missing board exit reading");
+    const {standing, feet} = measured.controller;
+    expect(standing).toBe(true);
+    expect(feet.filter(f => f.stance && f.fz > 0)).toHaveLength(2);
+    expect(Math.abs(measured.angles["waist.pitch"]!)).toBeLessThanOrEqual(.015);
   } finally {
     controller.useWorldPhysics(null);
     cell.dispose();

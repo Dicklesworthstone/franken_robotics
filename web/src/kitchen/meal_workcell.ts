@@ -1925,11 +1925,23 @@ export class MealWorkcell {
       if ((!clearHoriz && !clearAbove) ||
           this.contacts.world.gapsBetween({agent: worker.id}, {agent: tray}, openWidth / 2).length) return true;
     }
-    if (worker.archetype === "optimus" && release.job === "board" && release.station === "board" &&
-        !release.unheld && this.options.controller.robots.find(r => r.id === worker.id)?.joints.world_root &&
-        this.at.y < release.target.y + openWidth / 2 && (this.options.cadFleet.saveWorkGrip(worker.id)?.waistPitch ?? 0) < 0) {
-      release.liftingPastEnd = true;
-      return true;
+    if (worker.archetype === "optimus" && release.job === "board" && release.station === "board" && !release.unheld) {
+      // The open hand can clear the bar with the waist still bent forward.
+      // Starting the first step then lowers the pelvis as the arm rises and
+      // sends the robot into the table. Straighten over both planted feet.
+      const ctrl = this.options.controller;
+      const lowWrist = this.at.y < release.target.y + openWidth / 2;
+      if ((ctrl.worldPhysics || (lowWrist && ctrl.robots.find(r => r.id === worker.id)?.joints.world_root)) &&
+          (this.options.cadFleet.saveWorkGrip(worker.id)?.waistPitch ?? 0) < 0) {
+        release.liftingPastEnd = true;
+        return true;
+      }
+      if (ctrl.worldPhysics) {
+        const r = ctrl.worldPhysics.read(worker.id);
+        if (!r || r.fallen || !r.controller.standing || r.controller.feet.length !== 2 ||
+            !r.controller.feet.every(f => f.stance && f.fz > 0) ||
+            !(Math.abs(r.angles["waist.pitch"] ?? Infinity) <= .015 && Math.hypot(r.vxBody, r.vyBody) <= .025)) return true;
+      }
     }
     if (release.leftTarget) {
       const [x, y, z] = this.people.find(p => p.staff_id === worker.id)!.sockets.grip_L;
@@ -3333,7 +3345,8 @@ export class MealWorkcell {
           assignment && yaw !== undefined
             ? {
               yaw,
-              balanceReach: articulatedSink && assignment.id === "wash",
+              balanceReach: (articulatedSink && assignment.id === "wash") ||
+                (washedTray && assignment.phase === "deliver" && assignment.station === "board"),
               retryEmptyStance: assignment.phase === "collect" && (
                 articulatedSink && (assignment.id === "wash" || Boolean(priorExit)) ||
                 Boolean(valve && "retryEmptyStance" in valve && valve.retryEmptyStance)

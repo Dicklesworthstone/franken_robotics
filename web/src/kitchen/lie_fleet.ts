@@ -1796,7 +1796,7 @@ export class CommissaryFleetController {
   setTaskPath(robotId: string, waypoints: Vec3[], label: string, docking?: {
     yaw?: number; toleranceM: number; faceDockOnApproach?: DockFacing; reverseApproach?: boolean;
     retryEmptyStance?: boolean;
-    /** Counter the forward moment of a single extended arm before pickup. */
+    /** Counter the forward moment of a single extended arm at a work surface. */
     balanceReach?: boolean;
   }): void {
     const robot = this.robots.find((r) => r.id === robotId);
@@ -3085,12 +3085,15 @@ export class CommissaryFleetController {
       return out;
     }
     const work = this.armPosture?.(robot.id) ?? null;
-    // The swing must end with the last planted step. With a stale dock pose
-    // it continues into the knee bend and pins the tray on the rinse supply.
+    if (robot.archetype_id !== "optimus" || !docking) return work;
+    // On the final step toward the board the free thumb can swing into the
+    // table. Keep it back as the tray unloads, too. A delayed reading from
+    // outside the dock must not start the swing at the rinse supply.
+    const station = robot.task?.balanceReach && robot.payload?.counterbalance && fleet.read(robot.id)?.station;
+    const atReach = station && Math.hypot(station[0] - robot.goal_pos_m[0], station[1] - robot.goal_pos_m[1]) < BIPED_STANCE_KEEP_M;
     const balance = !robot.payload && robot.task?.balanceReach ? "reach"
-      : fleet.synchronousReadback === true && robot.payload?.counterbalance;
-    return robot.archetype_id === "optimus" && docking
-      ? optimusDockPosture(work, robot.payload?.mass_kg ?? 0, balance) : work;
+      : atReach || fleet.synchronousReadback === true && robot.payload?.counterbalance;
+    return optimusDockPosture(work, robot.payload?.mass_kg ?? 0, balance);
   }
 
   snapshot(obstacles = this.activeObstacles()): FleetPacket {

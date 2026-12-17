@@ -783,14 +783,17 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
         !contacts.world.gapsBetween({agent:emptyReturn.worker}, {agent:"produce"}, .012).length);
     }
   }
-  // Check the actual motors through withdrawal and the following empty
-  // reach. An arm falling back to gait can hit steel between pose readings.
+  // The board milestone ends after withdrawal. Watch the real bumper
+  // through unloading and the first steps back, even between pose reports.
   const rinsing = washed.worker && !washed.returned && cadFleet.visuals.has(washed.worker);
-  const sinkWorker = rinsing ? washed.worker : boardReach && boardReach.worker;
-  if (sinkWorker && worldFleet) {
-    const hit = worldFleet.read(sinkWorker)?.bumper;
-    if (hit?.with === "static" && bumperContact(hit.forceN, hit.with)) {
-      assert.fail(`${rinsing ? "Rinse" : "Board pickup"} fixture strike at tick ${packet.tick}, ${sinkWorker}: ${JSON.stringify(hit)}`);
+  const delivering: boolean = values.job === "board" && sinkSource !== undefined && !boardTrip.cook;
+  const worker: string | undefined = delivering ? boardTrip.worker : rinsing ? washed.worker : boardReach ? boardReach.worker : undefined;
+  if (worker && worldFleet) {
+    const hit = worldFleet.read(worker)?.bumper;
+    if (!hit) throw new Error(`Missing world bumper at tick ${packet.tick}, ${worker}`);
+    if (hit.with === "static" && bumperContact(hit.forceN, hit.with)) {
+      const phase = delivering ? "Board delivery" : rinsing ? "Rinse" : "Board pickup";
+      assert.fail(`${phase} fixture strike at tick ${packet.tick}, ${worker}: ${JSON.stringify(hit)}`);
     }
   }
   if (rinsing) {

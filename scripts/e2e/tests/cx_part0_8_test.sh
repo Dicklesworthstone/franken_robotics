@@ -56,6 +56,8 @@ check_contains "uses_disk_preflight" "${E2E_SCRIPT}" "frob_disk_preflight"
 check_not_contains "no_record_gate" "${E2E_SCRIPT}" "record_gate"
 check_not_contains "no_rm_rf" "${E2E_SCRIPT}" "rm -rf"
 check_not_contains "no_abs_cargo" "${E2E_SCRIPT}" "/cargo"
+check_not_contains "no_generic_e2e_expect_caught" "${E2E_SCRIPT}" "e2e_expect_caught"
+check_contains "has_cx014_mutant_check" "${E2E_SCRIPT}" "combine-takes-maximum-class"
 
 # 2. Dry-run mode exits 77 and prints all 4 planned steps
 _dry_out=""
@@ -203,6 +205,19 @@ for sig in required_named:
 for n in range(1, 16):
     prefix = f"fn cx_{n:03d}_"
     assert prefix in src, f"missing std_test_lint binding {prefix}*"
+assert "issue_tested_leaf" in src, "cx_part0_8.rs must build a real Tested leaf via harness doorway"
+assert "check_gate_lemma_06_weakest_input" in src, "cx_part0_8.rs must invoke GATE-LEMMA-06 check"
+assert "allow(deprecated)" not in src, "cx_part0_8.rs must observe N34-07 doorway restrictions"
+PY
+
+# 7. Verify N34-07 doorway hygiene on crates/frob-conformance/src/harness.rs
+check "n34_07_harness_doorway_hygiene" python3 -B - "${REPO_ROOT}/crates/frob-conformance/src/harness.rs" <<'PY'
+import pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+assert "ClaimProduct::tested" in src, "harness.rs must invoke ClaimProduct::tested"
+assert "#![allow(deprecated)]" not in src, "harness.rs must not use inner crate-level allow(deprecated)"
+for forbidden in ("proof_certified", "proof_proved", "doorway_certified", "doorway_proved"):
+    assert forbidden not in src, f"harness.rs must not mention forbidden proof doorway {forbidden}"
 PY
 
 printf '\ncx_part0_8_test: %d passed, %d failed\n' "${PASS}" "${FAIL}"

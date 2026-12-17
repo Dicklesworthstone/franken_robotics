@@ -111,6 +111,7 @@ fn contract_toml_validates_against_strict_toml_and_refusal_registry() {
         "nc-stack-compare-lock",
         "units-without-decimation",
         "nc-ordering-compare-raw",
+        "combine-takes-maximum-class",
     ] {
         let mut f = Fields::new(feats.require_table(name).unwrap(), name);
         assert_eq!(f.require_str("tier").unwrap(), "S");

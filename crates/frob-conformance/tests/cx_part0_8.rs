@@ -45,6 +45,7 @@ use frob_conformance::exit::close_audit::{
     CloseAuditOptions, ReceiptControlOutcome, ReceiptRecord, TestCatalog, audit_export_str,
 };
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
+use frob_conformance::harness::{check_gate_lemma_06_weakest_input, issue_tested_leaf};
 use frob_conformance::pilots::{
     PilotRegister, RerunStatus, load_register as load_pilots, rerun_status_in,
 };
@@ -56,8 +57,8 @@ use frob_conformance::thesis::calc::{
     residual_ceiling, restricted_mean, restricted_mean_ratio, step_share_ceiling, turn_cap,
 };
 use frob_core::evidence::{
-    ClaimKind, ClaimProduct, DetClass, EvidenceClass, FlagSet, InputRef, QuantifierBinder,
-    QuantifierPrefix, RealityScope, Scope, ScopeDomain, TierMeet,
+    ClaimKind, ClaimProduct, ConditionFlag, DetClass, EvidenceClass, FastTier, FlagSet, InputRef,
+    QuantifierBinder, QuantifierPrefix, RealityScope, Scope, ScopeDomain, TierMeet,
 };
 use frob_core::id::hash_blob;
 use frob_core::refusal::RefusalCode;
@@ -1542,53 +1543,95 @@ fn cx_013_omitted_law_pilot_obligation() {
     assert!(row.case.contains("675 of 675") && row.case.contains("0 of 225"));
 }
 
-#[test]
-fn cx_014_claim_product_weakest_input_wins() {
-    // Weakest-input meet over {Certified, Estimated, Tested} is Estimated; taking max yields Certified.
-    let inputs = [
-        EvidenceClass::Certified,
-        EvidenceClass::Estimated,
-        EvidenceClass::Tested,
-    ];
-    let meet_class = inputs
-        .into_iter()
-        .reduce(EvidenceClass::meet)
-        .expect("non-empty");
-    let max_class = inputs.into_iter().max().expect("non-empty");
-    assert_eq!(meet_class, EvidenceClass::Estimated);
-    assert_eq!(max_class, EvidenceClass::Certified);
-    assert_ne!(meet_class, max_class);
-
-    // Combining a friction card marked assumed (Estimated, NoClaim) with a calibrated GPU D2 leaf
-    // yields DesignComparison of class Estimated, reality scope NoClaim, weakest input friction card.
+/// Build a real mixed-class input pair for `CX-014` (`Estimated` assumed friction card +
+/// `Tested` GPU D2 study issued through the authorized `N34-07` `frob-conformance` harness
+/// doorway). On these inputs, weakest-input-wins yields `Estimated` with `weakest() == &friction_ref`,
+/// whereas a max-only defect in `ClaimProduct::combine` yields `Tested` with `weakest() == &gpu_ref`.
+fn build_cx014_mixed_inputs() -> (InputRef, ClaimProduct, InputRef, ClaimProduct) {
+    let friction_ref = InputRef::new(
+        hash_blob(b"friction-card-assumed"),
+        "/cards/friction/assumed",
+    );
     let friction_card = ClaimProduct::estimated(
         ClaimKind::Fidelity,
-        InputRef::new(
-            hash_blob(b"friction-card-assumed"),
-            "/cards/friction/assumed",
-        ),
+        friction_ref.clone(),
         Scope::default(),
         TierMeet::Static,
         DetClass::D0Exact,
         RealityScope::NoClaim,
-        FlagSet::new(),
+        FlagSet::from_flags([ConditionFlag::ModelConditional]),
     );
-    let gpu_study = ClaimProduct::estimated(
+    let gpu_ref = InputRef::new(hash_blob(b"gpu-study-d2"), "/studies/paired/gpu-d2");
+    let gpu_study = issue_tested_leaf(
         ClaimKind::DesignComparison,
-        InputRef::new(hash_blob(b"gpu-study-d2"), "/studies/paired/gpu-d2"),
+        gpu_ref.clone(),
         Scope::default(),
-        TierMeet::Referee,
+        TierMeet::fast(FastTier::GpuCuda),
         DetClass::D2PerBackend,
         RealityScope::CalibratedFamily("bench-family".into()),
-        FlagSet::new(),
+        FlagSet::from_flags([ConditionFlag::TierSensitive]),
     );
-    let product = ClaimProduct::combine(ClaimKind::DesignComparison, &[friction_card, gpu_study])
-        .expect("combine design comparison");
-    assert_eq!(product.class(), EvidenceClass::Estimated);
+    (friction_ref, friction_card, gpu_ref, gpu_study)
+}
+
+#[test]
+fn cx_014_claim_product_weakest_input_wins() {
+    // Real mixed-class inputs: Estimated assumed friction card + Tested GPU D2 study
+    // (issued via the authorized N34-07 harness doorway, observing doorway restrictions).
+    let (friction_ref, friction_card, gpu_ref, gpu_study) = build_cx014_mixed_inputs();
+    assert_eq!(friction_card.class(), EvidenceClass::Estimated);
+    assert_eq!(gpu_study.class(), EvidenceClass::Tested);
+
+    let inputs = [friction_card.clone(), gpu_study.clone()];
+    let product = ClaimProduct::combine(ClaimKind::DesignComparison, &inputs)
+        .expect("combine mixed Estimated + Tested inputs");
+    let permuted = ClaimProduct::combine(
+        ClaimKind::DesignComparison,
+        &[gpu_study.clone(), friction_card.clone()],
+    )
+    .expect("combine permuted inputs");
+
+    // Clean weakest-input-wins: Estimated class, weakest() == friction card, NoClaim reality.
+    // A max-only defect in ClaimProduct::combine yields Tested with weakest() == gpu_ref and fails.
+    assert_eq!(
+        product.class(),
+        EvidenceClass::Estimated,
+        "ClaimProduct::combine must take weakest input class (Estimated), not max (Tested)"
+    );
+    assert_eq!(
+        product.weakest(),
+        &friction_ref,
+        "weakest() must name the assumed friction card, not {}",
+        gpu_ref.field_path
+    );
     assert_eq!(product.reality(), &RealityScope::NoClaim);
     assert_eq!(product.determinism(), DetClass::D2PerBackend);
+    assert_eq!(product.tier(), &TierMeet::fast(FastTier::GpuCuda));
+    assert_eq!(
+        product, permuted,
+        "ClaimProduct::combine must be D0 permutation-invariant"
+    );
+
+    // GATE-LEMMA-06 accepts the clean combined product and rejects a max-class product (`Tested`).
+    check_gate_lemma_06_weakest_input(&product, &inputs)
+        .expect("GATE-LEMMA-06 must accept weakest-input-wins product");
+    let max_defect_err = check_gate_lemma_06_weakest_input(&gpu_study, &inputs)
+        .expect_err("GATE-LEMMA-06 must reject max-class Tested product on mixed inputs");
+    assert!(
+        max_defect_err.contains("GATE-LEMMA-06")
+            && max_defect_err.contains("Tested")
+            && max_defect_err.contains("Estimated"),
+        "expected GATE-LEMMA-06 rejection naming Tested vs Estimated, got: {max_defect_err}"
+    );
 
     let ws = real_workspace_root();
+    let core_cargo = fs::read_to_string(ws.join("crates/frob-core/Cargo.toml"))
+        .expect("read frob-core Cargo.toml");
+    assert!(
+        core_cargo.contains("combine-takes-maximum-class = [\"gauntlet-mutations\"]"),
+        "frob-core/Cargo.toml must declare combine-takes-maximum-class under gauntlet-mutations"
+    );
+
     let (cxs, _) = Counterexamples::load(&ws).expect("load cxs");
     let row = cxs.get("CX-014").expect("CX-014");
     assert_eq!(row.control_kind, ControlKind::Mutation);
@@ -1871,19 +1914,24 @@ fn e2e_part0_8_controls() {
                 }
                 ("CX-014", _) => {
                     run_count += 1;
-                    let clean_class = EvidenceClass::Certified
-                        .meet(EvidenceClass::Estimated)
-                        .meet(EvidenceClass::Tested);
-                    let planted_class = EvidenceClass::Certified
-                        .max(EvidenceClass::Estimated)
-                        .max(EvidenceClass::Tested);
-                    let caught =
-                        clean_class == EvidenceClass::Estimated && planted_class != clean_class;
+                    let (friction_ref, friction_card, _gpu_ref, gpu_study) =
+                        build_cx014_mixed_inputs();
+                    let inputs = [friction_card.clone(), gpu_study.clone()];
+                    let combined = ClaimProduct::combine(ClaimKind::DesignComparison, &inputs);
+                    let clean_ok = combined.as_ref().is_ok_and(|p| {
+                        p.class() == EvidenceClass::Estimated
+                            && p.weakest() == &friction_ref
+                            && p.reality() == &RealityScope::NoClaim
+                            && check_gate_lemma_06_weakest_input(p, &inputs).is_ok()
+                    });
+                    let max_defect_rejected =
+                        check_gate_lemma_06_weakest_input(&gpu_study, &inputs).is_err();
+                    let caught = clean_ok && max_defect_rejected;
                     if caught {
                         caught_count += 1;
                     }
                     println!(
-                        "CX_CONTROL seed={id} control={} kind=mutation gate={primary_gate} mechanism=BD-005 caught={caught} diff=planted:Certified_vs_clean:Estimated",
+                        "CX_CONTROL seed={id} control={} kind=mutation gate={primary_gate} mechanism=BD-005 caught={caught} diff=planted:Tested_vs_clean:Estimated",
                         c.id
                     );
                 }

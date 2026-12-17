@@ -102,6 +102,7 @@ e2e_gate "GATE-GAUNT-01"
 export FROB_TEST_SEED="${E2E_SEED}"
 
 CARGO_CONF=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 --config profile.dev.debug=0 --config profile.test.debug=0 -p frob-conformance)
+CARGO_CORE=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 --config profile.dev.debug=0 --config profile.test.debug=0 -p frob-core --lib)
 CX_LIVE="${E2E_REPO_ROOT}/crates/frob-conformance/registry/counterexamples.toml"
 CONTROLS_LIVE="${E2E_REPO_ROOT}/crates/frob-conformance/registry/controls.toml"
 PILOTS_LIVE="${E2E_REPO_ROOT}/crates/frob-conformance/registry/pilots.toml"
@@ -240,13 +241,34 @@ e2e_metric "controls_caught" "${_controls_caught}" "controls" "==" "7" --gate "G
 e2e_metric "controls_not_yet" "${_controls_not_yet}" "controls" "==" "${_expected_not_yet}" --gate "GATE-GAUNT-01"
 e2e_metric "controls_obligations" "${_controls_obligations}" "controls" "==" "${_expected_obligations}" --gate "GATE-GAUNT-01"
 
+# Verify CX-014 (`BD-005:combine-takes-maximum-class`) against the live `frob-core`
+# `{Certified kernel, Estimated friction, Tested GPU D2}` worked-case test: clean passes,
+# compiled max-only mutant fails with authentic libtest FAILED output.
+_in_workspace e2e_cmd --name "clean_cx014_combine_worked_case" --expect-exit "0" -- \
+  env FROB_TEST_SEED="${E2E_SEED}" \
+  "${CARGO_CORE[@]}" -- --exact "evidence::tests::combine_worked_case"
+e2e_assert_eq "clean_cx014_combine_worked_case_pass" "${E2E_LAST_EXIT}" "0" --cx "CX-014" --gate "GATE-GAUNT-01"
+
+_in_workspace e2e_cmd --name "mutant_cx014_combine_takes_max" --expect-exit "0,101" -- \
+  env FROB_TEST_SEED="${E2E_SEED}" \
+  "${CARGO_CORE[@]}" --features "gauntlet-mutations,combine-takes-maximum-class" -- --exact "evidence::tests::combine_worked_case" || true
+e2e_assert_libtest_control "combine-takes-maximum-class" "GATE-GAUNT-01" --exact "evidence::tests::combine_worked_case"
+_cx014_mut_out="${E2E_WORK_DIR}/mutant_cx014_combine_takes_max.combined.out"
+_combined_output_file "${_cx014_mut_out}"
+_cx014_mut_proved=0
+if _plant_output_proves_catch "${E2E_LAST_EXIT}" "evidence::tests::combine_worked_case" "FAILED" "${_cx014_mut_out}"; then
+  _cx014_mut_proved=1
+fi
+e2e_assert_eq "mutant_cx014_combine_takes_max_proved" "${_cx014_mut_proved}" "1" --cx "CX-014" --gate "GATE-GAUNT-01"
+
 # ---------------------------------------------------------------------------
 # Step 3: self-control — N00-CX negative control (CX-007 without a gate)
 # ---------------------------------------------------------------------------
 e2e_step "self-control" "Verify CX-007 stripped of gates is caught as a rule-without-gate finding (PO-GAUNT-03)"
-_in_workspace e2e_expect_caught "cx007-no-gate" --gate "GATE-GAUNT-01" --cx "CX-007" -- \
+_in_workspace e2e_cmd --name "step3_cx007-no-gate" --expect-exit "0,101" -- \
   env FROB_TEST_SEED="${E2E_SEED}" FROB_CX_PART0_8_PLANT="cx007-no-gate" \
-  "${CARGO_CONF[@]}" --test cx_part0_8 -- --ignored --exact --nocapture e2e_part0_8_controls
+  "${CARGO_CONF[@]}" --test cx_part0_8 -- --ignored --exact --nocapture e2e_part0_8_controls || true
+e2e_assert_libtest_control "cx007-no-gate" "GATE-GAUNT-01" --exact "e2e_part0_8_controls"
 _step3_out="${E2E_WORK_DIR}/step3_cx007_no_gate.combined.out"
 _combined_output_file "${_step3_out}"
 _step3_proved=0

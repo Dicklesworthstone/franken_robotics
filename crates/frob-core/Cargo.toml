@@ -32,6 +32,7 @@ nc-allow-empty-support = ["gauntlet-mutations"]
 nc-stack-compare-lock = ["gauntlet-mutations"]
 units-without-decimation = ["gauntlet-mutations"]
 nc-ordering-compare-raw = ["gauntlet-mutations"]
+combine-takes-maximum-class = ["gauntlet-mutations"]
 
 [[test]]
 name = "testkit"

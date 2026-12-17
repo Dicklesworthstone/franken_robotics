@@ -121,6 +121,7 @@ pub mod exit;
 pub mod fixtures;
 pub mod gates_v0;
 pub mod goals;
+pub mod harness;
 pub mod hypotheses;
 pub mod identifiers;
 pub mod incumbent_audit;

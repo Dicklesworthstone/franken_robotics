@@ -33,6 +33,7 @@ nc-allow-empty-support = { tier = "S" }
 nc-stack-compare-lock = { tier = "S" }
 units-without-decimation = { tier = "S" }
 nc-ordering-compare-raw = { tier = "S" }
+combine-takes-maximum-class = { tier = "S" }
 
 [api.float_ok]
 "json::Json::as_f64_lexeme" = "dimensionless JSON binary64 accessor returning raw lexeme and rounded f64 per N34-17; physical quantities use qty or exact strings"

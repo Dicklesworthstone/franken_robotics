@@ -3353,9 +3353,13 @@ export class MealWorkcell {
       const id = robot.id, a = batch.assignments.get(id), cargo = a && batch.cargo(a.id);
       const resolved = this.contacts.last?.agents.get(id);
       const washedTray = a?.id === "board" && a.station === "sink" && robot.archetype_id === "optimus";
-      const freeHand = resolved?.fraction === 1 && washedTray && robot.joints.world_root && robot.joints.world_settled === true;
       const worldSettled = !robot.joints.world_root || robot.joints.world_settled === true;
       const dock = this.docks.get(id), stage = this.handStages.get(id);
+      // A fully accepted motion can leave one pad in air. Once docked and
+      // closing, measure progress at the bar instead of testing for a missed dock.
+      const closingAtSink = washedTray && stage?.closing && this.options.controller.isTaskDocked(id);
+      const freeHand = resolved?.fraction === 1 && washedTray && !closingAtSink &&
+        robot.joints.world_root && robot.joints.world_settled === true;
       const target = this.claimedTarget.get(id), pose = robot.pose_blender_m;
       // A hard shoulder stop can prevent the last few centimetres of docking.
       // The actual wrist must already be reaching for this station's commanded pickup.
@@ -3375,7 +3379,8 @@ export class MealWorkcell {
       const reached = this.ready.get(id);
       const stoppedOnTray = washedTray && stoppedAtGoal && resolved && resolved.fraction < .02 &&
         this.options.controller.isTaskDocked(id) && !this.givingWay.has(id) && !this.intermediate.has(id);
-      if (a?.phase !== "collect" || !cargo || batch.lots[cargo].holder || (reached && !stoppedOnTray) ||
+      const checkPinch = closingAtSink && kinematicCandidate;
+      if (a?.phase !== "collect" || !cargo || batch.lots[cargo].holder || (reached && !stoppedOnTray && !checkPinch) ||
           !resolved || (!freeHand && !kinematicCandidate && resolved.fraction >= .02) || Object.keys(resolved.carried).length ||
           (washedTray && !this.contacts.supportsResting(cargo, this.stations.sink.fixture)) ||
           this.props.loadFor(batch, id) || !this.palm(id, this.at)) {
@@ -3409,13 +3414,14 @@ export class MealWorkcell {
         const residualM = this.at.distanceTo(target!);
         const unopposed = workToolForArchetype(robot.archetype_id) === "pinch" &&
           !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet);
-        if (residualM <= HANDLE_TOLERANCE_M && (!stage?.closing || !unopposed)) {
+        if ((checkPinch && !unopposed) || (residualM <= HANDLE_TOLERANCE_M && (!stage?.closing || !unopposed))) {
           this.blockedPickups.delete(id);
           continue;
         }
         const baseStationary = Boolean(prior?.job === a.id &&
           Math.hypot(pose.x - prior.base[0], pose.y - prior.base[1]) < .01);
-        const noReduction = Boolean(baseStationary && prior && residualM >= (prior.minResidualM ?? Infinity) - 0.002);
+        const noReduction = Boolean(baseStationary && prior && (!checkPinch || stationary) &&
+          residualM >= (prior.minResidualM ?? Infinity) - 0.002);
         const seconds = noReduction ? prior!.seconds + dt : dt;
         const margins = this.options.cadFleet.workJointMargins(id);
         const stationFixture = this.stations[a.station].fixture;
@@ -3429,6 +3435,7 @@ export class MealWorkcell {
           base: noReduction ? prior!.base : [pose.x, pose.y],
         });
         if (seconds < 8 || !batch.passBlockedPickup(id, fixture, members)) continue;
+        unopposedPad = Boolean(checkPinch && reached);
       } else if (freeHand) {
         // The biped can settle inside its stance band but outside the tighter
         // pickup dock. Its reach then retracts without striking the tray.
@@ -3499,8 +3506,16 @@ export class MealWorkcell {
       // leg/hip link, separate the hand outward from the leg before walking back so
       // the swinging hip does not lock against the held fingers.
       let armBodyClear: { origin: Vector3; normal: Vector3; deadlineS: number } | undefined;
-      if (contact?.b.fixture) {
-        const [nx, ny, nz] = contact.normal;
+      // A jaw straddling the bar needs the same clearance as a stopped
+      // thumb. Measure the upper housing before it strikes. The withdrawal
+      // servo unloads the lower lining before lifting over the rim.
+      const upper = checkPinch && unopposedPad && this.contacts.world.gapsBetween(
+        {agent: id}, {agent: cargo, shape: this.contacts.grasp.handleOf(cargo, "optimus")}, this.contacts.grasp.give,
+      ).filter(c => c.a.link?.includes(".hand.") && c.normal[2] > 0)
+        .sort((a, b) => b.normal[2] - a.normal[2])[0];
+      const surface = upper || contact;
+      if (surface?.b.fixture) {
+        const [nx, ny, nz] = surface.normal;
         const normal = new Vector3(nx, nz, -ny);
         offset.addScaledVector(normal, Math.max(0, 0.08 - offset.dot(normal)));
       } else if (contact && isArmLegPair(contact.a.link, contact.b.link)) {

@@ -902,7 +902,8 @@ async function recoverWashedTray(hz: number, limit: "thumb" | "elbow") {
   }
 }
 
-test.each([30, 32])("an in-dock thumb stop yields the washed tray only while the pinch is missing at %i Hz", async hz => {
+for (const rigid of [true, false]) test.each([30, 32])(
+  `an in-dock ${rigid ? "thumb stop" : "accepted reach"} yields the washed tray only while the pinch is missing at %i Hz`, async hz => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
   try {
     const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
@@ -936,7 +937,8 @@ test.each([30, 32])("an in-dock thumb stop yields the washed tray only while the
       -.498126954568, .435378559779, -.762363549819, -.876718082292, -.9, -1.035, -.9, -1.035,
       -.9, -1.035, -.6132275390625, -.542718505859, -.651262207031];
     cell["docks"].set(id, goal);
-    cell["handStages"].set(id, {key: "board/collect/sink/", step: 7, closing: true});
+    const stage = {key: "board/collect/sink/", step: 7, closing: true};
+    cell["handStages"].set(id, stage);
     const restore = (angles: number[], lift = 0) => {
       const pose = kitchenLocalPoseFromThreeMatrix(tray.clone().premultiply(new Matrix4().makeTranslation(0, lift, 0)));
       localProps["deposited"].set("produce", {at: "sink", pose});
@@ -954,35 +956,72 @@ test.each([30, 32])("an in-dock thumb stop yields the washed tray only while the
     expect(worker.handReady?.(job)).toBe(false);
     expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
 
-    // Press the fitted distal shell toward the original steel until a
-    // repeated inward proposal admits no travel. Keep the other links still.
     const world = contacts.world, link = "left.hand.thumb.ip";
-    const gap = world.gapsBetween({agent: id, link, shape: 1}, {agent: "produce", shape: 20}, .025)[0]!;
-    expect(gap.gap_m).toBeCloseTo(.00166705, 6);
-    const first = world.committedPose(id)?.links[link];
-    if (!first) throw new Error("Missing fitted thumb");
-    const to: RigidPose = {p: new Vector3(...first.p).addScaledVector(new Vector3(...gap.normal), -.003).toArray(), q: first.q};
-    for (let i = 0; i < 16; i++) {
-      const {root, links} = world.committedPose(id)!;
-      const motions: AgentProposal["links"] = {};
-      for (const [name, from] of Object.entries(links)) motions[name] = {from, to: name === link ? to : from};
-      contacts.last = world.resolve([{id, root: {from: root, to: root}, links: motions}]);
-      if (contacts.last.agents.get(id)?.fraction === 0) break;
+    if (rigid) {
+      // Press the fitted distal shell toward the original steel until a
+      // repeated inward proposal admits no travel. Keep the other links still.
+      const gap = world.gapsBetween({agent: id, link, shape: 1}, {agent: "produce", shape: 20}, .025)[0]!;
+      expect(gap.gap_m).toBeCloseTo(.00166705, 6);
+      const first = world.committedPose(id)?.links[link];
+      if (!first) throw new Error("Missing fitted thumb");
+      const to: RigidPose = {p: new Vector3(...first.p).addScaledVector(new Vector3(...gap.normal), -.003).toArray(), q: first.q};
+      for (let i = 0; i < 16; i++) {
+        const {root, links} = world.committedPose(id)!;
+        const motions: AgentProposal["links"] = {};
+        for (const [name, from] of Object.entries(links)) motions[name] = {from, to: name === link ? to : from};
+        contacts.last = world.resolve([{id, root: {from: root, to: root}, links: motions}]);
+        if (contacts.last.agents.get(id)?.fraction === 0) break;
+      }
     }
-    const stop = contacts.last!;
+    const stop = contacts.last;
+    if (!stop) throw new Error("Missing fitted sink contact resolution");
     const stopped = stop.agents.get(id);
-    expect(stopped?.fraction).toBe(0);
-    expect(stopped?.contacts.some(c => !c.compliant && c.a.link === link && c.b.fixture === "vessel:produce")).toBe(true);
+    if (rigid) {
+      expect(stopped?.fraction).toBe(0);
+      expect(stopped?.contacts.some(c => !c.compliant && c.a.link === link && c.b.fixture === "vessel:produce")).toBe(true);
+    } else {
+      // Full acceptance of a stationary wrist need not mean both pads bear load.
+      expect(stopped?.fraction).toBe(1);
+      expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(false);
+      const pads = contacts.grasp.pinchWitnesses(id, "produce", cadFleet, contacts.grasp.give);
+      if (!pads) throw new Error("Expected both pads within reach of the same bar");
+      expect(pads.thumb.gap_m).toBeGreaterThan(.0006);
+      expect(pads.index.gap_m).toBeLessThan(-.0016);
+    }
     const observe = (ticks: number) => {
       contacts.last = stop;
       for (let i = 0; i < ticks; i++) cell["clearBlockedPickups"](batch, crew, packet, dt);
     };
+    if (!rigid) {
+      // Replay the same fitted stance with and without a settled world reading.
+      const reading = packet.robots[0]!;
+      const root = cadFleet.visuals.get(id)?.posed.find(p => p.link.parent < 0)?.node.position;
+      if (!root) throw new Error("Missing fitted Optimus base");
+      reading.joints.world_root = [0, 0, root.y];
+      reading.joints.world_settled = false;
+      observe(9 * hz);
+      expect(batch.pickupHandoffs).toHaveLength(0);
+      reading.joints.world_settled = true;
+      stage.closing = false;
+      observe(9 * hz);
+      expect(batch.pickupHandoffs).toHaveLength(0);
+      stage.closing = true;
+      // A brief obstruction while the base is still travelling cannot
+      // contribute to the eight seconds at rest.
+      observe(2 * hz);
+      reading.velocity.speed_mps = .04;
+      observe(1);
+      expect(cell["blockedPickups"].has(id)).toBe(false);
+      reading.velocity.speed_mps = 0;
+    }
     observe(7 * hz);
     expect(batch.pickupHandoffs).toHaveLength(0);
+    if (!rigid) expect(cell["blockedPickups"].get(id)?.seconds).toBeCloseTo(7);
     restore([1.095920559584, -.110679367479, .076136590661, .391388545194,
       .221798330409, -.493659077767, .434065452697, ...left.slice(7)]);
     expect(worker.handReady?.(job)).toBe(true);
     observe(9 * hz);
+    expect(cell["blockedPickups"].has(id)).toBe(false);
     expect(batch.pickupHandoffs).toHaveLength(0);
     restore(left, .015);
     expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(false);
@@ -1007,8 +1046,9 @@ test.each([30, 32])("an in-dock thumb stop yields the washed tray only while the
     const cook = crew.find(w => w.id === "chef-prep")!;
     cook.available = true;
     observe(1);
-    expect(batch.pickupHandoffs).toEqual([expect.objectContaining({worker: id, job: "board", fixture: "vessel:produce"})]);
-    expect(cell["releasing"].get(id)).toMatchObject({unheld: true, clearOfStation: false, blockedOnVessel: true});
+    const fixture = rigid ? "vessel:produce" : expect.stringMatching(/^kinematic:veg-sink-prep-1(:|$)/);
+    expect(batch.pickupHandoffs).toEqual([expect.objectContaining({worker: id, job: "board", fixture})]);
+    expect(cell["releasing"].get(id)).toMatchObject({unheld: true, clearOfStation: false, blockedOnVessel: rigid, unopposedPad: true});
     expect(lot).toMatchObject({at: "sink", holder: null, kg});
     batch.advance(dt, crew, "measured", ["sink"]);
     expect(batch.assignments.has(cook.id)).toBe(false);

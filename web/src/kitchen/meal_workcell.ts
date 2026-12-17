@@ -4169,10 +4169,9 @@ export class MealWorkcell {
         (this.batch!.cargo(a.id) === "produce" || a.id === "pasta-pass" || a.id === "dry" || a.id === "lemon-wash" || a.id === "lemon-dressing");
       const alignPickup = (r.archetype_id === "quad-arm" || precisionTray) && a?.phase === "collect";
       const atShelf = r.archetype_id === "optimus" && this.coldPickup(a);
-      if (
-        (a?.id === "wash" || retrieve || atShelf || alignPickup) &&
-        !this.options.controller.isTaskDocked(r.id)
-      ) {
+      const undocked = (a?.id === "wash" || retrieve || atShelf || alignPickup) &&
+        !this.options.controller.isTaskDocked(r.id);
+      if (undocked) {
         // Raising the empty arm can shift the planted pelvis a few mm.
         // Hold the open arm at its last accepted angles on the aisle side
         // while the feet settle. Dropping it to gait repeats the weight
@@ -4410,10 +4409,13 @@ export class MealWorkcell {
         requested = this.at.clone().add(lower.clampLength(0, .22 * this.stepSeconds));
       }
       if (alignPickup && target && stage) {
+        // The wrist can coast onto the bar during a corrective step.
+        // Wait for a new docked command before starting to close.
+        const missedDock = undocked && retrieve && a?.id === "board" && r.joints.world_root;
         // Insert the lower finger under the bar while the upper finger is open.
         // Sliding an already closed jaw against the cylinder catches its mounting steel.
         if (
-          stage.step >= 2 && !this.intermediate.has(r.id) &&
+          !missedDock && stage.step >= 2 && !this.intermediate.has(r.id) &&
           cad.readToolFrame(r.id, this.at, new Quaternion()) &&
           this.at.distanceTo(target) < (precisionTray ? 0.002 : 0.010)
         ) stage.closing = true;
@@ -4900,7 +4902,11 @@ export class MealWorkcell {
         }
         continue;
       }
-      const needsAlign = w.archetype_id === "quad-arm" && a?.phase === "collect" ||
+      // The feet can slip between issuing the reach and sampling the
+      // accepted wrist. Resume at this waypoint once the dock is stable.
+      const sinkReturn = w.archetype_id === "optimus" && w.joints.world_root &&
+        a?.id === "board" && this.sinkPickup(a);
+      const needsAlign = sinkReturn || w.archetype_id === "quad-arm" && a?.phase === "collect" ||
         w.archetype_id === "optimus" && this.coldPickup(a);
       let atPickup = !needsAlign || this.options.controller.isTaskDocked(w.id);
       if (stage?.sinkRetry && stage.step === 3 && w.joints.world_root) {
@@ -4922,7 +4928,11 @@ export class MealWorkcell {
       const barAxis = w.archetype_id === "optimus" && a?.id === "produce" && this.coldPickup(a) &&
         a.phase === "collect" && !via ? new Vector3(0, 0, 1).applyQuaternion(
           this.props.cargo.get("produce")!.getWorldQuaternion(new Quaternion())) : undefined;
-      if (via && stage && atPickup && cad.readToolFrame(w.id, this.at, new Quaternion())) {
+      // Record the low aisle-side lift even as the knees straighten.
+      // Repeating that lift can destabilize the stance. The arm still
+      // waits for the dock before advancing toward the rim.
+      const aisleLift = sinkReturn && stage?.step === 0;
+      if (via && stage && (atPickup || aisleLift) && cad.readToolFrame(w.id, this.at, new Quaternion())) {
         if ((this.sinkPickup(a) || a?.id === "wash" ||
             (a?.id === "produce" && this.coldPickup(a) || a?.id === "dry" && a.phase === "collect" && Boolean(w.joints.world_root)) && stage.step > 0) &&
             w.archetype_id === "optimus") {
@@ -4934,7 +4944,7 @@ export class MealWorkcell {
         w.id,
         a?.phase === "deliver" ? ((a.id !== "produce" && a.id !== "dry" && a.id !== "board") || w.archetype_id !== "optimus" || !w.joints.world_root ||
           (this.withdrawals.get(w.id)?.drainboardStance?.stableS ?? 0) >= drainboardSettleS) && setDown(w.id) : Boolean(
-          !via && target && (a?.id === "wash" && w.archetype_id === "optimus"
+          !via && target && (!sinkReturn || atPickup) && (a?.id === "wash" && w.archetype_id === "optimus"
             ? this.options.controller.isTaskDocked(w.id) && this.contacts.grasp.robotRinseContact(w.id)
             : cad.workContactReached(w.id, target, takesRaisedCaddyBail(w.archetype_id, a) ? raisedBailDiameterM : .024,
                 undefined, barAxis) && (a?.id !== "wash" || this.options.controller.isTaskDocked(w.id))),

@@ -609,7 +609,9 @@ function washedTrayAtSink(batch: KitchenMealService, cell: MealWorkcell, localPr
     inTray: new Quaternion(-.10932971835, .13707773329, -.41290296432, .89373813266)};
 }
 
-test("Optimus enters the 8 mm wet board dock before reaching for the washed tray", async () => {
+for (const slip of [false, true]) test(slip
+  ? "Optimus resumes a slipped wet approach at the same waypoint before crossing the sink rim"
+  : "Optimus enters the 8 mm wet board dock before reaching for the washed tray", async () => {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
   bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
@@ -624,12 +626,15 @@ test("Optimus enters the 8 mm wet board dock before reaching for the washed tray
   cell.start(batch.mode, batch.menu, batch);
   for (const peer of [...controller.robots]) if (peer.id !== id) controller.removeRobot(peer.id);
   const robot = controller.robots[0]!;
-  // Start with the hand down at the missed station from the zero-delay cold shift.
-  robot.pose = {t: [2.241005, 18.249083, 0], q: [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)]};
+  // Start with the hand down at the missed station from the three-tick
+  // or zero-delay cold shift. Both local approaches use live readback.
+  robot.pose = {t: slip ? [2.224065, 18.266325, 0] : [2.241005, 18.249083, 0],
+    q: [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)]};
   robot.yaw_rad = yaw;
   washedTrayAtSink(batch, cell, localProps, id);
   // Register the robot in the world before the workcell dispatches the pickup.
   let packet = controller.step(dt, idleCamera), reached = false, docked = false;
+  let previousStage = 0, missedWaypoint = false;
   try {
     for (let tick = 0; tick < 30 * 30; tick++) {
       cell.beforeStep(dt, packet);
@@ -647,16 +652,30 @@ test("Optimus enters the 8 mm wet board dock before reaching for the washed tray
         expect(Math.hypot(robot.pose.t[0] - x, robot.pose.t[1] - y)).toBeLessThanOrEqual(.008);
         docked = true;
       }
-      if ((assignment.approachStage ?? 0) >= 2) {
+      const stage = assignment.approachStage ?? 0;
+      if (stage > previousStage) expect(controller.isTaskDocked(id)).toBe(true);
+      if (stage === 1 && !controller.isTaskDocked(id) && assignment.hand && assignment.via &&
+          new Vector3(...assignment.hand).distanceTo(new Vector3(...assignment.via)) < .012) {
+        missedWaypoint = true;
+        expect(assignment.handReady).toBe(false);
+        expect(batch.lots.produce).toMatchObject({at: "sink", holder: null});
+      }
+      previousStage = stage;
+      if (stage >= 2) {
         expect(docked).toBe(true);
         expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
         expect(batch.lots.produce).toMatchObject({at: "sink", holder: null});
         expect(assignment.gripErrorM).toBeLessThan(.30);
         reached = true;
+        if (slip && stage < 3) continue;
         break;
       }
     }
     expect(reached).toBe(true);
+    if (slip) {
+      expect(missedWaypoint).toBe(true);
+      expect(previousStage).toBe(3);
+    }
     expect(batch.pickupHandoffs).toHaveLength(0);
     expect(batch.completed.has("board")).toBe(false);
     expect(controller.worldFall).toBeNull();
@@ -758,13 +777,34 @@ for (const drift of [false, true]) test.each([30, 32])(
     cell.beforeStep(dt, frame);
     expect(stage.step).toBe(7);
     expect(cell["intermediate"].has(id)).toBe(false);
+    let interrupted = false;
     for (let tick = 0; tick < 4 * hz && !batch.lots.produce.holder; tick++) {
       frame = controller.step(dt, idleCamera);
+      // Replay a lost support sample between the accepted pinch and
+      // the next pickup dwell. Both pads are already bearing on steel.
+      const lost = drift && !interrupted && cadFleet.workContactReached(id, target) &&
+        contacts.grasp.opposedPinch(id, "produce", cadFleet);
+      if (lost) {
+        robot.joints.world_settled = false;
+        frame = controller.snapshot();
+      }
       cell.afterStep(frame);
+      if (lost) {
+        expect(controller.isTaskDocked(id)).toBe(false);
+        expect(cell["ready"].get(id)).toBe(false);
+        expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+        expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
+      }
       cell.beforeStep(dt, frame);
+      if (lost) {
+        expect(batch.lots.produce).toMatchObject({at: "sink", holder: null});
+        interrupted = true;
+        robot.joints.world_settled = true;
+      }
       expect(stage.step).toBe(7);
       expect(batch.pickupHandoffs).toHaveLength(0);
     }
+    expect(interrupted).toBe(drift);
     expect(batch.lots.produce).toMatchObject({holder: id});
     expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
   } finally {

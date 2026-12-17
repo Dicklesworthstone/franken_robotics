@@ -126,6 +126,7 @@ const drainboardSettleS = .45;
 // control.rs dock_off holds planted feet within 20 mm while an arm works.
 const sinkStanceToleranceM = .020;
 const rinseApproachM = .22;
+const rinseHoverM = .13;
 const precisionDockM = .008;
 const walkInLeaves = {
   cooler: "fx_walkin_cooler_14x16_cam_door",
@@ -3141,7 +3142,7 @@ export class MealWorkcell {
         // Raise the hand on the aisle side of the steel lip. Leave room for
         // the knees to straighten before sliding the index under the lever.
         aim = target.clone().addScaledVector(left, 0.040);
-        if (stage.step === 0) aim.addScaledVector(inward, articulatedSink ? -rinseApproachM : -.13);
+        if (stage.step === 0) aim.addScaledVector(inward, articulatedSink ? -rinseApproachM : -rinseHoverM);
         aim.y -= articulatedSink ? .030 : stage.step === 0 ? .040 : .035;
         this.intermediate.set(worker.id, aim);
       } else if (!valve && stage.step < 2 && (!pour || pour.phase === "approach")) {
@@ -4319,21 +4320,41 @@ export class MealWorkcell {
       let opening = wash ? 0.048 : raisedCaddy ? raisedBailDiameterM : .024;
       if (wash && requested && stage?.step === 1 && r.joints.world_root &&
           cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
-        // Follow the measured wrist across the steel lip. A single full reach
-        // accelerates the hand into the paddle faster than its motors can stop.
+        // Slow the slide across the lip as the knees move. Keep the vertical
+        // target at paddle height so a squat cannot pull the fingers down
+        // onto the steel. The joint motors still limit the actual motion.
         const delta = requested.clone().sub(this.at).clampLength(0, .11 * this.stepSeconds);
+        delta.y = requested.y - this.at.y;
         requested = this.at.clone().add(delta);
       }
-      if (wash && !requested && stage?.step === 1 && r.joints.world_root &&
+      if (wash && !requested && stage && stage.step < 2 && r.joints.world_root &&
           !this.options.controller.isTaskDocked(r.id) && cad.visuals.get(r.id)?.workGrip?.active() &&
           cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
-        // A slip midway under the paddle must not drop the open hand onto
-        // the sink. Back along the approach until the fingers clear the lip.
+        // Keep an empty arm on the aisle side during a small replant. Dropping
+        // to gait here makes the next lift push the feet off station again.
+        const replanting = atWork && separation < 3 * sinkStanceToleranceM;
+        if (replanting && stage.step === 0) continue;
         const yaw = r.pose_blender_m.yaw;
         const out = new Vector3(-Math.cos(yaw), 0, Math.sin(yaw));
         const lever = this.props.rinse.lever.getWorldPosition(new Vector3());
         const back = this.at.clone().sub(lever).dot(out);
-        if (back < rinseApproachM && this.at.y > lever.y - .14) {
+        if (stage.step === 1 && replanting && this.at.y > lever.y - .09 && back < opening) {
+          // With the paddle between the fingers, levelling the wrist can
+          // trap the thumb on top. Pull straight out by one jaw width first.
+          requested = this.at.clone().addScaledVector(out, .22 * this.stepSeconds);
+        } else if (stage.step === 1 && replanting && this.at.y > lever.y - .09) {
+          // The knees can lower the hand onto the steel. Follow the height
+          // and lateral line of the approach while backing out to the hover.
+          // Never advance toward the paddle before the feet settle again.
+          const hover = lever.clone().addScaledVector(out, rinseHoverM)
+            .addScaledVector(new Vector3(out.z, 0, -out.x), -.040);
+          hover.y -= .030;
+          const delta = hover.sub(this.at);
+          if (back > rinseHoverM) delta.addScaledVector(out, back - rinseHoverM);
+          const rise = delta.y;
+          delta.clampLength(0, .22 * this.stepSeconds).setY(rise);
+          requested = this.at.clone().add(delta);
+        } else if (stage.step === 1 && back < rinseApproachM && this.at.y > lever.y - .14) {
           requested = this.at.clone().addScaledVector(out, Math.min(rinseApproachM - back, .22 * this.stepSeconds));
         }
       }
@@ -4371,6 +4392,13 @@ export class MealWorkcell {
             stage.rinseAnchor = undefined;
           }
         }
+      } else if (wash && stage?.rinseAnchor && stage.step >= 2 && !requested &&
+          this.contacts.grasp.robotRinseContact(r.id) && cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
+        // On loss of the dock unload the index before returning to gait.
+        // Keep the pad over its contact point while the spring comes down.
+        const lower = stage.rinseAnchor.clone().sub(this.at);
+        lower.y = -.22 * this.stepSeconds;
+        requested = this.at.clone().add(lower.clampLength(0, .22 * this.stepSeconds));
       }
       if (alignPickup && target && stage) {
         // Insert the lower finger under the bar while the upper finger is open.

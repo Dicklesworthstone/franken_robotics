@@ -20,6 +20,7 @@ import { mealStations } from "./kitchen/meal_service";
 import { DelayedWorldPhysics } from "./kitchen/shift_record";
 import { HANDLE_TOLERANCE_M } from "./kitchen/work_grip";
 import { WorldFleet } from "./kitchen/world_fleet";
+import { parseFloorZones } from "./kitchen/floor_zones";
 import { worldRobotModels } from "./kitchen/world_models";
 import { handModel } from "./kitchen/staff_hand_contacts";
 import {
@@ -1375,14 +1376,20 @@ test("a single pad on the cooler bar yields to the cook after a sustained hard s
   cell.dispose();
 }, 120_000);
 
-for (const hz of [30, 32]) for (const lostStage of [1, 2]) {
-  test(`Optimus returns under the lost rinse paddle and finishes washing at ${hz} Hz from stage ${lostStage}`, async () => {
+const interruptedRinses = [
+  ...[30, 32].flatMap(hz => [1, 2].map(lostStage => ({hz, lostStage, wetDelay: undefined}))),
+  ...[2, 3].map(wetDelay => ({hz: 30, lostStage: 1, wetDelay})),
+];
+for (const {hz, lostStage, wetDelay} of interruptedRinses) {
+  const floor = wetDelay ? ` on a wet floor with ${wetDelay} ticks of delay` : "";
+  test(`Optimus returns under the lost rinse paddle and finishes washing at ${hz} Hz from stage ${lostStage}${floor}`, async () => {
     expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
     const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
     bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
     const fixtures = await asset("world/fixture_twins.json").json();
     const {lab, stations, controller, cadFleet, contacts, cell} = await fittedWorkcell("cold-start");
-    controller.useWorldPhysics(new DelayedWorldPhysics(new WorldFleet(bindings, worldRobotModels(), fixtures), 3));
+    const world = new WorldFleet(bindings, worldRobotModels(), fixtures, wetDelay ? {floorZones: parseFloorZones("shift")} : {});
+    controller.useWorldPhysics(new DelayedWorldPhysics(world, wetDelay ?? 3));
     controller.armPosture = worker => cadFleet.workArmAngles(worker);
 
     // ens-a-new/world-s101 at 279.1 s. Rebuild the dock and interrupted wash
@@ -1397,7 +1404,9 @@ for (const hz of [30, 32]) for (const lostStage of [1, 2]) {
     cell.start("hybrid", "minestrone", batch);
     for (const peer of [...controller.robots]) if (peer.id !== id) controller.removeRobot(peer.id);
     const robot = controller.robots[0]!;
-    robot.pose.t = [2.586743041101895, 18.275535988650038, 0];
+    // On the wet floor start at the missed station measured in the cold
+    // 07c2b7bc shift. The same remaining wash now requires a real replant.
+    robot.pose.t = wetDelay ? [2.635104, 18.254791, 0] : [2.586743041101895, 18.275535988650038, 0];
     robot.pose.q = [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)];
     robot.yaw_rad = yaw;
     // A wet-floor slip can retract the hand either on the slide below
@@ -1410,8 +1419,16 @@ for (const hz of [30, 32]) for (const lostStage of [1, 2]) {
     const steel = {fixture: "fx_" + stations.sink.fixture.replaceAll("-", "_")};
     const hand = new Vector3(), rotation = new Quaternion();
     let contactAt: Vector3 | undefined, driftM = 0;
-    for (let tick = 0; tick < 40 * hz && !batch.completed.has("wash"); tick++) {
+    let slippedOnSlide = false;
+    // Allow up to 40 s to recover on a wet floor, plus the actual spray time
+    // still owed. A motionless arm must fail before that extra time starts.
+    const interruptedAt = wash.progress;
+    const budgetS = 40 + (wetDelay ? batch.jobSeconds("wash") - interruptedAt : 0);
+    for (let tick = 0; tick < budgetS * hz && !batch.completed.has("wash"); tick++) {
       const pressed = contacts.grasp.robotRinseContact(id), prior = wash.progress;
+      if (wetDelay && tick === 40 * hz) expect(prior).toBeGreaterThan(interruptedAt);
+      const docked = controller.isTaskDocked(id);
+      if (slidUnder && !docked && cell["handStages"].get(id)?.step === 1) slippedOnSlide = true;
       // The index can still be pushing while the little finger drifts into
       // the sink. Read the pose that produced this contact, before the next
       // step can start withdrawing the hand.
@@ -1424,6 +1441,7 @@ for (const hz of [30, 32]) for (const lostStage of [1, 2]) {
       cell.beforeStep(dt, packet);
       if (wash.progress > prior) {
         expect(pressed).toBeTruthy();
+        expect(docked).toBe(true);
         expect(slidUnder).toBe(true);
         expect(wash.progress - prior).toBeLessThanOrEqual(dt + 1e-10);
       }
@@ -1446,6 +1464,7 @@ for (const hz of [30, 32]) for (const lostStage of [1, 2]) {
       if (reentered && task.approachStage === 1 && task.via) slidUnder = true;
     }
     expect(reentered).toBe(true);
+    if (wetDelay) expect(slippedOnSlide).toBe(true);
     expect(driftM).toBeLessThan(PAD_GIVE_M);
     expect(wash.progress).toBeCloseTo(batch.jobSeconds("wash"), 7);
     expect(batch.history).toContainEqual(expect.objectContaining({id: "wash", worker: id}));

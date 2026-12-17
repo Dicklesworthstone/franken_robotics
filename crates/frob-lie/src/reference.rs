@@ -476,8 +476,42 @@ pub fn se3_cay<S: Real>(xi: [S; 6]) -> ([S; 4], [S; 3]) {
 #[must_use]
 pub fn se3_cay_inv<S: Real>(q: [S; 4], p: [S; 3]) -> [S; 6] {
     let omega = so3_cay_inv(q);
-    let v = vec3_sub(p, vec3_scale(vec3_cross(omega, p), S::from_f64(0.5)));
+    let mut v = vec3_sub(p, vec3_scale(vec3_cross(omega, p), S::from_f64(0.5)));
+    for (i, component) in v.iter_mut().enumerate() {
+        if !component.value().is_finite() {
+            *component = recover_inverse_translation(omega, p, i);
+        }
+    }
     [omega[0], omega[1], omega[2], v[0], v[1], v[2]]
+}
+
+/// The unhalved cross product can overflow even when the final coordinate
+/// fits. Work in units of 2^24 (the admitted half-angle ratios are < 2^22).
+/// Keep the arithmetic in S, including the product and addition residuals.
+#[cold]
+fn recover_inverse_translation<S: Real>(omega: [S; 3], p: [S; 3], i: usize) -> S {
+    fn two_sum<S: Real>(a: S, b: S) -> (S, S) {
+        let sum = a + b;
+        let part = sum - a;
+        (sum, (a - (sum - part)) + (b - part))
+    }
+
+    const SCALE: f64 = (1_u32 << 24) as f64;
+    let j = (i + 1) % 3;
+    let k = (i + 2) % 3;
+    let b = -omega[j] * S::from_f64(0.5 / SCALE);
+    let c = omega[k] * S::from_f64(0.5 / SCALE);
+    let left = b * p[k];
+    let right = c * p[j];
+    let (cross, carry) = two_sum(left, right);
+    let tail = carry + (b.mul_add(p[k], -left) + c.mul_add(p[j], -right));
+    if cross.value() == 0.0 && tail.value() == 0.0 {
+        // Leave a subnormal p[i] intact. A zero primal cross product can
+        // still carry nonzero derivatives with respect to both other axes.
+        return p[i] + (cross + tail) * S::from_f64(SCALE);
+    }
+    let (value, error) = two_sum(cross, p[i] * S::from_f64(1.0 / SCALE));
+    (value + (error + tail)) * S::from_f64(SCALE)
 }
 
 #[inline]

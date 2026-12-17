@@ -269,6 +269,62 @@ fn finite_extreme_rotation_preserves_representable_translation_and_coupling() {
 }
 
 #[test]
+fn inverse_cayley_recovers_parallel_and_nearly_parallel_large_translations() {
+    let rotation = So3::try_from_quat(Quat {
+        w: 1.0 / 3.0,
+        x: 2.0 / 3.0,
+        y: 2.0 / 3.0,
+        z: 0.0,
+    })
+    .unwrap();
+    let large = 9.0 * 2.0_f64.powi(1020);
+    let nearby = f64::from_bits(large.to_bits() - 32);
+    for (x, y) in [(large, large), (large, nearby), (nearby, large)] {
+        let pose = Se3::from_parts(rotation, Vec3::new(x, y, 0.0)).unwrap();
+        // The motor owns the stored coordinates. Subtract these first so
+        // the oracle never forms either overflowing product.
+        let p = pose.translation();
+        assert!((2.0 * p.x).is_infinite() && (2.0 * p.y).is_infinite());
+        let expected_z = p.z + 2.0 * (p.x - p.y);
+        if x != y {
+            assert_eq!(expected_z.signum(), (x - y).signum());
+            assert_ne!(expected_z, 0.0);
+        }
+        let result = <Se3 as LieGroup>::cay_inv(pose).unwrap();
+        close_vec(result.angular, [4.0, 4.0, 0.0], 0.0);
+        close_vec(
+            result.linear,
+            [p.x - 2.0 * p.z, p.y + 2.0 * p.z, expected_z],
+            0.0,
+        );
+    }
+}
+
+#[test]
+fn inverse_cayley_checks_range_after_adding_the_translation() {
+    let rotation = <Se3 as LieGroup>::cay(Twist::new(
+        Vec3::new(4.0, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, 0.0),
+    ))
+    .unwrap()
+    .rotation();
+    let unit = 2.0_f64.powi(1020);
+    // 9 + 2*3 = 15 and 3 - 2*9 = -15 fit, whereas 2*9 does not.
+    let pose = Se3::from_parts(rotation, Vec3::new(0.0, 9.0 * unit, 3.0 * unit)).unwrap();
+    let p = pose.translation();
+    assert!((2.0 * p.y).is_infinite());
+    let v = <Se3 as LieGroup>::cay_inv(pose).unwrap().linear;
+    close(v.y / unit, 15.0, 2.0e-14);
+    close(v.z / unit, -15.0, 2.0e-14);
+
+    let overflow = Se3::from_parts(rotation, Vec3::new(0.0, 9.0 * unit, 0.0)).unwrap();
+    assert!(matches!(
+        <Se3 as LieGroup>::cay_inv(overflow),
+        Err(LieError::Host(GaError::NonFinite { index: 5, .. }))
+    ));
+}
+
+#[test]
 fn inverse_chart_refusals_preserve_pose_translation() {
     let rotation = So3::try_from_quat(Quat {
         w: 0.0,

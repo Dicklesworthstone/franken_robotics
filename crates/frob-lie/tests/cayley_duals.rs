@@ -245,6 +245,42 @@ fn raw_cayley_updates_do_not_flip_sign() {
 }
 
 #[test]
+fn inverse_cayley_cancellation_keeps_translation_gradient() {
+    let large = 9.0 * 2.0_f64.powi(1020);
+    let tiny = f64::from_bits(1);
+    for ratio in [2.0_f64, 3.0] {
+        let w = (1.0 + 2.0 * ratio * ratio).sqrt().recip();
+        for sign in [1.0, -1.0] {
+            let q = [sign * w, sign * ratio * w, sign * ratio * w, 0.0];
+            let factor = q[1] / q[0];
+            for y in [large, large.next_down(), large.next_up()] {
+                // Difference first is exact here. At ratio three, rounding
+                // the scaled products separately loses part of this step.
+                let expected = tiny + factor * (large - y);
+                let p = [large, y, tiny];
+                let x = reference::se3_cay_inv(q, p);
+                let (value, derivative) = gradient(p, |point| {
+                    reference::se3_cay_inv(q.map(Dual64::constant), point)[5]
+                });
+                assert_eq!(x[5], expected);
+                assert_eq!(value, expected);
+                assert_eq!(derivative, [factor, -factor, 1.0]);
+            }
+        }
+    }
+}
+
+#[test]
+fn inverse_cayley_reference_checks_range_after_halving() {
+    let unit = 2.0_f64.powi(1020);
+    let q = reference::so3_cay([4.0, 0.0, 0.0]);
+    let x = reference::se3_cay_inv(q, [0.0, 9.0 * unit, 3.0 * unit]);
+    assert_eq!([x[4] / unit, x[5] / unit], [15.0, -15.0]);
+    let overflow = reference::se3_cay_inv(q, [0.0, 9.0 * unit, 0.0]);
+    assert_eq!(overflow[5], f64::NEG_INFINITY);
+}
+
+#[test]
 fn cayley_reference_preserves_extreme_finite_translations() {
     // Squaring w before multiplying v, or scaling v and rescaling only at the
     // end, would silently erase the representable x component in this case.

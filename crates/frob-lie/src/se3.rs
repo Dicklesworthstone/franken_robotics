@@ -264,7 +264,13 @@ impl LieGroup for Se3 {
         let v: [f64; 3] = core::array::from_fn(|i| {
             let j = (i + 1) % 3;
             let k = (i + 2) % 3;
-            sum3(p[i], -w[j] * p[k], w[k] * p[j])
+            let b = -w[j] * p[k];
+            let c = w[k] * p[j];
+            if b.is_finite() && c.is_finite() {
+                sum3(p[i], b, c)
+            } else {
+                scaled_inverse_component(p[i], -w[j], p[k], w[k], p[j])
+            }
         });
         let x = Twist::new(angular, Vec3::new(v[0], v[1], v[2]));
         finite_twist(x, "Se3::cay_inv")?;
@@ -514,6 +520,24 @@ fn cayley_translation(rotation: So3, linear: Vec3) -> Vec3 {
         sum3(diagonal, from_j, from_k)
     });
     Vec3::new(p[0], p[1], p[2])
+}
+
+/// Recover a + b*x + c*y when a product overflowed before cancellation.
+/// In the admitted chart |q_i/q_w| < 2^22 (margin 2^-20 rad). Scaling
+/// by 2^-24 therefore leaves room for both products and the translation.
+/// Keep the product tails: almost parallel axes can cancel all leading bits.
+#[cold]
+fn scaled_inverse_component(a: f64, b: f64, x: f64, c: f64, y: f64) -> f64 {
+    const SCALE: f64 = (1_u32 << 24) as f64;
+    let (left, left_tail) = fs_math::eft::two_prod(b / SCALE, x);
+    let (right, right_tail) = fs_math::eft::two_prod(c / SCALE, y);
+    let (cross, carry) = fs_math::eft::two_sum(left, right);
+    let tail = sum3(carry, left_tail, right_tail);
+    if cross == 0.0 && tail == 0.0 {
+        // Preserve a subnormal translation even when a / SCALE would vanish.
+        return a;
+    }
+    sum3(a / SCALE, cross, tail) * SCALE
 }
 
 /// Compensated three-term sum, pairing unlike signs first to avoid overflow

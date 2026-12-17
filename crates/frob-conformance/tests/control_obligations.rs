@@ -14,15 +14,17 @@ use std::env;
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use frob_cert::rational::Rational as Q;
 use frob_conformance::control_runner::{
     ControlRunnerConfig, ControlStatus, run_controls_for_gate_default,
 };
 use frob_conformance::controls::{
-    CONTROLS_PATH, ControlReason, check_gate_row_has_registered_control,
-    check_planted_value_against_row, check_registry, load_and_validate_with_known_answers,
-    parse_exact_rational, serialize_controls_file,
+    CONTROLS_PATH, ControlReason, PlantedNumericObservation, check_gate_row_has_registered_control,
+    check_planted_value_against_row, check_registry, control_passes_loader_rule,
+    load_and_validate as load_and_validate_controls, load_and_validate_with_known_answers,
+    parse_exact_rational, parse_planted_numeric_observation, serialize_controls_file,
 };
 use frob_conformance::controls_print::{self, CONTROL_HISTORY_PATH, CONTROLS_PRINTOUT_PATH};
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
@@ -39,9 +41,24 @@ use frob_conformance::register::print::{self as reg_print, RUBRIC_STATUS_PATH};
 use frob_conformance::tiers::Milestone;
 use frob_core::registry::toml::Value;
 use frob_core::testkit::registry::{
-    Control, ControlCell, ControlKind, ControlState, Controls, KnownAnswers, Row, Safe, Tolerance,
-    Truth,
+    Control, ControlCell, ControlKind, ControlState, Controls, KNOWN_ANSWERS_PATH, KnownAnswers,
+    Row, Safe, Tolerance, Truth,
 };
+
+static SCRATCH_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn scratch_workspace_with_ka(label: &str, ka_toml: &str) -> PathBuf {
+    let base = env::var_os("BIG_SCRATCH")
+        .or_else(|| env::var_os("TMPDIR"))
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir);
+    let seq = SCRATCH_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir = base.join(format!("frob-n38b28-{label}-{}-{seq}", std::process::id()));
+    let ka_path = dir.join(KNOWN_ANSWERS_PATH);
+    fs::create_dir_all(ka_path.parent().expect("ka parent")).expect("create scratch ka dir");
+    fs::write(&ka_path, ka_toml).expect("write scratch known_answers.toml");
+    dir
+}
 
 fn root_dir() -> PathBuf {
     coverage_workspace_root()
@@ -337,6 +354,72 @@ fn control_inside_tolerance_rejected() {
                 && f.detail.contains("100/13")),
         "expected cannot-fail printing both numbers, got: {findings:?}"
     );
+
+    // Punctuated cue (`reports: 7.70 ...`) must also be rejected across both public loader paths
+    // and `control_passes_loader_rule`, while a valid outside-tolerance punctuated report passes.
+    let scratch_ws = scratch_workspace_with_ka("inside-tol-punct", ka_toml);
+    let ka_row = ka.get("KA-010").expect("KA-010 in synthetic KA");
+    for bad_expect in [
+        "reports: 7.70 where 100/13 is true",
+        "reports=7.70 where 100/13 is true",
+        "reports -> 7.70 where 100/13 is true",
+        "reports→7.70 where 100/13 is true",
+    ] {
+        let bad_toml = ctrl_toml.replace("reports 7.70 where 100/13 is true", bad_expect);
+        let err_mem = load_and_validate_with_known_answers(
+            &bad_toml,
+            CONTROLS_PATH,
+            None,
+            &gates,
+            Some(&ka),
+            &root,
+        )
+        .expect_err("in-memory loader must reject punctuated inside-tolerance control");
+        assert!(
+            err_mem.iter().any(|f| f.reason == ControlReason::CannotFail
+                && f.detail.contains("7.70")
+                && f.detail.contains("100/13")),
+            "in-memory loader must reject `{bad_expect}` with CannotFail: {err_mem:?}"
+        );
+        let err_disk =
+            load_and_validate_controls(&bad_toml, CONTROLS_PATH, None, &gates, &scratch_ws)
+                .expect_err("disk loader must reject punctuated inside-tolerance control");
+        assert!(
+            err_disk
+                .iter()
+                .any(|f| f.reason == ControlReason::CannotFail
+                    && f.detail.contains("7.70")
+                    && f.detail.contains("100/13")),
+            "disk loader must reject `{bad_expect}` with CannotFail: {err_disk:?}"
+        );
+        let parsed = Controls::parse_str(&bad_toml, CONTROLS_PATH).expect("parse bad ctrl");
+        assert!(
+            !control_passes_loader_rule(&parsed.all()[0], &gates, Some(ka_row), &scratch_ws),
+            "control_passes_loader_rule must reject `{bad_expect}`"
+        );
+    }
+
+    // Valid outside-tolerance control with punctuation is accepted on all three paths.
+    let ok_punct_toml = ctrl_toml.replace(
+        "reports 7.70 where 100/13 is true",
+        "reports: 1.15 where 100/13 is true",
+    );
+    load_and_validate_with_known_answers(
+        &ok_punct_toml,
+        CONTROLS_PATH,
+        None,
+        &gates,
+        Some(&ka),
+        &root,
+    )
+    .expect("in-memory loader must accept punctuated outside-tolerance control");
+    load_and_validate_controls(&ok_punct_toml, CONTROLS_PATH, None, &gates, &scratch_ws)
+        .expect("disk loader must accept punctuated outside-tolerance control");
+    let parsed_ok = Controls::parse_str(&ok_punct_toml, CONTROLS_PATH).expect("parse ok ctrl");
+    assert!(
+        control_passes_loader_rule(&parsed_ok.all()[0], &gates, Some(ka_row), &scratch_ws),
+        "control_passes_loader_rule must accept punctuated outside-tolerance control"
+    );
 }
 
 // ============================================================================
@@ -558,6 +641,66 @@ fn safe_side_control_rejected() {
         "expected cannot-fail with both numbers, got: {findings:?}"
     );
 
+    // Punctuated safe-side control (`reports: 29,957 ...`) must be rejected on both public loader
+    // paths and `control_passes_loader_rule`, while unsafe-side (`reports: 29,955 ...`) passes.
+    let scratch_ws = scratch_workspace_with_ka("safe-side-punct", ka_toml);
+    let ka_row = ka.get("KA-998").expect("KA-998 in synthetic KA");
+    let bad_punct = ctrl_toml.replace(
+        "reports 29,957 episodes where 29956 is required",
+        "reports: 29,957 episodes where 29956 is required",
+    );
+    let err_mem = load_and_validate_with_known_answers(
+        &bad_punct,
+        CONTROLS_PATH,
+        None,
+        &gates,
+        Some(&ka),
+        &root,
+    )
+    .expect_err("in-memory loader must reject punctuated safe-side control");
+    assert!(
+        err_mem.iter().any(|f| f.reason == ControlReason::CannotFail
+            && f.detail.contains("29,957")
+            && f.detail.contains("29956")),
+        "expected CannotFail printing 29,957 and 29956, got: {err_mem:?}"
+    );
+    let err_disk = load_and_validate_controls(&bad_punct, CONTROLS_PATH, None, &gates, &scratch_ws)
+        .expect_err("disk loader must reject punctuated safe-side control");
+    assert!(
+        err_disk
+            .iter()
+            .any(|f| f.reason == ControlReason::CannotFail
+                && f.detail.contains("29,957")
+                && f.detail.contains("29956")),
+        "disk loader expected CannotFail printing 29,957 and 29956, got: {err_disk:?}"
+    );
+    let parsed_bad = Controls::parse_str(&bad_punct, CONTROLS_PATH).expect("parse bad safe-side");
+    assert!(
+        !control_passes_loader_rule(&parsed_bad.all()[0], &gates, Some(ka_row), &scratch_ws),
+        "control_passes_loader_rule must reject punctuated safe-side control"
+    );
+
+    let ok_unsafe_punct = ctrl_toml.replace(
+        "reports 29,957 episodes where 29956 is required",
+        "reports: 29,955 episodes where 29956 is required",
+    );
+    load_and_validate_with_known_answers(
+        &ok_unsafe_punct,
+        CONTROLS_PATH,
+        None,
+        &gates,
+        Some(&ka),
+        &root,
+    )
+    .expect("in-memory loader must accept punctuated unsafe-side control");
+    load_and_validate_controls(&ok_unsafe_punct, CONTROLS_PATH, None, &gates, &scratch_ws)
+        .expect("disk loader must accept punctuated unsafe-side control");
+    let parsed_ok = Controls::parse_str(&ok_unsafe_punct, CONTROLS_PATH).expect("parse ok unsafe");
+    assert!(
+        control_passes_loader_rule(&parsed_ok.all()[0], &gates, Some(ka_row), &scratch_ws),
+        "control_passes_loader_rule must accept punctuated unsafe-side control"
+    );
+
     // Also verify safe = "lower" (e.g. a claimed failure probability): lower/equal is safe-side.
     let lower_row = synthetic_numeric_row(
         "KA-997",
@@ -571,6 +714,127 @@ fn safe_side_control_rejected() {
     assert!(err_low.detail.contains("0.04") && err_low.detail.contains("0.05"));
     check_planted_value_against_row("NC-0931", "0.06", &lower_row)
         .expect("0.06 > 0.05 lies strictly on the unsafe side for safe=lower");
+}
+
+#[test]
+fn rule3_rejects_missing_ambiguous_and_corrupt_ka_registry() {
+    let ka_toml = "schema = \"frob.gauntlet.known-answers/1\"\n\n\
+         [[ka]]\n\
+         id = \"KA-010\"\n\
+         section = \"§2\"\n\
+         owner = \"GATE-GAUNT-02\"\n\
+         fixture = \"thesis\"\n\
+         same_as = \"\"\n\
+         case = \"synthetic scalar row\"\n\
+         truth = { kind = \"exact\", value = \"100/13\" }\n\
+         tolerance = { kind = \"abs\", value = \"0.05\" }\n\
+         tier = \"G0\"\n\
+         sites = [\"host\"]\n\
+         control = { text = \"tempting wrong formula\", nc = [] }\n\
+         derivation = \"\"\n\
+         label = \"DESIGN\"\n\
+         due = \"M0\"\n\
+         printed = \"\"\n\
+         slug = \"\"\n";
+    let ka = KnownAnswers::parse_str(ka_toml, "synthetic_ka.toml").expect("parse KA");
+    let ka_row = ka.get("KA-010").expect("KA-010");
+    let scratch_ws = scratch_workspace_with_ka("rule3-missing-ambiguous", ka_toml);
+    let gates = GateRegistry::parse_str(
+        &synthetic_gate_toml("GATE-GAUNT-02", "\"NC-0915\"", "not-run"),
+        GATES_PATH,
+    )
+    .expect("parse gate");
+
+    // 1. Missing planted numeric observation on scalar row -> CannotFail on all loader paths.
+    let missing_expect = "KA-010 fails: observed value leaves tolerance";
+    assert_eq!(
+        parse_planted_numeric_observation(missing_expect),
+        PlantedNumericObservation::Missing
+    );
+    // 2. Ambiguous planted numeric observations on scalar row -> CannotFail on all loader paths.
+    let ambig_expect = "reports: 7.70 or 1.15 where 100/13 is true";
+    assert!(matches!(
+        parse_planted_numeric_observation(ambig_expect),
+        PlantedNumericObservation::Ambiguous(ref vals) if vals.len() == 2
+    ));
+    let ambig_multi_cue = "reports: 1.15; reports: 7.70";
+    assert!(matches!(
+        parse_planted_numeric_observation(ambig_multi_cue),
+        PlantedNumericObservation::Ambiguous(ref vals) if vals.len() == 2
+    ));
+
+    for bad_expect in [missing_expect, ambig_expect, ambig_multi_cue] {
+        let ctrl_toml = format!(
+            "schema = \"frob.gauntlet.controls/1\"\n\n\
+             [[control]]\n\
+             id = \"NC-0915\"\n\
+             seed = \"KA-010\"\n\
+             gate = [\"GATE-GAUNT-02\"]\n\
+             kind = \"mutation\"\n\
+             target = \"N00-33:scalar-obs\"\n\
+             defect = \"scalar defect without single numeric report\"\n\
+             expect = \"{bad_expect}\"\n\
+             feature = \"scalar-obs\"\n\
+             due = \"M0\"\n\
+             state = \"obligation\"\n"
+        );
+        let err_mem = load_and_validate_with_known_answers(
+            &ctrl_toml,
+            CONTROLS_PATH,
+            None,
+            &gates,
+            Some(&ka),
+            &scratch_ws,
+        )
+        .expect_err("in-memory loader must reject missing/ambiguous scalar report");
+        assert!(
+            err_mem
+                .iter()
+                .any(|f| f.reason == ControlReason::CannotFail),
+            "`{bad_expect}` expected CannotFail (in-memory), got: {err_mem:?}"
+        );
+        let err_disk =
+            load_and_validate_controls(&ctrl_toml, CONTROLS_PATH, None, &gates, &scratch_ws)
+                .expect_err("disk loader must reject missing/ambiguous scalar report");
+        assert!(
+            err_disk
+                .iter()
+                .any(|f| f.reason == ControlReason::CannotFail),
+            "`{bad_expect}` expected CannotFail (disk), got: {err_disk:?}"
+        );
+        let parsed = Controls::parse_str(&ctrl_toml, CONTROLS_PATH).expect("parse ctrl");
+        assert!(
+            !control_passes_loader_rule(&parsed.all()[0], &gates, Some(ka_row), &scratch_ws),
+            "control_passes_loader_rule must reject `{bad_expect}`"
+        );
+    }
+
+    // 3. Present-but-unparsable `known_answers.toml` MUST propagate ParseError, never silently bypass.
+    let corrupt_ws = scratch_workspace_with_ka(
+        "rule3-corrupt-ka",
+        "schema = \"frob.gauntlet.known-answers/1\"\n[[ka\nbroken toml\n",
+    );
+    let valid_ctrl = "schema = \"frob.gauntlet.controls/1\"\n\n\
+         [[control]]\n\
+         id = \"NC-0915\"\n\
+         seed = \"KA-010\"\n\
+         gate = [\"GATE-GAUNT-02\"]\n\
+         kind = \"mutation\"\n\
+         target = \"N00-33:scalar-obs\"\n\
+         defect = \"tempting wrong formula\"\n\
+         expect = \"reports: 1.15 where 100/13 is true\"\n\
+         feature = \"scalar-obs\"\n\
+         due = \"M0\"\n\
+         state = \"obligation\"\n";
+    let err_corrupt =
+        load_and_validate_controls(valid_ctrl, CONTROLS_PATH, None, &gates, &corrupt_ws)
+            .expect_err("present but unparsable known_answers.toml must propagate ParseError");
+    assert!(
+        err_corrupt
+            .iter()
+            .any(|f| f.reason == ControlReason::ParseError && f.record == KNOWN_ANSWERS_PATH),
+        "expected ParseError naming {KNOWN_ANSWERS_PATH}, got: {err_corrupt:?}"
+    );
 }
 
 // ============================================================================

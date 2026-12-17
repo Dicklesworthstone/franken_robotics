@@ -292,7 +292,18 @@ pub fn load_and_validate(
     workspace_root: &Path,
 ) -> Result<Controls, Vec<ControlFinding>> {
     let loaded_ka = if workspace_root.join(KNOWN_ANSWERS_PATH).is_file() {
-        KnownAnswers::load(workspace_root).ok().map(|(ka, _)| ka)
+        match KnownAnswers::load(workspace_root) {
+            Ok((ka, _)) => Some(ka),
+            Err(err) => {
+                return Err(vec![ControlFinding {
+                    record: KNOWN_ANSWERS_PATH.to_owned(),
+                    reason: ControlReason::ParseError,
+                    detail: format!(
+                        "failed to parse present known-answers registry `{KNOWN_ANSWERS_PATH}`: {err}"
+                    ),
+                }]);
+            }
+        }
     } else {
         None
     };
@@ -637,15 +648,14 @@ pub fn validate_with_known_answers(
         }
 
         // Rule 3 of N38b-28 (`cannot-fail`): when a control is seeded by a known-answer row
-        // with a scalar numeric truth and states a planted numeric value in `expect`, that value
-        // must lie strictly on the unsafe side (if `safe` is declared) and outside the row's
-        // tolerance. Rows with prose truths are checked dynamically by running the control.
+        // with a scalar numeric truth, `expect` MUST state a single unambiguous planted numeric
+        // observation that lies strictly on the unsafe side (if `safe` is declared) and outside
+        // the row's tolerance. Missing or ambiguous reports are rejected rather than bypassed.
+        // Rows with prose truths are checked dynamically by running the control.
         if let Some(ka) = known_answers
             && c.seed.starts_with("KA-")
             && let Some(row) = ka.get(&c.seed)
-            && row_truth_rational(row).is_some()
-            && let Some(planted_str) = extract_planted_numeric_from_expect(&c.expect)
-            && let Err(finding) = check_planted_value_against_row(&c.id, &planted_str, row)
+            && let Err(finding) = check_control_against_scalar_row(c, row)
         {
             findings.push(finding);
         }
@@ -1281,52 +1291,243 @@ pub fn row_truth_rational(row: &Row) -> Option<(String, Rational)> {
     }
 }
 
-/// Extract a planted numeric observable from a control's `expect` string when `expect` is either
-/// a direct numeric value or uses an explicit reported-value cue (`reports`, `gives`, `returns`,
-/// `yields`, `computes`, `planted`, `value`, `→`, `->`).
+/// Result of extracting the planted numeric observation from a control's `expect` string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlantedNumericObservation {
+    /// Exactly one unambiguous planted numeric value was extracted.
+    Single(String),
+    /// No planted numeric value could be extracted from `expect`.
+    Missing,
+    /// Multiple distinct numeric candidates appeared in the planted-value clause.
+    Ambiguous(Vec<String>),
+}
+
+/// Extract the planted numeric observation from a control's `expect` string, handling both bare
+/// numeric values and punctuated reported-value cues (`reports:`, `reports =`, `reports ->`,
+/// `gives:`, `returns:`, `yields:`, `computes:`, `planted:`, `value:`, `->`, `→`, etc.).
+///
+/// Multiple distinct numeric values in the planted-value clause return
+/// [`PlantedNumericObservation::Ambiguous`] instead of silently picking one.
 #[must_use]
-pub fn extract_planted_numeric_from_expect(expect: &str) -> Option<String> {
+pub fn parse_planted_numeric_observation(expect: &str) -> PlantedNumericObservation {
     let trimmed = expect.trim();
     if trimmed.is_empty() {
-        return None;
+        return PlantedNumericObservation::Missing;
     }
     if let Some(tok) = clean_numeric_token(trimmed) {
-        return Some(tok);
+        return PlantedNumericObservation::Single(tok);
     }
-    let lower = trimmed.to_ascii_lowercase();
-    const CUES: &[&str] = &[
-        "reports ",
-        "gives ",
-        "returns ",
-        "yields ",
-        "computes ",
-        "planted ",
-        "value ",
-        "-> ",
-        "→ ",
-    ];
-    for cue in CUES {
-        if let Some(pos) = lower.find(cue) {
-            let after = &trimmed[pos + cue.len()..];
-            // Scan up to the first comparator word (`where`, `against`, `vs`, `instead`) or `;`.
-            for raw_tok in after.split_whitespace().take(6) {
-                let low_tok = raw_tok.to_ascii_lowercase();
-                if matches!(
-                    low_tok.as_str(),
-                    "where" | "against" | "vs" | "vs." | "instead" | "true"
-                ) {
-                    break;
-                }
-                if let Some(tok) = clean_numeric_token(raw_tok) {
-                    return Some(tok);
-                }
-                if raw_tok.ends_with(';') || raw_tok.ends_with('.') {
-                    break;
-                }
-            }
+
+    let (lhs, _rhs) = split_before_comparator(trimmed);
+    let mut candidates: Vec<(String, Rational)> = Vec::new();
+
+    collect_cue_candidates(lhs, &mut candidates);
+    if !candidates.is_empty() {
+        return classify_candidates(candidates);
+    }
+    if !lhs.trim().is_empty() {
+        collect_clause_candidates(lhs, &mut candidates);
+        if !candidates.is_empty() {
+            return classify_candidates(candidates);
         }
     }
-    None
+    // Fallback when a truth clause precedes the cue (e.g. "where 100/13 is true, reports: 7.70").
+    collect_cue_candidates(trimmed, &mut candidates);
+    if !candidates.is_empty() {
+        return classify_candidates(candidates);
+    }
+    PlantedNumericObservation::Missing
+}
+
+/// Extract a single unambiguous planted numeric observable from a control's `expect` string.
+/// Returns `None` when no planted numeric observation is found or when multiple distinct values
+/// appear ambiguously.
+#[must_use]
+pub fn extract_planted_numeric_from_expect(expect: &str) -> Option<String> {
+    match parse_planted_numeric_observation(expect) {
+        PlantedNumericObservation::Single(tok) => Some(tok),
+        PlantedNumericObservation::Missing | PlantedNumericObservation::Ambiguous(_) => None,
+    }
+}
+
+fn classify_candidates(mut candidates: Vec<(String, Rational)>) -> PlantedNumericObservation {
+    match candidates.len() {
+        0 => PlantedNumericObservation::Missing,
+        1 => PlantedNumericObservation::Single(candidates.remove(0).0),
+        _ => PlantedNumericObservation::Ambiguous(candidates.into_iter().map(|(s, _)| s).collect()),
+    }
+}
+
+fn push_unique_candidate(out: &mut Vec<(String, Rational)>, tok: String) {
+    if let Some(rat) = parse_exact_rational(&tok)
+        && !out.iter().any(|(_, existing)| *existing == rat)
+    {
+        out.push((tok, rat));
+    }
+}
+
+fn is_comparator_keyword(raw_tok: &str) -> bool {
+    let norm = raw_tok
+        .trim_matches(['(', ')', '[', ']', '{', '}', ',', ';', ':', '"', '\'', '`'])
+        .to_ascii_lowercase();
+    matches!(
+        norm.as_str(),
+        "where"
+            | "against"
+            | "vs"
+            | "vs."
+            | "versus"
+            | "instead"
+            | "compared"
+            | "true"
+            | "truth"
+            | "required"
+            | "expected"
+            | "when"
+            | "while"
+            | "than"
+            | "!="
+            | "=="
+            | "<"
+            | ">"
+            | "<="
+            | ">="
+    )
+}
+
+fn split_before_comparator(text: &str) -> (&str, &str) {
+    let mut in_tok = false;
+    let mut tok_start = 0usize;
+    for (idx, ch) in text.char_indices() {
+        if ch.is_whitespace() {
+            if in_tok {
+                if is_comparator_keyword(&text[tok_start..idx]) {
+                    return (&text[..tok_start], &text[tok_start..]);
+                }
+                in_tok = false;
+            }
+        } else if !in_tok {
+            tok_start = idx;
+            in_tok = true;
+        }
+    }
+    if in_tok && is_comparator_keyword(&text[tok_start..]) {
+        return (&text[..tok_start], &text[tok_start..]);
+    }
+    (text, "")
+}
+
+fn collect_clause_candidates(slice: &str, out: &mut Vec<(String, Rational)>) {
+    for raw_tok in slice.split_whitespace() {
+        if is_comparator_keyword(raw_tok) {
+            break;
+        }
+        if let Some(tok) = clean_numeric_token(raw_tok) {
+            push_unique_candidate(out, tok);
+        } else if let Some((_, rhs)) = raw_tok
+            .split_once('=')
+            .or_else(|| raw_tok.split_once(':'))
+            .filter(|(lhs, rhs)| {
+                !lhs.is_empty()
+                    && !rhs.is_empty()
+                    && lhs
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            })
+            && let Some(tok) = clean_numeric_token(rhs)
+        {
+            push_unique_candidate(out, tok);
+        }
+        if raw_tok.ends_with(';') || raw_tok.ends_with('.') {
+            break;
+        }
+    }
+}
+
+fn collect_cue_candidates(slice: &str, out: &mut Vec<(String, Rational)>) {
+    const WORD_CUES: &[&str] = &[
+        "reports",
+        "report",
+        "gives",
+        "returns",
+        "yields",
+        "computes",
+        "planted",
+        "value",
+        "outputs",
+        "produces",
+        "predicts",
+        "prints",
+        "emits",
+        "reads",
+        "measures",
+        "estimates",
+        "observed",
+        "result",
+    ];
+
+    let lower = slice.to_ascii_lowercase();
+    let mut pos = 0usize;
+    let mut prev_char: Option<char> = None;
+
+    while pos < slice.len() {
+        let rest_slice = &slice[pos..];
+        let rest_lower = &lower[pos..];
+
+        // Standalone arrow cue (`->` or `→`).
+        let arrow_len = if rest_slice.starts_with("->") {
+            Some(2)
+        } else if rest_slice.starts_with('→') {
+            Some('→'.len_utf8())
+        } else {
+            None
+        };
+        if let Some(alen) = arrow_len {
+            let after_arrow = consume_cue_separators(&slice[pos + alen..]);
+            collect_clause_candidates(after_arrow, out);
+            let consumed = slice.len() - after_arrow.len();
+            prev_char = slice[..consumed].chars().next_back();
+            pos = consumed;
+            continue;
+        }
+
+        // Word-boundary cue followed by at least one separator (`whitespace`, `:`, `=`, `->`, `→`).
+        let at_word_start = prev_char.is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
+        if at_word_start && let Some(cue) = WORD_CUES.iter().find(|c| rest_lower.starts_with(*c)) {
+            let after_word = &slice[pos + cue.len()..];
+            let after_sep = consume_cue_separators(after_word);
+            if after_sep.len() < after_word.len() {
+                collect_clause_candidates(after_sep, out);
+                let consumed = slice.len() - after_sep.len();
+                prev_char = slice[..consumed].chars().next_back();
+                pos = consumed;
+                continue;
+            }
+        }
+
+        let Some(ch) = rest_slice.chars().next() else {
+            break;
+        };
+        prev_char = Some(ch);
+        pos += ch.len_utf8();
+    }
+}
+
+fn consume_cue_separators(mut rest: &str) -> &str {
+    loop {
+        if let Some(r) = rest.strip_prefix("->") {
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix('→') {
+            rest = r;
+        } else if let Some(ch) = rest.chars().next()
+            && (ch.is_whitespace() || matches!(ch, ':' | '=' | '—' | '–'))
+        {
+            rest = &rest[ch.len_utf8()..];
+        } else {
+            break;
+        }
+    }
+    rest
 }
 
 fn clean_numeric_token(raw: &str) -> Option<String> {
@@ -1338,6 +1539,49 @@ fn clean_numeric_token(raw: &str) -> Option<String> {
         return None;
     }
     parse_exact_rational(stripped).map(|_| stripped.to_owned())
+}
+
+/// Enforce `N38b-28` Rule 3 (`cannot-fail`) for a control seeded by a known-answer row.
+///
+/// When `row` has a scalar numeric truth (`row_truth_rational(row).is_some()`), `control.expect`
+/// MUST provide a single unambiguous planted numeric observation that lies outside `row.tolerance`
+/// and strictly on the unsafe side when `row.safe` is declared. Missing or ambiguous planted
+/// reports are rejected with [`ControlReason::CannotFail`] instead of bypassed.
+/// Returns `Ok(None)` when `row` has a non-scalar prose truth.
+pub fn check_control_against_scalar_row(
+    control: &Control,
+    row: &Row,
+) -> Result<Option<Rule3Gap>, ControlFinding> {
+    let Some((truth_str, _)) = row_truth_rational(row) else {
+        return Ok(None);
+    };
+    let row_id = if !row.id.is_empty() {
+        row.id.as_str()
+    } else {
+        row.slug.as_str()
+    };
+    match parse_planted_numeric_observation(&control.expect) {
+        PlantedNumericObservation::Single(planted) => {
+            check_planted_value_against_row(&control.id, &planted, row).map(Some)
+        }
+        PlantedNumericObservation::Missing => Err(ControlFinding {
+            record: control.id.clone(),
+            reason: ControlReason::CannotFail,
+            detail: format!(
+                "reason=cannot-fail control `{}` on scalar row `{row_id}` (truth {truth_str}) must state an explicit planted numeric observation in `expect`",
+                control.id
+            ),
+        }),
+        PlantedNumericObservation::Ambiguous(candidates) => Err(ControlFinding {
+            record: control.id.clone(),
+            reason: ControlReason::CannotFail,
+            detail: format!(
+                "reason=cannot-fail control `{}` on scalar row `{row_id}` (truth {truth_str}) has ambiguous planted numeric observations [{}] in `expect`",
+                control.id,
+                candidates.join(", ")
+            ),
+        }),
+    }
 }
 
 /// Enforce `N38b-28` Rule 3 (`cannot-fail`) for a planted value against a known-answer row:
@@ -1500,9 +1744,7 @@ pub fn control_passes_loader_rule(
         return false;
     }
     if let Some(ka_row) = row
-        && row_truth_rational(ka_row).is_some()
-        && let Some(planted) = extract_planted_numeric_from_expect(&control.expect)
-        && check_planted_value_against_row(&control.id, &planted, ka_row).is_err()
+        && check_control_against_scalar_row(control, ka_row).is_err()
     {
         return false;
     }

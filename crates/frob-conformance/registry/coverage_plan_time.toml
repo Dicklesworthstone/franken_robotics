@@ -831,3 +831,29 @@ rows = [
 ]
 bead = "N41-KA"
 note = "Allocated 40 delivery-register known answers KA-882 to KA-921 (exact/printed-digits tolerance, derivations on file, concrete planted controls pending N41-CX NC seeding; 0 added plan-time obligations)."
+
+[[change]]
+date = "2026-12-16"
+kind = "obligation-closed"
+chapter = "The constructions"
+column = "control"
+rows = [
+  "KA-143", "KA-144", "KA-145", "KA-147", "KA-148", "KA-150", "KA-152", "KA-164",
+  "KA-167", "KA-168", "KA-169", "KA-171", "KA-174", "KA-176", "KA-177", "KA-179",
+  "KA-180", "KA-181", "KA-182", "KA-183", "KA-185", "KA-187",
+]
+bead = "N10-KA3"
+note = "C-28 through C-40 specify 22 missing control texts. N38b-05 still owns control IDs. No control execution is credited here."
+
+[[change]]
+date = "2026-12-16"
+kind = "obligation-closed"
+chapter = "The constructions"
+column = "tolerance"
+rows = [
+  "KA-168", "KA-171", "KA-172", "KA-173", "KA-174", "KA-175", "KA-176", "KA-177",
+  "KA-178", "KA-179", "KA-180", "KA-181", "KA-182", "KA-183", "KA-184", "KA-185",
+  "KA-187",
+]
+bead = "N10-KA3"
+note = "The construction owners set the 17 remaining tolerance cells for KA-142 through KA-190."

@@ -23,10 +23,16 @@ pub mod c12;
 pub mod c14;
 #[path = "support/c15.rs"]
 pub mod c15;
+#[path = "support/construction_cayley.rs"]
+mod construction_cayley;
+#[path = "support/construction_contact.rs"]
+mod construction_contact;
 #[path = "support/construction_mechanics.rs"]
 mod construction_mechanics;
 #[path = "support/construction_missions.rs"]
 mod construction_missions;
+#[path = "support/construction_monitors.rs"]
+mod construction_monitors;
 #[path = "support/construction_scaling.rs"]
 mod construction_scaling;
 #[path = "support/cx_conventions.rs"]
@@ -51,6 +57,9 @@ fn main() -> ExitCode {
         .and_then(construction_mechanics::extend)
         .and_then(construction_missions::extend)
         .and_then(construction_scaling::extend)
+        .and_then(construction_cayley::extend)
+        .and_then(construction_contact::extend)
+        .and_then(construction_monitors::extend)
         .and_then(cx_doctrine::extend)
         .and_then(cx_conventions::extend)
         .and_then(cx_marrow::extend)

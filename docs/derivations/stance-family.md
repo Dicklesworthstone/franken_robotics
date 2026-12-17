@@ -30,6 +30,26 @@ tests = ["ka_doctrine::ka033_hand_optimum (N09-KA)", "pilots::stance::tests::sta
 carrier = "N09-KA, BD-042"
 
 [[row]]
+id = "KA-157"
+tests = ["frob-mission::laws_c32::ka_157_stance_boundary", "frob-conformance::ka_constructions_part3::ka3_stance_witnesses"]
+carrier = "SPEC-C-32, BD-042"
+
+[[row]]
+id = "KA-158"
+tests = ["frob-mission::laws_c32::ka_158_dual_witness", "frob-conformance::ka_constructions_part3::ka3_stance_witnesses"]
+carrier = "SPEC-C-32, BD-042"
+
+[[row]]
+id = "KA-159"
+tests = ["frob-mission::laws_c32::ka_159_authority", "frob-conformance::ka_constructions_part3::ka3_stance_witnesses"]
+carrier = "SPEC-C-32, BD-042"
+
+[[row]]
+id = "KA-160"
+tests = ["frob-mission::laws_c32::ka_160_support_torque_sign", "frob-conformance::ka_constructions_part3::ka3_stance_witnesses"]
+carrier = "SPEC-C-32, BD-042"
+
+[[row]]
 id = "bd042-ka-157"
 tests = ["pilots::stance::tests::stance_boundary_is_3_over_14 (BD-042)", "pilots::stance::tests::stance_vertex_witnesses (BD-042)", "pilots::stance::tests::stance_mutation_swapped_foot_order (BD-042)"]
 carrier = "BD-042, BD-130"
@@ -73,6 +93,11 @@ carrier = "BD-042, N25c-12"
 # North-Star Static-Stance Family (`stance-family`, KA-019 to KA-022)
 
 - **Authority:** §7 `NS-13`, Appendix M.5, `N00-KA`.
+
+KA-157 through KA-160 use the same geometry as the BD-042 pilot rows.
+The §12.4 certificate mutations exercise foot order, the force floor,
+authority and torque sign. The perturbed multiplier in §12.7 tests the
+dual witness. The numbered cases retain their own control obligations.
 
 ## Problem geometry and equilibrium equations (DESIGN arithmetic)
 

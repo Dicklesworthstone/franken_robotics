@@ -2252,6 +2252,27 @@ pub fn render_obligations_markdown_table(report: &ObligationsReport) -> String {
         report.totals.unreconciled,
         report.due_by_m3.total(),
     );
+    // Section 10 has three owners but one chapter total. Show the split
+    // without adding the rows twice or treating stated controls as caught.
+    out.push_str("\nOpen construction cells (control text only, independent of NC execution)\n\n");
+    for (bead, first, last) in [
+        ("N10-KA1", 37, 91),
+        ("N10-KA2", 92, 141),
+        ("N10-KA3", 142, 190),
+    ] {
+        let mut tolerances = 0;
+        let mut controls = 0;
+        for entry in &report.entries {
+            if ka_number(&entry.row).is_some_and(|n| (first..=last).contains(&n)) {
+                tolerances += usize::from(entry.columns.iter().any(|c| c == "tolerance"));
+                controls += usize::from(entry.columns.iter().any(|c| c == "control"));
+            }
+        }
+        let _ = writeln!(
+            out,
+            "- {bead} KA-{first:03}..KA-{last:03} open_tolerances={tolerances} open_controls={controls}"
+        );
+    }
     out
 }
 

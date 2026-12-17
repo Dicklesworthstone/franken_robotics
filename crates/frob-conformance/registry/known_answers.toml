@@ -2548,6 +2548,888 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-142"
+section = "C-28"
+owner = "GATE-NEMESIS-03"
+fixture = "minimal-edit-pair"
+same_as = ""
+case = "Delta debugging on eight edits with failure exactly when edits 3 and 6 are both present"
+truth = { kind = "text", value = "The search returns {3, 6}" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Non-monotone control: a grease patch (edit 1) fails the design and a rug over it (edit 2) masks it, so {1} fails and {1, 2} passes; the tool returns {1} and does not describe it as a distance", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-143"
+section = "C-28"
+owner = "GATE-NEMESIS-01"
+fixture = "narrow-door-witness"
+same_as = ""
+case = "Impossible-world control: a doorway narrower than the body"
+truth = { kind = "text", value = "Rejected as a counterexample for lack of a solvability witness" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mutant `keep_any_failure`, which keeps the trap as a counterexample (the shortcut of CX-068); the printed note stands: the row is itself a control", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-144"
+section = "C-28"
+owner = "GATE-NEMESIS-03"
+fixture = "minimal-world-replay"
+same_as = ""
+case = "Replay control of a stored `.fmcw`"
+truth = { kind = "text", value = "The stored world reproduces its state hash" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["referee"]
+control = { text = "Mutant `edit_changed_after_hash`: one edit value altered after hashing, so the replay digest differs", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-145"
+section = "C-29"
+owner = "GATE-AUTOPSY-01"
+fixture = "empty-intervention"
+same_as = ""
+case = "Null intervention"
+truth = { kind = "text", value = "The empty intervention replays the recorded failure bit for bit" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["referee"]
+control = { text = "Mutant `reseed_on_fork`: the fork restores state and re-seeds the streams", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-146"
+section = "C-29"
+owner = "GATE-AUTOPSY-04"
+fixture = "coalition-shapley"
+same_as = ""
+case = "Shapley summary with two interventions, in two cases: either alone prevents the failure, v({A}) = v({B}) = v({A, B}) = 1; only both together prevent it, v({A}) = v({B}) = 0 and v({A, B}) = 1"
+truth = { kind = "text", value = "Both cases give φ = (½, ½), although the first has two but-for causes with PN = 1 and the second has none; the report labels them `but-for` and `joint`" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Reading the Shapley value as necessity: the two cases are indistinguishable by φ", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-147"
+section = "C-29"
+owner = "GATE-AUTOPSY-05"
+fixture = "chaotic-placebo"
+same_as = ""
+case = "Placebo fork on a fixture where every nudge flips the outcome"
+truth = { kind = "text", value = "The report is `chaotic: unattributable`" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee"]
+control = { text = "Mutant `no_placebo`: the contrast computed with ρ₀ = 0", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-148"
+section = "C-29"
+owner = "GATE-AUTOPSY-03"
+fixture = "planted-first-factor"
+same_as = ""
+case = "Planted cause"
+truth = { kind = "text", value = "Recovered as first-ranked in at least 90% of planted cases (TARGET)" }
+tolerance = { kind = "gate", id = "GATE-AUTOPSY-03" }
+tier = "G1"
+sites = ["host", "referee"]
+control = { text = "Mutant `names_top_without_test`: names the top factor of a no-cause failure", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-149"
+section = "C-30"
+owner = "GATE-ARENA-03"
+fixture = "normalized-clearance"
+same_as = ""
+case = "Unit normalization: a clearance of 0.02 m and a thermal margin of 15 K with scales 0.10 m and 10 K"
+truth = { kind = "text", value = "Normalized values 0.2 and 1.5; clearance binds in every unit system" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The unnormalized minimum is 0.02 in metres and kelvin and 15 in millimetres and kelvin, so its binding atom changes with the unit system", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-150"
+section = "C-30"
+owner = "GATE-CORTEX-10"
+fixture = "streaming-history"
+same_as = ""
+case = "Streaming evaluation of a past-time window by the monotonic deque"
+truth = { kind = "text", value = "Equal to the brute-force window minimum on random signals" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mutant `deque_without_expiry`: the expiry step of the deque omitted", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-151"
+section = "C-30"
+owner = "GATE-ARENA-03"
+fixture = "truncated-window"
+same_as = ""
+case = "Truncation: an episode that ends at 30 s under G_[0, 45 s]"
+truth = { kind = "text", value = "`undetermined` (§24.5)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A monitor that returns the minimum over the truncated window", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-152"
+section = "C-30"
+owner = "GATE-ARENA-03"
+fixture = "future-past-rewrite"
+same_as = ""
+case = "Bounded-future rewrite"
+truth = { kind = "text", value = "G_[0,T] φ at time 0 equals H_[0,T] φ at time T" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host"]
+control = { text = "Mutant `off_by_one_window`: H evaluated over [1, T]", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-153"
+section = "C-31"
+owner = "GATE-SHIELD-01"
+fixture = "guard-energy-card"
+same_as = ""
+case = "Energy budget arithmetic at a guided stop"
+truth = { kind = "text", value = "8 kg at 0.4 m/s is 0.64 J; a 20 W drive over a 25 ms cutoff adds 0.50 J; with 0.25 J of external work (gravity on an 8% slope over the stroke) and 0.10 J stored in a series spring the total is 1.49 J against an absorber of 50 N over 40 mm, 2.00 J; the largest admissible cutoff delay is (2.00 − 0.64 − 0.25 − 0.10)/20 s = 50.5 ms, or 45.5 ms with a further 0.10 J of reserve" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "Omitted-term control: a budget without the gravity term over the stroke is rejected by the checker", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-154"
+section = "C-31"
+owner = "GATE-SHIELD-01"
+fixture = "energy-exclusion"
+same_as = ""
+case = "Energy exclusion: lifting 8 kg over a 12 mm sill on a 0.90 J budget"
+truth = { kind = "text", value = "8 × 9.81 × 0.012 = 0.94176 J is needed, above the budget for every wheel radius; 0.05 J of approach kinetic energy removes the exclusion" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "An exclusion issued with the approach-energy term omitted", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-155"
+section = "C-31"
+owner = "GATE-SHIELD-02"
+fixture = "one-row-filter"
+same_as = ""
+case = "One-row runtime filter: R = I, u_π = (1, 0), box [0, 1]², row u₁ + u₂ ≥ 1.5"
+truth = { kind = "text", value = "The breakpoint method gives (1, 0.5)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The projection that ignores the box gives (1.25, 0.25), which leaves the box, and clipping it gives (1, 0.25), which violates the row", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-156"
+section = "C-31"
+owner = "GATE-SHIELD-02"
+fixture = "filter-quantifier"
+same_as = ""
+case = "Quantifier control for a filter certificate"
+truth = { kind = "text", value = "A certificate proved in the order ∀w ∃u is rejected; the required order is ∃u ∀(w, e)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "The reordered certificate is the control", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-157"
+section = "C-32"
+owner = "GATE-AUGUR-02"
+fixture = "stance-family"
+same_as = ""
+case = "Stance family: 400 N on four point feet at (±a, ±b) with a = 1/3 m; centre of mass anywhere in a rectangle of half-sizes 150 mm and 75 mm; each foot commanding any force in [0, 160] N"
+truth = { kind = "text", value = "At the positive corner the two moment equations give f₊₊ − f₋₋ = 90 + 15/b, so the minimum half-width is b = 3/14 m, with forces (160, 130, 110, 0) N in the order [++, +−, −+, −−]" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "The four mutations of §12.4: a swapped foot order with unchanged forces; an unreported positive force floor; a passive-authority tag; (60, 30) passed as the torque", nc = [] }
+derivation = "docs/derivations/stance-family.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-158"
+section = "C-32"
+owner = "GATE-AUGUR-02"
+fixture = "stance-family"
+same_as = ""
+case = "Dual witness of infeasibility at b = 1/5 m"
+truth = { kind = "text", value = "Half the x-moment equation divided by a plus half the y-moment equation divided by b gives f₊₊ − f₋₋ = 165 N, against f₊₊ ≤ 160 N and f₋₋ ≥ 0" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "A perturbed multiplier is rejected (§12.7)", nc = [] }
+derivation = "docs/derivations/stance-family.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-159"
+section = "C-32"
+owner = "GATE-AUGUR-02"
+fixture = "stance-family"
+same_as = ""
+case = "Authority model at b = ¼ m"
+truth = { kind = "text", value = "Active allocation gives (155, 135, 105, 5) N; equal passive springs give (175, 115, 85, 25) N, above the 160 N cap" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "An inclusion proved for independently commanded forces and offered for a passive suspension is rejected", nc = [], removed_check = "Match the suspension authority to the certified force set" }
+derivation = "docs/derivations/stance-family.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-160"
+section = "C-32"
+owner = "GATE-AUGUR-02"
+fixture = "stance-family"
+same_as = ""
+case = "Sign of the support torque with +z up"
+truth = { kind = "text", value = "The support torque is (P_y, −P_x, 0); P = (60, 30) N·m with the stance forces gives (30, −60, 0) N·m" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "A packet that passes (60, 30) as the torque is rejected", nc = [], removed_check = "Rotate the first moments into the signed support torque" }
+derivation = "docs/derivations/stance-family.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-161"
+section = "C-33"
+owner = "GATE-HAB-10"
+fixture = "turning-ladder"
+same_as = ""
+case = "Ladder: a thin rod of length L turning a right-angle corner between corridors of width a"
+truth = { kind = "text", value = "It turns exactly when L ≤ 2√2·a" }
+tolerance = { kind = "gate", id = "GATE-HAB-10" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Scalar radius: the circumscribed-disc test, L ≤ a, refuses every rod between a and 2.83·a although each passes; the inscribed-disc test accepts rods longer than 2.83·a, which jam", nc = [], removed_check = "Account for orientation when bracketing the turning clearance" }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-162"
+section = "C-33"
+owner = "GATE-HAB-10"
+fixture = "doorway-band"
+same_as = ""
+case = "Doorway: a rectangular body of width w crossing an opening of width D head-on"
+truth = { kind = "text", value = "The inner certificate holds below D minus the band and the outer exclusion above D plus the band; between them the answer is `unknown`" }
+tolerance = { kind = "gate", id = "GATE-HAB-10" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Planted wall: closing a gap by one cell flips the outer verdict", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-163"
+section = "C-33"
+owner = "GATE-HAB-10"
+fixture = "reference-clearance"
+same_as = ""
+case = "Clearance on each reference interior"
+truth = { kind = "text", value = "No false route and no false impossibility" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "One false route or one false impossibility falsifies the pilot", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-164"
+section = "C-34"
+owner = "GATE-AUGUR-17"
+fixture = "three-pose-dyad"
+same_as = ""
+case = "Three-pose dyad, circumcentre: P = (1, 0), (0, 1), (−1, 0)"
+truth = { kind = "text", value = "O = (0, 0) and radius 1; collinear positions are reported as degenerate" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mutant `collinear_returns_pivot`: the singular system of collinear positions solved by least squares", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-165"
+section = "C-34"
+owner = "GATE-AUGUR-17"
+fixture = "grashof-four-bar"
+same_as = ""
+case = "Grashof four-bar: links 4 (ground), 1 (crank), 3.5 (coupler), 3 (rocker)"
+truth = { kind = "text", value = "1 + 4 ≤ 3.5 + 3, so the crank turns fully and the two assembly circuits are disjoint" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A candidate whose target poses lie on different circuits is rejected", nc = [], removed_check = "Verify that all target poses share a reachable circuit" }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-166"
+section = "C-34"
+owner = "GATE-AUGUR-17"
+fixture = "synthesis-root-counts"
+same_as = ""
+case = "Root counts for the continuation lane (FACT, literature, source register)"
+truth = { kind = "text", value = "At most 4 Burmester point pairs for five poses; 16 solutions of general 6R inverse kinematics; 40 of the Stewart–Gough forward problem; 4,326 four-bars through nine points" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A result is `Complete` only when the certified count equals an independent generic count with no lost path, otherwise `Partial(certified, lost)`; kill at more than 0.1% of paths lost or a certified count below 40", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "FACT"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-167"
+section = "C-34"
+owner = "GATE-AUGUR-17"
+fixture = "smale-alpha"
+same_as = ""
+case = "Threshold of the α-test"
+truth = { kind = "text", value = "α(f, z) < (13 − 3√17)/4 ≈ 0.157671 proves that Newton's iteration from z converges quadratically to a root within twice the Newton step" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "Mutant `threshold_rounded_up`: uses 0.158", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-168"
+section = "C-35"
+owner = "GATE-FOUNDRY-04"
+fixture = "two-bar-truss"
+same_as = ""
+case = "Two-bar truss with a load at the apex"
+truth = { kind = "text", value = "The volume at fixed stress is proportional to 1/(sin θ·cos θ), least at 45°" }
+tolerance = { kind = "gate", id = "GATE-FOUNDRY-04" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mutant `sensitivity_sign_flipped`: the optimizer moves away from 45°", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-169"
+section = "C-35"
+owner = "GATE-FOUNDRY-03"
+fixture = "basquin-block"
+same_as = ""
+case = "Linear damage with Basquin exponent m = 3"
+truth = { kind = "text", value = "10⁶ cycles at an amplitude of life 2·10⁶ give D = 0.5; a further 10³ cycles at five times the amplitude, of life 16,000, add 0.0625, so 0.1% of the cycles carry 11% of the damage" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mutant `drops_rare_cycles`: discards blocks below 1% of the count and reports D = 0.5", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-170"
+section = "C-35"
+owner = "GATE-FOUNDRY-03"
+fixture = "rainflow-residue"
+same_as = ""
+case = "Rainflow residue: the history 0, 10, 0 split into the windows [0, 10] and [10, 0]"
+truth = { kind = "text", value = "One full cycle of range 10" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A counter that drops residues at window ends counts none", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-171"
+section = "C-35"
+owner = "GATE-FOUNDRY-08"
+fixture = "tolerance-allocation"
+same_as = ""
+case = "Tolerance allocation: two dimensions of equal sensitivity with cost weights 1 and 8 under a statistical limit of 0.1 mm"
+truth = { kind = "text", value = "tᵢ ∝ (kᵢ/aᵢ²)^⅓ gives the ratio 1 : 2, namely 0.0447 mm and 0.0894 mm" }
+tolerance = { kind = "rel", value = "1e-9" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mutant `square_root_rule_for_statistical`: applies the worst-case exponent and returns 1 : √8", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-172"
+section = "C-36"
+owner = "GATE-KIN-01"
+fixture = "left-dcay"
+same_as = ""
+case = "Left-trivialized differential of the Cayley map"
+truth = { kind = "text", value = "The stated matrix (Dcay_x)⁻¹ times a finite-difference left-trivialized differential is the identity; its rotation block I + ½·ω̂ + ¼·ω·ωᵀ inverts to 2/(4 + ‖ω‖²)·(2I − ω̂)" }
+tolerance = { kind = "abs", value = "1e-7" }
+tier = "G0"
+sites = ["host"]
+control = { text = "The differential taken at +hξ_k (see the next row)", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-173"
+section = "C-36"
+owner = "GATE-KIN-01"
+fixture = "variational-free-body"
+same_as = ""
+case = "Four-step variational map on a free asymmetric body"
+truth = { kind = "text", value = "Spatial momentum constant to round-off; energy error bounded and divided by four when h is halved; the map run backwards returns the initial state to round-off" }
+tolerance = { kind = "gate", id = "GATE-KIN-01" }
+tier = "G1"
+sites = ["referee", "strict"]
+control = { text = "Evaluating step 2 with the differential at +hξ_k leaves momentum exact, because step 3 conserves it for any ξ, and destroys the energy bound: detection is by energy and reversibility, never by momentum", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-174"
+section = "C-36"
+owner = "GATE-KIN-01"
+fixture = "variational-gravity"
+same_as = ""
+case = "Four-step variational map with gravity"
+truth = { kind = "text", value = "Vertical angular momentum and horizontal linear momentum constant to round-off" }
+tolerance = { kind = "rel", value = "1e-12" }
+tier = "G1"
+sites = ["referee", "strict"]
+control = { text = "Mutant `kick_in_wrong_frame`: the potential wrench applied without transport, which breaks the symmetry momenta", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-175"
+section = "C-36"
+owner = "GATE-TRAC-01"
+fixture = "chaplygin-sleigh"
+same_as = ""
+case = "Chaplygin sleigh with mass m, inertia I about the centre of mass and offset a from the blade"
+truth = { kind = "text", value = "v̇ = a·ω² and ω̇ = −m·a·v·ω/(I + m·a²); the energy ½·m·v² + ½·(I + m·a²)·ω² is constant, since m·v·(a·ω²) − m·a·v·ω·ω = 0, while the direction of linear momentum turns" }
+tolerance = { kind = "rel", value = "1e-3" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Applying the momentum test of C-04 to this system fails a correct step", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-176"
+section = "C-36"
+owner = "GATE-TRAC-01"
+fixture = "nonholonomic-projection"
+same_as = ""
+case = "Nonholonomic projection with b = 0"
+truth = { kind = "text", value = "‖v⁺‖_M ≤ ‖v*‖_M" }
+tolerance = { kind = "gate", id = "GATE-TRAC-01" }
+tier = "G0"
+sites = ["host", "referee"]
+control = { text = "Mutant `euclidean_projection`: projects in the Euclidean metric and can increase the kinetic norm", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-177"
+section = "C-36"
+owner = "GATE-TRAC-01"
+fixture = "skid-steer-rows"
+same_as = ""
+case = "Skid-steer control: four fixed wheels"
+truth = { kind = "text", value = "As ideal rows they return ω = 0 under any command; with cone-bounded rows the base turns with its lateral multipliers on their cones" }
+tolerance = { kind = "rel", value = "1e-9" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Mutant `all_wheels_ideal`: the skid-steer base cannot turn (the printed note, that the ideal-row result ω = 0 is itself the control, stands)", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-178"
+section = "C-37"
+owner = "GATE-TRAC-04"
+fixture = "coupled-slide-spin"
+same_as = ""
+case = "Slide–spin coupling in the four-dimensional cone"
+truth = { kind = "text", value = "At v_t = r·ω_n the tangential friction magnitude is μ·λ_n/√2" }
+tolerance = { kind = "rel", value = "0.005" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "An uncoupled model gives μ·λ_n", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-179"
+section = "C-37"
+owner = "GATE-TRAC-04"
+fixture = "pure-spin-limit"
+same_as = ""
+case = "Pure spin"
+truth = { kind = "text", value = "The limiting moment is μ·λ_n·r; r = 2R/3 for uniform pressure on a disc of radius R, giving (2/3)·μ·N·R, and r = 3πR/16 for a Hertzian distribution" }
+tolerance = { kind = "rel", value = "0.01" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Mutant `radius_is_patch_radius`: uses r = R", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-180"
+section = "C-37"
+owner = "GATE-TRAC-04"
+fixture = "cone4-projection"
+same_as = ""
+case = "Projection identities of T-07 on the four-dimensional cone"
+truth = { kind = "text", value = "P(x) ∈ 𝒦, P(x) − x ∈ 𝒦*, ⟨P(x), P(x) − x⟩ = 0" }
+tolerance = { kind = "rel", value = "1e-12" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Mutant `projection_onto_pyramid`", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-181"
+section = "C-37"
+owner = "GATE-SINEW-04"
+fixture = "stiction-ramp"
+same_as = ""
+case = "Stiction under a torque ramp k·t"
+truth = { kind = "text", value = "A joint with stiction τ_s first moves at t = τ_s/k" }
+tolerance = { kind = "abs", value = "1" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Mutant `viscous_only`, which moves from t = 0", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-182"
+section = "C-37"
+owner = "GATE-SINEW-04"
+fixture = "backlash-triangle"
+same_as = ""
+case = "Backlash under a slow triangular motor motion of reflected amplitude A > β/2, output held by friction"
+truth = { kind = "text", value = "Output amplitude A − β/2; hysteresis loop of width β" }
+tolerance = { kind = "rel", value = "0.01" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Mutant `torque_dead_zone`: no impact at closure and a wrong loop", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-183"
+section = "C-38"
+owner = "GATE-SINEW-01"
+fixture = "locked-rotor-current"
+same_as = ""
+case = "Electrical step of a locked rotor with R_w = 1 Ω and L = 10 mH"
+truth = { kind = "text", value = "The current rises as (V/R_w)·(1 − e^(−t/τ)) with τ = 10 ms" }
+tolerance = { kind = "rel", value = "0.01" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Mutant `back_emf_sign_flipped`: the gyrator is not skew and a free rotor accelerates without bound", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-184"
+section = "C-38"
+owner = "GATE-SINEW-02"
+fixture = "motor-port-balance"
+same_as = ""
+case = "Energy ledger of a motor axis in the three modes: motoring, regenerative braking, dissipative braking"
+truth = { kind = "text", value = "supplied = stored change + dissipated + exported" }
+tolerance = { kind = "rel", value = "1e-9" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Double-count control: a ledger that books heat entering the node as both stored and lost shows a deficit equal to that heat and is flagged", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-185"
+section = "C-38"
+owner = "GATE-SINEW-05"
+fixture = "thermal-runaway-half-watt"
+same_as = ""
+case = "Thermal runaway with R₀ = 0.1 Ω, α = 0.0039 K⁻¹ and G_th = 0.5 W/K"
+truth = { kind = "text", value = "Critical current √(0.5/0.00039) ≈ 35.8 A; below it the temperature follows the closed-form approach to T_amb + i²·R₀·(1 + α·(T_amb − T₀))/(G_th − i²·R₀·α); above it the closed-form exponential growth; the time to a limit temperature is computed from the fixture's own parameters at the gate" }
+tolerance = { kind = "rel", value = "0.005" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Mutant `constant_resistance`, which shows no runaway at 40 A", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-186"
+section = "C-38"
+owner = "GATE-SINEW-08"
+fixture = "thermal-entropy"
+same_as = ""
+case = "Entropy production of the thermal node"
+truth = { kind = "text", value = "σ = P_loss/T_w + G_th·(T_w − T_amb)²/(T_w·T_amb) ≥ 0 whenever P_loss ≥ 0" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["referee"]
+control = { text = "Sign control: a regenerative mode with a negated copper loss gives σ < 0 and is rejected", nc = [], removed_check = "Require nonnegative copper loss during regeneration" }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-187"
+section = "C-39"
+owner = "GATE-ATEL-15"
+fixture = "evsi-quadrature"
+same_as = ""
+case = "Expected value of sample information, EVSI = s̃·[φ(z) − z·Φ(−z)] with z = abs(m)/s̃"
+truth = { kind = "text", value = "0 when s̃ = 0; increasing in s̃; decreasing in abs(m); a campaign in which no experiment's ratio clears the price stops and decides" }
+tolerance = { kind = "abs", value = "1e-10" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mutant `value_ignores_mean`, which returns s̃/√(2π) for every m and never stops", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN TARGET"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-188"
+section = "C-39"
+owner = "GATE-AUGUR-11"
+fixture = "two-law-probe"
+same_as = ""
+case = "Probe fixture: friction laws μ₁(v) = 0.5 and μ₂(v) = 0.3 + 0.4·v, v in m/s"
+truth = { kind = "text", value = "They agree at 0.5 m/s and imply opposite designs at the mission speed of 1.5 m/s (0.5 against 0.9); a probe at 1.0 m/s reads 0.5 or 0.7 and separates them exactly when the reading error is below 0.1; a probe at 0.5 m/s separates nothing at any precision" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Omitted-mechanism control: a third law that follows μ₁ up to 1.0 m/s and departs later defeats the 1.0 m/s probe, and the tool must state that its certificate is conditional on the two laws it was given", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-189"
+section = "C-40"
+owner = "GATE-AUGUR-16"
+fixture = "shared-surface-dominance"
+same_as = ""
+case = "Dominance on a product system: a surface parameter z ∈ [0, 1]; A succeeds when z ≥ 3/5 and B when z ≥ 2/5"
+truth = { kind = "text", value = "Neither is guaranteed; under the shared z the pair (success, failure) is unreachable; B adds the interval [2/5, 3/5), a gain of 1/5 under a uniform law" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "Enclosing the two outcomes separately admits all four pairs, including the impossible one", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-190"
+section = "C-40"
+owner = "GATE-AUGUR-16"
+fixture = "branch-coverage"
+same_as = ""
+case = "Coverage control for a product enclosure"
+truth = { kind = "text", value = "A product whose internal branches are wrongly tied reaches only (0, 0) and (1, 1), whose projections cover both marginal outcome sets, and so hides a reachable (1, 0); the checker demands joint coverage and rejects it" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "The wrongly tied product is the control", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
 id = "KA-191"
 section = "§11.2"
 owner = "GATE-MARROW-01"

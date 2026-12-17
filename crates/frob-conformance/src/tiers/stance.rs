@@ -291,6 +291,30 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
     );
     add("ka:bd042-ka-625@host", Site::Host, &["NC-0431"], grid);
     add("ka:bd042-ka-626@host", Site::Host, &["NC-0432"], allocation);
+    // Share the computations, not the BD-042 pilot's scope or credit.
+    // The construction rows have their own milestone and NC allocations.
+    for (id, site, run) in [
+        (
+            "ka:KA-157@auditor",
+            Site::Auditor,
+            witness as fn(&mut Ctx) -> Outcome,
+        ),
+        ("ka:KA-158@auditor", Site::Auditor, exclusion),
+        ("ka:KA-159@host", Site::Host, allocation),
+        ("ka:KA-160@auditor", Site::Auditor, torque),
+    ] {
+        entries.push(Entry {
+            id,
+            site,
+            run,
+            tier: Tier::G1KnownAnswers,
+            gates: &["GATE-AUGUR-02"],
+            controls: &[],
+            milestone: Milestone::M1,
+            budget: Budget::DEFAULT,
+            target_count: None,
+        });
+    }
     TierTable::new(base.tier(), &entries)?
         .with_controls(base.controls())
         .with_extensions(base.extensions())

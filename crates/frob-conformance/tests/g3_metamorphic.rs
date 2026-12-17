@@ -13,6 +13,8 @@ use frob_conformance::tiers::{builtins, tier_main};
 mod c02;
 #[path = "support/construction_mechanics.rs"]
 mod construction_mechanics;
+#[path = "support/construction_monitors.rs"]
+mod construction_monitors;
 #[path = "support/construction_scaling.rs"]
 mod construction_scaling;
 
@@ -20,6 +22,7 @@ fn main() -> ExitCode {
     match builtins::g3_table()
         .and_then(c02::extend)
         .and_then(construction_mechanics::extend)
+        .and_then(construction_monitors::extend)
         .and_then(construction_scaling::extend)
     {
         Ok(table) => tier_main(&table),

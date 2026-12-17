@@ -167,6 +167,10 @@ test("G1 draws the first kettle charge during a native mixed shift from storage"
   const last = stdout.trimEnd().split("\n").at(-1) ?? "";
   let end: {
     history: { id: string; worker: string }[];
+    boardTrip: {
+      worker: string; opposedAtSink: boolean; carriedTicks: number; opposedTicks: number;
+      support: { b: { fixture: string } }; departureGapM: number;
+    };
     soupAdditions: { firstWater: SoupAdditionReceipt };
     g1ValveClear: boolean;
   };
@@ -176,6 +180,11 @@ test("G1 draws the first kettle charge during a native mixed shift from storage"
     throw new Error("Missing final kitchen receipt: " + last.slice(-500), { cause });
   }
   expect(end.history).toContainEqual(expect.objectContaining({ id: "board", worker: "optimus-01" }));
+  expect(end.boardTrip).toMatchObject({worker: "optimus-01", opposedAtSink: true,
+    support: {b: {fixture: "fx_board_prep_1"}}});
+  expect(end.boardTrip.carriedTicks).toBeGreaterThan(30);
+  expect(end.boardTrip.opposedTicks).toBe(end.boardTrip.carriedTicks);
+  expect(end.boardTrip.departureGapM).toBeGreaterThan(0);
   expect(end.history).toContainEqual(expect.objectContaining({ id: "soup-water", worker: "g1-01" }));
   expect(end.g1ValveClear).toBe(true);
   const water = end.soupAdditions.firstWater;

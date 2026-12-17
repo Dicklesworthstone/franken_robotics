@@ -281,7 +281,8 @@ const checkProduce = optimusOnShift && values.opening === "storage" &&
 const produce = props.cargo.get("produce")!;
 // Every cold service carries the rinsed tray. Its next trip to the kettle
 // cannot establish that both pads held it from the sink to the board.
-const checkBoard = values.opening === "storage" && (values.job === "board" || values.complete);
+const checkBoard = values.opening === "storage" &&
+  (values.job === "board" || values.job === "soup-water" || values.complete);
 const passFood = values.job === "soup-pass" ? "soup" : values.job === "pasta-pass" ? "pasta" : undefined;
 const checkRinse = checkBoard || (values.opening === "storage" && values.job === "wash");
 const washed = {worker:"",idleTicks:0,wetTicks:0,exposureS:0,peakCompressionM:0,peakAngleRad:0,
@@ -568,10 +569,10 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   if (checkBoard && !sinkSource && batch.completed.has("wash") && batch.lots.produce.holder) {
     const worker = batch.lots.produce.holder;
     assert.equal(batch.assignments.get(worker)?.id, "board", "The first carry after washing must take the tray to the board");
-    // The board milestone exercises Optimus when present. In a complete
-    // service the scheduler can hand an unheld pickup to an available cook.
+    // Only the board milestone requires Optimus when present. A later
+    // milestone also measures the full carry if a cook took the pickup.
     const cook = cell.snapshot()?.people.find(p => p.id === worker);
-    if (!optimusOnShift || (values.complete && cook)) {
+    if (!optimusOnShift || (values.job !== "board" && cook)) {
       assert(cook && cook.preset === (worker === "chef-line" ? "p95" : prepPreset ?? "p50"));
       boardTrip.cook = {preset: cook.preset, torsoTicks: 0, minTorsoGapM: Infinity};
     } else {

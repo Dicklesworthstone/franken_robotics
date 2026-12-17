@@ -177,10 +177,21 @@ export function correctMissedStance(retry: StanceRetry, goal: Vec3, toleranceM: 
     retry.stillS = 0;
     retry.attempts = 0;
   }
+  // With an arm engaged the world treats targets within 6 mm of
+  // the reached stance as the same place. A tight dock can need
+  // a larger final offset to start a step. Once settled short of
+  // entry, return to centre without renewing the retry budget.
+  const tight = toleranceM > BIPED_PLACEMENT_RESOLUTION_M && toleranceM / 2 < BIPED_PLACEMENT_RESOLUTION_M;
+  if (tight && !acquired && retry.attempts === 3 && retry.stance && retry.stillS >= 2 &&
+      Math.hypot(retry.stance[0] - x, retry.stance[1] - y) > BIPED_PLACEMENT_RESOLUTION_M) {
+    retry.stance = undefined;
+    retry.stillS = 0;
+  }
   if (retry.attempts < 3 && retry.stillS >= 2 && error > 0) {
     // Alternate a measured correction with the original centre. Aiming
     // at the very edge of the dock leaves no room for the next foot slip.
-    const step = .5 * toleranceM / error;
+    const distinct = tight && retry.attempts === 2 && error > toleranceM;
+    const step = .5 * (toleranceM + (distinct ? BIPED_PLACEMENT_RESOLUTION_M : 0)) / error;
     retry.stance = retry.stance ? undefined : [x + dx * step, y + dy * step, yaw];
     retry.centredS = 0;
     retry.attempts++;

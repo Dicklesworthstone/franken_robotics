@@ -755,6 +755,54 @@ test("a wet board correction respects the true dock and stops sampling once the 
   }
 }, 60_000);
 
+test.each([30, 32])("Optimus recentres at the washed-tray dock with the arm engaged at %i Hz", async hz => {
+  const id = "optimus-01", yaw = Math.PI / 2, dt = 1 / hz;
+  const world = new WorldFleet(await bindings(), worldRobotModels());
+  try {
+    world.sync([{id, archetype: "optimus", x: 2.23386854, y: 18.24573014, yaw}], []);
+    world.command(id, 0, 0, 0);
+    world.posture(id, {"left.shoulder.pitch": -.9, "left.elbow": 1.1});
+    for (let i = 0; i < 3 * hz; i++) world.step(dt);
+    const stopped = world.read(id)!;
+    // Dry zero-delay approach before the first hover. Replay the
+    // measured displacement relative to the settled feet.
+    const goal: Vec3 = [stopped.station[0] - .0009754, stopped.station[1] + .0088093, yaw];
+    const distance = (p: readonly number[]) => Math.hypot(p[0]! - goal[0], p[1]! - goal[1]);
+    expect(distance(stopped.station)).toBeGreaterThan(.008);
+    const retry: StanceRetry = {attempts: 2, stillS: 0};
+    const sample = (r: WorldRobotReading | null) => correctMissedStance(retry, goal, .008, r, dt);
+    for (const interrupted of [null, {...stopped, vxBody: .03}, {...stopped, controller: {
+      ...stopped.controller, feet: stopped.controller.feet.map((foot, i) => i ? foot : {...foot, fz: 0}),
+    }}]) {
+      for (let i = 0; i < 2 * hz - 1; i++) expect(sample(stopped)).toEqual(goal);
+      expect(sample(interrupted)).toEqual(goal);
+      expect(retry.stillS).toBe(0);
+    }
+    for (let i = 0; i < 2 * hz + 1; i++) sample(stopped);
+    const aim = sample(stopped);
+    expect(distance(aim)).toBeGreaterThan(.006);
+    expect(distance(aim)).toBeLessThan(.008);
+    expect(retry.attempts).toBe(3);
+    expect(retry.centredS).toBe(0);
+    // A new aim alone cannot grant the reach. Require the world to
+    // move the feet and then hold its measured station for a second.
+    for (let i = 0; i < 12 * hz && (retry.centredS ?? 0) < 1; i++) {
+      world.stance(id, sample(world.read(id)));
+      world.step(dt);
+    }
+    const placed = world.read(id)!;
+    expect(retry.centredS, JSON.stringify({retry, aim, residualM: distance(placed.station),
+      steps: placed.controller.stepsTaken, fallen: placed.fallen})).toBeGreaterThanOrEqual(1);
+    expect(distance(placed.station)).toBeLessThanOrEqual(.006);
+    expect(placed.controller.stepsTaken).toBeGreaterThan(stopped.controller.stepsTaken);
+    expect(placed.fallen).toBe(false);
+    expect(placed.controller.qpFailures).toBe(0);
+    expect(retry.attempts).toBe(3);
+  } finally {
+    world.dispose();
+  }
+});
+
 test("G1 checks the measured feet before accepting a nearby planar dock", async () => {
   const fleet = new CommissaryFleetController(undefined, "service");
   const world = new WorldFleet(await bindings(), worldRobotModels());

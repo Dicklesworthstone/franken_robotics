@@ -635,8 +635,13 @@ for (const slip of [false, true]) test(slip
   // Register the robot in the world before the workcell dispatches the pickup.
   let packet = controller.step(dt, idleCamera), reached = false, docked = false;
   let previousStage = 0, missedWaypoint = false;
+  const tray = localProps.cargo.get("produce");
+  if (!tray) throw new Error("Missing fitted washed tray at the sink");
+  const start = tray.getWorldPosition(new Vector3());
+  const position = new Vector3();
+  let loaded = 0;
   try {
-    for (let tick = 0; tick < 30 * 30; tick++) {
+    for (let tick = 0; tick < (slip ? 30 : 44) * 30; tick++) {
       cell.beforeStep(dt, packet);
       packet = controller.step(dt, idleCamera);
       cell.afterStep(packet);
@@ -661,20 +666,33 @@ for (const slip of [false, true]) test(slip
         expect(batch.lots.produce).toMatchObject({at: "sink", holder: null});
       }
       previousStage = stage;
-      if (stage >= 2) {
+      if (stage >= 2 && (slip || !reached)) {
         expect(docked).toBe(true);
         expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
         expect(batch.lots.produce).toMatchObject({at: "sink", holder: null});
         expect(assignment.gripErrorM).toBeLessThan(.30);
         reached = true;
         if (slip && stage < 3) continue;
-        break;
+        if (slip) break;
+      }
+      if (batch.lots.produce.holder === id) {
+        expect(assignment.phase).toBe("deliver");
+        expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+        expect(packet.robots[0]?.payload?.mass_kg).toBeCloseTo(2.16551816495, 8);
+        tray.getWorldPosition(position);
+        // A lift alone can wedge the tray under the sprayer. Require
+        // actual travel into the aisle with the load still on the bar.
+        if (++loaded >= 30 && position.distanceTo(start) > .35) break;
       }
     }
     expect(reached).toBe(true);
     if (slip) {
       expect(missedWaypoint).toBe(true);
       expect(previousStage).toBe(3);
+    } else {
+      expect(batch.lots.produce.holder).toBe(id);
+      expect(loaded).toBeGreaterThanOrEqual(30);
+      expect(position.distanceTo(start)).toBeGreaterThan(.35);
     }
     expect(batch.pickupHandoffs).toHaveLength(0);
     expect(batch.completed.has("board")).toBe(false);
@@ -1167,6 +1185,54 @@ for (const retry of [false, true]) test.each([30, 32])(
   stage.sinkRetry = false;
   observe(9 * hz);
   expect(batch.pickupHandoffs).toHaveLength(0);
+  if (retry) {
+    // On the D3 return the wrist can stop just short of the first
+    // hover. Only time spent stalled on a retry at the dock counts.
+    const station: [number, number] = [x, y];
+    controller.setTaskPath(id, [[...station, 0]], "Retry washed tray", {yaw, toleranceM: .008});
+    if (!robot.task) throw new Error("Missing retry dock");
+    robot.task.holding = true;
+    cell["docks"].set(id, station);
+    reading.goal_pos_m = [...station, 0];
+    expect(controller.isTaskDocked(id)).toBe(true);
+    const hand = new Vector3();
+    expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+    const hover = hand.clone();
+    hover.y += .030;
+    stage.step = 1;
+    cell["intermediate"].set(id, hover);
+    observe(9 * hz);
+    expect(batch.pickupHandoffs).toHaveLength(0);
+    stage.sinkRetry = true;
+    // A short oscillation at the cuff returns to the previous best
+    // distance. It cannot count as progress on every return stroke.
+    const fitted = cadFleet.saveWorkGrip(id);
+    if (fitted?.waistPitch === undefined) throw new Error("Missing fitted waist at the sink");
+    const shifted = {...fitted, waistPitch: fitted.waistPitch - .045};
+    const away = new Vector3();
+    expect(cadFleet.restoreWorkGrip(id, fitted, 1, shifted)).toBe(true);
+    expect(cadFleet.readToolFrame(id, away, new Quaternion())).toBe(true);
+    expect(away.distanceTo(hand)).toBeGreaterThan(.010);
+    hover.copy(hand).addScaledVector(hand.clone().sub(away).normalize(), .030);
+    expect(cadFleet.restoreWorkGrip(id, fitted)).toBe(true);
+    observe(3 * hz);
+    expect(cadFleet.restoreWorkGrip(id, fitted, 1, shifted)).toBe(true);
+    observe(1);
+    expect(cadFleet.restoreWorkGrip(id, fitted)).toBe(true);
+    observe(4 * hz - 1);
+    expect(cell["blockedPickups"].get(id)?.seconds).toBeCloseTo(7);
+    hover.lerp(hand, .2);
+    observe(1);
+    expect(cell["blockedPickups"].get(id)?.seconds).toBeCloseTo(1 / hz);
+    hover.copy(hand);
+    observe(1);
+    expect(cell["blockedPickups"].has(id)).toBe(false);
+    expect(batch.pickupHandoffs).toHaveLength(0);
+    cell["intermediate"].delete(id);
+    controller.setTaskPath(id, [[...goal, 0]], "Collect washed tray", {yaw, toleranceM: .008});
+    cell["docks"].set(id, goal);
+    reading.goal_pos_m = [...goal, 0];
+  }
   stage.step = retry ? 0 : 3;
   stage.sinkRetry = retry;
   batch.lots.produce.holder = id;
@@ -2714,6 +2780,7 @@ test.each([30, 32])("Optimus plants with a full tray before lowering to the boar
   contacts.resolve(cadFleet, frame, frame, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), dt, []);
   expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
   let carried = 0, supported = false, opening = false, departed = false;
+  let backstepS = 0;
   const initialLean = cadFleet.saveWorkGrip(id)!.waistPitch!;
   let previousLean = initialLean;
   try {
@@ -2733,6 +2800,12 @@ test.each([30, 32])("Optimus plants with a full tray before lowering to the boar
           expect(gaps.length).toBeGreaterThan(0);
           expect(Math.min(...gaps.map(c => c.gap_m))).toBeGreaterThanOrEqual(.055 / 2);
           departed = true;
+        }
+        if (release?.exit) {
+          // The first step out of the wet D2 board dock returned the
+          // standing pelvis to walking height with the hand over steel.
+          backstepS += dt;
+          robot.joints.world_root = [0, 0, .9673 - .10 * Math.min(1, backstepS / .4)];
         }
         frame = controller.step(dt, idleCamera);
       } else {
@@ -2771,6 +2844,7 @@ test.each([30, 32])("Optimus plants with a full tray before lowering to the boar
     expect(supported).toBe(true);
     expect(opening).toBe(true);
     expect(departed).toBe(true);
+    expect(backstepS).toBeGreaterThan(.4);
     expect(batch.pickupHandoffs).toHaveLength(0);
     expect(batch.history).toContainEqual(expect.objectContaining({id: "board", worker: id}));
     const last = contacts.last!.agents.get(id)!;

@@ -1,6 +1,7 @@
 /** Pre-registered paired closed-loop study: plan, per-episode metrics, paired statistics and report schema.
  * Pure functions only; evaluate_camera_policy.mjs drives the browser and calls these. */
 import {createHash} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 
 export const PLAN_SCHEMA = 'frob.kitchen.paired-study-plan/1';
 export const REPORT_SCHEMA = 'frob.kitchen.paired-study-report/1';
@@ -33,6 +34,9 @@ export const sha256 = text => createHash('sha256').update(text).digest('hex');
 export const planSha256 = plan => sha256(canonical(plan));
 
 const finite = x => typeof x === 'number' && Number.isFinite(x);
+const hash = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
+const nonnegative = x => finite(x) && x >= 0;
+export const validReplication = id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);
 function need(condition, message) { if (!condition) throw new Error('Invalid study plan: ' + message); }
 
 /** Refuse a plan that does not fix everything the analysis depends on before the first episode. */
@@ -59,6 +63,7 @@ export function validatePlan(plan) {
     Number.isInteger(statistics.bootstrap.seed) && finite(statistics.tie_tolerance) && statistics.tie_tolerance >= 0,
     'statistics.bootstrap {resamples>=1000, level, seed} and tie_tolerance');
   need(physics === 'planar' || physics === 'world', 'physics planar or world');
+  need(typeof plan.robot === 'string' && plan.robot.length > 0, 'robot');
   need(Number.isInteger(plan.policy_window?.from_frame) && plan.policy_window.from_frame >= 1 &&
     plan.policy_window.from_frame <= horizon.windows * horizon.frames_per_window, 'policy_window.from_frame');
   need(plan.reality === 'no-claim', 'reality must be no-claim');
@@ -195,27 +200,133 @@ export function episodeMetrics({exposures: all, ticks: allTicks, predictions, co
   };
 }
 
+const withoutLatency = ({latencyMs: _latency, ...p}) => p;
 /** Everything about an episode that must repeat exactly: no wall clock, latency or rate. */
 export function episodeDigest(episode) {
   const {exposures, predictions, ticks, metrics, initial, applied, fall} = episode;
   return sha256(canonical({initial, applied, fall: fall ?? null, metrics,
-    exposures: exposures.map(({wallMs, ...e}) => e),
-    predictions: predictions.map(({latencyMs, ...p}) => p), ticks}));
+    exposures: exposures.map(({wallMs: _wallMs, ...e}) => e), predictions: predictions.map(withoutLatency), ticks}));
 }
 
-/** Match an archived episode to its included arm, re-scoring the original
- * exposures and contact ticks over the plan's window. Timing is incidental. */
-export function verifyEpisode(episode, row, policy, plan) {
-  const arm = row.arms[policy], key = row.hazard + '/' + row.seed + '/' + policy;
-  check(episode.hazard === row.hazard && episode.seed === row.seed && episode.policy === policy &&
-    episode.physics === plan.physics, 'wrong episode for ' + key);
-  check(episode.firstClipSha256 === arm.firstClipSha256 && episode.predictions[0]?.clipSha256 === arm.firstClipSha256,
-    'first clip differs for ' + key);
-  check(episode.digest === arm.digest && episodeDigest(episode) === arm.digest, 'episode digest for ' + key);
-  const metrics = episodeMetrics({...episode, fromFrame: plan.policy_window.from_frame,
-    contactSource: plan.physics === 'world' ? 'world-bumper-per-tick' : 'planar-pgs-pre-acceptance'});
-  check(canonical(metrics) === canonical(episode.metrics) && canonical(metrics) === canonical(arm.metrics),
-    'episode metrics for ' + key);
+/** Report the first different leaf, including missing keys and array entries. */
+function same(actual, expected, field) {
+  if (isDeepStrictEqual(actual, expected)) return;
+  if (actual && expected && typeof actual === 'object' && typeof expected === 'object' &&
+      Array.isArray(actual) === Array.isArray(expected)) {
+    for (const k of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
+      same(actual[k], expected[k], field + (Array.isArray(expected) ? '[' + k + ']' : '.' + k));
+    }
+  }
+  check(false, field + ' differs');
+}
+
+/** Values exposed by getStats() after the worker has accepted the trained checkpoint. */
+export function studyInputs(physics, params) {
+  const appearance = Object.fromEntries(Object.entries(params).filter(([k]) => k.startsWith('appearance_'))
+    .map(([k, value]) => [k.slice('appearance_'.length), Number(value)]));
+  return {checkpointSha256: 'ef0e12517cbea460e644e8aa6153f52923306b1cc7651fc74ed5551688c011c7',
+    worldAcceptance: physics === 'world' ? 'off' : 'scene', speedInput: params.speed_source ?? 'ground-truth',
+    speedNoiseStdMps: Number(params.speed_noise_std_mps ?? 0), speedBias: Number(params.speed_bias ?? 0),
+    appearance: Object.keys(appearance).length ? appearance : null};
+}
+
+/** Separate the capture identity from the repeatable episode digest: a sweep's default level must
+ * still reproduce a base episode even though the plans differ. */
+export function captureIdentity(plan, runner) {
+  const {replication, page_sha256, inputs, factor} = runner;
+  return {replication, plan_sha256: planSha256(plan), page_sha256, inputs, factor};
+}
+
+const scientificArm = ({wallS: _wallS, loadS: _loadS, ...arm}) => arm;
+const binding = (capture, hazard, {binding_sha256: _binding, ...arm}) =>
+  sha256(canonical({capture, hazard, arm: scientificArm(arm)}));
+
+/** The only projection used by the recorder and the offline verifier. */
+export function armSummary(e) {
+  const arm = {seed: e.seed, policy: e.policy, firstClipSha256: e.firstClipSha256, digest: e.digest, metrics: e.metrics,
+    samples: e.samples, simS: e.simS, wallS: e.wallS, loadS: e.loadS, applied: e.applied, fall: e.fall,
+    initial: e.initial, predictions: e.predictions.map(withoutLatency)};
+  if (e.capture) arm.binding_sha256 = binding(e.capture, e.hazard, arm);
+  return arm;
+}
+
+function checkPredictions(arm, plan, key) {
+  const {windows, frames_per_window: frames} = plan.horizon;
+  check(arm.samples === windows * frames + 1, key + ' samples');
+  check(arm.simS === windows * frames / 8, key + ' simS');
+  check(Array.isArray(arm.predictions) && arm.predictions.length === windows, key + ' predictions.length');
+  const robot = plan.robot + '-01';
+  check(Array.isArray(arm.initial?.roster) && arm.initial.roster.includes(robot), key + ' initial.roster');
+  for (const [i, p] of arm.predictions.entries()) {
+    const field = key + ' predictions[' + i + ']', frame = (i + 1) * frames;
+    check(p?.frame === frame, field + '.frame');
+    check(p.exposureTick === (frame - 1) * 4, field + '.exposureTick');
+    check(p.captureS === (frame - 1) / 8, field + '.captureS');
+    check(p.robot === robot && Number.isSafeInteger(p.generation) && p.generation > 0, field + '.robot/generation');
+    check(p.model === 'badas3-webgpu' && p.controlSteps === 64 && p.dtS === .1, field + '.model/controlSteps/dtS');
+    check(p.speedSource === 'sensor' && nonnegative(p.speed), field + '.speed');
+    check(Number.isInteger(p.mode) && p.mode >= 0 && p.mode < 6, field + '.mode');
+    check(nonnegative(p.risk) && p.risk <= 1 && finite(p.riskLogit), field + '.risk/riskLogit');
+    check(p.trajectoryAdeM === null || nonnegative(p.trajectoryAdeM), field + '.trajectoryAdeM');
+    check(hash(p.clipSha256), field + '.clipSha256');
+  }
+  check(arm.predictions[0].clipSha256 === arm.firstClipSha256, key + ' first clip firstClipSha256');
+  same(arm.applied, arm.policy === 'observe' ? [] : arm.predictions.map(p => p.frame), key + ' applied');
+  check(arm.fall === null || (plan.physics === 'world' && Number.isSafeInteger(arm.fall?.tick) && arm.fall.tick > 0 &&
+    arm.fall.id === robot && typeof arm.fall.leg === 'string' && Object.hasOwn(arm.fall, 'contact_link') &&
+    Object.hasOwn(arm.fall, 'contact_with') && arm.fall.in_horizon === (arm.fall.tick <= (arm.samples - 1) * 4)), key + ' fall');
+}
+
+/** Re-score exactly the registered window. A legacy episode can be checked against its observations,
+ * but cannot establish its page, checkpoint, acceptance settings or replication. */
+export function verifyEpisode(e, row, policy, plan, runner) {
+  const key = row.hazard + '/' + row.seed + '/' + policy, arm = row.arms[policy], world = plan.physics === 'world';
+  for (const [field, value] of Object.entries({hazard: row.hazard, seed: row.seed, policy, physics: plan.physics})) {
+    check(e[field] === value, 'wrong episode for ' + key + ' ' + field);
+  }
+  const identity = {archetype: plan.robot, robot: plan.robot + '-01', params: runner.params, physicsBackend: PLANAR_ENGINE,
+    worldStanding: world, renderer: 'WebGPU-backed', rendererRoute: 'webgl'};
+  for (const [field, value] of Object.entries(identity)) same(e[field], value, key + ' ' + field);
+  same(e.capture, runner.replication ? captureIdentity(plan, runner) : undefined, key + ' capture');
+  checkPredictions(e, plan, key);
+  check(Array.isArray(e.exposures) && e.exposures.length === e.samples, key + ' exposures.length');
+  check(Array.isArray(e.ticks) && e.ticks.length === 4 * (e.samples - 1), key + ' ticks.length (incomplete digest)');
+  for (const [i, x] of e.exposures.entries()) {
+    const field = key + ' exposures[' + i + ']', model = i - i % plan.horizon.frames_per_window;
+    check(x?.frame === i + 1 && x.tick === 4 * i && x.timeS === i / 8, field + '.frame/tick/timeS');
+    check(x.modelFrame === model && x.appliedFrame === (policy === 'observe' ? 0 : model), field + '.modelFrame/appliedFrame');
+    for (const name of ['xM', 'yM', 'yawRad', 'clearanceM', 'speedMps', 'bumperN', 'remainingM']) {
+      check(finite(x[name]), field + '.' + name);
+    }
+    check(x.speedMps >= 0 && x.bumperN >= 0 && typeof x.shield === 'boolean', field + '.speedMps/bumperN/shield');
+    check(typeof x.goal === 'string' && Array.isArray(x.goalXY) && x.goalXY.length === 2 && x.goalXY.every(finite),
+      field + '.goal/goalXY');
+  }
+  const start = e.exposures[0];
+  for (const [k, value] of Object.entries({tick: 0, timeS: 0, x: start.xM, y: start.yM, yaw: start.yawRad,
+    goal: start.goal, goalXY: start.goalXY, engine: PLANAR_ENGINE})) same(e.initial[k], value, key + ' initial.' + k);
+  check(hash(e.initial.patrol_world?.family_sha256), key + ' initial.patrol_world.family_sha256');
+  check(e.initial.hazards && Object.values(e.initial.hazards).every(v => typeof v === 'boolean'), key + ' initial.hazards');
+  same(Object.keys(e.initial.hazards).filter(h => e.initial.hazards[h]), e.initial.patrol_world.active_hazards,
+    key + ' initial.hazards');
+  for (const [i, p] of e.predictions.entries()) {
+    const field = key + ' predictions[' + i + ']';
+    check(p.generation === e.generation, field + '.generation');
+    check(Math.abs(p.speed - e.exposures[p.frame - 1].speedMps) <= 1e-5, field + '.speed');
+  }
+  for (const [i, t] of e.ticks.entries()) {
+    const field = key + ' ticks[' + i + ']';
+    check(t?.tick === i + 1 && t.id === e.robot, field + '.tick/id');
+    check(nonnegative(t.peakN) && nonnegative(t.impulseNs), field + '.peakN/impulseNs');
+    check(world ? t.generation === e.generation && t.build === 1 && t.substepS > 0 && finite(t.substepS) && finite(t.clearanceM)
+      : t.dtS === 1 / 32 && t.impulseNs === t.peakN * t.dtS, field + ' physics');
+  }
+  const metrics = episodeMetrics({...e, fromFrame: plan.policy_window.from_frame,
+    contactSource: world ? 'world-bumper-per-tick' : 'planar-pgs-pre-acceptance'});
+  same(e.metrics, metrics, key + ' episode metrics');
+  same(arm.metrics, metrics, key + ' episode metrics');
+  same(scientificArm(arm), scientificArm(armSummary(e)), key);
+  check(e.digest === episodeDigest(e), key + ' episode digest');
 }
 
 /** One row per pair: each arm's metrics and the planned contrasts' differences. */
@@ -304,32 +415,83 @@ export function speedProvenance(params) {
     ? `${base} with seeded readout noise sigma=${sigma} m/s and bias ${bias >= 0 ? '+' : ''}${+(bias * 100).toFixed(6)}%` : base;
 }
 
-/** One report from batches of one study, such as one run per hazard or a run continued after an interruption. The
- * batches must share the plan, the page build, the page parameters and the robot, and no pair may appear twice. The
- * statistics and the falsifier are computed again over every pair. */
-export function mergeReports(reports) {
+function conditions({page_sha256, robot, params, factor, replication, inputs}) {
+  return {page_sha256, robot, params, factor, replication, inputs};
+}
+
+const firstArm = (report) => {
+  const row = report.pairs.find(p => p.status === 'included') ?? report.pairs[0];
+  return row.hazard + '/' + row.seed + '/' + (row.status === 'included' ? report.plan.plan.arms[0] : 'excluded');
+};
+
+function validateRunner(runner, plan, key) {
+  check(runner?.robot === plan.robot, key + ' runner.robot');
+  check(hash(runner.page_sha256), key + ' runner.page_sha256');
+  const {params, factor, replication, inputs} = runner;
+  check(params && typeof params === 'object' && !Array.isArray(params), key + ' runner.params');
+  if (plan.factors) {
+    const declared = plan.factors[factor?.name]?.levels?.[factor?.level];
+    check(declared && typeof declared === 'object', key + ' runner.factor');
+    same(factor, {name: factor.name, level: factor.level, params: declared}, key + ' runner.factor');
+    same(params, declared, key + ' runner.params');
+  } else {
+    same(params, {}, key + ' runner.params');
+    same(factor, null, key + ' runner.factor');
+    same(plan.speed, speedProvenance(params), key + ' plan.speed');
+  }
+  if (replication !== undefined || inputs !== undefined) {
+    check(validReplication(replication), key + ' runner.replication');
+    same(inputs, studyInputs(plan.physics, params), key + ' runner.inputs');
+  }
+  validateBatch(plan, {first: runner.first_seed, pairs: runner.pairs, hazards: runner.hazards, robot: runner.robot});
+  if (runner.batches !== undefined) {
+    check(Array.isArray(runner.batches) && runner.batches.length, key + ' runner.batches');
+    for (const [i, batch] of runner.batches.entries()) {
+      const field = key + ' runner.batches[' + i + ']';
+      same(conditions(batch), conditions(runner), field);
+      validateRunner(batch, plan, field);
+    }
+  }
+}
+
+const leaves = r => r.batches ? r.batches.flatMap(leaves) : [r];
+
+/** Check each batch against its own evidence before joining. A prior verification label is never inherited. */
+export function mergeReports(reports, readEpisode) {
   check(Array.isArray(reports) && reports.length > 0, 'batches to merge');
   const [first] = reports, plan = first.plan.plan, seen = new Set(), pairs = [], exclusions = [];
+  let checked = 0;
   for (const r of reports) {
-    validateReport(r);
+    validateReport(r, readEpisode);
+    const key = firstArm(r);
+    check(r.runner, key + ' runner');
     check(r.plan.sha256 === first.plan.sha256, 'batches share one plan');
-    check(canonical(r.runner.params) === canonical(first.runner.params) && r.runner.robot === first.runner.robot &&
-      r.runner.page_sha256 === first.runner.page_sha256, 'batches share the page build, its parameters and the robot');
+    same(conditions(r.runner), conditions(first.runner), key + ' batches must share the page build and runner');
     for (const p of r.pairs) {
       const key = p.hazard + '/' + p.seed;
       check(!seen.has(key), 'pair ' + key + ' appears in two batches');
       seen.add(key);
       pairs.push(p);
+      if (readEpisode && p.status === 'included') checked += plan.arms.length;
     }
     exclusions.push(...r.exclusions);
   }
-  const order = p => plan.hazards.indexOf(p.hazard) * 1e6 + p.seed;
-  pairs.sort((a, b) => order(a) - order(b));
-  exclusions.sort((a, b) => order(a) - order(b));
+  const legacy = !first.runner.replication;
+  // Historical split summaries remain available for descriptive replay only.
+  check(!legacy || !readEpisode || reports.length === 1, firstArm(first) + ' missing replication identity in legacy batches');
+  const order = (a, b) => plan.hazards.indexOf(a.hazard) - plan.hazards.indexOf(b.hazard) || a.seed - b.seed;
+  pairs.sort(order);
+  exclusions.sort(order);
+  const batches = reports.flatMap(r => leaves(r.runner)).sort((a, b) => canonical(a).localeCompare(canonical(b)));
   const summary = summarize(pairs, plan), starts = reports.map(r => r.runner.started), ends = reports.map(r => r.runner.finished);
-  return validateReport({...first, runner: {...first.runner, started: starts.sort()[0], finished: ends.sort().at(-1),
+  const status = !readEpisode ? 'summary-only' : legacy ? 'legacy-insufficient-provenance' :
+    checked ? 'episodes-verified' : 'no-included-episodes';
+  return validateReport({schema: REPORT_SCHEMA, reality: 'no-claim', physics: first.physics, speed: first.speed,
+    plan: {...first.plan, path: reports.map(r => r.plan.path).sort()[0]},
+    verification: {status, checked, verified: legacy ? 0 : checked, ...(legacy && {limitation: 'missing replication and capture inputs'})},
+    runner: {...batches[0], started: starts.sort()[0], finished: ends.sort().at(-1),
     hazards: plan.hazards.filter(h => pairs.some(p => p.hazard === h)), first_seed: Math.min(...pairs.map(p => p.seed)),
-    pairs: new Set(pairs.map(p => p.seed)).size, batches: reports.map(r => r.runner)},
+    pairs: new Set(pairs.map(p => p.seed)).size, batches},
   pairs, exclusions, summary, falsifier: falsifier(summary, plan)});
 }
 
@@ -365,24 +527,38 @@ export function factorEffect(defaultReport, levelReport, metrics = Object.keys(M
 
 function check(condition, message) { if (!condition) throw new Error('Invalid study report: ' + message); }
 /** The report schema. The study refuses to write a report this rejects. */
-export function validateReport(report) {
+export function validateReport(report, readEpisode) {
   check(report?.schema === REPORT_SCHEMA, 'schema');
   check(report.reality === 'no-claim', 'reality must be no-claim');
   check(typeof report.speed === 'string' && report.speed.length > 0, 'speed provenance');
   check(/^[a-f0-9]{64}$/.test(report.plan?.sha256) && report.plan.sha256 === planSha256(report.plan.plan), 'plan hash');
   validatePlan(report.plan.plan);
-  check(typeof report.physics?.backend === 'string' && typeof report.physics.peers === 'string' &&
-    report.physics.name === report.plan.plan.physics, 'physics backend, as the plan names it');
   check(Array.isArray(report.pairs) && Array.isArray(report.exclusions), 'pairs and exclusions');
   const plan = report.plan.plan, metrics = planMetrics(plan);
   const seen = new Set(), exclusions = new Map();
   check(report.pairs.length > 0, 'empty report');
+  const first = firstArm(report), {runner} = report;
+  same(report.physics, physicsSection(plan.physics, plan.robot), first + ' physics backend/physics');
+  if (runner || readEpisode) {
+    validateRunner(runner, plan, first);
+    same(report.speed, speedProvenance(runner.params), first + ' speed');
+    if (runner.batches) {
+      same(runner.hazards, plan.hazards.filter(h => report.pairs.some(p => p.hazard === h)), first + ' runner.hazards');
+      same(runner.first_seed, Math.min(...report.pairs.map(p => p.seed)), first + ' runner.first_seed');
+      same(runner.pairs, new Set(report.pairs.map(p => p.seed)).size, first + ' runner.pairs');
+    }
+  }
+  const batches = runner && leaves(runner);
   for (const row of report.pairs) {
     const key = row.hazard + '/' + row.seed;
     check(Number.isInteger(row.seed) && row.seed >= plan.seeds.first && row.seed < plan.seeds.first + plan.seeds.pairs &&
       plan.hazards.includes(row.hazard), 'unregistered pair ' + key);
     check(!seen.has(key), 'duplicate pair ' + key);
     seen.add(key);
+    if (batches) {
+      check(batches.some(b => b.hazards.includes(row.hazard) && row.seed >= b.first_seed &&
+        row.seed < b.first_seed + b.pairs && row.index === row.seed - b.first_seed), key + ' runner seed/index');
+    }
     if (row.status === 'excluded') {
       check(typeof row.reason === 'string' && row.reason.startsWith('Excluded patrol seed ' + row.seed + ': ') &&
         /^Excluded patrol seed \d+: \S+ obstructed at tick zero$/.test(row.reason) && !row.arms && !row.differences,
@@ -391,26 +567,30 @@ export function validateReport(report) {
       continue;
     }
     check(row.status === 'included', 'pair status');
+    same(Object.keys(row.arms ?? {}).sort(), [...plan.arms].sort(), key + ' arms');
     const shas = new Set();
     for (const arm of plan.arms) {
-      const a = row.arms?.[arm];
-      check(a && typeof a.firstClipSha256 === 'string' && /^[a-f0-9]{64}$/.test(a.firstClipSha256) &&
-        typeof a.digest === 'string' && /^[a-f0-9]{64}$/.test(a.digest), arm + ' clip and digest');
-      check(a.seed === row.seed, arm + ' seed');
-      check(canonical(a.initial) === canonical(row.arms.observe?.initial), arm + ' initial state');
+      const a = row.arms[arm], id = key + '/' + arm;
+      check(a && hash(a.firstClipSha256) && hash(a.digest), id + ' firstClipSha256/digest');
+      check(a.seed === row.seed, id + ' seed');
+      same(a.initial, row.arms.observe?.initial, id + ' initial');
       if (a.initial) {
         const world = a.initial.patrol_world;
         const hazard = row.hazard === 'door' ? world?.door : row.hazard;
         check(world?.seed === row.seed && hazard &&
-          canonical(world.active_hazards) === canonical(hazard === 'none' ? [] : [hazard]), arm + ' patrol world');
+          canonical(world.active_hazards) === canonical(hazard === 'none' ? [] : [hazard]), id + ' patrol world');
       }
-      check(a.policy === undefined || a.policy === arm, arm + ' policy');
-      check(a.predictions === undefined || a.predictions?.[0]?.clipSha256 === a.firstClipSha256, arm + ' first prediction');
-      for (const m of metrics) check(a.metrics?.[m] === null || finite(a.metrics?.[m]), arm + ' metric ' + m);
+      check(a.policy === arm || (!runner?.replication && a.policy === undefined), id + ' policy');
+      if (a.predictions !== undefined || runner?.replication) checkPredictions(a, plan, id);
+      for (const m of metrics) check(a.metrics?.[m] === null || finite(a.metrics?.[m]), id + ' metric ' + m);
+      if (readEpisode) verifyEpisode(readEpisode(row, arm), row, arm, plan, runner);
+      if (runner?.replication) {
+        same(a.binding_sha256, binding(captureIdentity(plan, runner), row.hazard, a), id + ' binding_sha256');
+      } else check(a.binding_sha256 === undefined, id + ' missing runner.replication');
       shas.add(a.firstClipSha256);
     }
     check(shas.size === 1, 'every arm sees the same first clip');
-    check(canonical(row.differences) === canonical(pairRow(row, plan).differences), 'inconsistent contrasts for ' + key);
+    same(row.differences, pairRow(row, plan).differences, key + '/' + plan.contrasts[0][0] + ' differences');
   }
   for (const e of report.exclusions) {
     const key = e.hazard + '/' + e.seed, row = exclusions.get(key);

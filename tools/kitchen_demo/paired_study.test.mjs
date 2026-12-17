@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import test from 'node:test';
-import {bootstrapMeanCI, canonical, physicsSection, speedProvenance, episodeDigest, episodeMetrics, falsifier, mergeReports, pairRow, planSha256, REPORT_SCHEMA,
-  rng, signTest, summarize, validateBatch, validatePlan, validateReport, verifyEpisode} from './paired_study.mjs';
+import {fileURLToPath} from 'node:url';
+import {armSummary, bootstrapMeanCI, canonical, captureIdentity, physicsSection, PLANAR_ENGINE, speedProvenance,
+  episodeDigest, episodeMetrics, falsifier, mergeReports, pairRow, planSha256, REPORT_SCHEMA, rng, signTest,
+  studyInputs, summarize, validateBatch, validatePlan, validateReport, verifyEpisode} from './paired_study.mjs';
 
 const plan = JSON.parse(await readFile(new URL('./paired_study_plan.json', import.meta.url), 'utf8'));
 
@@ -92,27 +98,187 @@ test('an episode digest ignores the wall clock and latency but nothing physical'
   assert.notEqual(episodeDigest({...episode, predictions: [{frame: 16, risk: 0.1000001, latencyMs: 40}]}), episodeDigest(episode));
 });
 
+function captureBatch(seed = 1, physics = 'planar', replication = 'study-A', page = 'c') {
+  const protocol = {...plan, physics, horizon: {...plan.horizon, windows: 2},
+    statistics: {...plan.statistics, bootstrap: {...plan.statistics.bootstrap, resamples: 1000}}};
+  const runner = {url: 'http://localhost/kitchen/', page_sha256: page.repeat(64), robot: plan.robot, params: {}, factor: null,
+    inputs: studyInputs(physics, {}), replication, started: '2026-01-02T00:00:00Z', finished: '2026-01-02T01:00:00Z',
+    hazards: ['none'], first_seed: seed, pairs: 1};
+  const robot = 'optimus-01', world = physics === 'world', episodes = {}, arms = {};
+  for (const policy of protocol.arms) {
+    const exposures = Array.from({length: 33}, (_, i) => {
+      const modelFrame = i - i % 16;
+      return exposure(i, {modelFrame, appliedFrame: policy === 'observe' ? 0 : modelFrame});
+    });
+    const predictions = [16, 32].map(frame => ({frame, robot, generation: 1, model: 'badas3-webgpu', speedSource: 'sensor',
+      speed: .8, captureS: (frame - 1) / 8, mode: 2, controlSteps: 64, dtS: .1, risk: .1, riskLogit: Math.log(1 / 9),
+      exposureTick: (frame - 1) * 4, trajectoryAdeM: .25, clipSha256: (frame === 16 ? 'f' : 'a').repeat(64), latencyMs: 9}));
+    const ticks = Array.from({length: 128}, (_, i) => {
+      const peakN = i === 59 ? 32 : i === 60 ? 16 : 0;
+      return {tick: i + 1, id: robot, peakN, impulseNs: peakN / 32, with: null, link: null,
+        ...(world ? {build: 1, generation: 1, substepS: .004, clearanceM: .5} : {dtS: 1 / 32})};
+    });
+    const ep = {hazard: 'none', seed, policy, physics, capture: captureIdentity(protocol, runner), params: {},
+      robot, archetype: 'optimus', generation: 1, physicsBackend: PLANAR_ENGINE, worldStanding: world,
+      renderer: 'WebGPU-backed', rendererRoute: 'webgl', firstClipSha256: predictions[0].clipSha256,
+      initial: {tick: 0, timeS: 0, x: 0, y: 0, yaw: 0, goal: 'g', goalXY: [10, 0], engine: PLANAR_ENGINE, hazards: {},
+        roster: [robot], patrol_world: {seed, active_hazards: [], family_sha256: 'b'.repeat(64)}},
+      applied: policy === 'observe' ? [] : [16, 32], fall: null, samples: 33, simS: 4, wallS: 10, loadS: 1,
+      exposures, ticks, predictions};
+    ep.metrics = episodeMetrics({...ep, fromFrame: 16, contactSource: world ? 'world-bumper-per-tick' : 'planar-pgs-pre-acceptance'});
+    ep.digest = episodeDigest(ep);
+    episodes[policy] = structuredClone(ep);
+    arms[policy] = structuredClone(armSummary(ep));
+  }
+  const pairs = [pairRow({hazard: 'none', seed, index: 0, arms}, protocol)], summary = summarize(pairs, protocol);
+  const report = {schema: REPORT_SCHEMA, reality: 'no-claim', speed: 'ground truth', physics: physicsSection(physics, plan.robot),
+    plan: {path: 'plan.json', sha256: planSha256(protocol), plan: protocol}, runner, pairs, exclusions: [], summary,
+    falsifier: falsifier(summary, protocol)};
+  return {report, episodes};
+}
+
 test('offline scoring checks episode identity, tick history and the reported arm against the policy window', () => {
-  const ep = {hazard: 'none', seed: 1, policy: 'apply', physics: 'planar', firstClipSha256: 'f'.repeat(64),
-    exposures: Array.from({length: 17}, (_, i) => exposure(i)),
-    ticks: [{tick: 60, peakN: 50, impulseNs: 1}, {tick: 61, peakN: 20, impulseNs: .5}],
-    predictions: [{frame: 16, risk: .1, clipSha256: 'f'.repeat(64), latencyMs: 9}]};
-  ep.metrics = episodeMetrics({...ep, fromFrame: 16, contactSource: 'planar-pgs-pre-acceptance'});
-  ep.digest = episodeDigest(ep);
-  const row = {hazard: 'none', seed: 1, arms: {apply: {digest: ep.digest, firstClipSha256: ep.firstClipSha256,
-    metrics: {...ep.metrics}}}};
+  const {report, episodes: {apply: ep}} = captureBatch(), row = report.pairs[0];
+  const verify = e => verifyEpisode(e, row, 'apply', report.plan.plan, report.runner);
   ep.predictions[0].latencyMs += 80;
-  verifyEpisode(ep, row, 'apply', plan);
+  ep.exposures[1].wallMs += 9;
+  row.arms.apply.wallS += 10;
+  row.arms.apply.loadS += 5;
+  verify(ep);
   assert.equal(row.arms.apply.metrics.contact_impulse_ns, .5);
-  assert.throws(() => verifyEpisode({...ep, seed: 2}, row, 'apply', plan), /wrong episode/);
-  assert.throws(() => verifyEpisode({...ep, firstClipSha256: 'a'.repeat(64)}, row, 'apply', plan), /first clip/);
-  assert.throws(() => verifyEpisode({...ep, ticks: []}, row, 'apply', plan), /digest/);
+  assert.throws(() => verify({...ep, seed: 2}), /wrong episode/);
+  assert.throws(() => verify({...ep, firstClipSha256: 'a'.repeat(64)}), /first clip/);
+  assert.throws(() => verify({...ep, ticks: []}), /digest/);
   row.arms.apply.metrics.contact_impulse_ns = 0;
-  assert.throws(() => verifyEpisode(ep, row, 'apply', plan), /episode metrics/);
+  assert.throws(() => verify(ep), /episode metrics/);
   // Even a consistent hash of an incorrect metric must fail the independent calculation.
   ep.metrics.contact_impulse_ns = 0;
   row.arms.apply.digest = ep.digest = episodeDigest(ep);
-  assert.throws(() => verifyEpisode(ep, row, 'apply', plan), /episode metrics/);
+  assert.throws(() => verify(ep), /episode metrics/);
+});
+
+const changedArm = [
+  ['risk', a => a.predictions[0].risk = .999],
+  ['predictions.length', a => a.predictions.pop()],
+  ['predictions.length', a => a.predictions.push(a.predictions[0])],
+  ['mode', a => a.predictions[1].mode = 1],
+  ['speed', a => a.predictions[1].speed += .1],
+  ['clipSha256', a => a.predictions[1].clipSha256 = 'b'.repeat(64)],
+  ['exposureTick', a => a.predictions[1].exposureTick++],
+  ['applied', a => a.applied = []],
+  ['applied', a => a.applied.reverse()],
+  ['policy', a => a.policy = 'observe'],
+  ['samples', a => a.samples--],
+  ['simS', a => a.simS++],
+  ['initial', a => a.initial.x = 2],
+  ['fall', a => a.fall = {tick: 2, id: 'optimus-01', in_horizon: true}],
+  ['risk', a => a.predictions[1].risk = NaN],
+  ['riskLogit', a => a.predictions[1].riskLogit = undefined],
+];
+
+for (const physics of ['planar', 'world']) {
+  test(physics + ' verification rejects a single changed arm field with the original digest', () => {
+    const {report, episodes} = captureBatch(1, physics);
+    const read = (_, policy) => episodes[policy];
+    assert.equal(mergeReports([report], read).verification.verified, 3);
+    for (const [field, change] of changedArm) {
+      const bad = structuredClone(report);
+      change(bad.pairs[0].arms.apply);
+      assert.throws(() => mergeReports([bad], read),
+        error => error.message.includes('none/1/apply') && error.message.includes(field), String(change));
+    }
+    const bad = structuredClone(report);
+    bad.pairs[0].arms.apply = bad.pairs[0].arms.observe;
+    assert.throws(() => mergeReports([bad], read), /none\/1\/apply policy/);
+    for (const change of [
+      e => e.robot = 'wrong-robot', e => e.archetype = 'other', e => e.physicsBackend = 'other',
+      e => e.rendererRoute = 'other', e => e.renderer = 'other', e => e.worldStanding = !e.worldStanding,
+      e => e.params.speed_bias = '0.1', e => e.capture.inputs.worldAcceptance = 'other',
+      e => e.capture.inputs.speedBias = .1, e => e.capture.inputs.checkpointSha256 = '0'.repeat(64),
+      e => e.capture.page_sha256 = 'a'.repeat(64), e => e.capture.plan_sha256 = 'b'.repeat(64),
+      e => e.capture.factor = {}, e => e.capture.replication = 'restart', e => e.capture = undefined,
+      e => e.ticks[2].peakN = NaN, e => e.ticks[10].tick--, e => e.ticks.pop(),
+      e => e.exposures[1].frame++, e => e.exposures[1].xM = null, e => e.exposures.splice(5, 1),
+      e => e.exposures[16].appliedFrame = 0, e => e.predictions[0].speed += .1,
+    ]) {
+      const ep = structuredClone(episodes.apply);
+      change(ep);
+      // A fresh digest and a matching summary cannot legitimize a broken protocol.
+      ep.digest = episodeDigest(ep);
+      const row = {hazard: 'none', seed: 1, arms: {apply: armSummary(ep)}};
+      assert.throws(() => verifyEpisode(ep, row, 'apply', report.plan.plan, report.runner), /none\/1\/apply/, String(change));
+    }
+  });
+}
+
+test('disjoint splits bind one predeclared attempt independent of order and recheck nested runners', () => {
+  const a = captureBatch(1), b = captureBatch(2);
+  const read = (row, policy) => (row.seed === 1 ? a : b).episodes[policy];
+  const joined = mergeReports([a.report, b.report], read);
+  assert.deepEqual(joined, mergeReports([b.report, a.report], read));
+  assert.equal(joined.runner.batches.length, 2);
+  assert.deepEqual(joined.verification, {status: 'episodes-verified', checked: 6, verified: 6});
+  assert.deepEqual(mergeReports([joined]).verification, {status: 'summary-only', checked: 0, verified: 0});
+  assert.throws(() => mergeReports([a.report, captureBatch(2, 'planar', 'study-B').report]), /replication/);
+  assert.throws(() => mergeReports([a.report, captureBatch(2, 'planar', 'study-A', 'd').report]), /page_sha256/);
+  for (const change of [
+    r => r.physics.backend = 'other', r => r.physics.focal_acceptance = 'off', r => r.runner.robot = 'other',
+    r => r.runner.replication = 'patched', r => r.runner.inputs = undefined, r => r.runner.page_sha256 = undefined,
+    r => r.runner.inputs.checkpointSha256 = '0'.repeat(64), r => r.runner.params.speed_bias = '0.1',
+    r => r.runner.factor = {}, r => r.speed = 'odometry estimate',
+    r => r.pairs[0].arms.apply.predictions[0].risk = .999,
+  ]) {
+    const bad = structuredClone(b.report);
+    change(bad);
+    assert.throws(() => mergeReports([a.report, bad]), /none\/2\//, String(change));
+  }
+  joined.runner.batches[1].replication = 'restart';
+  assert.throws(() => mergeReports([joined], read), /batches\[1\].replication/);
+});
+
+test('merge CLI checks each raw file before publishing and diagnoses the first changed field', {timeout: 45000}, () => {
+  const root = mkdtempSync(join(tmpdir(), 'paired-study-'));
+  const cli = fileURLToPath(new URL('./evaluate_camera_policy.mjs', import.meta.url));
+  const batches = [captureBatch(1), captureBatch(2)];
+  const run = (name, change, expected) => {
+    const dir = mkdtempSync(join(root, name + '-')), out = join(dir, 'result.json');
+    const data = structuredClone(batches), args = [cli, '--episodes', dir, '--out', out];
+    change(data[0]);
+    for (const {report, episodes} of data) {
+      const seed = report.pairs[0].seed, path = join(dir, 'batch-' + seed + '.json');
+      writeFileSync(path, JSON.stringify(report), {flag: 'wx'});
+      args.push('--merge', path);
+      for (const [policy, ep] of Object.entries(episodes)) {
+        writeFileSync(join(dir, 'none-s' + seed + '-' + policy + '.json'), JSON.stringify(ep), {flag: 'wx'});
+      }
+    }
+    const result = spawnSync(process.execPath, args, {encoding: 'utf8', timeout: 5000});
+    assert.ifError(result.error);
+    if (expected) {
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, expected);
+      assert.doesNotMatch(result.stderr, /episodes-verified/);
+      assert.equal(result.stdout, '');
+      assert(!existsSync(out) && !existsSync(out + '.partial'));
+    } else {
+      assert.equal(result.status, 0, result.stderr);
+      const merged = JSON.parse(readFileSync(out, 'utf8'));
+      assert.deepEqual(merged.verification, {status: 'episodes-verified', checked: 6, verified: 6});
+      assert.deepEqual(merged.pairs, batches.map(b => b.report.pairs[0]));
+      assert.equal(JSON.parse(result.stdout).plan_sha256, merged.plan.sha256);
+      assert.equal(JSON.parse(result.stderr).page_sha256, merged.runner.page_sha256);
+    }
+  };
+  run('original', () => {});
+  run('timing', b => b.episodes.apply.predictions[0].latencyMs++);
+  run('risk', b => b.report.pairs[0].arms.apply.predictions[0].risk = .999, /none\/1\/apply.*predictions\[0\].risk/);
+  run('applied', b => b.report.pairs[0].arms.apply.applied = [], /none\/1\/apply.*applied/);
+  run('robot', b => b.report.runner.robot = 'wrong-robot', /none\/1\/observe.*runner.robot/);
+  run('backend', b => b.report.physics.backend = 'wrong-engine', /none\/1\/observe.*physics.backend/);
+  run('raw', b => b.episodes.apply.exposures[2].xM += .001, /none\/1\/apply.*digest/);
+  run('clip', b => b.report.pairs[0].arms.apply.firstClipSha256 = '0'.repeat(64), /none\/1\/apply.*firstClipSha256/);
+  run('contrast', b => b.report.pairs[0].differences.apply_minus_observe.min_clearance_m = 1, /none\/1\/apply.*min_clearance_m/);
+  run('replication', b => b.episodes.apply.capture.replication = 'restart', /none\/1\/apply.*capture.replication/);
 });
 
 function armResult(seed, metrics) {
@@ -210,7 +376,7 @@ test('the falsifier reports no detectable effect only when every sized interval 
 });
 
 test('batches of one study merge into the report a single run would give', () => {
-  const whole = syntheticReport(10, 0.02), runner = {url: 'u', page_sha256: 'p', robot: 'optimus', params: {}, factor: null,
+  const whole = syntheticReport(10, 0.02), runner = {url: 'u', page_sha256: 'c'.repeat(64), robot: 'optimus', params: {}, factor: null,
     started: '2026-01-02T00:00:00Z', finished: '2026-01-02T01:00:00Z', hazards: ['none'], first_seed: 1, pairs: 11};
   const batch = (pairs, exclusions, over = {}) => {
     const summary = summarize(pairs, plan);
@@ -218,6 +384,8 @@ test('batches of one study merge into the report a single run would give', () =>
   };
   const a = batch(whole.pairs.slice(0, 4), []), b = batch(whole.pairs.slice(4), whole.exclusions, {started: '2026-01-01T00:00:00Z'});
   const merged = mergeReports([b, a]);
+  assert.equal(merged.verification.status, 'summary-only');
+  assert.match(merged.verification.limitation, /missing replication/);
   assert.deepEqual(merged.pairs.map(p => p.seed), whole.pairs.map(p => p.seed));
   assert.deepEqual(merged.summary, whole.summary);
   assert.deepEqual(merged.falsifier, whole.falsifier);
@@ -225,8 +393,8 @@ test('batches of one study merge into the report a single run would give', () =>
   assert.equal(merged.runner.started, '2026-01-01T00:00:00Z');
   assert.equal(merged.runner.batches.length, 2);
   assert.throws(() => mergeReports([a, a]), /appears in two batches/);
-  for (const over of [{page_sha256: 'q'}, {params: {speed_bias: '0.1'}}, {robot: 'unitree-g1'}]) {
-    assert.throws(() => mergeReports([a, batch(whole.pairs.slice(4), whole.exclusions, over)]), /share the page build/);
+  for (const over of [{page_sha256: 'd'.repeat(64)}, {params: {speed_bias: '0.1'}}, {robot: 'unitree-g1'}]) {
+    assert.throws(() => mergeReports([a, batch(whole.pairs.slice(4), whole.exclusions, over)]), /page build|runner.params|runner.robot/);
   }
 });
 

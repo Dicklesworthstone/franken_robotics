@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
-import {falsifier, pairRow, physicsSection, planSha256, REPORT_SCHEMA, summarize, validatePlan, validateReport} from './paired_study.mjs';
+import {falsifier, pairRow, physicsSection, planSha256, REPORT_SCHEMA, speedProvenance, summarize,
+  validatePlan, validateReport} from './paired_study.mjs';
 import {matchesBase, sweep} from './paired_study_sweep.mjs';
 
 const base = JSON.parse(await readFile(new URL('./paired_study_plan.json', import.meta.url), 'utf8'));
@@ -15,9 +16,11 @@ function report(thePlan, seeds, arms, shift, factor) {
   const rows = seeds.map((seed, index) => pairRow({hazard: 'none', seed, index, arms: Object.fromEntries(arms.map(arm =>
     [arm, {seed, firstClipSha256: 'a'.repeat(64), digest: digest(seed, arm, shift), metrics: metrics(seed, shift)}]))}, thePlan));
   const summary = summarize(rows, thePlan);
-  return validateReport({schema: REPORT_SCHEMA, reality: 'no-claim', speed: 'ground truth',
+  return validateReport({schema: REPORT_SCHEMA, reality: 'no-claim', speed: speedProvenance(factor?.params ?? {}),
     physics: physicsSection('planar', 'optimus'), plan: {path: 'p', sha256: planSha256(thePlan), plan: thePlan},
-    runner: {params: factor?.params ?? {}, factor}, pairs: rows, exclusions: [], summary, falsifier: falsifier(summary, thePlan)});
+    runner: {params: factor?.params ?? {}, factor: factor ?? null, page_sha256: 'a'.repeat(64), robot: thePlan.robot,
+      first_seed: seeds[0], pairs: seeds.length, hazards: ['none']},
+    pairs: rows, exclusions: [], summary, falsifier: falsifier(summary, thePlan)});
 }
 
 test('the sweep plan pre-registers the bead\'s factor grid, its levels and the base horizon', () => {
@@ -47,6 +50,22 @@ test('a factor level is scored seed by seed against its default, and the default
   const noisy = report(plan, [7, 8, 9], plan.arms, .05,
     {name: 'speed', level: 'noise-0.1-bias+10pct', params: plan.factors.speed.levels['noise-0.1-bias+10pct']});
   const result = sweep(baseReport, [off], [noisy]);
+  assert.equal(result.verification.status, 'summary-only');
+  for (const mutate of [
+    r => r.runner.factor.level = 'off',
+    r => r.runner.params = {},
+    r => r.speed = 'ground truth',
+    r => r.runner.page_sha256 = 'b'.repeat(64),
+    r => r.physics.backend = 'other',
+    r => r.pairs[0].arms.apply.predictions = [],
+    r => r.pairs[0].arms.observe.metrics.min_clearance_m = 123,
+  ]) {
+    const altered = structuredClone(noisy);
+    mutate(altered);
+    assert.throws(() => sweep(baseReport, [off], [altered]), /Invalid study report|page_sha256/, String(mutate));
+  }
+  const partial = report(plan, [7, 8], plan.arms, .05, noisy.runner.factor);
+  assert.throws(() => sweep(baseReport, [off], [partial]), /seed addresses/);
   assert.equal(result.default_matches_base[0].compared, 6);
   assert.equal(result.default_matches_base[0].identical, true);
   const [level] = result.levels;
@@ -63,6 +82,7 @@ test('a factor level is scored seed by seed against its default, and the default
   // A default that does not repeat the base study is reported, not hidden.
   const drifted = report(plan, [7, 8, 9], plan.arms, 1e-9, {name: 'speed', level: 'off', params: {}});
   assert.equal(matchesBase(baseReport, drifted).identical, false);
+  assert.throws(() => sweep(baseReport, [drifted], [noisy]), /repeat the base study/);
   // A level with no effect at all satisfies the falsifier.
   const same = report(plan, [7, 8, 9], plan.arms, 0, {name: 'appearance', level: 'dim-warm', params: plan.factors.appearance.levels['dim-warm']});
   const authored = report(plan, [7, 8, 9], plan.arms, 0, {name: 'appearance', level: 'authored', params: {}});

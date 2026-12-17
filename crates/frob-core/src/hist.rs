@@ -376,10 +376,12 @@ impl Hist14 {
         }
     }
 
-    /// Construct a `Hist14` from an explicit bin-count map, validating bin indices `< 16_384`
-    /// and dropping zero-count entries.
+    /// Construct a `Hist14` from an explicit bin-count map, validating bin indices `< 16_384`,
+    /// ensuring finite, non-finite, and total counts fit in `u64`, and dropping zero-count entries.
     pub fn from_bins(bins: BTreeMap<u16, u64>) -> Result<Self, HistParseError> {
         let mut counts = BTreeMap::new();
+        let mut finite_sum = 0u64;
+        let mut non_finite_sum = 0u64;
         for (bin, count) in bins {
             if usize::from(bin) >= HIST14_BIN_COUNT {
                 return Err(HistParseError::Invalid(format!(
@@ -387,9 +389,21 @@ impl Hist14 {
                 )));
             }
             if count > 0 {
+                if bin14_is_finite(bin) {
+                    finite_sum = finite_sum.checked_add(count).ok_or_else(|| {
+                        HistParseError::Invalid("finite bin counts overflow u64".to_owned())
+                    })?;
+                } else {
+                    non_finite_sum = non_finite_sum.checked_add(count).ok_or_else(|| {
+                        HistParseError::Invalid("non-finite bin counts overflow u64".to_owned())
+                    })?;
+                }
                 counts.insert(bin, count);
             }
         }
+        finite_sum
+            .checked_add(non_finite_sum)
+            .ok_or_else(|| HistParseError::Invalid("total bin counts overflow u64".to_owned()))?;
         Ok(Self { counts })
     }
 
@@ -570,6 +584,8 @@ impl Hist14 {
         let mut seen_n = false;
         let mut seen_non_finite = false;
         let mut counts = BTreeMap::new();
+        let mut actual_n = 0u64;
+        let mut actual_non_finite = 0u64;
         let mut declared_n = 0u64;
         let mut declared_non_finite = 0u64;
 
@@ -623,6 +639,18 @@ impl Hist14 {
                                 "sparse `bins` must not include zero count at index {idx}"
                             )));
                         }
+                        if bin14_is_finite(idx) {
+                            actual_n = actual_n.checked_add(count).ok_or_else(|| {
+                                HistParseError::Invalid("finite bin counts overflow u64".to_owned())
+                            })?;
+                        } else {
+                            actual_non_finite =
+                                actual_non_finite.checked_add(count).ok_or_else(|| {
+                                    HistParseError::Invalid(
+                                        "non-finite bin counts overflow u64".to_owned(),
+                                    )
+                                })?;
+                        }
                         counts.insert(idx, count);
                     }
                 }
@@ -654,9 +682,9 @@ impl Hist14 {
             ));
         }
 
-        let hist = Self { counts };
-        let actual_n = hist.finite_count();
-        let actual_non_finite = hist.non_finite_count();
+        actual_n
+            .checked_add(actual_non_finite)
+            .ok_or_else(|| HistParseError::Invalid("total bin counts overflow u64".to_owned()))?;
         if declared_n != actual_n {
             return Err(HistParseError::Invalid(format!(
                 "`n` mismatch: declared {declared_n}, finite bin sum is {actual_n}"
@@ -667,7 +695,7 @@ impl Hist14 {
                 "`non_finite` mismatch: declared {declared_non_finite}, non-finite bin sum is {actual_non_finite}"
             )));
         }
-        Ok(hist)
+        Ok(Self { counts })
     }
 }
 
@@ -771,6 +799,9 @@ fn is_exact_decimal_str(s: &str) -> bool {
 }
 
 fn is_signed_int_str(s: &str) -> bool {
+    if s == "-0" {
+        return false;
+    }
     let rest = s.strip_prefix('-').unwrap_or(s);
     if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
         return false;
@@ -778,19 +809,37 @@ fn is_signed_int_str(s: &str) -> bool {
     !(rest.len() > 1 && rest.starts_with('0'))
 }
 
+fn parse_pos_u64_str(s: &str) -> Option<u64> {
+    if s.is_empty() || s.starts_with('0') || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse::<u64>().ok().filter(|&v| v > 0)
+}
+
 fn is_pos_u64_str(s: &str) -> bool {
-    !s.is_empty() && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit())
+    parse_pos_u64_str(s).is_some()
+}
+
+fn parse_nonneg_u64_str(s: &str) -> Option<u64> {
+    if s == "0" {
+        Some(0)
+    } else {
+        parse_pos_u64_str(s)
+    }
 }
 
 fn is_nonneg_u64_str(s: &str) -> bool {
-    s == "0" || is_pos_u64_str(s)
+    parse_nonneg_u64_str(s).is_some()
 }
 
 fn is_pos_rational_str(s: &str) -> bool {
     let Some((num, den)) = s.split_once('/') else {
         return false;
     };
-    is_pos_u64_str(num) && is_pos_u64_str(den)
+    matches!(
+        (parse_pos_u64_str(num), parse_pos_u64_str(den)),
+        (Some(p), Some(q)) if p <= q
+    )
 }
 
 /// Validate raw JSON bytes against the two-shape `QuantileInterval` schema contract (`N35-21`).
@@ -842,36 +891,47 @@ pub fn validate_quantile_interval_json(bytes: &[u8]) -> Result<QuantileShape, St
             .get("n")
             .ok_or_else(|| "Hist14 QuantileInterval missing `n`".to_owned())?;
 
-        lower
+        let (_, lower_val) = lower
             .as_f64_lexeme()
             .map_err(|e| format!("Hist14 `lower` must be finite number: {e}"))?;
-        upper
+        let (_, upper_val) = upper
             .as_f64_lexeme()
             .map_err(|e| format!("Hist14 `upper` must be finite number: {e}"))?;
+        if lower_val > upper_val {
+            return Err(format!(
+                "Hist14 interval inverted: `lower` {lower_val} > `upper` {upper_val}"
+            ));
+        }
         let bin_i = bin
             .as_int53()
             .map_err(|e| format!("Hist14 `bin` must be integer: {e}"))?;
-        if !(0..HIST14_BIN_COUNT as i64).contains(&bin_i) {
-            return Err(format!("Hist14 `bin` {bin_i} out of range 0..16384"));
+        if !(0..HIST14_BIN_COUNT as i64).contains(&bin_i) || !bin14_is_finite(bin_i as u16) {
+            return Err(format!(
+                "Hist14 `bin` {bin_i} must be a finite bin index in 0..16384"
+            ));
         }
         let rank_s = rank
             .as_str()
             .ok_or_else(|| "Hist14 `rank` must be positive decimal string".to_owned())?;
-        if !is_pos_u64_str(rank_s) {
-            return Err(format!("Hist14 `rank` invalid: `{rank_s}`"));
-        }
+        let rank_u64 = parse_pos_u64_str(rank_s)
+            .ok_or_else(|| format!("Hist14 `rank` invalid: `{rank_s}`"))?;
         let n_s = n
             .as_str()
             .ok_or_else(|| "Hist14 `n` must be positive decimal string".to_owned())?;
-        if !is_pos_u64_str(n_s) {
-            return Err(format!("Hist14 `n` invalid: `{n_s}`"));
+        let n_u64 = parse_pos_u64_str(n_s).ok_or_else(|| format!("Hist14 `n` invalid: `{n_s}`"))?;
+        if rank_u64 > n_u64 {
+            return Err(format!("Hist14 `rank` {rank_u64} exceeds `n` {n_u64}"));
         }
         if let Some(ex) = val.get("excluded_non_finite") {
             let ex_s = ex
                 .as_str()
                 .ok_or_else(|| "Hist14 `excluded_non_finite` must be decimal string".to_owned())?;
-            if !is_nonneg_u64_str(ex_s) {
-                return Err(format!("Hist14 `excluded_non_finite` invalid: `{ex_s}`"));
+            let ex_u64 = parse_nonneg_u64_str(ex_s)
+                .ok_or_else(|| format!("Hist14 `excluded_non_finite` invalid: `{ex_s}`"))?;
+            if n_u64.checked_add(ex_u64).is_none() {
+                return Err(format!(
+                    "Hist14 `n` ({n_u64}) + `excluded_non_finite` ({ex_u64}) overflows u64"
+                ));
             }
         }
         return Ok(QuantileShape::Hist14);
@@ -1496,6 +1556,85 @@ mod tests {
         assert_eq!(
             validate_quantile_interval_json(q_bytes.as_bytes()),
             Ok(QuantileShape::Hist14)
+        );
+    }
+
+    #[test]
+    fn from_canonical_and_from_bins_reject_u64_sum_overflow_without_panicking() {
+        let max_s = u64::MAX.to_string();
+        for payload in [
+            format!(r#"{{"bins":[[0,"{max_s}"],[1,"1"]],"n":"0","non_finite":"0"}}"#),
+            format!(r#"{{"bins":[[8160,"{max_s}"],[8161,"1"]],"n":"0","non_finite":"0"}}"#),
+            format!(r#"{{"bins":[[0,"{max_s}"],[8160,"1"]],"n":"{max_s}","non_finite":"1"}}"#),
+        ] {
+            let err = Hist14::from_canonical_bytes(payload.as_bytes())
+                .expect_err("u64 count sum overflow must return Err instead of panicking");
+            assert!(
+                err.to_string().contains("overflow"),
+                "expected overflow diagnostic, got: {err}"
+            );
+        }
+
+        let mut finite_ovf = std::collections::BTreeMap::new();
+        finite_ovf.insert(0u16, u64::MAX);
+        finite_ovf.insert(1u16, 1);
+        assert!(Hist14::from_bins(finite_ovf).is_err());
+
+        let mut total_ovf = std::collections::BTreeMap::new();
+        total_ovf.insert(0u16, u64::MAX);
+        total_ovf.insert(8_160u16, 1);
+        assert!(Hist14::from_bins(total_ovf).is_err());
+    }
+
+    #[test]
+    fn quantile_schema_rejects_inverted_nonfinite_overflow_and_neg_zero() {
+        // Inverted Hist14 interval.
+        assert!(
+            validate_quantile_interval_json(
+                br#"{"bin":4112,"lower":5,"n":"4","rank":"2","upper":3}"#
+            )
+            .is_err()
+        );
+        // Non-finite bin index (8160 = +inf).
+        assert!(
+            validate_quantile_interval_json(
+                br#"{"bin":8160,"lower":3,"n":"4","rank":"2","upper":4}"#
+            )
+            .is_err()
+        );
+        // rank > n.
+        assert!(
+            validate_quantile_interval_json(
+                br#"{"bin":4112,"lower":3,"n":"4","rank":"5","upper":4}"#
+            )
+            .is_err()
+        );
+        // u64 overflow in n.
+        assert!(
+            validate_quantile_interval_json(
+                br#"{"bin":4112,"lower":3,"n":"99999999999999999999999999","rank":"1","upper":4}"#
+            )
+            .is_err()
+        );
+        // n + excluded_non_finite overflow.
+        let total_ovf = format!(
+            r#"{{"bin":4112,"excluded_non_finite":"1","lower":3,"n":"{}","rank":"1","upper":4}}"#,
+            u64::MAX
+        );
+        assert!(validate_quantile_interval_json(total_ovf.as_bytes()).is_err());
+        // Channel p > 1.
+        assert!(
+            validate_quantile_interval_json(
+                br#"{"p":"3/2","rank":"1","interval":["1","2"],"bin":["1","2"],"count_in_bin":"1","exact":false,"overflow":"none"}"#
+            )
+            .is_err()
+        );
+        // Channel bin with "-0".
+        assert!(
+            validate_quantile_interval_json(
+                br#"{"p":"1/2","rank":"1","interval":["1","2"],"bin":["-0","2"],"count_in_bin":"1","exact":false,"overflow":"none"}"#
+            )
+            .is_err()
         );
     }
 }

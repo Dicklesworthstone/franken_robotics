@@ -1247,3 +1247,80 @@ origin = {{ kind = "skeleton" }}
     assert_eq!(bad_report.findings[0].kernel, "K-synthetic-quat");
     assert_eq!(bad_report.findings[0].error, "CrossWorldFootprint");
 }
+
+#[test]
+fn containment_rejects_inverted_program_footprint_and_parser_rejects_signed_hex() {
+    let classes = ShapeClassCaps::default_classes();
+    let mut m = synthetic_quat_manifest();
+    let program_id = hash_blob(b"inverted-range-program");
+    m.signature.footprint_evidence = FootprintEvidence::KirProgram(program_id);
+    let inverted_prog = ProgramFootprint {
+        program_id,
+        reads: vec![Footprint {
+            arg: "q_in".into(),
+            lanes: LaneScope::OwnWorld,
+            lo: CapExpr::constant(10),
+            hi: CapExpr::constant(5),
+        }],
+        writes: vec![Footprint {
+            arg: "q_out".into(),
+            lanes: LaneScope::OwnWorld,
+            lo: CapExpr::constant(0),
+            hi: CapExpr::row_cap(4),
+        }],
+        resources: m.signature.resources,
+    };
+    assert!(matches!(
+        m.validate_static(&classes, Some(&inverted_prog), false),
+        Err(ManifestError::LoadStoreNotContained { detail, .. }) if detail.contains("inverted")
+    ));
+
+    // Signed value_bits_hex ("+0000000080000000") must be rejected by parse_json.
+    let mut with_neutral = synthetic_quat_manifest();
+    with_neutral.signature.numerics.neutrals = vec![NeutralSpec {
+        arg: "q_out".into(),
+        consumer: ReductionConsumer::Sum,
+        value_bits: Some(u64::from((-0.0_f32).to_bits())),
+        identity_rows: false,
+    }];
+    let json = with_neutral.to_canonical_json().unwrap();
+    let signed = json
+        .as_str()
+        .replacen(r#""0000000080000000""#, r#""+000000008000000""#, 1);
+    assert_ne!(signed, json.as_str());
+    assert!(matches!(
+        KernelManifest::parse_json(signed.as_bytes()),
+        Err(ManifestError::Parse(msg)) if msg.contains("value_bits_hex")
+    ));
+
+    // DoctorKernelsReport catches registry row name mismatch even when id matches.
+    let scratch = std::env::temp_dir().join(format!(
+        "frob-doctor-name-mismatch-{}",
+        hash_blob(b"n21b-01-name-mismatch")
+            .to_hex()
+            .get(..12)
+            .unwrap_or("0")
+    ));
+    fs::create_dir_all(&scratch).expect("create scratch dir");
+    let valid = synthetic_quat_manifest();
+    fs::write(
+        scratch.join("valid.json"),
+        valid.to_canonical_json().unwrap().as_bytes(),
+    )
+    .unwrap();
+    let wrong_name_toml = format!(
+        r#"schema = "frob.kernels/1"
+[[kernel]]
+name = "K-different-name"
+manifest = "valid.json"
+id = "{}"
+origin = {{ kind = "skeleton" }}
+"#,
+        valid.id.to_hex()
+    );
+    fs::write(scratch.join("kernels.toml"), wrong_name_toml).unwrap();
+    let report = DoctorKernelsReport::check_registry_dir(&scratch);
+    assert_eq!(report.exit_code, 2);
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(report.findings[0].rule, "manifest-name");
+}

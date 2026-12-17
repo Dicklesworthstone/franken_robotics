@@ -12,6 +12,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions as FsOpenOptions, TryLockError};
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -546,10 +547,18 @@ fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
 }
 
 fn validate_sqlite_main_header(db_path: &Path) -> Result<(), LedgerRefusal> {
-    if !db_path.exists() {
-        return Ok(());
-    }
-    let bytes = fs::read(db_path).map_err(|e| {
+    let file = match File::open(db_path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            return Err(LedgerRefusal::io(
+                "sqlite.header",
+                format!("read `{}`: {e}", db_path.display()),
+            ));
+        }
+    };
+    let mut bytes = Vec::with_capacity(100);
+    file.take(100).read_to_end(&mut bytes).map_err(|e| {
         LedgerRefusal::io(
             "sqlite.header",
             format!("read `{}`: {e}", db_path.display()),
@@ -1170,5 +1179,60 @@ impl Drop for Txn<'_> {
         if !self.committed && self.ledger.inner.in_transaction() {
             let _ = self.ledger.inner.rollback();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn scratch_file(tag: &str) -> PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        let dir = std::env::temp_dir().join(format!(
+            "frob_fsim_store_header_{}_{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).expect("create scratch dir");
+        dir.join(format!("{tag}.db"))
+    }
+
+    #[test]
+    fn sqlite_header_check_reads_only_100_bytes_and_handles_edge_cases() {
+        // Missing and empty files are allowed (brand-new DB).
+        let missing = scratch_file("missing");
+        validate_sqlite_main_header(&missing).expect("missing file allowed");
+
+        let empty = scratch_file("empty");
+        File::create(&empty).expect("create empty");
+        validate_sqlite_main_header(&empty).expect("empty file allowed");
+
+        // Truncated (< 100 bytes) refused.
+        let truncated = scratch_file("truncated");
+        fs::write(&truncated, &SQLITE_HEADER_MAGIC[..]).expect("write truncated");
+        assert!(validate_sqlite_main_header(&truncated).is_err());
+
+        // Bad magic refused.
+        let bad_magic = scratch_file("bad_magic");
+        fs::write(&bad_magic, [0u8; 100]).expect("write bad magic");
+        assert!(validate_sqlite_main_header(&bad_magic).is_err());
+
+        // Valid 100-byte header with 4096-byte page size passes even on a sparse 128 MiB file.
+        let large = scratch_file("large_sparse");
+        let mut header = [0u8; 100];
+        header[0..16].copy_from_slice(SQLITE_HEADER_MAGIC);
+        header[16..18].copy_from_slice(&4096u16.to_be_bytes());
+        let mut f = File::create(&large).expect("create large sparse");
+        f.write_all(&header).expect("write header");
+        f.set_len(128 * 1024 * 1024).expect("set sparse len");
+        validate_sqlite_main_header(&large).expect("valid header passes without full-file read");
+
+        // Invalid page size (e.g. 500) refused.
+        let bad_ps = scratch_file("bad_ps");
+        header[16..18].copy_from_slice(&500u16.to_be_bytes());
+        fs::write(&bad_ps, header).expect("write bad page size");
+        assert!(validate_sqlite_main_header(&bad_ps).is_err());
     }
 }

@@ -1354,10 +1354,16 @@ impl KernelManifest {
             )?;
             let value_bits = match &req_field(&neo, "value_bits_hex", "neutral")?.value {
                 Json::Null => None,
-                Json::Str(hex) => Some(
-                    u64::from_str_radix(hex, 16)
-                        .map_err(|_| ManifestError::Parse(format!("bad value_bits_hex `{hex}`")))?,
-                ),
+                Json::Str(hex) => {
+                    if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(ManifestError::Parse(format!("bad value_bits_hex `{hex}`")));
+                    }
+                    Some(
+                        u64::from_str_radix(hex, 16).map_err(|_| {
+                            ManifestError::Parse(format!("bad value_bits_hex `{hex}`"))
+                        })?,
+                    )
+                }
                 _ => {
                     return Err(ManifestError::Parse(
                         "value_bits_hex must be null or hex string".into(),
@@ -2005,6 +2011,16 @@ fn check_containment(
                     arg: p.arg.clone(),
                     detail: format!("{dir} hi overflow on class `{}`", class.name),
                 })?;
+        if p_lo > p_hi {
+            return Err(ManifestError::LoadStoreNotContained {
+                kernel: kernel.to_owned(),
+                arg: p.arg.clone(),
+                detail: format!(
+                    "program {dir} [{p_lo}, {p_hi}) on class `{}` is inverted (lo > hi)",
+                    class.name
+                ),
+            });
+        }
         if p_lo == p_hi {
             continue;
         }
@@ -2320,6 +2336,18 @@ impl DoctorKernelsReport {
                     rule: "manifest-id".into(),
                     error: "Registry".into(),
                     detail: format!("row id {} != manifest id {}", row.id, manifest.id),
+                });
+                continue;
+            }
+            if manifest.name != row.name {
+                findings.push(DoctorKernelFinding {
+                    kernel: row.name.clone(),
+                    rule: "manifest-name".into(),
+                    error: "Registry".into(),
+                    detail: format!(
+                        "row name `{}` != manifest name `{}`",
+                        row.name, manifest.name
+                    ),
                 });
                 continue;
             }

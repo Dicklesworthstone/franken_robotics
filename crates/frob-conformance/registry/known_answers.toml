@@ -4312,6 +4312,816 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-293"
+section = "§15.5"
+owner = "GATE-SINEW-08"
+fixture = "sinew-phs-motor"
+same_as = ""
+case = "Brushed or q-axis motor in port-Hamiltonian form: x = (φ, p), H = φ²/(2L) + p²/(2J_r), J = [[0, −k], [k, 0]], R = diag(R_w, b), u = (v, −τ_load)"
+truth = { kind = "text", value = "L·di/dt = v − R_w·i − k·ω; J_r·dω/dt = k·i − b·ω − τ_load; Ḣ = v·i − τ_load·ω − R_w·i² − b·ω²" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "(set: N15a-05) Gyrator mutant with τ = k·i and e = 0.9·k·ω, creating 10% of converted power and breaking the skew structure and Ḣ identity (plant N15a-05:mutant-gyrator-unequal-moduli, GATE-SINEW-08)", nc = [] }
+derivation = "docs/derivations/sinew-phs-motor.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-294"
+section = "§15.5 (INV-SINEW-01, INV-SINEW-03, GATE-SINEW-08)"
+owner = "INV-SINEW-01"
+fixture = "sinew-passivity"
+same_as = ""
+case = "Passivity and second law over 10⁶ random operating points in all four quadrants (INV-SINEW-01, -03)"
+truth = { kind = "text", value = "Every loss nonnegative; entropy production P_loss/T_w + G·(T_w − T_amb)²/(T_w·T_amb) nonnegative each step; every catalog card passes `actuator.check`" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "The single-multiplier gear fixture, which must refuse (plant BD-074:mutant-gear-single-eta, GATE-SINEW-08)", nc = [] }
+derivation = "docs/derivations/sinew-passivity.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-295"
+section = "§15.11, §15.14 (GATE-SINEW-02)"
+owner = "GATE-SINEW-02"
+fixture = "sinew-port-balance"
+same_as = ""
+case = "Port energy balance of an actuator: electrical energy in against mechanical work out, copper, friction and gear loss and the change in stored magnetic and thermal energy"
+truth = { kind = "text", value = "The balance closes each step to a recorded residual (10⁻⁹ relative on the referee; 10⁻⁴ relative per episode on single-precision tiers)" }
+tolerance = { kind = "gate", id = "GATE-SINEW-02" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Stored heat also counted as a loss, which produces a false defect (plant N15b-05:mutant-ledger-double-heat, GATE-SINEW-02)", nc = [] }
+derivation = "docs/derivations/sinew-port-balance.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-296"
+section = "§15.14 (GATE-SINEW-03)"
+owner = "GATE-SINEW-03"
+fixture = "sinew-kernel-fidelity"
+same_as = ""
+case = "Batched L1 and L2 kernels against the referee components on a 10⁴-case battery"
+truth = { kind = "text", value = "Agreement within 10⁻⁴ relative on the 10⁴-case battery" }
+tolerance = { kind = "gate", id = "GATE-SINEW-03" }
+tier = "G2"
+sites = ["lockstep"]
+control = { text = "(set: BD-151) Explicit Euler current update on stiff winding h·R/L = 10, diverging from the referee (plant BD-151:mutant-l2-explicit-euler, GATE-SINEW-03)", nc = [] }
+derivation = "docs/derivations/sinew-kernel-fidelity.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-297"
+section = "§15.6"
+owner = "GATE-SINEW-04"
+fixture = "sinew-stiction-rows"
+same_as = ""
+case = "A torque ramp r·t on a joint at rest with breakaway τ_s"
+truth = { kind = "text", value = "Motion begins at t = τ_s/r (within one step)" }
+tolerance = { kind = "gate", id = "GATE-SINEW-04" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N15a-12) Breakaway level set equal to Coulomb friction τ_c instead of τ_s, starting motion at 0.200 s instead of 0.300 s (plant N15a-12:mutant-breakaway-equals-coulomb, GATE-SINEW-04)", nc = [] }
+derivation = "docs/derivations/sinew-stiction-rows.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-298"
+section = "§15.6"
+owner = "GATE-SINEW-04"
+fixture = "sinew-stiction-rows"
+same_as = ""
+case = "A mass on a spring of stiffness k with Coulomb friction τ_c, released from rest"
+truth = { kind = "text", value = "Amplitude falls by 4·τ_c/k per cycle; motion ends inside the band of half-width τ_s/k (loss per cycle within 2%)" }
+tolerance = { kind = "gate", id = "GATE-SINEW-04" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N15a-12) Friction computed as a force from previous velocity rather than a stiction row, breaking the 4·τ_c/k per-cycle loss and τ_s/k rest band (plant N15a-12:mutant-stiction-prev-velocity, GATE-SINEW-04)", nc = [] }
+derivation = "docs/derivations/sinew-stiction-rows.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-299"
+section = "§15.6"
+owner = "GATE-SINEW-04"
+fixture = "sinew-stiction-rows"
+same_as = ""
+case = "A held load τ below the stiction bound on a convex tier"
+truth = { kind = "text", value = "Creep at ε·τ/τ_b; drift at most ε·t over a time t" }
+tolerance = { kind = "gate", id = "GATE-SINEW-04" }
+tier = "G1"
+sites = ["lockstep"]
+control = { text = "(set: N15a-12) Friction computed as a force from previous velocity, causing chatter and unbounded drift (plant N15a-12:mutant-stiction-prev-velocity; also N15b-37:mutant-bound-updated-in-solve, GATE-SINEW-04)", nc = [] }
+derivation = "docs/derivations/sinew-stiction-rows.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-300"
+section = "§15.6"
+owner = "GATE-SINEW-04"
+fixture = "sinew-backlash-rows"
+same_as = ""
+case = "A motor reversal smaller than the backlash gap"
+truth = { kind = "text", value = "Zero output motion (exact on the referee; batched tiers within their stated regularization)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Backlash modelled as a dead zone on the torque command (plant N15a-12:mutant-backlash-deadzone, GATE-SINEW-04)", nc = [] }
+derivation = "docs/derivations/sinew-backlash-rows.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-301"
+section = "§15.6"
+owner = "GATE-SINEW-04"
+fixture = "sinew-backlash-rows"
+same_as = ""
+case = "A slow sinusoid through a gap β"
+truth = { kind = "text", value = "An input–output loop of width β (within 1%)" }
+tolerance = { kind = "gate", id = "GATE-SINEW-04" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Backlash modelled as a dead zone on the torque command (plant N15a-12:mutant-backlash-deadzone, GATE-SINEW-04)", nc = [] }
+derivation = "docs/derivations/sinew-backlash-rows.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-302"
+section = "§15.6"
+owner = "GATE-SINEW-04"
+fixture = "sinew-backlash-closure"
+same_as = ""
+case = "A rotor of reflected inertia J₁ = N²·J_r closing the gap at relative speed Δω onto a link of inertia J₂ at rest, no restitution"
+truth = { kind = "text", value = "Common speed J₁·Δω/(J₁ + J₂); energy lost ½·J₁·J₂/(J₁ + J₂)·Δω². With N = 9, J_r = 10⁻⁴ kg·m², J₂ = 0.02 kg·m², Δω = 2 rad/s (illustrative): 0.577 rad/s and 0.0115 J" }
+tolerance = { kind = "gate", id = "GATE-SINEW-04" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Backlash as a dead zone, which produces no impact (plant N15a-12:mutant-backlash-deadzone, GATE-SINEW-04)", nc = [] }
+derivation = "docs/derivations/sinew-backlash-closure.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-303"
+section = "§15.6, §15.13 (PO-SINEW-02, GATE-SINEW-09)"
+owner = "PO-SINEW-02"
+fixture = "sinew-rotor-elimination"
+same_as = ""
+case = "Rotor elimination with twelve backlash joints on a quadruped (PO-SINEW-02)"
+truth = { kind = "text", value = "The eliminated solve equals the full solve; the dense factorization has the size it has with none (18 velocities, not 30)" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: N15b-08) Schur-complement elimination drops the right-hand side or rotor coupling term so eliminated and full solves diverge from step 1 (plants N15b-08:mutant-eliminate-drop-rhs, N15b-08:mutant-eliminate-drop-schur, GATE-SINEW-09)", nc = [] }
+derivation = "docs/derivations/sinew-rotor-elimination.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-304"
+section = "§15.7"
+owner = "GATE-SINEW-05"
+fixture = "sinew-thermal-card"
+same_as = ""
+case = "Winding with one thermal node at constant current, s = I²·R₀·α below G"
+truth = { kind = "text", value = "Stable equilibrium T = T_amb + P_amb/(G − s), time constant C/(G − s); both exceed the constant-resistance values P_amb/G and C/G by 1/(1 − s/G)" }
+tolerance = { kind = "gate", id = "GATE-SINEW-05" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "The constant-resistance model (plants N15a-14:mutant-thermal-const-r, BD-072:mutant-l2-const-r, GATE-SINEW-05)", nc = [] }
+derivation = "docs/derivations/sinew-thermal-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-305"
+section = "§15.7"
+owner = "GATE-SINEW-05"
+fixture = "sinew-thermal-card"
+same_as = ""
+case = "Worked card (R₀ = 0.20 Ω at 25 °C, α = 0.00393 K⁻¹, G = 0.80 W/K, C = 120 J/K, ambient 25 °C, limit 155 °C) at a constant 20 A"
+truth = { kind = "text", value = "80 W when cold; s = 0.314 W/K; rise 80/(0.80 − 0.314) = 164.7 K, so 190 °C, outside the limit; loss at equilibrium 132 W; time constant 247 s. Constant resistance: 100 K, 125 °C, 150 s" }
+tolerance = { kind = "gate", id = "GATE-SINEW-05" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "The constant-resistance model, which puts the point inside the limit (plants N15a-14:mutant-thermal-const-r, BD-072:mutant-l2-const-r, GATE-SINEW-05)", nc = [] }
+derivation = "docs/derivations/sinew-thermal-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-306"
+section = "§15.7"
+owner = "GATE-SINEW-05"
+fixture = "sinew-thermal-card"
+same_as = ""
+case = "Same card: time from cold to the 155 °C limit at 20 A"
+truth = { kind = "text", value = "385 s (constant resistance: never)" }
+tolerance = { kind = "gate", id = "GATE-SINEW-05" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "The constant-resistance model (plants N15a-14:mutant-thermal-const-r, BD-072:mutant-l2-const-r, GATE-SINEW-05)", nc = [] }
+derivation = "docs/derivations/sinew-thermal-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-307"
+section = "§15.7"
+owner = "GATE-SINEW-05"
+fixture = "sinew-thermal-card"
+same_as = ""
+case = "Same card: largest continuous current for the limit"
+truth = { kind = "text", value = "Constant resistance √(0.80·130/0.20) = 22.8 A; temperature-dependent 22.8/√(1 + 0.00393·130) = 18.6 A, 19% lower" }
+tolerance = { kind = "gate", id = "GATE-SINEW-05" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The constant-resistance model (plant N15a-14:mutant-thermal-const-r, GATE-SINEW-05)", nc = [] }
+derivation = "docs/derivations/sinew-thermal-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-308"
+section = "§15.7"
+owner = "GATE-SINEW-05"
+fixture = "sinew-thermal-card"
+same_as = ""
+case = "Thermal runaway threshold"
+truth = { kind = "text", value = "No equilibrium for s ≥ G; I_crit = √(G/(R₀·α)) = 31.9 A for the card" }
+tolerance = { kind = "gate", id = "GATE-SINEW-05" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The constant-resistance model, which has no such current (plant N15a-14:mutant-thermal-const-r, GATE-SINEW-05)", nc = [] }
+derivation = "docs/derivations/sinew-thermal-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-309"
+section = "§15.7"
+owner = "GATE-SINEW-05"
+fixture = "sinew-thermal-card"
+same_as = ""
+case = "Same card at 35 A"
+truth = { kind = "text", value = "No equilibrium; growth rate (s − G)/C = 0.00136 s⁻¹; limit reached at 61 s. Constant resistance: equilibrium 306 K above ambient, limit at 83 s" }
+tolerance = { kind = "gate", id = "GATE-SINEW-05" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "The constant-resistance model (plants N15a-14:mutant-thermal-const-r, BD-072:mutant-l2-const-r, GATE-SINEW-05)", nc = [] }
+derivation = "docs/derivations/sinew-thermal-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-310"
+section = "§15.7"
+owner = "GATE-SINEW-05"
+fixture = "sinew-thermal-card"
+same_as = ""
+case = "Holding torque with flux coefficient α_B = −0.0011 K⁻¹: P(T) = I₀²·R₀·[1 + α·(T − T₀)]/[1 + α_B·(T − T₀)]²"
+truth = { kind = "text", value = "Limit reached at 15.9 A cold-equivalent, 30% below 22.8 A; no equilibrium above 16.5 A (the tangency), where the slope estimate √(G/(R₀·(α − 2·α_B))) says 25.5 A" }
+tolerance = { kind = "gate", id = "GATE-SINEW-05" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The slope estimate at T₀ used in place of the tangency (plant N15a-14:mutant-thermal-slope-estimate, GATE-SINEW-05)", nc = [] }
+derivation = "docs/derivations/sinew-thermal-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-311"
+section = "§15.7"
+owner = "GATE-SINEW-05"
+fixture = "sinew-thermal-card"
+same_as = ""
+case = "Winding and housing in series (two-node network)"
+truth = { kind = "text", value = "A stable equilibrium exists iff s < G_wh·G_ha/(G_wh + G_ha): the conductance matrix with s subtracted from the winding's diagonal entry stays positive definite" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: N15a-14) Two-node stability checks s < G_wh alone instead of s < G_wh·G_ha/(G_wh + G_ha), admitting unstable equilibria (plant N15a-14:mutant-two-node-gwh-only, GATE-SINEW-05)", nc = [] }
+derivation = "docs/derivations/sinew-thermal-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-312"
+section = "§15.7"
+owner = "GATE-SINEW-05"
+fixture = "sinew-thermal-card"
+same_as = ""
+case = "Same card: 20 s from cold at 20 A"
+truth = { kind = "text", value = "Rise 164.7·(1 − e^(−20/247)) = 12.8 K" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "An evaluation that starts every episode at ambient and so never meets derating (plant N15a-15:mutant-thermal-init-cold, GATE-SINEW-05)", nc = [] }
+derivation = "docs/derivations/sinew-thermal-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-313"
+section = "§15.7 (GATE-SINEW-05)"
+owner = "GATE-SINEW-05"
+fixture = "sinew-thermal-card"
+same_as = ""
+case = "Static check of a design sized to hold 20 A on the card"
+truth = { kind = "text", value = "Admitted by the constant-resistance check; refused by the corrected one (FROB-REF-132)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The constant-resistance check (plant N15a-14:mutant-thermal-const-r, GATE-SINEW-05)", nc = [] }
+derivation = "docs/derivations/sinew-thermal-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-314"
+section = "§15.8"
+owner = "GATE-SINEW-06"
+fixture = "sinew-envelope-card"
+same_as = ""
+case = "Voltage limit of a three-phase bridge in power-invariant dq coordinates"
+truth = { kind = "text", value = "V_lim = V_bus/√2: 33.9 V at V_bus = 48 V" }
+tolerance = { kind = "gate", id = "GATE-SINEW-06" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: N15a-02) Vertex radius √(2/3)·V_bus returned for V_lim or amplitude-invariant scaling substituted for power-invariant dq (plant N15a-02:mutant-vlim-vertex-radius, GATE-SINEW-06)", nc = [] }
+derivation = "docs/derivations/sinew-envelope-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-315"
+section = "§15.8"
+owner = "GATE-SINEW-06"
+fixture = "sinew-envelope-card"
+same_as = ""
+case = "Base speed, non-salient lossless case (card: λ = 0.010 V·s, L = 100 µH, I_max = 40 A, V_bus = 48 V)"
+truth = { kind = "text", value = "V_lim/√(λ² + (L·I_max)²) = 3,151 rad/s electrical" }
+tolerance = { kind = "gate", id = "GATE-SINEW-06" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: N15a-16) Voltage ellipse dropped from the dq envelope, leaving stall torque available indefinitely above base speed (plant N15a-16:mutant-envelope-no-ellipse, GATE-SINEW-06)", nc = [] }
+derivation = "docs/derivations/sinew-envelope-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-316"
+section = "§15.8"
+owner = "GATE-SINEW-06"
+fixture = "sinew-envelope-card"
+same_as = ""
+case = "No-load speed without field weakening, same card"
+truth = { kind = "text", value = "V_lim/λ = 3,394 rad/s" }
+tolerance = { kind = "gate", id = "GATE-SINEW-06" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: N15a-16) Voltage ellipse dropped from the dq envelope, leaving no-load speed unbounded instead of V_lim/λ (plant N15a-16:mutant-envelope-no-ellipse, GATE-SINEW-06)", nc = [] }
+derivation = "docs/derivations/sinew-envelope-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-317"
+section = "§15.8"
+owner = "GATE-SINEW-06"
+fixture = "sinew-envelope-card"
+same_as = ""
+case = "Currents on the limit above base speed, same card, at 1.5 times base speed"
+truth = { kind = "text", value = "i_d = [(V_lim/ω_e)² − λ² − (L·I_max)²]/(2·λ·L) = −32.2 A; i_q = √(I_max² − i_d²) = 23.7 A; 59% of peak torque with field weakening and none without it" }
+tolerance = { kind = "gate", id = "GATE-SINEW-06" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A model without the voltage ellipse (plant N15a-16:mutant-envelope-no-ellipse, GATE-SINEW-06)", nc = [] }
+derivation = "docs/derivations/sinew-envelope-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-318"
+section = "§15.8"
+owner = "GATE-SINEW-06"
+fixture = "sinew-envelope-card"
+same_as = ""
+case = "Top speed with field weakening, same card"
+truth = { kind = "text", value = "V_lim/(λ − L·I_max) = 5,657 rad/s when λ > L·I_max; otherwise unbounded in this model" }
+tolerance = { kind = "gate", id = "GATE-SINEW-06" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: N15a-16) Voltage ellipse dropped from the dq envelope, removing the field-weakening speed limit (plant N15a-16:mutant-envelope-no-ellipse, GATE-SINEW-06)", nc = [] }
+derivation = "docs/derivations/sinew-envelope-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-319"
+section = "§15.8 (GATE-SINEW-06)"
+owner = "GATE-SINEW-06"
+fixture = "sinew-envelope-card"
+same_as = ""
+case = "Inscribed-circle voltage envelope against the exact hexagon over 10⁴ random operating points"
+truth = { kind = "text", value = "The circle envelope never exceeds the hexagon envelope; conservative by at most 1 − √3/2 = 13.4% of voltage at a vertex" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N15a-16) Vertex radius √(2/3)·V_bus used as the circle radius instead of inscribed V_bus/√2, exceeding the hexagon envelope (plant N15a-02:mutant-vlim-vertex-radius, GATE-SINEW-06)", nc = [] }
+derivation = "docs/derivations/sinew-envelope-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-320"
+section = "§15.9"
+owner = "GATE-SINEW-08"
+fixture = "sinew-transmission-gear"
+same_as = ""
+case = "Back-driven gear, η = 0.8, N = 10, load driving the joint with 10 N·m at 1 rad/s (10 W in)"
+truth = { kind = "text", value = "Four-quadrant law: τ_motor = η_b·τ_joint/N = 0.8 N·m at 10 rad/s, 8 W, 2 W lost" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "One multiplier in all quadrants: τ_motor = 1.25 N·m, 12.5 W at the motor, 2.5 W from nowhere; the fixture refuses under FROB-REF-130 (planted mutation BD-074:mutant-gear-single-eta, GATE-SINEW-08)", nc = [] }
+derivation = "docs/derivations/sinew-transmission-gear.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-321"
+section = "§15.9"
+owner = "GATE-SINEW-08"
+fixture = "sinew-transmission-screw"
+same_as = ""
+case = "Screw with lead angle a and friction angle φ"
+truth = { kind = "text", value = "η_f = tan a/tan(a + φ); η_b = tan(a − φ)/tan a; locks exactly when φ ≥ a" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: N15a-17) Single efficiency multiplier applied across quadrants or loss applied outside the stiction row, failing self-locking at φ ≥ a (plant BD-074:mutant-gear-single-eta, GATE-SINEW-08)", nc = [] }
+derivation = "docs/derivations/sinew-transmission-screw.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-322"
+section = "§15.9"
+owner = "GATE-SINEW-08"
+fixture = "sinew-transmission-differential"
+same_as = ""
+case = "Symmetric differential, q₁ = (θ₁ + θ₂)/2, q₂ = (θ₁ − θ₂)/2, rotor inertias J₁ and J₂"
+truth = { kind = "text", value = "Reflected inertia T⁻ᵀ·diag(J_r)·T⁻¹ = [[J₁ + J₂, J₁ − J₂], [J₁ − J₂, J₁ + J₂]]: equal rotors decouple, unequal ones do not; q̇ = T·θ̇ with τ_actuator = Tᵀ·τ_joint conserves power" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Reflected rotor inertia taken as diagonal in joint space (plant BD-074:mutant-reflect-diagonal, GATE-SINEW-08)", nc = [] }
+derivation = "docs/derivations/sinew-transmission-differential.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-323"
+section = "§15.13 (PO-SINEW-03)"
+owner = "PO-SINEW-03"
+fixture = "sinew-transmission-gear"
+same_as = ""
+case = "Ideal gear law (PO-SINEW-03)"
+truth = { kind = "text", value = "f₂ = r·f₁ and e₁ = −r·e₂ imply e₁·f₁ + e₂·f₂ = 0" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "(set: N15a-18) Reversed effort sign e₁ = +r·e₂ in the ideal gear law, leaving nonzero port power 2·r·e₂·f₁ ≠ 0 (plant N15a-18:mutant-gear-law-wrong-sign, GATE-SINEW-08)", nc = [] }
+derivation = "docs/derivations/sinew-transmission-gear.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-324"
+section = "§15.10"
+owner = "GATE-SINEW-07"
+fixture = "sinew-power-bus"
+same_as = ""
+case = "Bus with source voltage E and series resistance R under a power demand P"
+truth = { kind = "text", value = "Deliverable only if P ≤ E²/(4·R); then V = [E + √(E² − 4·R·P)]/2. With E = 48 V and R = 0.08 Ω: ceiling 7,200 W; at 1,800 W the bus sits at 44.8 V and carries 40.2 A" }
+tolerance = { kind = "gate", id = "GATE-SINEW-07" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "A step that completes at the requested power above the ceiling (plant BD-075:mutant-bus-clip-demand, GATE-SINEW-07)", nc = [] }
+derivation = "docs/derivations/sinew-power-bus.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-325"
+section = "§15.10 (GATE-SINEW-07)"
+owner = "GATE-SINEW-07"
+fixture = "sinew-power-bus"
+same_as = ""
+case = "A demand above the bus ceiling"
+truth = { kind = "text", value = "A brownout event in 100 of 100 trials and never a completed step; stage 6 refuses the design with FROB-REF-133" }
+tolerance = { kind = "exact" }
+tier = "G4"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "A kernel that clips the demand (plant BD-075:mutant-bus-clip-demand, GATE-SINEW-07)", nc = [] }
+derivation = "docs/derivations/sinew-power-bus.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-326"
+section = "§15.10 (INV-SINEW-04, GATE-SINEW-07)"
+owner = "INV-SINEW-04"
+fixture = "sinew-power-bus"
+same_as = ""
+case = "Power requested from an exhausted battery (INV-SINEW-04)"
+truth = { kind = "text", value = "Exhaustion is an event; the request refuses (FROB-REF-135); state of charge is never clipped" }
+tolerance = { kind = "exact" }
+tier = "G4"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "An empty battery that keeps supplying commanded power (plant N15b-03:mutant-battery-clip-soc, GATE-SINEW-07)", nc = [] }
+derivation = "docs/derivations/sinew-power-bus.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-327"
+section = "§15.10, §15.13"
+owner = "GATE-SINEW-07"
+fixture = "sinew-power-bus"
+same_as = ""
+case = "Current step on the two-RC battery, V = OCV(z) − R₀·I − V₁ − V₂"
+truth = { kind = "text", value = "An immediate drop I·R₀ followed by two exponentials with time constants R₁·C₁ and R₂·C₂ (drop and both time constants within 1%)" }
+tolerance = { kind = "gate", id = "GATE-SINEW-07" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N15b-03) Two-RC battery reduced to a single RC pair, failing the second relaxation time constant R₂·C₂ (plant N15b-03:mutant-battery-single-rc, GATE-SINEW-07)", nc = [] }
+derivation = "docs/derivations/sinew-power-bus.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-328"
+section = "§15.13"
+owner = "GATE-SINEW-07"
+fixture = "sinew-power-bus"
+same_as = ""
+case = "Constant-current discharge of capacity Q at current I"
+truth = { kind = "text", value = "Discharge time Q/I" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N15b-03) State of charge clipped at zero instead of exhausting at t = Q/I, continuing discharge past 900 s (plant N15b-03:mutant-battery-clip-soc, GATE-SINEW-07)", nc = [] }
+derivation = "docs/derivations/sinew-power-bus.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-329"
+section = "§15.13"
+owner = "GATE-SINEW-01"
+fixture = "sinew-dc-motor-card"
+same_as = ""
+case = "DC motor stall torque"
+truth = { kind = "text", value = "η·N·k_t·min(I_max, V_lim/R) (within 1%)" }
+tolerance = { kind = "gate", id = "GATE-SINEW-01" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: BD-070) Ideal torque source without L1 current/voltage cap or back-EMF, producing unbounded stall torque (plant BD-070:mutant-l1-no-backemf, GATE-SINEW-01)", nc = [] }
+derivation = "docs/derivations/sinew-dc-motor-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-330"
+section = "§15.13"
+owner = "GATE-SINEW-01"
+fixture = "sinew-dc-motor-card"
+same_as = ""
+case = "DC motor no-load speed"
+truth = { kind = "text", value = "V_lim/(k_e·N) (within 1%)" }
+tolerance = { kind = "gate", id = "GATE-SINEW-01" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: BD-070) Back-EMF term omitted at L1, leaving no-load speed unbounded instead of V_lim/(k_e·N) (plant BD-070:mutant-l1-no-backemf, GATE-SINEW-01)", nc = [] }
+derivation = "docs/derivations/sinew-dc-motor-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-331"
+section = "§15.13"
+owner = "GATE-SINEW-01"
+fixture = "sinew-dc-motor-card"
+same_as = ""
+case = "Electrical time constant of a DC motor step"
+truth = { kind = "text", value = "L/R (within 1%)" }
+tolerance = { kind = "gate", id = "GATE-SINEW-01" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: BD-071) Winding inductance dynamics dropped at L2 so current jumps instantaneously with zero electrical time constant (plant BD-071:mutant-l2-drop-winding-dynamics, GATE-SINEW-01)", nc = [] }
+derivation = "docs/derivations/sinew-dc-motor-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-332"
+section = "§15.13"
+owner = "GATE-SINEW-01"
+fixture = "sinew-dc-motor-card"
+same_as = ""
+case = "Mechanical time constant of a DC motor step"
+truth = { kind = "text", value = "J·R/(k_t·k_e) (within 1%)" }
+tolerance = { kind = "gate", id = "GATE-SINEW-01" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: BD-070) Back-EMF term omitted at L1, removing electro-mechanical damping and breaking J·R/(k_t·k_e) (plant BD-070:mutant-l1-no-backemf, GATE-SINEW-01)", nc = [] }
+derivation = "docs/derivations/sinew-dc-motor-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-333"
+section = "§15.13"
+owner = "GATE-SINEW-01"
+fixture = "sinew-dc-motor-card"
+same_as = ""
+case = "Constant-resistance thermal steady state"
+truth = { kind = "text", value = "Rise P/G (ΔT = P·R_th, within 1%)" }
+tolerance = { kind = "gate", id = "GATE-SINEW-01" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N15a-06) Copper loss negated in thermal node balance, breaking ΔT = P/G and producing negative entropy rate (plant N15a-06:mutant-thermal-negated-copper-loss, GATE-SINEW-01)", nc = [] }
+derivation = "docs/derivations/sinew-dc-motor-card.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-334"
+section = "§15.13, §15.14"
+owner = "KILL-SINEW-ROTOR"
+fixture = "sinew-rotor-hover"
+same_as = ""
+case = "Hover of the rotor port (Moonshot)"
+truth = { kind = "text", value = "Thrust equals weight; ideal induced power T^(3/2)/√(2·ρ·A); the energy ledger closes for the hovering body" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "(set: N15b-36) N15b-36:mutant-rotor-no-air-port (the ledger without the air port shows a deficit equal to the exported energy) and N15b-36:mutant-rotor-hover-only-inflow (hover inflow during a climb leaves a residual about −3.92 J against the climb work) (KILL-SINEW-ROTOR)", nc = [] }
+derivation = "docs/derivations/sinew-rotor-hover.md"
+label = "DESIGN"
+due = "M6"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-335"
+section = "§15.14"
+owner = "KILL-SINEW-SEA"
+fixture = "sinew-series-elastic"
+same_as = ""
+case = "Two-mass resonance of a series-elastic drive (Frontier)"
+truth = { kind = "text", value = "Frequency √(k·(J₁ + J₂)/(J₁·J₂)) (within 1% at the referee step, pilot falsifier)" }
+tolerance = { kind = "rel", value = "0.01" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "(set: N15b-18) Explicit spring update or wrapped-angle spring mutant breaks stability and turn-count resonance (plants N15b-18:mutant-spring-explicit, N15b-18:mutant-spring-periodic, KILL-SINEW-SEA)", nc = [] }
+derivation = "docs/derivations/sinew-series-elastic.md"
+label = "DESIGN"
+due = "M6"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-336"
+section = "§15.14"
+owner = "GATE-GAUNT-08"
+fixture = "sinew-hydraulic-orifice"
+same_as = ""
+case = "A single hydraulic cylinder through an orifice (Moonshot)"
+truth = { kind = "text", value = "Steady speed equals its closed form (the pilot's derivation file records v = (C_d·A_o/A_p)·√(2·(p_s − F/A_p)/ρ)); the port balance closes" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "(set: N15b-21) Explicit pressure update at h = 2 ms diverges and reversed orifice dissipation produces negative orifice heat (plants N15b-21:mutant-hydraulic-explicit-pressure, N15b-21:mutant-hydraulic-reverse-sign, GATE-GAUNT-08)", nc = [] }
+derivation = "docs/derivations/sinew-hydraulic-orifice.md"
+label = "DESIGN"
+due = "M6"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-337"
+section = "§15.14"
+owner = "KILL-SINEW-AGE"
+fixture = "sinew-battery-ageing"
+same_as = ""
+case = "Battery ageing law (Frontier) against one published capacity-fade curve, from that publication's own coefficients"
+truth = { kind = "text", value = "The curve is reproduced with error at most 10% of the fade (pilot falsifier; truth and publication coefficients recorded by N15b-15)" }
+tolerance = { kind = "rel", value = "0.10" }
+tier = "G2"
+sites = ["host"]
+control = { text = "(set: N15b-15) The same procedure run with the coefficient of the dominant term (the one carrying at least half of the end-of-curve fade) perturbed by 30% in the direction that increases the end-point error (plant N15b-15:dominant-coefficient-30pct), which moves the end point by at least 15% of the fade: the pilot must report falsified (KILL-SINEW-AGE, GATE-GAUNT-08)", nc = [] }
+derivation = "docs/derivations/sinew-battery-ageing.md"
+label = "FACT"
+due = "M6"
+printed = ""
+slug = ""
+
+[[ka]]
 id = "KA-525"
 section = "§21.23, §21.24"
 owner = "GATE-SPARK-00"
@@ -7046,3 +7856,39 @@ label = "DESIGN"
 due = "M1"
 printed = ""
 slug = "turn-D"
+
+[[ka]]
+id = ""
+section = "§15.15"
+owner = "GATE-SINEW-10"
+fixture = "one-rotor-coupled"
+same_as = ""
+case = "Feasible joint-torque set of the one-rotor fixture"
+truth = { kind = "text", value = "Deliverable joint torques (t, t) with abs(t) ≤ 1 N·m: one generator (1, 1) N·m; the command (1, −1) N·m is refused as outside the image (FROB-REF-131, with a separator)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Per-joint limits of 1 N·m in place of the image, which admit (1, −1) N·m, a torque no motor torque produces (plant N15b-10:mutant-torque-box, GATE-SINEW-10)", nc = [] }
+derivation = "docs/derivations/one-rotor-coupled.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "sinew-late-01"
+
+[[ka]]
+id = ""
+section = "§15.15"
+owner = "GATE-SINEW-10"
+fixture = "one-rotor-coupled"
+same_as = ""
+case = "Reflected inertia and rotor energy of the one-rotor fixture"
+truth = { kind = "text", value = "Reflected inertia [[1, 1], [1, 1]] kg·m²; rotor energy 0 J at joint rates (1, −1) rad/s (the rotor does not turn) and 2 J at (1, 1) rad/s" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The diagonal mutant: reflected inertia diag(1, 1) kg·m², which reports 1 J at both rates (plant N15b-11:mutant-rotor-diagonal, GATE-SINEW-10)", nc = [] }
+derivation = "docs/derivations/one-rotor-coupled.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "sinew-late-02"

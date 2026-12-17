@@ -875,3 +875,26 @@ column = "ka_rows"
 rows = ["turn-A", "turn-B", "turn-C", "turn-D"]
 bead = "N13-KA"
 note = "Four turn-count answers under §13.11 await their N38a-40 allocation."
+
+[[change]]
+date = "2026-12-17"
+kind = "obligation-closed"
+chapter = "Sinew"
+column = "control"
+rows = [
+  "KA-293", "KA-296", "KA-297", "KA-298", "KA-299", "KA-303", "KA-311", "KA-314",
+  "KA-315", "KA-316", "KA-318", "KA-319", "KA-321", "KA-323", "KA-327", "KA-328",
+  "KA-329", "KA-330", "KA-331", "KA-332", "KA-333", "KA-334", "KA-335", "KA-336",
+  "KA-337",
+]
+bead = "N15-KA"
+note = "Owner beads supply all 25 missing Sinew control texts (including N15b-36 rotor plants per Round-4 Note 1 and N15b-15 ageing plant). N38b-05 owns NC allocation and execution remains pending."
+
+[[change]]
+date = "2026-12-17"
+kind = "row-appended"
+chapter = "Sinew"
+column = "ka_rows"
+rows = ["sinew-late-01", "sinew-late-02"]
+bead = "N15-KA"
+note = "Two §15.15 coupled-transmission one-rotor rows (GATE-SINEW-10) await their N38a-40 allocation."

@@ -110,3 +110,12 @@ count = 4
 status = "reserved"
 milestone = "M1"
 tags = ["turn-A", "turn-B", "turn-C", "turn-D"]
+
+[[block]]
+registry = "ka"
+owner = "N15-KA"
+section = "§15.15"
+count = 2
+status = "reserved"
+milestone = "M1"
+tags = ["sinew-late-01", "sinew-late-02"]

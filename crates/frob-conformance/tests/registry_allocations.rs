@@ -195,28 +195,28 @@ fn first_blocks_exact() {
         .expect("live allocations.toml must validate");
     assert!(!report.ka_blocks.is_empty());
     assert!(!report.cx_blocks.is_empty());
-    // The turn-count requests share a chapter but use independent counters.
-    // Preview both on one copy and require the exact table order in each family.
+    // Preview all pending requests on one copy and require exact commit/table order per family.
     let mut issued = ledger.clone();
     let out = issue_pending(&mut issued, ALLOCATIONS_PATH).unwrap();
     assert_eq!(
         out.newly_issued.len(),
         report.ka_pending + report.cx_pending
     );
-    for (family, owner, tags, count, next) in [
-        (
-            RegistryKind::Cx,
-            "N13-CX",
-            &["turn-count-is-state"][..],
-            report.cx_pending,
-            report.cx_next_free,
-        ),
+    let mut next_cx = report.cx_next_free;
+    let mut next_ka = report.ka_next_free;
+    let mut pending_cx = 0usize;
+    let mut pending_ka = 0usize;
+    for (family, owner, tags) in [
+        (RegistryKind::Cx, "N13-CX", &["turn-count-is-state"][..]),
         (
             RegistryKind::Ka,
             "N13-KA",
             &["turn-A", "turn-B", "turn-C", "turn-D"][..],
-            report.ka_pending,
-            report.ka_next_free,
+        ),
+        (
+            RegistryKind::Ka,
+            "N15-KA",
+            &["sinew-late-01", "sinew-late-02"][..],
         ),
     ] {
         let requests: Vec<_> = ledger
@@ -228,14 +228,26 @@ fn first_blocks_exact() {
         let request = requests[0];
         assert_eq!(request.count, tags.len() as u64);
         assert_eq!(request.tags, tags);
-        assert_eq!(count, usize::from(request.is_pending()));
         if request.is_pending() {
+            let next = match family {
+                RegistryKind::Cx => {
+                    pending_cx += 1;
+                    let cur = next_cx;
+                    next_cx += request.count;
+                    cur
+                }
+                RegistryKind::Ka => {
+                    pending_ka += 1;
+                    let cur = next_ka;
+                    next_ka += request.count;
+                    cur
+                }
+            };
             let block = out
                 .newly_issued
                 .iter()
-                .find(|b| b.registry == family)
-                .unwrap();
-            assert_eq!(block.owner, owner);
+                .find(|b| b.registry == family && b.owner == owner)
+                .unwrap_or_else(|| panic!("expected newly issued {family:?} block for {owner}"));
             assert_eq!((block.first, block.last), (next, next + request.count - 1));
             let mapping: Vec<_> = out.tag_table.iter().filter(|t| t.owner == owner).collect();
             assert_eq!(mapping.len(), tags.len());
@@ -246,6 +258,8 @@ fn first_blocks_exact() {
             }
         }
     }
+    assert_eq!(pending_cx, report.cx_pending);
+    assert_eq!(pending_ka, report.ka_pending);
     let checked = validate_ledger(&issued, ALLOCATIONS_PATH).unwrap();
     assert_eq!((checked.ka_pending, checked.cx_pending), (0, 0));
 

@@ -1,0 +1,498 @@
+#![deny(unsafe_code)]
+//! N10-KA3 checks on the real registry and isolated negative inputs.
+#[path = "support/construction_cayley.rs"]
+mod construction_cayley;
+#[path = "support/construction_contact.rs"]
+mod construction_contact;
+#[path = "support/construction_monitors.rs"]
+mod construction_monitors;
+
+use frob_conformance::{
+    compendium::{
+        d8,
+        rat::{Rat, r, ri},
+    },
+    gates_v0::GateRegistry,
+    known_answers::{
+        DerivationFile, Eligibility, ValidationOptions, check_printouts_match,
+        check_row_eligible_for_gate,
+        coverage::{
+            CoveragePlanTime, compute_obligations_report, compute_obligations_report_from_parts,
+            render_obligations_markdown_table,
+        },
+        format_registry_toml, is_boundary_only, is_no_stated_control, load_and_validate,
+        load_derivation_file, load_plan_time_seed, parse_and_validate, parse_derivation_bytes,
+    },
+    reasons::{HarnessReason, workspace_root},
+    tiers::{Ctx, Milestone, Outcome, RunOptions, Site, Tier, TierTable, stance},
+};
+use frob_core::{
+    id::hash_blob,
+    registry::toml,
+    testkit::registry::{KnownAnswers, Row, Tolerance},
+};
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+fn load() -> KnownAnswers {
+    KnownAnswers::load(&workspace_root()).unwrap().0
+}
+fn chapter(ka: &KnownAnswers) -> impl Iterator<Item = &Row> {
+    ka.all()
+        .iter()
+        .filter(|r| ("KA-142"..="KA-190").contains(&r.id.as_str()))
+}
+
+#[test]
+fn ka3_records_complete() {
+    let root = workspace_root();
+    let (ka, report) = load_and_validate(&root, &ValidationOptions::for_root(&root)).unwrap();
+    check_printouts_match(&root, ka.all(), &report).unwrap();
+    let gates = GateRegistry::load(&root).unwrap();
+    assert!(
+        chapter(&ka)
+            .map(|r| r.id.as_str())
+            .eq((142..=190).map(|n| format!("KA-{n}")))
+    );
+    for row in chapter(&ka) {
+        let id = &row.id;
+        assert!(
+            !row.fixture.is_empty() && !row.sites.is_empty() && !row.case.is_empty(),
+            "{id}"
+        );
+        let gate = gates.get(&row.owner).unwrap();
+        assert_eq!(gate.milestone, row.due, "{id}");
+        let status = report.row(id).unwrap();
+        if row.control.nc.is_empty() {
+            assert!(
+                status.has_state(&Eligibility::ObligationControl) && !status.is_eligible(),
+                "{id}"
+            );
+        }
+        if id == "KA-166" {
+            assert!(row.label.starts_with("FACT"));
+            let doc = load_derivation_file(&root, &row.derivation)
+                .unwrap()
+                .unwrap();
+            if doc.front_matter.reread.is_none() {
+                assert!(status.has_state(&Eligibility::ObligationRerun));
+            }
+        }
+        writeln!(
+            io::stdout().lock(),
+            "KA3_ROW {id} {} {} {} {} eligible={} {}",
+            row.tier,
+            row.sites.join(","),
+            row.due,
+            row.owner,
+            status.is_eligible(),
+            row.tolerance
+        )
+        .unwrap();
+    }
+}
+
+fn carries(row: &Row, doc: &DerivationFile) -> bool {
+    let part = match row.id[3..].parse::<u16>().unwrap() {
+        146..=148 => Some("N10c-01"),
+        155 | 156 => Some("N10c-02"),
+        166 | 167 => Some("N10c-05"),
+        169 | 170 => Some("N10c-06"),
+        171 => Some("N10c-07"),
+        175..=177 => Some("N10c-08"),
+        188 => Some("N10c-09"),
+        _ => None,
+    };
+    let mut entries = doc
+        .front_matter
+        .row_entries
+        .iter()
+        .filter(|e| e.id == row.id);
+    let Some(entry) = entries.next() else {
+        return false;
+    };
+    let Some(carrier) = &entry.carrier else {
+        return false;
+    };
+    let names: Vec<_> = carrier.split(',').map(str::trim).collect();
+    let spec = format!("SPEC-{}", row.section);
+    entries.next().is_none()
+        && names.contains(&spec.as_str())
+        && part.is_none_or(|p| names.contains(&p))
+        && !entry.tests.is_empty()
+        && entry
+            .tests
+            .iter()
+            .all(|t| t.starts_with("frob-") && t.split("::").count() == 3)
+}
+
+#[test]
+fn ka3_obligations_have_owners() {
+    let root = workspace_root();
+    for row in chapter(&load()) {
+        let doc = load_derivation_file(&root, &row.derivation)
+            .unwrap()
+            .unwrap();
+        assert!(carries(row, &doc), "{} {}", row.id, row.derivation);
+    }
+}
+
+fn printed(row: &Row, seed: &KnownAnswers) -> bool {
+    let old = seed.get(&row.id).unwrap();
+    row.section == old.section
+        && row.case == old.case
+        && row.tier == old.tier
+        && row.truth.kind == old.truth.kind
+        && row.truth.value.as_str() == old.truth.value.as_str()
+        && row.truth.value.as_str().is_some_and(|v| !v.is_empty())
+}
+
+#[test]
+fn ka3_printed_values_unchanged() {
+    let seed = load_plan_time_seed(&workspace_root()).unwrap();
+    for row in chapter(&load()) {
+        assert!(printed(row, &seed), "{}", row.id);
+        let original = seed.get(&row.id).unwrap();
+        if matches!(row.id.as_str(), "KA-147" | "KA-148" | "KA-176") {
+            assert_eq!(row.sites, ["host", "referee"]);
+        } else {
+            assert_eq!(row.sites, original.sites, "{}", row.id);
+        }
+        if !is_no_stated_control(&original.control) {
+            assert_eq!(row.control.text, original.control.text, "{}", row.id);
+        }
+    }
+}
+
+#[test]
+fn ka3_owner_set_cells() {
+    let seed = load_plan_time_seed(&workspace_root()).unwrap();
+    let mut controls = String::new();
+    let (mut tolerances, mut empty, mut unseeded) = (0, 0, 0);
+    let mut resolved = 0;
+    for row in chapter(&load()) {
+        let original = seed.get(&row.id).unwrap();
+        let n = row.id[3..].parse::<u16>().unwrap();
+        let target = match n {
+            148 | 161 | 162 | 168 | 173 | 176 => Tolerance::Gate(row.owner.clone()),
+            171 | 177 | 184 => Tolerance::Rel("1e-9".into()),
+            172 => Tolerance::Abs("1e-7".into()),
+            174 | 180 => Tolerance::Rel("1e-12".into()),
+            175 => Tolerance::Rel("1e-3".into()),
+            178 | 185 => Tolerance::Rel("0.005".into()),
+            179 | 182 | 183 => Tolerance::Rel("0.01".into()),
+            181 => Tolerance::Abs("1".into()),
+            187 => Tolerance::Abs("1e-10".into()),
+            _ => Tolerance::Exact,
+        };
+        assert_eq!(row.tolerance, target, "{}", row.id);
+        if original.tolerance == Tolerance::ToSet {
+            resolved += 1;
+            assert!(row.label.contains("TARGET"));
+        }
+        if is_no_stated_control(&original.control) {
+            assert!(row.label.contains("TARGET"));
+            controls.push_str(&format!("{}\t{}\n", row.id, row.control.text));
+        }
+        tolerances += usize::from(row.tolerance == Tolerance::ToSet);
+        empty += usize::from(is_no_stated_control(&row.control) || is_boundary_only(&row.control));
+        unseeded += usize::from(row.control.nc.is_empty());
+    }
+    // Independent BLAKE3 of the 22 owner cells in N10-KA3, excluding
+    // the attribution markers carried in the derivation front matter.
+    assert_eq!((resolved, controls.lines().count()), (17, 22));
+    assert_eq!(
+        hash_blob(controls.as_bytes()).to_hex(),
+        "f2903f4cf1a8b6841b52cc51f03c53178015ab2e7ac05297fe35be549535b307"
+    );
+    writeln!(
+        io::stdout().lock(),
+        "KA3_COUNTS {tolerances} {empty} {unseeded}"
+    )
+    .unwrap();
+    assert_eq!((tolerances, empty), (0, 0));
+}
+
+#[test]
+fn ka3_gauntlet_counts_follow_the_registry() {
+    let root = workspace_root();
+    let live = compute_obligations_report(&root, "M1").unwrap();
+    live.check_coverage_reconciliation().unwrap();
+    let seed = load_plan_time_seed(&root).unwrap();
+    let printed = compute_obligations_report_from_parts(
+        &root,
+        Milestone::M1,
+        &CoveragePlanTime::load(&root).unwrap(),
+        seed.all(),
+        &[],
+        0,
+        0,
+    )
+    .unwrap();
+    let before = render_obligations_markdown_table(&printed);
+    let after = render_obligations_markdown_table(&live);
+    for (block, tolerances, controls) in [
+        ("N10-KA1 KA-037..KA-091", 23, 27),
+        ("N10-KA2 KA-092..KA-141", 7, 23),
+        ("N10-KA3 KA-142..KA-190", 17, 22),
+    ] {
+        let matches = |s: &str, t: usize, c: usize| {
+            let line = format!("- {block} open_tolerances={t} open_controls={c}");
+            s.lines().filter(|&l| l == line).count() == 1
+        };
+        assert!(matches(&before, tolerances, controls), "{block}");
+        assert!(matches(&after, 0, 0), "{block}");
+    }
+}
+
+fn caught(name: &str, path: &Path) {
+    writeln!(io::stdout().lock(), "KA3_REJECT {name} {}", path.display()).unwrap();
+}
+
+#[test]
+fn ka3_not_counted_while_open() {
+    let root = workspace_root();
+    let opts = ValidationOptions::for_root(&root);
+    let ka = load();
+    let seed = load_plan_time_seed(&root).unwrap();
+    let scratch = std::env::var_os("FROB_KA_SCRATCH")
+        .map_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")), PathBuf::from)
+        .join(format!(
+            "ka3-{}-{}",
+            std::process::id(),
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+    fs::create_dir_all(&scratch).unwrap();
+    for plant in ["clean", "duplicate", "printed-edit", "to-set-eligible"] {
+        let mut rows = ka.all().to_vec();
+        let row = rows.iter_mut().find(|r| r.id == "KA-171").unwrap();
+        match plant {
+            "duplicate" => row.id = "KA-172".into(),
+            "printed-edit" => row.truth.value = toml::Value::Str("ratio 1 : sqrt(8)".into()),
+            "to-set-eligible" => row.tolerance = Tolerance::ToSet,
+            _ => {}
+        }
+        let path = scratch.join(format!("{plant}.toml"));
+        fs::write(&path, format_registry_toml(&rows)).unwrap();
+        let result = parse_and_validate(&fs::read(&path).unwrap(), &opts);
+        if plant == "duplicate" {
+            let e = result.unwrap_err();
+            assert_eq!(e.reason, Some(HarnessReason::Reused), "{e}");
+            assert_eq!(e.row.as_deref(), Some("KA-172"));
+        } else {
+            let (copy, report) = result.unwrap();
+            let row = copy.get("KA-171").unwrap();
+            assert_eq!(printed(row, &seed), plant != "printed-edit");
+            let status = report.row(&row.id).unwrap();
+            assert_eq!(
+                status.has_state(&Eligibility::ObligationTolerance),
+                plant == "to-set-eligible"
+            );
+            if plant == "to-set-eligible" {
+                assert!(!status.is_eligible() && check_row_eligible_for_gate(row, status).is_err());
+                let mut forged = status.clone();
+                forged.eligibility = Eligibility::Eligible;
+                forged.states = vec![Eligibility::Eligible];
+                assert!(forged.is_eligible() && check_row_eligible_for_gate(row, &forged).is_err());
+            }
+        }
+        if plant != "clean" {
+            caught(plant, &path);
+        }
+    }
+    let row = ka.get("KA-171").unwrap();
+    let path = scratch.join("owner-missing.md");
+    let doc = fs::read_to_string(root.join(&row.derivation)).unwrap();
+    fs::write(&path, doc.replacen("SPEC-C-35, N10c-07", "SPEC-C-35", 1)).unwrap();
+    let parsed = parse_derivation_bytes(&fs::read(&path).unwrap(), &row.derivation).unwrap();
+    assert!(parsed.front_matter.serves_row(row) && !carries(row, &parsed));
+    caught("owner-missing", &path);
+}
+
+fn observation(
+    ka: &KnownAnswers,
+    table: &TierTable,
+    id: &str,
+    site: Site,
+) -> Result<String, String> {
+    let row = ka.get(id).unwrap();
+    let entry = table.get(&format!("ka:{id}@{}", site.as_str())).unwrap();
+    assert_eq!(entry.site, site);
+    assert_eq!(entry.gates, [row.owner.as_str()]);
+    assert_eq!(Tier::parse(&row.tier), Some(table.tier()));
+    assert_eq!(Milestone::parse(&row.due), Some(entry.milestone));
+    assert!(row.sites.iter().any(|s| s == site.as_str()));
+    let mut ctx = Ctx {
+        seed: RunOptions::from_env().seed,
+        tier: table.tier(),
+        site,
+        milestone: entry.milestone,
+        workspace_root: workspace_root(),
+        requested_count: None,
+        target_count: None,
+    };
+    let result = (entry.run)(&mut ctx);
+    let Outcome::Pass {
+        measured: Some(m),
+        synthetic: true,
+        ..
+    } = result
+    else {
+        return Err(format!("{id} at {site:?}, seed {}: {result:?}", ctx.seed));
+    };
+    assert!(m.met && !m.value.is_empty());
+    writeln!(
+        io::stdout().lock(),
+        "KA3_OBS {id}@{} {}",
+        site.as_str(),
+        m.value
+    )
+    .unwrap();
+    Ok(m.value)
+}
+
+#[test]
+fn ka3_stance_witnesses() -> Result<(), String> {
+    let ka = load();
+    let table = stance::extend(TierTable::new(Tier::G1KnownAnswers, &[]).unwrap()).unwrap();
+    for (id, site, value) in [
+        ("KA-157", Site::Auditor, "3/14"),
+        ("KA-158", Site::Auditor, "165"),
+        ("KA-159", Site::Host, "175"),
+        ("KA-160", Site::Auditor, "30,-60,0"),
+    ] {
+        let row = ka.get(id).unwrap();
+        assert_eq!(row.fixture, "stance-family");
+        assert_eq!(row.derivation, ka.get("KA-019").unwrap().derivation);
+        assert_eq!(observation(&ka, &table, id, site)?, value);
+    }
+    Ok(())
+}
+
+#[test]
+fn ka3_monitor_and_contact_witnesses() -> Result<(), String> {
+    let ka = load();
+    let monitors =
+        |tier| construction_monitors::extend(TierTable::new(tier, &[]).unwrap()).unwrap();
+    let g0 = construction_contact::extend(monitors(Tier::G0Laws)).unwrap();
+    let g1 = monitors(Tier::G1KnownAnswers);
+    let g3 = monitors(Tier::G3Metamorphic);
+    for (id, table, site, expected) in [
+        ("KA-149", &g1, Site::Host, "1/5,3/2"),
+        ("KA-150", &g1, Site::Host, "1280"),
+        ("KA-151", &g1, Site::Host, "Undetermined"),
+        ("KA-152", &g3, Site::Host, "45"),
+        ("KA-153", &g1, Site::Auditor, "149/100"),
+        ("KA-154", &g1, Site::Auditor, "2943/3125"),
+        ("KA-155", &g1, Site::Host, "1,1/2"),
+        ("KA-156", &g0, Site::Auditor, "false,true"),
+        ("KA-176", &g0, Site::Host, "1000"),
+        ("KA-180", &g0, Site::Host, "27"),
+    ] {
+        assert_eq!(observation(&ka, table, id, site)?, expected, "{id}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ka3_cayley_differential() -> Result<(), String> {
+    let table = construction_cayley::extend(TierTable::new(Tier::G0Laws, &[]).unwrap()).unwrap();
+    let value = observation(&load(), &table, "KA-172", Site::Host)?
+        .parse::<f64>()
+        .map_err(|e| e.to_string())?;
+    assert!((0.0..=1e-7).contains(&value));
+    Ok(())
+}
+
+fn rounded_root(square: Rat, digits: i64, scale: i64) {
+    assert!(r(2 * digits - 1, 2 * scale).powu(2) < square);
+    assert!(square < r(2 * digits + 1, 2 * scale).powu(2));
+}
+
+#[test]
+fn ka3_arithmetic_spot_checks() {
+    let ka = load();
+    for (id, fragment) in [
+        ("KA-153", "50.5 ms"),
+        ("KA-154", "0.94176"),
+        ("KA-155", "(1, 0.5)"),
+        ("KA-157", "3/14"),
+        ("KA-158", "165"),
+        ("KA-160", "(30, −60, 0)"),
+        ("KA-167", "0.157671"),
+        ("KA-169", "0.0625"),
+        ("KA-171", "0.0894"),
+        ("KA-179", "3πR/16"),
+        ("KA-183", "10 ms"),
+        ("KA-185", "35.8"),
+        ("KA-188", "0.9"),
+    ] {
+        assert!(
+            ka.get(id)
+                .unwrap()
+                .truth
+                .value
+                .as_str()
+                .unwrap()
+                .contains(fragment),
+            "{id}"
+        );
+    }
+    let kinetic = r(1, 2) * ri(8) * r(4, 10).powu(2);
+    let work = ri(20) * r(25, 1000);
+    let cap = ri(50) * r(40, 1000);
+    assert_eq!(kinetic, r(64, 100));
+    assert_eq!(work, r(1, 2));
+    assert_eq!(cap, ri(2));
+    let base = kinetic + r(1, 4) + r(1, 10);
+    assert_eq!(base.clone() + work, r(149, 100));
+    let available = cap - base;
+    assert_eq!(available.clone() / ri(20), r(505, 10000));
+    assert_eq!((available - r(1, 10)) / ri(20), r(455, 10000));
+    assert_eq!(ri(8) * r(981, 100) * r(12, 1000), r(94176, 100000));
+    let clipped = [r(5, 4), r(1, 4)].map(|v| v.min(ri(1)));
+    assert_eq!(clipped, [ri(1), r(1, 4)]);
+    assert!(&clipped[0] + &clipped[1] < r(3, 2));
+    let diff = |b: Rat| ri(90) + ri(15) / b;
+    assert_eq!(diff(r(3, 14)), ri(160));
+    assert_eq!(diff(r(1, 5)), ri(165));
+    let moments = [ri(60), ri(30)];
+    assert_eq!(
+        [moments[1].clone(), ri(0) - moments[0].clone(), ri(0)],
+        [ri(30), ri(-60), ri(0)]
+    );
+    rounded_root(ri(8), 2828, 1000);
+    assert_eq!(ri(360) / ri(48) / ri(2), r(375, 100));
+    assert!(ri(1) + ri(4) <= r(7, 2) + ri(3));
+    // Compare (13 - 3 sqrt(17))/4 to both rounding endpoints.
+    let squared = |alpha: Rat| (ri(13) - ri(4) * alpha).powu(2);
+    assert!(squared(r(315341, 2_000_000)) > ri(153));
+    assert!(squared(r(315343, 2_000_000)) < ri(153));
+    let high = r(1000, 16000);
+    let low = r(1_000_000, 2_000_000);
+    assert_eq!(low, r(1, 2));
+    assert_eq!(high, r(625, 10000));
+    assert_eq!(&high / &(&low + &high), r(1, 9));
+    assert_eq!(r(894, 10000) / r(447, 10000), ri(2));
+    assert_eq!(ri(2).powu(3), ri(8));
+    assert_ne!(ri(2).powu(2), ri(8));
+    rounded_root(r(1, 500), 447, 10000);
+    rounded_root(r(4, 500), 894, 10000);
+    assert_eq!(r(1, 500) + r(4, 500), r(1, 10).powu(2));
+    assert_eq!(ri(2) - r(6, 10) * r(24525, 100000), r(185285, 100000));
+    assert_eq!(r(2, 3) * ri(3), ri(2));
+    // A rational enclosure of pi fixes the rounded Hertz radius.
+    assert!(r(3, 16) * r(314159, 100000) > r(5885, 10000));
+    assert!(r(3, 16) * r(314160, 100000) < r(5895, 10000));
+    assert_eq!(r(10, 1000) / ri(1), r(1, 100));
+    rounded_root(r(1, 2) / r(39, 100000), 358, 10);
+    assert_eq!(
+        [r(1, 2), ri(1), r(3, 2)]
+            .each_ref()
+            .map(d8::friction_law_mu2),
+        [r(1, 2), r(7, 10), r(9, 10)]
+    );
+}

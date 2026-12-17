@@ -29,7 +29,7 @@ import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import type { KitchenWorldBindings } from "./kitchen/frankensim_world";
 import { DelayedWorldPhysics, outsideScalers, packetSafetySample, progressKey, SafetyTally, ShiftDigest, WorldShiftRecorder, type ShiftFloor, type ShiftTorques, type TorqueModels } from "./kitchen/shift_record";
-import type { FloorBox, FloorDisc } from "./kitchen/safety_labels";
+import { bumperContact, type FloorBox, type FloorDisc } from "./kitchen/safety_labels";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { bodyModels, committedBody, floorBoxes } from "./kitchen/posed_clearance";
 import { appendFileSync } from "node:fs";
@@ -780,6 +780,12 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     }
   }
   if (washed.worker && !washed.returned && cadFleet.visuals.has(washed.worker)) {
+    // The grip sweep checks the commanded hand. The world motors can
+    // lag it and strike the steel between two delayed pose readings.
+    const hit = worldFleet?.read(washed.worker)?.bumper;
+    if (hit?.with === "static" && bumperContact(hit.forceN, hit.with)) {
+      assert.fail(`Rinse fixture strike at tick ${packet.tick}, ${washed.worker}: ${JSON.stringify(hit)}`);
+    }
     // The articulated base can move a hand after a rejected arm proposal.
     // Check the accepted pose through approach, pressure and withdrawal.
     const hand = {agent: washed.worker};

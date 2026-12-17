@@ -105,11 +105,11 @@ export function quadArmFolded(angles: Readonly<Record<string, number>> | undefin
   return Object.entries(QUAD_ARM_FOLD).every(([n, a]) => angles[n] === undefined || Math.abs(angles[n]! - a) <= QUAD_ARM_FOLDED_RAD);
 }
 
-/** At a loaded dock the balancing step can swing the free fingers into the thigh.
- * Keep that shoulder at the figure's idle roll through the world's rate-limited
- * posture motor. Leave the working arm and any two-handed command untouched. */
-export function optimusDockPosture(work: Record<string, number> | null, loadKg: number, counterbalance = false) {
-  if (!work || !(loadKg > 0)) return work;
+/** Keep the free fingers off the thigh at a loaded dock. At a long
+ * one-handed reach, use the rear of the walking arc for balance before
+ * the hand takes a load. Never override a two-handed command. */
+export function optimusDockPosture(work: Record<string, number> | null, loadKg: number, counterbalance: boolean | "reach" = false) {
+  if (!work || !(loadKg > 0 || counterbalance === "reach")) return work;
   const left = work["left.shoulder.roll"] !== undefined, right = work["right.shoulder.roll"] !== undefined;
   if (left === right) return work;
   const free = left ? "right" : "left";
@@ -887,6 +887,7 @@ interface InternalRobot {
   active_path_idx: number;
   task: { dockYaw: number; toleranceM: number; precision: boolean; holding: boolean; faceDockOnApproach: DockFacing; reverseWaypoint?: number;
     retry?: StanceRetry;
+    balanceReach?: boolean;
     /** A docked robot in FrankenSim's world is stepping back toward the centre of its station. */
     recentring?: boolean } | null;
   workArm: { angles: number[]; opening: number } | undefined;
@@ -1795,6 +1796,8 @@ export class CommissaryFleetController {
   setTaskPath(robotId: string, waypoints: Vec3[], label: string, docking?: {
     yaw?: number; toleranceM: number; faceDockOnApproach?: DockFacing; reverseApproach?: boolean;
     retryEmptyStance?: boolean;
+    /** Counter the forward moment of a single extended arm before pickup. */
+    balanceReach?: boolean;
   }): void {
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) throw new Error(`unknown robot ${robotId}`);
@@ -1835,6 +1838,7 @@ export class CommissaryFleetController {
     robot.mission_leg = label;
     robot.task = { dockYaw: docking?.yaw ?? dockYaw, toleranceM: docking?.toleranceM ?? TASK_WAYPOINT_RADIUS_M,
       precision: !!docking, holding: false,
+      ...(docking?.balanceReach && { balanceReach: true }),
       ...(docking?.retryEmptyStance && { retry: {attempts: retry?.attempts ?? 0, returns: retry?.returns ?? 0, stillS: 0, centredS: 0} }),
       ...(backOut ? {reverseWaypoint: path.length - 1} : {}),
       faceDockOnApproach: (motion === "legged" || motion === "holonomic") && (docking?.faceDockOnApproach ?? false) };
@@ -3083,7 +3087,8 @@ export class CommissaryFleetController {
     const work = this.armPosture?.(robot.id) ?? null;
     // The swing must end with the last planted step. With a stale dock pose
     // it continues into the knee bend and pins the tray on the rinse supply.
-    const balance = fleet.synchronousReadback === true && robot.payload?.counterbalance;
+    const balance = !robot.payload && robot.task?.balanceReach ? "reach"
+      : fleet.synchronousReadback === true && robot.payload?.counterbalance;
     return robot.archetype_id === "optimus" && docking
       ? optimusDockPosture(work, robot.payload?.mass_kg ?? 0, balance) : work;
   }

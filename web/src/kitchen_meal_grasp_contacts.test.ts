@@ -18,6 +18,7 @@ import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/me
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { mealStations } from "./kitchen/meal_service";
 import { DelayedWorldPhysics } from "./kitchen/shift_record";
+import { bumperContact } from "./kitchen/safety_labels";
 import { HANDLE_TOLERANCE_M } from "./kitchen/work_grip";
 import { WorldFleet } from "./kitchen/world_fleet";
 import { parseFloorZones } from "./kitchen/floor_zones";
@@ -1297,9 +1298,13 @@ test("the free shoulder clears the measured index and hip without overwriting a 
   for (const other of [null, {"waist.pitch": .03}, {...work, "right.elbow": .1}, {...work, "right.shoulder.roll": .02}]) {
     expect(optimusDockPosture(other, 2)).toBe(other);
     expect(optimusDockPosture(other, 2, true)).toBe(other);
+    expect(optimusDockPosture(other, 0, "reach")).toBe(other);
   }
   expect(optimusDockPosture(work, 0)).toBe(work);
   expect(optimusDockPosture(work, 0, true)).toBe(work);
+  expect(optimusDockPosture(work, 0, "reach")).toEqual({
+    ...work, "right.shoulder.roll": rest["right.shoulder.roll"], "right.shoulder.pitch": -.24,
+  });
   expect(command["right.shoulder.pitch"]).toBeUndefined();
 });
 
@@ -1632,6 +1637,17 @@ for (const {hz, lostStage, wetDelay} of interruptedRinses) {
     // Allow up to 40 s to recover on a wet floor, plus the actual spray time
     // still owed. A motionless arm must fail before that extra time starts.
     const interruptedAt = wash.progress;
+    const checkSink = () => {
+      // Check the arm the motors moved, including substeps between
+      // camera frames. A clear proposed grip can still hit the rim.
+      const hit = world.read(id)!.bumper;
+      if (hit.with === "static" && bumperContact(hit.forceN, hit.with)) {
+        throw new Error(`Sink strike at tick ${packet.tick}: ${JSON.stringify(hit)}`);
+      }
+      for (const c of contacts.world.gapsBetween({agent: id}, steel, 0)) {
+        expect(c.gap_m).toBeGreaterThanOrEqual(-GRASP_SURFACE_TOLERANCE_M);
+      }
+    };
     const budgetS = 40 + (wetDelay ? batch.jobSeconds("wash") - interruptedAt : 0);
     for (let tick = 0; tick < budgetS * hz && !batch.completed.has("wash"); tick++) {
       const pressed = contacts.grasp.robotRinseContact(id), prior = wash.progress;
@@ -1656,9 +1672,7 @@ for (const {hz, lostStage, wetDelay} of interruptedRinses) {
       }
       packet = controller.step(dt, idleCamera);
       cell.afterStep(packet);
-      for (const c of contacts.world.gapsBetween({agent: id}, steel, 0)) {
-        expect(c.gap_m).toBeGreaterThanOrEqual(-GRASP_SURFACE_TOLERANCE_M);
-      }
+      checkSink();
       if (slidUnder) continue;
       const task = cell.snapshot()!.assignments.find(a => a.worker === id)!;
       if (tick === 0) {
@@ -1707,9 +1721,7 @@ for (const {hz, lostStage, wetDelay} of interruptedRinses) {
       cell.beforeStep(dt, packet);
       packet = controller.step(dt, idleCamera);
       cell.afterStep(packet);
-      for (const c of contacts.world.gapsBetween({agent: id}, steel, 0)) {
-        expect(c.gap_m).toBeGreaterThanOrEqual(-GRASP_SURFACE_TOLERANCE_M);
-      }
+      checkSink();
     }
     expect(parkedTicks).toBeGreaterThan(0);
     expect(backSteps).toBeGreaterThan(0);

@@ -826,3 +826,158 @@ fn undersized_output_slab_refuses_instead_of_panicking() {
         err.message
     );
 }
+
+#[test]
+fn plan_propagates_stat_taint_across_stages() {
+    use frob_kernels::manifest::KernelClass;
+
+    let class = k_selftest_shape_class(16);
+
+    // Stage 0: Stat kernel writing to `out_f` (and `out_u`).
+    let mut stat_manifest = k_selftest_manifest();
+    stat_manifest.name = "K-selftest-stat".into();
+    stat_manifest.class = KernelClass::Stat;
+    stat_manifest.signature.feeds_state = false;
+    stat_manifest.id = stat_manifest.compute_id().expect("stat id");
+    let mut stat_entry = k_selftest_entry();
+    stat_entry.manifest = stat_manifest;
+
+    // Stage 1: Ordinary Float kernel (`K-selftest`) trying to read stage 0's Stat output slab.
+    let float_entry = k_selftest_entry();
+
+    let mut cpu = BatchCpu::new(1);
+    let compiled = cpu
+        .compile(&KernelLibrary {
+            entries: vec![stat_entry, float_entry],
+            shape_class: class.clone(),
+            declared_outputs: Vec::new(),
+        })
+        .expect("compile stat + float");
+    let stat_kid = compiled.id_for("K-selftest-stat").unwrap();
+    let float_kid = compiled.id_for("K-selftest").unwrap();
+
+    // All slabs start with default `from_stat_kernel: false`.
+    let _bufs = cpu
+        .allocate(&BufferLayout {
+            slabs: vec![
+                SlabSpec::new("a", ElemType::F32, 16),
+                SlabSpec::new("b", ElemType::F32, 16),
+                SlabSpec::new("x", ElemType::U32, 16),
+                SlabSpec::new("y", ElemType::U32, 16),
+                SlabSpec::new("stat_out_f", ElemType::F32, 16),
+                SlabSpec::new("stat_out_u", ElemType::U32, 16),
+                SlabSpec::new("float_out_f", ElemType::F32, 16),
+                SlabSpec::new("float_out_u", ElemType::U32, 16),
+            ],
+        })
+        .expect("allocate");
+
+    let stage0_stat = Stage {
+        name: "stage0-stat".into(),
+        kernel_id: stat_kid,
+        bindings: selftest_bindings(),
+    };
+    let stage1_reads_stat = Stage {
+        name: "stage1-float".into(),
+        kernel_id: float_kid,
+        bindings: vec![
+            StageBinding {
+                arg: "a".into(),
+                slab: SlabId(4), // written by stage0-stat!
+            },
+            StageBinding {
+                arg: "b".into(),
+                slab: SlabId(1),
+            },
+            StageBinding {
+                arg: "x".into(),
+                slab: SlabId(2),
+            },
+            StageBinding {
+                arg: "y".into(),
+                slab: SlabId(3),
+            },
+            StageBinding {
+                arg: "out_f".into(),
+                slab: SlabId(6),
+            },
+            StageBinding {
+                arg: "out_u".into(),
+                slab: SlabId(7),
+            },
+        ],
+    };
+
+    let err = cpu
+        .plan(&[stage0_stat.clone(), stage1_reads_stat], &class)
+        .expect_err("non-Stat stage reading Stat-produced slab must be refused (INV-SPARK-04)");
+    assert_eq!(err.code, RefusalCode::FrobRef802);
+    assert!(
+        err.message.contains("INV-SPARK-04") || err.message.contains("Stat-produced"),
+        "expected INV-SPARK-04 refusal, got: {}",
+        err.message
+    );
+
+    // Positive control: a second Stat stage reading stage 0's Stat output is admitted.
+    let stage1_stat_consumer = Stage {
+        name: "stage1-stat".into(),
+        kernel_id: stat_kid,
+        bindings: vec![
+            StageBinding {
+                arg: "a".into(),
+                slab: SlabId(4),
+            },
+            StageBinding {
+                arg: "b".into(),
+                slab: SlabId(1),
+            },
+            StageBinding {
+                arg: "x".into(),
+                slab: SlabId(2),
+            },
+            StageBinding {
+                arg: "y".into(),
+                slab: SlabId(3),
+            },
+            StageBinding {
+                arg: "out_f".into(),
+                slab: SlabId(6),
+            },
+            StageBinding {
+                arg: "out_u".into(),
+                slab: SlabId(7),
+            },
+        ],
+    };
+    cpu.plan(&[stage0_stat, stage1_stat_consumer], &class)
+        .expect("Stat stage reading Stat output must be accepted");
+}
+
+#[test]
+fn allocate_refuses_overflow_and_non_power_of_two_alignment() {
+    let mut cpu = BatchCpu::new(1);
+
+    let mut bad_align = SlabSpec::new("bad_align", ElemType::F32, 16);
+    bad_align.alignment = 300;
+    let err_align = cpu
+        .allocate(&BufferLayout {
+            slabs: vec![bad_align],
+        })
+        .expect_err("non-power-of-two alignment must refuse with FROB-REF-802");
+    assert_eq!(err_align.code, RefusalCode::FrobRef802);
+
+    let overflow_spec = SlabSpec::new("huge", ElemType::F64, usize::MAX);
+    let err_ovf = cpu
+        .allocate(&BufferLayout {
+            slabs: vec![overflow_spec],
+        })
+        .expect_err("overflowing slab byte length must refuse with FROB-REF-802");
+    assert_eq!(err_ovf.code, RefusalCode::FrobRef802);
+
+    let mut valid_align = SlabSpec::new("ok_512", ElemType::F32, 16);
+    valid_align.alignment = 512;
+    cpu.allocate(&BufferLayout {
+        slabs: vec![valid_align],
+    })
+    .expect("512-byte power-of-two alignment must succeed");
+}

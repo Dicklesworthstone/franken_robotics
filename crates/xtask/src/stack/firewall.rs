@@ -465,6 +465,7 @@ fn classify_foundation(
     }
 
     // Collect existing gate rows due at `<= milestone`; fall back to all matching rows.
+    // Any non-retired gate ID absent from `registries/gates.toml` prevents `Admitted`.
     let all_present: Vec<&GateRow> = expanded
         .iter()
         .filter_map(|id| gates.gates.get(id))
@@ -476,6 +477,7 @@ fn classify_foundation(
             row.fallback.clone(),
         );
     }
+    let has_missing_gate = all_present.len() < expanded.len();
     let mut due: Vec<&GateRow> = all_present
         .iter()
         .copied()
@@ -490,7 +492,7 @@ fn classify_foundation(
         due = all_present;
     }
 
-    let mut all_pass = true;
+    let mut all_pass = !has_missing_gate;
     let mut adopted: Option<(Option<String>, String)> = None;
     for gate in &due {
         let (cls, kg, fb) = classify_gate_row(gate, milestone);
@@ -1396,5 +1398,50 @@ mod tests {
             .expect_err("hook must reject missing optional_at");
         assert_eq!(err.kind, "missing-firewall-field");
         assert_eq!(err.key, "optional_at");
+    }
+
+    #[test]
+    fn classify_foundation_refuses_admitted_when_unretired_gate_missing() {
+        let raw = "toolchain = \"nightly-2026-08-31\"\n\n\
+            [[foundation]]\n\
+            id = \"FD-ASUP\"\n\
+            name = \"asupersync\"\n\
+            posture = \"consume-path\"\n\
+            path = \"../asupersync\"\n\
+            git_rev = \"08e9195c6faea3363377b7fdfb6d6b07f5b552f3\"\n\
+            confined_to = [\"frob-core\"]\n\
+            admission_gate = \"INT-ASUP-01..02\"\n\
+            fallback = \"KILL-ASUP\"\n\
+            required_at = [\"M0\"]\n\
+            optional_at = []\n\
+            firewall_cells = { M0 = \"runtime\" }\n";
+        let parsed = lock::parse_bytes(raw.as_bytes()).expect("parse lock");
+        let row = &parsed.foundations[0];
+
+        let mut gates = GateFile {
+            retired_ids: BTreeSet::new(),
+            gates: BTreeMap::from([(
+                "INT-ASUP-01".to_owned(),
+                GateRow {
+                    id: "INT-ASUP-01".to_owned(),
+                    milestone: Some(Milestone::M0),
+                    parts: vec![GatePartRow {
+                        milestone: Some(Milestone::M0),
+                        status: "pass".to_owned(),
+                        kill_gate: None,
+                        fallback: String::new(),
+                    }],
+                },
+            )]),
+        };
+
+        // INT-ASUP-02 is unretired and missing from gates.toml -> must NOT be Admitted.
+        let (cls_missing, _, _) = classify_foundation(row, Milestone::M0, &gates);
+        assert_eq!(cls_missing, RequiredClass::Missing);
+
+        // Retiring INT-ASUP-02 makes INT-ASUP-01 the complete active gate set -> Admitted.
+        gates.retired_ids.insert("INT-ASUP-02".to_owned());
+        let (cls_admitted, _, _) = classify_foundation(row, Milestone::M0, &gates);
+        assert_eq!(cls_admitted, RequiredClass::Admitted);
     }
 }

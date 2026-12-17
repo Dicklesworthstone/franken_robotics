@@ -148,6 +148,11 @@ impl SlabSpec {
     }
 
     #[must_use]
+    pub fn checked_byte_len(&self) -> Option<usize> {
+        self.len.checked_mul(self.elem.byte_size())
+    }
+
+    #[must_use]
     pub fn byte_len(&self) -> usize {
         self.len.saturating_mul(self.elem.byte_size())
     }
@@ -171,21 +176,58 @@ pub(crate) struct AlignedSlab {
 }
 
 impl AlignedSlab {
-    #[must_use]
-    pub(crate) fn new(spec: SlabSpec) -> Self {
+    pub(crate) fn try_new(spec: SlabSpec) -> Result<Self, Refusal> {
+        if spec.alignment != 0 && !spec.alignment.is_power_of_two() {
+            return Err(refusal_802(
+                format!("/slab/{}/alignment", spec.name),
+                format!(
+                    "slab `{}` requested non-power-of-two alignment {} bytes",
+                    spec.name, spec.alignment
+                ),
+                "0 or power-of-two alignment",
+            ));
+        }
         let align = spec.alignment.max(SLAB_ALIGNMENT_BYTES);
-        let byte_len = spec.byte_len();
-        let raw = vec![0u8; byte_len.saturating_add(align)];
+        let byte_len = spec.checked_byte_len().ok_or_else(|| {
+            refusal_802(
+                format!("/slab/{}/len", spec.name),
+                format!(
+                    "slab `{}` byte length overflows usize (len={}, elem={:?})",
+                    spec.name, spec.len, spec.elem
+                ),
+                "slab byte length fitting usize",
+            )
+        })?;
+        let alloc_bytes = byte_len.checked_add(align).ok_or_else(|| {
+            refusal_802(
+                format!("/slab/{}/len", spec.name),
+                format!(
+                    "slab `{}` aligned allocation overflows usize (byte_len={byte_len}, align={align})",
+                    spec.name
+                ),
+                "aligned slab allocation fitting usize",
+            )
+        })?;
+        let raw = vec![0u8; alloc_bytes];
         let addr = raw.as_ptr() as usize;
         let rem = addr % align;
         let offset = if rem == 0 { 0 } else { align - rem };
         debug_assert!((raw[offset..offset + byte_len].as_ptr() as usize).is_multiple_of(align));
-        Self {
+        debug_assert!(
+            (raw[offset..offset + byte_len].as_ptr() as usize).is_multiple_of(SLAB_ALIGNMENT_BYTES)
+        );
+        Ok(Self {
             spec,
             raw,
             offset,
             byte_len,
-        }
+        })
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn new(spec: SlabSpec) -> Self {
+        Self::try_new(spec).expect("valid test slab spec")
     }
 
     #[must_use]
@@ -236,17 +278,20 @@ impl fmt::Debug for BufferSet {
 }
 
 impl BufferSet {
-    #[must_use]
-    pub(crate) fn new_cpu(layout: &BufferLayout) -> Self {
+    pub(crate) fn try_new_cpu(layout: &BufferLayout) -> Result<Self, Refusal> {
         let specs = layout.slabs.clone();
         let written = vec![false; specs.len()];
-        let slabs = specs.iter().cloned().map(AlignedSlab::new).collect();
-        Self {
+        let slabs = specs
+            .iter()
+            .cloned()
+            .map(AlignedSlab::try_new)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
             allocation_id: NEXT_ALLOCATION_ID.fetch_add(1, Ordering::Relaxed),
             specs,
             written,
             cpu_slabs: Some(slabs),
-        }
+        })
     }
 
     /// Construct a device-backed handle set for a GPU annex (`BD-015`/`BD-016`).

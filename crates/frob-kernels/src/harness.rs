@@ -99,13 +99,23 @@ impl Harness {
             input_ids.push((sid, inp.bytes.as_slice()));
         }
         for out in outputs {
+            let byte_len = out.len.checked_mul(out.elem.byte_size()).ok_or_else(|| {
+                crate::backend::refusal_802(
+                    format!("/output/{}/len", out.name),
+                    format!(
+                        "output `{}` byte length overflows usize (len={}, elem={:?})",
+                        out.name, out.len, out.elem
+                    ),
+                    "output byte length fitting usize",
+                )
+            })?;
             let sid = SlabId(specs.len());
             specs.push(SlabSpec::new(&out.name, out.elem, out.len));
             bindings.push(StageBinding {
                 arg: out.name.clone(),
                 slab: sid,
             });
-            output_ids.push((out.name.clone(), sid, out.len * out.elem.byte_size()));
+            output_ids.push((out.name.clone(), sid, byte_len));
         }
 
         let mut bufs = backend.allocate(&BufferLayout { slabs: specs })?;

@@ -1702,6 +1702,22 @@ impl KernelManifest {
                     observed: format!("elem={:?} extents={:?}", layout.elem, layout.extents),
                 });
             }
+            if layout.strides.len() != layout.extents.len() {
+                return Err(ManifestError::LayoutMismatch {
+                    kernel: self.name.clone(),
+                    arg: arg.into(),
+                    expected: format!("{} strides matching extents rank", layout.extents.len()),
+                    observed: format!("{} strides ({:?})", layout.strides.len(), layout.strides),
+                });
+            }
+            if !layout.stride_signed && layout.strides.iter().any(|&s| s < 0) {
+                return Err(ManifestError::LayoutMismatch {
+                    kernel: self.name.clone(),
+                    arg: arg.into(),
+                    expected: "non-negative strides when stride_signed=false".into(),
+                    observed: format!("strides={:?} with stride_signed=false", layout.strides),
+                });
+            }
             if layouts.insert(arg, layout).is_some() {
                 return Err(ManifestError::LayoutMismatch {
                     kernel: self.name.clone(),
@@ -1888,7 +1904,8 @@ impl KernelManifest {
             accesses.push((bind, range, writes));
         }
 
-        // Rule 2: overlapping ranges on same slab where at least one is written must be in may_alias.
+        // Rule 2: overlapping physical byte ranges on same slab where at least one is written must be in may_alias.
+        // Comparing in bytes handles mixed-dtype aliases (e.g. f64 [0..4) vs f32 [4..8) overlap on bytes [16..32)).
         let allowed_alias: BTreeSet<(&str, &str)> = self
             .signature
             .may_alias
@@ -1896,14 +1913,20 @@ impl KernelManifest {
             .flat_map(|(a, b)| [(a.as_str(), b.as_str()), (b.as_str(), a.as_str())])
             .collect();
         for (i, (a, range_a, writes_a)) in accesses.iter().enumerate() {
+            let elem_bytes_a = u128::try_from(a.elem.byte_size()).unwrap_or(0);
+            let byte_a_start = u128::from(range_a.start) * elem_bytes_a;
+            let byte_a_end = u128::from(range_a.end) * elem_bytes_a;
             for (b, range_b, writes_b) in &accesses[i + 1..] {
+                let elem_bytes_b = u128::try_from(b.elem.byte_size()).unwrap_or(0);
+                let byte_b_start = u128::from(range_b.start) * elem_bytes_b;
+                let byte_b_end = u128::from(range_b.end) * elem_bytes_b;
                 if a.arg != b.arg
                     && a.slab_id == b.slab_id
                     && (*writes_a || *writes_b)
-                    && !range_a.is_empty()
-                    && !range_b.is_empty()
-                    && range_a.start < range_b.end
-                    && range_b.start < range_a.end
+                    && byte_a_start < byte_a_end
+                    && byte_b_start < byte_b_end
+                    && byte_a_start < byte_b_end
+                    && byte_b_start < byte_a_end
                     && !allowed_alias.contains(&(a.arg.as_str(), b.arg.as_str()))
                 {
                     let (arg_a, arg_b) = if a.arg < b.arg { (a, b) } else { (b, a) };

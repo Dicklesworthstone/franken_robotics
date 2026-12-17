@@ -1324,3 +1324,91 @@ origin = {{ kind = "skeleton" }}
     assert_eq!(report.findings.len(), 1);
     assert_eq!(report.findings[0].rule, "manifest-name");
 }
+
+#[test]
+fn mixed_dtype_undeclared_alias_refused_in_bytes() {
+    let extent = CapExpr::constant(4);
+    let mut m = synthetic_quat_manifest();
+    // Make `q_in` F64 (8 bytes/elem) and `q_out` F32 (4 bytes/elem), each 4 elements.
+    m.args[0].elem = ElemType::F64;
+    m.args[0].shape = vec![extent];
+    m.args[1].elem = ElemType::F32;
+    m.args[1].shape = vec![extent];
+    m.signature.reads[0].hi = extent;
+    m.signature.writes[0].hi = extent;
+    m.signature.layout[0].elem = ElemType::F64;
+    m.signature.layout[0].extents = vec![extent];
+    m.signature.layout[0].alloc_extent = extent;
+    m.signature.layout[1].elem = ElemType::F32;
+    m.signature.layout[1].extents = vec![extent];
+    m.signature.layout[1].alloc_extent = extent;
+    m.id = m.compute_id().expect("recompute id");
+
+    let class = ShapeClassCaps::default_classes().remove(0);
+    let mut bindings = bindings_on(&m, "slab_mixed");
+    // q_in (F64) at offset 0 -> elements [0..4) -> bytes [0..32).
+    // q_out (F32) at offset 4 -> elements [4..8) -> bytes [16..32), overlapping q_in!
+    bindings[0].slab_offset = 0;
+    bindings[1].slab_offset = 4;
+    let outputs_overlap = [DeclaredOutput {
+        arg: "q_out".into(),
+        slab_id: "slab_mixed".into(),
+        lo: 4,
+        hi: 8,
+    }];
+    assert!(matches!(
+        m.validate_binding(
+            &bindings,
+            &class,
+            BackendLimits::batch_cpu(),
+            &outputs_overlap,
+            &[]
+        ),
+        Err(ManifestError::UndeclaredAlias { ref slab, .. }) if slab == "slab_mixed"
+    ));
+
+    // Moving q_out (F32) to offset 8 -> elements [8..12) -> bytes [32..48), disjoint from [0..32).
+    bindings[1].slab_offset = 8;
+    let outputs_disjoint = [DeclaredOutput {
+        arg: "q_out".into(),
+        slab_id: "slab_mixed".into(),
+        lo: 8,
+        hi: 12,
+    }];
+    m.validate_binding(
+        &bindings,
+        &class,
+        BackendLimits::batch_cpu(),
+        &outputs_disjoint,
+        &[],
+    )
+    .expect("disjoint physical byte ranges must pass");
+}
+
+#[test]
+fn checked_layouts_rejects_stride_rank_and_negative_unsigned_strides() {
+    let classes = ShapeClassCaps::default_classes();
+
+    // Stride rank mismatch: 1 extent, 2 strides.
+    let mut rank_bad = synthetic_quat_manifest();
+    rank_bad.signature.layout[0].strides = vec![4, 1];
+    assert!(matches!(
+        rank_bad.validate_static(&classes, None, false),
+        Err(ManifestError::LayoutMismatch { arg, .. }) if arg == "q_in"
+    ));
+
+    // Negative stride while `stride_signed == false`.
+    let mut neg_unsigned = synthetic_quat_manifest();
+    neg_unsigned.signature.layout[0].strides = vec![-1];
+    neg_unsigned.signature.layout[0].stride_signed = false;
+    assert!(matches!(
+        neg_unsigned.validate_static(&classes, None, false),
+        Err(ManifestError::LayoutMismatch { arg, .. }) if arg == "q_in"
+    ));
+
+    // Same negative stride with `stride_signed == true` is permitted.
+    neg_unsigned.signature.layout[0].stride_signed = true;
+    neg_unsigned
+        .validate_static(&classes, None, false)
+        .expect("signed negative stride must pass");
+}

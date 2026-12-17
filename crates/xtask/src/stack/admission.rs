@@ -481,6 +481,9 @@ impl MeasureRelation {
     pub fn satisfied(self, value: MeasureNum, threshold: MeasureNum) -> bool {
         let a = value.as_f64();
         let b = threshold.as_f64();
+        if !a.is_finite() || !b.is_finite() {
+            return false;
+        }
         match self {
             Self::Le => a <= b,
             Self::Lt => a < b,
@@ -1491,6 +1494,7 @@ pub fn validate(
 
     // Rule 8 (`measured-missing`):
     // - No `measured` entry may omit `value` (target written as measurement) or have empty `unit`.
+    // - Passing records (`status == Pass`) must satisfy every declared measured threshold (`MeasureRelation::satisfied`).
     // - Gate-own-scope records must include every required threshold of the gate row (Review Notes 2 & 4).
     // - First-use records on `pass` must include at least one valid measured entry.
     // - Rowless `ADMIT-*` gates (Review Note 5) require no gate-row thresholds beyond valid entries.
@@ -1509,6 +1513,28 @@ pub fn validate(
                 fd: fd_opt.clone(),
                 fails: true,
             });
+        } else if rec.status == AdmissionStatus::Pass
+            && let Some(val) = entry.value
+            && !entry.relation.satisfied(val, entry.threshold)
+        {
+            findings.push(AdmissionFinding {
+                rule: RULE_ADMISSION_RECORD,
+                kind: "measured-missing",
+                subject: rec.gate.clone(),
+                path: stored.rel_path.clone(),
+                message: format!(
+                    "measured entry `{}` value {} {} does not satisfy threshold {} {} {} on passing record",
+                    entry.name,
+                    val,
+                    entry.unit,
+                    entry.relation.as_str(),
+                    entry.threshold,
+                    entry.unit
+                ),
+                repair: "record status `fail` when a measured value violates its threshold, or re-run after fixing the underlying defect".to_owned(),
+                fd: fd_opt.clone(),
+                fails: true,
+            });
         }
     }
     if let Some(spec) = gate_spec(&rec.gate) {
@@ -1516,7 +1542,10 @@ pub fn validate(
             for &(req_name, req_unit) in spec.required_thresholds {
                 let satisfied = rec.measured.iter().any(|m| {
                     m.name == req_name
-                        && m.value.is_some()
+                        && m.value.is_some_and(|val| {
+                            rec.status != AdmissionStatus::Pass
+                                || m.relation.satisfied(val, m.threshold)
+                        })
                         && !m.unit.trim().is_empty()
                         && (req_unit.is_empty() || m.unit == req_unit)
                 });
@@ -1539,10 +1568,11 @@ pub fn validate(
                 }
             }
         } else if rec.status == AdmissionStatus::Pass {
-            let has_valid_measure = rec
-                .measured
-                .iter()
-                .any(|m| m.value.is_some() && !m.unit.trim().is_empty());
+            let has_valid_measure = rec.measured.iter().any(|m| {
+                m.value
+                    .is_some_and(|val| m.relation.satisfied(val, m.threshold))
+                    && !m.unit.trim().is_empty()
+            });
             if !has_valid_measure {
                 findings.push(AdmissionFinding {
                     rule: RULE_ADMISSION_RECORD,
@@ -3185,6 +3215,31 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
             f_tp.is_empty(),
             "ADMIT-CAP-STD with no thresholds should validate: {f_tp:?}"
         );
+
+        // Subcase 4: a `pass` record whose measured value violates its threshold must fail
+        // validation and must not be admitted, whereas a `fail` record with the same measured
+        // value validates cleanly.
+        let mut bad_threshold = valid_fsim01_record(&fx);
+        bad_threshold.measured[0].value = Some(MeasureNum::Int(9999));
+        let s_bt = store_record(&fx.repo, &bad_threshold);
+        let f_bt = validate(&fx.repo, &s_bt, &stack_lock);
+        assert!(
+            f_bt.iter().any(|f| f.kind == "measured-missing"),
+            "pass record violating threshold must fail validation: {f_bt:?}"
+        );
+        assert!(
+            !admitted_gates(&fx.repo, &stack_lock)
+                .contains(&GateRef::parse("INT-FSIM-01", "t").expect("g"))
+        );
+
+        let mut fail_threshold = bad_threshold;
+        fail_threshold.status = AdmissionStatus::Fail;
+        let s_ft = store_record(&fx.repo, &fail_threshold);
+        let f_ft = validate(&fx.repo, &s_ft, &stack_lock);
+        assert!(
+            f_ft.is_empty(),
+            "fail record recording an exceeded threshold should validate cleanly: {f_ft:?}"
+        );
     }
 
     #[test]
@@ -3522,11 +3577,11 @@ ft-nn = { path = \"../../../frankentorch/crates/ft-nn\" }\n",
         let mut real_lock = fs::read_to_string(repo_root_real.join("franken-stack.lock"))
             .expect("read real franken-stack.lock");
         // Keep FD-FSIM's pin aligned with our synthetic sibling while preserving all 18 rows.
-        if let Some(idx) = real_lock.find("id = \"FD-FSIM\"") {
-            if let Some(rev_pos) = real_lock[idx..].find("git_rev = \"") {
-                let start = idx + rev_pos + "git_rev = \"".len();
-                real_lock.replace_range(start..start + 40, &fx.sib_rev);
-            }
+        if let Some(idx) = real_lock.find("id = \"FD-FSIM\"")
+            && let Some(rev_pos) = real_lock[idx..].find("git_rev = \"")
+        {
+            let start = idx + rev_pos + "git_rev = \"".len();
+            real_lock.replace_range(start..start + 40, &fx.sib_rev);
         }
         fs::write(fx.repo.join("franken-stack.lock"), &real_lock).expect("write 18-row lock");
 

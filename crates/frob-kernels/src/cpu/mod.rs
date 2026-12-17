@@ -334,7 +334,7 @@ impl KernelBackend for BatchCpu {
     fn allocate(&mut self, layout: &BufferLayout) -> Result<BufferSet, Refusal> {
         self.check_available()?;
         let t0 = Instant::now();
-        let bufs = BufferSet::new_cpu(layout);
+        let bufs = BufferSet::try_new_cpu(layout)?;
         self.last_allocation_id = Some(bufs.allocation_id());
         self.allocated_specs = layout.slabs.clone();
         self.last_allocate_s = t0.elapsed().as_secs_f64();
@@ -396,6 +396,14 @@ impl KernelBackend for BatchCpu {
 
         let mut launches = Vec::with_capacity(stages.len());
         let mut expected_map: BTreeMap<SlabId, ExpectedSlab> = BTreeMap::new();
+        // Track slabs statically marked as Stat-produced OR written by an earlier Stat stage
+        // in this plan so INV-SPARK-04 holds across multi-stage plans.
+        let mut stat_slabs: BTreeSet<SlabId> = self
+            .allocated_specs
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, spec)| spec.from_stat_kernel.then_some(SlabId(idx)))
+            .collect();
 
         for stage in stages {
             let ck = self.compiled.get(&stage.kernel_id).ok_or_else(|| {
@@ -483,7 +491,7 @@ impl KernelBackend for BatchCpu {
                     origin: lay.origin,
                     alloc_extent: lay.alloc_extent,
                     slab_offset: 0,
-                    from_stat_kernel: spec.from_stat_kernel,
+                    from_stat_kernel: spec.from_stat_kernel || stat_slabs.contains(&sb.slab),
                 });
                 if read_args.contains(sb.arg.as_str()) {
                     seen_in_slabs.insert(sb.slab);
@@ -533,6 +541,10 @@ impl KernelBackend for BatchCpu {
                     &[],
                 )
                 .map_err(|e| stage_refusal(&stage.name, e.to_string()))?;
+
+            if ck.manifest.class == KernelClass::Stat {
+                stat_slabs.extend(seen_out_slabs.iter().copied());
+            }
 
             let lanes = u32::try_from(class.worlds).map_err(|_| {
                 stage_refusal(

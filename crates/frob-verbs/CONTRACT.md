@@ -48,6 +48,35 @@ Later-bead entry fields remain refused as `unknown-field` until their owning bea
 - Envelope (N32a-03): a verb handler's outcome (a result with its `frob_core::evidence::ClaimProduct`, a `frob_core::refusal::Refusal` or a code with its fields, or a job report), the verb's output schema, and the caller's writer.
 - Dispatch (N32a-04): a `dispatch::Request` (verb name, optional action, JSON arguments, `CommonArgs`, session auth/scopes, session budget, `RunTier`), pluggable `NameResolver` and `FixtureResolver` (`N34p3-01` hook), a `HandlerTable` (under `feature = "handlers"`), and an optional mode-`0600` Unix domain socket path for `frobd`.
 
+### Measuring an action head with `weights.xray`
+
+Run the saved tug example from the repository root.
+
+```sh
+frob weights xray crates/frob-verbs/tests/fixtures/tug-100011-tied-8.safetensors \
+  --spec crates/frob-verbs/tests/fixtures/tug-xray.json --key tug-xray-1 --json
+```
+
+The [spec](tests/fixtures/tug-xray.json) pairs two nonempty, finite matrices of the same
+shape, `fail_traces` and `pass_traces`. Each row is one observation. The singular values
+describe their difference. The Jacobian condition number measures the declared head at
+the mean failing observation. An optional `anchor_spectral_floor` must be finite and nonnegative.
+
+* Omit the head to measure traces alone. The condition number defaults to 1 in this mode.
+* For a single ReLU layer, supply both legacy strings `w1_tensor` and `b1_tensor`.
+* For an explicit network, supply `head.weight_id` from `weights.inspect` and a nonempty
+  `head.layers` array in execution order. Each entry names a unique `weight_tensor`
+  of shape `[out, in]`, a unique `bias_tensor` of shape `[out]` and an `activation`
+  of `tanh`, `relu` or `linear`. The first input width must match the trace width.
+  Each later layer consumes the preceding output. Use exact archive names throughout.
+  The handler rejects mixed modes, unknown fields and stale checkpoint identities.
+
+The fixture is the unchanged `100011-tied-8.safetensors` from the `frob-sole-transport-77ic2`
+support study, seed 100011 at 96 transitions. Its two illustrative trace pairs probe
+the steering, throttle and brake outputs at 0 m lateral error and 0.30 m/s.
+This offline diagnostic gives an estimate and makes no claim about driving performance
+or hardware safety.
+
 ## Outputs
 
 - `$OUT_DIR/verbs_table.rs` included by `frob_verbs::registry`:

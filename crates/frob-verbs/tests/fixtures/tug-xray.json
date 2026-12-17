@@ -1,0 +1,11 @@
+{
+  "fail_traces": [[-0.1, 0.3], [0.1, 0.3]],
+  "pass_traces": [[0, 0.2], [0, 0.4]],
+  "head": {
+    "weight_id": "w:a9c8920f857a3d1b5ad0d9d23ff48dfea120870e47f6c415d60712c70c3e04b2",
+    "layers": [
+      {"weight_tensor": "hidden.weight", "bias_tensor": "hidden.bias", "activation": "tanh"},
+      {"weight_tensor": "output.weight", "bias_tensor": "output.bias", "activation": "linear"}
+    ]
+  }
+}

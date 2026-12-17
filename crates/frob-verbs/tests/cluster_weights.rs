@@ -1431,6 +1431,7 @@ fn bank_runner()
     use frob_verbs::registry::lookup;
     let registry = embedded_registry().unwrap();
     let schemas = [
+        "weights.xray",
         "weights.patch",
         "weights.compose",
         "weights.bisect",
@@ -1467,6 +1468,255 @@ fn bank_runner()
         match stream.next_frame(&cx).unwrap().unwrap() {
             Frame::Envelope(env) => env,
             Frame::Progress(_) => panic!("unexpected progress frame"),
+        }
+    }
+}
+
+#[cfg(feature = "handlers")]
+mod xray {
+    use super::{Tree, bank_runner, bank_test_dir};
+    use frob_verbs::dispatch::WireEnvelope;
+    use frob_weights::safetensors::SafeTensorsArchive;
+    use std::fs;
+
+    const TUG: &[u8] = include_bytes!("fixtures/tug-100011-tied-8.safetensors");
+    const SPEC: &str = include_str!("fixtures/tug-xray.json");
+    const TRACES: &str = r#""fail_traces":[[0,0.3]],"pass_traces":[[0,0.2]]"#;
+
+    fn dispatch() -> impl Fn(&str, &[u8], &str) -> WireEnvelope {
+        let tmp = bank_test_dir("xray");
+        let run = bank_runner();
+        move |key, bytes, json| {
+            let weight = tmp.join(format!("{key}.safetensors"));
+            let spec = tmp.join(format!("{key}.json"));
+            fs::write(&weight, bytes).unwrap();
+            fs::write(&spec, json).unwrap();
+            run("weights.xray", key, &[("weight", &weight), ("spec", &spec)])
+        }
+    }
+
+    fn condition(reply: &WireEnvelope, id: &str) -> f64 {
+        assert_eq!(reply.exit().code(), 0, "{}", reply.as_str());
+        let evidence = reply.tree().get("evidence").unwrap();
+        assert_eq!(
+            evidence.get("class").and_then(Tree::as_str),
+            Some("Estimated")
+        );
+        assert_eq!(
+            evidence.get("reality").and_then(Tree::as_str),
+            Some("no-claim")
+        );
+        let result = reply.tree().get("result").unwrap();
+        let json = result.get("agent_brief_json").unwrap().as_str().unwrap();
+        assert!(json.len() <= 4096);
+        assert_eq!(
+            result.get("agent_brief_bytes").unwrap().as_int53(),
+            Some(json.len() as i64)
+        );
+        let brief = Tree::parse(json.as_bytes()).unwrap();
+        for node in [result, &brief] {
+            assert_eq!(node.get("weight_id").and_then(Tree::as_str), Some(id));
+        }
+        for node in [result, brief.get("authorization").unwrap()] {
+            for key in [
+                "execution_authorized",
+                "hardware_safety_signoff",
+                "sim_to_real_certified",
+            ] {
+                assert_eq!(node.get(key), Some(&Tree::Bool(false)));
+            }
+        }
+        let value = result
+            .get("jacobian_condition_number")
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            brief
+                .get("jacobian_condition_number")
+                .and_then(Tree::as_str),
+            Some(format!("{value:.6}").as_str())
+        );
+        value
+    }
+
+    // Evaluate the deployed 2 -> 16 -> 3 policy directly, without MlpHead,
+    // its derivatives, Matrix operations or the production Jacobi SVD.
+    fn finite_difference_condition(archive: &SafeTensorsArchive) -> f64 {
+        let values = |name: &str| archive.tensors[name].to_f64_vec().unwrap();
+        let w = values("hidden.weight");
+        let b = values("hidden.bias");
+        let out = values("output.weight");
+        let bias = values("output.bias");
+        let action = |y: f64, v: f64, k: usize| {
+            bias[k]
+                + (0..16)
+                    .map(|i| out[16 * k + i] * (w[2 * i] * y + w[2 * i + 1] * v + b[i]).tanh())
+                    .sum::<f64>()
+        };
+        let h = 1e-5;
+        let (mut a, mut b, mut c) = (0.0, 0.0, 0.0);
+        for k in 0..3 {
+            let dy = (action(h, 0.3, k) - action(-h, 0.3, k)) / (2.0 * h);
+            let dv = (action(0.0, 0.3 + h, k) - action(0.0, 0.3 - h, k)) / (2.0 * h);
+            a += dy * dy;
+            b += dv * dv;
+            c += dy * dv;
+        }
+        // Ratio of the square roots of the two eigenvalues of JᵀJ.
+        let gap = (a - b).hypot(2.0 * c);
+        ((a + b + gap) / (a + b - gap)).sqrt()
+    }
+
+    #[test]
+    fn deployed_tug_matches_finite_differences_and_tracks_the_readout() {
+        let run = dispatch();
+        let mut archive = SafeTensorsArchive::decode_and_verify(TUG).unwrap();
+        let id = archive.compute_weight_id();
+        let original = condition(&run("tug", TUG, SPEC), id.as_str());
+        assert!((original - finite_difference_condition(&archive)).abs() < 1e-8);
+        assert!((original - 3.505476343836764).abs() < 1e-12);
+
+        // Double only the steering row. A hidden-only diagnostic cannot see this.
+        let output = archive.tensors.get_mut("output.weight").unwrap();
+        for bytes in output.bytes.chunks_exact_mut(8).take(16) {
+            let value = f64::from_le_bytes(bytes[..].try_into().unwrap());
+            bytes.copy_from_slice(&(2.0 * value).to_le_bytes());
+        }
+        let changed = archive.encode_canonical().unwrap();
+        let new_id = archive.compute_weight_id();
+        assert_ne!(id, new_id);
+        assert_eq!(
+            run("stale", &changed, SPEC).refusal_code(),
+            Some("FROB-REF-503")
+        );
+        let updated = SPEC.replace(id.as_str(), new_id.as_str());
+        let scaled = condition(&run("scaled", &changed, &updated), new_id.as_str());
+        assert!((scaled - finite_difference_condition(&archive)).abs() < 1e-8);
+        assert!((scaled - 2.0 * original).abs() < 1e-12);
+    }
+
+    #[test]
+    fn legacy_relu_and_traces_only_keep_their_meanings() {
+        let run = dispatch();
+        let id = SafeTensorsArchive::decode_and_verify(TUG)
+            .unwrap()
+            .compute_weight_id();
+        let legacy =
+            format!(r#"{{{TRACES},"w1_tensor":"hidden.weight","b1_tensor":"hidden.bias"}}"#);
+        let value = condition(&run("legacy", TUG, &legacy), id.as_str());
+        assert!((value - 1.017402351093249).abs() < 1e-12);
+        let explicit = format!(
+            r#"{{{TRACES},"head":{{"weight_id":"{}","layers":[{{"weight_tensor":"hidden.weight","bias_tensor":"hidden.bias","activation":"relu"}}]}}}}"#,
+            id.as_str()
+        );
+        assert_eq!(condition(&run("relu", TUG, &explicit), id.as_str()), value);
+        assert_eq!(
+            condition(&run("traces", TUG, &format!("{{{TRACES}}}")), id.as_str()),
+            1.0
+        );
+    }
+
+    #[test]
+    fn each_layer_must_consume_all_incoming_channels() {
+        let run = dispatch();
+        let saved = SafeTensorsArchive::decode_and_verify(TUG).unwrap();
+        let id = saved.compute_weight_id();
+        for (key, name, rows, cols) in [
+            ("input", "hidden.weight", 16, 3),
+            ("intermediate", "output.weight", 3, 15),
+        ] {
+            // Valid, freshly digested tensors whose bias widths still match.
+            let mut archive = saved.clone();
+            let weight = archive.tensors.get_mut(name).unwrap();
+            weight.shape = vec![rows, cols];
+            weight.bytes.resize(rows * cols * 8, 0);
+            let spec = SPEC.replace(id.as_str(), archive.compute_weight_id().as_str());
+            let bytes = archive.encode_canonical().unwrap();
+            let reply = run(key, &bytes, &spec);
+            assert_eq!(
+                reply.refusal_code(),
+                Some("FROB-REF-802"),
+                "{}",
+                reply.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_specs_do_not_fall_back_to_headless_or_partial_diagnostics() {
+        let run = dispatch();
+        for (index, (from, to)) in [
+            (r#""head""#, r#""haed""#),
+            (r#""head""#, r#""w1_tensor":null,"head""#),
+            (
+                r#""head""#,
+                r#""w1_tensor":"hidden.weight","b1_tensor":"hidden.bias","head""#,
+            ),
+            ("weight_id", "digest"),
+            ("layers", "layer"),
+            ("weight_tensor", "wieght_tensor"),
+            ("hidden.weight", "absent.weight"),
+            ("output.bias", "absent.bias"),
+            ("output.weight", "hidden.weight"),
+            ("output.bias", "hidden.bias"),
+            ("hidden.weight", "output.bias"),
+            ("hidden.bias", "output.bias"),
+            ("tanh", "sigmoid"),
+            (r#""linear""#, "false"),
+            (r#""hidden.weight""#, "null"),
+            (r#""output.bias""#, r#""""#),
+            ("activation", "act"),
+            ("[-0.1, 0.3]", "[0]"),
+            ("[0, 0.2], [0, 0.4]", "[0, 0.2]"),
+            ("[-0.1, 0.3], [0.1, 0.3]", "[], []"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let spec = SPEC.replacen(from, to, 1);
+            assert_ne!(spec, SPEC);
+            let reply = run(&format!("invalid-{index}"), TUG, &spec);
+            assert_eq!(
+                reply.refusal_code(),
+                Some("FROB-REF-802"),
+                "{spec}: {}",
+                reply.as_str()
+            );
+        }
+        let id = SafeTensorsArchive::decode_and_verify(TUG)
+            .unwrap()
+            .compute_weight_id();
+        for (index, fields) in [
+            r#""w1_tensor":9,"b1_tensor":false"#,
+            r#""w1_tensor":"hidden.weight""#,
+            r#""b1_tensor":null"#,
+            r#""head":null"#,
+            r#""head":{}"#,
+            r#""head":{"layers":[]}"#,
+            &format!(r#""head":{{"weight_id":"{}","layers":[]}}"#, id.as_str()),
+            &format!(
+                r#""head":{{"weight_id":"{}","layers":[null]}}"#,
+                id.as_str()
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let reply = run(
+                &format!("fields-{index}"),
+                TUG,
+                &format!("{{{TRACES},{fields}}}"),
+            );
+            assert_eq!(
+                reply.refusal_code(),
+                Some("FROB-REF-802"),
+                "{fields}: {}",
+                reply.as_str()
+            );
+        }
+        for (key, json) in [("empty", ""), ("malformed", "{"), ("missing", "{}")] {
+            assert_eq!(run(key, TUG, json).refusal_code(), Some("FROB-REF-802"));
         }
     }
 }

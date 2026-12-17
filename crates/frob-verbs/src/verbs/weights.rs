@@ -7,7 +7,7 @@
 // Handlers return frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
 #![allow(clippy::result_large_err)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -402,15 +402,15 @@ fn matrix_from_rows(rows: &[Vec<f64>], field: &str) -> Result<Matrix, HandlerFau
         return Err(bad_arg(field, "matrix must be non-empty"));
     }
     let cols = rows[0].len();
+    if rows.iter().any(|row| row.len() != cols) {
+        return Err(bad_arg(field, "ragged matrix rows"));
+    }
     let cap = rows
         .len()
         .checked_mul(cols)
         .ok_or_else(|| bad_arg(field, "matrix dimensions overflow usize"))?;
     let mut flat = Vec::with_capacity(cap);
     for r in rows {
-        if r.len() != cols {
-            return Err(bad_arg(field, "ragged matrix rows"));
-        }
         flat.extend_from_slice(r);
     }
     Matrix::from_vec(rows.len(), cols, flat).map_err(weights_fault)
@@ -745,6 +745,137 @@ fn diff(
     completed_envelope("weights.diff", &body)
 }
 
+fn xray_fields(node: &Tree, field: &str, allowed: &[&str]) -> Result<(), HandlerFault> {
+    let members = node
+        .as_object()
+        .ok_or_else(|| bad_arg(field, "expected an object"))?;
+    for (key, _) in members {
+        if !allowed.contains(&key.as_str()) {
+            return Err(bad_arg(field, &format!("unknown field `{key}`")));
+        }
+    }
+    Ok(())
+}
+
+fn xray_string<'a>(node: &'a Tree, field: &str) -> Result<&'a str, HandlerFault> {
+    node.get(field)
+        .and_then(Tree::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| bad_arg(field, "expected a non-empty string"))
+}
+
+/// Resolve every layer against the same verified bytes. Presence, even of a
+/// null or ill-typed field, must never silently select the headless diagnostic.
+fn xray_head(
+    spec: &Tree,
+    archive: &SafeTensorsArchive,
+    weight_id: &WeightId,
+    inputs: usize,
+) -> Result<Option<MlpHead>, HandlerFault> {
+    let legacy = spec.get("w1_tensor").is_some() || spec.get("b1_tensor").is_some();
+    let mut descriptors = Vec::new();
+    if let Some(head) = spec.get("head") {
+        if legacy {
+            return Err(bad_arg(
+                "head",
+                "cannot combine head with w1_tensor or b1_tensor",
+            ));
+        }
+        xray_fields(head, "head", &["weight_id", "layers"])?;
+        let expected = parse_weight_id_str(xray_string(head, "weight_id")?, "head.weight_id")?;
+        if &expected != weight_id {
+            return Err(weights_fault(WeightsError::DigestMismatch {
+                context: "xray.head".into(),
+                expected: expected.as_str().into(),
+                observed: weight_id.as_str().into(),
+            }));
+        }
+        let layers = head
+            .get("layers")
+            .and_then(Tree::as_array)
+            .filter(|layers| !layers.is_empty())
+            .ok_or_else(|| bad_arg("head.layers", "expected a non-empty array"))?;
+        for layer in layers {
+            xray_fields(
+                layer,
+                "head.layers",
+                &["weight_tensor", "bias_tensor", "activation"],
+            )?;
+            let activation = match xray_string(layer, "activation")? {
+                "linear" => Activation::Linear,
+                "relu" => Activation::Relu,
+                "tanh" => Activation::Tanh,
+                _ => return Err(bad_arg("activation", "expected linear, relu or tanh")),
+            };
+            descriptors.push((
+                xray_string(layer, "weight_tensor")?,
+                xray_string(layer, "bias_tensor")?,
+                activation,
+            ));
+        }
+    } else if legacy {
+        descriptors.push((
+            xray_string(spec, "w1_tensor")?,
+            xray_string(spec, "b1_tensor")?,
+            Activation::Relu,
+        ));
+    } else {
+        return Ok(None);
+    }
+
+    // MlpHead starts with an inputs² identity and materializes a rows × inputs
+    // Jacobian per layer. A narrow bottleneck can hide a huge intermediate.
+    let max_rows = MAX_IN_MEMORY_ARCHIVE_BYTES / size_of::<f64>() / inputs;
+    if inputs > max_rows {
+        return Err(bad_arg(
+            "fail_traces",
+            "input Jacobian exceeds the memory cap",
+        ));
+    }
+    let mut used = BTreeSet::new();
+    let mut tensor = |name| {
+        if !used.insert(name) {
+            return Err(bad_arg("spec", &format!("reused tensor `{name}`")));
+        }
+        archive
+            .tensors
+            .get(name)
+            .ok_or_else(|| bad_arg("spec", &format!("tensor `{name}` not in archive")))
+    };
+    let mut channels = inputs;
+    let mut layers = Vec::with_capacity(descriptors.len());
+    for (name, bias_name, activation) in descriptors {
+        let weight = tensor(name)?;
+        let bias = tensor(bias_name)?;
+        let &[rows, cols] = weight.shape.as_slice() else {
+            return Err(bad_arg("spec", &format!("`{name}` must have rank two")));
+        };
+        if cols != channels || rows == 0 || bias.shape != [rows] {
+            return Err(bad_arg(
+                "spec",
+                &format!(
+                    "expected `{name}` [out, {channels}] and `{bias_name}` [out] with out > 0"
+                ),
+            ));
+        }
+        if rows > max_rows {
+            return Err(bad_arg(
+                "head.layers",
+                "layer Jacobian exceeds the memory cap",
+            ));
+        }
+        layers.push(DenseLayer {
+            name: name.to_owned(),
+            weight: Matrix::from_vec(rows, cols, weight.to_f64_vec().map_err(weights_fault)?)
+                .map_err(weights_fault)?,
+            bias: bias.to_f64_vec().map_err(weights_fault)?,
+            activation,
+        });
+        channels = rows;
+    }
+    Ok(Some(MlpHead { layers }))
+}
+
 fn xray(
     cx: &DispatchCx,
     req: &ResolvedRequest,
@@ -773,6 +904,18 @@ fn xray(
     };
     let archive = load_archive(weight_path, "weight")?;
     let spec = load_json_tree(spec_path, "spec")?;
+    xray_fields(
+        &spec,
+        "spec",
+        &[
+            "fail_traces",
+            "pass_traces",
+            "anchor_spectral_floor",
+            "head",
+            "w1_tensor",
+            "b1_tensor",
+        ],
+    )?;
     let fail = matrix_from_rows(
         &tree_f64_matrix_rows(
             spec.get("fail_traces")
@@ -789,55 +932,15 @@ fn xray(
         )?,
         "pass_traces",
     )?;
-    let head =
-        match (
-            spec.get("w1_tensor").and_then(Tree::as_str),
-            spec.get("b1_tensor").and_then(Tree::as_str),
-        ) {
-            (Some(w1_name), Some(b1_name)) => {
-                let w1 = archive.tensors.get(w1_name).ok_or_else(|| {
-                    bad_arg("spec", &format!("tensor `{w1_name}` not in archive"))
-                })?;
-                let b1 = archive.tensors.get(b1_name).ok_or_else(|| {
-                    bad_arg("spec", &format!("tensor `{b1_name}` not in archive"))
-                })?;
-                if w1.shape.len() != 2 {
-                    return Err(bad_arg("spec", "w1 tensor must be 2D"));
-                }
-                if b1.shape.len() != 1 || b1.shape[0] != w1.shape[0] {
-                    return Err(bad_arg(
-                        "spec",
-                        "b1 tensor must be 1D with length equal to w1 rows",
-                    ));
-                }
-                let layer1 = DenseLayer {
-                    name: w1_name.to_owned(),
-                    weight: Matrix::from_vec(
-                        w1.shape[0],
-                        w1.shape[1],
-                        w1.to_f64_vec().map_err(weights_fault)?,
-                    )
-                    .map_err(weights_fault)?,
-                    bias: b1.to_f64_vec().map_err(weights_fault)?,
-                    activation: Activation::Relu,
-                };
-                Some(MlpHead {
-                    layers: vec![layer1],
-                })
-            }
-            (None, None) => None,
-            _ => {
-                return Err(bad_arg(
-                    "spec",
-                    "w1_tensor and b1_tensor must either both be provided or both be omitted",
-                ));
-            }
-        };
-
-    let dtype = archive
-        .tensors
-        .values()
-        .next()
+    let weight_id = archive.compute_weight_id();
+    let head = xray_head(&spec, &archive, &weight_id, fail.cols)?;
+    // Only the explicit descriptor identifies an output tensor. Keep the
+    // historical brief's dtype selection for the other two modes.
+    let dtype = spec
+        .get("head")
+        .and_then(|_| head.as_ref()?.layers.last())
+        .and_then(|output| archive.tensors.get(&output.name))
+        .or_else(|| archive.tensors.values().next())
         .map_or(TensorDtype::F32, |t| t.dtype);
     let anchor_spectral_floor = opt_finite_f64(&spec, "anchor_spectral_floor", 0.0)?;
     if anchor_spectral_floor < 0.0 {
@@ -847,7 +950,7 @@ fn xray(
         ));
     }
     let report = compute_xray(
-        archive.compute_weight_id(),
+        weight_id,
         &fail,
         &pass,
         head.as_ref(),
@@ -2744,6 +2847,27 @@ fn promote(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xray_tied_tug_has_zero_cross_sensitivity_on_axis() {
+        let archive = SafeTensorsArchive::decode_and_verify(include_bytes!(
+            "../../tests/fixtures/tug-100011-tied-8.safetensors"
+        ))
+        .unwrap();
+        let spec = Tree::parse(include_bytes!("../../tests/fixtures/tug-xray.json")).unwrap();
+        let head = xray_head(&spec, &archive, &archive.compute_weight_id(), 2)
+            .unwrap()
+            .unwrap();
+        let jac = head.input_output_jacobian(&[0.0, 0.30]).unwrap();
+        assert_eq!((jac.rows, jac.cols), (3, 2));
+        // Steering is odd in lateral error. Throttle and brake are even.
+        assert!(jac.get(0, 1).abs() < 1e-14);
+        assert!(jac.get(1, 0).abs() < 1e-14);
+        assert!(jac.get(2, 0).abs() < 1e-14);
+        assert!(jac.get(0, 0).abs() > 0.5);
+        assert!(jac.get(1, 1).abs() > 0.05);
+        assert!(jac.get(2, 1).abs() > 0.1);
+    }
 
     #[test]
     fn parse_exact_rational_tree_rejects_multi_zero_and_leading_zero_tokens() {

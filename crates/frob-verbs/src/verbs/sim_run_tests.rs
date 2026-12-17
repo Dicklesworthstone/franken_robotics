@@ -68,6 +68,11 @@ fn seconds_whole_steps() {
         ("0.01", None),
         ("0", None),
         ("1/0", None),
+        ("1.+5", None),
+        ("+1/+2", None),
+        ("+2", None),
+        ("1.", None),
+        (".5", None),
         ("9007199254740993", None),
     ] {
         assert_eq!(whole_steps(s), expected, "{s}");

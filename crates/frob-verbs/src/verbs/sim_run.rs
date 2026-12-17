@@ -147,11 +147,21 @@ mod referee {
         refused("FROB-REF-802", fields)
     }
 
+    fn is_ascii_digits(s: &str) -> bool {
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+    }
+
     pub(super) fn whole_steps(seconds: &str) -> Option<i64> {
         let (numerator, denominator): (u128, u128) = if let Some((n, d)) = seconds.split_once('/') {
+            if !is_ascii_digits(n) || !is_ascii_digits(d) {
+                return None;
+            }
             (n.parse().ok()?, d.parse().ok()?)
-        } else if let Some((n, decimal)) = seconds.split_once('.') {
-            let decimal = decimal.trim_end_matches('0');
+        } else if let Some((n, raw_decimal)) = seconds.split_once('.') {
+            if !is_ascii_digits(n) || !is_ascii_digits(raw_decimal) {
+                return None;
+            }
+            let decimal = raw_decimal.trim_end_matches('0');
             let denominator = 10_u128.checked_pow(decimal.len().try_into().ok()?)?;
             (
                 n.parse::<u128>()
@@ -165,6 +175,9 @@ mod referee {
                 denominator,
             )
         } else {
+            if !is_ascii_digits(seconds) {
+                return None;
+            }
             (seconds.parse().ok()?, 1)
         };
         let factor = gcd(denominator, TICKS_PER_SECOND as u128);

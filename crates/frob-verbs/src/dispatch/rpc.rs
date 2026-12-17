@@ -218,6 +218,12 @@ pub fn encode_attach(
         })
     }))
     .map_err(DispatchError::Canon)?;
+    if bytes.len() > MAX_FRAME_BYTES {
+        return Err(DispatchError::Protocol(format!(
+            "encoded attach frame ({} bytes) exceeds {MAX_FRAME_BYTES}-byte cap",
+            bytes.len()
+        )));
+    }
     Ok(bytes)
 }
 
@@ -227,27 +233,41 @@ pub fn encode_progress(
     progress: &ProgressFrame,
 ) -> Result<CanonicalBytes, DispatchError> {
     check_rpc_id(id).map_err(|e| DispatchError::Protocol(e.to_string()))?;
-    canon::to_canonical(&FnCanonical(|w: canon::Value<'_>| {
+    let bytes = canon::to_canonical(&FnCanonical(|w: canon::Value<'_>| {
         w.object(|o| {
             o.str("id", id)?;
             o.object("progress", |po| progress.write_canonical(po))?;
             o.str("rpc", RPC_SCHEMA_ID)
         })
     }))
-    .map_err(DispatchError::Canon)
+    .map_err(DispatchError::Canon)?;
+    if bytes.len() > MAX_FRAME_BYTES {
+        return Err(DispatchError::Protocol(format!(
+            "encoded progress frame ({} bytes) exceeds {MAX_FRAME_BYTES}-byte cap",
+            bytes.len()
+        )));
+    }
+    Ok(bytes)
 }
 
 /// Encode a server terminal envelope frame as canonical `frob.rpc/1` JSON (without trailing `\n`).
 pub fn encode_envelope(id: &str, env: &WireEnvelope) -> Result<CanonicalBytes, DispatchError> {
     check_rpc_id(id).map_err(|e| DispatchError::Protocol(e.to_string()))?;
-    canon::to_canonical(&FnCanonical(|w: canon::Value<'_>| {
+    let bytes = canon::to_canonical(&FnCanonical(|w: canon::Value<'_>| {
         w.object(|o| {
             o.member_term("envelope", env.tree())?;
             o.str("id", id)?;
             o.str("rpc", RPC_SCHEMA_ID)
         })
     }))
-    .map_err(DispatchError::Canon)
+    .map_err(DispatchError::Canon)?;
+    if bytes.len() > MAX_FRAME_BYTES {
+        return Err(DispatchError::Protocol(format!(
+            "encoded envelope frame ({} bytes) exceeds {MAX_FRAME_BYTES}-byte cap",
+            bytes.len()
+        )));
+    }
+    Ok(bytes)
 }
 
 /// Decode one client-to-server `frob.rpc/1` line (strict RFC 8259 JSON, closed keys).
@@ -833,8 +853,27 @@ fn serve_connection_with_counter<R: BufRead, W: Write>(
             Frame::Progress(p) => encode_progress(&id, &p),
             Frame::Envelope(e) => encode_envelope(&id, &e),
         };
-        let Ok(bytes) = encoded else {
-            return Ok(ConnectionOutcome::ClientDisconnected);
+        let bytes = match encoded {
+            Ok(b) => b,
+            Err(err) => {
+                if !counted && let Some(c) = request_counter {
+                    c.fetch_add(1, Ordering::SeqCst);
+                }
+                let fault = Envelope::internal_fault(
+                    &crate::envelope::FaultContext {
+                        verb: "rpc.encode".to_owned(),
+                        idempotency_key: None,
+                        diagnostic_path: err.to_string(),
+                    },
+                    Cost::ZERO,
+                );
+                if let Ok(wire) = WireEnvelope::from_envelope(&fault, refusals)
+                    && let Ok(frame) = encode_envelope(&id, &wire)
+                {
+                    let _ = write_line_ignore_disconnect(writer, frame.as_bytes());
+                }
+                return Ok(ConnectionOutcome::Completed);
+            }
         };
         let incremented_here = is_envelope && !counted && request_counter.is_some();
         if incremented_here && let Some(c) = request_counter {
@@ -1262,5 +1301,42 @@ mod tests {
         assert_eq!(env.exit().code(), 0);
 
         let _stats = server.shutdown().expect("clean shutdown");
+    }
+
+    #[test]
+    fn encoders_reject_frames_exceeding_max_frame_bytes() {
+        let huge = "x".repeat(MAX_FRAME_BYTES);
+        let attach_err = encode_attach("1", &JobRef::Id(huge.clone()), None)
+            .expect_err("oversized attach frame must be refused");
+        assert!(matches!(attach_err, DispatchError::Protocol(_)));
+
+        let progress = ProgressFrame::new(
+            "j:oversize",
+            huge.clone(),
+            Progress::from_report(&ProgressReport {
+                done: 0,
+                total: Some(1),
+                unit: "steps".to_owned(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        let progress_err =
+            encode_progress("1", &progress).expect_err("oversized progress frame must be refused");
+        assert!(matches!(progress_err, DispatchError::Protocol(_)));
+
+        let refusals = fixture::synthetic_refusals();
+        let fault = Envelope::internal_fault(
+            &crate::envelope::FaultContext {
+                verb: "design.check".to_owned(),
+                idempotency_key: None,
+                diagnostic_path: huge,
+            },
+            Cost::ZERO,
+        );
+        let wire = WireEnvelope::from_envelope(&fault, &refusals).expect("wire envelope");
+        let env_err =
+            encode_envelope("1", &wire).expect_err("oversized envelope frame must be refused");
+        assert!(matches!(env_err, DispatchError::Protocol(_)));
     }
 }

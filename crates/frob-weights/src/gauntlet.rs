@@ -126,14 +126,13 @@ struct BigNat(Vec<u32>);
 const LIMB_BASE: u64 = 1_000_000_000;
 
 impl BigNat {
-    fn from_u64(v: u64) -> Self {
-        if v == 0 {
-            Self(Vec::new())
-        } else if v < LIMB_BASE {
-            Self(vec![v as u32])
-        } else {
-            Self(vec![(v % LIMB_BASE) as u32, (v / LIMB_BASE) as u32])
+    fn from_u64(mut v: u64) -> Self {
+        let mut limbs = Vec::new();
+        while v > 0 {
+            limbs.push((v % LIMB_BASE) as u32);
+            v /= LIMB_BASE;
         }
+        Self(limbs)
     }
 
     fn mul_u64(&self, rhs: u64) -> Self {
@@ -906,11 +905,13 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
         });
     }
     if !req.ulp_fidelity_ratio.is_finite()
+        || req.ulp_fidelity_ratio < 0.0
         || !req.anchor_leakage.is_finite()
         || req.anchor_leakage < 0.0
         || !req.eps_leak.is_finite()
         || req.eps_leak < 0.0
         || !req.symmetry_defect.is_finite()
+        || req.symmetry_defect < 0.0
         || !req.eps_sym.is_finite()
         || req.eps_sym < 0.0
         || !req.max_regression.is_finite()
@@ -2351,5 +2352,43 @@ mod tests {
         assert!(!eval_no_cosmetic.stages[1].passed);
         assert!(promote_gauntlet(&req_no_cosmetic, &eval_no_cosmetic, &mut bank, &[]).is_err());
         assert_eq!(bank.digest_hex(), before);
+    }
+
+    #[test]
+    fn bignat_from_u64_handles_full_u64_range_and_gauntlet_rejects_negative_scalars() {
+        for v in [
+            0u64,
+            1,
+            LIMB_BASE - 1,
+            LIMB_BASE,
+            1_000_000_000_000_000_000, // 10^18 (3 limbs)
+            5_000_000_000_000_000_000, // > u32::MAX * 10^9
+            u64::MAX,
+        ] {
+            let bn = BigNat::from_u64(v);
+            assert!(
+                bn.0.iter().all(|&limb| u64::from(limb) < LIMB_BASE),
+                "all limbs must stay below LIMB_BASE for {v}: {:?}",
+                bn.0
+            );
+            assert_eq!(bn.to_decimal(), v.to_string());
+            let via_mul = BigNat::from_u64(1).mul_u64(v);
+            assert_eq!(bn, via_mul);
+            assert!(bn.ge(&via_mul) && via_mul.ge(&bn));
+        }
+
+        let mut neg_sym = sample_req();
+        neg_sym.symmetry_defect = -1e-4;
+        assert!(matches!(
+            evaluate_gauntlet(&neg_sym),
+            Err(WeightsError::NonFinite { .. })
+        ));
+
+        let mut neg_ulp = sample_req();
+        neg_ulp.ulp_fidelity_ratio = -0.01;
+        assert!(matches!(
+            evaluate_gauntlet(&neg_ulp),
+            Err(WeightsError::NonFinite { .. })
+        ));
     }
 }

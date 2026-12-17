@@ -382,8 +382,21 @@ impl ProgramBuilder {
         let na = &self.nodes[a];
         let nb = &self.nodes[b];
         let ty = na.ty;
-        let dim = na.dim.add(nb.dim).unwrap_or(na.dim);
-        self.push_node(Op::Mul(x, y), ty, dim, expr.into())
+        let expr_s = expr.into();
+        let dim = match na.dim.add(nb.dim) {
+            Some(d) => d,
+            None => {
+                return Err(dim_refusal(
+                    &self.name,
+                    self.nodes.len(),
+                    &expr_s,
+                    na.dim,
+                    nb.dim,
+                    "dimension exponent overflow in multiplication",
+                ));
+            }
+        };
+        self.push_node(Op::Mul(x, y), ty, dim, expr_s)
     }
 
     pub fn div(
@@ -395,8 +408,21 @@ impl ProgramBuilder {
         let na = &self.nodes[a];
         let nb = &self.nodes[b];
         let ty = na.ty;
-        let dim = na.dim.sub(nb.dim).unwrap_or(na.dim);
-        self.push_node(Op::Div(a, b), ty, dim, expr.into())
+        let expr_s = expr.into();
+        let dim = match na.dim.sub(nb.dim) {
+            Some(d) => d,
+            None => {
+                return Err(dim_refusal(
+                    &self.name,
+                    self.nodes.len(),
+                    &expr_s,
+                    na.dim,
+                    nb.dim,
+                    "dimension exponent overflow in division",
+                ));
+            }
+        };
+        self.push_node(Op::Div(a, b), ty, dim, expr_s)
     }
 
     pub fn sqrt(&mut self, a: NodeId, expr: impl Into<String>) -> Result<NodeId, Refusal> {

@@ -258,10 +258,8 @@ impl NpyArray {
             }
         })?;
 
-        let descr = extract_py_str(hdr, "descr")?;
+        let (descr, fortran_order, shape) = parse_npy_header_dict(hdr)?;
         let dtype = NpyDtype::parse_descr(&descr)?;
-        let fortran_order = extract_py_bool(hdr, "fortran_order")?;
-        let shape = extract_py_shape(hdr)?;
 
         if shape.len() > limits.max_npy_rank {
             return Err(WorldModelError::ManifestCorrupt {
@@ -1101,127 +1099,249 @@ pub fn encode_npz_stored(
     Ok(out)
 }
 
-fn extract_py_str(hdr: &str, key: &str) -> Result<String, WorldModelError> {
-    let needle_sq = format!("'{key}'");
-    let needle_dq = format!("\"{key}\"");
-    let pos = hdr
-        .find(&needle_sq)
-        .or_else(|| hdr.find(&needle_dq))
-        .ok_or_else(|| WorldModelError::ManifestCorrupt {
-            detail: format!("npy header missing key `{key}`"),
-        })?;
-    let rest = &hdr[pos + key.len() + 2..];
-    let colon = rest
-        .find(':')
-        .ok_or_else(|| WorldModelError::ManifestCorrupt {
-            detail: format!("npy header missing colon after `{key}`"),
-        })?;
-    let after = rest[colon + 1..].trim_start();
-    let quote = after
-        .chars()
-        .next()
-        .ok_or_else(|| WorldModelError::ManifestCorrupt {
-            detail: format!("npy header truncated value for `{key}`"),
-        })?;
-    if quote != '\'' && quote != '"' {
-        return Err(WorldModelError::ManifestCorrupt {
-            detail: format!("npy header expected string for `{key}`"),
-        });
-    }
-    let val_rest = &after[1..];
-    let end = val_rest
-        .find(quote)
-        .ok_or_else(|| WorldModelError::ManifestCorrupt {
-            detail: format!("npy header unterminated string for `{key}`"),
-        })?;
-    Ok(val_rest[..end].to_owned())
+struct PyHeaderParser<'a> {
+    src: &'a str,
+    pos: usize,
 }
 
-fn extract_py_bool(hdr: &str, key: &str) -> Result<bool, WorldModelError> {
-    let needle_sq = format!("'{key}'");
-    let needle_dq = format!("\"{key}\"");
-    let pos = hdr
-        .find(&needle_sq)
-        .or_else(|| hdr.find(&needle_dq))
-        .ok_or_else(|| WorldModelError::ManifestCorrupt {
-            detail: format!("npy header missing key `{key}`"),
-        })?;
-    let rest = &hdr[pos + key.len() + 2..];
-    let colon = rest
-        .find(':')
-        .ok_or_else(|| WorldModelError::ManifestCorrupt {
-            detail: format!("npy header missing colon after `{key}`"),
-        })?;
-    let after = rest[colon + 1..].trim_start();
-    let has_boundary = |tail: &str| {
-        tail.as_bytes()
-            .first()
-            .is_none_or(|&b| !(b.is_ascii_alphanumeric() || b == b'_'))
-    };
-    if let Some(tail) = after.strip_prefix("True")
-        && has_boundary(tail)
-    {
-        Ok(true)
-    } else if let Some(tail) = after.strip_prefix("False")
-        && has_boundary(tail)
-    {
-        Ok(false)
-    } else {
-        Err(WorldModelError::ManifestCorrupt {
-            detail: format!("npy header invalid bool for `{key}`"),
-        })
+impl<'a> PyHeaderParser<'a> {
+    fn new(src: &'a str) -> Self {
+        Self { src, pos: 0 }
     }
-}
 
-fn extract_py_shape(hdr: &str) -> Result<Vec<usize>, WorldModelError> {
-    let pos = hdr
-        .find("'shape'")
-        .or_else(|| hdr.find("\"shape\""))
-        .ok_or_else(|| WorldModelError::ManifestCorrupt {
-            detail: "npy header missing `shape`".to_owned(),
-        })?;
-    let rest = &hdr[pos + 7..];
-    let colon = rest
-        .find(':')
-        .ok_or_else(|| WorldModelError::ManifestCorrupt {
-            detail: "npy header missing colon after `shape`".to_owned(),
-        })?;
-    let after = rest[colon + 1..].trim_start();
-    let open =
-        after
-            .find('(')
-            .filter(|&i| i == 0)
-            .ok_or_else(|| WorldModelError::ManifestCorrupt {
-                detail: "npy header missing `(` for shape".to_owned(),
-            })?;
-    let close = after[open + 1..]
-        .find(')')
-        .ok_or_else(|| WorldModelError::ManifestCorrupt {
-            detail: "npy header missing `)` for shape".to_owned(),
-        })?;
-    let inner = after[open + 1..open + 1 + close].trim();
-    if inner.is_empty() {
-        return Ok(Vec::new());
+    fn rest(&self) -> &'a str {
+        &self.src[self.pos..]
     }
-    let parts: Vec<&str> = inner.split(',').collect();
-    let mut dims = Vec::with_capacity(parts.len());
-    for (idx, part) in parts.iter().enumerate() {
-        let p = part.trim();
-        if p.is_empty() {
-            // Permit only a single trailing comma after at least one dimension (e.g. `(16,)`).
-            if idx + 1 == parts.len() && !dims.is_empty() {
-                continue;
+
+    fn peek(&self) -> Option<u8> {
+        self.src.as_bytes().get(self.pos).copied()
+    }
+
+    fn skip_ws(&mut self) {
+        while let Some(b) = self.peek() {
+            if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+                self.pos += 1;
+            } else {
+                break;
             }
+        }
+    }
+
+    fn expect_byte(&mut self, expected: u8, context: &str) -> Result<(), WorldModelError> {
+        if self.peek() == Some(expected) {
+            self.pos += 1;
+            Ok(())
+        } else {
+            Err(WorldModelError::ManifestCorrupt {
+                detail: format!("npy header expected `{}` {context}", expected as char),
+            })
+        }
+    }
+
+    fn parse_str(&mut self, context: &str) -> Result<String, WorldModelError> {
+        let quote = self
+            .peek()
+            .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                detail: format!("npy header truncated string for {context}"),
+            })?;
+        if quote != b'\'' && quote != b'"' {
             return Err(WorldModelError::ManifestCorrupt {
-                detail: format!("malformed empty slot in npy shape `({inner})`"),
+                detail: format!("npy header expected quoted string for {context}"),
             });
         }
-        let d: usize = p.parse().map_err(|e| WorldModelError::ManifestCorrupt {
-            detail: format!("invalid npy shape dim `{p}`: {e}"),
-        })?;
-        dims.push(d);
+        self.pos += 1;
+        let start = self.pos;
+        let bytes = self.src.as_bytes();
+        while self.pos < bytes.len() {
+            let b = bytes[self.pos];
+            if b == quote {
+                let s = self.src[start..self.pos].to_owned();
+                self.pos += 1;
+                return Ok(s);
+            }
+            if b == b'\\' || b < 0x20 || b == 0x7F {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!("npy header disallowed character in string for {context}"),
+                });
+            }
+            self.pos += 1;
+        }
+        Err(WorldModelError::ManifestCorrupt {
+            detail: format!("npy header unterminated string for {context}"),
+        })
     }
-    Ok(dims)
+
+    fn parse_bool(&mut self) -> Result<bool, WorldModelError> {
+        let has_boundary = |tail: &str| {
+            tail.as_bytes()
+                .first()
+                .is_none_or(|&b| !(b.is_ascii_alphanumeric() || b == b'_'))
+        };
+        let rest = self.rest();
+        if let Some(tail) = rest.strip_prefix("True")
+            && has_boundary(tail)
+        {
+            self.pos += 4;
+            Ok(true)
+        } else if let Some(tail) = rest.strip_prefix("False")
+            && has_boundary(tail)
+        {
+            self.pos += 5;
+            Ok(false)
+        } else {
+            Err(WorldModelError::ManifestCorrupt {
+                detail: "npy header invalid bool for `fortran_order`".to_owned(),
+            })
+        }
+    }
+
+    fn parse_usize(&mut self) -> Result<usize, WorldModelError> {
+        let start = self.pos;
+        while let Some(b) = self.peek() {
+            if b.is_ascii_digit() {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        if self.pos == start {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "npy header expected unsigned integer dimension in `shape`".to_owned(),
+            });
+        }
+        let digits = &self.src[start..self.pos];
+        digits
+            .parse::<usize>()
+            .map_err(|e| WorldModelError::ManifestCorrupt {
+                detail: format!("invalid npy shape dim `{digits}`: {e}"),
+            })
+    }
+
+    fn parse_shape(&mut self) -> Result<Vec<usize>, WorldModelError> {
+        self.expect_byte(b'(', "for `shape`")?;
+        self.skip_ws();
+        if self.peek() == Some(b')') {
+            self.pos += 1;
+            return Ok(Vec::new());
+        }
+        let mut dims = Vec::new();
+        dims.push(self.parse_usize()?);
+        self.skip_ws();
+        match self.peek() {
+            Some(b',') => {
+                self.pos += 1;
+                self.skip_ws();
+            }
+            _ => {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: "npy 1-D `shape` tuple requires a trailing comma".to_owned(),
+                });
+            }
+        }
+        loop {
+            if self.peek() == Some(b')') {
+                self.pos += 1;
+                return Ok(dims);
+            }
+            dims.push(self.parse_usize()?);
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => {
+                    self.pos += 1;
+                    self.skip_ws();
+                }
+                Some(b')') => {
+                    self.pos += 1;
+                    return Ok(dims);
+                }
+                _ => {
+                    return Err(WorldModelError::ManifestCorrupt {
+                        detail: "npy header expected `,` or `)` in `shape` tuple".to_owned(),
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn parse_npy_header_dict(hdr: &str) -> Result<(String, bool, Vec<usize>), WorldModelError> {
+    let mut p = PyHeaderParser::new(hdr);
+    p.skip_ws();
+    p.expect_byte(b'{', "to open header dict")?;
+    p.skip_ws();
+
+    let mut descr: Option<String> = None;
+    let mut fortran_order: Option<bool> = None;
+    let mut shape: Option<Vec<usize>> = None;
+
+    while p.peek() != Some(b'}') {
+        let key = p.parse_str("dict key")?;
+        p.skip_ws();
+        p.expect_byte(b':', &format!("after key `{key}`"))?;
+        p.skip_ws();
+        match key.as_str() {
+            "descr" => {
+                if descr.is_some() {
+                    return Err(WorldModelError::ManifestCorrupt {
+                        detail: "npy header duplicate key `descr`".to_owned(),
+                    });
+                }
+                descr = Some(p.parse_str("`descr`")?);
+            }
+            "fortran_order" => {
+                if fortran_order.is_some() {
+                    return Err(WorldModelError::ManifestCorrupt {
+                        detail: "npy header duplicate key `fortran_order`".to_owned(),
+                    });
+                }
+                fortran_order = Some(p.parse_bool()?);
+            }
+            "shape" => {
+                if shape.is_some() {
+                    return Err(WorldModelError::ManifestCorrupt {
+                        detail: "npy header duplicate key `shape`".to_owned(),
+                    });
+                }
+                shape = Some(p.parse_shape()?);
+            }
+            other => {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!("npy header unexpected key `{other}`"),
+                });
+            }
+        }
+        p.skip_ws();
+        match p.peek() {
+            Some(b',') => {
+                p.pos += 1;
+                p.skip_ws();
+            }
+            Some(b'}') => break,
+            _ => {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!("npy header expected `,` or `}}` after `{key}`"),
+                });
+            }
+        }
+    }
+    p.expect_byte(b'}', "to close header dict")?;
+    p.skip_ws();
+    if p.pos != hdr.len() {
+        return Err(WorldModelError::ManifestCorrupt {
+            detail: "npy header has trailing non-whitespace bytes after `}`".to_owned(),
+        });
+    }
+
+    let descr = descr.ok_or_else(|| WorldModelError::ManifestCorrupt {
+        detail: "npy header missing key `descr`".to_owned(),
+    })?;
+    let fortran_order = fortran_order.ok_or_else(|| WorldModelError::ManifestCorrupt {
+        detail: "npy header missing key `fortran_order`".to_owned(),
+    })?;
+    let shape = shape.ok_or_else(|| WorldModelError::ManifestCorrupt {
+        detail: "npy header missing `shape`".to_owned(),
+    })?;
+    Ok((descr, fortran_order, shape))
 }
 
 /// Extracted intermediate layer activation bundle stored in `.npy` files inside `LatentCache`.
@@ -2553,6 +2673,54 @@ mod cache_tests {
         }
         for writer in writers {
             writer.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn decode_npy_enforces_strict_python_dict_header_grammar() {
+        let wrap = |hdr: &str, payload: &[u8]| -> Vec<u8> {
+            let mut out = Vec::new();
+            out.extend_from_slice(NPY_MAGIC);
+            out.extend_from_slice(&[1, 0]);
+            out.extend_from_slice(&(hdr.len() as u16).to_le_bytes());
+            out.extend_from_slice(hdr.as_bytes());
+            out.extend_from_slice(payload);
+            out
+        };
+
+        // Valid double-quoted dict with reordered keys and 0-D scalar shape `()`.
+        let ok_scalar = wrap(
+            "{\"shape\": (), \"fortran_order\": False, \"descr\": \"<f4\"}\n",
+            &3.25f32.to_le_bytes(),
+        );
+        let decoded = NpyArray::decode_npy(&ok_scalar).expect("valid 0-D scalar");
+        assert!(decoded.shape.is_empty());
+        assert_eq!(decoded.data, vec![3.25]);
+
+        // Hostile headers that ad-hoc `find()` scanners previously accepted.
+        let one_f32 = 1.0f32.to_le_bytes();
+        for bad_hdr in [
+            // Missing braces / unclosed dict
+            "'descr': '<f4', 'fortran_order': False, 'shape': (1,)\n",
+            "{'descr': '<f4', 'fortran_order': False, 'shape': (1,)\n",
+            // Trailing junk after `}`
+            "{'descr': '<f4', 'fortran_order': False, 'shape': (1,)} trailing\n",
+            // Duplicate key
+            "{'descr': '<f4', 'descr': '<f8', 'fortran_order': False, 'shape': (1,)}\n",
+            // Unknown extra key
+            "{'descr': '<f4', 'fortran_order': False, 'shape': (1,), 'extra': 1}\n",
+            // Garbage between key and colon
+            "{'descr' junk : '<f4', 'fortran_order': False, 'shape': (1,)}\n",
+            // 1-D tuple missing trailing comma
+            "{'descr': '<f4', 'fortran_order': False, 'shape': (1)}\n",
+            // Signed integer in shape tuple
+            "{'descr': '<f4', 'fortran_order': False, 'shape': (+1,)}\n",
+        ] {
+            let raw = wrap(bad_hdr, &one_f32);
+            assert!(
+                NpyArray::decode_npy(&raw).is_err(),
+                "hostile header must be rejected: {bad_hdr:?}"
+            );
         }
     }
 }

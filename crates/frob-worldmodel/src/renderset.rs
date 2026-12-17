@@ -30,7 +30,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use frob_core::json::{Json, Limits, admit};
+use frob_core::json::{INT53_MAX, Json, Limits, admit};
 use frob_core::registry::toml::{self, Fields, Value as TomlValue};
 use frob_weights::{domain_hash, domain_hash_hex};
 
@@ -2578,8 +2578,8 @@ pub fn import_renderset_from_dir(
             };
             let mut decoded_subs = Vec::with_capacity(paths.len());
             for rel in paths {
-                validate_safe_rel_path(rel)?;
-                let raw_bytes = read_bounded_regular(&fdir.join(rel), MAX_ARRAY_BYTES, "rawframe")?;
+                let raw_bytes =
+                    read_bounded_regular_under_dir(fdir, rel, MAX_ARRAY_BYTES, "rawframe")?;
                 decoded_subs.push(decode_rawframe_bounded(&raw_bytes)?);
             }
             frame_subframes.push(decoded_subs);
@@ -3148,6 +3148,7 @@ impl KeyedGaussianRng {
 
 fn validate_safe_clip_id(clip_id: &str) -> Result<(), WorldModelError> {
     if clip_id.is_empty()
+        || clip_id == "."
         || clip_id.contains("..")
         || clip_id.contains('/')
         || clip_id.contains('\\')
@@ -3176,6 +3177,39 @@ fn validate_safe_rel_path(rel: &str) -> Result<(), WorldModelError> {
         }
     }
     Ok(())
+}
+
+fn read_bounded_regular_under_dir(
+    root: &Path,
+    rel: &str,
+    cap: usize,
+    field: &str,
+) -> Result<Vec<u8>, WorldModelError> {
+    validate_safe_rel_path(rel)?;
+    let comps: Vec<_> = Path::new(rel).components().collect();
+    if comps.is_empty() {
+        return Err(invalid_arg(field, &format!("unsafe relative path `{rel}`")));
+    }
+    let mut cur = root.to_path_buf();
+    for (idx, comp) in comps.iter().enumerate() {
+        cur.push(comp);
+        if idx + 1 < comps.len() {
+            let meta = fs::symlink_metadata(&cur).map_err(|e| WorldModelError::Io {
+                context: format!("stat {field} dir {}", cur.display()),
+                detail: e.to_string(),
+            })?;
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(invalid_arg(
+                    field,
+                    &format!(
+                        "`{}` must be a regular non-symlink directory",
+                        cur.display()
+                    ),
+                ));
+            }
+        }
+    }
+    read_bounded_regular(&cur, cap, field)
 }
 
 fn read_bounded_regular(path: &Path, cap: usize, field: &str) -> Result<Vec<u8>, WorldModelError> {
@@ -3287,6 +3321,14 @@ fn fmt_opt_f64_json(v: Option<f64>) -> String {
     }
 }
 
+fn fmt_u64_json(v: u64) -> String {
+    if v <= INT53_MAX as u64 {
+        v.to_string()
+    } else {
+        format!("\"{v}\"")
+    }
+}
+
 fn encode_plan_json(
     seed: u64,
     camera: &RenderCameraConfig,
@@ -3297,7 +3339,7 @@ fn encode_plan_json(
 ) -> String {
     let mut s = String::with_capacity(1024 + clips.len() * 256);
     s.push_str("{\"schema\":\"frob.wm.renderset.plan/1\"");
-    s.push_str(&format!(",\"seed\":{seed}"));
+    s.push_str(&format!(",\"seed\":{}", fmt_u64_json(seed)));
     s.push_str(&format!(",\"total_frames\":{total_frames}"));
     s.push_str(&format!(
         ",\"camera\":{{\"wheelbase_m\":{},\"ego_width_m\":{},\"corridor_margin_m\":{},\"fov_deg\":{},\"mount_pose_m\":[{},{},{}],\"width\":{},\"height\":{},\"fps_num\":{},\"fps_den\":{},\"num_frames\":{},\"frame_stride\":{}}}",
@@ -3343,7 +3385,7 @@ fn encode_plan_json(
                 "{{\"frame_index\":{},\"t_s\":{},\"timestamp_ms\":{},\"arc_length_m\":{},\"x_m\":{},\"y_m\":{},\"yaw_rad\":{},\"speed_mps\":{},\"yaw_rate_rad_s\":{},\"curvature_inv_m\":{},\"ax_mps2\":{},\"ay_mps2\":{},\"ttc_s\":{},\"actors\":[",
                 fr.frame_index,
                 fmt_f64_json(fr.t_s),
-                fr.timestamp_ms,
+                fmt_u64_json(fr.timestamp_ms),
                 fmt_f64_json(fr.arc_length_m),
                 fmt_f64_json(fr.x_m),
                 fmt_f64_json(fr.y_m),
@@ -3440,7 +3482,7 @@ fn encode_imported_manifest_json(
         json_escape(&record.identity.browser),
         json_escape(&record.identity.gpu_vendor),
         json_escape(&record.identity.shader_hash),
-        record.identity.seed,
+        fmt_u64_json(record.identity.seed),
         record.identity.same_host,
     ));
     s.push_str(&format!(
@@ -3512,7 +3554,7 @@ fn encode_imported_manifest_json(
         s.push_str(&format!(
             "{{\"frame_index\":{},\"timestamp_ms\":{},\"frame_digest_hex\":{}}}",
             fr.frame_index,
-            fr.timestamp_ms,
+            fmt_u64_json(fr.timestamp_ms),
             json_escape(&fr.frame_digest_hex),
         ));
     }
@@ -4242,6 +4284,49 @@ mod tests {
                 "expected |{r_est} - {r_true}| <= {DISTORTION_NEWTON_TOL}, got {:.3e}",
                 (r_est - r_true).abs()
             );
+        }
+    }
+
+    #[test]
+    fn clip_id_rejects_dot_plan_roundtrips_high_u64_seed_and_blocks_dir_symlink() {
+        assert!(validate_safe_clip_id(".").is_err());
+        assert!(validate_safe_clip_id("..").is_err());
+        assert!(validate_safe_clip_id("clip_01.a").is_ok());
+
+        // Plan JSON must round-trip u64 seeds above INT53_MAX (2^53 - 1).
+        let fam = RenderFamiliesConfig::ci_mini();
+        let cam = RenderCameraConfig::default_ci();
+        let high_seed = u64::MAX - 41;
+        let plan = plan_renderset(&fam, &cam, high_seed).expect("plan with high u64 seed");
+        let parsed = parse_plan_json(plan.plan_json.as_bytes()).expect("parse high u64 seed plan");
+        assert_eq!(parsed.seed, high_seed);
+        assert_eq!(parsed.plan_digest_hex, plan.plan_digest_hex);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            use std::sync::atomic::{AtomicU64, Ordering};
+
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos());
+            let base = std::env::temp_dir().join(format!(
+                "frob-rs-symlink-{}-{nanos}-{n}",
+                std::process::id()
+            ));
+            let fdir = base.join("frames");
+            let outside = base.join("outside");
+            fs::create_dir_all(&fdir).unwrap();
+            fs::create_dir_all(&outside).unwrap();
+            fs::write(outside.join("secret.rawframe"), b"secret").unwrap();
+            symlink(&outside, fdir.join("escape")).unwrap();
+
+            let err =
+                read_bounded_regular_under_dir(&fdir, "escape/secret.rawframe", 1024, "rawframe")
+                    .expect_err("intermediate directory symlink must be refused");
+            assert_eq!(err.refusal_code(), "FROB-REF-802");
         }
     }
 }

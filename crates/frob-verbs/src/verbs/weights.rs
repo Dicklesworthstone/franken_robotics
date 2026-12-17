@@ -1923,13 +1923,18 @@ fn parse_exact_rational_tree(node: &Tree, field: &str) -> Result<ExactRational, 
         .as_array()
         .filter(|a| a.len() == 2)
         .ok_or_else(|| bad_arg(field, "expected 2-element [num, den] string array"))?;
+    let is_canon_uint = |s: &str| {
+        !s.is_empty()
+            && s.bytes().all(|b| b.is_ascii_digit())
+            && (s.len() == 1 || !s.starts_with('0'))
+    };
     let num = arr[0]
         .as_str()
-        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|s| is_canon_uint(s))
         .ok_or_else(|| bad_arg(field, "invalid rational numerator string"))?;
     let den = arr[1]
         .as_str()
-        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && *s != "0")
+        .filter(|s| is_canon_uint(s) && *s != "0")
         .ok_or_else(|| bad_arg(field, "invalid rational denominator string"))?;
     Ok(ExactRational {
         num: num.to_owned(),
@@ -2734,4 +2739,36 @@ fn promote(
     }
     let env = completed_envelope("weights.promote", &Tree::Obj(members))?;
     Ok(if commit.replayed { env.replayed() } else { env })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_exact_rational_tree_rejects_multi_zero_and_leading_zero_tokens() {
+        let pair = |a: &str, b: &str| Tree::Arr(vec![Tree::Str(a.into()), Tree::Str(b.into())]);
+
+        let ok_zero = parse_exact_rational_tree(&pair("0", "1"), "r").expect("0/1 valid");
+        assert_eq!(ok_zero.num, "0");
+        assert_eq!(ok_zero.den, "1");
+
+        let ok_frac = parse_exact_rational_tree(&pair("7", "1024"), "r").expect("7/1024 valid");
+        assert_eq!(ok_frac.num, "7");
+        assert_eq!(ok_frac.den, "1024");
+
+        for (n, d) in [
+            ("1", "0"),
+            ("1", "00"),
+            ("1", "000"),
+            ("00", "1"),
+            ("01", "2"),
+            ("1", "02"),
+        ] {
+            assert!(
+                parse_exact_rational_tree(&pair(n, d), "r").is_err(),
+                "must reject non-canonical/zero rational [{n:?}, {d:?}]"
+            );
+        }
+    }
 }

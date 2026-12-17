@@ -755,190 +755,187 @@ fn ground_source_finding(rel_path: &str, line: u32, api: &str, detail: &str) -> 
 fn scan_forbidden_ground_std_paths(code_only: &str, rel_path: &str, findings: &mut Vec<Finding>) {
     let tokens = tokenize_code_with_lines(code_only);
     let n = tokens.len();
+    let mut emitted: BTreeSet<(u32, &'static str)> = BTreeSet::new();
+
+    let mut push_once = |line: u32, api: &'static str, detail: &str| {
+        if emitted.insert((line, api)) {
+            findings.push(ground_source_finding(rel_path, line, api, detail));
+        }
+    };
 
     let mut i = 0;
     while i < n {
         if tokens[i].text == "std" && i + 2 < n && tokens[i + 1].text == "::" {
             let line = tokens[i].line;
-            let seg = tokens[i + 2].text.as_str();
-            match seg {
-                "net" => {
-                    findings.push(ground_source_finding(
-                        rel_path,
-                        line,
-                        "std::net",
-                        "forbidden `std::net` networking access",
-                    ));
-                }
-                "process" => {
-                    if i + 4 < n && tokens[i + 3].text == "::" {
-                        let next_tok = tokens[i + 4].text.as_str();
-                        if next_tok == "Command" || next_tok == "*" {
-                            findings.push(ground_source_finding(
-                                rel_path,
-                                line,
-                                "std::process::Command",
-                                &format!(
-                                    "forbidden `std::process::{next_tok}` process spawning access"
-                                ),
-                            ));
-                        } else if next_tok == "{"
-                            && brace_group_contains_ident(&tokens, i + 4, &["Command", "*"])
-                        {
-                            findings.push(ground_source_finding(
-                                rel_path,
-                                line,
-                                "std::process::Command",
-                                "forbidden `std::process::{..., Command, ...}` process spawning import",
-                            ));
-                        }
-                    } else if i > 0
-                        && tokens[i - 1].text == "use"
-                        && has_ident_colon_ident(&tokens, "process", "Command")
-                    {
-                        findings.push(ground_source_finding(
-                            rel_path,
+            let mut expanded: Vec<(Vec<&str>, Option<&str>)> = Vec::new();
+            let mut prefix: Vec<&str> = vec!["std"];
+            let next_i = expand_use_tree(&tokens, i + 2, &mut prefix, &mut expanded, 0);
+
+            for (path, alias) in expanded {
+                match path.as_slice() {
+                    ["std", "net", ..] => {
+                        push_once(line, "std::net", "forbidden `std::net` networking access");
+                    }
+                    ["std", "process", "Command", ..] | ["std", "process", "*"] => {
+                        push_once(
                             line,
                             "std::process::Command",
-                            "forbidden `std::process` import used for `process::Command`",
-                        ));
+                            "forbidden `std::process::Command` process spawning access",
+                        );
                     }
-                }
-                "os" => {
-                    if i + 6 < n
-                        && tokens[i + 3].text == "::"
-                        && tokens[i + 4].text == "unix"
-                        && tokens[i + 5].text == "::"
-                    {
-                        let next_tok = tokens[i + 6].text.as_str();
-                        if next_tok == "net" || next_tok == "*" {
-                            findings.push(ground_source_finding(
-                                rel_path,
+                    ["std", "process"] => {
+                        let local = alias.unwrap_or("process");
+                        if has_ident_colon_path(&tokens, &[local, "Command"]) {
+                            push_once(
                                 line,
-                                "std::os::unix::net",
-                                &format!("forbidden `std::os::unix::{next_tok}` socket access"),
-                            ));
-                        } else if next_tok == "{"
-                            && brace_group_contains_ident(&tokens, i + 6, &["net", "*"])
-                        {
-                            findings.push(ground_source_finding(
-                                rel_path,
-                                line,
-                                "std::os::unix::net",
-                                "forbidden `std::os::unix::{..., net, ...}` socket import",
-                            ));
+                                "std::process::Command",
+                                "forbidden `std::process` import used for `Command`",
+                            );
                         }
-                    } else if i + 4 < n
-                        && tokens[i + 3].text == "::"
-                        && tokens[i + 4].text == "{"
-                        && brace_group_contains_path(&tokens, i + 4, &["unix", "net"])
-                    {
-                        findings.push(ground_source_finding(
-                            rel_path,
+                    }
+                    ["std", "os", "unix", "net", ..] | ["std", "os", "unix", "*"] => {
+                        push_once(
                             line,
                             "std::os::unix::net",
-                            "forbidden `std::os::{..., unix::net, ...}` socket import",
-                        ));
+                            "forbidden `std::os::unix::net` socket access",
+                        );
                     }
+                    ["std", "os", "unix"] => {
+                        let local = alias.unwrap_or("unix");
+                        if has_ident_colon_path(&tokens, &[local, "net"]) {
+                            push_once(
+                                line,
+                                "std::os::unix::net",
+                                "forbidden `std::os::unix` import used for `net`",
+                            );
+                        }
+                    }
+                    ["std", "os"] => {
+                        let local = alias.unwrap_or("os");
+                        if has_ident_colon_path(&tokens, &[local, "unix", "net"]) {
+                            push_once(
+                                line,
+                                "std::os::unix::net",
+                                "forbidden `std::os` import used for `unix::net`",
+                            );
+                        }
+                    }
+                    _ => {}
                 }
-                "{" => {
-                    if brace_group_contains_ident(&tokens, i + 2, &["net"]) {
-                        findings.push(ground_source_finding(
-                            rel_path,
-                            line,
-                            "std::net",
-                            "forbidden `std::{..., net, ...}` networking import",
-                        ));
-                    }
-                    if brace_group_contains_path(&tokens, i + 2, &["process", "Command"]) {
-                        findings.push(ground_source_finding(
-                            rel_path,
-                            line,
-                            "std::process::Command",
-                            "forbidden `std::{..., process::Command, ...}` process spawning import",
-                        ));
-                    }
-                    if brace_group_contains_path(&tokens, i + 2, &["os", "unix", "net"]) {
-                        findings.push(ground_source_finding(
-                            rel_path,
-                            line,
-                            "std::os::unix::net",
-                            "forbidden `std::{..., os::unix::net, ...}` socket import",
-                        ));
-                    }
-                }
-                _ => {}
             }
+
+            i = next_i.max(i + 1);
+            continue;
         }
         i += 1;
     }
 }
 
-fn brace_group_contains_ident(tokens: &[CodeToken], open_idx: usize, needles: &[&str]) -> bool {
-    if open_idx >= tokens.len() || tokens[open_idx].text != "{" {
-        return false;
+/// Recursively expand a Rust path or nested `use` brace tree starting at `pos` under `prefix`.
+/// Returns the token index immediately following the parsed tree.
+fn expand_use_tree<'a>(
+    tokens: &'a [CodeToken],
+    mut pos: usize,
+    prefix: &mut Vec<&'a str>,
+    out: &mut Vec<(Vec<&'a str>, Option<&'a str>)>,
+    depth: usize,
+) -> usize {
+    const MAX_TREE_DEPTH: usize = 16;
+    if pos >= tokens.len() || depth > MAX_TREE_DEPTH {
+        return pos;
     }
-    let mut depth = 0usize;
-    for tok in &tokens[open_idx..] {
-        match tok.text.as_str() {
-            "{" => depth += 1,
-            "}" => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return false;
+
+    if tokens[pos].text == "{" {
+        pos += 1;
+        while pos < tokens.len() {
+            match tokens[pos].text.as_str() {
+                "}" => return pos + 1,
+                "," => pos += 1,
+                _ => {
+                    let next = expand_use_tree(tokens, pos, prefix, out, depth + 1);
+                    if next <= pos {
+                        pos += 1;
+                    } else {
+                        pos = next;
+                    }
                 }
             }
-            other if depth >= 1 && needles.contains(&other) => return true,
-            _ => {}
         }
+        return pos;
     }
-    false
+
+    let saved_len = prefix.len();
+    loop {
+        if pos >= tokens.len() {
+            break;
+        }
+        let tok = tokens[pos].text.as_str();
+        if tok == "*" {
+            prefix.push("*");
+            pos += 1;
+            out.push((prefix.clone(), None));
+            prefix.truncate(saved_len);
+            return pos;
+        }
+        if tok == "{" {
+            let next = expand_use_tree(tokens, pos, prefix, out, depth + 1);
+            prefix.truncate(saved_len);
+            return next;
+        }
+        if !is_path_ident(tok) {
+            break;
+        }
+        if tok != "self" {
+            prefix.push(tok);
+        }
+        pos += 1;
+        if pos < tokens.len() && tokens[pos].text == "::" {
+            pos += 1;
+            continue;
+        }
+        let mut alias = None;
+        if pos + 1 < tokens.len()
+            && tokens[pos].text == "as"
+            && is_path_ident(&tokens[pos + 1].text)
+        {
+            alias = Some(tokens[pos + 1].text.as_str());
+            pos += 2;
+        }
+        out.push((prefix.clone(), alias));
+        prefix.truncate(saved_len);
+        return pos;
+    }
+
+    if prefix.len() > saved_len {
+        out.push((prefix.clone(), None));
+    }
+    prefix.truncate(saved_len);
+    pos
 }
 
-fn brace_group_contains_path(tokens: &[CodeToken], open_idx: usize, path: &[&str]) -> bool {
-    if open_idx >= tokens.len() || tokens[open_idx].text != "{" || path.is_empty() {
+fn is_path_ident(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    bytes.next().is_some_and(is_ident_start) && bytes.all(is_ident_continue)
+}
+
+fn has_ident_colon_path(tokens: &[CodeToken], segs: &[&str]) -> bool {
+    if segs.is_empty() {
         return false;
     }
-    let mut depth = 0usize;
-    let mut end_idx = tokens.len();
-    for (offset, tok) in tokens[open_idx..].iter().enumerate() {
-        match tok.text.as_str() {
-            "{" => depth += 1,
-            "}" => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    end_idx = open_idx + offset;
-                    break;
-                }
-            }
-            _ => {}
-        }
-    }
-    let slice = &tokens[open_idx..end_idx];
-    let needed = path.len() * 2 - 1;
-    if slice.len() < needed {
+    let needed = segs.len() * 2 - 1;
+    if tokens.len() < needed {
         return false;
     }
-    'outer: for start in 0..=slice.len() - needed {
-        for (p_idx, &seg) in path.iter().enumerate() {
-            if slice[start + p_idx * 2].text != seg {
+    'outer: for start in 0..=tokens.len() - needed {
+        for (idx, &seg) in segs.iter().enumerate() {
+            if tokens[start + idx * 2].text != seg {
                 continue 'outer;
             }
-            if p_idx + 1 < path.len() && slice[start + p_idx * 2 + 1].text != "::" {
+            if idx + 1 < segs.len() && tokens[start + idx * 2 + 1].text != "::" {
                 continue 'outer;
             }
         }
         return true;
-    }
-    false
-}
-
-fn has_ident_colon_ident(tokens: &[CodeToken], left: &str, right: &str) -> bool {
-    let n = tokens.len();
-    for i in 0..n.saturating_sub(2) {
-        if tokens[i].text == left && tokens[i + 1].text == "::" && tokens[i + 2].text == right {
-            return true;
-        }
     }
     false
 }
@@ -1055,8 +1052,23 @@ fn match_char_literal_end(bytes: &[u8], start: usize) -> Option<usize> {
         }
         return None;
     }
-    if bytes[start + 1] != b'\'' && bytes[start + 1] != b'\n' && bytes[start + 2] == b'\'' {
-        return Some(start + 3);
+    let b1 = bytes[start + 1];
+    if b1 != b'\'' && b1 != b'\n' && b1 != b'\r' {
+        let char_len = if b1 < 0x80 {
+            1
+        } else if b1 & 0xE0 == 0xC0 {
+            2
+        } else if b1 & 0xF0 == 0xE0 {
+            3
+        } else if b1 & 0xF8 == 0xF0 {
+            4
+        } else {
+            return None;
+        };
+        let end_quote = start + 1 + char_len;
+        if end_quote < len && bytes[end_quote] == b'\'' {
+            return Some(end_quote + 1);
+        }
     }
     None
 }
@@ -1233,4 +1245,61 @@ fn mask_rust_strings_keep_lines(comment_stripped: &str) -> String {
     }
 
     String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scan_snippet(src: &str) -> Vec<Finding> {
+        let stripped = strip_rust_comments_keep_lines(src);
+        let masked = mask_rust_strings_keep_lines(&stripped);
+        let mut findings = Vec::new();
+        scan_forbidden_ground_std_paths(&masked, "crates/frob-ground/src/lib.rs", &mut findings);
+        findings
+    }
+
+    #[test]
+    fn nested_use_trees_and_aliases_cannot_bypass_ground_source_firewall() {
+        for (src, expected_api) in [
+            ("use std::{process::{Command}};\n", "std::process::Command"),
+            ("use std::{process::*};\n", "std::process::Command"),
+            (
+                "use std::{process as p};\nfn f() { let _ = p::Command::new(\"sh\"); }\n",
+                "std::process::Command",
+            ),
+            (
+                "use std::{os::{unix::{net::UnixStream}}};\n",
+                "std::os::unix::net",
+            ),
+            ("use std::os::{unix::{net::*}};\n", "std::os::unix::net"),
+            (
+                "use std::os::unix as u;\nfn f() { let _ = u::net::UnixStream::connect(\"/tmp/s\"); }\n",
+                "std::os::unix::net",
+            ),
+            ("let ch = '—';\nuse std::{net::{TcpStream}};\n", "std::net"),
+        ] {
+            let hits = scan_snippet(src);
+            assert!(
+                hits.iter()
+                    .any(|f| f.rule == RULE_GROUND_IO_SOURCE && f.message.contains(expected_api)),
+                "expected {expected_api} finding for `{src}`, got: {hits:?}"
+            );
+        }
+
+        // Benign std::process::exit and string/comment mentions must stay clean.
+        let clean = "\
+use std::{collections::BTreeMap, process::exit};
+// std::net::TcpStream
+pub fn ok() {
+    let _s = \"std::process::Command\";
+    let _c = 'é';
+    let _ = (BTreeMap::<u32, u32>::new(), exit);
+}
+";
+        assert!(
+            scan_snippet(clean).is_empty(),
+            "benign std imports must not false-positive"
+        );
+    }
 }

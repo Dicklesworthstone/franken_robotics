@@ -199,6 +199,9 @@ pub fn connect_socket_checked(path: &Path, expected_uid: u32) -> Result<UnixStre
     Ok(stream)
 }
 
+/// Maximum number of progress frames buffered before a terminal envelope in one RPC exchange.
+pub const MAX_PROGRESS_FRAMES: usize = 65_536;
+
 /// Configuration for [`DaemonClient`].
 #[derive(Debug, Clone)]
 pub struct SocketConfig {
@@ -308,6 +311,16 @@ impl DaemonClient {
         expected_id: &str,
         request_line: &[u8],
     ) -> Result<JobStream, DispatchError> {
+        self.exchange_with_progress_cap(cx, expected_id, request_line, MAX_PROGRESS_FRAMES)
+    }
+
+    fn exchange_with_progress_cap(
+        &self,
+        cx: &DispatchCx,
+        expected_id: &str,
+        request_line: &[u8],
+        max_progress_frames: usize,
+    ) -> Result<JobStream, DispatchError> {
         cx.checkpoint()?;
         let mut stream = connect_socket_checked(&self.config.path, self.config.expected_uid)?;
         // Preserve post-connect failures as DispatchError::Io, not SocketError::Io.
@@ -322,6 +335,7 @@ impl DaemonClient {
 
         let mut reader = BufReader::new(stream);
         let mut frames = Vec::new();
+        let mut progress_count = 0usize;
         loop {
             cx.checkpoint()?;
             match read_line_bounded(&mut reader, MAX_FRAME_BYTES)? {
@@ -335,6 +349,12 @@ impl DaemonClient {
                                     "server echoed id `{id}`, expected `{expected_id}`"
                                 )));
                             }
+                            if progress_count >= max_progress_frames {
+                                return Err(DispatchError::Protocol(format!(
+                                    "server progress frame count exceeded {max_progress_frames}-frame cap"
+                                )));
+                            }
+                            progress_count += 1;
                             frames.push(Frame::Progress(progress));
                         }
                         ServerFrame::Envelope { id, envelope } => {
@@ -521,5 +541,52 @@ mod tests {
             }) if expected_uid == wrong_uid && observed_uid == uid
         ));
         drop(listener);
+    }
+
+    #[test]
+    fn exchange_rejects_unbounded_progress_frame_flood() {
+        use std::io::BufRead;
+
+        use crate::dispatch::rpc::encode_progress;
+        use crate::dispatch::{ProgressFrame, fixture};
+        use crate::envelope::{Progress, ProgressReport};
+
+        let uid = current_uid().expect("current uid");
+        let sock = test_socket_path("progcap");
+        let listener = bind_socket_0600(&sock, uid).expect("bind socket 0600");
+
+        let server = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().expect("accept");
+            let mut req_line = String::new();
+            let mut r = BufReader::new(conn.try_clone().expect("clone"));
+            let _ = r.read_line(&mut req_line);
+            for seq in 1..=5u64 {
+                let pf = ProgressFrame::new(
+                    "j:flood",
+                    "running",
+                    Progress::from_report(&ProgressReport {
+                        done: seq,
+                        total: Some(10),
+                        unit: "steps".to_owned(),
+                    })
+                    .unwrap(),
+                )
+                .unwrap();
+                let line = encode_progress("1", &pf).expect("encode progress");
+                if conn.write_all(line.as_bytes()).is_err() || conn.write_all(b"\n").is_err() {
+                    break;
+                }
+            }
+            let _ = conn.flush();
+        });
+
+        let client = DaemonClient::new(&sock, fixture::synthetic_refusals()).expect("client");
+        let cx = DispatchCx::new();
+        let err = client
+            .exchange_with_progress_cap(&cx, "1", b"{}", 3)
+            .expect_err("exceeding progress frame cap must fail with Protocol error");
+        assert!(matches!(err, DispatchError::Protocol(ref msg) if msg.contains("3-frame cap")));
+
+        server.join().expect("server thread");
     }
 }

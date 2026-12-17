@@ -539,3 +539,27 @@ fn emit_names_are_hygienic() {
         assert!(emit_dialect(&p).is_err(), "{name}");
     }
 }
+
+#[test]
+fn dim_mul_and_div_refuse_exponent_overflow_immediately() {
+    let mut hi = [0i8; frob_kir::ir::DIM_LEN];
+    let mut lo = [0i8; frob_kir::ir::DIM_LEN];
+    hi[0] = 100;
+    lo[0] = -100;
+
+    let mut b = ProgramBuilder::new("dim_ovf", "dim_ovf", DetClass::D0Exact);
+    let a = b.input("a", Ty::F32, Dim(hi)).unwrap();
+    let c = b.input("c", Ty::F32, Dim(lo)).unwrap();
+
+    let err_mul = b
+        .mul(a, a, "a*a")
+        .expect_err("mul exponent overflow must refuse immediately");
+    assert_eq!(err_mul.code, RefusalCode::FrobRef250);
+    assert!(err_mul.pointer.contains("/node/2"));
+
+    let err_div = b
+        .div(a, c, "a/c")
+        .expect_err("div exponent overflow must refuse immediately");
+    assert_eq!(err_div.code, RefusalCode::FrobRef250);
+    assert!(err_div.pointer.contains("/node/2"));
+}

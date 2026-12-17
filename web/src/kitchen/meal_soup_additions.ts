@@ -674,7 +674,9 @@ export class SoupStockAdditions {
       // it over the fascia. The right shoulder comes from the live OEM rig.
       shoulder.node.getWorldPosition(target).addScaledVector(this.forward, 0.11).y += 0.03;
     } else if (stage === 1) {
-      target.addScaledVector(this.forward, -0.52).y -= 0.08;
+      // Finish lifting the palm on the aisle side. Starting the lateral
+      // step with an 80 mm lift shifts the shoulder during foot placement.
+      target.addScaledVector(this.forward, -0.52);
     } else if (stage < 4) {
       // As the feet close the final 300 mm, keep a level working hand ahead
       // of the torso. Its command follows actual chassis travel on each tick.

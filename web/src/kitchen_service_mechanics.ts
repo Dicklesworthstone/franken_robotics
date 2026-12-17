@@ -1213,7 +1213,11 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       reportAt = witness.elapsedS + interval;
       reportedJobs = witness.history.length;
     }
+    // The batch accepts the dose before the robot has left the valve.
+    // Keep recording the withdrawal through the last step into the aisle.
     witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job) && controls.every(c => c.released) &&
+      (values.job !== "soup-water" || !g1Fill || !witness.releases.some(r =>
+        r.id === "g1-01" && r.object === "soup-addition-water-valve")) &&
       (values.job !== "produce" || !checkProduce || produceTrip.sinkSupport) &&
       (values.job !== "wash" || !checkRinse || washed.returned) &&
       stockTrips.every(t => (cadFleet.visuals.has(t.worker) && !(cadFleet.visuals.get(t.worker)?.archetypeId === "optimus" && t.prop === "dry-pasta")) || t.handClear) &&
@@ -1236,6 +1240,8 @@ if (values.complete && final.finished && hasPrepHandoff(values.mode) && values.o
   assert(Math.hypot(out.position[0] - exit.pos_m[0], out.position[1] - exit.pos_m[1]) <= .05);
 }
 const g1ValveDrawS = g1Fill && Number.isFinite(g1Fill.lastWetS) ? g1Fill.lastWetS - g1Fill.firstWetS : undefined;
+const g1ValveClear = g1Fill && values.job === "soup-water" ? witnessed &&
+  !contacts.world.gapsBetween({agent: "g1-01"}, {fixture: "vessel:soup-addition-water-valve"}, .055).length : undefined;
 const paddle = checkRinse ? final.graspContacts.find(p => p.worker === washed.worker && p.prop === "rinse-sprayer") : undefined;
 const boardGrasp = checkBoard ? final.graspContacts.find(a => a.worker === boardTrip.worker && a.prop === "produce") : undefined;
 await writeShiftLine(
@@ -1297,6 +1303,7 @@ await writeShiftLine(
     soupAdditions: final.soupAdditions,
     g1ValveDrawS,
     g1ValveInBandS: g1Fill?.meteringBandS,
+    g1ValveClear,
     broccoliFinish: final.broccoliFinish,
     stoveTools: final.stoveTools,
     staffBalance: Object.fromEntries(staffBalance),
@@ -1515,6 +1522,10 @@ if (checkValve || values.complete && values.opening === "storage") {
     "Half a cup must reach the kettle before the vegetables",
   );
   if (g1Fill) {
+    if (values.job === "soup-water") {
+      assert(g1ValveClear && water.valveTravelM === 0 && water.flowKgS === 0 && water.airborne.waterKg === 0,
+        "G1 must withdraw from the closed soup valve with no water still in flight");
+    }
     const meteredKgS = 2.2 * 3.785411784 / 60 * (0.0015 / 0.015);
     assert(water.peakValveTravelM >= 0.0015 && water.peakValveTravelM < 0.003,
       "The palm must reach the 1.5 mm metering stroke without doubling it");

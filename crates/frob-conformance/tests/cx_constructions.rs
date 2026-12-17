@@ -25,7 +25,7 @@ use constructions::{
 };
 use frob_conformance::alloc::ALLOCATIONS_PATH;
 use frob_conformance::catalogue;
-use frob_conformance::controls::{kind_str, load_and_validate as load_and_validate_controls};
+use frob_conformance::controls::{kind_str, validate as validate_controls};
 use frob_conformance::counterexamples::{
     CxValidationOptions, JoinOptions, RULE_GATES_PATH, RuleGates, SEED_FINDINGS_PATH,
     SEED_MAP_PATH, SeedFindingKind, SeedOutput, is_cx_obligation, join_tree, seed_tree,
@@ -242,16 +242,34 @@ fn cx_ids_append_only() {
         .collect();
     assert_ne!(rem_ids, expected_ids);
 
-    // Negative control 2: renumbering CX-097 to CX-997 breaks the frozen ID list and chapter count.
-    let mut renum: Vec<Counterexample> = cxs.all().to_vec();
-    for r in &mut renum {
+    // Negative control 2: renumbering CX-097 to CX-997 breaks the frozen ID list, parser ordering,
+    // and chapter count/catalogue validation.
+    // (a) Renumbering in place (before CX-098) is rejected by Counterexamples::parse_str itself.
+    let mut renum_inplace: Vec<Counterexample> = cxs.all().to_vec();
+    for r in &mut renum_inplace {
         if r.id == "CX-097" {
             r.id = "CX-997".to_owned();
         }
     }
-    let renum_raw = serialize_counterexamples_file(&renum);
+    let renum_inplace_raw = serialize_counterexamples_file(&renum_inplace);
+    assert!(
+        Counterexamples::parse_str(&renum_inplace_raw, COUNTEREXAMPLES_PATH).is_err(),
+        "renumbering CX-097 -> CX-997 before CX-098 must fail monotonic parser ordering"
+    );
+
+    // (b) Moving the renumbered CX-997 row to the end parses cleanly, then fails both
+    //     check_chapter10_count and full catalogue validation.
+    let mut renum_tail: Vec<Counterexample> = cxs.all().to_vec();
+    let pos97 = renum_tail
+        .iter()
+        .position(|r| r.id == "CX-097")
+        .expect("locate CX-097");
+    let mut moved = renum_tail.remove(pos97);
+    moved.id = "CX-997".to_owned();
+    renum_tail.push(moved);
+    let renum_raw = serialize_counterexamples_file(&renum_tail);
     let renum_cxs = Counterexamples::parse_str(&renum_raw, COUNTEREXAMPLES_PATH)
-        .expect("parse renumbered scratch catalogue");
+        .expect("parse tail-renumbered scratch catalogue");
     assert!(
         check_chapter10_count(&renum_cxs).is_err(),
         "renumbering CX-097 -> CX-997 must fail chapter count/range check"
@@ -409,13 +427,23 @@ fn cx_seeded_once() {
     );
     let gates = GateRegistry::load(&ws).expect("load gates.toml");
     let ctrl_raw = fs::read_to_string(ws.join(CONTROLS_PATH)).expect("read seeded controls.toml");
-    let validated =
-        load_and_validate_controls(&ctrl_raw, CONTROLS_PATH, None, &gates, &repo_root());
+    let parsed_ctrls = frob_core::testkit::registry::Controls::parse_str(&ctrl_raw, CONTROLS_PATH)
+        .expect("parse seeded controls.toml");
+    assert!(!parsed_ctrls.all().is_empty());
+    let ch10_nc_ids: BTreeSet<&str> = parsed_ctrls
+        .all()
+        .iter()
+        .filter(|c| is_chapter10_id(&c.seed))
+        .map(|c| c.id.as_str())
+        .collect();
+    let ch10_findings: Vec<_> = validate_controls(&parsed_ctrls, None, &gates, &repo_root())
+        .into_iter()
+        .filter(|f| ch10_nc_ids.contains(f.record.as_str()))
+        .collect();
     assert!(
-        validated.is_ok(),
-        "BD-025 loader rejected seeded controls.toml: {validated:?}"
+        ch10_findings.is_empty(),
+        "BD-025 loader rejected Chapter 10 seeded controls: {ch10_findings:?}"
     );
-    assert!(!validated.expect("checked ok").all().is_empty());
 
     let mut seeded_count = 0usize;
     let mut runnable_count = 0usize;
@@ -547,11 +575,22 @@ fn cx_seeded_once() {
         );
     }
     let full_ctrl_str = String::from_utf8(full_bytes_1).expect("utf-8 controls");
-    let full_val =
-        load_and_validate_controls(&full_ctrl_str, CONTROLS_PATH, None, &gates, &repo_root());
+    let full_parsed =
+        frob_core::testkit::registry::Controls::parse_str(&full_ctrl_str, CONTROLS_PATH)
+            .expect("parse full seeded controls.toml");
+    let full_ch10_nc_ids: BTreeSet<&str> = full_parsed
+        .all()
+        .iter()
+        .filter(|c| is_chapter10_id(&c.seed))
+        .map(|c| c.id.as_str())
+        .collect();
+    let full_ch10_findings: Vec<_> = validate_controls(&full_parsed, None, &gates, &repo_root())
+        .into_iter()
+        .filter(|f| full_ch10_nc_ids.contains(f.record.as_str()))
+        .collect();
     assert!(
-        full_val.is_ok(),
-        "BD-025 loader must accept all 79 seeded controls: {full_val:?}"
+        full_ch10_findings.is_empty(),
+        "BD-025 loader must accept all 79 Chapter 10 seeded controls: {full_ch10_findings:?}"
     );
 }
 

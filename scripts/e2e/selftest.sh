@@ -281,7 +281,7 @@ e2e_step "redaction_and_canaries" "Verify private/token canaries fail lint, priv
 # The linter echoes the planted value. Keep the diagnostic in the outer
 # transcript without copying the test canary into its own stderr artifact.
 check_canary_lint() {
-  local name="$1" log="$2" kind="$3" reason=missing
+  local name="$1" log="$2" kind="$3" lint_rule=missing
   # The child shell expands its own positional parameters.
   # shellcheck disable=SC2016
   e2e_expect_caught "$name" -- bash -o pipefail -c '
@@ -289,9 +289,9 @@ check_canary_lint() {
   ' _ "${FROB_E2E_TOOL}" "$log"
   e2e_assert_eq "${name}_exit" "$E2E_LAST_EXIT" "1"
   if grep -Fq "[redaction-violation] canary leaked: FROB-$kind-CANARY-[redacted]" "$E2E_LAST_STDERR"; then
-    reason=redaction-violation
+    lint_rule=redaction-violation
   fi
-  e2e_assert_eq "${name}_reason" "$reason" redaction-violation
+  e2e_assert_eq "${name}_reason" "$lint_rule" redaction-violation
 }
 
 e2e_cmd --name st_private_leak --expect-exit 0 -- \

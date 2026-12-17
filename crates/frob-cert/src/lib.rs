@@ -139,6 +139,28 @@ pub fn audit_bytes_with_query(
     canonical_only: bool,
 ) -> AuditReport {
     let blake3_hex = blake3::hash_hex(bytes);
+    if canonical_only && offered_query_bytes.is_some() {
+        return AuditReport {
+            blake3_hex,
+            domain_blake3_hex: None,
+            schema: None,
+            kind: None,
+            claim_class: None,
+            equations_reviewed: None,
+            declared_merkle_root: None,
+            recomputed_values: None,
+            verdict: Verdict::Reject {
+                rule: RuleId::QueryMismatch.as_str(),
+                refusal: RuleId::QueryMismatch.refusal_code(),
+                path: "query.bytes".to_string(),
+                message: "canonical-only mode cannot verify an offered query".to_string(),
+            },
+            limits,
+            interval_impl: INTERVAL_IMPL_ID,
+            trusted_base: TRUSTED_BASE_LINE,
+            canonical_bytes: None,
+        };
+    }
     let parsed = match parse_canonical(bytes, &limits) {
         Ok(v) => v,
         Err(e) => {
@@ -183,7 +205,7 @@ pub fn audit_bytes_with_query(
             None,
             Verdict::Accept,
         )
-    } else if parsed.get("schema").is_some() {
+    } else if parsed.get("schema").is_some() || offered_query_bytes.is_some() {
         let extracted_kind = extract_kind(&parsed).ok().flatten();
         match schema::validate_bundle_value(&parsed, offered_query_bytes, &limits) {
             Ok(validated) => {
@@ -227,6 +249,264 @@ pub fn audit_bytes_with_query(
         interval_impl: INTERVAL_IMPL_ID,
         trusted_base: TRUSTED_BASE_LINE,
         canonical_bytes: Some(canonical_bytes),
+    }
+}
+
+/// Set-level summary produced when auditing one or more inputs together (`frob-verify` / N12-03).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundleSetSummary {
+    pub merkle_root: Option<String>,
+    pub recomputed: bool,
+    pub level_widths: Vec<usize>,
+    pub class: Option<Class>,
+    pub weakest_entry: Option<usize>,
+    pub rule: Option<&'static str>,
+    pub refusal: Option<&'static str>,
+    pub path: Option<String>,
+    pub message: Option<String>,
+}
+
+/// Complete deterministic audit report over a sequence of one or more inputs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundleSetReport {
+    pub reports: Vec<AuditReport>,
+    pub set: Option<BundleSetSummary>,
+    pub overall: &'static str,
+}
+
+/// Audit a sequence of raw inputs together under `limits`, applying consistent
+/// single-input, offered-query, and `frob.cert/1` bundle-set scope rules.
+pub fn audit_set_with_query(
+    inputs: &[&[u8]],
+    offered_query_bytes: Option<&[u8]>,
+    limits: Limits,
+    canonical_only: bool,
+) -> BundleSetReport {
+    let mut reports: Vec<AuditReport> = inputs
+        .iter()
+        .map(|bytes| audit_bytes_with_query(bytes, offered_query_bytes, limits, canonical_only))
+        .collect();
+    let labels: Vec<String> = (0..reports.len()).map(|i| format!("bundles[{i}]")).collect();
+    let set = finalize_bundle_set_reports(
+        &mut reports,
+        &labels,
+        offered_query_bytes,
+        limits,
+        canonical_only,
+    );
+    let overall = overall_verdict(&reports, set.as_ref());
+    BundleSetReport {
+        reports,
+        set,
+        overall,
+    }
+}
+
+/// Derive the overall verdict string (`"accept"`, `"unsupported"`, or `"reject"`)
+/// from per-entry reports and any set-level summary.
+pub fn overall_verdict(reports: &[AuditReport], set: Option<&BundleSetSummary>) -> &'static str {
+    let any_reject =
+        reports.iter().any(|r| r.verdict.is_reject()) || set.is_some_and(|s| s.rule.is_some());
+    if any_reject {
+        "reject"
+    } else if reports.iter().any(|r| r.verdict.is_unsupported()) {
+        "unsupported"
+    } else {
+        "accept"
+    }
+}
+
+/// Apply `frob.cert/1` bundle-set scope validation, Merkle-root recomputation,
+/// duplicate-leaf rejection, and weakest-class aggregation across per-entry reports.
+///
+/// When `canonical_only` is false and at least one entry declares `frob.cert/1`:
+/// - A single entry reports its declared root with `recomputed = false`.
+/// - Multiple entries require every member to validate as a `frob.cert/1` bundle;
+///   any non-bundle input (such as schemaless `{}`) is explicitly rejected rather
+///   than suppressing duplicate-leaf, Merkle-root, or weakest-class checks.
+pub fn finalize_bundle_set_reports(
+    reports: &mut [AuditReport],
+    labels: &[String],
+    offered_query_bytes: Option<&[u8]>,
+    limits: Limits,
+    canonical_only: bool,
+) -> Option<BundleSetSummary> {
+    if canonical_only || reports.is_empty() {
+        return None;
+    }
+    let any_frobcert = reports
+        .iter()
+        .any(|r| r.schema.as_deref() == Some(schema::BUNDLE_SCHEMA_VERSION));
+    if !any_frobcert {
+        return None;
+    }
+
+    if reports.len() == 1 {
+        return Some(BundleSetSummary {
+            merkle_root: reports[0].declared_merkle_root.clone(),
+            recomputed: false,
+            level_widths: vec![1],
+            class: reports[0].claim_class,
+            weakest_entry: reports[0].claim_class.map(|_| 0),
+            rule: None,
+            refusal: None,
+            path: None,
+            message: None,
+        });
+    }
+
+    // Multi-input invocation with at least one frob.cert/1 bundle: every member must
+    // satisfy the frob.cert/1 envelope so mixing in a schemaless M0 floor input (e.g. `{}`)
+    // in any position can never bypass bundle-set verification.
+    for rep in reports.iter_mut() {
+        if rep.schema.as_deref() != Some(schema::BUNDLE_SCHEMA_VERSION) && !rep.verdict.is_reject()
+        {
+            let rej = match rep.canonical_bytes.as_deref() {
+                Some(canon) => match schema::validate_bundle_bytes(canon, offered_query_bytes, &limits)
+                {
+                    Ok(_) => schema::RuleRejection::new(
+                        RuleId::SchemaMissingField,
+                        "schema",
+                        "missing required field 'schema'",
+                    ),
+                    Err(e) => e,
+                },
+                None => schema::RuleRejection::new(
+                    RuleId::SchemaFieldType,
+                    "$",
+                    "non-bundle input lacks canonical bytes for frob.cert/1 bundle set",
+                ),
+            };
+            rep.verdict = Verdict::Reject {
+                rule: rej.rule.as_str(),
+                refusal: rej.refusal,
+                path: rej.path,
+                message: format!(
+                    "{} (incompatible non-bundle input in frob.cert/1 set)",
+                    rej.message
+                ),
+            };
+        }
+    }
+
+    // If any entry failed pre-set format, schema, or offered-query validation, report that
+    // preceding failure explicitly at `bundles[idx].<path>` rather than dropping the entry.
+    for (idx, rep) in reports.iter().enumerate() {
+        if rep.declared_merkle_root.is_none() {
+            let label = labels.get(idx).map(String::as_str).unwrap_or("bundle");
+            let (rule, refusal, entry_path, entry_msg) = match &rep.verdict {
+                Verdict::Reject {
+                    rule,
+                    refusal,
+                    path,
+                    message,
+                } => (*rule, *refusal, path.as_str(), message.as_str()),
+                _ => (
+                    RuleId::SchemaMissingField.as_str(),
+                    None,
+                    "schema",
+                    "bundle is missing validated frob.cert/1 envelope for set verification",
+                ),
+            };
+            return Some(BundleSetSummary {
+                merkle_root: None,
+                recomputed: false,
+                level_widths: Vec::new(),
+                class: None,
+                weakest_entry: None,
+                rule: Some(rule),
+                refusal,
+                path: Some(schema::qualify_bundle_path(idx, entry_path)),
+                message: Some(format!("{label}: {entry_msg}")),
+            });
+        }
+    }
+
+    let classes: Vec<Class> = reports.iter().filter_map(|r| r.claim_class).collect();
+    let (weak_class, weak_idx) = if classes.len() == reports.len() {
+        match schema::set_weakest_class(&classes) {
+            Some((c, i)) => (Some(c), Some(i)),
+            None => (None, None),
+        }
+    } else {
+        (None, None)
+    };
+
+    let mut leaves = Vec::with_capacity(reports.len());
+    for (idx, rep) in reports.iter().enumerate() {
+        let Some(canon) = &rep.canonical_bytes else {
+            return Some(BundleSetSummary {
+                merkle_root: None,
+                recomputed: false,
+                level_widths: Vec::new(),
+                class: weak_class,
+                weakest_entry: weak_idx,
+                rule: Some(RuleId::SchemaFieldType.as_str()),
+                refusal: None,
+                path: Some(format!("bundles[{idx}]")),
+                message: Some("bundle lacks canonical bytes for Merkle leaf".to_string()),
+            });
+        };
+        match schema::bundle_bytes_leaf_digest(canon) {
+            Ok(d) => leaves.push(d),
+            Err(e) => {
+                return Some(BundleSetSummary {
+                    merkle_root: None,
+                    recomputed: false,
+                    level_widths: Vec::new(),
+                    class: weak_class,
+                    weakest_entry: weak_idx,
+                    rule: Some(e.rule.as_str()),
+                    refusal: e.refusal,
+                    path: Some(schema::qualify_bundle_path(idx, &e.path)),
+                    message: Some(e.message),
+                });
+            }
+        }
+    }
+
+    match schema::compute_merkle_root(&leaves) {
+        Ok(tree) => {
+            let mut mismatch = None;
+            for (idx, rep) in reports.iter().enumerate() {
+                if let Some(decl) = &rep.declared_merkle_root
+                    && decl != &tree.root_hex
+                {
+                    let label = labels.get(idx).map(String::as_str).unwrap_or("bundle");
+                    mismatch = Some((
+                        RuleId::HashMerkleRoot.as_str(),
+                        format!("bundles[{idx}].lineage.merkle_root"),
+                        format!(
+                            "{label}: declared merkle_root {decl:?} != recomputed {:?}",
+                            tree.root_hex
+                        ),
+                    ));
+                    break;
+                }
+            }
+            Some(BundleSetSummary {
+                merkle_root: Some(tree.root_hex),
+                recomputed: true,
+                level_widths: tree.level_widths,
+                class: weak_class,
+                weakest_entry: weak_idx,
+                rule: mismatch.as_ref().map(|m| m.0),
+                refusal: None,
+                path: mismatch.as_ref().map(|m| m.1.clone()),
+                message: mismatch.as_ref().map(|m| m.2.clone()),
+            })
+        }
+        Err(rej) => Some(BundleSetSummary {
+            merkle_root: None,
+            recomputed: false,
+            level_widths: Vec::new(),
+            class: weak_class,
+            weakest_entry: weak_idx,
+            rule: Some(rej.rule.as_str()),
+            refusal: rej.refusal,
+            path: Some(rej.path),
+            message: Some(rej.message),
+        }),
     }
 }
 

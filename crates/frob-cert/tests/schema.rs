@@ -15,8 +15,9 @@ use frob_cert::limits::{COMPILED_LIMITS, REFUSAL_ARITHMETIC_MALFORMED};
 use frob_cert::schema::{
     BUNDLE_SCHEMA_VERSION, bundle_bytes_leaf_digest, bundle_leaf_digest, compute_merkle_root,
     set_weakest_class, validate_bundle_bytes, validate_bundle_value, verify_bundle_set_bytes,
+    verify_bundle_set_bytes_with_query,
 };
-use frob_cert::{Verdict, audit_bytes, audit_bytes_with_query};
+use frob_cert::{Verdict, audit_bytes, audit_bytes_with_query, audit_set_with_query};
 
 fn golden_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1281,4 +1282,544 @@ fn rational_exceeding_bigint_bit_limit_rejects_with_limits_exceeded() {
     let err = validate_bundle_bytes(&bytes, None, &COMPILED_LIMITS).unwrap_err();
     assert_eq!(err.rule, RuleId::LimitsExceeded);
     assert_eq!(err.refusal, None);
+}
+
+fn make_accepting_ldlt_doc(diag_a: i64, class_label: &str) -> JsonValue {
+    let diag = diag_a.to_string();
+    let matrix = JsonValue::Arr(vec![
+        JsonValue::Arr(vec![JsonValue::Str(diag), JsonValue::Str("1".into())]),
+        JsonValue::Arr(vec![JsonValue::Str("1".into()), JsonValue::Str("2".into())]),
+    ]);
+    let domain = JsonValue::Obj(vec![
+        (
+            "cell".into(),
+            JsonValue::Obj(vec![
+                (
+                    "hi".into(),
+                    JsonValue::Arr(vec![JsonValue::Str("0".into()), JsonValue::Str("1".into())]),
+                ),
+                (
+                    "lo".into(),
+                    JsonValue::Arr(vec![JsonValue::Str("0".into()), JsonValue::Str("1".into())]),
+                ),
+            ]),
+        ),
+        ("chart".into(), JsonValue::Str("fixed matrix instance".into())),
+    ]);
+    let policy_class = JsonValue::Obj(vec![
+        ("kind".into(), JsonValue::Str("fixed-matrix".into())),
+        ("randomization".into(), JsonValue::Str("none".into())),
+    ]);
+    let policy_digest = blake3::hash_hex(serialize_canonical(&policy_class).as_bytes());
+    let query_obj = JsonValue::Obj(vec![
+        ("assumptions".into(), JsonValue::Arr(vec![])),
+        ("domain".into(), domain.clone()),
+        ("model".into(), JsonValue::Str("matrix:synthetic".into())),
+        ("policy_class".into(), policy_class),
+        ("quantifiers".into(), JsonValue::Arr(vec![])),
+        ("schema".into(), JsonValue::Str("frob.kernel.query/1".into())),
+        (
+            "statement".into(),
+            JsonValue::Obj(vec![
+                (
+                    "claim".into(),
+                    JsonValue::Str("symmetric with positive pivots".into()),
+                ),
+                ("matrix".into(), matrix.clone()),
+                (
+                    "schema".into(),
+                    JsonValue::Str("frob.cert.payload.rational-ldlt/1".into()),
+                ),
+            ]),
+        ),
+    ]);
+    let query_bytes = serialize_canonical(&query_obj);
+    let query_blake3 = blake3::hash_hex(query_bytes.as_bytes());
+    let mut entries = vec![
+        ("assumptions".into(), JsonValue::Arr(vec![])),
+        (
+            "authorization".into(),
+            JsonValue::Obj(vec![
+                ("execution_authorized".into(), JsonValue::Bool(false)),
+                ("hardware_safety_signoff".into(), JsonValue::Bool(false)),
+                ("sim_to_real_certified".into(), JsonValue::Bool(false)),
+            ]),
+        ),
+        (
+            "checker".into(),
+            JsonValue::Obj(vec![
+                ("build".into(), JsonValue::Str("0.0.1".into())),
+                ("name".into(), JsonValue::Str("frob-verify".into())),
+            ]),
+        ),
+        (
+            "claim".into(),
+            JsonValue::Obj(vec![
+                ("class".into(), JsonValue::Str(class_label.into())),
+                ("horizon".into(), JsonValue::Str("none".into())),
+                ("kind".into(), JsonValue::Str("kernel-identity".into())),
+                ("quantifiers".into(), JsonValue::Arr(vec![])),
+            ]),
+        ),
+        (
+            "definitions".into(),
+            JsonValue::Obj(vec![
+                ("clocks".into(), JsonValue::Arr(vec![])),
+                ("frame".into(), JsonValue::Str("matrix basis".into())),
+                ("ports_ordered".into(), JsonValue::Arr(vec![])),
+                ("units".into(), JsonValue::Str("dimensionless".into())),
+            ]),
+        ),
+        ("domain".into(), domain),
+        ("expected_verdict".into(), JsonValue::Str("accept".into())),
+        (
+            "lineage".into(),
+            JsonValue::Obj(vec![
+                ("alpha_spend".into(), JsonValue::Arr(vec![])),
+                ("merkle_root".into(), JsonValue::Str(String::new())),
+            ]),
+        ),
+        (
+            "plant".into(),
+            JsonValue::Obj(vec![
+                ("model".into(), JsonValue::Str("matrix:synthetic".into())),
+                ("policy_class".into(), JsonValue::Str(policy_digest)),
+            ]),
+        ),
+        (
+            "proof".into(),
+            JsonValue::Obj(vec![
+                ("kind".into(), JsonValue::Str("rational-ldlt".into())),
+                (
+                    "payload".into(),
+                    JsonValue::Obj(vec![
+                        (
+                            "claim".into(),
+                            JsonValue::Str("symmetric with positive pivots".into()),
+                        ),
+                        ("matrix".into(), matrix),
+                    ]),
+                ),
+                (
+                    "primitive_equations".into(),
+                    JsonValue::Arr(vec![
+                        JsonValue::Str("A = transpose(A)".into()),
+                        JsonValue::Str("A = L*diag(d)*transpose(L)".into()),
+                        JsonValue::Str("diag(L) = 1".into()),
+                        JsonValue::Str("d > 0".into()),
+                    ]),
+                ),
+                ("version".into(), JsonValue::Int(1)),
+            ]),
+        ),
+        (
+            "query".into(),
+            JsonValue::Obj(vec![
+                ("blake3".into(), JsonValue::Str(query_blake3)),
+                ("bytes".into(), JsonValue::Str(query_bytes)),
+            ]),
+        ),
+        ("schema".into(), JsonValue::Str(BUNDLE_SCHEMA_VERSION.into())),
+    ];
+    entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+    JsonValue::Obj(entries)
+}
+
+fn independent_merkle_root(leaves: &[[u8; 32]]) -> (String, Vec<usize>) {
+    let mut sorted = leaves.to_vec();
+    sorted.sort();
+    let mut widths = vec![sorted.len()];
+    let mut level = sorted;
+    while level.len() > 1 {
+        let mut next = Vec::with_capacity(level.len().div_ceil(2));
+        let mut idx = 0;
+        while idx < level.len() {
+            if idx + 1 < level.len() {
+                let mut buf = [0u8; 65];
+                buf[0] = 0x01;
+                buf[1..33].copy_from_slice(&level[idx]);
+                buf[33..65].copy_from_slice(&level[idx + 1]);
+                next.push(blake3::hash(&buf));
+                idx += 2;
+            } else {
+                next.push(level[idx]);
+                idx += 1;
+            }
+        }
+        widths.push(next.len());
+        level = next;
+    }
+    (blake3::to_hex(&level[0]), widths)
+}
+
+fn finalize_set_docs(docs: &mut [JsonValue]) -> (Vec<Vec<u8>>, String, Vec<usize>) {
+    let leaves: Vec<[u8; 32]> = docs
+        .iter()
+        .map(|doc| bundle_leaf_digest(doc).expect("leaf digest"))
+        .collect();
+    let (root_hex, widths) = independent_merkle_root(&leaves);
+    let bytes = docs
+        .iter_mut()
+        .map(|doc| {
+            obj_set(
+                obj_get_mut(doc, "lineage"),
+                "merkle_root",
+                JsonValue::Str(root_hex.clone()),
+            );
+            serialize_canonical(doc).into_bytes()
+        })
+        .collect();
+    (bytes, root_hex, widths)
+}
+
+#[test]
+fn set_scope_six_leaf_accepting_tree_odd_carry_weakest_tested_and_order_invariance() {
+    let mut docs = vec![
+        make_accepting_ldlt_doc(2, "Certified"),
+        make_accepting_ldlt_doc(3, "Certified"),
+        make_accepting_ldlt_doc(4, "Certified"),
+        make_accepting_ldlt_doc(5, "Certified"),
+        make_accepting_ldlt_doc(6, "Certified"),
+        make_accepting_ldlt_doc(7, "Tested"),
+    ];
+    let (six_bytes, expected_root, expected_widths) = finalize_set_docs(&mut docs);
+    assert_eq!(expected_widths, vec![6, 3, 2, 1]);
+
+    // Original order: all 6 accept, weakest class is Tested at index 5.
+    let slices: Vec<&[u8]> = six_bytes.iter().map(Vec::as_slice).collect();
+    let report = audit_set_with_query(&slices, None, COMPILED_LIMITS, false);
+    assert_eq!(report.overall, "accept");
+    assert!(report.reports.iter().all(|r| r.verdict.is_accept()));
+    let set = report.set.as_ref().expect("set summary");
+    assert!(set.recomputed);
+    assert_eq!(set.merkle_root.as_deref(), Some(expected_root.as_str()));
+    assert_eq!(set.level_widths, vec![6, 3, 2, 1]);
+    assert_eq!(set.class, Some(Class::Tested));
+    assert_eq!(set.weakest_entry, Some(5));
+    assert!(set.rule.is_none());
+
+    let schema_summary =
+        verify_bundle_set_bytes_with_query(&slices, None, false).expect("six-leaf schema set");
+    assert!(schema_summary.merkle_recomputed);
+    assert_eq!(
+        schema_summary.merkle_root.as_deref(),
+        Some(expected_root.as_str())
+    );
+    assert_eq!(schema_summary.level_widths, vec![6, 3, 2, 1]);
+    assert_eq!(schema_summary.class, Some(Class::Tested));
+    assert_eq!(schema_summary.weakest_entry, Some(5));
+    assert!(schema_summary.rejection.is_none());
+
+    // Permuted order (Tested member moved to index 1): still accepts with identical root.
+    let perm_indices = [3usize, 5, 0, 4, 1, 2];
+    let perm_slices: Vec<&[u8]> = perm_indices.iter().map(|&i| six_bytes[i].as_slice()).collect();
+    let perm_report = audit_set_with_query(&perm_slices, None, COMPILED_LIMITS, false);
+    assert_eq!(perm_report.overall, "accept");
+    let perm_set = perm_report.set.as_ref().expect("permuted set summary");
+    assert!(perm_set.recomputed);
+    assert_eq!(perm_set.merkle_root.as_deref(), Some(expected_root.as_str()));
+    assert_eq!(perm_set.level_widths, vec![6, 3, 2, 1]);
+    assert_eq!(perm_set.class, Some(Class::Tested));
+    assert_eq!(perm_set.weakest_entry, Some(1));
+    assert!(perm_set.rule.is_none());
+
+    // One-member change (keep declared merkle_root fixed) must reject with hash.merkle-root.
+    let mut mutated_member = make_accepting_ldlt_doc(99, "Certified");
+    obj_set(
+        obj_get_mut(&mut mutated_member, "lineage"),
+        "merkle_root",
+        JsonValue::Str(expected_root.clone()),
+    );
+    let mutated_bytes = serialize_canonical(&mutated_member).into_bytes();
+    let mut mutated_set = six_bytes.clone();
+    mutated_set[0] = mutated_bytes;
+    let mutated_slices: Vec<&[u8]> = mutated_set.iter().map(Vec::as_slice).collect();
+    let mut_report = audit_set_with_query(&mutated_slices, None, COMPILED_LIMITS, false);
+    assert_eq!(mut_report.overall, "reject");
+    let mut_set = mut_report.set.as_ref().expect("mutated set summary");
+    assert!(mut_set.recomputed);
+    assert_ne!(mut_set.merkle_root.as_deref(), Some(expected_root.as_str()));
+    assert_eq!(mut_set.rule, Some(RuleId::HashMerkleRoot.as_str()));
+    assert_eq!(mut_set.path.as_deref(), Some("bundles[0].lineage.merkle_root"));
+
+    let mut_schema = verify_bundle_set_bytes_with_query(&mutated_slices, None, false)
+        .expect("returns summary with root mismatch rejection");
+    assert!(mut_schema.merkle_recomputed);
+    assert_ne!(
+        mut_schema.merkle_root.as_deref(),
+        Some(expected_root.as_str())
+    );
+    assert_eq!(
+        mut_schema.rejection.as_ref().map(|r| r.rule),
+        Some(RuleId::HashMerkleRoot)
+    );
+}
+
+#[test]
+fn set_scope_rejects_duplicates_mismatched_roots_unknown_schema_and_schemaless_in_every_position() {
+    let mut b1_doc = make_accepting_ldlt_doc(2, "Certified");
+    let b1 = recompute_single_merkle_and_serialize(&mut b1_doc);
+    let b1_declared = b1_doc
+        .get("lineage")
+        .and_then(|l| l.get("merkle_root"))
+        .and_then(JsonValue::as_str)
+        .expect("b1 declared root")
+        .to_string();
+
+    let mut b2_doc = make_accepting_ldlt_doc(3, "Certified");
+    let b2 = recompute_single_merkle_and_serialize(&mut b2_doc);
+    let (expected_pair_root, _) = independent_merkle_root(&[
+        bundle_bytes_leaf_digest(&b1).expect("b1 leaf"),
+        bundle_bytes_leaf_digest(&b2).expect("b2 leaf"),
+    ]);
+    assert_ne!(b1_declared, expected_pair_root);
+
+    // 1. Valid singleton reports declared root without claiming recomputation.
+    let single = audit_set_with_query(&[b1.as_slice()], None, COMPILED_LIMITS, false);
+    assert_eq!(single.overall, "accept");
+    assert_eq!(single.reports[0].verdict, Verdict::Accept);
+    let single_set = single.set.as_ref().expect("singleton set summary");
+    assert!(!single_set.recomputed);
+    assert_eq!(single_set.merkle_root.as_deref(), Some(b1_declared.as_str()));
+    assert_eq!(single_set.level_widths, vec![1]);
+    assert_eq!(single_set.class, Some(Class::Certified));
+    assert!(single_set.rule.is_none());
+
+    // 2. Pure duplicate set rejects with hash.merkle-duplicate.
+    let dup = audit_set_with_query(&[b1.as_slice(), b1.as_slice()], None, COMPILED_LIMITS, false);
+    assert_eq!(dup.overall, "reject");
+    let dup_set = dup.set.as_ref().expect("dup set summary");
+    assert!(!dup_set.recomputed);
+    assert!(dup_set.merkle_root.is_none());
+    assert_eq!(dup_set.rule, Some(RuleId::HashMerkleDuplicate.as_str()));
+    let dup_schema_err =
+        verify_bundle_set_bytes(&[b1.as_slice(), b1.as_slice()], false).unwrap_err();
+    assert_eq!(dup_schema_err.rule, RuleId::HashMerkleDuplicate);
+
+    // 3. Two individually valid leaves with mismatched declared roots reject with hash.merkle-root.
+    let pair = audit_set_with_query(&[b1.as_slice(), b2.as_slice()], None, COMPILED_LIMITS, false);
+    assert_eq!(pair.overall, "reject");
+    let pair_set = pair.set.as_ref().expect("pair set summary");
+    assert!(pair_set.recomputed);
+    assert_eq!(
+        pair_set.merkle_root.as_deref(),
+        Some(expected_pair_root.as_str())
+    );
+    assert_eq!(pair_set.rule, Some(RuleId::HashMerkleRoot.as_str()));
+    assert_eq!(
+        pair_set.path.as_deref(),
+        Some("bundles[0].lineage.merkle_root")
+    );
+
+    // 4. Adding schemaless `{}` in EVERY position never suppresses duplicate or mismatched-root failures.
+    let empty: &[u8] = b"{}";
+    let mixed_cases: &[(&[&[u8]], usize)] = &[
+        (&[empty, b1.as_slice()], 0),
+        (&[b1.as_slice(), empty], 1),
+        (&[empty, b1.as_slice(), b1.as_slice()], 0),
+        (&[b1.as_slice(), empty, b1.as_slice()], 1),
+        (&[b1.as_slice(), b1.as_slice(), empty], 2),
+        (&[empty, b1.as_slice(), b2.as_slice()], 0),
+        (&[b1.as_slice(), empty, b2.as_slice()], 1),
+        (&[b1.as_slice(), b2.as_slice(), empty], 2),
+    ];
+    for &(inputs, empty_idx) in mixed_cases {
+        let rep = audit_set_with_query(inputs, None, COMPILED_LIMITS, false);
+        assert_eq!(rep.overall, "reject", "mixed case empty_idx={empty_idx}");
+        assert!(
+            matches!(
+                rep.reports[empty_idx].verdict,
+                Verdict::Reject { rule, ref path, .. }
+                    if rule == RuleId::SchemaMissingField.as_str() && path == "schema"
+            ),
+            "empty entry must reject with schema.missing-field: {:?}",
+            rep.reports[empty_idx].verdict
+        );
+        let set = rep.set.as_ref().expect("mixed set summary");
+        assert!(!set.recomputed);
+        assert_eq!(set.rule, Some(RuleId::SchemaMissingField.as_str()));
+        assert_eq!(
+            set.path.as_deref(),
+            Some(format!("bundles[{empty_idx}].schema").as_str())
+        );
+
+        let schema_err = verify_bundle_set_bytes(inputs, false).unwrap_err();
+        assert_eq!(schema_err.rule, RuleId::SchemaMissingField);
+        assert_eq!(schema_err.path, format!("bundles[{empty_idx}].schema"));
+    }
+
+    // 5. Unknown schema in any position rejects with schema.unknown.
+    let unknown_schema: &[u8] = br#"{"schema":"frob.other/1"}"#;
+    for &(inputs, bad_idx) in &[
+        (&[unknown_schema, b1.as_slice()][..], 0usize),
+        (&[b1.as_slice(), unknown_schema][..], 1usize),
+    ] {
+        let rep = audit_set_with_query(inputs, None, COMPILED_LIMITS, false);
+        assert_eq!(rep.overall, "reject");
+        let set = rep.set.as_ref().expect("unknown schema set summary");
+        assert_eq!(set.rule, Some(RuleId::SchemaUnknown.as_str()));
+        assert_eq!(
+            set.path.as_deref(),
+            Some(format!("bundles[{bad_idx}].schema").as_str())
+        );
+    }
+
+    // 6. Malformed JSON mixed with valid bundle reports format failure first.
+    let noncanon: &[u8] = br#"{"b":1,"a":2}"#;
+    let malformed = audit_set_with_query(&[b1.as_slice(), noncanon], None, COMPILED_LIMITS, false);
+    assert_eq!(malformed.overall, "reject");
+    let malformed_set = malformed.set.as_ref().expect("malformed set summary");
+    assert_eq!(malformed_set.rule, Some(RuleId::JsonKeyOrder.as_str()));
+    assert_eq!(malformed_set.path.as_deref(), Some("bundles[1]"));
+
+    // 7. Unsupported member in a valid set returns overall=unsupported (never accept),
+    //    while duplicate unsupported or mixed with `{}` rejects.
+    let mut unsup_doc = make_accepting_ldlt_doc(4, "Certified");
+    obj_set(
+        obj_get_mut(&mut unsup_doc, "proof"),
+        "kind",
+        JsonValue::Str("interval-root".into()),
+    );
+    let mut mixed_unsup_docs = vec![make_accepting_ldlt_doc(2, "Certified"), unsup_doc];
+    let (unsup_set_bytes, unsup_root, _) = finalize_set_docs(&mut mixed_unsup_docs);
+    let unsup_rep = audit_set_with_query(
+        &[unsup_set_bytes[0].as_slice(), unsup_set_bytes[1].as_slice()],
+        None,
+        COMPILED_LIMITS,
+        false,
+    );
+    assert_eq!(unsup_rep.overall, "unsupported");
+    let unsup_set = unsup_rep.set.as_ref().expect("unsupported set summary");
+    assert!(unsup_set.recomputed);
+    assert_eq!(unsup_set.merkle_root.as_deref(), Some(unsup_root.as_str()));
+    assert!(unsup_set.rule.is_none());
+
+    let dup_unsup = audit_set_with_query(
+        &[unsup_set_bytes[1].as_slice(), unsup_set_bytes[1].as_slice()],
+        None,
+        COMPILED_LIMITS,
+        false,
+    );
+    assert_eq!(dup_unsup.overall, "reject");
+    assert_eq!(
+        dup_unsup.set.as_ref().and_then(|s| s.rule),
+        Some(RuleId::HashMerkleDuplicate.as_str())
+    );
+
+    let unsup_with_empty = audit_set_with_query(
+        &[
+            unsup_set_bytes[0].as_slice(),
+            unsup_set_bytes[1].as_slice(),
+            empty,
+        ],
+        None,
+        COMPILED_LIMITS,
+        false,
+    );
+    assert_eq!(unsup_with_empty.overall, "reject");
+    assert_eq!(
+        unsup_with_empty.set.as_ref().and_then(|s| s.rule),
+        Some(RuleId::SchemaMissingField.as_str())
+    );
+}
+
+#[test]
+fn offered_query_and_canonical_only_scope_contract() {
+    let mut b1_doc = make_accepting_ldlt_doc(2, "Certified");
+    let b1 = recompute_single_merkle_and_serialize(&mut b1_doc);
+    let q_match = b1_doc
+        .get("query")
+        .and_then(|q| q.get("bytes"))
+        .and_then(JsonValue::as_str)
+        .expect("embedded query bytes")
+        .as_bytes()
+        .to_vec();
+
+    let b2_doc = make_accepting_ldlt_doc(5, "Certified");
+    let q_diff = b2_doc
+        .get("query")
+        .and_then(|q| q.get("bytes"))
+        .and_then(JsonValue::as_str)
+        .expect("second embedded query bytes")
+        .as_bytes()
+        .to_vec();
+
+    // Standalone `{}` without query still passes M0 canonical floor.
+    let m0 = audit_bytes_with_query(b"{}", None, COMPILED_LIMITS, false);
+    assert_eq!(m0.verdict, Verdict::Accept);
+    assert_eq!(m0.canonical_bytes.as_deref(), Some(b"{}".as_slice()));
+
+    // Standalone canonical-only without query preserves byte-identical round trip.
+    let canon = audit_bytes_with_query(&b1, None, COMPILED_LIMITS, true);
+    assert_eq!(canon.verdict, Verdict::Accept);
+    assert_eq!(canon.canonical_bytes.as_deref(), Some(b1.as_slice()));
+
+    // Matching offered query accepts.
+    let matched = audit_bytes_with_query(&b1, Some(&q_match), COMPILED_LIMITS, false);
+    assert_eq!(matched.verdict, Verdict::Accept);
+
+    // Mismatching offered query rejects with query.mismatch (FROB-REF-826).
+    let mismatched = audit_bytes_with_query(&b1, Some(&q_diff), COMPILED_LIMITS, false);
+    assert!(matches!(
+        mismatched.verdict,
+        Verdict::Reject {
+            rule,
+            refusal: Some(REFUSAL_QUERY_MISMATCH),
+            ..
+        } if rule == RuleId::QueryMismatch.as_str()
+    ));
+
+    // canonical_only + offered query is an incompatible mode and must reject (never accept).
+    for q in [&q_match, &q_diff] {
+        let incompat = audit_bytes_with_query(&b1, Some(q), COMPILED_LIMITS, true);
+        assert!(matches!(
+            incompat.verdict,
+            Verdict::Reject {
+                rule,
+                refusal: Some(REFUSAL_QUERY_MISMATCH),
+                ref path,
+                ..
+            } if rule == RuleId::QueryMismatch.as_str() && path == "query.bytes"
+        ));
+        assert!(incompat.canonical_bytes.is_none());
+    }
+
+    // Schemaless `{}` offered a query must reject (missing bundle schema), never accept.
+    let empty_with_q = audit_bytes_with_query(b"{}", Some(&q_diff), COMPILED_LIMITS, false);
+    assert!(matches!(
+        empty_with_q.verdict,
+        Verdict::Reject { rule, ref path, .. }
+            if rule == RuleId::SchemaMissingField.as_str() && path == "schema"
+    ));
+
+    // Malformed offered query bytes must reject with query.mismatch (FROB-REF-826).
+    let bad_q = audit_bytes_with_query(&b1, Some(b"{not-json"), COMPILED_LIMITS, false);
+    assert!(matches!(
+        bad_q.verdict,
+        Verdict::Reject {
+            rule,
+            refusal: Some(REFUSAL_QUERY_MISMATCH),
+            ..
+        } if rule == RuleId::QueryMismatch.as_str()
+    ));
+
+    // Query mismatch precedes duplicate-leaf set failure in both library and set helpers.
+    let dup_q_diff = audit_set_with_query(
+        &[b1.as_slice(), b1.as_slice()],
+        Some(&q_diff),
+        COMPILED_LIMITS,
+        false,
+    );
+    assert_eq!(dup_q_diff.overall, "reject");
+    let dup_q_set = dup_q_diff.set.as_ref().expect("set summary");
+    assert_eq!(dup_q_set.rule, Some(RuleId::QueryMismatch.as_str()));
+    assert_eq!(dup_q_set.refusal, Some(REFUSAL_QUERY_MISMATCH));
+    assert_eq!(dup_q_set.path.as_deref(), Some("bundles[0].query.bytes"));
+
+    let dup_q_schema =
+        verify_bundle_set_bytes_with_query(&[b1.as_slice(), b1.as_slice()], Some(&q_diff), false)
+            .unwrap_err();
+    assert_eq!(dup_q_schema.rule, RuleId::QueryMismatch);
+    assert_eq!(dup_q_schema.refusal, Some(REFUSAL_QUERY_MISMATCH));
+    assert_eq!(dup_q_schema.path, "bundles[0].query.bytes");
 }

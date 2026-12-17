@@ -14,12 +14,11 @@ use std::process::ExitCode;
 
 use frob_cert::json::{JsonValue, serialize_canonical};
 use frob_cert::kinds::registry::Class;
-use frob_cert::kinds::rules::RuleId;
 use frob_cert::limits::{COMPILED_LIMITS, RULE_INPUT_UNREADABLE, RULE_LIMITS_EXCEEDED};
-use frob_cert::schema::{
-    BUNDLE_SCHEMA_VERSION, bundle_bytes_leaf_digest, compute_merkle_root, set_weakest_class,
+use frob_cert::{
+    AuditReport, BundleSetSummary, TRUSTED_BASE_LINE, Verdict, audit_bytes_with_query,
+    finalize_bundle_set_reports, overall_verdict,
 };
-use frob_cert::{AuditReport, TRUSTED_BASE_LINE, Verdict, audit_bytes_with_query};
 
 struct CliArgs {
     help: bool,
@@ -91,7 +90,10 @@ fn parse_args() -> Result<CliArgs, String> {
     if !parsed.help && parsed.files.is_empty() {
         return Err("expected at least one input bundle path (try --help)".to_string());
     }
-    if parsed.reserialize.is_some() && parsed.files.len() > 1 {
+    if !parsed.help && parsed.canonical_only && parsed.query.is_some() {
+        return Err("--canonical-only cannot be combined with --query".to_string());
+    }
+    if !parsed.help && parsed.reserialize.is_some() && parsed.files.len() > 1 {
         return Err("--reserialize accepts a single input file".to_string());
     }
 
@@ -109,8 +111,8 @@ fn print_help() {
            frob-verify --help\n\n\
          OPTIONS:\n  \
            --json                Emit structured canonical JSON report on stdout\n  \
-           --canonical-only      Check canonical JSON and BLAKE3 without kind dispatch\n  \
-           --query <file>        Compare every bundle against the offered query file\n  \
+           --canonical-only      Check canonical JSON and BLAKE3 without kind dispatch (cannot combine with --query)\n  \
+           --query <file>        Compare every frob.cert/1 bundle against the offered query file\n  \
            --reserialize <out>   Write canonical re-serialized bytes to <out>\n  \
            -h, --help            Print this help message and exit 0\n\n\
          EXIT CODES:\n  \
@@ -253,18 +255,7 @@ fn report_to_json_value(file_label: &str, report: &AuditReport) -> JsonValue {
     JsonValue::Obj(entries)
 }
 
-struct CliSetSummary {
-    merkle_root: Option<String>,
-    recomputed: bool,
-    level_widths: Vec<usize>,
-    class: Option<Class>,
-    weakest_entry: Option<String>,
-    rule: Option<&'static str>,
-    path: Option<String>,
-    message: Option<String>,
-}
-
-fn set_to_json_value(set: &CliSetSummary) -> JsonValue {
+fn set_to_json_value(set: &BundleSetSummary, labels: &[String]) -> JsonValue {
     let mut entries: Vec<(String, JsonValue)> = Vec::new();
     if let Some(cls) = set.class {
         entries.push((
@@ -295,11 +286,16 @@ fn set_to_json_value(set: &CliSetSummary) -> JsonValue {
         entries.push(("path".to_string(), JsonValue::Str(p.clone())));
     }
     entries.push(("recomputed".to_string(), JsonValue::Bool(set.recomputed)));
+    if let Some(refusal) = set.refusal {
+        entries.push(("refusal".to_string(), JsonValue::Str(refusal.to_string())));
+    }
     if let Some(r) = set.rule {
         entries.push(("rule".to_string(), JsonValue::Str(r.to_string())));
     }
-    if let Some(w) = &set.weakest_entry {
-        entries.push(("weakest_entry".to_string(), JsonValue::Str(w.clone())));
+    if let Some(idx) = set.weakest_entry
+        && let Some(label) = labels.get(idx)
+    {
+        entries.push(("weakest_entry".to_string(), JsonValue::Str(label.clone())));
     }
     entries.sort_by(|(a, _), (b, _)| a.cmp(b));
     JsonValue::Obj(entries)
@@ -357,9 +353,8 @@ fn main() -> ExitCode {
         },
     };
 
-    let mut results: Vec<(String, AuditReport)> = Vec::with_capacity(args.files.len());
-    let mut any_reject = false;
-    let mut any_unsupported = false;
+    let mut labels: Vec<String> = Vec::with_capacity(args.files.len());
+    let mut reports: Vec<AuditReport> = Vec::with_capacity(args.files.len());
 
     for path in &args.files {
         let label = path_label(path);
@@ -385,143 +380,26 @@ fn main() -> ExitCode {
             };
         }
 
-        if report.verdict.is_reject() {
-            any_reject = true;
-        } else if report.verdict.is_unsupported() {
-            any_unsupported = true;
-        }
-        results.push((label, report));
+        labels.push(label);
+        reports.push(report);
     }
 
-    // Set-level Merkle root and weakest-class summary when auditing frob.cert/1 bundles.
-    let all_frobcert = !args.canonical_only
-        && !results.is_empty()
-        && results
-            .iter()
-            .all(|(_, r)| r.schema.as_deref() == Some(BUNDLE_SCHEMA_VERSION));
+    // Set-level scope validation, Merkle root, and weakest-class summary (shared with library).
+    let set_summary = finalize_bundle_set_reports(
+        &mut reports,
+        &labels,
+        offered_query.as_deref(),
+        COMPILED_LIMITS,
+        args.canonical_only,
+    );
 
-    let set_summary: Option<CliSetSummary> = if all_frobcert {
-        let classes: Vec<Class> = results.iter().filter_map(|(_, r)| r.claim_class).collect();
-        let (weak_class, weak_label) = if classes.len() == results.len() {
-            match set_weakest_class(&classes) {
-                Some((c, idx)) => (Some(c), Some(results[idx].0.clone())),
-                None => (None, None),
-            }
-        } else {
-            (None, None)
-        };
-
-        if results.len() == 1 {
-            Some(CliSetSummary {
-                merkle_root: results[0].1.declared_merkle_root.clone(),
-                recomputed: false,
-                level_widths: vec![1],
-                class: weak_class,
-                weakest_entry: weak_label,
-                rule: None,
-                path: None,
-                message: None,
-            })
-        } else {
-            let mut leaves = Vec::with_capacity(results.len());
-            let mut leaf_err = None;
-            for (idx, (_, rep)) in results.iter().enumerate() {
-                if let Some(canon) = &rep.canonical_bytes {
-                    match bundle_bytes_leaf_digest(canon) {
-                        Ok(d) => leaves.push(d),
-                        Err(e) => {
-                            leaf_err =
-                                Some((e.rule, format!("bundles[{idx}].{}", e.path), e.message));
-                            break;
-                        }
-                    }
-                } else {
-                    leaf_err = Some((
-                        RuleId::SchemaFieldType,
-                        format!("bundles[{idx}]"),
-                        "bundle lacks canonical bytes for Merkle leaf".to_string(),
-                    ));
-                    break;
-                }
-            }
-
-            if let Some((rule, path, msg)) = leaf_err {
-                any_reject = true;
-                Some(CliSetSummary {
-                    merkle_root: None,
-                    recomputed: false,
-                    level_widths: Vec::new(),
-                    class: weak_class,
-                    weakest_entry: weak_label,
-                    rule: Some(rule.as_str()),
-                    path: Some(path),
-                    message: Some(msg),
-                })
-            } else {
-                match compute_merkle_root(&leaves) {
-                    Ok(tree) => {
-                        let mut mismatch = None;
-                        for (idx, (label, rep)) in results.iter().enumerate() {
-                            if let Some(decl) = &rep.declared_merkle_root
-                                && decl != &tree.root_hex
-                            {
-                                mismatch = Some((
-                                    RuleId::HashMerkleRoot.as_str(),
-                                    format!("bundles[{idx}].lineage.merkle_root"),
-                                    format!(
-                                        "{label}: declared merkle_root {decl:?} != recomputed {:?}",
-                                        tree.root_hex
-                                    ),
-                                ));
-                                break;
-                            }
-                        }
-                        if mismatch.is_some() {
-                            any_reject = true;
-                        }
-                        Some(CliSetSummary {
-                            merkle_root: Some(tree.root_hex),
-                            recomputed: true,
-                            level_widths: tree.level_widths,
-                            class: weak_class,
-                            weakest_entry: weak_label,
-                            rule: mismatch.as_ref().map(|m| m.0),
-                            path: mismatch.as_ref().map(|m| m.1.clone()),
-                            message: mismatch.as_ref().map(|m| m.2.clone()),
-                        })
-                    }
-                    Err(rej) => {
-                        any_reject = true;
-                        Some(CliSetSummary {
-                            merkle_root: None,
-                            recomputed: true,
-                            level_widths: Vec::new(),
-                            class: weak_class,
-                            weakest_entry: weak_label,
-                            rule: Some(rej.rule.as_str()),
-                            path: Some(rej.path),
-                            message: Some(rej.message),
-                        })
-                    }
-                }
-            }
-        }
-    } else {
-        None
-    };
-
-    let overall = if any_reject {
-        "reject"
-    } else if any_unsupported {
-        "unsupported"
-    } else {
-        "accept"
-    };
+    let overall = overall_verdict(&reports, set_summary.as_ref());
 
     let mut out = io::stdout().lock();
     if args.json {
-        let report_arr: Vec<JsonValue> = results
+        let report_arr: Vec<JsonValue> = labels
             .iter()
+            .zip(&reports)
             .map(|(label, rep)| report_to_json_value(label, rep))
             .collect();
         let mut top = vec![
@@ -530,7 +408,7 @@ fn main() -> ExitCode {
             ("reports".to_string(), JsonValue::Arr(report_arr)),
         ];
         if let Some(set) = &set_summary {
-            top.push(("set".to_string(), set_to_json_value(set)));
+            top.push(("set".to_string(), set_to_json_value(set, &labels)));
         }
         top.push((
             "trusted_base".to_string(),
@@ -539,7 +417,7 @@ fn main() -> ExitCode {
         let doc = JsonValue::Obj(top);
         let _ = writeln!(out, "{}", serialize_canonical(&doc));
     } else {
-        for (label, rep) in &results {
+        for (label, rep) in labels.iter().zip(&reports) {
             let rev_note = match rep.equations_reviewed {
                 Some(true) => " equations_reviewed=yes",
                 Some(false) => " equations_reviewed=no",
@@ -579,17 +457,28 @@ fn main() -> ExitCode {
                 "not-recomputed"
             };
             if let Some(rule) = set.rule {
+                let refusal_part = set
+                    .refusal
+                    .map(|r| format!(" refusal={r}"))
+                    .unwrap_or_default();
                 let _ = writeln!(
                     out,
-                    "set: reject rule={rule} path={} merkle_root={mr_str} class={cls_str} ({})",
+                    "set: reject rule={rule}{refusal_part} path={} merkle_root={mr_str} class={cls_str} ({})",
                     set.path.as_deref().unwrap_or("lineage.merkle_root"),
                     set.message.as_deref().unwrap_or("")
                 );
             } else {
+                let decl_part = if !set.recomputed
+                    && let Some(decl) = set.merkle_root.as_deref()
+                {
+                    format!(" declared_merkle_root={decl}")
+                } else {
+                    String::new()
+                };
                 let _ = writeln!(
                     out,
-                    "set: {overall} entries={} class={cls_str} merkle_root={mr_str} recomputed={}",
-                    results.len(),
+                    "set: {overall} entries={} class={cls_str} merkle_root={mr_str}{decl_part} recomputed={}",
+                    reports.len(),
                     set.recomputed
                 );
             }
@@ -598,11 +487,9 @@ fn main() -> ExitCode {
         let _ = writeln!(out, "{TRUSTED_BASE_LINE}");
     }
 
-    if any_reject {
-        ExitCode::from(3)
-    } else if any_unsupported {
-        ExitCode::from(2)
-    } else {
-        ExitCode::SUCCESS
+    match overall {
+        "reject" => ExitCode::from(3),
+        "unsupported" => ExitCode::from(2),
+        _ => ExitCode::SUCCESS,
     }
 }

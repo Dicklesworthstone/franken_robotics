@@ -440,6 +440,16 @@ pub fn set_weakest_class(classes: &[Class]) -> Option<(Class, usize)> {
     best
 }
 
+/// Prefix an entry-level field path with `bundles[idx]` for multi-member set errors.
+pub(crate) fn qualify_bundle_path(idx: usize, path: &str) -> String {
+    let trimmed = path.strip_prefix("$.").unwrap_or(path);
+    if trimmed.is_empty() || trimmed == "$" {
+        format!("bundles[{idx}]")
+    } else {
+        format!("bundles[{idx}].{trimmed}")
+    }
+}
+
 /// Recompute the Merkle root of a set of canonical `frob.cert/1` bundle byte slices,
 /// check that every member's `lineage.merkle_root` matches, and compute the set's
 /// weakest class.
@@ -449,6 +459,16 @@ pub fn set_weakest_class(classes: &[Class]) -> Option<(Class, usize)> {
 /// alone, the auditor reports that the root was not recomputed).
 pub fn verify_bundle_set_bytes(
     bundles: &[&[u8]],
+    enforce_single_root: bool,
+) -> Result<SetAuditSummary, RuleRejection> {
+    verify_bundle_set_bytes_with_query(bundles, None, enforce_single_root)
+}
+
+/// Like [`verify_bundle_set_bytes`], additionally comparing every bundle in the set
+/// against an optional offered query byte slice under `COMPILED_LIMITS`.
+pub fn verify_bundle_set_bytes_with_query(
+    bundles: &[&[u8]],
+    offered_query_bytes: Option<&[u8]>,
     enforce_single_root: bool,
 ) -> Result<SetAuditSummary, RuleRejection> {
     if bundles.is_empty() {
@@ -463,9 +483,18 @@ pub fn verify_bundle_set_bytes(
     let mut classes = Vec::with_capacity(bundles.len());
     let mut declared_roots = Vec::with_capacity(bundles.len());
 
+    let qualify = |idx: usize, mut rej: RuleRejection| {
+        if bundles.len() > 1 {
+            rej.path = qualify_bundle_path(idx, &rej.path);
+        }
+        rej
+    };
+
     for (idx, bytes) in bundles.iter().enumerate() {
-        let val = parse_canonical(bytes, &COMPILED_LIMITS).map_err(json_err_to_rejection)?;
-        let validated = validate_bundle_value(&val, None, &COMPILED_LIMITS)?;
+        let val = parse_canonical(bytes, &COMPILED_LIMITS)
+            .map_err(|e| qualify(idx, json_err_to_rejection(e)))?;
+        let validated = validate_bundle_value(&val, offered_query_bytes, &COMPILED_LIMITS)
+            .map_err(|e| qualify(idx, e))?;
         classes.push(validated.bundle.claim.class);
         declared_roots.push((idx, validated.bundle.lineage.merkle_root));
         parsed_vals.push(val);

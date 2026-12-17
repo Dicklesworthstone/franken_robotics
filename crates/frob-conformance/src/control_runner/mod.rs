@@ -1321,6 +1321,49 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
     if ctrl.target == "frob-conformance::register::print::verify_readme_table" {
         return crate::status_accounting::evaluate_nc_0562(&config.workspace_root, &text);
     }
+    if ctrl.target == "frob-conformance::doctrine::d6::moonshot_cap" {
+        let ev_path = config
+            .workspace_root
+            .join(frob_core::registry::ev_matrix::EV_MATRIX_REL);
+        let ev = match frob_core::registry::ev_matrix::load(&ev_path) {
+            Ok(ev) => ev,
+            Err(e) => {
+                return ControlEval::Stale {
+                    detail: format!("failed to load `{}`: {e}", ev_path.display()),
+                };
+            }
+        };
+        let mut queue = ev.moonshot_queue;
+        let mut active = queue
+            .iter()
+            .filter(|q| q.state == frob_core::registry::ev_matrix::QueueState::Active)
+            .count();
+        for item in &mut queue {
+            if active >= 5 {
+                break;
+            }
+            if item.state != frob_core::registry::ev_matrix::QueueState::Active {
+                item.state = frob_core::registry::ev_matrix::QueueState::Active;
+                active += 1;
+            }
+        }
+        if active < 5 {
+            return ControlEval::Stale {
+                detail: format!("ev_matrix queue has only {active} items; cannot plant 5 active"),
+            };
+        }
+        return match crate::doctrine::d6::moonshot_cap(
+            &queue,
+            crate::doctrine::d6::MAX_MOONSHOT_CAP,
+        ) {
+            Ok(()) => ControlEval::DidNotFail {
+                detail: "moonshot_cap unexpectedly accepted 5 active Moonshot items".to_owned(),
+            },
+            Err(cap_err) => ControlEval::Failed {
+                observed: format!("CapExceeded: {cap_err}"),
+            },
+        };
+    }
     if ctrl
         .target
         .starts_with("frob-conformance::status_accounting::")

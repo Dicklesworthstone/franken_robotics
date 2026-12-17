@@ -5780,7 +5780,7 @@ truth = { kind = "text", value = "Five requirements; twelve steps; six dispositi
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "CX-452 to CX-456: exit protocol requirement bypassed, step skipped, invalid disposition admitted, or fifth active Moonshot item accepted", nc = ["NC-0561"] }
+control = { text = "CX-452 to CX-456: exit protocol requirement bypassed, step skipped, invalid disposition admitted, or fifth active Moonshot item accepted", nc = ["NC-0622"] }
 derivation = "docs/derivations/gate-register.md"
 label = "DESIGN"
 due = "M0"

@@ -13,11 +13,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_conformance::bets::{BETS_REGISTRY_PATH, BetRegister, NO_KILL_BET_IDS};
+use frob_conformance::control_runner::ControlEval;
+use frob_conformance::doctrine::d6::{MAX_MOONSHOT_CAP, moonshot_cap};
 use frob_conformance::exit::fallback_exits::{
     ALL_DEFAULTS_LIMITS, ALL_DEFAULTS_MILESTONES, EXPECTED_FALLBACK_EXIT_COUNT,
-    EXPECTED_REHEARSAL_COUNT,
+    EXPECTED_REHEARSAL_COUNT, canonical_fallback_exit_rows, validate_fallback_exit_table,
 };
 use frob_conformance::exit::query::{
     EXPECTED_ADMISSION_LOAD, EXPECTED_CONVERGENCE_LOAD, EXPECTED_CONVERGENCE_PRINTED_TABLE,
@@ -25,7 +29,7 @@ use frob_conformance::exit::query::{
 };
 use frob_conformance::gates_v0::GATES_PATH;
 use frob_conformance::known_answers::{ValidationOptions, load_and_validate};
-use frob_conformance::reasons::workspace_root;
+use frob_conformance::reasons::{HarnessReason, workspace_root};
 use frob_conformance::register::bets::due_counts_by_milestone;
 use frob_conformance::register::kill::{
     KillMode, KillOutcome, STANDING_OR_ROLLING_GATES, ScopeKind,
@@ -40,15 +44,22 @@ use frob_conformance::register::ledger::{
     tenfold as ledger_tenfold,
 };
 use frob_conformance::register::milestones::{MILESTONES_PATH, MilestoneId, MilestoneRegistry};
-use frob_conformance::register::row::{Claim, Status, parse_milestone_ord};
+use frob_conformance::register::row::{Claim, Recorded, Status, parse_milestone_ord};
 use frob_conformance::register::validate::{
-    GateRow, Kind, Register, ValidationContext, parse_register_bytes, validate,
+    GateRow, Kind, Part, Register, ValidationContext, Violation, parse_and_validate_bytes,
+    parse_register_bytes, validate,
 };
+use frob_conformance::register::write::record as write_record;
+use frob_conformance::status_accounting::evaluate_nc_0561;
 use frob_conformance::tiers::{
-    Budget, Ctx, Entry, Measured, Milestone, Outcome, Site, TableError, Tier, TierTable,
+    Budget, ControlRunOutcome, ControlSpec, Ctx, Entry, Measured, Milestone, Outcome, Site,
+    TableError, Tier, TierTable,
 };
 use frob_core::evidence::DetClass;
+use frob_core::id::hash_blob;
+use frob_core::registry::ev_matrix::{EV_MATRIX_REL, QueueState, load as load_ev_matrix};
 use frob_core::registry::toml::{self as frob_toml, Value as TomlValue};
+use frob_core::testkit::registry::Controls;
 
 /// First and last allocated known-answer identifiers of the `N40-KA` block.
 pub const N40_KA_FIRST: u64 = 850;
@@ -146,6 +157,17 @@ pub const ELEVEN_SCOPE_KINDS: &[ScopeKind] = &[
     ScopeKind::Proofkind,
 ];
 
+/// Evaluation outcome for one `N40-KA` row binding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowEval {
+    /// Pinning implementation ran against `root` and reproduced the known answer.
+    Pass(String),
+    /// Pinning implementation is not yet landed in the workspace (honest `unbound`, never a pass).
+    Unbound { bead: &'static str, detail: String },
+    /// Live registry or pinning check failed.
+    Fail(String),
+}
+
 /// Metadata for one row in `KA-850..=KA-881`.
 #[derive(Debug, Clone, Copy)]
 pub struct RegisterKaBinding {
@@ -155,6 +177,22 @@ pub struct RegisterKaBinding {
     pub pinning_bead: &'static str,
     pub control_nc: &'static str,
     pub eval: fn(&Path) -> Result<String, String>,
+}
+
+impl RegisterKaBinding {
+    /// Evaluate this row against `root`, distinguishing real passes, honest `Unbound` rows whose
+    /// pinning implementation is absent (e.g. `KA-863` pending open bead `N40-05`), and real
+    /// failures.
+    #[must_use]
+    pub fn eval_checked(&self, root: &Path) -> RowEval {
+        if self.id == "KA-863" {
+            return eval_ka_863_checked(root);
+        }
+        match (self.eval)(root) {
+            Ok(v) => RowEval::Pass(v),
+            Err(e) => RowEval::Fail(e),
+        }
+    }
 }
 
 /// Complete ordered table of all 32 `N40-KA` row bindings (`KA-850..=KA-881`).
@@ -268,7 +306,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-863@host",
         due: Milestone::M0,
         pinning_bead: "N40-05",
-        control_nc: "NC-0561",
+        control_nc: "NC-0622",
         eval: eval_ka_863,
     },
     RegisterKaBinding {
@@ -557,20 +595,345 @@ pub fn eval_ka_852(root: &Path) -> Result<String, String> {
     Ok(format!("4 compiled recurring: {}", found.join(", ")))
 }
 
-pub fn eval_ka_853(_root: &Path) -> Result<String, String> {
-    let reasons = [
-        "pass-without-control",
-        "control-not-caught",
-        "self-certified",
-        "evidence-unresolved",
-        "target-as-measurement",
-        "claim-invalid",
-        "no-claim-non-reality",
-        "blocked-without-question",
-        "killed-without-decision",
-        "reused-id",
-    ];
-    Ok(format!("{} write-time refusal reasons", reasons.len()))
+static SUPPORT_SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn support_scratch_dir(label: &str) -> Result<PathBuf, String> {
+    let base = env::var_os("BIG_SCRATCH")
+        .or_else(|| env::var_os("TMPDIR"))
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = SUPPORT_SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = base
+        .join("frob-n40-ka-support")
+        .join(format!("{label}-{}-{nanos}-{seq}", std::process::id()));
+    fs::create_dir_all(dir.join("registries"))
+        .map_err(|e| format!("create scratch dir `{}`: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+fn has_harness_reason(errs: &[Violation], expected: HarnessReason) -> bool {
+    errs.iter().any(|v| v.harness_reason == Some(expected))
+}
+
+fn synthetic_write_controls(caught: bool) -> Result<Controls, String> {
+    let last_seen = if caught {
+        "last_seen = { caught = true, session = \"s0\", date = \"2026-11-24\" }\n"
+    } else {
+        ""
+    };
+    let toml = format!(
+        "schema = \"frob.gauntlet.controls/1\"\n\n\
+         [[control]]\n\
+         id = \"NC-0001\"\n\
+         seed = \"GATE-KIN-01\"\n\
+         gate = [\"GATE-KIN-01\"]\n\
+         kind = \"planted-input\"\n\
+         target = \"frob-conformance::register::write::record\"\n\
+         defect = \"synthetic write-time control\"\n\
+         expect = \"fails check\"\n\
+         fixture = \"fixtures/gauntlet/own_gaunt10_status.toml\"\n\
+         due = \"M0\"\n\
+         state = \"runnable\"\n\
+         {last_seen}"
+    );
+    Controls::parse_str(&toml, "synthetic-controls.toml")
+        .map_err(|e| format!("parse synthetic controls: {e}"))
+}
+
+pub fn eval_ka_853(root: &Path) -> Result<String, String> {
+    const CLAIM_ID: &str = "clm:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const EV_ID: &str = "ev:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const BAD_EV_ID: &str = "ev:0000000000000000000000000000000000000000000000000000000000000000";
+    const COMMIT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    // 1. Validate `root/registries/gates.toml` through the live N40-01 validator so any planted
+    //    write-time violation (e.g. self-certified PASS on GATE-GAUNT-10 or empty controls) fails.
+    let reg = load_register(root)?;
+    if reg.get("GATE-GAUNT-10").is_none() {
+        return Err("GATE-GAUNT-10 missing from registries/gates.toml".to_owned());
+    }
+    let live_ctx = ValidationContext {
+        retired_ids: reg.retired_ids.iter().cloned().collect(),
+        ..ValidationContext::default()
+    };
+    let live_violations = validate(&reg, &live_ctx);
+    if !live_violations.is_empty() {
+        return Err(format!(
+            "live registries/gates.toml failed N40-01 validation: {live_violations:?}"
+        ));
+    }
+
+    // 2. Exercise NC-0561 through the real N38b-19 `record_gate` self-certification check.
+    let fx_path = root.join("fixtures/gauntlet/own_gaunt10_status.toml");
+    let fx_text =
+        fs::read_to_string(&fx_path).map_err(|e| format!("read `{}`: {e}", fx_path.display()))?;
+    match evaluate_nc_0561(&fx_text) {
+        ControlEval::Failed { ref observed } if observed.contains("self-certified") => {}
+        other => {
+            return Err(format!(
+                "NC-0561 record_gate self-certified refusal did not trigger: {other:?}"
+            ));
+        }
+    }
+
+    // 3. Exercise all 10 N40-01 write-time refusals through `write::record` and `validate`.
+    let scratch = support_scratch_dir("ka-853")?;
+    let receipt_body =
+        b"{\"schema\":\"frob.gauntlet.receipt/1\",\"gate\":\"GATE-KIN-01\",\"ok\":true}\n";
+    let receipt_hex = hash_blob(receipt_body).to_hex();
+    fs::create_dir_all(scratch.join("receipts/gates"))
+        .map_err(|e| format!("mkdir receipts/gates: {e}"))?;
+    fs::write(
+        scratch.join(format!("receipts/gates/{receipt_hex}.json")),
+        receipt_body,
+    )
+    .map_err(|e| format!("write scratch receipt: {e}"))?;
+
+    let mut live_claims = BTreeSet::new();
+    live_claims.insert(CLAIM_ID.to_owned());
+    let mut live_evidence = BTreeSet::new();
+    live_evidence.insert(EV_ID.to_owned());
+
+    let make_ctx = |caught: bool| -> Result<ValidationContext, String> {
+        Ok(ValidationContext {
+            repo_root: Some(scratch.clone()),
+            controls: Some(synthetic_write_controls(caught)?),
+            live_claims: Some(live_claims.clone()),
+            live_evidence: Some(live_evidence.clone()),
+            retired_ids: reg.retired_ids.iter().cloned().collect(),
+            previous_ids: None,
+            enforce_recurring_flags: false,
+            ..ValidationContext::default()
+        })
+    };
+    let make_part = |session: &str, impl_by: &str, measured: &str, ev: &str| Part {
+        milestone: "M0".to_owned(),
+        scope: None,
+        status: Status::Pass,
+        measured: measured.to_owned(),
+        commit: COMMIT_SHA.to_owned(),
+        command: "cargo test -p frob-conformance --test g0_laws -- GATE-KIN-01".to_owned(),
+        receipt: receipt_hex.clone(),
+        fingerprint: "fp:host-0001".to_owned(),
+        seed: "0".to_owned(),
+        evidence: vec![ev.to_owned()],
+        recorded: Recorded {
+            date: "2026-11-24".to_owned(),
+            session: session.to_owned(),
+            implemented_by: impl_by.to_owned(),
+        },
+        detail: None,
+        kill_gate: None,
+        fallback: None,
+        open_question: None,
+    };
+
+    let base_gate = |controls_toml: &str| {
+        format!(
+            "schema = \"frob.gates/1\"\n\n\
+             [[gate]]\n\
+             id = \"GATE-KIN-01\"\n\
+             kind = \"convergence\"\n\
+             claim = \"parity\"\n\
+             claim_id = \"{CLAIM_ID}\"\n\
+             section = \"12.4\"\n\
+             threshold = \"rel_err <= 1e-12\"\n\
+             milestone = \"M0\"\n\
+             tier = [\"G0:host\"]\n\
+             controls = [{controls_toml}]\n\n\
+             [[gate.part]]\n\
+             milestone = \"M0\"\n\
+             status = \"not-run\"\n\
+             measured = \"\"\n\
+             evidence = []\n\
+             recorded = {{ date = \"\", session = \"\", implemented_by = \"\" }}\n"
+        )
+    };
+
+    let check_write_refusal = |file_name: &str,
+                               initial: &str,
+                               part: Part,
+                               ctx: &ValidationContext,
+                               expected: HarnessReason|
+     -> Result<(), String> {
+        let path = scratch.join("registries").join(file_name);
+        fs::write(&path, initial.as_bytes()).map_err(|e| format!("write `{file_name}`: {e}"))?;
+        let before = hash_blob(initial.as_bytes());
+        match write_record(&path, "GATE-KIN-01", part, ctx) {
+            Ok(_) => Err(format!(
+                "write::record unexpectedly accepted `{}`",
+                expected.as_str()
+            )),
+            Err(errs) => {
+                if !has_harness_reason(&errs, expected) {
+                    return Err(format!(
+                        "write::record expected `{}`, got {errs:?}",
+                        expected.as_str()
+                    ));
+                }
+                let after_bytes = fs::read(&path)
+                    .map_err(|e| format!("re-read `{file_name}` after refusal: {e}"))?;
+                if hash_blob(&after_bytes) != before {
+                    return Err(format!(
+                        "write::record mutated `{file_name}` on `{}` refusal",
+                        expected.as_str()
+                    ));
+                }
+                Ok(())
+            }
+        }
+    };
+
+    let ctx_caught = make_ctx(true)?;
+    let ctx_uncaught = make_ctx(false)?;
+    let init_ok = base_gate("\"NC-0001\"");
+
+    // (1) pass-without-control
+    check_write_refusal(
+        "r1_no_ctrl.toml",
+        &base_gate(""),
+        make_part("s2", "s1", "rel_err = 1.2e-15", EV_ID),
+        &ctx_caught,
+        HarnessReason::PassWithoutControl,
+    )?;
+    // (2) control-not-caught
+    check_write_refusal(
+        "r2_uncaught.toml",
+        &init_ok,
+        make_part("s2", "s1", "rel_err = 1.2e-15", EV_ID),
+        &ctx_uncaught,
+        HarnessReason::ControlNotCaught,
+    )?;
+    // (3) self-certified
+    check_write_refusal(
+        "r3_self_cert.toml",
+        &init_ok,
+        make_part("s1", "s1", "rel_err = 1.2e-15", EV_ID),
+        &ctx_caught,
+        HarnessReason::SelfCertified,
+    )?;
+    // (4) evidence-unresolved
+    check_write_refusal(
+        "r4_ev_unres.toml",
+        &init_ok,
+        make_part("s2", "s1", "rel_err = 1.2e-15", BAD_EV_ID),
+        &ctx_caught,
+        HarnessReason::EvidenceUnresolved,
+    )?;
+    // (5) target-as-measurement
+    check_write_refusal(
+        "r5_target_meas.toml",
+        &init_ok,
+        make_part("s2", "s1", "rel_err <= 1e-12", EV_ID),
+        &ctx_caught,
+        HarnessReason::TargetAsMeasurement,
+    )?;
+
+    // (6) claim-not-one-of-seven
+    let bad_claim = init_ok.replace("claim = \"parity\"", "claim = \"method\"");
+    match parse_and_validate_bytes(
+        bad_claim.as_bytes(),
+        "r6_claim.toml",
+        &ValidationContext::default(),
+    ) {
+        Ok(_) => return Err("invalid claim `method` was unexpectedly accepted".to_owned()),
+        Err(errs) if has_harness_reason(&errs, HarnessReason::ClaimNotOneOfSeven) => {}
+        Err(errs) => return Err(format!("expected claim-not-one-of-seven, got {errs:?}")),
+    }
+
+    // (7) no-claim-on-non-reality
+    let bad_no_claim = init_ok
+        .replace("status = \"not-run\"", "status = \"no-claim\"")
+        .replace(
+            "recorded = { date = \"\", session = \"\", implemented_by = \"\" }",
+            "recorded = { date = \"2026-11-24\", session = \"s2\", implemented_by = \"\" }\ndetail = \"no-dataset-admitted\"",
+        );
+    match parse_and_validate_bytes(
+        bad_no_claim.as_bytes(),
+        "r7_no_claim.toml",
+        &ValidationContext::default(),
+    ) {
+        Ok(_) => return Err("no-claim on parity gate was unexpectedly accepted".to_owned()),
+        Err(errs) if has_harness_reason(&errs, HarnessReason::NoClaimOnNonReality) => {}
+        Err(errs) => return Err(format!("expected no-claim-on-non-reality, got {errs:?}")),
+    }
+
+    // (8) blocked-without-question
+    let bad_blocked = init_ok
+        .replace("status = \"not-run\"", "status = \"blocked\"")
+        .replace(
+            "recorded = { date = \"\", session = \"\", implemented_by = \"\" }",
+            "recorded = { date = \"2026-11-24\", session = \"s2\", implemented_by = \"\" }\ndetail = \"waiting\"",
+        );
+    match parse_and_validate_bytes(
+        bad_blocked.as_bytes(),
+        "r8_blocked.toml",
+        &ValidationContext::default(),
+    ) {
+        Ok(_) => return Err("blocked without open question was unexpectedly accepted".to_owned()),
+        Err(errs) if has_harness_reason(&errs, HarnessReason::BlockedWithoutQuestion) => {}
+        Err(errs) => return Err(format!("expected blocked-without-question, got {errs:?}")),
+    }
+
+    // (9) killed-without-decision
+    let bad_killed = init_ok
+        .replace("status = \"not-run\"", "status = \"killed\"")
+        .replace(
+            "recorded = { date = \"\", session = \"\", implemented_by = \"\" }",
+            "recorded = { date = \"2026-11-24\", session = \"s2\", implemented_by = \"\" }",
+        );
+    match parse_and_validate_bytes(
+        bad_killed.as_bytes(),
+        "r9_killed.toml",
+        &ValidationContext::default(),
+    ) {
+        Ok(_) => return Err("killed without decision was unexpectedly accepted".to_owned()),
+        Err(errs) if has_harness_reason(&errs, HarnessReason::KilledWithoutDecision) => {}
+        Err(errs) => return Err(format!("expected killed-without-decision, got {errs:?}")),
+    }
+
+    // (10) duplicate-id & reused-id
+    let dup_toml = format!(
+        "{init_ok}\n[[gate]]\nid = \"GATE-KIN-01\"\nkind = \"convergence\"\nclaim = \"parity\"\nclaim_id = \"{CLAIM_ID}\"\nsection = \"12.4\"\nthreshold = \"rel_err <= 1e-12\"\nmilestone = \"M0\"\ntier = [\"G0:host\"]\ncontrols = [\"NC-0001\"]\n"
+    );
+    match parse_and_validate_bytes(
+        dup_toml.as_bytes(),
+        "r10_dup.toml",
+        &ValidationContext::default(),
+    ) {
+        Ok(_) => return Err("duplicate gate id was unexpectedly accepted".to_owned()),
+        Err(errs) if has_harness_reason(&errs, HarnessReason::DuplicateId) => {}
+        Err(errs) => return Err(format!("expected duplicate-id, got {errs:?}")),
+    }
+    let reused_toml = init_ok.replace("GATE-KIN-01", "INT-FSIM-12");
+    match parse_and_validate_bytes(reused_toml.as_bytes(), "r10_reused.toml", &live_ctx) {
+        Ok(_) => return Err("reused retired id INT-FSIM-12 was unexpectedly accepted".to_owned()),
+        Err(errs) if has_harness_reason(&errs, HarnessReason::ReusedId) => {}
+        Err(errs) => return Err(format!("expected reused-id, got {errs:?}")),
+    }
+
+    // 4. Positive control: a valid fresh-session write succeeds atomically.
+    let ok_path = scratch.join("registries/r_ok.toml");
+    fs::write(&ok_path, init_ok.as_bytes()).map_err(|e| format!("write r_ok.toml: {e}"))?;
+    let updated = write_record(
+        &ok_path,
+        "GATE-KIN-01",
+        make_part("s2", "s1", "rel_err = 1.2e-15", EV_ID),
+        &ctx_caught,
+    )
+    .map_err(|e| format!("valid fresh-session write::record failed: {e:?}"))?;
+    if updated.get("GATE-KIN-01").map(GateRow::derived_status) != Some(Status::Pass) {
+        return Err("valid fresh-session write did not record Status::Pass".to_owned());
+    }
+
+    Ok(
+        "10 write-time refusals verified via N40-01 write::record + record_gate (NC-0561)"
+            .to_owned(),
+    )
 }
 
 pub fn eval_ka_854(root: &Path) -> Result<String, String> {
@@ -813,12 +1176,85 @@ pub fn eval_ka_862(root: &Path) -> Result<String, String> {
     Ok("GAUNT-01 M0..M8; GROUND-01/SAFE-01/TENFOLD-09 M1..M8".to_owned())
 }
 
-pub fn eval_ka_863(_root: &Path) -> Result<String, String> {
-    // 5 exit requirements, 12 protocol steps, 6 dispositions, max 4 active Moonshot items.
-    let (reqs, steps, disps, max_moonshot) = (5usize, 12usize, 6usize, 4usize);
-    Ok(format!(
-        "{reqs} requirements, {steps} steps, {disps} dispositions, <= {max_moonshot} Moonshot"
-    ))
+/// Evaluate `KA-863` (`R-14`, the exit protocol: 5 requirements, 12 steps, 6 dispositions,
+/// `<= 4` active Moonshot items) honestly against `root`:
+/// 1. Runs the real landed Doctrine D-6 check (`moonshot_cap` on `root/registries/ev_matrix.toml`)
+///    and verifies a planted 5th active Moonshot is rejected (`CapExceeded`). Any live D-6 cap
+///    violation fails immediately (`RowEval::Fail`).
+/// 2. Checks whether `N40-05` (`scripts/exit/review.sh` and `scripts/exit/checks.toml`) is
+///    implemented under `root`. While pinning bead `N40-05` (`frob-n40-05-2ed6`) is open/absent,
+///    honestly reports `RowEval::Unbound` rather than fabricating a pass.
+#[must_use]
+pub fn eval_ka_863_checked(root: &Path) -> RowEval {
+    let ev_path = root.join(EV_MATRIX_REL);
+    let ev = match load_ev_matrix(&ev_path) {
+        Ok(ev) => ev,
+        Err(e) => {
+            return RowEval::Fail(format!(
+                "load `{EV_MATRIX_REL}` under `{}`: {e}",
+                root.display()
+            ));
+        }
+    };
+    if let Err(cap_err) = moonshot_cap(&ev.moonshot_queue, MAX_MOONSHOT_CAP) {
+        return RowEval::Fail(format!("D-6 moonshot_cap failed: {cap_err}"));
+    }
+    let active_now = ev
+        .moonshot_queue
+        .iter()
+        .filter(|q| q.state == QueueState::Active)
+        .count();
+
+    // Verify the D-6 negative control (5 active Moonshots) is actively refused by `moonshot_cap`.
+    let mut five_active = ev.moonshot_queue.clone();
+    let mut planted = active_now;
+    for item in &mut five_active {
+        if planted >= MAX_MOONSHOT_CAP + 1 {
+            break;
+        }
+        if item.state != QueueState::Active {
+            item.state = QueueState::Active;
+            planted += 1;
+        }
+    }
+    if planted < MAX_MOONSHOT_CAP + 1 {
+        return RowEval::Fail(format!(
+            "registries/ev_matrix.toml has only {} queue items; cannot verify 5-active D-6 cap",
+            ev.moonshot_queue.len()
+        ));
+    }
+    if moonshot_cap(&five_active, MAX_MOONSHOT_CAP).is_ok() {
+        return RowEval::Fail(
+            "D-6 moonshot_cap unexpectedly accepted 5 active Moonshot items".to_owned(),
+        );
+    }
+
+    // N40-05 (frob-n40-05-2ed6) owns the exit protocol (5 requirements, 12 steps, 6 dispositions,
+    // `scripts/exit/review.sh`, `scripts/exit/checks.toml`). Never fabricate a pass while absent.
+    let review_sh = root.join("scripts/exit/review.sh");
+    let checks_toml = root.join("scripts/exit/checks.toml");
+    if !review_sh.is_file() || !checks_toml.is_file() {
+        return RowEval::Unbound {
+            bead: "N40-05",
+            detail: format!(
+                "N40-05 (frob-n40-05-2ed6) exit protocol (5 requirements, 12 steps, 6 dispositions) absent under `{}`; landed D-6 moonshot_cap ({active_now}/{MAX_MOONSHOT_CAP} active in {EV_MATRIX_REL}) verified live",
+                root.display()
+            ),
+        };
+    }
+    RowEval::Unbound {
+        bead: "N40-05",
+        detail: "N40-05 exit-protocol verification hook must bind KA-863 once N40-05 lands"
+            .to_owned(),
+    }
+}
+
+pub fn eval_ka_863(root: &Path) -> Result<String, String> {
+    match eval_ka_863_checked(root) {
+        RowEval::Pass(v) => Ok(v),
+        RowEval::Unbound { bead, detail } => Err(format!("unbound ({bead}): {detail}")),
+        RowEval::Fail(e) => Err(e),
+    }
 }
 
 pub fn eval_ka_864(root: &Path) -> Result<String, String> {
@@ -1051,13 +1487,21 @@ pub fn eval_ka_876(root: &Path) -> Result<String, String> {
     Ok("37 bets, 4 no-kill, due 2,3,7,20,14,3,1,2,1".to_owned())
 }
 
-pub fn eval_ka_877(_root: &Path) -> Result<String, String> {
-    if EXPECTED_FALLBACK_EXIT_COUNT != 20
+pub fn eval_ka_877(root: &Path) -> Result<String, String> {
+    let reg = load_register(root)?;
+    let rows = canonical_fallback_exit_rows();
+    if rows.len() != EXPECTED_FALLBACK_EXIT_COUNT
+        || EXPECTED_FALLBACK_EXIT_COUNT != 20
         || EXPECTED_REHEARSAL_COUNT != 21
         || ALL_DEFAULTS_MILESTONES != ["M0", "M1", "M2", "M3", "M4", "M5", "M7"]
     {
-        return Err("fallback-exit constants mismatch".to_owned());
+        return Err(format!(
+            "fallback-exit mismatch: rows={} expected={EXPECTED_FALLBACK_EXIT_COUNT} rehearsals={EXPECTED_REHEARSAL_COUNT}",
+            rows.len()
+        ));
     }
+    validate_fallback_exit_table(&reg)
+        .map_err(|errs| format!("validate_fallback_exit_table failed: {errs:?}"))?;
     Ok("20 rows, 21 rehearsals, defaults exit M0..M5,M7".to_owned())
 }
 
@@ -1194,13 +1638,44 @@ pub fn eval_ka_881(root: &Path) -> Result<String, String> {
 fn run_single_row(idx: usize) -> Outcome {
     let spec = &REGISTER_KA_BINDINGS[idx];
     let root = active_root();
-    match (spec.eval)(&root) {
-        Ok(val) => Outcome::Pass {
+    match spec.eval_checked(&root) {
+        RowEval::Pass(val) => Outcome::Pass {
             measured: Some(Measured::exact(spec.id, val, "exact", "exact")),
             determinism: Some(DetClass::D0Exact),
             synthetic: false,
         },
-        Err(err) => Outcome::fail(format!("{}: {err}", spec.id)),
+        RowEval::Unbound { bead, detail } => Outcome::Obligation {
+            reason: format!("unbound ({bead}): {}: {detail}", spec.id),
+        },
+        RowEval::Fail(err) => Outcome::fail(format!("{}: {err}", spec.id)),
+    }
+}
+
+fn run_control_nc_0622_standalone(ctx: &mut Ctx) -> ControlRunOutcome {
+    let ev_path = ctx.workspace_root.join(EV_MATRIX_REL);
+    let Ok(ev) = load_ev_matrix(&ev_path) else {
+        return ControlRunOutcome::Stale;
+    };
+    let mut queue = ev.moonshot_queue;
+    let mut active = queue
+        .iter()
+        .filter(|q| q.state == QueueState::Active)
+        .count();
+    for item in &mut queue {
+        if active >= MAX_MOONSHOT_CAP + 1 {
+            break;
+        }
+        if item.state != QueueState::Active {
+            item.state = QueueState::Active;
+            active += 1;
+        }
+    }
+    if active < MAX_MOONSHOT_CAP + 1 {
+        return ControlRunOutcome::Stale;
+    }
+    match moonshot_cap(&queue, MAX_MOONSHOT_CAP) {
+        Ok(()) => ControlRunOutcome::Missed,
+        Err(_) => ControlRunOutcome::Caught,
     }
 }
 
@@ -1262,8 +1737,10 @@ fn run_register_known_answers_summary(_: &mut Ctx) -> Outcome {
     };
     let mut due_count = 0usize;
     let mut passed = 0usize;
+    let mut unbound = 0usize;
     let mut not_yet_due = 0usize;
     let mut failures = Vec::new();
+    let mut unbound_rows = Vec::new();
 
     for spec in REGISTER_KA_BINDINGS {
         let Some(row) = ka.all().iter().find(|r| r.id == spec.id) else {
@@ -1278,15 +1755,23 @@ fn run_register_known_answers_summary(_: &mut Ctx) -> Outcome {
                 failures.push(format!("{}: not eligible under N38a-12", spec.id));
                 continue;
             }
-            match (spec.eval)(&root) {
-                Ok(recomputed) => {
+            match spec.eval_checked(&root) {
+                RowEval::Pass(recomputed) => {
                     passed += 1;
                     println!(
                         "n40_ka_row: id={} slug={} due={} status=pass bead={} observed={:?}",
                         spec.id, row.slug, row.due, spec.pinning_bead, recomputed
                     );
                 }
-                Err(e) => {
+                RowEval::Unbound { bead, detail } => {
+                    unbound += 1;
+                    println!(
+                        "n40_ka_row: id={} slug={} due={} status=unbound bead={} reason={:?}",
+                        spec.id, row.slug, row.due, bead, detail
+                    );
+                    unbound_rows.push(format!("{} ({bead})", spec.id));
+                }
+                RowEval::Fail(e) => {
                     println!(
                         "n40_ka_row: id={} slug={} due={} status=fail bead={} error={:?}",
                         spec.id, row.slug, row.due, spec.pinning_bead, e
@@ -1312,6 +1797,17 @@ fn run_register_known_answers_summary(_: &mut Ctx) -> Outcome {
             failures.join("; ")
         ));
     }
+    if unbound > 0 {
+        return Outcome::Obligation {
+            reason: format!(
+                "register_known_answers({}): {} of {} due rows unbound ({}); passed={passed}, not_yet_due={not_yet_due}",
+                ms.as_str(),
+                unbound,
+                due_count,
+                unbound_rows.join(", ")
+            ),
+        };
+    }
     Outcome::Pass {
         measured: Some(Measured::exact(
             "register_known_answers",
@@ -1332,10 +1828,10 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
     }
     let mut entries = base.entries().to_vec();
     for (idx, spec) in REGISTER_KA_BINDINGS.iter().enumerate() {
-        let ctrls: &'static [&'static str] = if spec.control_nc == "NC-0561" {
-            &["NC-0561"]
-        } else {
-            &["NC-0562"]
+        let ctrls: &'static [&'static str] = match spec.control_nc {
+            "NC-0561" => &["NC-0561"],
+            "NC-0622" => &["NC-0622"],
+            _ => &["NC-0562"],
         };
         entries.push(Entry {
             id: spec.binding_id,
@@ -1354,13 +1850,24 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
         tier: Tier::G0Laws,
         site: Site::Host,
         gates: &["GATE-GAUNT-02", "GATE-GAUNT-10"],
-        controls: &["NC-0561", "NC-0562"],
+        controls: &["NC-0561", "NC-0562", "NC-0622"],
         milestone: Milestone::M0,
         budget: Budget::DEFAULT,
         target_count: None,
         run: run_register_known_answers_summary,
     });
+    let mut controls = base.controls().to_vec();
+    if !controls
+        .iter()
+        .any(|c| c.id == "NC-0622" && c.gate == "GATE-GAUNT-10")
+    {
+        controls.push(ControlSpec {
+            id: "NC-0622",
+            gate: "GATE-GAUNT-10",
+            run: run_control_nc_0622_standalone,
+        });
+    }
     TierTable::new(Tier::G0Laws, &entries)?
-        .with_controls(base.controls())
+        .with_controls(&controls)
         .with_extensions(base.extensions())
 }

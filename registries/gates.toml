@@ -87,7 +87,7 @@ threshold = "Status accounting: the README table equals a fresh generation from 
 milestone = "M0"
 recurring = true
 tier = ["G0:host"]
-controls = ["NC-0004", "NC-0561", "NC-0562"]
+controls = ["NC-0004", "NC-0561", "NC-0562", "NC-0622"]
 
 [[gate.part]]
 milestone = "M0"

@@ -135,9 +135,13 @@ _make_scratch_root() {
   mkdir -p "${dst}/registries" \
            "${dst}/crates/frob-conformance/registry" \
            "${dst}/docs/derivations" \
-           "${dst}/docs/gauntlet"
+           "${dst}/docs/gauntlet" \
+           "${dst}/fixtures/gauntlet"
   cp "${E2E_REPO_ROOT}/registries/gates.toml" "${dst}/registries/gates.toml"
   cp "${E2E_REPO_ROOT}/registries/milestones.toml" "${dst}/registries/milestones.toml"
+  cp "${E2E_REPO_ROOT}/registries/ev_matrix.toml" "${dst}/registries/ev_matrix.toml"
+  cp "${E2E_REPO_ROOT}/fixtures/gauntlet/own_gaunt10_status.toml" \
+     "${dst}/fixtures/gauntlet/own_gaunt10_status.toml"
   for _f in known_answers.toml allocations.toml controls.toml bets.toml resolved_discrepancies.toml coverage_plan_time.toml; do
     cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/${_f}" \
        "${dst}/crates/frob-conformance/registry/${_f}"
@@ -228,8 +232,11 @@ case "${MILESTONE}" in
   *) _expected_due=32 ;;
 esac
 _passed_rows="$(grep -c '^n40_ka_row:.*status=pass' "${E2E_LAST_STDOUT}" || true)"
+_unbound_rows="$(grep -c '^n40_ka_row:.*status=unbound' "${E2E_LAST_STDOUT}" || true)"
 _not_due_rows="$(grep -c '^n40_ka_row:.*status=not-yet-due' "${E2E_LAST_STDOUT}" || true)"
-e2e_metric "n40_ka_rows_passed" "${_passed_rows}" "rows" "==" "${_expected_due}" --gate "GATE-GAUNT-02"
+e2e_metric "n40_ka_rows_passed" "${_passed_rows}" "rows" "==" "${_expected_due}" --observe
+e2e_metric "n40_ka_rows_unbound" "${_unbound_rows}" "rows" "==" "0" --observe
+e2e_metric "n40_ka_rows_due_accounted" "$((_passed_rows + _unbound_rows))" "rows" "==" "${_expected_due}" --gate "GATE-GAUNT-02"
 e2e_metric "n40_ka_rows_not_yet_due" "${_not_due_rows}" "rows" "==" "$((32 - _expected_due))" --gate "GATE-GAUNT-02"
 
 # ---------------------------------------------------------------------------
@@ -270,3 +277,8 @@ e2e_assert_json "evidence_class" "/class" "Tested" --gate "GATE-GAUNT-02"
 e2e_assert_json "evidence_tier" "/tier" "G0:host" --gate "GATE-GAUNT-10"
 e2e_assert_json "evidence_determinism" "/determinism" "D0" --gate "GATE-GAUNT-10"
 e2e_assert_json "evidence_seed" "/seed" "0" --gate "GATE-GAUNT-10"
+
+if [ "${_unbound_rows}" -gt 0 ]; then
+  e2e_skip "N40-KA (${MILESTONE}): passed=${_passed_rows} unbound=${_unbound_rows} not_yet_due=${_not_due_rows} (KA-863 exit protocol pending open pinning bead N40-05)"
+  exit 77
+fi

@@ -2418,3 +2418,16 @@ expect = "a-a comparison against weak support-polygon arm falsely accepts 1,596 
 fixture = "fixtures/pilots/nc_0621_ka033_weak_arm_aa.toml"
 due = "M0"
 state = "runnable"
+
+[[control]]
+id = "NC-0622"
+seed = "KA-863"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::doctrine::d6::moonshot_cap"
+defect = "Five Moonshot queue items set active in registries/ev_matrix.toml (CX-456) or exit-protocol step/disposition bypassed (CX-452 to CX-455)"
+expect = "moonshot_cap fails with CapExceeded when 5 active Moonshot items exceed cap of 4 on KA-863 (exit-protocol steps/dispositions pending N40-05)"
+fixture = "crates/frob-conformance/fixtures/register_controls/five-moonshots-active.edit"
+due = "M0"
+state = "runnable"
+removed_check = "D-6 four-active-Moonshot cap check and exit-protocol step/disposition checks"

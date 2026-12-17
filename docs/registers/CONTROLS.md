@@ -205,5 +205,6 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0619 | KA-496 | GATE-SENS-11 | mutation | M3 | obligation | — | N20b-05:ka-496-tree-graph-support |
 | NC-0620 | KA-033 | GATE-GAUNT-08 | planted-input | M0 | runnable | — | frob-conformance::pilots::stance::nominal_center_load_comparator |
 | NC-0621 | KA-033 | GATE-GAUNT-08 | a-a | M0 | runnable | — | frob-conformance::pilots::stance::weak_arm_comparator |
+| NC-0622 | KA-863 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::doctrine::d6::moonshot_cap |
 
-Summary: 200 controls (obligation: 69, runnable: 131; history records: 0).
+Summary: 201 controls (obligation: 69, runnable: 132; history records: 0).

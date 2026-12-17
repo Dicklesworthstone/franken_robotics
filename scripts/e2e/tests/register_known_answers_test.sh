@@ -108,6 +108,25 @@ for r in rows:
     assert r["derivation"] == "docs/derivations/gate-register.md"
     assert r["control"]["nc"] and all(nc in ctrls for nc in r["control"]["nc"])
 
+# KA-863 must bind to its own D-6/exit-protocol control NC-0622 (never unrelated NC-0561)
+ka863 = next(r for r in rows if r["id"] == "KA-863")
+assert ka863["control"]["nc"] == ["NC-0622"], f"KA-863 expected NC-0622, got {ka863['control']['nc']}"
+gates_doc = tomllib.loads((root / "registries/gates.toml").read_text())
+gaunt10 = next(g for g in gates_doc["gate"] if g["id"] == "GATE-GAUNT-10")
+assert "NC-0622" in gaunt10["controls"], f"GATE-GAUNT-10 controls missing NC-0622: {gaunt10['controls']}"
+controls_md = (root / "docs/registers/CONTROLS.md").read_text()
+assert "| NC-0622 | KA-863 | GATE-GAUNT-10 |" in controls_md, "CONTROLS.md missing NC-0622 row"
+ka_md = (root / "docs/gauntlet/known_answers.md").read_text()
+assert "| KA-863 |" in ka_md and "[NC-0622]" in ka_md, "known_answers.md missing KA-863 [NC-0622]"
+readme_md = (root / "README.md").read_text()
+assert "| GATE-GAUNT-10" in readme_md and "0 of 4 caught" in next(
+    ln for ln in readme_md.splitlines() if ln.startswith("| GATE-GAUNT-10 ")
+), "README.md GATE-GAUNT-10 row out of sync with 4 controls"
+status_md = (root / "docs/release/STATUS.md").read_text()
+assert "| GATE-GAUNT-10 | known-answer | open |  | 0 of 4 caught | — |" in status_md, (
+    "docs/release/STATUS.md GATE-GAUNT-10 row out of sync with 4 controls"
+)
+
 # Dated [[change]] in coverage_plan_time.toml covers KA-850..KA-881
 added = set()
 for ch in cov.get("change", []):

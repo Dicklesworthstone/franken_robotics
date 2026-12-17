@@ -291,7 +291,7 @@ say what a gate has recorded.
 | GATE-GAUNT-07             | known-answer      | M2                                  | open                   |              | 0 of 3 caught       | —            |
 | GATE-GAUNT-08             | known-answer      | M0                                  | open                   |              | 0 of 6 caught       | —            |
 | GATE-GAUNT-09             | known-answer      | M1                                  | open                   |              | 0 of 3 caught       | —            |
-| GATE-GAUNT-10             | known-answer      | M0                                  | open                   |              | 0 of 3 caught       | —            |
+| GATE-GAUNT-10             | known-answer      | M0                                  | open                   |              | 0 of 4 caught       | —            |
 | GATE-GAUNT-11             | known-answer      | M1                                  | open                   |              | 0 of 9 caught       | —            |
 | GATE-GROUND-01            | known-answer      | M1                                  | open                   |              | **none registered** | —            |
 | GATE-GROUND-02            | known-answer      | M5                                  | open                   |              | **none registered** | —            |

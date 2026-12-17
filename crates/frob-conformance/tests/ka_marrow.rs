@@ -724,6 +724,8 @@ fn ka256_controls_are_caught_by_parity() {
         .into_iter()
         .find(|c| c.target == "BD-010:ad-inverse")
         .unwrap();
+    assert_eq!(inverse.seed, "KA-256");
+    assert!(inverse.gate.iter().any(|g| g == "GATE-MARROW-01"));
     assert_eq!(inverse.feature.as_deref(), Some("ad-inverse"));
     assert_eq!(inverse.due.as_deref(), Some("M0"));
     let group = seeded("KA-239");
@@ -911,9 +913,8 @@ fn ka_marrow_arithmetic() {
 
     use frob_lie::{LieGroup, So3, So3Tangent, Vec3};
     for (theta, shortfall) in [(0.04_f64, 1.3330e-4), (0.2, 3.3135e-3)] {
-        let q = So3::cay(So3Tangent::new(Vec3::new(0., 0., theta)))
-            .unwrap()
-            .as_quat();
+        let rotation = So3::cay(So3Tangent::new(Vec3::new(0., 0., theta))).unwrap();
+        let q = rotation.as_quat();
         let angle = 2.0 * q.z.atan2(q.w);
         let exact = 2.0 * (theta / 2.0).atan();
         assert!(angle.to_bits().abs_diff(exact.to_bits()) <= 4);

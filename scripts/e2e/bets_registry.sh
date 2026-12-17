@@ -135,7 +135,7 @@ _verify_single_plant() {
 # caught plant.
 # ---------------------------------------------------------------------------
 if e2e_plant "bet-held-on-not-run"; then
-  _verify_single_plant "bet-held-on-not-run" "bet-held-on-not-run [BET-09]"
+  _verify_single_plant "bet-held-on-not-run" "bet-held-on-not-run [BET-09 / GATE-SPARK-04]"
 fi
 if e2e_plant "bet-decider-not-listed"; then
   _verify_single_plant "bet-decider-not-listed" "bet-decider-not-listed [BET-09 / GATE-SPARK-01]"
@@ -228,7 +228,7 @@ _run_bets_plant() {
   e2e_assert_eq "plant_${plant}_diagnostic" "${matched}" "1" --gate "GATE-GAUNT-10"
 }
 
-_run_bets_plant "bet-held-on-not-run" "RC-46" "bet-held-on-not-run [BET-09]"
+_run_bets_plant "bet-held-on-not-run" "RC-46" "bet-held-on-not-run [BET-09 / GATE-SPARK-04]"
 _run_bets_plant "bet-decider-not-listed" "RC-47" "bet-decider-not-listed [BET-09 / GATE-SPARK-01]"
 _run_bets_plant "failed-bet-undecided" "RC-48" "failed-bet-undecided BET-06"
 

@@ -168,15 +168,15 @@ _f_auth="${_proof_tmp}/auth.out"
 printf 'error[E0425]: cannot find value in this scope\n' > "${_f_compile}"
 printf 'test bets_registry_e2e_driver ... FAILED\nthread panicked at unexpected IO error\n' > "${_f_unrelated}"
 printf 'test bets_registry_e2e_driver ... FAILED\nbet-decider-not-listed [BET-09 / GATE-SPARK-01]\n' > "${_f_wrong_plant}"
-printf 'test bets_registry_e2e_driver ... FAILED\nbet-held-on-not-run [BET-09]\n' > "${_f_auth}"
+printf 'test bets_registry_e2e_driver ... FAILED\nbet-held-on-not-run [BET-09 / GATE-SPARK-04]\n' > "${_f_auth}"
 
 _proof_ok=1
-if _plant_output_proves_catch 127 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09]" "${_f_empty}"; then _proof_ok=0; fi
-if _plant_output_proves_catch 101 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09]" "${_f_compile}"; then _proof_ok=0; fi
-if _plant_output_proves_catch 101 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09]" "${_f_unrelated}"; then _proof_ok=0; fi
-if _plant_output_proves_catch 101 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09]" "${_f_wrong_plant}"; then _proof_ok=0; fi
-if _plant_output_proves_catch 0 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09]" "${_f_auth}"; then _proof_ok=0; fi
-if ! _plant_output_proves_catch 101 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09]" "${_f_auth}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 127 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09 / GATE-SPARK-04]" "${_f_empty}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09 / GATE-SPARK-04]" "${_f_compile}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09 / GATE-SPARK-04]" "${_f_unrelated}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09 / GATE-SPARK-04]" "${_f_wrong_plant}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 0 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09 / GATE-SPARK-04]" "${_f_auth}"; then _proof_ok=0; fi
+if ! _plant_output_proves_catch 101 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09 / GATE-SPARK-04]" "${_f_auth}"; then _proof_ok=0; fi
 
 if [ "${_proof_ok}" -eq 1 ]; then
   pass "_plant_output_proves_catch refuses exit 127, compile failures, wrong/unrelated panics, and exit 0"

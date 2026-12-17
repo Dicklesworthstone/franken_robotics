@@ -704,7 +704,12 @@ export class SoupStockAdditions {
         // Once seated, correct only the measured axial error. A minimum
         // 0.2 mm forward step can overshoot a nearly settled button on
         // alternate world reads. Let the arm solver hold inside tolerance.
-        target.copy(palm).addScaledVector(this.forward, Math.max(-.0012, Math.min(.0012, remaining)));
+        // The position solver can stop just short of the first full
+        // stroke. Leave one tolerance of travel until the face sensor
+        // measures it, then hold the setpoint without a minimum step.
+        const advance = this.firstCharge.peakTravelM < meteringTravelM && remaining <= meteringPositionToleranceM
+          ? remaining + meteringPositionToleranceM : remaining;
+        target.copy(palm).addScaledVector(this.forward, Math.max(-.0012, Math.min(.0012, advance)));
       } else if (active.phase === "press" && remaining < -2 * meteringPositionToleranceM) {
         // An oblique first contact can open the guide too far. Unload along
         // its own axis until the measured opening returns to the metering band.
@@ -721,6 +726,9 @@ export class SoupStockAdditions {
     return {
       key: plan.key + "/g1/" + stage + (this.valveStepsRemaining ? "/step/" + this.valveStepsRemaining : "") +
         (this.alignment ? this.alignment.clear ? "/align" : "/retract" : ""),
+      // A planted foot can miss the full lateral step. Only the two
+      // unloaded intermediate stops can re-aim, never the valve stroke.
+      retryEmptyStance: this.valveStepsRemaining > 0,
       target,
       goal,
       stand: [stand.x, -stand.z] as [number, number],

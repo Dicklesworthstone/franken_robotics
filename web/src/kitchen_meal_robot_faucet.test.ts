@@ -525,7 +525,8 @@ test(stepTest, async () => {
   bindings.initSync({module: await file("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
   const fixtures = await file("world/fixture_twins.json").json();
   const idle = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
-  for (const hz of [30, 32]) for (const guarded of [false, true]) {
+  for (const hz of [30, 32]) for (const start of ["centred", "guarded", "offset"]) {
+    const guarded = start === "guarded";
     const {controller, cadFleet, props, cell, contacts, batch} = await range();
     const fleet = new WorldFleet(bindings, worldRobotModels(), fixtures);
     const dt = 1 / hz, id = "g1-01";
@@ -534,10 +535,12 @@ test(stepTest, async () => {
     controller.robots = [robot];
     // Start on the aisle side of the range. From here the simulated
     // legs and accepted arm motion must deliver the entire stroke.
-    robot.pose.t = [13.751, 7.583, 0];
+    // From storage with live readback the palm can arrive while the
+    // feet are still 43 mm south of the aisle station.
+    robot.pose.t = start === "offset" ? [13.7447, 7.5404, 0] : [13.751, 7.583, 0];
     robot.yaw_rad = Math.PI / 2;
     robot.pose.q = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
-    controller.useWorldPhysics(new DelayedWorldPhysics(fleet, 1));
+    controller.useWorldPhysics(start === "offset" ? fleet : new DelayedWorldPhysics(fleet, 1));
     controller.armPosture = worker => cadFleet.workArmAngles(worker);
     let packet = controller.snapshot(), hits = 0, arrived = false, installed = false;
     cadFleet.sync(packet.robots, id, null, false);
@@ -547,6 +550,19 @@ test(stepTest, async () => {
       for (let tick = 0; tick < 45 * hz; tick++) {
         cell.beforeStep(dt, packet);
         const job = batch.assignments.get(id);
+        if (job?.id === "soup-water" && robot.goal_pos_m[0] !== steps.at(-1)) {
+          // Both 100 mm side-steps must end on planted feet at the
+          // original station, even if a foot needed a correction.
+          const previous = steps.at(-1);
+          if (previous !== undefined && (steps.length === 2 || steps.length === 3)) {
+            const visual = cadFleet.visuals.get(id);
+            if (!visual) throw new Error("Missing G1 pose at the valve");
+            const from = visual.container.getWorldPosition(new Vector3());
+            expect(packet.robots[0]?.joints.world_settled, start).toBe(true);
+            expect(Math.hypot(from.x - previous, -from.z - 7.583), start).toBeLessThanOrEqual(.009);
+          }
+          expect(Boolean(robot.task?.retry), start).toBe(steps.length === 1 || steps.length === 2);
+        }
         if (guarded && !installed && job?.id === "soup-water") {
           const button = props.soupAdditions.plan(batch, job, "g1")?.target;
           if (!button) throw new Error("The guard needs the fitted valve face");
@@ -583,7 +599,7 @@ test(stepTest, async () => {
       }
       const water = props.soupAdditions.snapshot().firstWater;
       const drawTicks = water.peakFlowKgS > 0 ? lastWet - firstWet + 1 : 0;
-      const detail = JSON.stringify({hz, guarded, steps, pose: robot.pose.t, hits, metered, drawTicks, water});
+      const detail = JSON.stringify({hz, start, steps, pose: robot.pose.t, hits, metered, drawTicks, water});
       expect(arrived, detail).toBe(true);
       expect(steps.length).toBeGreaterThan(2);
       for (let i = 1; i < steps.length; i++) expect(Math.abs(steps[i]! - steps[i - 1]!)).toBeLessThan(.15);

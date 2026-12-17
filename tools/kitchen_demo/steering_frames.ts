@@ -2,6 +2,7 @@
  * bun steering_frames.ts fit NEW_DIR STEERING_STUDY_DIR RUNS_BLAKE3
  * bun steering_frames.ts run DIR PANEL_BLAKE3 controls|0..49
  * bun steering_frames.ts analyze DIR PANEL_BLAKE3
+ * Use analyze-v1 for shards produced by b8cd581b.
  * Each shard writes exclusive files. No robot data enters the fit. */
 import {appendFileSync, createReadStream, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -82,7 +83,7 @@ export function plans(points: Costed[], index: number) {
   });
 }
 
-function openPanel(dir: string, expected: string) {
+export function openPanel(dir: string, expected: string, original = false) {
   const bytes = readFileSync(panel(dir));
   if (digest(bytes) !== expected) throw new Error('changed training panel');
   const [info, ...rows] = bytes.toString().trim().split('\n').map(line => JSON.parse(line));
@@ -99,9 +100,12 @@ function openPanel(dir: string, expected: string) {
     const cohort = points.filter(p => seeds.includes(p.seed-offset));
     summarize(cohort.map(p => ({...p, seed: p.seed-offset})));
   }
-  for (const file of ['steering_frames.ts','steering_support.ts']) {
-    protocol.hashes.push([file, digest(readFileSync(join(import.meta.dir, file)))]);
-  }
+  // The first run used console.log for its summary. Only that exact
+  // producer may be replayed with analyze-v1. All other pins still apply.
+  protocol.hashes.push(['steering_frames.ts', original
+    ? 'f13786e1ad5a9029d68ce3dfbad33707f0ac9aa3a9addcb85644f23ddcd7be63'
+    : digest(readFileSync(import.meta.path))],
+    ['steering_support.ts',digest(readFileSync(join(import.meta.dir,'steering_support.ts')))]);
   return {points, protocol: {...protocol, extraStarts, panelSeeds}};
 }
 
@@ -279,13 +283,26 @@ async function analyze(dir: string, data: ReturnType<typeof openPanel>) {
     clearsRule: safe && material, promoted: false};
 }
 
+// These single records exceed the capacity of a pipe. Await the write so a
+// slow consumer cannot receive a successful exit and only the first 64 KiB.
+export async function writeAnalysis(result: object) {
+  const bytes = Buffer.from(JSON.stringify(result)+'\n');
+  // Bun 1.4 can also repeat a 64 KiB prefix in a single large Bun.write.
+  // Wait for each smaller stream write and split by bytes, not code points.
+  for (let offset = 0; offset < bytes.length; offset += 16384) {
+    const chunk = bytes.subarray(offset,offset+16384);
+    await new Promise<void>((resolve,reject) => {
+      process.stdout.write(chunk, err => err ? reject(err) : resolve());
+    });
+  }
+}
+
 async function main() {
   const [op, dir, expected, part] = process.argv.slice(2);
   if (!dir || !expected) throw new Error('expected operation, directory and source');
   if (op === 'fit' && part) return fit(dir, expected, part);
-  if (op === 'analyze' && !part) {
-    console.log(JSON.stringify(await analyze(dir, openPanel(dir, expected))));
-    return;
+  if ((op === 'analyze' || op === 'analyze-v1') && part === undefined) {
+    return writeAnalysis(await analyze(dir, openPanel(dir, expected, op === 'analyze-v1')));
   }
   if (op === 'run' && part) {
     const s = await shard(dir, openPanel(dir, expected), part, true);

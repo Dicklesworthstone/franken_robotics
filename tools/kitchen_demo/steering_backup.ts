@@ -1,15 +1,16 @@
 /** Cost sensitivity for the raw fallback used by a tied policy.
  * bun steering_backup.ts run FRAMES_DIR PANEL_BLAKE3 SEED_INDEX
  * bun steering_backup.ts analyze FRAMES_DIR PANEL_BLAKE3
+ * Use analyze-v1 for the original comparison at 158fd6ed.
  * Reuse the steering_frames controls and primary trials. Only extra
  * checkpoints require physics. This does not change the primary rule. */
 import {appendFileSync, createReadStream, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
-import {plans} from './steering_frames';
+import {openPanel, plans, writeAnalysis} from './steering_frames';
 import {digest, reload} from './steering_policy';
 import {clipLength, interval} from './steering_results';
-import {bindings, extraStarts, setup, verify, walk, type Trial} from './steering_walk';
+import {bindings, verify, walk, type Trial} from './steering_walk';
 
 type Points = Parameters<typeof plans>[0];
 type Observation = ReturnType<typeof verify>;
@@ -63,25 +64,15 @@ async function* records(file: string) {
   for await (const line of lines) yield JSON.parse(line);
 }
 
-async function main(dir: string, expected: string, part?: number) {
-  const panel = readFileSync(join(dir,'panel.jsonl'));
-  if (digest(panel) !== expected) throw new Error('changed training panel');
-  const [info,...data] = panel.toString().trim().split('\n').map(line => JSON.parse(line));
-  const points: Points = data.filter(p => p.kind === 'point');
-  const base = setup({expected});
-  for (const path of ['steering_frames.ts','steering_support.ts']) {
-    base.hashes.push([path,digest(readFileSync(join(import.meta.dir,path)))]);
-  }
-  const ids: number[] = info.seeds;
-  const protocol = {...base,extraStarts,panelSeeds: ids};
+async function main(dir: string, expected: string, original: boolean, part?: number) {
+  const {points, protocol} = openPanel(dir,expected,original);
+  const ids = protocol.panelSeeds;
   const file = (i: string|number) => join(dir,'walk-'+i+'.jsonl');
   const [control] = readFileSync(file('controls'),'utf8').split('\n',1);
-  if (info.kind !== 'panel' || ids.length !== 50 || new Set(ids).size !== ids.length ||
-      info.bun !== Bun.version || hash(info.protocol) !== base.sourceProtocol ||
-      info.protocol.hashes.some(([p,h]: string[]) => digest(readFileSync(join(import.meta.dir,p!))) !== h) ||
-      hash(JSON.parse(control!).protocol) !== hash(protocol)) throw new Error('incompatible control protocol');
+  if (hash(JSON.parse(control!).protocol) !== hash(protocol)) throw new Error('incompatible control protocol');
   const b = part === undefined ? null : await bindings();
-  const script = digest(readFileSync(import.meta.path));
+  const script = original ? 'a28ac73a3f6412a46f916cec9ee2b0af446c443c891ae8fec9742117f26ae1a7'
+    : digest(readFileSync(import.meta.path));
   const scores = [];
   const digests: string[] = [];
   let added = 0;
@@ -168,8 +159,9 @@ async function main(dir: string, expected: string, part?: number) {
 
 if (import.meta.main) {
   const [op,dir,pin,index] = process.argv.slice(2);
-  if (!dir || !pin || (op === 'run' ? !index || String(Number(index)) !== index : op !== 'analyze' || index !== undefined)) {
+  if (!dir || !pin || (op === 'run' ? !index || String(Number(index)) !== index :
+      (op !== 'analyze' && op !== 'analyze-v1') || index !== undefined)) {
     throw new Error('expected run FRAMES_DIR PANEL_BLAKE3 INDEX or analyze FRAMES_DIR PANEL_BLAKE3');
   }
-  console.log(JSON.stringify(await main(dir,pin,index === undefined ? undefined : Number(index))));
+  await writeAnalysis(await main(dir,pin,op === 'analyze-v1',index === undefined ? undefined : Number(index)));
 }

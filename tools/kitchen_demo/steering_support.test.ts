@@ -14,6 +14,21 @@ const request = {vx: .24, omega: .12};
 const issue = (now: Soles, feet = both, yaw = .12, why: string|null = null) =>
   transport('support', request, why, 0, soles(0), now, 1, yaw, feet);
 
+test('the CLI flushes a complete multi-megabyte analysis through a pipe', async () => {
+  const child = Bun.spawn([process.execPath, '-e', `
+    import {writeAnalysis} from "./steering_frames";
+    const scores = Array.from({length:2400},(_,i) => ({i,trial:"ρ".repeat(512)}));
+    await writeAnalysis({scores,end:"complete"});
+  `], {cwd:import.meta.dir,stdout:'pipe',stderr:'inherit'});
+  const result = await new Response(child.stdout).text();
+  expect(await child.exited).toBe(0);
+  expect(result.endsWith('\n')).toBeTrue();
+  const {scores,end} = JSON.parse(result);
+  expect(end).toBe('complete');
+  expect(scores).toHaveLength(2400);
+  expect(scores.at(-1)).toEqual({i:2399,trial:'ρ'.repeat(512)});
+},30000);
+
 test('reconstruct the commanded world velocity, conserve norm and commute with reflection across the cut', () => {
   for (const g of [0, .58, -2.71, Math.PI, -Math.PI]) {
     const a = transport('support',request,null,g,soles(g),soles(g+.06,g-.04),1,g+.12,both);

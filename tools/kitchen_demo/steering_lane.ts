@@ -1,7 +1,9 @@
-/** Opt-in straight lane for the frozen tug planner. Only the reference line
- * moves. The context, measured body velocities and ground stay physical. */
+/** Straight lane for the offline frozen tug planner. Only the reference
+ * line moves. Context, measured body velocities and ground stay physical. */
 import {loadActor, type Model} from './steering_compact';
+import {chassis, steeringPolicy, type Checkpoint, type Platform} from './steering_default';
 import {breaker, type Body, type Context, type Observation} from './steering_policy';
+export {loadCheckpoint} from './steering_default';
 
 export interface Pose {x: number; y: number; yaw: number}
 export interface Lane extends Pose {units: 'm,rad'; revision: number}
@@ -46,16 +48,21 @@ export function lane(frame: Lane) {
   return {world,local,observe};
 }
 
-export function lanePolicy(frame: Lane, body: Body, tied: Model, raw: Model) {
+/** Use lanePolicy(frame, platform, loadCheckpoint(dir, panelPin, seed, steps)).
+ * Explicit tied/raw pairs keep the compact evaluator for historical replays.
+ * The observation check precedes both inference and the raw backup. */
+export function lanePolicy(frame: Lane, ...args: [Platform, Checkpoint] | [Body, Model, Model]) {
   const {observe} = lane(frame);
-  const actor = loadActor('compact',body,tied,raw);
+  const body = chassis(args[0]);
+  const actor = args.length === 2 ? steeringPolicy(args[0],args[1]) : loadActor('compact',body,args[1],args[2]);
   return {
     at(tick: number, reading: Reading, ctx: Context) {
       const input = observe(tick,reading);
       const reason = breaker(ctx,body);
-      const action = actor.at(tick,reading.tick,input,ctx);
+      const action = actor.decide(input,ctx);
       return {input,reason,action};
     },
     counts: actor.counts,
+    calibrationCalls: 'calibrationCalls' in actor ? actor.calibrationCalls : 0,
   };
 }

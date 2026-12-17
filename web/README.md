@@ -268,6 +268,37 @@ python scripts/workers/nexar_wm_paired_replay.py \
   --model-dir "$BADAS_MODEL_DIR" --scratch-dir "$PRIVATE_SCRATCH" --device mps
 ```
 
+## Offline straight-lane steering
+
+The [frozen tug planner](../tools/kitchen_demo/steering_lane.ts) accepts a pinned panel from
+`bun tools/kitchen_demo/steering_default_study.ts fit NEW_DIR`. Keep the panel digest printed by
+the fit. Load the augmented and raw heads together once per episode. This Bun example takes the
+panel directory and its digest as arguments and uses the first seed of the confirmation panel.
+
+```ts
+import {lanePolicy, loadCheckpoint} from './tools/kitchen_demo/steering_lane';
+import {centreline} from './tools/kitchen_demo/steering_policy';
+
+const [dir, panelPin] = Bun.argv.slice(2);
+if (!dir || !panelPin) throw new Error('Expected a panel directory and digest');
+const frame = {x: 0, y: 0, yaw: 0, units: 'm,rad' as const, revision: 1};
+const model = loadCheckpoint(dir, panelPin, 410011, 96);
+const planner = lanePolicy(frame, 'diff-drive', model);
+const ctx = centreline('diff-drive'); // Dry, centred, unloaded example only.
+const result = planner.at(0, {x: 0, y: 0.2, yaw: 0, vxBody: 0, tick: 0, revision: 1}, ctx);
+console.log(result);
+```
+
+Pass the actual context on every tick. A wet patch, off-centre load or contact selects the raw
+backup immediately. Stale readings and invalid channels throw. Explicit tied/raw model pairs still
+use the compact evaluator.
+
+The default compares both lateral signs at the measured speed. Wheels use two extra evaluations at
+load to calibrate steering and limit changes in requested speed to 0.10 m/s per tick during motion.
+Stop requests take effect immediately. A model that holds the brake at rest can still fail to start,
+as seed 340071 did after 96 transitions. G1 and Optimus retain their own twist limits and support
+transport. This offline controller leaves browser BADAS navigation unchanged.
+
 ## Layout
 
 | Path | Holds |

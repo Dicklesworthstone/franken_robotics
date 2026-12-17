@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -870,33 +870,74 @@ fn clip_fps(clip: &Tree, field: &str, default: u32) -> Result<u32, HandlerFault>
     }
 }
 
-fn read_prepared_tensor(clip_path: &str, name: &str) -> Result<NpyArray, HandlerFault> {
-    let invalid = || {
-        bad_arg(
-            "clip",
-            "frames_npy must name a readable regular NPY file no larger than 256 MiB",
-        )
-    };
-    let parent = Path::new(clip_path)
-        .parent()
-        .unwrap_or_else(|| Path::new("."));
-    let path = parent.join(name);
-    let metadata = fs::symlink_metadata(&path).map_err(|_| invalid())?;
-    if !metadata.file_type().is_file() || metadata.len() > MAX_PREPARED_TENSOR_BYTES as u64 {
+fn read_local_npy_under_parent(
+    doc_path: &str,
+    rel: &str,
+    cap: usize,
+    param: &str,
+    invalid_msg: &str,
+) -> Result<Vec<u8>, HandlerFault> {
+    let invalid = || bad_arg(param, invalid_msg);
+    if rel.is_empty() || rel.contains('\\') || rel.contains('\0') {
         return Err(invalid());
     }
-    let file = fs::File::open(&path).map_err(|_| invalid())?;
+    let rel_path = Path::new(rel);
+    if rel_path.is_absolute() {
+        return Err(invalid());
+    }
+    let mut parts = Vec::new();
+    for comp in rel_path.components() {
+        match comp {
+            Component::Normal(seg) => parts.push(seg),
+            _ => return Err(invalid()),
+        }
+    }
+    if parts.is_empty() {
+        return Err(invalid());
+    }
+    let parent = Path::new(doc_path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut cur = parent.to_path_buf();
+    for &seg in &parts[..parts.len() - 1] {
+        cur.push(seg);
+        let meta = fs::symlink_metadata(&cur).map_err(|_| invalid())?;
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            return Err(invalid());
+        }
+    }
+    cur.push(parts[parts.len() - 1]);
+    let metadata = fs::symlink_metadata(&cur).map_err(|_| invalid())?;
+    if metadata.file_type().is_symlink()
+        || !metadata.file_type().is_file()
+        || metadata.len() > cap as u64
+    {
+        return Err(invalid());
+    }
+    let file = fs::File::open(&cur).map_err(|_| invalid())?;
     let opened = file.metadata().map_err(|_| invalid())?;
-    if !opened.is_file() || opened.len() > MAX_PREPARED_TENSOR_BYTES as u64 {
+    if !opened.is_file() || opened.len() > cap as u64 {
         return Err(invalid());
     }
     let mut bytes = Vec::new();
-    file.take(MAX_PREPARED_TENSOR_BYTES as u64 + 1)
+    file.take(cap as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| invalid())?;
-    if bytes.len() > MAX_PREPARED_TENSOR_BYTES || bytes.len() as u64 != opened.len() {
+    if bytes.len() > cap || bytes.len() as u64 != opened.len() {
         return Err(invalid());
     }
+    Ok(bytes)
+}
+
+fn read_prepared_tensor(clip_path: &str, name: &str) -> Result<NpyArray, HandlerFault> {
+    let bytes = read_local_npy_under_parent(
+        clip_path,
+        name,
+        MAX_PREPARED_TENSOR_BYTES,
+        "clip",
+        "frames_npy must name a readable regular NPY file no larger than 256 MiB",
+    )?;
     // Decode the captured bytes. The backend stages their admitted tensor, never
     // reopens the caller's file after validation.
     NpyArray::decode_npy(&bytes).map_err(wm_fault)
@@ -1743,6 +1784,138 @@ mod inference_admission_tests {
         );
         assert!(answer.as_str().contains("require track-a"));
     }
+
+    fn probe_latent_request(args: Vec<(&str, Tree)>) -> crate::dispatch::WireEnvelope {
+        use crate::dispatch::{Dispatch, Frame, InProcess, InputSchema, Pipeline, Request};
+        use crate::envelope::embedded_registry;
+        use crate::registry::{VERBS, lookup, lookup_schema};
+
+        let registry = embedded_registry().unwrap();
+        let entry = lookup("wm.probe-latent").unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        let mut schemas = BTreeMap::new();
+        schemas.insert(
+            "wm.probe-latent".to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        );
+        let runner = InProcess::new(
+            Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
+            crate::handlers::handler_table(),
+        );
+        let mut args: Vec<_> = args
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect();
+        args.push((
+            "idempotency_key".to_owned(),
+            Tree::Str("wm-probe-latent-regression".to_owned()),
+        ));
+        let request = Request::new("wm.probe-latent", Tree::Obj(args));
+        let cx = DispatchCx::new();
+        let mut stream = runner.submit(&cx, &request).unwrap();
+        loop {
+            match stream.next_frame(&cx).unwrap().expect("terminal envelope") {
+                Frame::Envelope(answer) => return answer,
+                Frame::Progress(_) => {}
+            }
+        }
+    }
+
+    #[test]
+    fn frames_npy_rejects_traversal_absolute_and_symlink_parent_dirs() {
+        let cache = unique_cli_scratch_dir().join("cache");
+        let tensor_bytes = video_tensor(vec![1, 16, 3, 2, 2], frob_worldmodel::NpyDtype::F32)
+            .encode_npy()
+            .unwrap();
+
+        let outer = unique_cli_scratch_dir();
+        let nested = outer.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        let outside_npy = outer.join("secret.npy");
+        fs::write(&outside_npy, &tensor_bytes).unwrap();
+
+        // Parent traversal `../secret.npy` must be refused.
+        let dotdot_clip = nested.join("dotdot.json");
+        fs::write(
+            &dotdot_clip,
+            br#"{"frames_npy":"../secret.npy","frame_axis":1,"fps_num":5,"fps_den":1}"#,
+        )
+        .unwrap();
+        let ans = prepared_request(&dotdot_clip, &cache, "track-a");
+        assert_eq!(ans.refusal_code(), Some("FROB-REF-802"), "{}", ans.as_str());
+
+        // Absolute path must be refused.
+        let abs_clip = nested.join("abs.json");
+        fs::write(
+            &abs_clip,
+            format!(
+                r#"{{"frames_npy":"{}","frame_axis":1,"fps_num":5,"fps_den":1}}"#,
+                outside_npy.display()
+            ),
+        )
+        .unwrap();
+        let ans = prepared_request(&abs_clip, &cache, "track-a");
+        assert_eq!(ans.refusal_code(), Some("FROB-REF-802"), "{}", ans.as_str());
+
+        // Intermediate directory symlink must be refused.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outer, nested.join("linkdir")).unwrap();
+            let link_clip = nested.join("linkdir_clip.json");
+            fs::write(
+                &link_clip,
+                br#"{"frames_npy":"linkdir/secret.npy","frame_axis":1,"fps_num":5,"fps_den":1}"#,
+            )
+            .unwrap();
+            let ans = prepared_request(&link_clip, &cache, "track-a");
+            assert_eq!(ans.refusal_code(), Some("FROB-REF-802"), "{}", ans.as_str());
+        }
+    }
+
+    #[test]
+    fn causal_infer_edit_enforces_backend_hint_and_checkpoint_runtime_pinning() {
+        let dir = unique_cli_scratch_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let frames_bytes = video_tensor(vec![1, 2, 3, 2, 2], frob_worldmodel::NpyDtype::F32)
+            .encode_npy()
+            .unwrap();
+        fs::write(dir.join("frames.npy"), &frames_bytes).unwrap();
+        let spec_path = dir.join("causal_spec.json");
+        fs::write(
+            &spec_path,
+            br#"{"clip_id":"c0","frames_npy":"frames.npy","edit":{"tap":"encoder.features","mode":"erase","direction":[1.0,0.0,0.0,0.0],"scale":1.0}}"#,
+        )
+        .unwrap();
+
+        // Live checkpoint with unpinned config.json must fail closed (FROB-REF-511).
+        let unpinned = checkpoint("track-a", b"{}", false);
+        let ans_unpinned = probe_latent_request(vec![
+            ("model", Tree::Str(unpinned.to_str().unwrap().to_owned())),
+            ("mode", Tree::Str("causal".to_owned())),
+            ("cache", Tree::Str(spec_path.to_str().unwrap().to_owned())),
+        ]);
+        assert_eq!(
+            ans_unpinned.refusal_code(),
+            Some("FROB-REF-511"),
+            "{}",
+            ans_unpinned.as_str()
+        );
+
+        // Checkpoint with non-track-a backend_hint must be refused (FROB-REF-512).
+        let wrong_hint = checkpoint("synthetic", b"{}", true);
+        let ans_hint = probe_latent_request(vec![
+            ("model", Tree::Str(wrong_hint.to_str().unwrap().to_owned())),
+            ("mode", Tree::Str("causal".to_owned())),
+            ("cache", Tree::Str(spec_path.to_str().unwrap().to_owned())),
+        ]);
+        assert_eq!(
+            ans_hint.refusal_code(),
+            Some("FROB-REF-512"),
+            "{}",
+            ans_hint.as_str()
+        );
+    }
 }
 
 fn load(
@@ -1916,18 +2089,15 @@ fn infer(
                 .and_then(Tree::as_str)
                 .filter(|name| !name.is_empty())
                 .ok_or_else(|| bad_arg("clip", "frames_npy must name a local NPY file"))?;
-            let p = Path::new(npy_rel);
-            let resolved = if p.is_absolute() {
-                p.to_path_buf()
-            } else {
-                Path::new(clip_path)
-                    .parent()
-                    .unwrap_or_else(|| Path::new("."))
-                    .join(p)
-            };
-            let raw_bytes = read_bounded_regular(&resolved, MAX_ARRAY_BYTES, "clip")?;
+            let raw_bytes = read_local_npy_under_parent(
+                clip_path,
+                npy_rel,
+                MAX_ARRAY_BYTES,
+                "clip",
+                "frames_npy must name a readable local relative regular NPY file within size cap",
+            )?;
             let cfg = build_track_a_subprocess_config(
-                Some(Path::new(model_arg)),
+                model.worker_model_dir.as_deref(),
                 expected_script_b3,
                 model.latent_dim,
                 model.model_weight_id.clone(),
@@ -2686,6 +2856,22 @@ fn probe_latent(
             }
             let loaded =
                 load_and_verify_bundle(model, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
+            if loaded.manifest.backend_hint != "track-a" {
+                return Err(wm_fault(WorldModelError::ManifestCorrupt {
+                    detail: "manifest backend_hint must be track-a for causal infer-edit"
+                        .to_owned(),
+                }));
+            }
+            let worker_model_dir = if is_live_checkpoint_dir(&loaded.bundle_dir) {
+                verify_checkpoint_runtime(&loaded)?;
+                Some(fs::canonicalize(&loaded.bundle_dir).map_err(|_| {
+                    wm_fault(WorldModelError::ManifestCorrupt {
+                        detail: "cannot resolve admitted model directory".to_owned(),
+                    })
+                })?)
+            } else {
+                None
+            };
             let tap_name = requested_tap
                 .ok_or_else(|| {
                     bad_arg(
@@ -2764,16 +2950,13 @@ fn probe_latent(
                 .and_then(Tree::as_str)
                 .unwrap_or("synthetic");
             let scope = DatasetScope::parse(scope_raw).map_err(wm_fault)?;
-            let p = Path::new(npy_rel);
-            let resolved_npy = if p.is_absolute() {
-                p.to_path_buf()
-            } else {
-                Path::new(cache_path)
-                    .parent()
-                    .unwrap_or_else(|| Path::new("."))
-                    .join(p)
-            };
-            let raw_bytes = read_bounded_regular(&resolved_npy, MAX_ARRAY_BYTES, "cache")?;
+            let raw_bytes = read_local_npy_under_parent(
+                cache_path,
+                npy_rel,
+                MAX_ARRAY_BYTES,
+                "cache",
+                "frames_npy must name a readable local relative regular NPY file within size cap",
+            )?;
             let read_taps: Vec<String> = match doc.get("tap_layers").and_then(Tree::as_array) {
                 Some(arr) => {
                     let mut out = Vec::with_capacity(arr.len());
@@ -2797,7 +2980,7 @@ fn probe_latent(
                 pad_policy: PadPolicy::RefuseShort,
             };
             let cfg = build_track_a_subprocess_config(
-                Some(Path::new(model)),
+                worker_model_dir.as_deref(),
                 loaded
                     .manifest
                     .release_facts

@@ -2251,50 +2251,220 @@ enum Tok {
     Punct(char),
 }
 
-/// Find bare `pub use [::]fs_<name>` and `pub extern crate fs_<name>` re-exports
+/// Find bare `pub use [::]fs_<name>` (including root brace-groups and aliased local
+/// imports re-exported as `pub use alias::...`) and `pub extern crate fs_<name>` re-exports
 /// of volatile FrankenSim crates (or `fs_qty`) in Rust source, ignoring comments/strings
 /// and restricted `pub(...)` visibility.
 fn find_volatile_reexports(src: &str) -> Vec<(u32, String)> {
     let tokens = lex_rust_tokens(src);
-    let mut hits = Vec::new();
+    let mut leaves: Vec<ReexportLeaf> = Vec::new();
     let mut i = 0usize;
 
     while i < tokens.len() {
-        if let (line, Tok::Ident(word)) = &tokens[i]
+        // Check for optional `pub` (excluding restricted `pub(...)`).
+        let mut is_bare_pub = false;
+        let mut cur = i;
+        if let (_, Tok::Ident(word)) = &tokens[cur]
             && word == "pub"
         {
-            // Skip restricted visibility `pub(crate)` / `pub(super)` / `pub(in ...)`.
-            if matches!(tokens.get(i + 1), Some((_, Tok::Punct('(')))) {
+            if matches!(tokens.get(cur + 1), Some((_, Tok::Punct('(')))) {
                 i += 1;
                 continue;
             }
-            // Pattern A: `pub use [::] fs_<crate>...`
-            if matches!(tokens.get(i + 1), Some((_, Tok::Ident(w))) if w == "use") {
-                let mut target_idx = i + 2;
-                if matches!(tokens.get(target_idx), Some((_, Tok::Punct(':'))))
-                    && matches!(tokens.get(target_idx + 1), Some((_, Tok::Punct(':'))))
-                {
-                    target_idx += 2;
-                }
-                if let Some((_, Tok::Ident(crate_ident))) = tokens.get(target_idx)
-                    && is_forbidden_reexport_crate(crate_ident)
-                {
-                    hits.push((*line, crate_ident.clone()));
-                }
-            }
-            // Pattern B: `pub extern crate fs_<crate>...`
-            if matches!(tokens.get(i + 1), Some((_, Tok::Ident(w))) if w == "extern")
-                && matches!(tokens.get(i + 2), Some((_, Tok::Ident(w))) if w == "crate")
-                && let Some((_, Tok::Ident(crate_ident))) = tokens.get(i + 3)
-                && is_forbidden_reexport_crate(crate_ident)
-            {
-                hits.push((*line, crate_ident.clone()));
-            }
+            is_bare_pub = true;
+            cur += 1;
         }
+
+        // Pattern A: `[pub] use ...;`
+        if matches!(tokens.get(cur), Some((_, Tok::Ident(w))) if w == "use") {
+            let line = tokens[i].0;
+            let mut next_i =
+                collect_reexport_use_tree(&tokens, cur + 1, &[], is_bare_pub, line, &mut leaves);
+            if matches!(tokens.get(next_i), Some((_, Tok::Punct(';')))) {
+                next_i += 1;
+            }
+            i = next_i.max(cur + 1);
+            continue;
+        }
+
+        // Pattern B: `[pub] extern crate <name> [as <alias>];`
+        if matches!(tokens.get(cur), Some((_, Tok::Ident(w))) if w == "extern")
+            && matches!(tokens.get(cur + 1), Some((_, Tok::Ident(w))) if w == "crate")
+            && let Some((_, Tok::Ident(crate_ident))) = tokens.get(cur + 2)
+        {
+            let line = tokens[i].0;
+            let mut alias = None;
+            let mut next_i = cur + 3;
+            if matches!(tokens.get(next_i), Some((_, Tok::Ident(w))) if w == "as")
+                && let Some((_, Tok::Ident(a))) = tokens.get(next_i + 1)
+            {
+                alias = Some(a.clone());
+                next_i += 2;
+            }
+            leaves.push(ReexportLeaf {
+                is_pub: is_bare_pub,
+                line,
+                segments: vec![crate_ident.clone()],
+                alias,
+            });
+            i = next_i;
+            continue;
+        }
+
         i += 1;
     }
 
+    // Resolve local aliases to forbidden crates to a fixed point so
+    // `use fs_rigid as r; pub use r::Body;` and `extern crate fs_rigid as r; pub use r::Body;`
+    // are caught alongside direct `pub use {fs_rigid::Body};`.
+    let mut alias_to_crate: BTreeMap<String, String> = BTreeMap::new();
+    for _ in 0..4 {
+        let mut changed = false;
+        for leaf in &leaves {
+            let Some(first) = leaf.segments.first() else {
+                continue;
+            };
+            let origin = if is_forbidden_reexport_crate(first) {
+                Some(first.clone())
+            } else {
+                alias_to_crate.get(first).cloned()
+            };
+            let Some(origin) = origin else {
+                continue;
+            };
+            let mut segs: Vec<&str> = leaf.segments.iter().map(String::as_str).collect();
+            while segs.last() == Some(&"self") {
+                segs.pop();
+            }
+            let bound = leaf.alias.as_deref().or_else(|| segs.last().copied());
+            if let Some(name) = bound
+                && name != "_"
+                && name != "*"
+                && !alias_to_crate.contains_key(name)
+            {
+                alias_to_crate.insert(name.to_owned(), origin);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let mut hits = Vec::new();
+    let mut seen: BTreeSet<(u32, String)> = BTreeSet::new();
+    for leaf in &leaves {
+        if !leaf.is_pub {
+            continue;
+        }
+        let Some(first) = leaf.segments.first() else {
+            continue;
+        };
+        let resolved = if is_forbidden_reexport_crate(first) {
+            Some(first.clone())
+        } else {
+            alias_to_crate.get(first).cloned()
+        };
+        if let Some(crate_ident) = resolved
+            && seen.insert((leaf.line, crate_ident.clone()))
+        {
+            hits.push((leaf.line, crate_ident));
+        }
+    }
+
     hits
+}
+
+struct ReexportLeaf {
+    is_pub: bool,
+    line: u32,
+    segments: Vec<String>,
+    alias: Option<String>,
+}
+
+fn collect_reexport_use_tree(
+    tokens: &[(u32, Tok)],
+    start: usize,
+    prefix: &[String],
+    is_pub: bool,
+    stmt_line: u32,
+    out: &mut Vec<ReexportLeaf>,
+) -> usize {
+    let n = tokens.len();
+    let mut i = start;
+    if matches!(tokens.get(i), Some((_, Tok::Punct(':'))))
+        && matches!(tokens.get(i + 1), Some((_, Tok::Punct(':'))))
+    {
+        i += 2;
+    }
+    if i >= n {
+        return i;
+    }
+    if matches!(tokens[i].1, Tok::Punct('{')) {
+        i += 1;
+        while i < n && !matches!(tokens[i].1, Tok::Punct('}' | ';')) {
+            if matches!(tokens[i].1, Tok::Punct(',')) {
+                i += 1;
+                continue;
+            }
+            let next_i = collect_reexport_use_tree(tokens, i, prefix, is_pub, stmt_line, out);
+            i = next_i.max(i + 1);
+            if i < n && matches!(tokens[i].1, Tok::Punct(',')) {
+                i += 1;
+            }
+        }
+        return if i < n && matches!(tokens[i].1, Tok::Punct('}')) {
+            i + 1
+        } else {
+            i
+        };
+    }
+
+    let mut segs: Vec<String> = prefix.to_vec();
+    let mut alias: Option<String> = None;
+    let mut expanded_nested = false;
+
+    while i < n && !matches!(tokens[i].1, Tok::Punct(',' | '}' | ';')) {
+        match &tokens[i].1 {
+            Tok::Punct(':') if matches!(tokens.get(i + 1), Some((_, Tok::Punct(':')))) => {
+                i += 2;
+            }
+            Tok::Punct('{') => {
+                i = collect_reexport_use_tree(tokens, i, &segs, is_pub, stmt_line, out);
+                expanded_nested = true;
+                break;
+            }
+            Tok::Ident(w) if w == "as" => {
+                if let Some((_, Tok::Ident(a))) = tokens.get(i + 1) {
+                    alias = Some(a.clone());
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            Tok::Ident(seg) => {
+                segs.push(seg.clone());
+                i += 1;
+            }
+            Tok::Punct('*') => {
+                segs.push("*".to_owned());
+                i += 1;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+
+    if !expanded_nested && segs.len() > prefix.len() {
+        out.push(ReexportLeaf {
+            is_pub,
+            line: stmt_line,
+            segments: segs,
+            alias,
+        });
+    }
+    i
 }
 
 /// Scan `crates/*/src/**/*.rs` outside `frob-core` and `frob-fsim` for `fs_qty::`
@@ -2440,6 +2610,21 @@ fn lex_rust_tokens(src: &str) -> Vec<(u32, Tok)> {
             while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
             }
+            continue;
+        }
+        // Raw identifier r#ident (raw strings already skipped above).
+        if b == b'r'
+            && i + 2 < len
+            && bytes[i + 1] == b'#'
+            && (bytes[i + 2].is_ascii_alphabetic() || bytes[i + 2] == b'_')
+        {
+            let start = i + 2;
+            let tok_line = line;
+            i = start + 1;
+            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            out.push((tok_line, Tok::Ident(src[start..i].to_owned())));
             continue;
         }
         if b.is_ascii_alphabetic() || b == b'_' {
@@ -3320,5 +3505,42 @@ fn scan_core_lockfile_for_forbidden_packages(
                 "remove `{pkg_name}` from `{rel_lock}` ({reason_tag}) and refresh the core lockfile"
             ),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn volatile_reexport_scan_catches_brace_groups_raw_idents_and_aliases() {
+        let src = concat!(
+            "pub use {fs_rigid::Body, fs_qty::Scalar};\n",
+            "pub use ::{fs_contact::Pair};\n",
+            "pub use r#fs_solver::Step;\n",
+            "use fs_cloth as c;\n",
+            "pub use c::Mesh;\n",
+            "extern crate fs_fluid as fl;\n",
+            "pub use fl::Grid;\n",
+            "pub(crate) use fs_rigid::Internal;\n",
+            "pub use fs_math::Scalar;\n",
+        );
+        let hits = find_volatile_reexports(src);
+        let crates: Vec<&str> = hits.iter().map(|(_, c)| c.as_str()).collect();
+        assert!(crates.contains(&"fs_rigid"), "{hits:?}");
+        assert!(crates.contains(&"fs_qty"), "{hits:?}");
+        assert!(crates.contains(&"fs_contact"), "{hits:?}");
+        assert!(crates.contains(&"fs_solver"), "{hits:?}");
+        assert!(crates.contains(&"fs_cloth"), "{hits:?}");
+        assert!(crates.contains(&"fs_fluid"), "{hits:?}");
+        assert!(
+            !crates.contains(&"fs_math"),
+            "bedrock-direct fs_math must stay allowed: {hits:?}"
+        );
+        assert_eq!(
+            hits.iter().filter(|(_, c)| c == "fs_rigid").count(),
+            1,
+            "pub(crate) must not trigger: {hits:?}"
+        );
     }
 }

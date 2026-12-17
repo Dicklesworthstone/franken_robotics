@@ -1228,6 +1228,15 @@ pub fn apply_surgical_patch(
                 }
             }
 
+            if tensor_in == tensor_out {
+                return Err(WeightsError::ShapeMismatch {
+                    context: format!(
+                        "DormantNeuronInject requires distinct tensor_in and tensor_out (both `{tensor_in}`)"
+                    ),
+                    expected: vec![2],
+                    observed: vec![1],
+                });
+            }
             let t_in =
                 parent
                     .tensors
@@ -2941,6 +2950,53 @@ mod tests {
         assert!(matches!(
             delta_spectral_norm(inf_mat),
             Err(WeightsError::NonFinite { .. })
+        ));
+    }
+
+    #[test]
+    fn dormant_neuron_inject_rejects_aliased_tensor_in_and_tensor_out() {
+        use std::collections::BTreeMap;
+
+        use crate::xray::scan_stratified_dormancy;
+
+        let mut tensors = BTreeMap::new();
+        tensors.insert(
+            "layer.w".to_owned(),
+            TensorData::from_f64(vec![2, 2], &[1.0, 0.0, 0.0, 1.0], TensorDtype::F64).unwrap(),
+        );
+        let parent = SafeTensorsArchive {
+            tensors,
+            metadata: BTreeMap::new(),
+        };
+        let mut strata = BTreeMap::new();
+        strata.insert("dry".to_owned(), vec![vec![0.0, 0.5]]);
+        strata.insert("wet".to_owned(), vec![vec![0.0, 0.7]]);
+        let receipt =
+            scan_stratified_dormancy(parent.compute_weight_id(), "layer.w", &strata, 1e-4)
+                .expect("receipt");
+        let op = SurgicalOperator::DormantNeuronInject {
+            tensor_in: "layer.w".to_owned(),
+            tensor_out: "layer.w".to_owned(),
+            neuron_indices: vec![0],
+            trigger_weights: vec![vec![0.2, 0.3]],
+            trigger_biases: vec![-0.1],
+            action_deltas: vec![vec![0.4, 0.5]],
+        };
+        let ctx = PatchContext {
+            target_scope: EditTargetScope::ActionHead,
+            kill_wsp_brick_active: false,
+            anchor_bank: None,
+            tikhonov_lambda: 1e-4,
+            max_anchor_leakage: 1e-3,
+            symmetry: None,
+            dormancy_receipt: Some(&receipt),
+            cosmetic_failure_twins: None,
+            physical_safe_twins: None,
+            min_cosmetic_margin: 0.05,
+        };
+        assert!(matches!(
+            apply_surgical_patch(&parent, &op, &ctx),
+            Err(WeightsError::ShapeMismatch { .. })
         ));
     }
 }

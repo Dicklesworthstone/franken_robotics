@@ -386,11 +386,7 @@ pub struct MonitorLedgerEvent {
 /// Exact `N30a-41` §7 power disclosure string printed by `ground.band --status`.
 #[must_use]
 pub fn rank_power_note(n: usize) -> String {
-    let delta = if n == 0 {
-        0.5
-    } else {
-        (1.0 / (n as f64).sqrt()).max(0.02)
-    };
+    let delta = DriftSlack::for_calibration_size(n).map_or(0.5, DriftSlack::raw);
     let mean_threshold = 0.5 + delta;
     format!(
         "rank monitor slack delta = {delta:.4}; at this n it detects only shifts that move the mean normalized rank beyond {mean_threshold:.4}"
@@ -552,9 +548,9 @@ impl RankDriftMonitor {
                 });
             }
             let e_avg = 0.5 * (e_plus + e_minus);
-            if !e_avg.is_finite() {
+            if !e_avg.is_finite() || (e_val - e_avg).abs() > 1e-12 * e_avg.max(1.0) {
                 return Err(DriftError::InvalidLedgerReplay {
-                    detail: "non-finite average wealth in ledger",
+                    detail: "non-finite or inconsistent average wealth in ledger",
                 });
             }
             if mon.alarm.is_none() && e_avg >= thresh {
@@ -855,13 +851,25 @@ fn student_t_pdf(x: f64, mu: f64, scale_sq: f64, df: f64) -> f64 {
     if !scale_sq.is_finite() || scale_sq <= 0.0 || !df.is_finite() || df <= 0.0 {
         return 0.0;
     }
-    let diff = x - mu;
+    let scale = scale_sq.sqrt();
+    if !scale.is_finite() || scale <= 0.0 {
+        return 0.0;
+    }
+    let z = (x - mu) / scale;
+    if !z.is_finite() {
+        return 0.0;
+    }
     let norm = ln_gamma(0.5 * (df + 1.0))
         - ln_gamma(0.5 * df)
-        - 0.5 * (df * std::f64::consts::PI * scale_sq).ln();
-    let kernel = -0.5 * (df + 1.0) * (1.0 + (diff * diff) / (df * scale_sq)).ln();
+        - 0.5 * (df.ln() + std::f64::consts::PI.ln() + scale_sq.ln());
+    let z_sq_over_df = (z * z) / df;
+    let kernel = if z_sq_over_df.is_finite() {
+        -0.5 * (df + 1.0) * z_sq_over_df.ln_1p()
+    } else {
+        -0.5 * (df + 1.0) * (2.0 * z.abs().ln() - df.ln())
+    };
     let log_p = norm + kernel;
-    if log_p < -700.0 {
+    if !log_p.is_finite() || log_p < -700.0 {
         0.0
     } else {
         log_p.exp().max(0.0)
@@ -874,6 +882,7 @@ fn student_t_pdf(x: f64, mu: f64, scale_sq: f64, df: f64) -> f64 {
 pub struct BoundedBocpd {
     hazard: f64,
     short_run_window: usize,
+    score_scale: f64,
     mu0: f64,
     kappa0: f64,
     alpha0: f64,
@@ -897,21 +906,31 @@ impl BoundedBocpd {
         if calibration_scores.is_empty() {
             return Err(DriftError::EmptyCalibrationPool);
         }
-        let n = calibration_scores.len() as f64;
-        let mean = calibration_scores.iter().map(|s| s.raw()).sum::<f64>() / n;
+        let max_abs = calibration_scores
+            .iter()
+            .map(|s| s.raw().abs())
+            .fold(0.0_f64, f64::max);
+        let score_scale = if max_abs > 1e70 { max_abs } else { 1.0 };
+        let mut mean = 0.0_f64;
+        let mut m2 = 0.0_f64;
+        for (idx, s) in calibration_scores.iter().enumerate() {
+            let x = s.raw() / score_scale;
+            let k = (idx + 1) as f64;
+            let delta = x - mean;
+            mean += delta / k;
+            let delta2 = x - mean;
+            m2 += delta * delta2;
+        }
         let var = if calibration_scores.len() > 1 {
-            calibration_scores
-                .iter()
-                .map(|s| {
-                    let d = s.raw() - mean;
-                    d * d
-                })
-                .sum::<f64>()
-                / (n - 1.0)
+            m2 / ((calibration_scores.len() - 1) as f64)
         } else {
             1e-4
         };
-        let scale_var = var.max(1e-6);
+        let scale_var = if var.is_finite() {
+            var.clamp(1e-6, 1e150)
+        } else {
+            1e150
+        };
         let alpha0 = 2.0;
         let beta0 = 2.0 * scale_var;
         let kappa0 = 1.0;
@@ -922,6 +941,7 @@ impl BoundedBocpd {
         Ok(Self {
             hazard: hazard.raw().min(0.5),
             short_run_window: short_run_window.clamp(1, BOCPD_R_MAX - 1),
+            score_scale,
             mu0: mean,
             kappa0,
             alpha0,
@@ -948,7 +968,7 @@ impl BoundedBocpd {
 
     /// Update run-length posterior on one scalar score with zero heap allocation.
     pub fn update(&mut self, score: NonconformityScore) -> Probability {
-        let x = score.raw();
+        let x = score.raw() / self.score_scale;
         let h = self.hazard;
         let one_minus_h = 1.0 - h;
 
@@ -972,17 +992,22 @@ impl BoundedBocpd {
 
             let dst = (r + 1).min(BOCPD_R_MAX - 1);
             let k_new = self.kappa[r] + 1.0;
-            let mu_new = (self.kappa[r] * self.mu[r] + x) / k_new;
-            let alpha_new = self.alpha[r] + 0.5;
             let diff = x - self.mu[r];
-            let beta_new = self.beta[r] + (self.kappa[r] * diff * diff) / (2.0 * k_new);
+            let mu_new = self.mu[r] + diff / k_new;
+            let alpha_new = self.alpha[r] + 0.5;
+            let beta_delta = (self.kappa[r] / (2.0 * k_new)) * diff * diff;
+            let beta_new = if beta_delta.is_finite() {
+                (self.beta[r] + beta_delta).min(1e300)
+            } else {
+                1e300
+            };
 
             let growth = joint * one_minus_h;
             if dst == BOCPD_R_MAX - 1 && next_probs[dst] > 0.0 {
                 // Moment-preserving weight merge when folding tail bins into R_MAX - 1.
                 let w_old = next_probs[dst];
                 let w_tot = w_old + growth;
-                if w_tot > 0.0 {
+                if w_tot > 0.0 && growth > 0.0 {
                     next_mu[dst] = (w_old * next_mu[dst] + growth * mu_new) / w_tot;
                     next_kappa[dst] = (w_old * next_kappa[dst] + growth * k_new) / w_tot;
                     next_alpha[dst] = (w_old * next_alpha[dst] + growth * alpha_new) / w_tot;
@@ -1075,7 +1100,11 @@ impl Default for ExpectedLossMatrix {
 impl ExpectedLossMatrix {
     fn expected_losses(&self, posterior: [f64; 3]) -> [f64; 3] {
         let dot = |row: [LossWeight; 3]| -> f64 {
-            row[0].raw() * posterior[0] + row[1].raw() * posterior[1] + row[2].raw() * posterior[2]
+            let max_w = row[0].raw().max(row[1].raw()).max(row[2].raw());
+            let raw = row[0].raw() * posterior[0]
+                + row[1].raw() * posterior[1]
+                + row[2].raw() * posterior[2];
+            raw.min(max_w)
         };
         [
             dot(self.trust_policy),
@@ -1269,6 +1298,7 @@ impl TrustDecisionCore {
             self.deescalate_streak = 0;
             let posterior = [0.0, 0.0, 1.0];
             let losses = self.config.loss_matrix.expected_losses(posterior);
+            let best_alt = losses[0].min(losses[1]);
             return TrustDecisionCard {
                 step: self.steps,
                 band_id: self.rank_monitor.band_id(),
@@ -1282,7 +1312,7 @@ impl TrustDecisionCore {
                 expected_loss_trust: LossWeight(losses[0]),
                 expected_loss_tighten: LossWeight(losses[1]),
                 expected_loss_fallback: LossWeight(losses[2]),
-                decision_margin: LossWeight((losses[1] - losses[2]).abs()),
+                decision_margin: LossWeight((best_alt - losses[2]).abs()),
                 e_value: self.rank_monitor.e_value(),
                 e_plus: self.rank_monitor.e_plus(),
                 e_minus: self.rank_monitor.e_minus(),
@@ -1497,8 +1527,84 @@ mod tests {
         assert!(RankDriftMonitor::from_ledger(band, &cal, alpha, &[bad_lam_hi]).is_err());
 
         // Negative or non-finite wealth must be rejected.
-        let mut bad_wealth = base_ev;
+        let mut bad_wealth = base_ev.clone();
         bad_wealth.e_plus = WealthValue(-1.0);
         assert!(RankDriftMonitor::from_ledger(band, &cal, alpha, &[bad_wealth]).is_err());
+
+        // Mismatched e_value vs 0.5 * (e_plus + e_minus) must be rejected.
+        let mut forged_e_val = base_ev;
+        forged_e_val.e_value = WealthValue(999.0);
+        assert!(RankDriftMonitor::from_ledger(band, &cal, alpha, &[forged_e_val]).is_err());
+    }
+
+    #[test]
+    fn bocpd_handles_huge_calibration_scores_without_overflowing_to_permanent_changepoint() {
+        let cal: Vec<NonconformityScore> = [1.0e200, 1.01e200, 0.99e200, 1.02e200, 0.98e200]
+            .into_iter()
+            .map(|v| NonconformityScore::new(v).unwrap())
+            .collect();
+        let mut bocpd =
+            BoundedBocpd::from_calibration(&cal, StepRate::new(0.02).unwrap(), 4).unwrap();
+        for _ in 0..12 {
+            let p = bocpd.update(NonconformityScore::new(1.0e200).unwrap());
+            assert!(p.raw().is_finite());
+        }
+        assert!(
+            bocpd.changepoint_prob().raw() < 0.5,
+            "in-distribution huge-scale scores must not lock changepoint_prob=1.0, got {}",
+            bocpd.changepoint_prob().raw()
+        );
+    }
+
+    #[test]
+    fn rank_power_note_matches_clamped_slack_and_loss_margin_is_exact_and_finite() {
+        let note_one = rank_power_note(1);
+        assert!(
+            note_one.contains("delta = 0.4900") && note_one.contains("beyond 0.9900"),
+            "unexpected rank_power_note(1): {note_one}"
+        );
+
+        let band = hash_blob(b"trust-loss-margin");
+        let cal = sample_calibration(10);
+        let max_w = LossWeight::new(f64::MAX).unwrap();
+        let cfg_huge = TrustCoreConfig {
+            loss_matrix: ExpectedLossMatrix {
+                trust_policy: [max_w, max_w, max_w],
+                tighten: [max_w, max_w, max_w],
+                fallback_stop: [max_w, max_w, max_w],
+            },
+            ..TrustCoreConfig::default()
+        };
+        let mut core_huge = TrustDecisionCore::new(band, &cal, cfg_huge).unwrap();
+        let card = core_huge.step(
+            Some(NonconformityScore::new(5.0).unwrap()),
+            hash_blob(b"s1"),
+        );
+        assert!(card.decision_margin.raw().is_finite());
+        assert!(card.to_canonical_json().is_ok());
+
+        let cfg_custom = TrustCoreConfig {
+            loss_matrix: ExpectedLossMatrix {
+                trust_policy: [
+                    LossWeight::new(0.0).unwrap(),
+                    LossWeight::new(1.0).unwrap(),
+                    LossWeight::new(1.0).unwrap(),
+                ],
+                tighten: [
+                    LossWeight::new(0.5).unwrap(),
+                    LossWeight::new(0.5).unwrap(),
+                    LossWeight::new(4.0).unwrap(),
+                ],
+                fallback_stop: [
+                    LossWeight::new(3.0).unwrap(),
+                    LossWeight::new(1.5).unwrap(),
+                    LossWeight::new(0.2).unwrap(),
+                ],
+            },
+            ..TrustCoreConfig::default()
+        };
+        let mut core_custom = TrustDecisionCore::new(band, &cal, cfg_custom).unwrap();
+        let nan_card = core_custom.step(None, hash_blob(b"nan-step"));
+        assert!((nan_card.decision_margin.raw() - 0.8).abs() < 1e-12);
     }
 }

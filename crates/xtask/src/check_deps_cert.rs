@@ -837,186 +837,156 @@ fn scan_forbidden_std_paths(
     is_bin_file: bool,
     findings: &mut Vec<Finding>,
 ) {
-    // Detect direct qualified paths, aliased `use std::... as ...`, and arbitrarily nested
-    // grouped imports (`use std::{..., process::Command, ...}`, `use std::os::{unix::net::...}`,
-    // `use std::process::{..., Command, ...}`, etc.) with optional whitespace around `::`.
+    // Detect direct qualified paths, `extern crate std as ...`, aliased `use std::... as ...`,
+    // multi-hop aliases (`use std as s; use s::os as o; use o::unix as u; u::net::...`), and
+    // arbitrarily nested grouped imports (`use std::{..., process::{Command}, ...}`,
+    // `use std::{self as s}`, etc.) with optional whitespace around `::`.
     let tokens = tokenize_code_with_lines(code_only);
     let n = tokens.len();
 
+    let mut leaves: Vec<UseLeaf> = Vec::new();
+    let mut use_stmt_ranges: Vec<(usize, usize)> = Vec::new();
+
     let mut i = 0;
     while i < n {
-        if tokens[i].text == "std" && i + 2 < n && tokens[i + 1].text == "::" {
+        if tokens[i].text == "extern"
+            && i + 2 < n
+            && tokens[i + 1].text == "crate"
+            && is_ident_token(&tokens[i + 2].text)
+        {
             let line = tokens[i].line;
-            let seg = tokens[i + 2].text.as_str();
-            match seg {
-                "*" => {
-                    findings.push(ambient_finding(
-                        rel_path,
-                        line,
-                        "std::*",
-                        "forbidden `std::*` wildcard import",
-                    ));
-                }
-                "env" => {
-                    // In `src/bin/*.rs` ONLY, allow direct CLI argv access `std::env::args(` or
-                    // `std::env::args_os(` (the sole std-only mechanism to read CLI filenames).
-                    let allowed_bin_argv = is_bin_file
-                        && i + 5 < n
-                        && tokens[i + 3].text == "::"
-                        && matches!(tokens[i + 4].text.as_str(), "args" | "args_os")
-                        && tokens[i + 5].text == "(";
-                    if !allowed_bin_argv {
-                        findings.push(ambient_finding(
-                            rel_path,
-                            line,
-                            "std::env",
-                            "forbidden `std::env` ambient environment access",
-                        ));
-                    }
-                }
-                "net" => {
-                    findings.push(ambient_finding(
-                        rel_path,
-                        line,
-                        "std::net",
-                        "forbidden `std::net` networking access",
-                    ));
-                }
-                "process" => {
-                    if i + 4 < n && tokens[i + 3].text == "::" {
-                        let next_tok = tokens[i + 4].text.as_str();
-                        if next_tok == "Command" || next_tok == "*" {
-                            findings.push(ambient_finding(
-                                rel_path,
-                                line,
-                                "std::process::Command",
-                                &format!(
-                                    "forbidden `std::process::{next_tok}` process spawning access"
-                                ),
-                            ));
-                        } else if next_tok == "{" {
-                            let mut leaves = Vec::new();
-                            let next_i = collect_use_brace_leaves(
-                                &tokens,
-                                i + 4,
-                                &["std".to_owned(), "process".to_owned()],
-                                &mut leaves,
-                            );
-                            emit_forbidden_std_leaves(&tokens, &leaves, rel_path, findings);
-                            i = next_i;
-                            continue;
-                        }
-                    } else if is_use_prefix(&tokens, i) {
-                        let bound = if i + 4 < n && tokens[i + 3].text == "as" {
-                            tokens[i + 4].text.as_str()
-                        } else {
-                            "process"
-                        };
-                        if has_ident_colon_ident(&tokens, bound, "Command") {
-                            findings.push(ambient_finding(
-                                rel_path,
-                                line,
-                                "std::process::Command",
-                                &format!(
-                                    "forbidden `std::process` import used for `{bound}::Command`"
-                                ),
-                            ));
-                        }
-                    }
-                }
-                "os" => {
-                    if i + 4 < n && tokens[i + 3].text == "::" {
-                        let next_tok = tokens[i + 4].text.as_str();
-                        if next_tok == "*" {
-                            findings.push(ambient_finding(
-                                rel_path,
-                                line,
-                                "std::os::unix::net",
-                                "forbidden `std::os::*` wildcard import",
-                            ));
-                        } else if next_tok == "{" {
-                            let mut leaves = Vec::new();
-                            let next_i = collect_use_brace_leaves(
-                                &tokens,
-                                i + 4,
-                                &["std".to_owned(), "os".to_owned()],
-                                &mut leaves,
-                            );
-                            emit_forbidden_std_leaves(&tokens, &leaves, rel_path, findings);
-                            i = next_i;
-                            continue;
-                        } else if next_tok == "unix" {
-                            if i + 6 < n && tokens[i + 5].text == "::" {
-                                let unix_tok = tokens[i + 6].text.as_str();
-                                if unix_tok == "net" || unix_tok == "*" {
-                                    findings.push(ambient_finding(
-                                        rel_path,
-                                        line,
-                                        "std::os::unix::net",
-                                        &format!(
-                                            "forbidden `std::os::unix::{unix_tok}` socket access"
-                                        ),
-                                    ));
-                                } else if unix_tok == "{" {
-                                    let mut leaves = Vec::new();
-                                    let next_i = collect_use_brace_leaves(
-                                        &tokens,
-                                        i + 6,
-                                        &["std".to_owned(), "os".to_owned(), "unix".to_owned()],
-                                        &mut leaves,
-                                    );
-                                    emit_forbidden_std_leaves(&tokens, &leaves, rel_path, findings);
-                                    i = next_i;
-                                    continue;
-                                }
-                            } else if is_use_prefix(&tokens, i) {
-                                let bound = if i + 6 < n && tokens[i + 5].text == "as" {
-                                    tokens[i + 6].text.as_str()
-                                } else {
-                                    "unix"
-                                };
-                                if has_ident_colon_ident(&tokens, bound, "net") {
-                                    findings.push(ambient_finding(
-                                        rel_path,
-                                        line,
-                                        "std::os::unix::net",
-                                        &format!(
-                                            "forbidden `std::os::unix` import used for `{bound}::net`"
-                                        ),
-                                    ));
-                                }
-                            }
-                        }
-                    } else if is_use_prefix(&tokens, i) {
-                        let bound = if i + 4 < n && tokens[i + 3].text == "as" {
-                            tokens[i + 4].text.as_str()
-                        } else {
-                            "os"
-                        };
-                        if has_ident_colon_pair(&tokens, bound, "unix", "net") {
-                            findings.push(ambient_finding(
-                                rel_path,
-                                line,
-                                "std::os::unix::net",
-                                &format!(
-                                    "forbidden `std::os` import used for `{bound}::unix::net`"
-                                ),
-                            ));
-                        }
-                    }
-                }
-                "{" => {
-                    let mut leaves = Vec::new();
-                    let next_i =
-                        collect_use_brace_leaves(&tokens, i + 2, &["std".to_owned()], &mut leaves);
-                    emit_forbidden_std_leaves(&tokens, &leaves, rel_path, findings);
-                    i = next_i;
-                    continue;
-                }
-                _ => {}
+            let crate_name = tokens[i + 2].text.clone();
+            let mut alias = None;
+            let mut j = i + 3;
+            if j + 1 < n && tokens[j].text == "as" && is_ident_token(&tokens[j + 1].text) {
+                alias = Some(tokens[j + 1].text.clone());
+                j += 2;
             }
+            leaves.push(UseLeaf {
+                segments: vec![crate_name],
+                alias,
+                line,
+            });
+            i = j;
+            continue;
+        }
+        if tokens[i].text == "use" {
+            let start = i;
+            let mut next_i = collect_use_tree(&tokens, i + 1, &[], &mut leaves);
+            if next_i < n && tokens[next_i].text == ";" {
+                next_i += 1;
+            }
+            use_stmt_ranges.push((start, next_i));
+            i = next_i.max(start + 1);
+            continue;
         }
         i += 1;
+    }
+
+    // Resolve aliases rooted in `std` to a fixed point so multi-hop aliases
+    // (`extern crate std as s; use s::os as o; use o::unix as u;`) are fully expanded.
+    let mut aliases: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for _ in 0..8 {
+        let mut changed = false;
+        for leaf in &leaves {
+            let Some(full) = expand_std_path(&leaf.segments, &aliases) else {
+                continue;
+            };
+            let is_tracked_ns = matches!(
+                full.iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .as_slice(),
+                ["std"] | ["std", "process"] | ["std", "os"] | ["std", "os", "unix"]
+            );
+            if !is_tracked_ns {
+                continue;
+            }
+            let bound = leaf
+                .alias
+                .as_deref()
+                .or_else(|| full.last().map(String::as_str));
+            if let Some(name) = bound
+                && name != "_"
+                && name != "std"
+                && !aliases.contains_key(name)
+            {
+                aliases.insert(name.to_owned(), full);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let mut emitted: BTreeSet<(u32, &'static str)> = BTreeSet::new();
+
+    // 1. Check every expanded `use` / `extern crate` leaf.
+    for leaf in &leaves {
+        let Some(full) = expand_std_path(&leaf.segments, &aliases) else {
+            continue;
+        };
+        let segs: Vec<&str> = full.iter().map(String::as_str).collect();
+        if let Some((token_label, detail)) = classify_forbidden_std_use(&segs)
+            && emitted.insert((leaf.line, token_label))
+        {
+            findings.push(ambient_finding(rel_path, leaf.line, token_label, detail));
+        }
+    }
+
+    // 2. Scan path expressions outside `use ...;` statements (`std::...` or `<alias>::...`).
+    let mut use_range_idx = 0usize;
+    let mut idx = 0usize;
+    while idx < n {
+        while use_range_idx < use_stmt_ranges.len() && idx >= use_stmt_ranges[use_range_idx].1 {
+            use_range_idx += 1;
+        }
+        if use_range_idx < use_stmt_ranges.len() && idx >= use_stmt_ranges[use_range_idx].0 {
+            idx = use_stmt_ranges[use_range_idx].1;
+            continue;
+        }
+
+        let preceded_by_member_path =
+            idx >= 2 && tokens[idx - 1].text == "::" && is_ident_token(&tokens[idx - 2].text);
+        if !preceded_by_member_path
+            && idx + 2 < n
+            && tokens[idx + 1].text == "::"
+            && let Some(mut full) = resolve_std_prefix(&tokens[idx].text, &aliases)
+        {
+            let head_is_literal_std = tokens[idx].text == "std";
+            let line = tokens[idx].line;
+            let mut end = idx + 1;
+            while end + 1 < n && tokens[end].text == "::" {
+                let seg = tokens[end + 1].text.as_str();
+                if seg == "*" || is_ident_token(seg) {
+                    full.push(seg.to_owned());
+                    end += 2;
+                    if seg == "*" {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            let segs: Vec<&str> = full.iter().map(String::as_str).collect();
+            let allowed_bin_argv = is_bin_file
+                && head_is_literal_std
+                && segs.len() == 3
+                && segs[0] == "std"
+                && segs[1] == "env"
+                && matches!(segs[2], "args" | "args_os")
+                && tokens.get(end).is_some_and(|t| t.text == "(");
+            if !allowed_bin_argv
+                && let Some((token_label, detail)) = classify_forbidden_std_expr(&segs)
+                && emitted.insert((line, token_label))
+            {
+                findings.push(ambient_finding(rel_path, line, token_label, detail));
+            }
+            idx = end.max(idx + 1);
+            continue;
+        }
+        idx += 1;
     }
 }
 
@@ -1026,153 +996,147 @@ struct UseLeaf {
     line: u32,
 }
 
-fn is_use_prefix(tokens: &[CodeToken], std_idx: usize) -> bool {
-    (std_idx > 0 && tokens[std_idx - 1].text == "use")
-        || (std_idx > 1 && tokens[std_idx - 1].text == "::" && tokens[std_idx - 2].text == "use")
+fn is_ident_token(text: &str) -> bool {
+    let mut bytes = text.bytes();
+    bytes.next().is_some_and(is_ident_start_byte) && bytes.all(is_ident_byte)
 }
 
-fn collect_use_brace_leaves(
+fn resolve_std_prefix(first: &str, aliases: &BTreeMap<String, Vec<String>>) -> Option<Vec<String>> {
+    if first == "std" {
+        Some(vec!["std".to_owned()])
+    } else {
+        aliases.get(first).cloned()
+    }
+}
+
+fn expand_std_path(
+    segments: &[String],
+    aliases: &BTreeMap<String, Vec<String>>,
+) -> Option<Vec<String>> {
+    let first = segments.first()?;
+    let mut full = resolve_std_prefix(first, aliases)?;
+    full.extend(segments.iter().skip(1).cloned());
+    while full.last().map(String::as_str) == Some("self") {
+        full.pop();
+    }
+    Some(full)
+}
+
+fn classify_forbidden_std_use(segs: &[&str]) -> Option<(&'static str, &'static str)> {
+    match segs {
+        ["std", "*"] => Some(("std::*", "forbidden `std::*` wildcard import")),
+        ["std", "env", ..] => Some((
+            "std::env",
+            "forbidden `std::env` ambient environment import",
+        )),
+        ["std", "net", ..] => Some(("std::net", "forbidden `std::net` networking import")),
+        ["std", "process", "Command", ..] | ["std", "process", "*"] => Some((
+            "std::process::Command",
+            "forbidden `std::process::Command` process spawning import",
+        )),
+        ["std", "os", "*"] | ["std", "os", "unix", "net", ..] | ["std", "os", "unix", "*"] => {
+            Some((
+                "std::os::unix::net",
+                "forbidden `std::os::unix::net` socket import",
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn classify_forbidden_std_expr(segs: &[&str]) -> Option<(&'static str, &'static str)> {
+    match segs {
+        ["std", "*"] => Some(("std::*", "forbidden `std::*` wildcard path")),
+        ["std", "env", ..] => Some((
+            "std::env",
+            "forbidden `std::env` ambient environment access",
+        )),
+        ["std", "net", ..] => Some(("std::net", "forbidden `std::net` networking access")),
+        ["std", "process", "Command", ..] | ["std", "process", "*"] => Some((
+            "std::process::Command",
+            "forbidden `std::process::Command` process spawning access",
+        )),
+        ["std", "os", "*"] | ["std", "os", "unix", "net", ..] | ["std", "os", "unix", "*"] => {
+            Some((
+                "std::os::unix::net",
+                "forbidden `std::os::unix::net` socket access",
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn collect_use_tree(
     tokens: &[CodeToken],
-    open_idx: usize,
+    start: usize,
     prefix: &[String],
     out: &mut Vec<UseLeaf>,
 ) -> usize {
-    if open_idx >= tokens.len() || tokens[open_idx].text != "{" {
-        return open_idx;
-    }
-    let mut i = open_idx + 1;
     let n = tokens.len();
-    while i < n && !matches!(tokens[i].text.as_str(), "}" | ";") {
-        if tokens[i].text == "," {
-            i += 1;
-            continue;
-        }
-        let item_line = tokens[i].line;
-        let mut segs: Vec<String> = prefix.to_vec();
-        let mut alias: Option<String> = None;
-        let mut expanded_nested = false;
-
-        while i < n && !matches!(tokens[i].text.as_str(), "," | "}" | ";") {
-            let t = tokens[i].text.as_str();
-            if t == "::" {
+    let mut i = start;
+    if i < n && tokens[i].text == "::" {
+        i += 1;
+    }
+    if i >= n {
+        return i;
+    }
+    if tokens[i].text == "{" {
+        i += 1;
+        while i < n && !matches!(tokens[i].text.as_str(), "}" | ";") {
+            if tokens[i].text == "," {
                 i += 1;
                 continue;
             }
-            if t == "{" {
-                i = collect_use_brace_leaves(tokens, i, &segs, out);
-                expanded_nested = true;
-                break;
+            let next_i = collect_use_tree(tokens, i, prefix, out);
+            i = next_i.max(i + 1);
+            if i < n && tokens[i].text == "," {
+                i += 1;
             }
-            if t == "as" {
-                if i + 1 < n {
-                    alias = Some(tokens[i + 1].text.clone());
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-                continue;
-            }
-            segs.push(t.to_owned());
-            i += 1;
         }
-
-        if !expanded_nested && segs.len() > prefix.len() {
-            out.push(UseLeaf {
-                segments: segs,
-                alias,
-                line: item_line,
-            });
-        }
-        if i < n && tokens[i].text == "," {
-            i += 1;
-        }
-    }
-    if i < n && tokens[i].text == "}" {
-        i + 1
-    } else {
-        i
-    }
-}
-
-fn emit_forbidden_std_leaves(
-    tokens: &[CodeToken],
-    leaves: &[UseLeaf],
-    rel_path: &str,
-    findings: &mut Vec<Finding>,
-) {
-    let mut emitted: BTreeSet<&'static str> = BTreeSet::new();
-    for leaf in leaves {
-        let mut segs: Vec<&str> = leaf.segments.iter().map(String::as_str).collect();
-        if segs.last() == Some(&"self") {
-            segs.pop();
-        }
-        let hit: Option<(&'static str, String)> = match segs.as_slice() {
-            ["std", "*"] => Some(("std::*", "forbidden `std::*` wildcard import".to_owned())),
-            ["std", "env", ..] => Some((
-                "std::env",
-                "forbidden `std::{..., env, ...}` import".to_owned(),
-            )),
-            ["std", "net", ..] => Some((
-                "std::net",
-                "forbidden `std::{..., net, ...}` import".to_owned(),
-            )),
-            ["std", "process", "Command", ..] | ["std", "process", "*"] => Some((
-                "std::process::Command",
-                "forbidden `std::process::{..., Command, ...}` import".to_owned(),
-            )),
-            ["std", "process"] => {
-                let bound = leaf.alias.as_deref().unwrap_or("process");
-                if has_ident_colon_ident(tokens, bound, "Command") {
-                    Some((
-                        "std::process::Command",
-                        format!(
-                            "forbidden `std::{{..., process, ...}}` import used for `{bound}::Command`"
-                        ),
-                    ))
-                } else {
-                    None
-                }
-            }
-            ["std", "os", "*"] | ["std", "os", "unix", "net", ..] | ["std", "os", "unix", "*"] => {
-                Some((
-                    "std::os::unix::net",
-                    "forbidden `std::os::{..., unix::net, ...}` socket import".to_owned(),
-                ))
-            }
-            ["std", "os", "unix"] => {
-                let bound = leaf.alias.as_deref().unwrap_or("unix");
-                if has_ident_colon_ident(tokens, bound, "net") {
-                    Some((
-                        "std::os::unix::net",
-                        format!(
-                            "forbidden `std::os::{{..., unix, ...}}` import used for `{bound}::net`"
-                        ),
-                    ))
-                } else {
-                    None
-                }
-            }
-            ["std", "os"] => {
-                let bound = leaf.alias.as_deref().unwrap_or("os");
-                if has_ident_colon_pair(tokens, bound, "unix", "net") {
-                    Some((
-                        "std::os::unix::net",
-                        format!(
-                            "forbidden `std::{{..., os, ...}}` import used for `{bound}::unix::net`"
-                        ),
-                    ))
-                } else {
-                    None
-                }
-            }
-            _ => None,
+        return if i < n && tokens[i].text == "}" {
+            i + 1
+        } else {
+            i
         };
-        if let Some((token_label, detail)) = hit
-            && emitted.insert(token_label)
-        {
-            findings.push(ambient_finding(rel_path, leaf.line, token_label, &detail));
-        }
     }
+
+    let item_line = tokens[i].line;
+    let mut segs: Vec<String> = prefix.to_vec();
+    let mut alias: Option<String> = None;
+    let mut expanded_nested = false;
+
+    while i < n && !matches!(tokens[i].text.as_str(), "," | "}" | ";") {
+        let t = tokens[i].text.as_str();
+        if t == "::" {
+            i += 1;
+            continue;
+        }
+        if t == "{" {
+            i = collect_use_tree(tokens, i, &segs, out);
+            expanded_nested = true;
+            break;
+        }
+        if t == "as" {
+            if i + 1 < n {
+                alias = Some(tokens[i + 1].text.clone());
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        segs.push(t.to_owned());
+        i += 1;
+    }
+
+    if !expanded_nested && segs.len() > prefix.len() {
+        out.push(UseLeaf {
+            segments: segs,
+            alias,
+            line: item_line,
+        });
+    }
+    i
 }
 
 fn ambient_finding(rel_path: &str, line: u32, token: &str, detail: &str) -> Finding {
@@ -1211,6 +1175,18 @@ fn tokenize_code_with_lines(code: &str) -> Vec<CodeToken> {
             i += 1;
             continue;
         }
+        if b == b'r' && i + 2 < len && bytes[i + 1] == b'#' && is_ident_start_byte(bytes[i + 2]) {
+            let start = i + 2;
+            i = start + 1;
+            while i < len && is_ident_byte(bytes[i]) {
+                i += 1;
+            }
+            out.push(CodeToken {
+                text: code[start..i].to_owned(),
+                line,
+            });
+            continue;
+        }
         if is_ident_start_byte(b) {
             let start = i;
             i += 1;
@@ -1238,18 +1214,6 @@ fn tokenize_code_with_lines(code: &str) -> Vec<CodeToken> {
         i += 1;
     }
     out
-}
-
-fn has_ident_colon_ident(tokens: &[CodeToken], a: &str, b: &str) -> bool {
-    tokens
-        .windows(3)
-        .any(|w| w[0].text == a && w[1].text == "::" && w[2].text == b)
-}
-
-fn has_ident_colon_pair(tokens: &[CodeToken], a: &str, b: &str, c: &str) -> bool {
-    tokens.windows(5).any(|w| {
-        w[0].text == a && w[1].text == "::" && w[2].text == b && w[3].text == "::" && w[4].text == c
-    })
 }
 
 // ============================================================================
@@ -4128,6 +4092,66 @@ mod tests {
         assert!(
             byte_stride_might_match(&whole, &index),
             "byte-stride prefilter must accept whole-file copy with trailing comments"
+        );
+    }
+
+    #[test]
+    fn cert_ambient_scan_catches_std_aliases_multihop_and_brace_groups() {
+        for (src, expected_subject) in [
+            (
+                "use std as s;\npub fn f() { let _ = s::env::var(\"X\"); }\n",
+                "frob-cert:std::env",
+            ),
+            (
+                "extern crate std as s;\npub fn f() { let _ = s::net::TcpStream::connect(\"x\"); }\n",
+                "frob-cert:std::net",
+            ),
+            (
+                "use std::{self as s};\npub fn f() { let _ = s::env::var(\"X\"); }\n",
+                "frob-cert:std::env",
+            ),
+            (
+                "use std::process as p;\nuse p::{Command};\npub fn f() { let _ = Command::new(\"sh\"); }\n",
+                "frob-cert:std::process::Command",
+            ),
+            (
+                "use std::process as p;\nuse p::*;\n",
+                "frob-cert:std::process::Command",
+            ),
+            (
+                "use std::os as o;\nuse o::unix as u;\npub fn f() { let _ = u::net::UnixStream::connect(\"/tmp/s\"); }\n",
+                "frob-cert:std::os::unix::net",
+            ),
+            (
+                "use std::os as o;\nuse o::unix::{net};\n",
+                "frob-cert:std::os::unix::net",
+            ),
+            (
+                "pub fn f() { let _ = std::r#env::var(\"X\"); }\n",
+                "frob-cert:std::env",
+            ),
+        ] {
+            let mut findings = Vec::new();
+            scan_forbidden_std_paths(src, "crates/frob-cert/src/lib.rs", false, &mut findings);
+            assert!(
+                findings
+                    .iter()
+                    .any(|f| f.rule == RULE_CERT_AMBIENT_ACCESS && f.subject == expected_subject),
+                "expected {expected_subject} for `{src}`, got: {findings:?}"
+            );
+        }
+
+        // Benign CLI binary argv + ExitCode remains clean.
+        let mut clean = Vec::new();
+        scan_forbidden_std_paths(
+            "use std::process::ExitCode;\nfn main() -> ExitCode { let _ = std::env::args_os(); ExitCode::SUCCESS }\n",
+            "crates/frob-cert/src/bin/frob-verify.rs",
+            true,
+            &mut clean,
+        );
+        assert!(
+            clean.is_empty(),
+            "benign bin argv must stay clean: {clean:?}"
         );
     }
 }

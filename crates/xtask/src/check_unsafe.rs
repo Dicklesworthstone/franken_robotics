@@ -1015,6 +1015,27 @@ fn check_core_crate(
         }
     }
 
+    // Rule 1 (manifest override half): no core crate (including standalone `frob-cert`) may
+    // weaken `unsafe_code` in Cargo.toml.
+    for ov in &crate_info.manifest.crate_lint_overrides {
+        if is_unsafe_code_lint(&ov.lint) && is_weakening_level(&ov.level) {
+            findings.push(Finding {
+                rule: RULE_UNSAFE_CORE_LINT,
+                subject: crate_info.name.clone(),
+                path: crate_info.rel_manifest.clone(),
+                line: Some(ov.line),
+                message: format!(
+                    "core crate `{}` overrides `{}` to `{}` in manifest",
+                    crate_info.name, ov.lint, ov.level
+                ),
+                repair: format!(
+                    "remove the `{}` override from `{}` (core crates forbid unsafe code)",
+                    ov.lint, crate_info.rel_manifest
+                ),
+            });
+        }
+    }
+
     // Rule 10 (manifest override half): a core library crate cannot override guarded lints in Cargo.toml.
     if crate_info.lib_root_rel.is_some() {
         for ov in &crate_info.manifest.crate_lint_overrides {
@@ -1226,6 +1247,7 @@ fn is_guarded_library_lint(lint: &str) -> bool {
         || lint == "clippy::print_stdout"
         || lint == "clippy::print_stderr"
         || lint == "clippy::dbg_macro"
+        || lint == "clippy::restriction"
 }
 
 fn is_weakening_level(level: &str) -> bool {
@@ -2310,22 +2332,51 @@ fn extract_lints_from_meta(
     attr_line: u32,
     out: &mut Vec<LintDirective>,
 ) {
-    let Some(Token {
-        kind: TokenKind::Ident(head),
-        ..
-    }) = meta.first()
-    else {
+    // Parse an attribute path before `(`: supports bare (`allow`), raw (`r#allow`),
+    // and prelude-qualified (`core::prelude::v1::allow`, `::std::prelude::rust_2024::cfg_attr`).
+    let mut pos = 0usize;
+    if matches!(
+        (meta.first().map(|t| &t.kind), meta.get(1).map(|t| &t.kind)),
+        (Some(TokenKind::Punct(':')), Some(TokenKind::Punct(':')))
+    ) {
+        pos = 2;
+    }
+    let mut path_segs: Vec<&str> = Vec::new();
+    while pos < meta.len() {
+        match &meta[pos].kind {
+            TokenKind::Ident(seg) | TokenKind::RawIdent(seg) => {
+                path_segs.push(seg.as_str());
+                pos += 1;
+                if matches!(
+                    (
+                        meta.get(pos).map(|t| &t.kind),
+                        meta.get(pos + 1).map(|t| &t.kind)
+                    ),
+                    (Some(TokenKind::Punct(':')), Some(TokenKind::Punct(':')))
+                ) {
+                    pos += 2;
+                } else {
+                    break;
+                }
+            }
+            _ => return,
+        }
+    }
+    let Some(&head) = path_segs.last() else {
         return;
     };
+    if path_segs.len() > 1 && !matches!(path_segs[0], "core" | "std") {
+        return;
+    }
 
-    if !matches!(meta.get(1).map(|t| &t.kind), Some(TokenKind::Punct('('))) {
+    if !matches!(meta.get(pos).map(|t| &t.kind), Some(TokenKind::Punct('('))) {
         return;
     }
-    let close = skip_balanced(meta, 1, '(', ')');
-    if close <= 2 {
+    let close = skip_balanced(meta, pos, '(', ')');
+    if close <= pos + 1 {
         return;
     }
-    let args = &meta[2..close - 1];
+    let args = &meta[pos + 1..close - 1];
 
     if head == "cfg_attr" {
         let items = split_top_level_commas(args);
@@ -2335,10 +2386,7 @@ fn extract_lints_from_meta(
         return;
     }
 
-    if matches!(
-        head.as_str(),
-        "allow" | "warn" | "expect" | "deny" | "forbid"
-    ) {
+    if matches!(head, "allow" | "warn" | "expect" | "deny" | "forbid") {
         for item in split_top_level_commas(args) {
             if item.is_empty() {
                 continue;
@@ -2351,7 +2399,7 @@ fn extract_lints_from_meta(
                 out.push(LintDirective {
                     is_inner,
                     brace_depth,
-                    level: head.clone(),
+                    level: head.to_owned(),
                     lint: lint_path,
                     line: item.first().map_or(attr_line, |t| t.line),
                 });
@@ -2393,7 +2441,7 @@ fn render_lint_path(tokens: &[Token]) -> Option<String> {
     let mut i = 0usize;
     while i < tokens.len() {
         match &tokens[i].kind {
-            TokenKind::Ident(seg) => {
+            TokenKind::Ident(seg) | TokenKind::RawIdent(seg) => {
                 segments.push(seg.as_str());
                 i += 1;
                 if i < tokens.len() {
@@ -2546,6 +2594,28 @@ fn parse_cargo_manifest(text: &str) -> ParsedCargoManifest {
                 {
                     out.lints_workspace = Some((b, line_no));
                 }
+                if let Some(inner) = parse_inline_table_field(val, "rust") {
+                    parse_inline_lint_table(&inner, None, line_no, &mut out.crate_lint_overrides);
+                }
+                if let Some(inner) = parse_inline_table_field(val, "clippy") {
+                    parse_inline_lint_table(
+                        &inner,
+                        Some("clippy"),
+                        line_no,
+                        &mut out.crate_lint_overrides,
+                    );
+                }
+            }
+            "lints.rust" => {
+                parse_inline_lint_table(val, None, line_no, &mut out.crate_lint_overrides);
+            }
+            "lints.clippy" => {
+                parse_inline_lint_table(
+                    val,
+                    Some("clippy"),
+                    line_no,
+                    &mut out.crate_lint_overrides,
+                );
             }
             "lib.path" => {
                 if let Some(s) = parse_toml_string(val) {
@@ -2840,6 +2910,35 @@ fn parse_inline_table_field(raw: &str, field: &str) -> Option<String> {
     None
 }
 
+fn parse_inline_lint_table(
+    raw: &str,
+    prefix: Option<&str>,
+    line_no: u32,
+    out: &mut Vec<ManifestLintOverride>,
+) {
+    let s = raw.trim();
+    let Some(inner) = s.strip_prefix('{').and_then(|t| t.strip_suffix('}')) else {
+        return;
+    };
+    for entry in split_unquoted(inner, ',') {
+        let Some((k, v)) = split_kv(entry.trim()) else {
+            continue;
+        };
+        let lint_name = normalize_dotted_key(k);
+        if let Some(level) = parse_lint_level_value(v) {
+            let lint = match prefix {
+                Some(p) => format!("{p}::{lint_name}"),
+                None => lint_name,
+            };
+            out.push(ManifestLintOverride {
+                lint,
+                level,
+                line: line_no,
+            });
+        }
+    }
+}
+
 fn parse_lint_level_value(raw: &str) -> Option<String> {
     if let Some(s) = parse_toml_string(raw) {
         return Some(s);
@@ -2848,4 +2947,77 @@ fn parse_lint_level_value(raw: &str) -> Option<String> {
         return parse_toml_string(&level_raw);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lint_directive_parser_catches_qualified_prelude_raw_idents_and_restriction_group() {
+        let src = concat!(
+            "#![core::prelude::v1::allow(clippy::restriction)]\n",
+            "#[::std::prelude::rust_2024::allow(r#unsafe_code)]\n",
+            "#[core::prelude::v1::cfg_attr(all(), std::prelude::v1::allow(deprecated))]\n",
+            "#[r#allow(clippy::r#print_stdout)]\n",
+            "pub fn f() {}\n",
+        );
+        let tokens = tokenize_rust(src);
+        let dirs = parse_lint_directives(&tokens);
+        let pairs: Vec<(&str, &str)> = dirs
+            .iter()
+            .map(|d| (d.level.as_str(), d.lint.as_str()))
+            .collect();
+        assert!(
+            pairs.contains(&("allow", "clippy::restriction")),
+            "{pairs:?}"
+        );
+        assert!(pairs.contains(&("allow", "unsafe_code")), "{pairs:?}");
+        assert!(pairs.contains(&("allow", "deprecated")), "{pairs:?}");
+        assert!(
+            pairs.contains(&("allow", "clippy::print_stdout")),
+            "{pairs:?}"
+        );
+        assert!(is_guarded_library_lint("clippy::restriction"));
+    }
+
+    #[test]
+    fn manifest_parser_reads_inline_lint_tables_and_flags_unsafe_code_override() {
+        let m1 = parse_cargo_manifest(
+            "[package]\nname = \"frob-cert\"\n[lints]\nrust = { unsafe_code = \"allow\", deprecated = \"warn\" }\nclippy = { restriction = { level = \"allow\", priority = 1 } }\n",
+        );
+        assert!(
+            m1.crate_lint_overrides
+                .iter()
+                .any(|o| o.lint == "unsafe_code" && o.level == "allow"),
+            "{:?}",
+            m1.crate_lint_overrides
+        );
+        assert!(
+            m1.crate_lint_overrides
+                .iter()
+                .any(|o| o.lint == "clippy::restriction" && o.level == "allow"),
+            "{:?}",
+            m1.crate_lint_overrides
+        );
+
+        let m2 = parse_cargo_manifest(
+            "[package]\nname = \"frob-cert\"\nlints.rust = { unsafe_code = \"allow\" }\n",
+        );
+        let info = CoreCrateInfo {
+            name: "frob-cert".to_owned(),
+            rel_dir: "crates/frob-cert".to_owned(),
+            rel_manifest: "crates/frob-cert/Cargo.toml".to_owned(),
+            manifest: m2,
+            lib_root_rel: Some("crates/frob-cert/src/lib.rs".to_owned()),
+            bin_roots_rel: BTreeSet::new(),
+            rs_files: Vec::new(),
+        };
+        let mut findings = Vec::new();
+        check_core_crate(&info, &[], &mut findings).expect("check_core_crate");
+        assert!(
+            findings.iter().any(|f| f.rule == RULE_UNSAFE_CORE_LINT),
+            "frob-cert manifest overriding unsafe_code=allow must trigger {RULE_UNSAFE_CORE_LINT}: {findings:?}"
+        );
+    }
 }

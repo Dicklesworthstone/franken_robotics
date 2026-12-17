@@ -819,6 +819,17 @@ mod tests {
         assert_eq!(errors[0].instance, "/value");
         assert_eq!(errors[0].keyword, "/not/properties/value/pattern");
         assert_eq!(errors[0].message, "pattern step budget exhausted");
+
+        // Hitting MAX_GROUP_REPEAT inside `not` must also fail closed, never accept.
+        let repeat_not =
+            Schema::compile_json(r#"{"not":{"pattern":"^(ab)+$"}}"#).expect("repeat not schema");
+        assert!(repeat_not.validate(&tree(r#""cd""#)).is_ok());
+        assert!(repeat_not.validate(&tree(r#""abab""#)).is_err());
+        let errs = repeat_not
+            .validate(&Tree::Str("ab".repeat(65)))
+            .expect_err("group repeat cap inside not must refuse fail-closed");
+        assert_eq!(errs[0].keyword, "/not/pattern");
+        assert_eq!(errs[0].message, "pattern step budget exhausted");
     }
 
     #[test]

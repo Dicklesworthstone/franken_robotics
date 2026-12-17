@@ -60,6 +60,7 @@ impl Pattern {
         let mut p = Parser {
             chars: &chars,
             pos: 0,
+            depth: 0,
             source,
         };
         let alts = p.alternation()?;
@@ -107,6 +108,7 @@ impl Pattern {
 struct Parser<'a> {
     chars: &'a [char],
     pos: usize,
+    depth: usize,
     source: &'a str,
 }
 
@@ -152,7 +154,13 @@ impl Parser<'_> {
                 if self.peek() == Some('?') {
                     return Err(self.err("group modifiers `(?` are not supported"));
                 }
-                let alts = self.alternation()?;
+                if self.depth >= MAX_GROUP_DEPTH {
+                    return Err(self.err("group nesting exceeds maximum depth"));
+                }
+                self.depth += 1;
+                let alts = self.alternation();
+                self.depth -= 1;
+                let alts = alts?;
                 if self.peek() != Some(')') {
                     return Err(self.err("missing `)`"));
                 }
@@ -416,8 +424,12 @@ fn match_node<'text>(
 
 /// Most iterations of a repeated group (single-character operands repeat iteratively and
 /// have no cap). A pattern whose group must repeat more often than this is refused at
-/// compile time; a value needing more iterations than this fails to match (fail-closed).
+/// compile time; a value needing more iterations than this returns `Err(MatchLimit)` so
+/// validation fails closed even inside `not`.
 const MAX_GROUP_REPEAT: u32 = 64;
+
+/// Maximum nested parenthesized group depth accepted by `Pattern::compile`.
+const MAX_GROUP_DEPTH: usize = 16;
 
 fn match_repeat<'text>(
     node: &Node,
@@ -452,10 +464,9 @@ fn match_repeat<'text>(
         return Ok(false);
     }
     // A repeated group recurses once per iteration. Cap the iterations so a hostile input
-    // (a tier of thousands of `+gpu-cuda` segments) cannot exhaust the stack: past the cap
-    // the repetition stops, the rest of the pattern fails to match, and validation refuses
-    // the value (fail-closed). No schema of ours repeats a group more than a few times
-    // (a tier has at most three segments); each iteration nests some tens of frames.
+    // (a tier of thousands of `+gpu-cuda` segments) cannot exhaust the stack: past the cap,
+    // if the continuation does not already match and another consuming iteration would match,
+    // return `Err(MatchLimit)` so validation refuses fail-closed even under `not`.
     if count < MAX_GROUP_REPEAT && max.is_none_or(|m| count < m) {
         let more = match_node(node, pos, state, &mut |p, state| {
             // An iteration that consumed nothing cannot make progress once `min` is met.
@@ -468,11 +479,16 @@ fn match_repeat<'text>(
             return Ok(true);
         }
     }
-    if count >= min {
-        k(pos, state)
-    } else {
-        Ok(false)
+    if count >= min && k(pos, state)? {
+        return Ok(true);
     }
+    if count >= MAX_GROUP_REPEAT
+        && max.is_none_or(|m| count < m)
+        && match_node(node, pos, state, &mut |p, _| Ok(p > pos))?
+    {
+        return Err(MatchLimit);
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -546,11 +562,24 @@ mod tests {
             "^(static|referee|(batch-cpu|gpu-cuda|gpu-metal)(\\+(batch-cpu|gpu-cuda|gpu-metal))*)$";
         // Within the cap: matches.
         assert!(m(tier, &format!("gpu-cuda{}", "+gpu-metal".repeat(60))));
-        // A hostile tier of 50 000 segments neither overflows the stack nor matches.
-        assert!(!m(
-            tier,
-            &format!("gpu-cuda{}", "+gpu-metal".repeat(50_000))
-        ));
+        // A hostile tier of 50 000 segments neither overflows the stack nor matches,
+        // and reports MatchLimit rather than a silent false non-match.
+        let compiled = Pattern::compile(tier).expect("tier compiles");
+        assert_eq!(
+            compiled.is_match(&format!("gpu-cuda{}", "+gpu-metal".repeat(50_000))),
+            Err(MatchLimit)
+        );
+        // Bounded `{1,64}` is a genuine non-match at 65 repeats, not a limit error.
+        let bounded = Pattern::compile("^(ab){1,64}$").expect("bounded compiles");
+        assert_eq!(bounded.is_match(&"ab".repeat(65)), Ok(false));
+    }
+
+    #[test]
+    fn pattern_rejects_excessive_group_nesting() {
+        let deep = format!("{}a{}", "(".repeat(17), ")".repeat(17));
+        assert!(Pattern::compile(&deep).is_err());
+        let ok = format!("{}a{}", "(".repeat(16), ")".repeat(16));
+        assert!(m(&ok, "a"));
     }
 
     #[test]

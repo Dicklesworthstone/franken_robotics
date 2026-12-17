@@ -427,13 +427,30 @@ fn read_bounded_file(path: &Path) -> Result<Vec<u8>, WorldModelError> {
         context: format!("open {}", path.display()),
         detail: e.to_string(),
     })?;
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    let opened = file.metadata().map_err(|e| WorldModelError::Io {
+        context: format!("fstat {}", path.display()),
+        detail: e.to_string(),
+    })?;
+    if !opened.is_file() || opened.len() > MAX_KITCHEN_JSON_BYTES as u64 {
+        return Err(WorldModelError::ManifestCorrupt {
+            detail: format!(
+                "`{}` must be a regular file within byte limit",
+                path.display()
+            ),
+        });
+    }
+    let mut bytes = Vec::with_capacity(opened.len() as usize);
     file.take(MAX_KITCHEN_JSON_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| WorldModelError::Io {
             context: format!("read {}", path.display()),
             detail: e.to_string(),
         })?;
+    if bytes.len() > MAX_KITCHEN_JSON_BYTES {
+        return Err(WorldModelError::ManifestCorrupt {
+            detail: format!("`{}` grew past byte limit while reading", path.display()),
+        });
+    }
     Ok(bytes)
 }
 
@@ -1510,6 +1527,9 @@ fn se3_log_with_chart_fallback(g_e: Se3) -> Result<(Twist, &'static str), WorldM
     }
 }
 
+/// Maximum Cayley substeps permitted inside a single control tick before failing closed.
+const MAX_CAYLEY_SUBSTEPS: u64 = 256;
+
 /// Integrate `pose` via `<Se3 as LieGroup>::cay_step` with automatic `FROB-REF-212` subdivision.
 pub fn integrate_cayley_bounded(
     pose: Se3,
@@ -1521,13 +1541,15 @@ pub fn integrate_cayley_bounded(
     match <Se3 as LieGroup>::cay_step(pose, twist, dt_s) {
         Ok(next) => Ok((next, 1, omega_h, true)),
         Err(LieError::CayleyBound(bound)) => {
+            if bound.substeps > MAX_CAYLEY_SUBSTEPS {
+                return Err(lie_to_wm_error(LieError::CayleyBound(bound)));
+            }
             let mut cur = pose;
             let sub_dt = bound.substep_seconds;
-            let count = bound.substeps.min(256);
-            for _ in 0..count {
+            for _ in 0..bound.substeps {
                 cur = <Se3 as LieGroup>::cay_step(cur, twist, sub_dt).map_err(lie_to_wm_error)?;
             }
-            Ok((cur, count, omega_h, true))
+            Ok((cur, bound.substeps, omega_h, true))
         }
         Err(other) => Err(lie_to_wm_error(other)),
     }
@@ -1940,6 +1962,14 @@ mod tests {
         assert!(omega_h > 0.25);
         assert!(admitted);
         assert!(next.translation().x.is_finite());
+
+        // Extreme angular step requiring > MAX_CAYLEY_SUBSTEPS must fail closed rather than
+        // silently truncating the integration interval dt_s.
+        let extreme = Twist::new(Vec3::new(0.0, 0.0, 600.0), Vec3::new(0.0, 0.0, 0.0));
+        assert!(
+            integrate_cayley_bounded(pose, extreme, 0.1).is_err(),
+            "requiring > 256 Cayley substeps must refuse instead of dropping dt_s"
+        );
     }
 
     #[test]

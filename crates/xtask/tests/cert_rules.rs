@@ -1142,6 +1142,149 @@ fn quote_char_literal_does_not_mask_ambient_extern_or_include() {
     );
 }
 
+#[test]
+fn grouped_and_aliased_ambient_imports_fail() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "std-grouped-process-command",
+            "#![forbid(unsafe_code)]\nuse std::{fs, process::Command};\npub fn s() { let _ = Command::new(\"true\"); let _ = fs::read(\"/dev/null\"); }\n",
+        ),
+        (
+            "std-nested-process-command",
+            "#![forbid(unsafe_code)]\nuse std::{process::{ExitCode, Command}};\npub fn s() -> ExitCode { let _ = Command::new(\"true\"); ExitCode::SUCCESS }\n",
+        ),
+        (
+            "std-grouped-process-glob",
+            "#![forbid(unsafe_code)]\nuse std::{process::*};\npub fn s() { let _ = Command::new(\"true\"); }\n",
+        ),
+        (
+            "std-process-aliased",
+            "#![forbid(unsafe_code)]\nuse std::process as proc_mod;\npub fn s() { let _ = proc_mod::Command::new(\"true\"); }\n",
+        ),
+        (
+            "std-grouped-process-aliased",
+            "#![forbid(unsafe_code)]\nuse std::{process as proc_mod};\npub fn s() { let _ = proc_mod::Command::new(\"true\"); }\n",
+        ),
+        (
+            "std-os-grouped-unix-net",
+            "#![forbid(unsafe_code)]\nuse std::os::{unix::net::UnixStream};\npub fn s() -> bool { UnixStream::connect(\"/tmp/x\").is_ok() }\n",
+        ),
+        (
+            "std-os-grouped-unix-glob",
+            "#![forbid(unsafe_code)]\nuse std::os::{unix::*};\npub fn s() {}\n",
+        ),
+        (
+            "std-grouped-nested-os-unix-net",
+            "#![forbid(unsafe_code)]\nuse std::{os::{unix::{net::UnixStream}}};\npub fn s() -> bool { UnixStream::connect(\"/tmp/x\").is_ok() }\n",
+        ),
+    ];
+
+    for &(tag, src) in cases {
+        let env = CertEnv::new(&format!("ambient-{tag}"));
+        env.write_workspace(&["crates/*"], "");
+        env.write_clean_cert("1.99.0", "", src);
+        env.write_stack_lock("[auditor]\nstable = \"1.99.0\"\n");
+        env.generate_lockfile();
+
+        let out = check_deps(&env.repo, &[WorkspaceRoot::core(&env.repo)]).expect(tag);
+        assert_eq!(
+            rules_of(&out.findings),
+            vec![RULE_CERT_AMBIENT_ACCESS],
+            "case `{tag}` must trigger cert.ambient-access, got {:?}",
+            out.findings
+        );
+    }
+
+    // Positive control: grouped `std::{collections::BTreeMap, process::ExitCode}` must pass.
+    let ok = CertEnv::new("ambient-grouped-exitcode-ok");
+    ok.write_workspace(&["crates/*"], "");
+    ok.write_clean_cert(
+        "1.99.0",
+        "",
+        "#![forbid(unsafe_code)]\nuse std::{collections::BTreeMap, process::ExitCode};\npub fn ok() -> (BTreeMap<u8, u8>, ExitCode) { (BTreeMap::new(), ExitCode::SUCCESS) }\n",
+    );
+    ok.write_stack_lock("[auditor]\nstable = \"1.99.0\"\n");
+    ok.generate_lockfile();
+    let out_ok = check_deps(&ok.repo, &[WorkspaceRoot::core(&ok.repo)]).expect("ok");
+    assert!(
+        out_ok.findings.is_empty(),
+        "grouped std::{{collections::BTreeMap, process::ExitCode}} must pass, got {:?}",
+        out_ok.findings
+    );
+}
+
+#[test]
+fn cfg_attr_path_and_obfuscated_include_escapes_fail() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "cfg-attr-path",
+            "#![forbid(unsafe_code)]\n#[cfg_attr(all(), path = \"../../frob-core/src/lib.rs\")]\nmod stolen;\n",
+        ),
+        (
+            "nested-cfg-attr-path",
+            "#![forbid(unsafe_code)]\n#[cfg_attr(any(unix, windows), allow(dead_code), cfg_attr(all(), path = \"../../frob-core/src/lib.rs\"))]\nmod stolen;\n",
+        ),
+        (
+            "include-concat-abs",
+            "#![forbid(unsafe_code)]\npub const LEAK: &str = include_str!(concat!(\"/etc\", \"/passwd\"));\n",
+        ),
+        (
+            "include-concat-split-dots",
+            "#![forbid(unsafe_code)]\npub const LEAK: &str = include_str!(concat!(\".\", \".\", \"/\", \".\", \".\", \"/frob-core/src/lib.rs\"));\n",
+        ),
+        (
+            "include-hex-escape-dots",
+            "#![forbid(unsafe_code)]\npub const LEAK: &str = include_str!(\"\\x2e\\x2e/\\x2e\\x2e/frob-core/src/lib.rs\");\n",
+        ),
+        (
+            "include-unicode-escape-dots",
+            "#![forbid(unsafe_code)]\npub const LEAK: &str = include_str!(\"\\u{2e}\\u{2e}/\\u{2e}\\u{2e}/frob-core/src/lib.rs\");\n",
+        ),
+        (
+            "path-hex-escape-dots",
+            "#![forbid(unsafe_code)]\n#[path = \"\\x2e\\x2e/\\x2e\\x2e/frob-core/src/lib.rs\"]\nmod stolen;\n",
+        ),
+    ];
+
+    for &(tag, src) in cases {
+        let env = CertEnv::new(&format!("escape-{tag}"));
+        env.write_workspace(&["crates/*"], "");
+        env.write_crate("crates/frob-core", "frob-core", "0", 1, "", "");
+        env.write_clean_cert("1.99.0", "", src);
+        env.write_stack_lock("[auditor]\nstable = \"1.99.0\"\n");
+        env.generate_lockfile();
+
+        let out = check_deps(&env.repo, &[WorkspaceRoot::core(&env.repo)]).expect(tag);
+        assert_eq!(
+            rules_of(&out.findings),
+            vec![RULE_CERT_SOURCE_ESCAPE],
+            "case `{tag}` must trigger cert.source-escape, got {:?}",
+            out.findings
+        );
+    }
+
+    // Positive control: `#[cfg_attr(unix, path = "local.rs")]` inside `crates/frob-cert/src/` stays confined.
+    let ok = CertEnv::new("escape-cfg-attr-local-ok");
+    ok.write_workspace(&["crates/*"], "");
+    ok.write_clean_cert(
+        "1.99.0",
+        "",
+        "#![forbid(unsafe_code)]\n#[cfg_attr(unix, path = \"local.rs\")]\nmod local;\n",
+    );
+    write_file(
+        &ok.repo.join("crates/frob-cert/src/local.rs"),
+        "pub fn local_ok() -> u32 { 7 }\n",
+    );
+    ok.write_stack_lock("[auditor]\nstable = \"1.99.0\"\n");
+    ok.generate_lockfile();
+    let out_ok = check_deps(&ok.repo, &[WorkspaceRoot::core(&ok.repo)]).expect("ok");
+    assert!(
+        out_ok.findings.is_empty(),
+        "in-crate #[cfg_attr(..., path = \"local.rs\")] must pass, got {:?}",
+        out_ok.findings
+    );
+}
+
 // ============================================================================
 // 9. Clean repository: INV-WS-02, GATE-WS-03 clause (a), D0 determinism, 3s budget
 // ============================================================================

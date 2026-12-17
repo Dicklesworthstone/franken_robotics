@@ -1033,6 +1033,19 @@ fn sanitize_tap_stem(layer: &str) -> String {
         .collect()
 }
 
+fn validate_worker_tap_array(arr: &NpyArray) -> Result<(), WorldModelError> {
+    if arr.shape.len() > 6
+        || arr.shape.iter().any(|&dimension| dimension > 2_147_483_648)
+        || arr.data.iter().any(|value| !value.is_finite())
+    {
+        return Err(WorldModelError::WorkerFault {
+            detail: "Track-A worker returned invalid tap dimensions or non-finite values"
+                .to_owned(),
+        });
+    }
+    Ok(())
+}
+
 /// Bounded, symlink-safe `.npy` tap layer reader for Track-A subprocess output (`FROB-REF-513`).
 fn read_worker_tap_layers(
     out_dir: &Path,
@@ -1092,15 +1105,7 @@ fn read_worker_tap_layers(
         let arr = NpyArray::decode_npy(&bytes).map_err(|e| WorldModelError::WorkerFault {
             detail: format!("Track-A worker emitted malformed `.npy` tap `{fname}`: {e}"),
         })?;
-        if arr.shape.len() > 6
-            || arr.shape.iter().any(|&dimension| dimension > 2_147_483_648)
-            || arr.data.iter().any(|value| !value.is_finite())
-        {
-            return Err(WorldModelError::WorkerFault {
-                detail: "Track-A worker returned invalid tap dimensions or non-finite values"
-                    .to_owned(),
-            });
-        }
+        validate_worker_tap_array(&arr)?;
         layers.insert(layer.clone(), arr);
     }
     Ok(layers)
@@ -1228,6 +1233,13 @@ impl WorldModelBackend for SubprocessWorldModel {
             }
         }
         let target_t = self.config.window_spec.num_frames;
+        if target_t == 0 {
+            return Err(WorldModelError::FrameWindowShort {
+                observed: rgb_frames.len(),
+                required: 0,
+                detail: "invalid zero window length (num_frames=0)".to_owned(),
+            });
+        }
         let padded = rgb_frames.len() < target_t;
         if padded && self.config.window_spec.pad_policy == PadPolicy::RefuseShort {
             return Err(WorldModelError::FrameWindowShort {
@@ -1239,7 +1251,21 @@ impl WorldModelBackend for SubprocessWorldModel {
                 ),
             });
         }
-        let mut flat = Vec::with_capacity(target_t.saturating_mul(frame_bytes));
+        let total_elems =
+            target_t
+                .checked_mul(frame_bytes)
+                .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                    detail: "RGB window buffer element count overflow".to_owned(),
+                })?;
+        if total_elems
+            .checked_mul(8)
+            .is_none_or(|n| n > MAX_PREPARED_TENSOR_BYTES)
+        {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "RGB window frame buffer exceeds the 256 MiB input limit".to_owned(),
+            });
+        }
+        let mut flat = Vec::with_capacity(total_elems);
         if padded {
             let first = &rgb_frames[0];
             for _ in 0..(target_t - rgb_frames.len()) {
@@ -2976,11 +3002,19 @@ impl SubprocessWorldModel {
             let clean_speed = if speed == 0.0 { 0.0 } else { speed };
             cache_desc.push_str(&format!(":sensor_speed={:016x}", clean_speed.to_bits()));
         }
-        let cache_key = LatentCache::compute_key(
+        let mark_json = model_mark.to_sidecar_json(&[])?;
+        let worker_identity = format!(
+            "{}:mark={}",
+            self.inference_identity(scope)?,
+            domain_hash_hex("frob.wm.model_mark/1", mark_json.as_bytes()),
+        );
+        let cache_key = LatentCache::compute_inference_key(
             self.config.model_weight_id.as_str(),
             &clip_digest,
             &cache_desc,
             tap_layers,
+            seed,
+            &worker_identity,
         );
         let key_hex = cache_key.to_hex();
         let dt_s = manifest
@@ -2992,9 +3026,12 @@ impl SubprocessWorldModel {
             self.cache.get_with_mark(&key_hex, tap_layers)?
             && let Some(parsed) = self.parse_cached_outputs(&key_hex, &cached_json, dt_s)
         {
-            let mark = cached_mark.unwrap_or_else(|| {
-                WmMark::join(&[model_mark, &WmMark::from_scope_and_licence(scope, None)])
-            });
+            let expected_mark =
+                WmMark::join(&[model_mark, &WmMark::from_scope_and_licence(scope, None)]);
+            let mark = match cached_mark {
+                Some(cm) => WmMark::join(&[&cm, &expected_mark]),
+                None => expected_mark,
+            };
             return Ok((
                 WorldModelOutput {
                     model_weight_id: self.config.model_weight_id.clone(),
@@ -3613,8 +3650,72 @@ fn verify_and_read_serve_outputs_inner(
         Ok(bytes)
     };
 
-    // Decode any declared stored-only `.npz` bundles through the bounded `.npz` reader.
+    let verify_declared_file_streaming = |fname: &str,
+                                          decl_sz: u64,
+                                          decl_b3: &str|
+     -> Result<(), WorldModelError> {
+        let path = scratch_dir.join(fname);
+        let meta = fs::symlink_metadata(&path).map_err(|_| WorldModelError::WorkerFault {
+            detail: format!("worker output file `{fname}` missing on disk"),
+        })?;
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!("worker output `{fname}` must be a regular file"),
+            });
+        }
+        if meta.len() != decl_sz {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "worker output `{fname}` size {} disagrees with declared {decl_sz}",
+                    meta.len()
+                ),
+            });
+        }
+        let file = fs::File::open(&path).map_err(|e| WorldModelError::WorkerFault {
+            detail: format!("failed opening worker output `{fname}`: {e}"),
+        })?;
+        let mut reader = file.take(MAX_WORKER_TAP_NPY_BYTES as u64 + 1);
+        let mut hasher = BlobHasher::new();
+        let mut buf = [0u8; 8192];
+        let mut total_read = 0u64;
+        loop {
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| WorldModelError::WorkerFault {
+                    detail: format!("failed reading worker output `{fname}`: {e}"),
+                })?;
+            if n == 0 {
+                break;
+            }
+            total_read = total_read.saturating_add(n as u64);
+            hasher.update(&buf[..n]);
+        }
+        if total_read != decl_sz {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "worker output `{fname}` read length {total_read} disagrees with declared {decl_sz}"
+                ),
+            });
+        }
+        let actual_b3 = hasher.finalize().to_hex();
+        if actual_b3 != decl_b3 {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "worker output `{fname}` BLAKE3 mismatch: declared {decl_b3}, observed {actual_b3}"
+                ),
+            });
+        }
+        Ok(())
+    };
+
+    // Verify EVERY declared output file against its on-disk regular-file status, exact byte size
+    // (enforcing `output_quota_bytes` against actual disk bytes), and BLAKE3 digest.
+    let expected_tap_names: BTreeSet<String> = tap_layers
+        .iter()
+        .map(|layer| format!("{job_id}.{}.npy", sanitize_tap_stem(layer)))
+        .collect();
     let mut npz_members: BTreeMap<String, NpyArray> = BTreeMap::new();
+    let mut verified_tap_bytes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for (fname, (decl_sz, decl_b3)) in &declared {
         if fname.ends_with(".npz") {
             let bytes = read_verified_file(fname, *decl_sz, decl_b3)?;
@@ -3627,34 +3728,32 @@ fn verify_and_read_serve_outputs_inner(
             for (k, v) in decoded {
                 npz_members.insert(k, v);
             }
+        } else if expected_tap_names.contains(fname.as_str()) {
+            let bytes = read_verified_file(fname, *decl_sz, decl_b3)?;
+            verified_tap_bytes.insert(fname.clone(), bytes);
+        } else {
+            verify_declared_file_streaming(fname, *decl_sz, decl_b3)?;
         }
     }
 
     let mut layers = BTreeMap::new();
     for layer in tap_layers {
-        let safe_stem: String = layer
-            .chars()
-            .map(|ch| {
-                if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') {
-                    ch
-                } else {
-                    '_'
-                }
-            })
-            .collect();
+        let safe_stem = sanitize_tap_stem(layer);
         let expected_name = format!("{job_id}.{safe_stem}.npy");
         let leaf_name = format!("{safe_stem}.npy");
-        if let Some((decl_sz, decl_b3)) = declared.get(&expected_name) {
-            let bytes = read_verified_file(&expected_name, *decl_sz, decl_b3)?;
-            let arr = NpyArray::decode_npy(&bytes).map_err(|e| WorldModelError::WorkerFault {
+        if let Some(bytes) = verified_tap_bytes.get(&expected_name) {
+            let arr = NpyArray::decode_npy(bytes).map_err(|e| WorldModelError::WorkerFault {
                 detail: format!("malformed worker .npy output `{expected_name}`: {e}"),
             })?;
+            validate_worker_tap_array(&arr)?;
             layers.insert(layer.clone(), arr);
         } else if let Some(arr) = npz_members
-            .remove(&expected_name)
-            .or_else(|| npz_members.remove(&leaf_name))
-            .or_else(|| npz_members.remove(layer))
+            .get(&expected_name)
+            .or_else(|| npz_members.get(&leaf_name))
+            .or_else(|| npz_members.get(layer))
+            .cloned()
         {
+            validate_worker_tap_array(&arr)?;
             layers.insert(layer.clone(), arr);
         } else {
             return Err(WorldModelError::WorkerFault {
@@ -5895,5 +5994,339 @@ sys.stdout.buffer.write(struct.pack('<I', len(payload)) + payload)
                 .refusal_code(),
             "FROB-REF-513"
         );
+    }
+
+    #[test]
+    fn infer_rgb_window_refuses_zero_frames_and_oversized_buffers_before_allocation() {
+        let root = test_root("rgb-bounds");
+        let mut backend = test_backend(&root, &root.join("unused.py"));
+
+        // Zero num_frames must refuse cleanly with FROB-REF-515.
+        backend.config.window_spec.num_frames = 0;
+        let err_zero = backend
+            .infer_rgb_window(
+                "c0",
+                &DatasetScope::Synthetic,
+                &[vec![0u8; 3]],
+                1,
+                1,
+                &[],
+                0,
+            )
+            .unwrap_err();
+        assert_eq!(err_zero.refusal_code(), "FROB-REF-515");
+
+        // Oversized RepeatFirst RGB window must refuse BEFORE allocating `Vec<f64>`.
+        backend.config.window_spec.num_frames = usize::MAX / 4;
+        backend.config.window_spec.pad_policy = PadPolicy::RepeatFirst;
+        let err_huge = backend
+            .infer_rgb_window(
+                "c0",
+                &DatasetScope::Synthetic,
+                &[vec![0u8; 12]],
+                2,
+                2,
+                &[],
+                0,
+            )
+            .unwrap_err();
+        assert!(matches!(err_huge, WorldModelError::ManifestCorrupt { .. }));
+        assert_eq!(backend.worker_invocations(), 0);
+    }
+
+    #[test]
+    fn serve_outputs_verify_all_declared_files_and_reject_non_finite_taps() {
+        let dir = test_root("serve-verify-all");
+        let valid_npy = NpyArray::new(vec![1, 2], NpyDtype::F64, vec![1.0, 2.0])
+            .unwrap()
+            .encode_npy()
+            .unwrap();
+        let good_b3 = plain_blake3_hex(&valid_npy);
+        let sz = valid_npy.len();
+        fs::write(dir.join("j2.pool.npy"), &valid_npy).unwrap();
+
+        // Rogue extra declared file with 500 bytes on disk but claiming `bytes: 1` must be refused!
+        let rogue_bytes = vec![0xABu8; 500];
+        let rogue_b3 = plain_blake3_hex(&rogue_bytes);
+        fs::write(dir.join("junk.bin"), &rogue_bytes).unwrap();
+        let lying_resp = format!(
+            r#"{{"outputs":[{{"blake3":"{good_b3}","bytes":{sz},"name":"j2.pool.npy"}},{{"blake3":"{rogue_b3}","bytes":1,"name":"junk.bin"}}],"schema":"frob.wm.ipc/1","status":"ok"}}"#
+        );
+        assert_eq!(
+            verify_and_read_serve_outputs(
+                &dir,
+                lying_resp.as_bytes(),
+                &["pool".to_owned()],
+                "j2",
+                &[],
+                sz as u64 + 16,
+            )
+            .unwrap_err()
+            .refusal_code(),
+            "FROB-REF-513"
+        );
+
+        // Non-finite NaN tap array in `--serve` mode must be refused with FROB-REF-513!
+        let nan_dir = test_root("serve-nan-tap");
+        let nan_npy = NpyArray {
+            shape: vec![1, 2],
+            dtype: NpyDtype::F64,
+            data: vec![1.0, f64::NAN],
+        }
+        .encode_npy()
+        .unwrap();
+        let nan_b3 = plain_blake3_hex(&nan_npy);
+        let nan_sz = nan_npy.len();
+        fs::write(nan_dir.join("j3.pool.npy"), &nan_npy).unwrap();
+        let nan_resp = format!(
+            r#"{{"outputs":[{{"blake3":"{nan_b3}","bytes":{nan_sz},"name":"j3.pool.npy"}}],"schema":"frob.wm.ipc/1","status":"ok"}}"#
+        );
+        assert_eq!(
+            verify_and_read_serve_outputs(
+                &nan_dir,
+                nan_resp.as_bytes(),
+                &["pool".to_owned()],
+                "j3",
+                &[],
+                1024 * 1024,
+            )
+            .unwrap_err()
+            .refusal_code(),
+            "FROB-REF-513"
+        );
+
+        // Rank-7 tap array (> 6D worker tap limit) in `--serve` mode must also be refused with FROB-REF-513!
+        let rank7_dir = test_root("serve-rank7-tap");
+        let rank7_npy = NpyArray::new(vec![1, 1, 1, 1, 1, 1, 1], NpyDtype::F64, vec![1.0])
+            .unwrap()
+            .encode_npy()
+            .unwrap();
+        let rank7_b3 = plain_blake3_hex(&rank7_npy);
+        let rank7_sz = rank7_npy.len();
+        fs::write(rank7_dir.join("j4.pool.npy"), &rank7_npy).unwrap();
+        let rank7_resp = format!(
+            r#"{{"outputs":[{{"blake3":"{rank7_b3}","bytes":{rank7_sz},"name":"j4.pool.npy"}}],"schema":"frob.wm.ipc/1","status":"ok"}}"#
+        );
+        assert_eq!(
+            verify_and_read_serve_outputs(
+                &rank7_dir,
+                rank7_resp.as_bytes(),
+                &["pool".to_owned()],
+                "j4",
+                &[],
+                1024 * 1024,
+            )
+            .unwrap_err()
+            .refusal_code(),
+            "FROB-REF-513"
+        );
+    }
+
+    #[test]
+    fn raw_npy_cache_separates_seed_scope_worker_and_model_mark() {
+        let root = test_root("raw-npy-cache-identity");
+        let stub = root.join("stub_serve.py");
+        let script = r#"import json, struct, sys
+
+def read_f():
+    hdr = sys.stdin.buffer.read(4)
+    if len(hdr) < 4:
+        return None
+    n = struct.unpack("<I", hdr)[0]
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+def write_f(obj):
+    b = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    sys.stdout.buffer.write(struct.pack("<I", len(b)) + b)
+    sys.stdout.buffer.flush()
+
+while True:
+    req = read_f()
+    if req is None:
+        break
+    job = req["job"]
+    if job == "describe":
+        write_f({
+            "schema": "frob.wm.ipc/1",
+            "status": "ok",
+            "latent_dim": 4,
+            "input": {"num_frames": 2, "fps_num": 8, "fps_den": 1, "frame_stride": 1, "width": 4, "height": 4, "resize": "native"},
+            "heads": [{"name": "speed_mps", "kind": "scalar", "output_shape": [1], "unit": "m/s", "frame": "ego"}],
+            "decoder": {"has_video_decoder": False},
+            "taps": {"read": ["encoder.layer.0"], "write": []},
+            "licence": {"license_id": "Apache-2.0"},
+            "worker": {"supports_random_init": False},
+            "outputs": [],
+        })
+    elif job == "infer":
+        write_f({
+            "schema": "frob.wm.ipc/1",
+            "job_id": req["job_id"],
+            "status": "ok",
+            "speed_mps": float(req["seed"]) + 0.5,
+            "collision_risk": 0.1,
+            "outputs": [],
+        })
+    elif job == "shutdown":
+        write_f({"schema": "frob.wm.ipc/1", "status": "ok", "outputs": []})
+        break
+"#;
+        fs::write(&stub, script).unwrap();
+        let man_toml = concat!(
+            "schema = \"frob.wm.manifest/1\"\n",
+            "model_id = \"test-raw-cache\"\n",
+            "model_version = \"1.0.0\"\n",
+            "model_weight_id = \"1111111111111111111111111111111111111111111111111111111111111111\"\n",
+            "latent_dim = 4\n",
+            "[input]\n",
+            "num_frames = 2\n",
+            "fps_num = 8\n",
+            "fps_den = 1\n",
+            "frame_stride = 1\n",
+            "width = 4\n",
+            "height = 4\n",
+            "resize = \"native\"\n",
+            "[[head]]\n",
+            "name = \"speed_mps\"\n",
+            "kind = \"scalar\"\n",
+            "output_shape = [1]\n",
+            "unit = \"m/s\"\n",
+            "frame = \"ego\"\n",
+            "[decoder]\n",
+            "has_video_decoder = false\n",
+            "[taps]\n",
+            "read = [\"encoder.layer.0\"]\n",
+            "write = []\n",
+            "[licence]\n",
+            "license_id = \"Apache-2.0\"\n",
+            "[worker]\n",
+            "supports_random_init = false\n",
+            "[authorization]\n",
+            "execution_authorized = false\n",
+            "hardware_safety_signoff = false\n",
+            "sim_to_real_certified = false\n",
+            "[source]\n",
+            "\"latent_dim\" = \"test\"\n",
+            "\"input.num_frames\" = \"test\"\n",
+            "\"input.fps_num\" = \"test\"\n",
+            "\"input.fps_den\" = \"test\"\n",
+            "\"input.frame_stride\" = \"test\"\n",
+            "\"input.width\" = \"test\"\n",
+            "\"input.height\" = \"test\"\n",
+            "\"input.resize\" = \"test\"\n",
+            "\"head.speed_mps\" = \"test\"\n",
+            "\"decoder.has_video_decoder\" = \"test\"\n",
+            "\"taps.read\" = \"test\"\n",
+            "\"taps.write\" = \"test\"\n",
+            "\"licence.license_id\" = \"test\"\n",
+            "\"worker.supports_random_init\" = \"test\"\n",
+        );
+        let manifest =
+            crate::license::parse_world_model_manifest_toml(man_toml.as_bytes()).unwrap();
+        let frames_npy = NpyArray::new(vec![2, 4], NpyDtype::F64, vec![0.5; 8])
+            .unwrap()
+            .encode_npy()
+            .unwrap();
+        let spec = FrameWindowSpec {
+            num_frames: 2,
+            fps_num: 8,
+            fps_den: 1,
+            width: 4,
+            height: 4,
+            pad_policy: PadPolicy::RefuseShort,
+        };
+        let cfg = SubprocessWorkerConfig {
+            program: "python3".to_owned(),
+            args: vec![stub.to_string_lossy().into_owned(), "--serve".to_owned()],
+            model_weight_id: WeightId::from_hex_str(&"1".repeat(64)).unwrap(),
+            window_spec: spec,
+            scratch_dir: root.join("scratch"),
+            watchdog_timeout_ms: 5_000,
+            verify_d2_tolerance: None,
+        };
+        let wm = SubprocessWorldModel::new(cfg, root.join("cache")).unwrap();
+        let mark_open = WmMark::default();
+        let mut mark_nc = WmMark::default();
+        mark_nc.licences.insert("CC-BY-NC-4.0".to_owned());
+
+        let (out_s1, _, _) = wm
+            .infer_raw_npy_window(
+                &manifest,
+                &mark_open,
+                "c0",
+                &DatasetScope::Synthetic,
+                &frames_npy,
+                &[],
+                1,
+                true,
+            )
+            .unwrap();
+        let (out_s2, _, _) = wm
+            .infer_raw_npy_window(
+                &manifest,
+                &mark_open,
+                "c0",
+                &DatasetScope::Synthetic,
+                &frames_npy,
+                &[],
+                2,
+                true,
+            )
+            .unwrap();
+        assert!(!out_s1.cache_hit && !out_s2.cache_hit);
+        assert_ne!(out_s1.latent_cache_key_hex, out_s2.latent_cache_key_hex);
+        assert!((out_s1.speed_mps.unwrap() - 1.5).abs() < 1e-9);
+        assert!((out_s2.speed_mps.unwrap() - 2.5).abs() < 1e-9);
+
+        // Distinct DatasetScope must not hit the Synthetic entry or lose private namespace mark.
+        let (out_priv, _, _) = wm
+            .infer_raw_npy_window(
+                &manifest,
+                &mark_open,
+                "c0",
+                &DatasetScope::Private("cust".to_owned()),
+                &frames_npy,
+                &[],
+                1,
+                true,
+            )
+            .unwrap();
+        assert!(!out_priv.cache_hit);
+        assert_ne!(out_s1.latent_cache_key_hex, out_priv.latent_cache_key_hex);
+        assert!(out_priv.mark.is_private());
+
+        // Distinct model_mark must not hit the unmarked entry or strip its licence taint.
+        let (out_nc, _, _) = wm
+            .infer_raw_npy_window(
+                &manifest,
+                &mark_nc,
+                "c0",
+                &DatasetScope::Synthetic,
+                &frames_npy,
+                &[],
+                1,
+                true,
+            )
+            .unwrap();
+        assert!(!out_nc.cache_hit);
+        assert_ne!(out_s1.latent_cache_key_hex, out_nc.latent_cache_key_hex);
+        assert!(out_nc.mark.licences.contains("CC-BY-NC-4.0"));
+
+        // Exact repeat with same seed/scope/model_mark must hit cache and preserve mark.
+        let (out_nc_hit, _, _) = wm
+            .infer_raw_npy_window(
+                &manifest,
+                &mark_nc,
+                "c0",
+                &DatasetScope::Synthetic,
+                &frames_npy,
+                &[],
+                1,
+                true,
+            )
+            .unwrap();
+        assert!(out_nc_hit.cache_hit);
+        assert!(out_nc_hit.mark.licences.contains("CC-BY-NC-4.0"));
+        wm.shutdown();
     }
 }

@@ -754,6 +754,90 @@ fn unsafe_fn_in_safe_api_fails() {
         assert!(findings.iter().all(|f| f.rule == RULE_CAPSULE_UNSAFE_IN_API));
         assert!(findings.iter().all(|f| f.message.contains("raw pointer")));
     }
+
+    // Case C: `->` inside generic bounds / impl headers and `where ... for<'a>` HRTBs must not
+    // truncate angle-bracket scanning or misidentify the impl target type.
+    {
+        let root = create_clean_synthetic_tree("safe-api-arrows-in-generics-and-impl");
+        let cap_src = "pub struct DriverHandle<T>(core::marker::PhantomData<T>);\n\
+                       impl DriverHandle<fn() -> i32> {\n\
+                           pub unsafe fn bad(&self) -> *mut u8 {\n\
+                               unsafe { core::ptr::null_mut() }\n\
+                           }\n\
+                       }\n\
+                       impl<F> DriverHandle<F> where F: for<'a> Fn(&'a u8) -> i32 {\n\
+                           pub fn hrtb_leak(&self) -> *const u8 {\n\
+                               unsafe { core::ptr::null() }\n\
+                           }\n\
+                       }\n\
+                       pub fn generic_leak<F: Fn() -> i32>(_f: F) -> *mut u8 {\n\
+                           unsafe { core::ptr::null_mut() }\n\
+                       }\n\
+                       pub fn safe_generic<F: Fn() -> i32>(f: F) -> i32 {\n\
+                           let _ = unsafe { 0u8 };\n\
+                           f()\n\
+                       }\n";
+        let line_count = count_lines_exact(cap_src);
+        write_file(
+            &root.join("spark/frob-spark-cuda/src/capsule/driver_load.rs"),
+            cap_src,
+        );
+        write_file(
+            &root.join("spark/frob-spark-cuda/src/capsule/driver_load.SAFETY.md"),
+            full_safety_doc(),
+        );
+        write_file(
+            &root.join("registries/capsules.toml"),
+            &format!(
+                "schema = \"frob.capsules/1\"\n\
+                 \n\
+                 [[capsule]]\n\
+                 id = \"cuda.driver-load\"\n\
+                 workspace = \"spark-cuda\"\n\
+                 path = \"spark/frob-spark-cuda/src/capsule/driver_load.rs\"\n\
+                 safe_api = [\"DriverHandle::bad\", \"DriverHandle::hrtb_leak\", \"generic_leak\", \"safe_generic\"]\n\
+                 lines = {line_count}\n\
+                 unsafe_blocks = 5\n\
+                 safety_doc = \"spark/frob-spark-cuda/src/capsule/driver_load.SAFETY.md\"\n\
+                 reason = \"arrow tokens inside generics and impl headers\"\n"
+            ),
+        );
+        let findings = run_check(&root);
+        assert_eq!(
+            findings.len(),
+            4,
+            "expected 4 findings (bad unsafe + bad raw ptr + hrtb_leak raw ptr + generic_leak raw ptr), got: {findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .all(|f| f.rule == RULE_CAPSULE_UNSAFE_IN_API)
+        );
+        assert!(
+            findings.iter().any(|f| {
+                f.message.contains("DriverHandle::bad") && f.message.contains("unsafe fn")
+            }),
+            "expected unsafe fn finding for DriverHandle::bad: {findings:?}"
+        );
+        assert!(
+            findings.iter().any(|f| {
+                f.message.contains("DriverHandle::bad") && f.message.contains("raw pointer")
+            }),
+            "expected raw pointer finding for DriverHandle::bad: {findings:?}"
+        );
+        assert!(
+            findings.iter().any(|f| {
+                f.message.contains("DriverHandle::hrtb_leak") && f.message.contains("raw pointer")
+            }),
+            "expected raw pointer finding for DriverHandle::hrtb_leak: {findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.message.contains("generic_leak") && f.message.contains("raw pointer")),
+            "expected raw pointer finding for generic_leak: {findings:?}"
+        );
+    }
 }
 
 // ============================================================================

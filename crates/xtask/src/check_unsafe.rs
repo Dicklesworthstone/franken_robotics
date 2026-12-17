@@ -1652,6 +1652,14 @@ fn classify_fn_scope(scopes: &[BraceScope]) -> (bool, Option<String>, bool) {
     }
 }
 
+fn is_arrow_gt(tokens: &[Token], idx: usize) -> bool {
+    idx > 0
+        && matches!(
+            tokens[idx - 1].kind,
+            TokenKind::Punct('-') | TokenKind::Punct('=')
+        )
+}
+
 fn parse_impl_target_type(tokens: &[Token], start: usize) -> Option<(String, usize)> {
     let mut i = start;
     // Skip optional generics `impl<...>`
@@ -1663,39 +1671,57 @@ fn parse_impl_target_type(tokens: &[Token], start: usize) -> Option<(String, usi
     let mut depth_angle = 0usize;
     let mut depth_paren = 0usize;
     let mut depth_bracket = 0usize;
+    let mut depth_brace = 0usize;
     let mut for_idx: Option<usize> = None;
     let mut end_type_idx: Option<usize> = None;
     let mut brace_idx: Option<usize> = None;
 
     let mut j = i;
     while j < tokens.len() {
+        let top_level =
+            depth_angle == 0 && depth_paren == 0 && depth_bracket == 0 && depth_brace == 0;
         match &tokens[j].kind {
-            TokenKind::Punct('<') => depth_angle += 1,
-            TokenKind::Punct('>') => depth_angle = depth_angle.saturating_sub(1),
             TokenKind::Punct('(') => depth_paren += 1,
             TokenKind::Punct(')') => depth_paren = depth_paren.saturating_sub(1),
             TokenKind::Punct('[') => depth_bracket += 1,
             TokenKind::Punct(']') => depth_bracket = depth_bracket.saturating_sub(1),
-            TokenKind::Ident(w)
-                if w == "for" && depth_angle == 0 && depth_paren == 0 && depth_bracket == 0 =>
-            {
-                for_idx = Some(j);
-            }
-            TokenKind::Ident(w)
-                if w == "where" && depth_angle == 0 && depth_paren == 0 && depth_bracket == 0 =>
-            {
-                if end_type_idx.is_none() {
-                    end_type_idx = Some(j);
-                }
-            }
-            TokenKind::Punct('{') if depth_angle == 0 && depth_paren == 0 && depth_bracket == 0 => {
+            TokenKind::Punct('{') if top_level => {
                 if end_type_idx.is_none() {
                     end_type_idx = Some(j);
                 }
                 brace_idx = Some(j);
                 break;
             }
-            TokenKind::Punct(';') if depth_angle == 0 && depth_paren == 0 && depth_bracket == 0 => {
+            TokenKind::Punct('{') => depth_brace += 1,
+            TokenKind::Punct('}') => depth_brace = depth_brace.saturating_sub(1),
+            TokenKind::Punct('<') if depth_paren == 0 && depth_bracket == 0 && depth_brace == 0 => {
+                depth_angle += 1;
+            }
+            TokenKind::Punct('>')
+                if depth_paren == 0
+                    && depth_bracket == 0
+                    && depth_brace == 0
+                    && !is_arrow_gt(tokens, j) =>
+            {
+                depth_angle = depth_angle.saturating_sub(1);
+            }
+            TokenKind::Ident(w)
+                if w == "for"
+                    && top_level
+                    && end_type_idx.is_none()
+                    && !matches!(
+                        tokens.get(j + 1).map(|t| &t.kind),
+                        Some(TokenKind::Punct('<'))
+                    ) =>
+            {
+                for_idx = Some(j);
+            }
+            TokenKind::Ident(w) if w == "where" && top_level => {
+                if end_type_idx.is_none() {
+                    end_type_idx = Some(j);
+                }
+            }
+            TokenKind::Punct(';') if top_level => {
                 return None;
             }
             _ => {}
@@ -1712,12 +1738,32 @@ fn parse_impl_target_type(tokens: &[Token], start: usize) -> Option<(String, usi
 
     // Extract the primary type identifier outside generic `<...>`.
     let mut angle = 0usize;
+    let mut paren = 0usize;
+    let mut bracket = 0usize;
+    let mut brace_depth = 0usize;
     let mut last_ident: Option<String> = None;
-    for tok in type_slice {
+    for (idx, tok) in type_slice.iter().enumerate() {
         match &tok.kind {
-            TokenKind::Punct('<') => angle += 1,
-            TokenKind::Punct('>') => angle = angle.saturating_sub(1),
-            TokenKind::Ident(id) if angle == 0 => {
+            TokenKind::Punct('(') => paren += 1,
+            TokenKind::Punct(')') => paren = paren.saturating_sub(1),
+            TokenKind::Punct('[') => bracket += 1,
+            TokenKind::Punct(']') => bracket = bracket.saturating_sub(1),
+            TokenKind::Punct('{') => brace_depth += 1,
+            TokenKind::Punct('}') => brace_depth = brace_depth.saturating_sub(1),
+            TokenKind::Punct('<') if paren == 0 && bracket == 0 && brace_depth == 0 => {
+                angle += 1;
+            }
+            TokenKind::Punct('>')
+                if paren == 0
+                    && bracket == 0
+                    && brace_depth == 0
+                    && !is_arrow_gt(type_slice, idx) =>
+            {
+                angle = angle.saturating_sub(1);
+            }
+            TokenKind::Ident(id)
+                if angle == 0 && paren == 0 && bracket == 0 && brace_depth == 0 =>
+            {
                 last_ident = Some(id.clone());
             }
             _ => {}
@@ -1772,23 +1818,33 @@ fn inspect_fn_return_type(tokens: &[Token], start: usize) -> (bool, usize) {
     let mut depth_angle = 0usize;
     let mut depth_paren = 0usize;
     let mut depth_bracket = 0usize;
+    let mut depth_brace = 0usize;
 
     while i < tokens.len() {
+        let top_level =
+            depth_angle == 0 && depth_paren == 0 && depth_bracket == 0 && depth_brace == 0;
         match &tokens[i].kind {
-            TokenKind::Punct('<') => depth_angle += 1,
-            TokenKind::Punct('>') => depth_angle = depth_angle.saturating_sub(1),
             TokenKind::Punct('(') => depth_paren += 1,
             TokenKind::Punct(')') => depth_paren = depth_paren.saturating_sub(1),
             TokenKind::Punct('[') => depth_bracket += 1,
             TokenKind::Punct(']') => depth_bracket = depth_bracket.saturating_sub(1),
-            TokenKind::Punct('{') | TokenKind::Punct(';')
-                if depth_angle == 0 && depth_paren == 0 && depth_bracket == 0 =>
-            {
+            TokenKind::Punct('{') | TokenKind::Punct(';') if top_level => {
                 break;
             }
-            TokenKind::Ident(w)
-                if w == "where" && depth_angle == 0 && depth_paren == 0 && depth_bracket == 0 =>
+            TokenKind::Punct('{') => depth_brace += 1,
+            TokenKind::Punct('}') => depth_brace = depth_brace.saturating_sub(1),
+            TokenKind::Punct('<') if depth_paren == 0 && depth_bracket == 0 && depth_brace == 0 => {
+                depth_angle += 1;
+            }
+            TokenKind::Punct('>')
+                if depth_paren == 0
+                    && depth_bracket == 0
+                    && depth_brace == 0
+                    && !is_arrow_gt(tokens, i) =>
             {
+                depth_angle = depth_angle.saturating_sub(1);
+            }
+            TokenKind::Ident(w) if w == "where" && top_level => {
                 break;
             }
             _ => {}
@@ -1807,11 +1863,27 @@ fn inspect_fn_return_type(tokens: &[Token], start: usize) -> (bool, usize) {
 
 fn skip_angle_brackets(tokens: &[Token], start: usize) -> usize {
     let mut depth = 0usize;
+    let mut depth_paren = 0usize;
+    let mut depth_bracket = 0usize;
+    let mut depth_brace = 0usize;
     let mut i = start;
     while i < tokens.len() {
         match tokens[i].kind {
-            TokenKind::Punct('<') => depth += 1,
-            TokenKind::Punct('>') => {
+            TokenKind::Punct('(') => depth_paren += 1,
+            TokenKind::Punct(')') => depth_paren = depth_paren.saturating_sub(1),
+            TokenKind::Punct('[') => depth_bracket += 1,
+            TokenKind::Punct(']') => depth_bracket = depth_bracket.saturating_sub(1),
+            TokenKind::Punct('{') => depth_brace += 1,
+            TokenKind::Punct('}') => depth_brace = depth_brace.saturating_sub(1),
+            TokenKind::Punct('<') if depth_paren == 0 && depth_bracket == 0 && depth_brace == 0 => {
+                depth += 1;
+            }
+            TokenKind::Punct('>')
+                if depth_paren == 0
+                    && depth_bracket == 0
+                    && depth_brace == 0
+                    && !is_arrow_gt(tokens, i) =>
+            {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
                     return i + 1;

@@ -1199,6 +1199,13 @@ pub fn paired_group_bootstrap_delta_r2(
     let mut best_baseline_r2 = f64::NEG_INFINITY;
     for (bname, bpred) in baseline_preds {
         let r2 = r2_from_slice(y_true, bpred);
+        if !r2.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: format!(
+                    "paired bootstrap baseline `{bname}` R^2 overflowed finite floating-point range"
+                ),
+            });
+        }
         if r2 > best_baseline_r2 {
             best_baseline_r2 = r2;
             best_baseline_name = bname.clone();
@@ -1245,6 +1252,13 @@ pub fn paired_group_bootstrap_delta_r2(
                 rb.push(bv[i]);
             }
             let r2 = r2_from_slice(&ry, &rb);
+            if !r2.is_finite() {
+                return Err(WorldModelError::ProbeInput {
+                    detail:
+                        "paired bootstrap baseline draw R^2 overflowed finite floating-point range"
+                            .to_owned(),
+                });
+            }
             if r2 > max_b_r2 {
                 max_b_r2 = r2;
             }
@@ -1360,10 +1374,19 @@ pub fn select_validation_layer_and_simultaneous_ci(
     let m = groups.len();
     let base_vecs: Vec<&[f64]> = test_baseline_preds.values().map(Vec::as_slice).collect();
 
-    let best_base_point = base_vecs
-        .iter()
-        .map(|b| r2_from_slice(test_y_true, b))
-        .fold(f64::NEG_INFINITY, f64::max);
+    let mut best_base_point = f64::NEG_INFINITY;
+    for b in &base_vecs {
+        let r2 = r2_from_slice(test_y_true, b);
+        if !r2.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: "layer selection baseline R^2 overflowed finite floating-point range"
+                    .to_owned(),
+            });
+        }
+        if r2 > best_base_point {
+            best_base_point = r2;
+        }
+    }
     let test_r2_point: Vec<f64> = test_preds_by_layer
         .iter()
         .map(|p| r2_from_slice(test_y_true, p))
@@ -1399,6 +1422,12 @@ pub fn select_validation_layer_and_simultaneous_ci(
                 rp.push(bv[i]);
             }
             let r2 = r2_from_slice(&ry, &rp);
+            if !r2.is_finite() {
+                return Err(WorldModelError::ProbeInput {
+                    detail: "layer selection baseline bootstrap draw R^2 overflowed finite range"
+                        .to_owned(),
+                });
+            }
             if r2 > max_b {
                 max_b = r2;
             }
@@ -1574,12 +1603,24 @@ pub fn evaluate_temporal_metamorphic(
         sxx += (x - mx) * (x - mx);
         sxy += (x - mx) * (y - my);
     }
+    if !(mx.is_finite() && my.is_finite() && sxx.is_finite() && sxy.is_finite()) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "temporal metamorphic calibration overflowed finite floating-point range"
+                .to_owned(),
+        });
+    }
     let (cal_a, cal_b) = if sxx > 1e-12 {
         let b = sxy / sxx;
         (my - b * mx, b)
     } else {
         (0.0, 1.0)
     };
+    if !(cal_a.is_finite() && cal_b.is_finite()) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "temporal metamorphic calibration coefficients overflowed finite range"
+                .to_owned(),
+        });
+    }
 
     let mut ratios = Vec::new();
     for i in 0..nt {
@@ -1587,8 +1628,11 @@ pub fn evaluate_temporal_metamorphic(
         if v > value_floor && 2.0 * v <= train_abs_max {
             let t1 = cal_a + cal_b * test_pred_w1[i];
             let t2 = cal_a + cal_b * test_pred_w2[i];
-            if t1.abs() > 1e-9 && t2.is_finite() {
-                ratios.push(t2 / t1);
+            if t1.is_finite() && t1.abs() > 1e-9 && t2.is_finite() {
+                let ratio = t2 / t1;
+                if ratio.is_finite() {
+                    ratios.push(ratio);
+                }
             }
         }
     }
@@ -1610,6 +1654,16 @@ pub fn evaluate_temporal_metamorphic(
     } else {
         0.0
     };
+    if !(rho_stride.is_finite()
+        && r2_w1.is_finite()
+        && r2_w_sh.is_finite()
+        && shuffle_drop.is_finite())
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "temporal metamorphic metrics overflowed finite floating-point range"
+                .to_owned(),
+        });
+    }
 
     let reading = if r2_w1 > 1e-12
         && rho_stride >= stride_band.0
@@ -3086,6 +3140,59 @@ mod tests {
             rep_huge.held_out_r2.is_finite() && rep_huge.held_out_r2 > 0.99,
             "r2={}",
             rep_huge.held_out_r2
+        );
+    }
+
+    #[test]
+    fn bootstrap_and_temporal_metamorphic_reject_non_finite_baseline_or_calibration() {
+        // One finite baseline + one overflowing baseline (`1e200`) must return Err, not
+        // silently drop the NaN baseline during `r2 > best_baseline_r2` / `f64::max`.
+        let mut mixed_base = BTreeMap::new();
+        mixed_base.insert("a_good".to_owned(), vec![1.0, 2.0, 3.0, 4.0]);
+        mixed_base.insert("b_overflow".to_owned(), vec![1e200, -1e200, 1e200, -1e200]);
+        let groups = vec![
+            "g0".to_owned(),
+            "g1".to_owned(),
+            "g2".to_owned(),
+            "g3".to_owned(),
+        ];
+        let y_true = vec![1.0, 2.0, 3.0, 4.0];
+        let layer_pred = vec![1.0, 2.0, 3.0, 4.0];
+        assert!(
+            paired_group_bootstrap_delta_r2(&groups, &y_true, &layer_pred, &mixed_base, 16, 1)
+                .is_err(),
+            "overflowing baseline must not be silently ignored alongside a finite baseline"
+        );
+        assert!(
+            select_validation_layer_and_simultaneous_ci(
+                &["l0".to_owned()],
+                &[0.9],
+                &groups,
+                &y_true,
+                &[layer_pred],
+                &mixed_base,
+                16,
+                1,
+            )
+            .is_err(),
+            "layer selection must not silently ignore an overflowing baseline"
+        );
+
+        // Overflowing validation calibration (`1e200`) must return Err, not NaN calibration_b.
+        assert!(
+            evaluate_temporal_metamorphic(
+                &[5.0, 10.0],
+                &[1e200, -1e200],
+                &[5.0, 10.0],
+                &[5.0, 10.0],
+                &[10.0, 20.0],
+                &[7.5, 7.5],
+                1.0,
+                30.0,
+                (1.5, 2.5),
+                0.3,
+            )
+            .is_err()
         );
     }
 }

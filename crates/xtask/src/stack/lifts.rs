@@ -225,9 +225,23 @@ fn is_valid_iso_date(s: &str) -> bool {
     if !(year_ok && month_ok && day_ok) {
         return false;
     }
+    let year: u32 = s[0..4].parse().unwrap_or(0);
     let month: u32 = s[5..7].parse().unwrap_or(0);
     let day: u32 = s[8..10].parse().unwrap_or(0);
-    (1..=12).contains(&month) && (1..=31).contains(&day)
+    let leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+        _ => return false,
+    };
+    (1..=max_day).contains(&day)
 }
 
 /// Validate that `path` is strictly repository-relative: never absolute (`/`),
@@ -585,21 +599,81 @@ fn is_dependency_section_header(trimmed: &str) -> bool {
                 || header.contains(".build-dependencies.")))
 }
 
-fn normalize_manifest_dep_line(line: &str) -> String {
+fn split_dotted_dep_line(line: &str) -> Option<(&str, String)> {
     let trimmed = line.trim();
-    // Normalize `dep.workspace = true` (valid Cargo TOML dotted key outside the
-    // strict registry subset) into an inline table accepted by `registry::toml`.
-    if let Some((lhs, rhs)) = trimmed.split_once('=') {
-        let lhs_t = lhs.trim();
-        if let Some((dep, sub)) = lhs_t.split_once('.')
-            && !dep.contains('"')
-            && !dep.contains('\'')
-            && !sub.contains('.')
-        {
-            return format!("{dep} = {{ {sub} = {} }}", rhs.trim());
+    // Match `dep.subkey = value` (valid Cargo TOML dotted keys outside the strict registry subset).
+    let (lhs, rhs) = trimmed.split_once('=')?;
+    let lhs_t = lhs.trim();
+    let (dep, sub) = lhs_t.split_once('.')?;
+    let dep = dep.trim();
+    let sub = sub.trim();
+    if dep.is_empty()
+        || sub.is_empty()
+        || dep.contains('"')
+        || dep.contains('\'')
+        || sub.contains('.')
+    {
+        return None;
+    }
+    Some((dep, format!("{sub} = {}", rhs.trim())))
+}
+
+fn update_toml_nesting(line: &str, bracket_depth: &mut usize, brace_depth: &mut usize) {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    let (mut in_double, mut in_single, mut escaped) = (false, false, false);
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+        } else {
+            match b {
+                b'"' => in_double = true,
+                b'\'' => in_single = true,
+                b'[' => *bracket_depth += 1,
+                b']' => *bracket_depth = bracket_depth.saturating_sub(1),
+                b'{' => *brace_depth += 1,
+                b'}' => *brace_depth = brace_depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+}
+
+fn flush_dotted_deps(
+    filtered: &mut String,
+    section_inner: &Option<String>,
+    dotted_entries: &mut BTreeMap<String, Vec<String>>,
+) {
+    if dotted_entries.is_empty() {
+        return;
+    }
+    let Some(section) = section_inner.as_deref() else {
+        dotted_entries.clear();
+        return;
+    };
+    for (dep, lines) in std::mem::take(dotted_entries) {
+        filtered.push('[');
+        filtered.push_str(section);
+        filtered.push('.');
+        filtered.push_str(&dep);
+        filtered.push_str("]\n");
+        for l in lines {
+            filtered.push_str(&l);
+            filtered.push('\n');
         }
     }
-    line.to_owned()
 }
 
 fn normalize_manifest_header(line: &str) -> String {
@@ -620,7 +694,13 @@ fn normalize_manifest_header(line: &str) -> String {
 fn parse_manifest_dependencies(manifest_text: &str) -> Result<Table, LiftError> {
     let mut filtered = String::new();
     let mut in_dep_section = false;
+    let mut current_dep_section_inner: Option<String> = None;
+    let mut dotted_entries: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut active_dotted_dep: Option<String> = None;
     let mut multiline = MultilineState::None;
+    let mut bracket_depth: usize = 0;
+    let mut brace_depth: usize = 0;
+
     for raw_line in manifest_text.lines() {
         let Some(line) = strip_toml_line(raw_line, &mut multiline) else {
             continue;
@@ -629,19 +709,64 @@ fn parse_manifest_dependencies(manifest_text: &str) -> Result<Table, LiftError> 
         if trimmed.is_empty() {
             continue;
         }
-        if trimmed.starts_with('[') {
+        if bracket_depth == 0 && brace_depth == 0 && trimmed.starts_with('[') {
+            flush_dotted_deps(
+                &mut filtered,
+                &current_dep_section_inner,
+                &mut dotted_entries,
+            );
+            active_dotted_dep = None;
             in_dep_section = is_dependency_section_header(trimmed);
             if in_dep_section || trimmed == "[workspace]" {
-                filtered.push_str(&normalize_manifest_header(trimmed));
+                let norm = normalize_manifest_header(trimmed);
+                current_dep_section_inner = if in_dep_section {
+                    norm.strip_prefix('[')
+                        .and_then(|s| s.strip_suffix(']'))
+                        .map(|s| s.trim().to_owned())
+                } else {
+                    None
+                };
+                filtered.push_str(&norm);
                 filtered.push('\n');
+            } else {
+                current_dep_section_inner = None;
             }
             continue;
         }
+        let was_nested = bracket_depth > 0 || brace_depth > 0;
         if in_dep_section {
-            filtered.push_str(&normalize_manifest_dep_line(line));
-            filtered.push('\n');
+            if was_nested {
+                if let Some(dep) = active_dotted_dep.as_ref() {
+                    dotted_entries
+                        .entry(dep.clone())
+                        .or_default()
+                        .push(line.to_owned());
+                } else {
+                    filtered.push_str(line);
+                    filtered.push('\n');
+                }
+            } else if let Some((dep, sub_line)) = split_dotted_dep_line(line) {
+                dotted_entries
+                    .entry(dep.to_owned())
+                    .or_default()
+                    .push(sub_line);
+                active_dotted_dep = Some(dep.to_owned());
+            } else {
+                active_dotted_dep = None;
+                filtered.push_str(line);
+                filtered.push('\n');
+            }
+        }
+        update_toml_nesting(line, &mut bracket_depth, &mut brace_depth);
+        if bracket_depth == 0 && brace_depth == 0 {
+            active_dotted_dep = None;
         }
     }
+    flush_dotted_deps(
+        &mut filtered,
+        &current_dep_section_inner,
+        &mut dotted_entries,
+    );
     toml::parse(filtered.as_bytes()).map_err(|e| LiftError::new("Cargo.toml", e.to_string()))
 }
 
@@ -1737,5 +1862,55 @@ confined_to = ["frob-chronicle"]
         let findings_ba = validate(&dir_ba).expect("validate ba");
         assert_eq!(findings_ab.len(), 2);
         assert_eq!(findings_ab, findings_ba);
+    }
+
+    #[test]
+    fn iso_date_rejects_impossible_calendar_dates_and_manifest_handles_dotted_and_multiline_deps() {
+        assert!(is_valid_iso_date("2024-02-29"));
+        assert!(is_valid_iso_date("2000-02-29"));
+        assert!(is_valid_iso_date("2026-02-28"));
+        assert!(!is_valid_iso_date("2026-02-29"));
+        assert!(!is_valid_iso_date("1900-02-29"));
+        assert!(!is_valid_iso_date("2026-02-31"));
+        assert!(!is_valid_iso_date("2026-04-31"));
+
+        // Multiple dotted keys for the same dependency + multiline nested array must parse cleanly
+        // without corrupting table state or dropping keys after a `[...]` array element line.
+        let manifest = r#"
+[package]
+name = "frob-dyn"
+
+[dependencies]
+sql.workspace = true
+sql.features = [
+  "a",
+  "b",
+]
+other = "1.0"
+
+[dependencies.fs-ga]
+features = [
+  "f1",
+  ["nested-like-bracket"],
+]
+path = "../../../frankensim/crates/fs-ga"
+"#;
+        let parsed = parse_manifest_dependencies(manifest).expect("manifest parses");
+        let deps = parsed
+            .get("dependencies")
+            .and_then(Value::as_table)
+            .unwrap();
+        let sql = deps.get("sql").and_then(Value::as_table).unwrap();
+        assert_eq!(sql.get("workspace").and_then(Value::as_bool), Some(true));
+        assert_eq!(
+            sql.get("features").and_then(Value::as_array).unwrap().len(),
+            2
+        );
+        assert!(deps.get("other").is_some());
+        let fs_ga = deps.get("fs-ga").and_then(Value::as_table).unwrap();
+        assert_eq!(
+            fs_ga.get("path").and_then(Value::as_str),
+            Some("../../../frankensim/crates/fs-ga")
+        );
     }
 }

@@ -1584,18 +1584,28 @@ fn load_known_bead_keys(repo_root: &Path) -> Result<Option<BTreeSet<String>>, Ch
         if n == 0 {
             break;
         }
-        // Fast path: check prefix first (`"title":"[<KEY>]` lives in the opening ~200 bytes).
+        // Fast path: check prefix first (`"id"` and `"title":"[<KEY>]` usually live in the
+        // opening ~320 bytes), and scan the full line for any field not yet found (in real
+        // `.beads/issues.jsonl` lines `"external_ref"` follows `"description"` past byte 320).
         let prefix_len = buf.len().min(320);
         let prefix = std::str::from_utf8(&buf[..prefix_len]).unwrap_or("");
-        let mut found_key = extract_bracket_key(prefix, &mut keys);
-        found_key |= extract_json_str_field(prefix, "\"external_ref\":\"", &mut keys);
-        let _ = extract_json_str_field(prefix, "\"id\":\"", &mut keys);
+        let found_bracket = extract_bracket_key(prefix, &mut keys);
+        let found_ext = extract_json_str_field(prefix, "\"external_ref\":\"", &mut keys);
+        let found_id = extract_json_str_field(prefix, "\"id\":\"", &mut keys);
 
-        // Fallback for synthetic/reordered JSONL lines where title/external_ref is later.
-        if !found_key && let Ok(full) = std::str::from_utf8(&buf) {
-            extract_bracket_key(full, &mut keys);
-            extract_json_str_field(full, "\"external_ref\":\"", &mut keys);
-            extract_json_str_field(full, "\"id\":\"", &mut keys);
+        if buf.len() > prefix_len
+            && (!found_bracket || !found_ext || !found_id)
+            && let Ok(full) = std::str::from_utf8(&buf)
+        {
+            if !found_bracket {
+                extract_bracket_key(full, &mut keys);
+            }
+            if !found_ext {
+                extract_json_str_field(full, "\"external_ref\":\"", &mut keys);
+            }
+            if !found_id {
+                extract_json_str_field(full, "\"id\":\"", &mut keys);
+            }
         }
     }
 
@@ -3166,5 +3176,33 @@ fn rel_display(canon_repo: &Path, path: &Path) -> String {
         normalize_rel_path(rel)
     } else {
         normalize_rel_path(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_known_bead_keys_extracts_external_ref_past_320_byte_prefix() {
+        let base =
+            std::env::temp_dir().join(format!("frob_xtask_bead_keys_test_{}", std::process::id()));
+        let beads_dir = base.join(".beads");
+        fs::create_dir_all(&beads_dir).expect("create temp .beads dir");
+        let long_desc = "x".repeat(500);
+        let line = format!(
+            "{{\"id\":\"frob-abc1\",\"title\":\"[N34-08] Contract check\",\"description\":\"{long_desc}\",\"external_ref\":\"BD-EXT-999\"}}\n"
+        );
+        fs::write(beads_dir.join("issues.jsonl"), line).expect("write issues.jsonl");
+
+        let keys = load_known_bead_keys(&base)
+            .expect("load_known_bead_keys succeeds")
+            .expect("issues.jsonl exists");
+        assert!(keys.contains("frob-abc1"), "missing id: {keys:?}");
+        assert!(keys.contains("N34-08"), "missing bracket key: {keys:?}");
+        assert!(
+            keys.contains("BD-EXT-999"),
+            "external_ref past byte 320 must not be skipped when title has bracket key: {keys:?}"
+        );
     }
 }

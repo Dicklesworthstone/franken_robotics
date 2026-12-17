@@ -1976,8 +1976,11 @@ pub fn redact_private_metadata(metadata: &BTreeMap<String, String>) -> BTreeMap<
 }
 
 fn is_safe_bundle_relative_path(rel_name: &str) -> bool {
+    // Reject `:` and ASCII control chars (`\n`, `\r`, `\0`, etc.) in addition to
+    // path-traversal forms because `root_preimage` frames rows as `<rel_name>:<hex>\n`.
     if rel_name.is_empty()
-        || rel_name.contains('\0')
+        || rel_name.contains(':')
+        || rel_name.bytes().any(|b| b < 0x20 || b == 0x7f)
         || rel_name.contains('\\')
         || rel_name.starts_with('/')
         || rel_name.ends_with('/')
@@ -2420,6 +2423,8 @@ mod tests {
             "sub/./weights.bin",
             "sub//weights.bin",
             "sub/",
+            "weights:forged.bin",
+            "weights\\nforged.bin",
         ] {
             let lic = format!(
                 "model_id = \"wm-test\"\nlicense_id = \"Apache-2.0\"\ncommercial_ok = true\nredistribution_ok = true\nsource_ref = \"synthetic\"\n\n[files]\n\"{bad_rel}\" = \"b3:{}\"\n",

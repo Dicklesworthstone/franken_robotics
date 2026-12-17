@@ -736,12 +736,14 @@ fn collect_declared_and_path_exact_pins(
 
     for m in declared_members {
         for dep in &m.dependencies {
-            if dep.name == lib_pkg && is_exact_pin_req(&dep.req) {
-                pins.insert(ExactPinOrigin {
-                    req: dep.req.trim().to_owned(),
-                    pkg_name: m.name.clone(),
-                    manifest: m.rel_manifest.clone(),
-                });
+            if dep.name == lib_pkg {
+                for exact_req in exact_pin_comparators(&dep.req) {
+                    pins.insert(ExactPinOrigin {
+                        req: exact_req,
+                        pkg_name: m.name.clone(),
+                        manifest: m.rel_manifest.clone(),
+                    });
+                }
             }
             if let Some(ref p) = dep.path {
                 let target_manifest = p.join("Cargo.toml");
@@ -828,12 +830,14 @@ fn collect_pins_from_dep_table(
     for (dep_key, sp) in dep_tbl.iter() {
         match &sp.value {
             Value::Str(req) => {
-                if dep_key == lib_pkg && is_exact_pin_req(req) {
-                    pins.insert(ExactPinOrigin {
-                        req: req.trim().to_owned(),
-                        pkg_name: pkg_name.to_owned(),
-                        manifest: rel_manifest.to_owned(),
-                    });
+                if dep_key == lib_pkg {
+                    for exact_req in exact_pin_comparators(req) {
+                        pins.insert(ExactPinOrigin {
+                            req: exact_req,
+                            pkg_name: pkg_name.to_owned(),
+                            manifest: rel_manifest.to_owned(),
+                        });
+                    }
                 }
             }
             Value::Table(dt) => {
@@ -843,13 +847,14 @@ fn collect_pins_from_dep_table(
                     .unwrap_or(dep_key.as_str());
                 if actual_name == lib_pkg
                     && let Some(req) = dt.get("version").and_then(Value::as_str)
-                    && is_exact_pin_req(req)
                 {
-                    pins.insert(ExactPinOrigin {
-                        req: req.trim().to_owned(),
-                        pkg_name: pkg_name.to_owned(),
-                        manifest: rel_manifest.to_owned(),
-                    });
+                    for exact_req in exact_pin_comparators(req) {
+                        pins.insert(ExactPinOrigin {
+                            req: exact_req,
+                            pkg_name: pkg_name.to_owned(),
+                            manifest: rel_manifest.to_owned(),
+                        });
+                    }
                 }
                 if let Some(path_str) = dt.get("path").and_then(Value::as_str) {
                     let target_manifest = pkg_dir.join(path_str).join("Cargo.toml");
@@ -882,12 +887,14 @@ fn check_resolved_exact_pin_conflicts(
             .map(normalize_rel_path)
             .unwrap_or_else(|_| normalize_rel_path(&pkg.manifest_path));
         for dep in &pkg.dependencies {
-            if dep.name == cfg.package && is_exact_pin_req(&dep.req) {
-                pins.insert(ExactPinOrigin {
-                    req: dep.req.trim().to_owned(),
-                    pkg_name: pkg.name.clone(),
-                    manifest: rel_manifest.clone(),
-                });
+            if dep.name == cfg.package {
+                for exact_req in exact_pin_comparators(&dep.req) {
+                    pins.insert(ExactPinOrigin {
+                        req: exact_req,
+                        pkg_name: pkg.name.clone(),
+                        manifest: rel_manifest.clone(),
+                    });
+                }
             }
         }
     }
@@ -919,9 +926,22 @@ fn check_resolved_exact_pin_conflicts(
     }
 }
 
-fn is_exact_pin_req(raw: &str) -> bool {
+fn exact_pin_comparators(raw: &str) -> Vec<String> {
     let trimmed = raw.trim();
-    trimmed.starts_with('=') && trimmed.len() > 1 && !trimmed.contains(',')
+    if let Ok(req) = semver::VersionReq::parse(trimmed) {
+        req.comparators
+            .into_iter()
+            .filter(|c| c.op == semver::Op::Exact)
+            .map(|c| c.to_string())
+            .collect()
+    } else if let Some(rest) = trimmed.strip_prefix('=')
+        && !rest.trim().is_empty()
+        && !trimmed.contains(',')
+    {
+        vec![format!("={}", rest.trim())]
+    } else {
+        Vec::new()
+    }
 }
 
 fn format_exact_pin_summary(pins: &[ExactPinOrigin]) -> String {
@@ -1686,5 +1706,18 @@ mod tests {
             .features
             .insert("frob".to_owned(), vec!["std".to_owned(), "std".to_owned()]);
         assert!(hook.validate(&dup_feat).is_err());
+    }
+
+    #[test]
+    fn exact_pin_comparators_normalizes_whitespace_and_detects_compound_pins() {
+        assert_eq!(exact_pin_comparators("=1.0.154"), vec!["=1.0.154"]);
+        assert_eq!(exact_pin_comparators("= 1.0.154"), vec!["=1.0.154"]);
+        assert_eq!(exact_pin_comparators("=1.0.140, <2.0"), vec!["=1.0.140"]);
+        assert_eq!(
+            exact_pin_comparators("=1.0.140, = 1.0.154"),
+            vec!["=1.0.140", "=1.0.154"]
+        );
+        assert!(exact_pin_comparators("^1.0.154").is_empty());
+        assert!(exact_pin_comparators(">=1.0.154, <2.0").is_empty());
     }
 }

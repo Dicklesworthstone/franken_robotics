@@ -832,6 +832,21 @@ pub fn check_airlock_manifest_file(
             parse_manifest_dep_section(tbl, kind, &mut deps);
         }
     }
+    if let Some(target_tbl) = root.get("target").and_then(Value::as_table) {
+        for (_, target_sp) in target_tbl.iter() {
+            if let Some(tt) = target_sp.value.as_table() {
+                for (section, kind) in [
+                    ("dependencies", DepKind::Normal),
+                    ("dev-dependencies", DepKind::Dev),
+                    ("build-dependencies", DepKind::Build),
+                ] {
+                    if let Some(tbl) = tt.get(section).and_then(Value::as_table) {
+                        parse_manifest_dep_section(tbl, kind, &mut deps);
+                    }
+                }
+            }
+        }
+    }
 
     let mut features = BTreeMap::new();
     if let Some(ftbl) = root.get("features").and_then(Value::as_table) {
@@ -1279,6 +1294,24 @@ pub fn tier_feature_prefix(feat: &str) -> Option<&'static str> {
     }
 }
 
+fn dep_alias(dep: &DeclaredDep) -> &str {
+    dep.rename.as_deref().unwrap_or(dep.name.as_str())
+}
+
+fn feature_item_activates_optional_dep(
+    item: &str,
+    alias: &str,
+    local_features: &BTreeMap<String, Vec<String>>,
+) -> bool {
+    if item.strip_prefix("dep:") == Some(alias) {
+        return true;
+    }
+    if !local_features.contains_key(alias) && item == alias {
+        return true;
+    }
+    matches!(split_dep_feature_ref(item), Some((dep_key, false, _)) if dep_key == alias)
+}
+
 /// Evaluate rule L-12 (`tier.default-on` and `tier.unnamed`, INV-WS-04) across a workspace.
 pub fn evaluate_tier_features(
     ws: &WorkspaceRoot,
@@ -1292,6 +1325,24 @@ pub fn evaluate_tier_features(
     for member in declared_members {
         let default_closure = expand_local_feature_closure(&member.features, "default");
         let is_binary_crate = !member.bin_targets.is_empty();
+
+        // Index optional non-dev dependencies whose declaration itself activates a tier feature.
+        let mut opt_tier_deps: BTreeMap<&str, Vec<(&DeclaredDep, &str, &'static str)>> =
+            BTreeMap::new();
+        for dep in &member.dependencies {
+            if dep.kind == DepKind::Dev || !dep.optional {
+                continue;
+            }
+            for feat in &dep.features {
+                if let Some(req_prefix) = tier_feature_prefix(feat) {
+                    opt_tier_deps.entry(dep_alias(dep)).or_default().push((
+                        dep,
+                        feat.as_str(),
+                        req_prefix,
+                    ));
+                }
+            }
+        }
 
         // Condition 1: any `frontier-*` / `moonshot-*` feature in `default` (directly or transitively).
         for (feat_name, chain) in &default_closure {
@@ -1315,6 +1366,7 @@ pub fn evaluate_tier_features(
             }
             if let Some(items) = member.features.get(feat_name) {
                 for item in items {
+                    let mut emitted_direct: Option<(String, &str)> = None;
                     if let Some((dep_key, _, target_feat)) = split_dep_feature_ref(item)
                         && tier_feature_prefix(target_feat).is_some()
                     {
@@ -1335,6 +1387,37 @@ pub fn evaluate_tier_features(
                                 member.rel_manifest
                             ),
                         });
+                        emitted_direct = Some((target_pkg, target_feat));
+                    }
+                    for (alias, entries) in &opt_tier_deps {
+                        if !feature_item_activates_optional_dep(item, alias, &member.features) {
+                            continue;
+                        }
+                        for (dep, tier_feat, _) in entries {
+                            if emitted_direct
+                                .as_ref()
+                                .is_some_and(|(p, f)| p == &dep.name && *f == *tier_feat)
+                            {
+                                continue;
+                            }
+                            reported_pkg_feats.insert((dep.name.clone(), (*tier_feat).to_owned()));
+                            findings.push(Finding {
+                                rule: RULE_TIER_DEFAULT_ON,
+                                subject: format!("{} -> {}/{tier_feat}", member.name, dep.name),
+                                path: member.rel_manifest.clone(),
+                                line: None,
+                                message: format!(
+                                    "default feature chain `{}` in `{}` activates optional dependency `{alias}` carrying tier feature `{}/{tier_feat}` (rule L-12, INV-WS-04)",
+                                    chain.join(" -> "),
+                                    member.name,
+                                    dep.name
+                                ),
+                                repair: format!(
+                                    "gate optional dependency `{alias}` (and `{}/{tier_feat}`) behind an opt-in non-default tier feature in `{}`",
+                                    dep.name, member.rel_manifest
+                                ),
+                            });
+                        }
                     }
                 }
             }
@@ -1369,11 +1452,50 @@ pub fn evaluate_tier_features(
                 }
             }
 
+            // Optional dependencies carrying a tier feature that still expose Cargo's implicit
+            // non-tier feature (`<alias>` when no `dep:<alias>` suppresses it).
+            if !is_binary_crate {
+                for (alias, entries) in &opt_tier_deps {
+                    let dep_ref = format!("dep:{alias}");
+                    let suppressed = member.features.contains_key(*alias)
+                        || member
+                            .features
+                            .values()
+                            .any(|items| items.iter().any(|it| it == &dep_ref));
+                    if suppressed {
+                        continue;
+                    }
+                    for (dep, tier_feat, req_prefix) in entries {
+                        if !alias.starts_with(req_prefix) {
+                            reported_pkg_feats.insert((dep.name.clone(), (*tier_feat).to_owned()));
+                            findings.push(Finding {
+                                rule: RULE_TIER_DEFAULT_ON,
+                                subject: format!(
+                                    "{} [{alias}] -> {}/{tier_feat}",
+                                    member.name, dep.name
+                                ),
+                                path: member.rel_manifest.clone(),
+                                line: None,
+                                message: format!(
+                                    "core crate `{}` exposes implicit optional-dependency feature `{alias}` enabling tier feature `{}/{tier_feat}` without the `{req_prefix}` tier prefix (rule L-12, INV-WS-04)",
+                                    member.name, dep.name
+                                ),
+                                repair: format!(
+                                    "gate optional dependency `{alias}` behind `{req_prefix}... = [\"dep:{alias}\"]` in `{}` so Cargo suppresses the implicit `{alias}` feature",
+                                    member.rel_manifest
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
+
             for (feat_name, items) in &member.features {
                 if feat_name == "default" || default_closure.contains_key(feat_name) {
                     continue;
                 }
                 for item in items {
+                    let mut emitted_direct: Option<(String, &str)> = None;
                     if let Some((dep_key, _, target_feat)) = split_dep_feature_ref(item)
                         && let Some(req_prefix) = tier_feature_prefix(target_feat)
                     {
@@ -1398,6 +1520,42 @@ pub fn evaluate_tier_features(
                                     member.rel_manifest
                                 ),
                             });
+                            emitted_direct = Some((target_pkg, target_feat));
+                        }
+                    }
+                    if !is_binary_crate {
+                        for (alias, entries) in &opt_tier_deps {
+                            if !feature_item_activates_optional_dep(item, alias, &member.features) {
+                                continue;
+                            }
+                            for (dep, tier_feat, req_prefix) in entries {
+                                if feat_name.starts_with(req_prefix)
+                                    || emitted_direct
+                                        .as_ref()
+                                        .is_some_and(|(p, f)| p == &dep.name && *f == *tier_feat)
+                                {
+                                    continue;
+                                }
+                                reported_pkg_feats
+                                    .insert((dep.name.clone(), (*tier_feat).to_owned()));
+                                findings.push(Finding {
+                                    rule: RULE_TIER_DEFAULT_ON,
+                                    subject: format!(
+                                        "{} [{feat_name}] -> {}/{tier_feat}",
+                                        member.name, dep.name
+                                    ),
+                                    path: member.rel_manifest.clone(),
+                                    line: None,
+                                    message: format!(
+                                        "core crate `{}` enables tier feature `{}/{tier_feat}` via optional dependency `{alias}` through feature `{feat_name}` which lacks the `{req_prefix}` tier prefix (rule L-12, INV-WS-04)",
+                                        member.name, dep.name
+                                    ),
+                                    repair: format!(
+                                        "rename `{feat_name}` to `{req_prefix}...` in `{}` or move the opt-in to a binary's non-default feature",
+                                        member.rel_manifest
+                                    ),
+                                });
+                            }
                         }
                     }
                 }
@@ -1610,4 +1768,137 @@ fn extract_conflicting_package_name(stderr: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_ws() -> WorkspaceRoot {
+        WorkspaceRoot::core(".")
+    }
+
+    fn empty_resolved() -> ResolvedWorkspace {
+        ResolvedWorkspace {
+            workspace_root: PathBuf::from("."),
+            workspace_members: BTreeSet::new(),
+            packages: BTreeMap::new(),
+            nodes: BTreeMap::new(),
+        }
+    }
+
+    fn make_member(features: BTreeMap<String, Vec<String>>, dep: DeclaredDep) -> PackageMeta {
+        PackageMeta {
+            id: "frob-demo 0.1.0".to_owned(),
+            name: "frob-demo".to_owned(),
+            manifest_path: PathBuf::from("crates/frob-demo/Cargo.toml"),
+            rel_dir: "crates/frob-demo".to_owned(),
+            rel_manifest: "crates/frob-demo/Cargo.toml".to_owned(),
+            frob_metadata: None,
+            bin_targets: Vec::new(),
+            features,
+            dependencies: vec![dep],
+        }
+    }
+
+    fn opt_frontier_dep() -> DeclaredDep {
+        DeclaredDep {
+            name: "frob-mission".to_owned(),
+            rename: Some("mission".to_owned()),
+            kind: DepKind::Normal,
+            uses_default_features: false,
+            optional: true,
+            features: vec!["frontier-region".to_owned()],
+            req: "*".to_owned(),
+            source: None,
+            path: None,
+            rel_path: None,
+            sibling_rel_path: None,
+            target: None,
+        }
+    }
+
+    #[test]
+    fn evaluate_tier_features_catches_optional_dep_tier_bypasses() {
+        let ws = test_ws();
+        let resolved = empty_resolved();
+
+        // 1. Default activates optional dep carrying `frontier-region`.
+        let mut f1 = BTreeMap::new();
+        f1.insert("default".to_owned(), vec!["dep:mission".to_owned()]);
+        let m1 = make_member(f1, opt_frontier_dep());
+        let mut findings1 = Vec::new();
+        evaluate_tier_features(&ws, &[m1], &resolved, &[], &mut findings1);
+        assert!(
+            findings1.iter().any(|f| f.rule == RULE_TIER_DEFAULT_ON),
+            "expected tier.default-on for default -> dep:mission, got {findings1:?}"
+        );
+
+        // 2. Non-tier core feature activates optional dep carrying `frontier-region`.
+        let mut f2 = BTreeMap::new();
+        f2.insert("extra".to_owned(), vec!["dep:mission".to_owned()]);
+        let m2 = make_member(f2, opt_frontier_dep());
+        let mut findings2 = Vec::new();
+        evaluate_tier_features(&ws, &[m2], &resolved, &[], &mut findings2);
+        assert!(
+            findings2.iter().any(|f| f.rule == RULE_TIER_DEFAULT_ON),
+            "expected tier.default-on for extra -> dep:mission, got {findings2:?}"
+        );
+
+        // 3. Implicit Cargo feature `mission` (no `dep:mission`) lacks `frontier-` prefix.
+        let m3 = make_member(BTreeMap::new(), opt_frontier_dep());
+        let mut findings3 = Vec::new();
+        evaluate_tier_features(&ws, &[m3], &resolved, &[], &mut findings3);
+        assert!(
+            findings3.iter().any(|f| f.rule == RULE_TIER_DEFAULT_ON),
+            "expected tier.default-on for implicit feature `mission`, got {findings3:?}"
+        );
+
+        // 4. Properly gated behind same-tier `frontier-region = ["dep:mission"]` passes clean.
+        let mut f4 = BTreeMap::new();
+        f4.insert("frontier-region".to_owned(), vec!["dep:mission".to_owned()]);
+        let m4 = make_member(f4, opt_frontier_dep());
+        let mut findings4 = Vec::new();
+        evaluate_tier_features(&ws, &[m4], &resolved, &[], &mut findings4);
+        assert!(
+            findings4.is_empty(),
+            "expected clean gate, got {findings4:?}"
+        );
+    }
+
+    #[test]
+    fn check_airlock_manifest_file_scans_target_dependencies() {
+        let dir =
+            std::env::temp_dir().join(format!("frob-airlock-target-dep-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = dir.join("Cargo.toml");
+        fs::write(
+            &manifest,
+            "[package]\nname = \"frob-dyn\"\n\n\
+             [target.\"cfg(unix)\".dependencies]\n\
+             frob-fsim = { path = \"../frob-fsim\", features = [\"structure\"] }\n",
+        )
+        .unwrap();
+        let mut groups = BTreeMap::new();
+        groups.insert(
+            "structure".to_owned(),
+            AirlockGroupRecord {
+                name: "structure".to_owned(),
+                default: false,
+                dev_only: false,
+                consumers: vec!["frob-structure".to_owned()],
+                test_consumers: Vec::new(),
+                parent_group: None,
+            },
+        );
+        let findings =
+            check_airlock_manifest_file(&manifest, "crates/frob-dyn/Cargo.toml", &groups)
+                .expect("manifest parses");
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.rule == RULE_FSIM_GROUP_NOT_ALLOWED),
+            "expected airlock finding under target dependencies, got {findings:?}"
+        );
+    }
 }

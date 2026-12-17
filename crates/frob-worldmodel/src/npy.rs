@@ -591,6 +591,13 @@ pub fn decode_npz_with_limits(
     bytes: &[u8],
     limits: &WmReadLimits,
 ) -> Result<BTreeMap<String, NpyArray>, WorldModelError> {
+    decode_npz_with_limits_and_bytes(bytes, limits).map(|(out, _)| out)
+}
+
+pub(crate) fn decode_npz_with_limits_and_bytes(
+    bytes: &[u8],
+    limits: &WmReadLimits,
+) -> Result<(BTreeMap<String, NpyArray>, usize), WorldModelError> {
     if bytes.len() < 22 {
         return Err(WorldModelError::WorkerFault {
             detail: "truncated .npz archive (< 22 bytes)".to_owned(),
@@ -936,7 +943,11 @@ pub fn decode_npz_with_limits(
         out.insert(key, arr);
     }
 
-    Ok(out)
+    let total_bytes =
+        usize::try_from(total_uncompressed).map_err(|_| WorldModelError::WorkerFault {
+            detail: ".npz total size overflow".to_owned(),
+        })?;
+    Ok((out, total_bytes))
 }
 
 /// Encode named arrays into a stored-only `.npz` archive (optionally with ZIP64 extra fields
@@ -1264,7 +1275,9 @@ impl<'a> PyHeaderParser<'a> {
     }
 }
 
-fn parse_npy_header_dict(hdr: &str) -> Result<(String, bool, Vec<usize>), WorldModelError> {
+pub(crate) fn parse_npy_header_dict(
+    hdr: &str,
+) -> Result<(String, bool, Vec<usize>), WorldModelError> {
     let mut p = PyHeaderParser::new(hdr);
     p.skip_ws();
     p.expect_byte(b'{', "to open header dict")?;

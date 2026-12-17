@@ -988,6 +988,11 @@ fn validate_tap_layers_for_worker(
     tap_layers: &[String],
     forbid_slash: bool,
 ) -> Result<(), WorldModelError> {
+    if tap_layers.len() > 256 {
+        return Err(WorldModelError::WorkerFault {
+            detail: "too many tap layers (cap 256)".to_owned(),
+        });
+    }
     let mut seen_folded: BTreeMap<String, &str> = BTreeMap::new();
     for layer in tap_layers {
         if layer.is_empty()
@@ -1439,8 +1444,6 @@ impl SubprocessWorldModel {
                 seed,
             )?
         };
-        let speed1 = parsed1.speed_mps;
-        let risk1 = parsed1.collision_risk;
 
         // Optional D2 determinism repeat check (`FROB-REF-514`).
         if let Some(tol) = self.config.verify_d2_tolerance {
@@ -1461,55 +1464,11 @@ impl SubprocessWorldModel {
                     seed,
                 )?
             };
-            let (speed2, risk2) = (parsed2.speed_mps, parsed2.collision_risk);
-            if parsed1.synthetic_label != parsed2.synthetic_label {
-                return Err(WorldModelError::DeterminismDrift {
-                    max_abs_diff: f64::INFINITY,
-                    tolerance: tol,
-                });
-            }
-            if !(speed1.is_finite() && speed2.is_finite() && risk1.is_finite() && risk2.is_finite())
-            {
-                return Err(WorldModelError::DeterminismDrift {
-                    max_abs_diff: f64::INFINITY,
-                    tolerance: tol,
-                });
-            }
-            let mut max_diff = (speed1 - speed2).abs().max((risk1 - risk2).abs());
-            for (name, arr1) in &layers1 {
-                let arr2 = layers2.get(name).ok_or(WorldModelError::DeterminismDrift {
-                    max_abs_diff: f64::INFINITY,
-                    tolerance: tol,
-                })?;
-                if arr1.shape != arr2.shape
-                    || arr1.dtype != arr2.dtype
-                    || arr1.data.len() != arr2.data.len()
-                {
-                    return Err(WorldModelError::DeterminismDrift {
-                        max_abs_diff: f64::INFINITY,
-                        tolerance: tol,
-                    });
-                }
-                for (&a, &b) in arr1.data.iter().zip(arr2.data.iter()) {
-                    if !a.is_finite() || !b.is_finite() {
-                        return Err(WorldModelError::DeterminismDrift {
-                            max_abs_diff: f64::INFINITY,
-                            tolerance: tol,
-                        });
-                    }
-                    let d = (a - b).abs();
-                    if d > max_diff {
-                        max_diff = d;
-                    }
-                }
-            }
-            if !max_diff.is_finite() || max_diff > tol {
-                return Err(WorldModelError::DeterminismDrift {
-                    max_abs_diff: max_diff,
-                    tolerance: tol,
-                });
-            }
+            verify_d2_repeat_outputs(&parsed1, &layers1, &parsed2, &layers2, tol)?;
         }
+
+        let speed1 = parsed1.speed_mps;
+        let risk1 = parsed1.collision_risk;
 
         let bundle = LatentTapBundle {
             cache_key_hex: key_hex.clone(),
@@ -1986,12 +1945,14 @@ pub fn parse_worker_description(resp_bytes: &[u8]) -> Result<WorkerDescription, 
             detail: format!("malformed frob.wm.ipc/1 describe response: {e}"),
         })?;
     let root = admitted.value();
-    if let Some(status) = root.get("status").and_then(|v| v.as_str())
-        && status != "ok"
+    if let Some(status_val) = root.get("status")
+        && status_val.as_str() != Some("ok")
     {
-        return Err(WorldModelError::WorkerFault {
-            detail: format!("worker describe returned error status `{status}`"),
-        });
+        let detail = match status_val.as_str() {
+            Some(s) => format!("worker describe returned error status `{s}`"),
+            None => "worker describe returned non-string `status` field".to_owned(),
+        };
+        return Err(WorldModelError::WorkerFault { detail });
     }
     let desc = root
         .get("description")
@@ -3068,46 +3029,69 @@ impl SubprocessWorldModel {
 
         // Persistent resident worker session: reuse live child across repeated clips/inits!
         let input_b3 = plain_blake3_hex(raw_npy_bytes);
+        let verify_tol = self.config.verify_d2_tolerance;
+        if let Some(tol) = verify_tol
+            && (!tol.is_finite() || tol < 0.0)
+        {
+            return Err(WorldModelError::DeterminismDrift {
+                max_abs_diff: f64::INFINITY,
+                tolerance: tol,
+            });
+        }
         let (measured_describe, parsed, layers) =
             self.with_persistent_session(|sess, deadline| {
                 // 1. Handshake: describe once per spawned process -> verify against caller manifest.
                 let desc = sess.ensure_described(deadline)?;
                 let measured_describe = verify_describe_handshake(manifest, &desc)?;
 
-                // 2. Stage unique input and execute inference over the resident process.
-                sess.check_idle_inventory()?;
-                let seq = IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
-                let job_id = format!("live{seq}");
-                let input_name = format!("{job_id}_frames.npy");
-                let infer_req = build_ipc_job_request_with_options(
-                    IpcJobKind::Infer,
-                    &job_id,
-                    &[(&input_name, &input_b3)],
-                    seed,
-                    tap_layers,
-                    init_mode,
-                    init_seed,
-                    pool_tokens,
-                    DEFAULT_OUTPUT_QUOTA_BYTES,
-                    None,
-                    sensor_speed_mps,
-                )?;
-                let mut before = sess.known_files.clone();
-                stage_scratch_input(&sess.scratch_dir, &input_name, raw_npy_bytes, &mut before)?;
-                self.invocations.fetch_add(1, Ordering::SeqCst);
-                let resp_bytes = sess.exchange(&infer_req, deadline)?;
-                let (layers, after) = verify_and_read_serve_outputs_delta(
-                    &sess.scratch_dir,
-                    &resp_bytes,
-                    tap_layers,
-                    &job_id,
-                    &before,
-                    &[(&input_name, &input_b3)],
-                    DEFAULT_OUTPUT_QUOTA_BYTES,
-                )?;
-                let parsed = parse_ipc_rich_outputs(&resp_bytes, dt_s)?;
-                sess.known_files = after;
-                Ok((measured_describe, parsed, layers))
+                let mut run_one = || -> Result<(ParsedIpcOutputs, BTreeMap<String, NpyArray>), WorldModelError> {
+                    // 2. Stage unique input and execute inference over the resident process.
+                    sess.check_idle_inventory()?;
+                    let seq = IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+                    let job_id = format!("live{seq}");
+                    let input_name = format!("{job_id}_frames.npy");
+                    let infer_req = build_ipc_job_request_with_options(
+                        IpcJobKind::Infer,
+                        &job_id,
+                        &[(&input_name, &input_b3)],
+                        seed,
+                        tap_layers,
+                        init_mode,
+                        init_seed,
+                        pool_tokens,
+                        DEFAULT_OUTPUT_QUOTA_BYTES,
+                        None,
+                        sensor_speed_mps,
+                    )?;
+                    let mut before = sess.known_files.clone();
+                    stage_scratch_input(
+                        &sess.scratch_dir,
+                        &input_name,
+                        raw_npy_bytes,
+                        &mut before,
+                    )?;
+                    self.invocations.fetch_add(1, Ordering::SeqCst);
+                    let resp_bytes = sess.exchange(&infer_req, deadline)?;
+                    let (layers, after) = verify_and_read_serve_outputs_delta(
+                        &sess.scratch_dir,
+                        &resp_bytes,
+                        tap_layers,
+                        &job_id,
+                        &before,
+                        &[(&input_name, &input_b3)],
+                        DEFAULT_OUTPUT_QUOTA_BYTES,
+                    )?;
+                    let parsed = parse_ipc_rich_outputs(&resp_bytes, dt_s)?;
+                    sess.known_files = after;
+                    Ok((parsed, layers))
+                };
+
+                let (parsed1, layers1) = run_one()?;
+                if let Some(tol) = verify_tol {
+                    let (parsed2, layers2) = run_one()?;
+                    verify_d2_repeat_outputs(&parsed1, &layers1, &parsed2, &layers2, tol)?;
+                }
+                Ok((measured_describe, parsed1, layers1))
             })?;
         let bundle = LatentTapBundle {
             cache_key_hex: key_hex.clone(),
@@ -3344,36 +3328,144 @@ impl SubprocessWorldModel {
     }
 }
 
+/// Verify two back-to-back worker inference runs agree within D2 tolerance (`FROB-REF-514`).
+fn verify_d2_repeat_outputs(
+    parsed1: &ParsedIpcOutputs,
+    layers1: &BTreeMap<String, NpyArray>,
+    parsed2: &ParsedIpcOutputs,
+    layers2: &BTreeMap<String, NpyArray>,
+    tol: f64,
+) -> Result<(), WorldModelError> {
+    let drift_inf = || WorldModelError::DeterminismDrift {
+        max_abs_diff: f64::INFINITY,
+        tolerance: tol,
+    };
+    if !tol.is_finite() || tol < 0.0 {
+        return Err(drift_inf());
+    }
+    if parsed1.synthetic_label != parsed2.synthetic_label
+        || parsed1.speed_source != parsed2.speed_source
+        || parsed1.trajectory_best_mode != parsed2.trajectory_best_mode
+        || parsed1.ego_path_xy.len() != parsed2.ego_path_xy.len()
+        || parsed1.candidate_trajectories.len() != parsed2.candidate_trajectories.len()
+        || parsed1.trajectory_controls.len() != parsed2.trajectory_controls.len()
+        || parsed1.selected_control_plan.len() != parsed2.selected_control_plan.len()
+        || layers1.len() != layers2.len()
+    {
+        return Err(drift_inf());
+    }
+    let mut max_diff = 0.0_f64;
+    let mut check_f64 = |a: f64, b: f64| -> Result<(), WorldModelError> {
+        if !a.is_finite() || !b.is_finite() {
+            return Err(drift_inf());
+        }
+        let d = (a - b).abs();
+        if !d.is_finite() {
+            return Err(drift_inf());
+        }
+        if d > max_diff {
+            max_diff = d;
+        }
+        Ok(())
+    };
+    check_f64(parsed1.speed_mps, parsed2.speed_mps)?;
+    check_f64(parsed1.collision_risk, parsed2.collision_risk)?;
+    for (a, b) in [
+        (parsed1.speed_head_mps, parsed2.speed_head_mps),
+        (parsed1.risk_logit, parsed2.risk_logit),
+        (parsed1.trajectory_dt_s, parsed2.trajectory_dt_s),
+    ] {
+        match (a, b) {
+            (Some(x), Some(y)) => check_f64(x, y)?,
+            (None, None) => {}
+            _ => return Err(drift_inf()),
+        }
+    }
+    for (p1, p2) in parsed1.ego_path_xy.iter().zip(&parsed2.ego_path_xy) {
+        check_f64(p1[0], p2[0])?;
+        check_f64(p1[1], p2[1])?;
+    }
+    for (c1, c2) in parsed1
+        .candidate_trajectories
+        .iter()
+        .zip(&parsed2.candidate_trajectories)
+    {
+        if c1.mode_index != c2.mode_index || c1.waypoints.len() != c2.waypoints.len() {
+            return Err(drift_inf());
+        }
+        check_f64(c1.probability, c2.probability)?;
+        for (w1, w2) in c1.waypoints.iter().zip(&c2.waypoints) {
+            check_f64(w1[0], w2[0])?;
+            check_f64(w1[1], w2[1])?;
+            check_f64(w1[2], w2[2])?;
+        }
+    }
+    for (m1, m2) in parsed1
+        .trajectory_controls
+        .iter()
+        .zip(&parsed2.trajectory_controls)
+    {
+        if m1.len() != m2.len() {
+            return Err(drift_inf());
+        }
+        for (s1, s2) in m1.iter().zip(m2) {
+            check_f64(s1[0], s2[0])?;
+            check_f64(s1[1], s2[1])?;
+        }
+    }
+    for (s1, s2) in parsed1
+        .selected_control_plan
+        .iter()
+        .zip(&parsed2.selected_control_plan)
+    {
+        check_f64(s1.accel_mps2, s2.accel_mps2)?;
+        check_f64(s1.curvature_inv_m, s2.curvature_inv_m)?;
+        check_f64(s1.steering_rad, s2.steering_rad)?;
+        check_f64(s1.target_speed_mps, s2.target_speed_mps)?;
+    }
+    for (name, arr1) in layers1 {
+        let arr2 = layers2.get(name).ok_or_else(drift_inf)?;
+        if arr1.shape != arr2.shape
+            || arr1.dtype != arr2.dtype
+            || arr1.data.len() != arr2.data.len()
+        {
+            return Err(drift_inf());
+        }
+        for (&a, &b) in arr1.data.iter().zip(arr2.data.iter()) {
+            check_f64(a, b)?;
+        }
+    }
+    if !max_diff.is_finite() || max_diff > tol {
+        return Err(WorldModelError::DeterminismDrift {
+            max_abs_diff: max_diff,
+            tolerance: tol,
+        });
+    }
+    Ok(())
+}
+
 /// Safely inspect the first shape dimension of any NumPy `.npy` v1/v2/v3 header (including uint8 RGB frames).
+///
+/// Returns `Some(0)` for valid 0-D scalar `.npy` buffers (`'shape': ()`) so pre-flight frame-count
+/// validation catches them instead of silently bypassing `FROB-REF-515`.
 fn peek_npy_first_dim(bytes: &[u8]) -> Option<usize> {
     if bytes.len() < 10 || &bytes[..6] != b"\x93NUMPY" {
         return None;
     }
-    let major = bytes[6];
-    let (start, hdr_len) = match major {
-        1 => (10usize, u16::from_le_bytes([bytes[8], bytes[9]]) as usize),
-        2 | 3 if bytes.len() >= 12 => (
+    let (start, hdr_len) = match (bytes[6], bytes[7]) {
+        (1, 0) => (10usize, u16::from_le_bytes([bytes[8], bytes[9]]) as usize),
+        (2, 0) | (3, 0) if bytes.len() >= 12 => (
             12usize,
             u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize,
         ),
         _ => return None,
     };
-    if hdr_len > 64 * 1024 || bytes.len() < start.checked_add(hdr_len)? {
+    if hdr_len > crate::npy::MAX_NPY_HEADER_BYTES || bytes.len() < start.checked_add(hdr_len)? {
         return None;
     }
     let hdr = std::str::from_utf8(&bytes[start..start + hdr_len]).ok()?;
-    let idx = hdr.find("'shape'").or_else(|| hdr.find("\"shape\""))?;
-    let rest = &hdr[idx + 7..];
-    let colon = rest.find(':')?;
-    let after = rest[colon + 1..].trim_start();
-    let open = after.find('(').filter(|&i| i == 0)?;
-    let close = after[open + 1..].find(')')?;
-    let inside = after[open + 1..open + 1 + close].trim();
-    let first = inside.split(',').next()?.trim();
-    if first.is_empty() {
-        return None;
-    }
-    first.parse::<usize>().ok()
+    let (_, _, shape) = crate::npy::parse_npy_header_dict(hdr).ok()?;
+    Some(shape.first().copied().unwrap_or(0))
 }
 
 type ServeOutputsDelta = (
@@ -3456,12 +3548,14 @@ fn verify_and_read_serve_outputs_inner(
             detail: format!("malformed frob.wm.ipc/1 response: {e}"),
         })?;
     let root = admitted.value();
-    if let Some(status) = root.get("status").and_then(|v| v.as_str())
-        && status != "ok"
+    if let Some(status_val) = root.get("status")
+        && status_val.as_str() != Some("ok")
     {
-        return Err(WorldModelError::WorkerFault {
-            detail: format!("Track-A worker returned error status `{status}`"),
-        });
+        let detail = match status_val.as_str() {
+            Some(s) => format!("Track-A worker returned error status `{s}`"),
+            None => "Track-A worker returned non-string `status` field".to_owned(),
+        };
+        return Err(WorldModelError::WorkerFault { detail });
     }
     if let Some(job_val) = root.get("job_id") {
         match job_val.as_str() {
@@ -3715,17 +3809,36 @@ fn verify_and_read_serve_outputs_inner(
         .map(|layer| format!("{job_id}.{}.npy", sanitize_tap_stem(layer)))
         .collect();
     let mut npz_members: BTreeMap<String, NpyArray> = BTreeMap::new();
+    let mut npz_members_folded: BTreeSet<String> = BTreeSet::new();
+    let default_limits = WmReadLimits::default();
+    let npz_total_budget = usize::try_from(output_quota_bytes)
+        .unwrap_or(usize::MAX)
+        .min(default_limits.max_npz_total_bytes);
+    let mut npz_bytes_used: usize = 0;
+    let mut npz_members_used: usize = 0;
     let mut verified_tap_bytes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for (fname, (decl_sz, decl_b3)) in &declared {
         if fname.ends_with(".npz") {
             let bytes = read_verified_file(fname, *decl_sz, decl_b3)?;
             let limits = WmReadLimits {
-                max_npz_total_bytes: (output_quota_bytes as usize)
-                    .min(WmReadLimits::default().max_npz_total_bytes),
-                ..WmReadLimits::default()
+                max_npz_total_bytes: npz_total_budget.saturating_sub(npz_bytes_used),
+                max_npz_members: default_limits
+                    .max_npz_members
+                    .saturating_sub(npz_members_used),
+                ..default_limits
             };
-            let decoded = crate::npy::decode_npz_with_limits(&bytes, &limits)?;
+            let (decoded, archive_bytes) =
+                crate::npy::decode_npz_with_limits_and_bytes(&bytes, &limits)?;
+            npz_bytes_used = npz_bytes_used.saturating_add(archive_bytes);
+            npz_members_used = npz_members_used.saturating_add(decoded.len());
             for (k, v) in decoded {
+                if !npz_members_folded.insert(k.to_ascii_lowercase()) {
+                    return Err(WorldModelError::WorkerFault {
+                        detail: format!(
+                            "duplicate (or case-colliding) .npz member `{k}` across worker outputs"
+                        ),
+                    });
+                }
                 npz_members.insert(k, v);
             }
         } else if expected_tap_names.contains(fname.as_str()) {
@@ -3830,7 +3943,12 @@ pub fn parse_ipc_rich_outputs(
     );
 
     let mut ego_path_xy = Vec::new();
-    if let Some(pose_arr) = root.get("pose_xy").and_then(|v| v.as_array()) {
+    if let Some(pose_val) = root.get("pose_xy").filter(|v| !v.is_null()) {
+        let pose_arr = pose_val
+            .as_array()
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "pose_xy must be an array of [x, y]".to_owned(),
+            })?;
         let mut flat_pose = Vec::with_capacity(pose_arr.len() * 2);
         for pt in pose_arr {
             let coords = pt.as_array().ok_or_else(|| WorldModelError::WorkerFault {
@@ -6328,5 +6446,291 @@ while True:
         assert!(out_nc_hit.cache_hit);
         assert!(out_nc_hit.mark.licences.contains("CC-BY-NC-4.0"));
         wm.shutdown();
+    }
+
+    #[test]
+    fn infer_raw_npy_window_enforces_d2_repeat_tolerance_and_rejects_drift() {
+        let root = test_root("raw-npy-d2-verify");
+        let stub = root.join("d2_worker.py");
+        fs::write(
+            &stub,
+            r#"import argparse, json, struct, sys
+p = argparse.ArgumentParser()
+p.add_argument("--serve", action="store_true")
+p.add_argument("--scratch-dir", required=True)
+p.add_argument("--drift", action="store_true")
+args, _ = p.parse_known_args()
+def read_frame():
+    h = sys.stdin.buffer.read(4)
+    if not h:
+        return None
+    n = struct.unpack("<I", h)[0]
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+def write_frame(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(struct.pack("<I", len(raw)) + raw)
+    sys.stdout.buffer.flush()
+call_idx = 0
+while True:
+    req = read_frame()
+    if req is None:
+        break
+    job = req.get("job")
+    jid = req.get("job_id", "j")
+    if job == "describe":
+        write_frame({"schema": "frob.wm.ipc/1", "job_id": jid, "status": "ok", "description": {
+            "input": {"num_frames": 2, "width": 4, "height": 4},
+            "heads": [{"name": "speed", "output_shape": [1]}],
+            "taps_read": [], "taps_write": [], "supports_random_init": False,
+        }})
+    elif job == "infer":
+        call_idx += 1
+        delta = 0.05 * call_idx if args.drift else 0.0
+        write_frame({
+            "schema": "frob.wm.ipc/1",
+            "job_id": jid,
+            "status": "ok",
+            "speed_mps": 4.0 + delta,
+            "collision_risk": 0.1,
+            "outputs": [],
+        })
+    elif job == "shutdown":
+        write_frame({"schema": "frob.wm.ipc/1", "job_id": jid, "status": "ok"})
+        break
+"#,
+        )
+        .unwrap();
+        let man_toml = concat!(
+            "schema = \"frob.wm_manifest/1\"\n",
+            "model_id = \"d2-test-wm\"\n",
+            "family = \"test\"\n",
+            "version = \"1\"\n",
+            "checkpoint_source = \"test\"\n",
+            "weight_files = [\"w.bin\"]\n",
+            "weight_sha256 = [\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]\n",
+            "licence_id = \"Apache-2.0\"\n",
+            "licence_text_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n",
+            "commercial_use = true\n",
+            "attribution_required = false\n",
+            "share_alike = false\n",
+            "prohibited_uses = []\n",
+            "[release_facts]\n",
+            "input_num_frames = 2\n",
+            "input_width = 4\n",
+            "input_height = 4\n",
+            "input_fps = 8.0\n",
+            "taps_read = []\n",
+            "taps_write = []\n",
+            "licence_id = \"Apache-2.0\"\n",
+            "supports_random_init = false\n",
+            "[[release_facts.heads]]\n",
+            "name = \"speed\"\n",
+            "kind = \"speed\"\n",
+            "output_shape = [1]\n",
+            "dt_s = 0.1\n",
+            "[release_facts.sources]\n",
+            "\"input.num_frames\" = \"test\"\n",
+            "\"input.width\" = \"test\"\n",
+            "\"input.height\" = \"test\"\n",
+            "\"input.fps\" = \"test\"\n",
+            "\"heads\" = \"test\"\n",
+            "\"taps.read\" = \"test\"\n",
+            "\"taps.write\" = \"test\"\n",
+            "\"licence.license_id\" = \"test\"\n",
+        );
+        let manifest =
+            crate::license::parse_world_model_manifest_toml(man_toml.as_bytes()).unwrap();
+        let frames_npy = NpyArray::new(vec![2, 4], NpyDtype::F64, vec![0.5; 8])
+            .unwrap()
+            .encode_npy()
+            .unwrap();
+        let spec = FrameWindowSpec {
+            num_frames: 2,
+            fps_num: 8,
+            fps_den: 1,
+            width: 4,
+            height: 4,
+            pad_policy: PadPolicy::RefuseShort,
+        };
+        let mark = WmMark::default();
+
+        // Drifting worker must be refused with FROB-REF-514 and never populate cache.
+        let wm_drift = SubprocessWorldModel::new(
+            SubprocessWorkerConfig {
+                program: "python3".to_owned(),
+                args: vec![
+                    stub.to_string_lossy().into_owned(),
+                    "--serve".to_owned(),
+                    "--drift".to_owned(),
+                ],
+                model_weight_id: WeightId::from_hex_str(&"2".repeat(64)).unwrap(),
+                window_spec: spec.clone(),
+                scratch_dir: root.join("scratch-drift"),
+                watchdog_timeout_ms: 5_000,
+                verify_d2_tolerance: Some(1e-6),
+            },
+            root.join("cache-drift"),
+        )
+        .unwrap();
+        let err = wm_drift
+            .infer_raw_npy_window(
+                &manifest,
+                &mark,
+                "c0",
+                &DatasetScope::Synthetic,
+                &frames_npy,
+                &[],
+                7,
+                true,
+            )
+            .unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-514");
+        assert_eq!(wm_drift.worker_invocations(), 2);
+        wm_drift.shutdown();
+
+        // Deterministic worker passes D2 verification with 2 invocations and caches result.
+        let wm_ok = SubprocessWorldModel::new(
+            SubprocessWorkerConfig {
+                program: "python3".to_owned(),
+                args: vec![stub.to_string_lossy().into_owned(), "--serve".to_owned()],
+                model_weight_id: WeightId::from_hex_str(&"2".repeat(64)).unwrap(),
+                window_spec: spec,
+                scratch_dir: root.join("scratch-ok"),
+                watchdog_timeout_ms: 5_000,
+                verify_d2_tolerance: Some(1e-6),
+            },
+            root.join("cache-ok"),
+        )
+        .unwrap();
+        let (out1, _, _) = wm_ok
+            .infer_raw_npy_window(
+                &manifest,
+                &mark,
+                "c0",
+                &DatasetScope::Synthetic,
+                &frames_npy,
+                &[],
+                7,
+                true,
+            )
+            .unwrap();
+        assert!(!out1.cache_hit);
+        assert_eq!(wm_ok.worker_invocations(), 2);
+        let (out2, _, _) = wm_ok
+            .infer_raw_npy_window(
+                &manifest,
+                &mark,
+                "c0",
+                &DatasetScope::Synthetic,
+                &frames_npy,
+                &[],
+                7,
+                true,
+            )
+            .unwrap();
+        assert!(out2.cache_hit);
+        assert_eq!(wm_ok.worker_invocations(), 2);
+        wm_ok.shutdown();
+    }
+
+    #[test]
+    fn peek_npy_first_dim_uses_strict_header_and_flags_zero_d_scalar() {
+        let scalar = NpyArray::new(vec![], NpyDtype::F64, vec![1.0])
+            .unwrap()
+            .encode_npy()
+            .unwrap();
+        assert_eq!(peek_npy_first_dim(&scalar), Some(0));
+
+        // Craft a uint8 RGB 4D header (as produced by video pipelines) with shape (4, 8, 8, 3).
+        let mut dict =
+            "{'descr': '|u1', 'fortran_order': False, 'shape': (4, 8, 8, 3), }".to_owned();
+        while !(10 + dict.len() + 1).is_multiple_of(64) {
+            dict.push(' ');
+        }
+        dict.push('\n');
+        let mut rgb_npy = Vec::new();
+        rgb_npy.extend_from_slice(b"\x93NUMPY\x01\x00");
+        rgb_npy.extend_from_slice(&(dict.len() as u16).to_le_bytes());
+        rgb_npy.extend_from_slice(dict.as_bytes());
+        assert_eq!(peek_npy_first_dim(&rgb_npy), Some(4));
+
+        // Spoofed `'shape': (99,)` embedded inside `'descr'` must not override real `'shape': (1, 4)`.
+        let spoof_dict =
+            "{'descr': \"'shape': (99,)\", 'fortran_order': False, 'shape': (1, 4), }\n";
+        let mut spoof = Vec::new();
+        spoof.extend_from_slice(b"\x93NUMPY\x01\x00");
+        spoof.extend_from_slice(&(spoof_dict.len() as u16).to_le_bytes());
+        spoof.extend_from_slice(spoof_dict.as_bytes());
+        assert_eq!(peek_npy_first_dim(&spoof), Some(1));
+    }
+
+    #[test]
+    fn serve_outputs_enforce_cumulative_npz_limits_non_string_status_and_bad_pose_xy() {
+        // Non-string status must fail both describe and serve output verification.
+        assert_eq!(
+            parse_worker_description(br#"{"status":false,"description":{}}"#)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-513"
+        );
+        let dir = test_root("serve-status-and-npz");
+        assert_eq!(
+            verify_and_read_serve_outputs(
+                &dir,
+                br#"{"outputs":[],"schema":"frob.wm.ipc/1","status":false}"#,
+                &[],
+                "j1",
+                &[],
+                1024,
+            )
+            .unwrap_err()
+            .refusal_code(),
+            "FROB-REF-513"
+        );
+        // Non-array non-null `pose_xy` must fail instead of being silently ignored.
+        assert_eq!(
+            parse_ipc_rich_outputs(
+                br#"{"collision_risk":0.1,"pose_xy":"corrupt","speed_mps":2.0,"status":"ok"}"#,
+                0.1,
+            )
+            .unwrap_err()
+            .refusal_code(),
+            "FROB-REF-513"
+        );
+        // > 256 tap layers must fail pre-flight in `validate_tap_layers_for_worker`.
+        let many_taps: Vec<String> = (0..257).map(|i| format!("layer_{i}")).collect();
+        assert_eq!(
+            validate_tap_layers_for_worker(&many_taps, true)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-513"
+        );
+        // Duplicate member across two `.npz` archives in one response must fail.
+        let mut m1 = BTreeMap::new();
+        m1.insert(
+            "pool".to_owned(),
+            NpyArray::new(vec![1, 2], NpyDtype::F64, vec![1.0, 2.0]).unwrap(),
+        );
+        let npz_bytes = crate::npy::encode_npz_stored(&m1, false).unwrap();
+        let npz_b3 = plain_blake3_hex(&npz_bytes);
+        let npz_sz = npz_bytes.len();
+        fs::write(dir.join("j2_a.npz"), &npz_bytes).unwrap();
+        fs::write(dir.join("j2_b.npz"), &npz_bytes).unwrap();
+        let dup_resp = format!(
+            r#"{{"outputs":[{{"blake3":"{npz_b3}","bytes":{npz_sz},"name":"j2_a.npz"}},{{"blake3":"{npz_b3}","bytes":{npz_sz},"name":"j2_b.npz"}}],"schema":"frob.wm.ipc/1","status":"ok"}}"#
+        );
+        assert_eq!(
+            verify_and_read_serve_outputs(
+                &dir,
+                dup_resp.as_bytes(),
+                &["pool".to_owned()],
+                "j2",
+                &[],
+                1024 * 1024,
+            )
+            .unwrap_err()
+            .refusal_code(),
+            "FROB-REF-513"
+        );
     }
 }

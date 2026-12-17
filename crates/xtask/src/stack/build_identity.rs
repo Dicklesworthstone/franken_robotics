@@ -232,8 +232,18 @@ fn is_shell_path(rel: &str) -> bool {
 
 fn lint_cargo_config_bytes(rel_path: &str, bytes: &[u8]) -> Vec<NoDefaultFinding> {
     let mut findings = Vec::new();
-    let Ok(tbl) = toml::parse(bytes) else {
-        return findings;
+    let tbl = match toml::parse(bytes) {
+        Ok(tbl) => tbl,
+        Err(_) => {
+            // Valid Cargo configs can use TOML features outside `frob_core::registry::toml`'s
+            // strict subset (e.g. single-quoted strings or dotted keys like `env.VAR = ...`).
+            // Scan `[env]` lines directly so `StaticReceiptInConfig` / `EmptyEnvInConfig`
+            // cannot be silently bypassed.
+            if let Ok(text) = std::str::from_utf8(bytes) {
+                lint_cargo_config_fallback(rel_path, text, &mut findings);
+            }
+            return findings;
+        }
     };
     let Some(env_tbl) = tbl.get("env").and_then(TomlValue::as_table) else {
         return findings;
@@ -285,6 +295,224 @@ fn lint_cargo_config_bytes(rel_path: &str, bytes: &[u8]) -> Vec<NoDefaultFinding
         });
     }
     findings
+}
+
+fn lint_cargo_config_fallback(rel_path: &str, text: &str, findings: &mut Vec<NoDefaultFinding>) {
+    enum Section {
+        Other,
+        Env,
+        EnvVar(&'static str),
+    }
+
+    let mut section = Section::Other;
+    let mut receipt_reported = false;
+
+    for (idx, raw_line) in text.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = strip_toml_comment_outside_quotes(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let header = line[1..line.len() - 1].trim();
+            if header == "env" {
+                section = Section::Env;
+            } else if let Some(var_raw) = header.strip_prefix("env.") {
+                let var = unquote_toml_token(var_raw.trim());
+                if var == ENV_SALT {
+                    section = Section::EnvVar(ENV_SALT);
+                } else if var == ENV_RECEIPT {
+                    section = Section::EnvVar(ENV_RECEIPT);
+                    if !receipt_reported {
+                        receipt_reported = true;
+                        findings.push(NoDefaultFinding {
+                            path: rel_path.to_owned(),
+                            line: line_no,
+                            kind: NoDefaultKind::StaticReceiptInConfig,
+                            variable: ENV_RECEIPT,
+                            message: format!(
+                                "[env] must not statically set `{ENV_RECEIPT}`; Mode 2 receipts are exported explicitly at build time"
+                            ),
+                        });
+                    }
+                } else {
+                    section = Section::Other;
+                }
+            } else {
+                section = Section::Other;
+            }
+            continue;
+        }
+
+        let Some((lhs, rhs)) = split_toml_key_val(line) else {
+            continue;
+        };
+        let key_raw = lhs.trim();
+        let val_raw = rhs.trim();
+        let extracted = extract_fallback_toml_str(val_raw);
+
+        let target_var: Option<&'static str> = match section {
+            Section::Env => {
+                let key = unquote_toml_token(key_raw);
+                if key == ENV_SALT {
+                    Some(ENV_SALT)
+                } else if key == ENV_RECEIPT {
+                    Some(ENV_RECEIPT)
+                } else {
+                    None
+                }
+            }
+            Section::EnvVar(var) => {
+                if unquote_toml_token(key_raw) == "value" {
+                    Some(var)
+                } else {
+                    None
+                }
+            }
+            Section::Other => {
+                if let Some(rest) = key_raw.strip_prefix("env.") {
+                    let var_key = rest.split('.').next().unwrap_or("").trim();
+                    let var = unquote_toml_token(var_key);
+                    if var == ENV_SALT {
+                        Some(ENV_SALT)
+                    } else if var == ENV_RECEIPT {
+                        Some(ENV_RECEIPT)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+        };
+
+        if let Some(var) = target_var {
+            let is_empty = extracted.as_deref().is_some_and(str::is_empty);
+            if var == ENV_SALT && is_empty {
+                findings.push(NoDefaultFinding {
+                    path: rel_path.to_owned(),
+                    line: line_no,
+                    kind: NoDefaultKind::EmptyEnvInConfig,
+                    variable: ENV_SALT,
+                    message: format!("[env] sets `{ENV_SALT}` to an empty string"),
+                });
+            } else if var == ENV_RECEIPT {
+                if matches!(section, Section::EnvVar(ENV_RECEIPT)) && receipt_reported && is_empty {
+                    if let Some(last) = findings.last_mut()
+                        && last.variable == ENV_RECEIPT
+                    {
+                        last.line = line_no;
+                        last.kind = NoDefaultKind::EmptyEnvInConfig;
+                        last.message = format!("[env] sets `{ENV_RECEIPT}` to an empty string");
+                    }
+                } else if !receipt_reported {
+                    receipt_reported = true;
+                    let (kind, msg) = if is_empty {
+                        (
+                            NoDefaultKind::EmptyEnvInConfig,
+                            format!("[env] sets `{ENV_RECEIPT}` to an empty string"),
+                        )
+                    } else {
+                        (
+                            NoDefaultKind::StaticReceiptInConfig,
+                            format!(
+                                "[env] must not statically set `{ENV_RECEIPT}`; Mode 2 receipts are exported explicitly at build time"
+                            ),
+                        )
+                    };
+                    findings.push(NoDefaultFinding {
+                        path: rel_path.to_owned(),
+                        line: line_no,
+                        kind,
+                        variable: ENV_RECEIPT,
+                        message: msg,
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn strip_toml_comment_outside_quotes(line: &str) -> &str {
+    let (mut in_double, mut in_single, mut escaped) = (false, false, false);
+    for (idx, ch) in line.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+        } else if ch == '"' {
+            in_double = true;
+        } else if ch == '\'' {
+            in_single = true;
+        } else if ch == '#' {
+            return &line[..idx];
+        }
+    }
+    line
+}
+
+fn split_toml_key_val(line: &str) -> Option<(&str, &str)> {
+    let (mut in_double, mut in_single, mut escaped) = (false, false, false);
+    for (idx, ch) in line.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+        } else if ch == '"' {
+            in_double = true;
+        } else if ch == '\'' {
+            in_single = true;
+        } else if ch == '=' {
+            return Some((&line[..idx], &line[idx + 1..]));
+        }
+    }
+    None
+}
+
+fn unquote_toml_token(raw: &str) -> &str {
+    raw.strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .unwrap_or(raw)
+}
+
+fn extract_fallback_toml_str(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if let Some(inner) = trimmed
+        .strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+    {
+        return Some(inner.to_owned());
+    }
+    if let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        return Some(inner.to_owned());
+    }
+    if let Some(body) = trimmed.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+        for part in body.split(',') {
+            if let Some((k, v)) = split_toml_key_val(part.trim())
+                && unquote_toml_token(k.trim()) == "value"
+            {
+                return extract_fallback_toml_str(v);
+            }
+        }
+    }
+    None
 }
 
 fn lint_shell_text(rel_path: &str, text: &str) -> Vec<NoDefaultFinding> {
@@ -417,16 +645,19 @@ fn lint_rust_text(rel_path: &str, text: &str) -> Vec<NoDefaultFinding> {
 }
 
 /// Replace Rust `//` and `/* ... */` comments with spaces while keeping every
-/// `\n` intact so line numbers stay exact and string literals are untouched.
+/// `\n` intact so line numbers stay exact and string, raw-string, and char
+/// literals are untouched.
 fn strip_rust_comments_preserving_lines(src: &str) -> String {
     let bytes = src.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
+    let len = bytes.len();
+    let mut out = Vec::with_capacity(len);
     let mut i = 0usize;
     let mut block_depth = 0usize;
     let mut in_line_comment = false;
     let mut in_string = false;
+    let mut raw_hashes: Option<usize> = None;
 
-    while i < bytes.len() {
+    while i < len {
         let b = bytes[i];
         if in_line_comment {
             if b == b'\n' {
@@ -439,14 +670,14 @@ fn strip_rust_comments_preserving_lines(src: &str) -> String {
             continue;
         }
         if block_depth > 0 {
-            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
                 block_depth += 1;
                 out.push(b' ');
                 out.push(b' ');
                 i += 2;
                 continue;
             }
-            if b == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            if b == b'*' && i + 1 < len && bytes[i + 1] == b'/' {
                 block_depth -= 1;
                 out.push(b' ');
                 out.push(b' ');
@@ -457,9 +688,20 @@ fn strip_rust_comments_preserving_lines(src: &str) -> String {
             i += 1;
             continue;
         }
+        if let Some(hashes) = raw_hashes {
+            out.push(b);
+            if b == b'"' && has_n_hashes(bytes, i + 1, hashes) {
+                out.extend_from_slice(&bytes[i + 1..i + 1 + hashes]);
+                raw_hashes = None;
+                i += 1 + hashes;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
         if in_string {
             out.push(b);
-            if b == b'\\' && i + 1 < bytes.len() {
+            if b == b'\\' && i + 1 < len {
                 out.push(bytes[i + 1]);
                 i += 2;
                 continue;
@@ -471,16 +713,31 @@ fn strip_rust_comments_preserving_lines(src: &str) -> String {
             continue;
         }
 
+        if let Some((hashes, quote_idx)) = match_raw_string_start(bytes, i) {
+            out.extend_from_slice(&bytes[i..=quote_idx]);
+            raw_hashes = Some(hashes);
+            i = quote_idx + 1;
+            continue;
+        }
+
+        if b == b'\''
+            && let Some(end_idx) = match_char_literal_end(bytes, i)
+        {
+            out.extend_from_slice(&bytes[i..end_idx]);
+            i = end_idx;
+            continue;
+        }
+
         if b == b'"' {
             in_string = true;
             out.push(b);
             i += 1;
-        } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+        } else if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
             in_line_comment = true;
             out.push(b' ');
             out.push(b' ');
             i += 2;
-        } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+        } else if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
             block_depth = 1;
             out.push(b' ');
             out.push(b' ');
@@ -491,6 +748,81 @@ fn strip_rust_comments_preserving_lines(src: &str) -> String {
         }
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+fn has_n_hashes(bytes: &[u8], start: usize, hashes: usize) -> bool {
+    start + hashes <= bytes.len() && bytes[start..start + hashes].iter().all(|&b| b == b'#')
+}
+
+fn match_raw_string_start(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+    let len = bytes.len();
+    if start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
+        return None;
+    }
+    let r_pos = if bytes[start] == b'r' {
+        start
+    } else if matches!(bytes[start], b'b' | b'c') && start + 1 < len && bytes[start + 1] == b'r' {
+        start + 1
+    } else {
+        return None;
+    };
+    let mut j = r_pos + 1;
+    let mut hashes = 0usize;
+    while j < len && bytes[j] == b'#' {
+        hashes += 1;
+        j += 1;
+    }
+    if j < len && bytes[j] == b'"' {
+        Some((hashes, j))
+    } else {
+        None
+    }
+}
+
+fn match_char_literal_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let len = bytes.len();
+    if start + 2 >= len || bytes[start] != b'\'' {
+        return None;
+    }
+    if bytes[start + 1] == b'\\' {
+        let mut j = start + 2;
+        if j < len && bytes[j] == b'u' && j + 1 < len && bytes[j + 1] == b'{' {
+            j += 2;
+            while j < len && bytes[j] != b'}' && bytes[j] != b'\n' {
+                j += 1;
+            }
+            if j + 1 < len && bytes[j] == b'}' && bytes[j + 1] == b'\'' {
+                return Some(j + 2);
+            }
+            return None;
+        }
+        if j < len && bytes[j] == b'x' && j + 3 < len && bytes[j + 3] == b'\'' {
+            return Some(j + 4);
+        }
+        if j + 1 < len && bytes[j + 1] == b'\'' {
+            return Some(j + 2);
+        }
+        return None;
+    }
+    let b1 = bytes[start + 1];
+    if b1 != b'\'' && b1 != b'\n' && b1 != b'\r' {
+        let char_len = if b1 < 0x80 {
+            1
+        } else if b1 & 0xE0 == 0xC0 {
+            2
+        } else if b1 & 0xF0 == 0xE0 {
+            3
+        } else if b1 & 0xF8 == 0xF0 {
+            4
+        } else {
+            return None;
+        };
+        let end_quote = start + 1 + char_len;
+        if end_quote < len && bytes[end_quote] == b'\'' {
+            return Some(end_quote + 1);
+        }
+    }
+    None
 }
 
 fn find_stmt_start(src: &str, pos: usize) -> usize {
@@ -656,4 +988,53 @@ fn skip_balanced(bytes: &[u8], start: usize, open: u8, close: u8) -> Option<usiz
         i += 1;
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rust_comment_stripper_handles_char_and_raw_string_literals_without_hiding_defaults() {
+        // Both `'"'` (char literal) and `r#" " /* "#` (raw string containing quote + comment
+        // opener) previously broke `strip_rust_comments_preserving_lines` and hid subsequent
+        // `option_env!(...).unwrap_or(...)` findings.
+        let src = concat!(
+            "const Q: char = '\"';\n",
+            "const RAW: &str = r#\" \" /* \"#;\n",
+            "// comment with option_env!(\"FRANKENSIM_DEPGRAPH_SALT\").unwrap_or(\"ignored\")\n",
+            "const BAD: &str = option_env!(\"FRANKENSIM_DEPGRAPH_SALT\").unwrap_or(\"dev\");\n",
+        );
+        let findings = lint_rust_text("src/lib.rs", src);
+        assert_eq!(findings.len(), 1, "findings={findings:?}");
+        assert_eq!(findings[0].line, 4);
+        assert_eq!(findings[0].kind, NoDefaultKind::OptionEnvFallback);
+    }
+
+    #[test]
+    fn cargo_config_linter_catches_non_subset_single_quoted_and_dotted_env_bypass() {
+        let single_quoted = concat!(
+            "[env]\n",
+            "FRANKENSIM_DEPGRAPH_SALT = ''\n",
+            "FRANKENSIM_DEPGRAPH_RECEIPT = 'static-receipt-v1'\n",
+        );
+        let findings = lint_cargo_config_bytes(".cargo/config.toml", single_quoted.as_bytes());
+        assert_eq!(findings.len(), 2, "findings={findings:?}");
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.kind == NoDefaultKind::EmptyEnvInConfig && f.variable == ENV_SALT)
+        );
+        assert!(
+            findings.iter().any(
+                |f| f.kind == NoDefaultKind::StaticReceiptInConfig && f.variable == ENV_RECEIPT
+            )
+        );
+
+        let dotted = "env.FRANKENSIM_DEPGRAPH_RECEIPT = { value = 'receipt-v2', force = true }\n";
+        let findings2 = lint_cargo_config_bytes(".cargo/config.toml", dotted.as_bytes());
+        assert_eq!(findings2.len(), 1, "findings2={findings2:?}");
+        assert_eq!(findings2[0].kind, NoDefaultKind::StaticReceiptInConfig);
+        assert_eq!(findings2[0].variable, ENV_RECEIPT);
+    }
 }

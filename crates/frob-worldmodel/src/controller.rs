@@ -2872,6 +2872,37 @@ fn recv_line_before(
     }
 }
 
+const MAX_VISUAL_GYM_LINE_BYTES: usize = 4 * 1024 * 1024;
+
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> Result<Option<String>, WorldModelError> {
+    let mut buf = Vec::new();
+    let cap = u64::try_from(max_bytes)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let n =
+        reader
+            .take(cap)
+            .read_until(b'\n', &mut buf)
+            .map_err(|e| WorldModelError::WorkerFault {
+                detail: format!("visual gym renderer stdout read error: {e}"),
+            })?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if buf.len() > max_bytes {
+        return Err(WorldModelError::WorkerFault {
+            detail: format!("visual gym renderer response line exceeds {max_bytes} byte cap"),
+        });
+    }
+    let line = String::from_utf8(buf).map_err(|e| WorldModelError::WorkerFault {
+        detail: format!("visual gym renderer emitted non-UTF-8 stdout line: {e}"),
+    })?;
+    Ok(Some(line))
+}
+
 impl SubprocessVisualGym {
     /// Spawn a persistent visual renderer subprocess around `plant` and complete the
     /// `frob.wm.gym_render/1` ready handshake before running any rollout ticks.
@@ -2904,24 +2935,25 @@ impl SubprocessVisualGym {
             .map_err(|e| WorldModelError::WorkerFault {
                 detail: format!("failed to spawn visual gym renderer `{}`: {e}", cfg.program),
             })?;
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| WorldModelError::WorkerFault {
+        let Some(stdin) = child.stdin.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(WorldModelError::WorkerFault {
                 detail: "visual gym renderer failed to attach stdin".to_owned(),
-            })?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| WorldModelError::WorkerFault {
+            });
+        };
+        let Some(stdout) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(WorldModelError::WorkerFault {
                 detail: "visual gym renderer failed to attach stdout".to_owned(),
-            })?;
-        if let Some(stderr) = child.stderr.take() {
-            // Drain bounded stderr concurrently so subprocess logs cannot block on pipe full.
+            });
+        };
+        if let Some(mut stderr) = child.stderr.take() {
+            // Drain stderr continuously until EOF so verbose subprocess logs never deadlock on a full pipe.
             std::thread::spawn(move || {
                 let mut sink = [0u8; 4096];
-                let mut limited = stderr.take(256 * 1024);
-                while let Ok(n) = limited.read(&mut sink) {
+                while let Ok(n) = stderr.read(&mut sink) {
                     if n == 0 {
                         break;
                     }
@@ -2933,30 +2965,20 @@ impl SubprocessVisualGym {
         std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
             loop {
-                let mut line = String::new();
-                match reader.read_line(&mut line) {
-                    Ok(0) => {
+                match read_bounded_line(&mut reader, MAX_VISUAL_GYM_LINE_BYTES) {
+                    Ok(None) => {
                         let _ = tx.send(Err(WorldModelError::WorkerFault {
                             detail: "visual gym renderer exited unexpectedly (EOF)".to_owned(),
                         }));
                         break;
                     }
-                    Ok(_) => {
-                        if line.len() > 4 * 1024 * 1024 {
-                            let _ = tx.send(Err(WorldModelError::WorkerFault {
-                                detail: "visual gym renderer response line exceeds 4 MiB cap"
-                                    .to_owned(),
-                            }));
-                            break;
-                        }
+                    Ok(Some(line)) => {
                         if tx.send(Ok(line)).is_err() {
                             break;
                         }
                     }
-                    Err(e) => {
-                        let _ = tx.send(Err(WorldModelError::WorkerFault {
-                            detail: format!("visual gym renderer stdout read error: {e}"),
-                        }));
+                    Err(err) => {
+                        let _ = tx.send(Err(err));
                         break;
                     }
                 }
@@ -2971,11 +2993,16 @@ impl SubprocessVisualGym {
                 return Err(err);
             }
         };
-        let admitted = admit(ready_line.trim().as_bytes(), &Limits::default()).map_err(|e| {
-            WorldModelError::WorkerFault {
-                detail: format!("malformed visual gym startup JSON: {e}"),
+        let admitted = match admit(ready_line.trim().as_bytes(), &Limits::default()) {
+            Ok(doc) => doc,
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(WorldModelError::WorkerFault {
+                    detail: format!("malformed visual gym startup JSON: {e}"),
+                });
             }
-        })?;
+        };
         let root = admitted.value();
         if root.get("ready").and_then(|v| v.as_bool()) != Some(true) {
             let _ = child.kill();
@@ -3048,6 +3075,11 @@ fn decode_base64_bytes(input: &str) -> Result<Vec<u8>, WorldModelError> {
                     detail: "misplaced `=` padding in visual gym rgba_b64".to_owned(),
                 });
             }
+            if (b & 0x0f) != 0 {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "non-zero trailing padding bits in visual gym rgba_b64".to_owned(),
+                });
+            }
             out.push((a << 2) | (b >> 4));
         } else if chunk[3] == b'=' {
             if !is_last {
@@ -3056,6 +3088,11 @@ fn decode_base64_bytes(input: &str) -> Result<Vec<u8>, WorldModelError> {
                 });
             }
             let c = val(chunk[2])?;
+            if (c & 0x03) != 0 {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "non-zero trailing padding bits in visual gym rgba_b64".to_owned(),
+                });
+            }
             out.push((a << 2) | (b >> 4));
             out.push((b << 4) | (c >> 2));
         } else {
@@ -3182,9 +3219,10 @@ impl GymEnvironment for SubprocessVisualGym {
                 detail: format!("visual gym renderer rejected tick: {err_msg}"),
             });
         }
-        if let Some(digest) = root.get("frame_digest").and_then(|v| v.as_str()) {
-            self.last_frame_digest = Some(digest.to_owned());
-        }
+        self.last_frame_digest = root
+            .get("frame_digest")
+            .and_then(|v| v.as_str())
+            .map(ToOwned::to_owned);
         let arr = root
             .get("features")
             .and_then(|v| v.as_array())
@@ -5919,5 +5957,87 @@ while True:
             Some(25),
             "planted RGB-only permutation (features fixed) must be caught at tick 25 when source frame 2 enters window"
         );
+    }
+
+    #[test]
+    fn subprocess_visual_gym_bounds_stdout_drains_stderr_and_enforces_canonical_base64() {
+        use std::io::Cursor;
+
+        // Non-zero trailing padding bits must be refused while canonical padding succeeds.
+        assert_eq!(decode_base64_bytes("AA==").unwrap(), vec![0]);
+        assert_eq!(decode_base64_bytes("AAA=").unwrap(), vec![0, 0]);
+        assert!(decode_base64_bytes("AB==").is_err());
+        assert!(decode_base64_bytes("AAB=").is_err());
+
+        // Bounded line reader rejects oversized newline-free payloads without reading the full stream.
+        let mut oversized = Cursor::new(vec![b'x'; 256]);
+        assert!(read_bounded_line(&mut oversized, 32).is_err());
+        assert!(oversized.position() <= 33);
+
+        // Subprocess writing >300 KiB to stderr must not deadlock, and omitting `frame_digest`
+        // on a subsequent tick must clear the stale previous digest.
+        let root =
+            std::env::temp_dir().join(format!("frob-visual-gym-drain-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let noisy_py = root.join("noisy_gym.py");
+        std::fs::write(
+            &noisy_py,
+            r#"import json, sys
+sys.stderr.write("w" * (320 * 1024))
+sys.stderr.flush()
+sys.stdout.write(json.dumps({"ready": True, "renderer": "noisy"}) + "\n")
+sys.stdout.flush()
+tick = 0
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    if msg.get("cmd") == "quit":
+        break
+    tick += 1
+    dim = int(msg.get("feat_dim", 2))
+    resp = {"ok": True, "features": [0.1] * dim}
+    if tick == 1:
+        resp["frame_digest"] = "tick-1-digest"
+    sys.stdout.write(json.dumps(resp) + "\n")
+    sys.stdout.flush()
+"#,
+        )
+        .unwrap();
+        let kin = VehicleKinematics::zoo_ackermann();
+        let plant = KinematicBicycleGym::new(
+            GymPose {
+                x_m: 0.0,
+                y_m: 0.0,
+                yaw_rad: 0.0,
+                speed_mps: 2.0,
+                t_s: 0.0,
+            },
+            kin,
+            0.85,
+            3.5,
+            3.0,
+            vec![],
+        )
+        .unwrap();
+        let mut env = SubprocessVisualGym::spawn(
+            plant,
+            &VisualRendererConfig {
+                program: "python3".to_owned(),
+                args: vec![noisy_py.to_string_lossy().into_owned()],
+                width: 16,
+                height: 12,
+                browser: "chromium".to_owned(),
+                startup_timeout_ms: 10_000,
+                tick_timeout_ms: 5_000,
+                capture_rgb: false,
+            },
+        )
+        .unwrap();
+        let _ = env.observe(2).unwrap();
+        assert_eq!(env.last_frame_digest.as_deref(), Some("tick-1-digest"));
+        let _ = env.observe(2).unwrap();
+        assert_eq!(env.last_frame_digest, None);
     }
 }

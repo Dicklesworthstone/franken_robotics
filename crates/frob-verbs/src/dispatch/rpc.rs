@@ -742,6 +742,16 @@ pub fn serve_connection<R: BufRead, W: Write>(
     backend: &dyn Dispatch,
     refusals: &RefusalRegistry,
 ) -> io::Result<ConnectionOutcome> {
+    serve_connection_with_counter(reader, writer, backend, refusals, None)
+}
+
+fn serve_connection_with_counter<R: BufRead, W: Write>(
+    reader: &mut R,
+    writer: &mut W,
+    backend: &dyn Dispatch,
+    refusals: &RefusalRegistry,
+    request_counter: Option<&AtomicU64>,
+) -> io::Result<ConnectionOutcome> {
     let line = match read_line_bounded(reader, MAX_FRAME_BYTES) {
         Ok(ReadLineResult::Eof | ReadLineResult::TruncatedEof) => {
             return Ok(ConnectionOutcome::ClientDisconnected);
@@ -794,6 +804,11 @@ pub fn serve_connection<R: BufRead, W: Write>(
     let mut stream = match stream_res {
         Ok(s) => s,
         Err(err) => {
+            // Publish completed count before writing the terminal envelope so a client that
+            // immediately observes the envelope sees the updated counter without a race.
+            if let Some(c) = request_counter {
+                c.fetch_add(1, Ordering::SeqCst);
+            }
             let fault = Envelope::internal_fault(
                 &crate::envelope::FaultContext {
                     verb: "rpc.dispatch".to_owned(),
@@ -811,7 +826,9 @@ pub fn serve_connection<R: BufRead, W: Write>(
         }
     };
 
+    let mut counted = false;
     while let Ok(Some(frame)) = stream.next_frame(&cx) {
+        let is_envelope = matches!(frame, Frame::Envelope(_));
         let encoded = match frame {
             Frame::Progress(p) => encode_progress(&id, &p),
             Frame::Envelope(e) => encode_envelope(&id, &e),
@@ -819,9 +836,30 @@ pub fn serve_connection<R: BufRead, W: Write>(
         let Ok(bytes) = encoded else {
             return Ok(ConnectionOutcome::ClientDisconnected);
         };
-        if !write_line_ignore_disconnect(writer, bytes.as_bytes())? {
-            return Ok(ConnectionOutcome::ClientDisconnected);
+        let incremented_here = is_envelope && !counted && request_counter.is_some();
+        if incremented_here && let Some(c) = request_counter {
+            c.fetch_add(1, Ordering::SeqCst);
+            counted = true;
         }
+        match write_line_ignore_disconnect(writer, bytes.as_bytes()) {
+            Ok(true) => {}
+            Ok(false) => {
+                if incremented_here && let Some(c) = request_counter {
+                    c.fetch_sub(1, Ordering::SeqCst);
+                }
+                return Ok(ConnectionOutcome::ClientDisconnected);
+            }
+            Err(e) => {
+                if incremented_here && let Some(c) = request_counter {
+                    c.fetch_sub(1, Ordering::SeqCst);
+                }
+                return Err(e);
+            }
+        }
+    }
+
+    if !counted && let Some(c) = request_counter {
+        c.fetch_add(1, Ordering::SeqCst);
     }
 
     Ok(ConnectionOutcome::Completed)
@@ -879,15 +917,14 @@ pub fn serve(
                         return ConnectionOutcome::ClientDisconnected;
                     };
                     let mut reader = BufReader::new(stream);
-                    let outcome =
-                        serve_connection(&mut reader, &mut writer, backend_c.as_ref(), &refusals_c)
-                            .unwrap_or(ConnectionOutcome::ClientDisconnected);
-                    if outcome == ConnectionOutcome::Completed
-                        && let Some(c) = counter_c
-                    {
-                        c.fetch_add(1, Ordering::SeqCst);
-                    }
-                    outcome
+                    serve_connection_with_counter(
+                        &mut reader,
+                        &mut writer,
+                        backend_c.as_ref(),
+                        &refusals_c,
+                        counter_c.as_deref(),
+                    )
+                    .unwrap_or(ConnectionOutcome::ClientDisconnected)
                 }));
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {

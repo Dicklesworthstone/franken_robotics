@@ -53,7 +53,10 @@ check_contains "header_bead" "${E2E_SCRIPT}" "bead=N34-CX"
 check_contains "header_milestone" "${E2E_SCRIPT}" "milestone=M0"
 check_contains "header_labels" "${E2E_SCRIPT}" "labels=workspace,registry"
 check_contains "header_gates" "${E2E_SCRIPT}" "gates=GATE-GAUNT-01,GATE-WS-01,GATE-WS-02,GATE-WS-03,GATE-WS-05"
-check_contains "header_plants" "${E2E_SCRIPT}" "plants=drop-plant,unknown-gate,boundary-plant,stale-tag"
+check_contains "header_plants" "${E2E_SCRIPT}" "plants=drop-plant,drop-plant-ws03,unknown-gate,boundary-plant,stale-tag"
+check_contains "has_independent_ws03_plant" "${E2E_SCRIPT}" "drop-plant-ws03|CX-362|GATE-WS-03|PlantMissing|CX-362"
+# shellcheck disable=SC2016
+check_not_contains "no_ws03_cross_credit_from_cx363" "${E2E_SCRIPT}" 'if [ "${_pname}" = "drop-plant" ]; then'
 check_contains "uses_frob_target_dir" "${E2E_SCRIPT}" "frob_target_dir"
 check_contains "uses_disk_preflight" "${E2E_SCRIPT}" "frob_disk_preflight"
 check_not_contains "no_record_gate" "${E2E_SCRIPT}" "record_gate"
@@ -93,7 +96,7 @@ assert 'e2e_assert_eq "${_pname}:registry_check_rejected"' in arm, "plant assert
 assert '_plant_output_proves_catch' in arm, "plant arm must require libtest failure + specific diagnostic"
 assert 'harness_driver_execution_error' in arm, "plant arm must fail closed on launch/build/unrelated errors"
 assert 'exit 0' in arm and 'exit 2' in arm, "plant arm must exit 0 on authentic catch and 2 on harness error"
-for p in ("drop-plant", "unknown-gate", "boundary-plant", "stale-tag"):
+for p in ("drop-plant", "drop-plant-ws03", "unknown-gate", "boundary-plant", "stale-tag"):
     assert f'e2e_plant "{p}"' in arm, f"missing literal e2e_plant \"{p}\" in early-exit arms"
 PY
 
@@ -132,6 +135,27 @@ test_plant_catch_proof() (
 )
 # shellcheck disable=SC2031
 check "plant_catch_proves_authentic_libtest_diagnostic" test_plant_catch_proof "${E2E_SCRIPT}"
+
+# 4c. Verify _xtask_test_proves_single_pass refuses exit 0 with 0 tests, skipped/ignored tests, wrong test names, and exit 101
+test_xtask_single_pass_proof() (
+  set -euo pipefail
+  target="$1"
+  # shellcheck source=scripts/e2e/registry_n34_cx.sh
+  source "${target}"
+  tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/n34-xtask-pass.XXXXXX")"
+  printf 'running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.00s\n' > "${tmp_dir}/zero.out"
+  printf 'running 1 test\ntest any_dependency_fails ... ignored\n\ntest result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 24 filtered out; finished in 0.00s\n' > "${tmp_dir}/ignored.out"
+  printf 'running 1 test\ntest other_test ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.00s\n' > "${tmp_dir}/wrong_fn.out"
+  printf 'running 1 test\ntest any_dependency_fails ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.00s\n' > "${tmp_dir}/auth.out"
+
+  if _xtask_test_proves_single_pass 0 "any_dependency_fails" "${tmp_dir}/zero.out"; then exit 1; fi
+  if _xtask_test_proves_single_pass 0 "any_dependency_fails" "${tmp_dir}/ignored.out"; then exit 1; fi
+  if _xtask_test_proves_single_pass 0 "any_dependency_fails" "${tmp_dir}/wrong_fn.out"; then exit 1; fi
+  if _xtask_test_proves_single_pass 101 "any_dependency_fails" "${tmp_dir}/auth.out"; then exit 1; fi
+  _xtask_test_proves_single_pass 0 "any_dependency_fails" "${tmp_dir}/auth.out"
+)
+# shellcheck disable=SC2031
+check "xtask_single_pass_refuses_zero_and_skipped" test_xtask_single_pass_proof "${E2E_SCRIPT}"
 
 # 5. Registry structural check: CX-358..CX-363 + CX-437 (16 plants), allocations block, Round-4 notes, live gates & beads, MD parity
 check "n34_cx_catalogue_round4_and_printout" python3 -B - "${CX_TOML}" "${CX_MD}" "${GATES_TOML}" "${IDMAP_JSON}" "${ALLOC_TOML}" <<'PY'

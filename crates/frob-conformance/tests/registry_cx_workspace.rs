@@ -1111,6 +1111,29 @@ fn removing_last_plant_fails_check() {
             .any(|e| e.entry == "CX-358" && e.reason == HarnessReason::PlantMissing),
         "expected plant-missing on CX-358, got {val_errs2:?}"
     );
+
+    // Dropping CX-362's plants (`GATE-WS-03` auditor-independence row) must fail independently
+    // with PlantMissing naming CX-362 (never cross-credited from CX-363).
+    let mut rows3 = cxs.all().to_vec();
+    let cx362 = rows3.iter_mut().find(|r| r.id == "CX-362").expect("CX-362");
+    assert!(
+        cx362.rule_ids.iter().any(|r| r == "GATE-WS-03"),
+        "CX-362 must own GATE-WS-03"
+    );
+    cx362.plant.clear();
+    let mutated3 = Counterexamples::parse_str(
+        &serialize_counterexamples_file(&rows3),
+        COUNTEREXAMPLES_PATH,
+    )
+    .expect("parse CX-362 plant-dropped");
+    let val_errs3 =
+        validate_cx(&mutated3, &opts).expect_err("dropping all plants of CX-362 must fail");
+    assert!(
+        val_errs3
+            .iter()
+            .any(|e| e.entry == "CX-362" && e.reason == HarnessReason::PlantMissing),
+        "expected plant-missing on CX-362, got {val_errs3:?}"
+    );
 }
 
 #[test]
@@ -1430,6 +1453,17 @@ fn e2e_n34_cx_verify_and_seed() {
                 serialize_counterexamples_file(&rows),
             )
             .expect("write drop-plant");
+        }
+        "drop-plant-ws03" => {
+            let (cxs, _) = Counterexamples::load(&tmp).expect("load cxs");
+            let mut rows = cxs.all().to_vec();
+            let cx362 = rows.iter_mut().find(|r| r.id == "CX-362").expect("CX-362");
+            cx362.plant.clear();
+            fs::write(
+                tmp.join(COUNTEREXAMPLES_PATH),
+                serialize_counterexamples_file(&rows),
+            )
+            .expect("write drop-plant-ws03");
         }
         "unknown-gate" => {
             let (cxs, _) = Counterexamples::load(&tmp).expect("load cxs");

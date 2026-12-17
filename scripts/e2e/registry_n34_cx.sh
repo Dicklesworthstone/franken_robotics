@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N34-CX milestone=M0 labels=workspace,registry gates=GATE-GAUNT-01,GATE-WS-01,GATE-WS-02,GATE-WS-03,GATE-WS-05 seed=0 timeout_s=900 needs=cpu plants=drop-plant,unknown-gate,boundary-plant,stale-tag
+# e2e: bead=N34-CX milestone=M0 labels=workspace,registry gates=GATE-GAUNT-01,GATE-WS-01,GATE-WS-02,GATE-WS-03,GATE-WS-05 seed=0 timeout_s=900 needs=cpu plants=drop-plant,drop-plant-ws03,unknown-gate,boundary-plant,stale-tag
 #
 # End-to-end verification of the Workspace counterexample registry (N34-CX, CX-358..CX-363
 # and appended CX-437 slug `ws-json-library-map`, 16 controls across GATE-WS-01, GATE-WS-02,
@@ -15,9 +15,10 @@
 #                          `--features gauntlet-mutations,<plant>`): CX-358 (4) & CX-361 (3)
 #                        - 2 xtask N34-25 checker-independence planted fixtures (CX-362)
 #                        - 1 xtask N34p4-01 intra-layer rank violation (CX-363)
-#   4. planted-defects   Verify all four declared registry plants on isolated scratch copies
+#   4. planted-defects   Verify all five declared registry plants on isolated scratch copies
 #                        through `e2e_cmd --expect-exit 0,101` + `_plant_output_proves_catch`:
-#                        drop-plant, unknown-gate, boundary-plant, and stale-tag.
+#                        drop-plant (CX-363/WS-01), drop-plant-ws03 (CX-362/WS-03),
+#                        unknown-gate, boundary-plant, and stale-tag.
 #   5. summary           Confirm live checkout counterexamples.toml, allocations.toml, and
 #                        controls.toml are untouched, emit caught/stale/missed metrics
 #                        against 16, and write summary evidence JSON.
@@ -81,6 +82,19 @@ _plant_output_proves_catch() {
   return 0
 }
 
+# Prove a single libtest filter executed the exact named test once and passed
+# (refusing exit 0 with `running 0 tests` / `0 passed`, skipped/ignored tests,
+# wrong test names, or nonzero exit).
+_xtask_test_proves_single_pass() {
+  local exit_code="$1" test_fn="$2" out_file="$3"
+  [ "${exit_code}" = "0" ] || return 1
+  [ -f "${out_file}" ] || return 1
+  grep -Fq "running 1 test" "${out_file}" || return 1
+  grep -Fq "test ${test_fn} ... ok" "${out_file}" || return 1
+  grep -Fq "test result: ok. 1 passed; 0 failed; 0 ignored;" "${out_file}" || return 1
+  return 0
+}
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 0
 fi
@@ -120,7 +134,7 @@ if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] step 1 (registry-tests): %s --test registry_cx_workspace\n' "${CARGO_CONF[*]}"
   printf '[dry-run] step 2 (seed-and-join): %s --test registry_cx_workspace -- --ignored --exact --nocapture e2e_n34_cx_verify_and_seed\n' "${CARGO_CONF[*]}"
   printf '[dry-run] step 3 (landed-controls): run 7 frob-core clean-vs-mutant pairs + 3 xtask cert_rules/check_layers checks\n'
-  printf '[dry-run] step 4 (planted-defects): drop-plant, unknown-gate, boundary-plant, stale-tag\n'
+  printf '[dry-run] step 4 (planted-defects): drop-plant, drop-plant-ws03, unknown-gate, boundary-plant, stale-tag\n'
   printf '[dry-run] step 5 (summary): verify live registries unchanged and emit caught/stale/missed metrics\n'
   exit 77
 fi
@@ -153,10 +167,11 @@ _run_plant_arm() {
   exit 2
 }
 
-if e2e_plant "drop-plant"; then _run_plant_arm "drop-plant" "GATE-GAUNT-01" "PlantMissing" "CX-363"; fi
+if e2e_plant "drop-plant"; then _run_plant_arm "drop-plant" "GATE-WS-01" "PlantMissing" "CX-363"; fi
+if e2e_plant "drop-plant-ws03"; then _run_plant_arm "drop-plant-ws03" "GATE-WS-03" "PlantMissing" "CX-362"; fi
 if e2e_plant "unknown-gate"; then _run_plant_arm "unknown-gate" "GATE-GAUNT-01" "unknown-gate" "GATE-WS-999"; fi
-if e2e_plant "boundary-plant"; then _run_plant_arm "boundary-plant" "GATE-GAUNT-01" "boundary-not-control" "CX-359"; fi
-if e2e_plant "stale-tag"; then _run_plant_arm "stale-tag" "GATE-GAUNT-01" "ProvisionalTagPastDue" "ws-json-library-map"; fi
+if e2e_plant "boundary-plant"; then _run_plant_arm "boundary-plant" "GATE-WS-02" "boundary-not-control" "CX-359"; fi
+if e2e_plant "stale-tag"; then _run_plant_arm "stale-tag" "GATE-WS-05" "ProvisionalTagPastDue" "ws-json-library-map"; fi
 
 _cx_digest_start="$(_file_digest "${CX_LIVE}")"
 _alloc_digest_start="$(_file_digest "${ALLOC_LIVE}")"
@@ -226,7 +241,13 @@ EOF
     env FROB_TEST_SEED="${E2E_SEED}" \
     "${CARGO_CORE[@]}" -- --exact "${_test_fn}"
   _clean_rc="${E2E_LAST_EXIT}"
-  e2e_assert_eq "clean_${_feat}_pass" "${_clean_rc}" "0" --cx "${_cx}" --gate "${_gate}"
+  _clean_out="${E2E_WORK_DIR}/step3_clean_${_feat}.combined.out"
+  _combined_output_file "${_clean_out}"
+  _clean_ok=0
+  if _xtask_test_proves_single_pass "${_clean_rc}" "${_test_fn}" "${_clean_out}"; then
+    _clean_ok=1
+  fi
+  e2e_assert_eq "clean_${_feat}_single_pass" "${_clean_ok}" "1" --cx "${_cx}" --gate "${_gate}"
 
   _in_workspace e2e_cmd --name "step3_mutant_${_feat}" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" \
@@ -240,7 +261,7 @@ EOF
     _mut_auth=1
   fi
   e2e_assert_eq "mutant_${_feat}_authentic_catch" "${_mut_auth}" "1" --cx "${_cx}" --gate "${_gate}"
-  if [ "${_clean_rc}" -eq 0 ] && [ "${_mut_auth}" -eq 1 ]; then
+  if [ "${_clean_ok}" -eq 1 ] && [ "${_mut_auth}" -eq 1 ]; then
     _caught_count=$((_caught_count + 1))
   else
     _missed_count=$((_missed_count + 1))
@@ -248,6 +269,7 @@ EOF
 done
 
 # 3b. Three landed xtask planted-input controls (CX-362 plants 1-2 via N34-25; CX-363 via N34p4-01).
+# Each exact filter must prove it ran exactly 1 test and passed (refusing 0-passed or skipped runs).
 for _xspec in \
   "CX-362|cert-depends-on-core|cert_rules|any_dependency_fails|GATE-WS-03" \
   "CX-362|cert-pasted-function|cert_rules|shared_40_line_run_detected|GATE-WS-03" \
@@ -258,20 +280,28 @@ EOF
   _in_workspace e2e_cmd --name "xtask_${_plant}" --expect-exit "0" -- \
     env FROB_TEST_SEED="${E2E_SEED}" \
     "${CARGO_XTASK[@]}" --test "${_target}" -- --exact "${_test_fn}"
-  if [ "${E2E_LAST_EXIT}" -eq 0 ]; then
+  _xout="${E2E_WORK_DIR}/step3b_${_plant}.combined.out"
+  _combined_output_file "${_xout}"
+  _xok=0
+  if _xtask_test_proves_single_pass "${E2E_LAST_EXIT}" "${_test_fn}" "${_xout}"; then
+    _xok=1
+  fi
+  if [ "${_xok}" -eq 1 ]; then
     _caught_count=$((_caught_count + 1))
   else
     _missed_count=$((_missed_count + 1))
   fi
-  e2e_assert_eq "xtask_${_plant}_caught" "${E2E_LAST_EXIT}" "0" --cx "${_cx}" --gate "${_gate}"
+  e2e_assert_eq "xtask_${_plant}_single_pass" "${_xok}" "1" --cx "${_cx}" --gate "${_gate}"
 done
 
 # ---------------------------------------------------------------------------
-# Step 4: planted-defects — verify all 4 registry-level negative controls
+# Step 4: planted-defects — verify all 5 registry-level negative controls
+# (including independent CX-362 PlantMissing for GATE-WS-03, with no CX-363 cross-credit)
 # ---------------------------------------------------------------------------
-e2e_step "planted-defects" "Verify drop-plant, unknown-gate, boundary-plant, and stale-tag are each rejected"
+e2e_step "planted-defects" "Verify drop-plant (CX-363/WS-01), drop-plant-ws03 (CX-362/WS-03), unknown-gate, boundary-plant, and stale-tag are each rejected"
 for _pdef in \
   "drop-plant|CX-363|GATE-WS-01|PlantMissing|CX-363" \
+  "drop-plant-ws03|CX-362|GATE-WS-03|PlantMissing|CX-362" \
   "unknown-gate|CX-363|GATE-GAUNT-01|unknown-gate|GATE-WS-999" \
   "boundary-plant|CX-359|GATE-WS-02|boundary-not-control|CX-359" \
   "stale-tag|CX-437|GATE-WS-05|ProvisionalTagPastDue|ws-json-library-map"; do
@@ -282,9 +312,6 @@ EOF
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N34_CX_PLANT="${_pname}" \
     "${CARGO_CONF[@]}" --test registry_cx_workspace -- --ignored --exact --nocapture e2e_n34_cx_verify_and_seed || true
   e2e_assert_libtest_control "${_pname}" "${_pgate}" --exact "e2e_n34_cx_verify_and_seed"
-  if [ "${_pname}" = "drop-plant" ]; then
-    e2e_assert_libtest_control "${_pname}-ws03" "GATE-WS-03" --exact "e2e_n34_cx_verify_and_seed"
-  fi
   _pout="${E2E_WORK_DIR}/step4_${_pname}.combined.out"
   _combined_output_file "${_pout}"
   _pauth=0

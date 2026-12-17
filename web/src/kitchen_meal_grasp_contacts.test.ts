@@ -592,6 +592,80 @@ test.each([30, 32])("a loaded arm dog yields across the range without a quarter 
   }
 }, 30_000);
 
+// Seed 124's supported tray and the hand path recorded when it was set down.
+function washedTrayAtSink(batch: KitchenMealService, cell: MealWorkcell, localProps: MealProps, id: string) {
+  const {produce} = batch.lots;
+  produce.at = "sink";
+  localProps["deposited"].set("produce", {at: "sink", pose: {
+    p: [2.09280502066, 18.91504265972, .92644413386],
+    q: [-.0003297375051, .0004241338295, .70722936466, .70698397234],
+  }});
+  localProps.update(batch);
+  cell["produceExit"] = {worker: id, pitch: -.22,
+    cap: new Vector3(-.004248688275, .13736969183, -.09367988413),
+    retreat: new Vector3(-.011483716459, .2032972514, -.09405172547),
+    attitude: new Quaternion(-.15967237835, .15865125102, -.43117666621, .87373977514)};
+  cell["producePinch"] = {worker: id, hand: 1,
+    inTray: new Quaternion(-.10932971835, .13707773329, -.41290296432, .89373813266)};
+}
+
+test("Optimus enters the 8 mm wet board dock before reaching for the washed tray", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
+  bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
+  const fixtures = await asset("world/fixture_twins.json").json();
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  const id = "optimus-01", dt = 1 / 30, yaw = Math.PI / 2;
+  for (const job of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(job);
+  batch.assignments.set(id, {id: "board", worker: id, phase: "collect", progress: 0, station: "sink"});
+  controller.useWorldPhysics(new WorldFleet(bindings, worldRobotModels(), fixtures, {floorZones: parseFloorZones("shift")}));
+  controller.armPosture = worker => cadFleet.workArmAngles(worker);
+  cell.start(batch.mode, batch.menu, batch);
+  for (const peer of [...controller.robots]) if (peer.id !== id) controller.removeRobot(peer.id);
+  const robot = controller.robots[0]!;
+  // Start with the hand down at the missed station from the zero-delay cold shift.
+  robot.pose = {t: [2.241005, 18.249083, 0], q: [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)]};
+  robot.yaw_rad = yaw;
+  washedTrayAtSink(batch, cell, localProps, id);
+  // Register the robot in the world before the workcell dispatches the pickup.
+  let packet = controller.step(dt, idleCamera), reached = false, docked = false;
+  try {
+    for (let tick = 0; tick < 30 * 30; tick++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, idleCamera);
+      cell.afterStep(packet);
+      const assignment = cell.snapshot()?.assignments.find(a => a.worker === id && a.id === "board");
+      if (!assignment) throw new Error("The pickup must stay with Optimus throughout entry");
+      if (tick === 0) {
+        expect(assignment.approachStage).toBe(0);
+        expect(assignment.gripErrorM).toBeGreaterThan(.5);
+      }
+      if (!docked && controller.isTaskDocked(id)) {
+        expect(robot.task?.toleranceM).toBe(.008);
+        const [x, y] = robot.goal_pos_m;
+        expect(Math.hypot(robot.pose.t[0] - x, robot.pose.t[1] - y)).toBeLessThanOrEqual(.008);
+        docked = true;
+      }
+      if ((assignment.approachStage ?? 0) >= 2) {
+        expect(docked).toBe(true);
+        expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
+        expect(batch.lots.produce).toMatchObject({at: "sink", holder: null});
+        expect(assignment.gripErrorM).toBeLessThan(.30);
+        reached = true;
+        break;
+      }
+    }
+    expect(reached).toBe(true);
+    expect(batch.pickupHandoffs).toHaveLength(0);
+    expect(batch.completed.has("board")).toBe(false);
+    expect(controller.worldFall).toBeNull();
+  } finally {
+    controller.useWorldPhysics(null);
+    cell.dispose();
+  }
+}, 60_000);
+
 for (const drift of [false, true]) test.each([30, 32])(
   `Optimus re-enters above the sink rim after returning to gait at %i Hz${drift ? " while recentering" : ""}`, async hz => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
@@ -613,18 +687,7 @@ for (const drift of [false, true]) test.each([30, 32])(
   robot.joints.leg_angles_rad = {"waist.pitch": -.052449528875, "waist.yaw": .006044181701};
   const job = {id: "board", worker: id, phase: "collect", progress: 0, station: "sink"} as const;
   batch.assignments.set(id, job);
-  batch.lots.produce.at = "sink";
-  localProps["deposited"].set("produce", {at: "sink", pose: {
-    p: [2.09280502066, 18.91504265972, .92644413386],
-    q: [-.0003297375051, .0004241338295, .70722936466, .70698397234],
-  }});
-  localProps.update(batch);
-  cell["produceExit"] = {worker: id, pitch: -.22,
-    cap: new Vector3(-.004248688275, .13736969183, -.09367988413),
-    retreat: new Vector3(-.011483716459, .2032972514, -.09405172547),
-    attitude: new Quaternion(-.15967237835, .15865125102, -.43117666621, .87373977514)};
-  cell["producePinch"] = {worker: id, hand: 1,
-    inTray: new Quaternion(-.10932971835, .13707773329, -.41290296432, .89373813266)};
+  washedTrayAtSink(batch, cell, localProps, id);
   let frame = controller.snapshot();
   cadFleet.sync(frame.robots, id, null, false);
   const prior = cadFleet.saveWorkGrip(id)!;

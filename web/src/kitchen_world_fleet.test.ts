@@ -674,6 +674,87 @@ test("Optimus corrects a missed wet rinse stance only after a supported stop, wi
   expect(distance(missed.stance!)).toBeCloseTo(tolerance / 2, 10);
 }, 60_000);
 
+test("a wet board correction respects the true dock and stops sampling once the tray is held", async () => {
+  const fleet = new CommissaryFleetController(undefined, "service");
+  const id = "optimus-01", dt = 1 / 30, yaw = Math.PI / 2;
+  const robot = fleet.robots.find(r => r.id === id)!;
+  fleet.robots = [robot];
+  robot.pose = {t: [2.241005, 18.249083, 0], q: [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)]};
+  robot.yaw_rad = yaw;
+  const world = new WorldFleet(await bindings(), worldRobotModels(), null, {floorZones: parseFloorZones("shift")});
+  fleet.useWorldPhysics(world);
+  try {
+    const goal: Vec3 = [2.232979, 18.254539, 0];
+    fleet.setTaskPath(id, [goal], "board", {yaw, toleranceM: .008, retryEmptyStance: true});
+    const retry = robot.task?.retry;
+    if (!retry) throw new Error("Missing empty stance correction at the tray dock");
+    let arrived = false;
+    for (let i = 0; i < 30 * 30; i++) {
+      fleet.step(dt, IDLE);
+      if (i === 59) expect(retry.attempts).toBe(0);
+      if (fleet.isTaskDocked(id)) {
+        const {station} = world.read(id)!;
+        expect(Math.hypot(station[0] - goal[0], station[1] - goal[1])).toBeLessThanOrEqual(.008);
+        arrived = true;
+        break;
+      }
+    }
+    expect(arrived).toBe(true);
+    expect(robot.goal_pos_m).toEqual(goal);
+    expect(retry.attempts).toBeLessThanOrEqual(3);
+    // On the two-tick wet shift the last correction left 4.374 mm
+    // error. That reading can start a reach only after the final
+    // attempt and a full second of uninterrupted support.
+    const reading = world.read(id)!;
+    const spent: StanceRetry = {attempts: 2, stillS: 0};
+    const aim: Vec3 = [goal[0], goal[1], yaw];
+    const sample = (error: number) => correctMissedStance(spent, aim, .008,
+      {...reading, station: [goal[0] + error, goal[1]]}, dt);
+    for (let i = 0; i < 45; i++) sample(.004374);
+    expect(spent.centredS).toBe(0);
+    expect(spent.attempts).toBe(2);
+    for (let i = 0; i < 45; i++) sample(.0061);
+    expect(spent.centredS).toBe(0);
+    expect(spent.attempts).toBe(3);
+    // Even with all corrections spent, a fresh reach cannot start just
+    // anywhere inside the 8 mm dock.
+    for (let i = 0; i < 31; i++) sample(.0061);
+    expect(spent.centredS).toBe(0);
+    for (let i = 0; i < 29; i++) sample(.004374);
+    expect(spent.centredS).toBeLessThan(1);
+    correctMissedStance(spent, aim, .008, null, dt);
+    expect(spent.centredS).toBe(0);
+    for (let i = 0; i < 31; i++) sample(.004374);
+    expect(spent.centredS).toBeGreaterThanOrEqual(1);
+    expect(spent.attempts).toBe(3);
+    // A working arm may use the full dock. A brief miss interrupts
+    // docking, but only a sustained one should start another placement.
+    const placed = spent.stance;
+    if (!placed) throw new Error("Expected a third corrective placement at the board");
+    for (let i = 0; i < 90; i++) sample(.0079);
+    expect(spent.stillS).toBe(0);
+    for (let i = 0; i < 59; i++) sample(.0081);
+    expect(sample(.0079)).toEqual(placed);
+    expect(spent.stillS).toBe(0);
+    expect(spent.returns).toBeUndefined();
+    for (let i = 0; i < 61; i++) sample(.0081);
+    expect(spent).toMatchObject({returns: 1, attempts: 0, stance: undefined, centredS: 0});
+    // A delayed task update can leave the empty approach installed for
+    // several frames after the load sensor first reports the pickup.
+    fleet.setPayload(id, 2.165518, [.32, .14, 0], true);
+    // Preserve a pending sample from the last empty reading. Neither a
+    // quiet loaded reading nor a shift in balance may finish that retry.
+    retry.stillS = 2 - dt;
+    const beforeLoad = {...retry};
+    for (let i = 0; i < 90; i++) fleet.step(dt, IDLE);
+    expect(robot.task?.retry).toEqual(beforeLoad);
+    expect(robot.goal_pos_m).toEqual(goal);
+    expect(fleet.worldFall).toBeNull();
+  } finally {
+    fleet.useWorldPhysics(null);
+  }
+}, 60_000);
+
 test("each service robot docks at a station to the meal's tightest tolerance and holds it, walking in FrankenSim's world", async () => {
   // Meal tasks dock within a tolerance and 0.035 rad of a heading, then stand still (`isTaskDocked`); the tightest are
   // 8 mm for a humanoid at a cold shelf or a delivery and 12 mm for the arm-dog. Optimus walks 1.02 m and the G1

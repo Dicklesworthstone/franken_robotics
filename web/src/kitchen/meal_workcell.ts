@@ -3319,7 +3319,8 @@ export class MealWorkcell {
           assignment && yaw !== undefined
             ? {
               yaw,
-              retryEmptyStance: articulatedSink && assignment.id === "wash" && assignment.phase === "collect",
+              retryEmptyStance: articulatedSink && assignment.phase === "collect" &&
+                (assignment.id === "wash" || Boolean(priorExit)),
               faceDockOnApproach: dryDelivery && loadMotion?.placingOnPass
                 ? "throughout"
                 : !dryTurnPhase && (squareAtApron || passApproach?.length || valve && worker.role === "mobile-arm")
@@ -4172,6 +4173,14 @@ export class MealWorkcell {
         (a?.id === "wash" || retrieve || atShelf || alignPickup) &&
         !this.options.controller.isTaskDocked(r.id)
       ) {
+        // Raising the empty arm can shift the planted pelvis a few mm.
+        // Hold the open arm at its last accepted angles on the aisle side
+        // while the feet settle. Dropping it to gait repeats the weight
+        // shift on each attempt. Withdraw normally once over the tray.
+        if (retrieve && a?.id === "board" && r.joints.world_root && !r.payload &&
+            this.produceExit?.worker === r.id && this.produceExit.retreat && !this.batch!.lots.produce.holder &&
+            atWork && separation < 3 * sinkStanceToleranceM && vis?.workGrip?.active() &&
+            (this.handStages.get(r.id)?.step ?? Infinity) < 3) continue;
         requested = null;
       }
       if (

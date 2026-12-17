@@ -125,6 +125,7 @@ export function optimusDockPosture(work: Record<string, number> | null, loadKg: 
 const BIPED_STANCE_REACH_M = 0.15;
 const BIPED_STANCE_KEEP_M = 0.25;
 const BIPED_STANCE_YAW_RAD = 0.3;
+const BIPED_PLACEMENT_RESOLUTION_M = .006;
 export const STANDARD_GRAVITY_MPS2 = 9.80665;
 const LOG_CUT_MARGIN_RAD = 1e-4;
 const TASK_WAYPOINT_RADIUS_M = 0.24;
@@ -160,8 +161,12 @@ export function correctMissedStance(retry: StanceRetry, goal: Vec3, toleranceM: 
   // Start a long reach with room for the standing drift. Once inside the
   // inner half, use the full task tolerance until the hand has to withdraw.
   const acquired = centredForReach(retry);
-  if (!acquired) retry.centredS = still && error <= toleranceM / 2 ? (retry.centredS ?? 0) + dt : 0;
-  retry.stillS = still && error > (acquired ? toleranceM : toleranceM / 2) ? retry.stillS + dt : 0;
+  // After the last placement the biped cannot resolve another sub-6 mm
+  // offset. Still require a full second of support inside the real dock.
+  const entry = retry.attempts < 3 ? toleranceM / 2 :
+    Math.min(toleranceM, Math.max(toleranceM / 2, BIPED_PLACEMENT_RESOLUTION_M));
+  if (!acquired) retry.centredS = still && error <= entry ? (retry.centredS ?? 0) + dt : 0;
+  retry.stillS = still && error > (acquired ? toleranceM : entry) ? retry.stillS + dt : 0;
   // A foot can slip again during the long rinse. Once a correction actually
   // worked, its offset describes the old approach. Start from the centre on
   // the next supported miss instead of accumulating that offset into a reach.
@@ -2933,7 +2938,7 @@ export class CommissaryFleetController {
         // under load. Keep the original reference within the controller's 6 mm / 0.03 rad
         // resolution. The task still checks the actual pose against its own tolerance.
         stance = priorStance && humanoid && (robot.payload?.mass_kg ?? 0) > 0 &&
-          Math.hypot(x - priorStance[0], y - priorStance[1]) <= Math.min(toleranceM, 0.006) &&
+          Math.hypot(x - priorStance[0], y - priorStance[1]) <= Math.min(toleranceM, BIPED_PLACEMENT_RESOLUTION_M) &&
           Math.abs(wrapAngle(dockYaw - priorStance[2])) <= 0.03
           ? priorStance : [x, y, dockYaw];
         if (backing) stance = [(x + robot.pose.t[0]) / 2, (y + robot.pose.t[1]) / 2, dockYaw];

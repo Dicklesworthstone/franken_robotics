@@ -18,6 +18,11 @@ tests = ["frob-algebra::laws_c03::s3_mass_support_equality"]
 id = "KA-046"
 carrier = "SPEC-C-03"
 tests = ["frob-algebra::laws_c03::s6_shell_closed_forms", "frob-algebra::laws_c03::s7_solid_enclosure_flagged"]
+
+[[row]]
+id = "KA-238"
+carrier = "N13-04, BD-051"
+tests = ["frob-algebra::laws_c03::s3_mass_support_refused (BD-051)", "frob-model::mass_support_refuses_0_012_of_0_010 (N13-04)"]
 +++
 
 # Inertia and enclosing volume

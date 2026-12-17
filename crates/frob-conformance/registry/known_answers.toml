@@ -3718,6 +3718,600 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-228"
+section = "§13.10"
+owner = "GATE-MARROW-01"
+fixture = "c04-dynamics"
+same_as = ""
+case = "Planar 2R arm with lengths (0.4, 0.3) m, angles (0, π/2), joint rates (0.2, −0.1) rad/s and tool force (10, 0) N"
+truth = { kind = "text", value = "J = [[−0.3,−0.3],[0.4,0]] m/rad, Jᵀf = (−3,−3) N m, Jq̇ = (−0.03,0.08) m/s and both powers −0.3 W. Exact on the host in rationals." }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "BD-047:cx-117 takes the lower rows of the space screw Jacobian as the point Jacobian and gives (0,0) N m.", nc = [] }
+derivation = "docs/derivations/c04-dynamics.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-229"
+section = "§13.3, §13.10"
+owner = "GATE-MARROW-01"
+fixture = "marrow-free-body"
+same_as = ""
+case = "Free body with I = diag(1,2,3) kg m² and ω = (1,1,0) rad/s"
+truth = { kind = "text", value = "π = (1,2,0), π̇ = π × ω = (0,0,−1) and π̇ + ω × π = (0,0,0)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "N13-18:M1 reverses ad*, giving π̇_z = +1 and spatial rate 2 despite zero energy derivative. GATE-MARROW-04.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-230"
+section = "§13.4, §13.10"
+owner = "GATE-MARROW-03"
+fixture = "c09-070"
+same_as = ""
+case = "Fore-aft and left-right symmetric quadruped with one forward lidar on the torso"
+truth = { kind = "text", value = "Γ_mech = C₂ × C₂ (order 4), Γ_obs = C₂ (order 2). The lidar mount removes the fore-aft reflection and half-turn." }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Tie the lidar weights under the whole mechanical group. Plant N13-16:mech-group-tie.", nc = [] }
+derivation = "docs/derivations/c06-c13.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-231"
+section = "§13.5, §13.10"
+owner = "GATE-MARROW-04"
+fixture = "marrow-cyclic-legs"
+same_as = ""
+case = "C₃ acts on three real leg channels by cyclic permutation"
+truth = { kind = "text", value = "The commutant is the circulants, dimension 3 = 1 + 2. It contains (x₂−x₃,x₃−x₁,x₁−x₂)." }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Treat the complex-type plane as real type. Only the two-dimensional space of symmetric circulants commuting with D₃ remains.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-232"
+section = "§13.10"
+owner = "GATE-MARROW-04"
+fixture = "marrow-regular"
+same_as = ""
+case = "64 copies of the regular representation of C₂ × C₂ on each side"
+truth = { kind = "text", value = "16,384 free weights from four real-type irreducibles with multiplicity 64 on each side (GB-02)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Count independent entries of the dense 256 by 256 map as free equivariant weights.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-233"
+section = "§13.6, §13.10"
+owner = "GATE-MARROW-01"
+fixture = "marrow-hexapod"
+same_as = ""
+case = "Ten module types on the six slots of a radial hexapod under D₆"
+truth = { kind = "text", value = "(10⁶ + 2·10 + 2·10² + 10³ + 3·10⁴ + 3·10³)/12 = 86,185 orbits" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Give all six reflections the edge-axis cycle type, losing three vertex axes.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-234"
+section = "§13.6, §13.10"
+owner = "GATE-MARROW-01"
+fixture = "marrow-hexapod"
+same_as = ""
+case = "The same sweep when the sensors leave only the sagittal mirror"
+truth = { kind = "text", value = "(10⁶ + 10³)/2 = 500,500 orbits" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Use a vertex-axis reflection with two fixed slots in place of three exchanged pairs.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-235"
+section = "§13.6, §13.10"
+owner = "GATE-MARROW-01"
+fixture = "marrow-strata"
+same_as = ""
+case = "Four feet, each open, sticking or slipping, under the regular C₂ × C₂ action"
+truth = { kind = "text", value = "(3⁴ + 3·3²)/4 = 27 strata" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Use a cycle index with a fixed foot in a nonidentity element.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-236"
+section = "§13.7, §13.10"
+owner = "GATE-MARROW-05"
+fixture = "marrow-guard"
+same_as = ""
+case = "Test x² + y² ≤ z² on the f32 numbers nearest 0.3, 0.4 and 0.5"
+truth = { kind = "text", value = "The exact residual on the stored inputs is 13,421,773·2⁻⁵⁰ > 0. Guarded rejects the point." }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Plain f32 evaluation rounds to equality and incorrectly accepts the point.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-237"
+section = "§13.10"
+owner = "GATE-MARROW-01"
+fixture = "marrow-cayley"
+same_as = ""
+case = "Rotation angle of one Cayley step at body rate ω and step h"
+truth = { kind = "text", value = "2·atan(ω·h/2) (GB-01)" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mislabel the exponential step of angle ωh as the Cayley retraction.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-238"
+section = "§13.10, §14.5"
+owner = "GATE-SKEL-07"
+fixture = "c03-inertia"
+same_as = "KA-044"
+case = "Centred 1 kg part with three principal moments of 0.008 kg m² in a 0.10 m ball"
+truth = { kind = "text", value = "Passes positivity and triangle tests but needs 0.012 m² where only 0.010 m² is available" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Accept an impossible mass by omitting the support bound after the positivity and triangle tests.", nc = [] }
+derivation = "docs/derivations/c03-inertia.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-239"
+section = "§13.8"
+owner = "GATE-MARROW-01"
+fixture = "marrow-group"
+same_as = ""
+case = "Group axioms on every group"
+truth = { kind = "text", value = "Associativity, identity and two-sided inverse" }
+tolerance = { kind = "gate", id = "GATE-MARROW-01" }
+tier = "G0"
+sites = ["host"]
+control = { text = "The eight planted mutations, each caught by at least three fixtures (GATE-MARROW-04), exercise other laws. N38b-30:group-inverse replaces −Rᵀp by −p and leaves translation (1,−1,0) m after a quarter turn.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-240"
+section = "§13.8"
+owner = "GATE-MARROW-01"
+fixture = "marrow-retraction"
+same_as = ""
+case = "Retraction τ for cay and exp"
+truth = { kind = "text", value = "τ(0) = e, dτ(0) = I and τ(x)·τ(−x) = e" }
+tolerance = { kind = "gate", id = "GATE-MARROW-01" }
+tier = "G0"
+sites = ["host"]
+control = { text = "BD-011:wrong-small-angle uses the wrong small-angle arm (supplied by the test bead).", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-241"
+section = "§13.8"
+owner = "GATE-MARROW-01"
+fixture = "marrow-round-trip"
+same_as = ""
+case = "Round trips inside the injectivity radius"
+truth = { kind = "text", value = "log(exp(x)) = x and cay⁻¹(cay(x)) = x" }
+tolerance = { kind = "gate", id = "GATE-MARROW-01" }
+tier = "G0"
+sites = ["host"]
+control = { text = "BD-011:wrong-chart-cut returns log on the wrong side of the cut (supplied by the test bead).", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-242"
+section = "§13.8"
+owner = "GATE-MARROW-01"
+fixture = "marrow-adjoint"
+same_as = ""
+case = "Adjoint and group coadjoint"
+truth = { kind = "text", value = "Ad(gh) = Ad(g)·Ad(h), Ad(exp x) = exp(ad x) and Ad*_g = Ad_g⁻ᵀ" }
+tolerance = { kind = "gate", id = "GATE-MARROW-01" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Mutation N13-18:M2 exchanges Ad* and its inverse (GATE-MARROW-04).", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-243"
+section = "§13.8, §13.3"
+owner = "GATE-MARROW-01"
+fixture = "marrow-coadjoint"
+same_as = ""
+case = "Lie and group coadjoint pair"
+truth = { kind = "text", value = "ad*_ξ = (ad_ξ)ᵀ, d/dt Ad*_{exp(tξ)} at zero = −ad*_ξ, and push-forward after pull-back is the identity" }
+tolerance = { kind = "gate", id = "GATE-MARROW-01" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Mutation N13-18:M1 reverses ad*; mutation N13-18:M3 pulls back at a push-forward use site and reverses the 2R torques (GATE-MARROW-04).", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-244"
+section = "§13.8"
+owner = "GATE-MARROW-01"
+fixture = "marrow-pairing"
+same_as = ""
+case = "Twist and wrench in a changed frame"
+truth = { kind = "text", value = "⟨Ad*_g w, Ad_g ξ⟩ = ⟨w, ξ⟩" }
+tolerance = { kind = "gate", id = "GATE-MARROW-01" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Mutation N13-18:M3 replaces a push-forward with a pull-back; mutation N13-18:M5 exchanges linear and angular parts of a twist (GATE-MARROW-04).", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-245"
+section = "§13.8"
+owner = "GATE-MARROW-01"
+fixture = "marrow-spatial-momentum"
+same_as = ""
+case = "Free body"
+truth = { kind = "text", value = "For μ̇ = ad*_ξ μ the spatial momentum Ad*_g μ is constant" }
+tolerance = { kind = "gate", id = "GATE-MARROW-01" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Mutation N13-18:M1 reverses ad* (GATE-MARROW-04).", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-246"
+section = "§13.8"
+owner = "GATE-MARROW-01"
+fixture = "marrow-jacobians"
+same_as = ""
+case = "Retraction Jacobians"
+truth = { kind = "text", value = "dexp and dcay match fs-ad dual-number derivatives" }
+tolerance = { kind = "gate", id = "GATE-MARROW-01" }
+tier = "G0"
+sites = ["host"]
+control = { text = "BD-011:dcay-sign reverses the ω̂ term in dcay (supplied by the test bead); BD-045:se2-jacobian changes the SE(2) Jacobian.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-247"
+section = "§13.8"
+owner = "GATE-MARROW-01"
+fixture = "marrow-subgroups"
+same_as = ""
+case = "Classified screw basis and generated joint map"
+truth = { kind = "text", value = "Exact bracket closure and subgroup composition of the joint map within the GATE-MARROW-01 bound" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Mutation N13-18:M6 exchanges the arguments of the bracket (GATE-MARROW-04).", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-248"
+section = "§13.8, §13.3"
+owner = "GATE-MARROW-01"
+fixture = "marrow-reflections"
+same_as = ""
+case = "Reflection of twists, wrenches, pseudo-inertias and a revolute joint"
+truth = { kind = "text", value = "A double mirror is identity, the pairing is invariant under every isometry and a mirrored axial joint det(P)·P·a retains its coordinate" }
+tolerance = { kind = "gate", id = "GATE-MARROW-01" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Mutation N13-18:M4 omits the determinant on the mirrored axis (GATE-MARROW-04).", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-249"
+section = "§13.8"
+owner = "GATE-MARROW-02"
+fixture = "marrow-representations"
+same_as = ""
+case = "Finite-group representation matrices, characters and projectors"
+truth = { kind = "text", value = "ρ(gh) = ρ(g)·ρ(h), irreducible characters are orthonormal and isotypic projectors are idempotent and sum to I over the field" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Mutation N13-18:M8 omits conjugation in the projector (GATE-MARROW-04).", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-250"
+section = "§13.8"
+owner = "GATE-MARROW-03"
+fixture = "marrow-nested-groups"
+same_as = ""
+case = "Observable and mechanical groups with sensors, payloads and task terms"
+truth = { kind = "text", value = "Γ_obs ≤ Γ_mech, each retained element acts on every task term and removing all constraints restores equality" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Mutation N13-16:cx-118 returns the unfiltered mechanical group even after mounting a sensor (supplied by the test bead).", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-251"
+section = "§13.8, §13.5"
+owner = "PO-MARROW-05"
+fixture = "marrow-blocks"
+same_as = ""
+case = "Block parametrization and Reynolds image for 100 channel-space pairs per group"
+truth = { kind = "text", value = "The subspaces coincide and have dimension Σᵢ cᵢ mᵢ^out mᵢ^in with cᵢ = 1 for real type and 2 for complex type" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "N13-14:cx-122 parameterizes a complex block as real and loses the C₃ skew circulant (GATE-MARROW-04).", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-252"
+section = "§13.8"
+owner = "GATE-MARROW-04"
+fixture = "marrow-orbits"
+same_as = ""
+case = "Cycle index versus direct enumeration through 10⁶ assignments"
+truth = { kind = "text", value = "The counts agree for every case, including 27 strata and 162 directed moves on four feet, or 45 and 324 after mounting the forward sensor" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "N13-17:wrong-cycle-index applies the full leg group after the forward sensor has removed two symmetries.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-253"
+section = "§13.8, §13.7"
+owner = "GATE-MARROW-05"
+fixture = "marrow-predicates"
+same_as = ""
+case = "Guarded predicates on the actual stored inputs"
+truth = { kind = "text", value = "Each sign agrees with exact evaluation" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "N13-10:cx-123 uses Plain in a select whose arms differ at the (0.3,0.4,0.5) boundary.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-254"
+section = "§13.8"
+owner = "GATE-MARROW-01"
+fixture = "marrow-curvature"
+same_as = ""
+case = "Curvature with body velocity ξ = −𝔸(s)·ṡ on the A-09 holonomy loop"
+truth = { kind = "text", value = "(D𝔸)ᵢⱼ = ∂ᵢ𝔸ⱼ − ∂ⱼ𝔸ᵢ − [𝔸ᵢ,𝔸ⱼ]. A small loop moves the body by approximately exp(−∬ D𝔸)." }
+tolerance = { kind = "to-set" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Mutation N13-18:M7 reverses the bracket sign in A-09 (GATE-MARROW-01 and GATE-MARROW-04).", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-255"
+section = "§13.8"
+owner = "GATE-MARROW-01"
+fixture = "marrow-cones"
+same_as = ""
+case = "Cone projection and the four-dimensional contact cone"
+truth = { kind = "text", value = "P(P(x)) = P(x), x = P_K(x) + P_{K°}(x) with orthogonal parts, and the stated linear image of the second-order cone is the contact cone" }
+tolerance = { kind = "gate", id = "GATE-MARROW-01" }
+tier = "G0"
+sites = ["host"]
+control = { text = "N13-19:non-idempotent applies a projection that changes its output on a second pass (supplied by the test bead).", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-256"
+section = "§13.10 (PO-MARROW-01)"
+owner = "PO-MARROW-01"
+fixture = "marrow-parity"
+same_as = ""
+case = "1,000 fs-ga transforms consumed by frob-lie with fixed quaternion order and sign, twist order and adjoint direction"
+truth = { kind = "text", value = "Bit parity of adjoint, group coadjoint, pull-back and bracket" }
+tolerance = { kind = "exact" }
+tier = "G2"
+sites = ["host"]
+control = { text = "GATE-MARROW-04 parity catches three mutations. N13-18:M2 exchanges the coadjoints, N13-18:M5 exchanges twist halves and N13-18:M6 swaps bracket arguments. N38b-05 also seeds BD-010:ad-inverse from this row for GATE-MARROW-01 at M0. That mutation substitutes Ad_{g⁻¹} for Ad_g.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-257"
+section = "§13.10 (PO-MARROW-03)"
+owner = "PO-MARROW-03"
+fixture = "marrow-turn-counter"
+same_as = ""
+case = "Unit-complex revolute coordinate over 10⁹ random steps"
+truth = { kind = "text", value = "The turn count agrees exactly with a reference angle integrated in f64" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Mutations supplied by the test bead (GATE-MARROW-06). BD-012:positive-cos counts zero crossings; BD-012:strict-cut omits equality at the cut; BD-012:raw-sine tests s instead of t at 3π/4.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-258"
+section = "§13.10 (GATE-MARROW-02)"
+owner = "GATE-MARROW-02"
+fixture = "marrow-character-tables"
+same_as = ""
+case = "Cₙ and Dₙ for n ≤ 12, their products with C₂, and S₄"
+truth = { kind = "text", value = "Characters and isotypic projectors agree with the tables on file" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mutation N13-18:M8 drops the conjugate in the projector (GATE-MARROW-02 and GATE-MARROW-04).", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-259"
+section = "§13.10 (GATE-MARROW-03)"
+owner = "GATE-MARROW-03"
+fixture = "marrow-archetypes"
+same_as = ""
+case = "Mechanical and observable groups of 18 archetypes plus 24 moved sensors, one-sided payloads, changed soles or reversed gears"
+truth = { kind = "text", value = "Zero disagreements with the groups on file and the correct symmetry breaker named in every case" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "N13-21:planted-asymmetries introduces each of the 24 changes. Each must shrink the group and identify its breaker.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-260"
+section = "§13.10 (GATE-MARROW-05)"
+owner = "GATE-MARROW-05"
+fixture = "marrow-adversarial-signs"
+same_as = ""
+case = "Guarded predicates versus exact rationals on 10⁹ adversarial cases within 4 ulp of the zero set"
+truth = { kind = "text", value = "Zero sign errors on batch-cpu, CUDA and Metal. Record the standard contact fallback rate with target below 10⁻³." }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "BD-182:plain-strict runs a Plain strict predicate. KILL-MARROW-GUARD fires above 10⁻² fallback.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
 id = "KA-525"
 section = "§21.23, §21.24"
 owner = "GATE-SPARK-00"
@@ -6380,3 +6974,75 @@ label = "FACT pilot re-run BD-042"
 due = "M0"
 printed = ""
 slug = "bd042-ka-658"
+
+[[ka]]
+id = ""
+section = "§13.11"
+owner = "GATE-MARROW-06"
+fixture = "marrow-lifted-spring"
+same_as = ""
+case = "Stationary torsion spring with stiffness 0.5 N m/rad and zero rest angle at 0 and 2π"
+truth = { kind = "text", value = "Same pose and velocity, energies 0 and π² J, torques 0 and −π N m. Referee absolute tolerance 10⁻¹² and device relative tolerance 10⁻⁵." }
+tolerance = { kind = "gate", id = "GATE-MARROW-06" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Mutation N13-34:branch-spring loses a turn and reads zero energy at 2π; N13-35:turn-count-is-state omits k from the snapshot and jumps by π² J.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "turn-A"
+
+[[ka]]
+id = ""
+section = "§13.11"
+owner = "GATE-MARROW-06"
+fixture = "marrow-periodic-wheel"
+same_as = ""
+case = "Replay a wheel with only periodic laws from a state with k dropped"
+truth = { kind = "text", value = "Bit-identical state digest over all steps after restore" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Mutation N13-35:lifted-periodic evaluates cogging torque as sin(n·(φ + 2π·k)). Restore at k = 10⁶ and compare the full replay digest after dropping k.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "turn-B"
+
+[[ka]]
+id = ""
+section = "§13.11"
+owner = "GATE-MARROW-06"
+fixture = "marrow-turn-restore"
+same_as = ""
+case = "Snapshot, restore and teleport of 10⁴ random states"
+truth = { kind = "text", value = "Every turn count k is preserved exactly" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Mutation N13-35:turn-count-is-state omits k from the snapshot; N13-37:round-teleport re-derives k by rounding during teleport.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "turn-C"
+
+[[ka]]
+id = ""
+section = "§13.11"
+owner = "GATE-MARROW-06"
+fixture = "marrow-lifted-spring"
+same_as = ""
+case = "Single-turn and multi-turn encoders observing the two spring worlds"
+truth = { kind = "text", value = "sense.alias finds a witness for the single-turn encoder with a π N m gap in holding torque and none for the multi-turn encoder" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Mutation N13-36:pose-alias compares only poses and ignores observation histories and required actions.", nc = [] }
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "turn-D"

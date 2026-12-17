@@ -857,3 +857,21 @@ rows = [
 ]
 bead = "N10-KA3"
 note = "The construction owners set the 17 remaining tolerance cells for KA-142 through KA-190."
+
+[[change]]
+date = "2026-12-16"
+kind = "obligation-closed"
+chapter = "Marrow"
+column = "control"
+rows = ["KA-240", "KA-241", "KA-246", "KA-250", "KA-255", "KA-257"]
+bead = "N13-KA"
+note = "The owners supply six missing control texts. Registration and execution remain separate, including the inverse-law obligation at KA-239."
+
+[[change]]
+date = "2026-12-16"
+kind = "row-appended"
+chapter = "Marrow"
+column = "ka_rows"
+rows = ["turn-A", "turn-B", "turn-C", "turn-D"]
+bead = "N13-KA"
+note = "Four turn-count answers under §13.11 await their N38a-40 allocation."

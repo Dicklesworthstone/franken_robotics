@@ -606,9 +606,7 @@ impl DualWoodburyProjector {
             } else if lambda == 0.0 {
                 if mu.is_finite() && mu > 0.0 {
                     if mu > hard_zero_tol { 1.0 } else { 0.0 }
-                } else if mu.is_infinite() {
-                    1.0
-                } else if (sigma / denom_sqrt) > hard_zero_tol.sqrt() {
+                } else if mu.is_infinite() || (sigma / denom_sqrt) > hard_zero_tol.sqrt() {
                     1.0
                 } else {
                     0.0

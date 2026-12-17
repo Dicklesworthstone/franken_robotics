@@ -11,8 +11,9 @@
 #      `failed-short` after), regenerate the README bets table and exit report "Bets" sections
 #      in scratch artifacts, assert all nine due counts (2, 3, 7, 20, 14, 3, 1, 2, 1), and log
 #      the digest of `crates/frob-conformance/registry/bets.toml`.
-#   3. Plant the three negative controls through `e2e_expect_caught` (and verify each under
-#      `--verify-plants` via early-exit plant-named arms):
+#   3. Plant the three negative controls via `e2e_assert_libtest_control` +
+#      `_plant_output_proves_catch` (and verify each under `--verify-plants` via
+#      early-exit plant-named arms):
 #        - `bet-held-on-not-run` (RC-46): BET-09 declared `held` while decider is `not-run`.
 #        - `bet-decider-not-listed` (RC-47): citation of a gate not listed on the bet's row.
 #        - `failed-bet-undecided` (RC-48): BET-06 failed decider with no decision blocks M3 report.
@@ -134,13 +135,13 @@ _verify_single_plant() {
 # caught plant.
 # ---------------------------------------------------------------------------
 if e2e_plant "bet-held-on-not-run"; then
-  _verify_single_plant "bet-held-on-not-run" "reason=bet-held-on-not-run"
+  _verify_single_plant "bet-held-on-not-run" "bet-held-on-not-run [BET-09]"
 fi
 if e2e_plant "bet-decider-not-listed"; then
-  _verify_single_plant "bet-decider-not-listed" "reason=bet-decider-not-listed"
+  _verify_single_plant "bet-decider-not-listed" "bet-decider-not-listed [BET-09 / GATE-SPARK-01]"
 fi
 if e2e_plant "failed-bet-undecided"; then
-  _verify_single_plant "failed-bet-undecided" "reason=failed-bet-undecided"
+  _verify_single_plant "failed-bet-undecided" "failed-bet-undecided BET-06"
 fi
 
 _bets_digest_start="$(_file_digest "${BETS_LIVE}")"
@@ -204,7 +205,7 @@ while IFS="$(printf '\t')" read -r _ms _obs _exp; do
 done < "${_due_tsv}"
 
 # ---------------------------------------------------------------------------
-# Step 3: Negative controls RC-46, RC-47, RC-48 through e2e_expect_caught
+# Step 3: Negative controls RC-46, RC-47, RC-48 verified via e2e_assert_libtest_control
 # ---------------------------------------------------------------------------
 _run_bets_plant() {
   local plant="$1"
@@ -212,10 +213,11 @@ _run_bets_plant() {
   local expected_diag="$3"
 
   e2e_step "plant_${plant}" "Verify planted defect rejected (${cx}): ${plant}"
-  _in_workspace e2e_expect_caught "${plant}" --gate "GATE-GAUNT-10" --cx "${cx}" -- \
+  _in_workspace e2e_cmd --name "step3_${plant}" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" \
         FROB_BETS_E2E_PLANT="${plant}" \
-    "${CARGO_CONF[@]}" --test bets_register -- --ignored --exact --nocapture bets_registry_e2e_driver
+    "${CARGO_CONF[@]}" --test bets_register -- --ignored --exact --nocapture bets_registry_e2e_driver || true
+  e2e_assert_libtest_control "${plant}" "GATE-GAUNT-10" --exact "bets_registry_e2e_driver"
 
   local out_file="${E2E_WORK_DIR}/step3_${plant}.combined.out"
   _combined_output_file "${out_file}"
@@ -223,12 +225,12 @@ _run_bets_plant() {
   if _plant_output_proves_catch "${E2E_LAST_EXIT}" "bets_registry_e2e_driver" "${expected_diag}" "${out_file}"; then
     matched=1
   fi
-  e2e_assert_eq "plant_${plant}_reason" "${matched}" "1" --gate "GATE-GAUNT-10"
+  e2e_assert_eq "plant_${plant}_diagnostic" "${matched}" "1" --gate "GATE-GAUNT-10"
 }
 
-_run_bets_plant "bet-held-on-not-run" "RC-46" "reason=bet-held-on-not-run"
-_run_bets_plant "bet-decider-not-listed" "RC-47" "reason=bet-decider-not-listed"
-_run_bets_plant "failed-bet-undecided" "RC-48" "reason=failed-bet-undecided"
+_run_bets_plant "bet-held-on-not-run" "RC-46" "bet-held-on-not-run [BET-09]"
+_run_bets_plant "bet-decider-not-listed" "RC-47" "bet-decider-not-listed [BET-09 / GATE-SPARK-01]"
+_run_bets_plant "failed-bet-undecided" "RC-48" "failed-bet-undecided BET-06"
 
 # ---------------------------------------------------------------------------
 # Step 4: Confirm registries unchanged & emit D0 evidence JSON

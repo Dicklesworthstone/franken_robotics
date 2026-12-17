@@ -2525,8 +2525,17 @@ fn evaluate_single(
                     .iter()
                     .find(|c| {
                         c.source == gid
+                            && c.gate_threshold.is_some()
                             && (measured_by_gate_and_qty.contains_key(&(gid, c.quantity.as_str()))
                                 || measured_by_qty.contains_key(c.quantity.as_str()))
+                    })
+                    .or_else(|| {
+                        bet.falsifier.iter().find(|c| {
+                            c.source == gid
+                                && (measured_by_gate_and_qty
+                                    .contains_key(&(gid, c.quantity.as_str()))
+                                    || measured_by_qty.contains_key(c.quantity.as_str()))
+                        })
                     })
                     .or_else(|| {
                         bet.falsifier

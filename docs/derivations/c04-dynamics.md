@@ -23,6 +23,11 @@ tests = ["frob-dyn::laws_c04::s6_point_column"]
 id = "KA-051"
 carrier = "SPEC-C-04"
 tests = ["frob-dyn::laws_c04::s7_limb_packet_psd"]
+
+[[row]]
+id = "KA-228"
+carrier = "BD-047"
+tests = ["frob-lie::planar_2r_torques_and_power (BD-047)", "frob-lie::planar_2r_lower_rows_shortcut_is_wrong (BD-047)"]
 +++
 
 # Momentum, point velocities and port reduction

@@ -87,15 +87,28 @@ else
   fail "--verify-plants arms incomplete"
 fi
 
-# 5. All three negative controls run through e2e_expect_caught
+# 5. All three negative controls run through e2e_assert_libtest_control (no generic e2e_expect_caught)
+#    and emit zero unregistered reason= tokens in source.
+if grep -E '^[[:space:]]*[^#]*\be2e_expect_caught\b' "${TARGET}" >/dev/null 2>&1; then
+  fail "bets_registry.sh must use e2e_assert_libtest_control instead of generic e2e_expect_caught"
+else
+  pass "no generic e2e_expect_caught calls (hardened with e2e_assert_libtest_control)"
+fi
+
 # shellcheck disable=SC2016
 if grep -Fq '_run_bets_plant "bet-held-on-not-run" "RC-46"' "${TARGET}" \
   && grep -Fq '_run_bets_plant "bet-decider-not-listed" "RC-47"' "${TARGET}" \
   && grep -Fq '_run_bets_plant "failed-bet-undecided" "RC-48"' "${TARGET}" \
-  && grep -Fq 'e2e_expect_caught "${plant}" --gate "GATE-GAUNT-10" --cx "${cx}"' "${TARGET}"; then
-  pass "all three plants (RC-46..RC-48) invoke e2e_expect_caught on GATE-GAUNT-10"
+  && grep -Fq 'e2e_assert_libtest_control "${plant}" "GATE-GAUNT-10" --exact "bets_registry_e2e_driver"' "${TARGET}"; then
+  pass "all three plants (RC-46..RC-48) invoke e2e_assert_libtest_control on GATE-GAUNT-10"
 else
-  fail "missing e2e_expect_caught coverage for RC-46..RC-48"
+  fail "missing e2e_assert_libtest_control coverage for RC-46..RC-48"
+fi
+
+if grep -E 'reason=[a-z0-9-]+' "${TARGET}" >/dev/null 2>&1; then
+  fail "bets_registry.sh contains literal unregistered reason= token"
+else
+  pass "bets_registry.sh contains zero unregistered reason= literals"
 fi
 
 # 6. Every --gate e2e_metric carries an explicit threshold
@@ -154,16 +167,16 @@ _f_auth="${_proof_tmp}/auth.out"
 : > "${_f_empty}"
 printf 'error[E0425]: cannot find value in this scope\n' > "${_f_compile}"
 printf 'test bets_registry_e2e_driver ... FAILED\nthread panicked at unexpected IO error\n' > "${_f_unrelated}"
-printf 'test bets_registry_e2e_driver ... FAILED\nreason=bet-decider-not-listed [BET-09]\n' > "${_f_wrong_plant}"
-printf 'test bets_registry_e2e_driver ... FAILED\nreason=bet-held-on-not-run [BET-09]\n' > "${_f_auth}"
+printf 'test bets_registry_e2e_driver ... FAILED\nbet-decider-not-listed [BET-09 / GATE-SPARK-01]\n' > "${_f_wrong_plant}"
+printf 'test bets_registry_e2e_driver ... FAILED\nbet-held-on-not-run [BET-09]\n' > "${_f_auth}"
 
 _proof_ok=1
-if _plant_output_proves_catch 127 "bets_registry_e2e_driver" "reason=bet-held-on-not-run" "${_f_empty}"; then _proof_ok=0; fi
-if _plant_output_proves_catch 101 "bets_registry_e2e_driver" "reason=bet-held-on-not-run" "${_f_compile}"; then _proof_ok=0; fi
-if _plant_output_proves_catch 101 "bets_registry_e2e_driver" "reason=bet-held-on-not-run" "${_f_unrelated}"; then _proof_ok=0; fi
-if _plant_output_proves_catch 101 "bets_registry_e2e_driver" "reason=bet-held-on-not-run" "${_f_wrong_plant}"; then _proof_ok=0; fi
-if _plant_output_proves_catch 0 "bets_registry_e2e_driver" "reason=bet-held-on-not-run" "${_f_auth}"; then _proof_ok=0; fi
-if ! _plant_output_proves_catch 101 "bets_registry_e2e_driver" "reason=bet-held-on-not-run" "${_f_auth}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 127 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09]" "${_f_empty}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09]" "${_f_compile}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09]" "${_f_unrelated}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 101 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09]" "${_f_wrong_plant}"; then _proof_ok=0; fi
+if _plant_output_proves_catch 0 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09]" "${_f_auth}"; then _proof_ok=0; fi
+if ! _plant_output_proves_catch 101 "bets_registry_e2e_driver" "bet-held-on-not-run [BET-09]" "${_f_auth}"; then _proof_ok=0; fi
 
 if [ "${_proof_ok}" -eq 1 ]; then
   pass "_plant_output_proves_catch refuses exit 127, compile failures, wrong/unrelated panics, and exit 0"

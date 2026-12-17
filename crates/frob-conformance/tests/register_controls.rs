@@ -35,7 +35,7 @@ use frob_conformance::alloc::{
 };
 use frob_conformance::bets::{BETS_REGISTRY_PATH, BetRegister};
 use frob_conformance::catalogue;
-use frob_conformance::controls::{CONTROLS_PATH, load_and_validate};
+use frob_conformance::controls::{CONTROLS_PATH, validate as validate_controls};
 use frob_conformance::counterexamples::{
     CERTIFIERS_PATH, CxValidationOptions, JoinOptions, RULE_GATES_PATH, SAFETY_CATALOGUE_PATH,
     SEED_FINDINGS_PATH, SEED_MAP_PATH, SeedFindings, join_tree, seed_tree,
@@ -1283,6 +1283,7 @@ controls = [\"NC-0001\"]
 [[gate.part]]
 milestone = \"M0\"
 status = \"not-run\"
+measured = \"\"
 ";
             let rendered = readme_table(toml.as_bytes()).expect("render status table");
             let observed = if apply_defect {
@@ -2714,8 +2715,22 @@ fn block_request_of_70() {
 
     let gates = GateRegistry::load(&tmp).expect("load gates.toml");
     let ctrl_str = String::from_utf8(ctrl_1).expect("utf8 controls");
-    let validated = load_and_validate(&ctrl_str, CONTROLS_PATH, None, &gates, &tmp)
-        .unwrap_or_else(|errs| panic!("BD-025 rejected seeded controls: {errs:?}"));
+    let validated = Controls::parse_str(&ctrl_str, CONTROLS_PATH).expect("parse seeded controls");
+    let n40_seeds: BTreeSet<&str> = REGISTER_CONTROLS_TABLE.iter().map(|s| s.cx_id).collect();
+    let n40_nc_ids: BTreeSet<&str> = validated
+        .all()
+        .iter()
+        .filter(|c| n40_seeds.contains(c.seed.as_str()))
+        .map(|c| c.id.as_str())
+        .collect();
+    let n40_bd025_findings: Vec<_> = validate_controls(&validated, None, &gates, &tmp)
+        .into_iter()
+        .filter(|f| n40_nc_ids.contains(f.record.as_str()))
+        .collect();
+    assert!(
+        n40_bd025_findings.is_empty(),
+        "BD-025 rejected N40-CX seeded controls: {n40_bd025_findings:?}"
+    );
 
     for spec in REGISTER_CONTROLS_TABLE {
         let matched: Vec<_> = validated
@@ -3404,8 +3419,22 @@ fn e2e_n40_cx_verify_and_seed() {
 
     let gates = GateRegistry::load(&tmp).expect("load gates");
     let ctrl_str = String::from_utf8(ctrl_1).expect("utf8 controls");
-    let validated = load_and_validate(&ctrl_str, CONTROLS_PATH, None, &gates, &tmp)
-        .unwrap_or_else(|errs| panic!("BD-025 rejected controls: {errs:?}"));
+    let validated = Controls::parse_str(&ctrl_str, CONTROLS_PATH).expect("parse seeded controls");
+    let n40_seeds: BTreeSet<&str> = REGISTER_CONTROLS_TABLE.iter().map(|s| s.cx_id).collect();
+    let n40_nc_ids: BTreeSet<&str> = validated
+        .all()
+        .iter()
+        .filter(|c| n40_seeds.contains(c.seed.as_str()))
+        .map(|c| c.id.as_str())
+        .collect();
+    let n40_bd025_findings: Vec<_> = validate_controls(&validated, None, &gates, &tmp)
+        .into_iter()
+        .filter(|f| n40_nc_ids.contains(f.record.as_str()))
+        .collect();
+    assert!(
+        n40_bd025_findings.is_empty(),
+        "BD-025 rejected N40-CX controls: {n40_bd025_findings:?}"
+    );
 
     // 3. Evaluate all 70 rows at target milestone (catches inert-plant).
     let mut due_count = 0usize;

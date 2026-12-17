@@ -224,6 +224,7 @@ e2e_assert_eq "clean_cx374_units_pass" "${_clean_rc}" "0" --cx "CX-374" --gate "
 _in_workspace e2e_cmd --name "step3_units-without-decimation" --expect-exit "0,101" -- \
   env FROB_TEST_SEED="${E2E_SEED}" \
   "${CARGO_CORE[@]}" --features "gauntlet-mutations,units-without-decimation" -- --exact "perf::units::tests::native_world_steps_not_comparable" || true
+e2e_assert_libtest_control "units-without-decimation" "GATE-SPARK-19" --exact "perf::units::tests::native_world_steps_not_comparable"
 _mut_out="${E2E_WORK_DIR}/step3_units_without_decimation.combined.out"
 _combined_output_file "${_mut_out}"
 _mut_auth=0
@@ -255,6 +256,10 @@ EOF
   _in_workspace e2e_cmd --name "step4_${_pname}" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N36_CX_MILESTONE="${TARGET_MILESTONE}" FROB_N36_CX_PLANT="${_pname}" \
     "${CARGO_CONF[@]}" --test counterexamples_perf -- --ignored --exact --nocapture e2e_n36_cx_verify_and_seed || true
+  e2e_assert_libtest_control "${_pname}" "${_pgate}" --exact "e2e_n36_cx_verify_and_seed"
+  if [ "${_pname}" = "drop-plant" ]; then
+    e2e_assert_libtest_control "${_pname}-fid07" "GATE-FID-07" --exact "e2e_n36_cx_verify_and_seed"
+  fi
   _pout="${E2E_WORK_DIR}/step4_${_pname}.combined.out"
   _combined_output_file "${_pout}"
   _pauth=0

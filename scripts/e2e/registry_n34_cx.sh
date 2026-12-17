@@ -231,6 +231,7 @@ EOF
   _in_workspace e2e_cmd --name "step3_mutant_${_feat}" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" \
     "${CARGO_CORE[@]}" --features "gauntlet-mutations,${_feat}" -- --exact "${_test_fn}" || true
+  e2e_assert_libtest_control "${_feat}" "${_gate}" --exact "${_test_fn}"
   _mut_rc="${E2E_LAST_EXIT}"
   _mut_out="${E2E_WORK_DIR}/step3_${_feat}.combined.out"
   _combined_output_file "${_mut_out}"
@@ -280,6 +281,10 @@ EOF
   _in_workspace e2e_cmd --name "step4_${_pname}" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N34_CX_PLANT="${_pname}" \
     "${CARGO_CONF[@]}" --test registry_cx_workspace -- --ignored --exact --nocapture e2e_n34_cx_verify_and_seed || true
+  e2e_assert_libtest_control "${_pname}" "${_pgate}" --exact "e2e_n34_cx_verify_and_seed"
+  if [ "${_pname}" = "drop-plant" ]; then
+    e2e_assert_libtest_control "${_pname}-ws03" "GATE-WS-03" --exact "e2e_n34_cx_verify_and_seed"
+  fi
   _pout="${E2E_WORK_DIR}/step4_${_pname}.combined.out"
   _combined_output_file "${_pout}"
   _pauth=0

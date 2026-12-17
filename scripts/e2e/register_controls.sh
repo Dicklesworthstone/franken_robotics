@@ -244,7 +244,8 @@ ${_pdef}
 EOF
   _in_workspace e2e_cmd --name "step3_${_pname}" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N40_CX_MILESTONE="${TARGET_MILESTONE}" FROB_N40_CX_PLANT="${_pname}" \
-    "${CARGO_CONF[@]}" --test register_controls -- --ignored --exact --nocapture e2e_n40_cx_verify_and_seed
+    "${CARGO_CONF[@]}" --test register_controls -- --ignored --exact --nocapture e2e_n40_cx_verify_and_seed || true
+  e2e_assert_libtest_control "${_pname}" "${_pgate}" --exact "e2e_n40_cx_verify_and_seed"
   _pout="${E2E_WORK_DIR}/step3_${_pname}.combined.out"
   _combined_output_file "${_pout}"
   _pauth=0

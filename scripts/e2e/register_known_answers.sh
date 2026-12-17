@@ -248,6 +248,8 @@ PY
 _in_workspace e2e_cmd --name "step3_off-by-one-278" --expect-exit "0,101" -- \
   env FROB_TEST_SEED=0 FROB_N40_KA_ROOT="${_ctrl_root}" \
   "${CARGO_TEST[@]}" --test register_known_answers -- sum_279 --exact --nocapture || true
+e2e_assert_libtest_control "off-by-one-278" "GATE-GAUNT-02" --exact "sum_279"
+e2e_assert_libtest_control "off-by-one-278-register" "GATE-GAUNT-10" --exact "sum_279"
 _assert_step_plant_catch "off-by-one-278" "sum_279" "${SUM_279_EXPECTED_DIAG}" "GATE-GAUNT-02" "step3_off_by_one_278_proved" || true
 
 # ---------------------------------------------------------------------------

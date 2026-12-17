@@ -424,18 +424,33 @@ fn all_controls_bite() {
         "clean KA-863 must report Unbound(N40-05) while N40-05 is absent"
     );
     //    (b) Planting a 5th active Moonshot in a scratch copy of registries/ev_matrix.toml
-    //        makes `eval_ka_863_checked` FAIL with D-6 CapExceeded (not Unbound and not Pass).
+    //        (with non-empty `adr` so the loader's queue-change check passes and D-6's cap check
+    //        fires) makes `eval_ka_863_checked` FAIL with D-6 CapExceeded (not Unbound / Pass).
     let tmp_863_five = scratch_dir("ka863-five-moonshots");
     let raw_ev = fs::read_to_string(root.join(EV_MATRIX_REL)).expect("read ev_matrix.toml");
-    let mut mut_ev = raw_ev.clone();
+    let mut mut_ev = String::with_capacity(raw_ev.len() + 128);
     let mut flipped = 0usize;
-    while flipped < 5 && mut_ev.contains("state = \"queued\"") {
-        mut_ev = mut_ev.replacen("state = \"queued\"", "state = \"active\"", 1);
-        flipped += 1;
+    let mut need_adr = false;
+    for line in raw_ev.lines() {
+        if flipped < 5 && line == "state = \"queued\"" {
+            mut_ev.push_str("state = \"active\"\n");
+            flipped += 1;
+            need_adr = true;
+        } else if need_adr && line == "adr = \"\"" {
+            mut_ev.push_str("adr = \"ADR-TEST-D6-CAP\"\n");
+            need_adr = false;
+        } else {
+            mut_ev.push_str(line);
+            mut_ev.push('\n');
+        }
     }
     assert_eq!(
         flipped, 5,
         "expected at least 5 queued Moonshot items in ev_matrix.toml"
+    );
+    assert!(
+        !need_adr,
+        "every flipped Moonshot queue item must have its `adr` field populated"
     );
     fs::create_dir_all(tmp_863_five.join("registries")).expect("mkdir registries");
     fs::write(tmp_863_five.join(EV_MATRIX_REL), mut_ev.as_bytes())

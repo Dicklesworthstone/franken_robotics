@@ -1209,7 +1209,7 @@ pub fn eval_ka_863_checked(root: &Path) -> RowEval {
     let mut five_active = ev.moonshot_queue.clone();
     let mut planted = active_now;
     for item in &mut five_active {
-        if planted >= MAX_MOONSHOT_CAP + 1 {
+        if planted > MAX_MOONSHOT_CAP {
             break;
         }
         if item.state != QueueState::Active {
@@ -1217,7 +1217,7 @@ pub fn eval_ka_863_checked(root: &Path) -> RowEval {
             planted += 1;
         }
     }
-    if planted < MAX_MOONSHOT_CAP + 1 {
+    if planted <= MAX_MOONSHOT_CAP {
         return RowEval::Fail(format!(
             "registries/ev_matrix.toml has only {} queue items; cannot verify 5-active D-6 cap",
             ev.moonshot_queue.len()
@@ -1662,7 +1662,7 @@ fn run_control_nc_0622_standalone(ctx: &mut Ctx) -> ControlRunOutcome {
         .filter(|q| q.state == QueueState::Active)
         .count();
     for item in &mut queue {
-        if active >= MAX_MOONSHOT_CAP + 1 {
+        if active > MAX_MOONSHOT_CAP {
             break;
         }
         if item.state != QueueState::Active {
@@ -1670,7 +1670,7 @@ fn run_control_nc_0622_standalone(ctx: &mut Ctx) -> ControlRunOutcome {
             active += 1;
         }
     }
-    if active < MAX_MOONSHOT_CAP + 1 {
+    if active <= MAX_MOONSHOT_CAP {
         return ControlRunOutcome::Stale;
     }
     match moonshot_cap(&queue, MAX_MOONSHOT_CAP) {

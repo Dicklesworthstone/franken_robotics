@@ -1114,7 +1114,7 @@ fn removing_last_plant_fails_check() {
 
     // Dropping CX-362's plants (`GATE-WS-03` auditor-independence row) must fail independently
     // with PlantMissing naming CX-362 (never cross-credited from CX-363).
-    let mut rows3 = cxs.all().to_vec();
+    let mut rows3 = live_cxs.all().to_vec();
     let cx362 = rows3.iter_mut().find(|r| r.id == "CX-362").expect("CX-362");
     assert!(
         cx362.rule_ids.iter().any(|r| r == "GATE-WS-03"),

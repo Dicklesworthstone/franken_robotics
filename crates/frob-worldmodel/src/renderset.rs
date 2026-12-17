@@ -1558,15 +1558,18 @@ pub fn validate_brown_conrady_monotone(
     if !u_max.is_finite() {
         return Err(invalid_arg("degrade.r_max", "r_max^2 overflowed f64"));
     }
-    let p = |u: f64| 1.0 + 3.0 * k1 * u + 5.0 * k2 * u * u;
+    let p = |u: f64| 1.0 + 3.0 * (k1 * u) + 5.0 * ((k2 * u) * u);
     let mut min_deriv = p(u_max);
     if k2 > 0.0 {
-        let u_star = -(3.0 * k1) / (10.0 * k2);
-        if u_star > 0.0 && u_star < u_max {
+        let u_star = -0.3 * (k1 / k2);
+        if u_star.is_finite() && u_star > 0.0 && u_star < u_max {
             min_deriv = min_deriv.min(p(u_star));
         }
     }
-    if !min_deriv.is_finite() || min_deriv <= 1e-9 {
+    if !min_deriv.is_finite()
+        || min_deriv <= 1e-9
+        || !brown_conrady_forward(r_max, k1, k2).is_finite()
+    {
         return Err(invalid_arg(
             "degrade.k1_k2",
             &format!(
@@ -1624,9 +1627,9 @@ fn brown_conrady_inverse_unchecked(
     let mut lo = 0.0_f64;
     let mut hi = r_max;
     let mut r = r_d.clamp(lo, hi);
-    for _ in 0..80 {
+    for iter in 0..128 {
         let fr = brown_conrady_forward(r, k1, k2) - r_d;
-        if fr.abs() <= DISTORTION_NEWTON_TOL * 1e-2 {
+        if fr == 0.0 {
             return Ok(r);
         }
         if fr < 0.0 {
@@ -1634,21 +1637,38 @@ fn brown_conrady_inverse_unchecked(
         } else {
             hi = r;
         }
+        if (hi - lo) <= DISTORTION_NEWTON_TOL {
+            return Ok(0.5 * (lo + hi));
+        }
         let r2 = r * r;
-        let dfr = 1.0 + 3.0 * k1 * r2 + 5.0 * k2 * r2 * r2;
+        let dfr = 1.0 + 3.0 * (k1 * r2) + 5.0 * ((k2 * r2) * r2);
         let newton = r - fr / dfr;
-        let next = if newton > lo && newton < hi {
-            newton
-        } else {
-            0.5 * (lo + hi)
-        };
+        let use_newton =
+            (iter < 12 || iter % 2 == 0) && newton.is_finite() && newton > lo && newton < hi;
+        let next = if use_newton { newton } else { 0.5 * (lo + hi) };
         let step = (next - r).abs();
         r = next;
-        if step <= DISTORTION_NEWTON_TOL || (hi - lo) <= DISTORTION_NEWTON_TOL {
-            break;
+        if use_newton && step <= DISTORTION_NEWTON_TOL {
+            let fr_next = brown_conrady_forward(r, k1, k2) - r_d;
+            if fr_next == 0.0 {
+                return Ok(r);
+            }
+            if fr_next < 0.0 {
+                lo = r;
+                let probe = (r + DISTORTION_NEWTON_TOL).min(hi);
+                if probe == hi || brown_conrady_forward(probe, k1, k2) >= r_d {
+                    return Ok(r);
+                }
+            } else {
+                hi = r;
+                let probe = (r - DISTORTION_NEWTON_TOL).max(lo);
+                if probe == lo || brown_conrady_forward(probe, k1, k2) <= r_d {
+                    return Ok(r);
+                }
+            }
         }
     }
-    Ok(r)
+    Ok(0.5 * (lo + hi))
 }
 
 /// Average `S >= 1` RGBA8 sub-frames into RGB `f64` pixels of length `H * W * 3` (`UWM-12` §5).
@@ -4200,5 +4220,28 @@ mod tests {
                 ..
             } if observed == "empty-pair-digest"
         ));
+    }
+
+    #[test]
+    fn brown_conrady_rejects_overflowing_k2_and_meets_inverse_tolerance_at_small_slope() {
+        // 10 * k2 overflows f64 while 5 * k2 stays finite: d'(1) = 4e307 > 0, yet d'(0.5477) = -9e306 < 0.
+        let err = validate_brown_conrady_monotone(-2.0e307, 2.0e307, 1.0).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-802");
+
+        // Near-flat strictly monotone barrel lens: min d'(r) = 3e-6 at r = 1.0 (well above 1e-9).
+        // Inverse must still certify |r_est - r_true| <= DISTORTION_NEWTON_TOL (1e-12).
+        let k1 = -1.0 / 3.0 + 1.0e-6;
+        let k2 = 0.0;
+        let r_max = 1.0;
+        validate_brown_conrady_monotone(k1, k2, r_max).expect("strictly monotone");
+        for &r_true in &[0.999_99_f64, 0.999_999_f64, 0.999_5_f64] {
+            let r_d = brown_conrady_forward(r_true, k1, k2);
+            let r_est = brown_conrady_inverse(r_d, k1, k2, r_max).expect("inverse");
+            assert!(
+                (r_est - r_true).abs() <= DISTORTION_NEWTON_TOL,
+                "expected |{r_est} - {r_true}| <= {DISTORTION_NEWTON_TOL}, got {:.3e}",
+                (r_est - r_true).abs()
+            );
+        }
     }
 }

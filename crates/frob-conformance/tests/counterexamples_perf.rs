@@ -693,42 +693,82 @@ fn verify_case_literals(cxs: &Counterexamples) -> Result<(), Vec<String>> {
         }
     }
 
-    // CX-378: extract `<full> ÷ <residual>` directly from the `case` string and verify its
-    // exact rational ratio rounds to `1.46` (catches `575.7 -> 557.7` yielding `1.51 != 1.46`).
+    // CX-378: independently extract all four arithmetic literals from the `case` string:
+    // (1) stated residual (`residual of <r> µs`), (2) stated rounded ceiling (`reached about <c>`),
+    // and (3-4) the ratio (`<full> ÷ <divisor>`). Verify both residual occurrences agree with each
+    // other and with exact 575.7, full equals 842.8, and exact 842.8 / 575.7 rounds to 1.46.
+    // Catches every single-occurrence mutation (e.g. changing only the first `575.7` to `557.7`).
     if let Some(r378) = cxs.get("CX-378") {
-        let extracted = r378.case.find('÷').and_then(|pos| {
+        let take_dec = |s: &str| -> Option<&str> {
+            let trimmed = s.trim_start();
+            let tok = trimmed
+                .split(|c: char| !c.is_ascii_digit() && c != '.')
+                .next()?;
+            (!tok.is_empty() && tok.bytes().any(|b| b.is_ascii_digit())).then_some(tok)
+        };
+        let stated_resid_opt = r378
+            .case
+            .find("residual of ")
+            .and_then(|pos| take_dec(&r378.case[pos + "residual of ".len()..]));
+        let stated_ceil_opt = r378
+            .case
+            .find("reached about ")
+            .and_then(|pos| take_dec(&r378.case[pos + "reached about ".len()..]));
+        let eq_opt = r378.case.find('÷').and_then(|pos| {
             let before = r378.case[..pos].trim_end();
             let after = r378.case[pos + '÷'.len_utf8()..].trim_start();
             let num_tok = before
                 .rsplit(|c: char| !c.is_ascii_digit() && c != '.')
                 .next()?;
-            let den_tok = after
-                .split(|c: char| !c.is_ascii_digit() && c != '.')
-                .next()?;
-            Some((num_tok, den_tok))
+            let den_tok = take_dec(after)?;
+            (!num_tok.is_empty() && num_tok.bytes().any(|b| b.is_ascii_digit()))
+                .then_some((num_tok, den_tok))
         });
-        match extracted {
-            Some((num_s, den_s)) => match (parse_dec_q(num_s), parse_dec_q(den_s)) {
-                (Ok(full), Ok(resid)) => match residual_ceiling(&full, &resid) {
-                    Ok(ceil) => {
-                        let rounded = format_decimal_rounded(&ceil, 2);
-                        if rounded != "1.46" || resid != r(5757, 10) || full != r(8428, 10) {
-                            errs.push(format!(
-                                "CX-378 arithmetic mismatch: parsed {num_s} / {den_s} = {rounded} (expected 842.8 / 575.7 = 1.46)"
-                            ));
+
+        match (stated_resid_opt, stated_ceil_opt, eq_opt) {
+            (Some(stated_resid_s), Some(stated_ceil_s), Some((num_s, den_s))) => {
+                match (
+                    parse_dec_q(stated_resid_s),
+                    parse_dec_q(stated_ceil_s),
+                    parse_dec_q(num_s),
+                    parse_dec_q(den_s),
+                ) {
+                    (Ok(stated_resid), Ok(_stated_ceil), Ok(full), Ok(eq_resid)) => {
+                        match (
+                            residual_ceiling(&full, &stated_resid),
+                            residual_ceiling(&full, &eq_resid),
+                        ) {
+                            (Ok(stated_ceil_calc), Ok(eq_ceil_calc)) => {
+                                let stated_rounded = format_decimal_rounded(&stated_ceil_calc, 2);
+                                let eq_rounded = format_decimal_rounded(&eq_ceil_calc, 2);
+                                if stated_resid != eq_resid {
+                                    errs.push(format!(
+                                        "CX-378 arithmetic mismatch: stated residual {stated_resid_s} disagrees with divisor {den_s} ({num_s} / {stated_resid_s} = {stated_rounded}, {num_s} / {den_s} = {eq_rounded}, expected 842.8 / 575.7 = 1.46)"
+                                    ));
+                                } else if stated_resid != r(5757, 10)
+                                    || eq_resid != r(5757, 10)
+                                    || full != r(8428, 10)
+                                    || eq_rounded != "1.46"
+                                    || stated_ceil_s != "1.46"
+                                    || stated_ceil_s != eq_rounded
+                                {
+                                    errs.push(format!(
+                                        "CX-378 arithmetic mismatch: residual={stated_resid_s}, parsed {num_s} / {den_s} = {eq_rounded}, stated ceiling={stated_ceil_s} (expected residual 575.7 and 842.8 / 575.7 = 1.46)"
+                                    ));
+                                }
+                            }
+                            (a, b) => errs.push(format!("CX-378 ceiling error: {a:?} / {b:?}")),
                         }
                     }
-                    Err(e) => errs.push(format!("CX-378 ceiling error: {e:?}")),
-                },
-                (a, b) => errs.push(format!("CX-378 parse error: {a:?} / {b:?}")),
-            },
-            None => errs.push("CX-378 case missing `<full> ÷ <residual>` ratio".to_owned()),
-        }
-        if !r378.case.contains("575.7") {
-            errs.push(format!(
-                "CX-378 case residual changed from 575.7: `{}`",
+                    (a, b, c, d) => {
+                        errs.push(format!("CX-378 parse error: {a:?} / {b:?} / {c:?} / {d:?}"))
+                    }
+                }
+            }
+            _ => errs.push(format!(
+                "CX-378 case missing expected residual/ceiling/ratio literals: `{}`",
                 r378.case
-            ));
+            )),
         }
     }
 
@@ -1316,6 +1356,86 @@ fn numbers_reproduce() {
     );
     let s_cpu = shadow_share_cpu(cpu, dev).expect("cpu shadow");
     assert_eq!(cov_format_decimal(s_cpu, 2), "0.16");
+}
+
+#[test]
+fn cx_378_single_occurrence_digit_mutations_caught() {
+    let ws = real_workspace_root();
+    let orig = fs::read_to_string(ws.join(COUNTEREXAMPLES_PATH)).expect("read counterexamples");
+    let cx378_pos = orig.find("id = \"CX-378\"").expect("locate CX-378");
+    let (head, tail) = orig.split_at(cx378_pos);
+
+    let parse_mutated = |mutated_tail: String| -> Counterexamples {
+        Counterexamples::parse_str(&format!("{head}{mutated_tail}"), COUNTEREXAMPLES_PATH)
+            .expect("mutated counterexamples still parse")
+    };
+
+    // 1. Mutate ONLY the first `575.7` (stated residual) -> `557.7` (exact E2E `digit-changed` plant).
+    let mut_first_resid = tail.replacen("575.7", "557.7", 1);
+    assert_ne!(mut_first_resid, tail);
+    let err_first = verify_case_literals(&parse_mutated(mut_first_resid))
+        .expect_err("mutating only the stated residual 575.7 -> 557.7 must be caught");
+    assert!(
+        err_first
+            .iter()
+            .any(|e| e.contains("CX-378 arithmetic mismatch")
+                && e.contains("557.7")
+                && e.contains("1.51")),
+        "expected CX-378 arithmetic mismatch naming 557.7 and 1.51, got: {err_first:?}"
+    );
+
+    // 2. Mutate ONLY the second `575.7` (divisor in `842.8 ÷ 575.7`) -> `557.7`.
+    let mut_divisor = tail.replacen("÷ 575.7", "÷ 557.7", 1);
+    assert_ne!(mut_divisor, tail);
+    let err_divisor = verify_case_literals(&parse_mutated(mut_divisor))
+        .expect_err("mutating only the divisor 575.7 -> 557.7 must be caught");
+    assert!(
+        err_divisor
+            .iter()
+            .any(|e| e.contains("CX-378 arithmetic mismatch")
+                && e.contains("557.7")
+                && e.contains("1.51")),
+        "expected CX-378 arithmetic mismatch naming 557.7 and 1.51, got: {err_divisor:?}"
+    );
+
+    // 3. Mutate BOTH `575.7` occurrences -> `557.7`.
+    let mut_both = tail
+        .replacen("575.7", "557.7", 1)
+        .replacen("÷ 575.7", "÷ 557.7", 1);
+    let err_both = verify_case_literals(&parse_mutated(mut_both))
+        .expect_err("mutating both 575.7 -> 557.7 must be caught");
+    assert!(
+        err_both
+            .iter()
+            .any(|e| e.contains("CX-378 arithmetic mismatch")
+                && e.contains("557.7")
+                && e.contains("1.51")),
+        "expected CX-378 arithmetic mismatch naming 557.7 and 1.51, got: {err_both:?}"
+    );
+
+    // 4. Mutate ONLY the dividend `842.8` -> `824.8`.
+    let mut_num = tail.replacen("842.8", "824.8", 1);
+    assert_ne!(mut_num, tail);
+    let err_num = verify_case_literals(&parse_mutated(mut_num))
+        .expect_err("mutating only the dividend 842.8 -> 824.8 must be caught");
+    assert!(
+        err_num
+            .iter()
+            .any(|e| e.contains("CX-378 arithmetic mismatch") && e.contains("824.8")),
+        "expected CX-378 arithmetic mismatch naming 824.8, got: {err_num:?}"
+    );
+
+    // 5. Mutate ONLY the stated ceiling `1.46` -> `1.51`.
+    let mut_ceil = tail.replacen("1.46", "1.51", 1);
+    assert_ne!(mut_ceil, tail);
+    let err_ceil = verify_case_literals(&parse_mutated(mut_ceil))
+        .expect_err("mutating only the stated ceiling 1.46 -> 1.51 must be caught");
+    assert!(
+        err_ceil
+            .iter()
+            .any(|e| e.contains("CX-378 arithmetic mismatch") && e.contains("1.51")),
+        "expected CX-378 arithmetic mismatch naming 1.51, got: {err_ceil:?}"
+    );
 }
 
 #[test]

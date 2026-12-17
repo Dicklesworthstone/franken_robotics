@@ -813,12 +813,7 @@ pub fn parse_model_license_toml(bytes: &[u8]) -> Result<ModelLicense, WorldModel
                 });
             }
         };
-        if rel_name.is_empty()
-            || rel_name.contains('\0')
-            || rel_name.contains('\\')
-            || rel_name.contains("..")
-            || Path::new(rel_name).is_absolute()
-        {
+        if !is_safe_bundle_relative_path(rel_name) {
             return Err(WorldModelError::LicenseUnverified {
                 detail: format!("files entry `{rel_name}` must be a relative path inside bundle"),
             });
@@ -1765,17 +1760,43 @@ pub fn load_and_verify_bundle(
     let mut verified_digests = BTreeMap::new();
     let mut root_preimage = String::new();
     for (rel_name, expected_hex) in &license.file_digests {
-        let target_path = dir.join(rel_name);
-        let meta =
-            fs::symlink_metadata(&target_path).map_err(|_| WorldModelError::LicenseUnverified {
-                detail: format!("checksum-pinned file `{rel_name}` is missing from bundle"),
-            })?;
-        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        if !is_safe_bundle_relative_path(rel_name) {
             return Err(WorldModelError::LicenseUnverified {
-                detail: format!(
-                    "checksum-pinned file `{rel_name}` must be a regular non-symlink file"
-                ),
+                detail: format!("files entry `{rel_name}` must be a relative path inside bundle"),
             });
+        }
+        let segments: Vec<&str> = rel_name.split('/').collect();
+        let mut target_path = dir.to_path_buf();
+        for (idx, seg) in segments.iter().enumerate() {
+            target_path.push(seg);
+            let meta = fs::symlink_metadata(&target_path).map_err(|_| {
+                WorldModelError::LicenseUnverified {
+                    detail: format!("checksum-pinned file `{rel_name}` is missing from bundle"),
+                }
+            })?;
+            let is_leaf = idx + 1 == segments.len();
+            if meta.file_type().is_symlink() {
+                return Err(WorldModelError::LicenseUnverified {
+                    detail: format!(
+                        "checksum-pinned file `{rel_name}` traverses a symlink inside bundle"
+                    ),
+                });
+            }
+            if is_leaf {
+                if !meta.file_type().is_file() {
+                    return Err(WorldModelError::LicenseUnverified {
+                        detail: format!(
+                            "checksum-pinned file `{rel_name}` must be a regular non-symlink file"
+                        ),
+                    });
+                }
+            } else if !meta.file_type().is_dir() {
+                return Err(WorldModelError::LicenseUnverified {
+                    detail: format!(
+                        "checksum-pinned file `{rel_name}` has non-directory parent component"
+                    ),
+                });
+            }
         }
         let mut file =
             fs::File::open(&target_path).map_err(|_| WorldModelError::LicenseUnverified {
@@ -1952,6 +1973,33 @@ pub fn redact_private_metadata(metadata: &BTreeMap<String, String>) -> BTreeMap<
         }
     }
     out
+}
+
+fn is_safe_bundle_relative_path(rel_name: &str) -> bool {
+    if rel_name.is_empty()
+        || rel_name.contains('\0')
+        || rel_name.contains('\\')
+        || rel_name.starts_with('/')
+        || rel_name.ends_with('/')
+        || rel_name.contains("//")
+        || rel_name.contains("..")
+    {
+        return false;
+    }
+    if rel_name
+        .split('/')
+        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return false;
+    }
+    let mut saw_any = false;
+    for comp in Path::new(rel_name).components() {
+        if !matches!(comp, std::path::Component::Normal(_)) {
+            return false;
+        }
+        saw_any = true;
+    }
+    saw_any
 }
 
 pub(crate) fn looks_like_host_path(v: &str) -> bool {
@@ -2363,5 +2411,69 @@ mod tests {
             "[source]\n\"head.traj\" = \"a\"\n\"licence.license_id\" = \"b\"\n",
         );
         assert!(parse_world_model_manifest_toml(neg.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn license_rejects_non_normal_paths_and_intermediate_dir_symlinks() {
+        for bad_rel in [
+            "./weights.bin",
+            "sub/./weights.bin",
+            "sub//weights.bin",
+            "sub/",
+        ] {
+            let lic = format!(
+                "model_id = \"wm-test\"\nlicense_id = \"Apache-2.0\"\ncommercial_ok = true\nredistribution_ok = true\nsource_ref = \"synthetic\"\n\n[files]\n\"{bad_rel}\" = \"b3:{}\"\n",
+                "aa".repeat(32)
+            );
+            let err = parse_model_license_toml(lic.as_bytes()).unwrap_err();
+            assert_eq!(err.refusal_code(), "FROB-REF-511");
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            let seq = LICENSE_TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+            let base = std::env::temp_dir().join(format!(
+                "frob-wm-symlink-escape-{}-{seq}",
+                std::process::id()
+            ));
+            let outside = base.join("outside");
+            let bundle = base.join("bundle");
+            fs::create_dir_all(&outside).expect("create outside");
+            fs::create_dir_all(&bundle).expect("create bundle");
+
+            let secret_bytes = b"outside-secret-payload";
+            let secret_hex = domain_hash_hex("frob.wm.file/1", secret_bytes);
+            fs::write(outside.join("secret.bin"), secret_bytes).expect("write outside file");
+            symlink(&outside, bundle.join("sub")).expect("create intermediate dir symlink");
+
+            let lic = format!(
+                "model_id = \"wm-test\"\nlicense_id = \"Apache-2.0\"\ncommercial_ok = true\nredistribution_ok = true\nsource_ref = \"synthetic\"\n\n[files]\n\"sub/secret.bin\" = \"b3:{secret_hex}\"\n"
+            );
+            let manifest = concat!(
+                "schema = \"frob.worldmodel/1\"\n",
+                "model_id = \"wm-test\"\n",
+                "backend_hint = \"synthetic\"\n",
+                "num_frames = 16\n",
+                "fps_num = 5\n",
+                "fps_den = 1\n",
+                "frame_width = 64\n",
+                "frame_height = 64\n",
+                "latent_dim = 8\n",
+                "has_decoder = false\n",
+                "tap_layers = [\"enc/0\"]\n",
+                "[authorization]\n",
+                "execution_authorized = false\n",
+                "hardware_safety_signoff = false\n",
+                "sim_to_real_certified = false\n",
+            );
+            fs::write(bundle.join("model_license.toml"), lic).expect("write license");
+            fs::write(bundle.join("model_manifest.toml"), manifest).expect("write manifest");
+
+            let err = load_and_verify_bundle(&bundle, DEFAULT_ADMITTED_LICENSES).unwrap_err();
+            assert_eq!(err.refusal_code(), "FROB-REF-511");
+            assert!(err.to_string().contains("symlink"));
+        }
     }
 }

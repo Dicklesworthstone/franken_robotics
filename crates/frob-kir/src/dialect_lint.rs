@@ -193,9 +193,8 @@ impl DialectUnit {
     /// BLAKE3 digest of the shared kernel bytes strictly after the prelude marker.
     #[must_use]
     pub fn body_digest(&self) -> Blake3 {
-        let expanded = self.expand();
-        let body = Self::body_after_prelude(&expanded).unwrap_or("");
-        hash_blob(body.as_bytes())
+        let (expanded, _, source_start) = self.expand_with_boundaries();
+        hash_blob(&expanded.as_bytes()[source_start..])
     }
 }
 
@@ -2857,6 +2856,34 @@ mod tests {
             ],
         };
         assert!(collect_findings(&clean, &explicit_safe).is_empty());
+    }
+
+    #[test]
+    fn body_digest_ignores_prelude_marker_in_shape_constants_comment() {
+        let shape = SourceFile::new(
+            "shape.h",
+            format!("{PRELUDE_BOUNDARY_MARKER}\n#define N_JOINTS 6\n"),
+        );
+        let body = SourceFile::new("kernel.h", "f32 y = a + b;\n");
+        let cuda_unit = DialectUnit::default()
+            .with_shape_constants(shape.clone())
+            .with_prelude(SourceFile::new("prelude_cuda.h", "/* cuda prelude */\n"))
+            .with_source(body.clone());
+        let metal_unit = DialectUnit::default()
+            .with_shape_constants(shape)
+            .with_prelude(SourceFile::new("prelude_metal.h", "/* metal prelude */\n"))
+            .with_source(body);
+
+        assert_eq!(
+            cuda_unit.body_digest(),
+            metal_unit.body_digest(),
+            "prelude boundary marker inside shape_constants comment must not leak backend prelude into body_digest"
+        );
+        assert_eq!(
+            cuda_unit.body_digest(),
+            hash_blob(b"f32 y = a + b;\n"),
+            "body_digest must hash only the source section after the real prelude boundary"
+        );
     }
 
     fn trusted_prelude_findings(unit: &DialectUnit) -> Vec<LintFinding> {

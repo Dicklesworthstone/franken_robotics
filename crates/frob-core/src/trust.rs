@@ -512,54 +512,72 @@ impl RankDriftMonitor {
         events: &[MonitorLedgerEvent],
     ) -> Result<Self, DriftError> {
         let mut mon = Self::new(band_id, calibration_scores, alpha_d)?;
-        if let Some(last) = events.last() {
-            if last.band_id != band_id {
+        let lambda_cap = Self::lambda_cap_for(mon.slack);
+        let thresh = mon.alpha_d.alarm_threshold_wealth().raw();
+        for (idx, ev) in events.iter().enumerate() {
+            if ev.band_id != band_id || ev.step != (idx as u64) + 1 {
                 return Err(DriftError::InvalidLedgerReplay {
-                    detail: "ledger event band_id mismatch",
+                    detail: "ledger sequence must be contiguous for one band_id",
                 });
             }
-            for (idx, ev) in events.iter().enumerate() {
-                if ev.band_id != band_id || ev.step != (idx as u64) + 1 {
-                    return Err(DriftError::InvalidLedgerReplay {
-                        detail: "ledger sequence must be contiguous for one band_id",
-                    });
-                }
-            }
-            let lam_plus = f64::from_bits(last.lambda_plus_bits);
-            let lam_minus = f64::from_bits(last.lambda_minus_bits);
-            let a_plus = f64::from_bits(last.ons_a_plus_bits);
-            let a_minus = f64::from_bits(last.ons_a_minus_bits);
-            if !(lam_plus.is_finite()
-                && lam_minus.is_finite()
-                && a_plus.is_finite()
-                && a_minus.is_finite())
+            let e_plus = ev.e_plus.raw();
+            let e_minus = ev.e_minus.raw();
+            let e_val = ev.e_value.raw();
+            if !(e_plus.is_finite()
+                && e_plus >= 0.0
+                && e_minus.is_finite()
+                && e_minus >= 0.0
+                && e_val.is_finite()
+                && e_val >= 0.0)
             {
                 return Err(DriftError::InvalidLedgerReplay {
-                    detail: "non-finite ONS state in ledger",
+                    detail: "non-finite or negative wealth in ledger",
                 });
             }
-            mon.e_plus = last.e_plus.raw();
-            mon.e_minus = last.e_minus.raw();
-            mon.lambda_plus = lam_plus;
-            mon.lambda_minus = lam_minus;
-            mon.ons_a_plus = a_plus;
-            mon.ons_a_minus = a_minus;
-            mon.steps = last.step;
-            let e_avg = 0.5 * (mon.e_plus + mon.e_minus);
-            if e_avg >= mon.alpha_d.alarm_threshold_wealth().raw() {
-                let direction = if mon.e_plus >= mon.e_minus {
+            let lam_plus = f64::from_bits(ev.lambda_plus_bits);
+            let lam_minus = f64::from_bits(ev.lambda_minus_bits);
+            let a_plus = f64::from_bits(ev.ons_a_plus_bits);
+            let a_minus = f64::from_bits(ev.ons_a_minus_bits);
+            if !(lam_plus.is_finite()
+                && (0.0..=lambda_cap).contains(&lam_plus)
+                && lam_minus.is_finite()
+                && (0.0..=lambda_cap).contains(&lam_minus)
+                && a_plus.is_finite()
+                && a_plus >= 1.0
+                && a_minus.is_finite()
+                && a_minus >= 1.0)
+            {
+                return Err(DriftError::InvalidLedgerReplay {
+                    detail: "invalid ONS state in ledger",
+                });
+            }
+            let e_avg = 0.5 * (e_plus + e_minus);
+            if !e_avg.is_finite() {
+                return Err(DriftError::InvalidLedgerReplay {
+                    detail: "non-finite average wealth in ledger",
+                });
+            }
+            if mon.alarm.is_none() && e_avg >= thresh {
+                let direction = if e_plus >= e_minus {
                     DriftDirection::Upward
                 } else {
                     DriftDirection::Downward
                 };
                 mon.alarm = Some(RetireReason::RankDrift {
-                    step: mon.steps,
+                    step: ev.step,
                     direction,
-                    e_plus: WealthValue(mon.e_plus),
-                    e_minus: WealthValue(mon.e_minus),
+                    e_plus: WealthValue(e_plus),
+                    e_minus: WealthValue(e_minus),
                     e_value: WealthValue(e_avg),
                 });
             }
+            mon.e_plus = e_plus;
+            mon.e_minus = e_minus;
+            mon.lambda_plus = lam_plus;
+            mon.lambda_minus = lam_minus;
+            mon.ons_a_plus = a_plus;
+            mon.ons_a_minus = a_minus;
+            mon.steps = ev.step;
         }
         Ok(mon)
     }
@@ -1378,5 +1396,109 @@ impl TrustDecisionCore {
             aci_covered: aci_out.covered,
             bocpd_changepoint_prob: cp_prob,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::id::hash_blob;
+
+    fn sample_calibration(n: usize) -> Vec<NonconformityScore> {
+        (1..=n)
+            .map(|i| NonconformityScore::new(i as f64).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn from_ledger_preserves_latched_alarm_across_post_alarm_steps_and_wealth_drop() {
+        let band = hash_blob(b"trust-ledger-latch");
+        let alpha = AlphaLevel::default_five_percent();
+        let cal = sample_calibration(20);
+        let mut live = RankDriftMonitor::new(band, &cal, alpha).unwrap();
+        let mut events = Vec::new();
+
+        // Push upward shift until the retirement alarm latches.
+        let mut alarm_step = None;
+        for step in 1..=30u64 {
+            let (ev, alarm) = live
+                .observe(
+                    NonconformityScore::new(100.0).unwrap(),
+                    hash_blob(&step.to_le_bytes()),
+                )
+                .unwrap();
+            events.push(ev);
+            if let Some(RetireReason::RankDrift { step: s, .. }) = alarm {
+                alarm_step = Some(s);
+                break;
+            }
+        }
+        let first_step = alarm_step.expect("upward shift must trigger alarm");
+
+        // Continue observing low scores so e_plus drops back below the threshold 1/alpha_d.
+        let mut dropped_below = false;
+        for extra in 1..=80u64 {
+            let tag = 1000 + extra;
+            let (ev, _) = live
+                .observe(
+                    NonconformityScore::new(0.0).unwrap(),
+                    hash_blob(&tag.to_le_bytes()),
+                )
+                .unwrap();
+            events.push(ev);
+            if live.e_value().raw() < alpha.alarm_threshold_wealth().raw() {
+                dropped_below = true;
+                break;
+            }
+        }
+        assert!(
+            dropped_below,
+            "wealth should drop below threshold after opposite-tail residuals"
+        );
+        assert!(live.alarm().is_some());
+
+        // Replaying the full ledger must reproduce the exact live monitor including the
+        // original first-crossing alarm step and wealth, never resurrecting a retired band.
+        let rebuilt = RankDriftMonitor::from_ledger(band, &cal, alpha, &events).unwrap();
+        assert_eq!(rebuilt, live);
+        match rebuilt.alarm() {
+            Some(RetireReason::RankDrift { step, .. }) => assert_eq!(*step, first_step),
+            None => panic!("replayed monitor lost latched retirement alarm"),
+        }
+    }
+
+    #[test]
+    fn from_ledger_rejects_invalid_ons_and_wealth_state() {
+        let band = hash_blob(b"trust-ledger-validation");
+        let alpha = AlphaLevel::default_five_percent();
+        let cal = sample_calibration(20);
+        let mut live = RankDriftMonitor::new(band, &cal, alpha).unwrap();
+        let (base_ev, _) = live
+            .observe(NonconformityScore::new(10.0).unwrap(), hash_blob(b"ep-1"))
+            .unwrap();
+
+        // ons_a == 0.0 would divide by zero on the next observe_rank.
+        let mut bad_a_zero = base_ev.clone();
+        bad_a_zero.ons_a_plus_bits = 0.0_f64.to_bits();
+        assert!(RankDriftMonitor::from_ledger(band, &cal, alpha, &[bad_a_zero]).is_err());
+
+        // ons_a < 1.0 violates the ONS precondition (starts at 1.0 and only adds z^2 >= 0).
+        let mut bad_a_small = base_ev.clone();
+        bad_a_small.ons_a_minus_bits = 0.5_f64.to_bits();
+        assert!(RankDriftMonitor::from_ledger(band, &cal, alpha, &[bad_a_small]).is_err());
+
+        // Negative or above-cap lambda violates Ville supermartingale predictability.
+        let mut bad_lam_neg = base_ev.clone();
+        bad_lam_neg.lambda_plus_bits = (-0.1_f64).to_bits();
+        assert!(RankDriftMonitor::from_ledger(band, &cal, alpha, &[bad_lam_neg]).is_err());
+
+        let mut bad_lam_hi = base_ev.clone();
+        bad_lam_hi.lambda_minus_bits = 10.0_f64.to_bits();
+        assert!(RankDriftMonitor::from_ledger(band, &cal, alpha, &[bad_lam_hi]).is_err());
+
+        // Negative or non-finite wealth must be rejected.
+        let mut bad_wealth = base_ev;
+        bad_wealth.e_plus = WealthValue(-1.0);
+        assert!(RankDriftMonitor::from_ledger(band, &cal, alpha, &[bad_wealth]).is_err());
     }
 }

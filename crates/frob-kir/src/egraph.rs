@@ -1359,23 +1359,31 @@ impl KirEGraph {
     }
 
     /// Compute minimum weighted op cost per e-class via deterministic Bellman-Ford relaxation.
-    fn compute_best_nodes(&self) -> BTreeMap<EClassId, (u64, ENode)> {
-        let mut best: BTreeMap<EClassId, (u64, ENode)> = BTreeMap::new();
+    ///
+    /// Tracks `(cost, height, node)` so lexicographic comparison strictly descends on `(cost, height)`
+    /// along every selected child edge, preventing cycles even when tree cost saturates at `u64::MAX`.
+    fn compute_best_nodes(&self) -> BTreeMap<EClassId, (u64, usize, ENode)> {
+        let mut best: BTreeMap<EClassId, (u64, usize, ENode)> = BTreeMap::new();
+        let max_height = self.classes.len();
         let max_passes = self.classes.len().saturating_add(1);
         for _ in 0..max_passes {
             let mut updated = false;
             for (&cid, cls) in &self.classes {
                 for &node in &cls.nodes {
                     let mut cost = node.op_cost();
+                    let mut max_child_height = 0usize;
+                    let mut has_child = false;
                     let mut valid = true;
                     for ch in node.children().into_iter().flatten() {
+                        has_child = true;
                         let r = self.uf.find_const(ch);
                         if r == cid {
                             valid = false;
                             break;
                         }
-                        if let Some(&(cc, _)) = best.get(&r) {
+                        if let Some(&(cc, ch_h, _)) = best.get(&r) {
                             cost = cost.saturating_add(cc);
+                            max_child_height = max_child_height.max(ch_h);
                         } else {
                             valid = false;
                             break;
@@ -1384,14 +1392,22 @@ impl KirEGraph {
                     if !valid {
                         continue;
                     }
+                    let height = if has_child {
+                        max_child_height.saturating_add(1)
+                    } else {
+                        0
+                    };
+                    if height >= max_height {
+                        continue;
+                    }
                     let replace = match best.get(&cid) {
                         None => true,
-                        Some(&(prev_cost, prev_node)) => {
-                            cost < prev_cost || (cost == prev_cost && node < prev_node)
+                        Some(&(prev_cost, prev_height, prev_node)) => {
+                            (cost, height, node) < (prev_cost, prev_height, prev_node)
                         }
                     };
                     if replace {
-                        best.insert(cid, (cost, node));
+                        best.insert(cid, (cost, height, node));
                         updated = true;
                     }
                 }
@@ -1768,7 +1784,7 @@ fn extract_program(
     orig: &Program,
     eg: &mut KirEGraph,
     node_to_eclass: &[EClassId],
-    best: &BTreeMap<EClassId, (u64, ENode)>,
+    best: &BTreeMap<EClassId, (u64, usize, ENode)>,
     tier: SaturationTier,
 ) -> Option<Program> {
     let mut nodes: Vec<Node> = Vec::new();
@@ -1782,7 +1798,7 @@ fn extract_program(
     fn emit_class(
         cid: EClassId,
         eg: &KirEGraph,
-        best: &BTreeMap<EClassId, (u64, ENode)>,
+        best: &BTreeMap<EClassId, (u64, usize, ENode)>,
         emitted: &mut BTreeMap<EClassId, NodeId>,
         visiting: &mut BTreeSet<EClassId>,
         nodes: &mut Vec<Node>,
@@ -1795,7 +1811,7 @@ fn extract_program(
         if !visiting.insert(root) {
             return None; // cycle guard
         }
-        let &(_, enode) = best.get(&root)?;
+        let &(_, _, enode) = best.get(&root)?;
         let cls = eg.classes.get(&root)?;
         let op = match enode {
             ENode::Input { port } => Op::Input { port },
@@ -2193,5 +2209,34 @@ mod tests {
             )
             .unwrap_err();
         assert!(matches!(err, EGraphError::DimensionOrTypeMismatch { .. }));
+    }
+
+    #[test]
+    fn saturating_tree_cost_dag_extracts_acyclically_without_cycle_fallback() {
+        // 63-step doubling DAG saturates tree cost at u64::MAX while staying small (~68 SSA nodes).
+        // Abs(v62) and Neg(Neg(Abs(v62))) land in the same e-class at u64::MAX; without height
+        // tie-breaking, ENode::Neg < ENode::Abs created a 2-cycle and aborted extraction.
+        let mut b = ProgramBuilder::new("sat_cost_dag", "ref_sat_cost", DetClass::D0Exact);
+        let mut cur = b.input("x", Ty::F32, Dim::DIMENSIONLESS).unwrap();
+        for i in 0..63 {
+            cur = b.add(cur, cur, &format!("d{i}")).unwrap();
+        }
+        let abs_v = b.abs(cur, "abs_v").unwrap();
+        let neg1 = b.neg(abs_v, "neg1").unwrap();
+        let neg2 = b.neg(neg1, "neg2").unwrap();
+        let one = b.const_f32(1.0, Dim::DIMENSIONLESS).unwrap();
+        let out = b.mul(neg2, one, "out").unwrap();
+        b.output("y", Ty::F32, Dim::DIMENSIONLESS, out);
+        let prog = b.build().unwrap();
+
+        let sat = saturate_program(&prog, SaturationTier::D0BitExact, EGraphBudget::default())
+            .expect("saturation on saturated-cost DAG");
+        assert!(
+            !sat.witness.fell_back_to_input,
+            "extraction must remain acyclic at u64::MAX cost and simplify Neg(Neg(Abs(..))) * 1.0"
+        );
+        assert!(sat.witness.weighted_cost_after < sat.witness.weighted_cost_before);
+        assert_eq!(sat.program.meta.op_counts.unary, 1);
+        assert_eq!(sat.program.meta.op_counts.mul, 0);
     }
 }

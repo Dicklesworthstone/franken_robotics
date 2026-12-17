@@ -755,6 +755,38 @@ test("a wet board correction respects the true dock and stops sampling once the 
   }
 }, 60_000);
 
+test("G1 checks the measured feet before accepting a nearby planar dock", async () => {
+  const fleet = new CommissaryFleetController(undefined, "service");
+  const world = new WorldFleet(await bindings(), worldRobotModels());
+  const robot = fleet.robots.find(r => r.id === "g1-01");
+  if (!robot) throw new Error("Missing G1 in the service roster");
+  fleet.robots = [robot];
+  fleet.useWorldPhysics(new DelayedWorldPhysics(world, 3));
+  try {
+    const dt = 1 / 30;
+    fleet.step(dt, IDLE);
+    const reading = world.read(robot.id);
+    if (!reading) throw new Error("Missing G1 station after the first tick");
+    const [x, y] = reading.station;
+    // Start each approach with the planar proposal 80 mm from the goal.
+    // Only the goal moves. The physical robot keeps its original footing.
+    const approach = (forward: number, across: number) => {
+      const goal: Vec3 = [x + forward, y + across, 0];
+      fleet.setTaskPath(robot.id, [goal], "aisle", {yaw: 0, toleranceM: .008});
+      robot.pose.t = [goal[0] - .08, goal[1], 0];
+      fleet.step(dt, IDLE);
+      return fleet["worldDocking"].has(robot.id);
+    };
+    expect(approach(.25, 0)).toBe(false);
+    expect(approach(0, .25)).toBe(false);
+    expect(approach(.12, .10)).toBe(false);
+    expect(approach(.14, 0)).toBe(true);
+    expect(world.read(robot.id)?.controller.qpFailures).toBe(0);
+  } finally {
+    fleet.useWorldPhysics(null);
+  }
+});
+
 test("each service robot docks at a station to the meal's tightest tolerance and holds it, walking in FrankenSim's world", async () => {
   // Meal tasks dock within a tolerance and 0.035 rad of a heading, then stand still (`isTaskDocked`); the tightest are
   // 8 mm for a humanoid at a cold shelf or a delivery and 12 mm for the arm-dog. Optimus walks 1.02 m and the G1

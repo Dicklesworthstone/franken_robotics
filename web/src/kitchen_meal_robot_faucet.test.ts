@@ -10,6 +10,7 @@ import * as twin from "../static/kitchen/twin/frob_kitchen_twin.js";
 import * as cold from "../static/kitchen/twin/frob_kitchen_cold.js";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
+import { SHIFT_FLOOR_ZONES } from "./kitchen/floor_zones";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
 import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
@@ -527,10 +528,11 @@ test(stepTest, async () => {
   bindings.initSync({module: await file("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
   const fixtures = await file("world/fixture_twins.json").json();
   const idle = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
-  for (const hz of [30, 32]) for (const start of ["centred", "guarded", "offset", "early"]) {
+  for (const hz of [30, 32]) for (const start of ["aisle", "centred", "guarded", "offset", "early"]) {
     const guarded = start === "guarded";
     const {controller, cadFleet, props, cell, contacts, batch} = await range();
-    const fleet = new WorldFleet(bindings, worldRobotModels(), fixtures);
+    const fleet = new WorldFleet(bindings, worldRobotModels(), fixtures,
+      start === "aisle" ? {floorZones: SHIFT_FLOOR_ZONES} : {});
     const dt = 1 / hz, id = "g1-01";
     const robot = controller.robots.find(r => r.id === id);
     if (!robot) throw new Error("Missing G1 in the hybrid roster");
@@ -540,18 +542,21 @@ test(stepTest, async () => {
     // From storage with live readback the palm can arrive while the
     // feet are still 43 mm south of the aisle station.
     // The early wet delivery exposed a second approach at t=404.03 s.
-    robot.pose.t = start === "early" ? [13.7426, 7.5429, 0] :
+    // The three-tick wet run arrives from the side at t=435.03 s.
+    robot.pose.t = start === "aisle" ? [13.552, 7.637, 0] : start === "early" ? [13.7426, 7.5429, 0] :
       start === "offset" ? [13.7447, 7.5404, 0] : [13.751, 7.583, 0];
     robot.yaw_rad = Math.PI / 2;
     robot.pose.q = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
-    controller.useWorldPhysics(start === "offset" || start === "early" ? fleet : new DelayedWorldPhysics(fleet, 1));
+    controller.useWorldPhysics(start === "offset" || start === "early" ? fleet :
+      new DelayedWorldPhysics(fleet, start === "aisle" ? 3 : 1));
     controller.armPosture = worker => cadFleet.workArmAngles(worker);
     let packet = controller.snapshot(), hits = 0, arrived = false, installed = false;
     cadFleet.sync(packet.robots, id, null, false);
-    let metered = 0, firstWet = Infinity, lastWet = -Infinity;
+    let metered = 0, firstWet = Infinity, lastWet = -Infinity, firstDockDistance: number | undefined;
     const steps: number[] = [];
     try {
-      for (let tick = 0; tick < 45 * hz; tick++) {
+      // Include the walk from the aisle and the entire withdrawal.
+      for (let tick = 0; tick < (start === "aisle" ? 75 : 45) * hz; tick++) {
         cell.beforeStep(dt, packet);
         const job = batch.assignments.get(id);
         if (job?.id === "soup-water" && robot.goal_pos_m[0] !== steps.at(-1)) {
@@ -576,7 +581,11 @@ test(stepTest, async () => {
           }]);
           installed = true;
         }
+        const [x, y] = robot.pose.t;
         packet = controller.step(dt, idle);
+        if (firstDockDistance === undefined && controller["worldDocking"].has(id)) {
+          firstDockDistance = Math.hypot(robot.goal_pos_m[0] - x, robot.goal_pos_m[1] - y);
+        }
         cell.afterStep(packet);
         const reading = fleet.read(id);
         if (!reading) throw new Error("Missing G1 whole-body reading");
@@ -605,6 +614,7 @@ test(stepTest, async () => {
       const drawTicks = water.peakFlowKgS > 0 ? lastWet - firstWet + 1 : 0;
       const detail = JSON.stringify({hz, start, steps, pose: robot.pose.t, hits, metered, firstWet, lastWet, drawTicks, water});
       expect(arrived, detail).toBe(true);
+      if (start === "aisle") expect(firstDockDistance, detail).toBeLessThan(.15);
       expect(steps.length).toBeGreaterThan(2);
       for (let i = 1; i < steps.length; i++) expect(Math.abs(steps[i]! - steps[i - 1]!)).toBeLessThan(.15);
       expect(water.spilled.waterKg + water.airborne.waterKg + water.valveTravelM + water.flowKgS).toBe(0);

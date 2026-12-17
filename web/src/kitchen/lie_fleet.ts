@@ -2929,11 +2929,20 @@ export class CommissaryFleetController {
         Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < QUAD_STANCE_YAW_RAD &&
         computeClearanceAndRepulsion(robot.goal_pos_m, robot.task!.dockYaw, ARCHETYPE_CATALOG["quad-arm"]!,
           robot.id, obstacles, [], this.map).minClear < QUAD_STANCE_REACH_M;
+      // The planar sweep can put G1 inside docking reach while its
+      // feet are still a full step away. Check the last reported station
+      // before switching from walking to final foot placement.
+      let inReach = away < BIPED_STANCE_REACH_M;
+      if (finalLeg && !wasDocking && robot.archetype_id === "g1" && inReach) {
+        const station = fleet.read(robot.id)?.station;
+        inReach = !!station &&
+          Math.hypot(robot.goal_pos_m[0] - station[0], robot.goal_pos_m[1] - station[1]) < BIPED_STANCE_REACH_M;
+      }
       const dock = finalLeg && (robot.archetype_id === "quad-arm"
         ? (backing || away < QUAD_STANCE_REACH_M) &&
           (wasDocking || Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < QUAD_STANCE_YAW_RAD)
         : humanoid && (wasDocking ? away < BIPED_STANCE_KEEP_M
-          : away < BIPED_STANCE_REACH_M && Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < BIPED_STANCE_YAW_RAD));
+          : inReach && Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < BIPED_STANCE_YAW_RAD));
       let stance: Vec3 | null = null;
       if (dock) {
         const [x, y] = robot.goal_pos_m, {dockYaw, toleranceM, retry} = robot.task!;

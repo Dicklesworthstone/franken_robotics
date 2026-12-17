@@ -1328,9 +1328,9 @@ if (values["check-torso-clearance"]) {
   assert(heldTicks > 0, "The replay did not exercise a cook carrying a prop");
 }
 if (values.job) assert(witnessed, "No witnessed completion of " + values.job);
-if (recorder && (values.job === "board" || values.job === "soup-pass")) {
+if (recorder && (values.job === "board" || values.job === "soup-pass" || values.job === "soup-water")) {
   const world = recorder.report();
-  assert.equal(world.falls.length, 0, "A robot fell before the carrier cleared the load");
+  assert.equal(world.falls.length, 0, "A robot fell during " + values.job);
   assert.equal(world.qpFailures.total, 0, "Controller failed during " + values.job);
   assert.equal(world.narrowphaseErrors.total, 0, "Contact solver failed during " + values.job);
   assert(!final.pickupHandoffs.some(h => h.job === values.job), "The assigned carrier must finish " + values.job);

@@ -4524,11 +4524,12 @@ export class MealWorkcell {
       const sinkLiftPitch = withdraw?.source === "sink" && a?.id === "board" && !withdraw.cleared
         ? withdraw.liftGrip?.waistPitch : undefined;
       // The reaching lean can keep sliding both soles during the long
-      // press. At the station-keeping margin, straighten the waist while
-      // the arm tracks its measured contact point on the paddle.
+      // press. Near the dock limit use Optimus's resting pitch. Going
+      // fully upright leaves the elbow at its stop before the index
+      // can clear the underside of the paddle on withdrawal.
       const steadyRinse = wash && stage?.rinseAnchor && r.joints.world_root &&
         separation > .8 * sinkStanceToleranceM;
-      const pitch = steadyRinse ? 0 : sinkLiftPitch !== undefined ? sinkLiftPitch : hotelLift ? .06 : lowBoard || loweringToSink || reapproach ? trayPitch : dryPantry ? -.30 : dryRange ? dryPitch :
+      const pitch = steadyRinse ? -.035 : sinkLiftPitch !== undefined ? sinkLiftPitch : hotelLift ? .06 : lowBoard || loweringToSink || reapproach ? trayPitch : dryPantry ? -.30 : dryRange ? dryPitch :
         dressSink ? -.15 : dressCombi ? .08 : lemonDock ? -.15 : returning?.pitch;
       const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach")
         : r.archetype_id === "optimus" && a?.id === "wash" ? "approach" : undefined;

@@ -1303,7 +1303,7 @@ test("the free shoulder clears the measured index and hip without overwriting a 
   expect(optimusDockPosture(work, 0)).toBe(work);
   expect(optimusDockPosture(work, 0, true)).toBe(work);
   expect(optimusDockPosture(work, 0, "reach")).toEqual({
-    ...work, "right.shoulder.roll": rest["right.shoulder.roll"], "right.shoulder.pitch": -.24,
+    ...work, "right.shoulder.roll": rest["right.shoulder.roll"]!, "right.shoulder.pitch": -.24,
   });
   expect(command["right.shoulder.pitch"]).toBeUndefined();
 });
@@ -1659,6 +1659,9 @@ for (const {hz, lostStage, wetDelay} of interruptedRinses) {
       // step can start withdrawing the hand.
       if (pressed) {
         washGoal = [...robot.goal_pos_m];
+        expect(robot.task?.toleranceM).toBe(.020);
+        expect(washGoal[0]).toBeCloseTo(2.587, 6);
+        expect(washGoal[1]).toBeCloseTo(18.278, 6);
         expect(cadFleet.readToolFrame(id, hand, rotation)).toBe(true);
         contactAt ??= hand.clone();
         driftM = Math.max(driftM, Math.hypot(hand.x - contactAt.x, hand.z - contactAt.z));
@@ -1667,6 +1670,7 @@ for (const {hz, lostStage, wetDelay} of interruptedRinses) {
       if (wash.progress > prior) {
         expect(pressed).toBeTruthy();
         expect(docked).toBe(true);
+        expect(Math.hypot(robot.pose.t[0] - 2.587, robot.pose.t[1] - 18.278)).toBeLessThanOrEqual(.020);
         expect(slidUnder).toBe(true);
         expect(wash.progress - prior).toBeLessThanOrEqual(dt + 1e-10);
       }

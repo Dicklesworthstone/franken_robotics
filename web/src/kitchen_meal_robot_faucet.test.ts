@@ -167,6 +167,7 @@ test("G1 draws the first kettle charge during a native mixed shift from storage"
   let end: {
     history: { id: string; worker: string }[];
     soupAdditions: { firstWater: SoupAdditionReceipt };
+    g1ValveClear: boolean;
   };
   try {
     end = JSON.parse(last);
@@ -175,6 +176,7 @@ test("G1 draws the first kettle charge during a native mixed shift from storage"
   }
   expect(end.history).toContainEqual(expect.objectContaining({ id: "board", worker: "optimus-01" }));
   expect(end.history).toContainEqual(expect.objectContaining({ id: "soup-water", worker: "g1-01" }));
+  expect(end.g1ValveClear).toBe(true);
   const water = end.soupAdditions.firstWater;
   expect(water.complete).toBe(true);
   expect(water.received.waterKg).toBeCloseTo(minestroneIngredients.firstWaterKg, 10);
@@ -525,7 +527,7 @@ test(stepTest, async () => {
   bindings.initSync({module: await file("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
   const fixtures = await file("world/fixture_twins.json").json();
   const idle = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
-  for (const hz of [30, 32]) for (const start of ["centred", "guarded", "offset"]) {
+  for (const hz of [30, 32]) for (const start of ["centred", "guarded", "offset", "early"]) {
     const guarded = start === "guarded";
     const {controller, cadFleet, props, cell, contacts, batch} = await range();
     const fleet = new WorldFleet(bindings, worldRobotModels(), fixtures);
@@ -537,10 +539,12 @@ test(stepTest, async () => {
     // legs and accepted arm motion must deliver the entire stroke.
     // From storage with live readback the palm can arrive while the
     // feet are still 43 mm south of the aisle station.
-    robot.pose.t = start === "offset" ? [13.7447, 7.5404, 0] : [13.751, 7.583, 0];
+    // The early wet delivery exposed a second approach at t=404.03 s.
+    robot.pose.t = start === "early" ? [13.7426, 7.5429, 0] :
+      start === "offset" ? [13.7447, 7.5404, 0] : [13.751, 7.583, 0];
     robot.yaw_rad = Math.PI / 2;
     robot.pose.q = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
-    controller.useWorldPhysics(start === "offset" ? fleet : new DelayedWorldPhysics(fleet, 1));
+    controller.useWorldPhysics(start === "offset" || start === "early" ? fleet : new DelayedWorldPhysics(fleet, 1));
     controller.armPosture = worker => cadFleet.workArmAngles(worker);
     let packet = controller.snapshot(), hits = 0, arrived = false, installed = false;
     cadFleet.sync(packet.robots, id, null, false);
@@ -551,10 +555,10 @@ test(stepTest, async () => {
         cell.beforeStep(dt, packet);
         const job = batch.assignments.get(id);
         if (job?.id === "soup-water" && robot.goal_pos_m[0] !== steps.at(-1)) {
-          // Both 100 mm side-steps must end on planted feet at the
-          // original station, even if a foot needed a correction.
+          // Check the aisle stance before the first lateral command too.
+          // A raised palm can reach its first target while a foot swings.
           const previous = steps.at(-1);
-          if (previous !== undefined && (steps.length === 2 || steps.length === 3)) {
+          if (previous !== undefined && steps.length <= 3) {
             const visual = cadFleet.visuals.get(id);
             if (!visual) throw new Error("Missing G1 pose at the valve");
             const from = visual.container.getWorldPosition(new Vector3());
@@ -599,7 +603,7 @@ test(stepTest, async () => {
       }
       const water = props.soupAdditions.snapshot().firstWater;
       const drawTicks = water.peakFlowKgS > 0 ? lastWet - firstWet + 1 : 0;
-      const detail = JSON.stringify({hz, start, steps, pose: robot.pose.t, hits, metered, drawTicks, water});
+      const detail = JSON.stringify({hz, start, steps, pose: robot.pose.t, hits, metered, firstWet, lastWet, drawTicks, water});
       expect(arrived, detail).toBe(true);
       expect(steps.length).toBeGreaterThan(2);
       for (let i = 1; i < steps.length; i++) expect(Math.abs(steps[i]! - steps[i - 1]!)).toBeLessThan(.15);
@@ -618,7 +622,7 @@ test(stepTest, async () => {
         expect(water.complete).toBe(true);
         expect(water.received.waterKg).toBeCloseTo(minestroneIngredients.firstWaterKg, 10);
         expect(batch.history).toContainEqual(expect.objectContaining({id: "soup-water", worker: id}));
-        expect(cell["releasing"].has(id)).toBe(false);
+        expect(cell["releasing"].has(id), detail).toBe(false);
         expect(robot.pose.t[0]).toBeLessThan(13.751);
         expect(contacts.world.gapsBetween({agent: id}, {fixture: "vessel:soup-addition-water-valve"}, .055)).toHaveLength(0);
       }

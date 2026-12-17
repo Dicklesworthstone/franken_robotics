@@ -726,9 +726,9 @@ export class SoupStockAdditions {
     return {
       key: plan.key + "/g1/" + stage + (this.valveStepsRemaining ? "/step/" + this.valveStepsRemaining : "") +
         (this.alignment ? this.alignment.clear ? "/align" : "/retract" : ""),
-      // A planted foot can miss the full lateral step. Only the two
-      // unloaded intermediate stops can re-aim, never the valve stroke.
-      retryEmptyStance: this.valveStepsRemaining > 0,
+      // The aisle approach can also finish short. Allow a correction
+      // before each unloaded side-step, never during the valve stroke.
+      retryEmptyStance: stage === 1 || this.valveStepsRemaining > 0,
       target,
       goal,
       stand: [stand.x, -stand.z] as [number, number],
@@ -1092,7 +1092,10 @@ export class SoupStockAdditions {
     if (plan && container && this.robotApproach < 4) {
       const base = container.getWorldPosition(new Vector3());
       const distance = Math.hypot(base.x - plan.stand[0], -base.z - plan.stand[1]);
-      const atStand = distance <= (this.robotApproach >= 2 ? 0.009 : 0.05);
+      // The palm can reach its aisle target while a foot is still in
+      // flight. Finish the forward step before commanding lateral motion.
+      const firstStep = this.robotApproach === 1 && worldSettled !== undefined;
+      const atStand = distance <= (firstStep || this.robotApproach >= 2 ? 0.009 : 0.05);
       const reached = palm.distanceTo(plan.goal) < (this.robotApproach === 0 ? 0.040 : 0.021);
       // The side-on G1 cannot keep its planted stance across a 300 mm
       // lateral command. Step within the biped's 150 mm docking reach.
@@ -1111,8 +1114,8 @@ export class SoupStockAdditions {
           } else this.valveStance.stillS += dt;
           if (reached && this.valveStance.stillS >= .45) this.robotApproach++;
         } else this.valveStance = undefined;
-      } else if (reached && atStand) {
-        if (this.robotApproach === 1 && worldSettled !== undefined) this.valveStepsRemaining = 2;
+      } else if (reached && atStand && (!firstStep || worldSettled)) {
+        if (firstStep) this.valveStepsRemaining = 2;
         this.robotApproach++;
       }
     }

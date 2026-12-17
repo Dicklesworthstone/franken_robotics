@@ -1110,6 +1110,9 @@ function exposureRecorder() {
       sample: NonNullable<ReturnType<typeof eyeWorldSample>>) => void;
     /** Every accepted mechanics tick (planar or world), for a closed-loop evaluation's per-tick contact record. */
     onTick?: (packet: FleetPacket, dt: number) => void;
+    /** Optional first-clip diagnostics. Observe the original draw and copy, never render a second view. */
+    beforeEye?: (tick: number, overview: THREE.Camera, renderer: unknown) => void;
+    afterEye?: (tick: number, scene: THREE.Scene, eye: THREE.Camera, pixels: Uint8Array, bottomUp: boolean) => void;
   };
   return (window as Window & {__KITCHEN_RGB_EXPOSURE__?: Recorder}).__KITCHEN_RGB_EXPOSURE__;
 }
@@ -1251,10 +1254,13 @@ async function captureOnboard(robotId: string, stream: CrewCamera) {
       bumper_force_n: body.mechanics.contact.bumper_force_n,
       applied_frame_seq: body.wm_fusion.used_wm ? body.wm_fusion.frame_seq : 0,
       ...(recorder?.bodyModels && {body_models: exposureBodyModels(body)})}};
+  recorder?.beforeEye?.(exposure.tick, camera, activeView.renderer);
   const {readback} = await activeView.renderFpv(onboard, exposure.tick, stream.camera);
   const pending = (readback as Promise<Uint8Array | null>)
     .then((pixels) => {
-      if (pixels && !shuttingDown && view === activeView && crewCameras.streams.get(robotId) === stream) {
+      if (pixels && !shuttingDown && view === activeView && crewCameras.streams.get(robotId) === stream &&
+          stream.camera.ownsReadback(generation, exposure)) {
+        recorder?.afterEye?.(exposure.tick, kitchen.scene, onboard, pixels, activeView.fpvBottomUp);
         publishOnboard(pixels, activeView.fpvBottomUp, robotId, exposure, stream);
       }
     })
@@ -2120,9 +2126,24 @@ async function renderFrame(now: number) {
     meal?.syncVisuals();
     if (state.tick !== undefined) cadFleet?.sampleAcceptedSoles(state.tick);
     kitchen.equipment?.update(meal?.equipmentState() ?? null, simDt);
-    updateActiveCamera(dt);
-    if (controls?.enabled) controls.update();
     const sampleDue = sampleAt !== undefined && controller && controller.sim_time_s + 1e-7 >= sampleAt;
+    // The overview and selected eye share the renderer and its directional shadow map.
+    // During a seeded evaluation the overview must start at the same pose even if the
+    // checkpoint takes longer to load. Advance it once per accepted exposure, never
+    // on a redraw while waiting for an inference or between the four mechanics ticks.
+    const patrolClock = selectedEvaluation && controller?.patrolWorld && !badasDeferred && !simPaused;
+    if (patrolClock && (cameraHold || !sampleDue || fpvReadPending) && !pixelRequests.length) {
+      if (now >= nextHud) {
+        nextHud = now + 90;
+        updateHud(now);
+      }
+      if (!shuttingDown) animation = requestAnimationFrame(renderFrame);
+      return;
+    }
+    if (!patrolClock || sampleDue && !cameraHold && !fpvReadPending) {
+      updateActiveCamera(patrolClock ? (controller!.tick === 0 ? 0 : FRAME_PERIOD_S) : dt);
+      if (controls?.enabled) controls.update();
+    }
     const crewExposure = workerMode && controller && !fpvReadPending && sampleDue
       ? {tick: controller.tick, camera: onboard} : undefined;
     await view.render(camera, crewExposure);

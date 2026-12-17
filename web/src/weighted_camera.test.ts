@@ -185,6 +185,34 @@ test('a selected eye picked mid-shift binds the result to its physical exposure 
   expect(cam.latest).toBe(head);
 });
 
+test('a delayed eye readback cannot publish twice, arrive out of order or cross a seeded reset', async () => {
+  const eye = new WeightedCamera();
+  const {generation} = eye.focus('optimus-01');
+  const start = {tick: 0, timeS: 0}, next = {tick: 4, timeS: .125};
+  const send = async (at: typeof start) => {
+    const rgb = await Promise.resolve(new Uint8Array([21, 35, 38]));
+    if (eye.ownsReadback(generation, at)) eye.frame(encodeCameraRgb(rgb), at);
+  };
+  const pending = send(start);
+  expect(eye.sent).toBe(0);
+  await pending;
+  await send(start);
+  expect(eye.sent).toBe(1);
+  await send(next);
+  expect(eye.sent).toBe(2);
+  for (const late of [start, next, {tick: 8, timeS: .125}, {tick: 4, timeS: .25}]) {
+    expect(eye.ownsReadback(generation, late)).toBe(false);
+    expect(() => eye.frame('stale', late)).toThrow('Out-of-order');
+  }
+  const stale = send({tick: 8, timeS: .25});
+  eye.focus('optimus-01');
+  await stale;
+  expect(eye.sent).toBe(0);
+  expect(eye.lastSubmission).toBeNull();
+  expect(eye.ownsReadback(eye.generation, start)).toBe(true);
+  expect(eye.frame('fresh', start).frame_seq).toBe(1);
+});
+
 test('a camera that joins mid-shift checks both ends of the clip against the exposed poses', () => {
   const id = 'optimus-01', crew = new CrewCameras(), origin = 87.75, startTick = 2633;
   const [track] = crew.roster([id], origin)!;

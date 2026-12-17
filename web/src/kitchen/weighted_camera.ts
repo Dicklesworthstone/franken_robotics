@@ -179,12 +179,19 @@ export class WeightedCamera {
     return (this.sent - this.lastInterrupted) % CLIP_FRAMES || (this.waiting ? CLIP_FRAMES : 0);
   }
 
+  /** A delayed GPU copy belongs to its original sensor and can advance it only once. */
+  ownsReadback(generation: number, exposure: CameraExposure) {
+    const last = this.exposures.get(this.sent);
+    return generation === this.generation && (!last || (exposure.tick > last.tick && exposure.timeS > last.timeS));
+  }
+
   frame(rgbBase64: string, exposure?: CameraExposure, send?: (frame: CameraFrame) => void): CameraFrame {
     if (!this.robot) throw new Error('Select a robot before submitting camera frames');
     if (exposure && (!Number.isSafeInteger(exposure.tick) || exposure.tick < 0 ||
         !Number.isFinite(exposure.timeS) || exposure.timeS < 0 || (exposure.speedMps !== undefined &&
           (!Number.isFinite(exposure.speedMps) || exposure.speedMps < 0)))) throw new RangeError('Invalid camera exposure');
     if (this.sent && Boolean(exposure) !== this.exposures.has(this.sent)) throw new Error('Camera exposure clock changed');
+    if (exposure && !this.ownsReadback(this.generation, exposure)) throw new Error('Out-of-order camera exposure');
     const seq = this.sent + 1;
     const frame: CameraFrame = {
       type: 'fpv', robot_id: this.robot, generation: this.generation, frame_seq: seq,

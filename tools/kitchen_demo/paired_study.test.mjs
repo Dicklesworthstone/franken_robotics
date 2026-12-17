@@ -6,11 +6,101 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {armSummary, bootstrapMeanCI, canonical, captureIdentity, physicsSection, PLANAR_ENGINE, speedProvenance,
+import {armSummary, bootstrapMeanCI, canonical, captureIdentity, compareFirstClip, firstRgbDifference, sha256, physicsSection, PLANAR_ENGINE, speedProvenance,
   episodeDigest, episodeMetrics, falsifier, mergeReports, pairRow, planSha256, REPORT_SCHEMA, rng, signTest,
   studyInputs, summarize, validateBatch, validatePlan, validateReport, verifyEpisode} from './paired_study.mjs';
 
 const plan = JSON.parse(await readFile(new URL('./paired_study_plan.json', import.meta.url), 'utf8'));
+
+test('first differing exposure and RGB coordinate precede hash or quantized prediction comparisons', () => {
+  const left = Array.from({length: 16}, () => new Uint8Array(256 * 256 * 3));
+  left[11].set([26, 32, 31], 54912);
+  const right = structuredClone(left);
+  assert.equal(firstRgbDifference(left, right), null);
+  right[11].set([25, 35, 38], 54912);
+  assert.deepEqual(firstRgbDifference(left, right),
+    {frame: 12, byte: 54912, x: 128, y: 71, left: [26, 32, 31], right: [25, 35, 38]});
+  right[1][(128 * 256 + 13) * 3 + 2] = 1;
+  assert.deepEqual(firstRgbDifference(left, right),
+    {frame: 2, byte: 98345, x: 13, y: 128, left: [0, 0, 0], right: [0, 0, 1]});
+  assert.throws(() => firstRgbDifference(left, right.slice(1)), /all 16/);
+  right[15] = right[15].subarray(1);
+  assert.throws(() => firstRgbDifference(left, right), /frame 16/);
+});
+
+test('first clip distinguishes pose, draw, readback and wire changes from wall latency and later actions', () => {
+  const frames = Array.from({length: 16}, (_, i) => new Uint8Array(256 * 256 * 3).fill(i));
+  const clip = sha256(Buffer.concat(frames));
+  const episode = {policy: 'observe', seed: 8, initial: {tick: 0}, applied: [], metrics: {}, samples: 129,
+    rendererRoute: 'webgl', renderer: 'WebGPU-backed', firstClipSha256: clip,
+    ticks: Array.from({length: 60}, (_, i) => ({tick: i + 1})),
+    predictions: [{model: 'badas3-webgpu', frame: 16, speed: .5, risk: .1, clipSha256: clip}],
+    exposures: frames.map((_, i) => ({frame: i + 1, tick: i * 4, timeS: i / 8, xM: i}))};
+  const a = {episode, frames, inputs: {checkpointSha256: 'a'.repeat(64)},
+    source: {page: 'b'.repeat(64), requested: 'webgl', browser: 'test'},
+    trace: {device: ['vendor', 'arch', 'model', 'description'], poses: episode.ticks.map(t => sha256(String(t.tick))),
+      stages: frames.map((f, i) => ({tick: i * 4, count: 4, camera: 'eye', scene: 'kitchen', draws: 'draw',
+        state: {overview: Array(16).fill(0)}, raw: sha256(f)}))}};
+  const b = structuredClone(a);
+  b.episode.predictions[0].latencyMs = 703;
+  b.episode.exposures[4].wallMs = 1003;
+  assert.deepEqual(compareFirstClip(a, b), {difference: null, clip, repeated: true, bytes: 3145728});
+  b.episode.applied = [16];
+  assert.throws(() => compareFirstClip(a, b), /same-arm/);
+  b.episode.policy = 'apply';
+  b.episode.predictions[0].trajectoryAdeM = 2;
+  assert.equal(compareFirstClip(a, b).difference, null);
+  for (const [edit, expected] of [
+    [c => c.source.page = 'f'.repeat(64), /inputs/],
+    [c => c.episode.rendererRoute = 'webgl2', /inputs/],
+    [c => c.trace.device[1] = 'other', /device/],
+    [c => c.episode.ticks[2].tick++, /unordered pre-action tick/],
+    [c => c.trace.stages[0].state.overview[12] += 1e-6, /frame 1.state.overview/],
+    [c => c.trace.poses[3] = 'changed', /accepted pose/],
+    [c => c.episode.exposures[4].xM++, /exposure/],
+    [c => c.trace.stages[1].camera = 'other', /camera/],
+    [c => c.trace.stages[1].scene = 'other', /scene/],
+    [c => c.trace.stages[2].draws = 'other', /draws/],
+    [c => c.trace.stages[3].tick = 4, /unordered/],
+    [c => c.trace.stages[7].raw = 'other', /readback/],
+    [c => c.episode.predictions[0].speed++, /prediction/],
+  ]) {
+    const changed = structuredClone(b);
+    edit(changed);
+    assert.throws(() => compareFirstClip(a, changed), expected);
+  }
+  b.frames[15][1]++;
+  const corrupt = compareFirstClip(a, b);
+  assert.equal(corrupt.difference.byte, 1);
+  assert.equal(corrupt.stage, 'worker RGB differs from readback');
+  b.trace.stages[15].raw = sha256(b.frames[15]);
+  const changed = compareFirstClip(a, b);
+  assert.equal(changed.difference.frame, 16);
+  assert.equal(changed.stage, 'GPU readback');
+
+  // A later change matters only in a same-arm rerun. Keep the actual first clip untouched.
+  const run = structuredClone(a);
+  run.episode.samples = 33;
+  for (let i = 16; i < 33; i++) {
+    run.episode.exposures.push({frame: i + 1, tick: i * 4, timeS: i / 8, xM: i});
+    run.trace.stages.push({...run.trace.stages[0], tick: i * 4});
+    run.frames.push(run.frames[0].slice());
+    for (let t = 0; t < 4; t++) {
+      run.trace.poses.push(sha256(String(run.trace.poses.length)));
+      run.episode.ticks.push({tick: run.episode.ticks.length + 1});
+    }
+  }
+  const other = structuredClone(run);
+  assert.equal(compareFirstClip(run, other).bytes, 33 * 256 * 256 * 3);
+  other.frames[23][7]++;
+  other.trace.stages[23].raw = sha256(other.frames[23]);
+  assert.equal(compareFirstClip(run, other).difference.frame, 24);
+  other.episode.policy = 'control';
+  other.trace.poses[63] = sha256('changed by the policy');
+  assert.equal(compareFirstClip(run, other).bytes, 16 * 256 * 256 * 3);
+  other.episode.policy = 'observe';
+  assert.throws(() => compareFirstClip(run, other), /accepted pose at frame 17/);
+});
 
 test('the exact sign test matches hand-computed binomial tails', () => {
   // 8 positive, 2 negative: 2 * (1 + 10 + 45) / 1024.

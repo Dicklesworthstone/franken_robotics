@@ -1,6 +1,12 @@
 /** Compare the same physical patrol under observation, application and a negative control of native BADAS controls.
  * Against a running pretrained web kitchen (a built site served on 127.0.0.1):
  *   One pair:  node tools/kitchen_demo/evaluate_camera_policy.mjs --seed 0 --hazard speedrack_aisle --windows 2
+ *   Independent diagnostic, one fresh directory per launch (no report or retry):
+ *     node tools/kitchen_demo/evaluate_camera_policy.mjs --first-clip DIR --arm control --seed 8 \
+ *       --hazard speedrack_aisle --physics planar --windows 8
+ *   Add --trace-all for a later divergence between repeats of the same arm.
+ *   Compare independent directories without launching a browser or merging any study samples:
+ *     node tools/kitchen_demo/evaluate_camera_policy.mjs --compare-clips DIR1 --compare-clips DIR2
  *   The pre-registered paired study (pair i uses patrol seed S+i in every arm):
  *     node tools/kitchen_demo/evaluate_camera_policy.mjs --plan tools/kitchen_demo/paired_study_plan.json \
  *       --replication run-01 --hazard none --seed 1 --pairs 10 --out report.json --log pairs.jsonl
@@ -14,11 +20,12 @@
  */
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {appendFileSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {appendFileSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {createRequire} from 'node:module';
 import {parseArgs} from 'node:util';
 import {observeCheckpointWorker} from './observe_checkpoint_worker.mjs';
-import {armSummary, captureIdentity, episodeDigest, episodeMetrics, falsifier, mergeReports, pairRow, physicsSection,
+import {armSummary, captureIdentity, compareFirstClip, episodeDigest, episodeMetrics, falsifier, mergeReports, pairRow, physicsSection,
   PLANAR_ENGINE, planSha256, REPORT_SCHEMA, sha256, speedProvenance, studyInputs, summarize,
   validateBatch, validatePlan, validateReport, validReplication, verifyEpisode} from './paired_study.mjs';
 
@@ -41,8 +48,29 @@ const {values} = parseArgs({options: {
   concurrency: {type: 'string', default: '1'},
   profile: {type: 'string'},
   episodes: {type: 'string'},
+  'first-clip': {type: 'string'},
+  'trace-all': {type: 'boolean'},
+  'compare-clips': {type: 'string', multiple: true},
+  arm: {type: 'string'},
 }});
 const framesPerWindow = 16;
+const diagnostic = values['first-clip'];
+const comparison = values['compare-clips'];
+if (comparison) {
+  assert(comparison.length === 2 && new Set(comparison.map(dir => realpathSync(dir))).size === 2 &&
+    process.argv.slice(2).every(arg => !arg.startsWith('--') || arg === '--compare-clips' || arg.startsWith('--compare-clips=')),
+  'Use --compare-clips with two independent directories and no other options');
+}
+if (diagnostic !== undefined || values.arm !== undefined || values['trace-all']) {
+  assert(diagnostic && ['observe', 'apply', 'control'].includes(values.arm) &&
+    Number.isSafeInteger(Number(values.seed)) && !values.merge.length &&
+    ['plan', 'replication', 'pairs', 'episodes', 'out', 'rerun'].every(k => values[k] === undefined),
+  'A first-clip diagnostic needs its own fresh directory, arm and seed, outside any study');
+  mkdirSync(diagnostic);
+}
+function saveDiagnostic(name, bytes) {
+  writeFileSync(join(diagnostic, name), bytes, {flag: 'wx'});
+}
 const EXCLUDED = /Excluded patrol seed \d+: \S+ obstructed at tick zero/;
 const pageParams = Object.fromEntries(values.param.map(kv => {
   const at = kv.indexOf('=');
@@ -104,6 +132,11 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
         if (f.frame_seq > target) return;
         if (f.frame_seq !== ++seq) errors.push('Noncontiguous selected-camera frame ' + f.frame_seq);
         const pixels = Buffer.from(f.rgb_base64, 'base64');
+        if (diagnostic && (seq <= framesPerWindow || values['trace-all'])) {
+          saveDiagnostic(`frame-${seq}.rgb`, pixels);
+          logLine({event: 'exposure', policy, seed, frame: seq, tick: f.exposure_tick, speed: f.sensor_speed_mps,
+            timeS: f.capture_time_s, sha256: sha256(pixels)});
+        }
         if (pixels.length !== 256 * 256 * 3) errors.push('Incomplete RGB frame ' + f.frame_seq);
         clip.update(pixels);
         const terminal = f.frame_seq % framesPerWindow === 0;
@@ -122,7 +155,7 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
             trajectory_best_mode: r.trajectory_best_mode, capture_time_s: r.capture_time_s}});
       },
     });
-    await page.addInitScript(({limit, robot}) => {
+    await page.addInitScript(({limit, robot, trace}) => {
       const rows = [], ticks = [], worldTicks = [];
       Object.assign(window, {__policyEvaluationRows: rows, __policyEvaluationTicks: ticks, __policyEvaluationWorldTicks: worldTicks});
       const recorder = sample => {
@@ -158,9 +191,84 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
       };
       // Both body models with each exposure (frob-kitchen-safety-capsule-clearance-gate-7n1w2); descriptive only.
       recorder.bodyModels = true;
+      if (trace) {
+        const stages = [], poses = [], draw = [];
+        let recording = false;
+        const digest = async value => {
+          const bytes = value instanceof Uint8Array ? value : new TextEncoder().encode(JSON.stringify(value));
+          return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)).toHex();
+        };
+        // Observe the WebGPU commands of the actual eye pass, including the webgl facade.
+        const bundles = new WeakMap(), pass = GPURenderPassEncoder.prototype, bundle = GPURenderBundleEncoder.prototype;
+        for (const op of ['draw', 'drawIndexed', 'drawIndirect', 'drawIndexedIndirect']) {
+          const submit = pass[op], encode = bundle[op];
+          pass[op] = function (...args) {
+            if (recording) draw.push([op, ...args]);
+            return Reflect.apply(submit, this, args);
+          };
+          bundle[op] = function (...args) {
+            if (!bundles.has(this)) bundles.set(this, []);
+            bundles.get(this).push([op, ...args]);
+            return Reflect.apply(encode, this, args);
+          };
+        }
+        const finish = bundle.finish, execute = pass.executeBundles;
+        bundle.finish = function (...args) {
+          const result = Reflect.apply(finish, this, args);
+          bundles.set(result, bundles.get(this) ?? []);
+          return result;
+        };
+        pass.executeBundles = function (batch) {
+          if (recording) for (const item of batch) draw.push(...bundles.get(item));
+          return Reflect.apply(execute, this, [batch]);
+        };
+        const onTick = recorder.onTick;
+        recorder.onTick = (packet, dt) => {
+          if (packet.tick <= (trace - 1) * 4) poses.push(digest(packet.robots.map(r => [r.id, r.pose_blender_m, r.joints])));
+          onTick(packet, dt);
+        };
+        let history, device;
+        recorder.beforeEye = (tick, overview, renderer) => {
+          recording = tick <= (trace - 1) * 4;
+          if (!recording) return;
+          const info = renderer._device?.adapterInfo;
+          if (info) device = [info.vendor, info.architecture, info.device, info.description];
+          history = {frame: renderer.info.frame ?? renderer.info.render?.frame,
+            overview: overview.matrixWorld.toArray(), shadows: renderer.shadowMap.type};
+        };
+        recorder.afterEye = (tick, scene, eye, pixels, bottomUp) => {
+          if (!recording) return;
+          recording = false;
+          const nodes = [];
+          scene.traverseVisible(o => {
+            if (!o.isMesh && !o.isLight && !o.isLine) return;
+            const m = o.material;
+            nodes.push([o.name, o.type, o.matrixWorld.elements, o.renderOrder, o.layers.mask,
+              o.geometry?.attributes.position?.count, o.geometry?.index?.count, m?.type, m?.color?.getHex(), m?.opacity,
+              o.instanceMatrix?.array, o.skeleton?.boneMatrices]);
+          });
+          const rgb = new Uint8Array(256 * 256 * 3);
+          for (let y = 0, j = 0; y < 256; y++) {
+            let i = (bottomUp ? 255 - y : y) * 1024;
+            for (let x = 0; x < 256; x++, i += 4) {
+              rgb[j++] = pixels[i]; rgb[j++] = pixels[i + 1]; rgb[j++] = pixels[i + 2];
+            }
+          }
+          const camera = [eye.matrixWorld.elements, eye.matrixWorldInverse.elements, eye.projectionMatrix.elements];
+          const count = draw.length, state = history;
+          stages.push(Promise.all([digest(camera), digest(nodes), digest(draw.splice(0)), digest(rgb)])
+            .then(([camera, scene, draws, raw]) => ({tick, camera, scene, draws, count, raw, state})));
+        };
+        globalThis.__firstClipTrace = async () => ({device, poses: await Promise.all(poses), stages: await Promise.all(stages)});
+      }
       window.__KITCHEN_RGB_EXPOSURE__ = recorder;
-    }, {limit: target, robot: values.robot});
+    }, {limit: target, robot: values.robot, trace: diagnostic && (values['trace-all'] ? target : framesPerWindow)});
     const response = await page.goto(url.href, {waitUntil: 'domcontentloaded', timeout: 45000});
+    if (diagnostic) {
+      assert(response?.ok() && response.url() === url.href);
+      saveDiagnostic('source.json', JSON.stringify({page: sha256(await response.body()), requested: 'webgl',
+        browser: context.browser()?.version(), url: url.href}));
+    }
     if (capture) {
       assert(response?.ok() && response.url() === url.href, 'The registered kitchen URL must load directly');
       assert.equal(sha256(await response.body()), capture.page_sha256, 'Page build changed during study');
@@ -207,9 +315,11 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
       rows: window.__policyEvaluationRows, ticks: window.__policyEvaluationTicks,
       worldTicks: window.__policyEvaluationWorldTicks,
       fall: window.__KITCHEN_DEMO__.getStats().worldPhysics?.fleetFall ?? null}));
+    if (diagnostic) saveDiagnostic('trace.json', JSON.stringify(await page.evaluate(() => globalThis.__firstClipTrace())));
     assert.deepEqual(errors, []);
     assert.equal(rows.length, target, 'The requested physical exposure horizon must complete');
     const first = rows[0], end = rows.at(-1);
+    if (diagnostic) saveDiagnostic('inputs.json', JSON.stringify(first.inputs));
     assert.equal(first.archetype, values.robot);
     assert.equal(first.exposure_tick, 0, 'The complete patrol must start at its first physical exposure');
     assert.equal(wire.size, target);
@@ -466,6 +576,20 @@ function printReport(report) {
         .map(([k, v]) => [k, {n: v.n, mean: v.mean, ci: v.ci, sign_p: v.sign.p}]))]))}]))}));
 }
 
+if (comparison) {
+  const [a, b] = comparison.map(dir => {
+    const trace = readJson(join(dir, 'trace.json'));
+    assert(trace.stages.length <= 60 * framesPerWindow + 1, 'Invalid camera horizon');
+    return {source: readJson(join(dir, 'source.json')), inputs: readJson(join(dir, 'inputs.json')),
+      episode: readJson(join(dir, 'diagnostic.json')), trace,
+      frames: trace.stages.map((_, i) => readFileSync(join(dir, `frame-${i + 1}.rgb`)))};
+  });
+  const result = compareFirstClip(a, b);
+  console.log(JSON.stringify({seed: a.episode.seed, arms: [a.episode.policy, b.episode.policy],
+    speed: a.episode.predictions[0].speed, risk: a.episode.predictions[0].risk, ...result}));
+  process.exit(result.difference ? 1 : 0);
+}
+
 if (values.merge.length) {
   assert(values.out, 'Write the merged report with --out');
   const merged = mergeReports(values.merge.map(readJson), values.episodes ? (row, policy) => {
@@ -501,6 +625,14 @@ const context = values.profile
   : await browser.newContext({viewport: {width: 1280, height: 800}});
 try {
   if (values.rerun) await rerun(context);
+  else if (diagnostic) {
+    const windows = Number(values.windows ?? 8), seed = Number(values.seed), hazard = values.hazard ?? 'speedrack_aisle';
+    assert(Number.isInteger(windows) && windows >= 2 && windows <= 60);
+    const result = await episode(context, {policy: values.arm, hazard, seed, windows, physics: values.physics, params: pageParams});
+    saveDiagnostic('diagnostic.json', JSON.stringify(result));
+    logLine({event: 'diagnostic', seed, policy: result.policy, route: result.rendererRoute, renderer: result.renderer,
+      model: result.predictions[0].model, clip: result.firstClipSha256, digest: result.digest, wallS: result.wallS});
+  }
   else if (values.plan) {
     const plan = validatePlan(readJson(values.plan));
     printReport(await study(context, plan, values.plan));

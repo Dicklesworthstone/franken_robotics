@@ -347,8 +347,7 @@ impl<'a, D: BrickDirectory, P: BrickPool> CpuReferenceSampler<'a, D, P> {
                 let wy = if dy == 0 { 1.0 - ty } else { ty };
                 for dx in 0..2usize {
                     let wx = if dx == 0 { 1.0 - tx } else { tx };
-                    let w = (wx * wy) * wz;
-                    if w > 0.0 {
+                    if wx > 0.0 && wy > 0.0 && wz > 0.0 {
                         let c = corners[dx + 2 * dy + 4 * dz];
                         if c.bound > bound {
                             bound = c.bound;
@@ -419,6 +418,7 @@ impl<'a, D: BrickDirectory, P: BrickPool> CpuReferenceSampler<'a, D, P> {
             || s_fine <= 0.0
             || !t_f32.is_normal()
             || t_f32 <= 0.0
+            || !(2.0_f32 * t_f32).is_finite()
         {
             return Err(BrickError::InvalidParams {
                 detail: "field parameters do not remain normal and positive in f32",
@@ -535,7 +535,7 @@ impl<'a, D: BrickDirectory, P: BrickPool> CpuReferenceSampler<'a, D, P> {
                 let wy = if dy == 0 { 1.0 - ty } else { ty };
                 for dx in 0..2usize {
                     let wx = if dx == 0 { 1.0 - tx } else { tx };
-                    if (wx * wy) * wz > 0.0 {
+                    if wx > 0.0 && wy > 0.0 && wz > 0.0 {
                         let c = corners[dx + 2 * dy + 4 * dz];
                         if c.bound > bound {
                             bound = c.bound;

@@ -146,9 +146,13 @@ impl FieldParams {
                 detail: "fine_spacing_m must be finite and strictly positive",
             });
         }
-        if !truncation_m.is_finite() || truncation_m <= 0.0 {
+        if !truncation_m.is_finite()
+            || truncation_m <= 0.0
+            || !(2.0 * truncation_m).is_finite()
+            || quant_step(truncation_m) <= 0.0
+        {
             return Err(BrickError::InvalidParams {
-                detail: "truncation_m must be finite and strictly positive",
+                detail: "truncation_m must be finite, positive, and keep 2*T / 65535 finite and > 0",
             });
         }
         let coarse_spacing_m = fine_spacing_m * (BRICK_DIM as f64);
@@ -176,14 +180,18 @@ impl FieldParams {
                 detail: "coarse_spacing_m must be finite and > 0",
             });
         }
-        if !self.truncation_m.is_finite() || self.truncation_m <= 0.0 {
+        if !self.truncation_m.is_finite()
+            || self.truncation_m <= 0.0
+            || !(2.0 * self.truncation_m).is_finite()
+            || quant_step(self.truncation_m) <= 0.0
+        {
             return Err(BrickError::InvalidParams {
-                detail: "truncation_m must be finite and > 0",
+                detail: "truncation_m must be finite, positive, and keep 2*T / 65535 finite and > 0",
             });
         }
         let expected_coarse = self.fine_spacing_m * (BRICK_DIM as f64);
         let tol = expected_coarse * 1e-12;
-        if (self.coarse_spacing_m - expected_coarse).abs() > tol {
+        if !expected_coarse.is_finite() || (self.coarse_spacing_m - expected_coarse).abs() > tol {
             return Err(BrickError::InvalidParams {
                 detail: "coarse_spacing_m must equal 8 * fine_spacing_m",
             });
@@ -249,9 +257,13 @@ pub fn truncate(phi: f64, truncation_m: f64) -> Result<(f64, bool), BrickError> 
 /// Refuses any `|φ| > T` with `Err(BrickError::OutOfStatedRange)` and never clamps
 /// (unless the dev-only negative-control feature `clamp-on-encode` is enabled).
 pub fn encode(phi: f64, truncation_m: f64) -> Result<u16, BrickError> {
-    if !truncation_m.is_finite() || truncation_m <= 0.0 {
+    if !truncation_m.is_finite()
+        || truncation_m <= 0.0
+        || !(2.0 * truncation_m).is_finite()
+        || quant_step(truncation_m) <= 0.0
+    {
         return Err(BrickError::InvalidParams {
-            detail: "truncation_m must be finite and > 0",
+            detail: "truncation_m must be finite, positive, and keep 2*T / 65535 finite and > 0",
         });
     }
     if !phi.is_finite() {

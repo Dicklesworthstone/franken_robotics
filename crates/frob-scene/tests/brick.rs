@@ -932,3 +932,106 @@ fn saturation_sign_when_bound_exceeds_truncation_and_f32_narrowing_guards() {
         Err(BrickError::NonFiniteInput { .. })
     ));
 }
+
+#[test]
+fn extreme_field_params_and_subnormal_trilinear_weights_are_handled_safely() {
+    // 2*T overflow and subnormal quant_step underflow must be refused cleanly.
+    assert!(matches!(
+        FieldParams::new(0.02, f64::MAX),
+        Err(BrickError::InvalidParams { .. })
+    ));
+    assert!(matches!(
+        FieldParams::new(0.02, f64::from_bits(1)),
+        Err(BrickError::InvalidParams { .. })
+    ));
+    assert!(matches!(
+        encode(0.0, f64::MAX),
+        Err(BrickError::InvalidParams { .. })
+    ));
+    assert!(matches!(
+        encode(0.0, f64::from_bits(1)),
+        Err(BrickError::InvalidParams { .. })
+    ));
+
+    // Overflowing expected_coarse = 8 * fine_spacing_m must never silently pass validate().
+    let overflowing_coarse = FieldParams {
+        fine_spacing_m: f64::MAX / 4.0,
+        coarse_spacing_m: f64::MAX,
+        truncation_m: 1.0,
+    };
+    assert!(matches!(
+        overflowing_coarse.validate(),
+        Err(BrickError::InvalidParams { .. })
+    ));
+
+    // f32 truncation > f32::MAX / 2 overflows 2 * t_f32 -> sample_f32 must refuse cleanly.
+    let params_huge_t = FieldParams::new(1.0, f64::from(f32::MAX) * 0.75).expect("valid in f64");
+    let dir_empty = MapDirectory::new(Slot::FarOutside);
+    let pool_empty = SliceBrickPool::new(&[], &[]).expect("empty pool");
+    let sampler_huge_t =
+        CpuReferenceSampler::new([0.0, 0.0, 0.0], params_huge_t, &dir_empty, &pool_empty)
+            .expect("sampler");
+    assert!(matches!(
+        sampler_huge_t.sample_f32([0.0, 0.0, 0.0]),
+        Err(BrickError::InvalidParams { .. })
+    ));
+
+    // Tiny positive fractional coordinates (tx = ty = tz = 1e-110 in f64) have (tx*ty)*tz == 0.0
+    // due to floating-point underflow, yet corner (1,1,1) still lies strictly inside the cell and
+    // must contribute both its error bound and its saturation sentinel.
+    let unit_params = FieldParams::new(1.0, 2.0).expect("unit params");
+    let origin = [0.0, 0.0, 0.0];
+    let (rec_small, meta_small) =
+        synthesize_brick(origin, unit_params, [0, 0, 0], 0.001, |_| 0.0, |_| 1);
+    let (rec_large, meta_large) =
+        synthesize_brick(origin, unit_params, [1, 1, 1], 0.05, |_| 0.0, |_| 2);
+    let recs = [rec_small, rec_large];
+    let metas = [meta_small, meta_large];
+    let pool = SliceBrickPool::new(&recs, &metas).expect("pool");
+
+    let mut dir_bound = MapDirectory::new(Slot::FarOutside);
+    for cz in 0..=1 {
+        for cy in 0..=1 {
+            for cx in 0..=1 {
+                let slot = if (cx, cy, cz) == (1, 1, 1) {
+                    Slot::Brick(1)
+                } else {
+                    Slot::Brick(0)
+                };
+                dir_bound.insert([cx, cy, cz], slot);
+            }
+        }
+    }
+    let sampler_bound =
+        CpuReferenceSampler::new(origin, unit_params, &dir_bound, &pool).expect("sampler_bound");
+    let s_bound = sampler_bound
+        .sample_in_cell_f64([0, 0, 0], [7, 7, 7], [1.0e-110, 1.0e-110, 1.0e-110])
+        .expect("tiny fractional bound sample");
+    assert!(
+        s_bound.bound >= 0.05 - 1e-6,
+        "corner (1,1,1) bound 0.05 m must not be dropped when (tx*ty)*tz underflows f64, got {}",
+        s_bound.bound
+    );
+
+    // Same cell with corner (1,1,1) as FarOutside sentinel must propagate Saturation::FarOutside.
+    let mut dir_sent = MapDirectory::new(Slot::FarOutside);
+    for cz in 0..=1 {
+        for cy in 0..=1 {
+            for cx in 0..=1 {
+                if (cx, cy, cz) != (1, 1, 1) {
+                    dir_sent.insert([cx, cy, cz], Slot::Brick(0));
+                }
+            }
+        }
+    }
+    let sampler_sent =
+        CpuReferenceSampler::new(origin, unit_params, &dir_sent, &pool).expect("sampler_sent");
+    let s_sent = sampler_sent
+        .sample_in_cell_f64([0, 0, 0], [7, 7, 7], [1.0e-110, 1.0e-110, 1.0e-110])
+        .expect("tiny fractional sentinel sample");
+    assert_eq!(
+        s_sent.saturated,
+        Saturation::FarOutside,
+        "corner (1,1,1) FarOutside sentinel must not be dropped when (tx*ty)*tz underflows f64"
+    );
+}

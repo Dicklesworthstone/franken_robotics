@@ -15,7 +15,7 @@
 //! - `ghost` (key-only FIFO sized to `main` capacity): remembers recently evicted
 //!   `small` keys so returning entries bypass `small` straight into `main`.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::brick::bound::BrickMeta;
 use crate::brick::codec::{BrickError, BrickRecord};
@@ -75,8 +75,9 @@ pub struct S3FifoBrickCache<K, V> {
     entries: BTreeMap<K, CacheEntry<V>>,
     small_queue: VecDeque<K>,
     main_queue: VecDeque<K>,
-    ghost_queue: VecDeque<K>,
-    ghost_set: BTreeSet<K>,
+    ghost_queue: VecDeque<(u64, K)>,
+    ghost_tickets: BTreeMap<K, u64>,
+    ghost_seq: u64,
     stats: CacheStats,
 }
 
@@ -111,7 +112,8 @@ where
             small_queue: VecDeque::with_capacity(small_cap),
             main_queue: VecDeque::with_capacity(main_cap),
             ghost_queue: VecDeque::with_capacity(ghost_cap),
-            ghost_set: BTreeSet::new(),
+            ghost_tickets: BTreeMap::new(),
+            ghost_seq: 0,
             stats: CacheStats::default(),
         })
     }
@@ -158,7 +160,7 @@ where
 
     #[must_use]
     pub fn ghost_len(&self) -> usize {
-        self.ghost_set.len()
+        self.ghost_tickets.len()
     }
 
     #[must_use]
@@ -177,7 +179,8 @@ where
         self.small_queue.clear();
         self.main_queue.clear();
         self.ghost_queue.clear();
-        self.ghost_set.clear();
+        self.ghost_tickets.clear();
+        self.ghost_seq = 0;
         self.stats = CacheStats::default();
     }
 
@@ -218,7 +221,7 @@ where
         }
 
         self.stats.inserts += 1;
-        let in_ghost = self.ghost_set.remove(&key);
+        let in_ghost = self.ghost_tickets.remove(&key).is_some();
         let evicted = if in_ghost && self.main_cap > 0 {
             let ev = if self.main_queue.len() >= self.main_cap {
                 self.evict_main()
@@ -245,7 +248,7 @@ where
         debug_assert!(self.entries.len() <= self.capacity);
         debug_assert!(self.small_queue.len() <= self.small_cap);
         debug_assert!(self.main_queue.len() <= self.main_cap);
-        debug_assert!(self.ghost_set.len() <= self.ghost_cap);
+        debug_assert!(self.ghost_tickets.len() <= self.ghost_cap);
         evicted
     }
 
@@ -307,22 +310,26 @@ where
     }
 
     fn push_ghost(&mut self, key: K) {
-        if self.ghost_cap == 0 || self.ghost_set.contains(&key) {
+        if self.ghost_cap == 0 || self.ghost_tickets.contains_key(&key) {
             return;
         }
-        while self.ghost_set.len() >= self.ghost_cap {
-            let Some(oldest) = self.ghost_queue.pop_front() else {
-                self.ghost_set.clear();
+        while self.ghost_tickets.len() >= self.ghost_cap {
+            let Some((ticket, oldest)) = self.ghost_queue.pop_front() else {
+                self.ghost_tickets.clear();
                 break;
             };
-            if self.ghost_set.remove(&oldest) {
+            if self.ghost_tickets.get(&oldest) == Some(&ticket) {
+                self.ghost_tickets.remove(&oldest);
                 break;
             }
         }
-        self.ghost_set.insert(key.clone());
-        self.ghost_queue.push_back(key);
+        self.ghost_seq = self.ghost_seq.wrapping_add(1);
+        let ticket = self.ghost_seq;
+        self.ghost_tickets.insert(key.clone(), ticket);
+        self.ghost_queue.push_back((ticket, key));
         if self.ghost_queue.len() > self.ghost_cap.saturating_mul(2).max(4) {
-            self.ghost_queue.retain(|k| self.ghost_set.contains(k));
+            self.ghost_queue
+                .retain(|(t, k)| self.ghost_tickets.get(k) == Some(t));
         }
     }
 }
@@ -570,5 +577,57 @@ mod tests {
         assert_eq!(*m0_again, metas[0]);
         assert_eq!(cached.stats().hits, 1);
         assert!(cached.fetch(99).is_none());
+    }
+
+    #[test]
+    fn aba_ghost_reentry_preserves_fifo_eviction_order() {
+        // capacity=3 -> small_cap=1, main_cap=2, ghost_cap=2.
+        let mut cache = S3FifoBrickCache::<u32, u32>::new(3).unwrap();
+        assert_eq!(cache.small_capacity(), 1);
+        assert_eq!(cache.main_capacity(), 2);
+        assert_eq!(cache.ghost_capacity(), 2);
+
+        // 1 enters small, then 2 evicts 1 into ghost.
+        assert!(cache.insert(1, 10).is_none());
+        assert_eq!(cache.insert(2, 20), Some((1, 10)));
+        assert_eq!(cache.ghost_len(), 1);
+
+        // Re-inserting 1 hits ghost and promotes 1 into main, leaving a stale ghost_queue entry for 1.
+        assert!(cache.insert(1, 11).is_none());
+        assert_eq!(cache.stats().ghost_promotions, 1);
+        assert_eq!(cache.ghost_len(), 0);
+
+        // 3 evicts 2 into ghost (ghost live: {2}; queue has stale 1 before live 2).
+        assert_eq!(cache.insert(3, 30), Some((2, 20)));
+        assert_eq!(cache.ghost_len(), 1);
+
+        // Promote 3 and 4 into main so 1 is evicted from main without touching ghost.
+        assert_eq!(cache.get(&3), Some(&30));
+        assert!(cache.insert(4, 40).is_none()); // 3 -> main=[1,3], small=[4]
+        assert_eq!(cache.get(&4), Some(&40));
+        assert_eq!(cache.insert(5, 50), Some((1, 11))); // 4 -> main=[3,4], evicts 1 from main
+
+        // Promote 5 into main and admit 1 fresh into small (main=[4,5], small=[1]).
+        assert_eq!(cache.get(&5), Some(&50));
+        assert_eq!(cache.insert(1, 12), Some((3, 30)));
+
+        // Evict cold 1 from small back into ghost (ghost live: {2, 1} at capacity; 2 is older than 1).
+        assert_eq!(cache.insert(6, 60), Some((1, 12)));
+        assert_eq!(cache.ghost_len(), 2);
+
+        // Evict cold 6 from small into ghost -> must evict oldest live ghost key (2), NOT brand-new 1.
+        assert_eq!(cache.insert(7, 70), Some((6, 60)));
+        assert_eq!(cache.ghost_len(), 2);
+
+        // Re-inserting 1 must still hit ghost and promote into main.
+        let _ = cache.insert(1, 13);
+        assert_eq!(
+            cache.stats().ghost_promotions,
+            2,
+            "stale ghost tombstone must not evict freshly re-entered key 1 ahead of older key 2"
+        );
+        // Re-inserting 2 must NOT hit ghost (2 was the oldest and should have been evicted).
+        let _ = cache.insert(2, 21);
+        assert_eq!(cache.stats().ghost_promotions, 2);
     }
 }

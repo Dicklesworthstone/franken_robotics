@@ -712,6 +712,11 @@ fn is_bead_fixture_ref(s: &str) -> bool {
         .split(|c: char| c.is_ascii_whitespace() || c == ':' || c == ',')
         .next()
         .unwrap_or("");
+    if let Some(sec) = first_tok.strip_prefix('§') {
+        return !sec.is_empty()
+            && sec.bytes().any(|b| b.is_ascii_digit())
+            && sec.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    }
     if first_tok.is_empty() || !first_tok.contains('-') {
         return false;
     }

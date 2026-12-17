@@ -303,6 +303,1207 @@ rerun_receipt = ""
 control_kind = "planted-input"
 plant = "N10a-06:authority-note-and-controller-information"
 
+
+[[cx]]
+id = "CX-019"
+shortcut = "Compute mobility from the Grübler–Kutzbach count"
+case = "Sarrus linkage: the count gives 0 and the mobility is 1. Bennett linkage: the count gives −2 and the mobility is 1"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Mobility comes from intersections and products in the subgroup lattice, cross-checked by the rank of the constraint Jacobian at exact rational sample points (A-01)"
+rule_ids = ["C-01", "A-01"]
+defined_in = "C-01"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [{ id = "SPEC-C-01:cx-019", target = "frob-lie::tests::laws_c01::s5_sarrus", feature = "cx-019" }]
+due = "M1"
+
+[[cx]]
+id = "CX-020"
+shortcut = "Move every spatial quantity with one adjoint, so that a wrench is moved by the twist map"
+case = "A twist moves by Ad_g; a wrench is a covector and moves by Ad_g⁻ᵀ (pushforward) or Ad_gᵀ (pullback). A single reversed adjoint must fail three independent fixtures: Ad(g·h) = Ad(g)·Ad(h), frame invariance of the power pairing, and the planar 2R fixture of C-04 (torques −3 N·m, power −0.3 W)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Three separately typed maps; a wrench cannot be moved by the twist map (T-04, T-05; §11.3)"
+rule_ids = ["C-02", "T-04", "T-05", "GATE-MARROW-01", "GATE-MARROW-04"]
+defined_in = "C-02 (numeric statement of the maps in §11.3)"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [{ id = "N13-18:M2", target = "frob-lie::tests::laws_c02::s2_pairing_invariant", feature = "cx-020" }]
+due = "M0"
+
+[[cx]]
+id = "CX-021"
+shortcut = "Accept an inertia because it passes the positivity and triangle tests"
+case = "A centred 1 kg part with three principal moments of 0.008 kg·m² passes both, yet tr(I_C)/(2m) = 0.012 m² where a ball of radius 0.10 m allows 0.010 m². An isotropic thin shell of that radius, with moments 1/150 kg·m², is the equality case"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The mass-support bound ‖c − o‖² + tr(I_C)/(2m) ≤ ρ² for a declared envelope"
+rule_ids = ["C-03"]
+defined_in = "C-03"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = "SPEC-C-03:cx-021"
+
+[[cx]]
+id = "CX-022"
+shortcut = "Derive inertia from geometry by filling every enclosure solid"
+case = "An aluminium box of 0.4 × 0.3 × 0.2 m at 2,700 kg/m³ is 64.8 kg as a solid and 3.45 kg with a 2.5 mm wall, a ratio of 18.8"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A declared wall thickness makes a body a shell by the difference rule; a solid fill of a large enclosure raises a density warning (§11.5, FROB-REF-168)"
+rule_ids = ["C-03", "FROB-REF-168"]
+defined_in = "C-03"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = "SPEC-C-03:cx-022"
+
+[[cx]]
+id = "CX-023"
+shortcut = "Take the lower three rows of the space Jacobian as the point Jacobian"
+case = "Planar 2R chain, links 0.4 m and 0.3 m, angles 0 and π/2, tool point (0.4, 0.3) m: the point Jacobian is [[−0.3, −0.3], [0.4, 0.0]] m/rad, a tool force (10, 0) N gives torques (−3, −3) N·m, and both power computations give −0.3 W. For a space column (ωᵢ, vᵢ) the point column is vᵢ + ωᵢ × p; the lower rows alone drop ωᵢ × p and fail the fixture"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The space Jacobian pairs with the wrench (p × F, F) about the origin and the point Jacobian pairs with F (D-9)"
+rule_ids = ["C-04", "D-9"]
+defined_in = "C-04"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-04:cx-023"
+
+[[cx]]
+id = "CX-024"
+shortcut = "Treat a limb's articulated inertia at its attachment port as positive definite and solve the limbs independently"
+case = "Eliminating a joint axis s gives I − I·s·(sᵀ·I·s)⁻¹·sᵀ·I; for I the identity and s the first axis the result is diag(0, 1, 1, 1, 1, 1): one direction is removed, so the packet is semidefinite"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Multi-limb ground contact goes through the coupled base solve"
+rule_ids = ["C-04"]
+defined_in = "C-04"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-04:cx-024"
+
+[[cx]]
+id = "CX-025"
+shortcut = "Use the Cayley update as if it were the exponential at any step size"
+case = "The Cayley step rotates by 2·atan(‖ω‖·h/2) instead of ‖ω‖·h; it is second-order"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Use is bounded by ‖ω‖·h ≤ 0.2 per substep and refused beyond (FROB-REF-212; GB-01)"
+rule_ids = ["C-05", "FROB-REF-212", "GB-01"]
+defined_in = "C-05"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [{ id = "SPEC-C-05:cx-025", target = "frob-lie::tests::laws_c05::s7_cayley_angle" }]
+due = "M0"
+
+[[cx]]
+id = "CX-026"
+shortcut = "Approximate the friction cone by a pyramid"
+case = "The box abs(γₜ₁) ≤ μ·γₙ, abs(γₜ₂) ≤ μ·γₙ admits (μ·γₙ, μ·γₙ), of norm √2·μ·γₙ: 41% of traction that does not exist along the diagonals"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The second-order cone is used; the planted pyramid exploit must be caught by the model-form check"
+rule_ids = ["C-06"]
+defined_in = "C-06"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-06:cx-026"
+
+[[cx]]
+id = "CX-027"
+shortcut = "Read full bracket rank as reachability"
+case = "ẋ = u with u ∈ [0, 1]: the rank is one, and negative x is still unreachable from zero"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A bracket direction is infinitesimal and assumes reversible inputs; a finite mission needs an integrated witness"
+rule_ids = ["C-07"]
+defined_in = "C-07"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "SPEC-C-07:cx-027"
+
+[[cx]]
+id = "CX-028"
+shortcut = "Apply ideal rolling to a four-wheel fixed-axis (skid-steer) base"
+case = "With axles at ±a, lateral no-slip requires v_y + a·ω = 0 and v_y − a·ω = 0, which forces ω = 0: under the shortcut the base cannot yaw at all"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Ideal rolling is a regime; yaw of such a base exists only under a separately qualified slip model"
+rule_ids = ["C-07"]
+defined_in = "C-07"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = "SPEC-C-07:cx-028"
+
+[[cx]]
+id = "CX-029"
+shortcut = "Use a sibling routine as an oracle because it exists"
+case = "`fs-mbd` `planar_drive` (reported, to recheck): from heading 32 rad with wheel speeds 1 and 1 + 6·10⁻¹³ m/s on a 0.5 m track, 400 steps of 1/400 s return zero translation where the limit is about (0.8342, 0.5514) m"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A foundation is qualified against an independent formula at admission before it serves as an oracle; a reported defect becomes an admission test and an upstream work item (§33; BET-04)"
+rule_ids = ["C-07", "BET-04"]
+defined_in = "C-07; §1.7"
+same_as = ""
+label = "FACT (reported sibling defect; to recheck)"
+rerun = false
+rerun_receipt = ""
+control_kind = "planted-input"
+plant = "SPEC-C-07:cx-029"
+
+[[cx]]
+id = "CX-030"
+shortcut = "Write the curvature of the mechanical connection with +[𝔸ᵢ, 𝔸ⱼ]"
+case = "On the planar three-link floating body, the component formula with the bracket term's sign flipped fails the loop test against direct integration by an error of order one"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The component formula and its sign are fixed once (§11.6) and carry a sign control"
+rule_ids = ["C-08"]
+defined_in = "C-08 (formula in §11.6)"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-08:cx-030"
+
+[[cx]]
+id = "CX-031"
+shortcut = "Reduce by the mechanical symmetry group Γ_mech where the observation-preserving group Γ_obs is required"
+case = "A quadruped with a front-only lidar has Γ_mech = C₂ × C₂ and Γ_obs = C₂. Adding a one-sided payload removes the reflection from Γ_obs. A quadruped crossing a one-sided slippery patch must be allowed asymmetric actions"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Exact reduction uses only Γ_obs intersected with the stabilizers of payload, boundary conditions and contact mode (D-14)"
+rule_ids = ["C-09", "D-14"]
+defined_in = "C-09"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = "SPEC-C-09:cx-031"
+
+[[cx]]
+id = "CX-032"
+shortcut = "Treat angular velocity and torque as polar vectors under a mirror"
+case = "Under the sagittal mirror P = diag(1, −1, 1) the axial image of a joint axis a is −P·a: a pitch axis along y keeps its sign, and roll and yaw axes change theirs. A table that flips all three, or none, fails the step-equivariance test"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Polar vectors map by P and axial vectors by det(P)·P (§11.4; T-10)"
+rule_ids = ["C-09", "T-10"]
+defined_in = "C-09"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-09:cx-032"
+
+[[cx]]
+id = "CX-033"
+shortcut = "Conclude that a task is infeasible because the search over symmetry-tied deterministic policies failed"
+case = "Two identical latches, exactly one must close. At a reflection-fixed observation a tied deterministic policy issues equal commands and both fail; either asymmetric choice succeeds, and a policy that draws one of the two uniformly is equivariant in law"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A failure of tied-policy search excludes only the tied policy class, and the report says so and nothing more"
+rule_ids = ["C-09"]
+defined_in = "C-09"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "SPEC-C-09:cx-033"
+
+[[cx]]
+id = "CX-034"
+shortcut = "Find a gait orbit inside Fix(K) and judge its stability there"
+case = "An orbit computed inside Fix(K) can hide unstable multipliers transverse to it (C-10 states the rule; the smallest numeric case is given with the gait analysis of §22.9.2: ẋ = −x, ẏ = +y with the symmetry y ↦ −y and period T; on Fix(K) = {y = 0} the multiplier is e^(−T), the full-space multiplier of the antisymmetric block is e^(+T) > 1, so the restricted answer says stable for an orbit that is unstable)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = "§22.9.2 transverse-instability fixture (CX-237)"
+rule = "The monodromy is always computed on the full space"
+rule_ids = ["C-10"]
+defined_in = "C-10"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-10:cx-034"
+
+[[cx]]
+id = "CX-035"
+shortcut = "Refuse simultaneous impacts, or impose an order on them"
+case = "Trot, bound and pronk have simultaneous touchdowns by construction; forcing an order can change the outgoing velocity and a gait's basin"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Simultaneous events are resolved by one coupled solve and are never a reason to refuse a gait"
+rule_ids = ["C-10", "C-16"]
+defined_in = "C-10; C-16"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [{ id = "SPEC-C-10:cx-035", expect = "imposing an arbitrary order on simultaneous trot/bound/pronk touchdowns fails the coupled impact solve with outgoing-velocity mismatch" }]
+
+[[cx]]
+id = "CX-036"
+shortcut = "Summarize a port by its peak demand and add the peaks"
+case = "Two fingers on one unit-current bus have identical local summaries. A rule that adds their peak demands rejects a task that a two-tick schedule completes: no one-tick schedule is feasible and two two-tick schedules are"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A port contract carries time correlation; the two-finger bus fixture must not be pruned, and two modules with identical local summaries on one current-limited bus are not merged (BET-31)"
+rule_ids = ["C-12", "BET-31"]
+defined_in = "C-12"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = "N10a-11:cx-036"
+
+[[cx]]
+id = "CX-037"
+shortcut = "Reuse a result after an edit because the sub-term's hash still matches"
+case = "Swapping a leaf keeps its siblings' local results, but an edit that touches a shared battery bus, a shared thermal sink, a cross-branch kinematic loop or base-coupled contact invalidates every global result, because a shared moving base couples all limbs through the contact operator. Controls: a mirror swap of a leaf reuses its siblings' results; an edit to the shared bus must invalidate"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A hash identifies; only a recorded implication licenses skipping a recheck (D-11; FROB-REF-835)"
+rule_ids = ["C-12", "D-11", "FROB-REF-835"]
+defined_in = "C-12; D-11"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-12:cx-037"
+
+[[cx]]
+id = "CX-038"
+shortcut = "Score an estimator after fitting a scale"
+case = "A 2 m estimate of a 1 m motion has zero residual after a factor of ½"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A metric gravity-referenced estimate is aligned with one translation and one yaw per trajectory and never with a fitted scale"
+rule_ids = ["C-13"]
+defined_in = "C-13"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "SPEC-C-13:cx-038"
+
+[[cx]]
+id = "CX-039"
+shortcut = "File a reassociation as a bit-exact rewrite"
+case = "In `f32` with a = 10⁸, b = −10⁸, c = 1: (a + b) + c is 1 and a + (b + c) is 0"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Rewrite classes: class E changes no bit and ships a replayable trace; class R (reassociation, distribution, fused multiply-add) makes a different kernel with a new identity; the trace checker rejects the misfiled rewrite (T-27)"
+rule_ids = ["C-14", "T-27"]
+defined_in = "C-14"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [{ id = "SPEC-C-14:cx-039", target = "frob-kir::tests::laws_c14::s6_reassociation_rejected", feature = "cx-039" }]
+due = "M0"
+
+[[cx]]
+id = "CX-040"
+shortcut = "Freeze a fixed-n decision rule without listing the verdicts it can return"
+case = "Two-sided exact Clopper–Pearson rule at n = 64 with a ±5 point indifference band: perfect concordance gives [−0.0662, +0.0662], so no outcome can return a tie. The recorded rule with 64 pairs could return three of its four verdicts; the fourth was first reachable at 86 pairs"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A fixed-n study ships a pre-analysis of reachable verdicts (T-26); a study that needs an unreachable verdict is refused at admission"
+rule_ids = ["C-15", "T-26"]
+defined_in = "C-15; §0.7"
+same_as = ""
+label = "FACT (§0.7 fixed-n study; to be re-run)"
+rerun = false
+rerun_receipt = ""
+control_kind = "planted-input"
+plant = [{ id = "SPEC-C-15:cx-040", target = "frob-arena::tests::laws_c15::s6_unreachable_verdict_refused" }]
+due = "M1"
+
+[[cx]]
+id = "CX-041"
+shortcut = "Use the reset Jacobian as the derivative across an event"
+case = "Bouncing ball, state (y, v), reset (y, −r·v), impact speed v⁻ < 0: the saltation matrix is [[−r, 0], [−(1 + r)·g/v⁻, −r]] with determinant r². The reset Jacobian diag(1, −r) has the wrong sign in the first entry, omits the coupling in the second row, and for r = 1 has determinant −1 where the elastic bounce preserves area with determinant +1"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Event derivatives use the saltation matrix and carry the label `saltation` (D-15)"
+rule_ids = ["C-16", "D-15"]
+defined_in = "C-16"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-16:cx-041"
+
+[[cx]]
+id = "CX-042"
+shortcut = "Transport a derivative across an event by a symmetry without checking that the relabeling commutes with the event"
+case = "Two bouncing balls and the swap of their labels satisfy D h(x⁺)·Ξ_e(x⁻) = Ξ_{h·e}(h·x⁻)·D h(x⁻) when the restitutions are equal and violate it by terms proportional to r_L − r_R when they differ"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A symmetry is used across an event only where the commuting identity holds"
+rule_ids = ["C-16"]
+defined_in = "C-16"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = [{ id = "N10b-02:cx-042", expect = "swapping unequal-restitution bouncing balls fails the symmetry-event commuting identity with mismatch proportional to r_L - r_R" }]
+
+[[cx]]
+id = "CX-043"
+shortcut = "Return a derivative at a grazing event"
+case = "A ball whose apex touches a ceiling: the guard is not crossed transversally, and the query returns `refused`, not a matrix"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Refusal near grazing, at an ambiguous event order, across an active-set change or at frictional degeneracy (FROB-REF-263)"
+rule_ids = ["C-16", "FROB-REF-263"]
+defined_in = "C-16"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "N10b-01:cx-043"
+
+[[cx]]
+id = "CX-044"
+shortcut = "Certify the convex hull of two feasible designs"
+case = "Feet at (±1 − e, ±1) m, each capped at 0.5 N, carry a load W at the origin; the positive-x pair must supply W·(1 + e)/2. The designs (e, W) = (0, 1.9) and (0.9, 1) each need 0.95 N and are feasible; their midpoint (0.45, 1.45) needs 841/800 N from a pair capped at 1 N"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "An inner cell needs a witness for the whole cell; only a union of proved inner cells is inner; the midpoint must be excluded from every inner set (BET-20)"
+rule_ids = ["C-17", "BET-20"]
+defined_in = "C-17 ≡ CX-010"
+same_as = "CX-010"
+label = "DESIGN"
+control_kind = "planted-design"
+plant = "N10b-04:cx-044"
+
+[[cx]]
+id = "CX-045"
+shortcut = "Accept one policy per world as evidence that one policy works for all worlds (∀w ∃π offered for ∃π ∀w)"
+case = "Docking fixture with the packet arriving late, gains g ∈ {1, 2}: with first command p the remaining commands must be (1/g − 2p, p − 1/g), which differ by ½ between the gains. Each world alone has a successful open-loop command and no single command succeeds in both"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Quantifiers are part of the claim; evidence for an easier quantifier order is rejected by type and by the auditor (D-12; §8.3 rule 8; FROB-REF-826)"
+rule_ids = ["C-17", "C-19", "D-12", "FROB-REF-826"]
+defined_in = "C-17; C-19"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "SPEC-C-17:cx-045"
+
+[[cx]]
+id = "CX-046"
+shortcut = "Evaluate a strict requirement with a non-strict comparator, or by an infimum"
+case = "At U = ¾ and ε = 5/16 the docking residual is exactly zero and the strict predicate fails: with p = 5/8 both worlds can report 15/16 while needing −¼ and −¾. On 0 < w ≤ 1 every realization has w > 0 although the infimum is 0"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Strict, non-strict and equality atoms are evaluated with their declared comparators; a uniform positive margin is a separate, stronger request; strict decisions are computed exactly (D-18)"
+rule_ids = ["C-17", "C-19", "D-18"]
+defined_in = "C-17; C-19"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-17:cx-046"
+
+[[cx]]
+id = "CX-047"
+shortcut = "Multiply stage pass rates to get the mission pass rate"
+case = "Among 20 equally likely worlds two stages each pass in 19. The mission passes in 18 worlds if the failing worlds differ and in 19 if they coincide"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A chance constraint preserves the joint law across stages or allocates failure budgets that sum to the allowance; a product bound needs conditional success at every reached history"
+rule_ids = ["C-17"]
+defined_in = "C-17"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-17:cx-047"
+
+[[cx]]
+id = "CX-048"
+shortcut = "Intersect per-world answers to obtain the joint answer"
+case = "F(V) ⊆ ⋂ over w ∈ V of F({w}), and the gap is what the controller cannot observe in time: in the docking fixture with a late packet each of the worlds g = 1 and g = 2 is solvable alone and the joint query has no solution"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The joint query is answered as stated; per-world evidence is not combined by intersection (D-9, D-12)"
+rule_ids = ["C-18", "D-9", "D-12"]
+defined_in = "C-18"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-18:cx-048"
+
+[[cx]]
+id = "CX-049"
+shortcut = "Keep an inclusion when the world set grows"
+case = "Docking family: enlarging W by one hidden gain 33/32 keeps every exclusion and forces a recheck of every inclusion. The inclusion at (U, ε) = (¾, 1/64) reverses, because the reading (65/64)·p is possible under gains 1 and 33/32 for every first command p; the least worst-case terminal error becomes 1/65 m"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Verdicts have polarity: an inner certificate survives when W shrinks, Π grows or A weakens, and must be rechecked on the opposite moves; an exclusion is the reverse"
+rule_ids = ["C-18"]
+defined_in = "C-18"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = "SPEC-C-18:cx-049"
+
+[[cx]]
+id = "CX-050"
+shortcut = "Trust a cache key or a dependency record to mean the verdict still holds"
+case = "A dependency graph with one edge omitted returns a promotion that fresh replay contradicts"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Reuse needs a recorded implication; the stale-verdict control must be caught by the shadow recompute (D-11; BET-33)"
+rule_ids = ["C-18", "D-11", "BET-33"]
+defined_in = "C-18"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [{ id = "SPEC-C-18:cx-050", expect = "omitting a dependency edge returns a stale cached promotion that fails shadow recompute mismatch against fresh replay" }]
+
+[[cx]]
+id = "CX-051"
+shortcut = "Take pairwise compatibility as joint compatibility"
+case = "Commands (x, y) ∈ [0, 1]² with three variants requiring x ≥ 2/3, y ≥ 2/3 and x + y ≤ 1: every pair of sets intersects and the triple does not. Pairwise compatibility would have authorized one shared controller; two labels suffice and one is impossible"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The label count is a colouring of the hypergraph whose edges are the inclusion-minimal collections with empty intersection"
+rule_ids = ["C-19"]
+defined_in = "C-19"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = "N10b-09:cx-051"
+
+[[cx]]
+id = "CX-052"
+shortcut = "Count repeated sensor reads as independent evidence"
+case = "A binary probe correct with probability ¾ gives 27/32 with three independent reads, 459/512 with five and 3807/4096 with seven, and stays at ¾ after any number of reads that share one fault bit"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Error dependence, not per-read accuracy, sets the value of redundancy"
+rule_ids = ["C-19"]
+defined_in = "C-19"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-19:cx-052"
+
+[[cx]]
+id = "CX-053"
+shortcut = "Expect more training to overcome a sensing limit"
+case = "Docking fixture: if the only informative packet arrives after the third command is committed, no causal policy docks in both worlds for any U and ε; the two worlds deliver identical packet histories up to the commitment deadline and need disjoint commands"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "An indistinguishability witness ends a policy search before it is paid for (`mission.refute`)"
+rule_ids = ["C-19"]
+defined_in = "C-19"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = [{ id = "SPEC-C-19:cx-053", expect = "late-packet docking fixture fails policy search and triggers mission.refute indistinguishability rejection across disjoint command worlds" }]
+
+[[cx]]
+id = "CX-054"
+shortcut = "Specify sensor accuracy separately from actuator authority and the probing command"
+case = "Docking fixture at U = ¾: the probe p = ¼ tolerates ε < 1/8 and the probe p = 5/8 tolerates ε < 5/16 on the same actuator; in general ε < (U + ½)/4"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Sensor, actuator and delivery time appear in one design inequality; the probe and the feedback are chosen together"
+rule_ids = ["C-19"]
+defined_in = "C-19"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = "N10b-08:cx-054"
+
+[[cx]]
+id = "CX-055"
+shortcut = "Read a full-rank local observability Gramian as distinguishability"
+case = "Range anchors at (−1, 0) and (1, 0) both read √2 from (0, 1) and from (0, −1). With unit variances the information matrix is the identity at both points, yet a controller that must pick the side fails. A third anchor at (0, 2) reads 1 or 3, and closed reading intervals of half-width ε separate exactly when ε < 1"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Every calibration and placement analysis also runs a global ambiguity search"
+rule_ids = ["C-20"]
+defined_in = "C-20"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = "SPEC-C-20:cx-055"
+
+[[cx]]
+id = "CX-056"
+shortcut = "Two designs whose geometric ratios match are dynamically similar, so a verdict moves between them"
+case = "Scale a body by λ at constant density: mass × λ³, static joint torque × λ⁴. With a motor whose torque scales as λ³ the group τ_max/(m₀·g·ℓ₀) falls as 1/λ, so a design that stands at one size fails at twice the size. A fixed latency has delay group ∝ λ^(−½): it doubles at one quarter of the size"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Every dimensionless group must match before a verdict is transported; differing groups are reported by name (C-21, D-11)"
+rule_ids = ["C-21", "D-11"]
+defined_in = "C-21"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = "SPEC-C-21:cx-056"
+
+[[cx]]
+id = "CX-057"
+shortcut = "A physical constant may sit in a kernel as a pure number"
+case = "Scale lengths × 4, times × 2, masses × 2 with gravity unchanged. A homogeneous kernel reproduces every significand bit and branch; a kernel with a hidden dimensional constant differs on its first step"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Dimensional homogeneity of every kernel (T-09); the power-of-two similarity test"
+rule_ids = ["C-21", "T-09"]
+defined_in = "C-21"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-21:cx-057"
+
+[[cx]]
+id = "CX-058"
+shortcut = "Quotient a campaign by the mechanical symmetry group Γ_mech of the chassis"
+case = "Ten leg types on a hexapod: dihedral symmetry of order 12 gives 86,185 classes. With a front-only lidar only the sagittal mirror survives and there are 500,500 classes; counting with Γ_mech merges designs that the closed loop distinguishes"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The acting group of a campaign is Γ_obs, never Γ_mech alone (C-22, C-09)"
+rule_ids = ["C-22", "C-09"]
+defined_in = "C-22"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-22:cx-058"
+
+[[cx]]
+id = "CX-059"
+shortcut = "Designs that agree on some mission observables can be merged"
+case = "Eight ballast slugs enter the dynamics through count, Σx and Σx². Slots {1, 4} and {2, 3} have equal count and equal Σx = 5 but Σx² = 17 and 13: they are different rigid bodies"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A projection class requires equality over all active observables, and merged pairs must replay bit-identically (C-22)"
+rule_ids = ["C-22"]
+defined_in = "C-22"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = "N10b-12:cx-059"
+
+[[cx]]
+id = "CX-060"
+shortcut = "A design-conditioned policy may read its tokens in file order"
+case = "Exchange two legs in the description of one robot: the robot is unchanged and the actions change. FACT (source register): a published morphology-conditioned policy lost most of its return when the same robots were re-described in equivalent conventions"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A family policy is natural under re-description, σ(d′) = φ·σ(d); permutation-equivariant tokens (C-23)"
+rule_ids = ["C-23"]
+defined_in = "C-23"
+same_as = ""
+label = "FACT (source register)"
+rerun = false
+rerun_receipt = ""
+control_kind = "mutation"
+plant = [{ id = "SPEC-C-23:cx-060", expect = "exchanging two legs in the robot description fails permutation-equivariance naturality with action mismatch" }]
+
+[[cx]]
+id = "CX-061"
+shortcut = "More equivariance is better: make the policy equivariant under all rotations"
+case = "A rotation about a horizontal axis does not preserve gravity. The rigid motions that do are rotations about the vertical, translations and reflections through vertical planes, and the layers are equivariant under those only"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The gravity control of C-24: a horizontal-axis rotation must not be a symmetry of the policy"
+rule_ids = ["C-24"]
+defined_in = "C-24"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [{ id = "SPEC-C-24:cx-061", expect = "horizontal-axis rotation fails the gravity-preserving equivariance control (must not be a symmetry of the policy)" }]
+
+[[cx]]
+id = "CX-062"
+shortcut = "Audit a small share of worlds on the high tier and correct by inverse weights; the cheap prediction only has to be roughly right"
+case = "With Y ∈ {0, 1}, a prediction wrong by a constant ½ and audit probability 0.1, the added variance is (1 − p)/p·(Y − m)² = 9 × ¼ = 2.25, worse than auditing everything. The estimate stays unbiased; the cost is variance"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Tier correction is funded only where the measured ρ supports it (kill below 0.7); p_min bounds the weights (C-25)"
+rule_ids = ["C-25"]
+defined_in = "C-25"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "SPEC-C-25:cx-062"
+
+[[cx]]
+id = "CX-063"
+shortcut = "Calibrate the conformal margin on the designs that were promoted, since those are the ones that ran both rungs"
+case = "On a fixture where the residual abs(y_hi − ĝ(y_lo)) correlates with the cheap score, q̂ computed from promoted designs only under-covers"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The audit set is drawn by keyed randomness before any score exists and run at fixed n (C-26)"
+rule_ids = ["C-26"]
+defined_in = "C-26"
+same_as = ""
+label = "DESIGN"
+control_kind = "a-a"
+plant = [{ id = "SPEC-C-26:cx-063", expect = "calibrating the conformal quantile on promoted designs only fails coverage with under-coverage mismatch against the keyed audit set" }]
+
+[[cx]]
+id = "CX-064"
+shortcut = "A dozen audit designs are enough for a 95% conformal margin"
+case = "The index is ⌈(n + 1)·(1 − α)⌉: n = 39 gives the 38th smallest residual; n = 18 gives 19, which exceeds n. Fewer than 19 audit designs cannot support α = 0.05"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Minimum audit-set size for a declared α (C-26)"
+rule_ids = ["C-26"]
+defined_in = "C-26"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "SPEC-C-26:cx-064"
+
+[[cx]]
+id = "CX-065"
+shortcut = "A defensive mixture proposal makes certifying the absence of failures cheaper"
+case = "With q = β·p + (1 − β)·q′ the weights are at most 1/β, and zero observed failures certify only p ≤ ln(1/δ)/(β·n). At δ = 0.05 and p* = 10⁻⁴ crude sampling needs about 3·10⁴ nominal episodes, and the mixture needs that many on its nominal share"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Certification and exploration are two lanes that never mix (D-16); no sampler discounts certified absence (C-27)"
+rule_ids = ["C-27", "D-16"]
+defined_in = "C-27"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "SPEC-C-27:cx-065"
+
+[[cx]]
+id = "CX-066"
+shortcut = "Forking a world at a splitting level multiplies the evidence"
+case = "A fork without fresh randomness is an identical copy: children that share the parent's streams reproduce the parent's trajectory bit for bit and add nothing"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Child streams are keyed by child world addresses; duplicate children are detected (C-27, §11.1)"
+rule_ids = ["C-27"]
+defined_in = "C-27"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [{ id = "SPEC-C-27:cx-066", expect = "forking a world without fresh child-keyed streams fails duplicate-child detection with bit-identical trajectory mismatch" }]
+
+[[cx]]
+id = "CX-067"
+shortcut = "The shrunk failing world is the smallest one, and its size measures distance to failure"
+case = "Edit 1 (a grease patch) fails the design; edit 2 (a rug over the patch) masks it. {1} fails and {1, 2} passes, so failure is not monotone in the edit set. With eight edits and failure exactly when 3 and 6 are present the search returns {3, 6}, which is 1-minimal by construction and nothing more"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A result is reported as 1-minimal under the tested edit relation; no distance to a boundary is claimed (C-28, §12.3)"
+rule_ids = ["C-28", "GATE-NEMESIS-03"]
+defined_in = "C-28"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-28:monotone_pruning"
+
+[[cx]]
+id = "CX-068"
+shortcut = "Any world in which the design fails is a counterexample"
+case = "A doorway narrower than the body fails every controller: it is a useless trap and says nothing about the design"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A counterexample is kept only with a solvability witness from the candidate's own body, actuators and mission constraints (C-28)"
+rule_ids = ["C-28", "GATE-NEMESIS-01"]
+defined_in = "C-28"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = "SPEC-C-28:keep_any_failure"
+
+[[cx]]
+id = "CX-069"
+shortcut = "A large Shapley value identifies a necessary cause"
+case = "Two interventions A and B. Case 1: either alone prevents the failure, v({A}) = v({B}) = v({A, B}) = 1. Case 2: only both together prevent it, v({A}) = v({B}) = 0, v({A, B}) = 1. Both give φ = (½, ½); case 1 has two but-for causes with PN = 1 and case 2 has none"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A cause is named by the probability of necessity against the placebo flip rate; Shapley is a budgeted summary (C-29)"
+rule_ids = ["C-29", "GATE-AUTOPSY-04"]
+defined_in = "C-29"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N10c-01:shapley_as_necessity"
+
+[[cx]]
+id = "CX-070"
+shortcut = "An intervention that flips the outcome is a cause"
+case = "On a fixture where every last-place nudge of an unrelated state flips the outcome, any intervention appears to prevent the failure"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The placebo fork: c is a cause only when PN(c) exceeds the placebo flip rate ρ₀; otherwise the report is `chaotic: unattributable` (C-29)"
+rule_ids = ["C-29", "GATE-AUTOPSY-05"]
+defined_in = "C-29"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N10c-01:no_placebo"
+
+[[cx]]
+id = "CX-071"
+shortcut = "A design-parameter change can be tested by forking at a snapshot just before the failure"
+case = "For a gear ratio or a mass, the thermal state, the estimator state and the policy's history at the snapshot would all differ under the changed design, and an intervention at a snapshot answers a question about the continuation only"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Design-parameter interventions re-run from the episode start on the same streams; a fork is refused when the controller cannot adapt without retraining (C-29)"
+rule_ids = ["C-29", "GATE-AUTOPSY-02", "GATE-AUTOPSY-06"]
+defined_in = "C-29"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [{ id = "SPEC-C-29:snapshot_fork_for_design_parameter", expect = "forking at a pre-failure snapshot for a design-parameter change fails: thermal, estimator, and policy states diverge from episode-start replay" }]
+
+[[cx]]
+id = "CX-072"
+shortcut = "The robustness of a conjunction is the minimum of the raw margins"
+case = "A clearance of 0.02 m and a thermal margin of 15 K: the minimum is 0.02 (clearance binds) in metres and kelvin, and 15 (the thermal margin binds) in millimetres and kelvin. With declared scales 0.10 m and 10 K the values are 0.2 and 1.5 and clearance binds in every unit system"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Every atom has a declared scale of its own dimension; robustness is ρ = ψ/s (C-30)"
+rule_ids = ["C-30", "GATE-ARENA-03", "GATE-CORTEX-10"]
+defined_in = "C-30"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-30:raw_minimum"
+
+[[cx]]
+id = "CX-073"
+shortcut = "When an episode ends early, evaluate \"always\" over the samples that exist"
+case = "An episode that ends at 30 s under G_[0, 45 s]: the minimum over 30 s can be positive although the requirement was never tested on the last 15 s"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A window the trace does not cover yields `undetermined`, never a truncated minimum (C-30, §24.5)"
+rule_ids = ["C-30", "GATE-ARENA-03"]
+defined_in = "C-30"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-30:truncated_minimum"
+
+[[cx]]
+id = "CX-074"
+shortcut = "Project the action onto the barrier row, then clip to the actuator box"
+case = "R = I, u_π = (1, 0), box [0, 1]², row u₁ + u₂ ≥ 1.5. Projection ignoring the box gives (1.25, 0.25), outside the box; clipping gives (1, 0.25), with u₁ + u₂ = 1.25 < 1.5. The breakpoint method gives (1, 0.5)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The one-row filter is solved exactly inside the box; multi-row solves carry a mandatory KKT check with a passive fallback (C-31)"
+rule_ids = ["C-31", "GATE-SHIELD-02"]
+defined_in = "C-31"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N10c-02:project_then_clip"
+
+[[cx]]
+id = "CX-075"
+shortcut = "For every disturbance there is a safe action, so the filter is safe"
+case = "A certificate proved in the order ∀w ∃u lets the action be chosen after the disturbance and the estimation error are seen, which the controller cannot do"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The quantifier order is ∃u ∀(w, e); a certificate in the other order is rejected (C-31, FROB-REF-826)"
+rule_ids = ["C-31", "FROB-REF-826", "GATE-SHIELD-02"]
+defined_in = "C-31"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "N10c-02:prefix_not_compared"
+
+[[cx]]
+id = "CX-076"
+shortcut = "An energy budget may leave out small sources"
+case = "Lifting 8 kg over a 12 mm sill needs 8 × 9.81 × 0.012 = 0.94176 J, above a 0.90 J budget, so the family is excluded; 0.05 J of approach kinetic energy (0.95 J) removes the exclusion. In the stop budget (0.64 + 0.50 + 0.25 + 0.10 = 1.49 J of 2.00 J) a missing gravity term over the stroke makes the checker reject"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A budget has a term for every source on the declared load path (T-28); the omitted-term control"
+rule_ids = ["C-31", "T-28", "GATE-SHIELD-01"]
+defined_in = "C-31"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-31:omits_gravity_term"
+
+[[cx]]
+id = "CX-077"
+shortcut = "The first moment of the load can be passed where the support torque is expected"
+case = "With +z up the support torque is (P_y, −P_x, 0). P = (60, 30) N·m with the stance forces gives (30, −60, 0) N·m; a packet that passes (60, 30) as the torque has the wrong components and sign"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Every field of a bundle is typed with frame, origin, sign and unit (§12.4, FROB-REF-829)"
+rule_ids = ["C-32", "FROB-REF-829", "GATE-LEMMA-03"]
+defined_in = "C-32"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "SPEC-C-32:cx-077"
+
+[[cx]]
+id = "CX-078"
+shortcut = "An inclusion proved for independently commanded foot forces holds for the same robot on a passive suspension"
+case = "Stance fixture at b = ¼ m with a 160 N cap: active allocation gives (155, 135, 105, 5) N, inside the cap; equal passive springs give (175, 115, 85, 25) N, above it"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A typed result states its authority model; the assumption `authority` travels with the certificate (C-32)"
+rule_ids = ["C-32", "GATE-AUGUR-02"]
+defined_in = "C-32"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "SPEC-C-32:authority_ignored"
+
+[[cx]]
+id = "CX-079"
+shortcut = "Centre of mass inside the support polygon and total foot capacity above the weight means the stance is feasible"
+case = "Stance fixture at b = 1/5 m: the centre of mass (150 mm, 75 mm) lies inside the feet at (±1/3, ±1/5) m and total capacity is 4 × 160 = 640 N against 400 N, yet the moment equations give f₊₊ − f₋₋ = 165 N with f₊₊ ≤ 160 N and f₋₋ ≥ 0. FACT (planning pilot, to be re-run): the test accepted 1,596 bodies the exact model rejects"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The stance family is decided by the exact model with per-foot bounds and a dual witness (C-32, T-22)"
+rule_ids = ["C-32", "T-22", "GATE-AUGUR-02"]
+defined_in = "C-32"
+same_as = ""
+label = "FACT (planning pilot, to be re-run)"
+rerun = false
+rerun_receipt = ""
+control_kind = "planted-design"
+plant = "SPEC-C-32:support_polygon_screen"
+
+[[cx]]
+id = "CX-080"
+shortcut = "A region certificate can be had by paving the whole design box"
+case = "10⁴ boxes are 13 bisections, less than one cut per axis in 20 dimensions: a uniform box keeps 0.64 of each side (0.41 in 10 dimensions)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Certificates are issued per constraint on sub-boxes of about six parameters or fewer and assembled by products, monotonicity and witnesses (C-32, C-17)"
+rule_ids = ["C-32", "C-17", "GATE-AUGUR-09"]
+defined_in = "C-32"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "N10c-04:joint_paving_allowed"
+
+[[cx]]
+id = "CX-081"
+shortcut = "Clearance can be tested with one scalar radius"
+case = "A thin rod of length L turns a right-angle corner between corridors of width a exactly when L ≤ 2√2·a. The circumscribed-disc test, L ≤ a, refuses every rod between a and 2.83·a although each passes; the inscribed-disc test accepts rods longer than 2.83·a, which jam"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Clearance is certified from both sides on complexes in SE(2), with a reported band (C-33)"
+rule_ids = ["C-33", "GATE-HAB-10"]
+defined_in = "C-33"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-33:circumscribed_disc"
+
+[[cx]]
+id = "CX-082"
+shortcut = "A linkage that closes at every target pose reaches them all"
+case = "Links 4 (ground), 1 (crank), 3.5 (coupler), 3 (rocker): 1 + 4 ≤ 3.5 + 3, so the crank turns fully and the two assembly circuits are disjoint. A candidate whose target poses lie on different circuits satisfies closure at each pose and cannot move between them without disassembly"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The circuit and branch certificate of lane 1 (C-34)"
+rule_ids = ["C-34", "GATE-AUGUR-17"]
+defined_in = "C-34"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = "SPEC-C-34:closure_only"
+
+[[cx]]
+id = "CX-083"
+shortcut = "Every tracked root passed the α-test, so the solution set is complete"
+case = "An α-test proves a nearby nonsingular root and nothing about completeness. The Stewart–Gough forward problem has 40 solutions: a run that certifies fewer, or loses a path, has not found them all"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A result is `Complete` only when the certified count equals an independent generic count with no lost path; otherwise `Partial(certified, lost)` (C-34)"
+rule_ids = ["C-34", "GATE-AUGUR-22"]
+defined_in = "C-34"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N10c-05:complete_from_alpha_alone"
+
+[[cx]]
+id = "CX-084"
+shortcut = "Rainflow counting can be run window by window"
+case = "The history 0, 10, 0 split into the windows [0, 10] and [10, 0] holds one full cycle of range 10; a counter that drops residues at window ends counts none"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The residue of open half-cycles is carried between windows (C-35)"
+rule_ids = ["C-35", "GATE-FOUNDRY-03"]
+defined_in = "C-35"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N10c-06:drops_residue_at_window_end"
+
+[[cx]]
+id = "CX-085"
+shortcut = "Rare overload cycles can be dropped from a fatigue history"
+case = "With m = 3, 10⁶ cycles at a life of 2·10⁶ give D = 0.5; 10³ cycles at five times the amplitude (life 16,000) add 0.0625: 0.1% of the cycles carry 11% of the damage"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Load cases are the recorded envelope over qualified missions; the damage sum keeps every cycle (C-35)"
+rule_ids = ["C-35", "GATE-FOUNDRY-03"]
+defined_in = "C-35"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N10c-06:drops_rare_cycles"
+
+[[cx]]
+id = "CX-086"
+shortcut = "Momentum conservation is the test of a step for any system with a symmetry"
+case = "Chaplygin sleigh: v̇ = a·ω², ω̇ = −m·a·v·ω/(I + m·a²). The energy ½·m·v² + ½·(I + m·a²)·ω² is constant, since m·v·(a·ω²) − m·a·v·ω·ω = 0, while the direction of linear momentum turns"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The momentum test of C-04 is not applied to nonholonomic systems; they are tested by energy (C-36)"
+rule_ids = ["C-36", "C-04", "GATE-TRAC-01"]
+defined_in = "C-36"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "N10c-08:cx-086"
+
+[[cx]]
+id = "CX-087"
+shortcut = "If the variational step conserves momentum, its implicit solve is right"
+case = "Evaluate step 2 with the differential at +hξ_k instead of −hξ_k (the other trivialization). Momentum stays exact, because the transport of step 3 conserves it for any ξ; the energy bound and reversibility are lost"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The variational step is tested by bounded energy error (÷4 when h is halved) and by reversal, never by momentum alone (C-36)"
+rule_ids = ["C-36", "GATE-KIN-01"]
+defined_in = "C-36"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-36:wrong_trivialization"
+
+[[cx]]
+id = "CX-088"
+shortcut = "Model every wheel as an ideal rolling constraint"
+case = "Four fixed wheels as ideal rows return ω = 0 under any command: a skid-steer base cannot turn. With cone-bounded rows it turns with its lateral multipliers on their cones"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Rolling rows carry traction limits; ideal rolling is a limit of the same solve (C-36, C-07)"
+rule_ids = ["C-36", "C-07", "GATE-TRAC-01"]
+defined_in = "C-36"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N10c-08:all_wheels_ideal"
+
+[[cx]]
+id = "CX-089"
+shortcut = "Sliding friction and torsional friction are independent rows with their own coefficients"
+case = "At v_t = r·ω_n the coupled law gives a tangential friction magnitude of μ·λ_n/√2; the uncoupled model gives μ·λ_n. A spinning contact resists sliding less"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "One four-dimensional cone for sliding and spin (C-37)"
+rule_ids = ["C-37", "GATE-TRAC-04"]
+defined_in = "C-37"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-37:independent_rows"
+
+[[cx]]
+id = "CX-090"
+shortcut = "Heat entering the winding is a loss, and the node's temperature rise is stored energy"
+case = "A ledger that books the same heat as both stored and lost shows a deficit equal to that heat"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "H + U changes only by port power and by the heat that leaves to ambient; ledger closure in all three modes (C-38)"
+rule_ids = ["C-38", "GATE-SINEW-02"]
+defined_in = "C-38"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [{ id = "SPEC-C-38:heat_double_counted", expect = "booking winding heat as both stored and lost fails thermal ledger closure with energy deficit mismatch equal to that heat" }]
+
+[[cx]]
+id = "CX-091"
+shortcut = "A passing second-law check shows the thermal model is right"
+case = "The check has content only as a sign check on each assigned loss: it cannot fail for a correct model. Its one catch: a regenerative mode with a negated copper loss gives σ < 0"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The entropy balance is a derived report, used as a sign control and not as validation (C-38)"
+rule_ids = ["C-38", "GATE-SINEW-08"]
+defined_in = "C-38"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "SPEC-C-38:cx-091"
+
+[[cx]]
+id = "CX-092"
+shortcut = "Any measurement of the mechanism will identify it; fit a richer curve"
+case = "Laws μ₁(v) = 0.5 and μ₂(v) = 0.3 + 0.4·v agree at 0.5 m/s and imply opposite designs at the mission speed of 1.5 m/s (0.5 against 0.9). A probe at 0.5 m/s separates nothing at any precision; a probe at 1.0 m/s reads 0.5 or 0.7 and separates them exactly when the reading error is below 0.1"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A probe is chosen so that the reading sets of the decision blocks are disjoint over the nuisance intervals (C-39)"
+rule_ids = ["C-39", "GATE-AUGUR-11"]
+defined_in = "C-39"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "N10c-09:richer_curve_fit"
+
+[[cx]]
+id = "CX-093"
+shortcut = "A probe that separates the admitted mechanisms settles the design decision"
+case = "A third law that follows μ₁ up to 1.0 m/s and departs later defeats the 1.0 m/s probe. FACT (planning pilot, to be re-run): a probe synthesized for three admitted laws chose correctly in 675 of 675 in-class cases; a fourth law reversed all 225 held-out decisions; direct measurement at mission dwell was right in 900 of 900"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A probe certificate is conditional on the admitted set ℳ and says so; direct measurement at mission conditions is always an admitted probe (C-39)"
+rule_ids = ["C-39", "GATE-AUGUR-11"]
+defined_in = "C-39"
+same_as = ""
+label = "FACT (planning pilot, to be re-run)"
+rerun = false
+rerun_receipt = ""
+control_kind = "planted-world"
+plant = "N10c-09:unconditional_certificate"
+
+[[cx]]
+id = "CX-094"
+shortcut = "Dominance can be checked by enclosing each design's outcomes separately and comparing"
+case = "z ∈ [0, 1]; A succeeds when z ≥ 3/5 and B when z ≥ 2/5. Separate enclosures give {0, 1} for each and admit all four pairs, including (success, failure), which no shared z produces"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Dominance is unreachability of (success, failure) in the product system on shared inputs (C-40)"
+rule_ids = ["C-40", "GATE-AUGUR-16"]
+defined_in = "C-40"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-40:separate_enclosures"
+
+[[cx]]
+id = "CX-095"
+shortcut = "A product enclosure that covers each design's outcome set covers the joint outcomes"
+case = "A product whose internal branches are wrongly tied reaches only (0, 0) and (1, 1). Its projections cover both marginal outcome sets, and it hides a reachable (1, 0)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The checker demands joint coverage; one mislabeled branch invalidates the certificate (C-40)"
+rule_ids = ["C-40", "GATE-AUGUR-16"]
+defined_in = "C-40"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-40:marginal_coverage_only"
+
+[[cx]]
+id = "CX-096"
+shortcut = "Pair two designs by seed and tick, and the worlds match"
+case = "Two tyres on different paths over a patterned floor meet different friction at the same tick. A product coupled by tick and not by position reports a false regression or hides a true one"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Shared inputs are compiled at physical coordinates: one space-indexed field read at each robot's contact point (C-40)"
+rule_ids = ["C-40", "GATE-AUGUR-16"]
+defined_in = "C-40"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-40:tick_indexed_field"
+
+[[cx]]
+id = "CX-097"
+shortcut = "\"B never loses to A\" means B meets the mission"
+case = "In the same fixture neither design is guaranteed: A fails for z < 3/5 and B for z < 2/5, while the paired verdict of no loss holds on the whole interval"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The answer carries the paired verdict and each design's absolute verdict separately (C-40)"
+rule_ids = ["C-40", "GATE-AUGUR-16"]
+defined_in = "C-40"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = "SPEC-C-40:paired_verdict_only"
+
 [[cx]]
 id = "CX-098"
 shortcut = "Negate the infinitesimal transpose in free-body transport"

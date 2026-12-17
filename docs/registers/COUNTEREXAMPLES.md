@@ -23,6 +23,85 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-016 | §9 D-17 | GATE-GAUNT-09 | — | — | Assume a specialized method beats the generic one |
 | CX-017 | §9 D-18; §4 BET-08 | GATE-SPARK-08 | — | — | Decide a strict predicate in unguarded single precision |
 | CX-018 | §9 D-19 | — | — | — | Leave a model assumption in the prose around a claim |
+| CX-019 | C-01 | — | M1 | — | Compute mobility from the Grübler–Kutzbach count |
+| CX-020 | C-02 (numeric statement of the maps in §11.3) | GATE-MARROW-01, GATE-MARROW-04 | M0 | — | Move every spatial quantity with one adjoint, so that a wrench is moved by the twist map |
+| CX-021 | C-03 | — | — | — | Accept an inertia because it passes the positivity and triangle tests |
+| CX-022 | C-03 | — | — | — | Derive inertia from geometry by filling every enclosure solid |
+| CX-023 | C-04 | — | — | — | Take the lower three rows of the space Jacobian as the point Jacobian |
+| CX-024 | C-04 | — | — | — | Treat a limb's articulated inertia at its attachment port as positive definite and solve the limbs independently |
+| CX-025 | C-05 | — | M0 | — | Use the Cayley update as if it were the exponential at any step size |
+| CX-026 | C-06 | — | — | — | Approximate the friction cone by a pyramid |
+| CX-027 | C-07 | — | — | — | Read full bracket rank as reachability |
+| CX-028 | C-07 | — | — | — | Apply ideal rolling to a four-wheel fixed-axis (skid-steer) base |
+| CX-029 | C-07; §1.7 | — | — | — | Use a sibling routine as an oracle because it exists |
+| CX-030 | C-08 (formula in §11.6) | — | — | — | Write the curvature of the mechanical connection with +[𝔸ᵢ, 𝔸ⱼ] |
+| CX-031 | C-09 | — | — | — | Reduce by the mechanical symmetry group Γ_mech where the observation-preserving group Γ_obs is required |
+| CX-032 | C-09 | — | — | — | Treat angular velocity and torque as polar vectors under a mirror |
+| CX-033 | C-09 | — | — | — | Conclude that a task is infeasible because the search over symmetry-tied deterministic policies failed |
+| CX-034 | C-10 | — | — | — | Find a gait orbit inside Fix(K) and judge its stability there |
+| CX-035 | C-10; C-16 | — | — | — | Refuse simultaneous impacts, or impose an order on them |
+| CX-036 | C-12 | — | — | — | Summarize a port by its peak demand and add the peaks |
+| CX-037 | C-12; D-11 | — | — | — | Reuse a result after an edit because the sub-term's hash still matches |
+| CX-038 | C-13 | — | — | — | Score an estimator after fitting a scale |
+| CX-039 | C-14 | — | M0 | — | File a reassociation as a bit-exact rewrite |
+| CX-040 | C-15; §0.7 | — | M1 | — | Freeze a fixed-n decision rule without listing the verdicts it can return |
+| CX-041 | C-16 | — | — | — | Use the reset Jacobian as the derivative across an event |
+| CX-042 | C-16 | — | — | — | Transport a derivative across an event by a symmetry without checking that the relabeling commutes with the event |
+| CX-043 | C-16 | — | — | — | Return a derivative at a grazing event |
+| CX-044 | C-17 ≡ CX-010 | — | — | — | Certify the convex hull of two feasible designs |
+| CX-045 | C-17; C-19 | — | — | — | Accept one policy per world as evidence that one policy works for all worlds (∀w ∃π offered for ∃π ∀w) |
+| CX-046 | C-17; C-19 | — | — | — | Evaluate a strict requirement with a non-strict comparator, or by an infimum |
+| CX-047 | C-17 | — | — | — | Multiply stage pass rates to get the mission pass rate |
+| CX-048 | C-18 | — | — | — | Intersect per-world answers to obtain the joint answer |
+| CX-049 | C-18 | — | — | — | Keep an inclusion when the world set grows |
+| CX-050 | C-18 | — | — | — | Trust a cache key or a dependency record to mean the verdict still holds |
+| CX-051 | C-19 | — | — | — | Take pairwise compatibility as joint compatibility |
+| CX-052 | C-19 | — | — | — | Count repeated sensor reads as independent evidence |
+| CX-053 | C-19 | — | — | — | Expect more training to overcome a sensing limit |
+| CX-054 | C-19 | — | — | — | Specify sensor accuracy separately from actuator authority and the probing command |
+| CX-055 | C-20 | — | — | — | Read a full-rank local observability Gramian as distinguishability |
+| CX-056 | C-21 | — | — | — | Two designs whose geometric ratios match are dynamically similar, so a verdict moves between them |
+| CX-057 | C-21 | — | — | — | A physical constant may sit in a kernel as a pure number |
+| CX-058 | C-22 | — | — | — | Quotient a campaign by the mechanical symmetry group Γ_mech of the chassis |
+| CX-059 | C-22 | — | — | — | Designs that agree on some mission observables can be merged |
+| CX-060 | C-23 | — | — | — | A design-conditioned policy may read its tokens in file order |
+| CX-061 | C-24 | — | — | — | More equivariance is better: make the policy equivariant under all rotations |
+| CX-062 | C-25 | — | — | — | Audit a small share of worlds on the high tier and correct by inverse weights; the cheap prediction only has to be roughly right |
+| CX-063 | C-26 | — | — | — | Calibrate the conformal margin on the designs that were promoted, since those are the ones that ran both rungs |
+| CX-064 | C-26 | — | — | — | A dozen audit designs are enough for a 95% conformal margin |
+| CX-065 | C-27 | — | — | — | A defensive mixture proposal makes certifying the absence of failures cheaper |
+| CX-066 | C-27 | — | — | — | Forking a world at a splitting level multiplies the evidence |
+| CX-067 | C-28 | GATE-NEMESIS-03 | — | — | The shrunk failing world is the smallest one, and its size measures distance to failure |
+| CX-068 | C-28 | GATE-NEMESIS-01 | — | — | Any world in which the design fails is a counterexample |
+| CX-069 | C-29 | GATE-AUTOPSY-04 | — | — | A large Shapley value identifies a necessary cause |
+| CX-070 | C-29 | GATE-AUTOPSY-05 | — | — | An intervention that flips the outcome is a cause |
+| CX-071 | C-29 | GATE-AUTOPSY-02, GATE-AUTOPSY-06 | — | — | A design-parameter change can be tested by forking at a snapshot just before the failure |
+| CX-072 | C-30 | GATE-ARENA-03, GATE-CORTEX-10 | — | — | The robustness of a conjunction is the minimum of the raw margins |
+| CX-073 | C-30 | GATE-ARENA-03 | — | — | When an episode ends early, evaluate "always" over the samples that exist |
+| CX-074 | C-31 | GATE-SHIELD-02 | — | — | Project the action onto the barrier row, then clip to the actuator box |
+| CX-075 | C-31 | GATE-SHIELD-02 | — | — | For every disturbance there is a safe action, so the filter is safe |
+| CX-076 | C-31 | GATE-SHIELD-01 | — | — | An energy budget may leave out small sources |
+| CX-077 | C-32 | GATE-LEMMA-03 | — | — | The first moment of the load can be passed where the support torque is expected |
+| CX-078 | C-32 | GATE-AUGUR-02 | — | — | An inclusion proved for independently commanded foot forces holds for the same robot on a passive suspension |
+| CX-079 | C-32 | GATE-AUGUR-02 | — | — | Centre of mass inside the support polygon and total foot capacity above the weight means the stance is feasible |
+| CX-080 | C-32 | GATE-AUGUR-09 | — | — | A region certificate can be had by paving the whole design box |
+| CX-081 | C-33 | GATE-HAB-10 | — | — | Clearance can be tested with one scalar radius |
+| CX-082 | C-34 | GATE-AUGUR-17 | — | — | A linkage that closes at every target pose reaches them all |
+| CX-083 | C-34 | GATE-AUGUR-22 | — | — | Every tracked root passed the α-test, so the solution set is complete |
+| CX-084 | C-35 | GATE-FOUNDRY-03 | — | — | Rainflow counting can be run window by window |
+| CX-085 | C-35 | GATE-FOUNDRY-03 | — | — | Rare overload cycles can be dropped from a fatigue history |
+| CX-086 | C-36 | GATE-TRAC-01 | — | — | Momentum conservation is the test of a step for any system with a symmetry |
+| CX-087 | C-36 | GATE-KIN-01 | — | — | If the variational step conserves momentum, its implicit solve is right |
+| CX-088 | C-36 | GATE-TRAC-01 | — | — | Model every wheel as an ideal rolling constraint |
+| CX-089 | C-37 | GATE-TRAC-04 | — | — | Sliding friction and torsional friction are independent rows with their own coefficients |
+| CX-090 | C-38 | GATE-SINEW-02 | — | — | Heat entering the winding is a loss, and the node's temperature rise is stored energy |
+| CX-091 | C-38 | GATE-SINEW-08 | — | — | A passing second-law check shows the thermal model is right |
+| CX-092 | C-39 | GATE-AUGUR-11 | — | — | Any measurement of the mechanism will identify it; fit a richer curve |
+| CX-093 | C-39 | GATE-AUGUR-11 | — | — | A probe that separates the admitted mechanisms settles the design decision |
+| CX-094 | C-40 | GATE-AUGUR-16 | — | — | Dominance can be checked by enclosing each design's outcomes separately and comparing |
+| CX-095 | C-40 | GATE-AUGUR-16 | — | — | A product enclosure that covers each design's outcome set covers the joint outcomes |
+| CX-096 | C-40 | GATE-AUGUR-16 | — | — | Pair two designs by seed and tick, and the worlds match |
+| CX-097 | C-40 | GATE-AUGUR-16 | — | — | "B never loses to A" means B meets the mission |
 | CX-098 | §11.2 | GATE-MARROW-01, GATE-MARROW-04 | M1 | — | Negate the infinitesimal transpose in free-body transport |
 | CX-099 | §11.3 | GATE-MARROW-01 | M1 | — | Push a wrench through the twist matrix |
 | CX-100 | §11.4 | GATE-MARROW-01, GATE-MARROW-04 | M1 | — | Reflect angular velocity as a polar vector |
@@ -180,4 +259,4 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-506 | §40.1 | GATE-GAUNT-10 | M0 | — | The second reading at this exit simply replaces the first |
 | CX-507 | §40.1 | GATE-GAUNT-10 | M0 | — | A kill gate proposed late is simply added to the register |
 
-Summary: 174 counterexamples.
+Summary: 253 counterexamples.

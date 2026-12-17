@@ -35,6 +35,8 @@ mod construction_missions;
 mod construction_monitors;
 #[path = "support/construction_scaling.rs"]
 mod construction_scaling;
+#[path = "support/cx_constructions.rs"]
+pub mod cx_constructions;
 #[path = "support/cx_conventions.rs"]
 pub mod cx_conventions;
 #[path = "support/cx_doctrine.rs"]
@@ -63,6 +65,7 @@ fn main() -> ExitCode {
         .and_then(cx_doctrine::extend)
         .and_then(cx_conventions::extend)
         .and_then(cx_marrow::extend)
+        .and_then(cx_constructions::extend)
         .and_then(status_accounting::extend_g0_table)
         .and_then(register_known_answers::extend)
         .and_then(delivery_known_answers::extend_g0_table)

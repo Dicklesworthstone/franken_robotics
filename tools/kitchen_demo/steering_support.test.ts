@@ -4,6 +4,7 @@ import {arms, clipLength, clips, seeds} from './steering_results';
 import {bindings, schedule, verify, walk, type Trial} from './steering_walk';
 import {controller} from './steering_study';
 import {plans} from './steering_frames';
+import {pricedPlan} from './steering_backup';
 import {transport, type Soles} from './steering_support';
 
 const q = (yaw: number) => [Math.cos(yaw/2), 0, 0, Math.sin(yaw/2)];
@@ -89,6 +90,35 @@ test('match whole seed blocks, reuse paired weights and never select a checkpoin
   expect(() => plans(rows,-1)).toThrow('seed');
   rows.at(-1)!.model = 'switched';
   expect(() => plans(rows,0)).toThrow('curve');
+});
+
+test('charge the raw fallback once, retain an unaffordable cell and reuse the same dry comparisons', () => {
+  const data = arms.flatMap(arm => clips.map(n => ({
+    kind: 'point' as const, seed: seeds[0]!+60000, steps: n*clipLength, arm,
+    model: (arm==='paired'?'raw':arm)+n, passes: {ackermann: 0, 'diff-drive': 0}, cpu_us: n+100,
+    cost: {acquire_us:n, train_us:4, test_us:96, mirrored_examples:arm==='augment'?n*clipLength:0,
+      forward:0, backward:0, test_forward:0},
+  })));
+  const {cells,extra} = pricedPlan(data,0);
+  expect(cells).toHaveLength(48);
+  expect(extra).toHaveLength(32);
+  expect(new Set(extra.map(t => JSON.stringify(t))).size).toBe(32);
+  for (const c of cells) {
+    expect(c.raw.steps).toBe(c.stage);
+    expect(c.augment.steps).toBe(c.stage);
+    if (c.charge === 'validate') {
+      expect(c.chosen).toBeNull();
+      expect(c.used).toBeNull();
+    } else {
+      expect(c.chosen?.steps).toBe(c.charge==='primary' ? c.stage : c.stage/2);
+      expect(c.chosen?.raw).toBe('raw'+c.chosen!.steps/clipLength);
+      expect(c.used!).toBeLessThanOrEqual(c.cap);
+      if (c.charge==='train' && c.stage===96) expect(c.used).toBe(c.cap);
+    }
+  }
+  data[0]!.cost.acquire_us++;
+  data[0]!.cost.test_us--;
+  expect(() => pricedPlan(data,0)).toThrow('inconsistent source costs');
 });
 
 test('the real walkers consume the rotation, cold replay and refuse a changed request even after rehash', async () => {

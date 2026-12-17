@@ -622,7 +622,8 @@ for (const slip of [false, true]) test(slip
   const id = "optimus-01", dt = 1 / 30, yaw = Math.PI / 2;
   for (const job of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(job);
   batch.assignments.set(id, {id: "board", worker: id, phase: "collect", progress: 0, station: "sink"});
-  controller.useWorldPhysics(new WorldFleet(bindings, worldRobotModels(), fixtures, {floorZones: parseFloorZones("shift")}));
+  const world = new WorldFleet(bindings, worldRobotModels(), fixtures, {floorZones: parseFloorZones("shift")});
+  controller.useWorldPhysics(world);
   controller.armPosture = worker => cadFleet.workArmAngles(worker);
   cell.start(batch.mode, batch.menu, batch);
   for (const peer of [...controller.robots]) if (peer.id !== id) controller.removeRobot(peer.id);
@@ -648,6 +649,11 @@ for (const slip of [false, true]) test(slip
       cell.afterStep(packet);
       const assignment = cell.snapshot()?.assignments.find(a => a.worker === id && a.id === "board");
       if (!assignment) throw new Error("The pickup must stay with Optimus throughout entry");
+      const hit = world.read(id)?.bumper;
+      if (!hit) throw new Error(`Missing board approach bumper at tick ${packet.tick}`);
+      if (hit.with === "static" && bumperContact(hit.forceN, hit.with)) {
+        throw new Error(`Board pickup fixture strike at tick ${packet.tick}: ${JSON.stringify(hit)}`);
+      }
       if (tick === 0) {
         expect(assignment.approachStage).toBe(0);
         expect(assignment.gripErrorM).toBeGreaterThan(.5);

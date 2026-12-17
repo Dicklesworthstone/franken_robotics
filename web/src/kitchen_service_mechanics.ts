@@ -551,6 +551,8 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     batch.lots.produce.at === "cooler" && !batch.lots.produce.holder);
   const coolerOpening = collectingHumanProduce ? contacts.applianceDoors().cooler : null;
   const clearsCooler = coolerOpening !== null && coolerOpening > 0 && contacts.canCollect("cooler", produce);
+  const boardReach = checkBoard && !sinkSource && [...batch.assignments.values()].find(
+    a => a.id === "board" && a.phase === "collect" && a.station === "sink" && cadFleet.visuals.has(a.worker));
   const wash = checkRinse && [...batch.assignments.values()].find(a=>a.id==="wash");
   const priorWash = wash ? wash.progress : 0;
   const robotWashing = wash && cadFleet.visuals.has(wash.worker);
@@ -573,7 +575,9 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       assert(cook && cook.preset === (worker === "chef-line" ? "p95" : prepPreset ?? "p50"));
       boardTrip.cook = {preset: cook.preset, torsoTicks: 0, minTorsoGapM: Infinity};
     } else {
-      assert(packet.robots.some(r => r.id === worker && r.archetype_id === "optimus"));
+      assert(packet.robots.some(r => r.id === worker && r.archetype_id === "optimus"),
+        `Expected Optimus to pick up the washed tray, got ${worker} after tick ${packet.tick}: ` +
+        JSON.stringify({digest: digest?.hex(), falls: recorder?.falls, byRobot: safety.byRobot}));
     }
     assert(contacts.world.restingSupport("produce", null, "fx_" + stations.sink.fixture.replaceAll("-", "_"), .002, .88));
     boardTrip.worker = worker;
@@ -779,13 +783,17 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
         !contacts.world.gapsBetween({agent:emptyReturn.worker}, {agent:"produce"}, .012).length);
     }
   }
-  if (washed.worker && !washed.returned && cadFleet.visuals.has(washed.worker)) {
-    // The grip sweep checks the commanded hand. The world motors can
-    // lag it and strike the steel between two delayed pose readings.
-    const hit = worldFleet?.read(washed.worker)?.bumper;
+  // Check the actual motors through withdrawal and the following empty
+  // reach. An arm falling back to gait can hit steel between pose readings.
+  const rinsing = washed.worker && !washed.returned && cadFleet.visuals.has(washed.worker);
+  const sinkWorker = rinsing ? washed.worker : boardReach && boardReach.worker;
+  if (sinkWorker && worldFleet) {
+    const hit = worldFleet.read(sinkWorker)?.bumper;
     if (hit?.with === "static" && bumperContact(hit.forceN, hit.with)) {
-      assert.fail(`Rinse fixture strike at tick ${packet.tick}, ${washed.worker}: ${JSON.stringify(hit)}`);
+      assert.fail(`${rinsing ? "Rinse" : "Board pickup"} fixture strike at tick ${packet.tick}, ${sinkWorker}: ${JSON.stringify(hit)}`);
     }
+  }
+  if (rinsing) {
     // The articulated base can move a hand after a rejected arm proposal.
     // Check the accepted pose through approach, pressure and withdrawal.
     const hand = {agent: washed.worker};

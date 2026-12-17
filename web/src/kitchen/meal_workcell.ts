@@ -4221,14 +4221,29 @@ export class MealWorkcell {
       const undocked = (a?.id === "wash" || retrieve || atShelf || alignPickup) &&
         !this.options.controller.isTaskDocked(r.id);
       if (undocked) {
+        const step = this.handStages.get(r.id)?.step;
         // Raising the empty arm can shift the planted pelvis a few mm.
-        // Hold the open arm at its last accepted angles on the aisle side
-        // while the feet settle. Dropping it to gait repeats the weight
-        // shift on each attempt. Withdraw normally once over the tray.
+        // Keep the open arm raised while the feet settle, including
+        // the descent to the free end of the bar. Returning to gait
+        // here swings the little and ring fingers through the sink lip.
+        // Once sliding onto the bar, use the normal grip recovery.
         if (retrieve && a?.id === "board" && r.joints.world_root && !r.payload &&
             this.produceExit?.worker === r.id && this.produceExit.retreat && !this.batch!.lots.produce.holder &&
             atWork && separation < 3 * sinkStanceToleranceM && vis?.workGrip?.active() &&
-            (this.handStages.get(r.id)?.step ?? Infinity) < 3) continue;
+            step !== undefined && step < 5) {
+          // A replant can lower the pelvis by 100 mm. Above the lip,
+          // recover height only. Stop at the bar's height so the thumb
+          // stays below the sprayer. Wait for the dock to advance or close.
+          if (step >= 2 && cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
+            const rise = this.target(a).y - this.at.y;
+            if (rise > 0) {
+              this.at.y += Math.min(rise, .24 * this.stepSeconds);
+              cad.setWorkTarget(r.id, this.at, step === 4 ? .036 : .055, this.stepSeconds,
+                cad.saveWorkGrip(r.id)?.waistPitch, { precision: "approach" });
+            }
+          }
+          continue;
+        }
         requested = null;
       }
       if (

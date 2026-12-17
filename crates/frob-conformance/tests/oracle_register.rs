@@ -673,3 +673,83 @@ fn synthetic_fixture_refused_in_oracle_dir() {
         "expected fixture-header-missing on untagged tether/exit_table.toml, got: {errs2:?}"
     );
 }
+
+#[test]
+fn register_control_edits_validate_identity_and_refuse_unknown_or_counterfeit() {
+    let root = workspace_root();
+    let reg = OracleRegister::load(&root).expect("load real oracles.toml");
+    let valid_rel = "crates/frob-conformance/fixtures/register_controls/pass-with-no-control.edit";
+    let valid_txt = fs::read_to_string(root.join(valid_rel)).expect("read tracked .edit fixture");
+
+    // 1. A registered N40-CX .edit file with valid schema passes `scan_and_verify_fixtures`.
+    let ws_ok = scratch_dir("rc-edit-valid");
+    let ok_dst = ws_ok.join(valid_rel);
+    fs::create_dir_all(ok_dst.parent().unwrap()).expect("mkdir register_controls");
+    fs::write(&ok_dst, &valid_txt).expect("write valid edit");
+    let ok_fixtures = scan_and_verify_fixtures(&ws_ok, &reg)
+        .expect("registered N40-CX .edit fixture must pass oracle fixture scan");
+    assert!(
+        ok_fixtures.is_empty(),
+        "synthetic .edit file must not be admitted as an oracle fixture"
+    );
+
+    // 2. An unknown file in `fixtures/register_controls/` with the same schema is refused.
+    let ws_unknown = scratch_dir("rc-edit-unknown");
+    let unknown_rel = "crates/frob-conformance/fixtures/register_controls/unregistered-plant.edit";
+    let unknown_dst = ws_unknown.join(unknown_rel);
+    fs::create_dir_all(unknown_dst.parent().unwrap()).expect("mkdir register_controls");
+    let unknown_txt = valid_txt.replace(
+        "plant = \"pass-with-no-control\"",
+        "plant = \"unregistered-plant\"",
+    );
+    fs::write(&unknown_dst, &unknown_txt).expect("write unknown edit");
+    let errs_unknown = scan_and_verify_fixtures(&ws_unknown, &reg)
+        .expect_err("unregistered file under fixtures/register_controls/ must fail");
+    assert!(
+        errs_unknown
+            .iter()
+            .any(|e| e.kind == OracleErrorKind::FixtureHeaderMissing && e.subject == unknown_rel),
+        "expected fixture-header-missing on unregistered .edit, got: {errs_unknown:?}"
+    );
+
+    // 3. Counterfeit oracle headers (`kind = "oracle"` or `oracle = "..."`), stripped `# synthetic`,
+    //    or mismatched `plant` on a tracked path are refused.
+    let cases = [
+        (
+            "counterfeit-kind",
+            format!("{valid_txt}\nkind = \"oracle\"\n"),
+        ),
+        (
+            "counterfeit-oracle",
+            format!("{valid_txt}\noracle = \"mujoco-c-f64\"\n"),
+        ),
+        (
+            "missing-synthetic",
+            valid_txt.replacen("# synthetic\n", "", 1),
+        ),
+        (
+            "wrong-schema",
+            valid_txt.replace("frob.register-control.edit/1", "frob.fake/1"),
+        ),
+        (
+            "mismatched-plant",
+            valid_txt.replace(
+                "plant = \"pass-with-no-control\"",
+                "plant = \"other-plant\"",
+            ),
+        ),
+    ];
+    for (label, tampered) in cases {
+        let ws_bad = scratch_dir(&format!("rc-edit-{label}"));
+        let bad_dst = ws_bad.join(valid_rel);
+        fs::create_dir_all(bad_dst.parent().unwrap()).expect("mkdir register_controls");
+        fs::write(&bad_dst, tampered).expect("write tampered edit");
+        let errs = scan_and_verify_fixtures(&ws_bad, &reg).expect_err(&format!(
+            "tampered .edit ({label}) must fail oracle fixture scan"
+        ));
+        assert!(
+            errs.iter().any(|e| e.subject == valid_rel),
+            "expected error naming {valid_rel} for `{label}`, got: {errs:?}"
+        );
+    }
+}

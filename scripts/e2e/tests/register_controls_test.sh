@@ -228,5 +228,56 @@ for name in fn_names:
     assert not rc_fn.search(name.lower()), f"provisional RC tag leaked into fn `{name}`"
 PY
 
+# 8. Verify oracle fixture allowlist matches all 70 tracked .edit files and all 34 closed
+#    catching tests exist as real non-ignored #[test] functions outside register_controls.rs.
+check "oracle_allowlist_and_bound_catching_tests" python3 -B - \
+  "${REPO_ROOT}" "${FX_DIR}" "${TEST_RS}" "${REPO_ROOT}/crates/frob-conformance/src/oracles.rs" <<'PY'
+import pathlib, re, sys
+
+root = pathlib.Path(sys.argv[1])
+fx_dir = pathlib.Path(sys.argv[2])
+test_rs = pathlib.Path(sys.argv[3]).read_text(encoding="utf-8")
+oracles_rs = pathlib.Path(sys.argv[4]).read_text(encoding="utf-8")
+
+# 1. Exact 70-for-70 match between fixtures/register_controls/*.edit and REGISTERED_REGISTER_CONTROL_EDITS
+m = re.search(r"const REGISTERED_REGISTER_CONTROL_EDITS:\s*&\[&str\]\s*=\s*&\[(.*?)\];", oracles_rs, re.S)
+assert m, "REGISTERED_REGISTER_CONTROL_EDITS missing in src/oracles.rs"
+listed = set(re.findall(r'"(crates/frob-conformance/fixtures/register_controls/[^"]+\.edit)"', m.group(1)))
+disk = {f"crates/frob-conformance/fixtures/register_controls/{p.name}" for p in fx_dir.glob("*.edit")}
+assert len(listed) == 70 and listed == disk, f"oracle allowlist mismatch: listed={len(listed)} disk={len(disk)} diff={listed ^ disk}"
+
+# 2. All closed catching tests exist as real non-ignored #[test] fns outside register_controls.rs
+specs = re.findall(
+    r'cx_id:\s*"(CX-\d+)".*?catching_test:\s*"([^"]+)".*?catching_bead_closed:\s*(true|false)',
+    test_rs, re.S,
+)
+closed = [(cx, fn) for cx, fn, cl in specs if cl == "true"]
+assert len(closed) == 34, f"expected 34 closed specs, found {len(closed)}"
+
+found_tests = set()
+for crate in ("frob-conformance", "xtask", "frob-core"):
+    for sub in ("src", "tests"):
+        base = root / "crates" / crate / sub
+        if not base.is_dir():
+            continue
+        for rs in sorted(base.rglob("*.rs")):
+            rel = rs.relative_to(root).as_posix()
+            if rel == "crates/frob-conformance/tests/register_controls.rs":
+                continue
+            lines = rs.read_text(encoding="utf-8").splitlines()
+            for idx, line in enumerate(lines):
+                fm = re.match(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)\s*\(", line)
+                if not fm:
+                    continue
+                ctx = lines[max(0, idx - 6):idx + 1]
+                has_test = any(re.match(r"^\s*#\[test\]", l) for l in ctx)
+                has_ignore = any(re.match(r"^\s*#\[ignore\b", l) for l in ctx)
+                if has_test and not has_ignore:
+                    found_tests.add(fm.group(1))
+
+missing = [(cx, fn) for cx, fn in closed if fn not in found_tests]
+assert not missing, f"closed N40-CX catching tests missing non-ignored #[test]: {missing}"
+PY
+
 printf '\nregister_controls_test: %d passed, %d failed\n' "${PASS}" "${FAIL}"
 test "${FAIL}" -eq 0

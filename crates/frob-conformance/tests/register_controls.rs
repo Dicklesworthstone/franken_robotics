@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -76,6 +77,7 @@ use frob_core::testkit::registry::{
 };
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
+static LIVE_WORKSPACE_TEST_FNS: OnceLock<BTreeSet<String>> = OnceLock::new();
 
 const N40_CX_FIRST: u64 = 438;
 const N40_CX_LAST: u64 = 507;
@@ -205,7 +207,7 @@ const REGISTER_CONTROLS_TABLE: &[RegisterControlSpec] = &[
         slug: "RC-10",
         plant: "trigger-lowered-after-receipt",
         catching_beads: &["N40-03"],
-        catching_test: "validate_kill_register",
+        catching_test: "amendment_after_measurement_refused",
         operation: "kill_amendment_after_receipt",
         expected_reason: "amended-after-measurement",
         catching_bead_closed: true,
@@ -305,7 +307,7 @@ const REGISTER_CONTROLS_TABLE: &[RegisterControlSpec] = &[
         slug: "RC-20",
         plant: "threshold-cites-weeks",
         catching_beads: &["N40-06"],
-        catching_test: "threshold_cites_weeks",
+        catching_test: "estimate_not_cited_by_gate",
         operation: "gate_threshold_cites_weeks",
         expected_reason: "threshold-cites-weeks",
         catching_bead_closed: true,
@@ -445,7 +447,7 @@ const REGISTER_CONTROLS_TABLE: &[RegisterControlSpec] = &[
         slug: "RC-34",
         plant: "brief-from-abridged-index",
         catching_beads: &["N40-10"],
-        catching_test: "check_no_truncated_brief",
+        catching_test: "no_truncated_brief",
         operation: "truncate_late_gate_brief",
         expected_reason: "truncated-brief",
         catching_bead_closed: true,
@@ -455,7 +457,7 @@ const REGISTER_CONTROLS_TABLE: &[RegisterControlSpec] = &[
         slug: "RC-35",
         plant: "expodomain-wrong-owner",
         catching_beads: &["N40-10"],
-        catching_test: "check_name_collisions",
+        catching_test: "name_collisions",
         operation: "expodomain_sensorium_owner",
         expected_reason: "kill-name-collision",
         catching_bead_closed: true,
@@ -1978,12 +1980,351 @@ status = \"not-run\"
     }
 }
 
+fn strip_rust_comments_and_strings(src: &str) -> String {
+    let chars: Vec<char> = src.chars().collect();
+    let n = chars.len();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0usize;
+    let mut prev_ident = false;
+
+    while i < n {
+        let ch = chars[i];
+        // Line comment: `// ...`
+        if ch == '/' && i + 1 < n && chars[i + 1] == '/' {
+            i += 2;
+            while i < n && chars[i] != '\n' {
+                i += 1;
+            }
+            prev_ident = false;
+            continue;
+        }
+        // Nested block comment: `/* ... */`
+        if ch == '/' && i + 1 < n && chars[i + 1] == '*' {
+            let mut depth = 1usize;
+            i += 2;
+            while i < n && depth > 0 {
+                if chars[i] == '/' && i + 1 < n && chars[i + 1] == '*' {
+                    depth += 1;
+                    i += 2;
+                } else if chars[i] == '*' && i + 1 < n && chars[i + 1] == '/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    if chars[i] == '\n' {
+                        out.push('\n');
+                    } else {
+                        out.push(' ');
+                    }
+                    i += 1;
+                }
+            }
+            prev_ident = false;
+            continue;
+        }
+        // Raw string literal: `r"..."`, `r#"..."#`, `br#"..."#`, `cr#"..."#`
+        if !prev_ident {
+            let r_pos = if ch == 'r' {
+                Some(i)
+            } else if matches!(ch, 'b' | 'c') && i + 1 < n && chars[i + 1] == 'r' {
+                Some(i + 1)
+            } else {
+                None
+            };
+            if let Some(rp) = r_pos {
+                let mut k = rp + 1;
+                while k < n && chars[k] == '#' {
+                    k += 1;
+                }
+                if k < n && chars[k] == '"' {
+                    let hashes = k - (rp + 1);
+                    out.push(' ');
+                    i = k + 1;
+                    while i < n {
+                        if chars[i] == '"' {
+                            let mut end_h = 0usize;
+                            while end_h < hashes && i + 1 + end_h < n && chars[i + 1 + end_h] == '#'
+                            {
+                                end_h += 1;
+                            }
+                            if end_h == hashes {
+                                i += 1 + hashes;
+                                break;
+                            }
+                        }
+                        if chars[i] == '\n' {
+                            out.push('\n');
+                        } else {
+                            out.push(' ');
+                        }
+                        i += 1;
+                    }
+                    prev_ident = false;
+                    continue;
+                }
+            }
+        }
+        // Normal string literal: `"..."`
+        if ch == '"' {
+            out.push('"');
+            i += 1;
+            while i < n {
+                if chars[i] == '\\' && i + 1 < n {
+                    if chars[i + 1] == '\n' {
+                        out.push('\n');
+                    } else {
+                        out.push(' ');
+                    }
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == '"' {
+                    out.push('"');
+                    i += 1;
+                    break;
+                }
+                if chars[i] == '\n' {
+                    out.push('\n');
+                } else {
+                    out.push(' ');
+                }
+                i += 1;
+            }
+            prev_ident = false;
+            continue;
+        }
+        // Character literal: `'x'` or `'\x'` (distinguished from lifetime `'a`)
+        if ch == '\'' {
+            if i + 3 < n && chars[i + 1] == '\\' && chars[i + 3] == '\'' {
+                out.push_str("    ");
+                i += 4;
+                prev_ident = false;
+                continue;
+            }
+            if i + 2 < n && chars[i + 1] != '\'' && chars[i + 1] != '\n' && chars[i + 2] == '\'' {
+                out.push_str("   ");
+                i += 3;
+                prev_ident = false;
+                continue;
+            }
+        }
+        out.push(ch);
+        prev_ident = ch.is_ascii_alphanumeric() || ch == '_';
+        i += 1;
+    }
+    out
+}
+
+fn parse_fn_name_after_attrs(rest: &str) -> Option<String> {
+    let mut s = rest.trim_start();
+    loop {
+        if let Some(after) = s.strip_prefix("pub") {
+            let next = after.chars().next();
+            if next.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return None;
+            }
+            let after_ws = after.trim_start();
+            if let Some(in_paren) = after_ws.strip_prefix('(') {
+                let close = in_paren.find(')')?;
+                s = in_paren[close + 1..].trim_start();
+            } else {
+                s = after_ws;
+            }
+            continue;
+        }
+        let mut advanced = false;
+        for kw in ["default", "const", "async", "unsafe", "extern"] {
+            if let Some(after) = s.strip_prefix(kw) {
+                let next = after.chars().next();
+                if next.is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_') {
+                    let mut next_s = after.trim_start();
+                    if kw == "extern" && next_s.starts_with('"') {
+                        let end_q = next_s[1..].find('"')?;
+                        next_s = next_s[2 + end_q..].trim_start();
+                    }
+                    s = next_s;
+                    advanced = true;
+                    break;
+                }
+            }
+        }
+        if !advanced {
+            break;
+        }
+    }
+    let after_fn = s.strip_prefix("fn")?;
+    let next = after_fn.chars().next()?;
+    if !next.is_whitespace() {
+        return None;
+    }
+    let ident_start = after_fn.trim_start();
+    let ident_len = ident_start
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        .count();
+    if ident_len == 0 {
+        return None;
+    }
+    let ident = &ident_start[..ident_len];
+    let after_ident = ident_start[ident_len..].trim_start();
+    if after_ident.starts_with('(') || after_ident.starts_with('<') {
+        Some(ident.to_owned())
+    } else {
+        None
+    }
+}
+
+fn collect_test_fns_in_source(src: &str, out: &mut BTreeSet<String>) {
+    let cleaned = strip_rust_comments_and_strings(src);
+    let bytes = cleaned.as_bytes();
+    let n = bytes.len();
+    let mut pos = 0usize;
+    let mut saw_test = false;
+    let mut saw_ignore = false;
+
+    while pos < n {
+        while pos < n && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos >= n {
+            break;
+        }
+        let rest = &cleaned[pos..];
+        if rest.starts_with("#[") {
+            let mut i = pos + 2;
+            let mut depth = 1usize;
+            while i < n && depth > 0 {
+                match bytes[i] {
+                    b'[' => depth += 1,
+                    b']' => depth -= 1,
+                    _ => {}
+                }
+                i += 1;
+            }
+            if depth == 0 {
+                let inner = &cleaned[pos + 2..i - 1];
+                let compact: String = inner.chars().filter(|c| !c.is_whitespace()).collect();
+                if compact == "test" || compact.ends_with("::test") {
+                    saw_test = true;
+                } else if compact == "ignore"
+                    || compact.starts_with("ignore=")
+                    || compact.starts_with("ignore(")
+                {
+                    saw_ignore = true;
+                }
+            }
+            pos = i;
+            continue;
+        }
+        if rest.starts_with("#![") {
+            let mut i = pos + 3;
+            let mut depth = 1usize;
+            while i < n && depth > 0 {
+                match bytes[i] {
+                    b'[' => depth += 1,
+                    b']' => depth -= 1,
+                    _ => {}
+                }
+                i += 1;
+            }
+            saw_test = false;
+            saw_ignore = false;
+            pos = i;
+            continue;
+        }
+        if saw_test || saw_ignore {
+            if saw_test
+                && !saw_ignore
+                && let Some(fn_name) = parse_fn_name_after_attrs(rest)
+            {
+                out.insert(fn_name);
+            }
+            saw_test = false;
+            saw_ignore = false;
+        }
+        let Some(first_ch) = rest.chars().next() else {
+            break;
+        };
+        let step = first_ch.len_utf8();
+        match rest[step..].find('#') {
+            Some(rel) => pos += step + rel,
+            None => break,
+        }
+    }
+}
+
+fn walk_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            walk_rs_files(&p, out);
+        } else if p.extension().and_then(|s| s.to_str()) == Some("rs") {
+            out.push(p);
+        }
+    }
+}
+
+/// Discover all non-ignored `#[test]` functions across the workspace's conformance, core, and
+/// xtask crates under `ws`, excluding `crates/frob-conformance/tests/register_controls.rs` so
+/// this harness can never satisfy a bound catching test from itself (`N40-CX` binding rule 4).
+fn discover_workspace_test_fns(ws: &Path) -> BTreeSet<String> {
+    let mut files = Vec::new();
+    for crate_name in ["frob-conformance", "xtask", "frob-core"] {
+        for sub in ["src", "tests"] {
+            let dir = ws.join("crates").join(crate_name).join(sub);
+            if dir.is_dir() {
+                walk_rs_files(&dir, &mut files);
+            }
+        }
+    }
+    let self_rel = "crates/frob-conformance/tests/register_controls.rs";
+    let mut out = BTreeSet::new();
+    for abs in files {
+        let rel = abs
+            .strip_prefix(ws)
+            .unwrap_or(&abs)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel == self_rel {
+            continue;
+        }
+        if let Ok(src) = fs::read_to_string(&abs) {
+            collect_test_fns_in_source(&src, &mut out);
+        }
+    }
+    out
+}
+
+fn workspace_test_fns_for(ws: &Path) -> BTreeSet<String> {
+    let live = real_workspace_root();
+    if ws == live {
+        LIVE_WORKSPACE_TEST_FNS
+            .get_or_init(|| discover_workspace_test_fns(&live))
+            .clone()
+    } else {
+        discover_workspace_test_fns(ws)
+    }
+}
+
 fn evaluate_row(
     ws: &Path,
     cxs: &Counterexamples,
     spec: &RegisterControlSpec,
     milestone: &str,
     inert_override: bool,
+) -> RowOutcome {
+    let present_tests = workspace_test_fns_for(ws);
+    evaluate_row_with_tests(ws, cxs, spec, milestone, inert_override, &present_tests)
+}
+
+fn evaluate_row_with_tests(
+    ws: &Path,
+    cxs: &Counterexamples,
+    spec: &RegisterControlSpec,
+    milestone: &str,
+    inert_override: bool,
+    present_tests: &BTreeSet<String>,
 ) -> RowOutcome {
     let row = cxs
         .get(spec.cx_id)
@@ -2012,6 +2353,17 @@ fn evaluate_row(
         return RowOutcome::Stale {
             beads: spec.catching_beads.to_vec(),
             due,
+        };
+    }
+    if !present_tests.contains(spec.catching_test) {
+        return RowOutcome::NotCaught {
+            detail: format!(
+                "missing-bound-test: {} ({}) bound #[test] `fn {}` absent from workspace ({})",
+                spec.cx_id,
+                spec.slug,
+                spec.catching_test,
+                spec.catching_beads.join(",")
+            ),
         };
     }
 
@@ -2105,9 +2457,10 @@ fn register_controls_bite() {
     let mut caught = 0usize;
     let mut pending = 0usize;
     let mut stale = 0usize;
+    let present_tests = workspace_test_fns_for(&ws);
 
     for spec in REGISTER_CONTROLS_TABLE {
-        match evaluate_row(&ws, &cxs, spec, &ms, false) {
+        match evaluate_row_with_tests(&ws, &cxs, spec, &ms, false, &present_tests) {
             RowOutcome::Caught { observed_reason } => {
                 assert_eq!(observed_reason, spec.expected_reason);
                 caught += 1;
@@ -2138,7 +2491,7 @@ fn register_controls_bite() {
 
     // Negative self-control: an inert plant (edit script changing zero bytes) MUST be reported
     // not caught and fail the binding check.
-    let inert = evaluate_row(&ws, &cxs, spec_by_cx("CX-438"), &ms, true);
+    let inert = evaluate_row_with_tests(&ws, &cxs, spec_by_cx("CX-438"), &ms, true, &present_tests);
     assert!(
         matches!(inert, RowOutcome::NotCaught { .. }),
         "inert plant MUST fail binding check as NotCaught, got: {inert:?}"
@@ -2478,23 +2831,134 @@ fn due_counts() {
         );
     }
 
-    // Planted due-check test: a closed catching bead with no catching test FAILS at M0,
-    // while the same row with `due = "M1"` is `pending` at M0.
-    let check_bound = |due: &str, at: &str, closed: bool, has_test: bool| -> &'static str {
-        if milestone_ord(due) > milestone_ord(at) {
-            "pending"
-        } else if !closed {
-            "stale"
-        } else if has_test {
-            "caught"
-        } else {
-            "missing-bound-test"
-        }
+    // Real binding-rule-4 due/pending check via `evaluate_row`:
+    // Stage a scratch workspace containing the real `crates/frob-conformance/tests/register.rs`,
+    // counterexamples, and edit fixture for CX-438 (`pass_refused_without_control`).
+    let tmp_bind = scratch_dir("binding_rule_4_missing_test");
+    let copy_file = |rel: &str| {
+        let dst = tmp_bind.join(rel);
+        fs::create_dir_all(dst.parent().expect("parent")).expect("mkdir scratch parent");
+        fs::copy(ws.join(rel), &dst).unwrap_or_else(|e| panic!("copy `{rel}`: {e}"));
     };
-    assert_eq!(check_bound("M0", "M0", true, false), "missing-bound-test");
-    assert_eq!(check_bound("M1", "M0", true, false), "pending");
-    assert_eq!(check_bound("M0", "M0", true, true), "caught");
-    assert_eq!(check_bound("M0", "M0", false, false), "stale");
+    copy_file(GATES_PATH);
+    copy_file(COUNTEREXAMPLES_PATH);
+    copy_file("crates/frob-conformance/fixtures/register_controls/pass-with-no-control.edit");
+    copy_file("crates/frob-conformance/tests/register.rs");
+
+    let spec_438 = spec_by_cx("CX-438");
+    let (cxs_scratch, _) = Counterexamples::load(&tmp_bind).expect("load scratch counterexamples");
+
+    // 1. Clean scratch workspace with real `#[test] fn pass_refused_without_control` passes.
+    assert_eq!(
+        evaluate_row(&tmp_bind, &cxs_scratch, spec_438, "M0", false),
+        RowOutcome::Caught {
+            observed_reason: "pass-without-control".to_owned(),
+        },
+        "clean CX-438 with bound #[test] pass_refused_without_control must be Caught at M0"
+    );
+
+    // 2. Remove `fn pass_refused_without_control` from `tests/register.rs` while retaining the
+    //    live validator: `evaluate_row` MUST fail with `missing-bound-test` at M0.
+    let reg_test_path = tmp_bind.join("crates/frob-conformance/tests/register.rs");
+    let reg_src = fs::read_to_string(&reg_test_path).expect("read scratch register.rs");
+    assert!(
+        reg_src.contains("fn pass_refused_without_control()"),
+        "expected fn pass_refused_without_control in tests/register.rs"
+    );
+    let removed_src = reg_src.replacen(
+        "fn pass_refused_without_control()",
+        "fn removed_for_binding_check()",
+        1,
+    );
+    fs::write(&reg_test_path, &removed_src).expect("write register.rs with test removed");
+    match evaluate_row(&tmp_bind, &cxs_scratch, spec_438, "M0", false) {
+        RowOutcome::NotCaught { detail } => {
+            assert!(
+                detail.contains("missing-bound-test")
+                    && detail.contains("CX-438")
+                    && detail.contains("pass_refused_without_control"),
+                "expected missing-bound-test naming CX-438 and pass_refused_without_control, got: {detail}"
+            );
+        }
+        other => panic!(
+            "removing fn pass_refused_without_control while retaining validator MUST fail as NotCaught at M0, got: {other:?}"
+        ),
+    }
+
+    // 3. Marking `pass_refused_without_control` as `#[ignore]` or commenting out `#[test]`
+    //    must ALSO fail `evaluate_row` at M0.
+    let ignored_src = reg_src.replacen(
+        "#[test]\nfn pass_refused_without_control()",
+        "#[test]\n#[ignore = \"disabled\"]\nfn pass_refused_without_control()",
+        1,
+    );
+    assert_ne!(
+        ignored_src, reg_src,
+        "expected #[test]\\nfn pass_refused_without_control()"
+    );
+    fs::write(&reg_test_path, &ignored_src).expect("write register.rs with ignored test");
+    assert!(
+        matches!(
+            evaluate_row(&tmp_bind, &cxs_scratch, spec_438, "M0", false),
+            RowOutcome::NotCaught { ref detail } if detail.contains("missing-bound-test")
+        ),
+        "#[ignore] bound catching test MUST fail as missing-bound-test at M0"
+    );
+    let commented_src = reg_src.replacen(
+        "#[test]\nfn pass_refused_without_control()",
+        "// #[test]\nfn pass_refused_without_control()",
+        1,
+    );
+    fs::write(&reg_test_path, &commented_src).expect("write register.rs with commented #[test]");
+    assert!(
+        matches!(
+            evaluate_row(&tmp_bind, &cxs_scratch, spec_438, "M0", false),
+            RowOutcome::NotCaught { ref detail } if detail.contains("missing-bound-test")
+        ),
+        "commented-out #[test] MUST fail as missing-bound-test at M0"
+    );
+
+    // 4. With `pass_refused_without_control` still removed, mutating CX-438 `due` to `M1` makes
+    //    the exact same `evaluate_row` path return `Pending` at M0.
+    fs::write(&reg_test_path, &removed_src).expect("restore removed register.rs");
+    let mut rows_m1 = cxs_scratch.all().to_vec();
+    rows_m1
+        .iter_mut()
+        .find(|r| r.id == "CX-438")
+        .expect("CX-438")
+        .due = Some("M1".to_owned());
+    fs::write(
+        tmp_bind.join(COUNTEREXAMPLES_PATH),
+        serialize_counterexamples_file(&rows_m1),
+    )
+    .expect("write M1 counterexamples");
+    let edit_path = tmp_bind
+        .join("crates/frob-conformance/fixtures/register_controls/pass-with-no-control.edit");
+    let edit_m1 = fs::read_to_string(&edit_path).expect("read edit").replacen(
+        "due = \"M0\"",
+        "due = \"M1\"",
+        1,
+    );
+    fs::write(&edit_path, edit_m1).expect("write M1 edit");
+    let (cxs_m1, _) = Counterexamples::load(&tmp_bind).expect("reload M1 counterexamples");
+    assert_eq!(
+        evaluate_row(&tmp_bind, &cxs_m1, spec_438, "M0", false),
+        RowOutcome::Pending {
+            beads: vec!["N40-01"],
+            due: "M1".to_owned(),
+        },
+        "missing bound test with due = M1 MUST be Pending at M0"
+    );
+
+    // 5. An open M0 catching bead (CX-452, N40-05) returns Stale at M0 on the real path.
+    assert_eq!(
+        evaluate_row(&ws, &cxs, spec_by_cx("CX-452"), "M0", false),
+        RowOutcome::Stale {
+            beads: vec!["N40-05"],
+            due: "M0".to_owned(),
+        },
+        "open M0 catching bead CX-452 must return Stale at M0"
+    );
 }
 
 // ============================================================================
@@ -2949,6 +3413,7 @@ fn e2e_n40_cx_verify_and_seed() {
     let mut pending_count = 0usize;
     let mut stale_count = 0usize;
     let mut first_uncaught: Option<String> = None;
+    let present_tests = workspace_test_fns_for(&ws);
 
     for spec in REGISTER_CONTROLS_TABLE {
         let nc_id = out1
@@ -2958,7 +3423,7 @@ fn e2e_n40_cx_verify_and_seed() {
         let _ = validated.get(nc_id).expect("validated control");
         let row = cxs.get(spec.cx_id).expect("row");
         let due = row.due.as_deref().unwrap_or("M0");
-        match evaluate_row(&ws, &cxs, spec, &milestone, inert_override) {
+        match evaluate_row_with_tests(&ws, &cxs, spec, &milestone, inert_override, &present_tests) {
             RowOutcome::Caught { observed_reason } => {
                 due_count += 1;
                 caught_count += 1;

@@ -1972,7 +1972,7 @@ same_as = ""
 label = "DESIGN"
 control_kind = "planted-input"
 plant = [
-  { id = "N40-CX:trigger-lowered-after-receipt", kind = "planted-input", target = "A trigger changes only by a dated amendment made before the measurement (rule 2)", defect = "A kill trigger lowered by an amendment dated after the governing receipt", expect = "validate_kill_register (N40-03) refuses the planted scratch copy with `amended-after-measurement`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/trigger-lowered-after-receipt.edit", removed_check = "rule 2 kill-amendment ordering check refusing amendments dated after the governing receipt" },
+  { id = "N40-CX:trigger-lowered-after-receipt", kind = "planted-input", target = "A trigger changes only by a dated amendment made before the measurement (rule 2)", defect = "A kill trigger lowered by an amendment dated after the governing receipt", expect = "amendment_after_measurement_refused (N40-03) refuses the planted scratch copy with `amended-after-measurement`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/trigger-lowered-after-receipt.edit", removed_check = "rule 2 kill-amendment ordering check refusing amendments dated after the governing receipt" },
 ]
 due = "M0"
 slug = "RC-10"
@@ -2162,7 +2162,7 @@ same_as = ""
 label = "DESIGN"
 control_kind = "planted-input"
 plant = [
-  { id = "N40-CX:threshold-cites-weeks", kind = "planted-input", target = "The estimates are not acceptance evidence and no gate cites them", defect = "A gate threshold that cites a week count", expect = "threshold_cites_weeks (N40-06) refuses the planted scratch copy with `threshold-cites-weeks`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/threshold-cites-weeks.edit", removed_check = "milestone-layer lint refusing any gate threshold that cites a planning week count" },
+  { id = "N40-CX:threshold-cites-weeks", kind = "planted-input", target = "The estimates are not acceptance evidence and no gate cites them", defect = "A gate threshold that cites a week count", expect = "estimate_not_cited_by_gate (N40-06) refuses the planted scratch copy with `threshold-cites-weeks`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/threshold-cites-weeks.edit", removed_check = "milestone-layer lint refusing any gate threshold that cites a planning week count" },
 ]
 due = "M0"
 slug = "RC-20"
@@ -2428,7 +2428,7 @@ same_as = ""
 label = "DESIGN"
 control_kind = "planted-input"
 plant = [
-  { id = "N40-CX:brief-from-abridged-index", kind = "planted-input", target = "The defining row governs; no cut text is entered", defect = "A late gate's brief entered from the abridged index", expect = "check_no_truncated_brief (N40-10) refuses the planted scratch copy with `truncated-brief`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/brief-from-abridged-index.edit", removed_check = "late-gate prose check refusing abridged or ellipsis-truncated index text in place of the defining row" },
+  { id = "N40-CX:brief-from-abridged-index", kind = "planted-input", target = "The defining row governs; no cut text is entered", defect = "A late gate's brief entered from the abridged index", expect = "no_truncated_brief (N40-10) refuses the planted scratch copy with `truncated-brief`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/brief-from-abridged-index.edit", removed_check = "late-gate prose check refusing abridged or ellipsis-truncated index text in place of the defining row" },
 ]
 due = "M0"
 slug = "RC-34"
@@ -2447,7 +2447,7 @@ same_as = ""
 label = "DESIGN"
 control_kind = "planted-input"
 plant = [
-  { id = "N40-CX:expodomain-wrong-owner", kind = "planted-input", target = "KILL-EXPODOMAIN is Arena's; KILL-EXPOSURE is Sensorium's", defect = "KILL-EXPODOMAIN entered with Sensorium as owner", expect = "check_name_collisions (N40-10) refuses the planted scratch copy with `kill-name-collision`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/expodomain-wrong-owner.edit", removed_check = "late kill-gate collision check verifying KILL-EXPODOMAIN is owned by Arena and KILL-EXPOSURE by Sensorium" },
+  { id = "N40-CX:expodomain-wrong-owner", kind = "planted-input", target = "KILL-EXPODOMAIN is Arena's; KILL-EXPOSURE is Sensorium's", defect = "KILL-EXPODOMAIN entered with Sensorium as owner", expect = "name_collisions (N40-10) refuses the planted scratch copy with `kill-name-collision`", gates = ["GATE-GAUNT-10"], fixture = "crates/frob-conformance/fixtures/register_controls/expodomain-wrong-owner.edit", removed_check = "late kill-gate collision check verifying KILL-EXPODOMAIN is owned by Arena and KILL-EXPOSURE by Sensorium" },
 ]
 due = "M0"
 slug = "RC-35"

@@ -1382,6 +1382,84 @@ pub fn verify_fixture_change_against_baseline(
 const REGISTERED_SYNTHETIC_FIXTURES: &[&str] =
     &["crates/frob-conformance/fixtures/tether/exit_table.toml"];
 
+/// Exact set of seventy N40-CX (`CX-438..=CX-507`) scratch-copy edit scripts under
+/// `crates/frob-conformance/fixtures/register_controls/`. Every file is verified for exact
+/// path identity, `# synthetic` header, `frob.register-control.edit/1` schema, required fields,
+/// matching `plant` stem, and absence of counterfeit oracle keys (`kind` / `oracle`). Unknown
+/// files in this directory still fall through to `parse_and_verify_fixture` and fail.
+const REGISTERED_REGISTER_CONTROL_EDITS: &[&str] = &[
+    "crates/frob-conformance/fixtures/register_controls/admission-inherited.edit",
+    "crates/frob-conformance/fixtures/register_controls/advect-under-kill-film.edit",
+    "crates/frob-conformance/fixtures/register_controls/below-softened-to-at-most.edit",
+    "crates/frob-conformance/fixtures/register_controls/bet-decider-not-listed.edit",
+    "crates/frob-conformance/fixtures/register_controls/bet-held-on-not-run.edit",
+    "crates/frob-conformance/fixtures/register_controls/blocked-events-retagged.edit",
+    "crates/frob-conformance/fixtures/register_controls/brief-from-abridged-index.edit",
+    "crates/frob-conformance/fixtures/register_controls/calendar-copies-default.edit",
+    "crates/frob-conformance/fixtures/register_controls/consumer-diagnostic-as-trigger.edit",
+    "crates/frob-conformance/fixtures/register_controls/convergence-row-deleted.edit",
+    "crates/frob-conformance/fixtures/register_controls/cpu-tier-skipped-wholesale.edit",
+    "crates/frob-conformance/fixtures/register_controls/dangling-evidence-hash.edit",
+    "crates/frob-conformance/fixtures/register_controls/decided-by-silence.edit",
+    "crates/frob-conformance/fixtures/register_controls/decision-entry-edited.edit",
+    "crates/frob-conformance/fixtures/register_controls/decision-scope-wrong-kind.edit",
+    "crates/frob-conformance/fixtures/register_controls/default-adds-claim.edit",
+    "crates/frob-conformance/fixtures/register_controls/default-behind-not-run-unnamed.edit",
+    "crates/frob-conformance/fixtures/register_controls/demo-from-dirty-tree.edit",
+    "crates/frob-conformance/fixtures/register_controls/dependent-left-on-killed.edit",
+    "crates/frob-conformance/fixtures/register_controls/device-only-gate-in-m2.edit",
+    "crates/frob-conformance/fixtures/register_controls/due-part-milestone-edited.edit",
+    "crates/frob-conformance/fixtures/register_controls/estimate-raised-silently.edit",
+    "crates/frob-conformance/fixtures/register_controls/exit-time-unsupported.edit",
+    "crates/frob-conformance/fixtures/register_controls/expodomain-wrong-owner.edit",
+    "crates/frob-conformance/fixtures/register_controls/fail-part-without-receipt.edit",
+    "crates/frob-conformance/fixtures/register_controls/failed-bet-undecided.edit",
+    "crates/frob-conformance/fixtures/register_controls/fallback-exit-without-decision.edit",
+    "crates/frob-conformance/fixtures/register_controls/fallback-text-differs.edit",
+    "crates/frob-conformance/fixtures/register_controls/false-cert-kind-in-service.edit",
+    "crates/frob-conformance/fixtures/register_controls/fired-capability-old-name.edit",
+    "crates/frob-conformance/fixtures/register_controls/fired-risk-without-outcome.edit",
+    "crates/frob-conformance/fixtures/register_controls/five-moonshots-active.edit",
+    "crates/frob-conformance/fixtures/register_controls/hand-edited-status-table.edit",
+    "crates/frob-conformance/fixtures/register_controls/kill-decision-without-receipt.edit",
+    "crates/frob-conformance/fixtures/register_controls/kill-family-disjunction.edit",
+    "crates/frob-conformance/fixtures/register_controls/kill-gate-missing-from-ledger.edit",
+    "crates/frob-conformance/fixtures/register_controls/kill-mcp-fired-early.edit",
+    "crates/frob-conformance/fixtures/register_controls/kill-mcp-no-reread.edit",
+    "crates/frob-conformance/fixtures/register_controls/kill-not-fired-under-variant.edit",
+    "crates/frob-conformance/fixtures/register_controls/kill-row-with-claim.edit",
+    "crates/frob-conformance/fixtures/register_controls/kill-row-without-introduce.edit",
+    "crates/frob-conformance/fixtures/register_controls/late-gate-missing-from-exit.edit",
+    "crates/frob-conformance/fixtures/register_controls/late-kill-without-decision-point.edit",
+    "crates/frob-conformance/fixtures/register_controls/ledger-chapter-disagree.edit",
+    "crates/frob-conformance/fixtures/register_controls/m1-crate-links-gpu-driver.edit",
+    "crates/frob-conformance/fixtures/register_controls/measured-equals-threshold.edit",
+    "crates/frob-conformance/fixtures/register_controls/milestone-moved-without-adr.edit",
+    "crates/frob-conformance/fixtures/register_controls/nonzero-check-as-pass.edit",
+    "crates/frob-conformance/fixtures/register_controls/owner-claim-method.edit",
+    "crates/frob-conformance/fixtures/register_controls/owner-milestone-differs.edit",
+    "crates/frob-conformance/fixtures/register_controls/owner-question-never-asked.edit",
+    "crates/frob-conformance/fixtures/register_controls/owner-trigger-differs.edit",
+    "crates/frob-conformance/fixtures/register_controls/pass-with-no-control.edit",
+    "crates/frob-conformance/fixtures/register_controls/pass-with-uncaught-control.edit",
+    "crates/frob-conformance/fixtures/register_controls/port-balance-bound-loosened.edit",
+    "crates/frob-conformance/fixtures/register_controls/receipt-deleted-after-pass.edit",
+    "crates/frob-conformance/fixtures/register_controls/report-without-reality-line.edit",
+    "crates/frob-conformance/fixtures/register_controls/row-without-owner.edit",
+    "crates/frob-conformance/fixtures/register_controls/second-entry-without-reading.edit",
+    "crates/frob-conformance/fixtures/register_controls/second-repair-cycle.edit",
+    "crates/frob-conformance/fixtures/register_controls/self-certified-session.edit",
+    "crates/frob-conformance/fixtures/register_controls/shared-close-reason.edit",
+    "crates/frob-conformance/fixtures/register_controls/shared-fixture-own-receipt.edit",
+    "crates/frob-conformance/fixtures/register_controls/sibling-commit-in-window.edit",
+    "crates/frob-conformance/fixtures/register_controls/sibling-pilot-blocks-exit.edit",
+    "crates/frob-conformance/fixtures/register_controls/tau-pair-changed.edit",
+    "crates/frob-conformance/fixtures/register_controls/threshold-cites-weeks.edit",
+    "crates/frob-conformance/fixtures/register_controls/tombstone-reused.edit",
+    "crates/frob-conformance/fixtures/register_controls/trigger-lowered-after-receipt.edit",
+    "crates/frob-conformance/fixtures/register_controls/two-claims-on-one-row.edit",
+];
+
 // These four data records have their own JSON readers. Check both their
 // identity and their header here. An unknown JSON file must still fail.
 fn is_performance_record(path: &str, txt: &str) -> bool {
@@ -1443,6 +1521,9 @@ pub fn scan_and_verify_fixtures(
                 {
                     continue;
                 }
+                if is_valid_register_control_edit(&rel, &txt) {
+                    continue;
+                }
                 match parse_and_verify_fixture(&txt, &rel) {
                     Err(e) => errors.push(e),
                     Ok(fx) => match verify_fixture_against_workspace(workspace_root, register, &fx)
@@ -1473,6 +1554,66 @@ fn is_valid_synthetic_non_oracle(txt: &str) -> bool {
         return false;
     };
     !tbl.contains_key("kind") && !tbl.contains_key("oracle")
+}
+
+fn is_valid_register_control_edit(rel: &str, txt: &str) -> bool {
+    if !REGISTERED_REGISTER_CONTROL_EDITS.contains(&rel) {
+        return false;
+    }
+    let Some(stem) = rel
+        .strip_prefix("crates/frob-conformance/fixtures/register_controls/")
+        .and_then(|s| s.strip_suffix(".edit"))
+    else {
+        return false;
+    };
+    let Some(first_line) = txt.lines().next() else {
+        return false;
+    };
+    if first_line.trim() != "# synthetic" {
+        return false;
+    }
+    let Ok(tbl) = toml::parse(txt.as_bytes()) else {
+        return false;
+    };
+    if tbl.contains_key("kind") || tbl.contains_key("oracle") || tbl.len() != 13 {
+        return false;
+    }
+    let get_non_empty_str = |key: &str| -> Option<&str> {
+        match tbl.get(key) {
+            Some(Value::Str(s)) if !s.trim().is_empty() => Some(s.as_str()),
+            _ => None,
+        }
+    };
+    if get_non_empty_str("schema") != Some("frob.register-control.edit/1") {
+        return false;
+    }
+    if get_non_empty_str("fixture_kind") != Some("synthetic") {
+        return false;
+    }
+    if get_non_empty_str("plant") != Some(stem) {
+        return false;
+    }
+    for key in [
+        "cx_id",
+        "slug",
+        "due",
+        "target_file",
+        "operation",
+        "catching_test",
+        "expected_reason",
+        "defect",
+        "removed_check",
+    ] {
+        if get_non_empty_str(key).is_none() {
+            return false;
+        }
+    }
+    match tbl.get("catching_beads") {
+        Some(Value::Array(arr)) if !arr.is_empty() => arr
+            .iter()
+            .all(|sp| matches!(&sp.value, Value::Str(s) if !s.trim().is_empty())),
+        _ => false,
+    }
 }
 
 fn is_companion_capture_log(path: &Path) -> bool {

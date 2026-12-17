@@ -285,19 +285,21 @@ pub fn scan_stratified_dormancy(
         } else {
             neuron_count = Some(d);
         }
+        for row in samples {
+            if row.len() != d {
+                return Err(WeightsError::ShapeMismatch {
+                    context: format!("stratum `{stratum}` row width"),
+                    expected: vec![d],
+                    observed: vec![row.len()],
+                });
+            }
+        }
 
         let mut stats = Vec::with_capacity(d);
         for j in 0..d {
             let mut vals: Vec<f64> = Vec::with_capacity(samples.len());
             let mut nz = 0usize;
             for row in samples {
-                if row.len() != d {
-                    return Err(WeightsError::ShapeMismatch {
-                        context: format!("stratum `{stratum}` row width"),
-                        expected: vec![d],
-                        observed: vec![row.len()],
-                    });
-                }
                 if !row[j].is_finite() {
                     return Err(WeightsError::NonFinite {
                         context: format!("scan_stratified_dormancy stratum `{stratum}`"),
@@ -553,5 +555,17 @@ mod tests {
         receipt.schema = "frob.dormancy/999".to_owned();
         receipt.receipt_digest = receipt.compute_digest();
         assert!(receipt.verify_neurons(&wid, "head", &[0]).is_err());
+    }
+
+    #[test]
+    fn scan_stratified_dormancy_rejects_mismatched_rows_when_first_row_is_empty() {
+        let wid = WeightId::from_hex_str(&"b".repeat(64)).unwrap();
+        let mut strata = BTreeMap::new();
+        strata.insert("dry".to_owned(), vec![vec![], vec![1.0, 2.0]]);
+        strata.insert("wet".to_owned(), vec![vec![]]);
+        assert!(matches!(
+            scan_stratified_dormancy(wid, "head", &strata, 1e-4),
+            Err(WeightsError::ShapeMismatch { .. })
+        ));
     }
 }

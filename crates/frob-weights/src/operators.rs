@@ -2143,6 +2143,11 @@ fn reshape_delta_matrix(shape: &[usize], data: &[f64]) -> Result<Matrix, Weights
 }
 
 fn delta_spectral_norm(mut matrix: Matrix) -> Result<f64, WeightsError> {
+    if matrix.data.iter().any(|x| !x.is_finite()) {
+        return Err(WeightsError::NonFinite {
+            context: "stack spectral norm".to_owned(),
+        });
+    }
     let scale = matrix.data.iter().map(|x| x.abs()).fold(0.0_f64, f64::max);
     if scale == 0.0 {
         return Ok(0.0);
@@ -2915,5 +2920,27 @@ mod tests {
             compose_patches_with_bank(&parent, &allowed, 0.25, Some(&bank)).unwrap();
         assert!((summary.max_anchor_leakage - 0.075).abs() < 1e-13);
         assert!((written.tensors["w"].to_f64_vec().unwrap()[0] - 0.075).abs() < 1e-13);
+    }
+
+    #[test]
+    fn delta_spectral_norm_rejects_non_finite_entries_instead_of_returning_zero() {
+        let nan_mat = Matrix {
+            rows: 1,
+            cols: 2,
+            data: vec![f64::NAN, f64::NAN],
+        };
+        assert!(matches!(
+            delta_spectral_norm(nan_mat),
+            Err(WeightsError::NonFinite { .. })
+        ));
+        let inf_mat = Matrix {
+            rows: 1,
+            cols: 2,
+            data: vec![f64::INFINITY, 0.0],
+        };
+        assert!(matches!(
+            delta_spectral_norm(inf_mat),
+            Err(WeightsError::NonFinite { .. })
+        ));
     }
 }

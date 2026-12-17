@@ -315,8 +315,13 @@ impl TikhonovProjector {
             let mu = clamped[k];
             let weight = if lambda == 0.0 {
                 if mu > hard_zero_tol { 0.0 } else { 1.0 }
-            } else {
+            } else if (mu + lambda).is_finite() {
                 lambda / (mu + lambda)
+            } else if mu >= lambda {
+                let r = lambda / mu;
+                r / (1.0 + r)
+            } else {
+                1.0 / (1.0 + mu / lambda)
             };
             if weight == 0.0 {
                 continue;
@@ -514,6 +519,7 @@ impl DualWoodburyProjector {
         }
         let mut z_data = Vec::with_capacity(n.saturating_mul(dim));
         let mut frob_sq = 0.0_f64;
+        let mut max_abs = 0.0_f64;
         for row in rows {
             if row.len() != dim {
                 return Err(WeightsError::ShapeMismatch {
@@ -528,6 +534,7 @@ impl DualWoodburyProjector {
                         context: "DualWoodburyProjector row element".to_owned(),
                     });
                 }
+                max_abs = max_abs.max(v.abs());
                 frob_sq += v * v;
                 z_data.push(v);
             }
@@ -536,15 +543,26 @@ impl DualWoodburyProjector {
 
         // Exact rigorous spectral upper bound on kappa(Z Z^T + denom * lambda * I_N):
         // since Z Z^T >= 0, every eigenvalue lies in [denom * lambda, ||Z||_F^2 + denom * lambda].
+        // Guard normal equations Z Z^T against extreme element/shift scales where squaring
+        // would underflow to 0 or overflow to +inf; those route to condition-preserving DualSvd.
         let shift = sample_weight_denom * lambda;
-        let condition_bound = if shift > 0.0 && shift.is_finite() && frob_sq.is_finite() {
-            (frob_sq + shift) / shift
+        let normal_eq_safe = (max_abs == 0.0 || (1e-100..=1e100).contains(&max_abs))
+            && (1e-200..=1e200).contains(&shift);
+        let condition_bound = if shift > 0.0 && shift.is_finite() {
+            if frob_sq.is_finite() && (max_abs == 0.0 || frob_sq > 0.0) {
+                (frob_sq + shift) / shift
+            } else {
+                let frob = z.data.iter().copied().fold(0.0_f64, f64::hypot);
+                let ratio = frob / shift.sqrt();
+                1.0 + ratio * ratio
+            }
         } else {
             f64::INFINITY
         };
 
         if lambda > 0.0
             && shift > 0.0
+            && normal_eq_safe
             && condition_bound.is_finite()
             && condition_bound <= max_condition_bound
         {
@@ -580,12 +598,32 @@ impl DualWoodburyProjector {
         // and arbitrarily ill-conditioned Z).
         let svd = thin_svd(&z)?;
         let mut alpha = Vec::with_capacity(svd.s.len());
+        let denom_sqrt = sample_weight_denom.sqrt();
         for &sigma in &svd.s {
             let mu = (sigma * sigma) / sample_weight_denom;
-            let weight = if lambda == 0.0 {
-                if mu > hard_zero_tol { 1.0 } else { 0.0 }
-            } else {
+            let weight = if sigma == 0.0 {
+                0.0
+            } else if lambda == 0.0 {
+                if mu.is_finite() && mu > 0.0 {
+                    if mu > hard_zero_tol { 1.0 } else { 0.0 }
+                } else if mu.is_infinite() {
+                    1.0
+                } else if (sigma / denom_sqrt) > hard_zero_tol.sqrt() {
+                    1.0
+                } else {
+                    0.0
+                }
+            } else if mu > 0.0 && (mu + lambda).is_finite() {
                 mu / (mu + lambda)
+            } else {
+                // Overflow- and underflow-safe exact form:
+                // mu / (mu + lambda) = 1 / (1 + (sqrt(lambda) * sqrt(denom) / sigma)^2).
+                let ratio = (lambda.sqrt() / sigma) * denom_sqrt;
+                if ratio.is_infinite() {
+                    0.0
+                } else {
+                    1.0 / (1.0 + ratio * ratio)
+                }
             };
             alpha.push(weight);
         }
@@ -1856,5 +1894,43 @@ mod tests {
             .unwrap();
         assert_eq!(cert.projected.data, cert2.projected.data);
         assert_eq!(cert.observed_leakage, cert2.observed_leakage);
+    }
+
+    #[test]
+    fn dual_svd_and_tikhonov_handle_extreme_scales_without_nan_or_overflow() {
+        // 1. DualSvdFallback with sigma ~ 1e200 (sigma^2 overflows to +inf):
+        //    must project out the anchor direction cleanly instead of producing NaN.
+        let mut huge_bank = AnchorBank::new(4);
+        huge_bank
+            .push_batch("huge", &[vec![1e200, 0.0, 0.0, 0.0]])
+            .unwrap();
+        let proj = DualWoodburyProjector::from_anchor_bank(&huge_bank, 1.0, 1e-12).unwrap();
+        assert_eq!(proj.backend(), ProjectorBackend::DualSvdFallback);
+        let dw = Matrix::from_vec(1, 4, vec![5.0, 2.0, -3.0, 1.0]).unwrap();
+        let out = proj.project(&dw).unwrap();
+        assert!(out.data.iter().all(|x| x.is_finite()));
+        assert!(out.get(0, 0).abs() < 1e-12);
+        assert!((out.get(0, 1) - 2.0).abs() < 1e-12);
+        assert!((out.get(0, 2) + 3.0).abs() < 1e-12);
+        assert!((out.get(0, 3) - 1.0).abs() < 1e-12);
+
+        // 2. DualSvdFallback with tiny sigma = 1e-160 and matching lambda = 1e-320:
+        //    mu = 1e-320 == lambda -> weight must be 0.5, not underflowed 0.0.
+        let mut tiny_bank = AnchorBank::new(2);
+        tiny_bank.push_batch("tiny", &[vec![1e-160, 0.0]]).unwrap();
+        let tiny_proj = DualWoodburyProjector::from_anchor_bank(&tiny_bank, 1e-320, 0.0).unwrap();
+        assert_eq!(tiny_proj.backend(), ProjectorBackend::DualSvdFallback);
+        let tiny_out = tiny_proj
+            .project(&Matrix::from_vec(1, 2, vec![4.0, 7.0]).unwrap())
+            .unwrap();
+        assert!((tiny_out.get(0, 0) - 2.0).abs() < 1e-9);
+        assert!((tiny_out.get(0, 1) - 7.0).abs() < 1e-12);
+
+        // 3. TikhonovProjector::from_covariance with mu = 1e308, lambda = 1e308:
+        //    mu + lambda overflows f64::MAX, yet lambda / (mu + lambda) must equal 0.5.
+        let cov = Matrix::from_vec(2, 2, vec![1e308, 0.0, 0.0, 0.0]).unwrap();
+        let tik = TikhonovProjector::from_covariance(&cov, 1e308, 0.0).unwrap();
+        assert!((tik.matrix.get(0, 0) - 0.5).abs() < 1e-12);
+        assert!((tik.matrix.get(1, 1) - 1.0).abs() < 1e-12);
     }
 }

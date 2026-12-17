@@ -240,6 +240,9 @@ impl Schema {
             return Some(&self.root);
         }
         let name = target.strip_prefix("#/$defs/")?;
+        if name.contains('/') {
+            return None;
+        }
         self.defs.get(&unescape_ptr(name))
     }
 
@@ -261,8 +264,11 @@ impl Schema {
             });
         };
         if depth > 128 {
-            fail(out, "$ref", "schema recursion deeper than 128".into());
-            return Ok(());
+            return Err(Violation {
+                instance: ip.to_owned(),
+                keyword: format!("{kp}/$ref"),
+                message: "schema recursion deeper than 128".into(),
+            });
         }
         let r = match node {
             Node::Bool(true) => return Ok(()),
@@ -830,5 +836,36 @@ mod tests {
         assert!(s.validate(&tree("null")).is_err());
         assert!(s.validate(&tree("1")).is_ok());
         assert!(s.validate(&tree("-2")).is_err());
+    }
+
+    #[test]
+    fn validator_refuses_recursion_limit_inside_not_if_and_one_of() {
+        for raw in [
+            r##"{"$defs":{"loop":{"$ref":"#/$defs/loop"}},"not":{"$ref":"#/$defs/loop"}}"##,
+            r##"{"$defs":{"loop":{"$ref":"#/$defs/loop"}},"if":{"$ref":"#/$defs/loop"},"else":true}"##,
+            r##"{"$defs":{"loop":{"$ref":"#/$defs/loop"}},"oneOf":[true,{"$ref":"#/$defs/loop"}]}"##,
+        ] {
+            let schema = Schema::compile_json(raw).expect("schema compiles");
+            let errors = schema
+                .validate(&tree("1"))
+                .expect_err("recursion limit must fail closed inside combinators");
+            assert!(
+                errors
+                    .iter()
+                    .any(|v| v.message == "schema recursion deeper than 128"),
+                "expected recursion limit violation for {raw}, got {errors:?}"
+            );
+        }
+
+        // Unescaped `/` inside `#/$defs/<name>` must not alias a `$defs` key containing `/`.
+        assert!(
+            Schema::compile_json(r##"{"$defs":{"a/b":{"type":"integer"}},"$ref":"#/$defs/a/b"}"##)
+                .is_err()
+        );
+        let escaped =
+            Schema::compile_json(r##"{"$defs":{"a/b":{"type":"integer"}},"$ref":"#/$defs/a~1b"}"##)
+                .expect("escaped pointer compiles");
+        assert!(escaped.validate(&tree("42")).is_ok());
+        assert!(escaped.validate(&tree(r#""no""#)).is_err());
     }
 }

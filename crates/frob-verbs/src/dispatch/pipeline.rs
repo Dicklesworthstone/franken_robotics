@@ -834,7 +834,21 @@ impl Pipeline {
         verb: &str,
         refusal: &Refusal,
     ) -> Result<WireEnvelope, DispatchError> {
-        self.refusal_envelope(verb, refusal.code.as_str(), RefusalFields::of(refusal))
+        let mut env = Envelope::from_code_in_with_fingerprint(
+            &self.refusals,
+            verb,
+            refusal.code.as_str(),
+            RefusalFields::of(refusal),
+            refusal.fingerprint.clone(),
+            Cost::ZERO,
+        )
+        .map_err(DispatchError::Envelope)?;
+        if refusal.code.as_str() == "FROB-REF-801" && verb.is_empty() {
+            let action = NextAction::new("frob robot-docs", "List the available commands.")
+                .map_err(DispatchError::Envelope)?;
+            env = env.with_next_action(action);
+        }
+        WireEnvelope::from_envelope(&env, &self.refusals)
     }
 }
 
@@ -1380,5 +1394,48 @@ mod tests {
         let env = pipe.prepare(&restricted).unwrap().unwrap_err();
         assert_eq!(env.refusal_code(), Some("FROB-REF-720"));
         assert_eq!(env.exit(), ExitCode::Capability);
+    }
+
+    #[test]
+    fn resolver_6xx_refusal_preserves_fingerprint_in_wire_envelope() {
+        use frob_core::refusal::RefusalFingerprint;
+
+        struct DeviceLostResolver;
+        impl NameResolver for DeviceLostResolver {
+            fn resolve_name(
+                &self,
+                _verb: &str,
+                _param: &str,
+                _value: &str,
+            ) -> Result<Option<String>, Refusal> {
+                Err(Refusal::new(
+                    RefusalCode::FrobRef601,
+                    "resolver device offline",
+                    "/design",
+                    "offline",
+                    "available device",
+                    "device",
+                    RetryPolicy::Backoff,
+                    vec![Repair::new("frob spark check")],
+                )
+                .with_fingerprint(RefusalFingerprint::new("cuda:0", "fp-device-0")))
+            }
+        }
+
+        let pipe = fixture::synthetic_pipeline().with_name_resolver(Arc::new(DeviceLostResolver));
+        let req = Request::new(
+            "design.check",
+            Tree::parse(br#"{"design":"quad-a"}"#).unwrap(),
+        );
+        let env = pipe
+            .prepare(&req)
+            .expect("6xx resolver refusal must serialize into a valid wire envelope")
+            .expect_err("6xx resolver refusal returns refusal envelope");
+        assert_eq!(env.refusal_code(), Some("FROB-REF-601"));
+        assert_eq!(env.exit(), ExitCode::Unavailable);
+        assert_eq!(
+            env.read().refusal_fingerprint(),
+            Some(&RefusalFingerprint::new("cuda:0", "fp-device-0"))
+        );
     }
 }

@@ -465,6 +465,15 @@ function recordTick(tick: number) {
     .map((r) => ({ id: r.id, archetype: r.archetype_id })), cell.acceptedStaff) : undefined;
   safety.observe(dt, packet.robots.map((r) => {
     const bumper = worldFleet?.has(r.id) ? worldFleet.read(r.id)?.bumper : undefined;
+    // The idle turn happens between job milestones. A pose report every
+    // minute can miss the entire impact, especially the first hind step.
+    if (worldFleet && r.archetype_id === "quad-arm" && !batch.assignments.has(r.id) &&
+        batch.history.findLast(job => job.worker === r.id)?.id === "dry") {
+      if (!bumper) throw new Error(`Missing world bumper at tick ${tick}, ${r.id}`);
+      if (bumper.with === "static" && bumperContact(bumper.forceN, bumper.with)) {
+        assert.fail(`Post-dry idle fixture strike at tick ${tick}, ${r.id}: ${JSON.stringify(bumper)}`);
+      }
+    }
     return { id: r.id, ...packetSafetySample(batch.elapsedS, r, packet.robots, radius, boxes, people, bumper),
       ...(over?.has(r.id) && { pfl_exceed: over.get(r.id)! }) };
   }));

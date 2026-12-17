@@ -11,7 +11,7 @@ import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles, 
 import { KitchenStaffCrew, parseStaffManifest, setScenarioWalkSpeed, STAFF_FACING_WALK_MAX_M, type StaffRoot } from "./kitchen/kitchen_staff";
 import { combiDepartureRoute } from "./kitchen/meal_combi";
 import { ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
-import { backOutWithLoad, clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedAisleEntry, loadedRangeExit, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
+import { backOutWithLoad, clearDockTurn, clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedAisleEntry, loadedRangeExit, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
 import { type FloorPoint, KitchenMealService, mealStations, type MealWorker } from "./kitchen/meal_service";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
@@ -24,6 +24,45 @@ const assets = "../static/kitchen/assets/commissary_catering_3200.";
 const model = await Bun.file(new URL(assets + "scene3d.v1.json", import.meta.url)).json();
 const metadata = await Bun.file(new URL(assets + "site_metadata.json", import.meta.url)).json();
 const room = manifestFromKitchenFiles(metadata, model);
+
+test("the arm-dog backs clear of the holding cabinet before pivoting after dry delivery", () => {
+  const body = ARCHETYPE_CATALOG["quad-arm"], tolerance = .065;
+  if (!body || !room.service_static_aabbs) throw new Error("Missing service fixtures or arm-dog chassis");
+  const aligned = dockedChassisFootprint(0, body, tolerance);
+  const radius = Math.hypot(body.hull_half_len_m, body.hull_half_wid_m);
+  const pivot = {halfX: radius + tolerance, halfY: radius + tolerance};
+  const floor = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.service_static_aabbs, .30, 1.85);
+  const edge: FloorPoint = [12.58, 9.055];
+  expect(floor.clear(edge, edge, {halfX: radius, halfY: radius})).toBe(true);
+  expect(floor.clear(edge, edge, pivot)).toBe(false);
+  expect(clearDockTurn(edge, 0, body, floor, tolerance)).toBeArray();
+  // D0 and D2 range backsteps. The centre is walkable but a hind leg
+  // sweeps through holding-cab-1 if the idle route starts here.
+  for (const start of [[13.10919, 9.50217], [13.08646, 9.53083]] as FloorPoint[]) {
+    expect(floor.clear(start, start, aligned)).toBe(true);
+    expect(floor.clear(start, start, pivot)).toBe(false);
+    let at = start;
+    let travel = 0;
+    for (let i = 0; i < 6; i++) {
+      const next = clearDockTurn(at, 0, body, floor, tolerance);
+      if (!next) break;
+      const stride = Math.hypot(next[0] - at[0], next[1] - at[1]);
+      expect(stride).toBeLessThan(.30);
+      travel += stride;
+      expect(floor.clear(at, next, aligned)).toBe(true);
+      expect(floor.clear(at, next)).toBe(true);
+      at = next;
+    }
+    expect(floor.clear(at, at, pivot)).toBe(true);
+    // The straight side step fits here. A diagonal-first search travels
+    // more than 65 cm and carries the extended hand across another bay.
+    expect(travel).toBeLessThanOrEqual(.56);
+    expect(clearDockTurn(at, 0, body, floor, tolerance)).toBeUndefined();
+  }
+  const pocket = new KitchenWalkMap(4, 1, [], .30, 1.85);
+  expect(pocket.clear([2, .5], [2, .5], aligned)).toBe(true);
+  expect(clearDockTurn([2, .5], 0, body, pocket, tolerance)).toBeNull();
+});
 
 test.each([30, 32] as const)("a released ladle lets the P50 step away from the seated vegetable carrier before crossing the range at %i Hz (frob-68pto)", async (hz) => {
   const directory = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();

@@ -10,6 +10,7 @@ import { BUILTIN_COMMISSARY, CommissaryFleetController, correctMissedStance, qua
   type StanceRetry, type Vec3 } from "./kitchen/lie_fleet";
 import { addJointTorques, figureJointName, loadShares, WORLD_SUBSTEP_S, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
+import { clearDockTurn, KitchenWalkMap } from "./kitchen/meal_navigation";
 import { COLLISION_N, sampleFromWorld, type FloorBox, type SafetySample } from "./kitchen/safety_labels";
 import { contactKpi, worldContactStats, worldOptionsFrom, worldSlipStats, worldTorqueStats } from "./kitchen/world_view";
 import { addStance, noSlip, parseFloorZones, SLIP_M, type FloorZone, type SlipTotals } from "./kitchen/floor_zones";
@@ -1002,7 +1003,7 @@ test("the arm-dog walks with its empty arm folded over its body, and works it at
   expect(walked).toBeGreaterThan(0.5);
 }, 300_000);
 
-test.each([0, 1, 2])("the empty arm-dog backs away from the pasta counter without a strike (%i ticks late)", async delay => {
+test.each([0, 1, 2, 3])("the empty arm-dog backs away from the pasta counter without a strike (%i ticks late)", async delay => {
   // Seed 102's dry delivery stance. The 46 cm retreat starts outside
   // crawl range, with the holding cabinet beside the left hind thigh.
   const id = "quad-arm-01", x = 13.549334, y = 9.532499, goalX = x - .46;
@@ -1058,6 +1059,39 @@ test.each([0, 1, 2])("the empty arm-dog backs away from the pasta counter withou
   expect(docked).toBe(30);
   expect(Math.hypot(read().station[0] - goalX, read().station[1] - y)).toBeLessThan(.035);
   expect(Math.abs(read().angles["arm.shoulder.pitch"]! - working[1]!)).toBeLessThan(.05);
+
+  // The seated hand and straight backstep both cleared in the original
+  // failure. Continue until the dog turns and reaches the idle aisle.
+  const stepClear = () => {
+    fleet.step(1 / 30, IDLE as never);
+    const r = read();
+    expect(r.fallen).toBe(false);
+    if (r.bumper.with === "static") expect(r.bumper.forceN).toBeLessThan(COLLISION_N);
+    return r;
+  };
+  const map = fleet.map;
+  const floor = new KitchenWalkMap(map.room_width_m, map.room_depth_m, map.static_aabbs, .30, 1.85);
+  const station = () => fleet.worldPhysics!.read(id)!.station;
+  const next = () => clearDockTurn(station(), 0, ARCHETYPE_CATALOG["quad-arm"]!, floor, .065);
+  for (let i = 0; i < 8; i++) {
+    const p = next();
+    if (!p) break;
+    fleet.setTaskPath(id, [[...p, 0]], "Clear the range before turning", {yaw: 0, toleranceM: .035, faceDockOnApproach: true});
+    const left = () => Math.hypot(station()[0] - p[0], station()[1] - p[1]);
+    for (let k = 0; k < 10 * 30 && left() > .065; k++) expect(Math.abs(stepClear().yaw)).toBeLessThan(.035);
+    expect(left()).toBeLessThanOrEqual(.065);
+  }
+  expect(next()).toBeUndefined();
+  fleet.setWorkArmCommand(id, undefined);
+  // Resume normal travel on D0's first idle heading at t = 250.03 s.
+  const [startX, startY] = station(), heading = -2.032;
+  fleet.setTaskPath(id, [[startX + 1.5 * Math.cos(heading), startY + 1.5 * Math.sin(heading), 0]], "Idle aisle");
+  let turned = false;
+  for (let k = 0; k < 20 * 30 && read().station[1] > 8.50; k++) {
+    if (Math.abs(stepClear().yaw - heading) < .10) turned = true;
+  }
+  expect(turned).toBe(true);
+  expect(read().station[1]).toBeLessThanOrEqual(8.50);
 }, 30000);
 
 test("the arm-dog crawls onto a dock 25 cm off with its empty arm folded, and works the arm once there", async () => {

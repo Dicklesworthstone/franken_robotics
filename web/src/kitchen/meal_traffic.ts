@@ -1101,8 +1101,13 @@ export class MealTraffic {
         if (around && fits && (!this.movable(other) || around.length <= pathLength(this.ahead(t)) + DETOUR_SLACK_M)) {
           // A peer can occupy the workcell's wide aisle while the original
           // traffic search still has a clear shortcut. Dispatch the new detour.
+          // The workcell rebuilds a "go" route from the destination.
+          // Keep the intermediate points around a parked robot too,
+          // or an approaching walker aims straight through its legs.
           const detour = Boolean(t.dispatchedRoute) ||
-            t.agent.kind === "robot" && other.agent.kind === "person" && other.agent.activity === "idle";
+            t.agent.kind === "robot" && other.agent.activity === "idle" &&
+            (other.agent.kind === "person" ||
+              t.agent.activity === "crossing" && !t.agent.carrying_kg && around.route.length > 1);
           this.setPlan(t, detour ? "detour" : "go", around.route, null, `around ${other.agent.id}`);
           return;
         }
@@ -1582,9 +1587,19 @@ export class MealTraffic {
     return zone(w.agent.id, turnRadius(w.agent) + TRAFFIC_MARGIN_M, undefined, this.moving(w) ? this.ahead(w) : [w.agent.position]);
   }
 
+  /** A parking request can arrive between the last withdrawal observation
+   * and the next idle one. Leave a loaded robot on its final dock step in
+   * place, even if its hold was just released to finish that step. */
+  private finishingDelivery(carrier: Track, peer: Track) {
+    const {agent, goal} = carrier;
+    return (peer.agent.activity === "idle" || peer.agent.activity === "withdrawing" && !peer.agent.carrying_kg) &&
+      agent.kind === "robot" && (agent.carrying_kg ?? 0) > 0 && goal !== null &&
+      Math.hypot(agent.position[0] - goal[0], agent.position[1] - goal[1]) <= stopRadius(agent);
+  }
+
   /** `t` gives way to `w`: detour to its goal off `w`'s corridor, or step off it (and any `extra` zone) and wait. */
   private giveWay(t: Track, w: Track, state: "yield" | "make-way", reason: string, extra: Zone[] = []): boolean {
-    if (isProtected(t.agent) || this.keepsPath(t, w)) return false;
+    if (isProtected(t.agent) || this.keepsPath(t, w) || this.finishingDelivery(t, w)) return false;
     const corridor = this.corridorOf(w);
     // Already giving way to someone else: stay off their corridor too, and no detour home yet.
     const first = this.givingWay(t) && t.plan!.waitFor !== w.agent.id ? this.tracks.get(t.plan!.waitFor!) : undefined;
@@ -1673,6 +1688,15 @@ export class MealTraffic {
   }
 
   private queue(t: Track, occupant: string | null) {
+    // A cook stepping out of a loaded carrier's way can stop on the
+    // destination. Queue in place while they clear it. Sending the
+    // carrier to another waiting spot starts and stops it under load.
+    const peer = occupant && this.tracks.get(occupant);
+    if (peer && t.plan?.state === "hold" && t.plan.waitFor === occupant &&
+        t.agent.kind === "robot" && (t.agent.carrying_kg ?? 0) > 0 && this.givingWayTo(peer, t)) {
+      this.setPlan(t, "queue", [t.agent.position], occupant, `${occupant} at the goal`);
+      return;
+    }
     const at = this.escape(t, [], this.zonesFor(t).concat(this.yieldZones()), t.goal!);
     this.setPlan(t, "queue", at ?? [t.agent.position], occupant, occupant ? `${occupant} at the goal` : "goal occupied");
   }
@@ -1724,7 +1748,7 @@ export class MealTraffic {
       if (o === t || o.agent.id === except || !o.agent.footprint.length || this.moving(o) || this.keepsPath(t, o)) continue;
       // Returning to a parking bay must not send a loaded carrier off its
       // aisle while it holds for someone else to clear the route.
-      if (this.movable(o) && !(t.agent.activity === "idle" && o.agent.loadedTurnM)) {
+      if (this.movable(o) && !(t.agent.activity === "idle" && o.agent.loadedTurnM) && !this.finishingDelivery(o, t)) {
         for (const z of this.bodyZones(o)) movable.push({...z, cost: MOVABLE_COST});
       } else firm.push(...this.bodyZones(o));
     }

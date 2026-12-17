@@ -921,6 +921,78 @@ describe('meal traffic decisions with a robot', () => {
     expect(decide(from, undefined, true).current('quad-arm-01')!.state).toBe('make-way');
   });
 
+  test.each(['idle', 'withdrawing'] as const)('a cook parking after beans cannot restart a loaded dog while last observed %s', activity => {
+    // D1 at 252.19 s. The parking goal was dispatched one observation
+    // before the empty cook changed from withdrawing to idle.
+    const dog = robotAgent('quad-arm-01', 'quad-arm', 13.45203, 9.62571, .003, 'crossing');
+    dog.carrying_kg = 1.159738078125;
+    const cook = personAgent('chef-line', 13.55294, 8.58291, 0, activity);
+    const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m);
+    const dock: FloorPoint = [13.547, 9.533];
+    traffic.observe(0, [dog, cook]);
+    traffic.plan(dog.id, dog.position, dock, 0);
+    const carrier = plannedTrack(traffic, dog.id);
+    traffic['setPlan'](carrier, 'hold', [dog.position], cook.id, 'stop before the fixture');
+    const revision = traffic.revision(dog.id);
+    traffic.plan(cook.id, cook.position, [13.82, 9.78]);
+    expect(traffic.current(cook.id)).toMatchObject({state: 'queue', waitFor: dog.id});
+    const peer = plannedTrack(traffic, cook.id);
+    expect(traffic['routeZones'](peer).firm.some(z => z.owner === dog.id)).toBe(true);
+    expect(traffic['giveWay'](carrier, peer, 'make-way', 'clear parking')).toBe(false);
+    expect(traffic.current(dog.id)).toMatchObject({state: 'hold', revision, route: [dog.position]});
+    traffic.observe(.3, [dog, {...cook, activity: 'idle'}]);
+    expect(traffic.current(dog.id)).toMatchObject({state: 'go', waitFor: null});
+    expect(traffic.current(dog.id)?.route.at(-1)).toEqual(dock);
+    // The same cook can request the space from an unladen robot.
+    const empty = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m);
+    empty.observe(0, [{...dog, carrying_kg: 0}, cook]);
+    empty.plan(dog.id, dog.position, dock, 0);
+    empty.plan(cook.id, cook.position, cook.position);
+    expect(empty['routeZones'](plannedTrack(empty, cook.id)).movable.some(z => z.owner === dog.id)).toBe(true);
+  });
+
+  test('an empty walker keeps the route around a parked arm-dog on the way to the soup valve', () => {
+    const walker = robotAgent('g1-01', 'g1', 11.56, 8.212, -1.056, 'crossing');
+    const dog = robotAgent('quad-arm-01', 'quad-arm', 12.356, 8.061, .802, 'idle');
+    const goal: FloorPoint = [13.751, 6.933];
+    const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m);
+    traffic.observe(0, [walker, dog]);
+    traffic.plan(dog.id, dog.position, dog.position, dog.yaw);
+    traffic.plan(walker.id, walker.position, goal);
+    traffic['resolve'](plannedTrack(traffic, walker.id), plannedTrack(traffic, dog.id), new Set(), undefined, new Map());
+    const around = traffic.current(walker.id)!;
+    expect(around).toMatchObject({state: 'detour', waitFor: null, reason: 'around quad-arm-01'});
+    const dispatch = trafficDispatch(around, walker.position);
+    expect(dispatch.toGoal).toBe(true);
+    expect(dispatch.stand).toEqual(goal);
+    expect(dispatch.via.length).toBeGreaterThan(0);
+    expect(dispatch.via).toEqual(around.route.slice(0, -1));
+  });
+
+  test('a loaded board carrier waits in place when the cook clearing its aisle stops on the goal', () => {
+    // D2 at 432 s. Sending the tray four metres down the aisle to
+    // another queue point meant braking again on the very next step.
+    const robot = robotAgent('optimus-01', 'optimus', 6.19305, 13.11858, -3.105, 'crossing');
+    robot.carrying_kg = 2.165518;
+    robot.loadedTurnM = .932;
+    const cook = personAgent('chef-prep', 1.37064, 13.04977, Math.PI, 'idle');
+    const goal: FloorPoint = [1.895, 13.24354];
+    const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m);
+    traffic.observe(0, [robot, cook]);
+    traffic.plan(cook.id, cook.position, [3.85564, 13.04883]);
+    traffic.plan(robot.id, robot.position, goal, Math.PI / 2);
+    const carrier = plannedTrack(traffic, robot.id), peer = plannedTrack(traffic, cook.id);
+    traffic['setPlan'](carrier, 'hold', [robot.position], cook.id, 'chef-prep making way');
+    traffic['setPlan'](peer, 'make-way', [cook.position], robot.id, 'clear the aisle');
+    traffic['release'](carrier);
+    expect(traffic.current(robot.id)).toMatchObject({state: 'queue', waitFor: cook.id, route: [robot.position]});
+    traffic['release'](carrier);
+    expect(traffic.current(cook.id)).toMatchObject({state: 'make-way', waitFor: robot.id});
+    expect(traffic.current(cook.id)!.route.at(-1)).not.toEqual(cook.position);
+    traffic.observe(.3, [robot, personAgent(cook.id, .674, 13.05, Math.PI, 'idle')]);
+    expect(traffic.current(robot.id)).toMatchObject({state: 'go', goal, waitFor: null});
+  });
+
   async function macaroniCarton() {
     const manifest = await Bun.file(new URL(`${asset}.scene3d.v1.json`, import.meta.url)).json();
     const loader = new GLTFLoader(), props = await MealProps.load(mealStations(manifest.fixtures), async id => {

@@ -622,7 +622,9 @@ for (const slip of [false, true]) test(slip
   const id = "optimus-01", dt = 1 / 30, yaw = Math.PI / 2;
   for (const job of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(job);
   batch.assignments.set(id, {id: "board", worker: id, phase: "collect", progress: 0, station: "sink"});
-  const world = new WorldFleet(bindings, worldRobotModels(), fixtures, {floorZones: parseFloorZones("shift")});
+  const floorZones = parseFloorZones("shift"), sink = floorZones.find(zone => zone.id === "sink");
+  if (!sink) throw new Error("Missing wet sink in shift floor");
+  const world = new WorldFleet(bindings, worldRobotModels(), fixtures, {floorZones});
   controller.useWorldPhysics(world);
   controller.armPosture = worker => cadFleet.workArmAngles(worker);
   cell.start(batch.mode, batch.menu, batch);
@@ -642,15 +644,19 @@ for (const slip of [false, true]) test(slip
   const start = tray.getWorldPosition(new Vector3());
   const position = new Vector3();
   let loaded = 0;
+  let clearOfSink = false, turned = false;
   try {
-    for (let tick = 0; tick < (slip ? 30 : 44) * 30; tick++) {
+    // Allow two metres of loaded travel after the original pickup window.
+    for (let tick = 0; tick < (slip ? 30 : 44 + 24) * 30; tick++) {
       cell.beforeStep(dt, packet);
       packet = controller.step(dt, idleCamera);
       cell.afterStep(packet);
       const assignment = cell.snapshot()?.assignments.find(a => a.worker === id && a.id === "board");
       if (!assignment) throw new Error("The pickup must stay with Optimus throughout entry");
-      const hit = world.read(id)?.bumper;
-      if (!hit) throw new Error(`Missing board approach bumper at tick ${packet.tick}`);
+      const reading = world.read(id);
+      if (!reading) throw new Error(`Missing board approach bumper at tick ${packet.tick}`);
+      expect(reading.fallen).toBe(false);
+      const hit = reading.bumper;
       if (hit.with === "static" && bumperContact(hit.forceN, hit.with)) {
         throw new Error(`Board pickup fixture strike at tick ${packet.tick}: ${JSON.stringify(hit)}`);
       }
@@ -689,7 +695,19 @@ for (const slip of [false, true]) test(slip
         tray.getWorldPosition(position);
         // A lift alone can wedge the tray under the sprayer. Require
         // actual travel into the aisle with the load still on the bar.
-        if (++loaded >= 30 && position.distanceTo(start) > .35) break;
+        loaded++;
+        // Keep the original pickup deadline, then follow the loaded
+        // biped through the turn that drove it back into the sprayer.
+        if (!clearOfSink && loaded >= 30 && position.distanceTo(start) > .35) {
+          expect(tick).toBeLessThan(44 * 30);
+          clearOfSink = true;
+        }
+        const angle = Math.abs(reading.yaw - yaw);
+        if (!turned && angle > .20) {
+          expect(reading.station[1]).toBeLessThan(sink.bounds[1]);
+          turned = true;
+        }
+        if (turned && reading.station[0] > 4.25) break;
       }
     }
     expect(reached).toBe(true);
@@ -700,6 +718,10 @@ for (const slip of [false, true]) test(slip
       expect(batch.lots.produce.holder).toBe(id);
       expect(loaded).toBeGreaterThanOrEqual(30);
       expect(position.distanceTo(start)).toBeGreaterThan(.35);
+      expect(clearOfSink).toBe(true);
+      expect(turned).toBe(true);
+      expect(Math.abs(world.read(id)!.yaw - yaw)).toBeGreaterThan(1.25);
+      expect(world.read(id)!.station[0]).toBeGreaterThan(4.25);
     }
     expect(batch.pickupHandoffs).toHaveLength(0);
     expect(batch.completed.has("board")).toBe(false);

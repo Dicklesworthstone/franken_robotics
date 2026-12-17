@@ -153,6 +153,39 @@ export function dockedChassisFootprint(yaw: number, body: ArchetypePhysicsSpec, 
   return {halfX: x + y * turn + placementM, halfY: y + x * turn + placementM};
 }
 
+function chassisTurnRadius(body: ArchetypePhysicsSpec) {
+  return Math.hypot(Math.max(body.hull_half_len_m, body.wheelbase_m * .48),
+    Math.max(body.hull_half_wid_m, body.track_width_m * .52));
+}
+
+/** A backstep can free the gripper while leaving the hind legs beside a
+ * cabinet. Move away from the counter without yawing until the whole
+ * chassis can turn. Return null if no aligned escape fits. */
+export function clearDockTurn(from: FloorPoint, yaw: number, body: ArchetypePhysicsSpec,
+  floor: KitchenWalkMap, tolerance: number): FloorPoint | null | undefined {
+  const radius = chassisTurnRadius(body);
+  // Keep the placement allowance at handoff too. The first walking
+  // turn can start a few ticks after the last measured foot placement.
+  const pivot = {halfX: radius + tolerance, halfY: radius + tolerance};
+  if (floor.clear(from, from, pivot)) return;
+  const aligned = dockedChassisFootprint(yaw, body, tolerance);
+  // Minimise travel while the empty arm is still extended. At equal
+  // distances prefer backing diagonally away from the next workstation.
+  for (let d = .10; d <= 2 * radius; d += .05) {
+    for (const angle of [Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2, 0]) {
+      const dx = -Math.cos(yaw + angle), dy = -Math.sin(yaw + angle);
+      const point: FloorPoint = [from[0] + d * dx, from[1] + d * dy];
+      if (!floor.clear(point, point, pivot)) continue;
+      if (!floor.clear(from, point) || !floor.clear(from, point, aligned)) continue;
+      // Use measured, sub-reach steps so the legged controller stays in
+      // foot placement instead of switching to a turning trot.
+      const step = Math.min(d, .22);
+      return [from[0] + step * dx, from[1] + step * dy];
+    }
+  }
+  return null;
+}
+
 /** A yielding carrier can retrace its aisle when the chassis has room to
  * pivot but the load would swing over an occupied counter. Leave cross-aisle
  * moves and open turns to the normal path follower. */
@@ -169,8 +202,7 @@ export function backOutWithLoad(from: FloorPoint, bay: FloorPoint, yaw: number, 
 /** Drive straight out of a fitted aisle before turning, and enter a tight station facing along its aisle. */
 export function observationStationRoute(room: CommissaryManifest, body: ArchetypePhysicsSpec, from: FloorPoint,
   yaw: number, goal: FloorPoint): FloorPoint[] {
-  const radius = Math.hypot(Math.max(body.hull_half_len_m, body.wheelbase_m * .48),
-    Math.max(body.hull_half_wid_m, body.track_width_m * .52)) + .04;
+  const radius = chassisTurnRadius(body) + .04;
   const floor = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.static_aabbs, radius, body.height_m);
   const aligned = dockedChassisFootprint(yaw, body, .04);
   const dx = goal[0] - from[0], dy = goal[1] - from[1];
@@ -203,8 +235,7 @@ export function observationStationRoute(room: CommissaryManifest, body: Archetyp
 /** Find room to rotate the chassis and then approach the handle at the requested heading. */
 export function robotDockApron(nominal: FloorPoint, dock: FloorPoint, yaw: number,
   body: ArchetypePhysicsSpec, floor: KitchenWalkMap): FloorPoint | undefined {
-  const radius = Math.hypot(Math.max(body.hull_half_len_m, body.wheelbase_m * .48),
-    Math.max(body.hull_half_wid_m, body.track_width_m * .52)) + .035;
+  const radius = chassisTurnRadius(body) + .035;
   const pivot = {halfX: radius, halfY: radius};
   // The final motor target is a point next to the fixture. Sweep the aligned
   // body to that point. The floor solver owns the actual placement error.

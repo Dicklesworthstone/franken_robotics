@@ -37,7 +37,7 @@ import {
   type MealWorker,
 } from "./meal_service";
 import { type KitchenMeasurements, loadKitchenMeasurements } from "./meal_thermal";
-import { backOutWithLoad, clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedAisleEntry, loadedRangeExit, observationStationRoute, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
+import { backOutWithLoad, clearDockTurn, clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedAisleEntry, loadedRangeExit, observationStationRoute, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
 import { fittedRangeDeparture, type FittedCookware } from "./range_withdrawal";
 import { clearCabinetDoor, loadedCabinetBackstep } from "./meal_warmer";
 import {
@@ -109,6 +109,7 @@ interface Withdrawal {
   index: number;
   exit?: FloorPoint;
   opening?: boolean;
+  sinkCorner?: FloorPoint;
   blockedSince?: number;
   retryAfter?: number;
   deliveryYaw?: number;
@@ -1310,6 +1311,8 @@ export class MealWorkcell {
     if (motion.index === motion.steps.length) {
       if (motion.cleared) return false;
       const backingFromRange = !!motion.liftAttitude && motion.source === "pasta" && cargo === "pasta-pan";
+      const backingFromSink = worker.archetype === "optimus" && motion.source === "sink" && cargo === "produce" &&
+        this.options.controller.worldPhysics?.has(id);
       // Keep the settled wrist facing the range until the feet have completed
       // the narrow passage between the bean carrier and the stockpot.
       const toleranceM = backingFromRange ? .025 : .035;
@@ -1364,7 +1367,9 @@ export class MealWorkcell {
         }
         const sweep = this.loadedAisles.get(id);
         const dogBackOffset = this.armDogShoulderDelta(worker);
-        const backsteps = (sweep?.cookware.length
+        // The usual 56 cm clears the bar but leaves the tray over
+        // the sink. Back out by the measured reach of its far corner.
+        const backsteps = (backingFromSink && sweep ? [Math.max(.56, sweep.radius)] : sweep?.cookware.length
           ? [Math.min(STAFF_FACING_WALK_MAX_M - 0.08, sweep.radius), 0.56, 0.46, 0.36, 0.25]
           : [0.56, 0.46, 0.36, 0.25]).map((d) => Math.max(0.25, d - dogBackOffset));
         if (worker.role === "cook" && sweep) {
@@ -1416,6 +1421,7 @@ export class MealWorkcell {
             motion.stance[0] - distance * Math.cos(motion.yaw),
             motion.stance[1] - distance * Math.sin(motion.yaw),
           ];
+          if (backingFromSink && sweep && !sweep.maps.some(map => map.clear(exit, exit))) continue;
           if (this.walkMap.clear(motion.stance, exit)) {
             motion.exit = exit;
             break;
@@ -1454,12 +1460,53 @@ export class MealWorkcell {
         } else {this.options.controller.setTaskPath(id, [[x, y, 0]], "Clear the shelf", {
             yaw: motion.yaw,
             toleranceM: motion.opening ? .005 : toleranceM,
-            faceDockOnApproach: backingFromRange,
+            faceDockOnApproach: backingFromRange || backingFromSink,
           });}
       }
       const arrival = motion.opening ? .005 : backingFromRange ? toleranceM : .055;
       if (Math.hypot(worker.position[0] - motion.exit[0], worker.position[1] - motion.exit[1]) > arrival) {
         return true;
+      }
+      if (backingFromSink) {
+        // Keep the feet on the withdrawal dock for the turn. The walking
+        // controller drives forward even when the next aisle is side-on.
+        const heading = motion.yaw - Math.PI / 2;
+        if (!motion.sinkCorner) {
+          const [x, y] = motion.exit;
+          // The return aisle runs to the right of the drainboard.
+          motion.sinkCorner = motion.exit;
+          this.options.controller.setTaskPath(id, [[x, y, 0]], "Face the board aisle", {
+            yaw: heading, toleranceM, faceDockOnApproach: true,
+          });
+          return true;
+        }
+        // Walk the load clear of the corner on short placement steps
+        // before accelerating into the aisle with the arm extended.
+        const stance = this.options.controller.worldPhysics?.read(id);
+        if (!stance || stance.fallen || Math.cos(stance.yaw - heading) < Math.cos(.035)) return true;
+        const sweep = this.loadedAisles.get(id);
+        if (!sweep) return true;
+        const [x, y] = motion.sinkCorner;
+        const from = motion.exit;
+        const advanced = Math.hypot(from[0] - x, from[1] - y);
+        if (advanced < sweep.radius - 1e-6) {
+          const d = Math.min(sweep.radius, advanced + .18);
+          const next: FloorPoint = [x + d * Math.cos(heading), y + d * Math.sin(heading)];
+          if (!sweep.maps.some(map => map.clear(from, next))) return true;
+          motion.exit = next;
+          this.docks.set(id, next);
+          this.options.controller.setTaskPath(id, [[...next, 0]], "Clear the drainboard", {
+            yaw: heading, toleranceM, faceDockOnApproach: true,
+          });
+          return true;
+        }
+        // The fleet can counterbalance the load during placement only
+        // with live readback. Otherwise wait for both feet to take weight
+        // before switching from the placement target to a walking command.
+        if (this.options.controller.worldPhysics?.synchronousReadback !== true) {
+          const {feet} = stance.controller;
+          if (feet.length !== 2 || !feet.every(foot => foot.stance && foot.fz > 0)) return true;
+        }
       }
       if (motion.opening) {
         motion.exit = undefined;
@@ -1702,6 +1749,18 @@ export class MealWorkcell {
           }
         }
         return true;
+      }
+      if (worker.archetype === "quad-arm" && release.job === "dry" && !assignment &&
+          this.options.controller.worldPhysics?.has(worker.id)) {
+        const step = clearDockTurn(worker.position, release.yaw, ARCHETYPE_CATALOG["quad-arm"]!, this.walkMap, tolerance);
+        if (step === null) return true;
+        if (step) {
+          release.exit = step;
+          this.options.controller.setTaskPath(worker.id, [[step[0], step[1], 0]], "Clear the range before turning", {
+            yaw: release.yaw, toleranceM: .035, faceDockOnApproach: true,
+          });
+          return true;
+        }
       }
       if (release.rackPassage) {
         const path = release.rackPassage;

@@ -1579,9 +1579,10 @@ mod xray {
 
         // Double only the steering row. A hidden-only diagnostic cannot see this.
         let output = archive.tensors.get_mut("output.weight").unwrap();
-        for bytes in output.bytes.chunks_exact_mut(8).take(16) {
-            let value = f64::from_le_bytes(bytes[..].try_into().unwrap());
-            bytes.copy_from_slice(&(2.0 * value).to_le_bytes());
+        let (cells, tail) = output.bytes.as_chunks_mut::<8>();
+        assert!(tail.is_empty());
+        for cell in &mut cells[..16] {
+            *cell = (2.0 * f64::from_le_bytes(*cell)).to_le_bytes();
         }
         let changed = archive.encode_canonical().unwrap();
         let new_id = archive.compute_weight_id();

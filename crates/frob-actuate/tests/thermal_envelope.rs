@@ -243,4 +243,40 @@ fn thermal_and_motor_envelope_fail_closed_on_nan_instead_of_bypassing_current_li
     );
     assert!(!bad_chk.feasible);
     assert_eq!(bad_chk.max_available_torque.value(), 0.0);
+
+    // Non-finite or negative dt in check_port_energy_balance must fail closed (never zero residual).
+    let nan_dt = check_port_energy_balance(
+        Power::new(100.0),
+        Power::new(0.0),
+        Power::new(0.0),
+        Energy::new(0.0),
+        Time::new(f64::NAN),
+    );
+    assert!(!nan_dt.passive_dissipation_valid);
+    assert!(nan_dt.residual.value().is_nan());
+    let neg_dt = check_port_energy_balance(
+        Power::new(100.0),
+        Power::new(0.0),
+        Power::new(0.0),
+        Energy::new(0.0),
+        Time::new(-0.01),
+    );
+    assert!(!neg_dt.passive_dissipation_valid);
+    assert!(neg_dt.residual.value().is_nan());
+
+    // Non-finite current or negative internal resistance in BatteryBusModel must assert both faults.
+    let bus = BatteryBusModel {
+        open_circuit_voltage: Voltage::new(24.0),
+        internal_resistance: Resistance::new(0.05),
+        min_bus_voltage: Voltage::new(18.0),
+        max_discharge_current: Current::new(40.0),
+    };
+    let nan_bus = bus.evaluate_bus(Current::new(f64::NAN));
+    assert!(nan_bus.under_voltage_fault && nan_bus.over_current_fault);
+    let bad_r_bus = BatteryBusModel {
+        internal_resistance: Resistance::new(-0.05),
+        ..bus
+    }
+    .evaluate_bus(Current::new(5.0));
+    assert!(bad_r_bus.under_voltage_fault && bad_r_bus.over_current_fault);
 }

@@ -25,16 +25,35 @@ pub fn check_port_energy_balance(
     delta_stored_energy: Energy,
     dt: Time,
 ) -> EnergyBalanceCheck {
-    let dt_s = dt.value().max(0.0);
-    let e_elec = electrical_power_in.value() * dt_s;
-    let e_mech = mechanical_power_out.value() * dt_s;
-    let e_diss = dissipated_power.value() * dt_s;
-    let residual = (e_elec - e_mech - e_diss) - delta_stored_energy.value();
+    let raw_dt = dt.value();
+    let p_elec = electrical_power_in.value();
+    let p_mech = mechanical_power_out.value();
+    let p_diss = dissipated_power.value();
+    let d_stored = delta_stored_energy.value();
+    if !raw_dt.is_finite()
+        || raw_dt < 0.0
+        || !p_elec.is_finite()
+        || !p_mech.is_finite()
+        || !p_diss.is_finite()
+        || !d_stored.is_finite()
+    {
+        return EnergyBalanceCheck {
+            electrical_in: Energy::new(f64::NAN),
+            mechanical_out: Energy::new(f64::NAN),
+            dissipated: Energy::new(f64::NAN),
+            residual: Energy::new(f64::NAN),
+            passive_dissipation_valid: false,
+        };
+    }
+    let e_elec = p_elec * raw_dt;
+    let e_mech = p_mech * raw_dt;
+    let e_diss = p_diss * raw_dt;
+    let residual = (e_elec - e_mech - e_diss) - d_stored;
     EnergyBalanceCheck {
         electrical_in: Energy::new(e_elec),
         mechanical_out: Energy::new(e_mech),
         dissipated: Energy::new(e_diss),
         residual: Energy::new(residual),
-        passive_dissipation_valid: dissipated_power.value() >= -1e-12,
+        passive_dissipation_valid: p_diss >= -1e-12 && residual.is_finite(),
     }
 }

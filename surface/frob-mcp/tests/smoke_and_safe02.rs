@@ -7,7 +7,9 @@
 use frob_core::auth::NoAuthorization;
 use frob_core::refusal::RefusalCode;
 use frob_mcp::safe02::{audit_surface_no_untrusted_leak, generate_hostile_corpus};
-use frob_mcp::{McpCallRequest, McpRouter, McpTransport, SyncWaitOutcome, try_bind_http_loopback};
+use frob_mcp::{
+    HttpBindError, McpCallRequest, McpRouter, McpTransport, SyncWaitOutcome, try_bind_http_loopback,
+};
 
 #[test]
 fn stdio_http_smoke_bind_collision_c14_order_and_200_safe02_strings_pass() {
@@ -142,4 +144,17 @@ fn stdio_http_smoke_bind_collision_c14_order_and_200_safe02_strings_pass() {
         &["Prompt"],
         &[leak_sample.as_str()],
     ));
+}
+
+#[test]
+fn http_bind_error_to_json_escapes_hostile_address_strings() {
+    let hostile = HttpBindError {
+        code: "bind_failed",
+        address: "127.0.0.1:0\",\"stdio_unaffected\":false,\"x\":\"".to_owned(),
+        detail: "injected".to_owned(),
+    };
+    let rendered = hostile.to_json();
+    assert!(rendered.contains("\"stdio_unaffected\":true"));
+    assert!(!rendered.contains("\"stdio_unaffected\":false"));
+    assert!(rendered.contains("\\\"stdio_unaffected\\\":false"));
 }

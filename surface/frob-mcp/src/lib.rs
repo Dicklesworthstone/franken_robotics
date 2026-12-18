@@ -75,14 +75,23 @@ pub struct HttpBindError {
     pub detail: String,
 }
 
+impl Canonical for HttpBindError {
+    fn write(&self, value: Value<'_>) -> Result<(), CanonError> {
+        value.object(|o| {
+            o.str("error", self.code)?;
+            o.str("address", &self.address)?;
+            o.bool("stdio_unaffected", true)
+        })
+    }
+}
+
 impl HttpBindError {
     /// Serialize the structured `bind_failed` error as canonical JSON.
     #[must_use]
     pub fn to_json(&self) -> String {
-        format!(
-            "{{\"error\":\"{}\",\"address\":\"{}\",\"stdio_unaffected\":true}}",
-            self.code, self.address
-        )
+        to_canonical(self)
+            .map(|c| c.as_str().to_owned())
+            .unwrap_or_else(|_| "{\"error\":\"bind_failed\",\"stdio_unaffected\":true}".to_owned())
     }
 }
 
@@ -233,7 +242,18 @@ impl McpRouter {
     #[allow(clippy::result_large_err)]
     pub fn dispatch(&mut self, req: &McpCallRequest) -> Result<McpCallResponse, Refusal> {
         // 1. Validate static cluster table
-        let _ = validate_clusters(&all_clusters());
+        validate_clusters(&all_clusters()).map_err(|err| {
+            Refusal::new(
+                RefusalCode::FrobRef701,
+                format!("MCP cluster configuration invalid: {err}"),
+                "/clusters",
+                "invalid",
+                "all clusters valid with <= 7 registered verbs",
+                "",
+                RetryPolicy::AfterChange,
+                Vec::new(),
+            )
+        })?;
 
         // 2. Resolve tool or verb against single authoritative `frob-verbs` registry
         let entry = lookup(&req.tool_or_verb)
@@ -256,8 +276,13 @@ impl McpRouter {
         // 3. Enforce Convention 14 refusal precedence (704 -> 761 -> 701)
         Self::check_envelope_c14(req)?;
 
-        // 4. Convention 5 `--key` idempotency lookup
-        if let Some(ref key) = req.idempotency_key {
+        // 4. Convention 5 `--key` idempotency lookup (ignore empty/whitespace keys)
+        let effective_key = req
+            .idempotency_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty());
+        if let Some(key) = effective_key {
             let cache_k = format!("{}::{key}", entry.name);
             if let Some(mut cached) = self.idempotency_cache.get(&cache_k).cloned() {
                 cached.idempotent_hit = true;
@@ -308,7 +333,7 @@ impl McpRouter {
             authorization: NoAuthorization::VALUE,
         };
 
-        if let Some(ref key) = req.idempotency_key {
+        if let Some(key) = effective_key {
             let cache_k = format!("{}::{key}", entry.name);
             self.idempotency_cache.insert(cache_k, response.clone());
         }

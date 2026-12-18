@@ -98,14 +98,13 @@ units), `frob-fsim` (the airlock taking FrankenSim by path), `frob-lie` (SO(2), 
 `frob-algebra` (finite-group representations and Reynolds/isotypic solvers), `frob-kir` and `frob-kernels` (kernel dialect
 lint and prelude), `frob-design`, `frob-model`, and `frob-io` (`.fbot` parser, typed bidirectional edit lenses, validated
 rigid-body trees, and lossless URDF/MJCF import), `frob-actuate` and `frob-scene` (actuator and scene foundations),
-`frob-dyn` and `frob-contact` (Featherstone ABA dynamics, discrete Noether energy audit, and 3D Lorentz-cone contact),
-`frob-control` (SE2(3) right-invariant EKF, torque safety shield, and Schrodinger-bridge policy morphing), `frob-analyze`
-(design checks, failure taxonomy, and reachability), `frob-arena` and `frob-spec` (requirement and mission schemas),
-`frob-mission` (mission queries), `frob-nemesis` and `frob-autopsy` (lineage-driven fault injection and rough-path
+`frob-dyn`, `frob-contact`, `frob-phylum`, and `frob-sense` (Featherstone ABA dynamics, discrete Noether energy audit, 3D Lorentz-cone contact, morphology phylum taxonomy, and deterministic IMU/encoder/contact sensors),
+`frob-control`, `frob-analyze`, and `frob-learn` (SE2(3) right-invariant EKF, torque safety shield, Schrodinger-bridge policy morphing, design checks, failure taxonomy, reachability, and reward-free rollout/policy learning), `frob-arena` and `frob-spec` (requirement and mission schemas),
+`frob-mission`, `frob-shield`, `frob-synth`, `frob-nemesis`, and `frob-autopsy` (mission queries, discrete-time CBF runtime supervision, bounded morphology/controller co-synthesis, lineage-driven fault injection, and rough-path
 chatter diagnostics), `frob-lemma` (certificate bundle writers), `frob-weights` (Layer 4 rank 8,
 Algebraic Weight-Space Programming over SafeTensors, `WP-82`), `frob-worldmodel` (Layer 4 rank 9, video world-model
-airlock, physics-lawfulness audit, and latent probing, `WP-83`), `frob-ground`, `frob-chronicle`, and `frob-foundry`
-(calibration, ledger foundations, worst-case tolerance boxes, and non-authorizing build packets), `frob-verbs` (verb registry, envelope, and schemas), `frob-cert` (the std-only certificate
+airlock, physics-lawfulness audit, and latent probing, `WP-83`), `frob-ground`, `frob-chronicle`, `frob-foundry`, and `frob-lifecycle`
+(calibration, ledger foundations, worst-case tolerance boxes, non-authorizing build packets, and fatigue/thermal wear estimation), `frob-verbs` (verb registry, envelope, and schemas), `frob-cert` (the std-only certificate
 auditor and `frob-verify` binary), `frob-cli` (the `frob` command), `frob-conformance` (end-to-end harness
 `frob-e2e`, gate/pilot/hypothesis registers, ten-fold harness `frob-tenfold`), and `xtask` (six workspace checks:
 layers, deps, unsafe, stack, contracts, and generated files). The generated tables below give the current

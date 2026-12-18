@@ -1,0 +1,95 @@
+#![forbid(unsafe_code)]
+
+//! Owned integration & negative-control test suite for `RCB-07D` (`frob-arena`):
+//! - 1,000-trial A/A null calibration (`false_positive_rate <= alpha`) of ONS betting e-process,
+//! - Strong-effect sequential stopping,
+//! - Giles 2-level MLMC control variate variance reduction + planted biased/uncorrelated fast-tier
+//!   negative control automatically triggering `MlmcScorecardTag::TierSensitive`.
+
+use frob_arena::study::eprocess_mlmc::{
+    EProcessVerdict, MlmcScorecardTag, OnsBettingEProcess, estimate_mlmc_two_level,
+};
+
+struct SplitMix64(u64);
+impl SplitMix64 {
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+    fn next_u01(&mut self) -> f64 {
+        ((self.next_u64() >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
+    }
+}
+
+#[test]
+fn ons_eprocess_passes_1000_trial_aa_null_calibration_and_detects_real_effect() {
+    let alpha = 0.05;
+    let mut rng = SplitMix64(2026_1218);
+    let mut false_positives = 0usize;
+
+    // 1,000-trial A/A null calibration: X_t ~ Bernoulli(0.5) under H0: E[X] <= 0.5
+    for _ in 0..1000 {
+        let mut ep = OnsBettingEProcess::new(alpha, 0.5).expect("ep");
+        let mut rejected = false;
+        for _ in 0..80 {
+            let x = if rng.next_u01() < 0.5 { 1.0 } else { 0.0 };
+            if ep.update(x) == Some(EProcessVerdict::RejectedNull) {
+                rejected = true;
+                break;
+            }
+        }
+        if rejected {
+            false_positives += 1;
+        }
+    }
+    let fpr = (false_positives as f64) / 1000.0;
+    assert!(
+        fpr <= alpha,
+        "1000-trial A/A null FPR {fpr} exceeded nominal alpha {alpha} ({false_positives}/1000)"
+    );
+
+    // Real effect (true win rate 0.85) rejects H0 quickly
+    let mut ep_alt = OnsBettingEProcess::new(alpha, 0.5).expect("ep alt");
+    let mut stopped_at = None;
+    for step in 1..=100 {
+        let x = if rng.next_u01() < 0.85 { 1.0 } else { 0.0 };
+        if ep_alt.update(x) == Some(EProcessVerdict::RejectedNull) {
+            stopped_at = Some(step);
+            break;
+        }
+    }
+    assert!(
+        stopped_at.is_some(),
+        "ONS betting e-process must reject H0 under 0.85 true advantage"
+    );
+}
+
+#[test]
+fn mlmc_control_variate_activates_when_correlated_and_reverts_to_tier_sensitive_when_uncorrelated()
+{
+    // Correlated fast tier (`rho^2 ~ 0.99 >= 0.50`) activates MLMC control variate
+    let paired_ref = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+    let paired_fast = [1.05, 1.98, 3.02, 3.95, 5.04, 5.99, 7.01, 7.96];
+    let extra_fast = [4.4, 4.6, 4.5, 4.5];
+    let ok = estimate_mlmc_two_level(&paired_ref, &paired_fast, &extra_fast, false).expect("mlmc");
+    assert_eq!(ok.tag, MlmcScorecardTag::MlmcActive);
+    assert!(ok.rho_squared >= 0.95);
+
+    // Negative control (RCB-07D AC4/AC5): uncorrelated/broken fast tier (`rho^2 < 0.50`) MUST revert!
+    let bad_fast = [5.0, -5.0, 5.0, -5.0, 5.0, -5.0, 5.0, -5.0];
+    let reverted =
+        estimate_mlmc_two_level(&paired_ref, &bad_fast, &extra_fast, false).expect("reverted");
+    assert_eq!(reverted.tag, MlmcScorecardTag::TierSensitive);
+    assert!(reverted.rho_squared < 0.50);
+    // Estimate falls back to unbiased pure referee mean (4.5)
+    assert!((reverted.estimate - 4.5).abs() <= 1e-12);
+
+    // Explicit `--fixed-n` fallback honors FixedNFallback tag
+    let fixed =
+        estimate_mlmc_two_level(&paired_ref, &paired_fast, &extra_fast, true).expect("fixed");
+    assert_eq!(fixed.tag, MlmcScorecardTag::FixedNFallback);
+    assert!((fixed.estimate - 4.5).abs() <= 1e-12);
+}

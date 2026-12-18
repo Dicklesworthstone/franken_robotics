@@ -33,6 +33,7 @@ pub mod kit;
 pub mod predict;
 pub mod procedure;
 pub mod reality;
+pub mod reality_crc;
 pub mod records;
 pub mod score;
 pub mod seal;

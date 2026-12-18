@@ -301,7 +301,13 @@ fn ka_reflex_derived_values() {
     // KA-565: 2.5 / 0.3 = 25/3 exact
     assert_eq!(r(25, 10) / r(3, 10), r(25, 3));
     assert_eq!(
-        kas.get("KA-565").expect("KA-565").truth.value.trim(),
+        kas.get("KA-565")
+            .expect("KA-565")
+            .truth
+            .value
+            .as_str()
+            .unwrap_or("")
+            .trim(),
         "25/3",
         "KA-565 stored truth must remain 25/3"
     );

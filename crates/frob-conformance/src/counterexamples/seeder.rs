@@ -1035,9 +1035,10 @@ pub fn resolve_ka_gates(row: &Row, gates: &GateRegistry, rule_gates: &RuleGates)
         resolved.insert(g);
     }
 
-    // 3. Gate tolerance target (e.g. `tolerance = { kind = "gate", id = "GATE-SPARK-02" }`).
+    // 3. Gate tolerance target (e.g. `tolerance = { kind = "gate", id = "GATE-SPARK-02" }`,
+    //    or a registered kill row `KILL-…`).
     if let Tolerance::Gate(ref gid) = row.tolerance
-        && gates.get(gid).is_some()
+        && gates.is_control_target(gid)
     {
         resolved.insert(gid.clone());
     }

@@ -357,7 +357,7 @@ fn hand_values() {
     let p = p2.sqrt();
     assert!((p - 8.496_28).abs() < 1e-4, "p={p}");
     assert!(((0.2 * p).cosh() - 2.826).abs() < 0.01);
-    let p_mut = ((10.0 * 9.81 * 0.30) / (0.20 + 10.0 * 0.09 - 9.0 / 12.0)).sqrt();
+    let p_mut = ((10.0_f64 * 9.81 * 0.30) / (0.20 + 10.0 * 0.09 - 9.0 / 12.0)).sqrt();
     assert!((p_mut - 9.1698).abs() < 1e-3, "p_mut={p_mut}");
 
     // KA-274: range beacons at (-1,0), (1,0) from (0, +/-1) -> sqrt(2), info sum u u^T = I_2, beacon (0,2) -> 1 and 3
@@ -378,7 +378,11 @@ fn snake_element_blocked() {
         "KA-270 must record the open snake-crawler question (N14bp1-01)"
     );
     assert!(
-        ka270.truth.value.contains("blocked"),
+        ka270
+            .truth
+            .value
+            .as_str()
+            .is_some_and(|s| s.contains("blocked")),
         "KA-270 must mark snake-crawler blocked while open"
     );
 }

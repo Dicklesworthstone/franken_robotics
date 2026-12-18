@@ -528,6 +528,56 @@ plant = [
 }
 
 #[test]
+fn ka_kill_gate_owner_and_tolerance_targets() {
+    use frob_conformance::counterexamples::resolve_ka_gates;
+
+    let ws = scratch_dir("ka_kill_targets");
+    let gates = r#"schema = "frob.gates/1"
+[[gate]]
+id = "KILL-SINEW-ROTOR"
+kind = "kill"
+[[gate]]
+id = "KILL-TOL-TARGET"
+kind = "kill"
+"#;
+    let ka = r#"schema = "frob.gauntlet.known-answers/1"
+
+[[ka]]
+id = "KA-334"
+section = "§15.13"
+owner = "KILL-SINEW-ROTOR"
+fixture = "rotor-hover"
+same_as = ""
+case = "Hover energy ledger closes"
+truth = { kind = "text", value = "zero deficit" }
+tolerance = { kind = "gate", id = "KILL-TOL-TARGET" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "(set: N15b-36) N15b-36:mutant-rotor-no-air-port", nc = [] }
+derivation = "docs/derivations/rotor-hover.md"
+label = "DESIGN"
+due = "M6"
+printed = ""
+slug = ""
+"#;
+    write_scratch_tree(
+        &ws,
+        gates,
+        None,
+        "schema = \"frob.gauntlet.counterexamples/1\"\n",
+        ka,
+        None,
+        None,
+    );
+    let reg = GateRegistry::load(&ws).expect("load gates");
+    let rg = RuleGates::default();
+    let (kas, _) = KnownAnswers::load(&ws).expect("load ka");
+    let row = kas.get("KA-334").expect("KA-334");
+    let resolved = resolve_ka_gates(row, &reg, &rg);
+    assert_eq!(resolved, vec!["KILL-SINEW-ROTOR", "KILL-TOL-TARGET"]);
+}
+
+#[test]
 fn rule_without_gate_is_finding() {
     let ws = scratch_dir("rule_without_gate");
     let gates_toml = minimal_gates_toml(&["GATE-SYN-01"]);

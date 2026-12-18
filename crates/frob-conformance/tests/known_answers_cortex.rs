@@ -309,7 +309,8 @@ fn ka_cortex_derived_values() {
             .expect("KA-576")
             .truth
             .value
-            .contains("9.9"),
+            .as_str()
+            .is_some_and(|s| s.contains("9.9")),
         "KA-576 stored truth must match 9.9"
     );
 

@@ -140,6 +140,15 @@ where
     let mut probes = 0usize;
     let mut mode = LdfiMode::ExactCutSet;
 
+    if max_probes == 0 {
+        return LdfiSearchOutcome {
+            mode,
+            probes_executed: 0,
+            breaking_cutset: None,
+            lineages_collected: 0,
+        };
+    }
+
     // Probe 0: baseline fault-free run to harvest initial success provenance lineage
     let empty = BTreeSet::new();
     probes += 1;

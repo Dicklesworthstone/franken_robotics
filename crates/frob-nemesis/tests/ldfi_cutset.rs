@@ -35,4 +35,14 @@ fn ldfi_breaks_two_factor_coupled_failure_in_at_most_5_probes_and_respects_64_va
     )];
     let (mode, _) = minimal_hitting_sets(&huge, 2, 8);
     assert_eq!(mode, LdfiMode::SobolBudgetFallback);
+
+    // Zero probe budget must not execute any oracle probe.
+    let mut called = 0usize;
+    let zero_out = ldfi_search_faults(0, 3, |_| {
+        called += 1;
+        Err(())
+    });
+    assert_eq!(called, 0);
+    assert_eq!(zero_out.probes_executed, 0);
+    assert!(zero_out.breaking_cutset.is_none());
 }

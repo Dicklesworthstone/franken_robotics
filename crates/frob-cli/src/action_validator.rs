@@ -151,13 +151,15 @@ pub fn validate_action_command(spec: &ActionSpec) -> Result<String, ActionValida
     }
 
     // Convention 16 guard: reject retired flags (`--idempotency-key`, `--op`, `--wait-ms`)
+    // in both `--flag value` and `--flag=value` forms before any `--` option terminator.
     let arg_slice = command_tokens.get(consumed..).unwrap_or(&[]);
-    for arg in arg_slice {
-        if matches!(arg.as_str(), "--idempotency-key" | "--op" | "--wait-ms") {
+    for arg in arg_slice.iter().take_while(|a| a.as_str() != "--") {
+        let flag = arg.split_once('=').map_or(arg.as_str(), |(k, _)| k);
+        if matches!(flag, "--idempotency-key" | "--op" | "--wait-ms") {
             return Err(ActionValidationError::Convention16Violation {
                 verb: entry.name.to_owned(),
                 detail: format!(
-                    "retired flag `{arg}` violates Convention 16 (--key / --action / --sync-wait-ms)"
+                    "retired flag `{flag}` violates Convention 16 (--key / --action / --sync-wait-ms)"
                 ),
             });
         }

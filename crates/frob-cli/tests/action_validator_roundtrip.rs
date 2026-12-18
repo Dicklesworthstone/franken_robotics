@@ -3,10 +3,15 @@
 //! Integration tests for `RCB-13` mechanical `next_actions[]` / `repairs[]`
 //! command round-trip validator and `<= 7`-tool MCP cluster cap.
 
+use std::collections::BTreeMap;
+use std::process::Command;
+
 use frob_cli::action_validator::{
     ActionSpec, ActionValidationError, MAX_MCP_TOOLS_PER_CLUSTER, validate_action_command,
     validate_mcp_cluster,
 };
+use frob_verbs::envelope::Tree;
+use frob_verbs::registry::VERBS;
 
 #[test]
 fn validates_real_linked_m0_verbs_and_rejects_bogus_flags() {
@@ -70,15 +75,194 @@ fn validates_real_linked_m0_verbs_and_rejects_bogus_flags() {
         Err(ActionValidationError::InvalidArguments { .. })
     ));
 
-    // Negative control 2: retired Convention 16 flag `--idempotency-key` MUST fail
-    let retired = validate_action_command(&ActionSpec {
-        command: "frob doctor --idempotency-key k1".to_owned(),
+    // Negative control 2: retired Convention 16 flags MUST fail in both space and `=` forms
+    for bad_cmd in [
+        "frob doctor --idempotency-key k1",
+        "frob doctor --idempotency-key=k1",
+        "frob doctor --op run",
+        "frob doctor --op=run",
+        "frob doctor --wait-ms 500",
+        "frob doctor --wait-ms=500",
+    ] {
+        let retired = validate_action_command(&ActionSpec {
+            command: bad_cmd.to_owned(),
+            availability: None,
+            required_feature: None,
+        });
+        assert!(
+            matches!(
+                retired,
+                Err(ActionValidationError::Convention16Violation { .. })
+            ),
+            "expected Convention16Violation for `{bad_cmd}`, got {retired:?}"
+        );
+    }
+
+    let ok_session = validate_action_command(&ActionSpec {
+        command: "frob doctor --session sess-1 --json".to_owned(),
         availability: None,
         required_feature: None,
     });
+    assert_eq!(ok_session.as_deref(), Ok("doctor"));
+}
+
+#[test]
+fn live_frob_doctor_repairs_and_capabilities_examples_roundtrip_validate() {
+    let frob_bin = env!("CARGO_BIN_EXE_frob");
+
+    // 1. Live `frob doctor --json`: every axis repair command MUST round-trip validate.
+    let doc_out = Command::new(frob_bin)
+        .args(["doctor", "--json"])
+        .output()
+        .expect("spawn frob doctor --json");
+    assert_eq!(
+        doc_out.status.code(),
+        Some(0),
+        "frob doctor --json stderr: {}",
+        String::from_utf8_lossy(&doc_out.stderr)
+    );
+    let doc_env = Tree::parse(&doc_out.stdout).expect("parse doctor JSON envelope");
+    let doc_res = doc_env.get("result").expect("doctor result");
+    let mut repair_count = 0usize;
+    for axis in [
+        "stack_lock",
+        "sibling_canary",
+        "mujoco_oracle",
+        "envelope_class",
+        "linked_verbs_ratio",
+    ] {
+        let repairs = doc_res
+            .get(axis)
+            .and_then(|s| s.get("repairs"))
+            .and_then(Tree::as_array)
+            .unwrap_or_else(|| panic!("doctor axis `{axis}` missing repairs[]"));
+        assert!(
+            !repairs.is_empty(),
+            "doctor axis `{axis}` has empty repairs[]"
+        );
+        for r in repairs {
+            let cmd = r.as_str().expect("repair command string");
+            validate_action_command(&ActionSpec {
+                command: cmd.to_owned(),
+                availability: None,
+                required_feature: None,
+            })
+            .unwrap_or_else(|e| panic!("doctor axis `{axis}` repair `{cmd}` failed: {e:?}"));
+            repair_count += 1;
+        }
+    }
+    assert!(
+        repair_count >= 5,
+        "expected >= 5 doctor repairs, got {repair_count}"
+    );
+
+    // 2. Live `frob capabilities --json`: every linked verb's examples MUST validate,
+    //    and every unlinked verb's example MUST fail closed without `not-in-build` metadata.
+    let cap_out = Command::new(frob_bin)
+        .args(["capabilities", "--json"])
+        .output()
+        .expect("spawn frob capabilities --json");
+    assert_eq!(
+        cap_out.status.code(),
+        Some(0),
+        "frob capabilities --json stderr: {}",
+        String::from_utf8_lossy(&cap_out.stderr)
+    );
+    let cap_env = Tree::parse(&cap_out.stdout).expect("parse capabilities JSON envelope");
+    let caps = cap_env
+        .get("result")
+        .and_then(|r| r.get("capabilities"))
+        .and_then(Tree::as_array)
+        .expect("capabilities array");
+    let mut linked_examples = 0usize;
+    let mut unlinked_examples = 0usize;
+    for row in caps {
+        let verb = row.get("verb").and_then(Tree::as_str).expect("verb name");
+        let linked = row
+            .get("linked")
+            .and_then(Tree::as_bool)
+            .expect("linked bool");
+        let examples = row
+            .get("examples")
+            .and_then(Tree::as_array)
+            .expect("examples array");
+        for ex in examples {
+            let cmd = ex.as_str().expect("example string");
+            if linked {
+                let matched = validate_action_command(&ActionSpec {
+                    command: cmd.to_owned(),
+                    availability: None,
+                    required_feature: None,
+                })
+                .unwrap_or_else(|e| panic!("linked verb `{verb}` example `{cmd}` failed: {e:?}"));
+                assert_eq!(matched, verb);
+                linked_examples += 1;
+            } else {
+                let err = validate_action_command(&ActionSpec {
+                    command: cmd.to_owned(),
+                    availability: None,
+                    required_feature: None,
+                });
+                assert!(
+                    matches!(
+                        err,
+                        Err(ActionValidationError::UnlinkedVerbWithoutAvailability { .. })
+                    ),
+                    "unlinked verb `{verb}` example `{cmd}` should fail closed without availability, got {err:?}"
+                );
+                let ok_marked = validate_action_command(&ActionSpec {
+                    command: cmd.to_owned(),
+                    availability: Some("not-in-build".to_owned()),
+                    required_feature: Some("referee".to_owned()),
+                })
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "unlinked verb `{verb}` marked not-in-build example `{cmd}` failed: {e:?}"
+                    )
+                });
+                assert_eq!(ok_marked, verb);
+                unlinked_examples += 1;
+            }
+        }
+    }
+    assert!(
+        linked_examples >= 20,
+        "expected >= 20 linked examples validated, got {linked_examples}"
+    );
+    assert!(
+        unlinked_examples >= 1,
+        "expected >= 1 unlinked verb example checked, got {unlinked_examples}"
+    );
+}
+
+#[test]
+fn every_registered_task_cluster_obeys_seven_tool_cap() {
+    let mut clusters: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for entry in &VERBS {
+        for &cluster in entry.task_clusters {
+            clusters.entry(cluster).or_default().push(entry.name);
+        }
+    }
+    assert!(
+        clusters.len() >= 10,
+        "expected >= 10 registered task clusters, got {}",
+        clusters.len()
+    );
+    for (cluster, verbs) in &clusters {
+        validate_mcp_cluster(cluster, verbs).unwrap_or_else(|e| {
+            panic!(
+                "registered task cluster `{cluster}` ({verbs:?}) violated MCP cluster cap: {e:?}"
+            )
+        });
+    }
+
     assert!(matches!(
-        retired,
-        Err(ActionValidationError::Convention16Violation { .. })
+        validate_mcp_cluster("dup", &["doctor", "doctor"]),
+        Err(ActionValidationError::DuplicateClusterTool { .. })
+    ));
+    assert!(matches!(
+        validate_mcp_cluster("bogus", &["doctor", "nonexistent.verb"]),
+        Err(ActionValidationError::UnregisteredMcpTool { .. })
     ));
 }
 

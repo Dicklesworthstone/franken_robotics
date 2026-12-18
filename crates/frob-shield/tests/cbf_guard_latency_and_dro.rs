@@ -165,4 +165,28 @@ fn dro_and_sos_cbf_fail_closed_on_nan_losses_bad_basis_and_clamp_infeasibility()
         evaluate_sos_cbf_tick(&runtime, &dro, &[0.5, 0.2, 0.1], 0.5, -50.0, 1.0, 0.0, 1.0),
         SosCbfTickAction::StaticClampFallback { torque_nm, .. } if torque_nm == 0.0
     ));
+
+    // Huge nominal torque (|u_nom| >> clamp) must NOT suffer catastrophic cancellation during
+    // 1D CBF-QP boundary projection when a valid safe torque lies inside [-clamp, clamp].
+    let act_huge_nom = evaluate_sos_cbf_tick(
+        &runtime,
+        &dro,
+        &[0.5, 0.2, 0.1],
+        0.5,
+        -5.0,
+        -1.0,
+        1.0e20,
+        10.0,
+    );
+    match act_huge_nom {
+        SosCbfTickAction::CbfProjected {
+            torque_nm,
+            barrier_value,
+        } => {
+            assert!(barrier_value > 0.0);
+            assert!(torque_nm.is_finite() && torque_nm.abs() <= 10.0);
+            assert!(-5.0 + (-1.0) * torque_nm + runtime.gamma * barrier_value >= -1e-12);
+        }
+        other => panic!("expected CbfProjected for huge u_nom without cancellation, got {other:?}"),
+    }
 }

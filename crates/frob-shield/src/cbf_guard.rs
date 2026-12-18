@@ -261,17 +261,18 @@ pub fn evaluate_sos_cbf_tick(
         };
     }
 
-    // Closed-form minimum-norm CBF-QP projection: u* = u_nom - (lhs / (L_g B)^2) * L_g B
-    let lhs = lf_b + lg_b * u_nom + runtime.gamma * b_dro;
-    let denom = lg_b * lg_b;
-    if !lhs.is_finite() || denom <= 1e-18 || !denom.is_finite() {
+    // Closed-form 1D minimum-norm CBF-QP projection onto `L_f B + L_g B * u + gamma * B_dro >= 0`:
+    // solve boundary `u* = -(L_f B + gamma * B_dro) / L_g B` directly to avoid catastrophic
+    // cancellation when `|u_nom| >> clamp` and squaring overflow on huge `|L_g B|`.
+    let rhs = lf_b + runtime.gamma * b_dro;
+    if !rhs.is_finite() || lg_b.abs() <= 1e-9 {
         return SosCbfTickAction::StaticClampFallback {
             mode: "static-clamp-fallback",
             torque_nm: 0.0,
             barrier_value: b_dro,
         };
     }
-    let u_proj = (u_nom - (lhs / denom) * lg_b).clamp(-clamp, clamp);
+    let u_proj = (-rhs / lg_b).clamp(-clamp, clamp);
     let proj_margin = lf_b + lg_b * u_proj + runtime.gamma * b_dro;
     if !u_proj.is_finite() || !proj_margin.is_finite() || proj_margin < -1e-12 {
         return SosCbfTickAction::StaticClampFallback {

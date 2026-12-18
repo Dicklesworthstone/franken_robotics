@@ -50,6 +50,10 @@ name = "evidence_ledger"
 path = "examples/evidence_ledger.rs"
 
 [[example]]
+name = "exit_review"
+path = "examples/exit_review.rs"
+
+[[example]]
 name = "known_answers"
 path = "examples/known_answers.rs"
 

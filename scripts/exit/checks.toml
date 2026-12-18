@@ -1,27 +1,74 @@
-# Attached exit-review checks table (RCB-05, N40-05 §5a, docs/delivery/exits/TEMPLATE.md §10).
-# Every attached check emits `{blocks, check, milestone, report_path, section, warnings}` JSON;
-# a check that is absent, exits non-zero, or emits invalid JSON is recorded as `not-run`
-# and blocks exit (never marked passed).
+# Attached exit-review checks table (N40-05 §5a, N40-09, N41-01, N41-03, N10a-02, N38b-03).
+# Schema: frob.exitchecks/1 (strict frob_core::registry::toml subset).
+#
+# Every attached check runs as `<command> <Mn> --root <dir> --json`, prints one canonical JSON
+# object `{check, milestone, section, blocks: [{id, reason}], warnings: [{id, text}]}`, and exits
+# 0 whenever it ran (whatever it found). A check that is absent, exits non-zero, or emits invalid
+# JSON is recorded as `not-run` (`attached-check-not-run`, RC-62) and forces verdict `not exited`.
+# Required at every exit: `firewall`, `risk-review`, `owner-calendar`, `moonshot-cap`.
 
-schema = "frob.exit-checks/1"
+schema = "frob.exitchecks/1"
 
 [[check]]
-id = "close-audit"
-script = "scripts/exit/close-audit.sh"
-section = "§4"
-gate = "GATE-GAUNT-01"
-required_for = ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8"]
+id = "firewall"
+owner = "N40-07"
+step = 5
+command = "scripts/exit/firewall.sh"
+since = "M0"
+after = ""
 
 [[check]]
 id = "register-agreement"
-script = "scripts/exit/register-agreement.sh"
-section = "§3"
-gate = "GATE-GAUNT-10"
-required_for = ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8"]
+owner = "N40-09"
+step = 5
+command = "scripts/exit/register-agreement.sh"
+since = "M1"
+after = ""
+
+[[check]]
+id = "close-audit"
+owner = "N38b-03"
+step = 6
+command = "scripts/exit/close-audit.sh"
+since = "M0"
+after = ""
 
 [[check]]
 id = "risk-review"
-script = "scripts/exit/risk-review.sh"
-section = "§6"
-gate = "GATE-GAUNT-10"
-required_for = ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8"]
+owner = "N41-01"
+step = 9
+command = "scripts/exit/risk-review.sh"
+since = "M0"
+after = ""
+
+[[check]]
+id = "risks-complete"
+owner = "N41-01"
+step = 9
+command = "scripts/exit/risks-complete.sh"
+since = "M0"
+after = "risk-review"
+
+[[check]]
+id = "owner-calendar"
+owner = "N40-35"
+step = 10
+command = "scripts/exit/owner-calendar.sh"
+since = "M0"
+after = ""
+
+[[check]]
+id = "open-complete"
+owner = "N41-03"
+step = 10
+command = "scripts/exit/open-complete.sh"
+since = "M0"
+after = "owner-calendar"
+
+[[check]]
+id = "moonshot-cap"
+owner = "N10a-02"
+step = 11
+command = "scripts/exit/moonshot-cap.sh"
+since = "M0"
+after = ""

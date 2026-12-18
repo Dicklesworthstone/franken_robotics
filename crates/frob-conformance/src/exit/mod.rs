@@ -27,6 +27,7 @@ pub mod fallback_exits;
 pub mod open;
 pub mod query;
 pub mod report;
+pub mod review;
 pub mod risks;
 
 pub use close_audit::{

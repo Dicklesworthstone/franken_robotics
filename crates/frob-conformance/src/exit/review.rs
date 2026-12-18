@@ -1,0 +1,2411 @@
+#![deny(unsafe_code)]
+
+//! Fresh-context milestone exit protocol runner, attached-checks engine (`scripts/exit/checks.toml`,
+//! schema `frob.exitchecks/1`), exit record schema (`frob.exitrecord/1`), receipt-set member
+//! verification, shared close-reason detection, and step-12 milestone timestamp derivation
+//! (`N40-05`, `N40-09`, `N40-KA` R-14, `N40-CX` RC-03/RC-15/RC-16/RC-17/RC-18/RC-19/RC-62,
+//! `GATE-GAUNT-01`, `GATE-GAUNT-10`, `GATE-GROUND-01`).
+//!
+//! Determinism class D0; zero `unsafe`; library functions print nothing (rule L-7); never writes
+//! `registries/gates.toml`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use frob_core::id::hash_blob;
+use frob_core::registry::ev_matrix::{EV_MATRIX_REL, load as load_ev_matrix};
+use frob_core::registry::toml::{self, Table, Value as TomlValue};
+
+use crate::doctrine::d6::{MAX_MOONSHOT_CAP, moonshot_cap};
+use crate::e2e::json::{JsonValue, obj};
+use crate::exit::close_audit::normalize_close_reason;
+use crate::exit::open::{self, DueReading, Milestone};
+use crate::exit::risks;
+use crate::register::is_session_implementer;
+use crate::register::milestones::{MilestoneEvent, MilestoneId, MilestoneRegistry};
+use crate::verbs::{parse_json_strict, to_canonical_json};
+
+/// Schema identifier of `scripts/exit/checks.toml` (`N40-05` §5a).
+pub const EXIT_CHECKS_SCHEMA: &str = "frob.exitchecks/1";
+
+/// Schema identifier of the generated milestone exit record (`N40-05` AC12).
+pub const EXIT_RECORD_SCHEMA: &str = "frob.exitrecord/1";
+
+/// Exact known-answer counts of the exit protocol (`N40-KA` R-14 / `KA-863`).
+pub const EXIT_REQUIREMENTS_COUNT: usize = 5;
+pub const EXIT_PROCEDURE_STEPS_COUNT: usize = 12;
+pub const EXIT_DISPOSITIONS_COUNT: usize = 6;
+pub const EXIT_MOONSHOT_CAP: usize = MAX_MOONSHOT_CAP;
+
+/// The four attached check identifiers required at every milestone exit (`N40-05` §5a).
+pub const REQUIRED_ATTACHED_CHECKS: &[&str] =
+    &["firewall", "risk-review", "owner-calendar", "moonshot-cap"];
+
+/// Closed reason slug emitted when an attached check fails to run, exits non-zero,
+/// or emits malformed/missing-`blocks` JSON (`N40-CX` RC-62).
+pub const REASON_ATTACHED_CHECK_NOT_RUN: &str = "attached-check-not-run";
+
+/// Closed reason slug emitted when a required attached check has no record in `checks.toml`.
+pub const REASON_REQUIRED_CHECK_MISSING: &str = "required-check-missing";
+
+/// Closed six-value disposition vocabulary for every non-pilot due gate part (`N40-05` §3 step 7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Disposition {
+    AcceptedPass,
+    AcceptedKill { fallback: String },
+    RecordedFailBlocks,
+    NoClaim,
+    NotRun { variant_and_reason: String },
+    Rejected { reason: String },
+}
+
+impl Disposition {
+    /// Parse strictly against the closed six-disposition vocabulary; rejects `"ok"` and
+    /// any malformed or empty parameter payload.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let s = raw.trim();
+        if s == "accepted-pass" {
+            return Ok(Self::AcceptedPass);
+        }
+        if s == "recorded-fail: blocks" {
+            return Ok(Self::RecordedFailBlocks);
+        }
+        if s == "no-claim" {
+            return Ok(Self::NoClaim);
+        }
+        if let Some(rest) = s.strip_prefix("accepted-kill:") {
+            let fb = rest.trim();
+            if fb.is_empty() {
+                return Err("`accepted-kill:` requires a non-empty fallback name".into());
+            }
+            return Ok(Self::AcceptedKill {
+                fallback: fb.to_owned(),
+            });
+        }
+        if let Some(rest) = s.strip_prefix("not-run:") {
+            let detail = rest.trim();
+            if detail.is_empty() {
+                return Err("`not-run:` requires a non-empty variant and reason".into());
+            }
+            return Ok(Self::NotRun {
+                variant_and_reason: detail.to_owned(),
+            });
+        }
+        if let Some(rest) = s.strip_prefix("rejected:") {
+            let reason = rest.trim();
+            if reason.is_empty() {
+                return Err("`rejected:` requires a non-empty reason".into());
+            }
+            return Ok(Self::Rejected {
+                reason: reason.to_owned(),
+            });
+        }
+        Err(format!(
+            "invalid disposition `{s}` (allowed: accepted-pass, accepted-kill: <fallback>, recorded-fail: blocks, no-claim, not-run: <variant and reason>, rejected: <reason>)"
+        ))
+    }
+
+    #[must_use]
+    pub fn as_wire_string(&self) -> String {
+        match self {
+            Self::AcceptedPass => "accepted-pass".into(),
+            Self::AcceptedKill { fallback } => format!("accepted-kill: {fallback}"),
+            Self::RecordedFailBlocks => "recorded-fail: blocks".into(),
+            Self::NoClaim => "no-claim".into(),
+            Self::NotRun { variant_and_reason } => format!("not-run: {variant_and_reason}"),
+            Self::Rejected { reason } => format!("rejected: {reason}"),
+        }
+    }
+
+    #[must_use]
+    pub const fn blocks_exit(&self) -> bool {
+        matches!(self, Self::RecordedFailBlocks | Self::Rejected { .. })
+    }
+}
+
+impl fmt::Display for Disposition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.as_wire_string())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Attached checks table (`scripts/exit/checks.toml`, schema `frob.exitchecks/1`)
+// ---------------------------------------------------------------------------
+
+/// One `[[check]]` row in `scripts/exit/checks.toml` (`N40-05` §5a).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedCheckEntry {
+    pub id: String,
+    pub owner: String,
+    pub step: u8,
+    pub command: String,
+    pub since: Milestone,
+    pub after: Option<String>,
+}
+
+/// Validated, topologically ordered attached-checks table (`scripts/exit/checks.toml`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChecksTable {
+    pub schema: String,
+    pub checks: Vec<AttachedCheckEntry>,
+}
+
+impl ChecksTable {
+    /// Load and strictly validate `scripts/exit/checks.toml` from disk.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        Self::parse_bytes(&bytes)
+    }
+
+    /// Parse and strictly validate `frob.exitchecks/1` TOML bytes.
+    ///
+    /// Enforces:
+    /// - Unique non-empty `id`
+    /// - `step` in `1..=12`
+    /// - `since` in `M0..=M8`
+    /// - `after` (when non-empty) names an existing check in the **same** step and introduces no cycle
+    pub fn parse_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let doc = toml::parse(bytes).map_err(|e| format!("checks.toml parse error: {e}"))?;
+        let schema = req_str(&doc, "schema", "checks.toml")?;
+        if schema != EXIT_CHECKS_SCHEMA {
+            return Err(format!(
+                "unexpected checks.toml schema `{schema}`; expected `{EXIT_CHECKS_SCHEMA}`"
+            ));
+        }
+
+        let mut raw_checks = Vec::new();
+        let mut seen_ids = BTreeSet::new();
+        if let Some(arr) = doc.get("check").and_then(TomlValue::as_array) {
+            for (i, item) in arr.iter().enumerate() {
+                let ctx = format!("check[{i}]");
+                let tbl = item
+                    .value
+                    .as_table()
+                    .ok_or_else(|| format!("{ctx} must be a table"))?;
+                let id = req_str(tbl, "id", &ctx)?;
+                if id.trim().is_empty() {
+                    return Err(format!("{ctx}: `id` cannot be empty"));
+                }
+                if !seen_ids.insert(id.clone()) {
+                    return Err(format!("duplicate attached check id `{id}`"));
+                }
+                let owner = req_str(tbl, "owner", &ctx)?;
+                let step_i = req_int(tbl, "step", &ctx)?;
+                if !(1..=12).contains(&step_i) {
+                    return Err(format!(
+                        "check `{id}`: `step` must be in 1..=12, got {step_i}"
+                    ));
+                }
+                let command = req_str(tbl, "command", &ctx)?;
+                if command.trim().is_empty() {
+                    return Err(format!("check `{id}`: `command` cannot be empty"));
+                }
+                let since_raw = req_str(tbl, "since", &ctx)?;
+                let since = parse_milestone(&since_raw)?;
+                let after = tbl
+                    .get("after")
+                    .and_then(TomlValue::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                raw_checks.push(AttachedCheckEntry {
+                    id,
+                    owner,
+                    step: step_i as u8,
+                    command,
+                    since,
+                    after,
+                });
+            }
+        }
+
+        let ordered = validate_and_order_checks(raw_checks)?;
+        Ok(Self {
+            schema,
+            checks: ordered,
+        })
+    }
+
+    /// Return all checks active at milestone `exit` (`since <= exit`), in canonical stable order:
+    /// step ascending, topological `after` order within step, then `id` ascending.
+    #[must_use]
+    pub fn checks_for_exit(&self, exit: Milestone) -> Vec<&AttachedCheckEntry> {
+        self.checks.iter().filter(|c| c.since <= exit).collect()
+    }
+}
+
+fn validate_and_order_checks(
+    raw: Vec<AttachedCheckEntry>,
+) -> Result<Vec<AttachedCheckEntry>, String> {
+    let by_id: BTreeMap<String, AttachedCheckEntry> =
+        raw.into_iter().map(|c| (c.id.clone(), c)).collect();
+
+    // Validate every `after` reference exists and belongs to the same step.
+    for c in by_id.values() {
+        if let Some(ref dep) = c.after {
+            if dep == &c.id {
+                return Err(format!("check `{}` cannot list itself in `after`", c.id));
+            }
+            let Some(target) = by_id.get(dep) else {
+                return Err(format!(
+                    "check `{}` references unknown `after = \"{dep}\"`",
+                    c.id
+                ));
+            };
+            if target.step != c.step {
+                return Err(format!(
+                    "check `{}` (step {}) cannot reference `after = \"{dep}\"` in different step {}",
+                    c.id, c.step, target.step
+                ));
+            }
+        }
+    }
+
+    // Group by step and run deterministic Kahn topological sort (breaking ties by `id` ascending).
+    let mut by_step: BTreeMap<u8, Vec<&AttachedCheckEntry>> = BTreeMap::new();
+    for c in by_id.values() {
+        by_step.entry(c.step).or_default().push(c);
+    }
+
+    let mut ordered = Vec::with_capacity(by_id.len());
+    for (step, entries) in by_step {
+        let mut indegree: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut dependents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for e in &entries {
+            indegree.insert(e.id.as_str(), usize::from(e.after.is_some()));
+            if let Some(ref dep) = e.after {
+                dependents
+                    .entry(dep.as_str())
+                    .or_default()
+                    .push(e.id.as_str());
+            }
+        }
+
+        let mut ready: BTreeSet<&str> = indegree
+            .iter()
+            .filter(|&(_, deg)| *deg == 0)
+            .map(|(&id, _)| id)
+            .collect();
+        let mut step_out = Vec::with_capacity(entries.len());
+
+        while let Some(&next_id) = ready.first() {
+            ready.remove(next_id);
+            step_out.push(by_id[next_id].clone());
+            if let Some(children) = dependents.get(next_id) {
+                for &ch in children {
+                    if let Some(d) = indegree.get_mut(ch) {
+                        *d = d.saturating_sub(1);
+                        if *d == 0 {
+                            ready.insert(ch);
+                        }
+                    }
+                }
+            }
+        }
+
+        if step_out.len() != entries.len() {
+            return Err(format!(
+                "attached checks table has an `after` dependency cycle in step {step}"
+            ));
+        }
+        ordered.extend(step_out);
+    }
+
+    Ok(ordered)
+}
+
+// ---------------------------------------------------------------------------
+// Attached check invocation contract (`{check, milestone, section, blocks, warnings}`)
+// ---------------------------------------------------------------------------
+
+/// One blocking finding returned by an attached exit check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckBlock {
+    pub id: String,
+    pub reason: String,
+}
+
+/// One non-blocking warning returned by an attached exit check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckWarning {
+    pub id: String,
+    pub text: String,
+}
+
+/// Parsed JSON output of a conforming attached check (`N40-05` §5a).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedCheckPayload {
+    pub check: String,
+    pub milestone: String,
+    pub section: String,
+    pub blocks: Vec<CheckBlock>,
+    pub warnings: Vec<CheckWarning>,
+}
+
+impl AttachedCheckPayload {
+    /// Serialize as canonical D0 attached-check JSON `{blocks, check, milestone, section, warnings}`.
+    pub fn to_canonical_json(&self) -> Result<String, String> {
+        let val = obj(vec![
+            ("check", JsonValue::String(self.check.clone())),
+            ("milestone", JsonValue::String(self.milestone.clone())),
+            ("section", JsonValue::String(self.section.clone())),
+            (
+                "blocks",
+                JsonValue::Array(
+                    self.blocks
+                        .iter()
+                        .map(|b| {
+                            obj(vec![
+                                ("id", JsonValue::String(b.id.clone())),
+                                ("reason", JsonValue::String(b.reason.clone())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "warnings",
+                JsonValue::Array(
+                    self.warnings
+                        .iter()
+                        .map(|w| {
+                            obj(vec![
+                                ("id", JsonValue::String(w.id.clone())),
+                                ("text", JsonValue::String(w.text.clone())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ]);
+        to_canonical_json(&val).map_err(|e| e.to_string())
+    }
+
+    /// Strictly parse attached-check stdout JSON; requires object with `blocks` array.
+    pub fn parse_json(raw: &str, expected_check: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err("attached check produced empty stdout".into());
+        }
+        let val = parse_json_strict(trimmed.as_bytes())?;
+        let Some(blocks_arr) = val.get("blocks").and_then(JsonValue::as_array) else {
+            return Err("attached check JSON missing required `blocks` array".into());
+        };
+        let check = val
+            .get("check")
+            .and_then(JsonValue::as_str)
+            .unwrap_or(expected_check)
+            .to_owned();
+        let milestone = val
+            .get("milestone")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let section = val
+            .get("section")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("")
+            .to_owned();
+
+        let mut blocks = Vec::with_capacity(blocks_arr.len());
+        for (i, item) in blocks_arr.iter().enumerate() {
+            let id = item
+                .get("id")
+                .and_then(JsonValue::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("{check}-block-{i}"));
+            let reason = item
+                .get("reason")
+                .or_else(|| item.get("detail"))
+                .and_then(JsonValue::as_str)
+                .map(str::to_owned)
+                .or_else(|| item.as_str().map(str::to_owned))
+                .ok_or_else(|| format!("blocks[{i}] missing string `reason`"))?;
+            blocks.push(CheckBlock { id, reason });
+        }
+
+        let mut warnings = Vec::new();
+        if let Some(warns_arr) = val.get("warnings").and_then(JsonValue::as_array) {
+            for (i, item) in warns_arr.iter().enumerate() {
+                let id = item
+                    .get("id")
+                    .and_then(JsonValue::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("{check}-warn-{i}"));
+                let text = item
+                    .get("text")
+                    .or_else(|| item.get("detail"))
+                    .or_else(|| item.get("message"))
+                    .and_then(JsonValue::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| item.as_str().map(str::to_owned))
+                    .unwrap_or_default();
+                warnings.push(CheckWarning { id, text });
+            }
+        }
+
+        Ok(Self {
+            check,
+            milestone,
+            section,
+            blocks,
+            warnings,
+        })
+    }
+}
+
+/// Execution result of one attached check (`Ran` vs fail-closed `NotRun`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttachedCheckStatus {
+    Ran(AttachedCheckPayload),
+    NotRun { reason: String, detail: String },
+}
+
+/// Recorded execution summary for one attached check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedCheckRun {
+    pub id: String,
+    pub owner: String,
+    pub step: u8,
+    pub status: AttachedCheckStatus,
+}
+
+impl AttachedCheckRun {
+    /// Collect every blocking item propagated into the exit record (`(check_id, owner, id, reason)`).
+    #[must_use]
+    pub fn propagated_blocks(&self) -> Vec<ExitBlock> {
+        match &self.status {
+            AttachedCheckStatus::Ran(p) => p
+                .blocks
+                .iter()
+                .map(|b| ExitBlock {
+                    check_id: self.id.clone(),
+                    owner: self.owner.clone(),
+                    item_id: b.id.clone(),
+                    reason: b.reason.clone(),
+                })
+                .collect(),
+            AttachedCheckStatus::NotRun { reason, detail } => vec![ExitBlock {
+                check_id: self.id.clone(),
+                owner: self.owner.clone(),
+                item_id: self.id.clone(),
+                reason: format!("{reason}: {detail}"),
+            }],
+        }
+    }
+}
+
+/// One blocking item propagated into the milestone exit verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExitBlock {
+    pub check_id: String,
+    pub owner: String,
+    pub item_id: String,
+    pub reason: String,
+}
+
+/// Execute a single attached check record `<command> <Mn> --root <dir> --json`.
+///
+/// Fail-closed contract (`N40-05` §5a, `N40-CX` RC-62): any absent command, non-zero exit,
+/// empty output, or invalid/missing-`blocks` JSON returns `NotRun` (`attached-check-not-run`),
+/// never a pass.
+#[must_use]
+pub fn execute_attached_check(
+    root: &Path,
+    milestone: Milestone,
+    entry: &AttachedCheckEntry,
+) -> AttachedCheckRun {
+    let tokens: Vec<&str> = entry.command.split_whitespace().collect();
+    let Some((first, rest)) = tokens.split_first() else {
+        return AttachedCheckRun {
+            id: entry.id.clone(),
+            owner: entry.owner.clone(),
+            step: entry.step,
+            status: AttachedCheckStatus::NotRun {
+                reason: REASON_ATTACHED_CHECK_NOT_RUN.into(),
+                detail: "empty command".into(),
+            },
+        };
+    };
+
+    let resolved_prog: PathBuf = if first.contains('/') {
+        let p = PathBuf::from(first);
+        if p.is_absolute() { p } else { root.join(p) }
+    } else {
+        PathBuf::from(first)
+    };
+
+    if first.contains('/') && !resolved_prog.is_file() {
+        return AttachedCheckRun {
+            id: entry.id.clone(),
+            owner: entry.owner.clone(),
+            step: entry.step,
+            status: AttachedCheckStatus::NotRun {
+                reason: REASON_ATTACHED_CHECK_NOT_RUN.into(),
+                detail: format!("command path `{}` does not exist", resolved_prog.display()),
+            },
+        };
+    }
+
+    let mut cmd = Command::new(&resolved_prog);
+    cmd.current_dir(root);
+    for tok in rest {
+        cmd.arg(tok);
+    }
+    cmd.arg(milestone.as_str())
+        .arg("--root")
+        .arg(root)
+        .arg("--json");
+
+    let output = match cmd.output() {
+        Ok(o) => o,
+        Err(e) => {
+            return AttachedCheckRun {
+                id: entry.id.clone(),
+                owner: entry.owner.clone(),
+                step: entry.step,
+                status: AttachedCheckStatus::NotRun {
+                    reason: REASON_ATTACHED_CHECK_NOT_RUN.into(),
+                    detail: format!("failed to spawn `{}`: {e}", entry.command),
+                },
+            };
+        }
+    };
+
+    if !output.status.success() {
+        let code = output
+            .status
+            .code()
+            .map_or_else(|| "signal".into(), |c| c.to_string());
+        let stderr_snip = String::from_utf8_lossy(&output.stderr);
+        let detail = if stderr_snip.trim().is_empty() {
+            format!("command `{}` exited {code} with no stderr", entry.command)
+        } else {
+            format!(
+                "command `{}` exited {code}: {}",
+                entry.command,
+                stderr_snip.trim()
+            )
+        };
+        return AttachedCheckRun {
+            id: entry.id.clone(),
+            owner: entry.owner.clone(),
+            step: entry.step,
+            status: AttachedCheckStatus::NotRun {
+                reason: REASON_ATTACHED_CHECK_NOT_RUN.into(),
+                detail,
+            },
+        };
+    }
+
+    let stdout = match String::from_utf8(output.stdout) {
+        Ok(s) => s,
+        Err(_) => {
+            return AttachedCheckRun {
+                id: entry.id.clone(),
+                owner: entry.owner.clone(),
+                step: entry.step,
+                status: AttachedCheckStatus::NotRun {
+                    reason: REASON_ATTACHED_CHECK_NOT_RUN.into(),
+                    detail: "command stdout was not valid UTF-8".into(),
+                },
+            };
+        }
+    };
+
+    match AttachedCheckPayload::parse_json(&stdout, &entry.id) {
+        Ok(payload) => AttachedCheckRun {
+            id: entry.id.clone(),
+            owner: entry.owner.clone(),
+            step: entry.step,
+            status: AttachedCheckStatus::Ran(payload),
+        },
+        Err(err) => AttachedCheckRun {
+            id: entry.id.clone(),
+            owner: entry.owner.clone(),
+            step: entry.step,
+            status: AttachedCheckStatus::NotRun {
+                reason: REASON_ATTACHED_CHECK_NOT_RUN.into(),
+                detail: err,
+            },
+        },
+    }
+}
+
+/// Run all attached checks due at `milestone` from `table` in stable order, and synthesize
+/// fail-closed `NotRun` entries for any of the four required checks (`firewall`, `risk-review`,
+/// `owner-calendar`, `moonshot-cap`) absent from the table.
+#[must_use]
+pub fn run_all_attached_checks(
+    root: &Path,
+    milestone: Milestone,
+    table: &ChecksTable,
+) -> Vec<AttachedCheckRun> {
+    let active = table.checks_for_exit(milestone);
+    let mut present_ids = BTreeSet::new();
+    let mut runs = Vec::with_capacity(active.len() + REQUIRED_ATTACHED_CHECKS.len());
+
+    for entry in active {
+        present_ids.insert(entry.id.as_str());
+        runs.push(execute_attached_check(root, milestone, entry));
+    }
+
+    for &req_id in REQUIRED_ATTACHED_CHECKS {
+        if !present_ids.contains(req_id) {
+            let (owner, step) = match req_id {
+                "firewall" => ("N40-07", 5),
+                "risk-review" => ("N41-01", 9),
+                "owner-calendar" => ("N40-35", 10),
+                "moonshot-cap" => ("N10a-02", 11),
+                _ => ("N40-05", 5),
+            };
+            runs.push(AttachedCheckRun {
+                id: req_id.to_owned(),
+                owner: owner.to_owned(),
+                step,
+                status: AttachedCheckStatus::NotRun {
+                    reason: REASON_REQUIRED_CHECK_MISSING.into(),
+                    detail: format!(
+                        "required attached check `{req_id}` has no active record in checks.toml for {}",
+                        milestone.as_str()
+                    ),
+                },
+            });
+        }
+    }
+
+    runs
+}
+
+// ---------------------------------------------------------------------------
+// Direct in-process evaluators for built-in attached checks (delegating to owners)
+// ---------------------------------------------------------------------------
+
+/// Step 11 (`moonshot-cap`, owner `N10a-02`): delegates directly to `doctrine::d6::moonshot_cap`.
+pub fn eval_moonshot_cap_check(root: &Path, milestone: Milestone) -> AttachedCheckPayload {
+    let ev_path = root.join(EV_MATRIX_REL);
+    let ev = match load_ev_matrix(&ev_path) {
+        Ok(m) => m,
+        Err(e) => {
+            return AttachedCheckPayload {
+                check: "moonshot-cap".into(),
+                milestone: milestone.as_str().into(),
+                section: format!("Failed to load `{EV_MATRIX_REL}`: {e}"),
+                blocks: vec![CheckBlock {
+                    id: "moonshot-cap".into(),
+                    reason: format!("failed to load `{EV_MATRIX_REL}`: {e}"),
+                }],
+                warnings: Vec::new(),
+            };
+        }
+    };
+    match moonshot_cap(&ev.moonshot_queue, MAX_MOONSHOT_CAP) {
+        Ok(()) => {
+            let active: Vec<String> = ev
+                .moonshot_queue
+                .iter()
+                .filter(|q| q.state == frob_core::registry::ev_matrix::QueueState::Active)
+                .map(|q| q.id.clone())
+                .collect();
+            AttachedCheckPayload {
+                check: "moonshot-cap".into(),
+                milestone: milestone.as_str().into(),
+                section: format!(
+                    "Active Moonshot `[M]` items: {}/{} ({}).",
+                    active.len(),
+                    MAX_MOONSHOT_CAP,
+                    if active.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        active.join(", ")
+                    }
+                ),
+                blocks: Vec::new(),
+                warnings: Vec::new(),
+            }
+        }
+        Err(exceeded) => AttachedCheckPayload {
+            check: "moonshot-cap".into(),
+            milestone: milestone.as_str().into(),
+            section: format!(
+                "Moonshot cap exceeded: {}/{} active items: {}.",
+                exceeded.active.len(),
+                exceeded.cap,
+                exceeded.active.join(", ")
+            ),
+            blocks: vec![CheckBlock {
+                id: "moonshot-cap".into(),
+                reason: format!("{exceeded} [{}]", exceeded.active.join(", ")),
+            }],
+            warnings: Vec::new(),
+        },
+    }
+}
+
+/// Step 9 (`risks-complete`, owner `N41-01`): runs `risks::check_complete` and `risks::check_cross`.
+pub fn eval_risks_complete_check(root: &Path, milestone: Milestone) -> AttachedCheckPayload {
+    let opts = risks::LoadOptions {
+        verify_gates: false,
+        verify_beads: false,
+        verify_controls: false,
+        current_milestone: None,
+        previous: None,
+    };
+    let reg = match risks::load_register_with_options(root, &opts) {
+        Ok(r) => r,
+        Err(e) => {
+            return AttachedCheckPayload {
+                check: "risks-complete".into(),
+                milestone: milestone.as_str().into(),
+                section: format!("Risk register failed validation: {e}"),
+                blocks: vec![CheckBlock {
+                    id: "risks-complete".into(),
+                    reason: e.to_string(),
+                }],
+                warnings: Vec::new(),
+            };
+        }
+    };
+    let mut blocks = Vec::new();
+    let mut lines = Vec::new();
+    match risks::check_complete(&reg, risks::RISKS_PATH) {
+        Ok(rep) => lines.push(format!(
+            "Risk series complete: {} rows (open {}, retired {}, max RISK-{:02}).",
+            rep.row_count, rep.open_count, rep.retired_count, rep.max_number
+        )),
+        Err(e) => {
+            lines.push(format!("Completeness check failed: {e}"));
+            blocks.push(CheckBlock {
+                id: e.row.clone().unwrap_or_else(|| "risks-complete".into()),
+                reason: e.to_string(),
+            });
+        }
+    }
+    match risks::check_cross(root, &reg, risks::RISKS_PATH) {
+        Ok(cross) => lines.push(format!(
+            "Cross-register check clean: {} rows, {} open refs verified.",
+            cross.rows_checked, cross.open_refs_checked
+        )),
+        Err(e) => {
+            lines.push(format!("Cross-register check failed: {e}"));
+            blocks.push(CheckBlock {
+                id: e.row.clone().unwrap_or_else(|| "risks-cross".into()),
+                reason: e.to_string(),
+            });
+        }
+    }
+    AttachedCheckPayload {
+        check: "risks-complete".into(),
+        milestone: milestone.as_str().into(),
+        section: lines.join("\n"),
+        blocks,
+        warnings: Vec::new(),
+    }
+}
+
+/// Step 10 (`open-complete`, owner `N41-03`): runs `open::check_complete`.
+pub fn eval_open_complete_check(root: &Path, milestone: Milestone) -> AttachedCheckPayload {
+    let opts = open::LoadOptions {
+        verify_records: false,
+        verify_decision_beads: false,
+        verify_lock: false,
+        current_milestone: None,
+        previous: None,
+    };
+    let reg = match open::load_register_with_options(root, &opts) {
+        Ok(r) => r,
+        Err(e) => {
+            return AttachedCheckPayload {
+                check: "open-complete".into(),
+                milestone: milestone.as_str().into(),
+                section: format!("Open-question register failed validation: {e}"),
+                blocks: vec![CheckBlock {
+                    id: "open-complete".into(),
+                    reason: e.to_string(),
+                }],
+                warnings: Vec::new(),
+            };
+        }
+    };
+    match open::check_complete(&reg) {
+        Ok(rep) => AttachedCheckPayload {
+            check: "open-complete".into(),
+            milestone: milestone.as_str().into(),
+            section: format!(
+                "Open-question register complete: {} total rows ({} subsystem/program + {} adopted).",
+                rep.total, rep.subsystem_table_count, rep.adopted_count
+            ),
+            blocks: Vec::new(),
+            warnings: Vec::new(),
+        },
+        Err(e) => AttachedCheckPayload {
+            check: "open-complete".into(),
+            milestone: milestone.as_str().into(),
+            section: format!("Open-question completeness failed: {e}"),
+            blocks: vec![CheckBlock {
+                id: "open-complete".into(),
+                reason: e.to_string(),
+            }],
+            warnings: Vec::new(),
+        },
+    }
+}
+
+/// Step 10 (`owner-calendar`, owner `N40-35` over `N41-03::due(Mn)`): reports every due open
+/// question and blocks on any `Silent` question with neither an answer nor a default ADR.
+pub fn eval_owner_calendar_check(root: &Path, milestone: Milestone) -> AttachedCheckPayload {
+    let opts = open::LoadOptions {
+        verify_records: false,
+        verify_decision_beads: false,
+        verify_lock: false,
+        current_milestone: None,
+        previous: None,
+    };
+    let reg = match open::load_register_with_options(root, &opts) {
+        Ok(r) => r,
+        Err(e) => {
+            return AttachedCheckPayload {
+                check: "owner-calendar".into(),
+                milestone: milestone.as_str().into(),
+                section: format!("Failed to load open-question register: {e}"),
+                blocks: vec![CheckBlock {
+                    id: "owner-calendar".into(),
+                    reason: e.to_string(),
+                }],
+                warnings: Vec::new(),
+            };
+        }
+    };
+    let report = match open::due(root, &reg, milestone) {
+        Ok(r) => r,
+        Err(e) => {
+            return AttachedCheckPayload {
+                check: "owner-calendar".into(),
+                milestone: milestone.as_str().into(),
+                section: format!("Failed evaluating due open questions: {e}"),
+                blocks: vec![CheckBlock {
+                    id: "owner-calendar".into(),
+                    reason: e.to_string(),
+                }],
+                warnings: Vec::new(),
+            };
+        }
+    };
+
+    let mut blocks = Vec::new();
+    let mut lines = vec![format!(
+        "Due open questions at {}: {} total ({} answered, {} defaulted, {} silent).",
+        milestone.as_str(),
+        report.entries.len(),
+        report.answered_count,
+        report.defaulted_count,
+        report.silent_count
+    )];
+    for entry in &report.entries {
+        match entry.reading {
+            DueReading::Answered => {
+                lines.push(format!(
+                    "- `{}` (owner {}): answered ({})",
+                    entry.id,
+                    entry.owner,
+                    entry.adr.as_deref().unwrap_or("recorded")
+                ));
+            }
+            DueReading::Defaulted => {
+                lines.push(format!(
+                    "- `{}` (owner {}): defaulted ({}; removed capability: {})",
+                    entry.id,
+                    entry.owner,
+                    entry.adr.as_deref().unwrap_or("default-adr"),
+                    entry.removed_capability.as_deref().unwrap_or("none-stated")
+                ));
+            }
+            DueReading::Silent => {
+                lines.push(format!(
+                    "- `{}` (owner {}, deadline {}): SILENT — blocks exit",
+                    entry.id, entry.owner, entry.deadline
+                ));
+                blocks.push(CheckBlock {
+                    id: entry.id.clone(),
+                    reason: format!(
+                        "due open question `{}` (deadline {}) has neither an answer nor a default ADR",
+                        entry.id, entry.deadline
+                    ),
+                });
+            }
+        }
+    }
+
+    AttachedCheckPayload {
+        check: "owner-calendar".into(),
+        milestone: milestone.as_str().into(),
+        section: lines.join("\n"),
+        blocks,
+        warnings: Vec::new(),
+    }
+}
+
+/// Allowed external foundation packages by milestone for the dependency firewall (`N40-07`).
+///
+/// At M1 (the CPU-only first wedge), GPU foundations such as `cudarc` and `candle-metal-kernels`
+/// are outside the firewall (`foundation-outside-firewall`).
+#[must_use]
+pub fn firewall_forbidden_packages_for_milestone(milestone: Milestone) -> &'static [&'static str] {
+    match milestone {
+        Milestone::M0 | Milestone::M1 => &["cudarc", "cuda-runtime", "metal", "objc2-metal"],
+        _ => &[],
+    }
+}
+
+/// Evaluate `firewall(Mn)` over a map `crate_name -> linked_dependencies` (`N40-07`, step 5).
+///
+/// Emits blocking `foundation-outside-firewall` findings whenever a crate links a package
+/// outside `milestone`'s allowed foundation set (e.g. `cudarc` linked by an M1 crate).
+#[must_use]
+pub fn eval_firewall_over_graph(
+    milestone: Milestone,
+    crate_deps: &BTreeMap<String, Vec<String>>,
+) -> AttachedCheckPayload {
+    let forbidden = firewall_forbidden_packages_for_milestone(milestone);
+    let mut blocks = Vec::new();
+    let mut lines = vec![format!(
+        "### Foundations (`firewall({})`)",
+        milestone.as_str()
+    )];
+
+    for (crate_name, deps) in crate_deps {
+        for dep in deps {
+            if forbidden.contains(&dep.as_str()) {
+                blocks.push(CheckBlock {
+                    id: format!("{crate_name}:{dep}"),
+                    reason: format!(
+                        "foundation-outside-firewall: crate `{crate_name}` links `{dep}` which is outside {}'s foundation set",
+                        milestone.as_str()
+                    ),
+                });
+                lines.push(format!(
+                    "- BLOCK `foundation-outside-firewall`: `{crate_name}` -> `{dep}`"
+                ));
+            }
+        }
+    }
+    if blocks.is_empty() {
+        lines.push(format!(
+            "- Clean: {} workspace crate(s) inspected; zero out-of-firewall foundations linked.",
+            crate_deps.len()
+        ));
+    }
+
+    AttachedCheckPayload {
+        check: "firewall".into(),
+        milestone: milestone.as_str().into(),
+        section: lines.join("\n"),
+        blocks,
+        warnings: Vec::new(),
+    }
+}
+
+/// Scan workspace `crates/*/Cargo.toml` manifests under `root` and evaluate `firewall(Mn)`.
+#[must_use]
+pub fn eval_firewall_workspace(root: &Path, milestone: Milestone) -> AttachedCheckPayload {
+    let mut graph: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let crates_dir = root.join("crates");
+    if let Ok(rd) = fs::read_dir(&crates_dir) {
+        let mut dirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        dirs.sort();
+        for dir in dirs {
+            let mpath = dir.join("Cargo.toml");
+            let Ok(text) = fs::read_to_string(&mpath) else {
+                continue;
+            };
+            let crate_name = dir
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("unknown")
+                .to_owned();
+            let mut deps = Vec::new();
+            let mut in_deps = false;
+            for raw in text.lines() {
+                let line = raw.split('#').next().unwrap_or("").trim();
+                if line.starts_with('[') {
+                    in_deps =
+                        line == "[dependencies]" || line == "[target.'cfg(unix)'.dependencies]";
+                    continue;
+                }
+                if in_deps && let Some((lhs, _)) = line.split_once('=') {
+                    let pkg = lhs.trim();
+                    if !pkg.is_empty() {
+                        deps.push(pkg.to_owned());
+                    }
+                }
+            }
+            graph.insert(crate_name, deps);
+        }
+    }
+    eval_firewall_over_graph(milestone, &graph)
+}
+
+// ---------------------------------------------------------------------------
+// Core N40-05 Procedure Checks (Steps 1, 6, 7, 12) & Exit Record Validation
+// ---------------------------------------------------------------------------
+
+/// Step 1 (`RC-03`, `INV-GAUNT-05`): refuse a fresh-context review session if its identity
+/// appears among due-row implementers or milestone bead authors.
+pub fn check_reviewer_not_implementer(
+    reviewer_session: &str,
+    implementer_sessions: &[String],
+) -> Result<(), String> {
+    let trimmed = reviewer_session.trim();
+    if trimmed.is_empty() {
+        return Err("reviewer session identity must be non-empty (N40-05 step 1)".into());
+    }
+    let csv = implementer_sessions.join(",");
+    if is_session_implementer(trimmed, &csv) {
+        return Err(format!(
+            "self-certified: reviewer session `{trimmed}` appears as an implementer of this milestone (RC-03)"
+        ));
+    }
+    Ok(())
+}
+
+/// Step 6 (`RC-16`): detect beads whose normalized close reason is byte-equal across >= 2 beads.
+#[must_use]
+pub fn detect_shared_close_reasons(
+    bead_reasons: &[(String, String)],
+) -> Vec<(String, Vec<String>)> {
+    let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (bead_id, raw_reason) in bead_reasons {
+        let norm = normalize_close_reason(raw_reason);
+        if norm.is_empty() {
+            continue;
+        }
+        grouped.entry(norm).or_default().push(bead_id.clone());
+    }
+    grouped
+        .into_iter()
+        .filter_map(|(reason, mut ids)| {
+            ids.sort();
+            ids.dedup();
+            if ids.len() >= 2 {
+                Some((reason, ids))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Outcome of reading a gate part's receipt or multi-tier receipt set (`frob.gauntlet.receipt-set/1`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReceiptCheckOutcome {
+    /// Receipt (and every member of a receipt set) exists, hashes to its filename, and matches gate/part.
+    Verified { member_count: usize },
+    /// Missing, corrupted, or mismatched member -> disposition becomes `rejected: receipt-set-member`.
+    RejectedMember {
+        member: String,
+        detail: String,
+        disposition: Disposition,
+    },
+}
+
+/// Step 7 (`N38b-19`, Round-4 Note #4): verify a part's receipt or multi-tier receipt set under
+/// `receipts_dir` (`receipts/gates/`).
+///
+/// If the receipt JSON has `"schema": "frob.gauntlet.receipt-set/1"`, reads EVERY member in
+/// `members[]`, verifying: (1) file `<hash>.json` exists under `receipts_dir`, (2) BLAKE3 of raw
+/// bytes equals `<hash>`, and (3) member's `gate` and `part` (when present) match `expected_gate`
+/// and `expected_part`. Any violation returns `RejectedMember` with `rejected: receipt-set-member`.
+#[must_use]
+pub fn verify_receipt_or_set(
+    receipts_dir: &Path,
+    receipt_hash: &str,
+    expected_gate: &str,
+    expected_part: &str,
+) -> ReceiptCheckOutcome {
+    let root_path = receipts_dir.join(format!("{receipt_hash}.json"));
+    let Ok(raw) = fs::read(&root_path) else {
+        return ReceiptCheckOutcome::RejectedMember {
+            member: receipt_hash.to_owned(),
+            detail: format!(
+                "receipt `{}` absent from {}",
+                receipt_hash,
+                receipts_dir.display()
+            ),
+            disposition: Disposition::Rejected {
+                reason: format!("receipt-set-member ({receipt_hash})"),
+            },
+        };
+    };
+    let actual_hash = hash_blob(&raw).to_hex();
+    if actual_hash != receipt_hash {
+        return ReceiptCheckOutcome::RejectedMember {
+            member: receipt_hash.to_owned(),
+            detail: format!("receipt `{receipt_hash}` hash mismatch: computed `{actual_hash}`"),
+            disposition: Disposition::Rejected {
+                reason: format!("receipt-set-member ({receipt_hash})"),
+            },
+        };
+    }
+    let Ok(doc) = parse_json_strict(&raw) else {
+        return ReceiptCheckOutcome::RejectedMember {
+            member: receipt_hash.to_owned(),
+            detail: format!("receipt `{receipt_hash}` is not valid strict JSON"),
+            disposition: Disposition::Rejected {
+                reason: format!("receipt-set-member ({receipt_hash})"),
+            },
+        };
+    };
+
+    if doc.get("schema").and_then(JsonValue::as_str) != Some("frob.gauntlet.receipt-set/1") {
+        if let Some(g) = doc.get("gate").and_then(JsonValue::as_str)
+            && g != expected_gate
+        {
+            return ReceiptCheckOutcome::RejectedMember {
+                member: receipt_hash.to_owned(),
+                detail: format!("receipt gate `{g}` != expected `{expected_gate}`"),
+                disposition: Disposition::Rejected {
+                    reason: format!("receipt-set-member ({receipt_hash})"),
+                },
+            };
+        }
+        return ReceiptCheckOutcome::Verified { member_count: 1 };
+    }
+
+    let Some(members) = doc.get("members").and_then(JsonValue::as_array) else {
+        return ReceiptCheckOutcome::RejectedMember {
+            member: receipt_hash.to_owned(),
+            detail: "receipt-set missing `members` array".into(),
+            disposition: Disposition::Rejected {
+                reason: format!("receipt-set-member ({receipt_hash})"),
+            },
+        };
+    };
+    if members.is_empty() {
+        return ReceiptCheckOutcome::RejectedMember {
+            member: receipt_hash.to_owned(),
+            detail: "receipt-set has empty `members` array".into(),
+            disposition: Disposition::Rejected {
+                reason: format!("receipt-set-member ({receipt_hash})"),
+            },
+        };
+    }
+
+    for (idx, item) in members.iter().enumerate() {
+        let Some(mhash) = item
+            .as_str()
+            .or_else(|| item.get("receipt").and_then(JsonValue::as_str))
+            .or_else(|| item.get("hash").and_then(JsonValue::as_str))
+        else {
+            let label = format!("members[{idx}]");
+            return ReceiptCheckOutcome::RejectedMember {
+                member: label.clone(),
+                detail: "receipt-set member entry missing hash string".into(),
+                disposition: Disposition::Rejected {
+                    reason: format!("receipt-set-member ({label})"),
+                },
+            };
+        };
+        let mpath = receipts_dir.join(format!("{mhash}.json"));
+        let Ok(mraw) = fs::read(&mpath) else {
+            return ReceiptCheckOutcome::RejectedMember {
+                member: mhash.to_owned(),
+                detail: format!(
+                    "receipt-set member `{mhash}` absent from {}",
+                    receipts_dir.display()
+                ),
+                disposition: Disposition::Rejected {
+                    reason: format!("receipt-set-member ({mhash})"),
+                },
+            };
+        };
+        let mactual = hash_blob(&mraw).to_hex();
+        if mactual != mhash {
+            return ReceiptCheckOutcome::RejectedMember {
+                member: mhash.to_owned(),
+                detail: format!("receipt-set member `{mhash}` hashed to `{mactual}`"),
+                disposition: Disposition::Rejected {
+                    reason: format!("receipt-set-member ({mhash})"),
+                },
+            };
+        }
+        let Ok(mdoc) = parse_json_strict(&mraw) else {
+            return ReceiptCheckOutcome::RejectedMember {
+                member: mhash.to_owned(),
+                detail: format!("receipt-set member `{mhash}` is invalid JSON"),
+                disposition: Disposition::Rejected {
+                    reason: format!("receipt-set-member ({mhash})"),
+                },
+            };
+        };
+        if let Some(mg) = mdoc.get("gate").and_then(JsonValue::as_str)
+            && mg != expected_gate
+        {
+            return ReceiptCheckOutcome::RejectedMember {
+                member: mhash.to_owned(),
+                detail: format!("member `{mhash}` names gate `{mg}` instead of `{expected_gate}`"),
+                disposition: Disposition::Rejected {
+                    reason: format!("receipt-set-member ({mhash})"),
+                },
+            };
+        }
+        if let Some(mp) = mdoc.get("part").and_then(JsonValue::as_str)
+            && mp != expected_part
+        {
+            return ReceiptCheckOutcome::RejectedMember {
+                member: mhash.to_owned(),
+                detail: format!("member `{mhash}` names part `{mp}` instead of `{expected_part}`"),
+                disposition: Disposition::Rejected {
+                    reason: format!("receipt-set-member ({mhash})"),
+                },
+            };
+        }
+    }
+
+    ReceiptCheckOutcome::Verified {
+        member_count: members.len(),
+    }
+}
+
+/// One due part entry inside an exit record (`frob.exitrecord/1`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuePartDisposition {
+    pub gate_id: String,
+    pub part_milestone: String,
+    pub is_pilot_part: bool,
+    pub pilot_verdict: Option<String>,
+    pub receipt: String,
+    pub disposition: Option<Disposition>,
+}
+
+/// Structured milestone exit record (`frob.exitrecord/1`, `N40-05` §4 & AC12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExitRecord {
+    pub schema: String,
+    pub milestone: Milestone,
+    pub commit: String,
+    pub reviewer_session: String,
+    pub implementer_sessions: Vec<String>,
+    pub reality_line: String,
+    pub gate_report_digest: String,
+    pub due_parts: Vec<DuePartDisposition>,
+    pub attached_checks: Vec<AttachedCheckRun>,
+    pub shared_close_reasons: Vec<(String, Vec<String>)>,
+    pub stop_rule_text: String,
+    pub stop_rule_reading: String,
+    pub beads_opened: Vec<String>,
+}
+
+impl ExitRecord {
+    /// Validate all `N40-05` exit-record invariants and compute blocking findings.
+    pub fn validate(&self) -> Result<(), Vec<String>> {
+        let mut errors = Vec::new();
+        if self.schema != EXIT_RECORD_SCHEMA {
+            errors.push(format!(
+                "invalid exit record schema `{}`; expected `{EXIT_RECORD_SCHEMA}`",
+                self.schema
+            ));
+        }
+        if let Err(e) =
+            check_reviewer_not_implementer(&self.reviewer_session, &self.implementer_sessions)
+        {
+            errors.push(e);
+        }
+        if self.reality_line.trim().is_empty() {
+            errors.push("missing `reality:` line (GATE-GROUND-01 / RC-18)".into());
+        }
+        if self.stop_rule_reading.trim().is_empty() {
+            errors.push("empty `stop_rule_reading` field (N40-05 step 12)".into());
+        }
+
+        for part in &self.due_parts {
+            if part.is_pilot_part {
+                // Pilot parts carry no six-value disposition; they carry their pilot's verdict/receipt.
+                if part.disposition.is_some() {
+                    errors.push(format!(
+                        "pilot part `{}` ({}) must not carry a gate disposition",
+                        part.gate_id, part.part_milestone
+                    ));
+                }
+                if part
+                    .pilot_verdict
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .is_empty()
+                {
+                    errors.push(format!(
+                        "pilot part `{}` ({}) missing pilot verdict",
+                        part.gate_id, part.part_milestone
+                    ));
+                }
+            } else if part.disposition.is_none() {
+                errors.push(format!(
+                    "due part `{}` ({}) missing disposition",
+                    part.gate_id, part.part_milestone
+                ));
+            }
+        }
+
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
+    /// Collect all blocking items across dispositions, shared close reasons, attached checks,
+    /// and structural record errors.
+    #[must_use]
+    pub fn blocking_items(&self) -> Vec<ExitBlock> {
+        let mut blocks = Vec::new();
+        if let Err(errs) = self.validate() {
+            for (i, e) in errs.into_iter().enumerate() {
+                blocks.push(ExitBlock {
+                    check_id: "exit-record".into(),
+                    owner: "N40-05".into(),
+                    item_id: format!("record-{i}"),
+                    reason: e,
+                });
+            }
+        }
+        for part in &self.due_parts {
+            if let Some(ref disp) = part.disposition
+                && disp.blocks_exit()
+            {
+                blocks.push(ExitBlock {
+                    check_id: "gate-disposition".into(),
+                    owner: "N40-05".into(),
+                    item_id: format!("{}@{}", part.gate_id, part.part_milestone),
+                    reason: disp.as_wire_string(),
+                });
+            }
+        }
+        for (reason, ids) in &self.shared_close_reasons {
+            blocks.push(ExitBlock {
+                check_id: "close-reasons".into(),
+                owner: "N40-05".into(),
+                item_id: ids.join(","),
+                reason: format!("shared close reason across {}: `{reason}`", ids.join(", ")),
+            });
+        }
+        for run in &self.attached_checks {
+            blocks.extend(run.propagated_blocks());
+        }
+        blocks
+    }
+
+    /// Verdict string per `N40-05` §4 (`"exited"` or `"not exited: <blocking list>"`).
+    #[must_use]
+    pub fn verdict(&self) -> String {
+        let blocks = self.blocking_items();
+        if blocks.is_empty() {
+            "exited".into()
+        } else {
+            let summary: Vec<String> = blocks
+                .iter()
+                .map(|b| format!("{}[{}]/{}: {}", b.check_id, b.owner, b.item_id, b.reason))
+                .collect();
+            format!("not exited: {}", summary.join("; "))
+        }
+    }
+
+    /// Render the canonical `frob.exitrecord/1` JSON document.
+    pub fn to_canonical_json(&self) -> Result<String, String> {
+        let blocks = self.blocking_items();
+        let checks_run: Vec<JsonValue> = self
+            .attached_checks
+            .iter()
+            .map(|c| JsonValue::String(c.id.clone()))
+            .collect();
+        let warnings: Vec<JsonValue> = self
+            .attached_checks
+            .iter()
+            .flat_map(|c| match &c.status {
+                AttachedCheckStatus::Ran(p) => p
+                    .warnings
+                    .iter()
+                    .map(|w| {
+                        obj(vec![
+                            ("check", JsonValue::String(c.id.clone())),
+                            ("id", JsonValue::String(w.id.clone())),
+                            ("text", JsonValue::String(w.text.clone())),
+                        ])
+                    })
+                    .collect::<Vec<_>>(),
+                AttachedCheckStatus::NotRun { .. } => Vec::new(),
+            })
+            .collect();
+
+        let val = obj(vec![
+            ("schema", JsonValue::String(self.schema.clone())),
+            (
+                "milestone",
+                JsonValue::String(self.milestone.as_str().into()),
+            ),
+            ("commit", JsonValue::String(self.commit.clone())),
+            (
+                "reviewer_session",
+                JsonValue::String(self.reviewer_session.clone()),
+            ),
+            ("reality", JsonValue::String(self.reality_line.clone())),
+            (
+                "gate_report_digest",
+                JsonValue::String(self.gate_report_digest.clone()),
+            ),
+            ("checks_run", JsonValue::Array(checks_run)),
+            (
+                "blocks",
+                JsonValue::Array(
+                    blocks
+                        .iter()
+                        .map(|b| {
+                            obj(vec![
+                                ("check", JsonValue::String(b.check_id.clone())),
+                                ("owner", JsonValue::String(b.owner.clone())),
+                                ("id", JsonValue::String(b.item_id.clone())),
+                                ("reason", JsonValue::String(b.reason.clone())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+            ("warnings", JsonValue::Array(warnings)),
+            (
+                "stop_rule_reading",
+                JsonValue::String(self.stop_rule_reading.clone()),
+            ),
+            ("verdict", JsonValue::String(self.verdict())),
+        ]);
+        to_canonical_json(&val).map_err(|e| e.to_string())
+    }
+
+    /// Render the Markdown `EXIT.md` skeleton carrying every attached check's section,
+    /// warnings, stop rule, and verdict (`N40-05` §4).
+    #[must_use]
+    pub fn render_markdown(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&format!(
+            "# Milestone {} Exit Record (`docs/delivery/exits/{}/EXIT.md`)\n\n",
+            self.milestone.as_str(),
+            self.milestone.as_str()
+        ));
+        out.push_str("## 1. Session and commit provenance\n\n");
+        out.push_str(&format!("- Milestone: `{}`\n", self.milestone.as_str()));
+        out.push_str(&format!("- Candidate commit: `{}`\n", self.commit));
+        out.push_str(&format!(
+            "- Fresh-context reviewer session: `{}`\n",
+            self.reviewer_session
+        ));
+        out.push_str(&format!(
+            "- Gate report digest: `{}`\n",
+            self.gate_report_digest
+        ));
+        out.push_str(&format!("- Reality line: `{}`\n\n", self.reality_line));
+
+        out.push_str("## 2. Attached checks run\n\n");
+        let ids: Vec<&str> = self.attached_checks.iter().map(|c| c.id.as_str()).collect();
+        out.push_str(&format!("- Checks run: {}\n\n", ids.join(", ")));
+        for run in &self.attached_checks {
+            out.push_str(&format!(
+                "### `{}` (owner `{}`, step {})\n\n",
+                run.id, run.owner, run.step
+            ));
+            match &run.status {
+                AttachedCheckStatus::Ran(p) => {
+                    if !p.section.is_empty() {
+                        out.push_str(&p.section);
+                        out.push_str("\n\n");
+                    }
+                    if !p.blocks.is_empty() {
+                        out.push_str("**Blocks:**\n");
+                        for b in &p.blocks {
+                            out.push_str(&format!("- `{}`: {}\n", b.id, b.reason));
+                        }
+                        out.push('\n');
+                    }
+                }
+                AttachedCheckStatus::NotRun { reason, detail } => {
+                    out.push_str(&format!("**NOT RUN (`{reason}`):** {detail}\n\n"));
+                }
+            }
+        }
+
+        out.push_str("## 3. Warnings (non-blocking)\n\n");
+        let mut any_warn = false;
+        for run in &self.attached_checks {
+            if let AttachedCheckStatus::Ran(p) = &run.status {
+                for w in &p.warnings {
+                    any_warn = true;
+                    out.push_str(&format!("- `{}` / `{}`: {}\n", run.id, w.id, w.text));
+                }
+            }
+        }
+        if !any_warn {
+            out.push_str("- none\n");
+        }
+        out.push('\n');
+
+        out.push_str("## 4. Stop-or-re-plan rule reading\n\n");
+        out.push_str(&format!("- Stop rule: {}\n", self.stop_rule_text));
+        out.push_str(&format!("- Reading: {}\n\n", self.stop_rule_reading));
+
+        out.push_str("## 5. Verdict\n\n");
+        out.push_str(&format!("- Verdict: `{}`\n", self.verdict()));
+        out
+    }
+}
+
+/// Step 12 (`N40-05` Round-4 Note #1, `N40-06`): verify a candidate milestone row's `started`
+/// and `exited` timestamps against recorded tracker and exit-record events via
+/// `MilestoneRegistry::times_supported`.
+pub fn verify_step12_milestone_times(
+    milestones_toml_path: &Path,
+    milestone: MilestoneId,
+    events: &[MilestoneEvent],
+) -> Result<(), String> {
+    let reg = MilestoneRegistry::load(milestones_toml_path)
+        .map_err(|e| format!("load milestones registry: {e}"))?;
+    reg.times_supported(milestone, events)
+        .map_err(|e| format!("step-12 milestone timestamp unsupported: {e}"))
+}
+
+// ---------------------------------------------------------------------------
+// CLI entrypoint for `examples/exit_review.rs` (invoked by `scripts/exit/review.sh`)
+// ---------------------------------------------------------------------------
+
+pub fn run_cli<W1: Write, W2: Write>(
+    args: &[String],
+    out: &mut W1,
+    err: &mut W2,
+) -> Result<(), u8> {
+    let Some(sub) = args.first().map(String::as_str) else {
+        let _ = writeln!(
+            err,
+            "usage: exit_review <run|check-moonshot-cap|check-risks-complete|check-open-complete|check-firewall|check-owner-calendar> <M0..M8> [--root <dir>] [--reviewer <session>] [--checks <path>] [--out-dir <dir>] [--json]"
+        );
+        return Err(2);
+    };
+    let Some(ms_raw) = args.get(1) else {
+        let _ = writeln!(err, "exit_review {sub}: missing milestone <M0..M8>");
+        return Err(2);
+    };
+    let milestone = match parse_milestone(ms_raw) {
+        Ok(m) => m,
+        Err(e) => {
+            let _ = writeln!(err, "exit_review: {e}");
+            return Err(2);
+        }
+    };
+
+    let mut root = PathBuf::from(".");
+    let mut reviewer = std::env::var("FROB_SESSION").unwrap_or_else(|_| "fresh-reviewer".into());
+    let mut checks_path: Option<PathBuf> = None;
+    let mut out_dir: Option<PathBuf> = None;
+    let mut json_mode = false;
+    let mut i = 2usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--root" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(err, "--root requires a path");
+                    return Err(2);
+                };
+                root = PathBuf::from(v);
+            }
+            "--reviewer" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(err, "--reviewer requires a session id");
+                    return Err(2);
+                };
+                reviewer = v.clone();
+            }
+            "--checks" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(err, "--checks requires a path");
+                    return Err(2);
+                };
+                checks_path = Some(PathBuf::from(v));
+            }
+            "--out-dir" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(err, "--out-dir requires a directory");
+                    return Err(2);
+                };
+                out_dir = Some(PathBuf::from(v));
+            }
+            "--json" => json_mode = true,
+            other => {
+                let _ = writeln!(err, "exit_review: unknown option `{other}`");
+                return Err(2);
+            }
+        }
+        i += 1;
+    }
+
+    match sub {
+        "check-moonshot-cap" => emit_payload(&eval_moonshot_cap_check(&root, milestone), out, err),
+        "check-risks-complete" => {
+            emit_payload(&eval_risks_complete_check(&root, milestone), out, err)
+        }
+        "check-open-complete" => {
+            emit_payload(&eval_open_complete_check(&root, milestone), out, err)
+        }
+        "check-firewall" => emit_payload(&eval_firewall_workspace(&root, milestone), out, err),
+        "check-owner-calendar" => {
+            emit_payload(&eval_owner_calendar_check(&root, milestone), out, err)
+        }
+        "run" => {
+            let checks_file = checks_path.unwrap_or_else(|| root.join("scripts/exit/checks.toml"));
+            let table = match ChecksTable::load(&checks_file) {
+                Ok(t) => t,
+                Err(e) => {
+                    let _ = writeln!(err, "exit_review: failed to load checks table: {e}");
+                    return Err(3);
+                }
+            };
+            let attached = run_all_attached_checks(&root, milestone, &table);
+            let commit = Command::new("git")
+                .current_dir(&root)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+                .unwrap_or_else(|| "unknown".into());
+            let record = ExitRecord {
+                schema: EXIT_RECORD_SCHEMA.into(),
+                milestone,
+                commit,
+                reviewer_session: reviewer,
+                implementer_sessions: Vec::new(),
+                reality_line: "reality: no-claim".into(),
+                gate_report_digest: format!("blake3:{}", "0".repeat(64)),
+                due_parts: Vec::new(),
+                attached_checks: attached,
+                shared_close_reasons: Vec::new(),
+                stop_rule_text: "see registries/milestones.toml".into(),
+                stop_rule_reading: "pending fresh-context reviewer reading".into(),
+                beads_opened: Vec::new(),
+            };
+            let md = record.render_markdown();
+            let json = record.to_canonical_json().map_err(|e| {
+                let _ = writeln!(err, "encode exit record: {e}");
+                9u8
+            })?;
+            if let Some(ref dir) = out_dir {
+                let _ = fs::create_dir_all(dir);
+                let _ = fs::write(dir.join("EXIT.md"), &md);
+                let _ = fs::write(dir.join("exit_record.json"), format!("{json}\n"));
+            }
+            if json_mode {
+                let _ = writeln!(out, "{json}");
+            } else {
+                let _ = write!(out, "{md}");
+            }
+            if record.blocking_items().is_empty() {
+                Ok(())
+            } else {
+                Err(3)
+            }
+        }
+        other => {
+            let _ = writeln!(err, "exit_review: unknown subcommand `{other}`");
+            Err(2)
+        }
+    }
+}
+
+fn emit_payload<W1: Write, W2: Write>(
+    payload: &AttachedCheckPayload,
+    out: &mut W1,
+    err: &mut W2,
+) -> Result<(), u8> {
+    match payload.to_canonical_json() {
+        Ok(j) => {
+            let _ = writeln!(out, "{j}");
+            Ok(())
+        }
+        Err(e) => {
+            let _ = writeln!(err, "encode attached check JSON: {e}");
+            Err(9)
+        }
+    }
+}
+
+fn parse_milestone(raw: &str) -> Result<Milestone, String> {
+    match raw {
+        "M0" => Ok(Milestone::M0),
+        "M1" => Ok(Milestone::M1),
+        "M2" => Ok(Milestone::M2),
+        "M3" => Ok(Milestone::M3),
+        "M4" => Ok(Milestone::M4),
+        "M5" => Ok(Milestone::M5),
+        "M6" => Ok(Milestone::M6),
+        "M7" => Ok(Milestone::M7),
+        "M8" => Ok(Milestone::M8),
+        _ => Err(format!("invalid milestone `{raw}` (expected M0..M8)")),
+    }
+}
+
+fn req_str(tbl: &Table, key: &str, ctx: &str) -> Result<String, String> {
+    tbl.get(key)
+        .and_then(TomlValue::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{ctx}: missing or non-string required field `{key}`"))
+}
+
+fn req_int(tbl: &Table, key: &str, ctx: &str) -> Result<i64, String> {
+    tbl.get(key)
+        .and_then(TomlValue::as_int)
+        .ok_or_else(|| format!("{ctx}: missing or non-integer required field `{key}`"))
+}
+
+// ---------------------------------------------------------------------------
+// Unit tests (`cargo test -p frob-conformance exit::review::`)
+// Never deletes files or directories (AGENTS.md Rule 6).
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn scratch(tag: &str) -> PathBuf {
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "frob_exit_review_{tag}_{}_{}",
+            std::process::id(),
+            n
+        ));
+        fs::create_dir_all(&dir).expect("create scratch dir");
+        dir
+    }
+
+    fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates/")
+            .parent()
+            .expect("repo root")
+            .to_path_buf()
+    }
+
+    fn write_exec_script(path: &Path, body: &str) {
+        if let Some(p) = path.parent() {
+            fs::create_dir_all(p).expect("mkdir script parent");
+        }
+        fs::write(path, body).expect("write script");
+        let mut perms = fs::metadata(path).expect("metadata").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(path, perms).expect("chmod +x");
+    }
+
+    #[test]
+    fn disposition_closed_set() {
+        assert_eq!(
+            Disposition::parse("accepted-pass").expect("accepted-pass"),
+            Disposition::AcceptedPass
+        );
+        assert_eq!(
+            Disposition::parse("accepted-kill: worker-process").expect("accepted-kill"),
+            Disposition::AcceptedKill {
+                fallback: "worker-process".into()
+            }
+        );
+        assert_eq!(
+            Disposition::parse("recorded-fail: blocks").expect("recorded-fail"),
+            Disposition::RecordedFailBlocks
+        );
+        assert_eq!(
+            Disposition::parse("no-claim").expect("no-claim"),
+            Disposition::NoClaim
+        );
+        assert_eq!(
+            Disposition::parse("not-run: no-gpu variant").expect("not-run"),
+            Disposition::NotRun {
+                variant_and_reason: "no-gpu variant".into()
+            }
+        );
+        assert_eq!(
+            Disposition::parse("rejected: receipt-set-member").expect("rejected"),
+            Disposition::Rejected {
+                reason: "receipt-set-member".into()
+            }
+        );
+        assert!(Disposition::parse("ok").is_err());
+        assert!(Disposition::parse("accepted-kill:").is_err());
+        assert!(Disposition::parse("rejected:").is_err());
+    }
+
+    #[test]
+    fn every_due_part_has_disposition() {
+        let mut parts = Vec::new();
+        for i in 0..10 {
+            parts.push(DuePartDisposition {
+                gate_id: format!("GATE-TEST-{i:02}"),
+                part_milestone: "M0".into(),
+                is_pilot_part: false,
+                pilot_verdict: None,
+                receipt: "0".repeat(64),
+                disposition: Some(Disposition::AcceptedPass),
+            });
+        }
+        // 11th part: a pilot part (needs no disposition, carries pilot verdict).
+        parts.push(DuePartDisposition {
+            gate_id: "GATE-PILOT-01".into(),
+            part_milestone: "M0".into(),
+            is_pilot_part: true,
+            pilot_verdict: Some("pass (PILOT-C-01)".into()),
+            receipt: "1".repeat(64),
+            disposition: None,
+        });
+
+        let mut rec = ExitRecord {
+            schema: EXIT_RECORD_SCHEMA.into(),
+            milestone: Milestone::M0,
+            commit: "abc123".into(),
+            reviewer_session: "session:fresh".into(),
+            implementer_sessions: vec!["session:impl".into()],
+            reality_line: "reality: no-claim".into(),
+            gate_report_digest: format!("blake3:{}", "0".repeat(64)),
+            due_parts: parts,
+            attached_checks: vec![],
+            shared_close_reasons: vec![],
+            stop_rule_text: "stop if broken".into(),
+            stop_rule_reading: "no trigger met".into(),
+            beads_opened: vec![],
+        };
+        assert!(
+            rec.validate().is_ok(),
+            "all 10 non-pilot + 1 pilot part valid"
+        );
+
+        // Remove disposition from part 4 -> invalid, naming GATE-TEST-04.
+        rec.due_parts[4].disposition = None;
+        let errs = rec.validate().expect_err("missing disposition must fail");
+        assert!(errs.iter().any(|e| e.contains("GATE-TEST-04")));
+    }
+
+    #[test]
+    fn receipt_set_members_read() {
+        let dir = scratch("receipt_set");
+        let mut member_hashes = Vec::new();
+        for tier in ["G0", "G1", "G5"] {
+            let body = format!(
+                "{{\"schema\":\"frob.gauntlet.receipt/1\",\"gate\":\"GATE-GAUNT-01\",\"part\":\"M0\",\"tier\":\"{tier}\"}}"
+            );
+            let h = hash_blob(body.as_bytes()).to_hex();
+            fs::write(dir.join(format!("{h}.json")), body.as_bytes()).expect("write member");
+            member_hashes.push(h);
+        }
+        let set_body = format!(
+            "{{\"schema\":\"frob.gauntlet.receipt-set/1\",\"gate\":\"GATE-GAUNT-01\",\"part\":\"M0\",\"members\":[\"{}\",\"{}\",\"{}\"]}}",
+            member_hashes[0], member_hashes[1], member_hashes[2]
+        );
+        let set_hash = hash_blob(set_body.as_bytes()).to_hex();
+        fs::write(dir.join(format!("{set_hash}.json")), set_body.as_bytes()).expect("write set");
+
+        // All 3 present -> verified.
+        assert_eq!(
+            verify_receipt_or_set(&dir, &set_hash, "GATE-GAUNT-01", "M0"),
+            ReceiptCheckOutcome::Verified { member_count: 3 }
+        );
+
+        // Scratch dir with only 2 of the 3 members -> rejected: receipt-set-member naming missing member.
+        let dir2 = scratch("receipt_set_missing");
+        for h in &member_hashes[..2] {
+            let bytes = fs::read(dir.join(format!("{h}.json"))).expect("read");
+            fs::write(dir2.join(format!("{h}.json")), bytes).expect("copy");
+        }
+        fs::write(dir2.join(format!("{set_hash}.json")), set_body.as_bytes()).expect("write set2");
+        match verify_receipt_or_set(&dir2, &set_hash, "GATE-GAUNT-01", "M0") {
+            ReceiptCheckOutcome::RejectedMember {
+                member,
+                disposition,
+                ..
+            } => {
+                assert_eq!(member, member_hashes[2]);
+                assert!(
+                    disposition
+                        .as_wire_string()
+                        .starts_with("rejected: receipt-set-member")
+                );
+            }
+            other => panic!("expected RejectedMember, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn shared_close_reason_detected() {
+        let reasons = vec![
+            (
+                "frob-a".to_owned(),
+                "unit-test: cargo test -p frob-core passed 12/12".to_owned(),
+            ),
+            (
+                "frob-b".to_owned(),
+                "unit-test: cargo test -p frob-core passed 12/12".to_owned(),
+            ),
+            (
+                "frob-c".to_owned(),
+                "unit-test: cargo test -p frob-lie passed 8/8".to_owned(),
+            ),
+        ];
+        let shared = detect_shared_close_reasons(&reasons);
+        assert_eq!(shared.len(), 1);
+        assert_eq!(shared[0].1, vec!["frob-a".to_owned(), "frob-b".to_owned()]);
+    }
+
+    #[test]
+    fn called_check_block_propagates() {
+        let root = repo_root();
+
+        // Case 1: Moonshot cap — 4 active clean vs 5 active blocked via real `moonshot_cap`.
+        let ev_clean = eval_moonshot_cap_check(&root, Milestone::M0);
+        assert!(ev_clean.blocks.is_empty(), "live ev_matrix should be <= 4");
+        let dir_five = scratch("five_moonshots");
+        let raw_ev = fs::read_to_string(root.join(EV_MATRIX_REL)).expect("read ev_matrix");
+        let mut flipped = 0usize;
+        let mut out_ev = String::new();
+        for line in raw_ev.lines() {
+            if flipped < 5 && line.trim() == r#"state = "queued""# {
+                out_ev.push_str("state = \"active\"\n");
+                flipped += 1;
+            } else if flipped > 0 && flipped <= 5 && line.trim() == r#"adr = """# {
+                out_ev.push_str("adr = \"ADR-TEST-MQ\"\n");
+            } else {
+                out_ev.push_str(line);
+                out_ev.push('\n');
+            }
+        }
+        fs::create_dir_all(dir_five.join("registries")).expect("mkdir");
+        fs::write(dir_five.join(EV_MATRIX_REL), out_ev).expect("write 5-active");
+        let ev_five = eval_moonshot_cap_check(&dir_five, Milestone::M0);
+        assert!(!ev_five.blocks.is_empty(), "5 active moonshots must block");
+
+        // Case 2: Fired risk signal without outcome blocks; with valid outcome does not.
+        let rreg = risks::load_register_with_options(
+            &root,
+            &risks::LoadOptions {
+                verify_gates: false,
+                verify_beads: false,
+                verify_controls: false,
+                current_milestone: None,
+                previous: None,
+            },
+        )
+        .expect("load risks");
+        let mut readings = BTreeMap::new();
+        let first_m0_risk = risks::select_for_exit(&rreg, Milestone::M0)
+            .readable
+            .first()
+            .expect("M0 readable risk")
+            .id
+            .clone();
+        readings.insert(
+            first_m0_risk.clone(),
+            risks::ManualReading {
+                fired: "yes".into(),
+                observed: "signal fired in test".into(),
+                artifact: "receipt:test".into(),
+                outcome: None,
+            },
+        );
+        let fired_no_outcome = risks::review_exit(
+            &root,
+            &rreg,
+            Milestone::M0,
+            &risks::ReviewInput {
+                commit: "abc".into(),
+                reviewer_session: "session:fresh".into(),
+                milestone_implementers: vec!["session:impl".into()],
+                readings: readings.clone(),
+            },
+        )
+        .expect("review_exit fired");
+        assert!(
+            fired_no_outcome
+                .blocks
+                .iter()
+                .any(|b| b.id == first_m0_risk),
+            "fired risk without outcome must block"
+        );
+        readings.get_mut(&first_m0_risk).unwrap().outcome = Some(risks::FiredOutcome::Reason {
+            text: "Mitigated by bounded fallback".into(),
+            evidence: "docs/adr/ADR-WS-01.md".into(),
+        });
+        let fired_with_outcome = risks::review_exit(
+            &root,
+            &rreg,
+            Milestone::M0,
+            &risks::ReviewInput {
+                commit: "abc".into(),
+                reviewer_session: "session:fresh".into(),
+                milestone_implementers: vec!["session:impl".into()],
+                readings,
+            },
+        )
+        .expect("review_exit mitigated");
+        assert!(
+            !fired_with_outcome
+                .blocks
+                .iter()
+                .any(|b| b.id == first_m0_risk),
+            "fired risk with valid written reason must unblock that row"
+        );
+
+        // Case 3: Dependency firewall — planted `cudarc` in M1 crate -> foundation-outside-firewall.
+        let mut graph = BTreeMap::new();
+        graph.insert("frob-core".into(), vec!["blake3".into()]);
+        assert!(
+            eval_firewall_over_graph(Milestone::M1, &graph)
+                .blocks
+                .is_empty()
+        );
+        graph.insert("frob-sim".into(), vec!["cudarc".into()]);
+        let fw = eval_firewall_over_graph(Milestone::M1, &graph);
+        assert!(fw.blocks.iter().any(
+            |b| b.reason.contains("foundation-outside-firewall") && b.reason.contains("cudarc")
+        ));
+
+        // Case 4: Owner-calendar check propagates silent due open-question block through runner.
+        let dir_cal = scratch("owner_calendar_prop");
+        let script_path = dir_cal.join("scripts/exit/cal.sh");
+        write_exec_script(
+            &script_path,
+            "#!/usr/bin/env bash\nprintf '{\"check\":\"owner-calendar\",\"milestone\":\"M0\",\"section\":\"1 silent\",\"blocks\":[{\"id\":\"OPEN-TEST-1\",\"reason\":\"silent at M0\"}],\"warnings\":[]}\\n'\n",
+        );
+        let entry = AttachedCheckEntry {
+            id: "owner-calendar".into(),
+            owner: "N40-35".into(),
+            step: 10,
+            command: "scripts/exit/cal.sh".into(),
+            since: Milestone::M0,
+            after: None,
+        };
+        let run = execute_attached_check(&dir_cal, Milestone::M0, &entry);
+        let blocks = run.propagated_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].item_id, "OPEN-TEST-1");
+        assert_eq!(blocks[0].owner, "N40-35");
+    }
+
+    #[test]
+    fn called_check_missing_is_not_run() {
+        let dir = scratch("missing_check");
+        // Missing script on disk -> NotRun (`attached-check-not-run`), verdict `not exited`.
+        let missing_entry = AttachedCheckEntry {
+            id: "risk-review".into(),
+            owner: "N41-01".into(),
+            step: 9,
+            command: "scripts/exit/risk-review.sh".into(),
+            since: Milestone::M0,
+            after: None,
+        };
+        let run = execute_attached_check(&dir, Milestone::M0, &missing_entry);
+        assert!(matches!(
+            run.status,
+            AttachedCheckStatus::NotRun { ref reason, .. } if reason == REASON_ATTACHED_CHECK_NOT_RUN
+        ));
+
+        // Missing `owner-calendar` record in checks.toml -> synthesized NotRun (`required-check-missing`).
+        let partial = ChecksTable::parse_bytes(
+            br#"
+schema = "frob.exitchecks/1"
+[[check]]
+id = "firewall"
+owner = "N40-07"
+step = 5
+command = "scripts/exit/firewall.sh"
+since = "M0"
+"#,
+        )
+        .expect("parse partial table");
+        let runs = run_all_attached_checks(&dir, Milestone::M0, &partial);
+        assert!(runs.iter().any(|r| {
+            r.id == "owner-calendar"
+                && matches!(
+                    r.status,
+                    AttachedCheckStatus::NotRun { ref reason, .. } if reason == REASON_REQUIRED_CHECK_MISSING
+                )
+        }));
+    }
+
+    #[test]
+    fn attached_check_contract() {
+        let dir = scratch("attached_contract");
+        let warn_sh = dir.join("scripts/exit/warn_only.sh");
+        write_exec_script(
+            &warn_sh,
+            "#!/usr/bin/env bash\nprintf '{\"check\":\"synth-warn\",\"milestone\":\"M1\",\"section\":\"Synthetic section\",\"blocks\":[],\"warnings\":[{\"id\":\"W-1\",\"text\":\"non-blocking advisory\"}]}\\n'\n",
+        );
+        let nonzero_silent = dir.join("scripts/exit/rc62_nonzero.sh");
+        write_exec_script(&nonzero_silent, "#!/usr/bin/env bash\nexit 1\n");
+        let missing_blocks = dir.join("scripts/exit/bad_json.sh");
+        write_exec_script(
+            &missing_blocks,
+            "#!/usr/bin/env bash\nprintf '{\"check\":\"bad\",\"milestone\":\"M0\",\"section\":\"ok\"}\\n'\n",
+        );
+
+        let table = ChecksTable::parse_bytes(
+            br#"
+schema = "frob.exitchecks/1"
+
+[[check]]
+id = "synth-m1"
+owner = "TEST"
+step = 6
+command = "scripts/exit/warn_only.sh"
+since = "M1"
+"#,
+        )
+        .expect("parse");
+
+        // `since = "M1"` is not run at M0 and IS run at M1.
+        assert!(table.checks_for_exit(Milestone::M0).is_empty());
+        assert_eq!(table.checks_for_exit(Milestone::M1).len(), 1);
+
+        let ok_run = execute_attached_check(&dir, Milestone::M1, &table.checks[0]);
+        assert!(ok_run.propagated_blocks().is_empty());
+        assert!(matches!(
+            ok_run.status,
+            AttachedCheckStatus::Ran(ref p) if p.section == "Synthetic section" && p.warnings.len() == 1
+        ));
+
+        // Negative control RC-62: non-zero exit with empty output MUST be `NotRun` (`attached-check-not-run`).
+        let rc62_run = execute_attached_check(
+            &dir,
+            Milestone::M0,
+            &AttachedCheckEntry {
+                id: "rc62".into(),
+                owner: "N40-CX".into(),
+                step: 6,
+                command: "scripts/exit/rc62_nonzero.sh".into(),
+                since: Milestone::M0,
+                after: None,
+            },
+        );
+        assert!(matches!(
+            rc62_run.status,
+            AttachedCheckStatus::NotRun { ref reason, .. } if reason == REASON_ATTACHED_CHECK_NOT_RUN
+        ));
+        assert!(!rc62_run.propagated_blocks().is_empty());
+
+        // Malformed JSON missing `blocks` array MUST be `NotRun`.
+        let bad_run = execute_attached_check(
+            &dir,
+            Milestone::M0,
+            &AttachedCheckEntry {
+                id: "bad-json".into(),
+                owner: "TEST".into(),
+                step: 6,
+                command: "scripts/exit/bad_json.sh".into(),
+                since: Milestone::M0,
+                after: None,
+            },
+        );
+        assert!(matches!(bad_run.status, AttachedCheckStatus::NotRun { .. }));
+    }
+
+    #[test]
+    fn attached_checks_order_is_stable() {
+        let toml = br#"
+schema = "frob.exitchecks/1"
+
+[[check]]
+id = "aaa"
+owner = "TEST"
+step = 9
+command = "scripts/exit/aaa.sh"
+since = "M0"
+after = "risk-review"
+
+[[check]]
+id = "risk-review"
+owner = "N41-01"
+step = 9
+command = "scripts/exit/risk-review.sh"
+since = "M0"
+
+[[check]]
+id = "firewall"
+owner = "N40-07"
+step = 5
+command = "scripts/exit/firewall.sh"
+since = "M0"
+"#;
+        let t1 = ChecksTable::parse_bytes(toml).expect("parse 1");
+        let t2 = ChecksTable::parse_bytes(toml).expect("parse 2");
+        let ids1: Vec<&str> = t1.checks.iter().map(|c| c.id.as_str()).collect();
+        let ids2: Vec<&str> = t2.checks.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids1, vec!["firewall", "risk-review", "aaa"]);
+        assert_eq!(ids1, ids2);
+
+        // Cross-step `after` must fail table load.
+        let cross_step = br#"
+schema = "frob.exitchecks/1"
+[[check]]
+id = "a"
+owner = "T"
+step = 5
+command = "x"
+since = "M0"
+[[check]]
+id = "b"
+owner = "T"
+step = 9
+command = "y"
+since = "M0"
+after = "a"
+"#;
+        assert!(ChecksTable::parse_bytes(cross_step).is_err());
+
+        // Cycle in `after` must fail table load.
+        let cyclic = br#"
+schema = "frob.exitchecks/1"
+[[check]]
+id = "a"
+owner = "T"
+step = 9
+command = "x"
+since = "M0"
+after = "b"
+[[check]]
+id = "b"
+owner = "T"
+step = 9
+command = "y"
+since = "M0"
+after = "a"
+"#;
+        assert!(ChecksTable::parse_bytes(cyclic).is_err());
+    }
+
+    #[test]
+    fn completeness_checks_block() {
+        let root = repo_root();
+
+        // Scratch risk register missing RISK-07 blocks through `risks-complete`.
+        let dir_risk = scratch("missing_risk07");
+        fs::create_dir_all(dir_risk.join("registries")).expect("mkdir");
+        let raw_risks = fs::read_to_string(root.join(risks::RISKS_PATH)).expect("read risks.toml");
+        let marker = "id = \"RISK-07\"";
+        let pos = raw_risks.find(marker).expect("RISK-07 present");
+        let block_start = raw_risks[..pos].rfind("[[risk]]").expect("block start");
+        let block_end = raw_risks[pos..]
+            .find("\n[[risk]]")
+            .map_or(raw_risks.len(), |off| pos + off);
+        let stripped_risks = format!("{}{}", &raw_risks[..block_start], &raw_risks[block_end..]);
+        fs::write(dir_risk.join(risks::RISKS_PATH), stripped_risks).expect("write risks");
+        let rcheck = eval_risks_complete_check(&dir_risk, Milestone::M0);
+        assert!(
+            !rcheck.blocks.is_empty(),
+            "missing RISK-07 must block risks-complete"
+        );
+
+        // Scratch open-question register with one row removed blocks through `open-complete`.
+        let dir_open = scratch("short_open");
+        fs::create_dir_all(dir_open.join("registries")).expect("mkdir");
+        let raw_open = fs::read_to_string(root.join(open::OPEN_PATH)).expect("read open.toml");
+        let last_row = raw_open.rfind("[[open]]").expect("last [[open]]");
+        fs::write(dir_open.join(open::OPEN_PATH), &raw_open[..last_row]).expect("write open");
+        let ocheck = eval_open_complete_check(&dir_open, Milestone::M0);
+        assert!(
+            !ocheck.blocks.is_empty(),
+            "open register 1 row short must block open-complete"
+        );
+    }
+
+    #[test]
+    fn reviewer_not_implementer() {
+        assert!(
+            check_reviewer_not_implementer(
+                "session:fresh-1",
+                &["session:impl-a".into(), "session:impl-b".into()]
+            )
+            .is_ok()
+        );
+        let err = check_reviewer_not_implementer(
+            "session:impl-b",
+            &["session:impl-a".into(), "session:impl-b".into()],
+        )
+        .expect_err("implementer session must be refused");
+        assert!(err.contains("self-certified"));
+    }
+
+    #[test]
+    fn stop_rule_recorded() {
+        let rec = ExitRecord {
+            schema: EXIT_RECORD_SCHEMA.into(),
+            milestone: Milestone::M0,
+            commit: "abc".into(),
+            reviewer_session: "session:fresh".into(),
+            implementer_sessions: vec![],
+            reality_line: "reality: no-claim".into(),
+            gate_report_digest: format!("blake3:{}", "0".repeat(64)),
+            due_parts: vec![],
+            attached_checks: vec![],
+            shared_close_reasons: vec![],
+            stop_rule_text: "stop if broken".into(),
+            stop_rule_reading: "   ".into(),
+            beads_opened: vec![],
+        };
+        let errs = rec
+            .validate()
+            .expect_err("empty stop_rule_reading must fail");
+        assert!(errs.iter().any(|e| e.contains("stop_rule_reading")));
+    }
+
+    #[test]
+    fn step12_milestone_times_supported() {
+        let root = repo_root();
+        verify_step12_milestone_times(
+            &root.join("registries/milestones.toml"),
+            MilestoneId::M0,
+            &[],
+        )
+        .expect("empty started/exited on committed milestones.toml passes");
+    }
+
+    #[test]
+    fn register_agreement_attached_at_m1_step5() {
+        let root = repo_root();
+        let table = ChecksTable::load(&root.join("scripts/exit/checks.toml"))
+            .expect("committed scripts/exit/checks.toml must parse cleanly");
+        let reg_ag = table
+            .checks
+            .iter()
+            .find(|c| c.id == "register-agreement")
+            .expect("register-agreement row present in checks.toml");
+        assert_eq!(reg_ag.owner, "N40-09");
+        assert_eq!(reg_ag.step, 5);
+        assert_eq!(reg_ag.since, Milestone::M1);
+        assert_eq!(reg_ag.command, "scripts/exit/register-agreement.sh");
+
+        // Present in M1 exit check list, absent from M0 exit check list.
+        assert!(
+            !table
+                .checks_for_exit(Milestone::M0)
+                .iter()
+                .any(|c| c.id == "register-agreement")
+        );
+        assert!(
+            table
+                .checks_for_exit(Milestone::M1)
+                .iter()
+                .any(|c| c.id == "register-agreement")
+        );
+    }
+}

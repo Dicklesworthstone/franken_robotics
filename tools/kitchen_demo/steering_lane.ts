@@ -2,6 +2,7 @@
  * tangent frame. Sensors, body velocities and ground stay physical. */
 import {ARCHETYPE_CATALOG} from '../../web/src/kitchen/frankensim_physics';
 import {loadActor, type Model} from './steering_compact';
+import {compoundProfile, type Compound} from './steering_compound';
 import {chassis, steeringPolicy, type Checkpoint, type Platform} from './steering_default';
 import {breaker, type Action, type Body, type Context, type Observation} from './steering_policy';
 export {loadCheckpoint} from './steering_default';
@@ -9,7 +10,7 @@ export {loadCheckpoint} from './steering_default';
 export interface Pose {x: number; y: number; yaw: number}
 export type Curve = {kind: 'arc'; curvaturePerM: number} |
   {kind: 'sine'; amplitudeM: number; wavelengthM: number};
-export interface Lane extends Pose {units: 'm,rad'; revision: number; curve?: Curve}
+export interface Lane extends Pose {units: 'm,rad'; revision: number; curve?: Curve | Compound}
 export interface Reading extends Pose {vxBody: number; revision: number; tick: number}
 
 export function wrap(angle: number) {
@@ -24,9 +25,16 @@ function checked(p: Pose) {
 
 // Project onto the nearest point of the reference line. Positive offset
 // and curvature both point left. Snapshot the geometry at this revision.
-function projection(curve?: Curve) {
+function projection(curve?: Lane['curve']) {
   const straight = (p: Pose) => ({offset:p.y, heading:p.yaw, curvature:0});
   if (curve === undefined) return straight;
+  if (curve?.kind === 'compound') {
+    const {foot} = compoundProfile(curve);
+    return ({x,y,yaw}: Pose) => {
+      const {offset,tangent,curvature} = foot(x,y);
+      return {offset,heading:wrap(yaw-tangent),curvature};
+    };
+  }
   if (curve?.kind === 'arc') {
     const k = curve.curvaturePerM;
     if (!Number.isFinite(k) || Math.abs(k) > .5) throw new Error('invalid lane curvature');

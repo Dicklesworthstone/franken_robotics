@@ -1,6 +1,8 @@
 /** No arguments runs the default planner on all four bodies.
  * --learn TRACE.json emits a lane for the requested launch frame and side.
  * --imitate [BODY [INDEX]] learns dry routes from the measured tug positions.
+ * --learn-compound TRACE.json fits two shifts. --compound [BODY [INDEX]] tests transfer.
+ * --drive LANE.json BODY [START] executes a saved route in a fresh process.
  * Archived comparison, once per body (ackermann, diff-drive, g1, optimus):
  * bun tools/kitchen_demo/steering_lane_study.ts FRAMES_DIR BODY
  * Uses the original support study's first and last seeds. No training. */
@@ -12,8 +14,9 @@ import {worldRobotModels} from '../../web/src/kitchen/world_models';
 import {openPanel, writeAnalysis} from './steering_frames';
 import {lane, lanePolicy, wrap, type Curve, type Lane, type Pose} from './steering_lane';
 import {learnLane} from './steering_imitation';
+import {learnCompound, placeCompound, type Compound} from './steering_compound';
 import {breaker, centreline, digest, forward, reload, rng, type Action, type Body, type Observation} from './steering_policy';
-import {clipLength, ticks} from './steering_results';
+import {clipLength, interval, ticks} from './steering_results';
 import {controller, drive, heldOut, native, track} from './steering_study';
 import {sample, transport, type Soles, type Walker} from './steering_support';
 import {bindings, elapsed, extraStarts, setup, twist, verify, walk, type Trial} from './steering_walk';
@@ -48,6 +51,18 @@ function near(a: number, b: number, what: string) {
   if (!Number.isFinite(a) || !Number.isFinite(b) || Math.abs(a-b) > 1e-11) throw new Error('mismatched '+what);
 }
 
+// Independent evaluation in the Bernstein basis for the control points
+// (0,0,0,1,1,1). Do not score using the planner's projection.
+function transition(curve:Compound,x:number) {
+  const first=x<=curve.firstRunM;
+  const length=first?curve.firstRunM:curve.secondRunM;
+  const h=first?curve.firstRiseM:curve.secondRiseM;
+  const t=Math.min(1,Math.max(0,(first?x:x-curve.firstRunM)/length)), v=1-t;
+  const y=(first?0:curve.firstRiseM)+h*(10*t**3*v*v+5*t**4*v+t**5);
+  const slope=30*h*t*t*v*v/length;
+  return {y,slope,k:60*h*(t*v*v-t*t*v)/(length*length*Math.hypot(1,slope)**3)};
+}
+
 // Independent scoring in the initial tangent frame. Use the circle centre
 // or bisect the normal equation instead of replaying the planner's solver.
 function reference(frame: Lane, p: Pose) {
@@ -57,6 +72,16 @@ function reference(frame: Lane, p: Pose) {
     const k = curve.curvaturePerM, r = 1/k;
     const a = Math.atan2(p.x*Math.sign(k),(r-p.y)*Math.sign(k));
     return {x:a*r,y:r-Math.sign(k)*Math.hypot(p.x,r-p.y),yaw:wrap(p.yaw-a),k};
+  }
+  if (curve.kind === 'compound') {
+    let lo=Math.min(0,p.x),hi=Math.max(p.x,curve.firstRunM+curve.secondRunM);
+    for(let i=0;i<52;i++){
+      const x=(lo+hi)/2,q=transition(curve,x);
+      if(x-p.x+(q.y-p.y)*q.slope<0) lo=x;
+      else hi=x;
+    }
+    const x=(lo+hi)/2,q=transition(curve,x),a=Math.atan(q.slope);
+    return {x,y:(p.y-q.y)*Math.cos(a)-(p.x-x)*Math.sin(a),yaw:wrap(p.yaw-a),k:q.k};
   }
   const w = 2*Math.PI/curve.wavelengthM, a = curve.amplitudeM;
   let lo = p.x-2, hi = p.x+2;
@@ -158,13 +183,16 @@ function score(frame: Lane, poses: Motion[], commands: Command[], peak: number, 
     const w = 2*Math.PI/frame.curve.wavelengthM, a = frame.curve.amplitudeM;
     progress = 0;
     for (let i=0;i<512;i++) progress += x/512*Math.hypot(1,a*w*Math.sin(w*x*(i+.5)/512));
+  } else if (frame.curve?.kind === 'compound') {
+    progress=0;
+    for(let i=0;i<512;i++)progress+=x/512*Math.hypot(1,transition(frame.curve,x*(i+.5)/512).slope);
   }
   const pass = progress >= 3 && Math.abs(y) <= .07 && Math.abs(yaw) <= .08 && peak <= 1.3 && force === 0 && !fallen;
   return {poses,commands,pass,progress,error:y,heading:yaw,peak,force,fallen};
 }
 
 function wheels(plant: Plant, body: Body, initial: readonly [number,number,number], frame: Lane,
-  head: Head, mode: Mode, condition: Condition, truth = frame, samples?: Pick<Pose,'x'|'y'>[]) {
+  head: Head, mode: Mode, condition: Condition, truth = frame, samples?: Pick<Pose,'x'|'y'>[], through=120) {
   const s = ARCHETYPE_CATALOG[body]!, {path,step,ctx,finish} = planner(frame,body,head,mode);
   const [offset,heading,v] = initial;
   const k = frame.curve?.kind === 'arc' ? frame.curve.curvaturePerM : 0;
@@ -185,7 +213,7 @@ function wheels(plant: Plant, body: Body, initial: readonly [number,number,numbe
   const poses = [local()], commands: Command[] = [];
   let peak = Math.abs(offset), force = 0, slip = 0, split = 0, minMu = Infinity;
   for (let k=0;k<ticks;k++) {
-    if (samples && k%10===0 && k<=120) samples.push({x:state[1]!,y:state[2]!});
+    if (samples && k%10===0 && k<=through) samples.push({x:state[1]!,y:state[2]!});
     const {request} = step(k,read());
     state[17] = request.vx;
     state[19] = request.omega;
@@ -203,6 +231,7 @@ function wheels(plant: Plant, body: Body, initial: readonly [number,number,numbe
     }
     poses.push(local());
   }
+  if(samples && through===ticks)samples.push({x:state[1]!,y:state[2]!});
   return {...score(truth,poses,commands,peak,force,false),...finish(condition,ticks,0),slip,minMu,split,
     jointOverS:null,qpFailures:null,peakRatio:null,slideM:null};
 }
@@ -520,9 +549,122 @@ export async function imitationStudy(bodies: readonly Platform[] = platforms, on
   }
 }
 
+const cpu = () => {const t=process.cpuUsage();return t.user+t.system};
+
+// Score the trajectory against the withheld route even when the controller
+// receives a straight line or a demonstration with the wrong handedness.
+function laneReplay(body:Platform,plant:Plant,world:World|undefined,protocol:ReturnType<typeof setup>,
+  start:number,frame:Lane,truth:Lane) {
+  const before=cpu();
+  const {poses,commands,...r}=isWalker(body)
+    ? biped(world!,protocol,body,start,frame,null,'default','dry',truth)
+    : wheels(plant,body,heldOut[start]!,frame,null,'default','dry',truth);
+  const cpuUs=cpu()-before;
+  if(!poses.length)throw new Error('empty trajectory');
+  const rmsM=Math.sqrt(poses.reduce((a,p)=>a+p.y*p.y,0)/poses.length);
+  const rmsRad=Math.sqrt(poses.reduce((a,p)=>a+p.yaw*p.yaw,0)/poses.length);
+  // Poses are expressed against the scoring lane, which a saved-lane
+  // replay cannot know. The actual body commands must still agree.
+  return {...r,rmsM,rmsRad,cpuUs,commandHash:digest(JSON.stringify(commands)),
+    trace:digest(JSON.stringify([poses,commands]))};
+}
+
+export async function compoundStudy(bodies:readonly Platform[]=platforms,only?:number) {
+  if(!bodies.length || bodies.some(body=>!platforms.includes(body)))throw new Error('unknown body');
+  const seed=642125,random=rng(seed),protocol=setup({expected:''});
+  const run=()=>1.55+.60*random();
+  const rise=(d:number,sign:number)=>sign*d*d*(.25+.18*random())*Math.sqrt(3)/10;
+  const courses=Array.from({length:16},(_,i)=>{
+    const a=run(),b=run(),yaw=2*Math.PI*random()-Math.PI;
+    const curve:Compound={kind:'compound',firstRunM:a,secondRunM:b,
+      firstRiseM:rise(a,i%2?1:-1),secondRiseM:rise(b,i%4<2?1:-1)};
+    const source={...position(14,15,yaw,i+1),curve};
+    const target=position(10+7*random(),11+5*random(),wrap(yaw+1+4*random()),35+i);
+    return {i,source,target};
+  });
+  if(only!==undefined && (!Number.isInteger(only)||!courses[only]))throw new Error('unknown course');
+  const plant=await native();
+  try {
+    const panel=courses.filter(({i})=>only===undefined||i===only).map(({i,source,target})=>{
+      const points:Pick<Pose,'x'|'y'>[]=[];
+      const before=cpu();
+      const demo=wheels(plant,'ackermann',[0,0,0],source,null,'default','dry',source,points,ticks);
+      const acquireUs=cpu()-before;
+      if(!demo.pass || demo.slip || demo.fallback || points.length!==16)throw new Error('invalid source '+i);
+      const trace={points,yaw:source.yaw,units:source.units};
+      const t=cpu(),fit=learnCompound(trace);
+      return {i,trace,fit,acquireUs,fitUs:cpu()-t,truth:source.curve,target};
+    });
+    const pin=digest(JSON.stringify(panel.map(({i,trace,fit})=>({i,trace,fit}))));
+    const world=bodies.some(isWalker)?await bindings():undefined;
+    return bodies.map(body=>{
+      const rows=panel.flatMap(({i,fit,truth,target})=>([1,-1] as const).flatMap(side=>{
+        const known={...target,curve:{...truth,firstRiseM:truth.firstRiseM*side,secondRiseM:truth.secondRiseM*side}};
+        const learned=placeCompound(fit.curve,target,side),equal=placeCompound(fit.equal,target,side);
+        const starts=isWalker(body)?[(i+(side===-1?2:0))%protocol.starts.length]:heldOut.map((_,j)=>j);
+        return starts.map(start=>{
+          const replay=(route:Lane)=>laneReplay(body,plant,world,protocol,start,route,known);
+          const result=replay(learned);
+          return {i,side,start,learned:result,known:replay(known),equal:replay(equal),straight:replay(target),
+            noMirror:side===1?result:replay(placeCompound(fit.curve,target,1))};
+        });
+      }));
+      const startsPerSide=isWalker(body)?1:heldOut.length;
+      if(!rows.length || rows.length!==panel.length*2*startsPerSide)throw new Error('incomplete panel');
+      const methods=['learned','known','equal','straight','noMirror'] as const;
+      const totals=methods.map(method=>{
+        const runs=rows.map(r=>r[method]);
+        const count=(p:(r:typeof runs[number])=>boolean)=>runs.filter(p).length;
+        return {method,passes:count(r=>r.pass),falls:count(r=>r.fallen),bumper:count(r=>r.force>0),
+          slips:count(r=>r.slip>0),overloads:count(r=>!!r.jointOverS),qpFailures:count(r=>!!r.qpFailures),
+          faults:count(r=>!!(r.slip||r.force||r.fallen||r.jointOverS||r.qpFailures||r.fallback)),
+          meanRmsM:runs.reduce((s,r)=>s+r.rmsM,0)/runs.length,
+          meanRmsRad:runs.reduce((s,r)=>s+r.rmsRad,0)/runs.length,
+          meanCpuUs:runs.reduce((s,r)=>s+r.cpuUs,0)/runs.length};
+      });
+      // A course and both of its reflections stay together during resampling.
+      const means=(m:'learned'|'equal')=>panel.map(({i})=>{
+        const pair=rows.filter(r=>r.i===i);
+        if(pair.length!==2*startsPerSide)throw new Error('unpaired route');
+        return pair.reduce((s,r)=>s+r[m].rmsM,0)/pair.length;
+      });
+      const deltaM=panel.length===16?interval(means('learned'),means('equal')):null;
+      const learned=totals[0];
+      if(!learned || learned.method!=='learned')throw new Error('missing learned runs');
+      const clean=learned.passes>=.9*rows.length && learned.faults===0;
+      return {body,seed,pin,panel,totals,deltaM,count:rows.length,clean,rows};
+    });
+  } finally {plant.free?.()}
+}
+
 if (import.meta.main) {
   const [dir,body,index] = process.argv.slice(2);
-  if (dir==='--learn') {
+  if (dir==='--drive') {
+    const platform=index as Platform, arg=process.argv[5], start=arg===undefined?0:Number(arg);
+    if (!body || !platforms.includes(platform) || process.argv.length>6 || arg==='') {
+      throw new Error('expected --drive LANE.json BODY [START]');
+    }
+    const protocol=setup({expected:''});
+    if (!Number.isInteger(start) || start<0 || start>=(isWalker(platform)?protocol.starts.length:heldOut.length)) {
+      throw new Error('unknown start');
+    }
+    const bytes=readFileSync(body==='-'?0:body);
+    let frame:Lane;
+    try {
+      frame=JSON.parse(bytes.toString());
+    } catch {
+      throw new Error('invalid lane JSON');
+    }
+    lane(frame);
+    const plant=await native();
+    try {
+      const world=isWalker(platform)?await bindings():undefined;
+      const r=laneReplay(platform,plant,world,protocol,start,frame,frame);
+      const clean=r.pass && !r.slip && !r.force && !r.fallen && !r.jointOverS && !r.qpFailures && !r.fallback;
+      await writeAnalysis({body:platform,start,route:digest(bytes),...r,clean});
+      if (!clean)process.exitCode=1;
+    } finally {plant.free?.()}
+  } else if (dir==='--learn' || dir==='--learn-compound') {
     const file = body;
     if (!file || process.argv.length!==4) throw new Error('expected --learn TRACE.json');
     const bytes = readFileSync(file==='-' ? 0 : file,'utf8');
@@ -534,13 +676,15 @@ if (import.meta.main) {
     }
     if (!trace || !trace.target || typeof trace.target!=='object') throw new Error('missing target frame');
     const {target,side} = trace;
-    const result = learnLane(trace).at(target,side);
+    const result = dir==='--learn' ? learnLane(trace).at(target,side)
+      : placeCompound(learnCompound(trace).curve,target,side);
     lane(result); // Check the target frame and projection before emitting it.
     const {x,y,yaw,units,revision,curve} = result;
     await writeAnalysis({x,y,yaw,units,revision,curve});
-  } else if (dir==='--imitate') {
-    if (process.argv.length>5 || index==='') throw new Error('expected --imitate [BODY [INDEX]]');
-    const results = await imitationStudy(body ? [body as Platform] : platforms,index===undefined ? undefined : Number(index));
+  } else if (dir==='--imitate' || dir==='--compound') {
+    if (process.argv.length>5 || index==='') throw new Error('expected '+dir+' [BODY [INDEX]]');
+    const run=dir==='--compound'?compoundStudy:imitationStudy;
+    const results = await run(body ? [body as Platform] : platforms,index===undefined ? undefined : Number(index));
     for (const result of results) {
       await writeAnalysis(result);
       if (!result.clean) process.exitCode = 1;

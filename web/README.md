@@ -341,6 +341,45 @@ Each course uses one native tug trace. The comparison scores all methods against
 withheld geometry and reports both terminal completion and whole-route RMS error.
 The learned quantity is the route. The feedback controller and physical limits stay fixed.
 
+### Teach two successive bends and replay the saved route
+
+For a dry forward lane that shifts sideways twice and then continues straight, record one
+tug traversal. Each shift starts and ends parallel to the launch direction, with zero
+curvature at the joins. The shifts may have different lengths and turn in either direction.
+Save `units`, `yaw`, `points`, `target` and `side` as above. The target supplies the new
+launch frame only. Use `side: -1` to reflect both turns.
+
+Record 15 to 512 positions spanning 4.4 to 6 m along the starting tangent. Each sample
+must advance 1 to 40 cm along that axis, with lateral change at most 45% of the advance.
+The fit searches longitudinal lengths of 1.5 to 2.2 m in 2.5 cm steps. It solves for both
+lateral shifts together, limiting curvature to 0.5 per metre. It rejects a lateral RMS
+residual over 12 mm or any residual over 25 mm. Use this model only when the demonstration
+covers both bends. The straight continuation is an assumption.
+
+From the repository root, choose a new output file and run
+
+```sh
+bun tools/kitchen_demo/steering_lane_study.ts --learn-compound trace.json > lane.json
+bun tools/kitchen_demo/steering_lane_study.ts --drive lane.json diff-drive 0
+bun tools/kitchen_demo/steering_lane_study.ts --drive lane.json g1 3
+```
+
+`--drive` also accepts saved straight lanes, arcs and sine bends. It runs a dry simulation
+with the existing platform controller. The optional final argument selects a starting
+offset and heading, indexed from zero through 19 for `ackermann` and `diff-drive`, or zero
+through 3 for `g1` and `optimus`. The default is zero. Use `-` as the filename for stdin.
+The output includes a digest of the file, a digest of the issued commands, terminal errors
+and physical faults. A failed traversal or a physical fault gives a nonzero exit status.
+
+A saved lane can measure how well the robot follows that lane. To check recovery of an
+unknown route, run `bun tools/kitchen_demo/steering_lane_study.ts --compound`. The runner
+fits each of 16 measured tug traces once and scores all four platforms against the original
+geometry. Append a platform and optionally a course index for a smaller run. The controls
+use the known route, a straight line, the original turn directions, and a simpler reflected
+fit with two fixed 2 m lengths. `deltaM` compares whole-track lateral RMS error against that
+simpler fit, resampling entire courses. A negative value favors the variable lengths.
+The simulator keeps the robot-specific gait and steering controllers throughout.
+
 ### Replaying learned steering
 
 For a frozen policy, run `bun tools/kitchen_demo/steering_default_study.ts fit NEW_DIR` and keep

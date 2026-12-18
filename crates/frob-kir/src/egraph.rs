@@ -2219,7 +2219,7 @@ mod tests {
         let mut b = ProgramBuilder::new("sat_cost_dag", "ref_sat_cost", DetClass::D0Exact);
         let mut cur = b.input("x", Ty::F32, Dim::DIMENSIONLESS).unwrap();
         for i in 0..63 {
-            cur = b.add(cur, cur, &format!("d{i}")).unwrap();
+            cur = b.add(cur, cur, format!("d{i}")).unwrap();
         }
         let abs_v = b.abs(cur, "abs_v").unwrap();
         let neg1 = b.neg(abs_v, "neg1").unwrap();

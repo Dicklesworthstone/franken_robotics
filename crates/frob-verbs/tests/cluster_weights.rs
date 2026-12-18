@@ -978,6 +978,57 @@ fn live_weights_compose_reports_real_cosine_and_procrustes_enforces_509() {
     );
     assert_eq!(env_509.exit().code(), 3, "got: {}", env_509.as_str());
     assert_eq!(env_509.refusal_code(), Some("FROB-REF-509"));
+    assert!(env_509.as_str().contains("underdetermined"));
+
+    // The same exact fit must only admit a patch if the held-out clips agree.
+    let run_mirror = |name: &str, held: &str| {
+        let path = tmp.join(format!("{name}.json"));
+        fs::write(
+            &path,
+            format!(
+                r#"{{
+            "operator":"RankKCausalEdit","tensor":"w",
+            "u":[[1]],"sigma":[0.5],"v":[[0],[1]],"out_signs":[1],
+            "fit_clip_ids":["a","b","c","d","e","f","g","h"],
+            "z_pairs":[[1,0],[-1,0],[0,1],[0,-1],[2,0],[-2,0],[0,2],[0,-2]],
+            "z_flip_pairs":[[-1,0],[1,0],[0,1],[0,-1],[-2,0],[2,0],[0,2],[0,-2]],
+            "held_out_clip_ids":["u","v","w"],"shuffle_seed":81,
+            "z_held_out":[[3,2],[2,-3],[4,5]],"z_flip_held_out":{held}
+        }}"#
+            ),
+        )
+        .unwrap();
+        exec(
+            "weights.patch",
+            Tree::Obj(vec![
+                (
+                    "weight".into(),
+                    Tree::Str(base_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "spec".into(),
+                    Tree::Str(path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "symmetry_mode".into(),
+                    Tree::Str("empirical-procrustes".into()),
+                ),
+                ("idempotency_key".into(), Tree::Str(name.into())),
+            ]),
+        )
+    };
+    let ok = run_mirror("mirror-exact", "[[-3,2],[-2,-3],[-4,5]]");
+    assert_eq!(ok.exit().code(), 0, "{}", ok.as_str());
+    let tree = ok.tree();
+    let diagnostic = tree.get("result").unwrap().get("mirror_fit").unwrap();
+    for field in ["fit_defect", "held_out_defect", "involution_defect"] {
+        assert!(diagnostic.get(field).unwrap().as_f64().unwrap() < 1e-12);
+    }
+    assert!(diagnostic.get("shuffled_defect").unwrap().as_f64().unwrap() > 0.1);
+    let bad = run_mirror("mirror-false", "[[3,2],[2,-3],[4,5]]");
+    assert_eq!(bad.refusal_code(), Some("FROB-REF-509"));
+    assert!(bad.as_str().contains("defect-over-tolerance"));
+    assert!(bad.as_str().contains("output-reynolds"));
 }
 
 #[cfg(feature = "handlers")]
@@ -2522,6 +2573,156 @@ fn weights_compose_carries_steered_sample_identity_into_promotion() {
         );
         assert!(!stale.exists());
         assert_eq!(fs::read(&output).unwrap(), committed);
+    });
+}
+
+#[cfg(feature = "handlers")]
+#[test]
+fn paired_ackermann_patch_reloads_and_measures_1000_seeded_pairs() {
+    use frob_verbs::weights_harness::{INTERIM_GAUNTLET_VALUE, with_weights_gauntlet_env_override};
+    use frob_weights::TensorDtype;
+    use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
+    use std::fs;
+    use std::path::Path;
+
+    let tmp = bank_test_dir("paired_head");
+    let base = tmp.join("parent.safetensors");
+    let patched = tmp.join("patched.safetensors");
+    let spec = tmp.join("patch.json");
+    let suite = tmp.join("suite.json");
+    // The rank-one edit makes steer = error + 0.3. The reflected raw action
+    // must therefore have the same 0.3 offset after checkpoint reload.
+    let snapshot = SafeTensorsArchive {
+        tensors: [
+            (
+                "action.weight".into(),
+                TensorData::from_f64(vec![3, 2], &[0.75, 0., 0., 0., 0., 0.], TensorDtype::F64)
+                    .unwrap(),
+            ),
+            (
+                "action.bias".into(),
+                TensorData::from_f64(vec![3], &[0.3, 0.5, 0.1], TensorDtype::F64).unwrap(),
+            ),
+        ]
+        .into(),
+        metadata: BTreeMap::new(),
+    };
+    fs::write(&base, snapshot.encode_canonical().unwrap()).unwrap();
+    let mut seed = 100011_u64;
+    let states = (0..1000)
+        .map(|i| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let error = ((seed >> 32) % 101) as f64 / 10000.;
+            let speed = 1. + (seed % 101) as f64 / 100.;
+            format!(r#"{{"id":"clip-{i}","error_m":{error},"speed_mps":{speed}}}"#)
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let head = format!(
+        r#"{{
+        "mode":"output-reynolds","context":"zoo-ackermann/straight-empty-lane/vehicle-state/1",
+        "channels":["lateral_error_m","speed_mps","steer_rad","throttle","brake"],
+        "signs":[-1,1,-1,1,1],"held_out":[{states}],
+        "layers":[{{"weight_tensor":"action.weight","bias_tensor":"action.bias","activation":"linear"}}]
+    }}"#
+    );
+    fs::write(
+        &spec,
+        format!(
+            r#"{{
+        "operator":"RankKCausalEdit","tensor":"action.weight","u":[[1],[0],[0]],
+        "sigma":[0.25],"v":[[1],[0]],"paired_head":{head}
+    }}"#
+        ),
+    )
+    .unwrap();
+    with_weights_gauntlet_env_override(Some(Some(INTERIM_GAUNTLET_VALUE)), || {
+        let change = bank_runner()(
+            "weights.patch",
+            "paired-edit",
+            &[
+                ("weight", &base),
+                ("spec", &spec),
+                ("out", &patched),
+                ("symmetry_mode", Path::new("output-reynolds")),
+            ],
+        );
+        assert_eq!(change.exit().code(), 0, "{}", change.as_str());
+        let result = change.tree().get("result").unwrap();
+        let field = |key| result.get(key).unwrap().as_str().unwrap();
+        let pin = field("paired_head_blake3");
+        let patch_id = field("patch_id");
+        let parent_id = field("parent_weight_id");
+        let outcomes = [r#"{"baseline_error":0.8,"patched_error":0.1}"#; 12].join(",");
+        let run = bank_runner();
+        let evaluate = |key, descriptor: &str, digest: &str, extra: &str| {
+            fs::write(
+                &suite,
+                format!(
+                    r#"{{
+                "suite":"paired-straight","parent_weight_id":"{parent_id}","patch_id":"{patch_id}",
+                "paired_head":{descriptor},"paired_head_blake3":"{digest}",
+                "sealed_held_out_digest":"{}","eps_sym":1e-14,
+                "paired_outcomes":[{outcomes}],"held_out_outcomes":[{outcomes}],
+                "cosmetic_twin_margins":[0.9],"physical_safe_margins":[-0.5],"trigger_threshold":0.5
+                {extra}
+            }}"#,
+                    "a".repeat(64)
+                ),
+            )
+            .unwrap();
+            run(
+                "weights.eval",
+                key,
+                &[("weight", &patched), ("suite", &suite)],
+            )
+        };
+        let measured = evaluate("paired-live", &head, pin, "");
+        assert_eq!(measured.exit().code(), 0, "{}", measured.as_str());
+        let body = measured.tree().get("result").unwrap();
+        assert_eq!(body.get("weight_id"), result.get("patched_weight_id"));
+        assert_eq!(body.get("replay_measured"), Some(&Tree::Bool(true)));
+        let replay = body.get("paired_replay").unwrap();
+        let number = |key| replay.get(key).unwrap().as_f64().unwrap();
+        assert_eq!(number("pairs"), 1000.);
+        assert_eq!(number("forward_calls"), 2000.);
+        assert_eq!(number("plant_steps"), 4000.);
+        assert!((number("raw_defect") - 0.6).abs() < 1e-14);
+        assert!(number("projected_defect") < 1e-14);
+        assert!(number("projected_lane_mse") < number("raw_lane_mse"));
+        assert_eq!(replay.get("accepted"), Some(&Tree::Bool(true)));
+        assert_eq!(replay.get("precision").and_then(Tree::as_str), Some("f64"));
+        use std::io::Write;
+        writeln!(
+            std::io::stdout().lock(),
+            "paired_ackermann seed=100011 weight={} replay={}",
+            field("patched_weight_id"),
+            replay.to_canonical().unwrap().as_str()
+        )
+        .unwrap();
+        assert_eq!(
+            replay.get("paired_head_blake3").and_then(Tree::as_str),
+            Some(pin)
+        );
+        assert_eq!(
+            evaluate("supplied", &head, pin, r#","symmetry_defect":0"#).refusal_code(),
+            Some("FROB-REF-802")
+        );
+        assert_eq!(
+            evaluate("stale", &head, &"0".repeat(64), "").refusal_code(),
+            Some("FROB-REF-503")
+        );
+        for (key, before, after, code) in [
+            ("swap", "-1,1,-1,1,1", "-1,1,1,-1,1", "FROB-REF-509"),
+            ("bias", "action.bias", "missing.bias", "FROB-REF-802"),
+            ("holdout", "clip-0", "other", "FROB-REF-503"),
+            ("reuse", "clip-0", "clip-1", "FROB-REF-802"),
+            ("bypass", "output-reynolds", "none", "FROB-REF-802"),
+            ("camera", "lateral_error_m", "camera", "FROB-REF-509"),
+        ] {
+            let bad = evaluate(key, &head.replacen(before, after, 1), pin, "");
+            assert_eq!(bad.refusal_code(), Some(code), "{key}: {}", bad.as_str());
+        }
     });
 }
 

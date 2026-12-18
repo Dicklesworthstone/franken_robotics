@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use frob_core::canon::CanonWriter;
 
 use crate::domain_hash_hex;
-use crate::linalg::{Matrix, thin_svd};
+use crate::linalg::{Matrix, SVD_RELATIVE_RANK_TOLERANCE, thin_svd};
 use crate::{TensorDtype, WeightId, WeightsError};
 
 /// Maximum serialized UTF-8 byte length of `--format agent-brief` (`UWSP-02`).
@@ -375,6 +375,13 @@ impl XrayReport {
     pub fn to_agent_brief_json(&self) -> Result<String, WeightsError> {
         let mut top_k = self.singular_values.len().min(8);
         let mut dorm_k = self.dormant_candidates.len().min(16);
+        // The brief is the only wire field carrying absolute sensitivity.
+        // Keep small, nonzero gains distinguishable from a constant head.
+        let sigma_max = if self.jacobian_sigma_max > 0.0 && self.jacobian_sigma_max < 1e-6 {
+            format!("{:.6e}", self.jacobian_sigma_max)
+        } else {
+            format!("{:.6}", self.jacobian_sigma_max)
+        };
 
         loop {
             let mut writer = CanonWriter::new();
@@ -410,10 +417,7 @@ impl XrayReport {
                             "jacobian_condition_number",
                             &format!("{:.6}", self.jacobian_condition_number),
                         )?;
-                        o.str(
-                            "jacobian_sigma_max",
-                            &format!("{:.6}", self.jacobian_sigma_max),
-                        )?;
+                        o.str("jacobian_sigma_max", &sigma_max)?;
                         o.str("recommended_operator", &self.recommended_operator)?;
                         o.str("schema", "frob.weights.agent_brief/1")?;
                         o.str("target_dtype", self.target_dtype.safetensors_tag())?;
@@ -495,7 +499,9 @@ pub fn compute_xray(
                 let j_svd = thin_svd(&jac)?;
                 let smax = j_svd.s.first().copied().unwrap_or(0.0);
                 let smin = j_svd.s.last().copied().unwrap_or(0.0);
-                let cond = if smin > 1e-12 {
+                // Changing all action units together scales both singular
+                // values. Only relative loss of rank affects conditioning.
+                let cond = if smax > 0.0 && smin / smax > SVD_RELATIVE_RANK_TOLERANCE {
                     smax / smin
                 } else {
                     f64::INFINITY
@@ -540,6 +546,70 @@ pub fn compute_xray(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn diagnose(readout: Option<Matrix>) -> XrayReport {
+        // At the failing mean (the origin), tanh' is exactly one, so the
+        // complete two-layer Jacobian must equal the supplied readout.
+        let head = readout.map(|weight| MlpHead {
+            layers: vec![
+                DenseLayer {
+                    name: "hidden".into(),
+                    weight: Matrix::identity(2),
+                    bias: vec![0.0; 2],
+                    activation: Activation::Tanh,
+                },
+                DenseLayer {
+                    name: "action".into(),
+                    bias: vec![0.0; weight.rows],
+                    weight,
+                    activation: Activation::Linear,
+                },
+            ],
+        });
+        compute_xray(
+            WeightId::from_hex_str(&"b".repeat(64)).unwrap(),
+            &Matrix::zeros(2, 2),
+            &Matrix::identity(2),
+            head.as_ref(),
+            0.0,
+            TensorDtype::F64,
+            None,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn action_units_scale_sensitivity_but_preserve_conditioning() {
+        let readout = Matrix::from_vec(3, 2, vec![1., 0., 0., 2., 0., 0.]).unwrap();
+        let near = Matrix::from_vec(2, 2, vec![1., 0., 0., 2f64.powi(-42)]).unwrap();
+        for exponent in [-950, -44, 0, 44, 950] {
+            let scale = 2f64.powi(exponent);
+            let report = diagnose(Some(readout.scale(scale)));
+            assert_eq!(report.jacobian_sigma_max, 2.0 * scale);
+            assert_eq!(report.jacobian_sigma_min, scale);
+            assert_eq!(report.jacobian_condition_number, 2.0);
+            let brief = report.to_agent_brief_json().unwrap();
+            assert!(brief.len() <= MAX_AGENT_BRIEF_BYTES);
+            assert!(!brief.contains(r#""jacobian_sigma_max":"0.000000""#));
+            let report = diagnose(Some(near.scale(scale)));
+            assert_eq!(report.jacobian_condition_number, 2f64.powi(42));
+        }
+    }
+
+    #[test]
+    fn rank_loss_and_absent_head_have_distinct_diagnostics() {
+        let dependent = Matrix::from_vec(3, 2, vec![1., 3., 2., 6., -2., -6.]).unwrap();
+        for weight in [Matrix::zeros(3, 2), dependent.scale(2f64.powi(44))] {
+            assert_eq!(
+                diagnose(Some(weight)).jacobian_condition_number,
+                f64::INFINITY
+            );
+        }
+        let absent = diagnose(None);
+        assert_eq!(absent.jacobian_condition_number, 1.0);
+        assert_eq!(absent.jacobian_sigma_max, 0.0);
+        assert_eq!(absent.jacobian_sigma_min, 0.0);
+    }
 
     #[test]
     fn dormancy_receipt_digest_is_length_prefixed_and_enforces_schema() {

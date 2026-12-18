@@ -1,4 +1,4 @@
-# ADR-WSP-03: Dual Symmetry Equivariance Modes (Exact Group, Empirical Procrustes, Output Antisymmetry)
+# ADR-WSP-03: Dual Symmetry Equivariance Modes (Exact Group, Empirical Procrustes, Output Reynolds)
 
 - **Status:** Accepted
 - **Date:** 2026-11-29
@@ -15,10 +15,9 @@ Physical vehicle and robot policies obey left/right mirror symmetry (and other f
 
 1. **`SymmetryMode::ExactGroup(GroupRep)`:** Used ONLY when exact finite-group representations $\rho_{\text{in}}(g), \rho_{\text{out}}(g)$ are known (e.g., Ackermann kinematic inputs `[lat_err, speed]`, quadruped bilateral joint layouts). Applies exact Reynolds averaging:
    $$\Pi_G(\Delta W) = \frac{1}{|G|}\sum_{g \in G} \rho_{\text{out}}(g)^{-1}\,\Delta W\,\rho_{\text{in}}(g).$$
-2. **`SymmetryMode::EmpiricalProcrustes { r_flip, rho_out_flip, max_defect }`:** Used on learned video world-model latents ONLY after empirically fitting the orthogonal mirror intertwiner $R_{\text{flip}} \in O(d)$ via SVD Procrustes on paired `(v, hflip(v))` clips (`fit_procrustes_intertwiner`) and verifying that the normalized residual defect
-   $$\delta_{\text{sym}} = \frac{\|Z_{\text{flip}} - R_{\text{flip}} Z\|_F}{\|Z_{\text{flip}}\|_F} \le \delta_{\max}.$$
-   If $\delta_{\text{sym}} > \delta_{\max}$, `apply_symmetry_projection` refuses with **`FROB-REF-509`** rather than silently corrupting weights with a broken symmetry assumption.
-3. **`SymmetryMode::OutputAntisym { out_flip_signs }`:** Universal fallback when a world model's latent space is nonlinearly twisted (Tail Hypothesis T1). Evaluates the action head symmetrically on paired views $a_{\text{sym}}(v) = \tfrac{1}{2}(a(v) + S_{\text{out}}\,a(\operatorname{flip}(v)))$ without modifying latent geometry.
+2. **`SymmetryMode::EmpiricalProcrustes`** uses `fit_mirror_intertwiner`. For dimension $d$, supply at least $4d$ distinct fit clips in `z_pairs`, `z_flip_pairs`, `fit_clip_ids` and at least two other clips in `z_held_out`, `z_flip_held_out`, `held_out_clip_ids`. Each row represents one clip. Center each view with its own fit mean, including during held-out scoring. For $M=\tilde Z_{\rm flip}^T\tilde Z$, diagonalize $(M+M^T)/2=Q\Lambda Q^T$ and use $R=Q\operatorname{sign}(\Lambda)Q^T$. Eigenvalues within $10^{-12}$ of zero relative to the largest magnitude receive sign $+1$ and count as ties.
+   The `mirror_fit` result reports fit, held-out and shuffled defects, ties and involution errors. The control permutes partners independently within each split and refits, using `shuffle_seed` (default 0). The unrestricted SVD fit remains diagnostic because a rotation may fit perfectly. Only the held-out residual $\|\tilde Z_{\rm held}R^T-\tilde Z_{\rm held,flip}\|_F/\|\tilde Z_{\rm held,flip}\|_F$ is compared with `max_defect` (default 0.05). Exceeding it refuses the edit with **`FROB-REF-509`**.
+3. **`SymmetryMode::OutputReynolds`** evaluates the same head on both views and returns $a_{\rm sym}(v)=\tfrac12(a(v)+\rho_{\rm out}^{-1}a(\operatorname{flip}(v)))$. This leaves the weights unchanged. All channels still require an admissible action. At M0 a camera or its latents cannot supply that action.
 
 ## Consequences
 

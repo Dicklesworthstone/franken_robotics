@@ -7,6 +7,9 @@
 // Handlers return frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
 #![allow(clippy::result_large_err)]
 
+#[path = "weights/paired.rs"]
+mod paired;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
@@ -29,7 +32,8 @@ use frob_weights::operators::{
     max_pairwise_cosine_overlap,
 };
 use frob_weights::project::{
-    AnchorBank, SymmetryMode, ackermann_c2_group, fit_procrustes_intertwiner,
+    AnchorBank, MirrorPairs, SymmetryMode, ackermann_c2_group, check_mirror_count,
+    fit_mirror_intertwiner,
 };
 use frob_weights::safetensors::SafeTensorsArchive;
 use frob_weights::store::{
@@ -120,6 +124,23 @@ fn bad_arg(param: &str, reason: &str) -> HandlerFault {
 
 fn weights_fault(err: WeightsError) -> HandlerFault {
     let code = err.refusal_code().to_owned();
+    let repair = match &err {
+        WeightsError::SymmetrizationUnsupported {
+            reason: "defect-over-tolerance",
+            ..
+        }
+        | WeightsError::SymmetryIntertwinerDefect { .. } => {
+            "Use --symmetry-mode output-reynolds on admissible channels with paired evaluation."
+        }
+        WeightsError::SymmetrizationUnsupported {
+            reason: "underdetermined",
+            ..
+        } => "Supply at least 4d distinct fit clips and disjoint held-out pairs with variation.",
+        WeightsError::SymmetrizationUnsupported { .. } => {
+            "Declare every channel and restrict symmetry to a verified observation action."
+        }
+        _ => "Inspect weights refusal pointer and verify SafeTensors digest/spec.",
+    };
     let (pointer, observed, required) = match &err {
         WeightsError::DigestMismatch {
             context,
@@ -220,9 +241,7 @@ fn weights_fault(err: WeightsError) -> HandlerFault {
             detail: None,
             affected_claims: vec![],
             retry: RetryPolicy::AfterChange,
-            repairs: vec![Repair::new(
-                "Inspect weights refusal pointer and verify SafeTensors digest/spec.",
-            )],
+            repairs: vec![Repair::new(repair)],
         },
     }
 }
@@ -1075,6 +1094,88 @@ fn verify_bank_pin(spec: &Tree, bank: Option<&AnchorBank>) -> Result<(), Handler
     Ok(())
 }
 
+fn empirical_mirror(spec: &Tree) -> Result<(SymmetryMode, Tree), HandlerFault> {
+    let matrix = |field: &str| {
+        let node = spec
+            .get(field)
+            .ok_or_else(|| bad_arg(field, "missing paired embeddings"))?;
+        matrix_from_rows(&tree_f64_matrix_rows(node, field)?, field)
+    };
+    let ids = |field: &str| {
+        spec.get(field)
+            .and_then(Tree::as_array)
+            .ok_or_else(|| bad_arg(field, "expected one clip ID per pair"))?
+            .iter()
+            .map(|id| {
+                id.as_str()
+                    .ok_or_else(|| bad_arg(field, "expected a clip ID string"))
+            })
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let z = matrix("z_pairs")?;
+    check_mirror_count(z.rows, z.cols).map_err(weights_fault)?;
+    let seed = opt_usize(spec, "shuffle_seed", 0)?;
+    let fit = fit_mirror_intertwiner(
+        MirrorPairs {
+            z: &z,
+            z_flip: &matrix("z_flip_pairs")?,
+            clip_ids: &ids("fit_clip_ids")?,
+        },
+        MirrorPairs {
+            z: &matrix("z_held_out")?,
+            z_flip: &matrix("z_flip_held_out")?,
+            clip_ids: &ids("held_out_clip_ids")?,
+        },
+        seed as u64,
+    )
+    .map_err(weights_fault)?;
+    let max_defect = opt_finite_f64(spec, "max_defect", 0.05)?;
+    let held = fit.intertwiner.equivariance_defect;
+    if max_defect < 0.0 {
+        return Err(bad_arg("max_defect", "expected a non-negative tolerance"));
+    }
+    if held > max_defect {
+        return Err(weights_fault(WeightsError::SymmetrizationUnsupported {
+            reason: "defect-over-tolerance",
+            pointer: "/symmetry/intertwiner_defect".into(),
+            observed: format!("held_out_defect={held}"),
+            required: format!("<={max_defect}"),
+        }));
+    }
+    let diagnostics = object([
+        ("fit_defect", num_f64(fit.fit_defect)?),
+        ("held_out_defect", num_f64(held)?),
+        ("shuffled_defect", num_f64(fit.shuffled_defect)?),
+        ("shuffle_seed", Tree::Num(seed.to_string())),
+        ("tied_modes", Tree::Num(fit.tied_modes.to_string())),
+        (
+            "involution_defect",
+            num_f64(fit.intertwiner.involution_defect)?,
+        ),
+        (
+            "unconstrained_fit_defect",
+            num_f64(fit.unconstrained.equivariance_defect)?,
+        ),
+        (
+            "unconstrained_involution_defect",
+            num_f64(fit.unconstrained.involution_defect)?,
+        ),
+    ]);
+    let out_signs = parse_sign_vec(spec, "out_signs", &[-1.0, 1.0, 1.0])?;
+    let mut rho = Matrix::zeros(out_signs.len(), out_signs.len());
+    for (i, &s) in out_signs.iter().enumerate() {
+        rho.set(i, i, s);
+    }
+    Ok((
+        SymmetryMode::EmpiricalProcrustes {
+            intertwiner: fit.intertwiner,
+            rho_out_flip: rho,
+            max_defect,
+        },
+        diagnostics,
+    ))
+}
+
 fn patch(
     cx: &DispatchCx,
     req: &ResolvedRequest,
@@ -1097,6 +1198,7 @@ fn patch(
     let spec = load_json_tree(spec_path, "spec")?;
     let anchor_bank = request_bank(req)?;
 
+    let mut mirror_diagnostics = None;
     let sym_mode = match req.args.get("symmetry_mode").and_then(Tree::as_str) {
         None | Some("none") => None,
         Some("exact-group") => {
@@ -1115,51 +1217,9 @@ fn patch(
             Some(SymmetryMode::OutputReynolds { rho_out_flip: rho })
         }
         Some("empirical-procrustes") => {
-            let z_pairs = matrix_from_rows(
-                &tree_f64_matrix_rows(
-                    spec.get("z_pairs").ok_or_else(|| {
-                        bad_arg(
-                            "spec",
-                            "symmetry_mode=empirical-procrustes requires `z_pairs` in spec",
-                        )
-                    })?,
-                    "z_pairs",
-                )?,
-                "z_pairs",
-            )?;
-            let z_flip_pairs = matrix_from_rows(
-                &tree_f64_matrix_rows(
-                    spec.get("z_flip_pairs").ok_or_else(|| {
-                        bad_arg(
-                            "spec",
-                            "symmetry_mode=empirical-procrustes requires `z_flip_pairs` in spec",
-                        )
-                    })?,
-                    "z_flip_pairs",
-                )?,
-                "z_flip_pairs",
-            )?;
-            if z_pairs.rows < z_pairs.cols {
-                return Err(weights_fault(WeightsError::SymmetrizationUnsupported {
-                    reason: "underdetermined",
-                    pointer: "/symmetry/intertwiner_defect".to_owned(),
-                    observed: format!("fit_pairs={},latent_dim={}", z_pairs.rows, z_pairs.cols),
-                    required: format!("fit_pairs>={}", z_pairs.cols),
-                }));
-            }
-            let intertwiner =
-                fit_procrustes_intertwiner(&z_pairs, &z_flip_pairs).map_err(weights_fault)?;
-            let out_signs = parse_sign_vec(&spec, "out_signs", &[-1.0, 1.0, 1.0])?;
-            let mut rho = Matrix::zeros(out_signs.len(), out_signs.len());
-            for (i, &s) in out_signs.iter().enumerate() {
-                rho.set(i, i, s);
-            }
-            let max_defect = opt_finite_f64(&spec, "max_defect", 0.05)?;
-            Some(SymmetryMode::EmpiricalProcrustes {
-                intertwiner,
-                rho_out_flip: rho,
-                max_defect,
-            })
+            let (mode, diagnostics) = empirical_mirror(&spec)?;
+            mirror_diagnostics = Some(diagnostics);
+            Some(mode)
         }
         Some(other) => {
             return Err(bad_arg(
@@ -1245,13 +1305,27 @@ fn patch(
         dormancy_receipt.as_ref(),
         None,
     )?;
+    let mut result = patch_result(&wp)?;
+    if let Some(diagnostics) = mirror_diagnostics {
+        result.push(("mirror_fit".into(), diagnostics));
+    }
+    if let Some(node) = spec.get("paired_head") {
+        let Some(SymmetryMode::OutputReynolds { rho_out_flip }) = &sym_mode else {
+            return Err(bad_arg(
+                "paired_head",
+                "requires --symmetry-mode output-reynolds",
+            ));
+        };
+        let pin = paired::patch_pin(node, &patched_archive, &wp, rho_out_flip)?;
+        result.push(("paired_head_blake3".into(), Tree::Str(pin)));
+    }
     finish_edit(
         "weights.patch",
         req,
         [weight_path, spec_path],
         &patched_archive,
         &wp,
-        patch_result(&wp)?,
+        result,
     )
 }
 
@@ -1888,7 +1962,6 @@ fn resolve_gauntlet_request_from_spec(
     let ulp_fidelity_ratio = opt_finite_f64(spec, "ulp_fidelity_ratio", 0.99)?;
     let anchor_leakage = opt_finite_f64(spec, "anchor_leakage", 1e-4)?;
     let eps_leak = opt_finite_f64(spec, "eps_leak", 1e-2)?;
-    let symmetry_defect = opt_finite_f64(spec, "symmetry_defect", 1e-4)?;
     let eps_sym = opt_finite_f64(spec, "eps_sym", 1e-2)?;
     let max_regression = opt_finite_f64(spec, "max_regression", 0.005)?;
     let alpha_den = match alpha_den_override {
@@ -1964,7 +2037,23 @@ fn resolve_gauntlet_request_from_spec(
             Some(first.0.as_str())
         }
     };
-    let replay_layer = patched_archive.and_then(|archive| extract_replay_layer(archive, selected));
+    let (paired_replay, replay_layer, symmetry_defect) = match paired::replay(
+        spec,
+        patched_archive,
+        &patched_weight_id,
+        &patch_id,
+        selected,
+    )? {
+        Some((measurement, layer)) => {
+            let defect = measurement.projected_defect;
+            (Some(measurement), Some(layer), defect)
+        }
+        None => (
+            None,
+            patched_archive.and_then(|archive| extract_replay_layer(archive, selected)),
+            opt_finite_f64(spec, "symmetry_defect", 1e-4)?,
+        ),
+    };
     let replay_probe = match spec.get("replay_probe") {
         None | Some(Tree::Null) => Vec::new(),
         Some(node) => tree_f64_vec(node, "replay_probe")?,
@@ -2001,6 +2090,7 @@ fn resolve_gauntlet_request_from_spec(
         measured_anchors: None,
         eps_leak,
         symmetry_defect,
+        paired_replay,
         eps_sym,
         alpha_den,
         max_regression,
@@ -2522,6 +2612,12 @@ fn eval(
         ("hardware_safety_signoff".into(), Tree::Bool(false)),
         ("sim_to_real_certified".into(), Tree::Bool(false)),
     ];
+    if let Some(replay) = &greq.paired_replay {
+        members.push((
+            "paired_replay".into(),
+            paired::summary(replay, greq.eps_sym)?,
+        ));
+    }
     if let Some(measured) = report.measured_anchors {
         members.push(("anchor_bank_digest".into(), Tree::Str(measured.bank_digest)));
         members.push(("anchor_leakage".into(), num_f64(measured.max_leakage)?));

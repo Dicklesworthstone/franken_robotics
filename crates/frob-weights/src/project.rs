@@ -14,6 +14,10 @@ use crate::linalg::{
     Matrix, cholesky_lower, cholesky_solve_multi, jacobi_symmetric_eigen, thin_svd,
 };
 
+pub mod ackermann;
+mod mirror;
+pub use mirror::{MirrorFit, MirrorPairs, check_mirror_count, fit_mirror_intertwiner};
+
 fn hash_scalar(hasher: &mut BlobHasher, value: f64) {
     // +0 and -0 are the same activation. Nonfinite inputs are refused at append.
     let canonical = if value == 0.0 { 0.0 } else { value };
@@ -1171,19 +1175,12 @@ pub fn check_symmetry_admissibility(spec: &SymmetryAdmissibility) -> Result<(), 
         });
     }
     // 4. underdetermined
-    if let Some((fit_pairs, latent_dim)) = spec.procrustes_fit_pairs
-        && fit_pairs < latent_dim
-    {
-        return Err(WeightsError::SymmetrizationUnsupported {
-            reason: "underdetermined",
-            pointer: "/symmetry/intertwiner_defect".to_owned(),
-            observed: format!("fit_pairs={fit_pairs},latent_dim={latent_dim}"),
-            required: format!("fit_pairs>={latent_dim}"),
-        });
+    if let Some((fit_pairs, latent_dim)) = spec.procrustes_fit_pairs {
+        check_mirror_count(fit_pairs, latent_dim)?;
     }
     // 5. defect-over-tolerance
     if let Some((defect, max_defect)) = spec.held_out_defect {
-        if !defect.is_finite() || !max_defect.is_finite() || max_defect < 0.0 {
+        if !defect.is_finite() || defect < 0.0 || !max_defect.is_finite() || max_defect < 0.0 {
             return Err(WeightsError::NonFinite {
                 context: "check_symmetry_admissibility held_out_defect".to_owned(),
             });
@@ -1229,8 +1226,8 @@ pub fn ackermann_c2_group(in_signs: &[f64], out_signs: &[f64]) -> Vec<GroupEleme
     ]
 }
 
-/// Fit the empirical orthogonal Procrustes mirror intertwiner `R_flip` mapping `Z -> Z_flip`
-/// (`Z` and `Z_flip` are `N x d` row-stacked paired visual latents).
+/// Unconstrained orthogonal fit for probes such as yaw. This may return a rotation.
+/// Use [`fit_mirror_intertwiner`] for a mirror with a held-out score.
 pub fn fit_procrustes_intertwiner(
     z: &Matrix,
     z_flip: &Matrix,
@@ -1330,6 +1327,7 @@ pub fn apply_symmetry_projection(
                 });
             }
             if !intertwiner.equivariance_defect.is_finite()
+                || intertwiner.equivariance_defect < 0.0
                 || intertwiner.equivariance_defect > *max_defect
             {
                 return Err(WeightsError::SymmetryIntertwinerDefect {
@@ -1337,6 +1335,8 @@ pub fn apply_symmetry_projection(
                     required: *max_defect,
                 });
             }
+            mirror::check_action(&intertwiner.r_flip, delta_w.cols)?;
+            mirror::check_action(rho_out_flip, delta_w.rows)?;
             let group = vec![
                 GroupElementAction {
                     name: "id".to_owned(),
@@ -1349,8 +1349,14 @@ pub fn apply_symmetry_projection(
                     rho_out: rho_out_flip.clone(),
                 },
             ];
-            let (avg, _) = apply_symmetry_projection(delta_w, &SymmetryMode::ExactGroup(group))?;
-            Ok((avg, intertwiner.equivariance_defect))
+            let (avg, defect) =
+                apply_symmetry_projection(delta_w, &SymmetryMode::ExactGroup(group))?;
+            if !defect.is_finite() || avg.data.iter().any(|v| !v.is_finite()) {
+                return Err(WeightsError::NonFinite {
+                    context: "empirical mirror projection".into(),
+                });
+            }
+            Ok((avg, defect.max(intertwiner.equivariance_defect)))
         }
         SymmetryMode::OutputReynolds { .. } => {
             // Output-level paired Reynolds projection leaves raw weights uncorrupted and enforces
@@ -1390,12 +1396,19 @@ pub fn eval_output_reynolds(
             context: "eval_output_reynolds".to_owned(),
         });
     }
+    mirror::check_action(rho_out_flip, out_orig.len())?;
     let unflipped = rho_out_flip.transpose().mul_vec(out_flip)?;
-    Ok(out_orig
+    let projected: Vec<_> = out_orig
         .iter()
         .zip(unflipped.iter())
-        .map(|(a, b)| 0.5 * (a + b))
-        .collect())
+        .map(|(a, b)| a.midpoint(*b))
+        .collect();
+    if projected.iter().any(|v| !v.is_finite()) {
+        return Err(WeightsError::NonFinite {
+            context: "eval_output_reynolds projected action".into(),
+        });
+    }
+    Ok(projected)
 }
 
 #[cfg(test)]

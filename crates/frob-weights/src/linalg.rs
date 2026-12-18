@@ -4,6 +4,10 @@
 
 use crate::WeightsError;
 
+/// Singular directions at or below this fraction of the largest singular
+/// value are treated as numerical null directions by the Jacobi solver.
+pub(crate) const SVD_RELATIVE_RANK_TOLERANCE: f64 = 1e-15;
+
 /// Row-major dense `f64` matrix (`rows x cols`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Matrix {
@@ -476,7 +480,7 @@ fn one_sided_jacobi_svd_tall(a: &Matrix) -> Result<ThinSvd, WeightsError> {
     }
 
     let sigma_max_scaled = norms.iter().copied().fold(0.0_f64, f64::max);
-    let rank_tol = 1e-15 * sigma_max_scaled;
+    let rank_tol = SVD_RELATIVE_RANK_TOLERANCE * sigma_max_scaled;
 
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&i, &j| norms[j].total_cmp(&norms[i]).then_with(|| i.cmp(&j)));

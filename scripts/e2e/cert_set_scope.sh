@@ -686,10 +686,10 @@ _run_main() {
 
   if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
     printf '[dry-run] bead=N12-03 issue=frob-cert-set-scope-24ghi seed=%s\n' "${E2E_SEED}"
-    printf '[dry-run] step 1 (build-auditor): cargo build --offline -p frob-cert --bin frob-verify\n'
+    printf '[dry-run] step 1 (build-auditor): cargo build --offline --config profile.dev.debug=0 -j 1 -p frob-cert --bin frob-verify\n'
     printf '[dry-run] step 2 (generate-fixtures): independent pure-Python BLAKE3 + 6/3/2/1 bundle fixtures\n'
     printf '[dry-run] step 3 (reproduction-matrix): env -i frob-verify in --json and plain renderings (23 cases x 2)\n'
-    printf '[dry-run] step 4 (library-tests): cargo test --offline -p frob-cert --test schema --test independence_and_cli\n'
+    printf '[dry-run] step 4 (library-tests): cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 -p frob-cert --test schema --test independence_and_cli\n'
     printf '[dry-run] step 5 (verify-immutability): digest invariance + summary artifact\n'
     exit 77
   fi
@@ -716,7 +716,7 @@ _run_main() {
     if [ ! -x "${verify_bin}" ]; then
       e2e_cmd --name "${pname}:build_frob_verify" --expect-exit "0" -- \
         env "CARGO_TARGET_DIR=${target_dir}" \
-        cargo build --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -p frob-cert --bin frob-verify || true
+        cargo build --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline --config profile.dev.debug=0 -j 1 -p frob-cert --bin frob-verify || true
       verify_bin="$(_resolve_verify_bin "${target_dir}")"
     fi
     if [ ! -x "${verify_bin}" ]; then
@@ -764,7 +764,7 @@ _run_main() {
   if [ ! -x "${verify_bin}" ]; then
     e2e_cmd --name "cargo_build_frob_verify" --expect-exit "0" -- \
       env "CARGO_TARGET_DIR=${target_dir}" \
-      cargo build --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -p frob-cert --bin frob-verify
+      cargo build --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline --config profile.dev.debug=0 -j 1 -p frob-cert --bin frob-verify
     verify_bin="$(_resolve_verify_bin "${target_dir}")"
   fi
   e2e_assert_file "frob_verify_binary_exists" "${verify_bin}"
@@ -792,7 +792,7 @@ _run_main() {
   e2e_step "library-tests" "Run frob-cert library and CLI integration test suites"
   e2e_cmd --name "cargo_test_frob_cert_schema_and_cli" --expect-exit "0" -- \
     env "CARGO_TARGET_DIR=${target_dir}" \
-    cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -p frob-cert --test schema --test independence_and_cli
+    cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 -p frob-cert --test schema --test independence_and_cli
 
   # ---------------------------------------------------------------------------
   # Step 5: Summary metrics & artifact

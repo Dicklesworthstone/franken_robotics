@@ -37,6 +37,8 @@ export interface ShiftSummary {
   outcome: "finished" | "milestone" | "stalled" | "aborted" | "fell" | "limit" | "wall" | "memory" | "interrupted";
   witnessedJob?: string;
   elapsedS: number;
+  /** Meal time advanced with the physical world parked. No motor samples exist for it. */
+  heatOnlyS?: number;
   ticks: number;
   digest: string;
   jobs: JobTime[];
@@ -183,6 +185,7 @@ export function summarizeShift(text: string, stderr = ""): ShiftSummary {
     outcome,
     ...(outcome === "milestone" && { witnessedJob }),
     elapsedS: Number(final?.elapsed ?? aborted?.t ?? NaN),
+    ...(typeof final?.heatOnly === "number" && { heatOnlyS: final.heatOnly }),
     ticks: Number(record.ticks ?? 0),
     digest: String(record.digest ?? ""),
     jobs: history,
@@ -216,7 +219,7 @@ const G1_KNEES = ["left.knee", "right.knee"];
 const G1_KNEE_LIMIT_NM = 90;
 
 /** A short run can demonstrate an exceedance. Only a complete one can rule it out for that shift. */
-function actuatorFinding(s: ShiftSummary, torques: ShiftTorques): string {
+function actuatorFinding(s: ShiftSummary, torques: ShiftTorques, withDuty: boolean): string {
   const robots = Object.keys(torques);
   const covered = s.coverage?.byRobot ?? {};
   let complete = s.outcome === "finished" && !s.aborted && robots.length === Object.keys(covered).length;
@@ -254,7 +257,7 @@ function actuatorFinding(s: ShiftSummary, torques: ShiftTorques): string {
     result.push(`Highest ratio on ${robot} / ${name} (${f(joint.peakRatio, 4)}× rated${location}).`);
   }
   if (kneeLimit) result.push("Review the G1 knee loading against the published limit.");
-  if (!over && !kneeLimit) {
+  if (!over && !kneeLimit && !withDuty) {
     result.push(complete && ticks === s.coverage?.worldRobotTicks
       ? "Actuator modeling stays low priority for this simulation."
       : "A finished shift with full torque coverage is needed to assess actuator modeling priority.");
@@ -263,7 +266,7 @@ function actuatorFinding(s: ShiftSummary, torques: ShiftTorques): string {
 }
 
 /** The summary as Markdown: one section per run. */
-export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
+export function shiftReportMarkdown(name: string, s: ShiftSummary, duty = ""): string {
   const out: string[] = [];
   out.push(`## ${name}`, "");
   const crew = s.menu && s.mode ? `${s.menu}, ${s.mode} crew, ` : "";
@@ -314,7 +317,7 @@ export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
       if (!Object.keys(s.floor.slip).length) out.push("", "No stances recorded yet.");
     }
     if (s.torques) {
-      out.push("", actuatorFinding(s, s.torques));
+      out.push("", actuatorFinding(s, s.torques, Boolean(duty)));
       for (const [robot, joints] of Object.entries(s.torques)) {
         const rows = Object.entries(joints).sort((a, b) => b[1].peakRatio - a[1].peakRatio);
         const over = rows.filter(([, j]) => j.overS > 0).length;
@@ -350,5 +353,5 @@ export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
   out.push("", "| job | done at s | worker |", "|---|---|---|");
   for (const j of s.jobs) out.push(`| ${j.id} | ${f(j.atS)} | ${j.worker} |`);
   out.push("");
-  return out.join("\n");
+  return out.join("\n") + duty;
 }

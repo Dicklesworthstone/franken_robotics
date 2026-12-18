@@ -6,6 +6,7 @@ import { GRASP_SURFACE_TOLERANCE_M, PAD_GIVE_M } from "./kitchen/meal_grasp_cont
 import { shiftReportMarkdown, summarizeShift } from "./kitchen/shift_report";
 import { activeJobNote } from "./kitchen/shift_stats";
 import { figureJointName } from "./kitchen/world_fleet";
+import { readDuty, dutyMarkdown } from "./kitchen/actuator_duty";
 
 const script = new URL("./kitchen_service_mechanics.ts", import.meta.url).pathname;
 // Match world_shift.sh for direct children. JavaScriptCore reads this at startup.
@@ -497,6 +498,17 @@ test("a delayed shift reports physical joint peaks and energy matching the raw d
     expect(rest).toEqual(plain.final.world);
   }
   const summary = summarizeShift(logged.stdout), md = shiftReportMarkdown("delayed", summary);
+  const duty = await readDuty(dir, summary);
+  expect(duty).toHaveLength(102);
+  expect(duty.every(j => j.rows === 60 && Math.abs(j.timeS - 2) < .005)).toBe(true);
+  expect(duty.filter(j => j.demand)).toHaveLength(74);
+  expect(duty.find(j => j.name === "left.knee" && j.id === "g1-01")?.demand?.motor.ratio).toBe(22.5);
+  // The nominal 14.3:1 train has two stages. Rounding before computing its rating breaks native replay.
+  expect(duty.find(j => j.name === "left.hip.pitch" && j.id === "g1-01")?.continuousNm).toBeCloseTo(23.30, 2);
+  const table = dutyMarkdown(summary, duty);
+  expect(table).toContain("28 joints have no motor class");
+  expect(table).toContain("unitree_g1_7520_22_class");
+  expect(table).not.toContain("NaN");
   expect(summary.torques).toEqual(measured.final.world.torques);
   expect(summary.torqueModels).toEqual(measured.final.world.torqueModels);
   const partial = summarizeShift(logged.lines[0]! + '\n{"unfinished":');

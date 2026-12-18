@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { dutyMarkdown, openDutyLog, readDuty, WindingDemand } from "./actuator_duty";
 import { shiftReportMarkdown, summarizeShift } from "./shift_report";
 import { noSlip, parseFloorZones } from "./floor_zones";
 import { runOutputs, worldSegmentObserved } from "./shift_stats";
@@ -17,6 +21,87 @@ const final = { mode: "hybrid", menu: "minestrone", elapsed: 1500, jobs: ["board
   physics: "world", readDelayTicks: 2, ticks: 9000, digest: "0123456789abcdef", stall: null, world };
 const log = (...lines: unknown[]) => lines.map((l) => JSON.stringify(l)).join("\n") + "\n";
 const breach = { schema: "frob.e2elog/1", script: "envelope", event: "assert", status: "fail", name: "envelope:wall_time" };
+
+test("winding demand follows the analytic stall lag and signed back-EMF over unequal steps", () => {
+  const motor = { name: "analytic", ratio: 2, kt: .5, amps: 3, ohm: 2, busV: 12, thermalKPerW: 4, capacityJPerK: 5, derateC: 75 };
+  const winding = new WindingDemand(motor);
+  for (let i = 0; i < 1000; i++) winding.step(i % 2 ? .025 : .015, 3, 0);
+  // 3 A at stall, 18 W dissipation, thermal time constant 20 s.
+  expect(winding.copperJ).toBeCloseTo(360, 9);
+  expect(winding.peakC).toBeCloseTo(25 + 72 * (1 - Math.exp(-1)), 9);
+  expect(winding.worstWindowNm).toBeCloseTo(3, 9);
+  expect(winding.hotS).toBe(0);
+  winding.step(10, 3, -10);
+  expect(winding.hotS).toBe(10);
+  expect(winding.overVoltageS).toBe(0);
+  winding.step(.25, 3, 10);
+  expect(winding.overVoltageS).toBe(.25);
+  winding.step(20, 0, 0);
+  expect(winding.temperatureC).toBeCloseTo(25 + (winding.peakC - 25) * Math.exp(-1), 9);
+
+  const intermittent = new WindingDemand(motor);
+  intermittent.step(15, 0, 0);
+  expect(intermittent.worstWindowNm).toBeUndefined();
+  intermittent.step(5, -4, 0);
+  expect(intermittent.worstWindowNm).toBe(2);
+  intermittent.step(15, 6, 0);
+  expect(intermittent.worstWindowNm).toBeCloseTo(Math.sqrt(31), 9);
+  for (let i = 0; i < 10000; i++) intermittent.step(.125, 0, 0);
+  expect(intermittent.worstWindowNm).toBeCloseTo(Math.sqrt(31), 9);
+});
+
+test("joint duty uses physical spans across rebuilds and refuses partial, reordered or foreign traces", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "frob-duty-check-"));
+  const model = { archetype: "quad-arm", jointCount: 1, sampledTicks: 4 };
+  const joint = { effortNm: 48, peakNm: 11, peakRatio: 11 / 48, overS: 0, energyJ: 4 };
+  const coverage = { ...world.coverage, worldRobotTicks: 4, byRobot: { dog: { ticks: 4, scaled: 0, byNonWorld: 0 } } };
+  const shift = summarizeShift(log({ ...final, elapsed: 601, heatOnly: 600, ticks: 4,
+    world: { ...world, coverage, torqueModels: { dog: model }, torques: { dog: { hip: joint } } } }));
+  const meta = { robot: "dog", archetype: "quad-arm", joints: ["hip"], effortNm: [48], rows: 2,
+    firstS: .125, lastS: .5, columns: ["t", "span", "hip:q", "hip:qd", "hip:tau", "hip:peak", "hip:energy"] };
+  const data = new Float32Array([.125, .125, 0, 1, 6, 11, 1, .5, .375, 0, -2, -10, 10, 1]);
+  for (const n of [1, 2]) {
+    await Bun.write(join(dir, `dog.${n}.json`), JSON.stringify(meta));
+    await Bun.write(join(dir, `dog.${n}.f32`), data);
+  }
+  expect(() => openDutyLog(dir)).toThrow("fresh");
+  const rows = await readDuty(dir, shift);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ timeS: 1, rows: 4, peakNm: 11, peakSpeed: 2, energyJ: 4 });
+  expect(rows[0]!.rmsNm).toBeCloseTo(Math.sqrt(84), 9);
+  const demand = rows[0]!.demand!;
+  expect(demand.copperJ).toBeCloseTo(84 * .18 / (.118 * 6.33) ** 2, 9);
+  const md = dutyMarkdown(shift, rows);
+  expect(md).toContain("600.0 s with the world parked");
+  expect(md).toContain("1 of 1 mapped joints");
+  expect(md).toContain("No joint has enough recorded time");
+  expect(md).toContain("First-order demand");
+  const native = { robot: "dog", archetype: "quad-arm", joint: "hip", effortNm: 48,
+    preset: "unitree_go2_qdd_hip_class", presetProvenance: "generic", mapping: "assumed: test",
+    timeS: 1, peakTauNm: 10, rmsNm: 9.165, continuousNm: 8.59, rmsCurrentA: 12, maxWindingC: 29,
+    copperJ: 30, deratedS: 0, voltageLimitedS: .02, clippedS: .04, worstThermalWindowRmsNm: 0 };
+  const report = dutyMarkdown(shift, rows, log(native));
+  expect(report).toContain("FrankenSim drivetrain replay");
+  expect(report).toContain("| 29.000 | 0.000 | 0.020 | 0.040 |");
+  expect(() => dutyMarkdown(shift, rows, log(native, native))).toThrow("Duplicate");
+  for (const change of [{ timeS: 600 }, { rmsNm: 8 }, { presetProvenance: "measured" }, { voltageLimitedS: 2 },
+    { clippedS: 2 }, { worstThermalWindowRmsNm: 1 }]) {
+    expect(() => dutyMarkdown(shift, rows, log({ ...native, ...change }))).toThrow();
+  }
+  const binary = join(dir, "dog.2.f32");
+  for (const [index, value, why] of [[8, .25, "time"], [11, NaN, "sample"], [13, 2, "energy"]] as const) {
+    const corrupt = data.slice();
+    corrupt[index] = value;
+    await Bun.write(binary, corrupt);
+    await expect(readDuty(dir, shift)).rejects.toThrow(why);
+  }
+  await Bun.write(binary, data.subarray(0, 7));
+  await expect(readDuty(dir, shift)).rejects.toThrow("byte count");
+  await Bun.write(binary, data);
+  await Bun.write(join(dir, "dog.2.json"), JSON.stringify({ ...meta, columns: meta.columns.toReversed() }));
+  await expect(readDuty(dir, shift)).rejects.toThrow("layout");
+  await expect(readDuty(dir, { ...shift, outcome: "interrupted" })).rejects.toThrow("terminal world shift");
+});
 
 test("a soup milestone only finishes the broccoli menu once both serving jobs and all portions are recorded", () => {
   const receipt = { ...final, menu: "soup-and-broccoli", physics: "planar", world: undefined,

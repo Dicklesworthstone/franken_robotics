@@ -53,6 +53,12 @@ pub mod kinesis_cx;
 pub mod register_known_answers;
 #[path = "g0/sensorium_cx.rs"]
 pub mod sensorium_cx;
+#[path = "g0/sinew_cx.rs"]
+pub mod sinew_cx;
+#[path = "g0/skel_cx.rs"]
+pub mod skel_cx;
+#[path = "g0/spark_cx.rs"]
+pub mod spark_cx;
 
 fn main() -> ExitCode {
     match builtins::g0_table()
@@ -78,6 +84,9 @@ fn main() -> ExitCode {
         .and_then(appendix_jl::extend)
         .and_then(kinesis_cx::extend)
         .and_then(sensorium_cx::extend)
+        .and_then(skel_cx::extend)
+        .and_then(sinew_cx::extend)
+        .and_then(spark_cx::extend)
     {
         Ok(table) => tier_main(&table),
         Err(err) => {

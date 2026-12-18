@@ -129,6 +129,25 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-122 | §13.5 | GATE-MARROW-04, GATE-MARROW-02 | M4 | — | Give every irreducible block one real scalar per pair of copies |
 | CX-123 | §13.7 | GATE-MARROW-05, GATE-MARROW-01 | M2 | — | Use unguarded single precision to choose a discrete branch |
 | CX-124 | §13.3 | GATE-MARROW-01, GATE-MARROW-04 | M1 | — | Mirror a revolute axis as a polar vector and keep the joint coordinate |
+| CX-125 | §14.5 | GATE-SKEL-04, GATE-SKEL-07 | M1 | — | A body with no stated fill can default to solid |
+| CX-126 | §14.5 | GATE-SKEL-07 | M1 | — | Rescaling the density to hit the right mass repairs the inertia |
+| CX-127 | §14.5 | GATE-SKEL-04 | M1 | — | A declared inertia that passes pseudo-inertia positivity is physically possible for its part |
+| CX-128 | §14.6 | GATE-SKEL-06, GATE-SKEL-09 | M1 | — | A contract that carries peak demands can exclude a design (add the peaks and compare with the limit) |
+| CX-129 | §14.6 | KILL-SKEL-PORT | M1 | — | A limb's port inertia is positive definite, so it can be inverted at the port and can stand for a limb in contact |
+| CX-130 | §14.6 | GATE-SKEL-06 | M1 | — | Swapping one leaf module leaves the robot's verdicts and rollouts valid |
+| CX-131 | §14.10 | GATE-SKEL-04 | M1 | — | A connection-curvature (bracket) test decides whether a wheel layout can produce the required motions |
+| CX-132 | §14.11 | GATE-SKEL-04, KILL-SKEL-ALIAS | M1 | — | A full-rank local information matrix means the sensors can tell the admitted worlds apart |
+| CX-133 | §14.14 | GATE-SKEL-04, GATE-MARROW-03 | M1 | — | A symmetry the designer declares can be used by consumers |
+| CX-134 | §14.15 | GATE-SKEL-03 | M1 | — | A wheel edit can be judged by one of its two effects at a threshold |
+| CX-135 | §15.9 | GATE-SINEW-08 | M1 | — | One efficiency multiplier describes a gear in all four quadrants |
+| CX-136 | §15.7 | GATE-SINEW-05 | M1 | — | Copper resistance can be held constant in the thermal check |
+| CX-137 | §15.7 | GATE-SINEW-05 | M1 | — | Under torque holding the runaway threshold can be estimated from the slope of the loss curve at T_0, and the continuous rating leaves margin below it |
+| CX-138 | §15.7 | — | M1 | — | Episodes that start at ambient temperature test the thermal limits of a design |
+| CX-139 | §15.8 | GATE-SINEW-06 | M1 | — | A torque-speed envelope without the voltage ellipse is good enough above base speed |
+| CX-140 | §15.9 | GATE-SINEW-08 | M1 | — | Reflected rotor inertia is diagonal in joint space |
+| CX-141 | §15.10 | GATE-SINEW-07 | M1 | — | A bus under load can always deliver the commanded power at a lower voltage (or: bus feasibility is a current limit) |
+| CX-142 | §15.11 | GATE-SINEW-02 | M1 | — | Losses that flow into thermal nodes are also listed as energy that left the system |
+| CX-143 | §15.12 | GATE-SINEW-01 | M1 | — | Agreement between the referee and the fast tiers is evidence that the actuator card is right |
 | CX-144 | §16.5 | GATE-KIN-04, GATE-GAUNT-03, GATE-GAUNT-06 | M1 | — | A rejected step may redraw its random inputs |
 | CX-145 | §16.5 | GATE-KIN-04 | M1 | — | Simultaneous events can be solved one at a time, with constraints imposed afterwards |
 | CX-146 | §16.6 | GATE-KIN-05, GATE-PHYLUM-02 | M2 | — | A reduction over a padded axis may group its terms by the buffer's capacity |
@@ -187,6 +206,24 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-213 | §20.16 | GATE-SENS-13 | M3 | — | A boundary may be tested with a non-strict comparison |
 | CX-214 | §20.16 | GATE-SENS-13 | M3 | — | A verdict survives a small widening of the hypothesis set |
 | CX-215 | §20.17 | GATE-SENS-03 | M1 | — | A noise generator may hand out draws in call order |
+| CX-216 | §21.5 | GATE-SPARK-08 | M2 | — | A strict inequality can be decided by a bare f32 comparison |
+| CX-217 | §21.8 | GATE-SPARK-09 | M2 | — | A kernel belongs on the GPU because it is a kernel |
+| CX-218 | §21.5 | — | M2 | — | Strides can be copied verbatim between array libraries |
+| CX-219 | §21.6 | GATE-SPARK-00 | M2 | — | A mask can be applied as an arithmetic blend m*a + (1 - m)*b |
+| CX-220 | §21.6 | GATE-SPARK-01 | M2 | — | A double-float accumulator works on any compiler |
+| CX-221 | §21.6 | GATE-SPARK-00 | M2 | — | A persistent launch with a grid-wide barrier is a safe way to step a whole stretch |
+| CX-222 | §21.11 | KILL-BUCKET | M2 | — | Padding a mixed batch to its largest member costs little |
+| CX-223 | §21.17 | KILL-FLEET | M2 | — | Adding the second machine's GPU to training gives fleet speedup |
+| CX-224 | §21.18 | KILL-SPECIALIZE, GATE-SPARK-14 | M2 | — | Per-design specialized kernels should be the default path |
+| CX-225 | §21.14 | GATE-SPARK-18 | M2 | — | Factor the contact Hessian in half precision on tensor cores and refine in single precision |
+| CX-226 | §21.20 | GATE-SPARK-10, GATE-SPARK-11 | M2 | — | Copy-on-write forks of device world state save copying |
+| CX-227 | §21.20 | GATE-SPARK-10 | M2 | — | Brick directories need minimal perfect hashing or succinct structures |
+| CX-228 | §21.20 | GATE-SPARK-23 | M2 | — | A mergeable quantile sketch gives a statistic that does not depend on arrival |
+| CX-229 | §21.20 | GATE-SPARK-12 | M2 | — | On unified memory the CPU can read live GPU state with zero copy |
+| CX-230 | §21.20 | GATE-SPARK-15 | M2 | — | Unordered floating-point scatter is acceptable if 99.9% of windows replay bitwise |
+| CX-231 | §21.20 | GATE-SPARK-17 | M2 | — | Tensor-core products for a 256-wide policy speed training |
+| CX-232 | §21.20 | GATE-SPARK-12 | M2 | — | Per-world adaptive time tiles between interactions save work |
+| CX-233 | §21.20 | GATE-REFLEX-06 | M3 | — | Full-physics sampling control can be the default evaluator |
 | CX-234 | §22.3 | GATE-REFLEX-03 | M1 | — | Score an estimator after fitting a scale |
 | CX-235 | §22.6 | GATE-REFLEX-05 | M3 | — | Report "no solution" when the cone solver fails to converge |
 | CX-236 | §22.10 | GATE-REFLEX-08 | M4 | — | Take the lower rows of a space-frame screw Jacobian as the tool-point Jacobian |
@@ -241,6 +278,23 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-285 | §25.22 | GATE-AUGUR-14 | M4 | — | Run the speed test, then interpret it |
 | CX-286 | §25.22 | GATE-AUGUR-33 | M3 | — | Repeated reads of a sensor always add information |
 | CX-287 | §25.22 | GATE-AUGUR-08 | M3 | — | A memo keyed by a semantic receipt beats a dependency graph, or may omit an input |
+| CX-302 | §28.4 | GATE-ATEL-02 | M1 | — | Support polygon plus total actuator capacity is a stance screen (analysis A-08) |
+| CX-303 | §28.4 | GATE-ATEL-05, GATE-ATEL-09 | M1 | — | Add peak currents on a shared bus (A-23) |
+| CX-304 | §28.4 | GATE-ATEL-02 | M1 | — | Connection curvature tests for a misaligned mecanum roller (A-09) |
+| CX-305 | §28.4 | GATE-ATEL-02 | M1 | — | The mechanical symmetry group is the policy's symmetry (A-03) |
+| CX-306 | §28.4 | GATE-ATEL-05 | M1 | — | A quasi-static energy exclusion needs no approach energy (A-20) |
+| CX-307 | §28.4 | GATE-ATEL-05 | M1 | — | Per-reading accuracy is the value of sensor redundancy (A-17) |
+| CX-308 | §28.4 | GATE-ATEL-05 | M1 | — | An instantaneous-current model of the drive loop is adequate (A-22) |
+| CX-309 | §28.4 | GATE-ATEL-05 | M1 | — | Identify friction from a convenient run (A-25) |
+| CX-310 | §28.4 | GATE-ATEL-05 | M1 | — | A late observation with the right content serves the decision (A-21) |
+| CX-311 | §28.6 | GATE-ATEL-06 | M1 | — | Key paired seeds by (world, epoch) |
+| CX-312 | §28.6 | GATE-ATEL-06 | M1 | — | Pair exogenous draws by event order |
+| CX-313 | §28.7 | GATE-ATEL-04 | M1 | — | Binary search finds the first edit that changed the outcome |
+| CX-314 | §28.10 | GATE-ATEL-11 | M1 | — | Enlarging the hypothesis support slightly leaves inclusions valid |
+| CX-315 | §28.10 | GATE-ATEL-11, GATE-ATEL-12 | M1 | — | A memo key may omit delivery time |
+| CX-316 | §28.10 | GATE-ATEL-11 | M1 | — | An optimum survives any change that keeps it feasible |
+| CX-317 | §28.13 | GATE-ATEL-15, GATE-AUGUR-11 | M1 | — | An in-class-perfect probe is safe to act on |
+| CX-318 | §28.16 | GATE-ATEL-07, GATE-ATEL-09 | M1 | — | Rank agreement near the top can be assumed |
 | CX-319 | §29.8 | GATE-CHRON-07 | M2 | — | A mergeable quantile sketch is fine on the evidence path |
 | CX-320 | §29.11 | GATE-CHRON-06 | M2 | — | Bisect on the pointwise predicate 'the states differ at tick t' |
 | CX-321 | §29.10 | GATE-CHRON-05 | M2 | — | Graft a warm start across a design edit in a fork |
@@ -488,5 +542,14 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-589 | §29.9 | GATE-CHRON-03 | M1 | — | Net bus energy is enough |
 | CX-590 | §29.10 | GATE-CHRON-08 | M2 | — | A numerical fault can be counted as a failed episode, or dropped |
 | CX-591 | §29.16 | GATE-CHRON-12 | M2 | — | Write the verdict, then pin its evidence |
+| CX-592 | §14.16 | GATE-SKEL-09 | M1 | — | A capability-screen result holds for any stance |
+| CX-593 | §14.17 | GATE-SKEL-11 | M1 | — | Two inertias about their own centres can be added when a welded link is merged into its parent |
+| CX-594 | §14.17 | GATE-SKEL-11 | M1 | — | A model that omits small welded parts is the same robot |
+| CX-595 | §15.15 | GATE-SINEW-10 | M1 | — | The feasible joint torques are the box of per-joint limits |
+| CX-596 | §15.15 | GATE-SINEW-10 | M1 | — | A shared rotor's inertia reflects diagonally |
+| CX-597 | §15.15 | GATE-SINEW-10 | M1 | — | A power balance detects a reversed gear |
+| CX-598 | §15.15 | GATE-SINEW-10 | M1 | — | A linkage transmission can be modelled by a constant ratio |
+| CX-599 | §28.25 | GATE-ATEL-17 | M1 | — | A saturating law extrapolates any controller-budget curve |
+| CX-600 | §28.26 | GATE-ATEL-19 | M1 | — | Report reuse as one number, or from a cold run |
 
-Summary: 483 counterexamples.
+Summary: 546 counterexamples.

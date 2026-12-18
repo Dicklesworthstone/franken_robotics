@@ -446,7 +446,7 @@ fn cx_350_case_data() {
 }
 
 #[test]
-fn tether_packet_payload_budget() {
+fn cx575_packet_payload_budget() {
     let binary_bytes: u64 = 6_200_000;
     let cap_bytes: u64 = 8 * 1024 * 1024;
     assert_eq!(cap_bytes, 8_388_608);
@@ -465,7 +465,7 @@ fn tether_packet_payload_budget() {
 }
 
 #[test]
-fn tether_derived_budget_copy_sum() {
+fn cx576_derived_budget_copy_sum() {
     let parent_grant: u64 = 600;
     let children_count: u64 = 3;
     let undebited_spendable = parent_grant + children_count * parent_grant;

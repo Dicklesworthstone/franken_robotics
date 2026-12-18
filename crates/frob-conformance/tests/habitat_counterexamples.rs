@@ -363,7 +363,7 @@ fn cx198_arithmetic() {
 }
 
 #[test]
-fn cxh_a_sphere() {
+fn cx578_late_sphere() {
     let sx = 2.0_f64;
     let sy = 0.5_f64;
     let sz = 1.0_f64;
@@ -390,7 +390,7 @@ fn cxh_a_sphere() {
 }
 
 #[test]
-fn cxh_b_planes() {
+fn cx579_late_planes() {
     // Foreground plane at 2 m in scale 1/2 -> ||A^-1 d|| = 2 -> s_L = 4.
     let s_w_fg = 2.0_f64;
     let inv_norm_fg = 2.0_f64;
@@ -417,7 +417,7 @@ fn cxh_b_planes() {
 }
 
 #[test]
-fn cxh_c_bound() {
+fn cx580_late_bound() {
     let a = 0.20_f64;
     let b = 0.01_f64;
     let cost = (1.0 - a) + b;

@@ -291,3 +291,36 @@ count = 6
 status = "filled"
 milestone = "M1"
 tags = ["chron-exchange-heat", "chron-task-energy", "chron-penalty-bounce", "chron-net-bus", "chron-numerical-failure", "chron-pin-after-verdict"]
+
+[[block]]
+registry = "cx"
+first = 592
+last = 594
+owner = "N14-CX"
+section = "§14.16, §14.17"
+count = 3
+status = "filled"
+milestone = "M1"
+tags = ["stance-set-in-query", "fold-offset-term", "reduced-model-mass"]
+
+[[block]]
+registry = "cx"
+first = 595
+last = 598
+owner = "N15-CX"
+section = "§15.15"
+count = 4
+status = "filled"
+milestone = "M1"
+tags = ["coupled-torque-box", "shared-rotor-diagonal", "power-balance-sign-blind", "linkage-constant-ratio"]
+
+[[block]]
+registry = "cx"
+first = 599
+last = 600
+owner = "N28-CX"
+section = "§28.25, §28.26"
+count = 2
+status = "filled"
+milestone = "M1"
+tags = ["CX-28L-1", "CX-28L-2"]

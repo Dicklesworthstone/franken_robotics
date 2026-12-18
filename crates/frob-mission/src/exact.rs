@@ -154,9 +154,19 @@ pub enum KrawczykVerdict {
 /// derivative enclosure `df_box` over `x`, and preconditioner `y = 1 / df_mid`.
 #[must_use]
 pub fn krawczyk_step_1d(x: Interval, f_mid: f64, df_box: Interval) -> KrawczykVerdict {
+    if !x.lo.is_finite()
+        || !x.hi.is_finite()
+        || x.lo > x.hi
+        || !f_mid.is_finite()
+        || !df_box.lo.is_finite()
+        || !df_box.hi.is_finite()
+        || df_box.lo > df_box.hi
+    {
+        return KrawczykVerdict::RefinedNotCertified { refined: x };
+    }
     let mid = x.midpoint();
     let df_mid = df_box.midpoint();
-    if df_mid.abs() < 1e-15 {
+    if !mid.is_finite() || !df_mid.is_finite() || df_mid.abs() < 1e-15 {
         return KrawczykVerdict::RefinedNotCertified { refined: x };
     }
     let y = 1.0 / df_mid;
@@ -173,6 +183,10 @@ pub fn krawczyk_step_1d(x: Interval, f_mid: f64, df_box: Interval) -> KrawczykVe
         lo: k_center - k_rad,
         hi: k_center + k_rad,
     };
+    if !k_center.is_finite() || !k_rad.is_finite() || !k_box.lo.is_finite() || !k_box.hi.is_finite()
+    {
+        return KrawczykVerdict::RefinedNotCertified { refined: x };
+    }
 
     if k_box.hi < x.lo || k_box.lo > x.hi {
         return KrawczykVerdict::NoRootCertified;
@@ -360,7 +374,8 @@ pub fn search_exact_farkas_1d(
         let ai = a_col[i];
         if ai.numer() > 0 {
             // x <= b_i / a_i
-            if let Ok(inv_ai) = Ratio::new(i128::try_from(ai.denom()).unwrap_or(1), ai.numer())
+            if let Ok(den_i) = i128::try_from(ai.denom())
+                && let Ok(inv_ai) = Ratio::new(den_i, ai.numer())
                 && let Some(ub) = rat_mul(b[i], inv_ai)
             {
                 upper_bound = Some(match upper_bound {
@@ -370,7 +385,8 @@ pub fn search_exact_farkas_1d(
             }
         } else if ai.numer() < 0 {
             // x >= b_i / a_i
-            if let Ok(inv_ai) = Ratio::new(i128::try_from(ai.denom()).unwrap_or(1), ai.numer())
+            if let Ok(den_i) = i128::try_from(ai.denom())
+                && let Ok(inv_ai) = Ratio::new(den_i, ai.numer())
                 && let Some(lb) = rat_mul(b[i], inv_ai)
             {
                 lower_bound = Some(match lower_bound {
@@ -388,11 +404,10 @@ pub fn search_exact_farkas_1d(
                     };
                 }
                 let mut y = vec![Ratio::from_int(0); m];
-                let neg_aj = Ratio::new(
-                    -a_col[j].numer(),
-                    i128::try_from(a_col[j].denom()).unwrap_or(1),
-                );
-                if let Ok(yi) = neg_aj {
+                if let Some(neg_num) = a_col[j].numer().checked_neg()
+                    && let Ok(den_j) = i128::try_from(a_col[j].denom())
+                    && let Ok(yi) = Ratio::new(neg_num, den_j)
+                {
                     y[i] = yi;
                     y[j] = a_col[i];
                     if let Some(w) = verify_exact_farkas_witness(&a_rows, b, &y) {
@@ -403,7 +418,8 @@ pub fn search_exact_farkas_1d(
         }
     }
 
-    // 3. Otherwise feasible: emit exact midpoint/endpoint primal witness
+    // 3. Otherwise emit primal witness ONLY if mechanically verified against every constraint
+    //    in exact Ratio arithmetic (prevents false Feasible under i128 overflow).
     let witness_x = match (lower_bound, upper_bound) {
         (Some(lb), Some(ub)) if lb <= ub => rat_add(lb, ub)
             .and_then(|s| rat_mul(s, Ratio::new(1, 2).ok()?))
@@ -413,5 +429,13 @@ pub fn search_exact_farkas_1d(
         (None, None) => Ratio::from_int(0),
         _ => return FarkasSearchOutcome::UnknownBudgetExhausted { evaluations: evals },
     };
+    for (&ai, &bi) in a_col.iter().zip(b.iter()) {
+        let Some(lhs) = rat_mul(ai, witness_x) else {
+            return FarkasSearchOutcome::UnknownBudgetExhausted { evaluations: evals };
+        };
+        if lhs > bi {
+            return FarkasSearchOutcome::UnknownBudgetExhausted { evaluations: evals };
+        }
+    }
     FarkasSearchOutcome::Feasible(vec![witness_x])
 }

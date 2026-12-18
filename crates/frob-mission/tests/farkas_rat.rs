@@ -91,3 +91,27 @@ fn exact_farkas_refutes_under_torqued_cart_synthesizes_feasible_cart_and_rejects
         other => panic!("expected Feasible, got {other:?}"),
     }
 }
+
+#[test]
+fn farkas_never_emits_false_feasible_on_i128_overflow_and_krawczyk_guards_non_finite() {
+    // Infeasible system whose exact cross-products overflow i128:
+    //   a0 * x <= 1      (so x <= 1 / a0)
+    //  -a1 * x <= -2     (so x >= 2 / a1)
+    // Choose a0 = a1 = 2^70 so a0 * a1 = 2^140 > i128::MAX; system is infeasible (2/a > 1/a),
+    // yet Farkas dual verification overflows i128. Must return UnknownBudgetExhausted, NEVER Feasible!
+    let huge = 1_i128 << 70;
+    let a = [Ratio::from_int(huge), Ratio::from_int(-huge)];
+    let b = [Ratio::from_int(1), Ratio::from_int(-2)];
+    assert!(matches!(
+        search_exact_farkas_1d(&a, &b, 64),
+        FarkasSearchOutcome::UnknownBudgetExhausted { .. }
+    ));
+
+    // Krawczyk must not fabricate UniqueRootCertified or NoRootCertified on non-finite f_mid.
+    let box_ok = Interval::new(0.0, 1.0).expect("box");
+    let df_ok = Interval::new(1.0, 2.0).expect("df");
+    assert!(matches!(
+        krawczyk_step_1d(box_ok, f64::NAN, df_ok),
+        KrawczykVerdict::RefinedNotCertified { .. }
+    ));
+}

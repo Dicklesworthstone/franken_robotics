@@ -1,0 +1,21 @@
+# synthetic
+# Negative-control fixture for NC-0414 (GATE-SPARK-00, N21c-30, RCB-05B / RCB-T04):
+# Shared-dialect prelude with floating-point contraction enabled on K-cay-step
+# diverges from the strict non-contracted CPU reference and fails GATE-SPARK-00.
+
+schema = "frob.spark.control/1"
+control_id = "NC-0414"
+seed_row = "GATE-SPARK-00"
+target = "N21c-30:spark-00-prelude-contraction-on"
+kernel = "K-cay-step"
+prelude_flag = "fp_contract_on"
+expected_contraction_guard_off = true
+expected_cpu_ref_ulp_limit = 0
+
+# Contraction-sensitive detector probe: (1 + 2^-12)^2 - (1 + 2^-11)
+# Under strict IEEE-754 non-contracted f32 arithmetic: 0.0 (0x00000000).
+# Under fused multiply-add contraction (NC-0414 / NC-0415): 2^-24 (0x33800000).
+probe_a_bits = "0x3f800800"
+probe_b_bits = "0x3f801000"
+expected_strict_bits = "0x00000000"
+planted_contracted_bits = "0x33800000"

@@ -107,6 +107,13 @@ e2e_cmd --name "verify_s36_7_disclosure" -- \
 e2e_assert_eq "s36_7_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "s36_7_ok" "/ok" "true"
 
+e2e_step "stage2b_gymnasium_env_parity" "Run bindings/frob-gymnasium deterministic Gymnasium parity & replay-teleport suite"
+e2e_assert_file "gymnasium_env_ref" "${E2E_REPO_ROOT}/bindings/frob-gymnasium/frob_gymnasium_ref.py"
+e2e_assert_file "gymnasium_env_parity_test" "${E2E_REPO_ROOT}/bindings/frob-gymnasium/tests/test_env_parity.py"
+e2e_cmd --name "python_gymnasium_parity" -- \
+  python3 -B "${E2E_REPO_ROOT}/bindings/frob-gymnasium/tests/test_env_parity.py" -v
+e2e_assert_eq "gymnasium_parity_exit" "${E2E_LAST_EXIT}" "0"
+
 if [ "${FAST_OFFLINE}" = "0" ]; then
   frob_disk_preflight "${E2E_WORK_DIR}" "1"
   MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"

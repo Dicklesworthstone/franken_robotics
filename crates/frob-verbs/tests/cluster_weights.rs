@@ -106,10 +106,69 @@ fn rows_present_exact_nine() {
     }
 }
 
+fn expected_weights_chapter_codes(verb: &str) -> &'static [u16] {
+    match verb {
+        "weights.inspect" | "weights.diff" | "weights.xray" => &[503, 816, 832],
+        "weights.dormant" => &[503, 507, 816, 832],
+        "weights.patch" => &[503, 504, 505, 507, 508, 509, 510, 816, 832],
+        "weights.compose" => &[503, 504, 505, 506, 816, 832],
+        "weights.bisect" => &[503, 506, 816, 832],
+        "weights.eval" => &[503, 505, 816, 832],
+        "weights.promote" => &[503, 505, 506, 816, 832],
+        other => panic!("unexpected weights verb `{other}`"),
+    }
+}
+
+fn expected_weights_all_codes(verb: &str, kind: Kind) -> BTreeSet<u16> {
+    let mut expected: BTreeSet<u16> = expected_weights_chapter_codes(verb)
+        .iter()
+        .copied()
+        .collect();
+    let kind_codes: &[u16] = match kind {
+        Kind::Read => &[720, 723, 724, 802],
+        Kind::Run => &[701, 702, 703, 704, 720, 723, 724, 761, 802, 803, 805, 808],
+        Kind::Mutate => &[720, 723, 724, 725, 802, 803, 804, 805],
+        Kind::Admin => &[720, 723, 724, 802],
+    };
+    expected.extend(kind_codes);
+    expected
+}
+
+fn verify_weights_row_refusals(
+    verb: &str,
+    kind: Kind,
+    chapter_codes: &BTreeSet<u16>,
+    derived_codes: &BTreeSet<u16>,
+) -> Result<(), String> {
+    let want_chapter: BTreeSet<u16> = expected_weights_chapter_codes(verb)
+        .iter()
+        .copied()
+        .collect();
+    if chapter_codes != &want_chapter {
+        return Err(format!(
+            "{verb}: chapter refusals {chapter_codes:?} != expected {want_chapter:?}"
+        ));
+    }
+    let want_all = expected_weights_all_codes(verb, kind);
+    if derived_codes != &want_all {
+        return Err(format!(
+            "{verb}: derived all_refusals {derived_codes:?} != expected {want_all:?}"
+        ));
+    }
+    if derived_codes.contains(&443) {
+        return Err(format!(
+            "{verb}: must never list sensor refusal FROB-REF-443"
+        ));
+    }
+    Ok(())
+}
+
 #[test]
 fn refusal_lists_match_nwsp_ref_and_kind_rules() {
     let registry = embedded_registry().unwrap();
+    let mut rows_checked = 0usize;
     for row in weights_rows() {
+        rows_checked += 1;
         for (kind, id) in [("in", row.input_schema), ("out", row.output_schema)] {
             assert_eq!(id.as_str(), format!("frob.{}.{kind}/1", row.name));
             let doc = Tree::parse(lookup_schema(id.as_str()).unwrap().as_bytes()).unwrap();
@@ -122,25 +181,87 @@ fn refusal_lists_match_nwsp_ref_and_kind_rules() {
         let raw = lookup_schema(row.input_schema.as_str()).unwrap();
         let codes = row.all_refusals_with(raw, registry);
         assert!(
-            codes.iter().any(|c| c.code == 503),
-            "{} missing 503",
-            row.name
-        );
-        assert!(
-            codes.iter().any(|c| c.code == 816),
-            "{} missing 816",
-            row.name
-        );
-        assert!(
-            !codes.iter().any(|c| c.code == 443),
-            "{} must never list sensor refusal FROB-REF-443",
-            row.name
-        );
-        assert!(
             codes
                 .iter()
-                .all(|c| c.typed().and_then(|code| registry.row(code)).is_some())
+                .all(|c| c.typed().and_then(|code| registry.row(code)).is_some()),
+            "{} lists a refusal absent from registries/refusals.toml",
+            row.name
         );
+
+        let chapter_set: BTreeSet<u16> = row.refusals.iter().map(|c| c.number()).collect();
+        let derived_set: BTreeSet<u16> = codes.iter().map(|c| c.code).collect();
+        verify_weights_row_refusals(row.name, row.kind, &chapter_set, &derived_set)
+            .unwrap_or_else(|err| panic!("{err}"));
+
+        // Isolated negative plant 1 (CopperOriole review): dropping FROB-REF-832 must fail.
+        let mut drop_832_chapter = chapter_set.clone();
+        let mut drop_832_derived = derived_set.clone();
+        drop_832_chapter.remove(&832);
+        drop_832_derived.remove(&832);
+        assert!(
+            verify_weights_row_refusals(row.name, row.kind, &drop_832_chapter, &drop_832_derived)
+                .is_err(),
+            "{}: isolated plant dropping FROB-REF-832 must fail",
+            row.name
+        );
+    }
+    assert_eq!(rows_checked, 9);
+
+    // Isolated negative plant 2 (CopperOriole review): dropping a verb-specific code must fail.
+    for (verb, drop_code) in [("weights.dormant", 507u16), ("weights.patch", 509u16)] {
+        let row = weights_rows()
+            .find(|r| r.name == verb)
+            .expect("weights row present");
+        let raw = lookup_schema(row.input_schema.as_str()).unwrap();
+        let mut chapter_set: BTreeSet<u16> = row.refusals.iter().map(|c| c.number()).collect();
+        let mut derived_set: BTreeSet<u16> = row
+            .all_refusals_with(raw, registry)
+            .into_iter()
+            .map(|c| c.code)
+            .collect();
+        chapter_set.remove(&drop_code);
+        derived_set.remove(&drop_code);
+        assert!(
+            verify_weights_row_refusals(row.name, row.kind, &chapter_set, &derived_set).is_err(),
+            "{verb}: isolated plant dropping verb-specific code {drop_code} must fail"
+        );
+    }
+}
+
+#[test]
+fn examples_parse_against_generated_cli() {
+    use frob_verbs::registry::parse_arguments;
+
+    for row in weights_rows() {
+        let raw = lookup_schema(row.input_schema.as_str()).unwrap();
+        let schema_doc = Tree::parse(raw.as_bytes()).unwrap();
+        let common = row.common_properties();
+        assert!(
+            !row.examples.is_empty(),
+            "{} must have at least one example",
+            row.name
+        );
+        for example in row.examples {
+            let tokens: Vec<String> = example
+                .split_whitespace()
+                .filter(|t| *t != "--json")
+                .map(str::to_owned)
+                .collect();
+            let cli_path = row.cli_path();
+            assert_eq!(tokens[0], "frob");
+            assert_eq!(
+                tokens[1..1 + cli_path.len()]
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                cli_path
+            );
+            let parsed = parse_arguments(&schema_doc, &common, &tokens[1 + cli_path.len()..])
+                .unwrap_or_else(|e| {
+                    panic!("{} example `{example}` failed CLI parse: {e:?}", row.name)
+                });
+            assert!(parsed.as_object().is_some());
+        }
     }
 }
 

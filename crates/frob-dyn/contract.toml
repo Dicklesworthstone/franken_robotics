@@ -1,0 +1,26 @@
+# Machine-readable crate contract for frob-dyn (RCB-07B, N34-08).
+
+[crate]
+name = "frob-dyn"
+layer = 3
+rank = 3
+plane = "compute"
+determinism = "D1"
+evidence = "Tested"
+gates = []
+refusals = []
+
+[budgets]
+wall_ms = 50
+memory_mib = 128
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]
+
+[api.float_ok]
+"aba" = "Planar spatial-vector O(n) Featherstone ABA link inertia, joint coordinates, accelerations, and energies in SI units (RCB-07B)."
+"noether" = "Discrete Noether work-energy balance ledger (dT, dV, W_act, D_fric, D_impact, relative residual) in Joules (RCB-07B)."
+"step" = "Referee symplectic/RK4 integration step and Astra §4.4 Threshold Cart climb-geometry physics in SI units (RCB-07B)."

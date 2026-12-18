@@ -1,0 +1,150 @@
+#![forbid(unsafe_code)]
+
+//! Owned integration tests for `frob-dyn` O(n) Featherstone ABA, Discrete Noether work-energy
+//! conservation (< 1e-9), and Astra §4.4 Threshold Cart climb trade-off (`RCB-07B`, `RCB-07`).
+
+use frob_dyn::{
+    PlanarLink, SerialRevoluteChain, aba_forward_dynamics, evaluate_threshold_cart_climb,
+    integrate_chain_rk4_noether,
+};
+
+#[test]
+fn featherstone_aba_matches_exact_analytical_single_and_double_pendulum_to_1e12() {
+    let g = 9.80665;
+    // 1. Single pendulum exact formula: (I + m*c^2) * qdd = tau - b*qd - m*g*c*cos(q)
+    let link1 = PlanarLink {
+        mass_kg: 2.3,
+        inertia_com: 0.14,
+        length_m: 0.7,
+        com_x_m: 0.35,
+        damping_nms: 0.12,
+    };
+    let chain1 = SerialRevoluteChain {
+        links: vec![link1],
+        gravity_mps2: g,
+    };
+    let q1 = 0.42;
+    let qd1 = -1.15;
+    let tau1 = 3.7;
+    let qdd1 = aba_forward_dynamics(&chain1, &[q1], &[qd1], &[tau1]).expect("1-link ABA");
+    let expected1 = (tau1 - link1.damping_nms * qd1 - link1.mass_kg * g * link1.com_x_m * q1.cos())
+        / (link1.inertia_com + link1.mass_kg * link1.com_x_m * link1.com_x_m);
+    assert!((qdd1[0] - expected1).abs() < 1e-12);
+
+    // 2. Two-link double pendulum exact Euler-Lagrange oracle
+    let l1 = PlanarLink {
+        mass_kg: 1.5,
+        inertia_com: 0.08,
+        length_m: 0.6,
+        com_x_m: 0.3,
+        damping_nms: 0.0,
+    };
+    let l2 = PlanarLink {
+        mass_kg: 1.1,
+        inertia_com: 0.05,
+        length_m: 0.5,
+        com_x_m: 0.25,
+        damping_nms: 0.0,
+    };
+    let chain2 = SerialRevoluteChain {
+        links: vec![l1, l2],
+        gravity_mps2: g,
+    };
+    let q = [0.35, -0.70];
+    let qd = [0.85, -1.25];
+    let tau = [2.1, -0.6];
+    let qdd_aba = aba_forward_dynamics(&chain2, &q, &qd, &tau).expect("2-link ABA");
+
+    // Exact 2x2 Lagrangian mass matrix M(q), Coriolis/centrifugal C(q,qd), gravity G(q)
+    let c2 = q[1].cos();
+    let s2 = q[1].sin();
+    let m11 = l1.inertia_com
+        + l1.mass_kg * l1.com_x_m * l1.com_x_m
+        + l2.inertia_com
+        + l2.mass_kg
+            * (l1.length_m * l1.length_m
+                + l2.com_x_m * l2.com_x_m
+                + 2.0 * l1.length_m * l2.com_x_m * c2);
+    let m12 =
+        l2.inertia_com + l2.mass_kg * (l2.com_x_m * l2.com_x_m + l1.length_m * l2.com_x_m * c2);
+    let m22 = l2.inertia_com + l2.mass_kg * l2.com_x_m * l2.com_x_m;
+    let h = l2.mass_kg * l1.length_m * l2.com_x_m * s2;
+    let cor1 = -h * (2.0 * qd[0] * qd[1] + qd[1] * qd[1]);
+    let cor2 = h * qd[0] * qd[0];
+    let grav1 = (l1.mass_kg * l1.com_x_m + l2.mass_kg * l1.length_m) * g * q[0].cos()
+        + l2.mass_kg * l2.com_x_m * g * (q[0] + q[1]).cos();
+    let grav2 = l2.mass_kg * l2.com_x_m * g * (q[0] + q[1]).cos();
+
+    let rhs1 = tau[0] - cor1 - grav1;
+    let rhs2 = tau[1] - cor2 - grav2;
+    let det = m11 * m22 - m12 * m12;
+    let qdd1_ref = (m22 * rhs1 - m12 * rhs2) / det;
+    let qdd2_ref = (-m12 * rhs1 + m11 * rhs2) / det;
+
+    assert!(
+        (qdd_aba[0] - qdd1_ref).abs() < 1e-12,
+        "qdd0 {} vs {}",
+        qdd_aba[0],
+        qdd1_ref
+    );
+    assert!(
+        (qdd_aba[1] - qdd2_ref).abs() < 1e-12,
+        "qdd1 {} vs {}",
+        qdd_aba[1],
+        qdd2_ref
+    );
+}
+
+#[test]
+fn discrete_noether_work_energy_closes_under_1e9_and_threshold_cart_either_design_can_lose() {
+    let chain = SerialRevoluteChain {
+        links: vec![
+            PlanarLink {
+                mass_kg: 1.4,
+                inertia_com: 0.06,
+                length_m: 0.5,
+                com_x_m: 0.25,
+                damping_nms: 0.15,
+            },
+            PlanarLink {
+                mass_kg: 0.9,
+                inertia_com: 0.04,
+                length_m: 0.4,
+                com_x_m: 0.2,
+                damping_nms: 0.10,
+            },
+        ],
+        gravity_mps2: 9.80665,
+    };
+    let mut q = [0.2, -0.4];
+    let mut qd = [0.5, -0.3];
+    let tau = [1.2, -0.4];
+    for _ in 0..50 {
+        let (qn, qdn, ledger) =
+            integrate_chain_rk4_noether(&chain, &q, &qd, &tau, 0.001).expect("RK4 step");
+        assert!(
+            ledger.relative_residual < 1e-9,
+            "Noether relative residual {:e} >= 1e-9",
+            ledger.relative_residual
+        );
+        q = [qn[0], qn[1]];
+        qd = [qdn[0], qdn[1]];
+    }
+
+    // Astra §4.4 Threshold Cart: 2.4 N*m front axle (2 * 1.2 N*m/shaft) at 12 mm lip
+    let c60_hi_mu = evaluate_threshold_cart_climb(0.060, 0.012, 2.4, 50.0, 0.85);
+    let c75_hi_mu = evaluate_threshold_cart_climb(0.075, 0.012, 2.4, 50.0, 0.85);
+    assert!((c60_hi_mu.tread_push_n - 40.0).abs() < 1e-9);
+    assert!((c60_hi_mu.lever_arm_m - 0.036).abs() < 1e-6);
+    assert!((c60_hi_mu.push_over_load_ratio - 0.750).abs() < 1e-6);
+    assert!((c75_hi_mu.tread_push_n - 32.0).abs() < 1e-9);
+    assert!((c75_hi_mu.lever_arm_m - 0.040694).abs() < 1e-5);
+    assert!((c75_hi_mu.push_over_load_ratio - 0.646).abs() < 1e-3);
+    // High grip, 50 N load: 60mm climbs (37.5 <= 40 N), 75mm stalls on torque (32.3 > 32 N)
+    assert!(c60_hi_mu.climbs && !c75_hi_mu.climbs);
+
+    // Lower grip (mu=0.70), 45 N load: 60mm slips (0.750 > 0.70), 75mm climbs (0.646 <= 0.70, 29.1 <= 32 N)
+    let c60_lo_mu = evaluate_threshold_cart_climb(0.060, 0.012, 2.4, 45.0, 0.70);
+    let c75_lo_mu = evaluate_threshold_cart_climb(0.075, 0.012, 2.4, 45.0, 0.70);
+    assert!(!c60_lo_mu.climbs && c75_lo_mu.climbs);
+}

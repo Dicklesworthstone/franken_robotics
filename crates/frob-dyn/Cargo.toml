@@ -1,0 +1,26 @@
+[package]
+name = "frob-dyn"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Exact O(n) Featherstone Articulated-Body Algorithm (ABA), Discrete Noether work-energy auditor, and Threshold Cart referee stepping (RCB-07B, §16)."
+
+[package.metadata.frob]
+layer = 3
+rank = 3
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+frob-lie = { path = "../frob-lie" }
+frob-algebra = { path = "../frob-algebra" }
+frob-model = { path = "../frob-model" }
+frob-contact = { path = "../frob-contact" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

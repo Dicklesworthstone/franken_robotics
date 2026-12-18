@@ -697,11 +697,15 @@ fn stack_changed_receipt_legacy_catalog_nokey_cancel_and_race() {
             .unwrap()
             .unwrap();
         let mut tree = Tree::parse(&raw).unwrap();
-        if let Tree::Obj(ref mut map) = tree {
-            map.insert(
-                "model_id".to_owned(),
-                text("m:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
-            );
+        if let Tree::Obj(ref mut members) = tree {
+            if let Some((_, value)) = members.iter_mut().find(|(k, _)| k == "model_id") {
+                *value = text("m:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+            } else {
+                members.push((
+                    "model_id".to_owned(),
+                    text("m:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
+                ));
+            }
         }
         let rewritten = tree.to_canonical().unwrap();
         let mut txn = ledger.begin().unwrap();

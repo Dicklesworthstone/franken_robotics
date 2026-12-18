@@ -120,6 +120,7 @@ mod stack_guard {
     use crate::dispatch::ResolvedRequest;
     use crate::envelope::{Cost, Envelope, EvidenceBlock, JsonBody, Tree};
 
+    #[derive(Debug)]
     pub(super) enum EpisodeComparison {
         Reproduced,
         Mismatch(Tree),
@@ -236,7 +237,10 @@ mod stack_guard {
                 legacy_receipt,
             ));
         };
-        let raw_receipt = obj.get("receipt").and_then(Tree::as_str).or(legacy_receipt);
+        let raw_receipt = stack_val
+            .get("receipt")
+            .and_then(Tree::as_str)
+            .or(legacy_receipt);
         if obj.len() != 3 {
             return Err(legacy_stack_refusal(
                 current,
@@ -245,7 +249,7 @@ mod stack_guard {
                 raw_receipt,
             ));
         }
-        let Some(dev) = obj.get("dev").and_then(Tree::as_bool) else {
+        let Some(dev) = stack_val.get("dev").and_then(Tree::as_bool) else {
             return Err(legacy_stack_refusal(
                 current,
                 what,
@@ -253,7 +257,7 @@ mod stack_guard {
                 raw_receipt,
             ));
         };
-        let Some(receipt_str) = obj.get("receipt").and_then(Tree::as_str) else {
+        let Some(receipt_str) = stack_val.get("receipt").and_then(Tree::as_str) else {
             return Err(legacy_stack_refusal(
                 current,
                 what,
@@ -264,7 +268,7 @@ mod stack_guard {
         let receipt = StackReceiptHash::parse(receipt_str).map_err(|_| {
             legacy_stack_refusal(current, what, "malformed-receipt", Some(receipt_str))
         })?;
-        let Some(lock_str) = obj.get("lock").and_then(Tree::as_str) else {
+        let Some(lock_str) = stack_val.get("lock").and_then(Tree::as_str) else {
             return Err(legacy_stack_refusal(
                 current,
                 what,
@@ -1161,18 +1165,19 @@ mod stack_guard_tests {
             .last()
             .and_then(|c| c.get("state_digest"))
             .and_then(Tree::as_str)
-            .unwrap_or(DIGEST_1);
+            .unwrap_or(DIGEST_1)
+            .to_owned();
         obj([
             ("run", s(run_id)),
             ("trace", s(trace)),
-            ("final_state_digest", s(final_digest)),
+            ("final_state_digest", s(&final_digest)),
             ("chunks", Tree::Arr(chunks)),
             ("steps", n(512)),
             ("sim_seconds", Tree::Arr(vec![n(16), n(15)])),
             ("oracle_match", s("equal")),
             ("rollout_match", s("equal")),
             ("oracle_fd_digest", s(DIGEST_FD)),
-            ("oracle_rollout_digest", s(final_digest)),
+            ("oracle_rollout_digest", s(&final_digest)),
             ("oracle_pin", s("08e9195c")),
             (
                 "outcome",

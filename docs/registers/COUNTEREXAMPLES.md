@@ -154,6 +154,17 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-256 | §23.5 | GATE-CORTEX-10 | M2 | — | Take the minimum of raw margins in mixed units |
 | CX-257 | §23.16, §23.21 | GATE-CORTEX-01, GATE-CORTEX-14 | M2 | — | A learning gate passes when the pipeline runs |
 | CX-258 | §23.16 | GATE-CORTEX-04, GATE-CORTEX-15 | M2 | — | A ranking found under a pyramidal (box) friction cone is a ranking |
+| CX-259 | §24.5 | — | M1 | — | Compose raw requirement margins with a minimum |
+| CX-260 | §24.5 | — | M1 | — | Multiply stage pass rates to get the mission rate |
+| CX-261 | §24.8 | — | M1 | — | Report energy per completed trial only |
+| CX-262 | §24.10 | GATE-ARENA-04 | M1 | — | Integrate the current, then the wheel speed, explicitly |
+| CX-263 | §24.10 | GATE-ARENA-04 | M1 | — | A static screen can settle the sill question |
+| CX-264 | §24.10 | GATE-ARENA-04 | M1 | — | A comparison may leave rotor inertia and controller rate unpinned |
+| CX-265 | §24.11 | GATE-ARENA-05 | M1 | — | A fixed-n study can return any of its verdicts |
+| CX-266 | §24.12 | — | M1 | — | Look at a fixed-n test after every pair and stop when it rejects |
+| CX-267 | §24.13 | GATE-QUAL-01 | M1 | — | Resubmit candidates to the same held-out scenes until one passes |
+| CX-268 | §24.10 | GATE-ARENA-06 | M2 | — | More contact area means more traction |
+| CX-269 | §24.5 | — | M1 | — | Concatenate separately recorded stage episodes to show a mission |
 | CX-352 | §33.11 | — | M0 | — | A branch on abs(omega) <= 1e-12 rad/s separates straight from curved motion |
 | CX-353 | §33.12 | — | M0 | — | A stride tuple means the same thing in every array library |
 | CX-354 | §33.14 | — | M0 | — | A dimension vector is all the typing a quantity needs |
@@ -307,5 +318,13 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-519 | §22.25 | GATE-SHIELD-07 | M4 | — | A sampled damper is passive because the continuous one is |
 | CX-520 | §22.25 | GATE-SHIELD-07 | M4 | — | The work of a held command is the power at the tick times the period |
 | CX-521 | §22.25 | GATE-SHIELD-07 | M4 | — | The undelayed gain bound kappa < 2 also holds with one tick of actuation latency |
+| CX-522 | §24.19 | GATE-ARENA-10 | M1 | — | Rank contact geometries by scalar friction capacity sum mu_i * N_i |
+| CX-523 | §24.19 | GATE-ARENA-10 | M1 | — | The zero-yaw capacity of a sole on a friction boundary is the average of the two coefficients |
+| CX-524 | §24.20 | GATE-ARENA-11 | M1 | — | A requirement that says eventually in the goal means the robot arrives |
+| CX-525 | §24.23 | GATE-ARENA-15 | M1 | — | A requirement built from safety atoms is a mission |
+| CX-526 | §24.21 | GATE-ARENA-12 | M2 | — | A good item model makes importance sampling safe by itself |
+| CX-527 | §24.21 | — | M2 | — | Importance weights from two estimators may be multiplied |
+| CX-528 | §24.22 | GATE-ARENA-14 | M1 | — | Key a timed disturbance by control tick |
+| CX-529 | §24.22 | GATE-ARENA-14 | M1 | — | Key a disturbance by event order |
 
-Summary: 302 counterexamples.
+Summary: 321 counterexamples.

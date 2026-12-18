@@ -95,6 +95,17 @@ tags = ["reflex-lift-resid", "reflex-untimely", "reflex-intersample", "reflex-pr
 
 [[block]]
 registry = "cx"
+first = 522
+last = 529
+owner = "N24-CX"
+section = "§24.19 to §24.23"
+count = 8
+status = "filled"
+milestone = "M1"
+tags = ["ARENA-W1", "ARENA-W2", "ARENA-A1", "ARENA-A2", "ARENA-I1", "ARENA-I2", "ARENA-E1", "ARENA-E2"]
+
+[[block]]
+registry = "cx"
 owner = "N13-CX"
 section = "§13.11"
 count = 1

@@ -2407,6 +2407,208 @@ plant = [
 due = "M2"
 
 [[cx]]
+id = "CX-259"
+shortcut = "Compose raw requirement margins with a minimum"
+case = "Clearance 0.02 m and thermal margin 3 K: the raw minimum is 0.02 (clearance binds); in millimetres it is 3 (thermal binds). With scales 0.10 m and 10 K the margins are 0.2 and 0.3 in either system"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Unit-normalised predicates (C-30); the unit-scaling metamorphic relation of §38.7"
+rule_ids = ["C-30", "§24.5"]
+defined_in = "§24.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N24c-02:cx-259", target = "frob-spec::verdict::binding_atom_unit_invariant", defect = "Take minimum across raw requirement margins before dividing by unit scales", expect = "Clearance 0.02 m (20 mm) and thermal margin 3 K flip binding atom under unit rescaling instead of giving scaled margins 0.2 and 0.3", feature = "cx-259" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-260"
+shortcut = "Multiply stage pass rates to get the mission rate"
+case = "Twenty equally likely worlds, two stages each passing in 19: 18 of 20 if the failures differ, 19 of 20 if they coincide; 0.95^2 = 0.9025 is neither"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Stage pass rates are reported jointly"
+rule_ids = ["§24.5"]
+defined_in = "§24.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N24c-02:cx-260", target = "frob-arena::scorecard::joint_stage_counts", defect = "Print product of marginal stage pass rates (0.95^2 = 0.9025) instead of joint mission pass counts (18/20 or 19/20)", expect = "Multiplying marginal 19/20 stage rates prints 0.9025 which equals neither 18/20 nor 19/20", feature = "cx-260" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-261"
+shortcut = "Report energy per completed trial only"
+case = "Design A with one 10 J success and one 20 J failure against design B with two 12 J successes: 10 J against 12 J conditional on completion, 30 J against 12 J per completion; the two figures order the designs oppositely"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Both energy figures are published"
+rule_ids = ["§24.8"]
+defined_in = "§24.8"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N24c-04:cx-261", target = "frob-arena::scorecard::energy_two_figures", defect = "Drop failed attempts from total energy so only conditional energy per completed trial is reported", expect = "Dropping Design A's 20 J failure reverses ranking (10 J vs 12 J instead of 30 J vs 12 J per completion)", feature = "cx-261" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-262"
+shortcut = "Integrate the current, then the wheel speed, explicitly"
+case = "The wheel-loop row has spectral radius 0.9207 with the specified feedforward R*i; at a 0.5 ms step explicit Euler that updates the current before the wheel speed gives 1.497 (and 1.854 for the R*i_ref case of 1.4820), turning the stable case unstable"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Actuator stage integration; GATE-ARENA-04, the fixture-1 gate"
+rule_ids = ["GATE-ARENA-04"]
+defined_in = "§24.10"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-123:cx-262", target = "frob-arena::fixture1::wheel_loop", defect = "Use explicit current-then-wheel Euler integration at 0.5 ms step in the actuator stage", expect = "Spectral radius rises from 0.9207 to 1.497 (and 1.4820 to 1.854), destabilising the stable wheel-loop row on GATE-ARENA-04", gates = ["GATE-ARENA-04"], feature = "cx-262" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-263"
+shortcut = "A static screen can settle the sill question"
+case = "In the creep limit design A docks in about one condition in ninety and B in fewer; in a planar pilot of 156 rows, 62 passed the dynamic scorer and failed the quasi-static screen, and none passed the static screen alone"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A static rejection is a candidate for a dynamic test; momentum, impact and drive transients are in scope"
+rule_ids = ["GATE-ARENA-04"]
+defined_in = "§24.10"
+same_as = ""
+label = "FACT planning pilot PILOT-PT-16 (BD-043)"
+rerun = true
+rerun_receipt = "blake3:83860e75c9e70242d2012cc5af51898e7b6bd4ac111d8d3224aae64c1119f14c"
+control_kind = "mutation"
+plant = [
+  { id = "BD-123:cx-263", target = "frob-arena::fixture1::batch_accounting", defect = "Discard statically rejected sill conditions before running the dynamic batch", expect = "Dropping static rejections omits 62 of 156 dynamically passing sill rows and fails GATE-ARENA-04 batch accounting", gates = ["GATE-ARENA-04"], feature = "cx-263" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-264"
+shortcut = "A comparison may leave rotor inertia and controller rate unpinned"
+case = "In an exploratory planar sweep the two designs' success fractions were 0.093 and 0.780 at 100 Hz with zero rotor inertia and 1.000 and 1.000 at 1 kHz or with added inertia: the comparison measured loop stability"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Mechanism controls of fixture 1; the pinned controller arm of a study"
+rule_ids = ["GATE-ARENA-04"]
+defined_in = "§24.10"
+same_as = ""
+label = "FACT planning pilot PILOT-PT-18 (N38a-11)"
+rerun = false
+rerun_receipt = ""
+control_kind = "planted-design"
+plant = [
+  { id = "N24b-05:cx-264", target = "frob-arena::fixture1::controller_arm_pin", defect = "Supply a task file with no declared rotor inertia or control cadence", expect = "Unpinned rotor inertia or control cadence (0.093/0.780 at 100 Hz vs 1.000/1.000 at 1 kHz) fails GATE-ARENA-04 fixture-hash check", gates = ["GATE-ARENA-04"] },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-265"
+shortcut = "A fixed-n study can return any of its verdicts"
+case = "At n = 64 the rule of fixture 1 has 521, 521, 0 and 1,103 outcomes: no outcome is a practical tie, since perfect concordance gives [-0.0662, +0.0662]; a tie is first reachable at n = 86, for (0, 0) only"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The reachability pre-analysis (eval.preanalyze); FROB-REF-532"
+rule_ids = ["GATE-ARENA-05", "FROB-REF-532"]
+defined_in = "§24.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N24c-08:cx-265", target = "frob-arena::study::po_arena_03_preanalysis_exact", defect = "Admit a practical-tie verdict in a fixed-n study at n = 64 where zero outcomes reach practical tie", expect = "Planner admitting tie at n = 64 violates reachability pre-analysis (521, 521, 0, 1,103; first tie at n = 86) and FROB-REF-532 on GATE-ARENA-05", gates = ["GATE-ARENA-05"], feature = "cx-265" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-266"
+shortcut = "Look at a fixed-n test after every pair and stop when it rejects"
+case = "An exact one-sided sign test at nominal 5% on null pairs: 13/256 = 5.08% after 8 looks, 8.76% after 16, 12.9% after 32, 17.4% after 64"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Study types are never mixed (INV-ARENA-05); FROB-REF-552"
+rule_ids = ["INV-ARENA-05", "FROB-REF-552"]
+defined_in = "§24.12"
+same_as = ""
+label = "DESIGN"
+control_kind = "a-a"
+plant = [
+  { id = "N24c-08:cx-266", target = "frob-arena::study::inv_arena_05_study_type_fixed", defect = "Permit an early-stopping adversary against a fixed-n study on running p-value", expect = "Null false-rejection rate inflates from 5.08% (13/256 at 8 looks) to 17.4% at 64 looks; refused with FROB-REF-552 under INV-ARENA-05" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-267"
+shortcut = "Resubmit candidates to the same held-out scenes until one passes"
+case = "Independent attempts at 5% each: fourteen null submissions give a 51% chance of at least one false promotion (1 - 0.95^14 = 0.512)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Level alpha_i = alpha/[i*(i + 1)] on fresh sealed clusters (INV-QUAL-02, INV-QUAL-03); GATE-QUAL-01, the 500-retry gate"
+rule_ids = ["GATE-QUAL-01", "INV-QUAL-02", "INV-QUAL-03"]
+defined_in = "§24.13"
+same_as = ""
+label = "DESIGN"
+control_kind = "a-a"
+plant = [
+  { id = "N24c-09:cx-267", target = "frob-arena::qualification::inv_qual_02_clusters_fresh", defect = "Run a resubmitting adversary on reused sealed clusters at constant level alpha = 0.05", expect = "Reused clusters at constant 5% level yield 51.2% false promotion in 14 attempts and >99% under 500 adaptive retries, failing GATE-QUAL-01", gates = ["GATE-QUAL-01"] },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-268"
+shortcut = "More contact area means more traction"
+case = "Limiting model on a split-grip boundary: at z = +12 mm the 40 mm sole has capacity 0.690 against 0.619 for the 70 mm sole; at z = -12 mm it has 0.360 against 0.431. The ranking reverses with the sign of the offset"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Fixture 2's decision rule; fidelity-dependent rankings are reported as such"
+rule_ids = ["GATE-ARENA-06"]
+defined_in = "§24.10"
+same_as = "CX-179"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N24b-22:cx-268", target = "frob-arena::fixture2::plate_drag_rows", defect = "Replace split-grip traction model with capacity proportional to contact area", expect = "Area-proportional traction misses the sign reversal (0.690 vs 0.619 at +12 mm; 0.360 vs 0.431 at -12 mm) on GATE-ARENA-06", gates = ["GATE-ARENA-06"], feature = "cx-268" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-269"
+shortcut = "Concatenate separately recorded stage episodes to show a mission"
+case = "The end state of one stage need not lie in the entry set of the next (the chapter gives no numeric case)"
+numeric = false
+plan_case = "words"
+case_supplied_by = ""
+rule = "Missions are single episodes with until-clauses"
+rule_ids = ["§24.5"]
+defined_in = "§24.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N24c-02:cx-269", target = "frob-spec::verdict::stage_concatenation_refused", defect = "Assemble a mission verdict by concatenating two separately recorded stage episodes", expect = "Concatenated two-episode mission verdict is refused by stage_concatenation_refused" },
+]
+due = "M1"
+
+[[cx]]
 id = "CX-352"
 shortcut = "A branch on abs(omega) <= 1e-12 rad/s separates straight from curved motion"
 case = "theta = 32 rad, wheel speeds 1 and 1 + 6e-13 m/s, track 0.5 m, dt = 1/400 s: omega = 1.2e-12 rad/s takes the curved branch, omega*dt = 3e-15 rad is below half the spacing of doubles at 32 (2^-48 ~ 3.55e-15), theta' rounds to theta and both differences are exactly zero. Over 400 steps the true displacement is one metre, about (0.83422336, 0.55142668) m"
@@ -5220,3 +5422,155 @@ plant = [
 ]
 due = "M4"
 slug = "reflex-delay-kappa"
+
+[[cx]]
+id = "CX-522"
+shortcut = "Rank contact geometries by scalar friction capacity sum mu_i * N_i"
+case = "A two-point sole with 50 N per point at lateral offsets +-20 mm on mu = 0.25 and mu = 0.8: 52.5 N forward with an unavoidable yaw moment of 0.55 N*m; with zero yaw only 25 N; a uniform mu = 0.4 sole gives 40 N. The split sole wins by scalar capacity (52.5 against 40) and loses at the commanded wrench (25 against 40)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Capacity is a slice of the wrench set at the commanded wrench; scorecards name capacity, moment free"
+rule_ids = ["GATE-ARENA-10"]
+defined_in = "§24.19"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N24c-17:arena-w1", target = "frob-control::traction_at_wrench::two_point_zero_yaw", defect = "Omit the yaw-moment row from the traction wrench-slice cone program", expect = "Omitting moment balance reports 52.5 N instead of 25 N at zero yaw (unavoidable 0.55 N*m yaw) and fails GATE-ARENA-10", gates = ["GATE-ARENA-10"], feature = "arena-w1" },
+]
+due = "M1"
+slug = "ARENA-W1"
+
+[[cx]]
+id = "CX-523"
+shortcut = "The zero-yaw capacity of a sole on a friction boundary is the average of the two coefficients"
+case = "Uniform-pressure strip with the boundary through the centre, mu_L = 0.25, mu_H = 0.8: (mu_L + sqrt(mu_L * mu_H))/2 = 0.3486 with zero yaw when longitudinal traction never points backward (0.3731 when it may, N24c-17; higher still with lateral traction), against 0.525 with the moment free, independent of the sole width"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Capacity is a slice of the wrench set at the commanded wrench; scorecards name capacity, moment free"
+rule_ids = ["GATE-ARENA-10"]
+defined_in = "§24.19"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N24c-17:arena-w2", target = "frob-control::traction_at_wrench::strip_zero_yaw_lower_bound", defect = "Use the arithmetic mean (mu_L + mu_H)/2 = 0.525 for zero-yaw strip capacity on a friction boundary", expect = "Arithmetic mean 0.525 overstates zero-yaw capacity 0.3486 (0.3731 signed longitudinal) and fails GATE-ARENA-10", gates = ["GATE-ARENA-10"], feature = "arena-w2" },
+]
+due = "M1"
+slug = "ARENA-W2"
+
+[[cx]]
+id = "CX-524"
+shortcut = "A requirement that says eventually in the goal means the robot arrives"
+case = "Goal region x in [4.9, 5.1] m, requirement (F (0 s 10 s) in_goal): a sled at a constant 1 m/s is inside for t in [4.9, 5.1] s and never stops; satisfied with a dwell of 0.2 s. With (F (0 s 10 s) (H (0 s 2 s) in_goal)) the sled violates and a body at rest at x = 5 m from t = 6 s satisfies from t = 8 s"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Intent invariants (dwell); the task audit before any campaign"
+rule_ids = ["GATE-ARENA-11"]
+defined_in = "§24.20"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "N24c-22:arena-a1", target = "frob-arena::task_audit::hand_case_sled", defect = "Supply a goal-reaching task requirement with no dwell clause", expect = "1 m/s fly-through sled satisfies undwelled goal for 0.2 s and triggers GATE-ARENA-11 audit finding", gates = ["GATE-ARENA-11"] },
+]
+due = "M1"
+slug = "ARENA-A1"
+
+[[cx]]
+id = "CX-525"
+shortcut = "A requirement built from safety atoms is a mission"
+case = "A delivery task rewarding (H (0 s 2 s) (and clear-margin thermal-ok spill-ok)) over 60 s: a parked robot collects the full reward; a robot that carries the tray and loses its spill margin for 1 s collects less. A progress atom (approach speed above 0.15 m/s on a scale of 0.50 m/s) gives the parked robot a margin of -0.3"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The idle arm; rewards-idleness findings"
+rule_ids = ["GATE-ARENA-15"]
+defined_in = "§24.23"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N24c-27:arena-a2", target = "frob-arena::task_audit::hand_case_parked_collects_full_reward", defect = "Disable the idle arm in task.audit so safety-only tasks pass without rewards-idleness findings", expect = "Parked robot collects full reward where progress atom gives margin (0 - 0.15)/0.50 = -0.3, failing GATE-ARENA-15", gates = ["GATE-ARENA-15"], feature = "arena-a2" },
+]
+due = "M1"
+slug = "ARENA-A2"
+
+[[cx]]
+id = "CX-526"
+shortcut = "A good item model makes importance sampling safe by itself"
+case = "The model places q* on items disjoint from the discriminating ones: each discriminating item has q = eps * p and weight 10; second moment f * 10 = 1.0; variance 0.9975 against 0.0975 under uniform sampling, 10.2 times worse, still unbiased. With no mixture (eps = 0) those items are never drawn and the estimate is biased"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The defensive mixture; the gate measures realised width, not the model's forecast"
+rule_ids = ["GATE-ARENA-12"]
+defined_in = "§24.21"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N24c-31:arena-i1", target = "frob-opt::item_bank::wrong_model_unbiased", defect = "Set defensive mixture eps = 0 or report forecast variance instead of realised interval width", expect = "Disjoint item model with eps = 0 yields biased estimate or hides 0.9975 vs 0.0975 variance inflation on GATE-ARENA-12", gates = ["GATE-ARENA-12"], feature = "arena-i1" },
+]
+due = "M2"
+slug = "ARENA-I1"
+
+[[cx]]
+id = "CX-527"
+shortcut = "Importance weights from two estimators may be multiplied"
+case = "Item-bank weights are bounded by 1/eps = 10 and tier-correction weights by 20; composed, 10 * 20 = 200"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Item-bank sampling is not composed with the tier-correction estimator"
+rule_ids = ["§24.21"]
+defined_in = "§24.21"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N24c-31:arena-i2", target = "frob-opt::item_bank::refuse_with_tier_correction", defect = "Offer item-bank episodes into a tier-correction promotion estimator so weights multiply to 10 * 20 = 200", expect = "Composed item-bank and tier-correction weights (200) are refused by refuse_with_tier_correction" },
+]
+due = "M2"
+slug = "ARENA-I2"
+
+[[cx]]
+id = "CX-528"
+shortcut = "Key a timed disturbance by control tick"
+case = "A push keyed by control tick 1,500 occurs at 3.0 s with a 2 ms step and at 1.5 s with a 1 ms step"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "process draws are keyed by physical time; the rate-invariance check"
+rule_ids = ["GATE-ARENA-14"]
+defined_in = "§24.22"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N24c-37:arena-e1", target = "frob-arena::coupling::rate_detects_tick_key", defect = "Key timed disturbance in adapter by control tick instead of physical time", expect = "Tick 1,500 shifts from 3.0 s at 2 ms step to 1.5 s at 1 ms step, failing GATE-ARENA-14 rate-invariance check", gates = ["GATE-ARENA-14"], feature = "arena-e1" },
+]
+due = "M1"
+slug = "ARENA-E1"
+
+[[cx]]
+id = "CX-529"
+shortcut = "Key a disturbance by event order"
+case = "A push keyed by the tenth footfall occurs at 5.0 s under a gait period of 0.5 s and at 4.0 s under 0.4 s: a disturbance meant to be timed follows gait phase, and the two arms were pushed in different states"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Keying by the order of contacts, footfalls or draws is refused (FROB-REF-556); the retiming check"
+rule_ids = ["GATE-ARENA-14", "FROB-REF-556"]
+defined_in = "§24.22"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N24c-37:arena-e2", target = "frob-arena::coupling::retiming_detects_footfall_key", defect = "Key timed disturbance in adapter by footfall count instead of physical time", expect = "Tenth footfall shifts from 5.0 s at 0.5 s gait to 4.0 s at 0.4 s gait, refused with FROB-REF-556 on GATE-ARENA-14", gates = ["GATE-ARENA-14"], feature = "arena-e2" },
+]
+due = "M1"
+slug = "ARENA-E2"

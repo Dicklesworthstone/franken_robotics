@@ -1,0 +1,20 @@
+[package]
+name = "frob-tui"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+description = "Deterministic terminal dashboard frame model, ANSI sanitization, GalaxyBrain pane renderer, and NoAuthorization banner (§32, BD-300)."
+
+[package.metadata.frob]
+layer = 7
+rank = 3
+tier = "F"
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+
+[lints]
+workspace = true

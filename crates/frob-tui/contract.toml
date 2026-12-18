@@ -1,0 +1,23 @@
+# Machine-readable crate contract for frob-tui (§32, BD-300, N34-08).
+
+[crate]
+name = "frob-tui"
+layer = 7
+rank = 3
+plane = "decision"
+determinism = "D0"
+evidence = "Tested"
+gates = []
+refusals = []
+
+[budgets]
+wall_ms = 20
+memory_mib = 32
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]
+
+[api.float_ok]

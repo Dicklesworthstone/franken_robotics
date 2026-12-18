@@ -1,0 +1,20 @@
+[package]
+name = "frob-opt"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+description = "Design optimization, lineage first-change bisection, selecting-rung retention, item-bank defensive mixture estimation, and budget curve-fit guards (§28)."
+
+[package.metadata.frob]
+layer = 4
+rank = 7
+tier = "SF"
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+
+[lints]
+workspace = true

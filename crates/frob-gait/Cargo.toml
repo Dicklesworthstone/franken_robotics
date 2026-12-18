@@ -1,0 +1,20 @@
+[package]
+name = "frob-gait"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+description = "Gait orbit Floquet analysis, simultaneous multi-contact impact LCP, autonomous Poincaré sections, and switched stride-sequence stability (§22)."
+
+[package.metadata.frob]
+layer = 4
+rank = 3
+tier = "F"
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+
+[lints]
+workspace = true

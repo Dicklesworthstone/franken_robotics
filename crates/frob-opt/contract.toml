@@ -1,0 +1,26 @@
+# Machine-readable crate contract for frob-opt (§28, N28b/N28c/N23b/N24c, N34-08).
+
+[crate]
+name = "frob-opt"
+layer = 4
+rank = 7
+plane = "decision"
+determinism = "D1"
+evidence = "Tested"
+gates = []
+refusals = []
+
+[budgets]
+wall_ms = 50
+memory_mib = 64
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]
+
+[api.float_ok]
+"selecting_rung" = "Winner-containment and regret retention-cut checks alongside Kendall tau ranking correlation (N23b-35:cx-511)."
+"item_bank" = "Defensive-mixture importance sampling estimator with realized interval width and tier-correction composition refusal (N24c-31:arena-i1/i2)."
+"curve_fit" = "Asymptotic controller-budget curve fitting with explicit curve-unfit R^2 / residual threshold refusal (N28c-35)."

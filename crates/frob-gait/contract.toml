@@ -1,0 +1,27 @@
+# Machine-readable crate contract for frob-gait (§22, N22a/N22c, N34-08).
+
+[crate]
+name = "frob-gait"
+layer = 4
+rank = 3
+plane = "decision"
+determinism = "D1"
+evidence = "Tested"
+gates = []
+refusals = ["FROB-REF-802"]
+
+[budgets]
+wall_ms = 50
+memory_mib = 64
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]
+
+[api.float_ok]
+"floquet" = "Full isotypic monodromy assembly across symmetric Fix(K) and antisymmetric blocks (PO-GAIT-01, N22a-32)."
+"impact" = "Simultaneous coupled 2-contact plastic impact LCP solver preventing forced-order rocking (N22a-34)."
+"autonomous" = "Autonomous limit-cycle phase-source guard refusing stroboscopic fixed-period shooting with FROB-REF-802 and evaluating transverse Poincaré section multipliers (N22c-36)."
+"stride_sequence" = "Switched stride-sequence cycle-product spectral radius verifier rejecting per-mode-only stability claims (N22c-41)."

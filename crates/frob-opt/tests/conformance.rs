@@ -1,0 +1,94 @@
+//! Conformance & counterexample verification suite for `frob-opt` (`N28b-02`, `N23b-35`, `N24c-31`, `N28c-35`).
+
+use frob_opt::curve_fit::{CurveFitOutcome, fit_controller_budget_curve};
+use frob_opt::item_bank::{ItemBankError, estimate_defensive_mixture, refuse_with_tier_correction};
+use frob_opt::lineage::bisect;
+use frob_opt::selecting_rung::winner_check;
+
+#[test]
+fn n28b_02_non_monotone_history_reports_true_first_failure() {
+    let history = [true, false, true, true, true, false];
+    let res = bisect(&history);
+    assert_eq!(res.first_failure_index, Some(1));
+    assert!(res.non_monotone_detected);
+    assert!(!res.no_auth.execution_authorized.as_bool());
+}
+
+#[test]
+fn n23b_35_cx511_forty_design_rung_rejects_k2_and_accepts_k3() {
+    // True scores strictly descending 40..1; predicted ranks swap #1 down to #3 so tau remains > 0.99.
+    let true_scores: Vec<f64> = (0..40).map(|i| 40.0 - i as f64).collect();
+    let mut pred_scores = true_scores.clone();
+    pred_scores[0] = 37.5; // true #1 placed 3rd behind indices 1 (39.0) and 2 (38.0)
+
+    let k2 = winner_check(&true_scores, &pred_scores, 2, 0.70, 0.0).expect("k=2 check");
+    assert!(k2.kendall_tau > 0.90);
+    assert_eq!(k2.true_winner_predicted_rank, 3);
+    assert!(!k2.winner_contained);
+    assert!(!k2.accepted);
+    assert_eq!(
+        k2.refusal_reason,
+        Some("winner-not-contained-in-retained-cut")
+    );
+
+    let k3 = winner_check(&true_scores, &pred_scores, 3, 0.70, 0.0).expect("k=3 check");
+    assert!(k3.winner_contained);
+    assert!(k3.accepted);
+    assert!(k3.retained_regret.abs() < 1.0e-12);
+}
+
+#[test]
+fn n24c_31_item_bank_requires_defensive_mixture_and_refuses_tier_correction() {
+    let values = [1.0, 0.0, 2.0, 0.5];
+    let target = [0.25, 0.25, 0.25, 0.25];
+    let proposal = [0.7, 0.1, 0.1, 0.1];
+
+    assert_eq!(
+        estimate_defensive_mixture(&values, &target, &proposal, 0.0),
+        Err(ItemBankError::MissingDefensiveMixture)
+    );
+
+    let est = estimate_defensive_mixture(&values, &target, &proposal, 0.2)
+        .expect("defensive mixture must succeed");
+    assert!(est.realized_variance > 0.0);
+    assert!(est.realized_half_width_95 > 0.0);
+
+    let err = refuse_with_tier_correction(10.0, 20.0, true)
+        .expect_err("composed 10 * 20 = 200 weight product must be refused");
+    assert_eq!(
+        err,
+        ItemBankError::TierCorrectionCompositionRefused {
+            item_bank_max_weight_milli: 10_000,
+            tier_correction_max_weight_milli: 20_000,
+            composed_max_weight_milli: 200_000,
+        }
+    );
+    assert!(refuse_with_tier_correction(10.0, 20.0, false).is_ok());
+}
+
+#[test]
+fn n28c_35_curve_fit_accepts_clean_asymptote_and_refuses_unfit_threshold() {
+    let clean = [(1.0, 1.20), (2.0, 0.70), (4.0, 0.45), (10.0, 0.30)];
+    match fit_controller_budget_curve(&clean, 0.99, 1.0e-6) {
+        CurveFitOutcome::Fitted { j_inf, slope, .. } => {
+            assert!((j_inf - 0.20).abs() < 1.0e-9);
+            assert!((slope - 1.00).abs() < 1.0e-9);
+        }
+        other => panic!("expected clean fit, got {other:?}"),
+    }
+
+    // Step/threshold cliff that cannot be fit by smooth inverse budget curve.
+    let threshold = [
+        (1.0, 1.00),
+        (2.0, 1.00),
+        (4.0, 0.98),
+        (8.0, 0.20),
+        (16.0, 0.20),
+    ];
+    match fit_controller_budget_curve(&threshold, 0.95, 0.05) {
+        CurveFitOutcome::CurveUnfit { reason, .. } => {
+            assert_eq!(reason, "fit-below-threshold");
+        }
+        other => panic!("expected CurveUnfit refusal, got {other:?}"),
+    }
+}

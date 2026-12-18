@@ -179,10 +179,7 @@ pub struct RefereeState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RefereeRefusalKind {
     /// A coordinate, velocity, or torque element is `NaN` or infinite (refused before call).
-    NonFinite {
-        field: &'static str,
-        index: usize,
-    },
+    NonFinite { field: &'static str, index: usize },
     /// A state or torque slice length disagrees with `nq`, `nv`, or `actuators`.
     LengthMismatch {
         field: &'static str,

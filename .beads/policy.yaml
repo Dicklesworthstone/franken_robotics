@@ -55,7 +55,8 @@ workflow:
         soft: 6
         hard: 8
     groups:
+      # Pending reviews signal a backlog. Only active implementation uses a
+      # concurrency slot. Every handoff still requires independent batch_verify.
       verification_debt:
         statuses: [in_progress, batch_pending]
         soft: 12
-        hard: 16

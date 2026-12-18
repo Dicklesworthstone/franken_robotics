@@ -1523,9 +1523,17 @@ export class MealWorkcell {
     this.routes.set(id, key);
     this.ready.delete(id);
     this.intermediate.delete(id);
-    this.docks.set(id, motion.stance);
+    // A planted biped can be inside the 8 mm pickup dock but more than one
+    // foot-placement increment from its centre. Reissuing the measured pose
+    // as a new dock bends the knees and sweeps the loaded pan into the rest.
+    // Keep the pickup goal through the lift, then back out from the actual stance.
+    const pickup = this.docks.get(id);
+    const hold = motion.source === "pasta" && cargo === "pasta-pan" && motion.liftHeight !== undefined &&
+      pickup && Math.hypot(pickup[0] - motion.stance[0], pickup[1] - motion.stance[1]) <= precisionDockM
+      ? pickup : motion.stance;
+    this.docks.set(id, hold);
     this.claimedTarget.set(id, aim);
-    const [x, y] = motion.stance;
+    const [x, y] = hold;
     if (worker.role === "cook") {
       const rims = cargo === "soup-pan" ? this.props.hotPan.grips() : undefined;
       const left = rims?.left.sub(rims.right).add(aim);

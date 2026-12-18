@@ -3348,7 +3348,13 @@ test("a fingertip or the overhang of a carried load can occupy a dock while the 
   expect(clear(1.56, true)).toBe(false);
 });
 
-test.each([30, 32])("Optimus lifts the pasta pan with both pads seated through delayed world withdrawal at %i Hz", async hz => {
+test.each([30, 32])("Optimus lifts the pasta pan with both pads seated through delayed world withdrawal at %i Hz",
+  hz => checkPastaLift(hz, 1), 90_000);
+
+test("Optimus keeps the planted pickup dock while lifting the pasta pan with three ticks of wet-floor delay",
+  () => checkPastaLift(30, 3), 90_000);
+
+async function checkPastaLift(hz: number, delay: 1 | 3) {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
   bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
@@ -3361,9 +3367,13 @@ test.each([30, 32])("Optimus lifts the pasta pan with both pads seated through d
   controller.robots = [robot];
   // Start empty on the turning apron. The workcell owns the approach,
   // hand closure, full hotel lift and first loaded stride.
-  robot.pose = {t: [13.23554, 8.633, 0], q: [0, 0, 0, 1]};
+  // The shorter approach settles 6.54 mm off centre, in the same 6–8 mm
+  // interval as the 7.34 mm miss in the complete wet D3 service.
+  robot.pose = {t: [delay === 3 ? 13.68554 : 13.23554, 8.633, 0], q: [0, 0, 0, 1]};
   robot.yaw_rad = 0;
-  controller.useWorldPhysics(new DelayedWorldPhysics(new WorldFleet(bindings, worldRobotModels(), fixtures), 1));
+  const world = new WorldFleet(bindings, worldRobotModels(), fixtures,
+    delay === 3 ? {floorZones: parseFloorZones("shift")} : {});
+  controller.useWorldPhysics(new DelayedWorldPhysics(world, delay));
   controller.armPosture = who => cadFleet.workArmAngles(who);
   try {
     finishRecordedDrain(batch);
@@ -3376,10 +3386,12 @@ test.each([30, 32])("Optimus lifts the pasta pan with both pads seated through d
     let minGap = Infinity, maxTilt = 0, held = 0, moving = 0;
     const hand = new Vector3(), wrist = new Quaternion(), relative = new Quaternion();
     let pickup: Quaternion | undefined;
-    let supported = false, clipped = false, start: Vec3 | undefined, dockX = 0;
+    let supported = false, clipped = false, start: Vec3 | undefined, dockX = 0, dockY = 0;
+    let firstStepGap: number | undefined, keptDock = false;
     let packet = controller.snapshot();
     cadFleet.sync(packet.robots, id, null, false);
     for (let i = 0; i < 28 * hz; i++) {
+      const priorGoal = robot.goal_pos_m, [x, y] = robot.pose.t;
       cell.beforeStep(dt, packet);
       packet = controller.step(dt, idleCamera);
       cell.afterStep(packet);
@@ -3395,6 +3407,13 @@ test.each([30, 32])("Optimus lifts the pasta pan with both pads seated through d
         expect(supported).toBe(true);
         start = p;
         dockX = robot.pose.t[0];
+        dockY = robot.pose.t[1];
+        if (delay === 3) {
+          const error = Math.hypot(x - priorGoal[0], y - priorGoal[1]);
+          expect(error).toBeGreaterThan(.006);
+          expect(error).toBeLessThanOrEqual(.008);
+          keptDock = robot.goal_pos_m[0] === priorGoal[0] && robot.goal_pos_m[1] === priorGoal[1];
+        }
       }
       expect(batch.lots["pasta-pan"].holder).toBe(id);
       expect(batch.lots["pasta-pan"].kg).toBeCloseTo(1.790408291, 8);
@@ -3408,9 +3427,12 @@ test.each([30, 32])("Optimus lifts the pasta pan with both pads seated through d
       clipped ||= step.fraction > 0 && step.fraction < 1 && step.contacts.some(c =>
         c.a.agent === id && c.b.agent === id && !c.compliant);
       maxTilt = Math.max(maxTilt, 2 * Math.asin(Math.hypot(q[0], q[1])));
-      if (Math.max(Math.abs(robot.pose.t[0] - dockX), Math.hypot(p[0] - start[0], p[1] - start[1])) >= .015) {
+      const footTravel = Math.hypot(robot.pose.t[0] - dockX, robot.pose.t[1] - dockY);
+      if (Math.max(footTravel, Math.hypot(p[0] - start[0], p[1] - start[1])) >= .015) {
         moving++;
-        minGap = Math.min(minGap, .12, ...contacts.world.gapsBetween({agent: "pasta-pan"}, {fixture: range}, .12).map(c => c.gap_m));
+        const gap = Math.min(.12, ...contacts.world.gapsBetween({agent: "pasta-pan"}, {fixture: range}, .12).map(c => c.gap_m));
+        if (footTravel >= .015) firstStepGap ??= gap;
+        minGap = Math.min(minGap, gap);
       }
       held++;
       if (cell["withdrawals"].get(id)?.cleared) break;
@@ -3419,6 +3441,8 @@ test.each([30, 32])("Optimus lifts the pasta pan with both pads seated through d
     expect(held).toBeGreaterThan(hz);
     expect(moving).toBeGreaterThan(hz);
     expect(minGap).toBeGreaterThan(.04);
+    expect(firstStepGap).toBeGreaterThan(.04);
+    if (delay === 3) expect(keptDock).toBe(true);
     expect(maxTilt).toBeLessThan(8 * Math.PI / 180);
     expect(cell["withdrawals"].get(id)?.cleared).toBe(true);
     expect(bounds.setFromObject(hotel, true).max.x).toBeLessThan(grate.min_m[0]);
@@ -3427,7 +3451,7 @@ test.each([30, 32])("Optimus lifts the pasta pan with both pads seated through d
     controller.useWorldPhysics(null);
     cell.dispose();
   }
-}, 90_000);
+}
 
 async function pickUpSupportedPasta(parkBeansAtRange = false) {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();

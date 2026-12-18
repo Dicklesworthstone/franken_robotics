@@ -14,7 +14,7 @@ use frob_chronicle::frontier::{
     BodyRegion, FRONTIER_MCP_CLUSTERS, FRONTIER_WEIGHTS_VERBS, FRONTIER_WM_VERBS, FrontierReceipt,
     FrontierReceiptError, HindsightRing, MAX_FRONTIER_MCP_TOOLS_PER_CLUSTER, PersistentUnionFind,
     SAFETY_LABEL_SPEC_B3, SafetyObservation, ShrinkBudget, ShrinkVerdict, grade_safety_observation,
-    paired_bootstrap, shrink_sequence,
+    paired_bootstrap, requires_idempotency_key, shrink_sequence,
 };
 use frob_core::envelope_escrow::EnvelopeClass;
 
@@ -48,20 +48,81 @@ fn all_19_frontier_verbs_emit_canonical_chronicle_receipts_and_honest_c5_c14_gua
         assert_eq!(rec.digest().expect("digest").to_hex().len(), 64);
     }
 
-    // Negative control 1 (C5): mutating Frontier verb missing `--key` MUST fail closed
-    let missing_key = FrontierReceipt::try_new(
-        "weights.patch",
-        "antigravity-test",
-        None,
+    // Negative control 1 (C5): EVERY run/mutate Frontier verb (17/19) missing or blank `--key`
+    // MUST fail closed, while the 2 read verbs (`weights.inspect`, `weights.diff`) succeed.
+    let mut key_required_count = 0usize;
+    let mut read_only_count = 0usize;
+    for &verb in &all_verbs {
+        let res_none = FrontierReceipt::try_new(
+            verb,
+            "antigravity-test",
+            None,
+            EnvelopeClass::E0,
+            false,
+            b"in",
+            b"out",
+        );
+        let res_blank = FrontierReceipt::try_new(
+            verb,
+            "antigravity-test",
+            Some("   "),
+            EnvelopeClass::E0,
+            false,
+            b"in",
+            b"out",
+        );
+        if matches!(verb, "weights.inspect" | "weights.diff") {
+            assert!(!requires_idempotency_key(verb));
+            assert!(res_none.is_ok(), "read verb {verb} must allow omitted key");
+            assert!(res_blank.is_ok(), "read verb {verb} must allow blank key");
+            read_only_count += 1;
+        } else {
+            assert!(
+                requires_idempotency_key(verb),
+                "run/mutate verb {verb} must require idempotency key per registries/verbs.toml"
+            );
+            assert!(
+                matches!(
+                    res_none,
+                    Err(FrontierReceiptError::MissingIdempotencyKey { .. })
+                ),
+                "run/mutate verb {verb} with None key must fail closed"
+            );
+            assert!(
+                matches!(
+                    res_blank,
+                    Err(FrontierReceiptError::MissingIdempotencyKey { .. })
+                ),
+                "run/mutate verb {verb} with blank key must fail closed"
+            );
+            key_required_count += 1;
+        }
+    }
+    assert_eq!(read_only_count, 2);
+    assert_eq!(key_required_count, 17);
+
+    // Domain separation regression: embedded NUL bytes must not collide request_key_digest.
+    let r_a = FrontierReceipt::try_new(
+        "wm.load",
+        "alice\0wm.load",
+        Some("bob"),
         EnvelopeClass::E0,
         false,
         b"in",
         b"out",
-    );
-    assert!(matches!(
-        missing_key,
-        Err(FrontierReceiptError::MissingIdempotencyKey { .. })
-    ));
+    )
+    .expect("receipt a");
+    let r_b = FrontierReceipt::try_new(
+        "wm.load",
+        "alice",
+        Some("wm.load\0bob"),
+        EnvelopeClass::E0,
+        false,
+        b"in",
+        b"out",
+    )
+    .expect("receipt b");
+    assert_ne!(r_a.request_key_digest, r_b.request_key_digest);
 
     // Negative control 2 (C14): unapproved E2 envelope scope MUST refuse with FROB-REF-704
     let unapproved_e2 = FrontierReceipt::try_new(
@@ -110,7 +171,10 @@ fn chronicle_reexports_au03_hindsight_shrinker_blame_and_safety_labels_cleanly()
         ring.push(i);
     }
     assert_eq!(ring.len(), 8);
-    assert_eq!(ring.snapshot_chronological(), vec![4, 5, 6, 7, 8, 9, 10, 11]);
+    assert_eq!(
+        ring.snapshot_chronological(),
+        vec![4, 5, 6, 7, 8, 9, 10, 11]
+    );
 
     let mut dsu = PersistentUnionFind::new(4);
     let snap = dsu.snapshot();

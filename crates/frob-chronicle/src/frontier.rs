@@ -123,20 +123,13 @@ pub fn is_frontier_verb(verb: &str) -> bool {
 }
 
 /// Returns `true` iff `verb` is a mutating/run Frontier verb requiring `--key` (Convention 5).
+///
+/// Matches `registries/verbs.toml`: every `weights.*` / `wm.*` verb except the two `read`
+/// verbs (`weights.inspect`, `weights.diff`) has `kind` in `{run, mutate}` with
+/// `key_optional = false`.
 #[must_use]
 pub fn requires_idempotency_key(verb: &str) -> bool {
-    matches!(
-        verb,
-        "weights.patch"
-            | "weights.compose"
-            | "weights.bisect"
-            | "weights.eval"
-            | "weights.promote"
-            | "wm.rollout"
-            | "wm.head-refine"
-            | "wm.export-audit"
-            | "wm.render-set"
-    )
+    is_frontier_verb(verb) && !matches!(verb, "weights.inspect" | "weights.diff")
 }
 
 /// Durable Frontier provenance receipt honoring `--key` (C5), `--envelope-scope` (C14),
@@ -194,7 +187,19 @@ impl FrontierReceipt {
 
         let input_digest = hash_blob(input_bytes);
         let output_digest = hash_blob(output_bytes);
-        let req_material = format!("{principal}\0{verb}\0{key_str}");
+        struct KeyTuple<'a>(&'a str, &'a str, &'a str);
+        impl Canonical for KeyTuple<'_> {
+            fn write(&self, value: Value<'_>) -> Result<(), CanonError> {
+                value.array(|a| {
+                    a.push_str(self.0);
+                    a.push_str(self.1);
+                    a.push_str(self.2);
+                    Ok(())
+                })
+            }
+        }
+        let req_material = to_canonical(&KeyTuple(principal, verb, key_str))
+            .map_err(|e| FrontierReceiptError::CanonicalEncoding(e.to_string()))?;
         let request_key_digest = hash_blob(req_material.as_bytes()).to_hex();
 
         Ok(Self {

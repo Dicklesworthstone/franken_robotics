@@ -105,7 +105,7 @@ chatter diagnostics), `frob-lemma` (certificate bundle writers), `frob-weights` 
 Algebraic Weight-Space Programming over SafeTensors, `WP-82`), `frob-worldmodel` (Layer 4 rank 9, video world-model
 airlock, physics-lawfulness audit, and latent probing, `WP-83`), `frob-ground`, `frob-chronicle`, `frob-foundry`, and `frob-lifecycle`
 (calibration, ledger foundations, worst-case tolerance boxes, non-authorizing build packets, and fatigue/thermal wear estimation), `frob-verbs` (verb registry, envelope, and schemas), `frob-cert` (the std-only certificate
-auditor and `frob-verify` binary), `frob-cli` (the `frob` command), `frob-conformance` (end-to-end harness
+auditor and `frob-verify` binary), `frob-cli` (the `frob` command), `frob-mcp` (pure-Rust MCP tool surface with `GATE-SAFE-02` isolation and bounded tool clusters), `frob-conformance` (end-to-end harness
 `frob-e2e`, gate/pilot/hypothesis registers, ten-fold harness `frob-tenfold`), and `xtask` (six workspace checks:
 layers, deps, unsafe, stack, contracts, and generated files). The generated tables below give the current
 gate results and bet verdicts. Every
@@ -386,16 +386,16 @@ say what a gate has recorded.
 | GATE-REFLEX-09            | design-comparison | M8                                  | open                   |              | **none registered** | —            |
 | GATE-REFLEX-10            | design-comparison | M6                                  | open                   |              | **none registered** | —            |
 | GATE-REFLEX-11            | fidelity          | M3                                  | open                   |              | **none registered** | —            |
-| GATE-SAFE-01              | known-answer      | M1                                  | open                   |              | **none registered** | —            |
-| GATE-SAFE-02              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-SAFE-03              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-SAFE-04              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-SAFE-05              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-SAFE-06              | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-SAFE-07              | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-SAFE-08              | known-answer      | M1                                  | open                   |              | **none registered** | —            |
-| GATE-SAFE-09              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-SAFE-10              | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SAFE-01              | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SAFE-02              | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SAFE-03              | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SAFE-04              | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SAFE-05              | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SAFE-06              | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SAFE-07              | known-answer      | M2                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-SAFE-08              | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SAFE-09              | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SAFE-10              | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SENS-01              | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-SENS-02              | fidelity          | M2                                  | open                   |              | **none registered** | —            |
 | GATE-SENS-03              | known-answer      | M2                                  | open                   |              | **none registered** | —            |
@@ -725,7 +725,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 566, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 335)
+Summary: 577 gates (open: 566, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 325)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

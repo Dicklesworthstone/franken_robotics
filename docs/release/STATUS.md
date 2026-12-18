@@ -106,9 +106,9 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-PROG-SCHEDULE | known-answer | open |  | **none registered** | — |
 | GATE-REFLEX-01 | known-answer | open |  | **none registered** | — |
 | GATE-REFLEX-03 | known-answer | open |  | **none registered** | — |
-| GATE-SAFE-01 | known-answer | open |  | **none registered** | — |
-| GATE-SAFE-08 | known-answer | open |  | **none registered** | — |
-| GATE-SAFE-10 | known-answer | open |  | **none registered** | — |
+| GATE-SAFE-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SAFE-08 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SAFE-10 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SENS-04 | known-answer | open |  | **none registered** | — |
 | GATE-SENS-05 | known-answer | open |  | **none registered** | — |
 | GATE-SENS-08 | known-answer | open |  | **none registered** | — |
@@ -224,8 +224,8 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-PHYLUM-04 | performance | open |  | **none registered** | — |
 | GATE-PHYLUM-09 | performance | blocked: claim reading |  | **none registered** | — |
 | GATE-REFLEX-01 | known-answer | open |  | **none registered** | — |
-| GATE-SAFE-06 | known-answer | open |  | **none registered** | — |
-| GATE-SAFE-07 | known-answer | open |  | **none registered** | — |
+| GATE-SAFE-06 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SAFE-07 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-SENS-01 | known-answer | open |  | **none registered** | — |
 | GATE-SENS-02 | fidelity | open |  | **none registered** | — |
 | GATE-SENS-03 | known-answer | open |  | **none registered** | — |
@@ -377,11 +377,11 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-REFLEX-04 | design-comparison | open |  | **none registered** | — |
 | GATE-REFLEX-05 | known-answer | open |  | **none registered** | — |
 | GATE-REFLEX-11 | fidelity | open |  | **none registered** | — |
-| GATE-SAFE-02 | known-answer | open |  | **none registered** | — |
-| GATE-SAFE-03 | known-answer | open |  | **none registered** | — |
-| GATE-SAFE-04 | known-answer | open |  | **none registered** | — |
-| GATE-SAFE-05 | known-answer | open |  | **none registered** | — |
-| GATE-SAFE-09 | known-answer | open |  | **none registered** | — |
+| GATE-SAFE-02 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SAFE-03 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SAFE-04 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SAFE-05 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SAFE-09 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SENS-07 | known-answer | open |  | **none registered** | — |
 | GATE-SENS-08 | known-answer | open |  | **none registered** | — |
 | GATE-SENS-09 | known-answer | open |  | 0 of 1 caught | — |

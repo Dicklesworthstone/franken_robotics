@@ -12,6 +12,8 @@ pub mod dialect_lint;
 pub mod egraph;
 pub mod emit;
 pub mod ir;
+pub mod pairwise_reduce;
+pub mod soa_layout;
 
 /// Version of the shared-dialect lint engine recorded in lint reports and caches.
 pub const DIALECT_LINT_VERSION: u32 = 1;

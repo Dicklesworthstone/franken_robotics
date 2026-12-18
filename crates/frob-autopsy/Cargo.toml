@@ -1,0 +1,22 @@
+[package]
+name = "frob-autopsy"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Truncated Level-3 Rough-Path Signature engine (Chen identity & Levy area) for coupled multi-axis chatter diagnosis (RCB-18, Lever M16)."
+
+[package.metadata.frob]
+layer = 5
+rank = 2
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

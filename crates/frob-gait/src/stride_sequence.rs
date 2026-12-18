@@ -41,14 +41,19 @@ pub fn spectral_radius_2x2(m: Mat2) -> Option<f64> {
     let tr = m[0][0] + m[1][1];
     let det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
     let disc = tr * tr - 4.0 * det;
+    if !tr.is_finite() || !det.is_finite() || !disc.is_finite() {
+        return None;
+    }
     if disc >= 0.0 {
         let s = disc.sqrt();
         let l1 = 0.5 * (tr + s);
         let l2 = 0.5 * (tr - s);
-        Some(l1.abs().max(l2.abs()))
+        let rho = l1.abs().max(l2.abs());
+        rho.is_finite().then_some(rho)
     } else {
         // Complex conjugate pair: |lambda| = sqrt(det)
-        Some(det.max(0.0).sqrt())
+        let rho = det.max(0.0).sqrt();
+        rho.is_finite().then_some(rho)
     }
 }
 

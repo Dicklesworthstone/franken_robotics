@@ -49,20 +49,25 @@ pub fn estimate_defensive_mixture(
     let mut weighted = Vec::with_capacity(n);
     let mut max_w = 0.0_f64;
 
-    for i in 0..n {
-        let v = values[i];
-        let p = target_probs[i];
-        let q = proposal_probs[i];
+    for ((&v, &p), &q) in values
+        .iter()
+        .zip(target_probs.iter())
+        .zip(proposal_probs.iter())
+    {
         if !v.is_finite() || !p.is_finite() || !q.is_finite() || p < 0.0 || q < 0.0 {
             return Err(ItemBankError::InvalidSamples);
         }
         let q_mix = (1.0 - defensive_eps) * q + defensive_eps * uniform;
-        if q_mix <= 0.0 {
+        if !q_mix.is_finite() || q_mix <= 0.0 {
             return Err(ItemBankError::InvalidSamples);
         }
         let w = p / q_mix;
+        let wv = w * v;
+        if !w.is_finite() || !wv.is_finite() {
+            return Err(ItemBankError::InvalidSamples);
+        }
         max_w = max_w.max(w);
-        weighted.push(w * v);
+        weighted.push(wv);
     }
 
     let mean = weighted.iter().sum::<f64>() / (n as f64);
@@ -76,6 +81,9 @@ pub fn estimate_defensive_mixture(
         / ((n - 1) as f64);
     let se = (realized_variance / (n as f64)).sqrt();
     let realized_half_width_95 = 1.96 * se;
+    if !mean.is_finite() || !realized_variance.is_finite() || !realized_half_width_95.is_finite() {
+        return Err(ItemBankError::InvalidSamples);
+    }
 
     Ok(ItemBankEstimate {
         defensive_eps,

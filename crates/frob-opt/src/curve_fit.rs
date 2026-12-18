@@ -50,12 +50,28 @@ pub fn fit_controller_budget_curve(
     let n = points.len() as f64;
     let xs: Vec<f64> = points.iter().map(|&(b, _)| 1.0 / b).collect();
     let ys: Vec<f64> = points.iter().map(|&(_, j)| j).collect();
+    if xs.iter().any(|x| !x.is_finite()) {
+        return CurveFitOutcome::CurveUnfit {
+            r_squared: 0.0,
+            max_abs_residual: f64::INFINITY,
+            reason: "nonfinite-inverse-budget",
+            no_auth: NoAuthorization::VALUE,
+        };
+    }
 
     let mean_x = xs.iter().sum::<f64>() / n;
     let mean_y = ys.iter().sum::<f64>() / n;
+    if !mean_x.is_finite() || !mean_y.is_finite() {
+        return CurveFitOutcome::CurveUnfit {
+            r_squared: 0.0,
+            max_abs_residual: f64::INFINITY,
+            reason: "nonfinite-fit-overflow",
+            no_auth: NoAuthorization::VALUE,
+        };
+    }
 
     let sxx: f64 = xs.iter().map(|&x| (x - mean_x) * (x - mean_x)).sum();
-    if sxx <= 1.0e-18 {
+    if !sxx.is_finite() || sxx <= 1.0e-18 {
         return CurveFitOutcome::CurveUnfit {
             r_squared: 0.0,
             max_abs_residual: f64::INFINITY,
@@ -70,6 +86,14 @@ pub fn fit_controller_budget_curve(
         .sum();
     let slope = sxy / sxx;
     let j_inf = mean_y - slope * mean_x;
+    if !sxy.is_finite() || !slope.is_finite() || !j_inf.is_finite() {
+        return CurveFitOutcome::CurveUnfit {
+            r_squared: 0.0,
+            max_abs_residual: f64::INFINITY,
+            reason: "nonfinite-fit-overflow",
+            no_auth: NoAuthorization::VALUE,
+        };
+    }
 
     let mut ss_res = 0.0_f64;
     let mut ss_tot = 0.0_f64;
@@ -77,10 +101,27 @@ pub fn fit_controller_budget_curve(
     for (&x, &y) in xs.iter().zip(ys.iter()) {
         let pred = j_inf + slope * x;
         let res = (y - pred).abs();
+        if !pred.is_finite() || !res.is_finite() {
+            return CurveFitOutcome::CurveUnfit {
+                r_squared: 0.0,
+                max_abs_residual: f64::INFINITY,
+                reason: "nonfinite-fit-overflow",
+                no_auth: NoAuthorization::VALUE,
+            };
+        }
         max_abs_residual = max_abs_residual.max(res);
         ss_res += res * res;
         let dy = y - mean_y;
         ss_tot += dy * dy;
+    }
+
+    if !ss_res.is_finite() || !ss_tot.is_finite() {
+        return CurveFitOutcome::CurveUnfit {
+            r_squared: 0.0,
+            max_abs_residual: f64::INFINITY,
+            reason: "nonfinite-fit-overflow",
+            no_auth: NoAuthorization::VALUE,
+        };
     }
 
     let r_squared = if ss_tot > 1.0e-18 {
@@ -91,7 +132,11 @@ pub fn fit_controller_budget_curve(
         0.0
     };
 
-    if r_squared < min_r_squared || max_abs_residual > max_residual {
+    if !r_squared.is_finite()
+        || !max_abs_residual.is_finite()
+        || r_squared < min_r_squared
+        || max_abs_residual > max_residual
+    {
         return CurveFitOutcome::CurveUnfit {
             r_squared,
             max_abs_residual,

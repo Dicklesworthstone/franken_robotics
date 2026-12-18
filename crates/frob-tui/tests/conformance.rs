@@ -80,3 +80,15 @@ fn rejects_out_of_range_viewport_and_explain_level() {
         Err(RenderError::InvalidExplainLevel { level: 4 })
     );
 }
+
+#[test]
+fn sanitize_handles_escape_before_multibyte_utf8_without_panicking() {
+    for hostile in ["\x1bé", "\x1b🦀safe", "\x1b[éOK", "\x1b]0;café\x07ok"] {
+        let (clean, count) = sanitize_terminal_text(hostile);
+        assert!(count >= 1, "expected escape stripped for {hostile:?}");
+        assert!(!clean.contains('\x1b'));
+        assert!(!clean.contains('\x07'));
+    }
+    let (clean, _) = sanitize_terminal_text("\x1b🦀safe");
+    assert_eq!(clean, "safe");
+}

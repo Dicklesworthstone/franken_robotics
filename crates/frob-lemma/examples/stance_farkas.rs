@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+
 //! Emit independent-auditor inputs for the documented stance exclusion.
 //!
 //! cargo run -p frob-lemma --example stance_farkas -- /tmp/stance affine

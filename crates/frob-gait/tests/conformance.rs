@@ -4,7 +4,7 @@ use frob_core::refusal::RefusalCode;
 use frob_gait::autonomous::{PhaseSource, ShootingMethod, evaluate_orbit_stability};
 use frob_gait::floquet::{FloquetVerdict, monodromy};
 use frob_gait::impact::simultaneous_solve;
-use frob_gait::stride_sequence::evaluate_alternating_sequence;
+use frob_gait::stride_sequence::{evaluate_alternating_sequence, spectral_radius_2x2};
 
 #[test]
 fn n22a_32_antisymmetric_block_catches_unstable_multiplier_and_marks_fixk_incomplete() {
@@ -66,4 +66,11 @@ fn n22c_41_alternating_cycle_product_catches_switched_instability() {
     assert!((rep.rho_cycle_ab - expected_ab).abs() < 1.0e-6);
     assert!(!rep.stable_alternating_cycle);
     assert!((rep.growth_per_stride - expected_ab.sqrt()).abs() < 1.0e-6);
+}
+
+#[test]
+fn spectral_radius_2x2_rejects_overflowing_matrices() {
+    let huge = [[1.0e200, 0.0], [0.0, 1.0e200]];
+    assert!(spectral_radius_2x2(huge).is_none());
+    assert!(evaluate_alternating_sequence(huge, huge).is_none());
 }

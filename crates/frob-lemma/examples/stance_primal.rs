@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+
 //! Construct and emit a fixed rectangular-stance candidate with exact arithmetic.
 //!
 //! cargo run -p frob-lemma --example stance_primal -- /tmp/stance --half-width 3/14

@@ -104,6 +104,14 @@ pub fn sanitize_terminal_text(input: &str) -> (String, usize) {
                     i += 1;
                 }
             } else if i < bytes.len() {
+                // Skip one complete UTF-8 scalar after ESC rather than slicing mid-character.
+                if let Some(ch) = input[i..].chars().next() {
+                    i += ch.len_utf8();
+                } else {
+                    i = bytes.len();
+                }
+            }
+            while i < bytes.len() && !input.is_char_boundary(i) {
                 i += 1;
             }
             continue;

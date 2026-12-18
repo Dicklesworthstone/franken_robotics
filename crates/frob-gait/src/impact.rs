@@ -56,7 +56,7 @@ pub fn simultaneous_solve(
     ];
 
     for p in candidates {
-        if p[0] < -1.0e-12 || p[1] < -1.0e-12 {
+        if !p[0].is_finite() || !p[1].is_finite() || p[0] < -1.0e-12 || p[1] < -1.0e-12 {
             continue;
         }
         let p_clamped = [p[0].max(0.0), p[1].max(0.0)];
@@ -64,6 +64,9 @@ pub fn simultaneous_solve(
             v_pre[0] + g_diag * p_clamped[0] + g_off * p_clamped[1],
             v_pre[1] + g_off * p_clamped[0] + g_diag * p_clamped[1],
         ];
+        if !v_post[0].is_finite() || !v_post[1].is_finite() {
+            continue;
+        }
         let feasible = v_post[0] >= -1.0e-11 && v_post[1] >= -1.0e-11;
         let comp = (p_clamped[0] * v_post[0]).abs() <= 1.0e-10
             && (p_clamped[1] * v_post[1]).abs() <= 1.0e-10;

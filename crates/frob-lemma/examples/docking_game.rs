@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+
 //! Emit a derived threshold-policy candidate for the three-tick docking game.
 //!
 //! cargo run -p frob-lemma --example docking_game -- /tmp/docking

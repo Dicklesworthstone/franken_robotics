@@ -92,3 +92,29 @@ fn n28c_35_curve_fit_accepts_clean_asymptote_and_refuses_unfit_threshold() {
         other => panic!("expected CurveUnfit refusal, got {other:?}"),
     }
 }
+
+#[test]
+fn item_bank_rejects_overflowing_weighted_samples() {
+    let values = [1.0e308, -1.0e308];
+    let target = [1.0, 1.0];
+    let proposal = [0.5, 0.5];
+    assert_eq!(
+        estimate_defensive_mixture(&values, &target, &proposal, 0.5),
+        Err(ItemBankError::InvalidSamples)
+    );
+}
+
+#[test]
+fn curve_fit_rejects_overflowing_inputs_instead_of_fitting_nan() {
+    let huge_y = [(1.0, 1.0e200), (2.0, -1.0e200), (4.0, 1.0e200)];
+    assert!(matches!(
+        fit_controller_budget_curve(&huge_y, 0.95, 0.05),
+        CurveFitOutcome::CurveUnfit { .. }
+    ));
+
+    let tiny_b = [(1.0e-309, 1.0), (2.0, 0.7), (4.0, 0.45)];
+    assert!(matches!(
+        fit_controller_budget_curve(&tiny_b, 0.95, 0.05),
+        CurveFitOutcome::CurveUnfit { .. }
+    ));
+}

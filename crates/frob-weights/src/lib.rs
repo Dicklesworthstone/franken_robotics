@@ -17,6 +17,7 @@ pub mod linalg;
 pub mod operators;
 pub mod project;
 pub mod safetensors;
+pub mod steering;
 pub mod store;
 pub mod stride;
 pub mod ulp;

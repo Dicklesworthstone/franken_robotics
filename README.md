@@ -99,13 +99,13 @@ units), `frob-fsim` (the airlock taking FrankenSim by path), `frob-lie` (SO(2), 
 lint and prelude), `frob-design`, `frob-model`, and `frob-io` (`.fbot` parser, typed bidirectional edit lenses, validated
 rigid-body trees, and lossless URDF/MJCF import), `frob-actuate` and `frob-scene` (actuator and scene foundations),
 `frob-dyn`, `frob-contact`, `frob-phylum`, and `frob-sense` (Featherstone ABA dynamics, discrete Noether energy audit, 3D Lorentz-cone contact, morphology phylum taxonomy, and deterministic IMU/encoder/contact sensors),
-`frob-control`, `frob-analyze`, and `frob-learn` (SE2(3) right-invariant EKF, torque safety shield, Schrodinger-bridge policy morphing, design checks, failure taxonomy, reachability, and reward-free rollout/policy learning), `frob-arena` and `frob-spec` (requirement and mission schemas),
+`frob-control`, `frob-gait`, `frob-analyze`, `frob-learn`, and `frob-opt` (SE2(3) right-invariant EKF, torque safety shield, Schrodinger-bridge policy morphing, Floquet monodromy and plastic-impact gait analysis, design checks, failure taxonomy, reachability, reward-free rollout/policy learning, and lineage bisection/selecting-rung optimization), `frob-arena` and `frob-spec` (requirement and mission schemas),
 `frob-mission`, `frob-shield`, `frob-synth`, `frob-nemesis`, and `frob-autopsy` (mission queries, discrete-time CBF runtime supervision, bounded morphology/controller co-synthesis, lineage-driven fault injection, and rough-path
 chatter diagnostics), `frob-lemma` (certificate bundle writers), `frob-weights` (Layer 4 rank 8,
 Algebraic Weight-Space Programming over SafeTensors, `WP-82`), `frob-worldmodel` (Layer 4 rank 9, video world-model
 airlock, physics-lawfulness audit, and latent probing, `WP-83`), `frob-ground`, `frob-chronicle`, `frob-foundry`, and `frob-lifecycle`
 (calibration, ledger foundations, worst-case tolerance boxes, non-authorizing build packets, and fatigue/thermal wear estimation), `frob-verbs` (verb registry, envelope, and schemas), `frob-cert` (the std-only certificate
-auditor and `frob-verify` binary), `frob-cli` (the `frob` command), `frob-mcp` (pure-Rust MCP tool surface with `GATE-SAFE-02` isolation and bounded tool clusters), `frob-conformance` (end-to-end harness
+auditor and `frob-verify` binary), `frob-cli` (the `frob` command), `frob-mcp` (pure-Rust MCP tool surface with `GATE-SAFE-02` isolation and bounded tool clusters), `frob-tui` (deterministic bounded-width dashboard renderer with ANSI escape sanitization), `frob-conformance` (end-to-end harness
 `frob-e2e`, gate/pilot/hypothesis registers, ten-fold harness `frob-tenfold`), and `xtask` (six workspace checks:
 layers, deps, unsafe, stack, contracts, and generated files). The generated tables below give the current
 gate results and bet verdicts. Every

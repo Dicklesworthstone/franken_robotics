@@ -12,6 +12,10 @@ description = "MCP JSON-RPC surface with <=7-tool task clusters, GATE-SAFE-02 pr
 layer = 7
 rank = 1
 
+[[bin]]
+name = "frob-mcp"
+path = "src/main.rs"
+
 [dependencies]
 frob-core = { path = "../../crates/frob-core" }
 frob-scene = { path = "../../crates/frob-scene" }

@@ -1,0 +1,15 @@
+# Example identity substitutions for `scripts/e2e/verbs_lib.sh` and `frob-surface-diff` (bead NJL-02).
+#
+# One `[[identity]]` row per abbreviated identity appearing in `registries/verbs.toml` examples.
+# Rows are added by the implementing bead (or milestone verb-set bead BD-137 onward) when the
+# corresponding fixture object enters the store. Shared abbreviations with NJL-07's
+# `fixtures/golden/appendix-l/IDENTITIES.toml` must carry identical `full` digests.
+
+schema = "frob.verbs.identities/1"
+
+[[identity]]
+abbrev = "wm:0000"
+full = "wm:0000000000000000000000000000000000000000000000000000000000000000"
+kind = "world-model"
+source = "fixtures/wm/nexar_12_scenarios/suite.toml"
+milestone = "M0"

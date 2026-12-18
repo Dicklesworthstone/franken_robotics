@@ -388,7 +388,74 @@ PY
 e2e_expect_caught "renamed_field_breaking" -- cmp -s "${PLANT_GOLDEN_NC}" "${E2E_WORK_DIR}/load.actual.help.json"
 
 # ---------------------------------------------------------------------------
-# Step 5: MCP server parity placeholder (BD-023)
+# Step 5: Live cross-surface MCP parity (`frob-surface-diff` + `frob-mcp`)
 # ---------------------------------------------------------------------------
-e2e_step "mcp_parity_note" "Record BD-023 prerequisite for live frob-mcp server parity"
-e2e_skip "BD-023 supplies live frob-mcp server parity; 1:1 wm_* tool names and <=7 task-cluster bounds verified by cluster_wm"
+e2e_step "live_mcp_parity_wm" "Verify live CLI <-> MCP parity for cluster wm over stdio and loopback HTTP via frob-surface-diff"
+
+WM_MCP_BIN="${FROB_MCP_BIN:-}"
+if [ -z "${WM_MCP_BIN}" ] || [ ! -x "${WM_MCP_BIN}" ]; then
+  WM_MCP_BIN="${TARGET_DIR}/debug/frob-mcp"
+fi
+if [ ! -x "${WM_MCP_BIN}" ]; then
+  e2e_cmd --name "cargo_build_frob_mcp" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo build --manifest-path "${MANIFEST}" --offline -j 1 -p frob-mcp --bin frob-mcp
+fi
+e2e_assert_file "frob_mcp_bin_exists" "${WM_MCP_BIN}"
+
+WM_DIFF_BIN="${FROB_SURFACE_DIFF_BIN:-}"
+if [ -z "${WM_DIFF_BIN}" ] || [ ! -x "${WM_DIFF_BIN}" ]; then
+  WM_DIFF_BIN="${TARGET_DIR}/debug/frob-surface-diff"
+fi
+if [ ! -x "${WM_DIFF_BIN}" ]; then
+  e2e_cmd --name "cargo_build_frob_surface_diff" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo build --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --bin frob-surface-diff
+fi
+e2e_assert_file "frob_surface_diff_bin_exists" "${WM_DIFF_BIN}"
+
+e2e_cmd --name "wm_surface_diff_parity_stdio" -- \
+  "${WM_DIFF_BIN}" parity --cluster wm --milestone M0 \
+    --frob "${FROB_BIN}" --frob-mcp "${WM_MCP_BIN}" --json
+e2e_assert_eq "wm_parity_stdio_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "wm_parity_stdio_schema" "/schema" "frob.verbs.parity/1"
+e2e_assert_json "wm_parity_stdio_registry" "/registry" "10"
+e2e_assert_json "wm_parity_stdio_cli" "/cli" "10"
+e2e_assert_json "wm_parity_stdio_mcp" "/mcp" "10"
+e2e_assert_json "wm_parity_stdio_missing_cli" "/missing_cli" "[]"
+e2e_assert_json "wm_parity_stdio_missing_mcp" "/missing_mcp" "[]"
+e2e_assert_json "wm_parity_stdio_extra_cli" "/extra_cli" "[]"
+e2e_assert_json "wm_parity_stdio_extra_mcp" "/extra_mcp" "[]"
+e2e_assert_json "wm_parity_stdio_field_diffs" "/field_diffs" "[]"
+e2e_assert_json "wm_parity_stdio_behaviour_diffs" "/behaviour_diffs" "[]"
+
+WM_MCP_PORT_FILE="${E2E_WORK_DIR}/wm_mcp_http_port"
+WM_MCP_HTTP_LOG="${E2E_WORK_DIR}/wm_mcp_http.log"
+"${WM_MCP_BIN}" --http 127.0.0.1:0 --clusters all --port-file "${WM_MCP_PORT_FILE}" >"${WM_MCP_HTTP_LOG}" 2>&1 &
+WM_MCP_HTTP_PID=$!
+trap 'kill "${WM_MCP_HTTP_PID}" 2>/dev/null || true' EXIT
+
+WM_WAIT=0
+while [ ! -s "${WM_MCP_PORT_FILE}" ] && [ "${WM_WAIT}" -lt 50 ]; do
+  sleep 0.1
+  WM_WAIT=$((WM_WAIT + 1))
+done
+e2e_assert_file "wm_mcp_http_port_ready" "${WM_MCP_PORT_FILE}"
+WM_MCP_HTTP_ADDR="$(cat "${WM_MCP_PORT_FILE}")"
+
+e2e_cmd --name "wm_surface_diff_parity_http" -- \
+  "${WM_DIFF_BIN}" parity --cluster wm --milestone M0 \
+    --frob "${FROB_BIN}" --mcp-url "http://${WM_MCP_HTTP_ADDR}/mcp" --json
+e2e_assert_eq "wm_parity_http_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "wm_parity_http_mcp" "/mcp" "10"
+e2e_assert_json "wm_parity_http_field_diffs" "/field_diffs" "[]"
+e2e_assert_json "wm_parity_http_behaviour_diffs" "/behaviour_diffs" "[]"
+
+kill "${WM_MCP_HTTP_PID}" 2>/dev/null || true
+wait "${WM_MCP_HTTP_PID}" 2>/dev/null || true
+trap - EXIT
+
+e2e_cmd --name "wm_surface_diff_snapshot_check" -- \
+  "${WM_DIFF_BIN}" snapshot --check --cluster wm --frob "${FROB_BIN}" --json
+e2e_assert_eq "wm_snapshot_check_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "wm_snapshot_check_diffs" "/diffs" "0"

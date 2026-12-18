@@ -22,6 +22,10 @@ name = "frob-e2e"
 path = "src/bin/frob-e2e.rs"
 
 [[bin]]
+name = "frob-surface-diff"
+path = "src/bin/frob-surface-diff.rs"
+
+[[bin]]
 name = "frob-tenfold"
 path = "src/bin/frob-tenfold.rs"
 
@@ -235,6 +239,7 @@ frob-mission = { path = "../frob-mission" }
 frob-nemesis = { path = "../frob-nemesis" }
 frob-scene = { path = "../frob-scene", default-features = false }
 frob-shield = { path = "../frob-shield" }
+frob-verbs = { path = "../frob-verbs", default-features = false, features = ["registry-only"] }
 fsci-integrate = { path = "../../../frankenscipy/crates/fsci-integrate", default-features = false }
 fsci-opt = { path = "../../../frankenscipy/crates/fsci-opt", default-features = false }
 fsci-spatial = { path = "../../../frankenscipy/crates/fsci-spatial", default-features = false }

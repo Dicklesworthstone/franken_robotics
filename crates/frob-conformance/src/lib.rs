@@ -153,3 +153,4 @@ pub mod tier_matrix;
 pub mod tiers;
 #[path = "../pilots/utility_bracket/mod.rs"]
 pub mod utility_bracket;
+pub mod verbs;

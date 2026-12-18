@@ -24,8 +24,8 @@ use std::path::PathBuf;
 
 use frob_cert::rational::Rational;
 use frob_conformance::alloc::{
-    ALLOCATIONS_PATH, AllocationLedger, RegistryKind, issue_pending, validate_ledger,
-    validate_registry_numbers,
+    ALLOCATIONS_PATH, AllocationLedger, RegistryKind, issue_pending, validate_ka_rows,
+    validate_ledger,
 };
 use frob_conformance::gates_v0::GateRegistry;
 use frob_conformance::known_answers::{ValidationOptions, load_and_validate, load_derivation_file};
@@ -204,7 +204,7 @@ fn pack_late_rows_allocated() {
     let last = issued_blk.last.expect("issued last");
     assert_eq!(last - first + 1, LATE_FIXTURE_COUNT as u64);
 
-    let ka = KnownAnswers::load(&root).expect("load known_answers.toml");
+    let (ka, _) = KnownAnswers::load(&root).expect("load known_answers.toml");
     let mut mapped_rows: Vec<Row> = ka.all().to_vec();
     let mut seen_order = Vec::new();
     for (idx, slug) in LATE_SLUGS.iter().enumerate() {
@@ -232,10 +232,7 @@ fn pack_late_rows_allocated() {
         .expect("reflex-lift-linear row");
     target.id = format!("KA-{outside_num}");
 
-    let cx = Counterexamples::load(&root)
-        .expect("load counterexamples.toml")
-        .0;
-    let err = validate_registry_numbers(&issued_ledger, &planted, cx.all(), KNOWN_ANSWERS_PATH)
+    let err = validate_ka_rows(&issued_ledger, &planted, KNOWN_ANSWERS_PATH, false, None)
         .expect_err("row numbered outside N22c-04 block must be refused");
     let msg = err.to_string();
     assert!(

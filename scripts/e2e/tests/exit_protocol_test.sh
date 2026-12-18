@@ -87,7 +87,48 @@ for plant in self-cert nonzero-check-as-pass missing-required-check register-agr
   fi
 done
 
-# 6. Lint newest exit_protocol NDJSON log via real frob-e2e.
+# 6. Verify RC-62: non-executable attached check fails closed with exit 3 and attached-check-not-run.
+RC62_DIR="$(mktemp -d "${TMPDIR:-/tmp}/frob-exit-rc62.XXXXXX")"
+mkdir -p "${RC62_DIR}/scripts/exit"
+cat > "${RC62_DIR}/scripts/exit/nonexec.sh" <<'SH'
+#!/usr/bin/env bash
+printf '{"blocks":[],"warnings":[],"section":"should never execute"}\n'
+SH
+chmod 0644 "${RC62_DIR}/scripts/exit/nonexec.sh"
+cat > "${RC62_DIR}/scripts/exit/checks.toml" <<'TOML'
+schema = "frob.exitchecks/1"
+
+[[check]]
+id = "firewall"
+owner = "N40-07"
+step = 5
+since = "M0"
+command = "scripts/exit/nonexec.sh"
+TOML
+set +e
+bash "${REPO_ROOT}/scripts/exit/review.sh" M0 \
+  --root "${RC62_DIR}" \
+  --reviewer "rc62-reviewer" \
+  --checks "${RC62_DIR}/scripts/exit/checks.toml" \
+  --out-dir "${RC62_DIR}/out" \
+  --json --fast-check > "${RC62_DIR}/stdout.json" 2> "${RC62_DIR}/stderr.log"
+RC62_EXIT=$?
+set -e
+if [ "${RC62_EXIT}" -eq 3 ] && python3 - "${RC62_DIR}/out/exit_record.json" <<'PY'
+import json, sys
+from pathlib import Path
+rec = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert rec["verdict"].startswith("not exited:"), rec["verdict"]
+reasons = [b["reason"] for b in rec["blocks"] if b["check"] == "firewall"]
+assert any("attached-check-not-run" in r for r in reasons), reasons
+PY
+then
+  ok "RC-62 non-executable attached check caught fail-closed (exit 3, attached-check-not-run)"
+else
+  fail "RC-62 non-executable attached check failed (exit ${RC62_EXIT})"
+fi
+
+# 7. Lint newest exit_protocol NDJSON log via real frob-e2e.
 if [ -x "${REPO_ROOT}/target/debug/frob-e2e" ]; then
   NEWEST="$(find "${REPO_ROOT}/target/e2e-logs/exit_protocol" -maxdepth 1 -name '*.ndjson' 2>/dev/null | sort | tail -n 1 || true)"
   if [ -n "${NEWEST}" ] && "${REPO_ROOT}/target/debug/frob-e2e" lint "${NEWEST}" >/dev/null 2>&1; then

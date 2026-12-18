@@ -214,7 +214,15 @@ for c in due_checks:
         sections.append((cid, owner, c["step"], f"NOT RUN: {msg}"))
         continue
     argv = [str(prog)] + cmd_parts[1:] + [milestone, "--root", str(root), "--json"]
-    proc = subprocess.run(argv, cwd=str(root), capture_output=True, text=True)
+    try:
+        proc = subprocess.run(argv, cwd=str(root), capture_output=True, text=True)
+    except OSError as exc:
+        msg = f"attached-check-not-run: spawn failed ({exc})"
+        (out_dir / f"{cid}.stdout").write_text("", encoding="utf-8")
+        (out_dir / f"{cid}.stderr").write_text(f"{exc}\n", encoding="utf-8")
+        blocks.append({"check": cid, "owner": owner, "id": cid, "reason": msg})
+        sections.append((cid, owner, c["step"], f"NOT RUN: {msg}"))
+        continue
     (out_dir / f"{cid}.stdout").write_text(proc.stdout, encoding="utf-8")
     (out_dir / f"{cid}.stderr").write_text(proc.stderr, encoding="utf-8")
     if proc.returncode != 0:

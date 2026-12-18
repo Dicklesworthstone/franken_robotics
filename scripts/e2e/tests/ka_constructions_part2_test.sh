@@ -160,7 +160,7 @@ STUBEOF
         prc=0
         PATH="$STUB_BIN:$PATH" \
             E2E_BIN="$FROB_E2E_BIN" \
-            E2E_PLANT="$plant" \
+            E2E_PLANT_FAILURE="$plant" \
             E2E_LOGS_ROOT="$plogs" \
             E2E_SCRATCH_ROOT="$pscratch" \
             /bin/bash "$script" > "$SCRATCH/plant-${plant}.out" 2> "$SCRATCH/plant-${plant}.err" || prc=$?
@@ -173,14 +173,20 @@ STUBEOF
             printf 'plant %s produced no NDJSON log\n' "$plant" >&2
             exit 1
         fi
+        if ! grep -Fq "${plant} at " "$pndjson"; then
+            printf 'plant %s did not fire its exact plant arm in %s\n' "$plant" "$pndjson" >&2
+            exit 1
+        fi
         if ! "$FROB_E2E_BIN" lint "$pndjson" > "$SCRATCH/lint-${plant}.out" 2>&1; then
             printf 'plant %s failed frob-e2e lint:\n' "$plant" >&2
             cat "$SCRATCH/lint-${plant}.out" >&2
             exit 1
         fi
         caught_n="$(tail -n 1 "$pndjson" | jq -er '.gates[] | select(.id=="GATE-GAUNT-02") | .controls_caught')"
-        if [[ $caught_n -lt 2 ]]; then
-            printf 'plant %s expected controls_caught>=2 on GATE-GAUNT-02, got %s\n' "$plant" "$caught_n" >&2
+        measured_ok="$(tail -n 1 "$pndjson" | jq -r '.gates[] | select(.id=="GATE-GAUNT-02") | .measured_ok')"
+        if [[ $caught_n -lt 2 || $measured_ok != false ]]; then
+            printf 'plant %s expected controls_caught>=2 and measured_ok=false on GATE-GAUNT-02, got caught=%s measured_ok=%s\n' \
+                "$plant" "$caught_n" "$measured_ok" >&2
             exit 1
         fi
     done

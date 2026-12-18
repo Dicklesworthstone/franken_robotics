@@ -138,6 +138,22 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-150 | §16.5 | GATE-KIN-04 | M1 | — | A world whose solver gave up can be scored as a failed episode |
 | CX-151 | §16.10 | GATE-FID-03 | M2 | — | The referee can adjudicate every scenario the fast tiers run |
 | CX-152 | §16.11 | GATE-FID-07 | M2 | — | A sampled CPU referee shadows most of a GPU run |
+| CX-184 | §19.5 | GATE-HAB-04 | M3 | — | Three labelled landmarks and a known length establish the registration of an imported scene |
+| CX-185 | §19.5 | — | M3 | — | A gravity witness can stand in for the fourth landmark |
+| CX-186 | §19.5 | GATE-HAB-04 | M3 | — | A clearance verdict can be read from nominal surfaces |
+| CX-187 | §19.5 | — | M3 | — | Overlapping swept volumes show a collision, and one penetrating world shows that a body must hit |
+| CX-188 | §19.6 | GATE-HAB-01 | M2 | — | Quantizing the distance field to 16 bits over the whole scene range is fine |
+| CX-189 | §19.9 | GATE-HAB-06 | M3 | — | A wet floor is a patch with a constant low friction coefficient |
+| CX-190 | §19.10 | GATE-HAB-08 | M3 | — | A fixed step is a sufficient proxy for a rug |
+| CX-191 | §19.11 | GATE-HAB-07 | M6 | — | Film transport under a contact can be written with the indicator outside the divergence, 1*div(h*v_bar) |
+| CX-192 | §19.8 | KILL-LIVING | M3 | — | Living matter means a resolved fluid, cloth or cable solver in every training world |
+| CX-193 | §19.14 | GATE-HAB-10, GATE-GAUNT-03 | M3 | — | A scalar disc test decides whether a body fits |
+| CX-194 | §19.14 | KILL-FCLEAR | M3 | — | The default clearance lattice alone answers doorway fits |
+| CX-195 | §19.16 | — | M4 | — | A static rejection settles whether a wheel can climb |
+| CX-196 | §19.18 | GATE-HAB-14, GATE-GAUNT-03 | M3 | — | Splitting train and test scenes by SceneId prevents leakage |
+| CX-197 | §19.19 | — | M2 | — | Each world can have its own scene |
+| CX-198 | §19.19 | GATE-HAB-13 | M2 | — | A narrow band saves an order of magnitude of scene memory, and a 2 cm warehouse is 600 MB |
+| CX-199 | §19.7 | GATE-HAB-05 | M3 | — | Gloss and friction can share one material property |
 | CX-200 | §20.4 | GATE-SENS-04, GATE-GAUNT-03 | M1 | — | Run a 30 Hz policy every thirteenth step of 400 Hz physics (sub-schedules as integer ratios of the physics tick) |
 | CX-201 | §20.6 | GATE-SENS-04 | M1 | — | An exposure window may be closed at both ends |
 | CX-202 | §20.6 | GATE-SENS-06 | M3 | — | A camera exposure that straddles a step can blend the two end poses linearly |
@@ -218,6 +234,13 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-333 | §30.21 | GATE-GROUND-05 | M5 | — | Twenty clean real trials support "under 5%" |
 | CX-334 | §30.21 | GATE-GROUND-01 | M1 | — | Recovering planted parameters from a simulator is a Reality result |
 | CX-335 | §30.2 | GATE-GROUND-01 | M1 | — | Agreement between tiers shows the model is right |
+| CX-345 | §32.9 | GATE-TETHER-05 | M1 | — | Check idempotency by looking up the key, then inserting, in two statements |
+| CX-346 | §32.10 | GATE-TETHER-06 | M1 | — | Paginate by offset |
+| CX-347 | §32.10 | GATE-TETHER-06 | M1 | — | Use a cursor on time alone |
+| CX-348 | §32.7 | GATE-TETHER-07 | M1 | — | Use bare 64-bit JSON integers for tick indices and world addresses |
+| CX-349 | §32.8 | GATE-TETHER-08 | M1 | — | Key telemetry chunks by tick range |
+| CX-350 | §32.8 | GATE-TETHER-08 | M1 | — | Key telemetry by (world, tick) |
+| CX-351 | §32.16 | GATE-TETHER-10 | M3 | — | Priority without preemption protects interactive jobs |
 | CX-352 | §33.11 | — | M0 | — | A branch on abs(omega) <= 1e-12 rad/s separates straight from curved motion |
 | CX-353 | §33.12 | — | M0 | — | A stride tuple means the same thing in every array library |
 | CX-354 | §33.14 | — | M0 | — | A dimension vector is all the typing a quantity needs |
@@ -424,5 +447,12 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-572 | §20.24 | GATE-SENS-16 | M3 | — | Sensor coverage is ray geometry against the scene |
 | CX-573 | §20.25 | GATE-SENS-18 | M3 | — | Unwrap a sampled modulo encoder to the nearest increment |
 | CX-574 | §20.25 | GATE-SENS-18 | M3 | — | A six-axis force-torque sensor reads the sum of the sole's contact forces |
+| CX-575 | §32.24 | GATE-TETHER-16 | M2 | — | Budget a single-file replay by its binary payload size |
+| CX-576 | §32.13 | — | M3 | — | Give a derived token a copy of the budget it asks for, without debiting the parent |
+| CX-577 | §32.13 | — | M3 | — | Break leaderboard ties by arrival time |
+| CX-578 | §19.22 | GATE-HAB-16 | M2 | — | A local signed distance under a scaled instance is the distance in metres |
+| CX-579 | §19.22 | GATE-HAB-16 | M2 | — | Ray hits can be sorted, range-gated or used as optical depth in each instance's local parameter |
+| CX-580 | §19.21 | KILL-FARFIELD | M6 | — | A fork should recompute only what its change touches, over the whole world |
+| CX-581 | §19.21 | GATE-HAB-15 | M6 | — | A dirty tile's neighbours are dirty |
 
-Summary: 419 counterexamples.
+Summary: 449 counterexamples.

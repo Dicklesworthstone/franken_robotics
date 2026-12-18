@@ -2118,6 +2118,296 @@ plant = [
 due = "M2"
 
 [[cx]]
+id = "CX-184"
+shortcut = "Three labelled landmarks and a known length establish the registration of an imported scene"
+case = "A = (0, 0, 0), B = (1, 0, 0), C = (0, 1, 0). The reflection (x, y, z) -> (x, y, -z) fixes all three, so a mirrored room registers with zero residual. A fourth landmark D = (0, 0, 1) maps to (0, 0, -1): residual 2 m"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Four non-coplanar correspondences, L^T L = c^2*I and det L > 0 for any import that admits a parity change or an affine map; FROB-REF-302; PO-HAB-07; GATE-HAB-04"
+rule_ids = ["FROB-REF-302", "PO-HAB-07", "GATE-HAB-04"]
+defined_in = "§19.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N19a-21:cx-184", target = "frob-scene import registration (N19a-21, N19c-04)", defect = "registration from three landmarks with parity and det L > 0 unchecked", expect = "mirrored room registers with zero residual instead of refusing with FROB-REF-302 (GATE-HAB-04)", gates = ["GATE-HAB-04"], feature = "cx-184" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-185"
+shortcut = "A gravity witness can stand in for the fourth landmark"
+case = "If the three landmarks lie in a vertical plane, the reflection through that plane fixes them and preserves gravity; the mirrored room still registers"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The fourth point must be non-coplanar: tetrahedron volume at least 1% of the cube of the largest separation (TARGET); FROB-REF-302"
+rule_ids = ["FROB-REF-302", "§19.5"]
+defined_in = "§19.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N19a-21:cx-185", target = "frob-scene registration non-coplanarity check (N19a-21)", defect = "a gravity witness accepted as the fourth correspondence", expect = "vertical-plane reflection registers with zero residual instead of refusing with FROB-REF-302", feature = "cx-185", gates = ["GATE-HAB-04"] },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-186"
+shortcut = "A clearance verdict can be read from nominal surfaces"
+case = "A nominal 6 mm doorway gap with 4 mm of possible outward error on each side: outer enclosures overlap by 2 mm (clearance not established); inner enclosures are 14 mm apart (penetration not witnessed). The nominal test says clear; the verdict is unknown"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Clearance only from disjoint outer enclosures, penetration only from intersecting inner enclosures, otherwise unknown; INV-HAB-06; GATE-HAB-04"
+rule_ids = ["INV-HAB-06", "GATE-HAB-04"]
+defined_in = "§19.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N19a-22:cx-186", target = "frob-scene enclosure clearance verdict (N19a-22)", defect = "clearance verdict read from nominal surfaces instead of outer/inner enclosures", expect = "returns clear instead of unknown on nominal 6 mm doorway with 4 mm outward error per side (GATE-HAB-04)", gates = ["GATE-HAB-04"], feature = "cx-186" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-187"
+shortcut = "Overlapping swept volumes show a collision, and one penetrating world shows that a body must hit"
+case = "Two bodies' spatial sweeps can overlap although the bodies are never in one place at one time; a universal penetration claim must cover every admitted world, not one (two tested traps; no numeric case)"
+numeric = false
+plan_case = "words"
+case_supplied_by = ""
+rule = "Inner enclosures must intersect at the same time and pose in one jointly admissible world"
+rule_ids = ["§19.5", "INV-HAB-06"]
+defined_in = "§19.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = [
+  { id = "N19a-22:cx-187", target = "frob-scene joint-time penetration predicate (N19a-22, N19b-33)", defect = "two sweeps overlapping in space at different times reported as collision with same-time check removed", expect = "false collision verdict from spatially overlapping non-simultaneous sweeps", fixture = "cx-187", removed_check = "same-time and universal-world intersection check removed", gates = ["GATE-HAB-04"] },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-188"
+shortcut = "Quantizing the distance field to 16 bits over the whole scene range is fine"
+case = "16 bits over +/-10 m resolve 20 m / 65,536 ~= 0.31 mm (0.305 mm): a force step of about 30 N (30.5 N) at 10^5 N/m. Over +/-8 cm the step is about 2.4 um (2.44 um) and the ripple about 0.12 N per contact sample"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Stored values are clamp(phi, -T, +T) with T = 4 fine voxels; ripple at most 1% of weight (GATE-HAB-01)"
+rule_ids = ["GATE-HAB-01"]
+defined_in = "§19.6"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N19b-01:cx-188", target = "frob-scene 16-bit SDF quantization (N19b-01, BD-162, BD-163)", defect = "16-bit quantization over the whole scene range (+/-10 m) without clamp(phi, -T, +T)", expect = "0.305 mm step produces ~30.5 N force ripple exceeding 1% weight limit (GATE-HAB-01)", gates = ["GATE-HAB-01"], feature = "cx-188" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-189"
+shortcut = "A wet floor is a patch with a constant low friction coefficient"
+case = "Time to thin a film to 10 um, t = 3*pi*eta*R^4/(4*F*h1^2): 0.038 s (0.0377 s; 20 mm foot, 100 N, water); 2.3 s (2.26 s; same foot, cooking oil eta = 60 mPa*s); 0.76 s (0.763 s; 60 mm foot, 400 N, water). Against a stance of about 0.3 s the first reaches boundary contact and the other two do not, on the same patch"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Film friction depends on dwell time, load and pad size (the film-friction law, GATE-HAB-06)"
+rule_ids = ["GATE-HAB-06"]
+defined_in = "§19.9"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N19b-05:cx-189", target = "frob-scene film-friction law (N19b-05, N19b-06)", defect = "replaces Stefan squeeze film law with a constant low friction coefficient on wet patches", expect = "fails to separate 0.038 s boundary-contact stance from 2.3 s oil and 0.76 s wide-foot hydrodynamic stances (GATE-HAB-06)", gates = ["GATE-HAB-06"], feature = "cx-189" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-190"
+shortcut = "A fixed step is a sufficient proxy for a rug"
+case = "Pushing an undriven wheel over an edge takes W*tan(alpha), tan(alpha) = sqrt(h*(2r - h))/(r - h). r = 25 mm, h = 10 mm: 4/3 of the load, 67 N (66.7 N) for a 50 N castor; a 2 kg rug resists with about 0.5 x 19.6 N ~= 10 N (9.8 N). The rug slides and folds first; a fixed step is climbed or blocks"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A rug is a thin free rigid slab with its own friction and an edge step (GATE-HAB-08)"
+rule_ids = ["GATE-HAB-08"]
+defined_in = "§19.10"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N19b-03:cx-190", target = "frob-scene rug proxy model (N19b-03, N19b-18)", defect = "models a rug as a fixed step instead of a free rigid slab with friction and edge step", expect = "castor sees 66.7 N fixed-step climb force instead of ~9.8 N rug slide/fold (GATE-HAB-08)", gates = ["GATE-HAB-08"], feature = "cx-190" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-191"
+shortcut = "Film transport under a contact can be written with the indicator outside the divergence, 1*div(h*v_bar)"
+case = "Three cells h = (0, 1, 0), indicator on the middle cell, v_bar = +1: the masked update removes dt/dx from the middle cell and adds it nowhere; the face-flux form moves it into the right-hand cell"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Conservative face-flux update; INV-HAB-07, PO-HAB-05; the mass gate of GATE-HAB-07"
+rule_ids = ["INV-HAB-07", "PO-HAB-05", "GATE-HAB-07"]
+defined_in = "§19.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N19b-09:cx-191", target = "frob-scene advected film transport update (N19b-09, N19b-10)", defect = "places cell indicator outside divergence 1*div(h*v_bar) instead of conservative face fluxes", expect = "loses dt/dx mass from middle cell without depositing in right cell, failing GATE-HAB-07 mass conservation", gates = ["GATE-HAB-07"], feature = "cx-191" },
+]
+due = "M6"
+
+[[cx]]
+id = "CX-192"
+shortcut = "Living matter means a resolved fluid, cloth or cable solver in every training world"
+case = "D3Q19 needs 152 bytes per cell: a 10 x 10 x 3 m room at 1 cm is 45.6 GB for one world, about 374 TB at 8,192 worlds; a 0.1-1 mm film needs 39 GB per m^2; at 50 Hz with u = 1 m/s the lattice Mach number is 3.5 at 1 cm against a limit of 0.3; tau - 1/2 = 6e-6 for water at 10 cm and 20 ms; at 5% activity a coupled world may cost at most 181 rigid worlds"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "ADR-HAB-07: three tiers, only Solid on the critical path; KILL-LIVING"
+rule_ids = ["ADR-HAB-07", "KILL-LIVING", "§19.8"]
+defined_in = "§19.8"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N19b-04:cx-192", target = "frob-scene living-matter tier admission guard (N19b-04)", defect = "request for a resolved D3Q19 solver in every training world with ADR-HAB-07 tier guard removed", expect = "accepts 45.6 GB/world (~374 TB at 8,192 worlds) resolved solver instead of refusing under ADR-HAB-07 / KILL-LIVING", gates = ["KILL-LIVING"], fixture = "cx-192", removed_check = "ADR-HAB-07 Solid-tier critical-path admission guard removed" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-193"
+shortcut = "A scalar disc test decides whether a body fits"
+case = "A 0.60 m wide base in a 0.90 m corridor with a right-angle turn: the inscribed disc says every length fits; the circumscribed disc says a 1.30 m body (diagonal 1.43 m, exact 1.432 m) cannot. By L <= 2*sqrt(2)*a - 2*b = 1.346 m the 1.30 m body passes and a 1.40 m body does not"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Clearance complexes on SE(2) with witness, cut or unresolved (ADR-HAB-08); GATE-HAB-10"
+rule_ids = ["ADR-HAB-08", "GATE-HAB-10", "GATE-GAUNT-03"]
+defined_in = "§19.14"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N19b-26:cx-193", target = "frob-scene SE(2) clearance complex (N19b-26, N19b-35) and MR-29", defect = "replaces SE(2) clearance complex with scalar inscribed/circumscribed disc test", expect = "misclassifies 1.30 m (passes) and 1.40 m (blocked) bodies around 0.90 m turn (limit 1.346 m); caught by GATE-HAB-10 and GATE-GAUNT-03 (MR-29)", gates = ["GATE-HAB-10", "GATE-GAUNT-03"], feature = "cx-193" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-194"
+shortcut = "The default clearance lattice alone answers doorway fits"
+case = "At Delta = 5 cm, 32 headings, rho = 0.40 m the cell error is 74.6 mm, so a fit with total margin under 2e ~= 149 mm is unresolved; with doors uniform in 0.70-0.90 m and bases in 0.45-0.70 m about 22% of pairs fall there, and they are the near fits. Local refinement reduces e to 18.7 mm (12.5 mm, 128 headings) and 6.0 mm (5 mm, 512 headings)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Local refinement is part of the mechanism (18.7 mm at 12.5 mm and 128 headings; 6.0 mm at 5 mm and 512); KILL-FCLEAR above 30% unresolved after refinement"
+rule_ids = ["KILL-FCLEAR", "§19.14"]
+defined_in = "§19.14"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N19b-29:cx-194", target = "frob-scene clearance lattice local refinement loop (N19b-29, N19b-25)", defect = "refinement loop returns immediately after selecting candidates so the default 5 cm / 32-heading lattice answers alone", expect = "doorway_60mm stays Unresolved with 74.6 mm cell error instead of refining to 6.0 mm (KILL-FCLEAR)", gates = ["KILL-FCLEAR"], feature = "cx-194" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-195"
+shortcut = "A static rejection settles whether a wheel can climb"
+case = "r = 50 mm at a 20 mm edge needs mu = 4/3, statically impossible; a body arriving at sqrt(2*g*h) = 0.63 m/s has the energy to rise 20 mm before losses. In an executed planar sill study 62 of 156 statically rejected cases succeeded dynamically"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Static rejection and admission are candidates for a dynamic test, not substitutes; the retrofit search reruns the full procedure"
+rule_ids = ["§19.16", "PILOT-PT-16"]
+defined_in = "§19.16"
+same_as = ""
+label = "FACT planning pilot PILOT-PT-16 (BD-043)"
+rerun = true
+rerun_receipt = "blake3:83860e75c9e70242d2012cc5af51898e7b6bd4ac111d8d3224aae64c1119f14c"
+control_kind = "mutation"
+plant = [
+  { id = "N19b-40:cx-195", target = "frob-scene dynamic sill/retrofit verifier (N19b-40, N19b-41)", defect = "treats static rejection as final with no dynamic test", expect = "wrongly rejects 62 of 156 dynamically climbable sill cases (mu = 4/3 static vs 0.63 m/s dynamic arrival)", feature = "cx-195", gates = ["GATE-HAB-11"] },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-196"
+shortcut = "Splitting train and test scenes by SceneId prevents leakage"
+case = "A layout and its mirror image have different SceneIds and the same aisles; a policy trained on one and scored on the other has seen the test"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Splits are made over groups (base scene, mirrors, clutter and retrofit variants, shared brick pools, scans of one building); INV-HAB-09, FROB-REF-311; GATE-HAB-14"
+rule_ids = ["INV-HAB-09", "FROB-REF-311", "GATE-HAB-14", "GATE-GAUNT-03"]
+defined_in = "§19.18"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N19c-11:cx-196", target = "frob-scene train/test scene group splitter (N19c-11, BD-235, N19c-15) and MR-31", defect = "splits train and test scenes by raw SceneId instead of lineage/mirror scene group", expect = "admits mirrored layout across train/test boundary instead of refusing with FROB-REF-311; caught by GATE-HAB-14 and GATE-GAUNT-03 (MR-31)", gates = ["GATE-HAB-14", "GATE-GAUNT-03"], feature = "cx-196" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-197"
+shortcut = "Each world can have its own scene"
+case = "8,192 worlds each with its own 2 cm home is 8,192 x 75 MB = 614 GB (614.4 GB): 26 times a 24 GB card (25.6x) and more than twice the 222.7 GiB (239.1 GB) working-set limit (2.57x); per-world state is only about 20-53 kB (<= 0.43 GB total)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "ADR-HAB-05: one scene serves many worlds through a shared brick pool"
+rule_ids = ["ADR-HAB-05", "§19.19"]
+defined_in = "§19.19"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N19c-16:cx-197", target = "frob-scene shared brick pool memory budget check (N19c-16, BD-164)", defect = "request for one 2 cm scene per world at 8,192 worlds with ADR-HAB-05 sharing check removed", expect = "admits 614.4 GB per-world scene allocation (25.6x 24 GB card, 2.57x 222.7 GiB working set) instead of enforcing shared brick pool", fixture = "cx-197", removed_check = "ADR-HAB-05 shared brick pool admission check removed", gates = ["GATE-HAB-13"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-198"
+shortcut = "A narrow band saves an order of magnitude of scene memory, and a 2 cm warehouse is 600 MB"
+case = "A 60 x 40 x 8 m warehouse at 2 cm is 4.8 GB dense; 600 MB belongs to 4 cm. The band keeps min(1, (A/V)*t*s): a factor of one to five at 2 cm, 1.5 to 11 at 1 cm; a cluttered home gains least"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The memory table; measured occupancy at GATE-HAB-13"
+rule_ids = ["GATE-HAB-13"]
+defined_in = "§19.19"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N19c-16:cx-198", target = "frob-scene byte model and occupancy check (N19c-16, N19c-17)", defect = "memory claim 'a 2 cm warehouse is 600 MB' offered to scene byte model with resolution check removed", expect = "accepts 600 MB (4 cm) claim for a 2 cm 60x40x8 m warehouse whose dense grid is 4.8 GB (GATE-HAB-13)", gates = ["GATE-HAB-13"], fixture = "cx-198", removed_check = "voxel-size dense byte model verification removed" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-199"
+shortcut = "Gloss and friction can share one material property"
+case = "A glossy tile can give a bad depth sample and low traction for unrelated reasons; the four-state tile (matte dry, glossy dry, matte wet, glossy wet): an optical change must leave physics digests unchanged and a contact change must leave ray outputs unchanged (no numeric case)"
+numeric = false
+plan_case = "words"
+case_supplied_by = ""
+rule = "ADR-HAB-03: two maps joined only by declared latents; GATE-HAB-05; control: a build that derives friction from r0"
+rule_ids = ["ADR-HAB-03", "GATE-HAB-05"]
+defined_in = "§19.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-229:cx-199", target = "frob-scene interface and optical material map separation (BD-229, N19a-44)", defect = "build that derives friction from optical gloss parameter r0", expect = "optical change alters physics digest on four-state tile, failing GATE-HAB-05", gates = ["GATE-HAB-05"], feature = "cx-199" },
+]
+due = "M3"
+
+[[cx]]
 id = "CX-200"
 shortcut = "Run a 30 Hz policy every thirteenth step of 400 Hz physics (sub-schedules as integer ratios of the physics tick)"
 case = "400/13 = 30.77 Hz. Over a 20 s episode, counted on the half-open window, that is 616 decisions instead of 600, and a reward counted per decision is overpaid by 2.7%. The exact schedule (Q = 1,200) realizes decisions at boundaries 0, 14, 27, 40 with lateness 0, 2, 1, 0 quanta and a long-run rate of exactly 30 Hz"
@@ -3573,6 +3863,132 @@ plant = [
   { id = "BD-139:cx-335", target = "the Reality citation check of GATE-GROUND-01 (rows 31 to 35 of BD-139's battery)", defect = "another claim offered as Reality: agreement with a pinned oracle, with a published real-robot figure, between tiers; recovery of planted parameters; a paired verdict or a throughput figure", expect = "with the Reality-citation check removed the tier-agreement result (row 33) is accepted as a Reality citation and the gate fails; with the check in place the five rows are refused with FROB-REF-819", gates = ["GATE-GROUND-01"], fixture = "cx-335", removed_check = "Reality-citation check removed in GATE-GROUND-01" },
 ]
 due = "M1"
+
+[[cx]]
+id = "CX-345"
+shortcut = "Check idempotency by looking up the key, then inserting, in two statements"
+case = "Requests A and B carry the same key and payload. A looks up and misses; B looks up and misses; A inserts; B inserts. Two jobs run and the budget is charged twice"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "One transaction with a unique index on (principal, verb, key) binds key, canonical request digest, budget reservation and job"
+rule_ids = ["GATE-TETHER-05", "PO-TETHER-01"]
+defined_in = "§32.9"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N32a-09:idem-two-statement", target = "frob-verbs admission transaction (N32a-09, BD-211)", defect = "replaces immediate transaction with separate lookup and insert statements without unique index on (principal, verb, key)", expect = "GATE-TETHER-05 observes two jobs or two budget charges in 1,000 races, and PO-TETHER-01 exhaustive interleaving check finds A-miss, B-miss, A-insert, B-insert", gates = ["GATE-TETHER-05"], feature = "idem-two-statement" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-346"
+shortcut = "Paginate by offset"
+case = "Rows at t = 1, 2, 3, 4, page size 2. Page one returns {1, 2}. A chunk from a slower world then commits a row at t = 1.5. Offset 2 now returns {2, 3}: row 2 is repeated"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Pagination pinned to the committed frontier of the first page; later pages read only rows at or below that frontier and strictly after the last key; refusals FROB-REF-806 and FROB-REF-807"
+rule_ids = ["GATE-TETHER-06", "FROB-REF-806", "FROB-REF-807"]
+defined_in = "§32.10"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N32a-10:cursor-offset", target = "frob-verbs pagination cursor (N32a-10, BD-211)", defect = "paginates by (offset, limit) instead of pinning to the committed frontier of page one", expect = "GATE-TETHER-06 reports repeated row 2 on the planted append at t = 1.5 where correct pagination returns {3, 4}", gates = ["GATE-TETHER-06"], feature = "cursor-offset" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-347"
+shortcut = "Use a cursor on time alone"
+case = "Two worlds w1 and w2 each have a sample at t = 2 and page one ends on the first; a cursor reading 'after t = 2' skips the second sample at t = 2"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The total-order key (instant, world address, channel, sample index), so rows that share a timestamp still have one order"
+rule_ids = ["GATE-TETHER-06"]
+defined_in = "§32.10"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N32a-10:cursor-time-only", target = "frob-verbs pagination cursor key (N32a-10, BD-211)", defect = "stores only the timestamp instant instead of the total-order tuple (instant, world address, channel, sample index)", expect = "GATE-TETHER-06 reports a skipped sample at t = 2 from world w2", gates = ["GATE-TETHER-06"], feature = "cursor-time-only" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-348"
+shortcut = "Use bare 64-bit JSON integers for tick indices and world addresses"
+case = "Tick index 9,007,199,254,740,993 (2^53 + 1) silently rounds to 9,007,199,254,740,992 in a client that reads JSON numbers as IEEE-754 doubles, whereas 2^53 - 1 = 9,007,199,254,740,991 survives exact round-trip"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Two schema types replace integer: int53 (JSON number refused outside +-(2^53 - 1)) and u64str/i64str (decimal strings for world addresses, seeds, stream counters, tick indices, nanosecond instants); FROB-REF-808"
+rule_ids = ["GATE-TETHER-07", "FROB-REF-808"]
+defined_in = "§32.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N32a-07:schema-bare-int64", target = "frob-verbs integer schema lint and serializer (N32a-07, BD-211)", defect = "declares a tick index as a bare 64-bit JSON integer instead of u64str", expect = "schema lint fails and golden envelope set through double-decoding client shows 9007199254740993 changed to 9007199254740992 (GATE-TETHER-07)", gates = ["GATE-TETHER-07"], feature = "schema-bare-int64" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-349"
+shortcut = "Key telemetry chunks by tick range"
+case = "A retry splits a shard, and ranges [0, 100) and [50, 150) with C = 50 both cover ticks 50 to 99 (chunks {0, 1} and {1, 2}, sharing chunk 1); with range keys both commit"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A fixed logical chunk partition per (world, episode): chunk k covers ticks [k*C, (k + 1)*C); a second submission of a committed extent is a duplicate (original receipt) or a conflict (FROB-REF-810)"
+rule_ids = ["GATE-TETHER-08", "FROB-REF-810"]
+defined_in = "§32.8"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N32a-08:chunk-key-tick-range", target = "frob-verbs job ledger telemetry chunk store (N32a-08, BD-210)", defect = "keys telemetry chunks by (world, episode, first_tick, last_tick) instead of fixed logical chunk index k", expect = "GATE-TETHER-08 observes overlapping committed extents [0, 100) and [50, 150) on the planted shard split", gates = ["GATE-TETHER-08"], feature = "chunk-key-tick-range" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-350"
+shortcut = "Key telemetry by (world, tick)"
+case = "Two episodes in the same world each start at tick 0; a reset reuses tick zero and the second episode overwrites the first"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The episode index is part of the chunk key"
+rule_ids = ["GATE-TETHER-08"]
+defined_in = "§32.8"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N32a-08:chunk-key-no-episode", target = "frob-verbs telemetry chunk key (N32a-08, BD-210)", defect = "omits the episode index from the telemetry chunk key", expect = "GATE-TETHER-08 observes the first episode's tick-0 chunk overwritten after a reset", gates = ["GATE-TETHER-08"], feature = "chunk-key-no-episode" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-351"
+shortcut = "Priority without preemption protects interactive jobs"
+case = "One device, 90% of jobs 10 s and 10% of jobs 30 min (1,800 s): E[S] = 189 s, E[S^2] = 324,090 s^2. M/G/1 at rho = 0.7: short job waits 2,001 s (2,000.6 s) FCFS, 621 s (620.9 s) non-preemptive priority, and 0.17 s (0.172 s) plus one quantum under preempt-resume; across rho = 0.5, 0.7, 0.8, 0.9 waits are 857/2001/3430/7716 s FCFS, 439/621/713/806 s priority, 0.12/0.17/0.20/0.22 s preempt-resume with long-job slowdowns 2.4%, 3.4%, 4.0%, 4.5%"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Slot dispatch with preemption at kernel-batch boundaries (dispatcher decision core DC-09)"
+rule_ids = ["GATE-TETHER-10", "DC-09"]
+defined_in = "§32.16"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N32a-20:dispatch-no-preempt", target = "frobd slot dispatcher and queueing simulator (N32a-20, BD-296)", defect = "removes the preemption arm from slot dispatch, leaving non-preemptive priority only", expect = "discrete-event check of KA-758 returns 621 s at rho = 0.7 and GATE-TETHER-10 6 s p95 interactive wait limit fails", gates = ["GATE-TETHER-10"], feature = "dispatch-no-preempt" },
+]
+due = "M3"
 
 [[cx]]
 id = "CX-352"
@@ -7401,3 +7817,136 @@ plant = [
   { id = "N20b-41:loadcell-contact-sum", target = "six-axis force-torque distal momentum-balance sensor (N20b-41)", defect = "reports raw sole contact sum instead of distal momentum balance including foot weight and acceleration", expect = "reports 100 N and 0 N instead of +80.38 N and -23.62 N for the 2 kg foot; caught by N20b-41 load-cell rows", gates = ["GATE-SENS-18"], feature = "loadcell-contact-sum" },
 ]
 due = "M3"
+
+[[cx]]
+id = "CX-575"
+slug = "tether-packet-payload-budget"
+shortcut = "Budget a single-file replay by its binary payload size"
+case = "6,200,000 bytes of timeline rows are under an 8 MiB (8,388,608-byte) cap as binary, 8,266,667 bytes once Base64-encoded (x 4/3) and 8,866,667 bytes with the 600,000-byte page: over cap"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The packet writer computes the encoded size before it writes anything; over the cap it refuses with the size table and three reductions; nothing is truncated"
+rule_ids = ["GATE-TETHER-16", "§32.24"]
+defined_in = "§32.24"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N32b-24:packet-binary-budget", target = "single-file replay packet writer (N32b-24, N24a-41, N32b-41)", defect = "budgets single-file replay by raw binary payload size instead of Base64-encoded plus HTML page size", expect = "writes an 8,866,667-byte packet over the 8,388,608-byte (8 MiB) cap instead of refusing with size table and three reductions (GATE-TETHER-16)", gates = ["GATE-TETHER-16"], feature = "packet-binary-budget" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-576"
+slug = "tether-derived-budget-copy"
+shortcut = "Give a derived token a copy of the budget it asks for, without debiting the parent"
+case = "A parent with 600 GPU-seconds derives three sub-agent tokens of 600 each: 2,400 GPU-seconds are spendable under a 600-second grant"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The budget of a derived token is debited from its parent in the transaction that creates it"
+rule_ids = ["§32.13"]
+defined_in = "§32.13"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N32b-02:derived-token-copy", target = "frobd token attenuation transaction (N32b-02)", defect = "copies requested budget to each derived child token without debiting the parent grant", expect = "parent + 3 children expose 2,400 GPU-seconds under a 600-second parent grant", feature = "derived-token-copy" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-577"
+slug = "tether-leaderboard-arrival-order"
+shortcut = "Break leaderboard ties by arrival time"
+case = "Entries P and Q have equal metric. Daemon X saw P then Q; daemon Y saw Q then P. After merging, the two leaderboards differ"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Ties break by a total order: metric, then content address"
+rule_ids = ["§32.13"]
+defined_in = "§32.13"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N32b-03:leaderboard-arrival-ties", target = "frobd shared archive leaderboard comparator (N32b-03)", defect = "breaks equal-metric leaderboard ties by local arrival time instead of content address", expect = "daemons X and Y produce divergent merged orderings for tied entries P and Q", feature = "leaderboard-arrival-ties" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-578"
+slug = "CXH-A"
+shortcut = "A local signed distance under a scaled instance is the distance in metres"
+case = "Unit sphere scaled by (2, 0.5, 1). At world point (0, 0.6, 0) the local distance is 0.20 and the clearance is 0.10 m: read as metres, it admits a 0.15 m probe that intersects. At (2.2, 0, 0) local 0.10, clearance 0.20 m. Both lie in [0.5*d, 2*d]"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A local distance d bounds the world distance to [sigma_min(A)*d, sigma_max(A)*d]; equality only for uniform scale; GATE-HAB-16"
+rule_ids = ["GATE-HAB-16", "§19.22"]
+defined_in = "§19.22"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N19c-38:cxh-a", target = "frob-scene scaled-instance SDF world interval bound (N19c-38, N19c-40)", defect = "reads local signed distance directly as world metres without scaling by [sigma_min(A), sigma_max(A)]", expect = "reports 0.20 m instead of 0.10 m at (0, 0.6, 0), admitting intersecting 0.15 m probe (GATE-HAB-16)", gates = ["GATE-HAB-16"], feature = "cxh-a" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-579"
+slug = "CXH-B"
+shortcut = "Ray hits can be sorted, range-gated or used as optical depth in each instance's local parameter"
+case = "An opaque foreground plane at 2 m in an instance of scale 1/2 reports local parameter 4; a background plane at 3 m in an instance of scale 3 reports 1. Sorting local values returns the occluded plane; a 2.5 m range gate on local values discards the foreground and keeps the background"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "s_W = s_L / ||A^-1 * d||, converted before sort, clip and depth; GATE-HAB-16"
+rule_ids = ["GATE-HAB-16", "§19.22"]
+defined_in = "§19.22"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N19c-39:cxh-b", target = "frob-sense scaled-instance ray hit sorter and range gate (N19c-39, N19c-40)", defect = "sorts and range-gates ray hits in per-instance local parameter s_L instead of world metres s_W", expect = "returns background plane (local 1, world 3 m) ahead of foreground plane (local 4, world 2 m) and mis-gates at 2.5 m (GATE-HAB-16)", gates = ["GATE-HAB-16"], feature = "cxh-b" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-580"
+slug = "CXH-C"
+shortcut = "A fork should recompute only what its change touches, over the whole world"
+case = "With a = 0.20 of fork compute in field tiles, a dirty fraction of zero still costs (1 - a) + b = 0.81 of a full recomputation (with b = 0.01), a factor of 1.23: the robot, its contacts, sensors and controller dominate and always differ from the parent"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Reuse is limited to field tiles and enabled only where the phase ledger shows a >= 0.8; KILL-FARFIELD"
+rule_ids = ["KILL-FARFIELD", "§19.21"]
+defined_in = "§19.21"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N19c-33:cxh-c", target = "frob-scene far-field fork-reuse ceiling gate (N19c-33, N19c-34)", defect = "fork-reuse claim over the whole world at a = 0.20 with phase-ledger a >= 0.8 threshold check removed", expect = "enables reuse when (1 - a) + b = 0.81 (factor 1.23x) violates KILL-FARFIELD", gates = ["KILL-FARFIELD"], fixture = "cxh-c", removed_check = "phase-ledger field-tile share a >= 0.8 gate removed" },
+]
+due = "M6"
+
+[[cx]]
+id = "CX-581"
+slug = "CXH-D"
+shortcut = "A dirty tile's neighbours are dirty"
+case = "A door swung through a dry room: the tiles it overlaps are recomputed, their content equals the parent's, and no neighbour becomes dirty, because keys are built from content digests, not from the fact of recomputation"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "TileKey over content digests; the dirty set shrinks when a disturbance dies out; GATE-HAB-15"
+rule_ids = ["GATE-HAB-15", "§19.21"]
+defined_in = "§19.21"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N19c-34:cxh-d", target = "frob-scene content-addressed tile dirty propagation (N19c-34, N19c-36)", defect = "marks neighbours of every recomputed tile dirty regardless of whether content digest changed", expect = "door swung through dry room spreads dirty flags across unchanged neighbours, failing GATE-HAB-15", gates = ["GATE-HAB-15"], feature = "cxh-d" },
+]
+due = "M6"

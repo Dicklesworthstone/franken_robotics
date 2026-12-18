@@ -1,0 +1,201 @@
+{
+  "schema": "frob.tether.counterexamples/1",
+  "origin": "synthetic",
+  "source": "crates/frob-conformance/registry/counterexamples.toml",
+  "bead": "N32-CX",
+  "entries": [
+    {
+      "id": "CX-345",
+      "slug": "",
+      "shortcut": "Check idempotency by looking up the key, then inserting, in two statements",
+      "case": "Requests A and B carry the same key and payload. A looks up and misses; B looks up and misses; A inserts; B inserts. Two jobs run and the budget is charged twice",
+      "rule": "One transaction with a unique index on (principal, verb, key) binds key, canonical request digest, budget reservation and job",
+      "rule_ids": [
+        "GATE-TETHER-05",
+        "PO-TETHER-01"
+      ],
+      "defined_in": "§32.9",
+      "label": "DESIGN",
+      "control_kind": "mutation",
+      "plant_id": "N32a-09:idem-two-statement",
+      "feature": "idem-two-statement",
+      "gates": [
+        "GATE-TETHER-05"
+      ],
+      "due": "M1"
+    },
+    {
+      "id": "CX-346",
+      "slug": "",
+      "shortcut": "Paginate by offset",
+      "case": "Rows at t = 1, 2, 3, 4, page size 2. Page one returns {1, 2}. A chunk from a slower world then commits a row at t = 1.5. Offset 2 now returns {2, 3}: row 2 is repeated",
+      "rule": "Pagination pinned to the committed frontier of the first page; later pages read only rows at or below that frontier and strictly after the last key; refusals FROB-REF-806 and FROB-REF-807",
+      "rule_ids": [
+        "GATE-TETHER-06",
+        "FROB-REF-806",
+        "FROB-REF-807"
+      ],
+      "defined_in": "§32.10",
+      "label": "DESIGN",
+      "control_kind": "mutation",
+      "plant_id": "N32a-10:cursor-offset",
+      "feature": "cursor-offset",
+      "gates": [
+        "GATE-TETHER-06"
+      ],
+      "due": "M1"
+    },
+    {
+      "id": "CX-347",
+      "slug": "",
+      "shortcut": "Use a cursor on time alone",
+      "case": "Two worlds w1 and w2 each have a sample at t = 2 and page one ends on the first; a cursor reading 'after t = 2' skips the second sample at t = 2",
+      "rule": "The total-order key (instant, world address, channel, sample index), so rows that share a timestamp still have one order",
+      "rule_ids": [
+        "GATE-TETHER-06"
+      ],
+      "defined_in": "§32.10",
+      "label": "DESIGN",
+      "control_kind": "mutation",
+      "plant_id": "N32a-10:cursor-time-only",
+      "feature": "cursor-time-only",
+      "gates": [
+        "GATE-TETHER-06"
+      ],
+      "due": "M1"
+    },
+    {
+      "id": "CX-348",
+      "slug": "",
+      "shortcut": "Use bare 64-bit JSON integers for tick indices and world addresses",
+      "case": "Tick index 9,007,199,254,740,993 (2^53 + 1) silently rounds to 9,007,199,254,740,992 in a client that reads JSON numbers as IEEE-754 doubles, whereas 2^53 - 1 = 9,007,199,254,740,991 survives exact round-trip",
+      "rule": "Two schema types replace integer: int53 (JSON number refused outside +-(2^53 - 1)) and u64str/i64str (decimal strings for world addresses, seeds, stream counters, tick indices, nanosecond instants); FROB-REF-808",
+      "rule_ids": [
+        "GATE-TETHER-07",
+        "FROB-REF-808"
+      ],
+      "defined_in": "§32.7",
+      "label": "DESIGN",
+      "control_kind": "mutation",
+      "plant_id": "N32a-07:schema-bare-int64",
+      "feature": "schema-bare-int64",
+      "gates": [
+        "GATE-TETHER-07"
+      ],
+      "due": "M1"
+    },
+    {
+      "id": "CX-349",
+      "slug": "",
+      "shortcut": "Key telemetry chunks by tick range",
+      "case": "A retry splits a shard, and ranges [0, 100) and [50, 150) with C = 50 both cover ticks 50 to 99 (chunks {0, 1} and {1, 2}, sharing chunk 1); with range keys both commit",
+      "rule": "A fixed logical chunk partition per (world, episode): chunk k covers ticks [k*C, (k + 1)*C); a second submission of a committed extent is a duplicate (original receipt) or a conflict (FROB-REF-810)",
+      "rule_ids": [
+        "GATE-TETHER-08",
+        "FROB-REF-810"
+      ],
+      "defined_in": "§32.8",
+      "label": "DESIGN",
+      "control_kind": "mutation",
+      "plant_id": "N32a-08:chunk-key-tick-range",
+      "feature": "chunk-key-tick-range",
+      "gates": [
+        "GATE-TETHER-08"
+      ],
+      "due": "M1"
+    },
+    {
+      "id": "CX-350",
+      "slug": "",
+      "shortcut": "Key telemetry by (world, tick)",
+      "case": "Two episodes in the same world each start at tick 0; a reset reuses tick zero and the second episode overwrites the first",
+      "rule": "The episode index is part of the chunk key",
+      "rule_ids": [
+        "GATE-TETHER-08"
+      ],
+      "defined_in": "§32.8",
+      "label": "DESIGN",
+      "control_kind": "mutation",
+      "plant_id": "N32a-08:chunk-key-no-episode",
+      "feature": "chunk-key-no-episode",
+      "gates": [
+        "GATE-TETHER-08"
+      ],
+      "due": "M1"
+    },
+    {
+      "id": "CX-351",
+      "slug": "",
+      "shortcut": "Priority without preemption protects interactive jobs",
+      "case": "One device, 90% of jobs 10 s and 10% of jobs 30 min (1,800 s): E[S] = 189 s, E[S^2] = 324,090 s^2. M/G/1 at rho = 0.7: short job waits 2,001 s (2,000.6 s) FCFS, 621 s (620.9 s) non-preemptive priority, and 0.17 s (0.172 s) plus one quantum under preempt-resume; across rho = 0.5, 0.7, 0.8, 0.9 waits are 857/2001/3430/7716 s FCFS, 439/621/713/806 s priority, 0.12/0.17/0.20/0.22 s preempt-resume with long-job slowdowns 2.4%, 3.4%, 4.0%, 4.5%",
+      "rule": "Slot dispatch with preemption at kernel-batch boundaries (dispatcher decision core DC-09)",
+      "rule_ids": [
+        "GATE-TETHER-10",
+        "DC-09"
+      ],
+      "defined_in": "§32.16",
+      "label": "DESIGN",
+      "control_kind": "mutation",
+      "plant_id": "N32a-20:dispatch-no-preempt",
+      "feature": "dispatch-no-preempt",
+      "gates": [
+        "GATE-TETHER-10"
+      ],
+      "due": "M3"
+    },
+    {
+      "id": "CX-575",
+      "slug": "tether-packet-payload-budget",
+      "shortcut": "Budget a single-file replay by its binary payload size",
+      "case": "6,200,000 bytes of timeline rows are under an 8 MiB (8,388,608-byte) cap as binary, 8,266,667 bytes once Base64-encoded (x 4/3) and 8,866,667 bytes with the 600,000-byte page: over cap",
+      "rule": "The packet writer computes the encoded size before it writes anything; over the cap it refuses with the size table and three reductions; nothing is truncated",
+      "rule_ids": [
+        "GATE-TETHER-16",
+        "§32.24"
+      ],
+      "defined_in": "§32.24",
+      "label": "DESIGN",
+      "control_kind": "mutation",
+      "plant_id": "N32b-24:packet-binary-budget",
+      "feature": "packet-binary-budget",
+      "gates": [
+        "GATE-TETHER-16"
+      ],
+      "due": "M2"
+    },
+    {
+      "id": "CX-576",
+      "slug": "tether-derived-budget-copy",
+      "shortcut": "Give a derived token a copy of the budget it asks for, without debiting the parent",
+      "case": "A parent with 600 GPU-seconds derives three sub-agent tokens of 600 each: 2,400 GPU-seconds are spendable under a 600-second grant",
+      "rule": "The budget of a derived token is debited from its parent in the transaction that creates it",
+      "rule_ids": [
+        "§32.13"
+      ],
+      "defined_in": "§32.13",
+      "label": "DESIGN",
+      "control_kind": "mutation",
+      "plant_id": "N32b-02:derived-token-copy",
+      "feature": "derived-token-copy",
+      "gates": [],
+      "due": "M3"
+    },
+    {
+      "id": "CX-577",
+      "slug": "tether-leaderboard-arrival-order",
+      "shortcut": "Break leaderboard ties by arrival time",
+      "case": "Entries P and Q have equal metric. Daemon X saw P then Q; daemon Y saw Q then P. After merging, the two leaderboards differ",
+      "rule": "Ties break by a total order: metric, then content address",
+      "rule_ids": [
+        "§32.13"
+      ],
+      "defined_in": "§32.13",
+      "label": "DESIGN",
+      "control_kind": "mutation",
+      "plant_id": "N32b-03:leaderboard-arrival-ties",
+      "feature": "leaderboard-arrival-ties",
+      "gates": [],
+      "due": "M3"
+    }
+  ]
+}

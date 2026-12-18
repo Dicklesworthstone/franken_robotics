@@ -150,6 +150,28 @@ tags = ["L-a", "L-b", "L-c", "L-d"]
 
 [[block]]
 registry = "cx"
+first = 575
+last = 577
+owner = "N32-CX"
+section = "§32.24, §32.13"
+count = 3
+status = "filled"
+milestone = "M1"
+tags = ["tether-packet-payload-budget", "tether-derived-budget-copy", "tether-leaderboard-arrival-order"]
+
+[[block]]
+registry = "cx"
+first = 578
+last = 581
+owner = "N19-CX"
+section = "§19.21, §19.22"
+count = 4
+status = "filled"
+milestone = "M2"
+tags = ["CXH-A", "CXH-B", "CXH-C", "CXH-D"]
+
+[[block]]
+registry = "cx"
 owner = "N13-CX"
 section = "§13.11"
 count = 1

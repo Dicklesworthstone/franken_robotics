@@ -150,3 +150,12 @@ count = 8
 status = "reserved"
 milestone = "M1"
 tags = ["KA-ARENA-W1", "KA-ARENA-W2", "KA-ARENA-A1", "KA-ARENA-A2", "KA-ARENA-I1", "KA-ARENA-I2", "KA-ARENA-E1", "KA-ARENA-E2"]
+
+[[block]]
+registry = "ka"
+owner = "N22c-04"
+section = "§22.20 to §22.25"
+count = 8
+status = "reserved"
+milestone = "M1"
+tags = ["reflex-lift-linear", "reflex-lift-abs", "reflex-preslip-cart", "reflex-lane-cart", "reflex-planar-loop", "reflex-rimless-autonomous", "reflex-two-modes", "reflex-sampled-damper"]

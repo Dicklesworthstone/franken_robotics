@@ -56,6 +56,7 @@ pub fn group_absent_refusal(missing: Group) -> Refusal {
 ///
 /// Evaluates `groups` strictly in declared order and returns `FROB-REF-790` on
 /// the first absent group without allocating work or charging any budget.
+#[allow(clippy::result_large_err)]
 pub fn require(groups: &[Group]) -> Result<(), Refusal> {
     for &group in groups {
         if !BUILT_WITH.contains(&group) {

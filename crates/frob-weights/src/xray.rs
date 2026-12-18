@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use frob_core::canon::CanonWriter;
 
 use crate::domain_hash_hex;
-use crate::linalg::{Matrix, SVD_RELATIVE_RANK_TOLERANCE, thin_svd};
+use crate::linalg::{Matrix, thin_svd, thin_svd_with_condition};
 use crate::{TensorDtype, WeightId, WeightsError};
 
 /// Maximum serialized UTF-8 byte length of `--format agent-brief` (`UWSP-02`).
@@ -496,16 +496,9 @@ pub fn compute_xray(
                     *x /= fail_traces.rows as f64;
                 }
                 let jac = mlp.input_output_jacobian(&mean_z)?;
-                let j_svd = thin_svd(&jac)?;
+                let (j_svd, cond) = thin_svd_with_condition(&jac)?;
                 let smax = j_svd.s.first().copied().unwrap_or(0.0);
                 let smin = j_svd.s.last().copied().unwrap_or(0.0);
-                // Changing all action units together scales both singular
-                // values. Only relative loss of rank affects conditioning.
-                let cond = if smax > 0.0 && smin / smax > SVD_RELATIVE_RANK_TOLERANCE {
-                    smax / smin
-                } else {
-                    f64::INFINITY
-                };
                 (smax, smin, cond)
             } else {
                 (0.0, 0.0, 1.0)
@@ -593,6 +586,87 @@ mod tests {
             assert!(!brief.contains(r#""jacobian_sigma_max":"0.000000""#));
             let report = diagnose(Some(near.scale(scale)));
             assert_eq!(report.jacobian_condition_number, 2f64.powi(42));
+        }
+    }
+
+    #[test]
+    fn condition_precedes_rounding_back_to_subnormal_action_units() {
+        let unit = f64::from_bits(1);
+        // J^T J has eigenvalues (3 +/- sqrt(5)) / 2. Restoring the units
+        // rounds the singular values to 2 and 1 ulps, losing their ratio.
+        let shear = Matrix::from_vec(2, 2, vec![1., 1., 0., 1.]).unwrap();
+        let expected = (3.0 + 5.0_f64.sqrt()) / 2.0;
+        for j in [shear.clone(), shear.transpose()] {
+            let tiny = diagnose(Some(j.scale(unit)));
+            assert_eq!(tiny.jacobian_sigma_max, 2.0 * unit);
+            assert_eq!(tiny.jacobian_sigma_min, unit);
+            assert!((tiny.jacobian_condition_number - expected).abs() < 1e-14);
+            assert_eq!(
+                tiny.jacobian_condition_number,
+                diagnose(Some(j)).jacobian_condition_number
+            );
+        }
+        // A genuinely unrepresentable minimum must still fail closed.
+        let lost = Matrix::from_vec(2, 2, vec![1., 2., 0., 1.]).unwrap();
+        let report = diagnose(Some(lost.scale(unit)));
+        assert_eq!(report.jacobian_sigma_min, 0.0);
+        assert_eq!(report.jacobian_condition_number, f64::INFINITY);
+    }
+
+    #[test]
+    fn saved_tug_action_units_change_gain_but_not_condition() {
+        use crate::safetensors::{SafeTensorsArchive, TensorData};
+
+        let saved = include_bytes!("../../frob-verbs/tests/fixtures/tug-100011-tied-8.safetensors");
+        let fail = Matrix::from_vec(2, 2, vec![-0.1, 0.3, 0.1, 0.3]).unwrap();
+        let pass = Matrix::from_vec(2, 2, vec![0., 0.2, 0., 0.4]).unwrap();
+        for scale in [1.0, 2.0_f64.powi(-44), 2.0_f64.powi(20)] {
+            let mut archive = SafeTensorsArchive::decode_and_verify(saved).unwrap();
+            for name in ["output.weight", "output.bias"] {
+                let tensor = archive.tensors.get_mut(name).unwrap();
+                let mut values = tensor.to_f64_vec().unwrap();
+                for x in &mut values {
+                    *x *= scale;
+                }
+                *tensor =
+                    TensorData::from_f64(tensor.shape.clone(), &values, tensor.dtype).unwrap();
+            }
+            let layer = |name: &str, activation| {
+                let weight = &archive.tensors[&format!("{name}.weight")];
+                DenseLayer {
+                    name: name.into(),
+                    weight: Matrix::from_vec(
+                        weight.shape[0],
+                        weight.shape[1],
+                        weight.to_f64_vec().unwrap(),
+                    )
+                    .unwrap(),
+                    bias: archive.tensors[&format!("{name}.bias")]
+                        .to_f64_vec()
+                        .unwrap(),
+                    activation,
+                }
+            };
+            let head = MlpHead {
+                layers: vec![
+                    layer("hidden", Activation::Tanh),
+                    layer("output", Activation::Linear),
+                ],
+            };
+            let report = compute_xray(
+                archive.compute_weight_id(),
+                &fail,
+                &pass,
+                Some(&head),
+                0.0,
+                TensorDtype::F64,
+                None,
+            )
+            .unwrap();
+            // The saved head's two Jacobian columns at [0, 0.3] are orthogonal.
+            assert!((report.jacobian_sigma_max / scale - 0.5891211556282876).abs() < 1e-13);
+            assert!((report.jacobian_sigma_min / scale - 0.16805737590101413).abs() < 1e-13);
+            assert!((report.jacobian_condition_number - 3.5054763438367647).abs() < 1e-12);
         }
     }
 

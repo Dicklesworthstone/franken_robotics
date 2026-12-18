@@ -359,9 +359,14 @@ pub fn jacobi_symmetric_eigen(mat: &Matrix) -> Result<SymEigen, WeightsError> {
     Ok(SymEigen { values, vectors })
 }
 
-/// Thin SVD `A = U diag(s) Vt` via symmetric eigendecomposition on the smaller Gram matrix
-/// (or one-sided Jacobi refinement for full orthogonality on zero/small singular values).
+/// Thin SVD by one-sided Jacobi rotations, with singular values in the input units.
 pub fn thin_svd(a: &Matrix) -> Result<ThinSvd, WeightsError> {
+    thin_svd_with_condition(a).map(|(svd, _)| svd)
+}
+
+/// Compute conditioning from the normalized column norms, before restoring units.
+/// The public decomposition keeps its original representation and precision.
+pub(crate) fn thin_svd_with_condition(a: &Matrix) -> Result<(ThinSvd, f64), WeightsError> {
     if a.data.iter().any(|x| !x.is_finite()) {
         return Err(WeightsError::NonFinite {
             context: "thin_svd".to_owned(),
@@ -371,11 +376,14 @@ pub fn thin_svd(a: &Matrix) -> Result<ThinSvd, WeightsError> {
     let n = a.cols;
     let k = m.min(n);
     if k == 0 {
-        return Ok(ThinSvd {
-            u: Matrix::zeros(m, 0),
-            s: Vec::new(),
-            vt: Matrix::zeros(0, n),
-        });
+        return Ok((
+            ThinSvd {
+                u: Matrix::zeros(m, 0),
+                s: Vec::new(),
+                vt: Matrix::zeros(0, n),
+            },
+            f64::INFINITY,
+        ));
     }
 
     if m >= n {
@@ -385,15 +393,15 @@ pub fn thin_svd(a: &Matrix) -> Result<ThinSvd, WeightsError> {
         // Transpose to tall matrix A^T (n x m), compute SVD(A^T) = U_t diag(s) Vt_t,
         // then A = Vt_t^T diag(s) U_t^T.
         let at = a.transpose();
-        let svd_t = one_sided_jacobi_svd_tall(&at)?;
+        let (svd_t, condition) = one_sided_jacobi_svd_tall(&at)?;
         let u = svd_t.vt.transpose();
         let vt = svd_t.u.transpose();
-        Ok(ThinSvd { u, s: svd_t.s, vt })
+        Ok((ThinSvd { u, s: svd_t.s, vt }, condition))
     }
 }
 
 /// One-sided Jacobi SVD for `m >= n`: orthogonalizes columns of `B = A V` so `B = U diag(s)`.
-fn one_sided_jacobi_svd_tall(a: &Matrix) -> Result<ThinSvd, WeightsError> {
+fn one_sided_jacobi_svd_tall(a: &Matrix) -> Result<(ThinSvd, f64), WeightsError> {
     let m = a.rows;
     let n = a.cols;
     debug_assert!(m >= n);
@@ -404,11 +412,14 @@ fn one_sided_jacobi_svd_tall(a: &Matrix) -> Result<ThinSvd, WeightsError> {
         for c in 0..n {
             u.set(c, c, 1.0);
         }
-        return Ok(ThinSvd {
-            u,
-            s: vec![0.0; n],
-            vt: Matrix::identity(n),
-        });
+        return Ok((
+            ThinSvd {
+                u,
+                s: vec![0.0; n],
+                vt: Matrix::identity(n),
+            },
+            f64::INFINITY,
+        ));
     }
 
     let mut b = Matrix {
@@ -544,7 +555,15 @@ fn one_sided_jacobi_svd_tall(a: &Matrix) -> Result<ThinSvd, WeightsError> {
         }
     }
 
-    Ok(ThinSvd { u, s, vt })
+    // Subnormal rounding can change the ratio of two nonzero gains.
+    // A minimum that rounded all the way to zero remains unreportable.
+    let sigma_min_scaled = norms[order[n - 1]];
+    let condition = if s[n - 1] > 0.0 && sigma_min_scaled > rank_tol {
+        sigma_max_scaled / sigma_min_scaled
+    } else {
+        f64::INFINITY
+    };
+    Ok((ThinSvd { u, s, vt }, condition))
 }
 
 /// Exact SVD Ridge Regression solver: `w = argmin ||Z w - y||^2 + alpha ||w||^2`.

@@ -77,6 +77,46 @@ the steering, throttle and brake outputs at 0 m lateral error and 0.30 m/s.
 This offline diagnostic gives an estimate and makes no claim about driving performance
 or hardware safety.
 
+### Replaying a mirrored Ackermann action head
+
+For the offline straight-lane experiment, pass `--symmetry-mode output-reynolds`
+to `weights.patch` and include a `paired_head` object in the patch spec. The
+following example uses the tensor names from the tug fixture above.
+
+```json
+{
+  "mode": "output-reynolds",
+  "context": "zoo-ackermann/straight-empty-lane/vehicle-state/1",
+  "channels": ["lateral_error_m", "speed_mps", "steer_rad", "throttle", "brake"],
+  "signs": [-1, 1, -1, 1, 1],
+  "layers": [
+    {"weight_tensor": "hidden.weight", "bias_tensor": "hidden.bias", "activation": "tanh"},
+    {"weight_tensor": "output.weight", "bias_tensor": "output.bias", "activation": "linear"}
+  ],
+  "held_out": [
+    {"id": "left-01", "error_m": 0.2, "speed_mps": 0.3},
+    {"id": "right-02", "error_m": -0.1, "speed_mps": 0.4}
+  ]
+}
+```
+
+Use the same object and the returned `paired_head_blake3` with the patch ID
+in the interim `weights.eval` suite and promotion manifest. Supply the patched
+file so evaluation can reload the selected weights and biases. Omit the
+suite scalar `symmetry_defect`. Changing the ordered states, layer keys,
+context, checkpoint ID or patch ID invalidates the pin. Each state needs a
+distinct ID, at most 1 m absolute error and forward speed from 0 to 12 m/s.
+
+For each pair the frozen network runs twice. The projection reverses steering
+and preserves throttle and brake when transforming the reflected output back
+before averaging. The result includes the first action pair, worst absolute
+mirror residuals and mean squared lateral error after one 100 ms step of
+the obstacle-free bicycle model from both sides. The paired gate requires
+residual below 1e-14, within `eps_sym`, and no increase in mean squared error.
+The serialization probe and the other gauntlet checks remain separate.
+Omitting both paired fields keeps the legacy evaluation with no paired claim.
+Run `scripts/e2e/weights_paired_head.sh` for the seeded 1,000-pair test.
+
 ## Outputs
 
 - `$OUT_DIR/verbs_table.rs` included by `frob_verbs::registry`:

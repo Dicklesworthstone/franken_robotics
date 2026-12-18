@@ -226,6 +226,27 @@ pub struct AnchorMeasurement {
     observation: AnchorObservation,
 }
 
+/// Paired inference and independent plant outcomes on the reloaded checkpoint.
+/// The descriptor pin covers the model, tensor names, action, context and inputs.
+#[derive(Debug, Clone)]
+pub struct PairedReplay {
+    pub descriptor: Blake3,
+    pub first_actions: crate::project::ackermann::ActionPair,
+    pub pairs: usize,
+    pub raw_defect: f64,
+    pub projected_defect: f64,
+    pub raw_lane_mse: f64,
+    pub projected_lane_mse: f64,
+}
+
+impl PairedReplay {
+    pub fn accepted(&self, epsilon: f64) -> bool {
+        self.projected_defect <= epsilon
+            && self.projected_defect < 1e-14
+            && self.projected_lane_mse <= self.raw_lane_mse
+    }
+}
+
 /// Configuration & inputs for the 5-stage anti-bricking gauntlet (`UWSP-04`).
 #[derive(Debug, Clone)]
 pub struct GauntletRequest {
@@ -244,6 +265,7 @@ pub struct GauntletRequest {
     pub measured_anchors: Option<AnchorMeasurement>,
     pub eps_leak: f64,
     pub symmetry_defect: f64,
+    pub paired_replay: Option<PairedReplay>,
     pub eps_sym: f64,
     pub alpha_den: u64,
     pub max_regression: f64,
@@ -557,6 +579,20 @@ fn hash_detector_inputs(req: &GauntletRequest) -> String {
     buf.extend_from_slice(&canon_f64_le(req.eps_leak));
     buf.extend_from_slice(&canon_f64_le(req.symmetry_defect));
     buf.extend_from_slice(&canon_f64_le(req.eps_sym));
+    if let Some(replay) = &req.paired_replay {
+        buf.extend_from_slice(b"frob.wsp.paired-replay/1\0");
+        buf.extend_from_slice(replay.descriptor.to_hex().as_bytes());
+        for actions in [replay.first_actions.raw, replay.first_actions.projected] {
+            for action in actions {
+                push_f64_slice(&mut buf, &action);
+            }
+        }
+        buf.extend_from_slice(&(replay.pairs as u64).to_le_bytes());
+        buf.extend_from_slice(&canon_f64_le(replay.raw_defect));
+        buf.extend_from_slice(&canon_f64_le(replay.projected_defect));
+        buf.extend_from_slice(&canon_f64_le(replay.raw_lane_mse));
+        buf.extend_from_slice(&canon_f64_le(replay.projected_lane_mse));
+    }
     if let Some(measured) = &req.measured_anchors {
         // A fixed-width lowercase BLAKE3 hex digest. Equal norms do not
         // establish that the same rows were checked.
@@ -870,6 +906,24 @@ pub fn run_paired_betting_e_process(
 
 /// Evaluate Stages 1–4 of the anti-bricking gauntlet deterministically.
 pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, WeightsError> {
+    if let Some(replay) = &req.paired_replay
+        && (replay.pairs == 0
+            || req.replay_layer.is_none()
+            || req.symmetry_defect != replay.projected_defect
+            || [
+                replay.raw_defect,
+                replay.projected_defect,
+                replay.raw_lane_mse,
+                replay.projected_lane_mse,
+            ]
+            .iter()
+            .any(|v| !v.is_finite() || *v < 0.0))
+    {
+        return Err(WeightsError::InvalidStoreInput {
+            context: "paired_head".into(),
+            detail: "expected a measured finite paired replay matching the symmetry score".into(),
+        });
+    }
     if let Some(measured) = &req.measured_anchors
         && (measured.parent != req.parent_weight_id
             || measured.patched != req.patched_weight_id
@@ -1114,7 +1168,11 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
             .sum::<f64>()
             / req.paired_outcomes.len() as f64
     };
-    let sym_ok = req.symmetry_defect <= req.eps_sym;
+    let sym_ok = req.symmetry_defect <= req.eps_sym
+        && req
+            .paired_replay
+            .as_ref()
+            .is_none_or(|r| r.accepted(req.eps_sym));
     let sparsity_ok = (req.edit_dof as f64 / req.params_total as f64) <= req.max_edit_dof_ratio
         && req.params_appended <= req.max_params_appended;
     let stage3_passed = !req.paired_outcomes.is_empty()
@@ -1803,6 +1861,7 @@ mod tests {
             ulp_fidelity_ratio: 0.99,
             anchor_leakage: 1e-4,
             measured_anchors: None,
+            paired_replay: None,
             eps_leak: 1e-2,
             symmetry_defect: 1e-4,
             eps_sym: 1e-2,
@@ -2072,6 +2131,7 @@ mod tests {
             ulp_fidelity_ratio: 0.99,
             anchor_leakage: 1e-4,
             measured_anchors: None,
+            paired_replay: None,
             eps_leak: 1e-2,
             symmetry_defect: 1e-4,
             eps_sym: 1e-2,
@@ -2294,6 +2354,41 @@ mod tests {
         });
         promote_gauntlet(&req, &good, &mut bank, &repair).unwrap();
         assert_eq!(bank.sample_count, 1);
+    }
+
+    #[test]
+    fn paired_replay_cannot_be_substituted_or_promoted_over_regression() {
+        let mut request = sample_req();
+        request.symmetry_defect = 0.;
+        let legacy = evaluate_gauntlet(&request).unwrap();
+        request.paired_replay = Some(PairedReplay {
+            descriptor: frob_core::id::hash_blob(b"held-out pairs"),
+            first_actions: crate::project::ackermann::ActionPair {
+                raw: [[0.5, 0.5, 0.1], [0.1, 0.5, 0.1]],
+                projected: [[0.2, 0.5, 0.1], [-0.2, 0.5, 0.1]],
+            },
+            pairs: 1000,
+            raw_defect: 0.6,
+            projected_defect: 0.,
+            raw_lane_mse: 0.5,
+            projected_lane_mse: 0.4,
+        });
+        let evaluated = evaluate_gauntlet(&request).unwrap();
+        assert!(evaluated.passed);
+        assert_ne!(
+            legacy.detector_inputs_digest,
+            evaluated.detector_inputs_digest
+        );
+        assert!(verify_eval_binding(&request, &legacy).is_err());
+        request.paired_replay.as_mut().unwrap().descriptor =
+            frob_core::id::hash_blob(b"swapped pairs");
+        assert!(verify_eval_binding(&request, &evaluated).is_err());
+        request.paired_replay.as_mut().unwrap().projected_lane_mse = 0.501;
+        let regression = evaluate_gauntlet(&request).unwrap();
+        assert!(!regression.stages[2].passed);
+        assert!(!regression.passed);
+        request.paired_replay.as_mut().unwrap().projected_defect = 0.5;
+        assert!(evaluate_gauntlet(&request).is_err());
     }
 
     #[test]

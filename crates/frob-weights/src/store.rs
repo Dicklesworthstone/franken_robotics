@@ -2258,6 +2258,7 @@ mod tests {
             ulp_fidelity_ratio: 0.99,
             anchor_leakage: 0.0,
             measured_anchors: None,
+            paired_replay: None,
             eps_leak: 0.5,
             symmetry_defect: 0.0,
             eps_sym: 0.05,

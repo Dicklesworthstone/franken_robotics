@@ -169,3 +169,77 @@ fn threshold_cart_climb_rejects_impossible_lip_height_and_non_finite_inputs() {
     let zero_wheel = evaluate_threshold_cart_climb(0.0, 0.012, 2.4, 50.0, 0.85);
     assert!(!zero_wheel.climbs);
 }
+
+#[test]
+fn aba_and_energy_reject_non_finite_state_or_params_and_tiny_lip_preserves_precision() {
+    use frob_dyn::DynError;
+
+    let valid_link = PlanarLink {
+        mass_kg: 1.5,
+        inertia_com: 0.08,
+        length_m: 0.6,
+        com_x_m: 0.3,
+        damping_nms: 0.1,
+    };
+    let chain = SerialRevoluteChain {
+        links: vec![valid_link],
+        gravity_mps2: 9.80665,
+    };
+
+    // Non-finite state or torque must fail closed on 1-link chains instead of returning Ok([NaN]).
+    assert!(matches!(
+        aba_forward_dynamics(&chain, &[f64::NAN], &[0.0], &[0.0]),
+        Err(DynError::InvalidLinkParam { link_idx: 0, .. })
+    ));
+    assert!(matches!(
+        aba_forward_dynamics(&chain, &[0.0], &[f64::INFINITY], &[0.0]),
+        Err(DynError::InvalidLinkParam { link_idx: 0, .. })
+    ));
+    assert!(matches!(
+        aba_forward_dynamics(&chain, &[0.0], &[0.0], &[f64::NAN]),
+        Err(DynError::InvalidLinkParam { link_idx: 0, .. })
+    ));
+    assert!(matches!(
+        chain.mechanical_energy(&[0.0], &[f64::NAN]),
+        Err(DynError::InvalidLinkParam { link_idx: 0, .. })
+    ));
+
+    // Non-finite gravity or com_x_m must be caught by validate().
+    let bad_grav = SerialRevoluteChain {
+        links: vec![valid_link],
+        gravity_mps2: f64::NAN,
+    };
+    assert!(matches!(
+        aba_forward_dynamics(&bad_grav, &[0.0], &[0.0], &[0.0]),
+        Err(DynError::InvalidLinkParam { .. })
+    ));
+    let mut bad_com = valid_link;
+    bad_com.com_x_m = f64::INFINITY;
+    let bad_com_chain = SerialRevoluteChain {
+        links: vec![bad_com],
+        gravity_mps2: 9.80665,
+    };
+    assert!(matches!(
+        aba_forward_dynamics(&bad_com_chain, &[0.0], &[0.0], &[0.0]),
+        Err(DynError::InvalidLinkParam { .. })
+    ));
+
+    // Over-length slice must report observed > expected, not expected.
+    assert_eq!(
+        aba_forward_dynamics(&chain, &[0.0], &[0.0], &[0.0, 1.0]),
+        Err(DynError::DimensionMismatch {
+            expected: 1,
+            observed: 2,
+        })
+    );
+
+    // Tiny lip height h = 1e-12 m on r = 0.2 m must retain full precision via sqrt(h*(2r - h)).
+    let tiny = evaluate_threshold_cart_climb(0.2, 1e-12, 2.0, 50.0, 0.8);
+    let expected_arm = (1e-12_f64 * (0.4 - 1e-12)).sqrt();
+    assert!(
+        (tiny.lever_arm_m - expected_arm).abs() / expected_arm < 1e-12,
+        "lever_arm_m = {:e}, expected = {:e}",
+        tiny.lever_arm_m,
+        expected_arm
+    );
+}

@@ -128,7 +128,8 @@ pub fn evaluate_threshold_cart_climb(
     let h = lip_height_m;
     let tread_push_n = total_axle_torque_nm / r;
     let vertical_arm = r - h;
-    let lever_arm_m = (r * r - vertical_arm * vertical_arm).max(0.0).sqrt();
+    // Use h * (2*r - h) == r^2 - (r - h)^2 to avoid catastrophic cancellation when h << r.
+    let lever_arm_m = (h * (2.0 * r - h)).max(0.0).sqrt();
     let push_over_load_ratio = lever_arm_m / vertical_arm;
     let required_push_n = front_axle_normal_load_n * push_over_load_ratio;
     let torque_sufficient = tread_push_n.is_finite()

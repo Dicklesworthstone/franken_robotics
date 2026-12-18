@@ -166,6 +166,12 @@ impl SerialRevoluteChain {
         if self.links.is_empty() {
             return Err(DynError::EmptyChain);
         }
+        if !self.gravity_mps2.is_finite() {
+            return Err(DynError::InvalidLinkParam {
+                link_idx: 0,
+                detail: "gravity_mps2 must be finite",
+            });
+        }
         for (i, l) in self.links.iter().enumerate() {
             if !l.mass_kg.is_finite() || l.mass_kg <= 0.0 {
                 return Err(DynError::InvalidLinkParam {
@@ -177,6 +183,12 @@ impl SerialRevoluteChain {
                 return Err(DynError::InvalidLinkParam {
                     link_idx: i,
                     detail: "inertia_com must be > 0",
+                });
+            }
+            if !l.com_x_m.is_finite() {
+                return Err(DynError::InvalidLinkParam {
+                    link_idx: i,
+                    detail: "com_x_m must be finite",
                 });
             }
             if !l.length_m.is_finite()
@@ -201,8 +213,16 @@ impl SerialRevoluteChain {
         if q.len() != n || qd.len() != n {
             return Err(DynError::DimensionMismatch {
                 expected: n,
-                observed: q.len().min(qd.len()),
+                observed: if q.len() != n { q.len() } else { qd.len() },
             });
+        }
+        for (i, (&qi, &qdi)) in q.iter().zip(qd.iter()).enumerate() {
+            if !qi.is_finite() || !qdi.is_finite() {
+                return Err(DynError::InvalidLinkParam {
+                    link_idx: i,
+                    detail: "q and qd must be finite",
+                });
+            }
         }
         let mut t_total = 0.0;
         let mut v_total = 0.0;
@@ -250,10 +270,25 @@ pub fn aba_forward_dynamics(
     chain.validate()?;
     let n = chain.links.len();
     if q.len() != n || qd.len() != n || tau.len() != n {
+        let observed = if q.len() != n {
+            q.len()
+        } else if qd.len() != n {
+            qd.len()
+        } else {
+            tau.len()
+        };
         return Err(DynError::DimensionMismatch {
             expected: n,
-            observed: q.len().min(qd.len()).min(tau.len()),
+            observed,
         });
+    }
+    for i in 0..n {
+        if !q[i].is_finite() || !qd[i].is_finite() || !tau[i].is_finite() {
+            return Err(DynError::InvalidLinkParam {
+                link_idx: i,
+                detail: "q, qd, and tau must be finite",
+            });
+        }
     }
 
     let mut x_parent = vec![[[0.0; 3]; 3]; n];
@@ -338,6 +373,12 @@ pub fn aba_forward_dynamics(
         let u_dot_ap =
             u_vec[i][0] * a_prime[0] + u_vec[i][1] * a_prime[1] + u_vec[i][2] * a_prime[2];
         qdd[i] = (u_tau[i] - u_dot_ap) / d_scalar[i];
+        if !qdd[i].is_finite() {
+            return Err(DynError::SingularArticulatedInertia {
+                link_idx: i,
+                d: d_scalar[i],
+            });
+        }
         a[i] = add3(a_prime, [qdd[i], 0.0, 0.0]);
     }
 

@@ -1,5 +1,7 @@
 //! Selecting-rung winner-containment and regret retention checks (`N23b-35:cx-511`).
 
+use std::cmp::Ordering;
+
 use frob_core::auth::NoAuthorization;
 
 /// Outcome of auditing a selecting rung at retention cut `k`.
@@ -29,13 +31,14 @@ pub fn kendall_tau(true_scores: &[f64], predicted_scores: &[f64]) -> Option<f64>
     let mut discordant = 0_i64;
     for i in 0..n {
         for j in (i + 1)..n {
-            let dt = true_scores[i] - true_scores[j];
-            let dp = predicted_scores[i] - predicted_scores[j];
-            let prod = dt * dp;
-            if prod > 0.0 {
-                concordant += 1;
-            } else if prod < 0.0 {
-                discordant += 1;
+            match (
+                true_scores[i].partial_cmp(&true_scores[j]),
+                predicted_scores[i].partial_cmp(&predicted_scores[j]),
+            ) {
+                (Some(Ordering::Equal), _) | (_, Some(Ordering::Equal)) | (None, _) | (_, None) => {
+                }
+                (Some(a), Some(b)) if a == b => concordant += 1,
+                _ => discordant += 1,
             }
         }
     }

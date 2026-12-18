@@ -118,3 +118,20 @@ fn curve_fit_rejects_overflowing_inputs_instead_of_fitting_nan() {
         CurveFitOutcome::CurveUnfit { .. }
     ));
 }
+
+#[test]
+fn kendall_tau_preserves_order_across_extreme_finite_scales_and_signed_zero() {
+    use frob_opt::selecting_rung::kendall_tau;
+
+    // Tiny finite differences previously underflowed dt * dp == 0.0 (falsely counted as ties).
+    let tiny = [1.0e-200, 2.0e-200, 3.0e-200];
+    assert_eq!(kendall_tau(&tiny, &tiny), Some(1.0));
+
+    // Huge opposing values previously overflowed (a - b) -> +-inf; ordering remains exact.
+    let huge = [-1.0e308, 0.0, 1.0e308];
+    let huge_rev = [1.0e308, 0.0, -1.0e308];
+    assert_eq!(kendall_tau(&huge, &huge_rev), Some(-1.0));
+
+    // -0.0 and +0.0 remain an exact tie.
+    assert_eq!(kendall_tau(&[-0.0, 0.0], &[1.0, 2.0]), Some(0.0));
+}

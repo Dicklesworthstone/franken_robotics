@@ -99,5 +99,5 @@ e2e_assert_json "kir_sources_ok" "/ok" "true"
 e2e_step "stage2_cargo_kcay_parity" "Run frob-kir k_cay_step_parity test suite via rch cargo"
 e2e_cmd --name "cargo_test_kcay_parity" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-kir --test k_cay_step_parity
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-kir --test k_cay_step_parity
 e2e_assert_eq "kcay_parity_exit" "${E2E_LAST_EXIT}" "0"

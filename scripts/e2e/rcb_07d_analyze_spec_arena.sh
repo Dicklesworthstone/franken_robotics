@@ -106,10 +106,10 @@ e2e_assert_json "rcb07d_sources_ok" "/ok" "true"
 e2e_step "stage2_cargo_spec_and_arena_tests" "Run frob-spec ast_eval and frob-arena eprocess_mlmc via rch cargo"
 e2e_cmd --name "cargo_test_spec_ast_eval" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-spec --test ast_eval
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-spec --test ast_eval
 e2e_assert_eq "spec_ast_eval_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_cmd --name "cargo_test_arena_eprocess_mlmc" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-arena --test eprocess_mlmc
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-arena --test eprocess_mlmc
 e2e_assert_eq "arena_eprocess_mlmc_exit" "${E2E_LAST_EXIT}" "0"

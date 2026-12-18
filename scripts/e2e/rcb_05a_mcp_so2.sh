@@ -101,5 +101,5 @@ e2e_assert_json "so2_src_ok" "/ok" "true"
 e2e_step "stage2_cargo_so2_axioms" "Run frob-lie so2_axioms integration & branch-cut negative-control suite via rch cargo"
 e2e_cmd --name "cargo_test_so2_axioms" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-lie --test so2_axioms
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-lie --test so2_axioms
 e2e_assert_eq "so2_axioms_exit" "${E2E_LAST_EXIT}" "0"

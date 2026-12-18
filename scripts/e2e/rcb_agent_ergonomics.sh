@@ -110,10 +110,10 @@ e2e_assert_json "rcb13_sources_ok" "/ok" "true"
 e2e_step "stage2_cargo_tests_ergonomics" "Run frob-verbs next_actions_roundtrip and frob-cli action_validator_roundtrip via rch cargo"
 e2e_cmd --name "cargo_test_next_actions_roundtrip" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --test next_actions_roundtrip
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --test next_actions_roundtrip
 e2e_assert_eq "next_actions_roundtrip_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_cmd --name "cargo_test_action_validator_roundtrip" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-cli --test action_validator_roundtrip
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-cli --test action_validator_roundtrip
 e2e_assert_eq "action_validator_roundtrip_exit" "${E2E_LAST_EXIT}" "0"

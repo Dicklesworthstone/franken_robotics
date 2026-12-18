@@ -176,10 +176,10 @@ e2e_assert_json "cargo_tree_zero_ext" "/ok" "true"
 e2e_step "stage3_m1_contract_tests_and_compile_fail" "Run m1_contract_schemas integration tests and compile_fail doctest via rch cargo"
 e2e_cmd --name "cargo_test_m1_contract_schemas" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-core --test m1_contract_schemas
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-core --test m1_contract_schemas
 e2e_assert_eq "m1_contract_schemas_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_cmd --name "cargo_doctest_checked_compile_fail" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-core --doc m1_contracts
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-core --doc m1_contracts
 e2e_assert_eq "m1_contracts_doctest_exit" "${E2E_LAST_EXIT}" "0"

@@ -106,10 +106,10 @@ e2e_assert_json "rcb17_sources_ok" "/ok" "true"
 e2e_step "stage2_cargo_crc_and_martingale_tests" "Run frob-arena mondrian_crc_validity and frob-ground reality_martingale_shift via rch cargo"
 e2e_cmd --name "cargo_test_mondrian_crc" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-arena --test mondrian_crc_validity
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-arena --test mondrian_crc_validity
 e2e_assert_eq "mondrian_crc_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_cmd --name "cargo_test_reality_martingale" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-ground --test reality_martingale_shift
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-ground --test reality_martingale_shift
 e2e_assert_eq "reality_martingale_exit" "${E2E_LAST_EXIT}" "0"

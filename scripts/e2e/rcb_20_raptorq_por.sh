@@ -103,5 +103,5 @@ e2e_assert_json "legal_md_ok" "/ok" "true"
 e2e_step "stage2_cargo_por_healing_tests" "Run frob-core raptorq_por_healing integration & 10%-loss negative-control suite via rch cargo"
 e2e_cmd --name "cargo_test_raptorq_por_healing" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-core --test raptorq_por_healing
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-core --test raptorq_por_healing
 e2e_assert_eq "raptorq_por_healing_exit" "${E2E_LAST_EXIT}" "0"

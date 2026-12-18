@@ -96,5 +96,5 @@ e2e_assert_json "rcb19_sources_ok" "/ok" "true"
 e2e_step "stage2_cargo_orbit_compress_exact" "Run frob-arena orbit_compress_exact integration & bypass negative-control suite via rch cargo"
 e2e_cmd --name "cargo_test_orbit_compress_exact" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-arena --test orbit_compress_exact
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-arena --test orbit_compress_exact
 e2e_assert_eq "orbit_compress_exact_exit" "${E2E_LAST_EXIT}" "0"

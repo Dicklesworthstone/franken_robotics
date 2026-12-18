@@ -102,5 +102,5 @@ e2e_assert_json "mission_sources_ok" "/ok" "true"
 e2e_step "stage2_cargo_mission_farkas_and_revalidate" "Run frob-mission farkas_rat and revalidate_bridge via rch cargo"
 e2e_cmd --name "cargo_test_mission_farkas" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-mission --test farkas_rat --test revalidate_bridge
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-mission --test farkas_rat --test revalidate_bridge
 e2e_assert_eq "mission_farkas_exit" "${E2E_LAST_EXIT}" "0"

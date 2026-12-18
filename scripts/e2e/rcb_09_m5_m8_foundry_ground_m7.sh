@@ -130,6 +130,6 @@ if [ "${FAST_OFFLINE}" = "0" ]; then
   e2e_step "stage3_cargo_ground_no_claim" "Run frob-ground no_claim & reality_martingale_shift via rch cargo"
   e2e_cmd --name "cargo_test_ground_no_claim" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-    cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-ground --test no_claim --test reality_martingale_shift
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-ground --test no_claim --test reality_martingale_shift
   e2e_assert_eq "ground_no_claim_exit" "${E2E_LAST_EXIT}" "0"
 fi

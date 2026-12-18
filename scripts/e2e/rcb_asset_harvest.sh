@@ -124,10 +124,10 @@ e2e_assert_json "safety_pin_ok" "/ok" "true"
 e2e_step "stage2_cargo_harvest_and_chronicle_tests" "Run frob-core harvest_au03_primitives and frob-chronicle hindsight_and_frontier tests via rch cargo"
 e2e_cmd --name "cargo_test_harvest_au03" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-core --test harvest_au03_primitives
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-core --test harvest_au03_primitives
 e2e_assert_eq "harvest_au03_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_cmd --name "cargo_test_chronicle_frontier" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-chronicle --test hindsight_and_frontier
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-chronicle --test hindsight_and_frontier
 e2e_assert_eq "chronicle_frontier_exit" "${E2E_LAST_EXIT}" "0"

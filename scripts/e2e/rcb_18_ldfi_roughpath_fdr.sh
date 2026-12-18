@@ -96,5 +96,5 @@ e2e_assert_json "rcb18_sources_ok" "/ok" "true"
 e2e_step "stage2_cargo_alpha_fdr_null" "Run frob-arena alpha_fdr_null 100-null-gate suite via rch cargo"
 e2e_cmd --name "cargo_test_alpha_fdr_null" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-arena --test alpha_fdr_null
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-arena --test alpha_fdr_null
 e2e_assert_eq "alpha_fdr_null_exit" "${E2E_LAST_EXIT}" "0"

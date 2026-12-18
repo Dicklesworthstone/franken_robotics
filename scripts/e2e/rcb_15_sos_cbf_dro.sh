@@ -105,10 +105,10 @@ e2e_assert_json "cert_deps_ok" "/ok" "true"
 e2e_step "stage2_cargo_sos_cbf_and_cert_tests" "Run frob-lemma sos_cbf_dro and zero-dep frob-cert sos_psd_check via rch cargo"
 e2e_cmd --name "cargo_test_sos_cbf_dro" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-lemma --test sos_cbf_dro
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-lemma --test sos_cbf_dro
 e2e_assert_eq "sos_cbf_dro_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_cmd --name "cargo_test_sos_psd_check" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-cert --test sos_psd_check
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-cert --test sos_psd_check
 e2e_assert_eq "sos_psd_check_exit" "${E2E_LAST_EXIT}" "0"

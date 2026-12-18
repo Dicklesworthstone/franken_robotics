@@ -104,5 +104,5 @@ e2e_assert_json "actuate_l6_ok" "/ok" "true"
 e2e_step "stage2_cargo_actuate_thermal_envelope" "Run frob-actuate thermal_envelope integration suite via rch cargo"
 e2e_cmd --name "cargo_test_thermal_envelope" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-actuate --test thermal_envelope
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-actuate --test thermal_envelope
 e2e_assert_eq "thermal_envelope_exit" "${E2E_LAST_EXIT}" "0"

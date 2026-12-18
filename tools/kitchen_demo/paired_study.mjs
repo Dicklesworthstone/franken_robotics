@@ -210,6 +210,12 @@ const withoutLatency = ({latencyMs: _latency, ...p}) => p;
 
 /** Scan top-down RGB in exposure order before consulting clip hashes or model outputs. */
 export function firstRgbDifference(left, right, count = 16) {
+  return compareRgb(left, right, count).difference;
+}
+
+// Describe the *whole* observed mismatch. Even a single changed byte is still a
+// failure. The plan's statistical tie tolerance never applies to replay.
+function compareRgb(left, right, count) {
   for (const sequence of [left, right]) {
     if (sequence.length !== count || count < 16) throw new Error('Expected all 16 pre-action frames and any requested continuation');
     for (let i = 0; i < count; i++) {
@@ -218,16 +224,59 @@ export function firstRgbDifference(left, right, count = 16) {
       }
     }
   }
+  let difference = null;
+  const bounds = {frames: count, pixels: count * 256 * 256, bytes: count * 256 * 256 * 3,
+    changedFrames: [], changedPixels: 0, changedBytes: 0, maxChannelDelta: 0};
   for (let i = 0; i < count; i++) {
     const a = left[i], b = right[i];
+    if (Buffer.compare(a, b) === 0) continue;
+    bounds.changedFrames.push(i + 1);
+    let previous = -1;
     for (let byte = 0; byte < a.length; byte++) {
       if (a[byte] === b[byte]) continue;
       const pixel = Math.floor(byte / 3), start = 3 * pixel;
-      return {frame: i + 1, byte, x: pixel % 256, y: Math.floor(pixel / 256),
+      if (pixel !== previous) bounds.changedPixels++;
+      previous = pixel;
+      bounds.changedBytes++;
+      bounds.maxChannelDelta = Math.max(bounds.maxChannelDelta, Math.abs(a[byte] - b[byte]));
+      difference ??= {frame: i + 1, byte, x: pixel % 256, y: Math.floor(pixel / 256),
         left: [...a.subarray(start, start + 3)], right: [...b.subarray(start, start + 3)]};
     }
   }
-  return null;
+  return {difference, bounds};
+}
+
+const exposureInput = ({wallMs: _wall, ...x}) => x;
+const clipHash = (frames, end) => sha256(Buffer.concat(frames.slice(end - 16, end)));
+
+// Do not attribute a prediction to an edited frame or a stale diagnostic.
+// Keep reporting the first difference even when the rest cannot be verified.
+function replayImpact(a, b) {
+  for (const {episode: e, trace, frames} of [a, b]) {
+    if (frames.length !== e.samples || e.predictions.length !== Math.floor(e.samples / 16) ||
+        e.firstClipSha256 !== e.predictions[0].clipSha256 || e.digest !== episodeDigest(e) ||
+        frames.some((frame, i) => sha256(frame) !== trace.stages[i].raw)) return null;
+    for (const [i, p] of e.predictions.entries()) {
+      if (p.frame !== (i + 1) * 16 || p.model !== 'badas3-webgpu' || !finite(p.risk) ||
+          !nonnegative(p.speed) || p.clipSha256 !== clipHash(frames, p.frame)) return null;
+    }
+  }
+  const left = a.episode, right = b.episode;
+  const windows = [];
+  for (const [i, p] of left.predictions.entries()) {
+    const q = right.predictions[i];
+    if (isDeepStrictEqual(withoutLatency(p), withoutLatency(q))) continue;
+    windows.push({window: i + 1, clipChanged: p.clipSha256 !== q.clipSha256,
+      riskDelta: Math.abs(p.risk - q.risk), speedDelta: Math.abs(p.speed - q.speed), modeChanged: p.mode !== q.mode});
+  }
+  const metricDeltas = {};
+  for (const key of Object.keys(METRICS)) {
+    const x = left.metrics[key], y = right.metrics[key];
+    if (x !== y) metricDeltas[key] = finite(x) && finite(y) ? Math.abs(x - y) : null;
+  }
+  return {windows, metricDeltas, sameEpisode: left.digest === right.digest,
+    sameMotion: isDeepStrictEqual(a.trace.poses, b.trace.poses) && isDeepStrictEqual(left.ticks, right.ticks) &&
+      isDeepStrictEqual(left.exposures.map(exposureInput), right.exposures.map(exposureInput))};
 }
 
 /** Two independent captures. Only a repeat of the same policy must also match after frame 16. */
@@ -254,17 +303,22 @@ export function compareFirstClip(a, b) {
       nonnegative(episode.predictions[0].speed), 'missing first prediction or input speed');
     // Older first-clip archives predate the explicit capture horizon.
     if (source.traceFrames !== undefined) same(frames.length, source.traceFrames, 'declared trace length');
+    if (source.doubleRead) same(frames.length, episode.samples, 'double-read trace length');
     check(trace.device?.length === 4 && trace.poses.length === (frames.length - 1) * 4 && trace.stages.length === frames.length &&
       (frames.length === 16 || frames.length === episode.samples) && episode.ticks.length >= trace.poses.length &&
       episode.exposures.length >= frames.length, 'incomplete camera observations');
     check(episode.ticks.slice(0, 60).every((tick, i) => tick.tick === i + 1), 'unordered pre-action tick');
+    for (const [i, stage] of trace.stages.entries()) {
+      if (source.doubleRead || stage.secondRaw !== undefined) {
+        check(hash(stage.raw) && stage.secondRaw === stage.raw, 'missing or different second GPU readback at frame ' + (i + 1));
+      }
+    }
   }
   same(a.trace.poses.slice(0, 60), b.trace.poses.slice(0, 60), 'accepted pose');
   same(first.ticks.slice(0, 60), second.ticks.slice(0, 60), 'pre-action tick');
-  const exposureInput = ({wallMs: _wall, ...x}) => x;
   const exposures = e => e.exposures.slice(0, 16).map(exposureInput);
   same(exposures(first), exposures(second), 'pre-action exposure');
-  const difference = firstRgbDifference(a.frames.slice(0, count), b.frames.slice(0, count), count);
+  const {difference, bounds} = compareRgb(a.frames.slice(0, count), b.frames.slice(0, count), count);
   // ADE uses future motion. Compare the reply before looking at the action it caused.
   const prediction = ({latencyMs: _latency, trajectoryAdeM: _ade, ...p}) => p;
   for (let i = 0; i < count; i++) {
@@ -281,15 +335,18 @@ export function compareFirstClip(a, b) {
       check(stage.state?.overview?.length === 16 && stage.tick === i * 4 && exposure.tick === stage.tick && exposure.frame === i + 1 &&
         exposure.timeS === i / 8 && stage.count > 0, 'missing draw or unordered exposure ' + (i + 1));
       if (stage.raw !== sha256(frames[i])) {
-        if (difference?.frame === i + 1) return {difference, stage: 'worker RGB differs from readback'};
+        if (difference?.frame === i + 1) return {difference, bounds, stage: 'worker RGB differs from readback'};
         throw new Error('GPU readback differs from worker RGB at frame ' + (i + 1));
       }
     }
-    if (difference?.frame === i + 1) return {difference, stage: 'GPU readback'};
+    if (difference?.frame === i + 1) {
+      return {difference, bounds, stage: 'GPU readback', bothReadTwice: !!(a.source.doubleRead && b.source.doubleRead),
+        impact: repeated ? replayImpact(a, b) : null};
+    }
     if ((i + 1) % 16 === 0) {
       // Both byte streams have matched through this window, including each raw readback.
       const window = (i + 1) / 16;
-      const digest = sha256(Buffer.concat(a.frames.slice(i - 15, i + 1)));
+      const digest = clipHash(a.frames, i + 1);
       for (const e of [first, second]) {
         const reply = e.predictions[window - 1];
         check(reply?.frame === i + 1 && reply.model === 'badas3-webgpu' &&
@@ -305,7 +362,11 @@ export function compareFirstClip(a, b) {
     for (let i = Math.floor(count / 16); i < first.predictions.length; i++) {
       same(first.predictions[i].clipSha256, second.predictions[i]?.clipSha256, 'same-arm clip ' + (i + 1));
     }
-    same(episodeDigest(first), episodeDigest(second), 'same-arm episode digest');
+    const digest = episodeDigest(first);
+    same(digest, episodeDigest(second), 'same-arm episode digest');
+    for (const e of [first, second]) {
+      if (e.digest !== undefined) same(e.digest, digest, 'recorded episode digest');
+    }
   }
   return {difference: null, clip: first.firstClipSha256, repeated, bytes: count * 256 * 256 * 3};
 }

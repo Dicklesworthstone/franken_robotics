@@ -4,9 +4,17 @@
  *   Independent diagnostic, one fresh directory per launch (no report or retry):
  *     node tools/kitchen_demo/evaluate_camera_policy.mjs --first-clip DIR --arm control --seed 8 \
  *       --hazard speedrack_aisle --physics planar --windows 8
- *   Add --trace-all for a later divergence between repeats of the same arm.
+ *   Add --trace-all for a later divergence between repeats of the same arm. Add --double-read
+ *   to copy each eye target twice, without redrawing it. Only the original goes to the worker.
+ *   This changes GPU traffic, so retain an ordinary pair as a timing control.
  *   Compare independent directories without launching a browser or merging any study samples:
  *     node tools/kitchen_demo/evaluate_camera_policy.mjs --compare-clips DIR1 --compare-clips DIR2
+ *   Different arms must share the 16 pre-action frames. Repeating one arm requires identical
+ *   recorded RGB (including the final exposure with no model reply) and an exact episode digest.
+ *   Even one changed byte exits 1. The plan's tie_tolerance applies only to statistical sign tests.
+ *   bounds counts observed differences in this pair. impact gives absolute changes for differing
+ *   windows and study metrics only when both full traces match their own readback and clip hashes
+ *   and episode digests. Matching duplicate transfers narrow the cause to the render or earlier.
  *   The pre-registered paired study (pair i uses patrol seed S+i in every arm):
  *     node tools/kitchen_demo/evaluate_camera_policy.mjs --plan tools/kitchen_demo/paired_study_plan.json \
  *       --replication run-01 --hazard none --seed 1 --pairs 10 --out report.json --log pairs.jsonl
@@ -53,11 +61,14 @@ const {values} = parseArgs({options: {
   episodes: {type: 'string'},
   'first-clip': {type: 'string'},
   'trace-all': {type: 'boolean'},
+  'double-read': {type: 'boolean'},
   'compare-clips': {type: 'string', multiple: true},
   arm: {type: 'string'},
 }});
 const framesPerWindow = 16;
 const diagnostic = values['first-clip'];
+const doubleRead = values['double-read'] ?? false;
+assert(!doubleRead || (diagnostic && values['trace-all']), 'Use --double-read with --first-clip DIR --trace-all');
 const comparison = values['compare-clips'];
 if (comparison) {
   assert(comparison.length === 2 && new Set(comparison.map(dir => realpathSync(dir))).size === 2 &&
@@ -169,7 +180,7 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
             trajectory_best_mode: r.trajectory_best_mode, capture_time_s: r.capture_time_s}});
       },
     });
-    await page.addInitScript(({limit, robot, trace}) => {
+    await page.addInitScript(({limit, robot, trace, doubleRead}) => {
       const rows = [], ticks = [], worldTicks = [];
       Object.assign(globalThis, {__policyEvaluationRows: rows, __policyEvaluationTicks: ticks, __policyEvaluationWorldTicks: worldTicks});
       const recorder = sample => {
@@ -241,10 +252,27 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
           if (packet.tick <= (trace - 1) * 4) poses.push(digest(packet.robots.map(r => [r.id, r.pose_blender_m, r.joints])));
           onTick(packet, dt);
         };
-        let history, device;
+        let history, device, second;
+        const observed = new WeakSet();
         recorder.beforeEye = (tick, overview, renderer) => {
           recording = tick <= (trace - 1) * 4;
           if (!recording) return;
+          second = undefined;
+          if (doubleRead && !observed.has(renderer)) {
+            observed.add(renderer);
+            const read = renderer.readRenderTargetPixelsAsync;
+            renderer.readRenderTargetPixelsAsync = function (target, x, y, w, h, buffer, ...rest) {
+              const original = Reflect.apply(read, this, arguments);
+              if (!recording || w !== 256 || h !== 256 || !(buffer instanceof Uint8Array)) return original;
+              // Submit both transfers before the next exposure can reuse the target. Do not
+              // feed the extra copy to the camera, advance the clock or redraw the scene.
+              const copy = read.call(this, target, x, y, w, h, new Uint8Array(buffer.length), ...rest);
+              return Promise.all([original, copy]).then(([first, other]) => {
+                second = other;
+                return first;
+              });
+            };
+          }
           const info = renderer._device?.adapterInfo;
           if (info) device = [info.vendor, info.architecture, info.device, info.description];
           history = {frame: renderer.info.frame ?? renderer.info.render?.frame,
@@ -261,27 +289,31 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
               o.geometry?.attributes.position?.count, o.geometry?.index?.count, m?.type, m?.color?.getHex(), m?.opacity,
               o.instanceMatrix?.array, o.skeleton?.boneMatrices]);
           });
-          const rgb = new Uint8Array(256 * 256 * 3);
-          for (let y = 0, j = 0; y < 256; y++) {
-            let i = (bottomUp ? 255 - y : y) * 1024;
-            for (let x = 0; x < 256; x++, i += 4) {
-              rgb[j++] = pixels[i]; rgb[j++] = pixels[i + 1]; rgb[j++] = pixels[i + 2];
+          const rgbHash = rgba => {
+            const rgb = new Uint8Array(256 * 256 * 3);
+            for (let y = 0, j = 0; y < 256; y++) {
+              let i = (bottomUp ? 255 - y : y) * 1024;
+              for (let x = 0; x < 256; x++, i += 4) {
+                rgb[j++] = rgba[i]; rgb[j++] = rgba[i + 1]; rgb[j++] = rgba[i + 2];
+              }
             }
-          }
+            return digest(rgb);
+          };
           const camera = [eye.matrixWorld.elements, eye.matrixWorldInverse.elements, eye.projectionMatrix.elements];
           const count = draw.length, state = history;
-          stages.push(Promise.all([digest(camera), digest(nodes), digest(draw.splice(0)), digest(rgb)])
-            .then(([camera, scene, draws, raw]) => ({tick, camera, scene, draws, count, raw, state})));
+          stages.push(Promise.all([digest(camera), digest(nodes), digest(draw.splice(0)), rgbHash(pixels),
+            second && rgbHash(second)])
+            .then(([camera, scene, draws, raw, secondRaw]) => ({tick, camera, scene, draws, count, raw, secondRaw, state})));
         };
         globalThis.__firstClipTrace = async () => ({device, poses: await Promise.all(poses), stages: await Promise.all(stages)});
       }
       globalThis.__KITCHEN_RGB_EXPOSURE__ = recorder;
-    }, {limit: target, robot: values.robot, trace: traceFrames});
+    }, {limit: target, robot: values.robot, trace: traceFrames, doubleRead});
     const response = await page.goto(url.href, {waitUntil: 'domcontentloaded', timeout: 45000});
     if (diagnostic) {
       assert(response?.ok() && response.url() === url.href);
       saveDiagnostic('source.json', JSON.stringify({page: sha256(await response.body()), requested: 'webgl',
-        browser: context.browser()?.version(), url: url.href, traceFrames}));
+        browser: context.browser()?.version(), url: url.href, traceFrames, doubleRead}));
     }
     if (capture) {
       if (!response?.ok()) throw new Error('Kitchen page load failed: ' + response?.status());
@@ -337,7 +369,16 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
       rows: globalThis.__policyEvaluationRows, ticks: globalThis.__policyEvaluationTicks,
       worldTicks: globalThis.__policyEvaluationWorldTicks,
       fall: globalThis.__KITCHEN_DEMO__.getStats().worldPhysics?.fleetFall ?? null}));
-    if (diagnostic) saveDiagnostic('trace.json', JSON.stringify(await page.evaluate(() => globalThis.__firstClipTrace())));
+    if (diagnostic) {
+      const trace = await page.evaluate(() => globalThis.__firstClipTrace());
+      saveDiagnostic('trace.json', JSON.stringify(trace));
+      if (doubleRead) {
+        assert.equal(trace.stages.length, target);
+        for (const [i, stage] of trace.stages.entries()) {
+          assert.equal(stage.secondRaw, stage.raw, 'Second GPU readback differs or is missing at frame ' + (i + 1));
+        }
+      }
+    }
     assert.deepEqual(errors, []);
     assert.equal(rows.length, target, 'The requested physical exposure horizon must complete');
     const first = rows[0], end = rows.at(-1);
@@ -537,7 +578,7 @@ if (comparison) {
       frames: trace.stages.map((_, i) => readFileSync(join(dir, `frame-${i + 1}.rgb`)))};
   });
   const result = compareFirstClip(a, b);
-  console.log(JSON.stringify({seed: a.episode.seed, arms: [a.episode.policy, b.episode.policy],
+  console.log(JSON.stringify({seed: a.episode.seed, arms: [a.episode.policy, b.episode.policy], allowedChangedBytes: 0,
     speed: a.episode.predictions[0].speed, risk: a.episode.predictions[0].risk, ...result}));
   process.exit(result.difference ? 1 : 0);
 }

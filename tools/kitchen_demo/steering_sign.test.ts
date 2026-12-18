@@ -5,7 +5,7 @@ import {centreline,defect,epochs,forward,freeze,initial,reload,width} from './st
 import {bodies,clipLength,tests,ticks} from './steering_results';
 import {atBudget,byMethod,compare,cost,optimizer,panel,prefixes,projectSigns,usesBackup,type Point} from './steering_sign';
 import {audit,controller,demonstrations,heldOut,native,track,validateSplit} from './steering_study';
-import {measurePairs,transfer} from './steering_sign_study';
+import {measurePairs,signClips,transfer} from './steering_sign_study';
 
 test('sign projection is idempotent, removes exactly the cross terms and preserves odd steering',()=>{
   const w=initial(17).fill(1);
@@ -95,17 +95,15 @@ test('bound native demonstration collection at source, preserving the exact pref
   try {
     const seed=8163542;
     const full=demonstrations(env,seed);
-    const short=demonstrations(env,seed,'ackermann',2);
-    expect(short).toHaveLength(2);
+    const short=signClips(env,seed);
+    expect(short).toHaveLength(32);
+    expect(full).toHaveLength(64);
     for(const [i,d] of short.entries()){
       const reference=full[i];
       assert(reference);
       expect(d.start).toEqual(reference.start);
       expect(d.samples).toEqual(reference.samples);
       expect(d.samples).toHaveLength(clipLength);
-    }
-    for(const n of [0,1.5,NaN,full.length+1]){
-      expect(()=>demonstrations(env,seed,'ackermann',n)).toThrow();
     }
   } finally {env.free?.()}
 });

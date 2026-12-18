@@ -113,10 +113,9 @@ export function track(plant: Plant, body: Body, start: Start, policy: Policy, pa
 const cpu = () => { const {user, system} = process.cpuUsage(); return user + system; };
 const count = (rows: {pass: boolean}[]) => rows.filter(r => r.pass).length;
 
-export function demonstrations(plant: Plant, seed: number, body: Body = 'ackermann', count = clips.at(-1)!) {
-  if (!Number.isInteger(count) || count < 1 || count > clips.at(-1)!) throw new Error('invalid clip count');
+export function demonstrations(plant: Plant, seed: number, body: Body = 'ackermann') {
   const random = rng(seed ^ 0x93cf0);
-  const starts = Array.from({length: count}, (): Start =>
+  const starts = Array.from({length: clips.at(-1)!}, (): Start =>
     [1.8 * (random() - .5), .7 * (random() - .5), random() * 1.1]);
   validateSplit(starts, heldOut);
   const startTime = cpu();

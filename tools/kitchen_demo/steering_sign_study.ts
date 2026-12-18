@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {arm,atBudget,byMethod,compare,cost,methods,optimizer,panel,prefixes,usesBackup,type Method,type Row} from './steering_sign';
-import {breaker,centreline,defect,digest,epochs,forward,freeze,project,reload,rng,type Observation} from './steering_policy';
+import {breaker,centreline,defect,digest,epochs,forward,freeze,project,reload,rng,type Observation,type Sample} from './steering_policy';
 import {bodies,clipLength,tests,ticks} from './steering_results';
-import {audit,controller,demonstrations,native,teacher,track,validateSplit} from './steering_study';
+import {audit,controller,native,teacher,track,validateSplit} from './steering_study';
 import {bindings,verify,walk,type Trial} from './steering_walk';
 
 type Plant = Awaited<ReturnType<typeof native>>;
@@ -49,9 +49,28 @@ function score(env:Plant,m:Method,w:Float64Array,raw:Float64Array) {
   return {passed,calls,evalUs,defect:residual};
 }
 
+// The 64-clip trainer is source-pinned by the walker archives. Draw the
+// same starts here and collect only this study's shorter native prefix.
+export function signClips(env:Plant,seed:number) {
+  const draw=rng(seed ^ 0x93cf0);
+  const train=Array.from({length:prefixes.at(-1)!},():Start=>
+    [1.8*(draw()-.5),.7*(draw()-.5),1.1*draw()]);
+  validateSplit(train,starts);
+  const begin=cpu();
+  return train.map(start=>{
+    const samples:Sample[]=[];
+    const run=track(env,'ackermann',start,input=>{
+      const label=teacher(input);
+      samples.push({input,label});
+      return label;
+    },false,clipLength);
+    assert(run.split===0 && run.force===0,'asymmetric training trajectory');
+    return {start,samples,cpu_us:cpu()-begin};
+  });
+}
+
 function fit(env:Plant,seed:number,index:number,archives:Map<string,Buffer>) {
-  const demos=demonstrations(env,seed,'ackermann',prefixes.at(-1)!);
-  validateSplit(demos.map(d=>d.start),starts);
+  const demos=signClips(env,seed);
   const fitUs=byMethod(()=>0),reloadUs=byMethod(()=>0);
   const learners=byMethod(m=>{
     if(m==='P')return null;

@@ -149,6 +149,9 @@ if [[ "${args}" == *"--test ka_sinew"* ]]; then
     exit 0
   fi
   printf 'KA_SINEW_RECOMPUTE checked=30\n'
+  if [ "${STUB_KA293_ELIGIBLE:-0}" = "1" ]; then
+    printf 'KA_SINEW\tKA-293\tM1\tG1\thost\texact\tcarrier\teligible\n'
+  fi
   for gn in 01 02 03 04 05 06 07 08 09 10; do
     printf 'KA_SINEW_GATE GATE-SINEW-%s controls=2\n' "${gn}"
   done
@@ -166,9 +169,72 @@ elif [[ "${args}" == *"--test g1_known_answers"* ]]; then
   rec_dir="${FROB_GAUNTLET_RECEIPTS_DIR}"
   mkdir -p "${rec_dir}"
   rec_file="${rec_dir}/stub_${key}.json"
-  printf '{"tier":"G1","filter":"%s","seed":0,"entries":[{"id":"ka:%s@host","site":"host","outcome":"obligation","measured":null,"first_diff":null}]}\n' \
-    "${filter}" "${key}" > "${rec_file}"
+  python3 -B - "${STUB_REPO_ROOT}" "${filter}" "${key}" "${rec_file}" <<'PY'
+import json, os, pathlib, sys, tomllib
+
+repo_root, flt, key, rec_file = sys.argv[1:]
+rows = tomllib.loads((pathlib.Path(repo_root) / "crates/frob-conformance/registry/known_answers.toml").read_text("utf-8"))["ka"]
+sites = ["host"]
+for r in rows:
+    if (r.get("id") or r.get("slug")) == key:
+        sites = list(r["sites"])
+        break
+
+missed = 1 if (os.environ.get("STUB_CONTROLS_MISSED") == "1" and key == "KA-293") else 0
+out_filter = "ka:WRONG" if (os.environ.get("STUB_WRONG_FILTER") == "1" and key == "KA-293") else flt
+controls = [
+    {"id": "NC-0544", "gate": "GATE-GAUNT-02", "outcome": "missed" if missed else "caught"},
+    {"id": "NC-0545", "gate": "GATE-GAUNT-02", "outcome": "caught"},
+]
+
+if os.environ.get("STUB_SPOOF_KA293_AS_KA294") == "1" and key == "KA-293":
+    entries = [
+        {
+            "id": "ka:KA-294@host",
+            "site": "host",
+            "outcome": "pass",
+            "measured": {"name": "m", "value": "1", "unit": "1", "threshold": "1"},
+        }
+    ]
+elif os.environ.get("STUB_DROP_SITE") == "1" and len(sites) >= 2:
+    entries = [{"id": f"ka:{key}@{sites[0]}", "site": sites[0], "outcome": "obligation"}]
+elif os.environ.get("STUB_PASS_NONZERO_EXIT") == "1" and key == "KA-293":
+    entries = [
+        {
+            "id": f"ka:{key}@{s}",
+            "site": s,
+            "outcome": "pass",
+            "measured": {"name": "m", "value": "1", "unit": "1", "threshold": "1"},
+        }
+        for s in sites
+    ]
+else:
+    entries = [{"id": f"ka:{key}@{s}", "site": s, "outcome": "obligation"} for s in sites]
+
+doc = {
+    "schema": "frob.gauntlet.receipt/1",
+    "tier": "G1",
+    "filter": out_filter,
+    "seed": 0,
+    "counts": {
+        "known_answers": {
+            "due": 1,
+            "failed": 0,
+            "unbound": 0,
+            "obligations": 0 if (os.environ.get("STUB_PASS_NONZERO_EXIT") == "1" and key == "KA-293") else 1,
+            "skipped_sites": 0,
+            "controls_missed": missed,
+        }
+    },
+    "controls": controls,
+    "entries": entries,
+}
+pathlib.Path(rec_file).write_text(json.dumps(doc), encoding="utf-8")
+PY
   printf 'receipt: %s\n' "${rec_file}"
+  if [ "${STUB_PASS_NONZERO_EXIT:-0}" = "1" ] && [ "${key}" = "KA-293" ]; then
+    exit 101
+  fi
   exit 0
 fi
 printf 'unexpected cargo invocation: %s\n' "${args}" >&2
@@ -180,6 +246,7 @@ RUN_OUT="${SCRATCH}/stub_run.out"
 RUN_ERR="${SCRATCH}/stub_run.err"
 RUN_EXIT=0
 PATH="${STUB_BIN}:${PATH}" \
+  STUB_REPO_ROOT="${REPO_ROOT}" \
   E2E_LOGS_ROOT="${SCRATCH}/run-logs" \
   E2E_SCRATCH_ROOT="${SCRATCH}/run-scratch" \
   /bin/bash "${TARGET_SCRIPT}" > "${RUN_OUT}" 2> "${RUN_ERR}" || RUN_EXIT=$?
@@ -220,6 +287,7 @@ fi
 for plant in wrong-equilibrium unknown-field tag-past-due; do
   P_EXIT=0
   PATH="${STUB_BIN}:${PATH}" \
+    STUB_REPO_ROOT="${REPO_ROOT}" \
     E2E_PLANT_FAILURE="${plant}" \
     E2E_LOGS_ROOT="${SCRATCH}/plant-${plant}-logs" \
     E2E_SCRATCH_ROOT="${SCRATCH}/plant-${plant}-scratch" \
@@ -234,6 +302,44 @@ for plant in wrong-equilibrium unknown-field tag-past-due; do
     fi
     assert_eq "verify_plant_${plant}_frob_e2e_lint_clean" "${P_LINT_RC}" "0"
   fi
+done
+
+# Receipt-attribution & fail-closed regressions (#50337):
+# (a) Spoofed row id (ka:KA-294@host returned for ka:KA-293) MUST exit 1 & fail KA-293.
+# (b) Missing declared site on a multi-site row MUST exit 1.
+# (c) Wrong receipt filter MUST exit 1.
+# (d) Missed control (controls_missed=1) MUST exit 1.
+# (e) Pass outcome with non-zero exit (101) on eligible KA-293 MUST exit 1.
+for neg_case in spoof_row drop_site wrong_filter controls_missed pass_nonzero_exit; do
+  N_EXIT=0
+  case "${neg_case}" in
+    spoof_row)
+      PATH="${STUB_BIN}:${PATH}" STUB_REPO_ROOT="${REPO_ROOT}" STUB_SPOOF_KA293_AS_KA294=1 \
+        E2E_LOGS_ROOT="${SCRATCH}/neg-${neg_case}-logs" E2E_SCRATCH_ROOT="${SCRATCH}/neg-${neg_case}-scratch" \
+        /bin/bash "${TARGET_SCRIPT}" > "${SCRATCH}/neg_${neg_case}.out" 2> "${SCRATCH}/neg_${neg_case}.err" || N_EXIT=$?
+      ;;
+    drop_site)
+      PATH="${STUB_BIN}:${PATH}" STUB_REPO_ROOT="${REPO_ROOT}" STUB_DROP_SITE=1 \
+        E2E_LOGS_ROOT="${SCRATCH}/neg-${neg_case}-logs" E2E_SCRATCH_ROOT="${SCRATCH}/neg-${neg_case}-scratch" \
+        /bin/bash "${TARGET_SCRIPT}" > "${SCRATCH}/neg_${neg_case}.out" 2> "${SCRATCH}/neg_${neg_case}.err" || N_EXIT=$?
+      ;;
+    wrong_filter)
+      PATH="${STUB_BIN}:${PATH}" STUB_REPO_ROOT="${REPO_ROOT}" STUB_WRONG_FILTER=1 \
+        E2E_LOGS_ROOT="${SCRATCH}/neg-${neg_case}-logs" E2E_SCRATCH_ROOT="${SCRATCH}/neg-${neg_case}-scratch" \
+        /bin/bash "${TARGET_SCRIPT}" > "${SCRATCH}/neg_${neg_case}.out" 2> "${SCRATCH}/neg_${neg_case}.err" || N_EXIT=$?
+      ;;
+    controls_missed)
+      PATH="${STUB_BIN}:${PATH}" STUB_REPO_ROOT="${REPO_ROOT}" STUB_CONTROLS_MISSED=1 \
+        E2E_LOGS_ROOT="${SCRATCH}/neg-${neg_case}-logs" E2E_SCRATCH_ROOT="${SCRATCH}/neg-${neg_case}-scratch" \
+        /bin/bash "${TARGET_SCRIPT}" > "${SCRATCH}/neg_${neg_case}.out" 2> "${SCRATCH}/neg_${neg_case}.err" || N_EXIT=$?
+      ;;
+    pass_nonzero_exit)
+      PATH="${STUB_BIN}:${PATH}" STUB_REPO_ROOT="${REPO_ROOT}" STUB_KA293_ELIGIBLE=1 STUB_PASS_NONZERO_EXIT=1 \
+        E2E_LOGS_ROOT="${SCRATCH}/neg-${neg_case}-logs" E2E_SCRATCH_ROOT="${SCRATCH}/neg-${neg_case}-scratch" \
+        /bin/bash "${TARGET_SCRIPT}" > "${SCRATCH}/neg_${neg_case}.out" 2> "${SCRATCH}/neg_${neg_case}.err" || N_EXIT=$?
+      ;;
+  esac
+  assert_eq "receipt_neg_${neg_case}_fails_1" "${N_EXIT}" "1"
 done
 
 printf 'sinew_registry_test: %d passed, %d failed\n' "${PASS}" "${FAIL}"

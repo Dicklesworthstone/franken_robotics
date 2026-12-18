@@ -318,6 +318,7 @@ e2e_assert_eq "sinew_total_rows" "${ROW_COUNT}" "47" --gate "GATE-GAUNT-02"
 
 passed=0
 failed=0
+extra_failed=0
 unbound=0
 not_run=0
 to_set_count=0
@@ -353,25 +354,76 @@ while IFS=$'\t' read -r key due tier sites tol owners elig ctrl_yes; do
 
   receipt="${E2E_LAST_RECEIPT}"
   e2e_assert_file "${key}_receipt" "${receipt}" --gate "GATE-GAUNT-02"
-  state="$(python3 -B - "${receipt}" "${elig}" <<'PY'
+  state="$(python3 -B - "${receipt}" "${key}" "${sites}" "${elig}" "${E2E_LAST_EXIT}" <<'PY'
 import json, pathlib, sys
 doc = json.loads(pathlib.Path(sys.argv[1]).read_text("utf-8"))
-elig = sys.argv[2]
-entries = doc.get("entries", [])
-if not entries:
+expected_key = sys.argv[2]
+expected_sites = {s for s in sys.argv[3].split(",") if s}
+elig = sys.argv[4]
+exit_code = int(sys.argv[5])
+
+if doc.get("filter") != f"ka:{expected_key}" or not expected_sites:
     print("fail")
     sys.exit(0)
-outcomes = [e.get("outcome", "") for e in entries]
-if any(o not in ("pass", "unbound", "obligation", "skipped", "conditional") for o in outcomes):
+ka = (doc.get("counts") or {}).get("known_answers") or {}
+if ka.get("due") != 1 or ka.get("failed", -1) != 0 or ka.get("controls_missed", -1) != 0:
     print("fail")
-elif any(o == "pass" and elig != "eligible" for o in outcomes):
+    sys.exit(0)
+controls = doc.get("controls", [])
+if not isinstance(controls, list):
     print("fail")
-elif any(o == "unbound" for o in outcomes):
+    sys.exit(0)
+if any(not isinstance(c, dict) or c.get("outcome") != "caught" for c in controls):
+    print("fail")
+    sys.exit(0)
+caught_ids = {c.get("id", "") for c in controls}
+if "NC-0544" not in caught_ids or "NC-0545" not in caught_ids:
+    print("fail")
+    sys.exit(0)
+entries = doc.get("entries", [])
+if not isinstance(entries, list) or not entries:
+    print("fail")
+    sys.exit(0)
+seen_ids = set()
+seen_sites = set()
+outcomes = []
+for e in entries:
+    if not isinstance(e, dict):
+        print("fail")
+        sys.exit(0)
+    eid = e.get("id", "")
+    esite = e.get("site", "")
+    if not esite or eid != f"ka:{expected_key}@{esite}" or esite not in expected_sites or eid in seen_ids:
+        print("fail")
+        sys.exit(0)
+    seen_ids.add(eid)
+    seen_sites.add(esite)
+    out = e.get("outcome", "")
+    if out not in ("pass", "unbound", "obligation", "skipped", "conditional"):
+        print("fail")
+        sys.exit(0)
+    if out == "pass":
+        if elig != "eligible":
+            print("fail")
+            sys.exit(0)
+        m = e.get("measured")
+        if (
+            not isinstance(m, dict)
+            or not str(m.get("value", "")).strip()
+            or not str(m.get("threshold", "")).strip()
+        ):
+            print("fail")
+            sys.exit(0)
+    outcomes.append(out)
+if seen_sites != expected_sites:
+    print("fail")
+    sys.exit(0)
+if any(o == "unbound" for o in outcomes):
     print("unbound")
 elif any(o in ("obligation", "skipped", "conditional") for o in outcomes):
     print("not-run")
 elif all(o == "pass" for o in outcomes):
-    print("pass")
+    print("pass" if exit_code == 0 else "fail")
 else:
     print("fail")
 PY
@@ -444,7 +496,7 @@ _run_neg_case() {
   _in_workspace e2e_cmd --name "neg_${plant}" --expect-exit 0,101 -- \
     env "FROB_N15_KA_ROOT=${pdir}" "${extra_env}" "${CARGO_TEST[@]}" ka_sinew -- --exact "${test_fn}" --nocapture
   if ! _assert_plant_catch "caught_${plant}" "${E2E_LAST_EXIT}" "${E2E_LAST_STDOUT}" "${E2E_LAST_STDERR}" "${test_fn}" "${tok1}" "${tok2}"; then
-    failed=$((failed + 1))
+    extra_failed=$((extra_failed + 1))
   fi
 }
 
@@ -465,7 +517,7 @@ e2e_metric "rows_failed" "${failed}" "rows" "==" "0"
 e2e_metric "rows_unbound" "${unbound}" "rows" --observe
 e2e_metric "rows_not_run" "${not_run}" "rows" --observe
 
-if [ "${failed}" -gt 0 ]; then
+if [ "$((failed + extra_failed))" -gt 0 ]; then
   exit 1
 fi
 if [ "${passed}" -ne 47 ]; then

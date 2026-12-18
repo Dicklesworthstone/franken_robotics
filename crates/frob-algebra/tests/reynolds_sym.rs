@@ -82,3 +82,61 @@ fn d2_quadruped_reynolds_matches_dense_to_1e12_and_bypasses_asymmetry() {
         .fold(0.0_f64, f64::max);
     assert!(asym_err < 1e-12);
 }
+
+#[test]
+fn reynolds_and_dense_solver_reject_nan_inputs_and_nan_tolerance_bypass() {
+    use frob_algebra::AlgebraError;
+
+    let action = GroupAction::bilateral_c2(1).expect("C2 action");
+
+    // Non-finite matrix must report NaN equivariance defect (never 0.0) and fail solve.
+    let mut m_nan = DenseMatrix::identity(2);
+    m_nan.set(0, 1, f64::NAN);
+    let defect = equivariance_defect(&m_nan, &action).expect("defect shape ok");
+    assert!(defect.is_nan(), "expected NaN defect, got {defect}");
+    assert!(matches!(
+        solve_dense(&m_nan, &[1.0, 1.0]),
+        Err(AlgebraError::SingularMatrix { .. })
+    ));
+    assert!(matches!(
+        solve_isotypic_or_bypass(&m_nan, &[1.0, 1.0], &action, DEFAULT_SYMMETRY_TOL),
+        Err(AlgebraError::SingularMatrix { .. })
+    ));
+
+    // Non-finite RHS must fail closed in solve_dense.
+    let eye = DenseMatrix::identity(2);
+    assert!(matches!(
+        solve_dense(&eye, &[1.0, f64::NAN]),
+        Err(AlgebraError::SingularMatrix { .. })
+    ));
+
+    // NaN or negative tolerance must bypass to dense rather than failing open into IsotypicReduced.
+    let mut m_asym = DenseMatrix::identity(2);
+    m_asym.set(0, 0, 2.0);
+    let bypassed = solve_isotypic_or_bypass(&m_asym, &[2.0, 3.0], &action, f64::NAN)
+        .expect("NaN tol must take exact dense bypass");
+    assert!(matches!(bypassed.mode, ReynoldsMode::DenseBypass { .. }));
+    assert!((bypassed.x[0] - 1.0).abs() < 1e-12);
+    assert!((bypassed.x[1] - 3.0).abs() < 1e-12);
+
+    // Non-square column mismatch must report observed column count, not row count.
+    let rect = DenseMatrix::zeros(2, 3);
+    assert_eq!(
+        equivariance_defect(&rect, &action),
+        Err(AlgebraError::DimensionMismatch {
+            expected: 2,
+            observed: 3,
+        })
+    );
+
+    // Zero-dimensional action must still check b.len().
+    let empty_action = GroupAction::bilateral_c2(0).expect("dim-0 C2");
+    let empty_m = DenseMatrix::zeros(0, 0);
+    assert_eq!(
+        solve_isotypic_or_bypass(&empty_m, &[1.0], &empty_action, DEFAULT_SYMMETRY_TOL),
+        Err(AlgebraError::DimensionMismatch {
+            expected: 0,
+            observed: 1,
+        })
+    );
+}

@@ -29,12 +29,21 @@ pub struct IsotypicProjector {
 /// `delta_sym(M) = max_{g in G} ||M rho(g) - rho(g) M||_F / max(||M||_F, 1.0)`.
 pub fn equivariance_defect(m: &DenseMatrix, action: &GroupAction) -> Result<f64, AlgebraError> {
     if m.rows() != action.dim || m.cols() != action.dim {
+        let observed = if m.rows() != action.dim {
+            m.rows()
+        } else {
+            m.cols()
+        };
         return Err(AlgebraError::DimensionMismatch {
             expected: action.dim,
-            observed: m.rows(),
+            observed,
         });
     }
-    let denom = m.frobenius_norm().max(1.0);
+    let m_norm = m.frobenius_norm();
+    if !m_norm.is_finite() {
+        return Ok(f64::NAN);
+    }
+    let denom = m_norm.max(1.0);
     let mut worst = 0.0_f64;
     for op in &action.ops {
         let rg = op.to_matrix();
@@ -42,6 +51,9 @@ pub fn equivariance_defect(m: &DenseMatrix, action: &GroupAction) -> Result<f64,
         let rhs = rg.matmul(m)?;
         let comm = lhs.sub(&rhs)?;
         let rel = comm.frobenius_norm() / denom;
+        if !rel.is_finite() {
+            return Ok(f64::NAN);
+        }
         if rel > worst {
             worst = rel;
         }

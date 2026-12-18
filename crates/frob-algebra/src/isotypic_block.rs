@@ -21,7 +21,13 @@ pub fn solve_isotypic_or_bypass(
     tol: f64,
 ) -> Result<IsotypicBlockSolve, AlgebraError> {
     let delta_sym = equivariance_defect(m, action)?;
-    if !delta_sym.is_finite() || delta_sym > tol {
+    if b.len() != action.dim {
+        return Err(AlgebraError::DimensionMismatch {
+            expected: action.dim,
+            observed: b.len(),
+        });
+    }
+    if !tol.is_finite() || tol < 0.0 || !delta_sym.is_finite() || delta_sym > tol {
         let x = solve_dense(m, b)?;
         return Ok(IsotypicBlockSolve {
             x,

@@ -227,7 +227,20 @@ pub fn solve_dense(a: &DenseMatrix, b: &[f64]) -> Result<Vec<f64>, AlgebraError>
     let mut aug = vec![vec![0.0; n + 1]; n];
     for (i, row) in aug.iter_mut().enumerate() {
         for (j, cell) in row.iter_mut().take(n).enumerate() {
-            *cell = a.get(i, j);
+            let v = a.get(i, j);
+            if !v.is_finite() {
+                return Err(AlgebraError::SingularMatrix {
+                    pivot_row: i,
+                    abs_pivot: v.abs(),
+                });
+            }
+            *cell = v;
+        }
+        if !b[i].is_finite() {
+            return Err(AlgebraError::SingularMatrix {
+                pivot_row: i,
+                abs_pivot: b[i].abs(),
+            });
         }
         row[n] = b[i];
     }
@@ -270,7 +283,14 @@ pub fn solve_dense(a: &DenseMatrix, b: &[f64]) -> Result<Vec<f64>, AlgebraError>
         for j in (i + 1)..n {
             rhs -= aug[i][j] * x[j];
         }
-        x[i] = rhs / aug[i][i];
+        let xi = rhs / aug[i][i];
+        if !xi.is_finite() {
+            return Err(AlgebraError::SingularMatrix {
+                pivot_row: i,
+                abs_pivot: aug[i][i].abs(),
+            });
+        }
+        x[i] = xi;
     }
     Ok(x)
 }

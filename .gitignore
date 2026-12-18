@@ -108,7 +108,8 @@ flamegraph*.svg
 .ntm/
 .ee/
 .bv/
-.rch/
+.rch/*
+!.rch/config.toml
 .doctor/
 .agent-mail-project-id
 .agent-mail.yaml

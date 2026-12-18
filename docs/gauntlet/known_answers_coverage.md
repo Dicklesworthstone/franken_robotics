@@ -22,6 +22,7 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §22 Reflex: estimation, control, gaits, skills, shields | 8 | reflex-lift-linear to reflex-sampled-damper | 0 | 0 |
 | §24 Arena: tasks, requirements, fixtures, metrics, qualification | 38 | KA-594 to KA-ARENA-E2 | 11 | 0 |
 | §25 Augur: mission queries and inverse design | 4 | bd042-ka-624 to bd042-ka-658 | 0 | 0 |
+| §30 Ground: calibration against reality | 18 | KA-721 to KA-945 | 0 | 0 |
 | §32 Tether: CLI, daemon, MCP, dashboard, viewer | 12 | KA-755 to KA-766 | 7 | 0 |
 | §33 Suite consumption | 14 | KA-767 to KA-780 | 0 | 0 |
 | §35 Numerics and determinism | 21 | KA-785 to KA-805 | 9 | 0 |
@@ -34,11 +35,11 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §46 | 7 | KA-908 to KA-914 | 0 | 0 |
 | §47 | 7 | KA-915 to KA-921 | 0 | 0 |
 | Appendices J and L | 18 | KA-922 to KA-939 | 0 | 0 |
-| **Total** | **566** | KA-001 to reflex-sampled-damper | **46** | **22** |
+| **Total** | **584** | KA-001 to KA-945 | **46** | **22** |
 
-By tier: G0 183 rows, G1 327, G2 8, G3 19, G4 10, G5 19 (sum 566).
+By tier: G0 188 rows, G1 340, G2 8, G3 19, G4 10, G5 19 (sum 584).
 
-By eligibility: eligible 71, obligation: tolerance 22, obligation: control 471, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 71, obligation: tolerance 22, obligation: control 489, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
 
 Shared-fixture `same_as` links: total 9 (printed 2, registry-only 7).
 

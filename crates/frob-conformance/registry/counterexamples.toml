@@ -2118,6 +2118,317 @@ plant = [
 due = "M2"
 
 [[cx]]
+id = "CX-167"
+shortcut = "A positive nominal gap is clearance"
+case = "A nominal gap of 6 mm with 4 mm of outward error on each side leaves the outer enclosures overlapping by 2 mm (6 - 2*4 = -2 mm): the answer is unknown until an error term is reduced. With 10 mm nominal and the same errors the answer is clear with 2 mm to spare (10 - 8 = +2 mm)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "INV-TRAC-03 (clear from disjoint outer enclosures only, penetrates from intersecting inner enclosures only); GATE-TRAC-07; strict inequalities by outward rounding or exact-integer kernels"
+rule_ids = ["INV-TRAC-03", "GATE-TRAC-07"]
+defined_in = "§18.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N18a-03:cx-167", target = "frob-contact clearance enclosure check (N18a-03)", defect = "reads clearance verdict from the nominal gap instead of outer/inner enclosures", expect = "returns clear instead of unknown on 6 mm nominal gap with 4 mm outward error per side (GATE-TRAC-07)", feature = "cx-167", gates = ["GATE-TRAC-07"] },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-168"
+shortcut = "Two swept volumes that overlap in space collide"
+case = "The bodies can occupy the shared region at different times and never touch; the test is per time slab, never on whole-sweep volumes (no numeric case is given; N18a-03 at M3 supplies fixture cx-168 and flips numeric = true)"
+numeric = false
+plan_case = "words"
+case_supplied_by = ""
+rule = "The per-slab enclosure test; GATE-TRAC-07 (N18a-03 at M3 supplies fixture cx-168)"
+rule_ids = ["GATE-TRAC-07", "§18.3"]
+defined_in = "§18.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = [
+  { id = "N18a-03:cx-168", target = "frob-contact per-slab swept collision predicate (N18a-03, M3 fixture cx-168)", defect = "two bodies crossing one spatial region at different times judged by whole-sweep overlap with per-slab time check removed", expect = "reports false collision on non-simultaneous overlapping sweeps (GATE-TRAC-07)", fixture = "cx-168", removed_check = "per-slab time-interval enclosure test removed", gates = ["GATE-TRAC-07"] },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-169"
+shortcut = "If the gap is positive at both ends of a step, no contact occurred in it"
+case = "A sample sphere of radius 2 mm moves at 5 m/s with h = 2 ms, travelling 10 mm. A 2 mm plate lies 1 mm ahead. Clearing the plate takes 1 + 4 + 2 = 7 mm, so at step end the sphere is 3 mm beyond the far face (10 - 7 = 3 mm): both endpoints are clear and the step encloses a collision"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Swept bounds and event location under transactional profiles; speculative margin at least v*h + eps_g on lockstep tiers; GATE-TRAC-06 (transactional endpoint-only mutant) and GATE-TRAC-03 (lockstep margin-base-only + endpoint-only-thin)"
+rule_ids = ["GATE-TRAC-06", "GATE-TRAC-03"]
+defined_in = "§18.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N18a-13:cx-169", target = "frob-contact transactional swept broad phase (N18a-13)", defect = "tests endpoint poses only under transactional step instead of swept bounds", expect = "misses thin-barrier crossing (10 mm travel through 2 mm plate, 3 mm beyond) on GATE-TRAC-06", feature = "cx-169", gates = ["GATE-TRAC-06"] },
+  { id = "BD-166:margin-base-only-endpoint-only-thin", target = "frob-contact lockstep speculative margin + thin test (N18a-12, BD-166, BD-168; Round-4 Note #2)", defect = "builds lockstep with N18a-12 margin-base-only together with BD-166 endpoint-only-thin", expect = "fast lockstep tier misses thin-barrier crossing against transactional reference on GATE-TRAC-03", feature = "margin-base-only", gates = ["GATE-TRAC-03"] },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-170"
+shortcut = "A scene distance field at working resolution represents all the geometry"
+case = "A trilinear field on a 2 cm grid cannot hold a 2 mm plate: the plate vanishes or is thickened to the grid; fixture is a plate whose part declares thin_routes = [] (BD-232)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Features thinner than two fine voxels are routed to thin primitives (K-np-thin) or mesh path; FROB-REF-320 for a thin feature with thin_routes = []"
+rule_ids = ["FROB-REF-320", "§18.5"]
+defined_in = "§18.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "BD-232:cx-170", target = "frob-contact thin-feature routing guard (BD-232, thin_routes = [])", defect = "2 mm plate in a 2 cm field declaring thin_routes = [] with FROB-REF-320 thin-route check removed", expect = "accepts unrouted 2 mm plate into 2 cm voxel grid instead of refusing with FROB-REF-320 (GATE-TRAC-07)", fixture = "cx-170", removed_check = "FROB-REF-320 thin-feature routing guard removed", gates = ["GATE-TRAC-07"] },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-171"
+shortcut = "Sliding friction and torsional friction can be independent rows"
+case = "With sliding speed v and spin omega on the four-dimensional cone the tangential force is mu*N*v/sqrt(v^2 + (r_eff*omega)^2) = mu*N/sqrt(2) (0.7071*mu*N) at v = r_eff*omega. Independent rows grant mu*N sliding and mu*N*r_eff torsional at once: magnitude sqrt(2), 41% more than the surface can supply"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The four-dimensional cone (PO-TRAC-01); GATE-TRAC-04 (independent-row mutation must fail)"
+rule_ids = ["PO-TRAC-01", "GATE-TRAC-04"]
+defined_in = "§18.6"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-167:cx-171", target = "frob-contact 4D friction cone solver (BD-167)", defect = "decouples sliding and torsional friction into independent rows", expect = "grants sqrt(2) (41% excess) combined friction at v = r_eff*omega, failing GATE-TRAC-04", feature = "cx-171", gates = ["GATE-TRAC-04"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-172"
+shortcut = "Backlash can be modelled as a dead zone on the torque command"
+case = "A rotor of inertia 10^-4 kg*m^2 at 5 rad/s behind a gear ratio of 10 crosses a 0.5 deg gap in beta*N/omega_0 = 17.5 ms (0.01745 s) and, closing inelastically on an output of 0.05 kg*m^2, leaves it at J*N*omega_0/(J*N^2 + I_out) = 0.0833 rad/s (0.083 rad/s)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Backlash as two unilateral rows on relative angle with the rotor as its own coordinate; FROB-REF-241; GATE-TRAC-04; GATE-SINEW-04"
+rule_ids = ["FROB-REF-241", "GATE-TRAC-04", "GATE-SINEW-04"]
+defined_in = "§18.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-084:mutant-backlash-deadzone", target = "frob-actuate/frob-contact unilateral backlash model (BD-084; Round-4 Note #1)", defect = "models backlash as a dead zone on the torque command instead of two unilateral gap rows with rotor coordinate", expect = "misses 17.45 ms gap crossing and 0.0833 rad/s inelastic impact impulse on GATE-TRAC-04 and GATE-SINEW-04", feature = "mutant-backlash-deadzone", gates = ["GATE-TRAC-04", "GATE-SINEW-04"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-173"
+shortcut = "A tracked or skid-steer base can be modelled with rolling (no lateral slip) constraints"
+case = "Exact lateral no-slip at contact stations a ahead of and behind centre requires v_y + a*omega = 0 and v_y - a*omega = 0, hence v_y = omega = 0 for a != 0. The base turns only by slipping"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The belt law with anisotropic friction ellipse and yaw scrub; rejection fixture 'turning in place at zero scrub work'"
+rule_ids = ["§18.8", "GATE-TRAC-08"]
+defined_in = "§18.8"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "BD-245:cx-173", target = "frob-contact skid-steer belt scrub model (BD-245)", defect = "skid-steer base modelled under rolling no-slip constraints ('turning in place at zero scrub work')", expect = "yields omega = 0 or zero scrub work during turn-in-place, failing GATE-TRAC-08", fixture = "cx-173", gates = ["GATE-TRAC-08"] },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-174"
+shortcut = "Diagonal scaling makes the Cholesky factor more accurate"
+case = "Without pivoting, the computed factor of S*H*S for power-of-two S is S times the computed factor of H bit for bit, absent overflow/underflow; what scaling repairs is everything around the factor (tolerances, stopping tests, line-search thresholds, iterative passes)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "PO-TRAC-03; GATE-TRAC-10; ADR-TRAC-07"
+rule_ids = ["PO-TRAC-03", "GATE-TRAC-10", "ADR-TRAC-07"]
+defined_in = "§18.9"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N18b-25:cx-174", target = "frob-contact power-of-two diagonal scaling K-scale-diag (N18b-25)", defect = "uses non-power-of-two diagonal scaling so scaled Cholesky factor is not bit-exact S * chol(H)", expect = "scaled and unscaled factorizations diverge beyond bit-exact exponent shift on GATE-TRAC-10", feature = "cx-174", gates = ["GATE-TRAC-10"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-175"
+shortcut = "One tolerance on the unscaled Newton gradient serves every robot"
+case = "Numeric instance: H = diag(1, 10^-8) with residual r = (0, 10^-7) passes an absolute tolerance of 10^-6 (||r|| = 10^-7) while the error H^-1*r = (0, 10) has second component 10; in scaled variables S = diag(1, 10^4) the scaled gradient (0, 10^-3) fails the 10^-6 tolerance"
+numeric = true
+plan_case = "words"
+case_supplied_by = "N18-CX: scaled stopping-test instance"
+rule = "Diagonal scaling in stage 8 (K-scale-diag); INV-TRAC-05 (impulses and forces typed apart; dimensionless scaled stopping test)"
+rule_ids = ["INV-TRAC-05", "GATE-TRAC-10", "§18.9"]
+defined_in = "§18.9"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-156:cx-175", target = "frob-contact stage-8 Newton stopping test (BD-156)", defect = "applies one absolute tolerance to the unscaled gradient instead of diagonally scaled variables", expect = "accepts H = diag(1, 1e-8), r = (0, 1e-7) with true error 10 instead of rejecting on GATE-TRAC-10", feature = "cx-175", gates = ["GATE-TRAC-10"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-176"
+shortcut = "A half-precision factor with single-precision refinement cheapens the contact solve"
+case = "Refinement contracts only if kappa*u_16 < 1 (u_16 = 2^-11 ~= 4.88e-4). Rank-one contact operator with proximal shift rho = 10^-2*tr(W)/48 for 16 contacts has kappa = 1 + 48/0.01 = 4,801 and kappa*u_16 = 2.344. Cost 9k/n: 63/27 = 2.33 (n=27, k=7), 54/35 = 1.54 (n=35, k=6), 54/18 = 3.0 (n=18, k=6). Emulated on three reference models: kappa*u_16 >= 1 in 37-64% and failure in 9-18%"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "ADR-TRAC-07; FROB-REF-245; single precision admitted only below scaled kappa*u bound (FROB-REF-244)"
+rule_ids = ["ADR-TRAC-07", "FROB-REF-245", "FROB-REF-244", "§18.9"]
+defined_in = "§18.9"
+same_as = ""
+label = "FACT planning pilot PILOT-PT-19 (N38a-11)"
+rerun = false
+rerun_receipt = ""
+control_kind = "planted-input"
+plant = [
+  { id = "N18b-27:cx-176", target = "frob-contact precision admission guard (N18b-27)", defect = "half-precision factor request with FROB-REF-245 guard removed", expect = "admits half-precision contact solve at kappa = 4,801 (kappa*u_16 = 2.344 >= 1) instead of refusing with FROB-REF-245 (GATE-TRAC-10)", fixture = "cx-176", removed_check = "FROB-REF-245 half-precision refusal guard removed", gates = ["GATE-TRAC-10"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-177"
+shortcut = "A wet floor is a map of constant friction coefficients"
+case = "Integrated Stefan squeeze t = 3*pi*eta*a^4/(4*N*h^2) to h = 10 um: 0.0377 s (0.038 s, 2 cm water, 100 N), 2.26 s (2.3 s, 2 cm cooking oil, 100 N), 0.763 s (0.76 s, 6 cm water, 400 N); against a 0.3 s stance small water reaches boundary friction while oil and large foot ride a film"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Film law with per-contact film thickness in contact memory; GATE-TRAC-05; KILL-FILM (changes >= 10% of outcomes against constant mu_b patch)"
+rule_ids = ["GATE-TRAC-05", "KILL-FILM"]
+defined_in = "§18.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-230:cx-177", target = "frob-contact Stefan film-friction model (BD-230)", defect = "replaces Stefan film law with a constant-mu patch on wet floors", expect = "fails to match 0.0377 s / 2.26 s / 0.763 s squeeze times and fails GATE-TRAC-05", feature = "cx-177", gates = ["GATE-TRAC-05"] },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-178"
+shortcut = "A foot that has squeezed the film out stands on a dry floor"
+case = "A squeezed film recovers to the boundary-lubricated coefficient mu_b, not to the dry coefficient mu_d; only h_0 = 0 returns mu_d exactly"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "INV-TRAC-07 (squeezed film tends to mu_b; dry limit mu_d only at h_0 = 0)"
+rule_ids = ["INV-TRAC-07", "§18.11"]
+defined_in = "§18.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-230:cx-178", target = "frob-contact squeezed-film limit law (BD-230)", defect = "recovers squeezed wet film to dry mu_d instead of boundary-lubricated mu_b", expect = "violates INV-TRAC-07 boundary-lubricated limit on GATE-TRAC-05", feature = "cx-178", gates = ["GATE-TRAC-05"] },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-179"
+shortcut = "A wider sole gives more traction on a patchy floor"
+case = "Sole straddling a low-grip strip (mu = 0.25 inside, 0.8 outside, uniform pressure) with boundary at offset z: high-grip share clip(1/2 + z/w, 0, 1). At z = 0 capacity is 0.525*N for any width; at z = 12 mm it is 0.690*N for w = 40 mm and 0.619*N for w = 70 mm"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Sole-strip row of known-answer battery; load-weighted quadrature of patches"
+rule_ids = ["§18.16", "GATE-TRAC-01"]
+defined_in = "§18.16"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N18b-32:cx-179", target = "frob-contact sole patch quadrature (N18b-32)", defect = "computes sole traction capacity proportional to contact area instead of load-weighted patch quadrature", expect = "ranks w = 70 mm above w = 40 mm at z = 12 mm instead of 0.619*N < 0.690*N on GATE-TRAC-01", feature = "cx-179", gates = ["GATE-TRAC-01"] },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-180"
+shortcut = "When a world exceeds its contact capacity the extra contacts can be dropped"
+case = "Tracked design against point-foot design under artificially low contact cap must return capacity-biased and no winner whenever arms differ by > 1 percentage point of Degraded or capacity-refused episodes"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "INV-TRAC-04; INV-KIN-05; FROB-REF-721, FROB-REF-722, FROB-REF-822; GATE-TRAC-06"
+rule_ids = ["INV-TRAC-04", "INV-KIN-05", "FROB-REF-721", "FROB-REF-722", "FROB-REF-822", "GATE-TRAC-06"]
+defined_in = "§18.12"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N18b-22:cx-180", target = "frob-contact capacity overflow accounting (N18b-22)", defect = "drops overflowing contacts silently and returns a comparison winner instead of capacity-biased", expect = "reports winner instead of capacity-biased when tracked arm overflows contact cap (GATE-TRAC-06)", feature = "cx-180", gates = ["GATE-TRAC-06"] },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-181"
+shortcut = "The convex (associated) friction model is Coulomb friction"
+case = "Dropping mu*||u_T|| from cone complementarity gives the associated model, in which a sliding contact acquires a spurious normal separation velocity mu*||u_T||"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Hard-contact law as written specification of referee; fidelity ledger measures artifact; GATE-TRAC-09 (no separation velocity on a sliding block)"
+rule_ids = ["GATE-TRAC-09", "§18.12"]
+defined_in = "§18.12"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N18a-21:cx-181", target = "frob-contact referee hard-contact complementarity (N18a-21)", defect = "uses associated convex friction model dropping mu*||u_T|| as referee specification", expect = "sliding block acquires spurious separation velocity mu*||u_T||, failing GATE-TRAC-09", feature = "cx-181", gates = ["GATE-TRAC-09"] },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-182"
+shortcut = "A library integrator for a differential drive can serve as the rolling oracle"
+case = "Heading 32 rad, wheel speeds 1 and 1 + 6e-13 m/s, track 0.5 m, 400 steps of 1/400 s: sibling planar-drive integrator reported to return zero translation where (cos 32, sin 32) = (0.83422, 0.55143) m (0.8342, 0.5514 m) is correct; identical to CX-029"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Closed form dp = v*dt*sinc(delta/2)*(cos(theta + delta/2), sin(theta + delta/2)) with sinc(0) = 1; admission test INT-FSIM-05 and upstream FD-FSIM-11"
+rule_ids = ["INT-FSIM-05", "FD-FSIM-11"]
+defined_in = "§18.8"
+same_as = "CX-029"
+label = "FACT sibling planar-drive integrator at pinned commit (BD-033 INT-FSIM-05)"
+rerun = false
+rerun_receipt = ""
+control_kind = "planted-input"
+plant = [
+  { id = "BD-033:cx-182", target = "frob-fsim planar-drive rolling oracle admission (BD-033, INT-FSIM-05)", defect = "sibling planar-drive integrator offered as rolling oracle on near-zero curvature heading 32 rad", expect = "returns zero translation instead of (0.83422, 0.55143) m, failing INT-FSIM-05", fixture = "cx-182", gates = ["INT-FSIM-05"] },
+]
+due = "M0"
+
+[[cx]]
+id = "CX-183"
+shortcut = "Friction memory can stay on a contact when its feature changes"
+case = "Wheel rolling over a sharp sill moves witnesses face -> edge -> face; tangential memory kept on changed feature produces an unexplained couple (bounds 1% at h/4 and 1e-9 N*m in f64)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "INV-TRAC-06 (memory transported or reset at every witness change, each reset an event); GATE-TRAC-06"
+rule_ids = ["INV-TRAC-06", "GATE-TRAC-06"]
+defined_in = "§18.12"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N18a-14:cx-183", target = "frob-contact witness-change memory transport/reset (N18a-14)", defect = "keeps tangential friction memory attached across face-to-edge-to-face feature changes", expect = "produces unexplained couple exceeding 1e-9 N*m in f64 on GATE-TRAC-06", feature = "cx-183", gates = ["GATE-TRAC-06"] },
+]
+due = "M1"
+
+[[cx]]
 id = "CX-184"
 shortcut = "Three labelled landmarks and a known length establish the registration of an imported scene"
 case = "A = (0, 0, 0), B = (1, 0, 0), C = (0, 1, 0). The reflection (x, y, z) -> (x, y, -z) fixes all three, so a mirrored room registers with zero residual. A fourth landmark D = (0, 0, 1) maps to (0, 0, -1): residual 2 m"
@@ -3683,6 +3994,132 @@ plant = [
   { id = "BD-292:cx-287", target = "frob-mission::revalidate::memo_key_omits_dep", defect = "Omit one input dependency from the revalidation memo key", expect = "Omitting a dependency inherits a stale promotion across the four edit states on GATE-AUGUR-08", gates = ["GATE-AUGUR-08"], feature = "cx-287" },
 ]
 due = "M3"
+
+[[cx]]
+id = "CX-319"
+shortcut = "A mergeable quantile sketch is fine on the evidence path"
+case = "A compactor of capacity 2 keeping the lower of each sorted pair summarizes 1, 2, 3 as {1 w=2, 3} (median 1) and 3, 2, 1 as {2 w=2, 1} (median 2); integer bin counts are 1, 1, 1 in both orders"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Deterministic integer histograms; ADR-CHRON-03; INV-CHRON-06; FROB-REF-898; GATE-CHRON-07 (N29a-13, N29a-16, BD-207)"
+rule_ids = ["ADR-CHRON-03", "INV-CHRON-06", "FROB-REF-898", "GATE-CHRON-07"]
+defined_in = "§29.8"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N29a-13:mutant-chron-order-sketch", target = "frob-chronicle integer histogram aggregator (N29a-13)", defect = "computes run-level quantile with capacity-2 compactor sketch instead of deterministic integer histogram", expect = "returns order-dependent medians 1 vs 2 on streams [1,2,3] and [3,2,1], failing GATE-CHRON-07", feature = "mutant-chron-order-sketch", gates = ["GATE-CHRON-07"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-320"
+shortcut = "Bisect on the pointwise predicate 'the states differ at tick t'"
+case = "Two traces differ at ticks 1 and 5 and agree at ticks 2 to 4: midpoint search probes tick 3, sees agreement, goes right and reports tick 5; chained digest over the whole prefix reports tick 1"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Never bisect on an undecided or pointwise predicate; PO-CHRON-05; GATE-CHRON-06 (BD-206, N29a-21)"
+rule_ids = ["PO-CHRON-05", "GATE-CHRON-06"]
+defined_in = "§29.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-206:mutant-chron-midpoint-pointwise", target = "frob-chronicle divergence localizer (BD-206)", defect = "bisects on pointwise predicate 'tick k differs' instead of prefix chained digest", expect = "reports tick 5 instead of first divergence tick 1, failing GATE-CHRON-06", feature = "mutant-chron-midpoint-pointwise", gates = ["GATE-CHRON-06"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-321"
+shortcut = "Graft a warm start across a design edit in a fork"
+case = "Contact warm start of a 60 mm wheel grafted onto a 75 mm design at a threshold lip is refused (FROB-REF-582), naming contact memory as the field forcing a restart"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The five fork classes; design parameters re-run from authored initial condition; FROB-REF-582; GATE-CHRON-05 (BD-205)"
+rule_ids = ["FROB-REF-582", "GATE-CHRON-05"]
+defined_in = "§29.10"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "BD-205:cx-321", target = "frob-chronicle run.fork warm-start graft guard (BD-205)", defect = "run.fork request grafting 60 mm wheel contact warm start onto 75 mm design with graft guard removed", expect = "accepts grafted warm start across design edit instead of refusing with FROB-REF-582 naming contact memory (GATE-CHRON-05)", fixture = "cx-321", removed_check = "FROB-REF-582 design-edit warm-start graft check removed", gates = ["GATE-CHRON-05"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-322"
+shortcut = "Downsample an impulse channel by averaging"
+case = "Ten impulses of 0.5 N*s in 1 s on a 1 kHz impulse-per-tick channel: sum over window is 5 N*s (conserved momentum); mean over window is 0.005 N*s, wrong by a factor of 1,000"
+numeric = true
+plan_case = "words"
+case_supplied_by = "N29-CX: 1 kHz impulse train (10 x 0.5 N*s)"
+rule = "Channel kinds declare their downsampling rule (impulse: sum; interval mean: duration-weighted mean; counter: last; event: all/count; state: sample/envelope); BD-090, N29b-01"
+rule_ids = ["GATE-CHRON-03", "§29.5"]
+defined_in = "§29.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-090:mutant-chron-impulse-mean", target = "frob-chronicle impulse channel downsampler (BD-090)", defect = "downsamples impulse channel by window mean instead of sum", expect = "reports 0.005 N*s instead of 5 N*s (1,000x momentum loss), failing GATE-CHRON-03", feature = "mutant-chron-impulse-mean", gates = ["GATE-CHRON-03"] },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-323"
+shortcut = "Order paginated telemetry by timestamp"
+case = "During concurrent appends a query ordered by timestamp alone repeats or skips equal-time samples; pinned to committed frontier with total order (tick, world, episode, stream, sample id), each of 10^4 rows appears once"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Pagination pinned to committed frontier; INV-CHRON-04; FROB-REF-896; GATE-CHRON-04 (N29a-04, N29a-06, BD-211)"
+rule_ids = ["INV-CHRON-04", "FROB-REF-896", "GATE-CHRON-04"]
+defined_in = "§29.6"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N29a-04:mutant-chron-page-by-time", target = "frob-chronicle frontier pagination cursor (N29a-04)", defect = "orders pagination by timestamp alone without committed-frontier pin", expect = "repeats or skips equal-time rows under concurrent appends across 10^4 rows, failing GATE-CHRON-04", feature = "mutant-chron-page-by-time", gates = ["GATE-CHRON-04"] },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-324"
+shortcut = "Choose which fast-tier episodes to audit after seeing them"
+case = "Four addresses with referee outcomes (1, 1, 0, 0), prediction 0.5, claimed p = 0.5: auditing exactly the two failures gives Z = (0.5, 0.5, -0.5, -0.5) and estimate 0 against truth 0.5"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Tier-correction ledger; INV-CHRON-13; PO-CHRON-02; FROB-REF-811; GATE-CHRON-09 (BD-264, N29b-08)"
+rule_ids = ["INV-CHRON-13", "PO-CHRON-02", "FROB-REF-811", "GATE-CHRON-09"]
+defined_in = "§29.17"
+same_as = ""
+label = "DESIGN"
+control_kind = "a-a"
+plant = [
+  { id = "BD-264:cx-324", target = "frob-chronicle tier-correction audit draw guard (BD-264)", defect = "scripted auditor selects audit bits after observing fast-tier failures without pre-committed probabilities", expect = "produces biased estimate 0 vs truth 0.5 instead of refusing with FROB-REF-811 (GATE-CHRON-09)", fixture = "cx-324", removed_check = "FROB-REF-811 pre-draw audit probability check removed", gates = ["GATE-CHRON-09"] },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-325"
+shortcut = "Sample traced worlds by arrival order"
+case = "Arrival-order reservoir sampling gives different traced sets under different slot assignments and shard counts; k smallest address hashes give identical sets across 100 permutations"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Reservoir by address; ADR-CHRON-04; INV-CHRON-05; PO-CHRON-03; GATE-CHRON-07 (N29a-12, N29a-16, BD-207)"
+rule_ids = ["ADR-CHRON-04", "INV-CHRON-05", "PO-CHRON-03", "GATE-CHRON-07"]
+defined_in = "§29.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N29a-12:mutant-chron-arrival-reservoir", target = "frob-chronicle traced-world address sampler (N29a-12)", defect = "uses arrival-order reservoir sampling instead of k smallest address hashes", expect = "traced-world set changes under shard/slot permutation, failing GATE-CHRON-07", feature = "mutant-chron-arrival-reservoir", gates = ["GATE-CHRON-07"] },
+]
+due = "M2"
 
 [[cx]]
 id = "CX-326"
@@ -7950,3 +8387,194 @@ plant = [
   { id = "N19c-34:cxh-d", target = "frob-scene content-addressed tile dirty propagation (N19c-34, N19c-36)", defect = "marks neighbours of every recomputed tile dirty regardless of whether content digest changed", expect = "door swung through dry room spreads dirty flags across unchanged neighbours, failing GATE-HAB-15", gates = ["GATE-HAB-15"], feature = "cxh-d" },
 ]
 due = "M6"
+
+[[cx]]
+id = "CX-582"
+shortcut = "A bound swept along the chord between end positions encloses the motion"
+case = "1 m arm turns -60 deg to +60 deg about origin; tip sphere radius 5 cm; obstacle at (1, 0) m. Endpoints (0.5, +-0.866) m; chord at x = 0.5 m, padded chord reaches x = 0.55 m yet tip passes through (1, 0). Sagitta 0.5 m gives true bound 1.05 m"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Swept bounds enclose arcs: dilation R*(1 - cos(dtheta/2)) or 0.5*sqrt(L^2 - ||B - A||^2); GATE-TRAC-12"
+rule_ids = ["GATE-TRAC-12", "§18.20"]
+defined_in = "§18.20"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N18b-43:trac-arc", target = "frob-contact swept::bound arc dilation (N18b-43, N18b-44, N18b-45)", defect = "chord-only swept bound (D = 0 in swept::bound) without sagitta dilation", expect = "padded chord stops at x = 0.55 m and misses obstacle at (1, 0) m instead of reaching 1.05 m (GATE-TRAC-12)", feature = "chord-only-swept-bound", gates = ["GATE-TRAC-12"] },
+]
+due = "M1"
+slug = "trac-arc"
+
+[[cx]]
+id = "CX-583"
+shortcut = "A computed residual of zero means zero error"
+case = "In f32, H = 3, b = 1 gives x_hat = 0.33333334, computed residual exactly 0, true error 9.93e-9 (9.9e-9); with rounding margin rho = 2.38e-7 (2.4e-7) the bound (||r_hat|| + rho)/3 is 7.95e-8 (7.9e-8)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Response-batch bound (||r_hat||_2 + rho)/lambda_lo; GATE-TRAC-11; GATE-GAUNT-11"
+rule_ids = ["GATE-TRAC-11", "GATE-GAUNT-11", "§18.19"]
+defined_in = "§18.19"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N18b-40:trac-resid", target = "frob-contact response-batch residual bound (N18b-40)", defect = "computes residual error bound without the rounding margin rho", expect = "claims zero error bound for f32 H = 3, b = 1 where true error is 9.93e-9, failing GATE-TRAC-11 and GATE-GAUNT-11", feature = "trac-resid", gates = ["GATE-TRAC-11", "GATE-GAUNT-11"] },
+]
+due = "M4"
+slug = "trac-resid"
+
+[[cx]]
+id = "CX-584"
+shortcut = "Any eigenvalue serves as the divisor of the residual bound"
+case = "H = [[2, 1], [1, 2]] (eigenvalues 1 and 3), b = (3, 3), x_hat = (1.01, 0.99): residual norm 0.01414 and true error 0.01414; bound formed with lambda = 3 claims 0.00471 and is violated"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "lambda_lo is a certified lower bound on the smallest eigenvalue; GATE-TRAC-11"
+rule_ids = ["GATE-TRAC-11", "§18.19"]
+defined_in = "§18.19"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N18b-40:trac-lambda", target = "frob-contact response-batch eigenvalue divisor (N18b-40)", defect = "uses uncertified larger eigenvalue lambda = 3 as divisor instead of smallest eigenvalue lower bound", expect = "claims bound 0.00471 < true error 0.01414, failing GATE-TRAC-11", feature = "trac-lambda", gates = ["GATE-TRAC-11"] },
+]
+due = "M4"
+slug = "trac-lambda"
+
+[[cx]]
+id = "CX-585"
+shortcut = "A linear response on the frozen active set is valid for any counterfactual load"
+case = "Block rests on floor with mu*N = 5 N, anchor in stick. Tangential load 4 N is held by friction; 6 N slides under net 1 N while frozen sticking set reports zero motion"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Mode guard of response batch reroutes column to full solve; GATE-TRAC-11"
+rule_ids = ["GATE-TRAC-11", "§18.19"]
+defined_in = "§18.19"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N18b-40:trac-mode", target = "frob-contact response-batch mode guard (N18b-40)", defect = "answers response column on frozen active set with mode guard disabled", expect = "reports zero motion under 6 N load exceeding 5 N stick limit instead of rerouting to full solve (GATE-TRAC-11)", feature = "trac-mode", gates = ["GATE-TRAC-11"] },
+]
+due = "M4"
+slug = "trac-mode"
+
+[[cx]]
+id = "CX-586"
+shortcut = "The kinetic energy a contact solve removes is contact dissipation"
+case = "1 kg block rests on frictionless stationary support under g = 8 m/s^2: step removes free velocity g*h via support impulse, 0.5*m*(g*h)^2 per step = 1 J/s at 32 Hz and 0.5 J/s at 64 Hz with zero displacement and no heat"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Algorithmic exchange kept apart from constitutive dissipation; only constitutive dissipation feeds thermal/wear states (INV-CHRON-14); GATE-CHRON-14 (N29b-20..24)"
+rule_ids = ["GATE-CHRON-14", "§29.22"]
+defined_in = "§29.22"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N29b-23:mutant-chron-exchange-heat", target = "frob-chronicle energy ledger thermal coupling (N29b-22, N29b-23)", defect = "routes algorithmic-exchange energy into thermal test node as heat", expect = "resting block heats at 1 J/s (32 Hz) vs 0.5 J/s (64 Hz) instead of 0 heat, failing GATE-CHRON-14", feature = "mutant-chron-exchange-heat", gates = ["GATE-CHRON-14"] },
+]
+due = "M1"
+slug = "chron-exchange-heat"
+
+[[cx]]
+id = "CX-587"
+shortcut = "Energy per task is the mean over successful episodes"
+case = "Design A succeeds once for 10 J and fails once for 20 J (conditional mean 10 J, total/completions 30 J); rival B has two 12 J successes (12 J both ways); conditional mean ranks them wrongly"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Both conditional mean and total-over-attempts divided by completions are always printed; GATE-CHRON-03 (BD-092, N29b-01)"
+rule_ids = ["GATE-CHRON-03", "§29.9"]
+defined_in = "§29.9"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-092:mutant-chron-conditional-mean-only", target = "frob-chronicle per-task energy report (BD-092, N29b-01)", defect = "prints only conditional mean over successful episodes (10 J vs 12 J) omitting total/completions (30 J vs 12 J)", expect = "omits 30 J/completion total metric and misranks candidates on GATE-CHRON-03", feature = "mutant-chron-conditional-mean-only", gates = ["GATE-CHRON-03"] },
+]
+due = "M1"
+slug = "chron-task-energy"
+
+[[cx]]
+id = "CX-588"
+shortcut = "A stiff penalty contact is fine if the step is under the stability limit"
+case = "With omega = sqrt(k/m) and omega*h = 2 (m = 1 kg, k = 10^6 N/m, h = 2 ms), step starting with penetration v*h at approach speed v ends at -v + (omega*h)^2*v = 3*v upward, gaining height"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Created-energy flags energy-created and contact-active; GATE-CHRON-08 (N29a-22, N29b-02, N29b-03)"
+rule_ids = ["GATE-CHRON-08", "§29.9"]
+defined_in = "§29.9"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = [
+  { id = "N29a-22:chron-penalty-bounce", target = "frob-chronicle created-energy monitor (N29a-22, N29b-02)", defect = "stiff-penalty bounce world at omega*h = 2 (upward exit 3*v) with created-energy monitor bypassed", expect = "fails to raise energy-created and contact-active flags on 3*v bounce gain (GATE-CHRON-08)", fixture = "chron-penalty-bounce", gates = ["GATE-CHRON-08"] },
+]
+due = "M2"
+slug = "chron-penalty-bounce"
+
+[[cx]]
+id = "CX-589"
+shortcut = "Net bus energy is enough"
+case = "+10 W for 0.5 s then -10 W for 0.5 s gives draw 5 J, regeneration 5 J, net 0; a split computed from the 1 s mean reports 0 and 0"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Bus power integrated with positive and negative parts separately; regeneration never netted silently; GATE-CHRON-03 (BD-092, N29b-01)"
+rule_ids = ["GATE-CHRON-03", "§29.9"]
+defined_in = "§29.9"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-092:mutant-chron-net-bus", target = "frob-chronicle bus power integrator (BD-092, N29b-01)", defect = "integrates bus power as one signed sum instead of separate draw and regeneration accumulators", expect = "reports 0 J draw and 0 J regen instead of 5 J and 5 J, failing GATE-CHRON-03", feature = "mutant-chron-net-bus", gates = ["GATE-CHRON-03"] },
+]
+due = "M1"
+slug = "chron-net-bus"
+
+[[cx]]
+id = "CX-590"
+shortcut = "A numerical fault can be counted as a failed episode, or dropped"
+case = "Candidate with 2 successes in 2 valid trials and 98 unresolved has complete-case rate 100% and true rate anywhere in [2%, 100%] (shared with CX-150)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A numerical outcome leaves verdict unknown; neither counted as physical failure nor dropped from denominator; GATE-CHRON-08 (BD-094, N29b-05)"
+rule_ids = ["GATE-CHRON-08", "§29.10"]
+defined_in = "§29.10"
+same_as = "CX-150"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-094:mutant-chron-numerical-as-failure", target = "frob-chronicle numerical-fault verdict accounting (BD-094)", defect = "scores numerical faults as physical failures instead of unknown", expect = "reports 2% physical pass rate instead of unknown [2%, 100%] interval, failing GATE-CHRON-08", feature = "mutant-chron-numerical-as-failure", gates = ["GATE-CHRON-08"] },
+  { id = "BD-094:mutant-chron-numerical-dropped", target = "frob-chronicle numerical-fault denominator accounting (BD-094)", defect = "drops unresolved numerical faults from the denominator", expect = "reports 100% pass rate from 2/2 valid trials dropping 98 unresolved, failing GATE-CHRON-08", feature = "mutant-chron-numerical-dropped", gates = ["GATE-CHRON-08"] },
+]
+due = "M2"
+slug = "chron-numerical-failure"
+
+[[cx]]
+id = "CX-591"
+shortcut = "Write the verdict, then pin its evidence"
+case = "A collection cycle running between writing the verdict and taking its pins removes a chunk the verdict was computed from; the verdict cites a tombstone from the moment it exists"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Pins taken in the same transaction that writes the verdict; INV-CHRON-12; GATE-CHRON-12 (BD-209, N29b-13, N29b-11)"
+rule_ids = ["INV-CHRON-12", "GATE-CHRON-12", "§29.16"]
+defined_in = "§29.16"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-209:mutant-chron-pin-after-verdict", target = "frob-chronicle verdict-and-pin transaction (BD-209)", defect = "writes verdict and takes evidence pins in two separate transactions", expect = "interleaved collection cycle leaves verdict citing a tombstone, failing GATE-CHRON-12", feature = "mutant-chron-pin-after-verdict", gates = ["GATE-CHRON-12"] },
+]
+due = "M2"
+slug = "chron-pin-after-verdict"

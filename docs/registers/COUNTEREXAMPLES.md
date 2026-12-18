@@ -138,6 +138,23 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-150 | §16.5 | GATE-KIN-04 | M1 | — | A world whose solver gave up can be scored as a failed episode |
 | CX-151 | §16.10 | GATE-FID-03 | M2 | — | The referee can adjudicate every scenario the fast tiers run |
 | CX-152 | §16.11 | GATE-FID-07 | M2 | — | A sampled CPU referee shadows most of a GPU run |
+| CX-167 | §18.3 | GATE-TRAC-07 | M3 | — | A positive nominal gap is clearance |
+| CX-168 | §18.3 | GATE-TRAC-07 | M3 | — | Two swept volumes that overlap in space collide |
+| CX-169 | §18.4 | GATE-TRAC-06, GATE-TRAC-03 | M1 | — | If the gap is positive at both ends of a step, no contact occurred in it |
+| CX-170 | §18.5 | — | M3 | — | A scene distance field at working resolution represents all the geometry |
+| CX-171 | §18.6 | GATE-TRAC-04 | M2 | — | Sliding friction and torsional friction can be independent rows |
+| CX-172 | §18.7 | GATE-TRAC-04, GATE-SINEW-04 | M2 | — | Backlash can be modelled as a dead zone on the torque command |
+| CX-173 | §18.8 | GATE-TRAC-08 | M4 | — | A tracked or skid-steer base can be modelled with rolling (no lateral slip) constraints |
+| CX-174 | §18.9 | GATE-TRAC-10 | M2 | — | Diagonal scaling makes the Cholesky factor more accurate |
+| CX-175 | §18.9 | GATE-TRAC-10 | M2 | — | One tolerance on the unscaled Newton gradient serves every robot |
+| CX-176 | §18.9 | — | M2 | — | A half-precision factor with single-precision refinement cheapens the contact solve |
+| CX-177 | §18.11 | GATE-TRAC-05, KILL-FILM | M3 | — | A wet floor is a map of constant friction coefficients |
+| CX-178 | §18.11 | — | M3 | — | A foot that has squeezed the film out stands on a dry floor |
+| CX-179 | §18.16 | GATE-TRAC-01 | M1 | — | A wider sole gives more traction on a patchy floor |
+| CX-180 | §18.12 | GATE-TRAC-06 | M1 | — | When a world exceeds its contact capacity the extra contacts can be dropped |
+| CX-181 | §18.12 | GATE-TRAC-09 | M5 | — | The convex (associated) friction model is Coulomb friction |
+| CX-182 | §18.8 | — | M0 | — | A library integrator for a differential drive can serve as the rolling oracle |
+| CX-183 | §18.12 | GATE-TRAC-06 | M1 | — | Friction memory can stay on a contact when its feature changes |
 | CX-184 | §19.5 | GATE-HAB-04 | M3 | — | Three labelled landmarks and a known length establish the registration of an imported scene |
 | CX-185 | §19.5 | — | M3 | — | A gravity witness can stand in for the fourth landmark |
 | CX-186 | §19.5 | GATE-HAB-04 | M3 | — | A clearance verdict can be read from nominal surfaces |
@@ -224,6 +241,13 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-285 | §25.22 | GATE-AUGUR-14 | M4 | — | Run the speed test, then interpret it |
 | CX-286 | §25.22 | GATE-AUGUR-33 | M3 | — | Repeated reads of a sensor always add information |
 | CX-287 | §25.22 | GATE-AUGUR-08 | M3 | — | A memo keyed by a semantic receipt beats a dependency graph, or may omit an input |
+| CX-319 | §29.8 | GATE-CHRON-07 | M2 | — | A mergeable quantile sketch is fine on the evidence path |
+| CX-320 | §29.11 | GATE-CHRON-06 | M2 | — | Bisect on the pointwise predicate 'the states differ at tick t' |
+| CX-321 | §29.10 | GATE-CHRON-05 | M2 | — | Graft a warm start across a design edit in a fork |
+| CX-322 | §29.5 | GATE-CHRON-03 | M1 | — | Downsample an impulse channel by averaging |
+| CX-323 | §29.6 | GATE-CHRON-04 | M1 | — | Order paginated telemetry by timestamp |
+| CX-324 | §29.17 | GATE-CHRON-09 | M3 | — | Choose which fast-tier episodes to audit after seeing them |
+| CX-325 | §29.7 | GATE-CHRON-07 | M2 | — | Sample traced worlds by arrival order |
 | CX-326 | §30.7 | GATE-GROUND-02 | M5 | — | Fit the clock offset to the event being scored |
 | CX-327 | §30.7 | GATE-GROUND-02, GATE-GROUND-03 | M5 | — | Cross-correlating command and response fits the clock |
 | CX-328 | §30.8 | GATE-GROUND-03 | M5 | — | A good local fit identifies its parameters |
@@ -454,5 +478,15 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-579 | §19.22 | GATE-HAB-16 | M2 | — | Ray hits can be sorted, range-gated or used as optical depth in each instance's local parameter |
 | CX-580 | §19.21 | KILL-FARFIELD | M6 | — | A fork should recompute only what its change touches, over the whole world |
 | CX-581 | §19.21 | GATE-HAB-15 | M6 | — | A dirty tile's neighbours are dirty |
+| CX-582 | §18.20 | GATE-TRAC-12 | M1 | — | A bound swept along the chord between end positions encloses the motion |
+| CX-583 | §18.19 | GATE-TRAC-11, GATE-GAUNT-11 | M4 | — | A computed residual of zero means zero error |
+| CX-584 | §18.19 | GATE-TRAC-11 | M4 | — | Any eigenvalue serves as the divisor of the residual bound |
+| CX-585 | §18.19 | GATE-TRAC-11 | M4 | — | A linear response on the frozen active set is valid for any counterfactual load |
+| CX-586 | §29.22 | GATE-CHRON-14 | M1 | — | The kinetic energy a contact solve removes is contact dissipation |
+| CX-587 | §29.9 | GATE-CHRON-03 | M1 | — | Energy per task is the mean over successful episodes |
+| CX-588 | §29.9 | GATE-CHRON-08 | M2 | — | A stiff penalty contact is fine if the step is under the stability limit |
+| CX-589 | §29.9 | GATE-CHRON-03 | M1 | — | Net bus energy is enough |
+| CX-590 | §29.10 | GATE-CHRON-08 | M2 | — | A numerical fault can be counted as a failed episode, or dropped |
+| CX-591 | §29.16 | GATE-CHRON-12 | M2 | — | Write the verdict, then pin its evidence |
 
-Summary: 449 counterexamples.
+Summary: 483 counterexamples.

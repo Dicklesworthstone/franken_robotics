@@ -258,3 +258,36 @@ count = 8
 status = "reserved"
 milestone = "M1"
 tags = ["reflex-lift-linear", "reflex-lift-abs", "reflex-preslip-cart", "reflex-lane-cart", "reflex-planar-loop", "reflex-rimless-autonomous", "reflex-two-modes", "reflex-sampled-damper"]
+
+[[block]]
+registry = "ka"
+first = 944
+last = 945
+owner = "N30-KA"
+section = "§30.24, §30.13"
+count = 2
+status = "filled"
+milestone = "M1"
+tags = ["ground-alias9", "ground-scope-changes"]
+
+[[block]]
+registry = "cx"
+first = 582
+last = 585
+owner = "N18-CX"
+section = "§18.19, §18.20"
+count = 4
+status = "filled"
+milestone = "M1"
+tags = ["trac-arc", "trac-resid", "trac-lambda", "trac-mode"]
+
+[[block]]
+registry = "cx"
+first = 586
+last = 591
+owner = "N29-CX"
+section = "§29.9, §29.10, §29.16, §29.22"
+count = 6
+status = "filled"
+milestone = "M1"
+tags = ["chron-exchange-heat", "chron-task-energy", "chron-penalty-bounce", "chron-net-bus", "chron-numerical-failure", "chron-pin-after-verdict"]

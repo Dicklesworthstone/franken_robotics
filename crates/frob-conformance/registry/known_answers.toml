@@ -6868,6 +6868,294 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-721"
+section = "§30.7, §30.21"
+owner = "GATE-GROUND-02"
+fixture = "ground-clock-recovery"
+same_as = ""
+case = "Clock recovery: planted skew s = 100 ppm, offset a = 3.7 ms, mark jitter sigma_m = 50 us, two marks 10 s apart"
+truth = { kind = "text", value = "Skew uncertainty sigma_s = sqrt(2)*sigma_m/(t2 - t1) = 7.07 ppm; recovered skew within 3*sigma_s = 21 ppm of 100 ppm; aligned instants cover truth in at least 99% of 1,000 resamples" }
+tolerance = { kind = "gate", id = "GATE-GROUND-02" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "One pulse only refused (FROB-REF-876) and an offset fitted to the scored event detected (plant N30a-13:cx-327, N30a-11:ground-clock-single-pulse)", nc = [] }
+derivation = "docs/derivations/ground-clock-recovery.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-722"
+section = "§30.8, §30.21"
+owner = "GATE-GROUND-03"
+fixture = "ground-eight-structural-aliases"
+same_as = ""
+case = "The eight structural aliases: armature vs link inertia, Coulomb friction vs bias torque, viscous friction vs back-EMF damping, torque constant vs inertia/friction scale, delay vs clock offset, friction coefficient vs torque limit, static friction with no zero-velocity dwell, contact stiffness vs damping"
+truth = { kind = "text", value = "Each flagged, 8 of 8, with the identified combination named (GATE-GROUND-03)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mutation with alias fit guard disabled admits an aliased set instead of refusing with FROB-REF-879 (plant N30a-15:ground-alias-guard-disabled)", nc = [] }
+derivation = "docs/derivations/ground-eight-structural-aliases.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-723"
+section = "§30.8, §30.21"
+owner = "GATE-GROUND-03"
+fixture = "ground-friction-vs-torque-limit"
+same_as = ""
+case = "Friction against the torque limit: drawbar force F = min(k_t*I/r, mu*N), k_t = 0.2 N*m/A, r = 0.06 m, mu in {0.4, 0.8}"
+truth = { kind = "text", value = "At 1 A under 30 N and 2 A under 40 N: F = 3.33 N and 6.67 N for both mu (torque-limited: 3.333 and 6.667 N vs mu*N = 12, 16, 24, 32 N). At 3 A under 10 N: k_t*I/r = 10 N vs mu*N = 4 N and 8 N, so F = 4 N and 8 N (separated)" }
+tolerance = { kind = "printed-digits", digits = 3 }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mutation fitting mu from torque-limited data alone reports a spurious mu estimate instead of flagging the alias (plant N30a-15:ground-torque-limited-mu-fit)", nc = [] }
+derivation = "docs/derivations/ground-friction-vs-torque-limit.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-724"
+section = "§30.9, §30.21"
+owner = "GATE-GROUND-04"
+fixture = "ground-actuator-recovery"
+same_as = ""
+case = "Actuator recovery of J_a, b, tau_c, tau_s, v_s and delay d on a single-joint synthetic rig"
+truth = { kind = "text", value = "Each of J_a, b, tau_c, tau_s, v_s within 10% of the planted value; delay d within one grid step" }
+tolerance = { kind = "rel", value = "0.10" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Unidirectional excitation data with tau_c refusal guard removed fits Coulomb friction tau_c instead of refusing (plant N30a-22:ground-unidirectional-tauc-admit)", nc = [] }
+derivation = "docs/derivations/ground-actuator-recovery.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-725"
+section = "§30.7, §30.21"
+owner = "GATE-GROUND-02"
+fixture = "ground-delay-vs-offset"
+same_as = ""
+case = "Delay against offset: actuator delay 8 ms, clock offset -8 ms, no shared hardware mark"
+truth = { kind = "text", value = "Reported as 'delay plus offset = 0' with no card delay update" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mutation with no-shared-mark guard disabled emits a card delay update from confounded delay (+8 ms) and offset (-8 ms) (plant N30a-13:ground-delay-offset-split)", nc = [] }
+derivation = "docs/derivations/ground-delay-vs-offset.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-726"
+section = "§30.11, §30.21"
+owner = "GATE-GROUND-04"
+fixture = "ground-omitted-stribeck-law"
+same_as = ""
+case = "Omitted law: the synthetic truth has a Stribeck friction term the fit class lacks"
+truth = { kind = "text", value = "Candidate rejected at validation on sealed held-out data" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Same fit scored on its own calibration data passes, demonstrating why sealed validation is mandatory (plant N30a-32:ground-unsealed-self-score)", nc = [] }
+derivation = "docs/derivations/ground-omitted-stribeck-law.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-727"
+section = "§30.9, §30.21"
+owner = "GATE-GROUND-04"
+fixture = "ground-wrong-reason-energy"
+same_as = ""
+case = "Wrong reason: speed trajectory matched by a compensating error in k_t and friction"
+truth = { kind = "text", value = "Energy cross-check marks the fit wrong-reason" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "DESIGN mutation: same fit with the energy cross-check disabled is offered for admission and the test must fail (plant N30a-24:ground-energy-check-disabled)", nc = [] }
+derivation = "docs/derivations/ground-wrong-reason-energy.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-728"
+section = "§30.12, §30.21"
+owner = "GATE-GROUND-06"
+fixture = "ground-conformal-band-coverage"
+same_as = ""
+case = "Band coverage: exchangeable residuals, n = 20, target 0.90, 1,000 resamples"
+truth = { kind = "text", value = "Quantile index ceil(21*0.9) = 19; realized coverage ~ Beta(19, 2): mean 19/21 = 0.905, std 0.063, P(coverage < 0.80) = 0.8^19*(20*0.2 + 0.8) = 0.069" }
+tolerance = { kind = "gate", id = "GATE-GROUND-06" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Pooled shifted regime gives 16 of 20 covered (80% vs 90% target), caught by per-cell conformal coverage check (plant N30a-36:ground-pooled-shifted-regime)", nc = [] }
+derivation = "docs/derivations/ground-conformal-band-coverage.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-729"
+section = "§30.12, §30.21"
+owner = "GATE-GROUND-06"
+fixture = "ground-band-refusal-cases"
+same_as = ""
+case = "Band refusal: an unbuilt design; a cell with 8 points; a new unit with 3 units calibrated"
+truth = { kind = "text", value = "Refused in each case (FROB-REF-895; FROB-REF-889; FROB-REF-889)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "DESIGN mutation: build with the minimum-count guard disabled issues a band for the 8-point cell and the test must fail (plant N30a-37:ground-min-count-guard-disabled)", nc = [] }
+derivation = "docs/derivations/ground-band-refusal-cases.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-730"
+section = "§30.13, §30.21"
+owner = "GATE-GROUND-07"
+fixture = "ground-drift-retirement"
+same_as = ""
+case = "Drift: friction raised by 30% after episode k on synthetic rehearsal"
+truth = { kind = "text", value = "Calibration retired within 20 further episodes in at least 90% of resamples (GATE-GROUND-07)" }
+tolerance = { kind = "gate", id = "GATE-GROUND-07" }
+tier = "G0"
+sites = ["referee"]
+control = { text = "Null runs without drift must keep false retirement at most 5% over 10^4 runs; mutant threshold lowering breaks null bound (plant N30a-42:ground-drift-null-false-retire)", nc = [] }
+derivation = "docs/derivations/ground-drift-retirement.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-731"
+section = "§30.13, §30.21"
+owner = "GATE-GROUND-07"
+fixture = "ground-miss-monitor-arithmetic"
+same_as = ""
+case = "Miss-monitor arithmetic at n = 20, p_0 = 0.22, p_1 = 0.5"
+truth = { kind = "text", value = "Miss factor p_1/p_0 = 2.27, cover factor (1 - p_1)/(1 - p_0) = 0.641; four straight misses give 26.7 (retire, threshold 20); three give 11.7 (do not)" }
+tolerance = { kind = "printed-digits", digits = 3 }
+tier = "G0"
+sites = ["host"]
+control = { text = "DESIGN mutation: monitor using p_0 = 0.10 (nominal miss rate) retires after two misses (e = 25) and fails null-run bound; second control (N38b-34): inverted ratio p_0/p_1 gives 0.037 and 0.085 so alarm never fires (plant N30a-42:ground-miss-nominal-p0, N38b-34:ground-miss-inverted-ratio)", nc = [] }
+derivation = "docs/derivations/ground-miss-monitor-arithmetic.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-732"
+section = "§30.11, §30.21"
+owner = "GATE-GROUND-05"
+fixture = "ground-reachability-zero-failures"
+same_as = ""
+case = "Reachability: zero failures in 20 real trials"
+truth = { kind = "text", value = "One-sided 95% upper bound on failure probability 1 - 0.05^(1/20) = 13.9%; a claim of 'under 5%' is unreachable below 59 failure-free trials" }
+tolerance = { kind = "printed-digits", digits = 3 }
+tier = "G0"
+sites = ["host"]
+control = { text = "Mutation with reachability guard disabled accepts a registered claim of 'under 5%' at n = 20 instead of refusing at registration (plant N30a-33:ground-reachability-guard-disabled)", nc = [] }
+derivation = "docs/derivations/ground-reachability-zero-failures.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-733"
+section = "§30.14, §30.21"
+owner = "GATE-GROUND-08"
+fixture = "ground-asbuilt-registration"
+same_as = ""
+case = "As-built registration: a planted rotation and translation; a 0.3 mm wall deviation"
+truth = { kind = "text", value = "Planted pose and 0.3 mm wall deviation recovered inside stated uncertainty" }
+tolerance = { kind = "gate", id = "GATE-GROUND-08" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mutation disabling fiducial-count and unit-scale guards accepts two fiducials (FROB-REF-812) or scale 25.4 without raising unit suspicion (plant N30a-45:ground-two-fiducials-admit, N30a-46:ground-unit-scale-ignore)", nc = [] }
+derivation = "docs/derivations/ground-asbuilt-registration.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-734"
+section = "§30.11, §30.21"
+owner = "GATE-GROUND-05"
+fixture = "ground-protocol-sealing"
+same_as = ""
+case = "Protocol: read before freeze; refit without a new version; holdout reuse"
+truth = { kind = "text", value = "Each refused (FROB-REF-883, FROB-REF-883, FROB-REF-886)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["daemon"]
+control = { text = "DESIGN mutation: store build with the sealed-area guard disabled allows read before freeze and must make the test fail (plant N30a-31:ground-sealed-area-guard-disabled)", nc = [] }
+derivation = "docs/derivations/ground-protocol-sealing.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-735"
+section = "§30.2"
+owner = "GATE-GROUND-01"
+fixture = "ground-reality-line-and-misuses"
+same_as = ""
+case = "The reality: line (GATE-GROUND-01)"
+truth = { kind = "text", value = "Printed on every report; no-claim with no dataset; a negative battery of 50 planted misuses is refused in full" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Negative battery of 50 planted Reality status misuses with status guard disabled admits synthetic or absent datasets as established reality (plant BD-139:ground-reality-guard-disabled)", nc = [] }
+derivation = "docs/derivations/ground-reality-line-and-misuses.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-736"
+section = "§30.12"
+owner = "GATE-GROUND-06"
+fixture = "ground-pooled-conformal-regimes"
+same_as = ""
+case = "Pooled conformal calibration at a 90% target across two regimes"
+truth = { kind = "text", value = "20 of 20 covered in one regime and 16 of 20 in the shifted one: 36 of 40 = 90% overall, 80% where it matters" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Mutation with cross-cell pooling guard disabled pools across cells instead of refusing with FROB-REF-814 (plant N30a-37:ground-pool-across-cells)", nc = [] }
+derivation = "docs/derivations/ground-pooled-conformal-regimes.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
 id = "KA-755"
 section = "§32.4, §32.20"
 owner = "GATE-TETHER-03"
@@ -10196,3 +10484,39 @@ label = "DESIGN"
 due = "M4"
 printed = ""
 slug = "reflex-sampled-damper"
+
+[[ka]]
+id = "KA-944"
+section = "§30.24"
+owner = "GATE-GROUND-11"
+fixture = "ground-exposure-delay-mount-alias"
+same_as = ""
+case = "Exposure delay against mount translation on a straight pass: L - v*(t + delta) - b with delta = 20 ms, b = 0 vs delta = 0, b = 40 mm at v = +2 m/s, reversed at -2 m/s, and at +1 m/s"
+truth = { kind = "text", value = "Bit-equal samples on +2 m/s pass ('delay times speed plus offset = 40 mm', no card update); reversed -2 m/s pass recovers delta = 20 ms and b = 40 mm inside intervals with 80 mm separation (20 mm at +1 m/s)" }
+tolerance = { kind = "gate", id = "GATE-GROUND-11" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Fit splitting the combination by a prior on one pass (plant N30b-29:cx-556) and a detector comparing speeds instead of signed axial velocities so reversed passes stay flagged (plant N30b-29:ground-alias9-speed-only)", nc = [] }
+derivation = "docs/derivations/ground-exposure-delay-mount-alias.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = "ground-alias9"
+
+[[ka]]
+id = "KA-945"
+section = "§30.13"
+owner = "GATE-GROUND-07"
+fixture = "ground-scope-change-retirement"
+same_as = ""
+case = "Nine planted scope changes on calibrated synthetic cells: controller, firmware, part replaced, part re-lubricated, surface, envelope, instrument calibration, new card version, kernel digest"
+truth = { kind = "text", value = "All 9 of 9 scope changes retire calibration with their matching reason (GATE-GROUND-07 third clause)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Mutation scope check that ignores firmware version reads 8 of 9 retirements instead of 9 of 9 (plant N30a-44:ground-scope-ignore-firmware)", nc = [] }
+derivation = "docs/derivations/ground-scope-change-retirement.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = "ground-scope-changes"

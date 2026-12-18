@@ -975,3 +975,21 @@ column = "ka_rows"
 rows = ["KA-940", "KA-941", "KA-942", "KA-943"]
 bead = "N18-KA"
 note = "Allocated 4 late Traction known-answer rows KA-940..=KA-943 (§18.19 response-batch bound/mode/flops and §18.20 swept-arc sagitta)."
+
+[[change]]
+date = "2026-12-18"
+kind = "obligation-closed"
+chapter = "Ground"
+column = "control"
+rows = ["KA-727", "KA-729", "KA-731", "KA-734"]
+bead = "N30-KA"
+note = "Entered DESIGN negative controls for KA-727, KA-729, KA-731, and KA-734 (resolving all 4 plan-time no-stated-control cells of Ground)."
+
+[[change]]
+date = "2026-12-18"
+kind = "row-appended"
+chapter = "Ground"
+column = "ka_rows"
+rows = ["KA-944", "KA-945"]
+bead = "N30-KA"
+note = "Issued N30-KA late block KA-944 (ground-alias9, §30.24 GATE-GROUND-11) and KA-945 (ground-scope-changes, §30.13 GATE-GROUND-07 per Round-4 Note #1)."

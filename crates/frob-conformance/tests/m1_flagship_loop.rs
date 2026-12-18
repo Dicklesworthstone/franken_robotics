@@ -190,7 +190,7 @@ fn threshold_cart_60mm_vs_75mm_either_design_can_lose_and_8_stage_design_check()
     let issued = issue_tested_scorecard_claim(
         scorecard,
         TierMeet::Static,
-        DetClass::D1Replay,
+        DetClass::D1CrossBackend,
         FlagSet::new(),
     );
     assert_eq!(issued.claim.class(), EvidenceClass::Tested);

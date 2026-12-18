@@ -68,6 +68,19 @@ if mode == "check-reality-claim":
     print(json.dumps({"ok": True}))
     sys.exit(0)
 
+if mode == "check-tui-safety":
+    cargo_toml = (repo / "crates/frob-tui/Cargo.toml").read_text(encoding="utf-8")
+    for forbidden in ("ftui-runtime", "asupersync-executor", "tokio", "serde"):
+        assert forbidden not in cargo_toml, f"forbidden dependency `{forbidden}` in frob-tui/Cargo.toml"
+    dash = (repo / "crates/frob-tui/src/dashboard.rs").read_text(encoding="utf-8")
+    code = "\n".join(ln for ln in dash.splitlines() if not ln.lstrip().startswith("//"))
+    for tok in ("unsafe ", "todo!", "unimplemented!", "println!", "eprintln!"):
+        assert tok not in code, f"forbidden token `{tok}` in frob-tui/src/dashboard.rs"
+    for required in ("NoAuthorization", "sanitize_terminal_text", "render_dashboard"):
+        assert required in code, f"missing `{required}` in frob-tui/src/dashboard.rs"
+    print(json.dumps({"ok": True, "tui_safe_d0": True}))
+    sys.exit(0)
+
 sys.exit(f"unknown mode: {mode}")
 PY
 
@@ -103,7 +116,7 @@ fi
 SUB_LOGS="${E2E_WORK_DIR}/sub_logs"
 mkdir -p "${SUB_LOGS}"
 
-e2e_step "stage1_static_no_authorization_ast_gate" "Verify frob-core/src/auth.rs, frob-foundry, frob-shield, frob-synth, and frob-lifecycle enforce static False authorization"
+e2e_step "stage1_static_no_authorization_ast_gate" "Verify frob-core/src/auth.rs, frob-foundry, frob-shield, frob-synth, frob-lifecycle, frob-ground, and frob-tui enforce static False authorization"
 e2e_assert_file "core_auth_rs" "${E2E_REPO_ROOT}/crates/frob-core/src/auth.rs"
 e2e_assert_file "foundry_packet_rs" "${E2E_REPO_ROOT}/crates/frob-foundry/src/packet.rs"
 e2e_assert_file "foundry_tolerance_rs" "${E2E_REPO_ROOT}/crates/frob-foundry/src/tolerance.rs"
@@ -115,11 +128,19 @@ e2e_assert_file "synth_test" "${E2E_REPO_ROOT}/crates/frob-synth/tests/conforman
 e2e_assert_file "lifecycle_src" "${E2E_REPO_ROOT}/crates/frob-lifecycle/src/lib.rs"
 e2e_assert_file "lifecycle_test" "${E2E_REPO_ROOT}/crates/frob-lifecycle/tests/conformance.rs"
 e2e_assert_file "ground_no_claim_test" "${E2E_REPO_ROOT}/crates/frob-ground/tests/no_claim.rs"
+e2e_assert_file "tui_cargo_toml" "${E2E_REPO_ROOT}/crates/frob-tui/Cargo.toml"
+e2e_assert_file "tui_dashboard_rs" "${E2E_REPO_ROOT}/crates/frob-tui/src/dashboard.rs"
+e2e_assert_file "tui_test" "${E2E_REPO_ROOT}/crates/frob-tui/tests/conformance.rs"
 
 e2e_cmd --name "verify_auth_ast_gate" -- \
   python3 "${HELPER_PY}" check-auth-ast "${E2E_REPO_ROOT}" "${E2E_REPO_ROOT}/crates/frob-core/src/auth.rs"
 e2e_assert_eq "auth_ast_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "auth_ast_ok" "/ok" "true"
+
+e2e_cmd --name "verify_tui_safety_gate" -- \
+  python3 "${HELPER_PY}" check-tui-safety "${E2E_REPO_ROOT}"
+e2e_assert_eq "tui_safety_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "tui_safety_ok" "/ok" "true"
 
 e2e_step "stage2_fired_fallbacks_and_lean_capsules" "Run fired-pilot fallback verification (RCB-09A) and empty-env Lean 4 zero-sorry capsules (RCB-09B)"
 e2e_cmd --name "run_rcb09a_fallbacks" -- \
@@ -136,7 +157,7 @@ if [ "${FAST_OFFLINE}" = "0" ]; then
   TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb09-${E2E_RUN_ID}}"
   mkdir -p "${TARGET_DIR}"
 
-  e2e_step "stage3_cargo_foundry_and_ground" "Run frob-foundry, frob-shield, frob-synth, frob-lifecycle, and frob-ground suites via rch cargo"
+  e2e_step "stage3_cargo_foundry_and_ground" "Run frob-foundry, frob-shield, frob-synth, frob-lifecycle, frob-ground, and frob-tui suites via rch cargo"
   e2e_cmd --name "cargo_test_foundry_authorized_false" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
     cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-foundry --test authorized_false_ast --test conformance
@@ -161,4 +182,9 @@ if [ "${FAST_OFFLINE}" = "0" ]; then
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
     cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-ground --test no_claim --test reality_martingale_shift
   e2e_assert_eq "ground_no_claim_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_frob_tui" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-tui --test conformance
+  e2e_assert_eq "frob_tui_exit" "${E2E_LAST_EXIT}" "0"
 fi

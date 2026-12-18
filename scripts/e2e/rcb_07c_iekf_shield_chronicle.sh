@@ -47,7 +47,12 @@ if mode == "check-galois-contracts":
     hs = (repo / "crates/frob-core/src/hindsight.rs").read_text(encoding="utf-8")
     for sym in ("pub struct HindsightRing", "pub struct PersistentUnionFind", "pub fn rollback"):
         assert sym in hs, f"missing `{sym}` in hindsight.rs"
-    print(json.dumps({"ok": True, "galois_sealed": True, "puf_and_hindsight": True}))
+    # Verify Chronicle Frontier receipt & RaptorQ PoR wrappers re-export cleanly
+    rcpt = (repo / "crates/frob-chronicle/src/frontier_receipt.rs").read_text(encoding="utf-8")
+    por = (repo / "crates/frob-chronicle/src/raptorq_por.rs").read_text(encoding="utf-8")
+    assert "verify_frontier_receipt_digest" in rcpt, "missing verify_frontier_receipt_digest"
+    assert "FrunProtectedChunk" in por, "missing FrunProtectedChunk"
+    print(json.dumps({"ok": True, "galois_sealed": True, "puf_and_hindsight": True, "chronicle_por_wired": True}))
     sys.exit(0)
 
 if mode == "check-shield-bypass":
@@ -99,7 +104,11 @@ e2e_step "stage1_galois_hindsight_puf_contracts" "Verify Galois Proposed->Checke
 e2e_assert_file "m1_contracts" "${E2E_REPO_ROOT}/crates/frob-core/src/m1_contracts.rs"
 e2e_assert_file "hindsight_rs" "${E2E_REPO_ROOT}/crates/frob-core/src/hindsight.rs"
 e2e_assert_file "chronicle_frontier" "${E2E_REPO_ROOT}/crates/frob-chronicle/src/frontier.rs"
+e2e_assert_file "chronicle_frontier_receipt" "${E2E_REPO_ROOT}/crates/frob-chronicle/src/frontier_receipt.rs"
+e2e_assert_file "chronicle_raptorq_por" "${E2E_REPO_ROOT}/crates/frob-chronicle/src/raptorq_por.rs"
 e2e_assert_file "chronicle_test" "${E2E_REPO_ROOT}/crates/frob-chronicle/tests/hindsight_and_frontier.rs"
+e2e_assert_file "chronicle_frun_puf_test" "${E2E_REPO_ROOT}/crates/frob-chronicle/tests/frun_puf.rs"
+e2e_assert_file "chronicle_por_healing_test" "${E2E_REPO_ROOT}/crates/frob-chronicle/tests/raptorq_por_healing.rs"
 e2e_assert_file "control_iekf" "${E2E_REPO_ROOT}/crates/frob-control/src/iekf_se23.rs"
 e2e_assert_file "control_shield" "${E2E_REPO_ROOT}/crates/frob-control/src/shield.rs"
 e2e_assert_file "control_cart" "${E2E_REPO_ROOT}/crates/frob-control/src/cart_ctrl.rs"
@@ -127,6 +136,6 @@ if [ "${FAST_OFFLINE}" = "0" ]; then
 
   e2e_cmd --name "cargo_test_frob_chronicle" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-chronicle --test hindsight_and_frontier --test conformance
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-chronicle --test hindsight_and_frontier --test frun_puf --test raptorq_por_healing --test conformance
   e2e_assert_eq "frob_chronicle_exit" "${E2E_LAST_EXIT}" "0"
 fi

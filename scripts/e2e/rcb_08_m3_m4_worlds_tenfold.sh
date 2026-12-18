@@ -54,6 +54,30 @@ if mode == "check-mlmc-reversion":
     print(json.dumps({"ok": True}))
     sys.exit(0)
 
+if mode == "check-m3-m4-sources":
+    repo = Path(sys.argv[2])
+    files = [
+        repo / "crates/frob-gait/src/floquet.rs",
+        repo / "crates/frob-gait/src/impact.rs",
+        repo / "crates/frob-gait/src/autonomous.rs",
+        repo / "crates/frob-gait/src/stride_sequence.rs",
+        repo / "crates/frob-opt/src/lineage.rs",
+        repo / "crates/frob-opt/src/selecting_rung.rs",
+        repo / "crates/frob-opt/src/item_bank.rs",
+        repo / "crates/frob-opt/src/curve_fit.rs",
+    ]
+    for fp in files:
+        txt = fp.read_text(encoding="utf-8")
+        code = "\n".join(ln for ln in txt.splitlines() if not ln.lstrip().startswith("//"))
+        for tok in ("unsafe ", "todo!", "unimplemented!", "println!", "eprintln!"):
+            assert tok not in code, f"forbidden token `{tok}` in {fp}"
+    assert "FrobRef802" in (repo / "crates/frob-gait/src/autonomous.rs").read_text(encoding="utf-8")
+    assert "IncompleteRestrictedToFixK" in (repo / "crates/frob-gait/src/floquet.rs").read_text(encoding="utf-8")
+    assert "CurveUnfit" in (repo / "crates/frob-opt/src/curve_fit.rs").read_text(encoding="utf-8")
+    assert "TierCorrectionCompositionRefused" in (repo / "crates/frob-opt/src/item_bank.rs").read_text(encoding="utf-8")
+    print(json.dumps({"ok": True, "gait_opt_files": len(files)}))
+    sys.exit(0)
+
 sys.exit(f"unknown mode: {mode}")
 PY
 
@@ -90,7 +114,7 @@ e2e_cmd --name "compose_rcb08a" -- \
   env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/rcb_08a_m2_kill_gates.sh"
 e2e_assert_eq "rcb08a_exit" "${E2E_LAST_EXIT}" "0"
 
-e2e_step "stage2_s36_7_disclosure_and_bet17_observe" "Verify §36.7 disclosure schema, M2-M4 crate sources (phylum, sense, learn), and Convention 15 --observe BET-17 telemetry"
+e2e_step "stage2_s36_7_disclosure_and_bet17_observe" "Verify §36.7 disclosure schema, M2-M4 crate sources (phylum, sense, learn, gait, opt), and Convention 15 --observe BET-17 telemetry"
 e2e_assert_file "phylum_src" "${E2E_REPO_ROOT}/crates/frob-phylum/src/lib.rs"
 e2e_assert_file "phylum_test" "${E2E_REPO_ROOT}/crates/frob-phylum/tests/conformance.rs"
 e2e_assert_file "sense_src" "${E2E_REPO_ROOT}/crates/frob-sense/src/lib.rs"
@@ -99,6 +123,22 @@ e2e_assert_file "learn_rollout" "${E2E_REPO_ROOT}/crates/frob-learn/src/rollout.
 e2e_assert_file "learn_policy" "${E2E_REPO_ROOT}/crates/frob-learn/src/policy.rs"
 e2e_assert_file "learn_gae" "${E2E_REPO_ROOT}/crates/frob-learn/src/gae.rs"
 e2e_assert_file "learn_test" "${E2E_REPO_ROOT}/crates/frob-learn/tests/conformance.rs"
+e2e_assert_file "gait_floquet" "${E2E_REPO_ROOT}/crates/frob-gait/src/floquet.rs"
+e2e_assert_file "gait_impact" "${E2E_REPO_ROOT}/crates/frob-gait/src/impact.rs"
+e2e_assert_file "gait_autonomous" "${E2E_REPO_ROOT}/crates/frob-gait/src/autonomous.rs"
+e2e_assert_file "gait_stride" "${E2E_REPO_ROOT}/crates/frob-gait/src/stride_sequence.rs"
+e2e_assert_file "gait_test" "${E2E_REPO_ROOT}/crates/frob-gait/tests/conformance.rs"
+e2e_assert_file "opt_lineage" "${E2E_REPO_ROOT}/crates/frob-opt/src/lineage.rs"
+e2e_assert_file "opt_rung" "${E2E_REPO_ROOT}/crates/frob-opt/src/selecting_rung.rs"
+e2e_assert_file "opt_item_bank" "${E2E_REPO_ROOT}/crates/frob-opt/src/item_bank.rs"
+e2e_assert_file "opt_curve_fit" "${E2E_REPO_ROOT}/crates/frob-opt/src/curve_fit.rs"
+e2e_assert_file "opt_test" "${E2E_REPO_ROOT}/crates/frob-opt/tests/conformance.rs"
+
+e2e_cmd --name "verify_m3_m4_gait_opt_sources" -- \
+  python3 "${HELPER_PY}" check-m3-m4-sources "${E2E_REPO_ROOT}"
+e2e_assert_eq "m3_m4_gait_opt_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "m3_m4_gait_opt_ok" "/ok" "true"
+
 cat > "${E2E_WORK_DIR}/good_disc.json" <<'JSON'
 {"host":"pending-trj-e1","device":"rtx4090","seed":"0","n_designs":"40","wall_s":"0","envelope_class":"E0","reality_line":"no-claim"}
 JSON
@@ -120,7 +160,7 @@ if [ "${FAST_OFFLINE}" = "0" ]; then
   TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb08-${E2E_RUN_ID}}"
   mkdir -p "${TARGET_DIR}"
 
-  e2e_step "stage3_cargo_m2_m4_crates" "Run frob-phylum, frob-sense, and frob-learn conformance suites via rch cargo"
+  e2e_step "stage3_cargo_m2_m4_crates" "Run frob-phylum, frob-sense, frob-learn, frob-gait, and frob-opt conformance suites via rch cargo"
   e2e_cmd --name "cargo_test_frob_phylum" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
     cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-phylum --test conformance
@@ -135,6 +175,16 @@ if [ "${FAST_OFFLINE}" = "0" ]; then
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
     cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-learn --test conformance
   e2e_assert_eq "frob_learn_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_frob_gait" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-gait --test conformance
+  e2e_assert_eq "frob_gait_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_frob_opt" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-opt --test conformance
+  e2e_assert_eq "frob_opt_exit" "${E2E_LAST_EXIT}" "0"
 fi
 
 # Convention 15 --observe readiness telemetry (asserted: false; live GPU/Ten-Fold gates pending E1/E2)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-11 milestone=M0 labels=airlock,dst,frob-fsim,m0,reality-check,solid,worker,wp-84 gates=GATE-WS-01,INT-FSIM-18 seed=0 timeout_s=180 needs=cpu plants=none
+# e2e: bead=RCB-11 milestone=M0 labels=airlock,dst,frob-fsim,m0,reality-check,solid,worker,wp-84 gates=GATE-WS-01,INT-FSIM-18 seed=0 timeout_s=180 needs=cpu plants=-
 #
 # Self-contained STD-E2E stage script for [RCB-11] (frob-wp-84-rc-bridge-se9as.15):
 #   1. Runs scripts/admission/tests/test_canary_drift.py (3 synthetic git-repo classification

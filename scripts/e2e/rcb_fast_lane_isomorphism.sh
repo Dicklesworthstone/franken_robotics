@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-T03 milestone=M0 labels=e2e,extreme-opt,gate,isomorphism,m0,negative-control,precommit,reality-check,test,wp-84 gates=GATE-WS-01,GATE-WS-04 seed=0 timeout_s=300 needs=cpu plants=none
+# e2e: bead=RCB-T03 milestone=M0 labels=e2e,extreme-opt,gate,isomorphism,m0,negative-control,precommit,reality-check,test,wp-84 gates=GATE-WS-01,GATE-WS-04 seed=0 timeout_s=300 needs=cpu plants=-
 #
 # Companion Test, Behavioral Isomorphism & Negative-Control E2E Suite for [RCB-03] / [RCB-T03]
 # (frob-wp-84-rc-bridge-se9as.12):

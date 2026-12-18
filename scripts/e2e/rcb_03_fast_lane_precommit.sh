@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-03 milestone=M0 labels=m0,reality-check,rch,precommit,ops,workspace,extreme-opt,isomorphism,tropical,srpt,alien-artifact,solid,wp-84 seed=0 timeout_s=300 needs=cpu plants=none
+# e2e: bead=RCB-03 milestone=M0 labels=m0,reality-check,rch,precommit,ops,workspace,extreme-opt,isomorphism,tropical,srpt,alien-artifact,solid,wp-84 seed=0 timeout_s=300 needs=cpu plants=-
 #
 # Self-contained STD-E2E stage script for RCB-03 (Levers M3 + M14: Merkle-DAG Closure
 # Partitioning Surface-Fast vs Airlock-Full, Tropical (min,+) SRPT Verify Scheduler,

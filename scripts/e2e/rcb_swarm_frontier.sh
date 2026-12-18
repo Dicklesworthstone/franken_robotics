@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-10 milestone=M0 labels=m0,m1,reality-check,delivery,submodular,alien-math,solid,wp-84 seed=0 timeout_s=300 needs=cpu plants=none
+# e2e: bead=RCB-10 milestone=M0 labels=m0,m1,reality-check,delivery,submodular,alien-math,solid,wp-84 seed=0 timeout_s=300 needs=cpu plants=cycle-dag,kitchen-decoys
 #
 # Self-contained STD-E2E stage script for RCB-10 (Lever M2: Lengauer-Tarjan dominators +
 # Minoux CELF monotone submodular swarm frontier selector + top-50 M0/M1 review-notes-open
@@ -19,6 +19,76 @@ e2e_init "rcb_swarm_frontier" "RCB-10" "$@"
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_swarm_frontier.sh\n'
   exit 77
+fi
+
+# ---------------------------------------------------------------------------
+# Planted negative-control lanes (`--verify-plants`)
+# ---------------------------------------------------------------------------
+if e2e_plant "cycle-dag"; then
+  e2e_step "plant_cycle_dag" "Plant a 3-node cycle DB and require exit=0 (must fail because swarm_frontier aborts with exit 2)"
+  cat > "${E2E_WORK_DIR}/build_plant_cycle_db.py" <<'PY'
+import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+conn.executescript(
+    """
+    CREATE TABLE issues (id TEXT PRIMARY KEY, title TEXT, status TEXT, priority INTEGER, issue_type TEXT, assignee TEXT, description TEXT);
+    CREATE TABLE labels (issue_id TEXT, label TEXT);
+    CREATE TABLE dependencies (issue_id TEXT, depends_on_id TEXT, type TEXT);
+    CREATE TABLE comments (id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id TEXT, author TEXT, text TEXT);
+    INSERT INTO issues VALUES ('frob-cyc-1', '[BD-001] Alpha', 'open', 0, 'task', '', 'crates/frob-a/src/lib.rs');
+    INSERT INTO issues VALUES ('frob-cyc-2', '[BD-002] Beta', 'open', 0, 'task', '', 'crates/frob-b/src/lib.rs');
+    INSERT INTO issues VALUES ('frob-cyc-3', '[BD-003] Gamma', 'open', 0, 'task', '', 'crates/frob-c/src/lib.rs');
+    INSERT INTO dependencies VALUES ('frob-cyc-2', 'frob-cyc-1', 'blocks');
+    INSERT INTO dependencies VALUES ('frob-cyc-3', 'frob-cyc-2', 'blocks');
+    INSERT INTO dependencies VALUES ('frob-cyc-1', 'frob-cyc-3', 'blocks');
+    """
+)
+conn.commit()
+conn.close()
+PY
+  e2e_cmd --name "build_plant_cycle_db" -- \
+    python3 "${E2E_WORK_DIR}/build_plant_cycle_db.py" "${E2E_WORK_DIR}/plant_cycle.db"
+  e2e_cmd --name "run_plant_cycle-dag" -- \
+    python3 "${E2E_REPO_ROOT}/scripts/lib/swarm_frontier.py" \
+      --db "${E2E_WORK_DIR}/plant_cycle.db" --json
+  e2e_assert_eq "frontier_accepts_cycle-dag" "${E2E_LAST_EXIT}" "0"
+  exit 0
+fi
+
+if e2e_plant "kitchen-decoys"; then
+  e2e_step "plant_kitchen_decoys" "Plant 50 Kitchen decoys and require a kitchen bead in assignments (must fail because w_prod=0 quarantines all Kitchen churn)"
+  cat > "${E2E_WORK_DIR}/build_plant_kitchen_db.py" <<'PY'
+import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+conn.executescript(
+    """
+    CREATE TABLE issues (id TEXT PRIMARY KEY, title TEXT, status TEXT, priority INTEGER, issue_type TEXT, assignee TEXT, description TEXT);
+    CREATE TABLE labels (issue_id TEXT, label TEXT);
+    CREATE TABLE dependencies (issue_id TEXT, depends_on_id TEXT, type TEXT);
+    CREATE TABLE comments (id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id TEXT, author TEXT, text TEXT);
+    INSERT INTO issues VALUES ('frob-bd-044', '[BD-044] M0 exit', 'open', 0, 'task', '', 'M0 exit');
+    INSERT INTO labels VALUES ('frob-bd-044', 'm0');
+    INSERT INTO issues VALUES ('frob-bd-001', '[BD-001] Core', 'open', 0, 'task', '', 'crates/frob-core/src/lib.rs');
+    INSERT INTO labels VALUES ('frob-bd-001', 'm0');
+    INSERT INTO dependencies VALUES ('frob-bd-044', 'frob-bd-001', 'blocks');
+    """
+)
+for k in range(1, 51):
+    kid = f"frob-kitchen-decoy-{k:03d}"
+    conn.execute("INSERT INTO issues VALUES (?, ?, 'open', 0, 'task', '', 'tools/kitchen_demo/a.ts')", (kid, f"Kitchen decoy {k}"))
+    conn.execute("INSERT INTO labels VALUES (?, 'kitchen')", (kid,))
+conn.commit()
+conn.close()
+PY
+  e2e_cmd --name "build_plant_kitchen_db" -- \
+    python3 "${E2E_WORK_DIR}/build_plant_kitchen_db.py" "${E2E_WORK_DIR}/plant_kitchen.db"
+  e2e_cmd --name "run_plant_kitchen_decoys" -- \
+    python3 "${E2E_REPO_ROOT}/scripts/lib/swarm_frontier.py" \
+      --db "${E2E_WORK_DIR}/plant_kitchen.db" --agents 3 --json
+  PLANT_K_JSON="${E2E_LAST_STDOUT}"
+  PLANT_K_TOP="$(e2e_get --file "${PLANT_K_JSON}" "/agent_assignments/0/category")"
+  e2e_assert_eq "frontier_selected_kitchen-decoys" "${PLANT_K_TOP}" "quarantined-kitchen"
+  exit 0
 fi
 
 e2e_step "stage1_unit_tests" "Run RCB-10 unit and adversarial negative-control suite (test_swarm_frontier.py)"

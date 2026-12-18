@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-16 milestone=M0 labels=m0,reality-check,envelope,escrow,macaroons,calms,security,alien-graveyard,parallel-track,solid,wp-84 seed=0 timeout_s=600 needs=cpu plants=none
+# e2e: bead=RCB-16 milestone=M0 labels=m0,reality-check,envelope,escrow,macaroons,calms,security,alien-graveyard,parallel-track,solid,wp-84 seed=0 timeout_s=600 needs=cpu plants=-
 #
 # Self-contained STD-E2E stage script for RCB-16 (Lever M15: Coordination-free Escrow
 # Bounded-Counter CRDT + keyed-fs-blake3 Attenuated Macaroons + Convention 14 704->761->701).

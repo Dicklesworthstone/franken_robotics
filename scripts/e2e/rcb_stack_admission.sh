@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-T01 milestone=M0 labels=e2e,m0,negative-control,reality-check,suite,test,worker,wp-84 gates=GATE-WS-01,INT-FSIM-18 seed=0 timeout_s=300 needs=cpu plants=none
+# e2e: bead=RCB-T01 milestone=M0 labels=e2e,m0,negative-control,reality-check,suite,test,worker,wp-84 gates=GATE-WS-01,INT-FSIM-18 seed=0 timeout_s=300 needs=cpu plants=-
 #
 # Companion Test, Negative-Control & E2E Verification Suite for [RCB-01] & [RCB-11] ([RCB-T01],
 # frob-wp-84-rc-bridge-se9as.10):

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-09A milestone=M1 labels=adr,fallbacks,kill-gates,m1,m5,m6,pilots,reality-check,wp-84 gates=KILL-TOLERANCE,KILL-FARFIELD,KILL-TOPOPT,GATE-GAUNT-10 seed=0 timeout_s=120 needs=cpu plants=none
+# e2e: bead=RCB-09A milestone=M1 labels=adr,fallbacks,kill-gates,m1,m5,m6,pilots,reality-check,wp-84 gates=KILL-TOLERANCE,KILL-FARFIELD,KILL-TOPOPT,GATE-GAUNT-10 seed=0 timeout_s=120 needs=cpu plants=-
 #
 # Self-contained E2E verification for [RCB-09A] (frob-wp-84-rc-bridge-se9as.32):
 #   1. Validates docs/adr/ADR-KILL-TOLERANCE-M5.md, docs/adr/ADR-KILL-FARFIELD-M6.md, and

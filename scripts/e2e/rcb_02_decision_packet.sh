@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-02 milestone=M0 labels=m0,reality-check,owner-decision,delivery,submodular,alien-math,solid,wp-84 seed=0 timeout_s=300 needs=cpu plants=none
+# e2e: bead=RCB-02 milestone=M0 labels=m0,reality-check,owner-decision,delivery,submodular,alien-math,solid,wp-84 seed=0 timeout_s=300 needs=cpu plants=-
 #
 # Self-contained STD-E2E stage script for RCB-02 (Lever M2: Lengauer-Tarjan Dominator +
 # Minoux CELF Owner-Decision Compiler + Top-9 Chokepoint ADR Packet + C14/Compute-Envelope Audit).

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-T02 milestone=M0 labels=m0,reality-check,test,e2e,negative-control,submodular,owner-decision,wp-84 seed=0 timeout_s=600 needs=cpu plants=none
+# e2e: bead=RCB-T02 milestone=M0 labels=m0,reality-check,test,e2e,negative-control,submodular,owner-decision,wp-84 seed=0 timeout_s=600 needs=cpu plants=-
 #
 # Companion Test & E2E Suite for RCB-02 (Dominator/CELF Decision Compiler) & RCB-10
 # (Review-Notes Triage & Product-First Swarm Frontier) per KNOWN_DRIFTS.md C7 & C11.

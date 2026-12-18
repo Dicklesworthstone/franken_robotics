@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-04 milestone=M0 labels=audit,control-history,gauntlet,m0,reality-check,record-gate,shadow-beads,wp-84 gates=GATE-WS-01,GATE-GAUNT-10 seed=0 timeout_s=120 needs=cpu plants=none
+# e2e: bead=RCB-04 milestone=M0 labels=audit,control-history,gauntlet,m0,reality-check,record-gate,shadow-beads,wp-84 gates=GATE-WS-01,GATE-GAUNT-10 seed=0 timeout_s=120 needs=cpu plants=-
 #
 # Self-contained STD-E2E stage script for [RCB-04] (frob-wp-84-rc-bridge-se9as.4):
 #   1. Runs tools/oracle/tests/test_shadow_audit.py (6 unit + negative-control tests).

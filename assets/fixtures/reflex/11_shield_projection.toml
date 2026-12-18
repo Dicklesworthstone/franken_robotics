@@ -1,0 +1,51 @@
+# Hand derivation (N22c-04, Fixture 11, KA-571, §22.12, §22.16, CX-240):
+# Minimize 1/2 ||u - u_pi||_R^2 with R = I, u_pi = (1, 0), subject to u in [0, 1]^2
+# and half-space row u_1 + u_2 >= 3/2.
+# Boxed KKT breakpoint: u(lambda) = clip_{[0,1]^2}(u_pi + lambda*(1, 1))
+#   = (min(1, 1 + lambda), min(1, lambda)).
+# At lambda = 1/2: u = (1, 1/2) satisfies u_1 + u_2 = 3/2 exactly and lies in [0, 1]^2.
+# Unboxed closed form gives u_unboxed = (1, 0) + (1/4)*(1, 1) = (5/4, 1/4) = (1.25, 0.25)
+# (outside the box); naive post-clip gives (1, 0.25), whose sum 1.25 < 1.5 violates the row.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-11-shield-projection"
+kind = "primary"
+derived_by = "hand"
+ka = ["KA-571"]
+slug = ""
+tier = "G1"
+sites = ["host"]
+owner = ["N22b-22", "N22b-32", "BD-338"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+gates = ["GATE-SHIELD-02"]
+
+[inputs]
+u_pi_1 = "1"
+u_pi_2 = "0"
+box_lo = "0"
+box_hi = "1"
+row_a1 = "1"
+row_a2 = "1"
+row_rhs = "1.5"
+
+[expected]
+value = "lambda=1/2;u=(1,1/2)"
+unit = "1"
+tolerance = "exact"
+exactness = "exact-rational"
+lambda = "1/2"
+u1 = "1"
+u2 = "1/2"
+unboxed_u1 = "5/4"
+unboxed_u2 = "1/4"
+clipped_u1 = "1"
+clipped_u2 = "1/4"
+
+[negative_control]
+mutant = "N22b-22:project_then_clip"
+cx = "CX-240"
+returns = "projects without the box to (1.25, 0.25) and clips to (1, 0.25), violating u_1 + u_2 >= 1.5"

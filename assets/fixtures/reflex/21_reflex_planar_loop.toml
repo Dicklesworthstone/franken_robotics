@@ -1,0 +1,41 @@
+# Hand derivation (N22c-04, Late row 5, §22.23, CX-517):
+# Autonomous planar limit cycle: r_dot = r*(mu - r), phi_dot = 1 (mu > 0).
+# Periodic orbit: r* = mu, period T* = 2*pi, dr*/dmu = 1, dT*/dmu = 0.
+# Linearizing dr_dot/dr at r = mu gives -mu => radial contraction over T* = 2*pi is
+# exp(-2*pi*mu); trivial phase multiplier along flow is 1.
+# Poincare section multiplier is exp(-2*pi*mu).
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-planar-loop"
+kind = "late"
+derived_by = "hand"
+ka = []
+slug = "reflex-planar-loop"
+tier = "G1"
+sites = ["host"]
+owner = ["N22c-36", "N22c-37"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+gates = ["GATE-GAIT-04"]
+
+[inputs]
+mu_instance = "1"
+angular_rate = "1"
+
+[expected]
+value = "r*=mu;T*=2*pi;multipliers=1,exp(-2*pi*mu);section=exp(-2*pi*mu);dr_dmu=1;dT_dmu=0"
+unit = "1;rad"
+tolerance = "rel:1e-9"
+exactness = "numeric-tolerance"
+dr_dmu = "1"
+dt_dmu = "0"
+trivial_multiplier = "1"
+section_multiplier_mu1 = "0.0018674427317079888"
+
+[negative_control]
+mutant = "N22c-36:stroboscopic_on_autonomous_loop"
+cx = "CX-517"
+returns = "runs fixed-period stroboscopic fold test and flags det(I - M) = 0 as a false fold instead of refusing with FROB-REF-802"

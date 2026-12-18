@@ -1,0 +1,43 @@
+# Hand derivation (N22c-04, Fixture 14, KA-575, §22.13, §22.16, CX-244):
+# Quadruped mechanical symmetry group Gamma_mech = C2 x C2 = {e, lr, fb, rot180} (order 4).
+#   - Side slope breaks left-right mirror lr and rot180 (leaving Stab(gravity) = {e, fb}, order 2).
+#   - Front-only lidar breaks front-back mirror fb and rot180 (leaving Gamma_obs = {e, lr} = C2, order 2).
+#   - Off-centre payload (lateral) breaks lr and rot180 (removes left-right mirror from usable group).
+#   - One-sided slippery patch breaks lr and rot180 (usable group drops left-right mirror).
+# Tying policy weights under Gamma_mech loses return on the one-sided slippery patch.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-14-planted-asymmetries"
+kind = "primary"
+derived_by = "hand"
+ka = ["KA-575"]
+slug = ""
+tier = "G1"
+sites = ["host"]
+owner = ["N22b-37", "N22b-38", "N22b-39", "N22b-41", "BD-327"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+gates = ["GATE-REFLEX-07"]
+
+[inputs]
+gamma_mech = "C2xC2"
+generators = "lr,fb"
+
+[expected]
+value = "side_slope=fb;front_lidar=lr;off_centre_payload=fb;one_sided_patch=fb"
+unit = "subgroup"
+tolerance = "exact"
+exactness = "exact-verdict"
+mech_order = "4"
+usable_after_side_slope_order = "2"
+usable_after_front_lidar_order = "2"
+usable_after_off_centre_order = "2"
+usable_after_patch_order = "2"
+
+[negative_control]
+mutant = "N22b-37:tie_under_gamma_mech"
+cx = "CX-244"
+returns = "retains full Gamma_mech = C2 x C2 weight tying despite planted asymmetry and loses return on the one-sided patch"

@@ -135,6 +135,7 @@ pub mod parity;
 pub mod perf;
 pub mod pilots;
 pub mod reasons;
+pub mod reflex_fixtures;
 pub mod register;
 pub mod register_agreement;
 /// Registry-scoped view exposing `registry::alloc::validate` (`N38a-40`).

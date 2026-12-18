@@ -1,0 +1,38 @@
+# Hand derivation (N22c-04, Fixture 15, KA-566, §22.10, §22.16, CX-242):
+# Concrete skill target has successor set {stable, fall}; abstract transition declares
+# only successor {stable}. Sound refinement requires every concrete successor to be
+# covered by the abstract transition; here {stable, fall} \ {stable} = {fall} is non-empty.
+# Must be refused with FROB-REF-444 naming uncovered successor `fall`.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-15-skill-refinement"
+kind = "primary"
+derived_by = "hand"
+ka = ["KA-566"]
+slug = ""
+tier = "G1"
+sites = ["host"]
+owner = ["N22b-04", "N22b-05", "BD-336"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+gates = ["GATE-REFLEX-08"]
+
+[inputs]
+concrete_successors = "stable,fall"
+abstract_successors = "stable"
+
+[expected]
+value = "refused:FROB-REF-444;uncovered=fall"
+unit = "verdict"
+tolerance = "exact"
+exactness = "exact-verdict"
+refusal_code = "FROB-REF-444"
+uncovered = "fall"
+
+[negative_control]
+mutant = "N22b-04:refine_by_selecting_branch"
+cx = "CX-242"
+returns = "selects the stable branch alone and accepts an unsound refinement instead of refusing with FROB-REF-444"

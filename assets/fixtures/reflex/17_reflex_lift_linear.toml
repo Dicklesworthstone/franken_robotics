@@ -1,0 +1,40 @@
+# Hand derivation (N22c-04, Late row 1, §22.20, CX-513):
+# Linear system x^+ = 0.9 * x with dictionary phi(x) = (1, x)^T.
+# Exact lifted dynamics: phi(x^+) = (1, 0.9*x)^T = diag(1, 0.9) * phi(x).
+# Eigenvalues of diag(1, 9/10) are 1 (constant coordinate) and 9/10 = 0.9 (state mode).
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-lift-linear"
+kind = "late"
+derived_by = "hand"
+ka = []
+slug = "reflex-lift-linear"
+tier = "G1"
+sites = ["host"]
+owner = ["N22c-23"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M6"
+gates = ["GATE-REFLEX-10"]
+
+[inputs]
+a = "0.9"
+dictionary = "1,x"
+
+[expected]
+value = "map=diag(1,0.9);eigenvalue=0.9"
+unit = "1"
+tolerance = "abs:1e-9"
+exactness = "exact-rational"
+a_11 = "1"
+a_12 = "0"
+a_21 = "0"
+a_22 = "9/10"
+eigenvalue = "9/10"
+
+[negative_control]
+mutant = "N22c-23:admit_on_training_residual"
+cx = "CX-513"
+returns = "admits lifted model on training residual alone without checking held-out prediction error"

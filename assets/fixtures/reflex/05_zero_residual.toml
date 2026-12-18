@@ -1,0 +1,36 @@
+# Hand derivation (N22c-04, Fixture 5, KA-557, §22.7, §22.16, PO-REFLEX-02):
+# Any baseline controller wrapped by an identically zero residual policy (Delta == 0)
+# must produce episode state digests and command streams bit-for-bit identical to the
+# unwrapped baseline on referee and strict tiers (tier G5).
+# A residual with any non-zero bias changes the episode digest.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-05-zero-residual"
+kind = "primary"
+derived_by = "hand"
+ka = ["KA-557"]
+slug = ""
+tier = "G5"
+sites = ["referee", "strict"]
+owner = ["N22a-16", "N22c-03", "BD-251"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M3"
+gates = ["GATE-REFLEX-05"]
+
+[inputs]
+residual_delta = "0"
+bias_mutant = "1e-6"
+
+[expected]
+value = "episode_digest==baseline_digest"
+unit = "bits"
+tolerance = "exact"
+exactness = "exact-digest"
+
+[negative_control]
+mutant = "N22a-16:nonzero_residual_bias"
+cx = ""
+returns = "non-zero residual bias alters command stream and episode digest"

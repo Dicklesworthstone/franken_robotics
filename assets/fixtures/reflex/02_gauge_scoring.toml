@@ -1,0 +1,40 @@
+# Hand derivation (N22c-04, Fixture 2, KA-554, §22.3, §22.16, CX-234):
+# True displacement = 1 m; estimated displacement = 2 m.
+# Admissible gauge alignment: SE(2)/SE(3) translation + yaw only (no scale).
+# Residual error = |2 - 1| = 1 m exactly.
+# Scale-fitted (Sim(3)) comparator fits factor 1/2, reports 0 m, and must be
+# refused with FROB-REF-464.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-02-gauge-scoring"
+kind = "primary"
+derived_by = "hand"
+ka = ["KA-554"]
+slug = ""
+tier = "G1"
+sites = ["host"]
+owner = ["N22a-02", "N22a-04"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M1"
+gates = ["GATE-REFLEX-03"]
+
+[inputs]
+true_motion_m = "1"
+estimated_motion_m = "2"
+alignment = "translation+yaw-only"
+
+[expected]
+value = "1"
+unit = "m"
+tolerance = "exact"
+exactness = "exact-rational"
+score_m = "1"
+refusal_code = "FROB-REF-464"
+
+[negative_control]
+mutant = "N22a-02:score_with_similarity_fit"
+cx = "CX-234"
+returns = "scale-fitted scoring reports 0 m after factor 1/2 instead of refusing with FROB-REF-464"

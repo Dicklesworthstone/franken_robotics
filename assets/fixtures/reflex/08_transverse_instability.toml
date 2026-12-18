@@ -1,0 +1,39 @@
+# Hand derivation (N22c-04, Fixture 8, KA-562, §22.9.2, §22.16, CX-237):
+# Linear system x_dot = -x, y_dot = +y, mirror symmetry K: (x, y) -> (x, -y), period T = 1.
+# On fixed subspace Fix(K) = {y = 0}, monodromy multiplier is exp(-T) = exp(-1) = 0.367879.
+# Full-space monodromy in the antisymmetric block is exp(+T) = exp(+1) = 2.718282 > 1.
+# A solver restricted to Fix(K) claims stability and must be marked incomplete.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-08-transverse-instability"
+kind = "primary"
+derived_by = "hand"
+ka = ["KA-562"]
+slug = ""
+tier = "G1"
+sites = ["host"]
+owner = ["N22a-31", "N22a-32", "N22a-38", "N22c-03"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+gates = ["GATE-GAIT-01"]
+
+[inputs]
+lambda_x = "-1"
+lambda_y = "1"
+period_s = "1"
+
+[expected]
+value = "fix_multiplier=0.367879;antisymmetric_multiplier=2.718282"
+unit = "1"
+tolerance = "printed-digits:6"
+exactness = "numeric-tolerance"
+fix_multiplier = "0.367879"
+antisymmetric_multiplier = "2.718282"
+
+[negative_control]
+mutant = "N22a-32:monodromy_on_fixed_subspace"
+cx = "CX-237"
+returns = "reports the orbit stable from Fix(K) alone without marking transverse block incomplete"

@@ -1,0 +1,37 @@
+# Hand derivation (N22c-04, Late row 6, §22.23, CX-517):
+# Rimless wheel evaluated through the autonomous hybrid limit-cycle path:
+# Monodromy matrix has trivial flow multiplier 1 and Poincare section multiplier
+# cos^2(2*alpha). For eight spokes (alpha = pi/8), cos^2(pi/4) = 1/2 exactly.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-rimless-autonomous"
+kind = "late"
+derived_by = "hand"
+ka = []
+slug = "reflex-rimless-autonomous"
+tier = "G1"
+sites = ["host", "referee"]
+owner = ["N22c-36"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+gates = ["GATE-GAIT-04"]
+
+[inputs]
+spokes = "8"
+alpha_rad = "pi/8"
+
+[expected]
+value = "monodromy=1,1/2;section=1/2"
+unit = "1"
+tolerance = "exact"
+exactness = "exact-rational"
+trivial_multiplier = "1"
+section_multiplier = "1/2"
+
+[negative_control]
+mutant = "N22c-36:stroboscopic_on_autonomous_loop"
+cx = "CX-517"
+returns = "applies fixed-period stroboscopic shooting to the autonomous rimless-wheel orbit instead of section return map"

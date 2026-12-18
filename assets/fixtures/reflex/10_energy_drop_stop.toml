@@ -1,0 +1,64 @@
+# Hand derivation (N22c-04, Fixture 10, KA-568, KA-569, §22.11, §22.16, CX-239):
+# Cart effective mass m = 8 kg, speed v = 0.4 m/s, drive power P = 20 W over cutoff delay
+# t_cut = 25 ms, slope <= 8% over stroke s = 40 mm, g = 9.81 m/s^2, series spring = 0.10 J,
+# absorber F_abs = 50 N over 40 mm => W_abs = 50 * 0.040 = 2.00 J.
+#   T_ub    = (1/2) * 8 * 0.4^2             = 0.64 J
+#   W_drive = 20 * 0.025                    = 0.50 J
+#   W_grav  = 8 * 9.81 * 0.040 * 0.08       = 0.251136 J (printed 0.25 J)
+#   W_spr   = 0.10 J
+#   Total   = 0.64 + 0.50 + 0.25 + 0.10     = 1.49 J <= 2.00 J
+# Longest cutoff delay: (2.00 - 0.99) / 20  = 0.0505 s = 50.5 ms;
+# with further 0.10 J reserve: (2.00 - 1.09) / 20 = 0.0455 s = 45.5 ms.
+# Rotor sub-case: J_r = 5e-5 kg*m^2, N = 50, r = 0.05 m:
+#   m_eff = N^2 * J_r / r^2 = 2500 * 5e-5 / 0.0025 = 50 kg exact.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-10-energy-drop-stop"
+kind = "primary"
+derived_by = "hand"
+ka = ["KA-568", "KA-569"]
+slug = ""
+tier = "G1"
+sites = ["host", "auditor"]
+owner = ["N22b-09", "N22b-10", "N22b-11", "N22b-12", "N22b-13", "N22b-18", "BD-337"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+gates = ["GATE-SHIELD-01"]
+
+[inputs]
+cart_mass_kg = "8"
+speed_m_s = "0.4"
+drive_power_w = "20"
+cutoff_delay_s = "0.025"
+slope_grade = "0.08"
+stroke_m = "0.040"
+g_m_s2 = "9.81"
+spring_j = "0.10"
+absorber_force_n = "50"
+extra_reserve_j = "0.10"
+rotor_inertia_kg_m2 = "0.00005"
+gear_ratio = "50"
+wheel_radius_m = "0.05"
+
+[expected]
+value = "T=0.64;drive=0.50;grav=0.25;total=1.49;W_abs=2.00;t_max=50.5ms;t_res=45.5ms;m_rotor=50kg"
+unit = "J;ms;kg"
+tolerance = "printed-digits:2"
+exactness = "exact-rational"
+t_ub_j = "0.64"
+w_drive_j = "0.50"
+w_grav_j = "0.25"
+w_total_j = "1.49"
+w_abs_j = "2.00"
+longest_cutoff_ms = "50.5"
+longest_cutoff_reserved_ms = "45.5"
+rotor_eff_mass_kg = "50"
+refusal_code = "FROB-REF-451"
+
+[negative_control]
+mutant = "N22b-11:payload_only_kinetic_term"
+cx = "CX-239"
+returns = "omits 50 kg reflected rotor mass or admits an unlisted spring instead of refusing with FROB-REF-451"

@@ -1,0 +1,41 @@
+# Hand derivation (N22c-04, Fixture 1, KA-553, §22.3, §22.16, PO-REFLEX-01):
+# Contact-aided right-invariant EKF on SE_2(3) with IMU propagation and leg
+# odometry updates has a 4-dimensional unobservable subspace spanned by
+# global translation (3) and global yaw about gravity (1).
+# Conventional EKF linearized at a moving estimate acquires a spurious yaw
+# observability direction (null-space dimension drops from 4 to 3).
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-01-filter-observability"
+kind = "primary"
+derived_by = "hand"
+ka = ["KA-553"]
+slug = ""
+tier = "G1"
+sites = ["referee"]
+owner = ["BD-114", "N22a-05", "N22c-02"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M1"
+gates = ["GATE-REFLEX-03"]
+
+[inputs]
+model = "contact-aided-invariant-ekf-se2-3"
+sensors = "imu+leg-odometry"
+gravity_axis = "z"
+state_dim = "15"
+
+[expected]
+value = "unobservable_dim=4;directions=x,y,z,yaw"
+unit = "dimension"
+tolerance = "exact"
+exactness = "exact-rational"
+unobservable_dim = "4"
+spurious_conventional_dim = "3"
+
+[negative_control]
+mutant = "N22a-05:conventional_moving_estimate_linearization"
+cx = ""
+returns = "null-space dimension drops from 4 to 3 with spurious yaw observability"

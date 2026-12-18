@@ -1,0 +1,51 @@
+# Hand derivation (N22c-04, Fixture 7, KA-560, §22.9, §22.16, GB-27):
+# Rimless wheel on slope gamma with 8 spokes (half-angle alpha = pi/8) and leg length l.
+# c = cos(2*alpha) = cos(pi/4) => c^2 = 1/2 exactly.
+# b = (4*g/l) * sin(alpha) * sin(gamma).
+# Return map: omega_{k+1}^2 = c^2 * (omega_k^2 + b).
+# Fixed point: omega*^2 = c^2 * b / (1 - c^2) = b (for 8 spokes); multiplier c^2 = 1/2.
+# Instance (a) [GB-27 / N22-KA]: l = 0.5 m, gamma = 4 deg, g = 9.81 m/s^2
+#   => b = omega*^2 = 2.094996 (rad/s)^2, omega* = 1.447410 rad/s.
+# Instance (b) [N22c-35 / N22c-38]: l = 1.0 m, gamma = 0.08 rad, g = 9.81 m/s^2
+#   => b = omega*^2 = 1.20004 (rad/s)^2 (printed 1.2000).
+# Uphill slope (gamma < 0 => b < 0): no positive fixed point omega*^2 > 0.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-07-rimless-wheel"
+kind = "primary"
+derived_by = "hand"
+ka = ["KA-560"]
+slug = ""
+tier = "G1"
+sites = ["referee"]
+owner = ["BD-333", "N22a-33", "N22a-38", "N22c-35", "N22c-38"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+gates = ["GATE-GAIT-01", "GATE-GAIT-04"]
+
+[inputs]
+spokes = "8"
+g_m_s2 = "9.81"
+inst_a_l_m = "0.5"
+inst_a_gamma_deg = "4"
+inst_b_l_m = "1.0"
+inst_b_gamma_rad = "0.08"
+uphill_gamma_rad = "-0.08"
+
+[expected]
+value = "inst_a:omega_sq=2.094996,omega=1.447410;inst_b:omega_sq=1.20004;multiplier=1/2"
+unit = "(rad/s)^2;rad/s;1"
+tolerance = "rel:1e-6"
+exactness = "numeric-tolerance"
+multiplier = "1/2"
+inst_a_omega_sq = "2.094996"
+inst_a_omega = "1.447410"
+inst_b_omega_sq = "1.20004"
+
+[negative_control]
+mutant = "N22a-33:uphill_slope_spurious_fixed_point"
+cx = ""
+returns = "reports a fixed point on an uphill slope gamma < 0 where b < 0"

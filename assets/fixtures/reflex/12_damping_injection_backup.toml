@@ -1,0 +1,46 @@
+# Hand derivation (N22c-04, Fixture 12, KA-572, §22.12, §22.16, CX-519):
+# Zero-order-hold damping injection backup: F = -K_d * v held over step h on mass M_bar.
+# Passivity condition: 2*M_bar - h*K_d >= 0 (equivalently kappa = h*K_d/M_bar <= 2).
+# Safe gain inside bound: stored energy is non-increasing at every tick.
+# Mutant gain above bound: K_d = 300 N*s/m, h = 10 ms = 0.01 s on free 1 kg slider at v_0 = +1 m/s:
+#   2*M_bar - h*K_d = 2 - 3 = -1 < 0; v_1 = 1 - 3 = -2 m/s;
+#   Delta E = 1/2 * 1 * ((-2)^2 - 1^2) = +1.5 J (adds energy!).
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-12-damping-injection-backup"
+kind = "primary"
+derived_by = "hand"
+ka = ["KA-572"]
+slug = ""
+tier = "G1"
+sites = ["referee"]
+owner = ["N22b-24", "N22c-44", "N22b-32", "BD-338"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+gates = ["GATE-SHIELD-07"]
+
+[inputs]
+mass_kg = "1"
+v0_m_s = "1"
+h_s = "0.01"
+safe_kd_n_s_m = "100"
+mutant_kd_n_s_m = "300"
+
+[expected]
+value = "safe_delta_e=-1/2;mutant_v1=-2;mutant_delta_e=+3/2"
+unit = "J;m/s"
+tolerance = "exact"
+exactness = "exact-rational"
+safe_margin = "1"
+safe_delta_e_j = "-1/2"
+mutant_margin = "-1"
+mutant_v1_m_s = "-2"
+mutant_delta_e_j = "3/2"
+
+[negative_control]
+mutant = "N22c-44:damping_gain_above_bound"
+cx = "CX-519"
+returns = "admits K_d = 300 N*s/m at h = 10 ms on 1 kg slider, adding +1.5 J of kinetic energy"

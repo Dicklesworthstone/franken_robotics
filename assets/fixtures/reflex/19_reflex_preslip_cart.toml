@@ -1,0 +1,59 @@
+# Hand derivation (N22c-04, Late row 3, §22.21, CX-514, CX-515):
+# Pre-slip cart: v_0 = 2.0 m/s, nominal decel a_nom = 5.0 m/s^2, mu in {0.8, 0.3},
+# g = 9.81 m/s^2, discrete tick dt = 0.02 s, trigger distance s_trig = 0.45 m.
+#   mu = 0.8: mu*g = 7.848 >= 5.0 => a = 5.0 m/s^2 => d_1 = 4 / 10 = 0.400 m exact.
+#   mu = 0.3: a_slip = 0.3*9.81 = 2.943 m/s^2 => 2*a_slip = 5.886 m/s^2
+#     => d_2 = 4 / 5.886 = 0.6795786612... m (printed 0.6796 m).
+#   Trigger at 0.45 m on mu = 0.3:
+#     v_cross = sqrt(4 - 5.886 * 0.45) = sqrt(1.3513) = 1.1624543... m/s (1.162 m/s);
+#     overshoot = d_2 - 0.45 = 0.22957866... m (0.2296 m).
+#   Discrete shield trigger: d_2 + v_0*dt = 4/5.886 + 0.04 = 0.71957866... m => 0.7196 m
+#     (rounded UP so shield brakes earlier).
+#   Safe speed limit at 0.45 m: v^2/5.886 + 0.02*v = 0.45 => root v* = 1.569687... m/s.
+#     At 1.5696 m/s: 0.449956... <= 0.45 (admits);
+#     at 1.5697 m/s: 0.4500073... > 0.45 (exceeds) => rounded DOWN to 1.5696 m/s.
+#   Inter-sample mutant (drop v_0*dt): coast from 0.70 to 0.66 m => overshoot 0.0196 m <= 0.04 m.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-preslip-cart"
+kind = "late"
+derived_by = "hand"
+ka = []
+slug = "reflex-preslip-cart"
+tier = "G1"
+sites = ["host", "referee"]
+owner = ["N22c-27"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+gates = ["GATE-SHIELD-06"]
+
+[inputs]
+v0_m_s = "2.0"
+a_nom_m_s2 = "5.0"
+mu_high = "0.8"
+mu_low = "0.3"
+g_m_s2 = "9.81"
+dt_s = "0.02"
+trigger_m = "0.45"
+coast_start_m = "0.70"
+
+[expected]
+value = "d1=0.400;d2=0.6796;v_cross=1.162;overshoot=0.2296;shield=0.7196;v_limit=1.5696;mutant_over=0.0196"
+unit = "m;m/s"
+tolerance = "printed-digits:4"
+exactness = "numeric-tolerance"
+d_high_m = "2/5"
+d_low_m = "0.6796"
+crossing_speed_m_s = "1.162"
+overshoot_m = "0.2296"
+shield_threshold_m = "0.7196"
+speed_limit_m_s = "1.5696"
+mutant_overshoot_m = "0.0196"
+
+[negative_control]
+mutant = "N22c-27:drop_intersample_term"
+cx = "CX-515"
+returns = "drops L*dt inter-sample term (and CX-514 N22c-27:list_untimely_assumption_as_monitored), permitting 0.0196 m or 0.2296 m overshoot"

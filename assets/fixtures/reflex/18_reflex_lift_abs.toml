@@ -1,0 +1,42 @@
+# Hand derivation (N22c-04, Late row 2, §22.20, CX-513):
+# True map x^+ = |x| with dictionary {1, x, x^2} trained on samples {-1, 0, 1}.
+# Exact interpolation gives fit x^+ = x^2 (weights (0, 0, 1)) with training residual 0
+# on all three samples: (-1)^2 = 1 = |-1|, 0^2 = 0 = |0|, 1^2 = 1 = |1|.
+# At held-out point x = 1/2: predicted (1/2)^2 = 1/4 = 0.25 vs true |1/2| = 1/2 = 0.50;
+# held-out error = 1/4 = 0.25 > 0 => admission must be denied.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-lift-abs"
+kind = "late"
+derived_by = "hand"
+ka = []
+slug = "reflex-lift-abs"
+tier = "G1"
+sites = ["host"]
+owner = ["N22c-23"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M6"
+gates = ["GATE-REFLEX-10"]
+
+[inputs]
+train_points = "-1,0,1"
+held_out_x = "0.5"
+dictionary = "1,x,x^2"
+
+[expected]
+value = "fit=x^2;train_residual=0;pred_0.5=0.25;true_0.5=0.5;admission=denied"
+unit = "1"
+tolerance = "exact"
+exactness = "exact-rational"
+train_residual = "0"
+predicted_at_half = "1/4"
+true_at_half = "1/2"
+verdict = "denied"
+
+[negative_control]
+mutant = "N22c-23:admit_on_training_residual"
+cx = "CX-513"
+returns = "admits x^+ = x^2 solely on zero training residual despite 0.25 error at x = 0.5"

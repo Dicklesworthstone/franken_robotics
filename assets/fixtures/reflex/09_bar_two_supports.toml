@@ -1,0 +1,52 @@
+# Hand derivation (N22c-04, Fixture 9, KA-563, §22.9, §22.16, CX-238):
+# Rigid bar of mass m and central radius of gyration k falls flat at speed v onto two
+# plastic supports at +/-a, with beta = a^2 / k^2.
+# Uniform bar of half-length l has k^2 = l^2 / 3; supports at +/-l/3 give beta = (1/9)/(1/3) = 1/3.
+# Coupled simultaneous solve: impulses p_1 = p_2 = m*v/2, bar comes to rest.
+# Sequential solve (one support first):
+#   first impulse p_1 = m*v / (1 + beta);
+#   other end approach speed = 2*beta*v / (1 + beta);
+#   first end departure speed = 2*beta*(1 - beta)*v / (1 + beta)^2.
+# For beta = 1/3: departure speed = (2/3)*(2/3) / (16/9) * v = v/4;
+#   remaining kinetic energy fraction = 1/16.
+# For beta >= 1: departure speed <= 0 so every ordering gives rest.
+# Off-diagonal Delassus term J_1 M^-1 J_2^T = (1 - beta) / m (positive for beta < 1).
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-09-bar-two-supports"
+kind = "primary"
+derived_by = "hand"
+ka = ["KA-563"]
+slug = ""
+tier = "G1"
+sites = ["referee", "strict"]
+owner = ["N22a-34", "N22a-35", "N22a-39"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+gates = ["GATE-GAIT-02"]
+
+[inputs]
+beta = "1/3"
+beta_sweep = "1/3,1/2,1,2"
+mass_kg = "1"
+impact_speed_m_s = "1"
+
+[expected]
+value = "coupled_impulse=1/2;seq_depart=1/4;ke_fraction=1/16;delassus_offdiag=2/3"
+unit = "ratio"
+tolerance = "exact"
+exactness = "exact-rational"
+coupled_impulse_over_mv = "1/2"
+seq_first_impulse_over_mv = "3/4"
+seq_other_approach_over_v = "1/2"
+seq_first_depart_over_v = "1/4"
+seq_ke_fraction = "1/16"
+delassus_offdiag_times_m = "2/3"
+
+[negative_control]
+mutant = "N22a-34:forced_impact_order"
+cx = "CX-238"
+returns = "forces a sequential impact order and reports rocking (v/4, 1/16 KE) for the coupled flat drop"

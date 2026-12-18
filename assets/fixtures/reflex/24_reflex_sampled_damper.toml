@@ -1,0 +1,53 @@
+# Hand derivation (N22c-04, Late row 8, §22.25, CX-519, CX-520, CX-521):
+# Free 1 kg slider at v_0 = +1 m/s, step h = 10 ms = 0.01 s, kappa = K_d * h / M_bar.
+# Zero-order-hold update: v_1 = (1 - kappa) * v_0; Delta E = 1/2 * m * (v_1^2 - v_0^2).
+#   kappa = 3: v_1 = -2 m/s, Delta E = +3/2 = +1.5 J (naive initial-power F*v*h = -3 J).
+#   kappa = 2: v_1 = -1 m/s, Delta E = 0 J (energy unchanged).
+#   kappa = 1: v_1 = 0 m/s, Delta E = -1/2 = -0.5 J (stops).
+# With one tick of actuation latency: v_{k+1} = v_k - kappa * v_{k-1},
+# companion matrix [[1, -kappa], [1, 0]] has det = kappa.
+# At kappa = 3/2: complex conjugate eigenvalues (1 +/- i*sqrt(5))/2 have modulus
+# sqrt(3/2) = 1.224745 > 1 => diverges.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-sampled-damper"
+kind = "late"
+derived_by = "hand"
+ka = []
+slug = "reflex-sampled-damper"
+tier = "G1"
+sites = ["host"]
+owner = ["N22c-44", "N22c-45"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+gates = ["GATE-SHIELD-07"]
+
+[inputs]
+mass_kg = "1"
+v0_m_s = "1"
+h_s = "0.01"
+kappas = "3,2,1"
+delayed_kappa = "3/2"
+
+[expected]
+value = "k3:(-2,+1.5);k2:(-1,0);k1:(0,-0.5);delay_k3_2:diverges,rho=sqrt(3/2)"
+unit = "m/s;J;1"
+tolerance = "exact"
+exactness = "exact-rational"
+k3_v1 = "-2"
+k3_delta_e = "3/2"
+k3_naive_work = "-3"
+k2_v1 = "-1"
+k2_delta_e = "0"
+k1_v1 = "0"
+k1_delta_e = "-1/2"
+delayed_rho_sq = "3/2"
+delayed_rho = "1.224745"
+
+[negative_control]
+mutant = "N22c-44:undelayed_bound_on_delayed_loop"
+cx = "CX-521"
+returns = "admits kappa = 3/2 under one tick of actuation latency (and CX-519/CX-520 admit kappa = 3 or compute -3 J)"

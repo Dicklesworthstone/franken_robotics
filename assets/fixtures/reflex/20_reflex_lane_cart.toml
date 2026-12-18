@@ -1,0 +1,50 @@
+# Hand derivation (N22c-04, Late row 4, §22.22, CX-516):
+# Delivered-controller cart: v_0 = 2 m/s, g = 9.81 m/s^2, mu in {0.2, 0.8}, nominal 0.5.
+#   d(0.2) = 4 / (2*0.2*9.81) = 4 / 3.924 = 1.019368 m (printed 1.019 m)
+#   d(0.8) = 4 / (2*0.8*9.81) = 4 / 15.696 = 0.254842 m (printed 0.255 m)
+#   d(0.5) = 4 / (2*0.5*9.81) = 4 / 9.81 = 0.407747 m (printed 0.408 m)
+#   Overrun on mu = 0.2 under nominal braking: d(0.2) - d(0.5) = 0.611621 m (0.612 m).
+#   Break-even GPU-seconds per episode: 2.0 and 12.0; steps per tick (64, 16, 3) = 3072.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-lane-cart"
+kind = "late"
+derived_by = "hand"
+ka = []
+slug = "reflex-lane-cart"
+tier = "G1"
+sites = ["host"]
+owner = ["N22c-32"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M3"
+gates = ["GATE-REFLEX-11"]
+
+[inputs]
+v0_m_s = "2"
+g_m_s2 = "9.81"
+mu_low = "0.2"
+mu_high = "0.8"
+mu_nom = "0.5"
+sampling_tuple = "64,16,3"
+breakeven_gpu_s = "2.0,12.0"
+
+[expected]
+value = "d=1.019,0.255,0.408;overrun=0.612;breakeven=2.0,12.0;steps=3072"
+unit = "m;GPU-s;steps"
+tolerance = "printed-digits:3"
+exactness = "numeric-tolerance"
+d_low_m = "1.019"
+d_high_m = "0.255"
+d_nom_m = "0.408"
+overrun_m = "0.612"
+breakeven_low_gpu_s = "2.0"
+breakeven_high_gpu_s = "12.0"
+steps_per_tick = "3072"
+
+[negative_control]
+mutant = "N22c-32:privileged_run_offered"
+cx = "CX-516"
+returns = "admits model-privileged planner episodes reading plant friction instead of refusing with FROB-REF-817"

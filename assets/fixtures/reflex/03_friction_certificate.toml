@@ -1,0 +1,46 @@
+# Hand derivation (N22c-04, Fixture 3, KA-556, §22.5, §22.16, PO-REFLEX-03, CX-235):
+# Weight f_n = 50 N, required horizontal push f_t = 30 N, single contact mu = 0.5.
+# Primal cone constraint: |f_t| <= mu * f_n (here 30 <= 25 is infeasible).
+# Dual certificate y = (a, c) = (1/2, -1) lies in dual cone {(a, c): a >= mu * |c|}
+# since 1/2 >= (1/2) * 1. Dual objective y^T b = (1/2)*50 + (-1)*30 = 25 - 30 = -5 N < 0.
+# End state: infeasible, class Certified.
+# Nudged dual y = (0.49, -1) has 49/100 < 50/100 and fails the exact dual-cone check.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-03-friction-certificate"
+kind = "primary"
+derived_by = "hand"
+ka = ["KA-556"]
+slug = ""
+tier = "G1"
+sites = ["host"]
+owner = ["BD-115", "N22a-08", "N22a-09", "N22c-02", "BD-251"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M3"
+solver_milestone = "M1"
+gates = ["GATE-REFLEX-05"]
+
+[inputs]
+weight_n = "50"
+required_push_n = "30"
+mu = "0.5"
+dual_a = "0.5"
+dual_c = "-1"
+nudged_dual_a = "0.49"
+
+[expected]
+value = "infeasible;Certified;y=(1/2,-1);yTb=-5"
+unit = "N"
+tolerance = "exact"
+exactness = "exact-rational"
+dual_objective_n = "-5"
+verdict = "infeasible"
+class = "Certified"
+
+[negative_control]
+mutant = "N22c-02:unconverged_reported_infeasible"
+cx = "CX-235"
+returns = "accepts a dual certificate nudged outside the dual cone or labels an unconverged iterate Certified infeasible"

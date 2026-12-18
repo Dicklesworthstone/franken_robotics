@@ -1,0 +1,48 @@
+# Hand derivation (N22c-04, Late row 7, §22.24, CX-518):
+# Two individually stable stride modes: A = [[1/2, 1], [0, 1/2]], B = A^T = [[1/2, 0], [1, 1/2]].
+# Per-mode spectral radii: rho(A) = rho(B) = 1/2 < 1.
+# Alternating cycle product: B * A = [[1/4, 1/2], [1/2, 5/4]].
+# Trace(B*A) = 3/2, det(B*A) = 1/16 => max eigenvalue = 3/4 + 1/sqrt(2) = 1.45710678... (1.457107).
+# Per-stride joint spectral lower bound: sqrt(3/4 + 1/sqrt(2)) = (1 + sqrt(2))/2 = 1.20710678... (1.207107) > 1.
+# Verdict: unstable-sequence with destabilizing word (A, B).
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-two-modes"
+kind = "late"
+derived_by = "hand"
+ka = []
+slug = "reflex-two-modes"
+tier = "G1"
+sites = ["host"]
+owner = ["N22c-41"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+gates = ["GATE-GAIT-05"]
+
+[inputs]
+a11 = "1/2"
+a12 = "1"
+a21 = "0"
+a22 = "1/2"
+
+[expected]
+value = "BA=[[1/4,1/2],[1/2,5/4]];eig=1.457107;per_stride=1.207107;verdict=unstable-sequence;word=(A,B)"
+unit = "1"
+tolerance = "printed-digits:6"
+exactness = "numeric-tolerance"
+ba11 = "1/4"
+ba12 = "1/2"
+ba21 = "1/2"
+ba22 = "5/4"
+max_eig = "1.457107"
+per_stride_bound = "1.207107"
+verdict = "unstable-sequence"
+word = "A,B"
+
+[negative_control]
+mutant = "N22c-41:per_mode_multiplier_test"
+cx = "CX-518"
+returns = "labels alternating (A, B) stable from rho(A) = rho(B) = 1/2 alone"

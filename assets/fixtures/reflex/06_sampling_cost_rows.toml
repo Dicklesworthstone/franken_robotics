@@ -1,0 +1,49 @@
+# Hand derivation (N22c-04, Fixture 6, KA-558, KA-559, §22.8, §22.16, CX-245):
+# Model steps per control tick N_s * H * N_it:
+#   row 1: 2048 * 16 * 2 = 65536
+#   row 2: 2048 * 25 * 4 = 204800
+#   row 3: 30 * 450 * 3 = 40500
+# Zero-failure episodes needed to bound failure rate p <= 0.01 at 95% confidence:
+#   (1 - 0.01)^n <= 0.05  <=>  n >= ln(0.05) / ln(0.99) = 298.07285... => ceil = 299.
+# Check: 0.99^298 = 0.0500368 > 0.05; 0.99^299 = 0.0495364 <= 0.05.
+# Planted acceptance request over sampling-controller episodes refused (FROB-REF-817).
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-06-sampling-cost-rows"
+kind = "primary"
+derived_by = "hand"
+ka = ["KA-558", "KA-559"]
+slug = ""
+tier = "G1"
+sites = ["host"]
+owner = ["N22a-24", "N22a-25", "N22a-26", "BD-252", "BD-331"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+verb_milestone = "M3"
+gates = ["GATE-REFLEX-06"]
+
+[inputs]
+row1 = "2048,16,2"
+row2 = "2048,25,4"
+row3 = "30,450,3"
+failure_rate = "0.01"
+alpha = "0.05"
+
+[expected]
+value = "65536;204800;40500;299"
+unit = "steps;episodes"
+tolerance = "exact"
+exactness = "exact-rational"
+steps_row1 = "65536"
+steps_row2 = "204800"
+steps_row3 = "40500"
+episodes_zero_fail = "299"
+refusal_code = "FROB-REF-817"
+
+[negative_control]
+mutant = "N22a-26:planted_acceptance_request"
+cx = "CX-245"
+returns = "accepts sampling-controller episodes as acceptance evidence instead of refusing with FROB-REF-817"

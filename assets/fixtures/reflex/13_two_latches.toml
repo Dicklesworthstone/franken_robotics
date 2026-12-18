@@ -1,0 +1,41 @@
+# Hand derivation (N22c-04, Fixture 13, KA-574, §22.13, §22.16):
+# Two identical latches {L, R}; closing exactly one succeeds; observation is fixed by the
+# mirror swap g: L <-> R.
+# Any deterministic equivariant policy must assign identical actions to L and R, hence
+# closes either 0 or 2 latches and fails (success probability 0).
+# The equivariant-in-law policy draws uniformly from {close_L, close_R}, succeeds with
+# probability 1 while preserving law equivariance g_* pi = pi.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-13-two-latches"
+kind = "primary"
+derived_by = "hand"
+ka = ["KA-574"]
+slug = ""
+tier = "G1"
+sites = ["referee"]
+owner = ["N22b-39", "N22b-41", "BD-327"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+gates = ["GATE-REFLEX-07"]
+
+[inputs]
+latches = "2"
+required_closed = "1"
+mirror_group = "C2"
+
+[expected]
+value = "in_law_success=1;tied_deterministic_success=0"
+unit = "probability"
+tolerance = "exact"
+exactness = "exact-verdict"
+in_law_success = "1"
+tied_deterministic_success = "0"
+
+[negative_control]
+mutant = "N22b-39:tied_deterministic_latch_controller"
+cx = ""
+returns = "deterministic mirror-tied policy selects (0,0) or (1,1) and fails to close exactly one latch"

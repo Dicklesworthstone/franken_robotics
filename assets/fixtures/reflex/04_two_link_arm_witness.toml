@@ -1,0 +1,50 @@
+# Hand derivation (N22c-04, Fixture 4, KA-565, §22.10, §22.16, CX-236):
+# Planar 2-link arm: l_1 = 0.4 m, l_2 = 0.3 m, q = (0, pi/2).
+# Tool point p = (0.4, 0.3) m.
+# Point Jacobian J = [[-0.3, -0.3], [0.4, 0.0]] m/rad.
+# Torque map tau = J^T F = (-0.3*F_x + 0.4*F_y, -0.3*F_x).
+# Required tool force F = (10, 0) N needs tau = (-3, -3) N*m.
+# With |tau_i| <= 2.5 N*m, joint 2 enforces 0.3*|F_x| <= 2.5 => |F_x| <= 25/3 N.
+# Witness direction c = (1, 0), support value 25/3 N < 10 N requirement, binding joint 2.
+
+schema = "frob.reflex.handfixture/1"
+id = "reflex-04-two-link-arm-witness"
+kind = "primary"
+derived_by = "hand"
+ka = ["KA-565"]
+slug = ""
+tier = "G1"
+sites = ["host"]
+owner = ["N22b-02", "N22b-03", "N22b-05", "BD-336"]
+label = "DESIGN"
+origin = "analytic"
+
+[activates]
+milestone = "M4"
+gates = ["GATE-REFLEX-08"]
+
+[inputs]
+l1_m = "0.4"
+l2_m = "0.3"
+q1_rad = "0"
+q2_rad = "pi/2"
+tau_limit_nm = "2.5"
+required_fx_n = "10"
+required_fy_n = "0"
+
+[expected]
+value = "support=25/3;req=10;dir=(1,0);binding_joint=2"
+unit = "N"
+tolerance = "exact"
+exactness = "exact-rational"
+tool_x_m = "0.4"
+tool_y_m = "0.3"
+tau1_req_nm = "-3"
+tau2_req_nm = "-3"
+support_n = "25/3"
+binding_joint = "2"
+
+[negative_control]
+mutant = "N22b-02:space_frame_rows_as_point_jacobian"
+cx = "CX-236"
+returns = "lower rows of space-frame screw Jacobian yield a different force bound"

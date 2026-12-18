@@ -112,7 +112,8 @@ pub struct CayleyJacobianCheck {
 /// Verify symbolic derivatives of `K-cay-step` (`q' = q (x) (1, h*w/2)`, `d = 1 + |h*w|^2/4`):
 /// - `d(qw_out)/d(wx) = -0.5 * h * qx`
 /// - `d(d)/d(wx) = 0.5 * h^2 * wx`
-/// against 64-byte aligned `KCayStepSoaBatch::eval_batch_cpu` central finite differences.
+///
+/// Compares against 64-byte aligned `KCayStepSoaBatch::eval_batch_cpu` central finite differences.
 pub fn verify_k_cay_analytic_jacobian(
     lane: KCayLaneInput,
     eps: f32,

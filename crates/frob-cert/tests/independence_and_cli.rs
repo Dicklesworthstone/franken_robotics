@@ -626,7 +626,7 @@ fn cli_bundle_set_and_offered_query_scope_invariants() {
     fs::write(scratch.join("q_match.json"), &q_match).unwrap();
     fs::write(scratch.join("q_diff.json"), &q_diff).unwrap();
 
-    let mut six_docs = vec![
+    let mut six_docs = [
         cli_ldlt_doc(2, "Certified"),
         cli_ldlt_doc(3, "Certified"),
         cli_ldlt_doc(4, "Certified"),
@@ -676,7 +676,7 @@ fn cli_bundle_set_and_offered_query_scope_invariants() {
         "kind",
         JsonValue::Str("interval-root".into()),
     );
-    let mut pair_unsup_docs = vec![cli_ldlt_doc(10, "Certified"), unsup_doc];
+    let mut pair_unsup_docs = [cli_ldlt_doc(10, "Certified"), unsup_doc];
     let unsup_pair_root = cli_independent_merkle_root(&[
         bundle_leaf_digest(&pair_unsup_docs[0]).unwrap(),
         bundle_leaf_digest(&pair_unsup_docs[1]).unwrap(),

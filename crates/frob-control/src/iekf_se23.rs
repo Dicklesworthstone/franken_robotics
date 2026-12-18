@@ -53,7 +53,10 @@ fn mat3_vec(a: [[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
 /// Rodrigues exponential map `exp([phi]_x) in SO(3)`.
 #[must_use]
 pub fn so3_exp(phi: [f64; 3]) -> [[f64; 3]; 3] {
-    let theta = (phi[0] * phi[0] + phi[1] * phi[1] + phi[2] * phi[2]).sqrt();
+    let theta = phi[0].hypot(phi[1]).hypot(phi[2]);
+    if !theta.is_finite() {
+        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    }
     let (a, b) = if theta < 1e-8 {
         (1.0 - theta * theta / 6.0, 0.5 - theta * theta / 24.0)
     } else {
@@ -104,6 +107,15 @@ impl RightInvariantEkf {
     /// Propagate $(R, v, p)$ forward on $SE_2(3)$ using body angular rate `omega_rad_s` and
     /// specific force `accel_body_mps2` under gravity `g = [0, 0, -9.80665]`.
     pub fn propagate_imu(&mut self, omega_rad_s: [f64; 3], accel_body_mps2: [f64; 3], dt_s: f64) {
+        if !dt_s.is_finite()
+            || dt_s < 0.0
+            || !self.process_var_rate.is_finite()
+            || self.process_var_rate < 0.0
+            || omega_rad_s.iter().any(|x| !x.is_finite())
+            || accel_body_mps2.iter().any(|x| !x.is_finite())
+        {
+            return;
+        }
         let dphi = [
             omega_rad_s[0] * dt_s,
             omega_rad_s[1] * dt_s,
@@ -120,8 +132,21 @@ impl RightInvariantEkf {
     }
 
     /// Update linear velocity from a stance-foot kinematic velocity measurement `v_meas_world`,
-    /// rejecting foot-slip outliers whenever `NIS > nis_chi2_threshold`.
+    /// rejecting foot-slip outliers whenever `NIS > nis_chi2_threshold` or parameters are non-finite.
     pub fn update_contact_velocity(&mut self, v_meas_world: [f64; 3]) -> NisGateOutcome {
+        if !self.nis_chi2_threshold.is_finite()
+            || self.nis_chi2_threshold < 0.0
+            || !self.vel_var.is_finite()
+            || self.vel_var < 0.0
+            || !self.meas_var.is_finite()
+            || self.meas_var < 0.0
+            || v_meas_world.iter().any(|x| !x.is_finite())
+        {
+            return NisGateOutcome::SlipRejected {
+                nis: f64::INFINITY,
+                threshold: self.nis_chi2_threshold,
+            };
+        }
         let innov = [
             v_meas_world[0] - self.state.v[0],
             v_meas_world[1] - self.state.v[1],

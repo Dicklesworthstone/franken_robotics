@@ -73,3 +73,35 @@ fn log_domain_sinkhorn_converges_without_nan_at_eps_1e3_and_falls_back_on_k1() {
         }
     }
 }
+
+#[test]
+fn log_domain_sinkhorn_fails_closed_on_marginal_sum_overflow_and_invalid_tolerance() {
+    let cost = [0.0, 1.0, 1.0, 0.0];
+    let cfg = MorphPolicyConfig::default();
+
+    // Huge finite marginals whose sum overflows to +inf must NEVER falsely converge to an
+    // all-zero transport plan with -inf dual potentials.
+    let huge = [1.0e308, 1.0e308];
+    assert!(matches!(
+        log_sinkhorn_morph(&huge, &huge, &cost, cfg, None),
+        MorphOutcome::CbfSafeStopFallback { .. }
+    ));
+
+    // Non-finite or negative marginal_tol must fail closed.
+    let inf_tol_cfg = MorphPolicyConfig {
+        marginal_tol: f64::INFINITY,
+        ..cfg
+    };
+    assert!(matches!(
+        log_sinkhorn_morph(&[0.5, 0.5], &[0.5, 0.5], &cost, inf_tol_cfg, None),
+        MorphOutcome::CbfSafeStopFallback { .. }
+    ));
+    let neg_tol_cfg = MorphPolicyConfig {
+        marginal_tol: -1e-6,
+        ..cfg
+    };
+    assert!(matches!(
+        log_sinkhorn_morph(&[0.5, 0.5], &[0.5, 0.5], &cost, neg_tol_cfg, None),
+        MorphOutcome::CbfSafeStopFallback { .. }
+    ));
+}

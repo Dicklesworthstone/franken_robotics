@@ -78,9 +78,18 @@ pub fn log_sinkhorn_morph(
 ) -> MorphOutcome {
     let n = a.len();
     let m = b.len();
-    if n == 0 || m == 0 || cost.len() != n * m || !cfg.eps.is_finite() || cfg.eps <= 0.0 {
+    if n == 0
+        || m == 0
+        || cost.len() != n * m
+        || !cfg.eps.is_finite()
+        || cfg.eps <= 0.0
+        || !cfg.marginal_tol.is_finite()
+        || cfg.marginal_tol < 0.0
+    {
         return MorphOutcome::CbfSafeStopFallback {
-            reason: "cbf-safe-stop-fallback: invalid dimensions or non-positive eps".to_owned(),
+            reason:
+                "cbf-safe-stop-fallback: invalid dimensions, non-positive eps, or invalid tolerance"
+                    .to_owned(),
             iterations: 0,
             marginal_error: f64::INFINITY,
         };
@@ -98,8 +107,22 @@ pub fn log_sinkhorn_morph(
 
     let sum_a: f64 = a.iter().sum();
     let sum_b: f64 = b.iter().sum();
+    if !sum_a.is_finite() || sum_a <= 0.0 || !sum_b.is_finite() || sum_b <= 0.0 {
+        return MorphOutcome::CbfSafeStopFallback {
+            reason: "cbf-safe-stop-fallback: marginal normalization sum overflowed".to_owned(),
+            iterations: 0,
+            marginal_error: f64::INFINITY,
+        };
+    }
     let log_a: Vec<f64> = a.iter().map(|&v| (v / sum_a).ln()).collect();
     let log_b: Vec<f64> = b.iter().map(|&v| (v / sum_b).ln()).collect();
+    if log_a.iter().any(|v| !v.is_finite()) || log_b.iter().any(|v| !v.is_finite()) {
+        return MorphOutcome::CbfSafeStopFallback {
+            reason: "cbf-safe-stop-fallback: non-finite log marginal underflow".to_owned(),
+            iterations: 0,
+            marginal_error: f64::INFINITY,
+        };
+    }
 
     let mut f = match warm_start {
         Some((wf, _)) if wf.len() == n && wf.iter().all(|v| v.is_finite()) => wf.to_vec(),
@@ -151,22 +174,28 @@ pub fn log_sinkhorn_morph(
             .sum();
         marginal_err = row_err.max(col_err);
 
-        if marginal_err.is_finite() && marginal_err <= cfg.marginal_tol {
+        if marginal_err.is_finite()
+            && marginal_err <= cfg.marginal_tol
+            && f.iter().all(|v| v.is_finite())
+            && g.iter().all(|v| v.is_finite())
+        {
             let mut plan = Vec::with_capacity(n * m);
             for i in 0..n {
                 for j in 0..m {
                     plan.push(((f[i] + g[j] - cost[i * m + j]) / cfg.eps).exp());
                 }
             }
-            return MorphOutcome::Converged {
-                plan,
-                rows: n,
-                cols: m,
-                iterations: iters,
-                marginal_error: marginal_err,
-                dual_f: f,
-                dual_g: g,
-            };
+            if plan.iter().all(|v| v.is_finite() && *v >= 0.0) {
+                return MorphOutcome::Converged {
+                    plan,
+                    rows: n,
+                    cols: m,
+                    iterations: iters,
+                    marginal_error: marginal_err,
+                    dual_f: f,
+                    dual_g: g,
+                };
+            }
         }
     }
 

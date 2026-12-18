@@ -85,3 +85,19 @@ fn galois_shield_fails_closed_to_zero_torque_on_missing_or_nan_telemetry() {
     assert_eq!(checked2.inner().torques_nm[0], 0.0);
     assert!((checked2.inner().torques_nm[1] - 3.75).abs() < 1e-9);
 }
+
+#[test]
+fn iekf_nis_gate_and_imu_propagate_fail_closed_on_nan_threshold_or_nonfinite_inputs() {
+    // Regression: NaN threshold must NEVER allow `nis > NaN == false` to accept foot-slip outliers.
+    let mut ekf = RightInvariantEkf::new(Se23State::default(), f64::NAN);
+    let before = ekf.state;
+    let out = ekf.update_contact_velocity([25.0, -10.0, 0.0]);
+    assert!(matches!(out, NisGateOutcome::SlipRejected { .. }));
+    assert_eq!(ekf.state, before);
+
+    // Non-finite IMU inputs or negative dt must leave state uncorrupted.
+    ekf.propagate_imu([f64::NAN, 0.0, 0.0], [0.0, 0.0, 9.80665], 0.01);
+    assert_eq!(ekf.state, before);
+    ekf.propagate_imu([0.1, 0.2, 0.3], [0.0, 0.0, 9.80665], -0.01);
+    assert_eq!(ekf.state, before);
+}

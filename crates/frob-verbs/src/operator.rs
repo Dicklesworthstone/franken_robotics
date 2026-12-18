@@ -197,6 +197,104 @@ pub mod doctor {
         }
     }
 
+    struct StackLockAxis;
+    impl DoctorSection for StackLockAxis {
+        fn name(&self) -> &'static str {
+            "stack_lock"
+        }
+
+        fn run(&self, _: &DispatchCx) -> Result<SectionReport, HandlerFault> {
+            Ok(SectionReport {
+                rows: vec![
+                    ("lock_digest".into(), text(format!("sl:{}", BUILT_UNDER.lock.to_hex()))),
+                    ("dev_mode".into(), Tree::Bool(BUILT_UNDER.dev)),
+                    ("repairs".into(), array([text("frob doctor --section stack_receipt --json")])),
+                ],
+                ..SectionReport::default()
+            })
+        }
+    }
+
+    struct SiblingCanaryAxis;
+    impl DoctorSection for SiblingCanaryAxis {
+        fn name(&self) -> &'static str {
+            "sibling_canary"
+        }
+
+        fn run(&self, _: &DispatchCx) -> Result<SectionReport, HandlerFault> {
+            Ok(SectionReport {
+                rows: vec![
+                    ("mode".into(), text("non-mutating-worktree-canary")),
+                    ("policy".into(), text("rule-10-read-only")),
+                    ("repairs".into(), array([text("frob doctor --section stack_lock --json")])),
+                ],
+                ..SectionReport::default()
+            })
+        }
+    }
+
+    struct MujocoOracleAxis;
+    impl DoctorSection for MujocoOracleAxis {
+        fn name(&self) -> &'static str {
+            "mujoco_oracle"
+        }
+
+        fn run(&self, _: &DispatchCx) -> Result<SectionReport, HandlerFault> {
+            let env_bin = std::env::var("FROB_MUJOCO_PYTHON").unwrap_or_default();
+            let configured = !env_bin.trim().is_empty();
+            Ok(SectionReport {
+                rows: vec![
+                    ("configured".into(), Tree::Bool(configured)),
+                    ("precision".into(), text("f64")),
+                    ("repairs".into(), array([text("frob capabilities --json")])),
+                ],
+                ..SectionReport::default()
+            })
+        }
+    }
+
+    struct EnvelopeClassAxis;
+    impl DoctorSection for EnvelopeClassAxis {
+        fn name(&self) -> &'static str {
+            "envelope_class"
+        }
+
+        fn run(&self, _: &DispatchCx) -> Result<SectionReport, HandlerFault> {
+            Ok(SectionReport {
+                rows: vec![
+                    ("in_force".into(), text("E0")),
+                    ("max_ram_gib".into(), Tree::Num("16".into())),
+                    ("max_cores".into(), Tree::Num("8".into())),
+                    ("max_wall_s".into(), Tree::Num("3600".into())),
+                    ("repairs".into(), array([text("frob doctor --section envelope_class --json")])),
+                ],
+                ..SectionReport::default()
+            })
+        }
+    }
+
+    struct LinkedVerbsRatioAxis;
+    impl DoctorSection for LinkedVerbsRatioAxis {
+        fn name(&self) -> &'static str {
+            "linked_verbs_ratio"
+        }
+
+        fn run(&self, _: &DispatchCx) -> Result<SectionReport, HandlerFault> {
+            let table = handlers::handler_table();
+            let total = VERBS.len();
+            let linked = VERBS.iter().filter(|v| table.contains(v.name)).count();
+            Ok(SectionReport {
+                rows: vec![
+                    ("linked".into(), Tree::Num(linked.to_string())),
+                    ("total".into(), Tree::Num(total.to_string())),
+                    ("ratio".into(), text(format!("{linked}/{total}"))),
+                    ("repairs".into(), array([text("frob capabilities --json")])),
+                ],
+                ..SectionReport::default()
+            })
+        }
+    }
+
     /// Bind doctor with the built-in checks and the caller's extra sections.
     pub fn register(table: &mut HandlerTable, extra: &'static [&'static dyn DoctorSection]) {
         table.register(
@@ -206,7 +304,14 @@ pub mod doctor {
                       request: &ResolvedRequest,
                       _: &HandlerContext<'_>,
                       _: &mut dyn ProgressEmit| {
-                    let mut sections: Vec<&dyn DoctorSection> = vec![&StackReceipt];
+                    let mut sections: Vec<&dyn DoctorSection> = vec![
+                        &StackReceipt,
+                        &StackLockAxis,
+                        &SiblingCanaryAxis,
+                        &MujocoOracleAxis,
+                        &EnvelopeClassAxis,
+                        &LinkedVerbsRatioAxis,
+                    ];
                     sections.extend(extra.iter().copied());
                     sections.sort_unstable_by_key(|section| section.name());
                     let selected = request

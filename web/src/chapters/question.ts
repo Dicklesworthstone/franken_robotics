@@ -12,10 +12,10 @@ export const question: Chapter = {
   colour: "#fbbf24",
   title: "From a mission to *a machine*.",
   thesis:
-    "Start with the job. The lab aims to find every body that could do it, explain why the others fail and identify which experiments would settle the close calls.",
+    "Start with a job, like carrying a tray across a wet floor. Work back to the bodies that can do it and the tests that settle the close calls.",
   sections: [
-    ["what", "The planned tools"],
-    ["session", "An example session"],
+    ["what", "What it does"],
+    ["session", "Watch an agent at work"],
     ["loop", "Where the time goes"],
     ["stories", "What changes for you"],
   ],
@@ -25,8 +25,8 @@ const products: [art: Art, verb: string, name: string, text: string, parts: [str
   [
     "worlds",
     "Simulate",
-    "Targeting thousands of worlds at once",
-    "Legged, wheeled, tracked and hybrid robots run side by side on the GPU, across generated terrain and through whole generated buildings.",
+    "One robot, many worlds",
+    "Run the same design through a warehouse, an apartment and a crowded kitchen. The goal is thousands of worlds at once on the GPU.",
     [
       ["Arena", "24"],
       ["Cortex", "23"],
@@ -46,7 +46,7 @@ const products: [art: Art, verb: string, name: string, text: string, parts: [str
     "family",
     "Ask",
     "The whole family in one query",
-    "The query would combine a mission with a parts catalog to sort designs into feasible, ruled out and still uncertain.",
+    "Give it a job and a parts catalog. See which designs work, why the others fail and the cheapest test for each close call.",
     [["Augur", "25"]],
   ],
   [
@@ -63,7 +63,7 @@ const products: [art: Art, verb: string, name: string, text: string, parts: [str
     "workshop",
     "Build",
     "A path to the workshop",
-    "A proposed build packet would combine calibration measurements, parts, solid geometry, tolerances and fatigue margins.",
+    "Calibrate the model against measurements. Put the parts list, solid geometry, tolerances and fatigue margins in one build packet.",
     [
       ["Ground", "30"],
       ["Foundry", "31"],
@@ -88,7 +88,7 @@ const stories: [title: string, scenario: string, today: string, after: string][]
     "Catch weak knees before training",
     "NS-01",
     "An agent edits the robot’s XML, starts training, and learns up to an hour later that the knees can’t carry it.",
-    "The target for `frob design check` is under two seconds. In this example the knees are 31% short on torque and the agent has three possible repairs.",
+    "The time target for `frob design check` is under two seconds. The knees come up 31% short on torque. The agent has three repairs to choose from.",
   ],
   [
     "Go back to one world out of 4,096",
@@ -103,7 +103,7 @@ const stories: [title: string, scenario: string, today: string, after: string][]
     "One query returns every stance that carries the load and proves the rest can’t. The limit is exact: 3/14 of a meter from centerline to foot.",
   ],
   [
-    "Target a batch of 256 different robots",
+    "Mix different robots in one batch",
     "NS-14",
     "A varied population often means a rebuild for each design, with compiles that can take minutes.",
     "The target is 256 bodies with three different leg counts, 32 worlds each, on a single RTX 4090 without recompiling.",
@@ -163,14 +163,14 @@ export const renderQuestion = (ref: Refs, session: string) =>
   section({
     ref,
     id: "what",
-    eyebrow: "The planned lab",
+    eyebrow: "What it does",
     title: "Six tools that share *one model*.",
     kicker:
-      "The plan connects simulation, design, search, testing, calibration and proof through one robot description. Generating controllers, testing designs at scale and delivering build packets still await evidence.",
+      "The simulator and the design tools read the same robot description. Change a wheel in the studio and the next test uses that wheel.",
     body: `<ul class="bento">${products
       .map(
         ([pic, verb, name, text, parts]) =>
-          `<li class="reveal ${pic}"><div class="bento-art" aria-hidden="true">${art[pic]}</div><div class="bento-copy"><p class="micro">Planned · ${verb}</p><h4>${escape(name)}</h4><p>${copy(text)}</p><p class="tags">${parts
+          `<li class="reveal ${pic}"><div class="bento-art" aria-hidden="true">${art[pic]}</div><div class="bento-copy"><p class="micro">${verb}</p><h4>${escape(name)}</h4><p>${copy(text)}</p><p class="tags">${parts
             .map(([p, s]) => `<a class="tag" href="${ref(s)}">${p}</a>`)
             .join("")}</p></div></li>`,
       )
@@ -183,7 +183,7 @@ export const renderQuestion = (ref: Refs, session: string) =>
     eyebrow: "Where the time goes",
     title: "Training eats *the clock*.",
     kicker:
-      "In this example, training a controller takes 85 to 90% of the design loop. The plan would screen out unsuitable bodies before training.",
+      "Training takes about five of the six minutes in the robot dog’s design loop. Check the knees before spending that time on a robot that can’t carry its own weight.",
     body: figure({
       name: "loop",
       todo: "One pass of the loop: edit, compile, train, evaluate",
@@ -200,7 +200,7 @@ export const renderQuestion = (ref: Refs, session: string) =>
     id: "stories",
     eyebrow: "What changes for you",
     title: "Twelve jobs it’s *built for*.",
-    kicker: "Compare today’s workflow with twelve scenarios from the plan. Their results are illustrative.",
+    kicker: "Pick a job to compare how you do it today with how an agent tackles it in FrankenRobotics.",
     body: `<div class="fig storyfig reveal" id="fig-stories" data-fig="stories"><div class="story-rail"><ol class="story-list">${stories
       .map(
         ([name, id], i) =>
@@ -209,7 +209,7 @@ export const renderQuestion = (ref: Refs, session: string) =>
       .join("")}</ol></div><div class="story-stage">${stories
       .map(
         ([name, id, today, after], i) =>
-          `<article class="story${i ? "" : " on"}" data-panel="${i}" aria-labelledby="st-${i}"><h4 id="st-${i}">${escape(name)}</h4><div class="ba"><div class="before"><p class="micro">Today</p><p>${copy(today)}</p></div><div class="after"><p class="micro">Planned scenario</p><p>${copy(after)}</p></div></div><a class="more" href="${ref(id)}">Read the full scenario${icon("right")}</a></article>`,
+          `<article class="story${i ? "" : " on"}" data-panel="${i}" aria-labelledby="st-${i}"><h4 id="st-${i}">${escape(name)}</h4><div class="ba"><div class="before"><p class="micro">Today</p><p>${copy(today)}</p></div><div class="after"><p class="micro">With FrankenRobotics</p><p>${copy(after)}</p></div></div><a class="more" href="${ref(id)}">Read the full scenario${icon("right")}</a></article>`,
       )
       .join("")}<div class="story-nav"><button type="button" class="btn sm" data-prev>${icon("left")}Previous</button><span class="num" data-at>1 of ${stories.length}</span><button type="button" class="btn sm" data-next>Next${icon("right")}</button></div></div></div>`,
   }) +

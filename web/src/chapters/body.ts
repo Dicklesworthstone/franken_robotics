@@ -10,11 +10,11 @@ export const body: Chapter = {
   colour: "#4ade80",
   title: "Legs, wheels, tracks, *or all three*.",
   thesis:
-    "The design goal is to swap a motor, stretch a femur or bolt a wheel onto a leg without recompiling the simulator. Each module connects through typed ports.",
+    "Swap a motor, stretch a femur or bolt a wheel onto a leg. The parts connect through typed ports, so you can change the body without recompiling the simulator.",
   sections: [
     ["bodies", `${roster.length} bodies to start from`],
     ["preflight", "Two-second target"],
-    ["batch", "256 robots per batch goal"],
+    ["batch", "A mixed GPU batch"],
   ],
 };
 
@@ -148,10 +148,10 @@ export const renderBody = (ref: Refs) =>
   section({
     ref,
     id: "preflight",
-    eyebrow: "Design check target",
-    title: "Can we catch it in *two seconds*?",
+    eyebrow: "The design check",
+    title: "Catch weak knees *before training*.",
     kicker:
-      "The first six of eight planned checks share a two-second target. This worked example shows what an agent could repair before simulation. The timings are budgets.",
+      "Eight checks run before simulation. The target for the first six is two seconds. Pick a fault to see what went wrong and try the repair.",
     more: ["All eight checks", "14.11"],
     body: figure({
       name: "preflight",
@@ -180,10 +180,10 @@ export const renderBody = (ref: Refs) =>
   section({
     ref,
     id: "batch",
-    eyebrow: "GPU batch target",
-    title: "Aiming for 256 robots, *all different*.",
+    eyebrow: "One GPU",
+    title: "256 robots, *all different*.",
     kicker:
-      "The target is to step all 256 bodies on one GPU without recompiling. This browser animation illustrates the mix of four, six and eight legs. Throughput still needs a benchmark.",
+      "Four, six or eight legs, each limb a different length. The target is one batch of 256 robots on a single GPU. Point at any robot to see the numbers that define its body.",
     more: ["How mixed batches work", "17"],
     body: figure({
       name: "batch",

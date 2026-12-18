@@ -9,7 +9,7 @@ export const evidence: Chapter = {
   colour: "#b7a2fb",
   title: "Break it *here first*.",
   thesis:
-    "The proposed test finds a world that beats your robot, strips away irrelevant details and replays the failure. Try the worked examples below.",
+    "Find a room where your robot falls. Take away one hazard at a time, then replay the fall to see what caused it.",
   sections: [
     ["shrink", "The smallest world that breaks it"],
     ["autopsy", "Find out why it fell"],

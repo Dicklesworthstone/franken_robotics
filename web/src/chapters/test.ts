@@ -37,7 +37,7 @@ const good: [name: string, text: string][] = [
   ["Gaits as subgroups", "Writes out every gait a body can walk, with its timing."],
   ["Exact leg angles", "Solves a leg’s angles exactly, and says how many solutions there are."],
   ["Bodies that compose", "Edit one part and only that part is recomputed."],
-  ["Control on groups", "The goal is to derive an estimator and a controller from each new body’s model."],
+  ["Control on groups", "Derive an estimator and a controller from each new body’s model."],
   ["Derived kernels", "The same arithmetic on three backends, with the paperwork attached."],
   ["Safe peeking", "Peek at the results as often as you like. The error rate still holds."],
   ["Gait stability", "Measures whether a gait recovers from a stumble, and how fast."],
@@ -197,7 +197,7 @@ export const renderTest = (ref: Refs) =>
     id: "roadmap",
     eyebrow: "Roadmap",
     title: "What ships *first*.",
-    kicker: "The design and kitchen simulation are public today. Each later step is a target that needs evidence from its acceptance gates.",
+    kicker: "Run the kitchen simulation today. Follow the build from the first CPU tools to a workshop ready to make the parts.",
     more: ["Every milestone", "43"],
     body: `<ol class="road">${roadmap
       .map(

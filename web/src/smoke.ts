@@ -49,11 +49,15 @@ async function checkHome(width: number, height: number, mode: "plain" | "no-webg
     assert(box && box.y >= 0 && box.y + box.height <= height && box.x >= 0 && box.x + box.width <= width,
       "Kitchen link outside the first screen " + JSON.stringify(box));
     const intro = await hero.locator(".lede").innerText();
-    assert.match(intro, /preview.*(?:paused|loading|without|before|unavailable|off)/i);
-    assert.match(intro, /WebGPU.*prediction.*Applied/i);
+    assert.match(intro, /simulation/i);
+    assert.doesNotMatch(intro, /BADAS|WebGPU|Applied/i);
+    assert.equal(await hero.locator(".cta a").first().getAttribute("href"), "/kitchen/");
     assert.match(await hero.locator("#fit-note").innerText(), /width.*headroom.*clear floor.*first limit/i);
-    const pill = await hero.locator(".pill").textContent();
-    const count = pill?.match(/\d+ gates? passed/)?.[0];
+    const pill = hero.locator(".pill");
+    const bounds = await pill.boundingBox();
+    assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width,
+      "Gate count outside the first screen " + JSON.stringify(bounds));
+    const count = (await pill.textContent())?.match(/\d+ gates? passed/)?.[0];
     assert(count && (await page.locator(".libcta .lede").textContent())?.includes(count), "Gate counts disagree");
     for (const id of ["batch", "preflight"]) {
       const card = page.locator(`.stats a[href="#${id}"]`);
@@ -97,9 +101,13 @@ async function checkHome(width: number, height: number, mode: "plain" | "no-webg
       await link.press("Enter");
       await page.waitForURL(url => url.pathname === "/kitchen/");
       assert(await page.locator("#viewport").count());
+      const guide = await page.locator("#wm-panel #model-guide").innerText();
+      assert.match(guide, /preview.*(?:paused|loading|without|before|unavailable|off)/i);
+      assert.match(guide, /WebGPU.*prediction.*Applied.*Baseline/i);
     }
     const fit = mode === "interactive" ? "keyboard, geometry, tally, navigation" : "static fit explanation, no score";
-    console.log(JSON.stringify({ ...run, count, checks: "kitchen, preview, targets, gate agreement, " + fit }));
+    console.log(JSON.stringify({ ...run, count, checks: "kitchen link, targets, gate agreement, " + fit +
+      (mode === "interactive" ? ", kitchen preview and applied control" : "") }));
   } catch (error) {
     console.error(JSON.stringify({ ...run, firstDiscrepancy: String(error) }));
     throw error;

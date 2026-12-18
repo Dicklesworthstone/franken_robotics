@@ -9,7 +9,7 @@ export const answer: Chapter = {
   colour: "#c6f25a",
   title: "One question, *every answer*.",
   thesis:
-    "Which robots could carry a tray across the kitchen? The planned query would identify the designs that work, explain why others can’t and flag the handful worth testing.",
+    "Which robots can carry a tray across the kitchen? See which designs work, what rules the others out and which ones need a test.",
   sections: [
     ["runners", "14,400 runners"],
     ["family", "Every design at once"],

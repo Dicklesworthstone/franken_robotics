@@ -50,10 +50,10 @@ const stats: [n: string, label: string, note: string, to: string][] = [
 const hero = (progress: string) => `
 <section class="hero" aria-labelledby="hero-title" id="fig-lineup" data-fig="lineup">
 <div class="lineup"><picture><source media="(max-width: 999px)" srcset="/media/lineup-tall.webp" width="1080" height="1180"><img src="/media/lineup.webp" width="1920" height="1100" alt="Robot shapes lined up at a doorway" fetchpriority="high"></picture><canvas aria-label="Robot size comparison" aria-describedby="fit-note"></canvas><p class="tip" data-tip hidden></p></div>
-<div class="wrap hero-copy"><p class="pill"><span class="joint on" aria-hidden="true"></span>Robotics lab for AI agents<i></i>Building M0 · ${progress}</p>
-<h1 class="d1" id="hero-title"><span>Name the job.</span> <span>Which <em class="g">robots</em></span> <span>could do it?</span></h1>
-<p class="lede">The design lab is under construction. Watch robots cook minestrone in the kitchen simulation today. A camera preview works even with BADAS paused. Look for a WebGPU prediction and check <strong>Applied</strong> to see if the controller used it.</p>
-<div class="cta"><a class="btn go" href="/kitchen/">Open the kitchen${icon("right")}</a><a class="btn" href="#lab">Explore the plan${icon("down")}</a><a class="btn" href="${repo}">${icon("star")}Star on GitHub</a></div></div>
+<div class="wrap hero-copy"><p class="pill"><span class="joint on" aria-hidden="true"></span>In design<i></i>${progress}</p>
+<h1 class="d1" id="hero-title"><span>Name the job.</span> <span>Get <em class="g">every robot</em></span> <span>that can do it.</span></h1>
+<p class="lede">Give an AI agent a job and a parts catalog. Compare robot designs, find out where they fail and test a fix in simulation. Step into the kitchen to watch robots and cooks make minestrone together.</p>
+<div class="cta"><a class="btn go" href="/kitchen/">Open the kitchen${icon("right")}</a><a class="btn" href="#lab">Explore the lab${icon("down")}</a><a class="btn" href="${repo}">${icon("star")}Star on GitHub</a></div></div>
 <div class="wrap console-wrap"><div class="console"><div class="console-place"><p class="micro">Pick a place</p>${seg(
   "place",
   "Place",
@@ -65,7 +65,7 @@ const hero = (progress: string) => `
   ],
   "door",
 )}</div><div class="console-dials">${range("width", "Door width", 0.3, 1.2, 0.01, 0.6, "0.60 m")}${range("height", "Headroom", 0.2, 2, 0.01, 1.7, "1.70 m")}${range("circle", "Clear floor", 0.4, 2, 0.01, 1.2, "1.20 m")}</div><div class="console-out" role="status" aria-atomic="true" aria-describedby="fit-note"><p class="tally"><b data-n="fits">—</b> of <span data-total>—</span> fit by size</p><div class="tallybar" aria-hidden="true"><i data-bar="fits"></i><i data-bar="wide"></i><i data-bar="tall"></i><i data-bar="long"></i></div><p class="tallykeys"><span class="wide"><b data-n="wide">—</b> too wide</span><span class="tall"><b data-n="tall">—</b> too tall</span><span class="long"><b data-n="long">—</b> too long</span></p></div><button type="button" class="console-pause" data-pause aria-label="Pause" aria-pressed="false"><span class="on">${icon("pause")}</span><span class="off">${icon("play")}</span></button></div>
-<p class="console-note" id="fit-note">Size only. The sliders compare each scaled body with the width, headroom and clear floor diameter, in that order. A body counts once at the first limit it exceeds. Fit alone cannot establish balance, grip or mission success.</p></div></section>
+<p class="console-note" id="fit-note">Adjust the width, headroom and clear floor diameter. Each robot counts once, at the first limit its scaled body exceeds.</p></div></section>
 <div class="wrap"><ul class="stats">${stats
   .map(
     ([n, label, note, to]) =>
@@ -81,7 +81,7 @@ const roles: [name: string, pages: [string, string][], text: string][] = [
 ];
 
 const close = (ref: Refs, sections: number, words: string, progress: string) => `
-<section class="libcta" aria-labelledby="lib-title"><div class="lattice" aria-hidden="true"></div><div class="wrap"><div class="reveal"><p class="kick"><span class="joint on" aria-hidden="true"></span>Building M0, in the open</p><h2 class="d2" id="lib-title">${title("Follow *the build*.")}</h2><p class="lede">The <a href="${repo}/blob/main/registries/gates.toml">gate register</a> shows ${progress}. The plan covers ${sections} sections and about ${words} words. The examples here grant no authorization to build or operate hardware.</p><div class="cta"><a class="btn go" href="${repo}">${icon("star")}Star on GitHub</a><a class="btn" href="/plan/">Read the plan${icon("right")}</a><a class="btn" href="/search/" data-palette>${icon("search")}Search it</a></div></div><div class="paths">${roles
+<section class="libcta" aria-labelledby="lib-title"><div class="lattice" aria-hidden="true"></div><div class="wrap"><div class="reveal"><p class="kick"><span class="joint on" aria-hidden="true"></span>Open development</p><h2 class="d2" id="lib-title">${title("Follow *the build*.")}</h2><p class="lede">The <a href="${repo}/blob/main/registries/gates.toml">gate register</a> shows ${progress}. Search ${sections} sections and about ${words} words, including <a href="${ref("37.9")}">why hardware needs separate approval</a>.</p><div class="cta"><a class="btn go" href="${repo}">${icon("star")}Star on GitHub</a><a class="btn" href="/plan/">Read the plan${icon("right")}</a><a class="btn" href="/search/" data-palette>${icon("search")}Search it</a></div></div><div class="paths">${roles
   .map(
     ([name, pages, text]) =>
       `<div class="path reveal"><h3>${name}</h3><p>${text}</p><p class="steps">${pages.map(([l, s]) => `<a class="tag" href="${ref(s)}">${l}</a>`).join("")}</p></div>`,

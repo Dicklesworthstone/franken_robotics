@@ -85,19 +85,36 @@ TARGET = re.compile(r"\b(?:target\w*|goals?|budget\w*|aim\w*|plan\w*|proposed|il
 CARD_LABEL = re.compile(r'\[\s*"(256|2 s)"\s*,\s*"([^"]*)"')
 
 
+def check_preview(copy):
+    if re.search(r"preview (?:is|shows|means|proves|confirms|runs) (?:live |trained |model |real )*inference", copy):
+        raise ValueError("preview presented as inference")
+    if "preview" in copy and not re.search(r"preview[^.]*\b(?:paused|loading|without|before|unavailable|off)\b", copy):
+        raise ValueError("preview needs an explicit model limitation")
+
+
+def check_model_guide(kitchen):
+    panel = kitchen.partition('id="wm-panel"')[2].split("</section>", 1)[0]
+    guide = panel.partition('id="model-guide">')[2].split("</p>", 1)[0]
+    copy = " ".join(re.sub(r"<[^>]+>", " ", guide).lower().split())
+    check_preview(copy)
+    for word in ("preview", "webgpu", "prediction", "applied", "baseline"):
+        if word not in copy:
+            raise ValueError(f"kitchen model guide missing {word}")
+
+
 def check_claims(home, body, question):
     """A roadmap or gate pill elsewhere cannot qualify a claim."""
     hero = home.split('<section class="hero"', 1)[1].split("</section>", 1)[0]
-    if not re.search(r'<a\b[^>]*href="/kitchen/"[^>]*>[^<]*kitchen', hero, re.IGNORECASE):
-        raise ValueError("missing kitchen link in hero")
+    cta = hero.partition('<div class="cta">')[2].split("</div>", 1)[0]
+    if not re.match(r'\s*<a\b[^>]*href="/kitchen/"[^>]*>[^<]*kitchen', cta, re.IGNORECASE):
+        raise ValueError("the first hero action must open the kitchen")
     copy = " ".join(re.sub(r"<[^>]+>", " ", hero).lower().split())
-    for word in ("preview", "prediction", "applied", "width", "headroom", "clear floor"):
+    check_preview(copy)
+    for word in ("simulation", "width", "headroom", "clear floor"):
         if word not in copy:
             raise ValueError(f"hero missing {word}")
-    if re.search(r"preview (?:is|shows|means|proves|confirms|runs) (?:live |trained |model |real )*inference", copy):
-        raise ValueError("preview presented as inference")
-    if not re.search(r"preview[^.]*\b(?:paused|loading|without|before|unavailable|off)\b", copy):
-        raise ValueError("preview needs an explicit model limitation")
+    if re.search(r"\b(?:badas|webgpu|applied)\b", copy):
+        raise ValueError("model instructions belong with the kitchen controls")
     if re.search(r'data-n="fits">\s*0\s*<', hero):
         raise ValueError("uninitialized fit count")
     for sentence in re.split(r"[.!?]\s+", copy):
@@ -134,6 +151,7 @@ class FirstRun(unittest.TestCase):
     def setUpClass(cls):
         cls.readme = (ROOT / "README.md").read_text()
         cls.home = (ROOT / "web/src/home.ts").read_text()
+        cls.kitchen = (ROOT / "web/src/kitchen/page.ts").read_text()
         cls.body = (ROOT / "web/src/chapters/body.ts").read_text()
         cls.question = (ROOT / "web/src/chapters/question.ts").read_text()
         cls.gates = registry("registries/gates.toml")["gate"]
@@ -205,9 +223,11 @@ class FirstRun(unittest.TestCase):
         self.assertRegex(self.home, r'<section class="libcta".*?\$\{progress\}')
         self.assertNotRegex(self.home, r"\b\d+ gates? passed\b")
         check_claims(self.home, self.body, self.question)
+        check_model_guide(self.kitchen)
         check_world_model(self.prose, self.gates)
         if site := os.getenv("FROB_STUDIO_SITE"):
             check_home((Path(site) / "index.html").read_text(), passed)
+            check_model_guide((Path(site) / "kitchen/index.html").read_text())
             print(f"rendered home={site} gates passed={passed}")
         print(
             f"rows={len(rows)} kills={kills} controlled={len(rows) - kills - missing}/{len(rows) - kills} "
@@ -229,6 +249,8 @@ class FirstRun(unittest.TestCase):
             ("workflow", insert("It designs the bodies and generates controllers.")),
             ("delivery", insert("The studio delivers a build packet.")),
             ("inference", insert("The camera preview proves live inference.")),
+            ("instructions", insert("Look for a WebGPU prediction.")),
+            ("secondary link", self.home.replace('<div class="cta">', '<div class="cta"><a href="#lab">Lab</a>', 1)),
             ("batch", relabel("256", "robots per batch")),
             ("latency", relabel("2 s", "design check")),
             ("link", self.home.replace('href="/kitchen/"', 'href="#lab"')),
@@ -242,6 +264,17 @@ class FirstRun(unittest.TestCase):
             check_claims(self.home, self.body, self.question + '\n"256 bodies on one GPU."')
         with self.assertRaises(ValueError):
             check_world_model(self.prose.replace("GATE-WM-03", "GATE-WM-99"), self.gates)
+
+    def test_preview_is_distinct_from_applied_control(self):
+        for plant in (
+            self.kitchen.replace('id="model-guide"', 'id="elsewhere"'),
+            self.kitchen.replace('id="model-guide">', 'id="model-guide">The preview proves live inference. '),
+            self.kitchen.replace("Applied", "Received"),
+            self.kitchen.replace("paused", "running"),
+        ):
+            self.assertNotEqual(plant, self.kitchen)
+            with self.assertRaises(ValueError):
+                check_model_guide(plant)
 
     def test_future_status(self):
         future = {

@@ -588,7 +588,7 @@ export function kitchenPage(o: { appScript: string; asset: (name: string) => str
     .wm-stat-box span { color: var(--dim); display: block; font-size: 9.5px; }
     .wm-stat-box b { color: var(--ink); font-weight: 680; font-size: 13px; margin-top: 2px; display: block; }
     #wm-mode-detail { margin: 7px 0 0; color: var(--mint); font: 10.5px/1.4 var(--mono); }
-    #checkpoint-status { margin: 0 0 8px; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+    #checkpoint-status, #model-guide { margin: 0 0 8px; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
     .checkpoint-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
     .checkpoint-actions:not(:has(button:not([hidden]))) { display: none; }
     .checkpoint-actions button { padding: 0 11px; font: 600 11px var(--mono); }
@@ -1087,6 +1087,7 @@ export function kitchenPage(o: { appScript: string; asset: (name: string) => str
           <span class="flow-tag" id="wm-ring-fill">Clip 0/16</span>
         </div>
         <p id="checkpoint-status" role="status">Starting the simulation. On phones the 4.11 GB model stays paused until you choose to load it.</p>
+        <p id="model-guide">The camera preview works while BADAS is paused. After a WebGPU prediction, <strong>Applied</strong> shows which frame the controller used. <strong>Baseline</strong> means it used none.</p>
         <div class="checkpoint-actions">
           <button type="button" id="checkpoint-retry" hidden>Retry model loading</button>
           <button type="button" id="checkpoint-continue" hidden>Continue without BADAS</button>

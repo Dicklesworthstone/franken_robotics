@@ -353,8 +353,8 @@ impl ProtectedChunk {
                 mat[row_i][blk_idx] = 1;
             } else {
                 let p = blk_idx - k;
-                for col_j in 0..k {
-                    mat[row_i][col_j] = cauchy_entry(col_j, p, k);
+                for (col_j, cell) in mat[row_i].iter_mut().enumerate().take(k) {
+                    *cell = cauchy_entry(col_j, p, k);
                 }
             }
         }

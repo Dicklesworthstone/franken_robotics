@@ -14,6 +14,9 @@
 //!
 //! Determinism class D0; prints nothing (rule L-7); zero `unsafe` code; zero `serde`.
 
+// Functions return frob-core's public `Refusal` envelope (248 bytes) unboxed, matching frob-core's other modules.
+#![allow(clippy::result_large_err)]
+
 use std::collections::BTreeMap;
 use std::fmt;
 

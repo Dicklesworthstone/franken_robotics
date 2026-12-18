@@ -14,9 +14,9 @@ fn exact_bayes_voi_matches_closed_form_two_state_probe() {
     //   bucket 0 (low_mu, p=0.5): choose safe (+2) -> 0.5 * 2 = 1.0
     //   bucket 1 (high_mu, p=0.5): choose fast (+10) -> 0.5 * 10 = 5.0
     //   posterior EV = 6.0 => exact VOI = 6.0 - 2.0 = 4.0!
-    let prior = vec![0.5, 0.5];
-    let utilities = vec![vec![-10.0, 10.0], vec![2.0, 2.0]];
-    let probes = vec![
+    let prior = [0.5, 0.5];
+    let utilities = [vec![-10.0, 10.0], vec![2.0, 2.0]];
+    let probes = [
         ProbeCandidate {
             probe_id: "measure_real_mu".to_owned(),
             command: "frob ground identify --surface tile".to_owned(),
@@ -44,9 +44,9 @@ fn exact_bayes_voi_matches_closed_form_two_state_probe() {
 #[test]
 fn particle_budget_overflow_triggers_minimax_regret_fallback() {
     // 300 particles > default cap 256 -> deterministic fallback!
-    let prior = vec![1.0; 300];
-    let utilities = vec![vec![1.0; 300], vec![-1.0; 300]];
-    let probes = vec![ProbeCandidate {
+    let prior = [1.0; 300];
+    let utilities = [vec![1.0; 300], vec![-1.0; 300]];
+    let probes = [ProbeCandidate {
         probe_id: "p1".to_owned(),
         command: "frob doctor".to_owned(),
         cost_s: 1.0,

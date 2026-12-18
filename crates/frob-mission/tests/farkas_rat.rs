@@ -52,8 +52,8 @@ fn exact_farkas_refutes_under_torqued_cart_synthesizes_feasible_cart_and_rejects
     // Under-torqued motor variant capped at 0.9 N*m:
     //   x <= 9/10   (motor torque cap)
     //  -x <= -12/10 (minimum climb torque >= 1.2 N*m)
-    let a = vec![Ratio::from_int(1), Ratio::from_int(-1)];
-    let b_infeas = vec![
+    let a = [Ratio::from_int(1), Ratio::from_int(-1)];
+    let b_infeas = [
         Ratio::new(9, 10).expect("9/10"),
         Ratio::new(-12, 10).expect("-12/10"),
     ];
@@ -78,7 +78,7 @@ fn exact_farkas_refutes_under_torqued_cart_synthesizes_feasible_cart_and_rejects
     );
 
     // Feasible Threshold Cart variant: motor cap 1.5 N*m >= 1.2 N*m climb requirement
-    let b_feas = vec![
+    let b_feas = [
         Ratio::new(15, 10).expect("15/10"),
         Ratio::new(-12, 10).expect("-12/10"),
     ];

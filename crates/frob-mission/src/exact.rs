@@ -293,15 +293,15 @@ pub fn verify_exact_farkas_witness(
     if dual_y.iter().any(|y| y.numer() < 0) {
         return None;
     }
-    for col in 0..n {
-        let mut sum = Ratio::from_int(0);
-        for row in 0..m {
-            let prod = rat_mul(dual_y[row], a_rows[row][col])?;
-            sum = rat_add(sum, prod)?;
+    let mut col_sums = vec![Ratio::from_int(0); n];
+    for (&y, a_row) in dual_y.iter().zip(a_rows) {
+        for (sum, &a_rc) in col_sums.iter_mut().zip(a_row) {
+            let prod = rat_mul(y, a_rc)?;
+            *sum = rat_add(*sum, prod)?;
         }
-        if sum.numer() != 0 {
-            return None;
-        }
+    }
+    if col_sums.iter().any(|s| s.numer() != 0) {
+        return None;
     }
     let mut yb = Ratio::from_int(0);
     for row in 0..m {

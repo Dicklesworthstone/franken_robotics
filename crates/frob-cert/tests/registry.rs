@@ -40,10 +40,10 @@ fn collect_files_with_ext(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) {
         let path = entry.path();
         if path.is_dir() {
             collect_files_with_ext(&path, exts, out);
-        } else if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
-            if exts.contains(&ext) {
-                out.push(path);
-            }
+        } else if let Some(ext) = path.extension().and_then(|s| s.to_str())
+            && exts.contains(&ext)
+        {
+            out.push(path);
         }
     }
 }

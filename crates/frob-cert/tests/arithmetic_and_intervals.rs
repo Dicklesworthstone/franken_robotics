@@ -126,7 +126,7 @@ impl RefInt {
         out
     }
 
-    fn to_decimal(&self) -> String {
+    fn to_decimal(self) -> String {
         if self.len == 0 {
             return "0".to_string();
         }

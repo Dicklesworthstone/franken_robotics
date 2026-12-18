@@ -1,4 +1,6 @@
 #![deny(unsafe_code)]
+// Trait and gate methods return frob-core's public `Refusal` envelope (248 bytes) unboxed.
+#![allow(clippy::result_large_err)]
 
 //! Frozen M1 cross-track Layer-0 traits, Galois safety typestates, and versioned
 //! schema contracts (`RCB-070`, enabling 5-way zero-contention parallel M1 tracks

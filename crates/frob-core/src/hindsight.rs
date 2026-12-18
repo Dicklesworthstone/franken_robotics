@@ -115,9 +115,7 @@ impl<T: Copy, const N: usize> HindsightRing<T, N> {
 
     /// Clear all retained entries while preserving `total_pushed` monotonicity.
     pub fn clear(&mut self) {
-        for slot in &mut self.slots {
-            *slot = None;
-        }
+        self.slots.fill(None);
         self.head = 0;
         self.len = 0;
     }

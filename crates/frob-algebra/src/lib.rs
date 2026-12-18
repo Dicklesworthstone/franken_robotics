@@ -1,0 +1,17 @@
+//! Finite-group representation theory ($C_2$, $D_2$, $D_n$), Reynolds isotypic projection,
+//! runtime equivariance defect detection, and exact dense linear fallback (`RCB-07B`, Lever M5).
+
+#![forbid(unsafe_code)]
+
+pub mod dense;
+pub mod group;
+pub mod isotypic_block;
+pub mod reynolds;
+
+pub use dense::{AlgebraError, DenseMatrix, solve_dense};
+pub use group::{FiniteGroup, GroupAction, SignedPermOp};
+pub use isotypic_block::{IsotypicBlockSolve, solve_isotypic_or_bypass};
+pub use reynolds::{
+    DEFAULT_SYMMETRY_TOL, IsotypicProjector, ReynoldsMode, equivariance_defect,
+    reynolds_projectors,
+};

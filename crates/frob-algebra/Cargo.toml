@@ -1,0 +1,23 @@
+[package]
+name = "frob-algebra"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Finite-group representation theory (C2/D2/Dn), Reynolds isotypic projection, equivariance defect detection, and dense linear fallback (RCB-07B, Lever M5)."
+
+[package.metadata.frob]
+layer = 1
+rank = 2
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+frob-lie = { path = "../frob-lie" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

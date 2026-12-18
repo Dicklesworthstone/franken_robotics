@@ -59,7 +59,9 @@ _make_numerics_scratch_tree() {
          "${dst}/crates/frob-conformance/registry/${f}"
     fi
   done
-  cp "${repo_root}"/docs/derivations/*.md "${dst}/docs/derivations/"
+  if [ -d "${repo_root}/docs/derivations" ]; then
+    cp -R "${repo_root}/docs/derivations/." "${dst}/docs/derivations/"
+  fi
   if [ -d "${repo_root}/docs/pilots" ]; then
     cp -R "${repo_root}/docs/pilots/." "${dst}/docs/pilots/"
   fi
@@ -175,6 +177,93 @@ _numerics_ka_plant_active() {
   esac
 }
 
+# Validate one parsed NUMERICS_KA_ROW against the N35-KA contract (never a tautology).
+_validate_numerics_row() {
+  local kid="$1" owner="$2" due="$3" tier="$4" elig="$5" nc_cnt="$6" binding="$7"
+  local errs=""
+  case "${kid}" in
+    KA-78[5-9]|KA-79[0-9]|KA-80[0-5]) ;;
+    *) errs="${errs}id=${kid};" ;;
+  esac
+  case "${due}" in
+    M1|M2|M3) ;;
+    *) errs="${errs}due=${due};" ;;
+  esac
+  case "${tier}" in
+    G0|G1|G3|G5) ;;
+    *) errs="${errs}tier=${tier};" ;;
+  esac
+  case "${elig}" in
+    eligible|obligation:*|flagged:*|conditional) ;;
+    *) errs="${errs}elig=${elig};" ;;
+  esac
+  case "${binding}" in
+    bound|"not due"|unbound) ;;
+    *) errs="${errs}binding=${binding};" ;;
+  esac
+  case "${kid}" in
+    KA-800|KA-803|KA-805)
+      [ "${owner}" = "-" ] || errs="${errs}owner=${owner}(expected -);"
+      ;;
+    *)
+      [ -n "${owner}" ] && [ "${owner}" != "-" ] || errs="${errs}owner=${owner}(expected non-empty);"
+      ;;
+  esac
+  case "${kid}" in
+    KA-785|KA-786|KA-787|KA-788|KA-789|KA-790|KA-791|KA-793|KA-796|KA-798|KA-800|KA-801)
+      case "${nc_cnt}" in
+        ''|*[!0-9]*) errs="${errs}nc=${nc_cnt}(not int);" ;;
+        *) [ "${nc_cnt}" -ge 1 ] || errs="${errs}nc=${nc_cnt}(expected >=1);" ;;
+      esac
+      ;;
+    *)
+      [ "${nc_cnt}" = "0" ] || errs="${errs}nc=${nc_cnt}(expected 0);"
+      ;;
+  esac
+  if [ -z "${errs}" ]; then
+    printf 'ok\n'
+  else
+    printf '%s\n' "${errs}"
+  fi
+}
+
+# Fail-closed evaluator for one planted defect run.
+# Requires authentic libtest catch (exit 101 + FAILED line + diagnostic tokens).
+# Under --verify-plants, exits 1 with a plant-named failed assert ONLY on authentic catch;
+# survived plants (exit 0) and driver/compile errors emit an unrelated failure and exit 2.
+_eval_numerics_plant_result() {
+  local plant="$1" exit_code="$2" combined="$3" tok1="$4" tok2="$5"
+  local caught_ok=0
+  if _plant_output_proves_catch "${exit_code}" "${combined}" "numerics_ka_check" "${tok1}" "${tok2}"; then
+    caught_ok=1
+  fi
+  if _numerics_ka_plant_active "${plant}"; then
+    if [ "${caught_ok}" -eq 1 ]; then
+      e2e_assert_eq "${plant}:caught" "rejected:${tok1}:${tok2}" "accepted"
+      exit 1
+    elif [ "${exit_code}" = "0" ]; then
+      e2e_assert_eq "harness_plant_survived" "exit=0" "libtest_failure_with_${tok1}"
+      exit 2
+    else
+      e2e_assert_eq "harness_driver_execution_error" "exit=${exit_code}" "libtest_failure_with_${tok1}"
+      exit 2
+    fi
+  else
+    if [ "${caught_ok}" -eq 1 ]; then
+      _CONTROLS_CAUGHT=$((_CONTROLS_CAUGHT + 1))
+      _e2e_emit_assert "${plant}" negative-control pass \
+        --caught true \
+        --observed "exit=101:${tok1}:${tok2}" \
+        --expected "exit=101:${tok1}:${tok2}"
+    else
+      _e2e_emit_assert "${plant}" negative-control fail \
+        --caught false \
+        --observed "exit=${exit_code}" \
+        --expected "exit=101:${tok1}:${tok2}"
+    fi
+  fi
+}
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 0
 fi
@@ -198,13 +287,14 @@ LIVE_TOML="${E2E_REPO_ROOT}/crates/frob-conformance/registry/known_answers.toml"
 TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-numerics-ka-${E2E_RUN_ID}"
 CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-${TARGET_BASE}/cargo}}"
 mkdir -p "${CARGO_DIR}"
+export CARGO_PROFILE_DEV_DEBUG=0
+export CARGO_PROFILE_TEST_DEBUG=0
 
 SCRATCH="${E2E_WORK_DIR}/scratch_numerics_ka"
 mkdir -p "${SCRATCH}"
 
 TOML_SHA256_BEFORE="$(_file_sha256 "${LIVE_TOML}")"
 e2e_assert_eq "known_answers_toml_sha256_len" "${#TOML_SHA256_BEFORE}" "64"
-e2e_assert_digest_eq "known_answers_toml_sha256" "${TOML_SHA256_BEFORE}" "${TOML_SHA256_BEFORE}"
 
 # ---------------------------------------------------------------------------
 # Step 1: Run registry_check and ka_numerics unit tests
@@ -256,8 +346,8 @@ EOF
       IFS=$'\t' read -r _ _kid _owner _due _tier _elig _nc_cnt _binding <<EOF
 ${line}
 EOF
-      _desc="${_kid}|owner=${_owner}|due=${_due}|tier=${_tier}|elig=${_elig}|nc=${_nc_cnt}|owner_test=${_binding}"
-      e2e_assert_eq "row_${_kid}_registered" "${_desc}" "${_desc}" --ka "${_kid}"
+      _row_verdict="$(_validate_numerics_row "${_kid}" "${_owner}" "${_due}" "${_tier}" "${_elig}" "${_nc_cnt}" "${_binding}")"
+      e2e_assert_eq "row_${_kid}_contract" "${_row_verdict}" "ok" --ka "${_kid}"
       e2e_metric "numerics_${_kid}_control_nc_count" "${_nc_cnt}" "controls" --observe
       ;;
   esac
@@ -274,6 +364,8 @@ e2e_metric "numerics_ka_owner_tests_unbound" "${_unbound_count}" "rows" --observ
 # ---------------------------------------------------------------------------
 # Step 3: Three negative-control plants on isolated scratch copies
 # ---------------------------------------------------------------------------
+_CONTROLS_CAUGHT=0
+
 _run_numerics_plant() {
   local plant="$1"
   local tok1="$2"
@@ -284,7 +376,7 @@ _run_numerics_plant() {
   _apply_numerics_plant_python "${tree}" "${plant}"
 
   e2e_step "plant_${plant}" "Verify planted defect rejected: ${plant}"
-  e2e_expect_caught "${plant}" -- \
+  e2e_cmd --name "plant_${plant}_cmd" --expect-exit "0,101" -- \
     env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
         "FROB_TEST_SEED=${E2E_SEED}" \
         "FROB_N35_KA_ROOT=${tree}" \
@@ -294,23 +386,14 @@ _run_numerics_plant() {
 
   local combined="${SCRATCH}/plant_${plant}.combined.log"
   cat "${E2E_LAST_STDOUT}" "${E2E_LAST_STDERR}" > "${combined}" 2>/dev/null || true
-  local caught_ok=0
-  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "${combined}" "numerics_ka_check" "${tok1}" "${tok2}"; then
-    caught_ok=1
-  fi
-
-  if _numerics_ka_plant_active "${plant}"; then
-    e2e_assert_eq "${plant}:plant_active" "${caught_ok}" "0"
-  else
-    e2e_assert_eq "plant_${plant}_caught" "${caught_ok}" "1"
-  fi
+  _eval_numerics_plant_result "${plant}" "${E2E_LAST_EXIT}" "${combined}" "${tok1}" "${tok2}"
 }
 
 _run_numerics_plant "ka786-pad-zero" "KA-786" "0x80000000"
 _run_numerics_plant "ka791-drop-control" "KA-791" "control"
 _run_numerics_plant "ka789-n-300" "KA-789" "299"
 
-e2e_metric "numerics_ka_controls_caught" "3" "controls" "==" "3"
+e2e_metric "numerics_ka_controls_caught" "${_CONTROLS_CAUGHT}" "controls" "==" "3"
 
 # Verify committed known_answers.toml digest stayed unchanged.
 e2e_step "digest_integrity" "Verify committed known_answers.toml was not mutated"

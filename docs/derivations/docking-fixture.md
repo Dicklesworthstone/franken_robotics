@@ -84,6 +84,11 @@ tests = ["known_answers_delivery::docking_grid_count_by_parity (N41-KA)", "known
 id = "KA-913"
 carrier = "N41-24, N41-KA"
 tests = ["known_answers_delivery::every_row_bound (N41-KA)"]
+
+[[row]]
+id = "KA-503"
+carrier = "BD-190, N20b-14"
+tests = ["frob-conformance::registry_ka_sens::sens_arithmetic", "frob-conformance::registry_ka_sens::shared_fixture_links"]
 +++
 
 # North-Star Active-Probing Docking Fixture (`docking-fixture`, KA-023 to KA-026)

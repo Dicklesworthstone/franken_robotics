@@ -16,10 +16,13 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §10 The constructions | 158 | KA-037 to bd042-ka-160 | 0 | 0 |
 | §11 Conventions | 16 | KA-191 to KA-206 | 0 | 4 |
 | §13 Marrow: the algebraic core | 37 | KA-228 to turn-D | 0 | 3 |
+| §14 Skeleton: design language, modules, archetypes, preflight | 37 | KA-261 to KA-991 | 0 | 3 |
 | §15 Sinew: actuators, transmissions, power | 47 | KA-293 to sinew-late-02 | 0 | 6 |
 | §18 Traction: collision, contact, wheels, tracks, terrain | 43 | KA-387 to KA-943 | 2 | 2 |
+| §20 Sensorium: sensors, clocks, observability | 60 | KA-465 to KA-524 | 12 | 4 |
 | §21 Spark: GPU backends and the kernel toolchain | 28 | KA-525 to KA-552 | 3 | 3 |
-| §22 Reflex: estimation, control, gaits, skills, shields | 8 | reflex-lift-linear to reflex-sampled-damper | 0 | 0 |
+| §22 Reflex: estimation, control, gaits, skills, shields | 31 | KA-553 to reflex-sampled-damper | 4 | 2 |
+| §23 Cortex: the gym, learning, family policies, inheritance | 23 | KA-576 to KA-986 | 1 | 4 |
 | §24 Arena: tasks, requirements, fixtures, metrics, qualification | 38 | KA-594 to KA-ARENA-E2 | 11 | 0 |
 | §25 Augur: mission queries and inverse design | 57 | KA-624 to KA-981 | 8 | 1 |
 | §28 Atelier: the studio loop, analyses, comparison, lineage, cascade, decision cores | 27 | KA-680 to KA-706 | 3 | 0 |
@@ -38,13 +41,13 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §46 | 7 | KA-908 to KA-914 | 0 | 0 |
 | §47 | 7 | KA-915 to KA-921 | 0 | 0 |
 | Appendices J and L | 18 | KA-922 to KA-939 | 0 | 0 |
-| **Total** | **705** | KA-001 to KA-981 | **57** | **24** |
+| **Total** | **848** | KA-001 to KA-991 | **74** | **37** |
 
-By tier: G0 200 rows, G1 427, G2 11, G3 19, G4 23, G5 25 (sum 705).
+By tier: G0 202 rows, G1 549, G2 13, G3 30, G4 25, G5 29 (sum 848).
 
-By eligibility: eligible 71, obligation: tolerance 24, obligation: control 608, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 71, obligation: tolerance 37, obligation: control 738, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
 
-Shared-fixture `same_as` links: total 21 (printed 11, registry-only 10).
+Shared-fixture `same_as` links: total 23 (printed 13, registry-only 10).
 
 | Row | Target | Fixture | Class |
 |---|---|---|---|
@@ -52,6 +55,8 @@ Shared-fixture `same_as` links: total 21 (printed 11, registry-only 10).
 | KA-034 | KA-018 | boundary-screen-65536 | registry-only |
 | KA-036 | KA-026 | docking-fixture | registry-only |
 | KA-238 | KA-044 | c03-inertia | printed |
+| KA-486 | KA-113 | binary-probe | printed |
+| KA-503 | KA-104 | docking-fixture | printed |
 | KA-616 | KA-413 | quad-split-grip | printed |
 | KA-627 | KA-101 | four-foot-nonconvexity | printed |
 | KA-632 | KA-154 | energy-exclusion | printed |

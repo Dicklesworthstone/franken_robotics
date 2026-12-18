@@ -3678,7 +3678,7 @@ control = { text = "Count the shared endpoint twice with two closed windows (sup
 derivation = "docs/derivations/convention-observations.md"
 label = "DESIGN"
 due = "M1"
-printed = ""
+printed = "boundary b in (a, b] vs KA-475 [open, close); pending N20a-49"
 slug = ""
 
 [[ka]]
@@ -4308,6 +4308,582 @@ control = { text = "BD-182:plain-strict runs a Plain strict predicate. KILL-MARR
 derivation = "docs/derivations/marrow.md"
 label = "DESIGN"
 due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-261"
+section = "§14.5"
+owner = "GATE-SKEL-07"
+fixture = "skel-ka-261-torso-shell"
+same_as = ""
+case = "Torso box 0.42 x 0.20 x 0.10 m at 2,700 kg/m^3 read as solid vs 2.5 mm shell"
+truth = { kind = "text", value = "Solid 567/25 = 22.68 kg (k_z^2 = 0.018033 m^2); shell 153819/80000 = 1.9227375 kg (k_z^2 = 0.023566 m^2, +31% larger); solid is 11.8x too heavy" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Solid default fill or density rescaled to shell mass while leaving inertia wrong (BD-062, N14a-27)", nc = [] }
+derivation = "docs/derivations/skel-ka-261-torso-shell.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-262"
+section = "§14.5"
+owner = "GATE-SKEL-07"
+fixture = "skel-ka-262-mass-spiral"
+same_as = ""
+case = "Mass spiral applied to fill error (GB-03): kappa = 2943/5000 (0.59), fill error 20.7572625 kg (Round-4 Note #1: set exact rational by N14a-10)"
+truth = { kind = "text", value = "Loop multiplier 1/(1 - kappa) = 5000/2057 (~2.4307, printed 2.4); 20.7572625 kg fill error -> 50.455 kg of robot (printed ~50 kg)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mass-spiral gain kappa taken as 0 (no spiral) fails the mass-budget amplification check (N14a-10)", nc = [] }
+derivation = "docs/derivations/skel-ka-262-mass-spiral.md"
+label = "DESIGN"
+due = "M1"
+printed = "to set"
+slug = ""
+
+[[ka]]
+id = "KA-263"
+section = "§14.5"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-263-thick-shell"
+same_as = ""
+case = "Shell thickness exceeding half the Region's smallest dimension"
+truth = { kind = "text", value = "Refused as a solid written as a shell (FROB-REF-105)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mutant shell-thickness check comparing against the largest dimension instead of smallest dimension fails to raise FROB-REF-105 (BD-055)", nc = [] }
+derivation = "docs/derivations/skel-ka-263-thick-shell.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-264"
+section = "§14.6"
+owner = "GATE-SKEL-06"
+fixture = "skel-ka-264-limb-port-packet"
+same_as = ""
+case = "Limb port packet eliminating joint axis s from articulated inertia I (fixture I = I_6, s = e_1)"
+truth = { kind = "text", value = "I - I*s*(s^T*I*s)^-1*s^T*I = diag(0, 1, 1, 1, 1, 1): symmetric PSD, 27 scalars (21 inertia + 6 bias, 108 bytes f32)" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Port packet typed as positive definite or inverted at the port fails singular-axis elimination (N14a-22, N14a-23)", nc = [] }
+derivation = "docs/derivations/skel-ka-264-limb-port-packet.md"
+label = "DESIGN"
+due = "M1"
+printed = "exact for fixture; round-off on random limbs, to set"
+slug = ""
+
+[[ka]]
+id = "KA-265"
+section = "§14.10"
+owner = "GATE-SKEL-06"
+fixture = "raised-threshold"
+same_as = ""
+case = "Raised threshold: wheel radii r = 0.060 m and 0.075 m at lip h = 0.012 m"
+truth = { kind = "text", value = "Lever arm sqrt(2rh - h^2) = 36.0 mm and 40.693980 mm (40.7 mm); push/load ratio = 0.750 and 0.645936 (0.646)" }
+tolerance = { kind = "rel", value = "1e-9" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Wheel edit judged by only one of its two effects (CX-134; BD-245, BD-109)", nc = [] }
+derivation = "docs/derivations/raised-threshold.md"
+label = "DESIGN"
+due = "M1"
+printed = "to set"
+slug = ""
+
+[[ka]]
+id = "KA-266"
+section = "§14.10"
+owner = "GATE-SKEL-06"
+fixture = "skel-ka-266-ackermann-closure"
+same_as = ""
+case = "Ackermann base with wheelbase L and steer angle delta"
+truth = { kind = "text", value = "Turning radius L/tan(delta); growth vector (2, 3, 4)" }
+tolerance = { kind = "rel", value = "1e-9" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Steering linkage with tie rod on wrong arm breaks cot(delta_o) - cot(delta_i) = w/L (N14b-03, BD-246, BD-106)", nc = [] }
+derivation = "docs/derivations/skel-ka-266-ackermann-closure.md"
+label = "DESIGN"
+due = "M3"
+printed = "to set"
+slug = ""
+
+[[ka]]
+id = "KA-267"
+section = "§14.10"
+owner = "GATE-SKEL-06"
+fixture = "skel-ka-267-diff-drive-chord"
+same_as = ""
+case = "Differential drive over one step delta = omega*dt (sinc chord + GB-05 sideways cost at half-track 0.20 m)"
+truth = { kind = "text", value = "dp = v*dt*sinc(delta/2)*(cos(theta+delta/2), sin(theta+delta/2)); half-turn (0, 2/pi); growth vector (2, 3); sideways cost 0.178512 m and 0.553669 m" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "fs-mbd::planar_drive used as oracle near straight-line motion (INT-FSIM-05; BD-109, BD-033)", nc = [] }
+derivation = "docs/derivations/skel-ka-267-diff-drive-chord.md"
+label = "DESIGN"
+due = "M1"
+printed = "to set"
+slug = ""
+
+[[ka]]
+id = "KA-268"
+section = "§14.10"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-268-mecanum-parallel-rollers"
+same_as = ""
+case = "Mecanum base with all four roller axes parallel"
+truth = { kind = "text", value = "Twist-to-wheel map rank 2 instead of 3; growth vector (2, 3) != (3); stage 4 refuses FROB-REF-118 while curvature test passes" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Curvature test used in place of rank/growth-vector wheel-layout test fails to refuse FROB-REF-118 (BD-106, BD-110, BD-245)", nc = [] }
+derivation = "docs/derivations/skel-ka-268-mecanum-parallel-rollers.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-269"
+section = "§14.10"
+owner = "GATE-SKEL-06"
+fixture = "balancer-2w-pole"
+same_as = ""
+case = "balancer-2w two-wheeled inverted pendulum open-loop unstable pole (m_b=10 kg, l=0.30 m, I_b=0.20, m_w=2 kg, I_w=0.01, r=0.10 m)"
+truth = { kind = "text", value = "p = sqrt(m_b*g*l / (I_b + m_b*l^2 - (m_b*l)^2/M_e)) = 8.49628 s^-1 (M_e = m_b + m_w + I_w/r^2); free response cosh(p*t) = 2.826 at 0.2 s" }
+tolerance = { kind = "rel", value = "1e-9" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Gravity reversed (hanging pendulum has no real positive pole) or wheel inertia I_w/r^2 dropped giving 9.1698 s^-1 (N14b-03, N38b-47, BD-246)", nc = [] }
+derivation = "docs/derivations/balancer-2w-pole.md"
+label = "DESIGN"
+due = "M3"
+printed = "to set"
+slug = ""
+
+[[ka]]
+id = "KA-270"
+section = "§14.10"
+owner = "GATE-MARROW-03"
+fixture = "skel-ka-270-archetype-symmetries"
+same_as = ""
+case = "Gamma_mech as built for the 18 archetypes before sensor mount (snake-crawler element OPEN/blocked pending N14bp1-01 decision)"
+truth = { kind = "text", value = "C2xC2 (5), D6/C6, D8/C2, C2 (6), D3, D4, C2x(C3/D3), trivial, snake-crawler printed C2 reversal (blocked until N14bp1-01 resolved)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The 24 planted asymmetries of GATE-MARROW-03 must remove the expected symmetry generators (BD-102, N14a-11, BD-109, N14b-02..04, N14bp1-01, BD-246, N13-22)", nc = [] }
+derivation = "docs/derivations/skel-ka-270-archetype-symmetries.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-271"
+section = "§14.11"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-271-two-finger-bus"
+same_as = ""
+case = "Two fingers on a 1-unit current bus each needing 1 unit at different ticks"
+truth = { kind = "text", value = "Schedule is feasible; additive peak rule concludes 2 units and falsely excludes it" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Exclusion from additive peak-only bus contracts fails feasibility verdict (BD-060, BD-077)", nc = [] }
+derivation = "docs/derivations/skel-ka-271-two-finger-bus.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-272"
+section = "§14.11"
+owner = "GATE-SKEL-02"
+fixture = "skel-ka-272-mirror-swap-reuse"
+same_as = ""
+case = "Mirror swap of a leg module (leaf-local substitution)"
+truth = { kind = "text", value = "Every sibling compiled product is reused and bit-identical to full recompile" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host"]
+control = { text = "Over-wide invalidation rule or reversed port sign accepted without refusal (BD-077, N14a-30)", nc = [] }
+derivation = "docs/derivations/skel-ka-272-mirror-swap-reuse.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-273"
+section = "§14.11"
+owner = "GATE-SKEL-02"
+fixture = "skel-ka-273-shared-bus-invalidation"
+same_as = ""
+case = "Edit of shared electrical bus (global substitution)"
+truth = { kind = "text", value = "Every electrical and thermal product is invalidated" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Over-narrow invalidation rule misses downstream electrical or thermal products (BD-077, N14a-30)", nc = [] }
+derivation = "docs/derivations/skel-ka-273-shared-bus-invalidation.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-274"
+section = "§14.13"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-274-beacon-alias"
+same_as = ""
+case = "Two range beacons at (-1, 0) and (1, 0), robots at (0, 1) and (0, -1); third beacon at (0, 2)"
+truth = { kind = "text", value = "Both read sqrt(2) with local info matrix I_2 (aliased despite local observability); third beacon reads 1 and 3 separating worlds when range error < 1" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Local observability test mistaken for global non-aliasing misses the (-1,0)/(1,0) mirror alias (BD-244)", nc = [] }
+derivation = "docs/derivations/skel-ka-274-beacon-alias.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-275"
+section = "§14.13"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-275-alias-tv-bound"
+same_as = ""
+case = "Stage 8 success-probability upper bound for two equally likely aliased worlds with noisy sensors"
+truth = { kind = "text", value = "No policy exceeds (1 + TV)/2 where TV is total variation between transcript distributions" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Returned alias witness defeated by a hand-built policy in both worlds trips KILL-SKEL-ALIAS (BD-244)", nc = [] }
+derivation = "docs/derivations/skel-ka-275-alias-tv-bound.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-276"
+section = "§14.13"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-276-lidar-symmetry-breaker"
+same_as = ""
+case = "Forward lidar mounted on quad-mammal with assert_obs: C2xC2"
+truth = { kind = "text", value = "Refused (FROB-REF-109) naming the forward lidar mount as symmetry breaker" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Trusted symmetry declaration skipping observation-group computation fails to raise FROB-REF-109 (N14a-11)", nc = [] }
+derivation = "docs/derivations/skel-ka-276-lidar-symmetry-breaker.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-277"
+section = "§14.14"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-277-reject-inertia-triangle"
+same_as = ""
+case = "Rejection fixture, rigid link: principal moments violating triangle inequalities"
+truth = { kind = "text", value = "Refused at stage 2 (FROB-REF-104)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Broken stage-2 inertia check admitting triangle-inequality violation fails to raise FROB-REF-104 (N14a-13, BD-100, N14b-18)", nc = [] }
+derivation = "docs/derivations/skel-ka-277-reject-inertia-triangle.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-278"
+section = "§14.14"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-278-reject-joint-units"
+same_as = ""
+case = "Rejection fixture, joint: prismatic travel in millimetres read as radians"
+truth = { kind = "text", value = "Refused at stage 1 (FROB-REF-102)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Broken stage-1 dimension check admitting mm/rad unit mismatch fails to raise FROB-REF-102 (N14a-08, N14a-04, N14b-18)", nc = [] }
+derivation = "docs/derivations/skel-ka-278-reject-joint-units.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-279"
+section = "§14.14"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-279-reject-free-energy-gear"
+same_as = ""
+case = "Rejection fixture, transmission: reverse drive producing free electrical energy"
+truth = { kind = "text", value = "Refused by card check (FROB-REF-130)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Broken transmission passivity check admitting efficiency > 1 fails to raise FROB-REF-130 (BD-074, BD-069, N14b-18)", nc = [] }
+derivation = "docs/derivations/skel-ka-279-reject-free-energy-gear.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-280"
+section = "§14.14"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-280-reject-flat-stall-torque"
+same_as = ""
+case = "Rejection fixture, actuator: stall torque available indefinitely at high speed"
+truth = { kind = "text", value = "Refused at stage 6 (FROB-REF-131)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Broken stage-6 actuator envelope check admitting flat stall torque at high speed fails to raise FROB-REF-131 (BD-103, N14b-18)", nc = [] }
+derivation = "docs/derivations/skel-ka-280-reject-flat-stall-torque.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-281"
+section = "§14.14"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-281-reject-wheel-collision"
+same_as = ""
+case = "Rejection fixture, drive wheel: changed wheel intersecting body at nominal mount pose"
+truth = { kind = "text", value = "Refused at stage 3 (FROB-REF-123)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Broken stage-3 clearance check admitting body-wheel intersection fails to raise FROB-REF-123 (BD-104, N14b-18)", nc = [] }
+derivation = "docs/derivations/skel-ka-281-reject-wheel-collision.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-282"
+section = "§14.14"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-282-reject-zero-scrub-track"
+same_as = ""
+case = "Rejection fixture, track: pivot turn at zero scrub work on frictional floor"
+truth = { kind = "text", value = "Caught by belt-law scrub work mu*W*L*dpsi/4 (zero yaw rate under exact lateral no-slip)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["strict"]
+control = { text = "Track model permitting zero-scrub pivot turning on a frictional floor fails the belt-law check (BD-245, N14a-33)", nc = [] }
+derivation = "docs/derivations/skel-ka-282-reject-zero-scrub-track.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-283"
+section = "§14.14"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-283-reject-point-foot-torsion"
+same_as = ""
+case = "Rejection fixture, foot: point foot silently acquiring torsional support above contact radius"
+truth = { kind = "text", value = "Refused at stage 1 (FROB-REF-121)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Broken stage-1 foot contact check admitting torsional radius above contact radius fails to raise FROB-REF-121 (N14a-05, N14b-18)", nc = [] }
+derivation = "docs/derivations/skel-ka-283-reject-point-foot-torsion.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-284"
+section = "§14.14"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-284-reject-sensor-frame"
+same_as = ""
+case = "Rejection fixture, sensor: measurements with no timestamp or unknown frame"
+truth = { kind = "text", value = "Refused at stage 1 (FROB-REF-126)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Broken stage-1 sensor check admitting missing timestamp or unknown frame fails to raise FROB-REF-126 (BD-055, N14a-08, N14b-18)", nc = [] }
+derivation = "docs/derivations/skel-ka-284-reject-sensor-frame.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-285"
+section = "§14.14"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-285-reject-empty-battery"
+same_as = ""
+case = "Rejection fixture, power source: empty battery continuing to supply commanded power"
+truth = { kind = "text", value = "Run-time refusal (FROB-REF-135)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "strict", "referee"]
+control = { text = "Broken power-source exhaustion check continuing power output past zero SoC fails to raise FROB-REF-135 (N15b-03, N15b-30, BD-075, N14b-18)", nc = [] }
+derivation = "docs/derivations/skel-ka-285-reject-empty-battery.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-286"
+section = "§14.14"
+owner = "GATE-SKEL-02"
+fixture = "skel-ka-286-reject-stale-payload-inertia"
+same_as = ""
+case = "Rejection fixture, passive part: payload swap leaving compiled assembly inertia unchanged"
+truth = { kind = "text", value = "Caught by INV-SKEL-06 (invalidation set covers every product differing after full recompile)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Incremental compiler missing passive-part payload dependency leaves stale assembly inertia (BD-063, N14a-17)", nc = [] }
+derivation = "docs/derivations/skel-ka-286-reject-stale-payload-inertia.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-287"
+section = "§14.15"
+owner = "GATE-SKEL-02"
+fixture = "skel-ka-287-incremental-equals-full"
+same_as = ""
+case = "Incremental compilation after an edit vs full compilation on 10^4 random designs and edits (INV-SKEL-02)"
+truth = { kind = "text", value = "Bit-for-bit identical to full compilation across all 10^4 random designs and edits" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host"]
+control = { text = "BD-063 registers three planted incremental-invalidation defects that diverge from full recompile (BD-063, N14bp2-01)", nc = [] }
+derivation = "docs/derivations/skel-ka-287-incremental-equals-full.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-288"
+section = "§14.15"
+owner = "GATE-SKEL-05"
+fixture = "skel-ka-288-json-sexpr-canonical"
+same_as = ""
+case = "JSON and S-expression views of a design on 10^4 random designs and 18 archetypes (INV-SKEL-04, PO-SKEL-01)"
+truth = { kind = "text", value = "Identical DesignId; round-trip identity on canonical forms; idempotent canonicalization" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host"]
+control = { text = "BD-057 registers planted canonicalization and round-trip defects breaking DesignId equality (KILL-SKEL-SEXPR; BD-057, N14a-28)", nc = [] }
+derivation = "docs/derivations/skel-ka-288-json-sexpr-canonical.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-289"
+section = "§14.15"
+owner = "GATE-SKEL-02"
+fixture = "skel-ka-289-influence-record"
+same_as = ""
+case = "Influence record of a compiled product on 10^4 random edits (PO-SKEL-03, INV-SKEL-06)"
+truth = { kind = "text", value = "Mutating fields outside influence record leaves product bit-identical; invalidation covers every differing product" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host"]
+control = { text = "Reused product differing from its recompiled value trips KILL-SKEL-SUBST (BD-063, BD-077, N14bp2-01)", nc = [] }
+derivation = "docs/derivations/skel-ka-289-influence-record.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-290"
+section = "§14.15"
+owner = "GATE-SKEL-01"
+fixture = "skel-ka-290-import-fk-parity"
+same_as = ""
+case = "Import of each reference robot over 10^4 configurations (GATE-SKEL-01)"
+truth = { kind = "text", value = "FK parity within 1e-9 m and 1e-9 rad over 10^4 configurations; loss report lists every dropped field" }
+tolerance = { kind = "abs", value = "1e-9" }
+tier = "G2"
+sites = ["host"]
+control = { text = "BD-066 registers planted importer defects: half-sizes read as full sizes, armature silently dropped, wrong Euler sequence (BD-066, N14a-31)", nc = [] }
+derivation = "docs/derivations/skel-ka-290-import-fk-parity.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-291"
+section = "§14.15"
+owner = "GATE-SKEL-04"
+fixture = "skel-ka-291-preflight-100-defects"
+same_as = ""
+case = "100 seeded defects (stages 1-6) + 40 planted cases (stages 7-8) + 18 archetypes + 10^3 valid designs (GATE-SKEL-04)"
+truth = { kind = "text", value = "100/100 refused (>=95 by owning stage/code); 0 refusals on valid designs; >=36/40 stage 7-8 decided right, 0 wrong" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The 100 seeded preflight defects and 40 stage 7-8 cases are the registered negative controls (BD-110, BD-244, N14b-18, N14a-08)", nc = [] }
+derivation = "docs/derivations/skel-ka-291-preflight-100-defects.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-292"
+section = "§14.15"
+owner = "GATE-SKEL-08"
+fixture = "skel-ka-292-design-patches"
+same_as = ""
+case = "Design patches: stale parent (100 trials), repeated idempotency key, schema migration replayability (GATE-SKEL-08)"
+truth = { kind = "text", value = "100/100 stale-parent refusals (FROB-REF-112); repeated key returns same DesignId; migration keeps FK/mass bit-identical and runs replayable" }
+tolerance = { kind = "exact" }
+tier = "G4"
+sites = ["host"]
+control = { text = "BD-059/N14a-18/N29ax-01 register non-atomic key binding, non-CAS head move, binary64 migration rewrite, and name-based re-execution (BD-059, N14a-18, N29ax-01, N14a-29)", nc = [] }
+derivation = "docs/derivations/skel-ka-292-design-patches.md"
+label = "DESIGN"
+due = "M1"
 printed = ""
 slug = ""
 
@@ -5824,6 +6400,1086 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-465"
+section = "§20.20"
+owner = "GATE-SENS-01"
+fixture = "sens-depth-analytic"
+same_as = ""
+case = "Depth camera against analytic scenes"
+truth = { kind = "text", value = "Reported range equals the analytic ray distance" }
+tolerance = { kind = "abs", value = "0.001" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Ray distance swapped for optical depth", nc = [] }
+derivation = "docs/derivations/sens-depth-analytic.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-466"
+section = "§20.5, §20.20"
+owner = "GATE-SENS-01"
+fixture = "sens-imu-rest"
+same_as = ""
+case = "IMU at rest"
+truth = { kind = "text", value = "f = R_WS^T*(a_P - g) reads (0, 0, +g) with zero rate; gravity enters exactly once for prescribed and for floating bases" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Gravity applied twice", nc = [] }
+derivation = "docs/derivations/sens-imu-rest.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-467"
+section = "§20.5, §20.20"
+owner = "GATE-SENS-01"
+fixture = "sens-imu-free-fall"
+same_as = ""
+case = "IMU in free fall without rotation"
+truth = { kind = "text", value = "Specific force zero" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Gravity applied twice", nc = [] }
+derivation = "docs/derivations/sens-imu-free-fall.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-468"
+section = "§20.5, §20.20"
+owner = "GATE-SENS-01"
+fixture = "sens-imu-spinning-lever"
+same_as = ""
+case = "IMU in free fall spinning at 5 rad/s with a 0.10 m perpendicular mount offset"
+truth = { kind = "text", value = "a_P = a_O + alpha x r + omega x (omega x r) gives 5^2 * 0.10 = 2.5 m/s^2 toward the axis" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Gravity applied twice (the one control stated for the three IMU cases); second control (set: BD-099): the lever-arm term omitted, which passes KA-466 and KA-467 and fails KA-468", nc = [] }
+derivation = "docs/derivations/sens-imu-spinning-lever.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-469"
+section = "§20.20"
+owner = "GATE-SENS-01"
+fixture = "sens-imu-turntable"
+same_as = ""
+case = "IMU on a turntable"
+truth = { kind = "text", value = "Reads the table rate" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/sens-imu-turntable.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-470"
+section = "§20.20"
+owner = "GATE-SENS-01"
+fixture = "sens-lidar-pattern"
+same_as = ""
+case = "Lidar pattern"
+truth = { kind = "text", value = "Beam geometry and per-beam instants match the pattern definition" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/sens-lidar-pattern.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-471"
+section = "§20.4.6, §20.20"
+owner = "GATE-SENS-04"
+fixture = "sens-schedule-400-30"
+same_as = ""
+case = "Physics at 400 Hz and a policy at 30 Hz under hold"
+truth = { kind = "text", value = "h = 1/400 s, T = 1/30 s, Q = 1,200; a step is 3 quanta and a policy period 40; nominal decisions at 0, 40, 80, 120 quanta are realized at boundaries 0, 14, 27, 40 (42, 81, 120 quanta) with lateness 0, 2, 1, 0 quanta (0, 1.67, 0.83, 0 ms); decision intervals 14, 13, 13 steps repeating every 0.1 s; exactly 600 decisions in 20 s" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Every-thirteenth-step scheduling gives 616 decisions on the same half-open window (400/13 = 30.77 Hz)", nc = [] }
+derivation = "docs/derivations/sens-schedule-400-30.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-472"
+section = "§20.4.1, §20.19"
+owner = "GATE-SENS-04"
+fixture = "sens-clock-integer-lattice"
+same_as = ""
+case = "Integer event schedule against exact rational arithmetic"
+truth = { kind = "text", value = "The k-th nominal event of every clock is at phase + k*period exactly (INV-SENS-04, PO-SENS-01); lateness is zero under split and less than h under hold" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "A floating-point accumulator drifts", nc = [] }
+derivation = "docs/derivations/sens-clock-integer-lattice.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-473"
+section = "§20.4.1, §20.20"
+owner = "GATE-SENS-04"
+fixture = "sens-drifting-clock-50ppm"
+same_as = ""
+case = "Drifting clock"
+truth = { kind = "text", value = "A rate error of 50 parts per million is the rational 1/20,000; two sensors 50 parts per million apart separate by 1 ms after 20 s, exactly" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "A floating-point accumulator drifts from this", nc = [] }
+derivation = "docs/derivations/sens-drifting-clock-50ppm.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-474"
+section = "§20.4.1"
+owner = "GATE-SENS-04"
+fixture = "sens-clock-lattice-limit"
+same_as = ""
+case = "Admission of the clock lattice"
+truth = { kind = "text", value = "A lattice with common denominator Q above 2^40 is refused (FROB-REF-440); at the limit a run of 10^6 s stays below 2^60 quanta" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: N20b-24) no limit: a lattice with Q above 2^40 is admitted (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-clock-lattice-limit.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-475"
+section = "§20.4.3, §20.20"
+owner = "GATE-SENS-04"
+fixture = "sens-impulse-window-exposure"
+same_as = ""
+case = "Impulse inside one exposure of a force sensor"
+truth = { kind = "text", value = "An impact of 0.2 N*s inside one 10 ms half-open window reads 20 N in that window's average and 0 in the adjacent one; an impulse exactly at t belongs to the window that opens at t" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "A closed-closed window counts it twice", nc = [] }
+derivation = "docs/derivations/sens-impulse-window-exposure.md"
+label = "DESIGN"
+due = "M3"
+printed = "boundary t in [open, close) vs KA-204 (a, b]; pending N20a-49"
+slug = ""
+
+[[ka]]
+id = "KA-476"
+section = "§20.4.3, §20.20"
+owner = "GATE-SENS-04"
+fixture = "sens-packet-arrival-decision"
+same_as = ""
+case = "Packet arrival at the decision instant"
+truth = { kind = "text", value = "A packet arriving at t is visible to the decision at t (a zero-latency loop is legal); a packet arriving one quantum after t cannot influence the command decided at t" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Evaluating the controller before delivery", nc = [] }
+derivation = "docs/derivations/sens-packet-arrival-decision.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-477"
+section = "§20.4.5, §20.20"
+owner = "GATE-SENS-05"
+fixture = "sens-checkpoint-restore-adversarial"
+same_as = ""
+case = "Checkpoint and restore at three adversarial instants (just after a shutter opens, just after a packet is dropped, just before a controller tick)"
+truth = { kind = "text", value = "Byte-equal delivered observations and physics digests after restore (INV-SENS-03)" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "A checkpoint without packet queues", nc = [] }
+derivation = "docs/derivations/sens-checkpoint-restore-adversarial.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-478"
+section = "§20.4.7"
+owner = "GATE-SENS-04"
+fixture = "sens-schedule-races-six-events"
+same_as = ""
+case = "Schedule races: six events with three independent conflicting pairs"
+truth = { kind = "text", value = "720 orderings fall in 2^3 = 8 equivalence classes; one representative per class is replayed and digests are compared" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host"]
+control = { text = "One planted stale read and one planted watchdog-against-latch race must both be found (KILL-SCHED)", nc = [] }
+derivation = "docs/derivations/sens-schedule-races-six-events.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-479"
+section = "§20.7, §20.20"
+owner = "GATE-SENS-06"
+fixture = "sens-rolling-shutter-skew"
+same_as = ""
+case = "Rolling shutter: focal length 600 pixels, 16 ms readout, yaw 2 rad/s, vertical edge near the optical axis"
+truth = { kind = "text", value = "Skew 600 * 2 * 0.016 = 19.2 pixels from the first row to the last" }
+tolerance = { kind = "abs", value = "0.5" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "A global-shutter build shows none", nc = [] }
+derivation = "docs/derivations/sens-rolling-shutter-skew.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-480"
+section = "§20.7, §20.20"
+owner = "GATE-SENS-06"
+fixture = "sens-lidar-motion-distortion"
+same_as = ""
+case = "Lidar motion distortion: 10 Hz spin on a robot yawing at 1 rad/s, wall at 5 m"
+truth = { kind = "text", value = "The robot turns 0.1 rad during a scan; the wall is displaced by 0.5 m across the scan seam" }
+tolerance = { kind = "abs", value = "0.01" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/sens-lidar-motion-distortion.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-481"
+section = "§20.4.4, §20.20"
+owner = "GATE-SENS-06"
+fixture = "sens-camera-exposure-impact"
+same_as = ""
+case = "Camera exposure across an impact"
+truth = { kind = "text", value = "No blur beyond the segmented pose history; interpolation never crosses a boundary at which an impact reset a velocity" }
+tolerance = { kind = "abs", value = "0.01" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "A linear pose blend across the reset", nc = [] }
+derivation = "docs/derivations/sens-camera-exposure-impact.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-482"
+section = "§20.6, §20.20"
+owner = "GATE-SENS-07"
+fixture = "sens-mirror-one-bounce"
+same_as = ""
+case = "One-bounce mirror return"
+truth = { kind = "text", value = "The reported point is the reflection of the true hit point through the mirror plane (PO-SENS-04): a target at (1, 2, 0) and a mirror plane x = 3 give a phantom at (5, 2, 0)" }
+tolerance = { kind = "abs", value = "0.001" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-21) a mirror that reports the first-hit range d1, 3.2311 m (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-mirror-one-bounce.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-483"
+section = "§20.6, §20.20"
+owner = "GATE-SENS-07"
+fixture = "sens-glass-pane-fresnel"
+same_as = ""
+case = "Glass pane"
+truth = { kind = "text", value = "R(theta) = r0 + (1 - r0)*(1 - cos theta)^5; a direct return only within the card's acceptance angle of normal incidence; otherwise the surface behind, or the mirror direction, whichever return is stronger" }
+tolerance = { kind = "abs", value = "0.001" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Treating glass as diffuse", nc = [] }
+derivation = "docs/derivations/sens-glass-pane-fresnel.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-484"
+section = "§20.6, §20.20"
+owner = "GATE-SENS-07"
+fixture = "sens-steam-slab-extinction"
+same_as = ""
+case = "Steam slab in front of an active sensor"
+truth = { kind = "text", value = "Power fraction exp(-2*sigma*l); with sigma = 2 m^-1 and a 5% threshold every return is lost behind more than ln(20)/4 = 0.75 m" }
+tolerance = { kind = "abs", value = "0.01" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "One-way attenuation exp(-sigma*l) for an active sensor", nc = [] }
+derivation = "docs/derivations/sens-steam-slab-extinction.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-485"
+section = "§20.6, §20.21"
+owner = "GATE-SENS-07"
+fixture = "sens-pattern-depth-dropout"
+same_as = ""
+case = "Pattern-projecting depth camera dropout"
+truth = { kind = "text", value = "A pixel is valid only if the projector ray and the camera ray reach the same diffuse point with contrast above ambient; it drops out on glass, mirrors and polished metal, absorbers, floors lit above the pattern's irradiance, beyond range, at grazing incidence and in the projector shadow, each with its own mask reason; a masked value never appears as a number (INV-SENS-05)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-23) the single-coin mutant and the camera-ray-only mutant (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-pattern-depth-dropout.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-486"
+section = "§20.6, §20.20"
+owner = "GATE-SENS-07"
+fixture = "binary-probe"
+same_as = "KA-113"
+case = "Majority vote over repeated reads, each right three times in four"
+truth = { kind = "text", value = "Independent errors: 27/32 with three reads, 459/512 with five, 3,807/4,096 (93%) with seven. A common fault (the same pane, the same glare): 3/4 after any number; repeated reads through one pane fail together (ADR-SENS-08)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Independent coins through one pane", nc = [] }
+derivation = "docs/derivations/c16-c27.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-487"
+section = "§20.11, §20.20"
+owner = "GATE-SENS-08"
+fixture = "sens-corridor-gramian"
+same_as = ""
+case = "Corridor Gramian: walls at y = +/-a, one beam measuring a - y with variance s^2, N samples at rest"
+truth = { kind = "text", value = "H = (0, -1); W = (N/s^2)*diag(0, 1); null vector (1, 0). A second beam at 45 deg reads (a - y)*sqrt(2) and adds nothing along x; a beam reaching an end wall at x = b reads b - x and makes W full rank" }
+tolerance = { kind = "rel", value = "0.05" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/sens-corridor-gramian.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-488"
+section = "§20.11, §20.20"
+owner = "GATE-SENS-08"
+fixture = "sens-gauge-dim-four"
+same_as = ""
+case = "Gauge of IMU, encoders, contact switches and gravity"
+truth = { kind = "text", value = "The unobservable subspace has dimension four: global position and yaw (PO-SENS-09), found analytically and by finite perturbation" }
+tolerance = { kind = "rel", value = "0.05" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "none stated (a smaller null space is a defect in a sensor model)", nc = [] }
+derivation = "docs/derivations/sens-gauge-dim-four.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-489"
+section = "§20.12, §20.20"
+owner = "GATE-SENS-09"
+fixture = "sens-t-junction-alias"
+same_as = ""
+case = "T-junction alias: charging plate at the end of the left branch in world L and of the right branch in world R, branches 10 m, plate detected only by contact or within 0.5 m, battery 12 m of travel"
+truth = { kind = "text", value = "Transcripts are identical up to the turn; a wrong turn is discovered after 9.5 m and costs 9.5 + 9.5 + 10 = 29 m; the witness is accepted; no causal policy succeeds in both worlds and with equal priors success is at most 1/2" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "With a 29 m budget the witness is rejected", nc = [] }
+derivation = "docs/derivations/sens-t-junction-alias.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-490"
+section = "§20.12, §20.19"
+owner = "GATE-SENS-09"
+fixture = "sens-alias-theorem-tv"
+same_as = ""
+case = "Alias theorem (PO-SENS-07)"
+truth = { kind = "text", value = "Identical delivered transcripts and disjoint success sets exclude every causal policy; with equal priors and observation laws P and Q the probability of choosing correctly is at most (1 + TV(P, Q))/2" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/sens-alias-theorem-tv.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-491"
+section = "§20.12, §20.20"
+owner = "GATE-SENS-09"
+fixture = "sens-sequential-reads-deadline"
+same_as = ""
+case = "Sequential reads (each right with probability 3/4) under a deadline"
+truth = { kind = "text", value = "No read: 1/2. A rule that stops when one class leads by two reads is right 90% of the time with 3.2 reads on average; it is still undecided after six reads with probability 27/512; forcing a guess then yields 225/256, below 90%" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/sens-sequential-reads-deadline.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-492"
+section = "§20.12, §20.21"
+owner = "GATE-SENS-09"
+fixture = "sens-planted-alias-suite-64"
+same_as = ""
+case = "Planted alias suite of 64 layouts"
+truth = { kind = "text", value = "Every planted alias is found and no witness is reported on the rest; the T-junction and late-packet docking witnesses pass the checker" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "(set: N20a-42) a search that reports the nearest pair regardless of distance, which yields witnesses on clean layouts (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-planted-alias-suite-64.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-493"
+section = "§20.13, §20.20"
+owner = "GATE-SENS-10"
+fixture = "sens-quadruped-gamma-obs"
+same_as = ""
+case = "Quadruped symmetric fore-aft and left-right with a forward depth camera on the sagittal plane"
+truth = { kind = "text", value = "Gamma_mech = C2 x C2 of order four; Gamma_obs has order two (the left-right reflection survives if rows are read out top to bottom; the fore-aft reflection and the half-turn do not); augmentation doubles the data" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The fore-aft reflection fails the equivariance test", nc = [] }
+derivation = "docs/derivations/sens-quadruped-gamma-obs.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-494"
+section = "§20.13, §20.20"
+owner = "GATE-SENS-10"
+fixture = "sens-spinning-lidar-reflection"
+same_as = ""
+case = "Spinning lidar on the plane of symmetry under reflection"
+truth = { kind = "text", value = "Broken with per-beam instants, at first order in the product of body rate and scan time; restored only if the scan is treated as instantaneous, and the report says which was assumed" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: N20b-01) the timing clause removed, which admits the spinning lidar's reflection (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-spinning-lidar-reflection.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-495"
+section = "§20.14, §20.20"
+owner = "GATE-SENS-11"
+fixture = "sens-pose-graph-scalar-bias"
+same_as = ""
+case = "Pose graph with scalar offsets, unit weights and one edge biased by beta"
+truth = { kind = "text", value = "Three sensors, three edges: residual beta/3 on every edge. Four sensors, six edges: beta/2 on the bad edge, beta/4 on the four edges that share a node with it, zero on the opposite edge" }
+tolerance = { kind = "rel", value = "1e-12" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The Euclidean projector with anisotropic weights", nc = [] }
+derivation = "docs/derivations/sens-pose-graph-scalar-bias.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-496"
+section = "§20.14, §20.20"
+owner = "GATE-SENS-11"
+fixture = "sens-pose-graph-bumped-sensor"
+same_as = ""
+case = "Pose graph, bumped sensor: four-sensor rig with all six pairwise measurements, planted lidar bump of 2 deg and 15 mm"
+truth = { kind = "text", value = "Recovered and attributed to the lidar node with r_perp at noise level; on a tree r_perp is identically zero (PO-SENS-08)" }
+tolerance = { kind = "abs", value = "0.001" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "A tree refuses localization (FROB-REF-446)", nc = [] }
+derivation = "docs/derivations/sens-pose-graph-bumped-sensor.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-497"
+section = "§20.15, §20.20"
+owner = "GATE-SENS-12"
+fixture = "sens-causal-policy-nonleak"
+same_as = ""
+case = "Causal-policy test on the reference actor and every baseline controller"
+truth = { kind = "text", value = "Wherever the delivered-observation digests of a world and its twin agree, the command digests agree" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Each of five planted leaks fails: a privileged state channel wired into the actor; a reset mask that lets history cross an episode boundary; a sensor read at its current value instead of its delivered packet; a curriculum parameter passed as an observation; a noise stream keyed so that a hidden parameter shifts the draws of a visible sensor", nc = [] }
+derivation = "docs/derivations/sens-causal-policy-nonleak.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-498"
+section = "§20.16, §20.20"
+owner = "GATE-SENS-13"
+fixture = "sens-docking-boundary-exact"
+same_as = ""
+case = "Docking boundary, packet on time: three one-second ticks, x0 = v0 = 0, acceleration g*u_k, hidden gain g in {1, 2}, abs(u_k) <= U with U in [1/2, 1], mission (x3, v3) = (1, 0), a reading of v1 with error in [-eps, +eps]"
+truth = { kind = "text", value = "With p = u0: u1 = 1/g - 2p and u2 = p - 1/g (from v3 = g*(p + u1 + u2) and x3 = g*(2p + u1)); the limits leave 1 - U <= p <= (U + 1/2)/2; the readings [p - eps, p + eps] and [2p - eps, 2p + eps] must be disjoint, eps < p/2; at the largest p the boundary is eps < (U + 1/2)/4, equality excluded (PO-SENS-06)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Unguarded single precision misclassifies near the boundary", nc = [] }
+derivation = "docs/derivations/sens-docking-boundary-exact.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-499"
+section = "§20.16"
+owner = "GATE-SENS-13"
+fixture = "sens-docking-worked-commands"
+same_as = ""
+case = "Docking, worked commands at U = 3/4"
+truth = { kind = "text", value = "With p = 1/4 the commands are (1/4, 1/2, -3/4) for g = 1 and (1/4, 0, -1/4) for g = 2, both reaching (1, 0), tolerable error below 1/8; with p = 5/8 it is below 5/16" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: N20b-13) the a/2 term omitted from the position update, which fails the worked commands (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-docking-worked-commands.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-500"
+section = "§20.16"
+owner = "GATE-SENS-13"
+fixture = "sens-docking-equality-excluded"
+same_as = ""
+case = "Docking at equality, U = 3/4 and eps = 5/16"
+truth = { kind = "text", value = "Both worlds can report 15/16 while requiring u1 = -1/4 and u1 = -3/4; the strict predicate fails" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: BD-190, N20b-13) the non-strict comparator, which admits the equality case (353 cells on the grid) (plan-time: none stated in §20.16)", nc = [] }
+derivation = "docs/derivations/sens-docking-equality-excluded.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-501"
+section = "§20.16, §20.20"
+owner = "GATE-SENS-13"
+fixture = "sens-docking-grid-561"
+same_as = ""
+case = "Docking grid, U = 1/2 + i/32 for i = 0..16 and eps = j/64 for j = 0..32"
+truth = { kind = "text", value = "A cell is admitted exactly when 2j < 32 + i: 344 of 561 admitted, 217 excluded, nine exactly on the boundary (the even i)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Unguarded single precision misclassifies near the boundary", nc = [] }
+derivation = "docs/derivations/sens-docking-grid-561.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-502"
+section = "§20.16, §20.20"
+owner = "GATE-SENS-13"
+fixture = "sens-docking-late-packet"
+same_as = ""
+case = "Docking, packet arrives after the third command is committed"
+truth = { kind = "text", value = "A causal controller issues one command vector in both worlds; the final position g*(2p + u1) cannot equal 1 for both gains; all 561 cells are excluded" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20b-13) a late packet treated as on time (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-docking-late-packet.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-503"
+section = "§20.16, §20.20"
+owner = "GATE-SENS-13"
+fixture = "docking-fixture"
+same_as = "KA-104"
+case = "Docking with a third admitted gain 33/32, at U = 3/4 and eps = 1/64"
+truth = { kind = "text", value = "The reading (65/64)*p is possible for g = 1 and for g = 33/32 under every first command, so both worlds receive the same remaining commands; final positions c and 33c/32; the smallest achievable worst error is 1/65 m at c = 64/65; every cell admitted under the two-gain mission is reversed" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/docking-fixture.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-504"
+section = "§20.16, §20.21"
+owner = "GATE-SENS-13"
+fixture = "sens-docking-screen"
+same_as = ""
+case = "Docking boundary screen of 65,536 cases in three arithmetics"
+truth = { kind = "text", value = "The exact integer kernel gives no error and identical bytes on every device; a guard band with exact fallback gives no final error" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Unguarded single precision: 452 false admissions and 23,438 false exclusions (FACT from a planning pilot; re-run before the gate cites it)", nc = [] }
+derivation = "docs/derivations/sens-docking-screen.md"
+label = "FACT"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-505"
+section = "§20.17, §20.20"
+owner = "GATE-SENS-03"
+fixture = "sens-noninterference-presentation"
+same_as = ""
+case = "Noninterference, presentation: turn the viewer, stills or the telemetry level on or off"
+truth = { kind = "text", value = "Every physics digest and every delivered observation unchanged (INV-SENS-01)" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-33) a still renderer that advances a noise counter, which changes the digests (plan-time: none stated for this property)", nc = [] }
+derivation = "docs/derivations/sens-noninterference-presentation.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-506"
+section = "§20.17, §20.20"
+owner = "GATE-SENS-03"
+fixture = "sens-noninterference-truth"
+same_as = ""
+case = "Noninterference, truth: change simulator truth behind a sensor that is disconnected, masked or not yet delivered"
+truth = { kind = "text", value = "The actor's inputs and commands unchanged" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "none stated for this property (the planted leaks of KA-497 apply)", nc = [] }
+derivation = "docs/derivations/sens-noninterference-truth.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-507"
+section = "§20.17, §20.20"
+owner = "GATE-SENS-03"
+fixture = "sens-noninterference-sensor-set"
+same_as = ""
+case = "Noninterference, sensor set: add, remove or reorder sensors that no controller consumes"
+truth = { kind = "text", value = "The outputs of every other sensor, and physics, unchanged (INV-SENS-06)" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "A sensor added to a draw-order generator", nc = [] }
+derivation = "docs/derivations/sens-noninterference-sensor-set.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-508"
+section = "§20.17, §20.20"
+owner = "GATE-SENS-03"
+fixture = "sens-noninterference-batch"
+same_as = ""
+case = "Noninterference, batch: the same world address alone, in a batch of 8,192, and beside worlds with different sensor suites"
+truth = { kind = "text", value = "That world's delivered observations unchanged (INV-SENS-09)" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "none stated for this property", nc = [] }
+derivation = "docs/derivations/sens-noninterference-batch.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-509"
+section = "§20.17, §20.20"
+owner = "GATE-SENS-03"
+fixture = "sens-noninterference-optics-contact"
+same_as = ""
+case = "Noninterference, optics against contact: change an optical card, or an interface card"
+truth = { kind = "text", value = "Physics digests, or ray outputs, respectively unchanged" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "none stated for this property (the scene chapter's control: a build that derives friction from r0)", nc = [] }
+derivation = "docs/derivations/sens-noninterference-optics-contact.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-510"
+section = "§20.5, §20.8"
+owner = "GATE-SENS-14"
+fixture = "sens-encoder-wraparound"
+same_as = ""
+case = "Joint encoder over a prescribed rotation"
+truth = { kind = "text", value = "The tick count equals the count implied by the card's resolution, with index offset and wraparound" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-13) the unwrapped count reported by a single-turn device, 10,340 against 2,148 (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-encoder-wraparound.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-511"
+section = "§20.8"
+owner = "GATE-SENS-14"
+fixture = "sens-encoder-backlash"
+same_as = ""
+case = "Encoder behind a transmission with backlash: reversal test"
+truth = { kind = "text", value = "Load-side motion inside the dead zone of the transmission card is hidden" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-13) an encoder that reads the load angle regardless of side, 5 counts for the push (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-encoder-backlash.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-512"
+section = "§20.8"
+owner = "GATE-SENS-14"
+fixture = "sens-imu-allan-deviation"
+same_as = ""
+case = "IMU bias random walk"
+truth = { kind = "text", value = "The Allan-deviation slope of the simulated stream matches the declared correlated-noise process" }
+tolerance = { kind = "rel", value = "0.02" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-14) a bias drawn afresh each sample instead of accumulated, which shows no +1/2 branch (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-imu-allan-deviation.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-513"
+section = "§20.8"
+owner = "GATE-SENS-14"
+fixture = "sens-imu-saturation"
+same_as = ""
+case = "IMU saturation: a drop test that exceeds the card range"
+truth = { kind = "text", value = "The reading clips at the card range and carries the flag saturated" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-14) a model that passes the true value through (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-imu-saturation.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-514"
+section = "§20.5, §20.8"
+owner = "GATE-SENS-14"
+fixture = "sens-rl-thermal-readout"
+same_as = ""
+case = "Current, temperature and voltage readout"
+truth = { kind = "text", value = "The step response of a resistor-inductor circuit and a thermal cool-down (§15), through a first-order readout with limits" }
+tolerance = { kind = "rel", value = "0.01" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-15) a readout with zero lag, which reads 15.17 A at 2 ms (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-rl-thermal-readout.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-515"
+section = "§20.8"
+owner = "GATE-SENS-14"
+fixture = "sens-contact-switch-hysteresis"
+same_as = ""
+case = "Contact switch under a slow load ramp"
+truth = { kind = "text", value = "Switches at the threshold pair, with hysteresis" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-15) the single-threshold mutant at 8 N, which chatters (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-contact-switch-hysteresis.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-516"
+section = "§20.5"
+owner = "GATE-SENS-14"
+fixture = "sens-ft-coadjoint-wrench"
+same_as = ""
+case = "Force-torque sensor: dead weight and a known offset torque"
+truth = { kind = "text", value = "The reading is the wrench moved to the sensor frame and reference point by the coadjoint action of §11" }
+tolerance = { kind = "rel", value = "1e-9" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-16) the end-of-window transport mutant and a sign-flipped moment arm (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-ft-coadjoint-wrench.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-517"
+section = "§20.5"
+owner = "GATE-SENS-14"
+fixture = "sens-wheel-odometry-arc"
+same_as = ""
+case = "Wheel odometry on a circular arc on a dry floor"
+truth = { kind = "text", value = "Encoder displacement equals travel while the wheel rolls" }
+tolerance = { kind = "abs", value = "0.001" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-17) the Euler-step mutant (old heading, 50 ms odometry period) (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-wheel-odometry-arc.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-518"
+section = "§20.5, §20.8"
+owner = "GATE-SENS-14"
+fixture = "sens-wheel-odometry-slip"
+same_as = ""
+case = "Wheel odometry with a deliberate slip on a film patch"
+truth = { kind = "text", value = "The odometry error equals the slip distance in the contact telemetry" }
+tolerance = { kind = "abs", value = "0.001" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-17) an odometry source that reads true base velocity, which shows zero error on the patch (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-wheel-odometry-slip.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-519"
+section = "§20.8"
+owner = "GATE-SENS-14"
+fixture = "sens-depth-near-blind-zone"
+same_as = ""
+case = "Depth near-plane blind zone: a plane swept through the near limit"
+truth = { kind = "text", value = "Samples inside the blind zone are masked by the range mask" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-20) a model that reports the true distance inside the blind zone; second, the non-strict comparison d <= range_min (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-depth-near-blind-zone.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-520"
+section = "§20.8"
+owner = "GATE-SENS-14"
+fixture = "sens-lidar-quantization-sphere"
+same_as = ""
+case = "Lidar range quantization and blind zone against an analytic sphere"
+truth = { kind = "text", value = "Ranges equal the analytic sphere distances quantized by the card fields" }
+tolerance = { kind = "gate", id = "GATE-SENS-14" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-20) quantization by truncation, which reads 4.10 m at 0.1 rad against 4.11 m (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-lidar-quantization-sphere.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-521"
+section = "§20.8, §20.19"
+owner = "GATE-SENS-14"
+fixture = "sens-link-model-latency"
+same_as = ""
+case = "Link model: latency, jitter, loss, duplication, reordering"
+truth = { kind = "text", value = "A packet is never delivered before its latency (INV-SENS-02)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-08) a link that delivers at t_exposure regardless of latency (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-link-model-latency.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-522"
+section = "§20.8"
+owner = "GATE-SENS-14"
+fixture = "sens-fault-stuck-dead-mask"
+same_as = ""
+case = "Stuck value or dead sensor injected as a fault"
+truth = { kind = "text", value = "The causal-policy harness sees the mask" }
+tolerance = { kind = "exact" }
+tier = "G4"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-31) a dead sensor implemented by writing zeros, numbers in place of masks (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-fault-stuck-dead-mask.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-523"
+section = "§20.5"
+owner = "GATE-SENS-14"
+fixture = "sens-tactile-array-sum"
+same_as = ""
+case = "Tactile array [F]"
+truth = { kind = "text", value = "The resultant load equals the sum over taxels" }
+tolerance = { kind = "rel", value = "1e-12" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N20a-19) the total in every taxel (the registered control); point sampling (N20a-18) (plan-time: none stated)", nc = [] }
+derivation = "docs/derivations/sens-tactile-array-sum.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-524"
+section = "§20.21"
+owner = "GATE-SENS-02"
+fixture = "sens-backend-determinism"
+same_as = ""
+case = "Sensor outputs across backends"
+truth = { kind = "text", value = "Sensor outputs, masks and delivered-observation digests agree across backends inside their determinism class" }
+tolerance = { kind = "gate", id = "GATE-SENS-02" }
+tier = "G5"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/sens-backend-determinism.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
 id = "KA-525"
 section = "§21.23, §21.24"
 owner = "GATE-SPARK-00"
@@ -6325,6 +7981,744 @@ derivation = "docs/derivations/spark-cholesky-ops.md"
 label = "DESIGN arithmetic"
 due = "M2"
 printed = "14,292"
+slug = ""
+
+[[ka]]
+id = "KA-553"
+section = "§22.3, §22.16"
+owner = "GATE-REFLEX-03"
+fixture = "reflex-ka-553-iekf-observability"
+same_as = ""
+case = "Observability of contact-aided invariant filter on simulated IMU and leg odometry (PO-REFLEX-01)"
+truth = { kind = "text", value = "Unobservable subspace has dimension 4: absolute position (3) and yaw (1)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Conventional EKF linearized at moving estimate gains a spurious yaw direction (null-space rank drops to 3; BD-114, N22a-05, N22c-02)", nc = [] }
+derivation = "docs/derivations/reflex-ka-553-iekf-observability.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-554"
+section = "§22.3, §22.16"
+owner = "GATE-REFLEX-03"
+fixture = "reflex-ka-554-gauge-scoring"
+same_as = ""
+case = "Gauge scoring: estimate of 2 m for true motion of 1 m, scored after one translation and one yaw alignment and no scale"
+truth = { kind = "rational", value = "1" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Scale-fitted scoring reports zero residual after fitted factor 1/2 and is refused with FROB-REF-464 (N22a-02, N22a-04)", nc = [] }
+derivation = "docs/derivations/reflex-ka-554-gauge-scoring.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-555"
+section = "§22.3, §22.16"
+owner = "GATE-REFLEX-03"
+fixture = "reflex-ka-555-flat-trot-consistency"
+same_as = ""
+case = "Filter consistency on a flat trot (GATE-REFLEX-03)"
+truth = { kind = "text", value = "Normalized innovations inside chi^2 bounds; position drift under 2% of distance travelled scored by gauge rule" }
+tolerance = { kind = "rel", value = "0.02" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "A planted bias raises the comparator overconfident flag (BD-114, N22a-02, N22a-05)", nc = [] }
+derivation = "docs/derivations/reflex-ka-555-flat-trot-consistency.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-556"
+section = "§22.5, §22.16"
+owner = "GATE-REFLEX-05"
+fixture = "reflex-ka-556-friction-certificate"
+same_as = ""
+case = "Friction certificate: 50 N body pushed with 30 N through one contact with mu = 0.5; |f_t| <= mu*f_n, task x = (50, 30) (PO-REFLEX-03)"
+truth = { kind = "text", value = "y = (0.5, -1) lies on dual cone boundary (0.5 >= 0.5*1) with y^T b = 25 - 30 = -5 N < 0 -> infeasible, class Certified" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Certificate nudged outside dual cone to y = (0.49, -1) fails exact dual-cone check (BD-115, N22a-08, N22a-09, N22c-02, BD-251)", nc = [] }
+derivation = "docs/derivations/reflex-ka-556-friction-certificate.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-557"
+section = "§22.7, §22.16"
+owner = "GATE-REFLEX-05"
+fixture = "reflex-ka-557-zero-residual-digest"
+same_as = ""
+case = "Baseline plus residual wrapper with identically zero residual (PO-REFLEX-02)"
+truth = { kind = "text", value = "State digests and command values equal baseline bit for bit" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["referee", "strict"]
+control = { text = "A residual with a nonzero bias changes the state and command digest (N22a-16, N22c-03, BD-251)", nc = [] }
+derivation = "docs/derivations/reflex-ka-557-zero-residual-digest.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-558"
+section = "§22.8, §22.16"
+owner = "GATE-REFLEX-06"
+fixture = "reflex-ka-558-sampling-mpc-cost"
+same_as = ""
+case = "Sampling-controller cost rows, model steps per tick N_s*H*N_it (and x1,000 per 20 s episode at 50 Hz)"
+truth = { kind = "text", value = "2,048*16*2 = 65,536; 2,048*25*4 = 204,800; 30*450*3 = 40,500 (episode: 6.5536e7, 2.048e8, 4.05e7)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Planted request to use the sampling controller as an acceptance evaluator is refused with FROB-REF-817 (N22a-24, N22a-25, N22a-26, BD-252, BD-331)", nc = [] }
+derivation = "docs/derivations/reflex-ka-558-sampling-mpc-cost.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-559"
+section = "§22.8, §22.16"
+owner = "GATE-REFLEX-06"
+fixture = "reflex-ka-559-zero-failure-episodes"
+same_as = ""
+case = "Episodes needed to bound a failure rate at 1% with zero failures at 95% confidence"
+truth = { kind = "rational", value = "299" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/reflex-ka-559-zero-failure-episodes.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-560"
+section = "§22.9, §22.16"
+owner = "GATE-GAIT-01"
+fixture = "reflex-ka-560-rimless-wheel"
+same_as = ""
+case = "Rimless wheel on slope gamma with spoke half-angle alpha and length l; c = cos(2*alpha), b = (4g/l)*sin(alpha)*sin(gamma)"
+truth = { kind = "text", value = "z -> c^2*(z + b), omega*^2 = c^2*b/(1 - c^2), multiplier c^2 (8-spoke l=0.5m, gamma=4deg: c^2=0.5, b=omega*^2=2.094996, omega*=1.447410, pre=2.046947, d/dgamma=29.95984, d/dl=-4.189992; 6-spoke c^2=0.25; l=1m gamma=0.08rad: 1.20004)" }
+tolerance = { kind = "rel", value = "1e-6" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "An uphill slope (b < 0) has no periodic fixed point (BD-333, N22a-33, N22a-38, BD-334, N22a-39)", nc = [] }
+derivation = "docs/derivations/reflex-ka-560-rimless-wheel.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-561"
+section = "§22.9, §22.16"
+owner = "GATE-GAIT-01"
+fixture = "reflex-ka-561-compass-gait-floquet"
+same_as = ""
+case = "Compass-gait Floquet multipliers (GATE-GAIT-01)"
+truth = { kind = "text", value = "Agreement with independent high-precision pinned oracle computation to 1e-6" }
+tolerance = { kind = "abs", value = "1e-6" }
+tier = "G2"
+sites = ["referee"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/reflex-ka-561-compass-gait-floquet.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-562"
+section = "§22.9.2, §22.16"
+owner = "GATE-GAIT-01"
+fixture = "reflex-ka-562-transverse-instability"
+same_as = ""
+case = "Planted transverse instability: x_dot = -x, y_dot = +y with symmetry y -> -y, period T"
+truth = { kind = "text", value = "On Fix(K) = {y = 0} multiplier is exp(-T) (0.3678794 at T=1); full-space antisymmetric multiplier is exp(+T) = 2.7182818 > 1" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Symmetry-restricted computation calls the orbit stable and must be marked incomplete (N22a-31, N22a-32, N22a-38, N22c-03)", nc = [] }
+derivation = "docs/derivations/reflex-ka-562-transverse-instability.md"
+label = "DESIGN"
+due = "M4"
+printed = "to set"
+slug = ""
+
+[[ka]]
+id = "KA-563"
+section = "§22.9, §22.16"
+owner = "GATE-GAIT-02"
+fixture = "reflex-ka-563-simultaneous-bar"
+same_as = ""
+case = "Flat bar mass m, gyration radius k on supports at +-a (beta = a^2/k^2; uniform bar at +-l/3 has beta = 1/3) arriving at speed v"
+truth = { kind = "text", value = "Coupled: impulses m*v/2 each, rest. Ordered: first m*v/(1+beta), second approaches at 2*beta*v/(1+beta), first leaves at v/4 (beta=1/3) retaining 1/16 KE; J_1 M^-1 J_2^T = (1-beta)/m; beta >= 1 gives rest" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["referee", "strict"]
+control = { text = "Solver forcing sequential impact order reports rocking (v/4 departure, 1/16 KE) on coupled flat impact (N22a-34, N22a-35, N22a-39)", nc = [] }
+derivation = "docs/derivations/reflex-ka-563-simultaneous-bar.md"
+label = "DESIGN"
+due = "M4"
+printed = "to set"
+slug = ""
+
+[[ka]]
+id = "KA-564"
+section = "§22.9, §22.16"
+owner = "GATE-GAIT-02"
+fixture = "reflex-ka-564-orbit-gradients-suite"
+same_as = ""
+case = "Orbit gradients on 100-case suite: 80 regular cases, 20 grazing and fold controls (GATE-GAIT-02)"
+truth = { kind = "text", value = "Cosine vs central differences >= 0.95 in >= 72/80 regular cases; all 20 grazing/fold controls labeled or refused; 0 refused for simultaneity alone" }
+tolerance = { kind = "gate", id = "GATE-GAIT-02" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "The 20 planted grazing and fold controls must be labeled or refused by the orbit gradient solver (BD-334, N22a-39)", nc = [] }
+derivation = "docs/derivations/reflex-ka-564-orbit-gradients-suite.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-565"
+section = "§22.10, §22.16"
+owner = "GATE-REFLEX-08"
+fixture = "reflex-ka-565-two-link-witness"
+same_as = ""
+case = "Two-link arm links 0.4 m and 0.3 m at angles (0, pi/2), tool (0.4, 0.3) m, J = [[-0.3, -0.3], [0.4, 0.0]], torque limit 2.5 N*m, required force (10, 0) N"
+truth = { kind = "rational", value = "25/3" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Lower rows of a space-frame screw Jacobian give a wrong force bound instead of 25/3 N along c = (1, 0) (N22b-02, N22b-03, N22b-05, BD-336)", nc = [] }
+derivation = "docs/derivations/reflex-ka-565-two-link-witness.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-566"
+section = "§22.10, §22.16"
+owner = "GATE-REFLEX-08"
+fixture = "reflex-ka-566-skill-refinement"
+same_as = ""
+case = "Skill refinement: concrete target successors {stable, fall} against abstract transition whose sole successor is {stable}"
+truth = { kind = "text", value = "Refused (FROB-REF-444) naming uncovered successor fall" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mutation selecting only the stable branch must be refused with FROB-REF-444 (N22b-04, N22b-05, BD-336)", nc = [] }
+derivation = "docs/derivations/reflex-ka-566-skill-refinement.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-567"
+section = "§22.10, §22.16"
+owner = "GATE-REFLEX-08"
+fixture = "reflex-ka-567-skill-exact-layer"
+same_as = ""
+case = "Skill exact layer on the hand fixtures (GATE-REFLEX-08)"
+truth = { kind = "text", value = "4 of 4 infeasible bodies refused with exact-checked certificates; feasible witnesses replay" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "auditor"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/reflex-ka-567-skill-exact-layer.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-568"
+section = "§22.11, §22.16"
+owner = "GATE-SHIELD-01"
+fixture = "reflex-ka-568-energy-drop-stop"
+same_as = ""
+case = "Energy drop-stop card: 8 kg effective mass at 0.4 m/s, 20 W drive for 25 ms cutoff, 8% slope over 40 mm, 0.10 J spring, 50 N absorber over 40 mm (outward-rounding note: 8*9.81*0.040*0.08 = 0.25114 J printed 0.25 J)"
+truth = { kind = "text", value = "T_ub = 0.64 J, drive 0.50 J, gravity 0.25 J (0.25114 J outward), spring 0.10 J, total 1.49 J <= 2.00 J; max cutoff delay 50.5 ms (45.5 ms with 0.10 J reserve)" }
+tolerance = { kind = "printed-digits", digits = 3 }
+tier = "G1"
+sites = ["host", "auditor"]
+control = { text = "Payload-only budget omits 50 kg reflected mass; budget with planted unlisted spring is refused with FROB-REF-451 (N22b-09..13, N22bx-01, N22b-18, BD-337)", nc = [] }
+derivation = "docs/derivations/reflex-ka-568-energy-drop-stop.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-569"
+section = "§22.11, §22.16"
+owner = "GATE-SHIELD-01"
+fixture = "reflex-ka-569-reflected-rotor-mass"
+same_as = ""
+case = "Reflected rotor mass: rotor inertia 5e-5 kg*m^2, reduction 50:1, wheel radius 0.05 m"
+truth = { kind = "rational", value = "50" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/reflex-ka-569-reflected-rotor-mass.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-570"
+section = "§22.11, §22.16"
+owner = "GATE-SHIELD-01"
+fixture = "reflex-ka-570-energy-tier-referee"
+same_as = ""
+case = "Energy tier on referee with mu in [0, 5], restitution in [0, 1], every contact law (GATE-SHIELD-01)"
+truth = { kind = "rational", value = "0" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Budget with planted unlisted spring or payload-only budget breaks zero-exceedance over 10^4 randomized contact sequences (N22b-15, N22b-12, BD-337)", nc = [] }
+derivation = "docs/derivations/reflex-ka-570-energy-tier-referee.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-571"
+section = "§22.12, §22.16"
+owner = "GATE-SHIELD-02"
+fixture = "reflex-ka-571-shield-projection"
+same_as = ""
+case = "Shield projection: R = I, u_pi = (1, 0), box [0, 1]^2, constraint u_1 + u_2 >= 1.5"
+truth = { kind = "text", value = "Breakpoint solution lambda = 0.5, u = (1, 0.5)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Unboxed closed form gives (1.25, 0.25) outside box; clipping gives (1, 0.25) violating u_1 + u_2 >= 1.5 (N22b-22, N22b-32, BD-338)", nc = [] }
+derivation = "docs/derivations/reflex-ka-571-shield-projection.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-572"
+section = "§22.12, §22.16"
+owner = "GATE-SHIELD-02"
+fixture = "reflex-ka-572-damping-backup"
+same_as = ""
+case = "Damping-injection backup with gain inside sampled bound 2*M_bar - h*K_d >= 0"
+truth = { kind = "text", value = "Stored energy is non-increasing in the ledger at every tick" }
+tolerance = { kind = "gate", id = "GATE-SHIELD-02" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Negative damping or over-bound gain (300 N*s/m held 10 ms on 1 kg slider: +1 m/s -> -2 m/s, +1.5 J) breaks monotonicity and is caught (N22b-24, N22c-44, N22b-32, BD-338)", nc = [] }
+derivation = "docs/derivations/reflex-ka-572-damping-backup.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-573"
+section = "§22.12, §22.16"
+owner = "GATE-SHIELD-04"
+fixture = "reflex-ka-573-measured-margin-shield"
+same_as = ""
+case = "Measured-margin shield on 10^4 held-out episodes of calibrated family (GATE-SHIELD-04)"
+truth = { kind = "text", value = "Empirical coverage >= 1 - alpha - 0.01" }
+tolerance = { kind = "gate", id = "GATE-SHIELD-04" }
+tier = "G1"
+sites = ["lockstep"]
+control = { text = "Planted change of policy trips FROB-REF-457; planted distribution drift trips the drift alarm (N22b-29, N22b-30, N22b-32, BD-340)", nc = [] }
+derivation = "docs/derivations/reflex-ka-573-measured-margin-shield.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-574"
+section = "§22.13, §22.16"
+owner = "GATE-REFLEX-07"
+fixture = "reflex-ka-574-two-latches"
+same_as = ""
+case = "Two identical latches of which exactly one must close, observation fixed by the mirror exchanging them"
+truth = { kind = "text", value = "In-law stochastic controller (uniform over the two choices) succeeds; tied deterministic controller fails" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Tied deterministic equivariant controller fails the two-latch symmetry-breaking benchmark (N22b-39, N22b-41, BD-327)", nc = [] }
+derivation = "docs/derivations/reflex-ka-574-two-latches.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-575"
+section = "§22.13, §22.16"
+owner = "GATE-REFLEX-07"
+fixture = "reflex-ka-575-planted-asymmetries"
+same_as = ""
+case = "Planted asymmetries: side slope, off-centre payload, front-only sensor, one-sided patch"
+truth = { kind = "text", value = "Exact generator removal: side slope removes left-right mirror; front lidar leaves C_2" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Tying parameters under full mechanical group Gamma_mech loses return on the one-sided patch (N22b-37, N22b-38, N22b-39, N22b-41, BD-327)", nc = [] }
+derivation = "docs/derivations/reflex-ka-575-planted-asymmetries.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-576"
+section = "§23.3, §23.21"
+owner = "GATE-CORTEX-06"
+fixture = "cortex-bootstrap-masks"
+same_as = ""
+case = "Bootstrap target: true 8 s deadline with terminal reward 0; external cut at same instant on continuing task with V = 10 and gamma = 0.99"
+truth = { kind = "text", value = "0 for deadline; r + gamma*V = 9.9 for cut; termination wins when both flags are set (0)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A single done flag gives 0 for both deadline and external cut (BD-192, N23a-07, BD-197)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-bootstrap-masks.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-577"
+section = "§23.3, §23.21"
+owner = "GATE-CORTEX-06"
+fixture = "cortex-final-obs-autoreset"
+same_as = ""
+case = "Final observation under explicit reset and under masked automatic reset"
+truth = { kind = "text", value = "Bitwise identical values in explicit mode obs and masked-autoreset final_obs" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "lockstep", "referee"]
+control = { text = "A mode returning only post-reset observations fails the truncation fixture (BD-192)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-final-obs-autoreset.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-578"
+section = "§23.3, §23.21"
+owner = "GATE-CORTEX-06"
+fixture = "cortex-reward-rate-dt"
+same_as = ""
+case = "Reward rate term over a 10 s episode at 50 Hz and at 100 Hz"
+truth = { kind = "text", value = "Identical integrated total at both rates (rate * simulated time)" }
+tolerance = { kind = "to-set" }
+tier = "G3"
+sites = ["host", "lockstep", "referee"]
+control = { text = "A per-step penalty of 1 per control step totals 500 at 50 Hz and 1,000 at 100 Hz (BD-192, BD-194)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-reward-rate-dt.md"
+label = "DESIGN"
+due = "M2"
+printed = "to set"
+slug = ""
+
+[[ka]]
+id = "KA-579"
+section = "§23.3, §23.21"
+owner = "GATE-CORTEX-07"
+fixture = "cortex-physical-discount"
+same_as = ""
+case = "Physical discount gamma(dt) = exp(-beta*dt) with beta = 0.5025 /s at dt = 20 ms and 10 ms"
+truth = { kind = "text", value = "gamma = 0.9900 at 20 ms and 0.99499 at 10 ms; constant reward rate r is worth 2.000*r at 20 ms and 1.995*r at 10 ms (near r/beta = 1.990*r)" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G1"
+sites = ["host"]
+control = { text = "One fixed per-step gamma = 0.99 at both rates gives 2.0*r and 1.0*r (N23a-07, BD-197)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-physical-discount.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-580"
+section = "§23.4, §23.21"
+owner = "GATE-CORTEX-09"
+fixture = "cortex-tensorview-strides"
+same_as = ""
+case = "Stride conversion: contiguous 2x2 f32 view has strides (8, 4) bytes / (2, 1) elements; byte origin 4 with strides (8, -4)"
+truth = { kind = "text", value = "Index [1, 1] reads element 3; negative-stride view indexes (1, 0, 3, 2) and is materialized or refused" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Verbatim copy of byte strides (8, 4) as element strides on a 16-element buffer reads element 12 in bounds (BD-193)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-tensorview-strides.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-581"
+section = "§23.5, §23.21"
+owner = "GATE-CORTEX-10"
+fixture = "cortex-mixed-unit-margins"
+same_as = ""
+case = "Mixed-unit requirement: clearance 0.05 m (scale 0.10 m) and thermal margin 12 K (scale 10 K; unit discrepancy from source degC recorded in kelvin)"
+truth = { kind = "text", value = "Scaled margins 0.5 and 1.2; clearance binds in every unit system" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Unscaled minimum is 0.05 in metres and 12 when clearance is written as 50 mm (N23a-05, BD-255)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-mixed-unit-margins.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-582"
+section = "§23.6, §23.21"
+owner = "GATE-CORTEX-07"
+fixture = "cortex-action-law-p3"
+same_as = ""
+case = "Action law (rule P-3): unit-variance Gaussians clipped at +1 with means 0 and 1"
+truth = { kind = "text", value = "Endpoint ratio 0.5/0.158655 = 3.15149 for clipped law (masses 1 - Phi(0) and 1 - Phi(1)); exp(0.5) = 1.64872 for latent law" }
+tolerance = { kind = "printed-digits", digits = 5 }
+tier = "G1"
+sites = ["host"]
+control = { text = "Mixing the clipped and latent action laws is refused with FROB-REF-527 (N23a-08, BD-197)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-action-law-p3.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-583"
+section = "§23.6, §23.21"
+owner = "GATE-CORTEX-07"
+fixture = "cortex-clipped-surrogate-p4"
+same_as = ""
+case = "Clipped surrogate (rule P-4) with eps = 0.2, negative advantage, squared standardized residual 3/2, finite differences in log sigma at ratios 0.5, 1, 2"
+truth = { kind = "text", value = "0, -0.5, and -1" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Reversed clipping branch gives -0.25, -0.5, and 0 (N23a-10, BD-197)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-clipped-surrogate-p4.md"
+label = "DESIGN"
+due = "M2"
+printed = "to set"
+slug = ""
+
+[[ka]]
+id = "KA-584"
+section = "§23.6, §23.21"
+owner = "GATE-CORTEX-07"
+fixture = "cortex-critic-gradient-p5"
+same_as = ""
+case = "Critic gradient (rule P-5): critic output V = 2, stored value and return R = 0, loss c_V*(V - R)^2"
+truth = { kind = "text", value = "Gradient into value head 2*c_V*(V - R) = 4*c_V" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Stored-value form gives gradient 0 instead of 4*c_V (N23a-10, BD-197)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-critic-gradient-p5.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-585"
+section = "§23.6, §23.21"
+owner = "GATE-CORTEX-07"
+fixture = "cortex-packed-episodes-p6"
+same_as = ""
+case = "Packed episodes (rule P-6): two independently reset one-step episodes packed together under a frozen policy"
+truth = { kind = "text", value = "Likelihood ratios 1 and 1" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Reading recurrent hidden state across the reset boundary yields a non-unit second ratio (1.582459 on admission probe weights, FACT re-run by BD-034; N23a-11, BD-197)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-packed-episodes-p6.md"
+label = "DESIGN"
+due = "M2"
+printed = "to set"
+slug = ""
+
+[[ka]]
+id = "KA-586"
+section = "§23.6, §23.21"
+owner = "GATE-CORTEX-07"
+fixture = "cortex-ppo-rules-p2-p8-p9-p10-p11"
+same_as = ""
+case = "PPO rules P-2, P-8, P-9, P-10, P-11: identical snapshot replay, deadline value with clock, Faulted-world gradient exclusion, normalizer round-trip, clipped-law entropy"
+truth = { kind = "text", value = "Exact replay (P-2), deadline value = terminal reward (P-8), zero gradient from Faulted world (P-9), exact normalizer round-trip (P-10), clipped entropy matches quadrature and differs from Gaussian (P-11)" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host", "lockstep"]
+control = { text = "Three planted defects reproducing reversed branch, stored-value gradient, and packed-sequence read each fail the battery (GATE-CORTEX-07; N23a-06, N23a-08, N23a-10, N23a-11, BD-197)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-ppo-rules-p2-p8-p9-p10-p11.md"
+label = "DESIGN"
+due = "M2"
+printed = "exact for P-2, P-9, P-10; to set for P-8 and P-11"
+slug = ""
+
+[[ka]]
+id = "KA-587"
+section = "§23.9, §23.21"
+owner = "GATE-CORTEX-08"
+fixture = "cortex-shard-gradient"
+same_as = ""
+case = "Shard gradient: one valid sample with gradient 1 and three with gradient 0, on one device and across shards of sizes 1 and 3"
+truth = { kind = "rational", value = "1/4" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "cuda"]
+control = { text = "Mean of per-shard means gives 1/2 instead of 1/4 (N23a-19, BD-197)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-shard-gradient.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-588"
+section = "§23.9, §23.21"
+owner = "GATE-CORTEX-08"
+fixture = "cortex-shard-statistics"
+same_as = ""
+case = "Shard statistics merge: shards {0, 0} and {4} ((2, 0, 0) and (1, 4, 0))"
+truth = { kind = "text", value = "Global mean 4/3, variance 32/9 (d = 4, S = 32/3, S/n = 32/9)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "cuda"]
+control = { text = "Per-shard variance is 0 on both shards instead of global 32/9 (N23a-19, BD-197)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-shard-statistics.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-589"
+section = "§23.11, §23.21"
+owner = ""
+fixture = "cortex-family-breakeven"
+same_as = ""
+case = "Family break-even N > P/(s*(1 - f)) at P = 60 GPU-hours, f = 0.1, s = 410 s (quadruped) and s = 0.5..1 GPU-hour (humanoid)"
+truth = { kind = "text", value = "216,000/(410*0.9) = 585.4 (~590 quadruped designs); 66.7 to 133.3 (~70 to 130 humanoid designs); training-phase speedup ceiling 1/f = 10" }
+tolerance = { kind = "printed-digits", digits = 3 }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/cortex/cortex-family-breakeven.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-590"
+section = "§23.16, §23.21"
+owner = "GATE-CORTEX-01"
+fixture = "cortex-training-gate-controls"
+same_as = ""
+case = "Training gate controls: zero-weight, random, and shuffled-label policies on flat velocity task"
+truth = { kind = "text", value = "Zero-weight, random, and shuffled-label policies all fail the return threshold (GATE-CORTEX-01, GATE-CORTEX-14)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["lockstep"]
+control = { text = "An exported all-zero policy head passes a plumbing test and fails this gate (BD-198, BD-323, N23a-13)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-training-gate-controls.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-591"
+section = "§23.16, §23.21"
+owner = "GATE-CORTEX-15"
+fixture = "cortex-box-cone-exploit"
+same_as = ""
+case = "Box-cone exploit: friction cone linearized as a box grants sqrt(2)*mu (+41%) along diagonals"
+truth = { kind = "text", value = "Flagged law-sensitive; ranking typed model-conditional; genuine winner stays model-robust" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["lockstep", "referee"]
+control = { text = "An honest policy on the circular friction cone is not flagged law-sensitive (N23b-05, N23b-07, BD-267, N23b-08, BD-266)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-box-cone-exploit.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-592"
+section = "§23.16, §23.21"
+owner = "GATE-CORTEX-04"
+fixture = "cortex-exploitation-detectors"
+same_as = ""
+case = "Ten exploitation detectors (GATE-CORTEX-04) on planted exploits and honest baseline"
+truth = { kind = "text", value = "Each detector flags its planted exploit and passes an honest policy" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["lockstep"]
+control = { text = "Honest baseline policy must pass unflagged while each planted exploit trips its detector (BD-267, N23b-05, N23b-06, N23b-07)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-exploitation-detectors.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-593"
+section = "§23.5, §23.21"
+owner = "GATE-CORTEX-10"
+fixture = "cortex-streaming-past-time-stl"
+same_as = ""
+case = "Streaming past-time robustness against offline evaluation on 10^4 random traces on every backend (Round-4 Note #1: host, lockstep, cuda, metal)"
+truth = { kind = "text", value = "Bitwise equal across all 10^4 random traces (min, max, negation are exact in IEEE-754)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "lockstep", "cuda", "metal"]
+control = { text = "A future-time online reward is refused (N23ap1-01, BD-255, N23a-05)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-streaming-past-time-stl.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
 slug = ""
 
 [[ka]]
@@ -12698,3 +15092,183 @@ label = "DESIGN"
 due = "M4"
 printed = ""
 slug = "augur-late-18"
+
+[[ka]]
+id = "KA-982"
+section = "§23.25"
+owner = "GATE-CORTEX-18"
+fixture = "cortex-action-sampler-joint-law"
+same_as = ""
+case = "Joint law of sampled actions (rule P-12): pairwise sign agreement across channels, consecutive decisions, and neighbouring worlds at N = 10^5"
+truth = { kind = "text", value = "Sign agreement within 0.5 +- 0.005 at N = 10^5 and standardized covariance < 4/sqrt(N); fixed-phase Box-Muller (0.167245 turn) gives 1 - 2*0.167245 = 0.665510" }
+tolerance = { kind = "abs", value = "0.005" }
+tier = "G1"
+sites = ["host", "lockstep"]
+control = { text = "Planted linear-phase sampler with adjacent-channel sign agreement 0.665510 is rejected (GATE-CORTEX-18; N23b-29, N23b-30)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-action-sampler-joint-law.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = "KA-23-L1"
+
+[[ka]]
+id = "KA-983"
+section = "§23.26"
+owner = "GATE-CORTEX-19"
+fixture = "cortex-actor-info-docking"
+same_as = ""
+case = "Actor information contract (rule E-10): late-packet docking family, 3 ticks of 1 s, hidden gain g in {1, 2}, u_0 = 1/4 so x_1 = g/8"
+truth = { kind = "text", value = "With reward hidden no causal policy docks both worlds; with shaped reward -|1 - x_1| (-7/8 vs -3/4) delivered before tick 2, commands (1/4, 1/2, -3/4) and (1/4, 0, -1/4) dock both" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee", "lockstep"]
+control = { text = "Harness reporting identical verdict in both contract states is defective; all four planted leaks fail causal test in 100/100 seeds (GATE-CORTEX-19; N23b-31, N23b-32)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-actor-info-docking.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = "KA-23-L2"
+
+[[ka]]
+id = "KA-984"
+section = "§23.27"
+owner = "GATE-CORTEX-20"
+fixture = "cortex-crossing-vs-attainment"
+same_as = ""
+case = "Crossing against attainment: true success rate 0.89, target 0.90, 30 episodes/look, 50 looks; alpha_k = 0.05/[k*(k+1)]"
+truth = { kind = "text", value = "0.05^(1/30) = 0.90497; 0.89^30 = 0.0303; 1 - (1 - 0.0303)^50 = 0.78548; alpha-spent all-success counts 36, 46, 74, 103 at looks 1, 2, 10, 50" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G1"
+sites = ["host"]
+control = { text = "Unadjusted first-crossing rule falsely reports attainment in ~78.5% of 2,000 simulated trainings of a non-attaining policy (GATE-CORTEX-20; N23b-33, N23b-34)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-crossing-vs-attainment.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = "KA-23-L3"
+
+[[ka]]
+id = "KA-985"
+section = "§23.28"
+owner = "GATE-CORTEX-21"
+fixture = "cortex-winner-check-rank"
+same_as = ""
+case = "Winner check: 40 designs, cheap rung reproduces true order except true best is ranked third"
+truth = { kind = "text", value = "Among true top 10, 2 of 45 pairs inverted so tau = 41/45; containment rank k_c(1) = 3; cut keeping k = 2 loses winner and is refused, k = 3 accepted" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Accepting a selection cut at k = 2 (positive regret) is the planted defect (GATE-CORTEX-21; N23b-35, BD-328)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-winner-check-rank.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "KA-23-L4"
+
+[[ka]]
+id = "KA-986"
+section = "§23.29"
+owner = "GATE-CORTEX-22"
+fixture = "cortex-shac-window-growth"
+same_as = ""
+case = "Short-horizon gradient window growth exp(0.16*K) for K = 16, 32, 128"
+truth = { kind = "text", value = "13 at K = 16 (12.94 unrounded), 167 at K = 32 (167.3), 7.8e8 at K = 128 (7.84e8)" }
+tolerance = { kind = "printed-digits", digits = 2 }
+tier = "G1"
+sites = ["host"]
+control = { text = "Run with window forced to K = 128 and monitor off drops median cosine vs paired central differences below 0.5 (GATE-CORTEX-22; N23b-38, N23b-39)", nc = [] }
+derivation = "docs/derivations/cortex/cortex-shac-window-growth.md"
+label = "DESIGN"
+due = "M6"
+printed = ""
+slug = "KA-23-L5"
+
+[[ka]]
+id = "KA-987"
+section = "§14.16"
+owner = "GATE-SKEL-10"
+fixture = "skel-ka-987-square-stance-admit"
+same_as = ""
+case = "Four identical 1-joint legs (0.25 m, 10 N*m -> 40 N/foot), 16 kg body (156.96 N at 9.81 m/s^2), square stance (+-0.2, +-0.2) m, CoM centred"
+truth = { kind = "rational", value = "981/25" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Capability table with one outer row tightened by 5% violates inner <= outer inclusion (N14b-29, N14b-32, N14b-27)", nc = [] }
+derivation = "docs/derivations/skel-ka-987-square-stance-admit.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "skel-late-01"
+
+[[ka]]
+id = "KA-988"
+section = "§14.16"
+owner = "GATE-SKEL-10"
+fixture = "skel-ka-988-forward-com-exclude"
+same_as = ""
+case = "Same 16 kg assembly with CoM shifted 0.05 m forward on (+-0.2, +-0.2) m stance"
+truth = { kind = "rational", value = "981/10" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Composing with twist map instead of wrench map loses moment arm and falsely admits 98.1 N > 80 N (N14b-29, N14b-32)", nc = [] }
+derivation = "docs/derivations/skel-ka-988-forward-com-exclude.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "skel-late-02"
+
+[[ka]]
+id = "KA-989"
+section = "§14.16"
+owner = "GATE-SKEL-10"
+fixture = "skel-ka-989-diagonal-trot-exclude"
+same_as = ""
+case = "Same 16 kg assembly in diagonal trot (two diagonal feet in stance)"
+truth = { kind = "rational", value = "1962/25" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Screen ignoring stance set (assuming four feet always in contact) falsely admits 78.48 N > 40 N per foot (N14b-29, N14b-32)", nc = [] }
+derivation = "docs/derivations/skel-ka-989-diagonal-trot-exclude.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "skel-late-03"
+
+[[ka]]
+id = "KA-990"
+section = "§14.17"
+owner = "GATE-SKEL-11"
+fixture = "skel-ka-990-welded-fold-inertia"
+same_as = ""
+case = "Fold of welded child: parent 2 kg (0.02*I at origin) + child 1 kg (0.01*I at (0.3, 0, 0) m)"
+truth = { kind = "text", value = "Mass 3 kg; CoM (0.1, 0, 0) m; inertia diag(0.03, 0.12, 0.12) at origin and diag(0.03, 0.09, 0.09) kg*m^2 at combined CoM" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Adding inertias without parallel-axis offset gives 0.03*I (wrong by 0.09 kg*m^2 on two axes); dropping child gives 2 kg (N14b-33)", nc = [] }
+derivation = "docs/derivations/skel-ka-990-welded-fold-inertia.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "skel-late-04"
+
+[[ka]]
+id = "KA-991"
+section = "§14.17"
+owner = "GATE-SKEL-11"
+fixture = "skel-ka-991-reduced-humanoid-mass"
+same_as = ""
+case = "Reduced humanoid g1-reduced-30 (31.96314202 kg) vs 38-link source (33.34014202 kg) on 320 N static support at g = 9.81 m/s^2"
+truth = { kind = "text", value = "Reduced weighs 313.5584 N (<=320 N); source weighs 327.0668 N (>320 N); reduced-model result carries reduction in evidence" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Importer silently dropping links is refused by mass accounting; reduced profile used as import-parity reference is rejected (N14b-34, N14b-24)", nc = [] }
+derivation = "docs/derivations/skel-ka-991-reduced-humanoid-mass.md"
+label = "DESIGN"
+due = "M1"
+printed = "to set"
+slug = "skel-late-05"

@@ -390,3 +390,25 @@ count = 6
 status = "filled"
 milestone = "M5"
 tags = ["L31-1", "L31-2", "L31-3", "L31-4", "L31-5", "L31-6"]
+
+[[block]]
+registry = "ka"
+first = 982
+last = 986
+owner = "N23-KA"
+section = "§23.25 to §23.29"
+count = 5
+status = "filling"
+milestone = "M2"
+tags = ["KA-23-L1", "KA-23-L2", "KA-23-L3", "KA-23-L4", "KA-23-L5"]
+
+[[block]]
+registry = "ka"
+first = 987
+last = 991
+owner = "N14-KA"
+section = "§14.16, §14.17"
+count = 5
+status = "filled"
+milestone = "M1"
+tags = ["skel-late-01", "skel-late-02", "skel-late-03", "skel-late-04", "skel-late-05"]

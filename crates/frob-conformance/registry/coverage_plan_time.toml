@@ -1047,3 +1047,57 @@ column = "ka_rows"
 rows = ["KA-964", "KA-965", "KA-966", "KA-967", "KA-968", "KA-969", "KA-970", "KA-971", "KA-972", "KA-973", "KA-974", "KA-975", "KA-976", "KA-977", "KA-978", "KA-979", "KA-980", "KA-981"]
 bead = "N25-KA"
 note = "Allocated 18 late §25.29-§25.39 Augur known-answer rows KA-964..=KA-981 (block issued to N25-KA)."
+
+[[change]]
+date = "2026-12-18"
+kind = "row-appended"
+chapter = "Cortex"
+column = "ka_rows"
+rows = ["KA-982", "KA-983", "KA-984", "KA-985", "KA-986"]
+bead = "N23-KA"
+note = "Allocated 5 late Cortex known-answer rows KA-982..=KA-986 (§23.25 to §23.29, GATE-CORTEX-18..=22); KA-589 none-stated control and 4 plan-time to-set tolerances remain open per N38b-33/N38b-27; KA-593 expanded to host/lockstep/cuda/metal per Round-4 Note #1."
+
+[[change]]
+date = "2026-12-18"
+kind = "obligation-closed"
+chapter = "Skeleton"
+column = "control"
+rows = ["KA-262", "KA-263", "KA-269", "KA-287", "KA-288", "KA-290", "KA-292"]
+bead = "N14-KA"
+note = "Supplied concrete negative controls for all 7 plan-time no-stated-control Skeleton rows (3 added by N14-KA, 4 supplied by owning beads BD-063, BD-057, BD-066, BD-059/N14a-18/N29ax-01)."
+
+[[change]]
+date = "2026-12-18"
+kind = "obligation-closed"
+chapter = "Skeleton"
+column = "tolerance"
+rows = ["KA-262", "KA-265", "KA-266", "KA-269"]
+bead = "N14-KA"
+note = "Closed 4 of 6 plan-time to-set tolerances: KA-262 exact rational per Round-4 Note #1 (N14a-10), KA-265 1e-9 rel (BD-109), KA-266 1e-9 rel (N14b-03), KA-269 1e-9 rel (N14b-03/N38b-47); KA-264 random limbs and KA-267 chord stay to-set."
+
+[[change]]
+date = "2026-12-18"
+kind = "row-appended"
+chapter = "Skeleton"
+column = "ka_rows"
+rows = ["KA-987", "KA-988", "KA-989", "KA-990", "KA-991"]
+bead = "N14-KA"
+note = "Allocated 5 late Skeleton known-answer rows KA-987..=KA-991 (§14.16 quasi-static screens, §14.17 welded fold & g1-reduced-30 mass accounting)."
+
+[[change]]
+date = "2026-12-18"
+kind = "obligation-closed"
+chapter = "Sensorium"
+column = "control"
+rows = ["KA-474", "KA-482", "KA-485", "KA-492", "KA-494", "KA-499", "KA-500", "KA-502", "KA-505", "KA-510", "KA-511", "KA-512", "KA-513", "KA-514", "KA-515", "KA-516", "KA-517", "KA-518", "KA-519", "KA-520", "KA-521", "KA-522", "KA-523"]
+bead = "N20-KA"
+note = "Owner-set negative controls for 23 of 35 plan-time Sensorium rows without a control (12 remain none stated for N38b-32; KA-489 and KA-496 remain boundary-only until N38b-28 mutations are seeded)."
+
+[[change]]
+date = "2026-12-18"
+kind = "obligation-closed"
+chapter = "Sensorium"
+column = "tolerance"
+rows = ["KA-481", "KA-482", "KA-483", "KA-484", "KA-495", "KA-511", "KA-512", "KA-514", "KA-515", "KA-516", "KA-517", "KA-518", "KA-520", "KA-523"]
+bead = "N20-KA"
+note = "Owner-set tolerances for 14 of 18 plan-time Sensorium to-set rows, including Round-4 notes #1 (KA-481 by BD-188) and #2 (KA-483 by N20a-21); 4 IMU rows KA-466..=KA-469 remain to-set pending gate ratification."

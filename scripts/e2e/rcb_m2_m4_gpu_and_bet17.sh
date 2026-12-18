@@ -71,8 +71,13 @@ e2e_cmd --name "compose_rcb08a" -- \
   env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/rcb_08a_m2_kill_gates.sh"
 e2e_assert_eq "rcb08a_exit" "${E2E_LAST_EXIT}" "0"
 
-e2e_cmd --name "compose_rcb08" -- \
-  env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/rcb_08_m3_m4_worlds_tenfold.sh"
+if [ "${FAST_OFFLINE}" = "1" ]; then
+  e2e_cmd --name "compose_rcb08" -- \
+    env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/rcb_08_m3_m4_worlds_tenfold.sh" --fast-offline
+else
+  e2e_cmd --name "compose_rcb08" -- \
+    env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/rcb_08_m3_m4_worlds_tenfold.sh"
+fi
 e2e_assert_eq "rcb08_exit" "${E2E_LAST_EXIT}" "0"
 
 if [ "${FAST_OFFLINE}" = "0" ]; then

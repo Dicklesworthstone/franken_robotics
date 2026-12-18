@@ -42,7 +42,8 @@ repo = Path(sys.argv[2])
 if mode == "check-sources":
     orbit = (repo / "crates/frob-arena/src/study/orbit_compress.rs").read_text(encoding="utf-8")
     morph = (repo / "crates/frob-control/src/schrodinger_morph.rs").read_text(encoding="utf-8")
-    for name, src in (("orbit_compress.rs", orbit), ("schrodinger_morph.rs", morph)):
+    shield = (repo / "crates/frob-shield/src/cbf_guard.rs").read_text(encoding="utf-8")
+    for name, src in (("orbit_compress.rs", orbit), ("schrodinger_morph.rs", morph), ("cbf_guard.rs", shield)):
         code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("//"))
         for tok in ("unsafe ", "todo!", "unimplemented!", "println!", "eprintln!", "serde"):
             assert tok not in code, f"forbidden token `{tok}` in {name}"
@@ -50,6 +51,8 @@ if mode == "check-sources":
         assert sym in orbit, f"missing `{sym}` in orbit_compress.rs"
     for sym in ("log_sinkhorn_morph", "CbfSafeStopFallback", "MorphPolicyConfig"):
         assert sym in morph, f"missing `{sym}` in schrodinger_morph.rs"
+    for sym in ("CbfBarrierState", "ShieldedMorphDecision", "NoAuthorization"):
+        assert sym in shield, f"missing `{sym}` in cbf_guard.rs"
     print(json.dumps({"ok": True}))
     sys.exit(0)
 
@@ -97,11 +100,13 @@ JSON
   exit 0
 fi
 
-e2e_step "stage1_static_orbit_compress" "Verify Burnside orbit-compression (frob-arena) and log-domain Schrodinger-Bridge morphing (frob-control) sources"
+e2e_step "stage1_static_orbit_compress" "Verify Burnside orbit-compression (frob-arena), Schrodinger-Bridge morphing (frob-control), and CBF runtime shield (frob-shield)"
 e2e_assert_file "orbit_src" "${E2E_REPO_ROOT}/crates/frob-arena/src/study/orbit_compress.rs"
 e2e_assert_file "orbit_test" "${E2E_REPO_ROOT}/crates/frob-arena/tests/orbit_compress_exact.rs"
 e2e_assert_file "morph_src" "${E2E_REPO_ROOT}/crates/frob-control/src/schrodinger_morph.rs"
 e2e_assert_file "morph_test" "${E2E_REPO_ROOT}/crates/frob-control/tests/schrodinger_morph_cbf.rs"
+e2e_assert_file "shield_src" "${E2E_REPO_ROOT}/crates/frob-shield/src/cbf_guard.rs"
+e2e_assert_file "shield_test" "${E2E_REPO_ROOT}/crates/frob-shield/tests/conformance.rs"
 
 e2e_cmd --name "verify_rcb19_sources" -- python3 "${HELPER_PY}" check-sources "${E2E_REPO_ROOT}"
 e2e_assert_eq "rcb19_sources_exit" "${E2E_LAST_EXIT}" "0"
@@ -113,7 +118,7 @@ if [ "${FAST_OFFLINE}" = "0" ]; then
   TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb19-${E2E_RUN_ID}}"
   mkdir -p "${TARGET_DIR}"
 
-  e2e_step "stage2_cargo_orbit_and_schrodinger" "Run frob-arena orbit_compress_exact and frob-control schrodinger_morph_cbf via rch cargo"
+  e2e_step "stage2_cargo_orbit_and_schrodinger" "Run frob-arena orbit_compress_exact, frob-control schrodinger_morph_cbf, and frob-shield conformance via rch cargo"
   e2e_cmd --name "cargo_test_orbit_compress_exact" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
     cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-arena --test orbit_compress_exact
@@ -123,4 +128,9 @@ if [ "${FAST_OFFLINE}" = "0" ]; then
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
     cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-control --test schrodinger_morph_cbf
   e2e_assert_eq "schrodinger_morph_cbf_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_frob_shield" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-shield --test conformance
+  e2e_assert_eq "frob_shield_exit" "${E2E_LAST_EXIT}" "0"
 fi

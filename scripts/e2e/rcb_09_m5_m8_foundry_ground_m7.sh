@@ -103,11 +103,17 @@ fi
 SUB_LOGS="${E2E_WORK_DIR}/sub_logs"
 mkdir -p "${SUB_LOGS}"
 
-e2e_step "stage1_static_no_authorization_ast_gate" "Verify frob-core/src/auth.rs and frob-foundry statically enforce single-inhabitant False on all authorization flags"
+e2e_step "stage1_static_no_authorization_ast_gate" "Verify frob-core/src/auth.rs, frob-foundry, frob-shield, frob-synth, and frob-lifecycle enforce static False authorization"
 e2e_assert_file "core_auth_rs" "${E2E_REPO_ROOT}/crates/frob-core/src/auth.rs"
 e2e_assert_file "foundry_packet_rs" "${E2E_REPO_ROOT}/crates/frob-foundry/src/packet.rs"
 e2e_assert_file "foundry_tolerance_rs" "${E2E_REPO_ROOT}/crates/frob-foundry/src/tolerance.rs"
 e2e_assert_file "foundry_auth_test" "${E2E_REPO_ROOT}/crates/frob-foundry/tests/authorized_false_ast.rs"
+e2e_assert_file "shield_cbf_rs" "${E2E_REPO_ROOT}/crates/frob-shield/src/cbf_guard.rs"
+e2e_assert_file "shield_test" "${E2E_REPO_ROOT}/crates/frob-shield/tests/conformance.rs"
+e2e_assert_file "synth_src" "${E2E_REPO_ROOT}/crates/frob-synth/src/lib.rs"
+e2e_assert_file "synth_test" "${E2E_REPO_ROOT}/crates/frob-synth/tests/conformance.rs"
+e2e_assert_file "lifecycle_src" "${E2E_REPO_ROOT}/crates/frob-lifecycle/src/lib.rs"
+e2e_assert_file "lifecycle_test" "${E2E_REPO_ROOT}/crates/frob-lifecycle/tests/conformance.rs"
 e2e_assert_file "ground_no_claim_test" "${E2E_REPO_ROOT}/crates/frob-ground/tests/no_claim.rs"
 
 e2e_cmd --name "verify_auth_ast_gate" -- \
@@ -130,11 +136,26 @@ if [ "${FAST_OFFLINE}" = "0" ]; then
   TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb09-${E2E_RUN_ID}}"
   mkdir -p "${TARGET_DIR}"
 
-  e2e_step "stage3_cargo_foundry_and_ground" "Run frob-foundry authorized_false_ast and frob-ground no_claim & reality_martingale_shift via rch cargo"
+  e2e_step "stage3_cargo_foundry_and_ground" "Run frob-foundry, frob-shield, frob-synth, frob-lifecycle, and frob-ground suites via rch cargo"
   e2e_cmd --name "cargo_test_foundry_authorized_false" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
     cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-foundry --test authorized_false_ast --test conformance
   e2e_assert_eq "foundry_authorized_false_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_frob_shield" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-shield --test conformance
+  e2e_assert_eq "frob_shield_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_frob_synth" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-synth --test conformance
+  e2e_assert_eq "frob_synth_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_frob_lifecycle" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-lifecycle --test conformance
+  e2e_assert_eq "frob_lifecycle_exit" "${E2E_LAST_EXIT}" "0"
 
   e2e_cmd --name "cargo_test_ground_no_claim" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \

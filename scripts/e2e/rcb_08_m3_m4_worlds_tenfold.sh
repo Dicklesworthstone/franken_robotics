@@ -11,7 +11,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "rcb_08_m3_m4_worlds_tenfold" "RCB-08" "$@"
+FAST_OFFLINE=0
+PASSTHRU=()
+for arg in "$@"; do
+  if [ "$arg" = "--fast-offline" ]; then
+    FAST_OFFLINE=1
+  else
+    PASSTHRU+=("$arg")
+  fi
+done
+
+e2e_init "rcb_08_m3_m4_worlds_tenfold" "RCB-08" "${PASSTHRU[@]+"${PASSTHRU[@]}"}"
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_08_m3_m4_worlds_tenfold.sh\n'
@@ -80,7 +90,15 @@ e2e_cmd --name "compose_rcb08a" -- \
   env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/rcb_08a_m2_kill_gates.sh"
 e2e_assert_eq "rcb08a_exit" "${E2E_LAST_EXIT}" "0"
 
-e2e_step "stage2_s36_7_disclosure_and_bet17_observe" "Verify §36.7 disclosure schema and Convention 15 --observe BET-17 telemetry"
+e2e_step "stage2_s36_7_disclosure_and_bet17_observe" "Verify §36.7 disclosure schema, M2-M4 crate sources (phylum, sense, learn), and Convention 15 --observe BET-17 telemetry"
+e2e_assert_file "phylum_src" "${E2E_REPO_ROOT}/crates/frob-phylum/src/lib.rs"
+e2e_assert_file "phylum_test" "${E2E_REPO_ROOT}/crates/frob-phylum/tests/conformance.rs"
+e2e_assert_file "sense_src" "${E2E_REPO_ROOT}/crates/frob-sense/src/lib.rs"
+e2e_assert_file "sense_test" "${E2E_REPO_ROOT}/crates/frob-sense/tests/conformance.rs"
+e2e_assert_file "learn_rollout" "${E2E_REPO_ROOT}/crates/frob-learn/src/rollout.rs"
+e2e_assert_file "learn_policy" "${E2E_REPO_ROOT}/crates/frob-learn/src/policy.rs"
+e2e_assert_file "learn_gae" "${E2E_REPO_ROOT}/crates/frob-learn/src/gae.rs"
+e2e_assert_file "learn_test" "${E2E_REPO_ROOT}/crates/frob-learn/tests/conformance.rs"
 cat > "${E2E_WORK_DIR}/good_disc.json" <<'JSON'
 {"host":"pending-trj-e1","device":"rtx4090","seed":"0","n_designs":"40","wall_s":"0","envelope_class":"E0","reality_line":"no-claim"}
 JSON
@@ -88,6 +106,29 @@ e2e_cmd --name "verify_s36_7_disclosure" -- \
   python3 "${HELPER_PY}" check-s36-disclosure "${E2E_WORK_DIR}/good_disc.json"
 e2e_assert_eq "s36_7_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "s36_7_ok" "/ok" "true"
+
+if [ "${FAST_OFFLINE}" = "0" ]; then
+  frob_disk_preflight "${E2E_WORK_DIR}" "1"
+  MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
+  TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb08-${E2E_RUN_ID}}"
+  mkdir -p "${TARGET_DIR}"
+
+  e2e_step "stage3_cargo_m2_m4_crates" "Run frob-phylum, frob-sense, and frob-learn conformance suites via rch cargo"
+  e2e_cmd --name "cargo_test_frob_phylum" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-phylum --test conformance
+  e2e_assert_eq "frob_phylum_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_frob_sense" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-sense --test conformance
+  e2e_assert_eq "frob_sense_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_frob_learn" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-learn --test conformance
+  e2e_assert_eq "frob_learn_exit" "${E2E_LAST_EXIT}" "0"
+fi
 
 # Convention 15 --observe readiness telemetry (asserted: false; live GPU/Ten-Fold gates pending E1/E2)
 e2e_metric "bet17_design_count_spec" "40" "designs" ">=" "40" --observe

@@ -186,3 +186,72 @@ pub fn morph_and_guard_policy(
         }
     }
 }
+
+/// Fast-path `< 30 ns/tick` SOS/CBF + DRO safety decision (`RCB-15`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SosCbfTickAction {
+    /// Nominal proposed control satisfies `dB/dt + gamma * B_dro >= 0`.
+    Nominal { torque_nm: f64, barrier_value: f64 },
+    /// Single-constraint closed-form CBF-QP projection enforcing forward invariance.
+    CbfProjected { torque_nm: f64, barrier_value: f64 },
+    /// Deterministic conservative fallback (`static-clamp-fallback`) triggered whenever `B_dro < 0`.
+    StaticClampFallback {
+        mode: &'static str,
+        torque_nm: f64,
+        barrier_value: f64,
+    },
+}
+
+/// Evaluate runtime `O(d^2)` SOS barrier `B(z) = z^T Q z`, apply per-episode Wasserstein DRO
+/// tightening, and project nominal torque `u_nom` via closed-form 1-constraint CBF-QP
+/// `L_f B + L_g B * u + gamma * B_dro >= 0` (`RCB-15`).
+///
+/// Whenever `B_dro < 0.0` or `L_g B` is degenerate under violation, deterministically fails closed
+/// to `SosCbfTickAction::StaticClampFallback { mode: "static-clamp-fallback", .. }`.
+#[inline]
+#[must_use]
+pub fn evaluate_sos_cbf_tick(
+    runtime: &crate::sos_synth::SosBarrierRuntime,
+    dro: &crate::sos_synth::WassersteinDroBudget,
+    basis_z: &[f64],
+    grad_norm: f64,
+    lf_b: f64,
+    lg_b: f64,
+    u_nom: f64,
+    safe_clamp_abs: f64,
+) -> SosCbfTickAction {
+    let b_nom = runtime.eval_quadratic(basis_z);
+    let b_dro = dro.tightened_barrier(b_nom, grad_norm);
+    let clamp = safe_clamp_abs.abs();
+
+    if !b_dro.is_finite() || b_dro < 0.0 {
+        return SosCbfTickAction::StaticClampFallback {
+            mode: "static-clamp-fallback",
+            torque_nm: 0.0,
+            barrier_value: b_dro,
+        };
+    }
+
+    let lhs = lf_b + lg_b * u_nom + runtime.gamma * b_dro;
+    if lhs >= 0.0 {
+        return SosCbfTickAction::Nominal {
+            torque_nm: u_nom.clamp(-clamp, clamp),
+            barrier_value: b_dro,
+        };
+    }
+
+    // Closed-form minimum-norm CBF-QP projection: u* = u_nom - (lhs / (L_g B)^2) * L_g B
+    let denom = lg_b * lg_b;
+    if denom <= 1e-18 || !denom.is_finite() {
+        return SosCbfTickAction::StaticClampFallback {
+            mode: "static-clamp-fallback",
+            torque_nm: 0.0,
+            barrier_value: b_dro,
+        };
+    }
+    let u_proj = (u_nom - (lhs / denom) * lg_b).clamp(-clamp, clamp);
+    SosCbfTickAction::CbfProjected {
+        torque_nm: u_proj,
+        barrier_value: b_dro,
+    }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "frob-mcp"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "MCP JSON-RPC surface with <=7-tool task clusters, GATE-SAFE-02 prompt-injection-as-data isolation, and deterministic cancellation DST (RCB-05A, RCB-12, RCB-13, §32)."
+
+[package.metadata.frob]
+layer = 7
+rank = 1
+
+[dependencies]
+frob-core = { path = "../../crates/frob-core" }
+frob-scene = { path = "../../crates/frob-scene" }
+frob-verbs = { path = "../../crates/frob-verbs" }
+
+[dev-dependencies]
+frob-core = { path = "../../crates/frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

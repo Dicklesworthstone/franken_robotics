@@ -1,0 +1,21 @@
+# Machine-readable crate contract for frob-mcp (RCB-05A, RCB-12, RCB-13, BD-023, N34-08).
+
+[crate]
+name = "frob-mcp"
+layer = 7
+rank = 1
+plane = "decision"
+determinism = "D0"
+evidence = "Tested"
+gates = []
+refusals = []
+
+[budgets]
+wall_ms = 50
+memory_mib = 64
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]

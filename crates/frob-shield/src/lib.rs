@@ -5,7 +5,13 @@
 #![forbid(unsafe_code)]
 
 pub mod cbf_guard;
+pub mod sos_synth;
 
 pub use cbf_guard::{
-    CbfBarrierState, ShieldedMorphDecision, ShieldedMorphReport, morph_and_guard_policy,
+    CbfBarrierState, ShieldedMorphDecision, ShieldedMorphReport, SosCbfTickAction,
+    evaluate_sos_cbf_tick, morph_and_guard_policy,
+};
+pub use sos_synth::{
+    ExactRationalGram, FenergyRecord, SosBarrierRuntime, SosError, WassersteinDroBudget,
+    synthesize_dsos_barrier, verify_gram_psd_exact,
 };

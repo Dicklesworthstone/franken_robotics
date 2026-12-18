@@ -25,6 +25,8 @@ pub mod refuse;
 pub mod spectral;
 pub mod stats;
 pub mod structure;
+pub mod worker_client;
+pub mod worker_session;
 
 #[cfg(feature = "harness")]
 pub mod harness;
@@ -41,13 +43,8 @@ pub use refuse::{
 };
 
 /// Sorted list of the five FrankenSim crates admitted in `INT-FSIM-01` (`BD-006`).
-pub const ADMITTED_FRANKENSIM_CRATES: [&str; 5] = [
-    "fs-contact",
-    "fs-ga",
-    "fs-mbd",
-    "fs-query",
-    "fs-time",
-];
+pub const ADMITTED_FRANKENSIM_CRATES: [&str; 5] =
+    ["fs-contact", "fs-ga", "fs-mbd", "fs-query", "fs-time"];
 
 /// FrankenSim commit pinned in `franken-stack.lock` when `frob-fsim` was created.
 pub const FRANKENSIM_PIN_REV: &str = "08e9195c6faea3363377b7fdfb6d6b07f5b552f3";

@@ -20,6 +20,7 @@ compile_error!("frob-arena: conformance mutations are forbidden in release build
 pub mod metrics;
 pub mod qual;
 pub mod registry;
+pub mod runner;
 pub mod scorecard;
 pub mod study;
 

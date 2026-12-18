@@ -220,10 +220,21 @@ docking_exact = { path = "../../tools/pilots/docking_exact" }
 franken-kernel = { path = "../../../asupersync/franken_kernel", default-features = false }
 # D-2 checks the public APIs of construction owners in debug and release.
 # Enabling the mutation umbrella for these imports would forbid release tests.
+frob-analyze = { path = "../frob-analyze" }
+frob-arena = { path = "../frob-arena" }
+frob-contact = { path = "../frob-contact" }
+frob-control = { path = "../frob-control" }
+frob-dyn = { path = "../frob-dyn" }
+frob-foundry = { path = "../frob-foundry" }
+frob-ground = { path = "../frob-ground" }
 frob-kir = { path = "../frob-kir", default-features = false }
+frob-lemma = { path = "../frob-lemma" }
 frob-lie = { path = "../frob-lie", default-features = false }
+frob-lifecycle = { path = "../frob-lifecycle" }
 frob-mission = { path = "../frob-mission" }
+frob-nemesis = { path = "../frob-nemesis" }
 frob-scene = { path = "../frob-scene", default-features = false }
+frob-shield = { path = "../frob-shield" }
 fsci-integrate = { path = "../../../frankenscipy/crates/fsci-integrate", default-features = false }
 fsci-opt = { path = "../../../frankenscipy/crates/fsci-opt", default-features = false }
 fsci-spatial = { path = "../../../frankenscipy/crates/fsci-spatial", default-features = false }

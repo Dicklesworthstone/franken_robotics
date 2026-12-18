@@ -739,14 +739,24 @@ dependencies = [
  "docking_exact",
  "franken-kernel",
  "frob-actuate",
+ "frob-analyze",
  "frob-arena",
  "frob-cert",
+ "frob-contact",
+ "frob-control",
  "frob-core",
+ "frob-dyn",
+ "frob-foundry",
  "frob-fsim",
+ "frob-ground",
  "frob-kir",
+ "frob-lemma",
  "frob-lie",
+ "frob-lifecycle",
  "frob-mission",
+ "frob-nemesis",
  "frob-scene",
+ "frob-shield",
  "frob-verbs",
  "fsci-integrate",
  "fsci-opt",
@@ -943,6 +953,15 @@ dependencies = [
  "frob-foundry",
  "frob-ground",
  "frob-model",
+]
+
+[[package]]
+name = "frob-mcp"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+ "frob-scene",
+ "frob-verbs",
 ]
 
 [[package]]

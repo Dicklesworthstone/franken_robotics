@@ -1,0 +1,27 @@
+# Attached exit-review checks table (RCB-05, N40-05 §5a, docs/delivery/exits/TEMPLATE.md §10).
+# Every attached check emits `{blocks, check, milestone, report_path, section, warnings}` JSON;
+# a check that is absent, exits non-zero, or emits invalid JSON is recorded as `not-run`
+# and blocks exit (never marked passed).
+
+schema = "frob.exit-checks/1"
+
+[[check]]
+id = "close-audit"
+script = "scripts/exit/close-audit.sh"
+section = "§4"
+gate = "GATE-GAUNT-01"
+required_for = ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8"]
+
+[[check]]
+id = "register-agreement"
+script = "scripts/exit/register-agreement.sh"
+section = "§3"
+gate = "GATE-GAUNT-10"
+required_for = ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8"]
+
+[[check]]
+id = "risk-review"
+script = "scripts/exit/risk-review.sh"
+section = "§6"
+gate = "GATE-GAUNT-10"
+required_for = ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8"]

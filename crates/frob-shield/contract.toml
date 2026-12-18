@@ -21,4 +21,5 @@ on_calibration = "reference-path"
 [features]
 
 [api.float_ok]
-"cbf_guard" = "Discrete-time CBF barrier margin h(x), decay rate alpha, optimal-transport probability marginals, and Sinkhorn cost matrices (RCB-19)."
+"cbf_guard" = "Discrete-time CBF barrier margin h(x), decay rate alpha, optimal-transport probability marginals, Sinkhorn cost matrices, and <30 ns CBF-QP projection (RCB-15, RCB-19)."
+"sos_synth" = "Compiled O(d^2) SOS quadratic barrier weights, class-K gamma, Wasserstein-1 DRO radius, CVaR_alpha quantiles, and .fenergy barrier margin (RCB-15)."

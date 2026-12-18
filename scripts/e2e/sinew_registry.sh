@@ -80,9 +80,11 @@ for rel in files:
 deriv_src = src / "docs/derivations"
 deriv_dst = dst / "docs/derivations"
 if deriv_src.is_dir():
-    deriv_dst.mkdir(parents=True, exist_ok=True)
-    for f in sorted(deriv_src.glob("*.md")):
-        shutil.copy2(f, deriv_dst / f.name)
+    for f in sorted(deriv_src.rglob("*.md")):
+        rel = f.relative_to(deriv_src)
+        dp = deriv_dst / rel
+        dp.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, dp)
 for rel_dir in ["fixtures", "receipts"]:
     sp = src / rel_dir
     dp = dst / rel_dir
@@ -150,10 +152,12 @@ _assert_plant_catch() {
   local combined="${E2E_WORK_DIR}/${assert_name}.combined.log"
   cat "${stdout_file}" "${stderr_file}" > "${combined}" 2>/dev/null || true
   if _plant_output_proves_catch "${exit_code}" "${combined}" "${test_fn}" "${tok1}" "${tok2}"; then
-    e2e_assert_eq "${assert_name}" "1" "1" --gate "GATE-GAUNT-02"
+    _e2e_emit_assert "${assert_name}" negative-control pass --caught true --gate "GATE-GAUNT-02" \
+      --observed "caught:${test_fn}" --expected "caught:${test_fn}"
     return 0
   else
-    e2e_assert_eq "${assert_name}" "0" "1" --gate "GATE-GAUNT-02"
+    _e2e_emit_assert "${assert_name}" negative-control fail --caught false --gate "GATE-GAUNT-02" \
+      --observed "missed:${test_fn}:exit=${exit_code}" --expected "caught:${test_fn}"
     return 1
   fi
 }
@@ -180,6 +184,9 @@ THROUGH="${FROB_MILESTONE}"
 if [ "${DRY}" != "1" ]; then
   CARGO_TARGET_DIR="$(frob_target_dir "frob-n15-ka-${E2E_RUN_ID}")"
   export CARGO_TARGET_DIR
+  export CARGO_BUILD_BUILD_DIR="${CARGO_TARGET_DIR}"
+  export CARGO_PROFILE_DEV_DEBUG=0
+  export CARGO_PROFILE_TEST_DEBUG=0
   mkdir -p "${CARGO_TARGET_DIR}"
   frob_disk_preflight "${CARGO_TARGET_DIR}" 5
   export RCH_REQUIRE_REMOTE=1
@@ -189,7 +196,7 @@ if [ "${DRY}" != "1" ]; then
   mkdir -p "${FROB_GAUNTLET_RECEIPTS_DIR}" "${FROB_KA_SCRATCH}"
 fi
 
-CARGO_TEST=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" -j 1 -p frob-conformance --test)
+CARGO_TEST=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 -p frob-conformance --test)
 
 _run_verify_plant() {
   local plant="$1"

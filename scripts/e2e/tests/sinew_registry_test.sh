@@ -77,6 +77,7 @@ source "${TARGET_SCRIPT}"
 for plant in wrong-equilibrium unknown-field tag-past-due; do
   pdir="${SCRATCH}/helper-${plant}"
   _stage_scratch_tree "${REPO_ROOT}" "${pdir}"
+  assert_eq "nested_deriv_staged_${plant}" "$([ -f "${pdir}/docs/derivations/fixture-cart-sill-dock/ka-602.md" ] && echo 1 || echo 0)" "1"
   _apply_n15_plant "${plant}" "${pdir}"
   case "${plant}" in
     wrong-equilibrium)
@@ -167,7 +168,7 @@ elif [[ "${args}" == *"--test g1_known_answers"* ]]; then
   rec_file="${rec_dir}/stub_${key}.json"
   printf '{"tier":"G1","filter":"%s","seed":0,"entries":[{"id":"ka:%s@host","site":"host","outcome":"obligation","measured":null,"first_diff":null}]}\n' \
     "${filter}" "${key}" > "${rec_file}"
-  printf 'GAUNTLET_RECEIPT %s\n' "${rec_file}"
+  printf 'receipt: %s\n' "${rec_file}"
   exit 0
 fi
 printf 'unexpected cargo invocation: %s\n' "${args}" >&2
@@ -193,7 +194,29 @@ assert_contains "ndjson_metric_rows_45" "${NDJSON}" '"rows_numbered"'
 assert_contains "ndjson_metric_to_set" "${NDJSON}" '"rows_to_set"'
 assert_contains "ndjson_denominator_47" "${NDJSON}" '"denominator_47"'
 
-# Verify all 3 E2E_PLANT_FAILURE modes fail loudly (non-zero) when caught!
+FROB_E2E_BIN=""
+for _cand in \
+  "${E2E_BIN:-}" \
+  "/Volumes/SANDISK_SSD/build/rch-target/frob-e2e/debug/frob-e2e" \
+  "${REPO_ROOT}/target/debug/frob-e2e"; do
+  if [ -n "${_cand}" ] && [ -x "${_cand}" ]; then
+    FROB_E2E_BIN="${_cand}"
+    break
+  fi
+done
+
+if [ -n "${FROB_E2E_BIN}" ]; then
+  LINT_RC=0
+  "${FROB_E2E_BIN}" lint "${NDJSON}" > "${SCRATCH}/normal_lint.out" 2>&1 || LINT_RC=$?
+  if [ "${LINT_RC}" -ne 0 ]; then
+    cat "${SCRATCH}/normal_lint.out" >&2
+  fi
+  assert_eq "normal_run_frob_e2e_lint_clean" "${LINT_RC}" "0"
+  CAUGHT_N="$(tail -n 1 "${NDJSON}" | jq -er '.gates[] | select(.id=="GATE-GAUNT-02") | .controls_caught')"
+  assert_eq "normal_run_gate_controls_caught_3" "${CAUGHT_N}" "3"
+fi
+
+# Verify all 3 E2E_PLANT_FAILURE modes fail loudly (non-zero) and pass frob-e2e lint!
 for plant in wrong-equilibrium unknown-field tag-past-due; do
   P_EXIT=0
   PATH="${STUB_BIN}:${PATH}" \
@@ -202,6 +225,15 @@ for plant in wrong-equilibrium unknown-field tag-past-due; do
     E2E_SCRATCH_ROOT="${SCRATCH}/plant-${plant}-scratch" \
     /bin/bash "${TARGET_SCRIPT}" > "${SCRATCH}/p_${plant}.out" 2> "${SCRATCH}/p_${plant}.err" || P_EXIT=$?
   assert_eq "verify_plant_${plant}_fails_nonzero" "$([ "${P_EXIT}" -ne 0 ] && echo 1 || echo 0)" "1"
+  if [ -n "${FROB_E2E_BIN}" ]; then
+    P_NDJSON="$(find "${SCRATCH}/plant-${plant}-logs" -maxdepth 3 -name '*.ndjson' | head -n 1)"
+    P_LINT_RC=0
+    "${FROB_E2E_BIN}" lint "${P_NDJSON}" > "${SCRATCH}/plant_${plant}_lint.out" 2>&1 || P_LINT_RC=$?
+    if [ "${P_LINT_RC}" -ne 0 ]; then
+      cat "${SCRATCH}/plant_${plant}_lint.out" >&2
+    fi
+    assert_eq "verify_plant_${plant}_frob_e2e_lint_clean" "${P_LINT_RC}" "0"
+  fi
 done
 
 printf 'sinew_registry_test: %d passed, %d failed\n' "${PASS}" "${FAIL}"

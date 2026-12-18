@@ -7,11 +7,13 @@
 #   1. registry_tests     Run `registry_check`, `known_answers_arena` (all 11 unit tests),
 #                         `known_answer_registry`, `known_answers_delivery`, and
 #                         `registry_allocations`.
-#   2. tier_rows          Run all 38 Arena rows on their declared tiers (`g1_known_answers`,
-#                         `g0_laws`, `g3_metamorphic`, `g4_chaos`, `g5_determinism`) with
-#                         `FROB_TEST_SEED=2401` and with `--features gauntlet-mutations`,
-#                         logging each row's outcome (`pass`, `fail`, `obligation`, `unbound`)
-#                         without ever counting an unbound carrier as passed.
+#   2. tier_rows          Inspect all 38 Arena rows through `g1_known_answers`'s cross-tier
+#                         dispatcher (`tier_main_with_peers` across G0/G1/G3/G4/G5) with
+#                         `FROB_TEST_SEED=2401` (raising `FROB_MILESTONE` per future-due row
+#                         without awarding current credit) and run the chapter mutation lane
+#                         (`e2e_tier g1_known_answers ch:24 --mutations`), logging each row's
+#                         outcome (`pass`, `fail`, `obligation`, `unbound`) without ever
+#                         counting an unbound carrier as passed.
 #   3. planted_negatives  Plant all three registry negative controls on isolated scratch
 #                         copies (`edited-truth`, `dropped-row`, `unregistered-control`)
 #                         and prove each fails its exact named test with expected diagnostics.
@@ -198,6 +200,9 @@ THROUGH="${FROB_MILESTONE}"
 if [ "${DRY}" != "1" ]; then
   CARGO_TARGET_DIR="$(frob_target_dir "frob-n24-ka-${E2E_RUN_ID}")"
   export CARGO_TARGET_DIR
+  export CARGO_BUILD_BUILD_DIR="${CARGO_TARGET_DIR}"
+  export CARGO_PROFILE_DEV_DEBUG=0
+  export CARGO_PROFILE_TEST_DEBUG=0
   mkdir -p "${CARGO_TARGET_DIR}"
   frob_disk_preflight "${CARGO_TARGET_DIR}" 5
   export RCH_REQUIRE_REMOTE=1
@@ -207,7 +212,7 @@ if [ "${DRY}" != "1" ]; then
   mkdir -p "${FROB_GAUNTLET_RECEIPTS_DIR}" "${FROB_KA_SCRATCH}"
 fi
 
-CARGO_TEST=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" -j 1 -p frob-conformance --test)
+CARGO_TEST=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 -p frob-conformance --test)
 
 _run_verify_plant() {
   local plant="$1"
@@ -306,38 +311,66 @@ e2e_assert_eq "arena_total_rows" "${ROW_COUNT}" "38"
 
 passed=0
 failed=0
-obligations=0
+control_obligations=0
+row_obligations=0
 unbound=0
 numbered_count=0
 late_count=0
 
 while IFS=$'\t' read -r key due tier sites tol owner ctrl_yes; do
   [ -n "${key}" ] || continue
+  [[ "${due}" =~ ^M[0-8]$ ]] || exit 2
   if [[ "${key}" == KA-ARENA-* ]]; then
     late_count=$((late_count + 1))
   else
     numbered_count=$((numbered_count + 1))
   fi
   if [ "${ctrl_yes}" = "no" ]; then
-    obligations=$((obligations + 1))
+    control_obligations=$((control_obligations + 1))
   fi
 
+  # A future-due row (M2/M3 when THROUGH=M1) gets an empty selection in
+  # g1_known_answers unless inspected at its own due milestone; never award
+  # current credit for a future-milestone pass.
+  FROB_MILESTONE="${THROUGH}"
+  if [ "${due#M}" -gt "${THROUGH#M}" ]; then
+    FROB_MILESTONE="${due}"
+  fi
+  export FROB_MILESTONE
+
   tier_bin="$(_tier_bin_for "${tier}")"
-  e2e_step "row_${key}" "Inspect Arena row ${key} (${tier} · ${sites}, owner=${owner}, due=${due}, tol=${tol}, ctrl=${ctrl_yes})"
-  _in_workspace e2e_tier "${tier_bin}" "ka:${key}" --expect-exit 0,101
+  e2e_step "row_${key}" "Inspect Arena row ${key} (${tier}/${tier_bin} · ${sites}, owner=${owner}, due=${due}, queried=${FROB_MILESTONE}, tol=${tol}, ctrl=${ctrl_yes})"
+  # Dispatch through g1_known_answers (`tier_main_with_peers` across G0/G1/G2/G3/G4/G5):
+  # bare tier binaries (e.g. g5_determinism for KA-597) reject unbound rows with
+  # EmptySelection and write no receipt, whereas g1_known_answers routes to the
+  # declared peer tier and always emits an auditable Gauntlet receipt.
+  _in_workspace e2e_tier "g1_known_answers" "ka:${key}" --expect-exit 0,101
   if [ "${DRY}" = "1" ]; then
     continue
   fi
 
   receipt="${E2E_LAST_RECEIPT}"
   e2e_assert_file "${key}_receipt" "${receipt}"
-  state="$(python3 -B - "${receipt}" "${ctrl_yes}" <<'PY'
+  state="$(python3 -B - "${receipt}" "${ctrl_yes}" "${E2E_LAST_EXIT}" <<'PY'
 import json, pathlib, sys
 doc = json.loads(pathlib.Path(sys.argv[1]).read_text("utf-8"))
 ctrl_yes = sys.argv[2]
+exit_code = int(sys.argv[3])
+ka = (doc.get("counts") or {}).get("known_answers") or {}
+if ka.get("due") != 1 or ka.get("failed", -1) != 0 or ka.get("controls_missed", -1) != 0:
+    print("fail")
+    sys.exit(0)
+caught_ids = {
+    c.get("id", "")
+    for c in doc.get("controls", [])
+    if c.get("outcome") == "caught"
+}
+if "NC-0544" not in caught_ids or "NC-0545" not in caught_ids:
+    print("fail")
+    sys.exit(0)
 entries = doc.get("entries", [])
 if not entries:
-    print("unbound")
+    print("fail")
     sys.exit(0)
 outcomes = [e.get("outcome", "") for e in entries]
 if any(o not in ("pass", "unbound", "obligation", "skipped", "conditional") for o in outcomes):
@@ -349,35 +382,86 @@ elif any(o == "unbound" for o in outcomes):
 elif any(o in ("obligation", "skipped", "conditional") for o in outcomes):
     print("obligation")
 elif all(o == "pass" for o in outcomes):
-    print("pass")
+    print("pass" if exit_code == 0 else "fail")
 else:
     print("fail")
 PY
 )"
+  if [ "${state}" = "pass" ] && [ "${FROB_MILESTONE}" != "${THROUGH}" ]; then
+    state="obligation"
+  fi
   verdict="skip"
   case "${state}" in
     pass) passed=$((passed + 1)); verdict="pass" ;;
     fail) failed=$((failed + 1)); verdict="fail" ;;
     unbound) unbound=$((unbound + 1)); verdict="skip" ;;
-    obligation) verdict="skip" ;;
+    obligation) row_obligations=$((row_obligations + 1)); verdict="skip" ;;
   esac
-  _e2e_emit_assert "${key} owner=${owner} tol=${tol} tier=${tier} sites=${sites} control=${ctrl_yes} outcome=${state}" \
+  _e2e_emit_assert "${key} owner=${owner} tol=${tol} tier=${tier} target=${tier_bin} sites=${sites} due=${due} queried=${FROB_MILESTONE} control=${ctrl_yes} outcome=${state}" \
     check "${verdict}" --ka "${key}" --observed "${state}" --expected "valid-runner-outcome"
 done <<EOF
 ${ROWS_TSV}
 EOF
+FROB_MILESTONE="${THROUGH}"
+export FROB_MILESTONE
 
-# Mutation lane pass with --features gauntlet-mutations across declared Arena tiers.
-e2e_step "tier_mutations" "Verify registered Arena controls under --features gauntlet-mutations"
-for tier_bin in g1_known_answers g0_laws g3_metamorphic g4_chaos g5_determinism; do
-  _in_workspace e2e_cmd --name "mut_${tier_bin}" --expect-exit 0,101 -- \
-    cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" -j 1 -p frob-conformance \
-      --features gauntlet-mutations --test "${tier_bin}" -- "ka:KA-59"
-  if [ "${DRY}" = "1" ]; then continue; fi
-  if [ "${E2E_LAST_EXIT}" != "0" ]; then
+# Mutation lane pass with --features gauntlet-mutations through G1's cross-tier
+# chapter selector (`ch:24` covers all 38 §24 Arena rows across G0/G1/G3/G4/G5,
+# runs registered controls including NC-0544/NC-0545 plus seeded Arena controls,
+# and captures a canonical Gauntlet receipt via e2e_tier).
+e2e_step "tier_mutations" "Verify Arena chapter and registered controls under --features gauntlet-mutations"
+FROB_MILESTONE="M3"
+if [ "${THROUGH#M}" -gt 3 ]; then
+  FROB_MILESTONE="${THROUGH}"
+fi
+export FROB_MILESTONE
+_in_workspace e2e_tier "g1_known_answers" "ch:24" --mutations --expect-exit 0,101
+if [ "${DRY}" != "1" ]; then
+  mut_receipt="${E2E_LAST_RECEIPT}"
+  e2e_assert_file "tier_mutations_ch24_receipt" "${mut_receipt}"
+  mut_check="$(python3 -B - "${mut_receipt}" "${E2E_LAST_EXIT}" <<'PY'
+import json, pathlib, sys
+doc = json.loads(pathlib.Path(sys.argv[1]).read_text("utf-8"))
+exit_code = int(sys.argv[2])
+ka = (doc.get("counts") or {}).get("known_answers") or {}
+due = ka.get("due", 0)
+missed = ka.get("controls_missed", -1)
+failed_rows = ka.get("failed", -1)
+unbound_rows = ka.get("unbound", 0)
+oblig_rows = ka.get("obligations", 0)
+skipped_sites = ka.get("skipped_sites", 0)
+caught_ids = sorted(
+    c.get("id", "")
+    for c in doc.get("controls", [])
+    if c.get("outcome") == "caught"
+)
+all_clear_exit_ok = (
+    exit_code == 0 or unbound_rows > 0 or oblig_rows > 0 or skipped_sites > 0
+)
+ok = (
+    due == 38
+    and missed == 0
+    and failed_rows == 0
+    and all_clear_exit_ok
+    and "NC-0544" in caught_ids
+    and "NC-0545" in caught_ids
+)
+print(f"{1 if ok else 0}\t{due}\t{missed}\t{failed_rows}")
+PY
+)"
+  IFS=$'\t' read -r mut_ok mut_due mut_missed mut_failed <<EOF
+${mut_check}
+EOF
+  e2e_assert_eq "tier_mutations_ch24_due" "${mut_due}" "38"
+  e2e_assert_eq "tier_mutations_ch24_controls_missed" "${mut_missed}" "0"
+  e2e_assert_eq "tier_mutations_ch24_failed" "${mut_failed}" "0"
+  e2e_assert_eq "tier_mutations_ch24_ok" "${mut_ok}" "1"
+  if [ "${mut_ok}" != "1" ]; then
     failed=$((failed + 1))
   fi
-done
+fi
+FROB_MILESTONE="${THROUGH}"
+export FROB_MILESTONE
 
 # ---------------------------------------------------------------------------
 # Step 3: Metrics
@@ -386,7 +470,7 @@ e2e_step "metrics" "Record Arena registry counts and gate coverage"
 e2e_metric "arena_rows_total" "${ROW_COUNT}" "rows" "==" "38"
 e2e_metric "arena_rows_numbered" "${numbered_count}" "rows" "==" "30"
 e2e_metric "arena_rows_late" "${late_count}" "rows" "==" "8"
-e2e_metric "arena_rows_control_obligations" "${obligations}" "rows" "==" "11"
+e2e_metric "arena_rows_control_obligations" "${control_obligations}" "rows" "==" "11"
 
 # ---------------------------------------------------------------------------
 # Step 4: Planted registry negative controls on isolated scratch copies
@@ -428,12 +512,13 @@ e2e_assert_digest_eq "controls_untouched" "${CONTROLS_BEFORE}" "$(_file_digest "
 e2e_metric "rows_passed" "${passed}" "rows" --observe
 e2e_metric "rows_failed" "${failed}" "rows" "==" "0"
 e2e_metric "rows_unbound" "${unbound}" "rows" --observe
-e2e_metric "rows_obligations" "${obligations}" "rows" --observe
+e2e_metric "rows_obligations" "${row_obligations}" "rows" --observe
+e2e_assert_eq "rows_denominator" "$((passed + failed + unbound + row_obligations))" "38"
 
 if [ "${failed}" -gt 0 ]; then
   exit 1
 fi
 if [ "${passed}" -ne 38 ]; then
-  e2e_skip "Arena registry verified (30 numbered + 8 late, 11 control obligations, 3/3 plants caught); mechanism rows passed=${passed} unbound=${unbound}"
+  e2e_skip "Arena registry verified (30 numbered + 8 late, ${control_obligations} plan-time control obligations, 3/3 plants caught); mechanism rows passed=${passed} obligation=${row_obligations} unbound=${unbound}"
   exit 77
 fi

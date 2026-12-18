@@ -75,7 +75,28 @@ assert_contains "dry_run_ka612" "${DRY_OUT}" "ka:KA-612"
 assert_contains "dry_run_ka623" "${DRY_OUT}" "ka:KA-623"
 assert_contains "dry_run_late_w1" "${DRY_OUT}" "ka:KA-ARENA-W1"
 assert_contains "dry_run_late_e2" "${DRY_OUT}" "ka:KA-ARENA-E2"
+assert_contains "dry_run_ka597_via_g1" "${DRY_OUT}" "--test g1_known_answers -- ka:KA-597"
+assert_contains "dry_run_mutations_ch24" "${DRY_OUT}" "--test g1_known_answers --features gauntlet-mutations -- ch:24"
 assert_contains "dry_run_mutations" "${DRY_OUT}" "--features gauntlet-mutations"
+
+# Static structural checks: cross-tier dispatch via g1_known_answers, future-milestone
+# inspection, e2e_tier for mutations (no e2e_cmd on tier binaries, no bogus ka:KA-59 filter).
+# shellcheck disable=SC2016
+assert_contains "uses_g1_cross_tier_dispatch" "${TARGET_SCRIPT}" 'e2e_tier "g1_known_answers" "ka:${key}"'
+assert_contains "uses_e2e_tier_mutations_ch24" "${TARGET_SCRIPT}" 'e2e_tier "g1_known_answers" "ch:24" --mutations'
+assert_contains "disables_dev_debuginfo" "${TARGET_SCRIPT}" 'CARGO_PROFILE_DEV_DEBUG=0'
+assert_contains "disables_test_debuginfo" "${TARGET_SCRIPT}" 'CARGO_PROFILE_TEST_DEBUG=0'
+if grep -Fq '"ka:KA-59"' "${TARGET_SCRIPT}"; then
+  assert_eq "no_broken_ka59_prefix_filter" "0" "1"
+else
+  assert_eq "no_broken_ka59_prefix_filter" "1" "1"
+fi
+# shellcheck disable=SC2016
+if grep -Fq 'e2e_tier "${tier_bin}"' "${TARGET_SCRIPT}"; then
+  assert_eq "no_direct_bare_tier_dispatch_for_unbound_rows" "0" "1"
+else
+  assert_eq "no_direct_bare_tier_dispatch_for_unbound_rows" "1" "1"
+fi
 
 NDJSON="$(find "${SCRATCH}/dry-logs" -maxdepth 3 -name '*.ndjson' | head -n 1)"
 assert_eq "dry_run_ndjson_exists" "$([ -n "${NDJSON}" ] && [ -f "${NDJSON}" ] && echo 1 || echo 0)" "1"
@@ -124,6 +145,155 @@ assert_eq "proves_catch_good" "$(_plant_output_proves_catch 101 "${GOOD_LOG}" de
 assert_eq "proves_catch_wrong_exit" "$(_plant_output_proves_catch 1 "${GOOD_LOG}" derived_values_recompute KA-602 625/256 && echo 1 || echo 0)" "0"
 assert_eq "proves_catch_missing_tok" "$(_plant_output_proves_catch 101 "${BAD_TOK_LOG}" derived_values_recompute KA-602 625/256 && echo 1 || echo 0)" "0"
 assert_eq "proves_catch_wrong_fn" "$(_plant_output_proves_catch 101 "${WRONG_FN_LOG}" derived_values_recompute KA-602 625/256 && echo 1 || echo 0)" "0"
+
+# 4. Behavioral replay against a stub cargo + real frob-e2e lint verification.
+#    Verifies all 38 rows (including G5 KA-597 at M1, G3 KA-599 at M2, M3 overdue-obligation
+#    exit 101 on KA-600/KA-623/KA-ARENA-A1, and ch:24 --mutations at M3) produce valid receipts
+#    and pass real frob-e2e lint with 0 findings (0 tier-without-receipt).
+FROB_E2E_BIN=""
+for _cand in \
+  "${E2E_BIN:-}" \
+  "/Volumes/SANDISK_SSD/build/rch-target/frob-e2e/debug/frob-e2e" \
+  "${REPO_ROOT}/target/debug/frob-e2e"; do
+  if [ -n "${_cand}" ] && [ -x "${_cand}" ]; then
+    FROB_E2E_BIN="${_cand}"
+    break
+  fi
+done
+
+if [ -n "${FROB_E2E_BIN}" ]; then
+  STUB_BIN="${SCRATCH}/stub-bin"
+  mkdir -p "${STUB_BIN}"
+  CALL_LOG="${SCRATCH}/stub_cargo_calls.log"
+  : > "${CALL_LOG}"
+  cat > "${STUB_BIN}/cargo" <<'STUBEOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'MS=%s ARGS=%s\n' "${FROB_MILESTONE:-unset}" "$*" >> "${STUB_CALL_LOG}"
+
+test_target=""
+has_mut="0"
+filter=""
+after_dd="0"
+prev=""
+for arg in "$@"; do
+  if [ "${after_dd}" = "1" ]; then
+    if [ -z "${filter}" ] && [[ "${arg}" != -* ]]; then
+      filter="${arg}"
+    fi
+    continue
+  fi
+  if [ "${arg}" = "--" ]; then
+    after_dd="1"
+    continue
+  fi
+  if [ "${prev}" = "--test" ]; then
+    test_target="${arg}"
+  fi
+  if [ "${arg}" = "gauntlet-mutations" ]; then
+    has_mut="1"
+  fi
+  prev="${arg}"
+done
+
+if [ "${test_target}" = "g1_known_answers" ]; then
+  rdir="${FROB_GAUNTLET_RECEIPTS_DIR:?missing FROB_GAUNTLET_RECEIPTS_DIR}"
+  mkdir -p "${rdir}"
+  seq_num="$(wc -l < "${STUB_CALL_LOG}" | tr -d ' ')"
+  rfile="${rdir}/$(printf '%064d' "${seq_num}").json"
+  ms="${FROB_MILESTONE:-M1}"
+  missed="${STUB_FORCE_MISSED:-0}"
+  if [ "${filter}" = "ch:24" ]; then
+    cat > "${rfile}" <<JSON
+{"schema":"frob.gauntlet.receipt/1","tier":"G1","filter":"ch:24","counts":{"known_answers":{"due":38,"failed":0,"unbound":0,"obligations":38,"skipped_sites":0,"controls_missed":${missed}}},"controls":[{"id":"NC-0544","gate":"GATE-GAUNT-02","outcome":"caught"},{"id":"NC-0545","gate":"GATE-GAUNT-02","outcome":"caught"}],"entries":[{"id":"ka:KA-594@host","site":"host","outcome":"obligation"}]}
+JSON
+    printf 'receipt: %s\n' "${rfile}"
+    if [ "${has_mut}" != "1" ]; then
+      exit 101
+    fi
+    # At M3 with open obligations, g1_known_answers legitimately exits 101 while writing a valid receipt.
+    exit 101
+  fi
+  row_key="${filter#ka:}"
+  cat > "${rfile}" <<JSON
+{"schema":"frob.gauntlet.receipt/1","tier":"G1","filter":"${filter}","counts":{"known_answers":{"due":1,"failed":0,"unbound":0,"obligations":1,"skipped_sites":0,"controls_missed":0}},"controls":[{"id":"NC-0544","gate":"GATE-GAUNT-02","outcome":"caught"},{"id":"NC-0545","gate":"GATE-GAUNT-02","outcome":"caught"}],"entries":[{"id":"ka:${row_key}@host","site":"host","outcome":"obligation"}]}
+JSON
+  printf 'receipt: %s\n' "${rfile}"
+  if [ "${ms}" = "M3" ]; then
+    exit 101
+  fi
+  exit 0
+fi
+
+if [ "${test_target}" = "known_answers_arena" ] && [ -n "${FROB_N24_KA_ROOT:-}" ]; then
+  case "${filter}" in
+    derived_values_recompute)
+      printf 'running 1 test\ntest derived_values_recompute ... FAILED\nKA-602 625/256 mismatch\n'
+      exit 101
+      ;;
+    arena_registry_loads)
+      printf 'running 1 test\ntest arena_registry_loads ... FAILED\nKA-611 gap KA-594 control.text\n'
+      exit 101
+      ;;
+  esac
+fi
+
+if [ "${test_target}" = "known_answers_arena" ]; then
+  printf 'test result: ok. 11 passed; 0 failed; 0 ignored\n'
+  exit 0
+fi
+
+printf 'test result: ok. 1 passed; 0 failed; 0 ignored\n'
+exit 0
+STUBEOF
+  chmod +x "${STUB_BIN}/cargo"
+
+  REPLAY_OUT="${SCRATCH}/replay.out"
+  REPLAY_ERR="${SCRATCH}/replay.err"
+  REPLAY_EXIT=0
+  PATH="${STUB_BIN}:${PATH}" \
+    STUB_CALL_LOG="${CALL_LOG}" \
+    E2E_BIN="${FROB_E2E_BIN}" \
+    E2E_LOGS_ROOT="${SCRATCH}/replay-logs" \
+    E2E_SCRATCH_ROOT="${SCRATCH}/replay-scratch" \
+    /bin/bash "${TARGET_SCRIPT}" > "${REPLAY_OUT}" 2> "${REPLAY_ERR}" || REPLAY_EXIT=$?
+
+  assert_eq "replay_exit_77_honest_obligation" "${REPLAY_EXIT}" "77"
+  assert_contains "replay_ka597_via_g1_m1" "${CALL_LOG}" "MS=M1 ARGS=test --manifest-path ${REPO_ROOT}/Cargo.toml --offline -j 1 -p frob-conformance --test g1_known_answers -- ka:KA-597"
+  assert_contains "replay_ka599_via_g1_m2" "${CALL_LOG}" "MS=M2 ARGS=test --manifest-path ${REPO_ROOT}/Cargo.toml --offline -j 1 -p frob-conformance --test g1_known_answers -- ka:KA-599"
+  assert_contains "replay_ka600_via_g1_m3" "${CALL_LOG}" "MS=M3 ARGS=test --manifest-path ${REPO_ROOT}/Cargo.toml --offline -j 1 -p frob-conformance --test g1_known_answers -- ka:KA-600"
+  assert_contains "replay_ka623_via_g1_m3" "${CALL_LOG}" "MS=M3 ARGS=test --manifest-path ${REPO_ROOT}/Cargo.toml --offline -j 1 -p frob-conformance --test g1_known_answers -- ka:KA-623"
+  assert_contains "replay_ch24_mutations_m3" "${CALL_LOG}" "MS=M3 ARGS=test --manifest-path ${REPO_ROOT}/Cargo.toml --offline -j 1 -p frob-conformance --test g1_known_answers --features gauntlet-mutations -- ch:24"
+  if grep -Fq -- "--test g5_determinism" "${CALL_LOG}"; then
+    assert_eq "replay_never_calls_bare_g5_determinism" "0" "1"
+  else
+    assert_eq "replay_never_calls_bare_g5_determinism" "1" "1"
+  fi
+
+  REPLAY_NDJSON="$(find "${SCRATCH}/replay-logs" -maxdepth 3 -name '*.ndjson' | head -n 1)"
+  assert_eq "replay_ndjson_exists" "$([ -n "${REPLAY_NDJSON}" ] && [ -f "${REPLAY_NDJSON}" ] && echo 1 || echo 0)" "1"
+
+  LINT_OUT="${SCRATCH}/replay_lint.out"
+  LINT_EXIT=0
+  "${FROB_E2E_BIN}" lint "${REPLAY_NDJSON}" > "${LINT_OUT}" 2>&1 || LINT_EXIT=$?
+  if [ "${LINT_EXIT}" -ne 0 ]; then
+    cat "${LINT_OUT}" >&2
+  fi
+  assert_eq "replay_frob_e2e_lint_zero_findings" "${LINT_EXIT}" "0"
+
+  # Fail-closed check: a missed control in tier_mutations MUST exit 1 (never 77 or 0).
+  FAIL_CALL_LOG="${SCRATCH}/stub_cargo_fail.log"
+  : > "${FAIL_CALL_LOG}"
+  FAIL_EXIT=0
+  PATH="${STUB_BIN}:${PATH}" \
+    STUB_CALL_LOG="${FAIL_CALL_LOG}" \
+    STUB_FORCE_MISSED=1 \
+    E2E_BIN="${FROB_E2E_BIN}" \
+    E2E_LOGS_ROOT="${SCRATCH}/fail-logs" \
+    E2E_SCRATCH_ROOT="${SCRATCH}/fail-scratch" \
+    /bin/bash "${TARGET_SCRIPT}" > "${SCRATCH}/fail.out" 2> "${SCRATCH}/fail.err" || FAIL_EXIT=$?
+  assert_eq "replay_fail_closed_on_missed_control" "${FAIL_EXIT}" "1"
+fi
 
 printf 'known_answers_arena_test.sh: %d passed, %d failed\n' "${PASS}" "${FAIL}"
 [ "${FAIL}" -eq 0 ]

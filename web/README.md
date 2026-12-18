@@ -482,6 +482,48 @@ extra interval supplies the starting velocity for the first difference.
   advancing the world. Pairing that value with the new pose can report a foot still
   loaded at liftoff. `staleOn` and `staleOff` count those switch disagreements.
 
+### Transfer a 40 ms contact forecast between walkers
+
+Use the directory and pin from a `--paired` capture above. Choose a new output file.
+
+```sh
+bun --smol tools/kitchen_demo/contact_forecast_study.ts PAIRED_DIR PIN NEW_FILE
+```
+
+The study fits on one dry, unloaded left turn from 0° at nominal speed. It tests
+the other robot from 45° across both directions, both speeds, both surfaces and
+both load conditions. It then reverses the roles. Each prefix of 0.25, 0.5, 1, 2
+or 4 seconds includes the 160 ms history and the 40 ms needed to see the label.
+At one second that leaves 200 examples. Adjacent windows overlap.
+
+To use a fitted head online in a replay, call `fit(examples(trainingSamples, 250), 'tied')`
+from `tools/kitchen_demo/contact_forecast.ts`. Create a fresh `contactHistory()` for
+each target trace. Feed it one sensor sample at a time and pass each non-null frame
+to the head. Positive scores predict loaded feet in left, right order. The first
+sample supplies the force scale. The learner never reads the target labels, pose,
+clock phase, joint names or command.
+
+Under sagittal reflection the feet exchange places. Lateral acceleration changes
+sign, as do roll and yaw rates. The tied ridge fit predicts the sum of the two
+switch labels from unchanged features and their difference from sign-changing
+features. It solves two smaller systems without doubling the training set.
+`augmented` explicitly doubles it. `swapOnly` leaves the IMU axes unchanged.
+
+The output includes per-turn counts, forecast digests, and errors for steady
+and changing contacts separately. `ber` averages false-positive and false-negative
+rates, then gives each turn equal weight. The frozen `signal` rule requires at
+least 20% lower error than both raw ridge and persistence in **each** direction
+at one second on dry unloaded turns, within 0.000001 of augmentation or better.
+The terminal reports median CPU time for fitting and one prediction on prepared
+features. This excludes simulation and feature construction. The file omits
+timings so repeated runs can be compared byte for byte.
+
+On the shipped simulation, the tied and augmented fits matched. A simple timer
+using the previous duration of each switch state beat both on dry Optimus.
+On wet G1, persistence beat the tied fit. Inspect those controls and the
+short-prefix failures even when `signal` is true. This experiment forecasts
+simulated sensors and makes no change to the walking controller.
+
 ## Layout
 
 | Path | Holds |

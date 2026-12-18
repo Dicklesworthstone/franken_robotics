@@ -250,23 +250,23 @@ fn jl_total_is_baseline_plus_additions_impl(root: &Path) -> Result<String, Strin
     let raw = fs::read_to_string(&verbs_path)
         .map_err(|e| format!("read `{}`: {e}", verbs_path.display()))?;
     let tbl = frob_toml::parse(raw.as_bytes()).map_err(|e| format!("parse verbs.toml: {e}"))?;
-    let registered_verbs = match tbl.get("verb").map(|sp| &sp.value) {
+    let registered_verbs = match tbl.get("verb") {
         Some(TomlValue::Array(arr)) => arr.len(),
         None => 0,
         _ => return Err("registries/verbs.toml `verb` is not an array".to_owned()),
     };
-    let additions = match tbl.get("addition").map(|sp| &sp.value) {
+    let additions = match tbl.get("addition") {
         Some(TomlValue::Array(arr)) => arr.len(),
         None => 0,
         _ => return Err("registries/verbs.toml `addition` is not an array".to_owned()),
     };
-    let retired = match tbl.get("retired_name").map(|sp| &sp.value) {
+    let retired = match tbl.get("retired_name") {
         Some(TomlValue::Array(arr)) => arr.len(),
         None => 0,
         _ => return Err("registries/verbs.toml `retired_name` is not an array".to_owned()),
     };
-    if let Some(TomlValue::Table(counts)) = tbl.get("counts").map(|sp| &sp.value)
-        && let Some(total) = counts.get("total").and_then(|sp| sp.value.as_int())
+    if let Some(TomlValue::Table(counts)) = tbl.get("counts")
+        && let Some(total) = counts.get("total").and_then(TomlValue::as_int)
         && usize::try_from(total).ok() != Some(registered_verbs)
     {
         return Err(format!(
@@ -342,8 +342,8 @@ fn jl_energy_budget_integers_impl() -> Result<String, String> {
 fn jl_stance_arithmetic_impl() -> Result<String, String> {
     let w1 = [ri(76), ri(44), ri(40), ri(0)];
     let w2 = [ri(88), ri(32), ri(40), ri(0)];
-    let sum1 = w1.iter().copied().fold(ri(0), |a, b| a + b);
-    let sum2 = w2.iter().copied().fold(ri(0), |a, b| a + b);
+    let sum1 = w1.iter().cloned().fold(ri(0), |a, b| a + b);
+    let sum2 = w2.iter().cloned().fold(ri(0), |a, b| a + b);
     let dual1 = ri(40) + ri(6) * ri(4);
     let dual2 = ri(40) + ri(6) * ri(9);
     let gap = r(1, 6) - r(1, 8);
@@ -401,7 +401,7 @@ fn binomial_upper_bound(n: u32, k: u32, alpha: f64) -> f64 {
 
 fn jl_levels_impl() -> Result<String, String> {
     let alpha = r(5, 100);
-    let level_1: Rat = alpha / ri(1 * 2);
+    let level_1: Rat = alpha.clone() / ri(1 * 2);
     let level_2: Rat = alpha / ri(2 * 3);
     if level_1 != r(1, 40) || level_2 != r(1, 120) {
         return Err(format!(

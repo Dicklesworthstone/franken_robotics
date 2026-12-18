@@ -303,6 +303,44 @@ reports those controls separately from its dry runs. Stale readings, ambiguous p
 Wheels ramp up by at most 0.10 m/s per decision. G1 and Optimus use their own twist limits and
 support transport. This offline controller leaves browser BADAS navigation unchanged.
 
+### Learn a lane from one tug drive
+
+If the route is unknown, record a dry forward run on an arc or S-bend. Supply the initial
+tangent in radians and 13 to 512 ordered positions in metres. The trace must cover 3.5 to 6 m
+with 1 to 55 cm between readings. This Bun example takes a JSON file with `units` set to
+`m,rad`, a `yaw` and a `points` array of `{x,y}` coordinates. Run it from the repository root.
+
+```ts
+import {learnLane} from './tools/kitchen_demo/steering_imitation';
+import {lanePolicy} from './tools/kitchen_demo/steering_lane';
+
+const route = learnLane(await Bun.file(Bun.argv[2]!).json());
+const start = {x:15,y:10,yaw:-1.3,units:'m,rad' as const,revision:80};
+const wheels = lanePolicy(route.at(start,1),'diff-drive');
+const walker = lanePolicy(route.at(start,-1),'g1');
+```
+
+Use `1` to keep the demonstrated turn direction or `-1` to mirror the route. Pass each robot's
+actual readings and context to its planner. The same fit can be used in either direction
+without refitting or changing robot calibration. For a known lane, give it directly to
+`lanePolicy`. The fit refuses to replace an explicit curve.
+
+To save a single fitted lane, add a `target` object like `start` and a numeric `side` to
+the trace file. Run `bun tools/kitchen_demo/steering_lane_study.ts --learn trace.json`
+or use `--learn -` to read from standard input. The JSON output can be passed directly
+to `lanePolicy` on another run.
+
+The fit covers circular arcs and the tangent cosine above with wavelengths of 3 to 6 m.
+It rejects discontinuous traces, large residuals and competing fits that predict materially
+different paths. These checks assume a forward drive in one of those families. A small
+residual alone cannot establish the intended route beyond the recorded segment.
+
+Run `bun tools/kitchen_demo/steering_lane_study.ts --imitate` for the four-body comparison.
+Append a platform and optional course index, for example `--imitate diff-drive 1`.
+Each course uses one native tug trace. The comparison scores all methods against the
+withheld geometry and reports both terminal completion and whole-route RMS error.
+The learned quantity is the route. The feedback controller and physical limits stay fixed.
+
 ### Replaying learned steering
 
 For a frozen policy, run `bun tools/kitchen_demo/steering_default_study.ts fit NEW_DIR` and keep

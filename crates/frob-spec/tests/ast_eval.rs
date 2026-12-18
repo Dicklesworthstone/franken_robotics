@@ -70,3 +70,45 @@ fn requirement_ast_validates_and_evaluates_three_valued_temporal_margins() {
         })
     );
 }
+
+#[test]
+fn ftask_and_fmission_parse_canonically_with_deterministic_ids() {
+    use frob_spec::mission::{MissionSpec, QuantifierKind};
+    use frob_spec::task::TaskSpec;
+
+    let ftask_src = r#"
+schema = "frob.task/1"
+name = "threshold-cart-lip-12mm"
+robot_family = "cart-2wd"
+clock_num_hz = 1000
+clock_den_hz = 1
+horizon_ticks = 2000
+
+[[requirement]]
+name = "climb-clear"
+channel = "lip_cleared"
+comparator = ">="
+threshold = "1.0"
+scale = "1.0"
+window_ticks = 2000
+"#;
+    let task_a = TaskSpec::parse_toml(ftask_src).expect("parse .ftask");
+    let task_b = TaskSpec::parse_toml(ftask_src).expect("parse .ftask again");
+    assert_eq!(
+        task_a.task_id().expect("id a"),
+        task_b.task_id().expect("id b")
+    );
+    assert!(TaskSpec::parse_toml("schema = \"wrong/0\"\n").is_err());
+
+    let fmission_src = r#"
+schema = "frob.mission/1"
+name = "threshold-12mm-mission"
+quantifier = "forall-worlds"
+world_family = "threshold-lip-12mm"
+acceptance_task = "threshold-cart-lip-12mm"
+max_wall_ms = 5000
+"#;
+    let m = MissionSpec::parse_toml(fmission_src).expect("parse .fmission");
+    assert_eq!(m.quantifier, QuantifierKind::ForAllWorlds);
+    assert_eq!(m.digest().expect("d1"), m.digest().expect("d2"));
+}

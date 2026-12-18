@@ -18,3 +18,6 @@ memory_mib = 256
 [safe_mode]
 on_budget = "reference-path"
 on_calibration = "reference-path"
+
+[api.float_ok]
+"bundle::sos" = "Dimensionless CBF barrier values/alphas, Wasserstein DRO radius/CVaR quantiles, and Gram matrix certificate helpers (RCB-15)."

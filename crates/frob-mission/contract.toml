@@ -35,3 +35,6 @@ frontier-transport-relation = { tier = "F", kill = "KILL-AUGUR-TRANSPORT" }
 moonshot-facility = { tier = "M", kill = "KILL-AUGUR-FACILITY" }
 moonshot-symevent = { tier = "M", kill = "KILL-AUGUR-SYMEVENT" }
 moonshot-shape-atlas = { tier = "M", kill = "KILL-AUGUR-PHASE" }
+
+[api.float_ok]
+"exact" = "Dimensionless Comba-Stolfi affine noise coefficients, 1D Krawczyk contraction bounds, and floating-point hints rounded into exact Ratio Farkas duals (RCB-07E)."

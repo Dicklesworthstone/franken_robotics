@@ -19,3 +19,7 @@ on_budget = "refuse:FROB-REF-702"
 on_calibration = "reference-path"
 
 [features]
+
+[api.float_ok]
+"ast" = "Dimensionless normalized requirement thresholds and unit scales in the typed AST (RCB-07D, ADR-ARENA-03)."
+"eval" = "Dimensionless robustness margins and Kleene evaluation thresholds over normalized requirement signals (RCB-07D, ADR-ARENA-05)."

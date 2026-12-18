@@ -191,3 +191,56 @@ max_winding_temp_k = "393.15"
     .expect("exact step");
     assert_eq!(x1, ExactRatio::new(4, 3).expect("4/3"));
 }
+
+#[test]
+fn thermal_and_motor_envelope_fail_closed_on_nan_instead_of_bypassing_current_limit() {
+    let motor = MotorEnvelope {
+        torque_constant: TorqueConstant::new(0.25),
+        phase_resistance: Resistance::new(0.4),
+        max_bus_voltage: Voltage::new(24.0),
+        max_phase_current: Current::new(15.0),
+    };
+    let thermal = ThermalModel {
+        winding_resistance: Resistance::new(0.4),
+        thermal_resistance: ThermalResistance::new(2.0),
+        heat_capacity: HeatCapacity::new(40.0),
+        ambient_temp: Temperature::new(298.15),
+        derate_start_temp: Temperature::new(353.15),
+        max_temp: Temperature::new(393.15),
+    };
+
+    // NaN temperature must produce 0.0 derating and over_temperature = true (never NaN).
+    assert_eq!(
+        thermal.derating_factor(Temperature::new(f64::NAN)).value(),
+        0.0
+    );
+    let bad_step = thermal.step(
+        Temperature::new(f64::NAN),
+        Current::new(5.0),
+        Time::new(0.1),
+    );
+    assert!(bad_step.over_temperature);
+    assert_eq!(bad_step.derate_factor.value(), 0.0);
+
+    // NaN thermal_derate or NaN omega must fail closed to 0.0 N*m instead of hitting
+    // f64::NAN.min(i_volt) == i_volt (which previously jumped to 15.0 N*m, 4x above 3.75 N*m).
+    assert_eq!(
+        motor
+            .max_torque_at_speed(AngularVelocity::new(0.0), Ratio::new(f64::NAN))
+            .value(),
+        0.0
+    );
+    assert_eq!(
+        motor
+            .max_torque_at_speed(AngularVelocity::new(f64::NAN), Ratio::new(1.0))
+            .value(),
+        0.0
+    );
+    let bad_chk = motor.check_point(
+        Torque::new(1.0),
+        AngularVelocity::new(0.0),
+        Ratio::new(f64::NAN),
+    );
+    assert!(!bad_chk.feasible);
+    assert_eq!(bad_chk.max_available_torque.value(), 0.0);
+}

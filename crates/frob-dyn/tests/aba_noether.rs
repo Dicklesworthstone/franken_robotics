@@ -148,3 +148,24 @@ fn discrete_noether_work_energy_closes_under_1e9_and_threshold_cart_either_desig
     let c75_lo_mu = evaluate_threshold_cart_climb(0.075, 0.012, 2.4, 45.0, 0.70);
     assert!(!c60_lo_mu.climbs && c75_lo_mu.climbs);
 }
+
+#[test]
+fn threshold_cart_climb_rejects_impossible_lip_height_and_non_finite_inputs() {
+    // Curb taller than or equal to wheel radius is physically unclimbable regardless of torque/mu.
+    let tall_lip = evaluate_threshold_cart_climb(0.060, 0.060, 1e6, 10.0, 1e6);
+    assert!(!tall_lip.climbs);
+    assert!(!tall_lip.torque_sufficient);
+    assert!(!tall_lip.grip_sufficient);
+    assert!(tall_lip.push_over_load_ratio.is_infinite());
+
+    let giant_curb = evaluate_threshold_cart_climb(0.060, 1.0, 1e6, 10.0, 1e6);
+    assert!(!giant_curb.climbs);
+
+    // NaN or negative physical parameters must never silently clamp to 0 and claim climbs = true.
+    let nan_lip = evaluate_threshold_cart_climb(0.060, f64::NAN, 2.4, 50.0, 0.85);
+    assert!(!nan_lip.climbs);
+    let neg_lip = evaluate_threshold_cart_climb(0.060, -0.01, 2.4, 50.0, 0.85);
+    assert!(!neg_lip.climbs);
+    let zero_wheel = evaluate_threshold_cart_climb(0.0, 0.012, 2.4, 50.0, 0.85);
+    assert!(!zero_wheel.climbs);
+}

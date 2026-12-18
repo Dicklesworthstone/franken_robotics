@@ -93,15 +93,48 @@ pub fn evaluate_threshold_cart_climb(
     front_axle_normal_load_n: f64,
     mu: f64,
 ) -> ThresholdCartClimbReport {
-    let r = wheel_radius_m.max(1e-6);
-    let h = lip_height_m.clamp(0.0, r * 0.999);
+    let inputs_valid = wheel_radius_m.is_finite()
+        && wheel_radius_m > 0.0
+        && lip_height_m.is_finite()
+        && lip_height_m >= 0.0
+        && total_axle_torque_nm.is_finite()
+        && front_axle_normal_load_n.is_finite()
+        && front_axle_normal_load_n >= 0.0
+        && mu.is_finite()
+        && mu >= 0.0;
+    if !inputs_valid || lip_height_m >= wheel_radius_m {
+        let tread_push_n = if wheel_radius_m.is_finite()
+            && wheel_radius_m > 0.0
+            && total_axle_torque_nm.is_finite()
+        {
+            total_axle_torque_nm / wheel_radius_m
+        } else {
+            0.0
+        };
+        return ThresholdCartClimbReport {
+            wheel_radius_m,
+            lip_height_m,
+            tread_push_n,
+            lever_arm_m: 0.0,
+            push_over_load_ratio: f64::INFINITY,
+            required_push_n: f64::INFINITY,
+            torque_sufficient: false,
+            grip_sufficient: false,
+            climbs: false,
+        };
+    }
+
+    let r = wheel_radius_m;
+    let h = lip_height_m;
     let tread_push_n = total_axle_torque_nm / r;
     let vertical_arm = r - h;
     let lever_arm_m = (r * r - vertical_arm * vertical_arm).max(0.0).sqrt();
     let push_over_load_ratio = lever_arm_m / vertical_arm;
     let required_push_n = front_axle_normal_load_n * push_over_load_ratio;
-    let torque_sufficient = tread_push_n + 1e-12 >= required_push_n;
-    let grip_sufficient = mu + 1e-12 >= push_over_load_ratio;
+    let torque_sufficient = tread_push_n.is_finite()
+        && required_push_n.is_finite()
+        && tread_push_n + 1e-12 >= required_push_n;
+    let grip_sufficient = push_over_load_ratio.is_finite() && mu + 1e-12 >= push_over_load_ratio;
     ThresholdCartClimbReport {
         wheel_radius_m: r,
         lip_height_m: h,

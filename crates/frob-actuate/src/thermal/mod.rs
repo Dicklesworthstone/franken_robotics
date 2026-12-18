@@ -49,14 +49,17 @@ impl ThermalModel {
     }
 
     /// Linear thermal derating multiplier in `[0, 1]` between `derate_start_temp` and `max_temp`.
+    /// Fails closed to `0.0` (full thermal cutoff) if any temperature input or threshold is non-finite.
     #[must_use]
     pub fn derating_factor(&self, temp: Temperature) -> Ratio {
         let t = temp.value();
         let t0 = self.derate_start_temp.value();
         let t1 = self.max_temp.value();
-        if t <= t0 {
+        if !t.is_finite() || !t0.is_finite() || !t1.is_finite() || t1 <= t0 {
+            Ratio::new(0.0)
+        } else if t <= t0 {
             Ratio::new(1.0)
-        } else if t >= t1 || t1 <= t0 {
+        } else if t >= t1 {
             Ratio::new(0.0)
         } else {
             Ratio::new(((t1 - t) / (t1 - t0)).clamp(0.0, 1.0))
@@ -68,10 +71,36 @@ impl ThermalModel {
     #[must_use]
     pub fn step(&self, temp: Temperature, current: Current, dt: Time) -> ThermalStepOutcome {
         let p_j = self.joule_power(current);
-        let r_th = self.thermal_resistance.value().max(1e-12);
-        let c_th = self.heat_capacity.value().max(1e-12);
-        let dt_s = dt.value().max(0.0);
+        let raw_r_th = self.thermal_resistance.value();
+        let raw_c_th = self.heat_capacity.value();
+        let raw_dt = dt.value();
         let t_amb = self.ambient_temp.value();
+        let t_max = self.max_temp.value();
+        let valid = p_j.value().is_finite()
+            && self.winding_resistance.value().is_finite()
+            && self.winding_resistance.value() >= 0.0
+            && raw_r_th.is_finite()
+            && raw_r_th > 0.0
+            && raw_c_th.is_finite()
+            && raw_c_th > 0.0
+            && raw_dt.is_finite()
+            && raw_dt >= 0.0
+            && temp.value().is_finite()
+            && t_amb.is_finite()
+            && t_max.is_finite();
+        if !valid {
+            return ThermalStepOutcome {
+                next_temp: Temperature::new(f64::NAN),
+                joule_power: p_j,
+                ambient_cooling_power: Power::new(f64::NAN),
+                dissipated_energy: Energy::new(f64::NAN),
+                derate_factor: Ratio::new(0.0),
+                over_temperature: true,
+            };
+        }
+        let r_th = raw_r_th.max(1e-12);
+        let c_th = raw_c_th.max(1e-12);
+        let dt_s = raw_dt.max(0.0);
         let t_eq = t_amb + p_j.value() * r_th;
         let tau = r_th * c_th;
         let decay = (-dt_s / tau).exp();
@@ -84,7 +113,7 @@ impl ThermalModel {
             ambient_cooling_power: p_cool,
             dissipated_energy: Energy::new(p_j.value() * dt_s),
             derate_factor: self.derating_factor(next_temp),
-            over_temperature: t_next >= self.max_temp.value(),
+            over_temperature: !t_next.is_finite() || t_next >= t_max,
         }
     }
 }

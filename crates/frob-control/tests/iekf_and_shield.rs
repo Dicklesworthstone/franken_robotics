@@ -51,3 +51,37 @@ fn iekf_se23_preserves_so3_and_rejects_high_nis_slip_while_galois_shield_clamps_
     assert!((checked.inner().torques_nm[1] - 1.2).abs() < 1e-9);
     assert_eq!(checked.shield_receipt_hex().len(), 64);
 }
+
+#[test]
+fn galois_shield_fails_closed_to_zero_torque_on_missing_or_nan_telemetry() {
+    let motor = MotorEnvelope {
+        torque_constant: TorqueConstant::new(0.25),
+        phase_resistance: Resistance::new(0.4),
+        max_phase_current: Current::new(15.0),
+        max_bus_voltage: Voltage::new(24.0),
+    };
+    let shield = GaloisActuatorShield::new(
+        vec!["left_front".to_owned(), "right_front".to_owned()],
+        vec![motor, motor],
+    );
+    let ctrl = ThresholdCartController::new(5.0, 2.0);
+
+    // Joint 0 has NaN thermal_derate; Joint 1 has missing thermal_derate (truncated slice).
+    // Both channels must fail closed to 0.0 N*m instead of bypassing phase current limits or
+    // defaulting to 1.0 thermal headroom.
+    let proposed = ctrl.propose_drive([0.0, 0.0], [10.0, 10.0], 7);
+    let checked = shield
+        .certify(proposed, &[0.0, 0.0], &[f64::NAN])
+        .expect("shield seals zero-torque safe clamp");
+    assert_eq!(checked.clamped_channels(), 2);
+    assert_eq!(checked.inner().torques_nm[0], 0.0);
+    assert_eq!(checked.inner().torques_nm[1], 0.0);
+
+    // Joint 0 has NaN omega, Joint 1 has valid telemetry -> only Joint 0 clamps to 0.0.
+    let proposed2 = ctrl.propose_drive([0.0, 0.0], [10.0, 10.0], 8);
+    let checked2 = shield
+        .certify(proposed2, &[f64::NAN, 0.0], &[1.0, 1.0])
+        .expect("shield seals mixed telemetry");
+    assert_eq!(checked2.inner().torques_nm[0], 0.0);
+    assert!((checked2.inner().torques_nm[1] - 3.75).abs() < 1e-9);
+}

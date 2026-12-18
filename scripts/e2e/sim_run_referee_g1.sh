@@ -205,6 +205,23 @@ def cmd_request_key(args):
     print(m0_request_key(principal, cli_key))
 
 
+def _stack_matches(observed, expected) -> bool:
+    return (
+        isinstance(observed, dict)
+        and set(observed.keys()) == {"dev", "lock", "receipt"}
+        and type(observed["dev"]) is bool
+        and observed["dev"] is expected["dev"]
+        and type(observed["lock"]) is str
+        and observed["lock"] == expected["lock"]
+        and type(observed["receipt"]) is str
+        and observed["receipt"] == expected["receipt"]
+    )
+
+
+def _is_exact_int(val, expected: int) -> bool:
+    return type(val) is int and val == expected
+
+
 def _snap_cell(val):
     if isinstance(val, (bytes, bytearray, memoryview)):
         raw = bytes(val)
@@ -219,8 +236,18 @@ def cmd_snapshot(args):
         counts = {}
         for tbl in _EXT_TABLES:
             if table_exists(db, tbl):
-                recs = db.execute(f"select name, body from {tbl} order by name").fetchall()
-                rows[tbl] = [[r[0], r[1]] for r in recs]
+                cols = [c[1] for c in db.execute(f"PRAGMA table_info({tbl})").fetchall()]
+                sel = ", ".join('"' + c.replace('"', '""') + '"' for c in cols)
+                order_col = '"name"' if "name" in cols else "rowid"
+                recs = db.execute(f"select {sel} from {tbl} order by {order_col}").fetchall()
+                name_idx = cols.index("name") if "name" in cols else 0
+                rows[tbl] = [
+                    [
+                        _snap_cell(r[name_idx]),
+                        {cols[i]: _snap_cell(r[i]) for i in range(len(cols))},
+                    ]
+                    for r in recs
+                ]
                 counts[tbl] = len(recs)
             else:
                 rows[tbl] = []
@@ -529,7 +556,7 @@ def cmd_verify_ledger(args):
             )
             stack = doc.get("stack")
             stored_origins[origin_label] = stack
-            if stack != expected_stack:
+            if not _stack_matches(stack, expected_stack):
                 origins_ok = False
                 failures.append(
                     f"origin mismatch on {origin_label}: observed={stack!r} expected={expected_stack!r}"
@@ -539,12 +566,12 @@ def cmd_verify_ledger(args):
                 if doc.get("run_id") != run_id or doc.get("state") != "completed":
                     linkages_ok = False
                     failures.append(f"run linkage mismatch on {origin_label}: {doc.get('run_id')} / {doc.get('state')}")
-                if manifest.get("stack") != expected_stack:
+                if not _stack_matches(manifest.get("stack"), expected_stack):
                     origins_ok = False
                     failures.append(
                         f"manifest stack mismatch on {origin_label}: {manifest.get('stack')!r} != {expected_stack!r}"
                     )
-                if manifest.get("stack_receipt") != expected_receipt_hex:
+                if type(manifest.get("stack_receipt")) is not str or manifest.get("stack_receipt") != expected_receipt_hex:
                     origins_ok = False
                     failures.append(
                         f"manifest stack_receipt mismatch on {origin_label}: "
@@ -557,9 +584,9 @@ def cmd_verify_ledger(args):
             elif kind == "episode":
                 if (
                     doc.get("run_id") != run_id
-                    or doc.get("world") != 0
-                    or doc.get("episode") != 0
-                    or doc.get("steps") != 960
+                    or not _is_exact_int(doc.get("world"), 0)
+                    or not _is_exact_int(doc.get("episode"), 0)
+                    or not _is_exact_int(doc.get("steps"), 960)
                     or doc.get("outcome") != "completed"
                 ):
                     linkages_ok = False

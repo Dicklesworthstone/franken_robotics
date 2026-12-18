@@ -425,6 +425,71 @@ snap_ca.write_text(json.dumps(run_v("snapshot", str(chunk_a)), sort_keys=True), 
 snap_cb.write_text(json.dumps(run_v("snapshot", str(chunk_b)), sort_keys=True), encoding="utf-8")
 diff_chunk = run_v("diff-snapshots", str(snap_ca), str(snap_cb))
 assert diff_chunk["unchanged"] is False and any("artifact_chunks" in d for d in diff_chunk["diffs"]), diff_chunk
+
+# 3l. Non-boolean JSON dev=0 in stored stack origin MUST fail (TealCastle #50395 reproducer:
+#     in Python 0 == False, but Rust sim_run.rs:252 requires Tree::as_bool).
+int_dev_db = scratch / "int_dev.db"
+shutil.copy2(good_db, int_dev_db)
+db = sqlite3.connect(int_dev_db)
+put_row(db, "meta", lv.m0_request_key("local", "run-m0"), {
+    "model_id": "m:" + "1" * 64,
+    "request_digest": "c" * 64,
+    "run_id": run_clean,
+    "seed": "0",
+    "stack": {"dev": 0, "lock": exp_lock, "receipt": exp_receipt},
+    "result": {
+        "run": run_clean,
+        "trace": trace_1,
+        "execution_authorized": False,
+        "hardware_safety_signoff": False,
+        "sim_to_real_certified": False,
+    },
+})
+db.commit()
+db.close()
+bad_int_dev = run_v("verify-ledger", str(int_dev_db), exp_receipt, exp_lock, "local", *specs)
+assert bad_int_dev["keyed_rows"] is True and bad_int_dev["origins_ok"] is False, bad_int_dev
+assert any("origin mismatch on meta:run-m0" in f for f in bad_int_dev["failures"]), bad_int_dev
+
+# Also verify manifest.stack.dev=0 on the run row fails closed.
+int_manifest_dev_db = scratch / "int_manifest_dev.db"
+shutil.copy2(good_db, int_manifest_dev_db)
+db = sqlite3.connect(int_manifest_dev_db)
+put_row(db, "run", run_clean, {
+    "run_id": run_clean,
+    "manifest_hash": "b" * 64,
+    "manifest": {
+        "design": "g1",
+        "stack": {"dev": 0, "lock": exp_lock, "receipt": exp_receipt},
+        "stack_receipt": exp_receipt_hex,
+        "execution_authorized": False,
+        "hardware_safety_signoff": False,
+        "sim_to_real_certified": False,
+    },
+    "stack": stack_obj(False),
+    "state": "completed",
+})
+db.commit()
+db.close()
+bad_m_dev = run_v("verify-ledger", str(int_manifest_dev_db), exp_receipt, exp_lock, "local", *specs)
+assert bad_m_dev["origins_ok"] is False, bad_m_dev
+assert any("manifest stack mismatch" in f for f in bad_m_dev["failures"]), bad_m_dev
+
+# 3m. Mutating only requirements.created_at (or id) on _EXT_TABLES MUST fail snapshot diff
+#     (TealCastle #50395 reproducer).
+ts_mut_db = scratch / "ts_mut.db"
+shutil.copy2(good_db, ts_mut_db)
+db = sqlite3.connect(ts_mut_db)
+rk_name = lv.ext_name("meta", lv.m0_request_key("local", "run-m0"))
+cur = db.execute("UPDATE requirements SET created_at = created_at + 1 WHERE name = ?", (rk_name,))
+assert cur.rowcount == 1
+db.commit()
+db.close()
+snap_ts_mut = scratch / "snap_ts_mut.json"
+snap_ts_mut.write_text(json.dumps(run_v("snapshot", str(ts_mut_db)), sort_keys=True), encoding="utf-8")
+diff_ts = run_v("diff-snapshots", str(snap1), str(snap_ts_mut))
+assert diff_ts["unchanged"] is False, f"created_at mutation MUST fail unchanged: {diff_ts}"
+assert any("requirements:" in d and rk_name in d for d in diff_ts["diffs"]), diff_ts
 print("PY_UNIT_CHECKS_OK")
 PY
 pass "isolated_verifier_and_negative_controls"

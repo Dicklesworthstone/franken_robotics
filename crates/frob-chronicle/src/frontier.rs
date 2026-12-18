@@ -8,7 +8,9 @@
 use frob_core::auth::NoAuthorization;
 use frob_core::canon::{CanonError, Canonical, CanonicalBytes, Value, to_canonical};
 use frob_core::envelope_escrow::EnvelopeClass;
-use frob_core::evidence::{ClaimKind, ClaimProduct, DetClass, FlagSet, InputRef, RealityScope, Scope, TierMeet};
+use frob_core::evidence::{
+    ClaimKind, ClaimProduct, DetClass, FlagSet, InputRef, RealityScope, Scope, TierMeet,
+};
 use frob_core::id::{Blake3, hash_blob};
 
 pub use frob_core::blame::{CausalBlameRecord, PairedBootstrapResult, paired_bootstrap};
@@ -17,7 +19,9 @@ pub use frob_core::safety_labels::{
     BodyRegion, SAFETY_LABEL_SPEC_B3, SAFETY_LABEL_SPEC_ID, SafetyObservation, SafetyTickVerdict,
     grade_safety_observation, verify_pinned_spec_digest,
 };
-pub use frob_core::shrinker::{ShrinkBudget, ShrinkError, ShrinkResult, ShrinkVerdict, shrink_sequence};
+pub use frob_core::shrinker::{
+    ShrinkBudget, ShrinkError, ShrinkResult, ShrinkVerdict, shrink_sequence,
+};
 
 /// Schema identifier for Frontier Chronicle provenance receipts.
 pub const FRONTIER_RECEIPT_SCHEMA: &str = "frob.chronicle.frontier-receipt/1";
@@ -98,9 +102,17 @@ pub const FRONTIER_MCP_CLUSTERS: [(&str, &[&str]); 4] = [
 /// Structured refusal returned when minting a Frontier Chronicle provenance receipt fails.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrontierReceiptError {
-    UnknownFrontierVerb { verb: String },
-    MissingIdempotencyKey { verb: String },
-    EnvelopeApprovalRequired { verb: String, class: EnvelopeClass, code: &'static str },
+    UnknownFrontierVerb {
+        verb: String,
+    },
+    MissingIdempotencyKey {
+        verb: String,
+    },
+    EnvelopeApprovalRequired {
+        verb: String,
+        class: EnvelopeClass,
+        code: &'static str,
+    },
     CanonicalEncoding(String),
 }
 
@@ -211,7 +223,7 @@ impl FrontierReceipt {
             Scope::default(),
             TierMeet::Static,
             self.det_class,
-            self.reality_scope,
+            self.reality_scope.clone(),
             FlagSet::new(),
         )
     }

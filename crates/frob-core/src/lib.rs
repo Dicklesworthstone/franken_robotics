@@ -22,6 +22,7 @@ pub mod auth;
 pub mod candidate;
 pub mod canon;
 pub mod contract;
+pub mod envelope_escrow;
 pub mod evidence;
 pub mod fork;
 pub mod graph_id;

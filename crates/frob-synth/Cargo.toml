@@ -1,0 +1,27 @@
+[package]
+name = "frob-synth"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Bounded morphology and controller co-synthesis search backed by 8-stage design check and static NoAuthorization (RCB-09, §25, §28)."
+
+[package.metadata.frob]
+layer = 5
+rank = 5
+
+[dependencies]
+frob-actuate = { path = "../frob-actuate" }
+frob-analyze = { path = "../frob-analyze" }
+frob-control = { path = "../frob-control" }
+frob-core = { path = "../frob-core" }
+frob-design = { path = "../frob-design" }
+frob-model = { path = "../frob-model" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,23 @@
+[package]
+name = "frob-phylum"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Robot morphology phylum taxonomy, contact-mode families, and canonical phylum identifiers (RCB-08, §17)."
+
+[package.metadata.frob]
+layer = 3
+rank = 4
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+frob-model = { path = "../frob-model" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

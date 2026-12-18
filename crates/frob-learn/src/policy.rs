@@ -1,0 +1,244 @@
+//! Pure-Rust deterministic 2-layer `tanh` MLP and linear policies emitting `Proposed<TorqueCmd>`.
+
+use std::fmt;
+
+use frob_control::PdGains;
+use frob_core::m1_contracts::{Proposed, TorqueCmd};
+
+/// Policy construction or evaluation error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PolicyError {
+    DimensionMismatch { expected: usize, observed: usize },
+    NonFiniteValue,
+}
+
+impl fmt::Display for PolicyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DimensionMismatch { expected, observed } => {
+                write!(
+                    f,
+                    "policy dimension mismatch: expected {expected}, observed {observed}"
+                )
+            }
+            Self::NonFiniteValue => f.write_str("policy encountered non-finite weight or input"),
+        }
+    }
+}
+
+impl std::error::Error for PolicyError {}
+
+/// Deterministic linear policy `u = W * obs + b`, optionally combined with PD baseline gains.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinearPolicy {
+    pub in_dim: usize,
+    pub out_dim: usize,
+    /// Row-major `out_dim x in_dim` weight matrix.
+    pub weights: Vec<f64>,
+    pub bias: Vec<f64>,
+}
+
+impl LinearPolicy {
+    /// Validate dimensions and construct a `LinearPolicy`.
+    pub fn new(
+        in_dim: usize,
+        out_dim: usize,
+        weights: Vec<f64>,
+        bias: Vec<f64>,
+    ) -> Result<Self, PolicyError> {
+        let expected_w = in_dim.saturating_mul(out_dim);
+        if weights.len() != expected_w {
+            return Err(PolicyError::DimensionMismatch {
+                expected: expected_w,
+                observed: weights.len(),
+            });
+        }
+        if bias.len() != out_dim {
+            return Err(PolicyError::DimensionMismatch {
+                expected: out_dim,
+                observed: bias.len(),
+            });
+        }
+        if weights.iter().any(|v| !v.is_finite()) || bias.iter().any(|v| !v.is_finite()) {
+            return Err(PolicyError::NonFiniteValue);
+        }
+        Ok(Self {
+            in_dim,
+            out_dim,
+            weights,
+            bias,
+        })
+    }
+
+    /// Build a diagonal PD linear policy acting on `[q_err_0..n, qd_err_0..n]`.
+    pub fn from_pd_gains(gains: &[PdGains]) -> Result<Self, PolicyError> {
+        let out_dim = gains.len();
+        let in_dim = out_dim.saturating_mul(2);
+        let mut weights = vec![0.0; out_dim * in_dim];
+        for (i, g) in gains.iter().enumerate() {
+            weights[i * in_dim + i] = g.kp;
+            weights[i * in_dim + out_dim + i] = g.kd;
+        }
+        Self::new(in_dim, out_dim, weights, vec![0.0; out_dim])
+    }
+
+    /// Evaluate linear forward pass and wrap output in untrusted `Proposed<TorqueCmd>`.
+    pub fn propose_torques(
+        &self,
+        obs: &[f64],
+        tick: u64,
+    ) -> Result<Proposed<TorqueCmd>, PolicyError> {
+        if obs.len() != self.in_dim {
+            return Err(PolicyError::DimensionMismatch {
+                expected: self.in_dim,
+                observed: obs.len(),
+            });
+        }
+        if obs.iter().any(|v| !v.is_finite()) {
+            return Err(PolicyError::NonFiniteValue);
+        }
+        let mut out = Vec::with_capacity(self.out_dim);
+        for row in 0..self.out_dim {
+            let mut acc = self.bias[row];
+            let base = row * self.in_dim;
+            for col in 0..self.in_dim {
+                acc += self.weights[base + col] * obs[col];
+            }
+            if !acc.is_finite() {
+                return Err(PolicyError::NonFiniteValue);
+            }
+            out.push(acc);
+        }
+        Ok(Proposed::new(TorqueCmd {
+            torques_nm: out,
+            tick,
+        }))
+    }
+}
+
+/// Deterministic 2-layer `tanh` MLP policy: `h = tanh(W1 * obs + b1)`, `u = W2 * h + b2`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MlpPolicy {
+    pub in_dim: usize,
+    pub hidden_dim: usize,
+    pub out_dim: usize,
+    /// Row-major `hidden_dim x in_dim`.
+    pub w1: Vec<f64>,
+    pub b1: Vec<f64>,
+    /// Row-major `out_dim x hidden_dim`.
+    pub w2: Vec<f64>,
+    pub b2: Vec<f64>,
+    /// Optional symmetric output scaling factor (`action_scale * tanh(u)` when `bounded`).
+    pub action_scale: f64,
+    pub bounded_output: bool,
+}
+
+impl MlpPolicy {
+    /// Validate dimensions and construct a 2-layer `tanh` MLP policy.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        in_dim: usize,
+        hidden_dim: usize,
+        out_dim: usize,
+        w1: Vec<f64>,
+        b1: Vec<f64>,
+        w2: Vec<f64>,
+        b2: Vec<f64>,
+        action_scale: f64,
+        bounded_output: bool,
+    ) -> Result<Self, PolicyError> {
+        if w1.len() != hidden_dim.saturating_mul(in_dim) {
+            return Err(PolicyError::DimensionMismatch {
+                expected: hidden_dim.saturating_mul(in_dim),
+                observed: w1.len(),
+            });
+        }
+        if b1.len() != hidden_dim {
+            return Err(PolicyError::DimensionMismatch {
+                expected: hidden_dim,
+                observed: b1.len(),
+            });
+        }
+        if w2.len() != out_dim.saturating_mul(hidden_dim) {
+            return Err(PolicyError::DimensionMismatch {
+                expected: out_dim.saturating_mul(hidden_dim),
+                observed: w2.len(),
+            });
+        }
+        if b2.len() != out_dim {
+            return Err(PolicyError::DimensionMismatch {
+                expected: out_dim,
+                observed: b2.len(),
+            });
+        }
+        let finite = action_scale.is_finite()
+            && w1.iter().all(|v| v.is_finite())
+            && b1.iter().all(|v| v.is_finite())
+            && w2.iter().all(|v| v.is_finite())
+            && b2.iter().all(|v| v.is_finite());
+        if !finite {
+            return Err(PolicyError::NonFiniteValue);
+        }
+        Ok(Self {
+            in_dim,
+            hidden_dim,
+            out_dim,
+            w1,
+            b1,
+            w2,
+            b2,
+            action_scale,
+            bounded_output,
+        })
+    }
+
+    /// Evaluate 2-layer `tanh` MLP forward pass, returning raw dimensionless actions.
+    pub fn forward(&self, obs: &[f64]) -> Result<Vec<f64>, PolicyError> {
+        if obs.len() != self.in_dim {
+            return Err(PolicyError::DimensionMismatch {
+                expected: self.in_dim,
+                observed: obs.len(),
+            });
+        }
+        if obs.iter().any(|v| !v.is_finite()) {
+            return Err(PolicyError::NonFiniteValue);
+        }
+        let mut hidden = Vec::with_capacity(self.hidden_dim);
+        for h in 0..self.hidden_dim {
+            let mut acc = self.b1[h];
+            let base = h * self.in_dim;
+            for c in 0..self.in_dim {
+                acc += self.w1[base + c] * obs[c];
+            }
+            hidden.push(acc.tanh());
+        }
+        let mut out = Vec::with_capacity(self.out_dim);
+        for o in 0..self.out_dim {
+            let mut acc = self.b2[o];
+            let base = o * self.hidden_dim;
+            for h in 0..self.hidden_dim {
+                acc += self.w2[base + h] * hidden[h];
+            }
+            let val = if self.bounded_output {
+                self.action_scale * acc.tanh()
+            } else {
+                self.action_scale * acc
+            };
+            if !val.is_finite() {
+                return Err(PolicyError::NonFiniteValue);
+            }
+            out.push(val);
+        }
+        Ok(out)
+    }
+
+    /// Evaluate MLP forward pass and emit untrusted `Proposed<TorqueCmd>` for downstream shielding.
+    pub fn propose_torques(
+        &self,
+        obs: &[f64],
+        tick: u64,
+    ) -> Result<Proposed<TorqueCmd>, PolicyError> {
+        let torques_nm = self.forward(obs)?;
+        Ok(Proposed::new(TorqueCmd { torques_nm, tick }))
+    }
+}

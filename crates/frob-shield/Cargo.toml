@@ -1,0 +1,24 @@
+[package]
+name = "frob-shield"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Runtime Control Barrier Function (CBF) safety supervisor wrapping log-domain Sinkhorn policy morphing and Galois actuator shielding (RCB-19, RCB-09, §22)."
+
+[package.metadata.frob]
+layer = 5
+rank = 1
+
+[dependencies]
+frob-actuate = { path = "../frob-actuate" }
+frob-control = { path = "../frob-control" }
+frob-core = { path = "../frob-core" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

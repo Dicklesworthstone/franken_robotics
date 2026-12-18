@@ -1,0 +1,26 @@
+# Machine-readable crate contract for frob-learn (RCB-08, N34-08).
+
+[crate]
+name = "frob-learn"
+layer = 4
+rank = 5
+plane = "decision"
+determinism = "D0"
+evidence = "Estimated"
+gates = []
+refusals = []
+
+[budgets]
+wall_ms = 200
+memory_mib = 128
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]
+
+[api.float_ok]
+"rollout" = "Dimensionless RL rollout state/action feature vectors, scalar reward shaping signals, and value baselines (RCB-08)."
+"policy" = "Dimensionless neural MLP weight matrices, biases, tanh activations, and linear policy parameters emitting Proposed<TorqueCmd> (RCB-08)."
+"gae" = "Dimensionless discount factor gamma, GAE trace decay lambda, TD residuals, advantages, and return targets (RCB-08)."

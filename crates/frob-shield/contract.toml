@@ -1,0 +1,24 @@
+# Machine-readable crate contract for frob-shield (RCB-19, RCB-09, N34-08).
+
+[crate]
+name = "frob-shield"
+layer = 5
+rank = 1
+plane = "decision"
+determinism = "D1"
+evidence = "Tested"
+gates = []
+refusals = []
+
+[budgets]
+wall_ms = 20
+memory_mib = 64
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]
+
+[api.float_ok]
+"cbf_guard" = "Discrete-time CBF barrier margin h(x), decay rate alpha, optimal-transport probability marginals, and Sinkhorn cost matrices (RCB-19)."

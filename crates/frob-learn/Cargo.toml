@@ -1,0 +1,24 @@
+[package]
+name = "frob-learn"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Deterministic rollout transition buffer, pure-Rust 2-layer tanh MLP / linear policy inference, and GAE advantage estimation (RCB-08, §23)."
+
+[package.metadata.frob]
+layer = 4
+rank = 5
+
+[dependencies]
+frob-control = { path = "../frob-control" }
+frob-core = { path = "../frob-core" }
+frob-spec = { path = "../frob-spec" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

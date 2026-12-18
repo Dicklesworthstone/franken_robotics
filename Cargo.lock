@@ -908,6 +908,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "frob-learn"
+version = "0.0.1"
+dependencies = [
+ "frob-control",
+ "frob-core",
+ "frob-spec",
+]
+
+[[package]]
 name = "frob-lemma"
 version = "0.0.1"
 dependencies = [
@@ -923,6 +932,17 @@ dependencies = [
  "fs-ga",
  "fs-math",
  "fs-rand",
+]
+
+[[package]]
+name = "frob-lifecycle"
+version = "0.0.1"
+dependencies = [
+ "frob-actuate",
+ "frob-core",
+ "frob-foundry",
+ "frob-ground",
+ "frob-model",
 ]
 
 [[package]]
@@ -952,9 +972,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "frob-phylum"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+ "frob-model",
+]
+
+[[package]]
 name = "frob-scene"
 version = "0.0.1"
 dependencies = [
+ "frob-core",
+]
+
+[[package]]
+name = "frob-sense"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+ "frob-dyn",
+ "frob-model",
+]
+
+[[package]]
+name = "frob-shield"
+version = "0.0.1"
+dependencies = [
+ "frob-actuate",
+ "frob-control",
  "frob-core",
 ]
 
@@ -963,6 +1009,18 @@ name = "frob-spec"
 version = "0.0.1"
 dependencies = [
  "frob-core",
+]
+
+[[package]]
+name = "frob-synth"
+version = "0.0.1"
+dependencies = [
+ "frob-actuate",
+ "frob-analyze",
+ "frob-control",
+ "frob-core",
+ "frob-design",
+ "frob-model",
 ]
 
 [[package]]

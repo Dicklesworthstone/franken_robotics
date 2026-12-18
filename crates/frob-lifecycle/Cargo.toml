@@ -1,0 +1,26 @@
+[package]
+name = "frob-lifecycle"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Palmgren-Miner mechanical fatigue and Arrhenius thermal wear lifecycle estimator carrying GroundResult Estimated and static NoAuthorization (RCB-09, §31)."
+
+[package.metadata.frob]
+layer = 5
+rank = 7
+
+[dependencies]
+frob-actuate = { path = "../frob-actuate" }
+frob-core = { path = "../frob-core" }
+frob-foundry = { path = "../frob-foundry" }
+frob-ground = { path = "../frob-ground" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+frob-model = { path = "../frob-model" }
+
+[lints]
+workspace = true

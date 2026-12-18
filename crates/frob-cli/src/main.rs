@@ -6,9 +6,10 @@ use frob_cli::{
 };
 
 use std::{
-    env,
+    env, fs,
     io::{self, Write},
     panic::{self, AssertUnwindSafe},
+    path::PathBuf,
     process::ExitCode,
 };
 
@@ -35,8 +36,10 @@ fn main() -> ExitCode {
     let mut help = false;
     let mut no_daemon = false;
     let mut explain_level: Option<ExplainLevel> = None;
-    let mut explain_error: Option<String> = None;
+    let mut process_error: Option<(&'static str, String)> = None;
     let mut session = env::var("FROB_SESSION").ok();
+    let mut registries_root: Option<PathBuf> =
+        env::var_os("FROB_REGISTRIES_ROOT").map(PathBuf::from);
     let end_options = args.iter().position(|a| a == "--").unwrap_or(args.len());
     let trailing = args.split_off(end_options);
     let mut command = Vec::new();
@@ -46,8 +49,88 @@ fn main() -> ExitCode {
             "--json" => json = true,
             "--help" | "-h" => help = true,
             "--no-daemon" => no_daemon = true,
-            "--session" if options.peek().is_some_and(|v| !v.starts_with("--")) => {
-                session = options.next()
+            "--session" => {
+                if options.peek().is_some_and(|v| !v.starts_with("--")) {
+                    session = options.next();
+                } else if process_error.is_none() {
+                    process_error = Some(("session", "--session requires a value".to_owned()));
+                }
+            }
+            s if s.starts_with("--session=") => {
+                let val = &s["--session=".len()..];
+                if val.is_empty() {
+                    if process_error.is_none() {
+                        process_error = Some(("session", "--session cannot be empty".to_owned()));
+                    }
+                } else {
+                    session = Some(val.to_owned());
+                }
+            }
+            "--registries-root" => {
+                if options.peek().is_some_and(|v| !v.starts_with("--")) {
+                    let val = options.next().unwrap_or_default();
+                    let path = PathBuf::from(&val);
+                    if !path.is_dir() {
+                        if process_error.is_none() {
+                            process_error = Some((
+                                "registries_root",
+                                format!(
+                                    "--registries-root path is not an existing directory: {val}"
+                                ),
+                            ));
+                        }
+                    } else {
+                        registries_root = Some(path);
+                    }
+                } else if process_error.is_none() {
+                    process_error = Some((
+                        "registries_root",
+                        "--registries-root requires a directory path".to_owned(),
+                    ));
+                }
+            }
+            s if s.starts_with("--registries-root=") => {
+                let val = &s["--registries-root=".len()..];
+                let path = PathBuf::from(val);
+                if val.is_empty() || !path.is_dir() {
+                    if process_error.is_none() {
+                        process_error = Some((
+                            "registries_root",
+                            format!("--registries-root path is not an existing directory: {val}"),
+                        ));
+                    }
+                } else {
+                    registries_root = Some(path);
+                }
+            }
+            "--session-token-file" => {
+                if options.peek().is_some_and(|v| !v.starts_with("--")) {
+                    let val = options.next().unwrap_or_default();
+                    match read_session_token_file(&val) {
+                        Ok(tok) => session = Some(tok),
+                        Err(msg) => {
+                            if process_error.is_none() {
+                                process_error = Some(("session_token_file", msg));
+                            }
+                        }
+                    }
+                } else if process_error.is_none() {
+                    process_error = Some((
+                        "session_token_file",
+                        "--session-token-file requires a file path".to_owned(),
+                    ));
+                }
+            }
+            s if s.starts_with("--session-token-file=") => {
+                let val = &s["--session-token-file=".len()..];
+                match read_session_token_file(val) {
+                    Ok(tok) => session = Some(tok),
+                    Err(msg) => {
+                        if process_error.is_none() {
+                            process_error = Some(("session_token_file", msg));
+                        }
+                    }
+                }
             }
             "--explain-level" => {
                 if options.peek().is_some_and(|v| !v.starts_with("--")) {
@@ -55,14 +138,21 @@ fn main() -> ExitCode {
                     match ExplainLevel::parse_str(&val) {
                         Ok(lvl) => explain_level = Some(lvl),
                         Err(_) => {
-                            explain_error = Some(format!(
-                                "invalid --explain-level `{val}`; expected 0, 1, 2, or 3"
-                            ));
+                            if process_error.is_none() {
+                                process_error = Some((
+                                    "explain_level",
+                                    format!(
+                                        "invalid --explain-level `{val}`; expected 0, 1, 2, or 3"
+                                    ),
+                                ));
+                            }
                         }
                     }
-                } else {
-                    explain_error =
-                        Some("--explain-level requires a value (0, 1, 2, or 3)".to_owned());
+                } else if process_error.is_none() {
+                    process_error = Some((
+                        "explain_level",
+                        "--explain-level requires a value (0, 1, 2, or 3)".to_owned(),
+                    ));
                 }
             }
             s if s.starts_with("--explain-level=") => {
@@ -70,15 +160,19 @@ fn main() -> ExitCode {
                 match ExplainLevel::parse_str(val) {
                     Ok(lvl) => explain_level = Some(lvl),
                     Err(_) => {
-                        explain_error = Some(format!(
-                            "invalid --explain-level `{val}`; expected 0, 1, 2, or 3"
-                        ));
+                        if process_error.is_none() {
+                            process_error = Some((
+                                "explain_level",
+                                format!("invalid --explain-level `{val}`; expected 0, 1, 2, or 3"),
+                            ));
+                        }
                     }
                 }
             }
             _ => command.push(arg),
         }
     }
+    let _ = &registries_root;
     command.extend(trailing);
     let mut stdout = io::stdout().lock();
     if command == ["--version"] {
@@ -110,13 +204,13 @@ fn main() -> ExitCode {
         diagnostic_path: String::new(),
     };
     let answer = panic::catch_unwind(AssertUnwindSafe(|| {
-        if let Some(reason) = explain_error.as_deref() {
+        if let Some((param, reason)) = process_error.as_ref() {
             let verb_name = if fault.verb.is_empty() {
                 "frob"
             } else {
                 fault.verb.as_str()
             };
-            return argument_refusal(verb_name, "explain_level", reason);
+            return argument_refusal(verb_name, param, reason);
         }
         run(
             entry,
@@ -239,6 +333,19 @@ fn run(
         }
     }
     Err("dispatch omitted its terminal envelope".into())
+}
+
+fn read_session_token_file(path: &str) -> Result<String, String> {
+    if path.is_empty() {
+        return Err("--session-token-file path cannot be empty".to_owned());
+    }
+    let raw = fs::read_to_string(path)
+        .map_err(|err| format!("failed to read --session-token-file `{path}`: {err}"))?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("--session-token-file `{path}` is empty"));
+    }
+    Ok(trimmed.to_owned())
 }
 
 fn argument_refusal(verb: &str, parameter: &str, reason: &str) -> Result<WireEnvelope, Error> {

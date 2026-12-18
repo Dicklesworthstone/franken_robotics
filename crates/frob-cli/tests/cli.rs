@@ -504,3 +504,127 @@ fn operator_socket_parity() {
     }
     assert_eq!(server.shutdown().unwrap().completed, 2);
 }
+
+#[test]
+fn process_options_registries_root_and_session_token_file() {
+    use std::fs;
+    use std::path::Path;
+
+    let repo_registries = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("registries");
+    let reg_str = repo_registries.to_str().unwrap();
+
+    // Valid --registries-root (separate and `=` forms) + --no-daemon + --session=<val>.
+    checked(
+        &call(&[
+            "--registries-root",
+            reg_str,
+            "--no-daemon",
+            "--session=tok_eq_test",
+            "doctor",
+            "--section",
+            "stack_receipt",
+            "--json",
+        ]),
+        0,
+    );
+    let eq_arg = format!("--registries-root={reg_str}");
+    checked(
+        &call(&[&eq_arg, "doctor", "--section", "stack_receipt", "--json"]),
+        0,
+    );
+
+    // Invalid --registries-root fails closed with FROB-REF-802 at /registries_root.
+    let bad_root = checked(
+        &call(&[
+            "--registries-root",
+            "/nonexistent/frob/registries/dir",
+            "doctor",
+            "--json",
+        ]),
+        3,
+    );
+    let ref_root = bad_root.get("refusal").unwrap();
+    assert_eq!(
+        ref_root.get("code").and_then(Tree::as_str),
+        Some("FROB-REF-802")
+    );
+    assert_eq!(
+        ref_root.get("pointer").and_then(Tree::as_str),
+        Some("/registries_root")
+    );
+
+    // Valid --session-token-file succeeds; empty or missing token file fails with FROB-REF-802.
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let valid_tok =
+        std::env::temp_dir().join(format!("frob-cli-tok-{}-{nanos}.txt", std::process::id()));
+    let empty_tok = std::env::temp_dir().join(format!(
+        "frob-cli-empty-tok-{}-{nanos}.txt",
+        std::process::id()
+    ));
+    fs::write(&valid_tok, "tok_from_file_1234\n").unwrap();
+    fs::write(&empty_tok, "   \n").unwrap();
+
+    checked(
+        &call(&[
+            "--session-token-file",
+            valid_tok.to_str().unwrap(),
+            "--no-daemon",
+            "doctor",
+            "--section",
+            "stack_receipt",
+            "--json",
+        ]),
+        0,
+    );
+
+    for (flag_args, expected_ptr) in [
+        (
+            vec![
+                "--session-token-file",
+                empty_tok.to_str().unwrap(),
+                "doctor",
+                "--json",
+            ],
+            "/session_token_file",
+        ),
+        (
+            vec![
+                "--session-token-file",
+                "/nonexistent/frob/session.token",
+                "doctor",
+                "--json",
+            ],
+            "/session_token_file",
+        ),
+        (vec!["doctor", "--json", "--session"], "/session"),
+        (
+            vec!["doctor", "--json", "--registries-root"],
+            "/registries_root",
+        ),
+        (
+            vec!["doctor", "--json", "--session-token-file"],
+            "/session_token_file",
+        ),
+    ] {
+        let env = checked(&call(&flag_args), 3);
+        let refusal = env.get("refusal").unwrap();
+        assert_eq!(
+            refusal.get("code").and_then(Tree::as_str),
+            Some("FROB-REF-802"),
+            "args={flag_args:?}"
+        );
+        assert_eq!(
+            refusal.get("pointer").and_then(Tree::as_str),
+            Some(expected_ptr),
+            "args={flag_args:?}"
+        );
+    }
+}

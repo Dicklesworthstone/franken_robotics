@@ -288,3 +288,538 @@ fn sanity_metrics_recorded() {
     assert!((metric("com_drop_m") + 2.0 * g).abs() <= 2.0 * g / 480.0);
     assert!((metric("vertical_momentum_kg_m_s") + 2.0 * g * metric("mass_kg")).abs() < 0.01);
 }
+
+fn request_opt(key: Option<&str>, seconds: &str) -> ResolvedRequest {
+    let entry = lookup("sim.run").unwrap();
+    let refusals = embedded_registry().unwrap();
+    let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+    let schema = entry.input_schema_with_common_fields_json(raw).unwrap();
+    let schema = InputSchema::compile_for(entry, &schema, refusals).unwrap();
+    let pipeline = Pipeline::new(
+        vec![*entry],
+        [("sim.run".to_owned(), schema)].into(),
+        refusals.clone(),
+    );
+    let req = Request::new(
+        "sim.run",
+        object([
+            ("design", text("g1")),
+            ("tier", text("referee")),
+            ("seconds", text(seconds)),
+        ]),
+    )
+    .with_common(CommonArgs {
+        idempotency_key: key.map(str::to_owned),
+        ..Default::default()
+    });
+    pipeline.prepare(&req).unwrap().unwrap()
+}
+
+fn test_stack(receipt_hex: &str, lock_hex: &str, dev: bool) -> StackIdentity {
+    use frob_core::stack::{StackLockDigest, StackReceiptHash};
+    StackIdentity::new(
+        StackReceiptHash::parse(&format!("sr:{receipt_hex}")).unwrap(),
+        StackLockDigest::parse(&format!("sl:{lock_hex}")).unwrap(),
+        dev,
+    )
+}
+
+fn assert_refusal_code_and_envelope(
+    fault: HandlerFault,
+    caller_stack: StackIdentity,
+    expected_code: &str,
+    expected_exit: u8,
+) -> crate::envelope::ReadEnvelope {
+    use crate::envelope::{Cost, read_envelope};
+    let (code, fields) = match fault {
+        HandlerFault::Refused { code, fields } => Some((code, fields)),
+        _ => None,
+    }
+    .expect("expected typed refusal");
+    assert_eq!(code, expected_code);
+    let env = Envelope::from_code_in(
+        embedded_registry().unwrap(),
+        "sim.run",
+        &code,
+        fields,
+        Cost::ZERO,
+    )
+    .unwrap()
+    .restamped(caller_stack);
+    assert_eq!(env.exit().code(), expected_exit);
+    let bytes = env.to_canonical().unwrap();
+    let read = read_envelope(bytes.as_bytes()).unwrap();
+    assert_eq!(read.stack_receipt(), caller_stack.receipt);
+    assert_eq!(read.stack_dev(), caller_stack.dev);
+    read
+}
+
+#[test]
+fn stack_replay_clean_dev_orders_and_unpoisoned_clean_reader() {
+    use crate::envelope::read_envelope;
+    const HEX_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const LOCK_A: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+
+    let clean = test_stack(HEX_A, LOCK_A, false);
+    let dev = test_stack(HEX_A, LOCK_A, true);
+    let oracle = toml::parse(ORACLE).unwrap_or_default();
+    let cx = DispatchCx::new();
+
+    // Order 1: clean writes first, then dev repeats same key, writes fresh key, and repeats dev->dev.
+    let path_c2d = store();
+    let req_k1 = request("k-order1-1", "1/480");
+    let first_clean =
+        execute_with_oracle_and_stack(&cx, &req_k1, &path_c2d, &oracle, clean, || {}).unwrap();
+    let first_clean_read = read_envelope(first_clean.to_canonical().unwrap().as_bytes()).unwrap();
+    assert!(!first_clean_read.stack_dev());
+    let run_clean = field(result(&first_clean), "run").to_owned();
+    let trace_clean_1 = field(result(&first_clean), "trace").to_owned();
+
+    let meta_k1 = m0::request_key(&req_k1.principal, "k-order1-1").unwrap();
+    let snap_meta_before = m0::open(&path_c2d)
+        .unwrap()
+        .get_committed(TableId::Meta, meta_k1.as_bytes())
+        .unwrap()
+        .unwrap();
+    let snap_ep_before = m0::open(&path_c2d)
+        .unwrap()
+        .get_committed(TableId::Episode, m0::episode_key(&run_clean).as_bytes())
+        .unwrap()
+        .unwrap();
+    let snap_seq_before = m0::open(&path_c2d)
+        .unwrap()
+        .latest_commit_seq()
+        .unwrap()
+        .as_u64();
+
+    // Clean -> Dev on repeated key refuses with FROB-REF-890 exit 3 and leaves store untouched.
+    let err_c2d = execute_with_oracle_and_stack(&cx, &req_k1, &path_c2d, &oracle, dev, || {
+        panic!("clean->dev repeated key must refuse before stepping physics")
+    })
+    .unwrap_err();
+    let env_c2d = assert_refusal_code_and_envelope(err_c2d, dev, "FROB-REF-890", 3);
+    let repairs: Vec<&str> = env_c2d
+        .tree()
+        .get("refusal")
+        .and_then(|r| r.get("repairs"))
+        .and_then(Tree::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(|r| r.get("action").and_then(Tree::as_str))
+        .collect();
+    assert_eq!(
+        repairs,
+        vec!["result.revalidate", "rerun", "present-separately"]
+    );
+    assert_eq!(
+        m0::open(&path_c2d)
+            .unwrap()
+            .latest_commit_seq()
+            .unwrap()
+            .as_u64(),
+        snap_seq_before
+    );
+    assert_eq!(
+        m0::open(&path_c2d)
+            .unwrap()
+            .get_committed(TableId::Meta, meta_k1.as_bytes())
+            .unwrap()
+            .unwrap(),
+        snap_meta_before
+    );
+
+    // Dev fresh key runs under its own distinct RunId (reproduced=false, stack_dev=true).
+    let req_dev_fresh = request("k-order1-dev", "1/480");
+    let dev_first =
+        execute_with_oracle_and_stack(&cx, &req_dev_fresh, &path_c2d, &oracle, dev, || {}).unwrap();
+    let dev_first_read = read_envelope(dev_first.to_canonical().unwrap().as_bytes()).unwrap();
+    assert!(dev_first_read.stack_dev());
+    let run_dev = field(result(&dev_first), "run").to_owned();
+    assert_ne!(run_dev, run_clean);
+    assert_eq!(
+        result(&dev_first).get("reproduced").and_then(Tree::as_bool),
+        Some(false)
+    );
+
+    // Dev -> Dev repeated key refuses with FROB-REF-890 exit 3.
+    let err_d2d_key =
+        execute_with_oracle_and_stack(&cx, &req_dev_fresh, &path_c2d, &oracle, dev, || {
+            panic!("dev->dev repeated key must refuse before stepping physics")
+        })
+        .unwrap_err();
+    assert_refusal_code_and_envelope(err_d2d_key, dev, "FROB-REF-890", 3);
+
+    // Dev -> Dev fresh key hits stored dev episode -> refuses with FROB-REF-890 exit 3, no false reproduced.
+    let seq_before_d2d_ep = m0::open(&path_c2d)
+        .unwrap()
+        .latest_commit_seq()
+        .unwrap()
+        .as_u64();
+    let err_d2d_ep = execute_with_oracle_and_stack(
+        &cx,
+        &request("k-order1-dev-2", "1/480"),
+        &path_c2d,
+        &oracle,
+        dev,
+        || {},
+    )
+    .unwrap_err();
+    assert_refusal_code_and_envelope(err_d2d_ep, dev, "FROB-REF-890", 3);
+    assert_eq!(
+        m0::open(&path_c2d)
+            .unwrap()
+            .latest_commit_seq()
+            .unwrap()
+            .as_u64(),
+        seq_before_d2d_ep
+    );
+
+    // Clean re-opens the store: original receipt and episode are unpoisoned.
+    let clean_replay =
+        execute_with_oracle_and_stack(&cx, &req_k1, &path_c2d, &oracle, clean, || {
+            panic!("clean replay must not step physics")
+        })
+        .unwrap();
+    let clean_replay_read = read_envelope(clean_replay.to_canonical().unwrap().as_bytes()).unwrap();
+    assert!(!clean_replay_read.stack_dev());
+    assert_eq!(
+        clean_replay_read
+            .tree()
+            .get("idempotent_replay")
+            .and_then(Tree::as_bool),
+        Some(true)
+    );
+    assert_eq!(field(result(&clean_replay), "trace"), trace_clean_1);
+    assert_eq!(
+        m0::open(&path_c2d)
+            .unwrap()
+            .get_committed(TableId::Episode, m0::episode_key(&run_clean).as_bytes())
+            .unwrap()
+            .unwrap(),
+        snap_ep_before
+    );
+
+    let clean_reexec = execute_with_oracle_and_stack(
+        &cx,
+        &request("k-order1-clean-2", "1/480"),
+        &path_c2d,
+        &oracle,
+        clean,
+        || {},
+    )
+    .unwrap();
+    assert_eq!(field(result(&clean_reexec), "run"), run_clean);
+    assert_ne!(field(result(&clean_reexec), "trace"), trace_clean_1);
+    assert_eq!(
+        result(&clean_reexec)
+            .get("reproduced")
+            .and_then(Tree::as_bool),
+        Some(true)
+    );
+
+    // Order 2: dev writes first, clean repeats same key (890), then clean fresh key runs cleanly.
+    let path_d2c = store();
+    let req_o2 = request("k-order2-1", "1/480");
+    let dev_o2 =
+        execute_with_oracle_and_stack(&cx, &req_o2, &path_d2c, &oracle, dev, || {}).unwrap();
+    let run_dev_o2 = field(result(&dev_o2), "run").to_owned();
+    let seq_o2 = m0::open(&path_d2c)
+        .unwrap()
+        .latest_commit_seq()
+        .unwrap()
+        .as_u64();
+
+    let err_d2c = execute_with_oracle_and_stack(&cx, &req_o2, &path_d2c, &oracle, clean, || {
+        panic!("dev->clean repeated key must refuse before stepping physics")
+    })
+    .unwrap_err();
+    assert_refusal_code_and_envelope(err_d2c, clean, "FROB-REF-890", 3);
+    assert_eq!(
+        m0::open(&path_d2c)
+            .unwrap()
+            .latest_commit_seq()
+            .unwrap()
+            .as_u64(),
+        seq_o2
+    );
+
+    let clean_o2 = execute_with_oracle_and_stack(
+        &cx,
+        &request("k-order2-clean-1", "1/480"),
+        &path_d2c,
+        &oracle,
+        clean,
+        || {},
+    )
+    .unwrap();
+    assert_ne!(field(result(&clean_o2), "run"), run_dev_o2);
+    assert_eq!(
+        result(&clean_o2).get("reproduced").and_then(Tree::as_bool),
+        Some(false)
+    );
+    let clean_o2_rep = execute_with_oracle_and_stack(
+        &cx,
+        &request("k-order2-clean-2", "1/480"),
+        &path_d2c,
+        &oracle,
+        clean,
+        || {},
+    )
+    .unwrap();
+    assert_eq!(
+        result(&clean_o2_rep)
+            .get("reproduced")
+            .and_then(Tree::as_bool),
+        Some(true)
+    );
+}
+
+#[test]
+fn stack_changed_receipt_legacy_catalog_nokey_cancel_and_race() {
+    use crate::envelope::read_envelope;
+    const HEX_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const HEX_B: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab";
+    const LOCK_A: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+
+    let clean_a = test_stack(HEX_A, LOCK_A, false);
+    let clean_b = test_stack(HEX_B, LOCK_A, false);
+    let dev_a = test_stack(HEX_A, LOCK_A, true);
+    let oracle = toml::parse(ORACLE).unwrap_or_default();
+    let cx = DispatchCx::new();
+
+    // 1. Changed receipt with equal lock -> FROB-REF-890.
+    let path = store();
+    let req_k = request("k-receipt", "1/480");
+    let env_a = execute_with_oracle_and_stack(&cx, &req_k, &path, &oracle, clean_a, || {}).unwrap();
+    let run_a = field(result(&env_a), "run").to_owned();
+    let err_b = execute_with_oracle_and_stack(&cx, &req_k, &path, &oracle, clean_b, || {
+        panic!("changed receipt must refuse before stepping")
+    })
+    .unwrap_err();
+    let env_b = assert_refusal_code_and_envelope(err_b, clean_b, "FROB-REF-890", 3);
+    assert_eq!(
+        env_b
+            .tree()
+            .get("refusal")
+            .and_then(|r| r.get("observed"))
+            .and_then(Tree::as_str),
+        Some(format!("sr:{HEX_A}").as_str())
+    );
+    assert_eq!(
+        env_b
+            .tree()
+            .get("refusal")
+            .and_then(|r| r.get("required"))
+            .and_then(Tree::as_str),
+        Some(format!("sr:{HEX_B}").as_str())
+    );
+
+    // 2. Incomplete legacy rows (Meta & Episode without `stack`) refuse with FROB-REF-890.
+    let legacy_path = store();
+    let req_leg = request("k-legacy", "1/480");
+    let seed_env =
+        execute_with_oracle_and_stack(&cx, &req_leg, &legacy_path, &oracle, clean_a, || {})
+            .unwrap();
+    let leg_run = field(result(&seed_env), "run").to_owned();
+    let leg_meta_key = m0::request_key(&req_leg.principal, "k-legacy").unwrap();
+    let leg_ep_key = m0::episode_key(&leg_run);
+    {
+        let mut ledger = m0::open(&legacy_path).unwrap();
+        let meta_tree = Tree::parse(
+            &ledger
+                .get_committed(TableId::Meta, leg_meta_key.as_bytes())
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        let legacy_meta = object([
+            (
+                "request_digest",
+                meta_tree.get("request_digest").unwrap().clone(),
+            ),
+            ("result", meta_tree.get("result").unwrap().clone()),
+        ])
+        .to_canonical()
+        .unwrap();
+        let ep_tree = Tree::parse(
+            &ledger
+                .get_committed(TableId::Episode, leg_ep_key.as_bytes())
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        let legacy_ep = object([
+            ("run_id", ep_tree.get("run_id").unwrap().clone()),
+            ("chunks", ep_tree.get("chunks").unwrap().clone()),
+        ])
+        .to_canonical()
+        .unwrap();
+        let mut txn = ledger.begin().unwrap();
+        txn.put(
+            TableId::Meta,
+            leg_meta_key.as_bytes(),
+            legacy_meta.as_bytes(),
+        )
+        .unwrap();
+        txn.put(
+            TableId::Episode,
+            leg_ep_key.as_bytes(),
+            legacy_ep.as_bytes(),
+        )
+        .unwrap();
+        txn.commit().unwrap();
+    }
+    let err_leg_meta =
+        execute_with_oracle_and_stack(&cx, &req_leg, &legacy_path, &oracle, clean_a, || {})
+            .unwrap_err();
+    assert_refusal_code_and_envelope(err_leg_meta, clean_a, "FROB-REF-890", 3);
+    let err_leg_ep = execute_with_oracle_and_stack(
+        &cx,
+        &request("k-legacy-fresh", "1/480"),
+        &legacy_path,
+        &oracle,
+        clean_a,
+        || {},
+    )
+    .unwrap_err();
+    assert_refusal_code_and_envelope(err_leg_ep, clean_a, "FROB-REF-890", 3);
+
+    // 3. Different catalog under same key and same clean stack -> FROB-REF-803.
+    let cat_path = store();
+    let req_cat = request("k-cat", "1/480");
+    let _ =
+        execute_with_oracle_and_stack(&cx, &req_cat, &cat_path, &oracle, clean_a, || {}).unwrap();
+    let cat_meta_key = m0::request_key(&req_cat.principal, "k-cat").unwrap();
+    {
+        let mut ledger = m0::open(&cat_path).unwrap();
+        let raw = ledger
+            .get_committed(TableId::Meta, cat_meta_key.as_bytes())
+            .unwrap()
+            .unwrap();
+        let mut tree = Tree::parse(&raw).unwrap();
+        if let Tree::Obj(ref mut map) = tree {
+            map.insert(
+                "model_id".to_owned(),
+                text("m:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
+            );
+        }
+        let rewritten = tree.to_canonical().unwrap();
+        let mut txn = ledger.begin().unwrap();
+        txn.put(TableId::Meta, cat_meta_key.as_bytes(), rewritten.as_bytes())
+            .unwrap();
+        txn.commit().unwrap();
+    }
+    let err_cat = execute_with_oracle_and_stack(&cx, &req_cat, &cat_path, &oracle, clean_a, || {})
+        .unwrap_err();
+    assert_refusal_code_and_envelope(err_cat, clean_a, "FROB-REF-803", 7);
+
+    // 4. No-key behavior: clean reproduces, dev refuses on second run.
+    let nokey_path = store();
+    let req_nk = request_opt(None, "1/480");
+    let nk1 =
+        execute_with_oracle_and_stack(&cx, &req_nk, &nokey_path, &oracle, clean_a, || {}).unwrap();
+    assert_eq!(
+        result(&nk1).get("reproduced").and_then(Tree::as_bool),
+        Some(false)
+    );
+    let nk2 =
+        execute_with_oracle_and_stack(&cx, &req_nk, &nokey_path, &oracle, clean_a, || {}).unwrap();
+    assert_eq!(
+        result(&nk2).get("reproduced").and_then(Tree::as_bool),
+        Some(true)
+    );
+    let nk_dev1 =
+        execute_with_oracle_and_stack(&cx, &req_nk, &nokey_path, &oracle, dev_a, || {}).unwrap();
+    assert!(
+        read_envelope(nk_dev1.to_canonical().unwrap().as_bytes())
+            .unwrap()
+            .stack_dev()
+    );
+    let err_nk_dev2 =
+        execute_with_oracle_and_stack(&cx, &req_nk, &nokey_path, &oracle, dev_a, || {})
+            .unwrap_err();
+    assert_refusal_code_and_envelope(err_nk_dev2, dev_a, "FROB-REF-890", 3);
+
+    // 5. Cancelled writer binds stack, blocks cross-stack replay, replays cleanly on same stack.
+    let cancel_path = store();
+    let cancel_cx = DispatchCx::new();
+    let req_cancel = request("k-cancel-stack", "2");
+    let mut seen_chunks = 0;
+    let cancelled_env = execute_with_oracle_and_stack(
+        &cancel_cx,
+        &req_cancel,
+        &cancel_path,
+        &oracle,
+        clean_a,
+        || {
+            seen_chunks += 1;
+            if seen_chunks == 1 {
+                cancel_cx.cancel();
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(cancelled_env.exit().code(), 2);
+    let err_cancel_dev = execute_with_oracle_and_stack(
+        &DispatchCx::new(),
+        &req_cancel,
+        &cancel_path,
+        &oracle,
+        dev_a,
+        || panic!("cross-stack cancelled replay must refuse before stepping"),
+    )
+    .unwrap_err();
+    assert_refusal_code_and_envelope(err_cancel_dev, dev_a, "FROB-REF-890", 3);
+    let replay_cancel = execute_with_oracle_and_stack(
+        &DispatchCx::new(),
+        &req_cancel,
+        &cancel_path,
+        &oracle,
+        clean_a,
+        || panic!("same-stack cancelled replay must not step"),
+    )
+    .unwrap();
+    assert_eq!(replay_cancel.exit().code(), 2);
+    assert_eq!(field(result(&replay_cancel), "outcome"), "cancelled");
+
+    // 6. Transaction race: competing DEV writer commits same key between fast path and txn.
+    let race_path = store();
+    let req_race = request("k-race", "1/480");
+    let race_path_clone = race_path.clone();
+    let oracle_clone = oracle.clone();
+    let mut raced = false;
+    let err_race =
+        execute_with_oracle_and_stack(&cx, &req_race, &race_path, &oracle, clean_a, || {
+            if !raced {
+                raced = true;
+                let _ = execute_with_oracle_and_stack(
+                    &DispatchCx::new(),
+                    &request("k-race", "1/480"),
+                    &race_path_clone,
+                    &oracle_clone,
+                    dev_a,
+                    || {},
+                )
+                .expect("competing dev writer commits first");
+            }
+        })
+        .unwrap_err();
+    assert_refusal_code_and_envelope(err_race, clean_a, "FROB-REF-890", 3);
+    assert_eq!(
+        m0::open(&race_path)
+            .unwrap()
+            .latest_commit_seq()
+            .unwrap()
+            .as_u64(),
+        1,
+        "refused clean loser must not commit over competing dev winner"
+    );
+    assert!(
+        m0::open(&race_path)
+            .unwrap()
+            .get_committed(TableId::Run, run_a.as_bytes())
+            .unwrap()
+            .is_none(),
+        "clean loser must not leave a partial Run row after in-transaction refusal"
+    );
+}

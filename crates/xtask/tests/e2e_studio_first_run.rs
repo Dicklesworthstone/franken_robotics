@@ -138,10 +138,11 @@ fn studio_first_run_and_g1_referee() {
     let work = work.canonicalize().expect("resolve lane directory");
 
     let target_shared = work.join("rch-target");
+    let target_dev = work.join("rch-target-dev");
     let bin_dir = work.join("bin");
     let logs = work.join("logs");
     let scratch = work.join("scratch");
-    for dir in [&target_shared, &bin_dir, &logs, &scratch] {
+    for dir in [&target_shared, &target_dev, &bin_dir, &logs, &scratch] {
         fs::create_dir_all(dir).expect("create dir");
     }
 
@@ -154,14 +155,25 @@ fn studio_first_run_and_g1_referee() {
     let frob_default = bin_dir.join("frob-default");
     fs::copy(&frob_default_built, &frob_default).expect("copy default frob binary");
 
-    let frob_referee_built = build_bin(
+    let frob_referee_built = build_bin_with_env(
         &root,
         &target_shared,
         &["-p", "frob-cli", "--bin", "frob", "--features", "referee"],
+        &[("FROB_STACK_DEV", "0")],
         "frob",
     );
     let frob_referee = bin_dir.join("frob-referee");
     fs::copy(&frob_referee_built, &frob_referee).expect("copy referee frob binary");
+
+    let frob_referee_dev_built = build_bin_with_env(
+        &root,
+        &target_dev,
+        &["-p", "frob-cli", "--bin", "frob", "--features", "referee"],
+        &[("FROB_STACK_DEV", "1")],
+        "frob",
+    );
+    let frob_referee_dev = bin_dir.join("frob-referee-dev");
+    fs::copy(&frob_referee_dev_built, &frob_referee_dev).expect("copy dev referee frob binary");
 
     let frob_e2e = build_bin(
         &root,
@@ -234,12 +246,14 @@ fn studio_first_run_and_g1_referee() {
         );
     }
 
-    // 3. Separate BD-024 positive rollout script with the referee-enabled frob binary.
+    // 3. Separate BD-024 + frob-g1-stack-replay rollout script with clean, dev, and default builds.
     let vars_referee = [
         ("E2E_LOGS_ROOT", logs.to_str().unwrap()),
         ("E2E_SCRATCH_ROOT", scratch.to_str().unwrap()),
         ("FROB_E2E_TOOL", frob_e2e.to_str().unwrap()),
         ("FROB_BIN", frob_referee.to_str().unwrap()),
+        ("FROB_DEV_BIN", frob_referee_dev.to_str().unwrap()),
+        ("FROB_DEFAULT_BIN", frob_default.to_str().unwrap()),
         ("E2E_DRY_RUN", "0"),
     ];
     let g1 = run_script(
@@ -266,8 +280,18 @@ fn studio_first_run_and_g1_referee() {
 }
 
 fn build_bin(root: &Path, target: &Path, cargo_args: &[&str], bin_name: &str) -> PathBuf {
-    let status = Command::new("cargo")
-        .arg("build")
+    build_bin_with_env(root, target, cargo_args, &[], bin_name)
+}
+
+fn build_bin_with_env(
+    root: &Path,
+    target: &Path,
+    cargo_args: &[&str],
+    extra_env: &[(&str, &str)],
+    bin_name: &str,
+) -> PathBuf {
+    let mut cmd = Command::new("cargo");
+    cmd.arg("build")
         .args(["--offline", "-j", "1"])
         .args(cargo_args)
         .arg("--manifest-path")
@@ -277,9 +301,11 @@ fn build_bin(root: &Path, target: &Path, cargo_args: &[&str], bin_name: &str) ->
         .env("CARGO_BUILD_BUILD_DIR", target)
         .env("CARGO_INCREMENTAL", "0")
         .env("CARGO_PROFILE_DEV_DEBUG", "0")
-        .env("CARGO_NET_OFFLINE", "true")
-        .status()
-        .expect("launch pinned cargo build");
+        .env("CARGO_NET_OFFLINE", "true");
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let status = cmd.status().expect("launch pinned cargo build");
     assert!(status.success(), "cargo build {cargo_args:?}: {status}");
     let bin = target.join("debug").join(bin_name);
     assert!(bin.is_file(), "built binary missing: {bin:?}");

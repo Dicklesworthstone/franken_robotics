@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use frob_core::canon::{CanonError, Canonical, CanonicalBytes, Value, to_canonical};
 use frob_core::graph_id::TraceId;
 use frob_core::id::{Blake3, hash_blob};
-use frob_core::stack::BUILT_UNDER;
+use frob_core::stack::{BUILT_UNDER, StackIdentity};
 pub use frob_fsim::ledger::{FsqliteLedger, LedgerRefusal, TableId, Txn};
 use frob_fsim::ledger::{OpenOptions, SchemaVersion};
 
@@ -21,6 +21,7 @@ pub struct Manifest<'a> {
     pub steps: i64,
     pub seed: u64,
     pub perturbed: bool,
+    pub stack: StackIdentity,
 }
 
 impl Canonical for Manifest<'_> {
@@ -38,7 +39,8 @@ impl Canonical for Manifest<'_> {
             o.u64str("seed", self.seed)?;
             o.str("foundation_pin", self.foundation_pin)?;
             o.str("kernel", "frob-fsim/referee:step_free")?;
-            o.str("stack_receipt", &BUILT_UNDER.receipt.to_hex())?;
+            o.member_term("stack", &self.stack)?;
+            o.str("stack_receipt", &self.stack.receipt.to_hex())?;
             o.bool("execution_authorized", false)?;
             o.bool("hardware_safety_signoff", false)?;
             o.bool("sim_to_real_certified", false)?;
@@ -61,6 +63,7 @@ impl Manifest<'_> {
                 o.str("run_id", run_id)?;
                 o.str("manifest_hash", &self.digest()?.to_hex())?;
                 o.member_term("manifest", self)?;
+                o.member_term("stack", &self.stack)?;
                 o.str("state", state)
             })
         })
@@ -105,9 +108,19 @@ pub fn execution_row(
     trace: TraceId,
     end_ms: u64,
 ) -> Result<CanonicalBytes, CanonError> {
+    execution_row_with_stack(run_id, trace, end_ms, BUILT_UNDER)
+}
+
+pub fn execution_row_with_stack(
+    run_id: &str,
+    trace: TraceId,
+    end_ms: u64,
+    stack: StackIdentity,
+) -> Result<CanonicalBytes, CanonError> {
     canonical(|v| {
         v.object(|o| {
             o.str("run_id", run_id)?;
+            o.member_term("stack", &stack)?;
             o.str("trace", &trace.to_string())?;
             o.u64str("start_ms", trace.timestamp_ms())?;
             o.u64str("end_ms", end_ms.max(trace.timestamp_ms()))

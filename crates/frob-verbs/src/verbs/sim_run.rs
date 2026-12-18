@@ -105,6 +105,475 @@ mod without_referee_tests {
     }
 }
 
+/// Durable stack-identity binding and replay/comparison enforcement for `sim.run`
+/// (`N33a-06`, `N33-REF`, `BD-024`, `frob-g1-stack-replay-0bv4t`).
+#[cfg(any(feature = "referee", test))]
+mod stack_guard {
+    use frob_core::evidence::{
+        ClaimKind, ClaimProduct, DetClass, FlagSet, InputRef, RealityScope, Scope, TierMeet,
+    };
+    use frob_core::id::{Blake3, CanonicalBytes};
+    use frob_core::refusal::{Refusal, RefusalCode, Repair, RetryPolicy};
+    use frob_core::stack::{StackIdentity, StackLockDigest, StackReceiptHash, require_same_stack};
+
+    use super::{HandlerFault, RefusalFields, argument_fields, refused};
+    use crate::dispatch::ResolvedRequest;
+    use crate::envelope::{Cost, Envelope, EvidenceBlock, JsonBody, Tree};
+
+    pub(super) enum EpisodeComparison {
+        Reproduced,
+        Mismatch(Tree),
+    }
+
+    pub(super) fn unmapped(error: impl ToString) -> HandlerFault {
+        HandlerFault::Unmapped(error.to_string())
+    }
+
+    pub(super) fn object<const N: usize>(members: [(&str, Tree); N]) -> Tree {
+        Tree::Obj(members.into_iter().map(|(k, v)| (k.into(), v)).collect())
+    }
+
+    pub(super) fn text(s: impl ToString) -> Tree {
+        Tree::Str(s.to_string())
+    }
+
+    pub(super) fn num(n: impl ToString) -> Tree {
+        Tree::Num(n.to_string())
+    }
+
+    pub(super) fn stack_identity_tree(stack: &StackIdentity) -> Tree {
+        object([
+            ("dev", Tree::Bool(stack.dev)),
+            ("lock", text(stack.lock)),
+            ("receipt", text(stack.receipt)),
+        ])
+    }
+
+    fn stack_repairs() -> Vec<Repair> {
+        vec![
+            Repair::with_detail(
+                "result.revalidate",
+                "Revalidate the older evidence under the current stack",
+            ),
+            Repair::with_detail("rerun", "Re-run the computation under the current stack"),
+            Repair::with_detail(
+                "present-separately",
+                "Present the two as separate results, each labelled with its stack",
+            ),
+        ]
+    }
+
+    fn conflict_803(
+        message: &str,
+        observed: impl Into<String>,
+        required: impl Into<String>,
+    ) -> HandlerFault {
+        let mut fields = argument_fields("idempotency_key", message);
+        fields.observed = observed.into();
+        fields.required = required.into();
+        fields.retry = RetryPolicy::AfterChange;
+        fields.repairs = vec![
+            Repair::new("Use a new idempotency key for the new request"),
+            Repair::new("Resend the original content returned by job.find"),
+        ];
+        refused("FROB-REF-803", fields)
+    }
+
+    fn legacy_stack_refusal(
+        current: &StackIdentity,
+        what: &str,
+        missing: &str,
+        raw_receipt: Option<&str>,
+    ) -> HandlerFault {
+        let observed = raw_receipt
+            .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+            .map_or_else(
+                || "legacy:missing-stack-identity".to_owned(),
+                |s| format!("legacy:{s}"),
+            );
+        let refusal = Refusal::new(
+            RefusalCode::FrobRef890,
+            format!(
+                "cannot treat `{what}` as same-stack evidence: stored record lacks a complete canonical stack identity ({missing})"
+            ),
+            "/evidence/stack_receipt",
+            observed,
+            current.receipt.to_string(),
+            "stack-receipt",
+            RetryPolicy::AfterChange,
+            stack_repairs(),
+        )
+        .with_detail(format!(
+            "what={what}; origin=legacy-incomplete; missing={missing}; required_dev={}; required_lock={}",
+            current.dev, current.lock
+        ));
+        refused("FROB-REF-890", RefusalFields::of(&refusal))
+    }
+
+    /// Parse the canonical durable [`StackIdentity`] from a stored ledger JSON record.
+    ///
+    /// Never infers that an absent, partial, or legacy stack block is a clean build;
+    /// every missing or malformed field fails closed with `FROB-REF-890`.
+    pub(super) fn parse_stored_stack(
+        record: &Tree,
+        current: &StackIdentity,
+        what: &str,
+    ) -> Result<StackIdentity, HandlerFault> {
+        let legacy_receipt = record.get("stack_receipt").and_then(Tree::as_str);
+        let Some(stack_val) = record.get("stack") else {
+            return Err(legacy_stack_refusal(
+                current,
+                what,
+                "missing-stack",
+                legacy_receipt,
+            ));
+        };
+        let Some(obj) = stack_val.as_object() else {
+            return Err(legacy_stack_refusal(
+                current,
+                what,
+                "stack-not-object",
+                legacy_receipt,
+            ));
+        };
+        let raw_receipt = obj.get("receipt").and_then(Tree::as_str).or(legacy_receipt);
+        if obj.len() != 3 {
+            return Err(legacy_stack_refusal(
+                current,
+                what,
+                "stack-field-count",
+                raw_receipt,
+            ));
+        }
+        let Some(dev) = obj.get("dev").and_then(Tree::as_bool) else {
+            return Err(legacy_stack_refusal(
+                current,
+                what,
+                "invalid-or-missing-dev",
+                raw_receipt,
+            ));
+        };
+        let Some(receipt_str) = obj.get("receipt").and_then(Tree::as_str) else {
+            return Err(legacy_stack_refusal(
+                current,
+                what,
+                "missing-receipt",
+                legacy_receipt,
+            ));
+        };
+        let receipt = StackReceiptHash::parse(receipt_str).map_err(|_| {
+            legacy_stack_refusal(current, what, "malformed-receipt", Some(receipt_str))
+        })?;
+        let Some(lock_str) = obj.get("lock").and_then(Tree::as_str) else {
+            return Err(legacy_stack_refusal(
+                current,
+                what,
+                "missing-lock",
+                Some(receipt_str),
+            ));
+        };
+        let lock = StackLockDigest::parse(lock_str).map_err(|_| {
+            legacy_stack_refusal(current, what, "malformed-lock", Some(receipt_str))
+        })?;
+        if let Some(alt_receipt) = legacy_receipt
+            && alt_receipt != receipt.to_string()
+            && alt_receipt != receipt.to_hex()
+        {
+            return Err(legacy_stack_refusal(
+                current,
+                what,
+                "inconsistent-stack-receipt",
+                Some(alt_receipt),
+            ));
+        }
+        Ok(StackIdentity::new(receipt, lock, dev))
+    }
+
+    /// Enforce `N33a-06` `require_same_stack` and exact lock-digest agreement before any
+    /// comparison, substitution, or cached replay.
+    pub(super) fn enforce_same_stack(
+        stored: &StackIdentity,
+        current: &StackIdentity,
+        what: &str,
+    ) -> Result<(), HandlerFault> {
+        if let Err(refusal) = require_same_stack(stored, current, what) {
+            return Err(refused("FROB-REF-890", RefusalFields::of(&refusal)));
+        }
+        if stored.lock != current.lock {
+            let refusal = Refusal::new(
+                RefusalCode::FrobRef890,
+                format!("cannot treat `{what}` as same-stack evidence: stack lock digests differ"),
+                "/evidence/stack_receipt",
+                stored.receipt.to_string(),
+                current.receipt.to_string(),
+                "stack-receipt",
+                RetryPolicy::AfterChange,
+                stack_repairs(),
+            )
+            .with_detail(format!(
+                "what={what}; observed_dev={}; required_dev={}; observed_lock={}; required_lock={}",
+                stored.dev, current.dev, stored.lock, current.lock
+            ));
+            return Err(refused("FROB-REF-890", RefusalFields::of(&refusal)));
+        }
+        Ok(())
+    }
+
+    pub(super) fn first_mismatch(stored: &[Tree], actual: &[Tree]) -> Option<Tree> {
+        (0..stored.len().max(actual.len())).find_map(|index| {
+            let digest = |chunks: &[Tree]| {
+                chunks
+                    .get(index)
+                    .and_then(|c| c.get("state_digest"))
+                    .cloned()
+                    .unwrap_or(Tree::Null)
+            };
+            let expected = digest(stored);
+            let observed = digest(actual);
+            (expected != observed).then(|| {
+                object([
+                    ("code", text("digest-mismatch")),
+                    ("chunk", num(index)),
+                    ("expected_digest", expected),
+                    ("observed_digest", observed),
+                ])
+            })
+        })
+    }
+
+    pub(super) fn build_answer(
+        result: &Tree,
+        seed: u64,
+        model_id: &str,
+        run_digest: Blake3,
+        stack: StackIdentity,
+    ) -> Result<Envelope, HandlerFault> {
+        // N34-07 reserves Tested for the sanctioned evidence issuers.
+        let claims = ClaimProduct::estimated(
+            ClaimKind::KnownAnswer,
+            InputRef::new(run_digest, "/result"),
+            Scope::default(),
+            TierMeet::Referee,
+            DetClass::D2PerBackend,
+            RealityScope::NoClaim,
+            FlagSet::new(),
+        );
+        let evidence = EvidenceBlock::from_claim_product(&claims, model_id)
+            .map_err(unmapped)?
+            .with_seed(seed);
+        let build = if result
+            .get("findings")
+            .and_then(Tree::as_array)
+            .is_some_and(|r| !r.is_empty())
+        {
+            Envelope::completed_with_findings
+        } else {
+            Envelope::completed
+        };
+        let env = build(
+            "sim.run",
+            JsonBody::from_term(result).map_err(unmapped)?,
+            evidence,
+            Cost::ZERO,
+        )
+        .map_err(unmapped)?;
+        #[cfg(test)]
+        let env = env.restamped(stack);
+        #[cfg(not(test))]
+        debug_assert_eq!(stack, frob_core::stack::BUILT_UNDER);
+        Ok(env)
+    }
+
+    pub(super) fn encode_meta_receipt(
+        req_digest: Blake3,
+        stack: StackIdentity,
+        model_id: &str,
+        seed: u64,
+        run_id: &str,
+        result: Tree,
+    ) -> Result<CanonicalBytes, HandlerFault> {
+        object([
+            ("model_id", text(model_id)),
+            ("request_digest", text(req_digest)),
+            ("result", result),
+            ("run_id", text(run_id)),
+            ("seed", text(seed)),
+            ("stack", stack_identity_tree(&stack)),
+        ])
+        .to_canonical()
+        .map_err(unmapped)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn encode_episode_row(
+        run_id: &str,
+        model_id: &str,
+        stack: StackIdentity,
+        completed_steps: i64,
+        seed: u64,
+        sim_seconds: Tree,
+        chunks: Tree,
+        final_digest: &str,
+        t0: Tree,
+    ) -> Result<CanonicalBytes, HandlerFault> {
+        object([
+            ("run_id", text(run_id)),
+            ("model_id", text(model_id)),
+            ("stack", stack_identity_tree(&stack)),
+            ("world", num(0)),
+            ("episode", num(0)),
+            ("steps", num(completed_steps)),
+            ("seed", text(seed)),
+            ("sim_seconds", sim_seconds),
+            ("chunks", chunks),
+            ("final_state_digest", text(final_digest)),
+            ("outcome", text("completed")),
+            ("t0", t0),
+        ])
+        .to_canonical()
+        .map_err(unmapped)
+    }
+
+    /// Validate a stored idempotency receipt before returning it as an idempotent replay.
+    ///
+    /// 1. Changed request digest under the same key -> `FROB-REF-803` (exit 7).
+    /// 2. Missing/incomplete legacy stack or failed `require_same_stack` -> `FROB-REF-890` (exit 3).
+    /// 3. Changed resolved catalog/run identity under the same clean stack -> `FROB-REF-803` (exit 7).
+    /// 4. Valid same-stack clean replay -> original receipt and original provenance with
+    ///    `idempotent_replay: true`.
+    pub(super) fn verify_and_build_replay(
+        stored: &[u8],
+        req: &ResolvedRequest,
+        current_stack: StackIdentity,
+        current_model_id: &str,
+        current_seed: u64,
+        current_run_digest: Blake3,
+    ) -> Result<Envelope, HandlerFault> {
+        let receipt = Tree::parse(stored).map_err(|e| unmapped(e.message))?;
+        let expected = receipt
+            .get("request_digest")
+            .and_then(Tree::as_str)
+            .ok_or_else(|| unmapped("stored request digest is missing"))?;
+        if expected != req.digest.to_hex() {
+            return Err(conflict_803(
+                "key already binds a different request",
+                req.digest.to_hex(),
+                expected,
+            ));
+        }
+
+        let stored_stack =
+            parse_stored_stack(&receipt, &current_stack, "sim.run idempotent replay")?;
+        enforce_same_stack(&stored_stack, &current_stack, "sim.run idempotent replay")?;
+
+        let result = receipt
+            .get("result")
+            .ok_or_else(|| unmapped("stored result is missing"))?;
+        let original_run = result
+            .get("run")
+            .and_then(Tree::as_str)
+            .ok_or_else(|| unmapped("stored run ID is missing"))?;
+        if let Some(stored_run_id) = receipt.get("run_id").and_then(Tree::as_str)
+            && stored_run_id != original_run
+        {
+            return Err(unmapped(
+                "stored receipt run_id disagrees with stored result.run",
+            ));
+        }
+        let stored_model_id = receipt.get("model_id").and_then(Tree::as_str);
+        if let Some(model_id) = stored_model_id
+            && model_id != current_model_id
+        {
+            return Err(conflict_803(
+                "key already binds a different catalog model identity",
+                current_model_id,
+                model_id,
+            ));
+        }
+        let expected_run = format!("r:{current_run_digest}");
+        if original_run != expected_run {
+            return Err(conflict_803(
+                "key already binds a different resolved run identity",
+                expected_run,
+                original_run,
+            ));
+        }
+        let provenance_seed = match receipt.get("seed").and_then(Tree::as_str) {
+            Some(raw) => {
+                let parsed = raw
+                    .parse::<u64>()
+                    .map_err(|_| unmapped("stored receipt seed is malformed"))?;
+                if parsed != current_seed {
+                    return Err(conflict_803(
+                        "key already binds a different seed",
+                        current_seed.to_string(),
+                        raw,
+                    ));
+                }
+                parsed
+            }
+            None => current_seed,
+        };
+        let original_run_digest = original_run
+            .strip_prefix("r:")
+            .and_then(|hex| Blake3::from_hex(hex).ok())
+            .ok_or_else(|| unmapped("stored run ID is malformed"))?;
+        let provenance_model_id = stored_model_id.unwrap_or(current_model_id);
+        for flag in [
+            "execution_authorized",
+            "hardware_safety_signoff",
+            "sim_to_real_certified",
+        ] {
+            if result.get(flag).and_then(Tree::as_bool) != Some(false) {
+                return Err(unmapped(format!(
+                    "stored result violates constant-false authorization flag `{flag}`"
+                )));
+            }
+        }
+        Ok(build_answer(
+            result,
+            provenance_seed,
+            provenance_model_id,
+            original_run_digest,
+            stored_stack,
+        )?
+        .replayed())
+    }
+
+    /// Validate a stored episode row before comparing its chunk digests against a fresh run.
+    pub(super) fn verify_episode_for_comparison(
+        stored: &[u8],
+        expected_run_id: &str,
+        expected_model_id: &str,
+        current_stack: StackIdentity,
+        actual_chunks: &[Tree],
+    ) -> Result<EpisodeComparison, HandlerFault> {
+        let episode = Tree::parse(stored).map_err(|e| unmapped(e.message))?;
+        let stored_stack =
+            parse_stored_stack(&episode, &current_stack, "sim.run episode comparison")?;
+        enforce_same_stack(&stored_stack, &current_stack, "sim.run episode comparison")?;
+
+        if episode.get("run_id").and_then(Tree::as_str) != Some(expected_run_id) {
+            return Err(unmapped("stored episode run_id disagrees with lookup key"));
+        }
+        if let Some(stored_model_id) = episode.get("model_id").and_then(Tree::as_str)
+            && stored_model_id != expected_model_id
+        {
+            return Err(unmapped(
+                "stored episode model_id disagrees with resolved catalog",
+            ));
+        }
+        let stored_chunks = episode
+            .get("chunks")
+            .and_then(Tree::as_array)
+            .ok_or_else(|| unmapped("stored episode has no chunks"))?;
+        Ok(match first_mismatch(stored_chunks, actual_chunks) {
+            Some(finding) => EpisodeComparison::Mismatch(finding),
+            None => EpisodeComparison::Reproduced,
+        })
+    }
+}
+
 #[cfg(feature = "referee")]
 mod referee {
     #[cfg(test)]
@@ -117,28 +586,26 @@ mod referee {
     use frob_chronicle::m0::{
         self, CHUNK_STEPS, DEFAULT_STEPS, Manifest, TICKS_PER_SECOND, TableId,
     };
-    use frob_core::evidence::{
-        ClaimKind, ClaimProduct, DetClass, FlagSet, InputRef, RealityScope, Scope, TierMeet,
-    };
     use frob_core::id::{Blake3, hash_blob};
     use frob_core::json::INT53_MAX;
     use frob_core::registry::toml::{self, Table};
+    use frob_core::stack::{BUILT_UNDER, StackIdentity};
     use frob_fsim::referee::{
         CatalogRobot, CoordEntry, ModelFacts, Rational, RefereeDynamics, STANDARD_GRAVITY_M_S2,
         digest, new_referee_dynamics,
     };
 
+    use super::stack_guard::{
+        EpisodeComparison, build_answer, encode_episode_row, encode_meta_receipt, num, object,
+        text, unmapped, verify_and_build_replay, verify_episode_for_comparison,
+    };
     use super::{HandlerFault, argument_fields, refused};
     use crate::dispatch::{DispatchCx, ResolvedRequest};
-    use crate::envelope::{Cost, Envelope, EvidenceBlock, JsonBody, Tree};
+    use crate::envelope::{Envelope, Tree};
 
     const LOCK: &[u8] = include_bytes!("../../../../franken-stack.lock");
     const ORACLE: &[u8] =
         include_bytes!("../../../../tests/fixtures/oracle/fsim/g1_fd_digest.toml");
-
-    fn unmapped(error: impl ToString) -> HandlerFault {
-        HandlerFault::Unmapped(error.to_string())
-    }
 
     fn bad_input(field: &str, value: &str, requirement: &str) -> HandlerFault {
         let mut fields = argument_fields(field, requirement);
@@ -196,17 +663,6 @@ mod referee {
             (a, b) = (b, a % b);
         }
         a
-    }
-
-    fn object<const N: usize>(members: [(&str, Tree); N]) -> Tree {
-        Tree::Obj(members.into_iter().map(|(k, v)| (k.into(), v)).collect())
-    }
-
-    fn text(s: impl ToString) -> Tree {
-        Tree::Str(s.to_string())
-    }
-    fn num(n: impl ToString) -> Tree {
-        Tree::Num(n.to_string())
     }
 
     fn model_identity(facts: &ModelFacts) -> Result<String, HandlerFault> {
@@ -284,103 +740,10 @@ mod referee {
         }
     }
 
-    fn answer(
-        result: &Tree,
-        seed: u64,
-        model_id: &str,
-        run_digest: Blake3,
-    ) -> Result<Envelope, HandlerFault> {
-        // N34-07 reserves Tested for the sanctioned evidence issuers.
-        let claims = ClaimProduct::estimated(
-            ClaimKind::KnownAnswer,
-            InputRef::new(run_digest, "/result"),
-            Scope::default(),
-            TierMeet::Referee,
-            DetClass::D2PerBackend,
-            RealityScope::NoClaim,
-            FlagSet::new(),
-        );
-        let evidence = EvidenceBlock::from_claim_product(&claims, model_id)
-            .map_err(unmapped)?
-            .with_seed(seed);
-        let build = if result
-            .get("findings")
-            .and_then(Tree::as_array)
-            .is_some_and(|r| !r.is_empty())
-        {
-            Envelope::completed_with_findings
-        } else {
-            Envelope::completed
-        };
-        build(
-            "sim.run",
-            JsonBody::from_term(result).map_err(unmapped)?,
-            evidence,
-            Cost::ZERO,
-        )
-        .map_err(unmapped)
-    }
-
-    fn replay(
-        stored: &[u8],
-        req: &ResolvedRequest,
-        seed: u64,
-        model_id: &str,
-        run_digest: Blake3,
-    ) -> Result<Envelope, HandlerFault> {
-        let receipt = Tree::parse(stored).map_err(|e| unmapped(e.message))?;
-        let expected = receipt
-            .get("request_digest")
-            .and_then(Tree::as_str)
-            .ok_or_else(|| unmapped("stored request digest is missing"))?;
-        if expected != req.digest.to_hex() {
-            let mut fields =
-                argument_fields("idempotency_key", "key already binds a different request");
-            fields.observed = req.digest.to_hex();
-            fields.required = expected.into();
-            return Err(refused("FROB-REF-803", fields));
-        }
-        let result = receipt
-            .get("result")
-            .ok_or_else(|| unmapped("stored result is missing"))?;
-        let original_run = result
-            .get("run")
-            .and_then(Tree::as_str)
-            .ok_or_else(|| unmapped("stored run ID is missing"))?;
-        if original_run.strip_prefix("r:") != Some(run_digest.to_hex().as_str()) {
-            return Err(unmapped(
-                "the stored request belongs to a different stack or catalog identity",
-            ));
-        }
-        Ok(answer(result, seed, model_id, run_digest)?.replayed())
-    }
-
     pub(super) fn chunk_ranges(steps: i64) -> impl Iterator<Item = (i64, i64)> {
         (0..steps)
             .step_by(CHUNK_STEPS as usize)
             .map(move |start| (start, (start + CHUNK_STEPS).min(steps)))
-    }
-
-    pub(super) fn first_mismatch(stored: &[Tree], actual: &[Tree]) -> Option<Tree> {
-        (0..stored.len().max(actual.len())).find_map(|index| {
-            let digest = |chunks: &[Tree]| {
-                chunks
-                    .get(index)
-                    .and_then(|c| c.get("state_digest"))
-                    .cloned()
-                    .unwrap_or(Tree::Null)
-            };
-            let expected = digest(stored);
-            let observed = digest(actual);
-            (expected != observed).then(|| {
-                object([
-                    ("code", text("digest-mismatch")),
-                    ("chunk", num(index)),
-                    ("expected_digest", expected),
-                    ("observed_digest", observed),
-                ])
-            })
-        })
     }
 
     pub(super) fn execute(
@@ -400,14 +763,26 @@ mod referee {
         after_chunk: impl FnMut(),
     ) -> Result<Envelope, HandlerFault> {
         let oracle = toml::parse(ORACLE).unwrap_or_default();
-        execute_with_oracle(cx, req, path, &oracle, after_chunk)
+        execute_with_oracle_and_stack(cx, req, path, &oracle, BUILT_UNDER, after_chunk)
     }
 
-    fn execute_with_oracle(
+    #[cfg(test)]
+    pub(super) fn execute_with_oracle(
         cx: &DispatchCx,
         req: &ResolvedRequest,
         path: &std::path::Path,
         oracle: &Table,
+        after_chunk: impl FnMut(),
+    ) -> Result<Envelope, HandlerFault> {
+        execute_with_oracle_and_stack(cx, req, path, oracle, BUILT_UNDER, after_chunk)
+    }
+
+    pub(super) fn execute_with_oracle_and_stack(
+        cx: &DispatchCx,
+        req: &ResolvedRequest,
+        path: &std::path::Path,
+        oracle: &Table,
+        stack: StackIdentity,
         mut after_chunk: impl FnMut(),
     ) -> Result<Envelope, HandlerFault> {
         let string = |name| req.args.get(name).and_then(Tree::as_str);
@@ -436,6 +811,7 @@ mod referee {
             steps,
             seed,
             perturbed: cfg!(feature = "conformance") && string("perturb_ulp") == Some("q0"),
+            stack,
         };
         let run_digest = manifest.digest().map_err(unmapped)?;
         let run_id = format!("r:{run_digest}");
@@ -452,7 +828,7 @@ mod referee {
                 .get_committed(TableId::Meta, key.as_bytes())
                 .map_err(unmapped)?
         {
-            return replay(&stored, req, seed, &model_id, run_digest);
+            return verify_and_build_replay(&stored, req, stack, &model_id, seed, run_digest);
         }
 
         let start = m0::unix_ms();
@@ -568,7 +944,7 @@ mod referee {
         if let Some(key) = &request_key
             && let Some(stored) = txn.get(TableId::Meta, key.as_bytes()).map_err(unmapped)?
         {
-            return replay(&stored, req, seed, &model_id, run_digest);
+            return verify_and_build_replay(&stored, req, stack, &model_id, seed, run_digest);
         }
         let episode_key = m0::episode_key(&run_id);
         let previous = txn
@@ -577,16 +953,12 @@ mod referee {
         let mut reproduced = false;
         let mut state = if cancelled { "cancelled" } else { "completed" };
         if !cancelled && let Some(bytes) = &previous {
-            let episode = Tree::parse(bytes).map_err(|e| unmapped(e.message))?;
-            let stored_chunks = episode
-                .get("chunks")
-                .and_then(Tree::as_array)
-                .ok_or_else(|| unmapped("stored episode has no chunks"))?;
-            if let Some(finding) = first_mismatch(stored_chunks, &chunks) {
-                state = "determinism-violated";
-                findings.push(finding);
-            } else {
-                reproduced = true;
+            match verify_episode_for_comparison(bytes, &run_id, &model_id, stack, &chunks)? {
+                EpisodeComparison::Reproduced => reproduced = true,
+                EpisodeComparison::Mismatch(finding) => {
+                    state = "determinism-violated";
+                    findings.push(finding);
+                }
             }
         }
         let write_run = previous.is_none() || state == "determinism-violated";
@@ -597,20 +969,17 @@ mod referee {
         }
         let chunks = Tree::Arr(chunks);
         if !cancelled && previous.is_none() {
-            let episode = object([
-                ("run_id", text(&run_id)),
-                ("world", num(0)),
-                ("episode", num(0)),
-                ("steps", num(completed_steps)),
-                ("seed", text(seed)),
-                ("sim_seconds", sim_seconds.clone()),
-                ("chunks", chunks.clone()),
-                ("final_state_digest", text(&final_digest)),
-                ("outcome", text("completed")),
-                ("t0", t0.clone()),
-            ])
-            .to_canonical()
-            .map_err(unmapped)?;
+            let episode = encode_episode_row(
+                &run_id,
+                &model_id,
+                stack,
+                completed_steps,
+                seed,
+                sim_seconds.clone(),
+                chunks.clone(),
+                &final_digest,
+                t0.clone(),
+            )?;
             txn.put(TableId::Episode, episode_key.as_bytes(), episode.as_bytes())
                 .map_err(unmapped)?;
         }
@@ -642,15 +1011,14 @@ mod referee {
             ),
             ("findings", Tree::Arr(findings)),
         ]);
-        let envelope = answer(&result, seed, &model_id, run_digest)?;
+        let envelope = build_answer(&result, seed, &model_id, run_digest, stack)?;
         if let Some(key) = request_key {
-            let receipt = object([("request_digest", text(req.digest)), ("result", result)])
-                .to_canonical()
-                .map_err(unmapped)?;
+            let receipt = encode_meta_receipt(req.digest, stack, &model_id, seed, &run_id, result)?;
             txn.put(TableId::Meta, key.as_bytes(), receipt.as_bytes())
                 .map_err(unmapped)?;
         }
-        let execution = m0::execution_row(&run_id, trace, end).map_err(unmapped)?;
+        let execution =
+            m0::execution_row_with_stack(&run_id, trace, end, stack).map_err(unmapped)?;
         txn.put(
             TableId::Execution,
             trace.to_string().as_bytes(),
@@ -659,5 +1027,921 @@ mod referee {
         .map_err(unmapped)?;
         txn.commit().map_err(unmapped)?;
         Ok(envelope)
+    }
+}
+
+#[cfg(test)]
+mod stack_guard_tests {
+    use std::collections::BTreeMap;
+
+    use frob_core::id::{Blake3, hash_blob};
+    use frob_core::stack::{StackIdentity, StackLockDigest, StackReceiptHash};
+
+    use super::HandlerFault;
+    use super::stack_guard::{
+        EpisodeComparison, build_answer, encode_episode_row, encode_meta_receipt,
+        parse_stored_stack, stack_identity_tree, verify_and_build_replay,
+        verify_episode_for_comparison,
+    };
+    use crate::dispatch::{CommonArgs, InputSchema, Pipeline, Request, ResolvedRequest};
+    use crate::envelope::{Cost, Envelope, Schema, Tree, embedded_registry, read_envelope};
+    use crate::registry::{lookup, lookup_schema};
+
+    const HEX_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const HEX_B: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab";
+    const LOCK_A: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    const LOCK_B: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+    const DIGEST_0: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+    const DIGEST_1: &str = "4444444444444444444444444444444444444444444444444444444444444444";
+    const DIGEST_FD: &str = "5555555555555555555555555555555555555555555555555555555555555555";
+    const TRACE_1: &str = "018f0000000070008000000000000001";
+    const TRACE_2: &str = "018f0000000070008000000000000002";
+
+    fn obj<const N: usize>(members: [(&str, Tree); N]) -> Tree {
+        Tree::Obj(members.into_iter().map(|(k, v)| (k.into(), v)).collect())
+    }
+
+    fn s(v: impl ToString) -> Tree {
+        Tree::Str(v.to_string())
+    }
+
+    fn n(v: impl ToString) -> Tree {
+        Tree::Num(v.to_string())
+    }
+
+    fn stack_id(receipt_hex: &str, lock_hex: &str, dev: bool) -> StackIdentity {
+        StackIdentity::new(
+            StackReceiptHash::parse(&format!("sr:{receipt_hex}")).unwrap(),
+            StackLockDigest::parse(&format!("sl:{lock_hex}")).unwrap(),
+            dev,
+        )
+    }
+
+    fn resolved_request(key: Option<&str>, seconds: &str) -> ResolvedRequest {
+        let entry = lookup("sim.run").unwrap();
+        let refusals = embedded_registry().unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let schema = entry.input_schema_with_common_fields_json(raw).unwrap();
+        let schema = InputSchema::compile_for(entry, &schema, refusals).unwrap();
+        let pipeline = Pipeline::new(
+            vec![*entry],
+            [("sim.run".to_owned(), schema)].into(),
+            refusals.clone(),
+        );
+        let req = Request::new(
+            "sim.run",
+            obj([
+                ("design", s("g1")),
+                ("tier", s("referee")),
+                ("seconds", s(seconds)),
+            ]),
+        )
+        .with_common(CommonArgs {
+            idempotency_key: key.map(str::to_owned),
+            ..Default::default()
+        });
+        pipeline.prepare(&req).unwrap().unwrap()
+    }
+
+    fn synthetic_run_digest(model_id: &str, stack: StackIdentity) -> Blake3 {
+        let bytes = obj([
+            ("design", s("g1")),
+            ("model_id", s(model_id)),
+            ("stack", stack_identity_tree(&stack)),
+            ("stack_receipt", s(stack.receipt.to_hex())),
+        ])
+        .to_canonical()
+        .unwrap();
+        hash_blob(bytes.as_bytes())
+    }
+
+    fn sample_chunks(digest0: &str, digest1: &str) -> Vec<Tree> {
+        vec![
+            obj([
+                ("index", n(0)),
+                ("tick_range", Tree::Arr(vec![n(0), n(256)])),
+                ("state_digest", s(digest0)),
+            ]),
+            obj([
+                ("index", n(1)),
+                ("tick_range", Tree::Arr(vec![n(256), n(512)])),
+                ("state_digest", s(digest1)),
+            ]),
+        ]
+    }
+
+    fn sample_t0() -> Tree {
+        obj([
+            ("links", n(30)),
+            ("nq", n(36)),
+            ("nv", n(35)),
+            ("mass_kg", n(35)),
+            ("gravity_m_s2", n("9.81")),
+            ("com_drop_m", n("-19.6")),
+            ("vertical_momentum_kg_m_s", n("-686")),
+            ("forward_dynamics_digest", s(DIGEST_FD)),
+        ])
+    }
+
+    fn sample_result(
+        run_id: &str,
+        trace: &str,
+        reproduced: bool,
+        cancelled: bool,
+        chunks: Vec<Tree>,
+    ) -> Tree {
+        let mut findings = Vec::new();
+        if cancelled {
+            findings.push(obj([
+                ("code", s("cancelled")),
+                ("last_completed_chunk", n(chunks.len() - 1)),
+            ]));
+        }
+        let final_digest = chunks
+            .last()
+            .and_then(|c| c.get("state_digest"))
+            .and_then(Tree::as_str)
+            .unwrap_or(DIGEST_1);
+        obj([
+            ("run", s(run_id)),
+            ("trace", s(trace)),
+            ("final_state_digest", s(final_digest)),
+            ("chunks", Tree::Arr(chunks)),
+            ("steps", n(512)),
+            ("sim_seconds", Tree::Arr(vec![n(16), n(15)])),
+            ("oracle_match", s("equal")),
+            ("rollout_match", s("equal")),
+            ("oracle_fd_digest", s(DIGEST_FD)),
+            ("oracle_rollout_digest", s(final_digest)),
+            ("oracle_pin", s("08e9195c")),
+            (
+                "outcome",
+                s(if cancelled { "cancelled" } else { "completed" }),
+            ),
+            ("reproduced", Tree::Bool(reproduced)),
+            (
+                "recorded_command",
+                Tree::Arr(vec![
+                    s("frob"),
+                    s("sim"),
+                    s("run"),
+                    s("g1"),
+                    s("--tier"),
+                    s("referee"),
+                    s("--seconds"),
+                    s("2"),
+                    s("--seed"),
+                    s("0"),
+                    s("--worlds"),
+                    s("1"),
+                    s("--json"),
+                ]),
+            ),
+            ("execution_authorized", Tree::Bool(false)),
+            ("hardware_safety_signoff", Tree::Bool(false)),
+            ("sim_to_real_certified", Tree::Bool(false)),
+            ("t0", sample_t0()),
+            ("wall_s_per_sim_s", n("0.1")),
+            ("findings", Tree::Arr(findings)),
+        ])
+    }
+
+    fn fault_to_envelope(fault: HandlerFault, stack: StackIdentity) -> Envelope {
+        let HandlerFault::Refused { code, fields } = fault else {
+            panic!("expected typed refusal, got {fault:?}");
+        };
+        Envelope::from_code_in(
+            embedded_registry().unwrap(),
+            "sim.run",
+            &code,
+            fields,
+            Cost::ZERO,
+        )
+        .unwrap()
+        .restamped(stack)
+    }
+
+    fn assert_refusal_890_envelope(
+        fault: HandlerFault,
+        caller_stack: StackIdentity,
+        expected_observed: &str,
+        expected_required: &str,
+    ) {
+        let env = fault_to_envelope(fault, caller_stack);
+        assert_eq!(env.exit().code(), 3);
+        assert!(!env.ok());
+        let bytes = env.to_canonical().unwrap();
+        let read = read_envelope(bytes.as_bytes()).unwrap();
+        assert_eq!(read.stack_receipt(), caller_stack.receipt);
+        assert_eq!(read.stack_dev(), caller_stack.dev);
+        let root = read.tree();
+        assert_eq!(root.get("exit").and_then(Tree::as_int53), Some(3));
+        assert_eq!(root.get("ok").and_then(Tree::as_bool), Some(false));
+        let refusal = root.get("refusal").unwrap();
+        assert_eq!(
+            refusal.get("code").and_then(Tree::as_str),
+            Some("FROB-REF-890")
+        );
+        assert_eq!(
+            refusal.get("pointer").and_then(Tree::as_str),
+            Some("/evidence/stack_receipt")
+        );
+        assert_eq!(
+            refusal.get("observed").and_then(Tree::as_str),
+            Some(expected_observed)
+        );
+        assert_eq!(
+            refusal.get("required").and_then(Tree::as_str),
+            Some(expected_required)
+        );
+        assert_eq!(
+            refusal.get("unit").and_then(Tree::as_str),
+            Some("stack-receipt")
+        );
+        assert_eq!(
+            refusal.get("retry").and_then(Tree::as_str),
+            Some("after-change")
+        );
+        let repair_actions: Vec<&str> = refusal
+            .get("repairs")
+            .and_then(Tree::as_array)
+            .unwrap()
+            .iter()
+            .filter_map(|r| r.get("action").and_then(Tree::as_str))
+            .collect();
+        assert_eq!(
+            repair_actions,
+            vec!["result.revalidate", "rerun", "present-separately"]
+        );
+    }
+
+    fn assert_refusal_803_envelope(fault: HandlerFault, caller_stack: StackIdentity) {
+        let env = fault_to_envelope(fault, caller_stack);
+        assert_eq!(env.exit().code(), 7);
+        assert!(!env.ok());
+        let bytes = env.to_canonical().unwrap();
+        let read = read_envelope(bytes.as_bytes()).unwrap();
+        let refusal = read.tree().get("refusal").unwrap();
+        assert_eq!(
+            refusal.get("code").and_then(Tree::as_str),
+            Some("FROB-REF-803")
+        );
+        assert_eq!(
+            refusal.get("pointer").and_then(Tree::as_str),
+            Some("/idempotency_key")
+        );
+    }
+
+    #[test]
+    fn stack_identity_tree_matches_canonical_stack_identity_json() {
+        for dev in [false, true] {
+            let st = stack_id(HEX_A, LOCK_A, dev);
+            assert_eq!(
+                stack_identity_tree(&st).to_canonical().unwrap(),
+                st.to_canonical_json().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn replay_and_episode_guard_enforce_clean_dev_receipt_legacy_and_catalog_rules() {
+        let clean_a = stack_id(HEX_A, LOCK_A, false);
+        let dev_a = stack_id(HEX_A, LOCK_A, true);
+        let clean_b_same_lock = stack_id(HEX_B, LOCK_A, false);
+        let clean_a_other_lock = stack_id(HEX_A, LOCK_B, false);
+
+        let model_g1 = "m:1111111111111111111111111111111111111111111111111111111111111111";
+        let model_other = "m:2222222222222222222222222222222222222222222222222222222222222222";
+        let req = resolved_request(Some("k1"), "2");
+        let req_conflict = resolved_request(Some("k1"), "1");
+
+        let digest_clean_a = synthetic_run_digest(model_g1, clean_a);
+        let run_clean_a = format!("r:{digest_clean_a}");
+        let digest_dev_a = synthetic_run_digest(model_g1, dev_a);
+        let run_dev_a = format!("r:{digest_dev_a}");
+        assert_ne!(
+            run_clean_a, run_dev_a,
+            "clean and dev runs must have distinct RunIds even when hashes match"
+        );
+
+        let chunks = sample_chunks(DIGEST_0, DIGEST_1);
+        let clean_result = sample_result(&run_clean_a, TRACE_1, false, false, chunks.clone());
+        let dev_result = sample_result(&run_dev_a, TRACE_2, false, false, chunks.clone());
+
+        // Validate output schema and all three constant-false authorization flags.
+        let out_schema = lookup_schema("frob.sim.run.out/1").unwrap();
+        Schema::compile(Tree::parse(out_schema.as_bytes()).unwrap())
+            .unwrap()
+            .validate(&clean_result)
+            .unwrap();
+
+        let meta_clean = encode_meta_receipt(
+            req.digest,
+            clean_a,
+            model_g1,
+            0,
+            &run_clean_a,
+            clean_result.clone(),
+        )
+        .unwrap();
+        let meta_dev = encode_meta_receipt(
+            req.digest,
+            dev_a,
+            model_g1,
+            0,
+            &run_dev_a,
+            dev_result.clone(),
+        )
+        .unwrap();
+
+        // 1. Matching clean replay succeeds, marks idempotent_replay=true, keeps original trace & provenance.
+        let replayed = verify_and_build_replay(
+            meta_clean.as_bytes(),
+            &req,
+            clean_a,
+            model_g1,
+            0,
+            digest_clean_a,
+        )
+        .unwrap();
+        let replayed_bytes = replayed.to_canonical().unwrap();
+        let replayed_read = read_envelope(replayed_bytes.as_bytes()).unwrap();
+        assert_eq!(replayed_read.stack_receipt(), clean_a.receipt);
+        assert!(!replayed_read.stack_dev());
+        assert_eq!(
+            replayed_read
+                .tree()
+                .get("idempotent_replay")
+                .and_then(Tree::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            replayed_read
+                .tree()
+                .get("result")
+                .and_then(|r| r.get("trace"))
+                .and_then(Tree::as_str),
+            Some(TRACE_1)
+        );
+        assert_eq!(
+            replayed_read
+                .tree()
+                .get("evidence")
+                .and_then(|e| e.get("model_id"))
+                .and_then(Tree::as_str),
+            Some(model_g1)
+        );
+
+        // 2. Equal hash with either or both dev bits refused with FROB-REF-890 exit 3.
+        let err_c2d = verify_and_build_replay(
+            meta_clean.as_bytes(),
+            &req,
+            dev_a,
+            model_g1,
+            0,
+            digest_dev_a,
+        )
+        .unwrap_err();
+        assert_refusal_890_envelope(
+            err_c2d,
+            dev_a,
+            &clean_a.receipt.to_string(),
+            &dev_a.receipt.to_string(),
+        );
+
+        let err_d2c = verify_and_build_replay(
+            meta_dev.as_bytes(),
+            &req,
+            clean_a,
+            model_g1,
+            0,
+            digest_clean_a,
+        )
+        .unwrap_err();
+        assert_refusal_890_envelope(
+            err_d2c,
+            clean_a,
+            &dev_a.receipt.to_string(),
+            &clean_a.receipt.to_string(),
+        );
+
+        let err_d2d =
+            verify_and_build_replay(meta_dev.as_bytes(), &req, dev_a, model_g1, 0, digest_dev_a)
+                .unwrap_err();
+        assert_refusal_890_envelope(
+            err_d2d,
+            dev_a,
+            &dev_a.receipt.to_string(),
+            &dev_a.receipt.to_string(),
+        );
+
+        // 3. Changed receipt with equal lock -> FROB-REF-890 exit 3.
+        let digest_clean_b = synthetic_run_digest(model_g1, clean_b_same_lock);
+        let err_receipt = verify_and_build_replay(
+            meta_clean.as_bytes(),
+            &req,
+            clean_b_same_lock,
+            model_g1,
+            0,
+            digest_clean_b,
+        )
+        .unwrap_err();
+        assert_refusal_890_envelope(
+            err_receipt,
+            clean_b_same_lock,
+            &clean_a.receipt.to_string(),
+            &clean_b_same_lock.receipt.to_string(),
+        );
+
+        // 4. Equal receipt with changed lock -> FROB-REF-890 exit 3.
+        let digest_other_lock = synthetic_run_digest(model_g1, clean_a_other_lock);
+        let err_lock = verify_and_build_replay(
+            meta_clean.as_bytes(),
+            &req,
+            clean_a_other_lock,
+            model_g1,
+            0,
+            digest_other_lock,
+        )
+        .unwrap_err();
+        assert_refusal_890_envelope(
+            err_lock,
+            clean_a_other_lock,
+            &clean_a.receipt.to_string(),
+            &clean_a_other_lock.receipt.to_string(),
+        );
+
+        // 5. Incomplete/legacy identity rows (no stack, partial stack, bad types/prefixes) -> FROB-REF-890.
+        let legacy_meta = obj([
+            ("request_digest", s(req.digest)),
+            ("result", clean_result.clone()),
+        ])
+        .to_canonical()
+        .unwrap();
+        let err_legacy = verify_and_build_replay(
+            legacy_meta.as_bytes(),
+            &req,
+            clean_a,
+            model_g1,
+            0,
+            digest_clean_a,
+        )
+        .unwrap_err();
+        assert_refusal_890_envelope(
+            err_legacy,
+            clean_a,
+            "legacy:missing-stack-identity",
+            &clean_a.receipt.to_string(),
+        );
+
+        let partial_stacks = [
+            obj([("stack", Tree::Null)]),
+            obj([(
+                "stack",
+                obj([("lock", s(clean_a.lock)), ("receipt", s(clean_a.receipt))]),
+            )]),
+            obj([(
+                "stack",
+                obj([
+                    ("dev", s("false")),
+                    ("lock", s(clean_a.lock)),
+                    ("receipt", s(clean_a.receipt)),
+                ]),
+            )]),
+            obj([(
+                "stack",
+                obj([
+                    ("dev", Tree::Bool(false)),
+                    ("lock", s(clean_a.lock)),
+                    ("receipt", s(HEX_A)),
+                ]),
+            )]),
+            obj([(
+                "stack",
+                obj([
+                    ("dev", Tree::Bool(false)),
+                    ("lock", s(clean_a.receipt)),
+                    ("receipt", s(clean_a.receipt)),
+                ]),
+            )]),
+            obj([
+                ("stack", stack_identity_tree(&clean_a)),
+                ("stack_receipt", s(HEX_B)),
+            ]),
+        ];
+        for broken in partial_stacks {
+            let err = parse_stored_stack(&broken, &clean_a, "legacy-test").unwrap_err();
+            let env = fault_to_envelope(err, clean_a);
+            assert_eq!(env.exit().code(), 3);
+            assert_eq!(env.refusal().unwrap().code(), "FROB-REF-890");
+        }
+
+        // 6. Different catalog under same key and same clean stack -> FROB-REF-803 exit 7.
+        let digest_other_cat = synthetic_run_digest(model_other, clean_a);
+        let err_catalog = verify_and_build_replay(
+            meta_clean.as_bytes(),
+            &req,
+            clean_a,
+            model_other,
+            0,
+            digest_other_cat,
+        )
+        .unwrap_err();
+        assert_refusal_803_envelope(err_catalog, clean_a);
+
+        // 7. Conflicting request under same key retains FROB-REF-803 exit 7 (even across stacks).
+        for caller in [clean_a, dev_a] {
+            let err_conflict = verify_and_build_replay(
+                meta_clean.as_bytes(),
+                &req_conflict,
+                caller,
+                model_g1,
+                0,
+                digest_clean_a,
+            )
+            .unwrap_err();
+            assert_refusal_803_envelope(err_conflict, caller);
+        }
+
+        // 8. Episode comparisons: matching clean reproduces, altered chunk gives digest-mismatch,
+        // dev/changed-receipt/legacy episodes refuse with FROB-REF-890.
+        let ep_clean = encode_episode_row(
+            &run_clean_a,
+            model_g1,
+            clean_a,
+            512,
+            0,
+            Tree::Arr(vec![n(16), n(15)]),
+            Tree::Arr(chunks.clone()),
+            DIGEST_1,
+            sample_t0(),
+        )
+        .unwrap();
+        assert!(matches!(
+            verify_episode_for_comparison(
+                ep_clean.as_bytes(),
+                &run_clean_a,
+                model_g1,
+                clean_a,
+                &chunks,
+            )
+            .unwrap(),
+            EpisodeComparison::Reproduced
+        ));
+
+        let altered_chunks = sample_chunks(DIGEST_0, HEX_B);
+        let EpisodeComparison::Mismatch(finding) = verify_episode_for_comparison(
+            ep_clean.as_bytes(),
+            &run_clean_a,
+            model_g1,
+            clean_a,
+            &altered_chunks,
+        )
+        .unwrap() else {
+            panic!("expected digest mismatch on chunk 1");
+        };
+        assert_eq!(
+            finding.get("code").and_then(Tree::as_str),
+            Some("digest-mismatch")
+        );
+        assert_eq!(finding.get("chunk").and_then(Tree::as_int53), Some(1));
+        assert_eq!(
+            finding.get("expected_digest").and_then(Tree::as_str),
+            Some(DIGEST_1)
+        );
+        assert_eq!(
+            finding.get("observed_digest").and_then(Tree::as_str),
+            Some(HEX_B)
+        );
+
+        let ep_dev = encode_episode_row(
+            &run_dev_a,
+            model_g1,
+            dev_a,
+            512,
+            0,
+            Tree::Arr(vec![n(16), n(15)]),
+            Tree::Arr(chunks.clone()),
+            DIGEST_1,
+            sample_t0(),
+        )
+        .unwrap();
+        for (ep_bytes, ep_run, caller, exp_obs) in [
+            (
+                ep_clean.as_bytes(),
+                run_clean_a.as_str(),
+                dev_a,
+                clean_a.receipt.to_string(),
+            ),
+            (
+                ep_dev.as_bytes(),
+                run_dev_a.as_str(),
+                clean_a,
+                dev_a.receipt.to_string(),
+            ),
+            (
+                ep_dev.as_bytes(),
+                run_dev_a.as_str(),
+                dev_a,
+                dev_a.receipt.to_string(),
+            ),
+            (
+                ep_clean.as_bytes(),
+                run_clean_a.as_str(),
+                clean_b_same_lock,
+                clean_a.receipt.to_string(),
+            ),
+        ] {
+            let err = verify_episode_for_comparison(ep_bytes, ep_run, model_g1, caller, &chunks)
+                .unwrap_err();
+            assert_refusal_890_envelope(err, caller, &exp_obs, &caller.receipt.to_string());
+        }
+
+        // Legacy episode with no stack field refuses with FROB-REF-890.
+        let legacy_ep = obj([
+            ("run_id", s(&run_clean_a)),
+            ("chunks", Tree::Arr(chunks.clone())),
+        ])
+        .to_canonical()
+        .unwrap();
+        let err_legacy_ep = verify_episode_for_comparison(
+            legacy_ep.as_bytes(),
+            &run_clean_a,
+            model_g1,
+            clean_a,
+            &chunks,
+        )
+        .unwrap_err();
+        assert_refusal_890_envelope(
+            err_legacy_ep,
+            clean_a,
+            "legacy:missing-stack-identity",
+            &clean_a.receipt.to_string(),
+        );
+    }
+
+    #[test]
+    fn transactional_race_cancelled_writer_nokey_and_dev_first_run_leave_store_clean() {
+        let clean_a = stack_id(HEX_A, LOCK_A, false);
+        let dev_a = stack_id(HEX_A, LOCK_A, true);
+        let model_g1 = "m:1111111111111111111111111111111111111111111111111111111111111111";
+        let chunks = sample_chunks(DIGEST_0, DIGEST_1);
+
+        // Minimal transactional store exercising both fast-path lookup and in-transaction second lookup.
+        #[derive(Clone, Default, PartialEq, Eq)]
+        struct Store {
+            meta: BTreeMap<String, Vec<u8>>,
+            episode: BTreeMap<String, Vec<u8>>,
+            run: BTreeMap<String, Vec<u8>>,
+        }
+
+        let run_step = |store: &mut Store,
+                        req: &ResolvedRequest,
+                        stack: StackIdentity,
+                        trace: &str,
+                        cancelled: bool,
+                        mut race_hook: Box<dyn FnMut(&mut Store)>|
+         -> Result<Envelope, HandlerFault> {
+            let run_digest = synthetic_run_digest(model_g1, stack);
+            let run_id = format!("r:{run_digest}");
+            let ep_key = format!("{run_id}/0/0");
+            let meta_key = req.common.idempotency_key.clone();
+
+            // Committed fast path.
+            if let Some(k) = &meta_key
+                && let Some(stored) = store.meta.get(k)
+            {
+                return verify_and_build_replay(stored, req, stack, model_g1, 0, run_digest);
+            }
+
+            // Simulate competing writer committing between fast path and write transaction.
+            race_hook(store);
+
+            // In-transaction staging (commit only if all checks pass).
+            let mut staged = store.clone();
+            if let Some(k) = &meta_key
+                && let Some(stored) = staged.meta.get(k)
+            {
+                return verify_and_build_replay(stored, req, stack, model_g1, 0, run_digest);
+            }
+            let previous = staged.episode.get(&ep_key).cloned();
+            let mut reproduced = false;
+            let mut state = if cancelled { "cancelled" } else { "completed" };
+            if !cancelled && let Some(bytes) = &previous {
+                match verify_episode_for_comparison(bytes, &run_id, model_g1, stack, &chunks)? {
+                    EpisodeComparison::Reproduced => reproduced = true,
+                    EpisodeComparison::Mismatch(_) => state = "determinism-violated",
+                }
+            }
+            if previous.is_none() || state == "determinism-violated" {
+                staged.run.insert(
+                    run_id.clone(),
+                    obj([
+                        ("run_id", s(&run_id)),
+                        ("stack", stack_identity_tree(&stack)),
+                        ("state", s(state)),
+                    ])
+                    .to_canonical()
+                    .unwrap()
+                    .as_bytes()
+                    .to_vec(),
+                );
+            }
+            if !cancelled && previous.is_none() {
+                let ep = encode_episode_row(
+                    &run_id,
+                    model_g1,
+                    stack,
+                    512,
+                    0,
+                    Tree::Arr(vec![n(16), n(15)]),
+                    Tree::Arr(chunks.clone()),
+                    DIGEST_1,
+                    sample_t0(),
+                )?;
+                staged.episode.insert(ep_key, ep.as_bytes().to_vec());
+            }
+            let res = sample_result(&run_id, trace, reproduced, cancelled, chunks.clone());
+            let env = build_answer(&res, 0, model_g1, run_digest, stack)?;
+            if let Some(k) = meta_key {
+                let rec = encode_meta_receipt(req.digest, stack, model_g1, 0, &run_id, res)?;
+                staged.meta.insert(k, rec.as_bytes().to_vec());
+            }
+            *store = staged;
+            Ok(env)
+        };
+
+        // A. Dev-only first run succeeds and is clearly marked stack_dev=true.
+        let mut store = Store::default();
+        let req_dev1 = resolved_request(Some("k-dev"), "2");
+        let dev_first = run_step(
+            &mut store,
+            &req_dev1,
+            dev_a,
+            TRACE_1,
+            false,
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        let dev_first_read = read_envelope(dev_first.to_canonical().unwrap().as_bytes()).unwrap();
+        assert!(dev_first_read.stack_dev());
+        assert_eq!(dev_first_read.stack_receipt(), dev_a.receipt);
+        assert_eq!(
+            dev_first_read
+                .tree()
+                .get("result")
+                .and_then(|r| r.get("reproduced"))
+                .and_then(Tree::as_bool),
+            Some(false)
+        );
+
+        // B. Second dev run (no-key path!) hits dev episode -> FROB-REF-890, store unchanged.
+        let before_dev2 = store.clone();
+        let req_nokey = resolved_request(None, "2");
+        let err_dev_nokey = run_step(
+            &mut store,
+            &req_nokey,
+            dev_a,
+            TRACE_2,
+            false,
+            Box::new(|_| {}),
+        )
+        .unwrap_err();
+        assert_refusal_890_envelope(
+            err_dev_nokey,
+            dev_a,
+            &dev_a.receipt.to_string(),
+            &dev_a.receipt.to_string(),
+        );
+        assert!(
+            store == before_dev2,
+            "refused dev-to-dev no-key run must not mutate store"
+        );
+
+        // C. Clean no-key run gets its own RunId (reproduced=false), then second clean no-key reproduces.
+        let clean_nokey_1 = run_step(
+            &mut store,
+            &req_nokey,
+            clean_a,
+            TRACE_1,
+            false,
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        assert_eq!(
+            read_envelope(clean_nokey_1.to_canonical().unwrap().as_bytes())
+                .unwrap()
+                .tree()
+                .get("result")
+                .and_then(|r| r.get("reproduced"))
+                .and_then(Tree::as_bool),
+            Some(false)
+        );
+        let clean_nokey_2 = run_step(
+            &mut store,
+            &req_nokey,
+            clean_a,
+            TRACE_2,
+            false,
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        assert_eq!(
+            read_envelope(clean_nokey_2.to_canonical().unwrap().as_bytes())
+                .unwrap()
+                .tree()
+                .get("result")
+                .and_then(|r| r.get("reproduced"))
+                .and_then(Tree::as_bool),
+            Some(true)
+        );
+
+        // D. Cancelled writer: leaves no episode for its fresh run, tags receipt with stack,
+        // refuses cross-stack replay, and replays cleanly on same stack with exit 2.
+        let mut cancel_store = Store::default();
+        let req_cancel = resolved_request(Some("k-cancel"), "2");
+        let cancelled_env = run_step(
+            &mut cancel_store,
+            &req_cancel,
+            clean_a,
+            TRACE_1,
+            true,
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        assert_eq!(cancelled_env.exit().code(), 2);
+        assert!(cancel_store.episode.is_empty());
+        let before_cross = cancel_store.clone();
+        let err_cross_cancel = run_step(
+            &mut cancel_store,
+            &req_cancel,
+            dev_a,
+            TRACE_2,
+            false,
+            Box::new(|_| {}),
+        )
+        .unwrap_err();
+        assert_refusal_890_envelope(
+            err_cross_cancel,
+            dev_a,
+            &clean_a.receipt.to_string(),
+            &dev_a.receipt.to_string(),
+        );
+        assert!(cancel_store == before_cross);
+        let replayed_cancel = run_step(
+            &mut cancel_store,
+            &req_cancel,
+            clean_a,
+            TRACE_2,
+            false,
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        assert_eq!(replayed_cancel.exit().code(), 2);
+        assert_eq!(
+            read_envelope(replayed_cancel.to_canonical().unwrap().as_bytes())
+                .unwrap()
+                .tree()
+                .get("idempotent_replay")
+                .and_then(Tree::as_bool),
+            Some(true)
+        );
+
+        // E. Transaction race: fast path misses, racing DEV writer commits same key before txn,
+        // CLEAN caller hits in-transaction second lookup -> FROB-REF-890 and winner stays intact.
+        let mut race_store = Store::default();
+        let req_race = resolved_request(Some("k-race"), "2");
+        let dev_run_id = format!("r:{}", synthetic_run_digest(model_g1, dev_a));
+        let dev_winner_meta = encode_meta_receipt(
+            req_race.digest,
+            dev_a,
+            model_g1,
+            0,
+            &dev_run_id,
+            sample_result(&dev_run_id, TRACE_1, false, false, chunks.clone()),
+        )
+        .unwrap();
+        let expected_winner_bytes = dev_winner_meta.as_bytes().to_vec();
+        let injected = expected_winner_bytes.clone();
+        let err_race = run_step(
+            &mut race_store,
+            &req_race,
+            clean_a,
+            TRACE_2,
+            false,
+            Box::new(move |s| {
+                s.meta.insert("k-race".to_owned(), injected.clone());
+            }),
+        )
+        .unwrap_err();
+        assert_refusal_890_envelope(
+            err_race,
+            clean_a,
+            &dev_a.receipt.to_string(),
+            &clean_a.receipt.to_string(),
+        );
+        assert_eq!(race_store.meta.get("k-race"), Some(&expected_winner_bytes));
+        assert!(race_store.run.is_empty());
+        assert!(race_store.episode.is_empty());
     }
 }

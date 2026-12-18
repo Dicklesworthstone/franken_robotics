@@ -450,6 +450,38 @@ Check L and F before attributing success to learning. A fixed rule can solve thi
 Walker results report physical faults separately from path completion. This experiment
 does not change the deployed planner or qualify the native three-arm learning gate.
 
+### Record synchronized G1 and Optimus measurements
+
+Run from the repository root with the shipped kitchen world. Choose an unused directory
+and save the `pin` printed on the last line. Replay runs the physics again and checks
+the exact bytes of both streams, the recorded metrics, model identities and source hashes.
+
+```sh
+bun --smol tools/kitchen_demo/contact_turns.ts capture NEW_DIR
+bun --smol tools/kitchen_demo/contact_turns.ts replay NEW_DIR PIN
+```
+
+The 16 left turns cover both robots, dry and wet tile, launch headings of 0° and 45°,
+and an optional 1.2 kg load 12 cm left of centre after one second. Add `--paired` to
+`capture` for 64 runs including right turns and half-speed commands. Halving the
+forward and yaw rates doubles the duration from 5 to 10 seconds. Both commands trace
+the same nominal 0.9 m arc through 1.65 rad. Load onset stays at 20% of the run.
+The gait and slip can differ. A successful replay can reproduce a fall.
+
+For estimation, import `readSensors` from `tools/kitchen_demo/contact_turns.ts` and
+call `readSensors(dir, pin, 'g1-45-dry-load-left-1')`. The suffix is the duration
+multiplier. Each sample ends one 4 ms interval. After the 500 ms settle, one
+extra interval supplies the starting velocity for the first difference.
+
+* `specificMps2` is the interval velocity change divided by elapsed time, with gravity
+  removed and the result expressed in the body's axes at the end of the interval.
+  `gyroRadS` is the simulated body angular velocity at the same instant.
+* `encodersRad` follows `layout.joints`. `fzN` gives the solved vertical link forces
+  in left, right order. `switches` uses a strict 5 N cutoff for this experiment.
+* Use the separate `.truth.json` files for scoring. The controller reads force before
+  advancing the world. Pairing that value with the new pose can report a foot still
+  loaded at liftoff. `staleOn` and `staleOff` count those switch disagreements.
+
 ## Layout
 
 | Path | Holds |

@@ -61,9 +61,9 @@ fn woodbury_rank1_update_matches_direct_dense_inverse_to_1e12() {
 
     // Verify (A + u v^T) * updated_inv == I to < 1e-12
     let mut a_plus = a.clone();
-    for i in 0..3 {
-        for j in 0..3 {
-            a_plus.set(i, j, a_plus.get(i, j) + u[i] * v[j]);
+    for (i, &ui) in u.iter().enumerate() {
+        for (j, &vj) in v.iter().enumerate() {
+            a_plus.set(i, j, a_plus.get(i, j) + ui * vj);
         }
     }
     let prod = a_plus.matmul(&updated_inv).expect("prod");

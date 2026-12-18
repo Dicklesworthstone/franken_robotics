@@ -705,31 +705,44 @@ _run_main() {
   local manifest_json="${E2E_WORK_DIR}/fixtures_manifest.json"
   _write_helper_py "${helper_py}"
 
-  # Isolated early-exit --verify-plants arms (must precede Step 1).
+  # Isolated early-exit --verify-plants arms (must precede Step 1 so `frob-e2e lint` stays 0
+  # and every failed assert's name carries the active plant name; fails closed with exit 2 on
+  # launch/build/driver errors so missing executables never count as caught).
   _run_plant_arm() {
     local pname="$1"
+    e2e_step "plant-${pname}" "Verify planted scope regression ${pname} is rejected by real frob-verify"
     local verify_bin
     verify_bin="$(_resolve_verify_bin "${target_dir}")"
     if [ ! -x "${verify_bin}" ]; then
-      e2e_cmd --name "plant_build_frob_verify_${pname}" --expect-exit "0" -- \
+      e2e_cmd --name "${pname}:build_frob_verify" --expect-exit "0" -- \
         env "CARGO_TARGET_DIR=${target_dir}" \
-        cargo build --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -p frob-cert --bin frob-verify
+        cargo build --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -p frob-cert --bin frob-verify || true
       verify_bin="$(_resolve_verify_bin "${target_dir}")"
     fi
     if [ ! -x "${verify_bin}" ]; then
-      printf 'harness_driver_execution_error: missing frob-verify binary at %s\n' "${verify_bin}" >&2
+      e2e_assert_eq "harness_driver_execution_error" "missing_binary:${verify_bin}" "executable_frob_verify"
       exit 2
     fi
-    python3 -B "${helper_py}" generate "${inputs_dir}" "${manifest_json}"
+    if ! python3 -B "${helper_py}" generate "${inputs_dir}" "${manifest_json}" >/dev/null 2>&1; then
+      e2e_assert_eq "harness_driver_execution_error" "fixture_generation_failed" "generated_fixtures"
+      exit 2
+    fi
     local plant_rc=0
-    e2e_cmd --name "plant_check_${pname}" --expect-exit "0,1" -- \
+    e2e_cmd --name "${pname}:check_auditor" --expect-exit "0,1" -- \
       python3 -B "${helper_py}" plant "${pname}" "${verify_bin}" "${inputs_dir}" || plant_rc=$?
-    if [ "${plant_rc}" -eq 0 ] && [ "${E2E_LAST_EXIT}" = "0" ]; then
-      e2e_assert_eq "${pname}:auditor_rejected_plant" "1" "1"
+    if [ "${plant_rc}" -eq 0 ] && [ "${E2E_LAST_EXIT}" = "0" ] && grep -Fq "PLANT_CAUGHT ${pname}" "${E2E_LAST_STDOUT}"; then
+      # Authentic rejection by frob-verify: record a failing assert bearing the plant name
+      # so lib.sh's EXIT trap exits 1 (plant caught by --verify-plants).
+      e2e_assert_eq "${pname}:auditor_rejected_plant" "rejected:${pname}" "accepted"
       exit 0
     fi
-    e2e_assert_eq "${pname}:auditor_rejected_plant" "0" "1"
-    exit 1
+    if [ "${E2E_LAST_EXIT}" = "1" ] && grep -Fq "PLANT_MISSED ${pname}" "${E2E_LAST_STDERR}"; then
+      # Auditor erroneously accepted the planted defect: exit 0 so --verify-plants flags an uncaught plant.
+      e2e_assert_eq "${pname}:auditor_missed_plant" "accepted" "accepted"
+      exit 0
+    fi
+    e2e_assert_eq "harness_driver_execution_error" "exit=${E2E_LAST_EXIT}" "plant_caught_diagnostic"
+    exit 2
   }
 
   if e2e_plant "append-empty-to-dup"; then

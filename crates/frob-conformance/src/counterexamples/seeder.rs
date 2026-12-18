@@ -884,7 +884,7 @@ fn resolve_plant_gates(
         let mut out: Vec<String> = explicit
             .iter()
             .map(|g| g.trim().to_owned())
-            .filter(|g| !g.is_empty() && gates.get(g).is_some())
+            .filter(|g| !g.is_empty() && gates.is_control_target(g))
             .collect();
         out.sort();
         out.dedup();

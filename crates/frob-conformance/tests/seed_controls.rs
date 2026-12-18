@@ -456,6 +456,78 @@ fn two_rules_two_controls() {
 }
 
 #[test]
+fn kill_decisions_survive_seeding_without_becoming_pass_gates() {
+    use frob_conformance::counterexamples::{JoinOptions, join_tree};
+
+    // A single-entry chapter isolates the two forms of gate binding used
+    // by Phylum. No funding decision has pass status or milestone parts.
+    let ws = scratch_dir("kill_targets");
+    let gates = r#"schema = "frob.gates/1"
+[[gate]]
+id = "KILL-FAMILYLANE"
+kind = "kill"
+[[gate]]
+id = "KILL-LIMBKERNEL"
+kind = "kill"
+"#;
+    let cases = r#"schema = "frob.gauntlet.counterexamples/1"
+[[cx]]
+id = "CX-384"
+shortcut = "Fund the kernel using a speedup on unmatched work"
+case = "1000 seconds divided by 50 seconds is a gain of 20"
+numeric = true
+plan_case = "numbers"
+rule = "Charge both arms for the same work"
+rule_ids = ["KILL-FAMILYLANE"]
+defined_in = "§17.6"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N17a-11:cx-163" },
+  { id = "N17b-28:cx-164-limb", gates = ["KILL-LIMBKERNEL"] },
+]
+"#;
+    write_scratch_tree(
+        &ws,
+        gates,
+        None,
+        cases,
+        "schema = \"frob.gauntlet.known-answers/1\"\n",
+        None,
+        None,
+    );
+    let seeded = seed_tree(&ws, None).unwrap();
+    assert_eq!(seeded.controls.len(), 2);
+    assert!(seed_tree(&ws, None).unwrap().is_noop());
+    let register = GateRegistry::load(&ws).unwrap();
+    let text = fs::read_to_string(ws.join(CONTROLS_PATH)).unwrap();
+    let controls = load_and_validate(&text, CONTROLS_PATH, None, &register, &ws).unwrap();
+    for (name, gate) in [
+        ("N17a-11:cx-163", "KILL-FAMILYLANE"),
+        ("N17b-28:cx-164-limb", "KILL-LIMBKERNEL"),
+    ] {
+        let id = seeded.seed_map.get("CX-384", name).unwrap();
+        assert_eq!(controls.get(id).unwrap().gate, [gate]);
+        assert!(register.is_kill_gate(gate));
+        assert!(register.get(gate).is_none());
+    }
+    let join = join_tree(&ws, JoinOptions::default()).unwrap();
+    assert!(join.is_ok(), "{:?}", join.first_failure());
+
+    // A KILL- prefix alone must not authorize a control or a join.
+    let unknown = text.replace("KILL-LIMBKERNEL", "KILL-UNREGISTERED");
+    let errors = load_and_validate(&unknown, CONTROLS_PATH, None, &register, &ws).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.reason == ControlReason::UnknownGate)
+    );
+    fs::write(ws.join(CONTROLS_PATH), unknown).unwrap();
+    let join = join_tree(&ws, JoinOptions::default()).unwrap();
+    assert!(join.has_reason(HarnessReason::RuleWithoutGate));
+}
+
+#[test]
 fn rule_without_gate_is_finding() {
     let ws = scratch_dir("rule_without_gate");
     let gates_toml = minimal_gates_toml(&["GATE-SYN-01"]);

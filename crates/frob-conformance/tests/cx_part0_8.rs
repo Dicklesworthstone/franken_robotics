@@ -657,12 +657,14 @@ fn every_registered_cx_has_a_control() {
         .unwrap_or_else(|errs| panic!("BD-025 rejected seeded controls: {errs:?}"));
 
     // Every one of CX-001..CX-015 has at least one seeded control (16 total; CX-007 has 2 plants).
-    let (live_cxs, _) = Counterexamples::load(&ws).expect("load live counterexamples.toml");
+    // Reload counterexamples from the seeded scratch tree so Step 1.5 resolution of CX-012
+    // (once N22-CX supplies `reflex-untimely`) matches the seeded control states in `tmp`.
+    let (seeded_cxs, _) = Counterexamples::load(&tmp).expect("load seeded counterexamples.toml");
     let pilots = load_pilots(&ws).expect("load live pilots.toml");
     let mut total_part0_8_controls = 0usize;
     let mut cx012_ctrl = None;
     for id in PART0_8_IDS {
-        let row = live_cxs.get(id).expect("Part 0-8 row present");
+        let row = seeded_cxs.get(id).expect("Part 0-8 row present");
         let exp_state = expected_control_state(row, &pilots, &ws);
         assert_eq!(
             is_cx_obligation(row),
@@ -694,7 +696,7 @@ fn every_registered_cx_has_a_control() {
     }
     assert_eq!(total_part0_8_controls, 16);
 
-    // CX-012 as an obligation must make GATE-SHIELD-06 NOT eligible (cannot PASS on an obligation).
+    // CX-012 in obligation state must make GATE-SHIELD-06 NOT eligible (cannot PASS on an obligation).
     let c012 = cx012_ctrl.expect("CX-012 control present");
     assert_eq!(
         c012.gate,
@@ -704,6 +706,15 @@ fn every_registered_cx_has_a_control() {
             "GATE-SHIELD-06".to_owned()
         ]
     );
+    let mut c012_obl = c012;
+    if c012_obl.state == ControlState::Runnable {
+        let cx012_seeded = seeded_cxs.get("CX-012").expect("CX-012 seeded row");
+        assert!(
+            !cx012_seeded.case_supplied_by.trim().is_empty(),
+            "CX-012 runnable state requires case_supplied_by filled by reflex-untimely"
+        );
+        c012_obl.state = ControlState::Obligation;
+    }
     let synth_gate = format!(
         r#"schema = "frob.gates/1"
 
@@ -724,11 +735,11 @@ measured = "attempted pass on obligation"
 evidence = []
 recorded = {{ date = "2026-12-16", session = "synthetic", implemented_by = "" }}
 "#,
-        c012.id
+        c012_obl.id
     );
     let synth_gates = GateRegistry::parse_str(&synth_gate, GATES_PATH).expect("parse synth gate");
-    let synth_ctrls =
-        Controls::parse_str(&serialize_controls_file(&[c012]), CONTROLS_PATH).expect("parse ctrl");
+    let synth_ctrls = Controls::parse_str(&serialize_controls_file(&[c012_obl]), CONTROLS_PATH)
+        .expect("parse ctrl");
     let reg_report = check_registry(&synth_gates, &synth_ctrls);
     assert!(
         reg_report
@@ -1988,9 +1999,9 @@ fn e2e_part0_8_controls() {
         self_caught,
         "N00-CX self control cx007-no-gate must be caught"
     );
-    let (live_cxs, _) = Counterexamples::load(&ws).expect("load live cxs for counts");
+    let (seeded_cxs, _) = Counterexamples::load(&tmp).expect("load seeded cxs for counts");
     let pilots = load_pilots(&ws).expect("load live pilots for counts");
-    let expected_obligations = part0_8_rows(&live_cxs)
+    let expected_obligations = part0_8_rows(&seeded_cxs)
         .iter()
         .filter(|row| expected_control_state(row, &pilots, &ws) == ControlState::Obligation)
         .count();

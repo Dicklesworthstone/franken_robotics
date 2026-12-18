@@ -549,7 +549,7 @@ fn check_control_gates(
         return;
     }
     for gid in &ctrl.gate {
-        if gates.get(gid).is_none() {
+        if !gates.is_control_target(gid) {
             findings.push(JoinFinding::new(
                 label,
                 HarnessReason::RuleWithoutGate,

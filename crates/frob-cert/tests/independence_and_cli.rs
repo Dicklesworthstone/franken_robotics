@@ -385,7 +385,7 @@ fn cli_ldlt_doc(diag_a: i64, class_label: &str) -> JsonValue {
     ]);
     let query_bytes = serialize_canonical(&query_obj);
     let query_blake3 = hash_hex(query_bytes.as_bytes());
-    let mut entries = vec![
+    let mut entries: Vec<(String, JsonValue)> = vec![
         ("assumptions".into(), JsonValue::Arr(vec![])),
         (
             "authorization".into(),

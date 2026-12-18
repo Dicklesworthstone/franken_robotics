@@ -84,6 +84,17 @@ tags = ["CX-23-L1", "CX-23-L2", "CX-23-L3", "CX-23-L4", "CX-23-L5"]
 
 [[block]]
 registry = "cx"
+first = 513
+last = 521
+owner = "N22-CX"
+section = "§22.20 to §22.25"
+count = 9
+status = "filled"
+milestone = "M1"
+tags = ["reflex-lift-resid", "reflex-untimely", "reflex-intersample", "reflex-privileged", "reflex-free-period", "reflex-mode-seq", "reflex-damp-gain", "reflex-held-work", "reflex-delay-kappa"]
+
+[[block]]
+registry = "cx"
 owner = "N13-CX"
 section = "§13.11"
 count = 1

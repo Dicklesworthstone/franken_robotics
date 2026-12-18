@@ -129,6 +129,18 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-122 | §13.5 | GATE-MARROW-04, GATE-MARROW-02 | M4 | — | Give every irreducible block one real scalar per pair of copies |
 | CX-123 | §13.7 | GATE-MARROW-05, GATE-MARROW-01 | M2 | — | Use unguarded single precision to choose a discrete branch |
 | CX-124 | §13.3 | GATE-MARROW-01, GATE-MARROW-04 | M1 | — | Mirror a revolute axis as a polar vector and keep the joint coordinate |
+| CX-234 | §22.3 | GATE-REFLEX-03 | M1 | — | Score an estimator after fitting a scale |
+| CX-235 | §22.6 | GATE-REFLEX-05 | M3 | — | Report "no solution" when the cone solver fails to converge |
+| CX-236 | §22.10 | GATE-REFLEX-08 | M4 | — | Take the lower rows of a space-frame screw Jacobian as the tool-point Jacobian |
+| CX-237 | §22.9.2 | GATE-GAIT-01 | M4 | — | Compute gait stability on the symmetric subspace only |
+| CX-238 | §22.9.4 | GATE-GAIT-02 | M4 | — | Resolve simultaneous impacts in a fixed order |
+| CX-239 | §22.12 | GATE-SHIELD-01 | M4 | — | Budget the payload's kinetic energy alone |
+| CX-240 | §22.12 | GATE-SHIELD-02 | M4 | — | Project onto the constraint row, then clip to the actuator box |
+| CX-241 | §22.12.3 | GATE-SHIELD-03, GATE-SHIELD-04 | M4 | — | Estimate a monitor's miss rate from the monitor's own log |
+| CX-242 | §22.10 | GATE-REFLEX-08 | M4 | — | A transported skill refines its specification if it can select the good branch |
+| CX-243 | §22.10 | GATE-REFLEX-08 | M4 | — | Use the fixed-base pullback tau = J^T F for a floating-base robot |
+| CX-244 | §22.11 | GATE-REFLEX-07 | M4 | — | Tie a controller's weights under the mechanical symmetry group |
+| CX-245 | §22.8 | GATE-REFLEX-06 | M4 | — | Use the sampling controller as an acceptance evaluator because one episode is cheap |
 | CX-246 | §23.3 | GATE-CORTEX-06, GATE-CORTEX-07 | M2 | — | One `done` flag is enough for bootstrap targets |
 | CX-247 | §23.3 | GATE-CORTEX-06 | M2 | — | A per-step reward is the same reward at any control rate |
 | CX-248 | §23.3 | GATE-CORTEX-07 | M2 | — | A per-step discount is the same discount at any control rate |
@@ -276,5 +288,14 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-510 | §23.27 | GATE-CORTEX-20, GATE-CORTEX-05 | M2 | — | The first evaluation look that clears the target is the time of attainment |
 | CX-511 | §23.28 | GATE-CORTEX-21 | M2 | — | A rung with Kendall tau above 0.7 near the top keeps the winner |
 | CX-512 | §23.29 | GATE-CORTEX-22 | M2 | — | A gradient through a long differentiable rollout tells the optimizer where to go |
+| CX-513 | §22.20 | GATE-REFLEX-10 | M6 | — | A lifted linear model with zero training residual is a good planning model |
+| CX-514 | §22.21 | GATE-SHIELD-06 | M4 | — | A slip monitor with full braking as backup makes an optimistic friction assumption safe |
+| CX-515 | §22.21 | GATE-SHIELD-06 | M4 | — | Test the continuous-time barrier at each tick of a sampled loop |
+| CX-516 | §22.22 | GATE-REFLEX-11 | M3 | — | Episodes of a planner that reads the plant's parameters are evidence about the delivered controller |
+| CX-517 | §22.23 | GATE-GAIT-04 | M4 | — | Apply the fold test and the gradient solve of clock-forced gaits to any gait |
+| CX-518 | §22.24 | GATE-GAIT-05 | M4 | — | A gait that alternates stride modes is stable if each mode's multipliers are inside the unit circle |
+| CX-519 | §22.25 | GATE-SHIELD-07 | M4 | — | A sampled damper is passive because the continuous one is |
+| CX-520 | §22.25 | GATE-SHIELD-07 | M4 | — | The work of a held command is the power at the tick times the period |
+| CX-521 | §22.25 | GATE-SHIELD-07 | M4 | — | The undelayed gain bound kappa < 2 also holds with one tick of actuation latency |
 
-Summary: 271 counterexamples.
+Summary: 292 counterexamples.

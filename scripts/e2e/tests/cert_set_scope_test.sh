@@ -77,7 +77,7 @@ for tok in (
         raise SystemExit(f"missing {tok!r} in dry-run output:\n{out}")
 PY
 
-# 3. Verify early-exit --verify-plants arms precede Step 1 and match header plants
+# 3. Verify early-exit --verify-plants arms precede Step 1, open an e2e_step, fail-closed on driver error, and match header plants
 check "verify_plants_arms_isolated" python3 -B - "${E2E_SCRIPT}" <<'PY'
 import pathlib, sys
 text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
@@ -85,6 +85,9 @@ plant_pos = text.find('_run_plant_arm()')
 step1_pos = text.find('e2e_step "build-auditor"')
 assert plant_pos != -1 and step1_pos != -1 and plant_pos < step1_pos, "plant arms must precede Step 1"
 arm = text[plant_pos:step1_pos]
+assert 'e2e_step "plant-${pname}"' in arm, "plant arm must open an e2e_step"
+assert 'e2e_assert_eq "${pname}:auditor_rejected_plant" "rejected:${pname}" "accepted"' in arm, "plant catch must emit failing assert with plant name"
+assert 'harness_driver_execution_error' in arm and 'exit 2' in arm, "plant arm must fail closed with exit 2 on driver error"
 for p in ("append-empty-to-dup", "append-empty-to-mismatch", "canonical-only-with-query"):
     assert f'e2e_plant "{p}"' in arm, f'missing literal e2e_plant "{p}"'
 PY

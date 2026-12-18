@@ -548,7 +548,7 @@ pub fn validate_with_known_answers(
             });
         } else {
             for gid in &c.gate {
-                if gates.get(gid).is_none() {
+                if !gates.is_control_target(gid) {
                     findings.push(ControlFinding {
                         record: c.id.clone(),
                         reason: ControlReason::UnknownGate,

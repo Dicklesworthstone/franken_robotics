@@ -1954,6 +1954,222 @@ plant = "N13-02:cx-124"
 due = "M1"
 
 [[cx]]
+id = "CX-234"
+shortcut = "Score an estimator after fitting a scale"
+case = "An estimate of 2 m for a true motion of 1 m: a fitted factor of 1/2 gives zero residual; aligned by one translation and one yaw only, the score is 1 m"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The scoring rule: one translation and one yaw alignment per trajectory, never a scale; FROB-REF-464"
+rule_ids = ["GATE-REFLEX-03", "FROB-REF-464"]
+defined_in = "§22.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22a-02:score_with_similarity_fit", target = "frob-control::estimator_scoring::gauge_align", defect = "Fit a similarity scale factor alongside translation and yaw during estimator trajectory alignment and bypass FROB-REF-464", expect = "On truth (s, 0, 0) vs estimate (2s, 0, 0) for s in [0, 1] m, similarity fit reports 0 m drift instead of 1 m and fails to refuse with FROB-REF-464 on GATE-REFLEX-03", gates = ["GATE-REFLEX-03"], feature = "score_with_similarity_fit", removed_check = "FROB-REF-464 four-parameter rigid-gauge (translation + yaw only) alignment refusal check" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-235"
+shortcut = "Report \"no solution\" when the cone solver fails to converge"
+case = "A 50 N body pushed with 30 N through one contact with mu = 0.5 is infeasible, and the proof is the dual vector y = (0.5, -1): it lies in the dual cone {(a, c): a >= mu * abs(c)} and y^T b = 25 - 30 = -5 N < 0. An unconverged run has no such vector and proves nothing"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The three end states (`optimal`, `infeasible`, `unconverged`); the exact rational re-check of every certificate (PO-REFLEX-03)"
+rule_ids = ["GATE-REFLEX-05", "PO-REFLEX-03"]
+defined_in = "§22.6"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22c-02:unconverged_reported_infeasible", target = "frob-control::cone_solver::certificate_audit", defect = "Report an unconverged cone solver run as infeasible without a verified rational dual certificate y in K* satisfying y^T b < 0 (PO-REFLEX-03)", expect = "Unconverged solver output is labelled infeasible without a valid rational certificate (unlike y = (0.5, -1) with y^T b = -5 N) and fails GATE-REFLEX-05", gates = ["GATE-REFLEX-05"], feature = "unconverged_reported_infeasible" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-236"
+shortcut = "Take the lower rows of a space-frame screw Jacobian as the tool-point Jacobian"
+case = "Two-link arm, links 0.4 m and 0.3 m at angles 0 and pi/2, limit 2.5 N*m: the point Jacobian [[-0.3, -0.3], [0.4, 0.0]] m/rad gives abs(F_x) <= 2.5/0.3 = 25/3 N from joint 2; the space-frame rows [[0, 0], [0, -0.4]] m/rad give a different bound"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Typed Jacobians (frame and point are part of the type); GATE-REFLEX-08"
+rule_ids = ["GATE-REFLEX-08"]
+defined_in = "§22.10"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22b-02:space_frame_rows_as_point_jacobian", target = "frob-control::skill_map::point_jacobian", defect = "Substitute the lower linear rows of the space-frame screw Jacobian for the tool-point Jacobian in the wrench-to-torque map", expect = "Two-link arm wrench bound disagrees with exact 25/3 N (8.3333 N) from J_p = [[-0.3, -0.3], [0.4, 0.0]] and fails GATE-REFLEX-08", gates = ["GATE-REFLEX-08"], feature = "space_frame_rows_as_point_jacobian" },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-237"
+shortcut = "Compute gait stability on the symmetric subspace only"
+case = "x' = -x, y' = +y with symmetry y -> -y over a period T: on Fix(K) = {y = 0} the multiplier is exp(-T); the full-space multiplier in the antisymmetric block is exp(+T) > 1. The restricted answer says stable for a robot that falls sideways"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "PO-GAIT-01: the monodromy is assembled over the full reduced state"
+rule_ids = ["GATE-GAIT-01", "PO-GAIT-01"]
+defined_in = "§22.9.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22a-32:monodromy_on_fixed_subspace", target = "frob-gait::floquet::monodromy", defect = "Assemble the gait monodromy solely on the symmetric subspace Fix(K) and omit the antisymmetric isotypic block (PO-GAIT-01)", expect = "At T = 1 reports stable with multiplier exp(-1) = 0.367879 while missing the unstable antisymmetric multiplier exp(+1) = 2.718282 and failing to mark the restricted result incomplete on GATE-GAIT-01", gates = ["GATE-GAIT-01"], feature = "monodromy_on_fixed_subspace" },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-238"
+shortcut = "Resolve simultaneous impacts in a fixed order"
+case = "A uniform bar of half-length l on supports at +-l/3 (beta = a^2/k^2 = 1/3) arriving flat at speed v: the coupled solve gives rest; one support first leaves the first end at v/4 with 1/16 of the kinetic energy. The sign of J_1 M^-1 J_2^T = (1 - beta)/m decides whether order matters"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "One coupled solve for simultaneous events; no refusal for simultaneity alone"
+rule_ids = ["GATE-GAIT-02"]
+defined_in = "§22.9.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22a-34:forced_impact_order", target = "frob-gait::impact::simultaneous_solve", defect = "Resolve simultaneous multi-contact impacts sequentially in a fixed support order instead of solving the coupled LCP", expect = "Uniform bar fixture at beta = 1/3 reports rocking with first-end speed v/4 and energy ratio 1/16 instead of rest and fails GATE-GAIT-02", gates = ["GATE-GAIT-02"], feature = "forced_impact_order" },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-239"
+shortcut = "Budget the payload's kinetic energy alone"
+case = "A rotor of inertia 5e-5 kg*m^2 behind a 50:1 reduction on a wheel of radius 0.05 m has effective mass 50^2 * 5e-5 / 0.05^2 = 50 kg, against an 8 kg cart"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "`shield.budget`: T_ub comes from the full mass matrix, in which reflected inertia already appears"
+rule_ids = ["GATE-SHIELD-01"]
+defined_in = "§22.12"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22b-11:payload_only_kinetic_term", target = "frob-shield::budget::kinetic_upper_bound", defect = "Compute T_ub from payload translational inertia (8 kg) alone and omit the 50 kg reflected rotor inertia from the mass matrix", expect = "Energy budget omits 50 kg reflected rotor mass against the 8 kg cart and shows an unbudgeted kinetic-energy exceedance on GATE-SHIELD-01", gates = ["GATE-SHIELD-01"], feature = "payload_only_kinetic_term" },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-240"
+shortcut = "Project onto the constraint row, then clip to the actuator box"
+case = "R = I, u_pi = (1, 0), box [0, 1]^2, row u_1 + u_2 >= 1.5: the unboxed projection is (1.25, 0.25), outside the box; clipped it is (1, 0.25), which violates the row; the breakpoint solution is lambda = 0.5, u = (1, 0.5)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "PO-SHIELD-02: the single-row projection is the exact minimizer inside the box"
+rule_ids = ["GATE-SHIELD-02", "PO-SHIELD-02"]
+defined_in = "§22.12"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22b-22:project_then_clip", target = "frob-shield::projection::single_row_box", defect = "Project u_pi onto the unconstrained half-space and post-clip to the actuator box instead of solving the exact breakpoint dual (PO-SHIELD-02)", expect = "Returns (1, 0.25) with u_1 + u_2 = 1.25 < 1.5 instead of exact breakpoint minimizer (1, 0.5) at lambda = 0.5 and fails GATE-SHIELD-02", gates = ["GATE-SHIELD-02"], feature = "project_then_clip" },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-241"
+shortcut = "Estimate a monitor's miss rate from the monitor's own log"
+case = "A monitor that is silent on every breach it cannot see reports delta_1 = 0 from its own output"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "delta_1, delta_2, delta_3 are estimated on independent hidden-state labels from the simulator"
+rule_ids = ["GATE-SHIELD-03", "GATE-SHIELD-04"]
+defined_in = "§22.12.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22b-26:self_labelled_miss_rate", target = "frob-shield::violation_bound::miss_rate_estimator", defect = "Estimate monitor miss rate delta_1 from the monitor's own alarm log instead of independent simulator hidden-state breach labels", expect = "Blind-monitor fixture reports delta_1 = 0 with 0 silent breaches instead of the independent hidden-state miss rate and fails GATE-SHIELD-03 and GATE-SHIELD-04", gates = ["GATE-SHIELD-03", "GATE-SHIELD-04"], feature = "self_labelled_miss_rate" },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-242"
+shortcut = "A transported skill refines its specification if it can select the good branch"
+case = "A target whose successors are {stable, fall} cannot refine an abstract transition whose only successor is stable"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Refinement quantifies over every target successor; FROB-REF-444"
+rule_ids = ["GATE-REFLEX-08", "FROB-REF-444"]
+defined_in = "§22.10"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22b-04:refine_by_selecting_branch", target = "frob-control::skill_refinement::alternating_sim", defect = "Accept skill refinement existentially when any one target successor matches instead of quantifying universally over every target successor and bypass FROB-REF-444", expect = "Target with successors {stable, fall} is admitted as refining {stable} without raising FROB-REF-444 on uncovered successor fall and fails GATE-REFLEX-08", gates = ["GATE-REFLEX-08"], feature = "refine_by_selecting_branch", removed_check = "FROB-REF-444 universal-successor alternating-simulation refinement check" },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-243"
+shortcut = "Use the fixed-base pullback tau = J^T F for a floating-base robot"
+case = "The map must come from the contact-consistent constrained solve. Supplied DESIGN case (N22c-04 fixture 16, synthetic): a 10 kg base on a level floor with mu_min = 0.4 whose arm can produce 60 N at the tool is asked for a 50 N horizontal push. The fixed-base map admits it (50 <= 60); the contact-consistent allocation refuses because the floor can react at most 0.4 * 10 * 9.81 = 39.24 N, with the base's floor contacts binding"
+numeric = true
+plan_case = "words"
+case_supplied_by = "N22c-04 fixture 16"
+rule = "The limits written into every `.fskill` artifact"
+rule_ids = ["GATE-REFLEX-08"]
+defined_in = "§22.10"
+same_as = ""
+label = "DESIGN (N22c-04 fixture 16)"
+control_kind = "mutation"
+plant = [
+  { id = "N22b-05:fixed_base_pullback_on_floating_base", target = "frob-control::skill_map::floating_base_pullback", defect = "Use fixed-base pullback tau = J^T F on a floating-base robot and ignore the floor contact friction cone reaction limit", expect = "Admits a 50 N horizontal push on the 10 kg mu_min = 0.4 floor fixture where floor friction caps reaction at 39.24 N (50 > 39.24) and fails GATE-REFLEX-08", gates = ["GATE-REFLEX-08"], feature = "fixed_base_pullback_on_floating_base" },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-244"
+shortcut = "Tie a controller's weights under the mechanical symmetry group"
+case = "Two identical latches, exactly one must close, observation fixed by the mirror: the in-law controller succeeds and the tied deterministic one fails; on a one-sided slippery patch, tying under Gamma_mech loses return"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The stabilizer intersection Gamma_use; FROB-REF-461"
+rule_ids = ["GATE-REFLEX-07", "FROB-REF-461"]
+defined_in = "§22.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22b-37:tie_under_gamma_mech", target = "frob-control::symmetry::usable_group", defect = "Tie controller weights under the mechanical group Gamma_mech instead of the stabilizer intersection Gamma_use and bypass FROB-REF-461", expect = "Tied deterministic controller fails the two-latch symmetry-breaking fixture and loses return on the one-sided slippery patch without raising FROB-REF-461 on GATE-REFLEX-07", gates = ["GATE-REFLEX-07"], feature = "tie_under_gamma_mech", removed_check = "FROB-REF-461 usable symmetry group Gamma_use stabilizer-intersection check" },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-245"
+shortcut = "Use the sampling controller as an acceptance evaluator because one episode is cheap"
+case = "Bounding a 1% failure rate at 95% takes ceil(ln(0.05) / ln(0.99)) = 299 episodes: about 99 and 299 GPU-minutes under sampling control (quadruped, humanoid) against about 10 and 60 to train once"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Screen, not evaluator; FROB-REF-817"
+rule_ids = ["GATE-REFLEX-06", "FROB-REF-817"]
+defined_in = "§22.8"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N22a-26:planted_acceptance_request", target = "frob-control::mpc_sample::acceptance_admission", defect = "Submit un-frozen mpc-sample screening episodes as a formal acceptance qualification request with the FROB-REF-817 lane guard disabled", expect = "Acceptance qualification admits un-frozen mpc-sample screening episodes (299-episode cost trap) instead of refusing with FROB-REF-817 on GATE-REFLEX-06", gates = ["GATE-REFLEX-06"], fixture = "crates/frob-conformance/fixtures/reflex/cx_245_planted_acceptance_request.toml", removed_check = "FROB-REF-817 admission check refusing sampling-controller episodes as acceptance evidence without a frozen planner record" },
+]
+due = "M4"
+
+[[cx]]
 id = "CX-246"
 shortcut = "One `done` flag is enough for bootstrap targets"
 case = "A true 8 s mission deadline with terminal reward 0 needs bootstrap target 0. An external collection cut at the same instant on a continuing task with V = 10 and gamma = 0.99 needs gamma * V = 9.9. One flag gives 0 for both"
@@ -4653,3 +4869,174 @@ plant = [
 ]
 due = "M2"
 slug = "CX-23-L5"
+
+[[cx]]
+id = "CX-513"
+shortcut = "A lifted linear model with zero training residual is a good planning model"
+case = "Reset map x+ = abs(x), dictionary {1, x, x^2}, samples x in {-1, 0, 1} with targets {1, 0, 1}: the fit is x+ = x^2 with zero residual; at x = 0.5 it predicts 0.25 where the truth is 0.5"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Admission by a held-out band inside one contact mode, never by the fitting residual"
+rule_ids = ["GATE-REFLEX-10"]
+defined_in = "§22.20"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22c-23:admit_on_training_residual", target = "frob-control::control_lift::admission", defect = "Admit a lifted bilinear planning model solely on zero training residual without checking the held-out error band inside one contact mode", expect = "Fit (0, 0, 1) with zero residual on {-1, 0, 1} is admitted despite predicting 0.25 vs truth 0.5 at x = 0.5 and fails GATE-REFLEX-10", gates = ["GATE-REFLEX-10"], feature = "admit_on_training_residual" },
+]
+due = "M6"
+slug = "reflex-lift-resid"
+
+[[cx]]
+id = "CX-514"
+shortcut = "A slip monitor with full braking as backup makes an optimistic friction assumption safe"
+case = "Cart at 2.0 m/s, commanded deceleration 5.0 m/s^2, worlds mu = 0.8 and mu = 0.3, controller brakes at s <= 0.45 m: the transcripts are identical before braking; in the mu = 0.3 world the alarm is raised at the first braking tick and the cart still crosses at 1.162 m/s and stops 0.2296 m beyond the line"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The timeliness rule: an assumption whose monitor is not timely goes inside the quantifier; BET-25 (the budget is enforced by a shield, not only observed by a monitor)"
+rule_ids = ["GATE-SHIELD-06", "BET-25"]
+defined_in = "§22.21"
+same_as = "CX-012"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22c-27:list_untimely_assumption_as_monitored", target = "frob-shield::pre_slip::assumption_quantifier", defect = "Permit an untimely friction assumption to be listed as monitored instead of quantified over the world family", expect = "Cart at 2.0 m/s braking at s <= 0.45 m in the mu = 0.3 world crosses at 1.162 m/s and stops 0.2296 m beyond the line, failing GATE-SHIELD-06", gates = ["GATE-SHIELD-06"], feature = "list_untimely_assumption_as_monitored" },
+]
+due = "M4"
+slug = "reflex-untimely"
+
+[[cx]]
+id = "CX-515"
+shortcut = "Test the continuous-time barrier at each tick of a sampled loop"
+case = "Same cart, h = s - v^2/(2*mu_min*g) with mu_min*g = 2.943 m/s^2 and dt = 0.02 s: at s = 0.70 m, h = 0.0204 and coasting is allowed; at the next tick s = 0.66 m; braking stops 0.0196 m beyond the line in the mu = 0.3 world. The overshoot is at most v*dt = 0.04 m"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The inter-sample term L*dt of the shield margin"
+rule_ids = ["GATE-SHIELD-06"]
+defined_in = "§22.21"
+same_as = "CX-012"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22c-27:drop_intersample_term", target = "frob-shield::pre_slip::barrier_margin", defect = "Drop the inter-sample margin term L*dt from the discrete-tick barrier check", expect = "At s = 0.70 m, dt = 0.02 s, barrier h = 0.0204 permits coasting to s = 0.66 m and braking stops 0.0196 m beyond the line (within v*dt = 0.04 m), failing GATE-SHIELD-06", gates = ["GATE-SHIELD-06"], feature = "drop_intersample_term" },
+]
+due = "M4"
+slug = "reflex-intersample"
+
+[[cx]]
+id = "CX-516"
+shortcut = "Episodes of a planner that reads the plant's parameters are evidence about the delivered controller"
+case = "Cart at 2 m/s, friction drawn from {0.2, 0.8}: the privileged planner brakes at 1.019 m and 0.255 m and never fails; the same planner with nominal mu = 0.5 brakes at 0.408 m and overruns by 0.612 m on every slippery world: zero failures in 299 privileged episodes for a controller that fails every second episode"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Lane condition 1 (not model-privileged); FROB-REF-817"
+rule_ids = ["GATE-REFLEX-11", "FROB-REF-817"]
+defined_in = "§22.22"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N22c-32:privileged_run_offered", target = "frob-arena::delivered_lane::admission", defect = "Offer episodes from a model-privileged planner that reads the plant friction draw as delivered-controller acceptance evidence with the FROB-REF-817 lane condition 1 check disabled", expect = "Admits 299 privileged episodes (0 failures) for a nominal-mu controller that overruns by 0.612 m on every mu = 0.2 world instead of refusing with FROB-REF-817 on GATE-REFLEX-11", gates = ["GATE-REFLEX-11"], fixture = "crates/frob-conformance/fixtures/reflex/cx_516_privileged_run_offered.toml", removed_check = "FROB-REF-817 lane condition 1 (not model-privileged) check refusing privileged-planner episodes as acceptance evidence" },
+]
+due = "M3"
+slug = "reflex-privileged"
+
+[[cx]]
+id = "CX-517"
+shortcut = "Apply the fold test and the gradient solve of clock-forced gaits to any gait"
+case = "Planar loop r' = r*(mu - r), phi' = 1: the time-2*pi monodromy has multipliers 1 and exp(-2*pi*mu), so det(I - M) = 0 on every orbit and every design. The section map has the single multiplier exp(-2*pi*mu)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Phase-source classification; section or bordered form for autonomous loops"
+rule_ids = ["GATE-GAIT-04"]
+defined_in = "§22.23"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22c-36:stroboscopic_on_autonomous_loop", target = "frob-gait::autonomous::phase_source", defect = "Run the fixed-period stroboscopic fold test on an autonomous limit cycle and bypass the FROB-REF-802 phase-source refusal", expect = "Reports det(I - M) = 0 as a false fold on the planar autonomous loop instead of refusing fixed-period shooting with FROB-REF-802 and using the section multiplier exp(-2*pi*mu) on GATE-GAIT-04", gates = ["GATE-GAIT-04"], feature = "stroboscopic_on_autonomous_loop", removed_check = "FROB-REF-802 phase-source refusal of fixed-period stroboscopic shooting on autonomous loops" },
+]
+due = "M4"
+slug = "reflex-free-period"
+
+[[cx]]
+id = "CX-518"
+shortcut = "A gait that alternates stride modes is stable if each mode's multipliers are inside the unit circle"
+case = "A = [[1/2, 1], [0, 1/2]], B = A^T: each alone has both multipliers 1/2; B*A = [[1/4, 1/2], [1/2, 5/4]] has eigenvalue 3/4 + 1/sqrt(2) ~= 1.457, a growth of (1 + sqrt(2))/2 ~= 1.2071 per stride"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Stability over admitted stride sequences (lower bound by cycle products, upper bound by a common quadratic norm)"
+rule_ids = ["GATE-GAIT-05"]
+defined_in = "§22.24"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22c-41:per_mode_multiplier_test", target = "frob-gait::stride_sequence::stability", defect = "Certify switched stride-sequence stability from per-mode spectral radii rho(A) = rho(B) = 1/2 alone without evaluating cycle products or a common quadratic norm", expect = "Labels the alternating (A, B) sequence stable despite cycle-product eigenvalue 3/4 + 1/sqrt(2) = 1.457107 (growth 1.2071 per stride) and fails GATE-GAIT-05", gates = ["GATE-GAIT-05"], feature = "per_mode_multiplier_test" },
+]
+due = "M4"
+slug = "reflex-mode-seq"
+
+[[cx]]
+id = "CX-519"
+shortcut = "A sampled damper is passive because the continuous one is"
+case = "A free 1 kg slider at +1 m/s, gain 300 N*s/m held 10 ms (kappa = 3): the speed ends at -2 m/s and the kinetic energy rises from 0.5 J to 2 J (+1.5 J of work by the damper)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The gain bound 2*M_bar - h*K_d >= 0 (stored energy non-increasing at ticks); the refusal \"sampled damping gain above the passivity bound\""
+rule_ids = ["GATE-SHIELD-07"]
+defined_in = "§22.25"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22c-44:damping_gain_above_bound", target = "frob-shield::sampled_damping::passivity_bound", defect = "Accept sampled damping gain K_d without enforcing 2*M_bar - h*K_d >= 0", expect = "Admits K_d = 300 N*s/m at h = 10 ms on m = 1 kg (2 - 3 = -1 < 0), driving v to -2 m/s and increasing kinetic energy by +1.5 J (0.5 J -> 2.0 J) and failing GATE-SHIELD-07", gates = ["GATE-SHIELD-07"], feature = "damping_gain_above_bound", removed_check = "sampled damping passivity bound 2*M_bar - h*K_d >= 0 refusal check" },
+]
+due = "M4"
+slug = "reflex-damp-gain"
+
+[[cx]]
+id = "CX-520"
+shortcut = "The work of a held command is the power at the tick times the period"
+case = "Same slider: power at the start times the duration predicts -3 J; the work done is +1.5 J = F*v*h + F^2*h^2/(2*m) = -3 + 4.5 J"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The held-work bound F*v*h + F^2*h^2/(2*m), reserved with the least admitted inertia"
+rule_ids = ["GATE-SHIELD-07"]
+defined_in = "§22.25"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22c-45:work_as_initial_power", target = "frob-shield::held_work::work_bound", defect = "Compute held-command work as initial power F*v*h and omit the quadratic impulse term F^2*h^2/(2*m)", expect = "Predicts -3 J instead of +1.5 J (= -3 + 4.5 J) on the 1 kg slider with F = -300 N, v = +1 m/s, h = 10 ms and fails GATE-SHIELD-07", gates = ["GATE-SHIELD-07"], feature = "work_as_initial_power" },
+]
+due = "M4"
+slug = "reflex-held-work"
+
+[[cx]]
+id = "CX-521"
+shortcut = "The undelayed gain bound kappa < 2 also holds with one tick of actuation latency"
+case = "With one tick of latency the scalar loop v' = v - kappa*v_prev at kappa = 3/2 diverges with spectral radius sqrt(3/2) although kappa < 2"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "kappa < 1 under one tick of latency; the exact one-tick map of A-22 with a contraction in the energy norm"
+rule_ids = ["GATE-SHIELD-07"]
+defined_in = "§22.25"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N22c-44:undelayed_bound_on_delayed_loop", target = "frob-shield::sampled_damping::delayed_passivity", defect = "Apply the undelayed passivity bound kappa < 2 to a loop with one tick of actuation latency instead of enforcing kappa < 1", expect = "Admits kappa = 3/2 under one tick of actuation latency where companion matrix [[1, -kappa], [1, 0]] diverges with spectral radius sqrt(3/2) = 1.224745 and fails GATE-SHIELD-07", gates = ["GATE-SHIELD-07"], feature = "undelayed_bound_on_delayed_loop" },
+]
+due = "M4"
+slug = "reflex-delay-kappa"

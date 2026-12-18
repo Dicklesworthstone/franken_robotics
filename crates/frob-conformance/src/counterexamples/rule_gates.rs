@@ -190,7 +190,7 @@ impl RuleGates {
         entry.gates.dedup();
     }
 
-    /// Resolve a slice of rule identifiers (`GATE-…`, `INT-…`, `INV-…`, `PO-…`, `ADR-…`,
+    /// Resolve a slice of rule identifiers (`GATE-…`, `KILL-…`, `INT-…`, `INV-…`, `PO-…`, `ADR-…`,
     /// `FROB-REF-…`, `C-nn`, `D-nn`, `T-nn`, `BET-nn`, or `§m.n` / `m.n`) to sorted,
     /// deduplicated gate identifiers that exist in `gates`.
     ///
@@ -203,13 +203,13 @@ impl RuleGates {
             if rid.is_empty() {
                 continue;
             }
-            if gates.get(rid).is_some() {
+            if gates.is_control_target(rid) {
                 resolved.insert(rid.to_owned());
                 continue;
             }
             if let Some(entry) = self.get(rid) {
                 for gid in &entry.gates {
-                    if gates.get(gid).is_some() {
+                    if gates.is_control_target(gid) {
                         resolved.insert(gid.clone());
                     }
                 }

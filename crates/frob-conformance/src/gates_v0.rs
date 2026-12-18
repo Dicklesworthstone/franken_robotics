@@ -297,6 +297,13 @@ impl GateRegistry {
         self.kill_ids.contains(id)
     }
 
+    /// A counterexample can falsify a funding decision as well as a pass gate.
+    /// Only ordinary gate rows have milestone parts and can record a pass.
+    #[must_use]
+    pub fn is_control_target(&self, id: &str) -> bool {
+        self.get(id).is_some() || self.is_kill_gate(id)
+    }
+
     /// Identifiers of the register's kill rows, in byte order.
     pub fn kill_gate_ids(&self) -> impl Iterator<Item = &str> {
         self.kill_ids.iter().map(String::as_str)

@@ -106,6 +106,50 @@ tags = ["ARENA-W1", "ARENA-W2", "ARENA-A1", "ARENA-A2", "ARENA-I1", "ARENA-I2", 
 
 [[block]]
 registry = "cx"
+first = 530
+last = 544
+owner = "N16-CX"
+section = "§16.19 to §16.24"
+count = 15
+status = "filled"
+milestone = "M1"
+tags = ["kin-k1", "kin-k2", "kin-k3", "kin-k4", "kin-k5", "kin-k6", "kin-k7", "kin-k8", "kin-k9", "kin-k10", "kin-k11", "kin-k12", "kin-k13", "kin-k14", "kin-k15"]
+
+[[block]]
+registry = "cx"
+first = 545
+last = 555
+owner = "N25-CX"
+section = "§25.29 to §25.39"
+count = 11
+status = "filled"
+milestone = "M1"
+tags = ["augur-cx-late-01", "augur-cx-late-02", "augur-cx-late-03", "augur-cx-late-04", "augur-cx-late-05", "augur-cx-late-06", "augur-cx-late-07", "augur-cx-late-08", "augur-cx-late-09", "augur-cx-late-10", "augur-cx-late-11"]
+
+[[block]]
+registry = "cx"
+first = 556
+last = 570
+owner = "N30-CX"
+section = "§30.3, §30.5, §30.8 to §30.10, §30.12 to §30.14, §30.18, §30.22 to §30.24"
+count = 15
+status = "filled"
+milestone = "M1"
+tags = ["CX-G-01", "CX-G-02", "CX-G-03", "CX-G-04", "CX-G-05", "CX-G-06", "CX-G-07", "CX-G-08", "CX-G-09", "CX-G-10", "CX-G-11", "CX-G-12", "CX-G-13", "CX-G-14", "CX-G-15"]
+
+[[block]]
+registry = "cx"
+first = 571
+last = 574
+owner = "N20-CX"
+section = "§20.23, §20.24, §20.25"
+count = 4
+status = "filled"
+milestone = "M1"
+tags = ["L-a", "L-b", "L-c", "L-d"]
+
+[[block]]
+registry = "cx"
 owner = "N13-CX"
 section = "§13.11"
 count = 1
@@ -145,6 +189,17 @@ count = 18
 status = "filled"
 milestone = "M1"
 tags = ["JL-01", "JL-02", "JL-03", "JL-04", "JL-05", "JL-06", "JL-07", "JL-08", "JL-09", "JL-10", "JL-11", "JL-12", "JL-13", "JL-14", "JL-15", "JL-16", "JL-17", "JL-18"]
+
+[[block]]
+registry = "ka"
+first = 940
+last = 943
+owner = "N18-KA"
+section = "§18.19, §18.20"
+count = 4
+status = "filled"
+milestone = "M1"
+tags = ["trac-ka-bound", "trac-ka-mode", "trac-ka-flops", "trac-ka-arc"]
 
 [[block]]
 registry = "ka"

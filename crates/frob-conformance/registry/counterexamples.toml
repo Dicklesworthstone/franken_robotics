@@ -1954,6 +1954,458 @@ plant = "N13-02:cx-124"
 due = "M1"
 
 [[cx]]
+id = "CX-144"
+shortcut = "A rejected step may redraw its random inputs"
+case = "A fair sign; a step is rejected when the sign is negative and redrawn once. P(accepted sign positive) = 1/2 + 1/2*1/2 = 3/4"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "INV-KIN-03 (a random input is a function of its address and interval, never redrawn); the dyadic refinement law (PO-KIN-04); FROB-REF-223"
+rule_ids = ["INV-KIN-03", "PO-KIN-04", "FROB-REF-223", "GATE-KIN-04", "GATE-GAUNT-03", "GATE-GAUNT-06", "MR-09"]
+defined_in = "§16.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-083:cx-144", target = "frob-dyn::step::redraw_on_reject", defect = "Redraw random inputs when a transactional step is rejected instead of addressing draws by (address, interval)", expect = "One rejection redraw biases a fair sign to P(+) = 3/4, failing INV-KIN-03, MR-09 (GATE-GAUNT-03), GATE-KIN-04, and GATE-GAUNT-06", gates = ["GATE-KIN-04", "GATE-GAUNT-03", "GATE-GAUNT-06"], feature = "cx-144" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-145"
+shortcut = "Simultaneous events can be solved one at a time, with constraints imposed afterwards"
+case = "Two 1 kg sliders joined by a rigid tie reach a wall together at 1 m/s. Stopping both needs 2 N*s. Solving the wall contact for the first slider alone gives 1 N*s; imposing the tie afterwards leaves 1 kg*m/s shared by 2 kg: both move into the wall at 0.5 m/s"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Coupled impulses per island with W = J*P*J^T, P = M^-1 - M^-1*A^T*(A*M^-1*A^T)^-1*A*M^-1; simultaneous touchdowns are ordinary inputs"
+rule_ids = ["GATE-KIN-04"]
+defined_in = "§16.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N16c-03:cx-145", target = "frob-dyn::contact::sequential_island_impulse", defect = "Solve simultaneous wall contacts one at a time and enforce rigid tie constraints afterwards", expect = "Impulse drops from 2 N*s to 1 N*s and both tied 1 kg sliders penetrate the wall at 0.5 m/s on GATE-KIN-04", gates = ["GATE-KIN-04"], feature = "cx-145" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-146"
+shortcut = "A reduction over a padded axis may group its terms by the buffer's capacity"
+case = "In f32, a = 10^8, b = -10^8, c = 1: (a + b) + c = 1 and a + (b + c) = 0, because the spacing near 10^8 is 8. A grouping that depends on capacity makes a world's bits depend on its neighbours"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "PO-KIN-03 (pairwise trees aligned to powers of two, real entries in a prefix, canonical padding -0.0); INV-KIN-04"
+rule_ids = ["PO-KIN-03", "INV-KIN-04", "GATE-KIN-05", "GATE-PHYLUM-02"]
+defined_in = "§16.6"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N16c-04:cx-146", target = "frob-dyn::batch::capacity_grouped_reduction", defect = "Group padded-axis f32 reductions by buffer capacity or pad with +0.0 instead of canonical -0.0", expect = "(1e8 + -1e8) + 1 = 1 diverges from 1e8 + (-1e8 + 1) = 0 under buffer-capacity grouping, breaking INV-KIN-04 on GATE-KIN-05 and GATE-PHYLUM-02", gates = ["GATE-KIN-05", "GATE-PHYLUM-02"], feature = "cx-146" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-147"
+shortcut = "Penetration can be removed by a position-level correction at no cost in energy"
+case = "Removing depth d in one step gives a velocity d/h from nothing: m = 1 kg, d = 1 mm, h = 2 ms gives 0.5 m/s and 0.125 J per event. The compliant law at k = 10^5 N/m stores 0.05 J and returns less. A hopping policy that finds the first behaviour gains height from the solver"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "INV-KIN-06; the flag energy-created (above 1% of the absolute work exchanged in any 0.5 s window on a fast tier)"
+rule_ids = ["INV-KIN-06", "GATE-FID-06"]
+defined_in = "§16.8"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N16c-04:cx-147", target = "frob-dyn::contact::position_level_penetration_pop", defect = "Remove contact penetration by a position-level correction instead of an energy-bounded compliant law", expect = "Removing d = 1 mm in h = 2 ms injects 0.5 m/s and 0.125 J vs 0.05 J stored at k = 1e5 N/m, tripping energy-created on GATE-FID-06", gates = ["GATE-FID-06"], feature = "cx-147" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-148"
+shortcut = "A four-sided friction pyramid with the same mu is equivalent to the cone for ranking designs"
+case = "A pyramid grants sqrt(2)*mu along its diagonals, 41% more than the cone; the cone gives mu*N in every direction"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The model-form rank check (cone arm) returning model-conditional"
+rule_ids = ["GATE-FID-05", "GATE-FID-06", "GATE-TRAC-04"]
+defined_in = "§16.8"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-266:cx-148", target = "frob-dyn::contact::pyramid_friction_cone", defect = "Substitute a four-sided friction pyramid at the same mu in place of the circular friction cone", expect = "Diagonal traction inflates by sqrt(2) (+41%), caught by GATE-FID-05, GATE-FID-06, and GATE-TRAC-04", gates = ["GATE-FID-05", "GATE-FID-06", "GATE-TRAC-04"], feature = "cx-148" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-149"
+shortcut = "A state error inside the fidelity envelope means the two tiers agree"
+case = "A success predicate x >= 1 m with one tier ending at 1.0000001 m and the other at 0.9999999 m: state error 2e-7 m, verdicts differ. The fidelity ledger records task decisions (success, terminal class, verdict of a comparison); a state error inside its envelope with a different decision is a disagreement"
+numeric = true
+plan_case = "words"
+case_supplied_by = "N16-CX: decision-level example"
+rule = "Decision-level equivalence as a ledger quantity; the promotion rule"
+rule_ids = ["GATE-FID-01", "GATE-FID-02"]
+defined_in = "§16.9"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "BD-212:cx-149", target = "frob-dyn::fidelity::state_envelope_without_decision_check", defect = "Offer two tiers within a 2e-7 m state envelope (1.0000001 m vs 0.9999999 m around x >= 1 m) with opposite verdicts as agreement", expect = "Fidelity ledger records decision-level disagreement rather than promoting on state error alone (GATE-FID-01, GATE-FID-02)", gates = ["GATE-FID-01", "GATE-FID-02"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-150"
+shortcut = "A world whose solver gave up can be scored as a failed episode"
+case = "A world that exhausts its retry ladder ends Faulted with cause numerical-fault (FROB-REF-221) and publishes nothing from the failed interval; it is kept apart from fall, slip and collision, and summaries state how many worlds were excluded. Arithmetic illustration: a candidate with 2 successes in 2 valid trials and 98 unresolved has a complete-case rate of 100% and a true rate anywhere in [2%, 100%]"
+numeric = true
+plan_case = "words"
+case_supplied_by = "N16-CX: unresolved-trials arithmetic"
+rule = "ADR-KIN-05; the failure taxonomy; step T7 of the transaction"
+rule_ids = ["ADR-KIN-05", "FROB-REF-221", "GATE-KIN-04"]
+defined_in = "§16.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-083:cx-150", target = "frob-dyn::transaction::score_faulted_as_failed", defect = "Score a world that exhausted its retry ladder (FROB-REF-221) as an ordinary failed episode instead of Faulted/unresolved", expect = "Folding numerical-fault worlds into ordinary failures violates ADR-KIN-05 step T7 on GATE-KIN-04", gates = ["GATE-KIN-04"], feature = "cx-150" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-151"
+shortcut = "The referee can adjudicate every scenario the fast tiers run"
+case = "FrankenSim's solve admits at most 21 contacts. A sole with eight samples per foot fits when standing (16) and overflows in a fall or a crawl; six feet down with four samples each need 24; a tracked robot with patch samples along two belts overflows in normal driving"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "FROB-REF-721 (a named capacity refusal, never a truncated contact set); the referee's own coverage per class; established names its adjudicator where coverage is below 90%"
+rule_ids = ["FROB-REF-721", "GATE-FID-03"]
+defined_in = "§16.10"
+same_as = ""
+label = "FACT fs-contact/src/sustained/solve.rs MAX_CONTACTS = 21 (BD-035 INT-FSIM-04)"
+rerun = false
+rerun_receipt = ""
+control_kind = "mutation"
+plant = [
+  { id = "BD-213:cx-151", target = "frob-dyn::referee::truncate_contacts_at_21", defect = "Silently truncate a 24-contact set to 21 contacts instead of refusing with FROB-REF-721", expect = "Referee capacity overflow returns FROB-REF-721 and reports adjudicator when coverage is below 90% on GATE-FID-03", gates = ["GATE-FID-03"], feature = "cx-151" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-152"
+shortcut = "A sampled CPU referee shadows most of a GPU run"
+case = "A humanoid batch at 1.7 M world-steps/s and h = 2 ms produces 3,400 world-seconds per second, a quadruped batch at 2 M produces 4,000; a referee at 0.2 to 1.0 times real time per core on 24 cores produces 4.8 to 24. Share: 0.14 to 0.71% and 0.12 to 0.6%. A five-point gap in success rate needs 16*p*(1 - p)/delta^2 = 576 to 1,600 episodes per tier, 8 minutes to 1.9 hours of background referee time"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The referee_coverage figure on every receipt; the background referee is a correctness guard and removes no training"
+rule_ids = ["GATE-FID-07"]
+defined_in = "§16.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "BD-214:cx-152", target = "frob-dyn::shadow::inflated_referee_coverage_receipt", defect = "Submit a receipt claiming a shadowed share above the computed referee_coverage", expect = "Receipt verifier rejects overstated referee_coverage on GATE-FID-07", gates = ["GATE-FID-07"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-200"
+shortcut = "Run a 30 Hz policy every thirteenth step of 400 Hz physics (sub-schedules as integer ratios of the physics tick)"
+case = "400/13 = 30.77 Hz. Over a 20 s episode, counted on the half-open window, that is 616 decisions instead of 600, and a reward counted per decision is overpaid by 2.7%. The exact schedule (Q = 1,200) realizes decisions at boundaries 0, 14, 27, 40 with lateness 0, 2, 1, 0 quanta and a long-run rate of exactly 30 Hz"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "ADR-SENS-02: rational periods with integer phase accumulators; INV-SENS-04; GATE-SENS-04"
+rule_ids = ["ADR-SENS-02", "INV-SENS-04", "GATE-SENS-04", "GATE-GAUNT-03"]
+defined_in = "§20.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-078:sched-every-13th", target = "frob-sensorium clock contract (BD-078) and MR-15 rational scheduler", defect = "30 Hz policy stepped every 13th tick of 400 Hz physics instead of integer phase accumulator (Q = 1,200)", expect = "616 decisions in 20 s (30.77 Hz, +2.67% rate drift) caught by BD-078 exact-schedule test and MR-15", gates = ["GATE-SENS-04", "GATE-GAUNT-03"], feature = "sched-every-13th" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-201"
+shortcut = "An exposure window may be closed at both ends"
+case = "An impact of 0.2 N·s in one 10 ms exposure of a force sensor contributes 20 N to that window's average and nothing to the adjacent one; a closed-closed window counts an impulse on the shared instant in both"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "One half-open window convention [open, close); an impulse exactly at t belongs to the window that opens at t; GATE-SENS-04"
+rule_ids = ["§20.6", "GATE-SENS-04"]
+defined_in = "§20.6"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20a-16:window-closed-closed", target = "force-torque exposure window membership (N20a-16, N20a-06, N20b-39)", defect = "exposure window tested as closed-closed [open, close] instead of half-open [open, close)", expect = "boundary impulse of 0.2 N·s counted in both adjacent 10 ms windows (double-counted +20 N); caught by N20a-16, N20a-06 and N20b-39", gates = ["GATE-SENS-04"], feature = "window-closed-closed" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-202"
+shortcut = "A camera exposure that straddles a step can blend the two end poses linearly"
+case = "Across a boundary at which an impact reset a velocity, a linear blend fabricates motion blur and an inertial acceleration that never occurred (no numeric case is given)"
+numeric = false
+plan_case = "words"
+case_supplied_by = ""
+rule = "Interpolation never crosses an impact boundary; the camera samples the segmented pose history; GATE-SENS-06"
+rule_ids = ["§20.6", "GATE-SENS-06"]
+defined_in = "§20.6"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20a-07:pose-blend-across-impact", target = "camera pose interpolation across impact boundaries (N20a-07, BD-188)", defect = "linearly blends start and end poses across a velocity-resetting impact boundary", expect = "fabricated motion blur and spurious acceleration across impact boundary caught by N20a-07 segmented-pose-history test and BD-188", gates = ["GATE-SENS-06"], feature = "pose-blend-across-impact" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-203"
+shortcut = "Sensor dropout is an independent coin per sample, so repeated reads average it away"
+case = "A sensor reads a payload class correctly three times in four. With independent errors a majority of three reads is right 27/32 of the time, of five 459/512, of seven 3,807/4,096 (93%). With an error common to all reads (the same pane of glass, the same glare) the answer stays right three times in four however many reads are taken"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "ADR-SENS-08: dropout is a function of geometry, the optical card and one latent per region and episode; GATE-SENS-07"
+rule_ids = ["ADR-SENS-08", "GATE-SENS-07"]
+defined_in = "§20.11"
+same_as = "CX-052"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20a-24:dropout-independent-coins", target = "per-region dropout latent model (N20a-24)", defect = "draws an independent dropout coin per read instead of holding one latent per region and episode", expect = "majority-of-7 accuracy climbs to 3807/4096 (93%) instead of remaining 3/4; caught by N20a-24 repeated-reads test", gates = ["GATE-SENS-07"], feature = "dropout-independent-coins" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-204"
+shortcut = "An active sensor in steam is attenuated once"
+case = "The two-way power fraction is exp(−2σ·ℓ): with σ = 2 m⁻¹ and a 5% threshold every return is lost behind more than ln(20)/4 = 0.75 m; the one-way law exp(−σ·ℓ) keeps returns the two-way law loses"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Optical volumes attenuate an active sensor over the round trip; GATE-SENS-07"
+rule_ids = ["§20.11", "GATE-SENS-07"]
+defined_in = "§20.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20a-22:attenuation-one-way", target = "active-sensor optical volume attenuation (N20a-22)", defect = "applies one-way Beer-Lambert law exp(-sigma*l) instead of two-way exp(-2*sigma*l)", expect = "returns beyond 0.75 m (up to 1.50 m) pass 5% threshold under one-way law; caught by N20a-22 steam-slab test", gates = ["GATE-SENS-07"], feature = "attenuation-one-way" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-205"
+shortcut = "A full-rank observability Gramian means the robot knows where it is"
+case = "Two aisles that are exact copies of each other give a full-rank local Gramian in each, yet nothing distinguishes one aisle from the other. In the corridor case W = (N/s²)·diag(0, 1) already has the null vector (1, 0), and one end wall restores rank; rank is a local statement"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The Gramian covers infinitesimal ambiguity; finite ambiguity needs the alias witness; GATE-SENS-08, GATE-SENS-09"
+rule_ids = ["§20.12", "GATE-SENS-08", "GATE-SENS-09"]
+defined_in = "§20.12"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = [
+  { id = "N20a-39:gramian-rank-as-distinguishability", target = "global distinguishability / alias-witness checker (N20a-39, N20a-47)", defect = "twin translated-aisle world pair evaluated by local Gramian rank alone with alias witness check removed", expect = "full-rank local Gramian certifies distinguishability despite identical transcripts in both aisles; caught by N20a-39 and N20a-47", gates = ["GATE-SENS-08", "GATE-SENS-09"], fixture = "gramian-rank-as-distinguishability", removed_check = "alias witness check removed so local Gramian rank certifies translated twin aisles" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-206"
+shortcut = "More training on the present sensors can satisfy any mission that is solvable world by world"
+case = "T-junction: a charging plate at the end of the left branch in world L and of the right branch in world R, branches 10 m, a planar lidar that cannot see the plate beyond 0.5 m, a battery good for 12 m. Each world alone is solvable; the transcripts are identical up to the turn; a wrong turn costs 9.5 + 9.5 + 10 = 29 m. No causal policy succeeds in both worlds, and with equal priors none succeeds more than half the time"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "PO-SENS-07 (identical transcripts and disjoint success sets exclude every causal policy; bound (1 + TV)/2); FROB-REF-445; GATE-SENS-09"
+rule_ids = ["PO-SENS-07", "FROB-REF-445", "GATE-SENS-09"]
+defined_in = "§20.12"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = [
+  { id = "N20a-37:tjunction-29m-budget", target = "causal alias-witness checker (N20a-37, N20a-48)", defect = "T-junction world pair (10 m branches, 0.5 m sensor range, 12 m battery vs 29 m wrong-turn cost) with PO-SENS-07 witness refusal removed", expect = "unsolvable T-junction witness is not refused with FROB-REF-445; caught by N20a-37 and N20a-48", gates = ["GATE-SENS-09"], fixture = "tjunction-29m-budget", removed_check = "PO-SENS-07 alias-witness refusal removed on T-junction 29 m world pair" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-207"
+shortcut = "A sequential sensing rule that reaches 90% accuracy keeps it under a deadline"
+case = "Reads right with probability 3/4; a rule that stops when one class leads by two reads is right 90% of the time with 3.2 reads on average, but is still undecided after six reads with probability 27/512, and forcing a guess then yields 225/256, below 90%"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Every sensing policy is compared under the mission's deadline, with delay priced"
+rule_ids = ["§20.12"]
+defined_in = "§20.12"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20a-40:deadline-ignored", target = "sequential read-policy enumerator (N20a-40)", defect = "evaluates unbounded SPRT accuracy (90%) while ignoring the six-read mission deadline", expect = "reports 90% instead of deadline-truncated 225/256 (87.89%) with 27/512 undecided probability; caught by N20a-40", feature = "deadline-ignored" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-208"
+shortcut = "The right sensor exists, so the mission is solvable whatever the packet timing"
+case = "Docking fixture with the reading of v₁ arriving after the third command is committed: a causal controller issues one command vector in both worlds, and the final position g·(2p + u₁) cannot equal 1 for both g = 1 and g = 2. All 561 grid cells are excluded"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "An alias witness whose cause is timing; the seven instants and the delivery deadline are part of the verdict (ADR-SENS-03); GATE-SENS-09, GATE-SENS-13"
+rule_ids = ["ADR-SENS-03", "GATE-SENS-09", "GATE-SENS-13"]
+defined_in = "§20.12"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20b-13:late-packet-as-on-time", target = "docking packet-deadline causality check (N20b-13)", defect = "treats late v1 reading arriving after third command commitment as available on time", expect = "admits grid cells when all 561 must be excluded; caught by late_packet_all_excluded (N20b-13)", gates = ["GATE-SENS-09", "GATE-SENS-13"], feature = "late-packet-as-on-time" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-209"
+shortcut = "A policy may be made equivariant under the whole mechanical symmetry group Γ_mech"
+case = "A quadruped symmetric fore-aft and left-right has Γ_mech = C₂ × C₂ of order four. With a forward depth camera on the sagittal plane the fore-aft reflection and the half-turn are not symmetries of the closed loop: an obstacle ahead is seen, one behind is not. Γ_obs has order two; augmentation doubles the data, it does not quadruple it"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "INV-SENS-08 and ADR-SENS-11: closed-loop consumers use Γ_obs only; FROB-REF-443; GATE-SENS-10"
+rule_ids = ["INV-SENS-08", "ADR-SENS-11", "FROB-REF-443", "GATE-SENS-10"]
+defined_in = "§20.13"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20b-02:guard-checks-mech-group", target = "closed-loop equivariance symmetry guard (N20b-02, BD-241)", defect = "checks mechanical symmetry group Gamma_mech (order 4) instead of observation group Gamma_obs (order 2)", expect = "admits fore-aft reflection and half-turn instead of refusing with FROB-REF-443; caught by N20b-02 and BD-241", gates = ["GATE-SENS-10"], feature = "guard-checks-mech-group" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-210"
+shortcut = "A sensor mounted on the plane of symmetry preserves the reflection"
+case = "A spinning lidar on the plane of symmetry: a reflection reverses the order in which beams fire, so with per-beam instants the mirrored robot would need a lidar that spins the other way; the reflection is broken at first order in the product of body rate and scan time. An IMU mounted off the plane breaks the reflection of raw observations too"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Γ_obs preserves each sensor's pattern including its timing; the report states whether the scan was treated as instantaneous"
+rule_ids = ["§20.13"]
+defined_in = "§20.13"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20b-01:no-timing-clause", target = "observation symmetry predicate for spinning lidar and off-plane IMU (N20b-01, BD-241)", defect = "drops the beam-firing timing clause from Gamma_obs reflection check", expect = "treats spinning sagittal lidar as reflection-invariant without instantaneous-scan disclosure; caught by N20b-01 and BD-241", feature = "no-timing-clause" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-211"
+shortcut = "An inconsistent loop of pairwise calibrations identifies the bad measurement"
+case = "Scalar offsets, unit weights, one edge biased by β. Three sensors with three pairwise edges: the least-squares residual is β/3 on every edge, so the loop is known to be inconsistent and the bad edge is not identified. Four sensors with six edges: β/2 on the bad edge, β/4 on the four edges sharing a node with it, zero on the opposite edge"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Fault localization needs redundancy beyond one cycle; on a tree r_⊥ is identically zero and localization is refused (FROB-REF-446); PO-SENS-08; GATE-SENS-11"
+rule_ids = ["FROB-REF-446", "PO-SENS-08", "GATE-SENS-11"]
+defined_in = "§20.14"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20b-05:localize-by-largest-raw-residual", target = "pairwise calibration fault localizer (N20b-05)", defect = "picks one edge by largest raw residual even on a single 3-cycle (all |r| = beta/3) or tree (r_perp = 0) instead of refusing with FROB-REF-446", expect = "falsely localizes an edge on an unidentifiable triangle or tree; caught by N20b-05 support-report and refusal tests", gates = ["GATE-SENS-11"], feature = "localize-by-largest-raw-residual" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-212"
+shortcut = "The consistency residual can be taken with the ordinary Euclidean projector"
+case = "Rotations in radians and translations in metres have different scales; the projector I − B·(Bᵀ·W·B)⁻¹·Bᵀ·W is orthogonal in the metric W, and the Euclidean projector gives a different and wrong decomposition whenever W is not a multiple of the identity (triangle, weights (1, 1, 4), bias β on one edge: (4β/9, 4β/9, −β/9) against Euclidean (β/3, β/3, −β/3))"
+numeric = true
+plan_case = "words"
+case_supplied_by = "N20b-05: weighted triangle"
+rule = "PO-SENS-08; the negative control of GATE-SENS-11 (anisotropic weights)"
+rule_ids = ["PO-SENS-08", "GATE-SENS-11"]
+defined_in = "§20.14"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20b-05:euclidean-projector", target = "weighted calibration consistency projector (N20b-05)", defect = "replaces W-orthogonal projector I - B*(B^T W B)^-1 B^T W with unweighted Euclidean projector", expect = "returns (beta/3, beta/3, -beta/3) instead of (4*beta/9, 4*beta/9, -beta/9) for weights (1, 1, 4); caught by euclidean_projector_mutant_fails (N20b-05)", gates = ["GATE-SENS-11"], feature = "euclidean-projector" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-213"
+shortcut = "A boundary may be tested with a non-strict comparison"
+case = "Docking at U = ¾ with the probe p = 5/8 and ε = 5/16 exactly: both worlds can report 15/16 while requiring u₁ = −¼ (g = 1) and u₁ = −¾ (g = 2). The boundary is ε < (U + ½)/4 with equality excluded; nine of the 561 grid cells lie exactly on it"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "PO-SENS-06; strict predicates in exact arithmetic (class D0); GATE-SENS-13"
+rule_ids = ["PO-SENS-06", "GATE-SENS-13"]
+defined_in = "§20.16"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20b-13:docking-nonstrict", target = "docking boundary predicate epsilon < (U + 1/2)/4 (N20b-13)", defect = "uses non-strict <= instead of strict < on the exact docking boundary", expect = "admits 353 grid cells instead of 344 (including the 9 exact boundary cells); caught by grid_counts_344_217_9 (N20b-13)", gates = ["GATE-SENS-13"], feature = "docking-nonstrict" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-214"
+shortcut = "A verdict survives a small widening of the hypothesis set"
+case = "Admit a third gain 33/32 beside {1, 2}. At U = ¾ and ε = 1/64 the reading (65/64)·p is possible for g = 1 and for g = 33/32 under every first command; both worlds receive the same remaining commands; final positions are c and 33c/32 and the smallest achievable worst error is 1/65 m at c = 64/65. Every admitted cell with positive read error reverses (327 of 344 reverse; 17 cells with ε = 0 stay admitted)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A verdict is bound to the declared support of the hidden parameters, the delivery deadline, the error units and the target tolerance; a change to any of them invalidates it; GATE-SENS-13"
+rule_ids = ["§20.16", "GATE-SENS-13"]
+defined_in = "§20.16"
+same_as = "CX-049"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20b-14:verdict-reuse-ignores-support", target = "docking verdict binding check (N20b-14)", defect = "reuses a two-gain {1, 2} verdict after widening the support to {1, 33/32, 2}", expect = "accepts stale verdict when 327 of 344 cells reverse (worst error 1/65 m at c = 64/65); caught by N20b-14 binding tests", gates = ["GATE-SENS-13"], feature = "verdict-reuse-ignores-support" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-215"
+shortcut = "A noise generator may hand out draws in call order"
+case = "Adding, removing or reordering a sensor that no controller consumes shifts the draws of every other sensor, so the first added sensor changes what the others read (sequential stream r₀, r₁, r₂ supplied by CX-371)"
+numeric = true
+plan_case = "words"
+case_supplied_by = "CX-371"
+rule = "ADR-SENS-10: noise streams keyed by world address, sensor, sample index and component; INV-SENS-06; GATE-SENS-03"
+rule_ids = ["ADR-SENS-10", "INV-SENS-06", "GATE-SENS-03"]
+defined_in = "§20.17"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-215:draw-order-noise", target = "keyed sensor noise stream generator (BD-215)", defect = "hands out RNG draws in call order instead of keying by (world, sensor, sample, component)", expect = "adding an unused sensor shifts every other sensor's draws; caught by BD-215 sensor-set invariance property", gates = ["GATE-SENS-03"], feature = "draw-order-noise" },
+]
+due = "M1"
+
+[[cx]]
 id = "CX-234"
 shortcut = "Score an estimator after fitting a scale"
 case = "An estimate of 2 m for a true motion of 1 m: a fitted factor of 1/2 gives zero residual; aligned by one translation and one yaw only, the score is 1 m"
@@ -2605,6 +3057,520 @@ label = "DESIGN"
 control_kind = "planted-input"
 plant = [
   { id = "N24c-02:cx-269", target = "frob-spec::verdict::stage_concatenation_refused", defect = "Assemble a mission verdict by concatenating two separately recorded stage episodes", expect = "Concatenated two-episode mission verdict is refused by stage_concatenation_refused" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-270"
+shortcut = "The midpoint of two feasible designs is feasible"
+case = "Feet at (+/-1 - e, +/-1) m, each capped at 0.5 N, load W at the origin; the positive-x pair carries W*(1 + e)/2. (e, W) = (0, 1.9) and (0.9, 1) each need 0.95 N and pass; the midpoint (0.45, 1.45) needs 841/800 N from a pair capped at 1 N"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Convexity is claimed only in a chart where the constraints are affine with design-independent mission vertices (equivalent to CX-010)"
+rule_ids = ["GATE-AUGUR-01", "GATE-AUGUR-02", "BET-20"]
+defined_in = "§25.4.7"
+same_as = "CX-010"
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "N25a-08:shortcut_01", target = "frob_conformance::fixtures::shortcuts::shortcut_01", defect = "Interpolate feasibility linearly to the midpoint (0.45, 1.45) of two feasible stance designs", expect = "Midpoint requires 841/800 N > 1 N from positive-x foot pair on GATE-AUGUR-01 and GATE-AUGUR-02", gates = ["GATE-AUGUR-01", "GATE-AUGUR-02"] },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-271"
+shortcut = "Variants that are pairwise compatible can share a controller"
+case = "Commands (x, y) in [0, 1]^2; three variants need x >= 2/3, y >= 2/3 and x + y <= 1. Every pair has a common command; the triple needs x + y >= 4/3 and x + y <= 1"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Minimal conflict sets, not pairs"
+rule_ids = ["GATE-AUGUR-01", "GATE-AUGUR-19"]
+defined_in = "§25.4.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "N25a-08:shortcut_02", target = "frob_conformance::fixtures::shortcuts::shortcut_02", defect = "Infer family controller existence from pairwise compatibility across the three variants", expect = "Triple requires x + y >= 4/3 > 1 despite pairwise compatibility on GATE-AUGUR-01 and GATE-AUGUR-19", gates = ["GATE-AUGUR-01", "GATE-AUGUR-19"] },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-272"
+shortcut = "A command exists for each design, so one exists for the family"
+case = "Pusher y = max(0, g*u - d), g in [1/2, 2], d in [0, 1/4], target [3/4, 5/4]: the per-build command set is all of [1/2, 2]; the shared command set is empty"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The quantifier prefix is explicit in the query and in the certificate (FROB-REF-826, FROB-REF-881)"
+rule_ids = ["GATE-AUGUR-01", "GATE-AUGUR-04", "FROB-REF-826", "FROB-REF-881", "BET-19"]
+defined_in = "§25.4.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N25a-08:shortcut_03", target = "frob_conformance::fixtures::shortcuts::shortcut_03", defect = "Intersect per-build command sets late and present forall-exists feasibility as exists-forall", expect = "Shared pusher command set is empty; refused with FROB-REF-826 / FROB-REF-881 on GATE-AUGUR-01 and GATE-AUGUR-04", gates = ["GATE-AUGUR-01", "GATE-AUGUR-04"] },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-273"
+shortcut = "A feasible allocation exists, so the body is admitted"
+case = "Stance at half-width 1/4 m: the active allocation (155, 135, 105, 5) N fits 160 N ratings; an equal-spring passive suspension produces (175, 115, 85, 25) N"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The authority that realizes the allocation, and the observations that arrive in time, are part of the certificate"
+rule_ids = ["GATE-AUGUR-01", "GATE-AUGUR-02"]
+defined_in = "§25.4.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "N25a-08:shortcut_04", target = "frob_conformance::fixtures::shortcuts::shortcut_04", defect = "Credit an actively commanded foot-force allocation (155, 135, 105, 5) N to an equal-spring passive suspension", expect = "Passive suspension loads front foot to 175 N > 160 N cap on GATE-AUGUR-01 and GATE-AUGUR-02", gates = ["GATE-AUGUR-01", "GATE-AUGUR-02"] },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-274"
+shortcut = "The support polygon contains the load and total capacity suffices"
+case = "Of 2,304 bodies in the stance grid, this screen accepts 1,596 that the exact model rejects"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Per-foot ratings and moment balance together"
+rule_ids = ["GATE-AUGUR-01", "GATE-AUGUR-02"]
+defined_in = "§25.4.7"
+same_as = ""
+label = "FACT stance-grid count 1,596 of 2,304 (N25a-08)"
+rerun = false
+rerun_receipt = ""
+control_kind = "planted-design"
+plant = [
+  { id = "N25a-08:shortcut_05", target = "frob_conformance::fixtures::shortcuts::shortcut_05", defect = "Accept stance designs using support polygon plus total capacity without per-foot moment balance", expect = "Screen falsely admits 1,596 of 2,304 stance bodies on GATE-AUGUR-01 and GATE-AUGUR-02", gates = ["GATE-AUGUR-01", "GATE-AUGUR-02"] },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-275"
+shortcut = "Sample points in a cell fail, so the cell is excluded"
+case = "Any cell that straddles a boundary: the 9 boundary cells of the 561-cell docking grid"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A certificate valid over the cell; otherwise the cell is unresolved"
+rule_ids = ["GATE-AUGUR-01"]
+defined_in = "§25.4.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "N25a-08:shortcut_06", target = "frob_conformance::fixtures::shortcuts::shortcut_06", defect = "Mark a straddling paving cell excluded solely because sample points in the cell failed", expect = "The 9 boundary cells of the 561-cell docking grid must stay unresolved without a cell-wide exclusion certificate on GATE-AUGUR-01", gates = ["GATE-AUGUR-01"] },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-276"
+shortcut = "Both stages succeed 95% of the time, so the mission succeeds 90.25%"
+case = "Twenty worlds, each stage failing in one: 18/20 if the failures differ, 19/20 if they coincide"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Joint law or additive budgets (FROB-REF-846)"
+rule_ids = ["GATE-AUGUR-01", "FROB-REF-846"]
+defined_in = "§25.4.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N25a-11:cx-276", target = "frob-mission::chance::multiply_stage_rates", defect = "Multiply marginal 19/20 stage pass rates (0.95^2 = 0.9025) instead of enforcing joint law or additive failure budgets", expect = "True mission rate is 18/20 or 19/20, never 0.9025; refused with FROB-REF-846 on GATE-AUGUR-01", gates = ["GATE-AUGUR-01"], feature = "cx-276" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-277"
+shortcut = "Each projection of a product covers its marginal outcomes, so the dominance check may enclose them separately"
+case = "Paired outcomes (0, 0) and (1, 1) project onto {0, 1} for both robots and hide the unreachable (1, 0)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Enclose the joint outcome set"
+rule_ids = ["GATE-AUGUR-01", "GATE-AUGUR-16"]
+defined_in = "§25.4.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "N25a-08:shortcut_08", target = "frob_conformance::fixtures::shortcuts::shortcut_08", defect = "Enclose marginal projections {0, 1} x {0, 1} separately instead of the joint paired set {(0,0), (1,1)}", expect = "Separate marginal enclosures fabricate unreachable outcome (1, 0) on GATE-AUGUR-01 and GATE-AUGUR-16", gates = ["GATE-AUGUR-01", "GATE-AUGUR-16"] },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-278"
+shortcut = "The per-component limits are met, so the assembly is feasible; and its converse, an additive peak rule"
+case = "Two fingers each need one powered tick and the bus powers one per tick: zero one-tick schedules, two two-tick schedules. Local motor limits are identical in both cases, and an additive peak rule prunes the feasible two-tick case"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The joint, time-dependent resource contract"
+rule_ids = ["GATE-AUGUR-01", "GATE-AUGUR-17"]
+defined_in = "§25.4.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "N25a-08:shortcut_09", target = "frob_conformance::fixtures::shortcuts::shortcut_09", defect = "Use additive peak bus rule instead of the joint time-dependent schedule contract", expect = "Additive peak rule falsely prunes the 2 feasible two-tick finger schedules on GATE-AUGUR-01 and GATE-AUGUR-17", gates = ["GATE-AUGUR-01", "GATE-AUGUR-17"] },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-279"
+shortcut = "The probe separates every admitted mechanism, so its verdict is safe"
+case = "The three-law probe scores 675 of 675 in class; a fourth mechanism shares the probe's early trace and reverses all 225 held-out decisions"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Conditional witness; direct measurement of the target is always admitted"
+rule_ids = ["GATE-AUGUR-01", "GATE-AUGUR-11"]
+defined_in = "§25.4.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = [
+  { id = "N25a-08:shortcut_10", target = "frob_conformance::fixtures::shortcuts::shortcut_10", defect = "Trust an in-class 675/675 probe verdict unconditionally when withheld fourth mechanism D reverses all 225 held-out decisions", expect = "Probe witness must remain conditional and admit direct measurement on GATE-AUGUR-01 and GATE-AUGUR-11", gates = ["GATE-AUGUR-01", "GATE-AUGUR-11"] },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-280"
+shortcut = "A root of the synthesis equations is a mechanism"
+case = "Crank-rocker 1, 4, 3 on ground 4: B = (11/5, +/-12/5) at crank angle pi lie on two assembly circuits"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Circuit and branch certificates"
+rule_ids = ["GATE-AUGUR-01", "GATE-AUGUR-17"]
+defined_in = "§25.4.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "N25a-08:shortcut_11", target = "frob_conformance::fixtures::shortcuts::shortcut_11", defect = "Accept algebraic loop-closure root B = (11/5, +/-12/5) without verifying a single continuous assembly circuit", expect = "Two roots belong to disconnected assembly circuits; rejected without circuit certificate on GATE-AUGUR-01 and GATE-AUGUR-17", gates = ["GATE-AUGUR-01", "GATE-AUGUR-17"] },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-281"
+shortcut = "A Lie-bracket direction is reachable"
+case = "xdot = u with u in [0, 1]: rank one, and negative x is unreachable from zero"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The integrated finite witness"
+rule_ids = ["GATE-AUGUR-01", "GATE-AUGUR-20"]
+defined_in = "§25.4.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N25a-08:shortcut_12", target = "frob_conformance::fixtures::shortcuts::shortcut_12", defect = "Accept local rank-1 Lie bracket direction as bidirectional reachability without a finite integrated witness under u in [0, 1]", expect = "Negative x is unreachable from 0 under u in [0, 1]; rejected on GATE-AUGUR-01 and GATE-AUGUR-20", gates = ["GATE-AUGUR-01", "GATE-AUGUR-20"] },
+]
+due = "M6"
+
+[[cx]]
+id = "CX-282"
+shortcut = "A certificate that held for the declared worlds holds when a world is added"
+case = "Docking with gains {1, 2} admits eps < (U + 1/2)/4; adding gain 33/32 at eps = 1/64 leaves no exact docking, best worst-case error 1/65 m, and 34,590 positive labels on the grid reverse"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Certificates are bound to the declared hypothesis support; revalidation polarity (FROB-REF-854)"
+rule_ids = ["FROB-REF-854", "§25.27"]
+defined_in = "§25.22"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = [
+  { id = "BD-292:cx-282", target = "frob-mission::revalidate::add_third_docking_gain", defect = "Retain prior docking certificate for gains {1, 2} after adding third gain 33/32 at eps = 1/64", expect = "Adding gain 33/32 reverses 34,590 positive labels and triggers FROB-REF-854 revalidation polarity", gates = ["GATE-AUGUR-08"] },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-283"
+shortcut = "A static rejection is a rejection"
+case = "Of 156 sill cases, 94 agree between sampled statics and a planar dynamic scorer and 62 static rejections succeed dynamically"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A static rejection is a candidate for a dynamic test, not a verdict"
+rule_ids = ["GATE-GAUNT-08"]
+defined_in = "§25.22"
+same_as = ""
+label = "FACT planning pilot PILOT-PT-16 (BD-043)"
+rerun = true
+rerun_receipt = "blake3:83860e75c9e70242d2012cc5af51898e7b6bd4ac111d8d3224aae64c1119f14c"
+control_kind = "mutation"
+plant = [
+  { id = "BD-043:cx-283", target = "BD-043's sill comparison (crates/frob-conformance/tests/pilots_rerun.rs: the 156 pairs of static verdict and dynamic outcome)", defect = "every statically rejected case's dynamic outcome replaced by fail (a static rejection taken as final)", expect = "7 pass both, 149 fail both, 156 agree, 0 static rejections succeeding dynamically; the sill row reports differs with first differing value fail both: expected 87, observed 149", gates = ["GATE-GAUNT-08"], feature = "cx-283" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-284"
+shortcut = "Compare strict predicates in unguarded single precision"
+case = "On a 65,536-row docking-boundary screen: 452 false admissions and 23,438 false exclusions on the near grid; with the guard and exact fallback, zero final errors and identical bytes on every placement"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Exact-integer kernel class and guarded single precision"
+rule_ids = ["GATE-AUGUR-15", "§25.27"]
+defined_in = "§25.22"
+same_as = ""
+label = "FACT 65,536-row docking screen (BD-355)"
+rerun = false
+rerun_receipt = ""
+control_kind = "mutation"
+plant = [
+  { id = "BD-355:cx-284", target = "frob-mission::screen::unguarded_f32_strict_predicate", defect = "Evaluate strict docking-boundary predicates in unguarded f32 without exact-integer fallback", expect = "Unguarded f32 causes 452 false admissions and 23,438 false exclusions on 65,536-row screen (GATE-AUGUR-15)", gates = ["GATE-AUGUR-15"], feature = "cx-284" },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-285"
+shortcut = "Run the speed test, then interpret it"
+case = "Pusher: composed over specialized median time 1.345 warm; a residual of 575.7 us that the solver does not touch (parsing, assembly, checking, serialization and harness, not separately timed) bounds a zero-cost solver at about 1.46 (842.8 / 575.7). The test could not have shown a large ratio"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Compute the ceiling before any speed test"
+rule_ids = ["GATE-AUGUR-14", "§25.27"]
+defined_in = "§25.22"
+same_as = ""
+label = "FACT pusher timings (BD-354)"
+rerun = false
+rerun_receipt = ""
+control_kind = "planted-input"
+plant = [
+  { id = "BD-354:cx-285", target = "frob-mission::bench::speed_test_before_ceiling", defect = "Request a mission speed benchmark without first computing the Amdahl ceiling from untimed residual", expect = "Zero-cost solver ceiling is 842.8 / 575.7 = 1.464x; speed test without ceiling refused on GATE-AUGUR-14", gates = ["GATE-AUGUR-14"] },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-286"
+shortcut = "Repeated reads of a sensor always add information"
+case = "Majority vote at 3/4 gives 27/32, 459/512, 3807/4096 for 3, 5, 7 independent reads, and stays at 3/4 when the reads share one fault bit"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Error dependence is declared (equivalent to CX-052)"
+rule_ids = ["GATE-AUGUR-33", "§25.27"]
+defined_in = "§25.22"
+same_as = "CX-052"
+label = "DESIGN"
+control_kind = "planted-world"
+plant = [
+  { id = "BD-290:cx-286", target = "frob-mission::sensor::shared_fault_bit_reads", defect = "Credit independent majority-vote gain (3807/4096) to repeated sensor reads that share one common fault bit", expect = "Shared fault bit caps majority accuracy at 3/4 on GATE-AUGUR-33", gates = ["GATE-AUGUR-33"] },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-287"
+shortcut = "A memo keyed by a semantic receipt beats a dependency graph, or may omit an input"
+case = "Four edit states: both do 3 pair evaluations and 2 reductions and match fresh replay; omitting one dependency inherits a stale promotion"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Complete memo keys; no reuse claim over a correctly keyed graph"
+rule_ids = ["GATE-AUGUR-08", "§25.27"]
+defined_in = "§25.22"
+same_as = ""
+label = "FACT four-edit-state replay (BD-292)"
+rerun = false
+rerun_receipt = ""
+control_kind = "mutation"
+plant = [
+  { id = "BD-292:cx-287", target = "frob-mission::revalidate::memo_key_omits_dep", defect = "Omit one input dependency from the revalidation memo key", expect = "Omitting a dependency inherits a stale promotion across the four edit states on GATE-AUGUR-08", gates = ["GATE-AUGUR-08"], feature = "cx-287" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-326"
+shortcut = "Fit the clock offset to the event being scored"
+case = "The prediction says the wheel crosses the sill at 4.212 s; the log shows 4.180 s. The offset that aligns them reports a crossing-time error of zero and an offset of 32 ms. The whole error has moved into the clock"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The clock is fitted to declared marks only, never to a scored event"
+rule_ids = ["§30.7 rule 2", "GATE-GROUND-02"]
+defined_in = "§30.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-389:cx-326", target = "the clock fit of frob-ground", defect = "the scored event taken as a declared mark", expect = "the crossing-time error reads zero and the offset 32 ms; the gate's clock row fails on the 32 ms disagreement with the mark-based offset", gates = ["GATE-GROUND-02"], feature = "cx-326" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-327"
+shortcut = "Cross-correlating command and response fits the clock"
+case = "A delay of 8 ms with an offset of −8 ms produces the same logs as no delay and no offset. Without a shared hardware mark only \"delay plus offset\" is identified"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Without a shared mark the quantity is reported as \"delay plus offset\" and the card's delay is not updated; structural alias 5"
+rule_ids = ["§30.7 rule 3", "structural alias 5", "FROB-REF-879", "GATE-GROUND-02", "GATE-GROUND-03"]
+defined_in = "§30.7"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N30a-13:cx-327", target = "the card writer of frob-ground", defect = "the writer accepts DelayPlusOffset and writes the cross-correlation lag into the card's delay", expect = "the 0 ms cross-correlation lag is written as the card's delay in place of the planted 8 ms, where only \"delay plus offset\" is identified and the writer must refuse with FROB-REF-879; the card-update check fails", gates = ["GATE-GROUND-02", "GATE-GROUND-03"], feature = "cx-327" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-328"
+shortcut = "A good local fit identifies its parameters"
+case = "Eight structural aliases: armature N²·J_r with link inertia (a joint moving alone shows only I_link + N²·J_r); Coulomb friction with a constant bias in one direction (τ_c·sgn(q̇) + τ_b is one number); viscous friction with back-EMF damping under voltage drive (b + k_t·k_e/R is one number); torque constant with the scale of inertia and friction; delay with clock offset; friction coefficient with the torque limit; static friction when the run never dwells at zero velocity; contact stiffness with damping from one drop height"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Identifiability is analysed before any fit; a fit on an unidentifiable combination is refused, never regularized quietly"
+rule_ids = ["§30.8", "GATE-GROUND-03"]
+defined_in = "§30.8"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-390:cx-328", target = "the fit guard of frob-ground", defect = "a ridge-regularized solver in place of the refusal", expect = "a value (the prior mean for μ) is returned for an aliased member, where none of the eight may return a value; the guard's test fails", gates = ["GATE-GROUND-03"], feature = "cx-328" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-329"
+shortcut = "Friction can be identified from any traction run"
+case = "Drawbar force F = min(k_t·I/r, μ·N) with k_t = 0.2 N·m/A and r = 0.06 m. At 1 A and 2 A under 30 N and 40 N the force is 3.33 N and 6.67 N for μ = 0.4 and for μ = 0.8. At 3 A under 10 N it is 4 N and 8 N"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The traction-limited regime must be excited as well as the torque-limited one"
+rule_ids = ["§30.8", "GATE-GROUND-03"]
+defined_in = "§30.8"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N30a-15:cx-329", target = "the identifiability analysis and the fit guard", defect = "a traction data set holding only the 1 A and 2 A runs, offered for a fit of μ, with the zero-sensitivity check removed", expect = "a value of μ is reported although its sensitivity is exactly zero (3.33 N and 6.67 N for μ = 0.4 and for μ = 0.8), where the analysis must report zero sensitivity and request the run at 3 A under 10 N", gates = ["GATE-GROUND-03"], fixture = "cx-329", removed_check = "zero-sensitivity check removed in identifiability analysis and fit guard" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-330"
+shortcut = "Pool calibration data across regimes to get more points"
+case = "Pooled conformal calibration at a 90% target covers 20 of 20 episodes in one regime and 16 of 20 in a shifted one: 36 of 40, nominal overall and 80% where it matters"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The cell is the bucket; two cells are never pooled"
+rule_ids = ["§30.12", "GATE-GROUND-06"]
+defined_in = "§30.12"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-393:cx-330", target = "frob-ground::band::bucket_key", defect = "bucket keyed by design only, so two surfaces share one calibration set", expect = "a band is issued for the pooled set; held-out coverage is 16 of 20 in the shifted regime; the gate fails", gates = ["GATE-GROUND-06"], feature = "cx-330" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-331"
+shortcut = "Score a fit on its own calibration data"
+case = "A fit class without the truth's Stribeck term passes on its calibration data and is rejected on sealed data"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Predictions are frozen and scored on sealed trials"
+rule_ids = ["§30.11", "GATE-GROUND-04", "GATE-GROUND-05"]
+defined_in = "§30.21"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N30b-06:cx-331", target = "ground.score", defect = "scoring reads the calibration split instead of the sealed trials", expect = "the omitted-law candidate (no Stribeck term) passes and is admitted, where it is rejected on sealed data", gates = ["GATE-GROUND-04", "GATE-GROUND-05"], feature = "cx-331" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-332"
+shortcut = "Matching the observed speed validates the model"
+case = "Speed matched by a compensating error in k_t and friction. The energy cross-check marks the fit wrong-reason"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The energy ledger is evaluated on the real log, and a fit whose electrical-to-mechanical residual exceeds the instrument bound cannot be admitted"
+rule_ids = ["§30.9", "GATE-GROUND-04"]
+defined_in = "§30.21"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N30a-24:cx-332", target = "the admission of an identified card", defect = "admission without the energy cross-check", expect = "the compensated fit (speed matched by compensating errors in k_t and friction) is admitted, where the energy cross-check marks it wrong-reason", gates = ["GATE-GROUND-04"], feature = "cx-332" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-333"
+shortcut = "Twenty clean real trials support \"under 5%\""
+case = "Zero failures in 20 trials give a one-sided 95% upper bound of 1 − 0.05^(1/20) = 13.9% (9.5% at 30; 4.95% at 59)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The reachability pre-analysis runs at registration"
+rule_ids = ["§30.11", "GATE-GROUND-05"]
+defined_in = "§30.21"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N30a-33:cx-333", target = "the prediction registrar", defect = "a prediction registering \"failure rate under 5%\" at n = 20, offered to a registrar with the reachability pre-analysis removed", expect = "the claim is accepted at registration, although zero failures in 20 trials bound the rate only at 13.9%", gates = ["GATE-GROUND-05"], fixture = "cx-333", removed_check = "reachability pre-analysis removed in prediction registrar" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-334"
+shortcut = "Recovering planted parameters from a simulator is a Reality result"
+case = "The truth simulator is the referee with planted parameters; everything it emits has origin synthetic and the claim stays no-claim"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Data of origin synthetic never yields a status other than synthetic"
+rule_ids = ["INV-GROUND-06", "GATE-GROUND-01"]
+defined_in = "§30.21"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "BD-139:cx-334", target = "the Reality line of GATE-GROUND-01 (rows 26 to 30 of BD-139's battery)", defect = "synthetic data promoted: a synthetic manifest edited to real with the old and with a recomputed id, a rehearsal result with synthetic stripped, a band record on a synthetic dataset, a stand-in offered as the first real cell", expect = "with synthetic made non-sticky (BD-139's mutation synthetic-not-sticky) row 28 passes as calibrated and the gate fails; with the check in place the five rows end in 873, 814, 819, 814 and 814", gates = ["GATE-GROUND-01"], fixture = "cx-334", removed_check = "synthetic origin stickiness removed (BD-139 mutation synthetic-not-sticky)" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-335"
+shortcut = "Agreement between tiers shows the model is right"
+case = "Every tier consumes the same actuator card, so Fidelity and Parity results say nothing about whether the card describes a real motor"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The report line that prints the share of generic and assumed card fields; Fidelity and Parity are never cited as Reality"
+rule_ids = ["§30.2", "FROB-REF-819", "GATE-GROUND-01"]
+defined_in = "§30.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "BD-139:cx-335", target = "the Reality citation check of GATE-GROUND-01 (rows 31 to 35 of BD-139's battery)", defect = "another claim offered as Reality: agreement with a pinned oracle, with a published real-robot figure, between tiers; recovery of planted parameters; a paired verdict or a throughput figure", expect = "with the Reality-citation check removed the tier-agreement result (row 33) is accepted as a Reality citation and the gate fails; with the check in place the five rows are refused with FROB-REF-819", gates = ["GATE-GROUND-01"], fixture = "cx-335", removed_check = "Reality-citation check removed in GATE-GROUND-01" },
 ]
 due = "M1"
 
@@ -5574,3 +6540,864 @@ plant = [
 ]
 due = "M1"
 slug = "ARENA-E2"
+
+[[cx]]
+id = "CX-530"
+shortcut = "Sort worlds into row classes once, at reset"
+case = "A trotting quadruped with four samples per foot has 8 active contacts in diagonal support and 16 in double support. With C = 24 the class bounds are 6, 12 and 24: the world crosses a class boundary twice per stride. A reset-time sort either leaves the loop bound below the active count (dropped contacts, forbidden) or parks the world in the largest class (nothing saved)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Per-step queue assignment"
+rule_ids = ["GATE-KIN-08"]
+defined_in = "§16.19"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N16c-13:kin-k1", target = "frob-dyn::queue::reset_only_row_class_sort", defect = "Assign worlds to row-count solve classes once at reset instead of per step", expect = "Quadruped crossing 8 <-> 16 active contacts violates class loop bound or wastes capacity on GATE-KIN-08", gates = ["GATE-KIN-08"], feature = "kin-k1" },
+]
+due = "M2"
+slug = "kin-k1"
+
+[[cx]]
+id = "CX-531"
+shortcut = "A lane group goes idle once most of its worlds have converged"
+case = "With a live fraction l = 1/4 and independent liveness across 32 lanes a group is busy with probability 1 - (3/4)^32 = 1 - 1.0e-4: every group stays busy while three quarters of its lanes wait. After regrouping, 8,192 worlds fill 64 groups, not 256"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Regrouping of live worlds every second Newton iteration"
+rule_ids = ["GATE-KIN-08"]
+defined_in = "§16.19"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N16c-13:kin-k2", target = "frob-dyn::queue::no_live_world_regroup", defect = "Skip live-world compaction/regrouping across 32-lane groups after convergence", expect = "Without regrouping 256 groups remain busy at P = 1 - (3/4)^32 instead of compacting to 64 groups on GATE-KIN-08", gates = ["GATE-KIN-08"], feature = "kin-k2" },
+]
+due = "M2"
+slug = "kin-k2"
+
+[[cx]]
+id = "CX-532"
+shortcut = "A reduction tree may be sized by the class loop bound"
+case = "A kernel that sizes its tree by the class bound instead of anchoring it changes a digest when a world changes class (the CX-146 arithmetic)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "INV-KIN-04 applied to work classes; anchored trees"
+rule_ids = ["INV-KIN-04", "GATE-KIN-08"]
+defined_in = "§16.19"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N16c-13:kin-k3", target = "frob-dyn::queue::class_bound_sized_tree", defect = "Size reduction tree by active work-class loop bound instead of fixed anchored power-of-two tree", expect = "Bitwise digest drifts when a world changes class, violating INV-KIN-04 on GATE-KIN-08", gates = ["GATE-KIN-08"], feature = "kin-k3" },
+]
+due = "M2"
+slug = "kin-k3"
+
+[[cx]]
+id = "CX-533"
+shortcut = "Two robots cannot touch within a tile if their closing speed is zero"
+case = "Two robots at rest, 0.10 m between bounding spheres, each able to accelerate at 5 m/s^2: the gap closes when 2*(1/2*5*t^2) = 0.10 m, at t = sqrt(0.02) = 0.141 s. A velocity-only bound certifies any tile length and the robots collide inside a tile, unseen"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The separation bound gamma(t) = d - r_a - r_b - (v_a + v_b)*t - 1/2*(a_a + a_b)*t^2 with its acceleration term"
+rule_ids = ["GATE-KIN-09"]
+defined_in = "§16.20"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N16c-19:kin-k4", target = "frob-dyn::tiles::velocity_only_separation_bound", defect = "Omit the -1/2*(a_a + a_b)*t^2 acceleration term from the inter-robot tile separation bound", expect = "Zero-velocity robots 0.10 m apart accelerating at 5 m/s^2 collide at t = 0.141 s inside an over-certified tile on GATE-KIN-09", gates = ["GATE-KIN-09"], feature = "kin-k4" },
+]
+due = "M8"
+slug = "kin-k4"
+
+[[cx]]
+id = "CX-534"
+shortcut = "Per-world time tiles between interactions are a general ten-fold lever"
+case = "With a fraction p of step time inside tiles of L steps and overhead o the bound is 1/(1 - p + p/L + o): ten needs p >= 0.924 at L = 64 and o = 0.01, and is out of reach for any p once L <= 10 (9.1 at p = 1). Policy and sensor frames bound a tile to 5 to 20 steps"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The rejection of adaptive tiles as a general mechanism; the control tick as a tile fence"
+rule_ids = ["D-10", "KILL-INTERACT"]
+defined_in = "§16.20"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N16c-18:kin-k5", target = "frob-dyn::tiles::claim_10x_at_l_le_10", defect = "Claim a ten-fold throughput lever from adaptive time tiles at tile length L <= 10", expect = "Ceiling 1/(1 - p + p/L + o) <= 9.1 at L = 10, o = 0.01 refuses a 10x claim under D-10 and KILL-INTERACT", gates = ["KILL-INTERACT"] },
+]
+due = "M2"
+slug = "kin-k5"
+
+[[cx]]
+id = "CX-535"
+shortcut = "Decoupled stepping of separated robots is a throughput lever"
+case = "Against a comparator that factors island by island the saving is the cross-island broad phase alone; collision is about 4% of an incumbent's humanoid step, so the ratio is below 1.05. Against a dense coupled factor: (1 - phi) + phi*N^2 against 1 + o gives 2.45 at N = 4 and 7.16 at N = 8 for phi = 0.1, o = 0.02, the weakest comparator"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The ceiling-first rule; the mechanism is claimed for admission only"
+rule_ids = ["D-10", "KILL-INTERACT"]
+defined_in = "§16.20"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N16c-18:kin-k6", target = "frob-dyn::tiles::claim_decoupled_vs_dense", defect = "Quote decoupled stepping throughput against a dense coupled factor instead of island-by-island factoring", expect = "Island-by-island saving is < 1.05x (4% collision share); dense comparator claim refused under D-10 and KILL-INTERACT", gates = ["KILL-INTERACT"] },
+]
+due = "M2"
+slug = "kin-k6"
+
+[[cx]]
+id = "CX-536"
+shortcut = "A zero gradient means a stationary point"
+case = "A 1 kg block on a floor with mu = 0.5, pushed with u for one step of 0.01 s; breakaway at mu*m*g = 4.905 N. At u = 4 N, v+ = 0 and dv+/du = 0, although raising u past 4.905 N makes progress; at u = 6 N, v+ = 0.01095 m/s and dv+/du = 0.01 s/kg. Under a regularized law with a stiction speed of 1 mm/s the stick derivative is 0.01/(1 + 49.05) = 2.0e-4 s/kg, set by a numerical parameter"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A fixed-mode gradient in stick is reported as uninformative; the consumer takes a derivative-free step"
+rule_ids = ["GATE-KIN-10"]
+defined_in = "§16.21"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N16c-25:kin-k7", target = "frob-dyn::adjoint::zero_stick_gradient_as_stationary", defect = "Report zero fixed-mode stick gradient at u = 4 N (< 4.905 N) as stationary without fixed-mode label", expect = "Consumer must receive fixed-mode uninformative label on GATE-KIN-10", gates = ["GATE-KIN-10"], feature = "kin-k7" },
+]
+due = "M6"
+slug = "kin-k7"
+
+[[cx]]
+id = "CX-537"
+shortcut = "The derivative of the step at a contact boundary is one number"
+case = "Phi(v; z) = 1/2*m*(v - z)^2 + 1/2*g_c*v^2 with m = 2, g_c = 6: dv+/dz = 1/4 with the contact closed and 1 with it open; at the boundary the one-sided values are 1 and 1/4"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The label one-sided; both values on request"
+rule_ids = ["GATE-KIN-10"]
+defined_in = "§16.21"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N16c-25:kin-k8", target = "frob-dyn::adjoint::drop_one_sided_label", defect = "Return a single smooth derivative at a contact-activation boundary and drop the one-sided label", expect = "Boundary has distinct directional derivatives 1 and 1/4; dropping one-sided label fails GATE-KIN-10", gates = ["GATE-KIN-10"], feature = "kin-k8" },
+]
+due = "M6"
+slug = "kin-k8"
+
+[[cx]]
+id = "CX-538"
+shortcut = "Either root of the loop equation will do"
+case = "Parallelogram a = c = 1, b = d = 2 at theta = 90 deg: the open branch gives phi = 90 deg; the crossed branch gives phi = -143.13 deg with the coupler end at (1.2, -0.6). A solver that returns the crossed root for a knee assembled open has folded the leg the other way"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The branch recorded from the reference pose; refusal when the branches cannot be told apart"
+rule_ids = ["GATE-KIN-11"]
+defined_in = "§16.22"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N16c-30:kin-k9", target = "frob-dyn::loop_elim::arbitrary_branch_root", defect = "Return either branch root of the four-bar loop closure without checking the recorded reference branch", expect = "Crossed branch yields phi = -143.13 deg and coupler end (1.2, -0.6) instead of open branch phi = 90 deg on GATE-KIN-11", gates = ["GATE-KIN-11"], feature = "kin-k9" },
+]
+due = "M2"
+slug = "kin-k9"
+
+[[cx]]
+id = "CX-539"
+shortcut = "A closed-form closure is valid over the whole joint range"
+case = "The same parallelogram at theta = 0: all four links are collinear, the argument of the arccosine reaches +1, the branches meet and n(theta) is unbounded"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Refusal of elimination where the sine of the transmission angle falls below 0.17 anywhere in the declared range"
+rule_ids = ["GATE-KIN-11"]
+defined_in = "§16.22"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N16c-30:kin-k10", target = "frob-dyn::loop_elim::omit_transmission_angle_refusal", defect = "Remove the sin(transmission_angle) < 0.17 refusal guard from closed-form loop elimination", expect = "Collinear singularity at theta = 0 is admitted instead of refused on GATE-KIN-11", gates = ["GATE-KIN-11"], feature = "kin-k10" },
+]
+due = "M2"
+slug = "kin-k10"
+
+[[cx]]
+id = "CX-540"
+shortcut = "A leaves-first factor has no fill for any contact row"
+case = "A one-coordinate base with two one-coordinate limbs (n = 3). Rows on single limbs give H an arrow pattern with a zero at the (limb 1, limb 2) entry; one row touching both limbs fills that entry, and a factor that skips it is wrong"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Routing a self-contact step to the dense path under a flag"
+rule_ids = ["GATE-KIN-12"]
+defined_in = "§16.23"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N16c-37:kin-k11", target = "frob-dyn::sparse::skip_self_contact_fill", defect = "Keep leaves-first sparse factor on a cross-limb self-contact step, skipping the (limb 1, limb 2) fill entry", expect = "Skipping cross-limb fill corrupts factorisation on GATE-KIN-12 instead of routing to the dense path", gates = ["GATE-KIN-12"], feature = "kin-k11" },
+]
+due = "M2"
+slug = "kin-k11"
+
+[[cx]]
+id = "CX-541"
+shortcut = "Tree sparsity helps every mechanism"
+case = "A single chain (d_k = k) has ratio exactly 1 in every operation count: (n^3 - n)/6 both ways. There is nothing to exploit, and the route reports that instead of running"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The chain report; no gain is claimed without the ledger"
+rule_ids = ["GATE-KIN-12"]
+defined_in = "§16.23"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N16c-35:kin-k12", target = "frob-dyn::sparse::claim_chain_sparsity_gain", defect = "Claim an ancestor-sparse operation-count gain for a single unbranched serial chain (d_k = k)", expect = "Operation ratio is identically 1 ((n^3 - n)/6 both ways); spurious gain claim rejected on GATE-KIN-12", gates = ["GATE-KIN-12"] },
+]
+due = "M2"
+slug = "kin-k12"
+
+[[cx]]
+id = "CX-542"
+shortcut = "A loop that is stable for the exact held-input plant is stable on the tier"
+case = "A slider with u = -(3/2)*(x + w) held over a 10 ms period: the exact one-tick map has spectral radius 1/2 and passes 64 of 64 cases; one semi-implicit step per tick has radius (1 + sqrt(3))/2 = 1.366 and passes 1 of 64 (the origin)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Analysis A-22 evaluated with the tier's own integrator at the task's decimation"
+rule_ids = ["GATE-KIN-13"]
+defined_in = "§16.24"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N16c-41:kin-k13", target = "frob-dyn::held_cmd::exact_plant_a22_only", defect = "Evaluate Analysis A-22 using the exact held-input plant instead of the tier's semi-implicit integrator at the task decimation", expect = "Exact map radius 1/2 masks semi-implicit radius (1 + sqrt(3))/2 = 1.366 passing only 1/64 on GATE-KIN-13", gates = ["GATE-KIN-13"], feature = "kin-k13" },
+]
+due = "M2"
+slug = "kin-k13"
+
+[[cx]]
+id = "CX-543"
+shortcut = "An asymptotically stable loop meets its deadline"
+case = "The same loop under two semi-implicit steps of h/2: radius (5 + sqrt(57))/16 = 0.784, yet 49 of 64 cases miss max(abs(x), abs(w)) <= 1/32 mm at tick 16"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Requirements with deadlines are compared by verdicts, case by case, not by a stability label"
+rule_ids = ["GATE-KIN-13"]
+defined_in = "§16.24"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N16c-44:kin-k14", target = "frob-dyn::held_cmd::stability_label_for_deadline", defect = "Offer asymptotic stability label (spectral radius 0.784 < 1) as passing a tick-16 deadline requirement", expect = "49 of 64 cases miss the 1/32 mm tick-16 deadline despite rho = 0.784, rejected on GATE-KIN-13", gates = ["GATE-KIN-13"] },
+]
+due = "M2"
+slug = "kin-k14"
+
+[[cx]]
+id = "CX-544"
+shortcut = "Halving the control period together with the step is a refinement study"
+case = "Such a study compares two controllers: the controller's period is a physical parameter. With the clocks held fixed and h halved the fixture moves from 1 of 64 to 15 of 64; with the control period halved as well the loop itself has changed"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Refusal 'refinement study that changes a clock'"
+rule_ids = ["GATE-KIN-13"]
+defined_in = "§16.24"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N16c-43:kin-k15", target = "frob-dyn::held_cmd::halve_control_clock_in_refinement", defect = "Submit a step-halving refinement study that simultaneously halves the control clock period", expect = "Refinement check refuses with 'refinement study that changes a clock' on GATE-KIN-13", gates = ["GATE-KIN-13"] },
+]
+due = "M2"
+slug = "kin-k15"
+
+[[cx]]
+id = "CX-545"
+shortcut = "A simulation relation transports a chance claim"
+case = "One action, two outcomes; source succeeds with probability 0.99 and target with 0.01. The relation holds; at least 0.95 is true of the source and false of the target; every coupling disagrees on at least 0.98 of its mass"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A chance or expectation claim crosses only with a coupling budget: P_target >= P_source - sum eps_t"
+rule_ids = ["§25.29"]
+defined_in = "§25.29"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N25e-01:cx-545", target = "frob-mission::chance::transport_without_coupling_budget", defect = "Transport a >= 0.95 chance claim from source (0.99) to target (0.01) over a qualitative simulation relation without a 0.98 coupling budget", expect = "Total variation distance 49/50 = 0.98 refutes unbudgeted chance transport under §25.29" },
+]
+due = "M4"
+slug = "augur-cx-late-01"
+
+[[cx]]
+id = "CX-546"
+shortcut = "Fill every parameter value above the first success"
+case = "Sill fixture, 75 mm wheel, sharp lip, payload 40 mm back: success, timeout, success at mu = 0.500, 0.525, 0.550; at half the physics step: timeout, timeout, success; stiffer contact: all succeed"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "No monotone fill without a proof of monotonicity; non-monotone outcomes are model-conditional"
+rule_ids = ["§25.30"]
+defined_in = "§25.30"
+same_as = ""
+label = "FACT sill fixture outcomes at mu = 0.500, 0.525, 0.550 (N25e-07)"
+rerun = false
+rerun_receipt = ""
+control_kind = "mutation"
+plant = [
+  { id = "N25e-07:cx-546", target = "frob-mission::paving::monotone_fill_above_first_success", defect = "Fill parameter region above first success mu = 0.500 as passing without a monotonicity proof", expect = "Non-monotone timeout at mu = 0.525 breaks monotone fill under §25.30", feature = "cx-546" },
+]
+due = "M3"
+slug = "augur-cx-late-02"
+
+[[cx]]
+id = "CX-547"
+shortcut = "Every term of a sum is at most 1, so the sum is"
+case = "Two terms 0.6 and 0.6: each passes and the sum is 1.2. With 0.9 and 0.15 (sum 1.05) equal weights give 0.54 and do not exclude; weights (6/7, 1/7) give 1.05^7 = 1.407 and do"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The term-wise screen is not a decision; relaxations only exclude"
+rule_ids = ["§25.31"]
+defined_in = "§25.31"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N25e-11:cx-547", target = "frob-mission::monomial::termwise_screen_as_decision", defect = "Accept a posynomial constraint when every term is <= 1 instead of treating term-wise screen as exclusion-only", expect = "0.6 + 0.6 = 1.2 > 1 and weighted monomial (21/20)^7 > 1 catch term-wise admission under §25.31", feature = "cx-547" },
+]
+due = "M3"
+slug = "augur-cx-late-03"
+
+[[cx]]
+id = "CX-548"
+shortcut = "Boxes will find a contradiction between two sizing relations"
+case = "Leg holding 117.72 N and moving at 1.5 m/s with a 2 N*m, 80 rad/s motor: each constraint alone is satisfiable over l in [0.1, 0.4] m, N in [5, 50]; together they need l/N <= 0.01699 and l/N >= 0.01875. The multipliers (1, 1) give 8829/8000 > 1"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Monomial screen in exponent coordinates with an integer certificate"
+rule_ids = ["§25.32"]
+defined_in = "§25.32"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N25e-10:cx-548", target = "frob-mission::monomial::box_screen_replaces_monomial", defect = "Substitute per-variable interval box screen in place of exponent-coordinate monomial elimination", expect = "Box screen leaves coupled l/N contradiction unresolved while integer certificate (1, 1) proves 8829/8000 > 1 under §25.32", feature = "cx-548" },
+]
+due = "M3"
+slug = "augur-cx-late-04"
+
+[[cx]]
+id = "CX-549"
+shortcut = "A relaxation that omits a resource still bounds every controller"
+case = "Carrier of 10 kg, 300 J, h = 2 m, arrival at up to 1.5 m/s: the complete bound allows 16.22 kg (U_bar = 0.622); without approach energy 15.29 kg (0.529), which stops the design against a competitor at 0.60, falsely: 6 kg is feasible (313.92 J <= 318 J)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The dominance stop needs a relaxation that encloses every declared state and energy source (FROB-REF-551)"
+rule_ids = ["FROB-REF-551", "§25.33"]
+defined_in = "§25.33"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N25e-13:cx-549", target = "frob-mission::energy::relaxation_omits_approach_energy", defect = "Omit approach kinetic energy from the dominance-stop energy relaxation", expect = "Omitting approach energy falsely prunes feasible 6 kg carrier (313.92 J <= 318 J) and trips FROB-REF-551 under §25.33", feature = "cx-549" },
+]
+due = "M4"
+slug = "augur-cx-late-05"
+
+[[cx]]
+id = "CX-550"
+shortcut = "Minimum energy is convex in torque and gear ratio"
+case = "g(tau, N) = tau^2/N^2: g(0, 1) = 0, g(2, 3) = 4/9, midpoint g(1, 2) = 1/4 > 2/9"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Gear ratios are enumerated; a certificate excludes a motion, not a design (rear-drive cart: 4 m/s^2 infeasible for every battery placement, feasible with all wheels driven)"
+rule_ids = ["§25.34"]
+defined_in = "§25.34"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N25e-18:cx-550", target = "frob-mission::energy::treat_min_energy_convex_in_tau_n", defect = "Treat minimum energy g(tau, N) = tau^2/N^2 as jointly convex in torque and gear ratio", expect = "Midpoint g(1, 2) = 1/4 > 2/9 = (g(0, 1) + g(2, 3))/2 disproves convexity under §25.34", feature = "cx-550" },
+]
+due = "M4"
+slug = "augur-cx-late-06"
+
+[[cx]]
+id = "CX-551"
+shortcut = "A bounded split set can decide any constraint"
+case = "g = sum_{i=1..20} x_i - 10 <= 0 on [0, 1]^20: with any six parameters split the weak width is 14 against a split width of 6; no cell can be decided although half the volume is feasible"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Weak-variable enclosure is for weak dependence; stop when the split width falls below the weak width"
+rule_ids = ["§25.35"]
+defined_in = "§25.35"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N25e-24:cx-551", target = "frob-mission::paving::continue_split_below_weak_width", defect = "Continue branching a 6-variable split set when weak width 14 exceeds split width 6", expect = "Zero cells decided despite 50% feasible volume; width guard required under §25.35", feature = "cx-551" },
+]
+due = "M4"
+slug = "augur-cx-late-07"
+
+[[cx]]
+id = "CX-552"
+shortcut = "One feasible command per load vertex certifies the controller"
+case = "Stance family: the four vertex allocations at b = 3/14 m are not values of one affine law ((160, 240, 240, 160) N against (240, 160, 160, 240) N); an affine law needs b = 1/2 m; a constant command works for no b"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The controller class is part of a family answer; the certificate carries the law"
+rule_ids = ["§25.36"]
+defined_in = "§25.36"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N25e-28:cx-552", target = "frob-mission::law_class::vertex_commands_without_affine_law", defect = "Accept per-vertex feasible stance commands at b = 3/14 m as certifying an affine feedback law", expect = "Four vertex allocations cannot be realized by any single affine law at b = 3/14 m under §25.36", feature = "cx-552" },
+]
+due = "M1"
+slug = "augur-cx-late-08"
+
+[[cx]]
+id = "CX-553"
+shortcut = "Pairwise independent reads are independent"
+case = "Seven reads at accuracy 3/4 with K wrong reads distributed (43, 3, 9, 9)/64 on K = 1, 2, 3, 4: every pair has the independent table, and the best success is 55/64, not 3807/4096"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A sensor budget states the joint error law; redundancy is not credited under pairwise"
+rule_ids = ["§25.37"]
+defined_in = "§25.37"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-world"
+plant = [
+  { id = "N25e-34:cx-553", target = "frob-mission::error_law::pairwise_seven_read_43_3_9_9", defect = "Credit full independent 7-read majority accuracy 3807/4096 under a pairwise-independent sensor law", expect = "Pairwise distribution (43, 3, 9, 9)/64 achieves at most 55/64 < 3807/4096 under §25.37" },
+]
+due = "M3"
+slug = "augur-cx-late-09"
+
+[[cx]]
+id = "CX-554"
+shortcut = "A label count is enough; and independent extremes make a counterexample"
+case = "Three labels need 2 bits on a clean channel, 3 under one erasure, 5 under one flip (four bits give a distance sum of at most 8 < 9). Pad margin under the delayed law: 4.72 N with q and tau shared, -0.078 N from independent extremes, which is no trial"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A label is a message over a declared channel; shared nuisance parameters stay shared"
+rule_ids = ["§25.38"]
+defined_in = "§25.38"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N25e-37:cx-554", target = "frob-mission::channel::channel_blind_label_and_unshared_nuisance", defect = "Count labels without channel distance budget and split shared nuisance parameters (q, tau) into independent extremes", expect = "4-bit distance sum <= 8 < 9 fails 1-flip code and unshared extremes fabricate -0.078 N vs true +4.72 N margin under §25.38", feature = "cx-554" },
+]
+due = "M4"
+slug = "augur-cx-late-10"
+
+[[cx]]
+id = "CX-555"
+shortcut = "A small increment is a fixed point; a weight sweep finds every nondominated build"
+case = "Pack F(m) = 1 + 0.99*m: after 527 iterations 99.5 kg with a 5 g step, and F(99.5) = 99.505 > 99.5; the least feasible mass is 100 kg. Builds (0, 6), (4, 4), (6, 0): (4, 4) minimizes no weighted sum, yet a facility budget of four selects it"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Sizing on a witness F(U) <= U; Pareto claims on dispositions"
+rule_ids = ["§25.39"]
+defined_in = "§25.39"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N25e-42:cx-555", target = "frob-mission::sizing::small_step_stop_and_weight_sweep_pareto", defect = "Stop pack sizing when increment falls to 5 g (99.5 kg < 100 kg) and assume linear weight sweeps recover non-convex Pareto build (4, 4)", expect = "F(99.5) = 99.505 > 99.5 fails witness check and (4, 4) lies above chord of (0, 6)-(6, 0) under §25.39", feature = "cx-555" },
+]
+due = "M4"
+slug = "augur-cx-late-11"
+
+[[cx]]
+id = "CX-556"
+slug = "CX-G-01"
+shortcut = "A synchronized clock separates exposure delay from mount position"
+case = "A range sensor approaching a wall at +2 m/s reads L − v·(t + δ) − b. A delay of 20 ms with no offset and an offset of 40 mm with no delay give the same 101 samples of a one-second pass at 100 Hz. Reversed at −2 m/s they differ by 80 mm; at +1 m/s by 20 mm"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The ninth structural alias: only v·δ + b is identified at one axial velocity"
+rule_ids = ["§30.24", "structural alias 9", "GATE-GROUND-11"]
+defined_in = "§30.24"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N30b-29:cx-556", target = "the alias-9 fit", defect = "a fit that splits v·δ + b by a prior", expect = "a delay is reported from one pass; the unchanged-address assertion and the refusal test fail", gates = ["GATE-GROUND-11"], feature = "cx-556" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-557"
+slug = "CX-G-02"
+shortcut = "Twenty episodes are twenty draws"
+case = "Twenty episodes on one machine are one cluster. For a new unit of the same design the draws are units, and a 90% band across units needs at least 9 calibrated units"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The exchangeable unit is the robot"
+rule_ids = ["§30.12", "GATE-GROUND-06"]
+defined_in = "§30.12"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N30a-37:cx-557", target = "the band authorization for a new unit", defect = "episodes counted as draws for a new unit", expect = "a band is issued for a new unit from one machine's twenty episodes, where at least 9 calibrated units are needed", gates = ["GATE-GROUND-06"], feature = "cx-557" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-558"
+slug = "CX-G-03"
+shortcut = "A scale estimate far from one is shrinkage"
+case = "A similarity fit returning a scale near 25.4 or 0.001 is a unit error"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The unit-suspicion diagnostic"
+rule_ids = ["§30.14", "FROB-REF-812", "GATE-GROUND-08"]
+defined_in = "§30.14"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N30a-45:cx-558", target = "the as-built similarity registration", defect = "a scale near 25.4 accepted as shrinkage and applied silently", expect = "no unit suspicion is raised for a scale of 25.4", gates = ["GATE-GROUND-08"], feature = "cx-558" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-559"
+slug = "CX-G-04"
+shortcut = "The registration residual is the transform's uncertainty"
+case = "The residual is a fit diagnostic. A residual at or above the deviation under review means the signal is below the noise and no deviation is reported"
+numeric = false
+plan_case = "words"
+case_supplied_by = ""
+rule = "The noise screen and the calibrated pose covariance"
+rule_ids = ["§30.14", "GATE-GROUND-08"]
+defined_in = "§30.14"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N30a-45:cx-559", target = "the as-built registration report", defect = "the residual RMS reported as the transform's uncertainty", expect = "a deviation smaller than the registration residual is reported, where the noise screen reports none", gates = ["GATE-GROUND-08"], feature = "cx-559" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-560"
+slug = "CX-G-05"
+shortcut = "A log of completed trials is a log of trials"
+case = "A log holding only the trials that completed calibrates a band on survivors"
+numeric = false
+plan_case = "words"
+case_supplied_by = ""
+rule = "attempts = \"all\", checked against the trial counter"
+rule_ids = ["§30.5", "GATE-GROUND-01"]
+defined_in = "§30.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-387:cx-560", target = "ground.ingest", defect = "the check of attempts = \"all\" against the trial counter removed", expect = "a log holding only the completed trials is admitted and a band is calibrated on survivors", gates = ["GATE-GROUND-01"], feature = "cx-560" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-561"
+slug = "CX-G-06"
+shortcut = "Split rows at random"
+case = "Rows inside one episode are dependent; a random split leaks the validation set into the fit"
+numeric = false
+plan_case = "words"
+case_supplied_by = ""
+rule = "Splits follow hardware, condition or day"
+rule_ids = ["§30.5", "GATE-GROUND-05"]
+defined_in = "§30.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-387:cx-561", target = "the manifest validator of ground.ingest", defect = "the validator accepts by = \"rows\"", expect = "a random split of rows is admitted; split_by_rows_refused fails", gates = ["GATE-GROUND-05"], feature = "cx-561" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-562"
+slug = "CX-G-07"
+shortcut = "Regularize an unidentifiable fit"
+case = "A regularized fit returns the prior and labels it a measurement"
+numeric = false
+plan_case = "words"
+case_supplied_by = ""
+rule = "Refuse, never regularize quietly"
+rule_ids = ["§30.3", "ADR-GROUND-04", "GATE-GROUND-03"]
+defined_in = "§30.3 (ADR-GROUND-04)"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-391:cx-562", target = "the identification fit", defect = "a regularized fit that returns a value for an aliased member", expect = "the prior is returned and labelled a measurement", gates = ["GATE-GROUND-03"], feature = "cx-562" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-563"
+slug = "CX-G-08"
+shortcut = "Fit contact before the actuator"
+case = "A contact parameter fitted before the actuator is right absorbs the actuator's error and predicts the wrong thing on the next surface. In a planar threshold pilot, changing one winding feed-forward term from R·i_ref to R·i changed 24 of 156 outcome labels"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The fixed identification order: clocks, actuators, contact and surface, inertia and geometry, sensors"
+rule_ids = ["§30.9", "PILOT-PT-17", "GATE-GROUND-04"]
+defined_in = "§30.9"
+same_as = ""
+label = "FACT planning pilot PILOT-PT-17 (N38a-11)"
+rerun = false
+rerun_receipt = ""
+control_kind = "mutation"
+plant = [
+  { id = "N30a-25:cx-563", target = "the fixed identification order", defect = "the contact fit run before the actuator stage is admitted, with a deliberately wrong actuator card and no stage gate", expect = "the contact parameter absorbs the actuator's error, is admitted, and predicts the wrong outcome on the next surface", gates = ["GATE-GROUND-04"], feature = "cx-563" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-564"
+slug = "CX-G-09"
+shortcut = "Sample identified fields independently"
+case = "Armature and friction estimates are correlated; independent marginals are wider than the evidence in some directions and narrower in others"
+numeric = false
+plan_case = "words"
+case_supplied_by = ""
+rule = "The card stores the joint covariance; draws use a copula"
+rule_ids = ["§30.10", "GATE-GROUND-04"]
+defined_in = "§30.10"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N30a-27:cx-564", target = "the correlated draws of a card version", defect = "identified fields drawn from independent marginals, ignoring the stored joint covariance", expect = "the draws' covariance differs from the card's; the variance identities of the joint law fail", gates = ["GATE-GROUND-04"], feature = "cx-564" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-565"
+slug = "CX-G-10"
+shortcut = "More samples always shrink the posterior"
+case = "A thousand samples that share one encoder bias are not a thousand measurements; posterior variance is never reported below the model-form floor"
+numeric = false
+plan_case = "words"
+case_supplied_by = ""
+rule = "The common-mode source and the discrepancy floor"
+rule_ids = ["§30.9", "§30.10", "GATE-GROUND-04"]
+defined_in = "§30.9, §30.10"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N30a-29:cx-565", target = "the discrepancy floor", defect = "a floor of zero", expect = "samples that share one encoder bias shrink the posterior variance below the model-form floor; floor_applies fails", gates = ["GATE-GROUND-04"], feature = "cx-565" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-566"
+slug = "CX-G-11"
+shortcut = "A probe that is perfect in its law class is right"
+case = "A probe built for three material laws classified 675 of 675 cases inside the class and 0 of 225 under an omitted delayed law; measuring the target directly was right in 900 of 900 (Ground-side entry of CX-013)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The omitted-law control in the rehearsal; the direct-measurement recommendation"
+rule_ids = ["§30.8", "BET-28", "CX-013", "PILOT-PT-03", "GATE-GROUND-04"]
+defined_in = "§30.8"
+same_as = ""
+label = "FACT planning pilot PILOT-PT-03 (BD-043)"
+rerun = true
+rerun_receipt = "blake3:6a2b11ba6d664214d55a3fc9eb81d36a88d9408440a686460039a297e2726961"
+control_kind = "planted-world"
+plant = [
+  { id = "BD-388:cx-566", target = "the rehearsal's omitted-law world", defect = "a probe built for three material laws, run where a fourth, delayed law is present", expect = "the probe is right in 675 of 675 in-class cases and in 0 of 225 under the omitted law; a decision taken on it without the direct-measurement recommendation fails the rehearsal", gates = ["GATE-GROUND-04"], fixture = "cx-566", removed_check = "direct-measurement recommendation check omitted on BD-388 omitted-law world beside R-06" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-567"
+slug = "CX-G-12"
+shortcut = "A kernel or optimal-transport drift test will see a shift"
+case = "Those tests have no power at about twenty scalar residuals"
+numeric = false
+plan_case = "words"
+case_supplied_by = ""
+rule = "Drift is tested on ranks and misses"
+rule_ids = ["§30.3", "ADR-GROUND-09", "§30.13", "GATE-GROUND-07"]
+defined_in = "§30.3 (ADR-GROUND-09), §30.13"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-394:cx-567", target = "the drift monitor", defect = "a kernel-discrepancy drift test in place of the rank and miss tests", expect = "at about twenty scalar residuals the planted drift is not detected and the calibration is not retired", gates = ["GATE-GROUND-07"], feature = "cx-567" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-568"
+slug = "CX-G-13"
+shortcut = "Screen a kit's direct inputs for the private mark"
+case = "A score derived from a dataset recorded in a private place carries the mark by inheritance; a builder that checks only the inputs the result names directly ships the private data inside the kit"
+numeric = false
+plan_case = "words"
+case_supplied_by = ""
+rule = "The builder refuses any input that carries or inherits the private mark, with no override flag (FROB-REF-899)"
+rule_ids = ["§30.18", "FROB-REF-899", "GATE-GROUND-09"]
+defined_in = "§30.18"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-396:cx-568", target = "the replication-kit builder", defect = "the private mark checked on the direct inputs only", expect = "an inherited private mark passes and the private data ships in the kit", gates = ["GATE-GROUND-09"], feature = "cx-568" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-569"
+slug = "CX-G-14"
+shortcut = "A kit is for the result that won"
+case = "A builder that packages only confirmed predictions, or drops the superseded versions of a prediction, hides the losing results and the versions that preceded the winner"
+numeric = false
+plan_case = "words"
+case_supplied_by = ""
+rule = "Losing results too: a kit is built for a falsified prediction as readily as for a confirmed one, and lists every prediction version"
+rule_ids = ["§30.18", "GATE-GROUND-09"]
+defined_in = "§30.18"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-396:cx-569", target = "the replication-kit builder", defect = "superseded and failed predictions omitted from the kit", expect = "the losing history is lost; superseded_predictions_included fails", gates = ["GATE-GROUND-09"], feature = "cx-569" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-570"
+slug = "CX-G-15"
+shortcut = "The stand-in is close enough to be the first real cell"
+case = "The default answer to the dataset question is a second-simulator stand-in labelled synthetic; recording it as the first real cell turns a simulator into a Reality claim"
+numeric = false
+plan_case = "words"
+case_supplied_by = ""
+rule = "The first real cell needs data of origin real; the stand-in stays synthetic, its chunk hashes are refused inside any real dataset (FROB-REF-814), and the gate stays at no-claim"
+rule_ids = ["§30.22", "§30.23", "FROB-REF-814", "GATE-GROUND-10"]
+defined_in = "§30.22, §30.23"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-397:cx-570", target = "the GATE-GROUND-10 recorder", defect = "the origin check removed", expect = "a stand-in labelled synthetic is recorded as the first real cell; synthetic_receipt_refused_origin_not_admissible records a pass and fails", gates = ["GATE-GROUND-10"], feature = "cx-570" },
+]
+due = "M5"
+
+[[cx]]
+id = "CX-571"
+slug = "L-a"
+shortcut = "Average the force over the exposure, then apply the sensor's overload clip"
+case = "A rectangular pulse of 1 N·s lasting 1 ms or 10 ms has peaks of 1,000 N and 100 N; both average 50 N over a 20 ms exposure. A transducer that clips at 200 N before integration reports 200 N × 1 ms ÷ 20 ms = 10 N for the short pulse and 50 N for the long one; clipping after averaging reports 50 N for both"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A sensor chain is an ordered list of stages applied in the declared order to a force history; GATE-SENS-15"
+rule_ids = ["§20.23", "GATE-SENS-15"]
+defined_in = "§20.23"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20b-28:chain-order-swapped", target = "ordered sensor signal chain (N20b-28)", defect = "swaps overload clipping after exposure integration instead of clipping at 200 N before integration", expect = "reports 50 N instead of 10 N for the 1 ms 1,000 N rectangular pulse; caught by N20b-28 rectangular rows", gates = ["GATE-SENS-15"], feature = "chain-order-swapped" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-572"
+slug = "L-b"
+shortcut = "Sensor coverage is ray geometry against the scene"
+case = "A depth camera at height 0.5 m at the body's front edge with a carried box whose top front corner is 0.4 m ahead and 0.3 m up: floor nearer than 0.4·0.5/(0.5 − 0.3) = 1.0 m is hidden, and a foothold 0.2 m ahead at 1 m/s has a blind interval of 0.8 s; against the scene alone nothing is hidden beyond the body's front edge"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Visibility is computed along a motion against the scene, the robot's own collision primitives and the payload; GATE-SENS-16"
+rule_ids = ["§20.24", "GATE-SENS-16"]
+defined_in = "§20.24"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20b-32:visibility-scene-only", target = "payload and self-occlusion visibility raycaster (N20b-32)", defect = "casts visibility rays against static scene geometry only, omitting robot collision primitives and carried payload", expect = "misses the 1.0 m occlusion shadow and 0.8 s blind interval of the carried box; caught by N20b-32 box-and-mast and swinging-limb tests", gates = ["GATE-SENS-16"], feature = "visibility-scene-only" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-573"
+slug = "L-c"
+shortcut = "Unwrap a sampled modulo encoder to the nearest increment"
+case = "A modulo-one-turn position sampled at 100 Hz delivers identical samples at +80 and at −20 turns per second, with no noise at all (0.8 turn and −0.2 turn per sample are the same position); nearest-increment unwrapping silently picks −20"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Unwrapping is valid only when Ω·Δt + 2·ε < 1/2 turn; otherwise the estimate is flagged ambiguous and the alias verb returns the pair; GATE-SENS-18"
+rule_ids = ["§20.25", "GATE-SENS-18"]
+defined_in = "§20.25"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20b-40:unwrap-nearest-always", target = "modulo encoder unwrapper (N20b-40)", defect = "unwraps to nearest increment unconditionally without checking Omega*dt + 2*eps < 1/2 turn", expect = "silently returns -20 turns/s for +80 turns/s at 100 Hz instead of flagging ambiguous; caught by N20b-40 encoder fixture", gates = ["GATE-SENS-18"], feature = "unwrap-nearest-always" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-574"
+slug = "L-d"
+shortcut = "A six-axis force-torque sensor reads the sum of the sole's contact forces"
+case = "A 2 kg foot below the cut, upward positive, g = 9.81 m/s², untared, distal on proximal: stationary under a 100 N ground reaction it reads +80.38 N, and in swing with no contact and an upward acceleration of 2 m/s² it reads −23.62 N; the sole's contact sum reads 100 N and 0 N"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The reading is the momentum balance of everything distal to the declared cut; GATE-SENS-18"
+rule_ids = ["§20.25", "GATE-SENS-18"]
+defined_in = "§20.25"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N20b-41:loadcell-contact-sum", target = "six-axis force-torque distal momentum-balance sensor (N20b-41)", defect = "reports raw sole contact sum instead of distal momentum balance including foot weight and acceleration", expect = "reports 100 N and 0 N instead of +80.38 N and -23.62 N for the 2 kg foot; caught by N20b-41 load-cell rows", gates = ["GATE-SENS-18"], feature = "loadcell-contact-sum" },
+]
+due = "M3"

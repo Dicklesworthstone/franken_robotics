@@ -5122,6 +5122,708 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-387"
+section = "§18.16"
+owner = "GATE-TRAC-01"
+fixture = "trac-incline-block"
+same_as = ""
+case = "Block on an incline of angle α, friction μ"
+truth = { kind = "text", value = "Stays if tan α < μ, slides if tan α > μ; creep below threshold at most the stated stiction speed (zero under CL-H)" }
+tolerance = { kind = "rel", value = "0.01" }
+tier = "G1"
+sites = ["referee", "strict", "lockstep"]
+control = { text = "(set: BD-085) friction disabled, which slides at every angle; (set: N18b-32) a coefficient taken from the wrong card (plant BD-085:trac-friction-disabled, N18b-32:trac-wrong-card-mu)", nc = [] }
+derivation = "docs/derivations/trac-incline-block.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-388"
+section = "§18.16"
+owner = "GATE-TRAC-01"
+fixture = "trac-rolling-sphere"
+same_as = ""
+case = "Sphere rolling down an incline without slip"
+truth = { kind = "text", value = "Acceleration (5/7)·g·sin α; 1.2168 m/s² for r = 0.1 m, α = 10°, μ = 0.5 (g = 9.81 m/s²)" }
+tolerance = { kind = "rel", value = "0.005" }
+tier = "G1"
+sites = ["referee", "strict", "lockstep"]
+control = { text = "(set: N18b-32) a sliding sphere with no rotational inertia, g·sin α (plant N18b-32:trac-no-rot-inertia)", nc = [] }
+derivation = "docs/derivations/trac-rolling-sphere.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-389"
+section = "§18.9, §18.16"
+owner = "GATE-TRAC-01"
+fixture = "trac-rolling-disk"
+same_as = ""
+case = "Disk rolling on a plane"
+truth = { kind = "text", value = "v = ω·r; path equals Δp = v·Δt·sinc(δ/2)·(cos(θ + δ/2), sin(θ + δ/2)), δ = ω·Δt, sinc(0) = 1" }
+tolerance = { kind = "rel", value = "0.001" }
+tier = "G1"
+sites = ["referee", "strict", "lockstep"]
+control = { text = "(set: N18b-32, N18b-01) eight rim samples (m_rim = 8), a 2.6% deficit (plant N18b-01:trac-rim-8)", nc = [] }
+derivation = "docs/derivations/trac-rolling-disk.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-390"
+section = "§18.9"
+owner = "GATE-TRAC-01"
+fixture = "trac-diff-drive-near-straight"
+same_as = ""
+case = "Near-straight differential drive (admission test of the rolling oracle): heading 32 rad, wheel speeds 1 and 1 + 6·10⁻¹³ m/s, track 0.5 m, 400 steps of 1/400 s"
+truth = { kind = "text", value = "Translation about (0.8342, 0.5514) m from the closed form (0.83422336, 0.55142668) m" }
+tolerance = { kind = "to-set" }
+tier = "G2"
+sites = ["host"]
+control = { text = "fs-mbd::planar_drive at the pinned commit, reported to return zero translation (FACT to recheck); not an oracle until it passes (plant BD-033:trac-planar-drive-zero)", nc = [] }
+derivation = "docs/derivations/trac-diff-drive-near-straight.md"
+label = "FACT (FrankenSim §1.7/§18.9 defect report, fs-mbd::planar_drive commit 483d09c682f2; pin 08e9195c6fae)"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-391"
+section = "§18.16"
+owner = "GATE-TRAC-01"
+fixture = "trac-box-stack-10"
+same_as = ""
+case = "Box stack, ten high"
+truth = { kind = "text", value = "At rest for 10 s, drift below 1 mm" }
+tolerance = { kind = "abs", value = "1e-3" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "(set: N18b-32) a position-level correction that creates energy (plant N18b-32:trac-pos-energy-gain)", nc = [] }
+derivation = "docs/derivations/trac-box-stack-10.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-392"
+section = "§18.16"
+owner = "GATE-TRAC-01"
+fixture = "trac-dropped-inelastic"
+same_as = ""
+case = "Dropped body, inelastic law"
+truth = { kind = "text", value = "Total mechanical energy never increases" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee", "strict", "lockstep"]
+control = { text = "(set: N18b-32) a restitution above one (plant N18b-32:trac-restitution-gt-1)", nc = [] }
+derivation = "docs/derivations/trac-dropped-inelastic.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-393"
+section = "§18.16"
+owner = "GATE-TRAC-01"
+fixture = "trac-capsule-sphere-sdf"
+same_as = ""
+case = "Capsule against a spherical distance field"
+truth = { kind = "text", value = "Gap error at most the brick's interpolation bound" }
+tolerance = { kind = "gate", id = "GATE-TRAC-01" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "(set: N18b-32) a brick with its bound halved (plant N18b-32:trac-brick-bound-halved)", nc = [] }
+derivation = "docs/derivations/trac-capsule-sphere-sdf.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-394"
+section = "§18.16"
+owner = "GATE-TRAC-01"
+fixture = "trac-mecanum-sideways"
+same_as = ""
+case = "Mecanum base commanded sideways"
+truth = { kind = "text", value = "Moves sideways with yaw below 1°" }
+tolerance = { kind = "abs", value = "1" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "(set: N18b-32) all roller axes parallel (plant N18b-32:trac-mecanum-parallel)", nc = [] }
+derivation = "docs/derivations/trac-mecanum-sideways.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-395"
+section = "§18.16"
+owner = "GATE-TRAC-01"
+fixture = "trac-ring-on-cone"
+same_as = ""
+case = "Ring on a cone"
+truth = { kind = "text", value = "Slides if and only if tan α > μ; verdict exact at tan α ∈ {0.38, 0.42} with μ = 0.4" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee", "strict", "lockstep"]
+control = { text = "(set: N18b-32) the pyramid cone (plant N18b-32:trac-pyramid-cone-ring)", nc = [] }
+derivation = "docs/derivations/trac-ring-on-cone.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-396"
+section = "§16.5, §18.16"
+owner = "GATE-TRAC-01"
+fixture = "trac-painleve-rod"
+same_as = ""
+case = "Painlevé rod"
+truth = { kind = "text", value = "The referee reports the indeterminate configuration (FROB-REF-224) and returns no number" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "A solver that returns one of several distinct motions (plant BD-085:trac-painleve-arbitrary)", nc = [] }
+derivation = "docs/derivations/trac-painleve-rod.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-397"
+section = "§18.16"
+owner = "GATE-TRAC-04"
+fixture = "trac-spinning-disk-stop"
+same_as = ""
+case = "Disk of radius a spinning in place, uniform pressure"
+truth = { kind = "text", value = "Stops at t = 3·a·ω₀/(4·μ·g): 0.153 s (0.1529 s) for a = 0.05 m, ω₀ = 20 rad/s, μ = 0.5" }
+tolerance = { kind = "gate", id = "GATE-TRAC-04" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "(set: N18a-27, N18b-32) r_eff = a in place of 2a/3, which stops the disk at 0.102 s (0.1019 s; plant N18a-27:trac-reff-full-radius)", nc = [] }
+derivation = "docs/derivations/trac-spinning-disk-stop.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-398"
+section = "§18.6 (PO-TRAC-04)"
+owner = "GATE-TRAC-04"
+fixture = "trac-spin-patch-radius"
+same_as = ""
+case = "Effective patch radius of the spin row"
+truth = { kind = "text", value = "Uniform pressure on a disk of radius a: capacity (2/3)·μ·N·a, r_eff = 2a/3; Hertzian: r_eff = 3π·a/16 ≈ 0.59·a" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/trac-spin-patch-radius.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-399"
+section = "§18.6, §18.16"
+owner = "GATE-TRAC-04"
+fixture = "trac-slide-spin-4d-cone"
+same_as = ""
+case = "Sliding at v while spinning at ω on the four-dimensional cone"
+truth = { kind = "text", value = "Tangential force μ·N·v/√(v² + (r_eff·ω)²); μ·N/√2 at v = r_eff·ω" }
+tolerance = { kind = "gate", id = "GATE-TRAC-04" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "Independent slide and spin rows (41% more in magnitude; plant BD-154:trac-independent-slide-spin)", nc = [] }
+derivation = "docs/derivations/trac-slide-spin-4d-cone.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-400"
+section = "§18.16"
+owner = "GATE-TRAC-04"
+fixture = "trac-thin-ring-slide-spin"
+same_as = ""
+case = "Thin ring sliding and spinning (r_eff = a, I = m·a²)"
+truth = { kind = "text", value = "v/(a·ω) constant; both stop at t = √(v₀² + a²·ω₀²)/(μ·g): 0.288 s (0.2883 s) for v₀ = a·ω₀ = 1 m/s, μ = 0.5" }
+tolerance = { kind = "gate", id = "GATE-TRAC-04" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "Independent slide and spin rows (stop at 0.204 s / 0.2039 s; plant BD-154:trac-ring-independent-rows)", nc = [] }
+derivation = "docs/derivations/trac-thin-ring-slide-spin.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-401"
+section = "§18.16"
+owner = "GATE-TRAC-04"
+fixture = "trac-tangent-diagonal"
+same_as = ""
+case = "Traction along a diagonal of the tangent plane"
+truth = { kind = "text", value = "Maximum friction μ·N in every direction" }
+tolerance = { kind = "gate", id = "GATE-TRAC-04" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "The pyramid cone, which gives √2·μ·N (plant BD-154:trac-pyramid-cone-diag)", nc = [] }
+derivation = "docs/derivations/trac-tangent-diagonal.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-402"
+section = "§18.7, §18.16"
+owner = "GATE-TRAC-04"
+fixture = "trac-joint-stiction-ramp"
+same_as = ""
+case = "Joint stiction under a torque ramp τ = k·t"
+truth = { kind = "text", value = "Breakaway at t = τ_s/k" }
+tolerance = { kind = "gate", id = "GATE-TRAC-04" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "(set: N18b-32) viscous-only joint friction (plant N18b-32:trac-viscous-only-joint)", nc = [] }
+derivation = "docs/derivations/trac-joint-stiction-ramp.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-403"
+section = "§18.7, §18.16"
+owner = "GATE-TRAC-04"
+fixture = "backlash-closure/contact-card"
+same_as = ""
+case = "Backlash crossing and closure: rotor J = 10⁻⁴ kg·m² at 5 rad/s, ratio N = 10, gap β = 0.5°, output inertia 0.05 kg·m², inelastic"
+truth = { kind = "text", value = "Crossing time β·N/ω₀ = 17.5 ms (17.45 ms); output speed J·N·ω₀/(J·N² + I_out) = 0.083 rad/s (0.0833 rad/s)" }
+tolerance = { kind = "gate", id = "GATE-TRAC-04" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "Backlash as a dead zone on the torque command (plant BD-155:trac-backlash-deadzone)", nc = [] }
+derivation = "docs/derivations/backlash-closure/contact-card.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-404"
+section = "§18.8, §18.16 (PO-TRAC-02)"
+owner = "GATE-TRAC-05"
+fixture = "trac-stefan-squeeze"
+same_as = ""
+case = "Stefan squeeze to 10 µm from a thick film: dh/dt = −2·N·h³/(3π·η·a⁴), 1/h² − 1/h₀² = 4·N·t/(3π·η·a⁴)"
+truth = { kind = "text", value = "Water 1 mPa·s, a = 2 cm, 100 N: 0.038 s (0.0377 s); oil 60 mPa·s, same: 2.3 s (2.26 s); water, a = 6 cm, 400 N: 0.76 s (0.763 s)" }
+tolerance = { kind = "gate", id = "GATE-TRAC-05" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "A constant coefficient per floor texel (plant BD-230:trac-const-texel-mu)", nc = [] }
+derivation = "docs/derivations/trac-stefan-squeeze.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-405"
+section = "§18.8, §18.16"
+owner = "GATE-TRAC-05"
+fixture = "trac-couette-sled"
+same_as = ""
+case = "Sled on a full film (h ≥ 3σ)"
+truth = { kind = "text", value = "Couette shear F = η·v·A/h" }
+tolerance = { kind = "gate", id = "GATE-TRAC-05" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "(set: N18b-32) the film term dropped (plant N18b-32:trac-film-term-dropped)", nc = [] }
+derivation = "docs/derivations/trac-couette-sled.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-406"
+section = "§18.8, §18.16 (INV-TRAC-07)"
+owner = "GATE-TRAC-05"
+fixture = "trac-dry-film-identity"
+same_as = ""
+case = "Film law with no film (h₀ = 0)"
+truth = { kind = "text", value = "The dry card μ_d, bit for bit" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N18b-32) a blend evaluated at h₀ = 0 that rounds (plant N18b-32:trac-zero-film-blend-round)", nc = [] }
+derivation = "docs/derivations/trac-dry-film-identity.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-407"
+section = "§18.8 (INV-TRAC-07, GATE-TRAC-05)"
+owner = "GATE-TRAC-05"
+fixture = "trac-film-law-limits"
+same_as = ""
+case = "Film-law limits on 10⁴ random states"
+truth = { kind = "text", value = "μ_b for h ≤ σ; pure Couette for h ≥ 3σ; continuous between; a squeezed film recovers to μ_b, not μ_d" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "(set: BD-230) a law that returns μ_d after a squeeze (plant BD-230:trac-squeeze-returns-dry)", nc = [] }
+derivation = "docs/derivations/trac-film-law-limits.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-408"
+section = "§18.4, §18.16"
+owner = "GATE-TRAC-06"
+fixture = "trac-thin-barrier-sweep"
+same_as = ""
+case = "Thin barrier: sphere r = 2 mm at 5 m/s, h = 2 ms (10 mm of travel); 2 mm plate 1 mm ahead; clearing takes 1 + 4 + 2 = 7 mm"
+truth = { kind = "text", value = "The step encloses a collision though both endpoints are clear (3 mm beyond the far face); zero missed hits in 10⁶ randomized crossings under transactional profiles" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee", "strict"]
+control = { text = "The endpoint-only query, which misses (plant BD-086:trac-endpoint-only-query)", nc = [] }
+derivation = "docs/derivations/trac-thin-barrier-sweep.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-409"
+section = "§18.4, §18.16 (INV-TRAC-06)"
+owner = "GATE-TRAC-06"
+fixture = "trac-wheel-sharp-sill"
+same_as = ""
+case = "Torque-driven wheel over a sharp sill"
+truth = { kind = "text", value = "Feature sequence flat, edge, top; work and impulse converge under step halving; no unexplained couple" }
+tolerance = { kind = "gate", id = "GATE-TRAC-06" }
+tier = "G1"
+sites = ["referee", "strict"]
+control = { text = "Tangential memory kept on a changed feature (plant BD-086:trac-stale-tangent-memory)", nc = [] }
+derivation = "docs/derivations/trac-wheel-sharp-sill.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-410"
+section = "§18.3, §18.16 (INV-TRAC-03)"
+owner = "GATE-TRAC-07"
+fixture = "trac-clearance-registration"
+same_as = ""
+case = "Clearance with registration errors"
+truth = { kind = "text", value = "6 mm nominal gap, 4 mm outward error per side: outer enclosures overlap by 2 mm, answer unknown. 10 mm nominal, same errors: clear with 2 mm to spare" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The nominal gap taken as clearance (plant N18a-03:trac-nominal-gap-clearance)", nc = [] }
+derivation = "docs/derivations/trac-clearance-registration.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-411"
+section = "§18.3, §18.17 (GATE-TRAC-07)"
+owner = "GATE-TRAC-07"
+fixture = "trac-enclosure-certificates"
+same_as = ""
+case = "Enclosure answers on 10⁴ generated pairs with known truth"
+truth = { kind = "text", value = "No false clear, no false penetrates; every certificate re-checked offline" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "auditor"]
+control = { text = "(set: N18a-03) inner and outer enclosures swapped; an f32 sign test at the boundary (plant N18a-03:trac-enclosure-swapped)", nc = [] }
+derivation = "docs/derivations/trac-enclosure-certificates.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-412"
+section = "§18.3"
+owner = "GATE-TRAC-07"
+fixture = "trac-swept-time-slab"
+same_as = ""
+case = "Two swept volumes that overlap in space while the bodies occupy the shared region at different times"
+truth = { kind = "text", value = "Not a contact: the test is per time slab" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A test on whole-sweep volumes (plant N18a-03:trac-whole-sweep-volume)", nc = [] }
+derivation = "docs/derivations/trac-swept-time-slab.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-413"
+section = "§18.16"
+owner = "GATE-TRAC-01"
+fixture = "quad-split-grip"
+same_as = ""
+case = "Sole straddling a low-grip strip (μ 0.25 inside, 0.8 outside, uniform pressure), boundary at offset z, sole width w"
+truth = { kind = "text", value = "High-grip share clip(½ + z/w, 0, 1): capacity 0.525·N at z = 0 for any width; at z = 12 mm, 0.690·N for w = 40 mm and 0.619·N for w = 70 mm" }
+tolerance = { kind = "rel", value = "0.005" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "Contact area taken as the predictor of traction (plant N18a-28:trac-area-predicts-traction)", nc = [] }
+derivation = "docs/derivations/fixture-quad-split-grip/ka-413.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-414"
+section = "§18.16"
+owner = "GATE-TRAC-01"
+fixture = "trac-load-weighted-slip"
+same_as = ""
+case = "Load-weighted slip metric"
+truth = { kind = "text", value = "Duplicating a quadrature point and halving its weights changes nothing" }
+tolerance = { kind = "rel", value = "1e-12" }
+tier = "G3"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N18b-32) the unweighted sum of point speeds (plant N18b-32:trac-unweighted-slip)", nc = [] }
+derivation = "docs/derivations/trac-load-weighted-slip.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-415"
+section = "§18.10, §18.16"
+owner = "GATE-TRAC-08"
+fixture = "trac-bekker-sinkage"
+same_as = ""
+case = "Plate sinkage on soft soil, p = (k_c/b + k_φ)·zⁿ"
+truth = { kind = "text", value = "z = (p/(k_c/b + k_φ))^(1/n); b = 0.1 m, k_c = 1 kPa/mⁿ⁻¹, k_φ = 1,500 kPa/mⁿ, n = 1.1, p = 20 kPa: z = 19.6 mm (19.62 mm, illustrative)" }
+tolerance = { kind = "gate", id = "GATE-TRAC-08" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "(set: N18b-32) the exponent mistranscribed (plant N18b-32:trac-bekker-bad-exp)", nc = [] }
+derivation = "docs/derivations/trac-bekker-sinkage.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-416"
+section = "§18.10, §18.16"
+owner = "GATE-TRAC-08"
+fixture = "trac-track-thrust-slip"
+same_as = ""
+case = "Track thrust at slip i, τ = (c + σ·tan φ)·(1 − exp(−j/K)), j = i·x"
+truth = { kind = "text", value = "F = (A·c + W·tan φ)·(1 − (K/(i·L))·(1 − exp(−i·L/K))); two tracks 0.5 m × 0.1 m, 500 N, c = 1 kPa, φ = 30°, K = 25 mm: limit 389 N (388.7 N), 293 N (293.3 N) at 20% slip (illustrative)" }
+tolerance = { kind = "gate", id = "GATE-TRAC-08" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "(set: N18b-32) the shear displacement ignored (always the limit; plant N18b-32:trac-shear-disp-ignored)", nc = [] }
+derivation = "docs/derivations/trac-track-thrust-slip.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-417"
+section = "§18.9, §18.16"
+owner = "GATE-TRAC-08"
+fixture = "trac-brush-tyre-lateral"
+same_as = ""
+case = "Lateral brush tyre force, ‖F_y‖ = μ·N·(3ζ − 3ζ² + ζ³), ζ = C_α·‖tan α‖/(3·μ·N) ≤ 1, μ·N beyond"
+truth = { kind = "text", value = "Slope C_α at zero slip; saturation μ·N at tan α = 3·μ·N/C_α" }
+tolerance = { kind = "gate", id = "GATE-TRAC-08" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: N18b-32) a linear law with no saturation (plant N18b-32:trac-linear-tyre-unsat)", nc = [] }
+derivation = "docs/derivations/trac-brush-tyre-lateral.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-418"
+section = "§18.9, §18.16"
+owner = "GATE-TRAC-08"
+fixture = "trac-skid-steer-noslip"
+same_as = ""
+case = "Skid-steer under exact lateral no-slip at stations a ahead of and behind the centre"
+truth = { kind = "text", value = "v_y + a·ω = 0 and v_y − a·ω = 0 force ω = 0" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A tracked base treated as a rolling constraint that still turns (plant BD-245:trac-skid-rolling-turn)", nc = [] }
+derivation = "docs/derivations/trac-skid-steer-noslip.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-419"
+section = "§18.10, §18.16"
+owner = "GATE-TRAC-08"
+fixture = "trac-rut-isolation"
+same_as = ""
+case = "Rut isolation"
+truth = { kind = "text", value = "A rut made in one episode is absent from every other; leak zero over 10³ resets" }
+tolerance = { kind = "exact" }
+tier = "G4"
+sites = ["lockstep"]
+control = { text = "(set: N18b-32) a shared rut buffer (plant N18b-32:trac-shared-rut-buffer)", nc = [] }
+derivation = "docs/derivations/trac-rut-isolation.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-420"
+section = "§18.11, §18.17 (INV-TRAC-04, GATE-TRAC-06)"
+owner = "GATE-TRAC-06"
+fixture = "trac-capacity-bias-fixture"
+same_as = ""
+case = "Capacity-bias fixture: a tracked design against a point-foot design under an artificially low contact cap"
+truth = { kind = "text", value = "Returns capacity-biased and no winner; citing it as a verdict refuses (FROB-REF-822)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["lockstep"]
+control = { text = "Contacts removed to fit the capacity (plant N18b-22:trac-drop-contacts-to-fit)", nc = [] }
+derivation = "docs/derivations/trac-capacity-bias-fixture.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-421"
+section = "§18.5, §18.17 (GATE-TRAC-09)"
+owner = "GATE-TRAC-09"
+fixture = "trac-clh-batch-cpu"
+same_as = ""
+case = "CL-H on batch-cpu"
+truth = { kind = "text", value = "No separation velocity on a sliding block (the associated model gives μ·‖u_T‖); zero creep below threshold; residual at most 10⁻⁴ within eight passes on at least 95% of battery contact states and 10⁻⁶ under strict; agreement with the referee on Solid rows" }
+tolerance = { kind = "gate", id = "GATE-TRAC-09" }
+tier = "G1"
+sites = ["strict", "lockstep"]
+control = { text = "The associated model with the μ·‖u_T‖ term dropped (plant BD-386:trac-associated-drop-slip)", nc = [] }
+derivation = "docs/derivations/trac-clh-batch-cpu.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-422"
+section = "§18.12 (PO-TRAC-03, GATE-TRAC-10)"
+owner = "GATE-TRAC-10"
+fixture = "trac-power2-diagonal-scaling"
+same_as = ""
+case = "Power-of-two diagonal scaling Ĥ = S·H·S"
+truth = { kind = "text", value = "The computed Cholesky factor of S·H·S equals S times that of H bit for bit, absent overflow and underflow; solutions bit-identical with and without S on 10⁵ systems; f32 against f64 Newton-step error at most 0.5% at default cards and 5% at near-rigid cards; cards over the bound refuse (FROB-REF-244)" }
+tolerance = { kind = "gate", id = "GATE-TRAC-10" }
+tier = "G3"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "(set: N18b-25) decimal scaling, 10^(−⌈log₁₀⌉) in place of a power of two, which breaks bit identity (plant N18b-25:trac-decimal-scaling)", nc = [] }
+derivation = "docs/derivations/trac-power2-diagonal-scaling.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-423"
+section = "§18.12"
+owner = "GATE-TRAC-10"
+fixture = "trac-half-precision-refutation"
+same_as = ""
+case = "Half-precision refuting calculation: rank-one contact operator with proximal shift ρ = 10⁻²·tr(W)/48 for 16 contacts"
+truth = { kind = "text", value = "κ = 1 + 48/0.01 = 4,801 and κ·u₁₆ = 4,801/2,048 = 2.344 (2.34 with u₁₆ = 2⁻¹¹ ≈ 4.9 × 10⁻⁴; refinement does not contract); k refinement steps cost 9k/n of the factor: 2.3 at n = 27 with seven steps, 1.5 at n = 35 with six, 3.0 at n = 18 with six; a half-precision request refuses (FROB-REF-245)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "(set: N18b-27) a permissive parser that maps f16 to f32 silently (fails the refusal); the unit round-off taken as 2⁻¹⁰, which gives 4.688 (fails the value; plant N18b-27:trac-permissive-f16)", nc = [] }
+derivation = "docs/derivations/trac-half-precision-refutation.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-424"
+section = "§18.15 (PO-TRAC-01)"
+owner = "GATE-TRAC-04"
+fixture = "trac-4d-cone-projection"
+same_as = ""
+case = "Four-dimensional cone √(λ_t1² + λ_t2² + (λ_s/r_eff)²) ≤ μ·λₙ"
+truth = { kind = "text", value = "A linear image of the second-order cone in ℝ⁴; projection and Moreau identities hold; r_eff = 0 masks the spin row and gives the three-dimensional cone" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/trac-4d-cone-projection.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-425"
+section = "§18.17 (GATE-TRAC-02)"
+owner = "GATE-TRAC-02"
+fixture = "trac-primitive-pair-fs-query"
+same_as = ""
+case = "Primitive pair distances and normals against fs-query on 10⁶ random pairs"
+truth = { kind = "text", value = "Agreement within 10⁻⁹ m in f64 (GATE-TRAC-02)" }
+tolerance = { kind = "gate", id = "GATE-TRAC-02" }
+tier = "G2"
+sites = ["host"]
+control = { text = "(set: BD-079) its four planted defects, and the M0 probe's full-extent-as-half and unrotated-support mutants re-run against the production adapter (plant BD-079:trac-full-extent-as-half)", nc = [] }
+derivation = "docs/derivations/trac-primitive-pair-fs-query.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
 id = "KA-525"
 section = "§21.23, §21.24"
 owner = "GATE-SPARK-00"
@@ -6026,7 +6728,7 @@ id = "KA-616"
 section = "§24.11, §24.16"
 owner = "GATE-ARENA-06"
 fixture = "quad-split-grip"
-same_as = ""
+same_as = "KA-413"
 case = "Limiting model on the plate-drag rig: share on the high-grip side f = clip(1/2 + z/w, 0, 1); capacity per unit normal load c(z, w) = 0.8*f + 0.25*(1 - f) = 0.525 + 0.55*clip(z/w, -1/2, 1/2); yaw moment 0.275*N*(w/4 - z^2/w) for |z| <= w/2"
 truth = { kind = "text", value = "z = 0: 0.525 and 0.525; 2.75 mm and 4.81 mm per newton. z = +12 mm: 0.690 (40 mm sole) and 0.619 (70 mm sole); 1.76 mm and 4.25 mm. z = -12 mm: 0.360 and 0.431; 1.76 mm and 4.25 mm" }
 tolerance = { kind = "gate", id = "GATE-ARENA-06" }
@@ -8882,6 +9584,78 @@ label = "DESIGN"
 due = "M2"
 printed = ""
 slug = "JL-18"
+
+[[ka]]
+id = "KA-940"
+section = "§18.19"
+owner = "GATE-TRAC-11"
+fixture = "traction-response-batch-bound"
+same_as = ""
+case = "Response-batch bound at equality: H = [[2, 1], [1, 2]] (eigenvalues 1 and 3, λ_lo = 1), b = (3, 3), x* = (1, 1), x̂ = (1.01, 0.99)"
+truth = { kind = "text", value = "Residual (−0.01, 0.01), norm 0.014142; true error norm 0.014142: the bound ‖r̂‖₂/λ_lo holds with equality (the error lies along the eigenvector of the smallest eigenvalue)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A bound formed with λ = 3 claims 0.004714 and is violated (GATE-TRAC-11; plant N18b-40:traction-bound-lambda-max)", nc = [] }
+derivation = "docs/derivations/traction-response-batch-bound.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = "trac-ka-bound"
+
+[[ka]]
+id = "KA-941"
+section = "§18.19"
+owner = "GATE-TRAC-11"
+fixture = "traction-response-batch-mode-guard"
+same_as = ""
+case = "Mode guard: a block on a floor with μ·N = 5 N, anchor in stick; counterfactual tangential loads 4 N and 6 N"
+truth = { kind = "text", value = "4 N accepted (friction answers 4 N, slack 1 N, the block stays); 6 N rerouted to the full solve, which slides under a net 1 N" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["strict"]
+control = { text = "The frozen sticking set accepts 6 N and reports no motion (plant N18b-40:traction-frozen-stick-set)", nc = [] }
+derivation = "docs/derivations/traction-response-batch-mode-guard.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = "trac-ka-mode"
+
+[[ka]]
+id = "KA-942"
+section = "§18.19"
+owner = "GATE-TRAC-11"
+fixture = "traction-response-batch-flops"
+same_as = ""
+case = "Flop count of a response batch: n = 96 unknowns, 64 columns"
+truth = { kind = "text", value = "Full solve per column n³/3 + 2n² = 294,912 + 18,432 = 313,344 flops, 20,054,016 in all; one factor and 64 solves 294,912 + 64·18,432 = 1,474,560; ratio 13.6; the ratio first reaches 10 at 23 columns (10.03; 9.84 at 22); against a baseline that also factors once it is 1" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "A ceiling quoted against a factor-per-column baseline when the baseline factors once (plant BD-367:traction-factor-per-col-baseline)", nc = [] }
+derivation = "docs/derivations/traction-response-batch-flops.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = "trac-ka-flops"
+
+[[ka]]
+id = "KA-943"
+section = "§18.20"
+owner = "GATE-TRAC-12"
+fixture = "traction-swept-arc-sagitta"
+same_as = ""
+case = "Swept arc: a 1 m arm turns from −60° to +60° about the origin; tip sphere radius 5 cm; obstacle at (1, 0) m"
+truth = { kind = "text", value = "End positions (0.5, ∓0.866) m; padded chord reaches x = 0.55 m; sagitta R·(1 − cos(Δθ/2)) = 0.5 m, so the bound reaches 1.05 m and contains the obstacle; path-length bound L = 2π/3 m gives dilation ½·√(L² − ‖B − A‖²) = 0.589 m ≥ 0.5 m" }
+tolerance = { kind = "gate", id = "GATE-TRAC-12" }
+tier = "G1"
+sites = ["host", "referee"]
+control = { text = "The chord-only bound, which misses the obstacle (plant N18b-43:traction-chord-only-bound)", nc = [] }
+derivation = "docs/derivations/traction-swept-arc-sagitta.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "trac-ka-arc"
 
 [[ka]]
 id = ""

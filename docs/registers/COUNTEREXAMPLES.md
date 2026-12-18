@@ -129,6 +129,31 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-122 | §13.5 | GATE-MARROW-04, GATE-MARROW-02 | M4 | — | Give every irreducible block one real scalar per pair of copies |
 | CX-123 | §13.7 | GATE-MARROW-05, GATE-MARROW-01 | M2 | — | Use unguarded single precision to choose a discrete branch |
 | CX-124 | §13.3 | GATE-MARROW-01, GATE-MARROW-04 | M1 | — | Mirror a revolute axis as a polar vector and keep the joint coordinate |
+| CX-144 | §16.5 | GATE-KIN-04, GATE-GAUNT-03, GATE-GAUNT-06 | M1 | — | A rejected step may redraw its random inputs |
+| CX-145 | §16.5 | GATE-KIN-04 | M1 | — | Simultaneous events can be solved one at a time, with constraints imposed afterwards |
+| CX-146 | §16.6 | GATE-KIN-05, GATE-PHYLUM-02 | M2 | — | A reduction over a padded axis may group its terms by the buffer's capacity |
+| CX-147 | §16.8 | GATE-FID-06 | M2 | — | Penetration can be removed by a position-level correction at no cost in energy |
+| CX-148 | §16.8 | GATE-FID-05, GATE-FID-06, GATE-TRAC-04 | M2 | — | A four-sided friction pyramid with the same mu is equivalent to the cone for ranking designs |
+| CX-149 | §16.9 | GATE-FID-01, GATE-FID-02 | M2 | — | A state error inside the fidelity envelope means the two tiers agree |
+| CX-150 | §16.5 | GATE-KIN-04 | M1 | — | A world whose solver gave up can be scored as a failed episode |
+| CX-151 | §16.10 | GATE-FID-03 | M2 | — | The referee can adjudicate every scenario the fast tiers run |
+| CX-152 | §16.11 | GATE-FID-07 | M2 | — | A sampled CPU referee shadows most of a GPU run |
+| CX-200 | §20.4 | GATE-SENS-04, GATE-GAUNT-03 | M1 | — | Run a 30 Hz policy every thirteenth step of 400 Hz physics (sub-schedules as integer ratios of the physics tick) |
+| CX-201 | §20.6 | GATE-SENS-04 | M1 | — | An exposure window may be closed at both ends |
+| CX-202 | §20.6 | GATE-SENS-06 | M3 | — | A camera exposure that straddles a step can blend the two end poses linearly |
+| CX-203 | §20.11 | GATE-SENS-07 | M3 | — | Sensor dropout is an independent coin per sample, so repeated reads average it away |
+| CX-204 | §20.11 | GATE-SENS-07 | M3 | — | An active sensor in steam is attenuated once |
+| CX-205 | §20.12 | GATE-SENS-08, GATE-SENS-09 | M3 | — | A full-rank observability Gramian means the robot knows where it is |
+| CX-206 | §20.12 | GATE-SENS-09 | M3 | — | More training on the present sensors can satisfy any mission that is solvable world by world |
+| CX-207 | §20.12 | — | M3 | — | A sequential sensing rule that reaches 90% accuracy keeps it under a deadline |
+| CX-208 | §20.12 | GATE-SENS-09, GATE-SENS-13 | M3 | — | The right sensor exists, so the mission is solvable whatever the packet timing |
+| CX-209 | §20.13 | GATE-SENS-10 | M3 | — | A policy may be made equivariant under the whole mechanical symmetry group Γ_mech |
+| CX-210 | §20.13 | — | M3 | — | A sensor mounted on the plane of symmetry preserves the reflection |
+| CX-211 | §20.14 | GATE-SENS-11 | M3 | — | An inconsistent loop of pairwise calibrations identifies the bad measurement |
+| CX-212 | §20.14 | GATE-SENS-11 | M3 | — | The consistency residual can be taken with the ordinary Euclidean projector |
+| CX-213 | §20.16 | GATE-SENS-13 | M3 | — | A boundary may be tested with a non-strict comparison |
+| CX-214 | §20.16 | GATE-SENS-13 | M3 | — | A verdict survives a small widening of the hypothesis set |
+| CX-215 | §20.17 | GATE-SENS-03 | M1 | — | A noise generator may hand out draws in call order |
 | CX-234 | §22.3 | GATE-REFLEX-03 | M1 | — | Score an estimator after fitting a scale |
 | CX-235 | §22.6 | GATE-REFLEX-05 | M3 | — | Report "no solution" when the cone solver fails to converge |
 | CX-236 | §22.10 | GATE-REFLEX-08 | M4 | — | Take the lower rows of a space-frame screw Jacobian as the tool-point Jacobian |
@@ -165,6 +190,34 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-267 | §24.13 | GATE-QUAL-01 | M1 | — | Resubmit candidates to the same held-out scenes until one passes |
 | CX-268 | §24.10 | GATE-ARENA-06 | M2 | — | More contact area means more traction |
 | CX-269 | §24.5 | — | M1 | — | Concatenate separately recorded stage episodes to show a mission |
+| CX-270 | §25.4.7 | GATE-AUGUR-01, GATE-AUGUR-02 | M1 | — | The midpoint of two feasible designs is feasible |
+| CX-271 | §25.4.7 | GATE-AUGUR-01, GATE-AUGUR-19 | M4 | — | Variants that are pairwise compatible can share a controller |
+| CX-272 | §25.4.7 | GATE-AUGUR-01, GATE-AUGUR-04 | M1 | — | A command exists for each design, so one exists for the family |
+| CX-273 | §25.4.7 | GATE-AUGUR-01, GATE-AUGUR-02 | M1 | — | A feasible allocation exists, so the body is admitted |
+| CX-274 | §25.4.7 | GATE-AUGUR-01, GATE-AUGUR-02 | M1 | — | The support polygon contains the load and total capacity suffices |
+| CX-275 | §25.4.7 | GATE-AUGUR-01 | M1 | — | Sample points in a cell fail, so the cell is excluded |
+| CX-276 | §25.4.7 | GATE-AUGUR-01 | M1 | — | Both stages succeed 95% of the time, so the mission succeeds 90.25% |
+| CX-277 | §25.4.7 | GATE-AUGUR-01, GATE-AUGUR-16 | M4 | — | Each projection of a product covers its marginal outcomes, so the dominance check may enclose them separately |
+| CX-278 | §25.4.7 | GATE-AUGUR-01, GATE-AUGUR-17 | M1 | — | The per-component limits are met, so the assembly is feasible; and its converse, an additive peak rule |
+| CX-279 | §25.4.7 | GATE-AUGUR-01, GATE-AUGUR-11 | M3 | — | The probe separates every admitted mechanism, so its verdict is safe |
+| CX-280 | §25.4.7 | GATE-AUGUR-01, GATE-AUGUR-17 | M4 | — | A root of the synthesis equations is a mechanism |
+| CX-281 | §25.4.7 | GATE-AUGUR-01, GATE-AUGUR-20 | M6 | — | A Lie-bracket direction is reachable |
+| CX-282 | §25.22 | — | M3 | — | A certificate that held for the declared worlds holds when a world is added |
+| CX-283 | §25.22 | GATE-GAUNT-08 | M1 | — | A static rejection is a rejection |
+| CX-284 | §25.22 | GATE-AUGUR-15 | M4 | — | Compare strict predicates in unguarded single precision |
+| CX-285 | §25.22 | GATE-AUGUR-14 | M4 | — | Run the speed test, then interpret it |
+| CX-286 | §25.22 | GATE-AUGUR-33 | M3 | — | Repeated reads of a sensor always add information |
+| CX-287 | §25.22 | GATE-AUGUR-08 | M3 | — | A memo keyed by a semantic receipt beats a dependency graph, or may omit an input |
+| CX-326 | §30.7 | GATE-GROUND-02 | M5 | — | Fit the clock offset to the event being scored |
+| CX-327 | §30.7 | GATE-GROUND-02, GATE-GROUND-03 | M5 | — | Cross-correlating command and response fits the clock |
+| CX-328 | §30.8 | GATE-GROUND-03 | M5 | — | A good local fit identifies its parameters |
+| CX-329 | §30.8 | GATE-GROUND-03 | M5 | — | Friction can be identified from any traction run |
+| CX-330 | §30.12 | GATE-GROUND-06 | M5 | — | Pool calibration data across regimes to get more points |
+| CX-331 | §30.21 | GATE-GROUND-04, GATE-GROUND-05 | M5 | — | Score a fit on its own calibration data |
+| CX-332 | §30.21 | GATE-GROUND-04 | M5 | — | Matching the observed speed validates the model |
+| CX-333 | §30.21 | GATE-GROUND-05 | M5 | — | Twenty clean real trials support "under 5%" |
+| CX-334 | §30.21 | GATE-GROUND-01 | M1 | — | Recovering planted parameters from a simulator is a Reality result |
+| CX-335 | §30.2 | GATE-GROUND-01 | M1 | — | Agreement between tiers shows the model is right |
 | CX-352 | §33.11 | — | M0 | — | A branch on abs(omega) <= 1e-12 rad/s separates straight from curved motion |
 | CX-353 | §33.12 | — | M0 | — | A stride tuple means the same thing in every array library |
 | CX-354 | §33.14 | — | M0 | — | A dimension vector is all the typing a quantity needs |
@@ -326,5 +379,50 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-527 | §24.21 | — | M2 | — | Importance weights from two estimators may be multiplied |
 | CX-528 | §24.22 | GATE-ARENA-14 | M1 | — | Key a timed disturbance by control tick |
 | CX-529 | §24.22 | GATE-ARENA-14 | M1 | — | Key a disturbance by event order |
+| CX-530 | §16.19 | GATE-KIN-08 | M2 | — | Sort worlds into row classes once, at reset |
+| CX-531 | §16.19 | GATE-KIN-08 | M2 | — | A lane group goes idle once most of its worlds have converged |
+| CX-532 | §16.19 | GATE-KIN-08 | M2 | — | A reduction tree may be sized by the class loop bound |
+| CX-533 | §16.20 | GATE-KIN-09 | M8 | — | Two robots cannot touch within a tile if their closing speed is zero |
+| CX-534 | §16.20 | KILL-INTERACT | M2 | — | Per-world time tiles between interactions are a general ten-fold lever |
+| CX-535 | §16.20 | KILL-INTERACT | M2 | — | Decoupled stepping of separated robots is a throughput lever |
+| CX-536 | §16.21 | GATE-KIN-10 | M6 | — | A zero gradient means a stationary point |
+| CX-537 | §16.21 | GATE-KIN-10 | M6 | — | The derivative of the step at a contact boundary is one number |
+| CX-538 | §16.22 | GATE-KIN-11 | M2 | — | Either root of the loop equation will do |
+| CX-539 | §16.22 | GATE-KIN-11 | M2 | — | A closed-form closure is valid over the whole joint range |
+| CX-540 | §16.23 | GATE-KIN-12 | M2 | — | A leaves-first factor has no fill for any contact row |
+| CX-541 | §16.23 | GATE-KIN-12 | M2 | — | Tree sparsity helps every mechanism |
+| CX-542 | §16.24 | GATE-KIN-13 | M2 | — | A loop that is stable for the exact held-input plant is stable on the tier |
+| CX-543 | §16.24 | GATE-KIN-13 | M2 | — | An asymptotically stable loop meets its deadline |
+| CX-544 | §16.24 | GATE-KIN-13 | M2 | — | Halving the control period together with the step is a refinement study |
+| CX-545 | §25.29 | — | M4 | — | A simulation relation transports a chance claim |
+| CX-546 | §25.30 | — | M3 | — | Fill every parameter value above the first success |
+| CX-547 | §25.31 | — | M3 | — | Every term of a sum is at most 1, so the sum is |
+| CX-548 | §25.32 | — | M3 | — | Boxes will find a contradiction between two sizing relations |
+| CX-549 | §25.33 | — | M4 | — | A relaxation that omits a resource still bounds every controller |
+| CX-550 | §25.34 | — | M4 | — | Minimum energy is convex in torque and gear ratio |
+| CX-551 | §25.35 | — | M4 | — | A bounded split set can decide any constraint |
+| CX-552 | §25.36 | — | M1 | — | One feasible command per load vertex certifies the controller |
+| CX-553 | §25.37 | — | M3 | — | Pairwise independent reads are independent |
+| CX-554 | §25.38 | — | M4 | — | A label count is enough; and independent extremes make a counterexample |
+| CX-555 | §25.39 | — | M4 | — | A small increment is a fixed point; a weight sweep finds every nondominated build |
+| CX-556 | §30.24 | GATE-GROUND-11 | M5 | — | A synchronized clock separates exposure delay from mount position |
+| CX-557 | §30.12 | GATE-GROUND-06 | M5 | — | Twenty episodes are twenty draws |
+| CX-558 | §30.14 | GATE-GROUND-08 | M5 | — | A scale estimate far from one is shrinkage |
+| CX-559 | §30.14 | GATE-GROUND-08 | M5 | — | The registration residual is the transform's uncertainty |
+| CX-560 | §30.5 | GATE-GROUND-01 | M5 | — | A log of completed trials is a log of trials |
+| CX-561 | §30.5 | GATE-GROUND-05 | M5 | — | Split rows at random |
+| CX-562 | §30.3 (ADR-GROUND-04) | GATE-GROUND-03 | M5 | — | Regularize an unidentifiable fit |
+| CX-563 | §30.9 | GATE-GROUND-04 | M5 | — | Fit contact before the actuator |
+| CX-564 | §30.10 | GATE-GROUND-04 | M5 | — | Sample identified fields independently |
+| CX-565 | §30.9, §30.10 | GATE-GROUND-04 | M5 | — | More samples always shrink the posterior |
+| CX-566 | §30.8 | GATE-GROUND-04 | M5 | — | A probe that is perfect in its law class is right |
+| CX-567 | §30.3 (ADR-GROUND-09), §30.13 | GATE-GROUND-07 | M5 | — | A kernel or optimal-transport drift test will see a shift |
+| CX-568 | §30.18 | GATE-GROUND-09 | M5 | — | Screen a kit's direct inputs for the private mark |
+| CX-569 | §30.18 | GATE-GROUND-09 | M5 | — | A kit is for the result that won |
+| CX-570 | §30.22, §30.23 | GATE-GROUND-10 | M5 | — | The stand-in is close enough to be the first real cell |
+| CX-571 | §20.23 | GATE-SENS-15 | M3 | — | Average the force over the exposure, then apply the sensor's overload clip |
+| CX-572 | §20.24 | GATE-SENS-16 | M3 | — | Sensor coverage is ray geometry against the scene |
+| CX-573 | §20.25 | GATE-SENS-18 | M3 | — | Unwrap a sampled modulo encoder to the nearest increment |
+| CX-574 | §20.25 | GATE-SENS-18 | M3 | — | A six-axis force-torque sensor reads the sum of the sole's contact forces |
 
-Summary: 321 counterexamples.
+Summary: 419 counterexamples.

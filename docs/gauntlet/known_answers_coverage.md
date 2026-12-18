@@ -17,6 +17,7 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §11 Conventions | 16 | KA-191 to KA-206 | 0 | 4 |
 | §13 Marrow: the algebraic core | 37 | KA-228 to turn-D | 0 | 3 |
 | §15 Sinew: actuators, transmissions, power | 47 | KA-293 to sinew-late-02 | 0 | 6 |
+| §18 Traction: collision, contact, wheels, tracks, terrain | 43 | KA-387 to KA-943 | 2 | 2 |
 | §21 Spark: GPU backends and the kernel toolchain | 28 | KA-525 to KA-552 | 3 | 3 |
 | §22 Reflex: estimation, control, gaits, skills, shields | 8 | reflex-lift-linear to reflex-sampled-damper | 0 | 0 |
 | §24 Arena: tasks, requirements, fixtures, metrics, qualification | 38 | KA-594 to KA-ARENA-E2 | 11 | 0 |
@@ -33,13 +34,13 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §46 | 7 | KA-908 to KA-914 | 0 | 0 |
 | §47 | 7 | KA-915 to KA-921 | 0 | 0 |
 | Appendices J and L | 18 | KA-922 to KA-939 | 0 | 0 |
-| **Total** | **523** | KA-001 to reflex-sampled-damper | **44** | **20** |
+| **Total** | **566** | KA-001 to reflex-sampled-damper | **46** | **22** |
 
-By tier: G0 180 rows, G1 292, G2 6, G3 17, G4 9, G5 19 (sum 523).
+By tier: G0 183 rows, G1 327, G2 8, G3 19, G4 10, G5 19 (sum 566).
 
-By eligibility: eligible 71, obligation: tolerance 20, obligation: control 430, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 71, obligation: tolerance 22, obligation: control 471, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
 
-Shared-fixture `same_as` links: total 8 (printed 1, registry-only 7).
+Shared-fixture `same_as` links: total 9 (printed 2, registry-only 7).
 
 | Row | Target | Fixture | Class |
 |---|---|---|---|
@@ -47,6 +48,7 @@ Shared-fixture `same_as` links: total 8 (printed 1, registry-only 7).
 | KA-034 | KA-018 | boundary-screen-65536 | registry-only |
 | KA-036 | KA-026 | docking-fixture | registry-only |
 | KA-238 | KA-044 | c03-inertia | printed |
+| KA-616 | KA-413 | quad-split-grip | printed |
 | KA-838 | KA-096 | contact-strata | registry-only |
 | KA-912 | KA-024 | docking-fixture | registry-only |
 | KA-913 | KA-023 | docking-fixture | registry-only |

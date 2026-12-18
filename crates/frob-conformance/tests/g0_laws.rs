@@ -47,8 +47,12 @@ pub mod cx_doctrine;
 pub mod cx_marrow;
 #[path = "support/delivery_known_answers.rs"]
 pub mod delivery_known_answers;
+#[path = "g0/kinesis_cx.rs"]
+pub mod kinesis_cx;
 #[path = "support/register_known_answers.rs"]
 pub mod register_known_answers;
+#[path = "g0/sensorium_cx.rs"]
+pub mod sensorium_cx;
 
 fn main() -> ExitCode {
     match builtins::g0_table()
@@ -72,6 +76,8 @@ fn main() -> ExitCode {
         .and_then(register_known_answers::extend)
         .and_then(delivery_known_answers::extend_g0_table)
         .and_then(appendix_jl::extend)
+        .and_then(kinesis_cx::extend)
+        .and_then(sensorium_cx::extend)
     {
         Ok(table) => tier_main(&table),
         Err(err) => {

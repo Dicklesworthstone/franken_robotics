@@ -944,3 +944,34 @@ rows = [
 ]
 bead = "NJLx-02"
 note = "Allocated 18 Appendices J and L known answers KA-922 to KA-939 (verb registry baseline/reconciliation/clusters and nine worked artifacts; 16 exact, 2 printed-digits(4), 10 derivations on file, concrete negative controls pending owner beads and N38b-05 NC seeding)."
+
+[[change]]
+date = "2026-12-18"
+kind = "obligation-closed"
+chapter = "Traction"
+column = "control"
+rows = [
+  "KA-387", "KA-388", "KA-389", "KA-391", "KA-392", "KA-393", "KA-394", "KA-395",
+  "KA-397", "KA-402", "KA-405", "KA-406", "KA-407", "KA-411", "KA-414", "KA-415",
+  "KA-416", "KA-417", "KA-419", "KA-422", "KA-423", "KA-425",
+]
+bead = "N18-KA"
+note = "Owner beads and battery bead N18b-32 supply 22 of the 24 plan-time none-stated Traction controls; KA-398 (N18a-27) and KA-424 (BD-154) remain obligation: control."
+
+[[change]]
+date = "2026-12-18"
+kind = "obligation-closed"
+chapter = "Traction"
+column = "tolerance"
+rows = ["KA-388", "KA-395", "KA-413", "KA-414"]
+bead = "N18-KA"
+note = "Carriers BD-085, N18a-28, and N18b-32 set four of the six plan-time open Traction tolerances; KA-390 (BD-033, N18b-01) and KA-407 (BD-230) remain to-set."
+
+[[change]]
+date = "2026-12-18"
+kind = "row-appended"
+chapter = "Traction"
+column = "ka_rows"
+rows = ["KA-940", "KA-941", "KA-942", "KA-943"]
+bead = "N18-KA"
+note = "Allocated 4 late Traction known-answer rows KA-940..=KA-943 (§18.19 response-batch bound/mode/flops and §18.20 swept-arc sagitta)."

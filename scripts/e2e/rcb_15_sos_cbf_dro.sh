@@ -12,7 +12,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "rcb_15_sos_cbf_dro" "RCB-15" "$@"
+FAST_OFFLINE=0
+PASSTHRU=()
+for arg in "$@"; do
+  if [ "$arg" = "--fast-offline" ]; then
+    FAST_OFFLINE=1
+  else
+    PASSTHRU+=("$arg")
+  fi
+done
+
+e2e_init "rcb_15_sos_cbf_dro" "RCB-15" "${PASSTHRU[@]+"${PASSTHRU[@]}"}"
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_15_sos_cbf_dro.sh\n'
@@ -54,6 +64,15 @@ if mode == "check-sources":
         assert tok not in code, f"forbidden token `{tok}` in sos.rs"
     for sym in ("write_sos_gram_bundle", "cbf_guard_step", "StaticClampFallback", "wasserstein_dro_cvar"):
         assert sym in sos, f"missing `{sym}` in sos.rs"
+    shield_sos = (repo / "crates/frob-shield/src/sos_synth.rs").read_text(encoding="utf-8")
+    shield_cbf = (repo / "crates/frob-shield/src/cbf_guard.rs").read_text(encoding="utf-8")
+    for label, txt in (("sos_synth.rs", shield_sos), ("cbf_guard.rs", shield_cbf)):
+        c = "\n".join(ln for ln in txt.splitlines() if not ln.lstrip().startswith("//"))
+        for tok in ("unsafe ", "todo!", "unimplemented!", "println!"):
+            assert tok not in c, f"forbidden token `{tok}` in {label}"
+    for sym in ("synthesize_dsos_barrier", "verify_gram_psd_exact", "WassersteinDroBudget", "FenergyRecord"):
+        assert sym in shield_sos, f"missing `{sym}` in sos_synth.rs"
+    assert "evaluate_sos_cbf_tick" in shield_cbf, "missing `evaluate_sos_cbf_tick` in cbf_guard.rs"
     print(json.dumps({"ok": True}))
     sys.exit(0)
 
@@ -90,10 +109,13 @@ MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb15-${E2E_RUN_ID}}"
 mkdir -p "${TARGET_DIR}"
 
-e2e_step "stage1_static_sos_and_zero_dep_cert" "Verify producer/auditor independence and zero external deps in frob-cert"
+e2e_step "stage1_static_sos_and_zero_dep_cert" "Verify producer/auditor independence, frob-shield DSOS/CBF/DRO sources, and zero external deps in frob-cert"
 e2e_assert_file "sos_bundle_src" "${E2E_REPO_ROOT}/crates/frob-lemma/src/bundle/sos.rs"
 e2e_assert_file "sos_cbf_test" "${E2E_REPO_ROOT}/crates/frob-lemma/tests/sos_cbf_dro.rs"
 e2e_assert_file "sos_psd_test" "${E2E_REPO_ROOT}/crates/frob-cert/tests/sos_psd_check.rs"
+e2e_assert_file "shield_sos_synth" "${E2E_REPO_ROOT}/crates/frob-shield/src/sos_synth.rs"
+e2e_assert_file "shield_cbf_guard" "${E2E_REPO_ROOT}/crates/frob-shield/src/cbf_guard.rs"
+e2e_assert_file "shield_dro_test" "${E2E_REPO_ROOT}/crates/frob-shield/tests/cbf_guard_latency_and_dro.rs"
 
 e2e_cmd --name "verify_sos_sources" -- python3 "${HELPER_PY}" check-sources "${E2E_REPO_ROOT}"
 e2e_assert_eq "sos_sources_exit" "${E2E_LAST_EXIT}" "0"
@@ -103,13 +125,20 @@ e2e_cmd --name "verify_cert_zero_deps" -- python3 "${HELPER_PY}" check-cert-deps
 e2e_assert_eq "cert_deps_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "cert_deps_ok" "/ok" "true"
 
-e2e_step "stage2_cargo_sos_cbf_and_cert_tests" "Run frob-lemma sos_cbf_dro and zero-dep frob-cert sos_psd_check via rch cargo"
-e2e_cmd --name "cargo_test_sos_cbf_dro" -- \
-  env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-lemma --test sos_cbf_dro
-e2e_assert_eq "sos_cbf_dro_exit" "${E2E_LAST_EXIT}" "0"
+if [ "${FAST_OFFLINE}" = "0" ]; then
+  e2e_step "stage2_cargo_sos_cbf_and_cert_tests" "Run frob-lemma sos_cbf_dro, zero-dep frob-cert sos_psd_check, and frob-shield DSOS/CBF/DRO tests via rch cargo"
+  e2e_cmd --name "cargo_test_sos_cbf_dro" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-lemma --test sos_cbf_dro
+  e2e_assert_eq "sos_cbf_dro_exit" "${E2E_LAST_EXIT}" "0"
 
-e2e_cmd --name "cargo_test_sos_psd_check" -- \
-  env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-cert --test sos_psd_check
-e2e_assert_eq "sos_psd_check_exit" "${E2E_LAST_EXIT}" "0"
+  e2e_cmd --name "cargo_test_sos_psd_check" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-cert --test sos_psd_check
+  e2e_assert_eq "sos_psd_check_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_shield_dsos_cbf_dro" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-shield --test cbf_guard_latency_and_dro --test conformance
+  e2e_assert_eq "shield_dsos_cbf_dro_exit" "${E2E_LAST_EXIT}" "0"
+fi

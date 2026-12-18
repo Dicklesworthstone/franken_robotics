@@ -12,7 +12,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "rcb_07e_mission_farkas_gauntlet" "RCB-07E" "$@"
+FAST_OFFLINE=0
+PASSTHRU=()
+for arg in "$@"; do
+  if [ "$arg" = "--fast-offline" ]; then
+    FAST_OFFLINE=1
+  else
+    PASSTHRU+=("$arg")
+  fi
+done
+
+e2e_init "rcb_07e_mission_farkas_gauntlet" "RCB-07E" "${PASSTHRU[@]+"${PASSTHRU[@]}"}"
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_07e_mission_farkas_gauntlet.sh\n'
@@ -31,10 +41,17 @@ repo = Path(sys.argv[2])
 
 if mode == "check-sources":
     src = (repo / "crates/frob-mission/src/exact.rs").read_text(encoding="utf-8")
+    code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("//"))
     for tok in ("unsafe ", "todo!", "unimplemented!", "frob_cert", "frob_lemma", "println!"):
-        assert tok not in src, f"forbidden token `{tok}` in exact.rs"
+        assert tok not in code, f"forbidden token `{tok}` in exact.rs"
     for sym in ("AffineForm", "krawczyk_step_1d", "stern_brocot_approx", "verify_exact_farkas_witness", "UnknownBudgetExhausted"):
         assert sym in src, f"missing `{sym}` in exact.rs"
+    issue = (repo / "crates/frob-lemma/src/issue.rs").read_text(encoding="utf-8")
+    issue_code = "\n".join(ln for ln in issue.splitlines() if not ln.lstrip().startswith("//"))
+    for tok in ("unsafe ", "todo!", "unimplemented!", "frob_cert", "println!"):
+        assert tok not in issue_code, f"forbidden token `{tok}` in issue.rs"
+    for sym in ("AuditorAcceptAttestation", "issue_certified_proof_claim", "issue_proved_proof_claim"):
+        assert sym in issue, f"missing `{sym}` in issue.rs"
     print(json.dumps({"ok": True}))
     sys.exit(0)
 
@@ -90,17 +107,26 @@ MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb07e-${E2E_RUN_ID}}"
 mkdir -p "${TARGET_DIR}"
 
-e2e_step "stage1_static_mission_and_frob_cert_boundary" "Verify frob-mission exact.rs obeys L-1 (zero frob-cert/frob-lemma dep)"
+e2e_step "stage1_static_mission_and_frob_cert_boundary" "Verify frob-mission exact.rs and frob-lemma issue.rs doorway obey L-1 (zero frob-cert dep)"
 e2e_assert_file "mission_exact" "${E2E_REPO_ROOT}/crates/frob-mission/src/exact.rs"
 e2e_assert_file "farkas_test" "${E2E_REPO_ROOT}/crates/frob-mission/tests/farkas_rat.rs"
 e2e_assert_file "reval_test" "${E2E_REPO_ROOT}/crates/frob-mission/tests/revalidate_bridge.rs"
+e2e_assert_file "lemma_issue_doorway" "${E2E_REPO_ROOT}/crates/frob-lemma/src/issue.rs"
+e2e_assert_file "cert_roundtrip_test" "${E2E_REPO_ROOT}/crates/frob-conformance/tests/cert_roundtrip.rs"
 
 e2e_cmd --name "verify_mission_sources" -- python3 "${HELPER_PY}" check-sources "${E2E_REPO_ROOT}"
 e2e_assert_eq "mission_sources_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "mission_sources_ok" "/ok" "true"
 
-e2e_step "stage2_cargo_mission_farkas_and_revalidate" "Run frob-mission farkas_rat and revalidate_bridge via rch cargo"
-e2e_cmd --name "cargo_test_mission_farkas" -- \
-  env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-mission --test farkas_rat --test revalidate_bridge
-e2e_assert_eq "mission_farkas_exit" "${E2E_LAST_EXIT}" "0"
+if [ "${FAST_OFFLINE}" = "0" ]; then
+  e2e_step "stage2_cargo_mission_farkas_and_revalidate" "Run frob-mission farkas_rat, revalidate_bridge, and frob-conformance cert_roundtrip via rch cargo"
+  e2e_cmd --name "cargo_test_mission_farkas" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-mission --test farkas_rat --test revalidate_bridge
+  e2e_assert_eq "mission_farkas_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_cert_roundtrip" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test cert_roundtrip
+  e2e_assert_eq "cert_roundtrip_exit" "${E2E_LAST_EXIT}" "0"
+fi

@@ -174,9 +174,46 @@ _c3="0"; grep -qsF "dirty-worktree-quarantined" "${E2E_LAST_STDERR}" && _c3="1"
 e2e_assert_eq "nc3_named" "${_c3}" "1" --gate "INT-FSIM-18"
 
 # ---------------------------------------------------------------------------
-# Step 4: Out-of-process worker check (when compiled binary supplied)
+# Step 4: Verify frob-fsim linear typestate session/client/DST files & optional worker binary
 # ---------------------------------------------------------------------------
-e2e_step "worker_parity_probe" "Check compiled out-of-process frob-fsim-worker when available"
+e2e_step "worker_session_and_parity_probe" "Verify frob-fsim worker_session/worker_client/DST sources and optional compiled worker binary"
+e2e_assert_file "fsim_worker_session" "${REPO_ROOT}/crates/frob-fsim/src/worker_session.rs" --gate "INT-FSIM-18"
+e2e_assert_file "fsim_worker_client" "${REPO_ROOT}/crates/frob-fsim/src/worker_client.rs" --gate "INT-FSIM-18"
+e2e_assert_file "fsim_worker_parity_test" "${REPO_ROOT}/crates/frob-fsim/tests/worker_parity.rs" --gate "INT-FSIM-18"
+e2e_assert_file "fsim_dst_worker_test" "${REPO_ROOT}/crates/frob-fsim/tests/dst_worker.rs" --gate "INT-FSIM-18"
+
+WORKER_CHECK_PY="${E2E_WORK_DIR}/check_worker_src.py"
+cat > "${WORKER_CHECK_PY}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+repo = Path(sys.argv[1])
+ws = (repo / "crates/frob-fsim/src/worker_session.rs").read_text(encoding="utf-8")
+wc = (repo / "crates/frob-fsim/src/worker_client.rs").read_text(encoding="utf-8")
+for label, txt in (("worker_session.rs", ws), ("worker_client.rs", wc)):
+    code = "\n".join(ln for ln in txt.splitlines() if not ln.lstrip().startswith("//"))
+    for tok in ("unsafe ", "todo!", "unimplemented!", "println!"):
+        assert tok not in code, f"forbidden token `{tok}` in {label}"
+for sym in ("pub struct Init", "pub struct Stepping", "pub struct Draining", "pub struct Closed", "decode_step_frame"):
+    assert sym in ws, f"missing `{sym}` in worker_session.rs"
+for sym in ("pub trait WorkerTransport", "pub fn run_framed_worker_rollout"):
+    assert sym in wc, f"missing `{sym}` in worker_client.rs"
+print(json.dumps({"ok": True}))
+PY
+e2e_cmd --name "verify_fsim_worker_sources" -- python3 "${WORKER_CHECK_PY}" "${REPO_ROOT}"
+e2e_assert_eq "fsim_worker_sources_exit" "${E2E_LAST_EXIT}" "0" --gate "INT-FSIM-18"
+e2e_assert_json "fsim_worker_sources_ok" "/ok" "true" --gate "INT-FSIM-18"
+
+if [ "${E2E_RUN_CARGO_WORKER_TESTS:-0}" = "1" ]; then
+  TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb11-${E2E_RUN_ID}}"
+  mkdir -p "${TARGET_DIR}"
+  e2e_cmd --name "cargo_test_fsim_worker" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${REPO_ROOT}/Cargo.toml" -p frob-fsim --no-default-features --test worker_parity --test dst_worker
+  e2e_assert_eq "fsim_worker_cargo_exit" "${E2E_LAST_EXIT}" "0" --gate "INT-FSIM-18"
+fi
+
 if [ -n "${FROB_FSIM_WORKER_BIN:-}" ] && [ -x "${FROB_FSIM_WORKER_BIN}" ]; then
   e2e_cmd --name "worker_self_check" -- "${FROB_FSIM_WORKER_BIN}" --self-check
   e2e_assert_eq "worker_self_check_exit" "${E2E_LAST_EXIT}" "0" --gate "INT-FSIM-18"

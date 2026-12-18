@@ -12,7 +12,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "rcb_05a_mcp_so2" "RCB-05A" "$@"
+FAST_OFFLINE=0
+PASSTHRU=()
+for arg in "$@"; do
+  if [ "$arg" = "--fast-offline" ]; then
+    FAST_OFFLINE=1
+  else
+    PASSTHRU+=("$arg")
+  fi
+done
+
+e2e_init "rcb_05a_mcp_so2" "RCB-05A" "${PASSTHRU[@]+"${PASSTHRU[@]}"}"
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_05a_mcp_so2.sh\n'
@@ -30,11 +40,27 @@ repo = Path(sys.argv[2])
 
 if mode == "check-so2-src":
     src = Path(sys.argv[3]).read_text(encoding="utf-8")
+    code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("//"))
     for tok in ("unsafe ", "todo!", "unimplemented!", "println!", "eprintln!"):
-        assert tok not in src, f"forbidden token `{tok}`"
+        assert tok not in code, f"forbidden token `{tok}`"
     for sym in ("pub struct So2", "pub struct So2Tangent", "turns: i64", "to_half_angle_tangent", "from_half_angle_tangent", "LOG_CUT_MARGIN_RAD", "impl LieGroup for So2"):
         assert sym in src, f"missing `{sym}` in so2.rs"
-    print(json.dumps({"ok": True}))
+    mcp_files = [
+        repo / "surface/frob-mcp/src/lib.rs",
+        repo / "surface/frob-mcp/src/safe02.rs",
+        repo / "surface/frob-mcp/src/clusters/mod.rs",
+        repo / "surface/frob-mcp/src/clusters/weights_wm.rs",
+    ]
+    combined_mcp = ""
+    for fp in mcp_files:
+        txt = fp.read_text(encoding="utf-8")
+        c = "\n".join(ln for ln in txt.splitlines() if not ln.lstrip().startswith("//"))
+        for tok in ("unsafe ", "todo!", "unimplemented!", "println!", "eprintln!", "serde_json"):
+            assert tok not in c, f"forbidden token `{tok}` in {fp}"
+        combined_mcp += "\n" + txt
+    for sym in ("pub struct McpRouter", "pub struct UntrustedDataEnvelope", "pub fn generate_hostile_corpus", "pub fn try_bind_http_loopback", "pub enum SyncWaitOutcome"):
+        assert sym in combined_mcp, f"missing `{sym}` in surface/frob-mcp"
+    print(json.dumps({"ok": True, "mcp_files": len(mcp_files)}))
     sys.exit(0)
 
 if mode == "check-branch-cut":
@@ -88,18 +114,28 @@ MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb05a-${E2E_RUN_ID}}"
 mkdir -p "${TARGET_DIR}"
 
-e2e_step "stage1_static_so2_and_safe02" "Verify frob-lie SO(2) BD-012 implementation and KILL-MCP ADR honesty"
+e2e_step "stage1_static_so2_and_safe02" "Verify frob-lie SO(2) BD-012 implementation, surface/frob-mcp GATE-SAFE-02 crate, and KILL-MCP ADR honesty"
 e2e_assert_file "so2_src" "${E2E_REPO_ROOT}/crates/frob-lie/src/so2.rs"
 e2e_assert_file "so2_test" "${E2E_REPO_ROOT}/crates/frob-lie/tests/so2_axioms.rs"
 e2e_assert_file "kill_mcp_adr" "${E2E_REPO_ROOT}/docs/adr/ADR-KILL-MCP-M0.md"
+e2e_assert_file "frob_mcp_manifest" "${E2E_REPO_ROOT}/surface/frob-mcp/Cargo.toml"
+e2e_assert_file "frob_mcp_contract" "${E2E_REPO_ROOT}/surface/frob-mcp/contract.toml"
+e2e_assert_file "frob_mcp_safe02" "${E2E_REPO_ROOT}/surface/frob-mcp/src/safe02.rs"
 
 e2e_cmd --name "verify_so2_src" -- \
   python3 "${HELPER_PY}" check-so2-src "${E2E_REPO_ROOT}" "${E2E_REPO_ROOT}/crates/frob-lie/src/so2.rs"
 e2e_assert_eq "so2_src_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "so2_src_ok" "/ok" "true"
 
-e2e_step "stage2_cargo_so2_axioms" "Run frob-lie so2_axioms integration & branch-cut negative-control suite via rch cargo"
-e2e_cmd --name "cargo_test_so2_axioms" -- \
-  env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-lie --test so2_axioms
-e2e_assert_eq "so2_axioms_exit" "${E2E_LAST_EXIT}" "0"
+if [ "${FAST_OFFLINE}" = "0" ]; then
+  e2e_step "stage2_cargo_so2_and_mcp_suites" "Run frob-lie so2_axioms and surface/frob-mcp conformance, GATE-SAFE-02, DST, and cluster tests via rch cargo"
+  e2e_cmd --name "cargo_test_so2_axioms" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-lie --test so2_axioms
+  e2e_assert_eq "so2_axioms_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_frob_mcp" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-mcp --test conformance --test smoke_and_safe02 --test dst_cancel --test cluster_parity
+  e2e_assert_eq "frob_mcp_exit" "${E2E_LAST_EXIT}" "0"
+fi

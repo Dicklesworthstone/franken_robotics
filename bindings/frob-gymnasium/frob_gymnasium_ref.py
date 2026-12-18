@@ -106,9 +106,12 @@ class FrobQuadrupedStrideEnv:
         if options and "initial_state" in options:
             raw = options["initial_state"]
             if isinstance(raw, (list, tuple)) and len(raw) == 6:
-                self._state = tuple(float(v) for v in raw)  # type: ignore[assignment]
+                parsed = tuple(float(v) for v in raw)
+                if not all(math.isfinite(v) for v in parsed):
+                    raise ValueError("FROB-REF-722: initial_state must be a 6-tuple of finite floats")
+                self._state = parsed  # type: ignore[assignment]
             else:
-                raise ValueError("initial_state must be a 6-tuple of finite floats")
+                raise ValueError("FROB-REF-722: initial_state must be a 6-tuple of finite floats")
         else:
             self._state = (0.0, z0, pitch0, vx0, 0.0, 0.0)
 
@@ -168,5 +171,6 @@ class FrobQuadrupedStrideEnv:
             "state_digest": self.state_digest(),
             "execution_authorized": False,
             "hardware_safety_signoff": False,
+            "sim_to_real_certified": False,
             "reality_scope": "no-claim",
         }

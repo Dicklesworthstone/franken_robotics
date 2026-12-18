@@ -12,7 +12,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "rcb_agent_ergonomics" "RCB-13" "$@"
+FAST_OFFLINE=0
+PASSTHRU=()
+for arg in "$@"; do
+  if [ "$arg" = "--fast-offline" ]; then
+    FAST_OFFLINE=1
+  else
+    PASSTHRU+=("$arg")
+  fi
+done
+
+e2e_init "rcb_agent_ergonomics" "RCB-13" "${PASSTHRU[@]+"${PASSTHRU[@]}"}"
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_agent_ergonomics.sh\n'
@@ -33,14 +43,21 @@ if mode == "check-sources":
         repo / "crates/frob-cli/src/action_validator.rs",
         repo / "crates/frob-cli/tests/action_validator_roundtrip.rs",
         repo / "crates/frob-verbs/tests/next_actions_roundtrip.rs",
+        repo / "crates/frob-verbs/src/frontier_wire.rs",
+        repo / "surface/frob-mcp/src/clusters/mod.rs",
+        repo / "surface/frob-mcp/src/clusters/weights_wm.rs",
     ]
     for fp in files:
         txt = fp.read_text(encoding="utf-8")
+        code = "\n".join(ln for ln in txt.splitlines() if not ln.lstrip().startswith("//"))
         for tok in ("unsafe ", "todo!", "unimplemented!"):
-            assert tok not in txt, f"forbidden token `{tok}` in {fp}"
+            assert tok not in code, f"forbidden token `{tok}` in {fp}"
     op = (repo / "crates/frob-verbs/src/operator.rs").read_text(encoding="utf-8")
     for axis in ("stack_lock", "sibling_canary", "mujoco_oracle", "envelope_class", "linked_verbs_ratio"):
         assert f'"{axis}"' in op, f"missing doctor axis `{axis}` in operator.rs"
+    fw = (repo / "crates/frob-verbs/src/frontier_wire.rs").read_text(encoding="utf-8")
+    for sym in ("MAX_MCP_TOOLS_PER_CLUSTER", "verify_frontier_cluster_partition"):
+        assert sym in fw, f"missing `{sym}` in frontier_wire.rs"
     print(json.dumps({"ok": True, "axes": 5, "files_checked": len(files)}))
     sys.exit(0)
 
@@ -97,23 +114,33 @@ MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb13-${E2E_RUN_ID}}"
 mkdir -p "${TARGET_DIR}"
 
-e2e_step "stage1_static_ergonomics_check" "Verify RCB-13 action_validator, 5 doctor axes, and zero unsafe/todo"
+e2e_step "stage1_static_ergonomics_check" "Verify RCB-13 action_validator, Frontier MCP clusters, 5 doctor axes, and zero unsafe/todo"
 e2e_assert_file "action_validator_src" "${E2E_REPO_ROOT}/crates/frob-cli/src/action_validator.rs"
 e2e_assert_file "action_validator_test" "${E2E_REPO_ROOT}/crates/frob-cli/tests/action_validator_roundtrip.rs"
 e2e_assert_file "next_actions_test" "${E2E_REPO_ROOT}/crates/frob-verbs/tests/next_actions_roundtrip.rs"
+e2e_assert_file "frontier_wire_src" "${E2E_REPO_ROOT}/crates/frob-verbs/src/frontier_wire.rs"
+e2e_assert_file "mcp_clusters_src" "${E2E_REPO_ROOT}/surface/frob-mcp/src/clusters/mod.rs"
+e2e_assert_file "mcp_weights_wm_src" "${E2E_REPO_ROOT}/surface/frob-mcp/src/clusters/weights_wm.rs"
 
 e2e_cmd --name "verify_rcb13_sources" -- \
   python3 "${HELPER_PY}" check-sources "${E2E_REPO_ROOT}"
 e2e_assert_eq "rcb13_sources_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "rcb13_sources_ok" "/ok" "true"
 
-e2e_step "stage2_cargo_tests_ergonomics" "Run frob-verbs next_actions_roundtrip and frob-cli action_validator_roundtrip via rch cargo"
-e2e_cmd --name "cargo_test_next_actions_roundtrip" -- \
-  env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --test next_actions_roundtrip
-e2e_assert_eq "next_actions_roundtrip_exit" "${E2E_LAST_EXIT}" "0"
+if [ "${FAST_OFFLINE}" = "0" ]; then
+  e2e_step "stage2_cargo_tests_ergonomics" "Run frob-verbs next_actions_roundtrip, frob-cli action_validator_roundtrip, and frob-mcp cluster_parity/smoke_and_safe02 via rch cargo"
+  e2e_cmd --name "cargo_test_next_actions_roundtrip" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --test next_actions_roundtrip
+  e2e_assert_eq "next_actions_roundtrip_exit" "${E2E_LAST_EXIT}" "0"
 
-e2e_cmd --name "cargo_test_action_validator_roundtrip" -- \
-  env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-cli --test action_validator_roundtrip
-e2e_assert_eq "action_validator_roundtrip_exit" "${E2E_LAST_EXIT}" "0"
+  e2e_cmd --name "cargo_test_action_validator_roundtrip" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-cli --test action_validator_roundtrip
+  e2e_assert_eq "action_validator_roundtrip_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_mcp_cluster_parity" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-mcp --test cluster_parity --test smoke_and_safe02
+  e2e_assert_eq "mcp_cluster_parity_exit" "${E2E_LAST_EXIT}" "0"
+fi

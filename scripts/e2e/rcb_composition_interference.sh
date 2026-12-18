@@ -115,13 +115,15 @@ for s in "${LEVER_SCRIPTS[@]}"; do
   e2e_assert_file "exists_${s}" "${SCRIPT_DIR}/${s}"
 done
 
+e2e_assert_file "composition_interference_test" "${E2E_REPO_ROOT}/crates/frob-conformance/tests/composition_interference.rs"
+
 e2e_cmd --name "verify_legal_pack" -- \
   python3 "${HELPER_PY}" check-legal-pack "${E2E_REPO_ROOT}" "${E2E_REPO_ROOT}/docs/provenance/LEGAL.md"
 e2e_assert_eq "legal_pack_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "legal_pack_ok" "/ok" "true"
 
-e2e_step "stage2_verify_all_lever_plants" "Run run-all.sh --verify-plants across rcb_14, rcb_15, rcb_17, rcb_18, rcb_19, rcb_20 (12 planted negative controls)"
-for sc in rcb_14_artifact_graph_voi rcb_15_sos_cbf_dro rcb_17_mondrian_crc rcb_18_ldfi_roughpath_fdr rcb_19_orbit_schrodinger rcb_20_raptorq_por; do
+e2e_step "stage2_verify_all_lever_plants" "Run run-all.sh --verify-plants across all 7 lever scripts rcb_14..rcb_20 (14 planted negative controls)"
+for sc in rcb_14_artifact_graph_voi rcb_15_sos_cbf_dro rcb_16_escrow_macaroons rcb_17_mondrian_crc rcb_18_ldfi_roughpath_fdr rcb_19_orbit_schrodinger rcb_20_raptorq_por; do
   e2e_cmd --name "verify_plants_${sc}" -- \
     env "FROB_E2E_TOOL=${FROB_E2E_TOOL}" /bin/bash "${SCRIPT_DIR}/run-all.sh" \
       --script "${sc}" --verify-plants --logs-dir "${SUB_LOGS}"
@@ -139,7 +141,13 @@ e2e_assert_json "rollback_ok" "/ok" "true"
 e2e_assert_json "rollback_window" "/rolled_back_at" "2"
 
 if [ "${FAST_OFFLINE}" = "0" ]; then
-  e2e_step "stage4_compose_all_7_lever_full_suites" "Run full Rust/E2E suites for rcb_14..rcb_20"
+  TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcbt10-${E2E_RUN_ID}}"
+  mkdir -p "${TARGET_DIR}"
+  e2e_step "stage4_compose_all_7_lever_full_suites" "Run composition_interference Rust suite and full suites for rcb_14..rcb_20"
+  e2e_cmd --name "cargo_test_composition_interference" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" -p frob-conformance --test composition_interference
+  e2e_assert_eq "composition_interference_exit" "${E2E_LAST_EXIT}" "0"
   for s in "${LEVER_SCRIPTS[@]}"; do
     e2e_cmd --name "compose_${s}" -- \
       env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/${s}"

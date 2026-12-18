@@ -54,6 +54,7 @@ class TestFrobGymnasiumParity(unittest.TestCase):
             self.assertTrue(env_a.observation_space.contains(obs_a))
             self.assertFalse(info_a["execution_authorized"])
             self.assertFalse(info_a["hardware_safety_signoff"])
+            self.assertFalse(info_a["sim_to_real_certified"])
 
         self.assertTrue(trunc_a)
         self.assertFalse(term_a)
@@ -106,6 +107,17 @@ class TestFrobGymnasiumParity(unittest.TestCase):
             env.step((math.nan, 0.0))
         with self.assertRaisesRegex(ValueError, "FROB-REF-722"):
             env.step((100.0, math.inf))
+
+    def test_refuses_non_finite_initial_state_and_reports_all_three_no_auth_flags(self) -> None:
+        env = FrobQuadrupedStrideEnv()
+        _obs, info = env.reset(seed=7)
+        self.assertFalse(info["execution_authorized"])
+        self.assertFalse(info["hardware_safety_signoff"])
+        self.assertFalse(info["sim_to_real_certified"])
+        with self.assertRaisesRegex(ValueError, "FROB-REF-722"):
+            env.reset(seed=7, options={"initial_state": (0.0, math.nan, 0.0, 0.0, 0.0, 0.0)})
+        with self.assertRaisesRegex(ValueError, "FROB-REF-722"):
+            env.reset(seed=7, options={"initial_state": (0.0, 0.32, math.inf, 0.0, 0.0, 0.0)})
 
 
 if __name__ == "__main__":

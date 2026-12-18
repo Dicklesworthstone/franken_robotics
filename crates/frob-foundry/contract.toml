@@ -1,0 +1,21 @@
+# Machine-readable crate contract for frob-foundry (RCB-09, N34-08).
+
+[crate]
+name = "frob-foundry"
+layer = 5
+rank = 6
+plane = "decision"
+determinism = "D0"
+evidence = "Estimated"
+gates = []
+refusals = []
+
+[budgets]
+wall_ms = 100
+memory_mib = 64
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]

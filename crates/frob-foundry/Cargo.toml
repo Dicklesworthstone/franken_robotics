@@ -1,0 +1,24 @@
+[package]
+name = "frob-foundry"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Worst-case interval/affine tolerance stack-up (ADR-KILL-TOLERANCE-M5) and statically non-authorizing build packets (RCB-09, §31)."
+
+[package.metadata.frob]
+layer = 5
+rank = 6
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+frob-design = { path = "../frob-design" }
+frob-model = { path = "../frob-model" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

@@ -311,6 +311,7 @@ e2e_assert_eq "arena_total_rows" "${ROW_COUNT}" "38"
 
 passed=0
 failed=0
+extra_failed=0
 control_obligations=0
 row_obligations=0
 unbound=0
@@ -351,33 +352,71 @@ while IFS=$'\t' read -r key due tier sites tol owner ctrl_yes; do
 
   receipt="${E2E_LAST_RECEIPT}"
   e2e_assert_file "${key}_receipt" "${receipt}"
-  state="$(python3 -B - "${receipt}" "${ctrl_yes}" "${E2E_LAST_EXIT}" <<'PY'
+  state="$(python3 -B - "${receipt}" "${key}" "${sites}" "${ctrl_yes}" "${E2E_LAST_EXIT}" <<'PY'
 import json, pathlib, sys
 doc = json.loads(pathlib.Path(sys.argv[1]).read_text("utf-8"))
-ctrl_yes = sys.argv[2]
-exit_code = int(sys.argv[3])
+expected_key = sys.argv[2]
+expected_sites = {s for s in sys.argv[3].split(",") if s}
+ctrl_yes = sys.argv[4]
+exit_code = int(sys.argv[5])
+
+if doc.get("filter") != f"ka:{expected_key}" or not expected_sites:
+    print("fail")
+    sys.exit(0)
 ka = (doc.get("counts") or {}).get("known_answers") or {}
 if ka.get("due") != 1 or ka.get("failed", -1) != 0 or ka.get("controls_missed", -1) != 0:
     print("fail")
     sys.exit(0)
-caught_ids = {
-    c.get("id", "")
-    for c in doc.get("controls", [])
-    if c.get("outcome") == "caught"
-}
+controls = doc.get("controls", [])
+if not isinstance(controls, list):
+    print("fail")
+    sys.exit(0)
+if any(not isinstance(c, dict) or c.get("outcome") != "caught" for c in controls):
+    print("fail")
+    sys.exit(0)
+caught_ids = {c.get("id", "") for c in controls}
 if "NC-0544" not in caught_ids or "NC-0545" not in caught_ids:
     print("fail")
     sys.exit(0)
 entries = doc.get("entries", [])
-if not entries:
+if not isinstance(entries, list) or not entries:
     print("fail")
     sys.exit(0)
-outcomes = [e.get("outcome", "") for e in entries]
-if any(o not in ("pass", "unbound", "obligation", "skipped", "conditional") for o in outcomes):
+seen_ids = set()
+seen_sites = set()
+outcomes = []
+for e in entries:
+    if not isinstance(e, dict):
+        print("fail")
+        sys.exit(0)
+    eid = e.get("id", "")
+    esite = e.get("site", "")
+    if not esite or eid != f"ka:{expected_key}@{esite}" or esite not in expected_sites or eid in seen_ids:
+        print("fail")
+        sys.exit(0)
+    seen_ids.add(eid)
+    seen_sites.add(esite)
+    out = e.get("outcome", "")
+    if out not in ("pass", "unbound", "obligation", "skipped", "conditional"):
+        print("fail")
+        sys.exit(0)
+    if out == "pass":
+        if ctrl_yes == "no":
+            print("fail")
+            sys.exit(0)
+        m = e.get("measured")
+        if (
+            not isinstance(m, dict)
+            or not str(m.get("value", "")).strip()
+            or not str(m.get("threshold", "")).strip()
+        ):
+            print("fail")
+            sys.exit(0)
+    outcomes.append(out)
+if seen_sites != expected_sites:
     print("fail")
-elif any(o == "pass" and ctrl_yes == "no" for o in outcomes):
-    print("fail")
-elif any(o == "unbound" for o in outcomes):
+    sys.exit(0)
+if any(o == "unbound" for o in outcomes):
     print("unbound")
 elif any(o in ("obligation", "skipped", "conditional") for o in outcomes):
     print("obligation")
@@ -419,10 +458,23 @@ _in_workspace e2e_tier "g1_known_answers" "ch:24" --mutations --expect-exit 0,10
 if [ "${DRY}" != "1" ]; then
   mut_receipt="${E2E_LAST_RECEIPT}"
   e2e_assert_file "tier_mutations_ch24_receipt" "${mut_receipt}"
-  mut_check="$(python3 -B - "${mut_receipt}" "${E2E_LAST_EXIT}" <<'PY'
+  arena_rows_file="${E2E_SCRATCH_DIR}/arena_rows.tsv"
+  printf '%s\n' "${ROWS_TSV}" > "${arena_rows_file}"
+  mut_check="$(python3 -B - "${mut_receipt}" "${arena_rows_file}" "${E2E_LAST_EXIT}" <<'PY'
 import json, pathlib, sys
 doc = json.loads(pathlib.Path(sys.argv[1]).read_text("utf-8"))
-exit_code = int(sys.argv[2])
+rows_path = pathlib.Path(sys.argv[2])
+exit_code = int(sys.argv[3])
+
+expected_pairs = {}
+for line in rows_path.read_text("utf-8").splitlines():
+    if not line.strip():
+        continue
+    key, _due, _tier, sites_csv, _tol, _owner, ctrl_yes = line.split("\t")
+    for s in sites_csv.split(","):
+        if s:
+            expected_pairs[(key, s)] = ctrl_yes
+
 ka = (doc.get("counts") or {}).get("known_answers") or {}
 due = ka.get("due", 0)
 missed = ka.get("controls_missed", -1)
@@ -430,34 +482,82 @@ failed_rows = ka.get("failed", -1)
 unbound_rows = ka.get("unbound", 0)
 oblig_rows = ka.get("obligations", 0)
 skipped_sites = ka.get("skipped_sites", 0)
-caught_ids = sorted(
-    c.get("id", "")
-    for c in doc.get("controls", [])
-    if c.get("outcome") == "caught"
+
+controls = doc.get("controls", [])
+controls_ok = (
+    isinstance(controls, list)
+    and all(isinstance(c, dict) and c.get("outcome") == "caught" for c in controls)
 )
+caught_ids = {c.get("id", "") for c in controls if isinstance(c, dict) and c.get("outcome") == "caught"}
+
+entries = doc.get("entries", [])
+entries_ok = isinstance(entries, list) and bool(expected_pairs)
+seen_pairs = set()
+non_pass_entries = 0
+if entries_ok:
+    for e in entries:
+        if not isinstance(e, dict):
+            entries_ok = False
+            break
+        eid = e.get("id", "")
+        esite = e.get("site", "")
+        if not eid.startswith("ka:") or "@" not in eid:
+            entries_ok = False
+            break
+        ekey, id_site = eid[3:].split("@", 1)
+        pair = (ekey, esite)
+        if not ekey or id_site != esite or pair not in expected_pairs or pair in seen_pairs:
+            entries_ok = False
+            break
+        seen_pairs.add(pair)
+        out = e.get("outcome", "")
+        if out not in ("pass", "unbound", "obligation", "skipped", "conditional"):
+            entries_ok = False
+            break
+        if out == "pass":
+            if expected_pairs[pair] == "no":
+                entries_ok = False
+                break
+            m = e.get("measured")
+            if (
+                not isinstance(m, dict)
+                or not str(m.get("value", "")).strip()
+                or not str(m.get("threshold", "")).strip()
+            ):
+                entries_ok = False
+                break
+        else:
+            non_pass_entries += 1
+if entries_ok and seen_pairs != set(expected_pairs.keys()):
+    entries_ok = False
+
 all_clear_exit_ok = (
-    exit_code == 0 or unbound_rows > 0 or oblig_rows > 0 or skipped_sites > 0
+    exit_code == 0 or (non_pass_entries > 0 and (unbound_rows > 0 or oblig_rows > 0 or skipped_sites > 0))
 )
 ok = (
-    due == 38
+    doc.get("filter") == "ch:24"
+    and due == 38
     and missed == 0
     and failed_rows == 0
+    and controls_ok
+    and entries_ok
     and all_clear_exit_ok
     and "NC-0544" in caught_ids
     and "NC-0545" in caught_ids
 )
-print(f"{1 if ok else 0}\t{due}\t{missed}\t{failed_rows}")
+print(f"{1 if ok else 0}\t{due}\t{missed}\t{failed_rows}\t{1 if entries_ok else 0}")
 PY
 )"
-  IFS=$'\t' read -r mut_ok mut_due mut_missed mut_failed <<EOF
+  IFS=$'\t' read -r mut_ok mut_due mut_missed mut_failed mut_entries_ok <<EOF
 ${mut_check}
 EOF
   e2e_assert_eq "tier_mutations_ch24_due" "${mut_due}" "38"
   e2e_assert_eq "tier_mutations_ch24_controls_missed" "${mut_missed}" "0"
   e2e_assert_eq "tier_mutations_ch24_failed" "${mut_failed}" "0"
+  e2e_assert_eq "tier_mutations_ch24_entries_covered" "${mut_entries_ok}" "1"
   e2e_assert_eq "tier_mutations_ch24_ok" "${mut_ok}" "1"
   if [ "${mut_ok}" != "1" ]; then
-    failed=$((failed + 1))
+    extra_failed=$((extra_failed + 1))
   fi
 fi
 FROB_MILESTONE="${THROUGH}"
@@ -494,7 +594,7 @@ _run_neg_case() {
   _in_workspace e2e_cmd --name "neg_${plant}" --expect-exit 0,101 -- \
     env "FROB_N24_KA_ROOT=${pdir}" "${CARGO_TEST[@]}" known_answers_arena -- --exact "${test_fn}" --nocapture
   if ! _assert_plant_catch "caught_${plant}" "${E2E_LAST_EXIT}" "${E2E_LAST_STDOUT}" "${E2E_LAST_STDERR}" "${test_fn}" "${tok1}" "${tok2}"; then
-    failed=$((failed + 1))
+    extra_failed=$((extra_failed + 1))
   fi
 }
 
@@ -515,7 +615,7 @@ e2e_metric "rows_unbound" "${unbound}" "rows" --observe
 e2e_metric "rows_obligations" "${row_obligations}" "rows" --observe
 e2e_assert_eq "rows_denominator" "$((passed + failed + unbound + row_obligations))" "38"
 
-if [ "${failed}" -gt 0 ]; then
+if [ "$((failed + extra_failed))" -gt 0 ]; then
   exit 1
 fi
 if [ "${passed}" -ne 38 ]; then

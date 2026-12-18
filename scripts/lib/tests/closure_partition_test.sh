@@ -1,0 +1,289 @@
+#!/bin/sh
+# Unit & adversarial negative-control tests for RCB-03 (Levers M3 + M14):
+#   - scripts/lib/closure_partition.py (Merkle-DAG Surface-Fast vs Airlock-Full + drift escalation)
+#   - scripts/lib/srpt_verify_sched.py (Tropical (min,+) latency algebra + SRPT anti-starvation)
+#   - scripts/lib/fast_check.sh & scripts/lib/verify_shard.sh
+#   - .rch/config.toml bulk exclusions + preserved secret defaults
+#
+# POSIX sh compatible (`sh scripts/lib/tests/closure_partition_test.sh`).
+# Never deletes any file or directory (AGENTS.md Rule 6).
+
+set -eu
+export LC_ALL=C
+
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+REPO_ROOT="$(CDPATH='' cd -- "${SCRIPT_DIR}/../../.." && pwd)"
+FROB_REPO_ROOT="${REPO_ROOT}"
+export FROB_REPO_ROOT
+
+# shellcheck source=scripts/lib/envelope.sh
+. "${REPO_ROOT}/scripts/lib/envelope.sh"
+
+SCRATCH_BASE="$(frob_scratch_dir "frob-closure-part-test")"
+mkdir -p "${SCRATCH_BASE}"
+TMP_ROOT="$(mktemp -d "${SCRATCH_BASE}/run.XXXXXX")"
+
+PASS=0
+FAIL=0
+
+pass() {
+  PASS=$((PASS + 1))
+  printf 'PASS: %s\n' "$1"
+}
+
+fail() {
+  FAIL=$((FAIL + 1))
+  printf 'FAIL: %s — %s\n' "$1" "$2" >&2
+}
+
+# 1. Live workspace static partitioning (pre-pin safe)
+LIVE_OUT="${TMP_ROOT}/live_part.json"
+if python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${REPO_ROOT}" --mode static --json > "${LIVE_OUT}"; then
+  if python3 - "${LIVE_OUT}" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["schema"] == "frob.closure-partition/1"
+assert d["cycle_free"] is True
+fast = set(d["surface_fast_crates"])
+air = set(d["airlock_full_crates"])
+for c in ("frob-cert", "frob-core", "frob-cli", "frob-verbs", "frob-weights", "frob-worldmodel", "xtask"):
+    assert c in fast, f"expected {c} in Surface-Fast, got {d['crates'][c]['partition']}"
+for c in ("frob-fsim", "frob-chronicle", "frob-conformance", "frob-lie"):
+    assert c in air, f"expected {c} in Airlock-Full, got {d['crates'][c]['partition']}"
+PY
+  then
+    pass "live_static_partition_surface_fast_vs_airlock_full"
+  else
+    fail "live_static_partition_surface_fast_vs_airlock_full" "unexpected partition membership"
+  fi
+else
+  fail "live_static_partition_surface_fast_vs_airlock_full" "closure_partition.py exited non-zero"
+fi
+
+# 2. Feature expansion: frob-verbs default is Surface-Fast, frob-verbs --features referee is Airlock-Full
+VERBS_DEF="${TMP_ROOT}/verbs_def.json"
+VERBS_REF="${TMP_ROOT}/verbs_ref.json"
+python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${REPO_ROOT}" --mode static --crate frob-verbs --json > "${VERBS_DEF}"
+python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${REPO_ROOT}" --mode static --crate frob-verbs --features referee --json > "${VERBS_REF}"
+if python3 - "${VERBS_DEF}" "${VERBS_REF}" <<'PY'
+import json, sys
+d0 = json.load(open(sys.argv[1]))
+d1 = json.load(open(sys.argv[2]))
+assert d0["overall_partition"] == "Surface-Fast"
+assert d1["overall_partition"] == "Airlock-Full"
+assert d0["crates"]["frob-verbs"]["merkle_closure_digest"] != d1["crates"]["frob-verbs"]["merkle_closure_digest"]
+PY
+then
+  pass "verbs_feature_expansion_flips_partition_and_digest"
+else
+  fail "verbs_feature_expansion_flips_partition_and_digest" "feature toggle did not flip partition/digest"
+fi
+
+# 3. Synthetic workspace negative controls:
+#    (a) Cross-partition edge flips Surface-Fast -> Airlock-Full
+#    (b) Feature-unification drift auto-escalates Surface-Fast -> Airlock-Full with escalation reason
+#    (c) Merkle closure digest isomorphism: identical inputs match, 1-byte source change invalidates digest
+SYNTH_WS="${TMP_ROOT}/synth_ws"
+mkdir -p "${SYNTH_WS}/crates/alpha/src" "${SYNTH_WS}/crates/beta/src" "${SYNTH_WS}/crates/frob-fsim/src"
+cat > "${SYNTH_WS}/Cargo.toml" <<'EOF'
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+EOF
+cat > "${SYNTH_WS}/rust-toolchain.toml" <<'EOF'
+[toolchain]
+channel = "nightly-2026-08-30"
+EOF
+cat > "${SYNTH_WS}/crates/frob-fsim/Cargo.toml" <<'EOF'
+[package]
+name = "frob-fsim"
+version = "0.0.1"
+edition = "2024"
+EOF
+printf 'pub fn sim() {}\n' > "${SYNTH_WS}/crates/frob-fsim/src/lib.rs"
+
+cat > "${SYNTH_WS}/crates/alpha/Cargo.toml" <<'EOF'
+[package]
+name = "alpha"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+frob-fsim = { path = "../frob-fsim", optional = true }
+
+[features]
+default = []
+extra-sim = ["dep:frob-fsim"]
+EOF
+printf 'pub fn alpha() -> u32 { 1 }\n' > "${SYNTH_WS}/crates/alpha/src/lib.rs"
+
+cat > "${SYNTH_WS}/crates/beta/Cargo.toml" <<'EOF'
+[package]
+name = "beta"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+alpha = { path = "../alpha" }
+EOF
+printf 'pub fn beta() -> u32 { alpha::alpha() }\n' > "${SYNTH_WS}/crates/beta/src/lib.rs"
+
+SYNTH_A="${TMP_ROOT}/synth_a.json"
+SYNTH_B="${TMP_ROOT}/synth_b.json"
+python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${SYNTH_WS}" --mode static --json > "${SYNTH_A}"
+python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${SYNTH_WS}" --mode static --json > "${SYNTH_B}"
+
+# Mutate 1 byte in alpha/src/lib.rs
+printf 'pub fn alpha() -> u32 { 2 }\n' > "${SYNTH_WS}/crates/alpha/src/lib.rs"
+SYNTH_MUT="${TMP_ROOT}/synth_mut.json"
+python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${SYNTH_WS}" --mode static --json > "${SYNTH_MUT}"
+
+# Plant feature-unification drift: beta requests alpha's optional feature `extra-sim`
+cat > "${SYNTH_WS}/crates/beta/Cargo.toml" <<'EOF'
+[package]
+name = "beta"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+alpha = { path = "../alpha", features = ["extra-sim"] }
+EOF
+SYNTH_DRIFT="${TMP_ROOT}/synth_drift.json"
+python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${SYNTH_WS}" --mode static --json > "${SYNTH_DRIFT}"
+
+# Plant direct cross-partition airlock edge into alpha
+cat > "${SYNTH_WS}/crates/alpha/Cargo.toml" <<'EOF'
+[package]
+name = "alpha"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+frob-fsim = { path = "../frob-fsim" }
+EOF
+SYNTH_CROSS="${TMP_ROOT}/synth_cross.json"
+python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${SYNTH_WS}" --mode static --json > "${SYNTH_CROSS}"
+
+if python3 - "${SYNTH_A}" "${SYNTH_B}" "${SYNTH_MUT}" "${SYNTH_DRIFT}" "${SYNTH_CROSS}" <<'PY'
+import json, sys
+a, b, m, dr, cr = [json.load(open(p)) for p in sys.argv[1:6]]
+# Base: alpha and beta are Surface-Fast; deterministic identical Merkle digest
+assert a["crates"]["alpha"]["partition"] == "Surface-Fast"
+assert a["crates"]["beta"]["partition"] == "Surface-Fast"
+assert a["crates"]["alpha"]["merkle_closure_digest"] == b["crates"]["alpha"]["merkle_closure_digest"]
+# 1-byte source mutation changes Merkle digest of both alpha and dependent beta
+assert a["crates"]["alpha"]["merkle_closure_digest"] != m["crates"]["alpha"]["merkle_closure_digest"]
+assert a["crates"]["beta"]["merkle_closure_digest"] != m["crates"]["beta"]["merkle_closure_digest"]
+# Feature-unification drift auto-escalates alpha -> Airlock-Full
+assert dr["crates"]["alpha"]["partition"] == "Airlock-Full"
+assert dr["crates"]["alpha"]["partition_escalation"] == "feature-unification-drift"
+# Direct cross-partition edge promotes alpha & beta to Airlock-Full
+assert cr["crates"]["alpha"]["partition"] == "Airlock-Full"
+assert cr["crates"]["beta"]["partition"] == "Airlock-Full"
+assert "frob-fsim" in cr["crates"]["alpha"]["airlock_boundary_hits"]
+PY
+then
+  pass "synthetic_isomorphism_drift_escalation_and_cross_partition_controls"
+else
+  fail "synthetic_isomorphism_drift_escalation_and_cross_partition_controls" "synthetic control check failed"
+fi
+
+# 4. Tropical (min,+) latency algebra & Homa-style SRPT anti-starvation test
+SRPT_OUT="${TMP_ROOT}/srpt.json"
+python3 "${REPO_ROOT}/scripts/lib/srpt_verify_sched.py" --lanes 4 --json > "${SRPT_OUT}"
+if python3 - "${REPO_ROOT}/scripts/lib" "${SRPT_OUT}" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from srpt_verify_sched import min_plus_convolve, rate_latency_curve, schedule_srpt_with_aging, VerifyJob
+
+# Verify Tropical (min,+) associativity: (f (*) g) (*) h == f (*) (g (*) h)
+f = rate_latency_curve(1.0, 2.0, 20)
+g = rate_latency_curve(1.0, 3.0, 20)
+h = rate_latency_curve(1.0, 4.0, 20)
+assert min_plus_convolve(min_plus_convolve(f, g), h) == min_plus_convolve(f, min_plus_convolve(g, h))
+
+# Verify default 8-Airlock vs 2-Surface-Fast: Surface-Fast finishes <= 30s (no HOL blocking)
+d = json.load(open(sys.argv[2]))
+assert d["schema"] == "frob.srpt-schedule/1"
+assert d["scheduler_mode"] == "tropical-srpt-aging"
+assert d["max_surface_fast_turnaround_s"] <= 30.0
+
+# Verify anti-starvation aging cap: continuous stream of short jobs cannot starve an Airlock job
+jobs = [VerifyJob("heavy-0", "frob-fsim", "Airlock-Full", 20.0, 10.0, 10.0, 0.0)]
+for i in range(10):
+    jobs.append(VerifyJob(f"short-{i}", "frob-cert", "Surface-Fast", 5.0, 3.0, 2.0, float(i * 10)))
+sched = schedule_srpt_with_aging(jobs, num_lanes=1, short_epoch_s=10.0, aging_multiplier=2.0)
+heavy_row = [r for r in sched["schedule"] if r["job_id"] == "heavy-0"][0]
+assert heavy_row["aged_override"] is True, f"expected aged_override on heavy-0: {heavy_row}"
+assert heavy_row["wait_s"] <= 30.0, f"heavy-0 starved past aging bound: {heavy_row}"
+PY
+then
+  pass "tropical_min_plus_and_srpt_anti_starvation"
+else
+  fail "tropical_min_plus_and_srpt_anti_starvation" "tropical/SRPT invariant failed"
+fi
+
+# 5. .rch/config.toml bulk exclusions & secret default preservation
+if python3 - "${REPO_ROOT}/.rch/config.toml" <<'PY'
+import sys, tomllib
+data = tomllib.loads(open(sys.argv[1], encoding="utf-8").read())
+pats = set(data["transfer"]["exclude_patterns"])
+for req in (
+    "web/out/kitchen/badas/",
+    "web/node_modules/",
+    "target/",
+    "artifacts/",
+    ".pytest_cache/",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "*.keystore",
+    "*.jks",
+    "_netrc",
+    ".aws/credentials",
+    ".docker/config.json",
+    ".npmrc",
+    ".pypirc",
+    "secring.*",
+):
+    assert req in pats, f"missing required exclude_pattern: {req}"
+for forbidden_excl in ("crates/", "registries/", "schemas/"):
+    assert forbidden_excl not in pats, f"must not exclude Rust/registry dir: {forbidden_excl}"
+PY
+then
+  pass "rch_config_excludes_bulk_and_preserves_secrets"
+else
+  fail "rch_config_excludes_bulk_and_preserves_secrets" ".rch/config.toml check failed"
+fi
+
+# 6. fast_check.sh --dry-run --json & verify_shard.sh --plan-only --json
+FAST_OUT="${TMP_ROOT}/fast_dry.json"
+SHARD_OUT="${TMP_ROOT}/shard_plan.json"
+if bash "${REPO_ROOT}/scripts/lib/fast_check.sh" -p frob-cert -p frob-core --mode static --dry-run --json > "${FAST_OUT}" \
+  && bash "${REPO_ROOT}/scripts/lib/verify_shard.sh" --crates frob-cert,frob-core,frob-fsim --plan-only --json > "${SHARD_OUT}"; then
+  if python3 - "${FAST_OUT}" "${SHARD_OUT}" <<'PY'
+import json, sys
+f = json.load(open(sys.argv[1]))
+s = json.load(open(sys.argv[2]))
+assert f["overall_partition"] == "Surface-Fast"
+assert f["dry_run"] is True
+assert f["command"][0] == "cargo"
+assert s["schema"] == "frob.srpt-schedule/1"
+assert s["schedule"][0]["partition"] == "Surface-Fast"
+assert s["schedule"][-1]["partition"] == "Airlock-Full"
+PY
+  then
+    pass "fast_check_and_verify_shard_drivers"
+  else
+    fail "fast_check_and_verify_shard_drivers" "driver JSON assertions failed"
+  fi
+else
+  fail "fast_check_and_verify_shard_drivers" "driver script exited non-zero"
+fi
+
+printf '\nclosure_partition_test.sh: passed=%s failed=%s\n' "${PASS}" "${FAIL}"
+if [ "${FAIL}" -ne 0 ]; then
+  exit 1
+fi
+exit 0

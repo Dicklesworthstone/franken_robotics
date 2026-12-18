@@ -94,9 +94,10 @@ is planned.
 
 **Status.** Building M0, the bootstrap milestone (§43; FACT, synced with `registries/gates.toml`). The Cargo
 workspace runs on one toolchain. Its [members](Cargo.toml) include `frob-core` (identities, canonical JSON, claims, refusals,
-units), `frob-fsim` (the airlock taking FrankenSim by path), `frob-lie` (SO(3) and SE(3) over FrankenSim's `fs-ga`),
-`frob-kir` and `frob-kernels` (kernel dialect lint and prelude), `frob-actuate` and `frob-scene` (actuator and scene
-foundations), `frob-arena` and `frob-spec` (requirement and mission schemas), `frob-mission` (mission queries),
+units), `frob-fsim` (the airlock taking FrankenSim by path), `frob-lie` (SO(2), SO(3), and SE(3) over FrankenSim's `fs-ga`),
+`frob-algebra` (finite-group representations and Reynolds/isotypic solvers), `frob-kir` and `frob-kernels` (kernel dialect
+lint and prelude), `frob-design` (`.fbot` parser, unit checks, and typed bidirectional edit lenses), `frob-actuate` and
+`frob-scene` (actuator and scene foundations), `frob-arena` and `frob-spec` (requirement and mission schemas), `frob-mission` (mission queries),
 `frob-lemma` (certificate bundle writers), `frob-weights` (Layer 4 rank 8,
 Algebraic Weight-Space Programming over SafeTensors, `WP-82`), `frob-worldmodel` (Layer 4 rank 9, video world-model
 airlock, physics-lawfulness audit, and latent probing, `WP-83`), `frob-ground` and `frob-chronicle` (calibration and

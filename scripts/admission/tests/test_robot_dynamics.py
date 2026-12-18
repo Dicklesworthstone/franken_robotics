@@ -1,21 +1,30 @@
 """Independent rigid-body cross-checks against a live, nonplanar MuJoCo mechanism."""
 
 import json
-from pathlib import Path
+import math
+import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
-import mujoco
-import numpy as np
+try:
+    import mujoco
+    import numpy as np
+except ImportError as exc:
+    raise ImportError(
+        "MuJoCo f64 oracle required. Use scripts/admission/mujoco_env.sh provision "
+        "then scripts/admission/mujoco_env.sh run -- -m unittest discover -s scripts/admission/tests"
+    ) from exc
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import check_robot_dynamics as check
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "scripts/admission"))
+sys.path.insert(0, str(ROOT / "tools/oracle/mujoco-c-f64"))
 import capture_fd
 import capture_fk
+import check_robot_dynamics as check
 from common import digest
 from sample_configs import sample
-
 
 MODEL = """<mujoco>
   <compiler angle="radian"/>
@@ -40,6 +49,46 @@ MODEL = """<mujoco>
     </body>
   </worldbody>
 </mujoco>"""
+
+
+class OraclePrecision(unittest.TestCase):
+    def test_pendulum_gravity_torque_with_offset_inertia(self):
+        model = mujoco.MjModel.from_xml_string("""
+            <mujoco><option gravity="0 0 -9.81"/>
+            <worldbody><body>
+              <joint type="hinge" axis="0 1 0"/>
+              <inertial pos=".4 0 0" mass="2" diaginertia=".02 .02 .02"/>
+            </body></worldbody></mujoco>""")
+        data = mujoco.MjData(model)
+        self.assertEqual(data.qacc.dtype, np.dtype("float64"))
+        for angle in (0.0, 0.7, math.pi):
+            data.qpos[0] = angle
+            mujoco.mj_forward(model, data)
+            torque = 2.0 * 9.81 * 0.4 * math.cos(angle)
+            self.assertAlmostEqual(data.qacc[0], torque / (0.02 + 2.0 * 0.4**2), places=12)
+
+    def test_sphere_contact_normal_balances_vertical_acceleration(self):
+        model = mujoco.MjModel.from_xml_string("""
+            <mujoco><option gravity="0 0 -9.81"/>
+            <worldbody>
+              <geom type="plane" size="1 1 .1"/>
+              <body><freejoint/><geom type="sphere" size=".1" mass="2"/></body>
+            </worldbody></mujoco>""")
+        data = mujoco.MjData(model)
+        data.qpos[2] = 0.101
+        mujoco.mj_forward(model, data)
+        self.assertEqual(data.ncon, 0)
+        self.assertAlmostEqual(data.qacc[2], -9.81, places=12)
+        data.qpos[2] = 0.099
+        mujoco.mj_forward(model, data)
+        self.assertEqual(data.ncon, 1)
+        self.assertEqual(data.contact.dist.dtype, np.dtype("float64"))
+        self.assertAlmostEqual(data.contact[0].dist, -0.001, places=14)
+        wrench = np.empty(6, dtype=np.float64)
+        mujoco.mj_contactForce(model, data, 0, wrench)
+        self.assertGreater(wrench[0], 0.0)
+        self.assertAlmostEqual(wrench[0], 2.0 * (data.qacc[2] + 9.81), places=11)
+        np.testing.assert_allclose(wrench[1:], 0.0, atol=1e-12)
 
 
 class RigidLinkMechanics(unittest.TestCase):
@@ -103,32 +152,44 @@ class RigidLinkMechanics(unittest.TestCase):
             np.testing.assert_allclose(matrix, actual, rtol=1e-12, atol=1e-13)
 
     def test_read_rejects_other_inputs_and_damaged_payload(self):
-        row = dict(name="robot", commit="a"*40)
+        row = {"name": "robot", "commit": "a" * 40}
         values = self.fd[:2]
         body = values.astype("<f8").tobytes()
-        meta = dict(schema="frob.oracle.fixture/1", kind="oracle", oracle="mujoco-c-f64",
-                    pin="pin", native_sha256="lib", fixture_kind="fd", robot="robot",
-                    model_commit=row["commit"], count=2, units="SI", data_sha256=digest(body),
-                    inputs=[dict(sha256="model"), dict(sha256="configs")])
+        meta = {
+            "schema": "frob.oracle.fixture/1",
+            "kind": "oracle",
+            "oracle": "mujoco-c-f64",
+            "pin": "pin",
+            "native_sha256": "lib",
+            "fixture_kind": "fd",
+            "robot": "robot",
+            "model_commit": row["commit"],
+            "count": 2,
+            "units": "SI",
+            "data_sha256": digest(body),
+            "inputs": [{"sha256": "model"}, {"sha256": "configs"}],
+        }
         meta["layout"], meta["conventions"] = capture_fd.layout(self.model)
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "fd.fixture"
-            def read(payload, config="configs"):
-                path.write_bytes((json.dumps(meta)+"\n").encode() + payload)
-                return check.read_capture(path, "fd", self.model, row, "model", config, 2, "pin", "lib")
-            np.testing.assert_equal(read(body), values)
-            with self.assertRaisesRegex(ValueError, "different inputs"):
-                read(body, "different")
-            with self.assertRaisesRegex(ValueError, "digest mismatch"):
-                read(bytes(len(body)))
-            meta["compiled_model"] = check.compiled_model_inventory(self.model)
-            np.testing.assert_equal(read(body), values)
-            meta["compiled_model"]["bodies"][0]["mass_kg"] += 1
-            with self.assertRaisesRegex(ValueError, "body inventory"):
-                read(body)
-            meta["layout"].reverse()
-            with self.assertRaisesRegex(ValueError, "layout"):
-                read(body)
+        base = os.environ.get("BIG_SCRATCH") or tempfile.gettempdir()
+        path = Path(tempfile.mkdtemp(prefix="frob-dynamics-", dir=base)) / "fd.fixture"
+
+        def read(payload, config="configs"):
+            path.write_bytes((json.dumps(meta)+"\n").encode() + payload)
+            return check.read_capture(path, "fd", self.model, row, "model", config, 2, "pin", "lib")
+
+        np.testing.assert_equal(read(body), values)
+        with self.assertRaisesRegex(ValueError, "different inputs"):
+            read(body, "different")
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            read(bytes(len(body)))
+        meta["compiled_model"] = check.compiled_model_inventory(self.model)
+        np.testing.assert_equal(read(body), values)
+        meta["compiled_model"]["bodies"][0]["mass_kg"] += 1
+        with self.assertRaisesRegex(ValueError, "body inventory"):
+            read(body)
+        meta["layout"].reverse()
+        with self.assertRaisesRegex(ValueError, "layout"):
+            read(body)
 
     def test_fractional_and_full_passive_gravity_compensation(self):
         # mjModel counts gravcomp bodies at compile time.

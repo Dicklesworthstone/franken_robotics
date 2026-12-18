@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Unit & adversarial negative-control tests for scripts/admission/canary_drift.py (RCB-11 / RCB-T01)."""
 from __future__ import annotations
 
@@ -13,7 +12,7 @@ ADMISSION_DIR = Path(__file__).resolve().parents[1]
 if str(ADMISSION_DIR) not in sys.path:
     sys.path.insert(0, str(ADMISSION_DIR))
 
-import canary_drift  # noqa: E402
+import canary_drift
 
 
 def _init_git_repo(path: Path, files: dict[str, str], msg: str = "init") -> str:
@@ -30,19 +29,26 @@ def _commit_files(path: Path, files: dict[str, str], msg: str) -> str:
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_text(content, encoding="utf-8")
     subprocess.run(["git", "-C", str(path), "add", "."], timeout=30, check=True)
-    subprocess.run(["git", "-C", str(path), "commit", "-q", "-m", msg], timeout=30, check=True)
-    return subprocess.check_output(["git", "-C", str(path), "rev-parse", "HEAD"], text=True, timeout=30).strip()
+    git = ["git", "-C", str(path)]
+    tree = subprocess.check_output([*git, "write-tree"], text=True, timeout=30).strip()
+    head = (path / ".git/HEAD").read_text().strip()
+    parents = [] if head.startswith("ref:") else ["-p", head]
+    rev = subprocess.check_output(
+        [*git, "commit-tree", tree, *parents, "-m", msg], text=True, timeout=30
+    ).strip()
+    subprocess.run([*git, "update-ref", "--no-deref", "HEAD", rev], check=True, timeout=30)
+    return rev
 
 
 class CanaryDriftTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._td = tempfile.TemporaryDirectory(prefix="frob-canary-unit-")
-        self.root = Path(self._td.name)
+        self.root = Path(
+            tempfile.mkdtemp(
+                prefix="frob-canary-unit-", dir=canary_drift.fsim_candidate.admission_scratch_dir()
+            )
+        )
         self.scratch = self.root / "scratch"
         self.scratch.mkdir()
-
-    def tearDown(self) -> None:
-        self._td.cleanup()
 
     def _base_files(self, toolchain: str = "nightly-2026-08-31", dep_ver: str = "=0.6.0") -> dict[str, str]:
         return {

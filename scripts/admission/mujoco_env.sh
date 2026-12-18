@@ -21,7 +21,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
 DEFAULT_LOCK="${SCRIPT_DIR}/requirements-oracle.lock"
-DEFAULT_VENV="${BIG_SCRATCH:-${TMPDIR:-/tmp}}/frob-oracle-venv/py312"
+ORACLE_ROOT="${BIG_SCRATCH:-${TMPDIR:-/tmp}}/frob-oracle-venv"
+DEFAULT_VENV="${ORACLE_ROOT}/py312"
 
 # Verified MuJoCo 3.2.7 native shared library SHA-256 digests:
 #   - Linux x86_64: matches crates/frob-conformance/registry/oracles.toml (mujoco-c-f64 3.2.7)
@@ -53,6 +54,23 @@ default_native_sha256() {
   fi
 }
 
+check_venv_path() {
+  python3 -I -B - "${ORACLE_ROOT}" "$1" "${REPO_ROOT}" <<'PY'
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).parent.resolve() / "frob-oracle-venv"
+venv, repo = (Path(p).resolve() for p in sys.argv[2:])
+if (
+    root == venv or not venv.is_relative_to(root)
+    or venv.is_relative_to(repo)
+    or any((p / ".git").exists() for p in (venv, *venv.parents))
+):
+    print(f"mujoco_env.sh: venv must be under {root} outside checkouts: {venv}", file=sys.stderr)
+    raise SystemExit(3)
+PY
+}
+
 cmd_provision() {
   local lock_file="${DEFAULT_LOCK}"
   local venv_dir="${DEFAULT_VENV}"
@@ -80,19 +98,32 @@ cmd_provision() {
     exit 3
   fi
 
-  # Reject any path inside the repository working tree (Rule 2 / Rule 6).
-  case "${venv_dir}" in
-    "${REPO_ROOT}"|"${REPO_ROOT}"/*)
-      printf 'mujoco_env.sh: refusing to create venv inside repo tree: %s\n' "${venv_dir}" >&2
-      exit 3
-      ;;
-  esac
+  check_venv_path "${venv_dir}"
+  # uv can satisfy a request from already installed packages without
+  # checking any wheel bytes. Check the supplied lock even on a warm run.
+  if [ -x "${venv_dir}/bin/python" ] && ! cmp -s "${DEFAULT_LOCK}" "${lock_file}"; then
+    printf 'mujoco_env.sh: supplied wheel hashes differ from requirements-oracle.lock\n' >&2
+    exit 3
+  fi
 
   mkdir -p "$(dirname "${venv_dir}")"
   if command -v uv >/dev/null 2>&1; then
-    if [ ! -x "${venv_dir}/bin/python" ]; then
+    if [ ! -e "${venv_dir}" ]; then
       uv venv --python 3.12 "${venv_dir}" >&2
     fi
+    if [ ! -f "${venv_dir}/pyvenv.cfg" ] || [ ! -x "${venv_dir}/bin/python" ]; then
+      printf 'mujoco_env.sh: not a Python virtual environment: %s\n' "${venv_dir}" >&2
+      exit 3
+    fi
+    "${venv_dir}/bin/python" -I -B - "${venv_dir}" <<'PY'
+import sys
+from pathlib import Path
+
+if (sys.version_info[:2] != (3, 12) or sys.prefix == sys.base_prefix
+        or Path(sys.prefix).resolve() != Path(sys.argv[1]).resolve()):
+    print("mujoco_env.sh: expected an isolated Python 3.12 venv", file=sys.stderr)
+    raise SystemExit(3)
+PY
     uv pip install \
       --python "${venv_dir}/bin/python" \
       --link-mode=copy \
@@ -134,8 +165,13 @@ cmd_verify() {
     esac
   done
 
+  check_venv_path "${venv_dir}"
   if [ -z "${expected_sha}" ]; then
     expected_sha="$(default_native_sha256)"
+  fi
+  if [ -z "${expected_sha}" ]; then
+    printf 'mujoco_env.sh: no native SHA-256 pin for this platform\n' >&2
+    exit 3
   fi
 
   local py="${venv_dir}/bin/python"
@@ -144,8 +180,9 @@ cmd_verify() {
     exit 3
   fi
 
-  "${py}" - "${expected_sha}" "${json_out}" <<'PY'
+  "${py}" -I -B - "${expected_sha}" "${json_out}" "${venv_dir}" "${DEFAULT_LOCK}" <<'PY'
 import hashlib
+import importlib.metadata
 import json
 import platform
 import sys
@@ -153,6 +190,26 @@ from pathlib import Path
 
 expected_sha = sys.argv[1]
 json_out = sys.argv[2] == "1"
+venv = Path(sys.argv[3]).resolve()
+if (sys.version_info[:2] != (3, 12) or sys.prefix == sys.base_prefix
+        or Path(sys.prefix).resolve() != venv):
+    print("mujoco_env verify FAIL: expected an isolated Python 3.12 venv", file=sys.stderr)
+    raise SystemExit(3)
+pins = dict(
+    line.split()[0].split("==")
+    for line in Path(sys.argv[4]).read_text().splitlines()
+    if line and line[0] not in " #"
+)
+for package in sorted(pins, key=lambda name: name != "mujoco"):
+    version = pins[package]
+    try:
+        dist = importlib.metadata.distribution(package)
+    except importlib.metadata.PackageNotFoundError:
+        print(f"mujoco_env verify FAIL: missing {package}=={version}", file=sys.stderr)
+        raise SystemExit(3)
+    if dist.version != version or not Path(dist.locate_file("")).resolve().is_relative_to(venv):
+        print(f"mujoco_env verify FAIL: expected {package}=={version} in {venv}", file=sys.stderr)
+        raise SystemExit(3)
 
 try:
     import mujoco
@@ -194,7 +251,7 @@ if lib is None:
     raise SystemExit(3)
 
 actual_sha = hashlib.sha256(lib.read_bytes()).hexdigest()
-if expected_sha and actual_sha != expected_sha:
+if actual_sha != expected_sha:
     print(
         f"mujoco_env verify FAIL: native SHA-256 mismatch expected={expected_sha} actual={actual_sha}",
         file=sys.stderr,
@@ -245,12 +302,8 @@ cmd_run() {
     printf 'mujoco_env.sh run: missing python arguments after --\n' >&2
     exit 2
   fi
-  local py="${venv_dir}/bin/python"
-  if [ ! -x "${py}" ]; then
-    printf 'mujoco_env.sh run: venv absent at %s; run provision first\n' "${venv_dir}" >&2
-    exit 3
-  fi
-  exec "${py}" "$@"
+  cmd_verify --venv "${venv_dir}" >&2
+  exec "${venv_dir}/bin/python" -I -B "$@"
 }
 
 cmd_benchmark_ledger() {
@@ -275,13 +328,8 @@ cmd_benchmark_ledger() {
     esac
   done
 
-  local py="${venv_dir}/bin/python"
-  if [ ! -x "${py}" ]; then
-    printf 'mujoco_env.sh benchmark-ledger: venv absent at %s\n' "${venv_dir}" >&2
-    exit 3
-  fi
-
-  "${py}" - "${REPO_ROOT}" "${out_file}" <<'PY'
+  cmd_verify --venv "${venv_dir}" >&2
+  "${venv_dir}/bin/python" -I -B - "${REPO_ROOT}" "${out_file}" <<'PY'
 import datetime
 import hashlib
 import json

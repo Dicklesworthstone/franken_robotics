@@ -2756,7 +2756,7 @@ truth = { kind = "text", value = "8 kg at 0.4 m/s is 0.64 J; a 20 W drive over a
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["auditor"]
-control = { text = "Omitted-term control: a budget without the gravity term over the stroke is rejected by the checker", nc = [] }
+control = { text = "Omitted-term control: a budget without the gravity term over the stroke is rejected by the checker", nc = [], removed_check = "Include the gravity term over the stroke in the guided-stop energy budget" }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M4"
@@ -2846,7 +2846,7 @@ truth = { kind = "text", value = "Half the x-moment equation divided by a plus h
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["auditor"]
-control = { text = "A perturbed multiplier is rejected (§12.7)", nc = [] }
+control = { text = "A perturbed multiplier is rejected (§12.7)", nc = [], removed_check = "Verify the dual witness with the exact multipliers before reporting infeasibility" }
 derivation = "docs/derivations/stance-family.md"
 label = "DESIGN"
 due = "M1"

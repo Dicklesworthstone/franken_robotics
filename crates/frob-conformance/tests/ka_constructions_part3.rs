@@ -12,6 +12,12 @@ use frob_conformance::{
         d8,
         rat::{Rat, r, ri},
     },
+    controls::{
+        CONTROLS_PATH, ControlReason,
+        load_and_validate_with_known_answers as load_and_validate_controls_with_ka,
+        serialize_controls_file,
+    },
+    counterexamples::{RuleGates, SeedFindings, SeedInput, SeedMap, seed_in_memory},
     gates_v0::GateRegistry,
     known_answers::{
         DerivationFile, Eligibility, ValidationOptions, check_printouts_match,
@@ -23,13 +29,14 @@ use frob_conformance::{
         format_registry_toml, is_boundary_only, is_no_stated_control, load_and_validate,
         load_derivation_file, load_plan_time_seed, parse_and_validate, parse_derivation_bytes,
     },
+    pilots::load_register,
     reasons::{HarnessReason, workspace_root},
     tiers::{Ctx, Milestone, Outcome, RunOptions, Site, Tier, TierTable, stance},
 };
 use frob_core::{
     id::hash_blob,
     registry::toml,
-    testkit::registry::{KnownAnswers, Row, Tolerance},
+    testkit::registry::{Controls, Counterexamples, KnownAnswers, Row, Tolerance},
 };
 use std::{
     fs,
@@ -495,4 +502,83 @@ fn ka3_arithmetic_spot_checks() {
             .map(d8::friction_law_mu2),
         [r(1, 2), r(7, 10), r(9, 10)]
     );
+}
+
+#[test]
+fn ka3_seeded_controls_pass_bd025_loader() {
+    let root = workspace_root();
+    let gates = GateRegistry::load(&root).unwrap();
+    let (mut rule_gates, found) = RuleGates::load(&root).unwrap();
+    if !found {
+        rule_gates = RuleGates::derive_from_workspace(&root, &gates);
+    }
+    let pilots = load_register(&root).unwrap();
+    let known = load();
+    let seeded = seed_in_memory(SeedInput {
+        root: &root,
+        counterexamples: Counterexamples::load(&root).unwrap().0,
+        known_answers: known.clone(),
+        controls: Controls::load(&root).unwrap().0,
+        gates: gates.clone(),
+        rule_gates,
+        seed_map: SeedMap::load(&root).unwrap().0,
+        existing_findings: SeedFindings::load(&root).unwrap().0,
+        pilots: Some(&pilots),
+    })
+    .unwrap();
+
+    let ka3_controls: Vec<_> = seeded
+        .controls
+        .iter()
+        .filter(|c| ("KA-142"..="KA-190").contains(&c.seed.as_str()))
+        .cloned()
+        .collect();
+    assert!(!ka3_controls.is_empty(), "N10-KA3 must seed controls");
+
+    let serialized = serialize_controls_file(&ka3_controls);
+    load_and_validate_controls_with_ka(
+        &serialized,
+        CONTROLS_PATH,
+        None,
+        &gates,
+        Some(&known),
+        &root,
+    )
+    .unwrap_or_else(|findings| {
+        let rendered: Vec<String> = findings.iter().map(ToString::to_string).collect();
+        panic!(
+            "BD-025 rejected seeded N10-KA3 controls:\n{}",
+            rendered.join("\n")
+        );
+    });
+
+    for id in ["KA-153", "KA-158"] {
+        let mut ctrl = ka3_controls
+            .iter()
+            .find(|c| c.seed == id)
+            .unwrap_or_else(|| panic!("{id} must have a seeded control"))
+            .clone();
+        assert!(
+            ctrl.removed_check
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty()),
+            "{id} must carry removed_check for BD-025 Rule 5"
+        );
+        ctrl.removed_check = None;
+        let stripped = serialize_controls_file(&[ctrl]);
+        let errs = load_and_validate_controls_with_ka(
+            &stripped,
+            CONTROLS_PATH,
+            None,
+            &gates,
+            Some(&known),
+            &root,
+        )
+        .expect_err("stripping removed_check from KA-153/KA-158 must trip Rule 5");
+        assert!(
+            errs.iter()
+                .any(|f| f.reason == ControlReason::BoundaryNotControl),
+            "{id} without removed_check expected boundary-not-control, got {errs:?}"
+        );
+    }
 }

@@ -79,12 +79,12 @@ if [[ $dry != 1 ]]; then
     e2e_metric open-controls "$empty" rows == 0 --gate "$gate"
     e2e_metric unseeded "$unseeded" rows --observe
     (( tolerances==0 && empty==0 )) || exit 1
-    for plant in to-set-eligible owner-missing printed-edit duplicate; do
+    for plant in duplicate to-set-eligible owner-missing printed-edit; do
         file="$(marker "KA3_REJECT $plant")"
         e2e_assert_file "$plant scratch" "$file"
         [[ -s $file && $file == "$FROB_KA_SCRATCH/"* ]] || exit 1
         if e2e_plant "$plant"; then
-            e2e_assert_eq "$plant at $file" rejected accepted
+            e2e_assert_eq "$plant at $file" rejected accepted --gate "$gate"
             exit 1
         fi
         _e2e_emit_assert "$plant" negative-control pass --caught true --gate "$gate" --observed "$file" --expected rejected

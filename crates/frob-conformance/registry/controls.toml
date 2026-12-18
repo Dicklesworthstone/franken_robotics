@@ -2431,3 +2431,406 @@ fixture = "crates/frob-conformance/fixtures/register_controls/five-moonshots-act
 due = "M0"
 state = "runnable"
 removed_check = "D-6 four-active-Moonshot cap check and exit-protocol step/disposition checks"
+
+[[control]]
+id = "NC-0623"
+seed = "KA-850"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_850"
+defect = "CX-438: pass recorded without a registered control or with a part status outside the seven closed statuses"
+expect = "fails KA-850 with pass-without-control or unknown status when an eighth status or control-less pass is planted"
+fixture = "crates/frob-conformance/fixtures/register_controls/pass-with-no-control.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-01 closed-status parser check and rule-5 pass-without-control write-time refusal"
+
+[[control]]
+id = "NC-0624"
+seed = "KA-851"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_851"
+defect = "CX-444: gate entered with a claim outside the seven closed claim kinds or with two claims on one row"
+expect = "fails KA-851 with claim-not-one-of-seven when two claims or an invalid claim kind are planted"
+fixture = "crates/frob-conformance/fixtures/register_controls/two-claims-on-one-row.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-01/N40-02 closed seven-claim parser check requiring exactly one claim per non-kill gate"
+
+[[control]]
+id = "NC-0625"
+seed = "KA-852"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_852"
+defect = "CX-451: recurring flag cleared on one of the four compiled recurring gates (GATE-GROUND-01, GATE-SAFE-01, GATE-GAUNT-01, GATE-TENFOLD-09)"
+expect = "fails KA-852 with compiled recurring mismatch (3 instead of 4) when GATE-GROUND-01 recurring flag is cleared"
+fixture = "crates/frob-conformance/fixtures/register_controls/due-part-milestone-edited.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-01 compiled recurring-gate invariant check over registries/gates.toml"
+
+[[control]]
+id = "NC-0626"
+seed = "KA-853"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_853"
+defect = "CX-438 to CX-443: write-time refusal guard bypassed on pass without control, uncaught control, self-certification, unresolved evidence, target as measurement, or invalid status"
+expect = "fails KA-853 with pass-without-control when write-time guard inputs are violated"
+fixture = "crates/frob-conformance/fixtures/register_controls/pass-with-no-control.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-01 ten write-time refusal guards in register::write::record and register::validate"
+
+[[control]]
+id = "NC-0627"
+seed = "KA-854"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_854"
+defect = "CX-446: one compiled convergence row (GATE-LEMMA-06) deleted or off-by-one convergence sum (278 instead of 279)"
+expect = "fails KA-854 reporting observed 278 convergence rows (Lemma 6 vs expected 7) instead of 279"
+fixture = "crates/frob-conformance/fixtures/register_controls/convergence-row-deleted.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-02 compiled per-table row count check (sum 279 convergence rows)"
+
+[[control]]
+id = "NC-0628"
+seed = "KA-855"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_855"
+defect = "CX-444: convergence row claim altered from known-answer to performance so the seven claim counts no longer match 197+34+16+13+10+7+2 = 279"
+expect = "fails KA-855 reporting claim known-answer observed 196 vs expected 197"
+fixture = "crates/frob-conformance/fixtures/register_controls/two-claims-on-one-row.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-02 convergence claim histogram check across the 279 compiled rows"
+
+[[control]]
+id = "NC-0629"
+seed = "KA-856"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_856"
+defect = "CX-445: multi-exit gate (GATE-MARROW-01) collapsed to a single part, dropping its later milestone exit"
+expect = "fails KA-856 reporting multi-exit convergence observed 39 vs expected 40"
+fixture = "crates/frob-conformance/fixtures/register_controls/milestone-moved-without-adr.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-02 multi-exit gate count check (40 convergence rows, 3 admission rows)"
+
+[[control]]
+id = "NC-0630"
+seed = "KA-857"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_857"
+defect = "CX-497: optional sibling admission gate INT-FTUI-01 entered with blocks_exit = true on the critical path"
+expect = "fails KA-857 reporting INT-FTUI-01 blocks_exit = true instead of non-blocking"
+fixture = "crates/frob-conformance/fixtures/register_controls/sibling-pilot-blocks-exit.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-02 check that the five optional sibling admission gates carry blocks_exit = false"
+
+[[control]]
+id = "NC-0631"
+seed = "KA-858"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_858"
+defect = "Planted row carrying reserved identifier INT-FSIM-12 added to registries/gates.toml"
+expect = "fails KA-858 with reused-id rejecting reserved identifier INT-FSIM-12"
+fixture = "crates/frob-conformance/fixtures/register_controls/tombstone-reused.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-02 retired/reserved identifier check blocking INT-FSIM-12 from active gate rows"
+
+[[control]]
+id = "NC-0632"
+seed = "KA-859"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_859"
+defect = "CX-447, CX-448: standing or rolling kill gate (KILL-MCP) removed from registries/gates.toml or invalid kill mode/outcome admitted"
+expect = "fails KA-859 reporting standing/rolling kill KILL-MCP missing from register"
+fixture = "crates/frob-conformance/fixtures/register_controls/trigger-lowered-after-receipt.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-03 kill-row mode, outcome, and standing/rolling presence validation"
+
+[[control]]
+id = "NC-0633"
+seed = "KA-860"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_860"
+defect = "CX-451: due convergence part moved to a later milestone without an ADR, altering the nine-exit load vector"
+expect = "fails KA-860 with load table mismatch when GATE-LEMMA-06 is shifted from M0 to M1"
+fixture = "crates/frob-conformance/fixtures/register_controls/due-part-milestone-edited.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-04 nine-exit admission/convergence/kill load-table verification"
+
+[[control]]
+id = "NC-0634"
+seed = "KA-861"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_861"
+defect = "CX-498: KILL-MCP entered with reread = [] so compiled kill decisions drop from 113 to 112"
+expect = "fails KA-861 reporting kill_decisions = 112 instead of expected 113"
+fixture = "crates/frob-conformance/fixtures/register_controls/kill-mcp-no-reread.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-04 compiled kill-decision sum check requiring KILL-MCP re-read at M1 (113 for 112 gates)"
+
+[[control]]
+id = "NC-0635"
+seed = "KA-862"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_862"
+defect = "CX-451: recurring gate GATE-GROUND-01 first due milestone shifted from M1 to M2, excluding it from M1"
+expect = "fails KA-862 reporting GATE-GROUND-01 first milestone M2 instead of expected M1"
+fixture = "crates/frob-conformance/fixtures/register_controls/due-part-milestone-edited.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-04 recurring gate due-set start-milestone verification"
+
+[[control]]
+id = "NC-0636"
+seed = "KA-864"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_864"
+defect = "CX-457: milestone dependency graph edited so M7 depends on M5 instead of M4 alone"
+expect = "fails KA-864 reporting M7 transitive needs invalid (contains M5)"
+fixture = "crates/frob-conformance/fixtures/register_controls/threshold-cites-weeks.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-06 milestone critical-path and M7 dependency-firewall check"
+
+[[control]]
+id = "NC-0637"
+seed = "KA-865"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_865"
+defect = "CX-474: milestone estimate_weeks for M1 silently raised from 5 to 6, shifting totals from 33/7/10.5 to 34/8/12.0 weeks"
+expect = "fails KA-865 reporting total=34, m01=8, thresh=12.0 instead of 33, 7, 10.5"
+fixture = "crates/frob-conformance/fixtures/register_controls/estimate-raised-silently.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-06/N40-11 planning arithmetic check (33w critical path, 7w M0+M1, 10.5w threshold)"
+
+[[control]]
+id = "NC-0638"
+seed = "KA-866"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_866"
+defect = "CX-460: milestone firewall row omitted or unadmitted sibling added as a required dependency in milestones.toml"
+expect = "fails KA-866 reporting missing milestone firewall row or invalid firewall entry"
+fixture = "crates/frob-conformance/fixtures/register_controls/m1-crate-links-gpu-driver.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-07 nine-row dependency firewall validation on milestones.toml"
+
+[[control]]
+id = "NC-0639"
+seed = "KA-867"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_867"
+defect = "CX-459: admission gate INT-FSIM-01 moved out of its first-needed milestone M0 to M1, altering [23,4,2,6,0,4,2,0,0]"
+expect = "fails KA-867 reporting admission load [22, 5, 2, 6, 0, 4, 2, 0, 0] instead of [23, 4, 2, 6, 0, 4, 2, 0, 0]"
+fixture = "crates/frob-conformance/fixtures/register_controls/admission-inherited.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-07 admission first-needed exit vector check"
+
+[[control]]
+id = "NC-0640"
+seed = "KA-868"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_868"
+defect = "CX-462: shared-fixture group of size 6 split into 5 and 1 in [[shared_fixture]] so group sizes no longer match [6, 3, 2, 2]"
+expect = "fails KA-868 reporting shared-fixture partition [5, 3, 2, 2, 1] instead of [6, 3, 2, 2]"
+fixture = "crates/frob-conformance/fixtures/register_controls/shared-fixture-own-receipt.edit"
+due = "M2"
+state = "runnable"
+removed_check = "N40-08 shared-fixture four-group partition check [6, 3, 2, 2]"
+
+[[control]]
+id = "NC-0641"
+seed = "KA-869"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_869"
+defect = "CX-463, CX-464: related threshold pair loosened or inverted (e.g. GATE-SINEW-02 bound set equal to 1e-3) or row count altered from 10"
+expect = "fails KA-869 reporting related-threshold pair violation or audit-bound mismatch"
+fixture = "crates/frob-conformance/fixtures/register_controls/port-balance-bound-loosened.edit"
+due = "M2"
+state = "runnable"
+removed_check = "N40-08 ten-row related-threshold pair non-inversion and 0.0950 audit-bound check"
+
+[[control]]
+id = "NC-0642"
+seed = "KA-870"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_870"
+defect = "CX-465 to CX-469: resolved discrepancy row omitted or group count altered from 6+4+1+11+3 = 25 in resolved_discrepancies.toml"
+expect = "fails KA-870 reporting resolved discrepancies 24 or altered group count instead of 6+4+1+11+3 = 25"
+fixture = "crates/frob-conformance/fixtures/register_controls/owner-claim-method.edit"
+due = "M1"
+state = "runnable"
+removed_check = "N40-09 recorded discrepancy count and five-group partition check"
+
+[[control]]
+id = "NC-0643"
+seed = "KA-871"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_871"
+defect = "CX-470: late convergence gate dropped from registries/gates.toml so totals fall from 76/550 to 75/549"
+expect = "fails KA-871 reporting late_conv=75 total=549 instead of 76 and 550"
+fixture = "crates/frob-conformance/fixtures/register_controls/late-gate-missing-from-exit.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-10 late-subsection gate count and 550-identifier total check"
+
+[[control]]
+id = "NC-0644"
+seed = "KA-872"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_872"
+defect = "CX-480: late kill decision point omitted so late kill decisions drop from 26 to 25"
+expect = "fails KA-872 reporting late kills sum 25 instead of expected 26"
+fixture = "crates/frob-conformance/fixtures/register_controls/late-kill-without-decision-point.edit"
+due = "M1"
+state = "runnable"
+removed_check = "N40-10/N40-29 nine-exit late parts (90) and late kill decisions (26) check"
+
+[[control]]
+id = "NC-0645"
+seed = "KA-873"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_873"
+defect = "CX-473: schedule-gate threshold relaxed above 10.5 weeks by altering M0/M1 planning estimates in milestones.toml"
+expect = "fails KA-873 reporting schedule threshold 12.0w instead of expected 10.5w"
+fixture = "crates/frob-conformance/fixtures/register_controls/blocked-events-retagged.edit"
+due = "M1"
+state = "runnable"
+removed_check = "N40-11 GATE-PROG-SCHEDULE 10.5-week threshold and branch classification check"
+
+[[control]]
+id = "NC-0646"
+seed = "KA-874"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_874"
+defect = "CX-475: seeded kill gate dropped from registries/gates.toml so seeded kill ledger reconciliation drops from 144 to 143"
+expect = "fails KA-874 reporting seeded kill rows 143 instead of expected 144"
+fixture = "crates/frob-conformance/fixtures/register_controls/kill-gate-missing-from-ledger.edit"
+due = "M1"
+state = "runnable"
+removed_check = "N40-30 144-kill-gate seven-group ledger reconciliation check"
+
+[[control]]
+id = "NC-0647"
+seed = "KA-875"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_875"
+defect = "CX-482: kill-decision exit schedule altered by moving a compiled kill decision from M0 to M1"
+expect = "fails KA-875 reporting compiled kill schedule [1, 5, 14, 28, 30, 18, 9, 0, 8] instead of [2, 4, 14, 28, 30, 18, 9, 0, 8]"
+fixture = "crates/frob-conformance/fixtures/register_controls/dependent-left-on-killed.edit"
+due = "M1"
+state = "runnable"
+removed_check = "N40-30 all-source kill-decision schedule check (compiled 113, late 26, tenfold M1/M2/M3/M7)"
+
+[[control]]
+id = "NC-0648"
+seed = "KA-876"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_876"
+defect = "CX-483 to CX-485: bet omitted from bets.toml or declared held while its deciding gate is not-run"
+expect = "fails KA-876 reporting bets=36 or bet-held-on-not-run instead of 37 valid bets"
+fixture = "crates/frob-conformance/fixtures/register_controls/bet-held-on-not-run.edit"
+due = "M1"
+state = "runnable"
+removed_check = "N40-31 37-bet register, 4 no-kill bets, and per-milestone due count check"
+
+[[control]]
+id = "NC-0649"
+seed = "KA-877"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_877"
+defect = "CX-486, CX-487: fallback-exit table broken by dropping a referenced kill gate or adding an unlisted device-only M2 gate"
+expect = "fails KA-877 reporting validate_fallback_exit_table failure or device-only-gate-in-m2"
+fixture = "crates/frob-conformance/fixtures/register_controls/device-only-gate-in-m2.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-32 20-row fallback-exit and 21-rehearsal validation check"
+
+[[control]]
+id = "NC-0650"
+seed = "KA-878"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_878"
+defect = "CX-489 to CX-491: one of the six key owner-input questions (OPEN-PROG-4) has its due milestone shifted from M1 to M2 while keeping the question count fixed at 6"
+expect = "fails KA-878 reporting OPEN-PROG-4 deadline M2 != expected M1 despite unchanged count 6"
+fixture = "crates/frob-conformance/fixtures/register_controls/decided-by-silence.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-35 owner-input six-question due-milestone schedule check and seven all-defaults limits check"
+
+[[control]]
+id = "NC-0651"
+seed = "KA-879"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_879"
+defect = "CX-451: late-subsection recurring gate GATE-GAUNT-02 has its recurring flag cleared in registries/gates.toml"
+expect = "fails KA-879 reporting 8 recurring gates instead of 9 (missing GATE-GAUNT-02)"
+fixture = "crates/frob-conformance/fixtures/register_controls/due-part-milestone-edited.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-01/N40-04 five late recurring gates completeness check"
+
+[[control]]
+id = "NC-0652"
+seed = "KA-880"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_880"
+defect = "Planted KILL-POOL entered with reread = [] so re-read counts read [0, 0, 0, 2, 1, 0, 2, 0, 0] instead of [0, 0, 0, 3, 1, 0, 2, 0, 0]"
+expect = "fails KA-880 reporting kill_exit_reread [0, 0, 0, 2, 1, 0, 2, 0, 0] != [0, 0, 0, 3, 1, 0, 2, 0, 0]"
+fixture = "crates/frob-conformance/fixtures/register_controls/kill-mcp-no-reread.edit"
+due = "M4"
+state = "runnable"
+removed_check = "N40-30/N40-04 re-read kill entries (6) and introduced kill rows check"
+
+[[control]]
+id = "NC-0653"
+seed = "KA-881"
+gate = ["GATE-GAUNT-10"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::register_ka::ka_881"
+defect = "Planted decision scope = \"family:cuda\" on a backend-scoped kill row accepted when scope-kind validation is removed"
+expect = "fails KA-881 with decision-scope-invalid refusing scope=family:cuda on a backend kill row"
+fixture = "crates/frob-conformance/fixtures/register_controls/decision-scope-wrong-kind.edit"
+due = "M0"
+state = "runnable"
+removed_check = "N40-03 eleven-kind closed scope_kind validator rejecting mismatched decision scopes"

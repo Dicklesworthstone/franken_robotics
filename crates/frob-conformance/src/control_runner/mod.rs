@@ -24,6 +24,7 @@ pub mod guard;
 pub mod history;
 mod lemma;
 pub mod mutation;
+pub mod register_ka;
 
 use std::env;
 use std::fmt;
@@ -1363,6 +1364,12 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
                 observed: format!("CapExceeded: {cap_err}"),
             },
         };
+    }
+    if let Some(ka_key) = ctrl
+        .target
+        .strip_prefix("frob-conformance::control_runner::register_ka::")
+    {
+        return register_ka::evaluate(&config.workspace_root, ka_key, &text);
     }
     if ctrl
         .target

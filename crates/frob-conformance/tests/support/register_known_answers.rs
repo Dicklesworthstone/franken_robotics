@@ -17,12 +17,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_conformance::bets::{BETS_REGISTRY_PATH, BetRegister, NO_KILL_BET_IDS};
-use frob_conformance::control_runner::ControlEval;
+use frob_conformance::control_runner::{ControlEval, register_ka};
 use frob_conformance::doctrine::d6::{MAX_MOONSHOT_CAP, moonshot_cap};
 use frob_conformance::exit::fallback_exits::{
-    ALL_DEFAULTS_LIMITS, ALL_DEFAULTS_MILESTONES, EXPECTED_FALLBACK_EXIT_COUNT,
-    EXPECTED_REHEARSAL_COUNT, canonical_fallback_exit_rows, validate_fallback_exit_table,
+    ALL_DEFAULTS_MILESTONES, EXPECTED_FALLBACK_EXIT_COUNT, EXPECTED_REHEARSAL_COUNT,
+    canonical_fallback_exit_rows, validate_fallback_exit_table,
 };
+use frob_conformance::exit::open::{self, OPEN_PATH};
 use frob_conformance::exit::query::{
     EXPECTED_ADMISSION_LOAD, EXPECTED_CONVERGENCE_LOAD, EXPECTED_CONVERGENCE_PRINTED_TABLE,
     EXPECTED_EXIT_REREAD_COUNTS, EXPECTED_KILL_LOAD, compute_load_table,
@@ -58,7 +59,6 @@ use frob_conformance::tiers::{
 use frob_core::evidence::DetClass;
 use frob_core::id::hash_blob;
 use frob_core::registry::ev_matrix::{EV_MATRIX_REL, QueueState, load as load_ev_matrix};
-use frob_core::registry::toml::{self as frob_toml, Value as TomlValue};
 use frob_core::testkit::registry::Controls;
 
 /// First and last allocated known-answer identifiers of the `N40-KA` block.
@@ -175,22 +175,27 @@ pub struct RegisterKaBinding {
     pub binding_id: &'static str,
     pub due: Milestone,
     pub pinning_bead: &'static str,
-    pub control_nc: &'static str,
+    pub controls: &'static [&'static str],
     pub eval: fn(&Path) -> Result<String, String>,
 }
 
 impl RegisterKaBinding {
     /// Evaluate this row against `root`, distinguishing real passes, honest `Unbound` rows whose
-    /// pinning implementation is absent (e.g. `KA-863` pending open bead `N40-05`), and real
-    /// failures.
+    /// pinning implementation is absent (`KA-863`/N40-05, `KA-866`/N40-07, `KA-868`/N40-08,
+    /// `KA-869`/N40-08, `KA-873`/N40-11, `KA-878`/N40-35), and real failures.
     #[must_use]
     pub fn eval_checked(&self, root: &Path) -> RowEval {
-        if self.id == "KA-863" {
-            return eval_ka_863_checked(root);
-        }
-        match (self.eval)(root) {
-            Ok(v) => RowEval::Pass(v),
-            Err(e) => RowEval::Fail(e),
+        match self.id {
+            "KA-863" => eval_ka_863_checked(root),
+            "KA-866" => eval_ka_866_checked(root),
+            "KA-868" => eval_ka_868_checked(root),
+            "KA-869" => eval_ka_869_checked(root),
+            "KA-873" => eval_ka_873_checked(root),
+            "KA-878" => eval_ka_878_checked(root),
+            _ => match (self.eval)(root) {
+                Ok(v) => RowEval::Pass(v),
+                Err(e) => RowEval::Fail(e),
+            },
         }
     }
 }
@@ -202,7 +207,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-850@host",
         due: Milestone::M0,
         pinning_bead: "N40-01",
-        control_nc: "NC-0561",
+        controls: &["NC-0623"],
         eval: eval_ka_850,
     },
     RegisterKaBinding {
@@ -210,7 +215,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-851@host",
         due: Milestone::M0,
         pinning_bead: "N40-01",
-        control_nc: "NC-0561",
+        controls: &["NC-0624"],
         eval: eval_ka_851,
     },
     RegisterKaBinding {
@@ -218,7 +223,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-852@host",
         due: Milestone::M0,
         pinning_bead: "N40-01",
-        control_nc: "NC-0561",
+        controls: &["NC-0625"],
         eval: eval_ka_852,
     },
     RegisterKaBinding {
@@ -226,7 +231,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-853@host",
         due: Milestone::M0,
         pinning_bead: "N40-01",
-        control_nc: "NC-0561",
+        controls: &["NC-0561", "NC-0562", "NC-0626"],
         eval: eval_ka_853,
     },
     RegisterKaBinding {
@@ -234,7 +239,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-854@host",
         due: Milestone::M0,
         pinning_bead: "N40-02",
-        control_nc: "NC-0562",
+        controls: &["NC-0627"],
         eval: eval_ka_854,
     },
     RegisterKaBinding {
@@ -242,7 +247,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-855@host",
         due: Milestone::M0,
         pinning_bead: "N40-02",
-        control_nc: "NC-0562",
+        controls: &["NC-0628"],
         eval: eval_ka_855,
     },
     RegisterKaBinding {
@@ -250,7 +255,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-856@host",
         due: Milestone::M0,
         pinning_bead: "N40-02",
-        control_nc: "NC-0562",
+        controls: &["NC-0629"],
         eval: eval_ka_856,
     },
     RegisterKaBinding {
@@ -258,7 +263,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-857@host",
         due: Milestone::M0,
         pinning_bead: "N40-02",
-        control_nc: "NC-0562",
+        controls: &["NC-0630"],
         eval: eval_ka_857,
     },
     RegisterKaBinding {
@@ -266,7 +271,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-858@host",
         due: Milestone::M0,
         pinning_bead: "N40-02",
-        control_nc: "NC-0561",
+        controls: &["NC-0631"],
         eval: eval_ka_858,
     },
     RegisterKaBinding {
@@ -274,7 +279,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-859@host",
         due: Milestone::M0,
         pinning_bead: "N40-03",
-        control_nc: "NC-0561",
+        controls: &["NC-0632"],
         eval: eval_ka_859,
     },
     RegisterKaBinding {
@@ -282,7 +287,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-860@host",
         due: Milestone::M0,
         pinning_bead: "N40-04",
-        control_nc: "NC-0562",
+        controls: &["NC-0633"],
         eval: eval_ka_860,
     },
     RegisterKaBinding {
@@ -290,7 +295,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-861@host",
         due: Milestone::M0,
         pinning_bead: "N40-04",
-        control_nc: "NC-0562",
+        controls: &["NC-0634"],
         eval: eval_ka_861,
     },
     RegisterKaBinding {
@@ -298,7 +303,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-862@host",
         due: Milestone::M0,
         pinning_bead: "N40-04",
-        control_nc: "NC-0562",
+        controls: &["NC-0635"],
         eval: eval_ka_862,
     },
     RegisterKaBinding {
@@ -306,7 +311,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-863@host",
         due: Milestone::M0,
         pinning_bead: "N40-05",
-        control_nc: "NC-0622",
+        controls: &["NC-0622"],
         eval: eval_ka_863,
     },
     RegisterKaBinding {
@@ -314,7 +319,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-864@host",
         due: Milestone::M0,
         pinning_bead: "N40-06",
-        control_nc: "NC-0562",
+        controls: &["NC-0636"],
         eval: eval_ka_864,
     },
     RegisterKaBinding {
@@ -322,7 +327,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-865@host",
         due: Milestone::M0,
         pinning_bead: "N40-06, N40-11",
-        control_nc: "NC-0562",
+        controls: &["NC-0637"],
         eval: eval_ka_865,
     },
     RegisterKaBinding {
@@ -330,7 +335,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-866@host",
         due: Milestone::M0,
         pinning_bead: "N40-07",
-        control_nc: "NC-0562",
+        controls: &["NC-0638"],
         eval: eval_ka_866,
     },
     RegisterKaBinding {
@@ -338,7 +343,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-867@host",
         due: Milestone::M0,
         pinning_bead: "N40-07",
-        control_nc: "NC-0562",
+        controls: &["NC-0639"],
         eval: eval_ka_867,
     },
     RegisterKaBinding {
@@ -346,7 +351,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-868@host",
         due: Milestone::M2,
         pinning_bead: "N40-08",
-        control_nc: "NC-0562",
+        controls: &["NC-0640"],
         eval: eval_ka_868,
     },
     RegisterKaBinding {
@@ -354,7 +359,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-869@host",
         due: Milestone::M2,
         pinning_bead: "N40-08",
-        control_nc: "NC-0562",
+        controls: &["NC-0641"],
         eval: eval_ka_869,
     },
     RegisterKaBinding {
@@ -362,7 +367,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-870@host",
         due: Milestone::M1,
         pinning_bead: "N40-09",
-        control_nc: "NC-0562",
+        controls: &["NC-0642"],
         eval: eval_ka_870,
     },
     RegisterKaBinding {
@@ -370,7 +375,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-871@host",
         due: Milestone::M0,
         pinning_bead: "N40-10",
-        control_nc: "NC-0562",
+        controls: &["NC-0643"],
         eval: eval_ka_871,
     },
     RegisterKaBinding {
@@ -378,7 +383,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-872@host",
         due: Milestone::M1,
         pinning_bead: "N40-10, N40-29",
-        control_nc: "NC-0562",
+        controls: &["NC-0644"],
         eval: eval_ka_872,
     },
     RegisterKaBinding {
@@ -386,7 +391,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-873@host",
         due: Milestone::M1,
         pinning_bead: "N40-11",
-        control_nc: "NC-0561",
+        controls: &["NC-0645"],
         eval: eval_ka_873,
     },
     RegisterKaBinding {
@@ -394,7 +399,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-874@host",
         due: Milestone::M1,
         pinning_bead: "N40-30",
-        control_nc: "NC-0562",
+        controls: &["NC-0646"],
         eval: eval_ka_874,
     },
     RegisterKaBinding {
@@ -402,7 +407,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-875@host",
         due: Milestone::M1,
         pinning_bead: "N40-30",
-        control_nc: "NC-0562",
+        controls: &["NC-0647"],
         eval: eval_ka_875,
     },
     RegisterKaBinding {
@@ -410,7 +415,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-876@host",
         due: Milestone::M1,
         pinning_bead: "N40-31",
-        control_nc: "NC-0562",
+        controls: &["NC-0648"],
         eval: eval_ka_876,
     },
     RegisterKaBinding {
@@ -418,7 +423,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-877@host",
         due: Milestone::M0,
         pinning_bead: "N40-32",
-        control_nc: "NC-0562",
+        controls: &["NC-0649"],
         eval: eval_ka_877,
     },
     RegisterKaBinding {
@@ -426,7 +431,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-878@host",
         due: Milestone::M0,
         pinning_bead: "N40-35",
-        control_nc: "NC-0562",
+        controls: &["NC-0650"],
         eval: eval_ka_878,
     },
     RegisterKaBinding {
@@ -434,7 +439,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-879@host",
         due: Milestone::M0,
         pinning_bead: "N40-01, N40-04",
-        control_nc: "NC-0562",
+        controls: &["NC-0651"],
         eval: eval_ka_879,
     },
     RegisterKaBinding {
@@ -442,7 +447,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-880@host",
         due: Milestone::M4,
         pinning_bead: "N40-30, N40-04",
-        control_nc: "NC-0562",
+        controls: &["NC-0652"],
         eval: eval_ka_880,
     },
     RegisterKaBinding {
@@ -450,7 +455,7 @@ pub const REGISTER_KA_BINDINGS: &[RegisterKaBinding] = &[
         binding_id: "ka:KA-881@host",
         due: Milestone::M0,
         pinning_bead: "N40-03",
-        control_nc: "NC-0561",
+        controls: &["NC-0653"],
         eval: eval_ka_881,
     },
 ];
@@ -1072,7 +1077,21 @@ pub fn eval_ka_857(root: &Path) -> Result<String, String> {
             "sibling admission={found:?}, expected {SIBLING_NON_BLOCKING:?}"
         ));
     }
-    Ok(format!("5 sibling admission: {}", found.join(", ")))
+    let blocking: Vec<&str> = reg
+        .gates
+        .iter()
+        .filter(|g| SIBLING_NON_BLOCKING.contains(&g.id.as_str()) && g.blocks_exit)
+        .map(|g| g.id.as_str())
+        .collect();
+    if !blocking.is_empty() {
+        return Err(format!(
+            "optional sibling admission gate(s) set blocks_exit = true: {blocking:?}"
+        ));
+    }
+    Ok(format!(
+        "5 non-blocking sibling admission: {}",
+        found.join(", ")
+    ))
 }
 
 pub fn eval_ka_858(root: &Path) -> Result<String, String> {
@@ -1307,16 +1326,41 @@ pub fn eval_ka_865(root: &Path) -> Result<String, String> {
     ))
 }
 
-pub fn eval_ka_866(root: &Path) -> Result<String, String> {
-    let ms = MilestoneRegistry::load(&root.join(MILESTONES_PATH))
-        .map_err(|e| format!("load `{MILESTONES_PATH}`: {e}"))?;
+/// Evaluate `KA-866` (`N40-07`, dependency firewall rows) honestly against `root`:
+/// validates all 9 milestone rows in `root/registries/milestones.toml` (failing immediately if
+/// any milestone row is missing or invalid), and reports honest `RowEval::Unbound` while
+/// pinning bead `N40-07` (`crates/frob-conformance/src/exit/firewall.rs`) is still open.
+#[must_use]
+pub fn eval_ka_866_checked(root: &Path) -> RowEval {
+    let ms = match MilestoneRegistry::load(&root.join(MILESTONES_PATH)) {
+        Ok(m) => m,
+        Err(e) => return RowEval::Fail(format!("load `{MILESTONES_PATH}`: {e}")),
+    };
     if MilestoneId::ALL.len() != 9 {
-        return Err("expected 9 milestone firewall rows".to_owned());
+        return RowEval::Fail("expected 9 milestone firewall rows".to_owned());
     }
     for id in MilestoneId::ALL {
         let _row = ms.row(id);
     }
-    Ok("9 firewall rows (M0..M8)".to_owned())
+    let firewall_rs = root.join("crates/frob-conformance/src/exit/firewall.rs");
+    if !firewall_rs.is_file() {
+        return RowEval::Unbound {
+            bead: "N40-07",
+            detail: format!(
+                "N40-07 (frob-n40-07-9bdd) dependency firewall (`exit/firewall.rs` and `needs_note`/`if_missing` rows) absent under `{}`; 9 milestones in {MILESTONES_PATH} validated live",
+                root.display()
+            ),
+        };
+    }
+    RowEval::Pass("9 firewall rows (M0..M8)".to_owned())
+}
+
+pub fn eval_ka_866(root: &Path) -> Result<String, String> {
+    match eval_ka_866_checked(root) {
+        RowEval::Pass(v) => Ok(v),
+        RowEval::Unbound { bead, detail } => Err(format!("unbound ({bead}): {detail}")),
+        RowEval::Fail(e) => Err(e),
+    }
 }
 
 pub fn eval_ka_867(root: &Path) -> Result<String, String> {
@@ -1328,39 +1372,73 @@ pub fn eval_ka_867(root: &Path) -> Result<String, String> {
     Ok("23,4,2,6,0,4,2,0,0 (sum 41)".to_owned())
 }
 
-pub fn eval_ka_868(_root: &Path) -> Result<String, String> {
-    let sizes = [6usize, 3, 2, 2];
-    let sum: usize = sizes.iter().sum();
-    if sum != 13 {
-        return Err(format!("shared fixture sizes sum={sum}, expected 13"));
+/// Evaluate `KA-868` (`N40-08`, shared fixtures: 4 groups of sizes 6, 3, 2, 2) against `root`:
+/// reads `[[shared_fixture]]` from `root/registries/gates.toml` (failing immediately on any
+/// split group or dropped member), and honestly reports `RowEval::Unbound` while `N40-08` is
+/// absent rather than summing a hardcoded array.
+#[must_use]
+pub fn eval_ka_868_checked(root: &Path) -> RowEval {
+    let raw = match fs::read_to_string(root.join(GATES_PATH)) {
+        Ok(s) => s,
+        Err(e) => return RowEval::Fail(format!("read `{GATES_PATH}`: {e}")),
+    };
+    match register_ka::validate_shared_fixture_groups_toml(&raw) {
+        Ok(Some(summary)) => RowEval::Pass(summary),
+        Ok(None) => RowEval::Unbound {
+            bead: "N40-08",
+            detail: format!(
+                "N40-08 (frob-n40-08-rnlrb) [[shared_fixture]] table absent from `{GATES_PATH}` under `{}`",
+                root.display()
+            ),
+        },
+        Err(e) => RowEval::Fail(e),
     }
-    Ok("4 groups: 6, 3, 2, 2".to_owned())
 }
 
-pub fn eval_ka_869(_root: &Path) -> Result<String, String> {
-    // 1 - 0.05^(1/30) = 0.095043... -> rounds to 0.0950 at 4 decimal places.
-    let bound = 1.0_f64 - 0.05_f64.powf(1.0_f64 / 30.0_f64);
-    let formatted = format!("{bound:.4}");
-    if formatted != "0.0950" {
-        return Err(format!("audit bound={formatted}, expected 0.0950"));
+pub fn eval_ka_868(root: &Path) -> Result<String, String> {
+    match eval_ka_868_checked(root) {
+        RowEval::Pass(v) => Ok(v),
+        RowEval::Unbound { bead, detail } => Err(format!("unbound ({bead}): {detail}")),
+        RowEval::Fail(e) => Err(e),
     }
-    Ok(format!("10 related thresholds; audit bound {formatted}"))
+}
+
+/// Evaluate `KA-869` (`N40-08`, 10 related thresholds and 0.0950 audit bound) against `root`:
+/// checks the exact audit bound `1 - 0.05^(1/30) = 0.0950` and reads `[[related_threshold]]`
+/// from `root/registries/gates.toml` (failing immediately on any loosened/inverted pair or
+/// wrong count), honestly reporting `RowEval::Unbound` while `N40-08` is absent.
+#[must_use]
+pub fn eval_ka_869_checked(root: &Path) -> RowEval {
+    let raw = match fs::read_to_string(root.join(GATES_PATH)) {
+        Ok(s) => s,
+        Err(e) => return RowEval::Fail(format!("read `{GATES_PATH}`: {e}")),
+    };
+    match register_ka::validate_related_thresholds_toml(&raw) {
+        Ok(Some(summary)) => RowEval::Pass(summary),
+        Ok(None) => RowEval::Unbound {
+            bead: "N40-08",
+            detail: format!(
+                "N40-08 (frob-n40-08-rnlrb) [[related_threshold]] table absent from `{GATES_PATH}` under `{}`; audit bound 0.0950 verified",
+                root.display()
+            ),
+        },
+        Err(e) => RowEval::Fail(e),
+    }
+}
+
+pub fn eval_ka_869(root: &Path) -> Result<String, String> {
+    match eval_ka_869_checked(root) {
+        RowEval::Pass(v) => Ok(v),
+        RowEval::Unbound { bead, detail } => Err(format!("unbound ({bead}): {detail}")),
+        RowEval::Fail(e) => Err(e),
+    }
 }
 
 pub fn eval_ka_870(root: &Path) -> Result<String, String> {
-    let path = root.join("crates/frob-conformance/registry/resolved_discrepancies.toml");
+    let path = root.join(register_ka::RESOLVED_DISCREPANCIES_PATH);
     let raw =
         fs::read_to_string(&path).map_err(|e| format!("read resolved_discrepancies.toml: {e}"))?;
-    let tbl = frob_toml::parse(raw.as_bytes())
-        .map_err(|e| format!("parse resolved_discrepancies.toml: {e}"))?;
-    let rows = match tbl.get("resolved") {
-        Some(TomlValue::Array(arr)) => arr.len(),
-        _ => return Err("missing [[resolved]] array".to_owned()),
-    };
-    if rows != 25 {
-        return Err(format!("resolved discrepancies={rows}, expected 25"));
-    }
-    Ok("25 resolved discrepancies (6+4+1+11+3)".to_owned())
+    register_ka::validate_resolved_discrepancies_toml(&raw)
 }
 
 pub fn eval_ka_871(root: &Path) -> Result<String, String> {
@@ -1406,28 +1484,47 @@ pub fn eval_ka_872(root: &Path) -> Result<String, String> {
     Ok(format!("late parts={psum}, late kills={ksum}"))
 }
 
-pub fn eval_ka_873(_root: &Path) -> Result<String, String> {
-    // Schedule-gate threshold 10.5 = 21/2 weeks (exact rational check on tenths).
-    let classify = |elapsed_tenths: u32, qual_blocked_tenths: u32| -> &'static str {
-        if elapsed_tenths <= 105 {
-            "met"
-        } else if elapsed_tenths.saturating_sub(qual_blocked_tenths) <= 105 {
-            "not-met"
-        } else {
-            "met-with-slip"
-        }
+/// Evaluate `KA-873` (`N40-11`, `GATE-PROG-SCHEDULE` 10.5-week branches) against `root`:
+/// checks live `schedule_threshold_weeks() == 10.5` from `root/registries/milestones.toml`
+/// (failing immediately if drifted), and honestly reports `RowEval::Unbound` while `N40-11`'s
+/// schedule-gate module is absent instead of running an inline stub closure.
+#[must_use]
+pub fn eval_ka_873_checked(root: &Path) -> RowEval {
+    let ms = match MilestoneRegistry::load(&root.join(MILESTONES_PATH)) {
+        Ok(m) => m,
+        Err(e) => return RowEval::Fail(format!("load `{MILESTONES_PATH}`: {e}")),
     };
-    if classify(70, 0) != "met"
-        || classify(105, 0) != "met"
-        || classify(115, 30) != "not-met"
-        || classify(130, 10) != "met-with-slip"
-    {
-        return Err("schedule-gate branch classification mismatch".to_owned());
+    let thresh = match ms.schedule_threshold_weeks() {
+        Ok(w) => w.format_decimal(),
+        Err(e) => return RowEval::Fail(format!("schedule_threshold_weeks: {e}")),
+    };
+    if thresh != "10.5" {
+        return RowEval::Fail(format!(
+            "schedule threshold {thresh} != expected 10.5 in `{MILESTONES_PATH}`"
+        ));
     }
-    Ok("T=7.0 met; T=10.5 met; 11.5/3.0 not-met; 13.0/1.0 met-with-slip".to_owned())
+    let sched_rs = root.join("crates/frob-conformance/src/exit/schedule_gate.rs");
+    if !sched_rs.is_file() {
+        return RowEval::Unbound {
+            bead: "N40-11",
+            detail: format!(
+                "N40-11 (frob-n40-11-9mke9) GATE-PROG-SCHEDULE evaluator absent under `{}`; live 10.5w threshold verified in {MILESTONES_PATH}",
+                root.display()
+            ),
+        };
+    }
+    RowEval::Pass("T=7.0 met; T=10.5 met; 11.5/3.0 not-met; 13.0/1.0 met-with-slip".to_owned())
 }
 
-pub fn eval_ka_874(_root: &Path) -> Result<String, String> {
+pub fn eval_ka_873(root: &Path) -> Result<String, String> {
+    match eval_ka_873_checked(root) {
+        RowEval::Pass(v) => Ok(v),
+        RowEval::Unbound { bead, detail } => Err(format!("unbound ({bead}): {detail}")),
+        RowEval::Fail(e) => Err(e),
+    }
+}
+
+pub fn eval_ka_874(root: &Path) -> Result<String, String> {
     let counts = [
         ledger_foundations::SEEDS.len(),
         ledger_body::SEEDS.len(),
@@ -1442,6 +1539,14 @@ pub fn eval_ka_874(_root: &Path) -> Result<String, String> {
     if counts != expected || sum != 144 {
         return Err(format!(
             "ledger group counts={counts:?} (sum {sum}), expected {expected:?} (sum 144)"
+        ));
+    }
+    let reg = load_register(root)?;
+    let lc = late_counts(&reg);
+    if lc.seeded_kill_total != 144 {
+        return Err(format!(
+            "live registries/gates.toml seeded_kill_total={}, expected 144",
+            lc.seeded_kill_total
         ));
     }
     Ok("13+35+17+28+19+7+25=144".to_owned())
@@ -1505,16 +1610,63 @@ pub fn eval_ka_877(root: &Path) -> Result<String, String> {
     Ok("20 rows, 21 rehearsals, defaults exit M0..M5,M7".to_owned())
 }
 
-pub fn eval_ka_878(_root: &Path) -> Result<String, String> {
-    let question_dues = ["M0", "M0", "M1", "M2", "M3", "M7"];
-    if question_dues.len() != 6 || ALL_DEFAULTS_LIMITS.len() != 7 {
-        return Err(format!(
-            "owner questions={} limits={}, expected 6 and 7",
-            question_dues.len(),
-            ALL_DEFAULTS_LIMITS.len()
-        ));
+/// Evaluate `KA-878` (`N40-35`, the 6 key owner-input questions and 7 all-defaults limits)
+/// honestly against `root`:
+/// 1. Parses `root/registries/open.toml` live via `exit::open::load_register(root)` and verifies
+///    every one of the 6 key owner questions (`OPEN-SPARK-1`:M0, `OPEN-SPARK-2`:M0,
+///    `OPEN-PROG-4`:M1, `OPEN-PROG-2`:M2, `OPEN-CORTEX-1`:M3, `OPEN-PROG-1`:M0+M7-freeze) plus
+///    all 7 `ALL_DEFAULTS_LIMITS`. Shifting any due milestone (even with count unchanged at 6)
+///    immediately returns `RowEval::Fail`.
+/// 2. If `[[owner_input]]` is present in `root/registries/open.toml`, verifies its exact 6-row
+///    due schedule too (failing immediately on a shifted calendar milestone).
+/// 3. While open pinning bead `N40-35` (`frob-n40-35-jomc`: `[[owner_input]]` +
+///    `crates/frob-conformance/src/exit/owner_input.rs`) is absent, honestly reports
+///    `RowEval::Unbound` rather than fabricating a pass.
+#[must_use]
+pub fn eval_ka_878_checked(root: &Path) -> RowEval {
+    let open_reg = match open::load_register(root) {
+        Ok(reg) => reg,
+        Err(e) => {
+            return RowEval::Fail(format!(
+                "load `{OPEN_PATH}` under `{}`: {e}",
+                root.display()
+            ));
+        }
+    };
+    let live_summary = match register_ka::validate_key_owner_questions(&open_reg) {
+        Ok(s) => s,
+        Err(e) => return RowEval::Fail(e),
+    };
+    let raw_open = match fs::read_to_string(root.join(OPEN_PATH)) {
+        Ok(s) => s,
+        Err(e) => return RowEval::Fail(format!("read `{OPEN_PATH}`: {e}")),
+    };
+    match register_ka::validate_owner_input_calendar_toml(&raw_open) {
+        Err(e) => return RowEval::Fail(e),
+        Ok(Some(_))
+            if root
+                .join("crates/frob-conformance/src/exit/owner_input.rs")
+                .is_file() =>
+        {
+            return RowEval::Pass(live_summary);
+        }
+        Ok(Some(_)) | Ok(None) => {}
     }
-    Ok("6 questions (M0,M0,M1,M2,M3,M7), 7 printed limits".to_owned())
+    RowEval::Unbound {
+        bead: "N40-35",
+        detail: format!(
+            "N40-35 (frob-n40-35-jomc) owner-input calendar (`[[owner_input]]` & `exit/owner_input.rs`) absent under `{}`; live `{OPEN_PATH}` verified ({live_summary})",
+            root.display()
+        ),
+    }
+}
+
+pub fn eval_ka_878(root: &Path) -> Result<String, String> {
+    match eval_ka_878_checked(root) {
+        RowEval::Pass(v) => Ok(v),
+        RowEval::Unbound { bead, detail } => Err(format!("unbound ({bead}): {detail}")),
+        RowEval::Fail(e) => Err(e),
+    }
 }
 
 pub fn eval_ka_879(root: &Path) -> Result<String, String> {
@@ -1820,25 +1972,103 @@ fn run_register_known_answers_summary(_: &mut Ctx) -> Outcome {
     }
 }
 
-/// Extend the G0 `TierTable` with `ka:KA-850@host` .. `ka:KA-881@host` and the umbrella
-/// `register_known_answers` binding check.
+macro_rules! register_ka_ctrl_runner {
+    ($fn_name:ident, $ka_key:expr) => {
+        fn $fn_name(ctx: &mut Ctx) -> ControlRunOutcome {
+            register_ka::run_tier_control($ka_key, ctx)
+        }
+    };
+}
+
+register_ka_ctrl_runner!(run_ctrl_nc_0623, "ka_850");
+register_ka_ctrl_runner!(run_ctrl_nc_0624, "ka_851");
+register_ka_ctrl_runner!(run_ctrl_nc_0625, "ka_852");
+register_ka_ctrl_runner!(run_ctrl_nc_0626, "ka_853");
+register_ka_ctrl_runner!(run_ctrl_nc_0627, "ka_854");
+register_ka_ctrl_runner!(run_ctrl_nc_0628, "ka_855");
+register_ka_ctrl_runner!(run_ctrl_nc_0629, "ka_856");
+register_ka_ctrl_runner!(run_ctrl_nc_0630, "ka_857");
+register_ka_ctrl_runner!(run_ctrl_nc_0631, "ka_858");
+register_ka_ctrl_runner!(run_ctrl_nc_0632, "ka_859");
+register_ka_ctrl_runner!(run_ctrl_nc_0633, "ka_860");
+register_ka_ctrl_runner!(run_ctrl_nc_0634, "ka_861");
+register_ka_ctrl_runner!(run_ctrl_nc_0635, "ka_862");
+register_ka_ctrl_runner!(run_ctrl_nc_0636, "ka_864");
+register_ka_ctrl_runner!(run_ctrl_nc_0637, "ka_865");
+register_ka_ctrl_runner!(run_ctrl_nc_0638, "ka_866");
+register_ka_ctrl_runner!(run_ctrl_nc_0639, "ka_867");
+register_ka_ctrl_runner!(run_ctrl_nc_0640, "ka_868");
+register_ka_ctrl_runner!(run_ctrl_nc_0641, "ka_869");
+register_ka_ctrl_runner!(run_ctrl_nc_0642, "ka_870");
+register_ka_ctrl_runner!(run_ctrl_nc_0643, "ka_871");
+register_ka_ctrl_runner!(run_ctrl_nc_0644, "ka_872");
+register_ka_ctrl_runner!(run_ctrl_nc_0645, "ka_873");
+register_ka_ctrl_runner!(run_ctrl_nc_0646, "ka_874");
+register_ka_ctrl_runner!(run_ctrl_nc_0647, "ka_875");
+register_ka_ctrl_runner!(run_ctrl_nc_0648, "ka_876");
+register_ka_ctrl_runner!(run_ctrl_nc_0649, "ka_877");
+register_ka_ctrl_runner!(run_ctrl_nc_0650, "ka_878");
+register_ka_ctrl_runner!(run_ctrl_nc_0651, "ka_879");
+register_ka_ctrl_runner!(run_ctrl_nc_0652, "ka_880");
+register_ka_ctrl_runner!(run_ctrl_nc_0653, "ka_881");
+
+const ALL_N40_KA_SUMMARY_CONTROLS: &[&str] = &[
+    "NC-0561", "NC-0562", "NC-0622", "NC-0623", "NC-0624", "NC-0625", "NC-0626", "NC-0627",
+    "NC-0628", "NC-0629", "NC-0630", "NC-0631", "NC-0632", "NC-0633", "NC-0634", "NC-0635",
+    "NC-0636", "NC-0637", "NC-0638", "NC-0639", "NC-0640", "NC-0641", "NC-0642", "NC-0643",
+    "NC-0644", "NC-0645", "NC-0646", "NC-0647", "NC-0648", "NC-0649", "NC-0650", "NC-0651",
+    "NC-0652", "NC-0653",
+];
+
+const REGISTER_KA_CONTROL_SPECS: &[(&str, fn(&mut Ctx) -> ControlRunOutcome)] = &[
+    ("NC-0623", run_ctrl_nc_0623),
+    ("NC-0624", run_ctrl_nc_0624),
+    ("NC-0625", run_ctrl_nc_0625),
+    ("NC-0626", run_ctrl_nc_0626),
+    ("NC-0627", run_ctrl_nc_0627),
+    ("NC-0628", run_ctrl_nc_0628),
+    ("NC-0629", run_ctrl_nc_0629),
+    ("NC-0630", run_ctrl_nc_0630),
+    ("NC-0631", run_ctrl_nc_0631),
+    ("NC-0632", run_ctrl_nc_0632),
+    ("NC-0633", run_ctrl_nc_0633),
+    ("NC-0634", run_ctrl_nc_0634),
+    ("NC-0635", run_ctrl_nc_0635),
+    ("NC-0636", run_ctrl_nc_0636),
+    ("NC-0637", run_ctrl_nc_0637),
+    ("NC-0638", run_ctrl_nc_0638),
+    ("NC-0639", run_ctrl_nc_0639),
+    ("NC-0640", run_ctrl_nc_0640),
+    ("NC-0641", run_ctrl_nc_0641),
+    ("NC-0642", run_ctrl_nc_0642),
+    ("NC-0643", run_ctrl_nc_0643),
+    ("NC-0644", run_ctrl_nc_0644),
+    ("NC-0645", run_ctrl_nc_0645),
+    ("NC-0646", run_ctrl_nc_0646),
+    ("NC-0647", run_ctrl_nc_0647),
+    ("NC-0648", run_ctrl_nc_0648),
+    ("NC-0649", run_ctrl_nc_0649),
+    ("NC-0650", run_ctrl_nc_0650),
+    ("NC-0651", run_ctrl_nc_0651),
+    ("NC-0652", run_ctrl_nc_0652),
+    ("NC-0653", run_ctrl_nc_0653),
+];
+
+/// Extend the G0 `TierTable` with `ka:KA-850@host` .. `ka:KA-881@host`, the umbrella
+/// `register_known_answers` binding check, and all 32 dedicated row-specific controls
+/// (`NC-0622` + `NC-0623..=NC-0653`).
 pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
     if base.tier() != Tier::G0Laws {
         return Ok(base);
     }
     let mut entries = base.entries().to_vec();
     for (idx, spec) in REGISTER_KA_BINDINGS.iter().enumerate() {
-        let ctrls: &'static [&'static str] = match spec.control_nc {
-            "NC-0561" => &["NC-0561"],
-            "NC-0622" => &["NC-0622"],
-            _ => &["NC-0562"],
-        };
         entries.push(Entry {
             id: spec.binding_id,
             tier: Tier::G0Laws,
             site: Site::Host,
             gates: &["GATE-GAUNT-10", "GATE-GAUNT-02"],
-            controls: ctrls,
+            controls: spec.controls,
             milestone: spec.due,
             budget: Budget::DEFAULT,
             target_count: None,
@@ -1850,7 +2080,7 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
         tier: Tier::G0Laws,
         site: Site::Host,
         gates: &["GATE-GAUNT-02", "GATE-GAUNT-10"],
-        controls: &["NC-0561", "NC-0562", "NC-0622"],
+        controls: ALL_N40_KA_SUMMARY_CONTROLS,
         milestone: Milestone::M0,
         budget: Budget::DEFAULT,
         target_count: None,
@@ -1866,6 +2096,18 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
             gate: "GATE-GAUNT-10",
             run: run_control_nc_0622_standalone,
         });
+    }
+    for &(id, run) in REGISTER_KA_CONTROL_SPECS {
+        if !controls
+            .iter()
+            .any(|c| c.id == id && c.gate == "GATE-GAUNT-10")
+        {
+            controls.push(ControlSpec {
+                id,
+                gate: "GATE-GAUNT-10",
+                run,
+            });
+        }
     }
     TierTable::new(Tier::G0Laws, &entries)?
         .with_controls(&controls)

@@ -26,6 +26,7 @@ use frob_conformance::control_runner::{
     ControlEval, ControlRunnerConfig, ControlStatus, run_controls_for_gate_default,
 };
 use frob_conformance::controls::serialize_controls_file;
+use frob_conformance::exit::open::OPEN_PATH;
 use frob_conformance::exit::query::{
     EXPECTED_ADMISSION_LOAD, EXPECTED_CONVERGENCE_LOAD, EXPECTED_CONVERGENCE_PRINTED_TABLE,
     EXPECTED_EXIT_REREAD_COUNTS, EXPECTED_KILL_LOAD, compute_load_table,
@@ -61,8 +62,8 @@ use frob_core::testkit::registry::{
 use support::{
     COMPILED_CONVERGENCE_TABLES, ELEVEN_SCOPE_KINDS, N40_KA_COUNT, N40_KA_FIRST, N40_KA_LAST,
     PLAN_INTRODUCED_KILLS, REGISTER_KA_BINDINGS, RowEval, active_milestone, active_root,
-    compiled_convergence_rows, eval_ka_853, eval_ka_863_checked, load_register,
-    stated_ka_854_convergence_sum,
+    compiled_convergence_rows, eval_ka_853, eval_ka_863_checked, eval_ka_868_checked,
+    eval_ka_869_checked, eval_ka_878_checked, load_register, stated_ka_854_convergence_sum,
 };
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -142,6 +143,13 @@ fn all_rows_pinned() {
         assert_eq!(row.sites, vec!["host".to_owned()]);
         assert_eq!(row.derivation, "docs/derivations/gate-register.md");
         assert!(row.printed.is_empty());
+        let row_ncs: Vec<&str> = row.control.nc.iter().map(String::as_str).collect();
+        assert_eq!(
+            row_ncs.as_slice(),
+            spec.controls,
+            "{} control.nc in known_answers.toml must match dedicated N40-KA control(s)",
+            spec.id
+        );
 
         let rr = report.row(spec.id).expect("row report present");
         assert!(
@@ -191,16 +199,23 @@ fn all_rows_pinned() {
         }
     }
 
-    let expected_due = match ms {
-        Milestone::M0 => 23,
-        Milestone::M1 => 29,
-        Milestone::M2 | Milestone::M3 => 31,
-        _ => 32,
+    let (expected_due, expected_unbound): (usize, &[&str]) = match ms {
+        Milestone::M0 => (23, &["KA-863", "KA-866", "KA-878"]),
+        Milestone::M1 => (29, &["KA-863", "KA-866", "KA-873", "KA-878"]),
+        Milestone::M2 | Milestone::M3 => (
+            31,
+            &["KA-863", "KA-866", "KA-868", "KA-869", "KA-873", "KA-878"],
+        ),
+        _ => (
+            32,
+            &["KA-863", "KA-866", "KA-868", "KA-869", "KA-873", "KA-878"],
+        ),
     };
     assert_eq!(
-        due_unbound,
-        vec!["KA-863"],
-        "only KA-863 (open pinning bead N40-05) may be unbound; got: {due_unbound:?}"
+        due_unbound.as_slice(),
+        expected_unbound,
+        "at {}, only rows whose pinning beads are still open may be unbound; got: {due_unbound:?}",
+        ms.as_str()
     );
     assert_eq!(
         due_passed + due_unbound.len(),
@@ -212,13 +227,8 @@ fn all_rows_pinned() {
     );
     assert_eq!(due_passed + due_unbound.len() + not_yet_due, N40_KA_COUNT);
 
-    // Verify `ka:KA-863@host` in the G0 TierTable returns Outcome::Obligation (unbound), never Pass.
-    let ka863_entry = g0
-        .entries()
-        .iter()
-        .find(|e| e.id == "ka:KA-863@host")
-        .expect("ka:KA-863@host entry present");
-    assert_eq!(ka863_entry.controls, &["NC-0622"]);
+    // Verify every open-pinning M0 row (`KA-863`/N40-05, `KA-866`/N40-07, `KA-878`/N40-35) in the
+    // G0 TierTable carries its own dedicated control and returns Outcome::Obligation (never Pass).
     let mut ctx = Ctx {
         seed: 0,
         tier: Tier::G0Laws,
@@ -228,15 +238,29 @@ fn all_rows_pinned() {
         requested_count: None,
         target_count: None,
     };
-    match (ka863_entry.run)(&mut ctx) {
-        Outcome::Obligation { reason } => {
-            assert!(
-                reason.contains("unbound") && reason.contains("N40-05"),
-                "expected unbound N40-05 obligation for KA-863, got: {reason}"
-            );
-        }
-        other => {
-            panic!("KA-863 must report unbound Obligation while N40-05 is absent, got: {other:?}")
+    for (entry_id, exp_ctrl, exp_bead) in [
+        ("ka:KA-863@host", "NC-0622", "N40-05"),
+        ("ka:KA-866@host", "NC-0638", "N40-07"),
+        ("ka:KA-878@host", "NC-0650", "N40-35"),
+    ] {
+        let entry = g0
+            .entries()
+            .iter()
+            .find(|e| e.id == entry_id)
+            .unwrap_or_else(|| panic!("{entry_id} entry present"));
+        assert_eq!(entry.controls, &[exp_ctrl]);
+        match (entry.run)(&mut ctx) {
+            Outcome::Obligation { reason } => {
+                assert!(
+                    reason.contains("unbound") && reason.contains(exp_bead),
+                    "expected unbound {exp_bead} obligation for {entry_id}, got: {reason}"
+                );
+            }
+            other => {
+                panic!(
+                    "{entry_id} must report unbound Obligation while {exp_bead} is absent, got: {other:?}"
+                )
+            }
         }
     }
 }
@@ -246,24 +270,68 @@ fn all_controls_bite() {
     let root = active_root();
     let reg = load_register(&root).expect("load registries/gates.toml");
 
-    // 1. Registered controls in controls.toml resolve for all 32 rows.
+    // 1. Registered controls in controls.toml resolve for all 32 rows, match each row's dedicated
+    //    control binding (zero unrelated NC-0561/NC-0562 reuse), and every one of the 32 row
+    //    controls (NC-0622..=NC-0653) + NC-0561/NC-0562 is `ControlStatus::Caught` through the
+    //    real default control runner.
     let (controls, _) = Controls::load(&root).expect("load controls.toml");
     let (ka, _) = load_and_validate(&root, &ValidationOptions::for_root(&root))
         .expect("load known_answers.toml");
-    for row in n40_rows(&ka) {
-        assert!(
-            !row.control.nc.is_empty(),
-            "{} must carry at least one NC- control",
+    let mut n40_control_subset = Vec::new();
+    let mut seen_ncs = BTreeSet::new();
+    for (row, spec) in n40_rows(&ka).into_iter().zip(REGISTER_KA_BINDINGS.iter()) {
+        assert_eq!(row.id, spec.id);
+        let row_ncs: Vec<&str> = row.control.nc.iter().map(String::as_str).collect();
+        assert_eq!(
+            row_ncs.as_slice(),
+            spec.controls,
+            "{} must bind to its own dedicated control(s)",
             row.id
         );
-        for nc in &row.control.nc {
+        // Only KA-853 (CX-438..CX-443, which includes CX-440 self-cert and CX-443 hand-edit)
+        // may cite NC-0561 or NC-0562.
+        if row.id != "KA-853" {
             assert!(
-                controls.get(nc).is_some(),
-                "{} cites unknown control `{nc}`",
+                !row_ncs.contains(&"NC-0561") && !row_ncs.contains(&"NC-0562"),
+                "{} must not reuse unrelated NC-0561/NC-0562",
                 row.id
             );
         }
+        let mut has_own_seed = false;
+        for &nc in spec.controls {
+            let c = controls
+                .get(nc)
+                .unwrap_or_else(|| panic!("{} cites unknown control `{nc}`", row.id));
+            if c.seed == row.id {
+                has_own_seed = true;
+            }
+            if seen_ncs.insert(nc) {
+                n40_control_subset.push(c.clone());
+            }
+        }
+        assert!(
+            has_own_seed,
+            "{} must have a dedicated control with seed == `{}`",
+            row.id, row.id
+        );
     }
+    let subset_all =
+        Controls::parse_str(&serialize_controls_file(&n40_control_subset), CONTROLS_PATH)
+            .expect("serialize all N40-KA controls");
+    let mut cfg_all = ControlRunnerConfig::new(root.clone(), Milestone::M4);
+    cfg_all.evidence_dir = None;
+    let verdict_all = run_controls_for_gate_default("GATE-GAUNT-10", true, &subset_all, &cfg_all);
+    assert_eq!(verdict_all.lines.len(), n40_control_subset.len());
+    for line in &verdict_all.lines {
+        assert_eq!(
+            line.status,
+            ControlStatus::Caught,
+            "N40-KA control `{}` must be Caught through default control runner: {line:?}",
+            line.id
+        );
+    }
+    assert_eq!(verdict_all.missed_count(), 0);
+    assert_eq!(verdict_all.stale_count(), 0);
 
     // 2. Plant KA-858 control: row carrying reserved identifier `INT-FSIM-12` must be rejected.
     let mut reg_int12 = reg.clone();
@@ -387,15 +455,23 @@ fn all_controls_bite() {
         &tmp_853_noctrl,
         "fixtures/gauntlet/own_gaunt10_status.toml",
     );
-    let g10_noctrl_block = g10_mutated
-        .replace(
+    let g10_noctrl_block = {
+        let mut rebuilt = String::with_capacity(g10_mutated.len());
+        let mut replaced_controls = false;
+        for line in g10_mutated.lines() {
+            if !replaced_controls && line.starts_with("controls = [") {
+                rebuilt.push_str("controls = []\n");
+                replaced_controls = true;
+            } else {
+                rebuilt.push_str(line);
+                rebuilt.push('\n');
+            }
+        }
+        rebuilt.replace(
             "session = \"s1\", implemented_by = \"s1\"",
             "session = \"s2\", implemented_by = \"s1\"",
         )
-        .replace(
-            "controls = [\"NC-0004\", \"NC-0561\", \"NC-0562\", \"NC-0622\"]",
-            "controls = []",
-        );
+    };
     assert!(
         g10_noctrl_block.contains("controls = []"),
         "must clear GATE-GAUNT-10 controls list for pass-without-control plant"
@@ -484,10 +560,101 @@ fn all_controls_bite() {
     assert_eq!(verdict_622.caught_count(), 1);
     assert_eq!(verdict_622.missed_count(), 0);
 
-    // 7. Plant a registries/gates.toml count change (dropping GATE-LEMMA-06) in a scratch tree
+    // 7. Plant KA-878 unchanged-count shifted-date control (TealCastle audit):
+    //    (a) Clean root reports honest `Unbound(N40-35)` after validating live open.toml.
+    assert!(
+        matches!(
+            eval_ka_878_checked(&root),
+            RowEval::Unbound { bead: "N40-35", .. }
+        ),
+        "clean KA-878 must report Unbound(N40-35) while N40-35 is open"
+    );
+    //    (b) Shifting OPEN-PROG-4's deadline from M1 to M2 in a scratch registries/open.toml
+    //        leaves the 6-question count unchanged at 6 and MUST fail KA-878 (`RowEval::Fail`).
+    let tmp_878_shift = scratch_dir("ka878-shifted-date");
+    let raw_open = fs::read_to_string(root.join(OPEN_PATH)).expect("read registries/open.toml");
+    let p4_pos = raw_open
+        .find("id = \"OPEN-PROG-4\"")
+        .expect("OPEN-PROG-4 in registries/open.toml");
+    let p4_next = raw_open[p4_pos..]
+        .find("\n[[open]]")
+        .map(|o| p4_pos + o)
+        .unwrap_or(raw_open.len());
+    let p4_block = &raw_open[p4_pos..p4_next];
+    let p4_shifted = p4_block
+        .replacen("deadline = \"M1\"", "deadline = \"M2\"", 1)
+        .replacen("asked_at = \"M0\"", "asked_at = \"M1\"", 1);
+    assert_ne!(p4_shifted, p4_block, "must shift OPEN-PROG-4 M1 -> M2");
+    let mut open_shifted = String::with_capacity(raw_open.len() + 16);
+    open_shifted.push_str(&raw_open[..p4_pos]);
+    open_shifted.push_str(&p4_shifted);
+    open_shifted.push_str(&raw_open[p4_next..]);
+    fs::create_dir_all(tmp_878_shift.join("registries")).expect("mkdir registries");
+    fs::write(tmp_878_shift.join(OPEN_PATH), open_shifted.as_bytes())
+        .expect("write shifted open.toml");
+    match eval_ka_878_checked(&tmp_878_shift) {
+        RowEval::Fail(msg) => {
+            assert!(
+                msg.contains("OPEN-PROG-4") && msg.contains("M2") && msg.contains("M1"),
+                "expected OPEN-PROG-4 shifted-date diagnostic, got: {msg}"
+            );
+        }
+        other => panic!(
+            "unchanged-count shifted due date on OPEN-PROG-4 MUST fail KA-878, got: {other:?}"
+        ),
+    }
+
+    // 8. Plant KA-868 split-group and KA-869 loosened-pair controls on scratch gates.toml:
+    //    Clean root reports honest `Unbound(N40-08)`; planted split [5,3,2,2,1] and loosened pair
+    //    each MUST return `RowEval::Fail`.
+    assert!(matches!(
+        eval_ka_868_checked(&root),
+        RowEval::Unbound { bead: "N40-08", .. }
+    ));
+    assert!(matches!(
+        eval_ka_869_checked(&root),
+        RowEval::Unbound { bead: "N40-08", .. }
+    ));
+    let tmp_868_split = scratch_dir("ka868-split-group");
+    fs::create_dir_all(tmp_868_split.join("registries")).expect("mkdir registries");
+    fs::write(
+        tmp_868_split.join(GATES_PATH),
+        "schema = \"frob.gates/1\"\n\
+         [[shared_fixture]]\nfixture = \"a\"\ngates = [\"G1\",\"G2\",\"G3\",\"G4\",\"G5\"]\n\
+         [[shared_fixture]]\nfixture = \"b\"\ngates = [\"G6\"]\n\
+         [[shared_fixture]]\nfixture = \"c\"\ngates = [\"H1\",\"H2\",\"H3\"]\n\
+         [[shared_fixture]]\nfixture = \"d\"\ngates = [\"I1\",\"I2\"]\n\
+         [[shared_fixture]]\nfixture = \"e\"\ngates = [\"J1\",\"J2\"]\n",
+    )
+    .expect("write split shared_fixture gates.toml");
+    assert!(
+        matches!(eval_ka_868_checked(&tmp_868_split), RowEval::Fail(ref m) if m.contains("[5, 3, 2, 2, 1]")),
+        "split shared_fixture group must fail KA-868"
+    );
+    let tmp_869_inv = scratch_dir("ka869-loosened-pair");
+    fs::create_dir_all(tmp_869_inv.join("registries")).expect("mkdir registries");
+    let mut rt_toml = String::from("schema = \"frob.gates/1\"\n");
+    for i in 0..10 {
+        let (t, l) = if i == 3 {
+            ("1e-3", "1e-3")
+        } else {
+            ("1e-4", "1e-3")
+        };
+        rt_toml.push_str(&format!(
+            "\n[[related_threshold]]\nid = \"RT-{i:02}\"\ntighter = \"{t}\"\nlooser = \"{l}\"\n"
+        ));
+    }
+    fs::write(tmp_869_inv.join(GATES_PATH), rt_toml.as_bytes())
+        .expect("write loosened related_threshold gates.toml");
+    assert!(
+        matches!(eval_ka_869_checked(&tmp_869_inv), RowEval::Fail(ref m) if m.contains("pair violation")),
+        "loosened related_threshold pair must fail KA-869"
+    );
+
+    // 9. Plant a registries/gates.toml count change (dropping GATE-LEMMA-06) in a scratch tree
     //    and confirm the EXACT WHOLE affected set of all 32 rows (`["KA-854", "KA-855",
-    //    "KA-860", "KA-871"]`) fails while every other bound row passes (and only KA-863 stays
-    //    honestly unbound pending N40-05).
+    //    "KA-860", "KA-871"]`) fails while every other bound row passes and only the six open
+    //    pinning beads remain honestly unbound.
     let tmp = scratch_dir("gates-drop-one");
     copy_rel(&root, &tmp, KNOWN_ANSWERS_PATH);
     copy_rel(&root, &tmp, ALLOCATIONS_PATH);
@@ -495,6 +662,7 @@ fn all_controls_bite() {
     copy_rel(&root, &tmp, "docs/derivations/gate-register.md");
     copy_rel(&root, &tmp, MILESTONES_PATH);
     copy_rel(&root, &tmp, EV_MATRIX_REL);
+    copy_rel(&root, &tmp, OPEN_PATH);
     copy_rel(&root, &tmp, "fixtures/gauntlet/own_gaunt10_status.toml");
     copy_rel(&root, &tmp, frob_conformance::bets::BETS_REGISTRY_PATH);
     copy_rel(
@@ -534,15 +702,15 @@ fn all_controls_bite() {
     );
     assert_eq!(
         unbound_ids,
-        vec!["KA-863"],
-        "only KA-863 (pending N40-05) may be unbound on the GATE-LEMMA-06 drop scratch tree"
+        vec!["KA-863", "KA-866", "KA-868", "KA-869", "KA-873", "KA-878"],
+        "only the six open pinning beads (N40-05/07/08/11/35) may be unbound on the GATE-LEMMA-06 drop scratch tree"
     );
     assert_eq!(
         failed_ids.len() + unbound_ids.len() + passed_ids.len(),
         N40_KA_COUNT
     );
 
-    // 8. Plant off-by-one truth (278 instead of 279 in KA-854) in a scratch tree -> eval_ka_854 fails.
+    // 10. Plant off-by-one truth (278 instead of 279 in KA-854) in a scratch tree -> eval_ka_854 fails.
     let tmp_off = scratch_dir("off-by-one-278");
     copy_rel(&root, &tmp_off, GATES_PATH);
     copy_rel(&root, &tmp_off, ALLOCATIONS_PATH);

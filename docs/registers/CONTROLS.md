@@ -206,5 +206,36 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0620 | KA-033 | GATE-GAUNT-08 | planted-input | M0 | runnable | — | frob-conformance::pilots::stance::nominal_center_load_comparator |
 | NC-0621 | KA-033 | GATE-GAUNT-08 | a-a | M0 | runnable | — | frob-conformance::pilots::stance::weak_arm_comparator |
 | NC-0622 | KA-863 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::doctrine::d6::moonshot_cap |
+| NC-0623 | KA-850 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_850 |
+| NC-0624 | KA-851 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_851 |
+| NC-0625 | KA-852 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_852 |
+| NC-0626 | KA-853 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_853 |
+| NC-0627 | KA-854 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_854 |
+| NC-0628 | KA-855 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_855 |
+| NC-0629 | KA-856 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_856 |
+| NC-0630 | KA-857 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_857 |
+| NC-0631 | KA-858 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_858 |
+| NC-0632 | KA-859 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_859 |
+| NC-0633 | KA-860 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_860 |
+| NC-0634 | KA-861 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_861 |
+| NC-0635 | KA-862 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_862 |
+| NC-0636 | KA-864 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_864 |
+| NC-0637 | KA-865 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_865 |
+| NC-0638 | KA-866 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_866 |
+| NC-0639 | KA-867 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_867 |
+| NC-0640 | KA-868 | GATE-GAUNT-10 | planted-input | M2 | runnable | — | frob-conformance::control_runner::register_ka::ka_868 |
+| NC-0641 | KA-869 | GATE-GAUNT-10 | planted-input | M2 | runnable | — | frob-conformance::control_runner::register_ka::ka_869 |
+| NC-0642 | KA-870 | GATE-GAUNT-10 | planted-input | M1 | runnable | — | frob-conformance::control_runner::register_ka::ka_870 |
+| NC-0643 | KA-871 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_871 |
+| NC-0644 | KA-872 | GATE-GAUNT-10 | planted-input | M1 | runnable | — | frob-conformance::control_runner::register_ka::ka_872 |
+| NC-0645 | KA-873 | GATE-GAUNT-10 | planted-input | M1 | runnable | — | frob-conformance::control_runner::register_ka::ka_873 |
+| NC-0646 | KA-874 | GATE-GAUNT-10 | planted-input | M1 | runnable | — | frob-conformance::control_runner::register_ka::ka_874 |
+| NC-0647 | KA-875 | GATE-GAUNT-10 | planted-input | M1 | runnable | — | frob-conformance::control_runner::register_ka::ka_875 |
+| NC-0648 | KA-876 | GATE-GAUNT-10 | planted-input | M1 | runnable | — | frob-conformance::control_runner::register_ka::ka_876 |
+| NC-0649 | KA-877 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_877 |
+| NC-0650 | KA-878 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_878 |
+| NC-0651 | KA-879 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_879 |
+| NC-0652 | KA-880 | GATE-GAUNT-10 | planted-input | M4 | runnable | — | frob-conformance::control_runner::register_ka::ka_880 |
+| NC-0653 | KA-881 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_881 |
 
-Summary: 201 controls (obligation: 69, runnable: 132; history records: 0).
+Summary: 232 controls (obligation: 69, runnable: 163; history records: 0).

@@ -139,6 +139,7 @@ _make_scratch_root() {
   cp "${E2E_REPO_ROOT}/registries/gates.toml" "${dst}/registries/gates.toml"
   cp "${E2E_REPO_ROOT}/registries/milestones.toml" "${dst}/registries/milestones.toml"
   cp "${E2E_REPO_ROOT}/registries/ev_matrix.toml" "${dst}/registries/ev_matrix.toml"
+  cp "${E2E_REPO_ROOT}/registries/open.toml" "${dst}/registries/open.toml"
   cp "${E2E_REPO_ROOT}/fixtures/gauntlet/own_gaunt10_status.toml" \
      "${dst}/fixtures/gauntlet/own_gaunt10_status.toml"
   for _f in known_answers.toml allocations.toml controls.toml bets.toml resolved_discrepancies.toml coverage_plan_time.toml; do

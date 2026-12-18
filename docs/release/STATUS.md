@@ -13,7 +13,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-GAUNT-02 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-GAUNT-05 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-GAUNT-08 | known-answer | open |  | 0 of 6 caught | — |
-| GATE-GAUNT-10 | known-answer | open |  | 0 of 4 caught | — |
+| GATE-GAUNT-10 | known-answer | open |  | 0 of 35 caught | — |
 | GATE-LEMMA-00 | proof | open |  | **none registered** | — |
 | GATE-LEMMA-06 | known-answer | open |  | **none registered** | — |
 | GATE-MARROW-01 | known-answer | open |  | 0 of 13 caught | — |

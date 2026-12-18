@@ -113,4 +113,56 @@ fn dsos_exact_psd_cbf_dro_projection_and_negative_controls_pass() {
         0.42,
     );
     assert!(fenergy.closes_within(Energy::new(1e-12)));
+    assert!(!fenergy.closes_within(Energy::new(-1.0)));
+}
+
+#[test]
+fn dro_and_sos_cbf_fail_closed_on_nan_losses_bad_basis_and_clamp_infeasibility() {
+    let diag = [
+        Ratio::new(4, 1).expect("4"),
+        Ratio::new(3, 1).expect("3"),
+        Ratio::new(2, 1).expect("2"),
+    ];
+    let gram = synthesize_dsos_barrier(&diag, &[]).expect("DSOS synthesis");
+    let runtime = SosBarrierRuntime::compile_certified(&gram, 2.0).expect("compile runtime");
+    let dro = WassersteinDroBudget {
+        wasserstein_eps: 0.15,
+        cvar_alpha: 0.95,
+        loss_budget: 0.50,
+        min_update_period_s: 1.0,
+    };
+
+    // Non-finite tail losses must NEVER be silently filtered out as within budget.
+    assert!(
+        dro.dro_cvar_upper_bound(&[0.05, f64::NAN, 0.10], 1.0)
+            .is_infinite()
+    );
+    assert!(!dro.within_budget(&[0.05, f64::NAN, 0.10], 1.0));
+    assert!(!dro.within_budget(&[0.05, f64::INFINITY], 1.0));
+
+    // NaN wasserstein_eps must fail closed (never collapse to 0.0 tightening).
+    let bad_dro = WassersteinDroBudget {
+        wasserstein_eps: f64::NAN,
+        ..dro
+    };
+    assert!(matches!(
+        evaluate_sos_cbf_tick(&runtime, &bad_dro, &[0.5, 0.2, 0.1], 0.5, 1.0, 1.0, 0.0, 10.0),
+        SosCbfTickAction::StaticClampFallback { torque_nm, .. } if torque_nm == 0.0
+    ));
+
+    // Mismatched basis dimension or NaN lf_b / u_nom must trigger StaticClampFallback.
+    assert!(matches!(
+        evaluate_sos_cbf_tick(&runtime, &dro, &[0.5, 0.2], 0.5, 1.0, 1.0, 0.0, 10.0),
+        SosCbfTickAction::StaticClampFallback { torque_nm, .. } if torque_nm == 0.0
+    ));
+    assert!(matches!(
+        evaluate_sos_cbf_tick(&runtime, &dro, &[0.5, 0.2, 0.1], 0.5, f64::NAN, 1.0, 0.0, 10.0),
+        SosCbfTickAction::StaticClampFallback { torque_nm, .. } if torque_nm == 0.0
+    ));
+
+    // When actuator clamp is too small to satisfy the barrier invariant, CBF-QP must fail closed.
+    assert!(matches!(
+        evaluate_sos_cbf_tick(&runtime, &dro, &[0.5, 0.2, 0.1], 0.5, -50.0, 1.0, 0.0, 1.0),
+        SosCbfTickAction::StaticClampFallback { torque_nm, .. } if torque_nm == 0.0
+    ));
 }

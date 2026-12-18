@@ -210,6 +210,7 @@ pub enum SosCbfTickAction {
 /// to `SosCbfTickAction::StaticClampFallback { mode: "static-clamp-fallback", .. }`.
 #[inline]
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn evaluate_sos_cbf_tick(
     runtime: &crate::sos_synth::SosBarrierRuntime,
     dro: &crate::sos_synth::WassersteinDroBudget,
@@ -220,11 +221,29 @@ pub fn evaluate_sos_cbf_tick(
     u_nom: f64,
     safe_clamp_abs: f64,
 ) -> SosCbfTickAction {
+    if basis_z.len() != runtime.dim
+        || basis_z.iter().any(|v| !v.is_finite())
+        || !runtime.gamma.is_finite()
+        || runtime.gamma < 0.0
+    {
+        return SosCbfTickAction::StaticClampFallback {
+            mode: "static-clamp-fallback",
+            torque_nm: 0.0,
+            barrier_value: f64::NEG_INFINITY,
+        };
+    }
+
     let b_nom = runtime.eval_quadratic(basis_z);
     let b_dro = dro.tightened_barrier(b_nom, grad_norm);
-    let clamp = safe_clamp_abs.abs();
 
-    if !b_dro.is_finite() || b_dro < 0.0 {
+    if !b_dro.is_finite()
+        || b_dro < 0.0
+        || !lf_b.is_finite()
+        || !lg_b.is_finite()
+        || !u_nom.is_finite()
+        || !safe_clamp_abs.is_finite()
+        || safe_clamp_abs < 0.0
+    {
         return SosCbfTickAction::StaticClampFallback {
             mode: "static-clamp-fallback",
             torque_nm: 0.0,
@@ -232,17 +251,20 @@ pub fn evaluate_sos_cbf_tick(
         };
     }
 
-    let lhs = lf_b + lg_b * u_nom + runtime.gamma * b_dro;
-    if lhs >= 0.0 {
+    let clamp = safe_clamp_abs;
+    let u_nom_clamped = u_nom.clamp(-clamp, clamp);
+    let lhs_clamped = lf_b + lg_b * u_nom_clamped + runtime.gamma * b_dro;
+    if lhs_clamped.is_finite() && lhs_clamped >= 0.0 {
         return SosCbfTickAction::Nominal {
-            torque_nm: u_nom.clamp(-clamp, clamp),
+            torque_nm: u_nom_clamped,
             barrier_value: b_dro,
         };
     }
 
     // Closed-form minimum-norm CBF-QP projection: u* = u_nom - (lhs / (L_g B)^2) * L_g B
+    let lhs = lf_b + lg_b * u_nom + runtime.gamma * b_dro;
     let denom = lg_b * lg_b;
-    if denom <= 1e-18 || !denom.is_finite() {
+    if !lhs.is_finite() || denom <= 1e-18 || !denom.is_finite() {
         return SosCbfTickAction::StaticClampFallback {
             mode: "static-clamp-fallback",
             torque_nm: 0.0,
@@ -250,6 +272,14 @@ pub fn evaluate_sos_cbf_tick(
         };
     }
     let u_proj = (u_nom - (lhs / denom) * lg_b).clamp(-clamp, clamp);
+    let proj_margin = lf_b + lg_b * u_proj + runtime.gamma * b_dro;
+    if !u_proj.is_finite() || !proj_margin.is_finite() || proj_margin < -1e-12 {
+        return SosCbfTickAction::StaticClampFallback {
+            mode: "static-clamp-fallback",
+            torque_nm: 0.0,
+            barrier_value: b_dro,
+        };
+    }
     SosCbfTickAction::CbfProjected {
         torque_nm: u_proj,
         barrier_value: b_dro,

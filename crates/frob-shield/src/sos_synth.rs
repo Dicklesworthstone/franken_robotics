@@ -254,7 +254,11 @@ impl SosBarrierRuntime {
         Ok(Self {
             dim: gram.dim,
             gram_f64: gram.entries.iter().copied().map(rat_to_f64).collect(),
-            gamma: gamma.max(0.0),
+            gamma: if gamma.is_finite() && gamma >= 0.0 {
+                gamma
+            } else {
+                f64::NAN
+            },
         })
     }
 
@@ -264,12 +268,11 @@ impl SosBarrierRuntime {
     pub fn eval_quadratic(&self, basis_z: &[f64]) -> f64 {
         let n = self.dim.min(basis_z.len());
         let mut acc = 0.0;
-        for i in 0..n {
-            let zi = basis_z[i];
+        for (i, &zi) in basis_z.iter().take(n).enumerate() {
             let row = i * self.dim;
             let mut row_acc = 0.0;
-            for j in 0..n {
-                row_acc += self.gram_f64[row + j] * basis_z[j];
+            for (j, &zj) in basis_z.iter().take(n).enumerate() {
+                row_acc += self.gram_f64[row + j] * zj;
             }
             acc += zi * row_acc;
         }
@@ -294,34 +297,56 @@ pub struct WassersteinDroBudget {
 
 impl WassersteinDroBudget {
     /// Tightened worst-case barrier margin `B_dro = B(x) - eps * grad_norm` under Wasserstein-1 shift.
+    /// Fails closed to `-inf` on non-finite inputs or negative/non-finite `wasserstein_eps`.
     #[inline]
     #[must_use]
     pub fn tightened_barrier(&self, nominal_barrier: f64, grad_norm: f64) -> f64 {
-        nominal_barrier - self.wasserstein_eps.max(0.0) * grad_norm.abs()
+        if !nominal_barrier.is_finite()
+            || !grad_norm.is_finite()
+            || !self.wasserstein_eps.is_finite()
+            || self.wasserstein_eps < 0.0
+        {
+            return f64::NEG_INFINITY;
+        }
+        nominal_barrier - self.wasserstein_eps * grad_norm.abs()
     }
 
     /// Empirical `CVaR_alpha` plus Wasserstein-1 Lipschitz penalty `eps * lipschitz_const`.
+    /// Fails closed to `+inf` if any loss sample or DRO parameter is non-finite or out of domain.
     #[must_use]
     pub fn dro_cvar_upper_bound(&self, losses: &[f64], lipschitz_const: f64) -> f64 {
-        if losses.is_empty() {
-            return 0.0;
-        }
-        let mut sorted: Vec<f64> = losses.iter().copied().filter(|v| v.is_finite()).collect();
-        if sorted.is_empty() {
+        if !self.wasserstein_eps.is_finite()
+            || self.wasserstein_eps < 0.0
+            || !self.cvar_alpha.is_finite()
+            || !(0.0..1.0).contains(&self.cvar_alpha)
+            || !lipschitz_const.is_finite()
+            || lipschitz_const < 0.0
+        {
             return f64::INFINITY;
         }
+        if losses.is_empty() {
+            return self.wasserstein_eps * lipschitz_const;
+        }
+        if losses.iter().any(|v| !v.is_finite()) {
+            return f64::INFINITY;
+        }
+        let mut sorted: Vec<f64> = losses.to_vec();
         sorted.sort_by(f64::total_cmp);
         let alpha = self.cvar_alpha.clamp(0.0, 0.9999);
         let start = ((sorted.len() as f64) * alpha).floor() as usize;
         let tail = &sorted[start.min(sorted.len() - 1)..];
         let cvar = tail.iter().sum::<f64>() / (tail.len() as f64);
-        cvar + self.wasserstein_eps.max(0.0) * lipschitz_const.abs()
+        cvar + self.wasserstein_eps * lipschitz_const
     }
 
-    /// True iff worst-case DRO `CVaR` stays within `loss_budget`.
+    /// True iff worst-case DRO `CVaR` is finite and stays within `loss_budget`.
     #[must_use]
     pub fn within_budget(&self, losses: &[f64], lipschitz_const: f64) -> bool {
-        self.dro_cvar_upper_bound(losses, lipschitz_const) <= self.loss_budget + 1e-12
+        if !self.loss_budget.is_finite() {
+            return false;
+        }
+        let bound = self.dro_cvar_upper_bound(losses, lipschitz_const);
+        bound.is_finite() && bound <= self.loss_budget + 1e-12
     }
 }
 
@@ -367,9 +392,11 @@ impl FenergyRecord {
         }
     }
 
-    /// True iff the First-Law energy residual closes within `tol_joules` (`GATE-CHRON-03`).
+    /// True iff the First-Law energy residual is finite and closes within non-negative `tol_joules` (`GATE-CHRON-03`).
     #[must_use]
     pub fn closes_within(&self, tol_joules: Energy) -> bool {
-        self.residual.value().abs() <= tol_joules.value().abs()
+        let r = self.residual.value();
+        let tol = tol_joules.value();
+        r.is_finite() && tol.is_finite() && tol >= 0.0 && r.abs() <= tol
     }
 }

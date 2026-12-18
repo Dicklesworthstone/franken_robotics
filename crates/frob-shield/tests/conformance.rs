@@ -50,7 +50,7 @@ fn contract_sections_l6_and_cbf_sinkhorn_guard_pass() {
             "Known gaps",
         ]
     );
-    let sigs = public_signatures(&crate_dir());
+    let sigs = public_signatures(crate_dir());
     let contract_toml =
         fs::read_to_string(crate_dir().join("contract.toml")).expect("read contract.toml");
     assert_no_bare_float(&sigs, &contract_toml);

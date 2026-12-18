@@ -62,7 +62,11 @@ fn soa_blocks_are_64_byte_aligned_and_match_scalar_k_cay_step_bit_for_bit() {
             + got.q_out[1] * got.q_out[1]
             + got.q_out[2] * got.q_out[2]
             + got.q_out[3] * got.q_out[3];
-        assert!((q_norm_sq - got.d).abs() < 1e-5, "lane {i}: |q'|^2={q_norm_sq} vs d={}", got.d);
+        assert!(
+            (q_norm_sq - got.d).abs() < 1e-5,
+            "lane {i}: |q'|^2={q_norm_sq} vs d={}",
+            got.d
+        );
     }
     assert!(out.lane(37).is_none());
 }
@@ -105,4 +109,43 @@ fn fixed_shape_pairwise_reduction_is_bit_identical_across_worker_tile_sizes() {
         rev_sum.to_bits(),
         "negative control must distinguish fixed-tree reduction from reordered linear accumulation"
     );
+}
+
+#[test]
+fn fixed_shape_pairwise_reduction_holds_for_non_power_of_two_and_pow2_plus_one_lengths() {
+    // Regression: `(n - 1).next_power_of_two() >> 1` gave `2^(k-1)` instead of `2^k` for
+    // every `n = 2^k + 1` (3, 5, 9, 17, 33, 65, 129), breaking tree isomorphism across tiles.
+    let exact_5 = [1.0f32, 1.0f32, 1.0e7f32, -1.0e7f32, 0.25f32];
+    let ref_5 = pairwise_sum_f32(&exact_5);
+    assert_eq!(
+        tiled_pairwise_sum_f32(&exact_5, 2).to_bits(),
+        ref_5.to_bits(),
+        "n=5 tile=2 must be bit-identical to canonical tree"
+    );
+    assert_eq!(
+        tiled_pairwise_sum_f32(&exact_5, 4).to_bits(),
+        ref_5.to_bits(),
+        "n=5 tile=4 must be bit-identical to canonical tree"
+    );
+
+    for len in [0usize, 1, 2, 3, 4, 5, 6, 7, 9, 13, 17, 33, 37, 65, 129] {
+        let vals: Vec<f32> = (0..len)
+            .map(|i| match i % 5 {
+                0 => 1.0e7f32,
+                1 => 1.0f32 / ((i + 3) as f32),
+                2 => -1.0e7f32,
+                3 => 0.125f32 * ((i % 7) as f32 + 1.0),
+                _ => -0.333_333_34f32,
+            })
+            .collect();
+        let ref_sum = pairwise_sum_f32(&vals);
+        for tile in [0usize, 1, 2, 4, 8, 16, 32, 64, 128, 256, usize::MAX] {
+            let tiled = tiled_pairwise_sum_f32(&vals, tile);
+            assert_eq!(
+                tiled.to_bits(),
+                ref_sum.to_bits(),
+                "len={len} tile={tile} drifted from canonical binary tree"
+            );
+        }
+    }
 }

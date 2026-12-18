@@ -9,6 +9,12 @@
 //! padding with `+0.0`) guarantees bit-identical IEEE-754 sums across `batch-cpu`,
 //! CUDA `trj`, and Metal M5 Ultra regardless of worker concurrency.
 
+/// Largest power of two strictly less than `n` (for `n >= 2`), without overflow.
+#[inline]
+const fn largest_power_of_two_lt(n: usize) -> usize {
+    1usize << (usize::BITS - 1 - (n - 1).leading_zeros())
+}
+
 /// Canonical fixed-shape binary pairwise reduction over `f32` slices.
 ///
 /// The tree topology depends ONLY on `values.len()` — NEVER on thread/block/SIMD width.
@@ -21,7 +27,7 @@ pub fn pairwise_sum_f32(values: &[f32]) -> f32 {
         2 => values[0] + values[1],
         n => {
             // Canonical power-of-two split: largest power of two strictly less than `n`.
-            let split = (n - 1).next_power_of_two() >> 1;
+            let split = largest_power_of_two_lt(n);
             let (left, right) = values.split_at(split);
             pairwise_sum_f32(left) + pairwise_sum_f32(right)
         }
@@ -36,7 +42,7 @@ pub fn pairwise_sum_f64(values: &[f64]) -> f64 {
         1 => values[0],
         2 => values[0] + values[1],
         n => {
-            let split = (n - 1).next_power_of_two() >> 1;
+            let split = largest_power_of_two_lt(n);
             let (left, right) = values.split_at(split);
             pairwise_sum_f64(left) + pairwise_sum_f64(right)
         }
@@ -52,7 +58,10 @@ pub fn tiled_pairwise_sum_f32(values: &[f32], tile_size: usize) -> f32 {
     if values.is_empty() {
         return 0.0;
     }
-    let tile = tile_size.max(1).next_power_of_two();
+    let tile = tile_size
+        .max(1)
+        .checked_next_power_of_two()
+        .unwrap_or(1usize << (usize::BITS - 1));
     let partials: Vec<f32> = values.chunks(tile).map(pairwise_sum_f32).collect();
     pairwise_sum_f32(&partials)
 }

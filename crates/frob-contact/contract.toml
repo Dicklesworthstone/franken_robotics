@@ -1,0 +1,28 @@
+# Machine-readable crate contract for frob-contact (RCB-07B, N34-08).
+
+[crate]
+name = "frob-contact"
+layer = 3
+rank = 2
+plane = "compute"
+determinism = "D1"
+evidence = "Tested"
+gates = []
+refusals = []
+
+[budgets]
+wall_ms = 50
+memory_mib = 128
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]
+
+[api.float_ok]
+"cone" = "3D isotropic Lorentz Coulomb friction-cone projection coordinates and friction coefficient mu (RCB-07B)."
+"socp_newton" = "Alart-Curnier semismooth-Newton / Delassus contact impulse solver scalars in SI impulse/velocity coordinates (RCB-07B)."
+"delassus_woodbury" = "Sherman-Morrison-Woodbury active-set Delassus inverse matrix entries (RCB-07B)."
+"event" = "Contact impulse vectors, normal gap, and frictional/impact dissipation accounting (RCB-07B)."
+"veb_bvh" = "Axis-aligned bounding box coordinates (meters) for cache-oblivious Van Emde Boas broadphase layout (RCB-07B)."

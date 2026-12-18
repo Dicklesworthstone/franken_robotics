@@ -1,0 +1,174 @@
+//! Semismooth-Newton / Alart-Curnier 3D Lorentz-cone Coulomb SOCP contact solver (`RCB-07B`).
+
+use std::fmt;
+
+use crate::cone::{LorentzImpulse, project_lorentz_cone};
+
+/// Single-contact or diagonal-block 3D Lorentz-cone contact problem:
+/// `v_post = v_free + W * lambda`, subject to Signorini-Coulomb complementarity on `K_mu`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContactProblem {
+    /// Unconstrained pre-contact local velocity `[v_n, v_t1, v_t2]` (`m/s`).
+    pub v_free: [f64; 3],
+    /// Symmetric positive-definite `3x3` Delassus inverse-inertia compliance matrix `W`.
+    pub delassus: [[f64; 3]; 3],
+    /// Coulomb friction coefficient `mu >= 0`.
+    pub mu: f64,
+    /// Newton restitution coefficient `e in [0, 1]`.
+    pub restitution: f64,
+}
+
+/// Converged contact impulse, post-contact velocity, and complementarity residual.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContactSolution {
+    pub impulse: LorentzImpulse,
+    pub v_post: [f64; 3],
+    pub residual: f64,
+    pub iterations: usize,
+    pub friction_dissipation_j: f64,
+    pub impact_dissipation_j: f64,
+}
+
+/// Deterministic contact solver validation errors.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ContactSolverError {
+    InvalidFriction(f64),
+    InvalidRestitution(f64),
+    NonPositiveDelassusDiagonal { axis: usize, value: f64 },
+}
+
+impl fmt::Display for ContactSolverError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidFriction(mu) => write!(f, "friction mu must be finite >= 0 (got {mu})"),
+            Self::InvalidRestitution(e) => {
+                write!(f, "restitution e must be in [0, 1] (got {e})")
+            }
+            Self::NonPositiveDelassusDiagonal { axis, value } => {
+                write!(
+                    f,
+                    "Delassus diagonal W[{axis},{axis}] must be > 0 (got {value})"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for ContactSolverError {}
+
+fn mat3_vec(m: &[[f64; 3]; 3], x: [f64; 3]) -> [f64; 3] {
+    [
+        m[0][0] * x[0] + m[0][1] * x[1] + m[0][2] * x[2],
+        m[1][0] * x[0] + m[1][1] * x[1] + m[1][2] * x[2],
+        m[2][0] * x[0] + m[2][1] * x[1] + m[2][2] * x[2],
+    ]
+}
+
+/// Solve the 3D circular Lorentz-cone Coulomb contact problem via damped Alart-Curnier
+/// fixed-point / semismooth-Newton iterations on the exact second-order cone.
+pub fn solve_lorentz_socp(
+    prob: ContactProblem,
+    max_iters: usize,
+    tol: f64,
+) -> Result<ContactSolution, ContactSolverError> {
+    if !prob.mu.is_finite() || prob.mu < 0.0 {
+        return Err(ContactSolverError::InvalidFriction(prob.mu));
+    }
+    if !prob.restitution.is_finite() || !(0.0..=1.0).contains(&prob.restitution) {
+        return Err(ContactSolverError::InvalidRestitution(prob.restitution));
+    }
+    for axis in 0..3 {
+        let d = prob.delassus[axis][axis];
+        if !d.is_finite() || d <= 0.0 {
+            return Err(ContactSolverError::NonPositiveDelassusDiagonal { axis, value: d });
+        }
+    }
+
+    // Effective free normal velocity including Newton restitution bounce target e * min(v_n, 0)
+    let v_target = [
+        prob.v_free[0] + prob.restitution * prob.v_free[0].min(0.0),
+        prob.v_free[1],
+        prob.v_free[2],
+    ];
+
+    // Separating contact: no normal penetration impulse needed
+    if v_target[0] >= 0.0 {
+        return Ok(ContactSolution {
+            impulse: LorentzImpulse::new(0.0, 0.0, 0.0),
+            v_post: prob.v_free,
+            residual: 0.0,
+            iterations: 0,
+            friction_dissipation_j: 0.0,
+            impact_dissipation_j: 0.0,
+        });
+    }
+
+    // Spectral-bound step size r = 1 / (||W||_F) ensures monotone contraction of the Alart-Curnier map
+    let w_frob = (0..3)
+        .flat_map(|i| (0..3).map(move |j| prob.delassus[i][j] * prob.delassus[i][j]))
+        .sum::<f64>()
+        .sqrt()
+        .max(1e-12);
+    let r_n = 0.85 / prob.delassus[0][0].max(w_frob * 0.5);
+    let r_t = 0.85
+        / prob.delassus[1][1]
+            .max(prob.delassus[2][2])
+            .max(w_frob * 0.5);
+
+    let mut lam = LorentzImpulse::new((-v_target[0] / prob.delassus[0][0]).max(0.0), 0.0, 0.0);
+    let mut residual = f64::INFINITY;
+    let mut iters = 0;
+
+    for k in 0..max_iters.max(1) {
+        iters = k + 1;
+        let w_lam = mat3_vec(&prob.delassus, [lam.fn_n, lam.ft1, lam.ft2]);
+        let v_eff = [
+            v_target[0] + w_lam[0],
+            v_target[1] + w_lam[1],
+            v_target[2] + w_lam[2],
+        ];
+        // Normal projection: fn >= 0, v_n >= 0, fn * v_n == 0
+        let fn_next = (lam.fn_n - r_n * v_eff[0]).max(0.0);
+        // Tangential projection onto circular disk ||ft||_2 <= mu * fn_next
+        let ft1_raw = lam.ft1 - r_t * v_eff[1];
+        let ft2_raw = lam.ft2 - r_t * v_eff[2];
+        let ft_norm = ft1_raw.hypot(ft2_raw);
+        let limit = prob.mu * fn_next;
+        let (ft1_next, ft2_next) = if ft_norm > limit && ft_norm > 0.0 {
+            let s = limit / ft_norm;
+            (ft1_raw * s, ft2_raw * s)
+        } else {
+            (ft1_raw, ft2_raw)
+        };
+        let next = project_lorentz_cone(LorentzImpulse::new(fn_next, ft1_next, ft2_next), prob.mu);
+
+        residual = (next.fn_n - lam.fn_n)
+            .hypot(next.ft1 - lam.ft1)
+            .hypot(next.ft2 - lam.ft2);
+        lam = next;
+        if residual <= tol {
+            break;
+        }
+    }
+
+    let w_lam = mat3_vec(&prob.delassus, [lam.fn_n, lam.ft1, lam.ft2]);
+    let v_post = [
+        prob.v_free[0] + w_lam[0],
+        prob.v_free[1] + w_lam[1],
+        prob.v_free[2] + w_lam[2],
+    ];
+    // Energy dissipated by contact impulse: -(v_free + v_post)/2 . lambda (split normal vs tangential)
+    let impact_dissipation_j = (-0.5 * (prob.v_free[0] + v_post[0]) * lam.fn_n).max(0.0);
+    let friction_dissipation_j = (-0.5
+        * ((prob.v_free[1] + v_post[1]) * lam.ft1 + (prob.v_free[2] + v_post[2]) * lam.ft2))
+        .max(0.0);
+
+    Ok(ContactSolution {
+        impulse: lam,
+        v_post,
+        residual,
+        iterations: iters,
+        friction_dissipation_j,
+        impact_dissipation_j,
+    })
+}

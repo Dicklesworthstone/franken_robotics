@@ -1,0 +1,24 @@
+[package]
+name = "frob-contact"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Semismooth-Newton Alart-Curnier 3D Lorentz-cone Coulomb SOCP, Woodbury active-set Delassus, and Van Emde Boas broadphase BVH (RCB-07B, Lever M4)."
+
+[package.metadata.frob]
+layer = 3
+rank = 2
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+frob-lie = { path = "../frob-lie" }
+frob-algebra = { path = "../frob-algebra" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

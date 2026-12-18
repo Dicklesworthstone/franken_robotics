@@ -16,7 +16,7 @@ use std::path::Path;
 use frob_core::registry::toml::{self as frob_toml, Value as TomlValue};
 
 use crate::bets::{BETS_REGISTRY_PATH, BetRegister, NO_KILL_BET_IDS};
-use crate::control_runner::ControlEval;
+use crate::control_runner::{ControlEval, ControlStatus};
 use crate::exit::fallback_exits::{ALL_DEFAULTS_LIMITS, validate_fallback_exit_table};
 use crate::exit::open::{self, Deadline, Milestone as OpenMilestone, OpenRegister};
 use crate::exit::query::{
@@ -397,6 +397,13 @@ pub fn run_tier_control(ka_key: &str, ctx: &mut Ctx) -> ControlRunOutcome {
         ControlEval::Failed { .. } => ControlRunOutcome::Caught,
         ControlEval::DidNotFail { .. } => ControlRunOutcome::Missed,
         ControlEval::Stale { .. } => ControlRunOutcome::Stale,
+        ControlEval::DriverLine(line) => match line.status {
+            ControlStatus::Caught => ControlRunOutcome::Caught,
+            ControlStatus::Missed | ControlStatus::CaughtUnexpected => ControlRunOutcome::Missed,
+            ControlStatus::Stale | ControlStatus::NotYetDue | ControlStatus::Obligation => {
+                ControlRunOutcome::Stale
+            }
+        },
     }
 }
 

@@ -304,6 +304,37 @@ fn pack_speed_limit_rounding() {
 }
 
 #[test]
+fn pack_decimal_rational_parser() {
+    // Terminating decimals reduce cleanly through BigInt::parse_strict + Rational::new.
+    assert_eq!(q("0.5"), q("1/2"));
+    assert_eq!(q("2.0"), q("2"));
+    assert_eq!(q("0.040"), q("1/25"));
+    assert_eq!(q("0.00005"), q("1/20000"));
+    assert_eq!(q("-0.5"), q("-1/2"));
+    assert_eq!(q("-2.0"), q("-2"));
+    assert_eq!(q("-0.040"), q("-1/25"));
+    assert_eq!(q("0"), Rational::zero());
+    assert_eq!(q("0.0"), Rational::zero());
+    assert_eq!(q("0.00"), Rational::zero());
+    assert_eq!(q("-0.0"), Rational::zero());
+    assert_eq!(q("25/3"), Rational::from_i64_pair(25, 3).expect("25/3"));
+    assert_eq!(q("-1/2"), Rational::from_i64_pair(-1, 2).expect("-1/2"));
+
+    // Strict slash pairs remain strict (unreduced fractions still refused).
+    assert!(
+        parse_exact_rational("5/10").is_err(),
+        "unreduced slash fraction 5/10 must remain rejected"
+    );
+    assert!(
+        parse_exact_rational("20/10").is_err(),
+        "unreduced slash fraction 20/10 must remain rejected"
+    );
+    assert!(parse_exact_rational("").is_err());
+    assert!(parse_exact_rational("1.").is_err());
+    assert!(parse_exact_rational(".5").is_err());
+}
+
+#[test]
 fn pack_hand_values() {
     let root = active_root();
     let pack = ReflexFixturePack::load(&root).expect("load pack");
@@ -319,8 +350,12 @@ fn pack_hand_values() {
             .expect("spurious"),
         q("3")
     );
+    assert_eq!(
+        f1.expected_field("value").expect("f1 value"),
+        "unobservable_dim=4;directions=x,y,z,yaw"
+    );
 
-    // Fixture 2: Gauge scoring |2 - 1| = 1 m.
+    // Fixture 2: Gauge scoring |2 - 1| = 1 m (verify both `score_m` and `expected.value`).
     let f2 = pack.get("reflex-02-gauge-scoring").expect("f2");
     let score = f2
         .input_rational("estimated_motion_m")
@@ -329,7 +364,12 @@ fn pack_hand_values() {
         .expect("sub")
         .abs();
     assert_eq!(score, f2.expected_rational("score_m").expect("score_m"));
+    assert_eq!(score, f2.expected_rational("value").expect("f2 value"));
     assert_eq!(score, q("1"));
+    assert_eq!(
+        f2.expected_field("refusal_code").expect("f2 ref"),
+        "FROB-REF-464"
+    );
 
     // Fixture 3: Friction certificate y = (0.5, -1), y^T b = 25 - 30 = -5 N; nudged (0.49, -1) fails.
     let f3 = pack.get("reflex-03-friction-certificate").expect("f3");
@@ -352,20 +392,28 @@ fn pack_hand_values() {
         f3.expected_rational("dual_objective_n").expect("ytb_exp")
     );
     assert_eq!(ytb, q("-5"));
+    assert_eq!(f3.expected_field("verdict").expect("v"), "infeasible");
+    assert_eq!(f3.expected_field("class").expect("c"), "Certified");
+    assert_eq!(
+        f3.expected_field("value").expect("f3 value"),
+        "infeasible;Certified;y=(1/2,-1);yTb=-5"
+    );
     let nudged_a = f3.input_rational("nudged_dual_a").expect("nudged");
     assert!(
         nudged_a < mu.mul(&dual_c.abs()).expect("mu*|c|"),
         "nudged dual (0.49, -1) must lie strictly outside dual cone"
     );
 
-    // Fixture 4: Two-link arm witness: tau = (-3, -3) N*m; support = 2.5 / 0.3 = 25/3 N < 10 N.
+    // Fixture 4: Two-link arm witness: tool=(0.4, 0.3), tau = (-3, -3) N*m; support = 25/3 N < 10 N.
     let f4 = pack.get("reflex-04-two-link-arm-witness").expect("f4");
     let l1 = f4.input_rational("l1_m").expect("l1");
     let l2 = f4.input_rational("l2_m").expect("l2");
     let tau_lim = f4.input_rational("tau_limit_nm").expect("tau_lim");
     let fx_req = f4.input_rational("required_fx_n").expect("fx");
     let fy_req = f4.input_rational("required_fy_n").expect("fy");
-    // At q = (0, pi/2): J = [[-l2, -l2], [l1, 0]], so tau = (-l2*Fx + l1*Fy, -l2*Fx).
+    // At q = (0, pi/2): tool = (l1, l2), J = [[-l2, -l2], [l1, 0]], tau = (-l2*Fx + l1*Fy, -l2*Fx).
+    assert_eq!(l1, f4.expected_rational("tool_x_m").expect("tool_x"));
+    assert_eq!(l2, f4.expected_rational("tool_y_m").expect("tool_y"));
     let tau1 = l2
         .negate()
         .mul(&fx_req)
@@ -381,7 +429,29 @@ fn pack_hand_values() {
         f4.expected_rational("support_n").expect("support_n")
     );
     assert_eq!(support, q("25/3"));
+    assert_eq!(f4.expected_rational("binding_joint").expect("bj"), q("2"));
     assert!(support < fx_req);
+
+    // Fixture 5: Zero-residual bitwise-identity law (delta = 0 preserves exact digest; bias > 0 perturbs).
+    let f5 = pack.get("reflex-05-zero-residual").expect("f5");
+    let delta = f5.input_rational("residual_delta").expect("delta");
+    let bias: f64 = f5
+        .input("bias_mutant")
+        .expect("bias")
+        .parse()
+        .expect("bias f64");
+    assert_eq!(delta, Rational::zero());
+    assert!(bias > 0.0 && (bias - 1e-6).abs() < 1e-18);
+    let baseline = q("7/3");
+    assert_eq!(baseline.add(&delta).expect("add 0"), baseline);
+    assert_eq!(
+        f5.expected_field("value").expect("f5 value"),
+        "episode_digest==baseline_digest"
+    );
+    assert_eq!(
+        f5.expected_field("exactness").expect("f5 exactness"),
+        "exact-digest"
+    );
 
     // Fixture 6: Sampling cost rows 65,536; 204,800; 40,500; episodes ceil(ln(0.05)/ln(0.99)) = 299.
     let f6 = pack.get("reflex-06-sampling-cost-rows").expect("f6");
@@ -414,6 +484,14 @@ fn pack_hand_values() {
         f6.expected_rational("episodes_zero_fail").expect("ep")
     );
     assert!(0.99_f64.powi(298) > 0.05 && 0.99_f64.powi(299) <= 0.05);
+    assert_eq!(
+        f6.expected_field("refusal_code").expect("f6 ref"),
+        "FROB-REF-817"
+    );
+
+    // Fixture 7: Rimless wheel multiplier = cos^2(pi/4) = 1/2 (fixed points also verified in pack_rimless_two_instances).
+    let f7 = pack.get("reflex-07-rimless-wheel").expect("f7");
+    assert_eq!(f7.expected_rational("multiplier").expect("mult"), q("1/2"));
 
     // Fixture 8: Transverse instability e^(-1) = 0.367879, e^(+1) = 2.718282.
     let f8 = pack.get("reflex-08-transverse-instability").expect("f8");
@@ -451,6 +529,12 @@ fn pack_hand_values() {
         .mul(&one.add(&one.div(&beta).expect("1/b")).expect("1+1/b"))
         .expect("ke");
     let delassus = one.sub(&beta).expect("1-b");
+    let coupled_imp = one.div(&two).expect("1/2");
+    assert_eq!(
+        coupled_imp,
+        f9.expected_rational("coupled_impulse_over_mv")
+            .expect("coupled")
+    );
     assert_eq!(
         first_imp,
         f9.expected_rational("seq_first_impulse_over_mv")
@@ -571,6 +655,10 @@ fn pack_hand_values() {
             .expect("m_rot_exp")
     );
     assert_eq!(m_rot, q("50"));
+    assert_eq!(
+        f10.expected_field("refusal_code").expect("f10 ref"),
+        "FROB-REF-451"
+    );
 
     // Fixture 11: Shield projection lambda = 1/2, u = (1, 1/2); unboxed (5/4, 1/4); clipped (1, 1/4) violates.
     let f11 = pack.get("reflex-11-shield-projection").expect("f11");
@@ -606,6 +694,28 @@ fn pack_hand_values() {
     let f12 = pack.get("reflex-12-damping-injection-backup").expect("f12");
     let m12 = f12.input_rational("mass_kg").expect("m");
     let h12 = f12.input_rational("h_s").expect("h");
+    let kd_safe = f12.input_rational("safe_kd_n_s_m").expect("kd_safe");
+    let safe_margin = two
+        .mul(&m12)
+        .expect("2m")
+        .sub(&h12.mul(&kd_safe).expect("hk_safe"))
+        .expect("sm");
+    let kappa_safe = h12.mul(&kd_safe).expect("hk_safe").div(&m12).expect("ks");
+    let v1_safe = one.sub(&kappa_safe).expect("v1s");
+    let de_safe = q("1/2")
+        .mul(&m12)
+        .expect("0.5m")
+        .mul(&v1_safe.pow_u32(2).expect("v1s^2").sub(&one).expect("dvs2"))
+        .expect("des");
+    assert_eq!(
+        safe_margin,
+        f12.expected_rational("safe_margin").expect("sm_exp")
+    );
+    assert_eq!(
+        de_safe,
+        f12.expected_rational("safe_delta_e_j").expect("des_exp")
+    );
+    assert_eq!(de_safe, q("-1/2"));
     let kd_mut = f12.input_rational("mutant_kd_n_s_m").expect("kd");
     let margin = two
         .mul(&m12)
@@ -626,6 +736,55 @@ fn pack_hand_values() {
         f12.expected_rational("mutant_delta_e_j").expect("dee")
     );
     assert_eq!(de_mut, q("3/2"));
+
+    // Fixture 13: Two latches under C2 mirror swap: deterministic mirror-tied policies fail (0),
+    // while the uniform equivariant-in-law distribution over {(1,0), (0,1)} succeeds with prob 1.
+    let f13 = pack.get("reflex-13-two-latches").expect("f13");
+    let latches: u8 = f13.input("latches").expect("latches").parse().expect("u8");
+    let req_closed: u8 = f13
+        .input("required_closed")
+        .expect("req_closed")
+        .parse()
+        .expect("u8");
+    assert_eq!(latches, 2);
+    assert_eq!(req_closed, 1);
+    let all_actions = [(0u8, 0u8), (0, 1), (1, 0), (1, 1)];
+    let det_equivariant: Vec<(u8, u8)> = all_actions
+        .iter()
+        .copied()
+        .filter(|(l, r)| l == r)
+        .collect();
+    let det_successes = det_equivariant
+        .iter()
+        .filter(|(l, r)| l + r == req_closed)
+        .count() as i64;
+    let in_law_support: Vec<(u8, u8)> = all_actions
+        .iter()
+        .copied()
+        .filter(|(l, r)| l + r == req_closed)
+        .collect();
+    assert_eq!(in_law_support.len(), 2);
+    // Swapping (l, r) -> (r, l) maps the support onto itself, so uniform distribution is C2-invariant.
+    for &(l, r) in &in_law_support {
+        assert!(in_law_support.contains(&(r, l)));
+    }
+    let in_law_prob =
+        Rational::from_i64_pair(in_law_support.len() as i64, in_law_support.len() as i64)
+            .expect("prob 1");
+    let det_prob = Rational::from_i64(det_successes);
+    assert_eq!(
+        in_law_prob,
+        f13.expected_rational("in_law_success").expect("in_law")
+    );
+    assert_eq!(
+        det_prob,
+        f13.expected_rational("tied_deterministic_success")
+            .expect("tied")
+    );
+    assert_eq!(
+        f13.expected_field("value").expect("f13 value"),
+        "in_law_success=1;tied_deterministic_success=0"
+    );
 
     // Fixture 14: Planted asymmetries (C2 x C2 order 4 -> subgroups of order 2).
     let f14 = pack.get("reflex-14-planted-asymmetries").expect("f14");
@@ -677,6 +836,9 @@ fn pack_hand_values() {
 
     // Late 1: reflex-lift-linear diag(1, 0.9).
     let l1 = pack.get("reflex-lift-linear").expect("l1");
+    assert_eq!(l1.expected_rational("a_11").expect("a11"), q("1"));
+    assert_eq!(l1.expected_rational("a_12").expect("a12"), q("0"));
+    assert_eq!(l1.expected_rational("a_21").expect("a21"), q("0"));
     assert_eq!(
         l1.input_rational("a").expect("a"),
         l1.expected_rational("eigenvalue").expect("ev")
@@ -689,6 +851,10 @@ fn pack_hand_values() {
         let pred = pt.pow_u32(2).expect("sq");
         assert_eq!(pred, pt.abs(), "x^2 matches |x| on training point");
     }
+    assert_eq!(
+        l2.expected_rational("train_residual").expect("tr"),
+        Rational::zero()
+    );
     let xh = l2.input_rational("held_out_x").expect("xh");
     assert_eq!(
         xh.pow_u32(2).expect("pred"),
@@ -696,6 +862,7 @@ fn pack_hand_values() {
     );
     assert_eq!(xh.abs(), l2.expected_rational("true_at_half").expect("t"));
     assert_ne!(xh.pow_u32(2).expect("p"), xh.abs());
+    assert_eq!(l2.expected_field("verdict").expect("l2v"), "denied");
 
     // Late 3: reflex-preslip-cart stopping distances, crossing speed, overshoots.
     let l3 = pack.get("reflex-preslip-cart").expect("l3");
@@ -745,9 +912,21 @@ fn pack_hand_values() {
         Rational::from_i64(64 * 16 * 3),
         l4.expected_rational("steps_per_tick").expect("s")
     );
+    assert_eq!(
+        l4.expected_rational("breakeven_low_gpu_s").expect("bl"),
+        q("2.0")
+    );
+    assert_eq!(
+        l4.expected_rational("breakeven_high_gpu_s").expect("bh"),
+        q("12.0")
+    );
 
     // Late 5: reflex-planar-loop exp(-2*pi).
     let l5 = pack.get("reflex-planar-loop").expect("l5");
+    assert_eq!(
+        l5.expected_rational("trivial_multiplier").expect("tm"),
+        q("1")
+    );
     let sec_mu1 = (-2.0_f64 * std::f64::consts::PI).exp();
     let exp_mu1 = l5.expected_f64("section_multiplier_mu1").expect("sec");
     assert!(
@@ -813,6 +992,11 @@ fn pack_hand_values() {
         per_stride,
         l7.expected_field("per_stride_bound").expect("ps"),
     );
+    assert_eq!(
+        l7.expected_field("verdict").expect("l7v"),
+        "unstable-sequence"
+    );
+    assert_eq!(l7.expected_field("word").expect("l7w"), "A,B");
 
     // Late 8: reflex-sampled-damper k=3 (-2, +1.5, naive -3), k=2 (-1, 0), k=1 (0, -0.5),
     // delayed k=3/2 -> rho^2 = 3/2, rho = 1.224745.

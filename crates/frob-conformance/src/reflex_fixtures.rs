@@ -15,6 +15,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use frob_cert::bigint::BigInt;
 use frob_cert::rational::Rational;
 use frob_core::registry::toml::{self, Fields, Table, Value};
 use frob_core::testkit::registry::Counterexamples;
@@ -781,8 +782,11 @@ pub fn parse_exact_rational(raw: &str) -> Result<Rational, String> {
         for _ in 0..frac_s.len() {
             den_str.push('0');
         }
-        return Rational::parse_pair_strict(&num_str, &den_str)
-            .map_err(|e| format!("invalid decimal `{s}`: {e}"));
+        let num = BigInt::parse_strict(&num_str)
+            .map_err(|e| format!("invalid decimal `{s}` numerator: {e}"))?;
+        let den = BigInt::parse_strict(&den_str)
+            .map_err(|e| format!("invalid decimal `{s}` denominator: {e}"))?;
+        return Rational::new(num, den).map_err(|e| format!("invalid decimal `{s}`: {e}"));
     }
     let clean = s.strip_prefix('+').unwrap_or(s);
     Rational::parse_pair_strict(clean, "1").map_err(|e| format!("invalid integer `{s}`: {e}"))

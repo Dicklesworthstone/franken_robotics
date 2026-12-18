@@ -387,6 +387,8 @@ const soupAttitude = new Quaternion();
 let minSoupFreeboardKg: number | undefined;
 let maxSoupGripErrorM = 0;
 let parkedPasta: RigidPose | undefined;
+// A stocked pass has no depositing worker in this run.
+let pastaPassClear = values.opening === "pass";
 const wristPosition = new Vector3(), wristRotation = new Quaternion(), gripToPan = new Quaternion();
 let trayStance: { x: number; y: number } | undefined;
 let trayReleaseM: number | undefined;
@@ -792,6 +794,23 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       emptyReturn.handClear = Boolean(emptyReturn.drainboard &&
         !contacts.world.gapsBetween({agent:emptyReturn.worker}, {agent:"produce"}, .012).length);
     }
+  }
+  // The deposit precedes the first backward step. Watch the actual carrier
+  // on every physics tick, including the tick that clears the pass. Steering
+  // may use delayed packets, but the live bumper cannot miss a short impact.
+  const pasta = batch.lots["pasta-pan"];
+  if (worldFleet && !pastaPassClear && batch.completed.has("pasta-pass") &&
+      pasta.at === "pass" && pasta.holder === null) {
+    const carrier = batch.history.find(job => job.id === "pasta-pass")?.worker;
+    assert(carrier, "A deposited pasta pan must have a recorded carrier");
+    if (worldFleet.has(carrier)) {
+      const hit = worldFleet.read(carrier)?.bumper;
+      if (!hit) throw new Error(`Missing world bumper at tick ${packet.tick}, ${carrier}`);
+      if (hit.with === "static" && bumperContact(hit.forceN, hit.with)) {
+        assert.fail(`Pasta pass withdrawal fixture strike at tick ${packet.tick}, ${carrier}: ${JSON.stringify(hit)}`);
+      }
+    }
+    pastaPassClear = cell.snapshot()?.passPanClear.pasta === true;
   }
   // The board milestone ends after withdrawal. Watch the real bumper
   // through unloading and the first steps back, even between pose reports.

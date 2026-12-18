@@ -1992,6 +1992,16 @@ export class MealWorkcell {
       if ((!clearHoriz && !clearAbove) ||
           this.contacts.world.gapsBetween({agent: worker.id}, {agent: tray}, openWidth / 2).length) return true;
     }
+    // The jaw can clear the pan while still over the worktop. The first
+    // backward step bends the knees and swings the fingers towards the lip.
+    // Leave a jaw width for that swing and half a jaw for the fingers.
+    // The pass faces south, so the hand's northing is -this.at.z.
+    if (release.job === "pasta-pass" && release.station === "pass" && !release.unheld &&
+        worker.archetype === "optimus" && this.options.controller.worldPhysics?.has(worker.id)) {
+      const {map} = this.options.controller, {fixture} = this.stations.pass;
+      const pass = map.static_aabbs.find(b => b.id === fixture);
+      if (pass && pass.min_m[1] + this.at.z < 1.5 * openWidth) return true;
+    }
     if (worker.archetype === "optimus" && release.job === "board" && release.station === "board" && !release.unheld) {
       // The open hand can clear the bar with the waist still bent forward.
       // Starting the first step then lowers the pelvis as the arm rises and

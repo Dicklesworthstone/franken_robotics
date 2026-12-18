@@ -4189,7 +4189,7 @@ test("the empty Optimus backs away from the seated pasta hotel without crossing 
   cell.dispose();
 });
 
-for (const mode of ["stalled", "graze", "transient-stop"] as const) {
+for (const mode of ["stalled", "graze", "transient-stop", "wet-D3"] as const) {
   test(`Optimus releases the pasta pan on the pass from the measured D0 world state (${mode})`, async () => {
     expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
     const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
@@ -4251,8 +4251,29 @@ for (const mode of ["stalled", "graze", "transient-stop"] as const) {
     const left = [.4916530601226974, -.08984327241012077, .19877178987374294, .7769968899317719,
       .030167739305811275, -.650298046437447, .3359251126476876, -.43213813643438515, -.4969588568995418,
       -.9, -1.035, -.9, -1.035, -.9, -1.035, -.41391222319219745, -.2664791508203117, -.31977498098437407];
-    expect(cadFleet.restoreWorkGrip(id, {...previous, hand: 1, activeMask: 2, angles: [right, left],
-      waistPitch, waistYaw: 0})).toBe(true);
+    const grip = {...previous, hand: 1, activeMask: 2, angles: [right, left], waistPitch, waistYaw: 0};
+    expect(cadFleet.restoreWorkGrip(id, grip)).toBe(true);
+    let world: WorldFleet | undefined;
+    if (mode === "wet-D3") {
+      const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
+      bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
+      // Settle with the working arm raised, then lower it to the recorded
+      // pose. Starting in the walking pose swings it up through the table.
+      const arm = cadFleet.workArmAngles(id)!, model = worldRobotModels().optimus!;
+      const raised = {...arm, "left.shoulder.pitch": arm["left.shoulder.pitch"]! + .25};
+      const optimus = {...model, restAngles: {...model.restAngles, ...raised}};
+      world = new WorldFleet(bindings, {optimus}, await asset("world/fixture_twins.json").json(),
+        {floorZones: parseFloorZones("shift")});
+      controller.useWorldPhysics(new DelayedWorldPhysics(world, 3));
+      controller.armPosture = () => raised;
+      for (let i = 0; i < 150; i++) packet = controller.step(STEP_S, idleCamera);
+      controller.armPosture = () => arm;
+      for (let i = 0; i < 100; i++) packet = controller.step(STEP_S, idleCamera);
+      controller.armPosture = who => cadFleet.workArmAngles(who);
+      cadFleet.sync(packet.robots, id, null, false);
+      expect(cadFleet.restoreWorkGrip(id, grip)).toBe(true);
+      expect(world.read(id)?.bumper.sinceSpawn.contacts).toBe(0);
+    }
     contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map([[id, "pasta-pan"]]), STEP_S, []);
     const table = "fx_preptable_prep_4";
     expect(contacts.world.restingSupport("pasta-pan", null, table, .002, .88)?.b.node).toBe(table);
@@ -4285,10 +4306,12 @@ for (const mode of ["stalled", "graze", "transient-stop"] as const) {
     });
 
     const hand = new Vector3(), position = new Vector3();
-    const opposite = controller.map.static_aabbs.find(b => b.id === "preptable-prep-2")!;
+    const {static_aabbs} = controller.map;
+    const opposite = static_aabbs.find(b => b.id === "preptable-prep-2")!;
+    const pass = static_aabbs.find(b => b.id === stations.pass.fixture)!;
     const exitFootprint = dockedChassisFootprint(dockYaw, ARCHETYPE_CATALOG.optimus!);
     let sawInitialStop = false, sawRelief = false, sawTransientStop = false, sawOpenBeforeExit = false;
-    let exited = false, released = false, drift = 0;
+    let exited = false, released = false, drift = 0, lowHandTicks = 0;
     try {
       for (let tick = 0; tick < 210; tick++) {
         if (mode === "transient-stop" && tick === 1) contacts.world.removeFixture(transientFixture);
@@ -4306,7 +4329,21 @@ for (const mode of ["stalled", "graze", "transient-stop"] as const) {
         packet = controller.step(STEP_S, idleCamera);
         cell.afterStep(packet);
         const motion = contacts.last?.agents.get(id);
-        if (tick === 0 && motion) {
+        if (world) {
+          const reading = world.read(id)!;
+          expect(reading.fallen).toBe(false);
+          const hit = reading.bumper;
+          if (hit.with === "static" && bumperContact(hit.forceN, hit.with)) {
+            throw new Error(`Pass strike at tick ${packet.tick}: ${JSON.stringify(hit)}`);
+          }
+          expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+          if (exited && hand.y <= pass.max_m[2]) {
+            // Once the knees bend, keep at least half the open jaw in
+            // reserve between the tool centre and the front of the table.
+            expect(pass.min_m[1] + hand.z).toBeGreaterThan(.055 / 2);
+            lowHandTicks++;
+          }
+        } else if (tick === 0 && motion) {
           if (mode === "stalled") {
             expect(motion.fraction).toBe(0);
             expect(motion.contacts.some(c =>
@@ -4345,7 +4382,11 @@ for (const mode of ["stalled", "graze", "transient-stop"] as const) {
           break;
         }
       }
-      if (mode === "transient-stop") expect(sawTransientStop).toBe(true);
+      if (world) {
+        expect(lowHandTicks).toBeGreaterThan(0);
+        expect(world.read(id)?.bumper.sinceSpawn.impulseNs).toBe(0);
+        expect(cell.snapshot()?.passPanClear.pasta).toBe(true);
+      } else if (mode === "transient-stop") expect(sawTransientStop).toBe(true);
       else {
         expect(sawInitialStop).toBe(true);
         expect(sawRelief).toBe(true);
@@ -4369,6 +4410,7 @@ for (const mode of ["stalled", "graze", "transient-stop"] as const) {
       expect(audit?.overlapTicks["past-give"]).toBe(0);
     } finally {
       if (mode === "transient-stop") contacts.world.removeFixture(transientFixture);
+      if (world) controller.useWorldPhysics(null);
       cell.dispose();
     }
   }, 45_000);

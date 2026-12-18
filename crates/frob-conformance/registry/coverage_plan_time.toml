@@ -919,3 +919,15 @@ column = "control"
 rows = ["KA-791"]
 bead = "N35-KA"
 note = "Set concrete negative control on Numerics KA-791 (uncentred [0, 8) shift of KA-790 applied by re-anchoring under test, GATE-SPARK-05); the remaining nine none-stated Numerics rows stay obligation: control until owner/N38b-34 records land."
+
+[[change]]
+date = "2026-12-18"
+kind = "row-appended"
+chapter = "Reflex"
+column = "ka_rows"
+rows = [
+  "reflex-lift-linear", "reflex-lift-abs", "reflex-preslip-cart", "reflex-lane-cart",
+  "reflex-planar-loop", "reflex-rimless-autonomous", "reflex-two-modes", "reflex-sampled-damper",
+]
+bead = "N22c-04"
+note = "Eight late Reflex hand-fixture known-answer rows (§22.20 to §22.25) await their N38a-40 allocation."

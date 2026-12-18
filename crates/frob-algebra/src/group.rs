@@ -41,15 +41,10 @@ impl FiniteGroup {
                 ("--", vec![1.0, -1.0, -1.0, 1.0]),
             ]),
             Self::Dn(n) if n >= 2 => {
-                let mut trivial = vec![1.0; 2 * n];
+                let trivial = vec![1.0; 2 * n];
                 let mut det = Vec::with_capacity(2 * n);
-                for _ in 0..n {
-                    det.push(1.0);
-                }
-                for _ in 0..n {
-                    det.push(-1.0);
-                }
-                trivial.truncate(2 * n);
+                det.resize(n, 1.0);
+                det.resize(2 * n, -1.0);
                 Ok(vec![("trivial", trivial), ("det", det)])
             }
             Self::Dn(n) => Err(AlgebraError::InvalidGroupOrder(n)),

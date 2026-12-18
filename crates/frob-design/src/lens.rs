@@ -3,7 +3,8 @@
 //! Enforces:
 //! - `GetPut`: `put(s, get(s)) == s`
 //! - `PutGet`: `get(put(s, v)) == v`
-//! while rejecting any dimensional mismatch without mutating the source document.
+//!
+//! Rejects any dimensional mismatch without mutating the source document.
 
 use std::fmt;
 

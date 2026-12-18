@@ -50,9 +50,9 @@ pub fn woodbury_rank1_update(
         return Err(WoodburyError::SingularUpdate { denom });
     }
     let mut out = a_inv.clone();
-    for i in 0..n {
-        for j in 0..n {
-            let delta = (ainv_u[i] * vt_ainv[j]) / denom;
+    for (i, &au_i) in ainv_u.iter().enumerate() {
+        for (j, &va_j) in vt_ainv.iter().enumerate() {
+            let delta = (au_i * va_j) / denom;
             out.set(i, j, out.get(i, j) - delta);
         }
     }

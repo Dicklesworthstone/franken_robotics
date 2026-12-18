@@ -77,8 +77,8 @@ pub fn solve_lorentz_socp(
     if !prob.restitution.is_finite() || !(0.0..=1.0).contains(&prob.restitution) {
         return Err(ContactSolverError::InvalidRestitution(prob.restitution));
     }
-    for axis in 0..3 {
-        let d = prob.delassus[axis][axis];
+    for (axis, row) in prob.delassus.iter().enumerate() {
+        let d = row[axis];
         if !d.is_finite() || d <= 0.0 {
             return Err(ContactSolverError::NonPositiveDelassusDiagonal { axis, value: d });
         }

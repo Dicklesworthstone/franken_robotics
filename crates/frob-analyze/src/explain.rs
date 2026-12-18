@@ -30,14 +30,14 @@ pub fn explain_run_telemetry(
     thermal_derate_factor: f64,
 ) -> RunExplanation {
     let res = energy.energy_residual_j();
-    if res.abs() > energy_tol_j {
+    if !res.is_finite() || !energy_tol_j.is_finite() || res.abs() > energy_tol_j {
         return RunExplanation {
             class: FailureClass::EnergyConservationViolation,
             energy_residual_j: res,
             summary: format!("Noether energy residual {res:e} J exceeded tol {energy_tol_j:e} J"),
         };
     }
-    if thermal_derate_factor < 0.5 {
+    if !thermal_derate_factor.is_finite() || thermal_derate_factor < 0.5 {
         return RunExplanation {
             class: FailureClass::ThermalDerateLimit,
             energy_residual_j: res,

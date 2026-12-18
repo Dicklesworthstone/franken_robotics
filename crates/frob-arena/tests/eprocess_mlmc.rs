@@ -93,3 +93,86 @@ fn mlmc_control_variate_activates_when_correlated_and_reverts_to_tier_sensitive_
     assert_eq!(fixed.tag, MlmcScorecardTag::FixedNFallback);
     assert!((fixed.estimate - 4.5).abs() <= 1e-12);
 }
+
+#[test]
+fn scorecard_preserves_infeasible_denominator_and_qual_rejects_train_leakage() {
+    use frob_arena::metrics::EpisodeOutcome;
+    use frob_arena::qual::{QualificationError, evaluate_blinded_qualification};
+    use frob_arena::registry::{ArenaTaskRegistry, RegisteredTask, RegistryError, SplitPartition};
+    use frob_arena::scorecard::Scorecard;
+    use frob_core::id::hash_blob;
+    use frob_spec::{TaskId, VerdictKind};
+
+    let mut reg = ArenaTaskRegistry::new();
+    let tid1 = TaskId::from_digest(hash_blob(b"task-train"));
+    let tid2 = TaskId::from_digest(hash_blob(b"task-leak"));
+    reg.register(RegisteredTask {
+        task_id: tid1,
+        name: "cart-train".to_owned(),
+        world_family: "threshold-lip".to_owned(),
+        split: SplitPartition::Train,
+        analytic_fixture: true,
+    })
+    .expect("register train");
+    // Same world family cannot be registered under ConfirmHeldOut (GATE-ARENA-02)!
+    assert!(matches!(
+        reg.register(RegisteredTask {
+            task_id: tid2,
+            name: "cart-leak".to_owned(),
+            world_family: "threshold-lip".to_owned(),
+            split: SplitPartition::ConfirmHeldOut,
+            analytic_fixture: true,
+        }),
+        Err(RegistryError::SplitLeakage { .. })
+    ));
+
+    // Denominator integrity (INV-ARENA-03): 2 Pass + 1 Fail + 1 Infeasible -> 2/4 = 0.50 (NOT 2/3!)
+    let eps = [
+        EpisodeOutcome {
+            verdict: VerdictKind::Pass,
+            margin: Some(0.2),
+            time_to_verdict_s: 1.0,
+            censored: false,
+        },
+        EpisodeOutcome {
+            verdict: VerdictKind::Pass,
+            margin: Some(0.1),
+            time_to_verdict_s: 1.5,
+            censored: false,
+        },
+        EpisodeOutcome {
+            verdict: VerdictKind::Fail,
+            margin: Some(-0.1),
+            time_to_verdict_s: 2.0,
+            censored: false,
+        },
+        EpisodeOutcome {
+            verdict: VerdictKind::Infeasible,
+            margin: None,
+            time_to_verdict_s: 3.0,
+            censored: true,
+        },
+    ];
+    let held_out = Scorecard::build(
+        "confirm-v1",
+        &[("heldout-lip", SplitPartition::ConfirmHeldOut, &eps)],
+        false,
+    );
+    assert_eq!(held_out.total_episodes, 4);
+    assert_eq!(held_out.total_infeasible, 1);
+    assert!((held_out.aggregate_pass_rate - 0.50).abs() < 1e-12);
+
+    let qual_ok = evaluate_blinded_qualification(&held_out, 0.50).expect("blinded qual");
+    assert!(qual_ok.qualified);
+
+    // Negative control: Train split row inside confirmation scorecard is rejected (GATE-QUAL-01)
+    let leaked = Scorecard::build(
+        "leaked-v1",
+        &[("train-lip", SplitPartition::Train, &eps)],
+        false,
+    );
+    assert!(matches!(
+        evaluate_blinded_qualification(&leaked, 0.50),
+        Err(QualificationError::NonHeldOutRowLeakage { .. })
+    ));
+}

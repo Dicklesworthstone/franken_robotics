@@ -87,3 +87,107 @@ fn actuator_thermal_envelope_gearbox_bus_and_port_balance_close_consistently() {
     assert!(bal.passive_dissipation_valid);
     assert!(bal.residual.value().abs() < 1e-12);
 }
+
+#[test]
+fn remaining_six_actuate_modules_card_dq_ladder_phs_rows_and_reference_pass() {
+    use frob_actuate::card::ActuatorCard;
+    use frob_actuate::convention::{
+        CurrentConvention, PowerInvariantDqCurrent, normalize_to_power_invariant_iq,
+    };
+    use frob_actuate::ladder::{ActuatorLevel, ScreeningVerdict, screen_l1_operating_point};
+    use frob_actuate::phs::{MotorPhsElement, MotorPhsState};
+    use frob_actuate::reference::exact_implicit_euler_step;
+    use frob_actuate::rows::{
+        BacklashState, evaluate_backlash_state, evaluate_stiction_row, reflected_rotor_inertia,
+    };
+    use frob_core::proof::Ratio as ExactRatio;
+    use frob_core::qty::{Angle, Inductance, MomentOfInertia};
+
+    let fcard = r#"
+schema = "frob.card/1"
+card_id = "cart-bldc-v1"
+provenance = "datasheet"
+torque_constant_nm_per_a = "0.12"
+phase_resistance_ohm = "0.5"
+phase_inductance_h = "0.001"
+rotor_inertia_kg_m2 = "0.0002"
+gear_ratio = "6.0"
+efficiency = "0.90"
+max_phase_current_a = "15.0"
+max_bus_voltage_v = "24.0"
+heat_capacity_j_per_k = "80.0"
+thermal_resistance_k_per_w = "2.5"
+max_winding_temp_k = "393.15"
+"#;
+    let card = ActuatorCard::parse_toml(fcard).expect("parse .fcard");
+    assert_eq!(card.digest().expect("d1"), card.digest().expect("d2"));
+
+    // Power-invariant Clarke-Park preserves copper loss R*(ia^2 + ib^2 + ic^2) == R*(id^2 + iq^2)
+    let ia = Current::new(6.0);
+    let ib = Current::new(-3.0);
+    let ic = Current::new(-3.0);
+    let dq = PowerInvariantDqCurrent::from_three_phase(ia, ib, ic, Angle::new(0.7));
+    let p_abc = 0.5 * (36.0 + 9.0 + 9.0);
+    assert!((dq.copper_loss(Resistance::new(0.5)).value() - p_abc).abs() < 1e-11);
+    assert!(
+        normalize_to_power_invariant_iq(Current::new(10.0), CurrentConvention::PhaseRms).value()
+            > 17.0
+    );
+
+    // Ladder screening
+    assert!(ActuatorLevel::L4PortHamiltonianReferee.enforces_first_law_ports());
+    assert!(!ActuatorLevel::L4PortHamiltonianReferee.gpu_batch_compatible());
+    assert_eq!(
+        screen_l1_operating_point(
+            Torque::new(1.2),
+            Torque::new(2.0),
+            Power::new(20.0),
+            Power::new(200.0)
+        ),
+        ScreeningVerdict::PassToHigherRung
+    );
+
+    // Port-Hamiltonian implicit-midpoint energy balance closes to < 1e-12 W
+    let phs = MotorPhsElement {
+        inductance: Inductance::new(0.001),
+        resistance: Resistance::new(0.5),
+        torque_constant: TorqueConstant::new(0.12),
+        rotor_inertia: MomentOfInertia::new(0.0002),
+    };
+    let rep = phs.step_implicit_midpoint(
+        MotorPhsState {
+            current: Current::new(2.0),
+            rotor_speed: AngularVelocity::new(10.0),
+        },
+        Voltage::new(12.0),
+        Torque::new(0.15),
+        Time::new(0.001),
+    );
+    assert!(rep.structurally_passive);
+    assert!(rep.power_balance_residual.value().abs() < 1e-12);
+
+    // Solve rows: reflected inertia, backlash, stiction
+    let j_ref = reflected_rotor_inertia(MomentOfInertia::new(0.0002), Ratio::new(10.0));
+    assert!((j_ref.value() - 0.02).abs() < 1e-12);
+    assert_eq!(
+        evaluate_backlash_state(Angle::new(0.005), Angle::new(0.01)),
+        BacklashState::FreePlay
+    );
+    let stic = evaluate_stiction_row(
+        Torque::new(0.3),
+        AngularVelocity::new(0.0),
+        Torque::new(0.5),
+        Torque::new(0.2),
+    );
+    assert!((stic.value() + 0.3).abs() < 1e-12);
+
+    // Exact rational reference implicit Euler step: (1 + 1/2 * 2) / (1 + 1/2 * 1) = 2 / (3/2) = 4/3
+    let x1 = exact_implicit_euler_step(
+        ExactRatio::from_int(1),
+        ExactRatio::from_int(2),
+        ExactRatio::from_int(1),
+        ExactRatio::new(1, 2).expect("1/2"),
+    )
+    .expect("exact step");
+    assert_eq!(x1, ExactRatio::new(4, 3).expect("4/3"));
+}

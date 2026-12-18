@@ -39,6 +39,9 @@ nc-0523 = { tier = "S", dev_only = true }
 nc-0524 = { tier = "S", dev_only = true }
 
 [api.float_ok]
+"metrics" = "Dimensionless pass rates, robustness margins, and empirical time-to-verdict quantiles (RCB-07D)."
+"qual" = "Dimensionless blinded confirmation pass rates and required qualification thresholds (RCB-07D, GATE-QUAL-01)."
+"scorecard" = "Dimensionless aggregate pass rates over denominator-preserving task scorecards (RCB-07D, INV-ARENA-03)."
 "study::alpha_fdr" = "Dimensionless Foster-Stine online Alpha-Investing FDR alpha-wealth, p-values, and spending parameters (RCB-18)."
 "study::eprocess_mlmc" = "Dimensionless ONS betting e-values, MLMC correlation rho^2, variance ratios, and test-martingale wealth (RCB-07D)."
 "study::mondrian_crc" = "Dimensionless Mondrian conformal risk losses, miscoverage alpha, and calibrated threshold lambda_hat (RCB-17)."

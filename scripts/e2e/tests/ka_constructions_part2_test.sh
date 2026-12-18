@@ -3,8 +3,12 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.." || exit 2
 script=scripts/e2e/ka_constructions_part2.sh
+SCRATCH="${BIG_SCRATCH:-${TMPDIR:-/tmp}}/frob-ka2-test-$$"
+mkdir -p "$SCRATCH"
+HELPERS_SH="$SCRATCH/ka2_helpers.sh"
+sed -n '/^chapter_hosts() {$/,/^}$/p; /^direct_matches() {$/,/^}$/p; /^replay_missing() {$/,/^}$/p' "$script" > "$HELPERS_SH"
 # shellcheck source=/dev/null
-source <(sed -n '/^chapter_hosts() {$/,/^}$/p; /^direct_matches() {$/,/^}$/p; /^replay_missing() {$/,/^}$/p' "$script")
+source "$HELPERS_SH"
 
 records="$(for n in 114 115 119 120 121 122 {132..141}; do
     printf 'test prefix ... KA2_HOST KA-%d value %d\n' "$n" "$n"
@@ -86,3 +90,99 @@ for change in '.entries += [ .entries[0] | .outcome="fail" ]' '.entries[2].id="o
     fi
 done
 printf 'KA2 host, direct and G5 receipt comparisons passed\n'
+
+# Static structural checks for N10-KA2 plant ordering, --gate tagging, and lint hygiene.
+grep -Fq 'for plant in duplicate split-fixture to-set-eligible owner-missing printed-edit;' "$script"
+# shellcheck disable=SC2016
+grep -Fq 'e2e_assert_eq "$plant at $file" rejected accepted --gate "$gate"' "$script"
+if grep -Fq 'e2e_cmd --name g5-entries' "$script"; then
+    printf 'g5_determinism --list must not run inside e2e_cmd (tier-without-receipt lint)\n' >&2
+    exit 1
+fi
+
+dry_rc=0
+E2E_LOGS_ROOT="$SCRATCH/dry-logs" E2E_SCRATCH_ROOT="$SCRATCH/dry-scratch" \
+    /bin/bash "$script" --dry-run > "$SCRATCH/dry.out" 2> "$SCRATCH/dry.err" || dry_rc=$?
+if [[ $dry_rc != 77 ]]; then
+    printf 'expected --dry-run exit 77, got %s\n' "$dry_rc" >&2
+    exit 1
+fi
+
+# Behavioral --verify-plants replay for all three header plants with real frob-e2e lint.
+FROB_E2E_BIN=""
+for _cand in \
+    "${E2E_BIN:-}" \
+    "/Volumes/SANDISK_SSD/build/rch-target/frob-e2e/debug/frob-e2e" \
+    "$PWD/target/debug/frob-e2e"; do
+    if [[ -n $_cand && -x $_cand ]]; then
+        FROB_E2E_BIN="$_cand"
+        break
+    fi
+done
+
+if [[ -n $FROB_E2E_BIN ]]; then
+    STUB_BIN="$SCRATCH/stub-bin"
+    mkdir -p "$STUB_BIN"
+    cat > "$STUB_BIN/cargo" <<'STUBEOF'
+#!/usr/bin/env bash
+set -euo pipefail
+test_target=""
+prev=""
+for arg in "$@"; do
+    if [[ $prev == --test ]]; then
+        test_target="$arg"
+    fi
+    prev="$arg"
+done
+if [[ $test_target == ka_constructions_part2 ]]; then
+    mkdir -p "${FROB_KA_SCRATCH:?missing FROB_KA_SCRATCH}"
+    for n in 114 115 119 120 121 122 132 133 134 135 136 137 138 139 140 141; do
+        printf 'KA2_HOST KA-%d value %d\n' "$n" "$n"
+    done
+    printf 'KA2_COUNTS 0 0 50\n'
+    for n in $(seq 92 141); do
+        printf 'KA2_SEED KA-%03d GATE-TEST 0 1 0\n' "$n"
+    done
+    for p in duplicate split-fixture to-set-eligible owner-missing printed-edit; do
+        f="${FROB_KA_SCRATCH}/${p}.toml"
+        printf '# scratch plant %s\n' "$p" > "$f"
+        printf 'KA2_REJECT %s %s\n' "$p" "$f"
+    done
+fi
+printf 'test result: ok. 11 passed; 0 failed; 0 ignored\n'
+exit 0
+STUBEOF
+    chmod +x "$STUB_BIN/cargo"
+
+    for plant in to-set-eligible owner-missing printed-edit; do
+        plogs="$SCRATCH/plant-${plant}-logs"
+        pscratch="$SCRATCH/plant-${plant}-scratch"
+        prc=0
+        PATH="$STUB_BIN:$PATH" \
+            E2E_BIN="$FROB_E2E_BIN" \
+            E2E_PLANT="$plant" \
+            E2E_LOGS_ROOT="$plogs" \
+            E2E_SCRATCH_ROOT="$pscratch" \
+            /bin/bash "$script" > "$SCRATCH/plant-${plant}.out" 2> "$SCRATCH/plant-${plant}.err" || prc=$?
+        if [[ $prc != 1 ]]; then
+            printf 'plant %s expected exit 1, got %s\n' "$plant" "$prc" >&2
+            exit 1
+        fi
+        pndjson="$(find "$plogs" -maxdepth 3 -name '*.ndjson' | head -n 1)"
+        if [[ -z $pndjson || ! -f $pndjson ]]; then
+            printf 'plant %s produced no NDJSON log\n' "$plant" >&2
+            exit 1
+        fi
+        if ! "$FROB_E2E_BIN" lint "$pndjson" > "$SCRATCH/lint-${plant}.out" 2>&1; then
+            printf 'plant %s failed frob-e2e lint:\n' "$plant" >&2
+            cat "$SCRATCH/lint-${plant}.out" >&2
+            exit 1
+        fi
+        caught_n="$(tail -n 1 "$pndjson" | jq -er '.gates[] | select(.id=="GATE-GAUNT-02") | .controls_caught')"
+        if [[ $caught_n -lt 2 ]]; then
+            printf 'plant %s expected controls_caught>=2 on GATE-GAUNT-02, got %s\n' "$plant" "$caught_n" >&2
+            exit 1
+        fi
+    done
+    printf 'KA2 --verify-plants replay and frob-e2e lint passed (3/3 plants, 0 findings)\n'
+fi

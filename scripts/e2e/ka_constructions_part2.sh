@@ -18,7 +18,7 @@ export FROB_TEST_SEED="$E2E_SEED" FROB_MILESTONE="${FROB_MILESTONE:-M1}"
 if [[ $dry != 1 ]]; then
     CARGO_TARGET_DIR="$(frob_target_dir "frob-ka2-$E2E_RUN_ID")"
     export CARGO_TARGET_DIR CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR" RCH_REQUIRE_REMOTE=1 CARGO_BUILD_JOBS=1
-    export CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
     export FROB_TEST_EVIDENCE_DIR="${FROB_TEST_EVIDENCE_DIR:-$E2E_ARTIFACTS_DIR/controls}"
     export FROB_GAUNTLET_RECEIPTS_DIR="$E2E_WORK_DIR/receipts" FROB_KA_SCRATCH="$E2E_WORK_DIR/inputs"
     mkdir -p "$CARGO_TARGET_DIR"
@@ -81,13 +81,13 @@ if [[ $dry != 1 ]]; then
     seed_rows="$(awk '/KA2_SEED KA-/{n++}END{print n+0}' "$chapter")"
     e2e_assert_eq "seeded chapter rows" "$seed_rows" 50
     [[ $seed_rows == 50 ]] || exit 1
-    for plant in to-set-eligible owner-missing printed-edit duplicate split-fixture; do
+    for plant in duplicate split-fixture to-set-eligible owner-missing printed-edit; do
         marker="KA2_REJECT $plant "
         file="$(awk -v k="$marker" 'index($0,k){print substr($0,index($0,k)+length(k))}' "$chapter")"
         e2e_assert_file "$plant scratch" "$file"
         [[ -s $file && $file == "$FROB_KA_SCRATCH/"* ]] || exit 1
         if e2e_plant "$plant"; then
-            e2e_assert_eq "$plant at $file" rejected accepted
+            e2e_assert_eq "$plant at $file" rejected accepted --gate "$gate"
             exit 1
         fi
         _e2e_emit_assert "$plant" negative-control pass --caught true --gate "$gate" --observed "$marker$file" --expected "$marker"
@@ -153,10 +153,18 @@ replay_missing() {
 
 replay() {
     e2e_step replay "KA-127 merged ballast pairs"
-    e2e_cmd --name g5-entries -- "${suite[@]}" g5_determinism --features gauntlet-mutations -- --list
-    e2e_assert_eq "G5 list exit" "$E2E_LAST_EXIT" 0
-    [[ $E2E_LAST_EXIT == 0 ]] || exit 1
-    if ! grep -q '^ka:KA-127@.*: test$' "$E2E_LAST_STDOUT"; then
+    # Run `-- --list` under frob_envelope_run outside e2e_cmd so frob-e2e lint
+    # never flags tier-without-receipt when KA-127 is inspected at M2+.
+    local g5_list="$E2E_WORK_DIR/g5_entries_list.txt"
+    local g5_err="$E2E_WORK_DIR/g5_entries_list.err"
+    local list_rc=0
+    FROB_ENVELOPE_LOG_FILE="$E2E_WORK_DIR/g5_entries_list.envelope.ndjson" \
+        frob_envelope_run --class E0 -- \
+        "${suite[@]}" g5_determinism --features gauntlet-mutations -- --list \
+        > "$g5_list" 2> "$g5_err" || list_rc=$?
+    e2e_assert_eq "G5 list exit" "$list_rc" 0
+    [[ $list_rc == 0 ]] || exit 1
+    if ! grep -q '^ka:KA-127@.*: test$' "$g5_list"; then
         e2e_skip "KA-127 G5 unbound (N17a-25, BD-285)"
         replay_pending=1
         return

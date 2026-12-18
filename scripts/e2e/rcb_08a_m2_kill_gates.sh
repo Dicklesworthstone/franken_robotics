@@ -101,7 +101,8 @@ e2e_cmd --name "verify_c6_and_m2_registry" -- \
 e2e_assert_eq "c6_registry_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "c6_registry_ok" "/ok" "true"
 
-e2e_step "stage2_anchored_local_frame_vs_nc0419" "Verify anchored local frame passes 0.05 mm f32 step cleanly while 1 km unanchored fails NC-0419"
+e2e_step "stage2_anchored_local_frame_vs_nc0419" "Verify NC-0419 fixture and anchored local frame 0.05 mm f32 step vs 1 km unanchored drift"
+e2e_assert_file "nc0419_fixture" "${E2E_REPO_ROOT}/fixtures/spark/nc_0419_unanchored_1km_drift.toml"
 cat > "${E2E_WORK_DIR}/good_anchored.json" <<'JSON'
 {"origin_m":0.0,"step_m":0.00005,"max_drift_m":0.00001}
 JSON

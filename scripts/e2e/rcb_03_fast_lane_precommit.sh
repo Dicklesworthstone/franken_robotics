@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-03 milestone=M0 labels=m0,reality-check,rch,precommit,ops,workspace,extreme-opt,isomorphism,tropical,srpt,alien-artifact,solid,wp-84 seed=0 timeout_s=300 needs=cpu plants=-
+# e2e: bead=RCB-03 milestone=M0 labels=m0,reality-check,rch,precommit,ops,workspace,extreme-opt,isomorphism,tropical,srpt,alien-artifact,solid,wp-84 seed=0 timeout_s=300 needs=cpu plants=airlock-leak-in-surface-fast,missing-secret-exclude
 #
 # Self-contained STD-E2E stage script for RCB-03 (Levers M3 + M14: Merkle-DAG Closure
 # Partitioning Surface-Fast vs Airlock-Full, Tropical (min,+) SRPT Verify Scheduler,
@@ -18,6 +18,49 @@ e2e_init "rcb_03_fast_lane_precommit" "RCB-03" "$@"
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_03_fast_lane_precommit.sh\n'
   exit 77
+fi
+
+# ---------------------------------------------------------------------------
+# Planted negative-control lanes (`--verify-plants`)
+# ---------------------------------------------------------------------------
+if e2e_plant "airlock-leak-in-surface-fast"; then
+  e2e_step "plant_airlock_leak" "Plant a synthetic frob-fsim dependency on a Surface-Fast crate and assert partition stays Surface-Fast (must fail)"
+  cat > "${E2E_WORK_DIR}/plant_airlock.py" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / "scripts/lib"))
+import closure_partition as cp
+part = cp.partition_crates(
+    {"frob-core": [], "frob-fsim": ["frob-core"], "frob-cli": ["frob-core", "frob-fsim"]},
+    airlock_roots={"frob-fsim"},
+)
+if part["frob-cli"] != "Surface-Fast":
+    sys.exit("planted frob-fsim edge escalated frob-cli out of Surface-Fast")
+PY
+  e2e_cmd --name "verify_airlock-leak-in-surface-fast" -- \
+    python3 "${E2E_WORK_DIR}/plant_airlock.py" "${E2E_REPO_ROOT}"
+  e2e_assert_eq "partition_ok_airlock-leak-in-surface-fast" "${E2E_LAST_EXIT}" "0"
+  exit 0
+fi
+
+if e2e_plant "missing-secret-exclude"; then
+  e2e_step "plant_missing_secret_exclude" "Plant .rch/config.toml missing *.pem secret exclusion (must fail)"
+  cat > "${E2E_WORK_DIR}/bad_rch.toml" <<'TOML'
+[transfer]
+exclude_patterns = ["target/", "web/out/kitchen/badas/"]
+TOML
+  cat > "${E2E_WORK_DIR}/check_bad_rch.py" <<'PY'
+import sys
+from pathlib import Path
+txt = Path(sys.argv[1]).read_text(encoding="utf-8")
+for required in ("*.pem", "*.key", ".aws/credentials"):
+    if required not in txt:
+        sys.exit(f"missing secret exclusion: {required}")
+PY
+  e2e_cmd --name "verify_missing-secret-exclude" -- \
+    python3 "${E2E_WORK_DIR}/check_bad_rch.py" "${E2E_WORK_DIR}/bad_rch.toml"
+  e2e_assert_eq "secret_ok_missing-secret-exclude" "${E2E_LAST_EXIT}" "0"
+  exit 0
 fi
 
 e2e_step "stage1_unit_tests" "Run closure_partition_test.sh (Merkle isomorphism, drift escalation, cross-partition, Tropical SRPT)"

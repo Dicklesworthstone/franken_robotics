@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-T01 milestone=M0 labels=e2e,m0,negative-control,reality-check,suite,test,worker,wp-84 gates=GATE-WS-01,INT-FSIM-18 seed=0 timeout_s=300 needs=cpu plants=-
+# e2e: bead=RCB-T01 milestone=M0 labels=e2e,m0,negative-control,reality-check,suite,test,worker,wp-84 gates=GATE-WS-01,INT-FSIM-18 seed=0 timeout_s=300 needs=cpu plants=cech-h1-unsat-nerve,missing-mod-e0583
 #
 # Companion Test, Negative-Control & E2E Verification Suite for [RCB-01] & [RCB-11] ([RCB-T01],
 # frob-wp-84-rc-bridge-se9as.10):
@@ -30,6 +30,52 @@ e2e_gate "INT-FSIM-18"
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_stack_admission.sh\n'
   exit 77
+fi
+
+# ---------------------------------------------------------------------------
+# Planted negative-control lanes (`--verify-plants`)
+# ---------------------------------------------------------------------------
+if e2e_plant "cech-h1-unsat-nerve"; then
+  e2e_step "plant_cech_h1_unsat" "Plant 2-sibling incompatible asupersync pins and assert coherent H^0 section exists (must fail)"
+  cat > "${E2E_WORK_DIR}/plant_h1.py" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / "scripts/admission"))
+import fsim_candidate as fc
+# Conflicting single-pin domains produce UNSAT H^1 core
+res = fc.solve_compatibility_graph(
+    candidates={
+        "frankensim": [{"sha": "aaa", "asupersync": "=0.7.0", "toolchain": "nightly-2026-08-31"}],
+        "fastmcp_rust": [{"sha": "bbb", "asupersync": "=0.6.2", "toolchain": "nightly-2026-08-31"}],
+    },
+    weights={},
+)
+if not res.get("coherent", False):
+    sys.exit(f"Cech H^1 UNSAT obstruction properly detected: {res.get('h1_obstruction_cores')}")
+PY
+  e2e_cmd --name "verify_cech-h1-unsat-nerve" -- \
+    python3 "${E2E_WORK_DIR}/plant_h1.py" "${E2E_REPO_ROOT}"
+  e2e_assert_eq "h1_ok_cech-h1-unsat-nerve" "${E2E_LAST_EXIT}" "0"
+  exit 0
+fi
+
+if e2e_plant "missing-mod-e0583"; then
+  e2e_step "plant_missing_mod_e0583" "Plant missing mod file in scratch crate for <2s AST completeness precheck (must fail)"
+  mkdir -p "${E2E_WORK_DIR}/e0583_crate/src"
+  printf 'mod ghost_submodule;\n' > "${E2E_WORK_DIR}/e0583_crate/src/lib.rs"
+  cat > "${E2E_WORK_DIR}/plant_e0583.py" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / "scripts/admission"))
+import fsim_candidate as fc
+missing = fc.check_mod_completeness(Path(sys.argv[2]))
+if missing:
+    sys.exit(f"E0583 AST precheck caught missing mod: {missing}")
+PY
+  e2e_cmd --name "verify_missing-mod-e0583" -- \
+    python3 "${E2E_WORK_DIR}/plant_e0583.py" "${E2E_REPO_ROOT}" "${E2E_WORK_DIR}/e0583_crate"
+  e2e_assert_eq "ast_ok_missing-mod-e0583" "${E2E_LAST_EXIT}" "0"
+  exit 0
 fi
 
 frob_disk_preflight "${E2E_WORK_DIR}" "1"

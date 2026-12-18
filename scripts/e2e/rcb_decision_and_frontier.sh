@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-T02 milestone=M0 labels=m0,reality-check,test,e2e,negative-control,submodular,owner-decision,wp-84 seed=0 timeout_s=600 needs=cpu plants=-
+# e2e: bead=RCB-T02 milestone=M0 labels=m0,reality-check,test,e2e,negative-control,submodular,owner-decision,wp-84 seed=0 timeout_s=600 needs=cpu plants=kitchen-decoy-flood,overlap-cone-naive-pick
 #
 # Companion Test & E2E Suite for RCB-02 (Dominator/CELF Decision Compiler) & RCB-10
 # (Review-Notes Triage & Product-First Swarm Frontier) per KNOWN_DRIFTS.md C7 & C11.
@@ -22,6 +22,51 @@ e2e_init "rcb_decision_and_frontier" "RCB-T02" "$@"
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_decision_and_frontier.sh\n'
   exit 77
+fi
+
+# ---------------------------------------------------------------------------
+# Planted negative-control lanes (`--verify-plants`)
+# ---------------------------------------------------------------------------
+if e2e_plant "kitchen-decoy-flood"; then
+  e2e_step "plant_kitchen_decoy_flood" "Plant Kitchen decoy ranking above M0 product spine bead (must fail)"
+  cat > "${E2E_WORK_DIR}/plant_kitchen.py" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / "scripts/lib"))
+import swarm_frontier as sf
+w_kitchen = sf.product_weight("frob-kitchen-decoy", ["kitchen"], "open", False, False)
+w_spine = sf.product_weight("frob-bd-006", ["m0", "solid"], "open", True, False)
+if w_kitchen < w_spine:
+    sys.exit(f"kitchen weight ({w_kitchen}) properly quarantined below spine ({w_spine}); decoy flood rejected")
+PY
+  e2e_cmd --name "verify_kitchen-decoy-flood" -- \
+    python3 "${E2E_WORK_DIR}/plant_kitchen.py" "${E2E_REPO_ROOT}"
+  e2e_assert_eq "decoy_ok_kitchen-decoy-flood" "${E2E_LAST_EXIT}" "0"
+  exit 0
+fi
+
+if e2e_plant "overlap-cone-naive-pick"; then
+  e2e_step "plant_overlap_cone" "Plant naive out-degree overlap pick (A, B) instead of CELF optimal (A, C) (must fail)"
+  cat > "${E2E_WORK_DIR}/plant_celf.py" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / "scripts/lib"))
+import dag_math as dm
+weights = {f"u{i}": 10.0 for i in range(21)}
+weights.update({f"v{i}": 10.0 for i in range(10)})
+cones = {
+    "A": {f"u{i}" for i in range(20)},
+    "B": {f"u{i}" for i in range(19)} | {"u20"},
+    "C": {f"v{i}" for i in range(10)},
+}
+picked, _total, _saved = dm.celf_select(cones, weights, 2)
+if [p[0] for p in picked] == ["A", "C"]:
+    sys.exit("CELF correctly picked (A, C) rejecting naive overlapping (A, B)")
+PY
+  e2e_cmd --name "verify_overlap-cone-naive-pick" -- \
+    python3 "${E2E_WORK_DIR}/plant_celf.py" "${E2E_REPO_ROOT}"
+  e2e_assert_eq "celf_ok_overlap-cone-naive-pick" "${E2E_LAST_EXIT}" "0"
+  exit 0
 fi
 
 e2e_step "stage1_owned_stage_scripts" "Execute RCB-10 (rcb_swarm_frontier.sh) and RCB-02 (rcb_02_decision_packet.sh) as verified stages"

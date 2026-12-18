@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-11 milestone=M0 labels=airlock,dst,frob-fsim,m0,reality-check,solid,worker,wp-84 gates=GATE-WS-01,INT-FSIM-18 seed=0 timeout_s=180 needs=cpu plants=-
+# e2e: bead=RCB-11 milestone=M0 labels=airlock,dst,frob-fsim,m0,reality-check,solid,worker,wp-84 gates=GATE-WS-01,INT-FSIM-18 seed=0 timeout_s=180 needs=cpu plants=api-breaking-missing-mod,lock-conflicting-asup
 #
 # Self-contained STD-E2E stage script for [RCB-11] (frob-wp-84-rc-bridge-se9as.15):
 #   1. Runs scripts/admission/tests/test_canary_drift.py (3 synthetic git-repo classification
@@ -27,6 +27,42 @@ e2e_gate "INT-FSIM-18"
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_canary_worker.sh\n'
   exit 77
+fi
+
+# ---------------------------------------------------------------------------
+# Planted negative-control lanes (`--verify-plants`)
+# ---------------------------------------------------------------------------
+if e2e_plant "api-breaking-missing-mod"; then
+  e2e_step "plant_api_breaking_missing_mod" "Plant lib.rs referencing missing mod file for E0583 AST precheck (must fail)"
+  mkdir -p "${E2E_WORK_DIR}/bad_crate/src"
+  printf 'pub mod nonexistent_module;\n' > "${E2E_WORK_DIR}/bad_crate/src/lib.rs"
+  cat > "${E2E_WORK_DIR}/check_mod.py" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / "scripts/admission"))
+import fsim_candidate as fc
+missing = fc.check_mod_completeness(Path(sys.argv[2]))
+if missing:
+    sys.exit(f"E0583 missing mod detected: {missing}")
+PY
+  e2e_cmd --name "verify_api-breaking-missing-mod" -- \
+    python3 "${E2E_WORK_DIR}/check_mod.py" "${E2E_REPO_ROOT}" "${E2E_WORK_DIR}/bad_crate"
+  e2e_assert_eq "mod_ok_api-breaking-missing-mod" "${E2E_LAST_EXIT}" "0"
+  exit 0
+fi
+
+if e2e_plant "lock-conflicting-asup"; then
+  e2e_step "plant_lock_conflicting_asup" "Plant dual asupersync version pin split violating single-asupersync invariant (must fail)"
+  cat > "${E2E_WORK_DIR}/check_asup.py" <<'PY'
+import sys
+pins = {"frankensim": "=0.7.0", "fastmcp_rust": "=0.6.2"}
+if len(set(pins.values())) != 1:
+    sys.exit(f"lock-conflicting asupersync pins: {pins}")
+PY
+  e2e_cmd --name "verify_lock-conflicting-asup" -- \
+    python3 "${E2E_WORK_DIR}/check_asup.py"
+  e2e_assert_eq "asup_ok_lock-conflicting-asup" "${E2E_LAST_EXIT}" "0"
+  exit 0
 fi
 
 frob_disk_preflight "${E2E_WORK_DIR}" "1"

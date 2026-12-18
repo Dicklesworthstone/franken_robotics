@@ -1,0 +1,17 @@
+# synthetic
+# Negative-control fixture for NC-0419 (GATE-SPARK-05, N21c-31, RCB-08A / RCB-08 / RCB-T08):
+# Unanchored world coordinates at 1 km (1000.0 m) from origin lose f32 mantissa precision
+# on sub-millimeter increments (ULP(1000.0_f32) = 2^-14 = 6.1035e-5 m > 5e-5 m step),
+# causing precision battery divergence > 4 ULP / > 1e-4 energy residual vs anchored local frame.
+
+schema = "frob.spark.control/1"
+control_id = "NC-0419"
+seed_row = "GATE-SPARK-05"
+target = "N21c-31:spark-05-unanchored-1km-drift"
+anchored_origin_m = 0.0
+unanchored_origin_m = 1000.0
+step_increment_m = 0.00005
+f32_ulp_at_1km_m = 0.00006103515625
+max_allowed_ulp = 4
+max_allowed_energy_residual = 0.0001
+expect_unanchored_drift_detected = true

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-02 milestone=M0 labels=m0,reality-check,owner-decision,delivery,submodular,alien-math,solid,wp-84 seed=0 timeout_s=300 needs=cpu plants=-
+# e2e: bead=RCB-02 milestone=M0 labels=m0,reality-check,owner-decision,delivery,submodular,alien-math,solid,wp-84 seed=0 timeout_s=300 needs=cpu plants=cycle-in-decision-dag,unapproved-e1-envelope
 #
 # Self-contained STD-E2E stage script for RCB-02 (Lever M2: Lengauer-Tarjan Dominator +
 # Minoux CELF Owner-Decision Compiler + Top-9 Chokepoint ADR Packet + C14/Compute-Envelope Audit).
@@ -20,6 +20,43 @@ e2e_init "rcb_02_decision_packet" "RCB-02" "$@"
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_02_decision_packet.sh\n'
   exit 77
+fi
+
+# ---------------------------------------------------------------------------
+# Planted negative-control lanes (`--verify-plants`)
+# ---------------------------------------------------------------------------
+if e2e_plant "cycle-in-decision-dag"; then
+  e2e_step "plant_cycle_in_decision_dag" "Plant a 2-node dependency cycle into decision_packet Kahn topological check (must fail)"
+  cat > "${E2E_WORK_DIR}/plant_cycle.py" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / "tools/oracle"))
+import decision_packet as dp
+dp.kahn_toposort(["A", "B"], [("A", "B"), ("B", "A")])
+PY
+  e2e_cmd --name "verify_cycle-in-decision-dag" -- \
+    python3 "${E2E_WORK_DIR}/plant_cycle.py" "${E2E_REPO_ROOT}"
+  e2e_assert_eq "kahn_ok_cycle-in-decision-dag" "${E2E_LAST_EXIT}" "0"
+  exit 0
+fi
+
+if e2e_plant "unapproved-e1-envelope"; then
+  e2e_step "plant_unapproved_e1_envelope" "Plant unapproved E1 envelope run against live compute_envelope.toml (must fail closed)"
+  cat > "${E2E_WORK_DIR}/plant_e1.sh" <<'SH'
+#!/bin/sh
+set -eu
+FROB_REPO_ROOT="$1"
+export FROB_REPO_ROOT
+. "${FROB_REPO_ROOT}/scripts/lib/envelope.sh"
+FROB_ENVELOPE_LOG_FILE="$2"
+export FROB_ENVELOPE_LOG_FILE
+frob_envelope_run --class E1 --approval R1 -- true
+SH
+  chmod +x "${E2E_WORK_DIR}/plant_e1.sh"
+  e2e_cmd --name "verify_unapproved-e1-envelope" -- \
+    sh "${E2E_WORK_DIR}/plant_e1.sh" "${E2E_REPO_ROOT}" "${E2E_WORK_DIR}/plant_e1.ndjson"
+  e2e_assert_eq "envelope_ok_unapproved-e1-envelope" "${E2E_LAST_EXIT}" "0"
+  exit 0
 fi
 
 e2e_step "stage1_unit_tests" "Run RCB-02 unit and adversarial negative-control suite (test_decision_packet.py)"

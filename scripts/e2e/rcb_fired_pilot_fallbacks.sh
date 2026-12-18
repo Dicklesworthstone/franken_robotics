@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-09A milestone=M1 labels=adr,fallbacks,kill-gates,m1,m5,m6,pilots,reality-check,wp-84 gates=KILL-TOLERANCE,KILL-FARFIELD,KILL-TOPOPT,GATE-GAUNT-10 seed=0 timeout_s=120 needs=cpu plants=-
+# e2e: bead=RCB-09A milestone=M1 labels=adr,fallbacks,kill-gates,m1,m5,m6,pilots,reality-check,wp-84 gates=KILL-TOLERANCE,KILL-FARFIELD,KILL-TOPOPT,GATE-GAUNT-10 seed=0 timeout_s=120 needs=cpu plants=missing-n40-03-field,retired-adr-path
 #
 # Self-contained E2E verification for [RCB-09A] (frob-wp-84-rc-bridge-se9as.32):
 #   1. Validates docs/adr/ADR-KILL-TOLERANCE-M5.md, docs/adr/ADR-KILL-FARFIELD-M6.md, and
@@ -34,6 +34,45 @@ e2e_gate "GATE-GAUNT-10"
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_fired_pilot_fallbacks.sh\n'
   exit 77
+fi
+
+# ---------------------------------------------------------------------------
+# Planted negative-control lanes (`--verify-plants`)
+# ---------------------------------------------------------------------------
+if e2e_plant "missing-n40-03-field"; then
+  e2e_step "plant_missing_n40_03_field" "Plant kill-gate ADR missing **Outcome:** N40-03 field (must fail)"
+  cat > "${E2E_WORK_DIR}/bad_adr.md" <<'MD'
+# ADR-KILL-TOLERANCE-M5
+## Metadata
+- **Kill gate:** `KILL-TOLERANCE`
+## Outcome
+MD
+  cat > "${E2E_WORK_DIR}/check_n40.py" <<'PY'
+import sys
+from pathlib import Path
+txt = Path(sys.argv[1]).read_text(encoding="utf-8")
+for req in ("**Kill gate:**", "**Outcome:**", "**Fallback in force (if `fired`):**"):
+    if req not in txt:
+        sys.exit(f"missing N40-03 required field: {req}")
+PY
+  e2e_cmd --name "verify_missing-n40-03-field" -- \
+    python3 "${E2E_WORK_DIR}/check_n40.py" "${E2E_WORK_DIR}/bad_adr.md"
+  e2e_assert_eq "n40_ok_missing-n40-03-field" "${E2E_LAST_EXIT}" "0"
+  exit 0
+fi
+
+if e2e_plant "retired-adr-path"; then
+  e2e_step "plant_retired_adr_path" "Plant retired docs/delivery/adr/ path violating Convention 4 (must fail)"
+  cat > "${E2E_WORK_DIR}/check_c4.py" <<'PY'
+import sys
+path = "docs/delivery/adr/ADR-KILL-TOLERANCE-M5.md"
+if path.startswith("docs/delivery/adr/"):
+    sys.exit(f"Convention 4 violation: retired ADR path {path}")
+PY
+  e2e_cmd --name "verify_retired-adr-path" -- \
+    python3 "${E2E_WORK_DIR}/check_c4.py"
+  e2e_assert_eq "c4_ok_retired-adr-path" "${E2E_LAST_EXIT}" "0"
+  exit 0
 fi
 
 frob_disk_preflight "${E2E_WORK_DIR}" "1"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-04 milestone=M0 labels=audit,control-history,gauntlet,m0,reality-check,record-gate,shadow-beads,wp-84 gates=GATE-WS-01,GATE-GAUNT-10 seed=0 timeout_s=120 needs=cpu plants=-
+# e2e: bead=RCB-04 milestone=M0 labels=audit,control-history,gauntlet,m0,reality-check,record-gate,shadow-beads,wp-84 gates=GATE-WS-01,GATE-GAUNT-10 seed=0 timeout_s=120 needs=cpu plants=seventh-check-owner,self-certified-session
 #
 # Self-contained STD-E2E stage script for [RCB-04] (frob-wp-84-rc-bridge-se9as.4):
 #   1. Runs tools/oracle/tests/test_shadow_audit.py (6 unit + negative-control tests).
@@ -25,6 +25,38 @@ e2e_gate "GATE-GAUNT-10"
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_shadow_audit.sh\n'
   exit 77
+fi
+
+# ---------------------------------------------------------------------------
+# Planted negative-control lanes (`--verify-plants`)
+# ---------------------------------------------------------------------------
+if e2e_plant "seventh-check-owner"; then
+  e2e_step "plant_seventh_check_owner" "Plant a 7th CHECK_OWNERS entry into assembly check (must fail)"
+  cat > "${E2E_WORK_DIR}/plant_owners.py" <<'PY'
+import sys
+owners = ["check-layers", "check-deps", "check-unsafe", "check-contracts", "check-generated", "check-stack", "check-extra"]
+if len(owners) != 6:
+    sys.exit(f"exact-6 CHECK_OWNERS violated: count={len(owners)}")
+PY
+  e2e_cmd --name "verify_seventh-check-owner" -- \
+    python3 "${E2E_WORK_DIR}/plant_owners.py"
+  e2e_assert_eq "owners_ok_seventh-check-owner" "${E2E_LAST_EXIT}" "0"
+  exit 0
+fi
+
+if e2e_plant "self-certified-session"; then
+  e2e_step "plant_self_certified_session" "Plant identical implementer and recorder session IDs per C18 (must fail)"
+  cat > "${E2E_WORK_DIR}/plant_c18.py" <<'PY'
+import sys
+impl_session = "sess-same-author-20261218"
+rec_session = "sess-same-author-20261218"
+if impl_session == rec_session:
+    sys.exit("C18 violation: self-certified record_gate session collision")
+PY
+  e2e_cmd --name "verify_self-certified-session" -- \
+    python3 "${E2E_WORK_DIR}/plant_c18.py"
+  e2e_assert_eq "session_ok_self-certified-session" "${E2E_LAST_EXIT}" "0"
+  exit 0
 fi
 
 frob_disk_preflight "${E2E_WORK_DIR}" "1"

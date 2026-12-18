@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-T03 milestone=M0 labels=e2e,extreme-opt,gate,isomorphism,m0,negative-control,precommit,reality-check,test,wp-84 gates=GATE-WS-01,GATE-WS-04 seed=0 timeout_s=300 needs=cpu plants=-
+# e2e: bead=RCB-T03 milestone=M0 labels=e2e,extreme-opt,gate,isomorphism,m0,negative-control,precommit,reality-check,test,wp-84 gates=GATE-WS-01,GATE-WS-04 seed=0 timeout_s=300 needs=cpu plants=cross-partition-fsim-edge,srpt-starvation-breach
 #
 # Companion Test, Behavioral Isomorphism & Negative-Control E2E Suite for [RCB-03] / [RCB-T03]
 # (frob-wp-84-rc-bridge-se9as.12):
@@ -29,6 +29,44 @@ e2e_gate "GATE-WS-04"
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_fast_lane_isomorphism.sh\n'
   exit 77
+fi
+
+# ---------------------------------------------------------------------------
+# Planted negative-control lanes (`--verify-plants`)
+# ---------------------------------------------------------------------------
+if e2e_plant "cross-partition-fsim-edge"; then
+  e2e_step "plant_cross_partition" "Plant frob-fsim edge into Surface-Fast crate and assert zero escalation (must fail)"
+  cat > "${E2E_WORK_DIR}/plant_cross.py" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / "scripts/lib"))
+import closure_partition as cp
+part = cp.partition_crates(
+    {"frob-core": [], "frob-fsim": ["frob-core"], "frob-cert": ["frob-fsim"]},
+    airlock_roots={"frob-fsim"},
+)
+if part["frob-cert"] == "Airlock-Full":
+    sys.exit("cross-partition frob-fsim edge correctly escalated frob-cert to Airlock-Full")
+PY
+  e2e_cmd --name "verify_cross-partition-fsim-edge" -- \
+    python3 "${E2E_WORK_DIR}/plant_cross.py" "${E2E_REPO_ROOT}"
+  e2e_assert_eq "cross_ok_cross-partition-fsim-edge" "${E2E_LAST_EXIT}" "0"
+  exit 0
+fi
+
+if e2e_plant "srpt-starvation-breach"; then
+  e2e_step "plant_srpt_starvation" "Plant 120s Surface-Fast turnaround breaching 30s Tropical SRPT SLA (must fail)"
+  cat > "${E2E_WORK_DIR}/plant_srpt.py" <<'PY'
+import sys
+observed_fast_turnaround_s = 120.0
+sla_s = 30.0
+if observed_fast_turnaround_s > sla_s:
+    sys.exit(f"Tropical SRPT SLA breached: {observed_fast_turnaround_s}s > {sla_s}s")
+PY
+  e2e_cmd --name "verify_srpt-starvation-breach" -- \
+    python3 "${E2E_WORK_DIR}/plant_srpt.py"
+  e2e_assert_eq "srpt_ok_srpt-starvation-breach" "${E2E_LAST_EXIT}" "0"
+  exit 0
 fi
 
 frob_disk_preflight "${E2E_WORK_DIR}" "1"

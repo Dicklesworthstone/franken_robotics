@@ -35,6 +35,7 @@ pub enum ContactSolverError {
     InvalidFriction(f64),
     InvalidRestitution(f64),
     NonPositiveDelassusDiagonal { axis: usize, value: f64 },
+    NonFiniteInput { field: &'static str },
 }
 
 impl fmt::Display for ContactSolverError {
@@ -49,6 +50,9 @@ impl fmt::Display for ContactSolverError {
                     f,
                     "Delassus diagonal W[{axis},{axis}] must be > 0 (got {value})"
                 )
+            }
+            Self::NonFiniteInput { field } => {
+                write!(f, "non-finite or invalid contact solver input `{field}`")
             }
         }
     }
@@ -77,9 +81,18 @@ pub fn solve_lorentz_socp(
     if !prob.restitution.is_finite() || !(0.0..=1.0).contains(&prob.restitution) {
         return Err(ContactSolverError::InvalidRestitution(prob.restitution));
     }
+    if !tol.is_finite() || tol < 0.0 {
+        return Err(ContactSolverError::NonFiniteInput { field: "tol" });
+    }
+    if prob.v_free.iter().any(|v| !v.is_finite()) {
+        return Err(ContactSolverError::NonFiniteInput { field: "v_free" });
+    }
     for (axis, row) in prob.delassus.iter().enumerate() {
+        if row.iter().any(|v| !v.is_finite()) {
+            return Err(ContactSolverError::NonFiniteInput { field: "delassus" });
+        }
         let d = row[axis];
-        if !d.is_finite() || d <= 0.0 {
+        if d <= 0.0 {
             return Err(ContactSolverError::NonPositiveDelassusDiagonal { axis, value: d });
         }
     }
@@ -157,6 +170,16 @@ pub fn solve_lorentz_socp(
         prob.v_free[1] + w_lam[1],
         prob.v_free[2] + w_lam[2],
     ];
+    if !lam.fn_n.is_finite()
+        || !lam.ft1.is_finite()
+        || !lam.ft2.is_finite()
+        || v_post.iter().any(|v| !v.is_finite())
+        || !residual.is_finite()
+    {
+        return Err(ContactSolverError::NonFiniteInput {
+            field: "solution_overflow",
+        });
+    }
     // Energy dissipated by contact impulse: -(v_free + v_post)/2 . lambda (split normal vs tangential)
     let impact_dissipation_j = (-0.5 * (prob.v_free[0] + v_post[0]) * lam.fn_n).max(0.0);
     let friction_dissipation_j = (-0.5

@@ -5,7 +5,8 @@
 
 use frob_algebra::{DenseMatrix, solve_dense};
 use frob_contact::{
-    Aabb3, ContactProblem, VebBvh, brute_force_pairs, solve_lorentz_socp, woodbury_rank1_update,
+    Aabb3, ContactProblem, ContactSolverError, VebBvh, brute_force_pairs, solve_lorentz_socp,
+    woodbury_rank1_update,
 };
 
 #[test]
@@ -103,4 +104,42 @@ fn veb_bvh_matches_brute_force_identically_and_falls_back_below_16() {
     assert!(!bvh_many.uses_brute_force_fallback());
     assert!(bvh_many.node_count() >= many.len());
     assert_eq!(bvh_many.query_overlapping_pairs(), brute_force_pairs(&many));
+}
+
+#[test]
+fn lorentz_socp_fails_closed_on_nonfinite_velocity_offdiagonal_delassus_and_tol() {
+    let valid_delassus = [[0.5, 0.0, 0.0], [0.0, 0.5, 0.0], [0.0, 0.0, 0.5]];
+
+    let nan_vel = ContactProblem {
+        v_free: [f64::NAN, 0.0, 0.0],
+        delassus: valid_delassus,
+        mu: 0.5,
+        restitution: 0.0,
+    };
+    assert!(matches!(
+        solve_lorentz_socp(nan_vel, 50, 1e-9),
+        Err(ContactSolverError::NonFiniteInput { field: "v_free" })
+    ));
+
+    let nan_offdiag = ContactProblem {
+        v_free: [-1.0, 0.5, 0.0],
+        delassus: [[0.5, f64::NAN, 0.0], [0.0, 0.5, 0.0], [0.0, 0.0, 0.5]],
+        mu: 0.5,
+        restitution: 0.0,
+    };
+    assert!(matches!(
+        solve_lorentz_socp(nan_offdiag, 50, 1e-9),
+        Err(ContactSolverError::NonFiniteInput { field: "delassus" })
+    ));
+
+    let valid_prob = ContactProblem {
+        v_free: [-1.0, 0.5, 0.0],
+        delassus: valid_delassus,
+        mu: 0.5,
+        restitution: 0.0,
+    };
+    assert!(matches!(
+        solve_lorentz_socp(valid_prob, 50, f64::NAN),
+        Err(ContactSolverError::NonFiniteInput { field: "tol" })
+    ));
 }

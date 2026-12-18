@@ -32,11 +32,12 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §45 | 8 | KA-900 to KA-907 | 0 | 0 |
 | §46 | 7 | KA-908 to KA-914 | 0 | 0 |
 | §47 | 7 | KA-915 to KA-921 | 0 | 0 |
-| **Total** | **505** | KA-001 to reflex-sampled-damper | **44** | **20** |
+| Appendices J and L | 18 | KA-922 to KA-939 | 0 | 0 |
+| **Total** | **523** | KA-001 to reflex-sampled-damper | **44** | **20** |
 
-By tier: G0 162 rows, G1 292, G2 6, G3 17, G4 9, G5 19 (sum 505).
+By tier: G0 180 rows, G1 292, G2 6, G3 17, G4 9, G5 19 (sum 523).
 
-By eligibility: eligible 71, obligation: tolerance 20, obligation: control 412, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 71, obligation: tolerance 20, obligation: control 430, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
 
 Shared-fixture `same_as` links: total 8 (printed 1, registry-only 7).
 

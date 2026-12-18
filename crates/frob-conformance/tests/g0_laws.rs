@@ -11,6 +11,8 @@ use std::process::ExitCode;
 use frob_conformance::status_accounting;
 use frob_conformance::tiers::{builtins, tier_main};
 
+#[path = "g0/appendix_jl.rs"]
+pub mod appendix_jl;
 #[path = "support/c01.rs"]
 pub mod c01;
 #[path = "support/c02.rs"]
@@ -69,6 +71,7 @@ fn main() -> ExitCode {
         .and_then(status_accounting::extend_g0_table)
         .and_then(register_known_answers::extend)
         .and_then(delivery_known_answers::extend_g0_table)
+        .and_then(appendix_jl::extend)
     {
         Ok(table) => tier_main(&table),
         Err(err) => {

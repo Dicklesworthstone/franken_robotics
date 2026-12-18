@@ -931,3 +931,16 @@ rows = [
 ]
 bead = "N22c-04"
 note = "Eight late Reflex hand-fixture known-answer rows (§22.20 to §22.25) await their N38a-40 allocation."
+
+[[change]]
+date = "2026-12-18"
+kind = "row-appended"
+chapter = "Appendices J and L"
+column = "ka_rows"
+rows = [
+  "KA-922", "KA-923", "KA-924", "KA-925", "KA-926", "KA-927",
+  "KA-928", "KA-929", "KA-930", "KA-931", "KA-932", "KA-933",
+  "KA-934", "KA-935", "KA-936", "KA-937", "KA-938", "KA-939",
+]
+bead = "NJLx-02"
+note = "Allocated 18 Appendices J and L known answers KA-922 to KA-939 (verb registry baseline/reconciliation/clusters and nine worked artifacts; 16 exact, 2 printed-digits(4), 10 derivations on file, concrete negative controls pending owner beads and N38b-05 NC seeding)."

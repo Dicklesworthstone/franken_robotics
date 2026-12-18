@@ -8560,6 +8560,330 @@ printed = ""
 slug = "K41-40"
 
 [[ka]]
+id = "KA-922"
+section = "Appendix J"
+owner = "NJL-03"
+fixture = "appendix-j-baseline-243"
+same_as = ""
+case = "The baseline verb registry (closed list of 243 verbs, with fidelity.rank unregistered)"
+truth = { kind = "text", value = "243 verbs in 44 registry clusters; complete registry holds 243 plus one row per [[addition]] record (244 with artifact.import of VERBS-artifact), minus each baseline name withdrawn into the retired-name table" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted verb registry with one baseline row removed or duplicated under an alias (plant NJL-03:drop_or_duplicate_baseline_verb)", nc = [], removed_check = "NJL-03 baseline-243 completeness and duplicate-alias check" }
+derivation = "docs/derivations/appendix-j/registry-counts.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "JL-01"
+
+[[ka]]
+id = "KA-923"
+section = "Appendix J"
+owner = "NJL-03"
+fixture = "appendix-j-default-kinds"
+same_as = ""
+case = "Default kind of each baseline verb"
+truth = { kind = "text", value = "136 read, 83 run, 15 mutate, 6 admin, and 3 rows printed with two kinds (nemesis.hardset, scene.bank, spark.cache); 136 + 83 + 15 + 6 + 3 = 243" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted mutate verb relabelled as read in the verb registry (plant NJL-03:relabel_mutate_as_read)", nc = [], removed_check = "NJL-03 baseline default-kind histogram check" }
+derivation = "docs/derivations/appendix-j/registry-counts.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "JL-02"
+
+[[ka]]
+id = "KA-924"
+section = "Appendix J"
+owner = "NJL-03"
+fixture = "appendix-j-first-milestones"
+same_as = ""
+case = "First milestone of each baseline verb"
+truth = { kind = "text", value = "M0 16, M1 72, M2 41, M3 53, M4 46, M5 11, M6 1, M8 3; sum 243" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted verb moved one milestone earlier in the verb registry (plant NJL-03:shift_verb_milestone_earlier)", nc = [], removed_check = "NJL-03 baseline first-milestone histogram check" }
+derivation = "docs/derivations/appendix-j/registry-counts.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "JL-03"
+
+[[ka]]
+id = "KA-925"
+section = "Appendix J"
+owner = "NJL-03"
+fixture = "appendix-j-inventory-reconciliation"
+same_as = ""
+case = "Reconciliation with the mechanical inventory"
+truth = { kind = "text", value = "163 inventory rows + 80 added rows = 243" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted added row that duplicates an existing mechanical-inventory row (plant NJL-03:duplicate_inventory_row)", nc = [], removed_check = "NJL-03 163+80 disjoint reconciliation check" }
+derivation = "docs/derivations/appendix-j/registry-counts.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "JL-04"
+
+[[ka]]
+id = "KA-926"
+section = "Appendix J"
+owner = "NJL-05"
+fixture = "appendix-j-task-clusters"
+same_as = ""
+case = "Task clusters of the baseline"
+truth = { kind = "text", value = "45 clusters = 17 principal + 11 named by the appendix + 17 added; 240 seated verbs + 3 base tools = 243; no focus lists more than seven tools" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted MCP server focus listing eight tools after a focus call (plant NJL-05:focus_lists_eight_tools)", nc = [], removed_check = "NJL-05 task-cluster cap check refusing more than seven tools per focus" }
+derivation = "docs/derivations/appendix-j/registry-counts.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "JL-05"
+
+[[ka]]
+id = "KA-927"
+section = "Appendix L.1"
+owner = "ART-L1"
+fixture = "appendix-l1-quad-tray-canon"
+same_as = ""
+case = "The design quad-tray respelled: key order, white space, unit spelling"
+truth = { kind = "text", value = "One identity for every spelling; the canonical form's pointer table as printed" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted .fbot reader built with canonical key sorting disabled (plant ART-L1:disable_canonical_key_sort)", nc = [] }
+derivation = "docs/derivations/appendix-l/l1.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "JL-06"
+
+[[ka]]
+id = "KA-928"
+section = "Appendix L.1"
+owner = "ART-L1"
+fixture = "appendix-l1-quad-tray-facts"
+same_as = ""
+case = "Derived facts of quad-tray"
+truth = { kind = "text", value = "12 actuated coordinates; feet at (+-1/5, +-1/7) m; mechanical symmetry group of order 4 and observation-preserving subgroup of order 2; v = 7 and r = 47/20 at the cell centre" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted policy weight-sharing check using the order-4 mechanical group instead of the order-2 observation-preserving subgroup (plant ART-L1:mechanical_group_for_policy)", nc = [], removed_check = "ART-L1 symmetry check refusing mechanical-only symmetries for observation-preserving policy weight sharing" }
+derivation = "docs/derivations/appendix-l/l1.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "JL-07"
+
+[[ka]]
+id = "KA-929"
+section = "Appendix L.2"
+owner = "ART-L2"
+fixture = "appendix-l2-leg-3r-qdd"
+same_as = ""
+case = "The module leg-3r-qdd read against quad-tray"
+truth = { kind = "text", value = "4 * 38 A = 152 A; 4 * 0.4 W/K = 1.6 W/K; 22.2 V inside [18, 25.2] V; 27 = 21 + 6 scalars; selector diag(0, 1, 1, 1, 1, 1)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted 1.5 W/K thermal sink, 26 V bus outside [18, 25.2] V, or reversed power sign on leg-3r-qdd (plant ART-L2:thermal_bus_or_power_sign_fault)", nc = [], removed_check = "ART-L2 thermal sink ceiling, bus voltage window, and passive power-sign port checks" }
+derivation = "docs/derivations/appendix-l/l2.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "JL-08"
+
+[[ka]]
+id = "KA-930"
+section = "Appendix L.3"
+owner = "ART-L3"
+fixture = "appendix-l3-kitchen-clocks"
+same_as = ""
+case = "Clocks of the kitchen tray task"
+truth = { kind = "text", value = "50 and 1,000 ticks; 51 ticks in the closed one-second window; reach 20 s; lidar on ticks 25 + 50*k" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted half-open 50-tick window or evaluator reading only the first 20 s of the trace (plant ART-L3:half_open_window_or_truncated_horizon)", nc = [] }
+derivation = "docs/derivations/appendix-l/l3.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = "JL-09"
+
+[[ka]]
+id = "KA-931"
+section = "Appendix L.3"
+owner = "ART-L3"
+fixture = "appendix-l3-labelled-traces"
+same_as = ""
+case = "The eleven labelled traces"
+truth = { kind = "text", value = "The eleven labels as printed; margin -0.42 on the failing trace" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted trace defects or margin evaluator composing raw margins without unit scales (plant ART-L3:unscaled_trace_margins)", nc = [] }
+derivation = "docs/derivations/appendix-l/l3.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = "JL-10"
+
+[[ka]]
+id = "KA-932"
+section = "Appendix L.4"
+owner = "ART-L4"
+fixture = "appendix-l4-stance-closed-form"
+same_as = ""
+case = "The stance and knee-ratio query, closed form"
+truth = { kind = "text", value = "Witness forces (76, 44, 40, 0) N and (88, 32, 40, 0) N; dual values 64 and 94; candidate 1/6 m against bound 1/8 m, gap 1/24 m, then closed; centre reserve 6 N and 6/5 N*m" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted swapped foot order with unchanged forces, unreported positive force floor, or incumbent reported as global minimum (plant ART-L4:swapped_foot_or_incumbent_as_min)", nc = [] }
+derivation = "docs/derivations/appendix-l/l4.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "JL-11"
+
+[[ka]]
+id = "KA-933"
+section = "Appendix L.4"
+owner = "ART-L4"
+fixture = "appendix-l4-paving-grid"
+same_as = ""
+case = "The paving and the grid check"
+truth = { kind = "text", value = "12 cells = 1 inner + 3 unresolved + 8 excluded; 13 cells after refinement; 515 of 2,511 grid points (81 * 31) feasible; zero mismatches" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted paving cell with flipped verdict or off-by-one 80 * 31 verification grid (plant ART-L4:flipped_cell_or_80x31_grid)", nc = [] }
+derivation = "docs/derivations/appendix-l/l4.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "JL-12"
+
+[[ka]]
+id = "KA-934"
+section = "Appendix L.5"
+owner = "ART-L5"
+fixture = "appendix-l5-stop-energy-budget"
+same_as = ""
+case = "The energy budget of the stop at the pass counter, in uJ"
+truth = { kind = "text", value = "2,433,600 + 1,200,000 + 110,000 + 150,000 + 100,000 = 3,993,600 <= 4,500,000 (1/2 * 18 * 0.52^2 J; 40 W * 0.030 s; gravity 0.105948 J bounded by 0.11 J; stored; reserve; absorber 150 N over 30 mm)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted energy budget omitting reflected rotor inertia from kinetic energy or rounding gravity term down (plant ART-L5:omit_rotor_inertia_or_round_down_gravity)", nc = [] }
+derivation = "docs/derivations/appendix-l/l5.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "JL-13"
+
+[[ka]]
+id = "KA-935"
+section = "Appendix L.5"
+owner = "ART-L5"
+fixture = "appendix-l5-budget-boundaries"
+same_as = ""
+case = "Boundary pairs of the same budget"
+truth = { kind = "text", value = "Cutoff delay 42,660 us: sum 4,500,000, margin 0, admitted; 42,661 us: 4,500,040, margin -40, refused. Reading 0.55 m/s: 4,484,100, margin +15,900, admitted; 0.56 m/s: 4,587,600, margin -87,600, cut" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted strict inequality refusing margin 0 at 42,660 us or rounding cutoff delay to milliseconds (plant ART-L5:strict_limit_or_ms_rounding)", nc = [], removed_check = "ART-L5 inclusive energy-budget boundary check admitting margin == 0 in exact integer microjoules" }
+derivation = "docs/derivations/appendix-l/l5.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = "JL-14"
+
+[[ka]]
+id = "KA-936"
+section = "Appendix L.6"
+owner = "ART-L6"
+fixture = "appendix-l6-shrink-three-edit"
+same_as = ""
+case = "Shrinking the three-edit world"
+truth = { kind = "text", value = "7 single and 21 pair tests, 28 of 42 run; threshold 48 of 64 paired seeds; margin (12 - 17.04)/12 = -0.42; with edits listed (a, c, d, e, b) and failure when a and b, or c, d and e, are present, delta debugging stops at three edits while a two-edit failure exists" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted shrinker reporting a 1-minimal three-edit world as the globally smallest failure (plant ART-L6:report_1minimal_as_smallest)", nc = [] }
+derivation = "docs/derivations/appendix-l/l6.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = "JL-15"
+
+[[ka]]
+id = "KA-937"
+section = "Appendix L.7"
+owner = "ART-L7"
+fixture = "appendix-l7-cert-bundle-e2"
+same_as = ""
+case = "Entry e2 and its neighbours in the certificate bundle"
+truth = { kind = "text", value = "Each of the eight force vectors sums to 160 N, has first moments (+-16, +-12) N*m and stays at or below 88 N; with y = (0, 1/2, 1/2), 40 + 6*v > 40*r on v in [4, 8], r in [1, 3/2], least gap 4 N at (4, 3/2); thirteen cells partition [4, 12] x [1, 5/2]" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted first moment (16, 12) passed as torque, overlapping cells, partition gap, or non-reduced rational in bundle (plant ART-L7:moment_as_torque_overlap_gap_or_unreduced)", nc = [], removed_check = "ART-L7 exact rational reduction, torque vs first-moment, and disjoint cell-partition checks" }
+derivation = "docs/derivations/appendix-l/l7.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = "JL-16"
+
+[[ka]]
+id = "KA-938"
+section = "Appendix L.8"
+owner = "ART-L8"
+fixture = "appendix-l8-fixed-n-study"
+same_as = ""
+case = "The fixed-n study plan at n = 64 with counts (a, b) = (2, 19)"
+truth = { kind = "text", value = "Interval [0.0554, 0.4392]" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted study comparator swapping labels A and B without negating the interval or printing a one-sided bound as two-sided (plant ART-L8:swap_labels_or_one_sided_as_two_sided)", nc = [] }
+derivation = "docs/derivations/appendix-l/l8.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = "JL-17"
+
+[[ka]]
+id = "KA-939"
+section = "Appendix L.9"
+owner = "NJL-09"
+fixture = "appendix-l9-second-sealed-request"
+same_as = ""
+case = "The second sealed request of the scripted session, 200 sealed clusters, alpha = 0.05"
+truth = { kind = "text", value = "Level alpha/[2*3] = 0.05/6; upper bounds 0.0425 at 2 failures and 0.0505 at 3, so at most 2 failures admit; the budget identities of the specimen hold exactly" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G0"
+sites = ["host"]
+control = { text = "Planted qualification lane using constant level 0.05 on the second request or charging an idempotent retry twice (plant NJL-09:constant_alpha_or_double_charge_retry)", nc = [] }
+derivation = "docs/derivations/appendix-l/l9.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = "JL-18"
+
+[[ka]]
 id = ""
 section = "C-32"
 owner = "BD-042"

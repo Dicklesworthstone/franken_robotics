@@ -119,6 +119,9 @@ pub fn chapter_for_row(row: &Row) -> (u32, String) {
         }
     }
     let sec = row.section.trim();
+    if sec.starts_with("Appendix J") || sec.starts_with("Appendix L") {
+        return (200, "Appendices J and L".to_owned());
+    }
     if sec.starts_with("C-") {
         return (7, PLAN_TIME_CHAPTERS[7].2.to_owned());
     }

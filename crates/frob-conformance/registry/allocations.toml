@@ -126,6 +126,17 @@ tags = ["K41-01", "K41-02", "K41-03", "K41-04", "K41-05", "K41-06", "K41-07", "K
 
 [[block]]
 registry = "ka"
+first = 922
+last = 939
+owner = "NJLx-02"
+section = "Appendix J, Appendix L"
+count = 18
+status = "filled"
+milestone = "M1"
+tags = ["JL-01", "JL-02", "JL-03", "JL-04", "JL-05", "JL-06", "JL-07", "JL-08", "JL-09", "JL-10", "JL-11", "JL-12", "JL-13", "JL-14", "JL-15", "JL-16", "JL-17", "JL-18"]
+
+[[block]]
+registry = "ka"
 owner = "N13-KA"
 section = "§13.11"
 count = 4

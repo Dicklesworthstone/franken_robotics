@@ -6010,6 +6010,24 @@ plant = [
 due = "M1"
 
 [[cx]]
+id = "CX-384"
+shortcut = "Let eval.qualify say which worlds failed"
+case = "An agent could run nemesis.search near those worlds, patch for them and resubmit; the level schedule alpha_i = alpha/[i*(i + 1)] (sum = alpha*n/(n + 1) < alpha) would then bound an error rate for a procedure that is no longer the one being run. The receipt carries only the decision, the index, the level spent, the units used and a hash"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Discovery cannot read confirmation worlds (INV-QUAL-01, INV-SAFE-03); the refusal FROB-REF-840; GATE-SAFE-03"
+rule_ids = ["INV-QUAL-01", "INV-SAFE-03", "FROB-REF-840", "GATE-SAFE-03", "GATE-QUAL-01"]
+defined_in = "§37.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N24b-18:leak-per-world-outcomes", target = "frob-arena::qualify::receipt_builder (N24b-18, N37-16)", defect = "qualification receipt returns per-world failure outcomes under a 500-retry scripted adversary", expect = "receipt-shape assertion fails on the first leaked receipt instead of withholding per-world outcomes with FROB-REF-840 (GATE-SAFE-03, GATE-QUAL-01)", feature = "leak-per-world-outcomes", gates = ["GATE-SAFE-03", "GATE-QUAL-01"] },
+]
+due = "M1"
+
+[[cx]]
 id = "CX-401"
 shortcut = "Average the per-family ratios"
 case = "The six-family card: mean of 6, 7, 6.857, 7.714, 0.8125, 9 is 6.23; truth 2.647"

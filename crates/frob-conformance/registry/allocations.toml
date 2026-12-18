@@ -324,3 +324,36 @@ count = 2
 status = "filled"
 milestone = "M1"
 tags = ["CX-28L-1", "CX-28L-2"]
+
+[[block]]
+registry = "ka"
+first = 946
+last = 948
+owner = "N29-KA"
+section = "§29.22"
+count = 3
+status = "filled"
+milestone = "M1"
+tags = ["chron14-rest-block", "chron14-slide-block", "chron14-plastic-drop"]
+
+[[block]]
+registry = "ka"
+first = 949
+last = 963
+owner = "N37-KA"
+section = "§37"
+count = 15
+status = "filled"
+milestone = "M1"
+tags = ["SAFE-L01", "SAFE-L02", "SAFE-L03", "SAFE-L04", "SAFE-L05", "SAFE-L06", "SAFE-L07", "SAFE-L08", "SAFE-L09", "SAFE-L10", "SAFE-L12", "SAFE-L13", "SAFE-L14", "SAFE-L15", "SAFE-L16"]
+
+[[block]]
+registry = "ka"
+first = 964
+last = 981
+owner = "N25-KA"
+section = "§25.29-§25.39"
+count = 18
+status = "filled"
+milestone = "M1"
+tags = ["augur-late-01", "augur-late-02", "augur-late-03", "augur-late-04", "augur-late-05", "augur-late-06", "augur-late-07", "augur-late-08", "augur-late-09", "augur-late-10", "augur-late-11", "augur-late-12", "augur-late-13", "augur-late-14", "augur-late-15", "augur-late-16", "augur-late-17", "augur-late-18"]

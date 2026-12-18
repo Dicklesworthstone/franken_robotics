@@ -237,5 +237,16 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0651 | KA-879 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_879 |
 | NC-0652 | KA-880 | GATE-GAUNT-10 | planted-input | M4 | runnable | — | frob-conformance::control_runner::register_ka::ka_880 |
 | NC-0653 | KA-881 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_881 |
+| NC-0654 | SAFE-X05 | GATE-SAFE-01 | mutation | M1 | runnable | — | frob-core::auth::NoAuthorization reader (N37-23, BD-303, N37-24) |
+| NC-0655 | SAFE-X02 | GATE-SAFE-02 | mutation | M1 | runnable | — | frob-design::show (N37p4-01 at M1; N37-04, BD-304, N37-10) |
+| NC-0656 | SAFE-X06 | GATE-SAFE-03 | mutation | M3 | runnable | — | frob-arena::qualify::isolation_layers (N37-16) |
+| NC-0657 | SAFE-X04 | GATE-SAFE-04 | mutation | M3 | runnable | — | frob-chronicle::marks::still_writer (N37-17, BD-305, N37-21) |
+| NC-0658 | SAFE-X04 | GATE-SAFE-05 | mutation | M3 | runnable | — | frob-chronicle::marks::licence_join (N37-17, N37-18, BD-305, N37-21) |
+| NC-0659 | SAFE-X10 | GATE-SAFE-06 | planted-input | M2 | runnable | — | frob-kernels::cache::verify_digest (N37-22, BD-306) |
+| NC-0660 | SAFE-X08 | GATE-SAFE-07 | mutation | M1 | runnable | — | frob-io::stl::reader (N37-05, N37-06, BD-307) |
+| NC-0661 | SAFE-X09 | GATE-SAFE-07 | planted-input | M2 | runnable | — | frob-io::weights::loader (N37-03, N37-07) |
+| NC-0662 | SAFE-X03 | GATE-SAFE-08 | mutation | M1 | runnable | — | frob-core::claim::ClaimProduct::combine (N37-25, BD-308, N37-27) |
+| NC-0663 | SAFE-X07 | GATE-SAFE-09 | mutation | M3 | runnable | — | frob-verbs::evidence::admit_determinism (N37-28, N37-29) |
+| NC-0664 | SAFE-X01 | GATE-SAFE-10 | mutation | M1 | runnable | — | frob-verbs::jail::resolve (N37-11, N37-12) |
 
-Summary: 232 controls (obligation: 69, runnable: 163; history records: 0).
+Summary: 243 controls (obligation: 69, runnable: 174; history records: 0).

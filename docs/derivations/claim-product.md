@@ -23,6 +23,21 @@ carrier = "BD-005, N00-27"
 id = "KA-031"
 tests = ["bundle_missing_assumptions_refused (BD-005)", "missing_assumptions_auditor_battery (N00-27)"]
 carrier = "BD-005, N00-27"
+
+[[row]]
+id = "KA-828"
+tests = ["no_authorization_flag_true_refused (N37-23, N37p1-01, BD-303, N37-24)"]
+carrier = "N37-23, N37p1-01, BD-303, N37-24"
+
+[[row]]
+id = "KA-958"
+tests = ["no_authorization_zst_single_inhabitant (N37-23)"]
+carrier = "N37-23"
+
+[[row]]
+id = "KA-962"
+tests = ["no_authorization_canonical_92_bytes_and_banner (N37p1-01, BD-303)"]
+carrier = "N37p1-01, BD-303"
 +++
 
 # Claim Product, `NoAuthorization`, and Bundle Assumptions (`claim-product`, KA-027 to KA-031)
@@ -31,7 +46,7 @@ carrier = "BD-005, N00-27"
 - **Shared fixture & retirement notes:**
   - `KA-027` carries the exact worked case of `BD-308` (M3) and `N37-27` (M3); the safety chapter's
     former tag `SAFE-L11` is retired in favour of `KA-027` (`N37-KA`).
-  - `KA-828`, `SAFE-L10`, and `SAFE-L15` (`N37-KA`) share this fixture with `same_as = "KA-030"` and
+  - `KA-828`, `KA-958`, and `KA-962` (`N37-KA`) share this fixture with `same_as = "KA-030"` and
     append here without writing a second file.
 
 ## Design rules verified (`KA-027` to `KA-031`)
@@ -50,3 +65,9 @@ carrier = "BD-005, N00-27"
   `hardware_safety_signoff = false`, and `sim_to_real_certified = false` as JSON literal `false`, and
   no constructor can produce `true`.
 - **`KA-031` (missing assumptions):** `frob-verify` refuses any bundle whose assumption list is missing (§8.3 rule 6).
+
+## Safety authorization rows (`KA-828`, `KA-958`, `KA-962`; `same_as = "KA-030"`)
+
+- **`KA-828`:** Any artifact with one authorization flag set to `true` (or omitted) is refused by importers and `frob-verify` (`GATE-SAFE-01`).
+- **`KA-958`:** `NoAuthorization` is zero-sized with one inhabitant whose sole serialization carries all three flags `false` (`GATE-SAFE-01`).
+- **`KA-962`:** Canonical serialization is exactly 92 bytes (`{"execution_authorized":false,"hardware_safety_signoff":false,"sim_to_real_certified":false}`) and the generated banner matches its golden file byte-for-byte (`GATE-SAFE-01`).

@@ -351,6 +351,7 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-381 | §36.10; §36.12 | GATE-SPARK-22 | M2 | — | Device memory limits the number of worlds |
 | CX-382 | §36.11 | GATE-SPARK-22 | M2 | — | A derived bandwidth ceiling can be used as a planning figure |
 | CX-383 | §36.3; §36.9 | GATE-FID-07 | M1 | — | The referee can check every device world |
+| CX-384 | §37.5 | GATE-SAFE-03, GATE-QUAL-01 | M1 | — | Let eval.qualify say which worlds failed |
 | CX-401 | §39.17 | GATE-TENFOLD-03 | M3 | — | Average the per-family ratios |
 | CX-402 | §39.17 | GATE-TENFOLD-03 | M3 | — | Drop the run that never finished |
 | CX-403 | §39.17 | GATE-TENFOLD-03, GATE-TENFOLD-09 | M1 | — | Compute a ceiling on our own ledger |
@@ -552,4 +553,4 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-599 | §28.25 | GATE-ATEL-17 | M1 | — | A saturating law extrapolates any controller-budget curve |
 | CX-600 | §28.26 | GATE-ATEL-19 | M1 | — | Report reuse as one number, or from a cold run |
 
-Summary: 546 counterexamples.
+Summary: 547 counterexamples.

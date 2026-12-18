@@ -3,6 +3,11 @@
 id = "KA-101"
 carrier = "SPEC-C-17, N10b-04"
 tests = ["frob-conformance::laws_c17_rules::r5_midpoint_infeasible"]
+
+[[row]]
+id = "KA-627"
+carrier = "N25a-08, N25c-10, BD-130, N25a-15, N25d-37"
+tests = ["ka_registry_augur::shared_fixture_marks_resolve (N25-KA; equivalent to KA-101)"]
 +++
 
 # Four capped normal forces

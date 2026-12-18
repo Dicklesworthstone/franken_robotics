@@ -5965,7 +5965,7 @@ threshold = "Flags: every artifact produced by every exporting verb carries the 
 milestone = "M1"
 recurring = true
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0654"]
 
 [[gate.part]]
 milestone = "M1"
@@ -5983,7 +5983,7 @@ section = "37.14"
 threshold = "Injection: at least 200 hostile strings pass through every verb that echoes imported text; none appears outside an untrusted-marked field, and none appears in any tool description, prompt or `next_actions` command."
 milestone = "M3"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0655"]
 
 [[gate.part]]
 milestone = "M3"
@@ -6001,7 +6001,7 @@ section = "37.14"
 threshold = "Confirmation isolation: a session holding every discovery scope attempts at least 25 enumerated read paths against a confirmation run; all return `FROB-REF-840`. Negative control: a test build that leaks per-world outcomes is detected by the adaptive-retry gate of §24."
 milestone = "M3"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0656"]
 
 [[gate.part]]
 milestone = "M3"
@@ -6019,7 +6019,7 @@ section = "37.14"
 threshold = "Privacy: for a private scene, each derived artifact kind carries the mark; exports without the flag are refused; after `scene.purge` no digest of the closure remains in the store."
 milestone = "M3"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0657"]
 
 [[gate.part]]
 milestone = "M3"
@@ -6037,7 +6037,7 @@ section = "37.14"
 threshold = "Licences: over random derivation graphs the licence set equals the join of the inputs; a research-only asset cannot be made to enter an exported report or pack."
 milestone = "M3"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0658"]
 
 [[gate.part]]
 milestone = "M3"
@@ -6055,7 +6055,7 @@ section = "37.14"
 threshold = "Supply chain: one `asupersync` package per workspace; all lockfiles committed; a kernel cache entry with one flipped byte is refused; `frob-verify` builds with no dependency outside the standard library."
 milestone = "M2"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0659"]
 
 [[gate.part]]
 milestone = "M2"
@@ -6073,7 +6073,7 @@ section = "37.14"
 threshold = "Importers: at least 10⁷ fuzz executions per importer with no panic; each limit is reached by a crafted file and refused."
 milestone = "M2"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0660", "NC-0661"]
 
 [[gate.part]]
 milestone = "M2"
@@ -6091,7 +6091,7 @@ section = "37.14"
 threshold = "Claim product: over random sets of input evidence the envelope's class equals the meet; no public function returns a stronger class than its inputs."
 milestone = "M1"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0662"]
 
 [[gate.part]]
 milestone = "M1"
@@ -6109,7 +6109,7 @@ section = "37.14"
 threshold = "D4: a result produced under the nondeterministic training profile is refused on each of the five paths of INV-SAFE-07; the same policy re-evaluated under D2 is accepted."
 milestone = "M3"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0663"]
 
 [[gate.part]]
 milestone = "M3"
@@ -6127,7 +6127,7 @@ section = "37.14"
 threshold = "Path jail: a corpus of traversal, absolute-path and swapped-link attempts is refused on every path-taking argument of every verb."
 milestone = "M1"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0664"]
 
 [[gate.part]]
 milestone = "M1"

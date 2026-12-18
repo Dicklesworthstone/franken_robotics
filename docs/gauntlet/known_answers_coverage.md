@@ -21,11 +21,14 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §21 Spark: GPU backends and the kernel toolchain | 28 | KA-525 to KA-552 | 3 | 3 |
 | §22 Reflex: estimation, control, gaits, skills, shields | 8 | reflex-lift-linear to reflex-sampled-damper | 0 | 0 |
 | §24 Arena: tasks, requirements, fixtures, metrics, qualification | 38 | KA-594 to KA-ARENA-E2 | 11 | 0 |
-| §25 Augur: mission queries and inverse design | 4 | bd042-ka-624 to bd042-ka-658 | 0 | 0 |
+| §25 Augur: mission queries and inverse design | 57 | KA-624 to KA-981 | 8 | 1 |
+| §28 Atelier: the studio loop, analyses, comparison, lineage, cascade, decision cores | 27 | KA-680 to KA-706 | 3 | 0 |
+| §29 Chronicle: telemetry, replay, evidence | 17 | KA-707 to KA-948 | 0 | 1 |
 | §30 Ground: calibration against reality | 18 | KA-721 to KA-945 | 0 | 0 |
 | §32 Tether: CLI, daemon, MCP, dashboard, viewer | 12 | KA-755 to KA-766 | 7 | 0 |
 | §33 Suite consumption | 14 | KA-767 to KA-780 | 0 | 0 |
 | §35 Numerics and determinism | 21 | KA-785 to KA-805 | 9 | 0 |
+| §37 Safety, security, privacy | 24 | KA-827 to KA-963 | 0 | 0 |
 | §38 | 14 | KA-836 to KA-849 | 0 | 0 |
 | §40 | 26 | KA-850 to KA-881 | 0 | 0 |
 | §41 | 10 | KA-882 to KA-891 | 0 | 0 |
@@ -35,13 +38,13 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §46 | 7 | KA-908 to KA-914 | 0 | 0 |
 | §47 | 7 | KA-915 to KA-921 | 0 | 0 |
 | Appendices J and L | 18 | KA-922 to KA-939 | 0 | 0 |
-| **Total** | **584** | KA-001 to KA-945 | **46** | **22** |
+| **Total** | **705** | KA-001 to KA-981 | **57** | **24** |
 
-By tier: G0 188 rows, G1 340, G2 8, G3 19, G4 10, G5 19 (sum 584).
+By tier: G0 200 rows, G1 427, G2 11, G3 19, G4 23, G5 25 (sum 705).
 
-By eligibility: eligible 71, obligation: tolerance 22, obligation: control 489, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 71, obligation: tolerance 24, obligation: control 608, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
 
-Shared-fixture `same_as` links: total 9 (printed 2, registry-only 7).
+Shared-fixture `same_as` links: total 21 (printed 11, registry-only 10).
 
 | Row | Target | Fixture | Class |
 |---|---|---|---|
@@ -50,7 +53,19 @@ Shared-fixture `same_as` links: total 9 (printed 2, registry-only 7).
 | KA-036 | KA-026 | docking-fixture | registry-only |
 | KA-238 | KA-044 | c03-inertia | printed |
 | KA-616 | KA-413 | quad-split-grip | printed |
+| KA-627 | KA-101 | four-foot-nonconvexity | printed |
+| KA-632 | KA-154 | energy-exclusion | printed |
+| KA-633 | KA-113 | binary-probe | printed |
+| KA-648 | KA-127 | ballast-projection | printed |
+| KA-683 | KA-113 | binary-probe | printed |
+| KA-684 | KA-154 | energy-exclusion | printed |
+| KA-686 | KA-610 | cart-sill-dock | printed |
+| KA-693 | KA-612 | cart-sill-dock | printed |
+| KA-698 | KA-127 | ballast-projection | printed |
+| KA-828 | KA-030 | claim-product | registry-only |
 | KA-838 | KA-096 | contact-strata | registry-only |
 | KA-912 | KA-024 | docking-fixture | registry-only |
 | KA-913 | KA-023 | docking-fixture | registry-only |
 | KA-914 | KA-602 | cart-sill-dock | registry-only |
+| KA-958 | KA-030 | claim-product | registry-only |
+| KA-962 | KA-030 | claim-product | registry-only |

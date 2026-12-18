@@ -993,3 +993,57 @@ column = "ka_rows"
 rows = ["KA-944", "KA-945"]
 bead = "N30-KA"
 note = "Issued N30-KA late block KA-944 (ground-alias9, §30.24 GATE-GROUND-11) and KA-945 (ground-scope-changes, §30.13 GATE-GROUND-07 per Round-4 Note #1)."
+
+[[change]]
+date = "2026-12-18"
+kind = "obligation-closed"
+chapter = "Chronicle"
+column = "control"
+rows = ["KA-718"]
+bead = "N29-KA"
+note = "Entered DESIGN negative control (stage-9 mutant localizer) for KA-718 (GATE-CHRON-02), closing the sole plan-time no-stated-control cell of Chronicle."
+
+[[change]]
+date = "2026-12-18"
+kind = "obligation-closed"
+chapter = "Chronicle"
+column = "tolerance"
+rows = ["KA-715"]
+bead = "N29-KA"
+note = "Closed KA-715 plan-time to-set tolerance via derivation (exact in quantized integers; KA-710 stays to-set pending first recorded run)."
+
+[[change]]
+date = "2026-12-18"
+kind = "row-appended"
+chapter = "Chronicle"
+column = "ka_rows"
+rows = ["KA-946", "KA-947", "KA-948"]
+bead = "N29-KA"
+note = "Allocated 3 late §29.22 Chronicle algorithmic-exchange known answers KA-946..=KA-948 (GATE-CHRON-14)."
+
+[[change]]
+date = "2026-12-18"
+kind = "obligation-closed"
+chapter = "Safety"
+column = "control"
+rows = ["KA-830", "KA-832", "KA-835"]
+bead = "N37-KA"
+note = "Entered supplied owner negative controls for KA-830 (GATE-SAFE-02), KA-832 (GATE-SAFE-05, including N37-17 mark-drop and late-edge controls), and KA-835 (GATE-SAFE-10), closing all 3 plan-time no-stated-control cells of Safety."
+
+[[change]]
+date = "2026-12-18"
+kind = "row-appended"
+chapter = "Safety"
+column = "ka_rows"
+rows = ["KA-949", "KA-950", "KA-951", "KA-952", "KA-953", "KA-954", "KA-955", "KA-956", "KA-957", "KA-958", "KA-959", "KA-960", "KA-961", "KA-962", "KA-963"]
+bead = "N37-KA"
+note = "Allocated 15 late Safety known-answer rows KA-949..=KA-963 (replacing retired SAFE-L11 with KA-027 and reusing KA-760 for blinded lane; KA-828, KA-958, KA-962 share KA-030)."
+
+[[change]]
+date = "2026-12-18"
+kind = "row-appended"
+chapter = "Augur"
+column = "ka_rows"
+rows = ["KA-964", "KA-965", "KA-966", "KA-967", "KA-968", "KA-969", "KA-970", "KA-971", "KA-972", "KA-973", "KA-974", "KA-975", "KA-976", "KA-977", "KA-978", "KA-979", "KA-980", "KA-981"]
+bead = "N25-KA"
+note = "Allocated 18 late §25.29-§25.39 Augur known-answer rows KA-964..=KA-981 (block issued to N25-KA)."

@@ -2834,3 +2834,137 @@ fixture = "crates/frob-conformance/fixtures/register_controls/decision-scope-wro
 due = "M0"
 state = "runnable"
 removed_check = "N40-03 eleven-kind closed scope_kind validator rejecting mismatched decision scopes"
+
+[[control]]
+id = "NC-0654"
+seed = "SAFE-X05"
+gate = ["GATE-SAFE-01"]
+kind = "mutation"
+due = "M1"
+state = "runnable"
+target = "frob-core::auth::NoAuthorization reader (N37-23, BD-303, N37-24)"
+defect = "reader treats omitted authorization flags as false or emits true"
+expect = "admits stripped or true authorization artifact instead of refusing with FROB-REF-816 on GATE-SAFE-01"
+feature = "plant-auth-flag-default"
+
+[[control]]
+id = "NC-0655"
+seed = "SAFE-X02"
+gate = ["GATE-SAFE-02"]
+kind = "mutation"
+due = "M1"
+state = "runnable"
+target = "frob-design::show (N37p4-01 at M1; N37-04, BD-304, N37-10)"
+defect = "design.show copies an imported label into warnings (frob-design feature plant-label-in-warnings under gauntlet-mutations)"
+expect = "hostile link label appears outside marked untrusted fields in warnings on GATE-SAFE-02"
+feature = "plant-label-in-warnings"
+
+[[control]]
+id = "NC-0656"
+seed = "SAFE-X06"
+gate = ["GATE-SAFE-03"]
+kind = "mutation"
+due = "M3"
+state = "runnable"
+target = "frob-arena::qualify::isolation_layers (N37-16)"
+defect = "all-layers-removed build strips capability, store, and address isolation checks"
+expect = "discovery session reads sealed confirmation world instead of refusing with FROB-REF-840 on GATE-SAFE-03"
+feature = "plant-isolation-all-removed"
+
+[[control]]
+id = "NC-0657"
+seed = "SAFE-X04"
+gate = ["GATE-SAFE-04"]
+kind = "mutation"
+due = "M3"
+state = "runnable"
+target = "frob-chronicle::marks::still_writer (N37-17, BD-305, N37-21)"
+defect = "still writer drops parent privacy marks during two-step derivation"
+expect = "private research-only still loses privacy mark on second derivation step on GATE-SAFE-04"
+feature = "plant-still-drops-parents"
+
+[[control]]
+id = "NC-0658"
+seed = "SAFE-X04"
+gate = ["GATE-SAFE-05"]
+kind = "mutation"
+due = "M3"
+state = "runnable"
+target = "frob-chronicle::marks::licence_join (N37-17, N37-18, BD-305, N37-21)"
+defect = "treats unknown licence as permissive or computes licence class as minimum across lineage"
+expect = "research-only or unknown-licence asset passes export door instead of refusing with FROB-REF-733 on GATE-SAFE-05"
+feature = "plant-licence-unknown-permissive"
+
+[[control]]
+id = "NC-0659"
+seed = "SAFE-X10"
+gate = ["GATE-SAFE-06"]
+kind = "planted-input"
+due = "M2"
+state = "runnable"
+target = "frob-kernels::cache::verify_digest (N37-22, BD-306)"
+defect = "cached kernel binary with one flipped byte loaded with content-hash check bypassed"
+expect = "loads flipped-byte cached kernel binary instead of rejecting corrupt cache digest on GATE-SAFE-06"
+fixture = "safe_x10_flipped_cache_byte"
+removed_check = "kernel cache content-hash verification (INV-SAFE-08)"
+
+[[control]]
+id = "NC-0660"
+seed = "SAFE-X08"
+gate = ["GATE-SAFE-07"]
+kind = "mutation"
+due = "M1"
+state = "runnable"
+target = "frob-io::stl::reader (N37-05, N37-06, BD-307)"
+defect = "binary STL reader reserves memory directly from declared triangle count 4,294,967,295 before checking file size"
+expect = "allocates beyond 1 MiB limit on 84-byte hostile STL header instead of refusing with FROB-REF-832 on GATE-SAFE-07"
+feature = "plant-stl-reserve-declared"
+
+[[control]]
+id = "NC-0661"
+seed = "SAFE-X09"
+gate = ["GATE-SAFE-07"]
+kind = "planted-input"
+due = "M2"
+state = "runnable"
+target = "frob-io::weights::loader (N37-03, N37-07)"
+defect = "pickled checkpoint archive offered to weight loader with format allowlist check removed"
+expect = "admits pickle/zip/HDF5 checkpoint specimen instead of refusing with FROB-REF-828 on GATE-SAFE-07"
+fixture = "safe_x09_pickled_checkpoint"
+removed_check = "plain-tensor weight layout allowlist guard (FROB-REF-828)"
+
+[[control]]
+id = "NC-0662"
+seed = "SAFE-X03"
+gate = ["GATE-SAFE-08"]
+kind = "mutation"
+due = "M1"
+state = "runnable"
+target = "frob-core::claim::ClaimProduct::combine (N37-25, BD-308, N37-27)"
+defect = "combine takes maximum or majority input evidence class instead of lattice meet"
+expect = "returns stronger claim class than weakest provisional input instead of refusing with FROB-REF-819 on GATE-SAFE-08"
+feature = "plant-combine-takes-max"
+
+[[control]]
+id = "NC-0663"
+seed = "SAFE-X07"
+gate = ["GATE-SAFE-09"]
+kind = "mutation"
+due = "M3"
+state = "runnable"
+target = "frob-verbs::evidence::admit_determinism (N37-28, N37-29)"
+defect = "reads unrecorded or D4 training determinism class as D2 on five evidence paths"
+expect = "admits D4 training result into promotion/certificate instead of refusing with FROB-REF-825 on GATE-SAFE-09"
+feature = "plant-unrecorded-as-d2"
+
+[[control]]
+id = "NC-0664"
+seed = "SAFE-X01"
+gate = ["GATE-SAFE-10"]
+kind = "mutation"
+due = "M1"
+state = "runnable"
+target = "frob-verbs::jail::resolve (N37-11, N37-12)"
+defect = "canonicalizes path string, compares prefix with root string, then opens by name without retained dirfd"
+expect = "under swap recipe at 1,000 iterations at least one write lands in sentinel outside root instead of refusing with FROB-REF-734 on GATE-SAFE-10"
+feature = "plant-jail-check-then-open"

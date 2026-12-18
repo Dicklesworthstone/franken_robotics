@@ -4,8 +4,12 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.." || exit 2
 script=scripts/e2e/marrow_ka_registry.sh
+# Extract marrow_compare into a scratch file before sourcing: macOS /bin/bash (3.2)
+# silently reads zero bytes from `source <(cmd)` process substitutions.
+marrow_fn_file="$(mktemp "${TMPDIR:-/tmp}/marrow_compare.XXXXXX")"
+sed -n '/^marrow_compare() {$/,/^}$/p' "$script" > "$marrow_fn_file"
 # shellcheck source=/dev/null
-source <(sed -n '/^marrow_compare() {$/,/^}$/p' "$script")
+source "$marrow_fn_file"
 reg='{"entries":[
   {"id":"ka:KA-256@host","site":"host","outcome":"obligation","first_diff":"pending",
    "synthetic":true,"determinism":"D0","measured":{"name":"bits","value":"0","threshold":"0","unit":"bits"}},

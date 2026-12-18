@@ -3,8 +3,12 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.." || exit 2
 script=scripts/e2e/ka_constructions_part3.sh
+# Extract ka3_compare into a scratch file before sourcing: macOS /bin/bash (3.2)
+# silently reads zero bytes from `source <(cmd)` process substitutions.
+ka3_fn_file="$(mktemp "${TMPDIR:-/tmp}/ka3_compare.XXXXXX")"
+sed -n '/^ka3_compare() {$/,/^}$/p' "$script" > "$ka3_fn_file"
 # shellcheck source=/dev/null
-source <(sed -n '/^ka3_compare() {$/,/^}$/p' "$script")
+source "$ka3_fn_file"
 row='{"id":"ka:KA-172@host","site":"host","outcome":"obligation","first_diff":"pending",
       "determinism":"D3","synthetic":true,
       "measured":{"name":"residual","value":"1e-9","unit":"component","threshold":"<= 1e-7"}}'

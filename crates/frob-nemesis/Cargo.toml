@@ -1,0 +1,22 @@
+[package]
+name = "frob-nemesis"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Lineage-Driven Fault Injection (LDFI §13.13) minimal fault cut-set search over monotone provenance formulas with budgeted Sobol fallback (RCB-18, Lever M12)."
+
+[package.metadata.frob]
+layer = 5
+rank = 3
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

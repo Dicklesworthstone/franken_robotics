@@ -91,8 +91,44 @@ test('first clip distinguishes pose, draw, readback and wire changes from wall l
       run.episode.ticks.push({tick: run.episode.ticks.length + 1});
     }
   }
+  run.episode.predictions.push({...run.episode.predictions[0], frame: 32,
+    clipSha256: sha256(Buffer.concat(run.frames.slice(16, 32)))});
   const other = structuredClone(run);
+  other.episode.exposures[22].wallMs = 7003;
+  other.episode.predictions[1].latencyMs = 9001;
   assert.equal(compareFirstClip(run, other).bytes, 33 * 256 * 256 * 3);
+  // Identical truncation of the trace and its readbacks must not silently turn an
+  // extended same-arm comparison back into a first-window comparison.
+  const short = structuredClone(run);
+  short.frames.length = short.trace.stages.length = 16;
+  short.trace.poses.length = 60;
+  assert.throws(() => compareFirstClip(run, short), /same-arm trace length/);
+  short.source.traceFrames = 33;
+  assert.throws(() => compareFirstClip(short, structuredClone(short)), /declared trace length/);
+
+  const stale = structuredClone(run);
+  stale.frames[23][7]++;
+  stale.trace.stages[23].raw = sha256(stale.frames[23]);
+  assert.throws(() => compareFirstClip(stale, structuredClone(stale)), /clip 2 SHA-256/);
+  const missing = structuredClone(run);
+  missing.episode.predictions.pop();
+  assert.throws(() => compareFirstClip(missing, structuredClone(missing)), /prediction at frame 32/);
+  const reordered = structuredClone(run);
+  reordered.episode.predictions[1].frame = 16;
+  assert.throws(() => compareFirstClip(reordered, structuredClone(reordered)), /prediction at frame 32/);
+  const fallback = structuredClone(run);
+  fallback.episode.predictions[1].model = 'preview';
+  assert.throws(() => compareFirstClip(fallback, structuredClone(fallback)), /prediction at frame 32/);
+  const changedSpeed = structuredClone(run);
+  changedSpeed.episode.exposures[19].speedMps = .75;
+  changedSpeed.frames[19][7]++;
+  assert.throws(() => compareFirstClip(run, changedSpeed), /exposure at frame 20.speedMps/);
+
+  // An earlier model divergence can cause the next pose to differ. Report the cause first.
+  const drift = structuredClone(run);
+  drift.episode.predictions[1].risk += .01;
+  drift.trace.poses[127] = sha256('different reaction');
+  assert.throws(() => compareFirstClip(run, drift), /prediction at frame 32.risk/);
   other.frames[23][7]++;
   other.trace.stages[23].raw = sha256(other.frames[23]);
   assert.equal(compareFirstClip(run, other).difference.frame, 24);

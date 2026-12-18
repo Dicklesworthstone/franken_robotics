@@ -236,35 +236,43 @@ export function compareFirstClip(a, b) {
     page: source.page, requested: source.requested, browser: source.browser, inputs,
     seed: e.seed, hazard: e.hazard, robot: e.robot, generation: e.generation, physics: e.physics,
     backend: e.physicsBackend, renderer: e.renderer, route: e.rendererRoute, params: e.params,
-    model: e.predictions[0].model, samples: e.samples,
+    model: e.predictions[0]?.model, samples: e.samples,
   });
   same(identity(a), identity(b), 'camera inputs');
   same(a.trace.device, b.trace.device, 'camera inputs.device');
   const first = a.episode, second = b.episode;
   const repeated = first.policy === second.policy;
-  const count = repeated ? Math.min(a.frames.length, b.frames.length) : 16;
+  if (repeated) same(a.frames.length, b.frames.length, 'same-arm trace length');
+  const count = repeated ? a.frames.length : 16;
   same(first.initial, second.initial, 'initial pose');
   for (const {trace, episode, source, inputs, frames} of [a, b]) {
     check(hash(source.page) && source.browser && source.requested === 'webgl' &&
       episode.rendererRoute === 'webgl' && episode.renderer === 'WebGPU-backed' &&
-      episode.predictions[0].model === 'badas3-webgpu' && hash(inputs.checkpointSha256),
+      episode.predictions[0]?.model === 'badas3-webgpu' && hash(inputs.checkpointSha256),
       'missing trained route or source');
     check(episode.predictions[0].frame === 16 && finite(episode.predictions[0].risk) &&
       nonnegative(episode.predictions[0].speed), 'missing first prediction or input speed');
+    // Older first-clip archives predate the explicit capture horizon.
+    if (source.traceFrames !== undefined) same(frames.length, source.traceFrames, 'declared trace length');
     check(trace.device?.length === 4 && trace.poses.length === (frames.length - 1) * 4 && trace.stages.length === frames.length &&
-      (frames.length === 16 || frames.length === episode.samples) && episode.ticks.length >= 60 &&
-      episode.exposures.length >= 16, 'incomplete pre-action observations');
+      (frames.length === 16 || frames.length === episode.samples) && episode.ticks.length >= trace.poses.length &&
+      episode.exposures.length >= frames.length, 'incomplete camera observations');
     check(episode.ticks.slice(0, 60).every((tick, i) => tick.tick === i + 1), 'unordered pre-action tick');
   }
   same(a.trace.poses.slice(0, 60), b.trace.poses.slice(0, 60), 'accepted pose');
   same(first.ticks.slice(0, 60), second.ticks.slice(0, 60), 'pre-action tick');
-  const exposures = e => e.exposures.slice(0, 16).map(({wallMs: _wall, ...x}) => x);
+  const exposureInput = ({wallMs: _wall, ...x}) => x;
+  const exposures = e => e.exposures.slice(0, 16).map(exposureInput);
   same(exposures(first), exposures(second), 'pre-action exposure');
   const difference = firstRgbDifference(a.frames.slice(0, count), b.frames.slice(0, count), count);
+  // ADE uses future motion. Compare the reply before looking at the action it caused.
+  const prediction = ({latencyMs: _latency, trajectoryAdeM: _ade, ...p}) => p;
   for (let i = 0; i < count; i++) {
     if (i >= 16) {
-      const poses = t => t.poses.slice((i - 1) * 4, i * 4);
-      same(poses(a.trace), poses(b.trace), 'accepted pose at frame ' + (i + 1));
+      const interval = entries => entries.slice((i - 1) * 4, i * 4);
+      same(interval(a.trace.poses), interval(b.trace.poses), 'accepted pose at frame ' + (i + 1));
+      same(interval(first.ticks), interval(second.ticks), 'mechanics at frame ' + (i + 1));
+      same(exposureInput(first.exposures[i]), exposureInput(second.exposures[i]), 'exposure at frame ' + (i + 1));
     }
     const x = a.trace.stages[i], y = b.trace.stages[i];
     for (const key of ['state', 'camera', 'scene', 'draws', 'count']) same(x[key], y[key], 'frame ' + (i + 1) + '.' + key);
@@ -278,22 +286,28 @@ export function compareFirstClip(a, b) {
       }
     }
     if (difference?.frame === i + 1) return {difference, stage: 'GPU readback'};
+    if ((i + 1) % 16 === 0) {
+      // Both byte streams have matched through this window, including each raw readback.
+      const window = (i + 1) / 16;
+      const digest = sha256(Buffer.concat(a.frames.slice(i - 15, i + 1)));
+      for (const e of [first, second]) {
+        const reply = e.predictions[window - 1];
+        check(reply?.frame === i + 1 && reply.model === 'badas3-webgpu' &&
+          finite(reply.risk) && nonnegative(reply.speed), 'missing or invalid prediction at frame ' + (i + 1));
+        if (window === 1) same(e.firstClipSha256, digest, 'first clip SHA-256');
+        same(reply.clipSha256, digest, 'clip ' + window + ' SHA-256');
+      }
+      same(prediction(first.predictions[window - 1]), prediction(second.predictions[window - 1]),
+        'prediction at frame ' + (i + 1));
+    }
   }
-  const clip = sha256(Buffer.concat(a.frames.slice(0, 16)));
-  for (const e of [first, second]) {
-    same(e.firstClipSha256, clip, 'first clip SHA-256');
-    same(e.predictions[0].clipSha256, clip, 'prediction clip SHA-256');
-  }
-  // ADE uses future motion, so compare the prediction itself before that scoring step.
-  const prediction = ({latencyMs: _latency, trajectoryAdeM: _ade, ...p}) => p;
-  same(prediction(first.predictions[0]), prediction(second.predictions[0]), 'first prediction');
   if (repeated) {
-    for (let i = 0; i < first.predictions.length; i++) {
+    for (let i = Math.floor(count / 16); i < first.predictions.length; i++) {
       same(first.predictions[i].clipSha256, second.predictions[i]?.clipSha256, 'same-arm clip ' + (i + 1));
     }
     same(episodeDigest(first), episodeDigest(second), 'same-arm episode digest');
   }
-  return {difference: null, clip, repeated, bytes: count * 256 * 256 * 3};
+  return {difference: null, clip: first.firstClipSha256, repeated, bytes: count * 256 * 256 * 3};
 }
 
 /** Everything about an episode that must repeat exactly: no wall clock, latency or rate. */

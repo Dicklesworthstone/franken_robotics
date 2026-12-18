@@ -123,6 +123,7 @@ function trajectoryAde(prediction, exposures) {
 
 async function episode(context, {policy, hazard, seed, windows, physics, params, capture, fromFrame = framesPerWindow}) {
   const target = windows * framesPerWindow + 1;
+  const traceFrames = diagnostic ? (values['trace-all'] ? target : framesPerWindow) : 0;
   const url = new URL(values.url);
   if (capture) assert(!url.search && !url.hash, 'A study sets all parameters from its plan');
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
@@ -145,7 +146,7 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
         if (f.frame_seq > target) return;
         if (f.frame_seq !== ++seq) errors.push('Noncontiguous selected-camera frame ' + f.frame_seq);
         const pixels = Buffer.from(f.rgb_base64, 'base64');
-        if (diagnostic && (seq <= framesPerWindow || values['trace-all'])) {
+        if (seq <= traceFrames) {
           saveDiagnostic(`frame-${seq}.rgb`, pixels);
           logLine({event: 'exposure', policy, seed, frame: seq, tick: f.exposure_tick, speed: f.sensor_speed_mps,
             timeS: f.capture_time_s, sha256: sha256(pixels)});
@@ -275,12 +276,12 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
         globalThis.__firstClipTrace = async () => ({device, poses: await Promise.all(poses), stages: await Promise.all(stages)});
       }
       globalThis.__KITCHEN_RGB_EXPOSURE__ = recorder;
-    }, {limit: target, robot: values.robot, trace: diagnostic && (values['trace-all'] ? target : framesPerWindow)});
+    }, {limit: target, robot: values.robot, trace: traceFrames});
     const response = await page.goto(url.href, {waitUntil: 'domcontentloaded', timeout: 45000});
     if (diagnostic) {
       assert(response?.ok() && response.url() === url.href);
       saveDiagnostic('source.json', JSON.stringify({page: sha256(await response.body()), requested: 'webgl',
-        browser: context.browser()?.version(), url: url.href}));
+        browser: context.browser()?.version(), url: url.href, traceFrames}));
     }
     if (capture) {
       if (!response?.ok()) throw new Error('Kitchen page load failed: ' + response?.status());

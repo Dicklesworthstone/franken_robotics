@@ -1,0 +1,49 @@
+# FrankenRobotics Formal Proof Capsule Manifest (RCB-09B, GATE-LEMMA-02 / GATE-LEMMA-05)
+# Note: `registries/capsules.toml` is strictly reserved for `frob.capsules/1` (unsafe-code
+# capsules audited by `xtask check-unsafe`). This manifest governs Lean 4 formal proof capsules.
+
+schema = "frob.lean-capsules/1"
+
+[[capsule]]
+id = "lie_invariants"
+path = "lean/capsules/lie_invariants.lean"
+gates = ["GATE-LEMMA-02", "GATE-LEMMA-05"]
+theorems = [
+  "FrankenRobotics.LieInvariants.complex_norm_mul",
+  "FrankenRobotics.LieInvariants.so2_unit_closure",
+  "FrankenRobotics.LieInvariants.cayley_half_angle_unit",
+  "FrankenRobotics.LieInvariants.so2_bracket_jacobi",
+]
+
+[[capsule]]
+id = "inertia_cone"
+path = "lean/capsules/inertia_cone.lean"
+gates = ["GATE-LEMMA-02", "GATE-LEMMA-05"]
+theorems = [
+  "FrankenRobotics.InertiaCone.physical_moments_in_inertia_cone",
+  "FrankenRobotics.InertiaCone.inertia_cone_positive_trace",
+  "FrankenRobotics.InertiaCone.inertia_cone_add_closed",
+  "FrankenRobotics.InertiaCone.triangle_violation_refuted",
+]
+
+[[capsule]]
+id = "farkas_exact_rat"
+path = "lean/capsules/farkas_exact_rat.lean"
+gates = ["GATE-LEMMA-02", "GATE-LEMMA-05"]
+theorems = [
+  "FrankenRobotics.FarkasExact.dot_le_of_nonneg",
+  "FrankenRobotics.FarkasExact.farkas_certificate_sound",
+]
+
+[[capsule]]
+id = "galois_shield"
+path = "lean/capsules/galois_shield.lean"
+gates = ["GATE-LEMMA-02", "GATE-LEMMA-05"]
+theorems = [
+  "FrankenRobotics.GaloisShield.clamp_within_bounds",
+  "FrankenRobotics.GaloisShield.clamp_monotone",
+  "FrankenRobotics.GaloisShield.clamp_idempotent",
+  "FrankenRobotics.GaloisShield.sos_ldlt_2x2_nonneg",
+  "FrankenRobotics.GaloisShield.sos_ldlt_3x3_nonneg",
+  "FrankenRobotics.GaloisShield.cbf_forward_invariance",
+]

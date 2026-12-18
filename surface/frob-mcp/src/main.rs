@@ -185,10 +185,16 @@ fn main() -> ExitCode {
             };
             if let Some(ref pf) = port_file
                 && let Ok(local) = listener.local_addr()
-                && let Err(e) = fs::write(pf, format!("{local}\n"))
             {
-                eprintln!("frob-mcp: failed writing port file {}: {e}", pf.display());
-                return ExitCode::from(9);
+                let mut tmp_os = pf.as_os_str().to_os_string();
+                tmp_os.push(format!(".tmp.{}", std::process::id()));
+                let tmp_path = PathBuf::from(tmp_os);
+                if let Err(e) = fs::write(&tmp_path, format!("{local}\n"))
+                    .and_then(|()| fs::rename(&tmp_path, pf))
+                {
+                    eprintln!("frob-mcp: failed writing port file {}: {e}", pf.display());
+                    return ExitCode::from(9);
+                }
             }
             if let Err(err) = serve_http(listener, &cfg, max_requests) {
                 eprintln!("frob-mcp http error: {err}");

@@ -243,3 +243,131 @@ fn stdio_once_and_loopback_http_transport_work_end_to_end() {
         "frob-mcp --http --max-requests 1 should exit 0"
     );
 }
+
+fn raw_http_exchange(addr: &str, payload: &[u8]) -> String {
+    let mut stream = TcpStream::connect(addr).expect("connect loopback HTTP");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("set read timeout");
+    stream.write_all(payload).expect("write raw http request");
+    stream.flush().expect("flush raw http request");
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).expect("read raw http reply");
+    String::from_utf8(raw).expect("http reply is valid UTF-8")
+}
+
+#[test]
+fn http_transport_rejects_malformed_framing_and_survives_client_drop() {
+    let port_file = std::env::temp_dir().join(format!(
+        "frob_mcp_http_hardening_port_{}.txt",
+        std::process::id()
+    ));
+    let mut server = Command::new(MCP_BIN)
+        .args([
+            "--http",
+            "127.0.0.1:0",
+            "--clusters",
+            "all",
+            "--max-requests",
+            "6",
+            "--port-file",
+        ])
+        .arg(&port_file)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn frob-mcp --http for hardening test");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let addr = loop {
+        if let Ok(text) = std::fs::read_to_string(&port_file) {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                break trimmed.to_owned();
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for HTTP hardening port file"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    };
+
+    // 1. Non-numeric Content-Length must return 400 Bad Request (never fail open as 0 -> 202).
+    let r1 = raw_http_exchange(
+        &addr,
+        b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: nope\r\n\r\n",
+    );
+    assert!(
+        r1.starts_with("HTTP/1.1 400 "),
+        "expected 400 for malformed Content-Length, got: {r1}"
+    );
+
+    // 2. Overflowing Content-Length must return 413 Payload Too Large (never wrap/default to 0).
+    let r2 = raw_http_exchange(
+        &addr,
+        b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 99999999999999999999999999999\r\n\r\n",
+    );
+    assert!(
+        r2.starts_with("HTTP/1.1 413 "),
+        "expected 413 for overflowing Content-Length, got: {r2}"
+    );
+
+    // 3. Duplicate conflicting Content-Length headers must return 400 Bad Request.
+    let r3 = raw_http_exchange(
+        &addr,
+        b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\nContent-Length: 4\r\n\r\n{}",
+    );
+    assert!(
+        r3.starts_with("HTTP/1.1 400 "),
+        "expected 400 for conflicting Content-Length, got: {r3}"
+    );
+
+    // 4. Transfer-Encoding: chunked must return 501 Not Implemented (never silently read 0 bytes).
+    let r4 = raw_http_exchange(
+        &addr,
+        b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+    );
+    assert!(
+        r4.starts_with("HTTP/1.1 501 "),
+        "expected 501 for Transfer-Encoding, got: {r4}"
+    );
+
+    // 5. Abrupt client disconnect mid-body must NOT terminate the HTTP server.
+    {
+        let mut drop_stream = TcpStream::connect(&addr).expect("connect for mid-body drop");
+        drop_stream
+            .write_all(b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 256\r\n\r\n{\"id")
+            .expect("write truncated body");
+        drop_stream.flush().expect("flush truncated body");
+        // Drop socket without sending remaining 252 bytes.
+    }
+
+    // 6. Subsequent valid request still succeeds with 200 OK after the dropped connection.
+    let body = r#"{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"doctor","arguments":{}}}"#;
+    let valid_req = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let r6 = raw_http_exchange(&addr, valid_req.as_bytes());
+    assert!(
+        r6.starts_with("HTTP/1.1 200 "),
+        "server must survive prior client drop and answer 200 OK, got: {r6}"
+    );
+    let sep = r6.find("\r\n\r\n").expect("http header separator");
+    let reply = Tree::parse(&r6.as_bytes()[sep + 4..]).expect("valid JSON-RPC body after drop");
+    assert_eq!(
+        reply
+            .get("result")
+            .and_then(|r| r.get("structuredContent"))
+            .and_then(|e| e.get("verb"))
+            .and_then(Tree::as_str),
+        Some("doctor")
+    );
+
+    let status = server.wait().expect("wait hardening http server");
+    assert!(
+        status.success(),
+        "frob-mcp --http --max-requests 6 should exit 0 cleanly"
+    );
+}

@@ -9,8 +9,9 @@
 //! `unsafe`, zero stdout/stderr printing, zero bare `f64` in public signatures).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
 
 use frob_mcp::clusters::{all_clusters, validate_clusters};
 use frob_verbs::dispatch::{
@@ -110,18 +111,71 @@ pub fn serve_stdio<R: BufRead, W: Write>(
     Ok(())
 }
 
+const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
+const MAX_HTTP_HEADERS: usize = 128;
+const MAX_HTTP_BODY_BYTES: usize = 4 * 1024 * 1024;
+const HTTP_IO_TIMEOUT: Duration = Duration::from_secs(30);
+
+enum BoundedLineError {
+    TooLong,
+    InvalidUtf8,
+    Io(io::Error),
+}
+
+enum ContentLengthError {
+    InvalidSyntax,
+    TooLarge,
+}
+
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> Result<Option<String>, BoundedLineError> {
+    let mut buf = Vec::new();
+    let limit = u64::try_from(max_bytes.saturating_add(1)).unwrap_or(u64::MAX);
+    let n = reader
+        .by_ref()
+        .take(limit)
+        .read_until(b'\n', &mut buf)
+        .map_err(BoundedLineError::Io)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if buf.len() > max_bytes {
+        return Err(BoundedLineError::TooLong);
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|_| BoundedLineError::InvalidUtf8)
+}
+
+fn parse_content_length(val: &str) -> Result<usize, ContentLengthError> {
+    if val.is_empty() || !val.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ContentLengthError::InvalidSyntax);
+    }
+    match val.parse::<usize>() {
+        Ok(n) if n <= MAX_HTTP_BODY_BYTES => Ok(n),
+        _ => Err(ContentLengthError::TooLarge),
+    }
+}
+
 /// Serve loopback HTTP `POST /mcp` requests until the listener fails or `max_requests` is reached.
 pub fn serve_http(
     listener: TcpListener,
     cfg: &ServerConfig,
     max_requests: Option<usize>,
 ) -> Result<(), String> {
-    let mut served = 0usize;
-    for incoming in listener.incoming() {
+    if max_requests == Some(0) {
+        return Ok(());
+    }
+    for (served, incoming) in listener.incoming().enumerate() {
         let mut stream = incoming.map_err(|e| format!("http accept error: {e}"))?;
-        handle_http_connection(&mut stream, cfg)?;
-        served += 1;
-        if max_requests.is_some_and(|limit| served >= limit) {
+        let _ = stream.set_read_timeout(Some(HTTP_IO_TIMEOUT));
+        let _ = stream.set_write_timeout(Some(HTTP_IO_TIMEOUT));
+        // Isolate per-connection I/O errors (abrupt client disconnects, truncated bodies,
+        // timeouts) so one bad client never terminates the HTTP listener.
+        let _ = handle_http_connection(&mut stream, cfg);
+        if max_requests.is_some_and(|limit| served.saturating_add(1) >= limit) {
             break;
         }
     }
@@ -134,37 +188,141 @@ fn handle_http_connection(stream: &mut TcpStream, cfg: &ServerConfig) -> Result<
             .try_clone()
             .map_err(|e| format!("clone tcp stream: {e}"))?,
     );
-    let mut req_line = String::new();
-    let n = reader
-        .read_line(&mut req_line)
-        .map_err(|e| format!("read http request line: {e}"))?;
-    if n == 0 {
-        return Ok(());
-    }
+    let req_line = match read_bounded_line(&mut reader, MAX_HTTP_HEADER_BYTES) {
+        Ok(Some(line)) => line,
+        Ok(None) => return Ok(()),
+        Err(BoundedLineError::TooLong) => {
+            return write_http_response(
+                stream,
+                431,
+                "Request Header Fields Too Large",
+                r#"{"error":"request_line_too_long"}"#,
+            );
+        }
+        Err(BoundedLineError::InvalidUtf8) => {
+            return write_http_response(
+                stream,
+                400,
+                "Bad Request",
+                r#"{"error":"invalid_request_line"}"#,
+            );
+        }
+        Err(BoundedLineError::Io(e)) => return Err(format!("read http request line: {e}")),
+    };
     let parts: Vec<&str> = req_line.split_whitespace().collect();
-    let method = parts.first().copied().unwrap_or("");
-    let path = parts.get(1).copied().unwrap_or("");
+    if parts.len() < 2 {
+        return write_http_response(
+            stream,
+            400,
+            "Bad Request",
+            r#"{"error":"malformed_request_line"}"#,
+        );
+    }
+    let method = parts[0];
+    let path = parts[1];
 
-    let mut content_length: usize = 0;
+    let mut content_length: Option<usize> = None;
+    let mut has_transfer_encoding = false;
     let mut auth_header: Option<String> = None;
-    let mut header_line = String::new();
-    loop {
-        header_line.clear();
-        let hn = reader
-            .read_line(&mut header_line)
-            .map_err(|e| format!("read http header: {e}"))?;
-        if hn == 0 || header_line == "\r\n" || header_line == "\n" {
+    let mut total_header_bytes = req_line.len();
+    for header_idx in 0..=MAX_HTTP_HEADERS {
+        let remaining = MAX_HTTP_HEADER_BYTES.saturating_sub(total_header_bytes);
+        let header_line = match read_bounded_line(&mut reader, remaining) {
+            Ok(Some(line)) => line,
+            Ok(None) => break,
+            Err(BoundedLineError::TooLong) => {
+                return write_http_response(
+                    stream,
+                    431,
+                    "Request Header Fields Too Large",
+                    r#"{"error":"header_fields_too_large"}"#,
+                );
+            }
+            Err(BoundedLineError::InvalidUtf8) => {
+                return write_http_response(
+                    stream,
+                    400,
+                    "Bad Request",
+                    r#"{"error":"invalid_header_utf8"}"#,
+                );
+            }
+            Err(BoundedLineError::Io(e)) => return Err(format!("read http header: {e}")),
+        };
+        if header_line == "\r\n" || header_line == "\n" {
             break;
         }
-        if let Some((k, v)) = header_line.split_once(':') {
-            let key = k.trim().to_ascii_lowercase();
-            let val = v.trim();
-            if key == "content-length" {
-                content_length = val.parse::<usize>().unwrap_or(0);
-            } else if key == "authorization" {
-                auth_header = Some(val.to_owned());
-            }
+        if header_idx == MAX_HTTP_HEADERS {
+            return write_http_response(
+                stream,
+                431,
+                "Request Header Fields Too Large",
+                r#"{"error":"too_many_headers"}"#,
+            );
         }
+        total_header_bytes = total_header_bytes.saturating_add(header_line.len());
+        let Some((k, v)) = header_line.split_once(':') else {
+            return write_http_response(
+                stream,
+                400,
+                "Bad Request",
+                r#"{"error":"malformed_header"}"#,
+            );
+        };
+        let key = k.trim().to_ascii_lowercase();
+        let val = v.trim();
+        if key == "content-length" {
+            let parsed = match parse_content_length(val) {
+                Ok(n) => n,
+                Err(ContentLengthError::InvalidSyntax) => {
+                    return write_http_response(
+                        stream,
+                        400,
+                        "Bad Request",
+                        r#"{"error":"invalid_content_length"}"#,
+                    );
+                }
+                Err(ContentLengthError::TooLarge) => {
+                    return write_http_response(
+                        stream,
+                        413,
+                        "Payload Too Large",
+                        r#"{"error":"payload_too_large"}"#,
+                    );
+                }
+            };
+            if let Some(prev) = content_length
+                && prev != parsed
+            {
+                return write_http_response(
+                    stream,
+                    400,
+                    "Bad Request",
+                    r#"{"error":"conflicting_content_length"}"#,
+                );
+            }
+            content_length = Some(parsed);
+        } else if key == "transfer-encoding" {
+            has_transfer_encoding = true;
+        } else if key == "authorization" {
+            auth_header = Some(val.to_owned());
+        }
+    }
+
+    if has_transfer_encoding {
+        if content_length.is_some() {
+            return write_http_response(
+                stream,
+                400,
+                "Bad Request",
+                r#"{"error":"conflicting_framing"}"#,
+            );
+        }
+        return write_http_response(
+            stream,
+            501,
+            "Not Implemented",
+            r#"{"error":"transfer_encoding_not_supported"}"#,
+        );
     }
 
     if method != "POST" || (path != "/mcp" && path != "/") {
@@ -191,19 +349,16 @@ fn handle_http_connection(stream: &mut TcpStream, cfg: &ServerConfig) -> Result<
         }
     }
 
-    // Enforce bounded request size (4 MiB).
-    if content_length > 4 * 1024 * 1024 {
-        return write_http_response(
-            stream,
-            413,
-            "Payload Too Large",
-            r#"{"error":"payload_too_large"}"#,
-        );
+    let body_len = content_length.unwrap_or(0);
+    let mut body = vec![0u8; body_len];
+    if let Err(err) = reader.read_exact(&mut body) {
+        if err.kind() == io::ErrorKind::UnexpectedEof {
+            let _ =
+                write_http_response(stream, 400, "Bad Request", r#"{"error":"truncated_body"}"#);
+            return Ok(());
+        }
+        return Err(format!("read http body: {err}"));
     }
-    let mut body = vec![0u8; content_length];
-    reader
-        .read_exact(&mut body)
-        .map_err(|e| format!("read http body: {e}"))?;
     let body_str = match std::str::from_utf8(&body) {
         Ok(s) => s,
         Err(_) => {
@@ -211,9 +366,15 @@ fn handle_http_connection(stream: &mut TcpStream, cfg: &ServerConfig) -> Result<
         }
     };
 
-    match handle_json_rpc_line(body_str, cfg)? {
-        Some(reply) => write_http_response(stream, 200, "OK", &reply),
-        None => write_http_response(stream, 202, "Accepted", "{}"),
+    match handle_json_rpc_line(body_str, cfg) {
+        Ok(Some(reply)) => write_http_response(stream, 200, "OK", &reply),
+        Ok(None) => write_http_response(stream, 202, "Accepted", "{}"),
+        Err(_) => write_http_response(
+            stream,
+            500,
+            "Internal Server Error",
+            r#"{"error":"internal_rpc_error"}"#,
+        ),
     }
 }
 

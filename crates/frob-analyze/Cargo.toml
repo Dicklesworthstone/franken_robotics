@@ -1,0 +1,26 @@
+[package]
+name = "frob-analyze"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "8-stage design check (<2s p95), explain run failure taxonomy, bounded CEGIS repair synthesis, and H0/H1 TDA reachability analyzer (RCB-07D, §14, §28)."
+
+[package.metadata.frob]
+layer = 4
+rank = 4
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+frob-actuate = { path = "../frob-actuate" }
+frob-design = { path = "../frob-design" }
+frob-model = { path = "../frob-model" }
+frob-dyn = { path = "../frob-dyn" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

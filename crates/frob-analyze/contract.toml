@@ -1,0 +1,27 @@
+# Machine-readable crate contract for frob-analyze (RCB-07D, N34-08).
+
+[crate]
+name = "frob-analyze"
+layer = 4
+rank = 4
+plane = "decision"
+determinism = "D0"
+evidence = "Tested"
+gates = []
+refusals = []
+
+[budgets]
+wall_ms = 2000
+memory_mib = 128
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]
+
+[api.float_ok]
+"cegis_repair" = "Bounded CEGIS repair parameter search candidates (wheel radius / torque) paired with typed .fbot lens values (RCB-07D)."
+"design_check" = "8-stage design check stage margins, lip-climb metrics, and actuator utilization ratios (RCB-07D)."
+"explain" = "Failure-taxonomy residual thresholds and diagnostic scores over Layer-0 trace/energy structs (RCB-07D)."
+"tda_reach" = "Metric point-cloud coordinates and Vietoris-Rips persistence filtration radius for H0/H1 homology (RCB-07D)."

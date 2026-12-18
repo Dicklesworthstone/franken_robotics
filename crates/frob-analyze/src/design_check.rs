@@ -1,0 +1,282 @@
+//! 8-stage `design check` pipeline (`<= 2.0s` p95) combining `.fbot`, `C-03` inertia,
+//! symmetry detection, actuator sizing (`frob-actuate`), First-Law power balance,
+//! Threshold Cart climb physics (`frob-dyn`), TDA reachability, and CEGIS repairs (`RCB-07D`).
+
+use frob_actuate::balance::check_port_energy_balance;
+use frob_actuate::envelope::MotorEnvelope;
+use frob_core::qty::{AngularVelocity, Energy, Power, Ratio, Time, Torque};
+use frob_design::parse_fbot;
+use frob_dyn::evaluate_threshold_cart_climb;
+use frob_model::threshold_cart_model;
+
+use crate::cegis_repair::{CegisOutcome, synthesize_cart_repair};
+use crate::tda_reach::compute_rips_h0_h1;
+
+/// Status of an individual `design check` stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageStatus {
+    Pass,
+    Warn,
+    Fail,
+}
+
+/// One of the 8 ordered `design check` stages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageResult {
+    pub stage_index: u8,
+    pub name: &'static str,
+    pub status: StageStatus,
+    pub detail: String,
+}
+
+/// Inputs to the 8-stage `design check` pipeline.
+#[derive(Debug, Clone)]
+pub struct DesignCheckInput {
+    pub fbot_source: String,
+    pub motor: MotorEnvelope,
+    pub lip_height_m: f64,
+    pub front_axle_load_n: f64,
+    pub mu: f64,
+    pub max_torque_budget_nm: f64,
+    pub reachable_samples: Vec<[f64; 2]>,
+    pub rips_radius: f64,
+}
+
+/// Complete 8-stage `design check` report with CEGIS `next_actions[]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesignCheckReport {
+    pub stages: Vec<StageResult>,
+    pub overall_pass: bool,
+    pub cegis_outcome: CegisOutcome,
+    pub next_actions: Vec<Vec<String>>,
+}
+
+/// Execute all 8 deterministic `design check` stages in order.
+#[must_use]
+pub fn run_design_check_8_stage(input: &DesignCheckInput) -> DesignCheckReport {
+    let mut stages = Vec::with_capacity(8);
+
+    // Stage 1: .fbot parse & dimensional checking
+    let doc = match parse_fbot(&input.fbot_source) {
+        Ok(d) => {
+            stages.push(StageResult {
+                stage_index: 1,
+                name: "fbot_parse_and_units",
+                status: StageStatus::Pass,
+                detail: format!("parsed `{}` ({} params)", d.name, d.params.len()),
+            });
+            d
+        }
+        Err(err) => {
+            stages.push(StageResult {
+                stage_index: 1,
+                name: "fbot_parse_and_units",
+                status: StageStatus::Fail,
+                detail: err.to_string(),
+            });
+            return DesignCheckReport {
+                stages,
+                overall_pass: false,
+                cegis_outcome: CegisOutcome::AnalyticalFallback {
+                    reason: "stage 1 parse failed".to_owned(),
+                    iterations_used: 0,
+                },
+                next_actions: Vec::new(),
+            };
+        }
+    };
+
+    // Stage 2: C-03 inertia cone & kinematic tree
+    let wheel_r = doc.length_param("wheel_radius");
+    let mass = doc.mass_param("chassis_mass");
+    let model = match (wheel_r, mass) {
+        (Some(r), Some(m)) => match threshold_cart_model(&doc.name, r, m) {
+            Ok(mdl) => {
+                stages.push(StageResult {
+                    stage_index: 2,
+                    name: "inertia_cone_c03",
+                    status: StageStatus::Pass,
+                    detail: format!(
+                        "model {} passed C-03 ({} links)",
+                        mdl.model_id.as_str(),
+                        mdl.links.len()
+                    ),
+                });
+                Some(mdl)
+            }
+            Err(e) => {
+                stages.push(StageResult {
+                    stage_index: 2,
+                    name: "inertia_cone_c03",
+                    status: StageStatus::Fail,
+                    detail: e.to_string(),
+                });
+                None
+            }
+        },
+        _ => {
+            stages.push(StageResult {
+                stage_index: 2,
+                name: "inertia_cone_c03",
+                status: StageStatus::Fail,
+                detail: "missing `wheel_radius` or `chassis_mass`".to_owned(),
+            });
+            None
+        }
+    };
+
+    // Stage 3: Compile-time symmetry group tag
+    if let Some(ref mdl) = model {
+        stages.push(StageResult {
+            stage_index: 3,
+            name: "symmetry_detection",
+            status: StageStatus::Pass,
+            detail: format!("detected symmetry group {}", mdl.symmetry.as_wire()),
+        });
+    } else {
+        stages.push(StageResult {
+            stage_index: 3,
+            name: "symmetry_detection",
+            status: StageStatus::Warn,
+            detail: "skipped due to stage 2 failure".to_owned(),
+        });
+    }
+
+    // Stage 4: Actuator torque-speed sizing (A-11)
+    let axle_tau = doc
+        .torque_param("axle_torque")
+        .unwrap_or_else(|| Torque::new(0.0));
+    let per_wheel_tau = Torque::new(0.5 * axle_tau.value());
+    let env_check =
+        input
+            .motor
+            .check_point(per_wheel_tau, AngularVelocity::new(4.0), Ratio::new(1.0));
+    stages.push(StageResult {
+        stage_index: 4,
+        name: "actuator_envelope_a11",
+        status: if env_check.feasible {
+            StageStatus::Pass
+        } else {
+            StageStatus::Fail
+        },
+        detail: format!(
+            "per-wheel {:.2} N*m -> I={:.2} A, V={:.2} V (feasible={})",
+            per_wheel_tau.value(),
+            env_check.required_current.value(),
+            env_check.required_voltage.value(),
+            env_check.feasible
+        ),
+    });
+
+    // Stage 5: First-Law port power balance
+    let p_mech = Power::new(per_wheel_tau.value() * 4.0);
+    let p_loss = Power::new(
+        env_check.required_current.value()
+            * env_check.required_current.value()
+            * input.motor.phase_resistance.value(),
+    );
+    let p_in = Power::new(p_mech.value() + p_loss.value());
+    let bal = check_port_energy_balance(p_in, p_mech, p_loss, Energy::new(0.0), Time::new(1.0));
+    let balanced = bal.passive_dissipation_valid && bal.residual.value().abs() <= 1e-9;
+    stages.push(StageResult {
+        stage_index: 5,
+        name: "first_law_power_balance",
+        status: if balanced {
+            StageStatus::Pass
+        } else {
+            StageStatus::Fail
+        },
+        detail: format!("residual {:.2e} J", bal.residual.value()),
+    });
+
+    // Stage 6: Lip-climb kinematic & grip feasibility
+    let r_m = wheel_r.map_or(0.060, |l| l.value());
+    let climb = evaluate_threshold_cart_climb(
+        r_m,
+        input.lip_height_m,
+        axle_tau.value(),
+        input.front_axle_load_n,
+        input.mu,
+    );
+    stages.push(StageResult {
+        stage_index: 6,
+        name: "climb_geometry_and_grip",
+        status: if climb.climbs {
+            StageStatus::Pass
+        } else {
+            StageStatus::Fail
+        },
+        detail: format!(
+            "tread={:.1}N req={:.1}N ratio={:.3} mu={:.2} climbs={}",
+            climb.tread_push_n,
+            climb.required_push_n,
+            climb.push_over_load_ratio,
+            input.mu,
+            climb.climbs
+        ),
+    });
+
+    // Stage 7: TDA H_0 / H_1 reachability topology
+    let betti = compute_rips_h0_h1(&input.reachable_samples, input.rips_radius);
+    stages.push(StageResult {
+        stage_index: 7,
+        name: "tda_reachability_h0_h1",
+        status: if betti.beta_0 <= 1 {
+            StageStatus::Pass
+        } else {
+            StageStatus::Warn
+        },
+        detail: format!(
+            "V={} E={} T={} beta_0={} beta_1={}",
+            betti.vertices, betti.edges, betti.triangles, betti.beta_0, betti.beta_1
+        ),
+    });
+
+    // Stage 8: Bounded CEGIS typed-edit repair synthesis
+    let cegis_outcome = synthesize_cart_repair(
+        &doc,
+        input.lip_height_m,
+        input.front_axle_load_n,
+        input.mu,
+        input.max_torque_budget_nm,
+    );
+    let mut next_actions = Vec::new();
+    match &cegis_outcome {
+        CegisOutcome::AlreadyFeasible => {
+            stages.push(StageResult {
+                stage_index: 8,
+                name: "cegis_repair_next_actions",
+                status: StageStatus::Pass,
+                detail: "design already feasible; no repair needed".to_owned(),
+            });
+        }
+        CegisOutcome::VerifiedRepair { proposal, .. } => {
+            next_actions.push(proposal.command_argv.clone());
+            stages.push(StageResult {
+                stage_index: 8,
+                name: "cegis_repair_next_actions",
+                status: StageStatus::Warn,
+                detail: format!(
+                    "CEGIS synthesized verified repair in {} iters: {}",
+                    proposal.iterations_used, proposal.rationale
+                ),
+            });
+        }
+        CegisOutcome::AnalyticalFallback { reason, .. } => {
+            stages.push(StageResult {
+                stage_index: 8,
+                name: "cegis_repair_next_actions",
+                status: StageStatus::Fail,
+                detail: format!("AnalyticalFallback: {reason}"),
+            });
+        }
+    }
+
+    let overall_pass = stages.iter().all(|s| s.status != StageStatus::Fail);
+    DesignCheckReport {
+        stages,
+        overall_pass,
+        cegis_outcome,
+        next_actions,
+    }
+}

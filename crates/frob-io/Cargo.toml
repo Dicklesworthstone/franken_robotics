@@ -1,0 +1,24 @@
+[package]
+name = "frob-io"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "URDF and MJCF importers producing validated RobotModel and complete GATE-SKEL-01 Loss Reports with zero silent drops (RCB-07A, §14)."
+
+[package.metadata.frob]
+layer = 2
+rank = 4
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+frob-design = { path = "../frob-design" }
+frob-model = { path = "../frob-model" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

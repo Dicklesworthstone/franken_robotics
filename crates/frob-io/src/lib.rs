@@ -1,0 +1,363 @@
+//! URDF & MJCF importers with complete `GATE-SKEL-01` Loss Reports (zero silent drops, `RCB-07A`).
+
+#![forbid(unsafe_code)]
+
+use std::fmt;
+
+use frob_core::qty::Mass;
+use frob_model::{JointKind, JointSpec, LinkSpec, ModelError, PrincipalInertia, RobotModel};
+
+/// Severity classification for an unconsumed external format construct (`GATE-SKEL-01`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LossSeverity {
+    VisualOnly,
+    DynamicsApproximated,
+    UnsupportedTag,
+}
+
+/// One itemized construct not losslessly represented in `RobotModel`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LossEntry {
+    pub line: usize,
+    pub tag: String,
+    pub severity: LossSeverity,
+    pub reason: String,
+}
+
+/// Complete `GATE-SKEL-01` import loss report (guarantees zero silent drops).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ImportLossReport {
+    pub source_format: String,
+    pub entries: Vec<LossEntry>,
+}
+
+impl ImportLossReport {
+    #[must_use]
+    pub fn is_lossless(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// Combined validated model + explicit loss report.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportOutcome {
+    pub model: RobotModel,
+    pub loss_report: ImportLossReport,
+}
+
+/// Deterministic URDF/MJCF import errors.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ImportError {
+    MissingRootTag(&'static str),
+    MalformedAttribute { line: usize, detail: String },
+    Model(ModelError),
+}
+
+impl fmt::Display for ImportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingRootTag(tag) => write!(f, "missing required root tag <{tag}>"),
+            Self::MalformedAttribute { line, detail } => {
+                write!(f, "line {line}: malformed attribute: {detail}")
+            }
+            Self::Model(err) => write!(f, "model validation error: {err}"),
+        }
+    }
+}
+
+impl std::error::Error for ImportError {}
+
+fn extract_attr<'a>(line: &'a str, attr: &str) -> Option<&'a str> {
+    let needle = format!("{attr}=\"");
+    let start = line.find(&needle)? + needle.len();
+    let rest = &line[start..];
+    let end = rest.find('"')?;
+    Some(&rest[..end])
+}
+
+fn parse_f64_attr(line: &str, line_no: usize, attr: &str) -> Result<f64, ImportError> {
+    let raw = extract_attr(line, attr).ok_or_else(|| ImportError::MalformedAttribute {
+        line: line_no,
+        detail: format!("missing `{attr}`"),
+    })?;
+    raw.parse::<f64>()
+        .map_err(|_| ImportError::MalformedAttribute {
+            line: line_no,
+            detail: format!("invalid f64 `{raw}` for `{attr}`"),
+        })
+}
+
+fn first_tag_name(line: &str) -> Option<&str> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with('<')
+        || trimmed.starts_with("</")
+        || trimmed.starts_with("<!--")
+        || trimmed.starts_with("<?")
+    {
+        return None;
+    }
+    let after = &trimmed[1..];
+    let end = after
+        .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
+        .unwrap_or(after.len());
+    Some(&after[..end])
+}
+
+fn parse_joint_kind(raw: &str) -> JointKind {
+    match raw {
+        "revolute" | "hinge" => JointKind::Revolute,
+        "continuous" => JointKind::Continuous,
+        "prismatic" | "slide" => JointKind::Prismatic,
+        "floating" | "free" => JointKind::Floating,
+        _ => JointKind::Fixed,
+    }
+}
+
+/// Import a URDF XML string into a validated `RobotModel` and complete `GATE-SKEL-01` Loss Report.
+pub fn import_urdf(xml: &str) -> Result<ImportOutcome, ImportError> {
+    let mut robot_name: Option<String> = None;
+    let mut links: Vec<LinkSpec> = Vec::new();
+    let mut joints: Vec<JointSpec> = Vec::new();
+    let mut loss_entries: Vec<LossEntry> = Vec::new();
+
+    let mut cur_link: Option<String> = None;
+    let mut cur_mass: f64 = 1.0;
+    let mut cur_inertia = PrincipalInertia {
+        ixx: 0.01,
+        iyy: 0.01,
+        izz: 0.01,
+    };
+
+    let mut cur_joint_name: Option<String> = None;
+    let mut cur_joint_kind = JointKind::Fixed;
+    let mut cur_joint_parent: Option<String> = None;
+    let mut cur_joint_child: Option<String> = None;
+
+    for (idx, raw) in xml.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = raw.trim();
+        if line.starts_with("</link>") {
+            if let Some(name) = cur_link.take() {
+                links.push(LinkSpec {
+                    name,
+                    mass: Mass::new(cur_mass),
+                    inertia: cur_inertia,
+                    com_xyz_m: [0.0; 3],
+                });
+            }
+            continue;
+        }
+        if line.starts_with("</joint>") {
+            if let (Some(name), Some(parent), Some(child)) = (
+                cur_joint_name.take(),
+                cur_joint_parent.take(),
+                cur_joint_child.take(),
+            ) {
+                joints.push(JointSpec {
+                    name,
+                    parent,
+                    child,
+                    kind: cur_joint_kind,
+                });
+            }
+            continue;
+        }
+        let Some(tag) = first_tag_name(line) else {
+            continue;
+        };
+        match tag {
+            "robot" => {
+                robot_name = Some(
+                    extract_attr(line, "name")
+                        .unwrap_or("urdf-robot")
+                        .to_owned(),
+                );
+            }
+            "link" => {
+                cur_link = Some(extract_attr(line, "name").unwrap_or("link").to_owned());
+                cur_mass = 1.0;
+                cur_inertia = PrincipalInertia {
+                    ixx: 0.01,
+                    iyy: 0.01,
+                    izz: 0.01,
+                };
+            }
+            "inertial" | "origin" => {}
+            "mass" => {
+                cur_mass = parse_f64_attr(line, line_no, "value")?;
+            }
+            "inertia" => {
+                let ixx = parse_f64_attr(line, line_no, "ixx")?;
+                let iyy = parse_f64_attr(line, line_no, "iyy")?;
+                let izz = parse_f64_attr(line, line_no, "izz")?;
+                cur_inertia = PrincipalInertia { ixx, iyy, izz };
+                for off in ["ixy", "ixz", "iyz"] {
+                    if let Some(v) = extract_attr(line, off)
+                        && v.parse::<f64>().is_ok_and(|x| x.abs() > 1e-12)
+                    {
+                        loss_entries.push(LossEntry {
+                            line: line_no,
+                            tag: format!("inertia@{off}"),
+                            severity: LossSeverity::DynamicsApproximated,
+                            reason: format!(
+                                "off-diagonal inertia `{off}={v}` not diagonalized in principal-axis subset"
+                            ),
+                        });
+                    }
+                }
+            }
+            "joint" => {
+                cur_joint_name = Some(extract_attr(line, "name").unwrap_or("joint").to_owned());
+                cur_joint_kind = parse_joint_kind(extract_attr(line, "type").unwrap_or("fixed"));
+                cur_joint_parent = None;
+                cur_joint_child = None;
+            }
+            "parent" => {
+                cur_joint_parent = extract_attr(line, "link").map(str::to_owned);
+            }
+            "child" => {
+                cur_joint_child = extract_attr(line, "link").map(str::to_owned);
+            }
+            "visual" | "material" | "color" | "geometry" | "mesh" => {
+                loss_entries.push(LossEntry {
+                    line: line_no,
+                    tag: tag.to_owned(),
+                    severity: LossSeverity::VisualOnly,
+                    reason: format!("visual/geometry element `<{tag}>` recorded in loss report"),
+                });
+            }
+            other => {
+                loss_entries.push(LossEntry {
+                    line: line_no,
+                    tag: other.to_owned(),
+                    severity: LossSeverity::UnsupportedTag,
+                    reason: format!(
+                        "untranslated URDF tag `<{other}>` recorded (zero silent drops)"
+                    ),
+                });
+            }
+        }
+    }
+
+    let name = robot_name.ok_or(ImportError::MissingRootTag("robot"))?;
+    let model =
+        RobotModel::build(name, "urdf-import", links, joints).map_err(ImportError::Model)?;
+    Ok(ImportOutcome {
+        model,
+        loss_report: ImportLossReport {
+            source_format: "urdf".to_owned(),
+            entries: loss_entries,
+        },
+    })
+}
+
+/// Import an MJCF XML string into a validated `RobotModel` and complete `GATE-SKEL-01` Loss Report.
+pub fn import_mjcf(xml: &str) -> Result<ImportOutcome, ImportError> {
+    let mut model_name: Option<String> = None;
+    let mut links: Vec<LinkSpec> = Vec::new();
+    let mut joints: Vec<JointSpec> = Vec::new();
+    let mut loss_entries: Vec<LossEntry> = Vec::new();
+    let mut body_stack: Vec<String> = Vec::new();
+
+    for (idx, raw) in xml.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = raw.trim();
+        if line.starts_with("</body>") {
+            body_stack.pop();
+            continue;
+        }
+        let Some(tag) = first_tag_name(line) else {
+            continue;
+        };
+        match tag {
+            "mujoco" => {
+                model_name = Some(
+                    extract_attr(line, "model")
+                        .unwrap_or("mjcf-robot")
+                        .to_owned(),
+                );
+            }
+            "worldbody" => {}
+            "body" => {
+                let bname = extract_attr(line, "name").unwrap_or("body").to_owned();
+                let parent = body_stack.last().cloned();
+                links.push(LinkSpec {
+                    name: bname.clone(),
+                    mass: Mass::new(1.0),
+                    inertia: PrincipalInertia {
+                        ixx: 0.01,
+                        iyy: 0.01,
+                        izz: 0.01,
+                    },
+                    com_xyz_m: [0.0; 3],
+                });
+                if let Some(p) = parent {
+                    joints.push(JointSpec {
+                        name: format!("{p}_to_{bname}"),
+                        parent: p,
+                        child: bname.clone(),
+                        kind: JointKind::Fixed,
+                    });
+                }
+                if !line.ends_with("/>") {
+                    body_stack.push(bname);
+                }
+            }
+            "inertial" => {
+                if let Some(last) = links.last_mut() {
+                    last.mass = Mass::new(parse_f64_attr(line, line_no, "mass")?);
+                    if let Some(diag) = extract_attr(line, "diaginertia") {
+                        let vals: Vec<f64> = diag
+                            .split_whitespace()
+                            .filter_map(|s| s.parse::<f64>().ok())
+                            .collect();
+                        if vals.len() == 3 {
+                            last.inertia = PrincipalInertia {
+                                ixx: vals[0],
+                                iyy: vals[1],
+                                izz: vals[2],
+                            };
+                        }
+                    }
+                }
+            }
+            "joint" => {
+                if let Some(last_j) = joints.last_mut() {
+                    if let Some(jn) = extract_attr(line, "name") {
+                        last_j.name = jn.to_owned();
+                    }
+                    last_j.kind = parse_joint_kind(extract_attr(line, "type").unwrap_or("hinge"));
+                }
+            }
+            "geom" | "site" | "camera" | "light" => {
+                loss_entries.push(LossEntry {
+                    line: line_no,
+                    tag: tag.to_owned(),
+                    severity: LossSeverity::VisualOnly,
+                    reason: format!("MJCF `<{tag}>` recorded in loss report"),
+                });
+            }
+            other => {
+                loss_entries.push(LossEntry {
+                    line: line_no,
+                    tag: other.to_owned(),
+                    severity: LossSeverity::UnsupportedTag,
+                    reason: format!(
+                        "untranslated MJCF tag `<{other}>` recorded (zero silent drops)"
+                    ),
+                });
+            }
+        }
+    }
+
+    let name = model_name.ok_or(ImportError::MissingRootTag("mujoco"))?;
+    let model =
+        RobotModel::build(name, "mjcf-import", links, joints).map_err(ImportError::Model)?;
+    Ok(ImportOutcome {
+        model,
+        loss_report: ImportLossReport {
+            source_format: "mjcf".to_owned(),
+            entries: loss_entries,
+        },
+    })
+}

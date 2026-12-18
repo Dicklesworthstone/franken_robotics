@@ -185,7 +185,7 @@ fn dro_and_sos_cbf_fail_closed_on_nan_losses_bad_basis_and_clamp_infeasibility()
         } => {
             assert!(barrier_value > 0.0);
             assert!(torque_nm.is_finite() && torque_nm.abs() <= 10.0);
-            assert!(-5.0 + (-1.0) * torque_nm + runtime.gamma * barrier_value >= -1e-12);
+            assert!(-5.0 - torque_nm + runtime.gamma * barrier_value >= -1e-12);
         }
         other => panic!("expected CbfProjected for huge u_nom without cancellation, got {other:?}"),
     }

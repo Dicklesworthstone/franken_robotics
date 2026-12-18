@@ -45,8 +45,12 @@ axle_torque = 2.4 N*m
     assert_eq!(diag.observed_dimension, Some(Dimension::Mass));
 
     // Negative control 2: lens rejects dimensional mismatch without mutating
-    let err = put_field(&doc, "wheel_radius", FieldValue::new(12.0, SiUnit::Kilogram))
-        .expect_err("lens must reject mass for wheel_radius");
+    let err = put_field(
+        &doc,
+        "wheel_radius",
+        FieldValue::new(12.0, SiUnit::Kilogram),
+    )
+    .expect_err("lens must reject mass for wheel_radius");
     assert_eq!(
         err,
         LensError::DimensionMismatch {

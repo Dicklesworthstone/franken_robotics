@@ -101,7 +101,13 @@ impl SiUnit {
     #[must_use]
     pub const fn to_si_scale(self) -> f64 {
         match self {
-            Self::Meter | Self::Kilogram | Self::Newton | Self::NewtonMeter | Self::Radian | Self::KgMeterSq | Self::One => 1.0,
+            Self::Meter
+            | Self::Kilogram
+            | Self::Newton
+            | Self::NewtonMeter
+            | Self::Radian
+            | Self::KgMeterSq
+            | Self::One => 1.0,
             Self::Millimeter | Self::Gram => 1e-3,
             Self::Centimeter => 1e-2,
             Self::Degree => std::f64::consts::PI / 180.0,
@@ -141,7 +147,11 @@ pub struct DesignDiagnostic {
 
 impl fmt::Display for DesignDiagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "line {} field `{}`: {}", self.line, self.field, self.message)
+        write!(
+            f,
+            "line {} field `{}`: {}",
+            self.line, self.field, self.message
+        )
     }
 }
 
@@ -198,9 +208,18 @@ pub fn expected_dimension_for_field(field: &str) -> Option<Dimension> {
         Some(Dimension::Force)
     } else if field.contains("angle") || field.contains("slope") {
         Some(Dimension::Angle)
-    } else if field.contains("inertia") || field.starts_with("ixx") || field.starts_with("iyy") || field.starts_with("izz") {
+    } else if field.contains("inertia")
+        || field.starts_with("ixx")
+        || field.starts_with("iyy")
+        || field.starts_with("izz")
+    {
         Some(Dimension::Inertia)
-    } else if field.contains("friction") || field.contains("mu") || field.contains("ratio") || field.contains("dof") || field.contains("legs") {
+    } else if field.contains("friction")
+        || field.contains("mu")
+        || field.contains("ratio")
+        || field.contains("dof")
+        || field.contains("legs")
+    {
         Some(Dimension::Dimensionless)
     } else {
         None

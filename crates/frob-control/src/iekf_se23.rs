@@ -1,5 +1,7 @@
 //! Right-Invariant Extended Kalman Filter on $SE_2(3)$ with $\chi^2$ NIS foot-slip rejection (`RCB-07C`, Lever M6).
 
+pub mod contact;
+
 /// Rigid-body extended pose state `(R, v, p) in SE_2(3)`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Se23State {

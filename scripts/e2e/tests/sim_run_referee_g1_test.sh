@@ -355,6 +355,76 @@ snap_mut = scratch / "snap_mut.json"
 snap_mut.write_text(json.dumps(run_v("snapshot", str(mut_db)), sort_keys=True), encoding="utf-8")
 diff = run_v("diff-snapshots", str(snap1), str(snap_mut))
 assert diff["unchanged"] is False and diff["diffs"], diff
+
+# 3j. Same-length inline artifact bytes mutation negative control (TealCastle reproducer).
+#     Mutating an unchunked artifacts row from {"dev":false} to {"dev":true } with identical
+#     length, hash key, kind, chunk_count, meta, and created_at MUST change snapshot digest.
+inline_a = scratch / "inline_a.db"
+inline_b = scratch / "inline_b.db"
+inline_key = b"\x01" * 32
+for p_db, body in ((inline_a, b'{"dev":false}'), (inline_b, b'{"dev":true }')):
+    db = create_db(p_db)
+    db.execute(
+        "INSERT INTO artifacts(hash, kind, bytes, len, chunk_count, meta, created_at) VALUES (?, 'frob.row', ?, ?, 0, NULL, 1)",
+        (inline_key, body, len(body)),
+    )
+    db.commit()
+    db.close()
+snap_ia = scratch / "snap_inline_a.json"
+snap_ib = scratch / "snap_inline_b.json"
+snap_ia.write_text(json.dumps(run_v("snapshot", str(inline_a)), sort_keys=True), encoding="utf-8")
+snap_ib.write_text(json.dumps(run_v("snapshot", str(inline_b)), sort_keys=True), encoding="utf-8")
+diff_inline = run_v("diff-snapshots", str(snap_ia), str(snap_ib))
+assert diff_inline["unchanged"] is False, f"same-length inline bytes edit MUST fail unchanged: {diff_inline}"
+assert diff_inline["before_digest"] != diff_inline["after_digest"], diff_inline
+assert any(inline_key.hex() in d for d in diff_inline["diffs"]), diff_inline
+
+# Also verify in-place same-length inline edit on good_db ("dev":false -> "dev":true ) is caught
+# even when requirements/scenarios/constraints/$commit_seq are completely untouched.
+inline_good_mut = scratch / "good_inline_mut.db"
+shutil.copy2(good_db, inline_good_mut)
+db = sqlite3.connect(inline_good_mut)
+art_rows = db.execute("SELECT hash, bytes FROM artifacts WHERE bytes IS NOT NULL ORDER BY hash").fetchall()
+mutated_hash = None
+for ah, ab in art_rows:
+    raw_b = bytes(ab)
+    if b'"dev":false' in raw_b:
+        patched = raw_b.replace(b'"dev":false', b'"dev":true ', 1)
+        assert len(patched) == len(raw_b)
+        db.execute("UPDATE artifacts SET bytes = ? WHERE hash = ?", (patched, ah))
+        mutated_hash = bytes(ah).hex()
+        break
+assert mutated_hash is not None, "expected at least one inline artifact with \"dev\":false"
+db.commit()
+db.close()
+snap_good_mut = scratch / "snap_good_inline_mut.json"
+snap_good_mut.write_text(json.dumps(run_v("snapshot", str(inline_good_mut)), sort_keys=True), encoding="utf-8")
+diff_good_inline = run_v("diff-snapshots", str(snap1), str(snap_good_mut))
+assert diff_good_inline["unchanged"] is False, diff_good_inline
+assert any(mutated_hash in d for d in diff_good_inline["diffs"]), diff_good_inline
+
+# 3k. Chunked artifact (bytes=NULL, chunk_count=1) snapshots cleanly and catches chunk edits.
+chunk_a = scratch / "chunk_a.db"
+chunk_b = scratch / "chunk_b.db"
+chunk_key = b"\x02" * 32
+for p_db, cbody in ((chunk_a, b'{"dev":false}'), (chunk_b, b'{"dev":true }')):
+    db = create_db(p_db)
+    db.execute(
+        "INSERT INTO artifacts(hash, kind, bytes, len, chunk_count, meta, created_at) VALUES (?, 'frob.row', NULL, ?, 1, NULL, 1)",
+        (chunk_key, len(cbody)),
+    )
+    db.execute(
+        "INSERT INTO artifact_chunks(hash, seq, bytes) VALUES (?, 0, ?)",
+        (chunk_key, cbody),
+    )
+    db.commit()
+    db.close()
+snap_ca = scratch / "snap_chunk_a.json"
+snap_cb = scratch / "snap_chunk_b.json"
+snap_ca.write_text(json.dumps(run_v("snapshot", str(chunk_a)), sort_keys=True), encoding="utf-8")
+snap_cb.write_text(json.dumps(run_v("snapshot", str(chunk_b)), sort_keys=True), encoding="utf-8")
+diff_chunk = run_v("diff-snapshots", str(snap_ca), str(snap_cb))
+assert diff_chunk["unchanged"] is False and any("artifact_chunks" in d for d in diff_chunk["diffs"]), diff_chunk
 print("PY_UNIT_CHECKS_OK")
 PY
 pass "isolated_verifier_and_negative_controls"
@@ -373,7 +443,7 @@ import pathlib
 import sqlite3
 import sys
 
-mode = sys.argv[1]  # clean | dev | default | conformance | bad-req-key | poison-refusal
+mode = sys.argv[1]  # clean | dev | default | conformance | bad-req-key | poison-refusal | poison-inline
 args = sys.argv[2:]
 store_path = pathlib.Path(os.environ["FROB_STORE"])
 verifier_path = os.environ["SYN_VERIFIER_PATH"]
@@ -407,7 +477,7 @@ seconds = opts.get("--seconds", "2")
 cli_key = opts.get("--key", "")
 perturbed = "--perturb-ulp" in opts
 
-is_dev = mode in ("dev", "poison-refusal")
+is_dev = mode in ("dev", "poison-refusal", "poison-inline")
 stack = {"dev": is_dev, "lock": exp_lock, "receipt": exp_receipt}
 ev_base = {"seed": 0, "stack_receipt": exp_receipt}
 if is_dev:
@@ -528,6 +598,16 @@ if stored_meta is not None:
         if mode == "poison-refusal":
             bump_seq(db)
             db.commit()
+        elif mode == "poison-inline":
+            for ah, ab in db.execute(
+                "SELECT hash, bytes FROM artifacts WHERE bytes IS NOT NULL ORDER BY hash"
+            ).fetchall():
+                raw_b = bytes(ab)
+                if b'"dev":false' in raw_b:
+                    patched = raw_b.replace(b'"dev":false', b'"dev":true ', 1)
+                    db.execute("UPDATE artifacts SET bytes = ? WHERE hash = ?", (patched, ah))
+                    db.commit()
+                    break
         db.close()
         refusal(
             "FROB-REF-890",
@@ -657,6 +737,7 @@ make_baked_wrapper frob_default default
 make_baked_wrapper frob_conformance conformance
 make_baked_wrapper frob_bad_rk bad-req-key
 make_baked_wrapper frob_poison poison-refusal
+make_baked_wrapper frob_poison_inline poison-inline
 
 # 4a. Full happy-path synthetic harness execution across all steps (including Order A, Order B, default, perturb).
 LOG_OK="${SCRATCH}/logs_ok"
@@ -783,6 +864,32 @@ then
   pass "e2e_refusal_store_mutation_fails_closed"
 else
   fail "e2e_refusal_store_mutation_fails_closed" "rc=${poison_rc} ndjson=${NDJSON_POISON:-none} err=$(tail -n 15 "${SCRATCH}/poison.err")"
+fi
+
+# 4d. End-to-end negative control: refusal mutating ONLY inline artifact bytes (same length,
+#     no commit_seq or index row change) MUST fail oa_c2d_refusal_store_unchanged.
+LOG_POISON_INLINE="${SCRATCH}/logs_poison_inline"
+mkdir -p "${LOG_POISON_INLINE}"
+set +e
+FROB_BIN="${SYN_BIN_DIR}/frob_clean" \
+FROB_DEV_BIN="${SYN_BIN_DIR}/frob_poison_inline" \
+E2E_LOGS_ROOT="${LOG_POISON_INLINE}" \
+  bash "${TARGET_SCRIPT}" >"${SCRATCH}/poison_inline.out" 2>"${SCRATCH}/poison_inline.err"
+poison_inline_rc=$?
+set -e
+NDJSON_POISON_INLINE="$(find "${LOG_POISON_INLINE}" -name '*.ndjson' | head -n 1)"
+if [ "${poison_inline_rc}" -ne 0 ] && [ -n "${NDJSON_POISON_INLINE}" ] && \
+   python3 - "${NDJSON_POISON_INLINE}" <<'PY'
+import json, pathlib, sys
+events = [json.loads(l) for l in pathlib.Path(sys.argv[1]).read_text().splitlines() if l.strip()]
+by_name = {e.get("name"): e.get("status") for e in events if e.get("event") == "assert"}
+assert by_name.get("ledger_rows_expected_keys") == "pass", f"expected main ledger pass: {by_name}"
+assert by_name.get("oa_c2d_refusal_store_unchanged") == "fail", f"expected oa_c2d_refusal_store_unchanged fail: {by_name}"
+PY
+then
+  pass "e2e_refusal_inline_artifact_mutation_fails_closed"
+else
+  fail "e2e_refusal_inline_artifact_mutation_fails_closed" "rc=${poison_inline_rc} ndjson=${NDJSON_POISON_INLINE:-none} err=$(tail -n 15 "${SCRATCH}/poison_inline.err")"
 fi
 
 printf '\nsim_run_referee_g1_test: %d passed, %d failed\n' "${PASS}" "${FAIL}"

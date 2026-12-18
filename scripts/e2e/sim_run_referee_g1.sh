@@ -205,6 +205,13 @@ def cmd_request_key(args):
     print(m0_request_key(principal, cli_key))
 
 
+def _snap_cell(val):
+    if isinstance(val, (bytes, bytearray, memoryview)):
+        raw = bytes(val)
+        return {"blake3": blake3_hex(raw), "len": len(raw)}
+    return val
+
+
 def cmd_snapshot(args):
     (db_path,) = args
     with open_ro(db_path) as db:
@@ -220,16 +227,68 @@ def cmd_snapshot(args):
                 counts[tbl] = 0
         artifacts = []
         if table_exists(db, "artifacts"):
-            for h, kind, length, chunk_count in db.execute(
-                "select hash, kind, len, chunk_count from artifacts order by hash"
+            art_cols = [c[1] for c in db.execute("PRAGMA table_info(artifacts)").fetchall()]
+            has_bytes = "bytes" in art_cols
+            has_meta = "meta" in art_cols
+            has_created = "created_at" in art_cols
+            sel = ["hash", "kind", "len", "chunk_count"]
+            if has_bytes:
+                sel.append("bytes")
+            if has_meta:
+                sel.append("meta")
+            if has_created:
+                sel.append("created_at")
+            for rec in db.execute(
+                f"select {', '.join(sel)} from artifacts order by hash"
             ).fetchall():
-                artifacts.append([bytes(h).hex(), kind, int(length), int(chunk_count)])
+                h, kind, length, chunk_count = rec[:4]
+                idx = 4
+                inline_hash = None
+                inline_len = None
+                if has_bytes:
+                    raw = rec[idx]
+                    idx += 1
+                    if raw is not None:
+                        raw_b = bytes(raw)
+                        inline_hash = blake3_hex(raw_b)
+                        inline_len = len(raw_b)
+                meta_val = None
+                if has_meta:
+                    meta_val = rec[idx]
+                    idx += 1
+                created_val = None
+                if has_created:
+                    created_val = rec[idx]
+                artifacts.append([
+                    bytes(h).hex(),
+                    kind,
+                    int(length),
+                    int(chunk_count),
+                    inline_hash,
+                    inline_len,
+                    meta_val,
+                    created_val,
+                ])
         chunks = []
         if table_exists(db, "artifact_chunks"):
             for h, seq, data in db.execute(
                 "select hash, seq, bytes from artifact_chunks order by hash, seq"
             ).fetchall():
                 chunks.append([bytes(h).hex(), int(seq), blake3_hex(bytes(data)), len(data)])
+        known_tables = set(_EXT_TABLES) | {"artifacts", "artifact_chunks"}
+        other_tables = {}
+        for (tbl_name,) in db.execute(
+            "select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name"
+        ).fetchall():
+            if tbl_name in known_tables:
+                continue
+            qname = '"' + tbl_name.replace('"', '""') + '"'
+            trows = [
+                [_snap_cell(cell) for cell in rec]
+                for rec in db.execute(f"select * from {qname}").fetchall()
+            ]
+            trows.sort(key=lambda r: json.dumps(r, sort_keys=True, separators=(",", ":")))
+            other_tables[tbl_name] = trows
         commit_seq = None
         if table_exists(db, "requirements"):
             seq_row = db.execute(
@@ -242,6 +301,7 @@ def cmd_snapshot(args):
         "artifact_chunks": chunks,
         "commit_seq": commit_seq,
         "counts": counts,
+        "other_tables": other_tables,
         "rows": rows,
     }
     canon = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -266,12 +326,24 @@ def cmd_diff_snapshots(args):
             removed = sorted(set(b_map) - set(a_map))
             changed = sorted(k for k in (set(a_map) & set(b_map)) if a_map[k] != b_map[k])
             diffs.append(f"{tbl}: added={added} removed={removed} changed={changed}")
-    if before.get("artifacts") != after.get("artifacts"):
-        diffs.append(
-            f"artifacts changed: {len(before.get('artifacts', []))} -> {len(after.get('artifacts', []))}"
-        )
+    b_arts = before.get("artifacts", [])
+    a_arts = after.get("artifacts", [])
+    if b_arts != a_arts:
+        b_amap = {r[0]: r[1:] for r in b_arts}
+        a_amap = {r[0]: r[1:] for r in a_arts}
+        a_added = sorted(set(a_amap) - set(b_amap))
+        a_removed = sorted(set(b_amap) - set(a_amap))
+        a_changed = sorted(k for k in (set(a_amap) & set(b_amap)) if a_amap[k] != b_amap[k])
+        diffs.append(f"artifacts: added={a_added} removed={a_removed} changed={a_changed}")
     if before.get("artifact_chunks") != after.get("artifact_chunks"):
         diffs.append("artifact_chunks changed")
+    b_other = before.get("other_tables", {})
+    a_other = after.get("other_tables", {})
+    if b_other != a_other:
+        changed_other = sorted(
+            t for t in (set(b_other) | set(a_other)) if b_other.get(t) != a_other.get(t)
+        )
+        diffs.append(f"other_tables changed: {changed_other}")
     unchanged = (before.get("digest") == after.get("digest")) and not diffs
     print(json.dumps({
         "unchanged": unchanged,

@@ -11,6 +11,8 @@
 #   3. optional_feature_off_resolves_on_conflicts: optional `=1.0.0` behind `serde` feature
 #      conflicts when enabled and resolves to 1.0.1 when disabled
 #   4. deterministic_record_and_blake3: two runs at the same --date produce byte-identical JSON & hash
+#   5. locked_metadata: recorded invocations use the fresh, offline scratch lock
+#   6. missing_offline_version: unavailable package data cannot prove a conflict
 
 set -euo pipefail
 
@@ -23,6 +25,25 @@ BASE="${BIG_SCRATCH:-${TMPDIR:-/tmp}}/frob-pin-probe-test-${STAMP}-$$"
 REG="${BASE}/local-reg"
 OUT_DIR="${BASE}/out"
 mkdir -p "${REG}" "${OUT_DIR}"
+
+# Observe the actual subprocess arguments without substituting a Cargo binary.
+export BIG_SCRATCH="${BASE}"
+export PYTHONPATH="${BASE}${PYTHONPATH:+:${PYTHONPATH}}"
+cat > "${BASE}/sitecustomize.py" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+def record(event, args):
+    if event == "subprocess.Popen" and args[0] == "cargo":
+        _, argv, cwd, _ = args
+        lock = Path(cwd) / "Cargo.lock"
+        with (Path(os.environ["BIG_SCRATCH"]) / "commands.jsonl").open("a") as log:
+            print(json.dumps([argv, str(lock), lock.read_text() if lock.is_file() else None]), file=log)
+
+sys.addaudithook(record)
+PY
 
 write_reg_crate() {
   local name="$1" ver="$2"
@@ -175,6 +196,42 @@ else
   printf 'FAIL  deterministic_record_and_blake3 (%s vs %s)\n' "${H1}" "${H4}" >&2
   FAIL=$((FAIL + 1))
 fi
+
+python3 - "${BASE}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+base = Path(sys.argv[1]).resolve()
+metadata = []
+for line in (base / "commands.jsonl").read_text().splitlines():
+    argv, lock, before = json.loads(line)
+    assert Path(lock).resolve().is_relative_to(base), lock
+    assert "--offline" in argv, argv
+    if argv[1] == "metadata":
+        assert "--locked" in argv and before, argv
+        assert Path(lock).read_text() == before, lock
+        metadata.append(Path(lock).parent.name)
+assert metadata == ["probe_relaxed_ok", "probe_opt_serde_off"], metadata
+assert not list(base.glob("crate_*/Cargo.lock"))
+PY
+printf 'PASS  locked_metadata\n'
+PASS=$((PASS + 1))
+
+write_local_crate "crate_missing" "crate-missing" '[dependencies]
+synth_json = "=1.0.2"'
+OUT6="${BASE}/t6.json"
+rc=0
+bash "${PROBE}" \
+  --package synth_json --repo-root "${REPO_ROOT}" --cargo-config "${CARGO_CFG}" \
+  --skip-watched --no-write --json \
+  --probe-pair "unavailable|${BASE}/crate_missing|${BASE}/crate_a_relaxed" > "${OUT6}" || rc=$?
+if [ "$rc" -ne 1 ]; then
+  printf 'FAIL  missing_offline_version expected exit 1, got %s\n' "$rc" >&2
+  exit 1
+fi
+assert_py "missing_offline_version" "${OUT6}" \
+  'doc["record"]["probes"][0]["outcome"] == "error" and "1.0.2" in doc["record"]["probes"][0]["resolver_error"]'
 
 printf 'pin_conflict_probe_test: %d passed, %d failed\n' "${PASS}" "${FAIL}"
 [ "${FAIL}" -eq 0 ]

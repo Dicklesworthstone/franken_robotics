@@ -3,8 +3,8 @@
 #
 # Admission test of the suite's serde_json exact-pin fact:
 #   1. Builds scratch manifests outside every workspace under ${BIG_SCRATCH:-${TMPDIR:-/tmp}}
-#      and runs `cargo metadata --format-version 1 --offline` (never writes into any sibling
-#      repository and never touches the network or registry index).
+#      and resolves a fresh lock offline for each synthetic workspace. Only a successful
+#      resolution proceeds to `cargo metadata --locked --offline`.
 #   2. In default live-suite mode, probes:
 #        - `frankensim_with_ftx_drape`: FrankenSim (reaching FrankenSciPy) + ftx-drape
 #        - `frankensim_with_f3d_serde_on`: FrankenSim (reaching FrankenSciPy) + f3d-core (serde ON)
@@ -143,8 +143,7 @@ else
 fi
 UTC_STAMP="$(printf '%s' "${UTC_ISO}" | tr -cd '0-9TZ')"
 
-SCRATCH_BASE="${BIG_SCRATCH:-${TMPDIR:-/tmp}}/frob-pin-conflict-probe-${UTC_STAMP}-$$"
-mkdir -p "${SCRATCH_BASE}"
+SCRATCH_BASE="${BIG_SCRATCH:-${TMPDIR:-/tmp}}/frob-admission"
 
 python3 - "${PACKAGE}" "${REPO_ROOT}" "${SIBLINGS_ROOT}" "${OUT_DIR}" "${UTC_ISO}" "${UTC_STAMP}" \
   "${SCRATCH_BASE}" "${CARGO_CONFIG}" "${NO_WRITE}" "${JSON_STDOUT}" "${SKIP_WATCHED}" "${PROBE_SPECS}" <<'PY'
@@ -155,6 +154,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -176,7 +176,13 @@ from pathlib import Path
 repo_root = Path(repo_root_s)
 siblings_root = Path(siblings_root_s)
 out_dir = Path(out_dir_s)
-scratch_base = Path(scratch_base_s)
+scratch_parent = Path(scratch_base_s).resolve()
+if scratch_parent.is_relative_to(repo_root) or any(
+    (p / ".git").exists() for p in (scratch_parent, *scratch_parent.parents)
+):
+    raise SystemExit("pin_conflict_probe: scratch must be outside project checkouts")
+scratch_parent.mkdir(parents=True, exist_ok=True)
+scratch_base = Path(tempfile.mkdtemp(prefix="pins-", dir=scratch_parent))
 cargo_config = Path(cargo_config_s) if cargo_config_s else None
 no_write = no_write_s == "1"
 json_stdout = json_stdout_s == "1"
@@ -440,8 +446,10 @@ def extract_conflict_requirements(stderr: str, pkg: str, dep_paths):
 
 
 def run_probe(label: str, deps):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", label):
+        raise SystemExit(f"invalid probe label: {label!r}")
     probe_dir = scratch_base / f"probe_{label}"
-    (probe_dir / "src").mkdir(parents=True, exist_ok=True)
+    (probe_dir / "src").mkdir(parents=True)
     if cargo_config is not None:
         cfg_dir = probe_dir / ".cargo"
         cfg_dir.mkdir(parents=True, exist_ok=True)
@@ -490,22 +498,19 @@ def run_probe(label: str, deps):
     # Never invoke /cargo by absolute path (AGENTS.md Rule 1).
     env = os.environ.copy()
     env["CARGO_NET_OFFLINE"] = "true"
-    proc = subprocess.run(
-        [
-            "cargo",
-            "metadata",
-            "--format-version",
-            "1",
-            "--offline",
-            "--manifest-path",
-            str(manifest_path),
-        ],
-        cwd=str(probe_dir),
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    # The generated workspace has no lock to read. Resolve it once, keeping
+    # any exact-pin conflict as resolver evidence. Never retry unlocked.
+    for args in (["generate-lockfile"], ["metadata", "--locked", "--format-version", "1"]):
+        proc = subprocess.run(
+            ["cargo", *args, "--offline", "--manifest-path", str(manifest_path)],
+            cwd=str(probe_dir),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            break
 
     if proc.returncode == 0:
         meta = json.loads(proc.stdout)
@@ -537,17 +542,13 @@ def run_probe(label: str, deps):
         }
 
     stderr = proc.stderr.strip()
+    # An incomplete offline registry also produces "failed to select a
+    # version". Require Cargo to identify the conflicting package and
+    # the competing selection. A locked read failure is always an error.
     is_conflict = (
-        package in stderr
-        and any(
-            tok in stderr.lower()
-            for tok in [
-                "failed to select a version",
-                "conflict",
-                "no matching package",
-                "required by",
-            ]
-        )
+        proc.args[1] == "generate-lockfile"
+        and f"failed to select a version for `{package}`" in stderr
+        and "conflict with previously selected" in stderr
     )
     reqs = extract_conflict_requirements(stderr, package, dep_meta)
     compact_err = normalize_paths_in_text(

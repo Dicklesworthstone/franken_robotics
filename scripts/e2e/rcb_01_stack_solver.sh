@@ -45,11 +45,18 @@ cat > "${E2E_WORK_DIR}/verify_pin_cores.py" <<'PY'
 import json
 import sys
 
-plan = json.load(open(sys.argv[1]))
+with open(sys.argv[1], encoding="utf-8") as stream:
+    plan = json.load(stream)
 assert plan["sibling_count"] == 18, f"expected 18 siblings, got {plan['sibling_count']}"
 kinds = {c["kind"] for c in plan["h1_obstruction_cores"]}
-# Broken FD-FSIM 08e9195c pin MUST be caught by static AST check and/or toolchain mismatch.
-assert "ast-mod-missing" in kinds or "toolchain-mismatch" in kinds, f"expected pin obstruction cores, got {kinds}"
+assert not plan["coherent"] and plan["h0_candidate_tuple"] is None
+assert "ast-mod-missing" in kinds, f"expected pin obstruction cores, got {kinds}"
+sim = next(s for s in plan["siblings"] if s["id"] == "FD-FSIM")
+if sim["pin_rev"].startswith("08e9195c"):
+    for module in ("fs-scenario/src/kitchen.rs", "fs-mbd-material/src/lowering_services.rs"):
+        assert any(module in error for error in sim["pin_module_findings"]), module
+    assert not any("broadband.rs" in error for error in sim["pin_module_findings"])
+assert all(plan[key] is None for key in ("cold_s", "warm_s", "peak_rss_mib", "crate_count"))
 assert len(plan["upstream_patch_prescriptions"]) >= 1
 print(json.dumps({"ok": True, "core_count": len(plan["h1_obstruction_cores"]), "kinds": sorted(kinds)}))
 PY
@@ -64,6 +71,17 @@ e2e_cmd --name "live_solve_topo_bisect" -- \
   python3 "${E2E_REPO_ROOT}/scripts/admission/fsim_candidate.py" --solve-stack --pin-only --force-topo-bisect --json
 e2e_assert_eq "topo_bisect_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "topo_bisect_mode" "/solver_mode" "topo-bisect"
+e2e_assert_json "topo_bisect_lock_unchanged" "/protected_lock_sha256_unchanged" "true"
+e2e_cmd --name "compare_solver_results" -- python3 -c '
+import json, sys
+plans = []
+for path in sys.argv[1:]:
+    with open(path, encoding="utf-8") as stream:
+        plans.append(json.load(stream))
+for key in ("coherent", "h0_candidate_tuple", "h1_obstruction_cores", "weighted_distance"):
+    assert plans[0][key] == plans[1][key], key
+' "$PIN_JSON" "$E2E_LAST_STDOUT"
+e2e_assert_eq "solver_agreement" "$E2E_LAST_EXIT" "0"
 
 e2e_cmd --name "verify_cargo_lock_unchanged" -- \
   git --no-optional-locks -C "${E2E_REPO_ROOT}" diff --exit-code Cargo.lock

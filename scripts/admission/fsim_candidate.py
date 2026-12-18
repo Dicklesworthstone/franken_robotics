@@ -5,8 +5,10 @@ observation only. The owner still controls the lock and admission records.
 """
 
 import argparse
+import bisect
 import gzip
 import hashlib
+import io
 import json
 import os
 import re
@@ -16,9 +18,9 @@ import tarfile
 import tempfile
 import time
 import tomllib
-from dataclasses import dataclass, field
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -28,6 +30,7 @@ STACK_PLAN_SCHEMA = "frob.stack-plan/1"
 MAXSAT_CLAUSE_CAP = 50_000
 MAXSAT_WALL_CAP_S = 10.0
 M0_INPROC_SIBLINGS = frozenset({"FD-FSIM", "FD-ASUP", "FD-FSQL", "FD-FT", "FD-FNP", "FD-FSCI", "FD-FSYM", "FD-FMCP"})
+IN_PROCESS = M0_INPROC_SIBLINGS | {"CORE"}
 
 SOURCES = {
     "frankensim": "FD-FSIM",
@@ -427,6 +430,9 @@ def result_phase(codes):
         if stage not in codes:
             return "incomplete-" + stage
     if codes["candidate.locked"]:
+        if "candidate.locked-check" in codes and "candidate.resolve" not in codes:
+            return "candidate.locked"
+        # Older diagnostic runs also recorded a disposable resolution.
         for stage in (
             "candidate.locked-check",
             "candidate.resolve",
@@ -551,9 +557,16 @@ def protected(root=ROOT):
 # and Deterministic topo-bisect Fallback (emits frob.stack-plan/1 JSON).
 # ---------------------------------------------------------------------------
 
-_MOD_DECL_RE = re.compile(
-    r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*;"
+# A lexical preflight, not expansion of macros or evaluation of feature expressions.
+# Consume literals before looking for braces or declarations in their contents.
+_RUST_ITEM = re.compile(
+    r'//[^\n]*|/\*|\b(?:b|c)?r(?P<hashes>#{0,255})".*?"(?P=hashes)'
+    r'|"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)\''
+    r'|#\s*\[(?P<attr>[^\]]*)\]'
+    r'|\bmod\s+(?:r#)?(?P<name>[^\W\d]\w*)\s*(?P<body>[;{])|[{};]',
+    re.DOTALL,
 )
+_BLOCK_COMMENT = re.compile(r"/\*|\*/")
 
 
 @dataclass(frozen=True)
@@ -562,113 +575,156 @@ class StalkCandidate:
     name: str
     commit: str
     toolchain: str
-    asupersync_versions: Tuple[str, ...]
-    serde_json_versions: Tuple[str, ...]
-    ast_errors: Tuple[str, ...]
-    missing_external_paths: Tuple[str, ...]
+    asupersync_versions: tuple[str, ...]
+    serde_json_versions: tuple[str, ...]
+    ast_errors: tuple[str, ...]
+    missing_external_paths: tuple[str, ...]
     commit_distance: int
     relationship: str  # on-pin | fast-forward | divergence | external
     posture: str
     first_needed: str
     live_dirty: bool = False
+    scan_s: float = 0.0
 
 
 @dataclass(frozen=True)
 class ObstructionCore:
     core_id: str
     kind: str
-    members: Tuple[str, ...]
-    clauses: Tuple[str, ...]
+    members: tuple[str, ...]
+    clauses: tuple[str, ...]
     detail: str
-    prescription_beads: Tuple[str, ...]
+    prescription_beads: tuple[str, ...]
     prescription: str
 
 
 def admission_scratch_dir() -> Path:
     """Strictly outside the git working tree (GentleEagle Nov 25 BD-006 rule)."""
     base = Path(os.environ.get("BIG_SCRATCH") or os.environ.get("TMPDIR") or "/tmp")
-    out = base / "frob-admission"
+    out = (base / "frob-admission").resolve()
+    if out.is_relative_to(ROOT) or any((p / ".git").exists() for p in (out, *out.parents)):
+        raise ValueError("admission scratch must be outside project checkouts")
     out.mkdir(parents=True, exist_ok=True)
     return out
 
 
-def strip_rust_comments(text: str) -> str:
-    """Remove /* ... */ and // ... comments without mangling line boundaries."""
-    no_block = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
-    return re.sub(r"//[^\n]*", "", no_block)
+def _module_layouts(text: str, src_dir: str):
+    """Yield possible filenames for each file-backed module in a Rust root."""
+    directories = [src_dir]
+    pos = 0
+    path = None
+    test_only = False
+    last_mod = max((m.start() for m in re.finditer(r"mod\s+(?:r#)?\w+\s*;", text)), default=-1)
+    while pos <= last_mod and (match := _RUST_ITEM.search(text, pos)):
+        pos = match.end()
+        token = match[0]
+        if token == "/*":
+            depth = 1
+            while depth:
+                comment = _BLOCK_COMMENT.search(text, pos)
+                if not comment:
+                    raise ValueError("unterminated Rust block comment")
+                pos = comment.end()
+                depth += 1 if comment[0] == "/*" else -1
+            continue
+        if match["attr"] is not None:
+            attr = match["attr"].strip()
+            if re.fullmatch(r"cfg\s*\(\s*test\s*\)", attr):
+                test_only = True
+            elif explicit := re.fullmatch(r'path\s*=\s*"([^"]+)"', attr):
+                path = explicit[1]
+            continue
+        parent = directories[-1]
+        if name := match["name"]:
+            base = None if parent is None or test_only else parent + (path or name)
+            if match["body"] == "{":
+                directories.append(base + "/" if base else None)
+            elif base is not None:
+                if path:
+                    yield (os.path.normpath(base),)
+                else:
+                    yield (base + ".rs", base + "/mod.rs")
+        elif token == "{":
+            # A function, impl, macro body, etc. is not an inline module.
+            directories.append(None)
+        elif token == "}" and len(directories) > 1:
+            directories.pop()
+        elif token != ";":
+            continue
+        path = None
+        test_only = False
+
+
+def _root_sources(repo, files, roots):
+    """Read the exact blobs from ls-tree with one Git process per revision."""
+    request = "".join(files[path] + "\n" for path in roots).encode("ascii")
+    data = subprocess.check_output(
+        ["git", "--no-optional-locks", "--no-replace-objects", "--no-lazy-fetch",
+         "-C", repo, "cat-file", "--batch"],
+        input=request, timeout=30,
+    )
+    stream = io.BytesIO(data)
+    for path in roots:
+        oid, kind, size = stream.readline().split()
+        if oid.decode() != files[path] or kind != b"blob":
+            raise ValueError(f"unexpected Git object for {path}")
+        raw = stream.read(int(size))
+        if len(raw) != int(size) or stream.read(1) != b"\n":
+            raise ValueError(f"incomplete Git object for {path}")
+        yield path, raw.decode("utf-8")
 
 
 def ast_mod_completeness_errors(
     repo: Path,
     revision: str,
     files: dict[str, str],
-    max_crates: int = 128,
 ) -> list[str]:
-    """<2s static AST mod-completeness pre-check on immutable git archive objects."""
+    """Scan every crate root in the immutable inventory, including late-sorted crates."""
     roots = sorted(
-        p
-        for p in files
-        if (
-            (p.startswith("crates/") and (p.endswith("/src/lib.rs") or p.endswith("/src/main.rs")))
-            or p in ("src/lib.rs", "src/main.rs")
-        )
-    )[:max_crates]
+        p for p in files if re.fullmatch(r"(?:crates/[^/]+/)?src/(?:lib|main)\.rs", p)
+    )
     errors: list[str] = []
-    for entry in roots:
+    for entry, text in _root_sources(repo, files, roots):
         src_dir = entry.rsplit("/", 1)[0] + "/"
-        try:
-            raw = git(repo, "show", f"{revision}:{entry}").decode("utf-8", errors="replace")
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"unreadable {entry}: {exc}")
-            continue
-        cleaned = strip_rust_comments(raw)
-        lines = cleaned.splitlines()
-        for idx, line in enumerate(lines):
-            m = _MOD_DECL_RE.match(line)
-            if not m:
-                continue
-            # Skip #[cfg(test)] or explicit #[path = "..."] declarations immediately above.
-            prev_window = "\n".join(lines[max(0, idx - 3) : idx])
-            if "#[cfg(test)]" in prev_window or "#[path" in prev_window:
-                continue
-            mod_name = m.group(1)
-            cand_rs = f"{src_dir}{mod_name}.rs"
-            cand_dir = f"{src_dir}{mod_name}/mod.rs"
-            if cand_rs not in files and cand_dir not in files:
-                errors.append(f"missing {cand_rs} or {cand_dir} (declared in {entry})")
+        for layouts in _module_layouts(text, src_dir):
+            found = [path for path in layouts if path in files]
+            if not found:
+                errors.append(f"missing {' or '.join(layouts)} (declared in {entry} at {revision})")
+            elif len(found) > 1:
+                errors.append(f"ambiguous {' and '.join(found)} (declared in {entry} at {revision})")
     return errors
 
 
-def _extract_lock_pkg_versions(lock_bytes: bytes, pkg_name: str) -> Tuple[str, ...]:
-    try:
-        data = tomllib.loads(lock_bytes.decode("utf-8", errors="replace"))
-    except tomllib.TOMLDecodeError:
-        return ()
-    vers = sorted(
-        {
-            str(p.get("version", ""))
-            for p in data.get("package", [])
-            if isinstance(p, dict) and p.get("name") == pkg_name and p.get("version")
-        }
-    )
-    return tuple(vers)
+def _lock_versions(lock, pkg_name: str) -> tuple[str, ...]:
+    # Two package IDs at the same version but from different sources are
+    # still two runtimes. Do not deduplicate version strings here.
+    return tuple(sorted(pkg["version"] for pkg in lock["package"] if pkg["name"] == pkg_name))
 
 
 def _extract_missing_sibling_paths(
     cargo_toml_text: str,
     repo_dir: Path,
-) -> Tuple[str, ...]:
+    sibling_pins: dict[Path, str] | None = None,
+) -> tuple[str, ...]:
     """Detect absent external sibling path dependencies (e.g., FD-FSYM ../franken_numpy-pin)."""
     missing: set[str] = set()
-    for match in re.finditer(r'path\s*=\s*"(\.\./[^"]+)"', cargo_toml_text):
-        rel = match.group(1)
-        resolved = (repo_dir / rel).resolve()
-        if not resolved.exists():
+    tables = [tomllib.loads(cargo_toml_text)]
+    while tables:
+        table = tables.pop()
+        tables.extend(v for v in table.values() if isinstance(v, dict))
+        rel = table.get("path")
+        if not isinstance(rel, str) or not rel.startswith("../"):
+            continue
+        target = Path(os.path.abspath(repo_dir / rel))
+        owner = next((p for p in sibling_pins or () if target.is_relative_to(p)), None)
+        if owner is None or _read_git_file_optional(
+            owner, sibling_pins[owner], str(target.relative_to(owner) / "Cargo.toml")
+        ) is None:
             missing.add(rel)
     return tuple(sorted(missing))
 
 
-def _read_git_file_optional(repo: Path, rev: str, rel_path: str) -> Optional[bytes]:
+def _read_git_file_optional(repo: Path, rev: str, rel_path: str) -> bytes | None:
     res = subprocess.run(
         [
             "git",
@@ -689,18 +745,37 @@ def _read_git_file_optional(repo: Path, rev: str, rel_path: str) -> Optional[byt
     return res.stdout
 
 
+def _scan_modules(source: tuple[Path, str]) -> tuple[tuple[str, ...], float]:
+    # Exclude unrelated submodules (e.g. the SQLite reference checkout).
+    repo, rev = source
+    start = time.monotonic()
+    files = inventory(repo, rev, ("crates", "src", "tests/conformance"))
+    errors = ast_mod_completeness_errors(repo, rev, files)
+    return tuple(errors), time.monotonic() - start
+
+
 def _probe_sibling_stalk(
     row: dict[str, object],
     repo_dir: Path,
     rev: str,
     pin_rev: str,
     default_toolchain: str,
+    scans: dict[tuple[Path, str], tuple[tuple[str, ...], float]],
+    sibling_pins: dict[Path, str] | None = None,
 ) -> StalkCandidate:
     fd_id = str(row["id"])
     name = str(row["name"])
     posture = str(row.get("posture", "pattern"))
     first_needed = str(row.get("first_needed", "M8"))
-    if not repo_dir.is_dir() or not (repo_dir / ".git").exists():
+    if rev == "external" or not (repo_dir / ".git").exists():
+        # A registry package has no Git tree. A nested pattern (FD-FKER)
+        # belongs to its containing repository; verify that tree at the pin.
+        if rev != "external":
+            parent = next((p for p in sibling_pins or () if p in repo_dir.parents), None)
+            if parent is None or not git(
+                parent, "ls-tree", "-d", rev, "--", str(repo_dir.relative_to(parent))
+            ):
+                raise ValueError(f"{fd_id}: cannot inspect pinned source at {repo_dir}")
         return StalkCandidate(
             fd_id=fd_id,
             name=name,
@@ -718,18 +793,12 @@ def _probe_sibling_stalk(
         )
 
     # Check commit distance from pin
-    rel = "on-pin"
-    dist = 0
-    try:
-        left, right = map(
-            int,
-            git(repo_dir, "rev-list", "--left-right", "--count", f"{pin_rev}...{rev}").split(),
-        )
-        rel = "divergence" if left else ("fast-forward" if right else "on-pin")
-        dist = left + right
-    except Exception:  # noqa: BLE001
-        rel = "divergence"
-        dist = 9999
+    left, right = map(
+        int,
+        git(repo_dir, "rev-list", "--left-right", "--count", f"{pin_rev}...{rev}").split(),
+    )
+    rel = "divergence" if left else ("fast-forward" if right else "on-pin")
+    dist = left + right
 
     _, live_status = pinned.snapshot(repo_dir)
     live_dirty = live_status != pinned.sha(b"")
@@ -737,34 +806,22 @@ def _probe_sibling_stalk(
     tc_bytes = _read_git_file_optional(repo_dir, rev, "rust-toolchain.toml")
     toolchain = str(row.get("toolchain", default_toolchain))
     if tc_bytes is not None:
-        try:
-            tc_parsed = tomllib.loads(tc_bytes.decode("utf-8", errors="replace"))
-            ch = tc_parsed.get("toolchain", {}).get("channel")
-            if isinstance(ch, str) and ch:
-                toolchain = ch
-        except tomllib.TOMLDecodeError:
-            pass
+        toolchain = tomllib.loads(tc_bytes.decode())["toolchain"]["channel"]
 
     lock_bytes = _read_git_file_optional(repo_dir, rev, "Cargo.lock")
-    asup_vers = _extract_lock_pkg_versions(lock_bytes, "asupersync") if lock_bytes else ()
-    serde_vers = _extract_lock_pkg_versions(lock_bytes, "serde_json") if lock_bytes else ()
-
     toml_bytes = _read_git_file_optional(repo_dir, rev, "Cargo.toml")
+    if fd_id in IN_PROCESS and not (lock_bytes and toml_bytes):
+        raise ValueError(f"{fd_id} at {rev}: missing Cargo.lock or Cargo.toml")
+    lock = tomllib.loads(lock_bytes.decode()) if lock_bytes else {"package": []}
+    asup_vers = _lock_versions(lock, "asupersync")
+    serde_vers = _lock_versions(lock, "serde_json")
     missing_paths = (
-        _extract_missing_sibling_paths(toml_bytes.decode("utf-8", errors="replace"), repo_dir)
+        _extract_missing_sibling_paths(toml_bytes.decode(), repo_dir, sibling_pins)
         if toml_bytes is not None
         else ()
     )
 
-    # Static AST mod completeness check for in-process / M0 Rust siblings
-    ast_errs: list[str] = []
-    if fd_id in M0_INPROC_SIBLINGS:
-        try:
-            files = inventory(repo_dir, rev)
-            ast_errs = ast_mod_completeness_errors(repo_dir, rev, files)
-        except Exception as exc:  # noqa: BLE001
-            ast_errs = [f"inventory failed: {exc}"]
-
+    errors, elapsed = scans[repo_dir, rev] if fd_id in IN_PROCESS else ((), 0.0)
     return StalkCandidate(
         fd_id=fd_id,
         name=name,
@@ -772,13 +829,14 @@ def _probe_sibling_stalk(
         toolchain=toolchain,
         asupersync_versions=asup_vers,
         serde_json_versions=serde_vers,
-        ast_errors=tuple(ast_errs),
+        ast_errors=errors,
         missing_external_paths=missing_paths,
         commit_distance=dist,
         relationship=rel,
         posture=posture,
         first_needed=first_needed,
         live_dirty=live_dirty,
+        scan_s=elapsed,
     )
 
 
@@ -795,7 +853,7 @@ def _stalk_local_obstructions(
                 core_id=f"H1-AST-{stalk.fd_id}",
                 kind="ast-mod-missing",
                 members=(stalk.fd_id,),
-                clauses=tuple(stalk.ast_errors[:6]),
+                clauses=stalk.ast_errors,
                 detail=f"{stalk.fd_id} ({stalk.commit[:10]}) fails static AST mod completeness ({len(stalk.ast_errors)} missing module(s)).",
                 prescription_beads=("BD-006", "frob-fsim-first-admission-rj4bo") if stalk.fd_id == "FD-FSIM" else (stalk.fd_id,),
                 prescription=f"Advance {stalk.fd_id} pin to a forward commit whose crate src/lib.rs mod declarations all exist in git archive.",
@@ -813,6 +871,14 @@ def _stalk_local_obstructions(
                 prescription=f"Patch {stalk.name}/Cargo.toml (or consume individual crates by path in annex) to remove absent pin dirs {list(stalk.missing_external_paths)}.",
             )
         )
+    if stalk.fd_id in IN_PROCESS and len(stalk.asupersync_versions) > 1:
+        obs.append(ObstructionCore(
+            f"H1-ASUP-DUP-{stalk.fd_id}", "asup.duplicate", (stalk.fd_id,),
+            tuple(f"{stalk.fd_id}:asupersync={v}" for v in stalk.asupersync_versions),
+            f"{stalk.fd_id} already resolves multiple asupersync packages.",
+            ("NFp4-01", "FD-ASUP-01"),
+            f"Unify the asupersync packages within {stalk.name}.",
+        ))
     if "0.5.0" in stalk.asupersync_versions:
         obs.append(
             ObstructionCore(
@@ -825,12 +891,12 @@ def _stalk_local_obstructions(
                 prescription=f"Upgrade {stalk.name} off forbidden asupersync 0.5.0 to unified workspace version.",
             )
         )
-    if stalk.fd_id in M0_INPROC_SIBLINGS and stalk.toolchain != target_toolchain:
+    if stalk.fd_id in IN_PROCESS and stalk.toolchain != target_toolchain:
         obs.append(
             ObstructionCore(
                 core_id=f"H1-TC-{stalk.fd_id}",
                 kind="toolchain-mismatch",
-                members=(stalk.fd_id, "CORE"),
+                members=(stalk.fd_id, "CORE") if stalk.fd_id != "CORE" else ("CORE",),
                 clauses=(f"{stalk.fd_id}:toolchain={stalk.toolchain}", f"CORE:toolchain={target_toolchain}"),
                 detail=f"{stalk.fd_id} ({stalk.commit[:10]}) pins toolchain {stalk.toolchain} != unified core T={target_toolchain}.",
                 prescription_beads=("FD-FMCP-01", "BD-031") if stalk.fd_id == "FD-FMCP" else ("BD-031", "NFp4-01"),
@@ -839,15 +905,15 @@ def _stalk_local_obstructions(
         )
     # Check exact serde_json pin on M0 in-process siblings that pull serde_json
     if (
-        stalk.fd_id in M0_INPROC_SIBLINGS
-        and stalk.serde_json_versions
-        and target_serde_json not in stalk.serde_json_versions
+        stalk.fd_id in IN_PROCESS
+        and (stalk.serde_json_versions or stalk.fd_id == "CORE")
+        and stalk.serde_json_versions != (target_serde_json,)
     ):
         obs.append(
             ObstructionCore(
                 core_id=f"H1-SERDE-{stalk.fd_id}",
                 kind="serde-json-pin-mismatch",
-                members=(stalk.fd_id, "CORE"),
+                members=(stalk.fd_id, "CORE") if stalk.fd_id != "CORE" else ("CORE",),
                 clauses=(f"{stalk.fd_id}:serde_json={list(stalk.serde_json_versions)}", f"CORE:serde_json={target_serde_json}"),
                 detail=f"{stalk.fd_id} ({stalk.commit[:10]}) locks serde_json={list(stalk.serde_json_versions)} != core pin {target_serde_json} (RISK-56).",
                 prescription_beads=("NFp4-01", "BD-006"),
@@ -857,30 +923,127 @@ def _stalk_local_obstructions(
     return obs
 
 
-def _pair_asup_conflict(a: StalkCandidate, b: StalkCandidate) -> Optional[ObstructionCore]:
-    """Binary compatibility clause: in-process M0 siblings must agree on one asupersync version."""
-    if a.fd_id not in M0_INPROC_SIBLINGS or b.fd_id not in M0_INPROC_SIBLINGS:
+def _runtime(stalk: StalkCandidate) -> str:
+    """Empty means this candidate imposes no shared runtime constraint."""
+    if stalk.fd_id in IN_PROCESS and stalk.asupersync_versions:
+        return stalk.asupersync_versions[0]
+    return ""
+
+
+def _runtime_obstruction(domains: dict[str, list[StalkCandidate]]) -> ObstructionCore | None:
+    """Shrink an empty version intersection to an inclusion-minimal set of siblings.
+
+    A conflict between two individual candidates proves nothing about their
+    siblings. Even three pairwise intersecting domains can lack a common version.
+    """
+    versions = {
+        fd: {_runtime(s) for s in candidates}
+        for fd, candidates in domains.items()
+        if candidates and all(_runtime(s) for s in candidates)
+    }
+    if not versions or set.intersection(*versions.values()):
         return None
-    if not a.asupersync_versions or not b.asupersync_versions:
-        return None
-    if set(a.asupersync_versions) == set(b.asupersync_versions) and len(a.asupersync_versions) == 1:
-        return None
-    union_v = sorted(set(a.asupersync_versions) | set(b.asupersync_versions))
-    if len(union_v) <= 1:
-        return None
-    members = tuple(sorted((a.fd_id, b.fd_id)))
+    for fd in sorted(versions, reverse=True):
+        rest = [v for k, v in versions.items() if k != fd]
+        if rest and not set.intersection(*rest):
+            del versions[fd]
+    members = tuple(sorted(versions))
     return ObstructionCore(
         core_id=f"H1-ASUP-DUP-{'-'.join(members)}",
         kind="asup.duplicate",
         members=members,
-        clauses=(
-            f"{a.fd_id}:asupersync={list(a.asupersync_versions)}",
-            f"{b.fd_id}:asupersync={list(b.asupersync_versions)}",
-        ),
-        detail=f"In-process siblings {a.fd_id} ({list(a.asupersync_versions)}) and {b.fd_id} ({list(b.asupersync_versions)}) split asupersync across {union_v}.",
+        clauses=tuple(f"{fd}:asupersync in {sorted(versions[fd])}" for fd in members),
+        detail=f"No single asupersync version is available across {', '.join(members)}.",
         prescription_beads=("NFp4-01", "FD-ASUP-01", "FD-FMCP-01"),
-        prescription=f"Land unified asupersync version across {a.name} and {b.name} (resolving {union_v}) via NFp4-01/FD-ASUP-01.",
+        prescription=f"Align the asupersync requirements of {', '.join(members)} via NFp4-01.",
     )
+
+
+def _assignment_key(chosen, weights):
+    return (
+        sum(weights.get(fd, 1) * s.commit_distance for fd, s in chosen.items()),
+        tuple(chosen[fd].commit for fd in sorted(chosen)),
+    )
+
+
+def _weighted_search(domains, weights, deadline):
+    """Specialized weighted partial MaxSAT for one shared runtime.
+
+    Each sibling has an exactly-one clause. A candidate implies a runtime
+    literal (or none), and rejecting that candidate saves its weighted cost.
+    Propagating a runtime that empties any domain learns a unit exclusion
+    for that version. Jump straight back to the decision that bound it.
+    """
+    order = sorted(domains, key=lambda fd: (len(domains[fd]), fd))
+    learned = set()
+    best_key = best = None
+    chosen = {}
+    for depth, fd in enumerate(order):
+        # The only prefix still undecided about the runtime is the cheapest
+        # unconstrained candidate at each earlier sibling.
+        free = None
+        seen = set()
+        for candidate in domains[fd]:
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            version = _runtime(candidate)
+            if not version:
+                free = free or candidate
+                continue
+            if version in learned or version in seen:
+                continue
+            seen.add(version)
+            trial = {**chosen, fd: candidate}
+            for other in order[depth + 1 :]:
+                # With the runtime fixed, all remaining costs are independent.
+                for option in domains[other]:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError
+                    if _runtime(option) in ("", version):
+                        trial[other] = option
+                        break
+                else:
+                    learned.add(version)
+                    break
+            else:
+                key = _assignment_key(trial, weights)
+                if best_key is None or key < best_key:
+                    best_key, best = key, trial
+        if free is None:
+            return best
+        chosen[fd] = free
+    return chosen if best_key is None or _assignment_key(chosen, weights) < best_key else best
+
+
+def _topo_bisect(domains, weights):
+    """Resolve the runtime first, then binary-search its dependent leaves.
+
+    Compatibility is not monotone in commit order. Index each leaf by
+    version and retain the nearest commit for each key, including wildcard.
+    """
+    index = {}
+    for fd, candidates in domains.items():
+        choices = {}
+        for st in candidates:
+            choices.setdefault(_runtime(st), st)
+        index[fd] = (sorted(choices), choices)
+    versions = sorted({v for keys, _ in index.values() for v in keys})
+    best_key = best = None
+    for version in versions or [""]:
+        chosen = {}
+        for fd, (keys, choices) in index.items():
+            i = bisect.bisect_left(keys, version)
+            options = [choices[""]] if "" in choices else []
+            if i < len(keys) and keys[i] == version:
+                options.append(choices[keys[i]])
+            if not options:
+                break
+            chosen[fd] = min(options, key=lambda s: (s.commit_distance, s.commit))
+        else:
+            key = _assignment_key(chosen, weights)
+            if best_key is None or key < best_key:
+                best_key, best = key, chosen
+    return best
 
 
 def solve_compatibility_graph(
@@ -890,10 +1053,16 @@ def solve_compatibility_graph(
     clause_cap: int = MAXSAT_CLAUSE_CAP,
     wall_cap_s: float = MAXSAT_WALL_CAP_S,
     force_topo_bisect: bool = False,
+    weights: dict[str, int] | None = None,
 ) -> dict[str, object]:
-    """Weighted Partial MaxSAT / PubGrub CDCL global-section solver + minimal UNSAT-core extractor."""
+    """Minimize weighted pin distance under local and shared-runtime constraints."""
     t0 = time.monotonic()
     fd_ids = sorted(stalks_by_fd.keys())
+    weights = weights or {}
+    if weights.keys() - stalks_by_fd.keys() or any(
+        type(w) is not int or w <= 0 for w in weights.values()
+    ):
+        raise ValueError("expected positive integer weights for known siblings")
     ast_rejected = 0
     valid_stalks: dict[str, list[StalkCandidate]] = {}
     unary_obstructions: list[ObstructionCore] = []
@@ -901,20 +1070,36 @@ def solve_compatibility_graph(
     for fd in fd_ids:
         cands = sorted(stalks_by_fd[fd], key=lambda s: (s.commit_distance, s.commit))
         passing: list[StalkCandidate] = []
-        best_obs: list[ObstructionCore] = []
+        rejected = []
         for st in cands:
+            if st.fd_id != fd or st.commit_distance < 0:
+                raise ValueError(f"invalid candidate for {fd}")
             if st.ast_errors:
                 ast_rejected += 1
             obs = _stalk_local_obstructions(st, target_toolchain, target_serde_json)
             if not obs:
                 passing.append(st)
-            elif not best_obs or len(obs) < len(best_obs):
-                best_obs = obs
-        if passing:
-            valid_stalks[fd] = passing
-        else:
-            valid_stalks[fd] = []
-            unary_obstructions.extend(best_obs)
+            else:
+                rejected.append((st, obs))
+        valid_stalks[fd] = passing
+        if not cands:
+            unary_obstructions.append(ObstructionCore(
+                f"H1-EMPTY-{fd}", "empty-domain", (fd,), (f"{fd}:no candidates",),
+                f"No candidate supplied for {fd}.", (fd,), f"Supply a committed revision for {fd}.",
+            ))
+        elif not passing:
+            if len(rejected) == 1:
+                unary_obstructions.extend(rejected[0][1])
+            else:
+                # One failed clause per alternative suffices to exhaust this domain.
+                causes = [(st, obs[0]) for st, obs in rejected]
+                unary_obstructions.append(ObstructionCore(
+                    f"H1-DOMAIN-{fd}", "no-valid-candidate", (fd,),
+                    tuple(f"{s.commit}: {c.kind}: {c.clauses[0]}" for s, c in causes),
+                    f"Every candidate for {fd} violates a local constraint.",
+                    tuple(sorted({b for _, c in causes for b in c.prescription_beads})),
+                    " ".join(dict.fromkeys(c.prescription for _, c in causes)),
+                ))
 
     # Estimate pairwise clause budget
     est_clauses = sum(len(v) for v in valid_stalks.values())
@@ -922,93 +1107,26 @@ def solve_compatibility_graph(
         for b in fd_ids[i + 1 :]:
             est_clauses += len(valid_stalks[a]) * len(valid_stalks[b])
 
-    use_bisect = force_topo_bisect or est_clauses > clause_cap
-    solver_mode = "topo-bisect" if use_bisect else "maxsat-cdcl"
-
-    best_assignment: Optional[dict[str, StalkCandidate]] = None
-    best_cost = 10**12
-    pairwise_conflicts: list[ObstructionCore] = []
-
+    deadline = t0 + wall_cap_s
+    use_bisect = force_topo_bisect or est_clauses > clause_cap or time.monotonic() >= deadline
+    best_assignment = None
     if not unary_obstructions:
+        if not use_bisect:
+            try:
+                best_assignment = _weighted_search(valid_stalks, weights, deadline)
+            except TimeoutError:
+                use_bisect = True
         if use_bisect:
-            # Deterministic O(log N) topological per-sibling greedy/bisect fallback
-            chosen: dict[str, StalkCandidate] = {}
-            ok = True
-            for fd in fd_ids:
-                picked: Optional[StalkCandidate] = None
-                for cand in valid_stalks[fd]:
-                    conflict = None
-                    for prev in chosen.values():
-                        conflict = _pair_asup_conflict(prev, cand)
-                        if conflict is not None:
-                            pairwise_conflicts.append(conflict)
-                            break
-                    if conflict is None:
-                        picked = cand
-                        break
-                if picked is None:
-                    ok = False
-                    break
-                chosen[fd] = picked
-            if ok:
-                best_assignment = chosen
-                best_cost = sum(s.commit_distance for s in chosen.values())
-        else:
-            # Exact branch-and-bound Weighted Partial MaxSAT with conflict-clause recording
-            order = sorted(fd_ids, key=lambda f: (len(valid_stalks[f]), f))
-            chosen_cur: dict[str, StalkCandidate] = {}
-            seen_conflict_ids: set[str] = set()
+            best_assignment = _topo_bisect(valid_stalks, weights)
 
-            def search(idx: int, cur_cost: int) -> None:
-                nonlocal best_assignment, best_cost, solver_mode
-                if time.monotonic() - t0 > wall_cap_s:
-                    solver_mode = "topo-bisect"
-                    return
-                if cur_cost >= best_cost:
-                    return
-                if idx == len(order):
-                    best_cost = cur_cost
-                    best_assignment = dict(chosen_cur)
-                    return
-                fd = order[idx]
-                for cand in valid_stalks[fd]:
-                    conflict = None
-                    for prev in chosen_cur.values():
-                        conflict = _pair_asup_conflict(prev, cand)
-                        if conflict is not None:
-                            if conflict.core_id not in seen_conflict_ids:
-                                seen_conflict_ids.add(conflict.core_id)
-                                pairwise_conflicts.append(conflict)
-                            break
-                    if conflict is None:
-                        chosen_cur[fd] = cand
-                        search(idx + 1, cur_cost + cand.commit_distance)
-                        del chosen_cur[fd]
-
-            search(0, 0)
-
-    # Also collect minimal pairwise asupersync conflicts on best-available candidates when unary failed
-    if best_assignment is None and unary_obstructions:
-        rep = {
-            fd: (valid_stalks[fd][0] if valid_stalks[fd] else sorted(stalks_by_fd[fd], key=lambda s: s.commit_distance)[0])
-            for fd in fd_ids
-            if stalks_by_fd[fd]
-        }
-        seen_p = {o.core_id for o in pairwise_conflicts}
-        for i, fa in enumerate(fd_ids):
-            for fb in fd_ids[i + 1 :]:
-                if fa in rep and fb in rep:
-                    c = _pair_asup_conflict(rep[fa], rep[fb])
-                    if c is not None and c.core_id not in seen_p:
-                        seen_p.add(c.core_id)
-                        pairwise_conflicts.append(c)
-
-    all_cores = unary_obstructions + pairwise_conflicts
-    # Deduplicate minimal cores deterministically by core_id
-    dedup_cores: dict[str, ObstructionCore] = {}
-    for c in all_cores:
-        dedup_cores.setdefault(c.core_id, c)
-    cores_sorted = [dedup_cores[k] for k in sorted(dedup_cores.keys())]
+    cores = unary_obstructions
+    if best_assignment is None:
+        conflict = _runtime_obstruction(valid_stalks)
+        if conflict:
+            cores.append(conflict)
+        if not cores:
+            raise RuntimeError("no assignment and no unsatisfiable constraint")
+    cores_sorted = sorted(cores, key=lambda core: core.core_id)
 
     prescriptions: list[dict[str, object]] = []
     for c in cores_sorted:
@@ -1036,10 +1154,10 @@ def solve_compatibility_graph(
         else None
     )
 
-    elapsed_s = round(time.monotonic() - t0, 4)
+    staging_dir = admission_scratch_dir()
     return {
         "schema": STACK_PLAN_SCHEMA,
-        "solver_mode": solver_mode,
+        "solver_mode": "topo-bisect" if use_bisect else "maxsat-cdcl",
         "coherent": best_assignment is not None,
         "target_toolchain": target_toolchain,
         "target_serde_json": target_serde_json,
@@ -1055,15 +1173,24 @@ def solve_compatibility_graph(
             for c in cores_sorted
         ],
         "upstream_patch_prescriptions": prescriptions,
-        "commit_distance_l1": best_cost if best_assignment is not None else -1,
+        "commit_distance_l1": (
+            sum(s.commit_distance for s in best_assignment.values())
+            if best_assignment is not None else -1
+        ),
+        "weighted_distance": (
+            sum(weights.get(fd, 1) * s.commit_distance for fd, s in best_assignment.items())
+            if best_assignment is not None else -1
+        ),
         "static_ast_rejected_count": ast_rejected,
-        "sibling_count": len(fd_ids),
-        "cold_s": elapsed_s,
-        "warm_s": elapsed_s,
-        "peak_rss_mib": 0.0,
-        "crate_count": len(fd_ids),
-        "staging_dir": str(admission_scratch_dir()),
-        "depgraph_salt_outside_repo": not str(admission_scratch_dir()).startswith(str(ROOT.resolve())),
+        "sibling_count": len(fd_ids) - int("CORE" in stalks_by_fd),
+        "solve_s": round(time.monotonic() - t0, 6),
+        # A read-only static solve does not run a cold/warm Cargo build.
+        "cold_s": None,
+        "warm_s": None,
+        "peak_rss_mib": None,
+        "crate_count": None,
+        "staging_dir": str(staging_dir),
+        "depgraph_salt_outside_repo": not staging_dir.is_relative_to(ROOT),
     }
 
 
@@ -1074,12 +1201,42 @@ def solve_live_stack(
 ) -> dict[str, object]:
     """Read all 18 foundations from franken-stack.lock and run MaxSAT / H1 solver read-only."""
     before = protected(root)
-    stack_data = tomllib.loads((root / "franken-stack.lock").read_text(encoding="utf-8"))
+    core = git(root, "rev-parse", "HEAD").decode().strip()
+    stack_data = tomllib.loads(git(root, "show", core + ":franken-stack.lock").decode())
     target_tc = str(stack_data.get("toolchain", "nightly-2026-08-31"))
     target_serde = str(stack_data.get("json_library", {}).get("version", "1.0.154"))
     foundations = stack_data.get("foundation", [])
+    sibling_pins = {
+        (root / row.get("path", "../" + row["name"])).resolve(): row["git_rev"]
+        for row in foundations if "git_rev" in row
+    }
 
-    stalks_by_fd: dict[str, list[StalkCandidate]] = {}
+    # Freeze each revision once. Overlap only immutable Git reads, keeping
+    # observations and diagnostic order independent of worker completion.
+    heads = {}
+    sources = []
+    for row in foundations:
+        repo = (root / row.get("path", "../" + row["name"])).resolve()
+        if "git_rev" not in row:
+            continue
+        pin = row["git_rev"]
+        if include_live_heads and (repo / ".git").exists():
+            heads[repo] = git(repo, "rev-parse", "HEAD").decode().strip()
+        if row["id"] in IN_PROCESS:
+            sources.append((repo, pin))
+            if heads.get(repo, pin) != pin:
+                sources.append((repo, heads[repo]))
+    sources.append((root, core))
+    start = time.monotonic()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        scans = dict(zip(sources, pool.map(_scan_modules, sources), strict=True))
+    scan_elapsed = time.monotonic() - start
+
+    core_row = {"id": "CORE", "name": root.name}
+    core_candidate = _probe_sibling_stalk(
+        core_row, root, core, core, target_tc, scans, sibling_pins
+    )
+    stalks_by_fd = {"CORE": [core_candidate]}
     siblings_summary: list[dict[str, object]] = []
     for row in foundations:
         fd_id = str(row["id"])
@@ -1087,21 +1244,14 @@ def solve_live_stack(
         pin_rev = str(row.get("git_rev", "external"))
         rel_path = row.get("path")
         repo_dir = (root / str(rel_path)).resolve() if rel_path else (root.parent / name)
-        cands: list[StalkCandidate] = []
-
-        # Always probe pinned commit
-        pin_stalk = _probe_sibling_stalk(row, repo_dir, pin_rev, pin_rev, target_tc)
-        cands.append(pin_stalk)
-
-        # Also probe live committed HEAD if different (strictly git object, never dirty tree!)
-        if include_live_heads and repo_dir.is_dir() and (repo_dir / ".git").exists():
-            try:
-                head_rev = git(repo_dir, "rev-parse", "HEAD").decode().strip()
-                if head_rev != pin_rev and re.fullmatch("[0-9a-f]{40}", head_rev):
-                    head_stalk = _probe_sibling_stalk(row, repo_dir, head_rev, pin_rev, target_tc)
-                    cands.append(head_stalk)
-            except Exception:  # noqa: BLE001
-                pass
+        revs = [pin_rev]
+        if heads.get(repo_dir, pin_rev) != pin_rev:
+            revs.append(heads[repo_dir])
+        cands = [
+            _probe_sibling_stalk(row, repo_dir, rev, pin_rev, target_tc, scans, sibling_pins)
+            for rev in revs
+        ]
+        pin_stalk = cands[0]
 
         stalks_by_fd[fd_id] = cands
         siblings_summary.append(
@@ -1112,6 +1262,8 @@ def solve_live_stack(
                 "candidates_probed": len(cands),
                 "pin_toolchain": pin_stalk.toolchain,
                 "pin_ast_errors": len(pin_stalk.ast_errors),
+                "pin_scan_s": round(pin_stalk.scan_s, 6),
+                "pin_module_findings": list(pin_stalk.ast_errors),
                 "pin_missing_paths": list(pin_stalk.missing_external_paths),
                 "pin_asupersync": list(pin_stalk.asupersync_versions),
                 "live_dirty": pin_stalk.live_dirty,
@@ -1123,9 +1275,12 @@ def solve_live_stack(
         target_toolchain=target_tc,
         target_serde_json=target_serde,
         force_topo_bisect=force_topo_bisect,
+        weights={row["id"]: row.get("weight", 1) for row in foundations},
     )
     after = protected(root)
     plan["siblings"] = siblings_summary
+    plan["core_commit"] = core
+    plan["static_ast_s"] = round(scan_elapsed, 6)
     plan["protected_lock_sha256_unchanged"] = before == after
     if before != after:
         raise RuntimeError("shared locks, admission or oracle files moved during solve_live_stack")
@@ -1179,7 +1334,7 @@ def main():
             print(
                 f"Stack Plan ({plan['solver_mode']}, coherent={plan['coherent']}, "
                 f"siblings={plan['sibling_count']}, ast_rejected={plan['static_ast_rejected_count']}, "
-                f"H1_cores={len(plan['h1_obstruction_cores'])}, {plan['cold_s']}s)"
+                f"H1_cores={len(plan['h1_obstruction_cores'])}, solve={plan['solve_s']}s)"
             )
             for core in plan["h1_obstruction_cores"]:
                 print(f"  [H1 {core['core_id']}] ({core['kind']}): {core['detail']}")
@@ -1204,7 +1359,7 @@ def main():
             else revisions["FD-FSIM"]["toolchain"]
         )
         eligible = workers(channel)
-        root = Path(tempfile.mkdtemp(prefix="frob-first-", dir=pinned.scratch_base()))
+        root = Path(tempfile.mkdtemp(prefix="frob-first-", dir=admission_scratch_dir()))
         print("scratch", root, flush=True)
         records, inputs = prepare(root, revisions, args.candidate, args.fsql)
         results = dispatch(root, channel, eligible, deadline)

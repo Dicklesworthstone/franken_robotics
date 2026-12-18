@@ -1,15 +1,19 @@
+#!/usr/bin/env python3
 """Real immutable Git inputs for the pre-admission path, without Cargo or network."""
 
 import argparse
 import contextlib
 import io
+import itertools
 import json
+import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-import sys
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
@@ -67,6 +71,85 @@ class CandidateTests(unittest.TestCase):
             "crates/fs-mbd-material/src/lowering_services/mod.rs", "// services\n"
         )
         return self.commit(self.old)
+
+    def test_ast_mod_completeness_catches_broken_mod_on_git_tree(self):
+        self.write("crates/fs-scenario/src/lib.rs", "pub mod kitchen;\npub mod intact;\n")
+        self.write("crates/fs-scenario/src/intact.rs", "pub fn ok() {}\n")
+        self.write("crates/fs-mbd-material/src/lowering_services.rs", "// present\n")
+        broken = self.commit(self.old)
+        self.write("crates/fs-scenario/src/kitchen/mod.rs", "pub fn k() {}\n")
+        fixed = self.commit(broken)
+        for rev, count in ((broken, 1), (fixed, 0)):
+            errors = probe.ast_mod_completeness_errors(
+                self.repo, rev, probe.inventory(self.repo, rev)
+            )
+            self.assertEqual(len(errors), count)
+            if count:
+                self.assertIn("kitchen.rs", errors[0])
+
+    def test_scan_all_roots_and_resolve_only_the_attached_attributes(self):
+        self.complete()
+        for i in range(130):
+            self.write(f"crates/a{i}/src/lib.rs", "// ok\n")
+        src = "crates/z/src/"
+        self.write(
+            src + "main.rs",
+            '''
+            const HELP: &str = r#"
+            mod string_example;
+            "#;
+            /* nested /* inner */
+            mod commented;
+            */
+            pub mod outer { pub mod present; mod absent; }
+            #[path = "elsewhere.rs"] mod relocated;
+            #[cfg(test)]
+            mod testing;
+            pub(crate) mod
+                broken;
+            mod ambiguous;
+            #[path = "missing.rs"]
+            mod explicit;
+            ''',
+        )
+        for name in ("outer/present.rs", "elsewhere.rs", "ambiguous.rs", "ambiguous/mod.rs"):
+            self.write(src + name, "// ok\n")
+        rev = self.commit(self.old)
+        self.write(src + "broken.rs", "// uncommitted\n")
+        errors = probe.ast_mod_completeness_errors(
+            self.repo, rev, probe.inventory(self.repo, rev)
+        )
+        self.assertEqual(len(errors), 4, errors)
+        for path in ("outer/absent.rs", "broken.rs", "ambiguous.rs", "missing.rs"):
+            self.assertTrue(any(src + path in e for e in errors), errors)
+
+    def test_external_manifest_must_exist_at_the_sibling_pin(self):
+        manifest = '[dependencies]\nfeature = { path = "../frankensim/crates/extra" }\n'
+        self.write("crates/extra/Cargo.toml", '[package]\nname = "extra"\n')
+        for rev in (self.old, self.commit(self.old)):
+            missing = probe._extract_missing_sibling_paths(
+                manifest, self.root / "consumer", {self.repo: rev}
+            )
+            self.assertEqual(missing, ("../frankensim/crates/extra",) if rev == self.old else ())
+
+    def test_live_solve_uses_committed_core_lock_and_stack(self):
+        self.complete()
+        self.write("franken-stack.lock", 'toolchain = "nightly-2026-08-31"\n')
+        self.write(
+            "Cargo.lock",
+            '[[package]]\nname = "asupersync"\nversion = "0.7.0"\n'
+            '[[package]]\nname = "serde_json"\nversion = "1.0.154"\n',
+        )
+        probe.git(self.repo, "add", "--", "franken-stack.lock")
+        rev = self.commit(self.old)
+        self.write("Cargo.lock", "dirty\n")
+        self.write("franken-stack.lock", "dirty\n")
+        plan = probe.solve_live_stack(self.repo)
+        self.assertTrue(plan["coherent"], plan["h1_obstruction_cores"])
+        self.assertEqual(plan["h0_candidate_tuple"]["CORE"]["commit"], rev)
+        self.assertEqual(plan["sibling_count"], 0)
+        self.assertTrue(plan["protected_lock_sha256_unchanged"])
+        self.assertEqual((self.repo / "Cargo.lock").read_text(), "dirty\n")
 
     def test_dirty_overlay_does_not_repair_original_both_rust_layouts(self):
         self.write("crates/fs-scenario/src/kitchen.rs", "// overlay\n")
@@ -285,6 +368,10 @@ class ResolutionTests(unittest.TestCase):
             "candidate.resolve": 101,
         }
         self.assertEqual(probe.result_phase(codes), "candidate.resolve")
+        self.assertEqual(
+            probe.result_phase({k: v for k, v in codes.items() if k != "candidate.resolve"}),
+            "candidate.locked",
+        )
         codes.update(
             {
                 "candidate.resolve": 0,
@@ -311,49 +398,142 @@ class ResolutionTests(unittest.TestCase):
 
 
 class StackSolverTests(unittest.TestCase):
-    def test_ast_mod_completeness_catches_broken_mod_on_git_tree(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "fake_sim"
-            (repo / "crates/fs-scenario/src").mkdir(parents=True)
-            (repo / "crates/fs-scenario/src/lib.rs").write_text(
-                "pub mod kitchen;\npub mod intact;\n", encoding="utf-8"
+    @staticmethod
+    def candidate(fd, distance, *versions):
+        return probe.StalkCandidate(
+            fd, fd, f"{distance:040x}", "nightly-2026-08-31",
+            versions, ("1.0.154",), (), (), distance, "fast-forward", "consume", "M0",
+        )
+
+    def test_timeout_and_clause_fallback_reconsider_earlier_choices(self):
+        a, b = "FD-ASUP", "FD-FSIM"
+        stalks = {
+            a: [self.candidate(a, 0, "0.6.2"), self.candidate(a, 5, "0.7.0")],
+            b: [self.candidate(b, 0, "0.7.0")],
+        }
+        for options in ({}, {"wall_cap_s": 0}, {"clause_cap": 1}, {"force_topo_bisect": True}):
+            with self.subTest(options=options):
+                plan = probe.solve_compatibility_graph(stalks, **options)
+                if options:
+                    self.assertEqual(plan["solver_mode"], "topo-bisect")
+                self.assertTrue(plan["coherent"])
+                self.assertEqual(plan["commit_distance_l1"], 5)
+                self.assertEqual(plan["h1_obstruction_cores"], [])
+                self.assertEqual(plan["upstream_patch_prescriptions"], [])
+
+    def test_deadline_during_propagation_restarts_with_fallback(self):
+        graph = {
+            fd: [self.candidate(fd, 1, "0.7.0")] for fd in ("FD-ASUP", "FD-FSIM")
+        }
+        with patch.object(probe.time, "monotonic", side_effect=[0, 0, 0, 11, 12]):
+            plan = probe.solve_compatibility_graph(graph)
+        self.assertEqual(plan["solver_mode"], "topo-bisect")
+        self.assertEqual(plan["commit_distance_l1"], 2)
+
+    def test_core_runtime_participates_in_shared_version_clause(self):
+        graph = {
+            "CORE": [self.candidate("CORE", 0, "0.7.0")],
+            "FD-FSQL": [self.candidate("FD-FSQL", 0, "0.6.2")],
+        }
+        plan = probe.solve_compatibility_graph(graph)
+        self.assertFalse(plan["coherent"])
+        self.assertEqual(plan["h1_obstruction_cores"][0]["members"], ["CORE", "FD-FSQL"])
+        graph["FD-FSQL"].append(self.candidate("FD-FSQL", 7, "0.7.0"))
+        self.assertEqual(probe.solve_compatibility_graph(graph)["commit_distance_l1"], 7)
+
+    def test_three_way_unsat_core_is_irreducible_and_ignores_free_sibling(self):
+        graph = {
+            fd: [self.candidate(fd, i, v) for i, v in enumerate(versions)]
+            for fd, versions in (
+                ("FD-ASUP", ("a", "b")), ("FD-FSIM", ("b", "c")), ("FD-FSQL", ("a", "c"))
             )
-            (repo / "crates/fs-scenario/src/intact.rs").write_text(
-                "pub fn ok() {}\n", encoding="utf-8"
+        }
+        graph["FD-FT"] = [self.candidate("FD-FT", 0)]
+        for fallback in (False, True):
+            plan = probe.solve_compatibility_graph(graph, force_topo_bisect=fallback)
+            self.assertFalse(plan["coherent"])
+            core, = plan["h1_obstruction_cores"]
+            self.assertEqual(core["members"], ["FD-ASUP", "FD-FSIM", "FD-FSQL"])
+            for fd in core["members"]:
+                smaller = {k: v for k, v in graph.items() if k != fd}
+                self.assertTrue(probe.solve_compatibility_graph(smaller)["coherent"])
+
+    def test_weighted_solver_matches_exhaustive_assignment_cost(self):
+        weights = {"FD-ASUP": 7, "FD-FSIM": 2, "FD-FSQL": 3}
+        for versions in itertools.product(("a", "b", None), repeat=3):
+            graph = {
+                fd: [
+                    self.candidate(fd, 1, *([v] if v else [])),
+                    self.candidate(fd, 3, "a"),
+                    self.candidate(fd, 4, "b"),
+                ]
+                for fd, v in zip(weights, versions)
+            }
+            expected, commits = min(
+                (
+                    sum(weights[s.fd_id] * s.commit_distance for s in group),
+                    tuple(s.commit for s in group),
+                )
+                for group in itertools.product(*graph.values())
+                if len({v for s in group for v in s.asupersync_versions}) <= 1
             )
-            subprocess.run(["git", "init", "-q"], cwd=repo, check=True, timeout=15)
-            subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True, timeout=15)
-            subprocess.run(["git", "config", "user.name", "T"], cwd=repo, check=True, timeout=15)
-            subprocess.run(["git", "add", "."], cwd=repo, check=True, timeout=15)
-            subprocess.run(["git", "commit", "-q", "-m", "broken"], cwd=repo, check=True, timeout=15)
-            rev_broken = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, timeout=15).decode().strip()
+            for fallback in (False, True):
+                plan = probe.solve_compatibility_graph(
+                    graph, weights=weights, force_topo_bisect=fallback
+                )
+                chosen = plan["h0_candidate_tuple"]
+                self.assertEqual(tuple(chosen[k]["commit"] for k in weights), commits)
+                self.assertEqual(plan["weighted_distance"], expected)
+                self.assertEqual(
+                    plan["commit_distance_l1"], sum(v["commit_distance"] for v in chosen.values())
+                )
+                self.assertFalse(plan["h1_obstruction_cores"])
 
-            files_broken = probe.inventory(repo, rev_broken)
-            errs_broken = probe.ast_mod_completeness_errors(repo, rev_broken, files_broken)
-            self.assertEqual(len(errs_broken), 1)
-            self.assertIn("kitchen.rs", errs_broken[0])
+    def test_empty_domain_and_duplicate_runtime_are_not_admissible(self):
+        fd = "FD-ASUP"
+        same_version = probe._lock_versions(
+            {"package": [
+                {"name": "asupersync", "version": "0.7.0", "source": "registry"},
+                {"name": "asupersync", "version": "0.7.0", "source": "git"},
+            ]},
+            "asupersync",
+        )
+        for candidates in (
+            [],
+            [self.candidate(fd, 0, "0.6.2", "0.7.0")],
+            [self.candidate(fd, 0, *same_version)],
+        ):
+            plan = probe.solve_compatibility_graph({fd: candidates})
+            self.assertFalse(plan["coherent"])
+            self.assertEqual(plan["h1_obstruction_cores"][0]["members"], [fd])
 
-            (repo / "crates/fs-scenario/src/kitchen").mkdir()
-            (repo / "crates/fs-scenario/src/kitchen/mod.rs").write_text("pub fn k() {}\n", encoding="utf-8")
-            subprocess.run(["git", "add", "."], cwd=repo, check=True, timeout=15)
-            subprocess.run(["git", "commit", "-q", "-m", "fixed"], cwd=repo, check=True, timeout=15)
-            rev_fixed = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, timeout=15).decode().strip()
+    def test_admission_staging_rejects_repo_before_mkdir(self):
+        with (
+            patch.dict(os.environ, BIG_SCRATCH=str(_REPO_ROOT / "scripts")),
+            self.assertRaisesRegex(ValueError, "outside"),
+        ):
+            probe.admission_scratch_dir()
 
-            files_fixed = probe.inventory(repo, rev_fixed)
-            errs_fixed = probe.ast_mod_completeness_errors(repo, rev_fixed, files_fixed)
-            self.assertEqual(errs_fixed, [])
+    def test_read_only_cargo_commands_are_locked(self):
+        commands = [
+            line for line in Path(probe.__file__).with_suffix(".sh").read_text().splitlines()
+            if " cargo " in line and any(f" cargo {sub} " in line for sub in ("metadata", "tree", "check"))
+        ]
+        self.assertGreaterEqual(len(commands), 4)
+        for line in commands:
+            self.assertIn("--locked", line.replace(";", " ").split())
 
     def test_missing_external_sibling_paths_caught_for_fd_fsym(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "frankensympy"
-            repo.mkdir()
-            toml_text = (
-                "[dependencies]\n"
-                "fnp = { path = \"../franken_numpy-pin\" }\n"
-                "fsci = { path = \"../frankenscipy-pin\" }\n"
-            )
-            missing = probe._extract_missing_sibling_paths(toml_text, repo)
-            self.assertEqual(missing, ("../franken_numpy-pin", "../frankenscipy-pin"))
+        repo = Path(tempfile.mkdtemp(dir=probe.pinned.scratch_base())) / "frankensympy"
+        repo.mkdir()
+        toml_text = (
+            "[dependencies]\n"
+            "fnp = { path = \"../franken_numpy-pin\" }\n"
+            "fsci = { path = \"../frankenscipy-pin\" }\n"
+            "# comment = { path = \"../ignored\" }\n"
+        )
+        missing = probe._extract_missing_sibling_paths(toml_text, repo)
+        self.assertEqual(missing, ("../franken_numpy-pin", "../frankenscipy-pin"))
 
     def test_maxsat_finds_min_l1_coherent_global_section(self) -> None:
         stalks = {

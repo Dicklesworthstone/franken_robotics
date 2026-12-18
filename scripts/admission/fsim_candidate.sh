@@ -62,14 +62,10 @@ probe() {
         cp Cargo.lock "$out/$label.original.lock"
         sha256sum Cargo.lock franken-stack.lock ../frankensim/Cargo.lock
         phase "$label.stack" cargo xtask check-stack || :
-        if ! phase "$label.locked" cargo metadata --format-version 1 --locked; then
-            # Record the untouched failure before trying a disposable lock.
+        if ! phase "$label.locked" cargo metadata --format-version 1 --locked --offline; then
+            # Preserve both diagnostics. Only the coordinated pin update can re-resolve.
             phase "$label.locked-check" cargo check -p frob-fsim --all-targets --locked || :
-            if [[ $label == original ]]; then continue; fi
-            phase "$label.resolve" cargo metadata --format-version 1 || continue
-            cp Cargo.lock "$out/$label.resolved.lock"
-            phase "$label.resolved-stack" cargo xtask check-stack || :
-            phase "$label.relocked" cargo metadata --format-version 1 --locked || continue
+            continue
         fi
         if [[ $label == original ]]; then
             phase "$label.locked-check" cargo check -p frob-fsim --all-targets --locked || :

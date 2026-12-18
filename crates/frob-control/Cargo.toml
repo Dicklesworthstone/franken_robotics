@@ -1,0 +1,26 @@
+[package]
+name = "frob-control"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Right-Invariant EKF on SE2(3) with NIS slip rejection, Galois torque safety shield, cart/quadruped controllers, and log-domain Schrodinger-Bridge policy morphing (RCB-07C, RCB-19)."
+
+[package.metadata.frob]
+layer = 4
+rank = 2
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+frob-lie = { path = "../frob-lie" }
+frob-actuate = { path = "../frob-actuate" }
+frob-model = { path = "../frob-model" }
+frob-dyn = { path = "../frob-dyn" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

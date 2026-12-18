@@ -1,0 +1,51 @@
+# Crate Contract: `frob-control`
+
+Layer 4, Rank 2 — Decision plane — Tier Solid+Frontier (`RCB-07C`, `RCB-19`, §22; scope cap 16,000 lines of Rust including tests).
+
+## Purpose
+
+`frob-control` implements the Right-Invariant Extended Kalman Filter on $SE_2(3)$ with $\chi^2$ Normalized Innovation Squared (NIS) foot-slip rejection (`iekf_se23.rs`), the Galois-Connection Actuator Safety Shield certifying `Proposed<TorqueCmd>` into `Checked<TorqueCmd>` via `frob-actuate` limits (`shield.rs`), deterministic Threshold Cart & Quadruped controllers (`synth.rs`, `cart_ctrl.rs`, `quad_ctrl.rs`), and warm-started log-domain Sinkhorn–Knopp Schrödinger-Bridge policy morphing (`schrodinger_morph.rs`, Lever M18).
+
+## Inputs
+
+- IMU angular velocity / specific force measurements and foot-contact velocity observations for $SE_2(3)$ IEKF updates.
+- Actuator electrical/thermal envelopes from `frob-actuate` and controller `Proposed<TorqueCmd>` outputs.
+- Source and target discrete policy distributions plus transport cost matrices and entropic regularization $\varepsilon > 0$ for log-domain Sinkhorn morphing.
+
+## Outputs
+
+- Filtered `Se23State` estimates with explicit `NisGateOutcome` (`Accepted` vs `SlipRejected`).
+- Sealed `Checked<TorqueCmd>` envelopes certified by `frob_core::m1_contracts::ShieldGate`.
+- Converged doubly-stochastic Schrödinger-Bridge transport plans (`MorphOutcome::Converged`) or fail-closed `MorphOutcome::CbfSafeStopFallback` when Sinkhorn iteration budget `K` is insufficient.
+
+## Invariants
+
+- **Right-Invariant $SE_2(3)$ state integrity:** Rotation matrices stay orthogonal on $SO(3)$ ($\|R^T R - I\|_F < 10^{-11}$) and high-NIS slip outliers are rejected before corrupting velocity/position estimates.
+- **Sealed torque typestate (L-1):** Controllers emit `Proposed<TorqueCmd>`; only `GaloisActuatorShield::certify` produces `Checked<TorqueCmd>`.
+- **Zero-NaN log-domain Sinkhorn (`RCB-19`):** Stabilization via `log-sum-exp` produces finite, non-negative, marginal-conserving plans at $\varepsilon = 10^{-3}$ with zero IEEE-754 underflow, and falls back to `cbf-safe-stop-fallback` whenever `max_iters` is exhausted (`K = 1` negative control).
+- **Workspace hygiene (L-1, L-6, L-7, L-11):** Layer 4, rank 2, decision plane (zero upward dependency on Layer-5 `frob-shield` or Layer-6 `frob-chronicle`); zero `unsafe` (`#![forbid(unsafe_code)]`); zero stdout/stderr printing.
+
+## Refusals
+
+No crate-local refusal codes at initial landing (`refusals = []`); invalid torque dimensions/non-finite inputs bubble `frob-core` `FROB-REF-701` refusals via `ShieldGate`.
+
+## Determinism class
+
+`D1` (deterministic IEEE-754) for IEKF state estimation, controller stepping, and log-domain Sinkhorn iterations.
+
+## Evidence class of outputs
+
+`Tested` for verified $SE_2(3)$ NIS rejection, Galois torque clamping, and log-domain Sinkhorn marginal convergence.
+
+## Validity domain
+
+- Finite IMU/contact measurements, positive-definite covariance diagonals, valid `frob-actuate` motor envelopes, and non-empty finite probability simplexes (`sum == 1`) with $\varepsilon > 0$.
+
+## Oracles
+
+- $SE_2(3)$ NIS slip-rejection & Galois torque-shield clamping tests (`tests/iekf_and_shield.rs`).
+- Log-domain Sinkhorn at $\varepsilon = 10^{-3}$ (`K <= 32`) + `K = 1` `cbf-safe-stop-fallback` negative control (`tests/schrodinger_morph_cbf.rs`).
+
+## Known gaps
+
+- Full $15 \times 15$ bias-augmented IMU Riccati covariance propagation and Layer-5 `frob-shield` CBF composition hook integrate downstream.

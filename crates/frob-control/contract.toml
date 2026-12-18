@@ -1,0 +1,29 @@
+# Machine-readable crate contract for frob-control (RCB-07C, RCB-19, N34-08).
+
+[crate]
+name = "frob-control"
+layer = 4
+rank = 2
+plane = "decision"
+determinism = "D1"
+evidence = "Tested"
+gates = []
+refusals = []
+
+[budgets]
+wall_ms = 50
+memory_mib = 128
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]
+
+[api.float_ok]
+"iekf_se23" = "SE2(3) state matrix (R, v, p), IMU kinematics, and chi-squared NIS innovation gating statistics (RCB-07C)."
+"shield" = "Actuator-envelope-derived Galois torque limits and speed/thermal operating points (RCB-07C)."
+"synth" = "Dimensionless PD/feedforward controller gains and synthesized torque commands (RCB-07C)."
+"cart_ctrl" = "Threshold Cart differential-drive reference speed/torque controller state (RCB-07C)."
+"quad_ctrl" = "Quadruped stance/swing PD joint controller state (RCB-07C)."
+"schrodinger_morph" = "Log-domain Sinkhorn-Knopp optimal-transport cost matrices, entropic regularization eps, and probability marginals (RCB-19)."

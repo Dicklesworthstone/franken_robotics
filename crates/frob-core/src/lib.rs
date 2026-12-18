@@ -18,7 +18,9 @@
 
 #![deny(unsafe_code)]
 
+pub mod artifact_graph;
 pub mod auth;
+pub mod blame;
 pub mod candidate;
 pub mod canon;
 pub mod contract;
@@ -26,17 +28,22 @@ pub mod envelope_escrow;
 pub mod evidence;
 pub mod fork;
 pub mod graph_id;
+pub mod hindsight;
 pub mod hist;
 pub mod id;
 pub mod json;
+pub mod m1_contracts;
 pub mod perf;
 pub mod ports;
 pub mod proof;
 pub mod qty;
 pub mod refusal;
 pub mod registry;
+pub mod safety_labels;
+pub mod shrinker;
 pub mod stack;
 pub mod trust;
+pub mod voi_probe;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod testkit;

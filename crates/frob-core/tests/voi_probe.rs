@@ -1,0 +1,62 @@
+#![deny(unsafe_code)]
+
+//! Integration tests for `RCB-14` Bayesian `VOI(E) / c(E)` probe ranker and
+//! deterministic `minimax-regret-fallback` (`crates/frob-core/src/voi_probe.rs`).
+
+use frob_core::voi_probe::{ProbeCandidate, VoiBudget, VoiMode, rank_probes};
+
+#[test]
+fn exact_bayes_voi_matches_closed_form_two_state_probe() {
+    // 2 equiprobable friction states: {low_mu, high_mu}
+    // Action 0 (fast): utility [-10, +10] -> prior EV = 0
+    // Action 1 (safe): utility [ +2,  +2] -> prior EV = +2 (best prior = +2)
+    // Perfect probe separating states:
+    //   bucket 0 (low_mu, p=0.5): choose safe (+2) -> 0.5 * 2 = 1.0
+    //   bucket 1 (high_mu, p=0.5): choose fast (+10) -> 0.5 * 10 = 5.0
+    //   posterior EV = 6.0 => exact VOI = 6.0 - 2.0 = 4.0!
+    let prior = vec![0.5, 0.5];
+    let utilities = vec![vec![-10.0, 10.0], vec![2.0, 2.0]];
+    let probes = vec![
+        ProbeCandidate {
+            probe_id: "measure_real_mu".to_owned(),
+            command: "frob ground identify --surface tile".to_owned(),
+            cost_s: 2.0,
+            particle_obs_buckets: vec![0, 1],
+        },
+        ProbeCandidate {
+            probe_id: "uninformative_probe".to_owned(),
+            command: "frob doctor".to_owned(),
+            cost_s: 0.5,
+            particle_obs_buckets: vec![0, 0],
+        },
+    ];
+
+    let report = rank_probes(&prior, &utilities, &probes, VoiBudget::default());
+    assert_eq!(report.voi_mode, VoiMode::ExactBayesQuadrature);
+    assert!((report.prior_best_utility - 2.0).abs() <= 1e-12);
+    assert_eq!(report.ranked[0].probe_id, "measure_real_mu");
+    assert!((report.ranked[0].voi - 4.0).abs() <= 1e-12);
+    assert!((report.ranked[0].voi_per_cost - 2.0).abs() <= 1e-12);
+    assert_eq!(report.ranked[1].probe_id, "uninformative_probe");
+    assert!(report.ranked[1].voi.abs() <= 1e-12);
+}
+
+#[test]
+fn particle_budget_overflow_triggers_minimax_regret_fallback() {
+    // 300 particles > default cap 256 -> deterministic fallback!
+    let prior = vec![1.0; 300];
+    let utilities = vec![vec![1.0; 300], vec![-1.0; 300]];
+    let probes = vec![ProbeCandidate {
+        probe_id: "p1".to_owned(),
+        command: "frob doctor".to_owned(),
+        cost_s: 1.0,
+        particle_obs_buckets: (0..300u32).collect(),
+    }];
+
+    let report = rank_probes(&prior, &utilities, &probes, VoiBudget::default());
+    assert_eq!(report.voi_mode, VoiMode::MinimaxRegretFallback);
+    assert!(report
+        .fallback_reason
+        .as_deref()
+        .is_some_and(|r| r.contains("particle-budget-exceeded")));
+}

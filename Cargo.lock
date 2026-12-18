@@ -679,6 +679,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "frob-algebra"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+ "frob-lie",
+]
+
+[[package]]
 name = "frob-arena"
 version = "0.0.1"
 dependencies = [
@@ -733,6 +741,13 @@ version = "0.0.1"
 dependencies = [
  "fs-blake3",
  "fs-qty",
+]
+
+[[package]]
+name = "frob-design"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
 ]
 
 [[package]]

@@ -140,9 +140,10 @@ fi
 # Stage 1: Surface parity over stdio (and loopback HTTP when frob-mcp is present)
 # ---------------------------------------------------------------------------
 e2e_step "parity_stdio" "Run frob-surface-diff parity over stdio"
+MCP_BIN=""
 PARITY_ARGS=(parity --milestone "${MILESTONE}" --frob "${FROB_BIN}" --json "${CLUSTER_ARGS[@]+"${CLUSTER_ARGS[@]}"}")
-if [ -n "${FROB_MCP_BIN:-}" ] && [ -x "${FROB_MCP_BIN}" ]; then
-  PARITY_ARGS+=(--frob-mcp "${FROB_MCP_BIN}")
+if MCP_BIN="$(_verbs_resolve_mcp_bin)"; then
+  PARITY_ARGS+=(--frob-mcp "${MCP_BIN}")
 else
   e2e_skip "frob-mcp binary absent; running CLI-only parity"
   PARITY_ARGS+=(--no-mcp)
@@ -158,15 +159,26 @@ e2e_metric "cli_verbs" "${CLI_COUNT}" "count" --gate GATE-TETHER-02
 e2e_metric "mcp_tools" "${MCP_COUNT}" "count" --gate GATE-TETHER-02
 e2e_assert_eq "cli_equals_registry" "${CLI_COUNT}" "${REG_COUNT}"
 
-if [ -n "${FROB_MCP_BIN:-}" ] && [ -x "${FROB_MCP_BIN}" ]; then
+if [ -n "${MCP_BIN}" ]; then
   e2e_assert_eq "mcp_equals_registry" "${MCP_COUNT}" "${REG_COUNT}"
 
   e2e_step "parity_http" "Start frob-mcp on loopback HTTP and verify HTTP transport parity"
   HTTP_PORT_FILE="${E2E_WORK_DIR}/mcp_http_port"
   HTTP_LOG="${E2E_WORK_DIR}/frob_mcp_http.log"
-  "${FROB_MCP_BIN}" --http 127.0.0.1:0 --clusters all --port-file "${HTTP_PORT_FILE}" >"${HTTP_LOG}" 2>&1 &
+  "${MCP_BIN}" --http 127.0.0.1:0 --clusters all --port-file "${HTTP_PORT_FILE}" >"${HTTP_LOG}" 2>&1 &
   MCP_HTTP_PID=$!
-  trap 'kill "${MCP_HTTP_PID}" 2>/dev/null || true' EXIT
+  _verbs_registry_cleanup_http() {
+    local rc=$?
+    if [ -n "${MCP_HTTP_PID:-}" ]; then
+      kill "${MCP_HTTP_PID}" 2>/dev/null || true
+      wait "${MCP_HTTP_PID}" 2>/dev/null || true
+      MCP_HTTP_PID=""
+    fi
+    set +e
+    (exit "${rc}")
+    _e2e_finish
+  }
+  trap _verbs_registry_cleanup_http EXIT
 
   WAIT_I=0
   while [ ! -s "${HTTP_PORT_FILE}" ] && [ "${WAIT_I}" -lt 50 ]; do
@@ -184,7 +196,8 @@ if [ -n "${FROB_MCP_BIN:-}" ] && [ -x "${FROB_MCP_BIN}" ]; then
   fi
   kill "${MCP_HTTP_PID}" 2>/dev/null || true
   wait "${MCP_HTTP_PID}" 2>/dev/null || true
-  trap - EXIT
+  MCP_HTTP_PID=""
+  trap _e2e_finish EXIT
 fi
 
 # ---------------------------------------------------------------------------

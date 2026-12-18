@@ -5,6 +5,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
+# shellcheck source=scripts/e2e/verbs_lib.sh
+source "${SCRIPT_DIR}/verbs_lib.sh"
 e2e_init verbs_one_name NJL-04 "$@"
 e2e_gate GATE-TETHER-02
 
@@ -102,7 +104,33 @@ if [ "${dry}" != "1" ]; then
 fi
 
 e2e_step retired_mcp "Check unknown retired MCP tools and tool-list exclusion"
-e2e_skip "BD-023 supplies the MCP client and live tool registration"
+if [ "${dry}" = "1" ]; then
+  dry_mcp="${FROB_MCP_BIN:-frob-mcp}"
+  e2e_cmd --name mcp_tools_list -- "${dry_mcp}" --stdio-once '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+  e2e_cmd --name mcp_unknown_tool -- "${dry_mcp}" --stdio-once '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nosuch_verb","arguments":{}}}'
+elif mcp_bin="$(_verbs_resolve_mcp_bin)"; then
+  e2e_cmd --name mcp_tools_list -- "${mcp_bin}" --stdio-once '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+  e2e_assert_eq mcp_tools_list_exit "${E2E_LAST_EXIT}" 0
+  mcp_list_out="${E2E_LAST_STDOUT}"
+  while IFS='|' read -r name _; do
+    tool_id="${name//./_}"
+    tool_id="${tool_id//-/_}"
+    found=absent
+    if grep -Fq -e "\"${name}\"" -e "\"${tool_id}\"" "${mcp_list_out}"; then
+      found=present
+    fi
+    e2e_assert_eq "mcp_tools_list_${name}" "${found}" absent
+    req_json="{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"${tool_id}\",\"arguments\":{}}}"
+    e2e_cmd --name "mcp_retired_${tool_id}" -- "${mcp_bin}" --stdio-once "${req_json}"
+    e2e_assert_eq "mcp_retired_${tool_id}_exit" "${E2E_LAST_EXIT}" 0
+    e2e_assert_json "mcp_retired_${tool_id}_code" /error/code -32602
+  done < <(retired_rows)
+  e2e_cmd --name mcp_unknown_tool -- "${mcp_bin}" --stdio-once '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nosuch_verb","arguments":{}}}'
+  e2e_assert_eq mcp_unknown_tool_exit "${E2E_LAST_EXIT}" 0
+  e2e_assert_json mcp_unknown_tool_code /error/code -32602
+else
+  e2e_skip "frob-mcp binary not built; build with cargo build -p frob-mcp --bin frob-mcp"
+fi
 
 e2e_step robot_docs "Check robot-docs for retired spellings"
 e2e_cmd --name robot_docs -- "${FROB_BIN}" --json robot-docs

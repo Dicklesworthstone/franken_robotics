@@ -22,13 +22,20 @@ fail() {
 }
 
 # 1. Verify scripts exist and have valid bash syntax.
-for rel in scripts/e2e/verbs_lib.sh scripts/e2e/verbs_registry.sh; do
+for rel in scripts/e2e/verbs_lib.sh scripts/e2e/verbs_registry.sh scripts/e2e/verbs_wm.sh scripts/e2e/verbs_sim.sh scripts/e2e/verbs_one_name.sh scripts/e2e/rcb_05a_mcp_so2.sh; do
   if bash -n "${REPO_ROOT}/${rel}"; then
     ok "bash -n ${rel}"
   else
     fail "bash -n ${rel}"
   fi
 done
+
+# 1b. Regression check: no verbs_*.sh script may wipe lib.sh's _e2e_finish EXIT trap (`trap - EXIT`).
+if grep -En '^[[:space:]]*trap[[:space:]]+-[[:space:]]+EXIT\b' "${REPO_ROOT}"/scripts/e2e/verbs_*.sh >/dev/null 2>&1; then
+  fail "found bare 'trap - EXIT' in scripts/e2e/verbs_*.sh (clobbers _e2e_finish)"
+else
+  ok "no verbs_*.sh script clobbers _e2e_finish with bare 'trap - EXIT'"
+fi
 
 # 2. Verify header contract on scripts/e2e/verbs_registry.sh.
 HDR="$(grep -m1 '^# e2e:' "${REPO_ROOT}/scripts/e2e/verbs_registry.sh" || true)"

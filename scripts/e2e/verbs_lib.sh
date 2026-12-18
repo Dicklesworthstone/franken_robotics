@@ -33,6 +33,29 @@ _verbs_resolve_diff_bin() {
   return 1
 }
 
+_verbs_resolve_mcp_bin() {
+  if [ -n "${FROB_MCP_BIN:-}" ] && [ -x "${FROB_MCP_BIN}" ]; then
+    printf '%s' "${FROB_MCP_BIN}"
+    return 0
+  fi
+  local cand
+  for cand in \
+    "${CARGO_TARGET_DIR:-}/debug/frob-mcp" \
+    "${CARGO_TARGET_DIR:-}/release/frob-mcp" \
+    "${E2E_REPO_ROOT}/target/debug/frob-mcp" \
+    "${E2E_REPO_ROOT}/target/release/frob-mcp"; do
+    if [ -n "${cand}" ] && [ -x "${cand}" ]; then
+      printf '%s' "${cand}"
+      return 0
+    fi
+  done
+  if command -v frob-mcp >/dev/null 2>&1; then
+    command -v frob-mcp
+    return 0
+  fi
+  return 1
+}
+
 # Run all six logged conformance checks for `<cluster>`:
 #   1. `frob-surface-diff parity --cluster <cluster>`
 #   2. `frob-surface-diff snapshot --check --cluster <cluster>`
@@ -54,9 +77,10 @@ verbs_cluster_conformance() {
     return 0
   fi
 
+  local mcp_bin=""
   local parity_args=(parity --cluster "${cluster}" --milestone "${milestone}" --frob "${FROB_BIN}" --json)
-  if [ -n "${FROB_MCP_BIN:-}" ] && [ -x "${FROB_MCP_BIN}" ]; then
-    parity_args+=(--frob-mcp "${FROB_MCP_BIN}")
+  if mcp_bin="$(_verbs_resolve_mcp_bin)"; then
+    parity_args+=(--frob-mcp "${mcp_bin}")
   elif [ -n "${FROB_MCP_URL:-}" ]; then
     parity_args+=(--mcp-url "${FROB_MCP_URL}")
   else

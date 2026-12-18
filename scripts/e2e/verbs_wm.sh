@@ -433,7 +433,18 @@ WM_MCP_PORT_FILE="${E2E_WORK_DIR}/wm_mcp_http_port"
 WM_MCP_HTTP_LOG="${E2E_WORK_DIR}/wm_mcp_http.log"
 "${WM_MCP_BIN}" --http 127.0.0.1:0 --clusters all --port-file "${WM_MCP_PORT_FILE}" >"${WM_MCP_HTTP_LOG}" 2>&1 &
 WM_MCP_HTTP_PID=$!
-trap 'kill "${WM_MCP_HTTP_PID}" 2>/dev/null || true' EXIT
+_verbs_wm_cleanup_http() {
+  local rc=$?
+  if [ -n "${WM_MCP_HTTP_PID:-}" ]; then
+    kill "${WM_MCP_HTTP_PID}" 2>/dev/null || true
+    wait "${WM_MCP_HTTP_PID}" 2>/dev/null || true
+    WM_MCP_HTTP_PID=""
+  fi
+  set +e
+  (exit "${rc}")
+  _e2e_finish
+}
+trap _verbs_wm_cleanup_http EXIT
 
 WM_WAIT=0
 while [ ! -s "${WM_MCP_PORT_FILE}" ] && [ "${WM_WAIT}" -lt 50 ]; do
@@ -453,7 +464,8 @@ e2e_assert_json "wm_parity_http_behaviour_diffs" "/behaviour_diffs" "[]"
 
 kill "${WM_MCP_HTTP_PID}" 2>/dev/null || true
 wait "${WM_MCP_HTTP_PID}" 2>/dev/null || true
-trap - EXIT
+WM_MCP_HTTP_PID=""
+trap _e2e_finish EXIT
 
 e2e_cmd --name "wm_surface_diff_snapshot_check" -- \
   "${WM_DIFF_BIN}" snapshot --check --cluster wm --frob "${FROB_BIN}" --json

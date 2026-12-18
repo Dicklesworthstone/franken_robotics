@@ -48,6 +48,7 @@ if mode == "check-so2-src":
     mcp_files = [
         repo / "surface/frob-mcp/src/lib.rs",
         repo / "surface/frob-mcp/src/safe02.rs",
+        repo / "surface/frob-mcp/src/protocol.rs",
         repo / "surface/frob-mcp/src/clusters/mod.rs",
         repo / "surface/frob-mcp/src/clusters/weights_wm.rs",
     ]
@@ -58,9 +59,25 @@ if mode == "check-so2-src":
         for tok in ("unsafe ", "todo!", "unimplemented!", "println!", "eprintln!", "serde_json"):
             assert tok not in c, f"forbidden token `{tok}` in {fp}"
         combined_mcp += "\n" + txt
-    for sym in ("pub struct McpRouter", "pub struct UntrustedDataEnvelope", "pub fn generate_hostile_corpus", "pub fn try_bind_http_loopback", "pub enum SyncWaitOutcome"):
+    mcp_main = (repo / "surface/frob-mcp/src/main.rs").read_text(encoding="utf-8")
+    mcp_main_code = "\n".join(ln for ln in mcp_main.splitlines() if not ln.lstrip().startswith("//"))
+    assert "#![forbid(unsafe_code)]" in mcp_main, "missing #![forbid(unsafe_code)] in frob-mcp main.rs"
+    for tok in ("unsafe ", "todo!", "unimplemented!", "serde_json"):
+        assert tok not in mcp_main_code, f"forbidden token `{tok}` in surface/frob-mcp/src/main.rs"
+    combined_mcp += "\n" + mcp_main
+    for sym in (
+        "pub struct McpRouter",
+        "pub struct UntrustedDataEnvelope",
+        "pub fn generate_hostile_corpus",
+        "pub fn try_bind_http_loopback",
+        "pub enum SyncWaitOutcome",
+        "pub fn handle_json_rpc_line",
+        "pub fn serve_stdio",
+        "pub fn serve_http",
+        "pub fn dispatch_verb_in_process",
+    ):
         assert sym in combined_mcp, f"missing `{sym}` in surface/frob-mcp"
-    print(json.dumps({"ok": True, "mcp_files": len(mcp_files)}))
+    print(json.dumps({"ok": True, "mcp_files": len(mcp_files) + 1}))
     sys.exit(0)
 
 if mode == "check-branch-cut":
@@ -121,6 +138,9 @@ e2e_assert_file "kill_mcp_adr" "${E2E_REPO_ROOT}/docs/adr/ADR-KILL-MCP-M0.md"
 e2e_assert_file "frob_mcp_manifest" "${E2E_REPO_ROOT}/surface/frob-mcp/Cargo.toml"
 e2e_assert_file "frob_mcp_contract" "${E2E_REPO_ROOT}/surface/frob-mcp/contract.toml"
 e2e_assert_file "frob_mcp_safe02" "${E2E_REPO_ROOT}/surface/frob-mcp/src/safe02.rs"
+e2e_assert_file "frob_mcp_main" "${E2E_REPO_ROOT}/surface/frob-mcp/src/main.rs"
+e2e_assert_file "frob_mcp_protocol" "${E2E_REPO_ROOT}/surface/frob-mcp/src/protocol.rs"
+e2e_assert_file "frob_mcp_live_test" "${E2E_REPO_ROOT}/surface/frob-mcp/tests/live_rpc_and_dispatch.rs"
 
 e2e_cmd --name "verify_so2_src" -- \
   python3 "${HELPER_PY}" check-so2-src "${E2E_REPO_ROOT}" "${E2E_REPO_ROOT}/crates/frob-lie/src/so2.rs"
@@ -128,7 +148,7 @@ e2e_assert_eq "so2_src_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "so2_src_ok" "/ok" "true"
 
 if [ "${FAST_OFFLINE}" = "0" ]; then
-  e2e_step "stage2_cargo_so2_and_mcp_suites" "Run frob-lie so2_axioms and surface/frob-mcp conformance, GATE-SAFE-02, DST, and cluster tests via rch cargo"
+  e2e_step "stage2_cargo_so2_and_mcp_suites" "Run frob-lie so2_axioms and surface/frob-mcp conformance, GATE-SAFE-02, DST, cluster, and live RPC tests via rch cargo"
   e2e_cmd --name "cargo_test_so2_axioms" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
     cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-lie --test so2_axioms
@@ -136,6 +156,6 @@ if [ "${FAST_OFFLINE}" = "0" ]; then
 
   e2e_cmd --name "cargo_test_frob_mcp" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-mcp --test conformance --test smoke_and_safe02 --test dst_cancel --test cluster_parity
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-mcp --test conformance --test smoke_and_safe02 --test dst_cancel --test cluster_parity --test live_rpc_and_dispatch
   e2e_assert_eq "frob_mcp_exit" "${E2E_LAST_EXIT}" "0"
 fi

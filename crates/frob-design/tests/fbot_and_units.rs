@@ -59,4 +59,11 @@ axle_torque = 2.4 N*m
             observed: Dimension::Mass,
         }
     );
+
+    // Negative control 3: trailing garbage tokens after unit must fail closed
+    let trailing_src = "name = \"bad-trailing\"\nwheel_radius = 60 mm bogus\n";
+    let t_diag = parse_fbot(trailing_src).expect_err("must reject trailing token after unit");
+    assert_eq!(t_diag.line, 2);
+    assert_eq!(t_diag.field, "wheel_radius");
+    assert!(t_diag.message.contains("bogus"));
 }

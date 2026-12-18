@@ -72,4 +72,12 @@ fn eight_stage_design_check_cegis_and_tda_h0_h1_pass_under_budget() {
     assert_eq!(ex_stall.class, FailureClass::TorqueStall);
     let ex_slip = explain_run_telemetry(&energy_ok, 1e-6, true, false, 1.0);
     assert_eq!(ex_slip.class, FailureClass::FrictionSlip);
+
+    // Non-finite energy residual or thermal derate must fail closed (never FailureClass::Pass)
+    let mut energy_nan = energy_ok.clone();
+    energy_nan.delta_t_j = f64::NAN;
+    let ex_nan_e = explain_run_telemetry(&energy_nan, 1e-6, true, true, 1.0);
+    assert_eq!(ex_nan_e.class, FailureClass::EnergyConservationViolation);
+    let ex_nan_th = explain_run_telemetry(&energy_ok, 1e-6, true, true, f64::NAN);
+    assert_eq!(ex_nan_th.class, FailureClass::ThermalDerateLimit);
 }

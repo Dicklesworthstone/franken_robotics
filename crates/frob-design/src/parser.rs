@@ -283,6 +283,15 @@ pub fn parse_fbot(src: &str) -> Result<FbotDocument, DesignDiagnostic> {
             });
         }
         let unit_tok = parts.next().unwrap_or("1");
+        if let Some(extra) = parts.next() {
+            return Err(DesignDiagnostic {
+                line: line_no,
+                field: key.to_owned(),
+                expected_dimension: expected_dimension_for_field(key),
+                observed_dimension: None,
+                message: format!("unexpected trailing token `{extra}`"),
+            });
+        }
         let unit = SiUnit::parse(unit_tok).ok_or_else(|| DesignDiagnostic {
             line: line_no,
             field: key.to_owned(),

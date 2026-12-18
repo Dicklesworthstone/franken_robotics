@@ -49,8 +49,9 @@ if mode == "check-sos-pivot":
 
 if mode == "check-sources":
     sos = (repo / "crates/frob-lemma/src/bundle/sos.rs").read_text(encoding="utf-8")
+    code = "\n".join(ln for ln in sos.splitlines() if not ln.lstrip().startswith("//"))
     for tok in ("unsafe ", "todo!", "unimplemented!", "frob_cert", "println!"):
-        assert tok not in sos, f"forbidden token `{tok}` in sos.rs"
+        assert tok not in code, f"forbidden token `{tok}` in sos.rs"
     for sym in ("write_sos_gram_bundle", "cbf_guard_step", "StaticClampFallback", "wasserstein_dro_cvar"):
         assert sym in sos, f"missing `{sym}` in sos.rs"
     print(json.dumps({"ok": True}))

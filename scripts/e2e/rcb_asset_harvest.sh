@@ -64,8 +64,9 @@ if mode == "check-harvest-sources":
     ]
     for fp in files:
         txt = fp.read_text(encoding="utf-8")
+        code = "\n".join(ln for ln in txt.splitlines() if not ln.lstrip().startswith("//"))
         for tok in ("unsafe ", "todo!", "unimplemented!", "println!", "eprintln!", "dbg!", "serde"):
-            assert tok not in txt, f"forbidden token `{tok}` in {fp}"
+            assert tok not in code, f"forbidden token `{tok}` in {fp}"
     print(json.dumps({"ok": True, "files_checked": len(files)}))
     sys.exit(0)
 

@@ -12,7 +12,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "rcb_07_m1_flagship_loop" "RCB-07" "$@"
+FAST_OFFLINE=0
+PASSTHRU=()
+for arg in "$@"; do
+  if [ "$arg" = "--fast-offline" ]; then
+    FAST_OFFLINE=1
+  else
+    PASSTHRU+=("$arg")
+  fi
+done
+
+e2e_init "rcb_07_m1_flagship_loop" "RCB-07" "${PASSTHRU[@]+"${PASSTHRU[@]}"}"
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_07_m1_flagship_loop.sh\n'
@@ -44,19 +54,14 @@ def wheel_climb_metrics(diameter_mm: float, lip_mm: float, torque_nm: float):
     }
 
 if mode == "verify-analytic":
-    w60 = wheel_climb_metrics(60.0, 12.0, 1.2)
-    w75 = wheel_climb_metrics(75.0, 12.0, 1.2)
-    # 60 mm: r=30 mm, h=12 mm -> tread = 1.2/0.03 = 40 N, arm = sqrt(900-324)=24.0? Wait:
-    # Check both lip=12 mm (arm=24 mm, ratio=24/18=1.333) and lip=12 mm on r=60 mm / 75 mm!
-    # Wait: in Astra §4.4, wheel RADIUS is 60 mm vs 75 mm (diameter 120 mm vs 150 mm) at 12 mm lip:
-    # r=60 mm, h=12 mm -> arm = sqrt(60^2 - 48^2) = 36.0 mm, ratio = 36/48 = 0.750!
-    # r=75 mm, h=12 mm -> arm = sqrt(75^2 - 63^2) = sqrt(1656) = 40.694 mm (~40.7 mm), ratio = 40.694/63 = 0.6459 (~0.646)!
-    # And tread push at 1.2 N*m on r=30 mm vs r=37.5 mm (or 2.4 N*m on 60/75 mm, or 2 wheels * 1.2 N*m = 2.4 N*m):
-    # 2 * 1.2 / 0.060 = 40.0 N; 2 * 1.2 / 0.075 = 32.0 N!
+    # Astra §4.4 exact lip-climb geometry: wheel radius 60 mm vs 75 mm at 12 mm lip,
+    # 2.4 N*m front axle (2 front wheels * 1.2 N*m/shaft):
+    #   r=60 mm: tread = 40.0 N, arm = sqrt(60^2 - 48^2) = 36.0 mm, ratio = 36/48 = 0.750
+    #   r=75 mm: tread = 32.0 N, arm = sqrt(75^2 - 63^2) = 40.694 mm, ratio = 40.694/63 = 0.646
     r60 = 0.060
     r75 = 0.075
     h = 0.012
-    tau_axle = 2.4 # 2 front wheels * 1.2 N*m/shaft
+    tau_axle = 2.4
     tread60 = tau_axle / r60
     tread75 = tau_axle / r75
     arm60_mm = math.sqrt(r60 * r60 - (r60 - h) ** 2) * 1000.0
@@ -132,10 +137,64 @@ e2e_assert_eq "analytic_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "analytic_ok" "/ok" "true"
 e2e_assert_json "either_can_lose" "/either_design_can_lose" "true"
 
-e2e_step "stage2_verify_m1_track_artifacts" "Verify Track A/D/E/M10/M11/M17 M1 deliverables exist on disk"
+e2e_step "stage2_verify_m1_track_artifacts" "Verify all M1 Track A-E and flagship convergence deliverables exist on disk"
 e2e_assert_file "m1_contracts" "${E2E_REPO_ROOT}/crates/frob-core/src/m1_contracts.rs"
+e2e_assert_file "design_parser" "${E2E_REPO_ROOT}/crates/frob-design/src/parser.rs"
+e2e_assert_file "model_src" "${E2E_REPO_ROOT}/crates/frob-model/src/model.rs"
+e2e_assert_file "io_lib" "${E2E_REPO_ROOT}/crates/frob-io/src/lib.rs"
 e2e_assert_file "actuate_env" "${E2E_REPO_ROOT}/crates/frob-actuate/src/envelope/mod.rs"
+e2e_assert_file "algebra_reynolds" "${E2E_REPO_ROOT}/crates/frob-algebra/src/reynolds.rs"
+e2e_assert_file "dyn_aba" "${E2E_REPO_ROOT}/crates/frob-dyn/src/aba.rs"
+e2e_assert_file "contact_socp" "${E2E_REPO_ROOT}/crates/frob-contact/src/socp_newton.rs"
+e2e_assert_file "control_iekf" "${E2E_REPO_ROOT}/crates/frob-control/src/iekf_se23.rs"
+e2e_assert_file "analyze_check" "${E2E_REPO_ROOT}/crates/frob-analyze/src/design_check.rs"
+e2e_assert_file "nemesis_ldfi" "${E2E_REPO_ROOT}/crates/frob-nemesis/src/ldfi.rs"
+e2e_assert_file "autopsy_rough" "${E2E_REPO_ROOT}/crates/frob-autopsy/src/rough_sig.rs"
+e2e_assert_file "foundry_packet" "${E2E_REPO_ROOT}/crates/frob-foundry/src/packet.rs"
 e2e_assert_file "spec_eval" "${E2E_REPO_ROOT}/crates/frob-spec/src/eval/mod.rs"
 e2e_assert_file "arena_eproc" "${E2E_REPO_ROOT}/crates/frob-arena/src/study/eprocess_mlmc.rs"
 e2e_assert_file "mission_farkas" "${E2E_REPO_ROOT}/crates/frob-mission/src/exact.rs"
 e2e_assert_file "lemma_sos" "${E2E_REPO_ROOT}/crates/frob-lemma/src/bundle/sos.rs"
+
+if [ "${FAST_OFFLINE}" = "0" ]; then
+  frob_disk_preflight "${E2E_WORK_DIR}" "1"
+  MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
+  TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb07-${E2E_RUN_ID}}"
+  mkdir -p "${TARGET_DIR}"
+
+  e2e_step "stage3_cargo_flagship_vertical_slice" "Run end-to-end Rust Threshold Cart flagship loop (design -> model -> dyn -> contact -> control -> analyze -> mission) via rch cargo"
+  e2e_cmd --name "cargo_test_flagship_design" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-design --test fbot_and_units
+  e2e_assert_eq "flagship_design_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_flagship_model" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-model --test conformance
+  e2e_assert_eq "flagship_model_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_flagship_dyn" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-dyn --test aba_noether
+  e2e_assert_eq "flagship_dyn_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_flagship_contact" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-contact --test socp_woodbury
+  e2e_assert_eq "flagship_contact_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_flagship_control" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-control --test iekf_and_shield
+  e2e_assert_eq "flagship_control_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_flagship_analyze" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-analyze --test design_check
+  e2e_assert_eq "flagship_analyze_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_flagship_mission" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-mission --test farkas_rat
+  e2e_assert_eq "flagship_mission_exit" "${E2E_LAST_EXIT}" "0"
+fi

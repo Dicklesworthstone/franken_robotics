@@ -37,8 +37,9 @@ if mode == "check-l5-l7":
     deps = sorted(ct.get("dependencies", {}).keys())
     assert deps == ["fs-blake3", "fs-qty"], f"L-5 violation in frob-core deps: {deps}"
     src = (repo / "crates/frob-core/src/envelope_escrow.rs").read_text(encoding="utf-8")
+    code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("//"))
     for forbidden in ("unsafe ", "println!", "eprintln!", "dbg!", "serde"):
-        assert forbidden not in src, f"forbidden token `{forbidden}` in envelope_escrow.rs"
+        assert forbidden not in code, f"forbidden token `{forbidden}` in envelope_escrow.rs"
     print(json.dumps({"ok": True, "deps": deps, "l5_l7_clean": True}))
     sys.exit(0)
 

@@ -35,8 +35,9 @@ if mode == "check-sources":
     ]
     for fp in files:
         txt = fp.read_text(encoding="utf-8")
+        code = "\n".join(ln for ln in txt.splitlines() if not ln.lstrip().startswith("//"))
         for tok in ("unsafe ", "todo!", "unimplemented!", "println!", "eprintln!", "serde"):
-            assert tok not in txt, f"forbidden token `{tok}` in {fp}"
+            assert tok not in code, f"forbidden token `{tok}` in {fp}"
     assert "MIN_STRATUM_CALIBRATION_SIZE" in files[0].read_text(encoding="utf-8")
     assert "SplitBoundaryLeakage" in files[0].read_text(encoding="utf-8")
     assert "ShiftAbstainNoClaim" in files[1].read_text(encoding="utf-8")

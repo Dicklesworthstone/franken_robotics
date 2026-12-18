@@ -13,7 +13,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "rcb_07b_contact_reynolds_aba" "RCB-07B" "$@"
+FAST_OFFLINE=0
+PASSTHRU=()
+for arg in "$@"; do
+  if [ "$arg" = "--fast-offline" ]; then
+    FAST_OFFLINE=1
+  else
+    PASSTHRU+=("$arg")
+  fi
+done
+
+e2e_init "rcb_07b_contact_reynolds_aba" "RCB-07B" "${PASSTHRU[@]+"${PASSTHRU[@]}"}"
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_07b_contact_reynolds_aba.sh\n'
@@ -107,9 +117,44 @@ JSON
   exit 0
 fi
 
-e2e_step "stage1_lorentz_noether_and_contracts" "Verify exact Lorentz-cone isotropy, <1e-12 discrete Noether work-energy closure, and Layer-0 M1 contact contracts"
+e2e_step "stage1_lorentz_noether_and_contracts" "Verify exact Lorentz-cone isotropy, <1e-12 discrete Noether work-energy closure, and Track B crate sources"
 e2e_assert_file "m1_contracts_src" "${E2E_REPO_ROOT}/crates/frob-core/src/m1_contracts.rs"
+e2e_assert_file "algebra_reynolds" "${E2E_REPO_ROOT}/crates/frob-algebra/src/reynolds.rs"
+e2e_assert_file "algebra_isotypic" "${E2E_REPO_ROOT}/crates/frob-algebra/src/isotypic_block.rs"
+e2e_assert_file "algebra_reynolds_test" "${E2E_REPO_ROOT}/crates/frob-algebra/tests/reynolds_sym.rs"
+e2e_assert_file "algebra_context_test" "${E2E_REPO_ROOT}/crates/frob-algebra/tests/context_actions.rs"
+e2e_assert_file "dyn_aba" "${E2E_REPO_ROOT}/crates/frob-dyn/src/aba.rs"
+e2e_assert_file "dyn_noether" "${E2E_REPO_ROOT}/crates/frob-dyn/src/noether.rs"
+e2e_assert_file "dyn_test" "${E2E_REPO_ROOT}/crates/frob-dyn/tests/aba_noether.rs"
+e2e_assert_file "contact_socp" "${E2E_REPO_ROOT}/crates/frob-contact/src/socp_newton.rs"
+e2e_assert_file "contact_woodbury" "${E2E_REPO_ROOT}/crates/frob-contact/src/delassus_woodbury.rs"
+e2e_assert_file "contact_veb_bvh" "${E2E_REPO_ROOT}/crates/frob-contact/src/veb_bvh.rs"
+e2e_assert_file "contact_test" "${E2E_REPO_ROOT}/crates/frob-contact/tests/socp_woodbury.rs"
+
 e2e_cmd --name "verify_physics_laws" -- python3 "${HELPER_PY}" verify-physics-laws
 e2e_assert_eq "physics_laws_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "physics_laws_ok" "/ok" "true"
 e2e_assert_json "lorentz_ok" "/lorentz_isotropic" "true"
+
+if [ "${FAST_OFFLINE}" = "0" ]; then
+  frob_disk_preflight "${E2E_WORK_DIR}" "1"
+  MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
+  TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb07b-${E2E_RUN_ID}}"
+  mkdir -p "${TARGET_DIR}"
+
+  e2e_step "stage2_cargo_track_b_crates" "Run frob-algebra, frob-dyn, and frob-contact integration suites via rch cargo"
+  e2e_cmd --name "cargo_test_frob_algebra" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-algebra --test reynolds_sym --test context_actions --test conformance
+  e2e_assert_eq "frob_algebra_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_frob_dyn" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-dyn --test aba_noether --test conformance
+  e2e_assert_eq "frob_dyn_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_frob_contact" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-contact --test socp_woodbury --test conformance
+  e2e_assert_eq "frob_contact_exit" "${E2E_LAST_EXIT}" "0"
+fi

@@ -2,7 +2,9 @@
 # e2e: bead=RCB-19 milestone=M2 labels=m2,reality-check,orbit-compression,burnside,schrodinger-bridge,alien-math,solid,wp-84 seed=0 timeout_s=600 needs=cpu plants=asymmetric-slope-no-bypass,orbit-drift-exceeds-1e-12
 #
 # Self-contained STD-E2E stage script for RCB-19 (Lever M18: Equivariant Orbit-Space Workload
-# Compression via Burnside / Orbit-Stabilizer with runtime equivariance defect bypass > 1e-11).
+# Compression via Burnside / Orbit-Stabilizer with runtime equivariance defect bypass > 1e-11
+# in frob-arena + log-domain Sinkhorn-Knopp Schrodinger-Bridge safe policy morphing with
+# cbf-safe-stop-fallback in frob-control).
 # Never deletes any file or directory (AGENTS.md Rule 6). Bash 3.2 (macOS) and Linux compatible.
 
 set -euo pipefail
@@ -11,7 +13,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "rcb_19_orbit_schrodinger" "RCB-19" "$@"
+FAST_OFFLINE=0
+PASSTHRU=()
+for arg in "$@"; do
+  if [ "$arg" = "--fast-offline" ]; then
+    FAST_OFFLINE=1
+  else
+    PASSTHRU+=("$arg")
+  fi
+done
+
+e2e_init "rcb_19_orbit_schrodinger" "RCB-19" "${PASSTHRU[@]+"${PASSTHRU[@]}"}"
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_19_orbit_schrodinger.sh\n'
@@ -28,11 +40,16 @@ mode = sys.argv[1]
 repo = Path(sys.argv[2])
 
 if mode == "check-sources":
-    src = (repo / "crates/frob-arena/src/study/orbit_compress.rs").read_text(encoding="utf-8")
-    for tok in ("unsafe ", "todo!", "unimplemented!", "println!", "eprintln!", "serde"):
-        assert tok not in src, f"forbidden token `{tok}` in orbit_compress.rs"
+    orbit = (repo / "crates/frob-arena/src/study/orbit_compress.rs").read_text(encoding="utf-8")
+    morph = (repo / "crates/frob-control/src/schrodinger_morph.rs").read_text(encoding="utf-8")
+    for name, src in (("orbit_compress.rs", orbit), ("schrodinger_morph.rs", morph)):
+        code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("//"))
+        for tok in ("unsafe ", "todo!", "unimplemented!", "println!", "eprintln!", "serde"):
+            assert tok not in code, f"forbidden token `{tok}` in {name}"
     for sym in ("MAX_EQUIVARIANCE_DEFECT", "OrbitCompressionBypass", "partition_orbits", "evaluate_with_orbit_compression"):
-        assert sym in src, f"missing `{sym}` in orbit_compress.rs"
+        assert sym in orbit, f"missing `{sym}` in orbit_compress.rs"
+    for sym in ("log_sinkhorn_morph", "CbfSafeStopFallback", "MorphPolicyConfig"):
+        assert sym in morph, f"missing `{sym}` in schrodinger_morph.rs"
     print(json.dumps({"ok": True}))
     sys.exit(0)
 
@@ -80,21 +97,30 @@ JSON
   exit 0
 fi
 
-frob_disk_preflight "${E2E_WORK_DIR}" "1"
-MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
-TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb19-${E2E_RUN_ID}}"
-mkdir -p "${TARGET_DIR}"
-
-e2e_step "stage1_static_orbit_compress" "Verify Burnside orbit-compression sources in frob-arena"
+e2e_step "stage1_static_orbit_compress" "Verify Burnside orbit-compression (frob-arena) and log-domain Schrodinger-Bridge morphing (frob-control) sources"
 e2e_assert_file "orbit_src" "${E2E_REPO_ROOT}/crates/frob-arena/src/study/orbit_compress.rs"
 e2e_assert_file "orbit_test" "${E2E_REPO_ROOT}/crates/frob-arena/tests/orbit_compress_exact.rs"
+e2e_assert_file "morph_src" "${E2E_REPO_ROOT}/crates/frob-control/src/schrodinger_morph.rs"
+e2e_assert_file "morph_test" "${E2E_REPO_ROOT}/crates/frob-control/tests/schrodinger_morph_cbf.rs"
 
 e2e_cmd --name "verify_rcb19_sources" -- python3 "${HELPER_PY}" check-sources "${E2E_REPO_ROOT}"
 e2e_assert_eq "rcb19_sources_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "rcb19_sources_ok" "/ok" "true"
 
-e2e_step "stage2_cargo_orbit_compress_exact" "Run frob-arena orbit_compress_exact integration & bypass negative-control suite via rch cargo"
-e2e_cmd --name "cargo_test_orbit_compress_exact" -- \
-  env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-arena --test orbit_compress_exact
-e2e_assert_eq "orbit_compress_exact_exit" "${E2E_LAST_EXIT}" "0"
+if [ "${FAST_OFFLINE}" = "0" ]; then
+  frob_disk_preflight "${E2E_WORK_DIR}" "1"
+  MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
+  TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb19-${E2E_RUN_ID}}"
+  mkdir -p "${TARGET_DIR}"
+
+  e2e_step "stage2_cargo_orbit_and_schrodinger" "Run frob-arena orbit_compress_exact and frob-control schrodinger_morph_cbf via rch cargo"
+  e2e_cmd --name "cargo_test_orbit_compress_exact" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-arena --test orbit_compress_exact
+  e2e_assert_eq "orbit_compress_exact_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_schrodinger_morph_cbf" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-control --test schrodinger_morph_cbf
+  e2e_assert_eq "schrodinger_morph_cbf_exit" "${E2E_LAST_EXIT}" "0"
+fi

@@ -66,9 +66,14 @@ for sc in rcb_07c_iekf_shield_chronicle rcb_07d_analyze_spec_arena rcb_17_mondri
   e2e_assert_eq "plants_${sc}_exit" "${E2E_LAST_EXIT}" "0"
 done
 
-e2e_step "stage2_compose_track_c_contracts" "Run rcb_07c_iekf_shield_chronicle.sh (Galois shield + HindsightRing + PersistentUnionFind)"
-e2e_cmd --name "compose_rcb07c" -- \
-  env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/rcb_07c_iekf_shield_chronicle.sh"
+e2e_step "stage2_compose_track_c_contracts" "Run rcb_07c_iekf_shield_chronicle.sh (Galois shield + HindsightRing + PersistentUnionFind + Track C Rust crates when full)"
+if [ "${FAST_OFFLINE}" = "1" ]; then
+  e2e_cmd --name "compose_rcb07c" -- \
+    env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/rcb_07c_iekf_shield_chronicle.sh" --fast-offline
+else
+  e2e_cmd --name "compose_rcb07c" -- \
+    env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/rcb_07c_iekf_shield_chronicle.sh"
+fi
 e2e_assert_eq "rcb07c_exit" "${E2E_LAST_EXIT}" "0"
 
 if [ "${FAST_OFFLINE}" = "0" ]; then

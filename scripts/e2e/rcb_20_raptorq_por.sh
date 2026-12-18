@@ -29,8 +29,9 @@ repo = Path(sys.argv[2])
 
 if mode == "check-sources":
     src = (repo / "crates/frob-core/src/raptorq_por.rs").read_text(encoding="utf-8")
+    code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("//"))
     for tok in ("unsafe ", "todo!", "unimplemented!", "println!", "eprintln!", "serde"):
-        assert tok not in src, f"forbidden token `{tok}` in raptorq_por.rs"
+        assert tok not in code, f"forbidden token `{tok}` in raptorq_por.rs"
     for sym in ("gf_mul", "gf_inv", "ProtectedChunk", "verify_merkle_por", "UnrepairableCorruption"):
         assert sym in src, f"missing `{sym}` in raptorq_por.rs"
     print(json.dumps({"ok": True}))

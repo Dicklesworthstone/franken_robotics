@@ -66,9 +66,14 @@ for sc in rcb_07e_mission_farkas_gauntlet rcb_07_m1_flagship_loop rcb_14_artifac
   e2e_assert_eq "plants_${sc}_exit" "${E2E_LAST_EXIT}" "0"
 done
 
-e2e_step "stage2_compose_flagship_threshold_cart" "Run rcb_07_m1_flagship_loop.sh (60mm/40N vs 75mm/32N exact analytic trade-off)"
-e2e_cmd --name "compose_rcb07_flagship" -- \
-  env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/rcb_07_m1_flagship_loop.sh"
+e2e_step "stage2_compose_flagship_threshold_cart" "Run rcb_07_m1_flagship_loop.sh (60mm/40N vs 75mm/32N analytic trade-off + flagship Rust vertical slice when full)"
+if [ "${FAST_OFFLINE}" = "1" ]; then
+  e2e_cmd --name "compose_rcb07_flagship" -- \
+    env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/rcb_07_m1_flagship_loop.sh" --fast-offline
+else
+  e2e_cmd --name "compose_rcb07_flagship" -- \
+    env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/rcb_07_m1_flagship_loop.sh"
+fi
 e2e_assert_eq "rcb07_flagship_exit" "${E2E_LAST_EXIT}" "0"
 
 if [ "${FAST_OFFLINE}" = "0" ]; then

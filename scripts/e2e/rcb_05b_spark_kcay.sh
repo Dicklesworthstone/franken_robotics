@@ -32,8 +32,9 @@ if mode == "check-kir-sources":
     soa = Path(sys.argv[3]).read_text(encoding="utf-8")
     red = Path(sys.argv[4]).read_text(encoding="utf-8")
     for name, txt in (("soa_layout.rs", soa), ("pairwise_reduce.rs", red)):
+        code = "\n".join(ln for ln in txt.splitlines() if not ln.lstrip().startswith("//"))
         for tok in ("unsafe ", "todo!", "unimplemented!", "mul_add", "println!", "eprintln!"):
-            assert tok not in txt, f"forbidden token `{tok}` in {name}"
+            assert tok not in code, f"forbidden token `{tok}` in {name}"
     if "align(64)" not in soa:
         print(json.dumps({"ok": False, "error": "missing-64-byte-soa-alignment"}))
         sys.exit(1)

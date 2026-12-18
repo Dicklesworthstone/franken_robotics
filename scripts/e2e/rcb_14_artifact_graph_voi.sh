@@ -37,13 +37,14 @@ if mode == "check-sources":
     ]
     for fp in files:
         txt = fp.read_text(encoding="utf-8")
+        code = "\n".join(ln for ln in txt.splitlines() if not ln.lstrip().startswith("//"))
         for tok in ("unsafe ", "todo!", "unimplemented!", "println!", "eprintln!", "dbg!", "serde"):
-            assert tok not in txt, f"forbidden token `{tok}` in {fp}"
+            assert tok not in code, f"forbidden token `{tok}` in {fp}"
     ag = files[0].read_text(encoding="utf-8")
-    for sym in ("TierA", "TierB", "TierC", "TierD", "TierE", "ArtifactGraphNode", "ReproPackRef", "MissingOfflineVerifyReceipt"):
+    for sym in ("TierA", "TierB", "TierC", "TierD", "TierE", "ArtifactGraphNode", "ReproPackRef", "UnverifiedTierPromotion", "requires_offline_receipt"):
         assert sym in ag, f"missing `{sym}` in artifact_graph.rs"
     voi = files[1].read_text(encoding="utf-8")
-    for sym in ("MAX_VOI_PARTICLES", "MinimaxRegretFallback", "rank_probes", "voi_per_cost"):
+    for sym in ("VoiBudget", "max_particles", "MinimaxRegretFallback", "rank_probes", "voi_per_cost"):
         assert sym in voi, f"missing `{sym}` in voi_probe.rs"
     gb = files[2].read_text(encoding="utf-8")
     for sym in ("ExplainLevel", "GalaxyBrainCard", "from_wire_envelope", "equation", "substituted_values", "intuition", "validity_assumptions", "what_would_change_decision"):

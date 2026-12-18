@@ -65,9 +65,14 @@ for sc in rcb_070_m1_contracts rcb_07a_skeleton_actuate rcb_07b_contact_reynolds
   e2e_assert_eq "plants_${sc}_exit" "${E2E_LAST_EXIT}" "0"
 done
 
-e2e_step "stage2_compose_track_b_physics" "Run rcb_07b_contact_reynolds_aba.sh (Lorentz isotropy + discrete Noether residual <1e-12)"
-e2e_cmd --name "compose_rcb07b" -- \
-  env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/rcb_07b_contact_reynolds_aba.sh"
+e2e_step "stage2_compose_track_b_physics" "Run rcb_07b_contact_reynolds_aba.sh (Lorentz isotropy + discrete Noether + Track B Rust crates when full)"
+if [ "${FAST_OFFLINE}" = "1" ]; then
+  e2e_cmd --name "compose_rcb07b" -- \
+    env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/rcb_07b_contact_reynolds_aba.sh" --fast-offline
+else
+  e2e_cmd --name "compose_rcb07b" -- \
+    env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${SCRIPT_DIR}/rcb_07b_contact_reynolds_aba.sh"
+fi
 e2e_assert_eq "rcb07b_exit" "${E2E_LAST_EXIT}" "0"
 
 if [ "${FAST_OFFLINE}" = "0" ]; then

@@ -13,7 +13,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "rcb_07c_iekf_shield_chronicle" "RCB-07C" "$@"
+FAST_OFFLINE=0
+PASSTHRU=()
+for arg in "$@"; do
+  if [ "$arg" = "--fast-offline" ]; then
+    FAST_OFFLINE=1
+  else
+    PASSTHRU+=("$arg")
+  fi
+done
+
+e2e_init "rcb_07c_iekf_shield_chronicle" "RCB-07C" "${PASSTHRU[@]+"${PASSTHRU[@]}"}"
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] rcb_07c_iekf_shield_chronicle.sh\n'
@@ -85,12 +95,38 @@ JSON
   exit 0
 fi
 
-e2e_step "stage1_galois_hindsight_puf_contracts" "Verify Galois Proposed->Checked contract, compile_fail doctest, HindsightRing, and PersistentUnionFind"
+e2e_step "stage1_galois_hindsight_puf_contracts" "Verify Galois Proposed->Checked contract, compile_fail doctest, HindsightRing, PersistentUnionFind, and Track C crate sources"
 e2e_assert_file "m1_contracts" "${E2E_REPO_ROOT}/crates/frob-core/src/m1_contracts.rs"
 e2e_assert_file "hindsight_rs" "${E2E_REPO_ROOT}/crates/frob-core/src/hindsight.rs"
 e2e_assert_file "chronicle_frontier" "${E2E_REPO_ROOT}/crates/frob-chronicle/src/frontier.rs"
+e2e_assert_file "chronicle_test" "${E2E_REPO_ROOT}/crates/frob-chronicle/tests/hindsight_and_frontier.rs"
+e2e_assert_file "control_iekf" "${E2E_REPO_ROOT}/crates/frob-control/src/iekf_se23.rs"
+e2e_assert_file "control_shield" "${E2E_REPO_ROOT}/crates/frob-control/src/shield.rs"
+e2e_assert_file "control_cart" "${E2E_REPO_ROOT}/crates/frob-control/src/cart_ctrl.rs"
+e2e_assert_file "control_morph" "${E2E_REPO_ROOT}/crates/frob-control/src/schrodinger_morph.rs"
+e2e_assert_file "control_iekf_test" "${E2E_REPO_ROOT}/crates/frob-control/tests/iekf_and_shield.rs"
+e2e_assert_file "control_replay_test" "${E2E_REPO_ROOT}/crates/frob-control/tests/contact_replay.rs"
+e2e_assert_file "control_morph_test" "${E2E_REPO_ROOT}/crates/frob-control/tests/schrodinger_morph_cbf.rs"
 
 e2e_cmd --name "verify_galois_contracts" -- \
   python3 "${HELPER_PY}" check-galois-contracts "${E2E_REPO_ROOT}"
 e2e_assert_eq "galois_contracts_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "galois_contracts_ok" "/ok" "true"
+
+if [ "${FAST_OFFLINE}" = "0" ]; then
+  frob_disk_preflight "${E2E_WORK_DIR}" "1"
+  MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
+  TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb07c-${E2E_RUN_ID}}"
+  mkdir -p "${TARGET_DIR}"
+
+  e2e_step "stage2_cargo_track_c_crates" "Run frob-control and frob-chronicle integration suites via rch cargo"
+  e2e_cmd --name "cargo_test_frob_control" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-control --test iekf_and_shield --test contact_replay --test schrodinger_morph_cbf --test conformance
+  e2e_assert_eq "frob_control_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_frob_chronicle" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-chronicle --test hindsight_and_frontier --test conformance
+  e2e_assert_eq "frob_chronicle_exit" "${E2E_LAST_EXIT}" "0"
+fi

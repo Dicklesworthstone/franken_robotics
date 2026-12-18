@@ -106,6 +106,18 @@ impl RobotModel {
                     link: link.name.clone(),
                     err,
                 })?;
+            for (axis, coord) in [
+                ("com_x_m", link.com_xyz_m[0]),
+                ("com_y_m", link.com_xyz_m[1]),
+                ("com_z_m", link.com_xyz_m[2]),
+            ] {
+                if !coord.is_finite() {
+                    return Err(ModelError::Inertia {
+                        link: link.name.clone(),
+                        err: InertiaError::NonPositiveMoment { axis, value: coord },
+                    });
+                }
+            }
             if link_map.insert(link.name.clone(), link).is_some() {
                 return Err(ModelError::DuplicateLink(link.name.clone()));
             }

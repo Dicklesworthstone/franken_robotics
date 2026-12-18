@@ -218,4 +218,13 @@ fn inertia_cone_c03_and_symmetry_detection_work_for_cart_quadruped_and_g1() {
     // 7. threshold_cart_model rejects non-positive and NaN wheel radius
     assert!(threshold_cart_model("bad-r", Length::new(-0.06), Mass::new(8.5)).is_err());
     assert!(threshold_cart_model("nan-r", Length::new(f64::NAN), Mass::new(8.5)).is_err());
+
+    // 8. RobotModel::build rejects non-finite link CoM coordinates before hashing ModelId
+    let nan_com_link = LinkSpec {
+        name: "body".to_owned(),
+        mass: Mass::new(2.0),
+        inertia: leg_inertia,
+        com_xyz_m: [0.0, f64::NAN, 0.1],
+    };
+    assert!(RobotModel::build("nan-com", "custom", vec![nan_com_link], vec![]).is_err());
 }

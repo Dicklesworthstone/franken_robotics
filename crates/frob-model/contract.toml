@@ -21,5 +21,6 @@ on_calibration = "reference-path"
 [features]
 
 [api.float_ok]
+"inertia::InertiaError" = "C-03 inertia-cone diagnostic variants reporting rejected mass and principal moment scalars (RCB-07A)."
 "inertia::PrincipalInertia" = "Principal rigid-body moments of inertia (kg*m^2) checked against the C-03 physical inertia cone and triangle inequalities (RCB-07A)."
 "model::LinkSpec" = "Rigid link center-of-mass coordinates (m) paired with typed Mass and C-03 PrincipalInertia (RCB-07A)."

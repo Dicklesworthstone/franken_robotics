@@ -164,4 +164,58 @@ fn inertia_cone_c03_and_symmetry_detection_work_for_cart_quadruped_and_g1() {
             ..
         }
     ));
+
+    // 5. ModelId commits to com_xyz_m (and canonicalizes -0.0 == +0.0)
+    let base_link = LinkSpec {
+        name: "body".to_owned(),
+        mass: Mass::new(2.0),
+        inertia: leg_inertia,
+        com_xyz_m: [0.0, 0.0, 0.1],
+    };
+    let shifted_link = LinkSpec {
+        com_xyz_m: [0.05, 0.0, 0.1],
+        ..base_link.clone()
+    };
+    let neg_zero_link = LinkSpec {
+        com_xyz_m: [-0.0, 0.0, 0.1],
+        ..base_link.clone()
+    };
+    let m_base = RobotModel::build("m", "custom", vec![base_link], vec![]).expect("base");
+    let m_shift = RobotModel::build("m", "custom", vec![shifted_link], vec![]).expect("shifted");
+    let m_negz = RobotModel::build("m", "custom", vec![neg_zero_link], vec![]).expect("neg-zero");
+    assert_ne!(m_base.model_id, m_shift.model_id);
+    assert_eq!(m_base.model_id, m_negz.model_id);
+
+    // 6. One-sided fr_/right_ asymmetric links fail closed to SymmetryGroupTag::None
+    let asym_quad = RobotModel::build(
+        "asym-quad",
+        "quadruped-12dof",
+        vec![LinkSpec {
+            name: "fr_thigh".to_owned(),
+            mass: Mass::new(0.8),
+            inertia: leg_inertia,
+            com_xyz_m: [0.0, 0.0, 0.2],
+        }],
+        vec![],
+    )
+    .expect("asym quad");
+    assert_eq!(asym_quad.symmetry, SymmetryGroupTag::None);
+
+    let asym_g1 = RobotModel::build(
+        "asym-g1",
+        "g1-29dof",
+        vec![LinkSpec {
+            name: "right_arm".to_owned(),
+            mass: Mass::new(2.0),
+            inertia: leg_inertia,
+            com_xyz_m: [0.0, -0.2, 1.0],
+        }],
+        vec![],
+    )
+    .expect("asym g1");
+    assert_eq!(asym_g1.symmetry, SymmetryGroupTag::None);
+
+    // 7. threshold_cart_model rejects non-positive and NaN wheel radius
+    assert!(threshold_cart_model("bad-r", Length::new(-0.06), Mass::new(8.5)).is_err());
+    assert!(threshold_cart_model("nan-r", Length::new(f64::NAN), Mass::new(8.5)).is_err());
 }

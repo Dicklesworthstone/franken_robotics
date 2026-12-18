@@ -140,25 +140,36 @@ impl RobotModel {
 
         let symmetry = detect_symmetry_group(&family, &links);
 
-        // Deterministic content-addressed ModelId
+        // Deterministic content-addressed ModelId (length-prefixed strings + canonical floats incl. CoM)
+        let push_str = |buf: &mut Vec<u8>, s: &str| {
+            buf.extend_from_slice(&(s.len() as u64).to_le_bytes());
+            buf.extend_from_slice(s.as_bytes());
+        };
+        let push_f64 = |buf: &mut Vec<u8>, v: f64| {
+            let canon = if v == 0.0 { 0.0 } else { v };
+            buf.extend_from_slice(&canon.to_bits().to_le_bytes());
+        };
         let mut buf = Vec::new();
         buf.extend_from_slice(b"frob.model/1\n");
-        buf.extend_from_slice(name.as_bytes());
-        buf.push(b'\n');
-        buf.extend_from_slice(family.as_bytes());
-        buf.push(b'\n');
+        push_str(&mut buf, &name);
+        push_str(&mut buf, &family);
+        buf.extend_from_slice(&(links.len() as u64).to_le_bytes());
         for link in &links {
-            buf.extend_from_slice(link.name.as_bytes());
-            buf.extend_from_slice(&link.mass.value().to_bits().to_le_bytes());
-            buf.extend_from_slice(&link.inertia.ixx.to_bits().to_le_bytes());
-            buf.extend_from_slice(&link.inertia.iyy.to_bits().to_le_bytes());
-            buf.extend_from_slice(&link.inertia.izz.to_bits().to_le_bytes());
+            push_str(&mut buf, &link.name);
+            push_f64(&mut buf, link.mass.value());
+            push_f64(&mut buf, link.inertia.ixx);
+            push_f64(&mut buf, link.inertia.iyy);
+            push_f64(&mut buf, link.inertia.izz);
+            push_f64(&mut buf, link.com_xyz_m[0]);
+            push_f64(&mut buf, link.com_xyz_m[1]);
+            push_f64(&mut buf, link.com_xyz_m[2]);
         }
+        buf.extend_from_slice(&(joints.len() as u64).to_le_bytes());
         for joint in &joints {
-            buf.extend_from_slice(joint.name.as_bytes());
-            buf.extend_from_slice(joint.parent.as_bytes());
-            buf.extend_from_slice(joint.child.as_bytes());
-            buf.extend_from_slice(joint.kind.as_str().as_bytes());
+            push_str(&mut buf, &joint.name);
+            push_str(&mut buf, &joint.parent);
+            push_str(&mut buf, &joint.child);
+            push_str(&mut buf, joint.kind.as_str());
         }
         let model_id = ModelId::from_canonical_bytes(&buf);
 
@@ -187,39 +198,18 @@ pub fn detect_symmetry_group(family: &str, links: &[LinkSpec]) -> SymmetryGroupT
     let by_name: BTreeMap<&str, &LinkSpec> = links.iter().map(|l| (l.name.as_str(), l)).collect();
 
     // Check 4-quadrant (FL, FR, RL, RR) D_2 symmetry first
-    let has_quad_prefixes = links.iter().any(|l| l.name.starts_with("fl_"));
-    if has_quad_prefixes || family.contains("quadruped") {
-        let mut all_d2_match = has_quad_prefixes;
+    let quad_prefixes = ["fl_", "fr_", "rl_", "rr_"];
+    let has_quad_prefixes = links
+        .iter()
+        .any(|l| quad_prefixes.iter().any(|p| l.name.starts_with(p)));
+    if has_quad_prefixes {
+        let mut all_d2_match = true;
         for link in links {
-            if let Some(suffix) = link.name.strip_prefix("fl_") {
-                for pref in ["fr_", "rl_", "rr_"] {
-                    let twin_name = format!("{pref}{suffix}");
-                    match by_name.get(twin_name.as_str()) {
-                        Some(twin)
-                            if (twin.mass.value() - link.mass.value()).abs() <= 1e-11
-                                && (twin.inertia.ixx - link.inertia.ixx).abs() <= 1e-11
-                                && (twin.inertia.iyy - link.inertia.iyy).abs() <= 1e-11
-                                && (twin.inertia.izz - link.inertia.izz).abs() <= 1e-11 => {}
-                        _ => {
-                            all_d2_match = false;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        if all_d2_match {
-            return SymmetryGroupTag::D2;
-        }
-    }
-
-    // Check bilateral left_/right_ C_2 symmetry
-    let has_lr_prefixes = links.iter().any(|l| l.name.starts_with("left_"));
-    if has_lr_prefixes {
-        let mut all_c2_match = true;
-        for link in links {
-            if let Some(suffix) = link.name.strip_prefix("left_") {
-                let twin_name = format!("right_{suffix}");
+            let Some(suffix) = quad_prefixes.iter().find_map(|p| link.name.strip_prefix(p)) else {
+                continue;
+            };
+            for pref in quad_prefixes {
+                let twin_name = format!("{pref}{suffix}");
                 match by_name.get(twin_name.as_str()) {
                     Some(twin)
                         if (twin.mass.value() - link.mass.value()).abs() <= 1e-11
@@ -227,9 +217,44 @@ pub fn detect_symmetry_group(family: &str, links: &[LinkSpec]) -> SymmetryGroupT
                             && (twin.inertia.iyy - link.inertia.iyy).abs() <= 1e-11
                             && (twin.inertia.izz - link.inertia.izz).abs() <= 1e-11 => {}
                     _ => {
-                        all_c2_match = false;
+                        all_d2_match = false;
                         break;
                     }
+                }
+            }
+            if !all_d2_match {
+                break;
+            }
+        }
+        if all_d2_match {
+            return SymmetryGroupTag::D2;
+        }
+        return SymmetryGroupTag::None;
+    }
+
+    // Check bilateral left_/right_ C_2 symmetry (in both directions so one-sided links fail closed)
+    let has_lr_prefixes = links
+        .iter()
+        .any(|l| l.name.starts_with("left_") || l.name.starts_with("right_"));
+    if has_lr_prefixes {
+        let mut all_c2_match = true;
+        for link in links {
+            let twin_name = if let Some(suffix) = link.name.strip_prefix("left_") {
+                format!("right_{suffix}")
+            } else if let Some(suffix) = link.name.strip_prefix("right_") {
+                format!("left_{suffix}")
+            } else {
+                continue;
+            };
+            match by_name.get(twin_name.as_str()) {
+                Some(twin)
+                    if (twin.mass.value() - link.mass.value()).abs() <= 1e-11
+                        && (twin.inertia.ixx - link.inertia.ixx).abs() <= 1e-11
+                        && (twin.inertia.iyy - link.inertia.iyy).abs() <= 1e-11
+                        && (twin.inertia.izz - link.inertia.izz).abs() <= 1e-11 => {}
+                _ => {
+                    all_c2_match = false;
+                    break;
                 }
             }
         }
@@ -256,6 +281,15 @@ pub fn threshold_cart_model(
     chassis_mass: Mass,
 ) -> Result<RobotModel, ModelError> {
     let r = wheel_radius.value();
+    if !r.is_finite() || r <= 0.0 {
+        return Err(ModelError::Inertia {
+            link: "left_front_wheel".to_owned(),
+            err: InertiaError::NonPositiveMoment {
+                axis: "wheel_radius",
+                value: r,
+            },
+        });
+    }
     let wheel_mass = Mass::new(0.45);
     let wheel_i_axial = 0.5 * wheel_mass.value() * r * r;
     let wheel_i_rad = 0.25 * wheel_mass.value() * r * r + 0.0002;

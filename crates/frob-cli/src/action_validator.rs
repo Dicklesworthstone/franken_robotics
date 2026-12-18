@@ -11,6 +11,7 @@ use frob_verbs::envelope::Tree;
 use frob_verbs::handlers::handler_table;
 use frob_verbs::registry::{VERBS, lookup_input_schema};
 
+use crate::galaxy_brain::ExplainLevel;
 use crate::grammar;
 
 /// Maximum permitted tools in any single MCP task cluster (`README.md` §Surface, `RCB-13`).
@@ -28,14 +29,36 @@ pub struct ActionSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActionValidationError {
     EmptyCommand,
-    MissingFrobPrefix { observed: String },
-    UnknownVerb { command: String },
-    UnlinkedVerbWithoutAvailability { verb: String },
-    InvalidArguments { verb: String, detail: String },
-    Convention16Violation { verb: String, detail: String },
-    ClusterCapExceeded { cluster: String, count: usize, max: usize },
-    DuplicateClusterTool { cluster: String, tool: String },
-    UnregisteredMcpTool { cluster: String, tool: String },
+    MissingFrobPrefix {
+        observed: String,
+    },
+    UnknownVerb {
+        command: String,
+    },
+    UnlinkedVerbWithoutAvailability {
+        verb: String,
+    },
+    InvalidArguments {
+        verb: String,
+        detail: String,
+    },
+    Convention16Violation {
+        verb: String,
+        detail: String,
+    },
+    ClusterCapExceeded {
+        cluster: String,
+        count: usize,
+        max: usize,
+    },
+    DuplicateClusterTool {
+        cluster: String,
+        tool: String,
+    },
+    UnregisteredMcpTool {
+        cluster: String,
+        tool: String,
+    },
 }
 
 /// Simple deterministic shell-like tokenizer supporting double-quoted arguments.
@@ -74,19 +97,45 @@ pub fn validate_action_command(spec: &ActionSpec) -> Result<String, ActionValida
         });
     }
 
-    // Strip global CLI flags (`--json`, `--help`, `-h`, `--no-daemon`, `--session <val>`)
-    // exactly as `main.rs` does before calling `grammar::locate`.
+    // Strip global CLI flags (`--json`, `--help`, `-h`, `--no-daemon`, `--session <val>`,
+    // `--explain-level <0..3>`) before `--`, matching `main.rs` before `grammar::locate`.
+    let mut rest = raw_tokens.into_iter().skip(1).collect::<Vec<_>>();
+    let end_options = rest.iter().position(|a| a == "--").unwrap_or(rest.len());
+    let trailing = rest.split_off(end_options);
     let mut command_tokens: Vec<String> = Vec::new();
-    let mut iter = raw_tokens.into_iter().skip(1).peekable();
+    let mut explain_err: Option<String> = None;
+    let mut iter = rest.into_iter().peekable();
     while let Some(tok) = iter.next() {
         match tok.as_str() {
             "--json" | "--help" | "-h" | "--no-daemon" => {}
             "--session" if iter.peek().is_some_and(|v| !v.starts_with("--")) => {
                 let _ = iter.next();
             }
+            "--explain-level" => {
+                if iter.peek().is_some_and(|v| !v.starts_with("--")) {
+                    let val = iter.next().unwrap_or_default();
+                    if ExplainLevel::parse_str(&val).is_err() {
+                        explain_err = Some(format!(
+                            "invalid --explain-level `{val}`; expected 0, 1, 2, or 3"
+                        ));
+                    }
+                } else {
+                    explain_err =
+                        Some("--explain-level requires a value (0, 1, 2, or 3)".to_owned());
+                }
+            }
+            s if s.starts_with("--explain-level=") => {
+                let val = &s["--explain-level=".len()..];
+                if ExplainLevel::parse_str(val).is_err() {
+                    explain_err = Some(format!(
+                        "invalid --explain-level `{val}`; expected 0, 1, 2, or 3"
+                    ));
+                }
+            }
             _ => command_tokens.push(tok),
         }
     }
+    command_tokens.extend(trailing);
 
     let Some((entry, consumed)) = grammar::locate(&VERBS, &command_tokens) else {
         return Err(ActionValidationError::UnknownVerb {
@@ -94,13 +143,22 @@ pub fn validate_action_command(spec: &ActionSpec) -> Result<String, ActionValida
         });
     };
 
+    if let Some(detail) = explain_err {
+        return Err(ActionValidationError::InvalidArguments {
+            verb: entry.name.to_owned(),
+            detail,
+        });
+    }
+
     // Convention 16 guard: reject retired flags (`--idempotency-key`, `--op`, `--wait-ms`)
     let arg_slice = command_tokens.get(consumed..).unwrap_or(&[]);
     for arg in arg_slice {
         if matches!(arg.as_str(), "--idempotency-key" | "--op" | "--wait-ms") {
             return Err(ActionValidationError::Convention16Violation {
                 verb: entry.name.to_owned(),
-                detail: format!("retired flag `{arg}` violates Convention 16 (--key / --action / --sync-wait-ms)"),
+                detail: format!(
+                    "retired flag `{arg}` violates Convention 16 (--key / --action / --sync-wait-ms)"
+                ),
             });
         }
     }
@@ -125,10 +183,10 @@ pub fn validate_action_command(spec: &ActionSpec) -> Result<String, ActionValida
     if let Some(schema_json) = lookup_input_schema(entry.name)
         && let Ok(schema_tree) = Tree::parse(schema_json.as_bytes())
     {
-        grammar::parse(entry, &schema_tree, arg_slice).map_err(|(msg, _ptr)| {
+        grammar::parse(entry, &schema_tree, arg_slice).map_err(|(param, reason)| {
             ActionValidationError::InvalidArguments {
                 verb: entry.name.to_owned(),
-                detail: msg,
+                detail: format!("{param}: {reason}"),
             }
         })?;
     }

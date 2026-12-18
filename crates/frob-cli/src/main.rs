@@ -1,6 +1,9 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
-mod grammar;
+use frob_cli::{
+    galaxy_brain::{ExplainLevel, GalaxyBrainCard},
+    grammar,
+};
 
 use std::{
     env,
@@ -31,6 +34,8 @@ fn main() -> ExitCode {
     let mut json = false;
     let mut help = false;
     let mut no_daemon = false;
+    let mut explain_level: Option<ExplainLevel> = None;
+    let mut explain_error: Option<String> = None;
     let mut session = env::var("FROB_SESSION").ok();
     let end_options = args.iter().position(|a| a == "--").unwrap_or(args.len());
     let trailing = args.split_off(end_options);
@@ -43,6 +48,33 @@ fn main() -> ExitCode {
             "--no-daemon" => no_daemon = true,
             "--session" if options.peek().is_some_and(|v| !v.starts_with("--")) => {
                 session = options.next()
+            }
+            "--explain-level" => {
+                if options.peek().is_some_and(|v| !v.starts_with("--")) {
+                    let val = options.next().unwrap_or_default();
+                    match ExplainLevel::parse_str(&val) {
+                        Ok(lvl) => explain_level = Some(lvl),
+                        Err(_) => {
+                            explain_error = Some(format!(
+                                "invalid --explain-level `{val}`; expected 0, 1, 2, or 3"
+                            ));
+                        }
+                    }
+                } else {
+                    explain_error =
+                        Some("--explain-level requires a value (0, 1, 2, or 3)".to_owned());
+                }
+            }
+            s if s.starts_with("--explain-level=") => {
+                let val = &s["--explain-level=".len()..];
+                match ExplainLevel::parse_str(val) {
+                    Ok(lvl) => explain_level = Some(lvl),
+                    Err(_) => {
+                        explain_error = Some(format!(
+                            "invalid --explain-level `{val}`; expected 0, 1, 2, or 3"
+                        ));
+                    }
+                }
             }
             _ => command.push(arg),
         }
@@ -78,6 +110,14 @@ fn main() -> ExitCode {
         diagnostic_path: String::new(),
     };
     let answer = panic::catch_unwind(AssertUnwindSafe(|| {
+        if let Some(reason) = explain_error.as_deref() {
+            let verb_name = if fault.verb.is_empty() {
+                "frob"
+            } else {
+                fault.verb.as_str()
+            };
+            return argument_refusal(verb_name, "explain_level", reason);
+        }
         run(
             entry,
             &command,
@@ -94,10 +134,10 @@ fn main() -> ExitCode {
             if let Some((entry, _)) = entry {
                 render_help(&mut stdout, entry, &answer)
             } else {
-                render(&mut stdout, json, &answer)
+                render(&mut stdout, json, explain_level, &answer)
             }
         }
-        Ok(Ok(answer)) => render(&mut stdout, json, &answer),
+        Ok(Ok(answer)) => render(&mut stdout, json, explain_level, &answer),
         _ => fault_response(&mut stdout, json, &fault),
     };
     ExitCode::from(exit.unwrap_or(9))
@@ -223,9 +263,20 @@ fn fault_response(out: &mut impl Write, json: bool, fault: &FaultContext) -> Res
     Ok(envelope.exit().code())
 }
 
-fn render(out: &mut impl Write, json: bool, answer: &WireEnvelope) -> Result<u8, Error> {
+fn render(
+    out: &mut impl Write,
+    json: bool,
+    explain_level: Option<ExplainLevel>,
+    answer: &WireEnvelope,
+) -> Result<u8, Error> {
     if json {
         writeln!(out, "{}", answer.as_str())?;
+    } else if let Some(level) = explain_level {
+        let card = GalaxyBrainCard::from_wire_envelope(answer);
+        let rendered = card
+            .render(level)
+            .map_err(|err| format!("galaxy-brain render failed: {err:?}"))?;
+        writeln!(out, "{rendered}")?;
     } else if let Some(refusal) = answer.tree().get("refusal") {
         writeln!(
             out,

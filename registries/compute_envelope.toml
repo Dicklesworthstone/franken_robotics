@@ -10,6 +10,24 @@ limits = { mem_gib = 16, cores = 8, wall_s_per_run = 3600, devices = 1 }
 state = "approved"
 reference = "AGENTS.md rule 4; plan E0"
 
+[class.E1]
+scope = "a named gate measurement (OPEN-SPARK-2, N21c-35; fail-closed until owner ratifies)"
+limits = { mem_gib = 64, cores = 24, wall_s_per_run = 7200, devices = 2, device_hours = 12 }
+state = "proposed"
+reference = "docs/adr/ADR-DEC-N21c-35-open-spark-2-compute-envelope.md"
+
+[class.E2]
+scope = "a named design campaign (OPEN-SPARK-2, N21c-35; fail-closed until owner ratifies)"
+limits = { mem_gib = 64, cores = 24, wall_s_per_run = 7200, devices = 2, device_hours = 48 }
+state = "proposed"
+reference = "docs/adr/ADR-DEC-N21c-35-open-spark-2-compute-envelope.md"
+
+[class.E3]
+scope = "pretraining of one family policy with written ceiling and kill rule (OPEN-SPARK-2, N21c-35)"
+limits = { mem_gib = 128, cores = 24, wall_s_per_run = 14400, devices = 2, device_hours = 500 }
+state = "proposed"
+reference = "docs/adr/ADR-DEC-N21c-35-open-spark-2-compute-envelope.md"
+
 [[request]]
 id = "R-E0-LONG-KITCHEN-2026-12-11"
 parent = ""
@@ -26,3 +44,109 @@ date = "2026-12-11"
 decision = "Owner, in the session that asked for the kitchen-realism Beads to be implemented: \"You can certainly do jobs longer than 1 hour.\""
 token = "owner-2026-12-11-long-runs"
 expires = "2027-03-31"
+
+# Consolidated above-E0 work-package requests (N44-01 / RCB-02).
+# All remain fail-closed (`status = "requested"`) until explicitly approved by the owner.
+# Convention 14 refusal precedence: FROB-REF-704 -> FROB-REF-761 -> FROB-REF-701 with --envelope-scope.
+
+[[request]]
+id = "R1"
+parent = ""
+packages = ["WP-04", "WP-19", "WP-20", "WP-84"]
+scope = "incumbent and parity measurements on both RTX 4090 cards and all 24 M5 Ultra cores, including batch-cpu parity rows 13 and 14 (BD-217)"
+admits = ["gate:GATE-SPARK-03", "gate:GATE-SPARK-21", "gate:GATE-SPARK-22"]
+class = "E1"
+limits = { mem_gib = 64, cores = 24, wall_s_per_run = 7200, devices = 2, device_hours = 12 }
+not_approved_fallback = "run E0 single-device / 8-core subset; record 2-card and 24-core rows as not-run"
+open_question = "OPEN-SPARK-2"
+status = "requested"
+approved_by = ""
+date = ""
+decision = "docs/adr/ADR-DEC-N44-01-envelope-requests.md"
+token = ""
+expires = ""
+
+[[request]]
+id = "R2"
+parent = ""
+packages = ["WP-19", "WP-20"]
+scope = "GATE-SPARK-20 strong/weak scaling and post-pass lever campaigns (BD-199; unaffordable levers ledgered rejected(budget))"
+admits = ["gate:GATE-SPARK-20"]
+class = "E1"
+limits = { mem_gib = 64, cores = 24, wall_s_per_run = 7200, devices = 2, device_hours = 12 }
+not_approved_fallback = "run E0 single-card weak scaling; ledger unaffordable levers rejected(budget)"
+open_question = "OPEN-SPARK-2"
+status = "requested"
+approved_by = ""
+date = ""
+decision = "docs/adr/ADR-DEC-N44-01-envelope-requests.md"
+token = ""
+expires = ""
+
+[[request]]
+id = "R11"
+parent = ""
+packages = ["WP-04", "WP-84"]
+scope = "M0 two-card hardware fingerprint capture for GATE-SPARK-07 (BD-029)"
+admits = ["gate:GATE-SPARK-07"]
+class = "E1"
+limits = { mem_gib = 32, cores = 16, wall_s_per_run = 3600, devices = 2, device_hours = 2 }
+not_approved_fallback = "run E0 single-device fingerprint (device-0 only; 2-card row not-run)"
+open_question = "OPEN-SPARK-2"
+status = "requested"
+approved_by = ""
+date = ""
+decision = "docs/adr/ADR-DEC-N44-01-envelope-requests.md"
+token = ""
+expires = ""
+
+[[request]]
+id = "R29"
+parent = ""
+packages = ["WP-33"]
+scope = "GATE-HAB-02 7,000-interior compile target and 1,000-seed warehouse lane (N19a-45, N19a-26; R12-R28 reserved per N44-01)"
+admits = ["gate:GATE-HAB-02"]
+class = "E1"
+limits = { mem_gib = 64, cores = 24, wall_s_per_run = 7200, devices = 1, device_hours = 12 }
+not_approved_fallback = "run E0 one archetype at a time; record combined GATE-HAB-02 as not-run"
+open_question = "OPEN-SPARK-2"
+status = "requested"
+approved_by = ""
+date = ""
+decision = "docs/adr/ADR-DEC-N44-01-envelope-requests.md"
+token = ""
+expires = ""
+
+[[request]]
+id = "R30"
+parent = ""
+packages = ["WP-35"]
+scope = "Sensorium training arms and GATE-SENS-17 campaign (N20b-25, N20b-37)"
+admits = ["gate:GATE-SENS-17"]
+class = "E2"
+limits = { mem_gib = 64, cores = 24, wall_s_per_run = 7200, devices = 2, device_hours = 48 }
+not_approved_fallback = "run E0 single-device smoke; record GATE-SENS-17 as not-run"
+open_question = "OPEN-SPARK-2"
+status = "requested"
+approved_by = ""
+date = ""
+decision = "docs/adr/ADR-DEC-N44-01-envelope-requests.md"
+token = ""
+expires = ""
+
+[[request]]
+id = "R31"
+parent = ""
+packages = ["WP-60"]
+scope = "M3 partial ten-fold gate campaigns separated from R6 rank-agreement pilot (N39b-29, OPEN-TENFOLD-4)"
+admits = ["campaign:tenfold-M3-partial"]
+class = "E2"
+limits = { mem_gib = 64, cores = 24, wall_s_per_run = 7200, devices = 2, device_hours = 48 }
+not_approved_fallback = "defer M3 partial tournament until E2 approved; retain R6 strictly for OPEN-PROG-4 pilot"
+open_question = "OPEN-TENFOLD-4"
+status = "requested"
+approved_by = ""
+date = ""
+decision = "docs/adr/ADR-DEC-N44-01-envelope-requests.md"
+token = ""
+expires = ""

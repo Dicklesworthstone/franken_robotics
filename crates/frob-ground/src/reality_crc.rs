@@ -60,6 +60,7 @@ impl ConformalMartingaleMonitor {
             || !alpha.is_finite()
             || alpha <= 0.0
             || alpha >= 1.0
+            || !(1.0 / alpha).is_finite()
             || !epsilon.is_finite()
             || epsilon <= 0.0
             || epsilon >= 1.0
@@ -109,11 +110,17 @@ impl ConformalMartingaleMonitor {
         let u = self.next_tie_u01();
         let p_val = ((greater as f64) + u * ((equal + 1) as f64)) / ((n + 1) as f64);
         let p_safe = p_val.clamp(1.0 / ((n + 1) as f64), 1.0);
+        let threshold = 1.0 / self.alpha;
+        let wealth_cap = threshold.max(1e12);
         // Power betting function `f(p) = eps * p^(eps - 1)` integrates to 1 over [0, 1]
         let bet_factor = self.epsilon * p_safe.powf(self.epsilon - 1.0);
-        self.wealth = (self.wealth * bet_factor).min(1e12);
+        let next_wealth = self.wealth * bet_factor;
+        self.wealth = if next_wealth.is_finite() {
+            next_wealth.min(wealth_cap)
+        } else {
+            wealth_cap
+        };
 
-        let threshold = 1.0 / self.alpha;
         if self.wealth >= threshold && self.tripped_at_episode.is_none() {
             self.tripped_at_episode = Some(self.episodes_seen);
         }

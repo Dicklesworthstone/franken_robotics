@@ -53,3 +53,22 @@ fn conformal_martingale_trips_within_20_episodes_on_gravel_shift_and_emits_no_cl
         "martingale tripped too late at episode {trip} (> 20)"
     );
 }
+
+#[test]
+fn conformal_martingale_trips_for_strict_alpha_below_1e12_and_rejects_underflowing_alpha() {
+    let cal: Vec<f64> = (0..100usize).map(|i| (i as f64) * 0.01).collect();
+
+    // Strict alpha = 1e-13 requires wealth >= 1e13; previous hard 1e12 cap prevented ever tripping.
+    let mut strict =
+        ConformalMartingaleMonitor::new(&cal, 1e-13, 0.35, 303).expect("strict monitor");
+    for _ in 0..40 {
+        strict.observe(2.0, &[]).expect("observe shifted");
+    }
+    assert!(
+        strict.tripped_at_episode().is_some(),
+        "strict alpha=1e-13 martingale must trip under persistent shift"
+    );
+
+    // Subnormal alpha whose reciprocal overflows f64 must be rejected at construction.
+    assert!(ConformalMartingaleMonitor::new(&cal, 1e-320, 0.35, 404).is_none());
+}

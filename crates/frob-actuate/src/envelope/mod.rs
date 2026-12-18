@@ -1,2 +1,77 @@
-//! dq current/voltage limits, voltage ellipse, and static torque/speed/voltage envelopes
-//! (reserved for `N15a-16`, `BD-073`).
+#![forbid(unsafe_code)]
+
+//! Motor voltage-ellipse & static torque-speed-voltage operating envelope (`N15a-16`, `BD-073`, `RCB-07A`).
+//!
+//! Strictly typed via `frob_core::qty` (Rule L-6); zero hardcoded physical constants (`ADR-SINEW-01`).
+
+use frob_core::qty::{
+    AngularVelocity, Current, Power, Ratio, Resistance, Torque, TorqueConstant, Voltage,
+};
+
+/// Parameterized brushed/PMSM q-axis electrical torque-speed envelope (supplied by `.fcard`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MotorEnvelope {
+    pub torque_constant: TorqueConstant,
+    pub phase_resistance: Resistance,
+    pub max_bus_voltage: Voltage,
+    pub max_phase_current: Current,
+}
+
+/// Evaluates whether `(torque, omega)` sits inside the voltage & current operating envelope.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EnvelopeCheck {
+    pub required_current: Current,
+    pub back_emf: Voltage,
+    pub required_voltage: Voltage,
+    pub max_available_torque: Torque,
+    pub mechanical_power: Power,
+    pub within_current_limit: bool,
+    pub within_voltage_limit: bool,
+    pub feasible: bool,
+}
+
+impl MotorEnvelope {
+    /// Maximum positive torque available at shaft speed `omega` under both bus-voltage and
+    /// phase-current limits (with optional thermal derating multiplier in `[0, 1]`).
+    #[must_use]
+    pub fn max_torque_at_speed(&self, omega: AngularVelocity, thermal_derate: Ratio) -> Torque {
+        let kt = self.torque_constant.value().max(1e-12);
+        let r = self.phase_resistance.value().max(1e-12);
+        let v_bus = self.max_bus_voltage.value().max(0.0);
+        let i_max =
+            self.max_phase_current.value().max(0.0) * thermal_derate.value().clamp(0.0, 1.0);
+        let bemf = kt * omega.value().abs();
+        let i_volt = ((v_bus - bemf) / r).max(0.0);
+        Torque::new(kt * i_max.min(i_volt))
+    }
+
+    /// Check a requested operating point `(torque, omega)` against bus voltage, phase current,
+    /// and thermal derating.
+    #[must_use]
+    pub fn check_point(
+        &self,
+        torque: Torque,
+        omega: AngularVelocity,
+        thermal_derate: Ratio,
+    ) -> EnvelopeCheck {
+        let kt = self.torque_constant.value().max(1e-12);
+        let r = self.phase_resistance.value().max(1e-12);
+        let i_req = torque.value() / kt;
+        let bemf = kt * omega.value();
+        let v_req = i_req * r + bemf;
+        let i_cap =
+            self.max_phase_current.value().max(0.0) * thermal_derate.value().clamp(0.0, 1.0);
+        let within_i = i_req.abs() <= i_cap + 1e-12;
+        let within_v = v_req.abs() <= self.max_bus_voltage.value().max(0.0) + 1e-12;
+        EnvelopeCheck {
+            required_current: Current::new(i_req),
+            back_emf: Voltage::new(bemf),
+            required_voltage: Voltage::new(v_req),
+            max_available_torque: self.max_torque_at_speed(omega, thermal_derate),
+            mechanical_power: Power::new(torque.value() * omega.value()),
+            within_current_limit: within_i,
+            within_voltage_limit: within_v,
+            feasible: within_i && within_v,
+        }
+    }
+}

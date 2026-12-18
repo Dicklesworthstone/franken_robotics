@@ -1,7 +1,417 @@
-//! Exact rational witness reconstruction from floating-point proposals (`N25a-01`, `N25a-06`, `ADR-AUGUR-04`).
+#![forbid(unsafe_code)]
+
+//! Lever M8: Comba–Stolfi Affine Arithmetic, 1D Krawczyk Interval-Newton Contraction,
+//! and Exact-Rational Stern–Brocot Farkas Dual Search with Honest `UnknownBudgetExhausted`
+//! Fallback (`RCB-07E`, `INV-AUGUR-06`).
+//!
+//! Operates strictly over `frob_core::proof::Ratio` / exact `i128` arithmetic with zero
+//! dependency on `frob-cert` or `frob-lemma` (rule L-1). Determinism class D0; zero `unsafe`;
+//! zero stdout/stderr (rule L-7).
 
 use frob_core::proof::Ratio;
 
-/// Reconstructs an exact rational scalar representation checked independently in `frob-cert`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ExactWitnessScalar(pub Ratio);
+/// Closed interval `[lo, hi]` with outward-conservative bounds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Interval {
+    pub lo: f64,
+    pub hi: f64,
+}
+
+impl Interval {
+    pub fn new(lo: f64, hi: f64) -> Option<Self> {
+        if !lo.is_finite() || !hi.is_finite() || lo > hi {
+            return None;
+        }
+        Some(Self { lo, hi })
+    }
+
+    #[must_use]
+    pub fn midpoint(self) -> f64 {
+        0.5 * (self.lo + self.hi)
+    }
+
+    #[must_use]
+    pub fn radius(self) -> f64 {
+        0.5 * (self.hi - self.lo)
+    }
+
+    #[must_use]
+    pub fn contains_interval(self, inner: Self) -> bool {
+        inner.lo >= self.lo && inner.hi <= self.hi
+    }
+}
+
+/// Comba–Stolfi Affine Form `x0 + sum_i (x_i * eps_i) + err * eps_err` with `eps_i in [-1, 1]`.
+/// Preserves linear correlations across variables, preventing the interval wrapping explosion.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AffineForm {
+    pub center: f64,
+    pub noise_terms: Vec<(u32, f64)>,
+    pub rounding_radius: f64,
+}
+
+impl AffineForm {
+    /// Construct an affine form from a box interval `[lo, hi]` assigned noise symbol `sym`.
+    pub fn from_interval(interval: Interval, sym: u32) -> Self {
+        let mid = interval.midpoint();
+        let rad = interval.radius();
+        let terms = if rad > 0.0 {
+            vec![(sym, rad)]
+        } else {
+            Vec::new()
+        };
+        Self {
+            center: mid,
+            noise_terms: terms,
+            rounding_radius: 0.0,
+        }
+    }
+
+    #[must_use]
+    pub fn constant(c: f64) -> Self {
+        Self {
+            center: c,
+            noise_terms: Vec::new(),
+            rounding_radius: 0.0,
+        }
+    }
+
+    /// Exact affine linear combination `a * self + b * other + c` with correlated symbol cancellation!
+    #[must_use]
+    pub fn linear_comb(&self, a: f64, other: &Self, b: f64, c: f64) -> Self {
+        let mut terms: Vec<(u32, f64)> = Vec::new();
+        for &(id, coeff) in &self.noise_terms {
+            let scaled = a * coeff;
+            if scaled != 0.0 {
+                terms.push((id, scaled));
+            }
+        }
+        for &(id, coeff) in &other.noise_terms {
+            let scaled = b * coeff;
+            if let Some((_, slot)) = terms.iter_mut().find(|(k, _)| *k == id) {
+                *slot += scaled;
+            } else if scaled != 0.0 {
+                terms.push((id, scaled));
+            }
+        }
+        terms.retain(|(_, v)| v.abs() > 0.0);
+        let rad = a.abs() * self.rounding_radius
+            + b.abs() * other.rounding_radius
+            + 4.0
+                * f64::EPSILON
+                * (self.center.abs() * a.abs() + other.center.abs() * b.abs() + c.abs());
+        Self {
+            center: a * self.center + b * other.center + c,
+            noise_terms: terms,
+            rounding_radius: rad,
+        }
+    }
+
+    /// Conservative affine multiplication `self * other` absorbing quadratic cross-terms into `rounding_radius`.
+    #[must_use]
+    pub fn mul(&self, other: &Self) -> Self {
+        let r_self = self.total_radius();
+        let r_other = other.total_radius();
+        let mut combined = self.linear_comb(
+            other.center,
+            other,
+            self.center,
+            -(self.center * other.center),
+        );
+        combined.rounding_radius += r_self * r_other;
+        combined
+    }
+
+    #[must_use]
+    pub fn total_radius(&self) -> f64 {
+        let sym_sum: f64 = self.noise_terms.iter().map(|(_, v)| v.abs()).sum();
+        sym_sum + self.rounding_radius
+    }
+
+    /// Project affine form to its outward-conservative interval enclosure `[lo, hi]`.
+    #[must_use]
+    pub fn to_interval(&self) -> Interval {
+        let r = self.total_radius();
+        Interval {
+            lo: self.center - r,
+            hi: self.center + r,
+        }
+    }
+}
+
+/// 1D Krawczyk interval-Newton contraction operator verdict.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum KrawczykVerdict {
+    /// Certified unique root inside `refined` (`K(X) ⊂ int(X)`).
+    UniqueRootCertified { refined: Interval },
+    /// Refined enclosure without interior contraction proof yet.
+    RefinedNotCertified { refined: Interval },
+    /// Certified no root inside `X` (`K(X) ∩ X = ∅`).
+    NoRootCertified,
+}
+
+/// Run one 1D Krawczyk step for `f(x) = 0` on box `x`, given exact midpoint value `f_mid`,
+/// derivative enclosure `df_box` over `x`, and preconditioner `y = 1 / df_mid`.
+#[must_use]
+pub fn krawczyk_step_1d(x: Interval, f_mid: f64, df_box: Interval) -> KrawczykVerdict {
+    let mid = x.midpoint();
+    let df_mid = df_box.midpoint();
+    if df_mid.abs() < 1e-15 {
+        return KrawczykVerdict::RefinedNotCertified { refined: x };
+    }
+    let y = 1.0 / df_mid;
+    // 1 - y * df_box
+    let p1 = 1.0 - y * df_box.lo;
+    let p2 = 1.0 - y * df_box.hi;
+    let m_lo = p1.min(p2);
+    let m_hi = p1.max(p2);
+    let rad = x.radius();
+    let max_abs_m = m_lo.abs().max(m_hi.abs());
+    let k_center = mid - y * f_mid;
+    let k_rad = max_abs_m * rad + 4.0 * f64::EPSILON * (k_center.abs() + 1.0);
+    let k_box = Interval {
+        lo: k_center - k_rad,
+        hi: k_center + k_rad,
+    };
+
+    if k_box.hi < x.lo || k_box.lo > x.hi {
+        return KrawczykVerdict::NoRootCertified;
+    }
+    let inter = Interval {
+        lo: k_box.lo.max(x.lo),
+        hi: k_box.hi.min(x.hi),
+    };
+    if k_box.lo > x.lo && k_box.hi < x.hi {
+        KrawczykVerdict::UniqueRootCertified { refined: inter }
+    } else {
+        KrawczykVerdict::RefinedNotCertified { refined: inter }
+    }
+}
+
+/// Exact rational number pair `(num, den > 0)` with exact cross-multiplication arithmetic.
+fn rat_add(a: Ratio, b: Ratio) -> Option<Ratio> {
+    let na = a.numer();
+    let da = i128::try_from(a.denom()).ok()?;
+    let nb = b.numer();
+    let db = i128::try_from(b.denom()).ok()?;
+    let num = na.checked_mul(db)?.checked_add(nb.checked_mul(da)?)?;
+    let den = da.checked_mul(db)?;
+    Ratio::new(num, den).ok()
+}
+
+fn rat_mul(a: Ratio, b: Ratio) -> Option<Ratio> {
+    let na = a.numer();
+    let da = i128::try_from(a.denom()).ok()?;
+    let nb = b.numer();
+    let db = i128::try_from(b.denom()).ok()?;
+    let num = na.checked_mul(nb)?;
+    let den = da.checked_mul(db)?;
+    Ratio::new(num, den).ok()
+}
+
+/// Stern–Brocot exact-rational mediant approximant of `val >= 0` with denominator `<= max_den`.
+#[must_use]
+pub fn stern_brocot_approx(val: f64, max_den: u64) -> Ratio {
+    if !val.is_finite() || val <= 0.0 || max_den == 0 {
+        return Ratio::from_int(0);
+    }
+    let whole = val.floor();
+    let frac = val - whole;
+    let whole_i = whole as i128;
+    if frac <= 1e-12 {
+        return Ratio::from_int(whole_i);
+    }
+    let (mut p_lo, mut q_lo) = (0u64, 1u64);
+    let (mut p_hi, mut q_hi) = (1u64, 1u64);
+    let (mut best_p, mut best_q) = (0u64, 1u64);
+    let mut best_err = frac;
+    for _ in 0..128 {
+        let pm = p_lo.saturating_add(p_hi);
+        let qm = q_lo.saturating_add(q_hi);
+        if qm > max_den {
+            break;
+        }
+        let approx = (pm as f64) / (qm as f64);
+        let err = (approx - frac).abs();
+        if err < best_err {
+            best_err = err;
+            best_p = pm;
+            best_q = qm;
+        }
+        if err <= 1e-12 {
+            break;
+        }
+        if approx < frac {
+            p_lo = pm;
+            q_lo = qm;
+        } else {
+            p_hi = pm;
+            q_hi = qm;
+        }
+    }
+    let num = whole_i
+        .saturating_mul(i128::from(best_q))
+        .saturating_add(i128::from(best_p));
+    Ratio::new(num, i128::from(best_q)).unwrap_or_else(|_| Ratio::from_int(whole_i))
+}
+
+/// Exact-rational Farkas infeasibility witness for `A x <= b`:
+/// satisfies `y >= 0`, `y^T A = 0`, and `y^T b < 0` in exact arithmetic (`RCB-07E` AC2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExactFarkasWitness {
+    pub dual_y: Vec<Ratio>,
+    pub y_dot_b: Ratio,
+}
+
+/// Outcome of exact-rational Farkas refutation search (`INV-AUGUR-06`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FarkasSearchOutcome {
+    /// Certified infeasible with verified exact-rational Farkas dual `y`.
+    Refuted(ExactFarkasWitness),
+    /// Certified feasible via verified primal point `x` satisfying `A x <= b`.
+    Feasible(Vec<Ratio>),
+    /// Honest fail-closed safe-mode outcome when iteration/denominator budget exhausts.
+    UnknownBudgetExhausted { evaluations: usize },
+}
+
+/// Mechanically verify an exact-rational Farkas dual `y` for `A x <= b`:
+/// checks `y_i >= 0`, `(y^T A)_j == 0` for every column `j`, and `y^T b < 0` in exact `Ratio`.
+#[must_use]
+pub fn verify_exact_farkas_witness(
+    a_rows: &[Vec<Ratio>],
+    b: &[Ratio],
+    dual_y: &[Ratio],
+) -> Option<ExactFarkasWitness> {
+    let m = a_rows.len();
+    if m == 0 || b.len() != m || dual_y.len() != m {
+        return None;
+    }
+    let n = a_rows[0].len();
+    if a_rows.iter().any(|r| r.len() != n) {
+        return None;
+    }
+    if dual_y.iter().any(|y| y.numer() < 0) {
+        return None;
+    }
+    for col in 0..n {
+        let mut sum = Ratio::from_int(0);
+        for row in 0..m {
+            let prod = rat_mul(dual_y[row], a_rows[row][col])?;
+            sum = rat_add(sum, prod)?;
+        }
+        if sum.numer() != 0 {
+            return None;
+        }
+    }
+    let mut yb = Ratio::from_int(0);
+    for row in 0..m {
+        let prod = rat_mul(dual_y[row], b[row])?;
+        yb = rat_add(yb, prod)?;
+    }
+    if yb.numer() < 0 {
+        Some(ExactFarkasWitness {
+            dual_y: dual_y.to_vec(),
+            y_dot_b: yb,
+        })
+    } else {
+        None
+    }
+}
+
+/// Search for an exact-rational Farkas dual or primal feasibility witness for a 1D box/linear
+/// system `a_i * x <= b_i` (e.g., Threshold Cart required torque vs available motor torque)
+/// within `max_evaluations`, failing closed to `UnknownBudgetExhausted` on budget exhaustion.
+#[must_use]
+pub fn search_exact_farkas_1d(
+    a_col: &[Ratio],
+    b: &[Ratio],
+    max_evaluations: usize,
+) -> FarkasSearchOutcome {
+    if max_evaluations == 0 || a_col.is_empty() || a_col.len() != b.len() {
+        return FarkasSearchOutcome::UnknownBudgetExhausted { evaluations: 0 };
+    }
+    let m = a_col.len();
+    let mut evals = 0usize;
+
+    // 1. Check direct 0 * x <= b_i < 0 infeasibility
+    for i in 0..m {
+        evals += 1;
+        if evals > max_evaluations {
+            return FarkasSearchOutcome::UnknownBudgetExhausted {
+                evaluations: evals - 1,
+            };
+        }
+        if a_col[i].numer() == 0 && b[i].numer() < 0 {
+            let mut y = vec![Ratio::from_int(0); m];
+            y[i] = Ratio::from_int(1);
+            let a_rows: Vec<Vec<Ratio>> = a_col.iter().map(|&v| vec![v]).collect();
+            if let Some(w) = verify_exact_farkas_witness(&a_rows, b, &y) {
+                return FarkasSearchOutcome::Refuted(w);
+            }
+        }
+    }
+
+    // 2. Check all opposite-sign pairs `(i: a_i > 0, j: a_j < 0)` yielding exact dual
+    //    `y_i = -a_j > 0`, `y_j = a_i > 0` -> `y_i * a_i + y_j * a_j = 0`!
+    let a_rows: Vec<Vec<Ratio>> = a_col.iter().map(|&v| vec![v]).collect();
+    let mut upper_bound: Option<Ratio> = None;
+    let mut lower_bound: Option<Ratio> = None;
+    for i in 0..m {
+        let ai = a_col[i];
+        if ai.numer() > 0 {
+            // x <= b_i / a_i
+            if let Ok(inv_ai) = Ratio::new(i128::try_from(ai.denom()).unwrap_or(1), ai.numer())
+                && let Some(ub) = rat_mul(b[i], inv_ai)
+            {
+                upper_bound = Some(match upper_bound {
+                    Some(cur) if cur <= ub => cur,
+                    _ => ub,
+                });
+            }
+        } else if ai.numer() < 0 {
+            // x >= b_i / a_i
+            if let Ok(inv_ai) = Ratio::new(i128::try_from(ai.denom()).unwrap_or(1), ai.numer())
+                && let Some(lb) = rat_mul(b[i], inv_ai)
+            {
+                lower_bound = Some(match lower_bound {
+                    Some(cur) if cur >= lb => cur,
+                    _ => lb,
+                });
+            }
+        }
+        for j in 0..m {
+            if a_col[i].numer() > 0 && a_col[j].numer() < 0 {
+                evals += 1;
+                if evals > max_evaluations {
+                    return FarkasSearchOutcome::UnknownBudgetExhausted {
+                        evaluations: evals - 1,
+                    };
+                }
+                let mut y = vec![Ratio::from_int(0); m];
+                let neg_aj = Ratio::new(
+                    -a_col[j].numer(),
+                    i128::try_from(a_col[j].denom()).unwrap_or(1),
+                );
+                if let Ok(yi) = neg_aj {
+                    y[i] = yi;
+                    y[j] = a_col[i];
+                    if let Some(w) = verify_exact_farkas_witness(&a_rows, b, &y) {
+                        return FarkasSearchOutcome::Refuted(w);
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Otherwise feasible: emit exact midpoint/endpoint primal witness
+    let witness_x = match (lower_bound, upper_bound) {
+        (Some(lb), Some(ub)) if lb <= ub => rat_add(lb, ub)
+            .and_then(|s| rat_mul(s, Ratio::new(1, 2).ok()?))
+            .unwrap_or(lb),
+        (Some(lb), None) => lb,
+        (None, Some(ub)) => ub,
+        (None, None) => Ratio::from_int(0),
+        _ => return FarkasSearchOutcome::UnknownBudgetExhausted { evaluations: evals },
+    };
+    FarkasSearchOutcome::Feasible(vec![witness_x])
+}

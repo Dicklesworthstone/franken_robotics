@@ -10,7 +10,9 @@
  *   The pre-registered paired study (pair i uses patrol seed S+i in every arm):
  *     node tools/kitchen_demo/evaluate_camera_policy.mjs --plan tools/kitchen_demo/paired_study_plan.json \
  *       --replication run-01 --hazard none --seed 1 --pairs 10 --out report.json --log pairs.jsonl
- *   Declare one replication ID before splitting a study. A restarted attempt needs a new ID and episode directory.
+ *   Keep one --episodes DIR per replication and factor (default .paired-ID beside the report).
+ *   Resume with the same options. Use a new --out for each disjoint split. Requires flock.
+ *   An existing --log is preserved. A restarted invocation logs to a fresh, suffixed file.
  *   Rerun one pair of a report and require every arm to repeat bit for bit:
  *     node tools/kitchen_demo/evaluate_camera_policy.mjs --rerun report.json --hazard none --seed 3
  *   One report from batches of a study, e.g. one run per hazard (no browser; the statistics are computed again):
@@ -19,13 +21,14 @@
  * The JSON report contains fixed-clock exposure samples. Wall rates include on-device inference.
  */
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
-import {appendFileSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {createHash, randomUUID} from 'node:crypto';
+import {appendFileSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
 import {createRequire} from 'node:module';
 import {parseArgs} from 'node:util';
 import {observeCheckpointWorker} from './observe_checkpoint_worker.mjs';
-import {armSummary, captureIdentity, compareFirstClip, episodeDigest, episodeMetrics, falsifier, mergeReports, pairRow, physicsSection,
+import {pageFailure, runBatch, writeNew} from './study_recovery.mjs';
+import {armSummary, captureIdentity, checkPair, compareFirstClip, episodeDigest, episodeMetrics, falsifier, mergeReports, physicsSection,
   PLANAR_ENGINE, planSha256, REPORT_SCHEMA, sha256, speedProvenance, studyInputs, summarize,
   validateBatch, validatePlan, validateReport, validReplication, verifyEpisode} from './paired_study.mjs';
 
@@ -71,7 +74,11 @@ if (diagnostic !== undefined || values.arm !== undefined || values['trace-all'])
 function saveDiagnostic(name, bytes) {
   writeFileSync(join(diagnostic, name), bytes, {flag: 'wx'});
 }
-const EXCLUDED = /Excluded patrol seed \d+: \S+ obstructed at tick zero/;
+if (values.rerun !== undefined) {
+  assert(values.rerun && !values.merge.length &&
+    ['plan', 'episodes', 'replication', 'out', 'pairs'].every(k => values[k] === undefined),
+  'A rerun cannot supply original study episodes or report outputs');
+}
 const pageParams = Object.fromEntries(values.param.map(kv => {
   const at = kv.indexOf('=');
   assert(at > 0, 'A page parameter is key=value');
@@ -80,9 +87,17 @@ const pageParams = Object.fromEntries(values.param.map(kv => {
 for (const key of ['scenario', 'seed', 'hazard', 'cameras', 'evaluation', 'cameraPolicy', 'robot', 'renderer', 'physics',
   'worldAcceptance']) assert(!(key in pageParams), 'The study sets ' + key + ' itself');
 
+let logFile;
 function logLine(record) {
   const line = JSON.stringify({at: new Date().toISOString(), ...record});
-  if (values.log) appendFileSync(values.log, line + '\n');
+  if (values.log) {
+    if (logFile === undefined) {
+      const path = existsSync(values.log) ? values.log + '.' + randomUUID() : values.log;
+      logFile = openSync(path, 'wx');
+      if (path !== values.log) console.error(JSON.stringify({event: 'fresh-log', path}));
+    }
+    appendFileSync(logFile, line + '\n');
+  }
   console.error(line);
 }
 
@@ -106,8 +121,6 @@ function trajectoryAde(prediction, exposures) {
   return n ? sum / n : null;
 }
 
-class ExcludedSeed extends Error {}
-
 async function episode(context, {policy, hazard, seed, windows, physics, params, capture, fromFrame = framesPerWindow}) {
   const target = windows * framesPerWindow + 1;
   const url = new URL(values.url);
@@ -124,9 +137,9 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
   else url.searchParams.set('hazard', hazard);
   const page = await context.newPage(), opened = performance.now();
   try {
-    const wire = new Map(), predictions = [], errors = [];
+    const wire = new Map(), predictions = [], errors = [], pageErrors = [];
     let clip = createHash('sha256'), seq = 0;
-    page.on('pageerror', error => errors.push(error.message));
+    page.on('pageerror', error => pageErrors.push(error.message));
     await observeCheckpointWorker(page, {
       sent(f) {
         if (f.frame_seq > target) return;
@@ -157,9 +170,9 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
     });
     await page.addInitScript(({limit, robot, trace}) => {
       const rows = [], ticks = [], worldTicks = [];
-      Object.assign(window, {__policyEvaluationRows: rows, __policyEvaluationTicks: ticks, __policyEvaluationWorldTicks: worldTicks});
+      Object.assign(globalThis, {__policyEvaluationRows: rows, __policyEvaluationTicks: ticks, __policyEvaluationWorldTicks: worldTicks});
       const recorder = sample => {
-        const demo = window.__KITCHEN_DEMO__;
+        const demo = globalThis.__KITCHEN_DEMO__;
         if (!demo || rows.length === limit) return;
         const stats = demo.getStats(), frame = stats.submittedFrames;
         if (!frame || stats.wmMode !== 'webgpu') return;
@@ -261,7 +274,7 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
         };
         globalThis.__firstClipTrace = async () => ({device, poses: await Promise.all(poses), stages: await Promise.all(stages)});
       }
-      window.__KITCHEN_RGB_EXPOSURE__ = recorder;
+      globalThis.__KITCHEN_RGB_EXPOSURE__ = recorder;
     }, {limit: target, robot: values.robot, trace: diagnostic && (values['trace-all'] ? target : framesPerWindow)});
     const response = await page.goto(url.href, {waitUntil: 'domcontentloaded', timeout: 45000});
     if (diagnostic) {
@@ -270,7 +283,8 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
         browser: context.browser()?.version(), url: url.href}));
     }
     if (capture) {
-      assert(response?.ok() && response.url() === url.href, 'The registered kitchen URL must load directly');
+      if (!response?.ok()) throw new Error('Kitchen page load failed: ' + response?.status());
+      assert(response.url() === url.href, 'The registered kitchen URL must load directly');
       assert.equal(sha256(await response.body()), capture.page_sha256, 'Page build changed during study');
     }
     // The first page of a fresh profile downloads and verifies the 4.1 GB checkpoint; report its progress each minute.
@@ -278,43 +292,50 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
     for (const loadDeadline = performance.now() + 2_400_000; !ready;) {
       try {
         ready = await page.waitForFunction(() => {
-          const stats = window.__KITCHEN_DEMO__?.getStats();
-          if (stats?.error || stats?.checkpointError) throw new Error(stats.error || stats.checkpointError);
+          const stats = globalThis.__KITCHEN_DEMO__?.getStats();
+          if (stats?.error) return {failure: stats.error, submitted: stats.submittedFrames};
+          if (stats?.checkpointError) throw new Error(stats.checkpointError);
           return stats?.renderReady && stats.wmMode === 'webgpu' && {
             mode: stats.wmMode, policy: stats.cameraPolicy, lockstep: stats.evaluationLockstep, preset: stats.fleetPreset,
           };
         }, undefined, {timeout: 60_000});
       } catch (error) {
-        const excluded = String(error.message).match(EXCLUDED);
-        if (excluded) throw new ExcludedSeed(excluded[0]);
         if (error?.name !== 'TimeoutError' || performance.now() > loadDeadline) throw error;
         logLine({event: 'episode-loading', policy, hazard, seed, wallS: (performance.now() - opened) / 1000,
           ...await page.evaluate(() => {
-            const s = window.__KITCHEN_DEMO__?.getStats();
+            const s = globalThis.__KITCHEN_DEMO__?.getStats();
             return s ? {status: s.checkpointStatus, bytes: s.checkpointBytes, total: s.checkpointTotal, render: s.renderReady,
               mode: s.wmMode} : {status: 'page script not started'};
           }).catch(e => ({status: 'unreadable: ' + e.message}))});
       }
     }
     const loadS = (performance.now() - opened) / 1000;
-    assert.deepEqual(await ready.jsonValue(), {mode: 'webgpu', policy, lockstep: true, preset: 'patrol'},
+    const loaded = await ready.jsonValue();
+    if (loaded.failure) throw pageFailure(loaded.failure, seed, loaded.submitted, seq);
+    assert.deepEqual(loaded, {mode: 'webgpu', policy, lockstep: true, preset: 'patrol'},
       'The evaluation requires a live pretrained worker and policy-aware, lockstep patrol build');
     logLine({event: 'episode-ready', policy, hazard, seed, loadS});
     // Progress every 60 s of wall time; the horizon must finish within its budget.
     const deadline = performance.now() + 600_000 + windows * 300_000;
     for (;;) {
-      const done = await page.waitForFunction(n => window.__policyEvaluationRows.length >= n ||
-        Boolean(window.__KITCHEN_DEMO__?.getStats().error), target, {timeout: 60_000}).then(() => true, () => false);
+      const done = await page.waitForFunction(n => globalThis.__policyEvaluationRows.length >= n ||
+        Boolean(globalThis.__KITCHEN_DEMO__?.getStats().error), target, {timeout: 60_000}).then(() => true, error => {
+          if (error.name !== 'TimeoutError') throw error;
+          return false;
+        });
       if (done) break;
-      const rowsSoFar = await page.evaluate(() => window.__policyEvaluationRows.length);
+      const rowsSoFar = await page.evaluate(() => globalThis.__policyEvaluationRows.length);
       logLine({event: 'episode-progress', policy, hazard, seed, rows: rowsSoFar, of: target,
         wallS: (performance.now() - opened) / 1000});
-      assert(performance.now() < deadline, 'The requested physical exposure horizon must complete in its wall budget');
+      if (performance.now() >= deadline) throw new Error('Physical exposure horizon timed out');
     }
+    const failure = await page.evaluate(() => globalThis.__KITCHEN_DEMO__.getStats().error);
+    if (failure) throw pageFailure(failure, seed, null, seq);
+    if (pageErrors.length) throw new Error(pageErrors.join('; '));
     const {rows, ticks: planarTicks, worldTicks, fall} = await page.evaluate(() => ({
-      rows: window.__policyEvaluationRows, ticks: window.__policyEvaluationTicks,
-      worldTicks: window.__policyEvaluationWorldTicks,
-      fall: window.__KITCHEN_DEMO__.getStats().worldPhysics?.fleetFall ?? null}));
+      rows: globalThis.__policyEvaluationRows, ticks: globalThis.__policyEvaluationTicks,
+      worldTicks: globalThis.__policyEvaluationWorldTicks,
+      fall: globalThis.__KITCHEN_DEMO__.getStats().worldPhysics?.fleetFall ?? null}));
     if (diagnostic) saveDiagnostic('trace.json', JSON.stringify(await page.evaluate(() => globalThis.__firstClipTrace())));
     assert.deepEqual(errors, []);
     assert.equal(rows.length, target, 'The requested physical exposure horizon must complete');
@@ -410,41 +431,17 @@ async function episode(context, {policy, hazard, seed, windows, physics, params,
   } finally { await page.close(); }
 }
 
-/** The two (or three) arms of one seed. Throws ExcludedSeed when the family refuses the start. */
+/** Standalone diagnostics never enter the study retry or publication path. */
 async function pair(context, {hazard, seed, windows, physics, params, arms, fromFrame, plan, runner}) {
+  if (values.episodes) assert(!existsSync(join(values.episodes, '.study.json')), 'Reserved study episode directory');
   const out = {};
   const capture = runner && captureIdentity(plan, runner);
   for (const policy of arms) {
-    let result;
-    for (let attempt = 1; ; attempt++) {
-      try {
-        result = await episode(context, {policy, hazard, seed, windows, physics, params, fromFrame, capture});
-        if (capture) verifyEpisode(result, {hazard, seed, arms: {[policy]: armSummary(result)}}, policy, plan, runner);
-        // The whole episode (every exposure, tick and reply) as a capture, when asked.
-        if (values.episodes) writeFileSync(`${values.episodes}/${hazard}-s${seed}-${policy}.json`,
-          JSON.stringify(result, null, 1) + '\n', {flag: 'wx'});
-        break;
-      } catch (error) {
-        if (error instanceof ExcludedSeed) {
-          assert(policy === arms[0], 'An arm refused a seed which another arm already ran');
-          assert(error.message.startsWith('Excluded patrol seed ' + seed + ': '), 'Refusal for a different seed');
-          throw error;
-        }
-        // A technical failure is retried once from scratch; the episode is deterministic, so this selects nothing.
-        logLine({event: 'technical-failure', hazard, seed, policy, attempt, error: String(error.message).slice(0, 400)});
-        if (attempt === 2) throw error;
-      }
-    }
+    const result = await episode(context, {policy, hazard, seed, windows, physics, params, fromFrame, capture});
+    if (capture) verifyEpisode(result, {hazard, seed, arms: {[policy]: armSummary(result)}}, policy, plan, runner);
+    if (policy !== arms[0]) checkPair(out[arms[0]], result);
+    if (values.episodes) writeNew(join(values.episodes, `${hazard}-s${seed}-${policy}.json`), result);
     out[policy] = result;
-  }
-  const [base, ...others] = arms.map(a => out[a]);
-  for (const other of others) {
-    assert.deepEqual(other.initial, base.initial, 'Every arm must start at the same pose, goal, hazards and clock');
-    assert.equal(other.robot, base.robot);
-    assert.equal(other.simS, base.simS);
-    assert.equal(other.firstClipSha256, base.firstClipSha256, 'Every arm must see the same RGB before its controls diverge');
-    assert.equal(other.predictions[0].mode, base.predictions[0].mode);
-    assert.equal(other.predictions[0].risk, base.predictions[0].risk);
   }
   return out;
 }
@@ -455,11 +452,6 @@ function readJson(path) {
   } catch (error) {
     throw new Error('Cannot read ' + path + ': ' + error.message, {cause: error});
   }
-}
-
-function writeJson(path, value) {
-  writeFileSync(path + '.partial', JSON.stringify(value, null, 1) + '\n');
-  renameSync(path + '.partial', path);
 }
 
 async function study(context, plan, planPath) {
@@ -491,62 +483,21 @@ async function study(context, plan, planPath) {
     replication: values.replication, inputs: studyInputs(plan.physics, pageParams), hazards, first_seed: first, pairs};
   logLine({event: 'plan', path: planPath, sha256: hash, hazards, first_seed: first, pairs, params: pageParams, factor,
     replication: runner.replication, page_sha256: pageSha256, inputs: runner.inputs});
-  const started = new Date().toISOString(), rows = [], exclusions = [];
-  const report = () => {
+  const report = (rows, recorded) => {
     const summary = summarize(rows, plan);
+    const exclusions = rows.filter(r => r.status === 'excluded').map(({hazard, seed, reason}) => ({hazard, seed, reason}));
     return {schema: REPORT_SCHEMA, reality: 'no-claim', speed: speedProvenance(pageParams),
       physics: physicsSection(plan.physics, values.robot), plan: {path: planPath, sha256: hash, plan},
-      runner: {...runner, started, finished: new Date().toISOString()},
-      pairs: rows, exclusions, summary, falsifier: falsifier(summary, plan, runner)};
+      runner: recorded, pairs: rows, exclusions, summary, falsifier: falsifier(summary, plan, recorded)};
   };
-  // Pairs run `--concurrency` at a time (each in its own page, arms in order); lockstep episodes do not depend on it.
-  const queue = hazards.flatMap(hazard => Array.from({length: pairs}, (_, index) => ({hazard, index, seed: first + index})));
-  const order = new Map(queue.map((q, i) => [q.hazard + '/' + q.seed, i]));
-  const sortRows = () => rows.sort((a, b) => order.get(a.hazard + '/' + a.seed) - order.get(b.hazard + '/' + b.seed));
-  async function worker() {
-    for (let job = queue.shift(); job; job = queue.shift()) {
-      const {hazard, index, seed} = job, t0 = performance.now();
-      let arms;
-      try {
-        arms = await pair(context, {hazard, seed, windows: plan.horizon.windows, physics: plan.physics, params: pageParams,
-          arms: plan.arms, fromFrame: plan.policy_window.from_frame, plan, runner});
-      } catch (error) {
-        if (!(error instanceof ExcludedSeed)) throw error;
-        const reason = error.message;
-        rows.push({hazard, seed, index, status: 'excluded', reason});
-        exclusions.push({hazard, seed, reason});
-        logLine({event: 'excluded', hazard, seed, reason});
-        sortRows();
-        writeJson(values.out, report());
-        continue;
-      }
-      const row = pairRow({hazard, seed, index, arms: Object.fromEntries(Object.entries(arms).map(([k, e]) => [k, armSummary(e)]))}, plan);
-      rows.push(row);
-      logLine({event: 'pair', hazard, seed, index, wallS: (performance.now() - t0) / 1000,
-        firstClipSha256: Object.fromEntries(Object.entries(arms).map(([k, e]) => [k, e.firstClipSha256])),
-        digest: Object.fromEntries(Object.entries(arms).map(([k, e]) => [k, e.digest])),
-        falls: Object.fromEntries(Object.entries(arms).map(([k, e]) => [k, e.fall])),
-        metrics: Object.fromEntries(Object.entries(arms).map(([k, e]) => [k, e.metrics])), differences: row.differences});
-      sortRows();
-      writeJson(values.out, report());
-    }
-  }
   const concurrency = Number(values.concurrency);
   assert(Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 4, 'Choose 1 to 4 concurrent pairs');
-  try {
-    await Promise.all(Array.from({length: concurrency}, worker));
-  } catch (error) {
-    // Keep an interrupted attempt identifiable even if another batch later supplies its missing seeds.
-    runner.stopped = true;
-    queue.length = 0;
-    if (rows.length) writeJson(values.out, report());
-    throw error;
-  }
-  exclusions.sort((a, b) => order.get(a.hazard + '/' + a.seed) - order.get(b.hazard + '/' + b.seed));
-  const final = validateReport(report());
-  writeJson(values.out, final);
-  logLine({event: 'summary', out: values.out, falsifier: final.falsifier, included: rows.filter(r => r.status === 'included').length,
-    excluded: exclusions.length});
+  const directory = values.episodes ?? join(dirname(values.out), '.paired-' + runner.replication);
+  const final = await runBatch({directory, out: values.out, plan, runner, concurrency, report, log: logLine,
+    capture: address => episode(context, {...address, windows: plan.horizon.windows, physics: plan.physics,
+      params: pageParams, fromFrame: plan.policy_window.from_frame})});
+  logLine({event: 'summary', out: values.out, directory, falsifier: final.falsifier,
+    included: final.pairs.length - final.exclusions.length, excluded: final.exclusions.length});
   return final;
 }
 
@@ -606,7 +557,7 @@ if (values.merge.length) {
     const row = merged.pairs.find(p => p.status === 'included') ?? merged.pairs[0];
     throw new Error(`${row.hazard}/${row.seed}/${merged.plan.plan.arms[0]} legacy capture lacks replication, page and checkpoint inputs`);
   }
-  writeJson(values.out, merged);
+  writeNew(values.out, merged);
   printReport(merged);
   process.exit(0);
 }

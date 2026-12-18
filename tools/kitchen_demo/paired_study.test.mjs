@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
+import {copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
+import {pageFailure, runBatch} from './study_recovery.mjs';
 import {armSummary, bootstrapMeanCI, canonical, captureIdentity, compareFirstClip, firstRgbDifference, sha256, physicsSection, PLANAR_ENGINE, speedProvenance,
   episodeDigest, episodeMetrics, falsifier, mergeReports, pairRow, planSha256, REPORT_SCHEMA, rng, signTest,
   studyInputs, summarize, validateBatch, validatePlan, validateReport, verifyEpisode} from './paired_study.mjs';
@@ -226,6 +227,225 @@ function captureBatch(seed = 1, physics = 'planar', replication = 'study-A', pag
     falsifier: falsifier(summary, protocol)};
   return {report, episodes};
 }
+
+// Constructed camera readings for transition tests. verify_study_recovery.mjs uses the actual page.
+function recoveryCase() {
+  const root = mkdtempSync(join(process.env.BIG_SCRATCH || tmpdir(), 'capture-recovery-'));
+  const {report} = captureBatch();
+  const protocol = report.plan.plan;
+  const directory = join(root, 'raw'), out = join(root, 'report.json');
+  const events = [], calls = [];
+  const sample = ({policy, seed, capture}) => ({...captureBatch(seed).episodes[policy], capture});
+  const run = ({take = sample, log, ...options} = {}) => runBatch({
+    directory, out, plan: protocol, runner: report.runner, concurrency: 1,
+    capture(address) {
+      calls.push([address.seed, address.policy, address.attempt]);
+      return take(address);
+    },
+    log(event) { events.push(event); log?.(event); },
+    report(pairs, runner) {
+      const summary = summarize(pairs, protocol);
+      const exclusions = pairs.filter(p => p.status === 'excluded').map(({hazard, seed, reason}) => ({hazard, seed, reason}));
+      return {...report, runner, pairs, exclusions, summary, falsifier: falsifier(summary, protocol, runner)};
+    },
+    ...options,
+  });
+  const state = (where = directory) => JSON.parse(readFileSync(join(where, '.study.json'))).state;
+  const arm = (policy, where = directory) => join(where, 'none-s1-' + policy + '.json');
+  return {root, directory, out, calls, events, sample, run, state, arm, runner: report.runner, protocol};
+}
+
+test('one retry belongs to the failing arm, and an exact previous success cannot be sampled again', async () => {
+  const t = recoveryCase();
+  const report = await t.run({take(a) {
+    if (a.policy === 'apply' && a.attempt === 1) throw new Error('timeout');
+    return t.sample(a);
+  }});
+  assert.deepEqual(t.calls, [[1, 'observe', 1], [1, 'apply', 1], [1, 'apply', 2], [1, 'control', 1]]);
+  const original = sha256(readFileSync(t.arm('observe')));
+  await assert.rejects(t.run(), /already exists/);
+  await assert.rejects(t.run({out: join(t.root, 'duplicate')}), /Already committed/);
+  assert.equal(t.calls.length, 4);
+  assert.equal(sha256(readFileSync(t.arm('observe'))), original);
+  const split = await t.run({out: join(t.root, 'next'), runner: {...t.runner, first_seed: 2}});
+  assert.equal(mergeReports([report, split]).pairs.length, 2);
+  assert.throws(() => validateReport({...report, runner: {...report.runner, pairs: 2}}), /incomplete capture schedule/);
+  assert.throws(() => mergeReports([{...report, runner: {...report.runner, stopped: true}}, split]), /stopped capture set/);
+  const independent = recoveryCase();
+  const other = await independent.run({runner: {...t.runner, first_seed: 2}});
+  assert.throws(() => mergeReports([report, other]), /capture_set/);
+});
+
+// Freeze the actual files at a transition. Stop the original writer and mount the snapshot
+// as the only input to a fresh runner. No construction of checkpoint bytes or checksums.
+async function snapshotAt(event, policy, {missing, failFirst} = {}) {
+  const t = recoveryCase(), directory = mkdtempSync(join(t.root, 'snapshot-'));
+  await assert.rejects(t.run({
+    take(a) {
+      if (failFirst && a.policy === policy && a.attempt === 1) throw new Error('connection lost');
+      return t.sample(a);
+    },
+    log(e) {
+      if (e.event !== event || e.policy !== policy) return;
+      copyFileSync(join(t.directory, '.study.json'), join(directory, '.study.json'));
+      for (const p of plan.arms) {
+        if (p !== missing && existsSync(t.arm(p))) copyFileSync(t.arm(p), t.arm(p, directory));
+      }
+      throw new Error('snapshot complete');
+    },
+  }), /snapshot complete/);
+  t.calls.length = 0;
+  return {...t, directory, resume: options => t.run({directory, ...options})};
+}
+
+test('restart charges admission even before capture, and between arms checks committed bytes', async () => {
+  const first = await snapshotAt('admitted', 'observe');
+  await first.resume();
+  assert.deepEqual(first.calls[0], [1, 'observe', 2]);
+  const t = await snapshotAt('saved', 'observe');
+  const before = readFileSync(t.arm('observe', t.directory));
+  await t.resume();
+  assert.deepEqual(t.calls, [[1, 'apply', 1], [1, 'control', 1]]);
+  assert.deepEqual(readFileSync(t.arm('observe', t.directory)), before);
+  const done = await snapshotAt('saved', 'control');
+  assert.equal((await done.resume()).pairs.length, 1);
+  assert.deepEqual(done.calls, []);
+});
+
+test('a failure committed before restart leaves one attempt, then stops every split', async () => {
+  const t = await snapshotAt('technical-failure', 'apply', {failFirst: true});
+  await assert.rejects(t.resume({take() { throw new Error('second page failed'); }}), /second page failed/);
+  await assert.rejects(t.resume(), /Stopped replication.*second page failed/);
+  await assert.rejects(t.resume({runner: {...t.runner, first_seed: 2}, out: join(t.root, 'other')}), /Stopped replication/);
+  assert.deepEqual(t.calls, [[1, 'apply', 2]]);
+  assert.equal(t.state(t.directory).stop.kind, 'technical');
+  assert(!existsSync(t.out));
+});
+
+test('missing, corrupt, orphaned and interrupted writes cannot establish a success or reset attempts', async () => {
+  const missing = await snapshotAt('saved', 'observe', {missing: 'observe'});
+  await assert.rejects(missing.resume(), /ENOENT/);
+  const bad = await snapshotAt('saved', 'observe');
+  writeFileSync(bad.arm('observe', bad.directory), '\n', {flag: 'a'});
+  await assert.rejects(bad.resume(), /Changed study output/);
+  const orphan = await snapshotAt('admitted', 'observe');
+  writeFileSync(orphan.arm('observe', orphan.directory), '{}', {flag: 'wx'});
+  await assert.rejects(orphan.resume(), /Uncommitted episode/);
+  const partial = await snapshotAt('admitted', 'apply');
+  writeFileSync(join(partial.directory, '.study.json.partial'), '{', {flag: 'wx'});
+  await assert.rejects(partial.resume(), /Uncommitted study/);
+  const broken = await snapshotAt('admitted', 'apply');
+  writeFileSync(join(broken.directory, '.study.json'), '!', {flag: 'a'});
+  await assert.rejects(broken.resume(), SyntaxError);
+  const empty = recoveryCase();
+  writeFileSync(join(empty.root, 'old.json'), '{}', {flag: 'wx'});
+  await assert.rejects(empty.run({directory: empty.root}), /Missing study checkpoint/);
+  for (const t of [missing, bad, orphan, partial, broken, empty]) assert.deepEqual(t.calls, []);
+});
+
+test('a reserved report refuses a new directory, damaged partial state and a competing publisher', async () => {
+  const t = await snapshotAt('admitted', 'observe');
+  const partial = t.out + '.partial';
+  const record = JSON.parse(readFileSync(partial));
+  assert.equal(record.runner.stopped, true);
+  assert.deepEqual(record.addresses, [{hazard: 'none', index: 0, seed: 1}]);
+  await assert.rejects(t.resume({directory: join(t.root, 'empty')}), /EEXIST/);
+  writeFileSync(partial, '!', {flag: 'a'});
+  await assert.rejects(t.resume(), /Changed study output/);
+  assert.deepEqual(t.calls, []);
+  const winner = recoveryCase();
+  await assert.rejects(winner.run({log(e) {
+    if (e.event === 'pair') writeFileSync(winner.out, 'other report', {flag: 'wx'});
+  }}), /EEXIST/);
+  assert.equal(readFileSync(winner.out, 'utf8'), 'other report');
+  assert.equal(winner.state().stop.kind, 'storage');
+  assert.equal(JSON.parse(readFileSync(winner.out + '.partial')).status, 'partial');
+});
+
+test('lost raw bytes during another arm prevent publication and storage errors never buy a retry', async () => {
+  const t = recoveryCase();
+  await assert.rejects(t.run({take(a) {
+    if (a.policy === 'apply') writeFileSync(t.arm('observe'), '!', {flag: 'a'});
+    return t.sample(a);
+  }}), /Changed study output/);
+  assert.equal(t.state().stop.kind, 'storage');
+  assert(!existsSync(t.out));
+  const failure = recoveryCase();
+  await assert.rejects(failure.run({take() {
+    readFileSync(join(failure.root, 'missing-file'));
+  }}), /ENOENT/);
+  assert.equal(failure.state().stop.kind, 'storage');
+  assert.equal(failure.calls.length, 1);
+});
+
+test('a second writer, altered identity or changed interrupted schedule gets no admission', async () => {
+  const t = await snapshotAt('admitted', 'apply');
+  for (const change of [{page_sha256: 'a'.repeat(64)}, {replication: 'new'}, {robot: 'other'}, {factor: {name: 'other'}}]) {
+    await assert.rejects(t.resume({runner: {...t.runner, ...change}}), /identity changed/);
+  }
+  await assert.rejects(t.resume({plan: {...t.protocol, physics: 'world'}}), /identity changed/);
+  await assert.rejects(t.resume({plan: {...t.protocol, study: 'different'}}), /identity changed/);
+  await assert.rejects(t.resume({runner: {...t.runner, first_seed: 2}}), /interrupted schedule/);
+  const original = t.resume({async take(a) {
+    await assert.rejects(t.resume(), /busy/);
+    return t.sample(a);
+  }});
+  await original;
+  assert.deepEqual(t.calls, [[1, 'apply', 2], [1, 'control', 1]]);
+});
+
+test('only a matching pre-exposure family refusal excludes a seed', async () => {
+  const reason = 'Excluded patrol seed 1: mobile-manip-01 obstructed at tick zero';
+  const t = recoveryCase();
+  const result = await t.run({take() { throw pageFailure(reason, 1, 0, 0); }});
+  assert.deepEqual(result.exclusions, [{hazard: 'none', seed: 1, reason}]);
+  assert.equal(t.calls.length, 1);
+  for (const [seed, sent, observed, policy] of [[2, 0, 0, 'observe'], [1, 1, 0, 'observe'], [1, 0, 1, 'observe'], [1, 0, 0, 'apply']]) {
+    const bad = recoveryCase();
+    await assert.rejects(bad.run({take(a) {
+      if (a.policy === policy) throw pageFailure(reason, seed, sent, observed);
+      return bad.sample(a);
+    }}), /Excluded patrol seed/);
+    assert.equal(bad.state().stop.kind, 'mismatch');
+    assert.equal(bad.calls.at(-1)[2], 1);
+  }
+});
+
+test('pairing failures stop admission and drain a late worker without publishing its arm', async () => {
+  const t = recoveryCase();
+  let release, drained = false;
+  const pending = new Promise(resolve => { release = resolve; });
+  await assert.rejects(t.run({runner: {...t.runner, pairs: 3}, concurrency: 2,
+    log(e) { if (e.event === 'stopped') release(); },
+    async take(a) {
+      if (a.seed === 2) { await pending; drained = true; }
+      const ep = t.sample(a);
+      if (a.policy === 'apply') {
+        ep.firstClipSha256 = ep.predictions[0].clipSha256 = '2'.repeat(64);
+        ep.digest = episodeDigest(ep);
+      }
+      return ep;
+    },
+  }), /same first clip/);
+  assert(drained);
+  assert.deepEqual(t.calls, [[1, 'observe', 1], [2, 'observe', 1], [1, 'apply', 1]]);
+  assert(!existsSync(join(t.directory, 'none-s2-observe.json')) && !existsSync(t.out));
+  assert.equal(t.state().batches[0].jobs.length, 3);
+  assert.equal(t.state().stop.kind, 'mismatch');
+  await assert.rejects(t.run(), /Stopped replication.*same first clip/);
+});
+
+test('a refused raw write preserves the existing bytes and spends no browser retry', async () => {
+  const t = recoveryCase();
+  await assert.rejects(t.run({take(a) {
+    writeFileSync(t.arm(a.policy), 'preserve', {flag: 'wx'});
+    return t.sample(a);
+  }}), /EEXIST/);
+  assert.equal(t.calls.length, 1);
+  assert.equal(t.state().stop.kind, 'storage');
+  assert.equal(readFileSync(t.arm('observe'), 'utf8'), 'preserve');
+  await assert.rejects(t.run(), /Stopped replication.*EEXIST/);
+});
 
 test('offline scoring checks episode identity, tick history and the reported arm against the policy window', () => {
   const {report, episodes: {apply: ep}} = captureBatch(), row = report.pairs[0];

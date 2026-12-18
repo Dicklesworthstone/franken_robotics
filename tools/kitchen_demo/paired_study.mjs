@@ -328,8 +328,19 @@ export function studyInputs(physics, params) {
 /** Separate the capture identity from the repeatable episode digest: a sweep's default level must
  * still reproduce a base episode even though the plans differ. */
 export function captureIdentity(plan, runner) {
-  const {replication, page_sha256, inputs, factor} = runner;
-  return {replication, plan_sha256: planSha256(plan), page_sha256, inputs, factor};
+  const {replication, page_sha256, inputs, factor, capture_set} = runner;
+  return {replication, plan_sha256: planSha256(plan), page_sha256, inputs, factor,
+    ...(capture_set !== undefined && {capture_set})};
+}
+
+/** Fail at the first incompatible arm, before admitting another page or reusing a saved result. */
+export function checkPair(base, other) {
+  same(other.initial, base.initial, 'Every arm must start at the same pose, goal, hazards and clock');
+  same(other.robot, base.robot, 'paired robot');
+  same(other.simS, base.simS, 'paired duration');
+  same(other.firstClipSha256, base.firstClipSha256, 'Every arm must see the same first clip');
+  same(other.predictions[0].mode, base.predictions[0].mode, 'first prediction mode');
+  same(other.predictions[0].risk, base.predictions[0].risk, 'first prediction risk');
 }
 
 const scientificArm = ({wallS: _wallS, loadS: _loadS, ...arm}) => arm;
@@ -567,8 +578,8 @@ export function speedProvenance(params) {
     ? `${base} with seeded readout noise sigma=${sigma} m/s and bias ${bias >= 0 ? '+' : ''}${+(bias * 100).toFixed(6)}%` : base;
 }
 
-function conditions({page_sha256, robot, params, factor, replication, inputs}) {
-  return {page_sha256, robot, params, factor, replication, inputs};
+function conditions({page_sha256, robot, params, factor, replication, inputs, capture_set}) {
+  return {page_sha256, robot, params, factor, replication, inputs, capture_set};
 }
 
 const firstArm = (report) => {
@@ -597,6 +608,10 @@ function validateRunner(runner, plan, key) {
   }
   validateBatch(plan, {first: runner.first_seed, pairs: runner.pairs, hazards: runner.hazards, robot: runner.robot});
   check(runner.stopped === undefined || typeof runner.stopped === 'boolean', key + ' runner.stopped');
+  if (runner.capture_set !== undefined) {
+    check(replication && hash(runner.capture_set), key + ' runner.capture_set');
+    check(!runner.stopped, key + ' cannot combine a stopped capture set');
+  }
   if (runner.batches !== undefined) {
     check(Array.isArray(runner.batches) && runner.batches.length, key + ' runner.batches');
     for (const [i, batch] of runner.batches.entries()) {
@@ -703,6 +718,10 @@ export function validateReport(report, readEpisode) {
     }
   }
   const batches = runner && leaves(runner);
+  if (runner?.capture_set) {
+    check(report.pairs.length === batches.reduce((n, b) => n + b.hazards.length * b.pairs, 0),
+      first + ' incomplete capture schedule');
+  }
   for (const row of report.pairs) {
     const key = row.hazard + '/' + row.seed;
     check(Number.isInteger(row.seed) && row.seed >= plan.seeds.first && row.seed < plan.seeds.first + plan.seeds.pairs &&
@@ -744,6 +763,9 @@ export function validateReport(report, readEpisode) {
       shas.add(a.firstClipSha256);
     }
     check(shas.size === 1, 'every arm sees the same first clip');
+    if (runner?.capture_set) {
+      for (const policy of plan.arms) checkPair(row.arms.observe, row.arms[policy]);
+    }
     same(row.differences, pairRow(row, plan).differences, key + '/' + plan.contrasts[0][0] + ' differences');
   }
   for (const e of report.exclusions) {

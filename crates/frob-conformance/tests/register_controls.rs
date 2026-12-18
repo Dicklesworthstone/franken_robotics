@@ -33,7 +33,7 @@ use frob_conformance::alloc::{
     ALLOCATIONS_PATH, AllocationLedger, BlockStatus, RegistryKind, validate_ledger,
     validate_provisional_tags,
 };
-use frob_conformance::bets::{BETS_REGISTRY_PATH, BetRegister};
+use frob_conformance::bets::{BETS_REGISTRY_PATH, BetRegister, GateSnapshot};
 use frob_conformance::catalogue;
 use frob_conformance::controls::{CONTROLS_PATH, validate as validate_controls};
 use frob_conformance::counterexamples::{
@@ -42,12 +42,18 @@ use frob_conformance::counterexamples::{
     serialize_counterexamples_file, validate as validate_cx,
 };
 use frob_conformance::exit::{
-    EXPECTED_CONVERGENCE_LOAD, ExitVerdict, FallbackRowId, REASON_DEVICE_ONLY_GATE_IN_M2,
-    compute_load_table, plant_device_only_gate_in_m2, rehearse_row,
+    EXPECTED_CONVERGENCE_LOAD, ExitQueryOptions, ExitVerdict, FallbackRowId,
+    REASON_DEVICE_ONLY_GATE_IN_M2, compute_load_table, plant_device_only_gate_in_m2,
+    query_exit_in_memory, rehearse_row,
 };
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::pilots::load_register as load_pilots;
 use frob_conformance::reasons::HarnessReason;
+use frob_conformance::register::bets::{
+    BetDecisionContext, BetGateCitation, REASON_BET_DECIDER_NOT_LISTED, REASON_BET_HELD_ON_NOT_RUN,
+    REASON_FAILED_BET_UNDECIDED, audit_declared_bet_status, build_reverse_index,
+    check_bet_citation,
+};
 use frob_conformance::register::kill::{
     Amendment, AmendmentField, DecisionReading, KillDecision, KillMode, KillOutcome,
     KillValidationContext, ScopeKind, SeededKillRow, validate_kill_register,
@@ -570,7 +576,7 @@ const REGISTER_CONTROLS_TABLE: &[RegisterControlSpec] = &[
         catching_test: "rc46_bet_held_on_not_run",
         operation: "bet_held_with_not_run_decider",
         expected_reason: "bet-held-on-not-run",
-        catching_bead_closed: false,
+        catching_bead_closed: true,
     },
     RegisterControlSpec {
         cx_id: "CX-484",
@@ -580,7 +586,7 @@ const REGISTER_CONTROLS_TABLE: &[RegisterControlSpec] = &[
         catching_test: "rc47_bet_decider_not_listed",
         operation: "bet_cites_unlisted_decider",
         expected_reason: "bet-decider-not-listed",
-        catching_bead_closed: false,
+        catching_bead_closed: true,
     },
     RegisterControlSpec {
         cx_id: "CX-485",
@@ -590,7 +596,7 @@ const REGISTER_CONTROLS_TABLE: &[RegisterControlSpec] = &[
         catching_test: "rc48_failed_bet_undecided_blocks_m3_report",
         operation: "failed_bet_undecided_at_exit",
         expected_reason: "failed-bet-undecided",
-        catching_bead_closed: false,
+        catching_bead_closed: true,
     },
     RegisterControlSpec {
         cx_id: "CX-486",
@@ -1284,6 +1290,8 @@ controls = [\"NC-0001\"]
 milestone = \"M0\"
 status = \"not-run\"
 measured = \"\"
+evidence = []
+recorded = { date = \"\", session = \"\", implemented_by = \"\" }
 ";
             let rendered = readme_table(toml.as_bytes()).expect("render status table");
             let observed = if apply_defect {
@@ -1679,6 +1687,74 @@ measured = \"\"
             }
             if !errs.is_empty() {
                 return Err(format!("unexpected errors: {errs:?}"));
+            }
+            Ok(())
+        }
+        "bet_held_with_not_run_decider" => {
+            let bets = BetRegister::from_path(&ws.join(BETS_REGISTRY_PATH)).expect("load bets");
+            let gates_bytes = fs::read(ws.join(GATES_PATH)).expect("read gates.toml");
+            let snap = GateSnapshot::from_bytes(&gates_bytes).expect("parse GateSnapshot");
+            let bet09 = bets.get("BET-09").expect("BET-09");
+            let ctx = BetDecisionContext::from_snapshot(&snap, None);
+            let declared = if apply_defect { "held" } else { "open" };
+            match audit_declared_bet_status(bet09, declared, &snap, &ctx, "M2") {
+                Ok(()) => Ok(()),
+                Err(err) if err.reason == REASON_BET_HELD_ON_NOT_RUN => Err(err.reason),
+                Err(other) => Err(format!("unexpected bet audit finding: {other}")),
+            }
+        }
+        "bet_cites_unlisted_decider" => {
+            let bets = BetRegister::from_path(&ws.join(BETS_REGISTRY_PATH)).expect("load bets");
+            let rev = build_reverse_index(&bets);
+            let gate_id = if apply_defect {
+                "GATE-SPARK-01"
+            } else {
+                "GATE-SPARK-04"
+            };
+            match check_bet_citation(
+                &rev,
+                &BetGateCitation {
+                    source: "report:M2".to_owned(),
+                    bet_id: "BET-09".to_owned(),
+                    gate_id: gate_id.to_owned(),
+                },
+            ) {
+                Ok(()) => Ok(()),
+                Err(err) if err.reason == REASON_BET_DECIDER_NOT_LISTED => Err(err.reason),
+                Err(other) => Err(format!("unexpected bet citation finding: {other}")),
+            }
+        }
+        "failed_bet_undecided_at_exit" => {
+            let bets = BetRegister::from_path(&ws.join(BETS_REGISTRY_PATH)).expect("load bets");
+            let mut reg = load_register(&ws.join(GATES_PATH)).expect("load gates.toml");
+            if apply_defect {
+                let g = reg
+                    .gates
+                    .iter_mut()
+                    .find(|g| g.id == "GATE-REFLEX-02")
+                    .expect("GATE-REFLEX-02");
+                if let Some(p) = g.parts.iter_mut().find(|p| p.milestone == "M3") {
+                    p.status = Status::Fail;
+                    p.measured = "0.72".to_owned();
+                } else if let Some(p) = g.parts.first_mut() {
+                    p.status = Status::Fail;
+                    p.measured = "0.72".to_owned();
+                }
+            }
+            let ctrls = Controls::default();
+            let opts = ExitQueryOptions {
+                bets: Some(&bets),
+                check_bet_ledgers: true,
+                ..ExitQueryOptions::default()
+            };
+            let rep = query_exit_in_memory("M3", &reg, None, &ctrls, &[], None, &opts)
+                .expect("query_exit_in_memory M3");
+            if rep
+                .blocking
+                .iter()
+                .any(|b| b.gate_id == "BET-06" && b.reason == REASON_FAILED_BET_UNDECIDED)
+            {
+                return Err(REASON_FAILED_BET_UNDECIDED.to_owned());
             }
             Ok(())
         }
@@ -2515,8 +2591,8 @@ fn clean_fixture_passes_all() {
         }
     }
     assert_eq!(
-        checked, 34,
-        "expected all 34 closed-bead register controls to pass on clean fixture"
+        checked, 37,
+        "expected all 37 closed-bead register controls to pass on clean fixture"
     );
 }
 
@@ -2565,27 +2641,37 @@ fn ids_append_only() {
             .expect_err("duplicate CX-438 must fail parse");
     assert!(dup_err.to_string().contains("duplicate id"));
 
-    // 2. Renumbering CX-438 -> CX-508 (outside allocated block 438..=507) fails validate_cx.
+    // 2. Renumbering CX-438 beyond the highest allocated CX block fails validate_cx with
+    //    UnallocatedNumber (computed dynamically so later allocated CX blocks never mask it).
+    let allocs = subset_allocations(&ws);
+    let unallocated_num = allocs
+        .blocks
+        .iter()
+        .filter(|b| b.registry == RegistryKind::Cx)
+        .filter_map(|b| b.last)
+        .max()
+        .unwrap_or(N40_CX_LAST)
+        + 1;
+    let unallocated_id = format!("CX-{unallocated_num}");
     let mut renum = rows;
     let mut moved = renum.remove(0);
-    moved.id = "CX-508".to_owned();
+    moved.id = unallocated_id.clone();
     renum.push(moved);
     let renum_cxs = Counterexamples::parse_str(
         &serialize_counterexamples_file(&renum),
         COUNTEREXAMPLES_PATH,
     )
     .expect("parse sorted renumbered rows");
-    let allocs = subset_allocations(&ws);
     let sub_opts = CxValidationOptions {
         allocations: Some(&allocs),
         ..CxValidationOptions::for_root(&ws)
     };
-    let errs =
-        validate_cx(&renum_cxs, &sub_opts).expect_err("renumbering CX-438 -> CX-508 must fail");
+    let errs = validate_cx(&renum_cxs, &sub_opts)
+        .expect_err("renumbering CX-438 to an unallocated CX id must fail");
     assert!(
         errs.iter()
-            .any(|e| e.reason == HarnessReason::UnallocatedNumber),
-        "expected unallocated-number on CX-508, got {errs:?}"
+            .any(|e| e.reason == HarnessReason::UnallocatedNumber && e.entry == unallocated_id),
+        "expected unallocated-number on {unallocated_id}, got {errs:?}"
     );
 }
 

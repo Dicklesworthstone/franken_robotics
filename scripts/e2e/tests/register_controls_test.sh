@@ -8,7 +8,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd -P)"
-E2E_SCRIPT="${REPO_ROOT}/scripts/e2e/register_controls.sh"
+TARGET_E2E_SCRIPT="${REPO_ROOT}/scripts/e2e/register_controls.sh"
+INITIAL_FROB_E2E_TOOL="${FROB_E2E_TOOL:-}"
 CX_TOML="${REPO_ROOT}/crates/frob-conformance/registry/counterexamples.toml"
 CX_MD="${REPO_ROOT}/docs/registers/COUNTEREXAMPLES.md"
 KA_TOML="${REPO_ROOT}/crates/frob-conformance/registry/known_answers.toml"
@@ -51,25 +52,25 @@ check_not_contains() {
 }
 
 # 1. Script syntax, executable bit, header metadata, and standing-rule guards
-check "script_executable" test -x "${E2E_SCRIPT}"
-check "bash_syntax" /bin/bash -n "${E2E_SCRIPT}"
-check_contains "header_bead" "${E2E_SCRIPT}" "bead=N40-CX"
-check_contains "header_milestone" "${E2E_SCRIPT}" "milestone=M0"
-check_contains "header_labels" "${E2E_SCRIPT}" "labels=delivery,registry"
-check_contains "header_gates" "${E2E_SCRIPT}" "gates=GATE-GAUNT-01,GATE-GAUNT-10"
-check_contains "header_plants" "${E2E_SCRIPT}" "plants=inert-plant,drop-plant,private-field,stale-tag"
-check_contains "uses_frob_target_dir" "${E2E_SCRIPT}" "frob_target_dir"
-check_contains "uses_disk_preflight" "${E2E_SCRIPT}" "frob_disk_preflight"
-check_not_contains "no_record_gate" "${E2E_SCRIPT}" "record_gate"
-check_not_contains "no_rm_rf" "${E2E_SCRIPT}" "rm -rf"
-check_not_contains "no_abs_cargo" "${E2E_SCRIPT}" "/cargo"
-check_not_contains "no_generic_e2e_expect_caught" "${E2E_SCRIPT}" "e2e_expect_caught"
+check "script_executable" test -x "${TARGET_E2E_SCRIPT}"
+check "bash_syntax" /bin/bash -n "${TARGET_E2E_SCRIPT}"
+check_contains "header_bead" "${TARGET_E2E_SCRIPT}" "bead=N40-CX"
+check_contains "header_milestone" "${TARGET_E2E_SCRIPT}" "milestone=M0"
+check_contains "header_labels" "${TARGET_E2E_SCRIPT}" "labels=delivery,registry"
+check_contains "header_gates" "${TARGET_E2E_SCRIPT}" "gates=GATE-GAUNT-01,GATE-GAUNT-10"
+check_contains "header_plants" "${TARGET_E2E_SCRIPT}" "plants=inert-plant,drop-plant,private-field,stale-tag"
+check_contains "uses_frob_target_dir" "${TARGET_E2E_SCRIPT}" "frob_target_dir"
+check_contains "uses_disk_preflight" "${TARGET_E2E_SCRIPT}" "frob_disk_preflight"
+check_not_contains "no_record_gate" "${TARGET_E2E_SCRIPT}" "record_gate"
+check_not_contains "no_rm_rf" "${TARGET_E2E_SCRIPT}" "rm -rf"
+check_not_contains "no_abs_cargo" "${TARGET_E2E_SCRIPT}" "/cargo"
+check_not_contains "no_generic_e2e_expect_caught" "${TARGET_E2E_SCRIPT}" "e2e_expect_caught"
 check "no_private_register_toml" test ! -e "${REPO_ROOT}/crates/frob-conformance/registry/counterexamples/register.toml"
 
 # 2. Dry-run mode exits 77 and supports --milestone <m>
 _dry_out=""
 _dry_rc=0
-_dry_out="$(/bin/bash "${E2E_SCRIPT}" --milestone M1 --dry-run 2>&1)" || _dry_rc=$?
+_dry_out="$(/bin/bash "${TARGET_E2E_SCRIPT}" --milestone M1 --dry-run 2>&1)" || _dry_rc=$?
 check "dry_run_exits_77" test "${_dry_rc}" -eq 77
 check "dry_run_prints_steps_and_milestone" python3 -B - "${_dry_out}" <<'PY'
 import sys
@@ -87,7 +88,7 @@ for tok in (
 PY
 
 # 3. Verify isolated early-exit `--verify-plants` arms precede Step 1, check literal e2e_plant "<name>", and exit 0
-check "verify_plants_arms_isolated" python3 -B - "${E2E_SCRIPT}" <<'PY'
+check "verify_plants_arms_isolated" python3 -B - "${TARGET_E2E_SCRIPT}" <<'PY'
 import pathlib, sys
 text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 plant_pos = text.find('_run_plant_arm()')
@@ -103,7 +104,7 @@ PY
 # 4. Verify helper functions can be sourced without side effects
 check "source_kv_field_helper" /bin/bash -c "
   set -euo pipefail
-  source '${E2E_SCRIPT}'
+  source '${TARGET_E2E_SCRIPT}'
   val=\"\$(_kv_field 'RC_SUMMARY milestone=M0 total=70 due=45 caught=30 pending=25 stale=15' 'total')\"
   test \"\${val}\" = '70'
 "
@@ -182,7 +183,7 @@ PY
 test_plant_catch_proof() (
   set -euo pipefail
   # shellcheck source=scripts/e2e/register_controls.sh
-  source "${E2E_SCRIPT}"
+  source "${TARGET_E2E_SCRIPT}"
   tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/rc-plant-proof.XXXXXX")"
   f_empty="${tmp_dir}/empty.out"
   f_compile="${tmp_dir}/compile.out"
@@ -252,7 +253,7 @@ specs = re.findall(
     test_rs, re.S,
 )
 closed = [(cx, fn) for cx, fn, cl in specs if cl == "true"]
-assert len(closed) == 34, f"expected 34 closed specs, found {len(closed)}"
+assert len(closed) == 37, f"expected 37 closed specs, found {len(closed)}"
 
 found_tests = set()
 for crate in ("frob-conformance", "xtask", "frob-core"):
@@ -278,6 +279,241 @@ for crate in ("frob-conformance", "xtask", "frob-core"):
 missing = [(cx, fn) for cx, fn in closed if fn not in found_tests]
 assert not missing, f"closed N40-CX catching tests missing non-ignored #[test]: {missing}"
 PY
+
+# 9. End-to-end behavioral replay with stubbed cargo + real frob-e2e (when built)
+_resolve_frob_e2e() {
+  if [ -n "${INITIAL_FROB_E2E_TOOL}" ]; then
+    if [ -x "${INITIAL_FROB_E2E_TOOL}" ]; then
+      printf '%s' "${INITIAL_FROB_E2E_TOOL}"
+      return 0
+    fi
+    return 1
+  fi
+  for _cand in \
+    "${REPO_ROOT}/target/debug/frob-e2e" \
+    "${RCH_TARGET_BASE:-/Volumes/SANDISK_SSD/build/rch-target}/frob-e2e/debug/frob-e2e"; do
+    if [ -x "${_cand}" ]; then
+      printf '%s' "${_cand}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+_write_stub_cargo() {
+  local stub_path="$1"
+  cat > "${stub_path}" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+mode="${STUB_CARGO_MODE:-normal}"
+plant="${FROB_N40_CX_PLANT:-}"
+ms="${FROB_N40_CX_MILESTONE:-M0}"
+is_e2e_driver=0
+for arg in "$@"; do
+  if [ "${arg}" = "e2e_n40_cx_verify_and_seed" ]; then
+    is_e2e_driver=1
+    break
+  fi
+done
+
+if [ "${is_e2e_driver}" = "0" ]; then
+  printf 'running 77 tests\ntest register_controls_bite ... ok\n\ntest result: ok. 77 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
+  exit 0
+fi
+
+if [ -n "${plant}" ]; then
+  case "${mode}" in
+    survive)
+      printf 'running 1 test\ntest e2e_n40_cx_verify_and_seed ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
+      exit 0
+      ;;
+    compile_error)
+      printf 'error[E0425]: cannot find value `missing` in this scope\n' >&2
+      exit 101
+      ;;
+    missing_driver)
+      printf 'stub cargo: simulated command not found\n' >&2
+      exit 127
+      ;;
+    *)
+      case "${plant}" in
+        inert-plant)
+          printf 'running 1 test\ntest e2e_n40_cx_verify_and_seed ... FAILED\n\nfailures:\n---- e2e_n40_cx_verify_and_seed stdout ----\nthread '\''e2e_n40_cx_verify_and_seed'\'' panicked at '\''N40-CX binding check not caught: CX-438 (RC-01)'\''\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n'
+          exit 101
+          ;;
+        drop-plant)
+          printf 'running 1 test\ntest e2e_n40_cx_verify_and_seed ... FAILED\n\nfailures:\n---- e2e_n40_cx_verify_and_seed stdout ----\nvalidate_cx failed: [CxValidationError { id: "CX-438", reason: PlantMissing }]\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n'
+          exit 101
+          ;;
+        private-field)
+          printf 'running 1 test\ntest e2e_n40_cx_verify_and_seed ... FAILED\n\nfailures:\n---- e2e_n40_cx_verify_and_seed stdout ----\nCounterexamples::load failed: unknown field `caught_by`\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n'
+          exit 101
+          ;;
+        stale-tag)
+          printf 'running 1 test\ntest e2e_n40_cx_verify_and_seed ... FAILED\n\nfailures:\n---- e2e_n40_cx_verify_and_seed stdout ----\nvalidate_provisional_tags failed: [TagViolation { tag: "RC-01", reason: ProvisionalTagPastDue }]\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n'
+          exit 101
+          ;;
+        *)
+          printf 'unknown plant %s\n' "${plant}" >&2
+          exit 101
+          ;;
+      esac
+      ;;
+  esac
+fi
+
+# Normal Step 2 driver output
+_emit_rows=70
+if [ "${mode}" = "short_rows" ]; then
+  _emit_rows=69
+fi
+_gates_h="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+_ctrl_h="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+printf 'running 1 test\n'
+_i=1
+while [ "${_i}" -le "${_emit_rows}" ]; do
+  _cx="CX-$((437 + _i))"
+  _slug="$(printf 'RC-%02d' "${_i}")"
+  if [ "${mode}" = "not_caught_row" ] && [ "${_i}" -eq 1 ]; then
+    printf 'RC_ROW cx=%s slug=%s plant=p%d due=M0 status=not_caught expected=pass-without-control observed=none control=NC-0001\n' "${_cx}" "${_slug}" "${_i}"
+  elif [ "${_i}" -le 30 ]; then
+    printf 'RC_ROW cx=%s slug=%s plant=p%d due=M0 status=caught expected=ok observed=ok control=NC-%04d\n' "${_cx}" "${_slug}" "${_i}" "${_i}"
+  elif [ "${_i}" -le 45 ]; then
+    printf 'RC_ROW cx=%s slug=%s plant=p%d due=M0 status=stale beads=N40-05 control=NC-%04d\n' "${_cx}" "${_slug}" "${_i}" "${_i}"
+  else
+    printf 'RC_ROW cx=%s slug=%s plant=p%d due=M1 status=pending beads=N40-31 control=NC-%04d\n' "${_cx}" "${_slug}" "${_i}" "${_i}"
+  fi
+  _i=$((_i + 1))
+done
+if [ "${mode}" != "missing_summary" ]; then
+  if [ "${mode}" = "bad_digest" ]; then
+    _ctrl_h="not-a-blake3-digest"
+  fi
+  printf 'RC_SUMMARY milestone=%s total=70 due=45 caught=30 pending=25 stale=15 gates_blake3=%s ctrl1_blake3=%s ctrl2_blake3=%s scratch=/tmp/stub\n' \
+    "${ms}" "${_gates_h}" "${_ctrl_h}" "${_ctrl_h}"
+fi
+printf 'test e2e_n40_cx_verify_and_seed ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
+exit 0
+STUB
+  chmod +x "${stub_path}"
+}
+
+_REAL_FROB_E2E=""
+if _REAL_FROB_E2E="$(_resolve_frob_e2e)"; then
+  test_real_e2e_normal_and_lint() (
+    set -euo pipefail
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/rc-e2e-normal.XXXXXX")"
+    mkdir -p "${tmp_dir}/bin" "${tmp_dir}/logs" "${tmp_dir}/scratch"
+    _write_stub_cargo "${tmp_dir}/bin/cargo"
+    rc=0
+    PATH="${tmp_dir}/bin:${PATH}" \
+      FROB_E2E_TOOL="${_REAL_FROB_E2E}" \
+      E2E_LOGS_ROOT="${tmp_dir}/logs" \
+      E2E_SCRATCH_ROOT="${tmp_dir}/scratch" \
+      STUB_CARGO_MODE="normal" \
+      /bin/bash "${TARGET_E2E_SCRIPT}" --milestone M0 > "${tmp_dir}/run.out" 2> "${tmp_dir}/run.err" || rc=$?
+    test "${rc}" -eq 0
+    log_file="$(find "${tmp_dir}/logs" -name '*.ndjson' | head -n 1)"
+    test -n "${log_file}" && test -f "${log_file}"
+    "${_REAL_FROB_E2E}" lint --log "${log_file}" > "${tmp_dir}/lint.out" 2>&1
+    python3 -B - "${log_file}" "${tmp_dir}/logs" <<'PY'
+import json, pathlib, sys
+events = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line.strip()]
+summary = [e for e in events if e.get("event") == "summary"]
+assert len(summary) == 1, f"expected 1 summary event, got {len(summary)}"
+assert summary[0].get("asserts_failed", 1) == 0, f"unexpected failed asserts: {summary[0]}"
+neg_ctrls = [e for e in events if e.get("event") == "assert" and e.get("kind") == "negative-control" and e.get("status") == "pass" and e.get("caught") is True]
+assert len(neg_ctrls) == 4, f"expected 4 passing negative-control asserts, got {len(neg_ctrls)}"
+assert summary[0].get("gates_claimable") is True and summary[0].get("controls_caught") == 4, f"unexpected summary: {summary[0]}"
+ev_json = next(pathlib.Path(sys.argv[2]).rglob("register_controls_summary.json"), None)
+assert ev_json is not None, "missing register_controls_summary.json artifact"
+doc = json.loads(ev_json.read_text())
+assert doc["rows_total"] == 70 and doc["rows_due"] == 45 and doc["rows_caught"] == 30
+PY
+  )
+  check "e2e_normal_replay_passes_real_frob_e2e_lint" test_real_e2e_normal_and_lint
+
+  test_real_e2e_normal_fail_closed() (
+    set -euo pipefail
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/rc-e2e-neg.XXXXXX")"
+    mkdir -p "${tmp_dir}/bin"
+    _write_stub_cargo "${tmp_dir}/bin/cargo"
+    for bad_mode in missing_summary short_rows bad_digest not_caught_row survive; do
+      mkdir -p "${tmp_dir}/${bad_mode}/logs" "${tmp_dir}/${bad_mode}/scratch"
+      rc=0
+      PATH="${tmp_dir}/bin:${PATH}" \
+        FROB_E2E_TOOL="${_REAL_FROB_E2E}" \
+        E2E_LOGS_ROOT="${tmp_dir}/${bad_mode}/logs" \
+        E2E_SCRATCH_ROOT="${tmp_dir}/${bad_mode}/scratch" \
+        STUB_CARGO_MODE="${bad_mode}" \
+        /bin/bash "${TARGET_E2E_SCRIPT}" --milestone M0 > "${tmp_dir}/${bad_mode}/out" 2>&1 || rc=$?
+      if [ "${rc}" -eq 0 ]; then
+        printf 'expected non-zero exit for bad_mode=%s, got 0\n' "${bad_mode}" >&2
+        exit 1
+      fi
+    done
+  )
+  check "e2e_normal_rejects_missing_summary_short_rows_bad_digest_uncaught_and_survived_plant" test_real_e2e_normal_fail_closed
+
+  test_real_e2e_verify_plants_all_four() (
+    set -euo pipefail
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/rc-e2e-plants.XXXXXX")"
+    mkdir -p "${tmp_dir}/bin"
+    _write_stub_cargo "${tmp_dir}/bin/cargo"
+    for pname in inert-plant drop-plant private-field stale-tag; do
+      mkdir -p "${tmp_dir}/${pname}/logs" "${tmp_dir}/${pname}/scratch"
+      rc=0
+      PATH="${tmp_dir}/bin:${PATH}" \
+        FROB_E2E_TOOL="${_REAL_FROB_E2E}" \
+        E2E_LOGS_ROOT="${tmp_dir}/${pname}/logs" \
+        E2E_SCRATCH_ROOT="${tmp_dir}/${pname}/scratch" \
+        E2E_PLANT_FAILURE="${pname}" \
+        STUB_CARGO_MODE="normal" \
+        /bin/bash "${TARGET_E2E_SCRIPT}" > "${tmp_dir}/${pname}/out" 2>&1 || rc=$?
+      test "${rc}" -eq 1
+      log_file="$(find "${tmp_dir}/${pname}/logs" -name '*.ndjson' | head -n 1)"
+      test -n "${log_file}" && test -f "${log_file}"
+      "${_REAL_FROB_E2E}" lint --log "${log_file}" > "${tmp_dir}/${pname}/lint.out" 2>&1
+      python3 -B - "${log_file}" "${pname}" <<'PY'
+import json, pathlib, sys
+events = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line.strip()]
+pname = sys.argv[2]
+failed = [e for e in events if e.get("event") == "assert" and e.get("status") == "fail"]
+assert len(failed) == 1, f"{pname}: expected 1 failed assert, got {failed}"
+assert pname in failed[0].get("name", ""), f"{pname}: failed assert name missing plant: {failed[0]}"
+PY
+    done
+  )
+  check "e2e_verify_plants_all_four_arms_exit_1_and_lint_0" test_real_e2e_verify_plants_all_four
+
+  test_real_e2e_verify_plants_fail_closed() (
+    set -euo pipefail
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/rc-e2e-plant-neg.XXXXXX")"
+    mkdir -p "${tmp_dir}/bin"
+    _write_stub_cargo "${tmp_dir}/bin/cargo"
+
+    # Survived plant must exit 0 (so run-all.sh --verify-plants flags plant survival)
+    mkdir -p "${tmp_dir}/survive/logs" "${tmp_dir}/survive/scratch"
+    rc=0
+    PATH="${tmp_dir}/bin:${PATH}" FROB_E2E_TOOL="${_REAL_FROB_E2E}" \
+      E2E_LOGS_ROOT="${tmp_dir}/survive/logs" E2E_SCRATCH_ROOT="${tmp_dir}/survive/scratch" \
+      E2E_PLANT_FAILURE="drop-plant" STUB_CARGO_MODE="survive" \
+      /bin/bash "${TARGET_E2E_SCRIPT}" > "${tmp_dir}/survive/out" 2>&1 || rc=$?
+    test "${rc}" -eq 0
+
+    # Compile error (101 without libtest failure) and missing driver (127) must exit 2 (harness error)
+    for err_mode in compile_error missing_driver; do
+      mkdir -p "${tmp_dir}/${err_mode}/logs" "${tmp_dir}/${err_mode}/scratch"
+      rc=0
+      PATH="${tmp_dir}/bin:${PATH}" FROB_E2E_TOOL="${_REAL_FROB_E2E}" \
+        E2E_LOGS_ROOT="${tmp_dir}/${err_mode}/logs" E2E_SCRATCH_ROOT="${tmp_dir}/${err_mode}/scratch" \
+        E2E_PLANT_FAILURE="drop-plant" STUB_CARGO_MODE="${err_mode}" \
+        /bin/bash "${TARGET_E2E_SCRIPT}" > "${tmp_dir}/${err_mode}/out" 2>&1 || rc=$?
+      test "${rc}" -eq 2
+    done
+  )
+  check "e2e_verify_plants_distinguishes_survived_compile_error_and_missing_driver" test_real_e2e_verify_plants_fail_closed
+fi
 
 printf '\nregister_controls_test: %d passed, %d failed\n' "${PASS}" "${FAIL}"
 test "${FAIL}" -eq 0

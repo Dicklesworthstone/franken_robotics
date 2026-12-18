@@ -56,6 +56,15 @@ _kv_field() {
   return 1
 }
 
+_is_blake3_hex() {
+  local val="$1"
+  [ "${#val}" -eq 64 ] || return 1
+  case "${val}" in
+    *[!0-9a-f]*) return 1 ;;
+  esac
+  return 0
+}
+
 _combined_output_file() {
   local dest="$1"
   : > "${dest}"
@@ -139,7 +148,7 @@ _run_plant_arm() {
   e2e_step "plant-${_pname}" "Verify registry plant ${_pname} is rejected on isolated scratch copy (${_pgate})"
   _in_workspace e2e_cmd --name "${_pname}:registry_check" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N40_CX_MILESTONE="${TARGET_MILESTONE}" FROB_N40_CX_PLANT="${_pname}" \
-    "${CARGO_CONF[@]}" --test register_controls -- --ignored --exact --nocapture e2e_n40_cx_verify_and_seed
+    "${CARGO_CONF[@]}" --test register_controls -- --ignored --exact --nocapture e2e_n40_cx_verify_and_seed || true
   local _out_file="${E2E_WORK_DIR}/plant_${_pname}.combined.out"
   _combined_output_file "${_out_file}"
   if [ "${E2E_LAST_EXIT}" = "0" ]; then
@@ -185,6 +194,13 @@ e2e_assert_eq "n40_cx_seed_and_bite_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GA
 _seed_out="${E2E_WORK_DIR}/n40_cx_seed.out"
 cp "${E2E_LAST_STDOUT}" "${_seed_out}"
 
+_row_count=0
+_row_caught=0
+_row_pending=0
+_row_stale=0
+_row_not_caught=0
+_summary_seen=0
+_summary_total=0
 _due_count=0
 _caught_count=0
 _pending_count=0
@@ -195,28 +211,35 @@ _ctrl2_blake3=""
 while IFS= read -r _line; do
   case "${_line}" in
     "RC_ROW "*)
+      _row_count=$((_row_count + 1))
       _rcx="$(_kv_field "${_line}" "cx" || true)"
       _rslug="$(_kv_field "${_line}" "slug" || true)"
       _rstatus="$(_kv_field "${_line}" "status" || true)"
       _rbeads="$(_kv_field "${_line}" "beads" || true)"
       case "${_rstatus}" in
         caught)
+          _row_caught=$((_row_caught + 1))
           e2e_assert_eq "row:${_rcx}:${_rslug}:caught" "caught" "caught" --cx "${_rcx}" --gate "GATE-GAUNT-10"
           ;;
         pending)
+          _row_pending=$((_row_pending + 1))
           printf 'pending: %s (%s %s)\n' "${_rbeads}" "${_rcx}" "${_rslug}"
           e2e_assert_eq "row:${_rcx}:${_rslug}:pending" "pending" "pending" --cx "${_rcx}" --gate "GATE-GAUNT-10"
           ;;
         stale)
+          _row_stale=$((_row_stale + 1))
           printf 'stale: %s (%s %s)\n' "${_rbeads}" "${_rcx}" "${_rslug}"
           e2e_assert_eq "row:${_rcx}:${_rslug}:stale" "stale" "stale" --cx "${_rcx}" --gate "GATE-GAUNT-10"
           ;;
         *)
+          _row_not_caught=$((_row_not_caught + 1))
           e2e_assert_eq "row:${_rcx}:${_rslug}:caught" "${_rstatus}" "caught" --cx "${_rcx}" --gate "GATE-GAUNT-10"
           ;;
       esac
       ;;
     "RC_SUMMARY "*)
+      _summary_seen=1
+      _summary_total="$(_kv_field "${_line}" "total" || echo 0)"
       _due_count="$(_kv_field "${_line}" "due" || echo 0)"
       _caught_count="$(_kv_field "${_line}" "caught" || echo 0)"
       _pending_count="$(_kv_field "${_line}" "pending" || echo 0)"
@@ -228,6 +251,25 @@ while IFS= read -r _line; do
   esac
 done < "${_seed_out}"
 
+e2e_assert_eq "rc_summary_present" "${_summary_seen}" "1" --gate "GATE-GAUNT-10"
+e2e_assert_eq "rc_row_count_matches_70" "${_row_count}" "70" --gate "GATE-GAUNT-10"
+e2e_assert_eq "rc_summary_total_matches_rows" "${_summary_total}" "${_row_count}" --gate "GATE-GAUNT-10"
+e2e_assert_eq "rc_caught_matches_summary" "${_row_caught}" "${_caught_count}" --gate "GATE-GAUNT-10"
+e2e_assert_eq "rc_pending_matches_summary" "${_row_pending}" "${_pending_count}" --gate "GATE-GAUNT-10"
+e2e_assert_eq "rc_stale_matches_summary" "${_row_stale}" "${_stale_count}" --gate "GATE-GAUNT-10"
+e2e_assert_eq "rc_not_caught_zero" "${_row_not_caught}" "0" --gate "GATE-GAUNT-01"
+e2e_assert_eq "rc_due_equals_caught_plus_stale" "$((_caught_count + _stale_count))" "${_due_count}" --gate "GATE-GAUNT-10"
+e2e_assert_eq "rc_due_plus_pending_equals_rows" "$((_due_count + _pending_count))" "${_row_count}" --gate "GATE-GAUNT-10"
+
+_gates_hex_ok=0
+_ctrl1_hex_ok=0
+_ctrl2_hex_ok=0
+if _is_blake3_hex "${_gates_blake3}"; then _gates_hex_ok=1; fi
+if _is_blake3_hex "${_ctrl1_blake3}"; then _ctrl1_hex_ok=1; fi
+if _is_blake3_hex "${_ctrl2_blake3}"; then _ctrl2_hex_ok=1; fi
+e2e_assert_eq "rc_gates_blake3_valid" "${_gates_hex_ok}" "1" --gate "GATE-GAUNT-10"
+e2e_assert_eq "rc_ctrl1_blake3_valid" "${_ctrl1_hex_ok}" "1" --gate "GATE-GAUNT-01"
+e2e_assert_eq "rc_ctrl2_blake3_valid" "${_ctrl2_hex_ok}" "1" --gate "GATE-GAUNT-01"
 e2e_assert_digest_eq "scratch_controls_second_seed_noop" "${_ctrl1_blake3}" "${_ctrl2_blake3}" --gate "GATE-GAUNT-01"
 
 # ---------------------------------------------------------------------------
@@ -269,14 +311,14 @@ e2e_assert_digest_eq "counterexamples_toml_unchanged" "${_cx_digest_start}" "${_
 e2e_assert_digest_eq "allocations_toml_unchanged" "${_alloc_digest_start}" "${_alloc_digest_end}" --gate "GATE-GAUNT-01"
 e2e_assert_digest_eq "controls_toml_unchanged" "${_controls_digest_start}" "${_controls_digest_end}" --gate "GATE-GAUNT-01"
 
-e2e_metric "rows_total" "70" "rows" "==" "70" --gate "GATE-GAUNT-10"
+e2e_metric "rows_total" "${_row_count}" "rows" "==" "70" --gate "GATE-GAUNT-10"
 e2e_metric "rows_due" "${_due_count}" "rows" ">=" "45" --gate "GATE-GAUNT-10"
 e2e_metric "rows_caught" "${_caught_count}" "rows" ">=" "30" --gate "GATE-GAUNT-01"
 e2e_metric "rows_pending" "${_pending_count}" "rows" ">=" "0" --gate "GATE-GAUNT-10"
 e2e_metric "rows_stale" "${_stale_count}" "rows" ">=" "0" --gate "GATE-GAUNT-10"
 
 _evidence_json="${E2E_ARTIFACTS_DIR}/register_controls_summary.json"
-python3 -B - "${_evidence_json}" "${TARGET_MILESTONE}" "${_due_count}" "${_caught_count}" "${_pending_count}" "${_stale_count}" "${_gates_blake3}" "${_ctrl1_blake3}" "${_ctrl2_blake3}" <<'PY'
+python3 -B - "${_evidence_json}" "${TARGET_MILESTONE}" "${_due_count}" "${_caught_count}" "${_pending_count}" "${_stale_count}" "${_gates_blake3}" "${_ctrl1_blake3}" "${_ctrl2_blake3}" "${_row_count}" <<'PY'
 import json, pathlib, sys
 out_path = pathlib.Path(sys.argv[1])
 doc = {
@@ -287,7 +329,7 @@ doc = {
     "determinism": "D0",
     "seed": 0,
     "milestone": sys.argv[2],
-    "rows_total": 70,
+    "rows_total": int(sys.argv[10]),
     "rows_due": int(sys.argv[3]),
     "rows_caught": int(sys.argv[4]),
     "rows_pending": int(sys.argv[5]),
@@ -300,5 +342,5 @@ doc = {
 out_path.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 PY
 e2e_assert_file "summary_evidence_json" "${_evidence_json}" --gate "GATE-GAUNT-10"
-printf 'summary: bead=N40-CX milestone=%s total=70 due=%s caught=%s pending=%s stale=%s gates=GATE-GAUNT-01,GATE-GAUNT-10\n' \
-  "${TARGET_MILESTONE}" "${_due_count}" "${_caught_count}" "${_pending_count}" "${_stale_count}"
+printf 'summary: bead=N40-CX milestone=%s total=%s due=%s caught=%s pending=%s stale=%s gates=GATE-GAUNT-01,GATE-GAUNT-10\n' \
+  "${TARGET_MILESTONE}" "${_row_count}" "${_due_count}" "${_caught_count}" "${_pending_count}" "${_stale_count}"

@@ -401,6 +401,7 @@ range of training seeds by index. Use disjoint ranges within 0 through 48 to spl
 
 ```sh
 bun --smol tools/kitchen_demo/steering_sign_study.ts wheels NEW_DIR
+bun --smol tools/kitchen_demo/steering_sign_study.ts replay NEW_DIR PIN
 bun --smol tools/kitchen_demo/steering_sign_study.ts walk NEW_DIR PIN 0 48
 ```
 
@@ -418,12 +419,19 @@ own gait controllers and use the support-frame adapter. Each sees one of eight s
 | R | Train on the original examples only. |
 | L, F | Compare against a fitted single coefficient and a fixed rule. |
 
+Run `replay` in a new process. It loads the saved weights without fitting, repeats the
+wheel trials and checks every method's pass counts, reflection errors and forward counts.
+For each P checkpoint it also checks the digest of 1,000 ordered pairs, including the
+channel signs, model ID and both raw and projected actions. Earlier panels without these
+digests still support `walk`. Use a fresh panel for `replay`.
+
 Compare `untimed` across cold runs. The full pin also includes CPU times, which vary.
 `experience` compares equal numbers of original transitions. `cpu` uses the latest complete
-checkpoint affordable at each A budget, counting demonstration collection, fitting, raw
-backup, in-memory serialization and reload, and scoring on both wheel bases. Disk writes
-and extra audits are excluded. A missing first checkpoint earns zero. `smallerCap` repeats
-the comparison at the smaller of the two costs to show sensitivity to checkpoint timing.
+checkpoint within **both** the current transition count and A's cumulative CPU budget.
+Costs include demonstration collection, fitting, in-memory serialization and reload, and
+scoring on both wheel bases. S, T, P, L and F also pay for fitting and reloading R for
+fallback. Disk writes and extra audits are excluded. A missing first checkpoint earns zero.
+`smallerCap` uses the lower of the two costs to show sensitivity to checkpoint timing.
 Intervals resample whole seeds. The S win rule requires a positive lower bound against A
 on both comparisons for that body and no loss at 384 transitions.
 
@@ -431,6 +439,12 @@ on both comparisons for that body and no loss at 384 transitions.
 consecutive checkpoints. The first-hit counts refer to the second checkpoint of each pair.
 If any seed misses the target by 384 transitions, the runner reports how many missed and
 leaves both the mean CPU time and mean transition count unset for that method and body.
+
+The walk command reports equal-experience `results` and a separate `wheelCpu` comparison.
+The latter selects the affordable model and its matching fallback **before** running either
+walker. The cap covers the wheel study only. Each `choices` entry in the saved shard indexes
+the actual replay in `outcomes`. A null index counts toward `starts` and `missing` and earns
+zero passes. Repeated selections share one replay.
 
 Check L and F before attributing success to learning. A fixed rule can solve this course.
 Walker results report physical faults separately from path completion. This experiment

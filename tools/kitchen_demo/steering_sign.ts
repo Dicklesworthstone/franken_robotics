@@ -13,6 +13,7 @@ export const prefixes = [1,2,4,8,16,32];
 export const byMethod = <T>(f:(m:Method)=>T) =>
   Object.fromEntries(methods.map(m => [m,f(m)])) as Record<Method,T>;
 export const arm = (m:Method):Arm => m==='P' ? 'paired' : m==='A' ? 'augment' : m==='R' ? 'raw' : 'tied';
+export const usesBackup = (m:Method) => arm(m)==='paired' || arm(m)==='tied';
 
 /** tanh is odd. An odd unit can see lateral error and drive steering.
  * An even unit can see speed and drive the two pedals. Only even
@@ -57,9 +58,12 @@ export interface Point {
 }
 export type Row = Record<Method, Point[]>;
 export const cost = (p:Point) => p.acquireUs+p.fitUs+p.reloadUs+p.evalUs;
-export function atBudget(curve:Point[], cap:number) {
+// Both budgets are hard limits. A cheap later snapshot still contains
+// labels from demonstrations that were unavailable at this checkpoint.
+export function atBudget(curve:Point[], cap:number, throughClips:number) {
   if (!Number.isFinite(cap) || cap<0) throw new Error('invalid CPU cap');
-  return curve.findLast(p => cost(p)<=cap);
+  if (!prefixes.includes(throughClips)) throw new Error('invalid clip cap');
+  return curve.findLast(p => p.clips<=throughClips && cost(p)<=cap);
 }
 
 function check(rows:Row[]) {
@@ -74,7 +78,12 @@ function check(rows:Row[]) {
           ![p.acquireUs,p.fitUs,p.reloadUs,p.evalUs,p.defect].every(x=>Number.isFinite(x)&&x>=0) ||
           !(cost(p)>last && Number.isFinite(cost(p))) || p.acquireUs!==reference.acquireUs ||
           p.calls!==(j+1)*bodies.length*ticks*tests*(m==='P'?2:1)) throw new Error('unpaired or invalid observation');
-      if (m==='P' && (p.id!==reference.id || p.fitUs!==reference.fitUs || p.reloadUs!==reference.reloadUs)) {
+      const raw = row.R[j];
+      if (usesBackup(m) && (!raw || p.fitUs<raw.fitUs || p.reloadUs<raw.reloadUs)) {
+        throw new Error('missing backup cost');
+      }
+      if (m==='P' && (!raw || p.id!==reference.id || p.fitUs!==reference.fitUs+raw.fitUs ||
+          p.reloadUs!==reference.reloadUs+raw.reloadUs)) {
         throw new Error('changed paired head or training cost');
       }
       if (m!=='A' && m!=='R' && p.defect>=1e-14) throw new Error('broken reflection');
@@ -97,8 +106,8 @@ export function compare(rows:Row[]) {
         for (const [j,a] of row.A.entries()) {
           const p = row[m][j]!;
           const cap = budget==='smallerCap' ? Math.min(cost(a),cost(p)) : cost(a);
-          const point = budget==='experience' ? p : atBudget(row[m],cap);
-          const ref = budget==='experience' ? a : atBudget(row.A,cap);
+          const point = budget==='experience' ? p : atBudget(row[m],cap,a.clips);
+          const ref = budget==='experience' ? a : atBudget(row.A,cap,a.clips);
           if (!point) missing++;
           if (!ref) missingA++;
           const n = point?.passed[b] ?? 0;

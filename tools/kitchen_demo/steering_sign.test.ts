@@ -1,9 +1,11 @@
 import {expect,test} from 'bun:test';
+import assert from 'node:assert/strict';
 import {fitGradient} from './steering_compact_fit';
 import {centreline,defect,epochs,forward,freeze,initial,reload,width} from './steering_policy';
 import {bodies,clipLength,tests,ticks} from './steering_results';
-import {atBudget,byMethod,compare,cost,optimizer,panel,prefixes,projectSigns,type Point} from './steering_sign';
+import {atBudget,byMethod,compare,cost,optimizer,panel,prefixes,projectSigns,usesBackup,type Point} from './steering_sign';
 import {audit,controller,demonstrations,heldOut,native,track,validateSplit} from './steering_study';
+import {measurePairs,transfer} from './steering_sign_study';
 
 test('sign projection is idempotent, removes exactly the cross terms and preserves odd steering',()=>{
   const w=initial(17).fill(1);
@@ -57,6 +59,18 @@ test('a mirrored start leaks across the split and neither a constant nor reverse
     const reverse=freeze(changed);
     expect(()=>reload(reverse.bytes,model.id)).toThrow();
     const bad=reload(reverse.bytes,reverse.id);
+    const actual=measurePairs(model.bytes,model.id),reversed=measurePairs(reverse.bytes,reverse.id);
+    expect(reversed.trace).not.toBe(actual.trace);
+    expect(reversed.rawMax).toBe(actual.rawMax);
+    expect(reversed.projectedMax).toBe(actual.projectedMax);
+    expect(actual.projected_calls).toBe(4*actual.pairs);
+    expect(measurePairs(Buffer.from(model.bytes),model.id)).toEqual(actual);
+    expect(()=>measurePairs(reverse.bytes,model.id)).toThrow(/identity/);
+    const missing=Buffer.from(model.bytes);
+    const offset=missing.indexOf('output.bias');
+    assert(offset>=0);
+    missing.write('output.skip',offset);
+    expect(()=>measurePairs(missing,model.id)).toThrow(/layout/);
     expect(audit(w,'paired').projectedMax).toBe(0);
     expect(audit(bad,'paired').projectedMax).toBe(0);
     expect(defect([0,.8,0],[0,.8,0])).toBe(0);
@@ -76,10 +90,30 @@ test('a mirrored start leaks across the split and neither a constant nor reverse
   } finally {env.free?.()}
 });
 
+test('bound native demonstration collection at source, preserving the exact prefix',async()=>{
+  const env=await native();
+  try {
+    const seed=8163542;
+    const full=demonstrations(env,seed);
+    const short=demonstrations(env,seed,'ackermann',2);
+    expect(short).toHaveLength(2);
+    for(const [i,d] of short.entries()){
+      const reference=full[i];
+      assert(reference);
+      expect(d.start).toEqual(reference.start);
+      expect(d.samples).toEqual(reference.samples);
+      expect(d.samples).toHaveLength(clipLength);
+    }
+    for(const n of [0,1.5,NaN,full.length+1]){
+      expect(()=>demonstrations(env,seed,'ackermann',n)).toThrow();
+    }
+  } finally {env.free?.()}
+});
+
 function fixture(){
   return panel.map(seed=>byMethod(m=>prefixes.map((clips,i):Point=>({
     seed,clips,id:'w:'+'a'.repeat(64),passed:[tests,tests],defect:0,
-    acquireUs:10*clips,fitUs:2*clips,reloadUs:clips,evalUs:clips,
+    acquireUs:10*clips,fitUs:(m==='P'?4:2)*clips,reloadUs:(m==='P'?2:1)*clips,evalUs:clips,
     calls:(i+1)*tests*ticks*2*(m==='P'?2:1),
   }))));
 }
@@ -87,10 +121,11 @@ function fixture(){
 test('charge the last affordable prefix, including exact ties and missing observations',()=>{
   const rows=fixture(), first=rows[0]!, curve=first.S;
   const cap=cost(curve[1]!);
-  expect(atBudget(curve,cap)).toBe(curve[1]);
-  expect(atBudget(curve,cap-1)).toBe(curve[0]);
-  expect(atBudget(curve,0)).toBeUndefined();
-  expect(()=>atBudget(curve,NaN)).toThrow();
+  expect(atBudget(curve,cap,2)).toBe(curve[1]);
+  expect(atBudget(curve,cap-1,2)).toBe(curve[0]);
+  expect(atBudget(curve,0,2)).toBeUndefined();
+  expect(()=>atBudget(curve,NaN,2)).toThrow();
+  expect(()=>atBudget(curve,cap,3)).toThrow();
   for(const row of rows) {
     const early=row.S[0]!;
     early.fitUs++;
@@ -101,6 +136,62 @@ test('charge the last affordable prefix, including exact ties and missing observ
   expect(r.cpu.S.curve[0]).toBe(0);
   expect(r.cpu.S.delta.estimate).toBeCloseTo(-1/prefixes.length,10);
   expect(r.win).toBe(false);
+});
+
+test('a fast later checkpoint must never supply future labels to an earlier CPU comparison',()=>{
+  const rows=fixture(), row=rows[panel.indexOf(8163542)]!;
+  for(const p of row.A) p.evalUs*=100;
+  const current=row.R[4],later=row.R[5];
+  assert(current && later);
+  current.passed=[0,0];
+  later.passed=[10,10];
+  const cap=cost(row.A[4]!);
+  expect(cost(later)).toBeLessThan(cap);
+  expect(atBudget(row.R,cap,16)).toBe(current);
+  for(const result of compare(rows)){
+    expect(result.cpu.R.curve[4]).toBe((panel.length-1)*tests);
+    expect(result.cpu.R.curve[5]).toBe((panel.length-1)*tests+10);
+  }
+});
+
+test('only guarded controllers pay for the raw backup, including P over A',()=>{
+  expect(byMethod(usesBackup)).toEqual({A:false,R:false,S:true,T:true,P:true,L:true,F:true});
+  const rows=fixture(), row=rows[0]!;
+  const p=row.P[0],a=row.A[0],s=row.S[0],raw=row.R[0];
+  assert(p && a && s && raw);
+  p.fitUs=a.fitUs;
+  expect(()=>compare(rows)).toThrow(/paired/);
+  p.fitUs+=raw.fitUs;
+  s.reloadUs=0;
+  expect(()=>compare(rows)).toThrow(/backup/);
+});
+
+test('transfer chooses the affordable frozen model and its own raw backup before target replay',()=>{
+  const rows=fixture(),row=rows[0]!;
+  for(const [i,p] of row.R.entries())p.id='w:'+String(i).repeat(64);
+  const {choices,trials}=transfer(rows,0,1);
+  expect(choices).toHaveLength(7*2*2);
+  for(const c of choices){
+    const full=trials[c.experience]?.trial;
+    assert(full);
+    expect(full.steps).toBe(c.steps);
+    if(c.m!=='P')expect(c.wheelCpu).toBe(c.experience);
+    else if(c.steps===12)expect(c.wheelCpu).toBeNull();
+    else {
+      assert(c.wheelCpu!==null);
+      const early=trials[c.wheelCpu]?.trial;
+      assert(early);
+      expect(early.steps).toBe(48);
+      const backup=row.R[2];
+      assert(backup);
+      expect(early.raw).toBe(backup.id);
+      expect(early.raw).not.toBe(full.raw);
+      expect(early.body).toBe(c.body);
+      expect(early.start).toBe(full.start);
+    }
+  }
+  expect(trials).toHaveLength(choices.length+2);
+  expect(()=>transfer(rows,1,1)).toThrow();
 });
 
 test('time to target requires two consecutive hits and never averages away a censored seed',()=>{

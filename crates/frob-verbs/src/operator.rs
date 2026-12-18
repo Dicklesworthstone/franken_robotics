@@ -206,9 +206,15 @@ pub mod doctor {
         fn run(&self, _: &DispatchCx) -> Result<SectionReport, HandlerFault> {
             Ok(SectionReport {
                 rows: vec![
-                    ("lock_digest".into(), text(format!("sl:{}", BUILT_UNDER.lock.to_hex()))),
+                    (
+                        "lock_digest".into(),
+                        text(format!("sl:{}", BUILT_UNDER.lock.to_hex())),
+                    ),
                     ("dev_mode".into(), Tree::Bool(BUILT_UNDER.dev)),
-                    ("repairs".into(), array([text("frob doctor --section stack_receipt --json")])),
+                    (
+                        "repairs".into(),
+                        array([text("frob doctor --section stack_receipt --json")]),
+                    ),
                 ],
                 ..SectionReport::default()
             })
@@ -226,7 +232,10 @@ pub mod doctor {
                 rows: vec![
                     ("mode".into(), text("non-mutating-worktree-canary")),
                     ("policy".into(), text("rule-10-read-only")),
-                    ("repairs".into(), array([text("frob doctor --section stack_lock --json")])),
+                    (
+                        "repairs".into(),
+                        array([text("frob doctor --section stack_lock --json")]),
+                    ),
                 ],
                 ..SectionReport::default()
             })
@@ -266,7 +275,10 @@ pub mod doctor {
                     ("max_ram_gib".into(), Tree::Num("16".into())),
                     ("max_cores".into(), Tree::Num("8".into())),
                     ("max_wall_s".into(), Tree::Num("3600".into())),
-                    ("repairs".into(), array([text("frob doctor --section envelope_class --json")])),
+                    (
+                        "repairs".into(),
+                        array([text("frob doctor --section envelope_class --json")]),
+                    ),
                 ],
                 ..SectionReport::default()
             })

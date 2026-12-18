@@ -27,7 +27,7 @@
 | **M10 / M15 (Escrow)** | Exact-rational SOS `LDL^T` + CBF + Escrow CRDT + Attenuated Macaroons | Parrilo (2000); Ames et al. (2014); Balegas et al. (2015); Birgisson et al. (2014) | None (`frob-core` uses only `fs-blake3`, `fs-qty`; `frob-cert` has 0 deps) | Public domain / clean-room |
 | **M11** | Mondrian Conformal Risk Control + Conformal Martingale | Vovk et al. (2005); Angelopoulos et al. (2022) | None | Academic / clean-room |
 | **M12 / M16** | LDFI provenance cut-sets + Rough-Path Signatures + Alpha-Investing | Alvaro et al. (2015); Lyons (1998); Foster & Stine (2008) | None | Academic / clean-room |
-| **M13** | Symplectic Floquet Monodromy + Sinkhorn Schrödinger Bridge | Floquet (1883); Sinkhorn (1964); Cuturi (2013) | None | Public domain / clean-room |
+| **M13 / M18** | Symplectic Floquet Monodromy + Burnside Orbit Compression + Log-Domain Sinkhorn Schrödinger Bridge | Floquet (1883); Burnside (1897); Sinkhorn (1964); Cuturi (2013) | None (`frob-arena` std-only) | Public domain / clean-room |
 | **M15 (Recipe A)** | Clean-room GF(256) MDS repair symbols + BLAKE3 Merkle PoR | Reed & Solomon (1960); Merkle (1979); BLAKE3 (CC0/Apache-2.0) | None (`fs-blake3` workspace sibling) | Public domain / CC0-Apache-2.0 |
 | **M17** | Proof-Carrying Artifact Graph + Galaxy-Brain Cards + Bayesian VOI | Howard VOI (1966) | None (`frob-core` / `frob-cli` std-only) | Public domain / clean-room |
 

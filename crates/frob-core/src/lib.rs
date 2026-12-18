@@ -37,6 +37,7 @@ pub mod perf;
 pub mod ports;
 pub mod proof;
 pub mod qty;
+pub mod raptorq_por;
 pub mod refusal;
 pub mod registry;
 pub mod safety_labels;

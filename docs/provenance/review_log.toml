@@ -143,6 +143,14 @@ by = "N00-31 round-2 claim audit (BeigeLake; tools/oracle/audit_claims/ and scri
 findings = "18 claims audited (0 remaining NOT_AUDITED): 5 confirmed (C053, C055, C087, C088, C089), 5 partially-supported with corrected statements (C040, C049, C054, C060, C094), 6 hypothesis-grade naming experiment beads (C045 -> BD-275, C046 -> BD-277, C047 -> BET-26, C050 -> BET-27, C061 -> N38a-11, C090 -> BET-20), 1 rejected (C035), 1 non-material (C051); counts sum to 18"
 changed = "Wrote planning/fable/mor/MOR_CLAIMS_AUDIT_ROUND_2.jsonl without modifying the first-round file (SHA-256 edfcc08de5f871c536d23c2ac8812591afadf5e0584c970979db026b41906630); committed exact arithmetic and schema validation in tools/oracle/audit_claims/ with scripts/e2e/claim_audit.sh; confirmed H-09 REFUTED without reopening and verified all hypothesis register states remain consistent; posted audit-consequence comments on bound beads and reported staging-file sync notes via Agent Mail (LIM-01 discharges once N00-31 closes)"
 
+[[round]]
+n = 18
+date = "2026-12-18"
+examined = "WP-84 Reality-Check Bridge boundary alignment: Commissary Kitchen showcase quarantine, frob-weights pure-Rust D0 core vs franken-stack.lock L-4.foundation-confined boundaries (FD-FNP and FD-FT), and already-fired pilot kill gates (PILOT-FOUNDRY-01, PILOT-FARFIELD-01, PILOT-FOUNDRY-03)"
+by = "RCB-06 and RCB-09A bridge reconciliation (scripts/e2e/bridge_docs_sync.sh and scripts/e2e/rcb_fired_pilot_fallbacks.sh)"
+findings = "Commissary Kitchen competed for M0/M1 swarm slots and rch transfer bandwidth; frob-weights Cargo.toml is pure-Rust D0 (frob-core only) while franken-stack.lock confines FD-FNP to frob-chronicle/frob-conformance/bindings/frob-gymnasium and FD-FT to spark/frob-spark-metal/frob-learn; PILOT-FOUNDRY-01 and PILOT-FARFIELD-01 already recorded falsifier-holds and PILOT-FOUNDRY-03 recorded inconclusive: tool under E0"
+changed = "Recorded docs/adr/ADR-WS-10-kitchen-showcase-boundary.md (Maintained Showcase M0/M1 freeze + RCB-12 harvest boundary), docs/adr/ADR-WS-11-weights-pure-core-and-sibling-bridge.md (Option b: pure-Rust D0 frob-weights + L-4-confined sibling adapters), and docs/adr/ADR-KILL-{TOLERANCE-M5,FARFIELD-M6,TOPOPT-M5}.md; amended ADR-WS-09 and reconciled README.md outside generated blocks"
+
 [[not_happened]]
 id = "NH-01"
 statement = "No FrankenRobotics code exists"

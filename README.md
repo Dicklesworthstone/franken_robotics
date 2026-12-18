@@ -106,11 +106,15 @@ auditor and `frob-verify` binary), `frob-cli` (the `frob` command), `frob-confor
 layers, deps, unsafe, stack, contracts, and generated files). The generated tables below give the current
 gate results and bet verdicts. Every
 artifact carries constant-`false` authorization flags (`execution_authorized`, `hardware_safety_signoff`,
-`sim_to_real_certified`). Stage-0 recovery decisions are recorded in
+`sim_to_real_certified`). Stage-0 recovery and bridge boundary decisions are recorded in
 [`ADR-WS-08`](docs/adr/ADR-WS-08-loc-cap-informational.md) (per-crate LoC caps converted to informational-only
-telemetry while structural contracts remain hard-failing) and
+telemetry while structural contracts remain hard-failing),
 [`ADR-WS-09`](docs/adr/ADR-WS-09-worldmodel-and-weights-crates.md) (admitting `frob-weights` and `frob-worldmodel`,
-plus L-10 `Controller` inversion). Work is tracked as Beads in `.beads/` (`br`), and a Bead closes only after a
+plus L-10 `Controller` inversion),
+[`ADR-WS-10`](docs/adr/ADR-WS-10-kitchen-showcase-boundary.md) (Commissary Kitchen classified as a maintained
+showcase frozen during M0/M1 with asset harvest into canonical Rust in `RCB-12`), and
+[`ADR-WS-11`](docs/adr/ADR-WS-11-weights-pure-core-and-sibling-bridge.md) (keeping `frob-weights` 100% pure-Rust D0
+with `FD-FNP`/`FD-FT` sibling bindings strictly inside `L-4.foundation-confined` boundary crates). Work is tracked as Beads in `.beads/` (`br`), and a Bead closes only after a
 central verifier re-runs its tests at an exact commit. Every unmeasured throughput or capability number below is
 labelled (`FACT`/`DESIGN`/`HYPOTHESIS`/`TARGET`/`OPEN`); the plans and their reviews were written on 2026-11-21
 and 2026-11-22 (EST), with later implementation-stage decisions recorded in
@@ -1251,7 +1255,7 @@ and `sim_to_real_certified: false`, and no verb produces any other value.
 | Lemma | `frob-lemma`, `frob-cert` | Claims, certificate production, theorem cards T-01 to T-35; the bundle reader and `frob-verify`, standard library only |
 | Gauntlet | `frob-conformance`, `xtask` | Test tiers, oracle fixtures, known answers, counterexamples, the ten-fold harness; six workspace checks |
 | Airlock | `frob-fsim` | The only crate that names FrankenSim's fast-changing types |
-| Weight-Space Programming (`WP-82`, DESIGN) | `frob-weights` | SafeTensors / `.fwpatch` surgical neural weight editing over FrankenTorch + FrankenNumPy, Tikhonov null-space & symmetry projectors, ULP guard, offline `frob-verify` receipts (`ADR-WS-09`, `BET-WSP-01`, `KILL-WSP-BRICK`; `GATE-WSP-01..03` `not-run`) |
+| Weight-Space Programming (`WP-82`, DESIGN) | `frob-weights` | Pure-Rust D0 SafeTensors / `.fwpatch` surgical neural weight editing and typed `ByteStrides <-> ElementStrides` bridge (`BD-036`, consumed by `L-4.foundation-confined` FrankenTorch/FrankenNumPy boundary crates per `ADR-WS-11`), Tikhonov null-space & symmetry projectors, ULP guard, offline `frob-verify` receipts (`ADR-WS-09`, `ADR-WS-11`, `BET-WSP-01`, `KILL-WSP-BRICK`; `GATE-WSP-01..03` `not-run`) |
 | World-Model Airlock (`WP-83`, DESIGN) | `frob-worldmodel` | Video world-model airlock (`frob.wm.ipc/1`), license/PII quarantine, Ackermann + friction-circle physics-lawfulness audit, and latent physics probing (`ADR-WS-09`, `BET-WM-01`, `KILL-WM-NATIVE`). See `GATE-WM-01`, `GATE-WM-02` and `GATE-WM-03` in the [gate register](registries/gates.toml). |
 
 `frob-core` (identities, hashing, evidence classes, the claim product, refusals, units glue) sits under all of them.
@@ -1638,7 +1642,7 @@ AGENTS.md                                           agent contract and swarm rul
 Cargo.toml  rust-toolchain.toml  franken-stack.lock core workspace (M0); one toolchain; sibling pins
 .cargo/config.toml  DEPENDENCY_ADMISSION.md         build identity; admission evidence per foundation
 crates/frob-*/  crates/xtask/                       core workspace members and the six workspace checks
-docs/adr/  docs/provenance/                         ADRs (incl. ADR-WS-08, ADR-WS-09) and append-only review log
+docs/adr/  docs/provenance/                         ADRs (incl. ADR-WS-08..11) and append-only review log
 registries/  schemas/                               registries as data; their JSON schemas
 scripts/e2e/  scripts/lib/  scripts/precommit.sh    end-to-end scripts and harness; shared shell; pre-commit
 receipts/  tests/admission/  tools/oracle/          stack receipts; admission records; oracle capture tools

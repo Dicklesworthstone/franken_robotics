@@ -33,3 +33,7 @@ Under `ADR-WS-01`, every crate outside the original 43 requires a distinct depen
 ## Verification
 
 - `cargo test -p xtask --test crate_map --test check_layers` verifies `CRATE_MAP` has 45 valid counted rows with contiguous Layer 4 ranks `1..=9`, `frob-worldmodel -> frob-weights` is admitted, and `frob-weights -> frob-worldmodel` is refused with `L-1.rank`.
+
+## Amendment (`ADR-WS-11`, 2026-12-18)
+
+Per [`ADR-WS-11`](ADR-WS-11-weights-pure-core-and-sibling-bridge.md) (`RCB-06`), `crates/frob-weights` remains a **100% pure-Rust D0 crate (`frob-core` only)** inside the `Surface-Fast` build partition, exporting canonical SafeTensors I/O and the typed `ByteStrides <-> ElementStrides` converter (`crates/frob-weights/src/stride.rs`). Concrete `FD-FNP` (`franken_numpy`) and `FD-FT` (`frankentorch`) sibling bindings remain strictly inside their `franken-stack.lock` `L-4.foundation-confined` boundary crates (`frob-chronicle`, `frob-conformance`, `bindings/frob-gymnasium`, `frob-learn`, and `spark/frob-spark-metal`), keeping `cargo xtask check-deps` at zero `L-4.foundation-confined` findings.

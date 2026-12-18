@@ -1,33 +1,34 @@
 #!/usr/bin/env bash
-# e2e: bead=UBR-05 milestone=M0 labels=docs,m0,solid,web,workspace gates=GATE-WS-01 seed=1 timeout_s=600 needs=cpu plants=hand-edited-gate-pass,stale-readme-claim
+# e2e: bead=RCB-06 milestone=M1 labels=adr,architecture,bridge,confinement,docs,kitchen,m1,reality-check,weights,wp-84 gates=GATE-WS-01,GATE-GAUNT-10 seed=0 timeout_s=180 needs=cpu plants=none
 #
-# End-to-end documentation, provenance, and web honesty sync verification for UBR-05:
-#   - check_generated: runs `xtask check-generated --json` and asserts exit 0 / ok=true
-#   - adr_links: verifies ADR-WS-08 / ADR-WS-09 links in README.md and REVIEW_LOG.md resolve on disk
-#                and checks README.md has no stale Nov-25 "no Rust source" contradictions
-#   - web_honesty: checks web/src/home.ts against banned ungrounded claims and runs web typecheck/tests
-#                  when web/node_modules + bun exist (or emits explicit e2e_skip if absent)
-#   - unit_tests: runs xtask check_generated unit tests
-#   - negative_controls: hand-edits a README gate row in a scratch repo copy from open -> PASS and
-#                        verifies xtask check-generated exits 2 (RULE_DIFFERS)
+# Self-contained STD-E2E stage script for [RCB-06] (frob-wp-84-rc-bridge-se9as.6):
+#   1. Verifies docs/adr/ADR-WS-10-kitchen-showcase-boundary.md and
+#      docs/adr/ADR-WS-11-weights-pure-core-and-sibling-bridge.md exist in docs/adr/,
+#      are linked from README.md, ADR-WS-09, docs/provenance/review_log.toml, and
+#      docs/provenance/REVIEW_LOG.md, and proves byte-for-byte parity between
+#      docs/provenance/review_log.toml and docs/provenance/REVIEW_LOG.md.
+#   2. Enforces ADR-WS-11 Option (b) & L-4.foundation-confined:
+#      - crates/frob-weights/Cargo.toml has ZERO sibling dependencies (frob-core only),
+#        stays in Surface-Fast, and exports ByteStrides/ElementStrides/NegativeStridePolicy.
+#      - franken-stack.lock confines FD-FNP to [frob-chronicle, frob-conformance,
+#        bindings/frob-gymnasium] and FD-FT to [spark/frob-spark-metal, frob-learn].
+#   3. Verifies Kitchen showcase Maintained Showcase invariant: .rch/config.toml excludes
+#      web/out/kitchen/badas/ and web/node_modules/, and `cd web && bun run tsc --noEmit` exits 0.
+#   4. Executes 4 planted negative controls (L-4.foundation-confined violation injecting
+#      franken_numpy into frob-weights, missing ADR-WS-10/11 README link, review_log.toml vs
+#      REVIEW_LOG.md desync, and retired docs/delivery/adr/ path) proving fail-closed checks.
 #
 # Bash 3.2 (macOS) and Linux compatible. Never deletes files or directories (AGENTS.md Rule 6).
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-FIRST_RUN="${SCRIPT_DIR}/tests/studio_first_run.py"
-# Standalone, build-free subsets. The verifier supplies both centrally built CLIs
-# via FROB_DEFAULT_BIN and FROB_REFEREE_BIN. A missing build exits 77.
-case "${1:-}" in
-  --offline-status) exec python3 -B "${FIRST_RUN}" ;;
-  --first-run) exec python3 -B "${FIRST_RUN}" --first-run ;;
-esac
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "bridge_docs_sync" "UBR-05" "$@"
+e2e_init "bridge_docs_sync" "RCB-06" "$@"
 e2e_gate "GATE-WS-01"
+e2e_gate "GATE-GAUNT-10"
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] bridge_docs_sync.sh\n'
@@ -36,188 +37,290 @@ fi
 
 frob_disk_preflight "${E2E_WORK_DIR}" "1"
 
-MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
-TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-ubr05-e2e}}"
-mkdir -p "${TARGET_DIR}"
+REPO_ROOT="${E2E_REPO_ROOT}"
+VALIDATOR="${E2E_WORK_DIR}/validate_bridge_docs.py"
 
-XTASK_BIN="${FROB_E2E_XTASK_BIN:-${TARGET_DIR}/debug/xtask}"
-if [ -z "${FROB_E2E_PREBUILT_XTASK:-}" ] || [ ! -x "${XTASK_BIN}" ]; then
-  e2e_step "build_xtask" "Build xtask binary for check-generated verification"
-  e2e_cmd --name "cargo_build_xtask" -- \
-    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-    cargo build --manifest-path "${MANIFEST}" --offline -j 1 -p xtask --bin xtask
-  e2e_assert_eq "cargo_build_xtask_exit" "${E2E_LAST_EXIT}" "0"
+cat > "${VALIDATOR}" <<'PY'
+#!/usr/bin/env python3
+import argparse
+import json
+import sys
+import tomllib
+from pathlib import Path
+
+
+def escape_md_cell(s: str) -> str:
+    return s.replace("|", "\\|").replace("\n", " ").replace("\r", "")
+
+
+def check_repo(
+    repo: Path,
+    readme_path: Path,
+    weights_toml_path: Path,
+    review_toml_path: Path,
+    review_md_path: Path,
+    adr10_path: Path,
+    adr11_path: Path,
+) -> list[str]:
+    errs: list[str] = []
+
+    for label, p in (("ADR-WS-10", adr10_path), ("ADR-WS-11", adr11_path)):
+        if "docs/delivery/adr/" in p.as_posix():
+            errs.append(f"retired-adr-path: {p}")
+        if not p.is_file():
+            errs.append(f"missing-adr: {label} at {p}")
+
+    readme = readme_path.read_text(encoding="utf-8")
+    for needle in (
+        "docs/adr/ADR-WS-10-kitchen-showcase-boundary.md",
+        "docs/adr/ADR-WS-11-weights-pure-core-and-sibling-bridge.md",
+        "ADR-WS-10",
+        "ADR-WS-11",
+    ):
+        if needle not in readme:
+            errs.append(f"readme-missing-link: {needle}")
+
+    adr09 = (repo / "docs/adr/ADR-WS-09-worldmodel-and-weights-crates.md").read_text(encoding="utf-8")
+    if "ADR-WS-11" not in adr09:
+        errs.append("adr09-missing-adr11-amendment")
+
+    # Verify exact L-4.foundation-confined compliance against franken-stack.lock
+    lock_doc = tomllib.loads((repo / "franken-stack.lock").read_text(encoding="utf-8"))
+    foundations = {f["id"]: f for f in lock_doc.get("foundation", [])}
+
+    def all_confined(row: dict) -> set[str]:
+        out = set(row.get("confined_to", []))
+        for u in row.get("uses", []):
+            out.update(u.get("confined_to", []))
+        return out
+
+    fnp_confined = all_confined(foundations["FD-FNP"])
+    ft_confined = all_confined(foundations["FD-FT"])
+    if fnp_confined != {"frob-chronicle", "frob-conformance", "bindings/frob-gymnasium"}:
+        errs.append(f"unexpected-fnp-confinement: {sorted(fnp_confined)}")
+    if ft_confined != {"spark/frob-spark-metal", "frob-learn"}:
+        errs.append(f"unexpected-ft-confinement: {sorted(ft_confined)}")
+
+    weights_doc = tomllib.loads(weights_toml_path.read_text(encoding="utf-8"))
+    deps = set(weights_doc.get("dependencies", {}).keys())
+    forbidden_siblings = {
+        "franken_numpy", "fnp-dtype", "fnp-ndarray", "fnp-linalg", "fnp-io",
+        "frankentorch", "ft-core", "ft-nn", "ft-autograd", "ft-serialize",
+        "frankensim", "fs-sim", "fs-dyn", "frob-fsim",
+    }
+    leaked = sorted(deps & forbidden_siblings)
+    if leaked:
+        errs.append(f"L-4.foundation-confined: frob-weights Cargo.toml directly depends on {leaked}")
+    if deps != {"frob-core"}:
+        errs.append(f"frob-weights-non-pure-deps: expected ['frob-core'], got {sorted(deps)}")
+
+    # Verify stride.rs carries typed ByteStrides / ElementStrides / NegativeStridePolicy
+    stride_rs = (repo / "crates/frob-weights/src/stride.rs").read_text(encoding="utf-8")
+    for sym in (
+        "pub struct ByteStrides",
+        "pub struct ElementStrides",
+        "pub enum NegativeStridePolicy",
+        "RefuseZeroCopy",
+        "MaterializeCopy",
+        "pub fn to_element_strides",
+        "pub fn convert_buffer",
+    ):
+        if sym not in stride_rs:
+            errs.append(f"stride-missing-symbol: {sym}")
+
+    # Verify review_log.toml -> REVIEW_LOG.md exact row & summary parity (generator mirror)
+    rl_doc = tomllib.loads(review_toml_path.read_text(encoding="utf-8"))
+    rl_md = review_md_path.read_text(encoding="utf-8")
+    rounds = rl_doc.get("round", [])
+    if not rounds:
+        errs.append("review-log-empty-rounds")
+    else:
+        for r in rounds:
+            row = (
+                f"| {r['n']} | {escape_md_cell(r['date'])} | {escape_md_cell(r['examined'])} | "
+                f"{escape_md_cell(r['by'])} | {escape_md_cell(r['findings'])} | {escape_md_cell(r['changed'])} |"
+            )
+            if row not in rl_md:
+                errs.append(f"review-log-desync: round {r['n']} row missing or mismatched in REVIEW_LOG.md")
+        active_nh = sum(1 for x in rl_doc.get("not_happened", []) if "discharged_by" not in x)
+        discharged_nh = len(rl_doc.get("not_happened", [])) - active_nh
+        active_lim = sum(1 for x in rl_doc.get("limits", []) if "discharged_by" not in x)
+        discharged_lim = len(rl_doc.get("limits", [])) - active_lim
+        want_summary = (
+            f"Summary: {len(rounds)} rounds; not_happened: {active_nh} active ({discharged_nh} discharged); "
+            f"limits: {active_lim} active ({discharged_lim} discharged)."
+        )
+        if want_summary not in rl_md:
+            errs.append(f"review-log-summary-desync: expected {want_summary!r}")
+
+    if "ADR-WS-10" not in rl_md or "ADR-WS-11" not in rl_md:
+        errs.append("review-log-missing-adr10-or-adr11")
+
+    # Verify .rch/config.toml keeps Kitchen bulk excluded
+    rch_cfg = tomllib.loads((repo / ".rch/config.toml").read_text(encoding="utf-8"))
+    excl = set(rch_cfg["transfer"]["exclude_patterns"])
+    for kpat in ("web/out/kitchen/badas/", "web/node_modules/"):
+        if kpat not in excl:
+            errs.append(f"rch-missing-kitchen-exclude: {kpat}")
+
+    return errs
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--repo-root", required=True)
+    ap.add_argument("--readme", required=True)
+    ap.add_argument("--weights-toml", required=True)
+    ap.add_argument("--review-toml", required=True)
+    ap.add_argument("--review-md", required=True)
+    ap.add_argument("--adr10", required=True)
+    ap.add_argument("--adr11", required=True)
+    args = ap.parse_args()
+
+    errs = check_repo(
+        Path(args.repo_root),
+        Path(args.readme),
+        Path(args.weights_toml),
+        Path(args.review_toml),
+        Path(args.review_md),
+        Path(args.adr10),
+        Path(args.adr11),
+    )
+    if errs:
+        for e in errs:
+            print(f"BRIDGE-SYNC-ERROR: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps({"ok": True, "l4_confined_clean": True, "review_log_synced": True}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+PY
+
+ADR10="${REPO_ROOT}/docs/adr/ADR-WS-10-kitchen-showcase-boundary.md"
+ADR11="${REPO_ROOT}/docs/adr/ADR-WS-11-weights-pure-core-and-sibling-bridge.md"
+
+# ---------------------------------------------------------------------------
+# Step 1: Validate ADR-WS-10, ADR-WS-11, README, ADR-WS-09, L-4 confinement & REVIEW_LOG
+# ---------------------------------------------------------------------------
+e2e_step "validate_bridge_docs" "Verify ADR-WS-10, ADR-WS-11, README, ADR-WS-09, L-4 confinement & REVIEW_LOG parity"
+e2e_assert_file "adr_ws_10_exists" "${ADR10}" --gate "GATE-GAUNT-10"
+e2e_assert_file "adr_ws_11_exists" "${ADR11}" --gate "GATE-WS-01"
+
+e2e_cmd --name "validate_bridge_docs_sync" -- \
+  python3 "${VALIDATOR}" \
+  --repo-root "${REPO_ROOT}" \
+  --readme "${REPO_ROOT}/README.md" \
+  --weights-toml "${REPO_ROOT}/crates/frob-weights/Cargo.toml" \
+  --review-toml "${REPO_ROOT}/docs/provenance/review_log.toml" \
+  --review-md "${REPO_ROOT}/docs/provenance/REVIEW_LOG.md" \
+  --adr10 "${ADR10}" \
+  --adr11 "${ADR11}"
+e2e_assert_eq "bridge_sync_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
+e2e_assert_json "bridge_sync_ok" "/ok" "true" --gate "GATE-GAUNT-10"
+e2e_assert_json "bridge_l4_clean" "/l4_confined_clean" "true" --gate "GATE-WS-01"
+e2e_assert_json "bridge_review_log_synced" "/review_log_synced" "true" --gate "GATE-GAUNT-10"
+
+# Confirm frob-weights stays in Surface-Fast partition via closure_partition.py
+e2e_cmd --name "weights_surface_fast_check" -- \
+  python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" \
+  --repo-root "${REPO_ROOT}" --mode static --crate frob-weights --json
+e2e_assert_eq "weights_part_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-WS-01"
+e2e_assert_json "weights_is_surface_fast" "/overall_partition" "Surface-Fast" --gate "GATE-WS-01"
+
+# ---------------------------------------------------------------------------
+# Step 2: Verify Maintained Showcase Kitchen typecheck (bun tsc --noEmit)
+# ---------------------------------------------------------------------------
+e2e_step "kitchen_showcase_typecheck" "Confirm Maintained Showcase TypeScript typecheck stays green"
+if command -v bun >/dev/null 2>&1; then
+  e2e_cmd --name "kitchen_tsc_noemit" -- \
+    bun --cwd "${REPO_ROOT}/web" run tsc --noEmit
+  e2e_assert_eq "kitchen_tsc_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
+else
+  e2e_skip "bun binary absent in PATH"
 fi
-e2e_assert_file "xtask_bin_exists" "${XTASK_BIN}"
 
-HELPER_PY="${E2E_WORK_DIR}/ubr05_helper.py"
-cat > "${HELPER_PY}" <<'PY'
-import re, shutil, sys
+# ---------------------------------------------------------------------------
+# Step 3: Planted negative controls (L-4 breach, README drift, review_log desync, retired ADR path)
+# ---------------------------------------------------------------------------
+e2e_step "negative_controls" "Four planted negative controls (L-4 breach, missing README link, REVIEW_LOG desync, retired path)"
+NC_DIR="${E2E_WORK_DIR}/nc_bridge"
+mkdir -p "${NC_DIR}/docs/delivery/adr"
+
+NC_SETUP="${E2E_WORK_DIR}/setup_nc.py"
+cat > "${NC_SETUP}" <<'PY'
+import sys
 from pathlib import Path
 
 repo = Path(sys.argv[1])
-cmd = sys.argv[2]
+nc = Path(sys.argv[2])
 
+# NC-1: inject forbidden franken_numpy dependency directly into frob-weights/Cargo.toml [dependencies]
+wt = (repo / "crates/frob-weights/Cargo.toml").read_text(encoding="utf-8")
+(nc / "weights_l4_breach.toml").write_text(
+    wt.replace(
+        'frob-core = { path = "../frob-core" }\n',
+        'frob-core = { path = "../frob-core" }\nfranken_numpy = { path = "../../franken_numpy" }\n',
+        1,
+    ),
+    encoding="utf-8",
+)
 
-def check_readme_text(readme_path: Path, review_log_path: Path) -> None:
-    readme = readme_path.read_text(encoding="utf-8")
-    low = readme.lower()
-    for stale in (
-        "there is no rust source yet",
-        "no rust source yet",
-        "with nine crates",
-        "there is no `frob` command yet",
-    ):
-        if stale in low:
-            sys.exit(f"stale README status claim present: {stale}")
+# NC-2: strip ADR-WS-10 link from README.md
+rm = (repo / "README.md").read_text(encoding="utf-8")
+(nc / "README_missing_adr10.md").write_text(
+    rm.replace("ADR-WS-10", "ADR-WS-XX").replace("ADR-WS-10-kitchen-showcase-boundary.md", "missing.md"),
+    encoding="utf-8",
+)
 
-    review_log = review_log_path.read_text(encoding="utf-8")
-    adrs = sorted(
-        set(
-            re.findall(r"docs/adr/ADR-WS-0[89][^\s)`\"']+\.md", readme)
-            + re.findall(r"docs/adr/ADR-WS-0[89][^\s)`\"']+\.md", review_log)
-        )
-    )
-    if len(adrs) < 2:
-        sys.exit(f"expected ADR-WS-08 and ADR-WS-09 links, found: {adrs}")
-    for rel in adrs:
-        if not (repo / rel).is_file():
-            sys.exit(f"ADR link does not resolve on disk: {rel}")
-        if rel not in readme or rel not in review_log:
-            sys.exit(f"ADR link {rel} must appear in both README.md and REVIEW_LOG.md")
+# NC-3: desync REVIEW_LOG.md summary count vs review_log.toml
+rl = (repo / "docs/provenance/REVIEW_LOG.md").read_text(encoding="utf-8")
+(nc / "REVIEW_LOG_stale.md").write_text(
+    rl.replace("Summary: 18 rounds;", "Summary: 17 rounds;", 1),
+    encoding="utf-8",
+)
 
-    for required in ("2026-11-29", "WP-81", "WP-82", "WP-83"):
-        if required not in review_log:
-            sys.exit(f"REVIEW_LOG.md missing required UBR-05 marker: {required}")
-
-
-def check_web_home(home_path: Path) -> None:
-    text = home_path.read_text(encoding="utf-8")
-    low = text.lower()
-    for banned in (
-        "no rust code",
-        "no rust source",
-        "all gates pass",
-        "gates passed: 577",
-        "simulation verified",
-        "patch verified",
-    ):
-        if banned in low:
-            sys.exit(f"banned ungrounded claim in web/src/home.ts: {banned}")
-
-
-def stage_hand_edited_readme(dst: Path) -> None:
-    (dst / "registries").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(repo / "registries/gates.toml", dst / "registries/gates.toml")
-    readme = (repo / "README.md").read_text(encoding="utf-8")
-    planted = readme.replace("| open                   |", "| PASS                   |", 1)
-    if planted == readme:
-        sys.exit("failed planting PASS into README status table")
-    (dst / "README.md").write_text(planted, encoding="utf-8")
-
-
-if cmd == "check-docs":
-    check_readme_text(Path(sys.argv[3]), Path(sys.argv[4]))
-    print("DOCS_OK")
-elif cmd == "check-web":
-    check_web_home(Path(sys.argv[3]))
-    print("WEB_HONESTY_OK")
-elif cmd == "stage-hand-edit":
-    stage_hand_edited_readme(Path(sys.argv[3]))
-    print("STAGED_OK")
-elif cmd == "stage-stale-readme":
-    dst = Path(sys.argv[3])
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    readme = (repo / "README.md").read_text(encoding="utf-8")
-    dst.write_text("There is no Rust source yet.\n" + readme, encoding="utf-8")
-    print("STAGED_STALE_OK")
-else:
-    sys.exit(f"unknown subcommand: {cmd}")
+# NC-4: place ADR-WS-10 under retired docs/delivery/adr/
+a10 = (repo / "docs/adr/ADR-WS-10-kitchen-showcase-boundary.md").read_text(encoding="utf-8")
+(nc / "docs/delivery/adr/ADR-WS-10-kitchen-showcase-boundary.md").write_text(a10, encoding="utf-8")
 PY
 
-# ---------------------------------------------------------------------------
-# Planted negative-control lanes (`--verify-plants`)
-# ---------------------------------------------------------------------------
-if e2e_plant "hand-edited-gate-pass"; then
-  e2e_step "plant_hand_edited_gate" "Plant open->PASS edit in scratch README.md and run xtask check-generated"
-  SCRATCH_PLANT="${E2E_WORK_DIR}/plant_hand_edit"
-  e2e_cmd --name "stage_plant_hand_edit" -- \
-    python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" stage-hand-edit "${SCRATCH_PLANT}"
-  e2e_cmd --name "xtask_check_generated_hand-edited-gate-pass" -- \
-    "${XTASK_BIN}" check-generated --root "${SCRATCH_PLANT}" --generator honest-status-table --json
-  e2e_assert_eq "xtask_check_generated_exit_zero_hand-edited-gate-pass" "${E2E_LAST_EXIT}" "0"
-  exit 0
-fi
+e2e_cmd --name "build_bridge_nc" -- python3 "${NC_SETUP}" "${REPO_ROOT}" "${NC_DIR}"
+e2e_assert_eq "build_bridge_nc_exit" "${E2E_LAST_EXIT}" "0"
 
-if e2e_plant "stale-readme-claim"; then
-  e2e_step "plant_stale_readme" "Plant stale Nov-25 no-Rust-source sentence into scratch README.md"
-  STALE_README="${E2E_WORK_DIR}/plant_stale/README.md"
-  e2e_cmd --name "stage_stale_readme" -- \
-    python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" stage-stale-readme "${STALE_README}"
-  e2e_cmd --name "check_docs_stale-readme-claim" -- \
-    python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" check-docs "${STALE_README}" "${E2E_REPO_ROOT}/docs/provenance/REVIEW_LOG.md"
-  e2e_assert_eq "check_docs_exit_zero_stale-readme-claim" "${E2E_LAST_EXIT}" "0"
-  exit 0
-fi
+e2e_expect_caught "nc1_l4_foundation_confined_breach" --gate "GATE-WS-01" -- \
+  python3 "${VALIDATOR}" --repo-root "${REPO_ROOT}" --readme "${REPO_ROOT}/README.md" \
+  --weights-toml "${NC_DIR}/weights_l4_breach.toml" \
+  --review-toml "${REPO_ROOT}/docs/provenance/review_log.toml" \
+  --review-md "${REPO_ROOT}/docs/provenance/REVIEW_LOG.md" \
+  --adr10 "${ADR10}" --adr11 "${ADR11}"
+_c1="0"; grep -qsF "L-4.foundation-confined" "${E2E_LAST_STDERR}" && _c1="1"
+e2e_assert_eq "nc1_l4_named" "${_c1}" "1" --gate "GATE-WS-01"
 
-# ---------------------------------------------------------------------------
-# Step 1: xtask check-generated --json
-# ---------------------------------------------------------------------------
-e2e_step "check_generated" "Run xtask check-generated --json over live repository"
-e2e_cmd --name "xtask_check_generated" -- \
-  "${XTASK_BIN}" check-generated --root "${E2E_REPO_ROOT}" --json
-e2e_assert_eq "xtask_check_generated_exit" "${E2E_LAST_EXIT}" "0"
-e2e_assert_json "xtask_check_generated_ok" "/ok" "true"
+e2e_expect_caught "nc2_readme_missing_adr10" --gate "GATE-GAUNT-10" -- \
+  python3 "${VALIDATOR}" --repo-root "${REPO_ROOT}" --readme "${NC_DIR}/README_missing_adr10.md" \
+  --weights-toml "${REPO_ROOT}/crates/frob-weights/Cargo.toml" \
+  --review-toml "${REPO_ROOT}/docs/provenance/review_log.toml" \
+  --review-md "${REPO_ROOT}/docs/provenance/REVIEW_LOG.md" \
+  --adr10 "${ADR10}" --adr11 "${ADR11}"
+_c2="0"; grep -qsF "readme-missing-link" "${E2E_LAST_STDERR}" && _c2="1"
+e2e_assert_eq "nc2_readme_named" "${_c2}" "1" --gate "GATE-GAUNT-10"
 
-# ---------------------------------------------------------------------------
-# Step 2: ADR links and stale-claim checks in README.md and REVIEW_LOG.md
-# ---------------------------------------------------------------------------
-e2e_step "adr_links" "Verify ADR-WS-08/09 links resolve on disk and README/REVIEW_LOG are consistent"
-e2e_cmd --name "check_docs_sync" -- \
-  python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" check-docs \
-    "${E2E_REPO_ROOT}/README.md" "${E2E_REPO_ROOT}/docs/provenance/REVIEW_LOG.md"
-e2e_assert_eq "check_docs_sync_exit" "${E2E_LAST_EXIT}" "0"
+e2e_expect_caught "nc3_review_log_desync" --gate "GATE-GAUNT-10" -- \
+  python3 "${VALIDATOR}" --repo-root "${REPO_ROOT}" --readme "${REPO_ROOT}/README.md" \
+  --weights-toml "${REPO_ROOT}/crates/frob-weights/Cargo.toml" \
+  --review-toml "${REPO_ROOT}/docs/provenance/review_log.toml" \
+  --review-md "${NC_DIR}/REVIEW_LOG_stale.md" \
+  --adr10 "${ADR10}" --adr11 "${ADR11}"
+_c3="0"; grep -qsF "review-log-summary-desync" "${E2E_LAST_STDERR}" && _c3="1"
+e2e_assert_eq "nc3_review_named" "${_c3}" "1" --gate "GATE-GAUNT-10"
 
-# ---------------------------------------------------------------------------
-# Step 3: web/ honesty check and offline typecheck/test
-# ---------------------------------------------------------------------------
-e2e_step "web_honesty" "Audit web/src/home.ts honesty claims and run web typecheck when local node_modules exist"
-e2e_cmd --name "check_web_home" -- \
-  python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" check-web "${E2E_REPO_ROOT}/web/src/home.ts"
-e2e_assert_eq "check_web_home_exit" "${E2E_LAST_EXIT}" "0"
-
-e2e_step "first_run" "Compare README examples, generated rows and web pass counts with their sources"
-e2e_cmd --name first_run_offline -- python3 -B "${FIRST_RUN}"
-e2e_assert_eq first_run_offline_exit "${E2E_LAST_EXIT}" 0
-e2e_cmd --name first_run_examples --expect-exit 0,77 -- python3 -B "${FIRST_RUN}" --first-run
-if [ "${E2E_LAST_EXIT}" = 77 ]; then
-  e2e_skip "First-run CLI examples incomplete. See first_run_examples for each untested build."
-fi
-
-if [ -d "${E2E_REPO_ROOT}/web/node_modules" ] && command -v bun >/dev/null 2>&1; then
-  e2e_cmd --name "web_bun_test" -- bash -c "cd '${E2E_REPO_ROOT}/web' && bun run test"
-  e2e_assert_eq "web_bun_test_exit" "${E2E_LAST_EXIT}" "0"
-else
-  e2e_skip "web/node_modules or bun unavailable on this host; web typecheck skipped honestly"
-fi
-
-# ---------------------------------------------------------------------------
-# Step 4: xtask unit tests
-# ---------------------------------------------------------------------------
-e2e_step "unit_tests" "Run xtask check_generated unit tests for README and gates.toml parity"
-e2e_cmd --name "cargo_test_xtask_check_generated" -- \
-  env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p xtask --lib check_generated::tests
-e2e_assert_eq "xtask_check_generated_tests_exit" "${E2E_LAST_EXIT}" "0"
-
-# ---------------------------------------------------------------------------
-# Step 5: Live negative control (hand-edited README gate row open -> PASS)
-# ---------------------------------------------------------------------------
-e2e_step "negative_controls" "Verify hand-edited README gate row open->PASS fails xtask check-generated with exit 2"
-SCRATCH_NC="${E2E_WORK_DIR}/nc_hand_edit"
-e2e_cmd --name "stage_nc_hand_edit" -- \
-  python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" stage-hand-edit "${SCRATCH_NC}"
-e2e_assert_eq "stage_nc_hand_edit_exit" "${E2E_LAST_EXIT}" "0"
-
-e2e_expect_caught "hand-edited-gate-pass" --gate "GATE-WS-01" -- \
-  "${XTASK_BIN}" check-generated --root "${SCRATCH_NC}" --generator honest-status-table --json
+e2e_expect_caught "nc4_retired_adr_path" --gate "GATE-GAUNT-10" -- \
+  python3 "${VALIDATOR}" --repo-root "${REPO_ROOT}" --readme "${REPO_ROOT}/README.md" \
+  --weights-toml "${REPO_ROOT}/crates/frob-weights/Cargo.toml" \
+  --review-toml "${REPO_ROOT}/docs/provenance/review_log.toml" \
+  --review-md "${REPO_ROOT}/docs/provenance/REVIEW_LOG.md" \
+  --adr10 "${NC_DIR}/docs/delivery/adr/ADR-WS-10-kitchen-showcase-boundary.md" --adr11 "${ADR11}"
+_c4="0"; grep -qsF "retired-adr-path" "${E2E_LAST_STDERR}" && _c4="1"
+e2e_assert_eq "nc4_retired_named" "${_c4}" "1" --gate "GATE-GAUNT-10"

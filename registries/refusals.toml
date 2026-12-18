@@ -540,6 +540,34 @@ repairs = ["For island-in-training or tier-not-eligible: drop --require-living-t
 raised_by = ["N19b-03", "N19b-19", "N15b-18", "sim.run", "sim.estimate", "train.start", "eval.run", "study.submit", "task.fixture"]
 related = ["FROB-REF-724"]
 
+# Safety chapter refusal codes (N37-REF, §37.12). FROB-REF-730 is retired in favour of FROB-REF-840.
+[[refusal]]
+code = "FROB-REF-731"
+meaning = "A private object, or anything derived from one, without the private scope and flag (private-without-scope-or-flag); observed in {missing-scope, missing-flag, export-disabled-by-owner, not-on-holder}"
+defined_in = "§37.12"
+exit = 5
+retry = "after-change"
+repairs = ["Keep the result local and read it through verbs under private:read, running the job on the holder", "Re-derive from a non-private proxy of the place if the result must be shared", "Ask the owner for private:export and pass the per-call export flag"]
+raised_by = ["N37-REF", "BD-305", "N37-18", "N37-14", "N37-19"]
+
+[[refusal]]
+code = "FROB-REF-733"
+meaning = "The licence set of the artifact forbids this export (licence-forbids-export): research-only, proprietary, or unknown licence class, or attribution entry lacking notice text; observed class, offending entries, and lineage path"
+defined_in = "§37.12"
+exit = 5
+retry = "after-change"
+repairs = ["Replace or remove the named asset and re-derive", "For unknown licence class, record the asset licence and source so it is classified", "Keep the artifact local"]
+raised_by = ["N37-REF", "N37-18"]
+
+[[refusal]]
+code = "FROB-REF-734"
+meaning = "A path outside the session's roots (path-outside-roots) or unprotected safety.toml configuration; observed in {empty, control-character, absolute, parent-component, backslash, too-long, symlink-escape, symlink-in-write-path, not-regular, hard-linked-target, root-unset, config-unprotected}; never prints a host path"
+defined_in = "§37.12"
+exit = 5
+retry = "never"
+repairs = ["Pass a relative path beneath the named root", "Refer to the object by identifier or digest (artifact.read, artifact.export)", "Ask the owner to configure the root (for config-unprotected, restore mode 0600 and ownership)"]
+raised_by = ["N37-REF", "N37-11", "BD-258", "BD-305", "N37-02", "N37-31"]
+
 [[refusal]]
 code = "FROB-REF-761"
 meaning = "Job exceeds compute envelope in force for its scope (scope order: frob-launch launcher token, cited --envelope-scope, verb-derived scope e.g. train.family, else adhoc at default E0: 16 GiB, 8 cores, 1 hour, 1 device). Triggers: demand exceeds class or approved per-run/cumulative limit across (1) memory, (2) cores, (3) devices, (4) wall-time interval upper end, (5) cumulative device-hours, or (6) approved scope limit; approved pretraining E3 without written ceiling and kill rule; child run verb exceeding launcher token declaration; cited envelope_scope contradicting launcher token (pointer /envelope_scope; observed cited scope; required token scope; repairs in order: drop the citation so the token scope applies, or run under a launcher of the cited scope). Raised before allocation after FROB-REF-602 and FROB-REF-704 (daemon campaign without approved envelope), before FROB-REF-701 (session budget); pointer limit crossed; observed demand vector and sim.estimate class; required class in force and limits"
@@ -664,21 +692,49 @@ raised_by = ["N30-REF", "N38b-07", "BD-387", "BD-391", "BD-393"]
 
 [[refusal]]
 code = "FROB-REF-816"
-meaning = "An artifact whose authorization flags are missing or not false"
+meaning = "An artifact whose authorization flags are missing or not false (authorization-flags-missing-or-not-false); observed in {missing:<field>, true:<field>, not-false:<field>, extra:<field>, no-sidecar}"
 defined_in = "§37.12"
 exit = 3
-retry = "after-change"
-repairs = ["Include all required no-authorization flags set to false in the artifact", "Regenerate the artifact through a FrankenRobotics exporter instead of hand-editing authorization fields"]
-raised_by = ["BD-005"]
+retry = "never"
+repairs = ["Re-export the artifact from its source with this tool", "Import a foreign file through the importer for foreign data", "None: no input makes this system accept a true authorization flag"]
+raised_by = ["BD-005", "N37-REF", "N37-23", "N37p1-01", "BD-303", "N37-07", "N37-18"]
 
 [[refusal]]
 code = "FROB-REF-819"
-meaning = "A result cited or presented above its claim product, including an evidence block that omits an origin flag carried by the product recomputed from its inputs"
+meaning = "A result cited or presented above its claim product (cited-above-claim-product), including an evidence block that omits an origin flag carried by the product recomputed from its inputs; observed failing member value and weakest input"
 defined_in = "§37.12"
 exit = 3
 retry = "after-change"
-repairs = ["Raise the weakest input (re-run on the real tier or referee, or promote a provisional result)", "Cite the result with its full claim product and origin labels in the permitted wording", "Use a consumer that accepts the result's claim product"]
+repairs = ["Raise the weakest input (promote a provisional result, re-run on the referee, or measure an assumed field)", "Cite the result with its full claim product and origin labels in the permitted wording", "Use a consumer that accepts the result's claim product"]
 raised_by = ["N37-REF", "N00-25", "N37-26", "BD-308", "N38b-07"]
+
+[[refusal]]
+code = "FROB-REF-825"
+meaning = "A stored result of determinism class D4 or unrecorded offered as evidence (d4-offered-as-evidence) to promotion, qualification, a certificate, a build packet, or paired statistics over stored results (distinct from planning/admission codes FROB-REF-542, FROB-REF-533, and FROB-REF-561); observed D4 or unrecorded and profile name"
+defined_in = "§37.12"
+exit = 3
+retry = "after-change"
+repairs = ["Re-evaluate the policy under the deterministic device profile (D2) or stricter and offer that result", "Re-run training under the default deterministic profile", "None: a determinism class is never raised by relabeling"]
+raised_by = ["N37-REF", "N37-28", "N24b-16"]
+related = ["FROB-REF-533", "FROB-REF-542", "FROB-REF-561", "FROB-REF-867"]
+
+[[refusal]]
+code = "FROB-REF-828"
+meaning = "A payload that carries code, or a weight format outside the allowlist (code-payload-or-weight-format); observed in {elf, mach-o, pe, wasm-module, script, pickle, zip, bitcode, hdf5, array-file, not-plain-layout, unaccounted-bytes, non-finite-value, unknown-metadata-key, family-not-allowlisted, layout-mismatch}"
+defined_in = "§37.12"
+exit = 3
+retry = "never"
+repairs = ["Submit the data form (an expression of the requirement language, a typed edit, or plain-container tensors with policy manifest)", "Use an allowlisted architecture family or ask the learning lead to add one", "For a kernel or custom term, change the model or derivation input; custom code is not admitted"]
+raised_by = ["N37-REF", "N37-03", "N37-07"]
+
+[[refusal]]
+code = "FROB-REF-832"
+meaning = "An import over its size, depth, or polygon limit (import-over-limit) for the import profile in force; observed limit key, observed value, limit, profile name, and digest"
+defined_in = "§37.12"
+exit = 3
+retry = "after-change"
+repairs = ["Reduce the input (decimate, prune, or split)", "Expand macros outside and remove generated duplication", "Ask the owner to select a larger import profile"]
+raised_by = ["N37-REF", "N37-05", "N37-07", "BD-307"]
 
 [[refusal]]
 code = "FROB-REF-861"

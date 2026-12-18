@@ -117,6 +117,12 @@ pub enum RefusalCode {
     FrobRef725 = 725,
     /// FROB-REF-726 (§32.18): Mechanism is built but not admitted for the run's declared purpose, tier, or inputs (mechanism-not-admitted): reason in {island-in-training, tier-not-eligible, purpose-not-eligible, card-provenance}; purpose check precedes build check; carries mechanism, reason, declared_tier, run_purpose, decision ADR path (for purpose-not-eligible), and field/provenance_found/provenances_admitted (for card-provenance) (pointer /mechanism or /actuator_level; due M3, card-provenance M6)
     FrobRef726 = 726,
+    /// FROB-REF-731 (§37.12): A private object, or anything derived from one, without the private scope and flag (private-without-scope-or-flag); observed in {missing-scope, missing-flag, export-disabled-by-owner, not-on-holder}
+    FrobRef731 = 731,
+    /// FROB-REF-733 (§37.12): The licence set of the artifact forbids this export (licence-forbids-export): research-only, proprietary, or unknown licence class, or attribution entry lacking notice text; observed class, offending entries, and lineage path
+    FrobRef733 = 733,
+    /// FROB-REF-734 (§37.12): A path outside the session's roots (path-outside-roots) or unprotected safety.toml configuration; observed in {empty, control-character, absolute, parent-component, backslash, too-long, symlink-escape, symlink-in-write-path, not-regular, hard-linked-target, root-unset, config-unprotected}; never prints a host path
+    FrobRef734 = 734,
     /// FROB-REF-761 (§35.11): Job exceeds compute envelope in force for its scope (scope order: frob-launch launcher token, cited --envelope-scope, verb-derived scope e.g. train.family, else adhoc at default E0: 16 GiB, 8 cores, 1 hour, 1 device). Triggers: demand exceeds class or approved per-run/cumulative limit across (1) memory, (2) cores, (3) devices, (4) wall-time interval upper end, (5) cumulative device-hours, or (6) approved scope limit; approved pretraining E3 without written ceiling and kill rule; child run verb exceeding launcher token declaration; cited envelope_scope contradicting launcher token (pointer /envelope_scope; observed cited scope; required token scope; repairs in order: drop the citation so the token scope applies, or run under a launcher of the cited scope). Raised before allocation after FROB-REF-602 and FROB-REF-704 (daemon campaign without approved envelope), before FROB-REF-701 (session budget); pointer limit crossed; observed demand vector and sim.estimate class; required class in force and limits
     FrobRef761 = 761,
     /// FROB-REF-790 (§33.16): This binary was built without the airlock feature group the verb needs
@@ -143,10 +149,16 @@ pub enum RefusalCode {
     FrobRef810 = 810,
     /// FROB-REF-814 (§30.19): Pooling across cells, across ModelIds, or of synthetic with real data; a chunk hash once admitted as synthetic appearing in a dataset declared real
     FrobRef814 = 814,
-    /// FROB-REF-816 (§37.12): An artifact whose authorization flags are missing or not false
+    /// FROB-REF-816 (§37.12): An artifact whose authorization flags are missing or not false (authorization-flags-missing-or-not-false); observed in {missing:<field>, true:<field>, not-false:<field>, extra:<field>, no-sidecar}
     FrobRef816 = 816,
-    /// FROB-REF-819 (§37.12): A result cited or presented above its claim product, including an evidence block that omits an origin flag carried by the product recomputed from its inputs
+    /// FROB-REF-819 (§37.12): A result cited or presented above its claim product (cited-above-claim-product), including an evidence block that omits an origin flag carried by the product recomputed from its inputs; observed failing member value and weakest input
     FrobRef819 = 819,
+    /// FROB-REF-825 (§37.12): A stored result of determinism class D4 or unrecorded offered as evidence (d4-offered-as-evidence) to promotion, qualification, a certificate, a build packet, or paired statistics over stored results (distinct from planning/admission codes FROB-REF-542, FROB-REF-533, and FROB-REF-561); observed D4 or unrecorded and profile name
+    FrobRef825 = 825,
+    /// FROB-REF-828 (§37.12): A payload that carries code, or a weight format outside the allowlist (code-payload-or-weight-format); observed in {elf, mach-o, pe, wasm-module, script, pickle, zip, bitcode, hdf5, array-file, not-plain-layout, unaccounted-bytes, non-finite-value, unknown-metadata-key, family-not-allowlisted, layout-mismatch}
+    FrobRef828 = 828,
+    /// FROB-REF-832 (§37.12): An import over its size, depth, or polygon limit (import-over-limit) for the import profile in force; observed limit key, observed value, limit, profile name, and digest
+    FrobRef832 = 832,
     /// FROB-REF-861 (§35.11): Number observed during a fast-training run (learning curve or training return) cited as evidence, or a policy trained under fast-training offered for a claim without re-evaluation under device-replay or stricter (distinct from frob-learn consumer code FROB-REF-867); pointer cited value and run or policy; observed trained_under: D4; required re-evaluation record for the same PolicyId
     FrobRef861 = 861,
     /// FROB-REF-862 (§35.11): Performance figure without a complete disclosure block. Triggers: (1) required field absent; (2) na used where applicability table forbids it; (3) energy is zero instead of a value or named gap; (4) step rate without its decimation; (5) stale fingerprint digest; (6) ratio block without comparator revision or fewer than ten pairs; (7) parity-defect field missing while a defect is open. Interim trigger: rates violate unit ordering raised with detail = "rates-violate-unit-ordering" and pointer rates.ordering (N36-REF ledger request rates-violate-unit-ordering). Pointer first missing or inadmissible field inside the figure's block; observed missing/inadmissible fields by name; required complete block
@@ -230,6 +242,9 @@ impl RefusalCode {
         Self::FrobRef724,
         Self::FrobRef725,
         Self::FrobRef726,
+        Self::FrobRef731,
+        Self::FrobRef733,
+        Self::FrobRef734,
         Self::FrobRef761,
         Self::FrobRef790,
         Self::FrobRef801,
@@ -245,6 +260,9 @@ impl RefusalCode {
         Self::FrobRef814,
         Self::FrobRef816,
         Self::FrobRef819,
+        Self::FrobRef825,
+        Self::FrobRef828,
+        Self::FrobRef832,
         Self::FrobRef861,
         Self::FrobRef862,
         Self::FrobRef863,
@@ -334,6 +352,9 @@ impl RefusalCode {
             Self::FrobRef724 => "FROB-REF-724",
             Self::FrobRef725 => "FROB-REF-725",
             Self::FrobRef726 => "FROB-REF-726",
+            Self::FrobRef731 => "FROB-REF-731",
+            Self::FrobRef733 => "FROB-REF-733",
+            Self::FrobRef734 => "FROB-REF-734",
             Self::FrobRef761 => "FROB-REF-761",
             Self::FrobRef790 => "FROB-REF-790",
             Self::FrobRef801 => "FROB-REF-801",
@@ -349,6 +370,9 @@ impl RefusalCode {
             Self::FrobRef814 => "FROB-REF-814",
             Self::FrobRef816 => "FROB-REF-816",
             Self::FrobRef819 => "FROB-REF-819",
+            Self::FrobRef825 => "FROB-REF-825",
+            Self::FrobRef828 => "FROB-REF-828",
+            Self::FrobRef832 => "FROB-REF-832",
             Self::FrobRef861 => "FROB-REF-861",
             Self::FrobRef862 => "FROB-REF-862",
             Self::FrobRef863 => "FROB-REF-863",
@@ -422,6 +446,9 @@ impl RefusalCode {
             "FROB-REF-724" => Some(Self::FrobRef724),
             "FROB-REF-725" => Some(Self::FrobRef725),
             "FROB-REF-726" => Some(Self::FrobRef726),
+            "FROB-REF-731" => Some(Self::FrobRef731),
+            "FROB-REF-733" => Some(Self::FrobRef733),
+            "FROB-REF-734" => Some(Self::FrobRef734),
             "FROB-REF-761" => Some(Self::FrobRef761),
             "FROB-REF-790" => Some(Self::FrobRef790),
             "FROB-REF-801" => Some(Self::FrobRef801),
@@ -437,6 +464,9 @@ impl RefusalCode {
             "FROB-REF-814" => Some(Self::FrobRef814),
             "FROB-REF-816" => Some(Self::FrobRef816),
             "FROB-REF-819" => Some(Self::FrobRef819),
+            "FROB-REF-825" => Some(Self::FrobRef825),
+            "FROB-REF-828" => Some(Self::FrobRef828),
+            "FROB-REF-832" => Some(Self::FrobRef832),
             "FROB-REF-861" => Some(Self::FrobRef861),
             "FROB-REF-862" => Some(Self::FrobRef862),
             "FROB-REF-863" => Some(Self::FrobRef863),

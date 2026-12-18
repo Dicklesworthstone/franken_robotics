@@ -217,6 +217,7 @@ pub struct WorkerRolloutSummary {
 /// Execute `total_steps` over `transport` using linear session typestates, automatically
 /// retrying transient `EAGAIN` and deterministically respawning on mid-job `SIGKILL` or
 /// truncated frames without corrupting step ordering or state digests.
+#[allow(clippy::too_many_arguments)]
 pub fn run_framed_worker_rollout<T: WorkerTransport>(
     transport: &mut T,
     job_id: &str,
@@ -227,6 +228,11 @@ pub fn run_framed_worker_rollout<T: WorkerTransport>(
     total_steps: u64,
     max_retries_per_step: usize,
 ) -> Result<WorkerRolloutSummary, WorkerError> {
+    if !initial_q.is_finite() || !initial_p.is_finite() || !dt.is_finite() || dt <= 0.0 {
+        return Err(WorkerError::Session(SessionError::NonFiniteState {
+            step: 0,
+        }));
+    }
     let pin_rev = transport.handshake()?;
     let mut session = Session::new(job_id, seed).handshake_ack(pin_rev)?;
     let mut q = initial_q;

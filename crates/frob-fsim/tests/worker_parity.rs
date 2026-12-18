@@ -3,9 +3,12 @@
 //! 2,000-step BLAKE3 bit-exact worker parity & mid-job SIGKILL recovery tests (`RCB-11`, `RCB-T01`, `BD-038`).
 
 use frob_fsim::worker_client::{
-    FramedRefereeTransport, WorkerFault, referee_verlet_step, run_framed_worker_rollout,
+    FramedRefereeTransport, WorkerError, WorkerFault, referee_verlet_step,
+    run_framed_worker_rollout,
 };
-use frob_fsim::worker_session::compute_step_digest;
+use frob_fsim::worker_session::{
+    SessionError, StepPayload, compute_step_digest, decode_step_frame, encode_step_frame,
+};
 
 #[test]
 fn worker_2000_step_blake3_bit_exact_parity_and_sigkill_step_750_recovery() {
@@ -46,4 +49,35 @@ fn worker_2000_step_blake3_bit_exact_parity_and_sigkill_step_750_recovery() {
     assert_eq!(recovered.step_digests, ref_digests);
     assert_eq!(recovered.final_q.to_bits(), ref_q.to_bits());
     assert_eq!(recovered.final_p.to_bits(), ref_p.to_bits());
+}
+
+#[test]
+fn decode_rejects_trailing_garbage_and_rollout_rejects_non_finite_initial_state() {
+    let payload = StepPayload {
+        step: 1,
+        q: 1.0,
+        p: 0.0,
+        state_digest: compute_step_digest(1, 1.0, 0.0),
+    };
+    let mut frame_with_trailing = encode_step_frame(&payload);
+    frame_with_trailing.push(0xAA);
+    assert_eq!(
+        decode_step_frame(&frame_with_trailing).expect_err("trailing garbage must fail"),
+        SessionError::TruncatedFrame {
+            expected_len: 64,
+            observed_len: 65,
+        }
+    );
+
+    let mut tx = FramedRefereeTransport::clean();
+    assert_eq!(
+        run_framed_worker_rollout(&mut tx, "bad-init", 1, f64::NAN, 0.0, 0.01, 0, 2)
+            .expect_err("NaN initial_q must fail"),
+        WorkerError::Session(SessionError::NonFiniteState { step: 0 })
+    );
+    assert_eq!(
+        run_framed_worker_rollout(&mut tx, "bad-dt", 1, 1.0, 0.0, 0.0, 1, 2)
+            .expect_err("non-positive dt must fail"),
+        WorkerError::Session(SessionError::NonFiniteState { step: 0 })
+    );
 }

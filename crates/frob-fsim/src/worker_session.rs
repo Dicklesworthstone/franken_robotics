@@ -159,7 +159,7 @@ pub fn decode_step_frame(bytes: &[u8]) -> Result<StepPayload, SessionError> {
         return Err(SessionError::OversizedFrame { len: body_len });
     }
     let total = 8 + body_len;
-    if bytes.len() < total || body_len != 56 {
+    if body_len != 56 || bytes.len() != total {
         return Err(SessionError::TruncatedFrame {
             expected_len: 64,
             observed_len: bytes.len(),

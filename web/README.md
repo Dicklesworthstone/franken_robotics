@@ -354,6 +354,49 @@ model pairs still use the compact evaluator.
 Stop requests take effect immediately. A model that holds the brake at rest can still fail to
 start, as seed 340071 did after 96 transitions.
 
+### Does mirror symmetry help a steering policy transfer?
+
+Run the offline comparison from the repository root. Choose a new directory for each wheel
+run. Keep the `pin` it prints for the walker replay. The last two arguments select a half-open
+range of training seeds by index. Use disjoint ranges within 0 through 48 to split a long run.
+
+```sh
+bun --smol tools/kitchen_demo/steering_sign_study.ts wheels NEW_DIR
+bun --smol tools/kitchen_demo/steering_sign_study.ts walk NEW_DIR PIN 0 48
+```
+
+Only the Ackermann tug supplies demonstrations. Each seed gets the same clips across methods.
+The study scores 20 held-out starts on each wheel base at 12, 24, 48, 96, 192 and 384 transitions.
+The walkers reload those exact archives at 12 and 96 transitions. G1 and Optimus keep their
+own gait controllers and use the support-frame adapter. Each sees one of eight starts per seed.
+
+| Method | Steering rule |
+| --- | --- |
+| S | Eight odd hidden units map lateral error to steering. Eight even units map speed to both pedals. |
+| T | Reflection swaps adjacent hidden units. |
+| A | Train on the original and reflected examples. |
+| P | Evaluate the same A weights twice and average after undoing the reflection. |
+| R | Train on the original examples only. |
+| L, F | Compare against a fitted single coefficient and a fixed rule. |
+
+Compare `untimed` across cold runs. The full pin also includes CPU times, which vary.
+`experience` compares equal numbers of original transitions. `cpu` uses the latest complete
+checkpoint affordable at each A budget, counting demonstration collection, fitting, raw
+backup, in-memory serialization and reload, and scoring on both wheel bases. Disk writes
+and extra audits are excluded. A missing first checkpoint earns zero. `smallerCap` repeats
+the comparison at the smaller of the two costs to show sensitivity to checkpoint timing.
+Intervals resample whole seeds. The S win rule requires a positive lower bound against A
+on both comparisons for that body and no loss at 384 transitions.
+
+`timeToTarget` uses the steering study's existing target of 18 passes out of 20 on two
+consecutive checkpoints. The first-hit counts refer to the second checkpoint of each pair.
+If any seed misses the target by 384 transitions, the runner reports how many missed and
+leaves both the mean CPU time and mean transition count unset for that method and body.
+
+Check L and F before attributing success to learning. A fixed rule can solve this course.
+Walker results report physical faults separately from path completion. This experiment
+does not change the deployed planner or qualify the native three-arm learning gate.
+
 ## Layout
 
 | Path | Holds |

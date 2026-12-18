@@ -166,6 +166,16 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-361 | §34.9; §34.14 | GATE-WS-02, GATE-WS-05, GATE-GAUNT-06 | M0 | — | Tolerate unknown fields |
 | CX-362 | §34.11 | GATE-WS-03, GATE-AUGUR-06 | M1 | — | Reuse frob-core's hashing in the checker |
 | CX-363 | §34.3 | GATE-WS-01 | M0 | — | Crates inside one layer need no order |
+| CX-364 | §35.4 | GATE-SPARK-16 | M2 | — | A state tolerance implies agreement on the verdict |
+| CX-365 | §35.4 | GATE-SPARK-16 | M2 | — | Zero discordant decisions on a small ensemble shows decision equivalence |
+| CX-366 | §35.3 | GATE-SPARK-17 | M3 | — | Seeding the generator makes two arms a replayable pair |
+| CX-367 | §35.5 | GATE-SPARK-15 | M2 | — | Padding lanes with +0.0 is neutral for a sum |
+| CX-368 | §35.5 | GATE-SPARK-15, GATE-GAUNT-03, GATE-KIN-05 | M2 | — | A batch-wide observation normalizer is harmless |
+| CX-369 | §35.8 | GATE-SPARK-05, GATE-GAUNT-03 | M2 | — | Anchored offsets can be kept in [0, 8) |
+| CX-370 | §35.8 | GATE-SPARK-05 | M2 | — | Absolute positions can be held in single precision |
+| CX-371 | §35.9 | GATE-SPARK-15, GATE-GAUNT-03 | M2 | — | Equal seeds give two designs the same disturbances |
+| CX-372 | §35.10 | GATE-SPARK-18, GATE-GAUNT-03 | M2 | — | Scale the matrix to make the Cholesky solve accurate |
+| CX-373 | §35.10 | GATE-SPARK-18 | M2 | — | One absolute residual tolerance means the same for every row |
 | CX-374 | §36.2; §36.4 | GATE-SPARK-19 | M0 | — | Env-steps and world-steps can be quoted side by side without a decimation |
 | CX-375 | §36.1; §36.4 | GATE-TENFOLD-09 | M0 | — | A faster environment step delivers the ten-fold |
 | CX-376 | §36.5 | GATE-TENFOLD-09 | M0 | — | A pruning ratio multiplies with a device speedup |
@@ -298,4 +308,4 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-520 | §22.25 | GATE-SHIELD-07 | M4 | — | The work of a held command is the power at the tick times the period |
 | CX-521 | §22.25 | GATE-SHIELD-07 | M4 | — | The undelayed gain bound kappa < 2 also holds with one tick of actuation latency |
 
-Summary: 292 counterexamples.
+Summary: 302 counterexamples.

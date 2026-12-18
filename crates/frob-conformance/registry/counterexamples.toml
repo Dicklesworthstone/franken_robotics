@@ -2635,6 +2635,186 @@ plant = [
 due = "M0"
 
 [[cx]]
+id = "CX-364"
+shortcut = "A state tolerance implies agreement on the verdict"
+case = "Success predicate x >= 1 m; one placement ends at 1.0000001 m and the other at 0.9999999 m. The state error is 2*10^-7 m, inside any envelope, and the verdicts differ. Conversely two placements may end a metre apart and agree that the robot fell"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "ADR-NUM-03: under class D3 task decisions are tested beside states; GATE-SPARK-16"
+rule_ids = ["ADR-NUM-03", "GATE-SPARK-16"]
+defined_in = "§35.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N35-09:states-only-comparator", target = "the D3 pair comparison of frob-chronicle", defect = "task decisions are not compared, only states", expect = "the pair at 1.0000001 m and 0.9999999 m is reported as agreeing instead of discordant and boundary-sensitive on GATE-SPARK-16", gates = ["GATE-SPARK-16"], feature = "states-only-comparator" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-365"
+shortcut = "Zero discordant decisions on a small ensemble shows decision equivalence"
+case = "With zero discordant worlds the one-sided 95% upper bound on the discordant rate is 1 - 0.05^(1/n) ~= 3/n: 2.95% at n = 100, 1.0002% at n = 298, 0.9969% at n = 299. Fewer than 299 worlds cannot show 1% at all (round figure 300)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Thresholds on a frozen ensemble of at least 4,096 worlds (GATE-SPARK-16); the verdict insufficient-ensemble"
+rule_ids = ["GATE-SPARK-16"]
+defined_in = "§35.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N35-10:zero-discordant-small-n", target = "the decision-equivalence verdict", defect = "zero discordant worlds accepted as equivalence at any n", expect = "n = 100 returns equivalent instead of insufficient-ensemble on GATE-SPARK-16", gates = ["GATE-SPARK-16"], feature = "zero-discordant-small-n" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-366"
+shortcut = "Seeding the generator makes two arms a replayable pair"
+case = "Seeding fixes the draws, not the order of a reduction. A difference of one unit in the last place grows like e^(lambda*t) and reaches order one after about ln(2^24)/lambda = 16.64/lambda seconds; if uncontrolled arithmetic lowers the pair correlation from 0.95 to 0.50, a comparison needs (1 - 0.50)/(1 - 0.95) = 10 times the episodes (illustrative values)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The minimum classes of the licence table: paired statistics refused with an arm of class D4 (FROB-REF-561), attribution refused below D2 (FROB-REF-562); GATE-SPARK-17"
+rule_ids = ["FROB-REF-561", "FROB-REF-562", "GATE-SPARK-17"]
+defined_in = "§35.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N35-02:seeded-reordered-arm", target = "the determinism classifier and the licence check", defect = "an arm with fixed seeds and a reordered reduction offered as class D2 for attribution", expect = "the classifier assigns it D2 and no FROB-REF-562 is raised on GATE-SPARK-17", gates = ["GATE-SPARK-17"], fixture = "seeded-reordered-arm.toml", removed_check = "determinism licence check refusing attribution below class D2 (FROB-REF-562) and paired statistics with a D4 arm (FROB-REF-561)" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-367"
+shortcut = "Padding lanes with +0.0 is neutral for a sum"
+case = "The sum of the single active element -0.0 is -0.0 alone (0x80000000) and +0.0 (0x00000000) when one +0.0 lane is appended, because (-0.0) + (+0.0) = +0.0; the values compare equal, the bits differ, and a digest over bits changes with capacity"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "INV-NUM-02: padding holds the neutral element of its consumer (-0.0 for sums, 1.0 for products, +inf and -inf for minimum and maximum); GATE-SPARK-15"
+rule_ids = ["INV-NUM-02", "GATE-SPARK-15"]
+defined_in = "§35.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N35-13:pad-plus-zero", target = "the initializer of one summed buffer", defect = "+0.0 written into padding instead of -0.0", expect = "the tree sum of [-0.0] at capacity 2 is 0x00000000 instead of 0x80000000, so the capacity axis finds different digests on GATE-SPARK-15", gates = ["GATE-SPARK-15"], feature = "pad-plus-zero" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-368"
+shortcut = "A batch-wide observation normalizer is harmless"
+case = "Two worlds observing 1 and 3 and normalized by their batch mean see -1 and +1; the first world alone sees 0, takes a different action and follows a different trajectory"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "INV-NUM-03: statistics across worlds never feed state; normalizers are frozen within a collection segment; GATE-SPARK-15; GATE-GAUNT-03; GATE-KIN-05"
+rule_ids = ["INV-NUM-03", "GATE-SPARK-15", "GATE-GAUNT-03", "GATE-KIN-05"]
+defined_in = "§35.5"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N35-15:normalizer-in-segment", target = "the observation normalizer", defect = "updated from batch statistics at every control interval instead of at segment boundaries", expect = "the two-observers fixture gives -1 and +1 in the pair against 0 alone, and the alone axis fails on GATE-SPARK-15, GATE-GAUNT-03, and GATE-KIN-05", gates = ["GATE-SPARK-15", "GATE-GAUNT-03", "GATE-KIN-05"], feature = "normalizer-in-segment" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-369"
+shortcut = "Anchored offsets can be kept in [0, 8)"
+case = "A body that drifts to -2^-25 m must add 8. The number 8 - 2^-25 is not an f32 (the spacing just below 8 is 2^-21), so the sum rounds to 8.0 (0x41000000): the position has moved and has left the cell's range"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "ADR-NUM-06: offsets centred in [-4, 4) m; PO-NUM-01 (re-anchoring exact for magnitudes 4 to 16); FROB-REF-249; GATE-SPARK-05; GATE-GAUNT-03"
+rule_ids = ["ADR-NUM-06", "PO-NUM-01", "FROB-REF-249", "GATE-SPARK-05", "GATE-GAUNT-03"]
+defined_in = "§35.8"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N35-30:uncentred-offset-range", target = "the re-anchoring of anchored positions", defect = "offsets kept in [0, 8)", expect = "the shift of -2^-25 m returns 8.0 (0x41000000) and the position moves; the exhaustive re-anchoring check fails on GATE-SPARK-05 and GATE-GAUNT-03", gates = ["GATE-SPARK-05", "GATE-GAUNT-03"], feature = "uncentred-offset-range" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-370"
+shortcut = "Absolute positions can be held in single precision"
+case = "Single precision resolves 7.63 um (2^-17 m) at 100 m from the origin and 61.0 um (2^-14 m) at 1 km, too coarse for contact (a foot carrying 75 N on a stiffness of 10^5 N/m penetrates 0.75 mm, so 61 um of position noise is 8% force noise); a cell-relative offset in [-4, 4) m resolves at worst 2^-22 m = 0.238 um"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Anchored positions: an integer cell index plus an f32 offset; GATE-SPARK-05 at distances up to 1 km"
+rule_ids = ["GATE-SPARK-05"]
+defined_in = "§35.8"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-179:absolute-f32-positions", target = "the position representation of the precision battery", defect = "absolute f32 positions instead of cell index plus offset", expect = "at 1 km the spacing is 2^-14 m (61.0 um) and the battery's contact violations leave their envelope on GATE-SPARK-05", gates = ["GATE-SPARK-05"], feature = "absolute-f32-positions" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-371"
+shortcut = "Equal seeds give two designs the same disturbances"
+case = "A sequential stream r0, r1, r2. Design A draws a push (r0) and a friction (r1). Design B has one more leg and draws a per-leg value first, so its push is r1 and its friction r2. The seeds are equal and the two designs were pushed differently"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Counter-based streams keyed by address and by the physical entity perturbed; INV-NUM-04; GATE-SPARK-15; GATE-GAUNT-03"
+rule_ids = ["INV-NUM-04", "GATE-SPARK-15", "GATE-GAUNT-03"]
+defined_in = "§35.9"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N35-24:sequential-stream", target = "the stream keying of frob-core", defect = "draws taken in call order from one sequential stream", expect = "design B's push is r1 against design A's r0, so the two designs are pushed differently and fail GATE-SPARK-15 and GATE-GAUNT-03", gates = ["GATE-SPARK-15", "GATE-GAUNT-03"], feature = "sequential-stream" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-372"
+shortcut = "Scale the matrix to make the Cholesky solve accurate"
+case = "Cholesky without pivoting is invariant under two-sided scaling by powers of two: the computed factor of D*H*D is exactly D times the computed factor of H, so scaling does not change one bit of the solve. What scaling changes is the meaning of tolerances and regularization around it"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "ADR-NUM-04; PO-NUM-02 (bitwise metamorphic test); the conditioning figure kappa_hat is reported, not improved; GATE-SPARK-18; GATE-GAUNT-03"
+rule_ids = ["ADR-NUM-04", "PO-NUM-02", "GATE-SPARK-18", "GATE-GAUNT-03"]
+defined_in = "§35.10"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N35-30:chol-scale-by-ten", target = "the diagonal scaling K-scale", defect = "scaling by 10 instead of a power of two", expect = "the factor of D*H*D differs from D times the factor of H in at least one bit on GATE-SPARK-18 and GATE-GAUNT-03", gates = ["GATE-SPARK-18", "GATE-GAUNT-03"], feature = "chol-scale-by-ten" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-373"
+shortcut = "One absolute residual tolerance means the same for every row"
+case = "H = diag(1, 10^-8) and a residual (0, 10^-7): its norm passes an absolute tolerance of 10^-6 while the error in the second unknown is 10^-7/10^-8 = 10. In scaled variables with D = diag(1, 10^4) the residual is (0, 10^-3) and the test fails, as it should. The power-of-two rule the implementation uses gives D22 = 2^13 = 8,192 (scaled diagonal 0.671, in [1/2, 2)) and the residual (0, 8.192*10^-4), which fails the same test"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Tolerances and regularization are stated in scaled variables (§35.10 item 2); GATE-SPARK-18"
+rule_ids = ["GATE-SPARK-18"]
+defined_in = "§35.10"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-156:unscaled-residual-tolerance", target = "the residual test of the solve", defect = "the tolerance applied to the unscaled residual", expect = "the residual (0, 10^-7) passes at 10^-6 while the second unknown is wrong by 10 on GATE-SPARK-18", gates = ["GATE-SPARK-18"], feature = "unscaled-residual-tolerance" },
+]
+due = "M2"
+
+[[cx]]
 id = "CX-374"
 shortcut = "Env-steps and world-steps can be quoted side by side without a decimation"
 case = "400 k env-steps/s of training at d = 10 is 4.0 M world-steps/s inside training, and cannot stand beside a physics-only figure of 2.0 M world-steps/s on the same card. Incumbents do not share a decimation either: one publishes d = 5, another reports 1.20 M env-steps/s of physics as 4.8 M physics steps per second (d = 4)"

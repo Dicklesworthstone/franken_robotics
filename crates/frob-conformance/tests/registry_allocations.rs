@@ -232,6 +232,20 @@ fn first_blocks_exact() {
                 "KA-ARENA-E2",
             ][..],
         ),
+        (
+            RegistryKind::Ka,
+            "N22c-04",
+            &[
+                "reflex-lift-linear",
+                "reflex-lift-abs",
+                "reflex-preslip-cart",
+                "reflex-lane-cart",
+                "reflex-planar-loop",
+                "reflex-rimless-autonomous",
+                "reflex-two-modes",
+                "reflex-sampled-damper",
+            ][..],
+        ),
     ] {
         let requests: Vec<_> = ledger
             .blocks

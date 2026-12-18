@@ -1,11 +1,12 @@
-/** bun tools/kitchen_demo/docking_transfer.ts [--reverse-egress]
+/** bun tools/kitchen_demo/docking_transfer.ts [--reverse-egress | --ts-egress]
  * Keep the straight 2 m calibration in docking_geometry.ts separate. The second
  * layout, seeds, horizon and comparison rules are fixed before running either. */
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {initKitchenWasm} from '../../web/src/kitchen/badas_edge';
 import {ARCHETYPE_CATALOG} from '../../web/src/kitchen/frankensim_physics';
 import {BUILTIN_COMMISSARY, CommissaryFleetController, quatFromRpy,
-  type KitchenAabb, type TranslationLaw, type Vec3} from '../../web/src/kitchen/lie_fleet';
+  type KitchenAabb, type PlanarSubstep, type TranslationLaw, type Vec3} from '../../web/src/kitchen/lie_fleet';
 import {floorRectGap} from '../../web/src/kitchen/patrol_footprint';
 
 const laws: TranslationLaw[] = ['log', 'body', 'half-angle'];
@@ -83,6 +84,17 @@ export interface Delivery extends Key {
   positive_drive_j: number;
 }
 
+function hullClearance(course: Course, length: number, width: number, margin: number) {
+  const fixtures = course.fixtures.map(({min_m: a, max_m: b}) => ({x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2,
+    c: 1, s: 0, length: (b[0] - a[0]) / 2, width: (b[1] - a[1]) / 2}));
+  return (x: number, y: number, yaw: number) => {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const dx = length * Math.abs(c) + width * Math.abs(s), dy = width * Math.abs(c) + length * Math.abs(s);
+    return Math.min(Math.min(x, side - x) - dx - margin, Math.min(y, side - y) - dy - margin,
+      ...fixtures.map(f => floorRectGap({x, y, c, s, length, width}, f).gap));
+  };
+}
+
 function drive(fleet: CommissaryFleetController, c: Course, body: string, hz: number, law: TranslationLaw, reverseEgress: boolean): Delivery {
   fleet.reset();
   const robot = fleet.robots.find(r => r.archetype_id === body);
@@ -98,16 +110,10 @@ function drive(fleet: CommissaryFleetController, c: Course, body: string, hz: nu
   const spec = ARCHETYPE_CATALOG[body]!;
   const length = Math.max(spec.hull_half_len_m, .48 * spec.wheelbase_m);
   const width = Math.max(spec.hull_half_wid_m, .52 * spec.track_width_m);
-  const fixtures = c.fixtures.map(({min_m: a, max_m: b}) => ({x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2,
-    c: 1, s: 0, length: (b[0] - a[0]) / 2, width: (b[1] - a[1]) / 2}));
   // Sample the accepted hull, including both endpoints. Bumper and slip peaks
   // also include the intermediate solver substep.
-  function clearance() {
-    const [x, y] = robot!.pose.t, c = Math.cos(robot!.yaw_rad), s = Math.sin(robot!.yaw_rad);
-    const dx = length * Math.abs(c) + width * Math.abs(s), dy = width * Math.abs(c) + length * Math.abs(s);
-    return Math.min(Math.min(x, side - x) - dx - .04, Math.min(y, side - y) - dy - .04,
-      ...fixtures.map(f => floorRectGap({x, y, c, s, length, width}, f).gap));
-  }
+  const gap = hullClearance(c, length, width, .04);
+  const clearance = () => gap(robot.pose.t[0], robot.pose.t[1], robot.yaw_rad);
   const row: Delivery = {scene: c.scene, seed: c.seed, route: c.route, body, hz, law, ticks: 0, settled_s: null,
     min_clearance_m: clearance(), peak_slip: 0, peak_bumper_n: 0, contacts: 0, shield_ticks: 0,
     longest_stall_s: 0, reverse_m: 0, min_mu: Infinity, positive_drive_j: 0};
@@ -154,6 +160,74 @@ export async function sweep(reverseEgress = false): Promise<Delivery[]> {
       for (const body of bodies) for (const hz of clocks) for (const law of laws) rows.push(drive(fleet, c, body, hz, law, reverseEgress));
     } finally {
       fleet['wasmPhysics']?.free?.();
+    }
+  }
+  return rows;
+}
+
+// The TS fallback resolves four substeps and drives a steering rack. Keep
+// its correlated perturbations separate from the native comparison panel.
+const tsBackend = 'ts-delassus-se3-fallback';
+function backOut(c: Course, body: string, hz: number, law: TranslationLaw, lateralSign: number, headingSign: number) {
+  const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, room_width_m: side, room_depth_m: side,
+    static_aabbs: c.fixtures}, 'patrol', undefined, false);
+  if (body === 'diff-drive' && !fleet.robots.some(r => r.archetype_id === body)) {
+    const slot = fleet.robots.find(r => r.archetype_id === 'mobile-manipulator');
+    if (!slot) throw new Error('Missing replacement slot for diff-drive');
+    fleet.setRobotArchetype(slot.id, body);
+  }
+  const r = fleet.robots.find(r => r.archetype_id === body);
+  if (!r) throw new Error('Missing egress body ' + body);
+  for (const other of [...fleet.robots]) if (other !== r) fleet.removeRobot(other.id);
+  const goal = c.path[0]!;
+  const start: Vec3 = [...c.start];
+  if (lateralSign < 0) start[1] = 2 * goal[1] - start[1];
+  const rpy: Vec3 = [...c.rpy];
+  rpy[2] *= headingSign;
+  [r.roll_rad, r.pitch_rad, r.yaw_rad] = rpy;
+  r.pose = {t: start, q: quatFromRpy(...rpy)};
+  fleet.setTaskPath(r.id, c.path, 'egress', {yaw: c.yaw, toleranceM, reverseApproach: true, faceDockOnApproach: 'throughout'});
+  const s = ARCHETYPE_CATALOG[body]!;
+  const width = Math.max(.16, s.hull_half_wid_m, .52 * s.track_width_m, s.collision_radius_m);
+  const gap = hullClearance(c, Math.max(width, s.hull_half_len_m, .48 * s.wheelbase_m), width, .05);
+  const trace: PlanarSubstep[] = [], digest = createHash('sha256');
+  const distance = Math.hypot(start[0] - goal[0], start[1] - goal[1]);
+  let clearance = gap(start[0], start[1], r.yaw_rad), ticks = 0, reverse = 0, contacts = 0, slip = 0, force = 0;
+  let turn: PlanarSubstep | undefined;
+  while (ticks < hz * horizon && !fleet.isTaskDocked(r.id)) {
+    trace.length = 0;
+    const frame = fleet.step(1 / hz, idle, undefined, law, trace);
+    if (frame.engine_backend !== tsBackend || trace.length !== 4) throw new Error('Missing TS substeps');
+    const contact = frame.robots[0]!.mechanics.contact;
+    if (contact.step_peak_slip_ratio !== Math.max(...trace.map(t => t.slip)) ||
+        contact.bumper_force_n !== Math.max(...trace.map(t => t.forceN))) throw new Error('Incorrect frame peak');
+    for (const [index, t] of trace.entries()) {
+      if (t.index !== index || t.robotId !== r.id || ![t.x, t.y, t.yaw, t.vxBody, t.requestedYawRate, t.yawRate,
+        t.steering, t.contacts, t.forceN, t.slip].every(Number.isFinite)) throw new Error('Invalid TS sample');
+      reverse += Math.max(0, -t.vxBody) / (4 * hz);
+      contacts += t.contacts;
+      force = Math.max(force, t.forceN);
+      slip = Math.max(slip, t.slip);
+      clearance = Math.min(clearance, gap(t.x, t.y, t.yaw));
+      if (!turn || Math.abs(t.requestedYawRate) > Math.abs(turn.requestedYawRate)) turn = t;
+    }
+    digest.update(JSON.stringify(trace));
+    ticks++;
+  }
+  const delta = r.yaw_rad - c.yaw;
+  return {backend: tsBackend, body, scene: c.scene, seed: c.seed, hz, law, lateralSign, headingSign, ticks,
+    settled_s: fleet.isTaskDocked(r.id) ? ticks / hz : null, distance_m: distance, reverse_m: reverse,
+    error_m: Math.hypot(r.pose.t[0] - goal[0], r.pose.t[1] - goal[1]), yaw_error_rad: Math.atan2(Math.sin(delta), Math.cos(delta)),
+    speed_mps: Math.hypot(...r.linear_vel_mps), yaw_rate_rps: r.angular_vel_rps[2], min_clearance_m: clearance,
+    peak_slip: slip, peak_bumper_n: force, contacts, peak_turn: turn, trace_sha256: digest.digest('hex')};
+}
+
+export function fallbackEgress() {
+  const rows = [];
+  for (const c of manifest.filter(c => c.route === 'egress')) {
+    for (const hz of clocks) for (const law of laws) {
+      for (const y of [1, -1]) for (const a of [1, -1]) rows.push(backOut(c, 'ackermann', hz, law, y, a));
+      for (const body of ['diff-drive', 'mobile-manipulator']) rows.push(backOut(c, body, hz, law, 1, 1));
     }
   }
   return rows;
@@ -234,10 +308,17 @@ if (import.meta.main) {
   const changes = git('status', '--porcelain', '--', 'docking_transfer.ts', '../../web/src/kitchen',
     '../../web/src/figures', '../../web/static/kitchen/pkg');
   const reverseEgress = process.argv.includes('--reverse-egress');
-  const rows = await sweep(reverseEgress);
-  const groups = summarize(rows);
-  console.log(JSON.stringify({kind: 'setup', revision, changes, backend, side, horizon, clocks, toleranceM, manifest, reverseEgress,
-    clearance: 'minimum sampled hull gap (m)', energy: 'positive actuator work including failed attempts (J)'}));
-  for (const row of rows) console.log(JSON.stringify({kind: 'delivery', ...row}));
-  for (const group of groups) console.log(JSON.stringify({kind: 'comparison', ...group}));
+  if (process.argv.includes('--ts-egress')) {
+    if (reverseEgress) throw new Error('Run the two backends separately');
+    console.log(JSON.stringify({kind: 'setup', revision, changes, backend: tsBackend, side, horizon, clocks, toleranceM,
+      manifest: manifest.filter(c => c.route === 'egress')}));
+    for (const row of fallbackEgress()) console.log(JSON.stringify({kind: 'egress', ...row}));
+  } else {
+    const rows = await sweep(reverseEgress);
+    const groups = summarize(rows);
+    console.log(JSON.stringify({kind: 'setup', revision, changes, backend, side, horizon, clocks, toleranceM, manifest, reverseEgress,
+      clearance: 'minimum sampled hull gap (m)', energy: 'positive actuator work including failed attempts (J)'}));
+    for (const row of rows) console.log(JSON.stringify({kind: 'delivery', ...row}));
+    for (const group of groups) console.log(JSON.stringify({kind: 'comparison', ...group}));
+  }
 }

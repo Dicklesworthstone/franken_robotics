@@ -608,8 +608,14 @@ export function stepRobotMechanics(inp: MechanicsStepInput): MechanicsStepOutput
   // For Ackermann, relate steering angle to yaw curvature rate
   let nextSteer = inp.steer_rad;
   if (spec.motionClass === 'ackermann') {
-    const vRef = Math.abs(inp.vx_body_mps) > 0.12 ? inp.vx_body_mps : 0.35 * Math.sign(inp.cmd_vx_mps || 1);
-    const targetSteer = clamp(Math.atan2(inp.cmd_omega_rps * spec.wheelbase_m, Math.max(0.25, Math.abs(vRef))), -0.58, 0.58);
+    // At low speed pre-steer for the requested gear. With no drive request
+    // retain the coasting direction until the chassis comes to rest.
+    const vRef = Math.abs(inp.vx_body_mps) > 0.12
+      ? inp.vx_body_mps
+      : 0.35 * Math.sign(inp.cmd_vx_mps || inp.vx_body_mps || 1);
+    // Yaw rate is signed in the body frame. In reverse the same yaw
+    // requires opposite steering because omega = vx * tan(delta) / L.
+    const targetSteer = clamp(Math.atan2(Math.sign(vRef) * inp.cmd_omega_rps * spec.wheelbase_m, Math.max(0.25, Math.abs(vRef))), -0.58, 0.58);
     const maxRate = 2.2;
     nextSteer = inp.steer_rad + clamp(targetSteer - inp.steer_rad, -maxRate * dt_s, maxRate * dt_s);
     // Lateral cornering force arises from non-zero steering & forward speed: F_y = m v^2 tan(delta) / L

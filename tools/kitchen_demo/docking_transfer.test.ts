@@ -1,7 +1,7 @@
 import {expect, test} from 'bun:test';
 import {initKitchenWasm} from '../../web/src/kitchen/badas_edge';
 import {BUILTIN_COMMISSARY, CommissaryFleetController, quatFromRpy, type Vec3} from '../../web/src/kitchen/lie_fleet';
-import {manifest, summarize, sweep, type Delivery} from './docking_transfer';
+import {fallbackEgress, manifest, summarize, sweep, type Delivery} from './docking_transfer';
 
 // Constructed times isolate denominator and veto logic from the E2E run below.
 function paired(): Delivery[] {
@@ -108,6 +108,34 @@ test('native fleet exercises each transfer condition at both clocks and keeps al
     expect(backed.min_clearance_m).toBeGreaterThan(0);
   }
   expect(exits).toBe(72);
+}, 60_000);
+
+test('TS fallback settles every reverse approach with clearance and the requested heading', () => {
+  const rows = fallbackEgress();
+  const keys = rows.map(r => [r.body, r.scene, r.seed, r.hz, r.law, r.lateralSign, r.headingSign].join('/'));
+  expect(new Set(keys).size).toBe(216);
+  expect(rows).toHaveLength(216);
+  for (const body of ['ackermann', 'diff-drive', 'mobile-manipulator']) {
+    const trials = rows.filter(r => r.body === body);
+    expect(trials).toHaveLength(body === 'ackermann' ? 144 : 36);
+    expect(trials.filter(r => r.lateralSign === 1 && r.headingSign === 1)).toHaveLength(36);
+  }
+  for (const r of rows) {
+    expect(r.backend).toBe('ts-delassus-se3-fallback');
+    expect(r.settled_s).not.toBeNull();
+    expect(r.ticks).toBeGreaterThan(0);
+    expect(r.ticks).toBeLessThanOrEqual(30 * r.hz);
+    expect(r.reverse_m).toBeGreaterThan(r.distance_m - .10);
+    expect(r.error_m).toBeLessThanOrEqual(.05);
+    // Ackermann is exempt from the controller's own dock heading check.
+    expect(Math.abs(r.yaw_error_rad)).toBeLessThan(.035);
+    expect(r.speed_mps).toBeLessThan(.025);
+    expect(Math.abs(r.yaw_rate_rps)).toBeLessThan(.055);
+    expect(r.min_clearance_m).toBeGreaterThan(0);
+    expect(r.peak_slip).toBe(0);
+    expect(r.contacts).toBe(0);
+    expect(r.peak_bumper_n).toBe(0);
+  }
 }, 60_000);
 
 test('explicit reverse mirrors steering, backs to new rear goals and resets on a forward path', async () => {

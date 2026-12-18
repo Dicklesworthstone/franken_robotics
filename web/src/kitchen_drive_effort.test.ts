@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
 import { initKitchenWasm } from "./kitchen/badas_edge";
-import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
+import { ARCHETYPE_CATALOG, stepRobotMechanics } from "./kitchen/frankensim_physics";
 import { BUILTIN_COMMISSARY, CommissaryFleetController, quatFromRpy, type PlanarSubstep, type Vec3 } from "./kitchen/lie_fleet";
 
 const planarIdle = {
@@ -319,4 +319,83 @@ test("roster edits keep the stationary G1 suspension with its body and give a re
   expect(replacement.pose_blender_m.pitch).toBe(0);
   expect(replacement.pose_blender_m.roll).toBe(0);
   expect(replacement.pose_blender_m.z).toBe(0);
+});
+
+test("the steering rack holds straight or slews toward the signed stop in either gear", () => {
+  for (const direction of [-1, 1]) for (const yaw of [-1, 0, 1]) {
+    const dt = 1 / 120;
+    const step = (steer: number, speed: number, command = 0.25 * direction) => stepRobotMechanics({
+      spec: ARCHETYPE_CATALOG.ackermann!, dt_s: dt, yaw_rad: 0, vx_body_mps: speed, vy_body_mps: 0, omega_z_rps: 0,
+      pitch_rad: 0, pitch_rate_rps: 0, roll_rad: 0, roll_rate_rps: 0, steer_rad: steer,
+      cmd_vx_mps: command, cmd_vy_mps: 0, cmd_omega_rps: yaw,
+      contact_fx_world_n: 0, contact_fy_world_n: 0, mu_floor: 0.78,
+    });
+    const first = step(0, 0);
+    expect(first.next_steer_rad).toBeCloseTo(direction * yaw * 2.2 * dt, 12);
+    if (!yaw) expect(first.next_omega_z_rps).toBe(0);
+    // While coasting in the old direction use measured speed until it falls below the deadband.
+    expect(step(0, -direction * 0.25).next_steer_rad).toBeCloseTo(-first.next_steer_rad, 12);
+    expect(step(0, -direction * 0.120001).next_steer_rad).toBeCloseTo(-first.next_steer_rad, 12);
+    expect(step(0, -direction * 0.12).next_steer_rad).toBeCloseTo(first.next_steer_rad, 12);
+    expect(step(0, -direction * 0.12, 0).next_steer_rad).toBeCloseTo(-first.next_steer_rad, 12);
+    expect(step(0, -direction * 0.01, 0).next_steer_rad).toBeCloseTo(-first.next_steer_rad, 12);
+    expect(step(direction * yaw * 0.575, direction * 0.25).next_steer_rad).toBeCloseTo(direction * yaw * 0.58, 12);
+  }
+});
+
+test("Ackermann steering preserves the requested yaw sign when reversing", () => {
+  const dt = 1 / 120;
+  const spec = ARCHETYPE_CATALOG.ackermann!;
+  for (const sign of [-1, 1]) {
+    const state = {
+      spec, dt_s: dt, yaw_rad: 0, vx_body_mps: 0, vy_body_mps: 0, omega_z_rps: 0,
+      pitch_rad: 0, pitch_rate_rps: 0, roll_rad: 0, roll_rate_rps: 0, steer_rad: 0,
+      cmd_vx_mps: 0, cmd_vy_mps: 0, cmd_omega_rps: 0,
+      contact_fx_world_n: 0, contact_fy_world_n: 0, mu_floor: 0.78,
+    };
+    for (const direction of [-1, 1, -1]) {
+      state.cmd_vx_mps = 0.25 * direction;
+      state.cmd_omega_rps = 0.1 * sign;
+      for (let i = 0; i < 360; i++) {
+        const m = stepRobotMechanics(state);
+        assert(Math.abs(m.next_steer_rad - state.steer_rad) <= 2.2 * dt + 1e-12);
+        assert(Math.abs(m.next_steer_rad) <= 0.58);
+        state.vx_body_mps = m.next_vx_body_mps;
+        state.vy_body_mps = m.next_vy_body_mps;
+        state.omega_z_rps = m.next_omega_z_rps;
+        state.steer_rad = m.next_steer_rad;
+        state.pitch_rad = m.next_pitch_rad;
+        state.pitch_rate_rps = m.next_pitch_rate_rps;
+        state.roll_rad = m.next_roll_rad;
+        state.roll_rate_rps = m.next_roll_rate_rps;
+      }
+      expect(direction * state.vx_body_mps).toBeGreaterThan(0.12);
+      expect(sign * state.omega_z_rps).toBeGreaterThan(0);
+      expect(direction * sign * state.steer_rad).toBeGreaterThan(0);
+    }
+  }
+});
+
+test("the TypeScript fallback backs the Ackermann out of a bay from both heading errors", () => {
+  for (const sign of [-1, 1]) {
+    const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, "patrol", undefined, false);
+    const robot = fleet.robots.find(r => r.archetype_id === "ackermann")!;
+    for (const peer of [...fleet.robots]) if (peer !== robot) fleet.removeRobot(peer.id);
+    robot.yaw_rad = 0.05 * sign;
+    robot.pose = {t: [12, 10 + 0.03 * sign, 0], q: quatFromRpy(0, 0, robot.yaw_rad)};
+    const goal: Vec3 = [10, 10, 0];
+    fleet.setTaskPath(robot.id, [goal], "egress", {yaw: 0, toleranceM: 0.05,
+      reverseApproach: true, faceDockOnApproach: "throughout"});
+    let reverse = 0;
+    for (let i = 0; i < 900 && !fleet.isTaskDocked(robot.id); i++) {
+      const frame = fleet.step(1 / 30, planarIdle);
+      assert.equal(frame.engine_backend, "ts-delassus-se3-fallback");
+      assert.equal(frame.robots[0]!.mechanics.contact.bumper_force_n, 0);
+      reverse += Math.max(0, -robot.linear_vel_mps[0]) / 30;
+    }
+    expect(fleet.isTaskDocked(robot.id)).toBe(true);
+    expect(Math.abs(robot.yaw_rad)).toBeLessThan(0.035);
+    expect(reverse).toBeGreaterThan(1.9);
+    expect(Math.hypot(robot.pose.t[0] - goal[0], robot.pose.t[1] - goal[1])).toBeLessThanOrEqual(0.05);
+  }
 });

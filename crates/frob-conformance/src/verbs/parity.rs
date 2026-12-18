@@ -421,28 +421,23 @@ pub fn compare_surfaces(
                 ),
             });
         }
-        if let Some(mcp_snap) = mcp
-            && let Some(ref probe) = mcp_snap.unknown_tool_probe
-        {
-            match probe {
-                McpCallOutcome::JsonRpcError { code, message }
-                    if *code == -32602 && message.to_ascii_lowercase().contains("unknown tool") =>
-                {
-                    let _ = record_accepted_diff(
-                        "unknown-verb",
-                        &mut exemptions_used,
-                        &mut declared_used,
-                    );
-                }
-                other => {
-                    behaviour_diffs.push(BehaviourDiff {
-                        verb: "__unknown__".into(),
-                        check: "unknown-verb-mcp".into(),
-                        detail: format!(
-                            "expected JSON-RPC -32602 Unknown tool, observed {other:?}"
-                        ),
-                    });
-                }
+    }
+    if let Some(mcp_snap) = mcp
+        && let Some(ref probe) = mcp_snap.unknown_tool_probe
+    {
+        match probe {
+            McpCallOutcome::JsonRpcError { code, message }
+                if *code == -32602 && message.to_ascii_lowercase().contains("unknown tool") =>
+            {
+                let _ =
+                    record_accepted_diff("unknown-verb", &mut exemptions_used, &mut declared_used);
+            }
+            other => {
+                behaviour_diffs.push(BehaviourDiff {
+                    verb: "__unknown__".into(),
+                    check: "unknown-verb-mcp".into(),
+                    detail: format!("expected JSON-RPC -32602 Unknown tool, observed {other:?}"),
+                });
             }
         }
     }
@@ -933,20 +928,38 @@ pub fn run_live_parity(cfg: &LiveParityConfig) -> Result<ParityRecord, String> {
                 });
             }
             Some(existing) => {
-                existing.transports.push(tname);
-                // Verify second transport (e.g. HTTP vs stdio) serves identical tool set.
-                let first_names: BTreeSet<&str> =
-                    existing.tools.iter().map(|t| t.name.as_str()).collect();
-                let second_names: BTreeSet<&str> = tools.iter().map(|t| t.name.as_str()).collect();
-                if first_names
-                    .symmetric_difference(&second_names)
-                    .next()
-                    .is_some()
-                {
+                existing.transports.push(tname.clone());
+                // Verify second transport (e.g. HTTP vs stdio) serves identical tool descriptors
+                // and obeys the exact `-32602 Unknown tool` refusal contract.
+                let first_map: BTreeMap<&str, &McpToolInfo> = existing
+                    .tools
+                    .iter()
+                    .map(|t| (t.name.as_str(), t))
+                    .collect();
+                let second_map: BTreeMap<&str, &McpToolInfo> =
+                    tools.iter().map(|t| (t.name.as_str(), t)).collect();
+                if first_map != second_map {
+                    let first_names: BTreeSet<&str> = first_map.keys().copied().collect();
+                    let second_names: BTreeSet<&str> = second_map.keys().copied().collect();
                     return Err(format!(
-                        "MCP transports disagreed on tools/list: {:?} vs {:?}",
-                        first_names, second_names
+                        "MCP transport `{tname}` disagreed with `{}` on tools/list descriptors (names: {:?} vs {:?})",
+                        existing
+                            .transports
+                            .first()
+                            .map_or("primary", String::as_str),
+                        first_names,
+                        second_names
                     ));
+                }
+                match &unknown_probe {
+                    McpCallOutcome::JsonRpcError { code, message }
+                        if *code == -32602
+                            && message.to_ascii_lowercase().contains("unknown tool") => {}
+                    other => {
+                        return Err(format!(
+                            "MCP transport `{tname}` failed unknown-tool probe: expected JSON-RPC -32602 Unknown tool, observed {other:?}"
+                        ));
+                    }
                 }
             }
         }

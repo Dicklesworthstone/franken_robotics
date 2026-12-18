@@ -1227,3 +1227,58 @@ fn independent_reader_parses_committed_registry() {
     assert_eq!(doc.rows.len(), VERBS.len());
     assert!(doc.retired_names.contains("eval.audit"));
 }
+
+#[test]
+fn mcp_unknown_tool_probe_is_checked_even_without_cli_unknown_verb_probe() {
+    let rows = vec![synth_row("alpha.one", "alpha", VerbKind::Read, "M0")];
+    let doc = doc_from_rows(rows);
+    let reg = refusals_reg();
+    let raw = BTreeMap::new();
+    let (cli, mut mcp) = build_matching_cli_and_mcp(&doc, &reg, &raw);
+    assert!(cli.unknown_verb_probe.is_none());
+
+    // Wrong JSON-RPC error code on MCP unknown-tool probe must fail closed even when
+    // `cli.unknown_verb_probe` was not supplied (e.g. `--no-spot-checks` mode).
+    mcp.unknown_tool_probe = Some(McpCallOutcome::JsonRpcError {
+        code: -32601,
+        message: "Method not found".into(),
+    });
+    let rec = compare_surfaces(
+        &doc,
+        &reg,
+        &raw,
+        None,
+        "M0",
+        "in-process",
+        &cli,
+        Some(&mcp),
+        &[],
+    );
+    assert!(!rec.is_clean());
+    assert!(
+        rec.behaviour_diffs
+            .iter()
+            .any(|d| d.check == "unknown-verb-mcp"),
+        "expected unknown-verb-mcp behaviour diff, got {:?}",
+        rec.behaviour_diffs
+    );
+
+    // Correct `-32602 Unknown tool` probe passes and records the `unknown-verb` exemption.
+    mcp.unknown_tool_probe = Some(McpCallOutcome::JsonRpcError {
+        code: -32602,
+        message: "Unknown tool: __frob_nonexistent_verb_probe__".into(),
+    });
+    let ok_rec = compare_surfaces(
+        &doc,
+        &reg,
+        &raw,
+        None,
+        "M0",
+        "in-process",
+        &cli,
+        Some(&mcp),
+        &[],
+    );
+    assert!(ok_rec.is_clean());
+    assert!(ok_rec.exemptions_used.iter().any(|e| e == "unknown-verb"));
+}

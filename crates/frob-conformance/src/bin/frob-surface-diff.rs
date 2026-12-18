@@ -210,9 +210,7 @@ fn run_parity_cmd(args: &[String]) -> ExitCode {
         );
         return ExitCode::from(2);
     };
-    let frob_mcp_bin = if opts.no_mcp {
-        None
-    } else if opts.mcp_url.is_some() && opts.frob_mcp.is_none() {
+    let frob_mcp_bin = if opts.no_mcp || (opts.mcp_url.is_some() && opts.frob_mcp.is_none()) {
         None
     } else {
         resolve_sibling_bin(&opts.repo_root, opts.frob_mcp, "frob-mcp")

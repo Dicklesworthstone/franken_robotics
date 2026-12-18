@@ -1,0 +1,22 @@
+[package]
+name = "frob-design"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Canonical .fbot DSL parser, dimensional unit checker, and algebraic bidirectional typed-edit lenses (RCB-07A, §14)."
+
+[package.metadata.frob]
+layer = 2
+rank = 2
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

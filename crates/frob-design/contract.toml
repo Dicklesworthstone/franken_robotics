@@ -1,0 +1,26 @@
+# Machine-readable crate contract for frob-design (RCB-07A, N34-08).
+
+[crate]
+name = "frob-design"
+layer = 2
+rank = 2
+plane = "compute"
+determinism = "D0"
+evidence = "Tested"
+gates = []
+refusals = []
+
+[budgets]
+wall_ms = 50
+memory_mib = 64
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]
+
+[api.float_ok]
+"parser::SiUnit::to_si_scale" = "Dimensionless SI prefix conversion factor (e.g., 1e-3 for mm->m) applied during .fbot parsing (RCB-07A)."
+"parser::ParsedUnitQuantity" = "Raw parsed scalar magnitude paired with explicit SI unit enum before conversion into frob_core::qty (RCB-07A)."
+"lens::FieldValue" = "Typed editable scalar paired with explicit Dimension tag for algebraic GetPut/PutGet lens edits (RCB-07A)."

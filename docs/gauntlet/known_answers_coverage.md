@@ -22,6 +22,7 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §25 Augur: mission queries and inverse design | 4 | bd042-ka-624 to bd042-ka-658 | 0 | 0 |
 | §32 Tether: CLI, daemon, MCP, dashboard, viewer | 12 | KA-755 to KA-766 | 7 | 0 |
 | §33 Suite consumption | 14 | KA-767 to KA-780 | 0 | 0 |
+| §35 Numerics and determinism | 21 | KA-785 to KA-805 | 9 | 0 |
 | §38 | 14 | KA-836 to KA-849 | 0 | 0 |
 | §40 | 26 | KA-850 to KA-881 | 0 | 0 |
 | §41 | 10 | KA-882 to KA-891 | 0 | 0 |
@@ -30,11 +31,11 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §45 | 8 | KA-900 to KA-907 | 0 | 0 |
 | §46 | 7 | KA-908 to KA-914 | 0 | 0 |
 | §47 | 7 | KA-915 to KA-921 | 0 | 0 |
-| **Total** | **476** | KA-001 to KA-ARENA-E2 | **35** | **20** |
+| **Total** | **497** | KA-001 to KA-ARENA-E2 | **44** | **20** |
 
-By tier: G0 156 rows, G1 277, G2 6, G3 16, G4 9, G5 12 (sum 476).
+By tier: G0 162 rows, G1 284, G2 6, G3 17, G4 9, G5 19 (sum 497).
 
-By eligibility: eligible 71, obligation: tolerance 20, obligation: control 383, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 71, obligation: tolerance 20, obligation: control 404, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
 
 Shared-fixture `same_as` links: total 8 (printed 1, registry-only 7).
 

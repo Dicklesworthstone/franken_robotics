@@ -6634,6 +6634,384 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-785"
+section = "§35.5, §35.14"
+owner = "GATE-SPARK-15"
+fixture = "num-batch-composition"
+same_as = ""
+case = "One world run alone, in 100 random co-tenancies, under slot permutation, at two bucket capacities and on one and two shards"
+truth = { kind = "table", value = { bucket_capacities = 2, co_tenancies = 100, episodes_per_workload = 1000, invariant = "INV-NUM-03", per_world_digest_equal = true, shard_counts = [1, 2], summary = "Identical per-world digests: given a policy (weights and normalizers), a world's trajectory is a function of its address, design, scene and task alone (INV-NUM-03)", workloads = ["Q", "H"] } }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "A kernel with a batch-wide floating reduction feeding state", nc = [] }
+derivation = "docs/derivations/num-batch-composition.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-786"
+section = "§35.5, §35.14"
+owner = "GATE-SPARK-15"
+fixture = "num-padding-neg-zero"
+same_as = ""
+case = "Sum of the one active element −0.0 at two capacities"
+truth = { kind = "table", value = { active_element = "-0.0", capacities = 2, control_pad_value = "+0.0", control_sum_bits = "0x00000000", invariant = "INV-NUM-02", pad_value = "-0.0", sum_bits = "0x80000000", summary = "−0.0 both times, bit for bit (pattern 0x80000000): padding trails the active lanes and holds −0.0 for sums (INV-NUM-02)" } }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Padding with +0.0: (−0.0) + (+0.0) = +0.0 (pattern 0x00000000); the values compare equal and the bits differ", nc = [] }
+derivation = "docs/derivations/num-padding-neg-zero.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-787"
+section = "§35.5, §35.14"
+owner = "GATE-SPARK-15"
+fixture = "num-frozen-normalizer"
+same_as = ""
+case = "Two worlds observing 1 and 3"
+truth = { kind = "table", value = { actions_equal_isolated = true, control_batch_mean = 2, control_isolated_first_world = 0, control_shifted_outputs = [-1, 1], normalizer_frozen_in_segment = true, observations = [1, 3], summary = "Each world's actions equal those of its isolated run: observation normalizers are frozen within a collection segment and are constants of the policy in evaluation" } }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "A normalizer updated inside the segment: the batch mean 2 gives −1 and +1; the first world alone sees 0", nc = [] }
+derivation = "docs/derivations/num-frozen-normalizer.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-788"
+section = "§35.4, §35.14"
+owner = "GATE-SPARK-16"
+fixture = "num-boundary-discordance"
+same_as = ""
+case = "Success predicate x ≥ 1 m; one placement ends at 1.0000001 m, the other at 0.9999999 m"
+truth = { kind = "table", value = { flag = "boundary-sensitive", placement_a_m = "1.0000001", placement_b_m = "0.9999999", predicate = "x >= 1 m", reported_discordant = true, state_error_m = "2e-7", summary = "State error 2·10⁻⁷ m, inside any envelope; the verdicts differ; the pair is reported as discordant and `boundary-sensitive` on both placements", verdicts_differ = true } }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "A check that compares states only", nc = [] }
+derivation = "docs/derivations/num-boundary-discordance.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-789"
+section = "§35.4"
+owner = "GATE-SPARK-16"
+fixture = "num-decision-equivalence-bound"
+same_as = ""
+case = "Decision-equivalence bound"
+truth = { kind = "table", value = { confidence = "0.95", control_bias_fraction = "1/50", control_bound_pct = "2.40%", control_k = 82, control_n = 4096, k0_n298_bound_pct = "1.0002%", k0_n299_bound_pct = "0.9969%", max_discordant_rate_bound_pct = "1%", max_net_one_sided_bound_pct = "0.5%", min_admissible_n = 299, n4096_k30_bound_pct = "0.9921%", n4096_k31_bound_pct = "1.0201%", n4096_max_admitted_discordant = 30, n4096_rejected_discordant = 31, open_question = "OPEN-NUM-2", stated_round_n = 300, summary = "The one-sided 95% exact binomial (Clopper–Pearson) upper bound on the discordant rate must be at most 1%: min admissible n = 299 (stated round figure 300; 1.0002% at 298, 0.9969% at 299); at n = 4,096 the bound is 0.9921% for 30 and 1.0201% for 31 (at most 30 admitted); net one-sided rate bound at most 0.5%" } }
+tolerance = { kind = "gate", id = "GATE-SPARK-16" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A planted bias of one decision in fifty: 82 of 4,096 one-sided, bound 2.40%, must fail", nc = [] }
+derivation = "docs/derivations/num-decision-equivalence-bound.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-790"
+section = "§35.8, §35.14"
+owner = "GATE-SPARK-05"
+fixture = "num-anchored-offset"
+same_as = ""
+case = "Offset −2⁻²⁵ m in a cell"
+truth = { kind = "table", value = { centred_range_m = "[-4, 4)", control_range_m = "[0, 8)", control_result = "8.0", control_result_bits = "0x41000000", control_spacing_below_8 = "2^-21", offset_m = "-2^-25", offset_unchanged = true, summary = "The centred convention (offset in [−4, 4) m) leaves the offset unchanged; it never adds the cell side to a small number, and every shift it does make is exact" } }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "The uncentred [0, 8) shift returns 8.0 (pattern 0x41000000): 8 − 2⁻²⁵ is not an f32, the spacing just below 8 being 2⁻²¹", nc = [] }
+derivation = "docs/derivations/num-anchored-offset.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-791"
+section = "§35.8, §35.13"
+owner = "PO-NUM-01"
+fixture = "num-reanchoring-sterbenz"
+same_as = ""
+case = "Re-anchoring (PO-NUM-01)"
+truth = { kind = "table", value = { binades = ["[4, 8)", "[8, 16)"], domain = "4 <= abs(x) <= 16", exhaustive_count = 33554432, exhaustive_count_expr = "2^25", proof_obligation = "PO-NUM-01", shift_m = "8.0", signs = 2, sterbenz_exact = true, summary = "For 4 ≤ abs(x) ≤ 16 subtracting or adding 8.0 is exact, by Sterbenz's lemma (exhaustive over the 2²⁵ values of the two binades [4, 8) and [8, 16) and two signs, on each backend)" } }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "The uncentred [0, 8) shift of KA-790 applied by the re-anchoring under test (GATE-SPARK-05; set: N35-KA)", nc = [] }
+derivation = "docs/derivations/num-reanchoring-sterbenz.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-792"
+section = "§35.8"
+owner = "GATE-SPARK-05"
+fixture = "num-anchored-resolution"
+same_as = ""
+case = "Resolution of anchored positions"
+truth = { kind = "table", value = { at_100m_m = "2^-17", at_100m_um = "7.63", at_1km_m = "2^-14", at_1km_um = "61.0", centred_worst_m = "2^-22", centred_worst_um = "0.238", spacing_formula = "2^(e-23) in [2^e, 2^(e+1))", summary = "Single-precision spacing is 2^(e−23) in [2^e, 2^(e+1)): 2⁻¹⁷ m = 7.63 µm at 100 m, 2⁻¹⁴ m = 61.0 µm at 1 km; centred [−4, 4) m resolves at worst 2⁻²² m = 0.238 µm; uncentred [0, 8) m 2⁻²¹ m = 0.477 µm", uncentred_worst_m = "2^-21", uncentred_worst_um = "0.477" } }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/num-anchored-resolution.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-793"
+section = "§35.9, §35.14"
+owner = "GATE-SPARK-15"
+fixture = "num-addressed-streams"
+same_as = ""
+case = "Sequential draws with one extra leg"
+truth = { kind = "table", value = { control_design_a_draw = "r0", control_design_b_draw = "r1", entity_key = "disturbance_name_hash", same_push_across_designs = true, stream = "disturbance-process", summary = "Addressed streams give both designs the same push: the push is the draw at (address, physical-time tick, stream disturbance-process with the disturbance's name hash as entity; N35-23, N35-24) for both" } }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "A sequential stream r₀, r₁, r₂: design A draws its push as r₀; design B, with one more per-leg draw first, draws it as r₁", nc = [] }
+derivation = "docs/derivations/num-addressed-streams.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-794"
+section = "§35.9, §35.13"
+owner = "PO-NUM-03"
+fixture = "num-integer-uniform"
+same_as = ""
+case = "Integer-to-uniform conversion (PO-NUM-03)"
+truth = { kind = "table", value = { control_input_hex = "0xFFFFFFFF", control_result = "1.0", control_result_bits = "0x3F800000", exhaustive_count = 16777216, exhaustive_count_expr = "2^24", formula = "(x >> 8) * 2^-24", max_bits = "0x3F7FFFFF", max_exact = "(2^24 - 1) * 2^-24", max_value = "0.99999994", proof_obligation = "PO-NUM-03", range = "[0, 1)", summary = "u = (x ≫ 8)·2⁻²⁴ is exact and lies in [0, 1); the largest value is (2²⁴ − 1)·2⁻²⁴ = 0.99999994 (pattern 0x3F7FFFFF)" } }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "none stated; N35-22 adds one: converting the full 32-bit word, x as f32 · 2⁻³², returns 1.0 for x = 0xFFFFFFFF", nc = [] }
+derivation = "docs/derivations/num-integer-uniform.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-795"
+section = "§35.9, §35.13"
+owner = "GATE-SPARK-15"
+fixture = "num-draw-invariance"
+same_as = ""
+case = "Draw tables across slots, buckets, shards and backends"
+truth = { kind = "table", value = { adding_stream_preserves_others = true, invariant = "INV-NUM-04", key_tuple = ["address", "step", "stream"], summary = "A random draw is a function of (address, step, stream) alone (INV-NUM-04); adding a stream changes no draw of any other stream" } }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "none stated; N35-16 adds two: draws keyed by slot; a renumbered stream registry", nc = [] }
+derivation = "docs/derivations/num-draw-invariance.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-796"
+section = "§35.10, §35.14"
+owner = "GATE-SPARK-18"
+fixture = "num-cholesky-power2-scale"
+same_as = ""
+case = "Computed Cholesky factor of D·H·D against D times the computed factor of H, D a diagonal of powers of two (PO-NUM-02)"
+truth = { kind = "table", value = { bit_identical = true, control_scale_factor = 10, matrices_per_backend = 10000, proof_obligation = "PO-NUM-02", scale_kind = "diagonal-powers-of-two", summary = "Bit-identical, absent overflow and underflow, on 10⁴ matrices per backend (PO-NUM-02, GATE-SPARK-18)" } }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "A scaling by 10 instead of a power of two", nc = [] }
+derivation = "docs/derivations/num-cholesky-power2-scale.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-797"
+section = "§35.10"
+owner = "GATE-TRAC-10"
+fixture = "num-kscale-diagonal"
+same_as = ""
+case = "Exact diagonal scaling by `K-scale`"
+truth = { kind = "table", value = { example_d = 8192, example_d_exp = 13, example_e = -27, example_h_ii = "1e-8", example_scaled_diagonal = "0.671", example_scaled_diagonal_exact = "0.67108864", formula = "D_ii = 2^(-ceil(e_i/2))", no_rounding = true, scaled_diagonal_range = "[0.5, 2)", summary = "D_ii = 2^(−⌈e_i/2⌉) with e_i the binary exponent of H_ii; scaled diagonal lies in [½, 2); no rounding. Example: H_ii = 10⁻⁸ has e = −27, D = 2¹³ = 8,192, scaled diagonal 0.671" } }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/num-kscale-diagonal.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-798"
+section = "§35.10, §35.14"
+owner = "GATE-TRAC-10"
+fixture = "num-scaled-residual"
+same_as = ""
+case = "H = diag(1, 10⁻⁸) with residual (0, 10⁻⁷)"
+truth = { kind = "table", value = { control_unscaled_norm = "1e-7", control_unscaled_passes = true, h_diag = ["1", "1e-8"], illustration_d_diag = ["1", "1e4"], illustration_scaled_residual = ["0", "1e-3"], power2_d_diag = ["1", "8192"], power2_scaled_residual = ["0", "8.192e-4"], residual = ["0", "1e-7"], scaled_test_fails = true, second_unknown_error = 10, summary = "Error in second unknown is 10⁻⁷/10⁻⁸ = 10. Scaled residual is (0, 8.192·10⁻⁴) under power-of-two rule (illustration D = diag(1, 10⁴) gives (0, 10⁻³)); tolerance test at 10⁻⁶ fails", tolerance_threshold = "1e-6" } }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The unscaled absolute test at 10⁻⁶ passes (‖r‖ = 10⁻⁷)", nc = [] }
+derivation = "docs/derivations/num-scaled-residual.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-799"
+section = "§35.10, §35.15"
+owner = "GATE-SPARK-18"
+fixture = "num-conditioning-kappa-hat"
+same_as = ""
+case = "Conditioning figure κ̂ = (max L̂_ii / min L̂_ii)²"
+truth = { kind = "table", value = { contact_states_per_robot = 10000, formula = "(max L_hat_ii / min L_hat_ii)^2", kappa_hat_le_kappa2_f64 = true, newton_rel_err_bound = "10 * kappa_2 * u", open_question = "OPEN-NUM-4", stiff_profile_rel_err_bound = "1e-3", summary = "A lower bound on κ₂ of the scaled matrix: κ̂ never exceeds the κ₂ computed in f64; relative error of the f32 Newton step against f64 is at most 10·κ₂·u on 10⁴ contact states per reference robot and at most 10⁻³ on near-rigid states under stiff profile (GATE-SPARK-18)" } }
+tolerance = { kind = "gate", id = "GATE-SPARK-18" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/num-conditioning-kappa-hat.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-800"
+section = "§35.7, §35.14"
+owner = ""
+fixture = "num-histogram-bin14"
+same_as = ""
+case = "The set {0, 3, 5, 9} histogrammed in two orders"
+truth = { kind = "table", value = { bin_0 = 0, bin_3 = 4112, bin_5 = 4136, bin_9 = 4164, bin_index_formula = "f32_bits >> 18", control_order_a = "8/3 (weight 3); 9 (weight 1)", control_order_b = "1.5 (weight 2); 7 (weight 2)", exact_max_bin_width_pct = "3.125%", input_set = [0, 3, 5, 9], merging_is_addition = true, printed_max_bin_width_pct = "3.2%", summary = "Identical histograms: bin index = pattern ≫ 18 (0 → 0, 3 → 4,112, 5 → 4,136, 9 → 4,164); bin width at most 2⁻⁵ = 3.125% (at most 3.2%); counts are integers; merging is addition" } }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "A closest-pair two-centroid sketch: order 0, 3, 5, 9 ends as (8/3 with weight 3; 9 with weight 1), order 0, 9, 5, 3 as (1.5 with weight 2; 7 with weight 2)", nc = [] }
+derivation = "docs/derivations/num-histogram-bin14.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-801"
+section = "§35.2, §35.14"
+owner = "GATE-SPARK-17"
+fixture = "num-fast-training-replay"
+same_as = ""
+case = "A policy trained under `fast-training` evaluated twice under `device-replay`"
+truth = { kind = "table", value = { control_refusal = "FROB-REF-861", eval_digests_identical = true, eval_profile = "device-replay", summary = "Identical digests when a policy trained under fast-training is evaluated twice under device-replay (GATE-SPARK-17)", train_profile = "fast-training" } }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "Citing its training return is refused (`FROB-REF-861`)", nc = [], removed_check = "fast-training evidence citation refusal (FROB-REF-861)" }
+derivation = "docs/derivations/num-fast-training-replay.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-802"
+section = "§35.3, §35.15"
+owner = "GATE-SPARK-17"
+fixture = "num-licence-refusals"
+same_as = ""
+case = "Licence refusals on planted cases"
+truth = { kind = "table", value = { attribution_below_d2_refusal = "FROB-REF-562", cited_training_return_refusal = "FROB-REF-861", cross_family_paired_without_d1_refusal = "FROB-REF-561", d4_paired_arm_refusal = "FROB-REF-561", summary = "Class D4 arm in paired comparison and cross-family pair demanded as paired without D1 refused (FROB-REF-561); attribution below D2 refused (FROB-REF-562); cited training return refused (FROB-REF-861)" } }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["daemon"]
+control = { text = "none stated; BD-269 adds the acceptance controls (the same requests at an admissible class succeed)", nc = [] }
+derivation = "docs/derivations/num-licence-refusals.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-803"
+section = "§35.3"
+owner = ""
+fixture = "num-pairing-arithmetic"
+same_as = ""
+case = "Pairing arithmetic (illustrative values)"
+truth = { kind = "table", value = { episode_multiplier = 10, ln_2_pow_24_exact = "16.635532", ln_2_pow_24_printed = "16.64", rho_high = "0.95", rho_low = "0.50", summary = "Variance of a paired difference scales with 1 − ρ: falling from 0.95 to 0.50 needs (1 − 0.50)/(1 − 0.95) = 10 times the episodes; a 1-ulp difference reaches order one after about ln(2²⁴)/λ = 16.64/λ seconds", variance_scaling = "1 - rho" } }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated", nc = [] }
+derivation = "docs/derivations/num-pairing-arithmetic.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-804"
+section = "§35.1, §35.13"
+owner = "INV-NUM-06"
+fixture = "num-detclass-lattice"
+same_as = ""
+case = "Class of a combined result"
+truth = { kind = "table", value = { classes_ordered_strongest_to_weakest = ["D0", "D1", "D2", "D3", "D4"], combine_rule = "weakest-input-wins", invariant = "INV-NUM-06", summary = "The weakest class among the kernels, placements, profile and inputs that produced it (INV-NUM-06); no conversion upward compiles", upward_conversion_compiles = false } }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "none stated; N35-01 adds one: a planted From<D3> for D2 must fail the build check", nc = [] }
+derivation = "docs/derivations/num-detclass-lattice.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-805"
+section = "§35.6"
+owner = ""
+fixture = "num-dialect-lint"
+same_as = ""
+case = "Lint over dialect sources and the Rust of `frob-kernels`"
+truth = { kind = "table", value = { allowed_ops = ["sqrt"], banned_ops = ["mul_add", "sin", "cos", "exp", "ln", "powf"], refusal_code = "FROB-REF-251", summary = "`mul_add`, `sin`, `cos`, `exp`, `ln`, `powf` and their kin are rejected at build time (`FROB-REF-251`); `sqrt` is correctly rounded and allowed" } }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "none stated; N35-18 adds the corpus of one file per banned construct, each of which must be rejected", nc = [] }
+derivation = "docs/derivations/num-dialect-lint.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
 id = "KA-836"
 section = "§38.17"
 owner = "GATE-FID-09"

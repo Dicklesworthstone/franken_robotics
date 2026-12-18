@@ -910,3 +910,12 @@ rows = [
 ]
 bead = "N24-KA"
 note = "Eight late Arena known-answer rows (§24.19 to §24.23: wrench slice, task audit, item bank, exposure domains) await their N38a-40 allocation; the 11 plan-time none-stated Arena controls remain owed to N38b-33."
+
+[[change]]
+date = "2026-12-18"
+kind = "obligation-closed"
+chapter = "Numerics"
+column = "control"
+rows = ["KA-791"]
+bead = "N35-KA"
+note = "Set concrete negative control on Numerics KA-791 (uncentred [0, 8) shift of KA-790 applied by re-anchoring under test, GATE-SPARK-05); the remaining nine none-stated Numerics rows stay obligation: control until owner/N38b-34 records land."

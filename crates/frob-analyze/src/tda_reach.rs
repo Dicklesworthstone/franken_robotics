@@ -96,7 +96,16 @@ pub fn compute_rips_h0_h1(points: &[[f64; 2]], radius: f64) -> BettiSummary {
             beta_1: 0,
         };
     }
-    let r2 = radius.max(0.0) * radius.max(0.0);
+    if !radius.is_finite() || radius < 0.0 {
+        return BettiSummary {
+            vertices: n,
+            edges: 0,
+            triangles: 0,
+            beta_0: n,
+            beta_1: 0,
+        };
+    }
+    let r2 = radius * radius;
     let mut adj = vec![vec![None::<usize>; n]; n];
     let mut edges: Vec<(usize, usize)> = Vec::new();
     let mut uf = UnionFind::new(n);

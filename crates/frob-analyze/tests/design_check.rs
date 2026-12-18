@@ -80,4 +80,13 @@ fn eight_stage_design_check_cegis_and_tda_h0_h1_pass_under_budget() {
     assert_eq!(ex_nan_e.class, FailureClass::EnergyConservationViolation);
     let ex_nan_th = explain_run_telemetry(&energy_ok, 1e-6, true, true, f64::NAN);
     assert_eq!(ex_nan_th.class, FailureClass::ThermalDerateLimit);
+
+    // Non-finite or negative filtration radius must not silently clamp to 0 and connect points.
+    let dup_pts = [[0.0, 0.0], [0.0, 0.0], [1.0, 0.0]];
+    let nan_rips = compute_rips_h0_h1(&dup_pts, f64::NAN);
+    assert_eq!(nan_rips.edges, 0);
+    assert_eq!(nan_rips.beta_0, 3);
+    let neg_rips = compute_rips_h0_h1(&dup_pts, -0.5);
+    assert_eq!(neg_rips.edges, 0);
+    assert_eq!(neg_rips.beta_0, 3);
 }

@@ -49,15 +49,14 @@ fn d2_quadruped_reynolds_matches_dense_to_1e12_and_bypasses_asymmetry() {
             < 1e-12
     );
 
-    let b: Vec<f64> = (0..n).map(|i| 1.0 + 0.37 * (i as f64) - 0.05 * ((i * i) as f64)).collect();
+    let b: Vec<f64> = (0..n)
+        .map(|i| 1.0 + 0.37 * (i as f64) - 0.05 * ((i * i) as f64))
+        .collect();
     let x_dense = solve_dense(&m, &b).expect("dense solve");
     let iso = solve_isotypic_or_bypass(&m, &b, &action, DEFAULT_SYMMETRY_TOL).expect("iso solve");
     assert!(matches!(
         iso.mode,
-        ReynoldsMode::IsotypicReduced {
-            block_count: 4,
-            ..
-        }
+        ReynoldsMode::IsotypicReduced { block_count: 4, .. }
     ));
     assert_eq!(iso.block_dims, vec![3, 3, 3, 3]);
     let max_err = x_dense

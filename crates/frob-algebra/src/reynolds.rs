@@ -86,7 +86,11 @@ pub fn reynolds_projectors(action: &GroupAction) -> Result<Vec<IsotypicProjector
     let order = action.group.order()?;
     let inv_g = 1.0 / (order as f64);
     let chars = action.group.one_dim_characters()?;
-    let mats: Vec<DenseMatrix> = action.ops.iter().map(super::group::SignedPermOp::to_matrix).collect();
+    let mats: Vec<DenseMatrix> = action
+        .ops
+        .iter()
+        .map(super::group::SignedPermOp::to_matrix)
+        .collect();
 
     let mut out = Vec::new();
     let mut sum_p = DenseMatrix::zeros(action.dim, action.dim);

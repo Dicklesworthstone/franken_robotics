@@ -2,6 +2,8 @@
 
 use crate::dense::{AlgebraError, DenseMatrix};
 
+pub mod context;
+
 /// Supported finite robotics symmetry groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FiniteGroup {

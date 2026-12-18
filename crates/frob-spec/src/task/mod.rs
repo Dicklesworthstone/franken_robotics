@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use frob_core::canon::{Canonical, Error as CanonError, Value as CanonValue, to_bytes};
+use frob_core::canon::{CanonError, Canonical, Value as CanonValue, to_canonical};
 use frob_core::id::hash_blob;
 use frob_core::registry::toml::{self, Table};
 
@@ -115,7 +115,8 @@ fn req_u64(tbl: &Table, key: &'static str) -> Result<u64, TaskParseError> {
 impl TaskSpec {
     /// Parse and validate an `.ftask` TOML document deterministically (`D0`).
     pub fn parse_toml(input: &str) -> Result<Self, TaskParseError> {
-        let root = toml::parse(input.as_bytes()).map_err(|e| TaskParseError::Toml(e.to_string()))?;
+        let root =
+            toml::parse(input.as_bytes()).map_err(|e| TaskParseError::Toml(e.to_string()))?;
         let schema = req_str(&root, "schema")?;
         if schema != FTASK_SCHEMA {
             return Err(TaskParseError::WrongSchema { observed: schema });
@@ -143,7 +144,7 @@ impl TaskSpec {
 
         let mut requirements = Vec::with_capacity(req_arr.len());
         for entry in req_arr {
-            let tbl = entry.as_table().ok_or(TaskParseError::InvalidField {
+            let tbl = entry.value.as_table().ok_or(TaskParseError::InvalidField {
                 field: "requirement",
                 detail: "element must be a table".to_owned(),
             })?;
@@ -181,7 +182,7 @@ impl TaskSpec {
 
     /// Encode canonical JSON bytes and derive the content-addressed [`TaskId`].
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, CanonError> {
-        to_bytes(self)
+        to_canonical(self).map(|cb| cb.as_bytes().to_vec())
     }
 
     /// Derive the deterministic content-addressed [`TaskId`] (`t:<64 hex>`).
@@ -192,14 +193,23 @@ impl TaskSpec {
 }
 
 impl Canonical for TaskSpec {
-    fn encode(&self, v: CanonValue<'_>) -> Result<(), CanonError> {
+    fn write(&self, v: CanonValue<'_>) -> Result<(), CanonError> {
         v.object(|o| {
             o.str("schema", &self.schema)?;
             o.str("name", &self.name)?;
             o.str("robot_family", &self.robot_family)?;
-            o.int53("clock_num_hz", i64::try_from(self.clock_num_clamped()).unwrap_or(0))?;
-            o.int53("clock_den_hz", i64::try_from(self.clock_den_clamped()).unwrap_or(1))?;
-            o.int53("horizon_ticks", i64::try_from(self.horizon_ticks).unwrap_or(0))?;
+            o.int53(
+                "clock_num_hz",
+                i64::try_from(self.clock_num_clamped()).unwrap_or(0),
+            )?;
+            o.int53(
+                "clock_den_hz",
+                i64::try_from(self.clock_den_clamped()).unwrap_or(1),
+            )?;
+            o.int53(
+                "horizon_ticks",
+                i64::try_from(self.horizon_ticks).unwrap_or(0),
+            )?;
             o.array("requirements", |a| {
                 for req in &self.requirements {
                     a.push_object(|ro| {

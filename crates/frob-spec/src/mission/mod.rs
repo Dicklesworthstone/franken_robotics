@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use frob_core::canon::{Canonical, Error as CanonError, Value as CanonValue, to_bytes};
+use frob_core::canon::{CanonError, Canonical, Value as CanonValue, to_canonical};
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::registry::toml::{self, Table};
 
@@ -114,12 +114,11 @@ impl MissionSpec {
                 field: "max_wall_ms",
                 detail: "expected integer".to_owned(),
             })?;
-        let max_wall_ms = u64::try_from(max_wall_ms_raw).map_err(|_| {
-            MissionParseError::InvalidField {
+        let max_wall_ms =
+            u64::try_from(max_wall_ms_raw).map_err(|_| MissionParseError::InvalidField {
                 field: "max_wall_ms",
                 detail: "must be > 0".to_owned(),
-            }
-        })?;
+            })?;
         if max_wall_ms == 0 {
             return Err(MissionParseError::InvalidField {
                 field: "max_wall_ms",
@@ -138,7 +137,7 @@ impl MissionSpec {
 
     /// Encode canonical JSON bytes.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, CanonError> {
-        to_bytes(self)
+        to_canonical(self).map(|cb| cb.as_bytes().to_vec())
     }
 
     /// Compute the canonical BLAKE3 digest of this `.fmission` spec.
@@ -149,7 +148,7 @@ impl MissionSpec {
 }
 
 impl Canonical for MissionSpec {
-    fn encode(&self, v: CanonValue<'_>) -> Result<(), CanonError> {
+    fn write(&self, v: CanonValue<'_>) -> Result<(), CanonError> {
         v.object(|o| {
             o.str("schema", &self.schema)?;
             o.str("name", &self.name)?;

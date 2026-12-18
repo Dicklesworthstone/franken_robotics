@@ -9,6 +9,8 @@ import { bytes, codeUnder, definitions, entries, ref, render, version, words } f
 import { library, missing, reader, readerDock, search } from "./reader";
 
 const root = resolve(import.meta.dir, "..");
+const registry = Bun.TOML.parse(readFileSync(join(root, "../registries/gates.toml"), "utf8"));
+if (!("gate" in registry) || !Array.isArray(registry.gate) || !registry.gate.length) throw Error("Missing gate register");
 const { values } = parseArgs({ options: { "fresh-out": { type: "string" } } });
 const fresh = values["fresh-out"] !== undefined;
 if (fresh && !values["fresh-out"]) throw new Error("--fresh-out needs a new output directory");
@@ -121,7 +123,7 @@ function share(id: string, alt: string): Shell["share"] {
   const home = {
     src: file("home")!,
     wide: file("home-wide"),
-    alt: "A dark hall of robots facing a lit doorway. Those that fit it glow; the rest are dark. Headline: Name the job. Get every robot that can do it.",
+    alt: "A lineup of robots illustrates the planned mission search. The doorway highlights size alone.",
   };
   if (id === "home") return home;
   const src = file(id);
@@ -140,10 +142,13 @@ const js = `<script>document.documentElement.classList.add("js");${pickerScript}
 page({
   path: "/",
   share: share("home", ""),
-  title: "FrankenRobotics · Every robot that can do the job",
+  title: "FrankenRobotics · Kitchen simulation and robotics lab roadmap",
   description:
-    "A robotics lab for AI agents. Describe a mission and get every robot that can do it, why the others fail, and a build packet for the one you pick.",
-  body: home({ ref, session: codeUnder("32.16", 1), sections: entries.length - 1, words: round(words) }),
+    "Run the kitchen simulation in your browser and explore the plan for finding every robot that can do a job.",
+  body: home({
+    ref, session: codeUnder("32.16", 1), sections: entries.length - 1, words: round(words),
+    gates: registry.gate,
+  }),
   nav: homeNav,
   head: `${js}<link rel="stylesheet" href="${asset("/home.css")}"><link rel="modulepreload" href="${client}"><script type="module" src="${client}" onerror="document.documentElement.classList.remove('js')"></script>`,
 });

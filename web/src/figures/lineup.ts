@@ -307,6 +307,11 @@ export default function mount(root: HTMLElement) {
   const counts = { fits: $(root, "[data-n=fits]"), wide: $(root, "[data-n=wide]"), tall: $(root, "[data-n=tall]"), long: $(root, "[data-n=long]") };
   const bars = { fits: $(root, "[data-bar=fits]"), wide: $(root, "[data-bar=wide]"), tall: $(root, "[data-bar=tall]"), long: $(root, "[data-bar=long]") };
   $(root, "[data-total]").textContent = String(bodies.length);
+  const summary = $(root, ".console-out");
+  summary.setAttribute("aria-live", "off");
+  for (const control of root.querySelectorAll(".console input, [data-seg=place] button")) {
+    control.setAttribute("aria-describedby", "fit-note");
+  }
   const judge = (wave: boolean) => {
     const n: Record<Verdict, number> = { fits: 0, wide: 0, tall: 0, long: 0 };
     began = wave && !reduced ? now : began;
@@ -319,6 +324,8 @@ export default function mount(root: HTMLElement) {
       counts[k].textContent = String(n[k]);
       bars[k].style.flexGrow = String(n[k]);
     }
+    canvas.setAttribute("aria-label",
+      `${n.fits} of ${bodies.length} robots fit by size. Width ${fmt(place.width, 2)} m, headroom ${fmt(place.height, 2)} m, clear floor diameter ${fmt(place.circle, 2)} m.`);
     view.poke();
   };
 
@@ -415,6 +422,7 @@ export default function mount(root: HTMLElement) {
   let touring = !reduced;
   const stop = () => {
     touring = false;
+    summary.setAttribute("aria-live", "polite");
     where.set("");
   };
   const change = (k: keyof Place) => (v: number) => {
@@ -434,6 +442,7 @@ export default function mount(root: HTMLElement) {
   };
   const where = seg(root, "place", (id) => {
     touring = false;
+    summary.setAttribute("aria-live", "polite");
     go(id);
   });
   const order = ["door", "shelf", "landing", "hall"];
@@ -468,7 +477,7 @@ export default function mount(root: HTMLElement) {
   const hit = new Vector3();
   const NAME = Object.fromEntries(archetypes.map((a) => [a.id, a.name]));
   const reason: Record<Verdict, (b: (typeof bodies)[number]) => string> = {
-    fits: () => "fits",
+    fits: () => "fits by size",
     wide: (b) => `too wide: ${metres(b.size.width * b.scale)} in a ${metres(place.width)} door`,
     tall: (b) => `too tall: ${metres(b.size.height * b.scale)} under ${metres(place.height)}`,
     long: (b) => `too long: needs ${metres(b.size.circle * b.scale)} of clear floor`,

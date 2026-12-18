@@ -60,10 +60,10 @@ export function renderSession(ref: Refs, session: string) {
   return section({
     ref,
     id: "session",
-    eyebrow: "Watch an agent run it",
-    title: "Twenty commands to a *qualified robot*.",
+    eyebrow: "Example from the plan",
+    title: "Twenty commands in a *design study*.",
     kicker:
-      "The mission: carry a load across a wet strip of kitchen floor. The agent finds a cheap design, breaks it, fixes the wheel and puts it through the exam.",
+      "In this sample transcript an agent tries to carry a load across a wet kitchen floor, fixes a wheel and repeats the test. The example authorizes no hardware operation or deployment.",
     more: ["How agents drive it", "32"],
     body: figure({
       name: "session",
@@ -76,7 +76,7 @@ export function renderSession(ref: Refs, session: string) {
           (s, i) =>
             `<li><button type="button" data-i="${i}" aria-pressed="${i === 0}"><span class="num">${String(i + 1).padStart(2, "0")}</span>${escape(s.title)}</button></li>`,
         )
-        .join("")}</ol><div class="session-main"><div class="term"><p class="term-bar"><i></i><i></i><i></i><span>agent-17</span></p><div class="term-body" data-term tabindex="0" aria-label="Terminal transcript">${gists
+        .join("")}</ol><div class="session-main"><div class="term"><p class="term-bar"><i></i><i></i><i></i><span>agent-17</span></p><div class="term-body" data-term tabindex="0" aria-label="Example terminal transcript from the plan">${gists
         .map(
           (s, i) =>
             `<div class="tline" data-step="${i}"><p class="cmd"><span>$</span> ${escape(s.command)}</p>${s.result ? `<p class="res">${escape(s.result)}</p>` : ""}</div>`,

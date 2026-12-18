@@ -12,7 +12,7 @@
 </div>
 
 **FrankenRobotics is a robot proving ground, a robot design studio for AI agents and a mission-query engine, planned
-as one mathematical instrument.** An agent writes a robot as a typed design: bodies, joints, actuators, wheels,
+as one mathematical instrument.** In the planned workflow an agent describes a robot through its bodies, joints, actuators, wheels,
 tracks, feet, batteries and sensors. It checks the design in seconds without simulating it, gets a baseline
 controller synthesized from the model, and runs thousands of worlds at once on CUDA or Metal. It then reads a
 structured account of what happened (the first cause of failure, where the energy went, stills of the moment
@@ -46,7 +46,7 @@ planning experiments. The kitchen demo runs today. The [milestone status](#hones
 ## Run the commissary kitchen
 
 Watch two cooks, Optimus Gen 2, a Unitree G1 and an arm-equipped quadruped prepare family-style minestrone.
-Click a robot and choose **Eye POV** to look through its camera. The kitchen runs the released BADAS 3.0 checkpoint on your device with WebGPU. The first visit downloads 4.11 GB of FP32 model data. Returning visits reuse the verified graphs in browser storage.
+Click a robot and choose **Eye POV** to look through its camera. A camera preview can run with the model paused. On supported devices, loading BADAS 3.0 for the first time downloads 4.11 GB of FP32 model data for WebGPU inference. Returning visits reuse the verified graphs in browser storage.
 [Open the kitchen](https://frankenrobotics.com/kitchen/). The scene can render while weights load. Check
 the selected robot's prediction and **Applied** readout to see whether a model output reached the controller.
 
@@ -119,7 +119,7 @@ below cites plan v1.0.
 
 | Question | Answer |
 |---|---|
-| Is there a design? | **Yes.** [Plan v1.0](COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS.md) has 47 chapters and Appendices A to O in 36,990 lines, about 638,800 words. It was assembled at 00:17 EST on 2026-11-22 and replaces v0.2. At 3.9 MB it is too large for GitHub to display; [read it by part](#read-it-by-part) |
+| Is there a design? | **Yes.** [Plan v1.0](COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS.md) has 47 chapters and Appendices A to O. The original snapshot assembled at 00:17 EST on 2026-11-22 contained 36,990 lines and about 638,800 words (3.9 MB). It replaced v0.2. The file is too large for GitHub to display. [Read it by part](#read-it-by-part) |
 | Is there a studio implementation? | **Partial M0 implementation.** [Try the CLI](#try-the-m0-cli) to see what your build supports. The table below tracks formal acceptance separately for each gate. |
 | Can I run anything? | **Yes.** [Run the commissary kitchen](#run-the-commissary-kitchen) to watch a shift or inspect a robot’s camera. The workspace also provides M0 `frob` verbs (`doctor`, `capabilities`, `schema`, `weights.*`, `wm.*`), six checks via `cargo xtask <check>`, crate unit and fuzz tests, and end-to-end scripts. Run `cargo test` for the crate suites and `scripts/e2e/run-all.sh` for the end-to-end scripts. [`planning/astra-10x-reproduction.zip`](planning/astra-10x-reproduction.zip) re-checks Astra's analytic and pilot results; [`planning/verify_plan_math.py`](planning/verify_plan_math.py) re-checks Neon's arithmetic and cross-references. See [Planning experiments](#planning-experiments-already-computed) |
 | Has anything been measured? | The kitchen reports elapsed simulation time, onboard camera exposures and applied control ticks during a live shift. **Planning experiments have also run on the target hardware.** Astra §11.6 classified points on a docking boundary on the M5 Ultra and on both RTX 4090s; exact integer arithmetic on the CPU had the lowest end-to-end time on both hosts. Astra also ran normalization arithmetic (§11.2) and a sampled slider with three physics updates (§9.1) on those GPUs. Round-2 evidence packs timed CPU MuJoCo on the M5 Ultra, under background load, to size the referee. Neither planning round ran an incumbent training loop |
@@ -1252,7 +1252,7 @@ and `sim_to_real_certified: false`, and no verb produces any other value.
 | Gauntlet | `frob-conformance`, `xtask` | Test tiers, oracle fixtures, known answers, counterexamples, the ten-fold harness; six workspace checks |
 | Airlock | `frob-fsim` | The only crate that names FrankenSim's fast-changing types |
 | Weight-Space Programming (`WP-82`, DESIGN) | `frob-weights` | SafeTensors / `.fwpatch` surgical neural weight editing over FrankenTorch + FrankenNumPy, Tikhonov null-space & symmetry projectors, ULP guard, offline `frob-verify` receipts (`ADR-WS-09`, `BET-WSP-01`, `KILL-WSP-BRICK`; `GATE-WSP-01..03` `not-run`) |
-| World-Model Airlock (`WP-83`, DESIGN) | `frob-worldmodel` | Video world-model airlock (`frob.wm.ipc/1`), license/PII quarantine, Ackermann + friction-circle physics-lawfulness audit, and latent physics probing (`ADR-WS-09`, `BET-WM-01`, `KILL-WM-NATIVE`; `GATE-WM-01..04` `not-run`) |
+| World-Model Airlock (`WP-83`, DESIGN) | `frob-worldmodel` | Video world-model airlock (`frob.wm.ipc/1`), license/PII quarantine, Ackermann + friction-circle physics-lawfulness audit, and latent physics probing (`ADR-WS-09`, `BET-WM-01`, `KILL-WM-NATIVE`). See `GATE-WM-01`, `GATE-WM-02` and `GATE-WM-03` in the [gate register](registries/gates.toml). |
 
 `frob-core` (identities, hashing, evidence classes, the claim product, refusals, units glue) sits under all of them.
 Under [`ADR-WS-08`](docs/adr/ADR-WS-08-loc-cap-informational.md) and

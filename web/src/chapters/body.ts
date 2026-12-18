@@ -10,11 +10,11 @@ export const body: Chapter = {
   colour: "#4ade80",
   title: "Legs, wheels, tracks, *or all three*.",
   thesis:
-    "A robot is a set of modules with typed ports. Swap a motor, stretch a femur or bolt a wheel onto a leg, and the new body is ready to simulate with nothing to recompile.",
+    "The design goal is to swap a motor, stretch a femur or bolt a wheel onto a leg without recompiling the simulator. Each module connects through typed ports.",
   sections: [
     ["bodies", `${roster.length} bodies to start from`],
-    ["preflight", "The two-second check"],
-    ["batch", "256 robots in one batch"],
+    ["preflight", "Two-second target"],
+    ["batch", "256 robots per batch goal"],
   ],
 };
 
@@ -148,10 +148,10 @@ export const renderBody = (ref: Refs) =>
   section({
     ref,
     id: "preflight",
-    eyebrow: "The design check",
-    title: "Catch it in *two seconds*.",
+    eyebrow: "Design check target",
+    title: "Can we catch it in *two seconds*?",
     kicker:
-      "Eight checks run before any simulation, and the first six take two seconds between them. When one fails, the answer comes with a repair the agent can apply.",
+      "The first six of eight planned checks share a two-second target. This worked example shows what an agent could repair before simulation. The timings are budgets.",
     more: ["All eight checks", "14.11"],
     body: figure({
       name: "preflight",
@@ -180,10 +180,10 @@ export const renderBody = (ref: Refs) =>
   section({
     ref,
     id: "batch",
-    eyebrow: "One batch",
-    title: "256 robots, *all different*.",
+    eyebrow: "GPU batch target",
+    title: "Aiming for 256 robots, *all different*.",
     kicker:
-      "Four, six or eight legs, every limb its own length, all stepping together on one GPU. A new body is one more row in a table.",
+      "The target is to step all 256 bodies on one GPU without recompiling. This browser animation illustrates the mix of four, six and eight legs. Throughput still needs a benchmark.",
     more: ["How mixed batches work", "17"],
     body: figure({
       name: "batch",
@@ -191,7 +191,7 @@ export const renderBody = (ref: Refs) =>
       kind: "live",
       ref,
       className: "bleed",
-      body: `<div class="batch"><canvas aria-label="A field of 256 walking robots with four, six or eight legs and different proportions"></canvas><div class="batch-hud"><dl><div><dt>Bodies</dt><dd>256</dd></div><div><dt>Links moving</dt><dd data-links>0</dd></div><div><dt>Recompiled</dt><dd>0</dd></div></dl><button type="button" class="btn sm" data-seed>${icon("redo")}Another 256</button></div><p class="batch-tip" data-tip hidden></p></div>`,
+      body: `<div class="batch"><canvas aria-label="Illustration of the 256-robot batch target with four, six and eight-legged bodies"></canvas><div class="batch-hud"><dl><div><dt>Body target</dt><dd>256</dd></div><div><dt>Links moving</dt><dd data-links>—</dd></div><div><dt>Recompile goal</dt><dd>0</dd></div></dl><button type="button" class="btn sm" data-seed>${icon("redo")}Another 256</button></div><p class="batch-tip" data-tip hidden></p></div>`,
     }),
   }) +
   chapterClose;

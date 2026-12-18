@@ -13,7 +13,7 @@ import { type MovingFixtures, SERVICE_GRASP, ServiceContacts, visibleSolids } fr
 import { GraspContacts, GRASP_SURFACE_TOLERANCE_M, type GraspPairAudit, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
 import { MealProps, type PhysicalProp } from "./kitchen/meal_props";
 import { KitchenMealService, minestroneIngredients } from "./kitchen/meal_service";
-import { KitchenWalkMap } from "./kitchen/meal_navigation";
+import { dockedChassisFootprint, KitchenWalkMap } from "./kitchen/meal_navigation";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { mealStations } from "./kitchen/meal_service";
@@ -4164,6 +4164,191 @@ test("the empty Optimus backs away from the seated pasta hotel without crossing 
   expect(contacts.world.restingSupport("pasta-pan", null, "fx_preptable_prep_4", .002, .88)?.b.node).toBe("fx_preptable_prep_4");
   cell.dispose();
 });
+
+for (const mode of ["stalled", "graze", "transient-stop"] as const) {
+  test(`Optimus releases the pasta pan on the pass from the measured D0 world state (${mode})`, async () => {
+    expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+    const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+    const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+    cell.start(batch.mode, batch.menu, batch);
+    finishRecordedDrain(batch);
+    batch.completed.add("return-veg-tray");
+    batch.completed.add("pasta-pass");
+    // Place both cooks at their measured D0 positions (dish and range aisles, away from the serving pass).
+    for (const [staff_id, preset, at] of [
+      ["chef-prep", "p50", {x: 10.008291673249195, y: 17.983271324061437, yaw: 1.5707963267948966}],
+      ["chef-line", "p95", {x: 13.84965877974466, y: 12.7265237947253, yaw: 1.556262622311741}],
+    ] as const) {
+      cell["crew"].dispatch({staff_id, seq: 1, preset, at, goal: at, activity: "walk"});
+    }
+    cell["people"] = cell["crew"].frames();
+    const lot = batch.lots["pasta-pan"], hotel = localProps.cargo.get("pasta-pan")!;
+    lot.at = "pass";
+    // Measured cold D0 wet-floor world shift at tick 28141 (1602.033 s): left.hand.thumb.ip #2 sits 0.502 mm
+    // from vessel:pasta-pan body #1 with accepted 0 while letGo tries to finish opening to 55 mm.
+    const panNorthOffsetM = mode === "transient-stop" ? .005 : mode === "graze" ? .0006 : 0;
+    const panPose: RigidPose = {
+      p: [5.7302437797372425, 13.923054617295017 + panNorthOffsetM, .9172350962482808],
+      q: [.0048959242529452015, .0032386154551563564, .7093390008993142, .7048430485567733],
+    };
+    localProps["deposited"].set("pasta-pan", {at: "pass", pose: panPose});
+    localProps.update(batch);
+    const landing = hotel.getWorldPosition(new Vector3());
+
+    const robot = controller.robots.find(r => r.archetype_id === "optimus")!, {id} = robot;
+    controller.robots = [robot];
+    const x = 5.936113944181095, y = 13.243994988298237, yaw = 1.5703963199880948;
+    robot.pose = {t: [x, y, 0], q: [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)]};
+    robot.yaw_rad = yaw;
+    robot.roll_rad = .0000013580464335065108;
+    robot.pitch_rad = .000013972560236975271;
+    robot.joints.physics = "frankensim-world";
+    robot.joints.world_root = [.000008973984596316598, .0000036584722273858006, .967002524729237];
+    robot.joints.world_settled = true;
+    robot.joints.leg_angles_rad = {
+      "waist.yaw": -.0000008168219991204355, "waist.pitch": .03319199785114863,
+      "left.hip.yaw": .002423366623594362, "left.hip.roll": -.004494690131484497,
+      "left.hip.pitch": .34916378062588854, "left.knee": -.653029631105119,
+      "left.ankle.pitch": .30382090597237993, "left.ankle.roll": .004537319198663261, "left.toe": .012643980536978782,
+      "right.hip.yaw": -.038581010968711554, "right.hip.roll": .005182858582288821,
+      "right.hip.pitch": .3508178609187582, "right.knee": -.6527319648740717,
+      "right.ankle.pitch": .3018469693718843, "right.ankle.roll": -.0051366768124892085, "right.toe": .013801388077475442,
+    };
+    const stance: [number, number] = [5.936114259113255, 13.24399061564023], dockYaw = 1.570394329441993;
+    controller.setTaskPath(id, [[...stance, 0]], "Release and retract", {yaw: dockYaw, toleranceM: .035});
+    robot.task!.holding = true;
+    let packet = controller.snapshot();
+    cadFleet.sync(packet.robots, id, null, false);
+    const previous = cadFleet.saveWorkGrip(id)!, waistPitch = .033193896928719185;
+    const right = [.04725182826980393, -.08965248006267361, .037700047653434404, .20948300924060256,
+      -.00007014270888307363, .05026264236878947, .0484263622824344, .2055689690897116, .23703115452117327,
+      .2567958131736912, .2962330074044235, .25689009049905726, .296274576683834, .25717413731255073,
+      .29639963856489815, .47771314960078615, .21976799173397393, .26284224363850694];
+    const left = [.4916530601226974, -.08984327241012077, .19877178987374294, .7769968899317719,
+      .030167739305811275, -.650298046437447, .3359251126476876, -.43213813643438515, -.4969588568995418,
+      -.9, -1.035, -.9, -1.035, -.9, -1.035, -.41391222319219745, -.2664791508203117, -.31977498098437407];
+    expect(cadFleet.restoreWorkGrip(id, {...previous, hand: 1, activeMask: 2, angles: [right, left],
+      waistPitch, waistYaw: 0})).toBe(true);
+    contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map([[id, "pasta-pan"]]), STEP_S, []);
+    const table = "fx_preptable_prep_4";
+    expect(contacts.world.restingSupport("pasta-pan", null, table, .002, .88)?.b.node).toBe(table);
+    const initThumb = contacts.world.gapsBetween(
+      {agent: id, link: "left.hand.thumb.ip", shape: [2]},
+      {agent: "pasta-pan", shape: [1]},
+      .015,
+    )[0];
+    expect(initThumb).toBeDefined();
+    if (mode === "stalled") {
+      expect(initThumb!.gap_m).toBeCloseTo(.000502, 5);
+      expect(initThumb!.normal[1]).toBeLessThan(-.95);
+    }
+
+    const transientFixture = "transient-release-stop";
+    if (mode === "transient-stop") {
+      // Place a physical stop ~1.4 mm north of the opening thumb tip (clear at start, hit on tick 0 only).
+      const pt = initThumb!.point;
+      contacts.world.addFixture(transientFixture, [{
+        shape: {kind: "box", c: [pt[0], pt[1] - .0008, pt[2]], half: [.025, .0005, .025]},
+      }]);
+      const pre = contacts.world.gapsBetween({agent: id, link: "left.hand.thumb.ip", shape: [2]}, {fixture: transientFixture}, .01)[0];
+      expect(pre && pre.gap_m).toBeGreaterThan(.0005);
+    }
+    cell["docks"].set(id, [5.941, 13.243539443235015]);
+    cell["releasing"].set(id, {
+      job: "pasta-pass", station: "pass", object: "pasta-pan", stance, yaw: dockYaw, waistPitch,
+      target: new Vector3(5.734341682896606, 1.0164238885713475, -13.544971815855048),
+      wristAtRelease: new Quaternion(-.3557703333737843, .7328825935721445, -.2905395943180832, .5018937318432628).normalize(),
+    });
+
+    const hand = new Vector3(), position = new Vector3();
+    const opposite = controller.map.static_aabbs.find(b => b.id === "preptable-prep-2")!;
+    const exitFootprint = dockedChassisFootprint(dockYaw, ARCHETYPE_CATALOG.optimus!);
+    let sawInitialStop = false, sawRelief = false, sawTransientStop = false, sawOpenBeforeExit = false;
+    let exited = false, released = false, drift = 0;
+    try {
+      for (let tick = 0; tick < 210; tick++) {
+        if (mode === "transient-stop" && tick === 1) contacts.world.removeFixture(transientFixture);
+        const beforeExit = Boolean(cell["releasing"].get(id)?.exit);
+        cell.beforeStep(STEP_S, packet);
+        const relBeforeStep = cell["releasing"].get(id);
+        if (relBeforeStep?.exit && !beforeExit) {
+          expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+          expect(cadFleet.workContactReached(id, hand, .055)).toBe(true);
+          expect(contacts.world.gapsBetween({agent: id}, {agent: "pasta-pan"}, .055 / 2)).toHaveLength(0);
+          expect(relBeforeStep.exit[1] - opposite.max_m[1]).toBeGreaterThan(exitFootprint.halfY);
+          sawOpenBeforeExit = true;
+          exited = true;
+        }
+        packet = controller.step(STEP_S, idleCamera);
+        cell.afterStep(packet);
+        const motion = contacts.last?.agents.get(id);
+        if (tick === 0 && motion) {
+          if (mode === "stalled") {
+            expect(motion.fraction).toBe(0);
+            expect(motion.contacts.some(c =>
+              c.a.link === "left.hand.thumb.ip" && c.a.shape === 2 &&
+              c.b.fixture === "vessel:pasta-pan" && c.b.shape === 1)).toBe(true);
+            sawInitialStop = true;
+          } else if (mode === "graze") {
+            expect(motion.fraction).toBeLessThan(.95);
+            expect(motion.contacts.some(c =>
+              c.a.link === "left.hand.thumb.ip" && c.b.fixture === "vessel:pasta-pan" && c.b.shape === 1)).toBe(true);
+            sawInitialStop = true;
+          } else {
+            expect(motion.fraction).toBeLessThan(.95);
+            expect(motion.contacts.some(c => c.b.fixture === transientFixture && c.gap_m >= -1e-7)).toBe(true);
+            expect(cell["releasing"].get(id)?.exit).toBeUndefined();
+            sawTransientStop = true;
+          }
+        } else if (tick === 1 && motion) {
+          if (mode === "transient-stop") {
+            expect(motion.contacts.some(c => c.b.fixture === "vessel:pasta-pan")).toBe(false);
+          } else {
+            expect(motion.fraction).toBeGreaterThan(.25);
+            const after = contacts.world.gapsBetween(
+              {agent: id, link: "left.hand.thumb.ip", shape: [2]},
+              {agent: "pasta-pan", shape: [1]},
+              .02,
+            )[0];
+            expect(!after || after.gap_m > initThumb!.gap_m + .001).toBe(true);
+            sawRelief = true;
+          }
+        }
+        const rel = cell["releasing"].get(id);
+        drift = Math.max(drift, hotel.getWorldPosition(position).distanceTo(landing));
+        if (!rel) {
+          released = true;
+          break;
+        }
+      }
+      if (mode === "transient-stop") expect(sawTransientStop).toBe(true);
+      else {
+        expect(sawInitialStop).toBe(true);
+        expect(sawRelief).toBe(true);
+      }
+      expect(sawOpenBeforeExit).toBe(true);
+      expect(exited).toBe(true);
+      expect(released).toBe(true);
+      expect(Math.hypot(robot.pose.t[0] - x, robot.pose.t[1] - y)).toBeGreaterThan(.25);
+      expect(drift).toBeLessThan(1e-5);
+      expect(lot.holder).toBeNull();
+      expect(packet.robots[0]!.payload).toBeUndefined();
+      expect(batch.pickupHandoffs).toHaveLength(0);
+      expect(contacts.world.gapsBetween({agent: id}, {agent: "pasta-pan"}, .012)).toHaveLength(0);
+      const support = contacts.world.restingSupport("pasta-pan", null, table, .002, .88);
+      expect(support?.b.node).toBe(table);
+      expect(support!.normal[2]).toBeGreaterThan(.88);
+      expect(Math.abs(support!.gap_m)).toBeLessThanOrEqual(.002);
+      const audit = [...contacts.grasp.audit.values()].find(a => a.worker === id && a.prop === "pasta-pan");
+      expect(audit?.enforced).toBe(true);
+      expect(audit?.overlapTicks.forbidden).toBe(0);
+      expect(audit?.overlapTicks["past-give"]).toBe(0);
+    } finally {
+      if (mode === "transient-stop") contacts.world.removeFixture(transientFixture);
+      cell.dispose();
+    }
+  }, 45_000);
+}
 
 test("only the five tactile fingertips and palm lining can deform on the active Optimus hand", () => {
   const controller = new CommissaryFleetController(), id = controller.robots[0]!.id;

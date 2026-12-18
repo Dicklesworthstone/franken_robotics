@@ -179,6 +179,10 @@
   order: 3;
   padding-bottom: 1.3rem;
 }
+/* Leave the size explanation and the still visible without a rendered scene. */
+.hero:not([data-live]) .console {
+  display: none;
+}
 .console {
   position: relative;
   display: grid;

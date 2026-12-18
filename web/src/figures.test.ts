@@ -16,6 +16,7 @@ import { simulate } from "./figures/retries";
 import { fails, run } from "./figures/shrink";
 import { argue, balance, EDGE, springs } from "./figures/stance";
 import { stabilizer } from "./figures/symmetry";
+import { gateProgress } from "./home";
 
 const M = [q(60), q(30)] as const;
 
@@ -202,6 +203,35 @@ test("majority reads and the hollow box match hand arithmetic", () => {
   // 0.024 − 0.395 · 0.295 · 0.195 = 0.001277625 m³ of metal; the plan rounds its mass to 3.45 kg.
   expect(shell(0.0025)).toBeCloseTo(0.001277625 * 2700, 9);
   expect(shell(0.1)).toBeCloseTo(64.8, 9);
+});
+
+test("the home gate count uses the latest milestone, breaks ties in file order and excludes kill gates", () => {
+  const gate = { kind: "admission", controls: ["a", "b"], part: [
+    { milestone: "M10", status: "pass", controls_caught: 2 },
+    { milestone: "M9", status: "fail", controls_caught: 1 },
+  ] };
+  expect(gateProgress([gate, { ...gate, kind: "kill" }])).toBe("1 gate passed");
+  expect(gateProgress([gate, gate])).toBe("2 gates passed");
+  gate.part.push({ milestone: "M10", status: "fail", controls_caught: 1 });
+  expect(gateProgress([gate])).toBe("0 gates passed");
+  gate.part.push({ milestone: "M10", status: "pass", controls_caught: 1 });
+  expect(() => gateProgress([gate])).toThrow("control coverage");
+});
+
+test("a scaled quadruped fits at equality and the tally charges only the first exceeded dimension", () => {
+  const size = envelope(makers["quad-mammal"]!());
+  const scale = 1.02;
+  const bounds = { width: size.width * scale, height: size.height * scale, circle: size.circle * scale };
+  const roomy = { width: bounds.width + 1, height: bounds.height + 1, circle: bounds.circle + 1 };
+  for (const [key, failure] of [["width", "wide"], ["height", "tall"], ["circle", "long"]] as const) {
+    const limit = bounds[key];
+    expect(fits(size, scale, { ...roomy, [key]: limit - 1e-8 })).toBe(failure);
+    expect(fits(size, scale, { ...roomy, [key]: limit })).toBe("fits");
+    expect(fits(size, scale, { ...roomy, [key]: limit + 1e-8 })).toBe("fits");
+  }
+  expect(fits(size, scale, { width: 0, height: 0, circle: 0 })).toBe("wide");
+  expect(fits(size, scale, { width: bounds.width, height: 0, circle: 0 })).toBe("tall");
+  expect(fits(size, scale, bounds)).toBe("fits");
 });
 
 test("the crowd is the same for everyone, and every body is sorted by its own measured size", () => {

@@ -9,7 +9,7 @@ export const world: Chapter = {
   colour: "#6cc8f7",
   title: "Real rooms, *real trouble*.",
   thesis:
-    "Robots get stuck on thresholds, slide on wet mats and jam in corners four centimeters too tight. FrankenRobotics generates whole buildings full of those hazards and knows the size of every one.",
+    "Robots get stuck on thresholds, slide on wet mats and jam in corners four centimeters too tight. The examples below show how the planned lab would measure those hazards.",
   sections: [
     ["rooms", "Seven kinds of building"],
     ["corner", "Will it make the turn?"],

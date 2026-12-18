@@ -2072,12 +2072,21 @@ export class MealWorkcell {
       ? this.boardParking(worker, release.yaw) : undefined;
     const coolerExit = release.liftingOffTray ? this.coolerBackstep(worker, release.yaw) : undefined;
     if (release.liftingOffTray && !coolerExit) return true;
+    const passFootprint = passBody && dockedChassisFootprint(release.yaw, passBody);
+    const passRetreat = () => {
+      const yaw = valvePalm ? this.stations[release.station].yaw : release.yaw;
+      const direct = this.retreatFromStation(worker, release.stance, yaw, passFootprint);
+      if (direct || !passBody || !passFootprint) return direct;
+      // The measured pass stance can sit inside the 8 mm dock tolerance of the table edge.
+      // Sweep out with the actual aligned chassis while keeping the full placement allowance at the exit.
+      const snug = this.retreatFromStation(worker, release.stance, yaw, dockedChassisFootprint(release.yaw, passBody, 0));
+      return snug && this.walkMap.clear(snug, snug, passFootprint) ? snug : undefined;
+    };
     const exit = coolerExit ?? parking?.centre ?? cabinetExit ?? egress?.[1] ?? (
       release.station === "combi" && (release.object === "side-dressing" || broadsidePan) &&
         this.walkMap.clear(worker.position, awayFromOvenHinge)
         ? awayFromOvenHinge
-        : this.retreatFromStation(worker, release.stance, valvePalm ? this.stations[release.station].yaw : release.yaw,
-          passBody && dockedChassisFootprint(release.yaw, passBody))
+        : passRetreat()
     );
     // Keep the released hand clear at the dock until there is room to move the whole chassis.
     if (!exit && (passBody || valvePalm)) return true;
@@ -4166,16 +4175,21 @@ export class MealWorkcell {
         // Use the accepted arm contacts to keep the wrist off its own forearm.
         const boardRelease = releasing?.job === "board" && releasing.station === "board" &&
           releasing.object === "produce" && !releasing.unheld && r.archetype_id === "optimus" && r.joints.world_root;
-        const stopped = (sinkRelease || boardRelease || releasing?.object === "dry-pasta" && r.archetype_id === "optimus") &&
+        const pastaRelease = releasing?.job === "pasta-pass" && releasing.station === "pass" &&
+          releasing.object === "pasta-pan" && !releasing.unheld && r.archetype_id === "optimus";
+        const stopped = (sinkRelease || boardRelease || pastaRelease || releasing?.object === "dry-pasta" && r.archetype_id === "optimus") &&
           this.contacts.last?.agents.get(r.id);
         const contacts = stopped && stopped.fraction < .95 ? stopped.contacts : undefined;
         const selfContacts = contacts?.filter(c => c.a.agent === r.id && c.b.agent === r.id);
+        const pastaHandles = pastaRelease ? this.contacts.grasp.handleOf("pasta-pan", "optimus") : undefined;
         const pad = contacts?.find(c => c.a.agent === r.id && c.b.fixture && (!boardRelease || c.b.fixture === "vessel:produce") &&
+          (!pastaRelease || (c.b.fixture === "vessel:pasta-pan" && c.b.shape !== undefined && !pastaHandles!.includes(c.b.shape))) &&
           (c.a.link?.includes(".hand.") || c.a.link?.includes(".wrist.")) && c.gap_m <= this.contacts.world.skin + 1e-6);
         if (pad) {
           const [nx, ny, nz] = pad.normal, normal = new Vector3(nx, nz, -ny);
           const relief = Math.min(.18 * this.stepSeconds, 2 * this.contacts.world.skin - pad.gap_m);
-          if (stopped && stopped.fraction === 0 && (pad.b.fixture === "vessel:produce" || pad.b.fixture === "vessel:dry-pasta")) {
+          if (stopped && ((stopped.fraction === 0 && (pad.b.fixture === "vessel:produce" || pad.b.fixture === "vessel:dry-pasta")) ||
+              (stopped.fraction < .5 && pad.b.fixture === "vessel:pasta-pan"))) {
             delta.copy(normal).multiplyScalar(.18 * this.stepSeconds);
           } else if (stopped && stopped.fraction < .5 && pad.b.fixture === "vessel:dry-pasta") {
             delta.addScaledVector(normal, Math.max(0, .18 * this.stepSeconds - delta.dot(normal)));

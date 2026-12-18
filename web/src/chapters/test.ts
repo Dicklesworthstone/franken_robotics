@@ -37,7 +37,7 @@ const good: [name: string, text: string][] = [
   ["Gaits as subgroups", "Writes out every gait a body can walk, with its timing."],
   ["Exact leg angles", "Solves a leg’s angles exactly, and says how many solutions there are."],
   ["Bodies that compose", "Edit one part and only that part is recomputed."],
-  ["Control on groups", "Every new body gets an estimator and a controller from its own model."],
+  ["Control on groups", "The goal is to derive an estimator and a controller from each new body’s model."],
   ["Derived kernels", "The same arithmetic on three backends, with the paperwork attached."],
   ["Safe peeking", "Peek at the results as often as you like. The error rate still holds."],
   ["Gait stability", "Measures whether a gait recovers from a stumble, and how fast."],
@@ -83,7 +83,7 @@ const roadmap: [name: string, text: string][] = [
   ["The design", "The full plan, public and searchable."],
   ["Foundations", "One kernel running on the CPU, CUDA and Metal."],
   ["The CPU studio", "Design checks, the referee and the first mission answers, with no GPU needed."],
-  ["GPU batches", "256 different robots at once, on CUDA and on Apple silicon."],
+  ["GPU batches", "A target of 256 different robots at once on CUDA and on Apple silicon."],
   ["Worlds and adversaries", "Generated buildings, Nemesis, Autopsy and the sealed exam."],
   ["Families at scale", "Shared policies, co-design and big mission queries."],
   ["The workshop", "Calibration against real robots, certificates and build packets."],
@@ -197,7 +197,7 @@ export const renderTest = (ref: Refs) =>
     id: "roadmap",
     eyebrow: "Roadmap",
     title: "What ships *first*.",
-    kicker: "The design is public today. The build follows in this order, so there’s something to use long before the end.",
+    kicker: "The design and kitchen simulation are public today. Each later step is a target that needs evidence from its acceptance gates.",
     more: ["Every milestone", "43"],
     body: `<ol class="road">${roadmap
       .map(

@@ -687,11 +687,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "frob-analyze"
+version = "0.0.1"
+dependencies = [
+ "frob-actuate",
+ "frob-core",
+ "frob-design",
+ "frob-dyn",
+ "frob-model",
+]
+
+[[package]]
 name = "frob-arena"
 version = "0.0.1"
 dependencies = [
  "frob-core",
  "frob-spec",
+]
+
+[[package]]
+name = "frob-autopsy"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
 ]
 
 [[package]]
@@ -736,6 +754,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "frob-contact"
+version = "0.0.1"
+dependencies = [
+ "frob-algebra",
+ "frob-core",
+ "frob-lie",
+]
+
+[[package]]
+name = "frob-control"
+version = "0.0.1"
+dependencies = [
+ "frob-actuate",
+ "frob-core",
+ "frob-dyn",
+ "frob-lie",
+ "frob-model",
+]
+
+[[package]]
 name = "frob-core"
 version = "0.0.1"
 dependencies = [
@@ -748,6 +786,26 @@ name = "frob-design"
 version = "0.0.1"
 dependencies = [
  "frob-core",
+]
+
+[[package]]
+name = "frob-dyn"
+version = "0.0.1"
+dependencies = [
+ "frob-algebra",
+ "frob-contact",
+ "frob-core",
+ "frob-lie",
+ "frob-model",
+]
+
+[[package]]
+name = "frob-foundry"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+ "frob-design",
+ "frob-model",
 ]
 
 [[package]]
@@ -825,6 +883,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "frob-io"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+ "frob-design",
+ "frob-model",
+]
+
+[[package]]
 name = "frob-kernels"
 version = "0.0.1"
 dependencies = [
@@ -866,6 +933,22 @@ dependencies = [
  "frob-core",
  "frob-scene",
  "frob-spec",
+]
+
+[[package]]
+name = "frob-model"
+version = "0.0.1"
+dependencies = [
+ "frob-algebra",
+ "frob-core",
+ "frob-design",
+]
+
+[[package]]
+name = "frob-nemesis"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
 ]
 
 [[package]]

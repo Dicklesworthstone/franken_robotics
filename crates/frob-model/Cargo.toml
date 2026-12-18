@@ -1,0 +1,24 @@
+[package]
+name = "frob-model"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Kinematic tree, C-03 physical inertia cone validation, compile-time symmetry detection, and content-addressed ModelId (RCB-07A, §14)."
+
+[package.metadata.frob]
+layer = 2
+rank = 3
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+frob-algebra = { path = "../frob-algebra" }
+frob-design = { path = "../frob-design" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

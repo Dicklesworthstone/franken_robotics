@@ -1,0 +1,25 @@
+# Machine-readable crate contract for frob-model (RCB-07A, N34-08).
+
+[crate]
+name = "frob-model"
+layer = 2
+rank = 3
+plane = "compute"
+determinism = "D0"
+evidence = "Tested"
+gates = []
+refusals = []
+
+[budgets]
+wall_ms = 50
+memory_mib = 64
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]
+
+[api.float_ok]
+"inertia::PrincipalInertia" = "Principal rigid-body moments of inertia (kg*m^2) checked against the C-03 physical inertia cone and triangle inequalities (RCB-07A)."
+"model::LinkSpec" = "Rigid link center-of-mass coordinates (m) paired with typed Mass and C-03 PrincipalInertia (RCB-07A)."

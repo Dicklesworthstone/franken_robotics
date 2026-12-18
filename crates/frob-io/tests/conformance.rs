@@ -109,4 +109,39 @@ fn urdf_and_mjcf_importers_validate_models_and_emit_loss_reports_with_zero_silen
             .iter()
             .any(|e| e.tag == "tendon" && e.severity == LossSeverity::UnsupportedTag)
     );
+
+    // Self-closing <link name="base_link"/> is preserved (never silently dropped)
+    let urdf_self_closing = r#"
+<robot name="dummy-root">
+  <link name="base_link"/>
+  <link name="chassis">
+    <inertial>
+      <mass value="4.0"/>
+      <inertia ixx="0.2" iyy="0.2" izz="0.2"/>
+    </inertial>
+  </link>
+  <joint name="root_fixed" type="fixed">
+    <parent link="base_link"/>
+    <child link="chassis"/>
+  </joint>
+</robot>
+"#;
+    let sc_out = import_urdf(urdf_self_closing).expect("import self-closing link URDF");
+    assert_eq!(sc_out.model.links.len(), 2);
+    assert_eq!(sc_out.model.links[0].name, "base_link");
+
+    // Malformed MJCF diaginertia returns MalformedAttribute (never silently defaults)
+    let bad_mjcf = r#"
+<mujoco model="bad-diag">
+  <worldbody>
+    <body name="chassis">
+      <inertial mass="8.5" diaginertia="0.4 bad 0.6"/>
+    </body>
+  </worldbody>
+</mujoco>
+"#;
+    assert!(matches!(
+        import_mjcf(bad_mjcf),
+        Err(frob_io::ImportError::MalformedAttribute { .. })
+    ));
 }

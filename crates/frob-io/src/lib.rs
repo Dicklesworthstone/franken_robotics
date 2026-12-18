@@ -174,13 +174,24 @@ pub fn import_urdf(xml: &str) -> Result<ImportOutcome, ImportError> {
                 );
             }
             "link" => {
-                cur_link = Some(extract_attr(line, "name").unwrap_or("link").to_owned());
-                cur_mass = 1.0;
-                cur_inertia = PrincipalInertia {
+                let lname = extract_attr(line, "name").unwrap_or("link").to_owned();
+                let default_inertia = PrincipalInertia {
                     ixx: 0.01,
                     iyy: 0.01,
                     izz: 0.01,
                 };
+                if line.ends_with("/>") {
+                    links.push(LinkSpec {
+                        name: lname,
+                        mass: Mass::new(1.0),
+                        inertia: default_inertia,
+                        com_xyz_m: [0.0; 3],
+                    });
+                } else {
+                    cur_link = Some(lname);
+                    cur_mass = 1.0;
+                    cur_inertia = default_inertia;
+                }
             }
             "inertial" | "origin" => {}
             "mass" => {
@@ -307,17 +318,30 @@ pub fn import_mjcf(xml: &str) -> Result<ImportOutcome, ImportError> {
                 if let Some(last) = links.last_mut() {
                     last.mass = Mass::new(parse_f64_attr(line, line_no, "mass")?);
                     if let Some(diag) = extract_attr(line, "diaginertia") {
-                        let vals: Vec<f64> = diag
-                            .split_whitespace()
-                            .filter_map(|s| s.parse::<f64>().ok())
-                            .collect();
-                        if vals.len() == 3 {
-                            last.inertia = PrincipalInertia {
-                                ixx: vals[0],
-                                iyy: vals[1],
-                                izz: vals[2],
-                            };
+                        let parts: Vec<&str> = diag.split_whitespace().collect();
+                        if parts.len() != 3 {
+                            return Err(ImportError::MalformedAttribute {
+                                line: line_no,
+                                detail: format!(
+                                    "expected 3 scalars in `diaginertia`, got `{diag}`"
+                                ),
+                            });
                         }
+                        let mut vals = [0.0_f64; 3];
+                        for (idx, tok) in parts.iter().enumerate() {
+                            let v = tok.parse::<f64>().map_err(|_| {
+                                ImportError::MalformedAttribute {
+                                    line: line_no,
+                                    detail: format!("invalid f64 `{tok}` in `diaginertia`"),
+                                }
+                            })?;
+                            vals[idx] = v;
+                        }
+                        last.inertia = PrincipalInertia {
+                            ixx: vals[0],
+                            iyy: vals[1],
+                            izz: vals[2],
+                        };
                     }
                 }
             }

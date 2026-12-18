@@ -10,7 +10,8 @@ fn sample_card() -> GalaxyBrainCard {
         verdict: "PASS".to_owned(),
         equation: "margin_ratio = tau_max / tau_peak >= 1.25".to_owned(),
         substituted_values: "10.0 Nm / 6.25 Nm = 1.60 >= 1.25".to_owned(),
-        intuition: "Peak wheel torque has 60% headroom above static stall under 12 mm lip climb.".to_owned(),
+        intuition: "Peak wheel torque has 60% headroom above static stall under 12 mm lip climb."
+            .to_owned(),
         validity_assumptions: "Dry tile mu=0.60, rigid rim, E0 referee step 1/480 s.".to_owned(),
         what_would_change_decision: "Drop in mu below 0.35 or +40% chassis payload.".to_owned(),
         raw_witness_json: Some(r#"{"peak_tau_nm":6.25,"lip_mm":12}"#.to_owned()),
@@ -57,4 +58,135 @@ fn negative_control_omitting_mandatory_field_fails_level_2() {
             "what_would_change_decision"
         ))
     );
+}
+
+#[test]
+fn live_frob_binary_renders_explain_levels_0_through_3() {
+    use std::process::Command;
+
+    let bin = env!("CARGO_BIN_EXE_frob");
+    let run = |args: &[&str]| {
+        Command::new(bin)
+            .env_remove("FROB_DISPATCH")
+            .env_remove("FROB_SESSION")
+            .args(args)
+            .output()
+            .expect("invoke compiled frob binary")
+    };
+
+    // Level 0: concise verdict only, no equation/witness disclosure.
+    let l0 = run(&["capabilities", "--no-daemon", "--explain-level", "0"]);
+    assert_eq!(l0.status.code(), Some(0), "{l0:?}");
+    assert!(l0.stderr.is_empty(), "{l0:?}");
+    let l0_out = String::from_utf8(l0.stdout).expect("utf8");
+    assert!(l0_out.contains("[capabilities] verdict=PASS"), "{l0_out}");
+    assert!(!l0_out.contains("equation:"), "{l0_out}");
+
+    // Level 1: intuition + substituted values.
+    let l1 = run(&["capabilities", "--no-daemon", "--explain-level=1"]);
+    assert_eq!(l1.status.code(), Some(0), "{l1:?}");
+    assert!(l1.stderr.is_empty(), "{l1:?}");
+    let l1_out = String::from_utf8(l1.stdout).expect("utf8");
+    assert!(
+        l1_out.contains("intuition=") && l1_out.contains("values="),
+        "{l1_out}"
+    );
+
+    // Level 2: all 5 mandatory Galaxy-Brain Card fields non-empty.
+    let l2 = run(&["capabilities", "--no-daemon", "--explain-level", "2"]);
+    assert_eq!(l2.status.code(), Some(0), "{l2:?}");
+    assert!(l2.stderr.is_empty(), "{l2:?}");
+    let l2_out = String::from_utf8(l2.stdout).expect("utf8");
+    for field in [
+        "equation:",
+        "substituted_values:",
+        "intuition:",
+        "validity_assumptions:",
+        "what_would_change_decision:",
+    ] {
+        assert!(
+            l2_out.contains(field),
+            "Level 2 missing `{field}`: {l2_out}"
+        );
+    }
+    assert!(!l2_out.contains("raw_witness:"), "{l2_out}");
+
+    // Level 3: includes canonical raw JSON envelope witness.
+    let l3 = run(&["capabilities", "--no-daemon", "--explain-level", "3"]);
+    assert_eq!(l3.status.code(), Some(0), "{l3:?}");
+    assert!(l3.stderr.is_empty(), "{l3:?}");
+    let l3_out = String::from_utf8(l3.stdout).expect("utf8");
+    let (_, witness) = l3_out
+        .split_once("raw_witness: ")
+        .expect("Level 3 must emit raw_witness:");
+    let checked = frob_verbs::envelope::check_stream(witness.trim().as_bytes())
+        .expect("raw_witness must be a valid canonical frob.envelope/1 stream");
+    assert_eq!(checked.envelope.exit().code(), 0);
+}
+
+#[test]
+fn live_frob_binary_rejects_invalid_explain_level_and_preserves_json_envelope() {
+    use std::process::Command;
+
+    let bin = env!("CARGO_BIN_EXE_frob");
+    let run = |args: &[&str]| {
+        Command::new(bin)
+            .env_remove("FROB_DISPATCH")
+            .env_remove("FROB_SESSION")
+            .args(args)
+            .output()
+            .expect("invoke compiled frob binary")
+    };
+
+    // Out-of-range, negative, and missing values fail closed with FROB-REF-802 exit 3.
+    for bad_args in [
+        &[
+            "capabilities",
+            "--no-daemon",
+            "--explain-level",
+            "4",
+            "--json",
+        ][..],
+        &[
+            "capabilities",
+            "--no-daemon",
+            "--explain-level=-1",
+            "--json",
+        ][..],
+        &["capabilities", "--no-daemon", "--explain-level", "--json"][..],
+    ] {
+        let out = run(bad_args);
+        assert_eq!(out.status.code(), Some(3), "{bad_args:?} -> {out:?}");
+        assert!(out.stderr.is_empty(), "{bad_args:?} -> {out:?}");
+        let parsed = frob_verbs::envelope::check_stream(&out.stdout)
+            .expect("single validated refusal envelope");
+        assert_eq!(parsed.envelope.exit().code(), 3);
+        let refusal = parsed.envelope.tree().get("refusal").expect("refusal");
+        assert_eq!(
+            refusal
+                .get("code")
+                .and_then(frob_verbs::envelope::Tree::as_str),
+            Some("FROB-REF-802")
+        );
+        assert_eq!(
+            refusal
+                .get("pointer")
+                .and_then(frob_verbs::envelope::Tree::as_str),
+            Some("/explain_level")
+        );
+    }
+
+    // --json + valid --explain-level preserves strict N32a-03 single canonical envelope on stdout.
+    let json_out = run(&[
+        "capabilities",
+        "--no-daemon",
+        "--explain-level",
+        "2",
+        "--json",
+    ]);
+    assert_eq!(json_out.status.code(), Some(0), "{json_out:?}");
+    assert!(json_out.stderr.is_empty(), "{json_out:?}");
+    let parsed = frob_verbs::envelope::check_stream(&json_out.stdout)
+        .expect("strict single canonical JSON envelope under --json --explain-level");
+    assert_eq!(parsed.envelope.exit().code(), 0);
 }

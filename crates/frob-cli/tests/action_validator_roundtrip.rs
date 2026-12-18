@@ -24,7 +24,7 @@ fn validates_real_linked_m0_verbs_and_rejects_bogus_flags() {
     });
     assert_eq!(ok_cap.as_deref(), Ok("capabilities"));
 
-    // Negative control 1: bogus flag MUST fail schema parsing immediately
+    // Negative control 1: bogus flag MUST fail schema parsing immediately with parameter + reason
     let bogus = validate_action_command(&ActionSpec {
         command: "frob doctor --nonexistent-flag 123".to_owned(),
         availability: None,
@@ -32,6 +32,41 @@ fn validates_real_linked_m0_verbs_and_rejects_bogus_flags() {
     });
     assert!(matches!(
         bogus,
+        Err(ActionValidationError::InvalidArguments { ref detail, .. }) if detail.contains(':')
+    ));
+
+    // Global --explain-level 0..3 passes validation; out-of-range or missing value fails closed
+    let ok_explain = validate_action_command(&ActionSpec {
+        command: "frob doctor --explain-level 2".to_owned(),
+        availability: None,
+        required_feature: None,
+    });
+    assert_eq!(ok_explain.as_deref(), Ok("doctor"));
+
+    let ok_explain_eq = validate_action_command(&ActionSpec {
+        command: "frob capabilities --explain-level=3 --json".to_owned(),
+        availability: None,
+        required_feature: None,
+    });
+    assert_eq!(ok_explain_eq.as_deref(), Ok("capabilities"));
+
+    let bad_explain = validate_action_command(&ActionSpec {
+        command: "frob doctor --explain-level 4".to_owned(),
+        availability: None,
+        required_feature: None,
+    });
+    assert!(matches!(
+        bad_explain,
+        Err(ActionValidationError::InvalidArguments { .. })
+    ));
+
+    let missing_explain = validate_action_command(&ActionSpec {
+        command: "frob doctor --explain-level --json".to_owned(),
+        availability: None,
+        required_feature: None,
+    });
+    assert!(matches!(
+        missing_explain,
         Err(ActionValidationError::InvalidArguments { .. })
     ));
 
@@ -66,6 +101,10 @@ fn mcp_cluster_cap_enforces_at_most_seven_registered_tools() {
     ];
     assert!(matches!(
         validate_mcp_cluster("overflow-cluster", &eight_tools),
-        Err(ActionValidationError::ClusterCapExceeded { count: 8, max: 7, .. })
+        Err(ActionValidationError::ClusterCapExceeded {
+            count: 8,
+            max: 7,
+            ..
+        })
     ));
 }

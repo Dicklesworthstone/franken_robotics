@@ -46,9 +46,12 @@ if mode == "check-sources":
     for sym in ("MAX_VOI_PARTICLES", "MinimaxRegretFallback", "rank_probes", "voi_per_cost"):
         assert sym in voi, f"missing `{sym}` in voi_probe.rs"
     gb = files[2].read_text(encoding="utf-8")
-    for sym in ("ExplainLevel", "GalaxyBrainCard", "equation", "substituted_values", "intuition", "validity_assumptions", "what_would_change_decision"):
+    for sym in ("ExplainLevel", "GalaxyBrainCard", "from_wire_envelope", "equation", "substituted_values", "intuition", "validity_assumptions", "what_would_change_decision"):
         assert sym in gb, f"missing `{sym}` in galaxy_brain.rs"
-    print(json.dumps({"ok": True, "files_checked": len(files)}))
+    cli_main = (repo / "crates/frob-cli/src/main.rs").read_text(encoding="utf-8")
+    for sym in ("--explain-level", "GalaxyBrainCard::from_wire_envelope", "ExplainLevel::parse_str"):
+        assert sym in cli_main, f"missing `{sym}` in frob-cli main.rs"
+    print(json.dumps({"ok": True, "files_checked": len(files) + 1}))
     sys.exit(0)
 
 if mode == "check-tier-d-receipt":
@@ -121,10 +124,10 @@ e2e_assert_json "rcb14_sources_ok" "/ok" "true"
 e2e_step "stage2_cargo_tests_artifact_graph_voi_gb" "Run RCB-14 Rust unit & negative-control suites via rch cargo"
 e2e_cmd --name "cargo_test_artifact_graph_and_voi" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-core --test artifact_graph_tiers --test voi_probe
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-core --test artifact_graph_tiers --test voi_probe
 e2e_assert_eq "artifact_graph_voi_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_cmd --name "cargo_test_galaxy_brain_cards" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-cli --test galaxy_brain_cards
+  cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-cli --test galaxy_brain_cards --test action_validator_roundtrip
 e2e_assert_eq "galaxy_brain_cards_exit" "${E2E_LAST_EXIT}" "0"

@@ -7,6 +7,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd -P)"
 TARGET="${REPO_ROOT}/scripts/e2e/registry_n10_cx.sh"
+INITIAL_FROB_E2E_TOOL="${FROB_E2E_TOOL:-}"
 
 PASS=0
 FAIL=0
@@ -242,6 +243,250 @@ if /bin/bash -c '
   pass "behavioral _apply_n10_plant and _plant_output_proves_catch checks (5 plants + negative/positive exit verification)"
 else
   fail "behavioral plant/verifier checks failed"
+fi
+
+# Real frob-e2e behavioral replay (normal Steps 1-6 + lint, fail-closed checks, and all 5 --verify-plants arms)
+_resolve_frob_e2e() {
+  if [ -n "${INITIAL_FROB_E2E_TOOL}" ]; then
+    if [ -x "${INITIAL_FROB_E2E_TOOL}" ]; then
+      printf '%s' "${INITIAL_FROB_E2E_TOOL}"
+      return 0
+    fi
+    return 1
+  fi
+  for _cand in \
+    "${REPO_ROOT}/target/debug/frob-e2e" \
+    "${RCH_TARGET_BASE:-/Volumes/SANDISK_SSD/build/rch-target}/frob-e2e/debug/frob-e2e"; do
+    if [ -x "${_cand}" ]; then
+      printf '%s' "${_cand}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+_write_stub_cargo() {
+  local stub_path="$1"
+  cat > "${stub_path}" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+mode="${STUB_CARGO_MODE:-normal}"
+target=""
+exact_fn=""
+prev=""
+for arg in "$@"; do
+  if [ "${prev}" = "--test" ]; then
+    target="${arg}"
+  elif [ "${prev}" = "--exact" ]; then
+    exact_fn="${arg}"
+  fi
+  prev="${arg}"
+done
+
+if [ "${target}" = "g0_laws" ]; then
+  if [ -n "${FROB_GAUNTLET_RECEIPTS_DIR:-}" ]; then
+    mkdir -p "${FROB_GAUNTLET_RECEIPTS_DIR}"
+    cat > "${FROB_GAUNTLET_RECEIPTS_DIR}/g0_laws.json" <<'JSON'
+{"schema":"frob.gauntlet.receipt/1","tier":"G0","exit":0,"entries":[{"id":"law:cx_constructions@host","outcome":"pass"}]}
+JSON
+  fi
+  printf 'running 1 test\ntest cx_constructions ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
+  exit 0
+fi
+
+if [ "${target}" = "seed_controls" ]; then
+  printf 'seed_controls: plan_time=79 noop=true\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
+  exit 0
+fi
+
+if [ "${target}" = "seed_join" ]; then
+  printf 'seed_join: cx_rows=292 errors=0\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
+  exit 0
+fi
+
+if [ "${target}" = "cx_constructions" ] && [ -z "${exact_fn}" ]; then
+  printf 'running 12 tests\n'
+  if [ "${mode}" != "missing_summary" ]; then
+    printf 'N10_CX_SEED_SUMMARY entries=79 seeded=32 runnable=28 obligations=4 findings=47 digest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n'
+  fi
+  printf 'test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
+  exit 0
+fi
+
+if [ "${target}" = "cx_constructions" ] && [ -n "${exact_fn}" ]; then
+  case "${mode}" in
+    survive)
+      printf 'running 1 test\ntest %s ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n' "${exact_fn}"
+      exit 0
+      ;;
+    compile_error)
+      printf 'error[E0425]: cannot find value `broken` in this scope\n' >&2
+      exit 101
+      ;;
+    missing_driver)
+      printf 'stub cargo: simulated command not found\n' >&2
+      exit 127
+      ;;
+    *)
+      root="${FROB_N10_CX_ROOT:-}"
+      cx_file="${root}/crates/frob-conformance/registry/counterexamples.toml"
+      case "${exact_fn}" in
+        cx_chapter10_count)
+          if [ -f "${cx_file}" ] && [ "$(grep -c 'id = "CX-042"' "${cx_file}" || true)" = "2" ]; then
+            printf 'running 1 test\ntest cx_chapter10_count ... FAILED\n\nfailures:\nduplicate id CX-042\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n'
+          else
+            printf 'running 1 test\ntest cx_chapter10_count ... FAILED\n\nfailures:\nchapter 10 count is 78, expected 79\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n'
+          fi
+          exit 101
+          ;;
+        cx_ids_append_only)
+          printf 'running 1 test\ntest cx_ids_append_only ... FAILED\n\nfailures:\nmissing CX-042 from frozen list\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n'
+          exit 101
+          ;;
+        cx_kind_closed_list)
+          printf 'running 1 test\ntest cx_kind_closed_list ... FAILED\n\nfailures:\ninvalid control_kind `mutaton`\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n'
+          exit 101
+          ;;
+        cx_gates_match_table)
+          printf 'running 1 test\ntest cx_gates_match_table ... FAILED\n\nfailures:\nCX-072 missing GATE-CORTEX-10\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n'
+          exit 101
+          ;;
+        cx_gates_exist)
+          printf 'running 1 test\ntest cx_gates_exist ... FAILED\n\nfailures:\nCX-094 unknown gate GATE-AUGUR-016\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n'
+          exit 101
+          ;;
+        *)
+          printf 'unexpected exact_fn %s\n' "${exact_fn}" >&2
+          exit 101
+          ;;
+      esac
+      ;;
+  esac
+fi
+
+printf 'unexpected stub cargo invocation: %s\n' "$*" >&2
+exit 2
+STUB
+  chmod +x "${stub_path}"
+}
+
+_REAL_FROB_E2E=""
+if _REAL_FROB_E2E="$(_resolve_frob_e2e)"; then
+  if (
+    set -euo pipefail
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/n10_cx_e2e_normal.XXXXXX")"
+    mkdir -p "${tmp_dir}/bin" "${tmp_dir}/logs" "${tmp_dir}/scratch"
+    _write_stub_cargo "${tmp_dir}/bin/cargo"
+    rc=0
+    PATH="${tmp_dir}/bin:${PATH}" \
+      FROB_E2E_TOOL="${_REAL_FROB_E2E}" \
+      E2E_LOGS_ROOT="${tmp_dir}/logs" \
+      E2E_SCRATCH_ROOT="${tmp_dir}/scratch" \
+      STUB_CARGO_MODE="normal" \
+      /bin/bash "${TARGET}" > "${tmp_dir}/run.out" 2> "${tmp_dir}/run.err" || rc=$?
+    test "${rc}" -eq 0
+    log_file="$(find "${tmp_dir}/logs" -name '*.ndjson' | head -n 1)"
+    test -n "${log_file}" && test -f "${log_file}"
+    "${_REAL_FROB_E2E}" lint --log "${log_file}" > "${tmp_dir}/lint.out" 2>&1
+    python3 -B - "${log_file}" <<'PY'
+import json, pathlib, sys
+events = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line.strip()]
+summary = [e for e in events if e.get("event") == "summary"]
+assert len(summary) == 1, f"expected 1 summary, got {len(summary)}"
+assert summary[0].get("asserts_failed", 1) == 0, f"unexpected failed asserts: {summary[0]}"
+assert summary[0].get("gates_claimable") is True, f"gates_claimable must be True: {summary[0]}"
+assert summary[0].get("controls_caught") == 6, f"expected 6 caught controls, got {summary[0]}"
+ncs = [e for e in events if e.get("event") == "assert" and e.get("kind") == "negative-control" and e.get("status") == "pass" and e.get("caught") is True]
+assert len(ncs) == 6, f"expected 6 passing negative-control asserts, got {len(ncs)}"
+PY
+  ); then
+    pass "real frob-e2e normal Steps 1-6 replay passes with 0 lint findings and 6 caught negative controls"
+  else
+    fail "real frob-e2e normal Steps 1-6 replay failed"
+  fi
+
+  if (
+    set -euo pipefail
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/n10_cx_e2e_neg.XXXXXX")"
+    mkdir -p "${tmp_dir}/bin"
+    _write_stub_cargo "${tmp_dir}/bin/cargo"
+    for bad_mode in missing_summary survive; do
+      mkdir -p "${tmp_dir}/${bad_mode}/logs" "${tmp_dir}/${bad_mode}/scratch"
+      rc=0
+      PATH="${tmp_dir}/bin:${PATH}" \
+        FROB_E2E_TOOL="${_REAL_FROB_E2E}" \
+        E2E_LOGS_ROOT="${tmp_dir}/${bad_mode}/logs" \
+        E2E_SCRATCH_ROOT="${tmp_dir}/${bad_mode}/scratch" \
+        STUB_CARGO_MODE="${bad_mode}" \
+        /bin/bash "${TARGET}" > "${tmp_dir}/${bad_mode}/out" 2>&1 || rc=$?
+      test "${rc}" -ne 0
+    done
+  ); then
+    pass "normal replay fails closed on missing N10_CX_SEED_SUMMARY and survived Step 5 plant"
+  else
+    fail "normal replay fail-closed check failed"
+  fi
+
+  if (
+    set -euo pipefail
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/n10_cx_e2e_plants.XXXXXX")"
+    mkdir -p "${tmp_dir}/bin"
+    _write_stub_cargo "${tmp_dir}/bin/cargo"
+    for pname in delete-entry duplicate-entry bad-kind remove-cx072-gate misspell-gate; do
+      mkdir -p "${tmp_dir}/${pname}/logs" "${tmp_dir}/${pname}/scratch"
+      rc=0
+      PATH="${tmp_dir}/bin:${PATH}" \
+        FROB_E2E_TOOL="${_REAL_FROB_E2E}" \
+        E2E_LOGS_ROOT="${tmp_dir}/${pname}/logs" \
+        E2E_SCRATCH_ROOT="${tmp_dir}/${pname}/scratch" \
+        E2E_PLANT_FAILURE="${pname}" \
+        STUB_CARGO_MODE="normal" \
+        /bin/bash "${TARGET}" > "${tmp_dir}/${pname}/out" 2>&1 || rc=$?
+      test "${rc}" -eq 1
+      log_file="$(find "${tmp_dir}/${pname}/logs" -name '*.ndjson' | head -n 1)"
+      test -n "${log_file}" && test -f "${log_file}"
+      "${_REAL_FROB_E2E}" lint --log "${log_file}" > "${tmp_dir}/${pname}/lint.out" 2>&1
+      python3 -B - "${log_file}" "${pname}" <<'PY'
+import json, pathlib, sys
+events = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line.strip()]
+pname = sys.argv[2]
+failed = [e for e in events if e.get("event") == "assert" and e.get("status") == "fail"]
+assert len(failed) == 1, f"{pname}: expected 1 failed assert, got {failed}"
+assert pname in failed[0].get("name", ""), f"{pname}: failed assert missing plant name: {failed[0]}"
+PY
+    done
+  ); then
+    pass "real frob-e2e --verify-plants replay passes for all 5 declared plants (exit 1, lint 0)"
+  else
+    fail "real frob-e2e --verify-plants replay failed"
+  fi
+
+  if (
+    set -euo pipefail
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/n10_cx_e2e_plant_neg.XXXXXX")"
+    mkdir -p "${tmp_dir}/bin"
+    _write_stub_cargo "${tmp_dir}/bin/cargo"
+    mkdir -p "${tmp_dir}/survive/logs" "${tmp_dir}/survive/scratch"
+    rc=0
+    PATH="${tmp_dir}/bin:${PATH}" FROB_E2E_TOOL="${_REAL_FROB_E2E}" \
+      E2E_LOGS_ROOT="${tmp_dir}/survive/logs" E2E_SCRATCH_ROOT="${tmp_dir}/survive/scratch" \
+      E2E_PLANT_FAILURE="delete-entry" STUB_CARGO_MODE="survive" \
+      /bin/bash "${TARGET}" > "${tmp_dir}/survive/out" 2>&1 || rc=$?
+    test "${rc}" -eq 0
+    for err_mode in compile_error missing_driver; do
+      mkdir -p "${tmp_dir}/${err_mode}/logs" "${tmp_dir}/${err_mode}/scratch"
+      rc=0
+      PATH="${tmp_dir}/bin:${PATH}" FROB_E2E_TOOL="${_REAL_FROB_E2E}" \
+        E2E_LOGS_ROOT="${tmp_dir}/${err_mode}/logs" E2E_SCRATCH_ROOT="${tmp_dir}/${err_mode}/scratch" \
+        E2E_PLANT_FAILURE="delete-entry" STUB_CARGO_MODE="${err_mode}" \
+        /bin/bash "${TARGET}" > "${tmp_dir}/${err_mode}/out" 2>&1 || rc=$?
+      test "${rc}" -eq 2
+    done
+  ); then
+    pass "--verify-plants distinguishes survived (0) vs compile error (2) vs missing driver (2)"
+  else
+    fail "--verify-plants fail-closed discrimination failed"
+  fi
 fi
 
 printf 'registry_n10_cx_test.sh: %d passed, %d failed\n' "${PASS}" "${FAIL}"

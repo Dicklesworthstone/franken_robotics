@@ -41,6 +41,15 @@ print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())
 PY
 }
 
+_is_sha256_hex() {
+  local val="$1"
+  [ "${#val}" -eq 64 ] || return 1
+  case "${val}" in
+    *[!0-9a-f]*) return 1 ;;
+  esac
+  return 0
+}
+
 _hits() {
   awk -v marker="$1" 'index($0, marker) {n++} END {print n+0}' "$2"
 }
@@ -174,11 +183,14 @@ _assert_plant_catch() {
   local tok2="${7:-}"
   local combined="${E2E_WORK_DIR}/${assert_name}.combined.log"
   cat "${stdout_file}" "${stderr_file}" > "${combined}" 2>/dev/null || true
+  # Emit a real STD-E2E `kind="negative-control"` assert on GATE-GAUNT-01 so
+  # `frob-e2e lint` records `controls_caught > 0` and verifies exact libtest failure.
+  e2e_assert_libtest_control "${assert_name}" "GATE-GAUNT-01" --exact "${test_fn}"
   if _plant_output_proves_catch "${exit_code}" "${combined}" "${test_fn}" "${tok1}" "${tok2}"; then
-    e2e_assert_eq "${assert_name}" "1" "1" --gate "GATE-GAUNT-01"
+    e2e_assert_eq "${assert_name}_diagnostic" "1" "1" --gate "GATE-GAUNT-01"
     return 0
   else
-    e2e_assert_eq "${assert_name}" "0" "1" --gate "GATE-GAUNT-01"
+    e2e_assert_eq "${assert_name}_diagnostic" "0" "1" --gate "GATE-GAUNT-01"
     return 1
   fi
 }
@@ -212,7 +224,7 @@ if [ "${DRY}" != "1" ]; then
   mkdir -p "${FROB_GAUNTLET_RECEIPTS_DIR}" "${FROB_CX_SCRATCH}"
 fi
 
-CARGO_TEST=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" -j 1 -p frob-conformance --test)
+CARGO_TEST=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 --config profile.dev.debug=0 --config profile.test.debug=0 -p frob-conformance --test)
 
 _run_verify_plant() {
   local plant="$1"
@@ -228,17 +240,22 @@ _run_verify_plant() {
   _stage_scratch_tree "${E2E_REPO_ROOT}" "${pdir}"
   _apply_n10_plant "${plant}" "${pdir}"
   _in_workspace e2e_cmd --name "plant_${plant}" --expect-exit 0,101 -- \
-    env "FROB_N10_CX_ROOT=${pdir}" "${CARGO_TEST[@]}" cx_constructions -- --exact "${test_fn}" --nocapture
+    env "FROB_N10_CX_ROOT=${pdir}" "${CARGO_TEST[@]}" cx_constructions -- --exact "${test_fn}" --nocapture || true
   local combined="${E2E_WORK_DIR}/verify_${plant}.combined.log"
   cat "${E2E_LAST_STDOUT}" "${E2E_LAST_STDERR}" > "${combined}" 2>/dev/null || true
-  local proved=0
-  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "${combined}" "${test_fn}" "${tok1}" "${tok2}"; then
-    proved=1
+  if [ "${E2E_LAST_EXIT}" = "0" ]; then
+    # Plant survived: emit passing assert and exit 0 so `run-all.sh --verify-plants` flags survival.
+    e2e_assert_eq "plant_${plant}_exit" "0" "0" --gate "GATE-GAUNT-01"
+    exit 0
   fi
-  # Under `--verify-plants`, catching the plant intentionally fails the flipped assertion (`1 != 0`)
-  # so `run-all.sh --verify-plants` records the plant as actively caught.
-  e2e_assert_eq "plant_${plant}_proved" "${proved}" "0" --gate "GATE-GAUNT-01"
-  exit 0
+  if _plant_output_proves_catch "${E2E_LAST_EXIT}" "${combined}" "${test_fn}" "${tok1}" "${tok2}"; then
+    # Authentic catch: emit single plant-named failed assert so `_e2e_finish` exits 1 with lint=0.
+    e2e_assert_eq "plant_${plant}_rejected" "rejected:${test_fn}:${tok1}" "accepted" --gate "GATE-GAUNT-01"
+    exit 0
+  fi
+  # Compile errors, missing binary (127), or unrelated panics are harness errors (exit 2), never a catch.
+  e2e_assert_eq "harness_driver_execution_error" "exit=${E2E_LAST_EXIT}" "libtest_failure_with_diagnostic" --gate "GATE-GAUNT-01"
+  exit 2
 }
 
 if e2e_plant "delete-entry"; then
@@ -286,6 +303,7 @@ fi
 e2e_step "unit_tests" "Run all 12 N10-CX unit tests in cx_constructions"
 _in_workspace e2e_cmd --name "unit_tests" -- \
   "${CARGO_TEST[@]}" cx_constructions -- --test-threads=1 --nocapture --format=pretty
+_entries_live=0
 _seeded_live=0
 _runnable_live=0
 _obligations_live=0
@@ -293,15 +311,15 @@ _findings_live=0
 if [ "${DRY}" != "1" ]; then
   e2e_assert_eq "unit_tests_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
   e2e_assert_eq "unit_tests_12_passed" "$(_hits '12 passed; 0 failed' "${E2E_LAST_STDOUT}")" "1" --gate "GATE-GAUNT-01"
-  read -r _seeded_live _runnable_live _obligations_live _findings_live <<EOF
+  read -r _entries_live _seeded_live _runnable_live _obligations_live _findings_live <<EOF
 $(python3 -B - "${E2E_LAST_STDOUT}" <<'PY'
 import pathlib, re, sys
 txt = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
-m = re.search(r"N10_CX_SEED_SUMMARY entries=79 seeded=(\d+) runnable=(\d+) obligations=(\d+) findings=(\d+)", txt)
+m = re.search(r"N10_CX_SEED_SUMMARY entries=(\d+) seeded=(\d+) runnable=(\d+) obligations=(\d+) findings=(\d+)", txt)
 if not m:
-    print("0 0 0 0")
+    print("0 0 0 0 0")
 else:
-    print(f"{m.group(1)} {m.group(2)} {m.group(3)} {m.group(4)}")
+    print(f"{m.group(1)} {m.group(2)} {m.group(3)} {m.group(4)} {m.group(5)}")
 PY
 )
 EOF
@@ -333,6 +351,12 @@ if [ "${DRY}" != "1" ]; then
   e2e_assert_eq "seed_pass_2_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
   e2e_assert_eq "seed_pass_2_noop" "$(_hits 'noop=true' "${E2E_LAST_STDOUT}")" "1" --gate "GATE-GAUNT-01"
   SEED_DIGEST_2="$(_file_digest "${SEED_TREE}/crates/frob-conformance/registry/controls.toml")"
+  _d1_ok=0
+  _d2_ok=0
+  if _is_sha256_hex "${SEED_DIGEST_1}"; then _d1_ok=1; fi
+  if _is_sha256_hex "${SEED_DIGEST_2}"; then _d2_ok=1; fi
+  e2e_assert_eq "seed_digest_1_valid_sha256" "${_d1_ok}" "1" --gate "GATE-GAUNT-01"
+  e2e_assert_eq "seed_digest_2_valid_sha256" "${_d2_ok}" "1" --gate "GATE-GAUNT-01"
   e2e_assert_digest_eq "seed_idempotent_controls_digest" "${SEED_DIGEST_2}" "${SEED_DIGEST_1}" --gate "GATE-GAUNT-01"
 fi
 
@@ -349,7 +373,7 @@ fi
 # ---------------------------------------------------------------------------
 e2e_step "printout_and_obligations" "Verify printouts and report counts against 79"
 if [ "${DRY}" != "1" ]; then
-  e2e_metric "n10_cx_entries" "79" "entries" "==" "79" --gate "GATE-GAUNT-01"
+  e2e_metric "n10_cx_entries" "${_entries_live}" "entries" "==" "79" --gate "GATE-GAUNT-01"
   e2e_metric "n10_cx_accounted" "$((_seeded_live + _findings_live))" "entries" "==" "79" --gate "GATE-GAUNT-01"
   e2e_metric "n10_cx_seeded_controls" "${_seeded_live}" "controls" --observe
   e2e_metric "n10_cx_runnable_controls" "${_runnable_live}" "controls" --observe
@@ -377,15 +401,15 @@ EOF
     _stage_scratch_tree "${E2E_REPO_ROOT}" "${_pdir}"
     _apply_n10_plant "${_p}" "${_pdir}"
     _in_workspace e2e_cmd --name "step5_${_p}" --expect-exit 0,101 -- \
-      env "FROB_N10_CX_ROOT=${_pdir}" "${CARGO_TEST[@]}" cx_constructions -- --exact "${_fn}" --nocapture
+      env "FROB_N10_CX_ROOT=${_pdir}" "${CARGO_TEST[@]}" cx_constructions -- --exact "${_fn}" --nocapture || true
     if _assert_plant_catch "step5_${_p}_caught" "${E2E_LAST_EXIT}" "${E2E_LAST_STDOUT}" "${E2E_LAST_STDERR}" "${_fn}" "${_t1}" "${_t2}"; then
       _plants_caught=$((_plants_caught + 1))
     fi
   done
   # Also confirm delete-entry fails cx_ids_append_only directly.
   _in_workspace e2e_cmd --name "step5_delete_entry_append_only" --expect-exit 0,101 -- \
-    env "FROB_N10_CX_ROOT=${E2E_WORK_DIR}/plants/delete-entry" "${CARGO_TEST[@]}" cx_constructions -- --exact cx_ids_append_only --nocapture
-  _assert_plant_catch "step5_delete_entry_append_only_caught" "${E2E_LAST_EXIT}" "${E2E_LAST_STDOUT}" "${E2E_LAST_STDERR}" "cx_ids_append_only" "CX-042" ""
+    env "FROB_N10_CX_ROOT=${E2E_WORK_DIR}/plants/delete-entry" "${CARGO_TEST[@]}" cx_constructions -- --exact cx_ids_append_only --nocapture || true
+  _assert_plant_catch "step5_delete_entry_append_only_caught" "${E2E_LAST_EXIT}" "${E2E_LAST_STDOUT}" "${E2E_LAST_STDERR}" "cx_ids_append_only" "CX-042" "" || true
   e2e_metric "n10_cx_plants_caught" "${_plants_caught}" "plants" "==" "5" --gate "GATE-GAUNT-01"
 fi
 
@@ -403,8 +427,8 @@ e2e_assert_digest_eq "live_controls_unchanged" "${LIVE_CONTROLS_AFTER}" "${LIVE_
 e2e_assert_digest_eq "live_counterexamples_unchanged" "${LIVE_CX_AFTER}" "${LIVE_CX_BEFORE}" --gate "GATE-GAUNT-01"
 
 _ev_file="${E2E_ARTIFACTS_DIR}/evidence.json"
-printf '{"claim":"known-answer","class":"Tested","tier":"G0:host","determinism":"D0","seed":%s,"gate":"GATE-GAUNT-01","bead":"N10-CX","entries":79,"seeded_controls":%s,"runnable_controls":%s,"obligations":%s,"open_findings":%s,"plants_caught":%s,"controls_digest_pass1":"%s","controls_digest_pass2":"%s"}\n' \
-  "${E2E_SEED}" "${_seeded_live}" "${_runnable_live}" "${_obligations_live}" "${_findings_live}" "${_plants_caught}" "${SEED_DIGEST_1}" "${SEED_DIGEST_2}" \
+printf '{"claim":"known-answer","class":"Tested","tier":"G0:host","determinism":"D0","seed":%s,"gate":"GATE-GAUNT-01","bead":"N10-CX","entries":%s,"seeded_controls":%s,"runnable_controls":%s,"obligations":%s,"open_findings":%s,"plants_caught":%s,"controls_digest_pass1":"%s","controls_digest_pass2":"%s"}\n' \
+  "${E2E_SEED}" "${_entries_live}" "${_seeded_live}" "${_runnable_live}" "${_obligations_live}" "${_findings_live}" "${_plants_caught}" "${SEED_DIGEST_1}" "${SEED_DIGEST_2}" \
   > "${_ev_file}"
 
 e2e_cmd --name "emit_evidence_json" -- cat "${_ev_file}"

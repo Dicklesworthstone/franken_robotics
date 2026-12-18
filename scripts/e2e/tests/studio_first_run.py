@@ -74,11 +74,44 @@ def check_prose(text):
             raise ValueError(f"missing {required}")
 
 
+HOME_META_HEDGED = re.compile(r"\b(?:roadmap|explore the plan|planned\s+[\w\s-]*search)\b", re.IGNORECASE)
+HOME_META_TAGS = (
+    ("title", r"<title>([^<]+)</title>"),
+    ("description", r'<meta name="description" content="([^"]+)"'),
+    ("og:title", r'<meta property="og:title" content="([^"]+)"'),
+    ("og:description", r'<meta property="og:description" content="([^"]+)"'),
+    ("og:image:alt", r'<meta property="og:image:alt" content="([^"]+)"'),
+    ("twitter:title", r'<meta name="twitter:title" content="([^"]+)"'),
+    ("twitter:description", r'<meta name="twitter:description" content="([^"]+)"'),
+    ("twitter:image:alt", r'<meta name="twitter:image:alt" content="([^"]+)"'),
+)
+
+
+def check_home_metadata(html):
+    head = html.split("<head>", 1)[1].split("</head>", 1)[0]
+    for name, pattern in HOME_META_TAGS:
+        match = re.search(pattern, head)
+        if not match:
+            raise ValueError(f"rendered home head missing {name}")
+        if bad := HOME_META_HEDGED.search(match[1]):
+            raise ValueError(f"rendered home {name} uses ruled-out plan copy: {bad[0]}")
+
+
+def check_build_metadata(build_ts):
+    share_block = build_ts.split("const home = {", 1)[1].split("};", 1)[0]
+    root_block = build_ts.split('path: "/",', 1)[1].split("body: home(", 1)[0]
+    for label, block in (("home share alt", share_block), ("home page metadata", root_block)):
+        if bad := HOME_META_HEDGED.search(block):
+            raise ValueError(f"build.ts {label} uses ruled-out plan copy: {bad[0]}")
+
+
 def check_home(home, passed):
     pill = re.search(r'<p class="pill">.*?(\d+) gates? passed</p>', home)
     counts = re.findall(r"(\d+) gates? passed\b", home)
     if not pill or len(counts) < 2 or any(int(n) != passed for n in counts):
         raise ValueError(f"home pill and body expected {passed} gates passed, observed {counts}")
+    if "<head>" in home:
+        check_home_metadata(home)
 
 
 TARGET = re.compile(r"\b(?:target\w*|goals?|budget\w*|aim\w*|plan\w*|proposed|illustrat\w*)\b", re.IGNORECASE)
@@ -150,6 +183,7 @@ class FirstRun(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.readme = (ROOT / "README.md").read_text()
+        cls.build = (ROOT / "web/src/build.ts").read_text()
         cls.home = (ROOT / "web/src/home.ts").read_text()
         cls.kitchen = (ROOT / "web/src/kitchen/page.ts").read_text()
         cls.body = (ROOT / "web/src/chapters/body.ts").read_text()
@@ -223,6 +257,7 @@ class FirstRun(unittest.TestCase):
         self.assertRegex(self.home, r'<section class="libcta".*?\$\{progress\}')
         self.assertNotRegex(self.home, r"\b\d+ gates? passed\b")
         check_claims(self.home, self.body, self.question)
+        check_build_metadata(self.build)
         check_model_guide(self.kitchen)
         check_world_model(self.prose, self.gates)
         if site := os.getenv("FROB_STUDIO_SITE"):
@@ -264,6 +299,63 @@ class FirstRun(unittest.TestCase):
             check_claims(self.home, self.body, self.question + '\n"256 bodies on one GPU."')
         with self.assertRaises(ValueError):
             check_world_model(self.prose.replace("GATE-WM-03", "GATE-WM-99"), self.gates)
+
+    def test_home_metadata_controls(self):
+        check_build_metadata(self.build)
+        for name, old, planted in (
+            (
+                "title",
+                "FrankenRobotics · Every robot that can do the job",
+                "FrankenRobotics · Kitchen simulation and robotics lab roadmap",
+            ),
+            (
+                "description",
+                (
+                    "A robotics lab for AI agents. Describe a mission and get every robot that can do it, "
+                    "why the others fail, and a build packet for the one you pick."
+                ),
+                (
+                    "Run the kitchen simulation in your browser and explore the plan for finding every robot "
+                    "that can do a job."
+                ),
+            ),
+            (
+                "og_image_alt",
+                (
+                    "A dark hall of robots facing a lit doorway. Those that fit it glow; the rest are dark. "
+                    "Headline: Name the job. Get every robot that can do it."
+                ),
+                "A lineup of robots illustrates the planned mission search. The doorway highlights size alone.",
+            ),
+        ):
+            with self.subTest(source=name):
+                mutated = self.build.replace(old, planted, 1)
+                self.assertNotEqual(mutated, self.build)
+                with self.assertRaises(ValueError):
+                    check_build_metadata(mutated)
+        sample_head = (
+            "<head>"
+            "<title>FrankenRobotics · Every robot that can do the job</title>"
+            '<meta name="description" content="A robotics lab for AI agents.">'
+            '<meta property="og:title" content="FrankenRobotics · Every robot that can do the job">'
+            '<meta property="og:description" content="A robotics lab for AI agents.">'
+            '<meta property="og:image:alt" content="A dark hall of robots facing a lit doorway.">'
+            '<meta name="twitter:title" content="FrankenRobotics · Every robot that can do the job">'
+            '<meta name="twitter:description" content="A robotics lab for AI agents.">'
+            '<meta name="twitter:image:alt" content="A dark hall of robots facing a lit doorway.">'
+            "</head>"
+        )
+        check_home_metadata(sample_head)
+        for name, old, planted in (
+            ("title", "Every robot that can do the job", "Kitchen simulation and robotics lab roadmap"),
+            ("description", "A robotics lab for AI agents.", "explore the plan for finding every robot"),
+            ("alt", "A dark hall of robots facing a lit doorway.", "illustrates the planned mission search"),
+        ):
+            with self.subTest(rendered=name):
+                mutated = sample_head.replace(old, planted, 1)
+                self.assertNotEqual(mutated, sample_head)
+                with self.assertRaises(ValueError):
+                    check_home_metadata(mutated)
 
     def test_preview_is_distinct_from_applied_control(self):
         for plant in (

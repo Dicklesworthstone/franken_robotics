@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Unit & adversarial negative-control tests for tools/oracle/shadow_audit.py (RCB-04)."""
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ORACLE_DIR = Path(__file__).resolve().parents[1]
+if str(ORACLE_DIR) not in sys.path:
+    sys.path.insert(0, str(ORACLE_DIR))
+
+import shadow_audit  # noqa: E402
+
+
+class ShadowAuditTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory(prefix="frob-shadow-audit-unit-")
+        self.tmp = Path(self._td.name)
+        self.repo_root = ORACLE_DIR.parents[1]
+
+    def tearDown(self) -> None:
+        self._td.cleanup()
+
+    def test_live_repo_dossier_is_deterministic_and_stub_free(self) -> None:
+        r1 = shadow_audit.run_shadow_audit(self.repo_root)
+        r2 = shadow_audit.run_shadow_audit(self.repo_root)
+        self.assertTrue(r1["ok"], f"unexpected errors: {r1['errors']}")
+        self.assertEqual(r1["schema"], "frob.shadow-audit/1")
+        self.assertEqual(r1["shadow_bead_count"], 23)
+        self.assertGreaterEqual(r1["ready_for_central_verify"], 15)
+        self.assertGreaterEqual(r1["has_explicit_delta"], 4)
+        self.assertTrue(r1["check_owners_exact_six"])
+        self.assertEqual(r1["dossier_sha256"], r2["dossier_sha256"])
+
+    def test_nc1_forged_shadow_close_with_todo_macro_refused(self) -> None:
+        stub_src = self.tmp / "stub.rs"
+        stub_src.write_text("pub fn solve() -> u32 {\n    todo!()\n}\n", encoding="utf-8")
+        test_rs = self.tmp / "t.rs"
+        test_rs.write_text("#[test] fn ok() {}\n", encoding="utf-8")
+        errs = shadow_audit.validate_shadow_claim(
+            bead_key="BD-999",
+            claimed_ready=True,
+            source_paths=[stub_src],
+            test_paths=[test_rs],
+        )
+        self.assertTrue(any("forged-shadow-close" in e and "stub macro" in e for e in errs))
+
+    def test_nc1b_comment_or_string_mentioning_todo_is_not_false_positive(self) -> None:
+        clean_src = self.tmp / "clean.rs"
+        clean_src.write_text(
+            '// Forbidden: todo!() or unimplemented!()\n'
+            'pub const MSG: &str = "never write todo!()";\n'
+            'pub fn solve() -> u32 { 42 }\n',
+            encoding="utf-8",
+        )
+        self.assertEqual(shadow_audit.scan_live_stubs(clean_src), [])
+
+    def test_nc2_self_certified_record_gate_refused(self) -> None:
+        ok, msg = shadow_audit.verify_independent_gate_record(
+            "sess-impl-42", ["sess-impl-42", "sess-helper-7"]
+        )
+        self.assertFalse(ok)
+        self.assertIn("self-certified-gate-refused", msg)
+
+        ok2, _ = shadow_audit.verify_independent_gate_record(
+            "sess-independent-99", ["sess-impl-42", "sess-helper-7"]
+        )
+        self.assertTrue(ok2)
+
+    def test_nc3_seventh_check_owner_refused(self) -> None:
+        asm = (self.repo_root / "crates/xtask/src/assembly.rs").read_text(encoding="utf-8")
+        mutated = asm.replace(
+            '("check-stack", stack::verify::OWNED_RULES),',
+            '("check-stack", stack::verify::OWNED_RULES),\n    ("check-extra", &[]),',
+            1,
+        )
+        bad_asm = self.tmp / "assembly_seven.rs"
+        bad_asm.write_text(mutated, encoding="utf-8")
+        res = shadow_audit.run_shadow_audit(self.repo_root, assembly_path=bad_asm)
+        self.assertFalse(res["ok"])
+        self.assertTrue(any("check-owners-not-six" in e for e in res["errors"]))
+
+    def test_nc4_empty_control_history_refused_when_m0_certified_claimed(self) -> None:
+        empty_ch = self.tmp / "control_history.ndjson"
+        empty_ch.write_text("", encoding="utf-8")
+        res = shadow_audit.run_shadow_audit(
+            self.repo_root, control_history_path=empty_ch, require_certified_m0=True
+        )
+        self.assertFalse(res["ok"])
+        self.assertTrue(any("empty-control-history" in e for e in res["errors"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

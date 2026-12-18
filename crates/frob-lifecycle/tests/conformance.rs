@@ -116,3 +116,48 @@ fn contract_sections_l6_and_lifecycle_oracles_pass() {
     assert!(!light.value().retirement_recommended);
     assert!(light.value().remaining_life_fraction.value() > 0.99);
 }
+
+#[test]
+fn lifecycle_fails_closed_on_extreme_overload_and_non_finite_inputs() {
+    let spec = LifecycleSpec {
+        reference_torque: Torque::new(2.0),
+        reference_cycles: 1000,
+        sn_exponent: Ratio::new(3.0),
+        reference_temperature: Temperature::new(350.0),
+        halving_interval: Temperature::new(10.0),
+        reference_thermal_life: Time::new(1000.0),
+    };
+
+    // Extreme overload must saturate to infinite damage and recommend retirement
+    // rather than underflowing N_i to 0.0 and silently dropping damage.
+    let overload = [DutyCycleBin {
+        torque: Torque::new(1e200),
+        temperature: Temperature::new(350.0),
+        duration: Time::new(1.0),
+        load_cycles: 1,
+    }];
+    let overload_res = evaluate_lifecycle(&spec, &overload, None, &[]);
+    assert!(overload_res.value().retirement_recommended);
+    assert_eq!(overload_res.value().remaining_life_fraction.value(), 0.0);
+    assert!(!overload_res.value().combined_damage.value().is_finite());
+
+    // Non-finite telemetry bin must fail closed, never report 100% remaining life.
+    let nan_bin = [DutyCycleBin {
+        torque: Torque::new(f64::NAN),
+        temperature: Temperature::new(350.0),
+        duration: Time::new(10.0),
+        load_cycles: 5,
+    }];
+    let nan_res = evaluate_lifecycle(&spec, &nan_bin, None, &[]);
+    assert!(nan_res.value().retirement_recommended);
+    assert_eq!(nan_res.value().remaining_life_fraction.value(), 0.0);
+
+    // Invalid spec (zero reference_cycles) must also fail closed.
+    let bad_spec = LifecycleSpec {
+        reference_cycles: 0,
+        ..spec
+    };
+    let bad_spec_res = evaluate_lifecycle(&bad_spec, &[], None, &[]);
+    assert!(bad_spec_res.value().retirement_recommended);
+    assert_eq!(bad_spec_res.value().remaining_life_fraction.value(), 0.0);
+}

@@ -94,9 +94,13 @@ pub fn compute_gae(buffer: &RolloutBuffer, cfg: GaeConfig) -> Result<GaeTrajecto
         };
         let delta = tr.reward + cfg.gamma * next_v * non_terminal - tr.value_estimate;
         running_gae = delta + cfg.gamma * cfg.lambda * non_terminal * running_gae;
+        let ret = running_gae + tr.value_estimate;
+        if !delta.is_finite() || !running_gae.is_finite() || !ret.is_finite() {
+            return Err(GaeError::NonFiniteTrajectory);
+        }
         td_errors[t] = delta;
         advantages[t] = running_gae;
-        returns[t] = running_gae + tr.value_estimate;
+        returns[t] = ret;
     }
 
     let mean = advantages.iter().sum::<f64>() / (n as f64);
@@ -106,6 +110,9 @@ pub fn compute_gae(buffer: &RolloutBuffer, cfg: GaeConfig) -> Result<GaeTrajecto
         .sum::<f64>()
         / (n as f64);
     let std = var.sqrt();
+    if !mean.is_finite() || !var.is_finite() || !std.is_finite() {
+        return Err(GaeError::NonFiniteTrajectory);
+    }
     let normalized_advantages = if std > 1e-12 {
         advantages.iter().map(|&a| (a - mean) / std).collect()
     } else {

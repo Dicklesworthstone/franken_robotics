@@ -92,6 +92,17 @@ pub fn evaluate_lifecycle(
     packet: Option<&FoundryBuildPacket>,
     upstream_claims: &[ClaimProduct],
 ) -> GroundResult<LifecycleAssessment> {
+    let spec_valid = spec.reference_torque.value().is_finite()
+        && spec.reference_torque.value() > 0.0
+        && spec.reference_cycles > 0
+        && spec.sn_exponent.value().is_finite()
+        && spec.sn_exponent.value() > 0.0
+        && spec.reference_temperature.value().is_finite()
+        && spec.halving_interval.value().is_finite()
+        && spec.halving_interval.value() > 0.0
+        && spec.reference_thermal_life.value().is_finite()
+        && spec.reference_thermal_life.value() > 0.0;
+
     let tau_ref = spec.reference_torque.value().abs().max(1e-12);
     let n_ref = (spec.reference_cycles.max(1)) as f64;
     let k = spec.sn_exponent.value().max(1e-6);
@@ -99,6 +110,7 @@ pub fn evaluate_lifecycle(
     let dt_half = spec.halving_interval.value().abs().max(1e-6);
     let life_ref_s = spec.reference_thermal_life.value().max(1e-12);
 
+    let mut invalid_input = !spec_valid;
     let mut total_cycles = 0u64;
     let mut total_s = 0.0;
     let mut d_mech = 0.0;
@@ -106,37 +118,53 @@ pub fn evaluate_lifecycle(
 
     for bin in bins {
         total_cycles = total_cycles.saturating_add(bin.load_cycles);
-        let dur = bin.duration.value().max(0.0);
-        total_s += dur;
+        let raw_dur = bin.duration.value();
+        let raw_tau = bin.torque.value();
+        let raw_temp = bin.temperature.value();
+        if !raw_dur.is_finite() || raw_dur < 0.0 || !raw_tau.is_finite() || !raw_temp.is_finite() {
+            invalid_input = true;
+            continue;
+        }
+        total_s += raw_dur;
 
-        let tau = bin.torque.value().abs();
+        let tau = raw_tau.abs();
         if tau > 0.0 && bin.load_cycles > 0 {
             let load_ratio = tau / tau_ref;
-            let n_i = n_ref / load_ratio.powf(k);
-            if n_i.is_finite() && n_i > 0.0 {
-                d_mech += (bin.load_cycles as f64) / n_i;
-            }
+            // Compute cycles / N_i directly as (cycles / N_ref) * (tau / tau_ref)^k so
+            // extreme overload saturates to +inf damage rather than underflowing N_i to 0.
+            let ratio_pow = load_ratio.powf(k);
+            d_mech += ((bin.load_cycles as f64) / n_ref) * ratio_pow;
         }
 
-        if dur > 0.0 {
-            let delta_t = (bin.temperature.value() - t_ref).clamp(-120.0, 200.0);
+        if raw_dur > 0.0 {
+            let delta_t = (raw_temp - t_ref).clamp(-120.0, 200.0);
             let accel = 2.0_f64.powf(delta_t / dt_half);
-            d_therm += (dur * accel) / life_ref_s;
+            d_therm += (raw_dur * accel) / life_ref_s;
         }
     }
 
-    let combined = d_mech + d_therm;
-    let remaining = (1.0 - combined).clamp(0.0, 1.0);
+    let (d_mech_out, d_therm_out, combined, remaining, retirement_recommended) = if invalid_input {
+        (f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, true)
+    } else {
+        let combined = d_mech + d_therm;
+        let retire = !combined.is_finite() || combined >= 1.0;
+        let remaining = if combined.is_finite() {
+            (1.0 - combined).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (d_mech, d_therm, combined, remaining, retire)
+    };
     let assessment = LifecycleAssessment {
         model_id: packet.map(|p| p.model_id.clone()),
         packet_name: packet.map(|p| p.packet_name.clone()),
         total_cycles,
         total_duration: Time::new(total_s),
-        mechanical_damage: Ratio::new(d_mech),
-        thermal_damage: Ratio::new(d_therm),
+        mechanical_damage: Ratio::new(d_mech_out),
+        thermal_damage: Ratio::new(d_therm_out),
         combined_damage: Ratio::new(combined),
         remaining_life_fraction: Ratio::new(remaining),
-        retirement_recommended: combined >= 1.0,
+        retirement_recommended,
         authorization: NoAuthorization::VALUE,
         reality_line: "reality: no-claim",
     };

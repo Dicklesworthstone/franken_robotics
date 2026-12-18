@@ -7,7 +7,9 @@ use std::path::PathBuf;
 
 use frob_control::PdGains;
 use frob_core::testkit::l6_l7::{assert_no_bare_float, public_signatures};
-use frob_learn::{GaeConfig, LinearPolicy, MlpPolicy, RolloutBuffer, Transition, compute_gae};
+use frob_learn::{
+    GaeConfig, GaeError, LinearPolicy, MlpPolicy, RolloutBuffer, Transition, compute_gae,
+};
 use frob_spec::VerdictKind;
 
 fn crate_dir() -> PathBuf {
@@ -110,4 +112,37 @@ fn contract_sections_l6_and_gae_policy_oracles_pass() {
     let lin = LinearPolicy::from_pd_gains(&[PdGains { kp: 10.0, kd: 2.0 }]).expect("lin");
     let lin_prop = lin.propose_torques(&[0.5, -0.25], 3).expect("lin prop");
     assert!((lin_prop.inner().torques_nm[0] - 4.5).abs() < 1e-12);
+}
+
+#[test]
+fn gae_rejects_overflowing_trajectory_instead_of_silently_zeroing_normalized_advantages() {
+    let mut buf = RolloutBuffer::with_capacity(2);
+    buf.push(Transition {
+        tick: 0,
+        obs: vec![0.0],
+        action: vec![0.0],
+        reward: 1e308,
+        value_estimate: 0.0,
+        done: false,
+        task_verdict: VerdictKind::Pass,
+    });
+    buf.push(Transition {
+        tick: 1,
+        obs: vec![0.0],
+        action: vec![0.0],
+        reward: 1e308,
+        value_estimate: 0.0,
+        done: true,
+        task_verdict: VerdictKind::Pass,
+    });
+    let err = compute_gae(
+        &buf,
+        GaeConfig {
+            gamma: 1.0,
+            lambda: 1.0,
+            bootstrap_value: 0.0,
+        },
+    )
+    .expect_err("overflowing GAE accumulation must fail closed");
+    assert_eq!(err, GaeError::NonFiniteTrajectory);
 }

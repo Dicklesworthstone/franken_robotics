@@ -46,19 +46,23 @@ pub fn classify_robot_phylum(model: &RobotModel) -> PhylumRecord {
         .iter()
         .filter(|j| !matches!(j.kind, JointKind::Fixed))
         .count();
-    let fam = model.family.as_str();
-    let (phylum, contacts) =
-        if fam.contains("cart") || model.links.iter().any(|l| l.name.contains("wheel")) {
-            (RobotPhylum::WheeledCart, 4)
-        } else if fam.contains("quadruped") || model.symmetry == SymmetryGroupTag::D2 {
-            (RobotPhylum::Quadruped, 4)
-        } else if fam.contains("g1") || fam.contains("humanoid") || fam.contains("biped") {
-            (RobotPhylum::BipedHumanoid, 2)
-        } else if fam.contains("arm") || fam.contains("manipulator") {
-            (RobotPhylum::FixedManipulator, 0)
-        } else {
-            (RobotPhylum::Custom, 1)
-        };
+    let fam = model.family.to_ascii_lowercase();
+    let (phylum, contacts) = if fam.contains("cart")
+        || model
+            .links
+            .iter()
+            .any(|l| l.name.to_ascii_lowercase().contains("wheel"))
+    {
+        (RobotPhylum::WheeledCart, 4)
+    } else if fam.contains("quadruped") || model.symmetry == SymmetryGroupTag::D2 {
+        (RobotPhylum::Quadruped, 4)
+    } else if fam.contains("g1") || fam.contains("humanoid") || fam.contains("biped") {
+        (RobotPhylum::BipedHumanoid, 2)
+    } else if fam.contains("arm") || fam.contains("manipulator") {
+        (RobotPhylum::FixedManipulator, 0)
+    } else {
+        (RobotPhylum::Custom, 1)
+    };
 
     PhylumRecord {
         phylum,

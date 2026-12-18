@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use frob_core::qty::{Length, Mass};
 use frob_core::testkit::l6_l7::{assert_no_bare_float, public_signatures};
-use frob_model::threshold_cart_model;
+use frob_model::{LinkSpec, PrincipalInertia, RobotModel, threshold_cart_model};
 use frob_phylum::{RobotPhylum, classify_robot_phylum};
 
 fn crate_dir() -> PathBuf {
@@ -47,4 +47,43 @@ fn contract_sections_l6_and_phylum_classification_pass() {
     assert_eq!(rec.phylum, RobotPhylum::WheeledCart);
     assert_eq!(rec.canonical_tag, "wheeled-cart");
     assert_eq!(rec.actuated_joints, 2);
+}
+
+#[test]
+fn phylum_classification_is_case_insensitive_for_family_and_wheel_links() {
+    let base_link = |name: &str| LinkSpec {
+        name: name.to_owned(),
+        mass: Mass::new(2.0),
+        inertia: PrincipalInertia {
+            ixx: 0.1,
+            iyy: 0.1,
+            izz: 0.1,
+        },
+        com_xyz_m: [0.0, 0.0, 0.0],
+    };
+
+    let quad = RobotModel::build("Spot", "Quadruped", vec![base_link("trunk")], vec![])
+        .expect("quadruped model");
+    assert_eq!(classify_robot_phylum(&quad).phylum, RobotPhylum::Quadruped);
+
+    let g1 = RobotModel::build("Unitree", "G1-Humanoid", vec![base_link("pelvis")], vec![])
+        .expect("g1 model");
+    assert_eq!(
+        classify_robot_phylum(&g1).phylum,
+        RobotPhylum::BipedHumanoid
+    );
+
+    let arm =
+        RobotModel::build("Arm7", "Robot-Arm", vec![base_link("base")], vec![]).expect("arm model");
+    assert_eq!(
+        classify_robot_phylum(&arm).phylum,
+        RobotPhylum::FixedManipulator
+    );
+
+    let rover = RobotModel::build("Rover", "Custom", vec![base_link("Left_Wheel")], vec![])
+        .expect("rover model");
+    assert_eq!(
+        classify_robot_phylum(&rover).phylum,
+        RobotPhylum::WheeledCart
+    );
 }

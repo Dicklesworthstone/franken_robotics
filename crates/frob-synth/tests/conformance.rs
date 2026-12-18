@@ -91,3 +91,49 @@ axle_torque = 2.4 N*m
     assert!(best.report.overall_pass);
     assert_eq!(best.report.stages.len(), 8);
 }
+
+#[test]
+fn co_synthesis_rejects_invalid_and_over_budget_pd_gains() {
+    let base_fbot = "\
+name = \"threshold-cart\"
+family = \"wheeled-cart\"
+wheel_radius = 60 mm
+chassis_mass = 8.5 kg
+axle_torque = 2.4 N*m
+";
+    let motor = MotorEnvelope {
+        torque_constant: TorqueConstant::new(0.25),
+        phase_resistance: Resistance::new(0.4),
+        max_bus_voltage: Voltage::new(24.0),
+        max_phase_current: Current::new(15.0),
+    };
+    let spec = CoSynthesisSpec {
+        base_fbot_source: base_fbot.to_owned(),
+        motor,
+        wheel_radius_candidates: vec![Length::new(0.075)],
+        axle_torque_candidates: vec![Torque::new(2.4)],
+        gain_candidates: vec![
+            PdGains { kp: -10.0, kd: 1.0 },
+            PdGains {
+                kp: f64::NAN,
+                kd: 1.0,
+            },
+            PdGains { kp: 12.0, kd: -0.5 },
+            PdGains { kp: 500.0, kd: 1.0 }, // 500 * 0.05 rad = 25 N*m > 4 N*m budget
+            PdGains { kp: 12.0, kd: 1.5 },
+        ],
+        lip_height: Length::new(0.012),
+        front_axle_load: Force::new(41.69),
+        friction: FrictionCoefficient::new(0.85),
+        max_torque_budget: Torque::new(4.0),
+    };
+
+    let report = run_bounded_co_synthesis(&spec).expect("co-synthesis");
+    assert_eq!(report.evaluated_count, 5);
+    assert_eq!(report.feasible_count, 1);
+    let best = report
+        .best_feasible
+        .as_ref()
+        .expect("valid gain must win over invalid gains");
+    assert_eq!(best.gains, PdGains { kp: 12.0, kd: 1.5 });
+}

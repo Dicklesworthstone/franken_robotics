@@ -11,7 +11,7 @@ use std::fmt;
 
 use frob_actuate::envelope::MotorEnvelope;
 use frob_analyze::{DesignCheckInput, DesignCheckReport, run_design_check_8_stage};
-use frob_control::PdGains;
+use frob_control::{PdGains, propose_pd_torques};
 use frob_core::auth::NoAuthorization;
 use frob_core::m1_contracts::ModelId;
 use frob_core::qty::{Force, FrictionCoefficient, Length, Torque};
@@ -102,6 +102,14 @@ pub fn run_bounded_co_synthesis(spec: &CoSynthesisSpec) -> Result<CoSynthesisRep
 
     let base_doc = parse_fbot(&spec.base_fbot_source).map_err(SynthError::Parse)?;
     let chassis_mass = base_doc.mass_param("chassis_mass");
+    let spec_valid = spec.lip_height.value().is_finite()
+        && spec.lip_height.value() >= 0.0
+        && spec.front_axle_load.value().is_finite()
+        && spec.front_axle_load.value() > 0.0
+        && spec.friction.value().is_finite()
+        && spec.friction.value() > 0.0
+        && spec.max_torque_budget.value().is_finite()
+        && spec.max_torque_budget.value() > 0.0;
     let mut candidates = Vec::with_capacity(
         spec.wheel_radius_candidates.len()
             * spec.axle_torque_candidates.len()
@@ -109,6 +117,7 @@ pub fn run_bounded_co_synthesis(spec: &CoSynthesisSpec) -> Result<CoSynthesisRep
     );
 
     for &radius in &spec.wheel_radius_candidates {
+        let radius_valid = radius.value().is_finite() && radius.value() > 0.0;
         let doc_r = put_field(
             &base_doc,
             "wheel_radius",
@@ -116,6 +125,7 @@ pub fn run_bounded_co_synthesis(spec: &CoSynthesisSpec) -> Result<CoSynthesisRep
         )
         .map_err(SynthError::Lens)?;
         for &torque in &spec.axle_torque_candidates {
+            let torque_valid = torque.value().is_finite() && torque.value() > 0.0;
             let doc_rt = put_field(
                 &doc_r,
                 "axle_torque",
@@ -126,24 +136,45 @@ pub fn run_bounded_co_synthesis(spec: &CoSynthesisSpec) -> Result<CoSynthesisRep
             let model_id = chassis_mass
                 .and_then(|m| threshold_cart_model(&doc_rt.name, radius, m).ok())
                 .map(|mdl| mdl.model_id);
+            let check_input = DesignCheckInput {
+                fbot_source: canonical_fbot.clone(),
+                motor: spec.motor,
+                lip_height_m: spec.lip_height.value(),
+                front_axle_load_n: spec.front_axle_load.value(),
+                mu: spec.friction.value(),
+                max_torque_budget_nm: spec.max_torque_budget.value(),
+                reachable_samples: vec![[0.0, 0.0], [radius.value(), 0.0], [0.0, radius.value()]],
+                rips_radius: radius.value() * 2.0,
+            };
+            let base_report = run_design_check_8_stage(&check_input);
 
             for &gains in &spec.gain_candidates {
-                let check_input = DesignCheckInput {
-                    fbot_source: canonical_fbot.clone(),
-                    motor: spec.motor,
-                    lip_height_m: spec.lip_height.value(),
-                    front_axle_load_n: spec.front_axle_load.value(),
-                    mu: spec.friction.value(),
-                    max_torque_budget_nm: spec.max_torque_budget.value(),
-                    reachable_samples: vec![
-                        [0.0, 0.0],
-                        [radius.value(), 0.0],
-                        [0.0, radius.value()],
-                    ],
-                    rips_radius: radius.value() * 2.0,
+                let gains_valid = gains.kp.is_finite()
+                    && gains.kp > 0.0
+                    && gains.kd.is_finite()
+                    && gains.kd >= 0.0;
+                let nominal_step_ok = if gains_valid && spec_valid {
+                    // Verify nominal 0.05 rad (~2.9 deg) tracking step stays within torque budget.
+                    let proposed =
+                        propose_pd_torques(&[0.0], &[0.0], &[0.05], &[0.0], &[0.0], &[gains], 0);
+                    proposed
+                        .inner()
+                        .torques_nm
+                        .first()
+                        .copied()
+                        .is_some_and(|tau| {
+                            tau.is_finite() && tau.abs() <= spec.max_torque_budget.value()
+                        })
+                } else {
+                    false
                 };
-                let report = run_design_check_8_stage(&check_input);
-                let feasible = report.overall_pass && model_id.is_some();
+                let feasible = spec_valid
+                    && radius_valid
+                    && torque_valid
+                    && gains_valid
+                    && nominal_step_ok
+                    && base_report.overall_pass
+                    && model_id.is_some();
                 candidates.push(CoDesignCandidate {
                     wheel_radius: radius,
                     axle_torque: torque,
@@ -151,7 +182,7 @@ pub fn run_bounded_co_synthesis(spec: &CoSynthesisSpec) -> Result<CoSynthesisRep
                     canonical_fbot: canonical_fbot.clone(),
                     model_id: model_id.clone(),
                     feasible,
-                    report,
+                    report: base_report.clone(),
                 });
             }
         }
@@ -167,6 +198,7 @@ pub fn run_bounded_co_synthesis(spec: &CoSynthesisSpec) -> Result<CoSynthesisRep
                 .total_cmp(&b.axle_torque.value())
                 .then_with(|| a.wheel_radius.value().total_cmp(&b.wheel_radius.value()))
                 .then_with(|| a.gains.kp.total_cmp(&b.gains.kp))
+                .then_with(|| a.gains.kd.total_cmp(&b.gains.kd))
                 .then(Ordering::Equal)
         })
         .cloned();

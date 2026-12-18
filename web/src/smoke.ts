@@ -25,7 +25,92 @@ const watch = (page: Page) => {
 };
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 
+/** Check the first screen independently of the model download and later roadmap. */
+async function checkHome(width: number, height: number, mode: "plain" | "no-webgl" | "interactive") {
+  const page = watch(await browser.newPage({
+    baseURL: base, viewport: { width, height }, javaScriptEnabled: mode !== "plain", reducedMotion: "reduce",
+  }));
+  const run = { route: base + "/", width, height, mode };
+  try {
+    if (mode === "no-webgl") await page.addInitScript(() => {
+      const get = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = new Proxy(get, {
+        apply(target, canvas, args) {
+          return /webgl/i.test(args[0]) ? null : Reflect.apply(target, canvas, args);
+        },
+      });
+    });
+    await page.goto("/");
+    await page.evaluate(() => document.fonts.ready);
+    const hero = page.locator("#fig-lineup");
+    const link = hero.getByRole("link", { name: /kitchen/i });
+    assert.equal(await link.getAttribute("href"), "/kitchen/");
+    const box = await link.boundingBox();
+    assert(box && box.y >= 0 && box.y + box.height <= height && box.x >= 0 && box.x + box.width <= width,
+      "Kitchen link outside the first screen " + JSON.stringify(box));
+    const intro = await hero.locator(".lede").innerText();
+    assert.match(intro, /preview.*(?:paused|loading|without|before|unavailable|off)/i);
+    assert.match(intro, /WebGPU.*prediction.*Applied/i);
+    assert.match(await hero.locator("#fit-note").innerText(), /width.*headroom.*clear floor.*first limit/i);
+    const pill = await hero.locator(".pill").textContent();
+    const count = pill?.match(/\d+ gates? passed/)?.[0];
+    assert(count && (await page.locator(".libcta .lede").textContent())?.includes(count), "Gate counts disagree");
+    for (const id of ["batch", "preflight"]) {
+      const card = page.locator(`.stats a[href="#${id}"]`);
+      const label = card.locator("strong");
+      assert(await label.isVisible());
+      assert.match(await label.innerText(), /target|budget|goal|aim|planned|proposed/i);
+    }
+    const status = hero.locator(".console-out");
+    if (mode === "no-webgl") await hero.locator(".noscript").waitFor({ state: "attached" });
+    if (mode !== "interactive") {
+      assert(!await status.isVisible(), "Exposed an uninitialized count");
+      assert.equal(await hero.locator("[data-n=fits]").textContent(), "—");
+    } else {
+      await page.locator("#fig-lineup[data-live]").waitFor({ timeout: 20_000 });
+      const tally = async () => {
+        const total = Number(await status.locator("[data-total]").innerText());
+        assert.equal(total, width < 760 ? 56 : 99);
+        const buckets = (await status.locator("[data-n]").allInnerTexts()).map(Number);
+        assert.equal(buckets.length, 4);
+        assert(buckets.every(n => Number.isInteger(n) && n >= 0));
+        assert.equal(buckets.reduce((sum, n) => sum + n), total);
+        const description = await hero.locator("canvas").getAttribute("aria-label");
+        assert(description?.includes(`${buckets[0]} of ${total} robots fit by size`), description ?? "No label");
+        return buckets[0]!;
+      };
+      await tally();
+      const hall = hero.getByRole("button", { name: "Open hall" });
+      await hall.press("Enter");
+      const spacious = await tally();
+      const shelf = hero.getByRole("button", { name: "Low shelf" });
+      await shelf.press("Space");
+      assert(spacious > await tally());
+      assert.equal(await status.getAttribute("aria-live"), "polite");
+      assert.equal(await shelf.getAttribute("aria-pressed"), "true");
+      const slider = hero.getByRole("slider", { name: "Headroom" });
+      assert.equal(await slider.getAttribute("aria-describedby"), "fit-note");
+      await slider.press("ArrowUp");
+      assert.equal(await slider.getAttribute("aria-valuetext"), "0.43 m");
+      assert.match(await hero.locator("canvas").getAttribute("aria-label") ?? "", /headroom 0\.43 m/);
+      await tally();
+      await link.press("Enter");
+      await page.waitForURL(url => url.pathname === "/kitchen/");
+      assert(await page.locator("#viewport").count());
+    }
+    const fit = mode === "interactive" ? "keyboard, geometry, tally, navigation" : "static fit explanation, no score";
+    console.log(JSON.stringify({ ...run, count, checks: "kitchen, preview, targets, gate agreement, " + fit }));
+  } catch (error) {
+    console.error(JSON.stringify({ ...run, firstDiscrepancy: String(error) }));
+    throw error;
+  } finally {
+    await page.close();
+  }
+}
+
 try {
+  for (const [w, h] of [[390, 844], [1440, 900]] as const)
+    for (const mode of ["plain", "no-webgl", "interactive"] as const) await checkHome(w, h, mode);
   // Hold the real 3D module while a visitor picks a robot from the static catalog.
   const cold = watch(await browser.newPage({ baseURL: base }));
   let releaseStage!: () => void;

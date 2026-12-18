@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { host, origin } from "./layout";
 
 const root = resolve(import.meta.dir, "..");
-const out = join(root, "out");
+const out = resolve(process.env.FROB_STUDIO_SITE ?? join(root, "out"));
 const source = readFileSync(join(root, "../COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS.md"));
 assert(
   source.equals(readFileSync(join(out, "plan.md"))),

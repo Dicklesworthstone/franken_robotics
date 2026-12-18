@@ -81,11 +81,61 @@ def check_home(home, passed):
         raise ValueError(f"home pill and body expected {passed} gates passed, observed {counts}")
 
 
+TARGET = re.compile(r"\b(?:target\w*|goals?|budget\w*|aim\w*|plan\w*|proposed|illustrat\w*)\b", re.IGNORECASE)
+CARD_LABEL = re.compile(r'\[\s*"(256|2 s)"\s*,\s*"([^"]*)"')
+
+
+def check_claims(home, body, question):
+    """A roadmap or gate pill elsewhere cannot qualify a claim."""
+    hero = home.split('<section class="hero"', 1)[1].split("</section>", 1)[0]
+    if not re.search(r'<a\b[^>]*href="/kitchen/"[^>]*>[^<]*kitchen', hero, re.IGNORECASE):
+        raise ValueError("missing kitchen link in hero")
+    copy = " ".join(re.sub(r"<[^>]+>", " ", hero).lower().split())
+    for word in ("preview", "prediction", "applied", "width", "headroom", "clear floor"):
+        if word not in copy:
+            raise ValueError(f"hero missing {word}")
+    if re.search(r"preview (?:is|shows|means|proves|confirms|runs) (?:live |trained |model |real )*inference", copy):
+        raise ValueError("preview presented as inference")
+    if not re.search(r"preview[^.]*\b(?:paused|loading|without|before|unavailable|off)\b", copy):
+        raise ValueError("preview needs an explicit model limitation")
+    if re.search(r'data-n="fits">\s*0\s*<', hero):
+        raise ValueError("uninitialized fit count")
+    for sentence in re.split(r"[.!?]\s+", copy):
+        if not TARGET.search(sentence) and re.search(
+            r"\b(?:designs the bodies|(?:works out|generates|synthesizes) (?:the )?controllers|"
+            r"(?:runs|tests|simulates)[^.!?]*thousands of worlds|"
+            r"(?:hands back|delivers|exports|returns|gives you)[^.!?]*build packets?)\b",
+            sentence,
+        ):
+            raise ValueError("unsupported delivery claim in hero")
+    # Qualify the number in its own label, even when a reader skips the longer note.
+    labels = dict(CARD_LABEL.findall(home))
+    for number in ("256", "2 s"):
+        if not TARGET.search(labels.get(number, "")):
+            raise ValueError(f"missing target label on {number} card")
+    for chapter in ("preflight", "batch"):
+        panel = body.partition(f'id: "{chapter}"')[2].split("body: figure(", 1)[0]
+        if not TARGET.search(panel):
+            raise ValueError(f"unscoped {chapter} figure")
+    for line in question.splitlines():
+        if re.search(r"\b(?:256|two seconds|thousands of worlds)\b", line, re.IGNORECASE) and not TARGET.search(line):
+            raise ValueError(f"unscoped example {line.strip()}")
+
+
+def check_world_model(prose, gates):
+    row = next(line for line in prose.splitlines() if line.startswith("| World-Model Airlock ("))
+    names = {g["id"] for g in gates if g["id"].startswith("GATE-WM-")}
+    if not names or set(re.findall(r"GATE-WM-[\w.-]+", row)) != names:
+        raise ValueError("WP-83 gate identifiers disagree with registry")
+
+
 class FirstRun(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.readme = (ROOT / "README.md").read_text()
         cls.home = (ROOT / "web/src/home.ts").read_text()
+        cls.body = (ROOT / "web/src/chapters/body.ts").read_text()
+        cls.question = (ROOT / "web/src/chapters/question.ts").read_text()
         cls.gates = registry("registries/gates.toml")["gate"]
         cls.status = region(cls.readme, "status")
         cls.prose = cls.readme
@@ -150,11 +200,48 @@ class FirstRun(unittest.TestCase):
         self.assertIn(f"Summary: {len(rows)} gates (", self.status)
         self.assertIn(f", pass: {passed},", self.status)
         self.assertIn(f"no registered control: {missing})", self.status)
-        check_home(self.home, passed)
+        self.assertIn("gateProgress(o.gates)", self.home)
+        self.assertRegex(self.home, r'<p class="pill">.*?\$\{progress\}</p>')
+        self.assertRegex(self.home, r'<section class="libcta".*?\$\{progress\}')
+        self.assertNotRegex(self.home, r"\b\d+ gates? passed\b")
+        check_claims(self.home, self.body, self.question)
+        check_world_model(self.prose, self.gates)
+        if site := os.getenv("FROB_STUDIO_SITE"):
+            check_home((Path(site) / "index.html").read_text(), passed)
+            print(f"rendered home={site} gates passed={passed}")
         print(
             f"rows={len(rows)} kills={kills} controlled={len(rows) - kills - missing}/{len(rows) - kills} "
-            f"unregistered={missing} passed={passed} web={passed}"
+            f"unregistered={missing} passed={passed} web=registry"
         )
+
+    def test_home_claim_controls(self):
+        def insert(sentence):
+            return self.home.replace('<p class="lede">', '<p class="lede">' + sentence + " ", 1)
+
+        def relabel(number, label):
+            card = next(m for m in CARD_LABEL.finditer(self.home) if m[1] == number)
+            return self.home[: card.start(2)] + label + self.home[card.end(2) :]
+
+        check_claims(insert("The planned studio would generate controllers."), self.body, self.question)
+        check_claims(relabel("256", "per-GPU goal"), self.body, self.question)
+        check_claims(relabel("2 s", "preflight budget"), self.body, self.question)
+        for name, plant in (
+            ("workflow", insert("It designs the bodies and generates controllers.")),
+            ("delivery", insert("The studio delivers a build packet.")),
+            ("inference", insert("The camera preview proves live inference.")),
+            ("batch", relabel("256", "robots per batch")),
+            ("latency", relabel("2 s", "design check")),
+            ("link", self.home.replace('href="/kitchen/"', 'href="#lab"')),
+            ("count", self.home.replace('data-n="fits">—', 'data-n="fits">0')),
+        ):
+            with self.subTest(name=name):
+                self.assertNotEqual(plant, self.home)
+                with self.assertRaises(ValueError):
+                    check_claims(plant, self.body, self.question)
+        with self.assertRaises(ValueError):
+            check_claims(self.home, self.body, self.question + '\n"256 bodies on one GPU."')
+        with self.assertRaises(ValueError):
+            check_world_model(self.prose.replace("GATE-WM-03", "GATE-WM-99"), self.gates)
 
     def test_future_status(self):
         future = {

@@ -553,6 +553,62 @@ fn boundary_only_control_rejected() {
          removed_check = \"film admission limit\"\n";
     load_and_validate_with_known_answers(fixed, CONTROLS_PATH, None, &gates, None, &root)
         .expect("mutation control with removed_check must pass");
+
+    // Genuine mutation control whose `expect` states unsound acceptance where a FROB-REF refusal
+    // was required (e.g. CX-106 plant `N12-02:shortcut-accept-on-hashes`) passes without needing
+    // `removed_check`, while boundary-only expectations naming the same FROB-REF still fail.
+    let cx106_mutation = "schema = \"frob.gauntlet.controls/1\"\n\n\
+         [[control]]\n\
+         id = \"NC-0921\"\n\
+         seed = \"CX-106\"\n\
+         gate = [\"GATE-LEMMA-03\"]\n\
+         kind = \"mutation\"\n\
+         target = \"frob-cert::tests::schema::unknown_kind_consistent_hashes_rejects\"\n\
+         defect = \"Accept a proof solely because the hashes agree\"\n\
+         expect = \"expected Reject(kind.unknown, FROB-REF-823), got Accept\"\n\
+         feature = \"shortcut-accept-on-hashes\"\n\
+         due = \"M0\"\n\
+         state = \"runnable\"\n";
+    let parsed_cx106 = load_and_validate_with_known_answers(
+        cx106_mutation,
+        CONTROLS_PATH,
+        None,
+        &gates,
+        None,
+        &root,
+    )
+    .expect("CX-106 unsound-acceptance mutation control must pass Rule 5");
+    load_and_validate_controls(cx106_mutation, CONTROLS_PATH, None, &gates, &root)
+        .expect("public load_and_validate must accept CX-106 unsound-acceptance mutation control");
+    assert!(
+        control_passes_loader_rule(&parsed_cx106.all()[0], &gates, None, &root),
+        "control_passes_loader_rule must accept CX-106 unsound-acceptance mutation control"
+    );
+
+    for bad_cx106_expect in [
+        "lemma reject kind.unknown proof.kind FROB-REF-823",
+        "expected Accept, got Reject(kind.unknown, FROB-REF-823)",
+    ] {
+        let bad_cx106 = cx106_mutation.replace(
+            "expected Reject(kind.unknown, FROB-REF-823), got Accept",
+            bad_cx106_expect,
+        );
+        let findings = load_and_validate_with_known_answers(
+            &bad_cx106,
+            CONTROLS_PATH,
+            None,
+            &gates,
+            None,
+            &root,
+        )
+        .expect_err("boundary-only CX-106 expectation without removed_check must fail Rule 5");
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.reason == ControlReason::BoundaryNotControl),
+            "expect=`{bad_cx106_expect}` expected boundary-not-control, got: {findings:?}"
+        );
+    }
 }
 
 // ============================================================================

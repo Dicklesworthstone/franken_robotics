@@ -1072,7 +1072,7 @@ fn expect_is_product_boundary_refusal(expect: &str) -> bool {
 /// kind when `removed_check` is omitted — e.g. `expect = "FROB-REF-307"` or `"A 4 mm film of
 /// water is refused with FROB-REF-307"` — while still allowing genuine mutation controls whose
 /// `expect` states that a defect causes unsound acceptance where a `FROB-REF-nnn` refusal was
-/// required (such as `NC-0430`).
+/// required (such as `NC-0430` and `CX-106`'s `"expected Reject(kind.unknown, FROB-REF-823), got Accept"`).
 fn expect_is_bare_or_direct_boundary_refusal(expect: &str) -> bool {
     let trimmed = expect.trim().trim_matches('`').trim();
     if is_bare_ref_code(trimmed) {
@@ -1091,6 +1091,7 @@ fn expect_is_bare_or_direct_boundary_refusal(expect: &str) -> bool {
         "fails:",
         "must fail",
         "failed",
+        "got accept",
     ];
     if trimmed.contains("FROB-REF-") {
         return !DEFECT_CUES.iter().any(|cue| lower.contains(cue));
@@ -2064,6 +2065,34 @@ mod tests {
             assert!(
                 !is_valid_seed_form(bad, false),
                 "expected invalid seed `{bad}`"
+            );
+        }
+    }
+
+    #[test]
+    fn bare_or_direct_boundary_refusal_distinguishes_unsound_accept() {
+        for allowed in [
+            "expected Reject(kind.unknown, FROB-REF-823), got Accept",
+            "the `.npz` traversal row of GATE-WM-01 fails: the member is accepted where `FROB-REF-513` is required",
+            "eval.preanalyze fails to refuse unreachable tie verdict at n = 64 (FROB-REF-532)",
+        ] {
+            assert!(
+                !expect_is_bare_or_direct_boundary_refusal(allowed),
+                "genuine unsound-acceptance defect expectation must be allowed: `{allowed}`"
+            );
+        }
+
+        for rejected in [
+            "FROB-REF-307",
+            "`FROB-REF-823`",
+            "A 4 mm film of water is refused with FROB-REF-307",
+            "lemma reject kind.unknown proof.kind FROB-REF-823",
+            "expected Accept, got Reject(kind.unknown, FROB-REF-823)",
+            "request is refused",
+        ] {
+            assert!(
+                expect_is_bare_or_direct_boundary_refusal(rejected),
+                "bare or direct boundary refusal without defect cue must be rejected: `{rejected}`"
             );
         }
     }

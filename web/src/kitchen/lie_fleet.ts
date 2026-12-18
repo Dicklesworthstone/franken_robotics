@@ -606,6 +606,23 @@ function so3LogExact(qIn: Quat): Vec3 {
 
 export type TranslationLaw = "log" | "body" | "half-angle";
 
+/** Optional replay samples of the TypeScript planar solver, after contact resolution. */
+export interface PlanarSubstep {
+  robotId: string;
+  index: number;
+  x: number;
+  y: number;
+  yaw: number;
+  vxBody: number;
+  requestedYawRate: number;
+  yawRate: number;
+  steering: number;
+  contacts: number;
+  forceN: number;
+  point: [number, number] | null;
+  slip: number;
+}
+
 /** Compare position feedback at fixed angular control. Keep the actual SE(3)
  * log for telemetry even when the experiment uses a cheaper planar command. */
 export function trackingError(g: Se3Pose, law: TranslationLaw = "log"): { twist: Twist; chart: string; position: Vec3 } {
@@ -1947,9 +1964,10 @@ export class CommissaryFleetController {
     return out;
   }
 
-  /** A camera entry controls its named robot. Only the focal robot inherits the default when absent. */
+  /** A camera entry controls its named robot. Only the focal robot inherits the default when absent.
+   * If supplied, planarTrace collects one sample per robot per TS substep in execution order. */
   step(dtS: number, focalDefault: WmStepInput, perRobot?: ReadonlyMap<string, WmStepInput>,
-    translationLaw: TranslationLaw = "log"): FleetPacket {
+    translationLaw: TranslationLaw = "log", planarTrace?: PlanarSubstep[]): FleetPacket {
     // Check terminal worker failures before changing any pose or clock. A world
     // that failed to load must not silently continue on the planar mechanics.
     // Hold the whole tick while waiting for fresh support or space for the next fixture sweep.
@@ -2621,11 +2639,14 @@ export class CommissaryFleetController {
     const NUM_SUBSTEPS = 4;
     const subDt = dt / NUM_SUBSTEPS;
     const lastMech: Array<ReturnType<typeof stepRobotMechanics>> = [];
+    // A contact may resolve before the last integration step. Keep the
+    // largest force with its own point, as in the native planar solver.
+    const peaks = this.robots.map(() => ({ slip: 0, force: 0, point: null as [number, number] | null }));
 
     for (let sub = 0; sub < NUM_SUBSTEPS; sub++) {
       const rigidBodies: PlanarRigidBody[] = [];
 
-      for (const robot of this.robots) {
+      for (const [idx, robot] of this.robots.entries()) {
         const ctx = (robot as any)._pendingCmd;
         const spec = ctx.spec;
         const muLocal = surfaceFrictionAt(robot.pose.t[0], robot.pose.t[1], this.hazards.wet_floor,
@@ -2650,7 +2671,8 @@ export class CommissaryFleetController {
           contact_fy_world_n: 0,
           mu_floor: muLocal,
         });
-        if (sub === NUM_SUBSTEPS - 1) lastMech.push(mech);
+        lastMech[idx] = mech;
+        peaks[idx]!.slip = Math.max(peaks[idx]!.slip, mech.contact.slip_ratio);
         if (mech.contact.slip_ratio > 1e-6) lostTraction.add(robot.id);
 
         const twistCmd: Twist = {
@@ -2709,7 +2731,13 @@ export class CommissaryFleetController {
       for (let idx = 0; idx < this.robots.length; idx++) {
         const robot = this.robots[idx]!;
         const rb = rigidBodies[idx]!;
-        if ((pgs.maxContactForce[idx] ?? 0) > 0) lostTraction.add(robot.id);
+        const peak = peaks[idx]!;
+        const force = pgs.maxContactForce[idx] ?? 0;
+        if (force > 0) lostTraction.add(robot.id);
+        if (force > peak.force) {
+          peak.force = force;
+          peak.point = pgs.contactPoints[idx] ?? null;
+        }
         const c = Math.cos(rb.yaw);
         const s = Math.sin(rb.yaw);
         const vxBody = c * rb.vxWorld + s * rb.vyWorld;
@@ -2720,13 +2748,22 @@ export class CommissaryFleetController {
         robot.linear_vel_mps = [vxBody, vyBody, 0];
         robot.angular_vel_rps = [robot.roll_rate_rps, robot.pitch_rate_rps, rb.omegaZ];
 
+        const mech = lastMech[idx]!;
+        const ctx = (robot as any)._pendingCmd;
+        if (planarTrace) {
+          const point = pgs.contactPoints[idx];
+          planarTrace.push({
+            robotId: robot.id, index: sub, x: rb.x, y: rb.y, yaw: rb.yaw, vxBody,
+            requestedYawRate: ctx.cmdWz, yawRate: rb.omegaZ, steering: robot.joints.steer_rad,
+            contacts: pgs.impulseCounts[idx]!, forceN: force, point: point ? [...point] : null,
+            slip: mech.contact.slip_ratio,
+          });
+        }
         if (sub === NUM_SUBSTEPS - 1) {
-          const ctx = (robot as any)._pendingCmd;
-          const mech = lastMech[idx]!;
-          const forceMag = pgs.maxContactForce[idx] ?? 0;
-          mech.contact.bumper_force_n = forceMag;
-          robot.contact_point_world_m = forceMag > 1.0 ? pgs.contactPoints[idx] ?? null : null;
-          if (forceMag > 1.0) ctx.fusion.shield_active = true;
+          mech.contact.step_peak_slip_ratio = peak.slip;
+          mech.contact.bumper_force_n = peak.force;
+          robot.contact_point_world_m = peak.force > 1.0 ? peak.point : null;
+          if (peak.force > 1.0) ctx.fusion.shield_active = true;
 
           const gazeYaw = Math.max(-1.4, Math.min(1.4, wrapAngle(ctx.desYaw - rb.yaw)));
           robot.joints.mast_yaw_rad += (gazeYaw - robot.joints.mast_yaw_rad) * Math.min(1, 8 * dt);

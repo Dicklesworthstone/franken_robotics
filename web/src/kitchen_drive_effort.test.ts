@@ -2,7 +2,113 @@ import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
-import { BUILTIN_COMMISSARY, CommissaryFleetController, quatFromRpy, type Vec3 } from "./kitchen/lie_fleet";
+import { BUILTIN_COMMISSARY, CommissaryFleetController, quatFromRpy, type PlanarSubstep, type Vec3 } from "./kitchen/lie_fleet";
+
+const planarIdle = {
+  source: "idle", frame_seq: 0, latency_ms: 0, speed_mps: 0,
+  steering_rad: 0, accel_mps2: 0, collision_risk: 0,
+};
+
+function planarPair() {
+  const fleet = new CommissaryFleetController({
+    ...BUILTIN_COMMISSARY, room_width_m: 24, room_depth_m: 24, static_aabbs: [],
+  }, "patrol", undefined, false);
+  const tug = fleet.robots.find(r => r.archetype_id === "ackermann")!;
+  const other = fleet.robots.find(r => r.archetype_id === "mobile-manipulator")!;
+  for (const r of [...fleet.robots]) {
+    if (r !== tug && r !== other) fleet.removeRobot(r.id);
+  }
+  for (const r of [tug, other]) {
+    r.yaw_rad = r.pitch_rad = r.roll_rad = 0;
+    r.pose = { t: [12, r === tug ? 12 : 20, 0], q: quatFromRpy(0, 0, 0) };
+    r.linear_vel_mps = [0, 0, 0];
+    r.angular_vel_rps = [0, 0, 0];
+    fleet.setTaskPath(r.id, [[...r.pose.t]], "stay", { yaw: 0, toleranceM: 0.05 });
+  }
+  return { fleet, tug, other };
+}
+
+test("TS fleet keeps an early wall hit with its own point and clears it next frame", () => {
+  const s = ARCHETYPE_CATALOG.ackermann!;
+  const inset = Math.max(s.hull_half_len_m, 0.48 * s.wheelbase_m, s.hull_half_wid_m, s.collision_radius_m) + 0.051;
+  for (const hz of [30, 60]) for (const left of [true, false]) {
+    const { fleet, tug, other } = planarPair();
+    tug.pose.t[0] = left ? inset : 24 - inset;
+    tug.linear_vel_mps = [left ? -0.8 : 0.8, 0, 0];
+    fleet.setTaskPath(tug.id, [[left ? 4 : 20, 12, 0]], "away", { yaw: 0, toleranceM: 0.05 });
+    const trace: PlanarSubstep[] = [];
+    const frame = fleet.step(1 / hz, planarIdle, undefined, "log", trace);
+    assert.equal(frame.engine_backend, "ts-delassus-se3-fallback");
+    const samples = trace.filter(s => s.robotId === tug.id);
+    expect(samples.map(s => s.index)).toEqual([0, 1, 2, 3]);
+    expect(samples[3]!.forceN).toBe(0);
+    const hit = frame.robots.find(r => r.id === tug.id)!;
+    expect(hit.mechanics.contact.bumper_force_n).toBeGreaterThan(1);
+    expect(hit.mechanics.contact.bumper_force_n).toBe(Math.max(...samples.map(s => s.forceN)));
+    expect(hit.contact_point_world_m![0]).toBeCloseTo(left ? 0.05 : 23.95, 9);
+    expect(hit.wm_fusion.shield_active).toBe(true);
+    expect(frame.robots.find(r => r.id === other.id)!.mechanics.contact.bumper_force_n).toBe(0);
+    fleet.removeRobot(other.id);
+    const clear = fleet.step(1 / hz, planarIdle).robots[0]!;
+    expect(clear.mechanics.contact.bumper_force_n).toBe(0);
+    expect(clear.contact_point_world_m).toBeNull();
+  }
+});
+
+test("TS fleet reports peak and final slip separately for each robot", () => {
+  for (const hz of [30, 60]) {
+    const { fleet, tug, other } = planarPair();
+    tug.linear_vel_mps = [0, 0.7, 0];
+    const trace: PlanarSubstep[] = [];
+    const frame = fleet.step(1 / hz, planarIdle, undefined, "log", trace);
+    assert.equal(frame.engine_backend, "ts-delassus-se3-fallback");
+    const wheel = frame.robots.find(r => r.id === tug.id)!.mechanics.contact;
+    expect(wheel.step_peak_slip_ratio!).toBeGreaterThan(0.08);
+    expect(wheel.step_peak_slip_ratio).toBe(Math.max(...trace.filter(s => s.robotId === tug.id).map(s => s.slip)));
+    expect(wheel.slip_ratio).toBe(0);
+    expect(frame.robots.find(r => r.id === other.id)!.mechanics.contact.step_peak_slip_ratio).toBe(0);
+    const next = fleet.step(1 / hz, planarIdle).robots.find(r => r.id === tug.id)!;
+    expect(next.mechanics.contact.step_peak_slip_ratio).toBe(0);
+  }
+});
+
+test("TS wall and corner replay keeps the strongest contact with its own point", () => {
+  const s = ARCHETYPE_CATALOG.ackermann!;
+  const width = Math.max(0.16, s.hull_half_wid_m, s.collision_radius_m);
+  const length = Math.max(width, s.hull_half_len_m, 0.48 * s.wheelbase_m);
+  let distinctContacts = 0;
+  for (const hz of [30, 60]) for (const side of [-1, 1]) {
+    for (const gap of [0.001, 0.003, 0.005, 0.009, 0.012, 0.017]) {
+      const { fleet, tug, other } = planarPair();
+      fleet.removeRobot(other.id);
+      const inset = length + 0.051;
+      tug.pose.t = [side < 0 ? inset : 24 - inset, width + 0.05 + gap, 0];
+      tug.linear_vel_mps = [side * 0.8, -0.57, 0];
+      fleet.setTaskPath(tug.id, [[side < 0 ? 4 : 20, 12, 0]], "away", { yaw: 0, toleranceM: 0.05 });
+      for (let i = 0; i < 3; i++) {
+        const trace: PlanarSubstep[] = [];
+        const frame = fleet.step(1 / hz, planarIdle, undefined, "log", trace);
+        assert.equal(frame.engine_backend, "ts-delassus-se3-fallback");
+        expect(trace).toHaveLength(4);
+        const packet = frame.robots[0]!;
+        const contact = packet.mechanics.contact;
+        const peak = trace.reduce((a, b) => b.forceN > a.forceN ? b : a);
+        if (trace.some(t => t.forceN > 1 && t.forceN < peak.forceN && t.index > peak.index)) distinctContacts++;
+        expect(contact.bumper_force_n).toBe(peak.forceN);
+        expect(packet.contact_point_world_m).toEqual(peak.forceN > 1 ? peak.point : null);
+        if (peak.forceN > 1) expect(packet.wm_fusion.shield_active).toBe(true);
+        expect(contact.slip_ratio).toBe(trace[3]!.slip);
+        expect(contact.step_peak_slip_ratio).toBe(Math.max(...trace.map(t => t.slip)));
+        if (process.env.FROB_TRACE_CONTACTS === "1") {
+          console.log(JSON.stringify({ hz, side, gap, tick: frame.tick, id: tug.id, trace,
+            point: packet.contact_point_world_m, force: contact.bumper_force_n,
+            slip: contact.slip_ratio, peakSlip: contact.step_peak_slip_ratio, shield: packet.wm_fusion.shield_active }));
+        }
+      }
+    }
+  }
+  expect(distinctContacts).toBeGreaterThan(0);
+});
 
 test("the native fleet packet displays solved planar drive effort and signed power", async () => {
   const bindings = await initKitchenWasm();

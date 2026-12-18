@@ -164,7 +164,7 @@ export interface ContactTelemetry {
   friction_cone_limit_n: number;
   friction_utilization: number;
   slip_ratio: number;
-  /** Largest solver slip ratio across the native substeps in this control frame. */
+  /** Largest solver slip ratio across the planar substeps in this control frame. */
   step_peak_slip_ratio?: number;
   bumper_force_n: number;
   friction_heat_w: number;

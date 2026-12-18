@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "frob-derive"
+version = "0.0.1"
+edition = "2024"
+license-file = "../../LICENSE"
+repository = "https://github.com/Dicklesworthstone/franken_robotics"
+authors = ["FrankenRobotics contributors"]
+description = "Build-time symbolic derivation and KIR kernel codegen annex (BD-019, RCB-05B)"
+
+[package.metadata.frob]
+layer = "annex"
+rank = 3
+tier = "F"
+
+[lints.rust]
+unsafe_code = "deny"
+deprecated = "deny"
+
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"
+
+[dependencies]
+frob-core = { path = "../../crates/frob-core" }
+frob-kir = { path = "../../crates/frob-kir" }

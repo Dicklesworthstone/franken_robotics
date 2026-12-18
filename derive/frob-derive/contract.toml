@@ -1,0 +1,24 @@
+# Machine-readable crate contract for frob-derive (BD-019, RCB-05B, N34-08).
+
+[crate]
+name = "frob-derive"
+layer = "annex"
+rank = 3
+plane = "compute"
+determinism = "D0"
+evidence = "Tested"
+gates = []
+refusals = []
+
+[budgets]
+wall_ms = 200
+memory_mib = 128
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]
+
+[api.float_ok]
+"codegen" = "Symbolic Cayley-map analytic Jacobian evaluation, IEEE-754 contraction detector probe (NC-0414), and K-cay-step KIR codegen parity verification (RCB-05B, BD-019)."

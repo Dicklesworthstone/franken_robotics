@@ -85,10 +85,15 @@ MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb05b-${E2E_RUN_ID}}"
 mkdir -p "${TARGET_DIR}"
 
-e2e_step "stage1_static_kir_m9" "Verify Lever M9 64-byte SoA + pairwise reduction sources obey FROB-REF-251"
+e2e_step "stage1_static_kir_m9" "Verify Lever M9 64-byte SoA + pairwise reduction sources, NC-0414 fixture, ADR-KILL-METAL-M2, and derive/frob-derive annex"
 e2e_assert_file "soa_layout_src" "${E2E_REPO_ROOT}/crates/frob-kir/src/soa_layout.rs"
 e2e_assert_file "pairwise_reduce_src" "${E2E_REPO_ROOT}/crates/frob-kir/src/pairwise_reduce.rs"
 e2e_assert_file "kcay_parity_test" "${E2E_REPO_ROOT}/crates/frob-kir/tests/k_cay_step_parity.rs"
+e2e_assert_file "nc0414_fixture" "${E2E_REPO_ROOT}/fixtures/spark/nc_0414_prelude_contraction_on.toml"
+e2e_assert_file "adr_kill_metal_m2" "${E2E_REPO_ROOT}/docs/adr/ADR-KILL-METAL-M2.md"
+e2e_assert_file "frob_derive_manifest" "${E2E_REPO_ROOT}/derive/frob-derive/Cargo.toml"
+e2e_assert_file "frob_derive_lock" "${E2E_REPO_ROOT}/derive/frob-derive/Cargo.lock"
+e2e_assert_file "frob_derive_codegen_test" "${E2E_REPO_ROOT}/derive/frob-derive/tests/codegen.rs"
 
 e2e_cmd --name "verify_kir_sources" -- \
   python3 "${HELPER_PY}" check-kir-sources "${E2E_REPO_ROOT}" \

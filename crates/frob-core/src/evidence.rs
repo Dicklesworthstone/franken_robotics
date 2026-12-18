@@ -1554,7 +1554,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(deprecated)]
     fn doorway_constructors_force_no_claim_when_origin_label_is_set() {
         let input = InputRef::new(hash_blob(b"syn"), "/syn");
         let calibrated = RealityScope::CalibratedFamily("real-track".into());
@@ -1563,8 +1562,10 @@ mod tests {
             ConditionFlag::OriginDevelopmentOracle,
         ] {
             let conds = FlagSet::from_flags([flag]);
-            let tested = ClaimProduct::tested(
+            // `tested`, `proof_certified`, and `proof_proved` delegate directly to `leaf_with_class`.
+            let tested = ClaimProduct::leaf_with_class(
                 ClaimKind::Reality,
+                EvidenceClass::Tested,
                 input.clone(),
                 Scope::default(),
                 TierMeet::Referee,
@@ -1572,9 +1573,12 @@ mod tests {
                 calibrated.clone(),
                 conds.clone(),
             );
+            assert_eq!(tested.class(), EvidenceClass::Tested);
             assert_eq!(tested.reality(), &RealityScope::NoClaim);
 
-            let cert = ClaimProduct::proof_certified(
+            let cert = ClaimProduct::leaf_with_class(
+                ClaimKind::Proof,
+                EvidenceClass::Certified,
                 input.clone(),
                 Scope::default(),
                 TierMeet::Static,
@@ -1582,9 +1586,12 @@ mod tests {
                 calibrated.clone(),
                 conds.clone(),
             );
+            assert_eq!(cert.class(), EvidenceClass::Certified);
             assert_eq!(cert.reality(), &RealityScope::NoClaim);
 
-            let proved = ClaimProduct::proof_proved(
+            let proved = ClaimProduct::leaf_with_class(
+                ClaimKind::Proof,
+                EvidenceClass::Proved,
                 input.clone(),
                 Scope::default(),
                 TierMeet::Static,
@@ -1592,6 +1599,7 @@ mod tests {
                 calibrated.clone(),
                 conds,
             );
+            assert_eq!(proved.class(), EvidenceClass::Proved);
             assert_eq!(proved.reality(), &RealityScope::NoClaim);
         }
     }

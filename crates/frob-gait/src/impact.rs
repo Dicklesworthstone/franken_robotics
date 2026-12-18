@@ -37,26 +37,34 @@ pub fn simultaneous_solve(
 
     let g_diag = (1.0 + 1.0 / beta) / mass;
     let g_off = (1.0 - 1.0 / beta) / mass;
+    if !g_diag.is_finite() || !g_off.is_finite() || g_diag <= 0.0 {
+        return Err("impact Delassus matrix overflowed finite f64 range");
+    }
 
     // Candidate active sets for 2-contact LCP: {}, {0}, {1}, {0, 1}.
-    let det = g_diag * g_diag - g_off * g_off;
+    // Exact inverse G^{-1} = (mass / 4) * [[1 + beta, 1 - beta], [1 - beta, 1 + beta]] avoids
+    // catastrophic cancellation in g_diag^2 - g_off^2 when beta >> 1.
+    let p_both = [
+        -0.25 * mass * ((1.0 + beta) * v_pre[0] + (1.0 - beta) * v_pre[1]),
+        -0.25 * mass * ((1.0 - beta) * v_pre[0] + (1.0 + beta) * v_pre[1]),
+    ];
+    let v_scale = v_pre[0].abs().max(v_pre[1].abs()).max(1.0);
+    let p_scale = (mass * v_scale).max(1.0);
     let mut best: Option<([f64; 2], [f64; 2])> = None;
 
     let candidates: [[f64; 2]; 4] = [
         [0.0, 0.0],
         [(-v_pre[0] / g_diag).max(0.0), 0.0],
         [0.0, (-v_pre[1] / g_diag).max(0.0)],
-        if det.abs() > 1.0e-15 {
-            let p0 = (-g_diag * v_pre[0] + g_off * v_pre[1]) / det;
-            let p1 = (g_off * v_pre[0] - g_diag * v_pre[1]) / det;
-            [p0, p1]
-        } else {
-            [-1.0, -1.0]
-        },
+        p_both,
     ];
 
     for p in candidates {
-        if !p[0].is_finite() || !p[1].is_finite() || p[0] < -1.0e-12 || p[1] < -1.0e-12 {
+        if !p[0].is_finite()
+            || !p[1].is_finite()
+            || p[0] < -1.0e-12 * p_scale
+            || p[1] < -1.0e-12 * p_scale
+        {
             continue;
         }
         let p_clamped = [p[0].max(0.0), p[1].max(0.0)];
@@ -67,9 +75,9 @@ pub fn simultaneous_solve(
         if !v_post[0].is_finite() || !v_post[1].is_finite() {
             continue;
         }
-        let feasible = v_post[0] >= -1.0e-11 && v_post[1] >= -1.0e-11;
-        let comp = (p_clamped[0] * v_post[0]).abs() <= 1.0e-10
-            && (p_clamped[1] * v_post[1]).abs() <= 1.0e-10;
+        let feasible = v_post[0] >= -1.0e-11 * v_scale && v_post[1] >= -1.0e-11 * v_scale;
+        let comp = (p_clamped[0] * v_post[0]).abs() <= 1.0e-10 * (1.0 + p_clamped[0] * v_scale)
+            && (p_clamped[1] * v_post[1]).abs() <= 1.0e-10 * (1.0 + p_clamped[1] * v_scale);
         if feasible && comp {
             best = Some((p_clamped, v_post));
             break;
@@ -78,13 +86,14 @@ pub fn simultaneous_solve(
 
     let (normal_impulses, raw_v_post) =
         best.ok_or("coupled 2-contact LCP failed to find feasible complementarity solution")?;
+    let snap_eps = 1.0e-12 * v_scale;
     let post_contact_velocities = [
-        if raw_v_post[0].abs() < 1.0e-12 {
+        if raw_v_post[0].abs() < snap_eps {
             0.0
         } else {
             raw_v_post[0]
         },
-        if raw_v_post[1].abs() < 1.0e-12 {
+        if raw_v_post[1].abs() < snap_eps {
             0.0
         } else {
             raw_v_post[1]
@@ -99,6 +108,9 @@ pub fn simultaneous_solve(
     };
     let ke_pre = ke(v_pre);
     let ke_post = ke(post_contact_velocities);
+    if !ke_pre.is_finite() || !ke_post.is_finite() {
+        return Err("kinetic energy overflow in impact resolution");
+    }
     let energy_ratio = if ke_pre > 0.0 { ke_post / ke_pre } else { 0.0 };
 
     Ok(ImpactResolution {

@@ -40,7 +40,9 @@ pub fn spectral_radius_2x2(m: Mat2) -> Option<f64> {
     }
     let tr = m[0][0] + m[1][1];
     let det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
-    let disc = tr * tr - 4.0 * det;
+    // (a - d)^2 + 4*b*c == tr^2 - 4*det without catastrophic cancellation near repeated eigenvalues.
+    let diff = m[0][0] - m[1][1];
+    let disc = diff * diff + 4.0 * m[0][1] * m[1][0];
     if !tr.is_finite() || !det.is_finite() || !disc.is_finite() {
         return None;
     }

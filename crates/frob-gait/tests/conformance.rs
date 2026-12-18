@@ -74,3 +74,26 @@ fn spectral_radius_2x2_rejects_overflowing_matrices() {
     assert!(spectral_radius_2x2(huge).is_none());
     assert!(evaluate_alternating_sequence(huge, huge).is_none());
 }
+
+#[test]
+fn simultaneous_lcp_scales_cleanly_to_heavy_mass_and_extreme_beta() {
+    // Heavy bar with non-dyadic beta previously failed fixed 1e-10 complementarity due to p * eps.
+    let heavy = simultaneous_solve(1.0e5, 0.3, [-10.0, -10.0]).expect("heavy symmetric impact");
+    assert_eq!(heavy.post_contact_velocities, [0.0, 0.0]);
+    assert!(heavy.energy_ratio.abs() < 1.0e-12);
+    assert!((heavy.normal_impulses[0] - 5.0e5).abs() < 1.0e-6);
+    assert!((heavy.normal_impulses[1] - 5.0e5).abs() < 1.0e-6);
+
+    // High inertia ratio beta = 1e10 previously suffered g_diag^2 - g_off^2 cancellation.
+    let high_beta = simultaneous_solve(10.0, 1.0e10, [-2.0, -2.0]).expect("high-beta impact");
+    assert_eq!(high_beta.post_contact_velocities, [0.0, 0.0]);
+    assert!((high_beta.normal_impulses[0] - 10.0).abs() < 1.0e-6);
+    assert!((high_beta.normal_impulses[1] - 10.0).abs() < 1.0e-6);
+}
+
+#[test]
+fn spectral_radius_2x2_handles_near_degenerate_triangular_matrices() {
+    let m = [[0.7, 1.0], [0.0, 0.7 + 1.0e-12]];
+    let rho = spectral_radius_2x2(m).expect("triangular spectral radius");
+    assert!((rho - (0.7 + 1.0e-12)).abs() < 1.0e-15);
+}

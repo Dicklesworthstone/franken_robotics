@@ -314,7 +314,7 @@ impl McpRouter {
             "{}:{}:{}:{}",
             entry.name,
             mcp_tool,
-            req.idempotency_key.as_deref().unwrap_or(""),
+            effective_key.unwrap_or(""),
             match outcome {
                 SyncWaitOutcome::Completed { exit_code }
                 | SyncWaitOutcome::Exit8Pending { exit_code, .. }

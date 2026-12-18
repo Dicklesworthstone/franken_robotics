@@ -8,7 +8,7 @@ use frob_mcp::clusters::{
     weights_wm::{WEIGHTS_WM_CLUSTERS, record_frontier_mcp_call},
 };
 use frob_verbs::frontier_wire::{WEIGHTS_VERBS, WM_VERBS, verify_frontier_cluster_partition};
-use frob_verbs::registry::{MAX_TOOLS_PER_TASK_CLUSTER, lookup_entry_json};
+use frob_verbs::registry::{MAX_TOOLS_PER_TASK_CLUSTER, VERBS, lookup_entry_json};
 
 #[test]
 fn mcp_clusters_obey_cap_7_match_verbs_registry_and_reject_8th_tool() {
@@ -18,7 +18,11 @@ fn mcp_clusters_obey_cap_7_match_verbs_registry_and_reject_8th_tool() {
     // 1. All registered clusters pass <= 7 cap and match frob_verbs::registry::VERBS bit-for-bit
     let clusters = all_clusters();
     let resolved = validate_clusters(&clusters).expect("all registered clusters valid");
-    assert!(resolved.len() >= 27); // 2 operator + 6 sim-eval-cert + 19 weights/wm
+    assert_eq!(
+        resolved.len(),
+        VERBS.len(),
+        "MCP clusters must cover every registered verb in registries/verbs.toml"
+    );
     for c in &clusters {
         assert!(
             c.verbs.len() <= MAX_TOOLS_PER_TASK_CLUSTER,
@@ -64,14 +68,22 @@ fn mcp_clusters_obey_cap_7_match_verbs_registry_and_reject_8th_tool() {
         }
     ));
 
-    // 4. Negative control: unregistered verb name MUST fail ClusterError::UnregisteredVerb
-    let bogus = McpCluster {
-        name: "planted-unknown-verb",
-        purpose: "Negative control for unknown verb",
-        verbs: &["design.nonexistent_flag"],
-    };
-    assert!(matches!(
-        validate_clusters(&[bogus]).expect_err("unknown verb must fail"),
-        ClusterError::UnregisteredVerb { .. }
-    ));
+    // 4. Negative control: unregistered or retired verb names MUST fail ClusterError::UnregisteredVerb
+    const BAD_VERBS: &[&[&str]] = &[
+        &["design.nonexistent_flag"],
+        &["eval.audit"],
+        &["eval.rankcheck"],
+        &["cert.bundle"],
+    ];
+    for verbs in BAD_VERBS {
+        let bogus = McpCluster {
+            name: "planted-unknown-or-retired-verb",
+            purpose: "Negative control for unknown or retired verb",
+            verbs,
+        };
+        assert!(matches!(
+            validate_clusters(&[bogus]).expect_err("unknown/retired verb must fail"),
+            ClusterError::UnregisteredVerb { .. }
+        ));
+    }
 }

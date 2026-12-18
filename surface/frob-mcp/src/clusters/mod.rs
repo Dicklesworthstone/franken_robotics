@@ -70,31 +70,36 @@ impl fmt::Display for ClusterError {
 
 impl std::error::Error for ClusterError {}
 
-/// Operator cluster (`<= 7` tools).
+/// Operator cluster (`<= 7` tools, all 4 M0 operator verbs in `registries/verbs.toml`).
 pub const OPERATOR_CLUSTER: McpCluster = McpCluster {
     name: "operator",
-    purpose: "Workbench health, capability discovery, and stack diagnostics",
-    verbs: &["doctor", "capabilities"],
+    purpose: "Workbench health, capability discovery, agent guide, and schema lookup",
+    verbs: &["doctor", "capabilities", "robot-docs", "schema"],
 };
 
-/// Simulation, evaluation, and certificate bundle cluster (`<= 7` tools, all registered in `registries/verbs.toml`).
-pub const M1_DESIGN_SIM_CLUSTER: McpCluster = McpCluster {
-    name: "sim-eval-cert",
-    purpose: "Simulation execution, replay, estimation, evaluation auditing, and certificate bundling",
+/// Session lifecycle cluster (`<= 7` tools, all 4 M0 session verbs in `registries/verbs.toml`).
+pub const SESSION_CLUSTER: McpCluster = McpCluster {
+    name: "session",
+    purpose: "Open, focus, inspect, and close scoped workbench sessions",
     verbs: &[
-        "sim.run",
-        "sim.replay",
-        "sim.estimate",
-        "eval.audit",
-        "eval.rankcheck",
-        "cert.bundle",
+        "session.open",
+        "session.focus",
+        "session.show",
+        "session.close",
     ],
+};
+
+/// Simulation cluster (`<= 7` tools, all 3 registered `sim.*` verbs in `registries/verbs.toml`).
+pub const M1_DESIGN_SIM_CLUSTER: McpCluster = McpCluster {
+    name: "sim",
+    purpose: "Simulation execution, replay, and cost estimation",
+    verbs: &["sim.run", "sim.replay", "sim.estimate"],
 };
 
 /// All canonical MCP clusters registered by `surface/frob-mcp`.
 #[must_use]
 pub fn all_clusters() -> Vec<McpCluster> {
-    let mut out = vec![OPERATOR_CLUSTER, M1_DESIGN_SIM_CLUSTER];
+    let mut out = vec![OPERATOR_CLUSTER, SESSION_CLUSTER, M1_DESIGN_SIM_CLUSTER];
     out.extend_from_slice(&weights_wm::WEIGHTS_WM_CLUSTERS);
     out
 }

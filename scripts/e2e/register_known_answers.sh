@@ -7,9 +7,8 @@
 #      --test register_known_answers`), checking all 32 allocated rows (KA-850..KA-881),
 #      controls, append-only IDs, due schedule (23/6/2/1), allocations + Rule 5 tags,
 #      all derived arithmetic checks, printouts, and dated coverage changes.
-#   2. Run the G0 tier binding check through `g0_laws`
-#      (`FROB_TEST_SEED=0 FROB_MILESTONE=<Mn> cargo test -p frob-conformance
-#      --features gauntlet-mutations --test g0_laws -- register_known_answers`),
+#   2. Run the G0 tier binding check through `e2e_tier g0_laws register_known_answers --mutations`
+#      (with isolated `FROB_GAUNTLET_RECEIPTS_DIR` so the tier receipt is captured and linted),
 #      asserting every due row passes (23/23 at M0; 29/29 at M1; 31/31 at M2..M3;
 #      32/32 from M4) with not-yet-due rows listed apart with their owning beads.
 #   3. Plant the off-by-one convergence count (278 instead of 279 in KA-854) in an
@@ -156,6 +155,11 @@ MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 CARGO_TARGET="$(frob_target_dir "frob-n40-ka-${E2E_RUN_ID}")"
 export CARGO_TARGET_DIR="${CARGO_TARGET}"
 export FROB_TEST_SEED="${E2E_SEED:-0}"
+export FROB_MILESTONE="${MILESTONE}"
+export FROB_GAUNTLET_RECEIPTS_DIR="${E2E_WORK_DIR}/gauntlet-receipts"
+export CARGO_PROFILE_DEV_DEBUG=0
+export CARGO_PROFILE_TEST_DEBUG=0
+mkdir -p "${FROB_GAUNTLET_RECEIPTS_DIR}"
 
 CARGO_TEST=(cargo test --manifest-path "${MANIFEST}" --offline -j 1 --config profile.dev.debug=0 --config profile.test.debug=0 -p frob-conformance)
 
@@ -217,13 +221,12 @@ _in_workspace e2e_cmd --name n40_ka_unit_tests -- \
 e2e_assert_eq "n40_ka_unit_tests_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
 
 # ---------------------------------------------------------------------------
-# Step 2: Run G0 tier binding check through g0_laws
+# Step 2: Run G0 tier binding check through g0_laws (via e2e_tier with receipt)
 # ---------------------------------------------------------------------------
 e2e_step "g0_binding_check" "Run G0 binding check via g0_laws -- register_known_answers (${MILESTONE})"
-_in_workspace e2e_cmd --name g0_register_known_answers -- \
-  env FROB_TEST_SEED="${FROB_TEST_SEED}" FROB_MILESTONE="${MILESTONE}" \
-  "${CARGO_TEST[@]}" --features gauntlet-mutations --test g0_laws -- register_known_answers
+_in_workspace e2e_tier g0_laws register_known_answers --mutations
 e2e_assert_eq "g0_register_known_answers_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
+e2e_assert_file "g0_register_known_answers_receipt" "${E2E_LAST_RECEIPT}" --gate "GATE-GAUNT-02"
 
 case "${MILESTONE}" in
   M0) _expected_due=23 ;;

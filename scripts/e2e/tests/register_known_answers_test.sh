@@ -9,7 +9,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd -P)"
-E2E_SCRIPT="${REPO_ROOT}/scripts/e2e/register_known_answers.sh"
+TARGET_SCRIPT="${REPO_ROOT}/scripts/e2e/register_known_answers.sh"
+E2E_SCRIPT="${TARGET_SCRIPT}"
 
 PASS=0
 FAIL=0
@@ -224,6 +225,115 @@ if [ "${_step3_behavioral_ok}" -eq 1 ]; then
   ok "Step 3 _assert_step_plant_catch behaviorally rejects unrelated 101 and exit 127, accepts authentic sum_279 catch"
 else
   fail "Step 3 _assert_step_plant_catch behavioral check failed"
+fi
+
+# Verify Step 2 routes g0_laws through e2e_tier with isolated FROB_GAUNTLET_RECEIPTS_DIR
+# and asserts the captured receipt file (preventing frob-e2e lint `tier-without-receipt`).
+# shellcheck disable=SC2016
+check "Step 2 exports isolated FROB_GAUNTLET_RECEIPTS_DIR" \
+  grep -Fq 'export FROB_GAUNTLET_RECEIPTS_DIR="${E2E_WORK_DIR}/gauntlet-receipts"' "${TARGET_SCRIPT}"
+check "Step 2 routes g0_laws through e2e_tier --mutations" \
+  grep -Fq '_in_workspace e2e_tier g0_laws register_known_answers --mutations' "${TARGET_SCRIPT}"
+# shellcheck disable=SC2016
+check "Step 2 asserts captured g0_laws receipt file" \
+  grep -Fq 'e2e_assert_file "g0_register_known_answers_receipt" "${E2E_LAST_RECEIPT}" --gate "GATE-GAUNT-02"' "${TARGET_SCRIPT}"
+
+# Behavioral end-to-end replay of register_known_answers.sh against a stub `cargo` in an
+# isolated PATH, verified by the real `frob-e2e lint` binary when available locally.
+_FROB_E2E_BIN=""
+for _cand in \
+  "${FROB_E2E_TOOL:-}" \
+  "${REPO_ROOT}/target/debug/frob-e2e" \
+  "${REPO_ROOT}/target/release/frob-e2e" \
+  "${RCH_TARGET_BASE:-/tmp}/frob-e2e/debug/frob-e2e" \
+  "/Volumes/SANDISK_SSD/build/rch-target/frob-e2e/debug/frob-e2e"; do
+  if [ -n "${_cand}" ] && [ -x "${_cand}" ]; then
+    _FROB_E2E_BIN="${_cand}"
+    break
+  fi
+done
+
+if [ -n "${_FROB_E2E_BIN}" ]; then
+  _lint_ok=1
+  if ! (
+    set -euo pipefail
+    _bin_dir="${_SCRATCH}/fake_bin"
+    _logs_dir="${_SCRATCH}/e2e_logs"
+    _scratch_dir="${_SCRATCH}/e2e_scratch"
+    mkdir -p "${_bin_dir}" "${_logs_dir}" "${_scratch_dir}"
+    cat > "${_bin_dir}/cargo" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+args="$*"
+case "${args}" in
+  *"--test g0_laws"*)
+    [ -n "${FROB_GAUNTLET_RECEIPTS_DIR:-}" ] || exit 91
+    mkdir -p "${FROB_GAUNTLET_RECEIPTS_DIR}"
+    printf '{"schema":"frob.gauntlet.receipt/1","tier":"G0","entries":[]}\n' \
+      > "${FROB_GAUNTLET_RECEIPTS_DIR}/stub_g0_receipt.json"
+    i=1
+    while [ "${i}" -le 22 ]; do
+      printf 'n40_ka_row: id=KA-%d status=pass\n' "$((849 + i))"
+      i=$((i + 1))
+    done
+    printf 'n40_ka_row: id=KA-863 status=unbound\n'
+    i=1
+    while [ "${i}" -le 9 ]; do
+      printf 'n40_ka_row: id=KA-%d status=not-yet-due\n' "$((872 + i))"
+      i=$((i + 1))
+    done
+    exit 0
+    ;;
+  *"-- sum_279 --exact"*)
+    printf 'test sum_279 ... FAILED\n'
+    printf 'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out\n'
+    printf 'KA-854 stated convergence sum 278 disagrees with 279\n' >&2
+    exit 101
+    ;;
+  *"--test register_known_answers"*)
+    printf 'test result: ok. 15 passed; 0 failed; 0 ignored\n'
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+SH
+    chmod +x "${_bin_dir}/cargo"
+    _run_rc=0
+    PATH="${_bin_dir}:${PATH}" \
+      FROB_E2E_TOOL="${_FROB_E2E_BIN}" \
+      E2E_LOGS_ROOT="${_logs_dir}" \
+      E2E_SCRATCH_ROOT="${_scratch_dir}" \
+      bash "${TARGET_SCRIPT}" --milestone M0 > "${_SCRATCH}/replay.out" 2>&1 || _run_rc=$?
+    if [ "${_run_rc}" -ne 77 ]; then
+      printf '  [replay] expected exit 77, got %d:\n' "${_run_rc}" >&2
+      cat "${_SCRATCH}/replay.out" >&2
+      exit 1
+    fi
+    _stamp="$(cat "${_logs_dir}/register_known_answers/LATEST")"
+    _ndjson="${_logs_dir}/register_known_answers/${_stamp}.ndjson"
+    [ -f "${_ndjson}" ] || { printf '  [replay] missing ndjson %s\n' "${_ndjson}" >&2; exit 1; }
+    if ! grep -Fq '"receipt":"stub_g0_receipt"' "${_ndjson}"; then
+      printf '  [replay] missing receipt field in %s\n' "${_ndjson}" >&2
+      cat "${_ndjson}" >&2
+      exit 1
+    fi
+    if ! "${_FROB_E2E_BIN}" lint "${_ndjson}" > "${_SCRATCH}/lint.out" 2>&1; then
+      printf '  [replay] frob-e2e lint failed:\n' >&2
+      cat "${_SCRATCH}/lint.out" >&2
+      exit 1
+    fi
+  ); then
+    _lint_ok=0
+  fi
+  if [ "${_lint_ok}" -eq 1 ]; then
+    ok "behavioral replay with e2e_tier captures receipt and passes frob-e2e lint cleanly (0 findings)"
+  else
+    fail "behavioral replay with e2e_tier failed receipt capture or frob-e2e lint"
+  fi
+else
+  ok "frob-e2e binary absent locally (behavioral lint replay skipped)"
 fi
 
 printf 'register_known_answers_test.sh: %d passed, %d failed\n' "${PASS}" "${FAIL}"

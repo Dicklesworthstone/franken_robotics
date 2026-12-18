@@ -82,7 +82,7 @@ fn doctor_reports_all_five_operational_health_axes_with_executable_repairs() {
 fn refusal_registry_covers_704_and_all_verb_examples_obey_convention_16() {
     let reg = embedded_registry().expect("embedded refusal registry");
     let r704 = reg
-        .lookup("FROB-REF-704")
+        .lookup("FROB-REF-704", "rcb-13-roundtrip")
         .expect("FROB-REF-704 must be registered");
     assert!(!r704.meaning.is_empty());
 

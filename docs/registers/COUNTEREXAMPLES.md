@@ -278,6 +278,20 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-285 | §25.22 | GATE-AUGUR-14 | M4 | — | Run the speed test, then interpret it |
 | CX-286 | §25.22 | GATE-AUGUR-33 | M3 | — | Repeated reads of a sensor always add information |
 | CX-287 | §25.22 | GATE-AUGUR-08 | M3 | — | A memo keyed by a semantic receipt beats a dependency graph, or may omit an input |
+| CX-288 | §26.7 | GATE-NEMESIS-03 | M3 | — | A world reduced by delta debugging is the smallest failing world |
+| CX-289 | §26.5 | GATE-NEMESIS-01 | M3 | — | Any world that defeats the design is a counterexample |
+| CX-290 | §26.9 | GATE-NEMESIS-04 | M3 | — | A good sampler discounts the price of proving absence |
+| CX-291 | §26.9 | GATE-NEMESIS-04, GATE-GAUNT-04 | M3 | — | Importance weights may be unbounded if the proposal is good |
+| CX-292 | §26.9 | GATE-NEMESIS-05, GATE-GAUNT-04 | M3 | — | Forks of a deterministic simulator give independent children |
+| CX-293 | §26.10 | GATE-NEMESIS-07 | M4 | — | A comparison among survivors validates the screen |
+| CX-294 | §26.8 | — | M3 | — | A battery made of past failures is a good battery |
+| CX-295 | §26.6 | GATE-NEMESIS-06 | M3 | — | A failure found under one contact law is a failure of the design |
+| CX-296 | §27.7 | GATE-AUTOPSY-04 | M3 | — | A Shapley summary tells joint causes from alternative causes |
+| CX-297 | §27.7 | GATE-AUTOPSY-04 | M3 | — | A positive Shapley value shows a factor is necessary, and values are nonnegative |
+| CX-298 | §27.8 | GATE-AUTOPSY-06 | M3 | — | Apply a design edit at a mid-episode fork to see whether it prevents the failure |
+| CX-299 | §27.10 | GATE-AUTOPSY-07 | M3 | — | Bisect for the first tick at which two traces differ |
+| CX-300 | §27.5 | GATE-AUTOPSY-05 | M3 | — | Any flip under an intervention is attribution |
+| CX-301 | §27.13 | GATE-SAFE-08 | M3 | — | A contrast between forks is a proof of cause |
 | CX-302 | §28.4 | GATE-ATEL-02 | M1 | — | Support polygon plus total actuator capacity is a stance screen (analysis A-08) |
 | CX-303 | §28.4 | GATE-ATEL-05, GATE-ATEL-09 | M1 | — | Add peak currents on a shared bus (A-23) |
 | CX-304 | §28.4 | GATE-ATEL-02 | M1 | — | Connection curvature tests for a misaligned mecanum roller (A-09) |
@@ -312,6 +326,15 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-333 | §30.21 | GATE-GROUND-05 | M5 | — | Twenty clean real trials support "under 5%" |
 | CX-334 | §30.21 | GATE-GROUND-01 | M1 | — | Recovering planted parameters from a simulator is a Reality result |
 | CX-335 | §30.2 | GATE-GROUND-01 | M1 | — | Agreement between tiers shows the model is right |
+| CX-336 | §31.6 | GATE-FOUNDRY-02 | M5 | — | Assemble the peak of every load channel into one design case |
+| CX-337 | §31.6 | GATE-FOUNDRY-02 | M5 | — | Symmetric limbs carry equal loads |
+| CX-338 | §31.8 | GATE-FOUNDRY-03 | M5 | — | Count rainflow cycles per episode and add the results |
+| CX-339 | §31.8 | GATE-FOUNDRY-03 | M5 | — | Feed unsigned von Mises stress to a cycle counter |
+| CX-340 | §31.11 | GATE-FOUNDRY-08 | M5 | — | A zero first-order sensitivity means the feature may be loosened |
+| CX-341 | §31.12 | GATE-FOUNDRY-10 | M5 | — | Prune a design whose component peaks add past the bus limit |
+| CX-342 | §31.13 | GATE-FOUNDRY-11 | M8 | — | Q15 multiplication cannot overflow |
+| CX-343 | §31.13 | GATE-FOUNDRY-11 | M8 | — | An integrator without a clamp is safe if each step is small |
+| CX-344 | §31.14 | GATE-FOUNDRY-12 | M6 | — | Evaluate a life law at the average condition |
 | CX-345 | §32.9 | GATE-TETHER-05 | M1 | — | Check idempotency by looking up the key, then inserting, in two statements |
 | CX-346 | §32.10 | GATE-TETHER-06 | M1 | — | Paginate by offset |
 | CX-347 | §32.10 | GATE-TETHER-06 | M1 | — | Use a cursor on time alone |
@@ -552,5 +575,19 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-598 | §15.15 | GATE-SINEW-10 | M1 | — | A linkage transmission can be modelled by a constant ratio |
 | CX-599 | §28.25 | GATE-ATEL-17 | M1 | — | A saturating law extrapolates any controller-budget curve |
 | CX-600 | §28.26 | GATE-ATEL-19 | M1 | — | Report reuse as one number, or from a cold run |
+| CX-601 | §26.10 | GATE-NEMESIS-07 | M4 | — | The bound on a false-discard rate may use ln(1/delta)/m |
+| CX-602 | §26.10 | GATE-NEMESIS-07 | M4 | — | The audited miss rate is the bound |
+| CX-603 | §26.10 | GATE-NEMESIS-07 | M4 | — | The audit lane may be chosen after the scores are known |
+| CX-604 | §26.11 | GATE-NEMESIS-08 | M3 | — | Coverage of a set of scenes is the sum of the scenes' values |
+| CX-605 | §26.11 | GATE-NEMESIS-08 | M3 | — | The certificate may reuse the lazy queue's cached gains, or stop at f(S) |
+| CX-606 | §26.14 | GATE-NEMESIS-08 | M3 | — | Greedy selection is optimal |
+| CX-607 | §27.19 | GATE-AUTOPSY-09 | M3 | — | A clean placebo series at 10^-12 shows a verdict is stable |
+| CX-608 | §27.5 | GATE-AUTOPSY-05 | M3 | — | One fixed perturbation size is enough for a placebo |
+| CX-609 | §31.21 | GATE-FOUNDRY-13 | M5 | — | A mechanical pass of a packet is a review |
+| CX-610 | §31.22 | GATE-FOUNDRY-14 | M5 | — | A tier bias that is negligible in a task score is negligible in a damage sum |
+| CX-611 | §31.23 | GATE-FOUNDRY-15 | M3 | — | A screening score may take a declared wall at face value |
+| CX-612 | §31.21 | GATE-FOUNDRY-06 | M5 | — | Fresh random worlds per iteration are a fair test of loop convergence |
+| CX-613 | §31.21 | GATE-FOUNDRY-06 | M5 | — | Re-select actuators inside the structure loop |
+| CX-614 | §31.21 | GATE-FOUNDRY-13 | M5 | — | A surface file needs no unit statement |
 
-Summary: 547 counterexamples.
+Summary: 584 counterexamples.

@@ -357,3 +357,36 @@ count = 18
 status = "filled"
 milestone = "M1"
 tags = ["augur-late-01", "augur-late-02", "augur-late-03", "augur-late-04", "augur-late-05", "augur-late-06", "augur-late-07", "augur-late-08", "augur-late-09", "augur-late-10", "augur-late-11", "augur-late-12", "augur-late-13", "augur-late-14", "augur-late-15", "augur-late-16", "augur-late-17", "augur-late-18"]
+
+[[block]]
+registry = "cx"
+first = 601
+last = 606
+owner = "N26-CX"
+section = "§26.10, §26.11, §26.14"
+count = 6
+status = "filled"
+milestone = "M3"
+tags = ["nemesis-late-01", "nemesis-late-02", "nemesis-late-03", "nemesis-late-04", "nemesis-late-05", "nemesis-late-06"]
+
+[[block]]
+registry = "cx"
+first = 607
+last = 608
+owner = "N27-CX"
+section = "§27.19, §27.5"
+count = 2
+status = "filled"
+milestone = "M3"
+tags = ["late-01", "late-02"]
+
+[[block]]
+registry = "cx"
+first = 609
+last = 614
+owner = "N31-CX"
+section = "§31.21, §31.22, §31.23"
+count = 6
+status = "filled"
+milestone = "M5"
+tags = ["L31-1", "L31-2", "L31-3", "L31-4", "L31-5", "L31-6"]

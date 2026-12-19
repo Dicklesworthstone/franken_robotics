@@ -1,0 +1,68 @@
+# Synthetic decisions shared with the shell guard. These are not launch approvals.
+schema = "frob.compute_envelope/1"
+in_force = "E0"
+
+[class.E0]
+state = "approved"
+limits = { mem_gib = 16, cores = 8, devices = 1, wall_s_per_run = 3600 }
+
+[class.E1]
+state = "approved"
+limits = { mem_gib = 64, cores = 24, devices = 2, wall_s_per_run = 7200, device_hours = 12 }
+
+[class.E2]
+state = "approved"
+limits = { mem_gib = 64, cores = 24, devices = 2, wall_s_per_run = 7200, device_hours = 48 }
+
+[class.E3]
+state = "proposed"
+limits = { mem_gib = 64, cores = 24, devices = 2, wall_s_per_run = 7200, device_hours = 500 }
+
+[[request]]
+id = "test-gate"
+class = "E1"
+admits = ["gate:GATE-SPARK-21"]
+status = "approved"
+date = "2026-01-01"
+approved_by = "synthetic"
+not_approved_fallback = "Record the single-device subset"
+limits = { mem_gib = 64, cores = 24, devices = 2, wall_s_per_run = 7200, device_hours = 12 }
+
+[[request]]
+id = "test-campaign"
+class = "E2"
+admits = ["campaign:study"]
+status = "approved"
+date = "2026-01-01"
+approved_by = "synthetic"
+limits = { mem_gib = 64, cores = 24, devices = 2, wall_s_per_run = 7200, device_hours = 48 }
+
+[[request]]
+id = "test-requested"
+class = "E1"
+admits = ["gate:GATE-SPARK-20"]
+status = "requested"
+date = "2026-01-01"
+approved_by = ""
+limits = { mem_gib = 64, cores = 24, devices = 2, wall_s_per_run = 7200, device_hours = 12 }
+
+[[request]]
+id = "test-expired"
+class = "E1"
+admits = ["gate:expired"]
+status = "approved"
+date = "2001-01-01"
+expires = "2001-01-02"
+approved_by = "synthetic"
+limits = { mem_gib = 64, cores = 24, devices = 2, wall_s_per_run = 7200, device_hours = 12 }
+
+[[request]]
+id = "test-proposed"
+class = "E3"
+admits = ["pretrain:test"]
+status = "approved"
+date = "2026-01-01"
+approved_by = "synthetic"
+ceiling = "500 device-hours"
+kill_rule = "stop at ceiling"
+limits = { mem_gib = 64, cores = 24, devices = 2, wall_s_per_run = 7200, device_hours = 500 }

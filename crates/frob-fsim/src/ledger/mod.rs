@@ -133,11 +133,19 @@ pub enum TableId {
     Episode,
     /// Individual invocations of a run, keyed by their execution trace.
     Execution,
+    /// One append-only receipt per completed, stopped or abandoned envelope token.
+    EnvelopeMeter,
 }
 
 impl TableId {
     /// All M0 tables in canonical declaration order.
-    pub const ALL: &'static [Self] = &[Self::Meta, Self::Run, Self::Episode, Self::Execution];
+    pub const ALL: &'static [Self] = &[
+        Self::Meta,
+        Self::Run,
+        Self::Episode,
+        Self::Execution,
+        Self::EnvelopeMeter,
+    ];
 
     /// Stable canonical table name.
     #[must_use]
@@ -147,6 +155,7 @@ impl TableId {
             Self::Run => "run",
             Self::Episode => "episode",
             Self::Execution => "execution",
+            Self::EnvelopeMeter => "envelope_meter",
         }
     }
 
@@ -158,6 +167,7 @@ impl TableId {
             "run" => Some(Self::Run),
             "episode" => Some(Self::Episode),
             "execution" => Some(Self::Execution),
+            "envelope_meter" => Some(Self::EnvelopeMeter),
             _ => None,
         }
     }

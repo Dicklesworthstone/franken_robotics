@@ -46,7 +46,8 @@ token = "owner-2026-12-11-long-runs"
 expires = "2027-03-31"
 
 # Consolidated above-E0 work-package requests (N44-01 / RCB-02).
-# All remain fail-closed (`status = "requested"`) until explicitly approved by the owner.
+# A request stays closed until explicitly approved by the owner. The amendment
+# for R15 below narrows one metered pilot. It does not ratify class E1.
 # Convention 14 refusal precedence: FROB-REF-704 -> FROB-REF-761 -> FROB-REF-701 with --envelope-scope.
 
 [[request]]
@@ -98,6 +99,24 @@ approved_by = ""
 date = ""
 decision = "docs/adr/ADR-DEC-N44-01-envelope-requests.md"
 token = ""
+expires = ""
+
+[[request]]
+id = "R15"
+parent = ""
+packages = ["WP-29"]
+scope = "PILOT-EQUIV-01 only, five quadruped seeds, all arms and controls together on one existing device, no paid provisioning"
+admits = ["gate:KILL-EQUIV"]
+class = "E1"
+limits = { mem_gib = 16, cores = 8, wall_s_per_run = 3600, devices = 1, device_hours = 10 }
+metered_pilot = "PILOT-EQUIV-01"
+not_approved_fallback = "Do not launch training. Keep the quadruped pilot unmeasured."
+open_question = ""
+status = "amended"
+approved_by = "owner"
+date = "2026-12-19"
+decision = "Owner 2026-12-18 Eastern (2026-12-19 UTC), frob-n23b-22-2fmbp comment 5529: Approve R15 for this pilot within those limits. Requires committed protocol hash and pins, per-run bounds and one cumulative meter."
+token = "owner-2026-12-18-R15-PILOT-EQUIV-01"
 expires = ""
 
 [[request]]

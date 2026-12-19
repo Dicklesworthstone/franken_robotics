@@ -236,6 +236,12 @@ pub struct RequestApprovalRow {
     pub approved: bool,
     pub approved_by: String,
     pub not_approved_fallback: String,
+    pub date: String,
+    pub expires: String,
+    pub ceiling: String,
+    pub kill_rule: String,
+    /// Narrow ratification of a named pilot. Never an unmetered approval.
+    pub metered_pilot: Option<String>,
 }
 
 /// Parsed `registries/compute_envelope.toml` policy (`frob.compute_envelope/1`).
@@ -298,7 +304,7 @@ impl ComputeEnvelopePolicy {
                     ClassPolicyRow {
                         class: cls,
                         limits,
-                        approved: state == "approved",
+                        approved: matches!(state, "approved" | "amended"),
                         reference,
                     },
                 );
@@ -349,7 +355,21 @@ impl ComputeEnvelopePolicy {
                     }
                 }
                 let class_approved = classes.get(&cls).is_some_and(|c| c.approved);
-                let approved = status == "approved" && !approved_by.is_empty() && class_approved;
+                let get = |key| {
+                    row_tbl
+                        .get(key)
+                        .and_then(TomlValue::as_str)
+                        .unwrap_or("")
+                        .to_owned()
+                };
+                let pilot = get("metered_pilot");
+                let metered_pilot =
+                    (!pilot.is_empty() && status == "amended" && !approved_by.trim().is_empty())
+                        .then_some(pilot);
+                let approved = matches!(status, "approved" | "amended")
+                    && !approved_by.trim().is_empty()
+                    && class_approved
+                    && metered_pilot.is_none();
                 requests.push(RequestApprovalRow {
                     id,
                     class: cls,
@@ -358,6 +378,11 @@ impl ComputeEnvelopePolicy {
                     approved,
                     approved_by,
                     not_approved_fallback: fallback,
+                    date: get("date"),
+                    expires: get("expires"),
+                    ceiling: get("ceiling"),
+                    kill_rule: get("kill_rule"),
+                    metered_pilot,
                 });
             }
         }
@@ -1041,13 +1066,17 @@ pub fn resolve_scope_c14(inputs: &ScopeResolutionInputs) -> Result<String, Refus
         if let Some(cited) = &inputs.cited_envelope_scope
             && cited != tok
         {
-            return Err(refusal_761(
+            let mut refusal = refusal_761(
                 "/envelope_scope",
                 cited.clone(),
                 tok.clone(),
                 "scope",
-                "drop the contradicting --envelope-scope citation so the launcher token applies, or run under a launcher for the cited scope",
-            ));
+                "Drop the --envelope-scope citation so the launcher token applies",
+            );
+            refusal
+                .repairs
+                .push(Repair::new("Run under a launcher for the cited scope"));
+            return Err(refusal);
         }
         return Ok(tok.clone());
     }

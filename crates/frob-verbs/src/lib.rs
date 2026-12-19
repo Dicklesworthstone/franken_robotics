@@ -34,6 +34,8 @@ compile_error!("frob-verbs gauntlet/planted-defect features are forbidden in rel
 
 pub mod dispatch;
 pub mod envelope;
+#[cfg(feature = "meter")]
+pub mod envelope_meter;
 pub mod registry;
 
 pub use dispatch::rpc;

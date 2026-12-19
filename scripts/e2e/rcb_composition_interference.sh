@@ -58,6 +58,72 @@ if mode == "check-legal-pack":
     print(json.dumps({"ok": True}))
     sys.exit(0)
 
+if mode == "build-repro-pack":
+    pack_dir = Path(sys.argv[3])
+    pack_dir.mkdir(parents=True, exist_ok=True)
+    import hashlib, platform
+    toolchain = (repo / "rust-toolchain.toml").read_text(encoding="utf-8")
+    stack_lock = (repo / "franken-stack.lock").read_bytes()
+    legal_bytes = (repo / "docs/provenance/LEGAL.md").read_bytes()
+    env_doc = {
+        "schema": "frob.repro-env/1",
+        "os": platform.system(),
+        "arch": platform.machine(),
+        "python": platform.python_version(),
+        "toolchain_sha256": hashlib.sha256(toolchain.encode("utf-8")).hexdigest(),
+    }
+    env_bytes = (json.dumps(env_doc, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    (pack_dir / "env.json").write_bytes(env_bytes)
+    manifest_doc = {
+        "schema": "frob.repro-manifest/1",
+        "files": {
+            "env.json": hashlib.sha256(env_bytes).hexdigest(),
+            "docs/provenance/LEGAL.md": hashlib.sha256(legal_bytes).hexdigest(),
+            "franken-stack.lock": hashlib.sha256(stack_lock).hexdigest(),
+        },
+    }
+    manifest_bytes = (json.dumps(manifest_doc, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    (pack_dir / "manifest.json").write_bytes(manifest_bytes)
+    lock_doc = {
+        "schema": "frob.repro-lock/1",
+        "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "env_sha256": hashlib.sha256(env_bytes).hexdigest(),
+        "legal_sha256": hashlib.sha256(legal_bytes).hexdigest(),
+    }
+    (pack_dir / "repro.lock").write_text(json.dumps(lock_doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps({"ok": True, "pack_files": ["env.json", "manifest.json", "repro.lock"]}))
+    sys.exit(0)
+
+if mode == "verify-repro-pack":
+    import hashlib
+    pack_dir = Path(sys.argv[3])
+    legal_path = Path(sys.argv[4])
+    for req in ("env.json", "manifest.json", "repro.lock"):
+        if not (pack_dir / req).is_file():
+            print(json.dumps({"ok": False, "error": f"missing-repro-file:{req}"}))
+            sys.exit(1)
+    if not legal_path.is_file():
+        print(json.dumps({"ok": False, "error": "missing-legal-md"}))
+        sys.exit(1)
+    env_bytes = (pack_dir / "env.json").read_bytes()
+    manifest_bytes = (pack_dir / "manifest.json").read_bytes()
+    lock_doc = json.loads((pack_dir / "repro.lock").read_text(encoding="utf-8"))
+    manifest_doc = json.loads(manifest_bytes.decode("utf-8"))
+    legal_sha = hashlib.sha256(legal_path.read_bytes()).hexdigest()
+    env_sha = hashlib.sha256(env_bytes).hexdigest()
+    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+    if lock_doc.get("manifest_sha256") != manifest_sha:
+        print(json.dumps({"ok": False, "error": "repro-manifest-tampered"}))
+        sys.exit(1)
+    if lock_doc.get("env_sha256") != env_sha or manifest_doc.get("files", {}).get("env.json") != env_sha:
+        print(json.dumps({"ok": False, "error": "repro-env-tampered"}))
+        sys.exit(1)
+    if lock_doc.get("legal_sha256") != legal_sha or manifest_doc.get("files", {}).get("docs/provenance/LEGAL.md") != legal_sha:
+        print(json.dumps({"ok": False, "error": "repro-legal-tampered"}))
+        sys.exit(1)
+    print(json.dumps({"ok": True, "repro_pack_verified": True}))
+    sys.exit(0)
+
 if mode == "check-progressive-rollback":
     # Simulate shadow -> canary -> ramp -> default with a drift spike at window 2
     p = json.loads(Path(sys.argv[3]).read_text(encoding="utf-8"))
@@ -126,6 +192,26 @@ e2e_cmd --name "verify_legal_pack" -- \
   python3 "${HELPER_PY}" check-legal-pack "${E2E_REPO_ROOT}" "${E2E_REPO_ROOT}/docs/provenance/LEGAL.md"
 e2e_assert_eq "legal_pack_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "legal_pack_ok" "/ok" "true"
+
+REPRO_DIR="${E2E_WORK_DIR}/repro_pack"
+e2e_cmd --name "build_repro_pack" -- \
+  python3 "${HELPER_PY}" build-repro-pack "${E2E_REPO_ROOT}" "${REPRO_DIR}"
+e2e_assert_eq "build_repro_pack_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_file "repro_env_json" "${REPRO_DIR}/env.json"
+e2e_assert_file "repro_manifest_json" "${REPRO_DIR}/manifest.json"
+e2e_assert_file "repro_lock_file" "${REPRO_DIR}/repro.lock"
+
+e2e_cmd --name "verify_repro_pack" -- \
+  python3 "${HELPER_PY}" verify-repro-pack "${E2E_REPO_ROOT}" "${REPRO_DIR}" "${E2E_REPO_ROOT}/docs/provenance/LEGAL.md"
+e2e_assert_eq "verify_repro_pack_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "verify_repro_pack_ok" "/repro_pack_verified" "true"
+
+TAMPER_DIR="${E2E_WORK_DIR}/repro_pack_tampered"
+mkdir -p "${TAMPER_DIR}"
+cp "${REPRO_DIR}/env.json" "${REPRO_DIR}/manifest.json" "${REPRO_DIR}/repro.lock" "${TAMPER_DIR}/"
+printf ' ' >> "${TAMPER_DIR}/manifest.json"
+e2e_expect_caught "nc_repro_manifest_tampered" -- \
+  python3 "${HELPER_PY}" verify-repro-pack "${E2E_REPO_ROOT}" "${TAMPER_DIR}" "${E2E_REPO_ROOT}/docs/provenance/LEGAL.md"
 
 RUN_ALL_PATH="${PATH}"
 if [ "$(uname -s)" = "Darwin" ] && [ -x /bin/bash ]; then

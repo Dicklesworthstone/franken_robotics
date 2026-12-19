@@ -97,6 +97,7 @@ impl Element {
 
 #[derive(Clone, Debug)]
 pub(super) struct Table {
+    #[cfg(feature = "frontier-blocks")]
     pub shape: Presentation,
     pub elements: Vec<Element>,
     pub mul: Vec<Vec<usize>>,
@@ -159,6 +160,7 @@ impl Table {
             }
         }
         Ok(Self {
+            #[cfg(feature = "frontier-blocks")]
             shape,
             elements,
             mul,

@@ -277,10 +277,17 @@ mod pilots_registry {
         rows[0].token = rows[1].token.clone();
         assert!(coverage(&expected, &rows).is_err());
 
-        // After registration, exercise the *actual* immutable receipt too.
+        // The first R15 settlement stays on file, even after a later amendment.
         let root = workspace_root();
         let registry = load_register(&root).expect("register");
         let rec = registry.get(ID).expect("pilot");
+        let first = rec.results.first().expect("the measured R15 campaign");
+        assert_eq!(
+            first.receipt_hash(),
+            Some("5da4d798807da6714d34a44ce5f7e247a6e487f6b8388c7e28e2c3cdefcb2e2c")
+        );
+        assert!(!first.synthetic);
+        assert_eq!(first.verdict, PilotStatus::FalsifierRejected);
         expected.extend(SEEDS.map(|s| format!("oversized-{s}")));
         expected.extend(["potency-40217".to_owned(), "nulls-40217".to_owned()]);
         for result in &rec.results {

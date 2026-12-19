@@ -2338,3 +2338,23 @@ limits = [
 ]
 receipt = "blake3:113578059e40bc91a13531cc213304f5a8c1ab77025bde16604c9455937cf02f"
 synthetic = false
+
+# BD-145 and BD-310 share this seed. R6 is a separate, unapproved request.
+# No rung can select or discard until the protocol and class evidence exist.
+[[pilot]]
+id = "PILOT-RANK-01"
+mechanism = "eval.rank-agreement"
+tier = "F"
+owner = "§28.10"
+bead = "BD-310"
+work_package = "WP-60"
+milestone = "M3"
+gated_beads = ["BD-328", "BD-329"]
+integrated_gate = "GATE-CORTEX-12"
+protocol = { path = "docs/pilots/PILOT-RANK-01.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "the lower bound on top-band Kendall τ is below 0.5 in every class tested"
+ceiling = { statement = "saving fraction f × d of training at overhead h", value = "1/(1 − f × d + h)", basis = "BD-145 gives 1.613 for f = 0.6, d = 2/3 and h = 0.02" }
+fallback = { ships = "fixed halving table with measured discard-only rungs, uninformative otherwise", tier = "S", kill_gate = "KILL-RANK" }
+cost = { cpu_core_h = "0", gpu_h = "45", wall_h = "45", envelope = "E2" }
+tool = { name = "incumbent rank-agreement harness", pin = "pending BD-145", site = "development-oracle" }
+status = "registered"

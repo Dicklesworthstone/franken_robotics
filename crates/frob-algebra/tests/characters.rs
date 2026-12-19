@@ -89,14 +89,21 @@ fn subsets(group: &Group) -> Vec<SignedPermOp> {
 
 #[test]
 fn character_table_matches_oracle_49_presentations() {
+    let (groups, peak) = compare_tables(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+    assert_eq!(groups, 49);
+    assert!(peak > 0 && peak <= COEFFICIENT_BITS);
+}
+
+/// The standalone suite and KA-258 use the same labelled comparisons.
+/// The tier caller supplies the root so an isolated replay uses its own oracles.
+pub fn compare_tables(root: &Path) -> (usize, u32) {
     let mut totals = (0, 0, 0);
+    let mut peak = 0;
     for shape in Presentation::gate_set() {
         let start = Instant::now();
         let family = name(shape);
         let path = format!("tests/fixtures/oracle/characters/{family}.json");
-        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(&path);
+        let file = root.join(&path);
         let contents = fs::read(&file).unwrap_or_else(|e| panic!("{path} {e}"));
         let doc = admit(&contents, &Limits::default()).unwrap();
         let payload = doc.value().get("payload").unwrap();
@@ -218,6 +225,27 @@ fn character_table_matches_oracle_49_presentations() {
                     "{path} {name} row={i}"
                 );
                 assert!(p.product_is(&p, Some(&p)).unwrap());
+                // A projector and its conjugate have identical rank and
+                // idempotence. Check the label on every class via tr(rho P).
+                for (&col, value) in columns.iter().zip(array(row, "values")) {
+                    let representative = usize::from(group.classes()[col].members[0]);
+                    let trace = p.trace_numerator(&action[representative]).unwrap();
+                    let chi = &table.rows()[i].values[col];
+                    let scale = (group.order() * m[i]) as i64;
+                    // Canonical zero has a single coefficient, even for
+                    // a character with many nonzero powers of z.
+                    let expected = if scale == 0 {
+                        vec![0]
+                    } else {
+                        chi.coefficients().iter().map(|v| v * scale).collect()
+                    };
+                    assert_eq!(
+                        trace.coefficients(),
+                        expected.as_slice(),
+                        "{path} {name} row={i} class={col} expected {scale} * {} got {trace}",
+                        value.as_str().unwrap()
+                    );
+                }
                 for q in &ps {
                     assert!(p.product_is(q, None).unwrap());
                     assert!(q.product_is(&p, None).unwrap());
@@ -227,6 +255,7 @@ fn character_table_matches_oracle_49_presentations() {
             assert!(Projector::partition(&ps).unwrap(), "{path} {name}");
         }
         let bits = table.peak_coefficient_bits();
+        peak = peak.max(bits);
         assert!(bits > 0 && bits <= COEFFICIENT_BITS);
         totals.0 += 1;
         totals.1 += columns.len();
@@ -236,4 +265,5 @@ fn character_table_matches_oracle_49_presentations() {
             group.order(), columns.len(),spaces.len(),columns.len()*rows.len(),start.elapsed().as_micros()).unwrap();
     }
     assert_eq!(totals, (49, 437, 5325));
+    (totals.0, peak)
 }

@@ -18,6 +18,8 @@ use frob_conformance::tiers::{
 
 #[path = "support/adopted.rs"]
 mod adopted;
+#[path = "support/algebra.rs"]
+mod algebra;
 #[path = "support/c01.rs"]
 pub mod c01;
 #[path = "support/c02.rs"]
@@ -51,6 +53,7 @@ mod ka_part0_8_controls;
 
 fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
     let g1 = builtins::g1_table()
+        .and_then(algebra::extend)
         .and_then(c01::extend)
         .and_then(c05::extend)
         .and_then(c12::extend)

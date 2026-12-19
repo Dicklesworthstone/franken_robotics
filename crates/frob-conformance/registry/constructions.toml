@@ -263,10 +263,10 @@ rust_type = ""
 verb = ""
 failing_test = { test = "frob-conformance::laws_c12::s6_reversed_port_refused", control = "" }
 payoff = { gate = "GATE-SKEL-02", measured = "", by = "M1" }
-statements = ["C-12.S1", "C-12.S2", "C-12.S3", "C-12.S4", "C-12.S5", "C-12.S6", "C-12.S7", "C-12.S8"]
-known_answers = ["KA-075", "KA-076", "KA-078"]
-cards = ["T-15", "T-29"]
-gates = ["GATE-SKEL-02", "GATE-SKEL-06", "GATE-SINEW-02", "GATE-CHRON-03", "KILL-SKEL-SUBST"]
+statements = ["C-12.S1", "C-12.S2", "C-12.S3", "C-12.S4", "C-12.S5", "C-12.S6", "C-12.S7", "C-12.S8", "C-12.B1", "C-12.B2", "C-12.B3", "C-12.B4", "C-12.B5", "C-12.B6", "C-12.B7", "C-12.B8"]
+known_answers = ["KA-075", "KA-076", "KA-077", "KA-078", "KA-079", "KA-080"]
+cards = ["T-12", "T-15", "T-29"]
+gates = ["GATE-SKEL-02", "GATE-SKEL-06", "GATE-SINEW-02", "GATE-CHRON-03", "KILL-SKEL-SUBST", "GATE-AUGUR-17", "GATE-ATEL-02"]
 pilot = []
 generic_comparator = "Whole-model recompilation and manual spreadsheet sizing on every design edit"
 retired_when = ""

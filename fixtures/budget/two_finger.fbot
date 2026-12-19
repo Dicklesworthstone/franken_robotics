@@ -1,0 +1,7 @@
+# CX-036. Demand and capacity are in units of one bus current quantum.
+name = "two_finger"
+family = "shared_bus"
+capacity = 1
+finger_a = 1
+finger_b = 1
+deadline_ticks = 2

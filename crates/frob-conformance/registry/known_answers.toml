@@ -1396,10 +1396,11 @@ fixture = "c12-077"
 same_as = ""
 case = "Mass spiral with n = 12, c = 0.25, L = 0.30 m and ρτ = 15 N m/kg"
 truth = { kind = "text", value = "κ = ncgL/ρτ = 0.5886, exact m = m_f/(1 − κ) ≈ 2.43 m_f. Kleene iteration agrees after 40 iterations" }
+# Exact over Q (2943/5000 and 5000/2057). Only the floating iterate uses this tolerance.
 tolerance = { kind = "rel", value = "1e-9" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Report the iteration cap as a fixed point or accept L = 0.52 m", nc = [] }
+control = { text = "Mutation N10a-11:ka-077 (feature frob-design/ka-077) reports the iteration cap as a fixed point at L = 0.52 m.", nc = [] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M1"
@@ -1435,7 +1436,7 @@ truth = { kind = "text", value = "Mirror swapping a leaf preserves sibling resul
 tolerance = { kind = "exact" }
 tier = "G3"
 sites = ["host"]
-control = { text = "Keep one stale result in the 64-edit pilot", nc = [] }
+control = { text = "Mutation N10a-11:ka-079 (feature frob-design/ka-079) keeps a stale thermal result after a shared bus edit.", nc = [] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M1"
@@ -1453,7 +1454,7 @@ truth = { kind = "text", value = "No one-tick schedules and two two-tick schedul
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Add peak demands and prune the task", nc = [] }
+control = { text = "Mutation N10a-11:ka-080 (feature frob-design/ka-080) adds the two peak demands and prunes the feasible task.", nc = [] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M1"

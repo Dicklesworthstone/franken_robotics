@@ -140,6 +140,10 @@ pub fn resolve_crate_and_feature(control: &Control) -> Result<(String, String), 
         return Ok((cn, fnm));
     }
 
+    // CX-037 retains the original port construction's unqualified plant.
+    if control.target == "SPEC-C-12:cx-037" && raw_feat == "cx-037" {
+        return Ok(("frob-design".to_owned(), raw_feat.to_owned()));
+    }
     if let Some(law) = parse_law_suite_target(&control.target) {
         return Ok((law.crate_name, raw_feat.to_owned()));
     }
@@ -245,6 +249,24 @@ pub fn resolve_mutation_route(
             test_target: "laws_c06".to_owned(),
             test_name: Some(test.to_owned()),
         });
+    }
+
+    if crate_name == "frob-design" {
+        let test = match (control.target.as_str(), feature.as_str()) {
+            ("N10a-11:ka-077", "ka-077") => Some("b3_divergent_loop"),
+            ("N10a-11:ka-079", "ka-079") => Some("b6_controls"),
+            ("N10a-11:ka-080", "ka-080") => Some("b5_two_finger_bus"),
+            ("SPEC-C-12:cx-037", "cx-037") => Some("b8_hash_only_reuse_refused"),
+            _ => None,
+        };
+        if let Some(name) = test {
+            return Ok(MutationRoute::LawSuite {
+                crate_name,
+                feature,
+                test_target: "laws_c12_budget".to_owned(),
+                test_name: Some(name.to_owned()),
+            });
+        }
     }
 
     // CX-106 lives in the schema integration suite, outside the G0 law suites.

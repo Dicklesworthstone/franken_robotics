@@ -12,6 +12,13 @@ description = "Canonical .fbot DSL parser, dimensional unit checker, and algebra
 layer = 2
 rank = 2
 
+[features]
+# N10a-11. Each feature changes one decision in the test reference only.
+ka-077 = []
+ka-079 = []
+ka-080 = []
+cx-037 = []
+
 [dependencies]
 frob-core = { path = "../frob-core" }
 

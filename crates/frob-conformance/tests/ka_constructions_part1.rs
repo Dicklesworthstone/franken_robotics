@@ -141,7 +141,7 @@ fn ka1_controls_resolve() {
     })
     .unwrap();
     // The negative-control allocator owns the IDs. Check the generated
-    // route before passing any identity to the C-06 end-to-end harness.
+    // route before passing any identity to the end-to-end harnesses.
     use frob_conformance::control_runner::mutation::{MutationRoute, resolve_mutation_route};
     for (seed, feature, gate, test) in [
         ("KA-055", "ka-055", "GATE-TRAC-01", "s7_pyramid_excess"),
@@ -159,8 +159,15 @@ fn ka1_controls_resolve() {
             "s4_hessian_psd",
         ),
         ("KA-057", "ka-057", "GATE-TRAC-09", "s6_factor_reuse_bound"),
+        ("KA-077", "ka-077", "GATE-AUGUR-17", "b3_divergent_loop"),
+        ("KA-079", "ka-079", "GATE-SKEL-06", "b6_controls"),
+        ("KA-080", "ka-080", "GATE-AUGUR-17", "b5_two_finger_bus"),
     ] {
-        let plant = format!("SPEC-C-06:{feature}");
+        let (owner, package, target, marker) = match seed {
+            "KA-077" | "KA-079" | "KA-080" => ("N10a-11", "frob-design", "laws_c12_budget", "C12"),
+            _ => ("SPEC-C-06", "frob-algebra", "laws_c06", "C06"),
+        };
+        let plant = format!("{owner}:{feature}");
         let id = seeded
             .seed_map
             .get(seed, &plant)
@@ -172,7 +179,12 @@ fn ka1_controls_resolve() {
             let ka = seeded.known_answers.iter().find(|r| r.id == seed).unwrap();
             assert!(ka.control.nc.iter().any(|nc| nc == id));
         }
-        let route = resolve_mutation_route(&ws, ctrl, gate, "g1_known_answers", false).unwrap();
+        let tier = if seed == "KA-079" {
+            "g3_metamorphic"
+        } else {
+            "g1_known_answers"
+        };
+        let route = resolve_mutation_route(&ws, ctrl, gate, tier, false).unwrap();
         let MutationRoute::LawSuite {
             crate_name,
             feature: actual,
@@ -180,15 +192,15 @@ fn ka1_controls_resolve() {
             test_name,
         } = route
         else {
-            panic!("wrong C-06 target for {plant}")
+            panic!("wrong law target for {plant}")
         };
-        assert_eq!(crate_name, "frob-algebra");
+        assert_eq!(crate_name, package);
         assert_eq!(actual, feature);
-        assert_eq!(test_target, "laws_c06");
+        assert_eq!(test_target, target);
         assert_eq!(test_name.as_deref(), Some(test));
         writeln!(
             io::stdout().lock(),
-            "C06_CONTROL {feature} {gate} {test} {id}"
+            "{marker}_CONTROL {feature} {gate} {test} {id}"
         )
         .unwrap();
     }

@@ -1,0 +1,12 @@
+# GB-03. Use force and torque per reference mass for g and torque density.
+name = "spiral_L030"
+family = "mass_spiral"
+leg_length = 300 mm
+structure_mass = 6 kg
+mass_bound = 100 kg
+actuators = 12
+support_ratio = 0.25
+gravity_force = 981 N
+gravity_mass = 100 kg
+actuator_torque = 15 N*m
+actuator_mass = 1 kg

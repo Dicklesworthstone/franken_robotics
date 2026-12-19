@@ -111,6 +111,25 @@ retry = "after-change"
 repairs = ["Express the predicate in the exact-integer kernel class on quantized inputs", "Use a guarded kernel: an f32 residual with a derived error bound and an exact fallback", "If the requirement allows it, declare the comparison non-strict in the requirement (recorded as a requirement change)"]
 raised_by = ["BD-053"]
 
+# Sensing precedes context containment for closed-loop reductions (INV-SENS-08).
+[[refusal]]
+code = "FROB-REF-443"
+meaning = "A symmetry consumer names a group element outside the current observation-preserving subgroup Γ_obs or presents a stale subgroup"
+defined_in = "§20.18"
+exit = 3
+retry = "after-change"
+repairs = ["Use Γ_obs from the current tuple and its listed elements", "Change the sensor suite using the restoring edit", "Restrict to open-loop mechanics"]
+raised_by = ["N20b-02", "BD-327", "BD-333", "N22a-31", "N22b-37", "BD-241"]
+
+[[refusal]]
+code = "FROB-REF-461"
+meaning = "A symmetric reduction requests a group outside Γ_use or the reduced and full models disagree at a mode switch"
+defined_in = "§22.14"
+exit = 3
+retry = "after-change"
+repairs = ["Use Γ_use", "Remove the asymmetry with the restoring edit proposed by analysis A-03"]
+raised_by = ["BD-327", "N22b-37", "N22b-38", "N22a-31"]
+
 # Algebraic Weight-Space Programming refusal codes (NWSP-REF, WP-82, §48.1, exit 3).
 [[refusal]]
 code = "FROB-REF-503"

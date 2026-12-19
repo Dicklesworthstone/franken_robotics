@@ -1101,3 +1101,30 @@ column = "tolerance"
 rows = ["KA-481", "KA-482", "KA-483", "KA-484", "KA-495", "KA-511", "KA-512", "KA-514", "KA-515", "KA-516", "KA-517", "KA-518", "KA-520", "KA-523"]
 bead = "N20-KA"
 note = "Owner-set tolerances for 14 of 18 plan-time Sensorium to-set rows, including Round-4 notes #1 (KA-481 by BD-188) and #2 (KA-483 by N20a-21); 4 IMU rows KA-466..=KA-469 remain to-set pending gate ratification."
+
+[[change]]
+date = "2026-12-19"
+kind = "obligation-closed"
+chapter = "Document control"
+column = "tolerance"
+rows = ["KA-001"]
+bead = "N00-33"
+note = "Settled KA-001 tolerance as printed-digits(2) (+/-0.005 on printed 1.46 around exact 8428/5757, matching REC-01 / N38b-50 and N38b-27 rule 2)."
+
+[[change]]
+date = "2026-12-19"
+kind = "obligation-closed"
+chapter = "What exists, what is missing"
+column = "tolerance"
+rows = ["KA-003", "KA-004", "KA-006"]
+bead = "N00-33"
+note = "Settled admission tolerances for KA-003 (abs 1e-9 m vs SE(2) exponential), KA-004 (exact 1.0 bitwise), and KA-006 (rel 1e-12 vs central difference h=1e-6, non-zero)."
+
+[[change]]
+date = "2026-12-19"
+kind = "obligation-closed"
+chapter = "The ten-fold thesis"
+column = "control"
+rows = ["KA-009", "KA-010", "KA-011", "KA-012", "KA-013", "KA-015", "KA-016"]
+bead = "N00-33"
+note = "Registered mutation controls NC-0665..=NC-0671 (features nc-0665..=nc-0671 in frob-conformance::thesis::calc) against GATE-TENFOLD-09 and GATE-GAUNT-02, closing all seven thesis control obligations."

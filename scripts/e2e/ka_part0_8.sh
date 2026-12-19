@@ -75,7 +75,7 @@ cat > "${GATE_CHECK_PY}" <<'PY'
 import json, sys
 from pathlib import Path
 
-# Negative control `to-set-cited`: citing a row whose tolerance is `to-set` (KA-001) at
+# Negative control `to-set-cited`: citing a remaining row whose tolerance is `to-set` (e.g. KA-191) at
 # GATE-GAUNT-02 must be refused as `obligation: tolerance`, never counted as passing.
 doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 mode = sys.argv[2]
@@ -84,9 +84,9 @@ obl_tol = doc["eligibility"]["obligation_tolerance"]
 eligible = doc["eligibility"]["eligible"]
 
 if mode == "cite_to_set_as_passing":
-    if to_set >= 4 and obl_tol >= 4:
+    if to_set >= 1 and obl_tol >= 1:
         print(
-            f"GATE-GAUNT-02 refused citation of to-set row KA-001: "
+            f"GATE-GAUNT-02 refused citation of to-set row: "
             f"obligation: tolerance (to_set={to_set}, obligation_tolerance={obl_tol}, eligible={eligible})",
             file=sys.stderr,
         )
@@ -274,8 +274,8 @@ EOF
 done < "${ROW_REPORT_TXT}"
 
 e2e_assert_eq "part0_8_rows_loaded" "${_rows_loaded}" "32"
-e2e_metric "ka_part0_8_to_set_count" "${_part_to_set}" "rows" "==" "4" --gate "GATE-GAUNT-02"
-e2e_metric "ka_part0_8_no_control_count" "${_part_no_ctrl}" "rows" "==" "14" --gate "GATE-GAUNT-02"
+e2e_metric "ka_part0_8_to_set_count" "${_part_to_set}" "rows" "==" "0" --gate "GATE-GAUNT-02"
+e2e_metric "ka_part0_8_no_control_count" "${_part_no_ctrl}" "rows" "==" "7" --gate "GATE-GAUNT-02"
 e2e_metric "ka_part0_8_rows_loaded" "${_rows_loaded}" "rows"
 e2e_metric "ka_part0_8_rows_eligible" "${_rows_eligible}" "rows"
 e2e_metric "ka_part0_8_rows_owed" "${_rows_owed}" "rows"

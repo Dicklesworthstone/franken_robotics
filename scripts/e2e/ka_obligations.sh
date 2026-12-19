@@ -29,7 +29,7 @@
 #      under `--verify-plants` via early-exit plant-named asserts):
 #        - `undated-count-change` (GATE-GAUNT-02): flips one `none stated` row to a stated
 #          control with no dated line -> `changes_are_dated` fails naming it.
-#        - `obligation-counted-as-pass` (GATE-GAUNT-02): offers a `to-set` row (`KA-001`) toward
+#        - `obligation-counted-as-pass` (GATE-GAUNT-02): offers a `to-set` row (`KA-191`) toward
 #          a gate -> refused `not-eligible`.
 #        - `dropped-chapter` (GATE-GAUNT-01): removes `Spark` from `coverage_plan_time.toml` ->
 #          `per_chapter_counts` fails naming `Spark`.
@@ -159,21 +159,21 @@ _plant_undated_change() {
 import pathlib, re, sys
 p = pathlib.Path(sys.argv[1])
 txt = p.read_text(encoding="utf-8")
-# Mutate KA-009 (which is `none stated` in both plan-time seed and live registry) to a stated
-# control without adding a dated [[change]] line in coverage_plan_time.toml.
-idx = txt.find('id = "KA-009"')
+# Mutate KA-019 (which is `none stated` in both plan-time seed and live registry, owed by N00p1-13)
+# to a stated control without adding a dated [[change]] line in coverage_plan_time.toml.
+idx = txt.find('id = "KA-019"')
 if idx < 0:
-    raise SystemExit("KA-009 not found in scratch known_answers.toml")
+    raise SystemExit("KA-019 not found in scratch known_answers.toml")
 next_idx = txt.find('[[ka]]', idx + 1)
 block = txt[idx:] if next_idx < 0 else txt[idx:next_idx]
 new_block, count = re.subn(
     r'control\s*=\s*\{\s*text\s*=\s*"none stated[^"]*"',
-    'control = { text = "Planted undated concrete control for KA-009"',
+    'control = { text = "Planted undated concrete control for KA-019"',
     block,
     count=1,
 )
 if count != 1:
-    raise SystemExit("failed to plant undated control change on KA-009")
+    raise SystemExit("failed to plant undated control change on KA-019")
 out = txt[:idx] + new_block + ("" if next_idx < 0 else txt[next_idx:])
 p.write_text(out, encoding="utf-8")
 PY
@@ -370,21 +370,21 @@ _make_scratch_root "${SCRATCH_CLEAN}"
 # plant-named command & assert, and requires exit 101 + named libtest FAILED + exact defect
 # diagnostic (rejecting missing cargo 127, compile failures, and unrelated panics with exit 2).
 if e2e_plant "undated-count-change"; then
-  e2e_step "plant_undated_count_change" "Mutate KA-009 to a stated control without a dated line; changes_are_dated must fail"
+  e2e_step "plant_undated_count_change" "Mutate KA-019 to a stated control without a dated line; changes_are_dated must fail"
   _plant_undated_change "${SCRATCH_CLEAN}/crates/frob-conformance/registry/known_answers.toml"
   _in_workspace e2e_cmd --name "plant_undated-count-change" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" \
         FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
     "${CARGO_CONF[@]}" --test coverage_table -- changes_are_dated --exact --nocapture
-  _verify_plant_catch "undated-count-change" "changes_are_dated" "KA-009" "GATE-GAUNT-02" "undated-count-change:changes_are_dated_rejected"
+  _verify_plant_catch "undated-count-change" "changes_are_dated" "KA-019" "GATE-GAUNT-02" "undated-count-change:changes_are_dated_rejected"
 fi
 
 if e2e_plant "obligation-counted-as-pass"; then
-  e2e_step "plant_obligation_counted_as_pass" "Offer a to-set row (KA-001) toward a gate; probe must refuse it as not-eligible"
+  e2e_step "plant_obligation_counted_as_pass" "Offer a to-set row (KA-191) toward a gate; probe must refuse it as not-eligible"
   _in_workspace e2e_cmd --name "plant_obligation-counted-as-pass" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" \
         FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
-        FROB_PLANT_TO_SET_ROW="KA-001" \
+        FROB_PLANT_TO_SET_ROW="KA-191" \
     "${CARGO_CONF[@]}" --test coverage_table -- --ignored --exact --nocapture obligation_gate_offer_probe
   _verify_plant_catch "obligation-counted-as-pass" "obligation_gate_offer_probe" "not-eligible" "GATE-GAUNT-02" "obligation-counted-as-pass:gate_offer_rejected"
 fi
@@ -676,7 +676,7 @@ e2e_assert_libtest_control "undated-count-change" "GATE-GAUNT-02" --exact "chang
 _undated_out="${E2E_WORK_DIR}/step4_undated.combined.out"
 _combined_output_file "${_undated_out}"
 _undated_named=0
-if _plant_output_proves_catch "${E2E_LAST_EXIT}" "changes_are_dated" "KA-009" "${_undated_out}"; then
+if _plant_output_proves_catch "${E2E_LAST_EXIT}" "changes_are_dated" "KA-019" "${_undated_out}"; then
   _undated_named=1
 fi
 e2e_assert_eq "plant_undated_count_change_names_row" "${_undated_named}" "1" --gate "GATE-GAUNT-02"
@@ -685,7 +685,7 @@ e2e_assert_eq "plant_undated_count_change_names_row" "${_undated_named}" "1" --g
 _in_workspace e2e_cmd --name "step4_obligation-counted-as-pass" --expect-exit "0,101" -- \
   env FROB_TEST_SEED="${E2E_SEED}" \
       FROB_COVERAGE_ROOT="${SCRATCH_CLEAN}" \
-      FROB_PLANT_TO_SET_ROW="KA-001" \
+      FROB_PLANT_TO_SET_ROW="KA-191" \
   "${CARGO_CONF[@]}" --test coverage_table -- --ignored --exact --nocapture obligation_gate_offer_probe || true
 e2e_assert_libtest_control "obligation-counted-as-pass" "GATE-GAUNT-02" --exact "obligation_gate_offer_probe"
 _oblig_out="${E2E_WORK_DIR}/step4_oblig.combined.out"

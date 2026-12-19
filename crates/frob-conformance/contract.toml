@@ -70,6 +70,13 @@ nc-0536 = { tier = "S", dev_only = true }
 nc-0537 = { tier = "S", dev_only = true }
 nc-0538 = { tier = "S", dev_only = true }
 nc-0539 = { tier = "S", dev_only = true }
+nc-0665 = { tier = "S", dev_only = true }
+nc-0666 = { tier = "S", dev_only = true }
+nc-0667 = { tier = "S", dev_only = true }
+nc-0668 = { tier = "S", dev_only = true }
+nc-0669 = { tier = "S", dev_only = true }
+nc-0670 = { tier = "S", dev_only = true }
+nc-0671 = { tier = "S", dev_only = true }
 
 [[gate]]
 id = "GATE-GAUNT-01"

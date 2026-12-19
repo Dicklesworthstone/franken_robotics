@@ -618,12 +618,13 @@ pub(super) fn execute(
             filter: filter.into(),
         }));
     }
-    // Also exercise the gate's own plants, once per run. Never recursively
-    // launch another mutation from inside a mutation build.
+    // Also exercise the gate's own plants (seeded directly by `GATE-GAUNT-02`),
+    // once per run; row-seeded controls run with their selected rows above. Never
+    // recursively launch another mutation from inside a mutation build.
     if !mutation_child && let Some(reg) = controls {
         config.tier_target = table.tier().target_name().into();
         for c in reg.for_gate(GATE) {
-            if !crate::control_runner::is_not_yet_due(c, milestone) {
+            if c.seed == GATE && !crate::control_runner::is_not_yet_due(c, milestone) {
                 checks.entry(c.id.clone()).or_insert_with(|| {
                     run_control(&c.id, Some(table), controls, &config, &mut ctx)
                 });

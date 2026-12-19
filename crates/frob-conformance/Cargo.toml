@@ -200,6 +200,16 @@ nc-0536 = ["conformance"]
 nc-0537 = ["conformance"]
 nc-0538 = ["conformance"]
 nc-0539 = ["conformance"]
+# Isolated thesis arithmetic negative-control features (N00-33: KA-009..KA-013, KA-015, KA-016).
+# Never listed in `default` or `gauntlet-mutations`; must be paired explicitly with
+# `gauntlet-mutations` in a debug build (enforced by compile_error! in src/lib.rs).
+nc-0665 = []
+nc-0666 = []
+nc-0667 = []
+nc-0668 = []
+nc-0669 = []
+nc-0670 = []
+nc-0671 = []
 # Optional GPU device annexes; G0 and host G1 build with neither enabled.
 cuda = []
 metal = []

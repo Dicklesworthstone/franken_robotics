@@ -641,24 +641,30 @@ fn to_set_ka_row_not_counted_as_passing() {
     let (ka, report) =
         load_and_validate(&root, &opts).expect("load and validate live known_answers.toml");
 
-    let ka001 = ka.get("KA-001").expect("KA-001 present");
-    assert_eq!(ka001.tolerance, Tolerance::ToSet);
+    let to_set_row = ka
+        .all()
+        .iter()
+        .find(|row| matches!(row.tolerance, Tolerance::ToSet))
+        .expect("at least one live `to set` row remains in known_answers.toml");
+    assert_eq!(to_set_row.tolerance, Tolerance::ToSet);
 
     let rr = report
         .rows
         .iter()
-        .find(|r| r.key == "KA-001")
-        .expect("KA-001 in validation report");
+        .find(|r| r.key == to_set_row.id)
+        .expect("selected `to set` row in validation report");
     assert!(
         !rr.is_eligible(),
-        "a `to set` known-answer row must not be eligible for a gate"
+        "a `to set` known-answer row ({}) must not be eligible for a gate",
+        to_set_row.id
     );
     assert_eq!(rr.eligibility, Eligibility::ObligationTolerance);
 
-    let res = assert_ka(ka001, "host", Observed::Exact("1.46".to_owned()));
+    let res = assert_ka(to_set_row, "host", Observed::Exact("0".to_owned()));
     assert_ne!(
         res.within_tolerance,
         Some(true),
-        "assert_ka on a `to set` row must never return passing (Some(true))"
+        "assert_ka on a `to set` row ({}) must never return passing (Some(true))",
+        to_set_row.id
     );
 }

@@ -1,27 +1,23 @@
 +++
 [[row]]
 id = "KA-009"
-tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "thesis_completion_cap (N00-17)"]
+tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "ka_controls_part0_8::control_ka009_dropped_censoring_is_caught (N00-33)", "thesis_completion_cap (N00-17)"]
 carrier = "N00-17"
-owing = "N00-33"
 
 [[row]]
 id = "KA-011"
-tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "thesis_design_cycle_ceiling (N00-17)"]
+tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "ka_controls_part0_8::control_ka011_turn_omitted_is_caught (N00-33)", "thesis_design_cycle_ceiling (N00-17)"]
 carrier = "N00-17"
-owing = "N00-33"
 
 [[row]]
 id = "KA-012"
-tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "thesis_agent_latency_ceiling (N00-17)"]
+tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "ka_controls_part0_8::control_ka012_numerator_without_t_is_caught (N00-33)", "thesis_agent_latency_ceiling (N00-17)"]
 carrier = "N00-17"
-owing = "N00-33"
 
 [[row]]
 id = "KA-013"
-tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "thesis_compute_per_decision (N00-17)"]
+tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "ka_controls_part0_8::control_ka013_cheap_rung_ignored_is_caught (N00-33)", "thesis_compute_per_decision (N00-17)"]
 carrier = "N00-17"
-owing = "N00-33"
 
 [[row]]
 id = "KA-014"
@@ -30,15 +26,13 @@ carrier = "N00-17"
 
 [[row]]
 id = "KA-015"
-tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "thesis_pruning_trivial_failures (N00-17)"]
+tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "ka_controls_part0_8::control_ka015_one_plus_p_is_caught (N00-33)", "thesis_pruning_trivial_failures (N00-17)"]
 carrier = "N00-17"
-owing = "N00-33"
 
 [[row]]
 id = "KA-016"
-tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "thesis_paired_tier_correction (N00-17)"]
+tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "ka_controls_part0_8::control_ka016_linear_rho_is_caught (N00-33)", "thesis_paired_tier_correction (N00-17)"]
 carrier = "N00-17"
-owing = "N00-33"
 +++
 
 # Ten-Fold Thesis Arithmetic Ceilings (`thesis-ceilings`, KA-009, KA-011 to KA-016)
@@ -86,5 +80,5 @@ owing = "N00-33"
 
 ## Obligation status
 
-- `KA-009`, `KA-011`, `KA-012`, `KA-013`, `KA-015`, `KA-016` have `control = none stated`; `N00-33` supplies their negative controls at M0.
+- **2026-12-19 (`N00-33`):** Registered mutation controls `NC-0665` (`KA-009`, `nc-0665`), `NC-0667` (`KA-011`, `nc-0667`), `NC-0668` (`KA-012`, `nc-0668`), `NC-0669` (`KA-013`, `nc-0669`), `NC-0670` (`KA-015`, `nc-0670`), and `NC-0671` (`KA-016`, `nc-0671`) against `GATE-TENFOLD-09` and `GATE-GAUNT-02`, closing all thesis control obligations.
 - `KA-014` carries a stated negative control (registered as `nc` by `N38b-05`).

@@ -167,15 +167,19 @@ pub fn check_mutation_guard(
             continue;
         }
 
-        // Feature must transitively imply `conformance` within its declaring crate.
+        // Feature must transitively imply `conformance` within its declaring crate,
+        // or carry an explicit source `compile_error!` guard binding the exact feature
+        // to both `gauntlet-mutations` and `debug_assertions` (N00-33 / N38b-04).
         let closure = local_feature_closure(&manifest.features, &feat_name);
-        if !closure.contains("conformance") {
+        if !closure.contains("conformance")
+            && !crate_has_explicit_umbrella_guard(&manifest.dir, &feat_name)
+        {
             violations.push(GuardViolation {
                 crate_name: crate_name.clone(),
                 feature: feat_name.clone(),
                 rule: "missing-conformance-implication".to_owned(),
                 detail: format!(
-                    "mutation feature `{feat_name}` (control `{}`) must imply `conformance`",
+                    "mutation feature `{feat_name}` (control `{}`) must imply `conformance` or carry an explicit `gauntlet-mutations` + `debug_assertions` compile_error! guard",
                     ctrl.id
                 ),
             });
@@ -570,6 +574,36 @@ fn crate_has_release_guard(crate_dir: &Path) -> bool {
                 || src.contains("feature = \"gauntlet-mutations\""))
         {
             return true;
+        }
+    }
+    false
+}
+
+/// True when `crate_dir/src` has an explicit `#[cfg(...)] compile_error!(...)` guard
+/// that refuses `feat_name` whenever either `gauntlet-mutations` or `debug_assertions`
+/// is absent (the `N00-33` / `N38b-04` isolated-umbrella guard pattern).
+fn crate_has_explicit_umbrella_guard(crate_dir: &Path, feat_name: &str) -> bool {
+    let needle = format!("feature = \"{feat_name}\"");
+    let src_dir = crate_dir.join("src");
+    let mut files = Vec::new();
+    collect_rs_files(&src_dir, &mut files);
+    for path in files {
+        let Ok(src) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let mut cursor = src.as_str();
+        while let Some(pos) = cursor.find("compile_error!") {
+            let prefix = &cursor[..pos];
+            if let Some(cfg_pos) = prefix.rfind("#[cfg(") {
+                let cfg_block = &prefix[cfg_pos..];
+                if cfg_block.contains(&needle)
+                    && cfg_block.contains("not(feature = \"gauntlet-mutations\")")
+                    && cfg_block.contains("not(debug_assertions)")
+                {
+                    return true;
+                }
+            }
+            cursor = &cursor[pos + "compile_error!".len()..];
         }
     }
     false

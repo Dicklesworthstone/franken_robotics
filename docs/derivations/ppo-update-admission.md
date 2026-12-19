@@ -1,9 +1,8 @@
 +++
 [[row]]
 id = "KA-004"
-tests = ["ppo_update_concatenated_episode_ratio (BD-034)"]
+tests = ["ppo_update_concatenated_episode_ratio (BD-034)", "ka_controls_part0_8::tolerances_set_for_001_003_004_006 (N00-33)"]
 carrier = "BD-034"
-owing = "N00-33"
 
 [[row]]
 id = "KA-005"
@@ -12,9 +11,8 @@ carrier = "BD-034"
 
 [[row]]
 id = "KA-006"
-tests = ["ppo_update_critic_shared_bias_gradient (BD-034)"]
+tests = ["ppo_update_critic_shared_bias_gradient (BD-034)", "ka_controls_part0_8::tolerances_set_for_001_003_004_006 (N00-33)"]
 carrier = "BD-034"
-owing = "N00-33"
 +++
 
 # FrankenSim `fs_g1_train::ppo_update` Admission Defects (`ppo-update-admission`, KA-004 to KA-006)
@@ -22,7 +20,9 @@ owing = "N00-33"
 - **Authority:** §1.7, §33.11, §33.17, Appendix M.2, `N00-KA`.
 - **Classification:** `FACT` — three reported sibling defects, not yet reproduced in this repository;
   each row remains `obligation: rerun` until `BD-034` runs against the pinned sibling and records a receipt.
-  `KA-004` and `KA-006` additionally carry `tolerance = to-set` (owed by `N00-33`).
+- **Tolerances (`2026-12-19`, `N00-33`):** `KA-004` is `exact` (`1.0` bitwise in the tensor's precision);
+  `KA-006` is `rel = "1e-12"` in double precision against a central finite difference with step `10⁻⁶`,
+  and strictly non-zero.
 
 ## Defect report and pinned sibling commit
 

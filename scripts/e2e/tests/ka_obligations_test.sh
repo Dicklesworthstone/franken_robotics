@@ -254,11 +254,11 @@ fi
 # Test _plant_undated_change on scratch KA file
 cp "${REPO_ROOT}/crates/frob-conformance/registry/known_answers.toml" "${SCRATCH}/ka.toml"
 _plant_undated_change "${SCRATCH}/ka.toml"
-_ka009_block="$(grep -A 15 'id = "KA-009"' "${SCRATCH}/ka.toml" || true)"
-if has_substr "${_ka009_block}" "Planted undated concrete control for KA-009"; then
-  pass "_plant_undated_change mutates KA-009 in scratch copy"
+_ka019_block="$(grep -A 15 'id = "KA-019"' "${SCRATCH}/ka.toml" || true)"
+if has_substr "${_ka019_block}" "Planted undated concrete control for KA-019"; then
+  pass "_plant_undated_change mutates KA-019 in scratch copy"
 else
-  fail "_plant_undated_change did not mutate KA-009"
+  fail "_plant_undated_change did not mutate KA-019"
 fi
 
 # Test _plant_drop_spark on scratch coverage file

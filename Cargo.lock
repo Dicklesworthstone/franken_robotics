@@ -739,10 +739,12 @@ name = "frob-control"
 version = "0.0.1"
 dependencies = [
  "frob-actuate",
+ "frob-algebra",
  "frob-core",
  "frob-dyn",
  "frob-lie",
  "frob-model",
+ "frob-sense",
 ]
 
 [[package]]
@@ -890,6 +892,7 @@ dependencies = [
 name = "frob-learn"
 version = "0.0.1"
 dependencies = [
+ "frob-algebra",
  "frob-control",
  "frob-core",
  "frob-spec",
@@ -985,6 +988,7 @@ dependencies = [
 name = "frob-sense"
 version = "0.0.1"
 dependencies = [
+ "frob-algebra",
  "frob-core",
  "frob-dyn",
  "frob-model",

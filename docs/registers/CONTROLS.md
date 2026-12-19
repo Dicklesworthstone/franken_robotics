@@ -248,5 +248,12 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0662 | SAFE-X03 | GATE-SAFE-08 | mutation | M1 | runnable | — | frob-core::claim::ClaimProduct::combine (N37-25, BD-308, N37-27) |
 | NC-0663 | SAFE-X07 | GATE-SAFE-09 | mutation | M3 | runnable | — | frob-verbs::evidence::admit_determinism (N37-28, N37-29) |
 | NC-0664 | SAFE-X01 | GATE-SAFE-10 | mutation | M1 | runnable | — | frob-verbs::jail::resolve (N37-11, N37-12) |
+| NC-0665 | KA-009 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::restricted_mean |
+| NC-0666 | KA-010 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::step_share_ceiling |
+| NC-0667 | KA-011 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::cycle_ratio |
+| NC-0668 | KA-012 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::turn_cap |
+| NC-0669 | KA-013 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::compute_per_decision |
+| NC-0670 | KA-015 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::pruning_cap |
+| NC-0671 | KA-016 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::paired_gain |
 
-Summary: 243 controls (obligation: 69, runnable: 174; history records: 0).
+Summary: 250 controls (obligation: 69, runnable: 181; history records: 0).

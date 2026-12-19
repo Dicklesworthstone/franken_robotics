@@ -259,6 +259,8 @@ pub fn restricted_mean(records: &[MissionTime], deadline: &Q) -> Result<RmtOutco
     let n = records.len() as u64;
     let mut false_certs: u64 = 0;
     let mut unresolved: u64 = 0;
+    #[cfg(feature = "nc-0665")]
+    let mut resolved_count: u64 = 0;
     let mut total_time = Rational::zero();
 
     for (idx, rec) in records.iter().enumerate() {
@@ -272,14 +274,21 @@ pub fn restricted_mean(records: &[MissionTime], deadline: &Q) -> Result<RmtOutco
             false_certs += 1;
         }
         if rec.resolved && &rec.time <= deadline {
+            #[cfg(feature = "nc-0665")]
+            {
+                resolved_count += 1;
+            }
             total_time = total_time
                 .add(&rec.time)
                 .map_err(|e| ThesisRefusal::arith("restricted_mean", e))?;
         } else {
             unresolved += 1;
-            total_time = total_time
-                .add(deadline)
-                .map_err(|e| ThesisRefusal::arith("restricted_mean", e))?;
+            #[cfg(not(feature = "nc-0665"))]
+            {
+                total_time = total_time
+                    .add(deadline)
+                    .map_err(|e| ThesisRefusal::arith("restricted_mean", e))?;
+            }
         }
     }
 
@@ -290,11 +299,24 @@ pub fn restricted_mean(records: &[MissionTime], deadline: &Q) -> Result<RmtOutco
         });
     }
 
-    let n_q = Rational::from_bigint(BigInt::from_u64(n))
-        .map_err(|e| ThesisRefusal::arith("restricted_mean", e))?;
-    let rmt = total_time
-        .div(&n_q)
-        .map_err(|e| ThesisRefusal::arith("restricted_mean", e))?;
+    #[cfg(feature = "nc-0665")]
+    let rmt = if resolved_count > 0 {
+        let rc_q = Rational::from_bigint(BigInt::from_u64(resolved_count))
+            .map_err(|e| ThesisRefusal::arith("restricted_mean", e))?;
+        total_time
+            .div(&rc_q)
+            .map_err(|e| ThesisRefusal::arith("restricted_mean", e))?
+    } else {
+        deadline.clone()
+    };
+    #[cfg(not(feature = "nc-0665"))]
+    let rmt = {
+        let n_q = Rational::from_bigint(BigInt::from_u64(n))
+            .map_err(|e| ThesisRefusal::arith("restricted_mean", e))?;
+        total_time
+            .div(&n_q)
+            .map_err(|e| ThesisRefusal::arith("restricted_mean", e))?
+    };
     let q = Rational::new(BigInt::from_u64(unresolved), BigInt::from_u64(n))
         .map_err(|e| ThesisRefusal::arith("restricted_mean", e))?;
 
@@ -365,12 +387,26 @@ pub fn step_share_ceiling(s: &Q) -> Result<Q, ThesisRefusal> {
             format!("step share s must be in [0, 1), got {s}"),
         ));
     }
-    let denom = one
-        .sub(s)
-        .map_err(|e| ThesisRefusal::arith("step_share_ceiling", e))?;
-    denom
-        .recip()
-        .map_err(|e| ThesisRefusal::arith("step_share_ceiling", e))
+    #[cfg(feature = "nc-0666")]
+    {
+        if s.is_zero() {
+            return Err(ThesisRefusal::domain(
+                "step_share_ceiling",
+                "step share s must be positive under mutant 1/s",
+            ));
+        }
+        s.recip()
+            .map_err(|e| ThesisRefusal::arith("step_share_ceiling", e))
+    }
+    #[cfg(not(feature = "nc-0666"))]
+    {
+        let denom = one
+            .sub(s)
+            .map_err(|e| ThesisRefusal::arith("step_share_ceiling", e))?;
+        denom
+            .recip()
+            .map_err(|e| ThesisRefusal::arith("step_share_ceiling", e))
+    }
 }
 
 /// Ceiling 3 (design cycle alone): `incumbent_cycle / our_cycle`, both `> 0`.
@@ -387,9 +423,20 @@ pub fn cycle_ratio(incumbent_cycle: &Q, our_cycle: &Q) -> Result<Q, ThesisRefusa
             format!("our cycle time must be positive, got {our_cycle}"),
         ));
     }
-    incumbent_cycle
-        .div(our_cycle)
-        .map_err(|e| ThesisRefusal::arith("cycle_ratio", e))
+    #[cfg(feature = "nc-0667")]
+    {
+        let _ = incumbent_cycle;
+        let training_only = Rational::from_i64(300);
+        training_only
+            .div(our_cycle)
+            .map_err(|e| ThesisRefusal::arith("cycle_ratio", e))
+    }
+    #[cfg(not(feature = "nc-0667"))]
+    {
+        incumbent_cycle
+            .div(our_cycle)
+            .map_err(|e| ThesisRefusal::arith("cycle_ratio", e))
+    }
 }
 
 /// Ceiling 4 (one design per agent turn): `(T_tr + t) / t` for `T_tr >= 0` and `t > 0`.
@@ -406,11 +453,20 @@ pub fn turn_cap(training: &Q, agent_latency: &Q) -> Result<Q, ThesisRefusal> {
             format!("agent latency t must be strictly positive, got {agent_latency}"),
         ));
     }
-    let num = training
-        .add(agent_latency)
-        .map_err(|e| ThesisRefusal::arith("turn_cap", e))?;
-    num.div(agent_latency)
-        .map_err(|e| ThesisRefusal::arith("turn_cap", e))
+    #[cfg(feature = "nc-0668")]
+    {
+        training
+            .div(agent_latency)
+            .map_err(|e| ThesisRefusal::arith("turn_cap", e))
+    }
+    #[cfg(not(feature = "nc-0668"))]
+    {
+        let num = training
+            .add(agent_latency)
+            .map_err(|e| ThesisRefusal::arith("turn_cap", e))?;
+        num.div(agent_latency)
+            .map_err(|e| ThesisRefusal::arith("turn_cap", e))
+    }
 }
 
 /// Ceiling 5 (compute per decision): `C / (c + c_T * f)`.
@@ -445,18 +501,31 @@ pub fn compute_per_decision(c_inc: &Q, cheap: &Q, c_train: &Q, f: &Q) -> Result<
     let train_term = c_train
         .mul(f)
         .map_err(|e| ThesisRefusal::arith("compute_per_decision", e))?;
-    let denom = cheap
-        .add(&train_term)
-        .map_err(|e| ThesisRefusal::arith("compute_per_decision", e))?;
-    if !denom.is_positive() {
-        return Err(ThesisRefusal::domain(
-            "compute_per_decision",
-            "denominator c + c_T * f must be strictly positive",
-        ));
+    #[cfg(feature = "nc-0669")]
+    {
+        let _ = cheap;
+        if train_term.is_zero() {
+            return Ok(Rational::from_i64(1_000_000_000));
+        }
+        c_inc
+            .div(&train_term)
+            .map_err(|e| ThesisRefusal::arith("compute_per_decision", e))
     }
-    c_inc
-        .div(&denom)
-        .map_err(|e| ThesisRefusal::arith("compute_per_decision", e))
+    #[cfg(not(feature = "nc-0669"))]
+    {
+        let denom = cheap
+            .add(&train_term)
+            .map_err(|e| ThesisRefusal::arith("compute_per_decision", e))?;
+        if !denom.is_positive() {
+            return Err(ThesisRefusal::domain(
+                "compute_per_decision",
+                "denominator c + c_T * f must be strictly positive",
+            ));
+        }
+        c_inc
+            .div(&denom)
+            .map_err(|e| ThesisRefusal::arith("compute_per_decision", e))
+    }
 }
 
 /// Largest trained fraction `f` reaching `goal`: `(c_inc / goal - cheap) / c_train`.
@@ -498,20 +567,32 @@ pub fn max_trained_fraction(
     let budget = c_inc
         .div(goal)
         .map_err(|e| ThesisRefusal::arith("max_trained_fraction", e))?;
-    if cheap > &budget {
-        return Ok(None);
+    #[cfg(feature = "nc-0669")]
+    {
+        let _ = cheap;
+        let f = budget
+            .div(c_train)
+            .map_err(|e| ThesisRefusal::arith("max_trained_fraction", e))?;
+        let one = Rational::one();
+        if f > one { Ok(Some(one)) } else { Ok(Some(f)) }
     }
-    if cheap == &budget {
-        return Ok(Some(Rational::zero()));
+    #[cfg(not(feature = "nc-0669"))]
+    {
+        if cheap > &budget {
+            return Ok(None);
+        }
+        if cheap == &budget {
+            return Ok(Some(Rational::zero()));
+        }
+        let margin = budget
+            .sub(cheap)
+            .map_err(|e| ThesisRefusal::arith("max_trained_fraction", e))?;
+        let f = margin
+            .div(c_train)
+            .map_err(|e| ThesisRefusal::arith("max_trained_fraction", e))?;
+        let one = Rational::one();
+        if f > one { Ok(Some(one)) } else { Ok(Some(f)) }
     }
-    let margin = budget
-        .sub(cheap)
-        .map_err(|e| ThesisRefusal::arith("max_trained_fraction", e))?;
-    let f = margin
-        .div(c_train)
-        .map_err(|e| ThesisRefusal::arith("max_trained_fraction", e))?;
-    let one = Rational::one();
-    if f > one { Ok(Some(one)) } else { Ok(Some(f)) }
 }
 
 /// Human-readable boundary note for [`max_trained_fraction`] (`N00-17` step 1 DESIGN rule).
@@ -620,12 +701,20 @@ pub fn pruning_cap(p: &Q) -> Result<Q, ThesisRefusal> {
             format!("pruned fraction p must be in [0, 1), got {p}"),
         ));
     }
-    let denom = one
-        .sub(p)
-        .map_err(|e| ThesisRefusal::arith("pruning_cap", e))?;
-    denom
-        .recip()
-        .map_err(|e| ThesisRefusal::arith("pruning_cap", e))
+    #[cfg(feature = "nc-0670")]
+    {
+        one.add(p)
+            .map_err(|e| ThesisRefusal::arith("pruning_cap", e))
+    }
+    #[cfg(not(feature = "nc-0670"))]
+    {
+        let denom = one
+            .sub(p)
+            .map_err(|e| ThesisRefusal::arith("pruning_cap", e))?;
+        denom
+            .recip()
+            .map_err(|e| ThesisRefusal::arith("pruning_cap", e))
+    }
 }
 
 /// Ceiling 9 (paired tier correction): `1 / (1 - rho^2)` for correlation `rho in (-1, 1)`.
@@ -638,15 +727,27 @@ pub fn paired_gain(rho: &Q) -> Result<Q, ThesisRefusal> {
             format!("tier correlation rho must be in (-1, 1), got {rho}"),
         ));
     }
-    let rho_sq = rho
-        .mul(rho)
-        .map_err(|e| ThesisRefusal::arith("paired_gain", e))?;
-    let denom = one
-        .sub(&rho_sq)
-        .map_err(|e| ThesisRefusal::arith("paired_gain", e))?;
-    denom
-        .recip()
-        .map_err(|e| ThesisRefusal::arith("paired_gain", e))
+    #[cfg(feature = "nc-0671")]
+    {
+        let denom = one
+            .sub(rho)
+            .map_err(|e| ThesisRefusal::arith("paired_gain", e))?;
+        denom
+            .recip()
+            .map_err(|e| ThesisRefusal::arith("paired_gain", e))
+    }
+    #[cfg(not(feature = "nc-0671"))]
+    {
+        let rho_sq = rho
+            .mul(rho)
+            .map_err(|e| ThesisRefusal::arith("paired_gain", e))?;
+        let denom = one
+            .sub(&rho_sq)
+            .map_err(|e| ThesisRefusal::arith("paired_gain", e))?;
+        denom
+            .recip()
+            .map_err(|e| ThesisRefusal::arith("paired_gain", e))
+    }
 }
 
 /// Ordered lever composition (`N00-17` step 2).

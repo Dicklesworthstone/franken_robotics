@@ -362,9 +362,19 @@ fn registry_has_ka_001_to_032() {
             "{} missing control.text",
             row.id
         );
-        assert!(
-            row.control.nc.is_empty(),
-            "{} must leave control.nc empty for N38b-05 seeding tool",
+        let expected_nc: &[&str] = match row.id.as_str() {
+            "KA-009" => &["NC-0665"],
+            "KA-010" => &["NC-0666"],
+            "KA-011" => &["NC-0667"],
+            "KA-012" => &["NC-0668"],
+            "KA-013" => &["NC-0669"],
+            "KA-015" => &["NC-0670"],
+            "KA-016" => &["NC-0671"],
+            _ => &[],
+        };
+        assert_eq!(
+            row.control.nc, expected_nc,
+            "{} control.nc must match N00-33 registered thesis controls (empty elsewhere for N38b-05/N00p1-13)",
             row.id
         );
         assert!(
@@ -436,13 +446,17 @@ fn registry_has_ka_001_to_032() {
     .collect();
     assert_eq!(fixtures, expected_fixtures);
 
-    // Exact 4 `to set` rows and 14 `none stated` rows (AC3).
-    assert_eq!(to_set_ids, vec!["KA-001", "KA-003", "KA-004", "KA-006"]);
+    // After N00-33 closes the 4 tolerances (KA-001, -003, -004, -006) and 7 thesis controls
+    // (KA-009..KA-013, KA-015, KA-016), 0 `to set` rows and exactly the 7 North-Star
+    // `none stated` rows owed by N00p1-13 remain in KA-001..KA-032.
+    assert!(
+        to_set_ids.is_empty(),
+        "expected no remaining `to set` rows in KA-001..KA-032 after N00-33, got {to_set_ids:?}"
+    );
     assert_eq!(
         no_ctrl_ids,
         vec![
-            "KA-009", "KA-010", "KA-011", "KA-012", "KA-013", "KA-015", "KA-016", "KA-019",
-            "KA-020", "KA-021", "KA-023", "KA-024", "KA-025", "KA-026",
+            "KA-019", "KA-020", "KA-021", "KA-023", "KA-024", "KA-025", "KA-026",
         ]
     );
 
@@ -801,28 +815,40 @@ fn docking_rows_recompute() {
 fn uncontrolled_rows_are_not_counted() {
     let (_, _, report) = load_live();
 
-    // Synthetic gate run citing KA-009 before N00-33 lands -> `obligation: control`, not supported.
-    let verdict_ka009 = gate_gaunt_02_row_verdict(&report, "KA-009")
-        .expect_err("KA-009 must NOT be counted as supported before N00-33 lands");
-    assert_eq!(verdict_ka009, "obligation: control");
-
-    // Every one of the 14 `none stated` rows is uncounted with `ObligationControl` in its states.
+    // After N00-33, the seven thesis rows carry registered controls NC-0665..NC-0671 and are eligible.
     for id in [
-        "KA-009", "KA-010", "KA-011", "KA-012", "KA-013", "KA-015", "KA-016", "KA-019", "KA-020",
-        "KA-021", "KA-023", "KA-024", "KA-025", "KA-026",
+        "KA-009", "KA-010", "KA-011", "KA-012", "KA-013", "KA-015", "KA-016",
+    ] {
+        gate_gaunt_02_row_verdict(&report, id)
+            .unwrap_or_else(|e| panic!("{id} must be eligible after N00-33: {e}"));
+    }
+
+    // Synthetic gate run citing North-Star KA-019 before N00p1-13 lands -> `obligation: control`.
+    let verdict_ka019 = gate_gaunt_02_row_verdict(&report, "KA-019")
+        .expect_err("KA-019 must NOT be counted as supported before N00p1-13 lands");
+    assert_eq!(verdict_ka019, "obligation: control");
+
+    // Every one of the 7 remaining `none stated` North-Star rows is uncounted with `ObligationControl`.
+    for id in [
+        "KA-019", "KA-020", "KA-021", "KA-023", "KA-024", "KA-025", "KA-026",
     ] {
         let rr = report.rows.iter().find(|r| r.key == id).unwrap();
         assert!(!rr.is_eligible(), "{id} must not be eligible");
         assert_eq!(rr.eligibility, Eligibility::ObligationControl);
     }
 
-    // Negative control: citing a `to set` row (KA-001, KA-003, KA-004, KA-006) at GATE-GAUNT-02
-    // is reported `obligation: tolerance`, never supported.
+    // Negative control: citing a remaining `to set` row (KA-191) at GATE-GAUNT-02 is reported
+    // `obligation: tolerance`, never supported; and KA-001/-003/-004/-006 no longer carry `ObligationTolerance`.
     for id in ["KA-001", "KA-003", "KA-004", "KA-006"] {
-        let verdict = gate_gaunt_02_row_verdict(&report, id)
-            .expect_err("to-set row must NOT be counted as supported");
-        assert_eq!(verdict, "obligation: tolerance");
+        let rr = report.rows.iter().find(|r| r.key == id).unwrap();
+        assert!(
+            !rr.states.contains(&Eligibility::ObligationTolerance),
+            "{id} must no longer carry ObligationTolerance after N00-33"
+        );
     }
+    let verdict_to_set = gate_gaunt_02_row_verdict(&report, "KA-191")
+        .expect_err("to-set row KA-191 must NOT be counted as supported");
+    assert_eq!(verdict_to_set, "obligation: tolerance");
 }
 
 // ---------------------------------------------------------------------------
@@ -877,18 +903,18 @@ fn owed_rows_name_owing_bead() {
             .or_insert_with(|| fs::read_to_string(ws.join(&row.derivation)).expect("read body"));
     }
 
-    // KA-001, -003, -004, -006 and the seven uncontrolled thesis rows name N00-33.
-    let expected_n00_33: BTreeSet<&str> = [
+    // KA-001, -003, -004, -006 and the seven thesis rows were closed by N00-33 (no longer owed).
+    let closed_by_n00_33: BTreeSet<&str> = [
         "KA-001", "KA-003", "KA-004", "KA-006", "KA-009", "KA-010", "KA-011", "KA-012", "KA-013",
         "KA-015", "KA-016",
     ]
     .into_iter()
     .collect();
-    for id in &expected_n00_33 {
+    for id in &closed_by_n00_33 {
         assert_eq!(
             owing_by_id.get(*id).and_then(|o| o.as_deref()),
-            Some("N00-33"),
-            "{id} derivation front matter must name owing = \"N00-33\""
+            None,
+            "{id} obligation was closed by N00-33 and must not still declare `owing`"
         );
     }
 

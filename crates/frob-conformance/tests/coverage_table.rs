@@ -492,7 +492,7 @@ fn burn_down_report() {
 #[ignore = "invoked by scripts/e2e/ka_obligations.sh plant obligation-counted-as-pass"]
 fn obligation_gate_offer_probe() {
     let root = coverage_workspace_root();
-    let target = env::var("FROB_PLANT_TO_SET_ROW").unwrap_or_else(|_| "KA-001".to_owned());
+    let target = env::var("FROB_PLANT_TO_SET_ROW").unwrap_or_else(|_| "KA-191".to_owned());
     let mut opts = ValidationOptions::for_root(&root);
     opts.check_second_files = false;
     let (live, report) = load_and_validate(&root, &opts).expect("load known_answers.toml");

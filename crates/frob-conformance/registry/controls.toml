@@ -2968,3 +2968,87 @@ target = "frob-verbs::jail::resolve (N37-11, N37-12)"
 defect = "canonicalizes path string, compares prefix with root string, then opens by name without retained dirfd"
 expect = "under swap recipe at 1,000 iterations at least one write lands in sentinel outside root instead of refusing with FROB-REF-734 on GATE-SAFE-10"
 feature = "plant-jail-check-then-open"
+
+[[control]]
+id = "NC-0665"
+seed = "KA-009"
+gate = ["GATE-TENFOLD-09", "GATE-GAUNT-02"]
+kind = "mutation"
+due = "M0"
+state = "runnable"
+target = "frob-conformance::thesis::calc::restricted_mean"
+defect = "drops unresolved missions from both arms before taking the restricted-mean ratio"
+expect = "fails KA-009: restricted_mean_ratio reports 10.00 (10/1), above completion cap 25/3"
+feature = "nc-0665"
+
+[[control]]
+id = "NC-0666"
+seed = "KA-010"
+gate = ["GATE-TENFOLD-09", "GATE-GAUNT-02"]
+kind = "mutation"
+due = "M0"
+state = "runnable"
+target = "frob-conformance::thesis::calc::step_share_ceiling"
+defect = "returns 1/s instead of 1/(1 - s)"
+expect = "fails KA-010: step_share_ceiling reports 1.149 (100/87) at s=0.87, not 7.69 (100/13)"
+feature = "nc-0666"
+
+[[control]]
+id = "NC-0667"
+seed = "KA-011"
+gate = ["GATE-TENFOLD-09", "GATE-GAUNT-02"]
+kind = "mutation"
+due = "M0"
+state = "runnable"
+target = "frob-conformance::thesis::calc::cycle_ratio"
+defect = "omits the agent turn from the incumbent cycle and uses 300 s at both ends"
+expect = "fails KA-011: cycle_ratio reports 2.5 (5/2) at both ends, not 3.0 and 3.5"
+feature = "nc-0667"
+
+[[control]]
+id = "NC-0668"
+seed = "KA-012"
+gate = ["GATE-TENFOLD-09", "GATE-GAUNT-02"]
+kind = "mutation"
+due = "M0"
+state = "runnable"
+target = "frob-conformance::thesis::calc::turn_cap"
+defect = "omits agent latency t in the numerator (T_tr/t instead of (T_tr + t)/t)"
+expect = "fails KA-012: turn_cap reports 5.0 (5) and 2.5 (5/2) at 300 s, not 6.0 and 3.5"
+feature = "nc-0668"
+
+[[control]]
+id = "NC-0669"
+seed = "KA-013"
+gate = ["GATE-TENFOLD-09", "GATE-GAUNT-02"]
+kind = "mutation"
+due = "M0"
+state = "runnable"
+target = "frob-conformance::thesis::calc::compute_per_decision"
+defect = "ignores the cheap rung c, computing C / (c_T * f) and returning a huge number at f = 0 instead of refusing zero denominator"
+expect = "fails KA-013: compute_per_decision reports 1000000000.0 at f=0 and max_trained_fraction reports 1/10 (10.00%), not 205/19 and 3/410"
+feature = "nc-0669"
+
+[[control]]
+id = "NC-0670"
+seed = "KA-015"
+gate = ["GATE-TENFOLD-09", "GATE-GAUNT-02"]
+kind = "mutation"
+due = "M0"
+state = "runnable"
+target = "frob-conformance::thesis::calc::pruning_cap"
+defect = "returns 1 + p instead of 1/(1 - p)"
+expect = "fails KA-015: pruning_cap reports 1.16 (29/25) at p=0.16, not 25/21 (1.19)"
+feature = "nc-0670"
+
+[[control]]
+id = "NC-0671"
+seed = "KA-016"
+gate = ["GATE-TENFOLD-09", "GATE-GAUNT-02"]
+kind = "mutation"
+due = "M0"
+state = "runnable"
+target = "frob-conformance::thesis::calc::paired_gain"
+defect = "uses linear 1/(1 - rho) instead of 1/(1 - rho^2)"
+expect = "fails KA-016: paired_gain reports 3.33 (10/3), 5.56 (50/9), and 20.00 (20) at rho=0.7, 0.82, 0.95, not 1.96, 3.05, and 10.26"
+feature = "nc-0671"

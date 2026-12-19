@@ -13,7 +13,8 @@ fixture = "solver-ceiling"
 same_as = ""
 case = "Ceiling pre-check on the recorded solver comparison: a composed solver took 1.345× the time of a specialized one warm and 1.088× cold; the specialized batch held a residual of 575.7 µs the solver does not touch (parsing, assembly, checking, serialization, harness; not separately timed)"
 truth = { kind = "text", value = "No solver could have shown more than about 1.46× (842.8 ÷ 575.7 = 8428/5757 = 1.4639…); a speed test whose claimed ratio exceeds its computed ceiling is refused before it is locked" }
-tolerance = { kind = "to-set" }
+# 2026-12-19 (N00-33): exact rational 8428/5757 compared exactly; +/-0.005 on printed "about 1.46" (N38b-27 rule 2, aligned with REC-01 / N38b-50).
+tolerance = { kind = "printed-digits", digits = 2 }
 tier = "G1"
 sites = ["host"]
 control = { text = "A claimed ratio above the ceiling submitted for locking, which must be refused", nc = [] }
@@ -49,7 +50,8 @@ fixture = "planar-drive-admission"
 same_as = ""
 case = "`fs-mbd` `planar_drive`: heading 32 rad, wheel speeds differing by 6 × 10⁻¹³ m/s, one second of travel"
 truth = { kind = "text", value = "Displacement about (0.834, 0.551) m, checked against an independent SE(2) exponential" }
-tolerance = { kind = "to-set" }
+# 2026-12-19 (N00-33): absolute 1e-9 m per component vs independent f64 SE(2) exponential; printed (0.834, 0.551) +/- 5e-4 m sanity bound.
+tolerance = { kind = "abs", value = "1e-9" }
 tier = "G1"
 sites = ["host"]
 control = { text = "The reported defect: the routine returns zero translation; the test fails on a commit that has it and passes after the upstream fix", nc = [] }
@@ -67,7 +69,8 @@ fixture = "ppo-update-admission"
 same_as = ""
 case = "`fs_g1_train::ppo_update`: two independently reset one-step episodes concatenated under a frozen policy"
 truth = { kind = "text", value = "The second probability ratio stays 1" }
-tolerance = { kind = "to-set" }
+# 2026-12-19 (N00-33): exact 1.0 bitwise in tensor precision; frozen policy on identical observations must reproduce its own log-probability.
+tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
 control = { text = "The reported defect: the ratio moves from 1 to 1.582459", nc = [] }
@@ -103,7 +106,8 @@ fixture = "ppo-update-admission"
 same_as = ""
 case = "`ppo_update`: critic gradient into the shared bias"
 truth = { kind = "text", value = "Non-zero, equal to the gradient of the squared-error objective" }
-tolerance = { kind = "to-set" }
+# 2026-12-19 (N00-33): relative 1e-12 in double precision against central finite difference (step 1e-6), and strictly non-zero.
+tolerance = { kind = "rel", value = "1e-12" }
 tier = "G1"
 sites = ["host"]
 control = { text = "The reported defect: a zero gradient", nc = [] }
@@ -160,7 +164,8 @@ truth = { kind = "text", value = "R ≤ 1/q; at q = 12% the ratio cannot exceed 
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "none stated (N00-33)", nc = [] }
+# 2026-12-19 (N00-33): mutation NC-0665 (`nc-0665`) in `thesis::calc::restricted_mean`.
+control = { text = "A restricted_mean mutant (nc-0665) that drops unresolved missions from both arms before the ratio is taken, reporting 10.00 above cap 25/3 on the 22/25 fixture", nc = ["NC-0665"] }
 derivation = "docs/derivations/thesis-ceilings.md"
 label = "DESIGN arithmetic"
 due = "M0"
@@ -178,7 +183,8 @@ truth = { kind = "text", value = "At most 1/(1 − s): about 7.7× at s = 0.87 (
 tolerance = { kind = "printed-digits", digits = 1 }
 tier = "G1"
 sites = ["host"]
-control = { text = "none stated (N00-33)", nc = [] }
+# 2026-12-19 (N00-33): mutation NC-0666 (`nc-0666`) in `thesis::calc::step_share_ceiling`.
+control = { text = "A step_share_ceiling mutant (nc-0666) that returns 1/s, reporting 1.149 at s = 0.87 instead of 100/13 (7.69)", nc = ["NC-0666"] }
 derivation = "docs/derivations/amdahl-step-share.md"
 label = "DESIGN arithmetic"
 due = "M0"
@@ -196,7 +202,8 @@ truth = { kind = "text", value = "3.0–3.5× against an incumbent quadruped cyc
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "none stated (N00-33)", nc = [] }
+# 2026-12-19 (N00-33): mutation NC-0667 (`nc-0667`) in `thesis::calc::cycle_ratio`.
+control = { text = "A cycle_ratio mutant (nc-0667) that omits the agent turn from the incumbent cycle (300 s at both ends), reporting 2.5 instead of 3.0 and 3.5", nc = ["NC-0667"] }
 derivation = "docs/derivations/thesis-ceilings.md"
 label = "DESIGN arithmetic"
 due = "M0"
@@ -214,7 +221,8 @@ truth = { kind = "text", value = "At most (300 + t)/t: 6× at t = 60 s, 3.5× at
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "none stated (N00-33)", nc = [] }
+# 2026-12-19 (N00-33): mutation NC-0668 (`nc-0668`) in `thesis::calc::turn_cap`.
+control = { text = "A turn_cap mutant (nc-0668) that omits t in the numerator (T_tr/t), reporting 5.0 and 2.5 at 300 s instead of 6.0 and 3.5", nc = ["NC-0668"] }
 derivation = "docs/derivations/thesis-ceilings.md"
 label = "DESIGN arithmetic"
 due = "M0"
@@ -232,7 +240,8 @@ truth = { kind = "text", value = "410/38 ≈ 10.79 at f = 0; ten needs f ≤ 3/4
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "none stated (N00-33)", nc = [] }
+# 2026-12-19 (N00-33): mutation NC-0669 (`nc-0669`) in `thesis::calc::compute_per_decision`.
+control = { text = "A compute_per_decision mutant (nc-0669) that ignores the cheap rung c, reporting 1000000000.0 at f = 0 instead of 205/19 or refusal and f <= 1/10 (10.00%) instead of 3/410", nc = ["NC-0669"] }
 derivation = "docs/derivations/thesis-ceilings.md"
 label = "DESIGN arithmetic"
 due = "M0"
@@ -268,7 +277,8 @@ truth = { kind = "text", value = "Trainings fall by at most 1/(1 − 0.16) = 25/
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "none stated (N00-33)", nc = [] }
+# 2026-12-19 (N00-33): mutation NC-0670 (`nc-0670`) in `thesis::calc::pruning_cap`.
+control = { text = "A pruning_cap mutant (nc-0670) that returns 1 + p, reporting 1.16 (29/25) at p = 0.16 instead of 25/21 (1.19)", nc = ["NC-0670"] }
 derivation = "docs/derivations/thesis-ceilings.md"
 label = "DESIGN arithmetic"
 due = "M0"
@@ -286,7 +296,8 @@ truth = { kind = "text", value = "Gain 1/(1 − ρ²): 1.96× at ρ = 0.7 (print
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "none stated (N00-33)", nc = [] }
+# 2026-12-19 (N00-33): mutation NC-0671 (`nc-0671`) in `thesis::calc::paired_gain`.
+control = { text = "A paired_gain mutant (nc-0671) that uses 1/(1 - rho), reporting 3.33, 5.56, and 20.00 at rho = 0.7, 0.82, 0.95 instead of 1.96, 3.05, and 10.26", nc = ["NC-0671"] }
 derivation = "docs/derivations/thesis-ceilings.md"
 label = "DESIGN arithmetic"
 due = "M0"

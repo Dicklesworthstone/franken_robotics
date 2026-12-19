@@ -46,6 +46,8 @@ mod construction_orbits;
 mod construction_scaling;
 #[path = "support/ka_doctrine.rs"]
 pub mod ka_doctrine;
+#[path = "support/ka_part0_8_controls.rs"]
+mod ka_part0_8_controls;
 
 fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
     let g1 = builtins::g1_table()
@@ -59,6 +61,7 @@ fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
         .and_then(construction_monitors::extend)
         .and_then(construction_scaling::extend)
         .and_then(ka_doctrine::extend)
+        .and_then(ka_part0_8_controls::extend)
         .and_then(stance::extend)
         .and_then(adopted::extend)
         .and_then(control_matrix::extend_g1_table)?;

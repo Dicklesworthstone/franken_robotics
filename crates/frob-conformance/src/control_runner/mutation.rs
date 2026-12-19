@@ -219,6 +219,22 @@ pub fn resolve_mutation_route(
         });
     }
 
+    // Thesis known-answer mutations (`N00-33`, `KA-009`..`KA-016`): target the exact
+    // row inside `g1_known_answers` with `-- <KA-nnn>`.
+    if crate_name == "frob-conformance"
+        && control
+            .target
+            .starts_with("frob-conformance::thesis::calc::")
+        && control.seed.starts_with("KA-")
+    {
+        return Ok(MutationRoute::WorkspaceTier {
+            crate_name,
+            feature,
+            tier_target: "g1_known_answers".to_owned(),
+            gate_filter: control.seed.clone(),
+        });
+    }
+
     // M0 host stand-in for NC-0412 (`cx-262`) before `crates/frob-actuate` exists.
     if allow_m0_host_standin
         && control.id == "NC-0412"

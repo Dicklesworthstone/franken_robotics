@@ -6416,7 +6416,7 @@ threshold = "Ceiling before speed, program-wide (§39.8)"
 milestone = "M1"
 recurring = true
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0665", "NC-0666", "NC-0667", "NC-0668", "NC-0669", "NC-0670", "NC-0671"]
 
 [[gate.part]]
 milestone = "M1"
@@ -8175,7 +8175,7 @@ threshold = "Every row of Appendix M that is due at the milestone passes on its 
 milestone = "M0"
 recurring = true
 tier = ["G1:host"]
-controls = ["NC-0544", "NC-0545"]
+controls = ["NC-0544", "NC-0545", "NC-0665", "NC-0666", "NC-0667", "NC-0668", "NC-0669", "NC-0670", "NC-0671"]
 
 [[gate.part]]
 milestone = "M0"

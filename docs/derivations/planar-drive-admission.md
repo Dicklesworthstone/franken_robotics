@@ -1,17 +1,18 @@
 +++
 [[row]]
 id = "KA-003"
-tests = ["planar_drive_near_straight_admission (BD-033)"]
+tests = ["planar_drive_near_straight_admission (BD-033)", "ka_controls_part0_8::tolerances_set_for_001_003_004_006 (N00-33)"]
 carrier = "BD-033"
-owing = "N00-33"
 +++
 
 # FrankenSim `fs-mbd::planar_drive` Near-Straight Admission (`planar-drive-admission`, KA-003)
 
 - **Authority:** §1.7, §33.11, §33.17, `BET-04`, Appendix M.2, `N00-KA`.
 - **Classification:** `FACT` — reported sibling defect, not yet reproduced in this repository;
-  stays `obligation: rerun` (and `obligation: tolerance` until `N00-33`) until `BD-033` reproduces
-  and records a live receipt.
+  stays `obligation: rerun` until `BD-033` reproduces and records a live receipt.
+- **Tolerance (`2026-12-19`, `N00-33`):** Absolute `1 × 10⁻⁹ m` per component (`abs = "1e-9"`) against
+  the independent `SE(2)` exponential evaluated in double precision at the same inputs; the printed
+  three-digit pair `(0.834, 0.551) m` is a sanity bound of `±5 × 10⁻⁴ m`.
 
 ## Defect report and pinned sibling commit
 

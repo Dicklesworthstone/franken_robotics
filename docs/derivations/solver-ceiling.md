@@ -1,9 +1,8 @@
 +++
 [[row]]
 id = "KA-001"
-tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "ka_part0_8::corrected_values_pinned (N00-KA)", "solver_ceiling_precheck (N00-17)", "solver_ceiling_lock_refusal (BD-354)"]
+tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "ka_part0_8::corrected_values_pinned (N00-KA)", "ka_controls_part0_8::tolerances_set_for_001_003_004_006 (N00-33)", "solver_ceiling_precheck (N00-17)", "solver_ceiling_lock_refusal (BD-354)"]
 carrier = "N00-17, BD-354"
-owing = "N00-33"
 +++
 
 # Solver-Ceiling Pre-Check (`solver-ceiling`, KA-001)
@@ -34,4 +33,4 @@ The pinned rational value is `8428/5757` (`1.46`), never `1.43`.
 
 ## Obligation status
 
-- Tolerance is `to-set`; `N00-33` closes the tolerance obligation at M0 before `GATE-GAUNT-02` may count `KA-001` as eligible.
+- **2026-12-19 (`N00-33`):** Tolerance settled as `printed-digits(2)` (`±0.005` around the exact rational `8428/5757` for the printed `"about 1.46"`, rule 2 of `N38b-27`, matching `REC-01` / `N38b-50`). Exact truth `8428/5757` is compared exactly; printed `1.46` lies within `0.005` while withdrawn `1.43` lies outside it.

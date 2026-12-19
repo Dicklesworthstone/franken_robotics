@@ -6,9 +6,9 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 
 | Chapter | KA rows | Numbers | No stated control | Tolerance to set |
 |---|---:|---|---:|---:|
-| Part 0. Document control | 2 | KA-001 to KA-002 | 0 | 1 |
-| §1 What exists, what is missing, what this is | 6 | KA-003 to KA-008 | 0 | 3 |
-| §2 The ten-fold thesis | 8 | KA-009 to KA-016 | 7 | 0 |
+| Part 0. Document control | 2 | KA-001 to KA-002 | 0 | 0 |
+| §1 What exists, what is missing, what this is | 6 | KA-003 to KA-008 | 0 | 0 |
+| §2 The ten-fold thesis | 8 | KA-009 to KA-016 | 0 | 0 |
 | §4 Bets, each with its falsifier | 2 | KA-017 to KA-018 | 0 | 0 |
 | §7 North-Star scenarios | 8 | KA-019 to KA-026 | 7 | 0 |
 | §8 The seven claims and the claim product | 6 | KA-027 to KA-032 | 0 | 0 |
@@ -41,11 +41,11 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §46 | 7 | KA-908 to KA-914 | 0 | 0 |
 | §47 | 7 | KA-915 to KA-921 | 0 | 0 |
 | Appendices J and L | 18 | KA-922 to KA-939 | 0 | 0 |
-| **Total** | **848** | KA-001 to KA-991 | **74** | **37** |
+| **Total** | **848** | KA-001 to KA-991 | **67** | **33** |
 
 By tier: G0 202 rows, G1 549, G2 13, G3 30, G4 25, G5 29 (sum 848).
 
-By eligibility: eligible 71, obligation: tolerance 37, obligation: control 738, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 78, obligation: tolerance 33, obligation: control 735, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 1, conditional 1.
 
 Shared-fixture `same_as` links: total 23 (printed 13, registry-only 10).
 

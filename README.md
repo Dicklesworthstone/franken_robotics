@@ -291,7 +291,7 @@ say what a gate has recorded.
 | GATE-GAIT-04              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
 | GATE-GAIT-05              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
 | GATE-GAUNT-01             | known-answer      | M0                                  | open                   |              | 0 of 7 caught       | —            |
-| GATE-GAUNT-02             | known-answer      | M0                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-GAUNT-02             | known-answer      | M0                                  | open                   |              | 0 of 9 caught       | —            |
 | GATE-GAUNT-03             | known-answer      | M2                                  | open                   |              | 0 of 13 caught      | —            |
 | GATE-GAUNT-04             | known-answer      | M1 (M1, M3)                         | open                   |              | 0 of 3 caught       | —            |
 | GATE-GAUNT-05             | known-answer      | M0                                  | open                   |              | 0 of 4 caught       | —            |
@@ -474,7 +474,7 @@ say what a gate has recorded.
 | GATE-TENFOLD-06           | performance       | M3                                  | open                   |              | **none registered** | —            |
 | GATE-TENFOLD-07           | performance       | M7                                  | open                   |              | **none registered** | —            |
 | GATE-TENFOLD-08           | known-answer      | M7                                  | open                   |              | **none registered** | —            |
-| GATE-TENFOLD-09           | performance       | M1 (M1, M2, M3, M4, M5, M6, M7, M8) | open                   |              | **none registered** | —            |
+| GATE-TENFOLD-09           | performance       | M1 (M1, M2, M3, M4, M5, M6, M7, M8) | open                   |              | 0 of 7 caught       | —            |
 | GATE-TENFOLD-10           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-TENFOLD-11           | known-answer      | M3 (M3, M7)                         | open                   |              | **none registered** | —            |
 | GATE-TENFOLD-12           | known-answer      | M7                                  | open                   |              | **none registered** | —            |
@@ -725,7 +725,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 566, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 325)
+Summary: 577 gates (open: 566, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 324)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

@@ -1,9 +1,8 @@
 +++
 [[row]]
 id = "KA-010"
-tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "ka_part0_8::corrected_values_pinned (N00-KA)", "amdahl_step_share_ceiling (N00-17)"]
+tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "ka_part0_8::corrected_values_pinned (N00-KA)", "ka_controls_part0_8::control_ka010_reciprocal_share_is_caught (N00-33)", "amdahl_step_share_ceiling (N00-17)"]
 carrier = "N00-17"
-owing = "N00-33"
 +++
 
 # Engine-Speed Ceiling at Fixed Sample Count (`amdahl-step-share`, KA-010)
@@ -34,4 +33,4 @@ Under the one-decimal-digit tolerance (`±0.05`):
 
 ## Obligation status
 
-- Negative control is `none stated`; `N00-33` supplies the negative control at M0.
+- **2026-12-19 (`N00-33`):** Negative control registered as `NC-0666` (`feature = "nc-0666"` in `frob-conformance::thesis::calc::step_share_ceiling`, returning `1/s` -> `1.149` at `s = 0.87`, registered against `GATE-TENFOLD-09` and `GATE-GAUNT-02`).

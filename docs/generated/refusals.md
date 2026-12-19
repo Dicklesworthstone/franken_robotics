@@ -9,11 +9,11 @@ Sorted by family (`1xx`..`9xx`), then numerically; codes are compared as whole t
 
 | Family | Scope | Default Exit | Printed (Plan) | Live Rows | Open Requests | Status |
 |---|---|---:|---:|---:|---:|---|
-| `1xx` | Design and model | 3 | 42 | 0 | 0 | ok (55 free 3-digit) |
-| `2xx` | Numerics and integrator admission | 3 | 26 | 8 | 0 | ok (72 free 3-digit) |
+| `1xx` | Design and model | 3 | 42 | 1 | 0 | ok (55 free 3-digit) |
+| `2xx` | Numerics and integrator admission | 3 | 26 | 10 | 0 | ok (72 free 3-digit) |
 | `3xx` | Scene | 3 | 22 | 0 | 0 | ok (77 free 3-digit) |
 | `4xx` | Control and estimation | 3 | 17 | 3 | 0 | ok (82 free 3-digit) |
-| `5xx` | Learning and evaluation protocol | 3 | 56 | 19 | 0 | ok (3 free 3-digit) |
+| `5xx` | Learning and evaluation protocol | 3 | 56 | 21 | 0 | ok (2 free 3-digit) |
 | `6xx` | Backend and device | 6 | 18 | 18 | 0 | ok (80 free 3-digit) |
 | `7xx` | Budget and capability | 4 | 19 | 14 | 0 | ok (78 free 3-digit) |
 | `8xx` | Evidence and protocol | 3 | 94 | 27 | 8 | over capacity (4 free 3-digit; continues at FROB-REF-8100 per ADR-NUM-refusal-8xx) |
@@ -21,7 +21,9 @@ Sorted by family (`1xx`..`9xx`), then numerically; codes are compared as whole t
 
 ## Family `1xx` — Design and model
 
-_No rows registered yet at current milestone._
+| Code | Meaning | Defined in | Exit |
+|---|---|---|---:|
+| `FROB-REF-161` | A quotient or a policy weight tie requests a group that moves a sensor pose or field of view, a payload or a task goal. The response names the generator and the field it moves, the requested group and its order, and Γ_obs and its order | §17.16 | 3 |
 
 ## Family `2xx` — Numerics and integrator admission
 
@@ -29,6 +31,8 @@ _No rows registered yet at current milestone._
 |---|---|---|---:|
 | `FROB-REF-212` | Cayley body-frame update exceeds the angular displacement bound: the exact value of (omega dot omega) * h^2 is greater than the stored binary64 constant nearest 0.04; returns a substep count and a substep duration that passes the same admission predicate | §13.2 | 3 |
 | `FROB-REF-213` | Logarithm, inverse Cayley map, or inverse differential requested within the stated margin of a rotation chart cut; returns the original element, margin, requested chart and covering charts | §13.9 | 3 |
+| `FROB-REF-214` | A representation has a quaternionic constituent, a group exceeds the supported families or closure cap, or a gait network does not act on the design's leg ports | §13.9 | 3 |
+| `FROB-REF-215` | An exact evaluation exceeds its declared bit budget for a host calculation or the 256-bit cap for a guarded build-time predicate. Returns expression, ranges, budget_bits and cap_bits | §13.9 | 3 |
 | `FROB-REF-247` | Determinism class not attainable on requested placement (e.g. bit-equality replay on a D3 device family, or fork on a family without a current batch-independence record); admission-time check (distinct from snapshot restore across profiles FROB-REF-894); pointer verb and placement; observed attained class and record; required class and use | §35.11 | 3 |
 | `FROB-REF-248` | Solve ill-conditioned beyond precision profile (kappa_hat * u above frozen OPEN-NUM-4 limit, default 0.1) under refuse policy; run-time measurement (distinct from admission-time interface-card estimate FROB-REF-244); pointer world address and step; observed kappa_hat, lower bound kappa_hat * u, and precision profile; required kappa_hat * u <= limit | §35.11 | 3 |
 | `FROB-REF-249` | Anchored offset left its range in one step (magnitude >= 16 m after integration) or a cell index left scene bounds; pointer world address, body and axis; observed offset or cell index; required magnitude below 16 m and index inside declared bounds | §35.11 | 3 |
@@ -69,8 +73,10 @@ _No rows registered yet at current milestone._
 | `FROB-REF-517` | Track-B native FrankenTorch layer or head outputs diverge from the Track-A G2 parity oracle beyond declared cosine-similarity or max-abs tolerance; pointer /parity/layer/<name> | §48.2 | 3 |
 | `FROB-REF-518` | Export bundle, trace, or refusal payload for a private-scoped real dashcam or Arena dataset attempted to embed raw image frames, EXIF/GPS PII, unredacted host paths, or derived tensors (latents, activation caches, anchor covariance, delta-z, probes, or head weights; category private-derived-tensor); pointer /export/redaction | §48.2 | 3 |
 | `FROB-REF-519` | Offline render set (frob.wm.renderset/1) failed wm.render-set import or check; reasons checked in order: frame-count, label-misaligned, missing-identity, asset-licence, digest-mismatch, pair-noise-floor; pointer /renderset/<field> | §48.2 | 3 |
+| `FROB-REF-531` | A policy mapping table does not match the design or cannot be built for the edit. The response names the first unmatched role and the differing attribute, including group.obs for a changed observation group | §23.19 | 3 |
 | `FROB-REF-561` | Paired statistic requested with a D4 or unrecorded arm, or paired across device families without D1, at the numerics licence check (licence::check, N35-07). On eval.compare, pairing::admit first raises FROB-REF-542 for a D4 arm, different classes, or a D3 pair lacking decision equivalence; 561 covers an unrecorded class or an exact pairing the placement cannot license. On eval.detect, 561 covers a D4 or unrecorded arm. On eval.promote, 561 covers a fast-tier result and its re-evaluation paired across device families without D1, or arms that cannot be paired. On study.compare and eval.promote the stored-result evidence boundary raises FROB-REF-825 for D4 or unrecorded evidence; Arena study::admit raises FROB-REF-533. Pointer arm; observed class/profile or both device families; required both arms D2 on one family with current batch-independence record, D1 across families, or D3 with decision-equivalence record | §35.11 | 3 |
 | `FROB-REF-562` | Attribution or counterfactual fork requested below class D2 (source run class D3, D4 or unrecorded, or device family batch-independence record not current) at fork or re-run admission (distinct from attribution-time fork-set failure FROB-REF-584); pointer source run; observed class and record age; required D2 with GATE-SPARK-15 current for the family | §35.11 | 3 |
+| `FROB-REF-598` | The requested observation-preserving or augmentation group has order one | §23.13 | 3 |
 
 ## Family `6xx` — Backend and device
 

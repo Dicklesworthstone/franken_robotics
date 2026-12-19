@@ -752,3 +752,16 @@ proposed = 519
 interim = "none"
 assigned = "FROB-REF-519"
 status = "assigned"
+
+# N23-REF late row 8. Rule 4 allocates outside the occupied chapter
+# spans because chapter 24 holds the numbers immediately above 576.
+[[request]]
+request = "tying-group-trivial"
+requested_by = "N23-REF"
+defined_in = "§23.13"
+order_hint = 1
+condition = "The requested observation-preserving or augmentation group has order one"
+family = 5
+interim = "none"
+assigned = "FROB-REF-598"
+status = "assigned"

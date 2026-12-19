@@ -9,10 +9,16 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]
 pub enum RefusalCode {
+    /// FROB-REF-161 (§17.16): A quotient or a policy weight tie requests a group that moves a sensor pose or field of view, a payload or a task goal. The response names the generator and the field it moves, the requested group and its order, and Γ_obs and its order
+    FrobRef161 = 161,
     /// FROB-REF-212 (§13.2): Cayley body-frame update exceeds the angular displacement bound: the exact value of (omega dot omega) * h^2 is greater than the stored binary64 constant nearest 0.04; returns a substep count and a substep duration that passes the same admission predicate
     FrobRef212 = 212,
     /// FROB-REF-213 (§13.9): Logarithm, inverse Cayley map, or inverse differential requested within the stated margin of a rotation chart cut; returns the original element, margin, requested chart and covering charts
     FrobRef213 = 213,
+    /// FROB-REF-214 (§13.9): A representation has a quaternionic constituent, a group exceeds the supported families or closure cap, or a gait network does not act on the design's leg ports
+    FrobRef214 = 214,
+    /// FROB-REF-215 (§13.9): An exact evaluation exceeds its declared bit budget for a host calculation or the 256-bit cap for a guarded build-time predicate. Returns expression, ranges, budget_bits and cap_bits
+    FrobRef215 = 215,
     /// FROB-REF-247 (§35.11): Determinism class not attainable on requested placement (e.g. bit-equality replay on a D3 device family, or fork on a family without a current batch-independence record); admission-time check (distinct from snapshot restore across profiles FROB-REF-894); pointer verb and placement; observed attained class and record; required class and use
     FrobRef247 = 247,
     /// FROB-REF-248 (§35.11): Solve ill-conditioned beyond precision profile (kappa_hat * u above frozen OPEN-NUM-4 limit, default 0.1) under refuse policy; run-time measurement (distinct from admission-time interface-card estimate FROB-REF-244); pointer world address and step; observed kappa_hat, lower bound kappa_hat * u, and precision profile; required kappa_hat * u <= limit
@@ -65,10 +71,14 @@ pub enum RefusalCode {
     FrobRef518 = 518,
     /// FROB-REF-519 (§48.2): Offline render set (frob.wm.renderset/1) failed wm.render-set import or check; reasons checked in order: frame-count, label-misaligned, missing-identity, asset-licence, digest-mismatch, pair-noise-floor; pointer /renderset/<field>
     FrobRef519 = 519,
+    /// FROB-REF-531 (§23.19): A policy mapping table does not match the design or cannot be built for the edit. The response names the first unmatched role and the differing attribute, including group.obs for a changed observation group
+    FrobRef531 = 531,
     /// FROB-REF-561 (§35.11): Paired statistic requested with a D4 or unrecorded arm, or paired across device families without D1, at the numerics licence check (licence::check, N35-07). On eval.compare, pairing::admit first raises FROB-REF-542 for a D4 arm, different classes, or a D3 pair lacking decision equivalence; 561 covers an unrecorded class or an exact pairing the placement cannot license. On eval.detect, 561 covers a D4 or unrecorded arm. On eval.promote, 561 covers a fast-tier result and its re-evaluation paired across device families without D1, or arms that cannot be paired. On study.compare and eval.promote the stored-result evidence boundary raises FROB-REF-825 for D4 or unrecorded evidence; Arena study::admit raises FROB-REF-533. Pointer arm; observed class/profile or both device families; required both arms D2 on one family with current batch-independence record, D1 across families, or D3 with decision-equivalence record
     FrobRef561 = 561,
     /// FROB-REF-562 (§35.11): Attribution or counterfactual fork requested below class D2 (source run class D3, D4 or unrecorded, or device family batch-independence record not current) at fork or re-run admission (distinct from attribution-time fork-set failure FROB-REF-584); pointer source run; observed class and record age; required D2 with GATE-SPARK-15 current for the family
     FrobRef562 = 562,
+    /// FROB-REF-598 (§23.13): The requested observation-preserving or augmentation group has order one
+    FrobRef598 = 598,
     /// FROB-REF-601 (§21.21): Device unavailable or lost: the requested device cannot be opened or is lost during a run (pointer: device); also when a device-tier run verb is dispatched with no frobd answering so no process owns the device (pointer: daemon; first repair: start frobd); carries fingerprint { device, digest | null } (due M0)
     FrobRef601 = 601,
     /// FROB-REF-602 (§21.21): The memory estimate (live-interval peak bytes) exceeds the device budget at admission before any allocation; five trigger cases: (1) request peak exceeds card budget, (2) one shard of a two-card job exceeds its own card, (3) scene variants exceed budget (pointer: scenes; never fewer worlds), (4) camera frame buffers exceed budget (pointer: frames; never lower resolution or cadence of the same task), (5) adjoint step-buffer store K*d world-steps exceeds budget (pointer: adjoint; merged from adjoint-store-over-budget); pointer slab class in {worlds, rollout, scenes, frames, adjoint}; observed bytes, required budget; carries fingerprint { device, digest | null } (due M2)
@@ -194,8 +204,11 @@ pub enum RefusalCode {
 impl RefusalCode {
     /// All registered refusal codes ordered by family, then numerically.
     pub const ALL: &'static [Self] = &[
+        Self::FrobRef161,
         Self::FrobRef212,
         Self::FrobRef213,
+        Self::FrobRef214,
+        Self::FrobRef215,
         Self::FrobRef247,
         Self::FrobRef248,
         Self::FrobRef249,
@@ -222,8 +235,10 @@ impl RefusalCode {
         Self::FrobRef517,
         Self::FrobRef518,
         Self::FrobRef519,
+        Self::FrobRef531,
         Self::FrobRef561,
         Self::FrobRef562,
+        Self::FrobRef598,
         Self::FrobRef601,
         Self::FrobRef602,
         Self::FrobRef603,
@@ -307,8 +322,11 @@ impl RefusalCode {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::FrobRef161 => "FROB-REF-161",
             Self::FrobRef212 => "FROB-REF-212",
             Self::FrobRef213 => "FROB-REF-213",
+            Self::FrobRef214 => "FROB-REF-214",
+            Self::FrobRef215 => "FROB-REF-215",
             Self::FrobRef247 => "FROB-REF-247",
             Self::FrobRef248 => "FROB-REF-248",
             Self::FrobRef249 => "FROB-REF-249",
@@ -335,8 +353,10 @@ impl RefusalCode {
             Self::FrobRef517 => "FROB-REF-517",
             Self::FrobRef518 => "FROB-REF-518",
             Self::FrobRef519 => "FROB-REF-519",
+            Self::FrobRef531 => "FROB-REF-531",
             Self::FrobRef561 => "FROB-REF-561",
             Self::FrobRef562 => "FROB-REF-562",
+            Self::FrobRef598 => "FROB-REF-598",
             Self::FrobRef601 => "FROB-REF-601",
             Self::FrobRef602 => "FROB-REF-602",
             Self::FrobRef603 => "FROB-REF-603",
@@ -404,8 +424,11 @@ impl RefusalCode {
     #[must_use]
     pub fn parse(code: &str) -> Option<Self> {
         match code {
+            "FROB-REF-161" => Some(Self::FrobRef161),
             "FROB-REF-212" => Some(Self::FrobRef212),
             "FROB-REF-213" => Some(Self::FrobRef213),
+            "FROB-REF-214" => Some(Self::FrobRef214),
+            "FROB-REF-215" => Some(Self::FrobRef215),
             "FROB-REF-247" => Some(Self::FrobRef247),
             "FROB-REF-248" => Some(Self::FrobRef248),
             "FROB-REF-249" => Some(Self::FrobRef249),
@@ -432,8 +455,10 @@ impl RefusalCode {
             "FROB-REF-517" => Some(Self::FrobRef517),
             "FROB-REF-518" => Some(Self::FrobRef518),
             "FROB-REF-519" => Some(Self::FrobRef519),
+            "FROB-REF-531" => Some(Self::FrobRef531),
             "FROB-REF-561" => Some(Self::FrobRef561),
             "FROB-REF-562" => Some(Self::FrobRef562),
+            "FROB-REF-598" => Some(Self::FrobRef598),
             "FROB-REF-601" => Some(Self::FrobRef601),
             "FROB-REF-602" => Some(Self::FrobRef602),
             "FROB-REF-603" => Some(Self::FrobRef603),

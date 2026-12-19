@@ -232,6 +232,37 @@ fn later_round_reserves_settled_and_live_codes() {
 }
 
 #[test]
+fn late_tying_group_assignment_replays_without_a_proposed_number() {
+    let reg = RefusalRegistry::load().unwrap();
+    let ledger = AllocationLedger::load().unwrap();
+    let mut input = AllocationInput::from_plan_and_ledger(&reg, &ledger);
+    let item = input
+        .requests
+        .iter_mut()
+        .find(|row| row.request == "tying-group-trivial")
+        .unwrap();
+    assert!(item.proposed.is_none());
+    let settled = item.clone();
+    let assigned = settled.assigned_number().unwrap();
+    // Replay this particular late request against all previously settled
+    // requests. Leaving the live code in existing would test a merge.
+    item.assigned = None;
+    item.status = AllocationStatus::Requested;
+    input.existing.retain(|code| code.number != assigned);
+    let replay = allocate_round(&input).unwrap();
+    assert_eq!(replay.by_slug(&settled.request), Some(&settled));
+    let row = reg.rows().iter().find(|r| r.number == assigned).unwrap();
+    assert_eq!(row.meaning, settled.condition);
+    assert!(row.repairs[0].contains("--tying none"));
+    assert!(row.repairs[1].contains("frob analyze symmetry"));
+    assert!(
+        !row.repairs
+            .iter()
+            .any(|repair| repair.contains("--tying augmentation"))
+    );
+}
+
+#[test]
 fn alloc_same_proposal_twice() {
     let input = AllocationInput {
         existing: vec![],

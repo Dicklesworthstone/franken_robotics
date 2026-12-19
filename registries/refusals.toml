@@ -35,6 +35,15 @@ conflict = ["FROB-REF-803", "FROB-REF-804", "FROB-REF-809"]
 integrity = ["FROB-REF-810"]
 capability = []
 
+[[refusal]]
+code = "FROB-REF-161"
+meaning = "A quotient or a policy weight tie requests a group that moves a sensor pose or field of view, a payload or a task goal. The response names the generator and the field it moves, the requested group and its order, and Γ_obs and its order"
+defined_in = "§17.16"
+exit = 3
+retry = "after-change"
+repairs = ["Use Γ_obs", "Declare the invariance on the design with assert-symmetry and check it with the metamorphic equivariance test"]
+raised_by = ["N17a-23", "BD-285", "N23a-31"]
+
 # Marrow per-substep Cayley admission (N13-REF, §13.2; implemented by BD-011).
 [[refusal]]
 code = "FROB-REF-212"
@@ -54,6 +63,27 @@ exit = 3
 retry = "after-change"
 repairs = ["Supply the covering chart named in the refusal and restore the original group element from that chart", "Reformulate the query on the group element instead of its logarithm", "For a derivative query, withdraw the inadmissible chart pair from the derivative path and refuse that query"]
 raised_by = ["BD-011", "BD-012", "BD-045", "BD-047", "N22a-06"]
+
+# N13-REF §13.9. The protocol returns the ordered repairs for the active
+# trigger only. Quaternionic input carries the character and indicator,
+# unsupported closure the reached order and generators, gait both leg lists.
+[[refusal]]
+code = "FROB-REF-214"
+meaning = "A representation has a quaternionic constituent, a group exceeds the supported families or closure cap, or a gait network does not act on the design's leg ports"
+defined_in = "§13.9"
+exit = 3
+retry = "after-change"
+repairs = ["For a quaternionic constituent from a design, rerun analyze.symmetry and report the defective group computation", "Restrict a quaternionic representation to the supported subgroup named in the reply", "Declare the symmetry by construction or use a Tested tolerance result", "Use augmentation without weight tying", "For unsupported groups, construct the symmetry with mirror or radial", "Use the tolerance route labelled Tested", "Restrict to the supported subgroup named in the reply", "Use augmentation without tying", "For a leg mismatch, choose a network for this leg count from frob gait atlas --help"]
+raised_by = ["BD-048", "N13-14", "N13-15", "BD-325", "BD-049", "BD-102", "BD-241", "BD-332"]
+
+[[refusal]]
+code = "FROB-REF-215"
+meaning = "An exact evaluation exceeds its declared bit budget for a host calculation or the 256-bit cap for a guarded build-time predicate. Returns expression, ranges, budget_bits and cap_bits"
+defined_in = "§13.9"
+exit = 3
+retry = "after-change"
+repairs = ["Rescale the expression", "Narrow the declared input ranges", "Split the predicate into factors of lower degree", "For host computations, justify a larger declared size in the contract or use the tolerance route labelled Tested"]
+raised_by = ["N13-10", "N13-11", "N13-13", "N13-14", "BD-049", "BD-053"]
 
 [[refusal]]
 code = "FROB-REF-247"
@@ -295,6 +325,15 @@ repairs = ["Re-import from the same plan and frames or re-plan so frames, labels
 raised_by = ["UWM-12"]
 
 [[refusal]]
+code = "FROB-REF-531"
+meaning = "A policy mapping table does not match the design or cannot be built for the edit. The response names the first unmatched role and the differing attribute, including group.obs for a changed observation group"
+defined_in = "§23.19"
+exit = 3
+retry = "after-change"
+repairs = ["Supply the correspondence in the typed edit", "Train fresh"]
+raised_by = ["N23a-13", "N23a-27", "BD-320", "N23a-25", "N23a-31"]
+
+[[refusal]]
 code = "FROB-REF-561"
 meaning = "Paired statistic requested with a D4 or unrecorded arm, or paired across device families without D1, at the numerics licence check (licence::check, N35-07). On eval.compare, pairing::admit first raises FROB-REF-542 for a D4 arm, different classes, or a D3 pair lacking decision equivalence; 561 covers an unrecorded class or an exact pairing the placement cannot license. On eval.detect, 561 covers a D4 or unrecorded arm. On eval.promote, 561 covers a fast-tier result and its re-evaluation paired across device families without D1, or arms that cannot be paired. On study.compare and eval.promote the stored-result evidence boundary raises FROB-REF-825 for D4 or unrecorded evidence; Arena study::admit raises FROB-REF-533. Pointer arm; observed class/profile or both device families; required both arms D2 on one family with current batch-independence record, D1 across families, or D3 with decision-equivalence record"
 defined_in = "§35.11"
@@ -313,6 +352,15 @@ retry = "after-change"
 repairs = ["Teleport the world to batch-cpu and fork there", "Re-run the episode under device-replay on a family with a current record", "frob spark check --sweeps all to renew the record"]
 raised_by = ["N35-07", "BD-269", "BD-205"]
 related = ["FROB-REF-584"]
+
+[[refusal]]
+code = "FROB-REF-598"
+meaning = "The requested observation-preserving or augmentation group has order one"
+defined_in = "§23.13"
+exit = 3
+retry = "after-change"
+repairs = ["Train with --tying none", "Read frob analyze symmetry <design> --task <task> --json, remove the design or task asymmetry and repeat the request"]
+raised_by = ["N23a-31", "N23a-32"]
 
 # Spark backend and device refusal family (N21-REF, §21.21, exit 6).
 # Pending allocation-ledger rows (awaiting N35-33 registries/refusal_allocations.toml):

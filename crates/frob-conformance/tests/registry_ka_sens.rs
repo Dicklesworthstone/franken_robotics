@@ -622,9 +622,15 @@ fn sens_arithmetic() {
             residuals.push(delta - &inv_n * &ri(dot));
         }
         if n == 3 {
+            // Oriented edges are e0=(0,1), e1=(0,2), e2=(1,2):
+            // P_perp e0 = (1/3, -1/3, 1/3), divergence-free at all 3 vertices
+            // and summing to +1 around the directed cycle 0 -> 1 -> 2 -> 0 (e0 + e2 - e1).
             assert_eq!(residuals[0], r(1, 3));
-            assert_eq!(residuals[1], r(1, 3));
-            assert_eq!(residuals[2], r(-1, 3));
+            assert_eq!(residuals[1], r(-1, 3));
+            assert_eq!(residuals[2], r(1, 3));
+            assert_eq!(&residuals[0] + &residuals[1], ri(0));
+            assert_eq!(&residuals[2] - &residuals[0], ri(0));
+            assert_eq!(&residuals[0] + &residuals[2] - residuals[1].clone(), ri(1));
         } else {
             assert_eq!(residuals[0], r(1, 2));
             let abs_quarter = residuals[1..]

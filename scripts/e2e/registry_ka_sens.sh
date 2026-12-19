@@ -203,7 +203,7 @@ DRY="${E2E_DRY_RUN:-0}"
 export FROB_TEST_SEED="${E2E_SEED}"
 
 if [ "${DRY}" != "1" ] && [ -z "${FROB_N20_KA_BUILD_FREE:-}" ]; then
-  CARGO_TARGET_DIR="$(frob_target_dir "frob-n20ka-${E2E_RUN_ID}")"
+  CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(frob_target_dir "frob-n20ka-${E2E_RUN_ID}")}"
   export CARGO_TARGET_DIR
   export CARGO_BUILD_BUILD_DIR="${CARGO_TARGET_DIR}"
   export CARGO_PROFILE_DEV_DEBUG=0
@@ -232,7 +232,10 @@ _run_verify_plant() {
     caught=1
   fi
   e2e_assert_eq "plant_${plant}_caught" "${caught}" "0"
-  exit 1
+  if [ "${caught}" -eq 1 ]; then
+    exit 1
+  fi
+  exit 0
 }
 
 for _p in deleted-row missing-test-path to-set-at-gate; do
@@ -256,6 +259,9 @@ else
     e2e_assert_eq "cargo_registry_ka_sens_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
   fi
   _in_workspace e2e_cmd --name "cargo_registry_check" -- cargo test -p frob-conformance --test registry_check
+  if [ "${DRY}" != "1" ]; then
+    e2e_assert_eq "cargo_registry_check_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
+  fi
 fi
 
 e2e_step "row_audit" "Audit all 60 Sensorium KA rows (KA-465..=524), tier split, open obligations, and flags"
@@ -278,7 +284,11 @@ if [ "${DRY}" != "1" ]; then
     case "${st}" in
       *obligation:control*) OPEN_CTRL=$((OPEN_CTRL + 1)) ;;
     esac
-    e2e_assert_eq "row_${rid}" "${tier}:${due}:${st}" "${tier}:${due}:${st}" --gate "GATE-GAUNT-02"
+    tier_ok=0
+    case "${tier}" in
+      G0|G1|G2|G3|G4|G5) tier_ok=1 ;;
+    esac
+    e2e_assert_eq "row_${rid}" "${tier_ok}:${due}" "1:M3" --gate "GATE-GAUNT-02"
   done < "${AUDIT_TSV}"
   e2e_metric "entries_total" "${ROWS_TOTAL}" "count" "==" "60" --gate "GATE-GAUNT-02"
   e2e_metric "open_tolerances" "${OPEN_TOL}" "count" "==" "4" --gate "GATE-GAUNT-02"
@@ -315,4 +325,4 @@ fi
 if [ "${DRY}" = "1" ]; then
   exit 77
 fi
-[ "${PLANTS_FAILED}" -eq 0 ]
+[ "${PLANTS_FAILED}" -eq 0 ] && [ "${E2E_FAIL_COUNT}" -eq 0 ]

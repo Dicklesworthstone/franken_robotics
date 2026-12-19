@@ -48,6 +48,8 @@ latest_log() {
 assert_contains "header_bead" "${E2E_SCRIPT}" "bead=N20-KA"
 assert_contains "header_gates" "${E2E_SCRIPT}" "gates=GATE-GAUNT-02"
 assert_contains "header_plants" "${E2E_SCRIPT}" "plants=deleted-row,missing-test-path,to-set-at-gate"
+assert_contains "preserves_caller_target_dir" "${E2E_SCRIPT}" "CARGO_TARGET_DIR=\"\${CARGO_TARGET_DIR:-"
+assert_contains "checks_registry_check_exit" "${E2E_SCRIPT}" "cargo_registry_check_exit"
 
 DRY_RC=0
 E2E_LOGS_ROOT="${LOGS_ROOT}/dry" E2E_SCRATCH_ROOT="${SCRATCH_ROOT}/dry" \

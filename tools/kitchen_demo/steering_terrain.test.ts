@@ -28,6 +28,7 @@ import {
   verifyCurvaturePreservation,
   type BreakerFault,
   type TerrainContext,
+  type TerrainControllerOptions,
 } from './steering_terrain';
 import {
   DIAGNOSTIC_SEED_2070173_ID,
@@ -69,6 +70,75 @@ function makeCheckpoint(primary = plantedHead(), backup = initial(11), seed = 11
   const load = steeringPanel(bytes, digest(bytes));
   return load(seed, 96, read);
 }
+
+test('the validated terrain mode and restoring sign survive edits to caller options', () => {
+  const cp = makeCheckpoint();
+  const observation: Observation = [0.1, 0.2];
+  for (const body of bodies) {
+    const patch = {...centreline(body), terrain: 'patch'};
+    for (const bad of [null, {}, {mode: 'typo'}]) {
+      expect(() => terrainSteeringController(body, cp, bad as TerrainControllerOptions)).toThrow('unknown terrain');
+    }
+    const options: TerrainControllerOptions = {mode: 'candidate'};
+    const actor = terrainSteeringController(body, cp, options);
+    options.mode = 'direct-unbounded';
+    options.directGain = -1;
+    const first = actor.decide(observation, patch, GREASE_CORE_MU);
+    expect(first.route).toBe('terrain-only-direct');
+    expect(first.tractionLimitingEnabled).toBe(true);
+    expect(first.action[0]).toBeGreaterThan(0);
+    expect(actor.decide(observation, patch, null).route).toBe('raw-backup');
+    expect(actor.decide(observation, patch, GREASE_CORE_MU).action).toEqual(first.action);
+
+    for (const mode of ['candidate', 'raw-backup'] as const) {
+      for (const directGain of [-1, 0, 1, Number.NaN]) {
+        expect(() => terrainSteeringController(body, cp, {mode, directGain})).toThrow('directGain');
+      }
+    }
+    for (const mode of ['direct-limited', 'direct-unbounded'] as const) {
+      for (const directGain of [0, -1, Number.NaN, Infinity]) {
+        expect(() => terrainSteeringController(body, cp, {mode, directGain})).toThrow('directGain');
+      }
+      const diagnostic = terrainSteeringController(body, cp, {mode, directGain: 0.5});
+      const decision = diagnostic.decide(observation, patch, GREASE_CORE_MU);
+      expect(decision.action[0]).toBeCloseTo(0.2 * Math.tanh(observation[0]), 13);
+      expect(decision.tractionLimitingEnabled).toBe(mode === 'direct-limited');
+      const unknown = diagnostic.decide(observation, patch);
+      expect(unknown.route).toBe('raw-backup');
+      expect(unknown.eligibility.faults).toContain('unknown-grip');
+    }
+  }
+});
+
+test('the forward drive interval excludes unreachable stops and malformed commands', () => {
+  for (const body of bodies) {
+    const reverse = {vxPrev: -1, vyPrev: 0, omegaPrev: 0};
+    const action: Action = [0.2, 0.1, 0];
+    for (const bad of [null, undefined, new Array(3), {0: 0, 1: 0.1, 2: 0, length: 3}]) {
+      const invalid = limitWheelSubstep(body, bad as Action, reverse, GREASE_CORE_MU);
+      expect(invalid.reason).toBe('invalid-input');
+      expect(invalid.issuedTwist).toBeNull();
+    }
+    expect(limitWheelSubstep(body, action, null as unknown as typeof reverse, GREASE_CORE_MU).reason).toBe('invalid-input');
+    const impossible = limitWheelSubstep(body, action, reverse, GREASE_CORE_MU);
+    expect(impossible.reason).toBe('infeasible-reverse-recovery');
+    expect(impossible.issuedTwist).toBeNull();
+    expect(impossible.safeFallbackTwist).toBeNull();
+    expect(-reverse.vxPrev).toBeGreaterThan(impossible.axMaxMps2 * TERRAIN_SUBSTEP_DT_S);
+    const slow = {...reverse, vxPrev: -0.01};
+    const feasible = limitWheelSubstep(body, action, slow, GREASE_CORE_MU);
+    expect(feasible.accepted).toBe(true);
+    expect(feasible.issuedTwist!.vx).toBeGreaterThan(0);
+    expect(feasible.issuedTwist!.vx - slow.vxPrev).toBeLessThanOrEqual(feasible.axMaxMps2 * TERRAIN_SUBSTEP_DT_S + 1e-14);
+    expect(verifyCurvaturePreservation(drive(body, action), feasible.issuedTwist!).ok).toBe(true);
+    const stop = limitWheelSubstep(body, [0.2, 0.1, 0.2], reverse, GREASE_CORE_MU);
+    expect(stop.stopPreserved).toBe(true);
+    expect(stop.issuedTwist).toEqual({vx: 0, omega: 0});
+  }
+  const twist = {vx: 1, omega: 0};
+  expect(verifyCurvaturePreservation(twist, {vx: 1, omega: 2}, Infinity).ok).toBe(false);
+  expect(verifyCurvaturePreservation({vx: Number.MAX_VALUE, omega: 0}, {vx: 1, omega: 2}).ok).toBe(false);
+});
 
 test('complete same-tick breaker catches simultaneous faults, unknown terrain/grip, and avoids 1-tick lag or caching', () => {
   const cp = makeCheckpoint();

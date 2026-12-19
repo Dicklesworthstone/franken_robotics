@@ -86,6 +86,7 @@ export type TractionRejectionReason =
   | 'invalid-input'
   | 'unknown-grip'
   | 'infeasible-lateral-demand'
+  | 'infeasible-reverse-recovery'
   | 'infeasible-speed-above-actuator-cap'
   | 'infeasible-wheel-saturation-at-traction-bound'
   | 'infeasible-centripetal-at-traction-bound'
@@ -352,12 +353,12 @@ export function verifyCurvaturePreservation(
   issued: Twist2D,
   tol = CURVATURE_PRESERVATION_TOL,
 ): {ok: boolean; residual: number} {
-  if (![original.vx, original.omega, issued.vx, issued.omega].every(Number.isFinite)) {
+  if (![original.vx, original.omega, issued.vx, issued.omega, tol].every(Number.isFinite) || tol < 0) {
     return {ok: false, residual: Number.NaN};
   }
   const residual = Math.abs(original.vx * issued.omega - issued.vx * original.omega);
   const scale = Math.max(1, Math.abs(original.vx * issued.omega), Math.abs(issued.vx * original.omega));
-  return {ok: residual <= tol * scale, residual};
+  return {ok: Number.isFinite(residual) && residual <= tol * scale, residual};
 }
 
 function twistFromNetSpeedAndSteer(body: Body, clampedSteer: number, targetSpeed: number): {twist: Twist2D; wheelSaturated: boolean} {
@@ -384,7 +385,8 @@ export function limitWheelSubstep(
 ): SubstepTractionResult {
   const zeroTwist: Twist2D = {vx: 0, omega: 0};
   if ((body !== 'ackermann' && body !== 'diff-drive') ||
-      action.length !== 3 || !action.every(Number.isFinite) ||
+      !Array.isArray(action) || action.length !== 3 ||
+      ![action[0], action[1], action[2]].every(Number.isFinite) || !state ||
       ![state.vxPrev, state.vyPrev, state.omegaPrev, dtS].every(Number.isFinite) ||
       dtS <= 0) {
     return {
@@ -475,7 +477,8 @@ export function limitWheelSubstep(
     };
   }
 
-  const vTractionMin = Math.max(0, state.vxPrev - accelBound.axMaxMps2 * dtS);
+  const vMin = state.vxPrev - accelBound.axMaxMps2 * dtS;
+  const vTractionMin = Math.max(0, vMin);
   const vTractionMax = state.vxPrev + accelBound.axMaxMps2 * dtS;
   const kappa = requestedTwist.vx > 0 ? requestedTwist.omega / requestedTwist.vx : 0;
   const absKappa = Math.abs(kappa);
@@ -495,8 +498,8 @@ export function limitWheelSubstep(
   const vLo = vTractionMin;
   const vHi = Math.min(vTractionMax, vActCap, vLatCap);
 
-  if (vLo <= vHi + 1e-12) {
-    const vNew = clamp(requestedTwist.vx, vLo, Math.max(vLo, vHi));
+  if (vLo <= vHi) {
+    const vNew = clamp(requestedTwist.vx, vLo, vHi);
     const omegaNew = vNew * kappa;
     const issued: Twist2D = {vx: vNew, omega: omegaNew};
     const curv = verifyCurvaturePreservation(requestedTwist, issued);
@@ -544,9 +547,11 @@ export function limitWheelSubstep(
 
   // Curvature preservation is infeasible within traction + actuator bounds: reject explicitly.
   let reason: TractionRejectionReason;
-  if (vTractionMin > s.max_speed_mps + 1e-12) {
+  if (vTractionMax < 0) {
+    reason = 'infeasible-reverse-recovery';
+  } else if (vTractionMin > s.max_speed_mps) {
     reason = 'infeasible-speed-above-actuator-cap';
-  } else if (vTractionMin > vActCap + 1e-12) {
+  } else if (vTractionMin > vActCap) {
     reason = 'infeasible-wheel-saturation-at-traction-bound';
   } else {
     reason = 'infeasible-centripetal-at-traction-bound';
@@ -554,8 +559,11 @@ export function limitWheelSubstep(
 
   // Provide an explicit traction- and actuator-safe fallback twist when body speed itself is feasible.
   let safeFallbackTwist: Twist2D | null = null;
-  if (vTractionMin <= s.max_speed_mps + 1e-12) {
-    const vxSafe = clamp(requestedTwist.vx, vTractionMin, Math.min(vTractionMax, s.max_speed_mps));
+  // A positive drive request can only issue nonnegative speeds. If even
+  // zero is beyond the acceleration budget, no such fallback is reachable.
+  const maxReachable = Math.min(vTractionMax, s.max_speed_mps);
+  if (vTractionMin <= maxReachable) {
+    const vxSafe = clamp(requestedTwist.vx, vTractionMin, maxReachable);
     const omegaWheelCap = body === 'diff-drive'
       ? Math.max(0, (s.max_speed_mps - vxSafe) / (0.5 * s.track_width_m))
       : Infinity;
@@ -568,7 +576,7 @@ export function limitWheelSubstep(
   }
 
   // Also check wheel saturation on the recomputed unconstrained command for telemetry.
-  const recomputed = twistFromNetSpeedAndSteer(body, clampedSteer, clamp(netTarget, vTractionMin, vTractionMax));
+  const recomputed = twistFromNetSpeedAndSteer(body, clampedSteer, clamp(netTarget, vMin, vTractionMax));
 
   return {
     accepted: false,
@@ -618,7 +626,7 @@ export function validateDirectRestoringGain(
 
 export interface TerrainControllerOptions {
   mode: TerrainModeOption;
-  /** Override gain for direct-unbounded/direct-limited diagnostics (defaults to 1 for direct-* and calibrated for candidate). */
+  /** Finite positive override for direct-unbounded/direct-limited diagnostics only. */
   directGain?: number;
   /** If true, refuse construction when direct restoring gain validation fails instead of falling back to raw backup. */
   throwOnNonRestoring?: boolean;
@@ -640,6 +648,18 @@ export function terrainSteeringController(
   if (body !== 'ackermann' && body !== 'diff-drive') {
     throw new Error('terrainSteeringController supports wheel bodies only (ackermann | diff-drive)');
   }
+  // Keep the validated configuration fixed across ticks. A caller may reuse
+  // and mutate its options object to instantiate another comparison arm.
+  const mode = options?.mode;
+  if (mode !== 'candidate' && mode !== 'raw-backup' && mode !== 'direct-unbounded' && mode !== 'direct-limited') {
+    throw new Error('unknown terrain steering mode');
+  }
+  const gain = options.directGain;
+  if (gain !== undefined && ((mode !== 'direct-unbounded' && mode !== 'direct-limited') ||
+      !Number.isFinite(gain) || gain <= 0)) {
+    throw new Error('directGain must be finite, positive and confined to diagnostic modes');
+  }
+  const limitTraction = mode === 'direct-limited' || mode === 'candidate';
   const dryActor = steeringPolicy(body, checkpoint);
   const {primary, backup} = checkpoint.weights();
   const hidden = new Float64Array(width);
@@ -649,7 +669,7 @@ export function terrainSteeringController(
   let directCalibrationCalls = 0;
   let directRestoringOk = false;
   let effectiveDirectGain = 1;
-  if (options.mode !== 'raw-backup') {
+  if (mode !== 'raw-backup') {
     const check = validateDirectRestoringGain(directHead);
     directCalibrationCalls = check.calibrationCalls;
     directRestoringOk = check.ok;
@@ -657,7 +677,7 @@ export function terrainSteeringController(
       throw new Error(check.reason);
     }
     if (check.ok) {
-      effectiveDirectGain = options.directGain ?? (options.mode === 'candidate' ? check.gain : 1);
+      effectiveDirectGain = gain ?? (mode === 'candidate' ? check.gain : 1);
     }
   }
 
@@ -717,12 +737,11 @@ export function terrainSteeringController(
     }
 
     // 2. Known terrain-only context (all other prerequisites verified independently on the same tick).
-    const needsGrip = options.mode === 'direct-limited' || options.mode === 'candidate';
     const canUseDirect =
-      options.mode !== 'raw-backup' &&
+      mode !== 'raw-backup' &&
       eligibility.terrainOnlyEligible &&
       directRestoringOk &&
-      (!needsGrip || eligibility.gripValid);
+      eligibility.gripValid;
 
     if (canUseDirect) {
       const rawAction = directHead(x);
@@ -755,7 +774,7 @@ export function terrainSteeringController(
         action,
         netTarget,
         unboundedTwist: drive(body, action),
-        tractionLimitingEnabled: needsGrip,
+        tractionLimitingEnabled: limitTraction,
       };
       decisions.push(record);
       return record;
@@ -782,10 +801,10 @@ export function terrainSteeringController(
       },
       eligibility: {
         ...eligibility,
-        faults: !eligibility.gripValid && eligibility.terrainOnlyEligible && needsGrip
+        faults: !eligibility.gripValid && eligibility.terrainOnlyEligible && mode !== 'raw-backup'
           ? [...eligibility.faults, 'unknown-grip']
           : eligibility.faults,
-        reason: !directRestoringOk && options.mode !== 'raw-backup' && eligibility.terrainOnlyEligible
+        reason: !directRestoringOk && mode !== 'raw-backup' && eligibility.terrainOnlyEligible
           ? 'ineligible:non-restoring-direct-head'
           : eligibility.reason,
       },

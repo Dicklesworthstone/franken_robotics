@@ -457,6 +457,23 @@ fn rel_vec(a: &[f64], b: &[f64]) -> f64 {
 }
 
 #[test]
+fn commutators_survive_overflowing_differences_and_underflowing_squares() {
+    let swap = GroupAction::bilateral_c2(1).unwrap();
+    let huge = square(2, &[1e308, 0.0, 0.0, -1e308]);
+    assert!((equivariance_defect(&huge, &swap).unwrap() - 2.0).abs() < 1e-14);
+    let tiny = square(2, &[1.0, 1e-200, 0.0, 1.0]);
+    assert!((equivariance_defect(&tiny, &swap).unwrap() / 1e-200 - 1.0).abs() < 1e-14);
+    let basis = PreparedAction::new(&swap).unwrap();
+    let checked = basis
+        .prepare(&tiny, 0.0)
+        .unwrap()
+        .solve(&[0.0, 1.0])
+        .unwrap();
+    assert_eq!(checked.fallback, Some(DenseReason::Commutator));
+    assert_eq!(checked.solution.x, [-1e-200, 1.0]);
+}
+
+#[test]
 fn tiny_scale_hidden_rhs_and_near_singularity_require_independent_checks() {
     let group = GroupAction::bilateral_c2(1).unwrap();
     let basis = PreparedAction::new(&group).unwrap();
@@ -689,7 +706,7 @@ fn measured<T>(label: &str, run: impl FnOnce() -> T) -> T {
 
 #[test]
 fn periodic_ring_reuses_four_factors_for_one_thousand_independent_rhs() {
-    const SEED: u64 = 0xd6_03_2026;
+    const SEED: u64 = 0xd603_2026;
     let mut seed = SEED;
     let m = periodic_ring(&mut seed);
     let action = polygon(6, 3, false);

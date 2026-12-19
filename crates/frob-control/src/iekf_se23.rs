@@ -1,6 +1,7 @@
 //! Right-Invariant Extended Kalman Filter on $SE_2(3)$ with $\chi^2$ NIS foot-slip rejection (`RCB-07C`, Lever M6).
 
 pub mod contact;
+pub mod landmarks;
 
 /// Rigid-body extended pose state `(R, v, p) in SE_2(3)`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -131,9 +132,7 @@ impl RightInvariantEkf {
         self.vel_var += self.process_var_rate * dt_s;
     }
 
-    /// Update linear velocity from a stance-foot kinematic velocity measurement `v_meas_world`,
-    /// rejecting foot-slip outliers whenever `NIS > nis_chi2_threshold` or parameters are non-finite.
-    pub fn update_contact_velocity(&mut self, v_meas_world: [f64; 3]) -> NisGateOutcome {
+    fn gate_contact(&self, v_meas_world: [f64; 3]) -> NisGateOutcome {
         if !self.nis_chi2_threshold.is_finite()
             || self.nis_chi2_threshold < 0.0
             || !self.vel_var.is_finite()
@@ -160,15 +159,31 @@ impl RightInvariantEkf {
                 threshold: self.nis_chi2_threshold,
             };
         }
-        let k_gain = self.vel_var / s;
-        for i in 0..3 {
-            self.state.v[i] += k_gain * innov[i];
-        }
-        self.vel_var = ((1.0 - k_gain) * self.vel_var).max(1e-6);
         NisGateOutcome::Accepted {
             nis,
             threshold: self.nis_chi2_threshold,
         }
+    }
+
+    /// Equal independent velocity observations have sufficient statistic
+    /// (mean, R / count). Use the scalar Joseph form for the covariance.
+    fn fuse_velocity(&mut self, mean: [f64; 3], count: f64) {
+        let noise = self.meas_var / count;
+        let gain = self.vel_var / (self.vel_var + noise).max(1e-12);
+        for (v, measured) in self.state.v.iter_mut().zip(mean) {
+            *v += gain * (measured - *v);
+        }
+        self.vel_var = ((1. - gain).powi(2) * self.vel_var + gain * gain * noise).max(1e-6);
+    }
+
+    /// Update linear velocity from a stance-foot kinematic velocity measurement `v_meas_world`,
+    /// rejecting foot-slip outliers whenever `NIS > nis_chi2_threshold` or parameters are non-finite.
+    pub fn update_contact_velocity(&mut self, v_meas_world: [f64; 3]) -> NisGateOutcome {
+        let outcome = self.gate_contact(v_meas_world);
+        if matches!(outcome, NisGateOutcome::Accepted { .. }) {
+            self.fuse_velocity(v_meas_world, 1.);
+        }
+        outcome
     }
 
     /// Rotation orthogonality defect `||R^T R - I||_F`.

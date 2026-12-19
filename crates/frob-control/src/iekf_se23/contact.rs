@@ -23,6 +23,38 @@ pub enum ReplayError {
     Divergence,
 }
 
+impl Observation {
+    pub(super) fn checked_dt(self, previous: Option<f64>, period: f64) -> Result<f64, ReplayError> {
+        let dt = self.time - self.from;
+        if !dt.is_finite()
+            || dt <= 0.
+            || (dt - period).abs() > period * 1e-8
+            || previous.is_some_and(|t| self.from != t)
+        {
+            return Err(ReplayError::Clock);
+        }
+        if !self
+            .accel
+            .iter()
+            .chain(&self.gyro)
+            .chain(self.stance.iter().flatten().flatten())
+            .all(|x| x.is_finite())
+        {
+            return Err(ReplayError::Measurement);
+        }
+        if !self
+            .gyro
+            .map(|w| (w * dt).powi(2))
+            .iter()
+            .sum::<f64>()
+            .is_finite()
+        {
+            return Err(ReplayError::Divergence);
+        }
+        Ok(dt)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ContactOdometry {
     filter: RightInvariantEkf,
@@ -68,40 +100,35 @@ impl ContactOdometry {
     /// Consume exactly one contiguous interval. Failure never advances the
     /// IMU or poisons the foot history. Each foot needs two loaded endpoints.
     pub fn step(&mut self, row: Observation) -> Result<[Option<NisGateOutcome>; 2], ReplayError> {
-        let dt = row.time - row.from;
-        if !dt.is_finite()
-            || dt <= 0.
-            || (dt - self.period).abs() > self.period * 1e-8
-            || self.last_time.is_some_and(|t| row.from != t)
-        {
-            return Err(ReplayError::Clock);
-        }
-        if !row
-            .accel
-            .iter()
-            .chain(&row.gyro)
-            .chain(row.stance.iter().flatten().flatten())
-            .all(|x| x.is_finite())
-        {
-            return Err(ReplayError::Measurement);
-        }
+        let dt = row.checked_dt(self.last_time, self.period)?;
         let mut next = self.filter;
         next.propagate_imu(row.gyro, row.accel, dt);
         let levers = row
             .stance
             .map(|foot| foot.map(|r| mat3_vec(next.state.r, r)));
         let mut results = [None; 2];
+        // Gate every foot against the same prior. Updating between gates
+        // allows a left slip to suppress a perfectly valid right observation.
+        let mut sum = [0.; 3];
+        let mut count = 0.;
         for (i, result) in results.iter_mut().enumerate() {
             if let (Some(a), Some(b)) = (self.world_levers[i], levers[i]) {
                 let velocity = std::array::from_fn(|j| (a[j] - b[j]) / dt);
-                let outcome = next.update_contact_velocity(velocity);
+                let outcome = next.gate_contact(velocity);
                 let (NisGateOutcome::SlipRejected { nis, .. }
                 | NisGateOutcome::Accepted { nis, .. }) = outcome;
                 if !nis.is_finite() {
                     return Err(ReplayError::Divergence);
                 }
+                if matches!(outcome, NisGateOutcome::Accepted { .. }) {
+                    count += 1.;
+                    sum = std::array::from_fn(|j| sum[j] + velocity[j]);
+                }
                 *result = Some(outcome);
             }
+        }
+        if count > 0. {
+            next.fuse_velocity(sum.map(|x| x / count), count);
         }
         let state = &next.state;
         if !(next.vel_var.is_finite() && next.vel_var > 0.)

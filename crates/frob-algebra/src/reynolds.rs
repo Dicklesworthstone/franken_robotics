@@ -50,15 +50,25 @@ pub fn equivariance_defect(m: &DenseMatrix, action: &GroupAction) -> Result<f64,
     for op in &action.ops {
         // Frobenius norm is invariant under the orthogonal row
         // permutation. Evaluate (rho^T M rho - M) without dense rho.
-        let mut sum = 0.0;
+        let mut rel = 0.0_f64;
         for (i, &row) in op.perm.iter().enumerate() {
             for (j, &col) in op.perm.iter().enumerate() {
-                let diff = f64::from(op.signs[i] * op.signs[j]) * m.get(row, col) - m.get(i, j);
-                let scaled = diff / denom;
-                sum += scaled * scaled;
+                let left = f64::from(op.signs[i] * op.signs[j]) * m.get(row, col);
+                let right = m.get(i, j);
+                if left != right {
+                    // Subtract first to preserve nearby values. Opposite
+                    // large values can overflow even with a finite norm.
+                    // hypot also preserves a tiny mismatch at tolerance 0.
+                    let diff = left - right;
+                    let scaled = if diff.is_finite() {
+                        diff / denom
+                    } else {
+                        left / denom - right / denom
+                    };
+                    rel = rel.hypot(scaled);
+                }
             }
         }
-        let rel = sum.sqrt();
         if !rel.is_finite() {
             return Ok(f64::NAN);
         }

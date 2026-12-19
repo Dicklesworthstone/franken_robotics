@@ -9,6 +9,16 @@ use frob_core::m1_contracts::{ModelId, SignedPermutation};
 
 use super::{AlgebraError, SignedPermOp};
 
+mod action;
+mod discover;
+
+pub use action::{
+    ActionReport, ActionTick, CompiledActions, LiveContext, ObsGroup, Observation, Support,
+};
+pub use discover::{
+    Anchor, BodyLayout, Direction, Frame, Joint, MechGroup, Module, Placement, Subgroup,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Channel {
     Position(usize),
@@ -17,6 +27,13 @@ pub enum Channel {
     Polar(usize),
     /// Component of an axial vector at a fixed sensor origin, e.g. angular velocity.
     Axial(usize),
+    /// Scalar on a physical contact site.
+    Contact(usize),
+    /// Scalar from a mounted sensor in calibration order.
+    Reading(usize),
+    /// Component in the calibrated axes at a mounted sensor.
+    MeasuredPolar(usize, usize),
+    MeasuredAxial(usize, usize),
 }
 
 /// An acquired stabilizer for one part of the context. None means unknown.
@@ -52,6 +69,12 @@ pub enum Breaker {
     Task,
     Terrain,
     Contacts,
+    Gravity,
+    Geometry,
+    JointAxis,
+    Transmission,
+    JointLimits,
+    Stale,
 }
 
 /// Mechanical action and sensor-frame reflection supplied by discovery.
@@ -182,6 +205,14 @@ impl BilateralGenerator {
                     } else {
                         (Polar(j), sign)
                     }
+                }
+                Channel::Contact(_)
+                | Channel::Reading(_)
+                | Channel::MeasuredPolar(..)
+                | Channel::MeasuredAxial(..) => {
+                    return Err(invalid(
+                        "mount or contact channels require a discovered layout",
+                    ));
                 }
             })
         })?;

@@ -123,6 +123,22 @@ fn contract_toml_validates_against_strict_toml_and_refusal_registry() {
         assert_eq!(f.require_str("tier").unwrap(), "S");
         f.finish().unwrap();
     }
+    // The opt-in equivariant learner is the one tier-F feature, behind its kill switch.
+    let mut equivariant = Fields::new(
+        feats.require_table("frontier-equivariant").unwrap(),
+        "frontier-equivariant",
+    );
+    assert_eq!(equivariant.require_str("tier").unwrap(), "F");
+    assert_eq!(equivariant.require_str("kill").unwrap(), "KILL-EQUIV");
+    equivariant.finish().unwrap();
+    // The algebra-irreps negative control (N13-20) is a development-only tier-S feature.
+    let mut irreps = Fields::new(
+        feats.require_table("nc-algebra-irreps").unwrap(),
+        "nc-algebra-irreps",
+    );
+    assert_eq!(irreps.require_str("tier").unwrap(), "S");
+    assert!(irreps.require_bool("dev_only").unwrap());
+    irreps.finish().unwrap();
     feats.finish().unwrap();
 
     // `[api.float_ok]`: every envelope item that carries a binary64 states why (N32a-03).
@@ -207,8 +223,9 @@ fn registry_only_has_no_physics() {
             );
         }
         if pkg.starts_with("fs-") {
+            // frob-core's bedrock-direct crates (RCB-070) and fs-rand's only dependency, fs-math.
             assert!(
-                matches!(pkg.as_str(), "fs-blake3" | "fs-qty"),
+                matches!(pkg.as_str(), "fs-blake3" | "fs-qty" | "fs-rand" | "fs-math"),
                 "registry-only linked unexpected FrankenSim physics crate `{pkg}`:\n{stdout}"
             );
         }

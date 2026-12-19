@@ -220,8 +220,8 @@ fn write_file(path: &Path, content: &str) {
 }
 
 /// Self-contained offline Cargo workspace containing a fresh copy of `frob-core`, its
-/// two zero-external-dep sibling crates (`fs-blake3`, `fs-qty`), embedded workspace inputs,
-/// `franken-stack.lock`, and a tiny `probe` binary crate.
+/// zero-external-dep sibling crates (`fs-blake3`, `fs-qty`, `fs-rand`, `fs-math`), embedded
+/// workspace inputs, `franken-stack.lock`, and a tiny `probe` binary crate.
 struct ScratchWorkspace {
     root: PathBuf,
     target_dir: PathBuf,
@@ -291,6 +291,35 @@ impl ScratchWorkspace {
              fs-blake3 = { path = \"../fs-blake3\" }\n",
         );
 
+        // frob-core's bedrock fs-rand (RCB-070) and its only dependency, fs-math.
+        copy_dir_recursive(
+            &real_frankensim.join("crates/fs-math/src"),
+            &root.join("vendor/fs-math/src"),
+        );
+        write_file(
+            &root.join("vendor/fs-math/Cargo.toml"),
+            "[package]\n\
+             name = \"fs-math\"\n\
+             version = \"0.0.1\"\n\
+             edition = \"2024\"\n\
+             publish = false\n\n\
+             [dependencies]\n",
+        );
+        copy_dir_recursive(
+            &real_frankensim.join("crates/fs-rand/src"),
+            &root.join("vendor/fs-rand/src"),
+        );
+        write_file(
+            &root.join("vendor/fs-rand/Cargo.toml"),
+            "[package]\n\
+             name = \"fs-rand\"\n\
+             version = \"0.0.1\"\n\
+             edition = \"2024\"\n\
+             publish = false\n\n\
+             [dependencies]\n\
+             fs-math = { path = \"../fs-math\" }\n",
+        );
+
         // Copy frob-core src, build.rs, and manifest rewritten to vendored sibling paths.
         copy_dir_recursive(&real_core.join("src"), &root.join("crates/frob-core/src"));
         copy_embedded_inputs(&real_core.join("src"), &real_root, &root)
@@ -306,7 +335,8 @@ impl ScratchWorkspace {
                 "../../../frankensim/crates/fs-blake3",
                 "../../vendor/fs-blake3",
             )
-            .replace("../../../frankensim/crates/fs-qty", "../../vendor/fs-qty");
+            .replace("../../../frankensim/crates/fs-qty", "../../vendor/fs-qty")
+            .replace("../../../frankensim/crates/fs-rand", "../../vendor/fs-rand");
         write_file(&root.join("crates/frob-core/Cargo.toml"), &core_toml);
         // Satisfy the declared [[test]] path entry without copying the full test suite.
         write_file(&root.join("crates/frob-core/tests/testkit.rs"), "");

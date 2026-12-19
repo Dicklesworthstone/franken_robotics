@@ -24,6 +24,11 @@ use frob_core::proof::{
 use frob_core::registry::toml as strict_toml;
 
 #[allow(dead_code)] // Reuse the specimen builders without the example's CLI.
+#[expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "the example's CLI prints its JSON; this test only reuses its LP builders"
+)]
 #[path = "../examples/proof_specimens.rs"]
 mod proof_specimens;
 use proof_specimens::{build_stance_lp_farkas, build_stance_lp_primal};
@@ -786,9 +791,11 @@ fn frob_core_no_new_deps_and_frob_cert_independent() {
         .and_then(|v| v.as_table())
         .expect("frob-core [dependencies]");
     let dep_names: BTreeSet<&str> = core_deps.iter().map(|(k, _)| k.as_str()).collect();
+    // The bedrock-direct set: fs-rand joined fs-blake3 and fs-qty by 3c295ca2 (RCB-070,
+    // `BEDROCK_DIRECT_CRATES` in scripts/lib/closure_partition.py).
     assert_eq!(
         dep_names,
-        BTreeSet::from(["fs-blake3", "fs-qty"]),
+        BTreeSet::from(["fs-blake3", "fs-qty", "fs-rand"]),
         "frob-core must gain no new dependencies"
     );
 
@@ -865,12 +872,12 @@ impl Rng {
             )
             .unwrap();
         };
-        let lo_end = if self.next_u64() % 2 == 0 {
+        let lo_end = if self.next_u64().is_multiple_of(2) {
             BoundEnd::Closed
         } else {
             BoundEnd::Open
         };
-        let hi_end = if self.next_u64() % 2 == 0 {
+        let hi_end = if self.next_u64().is_multiple_of(2) {
             BoundEnd::Closed
         } else {
             BoundEnd::Open
@@ -982,7 +989,7 @@ fn random_payload_and_expected(
             (ProofPayload::ConicFarkas(p), Expected::excluded_certified())
         }
         ProofKind::IntervalBox => {
-            let holds = rng.next_u64() % 2 == 0;
+            let holds = rng.next_u64().is_multiple_of(2);
             let (outcome, exp) = if holds {
                 (BoxOutcome::Holds, Expected::inner_certified())
             } else {
@@ -998,7 +1005,7 @@ fn random_payload_and_expected(
             (ProofPayload::IntervalBox(p), exp)
         }
         ProofKind::TaylorBox => {
-            let holds = rng.next_u64() % 2 == 0;
+            let holds = rng.next_u64().is_multiple_of(2);
             let (outcome, exp) = if holds {
                 (BoxOutcome::Holds, Expected::inner_certified())
             } else {
@@ -1057,7 +1064,11 @@ fn random_payload_and_expected(
             (ProofPayload::AliasPair(p), Expected::excluded_certified())
         }
         ProofKind::MonotoneTransport => {
-            let sign = if rng.next_u64() % 2 == 0 { 1 } else { -1 };
+            let sign = if rng.next_u64().is_multiple_of(2) {
+                1
+            } else {
+                -1
+            };
             let p = MonotoneTransportPayload {
                 direction: vec![(Var::new("x0").unwrap(), sign)],
                 sign_enclosures: vec![(Var::new("x0").unwrap(), rng.interval())],
@@ -1067,7 +1078,11 @@ fn random_payload_and_expected(
             (ProofPayload::MonotoneTransport(p), Expected::inner_certified())
         }
         ProofKind::SymmetryTransport => {
-            let sign = if rng.next_u64() % 2 == 0 { 1 } else { -1 };
+            let sign = if rng.next_u64().is_multiple_of(2) {
+                1
+            } else {
+                -1
+            };
             let p = SymmetryTransportPayload {
                 signed_permutation: vec![(1, sign), (0, -sign)],
                 mission_invariant: "inv.mission".to_owned(),

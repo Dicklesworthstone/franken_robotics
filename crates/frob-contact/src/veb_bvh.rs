@@ -41,7 +41,7 @@ impl Aabb3 {
 
     #[must_use]
     pub fn center(self, axis: usize) -> f64 {
-        0.5 * (self.min[axis] + self.max[axis])
+        0.5 * self.min[axis] + 0.5 * self.max[axis]
     }
 }
 
@@ -195,9 +195,9 @@ fn build_temp_tree(boxes: &[Aabb3], indices: &mut [usize]) -> Box<TempNode> {
         bounds = bounds.union(boxes[i]);
     }
     let ext = [
-        bounds.max[0] - bounds.min[0],
-        bounds.max[1] - bounds.min[1],
-        bounds.max[2] - bounds.min[2],
+        0.5 * bounds.max[0] - 0.5 * bounds.min[0],
+        0.5 * bounds.max[1] - 0.5 * bounds.min[1],
+        0.5 * bounds.max[2] - 0.5 * bounds.min[2],
     ];
     let axis = if ext[0] >= ext[1] && ext[0] >= ext[2] {
         0

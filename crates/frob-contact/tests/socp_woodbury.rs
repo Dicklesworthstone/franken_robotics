@@ -5,8 +5,8 @@
 
 use frob_algebra::{DenseMatrix, solve_dense};
 use frob_contact::{
-    Aabb3, ContactProblem, ContactSolverError, VebBvh, brute_force_pairs, solve_lorentz_socp,
-    woodbury_rank1_update,
+    Aabb3, ContactProblem, ContactSolverError, LorentzImpulse, VebBvh, WoodburyError,
+    brute_force_pairs, project_lorentz_cone, solve_lorentz_socp, woodbury_rank1_update,
 };
 
 #[test]
@@ -142,4 +142,48 @@ fn lorentz_socp_fails_closed_on_nonfinite_velocity_offdiagonal_delassus_and_tol(
         solve_lorentz_socp(valid_prob, 50, f64::NAN),
         Err(ContactSolverError::NonFiniteInput { field: "tol" })
     ));
+}
+
+#[test]
+fn lorentz_projection_woodbury_socp_and_aabb_handle_extreme_scales_and_nonfinite_guards() {
+    // 1. project_lorentz_cone stays finite and inside cone even at huge mu = 1e200 and extreme raw scale
+    let huge_mu = project_lorentz_cone(LorentzImpulse::new(1.0, 2.0, 0.0), 1e200);
+    assert!(huge_mu.fn_n.is_finite() && huge_mu.ft1.is_finite() && huge_mu.ft2.is_finite());
+    assert!(huge_mu.in_lorentz_cone(1e200, 1e-9));
+
+    let extreme_raw = project_lorentz_cone(LorentzImpulse::new(0.0, 1e308, 1e308), 1.0);
+    assert!(
+        extreme_raw.fn_n.is_finite() && extreme_raw.ft1.is_finite() && extreme_raw.ft2.is_finite()
+    );
+    assert!(extreme_raw.in_lorentz_cone(1.0, 1e295));
+
+    // Non-finite projection inputs fail closed to zero impulse; negative mu rejected by in_lorentz_cone
+    assert_eq!(
+        project_lorentz_cone(LorentzImpulse::new(f64::NAN, 1.0, 0.0), 0.5),
+        LorentzImpulse::new(0.0, 0.0, 0.0)
+    );
+    assert!(!LorentzImpulse::new(1.0, 0.0, 0.0).in_lorentz_cone(-0.1, 1.0));
+
+    // 2. woodbury_rank1_update rejects outer-product overflow even when v^T A^{-1} u == 0
+    let id = DenseMatrix::identity(2);
+    assert!(matches!(
+        woodbury_rank1_update(&id, &[1e200, 0.0], &[0.0, 1e200]),
+        Err(WoodburyError::SingularUpdate { .. })
+    ));
+
+    // 3. solve_lorentz_socp does not stall on stiff Delassus (1e-18) or overflow w_frob at 1e200
+    let stiff = ContactProblem {
+        v_free: [-1e-18, 2.5e-18, 0.0],
+        delassus: [[1e-18, 0.0, 0.0], [0.0, 1e-18, 0.0], [0.0, 0.0, 1e-18]],
+        mu: 0.7,
+        restitution: 0.0,
+    };
+    let sol_stiff = solve_lorentz_socp(stiff, 200, 1e-12).expect("stiff SOCP solve");
+    assert!(sol_stiff.impulse.in_lorentz_cone(0.7, 1e-9));
+    assert!(sol_stiff.impulse.tangent_norm() > 0.5);
+
+    // 4. Aabb3::center stays finite at extreme coordinates
+    let huge_box = Aabb3::new([1e308, -1e308, 0.0], [1e308, 1e308, 0.0]);
+    assert!(huge_box.center(0).is_finite());
+    assert!(huge_box.center(1).is_finite());
 }

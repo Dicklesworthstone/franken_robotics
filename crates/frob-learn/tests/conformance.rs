@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use frob_control::PdGains;
 use frob_core::testkit::l6_l7::{assert_no_bare_float, public_signatures};
 use frob_learn::{
-    GaeConfig, GaeError, LinearPolicy, MlpPolicy, RolloutBuffer, Transition, compute_gae,
+    GaeConfig, GaeError, LinearPolicy, MlpPolicy, PolicyError, RolloutBuffer, Transition,
+    compute_gae,
 };
 use frob_spec::VerdictKind;
 
@@ -145,4 +146,51 @@ fn gae_rejects_overflowing_trajectory_instead_of_silently_zeroing_normalized_adv
     )
     .expect_err("overflowing GAE accumulation must fail closed");
     assert_eq!(err, GaeError::NonFiniteTrajectory);
+}
+
+#[test]
+fn gae_normalizes_large_finite_advantages_and_mlp_forward_validates_mutated_fields() {
+    let mut buf = RolloutBuffer::with_capacity(2);
+    buf.push(Transition {
+        tick: 0,
+        obs: vec![0.0],
+        action: vec![0.0],
+        reward: 1e200,
+        value_estimate: 0.0,
+        done: true,
+        task_verdict: VerdictKind::Pass,
+    });
+    buf.push(Transition {
+        tick: 1,
+        obs: vec![0.0],
+        action: vec![0.0],
+        reward: -1e200,
+        value_estimate: 0.0,
+        done: true,
+        task_verdict: VerdictKind::Pass,
+    });
+    let gae = compute_gae(&buf, GaeConfig::default()).expect("large finite GAE");
+    assert!((gae.normalized_advantages[0] - 1.0).abs() < 1e-12);
+    assert!((gae.normalized_advantages[1] + 1.0).abs() < 1e-12);
+
+    let mut mlp = MlpPolicy::new(
+        2,
+        2,
+        1,
+        vec![1.0, 0.0, 0.0, 1.0],
+        vec![0.0, 0.0],
+        vec![0.5, 0.5],
+        vec![0.0],
+        2.0,
+        true,
+    )
+    .expect("mlp");
+    mlp.w1.pop();
+    assert!(matches!(
+        mlp.forward(&[1.0, 2.0]),
+        Err(PolicyError::DimensionMismatch {
+            expected: 4,
+            observed: 3
+        })
+    ));
 }

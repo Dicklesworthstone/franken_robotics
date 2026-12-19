@@ -103,18 +103,38 @@ pub fn compute_gae(buffer: &RolloutBuffer, cfg: GaeConfig) -> Result<GaeTrajecto
         returns[t] = ret;
     }
 
-    let mean = advantages.iter().sum::<f64>() / (n as f64);
-    let var = advantages
-        .iter()
-        .map(|&a| (a - mean) * (a - mean))
-        .sum::<f64>()
-        / (n as f64);
-    let std = var.sqrt();
-    if !mean.is_finite() || !var.is_finite() || !std.is_finite() {
+    let n_f = n as f64;
+    let mean: f64 = advantages.iter().map(|&a| a / n_f).sum();
+    if !mean.is_finite() {
         return Err(GaeError::NonFiniteTrajectory);
     }
-    let normalized_advantages = if std > 1e-12 {
-        advantages.iter().map(|&a| (a - mean) / std).collect()
+    // Scale-invariant half-shifted deviations avoid overflow in `(a - mean)^2` at extreme finite scales.
+    let max_half = advantages
+        .iter()
+        .map(|&a| (0.5 * a - 0.5 * mean).abs())
+        .fold(0.0_f64, f64::max);
+    let normalized_advantages = if max_half > 0.0 {
+        let scaled_var: f64 = advantages
+            .iter()
+            .map(|&a| {
+                let d = (0.5 * a - 0.5 * mean) / max_half;
+                d * d
+            })
+            .sum::<f64>()
+            / n_f;
+        let rms = scaled_var.sqrt();
+        let std = 2.0 * max_half * rms;
+        if !rms.is_finite() || rms == 0.0 {
+            return Err(GaeError::NonFiniteTrajectory);
+        }
+        if std > 1e-12 {
+            advantages
+                .iter()
+                .map(|&a| ((0.5 * a - 0.5 * mean) / max_half) / rms)
+                .collect()
+        } else {
+            vec![0.0; n]
+        }
     } else {
         vec![0.0; n]
     };

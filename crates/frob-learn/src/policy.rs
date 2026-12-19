@@ -116,8 +116,19 @@ impl LinearPolicy {
     /// Build a diagonal PD linear policy acting on `[q_err_0..n, qd_err_0..n]`.
     pub fn from_pd_gains(gains: &[PdGains]) -> Result<Self, PolicyError> {
         let out_dim = gains.len();
-        let in_dim = out_dim.saturating_mul(2);
-        let mut weights = vec![0.0; out_dim * in_dim];
+        let in_dim = out_dim
+            .checked_mul(2)
+            .ok_or(PolicyError::DimensionMismatch {
+                expected: usize::MAX,
+                observed: out_dim,
+            })?;
+        let weight_count = out_dim
+            .checked_mul(in_dim)
+            .ok_or(PolicyError::DimensionMismatch {
+                expected: usize::MAX,
+                observed: out_dim,
+            })?;
+        let mut weights = vec![0.0; weight_count];
         for (i, g) in gains.iter().enumerate() {
             weights[i * in_dim + i] = g.kp;
             weights[i * in_dim + out_dim + i] = g.kd;
@@ -257,13 +268,57 @@ impl MlpPolicy {
     // PPO reverses the same arithmetic used at collection. Recomputing
     // hidden units by a different kernel can change a frozen log density.
     fn forward_cached(&self, obs: &[f64]) -> Result<(Vec<f64>, Vec<f64>), PolicyError> {
+        let expected_w1 =
+            self.hidden_dim
+                .checked_mul(self.in_dim)
+                .ok_or(PolicyError::DimensionMismatch {
+                    expected: usize::MAX,
+                    observed: self.w1.len(),
+                })?;
+        if self.w1.len() != expected_w1 {
+            return Err(PolicyError::DimensionMismatch {
+                expected: expected_w1,
+                observed: self.w1.len(),
+            });
+        }
+        if self.b1.len() != self.hidden_dim {
+            return Err(PolicyError::DimensionMismatch {
+                expected: self.hidden_dim,
+                observed: self.b1.len(),
+            });
+        }
+        let expected_w2 =
+            self.out_dim
+                .checked_mul(self.hidden_dim)
+                .ok_or(PolicyError::DimensionMismatch {
+                    expected: usize::MAX,
+                    observed: self.w2.len(),
+                })?;
+        if self.w2.len() != expected_w2 {
+            return Err(PolicyError::DimensionMismatch {
+                expected: expected_w2,
+                observed: self.w2.len(),
+            });
+        }
+        if self.b2.len() != self.out_dim {
+            return Err(PolicyError::DimensionMismatch {
+                expected: self.out_dim,
+                observed: self.b2.len(),
+            });
+        }
         if obs.len() != self.in_dim {
             return Err(PolicyError::DimensionMismatch {
                 expected: self.in_dim,
                 observed: obs.len(),
             });
         }
-        if obs.iter().any(|v| !v.is_finite()) {
+        if !self.action_scale.is_finite()
+            || obs.iter().any(|v| !v.is_finite())
+            || self.w1.iter().any(|v| !v.is_finite())
+            || self.b1.iter().any(|v| !v.is_finite())
+            || self.w2.iter().any(|v| !v.is_finite())
+            || self.b2.iter().any(|v| !v.is_finite())
+        {
             return Err(PolicyError::NonFiniteValue);
         }
         let mut hidden = Vec::with_capacity(self.hidden_dim);
@@ -272,6 +327,9 @@ impl MlpPolicy {
             let base = h * self.in_dim;
             for c in 0..self.in_dim {
                 acc += self.w1[base + c] * obs[c];
+            }
+            if acc.is_nan() {
+                return Err(PolicyError::NonFiniteValue);
             }
             hidden.push(acc.tanh());
         }
@@ -283,6 +341,9 @@ impl MlpPolicy {
                 acc += self.w2[base + h] * hidden[h];
             }
             let val = if self.bounded_output {
+                if acc.is_nan() {
+                    return Err(PolicyError::NonFiniteValue);
+                }
                 self.action_scale * acc.tanh()
             } else {
                 self.action_scale * acc

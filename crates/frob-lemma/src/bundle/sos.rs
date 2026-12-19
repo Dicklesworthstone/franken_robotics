@@ -256,6 +256,7 @@ pub fn cbf_guard_step(
         || !l_f_b.is_finite()
         || !l_g_b.is_finite()
         || !gamma.is_finite()
+        || gamma < 0.0
         || !u_proposed.is_finite()
         || !u_limit.is_finite()
         || u_limit < 0.0
@@ -269,7 +270,14 @@ pub fn cbf_guard_step(
 
     let u_clamped = u_proposed.clamp(-u_limit, u_limit);
     let rhs = -l_f_b - gamma * barrier_b;
-    if l_g_b * u_clamped >= rhs {
+    let lg_u = l_g_b * u_clamped;
+    if !rhs.is_finite() || !lg_u.is_finite() {
+        return CbfAction::StaticClampFallback {
+            torque: 0.0,
+            barrier_b,
+        };
+    }
+    if lg_u >= rhs {
         return CbfAction::PassThrough {
             torque: u_clamped,
             barrier_b,
@@ -282,7 +290,13 @@ pub fn cbf_guard_step(
         };
     }
     let u_req = rhs / l_g_b;
-    if u_req.abs() > u_limit {
+    if u_req.is_nan() {
+        return CbfAction::StaticClampFallback {
+            torque: 0.0,
+            barrier_b,
+        };
+    }
+    if !u_req.is_finite() || u_req.abs() > u_limit {
         return CbfAction::StaticClampFallback {
             torque: u_req.clamp(-u_limit, u_limit),
             barrier_b,
@@ -316,6 +330,9 @@ pub fn wasserstein_dro_cvar(losses: &[f64], alpha: f64, wasserstein_radius: f64)
     sorted.sort_by(|a, b| a.total_cmp(b));
     let tail_start = ((sorted.len() as f64) * alpha).floor() as usize;
     let tail = &sorted[tail_start.min(sorted.len() - 1)..];
-    let emp_cvar = tail.iter().sum::<f64>() / (tail.len() as f64);
-    Some(emp_cvar + wasserstein_radius / (1.0 - alpha))
+    let tail_len = tail.len() as f64;
+    let emp_cvar: f64 = tail.iter().map(|&x| x / tail_len).sum();
+    let penalty = wasserstein_radius / (1.0 - alpha);
+    let total = emp_cvar + penalty;
+    total.is_finite().then_some(total)
 }

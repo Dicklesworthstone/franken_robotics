@@ -51,4 +51,20 @@ fn writes_canonical_sos_bundle_and_verifies_cbf_guard_and_dro_cvar() {
     let dro = wasserstein_dro_cvar(&losses, 0.95, 0.01).expect("dro cvar");
     assert!((emp - 1.0).abs() <= 1e-12);
     assert!((dro - 1.2).abs() <= 1e-12);
+
+    // Negative class-K gamma and overflowing barrier RHS must fail closed to StaticClampFallback
+    assert!(matches!(
+        cbf_guard_step(0.5, 0.0, 1.0, -1.0, 0.0, 10.0),
+        CbfAction::StaticClampFallback { torque, .. } if torque == 0.0
+    ));
+    assert!(matches!(
+        cbf_guard_step(1e308, -1e308, 1.0, 1.0, 0.0, 10.0),
+        CbfAction::StaticClampFallback { torque, .. } if torque == 0.0
+    ));
+
+    // Scale-safe empirical CVaR handles large finite losses without sum overflow, and rejects +inf DRO penalty
+    let huge_losses = [1e308, 1e308];
+    let huge_cvar = wasserstein_dro_cvar(&huge_losses, 0.5, 0.0).expect("scale-safe finite cvar");
+    assert!(huge_cvar.is_finite());
+    assert!(wasserstein_dro_cvar(&[1.0, 2.0], 0.999_999_999_999_999_9, 1e300).is_none());
 }

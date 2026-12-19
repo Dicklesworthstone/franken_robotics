@@ -320,11 +320,19 @@ fn run_rows_have_six_common_properties_and_wait_bounds() {
 
 #[cfg(feature = "handlers")]
 fn bank_test_dir(name: &str) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let started_ns = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("frob_{name}_{}_{started_ns}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "frob_{name}_{}_{started_ns}_{seq}",
+        std::process::id()
+    ));
     std::fs::create_dir(&dir).unwrap();
     dir
 }
@@ -1891,6 +1899,34 @@ mod xray {
         for (key, json) in [("empty", ""), ("malformed", "{"), ("missing", "{}")] {
             assert_eq!(run(key, TUG, json).refusal_code(), Some("FROB-REF-802"));
         }
+    }
+
+    #[test]
+    fn bank_test_dir_unique_under_parallel_calls() {
+        use std::collections::BTreeSet;
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let barrier = Arc::new(Barrier::new(4));
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let b = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                b.wait();
+                (0..5).map(|_| bank_test_dir("xray")).collect::<Vec<_>>()
+            }));
+        }
+        let mut dirs = BTreeSet::new();
+        for handle in handles {
+            for dir in handle
+                .join()
+                .expect("thread must not panic on AlreadyExists")
+            {
+                assert!(dir.is_dir(), "expected created directory {}", dir.display());
+                assert!(dirs.insert(dir), "duplicate directory returned");
+            }
+        }
+        assert_eq!(dirs.len(), 20);
     }
 }
 

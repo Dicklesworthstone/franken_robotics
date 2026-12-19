@@ -75,6 +75,7 @@ Provide the shared, dependency-minimal vocabulary that must mean the same thing 
 
 ## Oracles
 
+- `addr` uses the three-level N35-22 Philox counter layout and tests all five pinned block vectors. `streams::key` admits action sampling and a stationary scene field for the paired N22b-39 referee. A legacy three-word fork address requires a checked narrowing conversion. Other stream families, registry generation and device kernels remain with their respective owners.
 - Official BLAKE3 empty-input test vector (`af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262`) and `fs-blake3` derive-key domain separation.
 - Vendored `toml-test` 1.0.0 conformance corpus (717 cases: 208 valid, 509 invalid) in `tests/toml_corpus.rs` and `scripts/e2e/toml_reader.sh`.
 - Compile-fail doctests with pinned `rustc` error codes verifying absent conversions, private fields, and immutable `False` flags.

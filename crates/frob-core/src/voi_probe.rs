@@ -100,7 +100,10 @@ pub fn rank_probes(
             "particle-budget-exceeded: {m} > {}",
             budget.max_particles
         ));
-    } else if utility_by_action.iter().any(|u| u.len() != m || u.iter().any(|v| !v.is_finite())) {
+    } else if utility_by_action
+        .iter()
+        .any(|u| u.len() != m || u.iter().any(|v| !v.is_finite()))
+    {
         fallback_reason = Some("malformed-utility-matrix".to_owned());
     }
 
@@ -155,7 +158,11 @@ pub fn rank_probes(
     // Baseline max_a E[U(a | x)]
     let mut prior_best = f64::NEG_INFINITY;
     for action_u in utility_by_action {
-        let ev: f64 = probs.iter().zip(action_u.iter()).map(|(&p, &u)| p * u).sum();
+        let ev: f64 = probs
+            .iter()
+            .zip(action_u.iter())
+            .map(|(&p, &u)| p * u)
+            .sum();
         if ev > prior_best {
             prior_best = ev;
         }

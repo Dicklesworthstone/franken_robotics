@@ -132,7 +132,13 @@ pub fn paired_bootstrap(
     seed: u64,
 ) -> Option<PairedBootstrapResult> {
     let n = arm_a.len();
-    if n == 0 || n != arm_b.len() || resamples == 0 || !alpha.is_finite() || alpha <= 0.0 || alpha >= 1.0 {
+    if n == 0
+        || n != arm_b.len()
+        || resamples == 0
+        || !alpha.is_finite()
+        || alpha <= 0.0
+        || alpha >= 1.0
+    {
         return None;
     }
     let mut diffs = Vec::with_capacity(n);

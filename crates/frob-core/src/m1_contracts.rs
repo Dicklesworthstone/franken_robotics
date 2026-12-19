@@ -566,10 +566,21 @@ impl Canonical for CertWireEnvelope {
 /// Errors returned by M1 contract constructors & validators.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContractError {
-    InvalidDigest { field: &'static str, observed: String },
-    InvalidSymmetry { detail: String },
-    InvalidInertiaCone { body: String, detail: String },
-    UnsupportedSchemaVersion { expected: &'static str, observed: String },
+    InvalidDigest {
+        field: &'static str,
+        observed: String,
+    },
+    InvalidSymmetry {
+        detail: String,
+    },
+    InvalidInertiaCone {
+        body: String,
+        detail: String,
+    },
+    UnsupportedSchemaVersion {
+        expected: &'static str,
+        observed: String,
+    },
 }
 
 /// Validate a wire schema version string fail-closed.

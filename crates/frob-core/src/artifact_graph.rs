@@ -36,7 +36,10 @@ impl AssuranceTier {
     /// Tiers D and E require a cryptographically valid 64-hex offline receipt hash.
     #[must_use]
     pub const fn requires_offline_receipt(self) -> bool {
-        matches!(self, Self::TierDOfflineVerifyFarkasSos | Self::TierELeanZeroSorry)
+        matches!(
+            self,
+            Self::TierDOfflineVerifyFarkasSos | Self::TierELeanZeroSorry
+        )
     }
 }
 
@@ -84,8 +87,14 @@ pub struct ArtifactGraphNode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtifactGraphError {
     EmptyField(&'static str),
-    InvalidDigest { field: &'static str, observed: String },
-    UnverifiedTierPromotion { requested: AssuranceTier, detail: String },
+    InvalidDigest {
+        field: &'static str,
+        observed: String,
+    },
+    UnverifiedTierPromotion {
+        requested: AssuranceTier,
+        detail: String,
+    },
 }
 
 impl ArtifactGraphNode {
@@ -219,7 +228,10 @@ impl Canonical for ArtifactGraphNode {
             o.str("tier", self.tier.as_str())?;
             o.object("repro_pack", |rp| {
                 rp.str("env_json_sha256", &self.repro_pack.env_json_sha256)?;
-                rp.str("manifest_json_sha256", &self.repro_pack.manifest_json_sha256)?;
+                rp.str(
+                    "manifest_json_sha256",
+                    &self.repro_pack.manifest_json_sha256,
+                )?;
                 rp.str("repro_lock_sha256", &self.repro_pack.repro_lock_sha256)
             })?;
             o.bool(

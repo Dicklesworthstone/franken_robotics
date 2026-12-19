@@ -411,7 +411,10 @@ impl RefRat {
         let (rd, _) = d.div_rem_mag(&g);
         let mut rn_signed = rn;
         rn_signed.neg = n.neg && rn_signed.len > 0;
-        Self { n: rn_signed, d: rd }
+        Self {
+            n: rn_signed,
+            d: rd,
+        }
     }
 
     fn add(&self, rhs: &Self) -> Self {
@@ -466,8 +469,16 @@ fn bigint_divrem_identity() {
             BigInt::from_parts(false, vec![0xFFFF_FFFF, 0x8000_0000]).unwrap(),
         ),
         (
-            BigInt::one().shl_bits(4095).unwrap().sub(&BigInt::one()).unwrap(),
-            BigInt::one().shl_bits(2047).unwrap().add(&BigInt::one()).unwrap(),
+            BigInt::one()
+                .shl_bits(4095)
+                .unwrap()
+                .sub(&BigInt::one())
+                .unwrap(),
+            BigInt::one()
+                .shl_bits(2047)
+                .unwrap()
+                .add(&BigInt::one())
+                .unwrap(),
         ),
         (base32.negate(), BigInt::from_i64(7)),
         (base32.negate(), BigInt::from_i64(-7)),
@@ -644,8 +655,14 @@ fn po_augur_02_differential_1m() {
         }
         let x = Rational::from_i64_pair(n1, d1).unwrap();
         let y = Rational::from_i64_pair(n2, d2).unwrap();
-        let rx = RefRat::new(RefInt::from_i128(i128::from(n1)), RefInt::from_i128(i128::from(d1)));
-        let ry = RefRat::new(RefInt::from_i128(i128::from(n2)), RefInt::from_i128(i128::from(d2)));
+        let rx = RefRat::new(
+            RefInt::from_i128(i128::from(n1)),
+            RefInt::from_i128(i128::from(d1)),
+        );
+        let ry = RefRat::new(
+            RefInt::from_i128(i128::from(n2)),
+            RefInt::from_i128(i128::from(d2)),
+        );
 
         let x_add_y = x.add(&y).unwrap();
         let rx_add_y = rx.add(&ry);
@@ -681,14 +698,26 @@ fn po_augur_02_differential_1m() {
         let ra = ref_from_bigint(&a);
         let rb = ref_from_bigint(&b);
 
-        assert_eq!(a.add(&b).unwrap().to_decimal_string(), ra.add(&rb).to_decimal());
-        assert_eq!(a.sub(&b).unwrap().to_decimal_string(), ra.sub(&rb).to_decimal());
-        assert_eq!(a.mul(&b).unwrap().to_decimal_string(), ra.mul(&rb).to_decimal());
+        assert_eq!(
+            a.add(&b).unwrap().to_decimal_string(),
+            ra.add(&rb).to_decimal()
+        );
+        assert_eq!(
+            a.sub(&b).unwrap().to_decimal_string(),
+            ra.sub(&rb).to_decimal()
+        );
+        assert_eq!(
+            a.mul(&b).unwrap().to_decimal_string(),
+            ra.mul(&rb).to_decimal()
+        );
         let (q, r) = a.div_rem_euclid(&b).unwrap();
         let (rq, rr) = ra.div_rem_euclid(&rb);
         assert_eq!(q.to_decimal_string(), rq.to_decimal());
         assert_eq!(r.to_decimal_string(), rr.to_decimal());
-        assert_eq!(a.gcd(&b).unwrap().to_decimal_string(), ra.gcd(&rb).to_decimal());
+        assert_eq!(
+            a.gcd(&b).unwrap().to_decimal_string(),
+            ra.gcd(&rb).to_decimal()
+        );
         ops_checked += 5;
     }
 
@@ -790,8 +819,12 @@ fn interval_encloses_exact() {
             // Pick interior rational samples x in [x_lo, x_hi], y in [y_lo, y_hi].
             let t1 = Rational::from_i64_pair((rng.next_u64() % 11) as i64, 10).unwrap();
             let t2 = Rational::from_i64_pair((rng.next_u64() % 11) as i64, 10).unwrap();
-            let x = x_lo.add(&x_hi.sub(&x_lo).unwrap().mul(&t1).unwrap()).unwrap();
-            let y = y_lo.add(&y_hi.sub(&y_lo).unwrap().mul(&t2).unwrap()).unwrap();
+            let x = x_lo
+                .add(&x_hi.sub(&x_lo).unwrap().mul(&t1).unwrap())
+                .unwrap();
+            let y = y_lo
+                .add(&y_hi.sub(&y_lo).unwrap().mul(&t2).unwrap())
+                .unwrap();
             assert!(ix.contains_rational(&x));
             assert!(iy.contains_rational(&y));
 
@@ -801,8 +834,16 @@ fn interval_encloses_exact() {
             assert!(ix.negate().contains_rational(&x.negate()));
             assert!(ix.mul(&iy).unwrap().contains_rational(&x.mul(&y).unwrap()));
             assert!(ix.abs().contains_rational(&x.abs()));
-            assert!(ix.min(&iy).unwrap().contains_rational(if x <= y { &x } else { &y }));
-            assert!(ix.max(&iy).unwrap().contains_rational(if x >= y { &x } else { &y }));
+            assert!(
+                ix.min(&iy)
+                    .unwrap()
+                    .contains_rational(if x <= y { &x } else { &y })
+            );
+            assert!(
+                ix.max(&iy)
+                    .unwrap()
+                    .contains_rational(if x >= y { &x } else { &y })
+            );
 
             // div (when divisor excludes zero).
             if !iy.contains_zero() {
@@ -815,7 +856,10 @@ fn interval_encloses_exact() {
             for exp in 0..=4_u32 {
                 let p_iv = ix.pow_u32(exp).unwrap();
                 let p_exact = x.pow_u32(exp).unwrap();
-                assert!(p_iv.contains_rational(&p_exact), "pow {exp} failed enclosure");
+                assert!(
+                    p_iv.contains_rational(&p_exact),
+                    "pow {exp} failed enclosure"
+                );
                 if exp > 0 && exp % 2 == 0 && ix.contains_zero() {
                     assert!(p_iv.lo_grid().is_zero());
                 }
@@ -837,7 +881,11 @@ fn interval_encloses_exact() {
 fn interval_width_one_ulp() {
     let mut rng = Rng::new(0x0101_0101_ABCD_EF01);
     let prec = 24_u32;
-    let ulp = Rational::new(BigInt::one(), BigInt::one().shl_bits(prec as usize).unwrap()).unwrap();
+    let ulp = Rational::new(
+        BigInt::one(),
+        BigInt::one().shl_bits(prec as usize).unwrap(),
+    )
+    .unwrap();
 
     for _ in 0..300 {
         let a = rng.next_small_rational(500, 137);
@@ -854,10 +902,22 @@ fn interval_width_one_ulp() {
         let ib = Interval::from_rational(&b, prec).unwrap();
         let prod = ia.mul(&ib).unwrap();
         let corners = [
-            ia.lo_rational().unwrap().mul(&ib.lo_rational().unwrap()).unwrap(),
-            ia.lo_rational().unwrap().mul(&ib.hi_rational().unwrap()).unwrap(),
-            ia.hi_rational().unwrap().mul(&ib.lo_rational().unwrap()).unwrap(),
-            ia.hi_rational().unwrap().mul(&ib.hi_rational().unwrap()).unwrap(),
+            ia.lo_rational()
+                .unwrap()
+                .mul(&ib.lo_rational().unwrap())
+                .unwrap(),
+            ia.lo_rational()
+                .unwrap()
+                .mul(&ib.hi_rational().unwrap())
+                .unwrap(),
+            ia.hi_rational()
+                .unwrap()
+                .mul(&ib.lo_rational().unwrap())
+                .unwrap(),
+            ia.hi_rational()
+                .unwrap()
+                .mul(&ib.hi_rational().unwrap())
+                .unwrap(),
         ];
         let exact_lo = corners.iter().min().unwrap().clone();
         let exact_hi = corners.iter().max().unwrap().clone();
@@ -870,10 +930,22 @@ fn interval_width_one_ulp() {
         if !ib.contains_zero() {
             let quot = ia.div(&ib).unwrap();
             let qcorners = [
-                ia.lo_rational().unwrap().div(&ib.lo_rational().unwrap()).unwrap(),
-                ia.lo_rational().unwrap().div(&ib.hi_rational().unwrap()).unwrap(),
-                ia.hi_rational().unwrap().div(&ib.lo_rational().unwrap()).unwrap(),
-                ia.hi_rational().unwrap().div(&ib.hi_rational().unwrap()).unwrap(),
+                ia.lo_rational()
+                    .unwrap()
+                    .div(&ib.lo_rational().unwrap())
+                    .unwrap(),
+                ia.lo_rational()
+                    .unwrap()
+                    .div(&ib.hi_rational().unwrap())
+                    .unwrap(),
+                ia.hi_rational()
+                    .unwrap()
+                    .div(&ib.lo_rational().unwrap())
+                    .unwrap(),
+                ia.hi_rational()
+                    .unwrap()
+                    .div(&ib.hi_rational().unwrap())
+                    .unwrap(),
             ];
             let q_lo = qcorners.iter().min().unwrap().clone();
             let q_hi = qcorners.iter().max().unwrap().clone();
@@ -917,11 +989,7 @@ fn interval_stance_dual() {
         prec,
     )
     .unwrap();
-    let f1 = c90
-        .add(&c15.mul(&v1).unwrap())
-        .unwrap()
-        .sub(&c160)
-        .unwrap();
+    let f1 = c90.add(&c15.mul(&v1).unwrap()).unwrap().sub(&c160).unwrap();
     assert!(
         f1.lo_rational().unwrap() <= Rational::zero(),
         "lower bound on [14/3, 6] must be <= 0, got {}",
@@ -937,15 +1005,14 @@ fn interval_stance_dual() {
         prec,
     )
     .unwrap();
-    let f2 = c90
-        .add(&c15.mul(&v2).unwrap())
-        .unwrap()
-        .sub(&c160)
-        .unwrap();
+    let f2 = c90.add(&c15.mul(&v2).unwrap()).unwrap().sub(&c160).unwrap();
     let half = Rational::from_i64_pair(1, 2).unwrap();
     let margin = Rational::new(BigInt::one(), BigInt::one().shl_bits(36).unwrap()).unwrap();
     let lo2 = f2.lo_rational().unwrap();
-    assert!(f2.is_strictly_positive(), "f2 must be strictly positive on [47/10, 6]");
+    assert!(
+        f2.is_strictly_positive(),
+        "f2 must be strictly positive on [47/10, 6]"
+    );
     assert!(
         lo2 <= half,
         "outward rounding must keep lower end <= exact 1/2, got {lo2}"

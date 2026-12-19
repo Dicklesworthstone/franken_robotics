@@ -96,8 +96,12 @@ where
 
     let mut evaluations = 1usize;
     match check(items) {
-        ShrinkVerdict::Reproduced { signature: observed } if tag_matches(&observed, expected_signature) => {}
-        ShrinkVerdict::Reproduced { signature: observed } => {
+        ShrinkVerdict::Reproduced {
+            signature: observed,
+        } if tag_matches(&observed, expected_signature) => {}
+        ShrinkVerdict::Reproduced {
+            signature: observed,
+        } => {
             return Err(ShrinkError::BaselineDidNotReproduce {
                 detail: format!(
                     "baseline signature `{observed}` != expected `{expected_signature}`"

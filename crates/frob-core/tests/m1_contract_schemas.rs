@@ -30,7 +30,10 @@ fn model_id_symmetry_and_c03_inertia_cone() {
         target_index: vec![0, 0],
         signs: vec![1, 1],
     };
-    assert!(matches!(bad_perm.validate(), Err(ContractError::InvalidSymmetry { .. })));
+    assert!(matches!(
+        bad_perm.validate(),
+        Err(ContractError::InvalidSymmetry { .. })
+    ));
 
     let good_body = BodyDescriptor {
         name: "chassis".to_owned(),

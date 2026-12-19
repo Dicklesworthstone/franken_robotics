@@ -28,7 +28,11 @@ fn dispatch_in_process(verb: &str, args: Tree) -> Tree {
     }
     let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
     let req = Request::new(verb, args);
-    if let Some(refused) = pipeline.validate_request(&req).expect("validate_request").err() {
+    if let Some(refused) = pipeline
+        .validate_request(&req)
+        .expect("validate_request")
+        .err()
+    {
         return Tree::parse(refused.as_bytes()).expect("parse refused wire envelope");
     }
     let cx = DispatchCx::new();
@@ -69,7 +73,10 @@ fn doctor_reports_all_five_operational_health_axes_with_executable_repairs() {
             assert!(!repairs.is_empty());
             for r in repairs {
                 let cmd = r.as_str().expect("repair string");
-                assert!(cmd.starts_with("frob "), "repair `{cmd}` must start with `frob `");
+                assert!(
+                    cmd.starts_with("frob "),
+                    "repair `{cmd}` must start with `frob `"
+                );
                 assert!(!cmd.contains("--idempotency-key"));
                 assert!(!cmd.contains("--op "));
                 assert!(!cmd.contains("--wait-ms"));

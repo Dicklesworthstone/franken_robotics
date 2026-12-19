@@ -18,6 +18,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod addr;
 pub mod artifact_graph;
 pub mod auth;
 pub mod blame;
@@ -45,6 +46,7 @@ pub mod registry;
 pub mod safety_labels;
 pub mod shrinker;
 pub mod stack;
+pub mod streams;
 pub mod trust;
 pub mod voi_probe;
 

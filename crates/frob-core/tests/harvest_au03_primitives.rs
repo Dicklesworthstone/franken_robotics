@@ -77,7 +77,10 @@ fn world_shrinker_isolates_minimal_witness_and_rejects_clean_baseline() {
         |_| ShrinkVerdict::Clean,
         |x| x.to_le_bytes().to_vec(),
     );
-    assert!(matches!(err, Err(ShrinkError::BaselineDidNotReproduce { .. })));
+    assert!(matches!(
+        err,
+        Err(ShrinkError::BaselineDidNotReproduce { .. })
+    ));
 }
 
 #[test]

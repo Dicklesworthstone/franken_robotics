@@ -55,8 +55,10 @@ fn particle_budget_overflow_triggers_minimax_regret_fallback() {
 
     let report = rank_probes(&prior, &utilities, &probes, VoiBudget::default());
     assert_eq!(report.voi_mode, VoiMode::MinimaxRegretFallback);
-    assert!(report
-        .fallback_reason
-        .as_deref()
-        .is_some_and(|r| r.contains("particle-budget-exceeded")));
+    assert!(
+        report
+            .fallback_reason
+            .as_deref()
+            .is_some_and(|r| r.contains("particle-budget-exceeded"))
+    );
 }

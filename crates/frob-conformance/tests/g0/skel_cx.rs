@@ -405,7 +405,12 @@ fn cx131_rank_impl() -> Result<String, String> {
     }
     // Unit direction at t = 1: (-1, 1, 0) / sqrt(2).
     let inv_sqrt2 = 1.0_f64 / 2.0_f64.sqrt();
-    if (inv_sqrt2 - 0.707_106_781).abs() > 1e-8 {
+    #[expect(
+        clippy::approx_constant,
+        reason = "pins the printed decimal of 1/sqrt(2)"
+    )]
+    let printed_inv_sqrt2 = 0.707_106_781;
+    if (inv_sqrt2 - printed_inv_sqrt2).abs() > 1e-8 {
         return Err(format!("1/sqrt(2) mismatch: {inv_sqrt2}"));
     }
     // Growth vector: 2-dim distribution spans R^2 at step 1; rotating body frame bracket [v_slide, omega]
@@ -865,7 +870,8 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
         return Ok(base);
     }
     let mut entries = base.entries().to_vec();
-    let specs: &[(&'static str, fn(&mut Ctx) -> Outcome)] = &[
+    type Spec = (&'static str, fn(&mut Ctx) -> Outcome);
+    let specs: &[Spec] = &[
         ("registry::skel_cx::cx125_masses", run_cx125),
         ("registry::skel_cx::cx126_gyration", run_cx126),
         ("registry::skel_cx::cx127_mass_support", run_cx127),

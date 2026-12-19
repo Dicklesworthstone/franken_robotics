@@ -401,8 +401,10 @@ fn binomial_upper_bound(n: u32, k: u32, alpha: f64) -> f64 {
 
 fn jl_levels_impl() -> Result<String, String> {
     let alpha = r(5, 100);
-    let level_1: Rat = alpha.clone() / ri(1 * 2);
-    let level_2: Rat = alpha / ri(2 * 3);
+    // Level k spends alpha / (k (k + 1)).
+    let level = |k: i64| -> Rat { alpha.clone() / ri(k * (k + 1)) };
+    let level_1: Rat = level(1);
+    let level_2: Rat = level(2);
     if level_1 != r(1, 40) || level_2 != r(1, 120) {
         return Err(format!(
             "alpha levels mismatch: level_1={level_1}, level_2={level_2}"
@@ -538,7 +540,8 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
         return Ok(base);
     }
     let mut entries = base.entries().to_vec();
-    let specs: &[(&'static str, fn(&mut Ctx) -> Outcome)] = &[
+    type Spec = (&'static str, fn(&mut Ctx) -> Outcome);
+    let specs: &[Spec] = &[
         (
             "appendix_jl::jl_rows_load_complete",
             run_jl_rows_load_complete,

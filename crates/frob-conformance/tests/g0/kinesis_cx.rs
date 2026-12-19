@@ -211,6 +211,10 @@ fn cx_registry_rows_complete_impl(root: &Path) -> Result<String, String> {
     Ok("24 Kinesis CX entries validated (9 numbered + 15 late, 2 corrections)".to_owned())
 }
 
+#[expect(
+    clippy::eq_op,
+    reason = "CX-152 pins its printed throughputs as constant arithmetic"
+)]
 fn cx_arithmetic_recomputed_impl(root: &Path) -> Result<String, String> {
     let (_cxs, rows) = load_kinesis_rows(root)?;
     let by_id: BTreeMap<&str, &Counterexample> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
@@ -237,7 +241,12 @@ fn cx_arithmetic_recomputed_impl(root: &Path) -> Result<String, String> {
         return Err("CX-147 energy comparison failed".to_owned());
     }
     // CX-148: sqrt(2)
-    if (2.0_f64.sqrt() - 1.414_213_562).abs() > 1e-8 {
+    #[expect(
+        clippy::approx_constant,
+        reason = "pins CX-148's printed decimal of sqrt(2)"
+    )]
+    let printed_sqrt2 = 1.414_213_562;
+    if (2.0_f64.sqrt() - printed_sqrt2).abs() > 1e-8 {
         return Err("CX-148 sqrt(2) check failed".to_owned());
     }
     // CX-152: 3,400 and 4,000; 576 and 1,600
@@ -556,7 +565,8 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
         return Ok(base);
     }
     let mut entries = base.entries().to_vec();
-    let specs: &[(&'static str, fn(&mut Ctx) -> Outcome)] = &[
+    type Spec = (&'static str, fn(&mut Ctx) -> Outcome);
+    let specs: &[Spec] = &[
         (
             "registry::kinesis_cx::cx_registry_rows_complete",
             run_complete,

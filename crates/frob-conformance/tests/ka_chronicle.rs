@@ -376,7 +376,12 @@ fn ka710_arithmetic() {
     let norm = (1.0_f64.powi(2) + 1.0_f64.powi(2)).sqrt();
     let expected = 2.0_f64.sqrt();
     assert!((norm - expected).abs() < 1e-15);
-    assert!((1.41421356_f64 - expected).abs() < 1e-8);
+    #[expect(
+        clippy::approx_constant,
+        reason = "pins KA-710's printed decimal of sqrt(2)"
+    )]
+    let printed_sqrt2 = 1.41421356_f64;
+    assert!((printed_sqrt2 - expected).abs() < 1e-8);
 }
 
 #[test]

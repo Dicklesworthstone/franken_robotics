@@ -286,7 +286,9 @@ fn ka_reflex_derived_values() {
 
     // KA-562: e^-1 and e^+1
     assert!(((-1.0_f64).exp() - 0.367_879_4).abs() < 1e-6);
-    assert!((1.0_f64.exp() - 2.718_281_8).abs() < 1e-6);
+    #[expect(clippy::approx_constant, reason = "pins KA-562's printed decimal of e")]
+    let printed_e = 2.718_281_8;
+    assert!((1.0_f64.exp() - printed_e).abs() < 1e-6);
 
     // KA-563: bar exact rationals for beta = 1/3
     let beta = r(1, 3);

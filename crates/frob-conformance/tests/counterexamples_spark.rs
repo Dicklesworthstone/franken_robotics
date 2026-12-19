@@ -551,7 +551,8 @@ fn cx_spark_literals() {
     let a_u32 = 16_777_216_u32;
     let b_u32 = 16_777_217_u32;
     assert!(a_u32 < b_u32);
-    assert!(!((a_u32 as f32) < (b_u32 as f32)));
+    // Neither cast is NaN, so `>=` is exactly `!(<)`.
+    assert!((a_u32 as f32) >= (b_u32 as f32));
     assert_eq!(a_u32 as f32, b_u32 as f32);
     let err_frac = r(452 + 23_438, 65_536);
     assert!(err_frac > r(36, 100) && err_frac < r(37, 100));

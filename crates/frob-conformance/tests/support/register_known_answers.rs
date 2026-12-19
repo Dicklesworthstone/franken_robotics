@@ -2020,7 +2020,9 @@ const ALL_N40_KA_SUMMARY_CONTROLS: &[&str] = &[
     "NC-0652", "NC-0653",
 ];
 
-const REGISTER_KA_CONTROL_SPECS: &[(&str, fn(&mut Ctx) -> ControlRunOutcome)] = &[
+type RegisterControlRun = (&'static str, fn(&mut Ctx) -> ControlRunOutcome);
+
+const REGISTER_KA_CONTROL_SPECS: &[RegisterControlRun] = &[
     ("NC-0623", run_ctrl_nc_0623),
     ("NC-0624", run_ctrl_nc_0624),
     ("NC-0625", run_ctrl_nc_0625),

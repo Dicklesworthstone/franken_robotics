@@ -197,7 +197,9 @@ fn cx171_coupling() {
     let cone_factor = 1.0_f64 / std::f64::consts::SQRT_2;
     let indep_mag = std::f64::consts::SQRT_2;
     let excess_pct = (indep_mag - 1.0) * 100.0;
-    assert!(((cone_factor * 10_000.0).round() / 10_000.0 - 0.7071).abs() < 1e-12);
+    #[expect(clippy::approx_constant, reason = "pins CX-171's printed 0.7071")]
+    let printed_cone = 0.7071;
+    assert!(((cone_factor * 10_000.0).round() / 10_000.0 - printed_cone).abs() < 1e-12);
     assert!(((excess_pct).round() - 41.0).abs() < 1e-12);
 }
 

@@ -488,6 +488,10 @@ fn boundary_and_rerun_flags() {
 }
 
 #[test]
+#[expect(
+    clippy::assertions_on_constants,
+    reason = "pins KA-474's printed arithmetic 10^6 * 2^40 < 2^60"
+)]
 fn sens_arithmetic() {
     // KA-468: 5^2 * 0.10 = 2.5 m/s^2
     assert_eq!(ri(25) * r(1, 10), r(5, 2));

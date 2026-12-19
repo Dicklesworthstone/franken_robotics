@@ -21,6 +21,8 @@ on_calibration = "reference-path"
 [features]
 
 [api.float_ok]
+"ckpt::BoundPolicy::latent" = "Dimensionless normalized observation features and the dimensionless actor mean before action scaling or clipping (N23a-32)."
+"ckpt::head_norm" = "Dimensionless Euclidean norm of the flattened actor output weights and biases, used to reject a zeroed checkpoint (N23a-32)."
 "rollout" = "Dimensionless RL rollout state/action feature vectors, scalar reward shaping signals, and value baselines (RCB-08)."
 "policy" = "Dimensionless neural MLP weight matrices, biases, tanh activations, and linear policy parameters emitting Proposed<TorqueCmd> (RCB-08)."
 "gae" = "Dimensionless discount factor gamma, GAE trace decay lambda, TD residuals, advantages, and return targets (RCB-08)."

@@ -1,0 +1,189 @@
+//! Exercise the real allocator and runner together. A narrow registry
+//! refresh must use the same NCs as a seed of the entire catalogue.
+
+use frob_conformance::{
+    alloc::{ALLOCATIONS_PATH, AllocationLedger, RegistryKind, issue_pending, validate_ledger},
+    control_runner::mutation::{MutationRoute, inspect_cargo_args, resolve_mutation_route},
+    controls::{CONTROLS_PATH, serialize_controls_file},
+    counterexamples::{RuleGates, SeedFindings, SeedInput, SeedMap, seed_in_memory},
+    gates_v0::GateRegistry,
+    known_answers::{KNOWN_ANSWERS_PATH, format_registry_toml},
+    pilots::load_register,
+};
+use frob_core::testkit::registry::{
+    ControlKind, ControlState, Controls, Counterexamples, KnownAnswers,
+};
+use std::{collections::BTreeSet, io::Write as _, path::Path};
+
+// Mirror N13-KA's issue_pending, without mutating the workspace or
+// assigning any NCs to the still provisional turn-counter rows by hand.
+fn complete_ka_input(root: &Path) -> KnownAnswers {
+    let known = KnownAnswers::load(root).unwrap().0;
+    let mut allocations = AllocationLedger::load(root).unwrap();
+    validate_ledger(&allocations, ALLOCATIONS_PATH).unwrap();
+    if !allocations
+        .blocks
+        .iter()
+        .any(|b| b.registry == RegistryKind::Ka && b.owner == "N13-KA" && b.is_pending())
+    {
+        return known;
+    }
+    issue_pending(&mut allocations, ALLOCATIONS_PATH).unwrap();
+    let blocks = allocations.issued_blocks_for_owner(RegistryKind::Ka, "N13-KA");
+    assert_eq!(blocks.len(), 1);
+    let block = blocks[0];
+    assert_eq!(block.tags, ["turn-A", "turn-B", "turn-C", "turn-D"]);
+    let mut rows = known.all().to_vec();
+    for (i, slug) in block.tags.iter().enumerate() {
+        let row = rows.iter_mut().find(|r| r.slug == *slug).unwrap();
+        assert!(row.id.is_empty());
+        row.id = RegistryKind::Ka.format_id(block.first.unwrap() + i as u64);
+        row.slug.clear();
+    }
+    KnownAnswers::parse_str(&format_registry_toml(&rows), KNOWN_ANSWERS_PATH).unwrap()
+}
+
+// Full catalogue rows, including the aliases that share an executable
+// mutation. Neither the allocation nor its order comes from this list.
+const BINDINGS: &[(&str, &str, &str)] = &[
+    ("KA-066", "SPEC-C-09:ka-066", "frob-algebra"),
+    ("KA-067", "SPEC-C-09:ka-067", "frob-conformance"),
+    ("KA-068", "SPEC-C-09:ka-068", "frob-algebra"),
+    ("KA-069", "SPEC-C-09:ka-069", "frob-algebra"),
+    ("KA-070", "SPEC-C-09:ka-070", "frob-algebra"),
+    ("KA-071", "SPEC-C-09:ka-071", "frob-algebra"),
+    ("CX-122", "N13-14:cx-122", "frob-conformance"),
+    ("KA-251", "N13-14:cx-122", "frob-conformance"),
+    ("KA-249", "N13-18:M8", "frob-conformance"),
+    ("KA-258", "N13-18:M8", "frob-conformance"),
+];
+
+#[test]
+fn calibrated_controls() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let pilots = load_register(&root).unwrap();
+    let input = SeedInput {
+        root: &root,
+        counterexamples: Counterexamples::load(&root).unwrap().0,
+        known_answers: complete_ka_input(&root),
+        controls: Controls::load(&root).unwrap().0,
+        gates: GateRegistry::load(&root).unwrap(),
+        rule_gates: RuleGates::load(&root).unwrap().0,
+        seed_map: SeedMap::load(&root).unwrap().0,
+        existing_findings: SeedFindings::load(&root).unwrap().0,
+        pilots: Some(&pilots),
+    };
+    let full = seed_in_memory(input.clone()).unwrap();
+    let mut ids = BTreeSet::new();
+    let mut map = input.seed_map.clone();
+    for &(seed, plant, owner) in BINDINGS {
+        let id = full
+            .seed_map
+            .get(seed, plant)
+            .unwrap_or_else(|| panic!("unbound {seed}"));
+        let ctrl = full.controls.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(ctrl.kind, ControlKind::Mutation);
+        assert_eq!(ctrl.state, ControlState::Runnable);
+        assert_eq!(ctrl.target, plant);
+        let suffix = plant.split_once(':').unwrap().1;
+        assert_eq!(
+            ctrl.feature.as_deref().unwrap(),
+            format!("{owner}/{suffix}")
+        );
+        assert!(!ctrl.gate.is_empty());
+        for gate in &ctrl.gate {
+            let route = resolve_mutation_route(&root, ctrl, gate, "g3_metamorphic", false).unwrap();
+            let (expected, target) = if owner == "frob-algebra" {
+                assert!(matches!(route, MutationRoute::LawSuite { .. }));
+                (suffix.to_owned(), "laws_c09")
+            } else {
+                assert!(
+                    matches!(&route, MutationRoute::WorkspaceTier { gate_filter, .. } if gate_filter == "GATE-MARROW-02")
+                );
+                (format!("gauntlet-mutations,{suffix}"), "g1_known_answers")
+            };
+            let args = inspect_cargo_args(&root, &route, false);
+            assert!(
+                args.windows(2).any(|a| a == ["--features", &expected]),
+                "{args:?}"
+            );
+            assert!(args.windows(2).any(|a| a == ["--test", target]));
+        }
+        if seed.starts_with("KA-") {
+            let answer = full.known_answers.iter().find(|r| r.id == seed).unwrap();
+            assert_eq!(answer.control.nc, [id]);
+        }
+        if let Some(shipped) = input.controls.get(id) {
+            assert_eq!(shipped, ctrl);
+        }
+        map.insert(seed, plant, id);
+        ids.insert(id);
+    }
+    assert_eq!(ids.len(), 8);
+    for entry in input.seed_map.all() {
+        assert_eq!(map.get(&entry.seed, &entry.plant), Some(entry.nc.as_str()));
+    }
+
+    let controls = full
+        .controls
+        .iter()
+        .filter(|c| ids.contains(c.id.as_str()))
+        .cloned()
+        .collect::<Vec<_>>();
+    let answers = full
+        .known_answers
+        .iter()
+        .filter(|r| BINDINGS.iter().any(|(seed, ..)| *seed == r.id))
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut merged = input.controls.all().to_vec();
+    merged.extend(
+        controls
+            .iter()
+            .filter(|c| input.controls.get(&c.id).is_none())
+            .cloned(),
+    );
+    let mut ka = input.known_answers.all().to_vec();
+    for row in &answers {
+        *ka.iter_mut().find(|r| r.id == row.id).unwrap() = row.clone();
+    }
+    // Exercise the actual subset reload. This must not allocate a second
+    // control for any of the selected plants, even when a CX owns the row.
+    let replay = seed_in_memory(SeedInput {
+        controls: Controls::parse_str(&serialize_controls_file(&merged), CONTROLS_PATH).unwrap(),
+        known_answers: KnownAnswers::parse_str(&format_registry_toml(&ka), KNOWN_ANSWERS_PATH)
+            .unwrap(),
+        seed_map: map.clone(),
+        ..input
+    })
+    .unwrap();
+    for c in &controls {
+        assert_eq!(replay.controls.iter().find(|r| r.id == c.id), Some(c));
+        assert!(!replay.newly_allocated_controls.contains(&c.id));
+    }
+    for &(seed, plant, _) in BINDINGS {
+        assert_eq!(replay.seed_map.get(seed, plant), map.get(seed, plant));
+    }
+
+    // Owner-formatted rows for a scoped refresh. This test is read-only.
+    let mut log = std::io::stdout().lock();
+    for (name, bytes) in [
+        ("controls", serialize_controls_file(&controls)),
+        ("known_answers", format_registry_toml(&answers)),
+        ("seed_map", map.to_canonical_toml()),
+    ] {
+        let digest = frob_core::id::hash_blob(bytes.as_bytes()).to_hex();
+        writeln!(
+            log,
+            "geometry_seed {name} bytes={} blake3={digest}",
+            bytes.len()
+        )
+        .unwrap();
+        for line in bytes.lines() {
+            writeln!(log, "geometry_toml {name} {line}").unwrap();
+        }
+    }
+}

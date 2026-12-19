@@ -1201,7 +1201,7 @@ truth = { kind = "text", value = "f(ρ_X(g)x,ρ_U(g)u) = ρ_X(g)f(x,u) and ρ(g)
 tolerance = { kind = "rel", value = "1e-12" }
 tier = "G3"
 sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
-control = { text = "Flip all mirror axes or none", nc = [] }
+control = { text = "Mutation SPEC-C-09:ka-066 (feature frob-algebra/ka-066) flips all mirror axes in the step kernel.", nc = ["NC-1267"] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M1"
@@ -1219,7 +1219,7 @@ truth = { kind = "text", value = "Orthogonal characters and idempotent isotypic 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Omit conjugation. Check tr(ρ(g)Pχ) = mχ χ(g) and Pχⱼ vⱼ = vⱼ on C₃, C₅ and C₇ to detect the conjugate projector", nc = [] }
+control = { text = "Mutation SPEC-C-09:ka-067 (feature frob-conformance/ka-067) omits conjugation. Check tr(ρ(g)Pχ) = mχ χ(g) and Pχⱼ vⱼ = vⱼ on C₃, C₅ and C₇ to detect the conjugate projector.", nc = ["NC-1268"] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M1"
@@ -1237,7 +1237,7 @@ truth = { kind = "text", value = "Axial image −Pa preserves pitch and reverses
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Flip all axes or none", nc = [] }
+control = { text = "Mutation SPEC-C-09:ka-068 (feature frob-algebra/ka-068) leaves all axes unchanged under reflection.", nc = ["NC-1269"] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M1"
@@ -1255,7 +1255,7 @@ truth = { kind = "text", value = "At a fixed observation equal commands fail, ei
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Declare the task infeasible", nc = [] }
+control = { text = "Mutation SPEC-C-09:ka-069 (feature frob-algebra/ka-069) declares the task infeasible.", nc = ["NC-1270"] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M1"
@@ -1273,7 +1273,7 @@ truth = { kind = "text", value = "Γ_mech = C₂ × C₂ and Γ_obs = C₂" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Use the mechanical group for observations", nc = [] }
+control = { text = "Mutation SPEC-C-09:ka-070 (feature frob-algebra/ka-070) uses the mechanical group for observations.", nc = ["NC-1271"] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M1"
@@ -1291,7 +1291,7 @@ truth = { kind = "text", value = "Remove the reflection from Γ_obs and automati
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Ignore the payload and retain reduction", nc = [] }
+control = { text = "Mutation SPEC-C-09:ka-071 (feature frob-algebra/ka-071) ignores the payload and retains reduction.", nc = ["NC-1272"] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M1"
@@ -4117,7 +4117,7 @@ truth = { kind = "text", value = "ρ(gh) = ρ(g)·ρ(h), irreducible characters 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Mutation N13-18:M8 omits conjugation in the projector (GATE-MARROW-04).", nc = [] }
+control = { text = "Mutation N13-18:M8 (feature frob-conformance/M8) omits conjugation in the projector (GATE-MARROW-04).", nc = ["NC-1409"] }
 derivation = "docs/derivations/marrow.md"
 label = "DESIGN"
 due = "M1"
@@ -4153,7 +4153,7 @@ truth = { kind = "text", value = "The subspaces coincide and have dimension Σ�
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "N13-14:cx-122 parameterizes a complex block as real and loses the C₃ skew circulant (GATE-MARROW-04).", nc = [] }
+control = { text = "N13-14:cx-122 (feature frob-conformance/cx-122) parameterizes a complex block as real and loses the C₃ skew circulant (GATE-MARROW-04).", nc = ["NC-0755"] }
 derivation = "docs/derivations/marrow.md"
 label = "DESIGN"
 due = "M4"
@@ -4279,7 +4279,7 @@ truth = { kind = "text", value = "Characters and isotypic projectors agree with 
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Mutation N13-18:M8 drops the conjugate in the projector (GATE-MARROW-02 and GATE-MARROW-04).", nc = [] }
+control = { text = "Mutation N13-18:M8 (feature frob-conformance/M8) drops the conjugate in the projector (GATE-MARROW-02 and GATE-MARROW-04).", nc = ["NC-1409"] }
 derivation = "docs/derivations/marrow.md"
 label = "DESIGN"
 due = "M1"

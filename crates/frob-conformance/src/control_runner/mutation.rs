@@ -198,6 +198,39 @@ pub fn resolve_mutation_route(
         });
     }
 
+    // The same projector is covered from multiple tiers and gates.
+    // Re-run the labelled G1 oracle even for a caller in G0 or G3.
+    if crate_name == "frob-conformance"
+        && matches!(
+            (control.target.as_str(), feature.as_str()),
+            ("SPEC-C-09:ka-067", "ka-067") | ("N13-14:cx-122", "cx-122") | ("N13-18:M8", "M8")
+        )
+    {
+        return Ok(MutationRoute::WorkspaceTier {
+            crate_name,
+            feature,
+            tier_target: "g1_known_answers".to_owned(),
+            gate_filter: "GATE-MARROW-02".to_owned(),
+        });
+    }
+
+    // A KA plant keeps its catalogue identifier. The C-09 controls live
+    // in the law target, separate from the G1/G3 known-answer carriers.
+    if crate_name == "frob-algebra"
+        && matches!(
+            feature.as_str(),
+            "ka-066" | "ka-068" | "ka-069" | "ka-070" | "ka-071" | "cx-032"
+        )
+        && control.target == format!("SPEC-C-09:{feature}")
+    {
+        return Ok(MutationRoute::LawSuite {
+            crate_name,
+            feature,
+            test_target: "laws_c09".to_owned(),
+            test_name: None,
+        });
+    }
+
     // CX-106 lives in the schema integration suite, outside the G0 law suites.
     if control.target == "frob-cert::tests::schema::unknown_kind_consistent_hashes_rejects"
         && crate_name == "frob-cert"

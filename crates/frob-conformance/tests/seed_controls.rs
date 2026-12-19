@@ -8,6 +8,9 @@
 //! Run idempotent seeding tool (honors `FROB_SEED_ROOT` / `FROB_CONFORMANCE_ROOT`):
 //!   `FROB_TEST_SEED=0 cargo test -p frob-conformance --test seed_controls -- --ignored seed`
 
+#[path = "support/geometry_controls.rs"]
+mod geometry_controls;
+
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;

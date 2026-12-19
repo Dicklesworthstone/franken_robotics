@@ -3052,3 +3052,91 @@ target = "frob-conformance::thesis::calc::paired_gain"
 defect = "uses linear 1/(1 - rho) instead of 1/(1 - rho^2)"
 expect = "fails KA-016: paired_gain reports 3.33 (10/3), 5.56 (50/9), and 20.00 (20) at rho=0.7, 0.82, 0.95, not 1.96, 3.05, and 10.26"
 feature = "nc-0671"
+
+[[control]]
+id = "NC-0755"
+seed = "CX-122"
+gate = ["GATE-MARROW-02", "GATE-MARROW-04"]
+kind = "mutation"
+target = "N13-14:cx-122"
+defect = "Give every irreducible block one real scalar per pair of copies"
+expect = "For C₃ on three legs the Reynolds rank is 3 (1 real + 2 complex components). Counting the complex block as real gives 2, the D₃ rank, losing the circulant (y-z,z-x,x-y)."
+feature = "frob-conformance/cx-122"
+due = "M4"
+
+[[control]]
+id = "NC-1267"
+seed = "KA-066"
+gate = ["GATE-MARROW-03"]
+kind = "mutation"
+target = "SPEC-C-09:ka-066"
+defect = "Mutation SPEC-C-09:ka-066 (feature frob-algebra/ka-066) flips all mirror axes in the step kernel."
+expect = "KA-066 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-algebra/ka-066"
+due = "M1"
+
+[[control]]
+id = "NC-1268"
+seed = "KA-067"
+gate = ["GATE-MARROW-02"]
+kind = "mutation"
+target = "SPEC-C-09:ka-067"
+defect = "Mutation SPEC-C-09:ka-067 (feature frob-conformance/ka-067) omits conjugation. Check tr(ρ(g)Pχ) = mχ χ(g) and Pχⱼ vⱼ = vⱼ on C₃, C₅ and C₇ to detect the conjugate projector."
+expect = "KA-067 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-conformance/ka-067"
+due = "M1"
+
+[[control]]
+id = "NC-1269"
+seed = "KA-068"
+gate = ["GATE-MARROW-04"]
+kind = "mutation"
+target = "SPEC-C-09:ka-068"
+defect = "Mutation SPEC-C-09:ka-068 (feature frob-algebra/ka-068) leaves all axes unchanged under reflection."
+expect = "KA-068 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-algebra/ka-068"
+due = "M1"
+
+[[control]]
+id = "NC-1270"
+seed = "KA-069"
+gate = ["GATE-REFLEX-07"]
+kind = "mutation"
+target = "SPEC-C-09:ka-069"
+defect = "Mutation SPEC-C-09:ka-069 (feature frob-algebra/ka-069) declares the task infeasible."
+expect = "KA-069 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-algebra/ka-069"
+due = "M1"
+
+[[control]]
+id = "NC-1271"
+seed = "KA-070"
+gate = ["GATE-MARROW-03"]
+kind = "mutation"
+target = "SPEC-C-09:ka-070"
+defect = "Mutation SPEC-C-09:ka-070 (feature frob-algebra/ka-070) uses the mechanical group for observations."
+expect = "KA-070 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-algebra/ka-070"
+due = "M1"
+
+[[control]]
+id = "NC-1272"
+seed = "KA-071"
+gate = ["GATE-MARROW-03"]
+kind = "mutation"
+target = "SPEC-C-09:ka-071"
+defect = "Mutation SPEC-C-09:ka-071 (feature frob-algebra/ka-071) ignores the payload and retains reduction."
+expect = "KA-071 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-algebra/ka-071"
+due = "M1"
+
+[[control]]
+id = "NC-1409"
+seed = "KA-249"
+gate = ["GATE-MARROW-02", "GATE-MARROW-04"]
+kind = "mutation"
+target = "N13-18:M8"
+defect = "Mutation N13-18:M8 (feature frob-conformance/M8) omits conjugation in the projector (GATE-MARROW-04)."
+expect = "KA-249 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-conformance/M8"
+due = "M1"

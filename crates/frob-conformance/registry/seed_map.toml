@@ -4,6 +4,11 @@
 schema = "frob.gauntlet.seed-map/1"
 
 [[entry]]
+seed = "CX-122"
+plant = "N13-14:cx-122"
+nc = "NC-0755"
+
+[[entry]]
 seed = "KA-037"
 plant = "ka:sarrus:NC-0463"
 nc = "NC-0463"
@@ -69,6 +74,36 @@ plant = "ka:c05-stepping:NC-0474"
 nc = "NC-0474"
 
 [[entry]]
+seed = "KA-066"
+plant = "SPEC-C-09:ka-066"
+nc = "NC-1267"
+
+[[entry]]
+seed = "KA-067"
+plant = "SPEC-C-09:ka-067"
+nc = "NC-1268"
+
+[[entry]]
+seed = "KA-068"
+plant = "SPEC-C-09:ka-068"
+nc = "NC-1269"
+
+[[entry]]
+seed = "KA-069"
+plant = "SPEC-C-09:ka-069"
+nc = "NC-1270"
+
+[[entry]]
+seed = "KA-070"
+plant = "SPEC-C-09:ka-070"
+nc = "NC-1271"
+
+[[entry]]
+seed = "KA-071"
+plant = "SPEC-C-09:ka-071"
+nc = "NC-1272"
+
+[[entry]]
 seed = "KA-085"
 plant = "ka:c14-kernels:NC-0477"
 nc = "NC-0477"
@@ -82,6 +117,21 @@ nc = "NC-0478"
 seed = "KA-087"
 plant = "ka:c14-kernels:NC-0479"
 nc = "NC-0479"
+
+[[entry]]
+seed = "KA-249"
+plant = "N13-18:M8"
+nc = "NC-1409"
+
+[[entry]]
+seed = "KA-251"
+plant = "N13-14:cx-122"
+nc = "NC-0755"
+
+[[entry]]
+seed = "KA-258"
+plant = "N13-18:M8"
+nc = "NC-1409"
 
 [[entry]]
 seed = "bd042-ka-157"

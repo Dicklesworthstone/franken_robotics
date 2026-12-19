@@ -593,6 +593,7 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
             // the exact order named in the cell, reusing any existing control for that plant!
             let mut ordered_ncs = Vec::with_capacity(explicit_plants.len());
             for plant_id in &explicit_plants {
+                let qualified = named_feature(&row.control.text, plant_id)?;
                 let existing_nc = seed_map
                     .get(&ka_id, plant_id)
                     .map(str::to_owned)
@@ -609,6 +610,17 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
                     if let Some(ctrl) = ctrl_by_id.get_mut(&nc_id)
                         && is_seeder_owned_seed(&ctrl.seed)
                     {
+                        if let Some(feature) = qualified {
+                            let suffix = derive_plant_suffix(plant_id, &ka_id);
+                            if ctrl.kind != ControlKind::Mutation
+                                || !matches!(ctrl.feature.as_deref(), Some(f) if f == suffix || f == feature)
+                            {
+                                return Err(SeedError::Parse(format!(
+                                    "{ka_id} conflicts with {nc_id} Cargo feature on {plant_id}"
+                                )));
+                            }
+                            ctrl.feature = Some(feature.to_owned());
+                        }
                         merge_gates_additive(&mut ctrl.gate, &cell_gates);
                         if let Some(ref rc) = row.control.removed_check
                             && !rc.trim().is_empty()
@@ -653,7 +665,11 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
                 let nc_id = allocator.allocate_for_seed(&ka_id);
                 let suffix = derive_plant_suffix(plant_id, &ka_id);
                 let (feature, fixture) = if kind == ControlKind::Mutation {
-                    (Some(suffix), None)
+                    (Some(qualified.map_or(suffix, str::to_owned)), None)
+                } else if qualified.is_some() {
+                    return Err(SeedError::Parse(format!(
+                        "{ka_id} gives non-mutation {plant_id} a Cargo feature"
+                    )));
                 } else {
                     (None, Some(suffix))
                 };
@@ -1058,6 +1074,73 @@ pub fn resolve_ka_gates(row: &Row, gates: &GateRegistry, rule_gates: &RuleGates)
     }
 
     resolved.into_iter().collect()
+}
+
+/// A plant such as N13-18:M8 can serve several KA rows. Its identity
+/// survives a change of owning crate. Allow the cell to supply the
+/// runner's explicit crate/feature spelling immediately after that plant,
+/// without guessing a crate from the bead name or changing the suffix.
+fn named_feature<'a>(text: &'a str, plant: &str) -> Result<Option<&'a str>, SeedError> {
+    let mut selected = None;
+    for (i, _) in text.match_indices(plant) {
+        if text[..i].ends_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
+            continue;
+        }
+        let rest = &text[i + plant.len()..];
+        let Some(rest) = rest.strip_prefix(" (feature ") else {
+            continue;
+        };
+        let Some((name, _)) = rest.split_once(')') else {
+            return Err(SeedError::Parse(format!(
+                "unclosed Cargo feature on {plant}"
+            )));
+        };
+        let Some((owner, suffix)) = name.split_once('/') else {
+            return Err(SeedError::Parse(format!(
+                "unqualified Cargo feature on {plant}"
+            )));
+        };
+        if owner.is_empty()
+            || !owner
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            || suffix != derive_plant_suffix(plant, "")
+            || selected.is_some_and(|prior| prior != name)
+        {
+            return Err(SeedError::Parse(format!(
+                "inconsistent Cargo feature {name} on {plant}"
+            )));
+        }
+        selected = Some(name);
+    }
+    Ok(selected)
+}
+
+#[test]
+fn cargo_owner_distinguishes_absence_from_a_conflicting_or_malformed_alias() {
+    let plant = "N13-18:M8";
+    let read = |text| named_feature(text, plant);
+    for text in [
+        "N13-18:M8 and N13-18:M7 (feature frob-lie/M7)",
+        "N13-18:M8 and OTHER-N13-18:M8 (feature frob-lie/M8)",
+    ] {
+        assert_eq!(read(text).unwrap(), None);
+    }
+    assert_eq!(
+        read("N13-18:M8 (feature frob-conformance/M8)").unwrap(),
+        Some("frob-conformance/M8")
+    );
+    for text in [
+        "N13-18:M8 (feature frob-conformance/M8",
+        "N13-18:M8 (feature M8)",
+        "N13-18:M8 (feature /M8)",
+        "N13-18:M8 (feature frob-conformance/M7)",
+        "N13-18:M8 (feature other,M7/M8)",
+        "N13-18:M8 (feature ../bad/M8)",
+        "N13-18:M8 (feature frob-lie/M8) N13-18:M8 (feature frob-conformance/M8)",
+    ] {
+        assert!(read(text).is_err(), "{text}");
+    }
 }
 
 fn is_named_mutant_plant(plant_id: &str, cell_text: &str) -> bool {

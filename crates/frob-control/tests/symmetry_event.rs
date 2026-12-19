@@ -7,6 +7,7 @@ use frob_control::symmetry::event::{
     Ball, Landing, LandingMode, Laws, Side, Verdict, grazing, two_feet,
 };
 use frob_core::qty::{Length, Ratio, Velocity};
+use std::io::{self, Write};
 
 fn ball(r: f64, speed: f64) -> Ball {
     Ball {
@@ -188,7 +189,7 @@ fn four_foot_landing() {
             assert!(m.residual.value() <= m.tolerance.value());
             assert!(m.predicted.value() <= m.tolerance.value());
             assert!(m.realized.value() <= m.tolerance.value());
-            println!("landing {design} {row:?}");
+            writeln!(io::stdout().lock(), "landing {design} {row:?}").unwrap();
         }
     }
 }

@@ -3001,8 +3001,9 @@ mod tests {
             m1.crate_lint_overrides
         );
 
+        // A top-level dotted key; under `[package]` the same line would be `package.lints.rust`.
         let m2 = parse_cargo_manifest(
-            "[package]\nname = \"frob-cert\"\nlints.rust = { unsafe_code = \"allow\" }\n",
+            "lints.rust = { unsafe_code = \"allow\" }\n[package]\nname = \"frob-cert\"\n",
         );
         let info = CoreCrateInfo {
             name: "frob-cert".to_owned(),

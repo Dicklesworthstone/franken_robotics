@@ -109,6 +109,24 @@ fn stage_registry_tree(src: &Path, dst: &Path) {
             fs::copy(&sp, &dp).expect("copy registry file");
         }
     }
+    // The pilot register refuses a result whose committed receipt or protocol is absent
+    // (`pilot-receipt-uncommitted`), so the scratch tree carries both flat directories.
+    for dir_rel in ["docs/pilots", "receipts/pilots"] {
+        let from = src.join(dir_rel);
+        if !from.is_dir() {
+            continue;
+        }
+        let to = dst.join(dir_rel);
+        fs::create_dir_all(&to).expect("mkdir pilot dir");
+        for entry in fs::read_dir(&from).expect("read pilot dir") {
+            let path = entry.expect("pilot dir entry").path();
+            if let Some(name) = path.file_name()
+                && path.is_file()
+            {
+                fs::copy(&path, to.join(name)).expect("copy pilot file");
+            }
+        }
+    }
 }
 
 fn late_skel_ids(root: &Path) -> Vec<String> {
@@ -338,7 +356,12 @@ fn hand_values() {
 
     // KA-267: half turn (0, 2/pi) and GB-05 sideways cost 0.178512 & 0.553669
     let half_turn_y = 2.0 / std::f64::consts::PI;
-    assert!((half_turn_y - 0.636_619_77).abs() < 1e-6);
+    #[expect(
+        clippy::approx_constant,
+        reason = "pins KA-267's printed decimal for 2/pi, not a use of the constant"
+    )]
+    let printed_half_turn_y = 0.636_619_77;
+    assert!((half_turn_y - printed_half_turn_y).abs() < 1e-6);
     for (d, expected) in [(0.01_f64, 0.178_512_f64), (0.10_f64, 0.553_669_f64)] {
         let b = 0.20_f64;
         let alpha = 2.0 * (d / (4.0 * b)).sqrt().asin();

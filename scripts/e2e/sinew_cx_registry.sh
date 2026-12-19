@@ -311,4 +311,5 @@ fi
 if [ "${DRY}" = "1" ]; then
   exit 77
 fi
-[ "${PLANTS_FAILED}" -eq 0 ] && [ "${E2E_FAIL_COUNT}" -eq 0 ]
+# A failed assertion already fails the run through the harness summary (_e2e_finish).
+[ "${PLANTS_FAILED}" -eq 0 ]

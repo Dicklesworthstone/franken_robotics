@@ -142,7 +142,8 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
         return Ok(base);
     }
     let mut entries = base.entries().to_vec();
-    let specs: &[(&'static str, fn(&mut Ctx) -> Outcome)] = &[
+    type Spec = (&'static str, fn(&mut Ctx) -> Outcome);
+    let specs: &[Spec] = &[
         ("registry::spark_cx::catalogue_valid", run_catalogue_valid),
         ("registry::spark_cx::test_resolution", run_test_resolution),
     ];

@@ -108,6 +108,24 @@ fn stage_registry_tree(src: &Path, dst: &Path) {
             fs::copy(&from, &to).expect("copy registry file");
         }
     }
+    // The pilot register refuses a result whose committed receipt or protocol is absent
+    // (`pilot-receipt-uncommitted`), so the scratch tree carries both flat directories.
+    for dir_rel in ["docs/pilots", "receipts/pilots"] {
+        let from = src.join(dir_rel);
+        if !from.is_dir() {
+            continue;
+        }
+        let to = dst.join(dir_rel);
+        fs::create_dir_all(&to).expect("mkdir pilot dir");
+        for entry in fs::read_dir(&from).expect("read pilot dir") {
+            let path = entry.expect("pilot dir entry").path();
+            if let Some(name) = path.file_name()
+                && path.is_file()
+            {
+                fs::copy(&path, to.join(name)).expect("copy pilot file");
+            }
+        }
+    }
 }
 
 fn late_chron_ids(root: &Path) -> Vec<String> {
@@ -376,7 +394,12 @@ fn ka710_arithmetic() {
     let norm = (1.0_f64.powi(2) + 1.0_f64.powi(2)).sqrt();
     let expected = 2.0_f64.sqrt();
     assert!((norm - expected).abs() < 1e-15);
-    assert!((1.41421356_f64 - expected).abs() < 1e-8);
+    #[expect(
+        clippy::approx_constant,
+        reason = "pins KA-710's printed decimal of sqrt(2)"
+    )]
+    let printed_sqrt2 = 1.41421356_f64;
+    assert!((printed_sqrt2 - expected).abs() < 1e-8);
 }
 
 #[test]

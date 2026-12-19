@@ -770,9 +770,14 @@ fn cx235_dual_check(y: (Rat, Rat), b: (Rat, Rat), mu: Rat) -> (bool, Rat) {
     (in_dual_cone, ytb)
 }
 
+/// A 2 x 2 exact matrix, row-major.
+type Mat2 = [[Rat; 2]; 2];
+/// An exact pair.
+type Pair = (Rat, Rat);
+
 /// CX-236: two-link planar arm `l1 = 0.4 m`, `l2 = 0.3 m`, `q1 = 0`, `q2 = pi/2`, `tau_lim = 2.5 N*m`.
 /// Returns `(point_jac, space_lin_jac, point_fx_bound, space_fx_torque)`.
-fn recompute_cx_236() -> ([[Rat; 2]; 2], [[Rat; 2]; 2], Rat, [Rat; 2]) {
+fn recompute_cx_236() -> (Mat2, Mat2, Rat, [Rat; 2]) {
     let l1 = Rat::new(4, 10);
     let l2 = Rat::new(3, 10);
     let tau_lim = Rat::new(25, 10);
@@ -821,7 +826,7 @@ fn recompute_cx_238(beta: Rat) -> (Rat, Rat, Rat) {
 }
 
 /// CX-240: R = I, u_pi = (1, 0), box [0, 1]^2, row u1 + u2 >= 3/2.
-fn recompute_cx_240() -> ((Rat, Rat), (Rat, Rat), Rat, (Rat, Rat)) {
+fn recompute_cx_240() -> (Pair, Pair, Rat, Pair) {
     let half = Rat::new(1, 2);
     let quarter = Rat::new(1, 4);
     let one = Rat::from_int(1);

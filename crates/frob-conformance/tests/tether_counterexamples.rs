@@ -401,7 +401,7 @@ fn cx_346_case_data() {
 #[test]
 fn cx_347_case_data() {
     // Two worlds w1, w2 each have a sample at t = 2; total-order key (t, world, channel, idx).
-    let rows = vec![
+    let rows = [
         (2_u64, "w1", "ch0", 0_u64),
         (2_u64, "w2", "ch0", 0_u64),
         (3_u64, "w1", "ch0", 1_u64),

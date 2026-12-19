@@ -277,6 +277,24 @@ fn stage_registry_tree(src: &Path, dst: &Path) {
             fs::copy(&from, &to).expect("copy registry file");
         }
     }
+    // The pilot register refuses a result whose committed receipt or protocol is absent
+    // (`pilot-receipt-uncommitted`), so the scratch tree carries both flat directories.
+    for dir_rel in ["docs/pilots", "receipts/pilots"] {
+        let from = src.join(dir_rel);
+        if !from.is_dir() {
+            continue;
+        }
+        let to = dst.join(dir_rel);
+        fs::create_dir_all(&to).expect("mkdir pilot dir");
+        for entry in fs::read_dir(&from).expect("read pilot dir") {
+            let path = entry.expect("pilot dir entry").path();
+            if let Some(name) = path.file_name()
+                && path.is_file()
+            {
+                fs::copy(&path, to.join(name)).expect("copy pilot file");
+            }
+        }
+    }
 }
 
 fn load_spark_rows(root: &Path) -> Vec<Counterexample> {
@@ -551,7 +569,8 @@ fn cx_spark_literals() {
     let a_u32 = 16_777_216_u32;
     let b_u32 = 16_777_217_u32;
     assert!(a_u32 < b_u32);
-    assert!(!((a_u32 as f32) < (b_u32 as f32)));
+    // Neither cast is NaN, so `>=` is exactly `!(<)`.
+    assert!((a_u32 as f32) >= (b_u32 as f32));
     assert_eq!(a_u32 as f32, b_u32 as f32);
     let err_frac = r(452 + 23_438, 65_536);
     assert!(err_frac > r(36, 100) && err_frac < r(37, 100));

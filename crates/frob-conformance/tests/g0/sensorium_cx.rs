@@ -275,7 +275,7 @@ fn arithmetic_spot_checks_impl() -> Result<String, String> {
     if format!("{:.2}", 400.0_f64 / 13.0) != "30.77" {
         return Err("400/13 != 30.77".to_owned());
     }
-    let ceil_8000_13 = (8_000_u64 + 13 - 1) / 13;
+    let ceil_8000_13 = 8_000_u64.div_ceil(13);
     if ceil_8000_13 != 616 {
         return Err(format!("ceil(8000/13) = {ceil_8000_13} != 616"));
     }
@@ -424,7 +424,8 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
         return Ok(base);
     }
     let mut entries = base.entries().to_vec();
-    let specs: &[(&'static str, fn(&mut Ctx) -> Outcome)] = &[
+    type Spec = (&'static str, fn(&mut Ctx) -> Outcome);
+    let specs: &[Spec] = &[
         (
             "sensorium_cx::sixteen_numbered_entries_present",
             run_sixteen,

@@ -778,6 +778,10 @@ fn cx_391() {
     assert_eq!(complete_case_rate, Rat::one());
 
     // Exact interval verdict: intervals [0.60, 0.60] and [0.02, 1.00] overlap => no preference.
+    assert!(
+        cand_lo <= base_hi && base_lo <= cand_hi,
+        "the two intervals overlap"
+    );
     let true_prefers_candidate = cand_lo > base_hi;
     let shortcut_prefers_candidate = complete_case_rate > base_hi;
     assert!(!true_prefers_candidate);
@@ -1089,7 +1093,7 @@ fn cx_400_safe_side_flagged() {
         tolerance: Tolerance::Exact,
         tier: "G0".to_owned(),
         sites: vec!["host".to_owned()],
-        control: frob_core::testkit::registry::RowControl {
+        control: frob_core::testkit::registry::ControlCell {
             text: "undercount by 1 (29,955)".to_owned(),
             nc: Vec::new(),
             removed_check: None,

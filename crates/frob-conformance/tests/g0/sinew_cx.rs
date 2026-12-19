@@ -787,7 +787,8 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
         return Ok(base);
     }
     let mut entries = base.entries().to_vec();
-    let specs: &[(&'static str, fn(&mut Ctx) -> Outcome)] = &[
+    type Spec = (&'static str, fn(&mut Ctx) -> Outcome);
+    let specs: &[Spec] = &[
         ("registry::sinew_cx::cx135_gear", run_cx135),
         ("registry::sinew_cx::cx136_thermal", run_cx136),
         ("registry::sinew_cx::cx137_slope", run_cx137),

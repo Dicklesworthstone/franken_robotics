@@ -1958,14 +1958,28 @@ mod tests {
                 "frob-b".to_owned(),
                 "unit-test: cargo test -p frob-core passed 12/12".to_owned(),
             ),
+            // N38b-03's normalizer maps crate names to `<id>` and pass counts to `<path>`: the
+            // same template with another crate and count is still shared ...
+            (
+                "frob-d".to_owned(),
+                "unit-test: cargo test -p frob-lie passed 8/8".to_owned(),
+            ),
+            // ... and only a reason that differs in substance stays distinct.
             (
                 "frob-c".to_owned(),
-                "unit-test: cargo test -p frob-lie passed 8/8".to_owned(),
+                "e2e: scripts/e2e/marrow_laws.sh passed".to_owned(),
             ),
         ];
         let shared = detect_shared_close_reasons(&reasons);
         assert_eq!(shared.len(), 1);
-        assert_eq!(shared[0].1, vec!["frob-a".to_owned(), "frob-b".to_owned()]);
+        assert_eq!(
+            shared[0].1,
+            vec![
+                "frob-a".to_owned(),
+                "frob-b".to_owned(),
+                "frob-d".to_owned()
+            ]
+        );
     }
 
     #[test]

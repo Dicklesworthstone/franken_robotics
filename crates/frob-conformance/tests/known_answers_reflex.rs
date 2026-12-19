@@ -100,6 +100,24 @@ fn stage_registry_tree(src: &Path, dst: &Path) {
             fs::copy(&sp, &dp).expect("copy registry file");
         }
     }
+    // The pilot register refuses a result whose committed receipt or protocol is absent
+    // (`pilot-receipt-uncommitted`), so the scratch tree carries both flat directories.
+    for dir_rel in ["docs/pilots", "receipts/pilots"] {
+        let from = src.join(dir_rel);
+        if !from.is_dir() {
+            continue;
+        }
+        let to = dst.join(dir_rel);
+        fs::create_dir_all(&to).expect("mkdir pilot dir");
+        for entry in fs::read_dir(&from).expect("read pilot dir") {
+            let path = entry.expect("pilot dir entry").path();
+            if let Some(name) = path.file_name()
+                && path.is_file()
+            {
+                fs::copy(&path, to.join(name)).expect("copy pilot file");
+            }
+        }
+    }
 }
 
 #[test]
@@ -286,7 +304,9 @@ fn ka_reflex_derived_values() {
 
     // KA-562: e^-1 and e^+1
     assert!(((-1.0_f64).exp() - 0.367_879_4).abs() < 1e-6);
-    assert!((1.0_f64.exp() - 2.718_281_8).abs() < 1e-6);
+    #[expect(clippy::approx_constant, reason = "pins KA-562's printed decimal of e")]
+    let printed_e = 2.718_281_8;
+    assert!((1.0_f64.exp() - printed_e).abs() < 1e-6);
 
     // KA-563: bar exact rationals for beta = 1/3
     let beta = r(1, 3);

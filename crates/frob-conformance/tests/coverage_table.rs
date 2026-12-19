@@ -430,6 +430,21 @@ fn burn_down_report() {
     rep.check_coverage_reconciliation()
         .unwrap_or_else(|e| panic!("burn-down reconciliation failed: {e}"));
 
+    // Negative controls on the identity: a tolerance closure without its dated line, and an
+    // appended row's open obligation miscounted, each fail reconciliation and name the column.
+    let mut undated = rep.clone();
+    undated.dated_tolerance_closures += 1;
+    let err = undated
+        .check_coverage_reconciliation()
+        .expect_err("an undated tolerance closure must fail reconciliation");
+    assert!(err.to_string().contains("tolerance total"), "{err}");
+    let mut miscounted = rep.clone();
+    miscounted.appended_open.control += 1;
+    let err = miscounted
+        .check_coverage_reconciliation()
+        .expect_err("a miscounted appended control obligation must fail reconciliation");
+    assert!(err.to_string().contains("control total"), "{err}");
+
     // Every obligation entry names the bead that owns it.
     assert!(
         !rep.entries.is_empty(),

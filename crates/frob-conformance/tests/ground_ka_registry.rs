@@ -566,8 +566,12 @@ fn ground_ka_arithmetic() {
     assert!(((sigma_s * 1.0e8).round() / 100.0 - 7.07).abs() < 1e-12);
     let drawbar_1a = 0.2_f64 / 0.06;
     assert!(((drawbar_1a * 1000.0).round() / 1000.0 - 3.333).abs() < 1e-12);
-    assert_eq!(10_u64.min(4), 4);
-    assert_eq!(10_u64.min(8), 8);
+    #[expect(
+        clippy::unnecessary_min_or_max,
+        reason = "pins the printed arithmetic min(10, 4) = 4 and min(10, 8) = 8"
+    )]
+    let printed_mins = (10_u64.min(4), 10_u64.min(8));
+    assert_eq!(printed_mins, (4, 8));
     assert!((36.0_f64 / 40.0 - 0.9).abs() < 1e-12);
 }
 

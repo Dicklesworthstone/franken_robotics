@@ -2402,6 +2402,37 @@ cost = { cpu_core_h = "0.0167", gpu_h = "0", wall_h = "0.0167", envelope = "E0" 
 tool = { name = "pilots/c01-lattice-mobility/mobility.py", pin = "blake3:ba11c3f8eeb5eab2dc0c5c1a99da4221248a48f96c498cbc3ae85b51d83856d3", site = "host" }
 status = "registered"
 
+[[pilot.result]]
+date = "2026-12-19"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:baf846bd3e0fa467cc31b56fb31ebf86f5bb42e01b331c9200223ed1156142c9"
+site = "host"
+environment = "Darwin arm64, CPython 3.15.0, fractions.Fraction, one CPU core under E0"
+commands = [
+  "python3 -I -B pilots/c01-lattice-mobility/mobility.py",
+  "python3 -I -B pilots/c01-lattice-mobility/mobility.py --test",
+  "/bin/bash scripts/e2e/pilot_c01.sh"
+]
+values = [
+  { name = "closed_poses", observed = "20", expected = "20", kind = "known-answer" },
+  { name = "sarrus_count_rank_mobility_lattice", observed = "0,5,1,1", expected = "0,5,1,1", kind = "known-answer" },
+  { name = "sarrus345_count_rank_mobility_lattice", observed = "0,5,1,1", expected = "0,5,1,1", kind = "known-answer" },
+  { name = "bennett_count_rank_mobility_lattice", observed = "-2,3,1,undecided", expected = "-2,3,1,undecided", kind = "known-answer" },
+  { name = "fourbar_count_rank_mobility_lattice", observed = "-2,3,1,1", expected = "-2,3,1,1", kind = "known-answer" },
+  { name = "pure_length_edit", observed = "refused", expected = "refused before rank", kind = "falsifier-check" },
+  { name = "offset_compensated_rank", observed = "4", expected = "4", kind = "falsifier-check" },
+  { name = "bennett_number_hits", observed = "5", expected = "5", kind = "falsifier-check" },
+  { name = "sarrus_plane_hits", observed = "10", expected = "10", kind = "falsifier-check" },
+  { name = "unfilled_bennett_meet", observed = "6", expected = "differs from 1", kind = "falsifier-check" }
+]
+verdict = "falsifier-rejected"
+limits = [
+  "Five exact configurations for each of four geometries. Rank remains the method of record. No speed claim.",
+  "The isolated length edit cannot assemble. The separate rigid control changes axial offsets as preregistered."
+]
+receipt = "blake3:7cb1dbfdfc3630014c94c1cd38bdc8d6e0b1e70e1db1776f5c2d19ef8ce92ea8"
+synthetic = false
+
 # BD-145 and BD-310 share this seed. R6 is a separate, unapproved request.
 # No rung can select or discard until the protocol and class evidence exist.
 [[pilot]]

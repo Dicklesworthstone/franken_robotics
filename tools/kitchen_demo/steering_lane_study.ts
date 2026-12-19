@@ -318,13 +318,26 @@ function biped(b: World, protocol: ReturnType<typeof setup>, body: Walker, start
     }
     return {...score(truth,poses,commands,peak,r.bumper.sinceSpawn.peakN,fallen),...finish(condition,horizon,loadTick),
       slip:r.slip.slips,slideM:r.slip.slideM,jointOverS,peakRatio,qpFailures,
-      ...(trial && {calibrationUs,supportSamples,supportBypass,initialFailures})};
+      ...(trial && {calibrationUs,supportSamples,supportBypass,initialFailures,
+        minMu:r.slip.minMu,peakUse:r.slip.peakUse,maxSlipM:r.slip.maxSlipM,
+        stances:r.slip.stances,loadedS:r.slip.loadedS})};
   } finally {
     fleet.dispose();
   }
 }
 
 type Run = ReturnType<typeof wheels> | ReturnType<typeof biped>;
+
+/** Sixteen measured positions, including the final pose. The downstream
+ * fitter has no access to the requested bend parameters. */
+export function tugDemonstration(plant: Plant, source: Lane) {
+  const points:Pick<Pose,'x'|'y'>[]=[];
+  const demo=wheels(plant,'ackermann',[0,0,0],source,null,'default','dry',source,points,ticks);
+  if(!demo.pass || demo.slip || demo.fallback || points.length!==16) {
+    throw new Error('invalid source demonstration '+source.revision);
+  }
+  return {points,yaw:source.yaw,units:source.units};
+}
 
 /** Run a study actor on the same physical course as the published planner.
  * The withheld scoring geometry has no path to the actor or initial pose. */
@@ -627,12 +640,9 @@ export async function compoundStudy(bodies:readonly Platform[]=platforms,only?:n
   const plant=await native();
   try {
     const panel=courses.filter(({i})=>only===undefined||i===only).map(({i,source,target})=>{
-      const points:Pick<Pose,'x'|'y'>[]=[];
       const before=cpu();
-      const demo=wheels(plant,'ackermann',[0,0,0],source,null,'default','dry',source,points,ticks);
+      const trace=tugDemonstration(plant,source);
       const acquireUs=cpu()-before;
-      if(!demo.pass || demo.slip || demo.fallback || points.length!==16)throw new Error('invalid source '+i);
-      const trace={points,yaw:source.yaw,units:source.units};
       const t=cpu(),fit=learnCompound(trace);
       return {i,trace,fit,acquireUs,fitUs:cpu()-t,truth:source.curve,target};
     });

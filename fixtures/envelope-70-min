@@ -1,0 +1,14 @@
+{
+  "kind": "synthetic",
+  "verb": "sim.run",
+  "scope": "adhoc",
+  "machine": "synthetic",
+  "memory_bytes": 8589934592,
+  "cores": 2,
+  "devices": [
+    0
+  ],
+  "wall_s_upper": 4200,
+  "device_s_upper": 4200,
+  "worlds": 1
+}

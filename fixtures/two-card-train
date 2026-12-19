@@ -1,0 +1,15 @@
+{
+  "kind": "synthetic",
+  "verb": "train.start",
+  "scope": "adhoc",
+  "machine": "synthetic",
+  "memory_bytes": 8589934592,
+  "cores": 4,
+  "devices": [
+    0,
+    1
+  ],
+  "wall_s_upper": 120,
+  "device_s_upper": 240,
+  "shards": 2
+}

@@ -137,6 +137,19 @@ EOF
 # ---------------------------------------------------------------------------
 # 1. timeout_kills
 # ---------------------------------------------------------------------------
+test_argv_boundaries() {
+  _log="${TMP_ROOT}/guard_argv.ndjson"
+  _sentinel="${TMP_ROOT}/must-not-run"
+  _input='$(touch '"$_sentinel"') ; *'
+  _out="$(FROB_ENVELOPE_LOG_FILE="$_log" frob_envelope_run --wall-s 5 -- \
+    printf '<%s>' "$_input" "" "a b")"
+  if [ ! -e "$_sentinel" ] && [ "$_out" = "<${_input}><><a b>" ]; then
+    pass "argv_boundaries"
+  else
+    fail "argv_boundaries" "the command was reinterpreted or arguments changed"
+  fi
+}
+
 test_timeout_kills() {
   _log="${TMP_ROOT}/timeout_kills.ndjson"
   _t0="$(now_ms)"
@@ -754,6 +767,7 @@ USAGE
 }
 
 # Run all unit tests
+test_argv_boundaries
 test_timeout_kills
 test_live_proof_raising_wall_s_passes
 test_memory_limit_kills

@@ -1,6 +1,7 @@
 # BEGIN FROB PROCESS SUPERVISOR (also embedded by frob-launch)
 import os
 import resource
+import shutil
 import signal
 import subprocess
 import sys
@@ -10,7 +11,17 @@ wall_limit_s = float(sys.argv[1])
 mem_limit_gib = float(sys.argv[2])
 res_file = sys.argv[3]
 caller_pid = int(sys.argv[4])
-cmd = sys.argv[5:]
+def command_argv(args):
+    """Resolve one explicitly requested executable, preserving argv boundaries."""
+    if not args or not args[0]:
+        raise FileNotFoundError("missing command")
+    executable = shutil.which(args[0])
+    if executable is None:
+        if os.path.dirname(args[0]) and os.path.exists(args[0]):
+            raise PermissionError(args[0])
+        raise FileNotFoundError(args[0])
+    return [os.path.abspath(executable), *args[1:]]
+
 mem_limit_bytes = int(mem_limit_gib * 1024 * 1024 * 1024)
 orig_ppid = os.getppid()
 my_pgid = os.getpgrp()
@@ -27,8 +38,14 @@ def pid_alive(pid):
         return True
 
 _PAGE_SIZE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+sampling_cpu = 0.0
+
+def children_cpu_seconds():
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
 
 def pgrp_rss_and_alive(pgid, timeout_s=1.0):
+    global sampling_cpu
     if pgid <= 1 or pgid == my_pgid:
         return 0, False
     # Linux: walk /proc directly (zero subprocess forks, exact pgid match).
@@ -67,6 +84,10 @@ def pgrp_rss_and_alive(pgid, timeout_s=1.0):
         if sys.platform == "darwin"
         else ["ps", "-eo", "pid=,pgid=,rss="]
     )
+    # Darwin's ps sampler is our own child, outside the metered group.
+    # Popen polls the command outside this interval, so only the reaped
+    # sampler contributes CPU here.
+    begin_cpu = children_cpu_seconds()
     try:
         out = subprocess.check_output(
             ps_cmd,
@@ -76,6 +97,8 @@ def pgrp_rss_and_alive(pgid, timeout_s=1.0):
         )
     except Exception:
         return 0, False
+    finally:
+        sampling_cpu += children_cpu_seconds() - begin_cpu
     total_kib = 0
     alive = False
     for line in out.splitlines():
@@ -191,7 +214,7 @@ signal.signal(signal.SIGINT, on_signal)
 signal.signal(signal.SIGHUP, on_signal)
 
 try:
-    proc = subprocess.Popen(cmd, preexec_fn=child_preexec)
+    proc = subprocess.Popen(command_argv(sys.argv[5:]), shell=False, preexec_fn=child_preexec)
     child_pgid = proc.pid
 except FileNotFoundError:
     exit_code = 127
@@ -299,8 +322,8 @@ with open(res_file, "w", encoding="utf-8") as fh:
     fh.write(f"WALL_MS={wall_ms}\n")
     fh.write(f"PEAK_RSS_MIB={peak_rss_mib:.3f}\n")
     fh.write(f"PEAK_RSS_BYTES={peak_rss_bytes}\n")
-    ru = resource.getrusage(resource.RUSAGE_CHILDREN)
-    fh.write(f"CORE_US={int(round((ru.ru_utime + ru.ru_stime) * 1000000))}\n")
+    core_seconds = max(0.0, children_cpu_seconds() - sampling_cpu)
+    fh.write(f"CORE_US={int(round(core_seconds * 1000000))}\n")
     fh.write(f"CANCELLED={int(bool(signal_received) or os.getppid() != orig_ppid or not pid_alive(caller_pid))}\n")
     fh.write(f"BREACH_KIND={breach_kind}\n")
     fh.write(f"BREACH_OBS={breach_obs}\n")

@@ -4511,13 +4511,17 @@ export class MealWorkcell {
         delta.y = requested.y - this.at.y + Math.min(.030, Math.max(0, remaining - opening));
         requested = this.at.clone().add(delta);
       }
-      if (wash && !requested && stage && stage.step < 2 && r.joints.world_root &&
+      if (wash && !requested && stage && (stage.step < 2 || !stage.rinseAnchor) && r.joints.world_root &&
           !this.options.controller.isTaskDocked(r.id) && cad.visuals.get(r.id)?.workGrip?.active() &&
           cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
         // Keep an empty arm on the aisle side during a small replant. Dropping
         // to gait here makes the next lift push the feet off station again.
         const replanting = atWork && separation < 3 * sinkStanceToleranceM;
         if (replanting && stage.step === 0) continue;
+        // The feet can slip after insertion but before the first pressure
+        // sample. There is no anchor to hold under the paddle yet. Retrace
+        // the slide with the jaw open before the knees drop for another step.
+        if (replanting && stage.step >= 2) stage.step = 1;
         const yaw = r.pose_blender_m.yaw;
         const out = new Vector3(-Math.cos(yaw), 0, Math.sin(yaw));
         const lever = this.props.rinse.lever.getWorldPosition(new Vector3());

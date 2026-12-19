@@ -68,18 +68,23 @@ test("a single world shift uses the batch memory default and records all three r
     expect(Object.keys(shift.torques?.[id] ?? {})).toHaveLength(count);
 }, 240_000);
 
-test("the arm-dog can still adjust its stance during a live D2 pantry pickup and deliver the base", () => {
-  // The fixed-target docking tests can't see the moving grasp and the cabinet clearance in the meal scene.
-  const dir = scratch(), paths = shiftPaths(dir, "minestrone-hybrid-world-d2-120s");
+test("D2 delivers the pantry base and the produce tray, then washes and releases the paddle", () => {
+  // A timed shift alone misses a finger strike during replanting. The wash
+  // milestone checks the physical bumper, pressure, full spray and release.
+  const dir = scratch(), paths = shiftPaths(dir, "minestrone-hybrid-world-d2-450s");
   const run = runChild("sh", [join(import.meta.dir, "world_shift.sh"), dir, "minestrone", "hybrid",
-    "world", "2", "120", "--floor-zones", "shift", "--job", "base", ...worldModule], {
-    env: { ...process.env, WALL_S: "360", MEM_GIB: "2", CORES: "1" }, encoding: "utf8", timeout: 390_000,
+    "world", "2", "450", "--job", "wash", "--floor-zones", "shift", ...worldModule], {
+    env: { ...process.env, WALL_S: "840", MEM_GIB: "3", CORES: "1" }, encoding: "utf8", timeout: 870_000,
   });
   expect(run.status, run.stderr + readFileSync(paths.err, "utf8")).toBe(0);
   const shift = summarizeShift(readFileSync(paths.log, "utf8"));
-  expect(shift).toMatchObject({ readDelayTicks: 2, outcome: "milestone", witnessedJob: "base", falls: [] });
-  expect(shift.jobs.find(job => job.id === "base")?.worker).toBe("quad-arm-01");
-}, 420_000);
+  expect(shift).toMatchObject({ readDelayTicks: 2, outcome: "milestone", witnessedJob: "wash", falls: [], qpFailures: 0 });
+  const base = shift.jobs.find(job => job.id === "base");
+  expect(base?.worker).toBe("quad-arm-01");
+  expect(base?.atS).toBeLessThanOrEqual(120);
+  expect(shift.jobs.find(job => job.id === "produce")?.worker).toBe("optimus-01");
+  expect(shift.jobs.find(job => job.id === "wash")?.worker).toBe("optimus-01");
+}, 900_000);
 
 test("a coupled D2 shift records each motor on all three robots or identifies the legacy package", () => {
   const dir = scratch(), paths = shiftPaths(dir, "minestrone-hybrid-world-d2-2s");

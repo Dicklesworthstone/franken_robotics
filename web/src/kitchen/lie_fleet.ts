@@ -127,6 +127,8 @@ const BIPED_STANCE_REACH_M = 0.15;
 const BIPED_STANCE_KEEP_M = 0.25;
 const BIPED_STANCE_YAW_RAD = 0.3;
 const BIPED_PLACEMENT_RESOLUTION_M = .006;
+const BIPED_PLACEMENT_YAW_RAD = .03;
+const TASK_DOCK_YAW_RAD = .035;
 export const STANDARD_GRAVITY_MPS2 = 9.80665;
 const LOG_CUT_MARGIN_RAD = 1e-4;
 const TASK_WAYPOINT_RADIUS_M = 0.24;
@@ -147,6 +149,37 @@ export interface StanceRetry {
 
 const centredForReach = (retry: StanceRetry) => (retry.centredS ?? 0) >= 1;
 
+function supportedStop(r: WorldRobotReading) {
+  const feet = r.controller.feet;
+  return !r.fallen && r.controller.standing && feet.length === 2 && feet.every(f => f.stance && f.fz > 0) &&
+    Math.hypot(r.vxBody, r.vyBody) < .025 && Math.abs(r.yawRate) < .055;
+}
+
+export interface LoadedHeading { stillS: number; aim?: Vec3 }
+
+/** A reaching biped can exhaust its six placements with its feet inside the
+ * station but its pelvis just outside the hand's heading tolerance. After a
+ * full second of support, request one new placement. Correct only the part
+ * beyond the foot controller's resolution. Keep that aim through release
+ * so the feet cannot chase the turning chest. The task still uses its goal. */
+export function retryLoadedHeading(state: LoadedHeading, goal: Vec3, toleranceM: number,
+    r: WorldRobotReading | null, dt: number): Vec3 {
+  if (state.aim) return state.aim;
+  const [x, y, yaw] = goal;
+  const delta = yaw - (r?.yaw ?? yaw);
+  const error = Math.atan2(Math.sin(delta), Math.cos(delta));
+  const miss = Math.abs(error) - BIPED_PLACEMENT_YAW_RAD;
+  const recoverable = Math.abs(error) >= TASK_DOCK_YAW_RAD && miss <= BIPED_PLACEMENT_YAW_RAD;
+  if (!r || !recoverable || !supportedStop(r) || !(Math.hypot(x - r.station[0], y - r.station[1]) <= toleranceM)) {
+    state.stillS = 0;
+    return goal;
+  }
+  state.stillS += dt;
+  if (state.stillS + 1e-9 < 1) return goal;
+  state.aim = [x, y, yaw + Math.sign(error) * miss];
+  return state.aim;
+}
+
 /** A placement can end with both feet planted short of the dock on a wet floor.
  * Correct from the measured station only after a quiet, fully supported stop.
  * Keep the aim fixed between attempts and never move the task's actual goal. */
@@ -155,10 +188,7 @@ export function correctMissedStance(retry: StanceRetry, goal: Vec3, toleranceM: 
   const [x, y, yaw] = goal;
   const dx = x - (reading?.station[0] ?? x), dy = y - (reading?.station[1] ?? y);
   const error = Math.hypot(dx, dy);
-  const feet = reading?.controller.feet;
-  const still = reading && !reading.fallen && reading.controller.standing &&
-    feet?.length === 2 && feet.every(foot => foot.stance && foot.fz > 0) &&
-    Math.hypot(reading.vxBody, reading.vyBody) < .025 && Math.abs(reading.yawRate) < .055;
+  const still = reading && supportedStop(reading);
   // Start a long reach with room for the standing drift. Once inside the
   // inner half, use the full task tolerance until the hand has to withdraw.
   const acquired = centredForReach(retry);
@@ -1405,8 +1435,9 @@ export class CommissaryFleetController {
   private worldFleet: WorldPhysics | null = null;
   movingFixtures?: FixtureMotion[];
   fixtureStepS = 0;
-  /** The actual stance target sent to each docked robot, in world metres and radians. */
+  /** Nominal place before a loaded heading retry, in world metres and radians. */
   private worldDocking = new Map<string, Vec3>();
+  private loadedHeading = new Map<string, LoadedHeading>();
   /** How long each empty arm-dog has stood folding its arm before setting off [s] (0 when not). */
   private worldFolding = new Map<string, number>();
   /** The arm angles a task holds on a humanoid (figure link names), from the posed work grip; null when no task
@@ -1496,7 +1527,7 @@ export class CommissaryFleetController {
 
   private clearWorldHistory(id?: string) {
     for (const map of [this.worldStill, this.worldTravel, this.worldTravelAt, this.worldTravelVel,
-      this.worldDocking, this.worldFolding, this.worldAngles, this.worldPoses]) {
+      this.worldDocking, this.loadedHeading, this.worldFolding, this.worldAngles, this.worldPoses]) {
       if (id === undefined) map.clear();
       else map.delete(id);
     }
@@ -1911,7 +1942,7 @@ export class CommissaryFleetController {
       robot.joints.world_settled !== false && (!task.retry || centredForReach(task.retry))
       && Math.hypot(robot.pose.t[0] - robot.goal_pos_m[0], robot.pose.t[1] - robot.goal_pos_m[1]) <= task.toleranceM
       && ((!task.sidestep && ARCHETYPE_CATALOG[robot.archetype_id]?.motionClass === "ackermann") ||
-        Math.abs(wrapAngle(task.dockYaw - robot.yaw_rad)) < 0.035)
+        Math.abs(wrapAngle(task.dockYaw - robot.yaw_rad)) < TASK_DOCK_YAW_RAD)
       && Math.hypot(...robot.linear_vel_mps) < 0.025 && Math.abs(robot.angular_vel_rps[2]) < 0.055;
   }
 
@@ -3122,7 +3153,7 @@ export class CommissaryFleetController {
         // resolution. The task still checks the actual pose against its own tolerance.
         stance = priorStance && humanoid && (robot.payload?.mass_kg ?? 0) > 0 &&
           Math.hypot(x - priorStance[0], y - priorStance[1]) <= Math.min(toleranceM, BIPED_PLACEMENT_RESOLUTION_M) &&
-          Math.abs(wrapAngle(dockYaw - priorStance[2])) <= 0.03
+          Math.abs(wrapAngle(dockYaw - priorStance[2])) <= BIPED_PLACEMENT_YAW_RAD
           ? priorStance : [x, y, dockYaw];
         if (backing) stance = [(x + robot.pose.t[0]) / 2, (y + robot.pose.t[1]) / 2, dockYaw];
         // The planar proposal already contains the next walking command.
@@ -3132,6 +3163,17 @@ export class CommissaryFleetController {
         }
         this.worldDocking.set(robot.id, stance);
       } else this.worldDocking.delete(robot.id);
+      if (!stance || !priorStance || stance.some((v, i) => v !== priorStance[i])) {
+        this.loadedHeading.delete(robot.id);
+      } else if (humanoid && robot.task) {
+        const prior = this.loadedHeading.get(robot.id);
+        if (prior?.aim) stance = prior.aim;
+        else if (robot.payload?.mass_kg) {
+          const state = prior ?? { stillS: 0 };
+          stance = retryLoadedHeading(state, stance, robot.task.toleranceM, f === 1 ? fleet.read(robot.id) : null, dt);
+          this.loadedHeading.set(robot.id, state);
+        } else this.loadedHeading.delete(robot.id);
+      }
       const turnToDock = robot.archetype_id === "quad-arm" && finalLeg && !dock
         ? quadTurnToDock(away, wrapAngle(robot.task!.dockYaw - robot.yaw_rad), [cmd?.cmdVx ?? 0, cmd?.cmdVy ?? 0, cmd?.cmdWz ?? 0])
         : null;
@@ -3161,7 +3203,7 @@ export class CommissaryFleetController {
           holdFeetForArm = !!r && r.controller.feet.length === 4 &&
             r.controller.feet.every(foot => foot.stance && foot.fz > 0) &&
             Math.hypot(r.station[0] - robot.goal_pos_m[0], r.station[1] - robot.goal_pos_m[1]) <= robot.task!.toleranceM &&
-            Math.abs(wrapAngle(r.yaw - robot.task!.dockYaw)) < 0.035;
+            Math.abs(wrapAngle(r.yaw - robot.task!.dockYaw)) < TASK_DOCK_YAW_RAD;
         }
       }
       const unwind = f < 0.02 && !dock && !foldingInPlace ? robot.worldCoastUnwind : undefined;
@@ -3240,6 +3282,7 @@ export class CommissaryFleetController {
     if (this.worldTrail.length > 60) this.worldTrail.shift();
     for (const id of [...this.worldAngles.keys()]) if (!fleet.has(id)) this.worldAngles.delete(id);
     for (const id of [...this.worldStill.keys()]) if (!fleet.has(id)) this.worldStill.delete(id);
+    for (const id of this.loadedHeading.keys()) if (!fleet.has(id)) this.loadedHeading.delete(id);
     for (const id of [...this.worldTravel.keys()]) if (!fleet.has(id)) this.worldTravel.delete(id);
     for (const id of [...this.worldTravelAt.keys()]) if (!fleet.has(id)) this.worldTravelAt.delete(id);
     for (const id of [...this.worldTravelVel.keys()]) if (!fleet.has(id)) this.worldTravelVel.delete(id);

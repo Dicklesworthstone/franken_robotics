@@ -7,7 +7,7 @@ import { G1_JOINTS } from "./figures/g1_model";
 import type { KitchenWorldBindings, KitchenWorldHandle } from "./kitchen/frankensim_world";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { BUILTIN_COMMISSARY, CommissaryFleetController, correctMissedStance, quadArmFolded, quadTurnToDock,
-  type StanceRetry, type Vec3 } from "./kitchen/lie_fleet";
+  retryLoadedHeading, type LoadedHeading, type StanceRetry, type Vec3 } from "./kitchen/lie_fleet";
 import { addJointTorques, figureJointName, loadShares, WORLD_SUBSTEP_S, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { clearDockTurn, KitchenWalkMap } from "./kitchen/meal_navigation";
@@ -593,6 +593,37 @@ test("replanning the same rinse dock preserves spent corrections but requires fr
   expect(robot.task?.retry).toEqual({attempts: 0, returns: 0, stillS: 0, centredS: 0});
   fleet.setTaskPath(id, [goal], "Carry", {yaw: dock.yaw, toleranceM: dock.toleranceM});
   expect(robot.task?.retry).toBeUndefined();
+});
+
+test("a loaded heading retry requires continuous support, stays bounded and keeps the actual goal", async () => {
+  const id = "optimus-01", dt = 1 / 30;
+  const world = new WorldFleet(await bindings(), worldRobotModels());
+  try {
+    world.sync([{ id, archetype: "optimus", x: 0, y: 0, yaw: 0 }], []);
+    for (let i = 0; i < 90; i++) world.step(dt);
+    const r = world.read(id)!;
+    const goal: Vec3 = [...r.station, Math.PI - .01];
+    const miss = { ...r, yaw: -Math.PI + .037 };
+    const state: LoadedHeading = { stillS: 0 };
+    const observe = (sample: WorldRobotReading | null) => retryLoadedHeading(state, goal, .020, sample, dt);
+    const feet = r.controller.feet.map((f, i) => i ? f : { ...f, fz: 0 });
+    for (const invalid of [null, { ...miss, fallen: true }, { ...miss, controller: { ...r.controller, feet } },
+      { ...miss, yawRate: .06 }, { ...miss, vxBody: .03 }, { ...miss, yaw: goal[2] + .034 },
+      { ...miss, yaw: goal[2] - .07 }, { ...miss, yaw: NaN },
+      { ...miss, station: [goal[0] + .021, goal[1]] as [number, number] }]) {
+      for (let i = 0; i < 29; i++) expect(observe(miss)).toBe(goal);
+      expect(observe(invalid)).toBe(goal);
+      expect(state.stillS).toBe(0);
+    }
+    for (let i = 0; i < 30; i++) observe(miss);
+    const aim = state.aim!;
+    expect(aim.slice(0, 2)).toEqual(r.station);
+    expect(aim[2]).toBeCloseTo(goal[2] - .017, 12);
+    expect(goal[2]).toBe(Math.PI - .01);
+    for (let i = 0; i < 60; i++) expect(observe({ ...r, yaw: goal[2] - .05 })).toBe(aim);
+  } finally {
+    world.dispose();
+  }
 });
 
 test("Optimus corrects a missed wet rinse stance only after a supported stop, without moving the dock", async () => {

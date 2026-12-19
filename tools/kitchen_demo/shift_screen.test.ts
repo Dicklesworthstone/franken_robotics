@@ -68,23 +68,42 @@ test("a single world shift uses the batch memory default and records all three r
     expect(Object.keys(shift.torques?.[id] ?? {})).toHaveLength(count);
 }, 240_000);
 
-test("D2 delivers the pantry base and the produce tray, then washes and releases the paddle", () => {
-  // A timed shift alone misses a finger strike during replanting. The wash
-  // milestone checks the physical bumper, pressure, full spray and release.
-  const dir = scratch(), paths = shiftPaths(dir, "minestrone-hybrid-world-d2-450s");
+// A timed shift alone misses a finger strike during replanting. Run the
+// milestone-specific bumper, pressure, release and opposed-grip checks.
+function d2Milestone(job: "wash" | "board") {
+  const seconds = job === "wash" ? "450" : "650";
+  const wall = job === "wash" ? 840 : 1080;
+  const dir = scratch(), paths = shiftPaths(dir, `minestrone-hybrid-world-d2-${seconds}s`);
   const run = runChild("sh", [join(import.meta.dir, "world_shift.sh"), dir, "minestrone", "hybrid",
-    "world", "2", "450", "--job", "wash", "--floor-zones", "shift", ...worldModule], {
-    env: { ...process.env, WALL_S: "840", MEM_GIB: "3", CORES: "1" }, encoding: "utf8", timeout: 870_000,
+    "world", "2", seconds, "--job", job, "--floor-zones", "shift", ...worldModule], {
+    env: { ...process.env, WALL_S: String(wall), MEM_GIB: "3", CORES: "1" },
+    encoding: "utf8", timeout: (wall + 30) * 1000,
   });
   expect(run.status, run.stderr + readFileSync(paths.err, "utf8")).toBe(0);
   const shift = summarizeShift(readFileSync(paths.log, "utf8"));
-  expect(shift).toMatchObject({ readDelayTicks: 2, outcome: "milestone", witnessedJob: "wash", falls: [], qpFailures: 0 });
+  expect(shift).toMatchObject({ readDelayTicks: 2, outcome: "milestone", witnessedJob: job, falls: [], qpFailures: 0 });
+  return shift;
+}
+
+test("D2 delivers the pantry base and the produce tray, then washes and releases the paddle", () => {
+  const shift = d2Milestone("wash");
   const base = shift.jobs.find(job => job.id === "base");
   expect(base?.worker).toBe("quad-arm-01");
   expect(base?.atS).toBeLessThanOrEqual(120);
   expect(shift.jobs.find(job => job.id === "produce")?.worker).toBe("optimus-01");
   expect(shift.jobs.find(job => job.id === "wash")?.worker).toBe("optimus-01");
 }, 900_000);
+
+test("D2 holds the washed tray between opposing pads from pickup to board support", () => {
+  const shift = d2Milestone("board");
+  expect(shift.jobs.find(job => job.id === "board")?.worker).toBe("optimus-01");
+  const trip = shift.boardTrip!;
+  expect(trip.worker).toBe("optimus-01");
+  expect(trip.carriedTicks).toBeGreaterThan(0);
+  expect(trip.opposedTicks).toBe(trip.carriedTicks);
+  expect(trip.travelM).toBeGreaterThan(8);
+  expect(trip.support).toBeTruthy();
+}, 1_140_000);
 
 test("a coupled D2 shift records each motor on all three robots or identifies the legacy package", () => {
   const dir = scratch(), paths = shiftPaths(dir, "minestrone-hybrid-world-d2-2s");

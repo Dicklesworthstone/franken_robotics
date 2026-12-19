@@ -126,7 +126,7 @@ export function optimusDockPosture(work: Record<string, number> | null, loadKg: 
 const BIPED_STANCE_REACH_M = 0.15;
 const BIPED_STANCE_KEEP_M = 0.25;
 const BIPED_STANCE_YAW_RAD = 0.3;
-const BIPED_PLACEMENT_RESOLUTION_M = .006;
+export const BIPED_PLACEMENT_RESOLUTION_M = .006;
 const BIPED_PLACEMENT_YAW_RAD = .03;
 const TASK_DOCK_YAW_RAD = .035;
 export const STANDARD_GRAVITY_MPS2 = 9.80665;

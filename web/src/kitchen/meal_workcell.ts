@@ -16,7 +16,7 @@ import {
 import type { KitchenStaffView } from "./staff_rig";
 import { KitchenCadFleet } from "./body_mesh";
 import { SPOT_ARM_SHOULDER } from "../figures/quad-arm";
-import { CommissaryFleetController, type FleetPacket, type KitchenAabb, type Vec3 } from "./lie_fleet";
+import { BIPED_PLACEMENT_RESOLUTION_M, CommissaryFleetController, type FleetPacket, type KitchenAabb, type Vec3 } from "./lie_fleet";
 import { ARCHETYPE_CATALOG } from "./frankensim_physics";
 import { KitchenAppliances } from "./appliances";
 import { initKitchenWasm } from "./badas_edge";
@@ -4700,12 +4700,17 @@ export class MealWorkcell {
           // Use the available compression to seat the other pad at the measured wrist angle.
           const atExtension = retrieve && netGapM < 0 && cad.workJointMargins(r.id)?.joints.some(
             j => j.name.endsWith(".elbow") && j.side === "low" && j.marginRad < .002);
-          fineSeat = !!atExtension || (atShelf && cargo === "produce") || (dryPantry && cargo === "dry-pasta");
+          // Between the 6 mm placement resolution and the 8 mm pickup
+          // limit, the hip has little room to turn. Ease the jaws together
+          // as at the cold shelf so the first pad can't push the feet out.
+          const edgePickup = plantedReach && separation > BIPED_PLACEMENT_RESOLUTION_M;
+          const slowClose = edgePickup || (atShelf && cargo === "produce") || (dryPantry && cargo === "dry-pasta");
+          fineSeat = !!atExtension || slowClose;
           seatPinch = cargo === "side-lemons" || cargo === "side-dressing" || fineSeat
             ? netGapM < 0 : loose.gap_m <= this.contacts.world.skin && netGapM < -2 * preloadM;
           // Slow the last few millimetres of closure. A full-speed finger step
           // can use all the lining travel before the wrist can centre the bar.
-          if ((atShelf && cargo === "produce" || dryPantry && cargo === "dry-pasta") && !seatPinch) gripStep *= .1;
+          if (slowClose && !seatPinch) gripStep *= .1;
           const lastStep = this.contacts.last?.agents.get(r.id);
           const hardShell = lastStep && lastStep.fraction < 0.05
             ? lastStep.contacts.find(c => !c.compliant && c.a.agent === r.id && c.b.fixture === "vessel:" + cargo)

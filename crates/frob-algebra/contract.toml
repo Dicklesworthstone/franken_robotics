@@ -8,7 +8,7 @@ plane = "compute"
 determinism = "D0"
 evidence = "Tested"
 gates = []
-refusals = ["FROB-REF-215"]
+refusals = ["FROB-REF-214", "FROB-REF-215"]
 
 [budgets]
 wall_ms = 50
@@ -25,3 +25,9 @@ frontier-affine-inertia = { tier = "F", kill = "KILL-MARROW-INERTIA" }
 testkit-projectors = { tier = "S", dev_only = true }
 # Development harness for the gated block implementation.
 testkit = { tier = "S", dev_only = true, kill = "KILL-MARROW-BLOCKS" }
+cx-032 = { tier = "S", dev_only = true }
+ka-066 = { tier = "S", dev_only = true }
+ka-068 = { tier = "S", dev_only = true }
+ka-069 = { tier = "S", dev_only = true }
+ka-070 = { tier = "S", dev_only = true }
+ka-071 = { tier = "S", dev_only = true }

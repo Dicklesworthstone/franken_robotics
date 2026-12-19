@@ -21,6 +21,13 @@ frontier-affine-inertia = []
 # independent of the opt-in equivariant learning layer.
 testkit-projectors = []
 testkit = ["frontier-blocks", "testkit-projectors"]
+# C-09 counterexamples are compiled only into the law target, one per run.
+cx-032 = []
+ka-066 = []
+ka-068 = []
+ka-069 = []
+ka-070 = []
+ka-071 = []
 
 [dependencies]
 frob-core = { path = "../frob-core" }

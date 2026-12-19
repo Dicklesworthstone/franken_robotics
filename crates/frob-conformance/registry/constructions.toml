@@ -185,19 +185,20 @@ title = "A morphology has two symmetry groups"
 tier = ["S", "F"]
 chapters = ["13", "23"]
 crates = ["frob-algebra", "frob-learn"]
-contract = ""
+contract = "docs/math/C-09.md"
 status = "active"
-rust_type = ""
-verb = ""
-failing_test = { test = "", control = "" }
-payoff = { gate = "", measured = "", by = "" }
-statements = []
-known_answers = []
-cards = []
-gates = []
+rust_type = "frob_algebra::group::context::ObsGroup"
+verb = "analyze.symmetry"
+# The seeder allocates CX-032. Bind its NC identity only after a caught receipt.
+failing_test = { test = "frob-algebra::laws_c09::s1_step_equivariance", control = "" }
+payoff = { gate = "GATE-MARROW-03", measured = "", by = "M3" }
+statements = ["C-09.S1", "C-09.S2", "C-09.S3", "C-09.S4", "C-09.S5", "C-09.S6", "C-09.S7", "C-09.S8"]
+known_answers = ["KA-066", "KA-068", "KA-069", "KA-070", "KA-071"]
+cards = ["T-10", "T-16"]
+gates = ["GATE-MARROW-03", "GATE-MARROW-04", "GATE-REFLEX-07", "GATE-CORTEX-03"]
 pilot = []
-generic_comparator = ""
-retired_when = ""
+generic_comparator = "Full-state calculation and an ordinary policy with independently admitted augmentation"
+retired_when = "Disable policy tying when the observed group is trivial or KILL-EQUIV fires"
 
 [[construction]]
 id = "C-10"

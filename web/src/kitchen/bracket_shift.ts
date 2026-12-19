@@ -70,6 +70,7 @@ export interface BracketMotionConstraints {
   maxJerkMps3?: number;
   minTurnRadiusM?: number;
   minCruiseSpeedMps?: number;
+  /** May lower the allocation ceiling of 60,000 samples per segment. */
   maxStepsPerArc?: number;
 }
 
@@ -339,6 +340,9 @@ function validateGeometryAndConstraints(
   constraints: BracketMotionConstraints,
 ): {ok: true; effectiveMaxSteerRad: number | null; effectiveMaxSteerRateRps: number | null; effectiveMaxYawRateRps: number; effectiveMaxBodySpeedMps: number; minInnerWheelRatio: number}
   | {ok: false; reason: BracketRefusalReason; detail: string} {
+  if (!vehicle || !constraints) {
+    return {ok: false, reason: 'non-finite-input', detail: 'vehicle geometry and motion constraints are required'};
+  }
   if (vehicle.kind !== 'ackermann' && vehicle.kind !== 'diff-drive') {
     return {ok: false, reason: 'invalid-wheelbase', detail: `Unsupported wheelbase kind: ${String(vehicle.kind)}`};
   }
@@ -399,8 +403,10 @@ function validateGeometryAndConstraints(
   if (constraints.minCruiseSpeedMps !== undefined && (!Number.isFinite(constraints.minCruiseSpeedMps) || constraints.minCruiseSpeedMps < 0)) {
     return {ok: false, reason: 'invalid-speed-limit', detail: 'minCruiseSpeedMps must be finite and non-negative'};
   }
-  if (constraints.maxStepsPerArc !== undefined && (!Number.isInteger(constraints.maxStepsPerArc) || constraints.maxStepsPerArc < MIN_ARC_STEPS)) {
-    return {ok: false, reason: 'discretization-budget-exceeded', detail: `maxStepsPerArc must be an integer >= ${MIN_ARC_STEPS}`};
+  const steps = constraints.maxStepsPerArc;
+  if (steps !== undefined && (!Number.isSafeInteger(steps) || steps < MIN_ARC_STEPS || steps > DEFAULT_MAX_STEPS_PER_ARC)) {
+    return {ok: false, reason: 'discretization-budget-exceeded',
+      detail: `maxStepsPerArc must be an integer from ${MIN_ARC_STEPS} to ${DEFAULT_MAX_STEPS_PER_ARC}`};
   }
 
   let effectiveMaxSteerRad: number | null = null;
@@ -594,7 +600,15 @@ export function validateBracketSamples(
 ): SampleValidationResult {
   const checked = validateGeometryAndConstraints(vehicle, constraints);
   if (!checked.ok) return {ok: false, reason: checked.reason, detail: checked.detail};
-  if (samples.length === 0 || segments.length === 0) {
+  if (!Number.isFinite(expectedCurvatureMInv) || expectedCurvatureMInv <= 0) {
+    return {ok: false, reason: 'invalid-curvature', detail: 'expected curvature must be finite and positive'};
+  }
+  const allowed = deriveBracketCurvature(vehicle, constraints);
+  if (!allowed.ok) return allowed;
+  if (expectedCurvatureMInv > allowed.envelope.kappaMaxMInv + LIMIT_TOL) {
+    return {ok: false, reason: 'impossible-radius', detail: 'plan exceeds the current curvature envelope'};
+  }
+  if (!Array.isArray(samples) || !Array.isArray(segments) || samples.length === 0 || segments.length === 0) {
     return {ok: false, reason: 'sample-validation-failed', detail: 'plan must contain at least one segment and one sample'};
   }
 
@@ -606,6 +620,32 @@ export function validateBracketSamples(
   } = checked;
   const dt = constraints.dtS;
 
+  // The time stamps and segment labels are consumed by the route executor.
+  // Derive their expected values from integer steps, never from other labels.
+  const maxSteps = constraints.maxStepsPerArc ?? DEFAULT_MAX_STEPS_PER_ARC;
+  let cursor = 0;
+  for (let idx = 0; idx < segments.length; idx++) {
+    const seg = segments[idx];
+    if (!seg || seg.index !== idx || seg.startStep !== cursor || !Number.isSafeInteger(seg.stepCount) ||
+        seg.stepCount < 1 || seg.stepCount > maxSteps || seg.endStep !== cursor + seg.stepCount ||
+        seg.endStep > samples.length || !Number.isFinite(seg.durationS) || seg.durationS !== seg.stepCount * dt) {
+      return {ok: false, reason: 'sample-validation-failed', detail: `segment clock mismatch at segment ${idx}`};
+    }
+    if (seg.kind === 'stop') {
+      if (seg.direction !== 0 || seg.curvatureMInv !== 0 || seg.durationS + 1e-9 < constraints.stopDwellS) {
+        return {ok: false, reason: 'sample-validation-failed', detail: `invalid stop segment ${idx}`};
+      }
+    } else if (seg.kind !== 'arc' || !Number.isFinite(seg.curvatureMInv) ||
+               Math.abs(seg.curvatureMInv) !== expectedCurvatureMInv ||
+               (seg.direction !== 1 && seg.direction !== -1)) {
+      return {ok: false, reason: 'sample-validation-failed', detail: `invalid arc segment ${idx}`};
+    }
+    cursor = seg.endStep;
+  }
+  if (cursor !== samples.length) {
+    return {ok: false, reason: 'sample-validation-failed', detail: 'segment step counts do not sum to samples.length'};
+  }
+
   let prevVx = 0;
   let prevAccel = 0;
   let prevOmega = 0;
@@ -616,9 +656,14 @@ export function validateBracketSamples(
   let hadMovingArc = false;
 
   for (let i = 0; i < samples.length; i++) {
-    const s = samples[i]!;
-    if (s.step !== i) {
-      return {ok: false, reason: 'sample-validation-failed', detail: `non-contiguous step index at ${i}`};
+    const s = samples[i];
+    if (!s?.pose || s.step !== i || s.timeS !== (i + 1) * dt || !Number.isSafeInteger(s.segmentIndex)) {
+      return {ok: false, reason: 'sample-validation-failed', detail: `inconsistent sample clock at step ${i}`};
+    }
+    const segment = segments[s.segmentIndex];
+    if (!segment || i < segment.startStep || i >= segment.endStep || s.segmentKind !== segment.kind ||
+        s.curvatureMInv !== segment.curvatureMInv || !Number.isFinite(s.vxMps) || Math.sign(s.vxMps) !== segment.direction) {
+      return {ok: false, reason: 'sample-validation-failed', detail: `inconsistent segment at step ${i}`};
     }
     const numeric = [
       s.timeS, s.vxMps, s.vyMps, s.omegaRps, s.curvatureMInv,
@@ -680,9 +725,10 @@ export function validateBracketSamples(
       if (Math.abs(s.reconstructedSteerRad) > effectiveMaxSteerRad! + LIMIT_TOL) {
         return {ok: false, reason: 'sample-validation-failed', detail: `steering angle exceeded limit at step ${i}`};
       }
-      const steerRate = Math.abs(s.reconstructedSteerRad - prevSteer) / dt;
-      if (steerRate > effectiveMaxSteerRateRps! + 1e-6) {
-        return {ok: false, reason: 'sample-validation-failed', detail: `steering slew rate exceeded limit at step ${i}`};
+      const steerRate = (s.reconstructedSteerRad - prevSteer) / dt;
+      if (Math.abs(steerRate) > effectiveMaxSteerRateRps! + 1e-6 ||
+          Math.abs(steerRate - s.reconstructedSteerRateRps) > LIMIT_TOL) {
+        return {ok: false, reason: 'sample-validation-failed', detail: `invalid steering slew rate at step ${i}`};
       }
       if (s.segmentKind === 'arc') {
         const expectedSteer = Math.atan(vehicle.wheelbaseM * s.curvatureMInv);
@@ -700,9 +746,6 @@ export function validateBracketSamples(
       }
       restDurationSinceLastArc += dt;
     } else {
-      if (Math.abs(Math.abs(s.curvatureMInv) - expectedCurvatureMInv) > 1e-9) {
-        return {ok: false, reason: 'sample-validation-failed', detail: `arc curvature mismatch at step ${i}`};
-      }
       const expectedOmega = s.vxMps * s.curvatureMInv;
       if (Math.abs(s.omegaRps - expectedOmega) > 1e-9) {
         return {ok: false, reason: 'sample-validation-failed', detail: `omega != v * kappa at step ${i}`};
@@ -736,22 +779,6 @@ export function validateBracketSamples(
   }
   if (vehicle.kind === 'ackermann' && Math.abs(last.reconstructedSteerRad) > 1e-9) {
     return {ok: false, reason: 'sample-validation-failed', detail: 'Ackermann plan must recenter steering at final stop'};
-  }
-
-  // Verify segment accounting matches samples contiguously.
-  let cursor = 0;
-  for (let idx = 0; idx < segments.length; idx++) {
-    const seg = segments[idx]!;
-    if (seg.index !== idx || seg.startStep !== cursor || seg.endStep !== cursor + seg.stepCount || seg.stepCount < 1) {
-      return {ok: false, reason: 'sample-validation-failed', detail: `segment indexing mismatch at segment ${idx}`};
-    }
-    if (seg.kind === 'stop' && idx > 0 && idx < segments.length - 1 && seg.durationS + 1e-9 < constraints.stopDwellS) {
-      return {ok: false, reason: 'sample-validation-failed', detail: `inter-arc stop segment ${idx} shorter than stopDwellS`};
-    }
-    cursor = seg.endStep;
-  }
-  if (cursor !== samples.length) {
-    return {ok: false, reason: 'sample-validation-failed', detail: 'segment step counts do not sum to samples.length'};
   }
 
   return {ok: true};

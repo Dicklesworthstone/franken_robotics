@@ -506,6 +506,65 @@ test('intersected steering & wheel-speed envelopes, speed/slew limits, stop dwel
   expect(validateBracketSamples(withOverSteerRate, fastAck.segments, ack, ackC, fastAck.curvatureMInv).ok).toBe(false);
 });
 
+test('sample clock, segment ownership and signed steering slew must agree with the issued commands', () => {
+  for (const body of ['ackermann', 'diff-drive'] as const) {
+    const vehicle = vehicleGeometryFromArchetype(body);
+    const constraints = defaultBracketConstraints(body);
+    for (const distance of [0, -.08, .08]) {
+      const {samples, segments, curvatureMInv} = compileDefault(body, distance);
+      const check = (rows = samples, parts = segments, k = curvatureMInv) =>
+        validateBracketSamples(rows, parts, vehicle, constraints, k).ok;
+      expect(check()).toBe(true);
+      for (const k of [NaN, Infinity, -1, 0]) expect(check(samples, segments, k)).toBe(false);
+      const changedRadius = {...constraints, minTurnRadiusM: 2 / curvatureMInv};
+      expect(validateBracketSamples(samples, segments, vehicle, changedRadius, curvatureMInv))
+        .toMatchObject({ok: false, reason: 'impossible-radius'});
+      const mutate = (step: number, change: Partial<BracketSample>) => {
+        const changed = samples.slice();
+        changed[step] = {...samples[step]!, ...change};
+        expect(check(changed)).toBe(false);
+      };
+      mutate(1, {timeS: 0});
+      mutate(1, {timeS: samples[0]!.timeS});
+      mutate(1, {segmentIndex: 999});
+      mutate(1, {segmentKind: 'arc'});
+      mutate(1, {reconstructedSteerRateRps: 1e20});
+      for (const change of [{durationS: NaN}, {durationS: 2}, {stepCount: .5}, {curvatureMInv: 1}]) {
+        expect(check(samples, [{...segments[0]!, ...change}, ...segments.slice(1)])).toBe(false);
+      }
+      if (distance === 0) continue;
+      const arc = segments[1]!;
+      mutate(arc.startStep, {segmentKind: 'stop'});
+      mutate(arc.startStep, {segmentIndex: 3});
+      mutate(arc.startStep, {segmentIndex: 1.5});
+      expect(check(samples, segments.map(part => part.index === 1
+        ? {...part, direction: -1 as const} : part))).toBe(false);
+      if (body === 'ackermann') {
+        const preSteer = samples[0]!;
+        expect(Math.abs(preSteer.reconstructedSteerRateRps)).toBeGreaterThan(0);
+        mutate(0, {reconstructedSteerRateRps: -preSteer.reconstructedSteerRateRps});
+      }
+    }
+  }
+});
+
+test('malformed geometry and outsized sample budgets return typed refusals before allocation', () => {
+  const request = {
+    vehicle: vehicleGeometryFromArchetype('ackermann'),
+    constraints: defaultBracketConstraints('ackermann'),
+    allowReverse: true, curvatureMInv: .7, displacementM: .08, startPose: {x: 0, y: 0, yawRad: 0},
+  };
+  for (const key of ['vehicle', 'constraints']) {
+    expect(compileBracketShift({...request, [key]: null})).toMatchObject({ok: false, reason: 'non-finite-input'});
+  }
+  for (const maxStepsPerArc of [60_001, Number.MAX_VALUE, Number.MAX_SAFE_INTEGER + 1, Infinity, NaN]) {
+    const constraints = {...request.constraints, maxStepsPerArc};
+    expect(compileBracketShift({...request, constraints})).toMatchObject({
+      ok: false, reason: 'discretization-budget-exceeded',
+    });
+  }
+});
+
 test('shipped WasmKitchenPhysics.step_fleet 128-case E2E + inverse-pairs & fixed-80mm controls + cold determinism', async () => {
   const first = await runBracketShiftStudy();
   const {summary, trials} = first;

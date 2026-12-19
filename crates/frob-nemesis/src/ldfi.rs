@@ -57,6 +57,9 @@ pub fn minimal_hitting_sets(
         }
     }
     if all_vars.len() > LDFI_MAX_VARS {
+        if max_cutset_size == 0 || max_results == 0 {
+            return (LdfiMode::SobolBudgetFallback, Vec::new());
+        }
         // Budget exceeded: deterministic low-discrepancy single/pair Sobol fallback probes
         let vars: Vec<u32> = all_vars.into_iter().collect();
         let mut fallback = Vec::new();
@@ -65,9 +68,31 @@ pub fn minimal_hitting_sets(
             s.insert(v);
             fallback.push(s);
         }
+        if max_cutset_size >= 2 && fallback.len() < max_results && vars.len() >= 2 {
+            // Deterministic stratified pair probes covering distinct strides across the variable set.
+            let n = vars.len();
+            let mut seen_pairs: BTreeSet<(usize, usize)> = BTreeSet::new();
+            let mut stride = 1usize;
+            while fallback.len() < max_results && stride < n {
+                for i in 0..n {
+                    if fallback.len() >= max_results {
+                        break;
+                    }
+                    let j = (i + stride) % n;
+                    let key = if i < j { (i, j) } else { (j, i) };
+                    if seen_pairs.insert(key) {
+                        let mut s = BTreeSet::new();
+                        s.insert(vars[key.0]);
+                        s.insert(vars[key.1]);
+                        fallback.push(s);
+                    }
+                }
+                stride += 1;
+            }
+        }
         return (LdfiMode::SobolBudgetFallback, fallback);
     }
-    if lineages.is_empty() {
+    if lineages.is_empty() || max_cutset_size == 0 || max_results == 0 {
         return (LdfiMode::ExactCutSet, Vec::new());
     }
 
@@ -165,7 +190,8 @@ where
     }
 
     while probes < max_probes {
-        let (m, candidates) = minimal_hitting_sets(&lineages, max_cutset_size, max_probes.max(32));
+        let cap = max_probes.max(32).max(tried.len().saturating_add(1));
+        let (m, candidates) = minimal_hitting_sets(&lineages, max_cutset_size, cap);
         mode = m;
         let next_cand = candidates.into_iter().find(|c| {
             let key: Vec<u32> = c.iter().copied().collect();

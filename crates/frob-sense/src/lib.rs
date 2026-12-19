@@ -103,6 +103,8 @@ impl ImuSensorModel {
     }
 
     /// Sample one deterministic 6-axis IMU tick given true body-frame specific force and rate.
+    /// Non-finite or negative `dt`, or non-finite noise parameters, fail loud with `NaN` readings
+    /// instead of silently clamping `NaN` to `0.0`.
     #[must_use]
     pub fn sample(
         &mut self,
@@ -110,10 +112,32 @@ impl ImuSensorModel {
         true_angular_rate: [AngularVelocity; 3],
         dt: Time,
     ) -> ImuReading {
-        let dt_sqrt = dt.value().max(0.0).sqrt();
-        let walk = self.cfg.bias_walk_scale.value().max(0.0) * dt_sqrt;
-        let a_std = self.cfg.accel_noise_std.value().max(0.0);
-        let g_std = self.cfg.gyro_noise_std.value().max(0.0);
+        let raw_dt = dt.value();
+        let raw_walk = self.cfg.bias_walk_scale.value();
+        let raw_a_std = self.cfg.accel_noise_std.value();
+        let raw_g_std = self.cfg.gyro_noise_std.value();
+        if !raw_dt.is_finite()
+            || raw_dt < 0.0
+            || !raw_walk.is_finite()
+            || raw_walk < 0.0
+            || !raw_a_std.is_finite()
+            || raw_a_std < 0.0
+            || !raw_g_std.is_finite()
+            || raw_g_std < 0.0
+        {
+            let reading = ImuReading {
+                tick: self.tick,
+                specific_force: [Acceleration::new(f64::NAN); 3],
+                angular_rate: [AngularVelocity::new(f64::NAN); 3],
+                current_accel_bias: self.accel_bias_state,
+                current_gyro_bias: self.gyro_bias_state,
+            };
+            self.tick = self.tick.saturating_add(1);
+            return reading;
+        }
+        let walk = raw_walk * raw_dt.sqrt();
+        let a_std = raw_a_std;
+        let g_std = raw_g_std;
 
         let mut sf = [Acceleration::new(0.0); 3];
         let mut wr = [AngularVelocity::new(0.0); 3];
@@ -201,18 +225,30 @@ impl EncoderModel {
     }
 
     /// Push the current true joint state and emit the causally delayed reading.
+    /// Non-finite true angles or zero offsets propagate as `NaN` rather than silently quantizing to `0.0`.
     #[must_use]
     pub fn sample(&mut self, true_angle: Angle, true_velocity: AngularVelocity) -> EncoderReading {
         let step = self.step_angle().value();
         let shifted = true_angle.value() + self.cfg.zero_offset.value();
-        let raw_counts = (shifted / step).round() as i64;
-        let quantized_angle = Angle::new((raw_counts as f64) * step);
-        let v_noise =
-            self.cfg.velocity_noise_std.value().max(0.0) * self.rng.next_standard_normal().value();
+        let scaled = shifted / step;
+        let (raw_counts, quantized_angle) =
+            if shifted.is_finite() && scaled.is_finite() && scaled.abs() <= (i64::MAX as f64) {
+                let counts = scaled.round() as i64;
+                (counts, Angle::new((counts as f64) * step))
+            } else {
+                (0, Angle::new(f64::NAN))
+            };
+        let raw_v_std = self.cfg.velocity_noise_std.value();
+        let velocity = if raw_v_std.is_finite() && raw_v_std >= 0.0 {
+            let v_noise = raw_v_std * self.rng.next_standard_normal().value();
+            AngularVelocity::new(true_velocity.value() + v_noise)
+        } else {
+            AngularVelocity::new(f64::NAN)
+        };
         let fresh = EncoderReading {
             tick: self.tick,
             quantized_angle,
-            velocity: AngularVelocity::new(true_velocity.value() + v_noise),
+            velocity,
             raw_counts,
         };
         self.tick = self.tick.saturating_add(1);
@@ -287,11 +323,31 @@ impl ContactSensorModel {
     }
 
     /// Sample contact switch state from true normal force.
+    /// Non-finite normal force or thresholds fail closed (`in_contact = false`, `fault_injected = true`).
     #[must_use]
     pub fn sample(&mut self, true_normal_force: Force) -> ContactReading {
         let f = true_normal_force.value();
-        let engage = self.cfg.engage_force.value().max(0.0);
-        let release = self.cfg.release_force.value().clamp(0.0, engage);
+        let raw_engage = self.cfg.engage_force.value();
+        let raw_release = self.cfg.release_force.value();
+        let raw_p = self.cfg.bounce_probability.value();
+        if !f.is_finite()
+            || !raw_engage.is_finite()
+            || raw_engage < 0.0
+            || !raw_release.is_finite()
+            || raw_release < 0.0
+            || !raw_p.is_finite()
+        {
+            self.latched_contact = false;
+            let out = ContactReading {
+                tick: self.tick,
+                in_contact: false,
+                fault_injected: true,
+            };
+            self.tick = self.tick.saturating_add(1);
+            return out;
+        }
+        let engage = raw_engage;
+        let release = raw_release.min(engage);
 
         if !self.latched_contact && f >= engage {
             self.latched_contact = true;
@@ -299,7 +355,7 @@ impl ContactSensorModel {
             self.latched_contact = false;
         }
 
-        let p = self.cfg.bounce_probability.value().clamp(0.0, 1.0);
+        let p = raw_p.clamp(0.0, 1.0);
         let u = self.rng.next_unit_ratio().value();
         let fault_injected = p > 0.0 && u < p;
         let reported = if fault_injected {
@@ -323,6 +379,11 @@ impl ContactSensorModel {
         &mut self,
         report: &ThresholdCartClimbReport,
     ) -> ContactReading {
-        self.sample(Force::new(report.tread_push_n.max(0.0)))
+        let push = if report.tread_push_n.is_finite() {
+            report.tread_push_n.max(0.0)
+        } else {
+            f64::NAN
+        };
+        self.sample(Force::new(push))
     }
 }

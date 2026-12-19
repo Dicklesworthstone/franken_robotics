@@ -52,6 +52,7 @@ impl AlphaInvestingController {
         }
         self.tests_seen += 1;
         if self.wealth <= 1e-12 {
+            self.wealth = 0.0;
             self.exhausted_fallback_active = true;
             return Some(OnlineFdrDecision {
                 rejected: false,

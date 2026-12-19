@@ -327,11 +327,25 @@ pub fn wasserstein_dro_cvar(losses: &[f64], alpha: f64, wasserstein_radius: f64)
         }
         sorted.push(x);
     }
-    sorted.sort_by(|a, b| a.total_cmp(b));
-    let tail_start = ((sorted.len() as f64) * alpha).floor() as usize;
-    let tail = &sorted[tail_start.min(sorted.len() - 1)..];
-    let tail_len = tail.len() as f64;
-    let emp_cvar: f64 = tail.iter().map(|&x| x / tail_len).sum();
+    sorted.sort_by(f64::total_cmp);
+    // Exact Rockafellar-Uryasev empirical CVaR_alpha with per-term scaling to prevent overflow:
+    // (sum_{i = n - full}^{n - 1} sorted[i] + frac * sorted[n - 1 - full]) / (n * (1 - alpha)).
+    let n = sorted.len();
+    let tail_mass = (n as f64) * (1.0 - alpha);
+    let emp_cvar = if tail_mass <= 0.0 {
+        sorted[n - 1]
+    } else {
+        let full = (tail_mass.floor() as usize).min(n);
+        let frac = (tail_mass - (full as f64)).max(0.0);
+        let mut acc = 0.0;
+        for &v in &sorted[n - full..n] {
+            acc += v / tail_mass;
+        }
+        if frac > 0.0 && full < n {
+            acc += sorted[n - 1 - full] * (frac / tail_mass);
+        }
+        acc
+    };
     let penalty = wasserstein_radius / (1.0 - alpha);
     let total = emp_cvar + penalty;
     total.is_finite().then_some(total)

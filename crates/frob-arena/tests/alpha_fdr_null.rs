@@ -34,4 +34,12 @@ fn alpha_investing_controls_fdr_across_100_null_gates_and_supports_bonferroni_ho
     // Deterministic Bonferroni–Holm fallback
     let bh = bonferroni_holm_fallback(&[0.001, 0.01, 0.25, 0.80], 0.05).expect("bh");
     assert_eq!(bh, vec![true, true, false, false]);
+
+    // When wealth drops below the exhaustion floor, ctrl.wealth() agrees with decision.wealth_after == 0.0
+    let mut drain = AlphaInvestingController::new(1e-12).expect("tiny q");
+    let dec = drain.test_pvalue(0.5).expect("exhausted decision");
+    assert!(dec.exhausted_fallback);
+    assert_eq!(dec.wealth_after, 0.0);
+    assert_eq!(drain.wealth(), 0.0);
+    assert!(drain.exhausted_fallback_active());
 }

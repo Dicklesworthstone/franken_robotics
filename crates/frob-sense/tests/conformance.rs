@@ -117,4 +117,34 @@ fn contract_sections_l6_and_sensor_oracles_pass() {
     assert!(!contact.sample(Force::new(3.0)).in_contact);
     let climb = evaluate_threshold_cart_climb(0.060, 0.012, 2.4, 41.69, 0.85);
     assert!(contact.sample_from_climb_report(&climb).in_contact);
+
+    // 5. Fail-loud / fail-closed guards on non-finite sensor inputs (no NaN-to-0.0 masking)
+    let bad_imu = imu_a.sample(a_true, w_true, Time::new(f64::NAN));
+    assert!(bad_imu.specific_force[0].value().is_nan());
+    assert!(bad_imu.angular_rate[0].value().is_nan());
+
+    let mut enc_zero_lat = EncoderModel::new(
+        EncoderConfig {
+            latency_ticks: 0,
+            ..enc_cfg
+        },
+        17,
+    );
+    let bad_enc = enc_zero_lat.sample(Angle::new(f64::NAN), AngularVelocity::new(0.0));
+    assert!(
+        bad_enc.quantized_angle.value().is_nan(),
+        "NaN angle must propagate as NaN rather than fabricating 0.0 rad"
+    );
+
+    let mut bad_contact = ContactSensorModel::new(
+        ContactSensorConfig {
+            engage_force: Force::new(f64::NAN),
+            release_force: Force::new(4.0),
+            bounce_probability: Ratio::new(0.0),
+        },
+        19,
+    );
+    let bad_c = bad_contact.sample(Force::new(100.0));
+    assert!(!bad_c.in_contact);
+    assert!(bad_c.fault_injected);
 }

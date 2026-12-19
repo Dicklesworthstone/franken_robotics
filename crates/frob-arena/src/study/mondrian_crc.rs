@@ -65,11 +65,13 @@ pub struct MondrianCrcCalibrator {
 
 fn finite_sample_quantile(scores: &[f64], alpha: f64) -> f64 {
     let mut sorted = scores.to_vec();
-    sorted.sort_by(|a, b| a.total_cmp(b));
+    sorted.sort_by(f64::total_cmp);
     let n = sorted.len();
     let rank = (((n + 1) as f64) * (1.0 - alpha)).ceil() as usize;
-    let idx = rank.saturating_sub(1).min(n.saturating_sub(1));
-    sorted[idx]
+    if rank > n {
+        return f64::INFINITY;
+    }
+    sorted[rank.saturating_sub(1)]
 }
 
 fn compute_pool_calibration(
@@ -78,17 +80,47 @@ fn compute_pool_calibration(
     merged_to_parent: bool,
     points: &[&CalibrationPoint],
     alpha: f64,
+    risk_tau: f64,
 ) -> StratumCalibration {
-    let scores: Vec<f64> = points.iter().map(|p| p.nonconformity).collect();
-    let q_hat = finite_sample_quantile(&scores, alpha);
-    // Conservative Angelopoulos et al. CRC finite-sample risk upper bound with bounded loss in [0, 1]
-    let tail_loss_sum: f64 = points
-        .iter()
-        .filter(|p| p.nonconformity > q_hat)
-        .map(|p| p.loss)
-        .sum();
+    let mut sorted_scores: Vec<f64> = points.iter().map(|p| p.nonconformity).collect();
+    sorted_scores.sort_by(f64::total_cmp);
     let n = points.len();
-    let risk_upper_bound = (tail_loss_sum + 1.0) / ((n + 1) as f64);
+    let denom = (n + 1) as f64;
+
+    let risk_at = |lambda: f64| -> f64 {
+        let tail_loss_sum: f64 = points
+            .iter()
+            .filter(|p| p.nonconformity > lambda)
+            .map(|p| p.loss)
+            .sum();
+        (tail_loss_sum + 1.0) / denom
+    };
+
+    // Start at the exact finite-sample (1 - alpha) split-conformal quantile, then tighten
+    // upward if needed so the Angelopoulos et al. CRC upper risk bound stays <= risk_tau.
+    let q_alpha = finite_sample_quantile(&sorted_scores, alpha);
+    let (q_hat, risk_upper_bound) = if !q_alpha.is_finite() {
+        (f64::INFINITY, 1.0 / denom)
+    } else {
+        let r_alpha = risk_at(q_alpha);
+        if r_alpha <= risk_tau {
+            (q_alpha, r_alpha)
+        } else {
+            let mut chosen: Option<(f64, f64)> = None;
+            for &cand in &sorted_scores {
+                if cand <= q_alpha {
+                    continue;
+                }
+                let r = risk_at(cand);
+                if r <= risk_tau {
+                    chosen = Some((cand, r));
+                    break;
+                }
+            }
+            chosen.unwrap_or((f64::INFINITY, 1.0 / denom))
+        }
+    };
+
     StratumCalibration {
         stratum: stratum.to_owned(),
         effective_pool: effective_pool.to_owned(),
@@ -149,7 +181,7 @@ impl MondrianCrcCalibrator {
         for (&phylum, pts) in &by_phylum {
             phylum_fallback.insert(
                 phylum.to_owned(),
-                compute_pool_calibration(phylum, phylum, false, pts, alpha),
+                compute_pool_calibration(phylum, phylum, false, pts, alpha, risk_tau),
             );
         }
 
@@ -160,12 +192,12 @@ impl MondrianCrcCalibrator {
                 let parent_pts = by_phylum.get(parent).map_or(pts.as_slice(), Vec::as_slice);
                 strata.insert(
                     stratum.to_owned(),
-                    compute_pool_calibration(stratum, parent, true, parent_pts, alpha),
+                    compute_pool_calibration(stratum, parent, true, parent_pts, alpha, risk_tau),
                 );
             } else {
                 strata.insert(
                     stratum.to_owned(),
-                    compute_pool_calibration(stratum, stratum, false, pts, alpha),
+                    compute_pool_calibration(stratum, stratum, false, pts, alpha, risk_tau),
                 );
             }
         }

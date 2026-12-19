@@ -67,4 +67,13 @@ fn writes_canonical_sos_bundle_and_verifies_cbf_guard_and_dro_cvar() {
     let huge_cvar = wasserstein_dro_cvar(&huge_losses, 0.5, 0.0).expect("scale-safe finite cvar");
     assert!(huge_cvar.is_finite());
     assert!(wasserstein_dro_cvar(&[1.0, 2.0], 0.999_999_999_999_999_9, 1e300).is_none());
+
+    // Exact Rockafellar-Uryasev empirical CVaR when n * (1 - alpha) is non-integer:
+    // for [0, 0, 100] at alpha = 0.5, tail mass is 1.5 -> (100 + 0.5 * 0) / 1.5 = 200/3 = 66.6667
+    // (unweighted slice mean [0, 100] previously underestimated CVaR as 50.0).
+    let non_int = wasserstein_dro_cvar(&[0.0, 0.0, 100.0], 0.5, 0.0).expect("non-integer tail");
+    assert!(
+        (non_int - (200.0 / 3.0)).abs() <= 1e-12,
+        "expected exact CVaR_0.5 = 200/3, got {non_int}"
+    );
 }

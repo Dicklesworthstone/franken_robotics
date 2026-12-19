@@ -66,4 +66,91 @@ fn mondrian_crc_controls_coverage_merges_starved_buckets_and_refuses_split_leaka
             overlapping_ids: vec!["cal-tile-007".to_owned()]
         })
     );
+
+    // Strict risk_tau tightening: when alpha=0.10 quantile leaves risk_upper_bound > risk_tau,
+    // compute_pool_calibration must raise quantile_threshold until risk_upper_bound <= risk_tau.
+    let tight = MondrianCrcCalibrator::fit(&cal, 0.10, 0.05).expect("fit tight CRC");
+    let tight_tile = tight
+        .threshold_for("tile-flat", Some("indoor-rigid"))
+        .expect("tight tile-flat");
+    assert!(
+        tight_tile.quantile_threshold > tile.quantile_threshold,
+        "strict risk_tau=0.05 must tighten quantile above alpha=0.10 threshold"
+    );
+    assert!(
+        tight_tile.risk_upper_bound <= 0.05,
+        "tightened risk bound {} exceeded risk_tau=0.05",
+        tight_tile.risk_upper_bound
+    );
+
+    // Finite-sample conformal validity: when ceil((n+1)*(1-alpha)) > n, threshold MUST be +inf
+    let tiny: Vec<CalibrationPoint> = (0..5)
+        .map(|i| CalibrationPoint {
+            episode_id: format!("tiny-{i}"),
+            stratum: "tiny-stratum".to_owned(),
+            parent_phylum: "tiny-phylum".to_owned(),
+            nonconformity: 0.1 * ((i + 1) as f64),
+            loss: 0.2,
+        })
+        .collect();
+    let tiny_fit = MondrianCrcCalibrator::fit(&tiny, 0.10, 0.50).expect("fit tiny");
+    let tiny_cal = tiny_fit
+        .threshold_for("tiny-stratum", Some("tiny-phylum"))
+        .expect("tiny threshold");
+    assert!(
+        tiny_cal.quantile_threshold.is_infinite() && tiny_cal.quantile_threshold.is_sign_positive(),
+        "ceil((5+1)*0.9)=6 > 5 must yield +inf finite-sample conformal threshold, got {}",
+        tiny_cal.quantile_threshold
+    );
+}
+
+#[test]
+fn mondrian_crc_tightens_threshold_for_risk_tau_and_returns_inf_on_small_sample_quantile() {
+    // 1. Small calibration pool (n = 10) at alpha = 0.05 has ceil((10+1)*0.95) = 11 > 10:
+    //    finite-sample split-conformal coverage requires threshold = +infinity (never clamp to max).
+    let small: Vec<CalibrationPoint> = (0..10usize)
+        .map(|i| CalibrationPoint {
+            episode_id: format!("small-{i:02}"),
+            stratum: "tiny".to_owned(),
+            parent_phylum: "tiny-phylum".to_owned(),
+            nonconformity: 0.1 * ((i + 1) as f64),
+            loss: 1.0,
+        })
+        .collect();
+    let small_fit = MondrianCrcCalibrator::fit(&small, 0.05, 0.25).expect("fit tiny pool");
+    let tiny = small_fit
+        .threshold_for("tiny", Some("tiny-phylum"))
+        .expect("tiny threshold");
+    assert!(
+        tiny.quantile_threshold.is_infinite() && tiny.quantile_threshold.is_sign_positive(),
+        "n=10 at alpha=0.05 must return +inf conformal quantile, got {}",
+        tiny.quantile_threshold
+    );
+
+    // 2. Angelopoulos CRC tightening: with alpha = 0.20 (loose coverage) and risk_tau = 0.05
+    //    (strict expected loss bound) on n = 50 unit-loss points, q_alpha leaves 10/51 = 0.196 > 0.05,
+    //    so CRC must tighten q_hat upward until risk_upper_bound <= 0.05.
+    let strict_risk: Vec<CalibrationPoint> = (0..50usize)
+        .map(|i| CalibrationPoint {
+            episode_id: format!("crc-{i:03}"),
+            stratum: "strict-loss".to_owned(),
+            parent_phylum: "strict-phylum".to_owned(),
+            nonconformity: 0.02 * ((i + 1) as f64),
+            loss: 1.0,
+        })
+        .collect();
+    let crc_fit = MondrianCrcCalibrator::fit(&strict_risk, 0.20, 0.05).expect("fit strict CRC");
+    let strict = crc_fit
+        .threshold_for("strict-loss", Some("strict-phylum"))
+        .expect("strict-loss threshold");
+    assert!(
+        strict.risk_upper_bound <= 0.05 + 1e-12,
+        "CRC must tighten threshold so risk_upper_bound <= risk_tau=0.05, got {}",
+        strict.risk_upper_bound
+    );
+    assert!(
+        strict.quantile_threshold >= 0.98 - 1e-12,
+        "expected tightened threshold >= 0.98 for risk_tau=0.05 on n=50 unit-loss points, got {}",
+        strict.quantile_threshold
+    );
 }

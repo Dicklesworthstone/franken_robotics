@@ -58,4 +58,32 @@ fn ldfi_breaks_two_factor_coupled_failure_in_at_most_5_probes_and_respects_64_va
     });
     assert_eq!(fallback_out.mode, LdfiMode::SobolBudgetFallback);
     assert_eq!(fallback_out.breaking_cutset, Some(BTreeSet::from([38u32])));
+
+    // max_cutset_size = 0 must return zero probes even in SobolBudgetFallback
+    let (fb_zero_mode, fb_zero_cands) = minimal_hitting_sets(&huge, 0, 8);
+    assert_eq!(fb_zero_mode, LdfiMode::SobolBudgetFallback);
+    assert!(fb_zero_cands.is_empty());
+
+    // SobolBudgetFallback with max_cutset_size >= 2 emits deterministic pair probes after singletons
+    let (fb_pair_mode, fb_pair_cands) = minimal_hitting_sets(&huge, 2, 75);
+    assert_eq!(fb_pair_mode, LdfiMode::SobolBudgetFallback);
+    assert_eq!(fb_pair_cands.len(), 75);
+    assert!(fb_pair_cands[..70].iter().all(|c| c.len() == 1));
+    assert!(fb_pair_cands[70..].iter().all(|c| c.len() == 2));
+
+    // And ldfi_search_faults can break a 2-factor cutset under SobolBudgetFallback once singletons pass
+    let pair_fb_out = ldfi_search_faults(80, 2, |faults: &BTreeSet<u32>| {
+        if faults.contains(&0) && faults.contains(&1) {
+            Err(())
+        } else {
+            Ok(ProvenanceLineage::from_slice(
+                &(0u32..70).collect::<Vec<_>>(),
+            ))
+        }
+    });
+    assert_eq!(pair_fb_out.mode, LdfiMode::SobolBudgetFallback);
+    assert_eq!(
+        pair_fb_out.breaking_cutset,
+        Some(BTreeSet::from([0u32, 1u32]))
+    );
 }

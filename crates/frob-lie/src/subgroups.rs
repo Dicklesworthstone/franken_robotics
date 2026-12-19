@@ -146,6 +146,8 @@ impl JointSubgroup {
     }
 }
 
+// `JointVerdict::Product` is matched directly by value on `witness` in conformance callers.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JointVerdict {
     Subgroup(Box<JointSubgroup>),

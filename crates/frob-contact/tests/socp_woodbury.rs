@@ -186,4 +186,44 @@ fn lorentz_projection_woodbury_socp_and_aabb_handle_extreme_scales_and_nonfinite
     let huge_box = Aabb3::new([1e308, -1e308, 0.0], [1e308, 1e308, 0.0]);
     assert!(huge_box.center(0).is_finite());
     assert!(huge_box.center(1).is_finite());
+
+    // 5. solve_lorentz_socp rejects asymmetric or indefinite Delassus matrices and converges cleanly
+    //    on strongly anisotropic SPD Delassus matrices (W_nn >> W_tt).
+    let asymmetric = ContactProblem {
+        v_free: [-1.0, 0.5, 0.0],
+        delassus: [[1.0, 0.2, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        mu: 0.5,
+        restitution: 0.0,
+    };
+    assert!(matches!(
+        solve_lorentz_socp(asymmetric, 50, 1e-9),
+        Err(ContactSolverError::NonFiniteInput {
+            field: "delassus_asymmetric"
+        })
+    ));
+
+    let indefinite = ContactProblem {
+        v_free: [-1.0, 0.5, 0.0],
+        delassus: [[1.0, 2.0, 0.0], [2.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        mu: 0.5,
+        restitution: 0.0,
+    };
+    assert!(matches!(
+        solve_lorentz_socp(indefinite, 50, 1e-9),
+        Err(ContactSolverError::NonFiniteInput {
+            field: "delassus_not_spd"
+        })
+    ));
+
+    let aniso = ContactProblem {
+        v_free: [-100.0, 1.0, 0.0],
+        delassus: [[1.0e6, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        mu: 0.5,
+        restitution: 0.0,
+    };
+    let sol_aniso = solve_lorentz_socp(aniso, 100, 1e-12).expect("anisotropic SPD solve");
+    assert!(sol_aniso.v_post[0].abs() < 1e-9);
+    assert!(sol_aniso.impulse.in_lorentz_cone(0.5, 1e-12));
+    assert!((sol_aniso.impulse.fn_n - 1.0e-4).abs() < 1e-10);
+    assert!((sol_aniso.impulse.ft1 + 5.0e-5).abs() < 1e-10);
 }

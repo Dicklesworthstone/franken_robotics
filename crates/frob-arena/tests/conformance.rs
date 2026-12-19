@@ -385,3 +385,37 @@ fn no_bare_f64_in_public_api() {
     let contract_toml = fs::read_to_string(dir.join("contract.toml")).expect("read contract.toml");
     assert_no_bare_float(&sigs, &contract_toml);
 }
+
+#[test]
+fn task_metrics_skip_nonfinite_times_and_reject_nan_quantile() {
+    use frob_arena::metrics::{EpisodeOutcome, empirical_quantile, summarize_task_metrics};
+    use frob_spec::VerdictKind;
+
+    let eps = [
+        EpisodeOutcome {
+            verdict: VerdictKind::Pass,
+            margin: Some(0.4),
+            time_to_verdict_s: f64::NAN,
+            censored: false,
+        },
+        EpisodeOutcome {
+            verdict: VerdictKind::Pass,
+            margin: Some(0.2),
+            time_to_verdict_s: 3.0,
+            censored: false,
+        },
+        EpisodeOutcome {
+            verdict: VerdictKind::Fail,
+            margin: Some(-0.1),
+            time_to_verdict_s: 5.0,
+            censored: false,
+        },
+    ];
+    let summary = summarize_task_metrics(&eps);
+    assert_eq!(summary.total_episodes, 3);
+    // NaN time must not become a fake 0.0 s episode skewing p50 downward
+    assert_eq!(summary.p50_time_s, 3.0);
+    assert_eq!(summary.p95_time_s, 5.0);
+    assert!(empirical_quantile(&[1.0, 2.0, 3.0], f64::NAN).is_nan());
+    assert!(empirical_quantile(&[1.0, 2.0, 3.0], f64::INFINITY).is_nan());
+}

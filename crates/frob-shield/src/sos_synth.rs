@@ -323,8 +323,9 @@ impl WassersteinDroBudget {
         nominal_barrier - self.wasserstein_eps * grad_norm.abs()
     }
 
-    /// Empirical `CVaR_alpha` plus Wasserstein-1 Lipschitz penalty `eps * lipschitz_const`.
-    /// Fails closed to `+inf` if any loss sample or DRO parameter is non-finite or out of domain.
+    /// Empirical `CVaR_alpha` (exact Rockafellar-Uryasev upper tail expectation) plus
+    /// Wasserstein-1 Lipschitz penalty `eps * lipschitz_const`.
+    /// Fails closed to `+inf` if `losses` is empty or any sample/parameter is non-finite or out of domain.
     #[must_use]
     pub fn dro_cvar_upper_bound(&self, losses: &[f64], lipschitz_const: f64) -> f64 {
         if !self.wasserstein_eps.is_finite()
@@ -333,21 +334,31 @@ impl WassersteinDroBudget {
             || !(0.0..1.0).contains(&self.cvar_alpha)
             || !lipschitz_const.is_finite()
             || lipschitz_const < 0.0
+            || losses.is_empty()
         {
             return f64::INFINITY;
-        }
-        if losses.is_empty() {
-            return self.wasserstein_eps * lipschitz_const;
         }
         if losses.iter().any(|v| !v.is_finite()) {
             return f64::INFINITY;
         }
         let mut sorted: Vec<f64> = losses.to_vec();
         sorted.sort_by(f64::total_cmp);
-        let alpha = self.cvar_alpha.clamp(0.0, 0.9999);
-        let start = ((sorted.len() as f64) * alpha).floor() as usize;
-        let tail = &sorted[start.min(sorted.len() - 1)..];
-        let cvar = tail.iter().sum::<f64>() / (tail.len() as f64);
+        let n = sorted.len();
+        let tail_mass = (n as f64) * (1.0 - self.cvar_alpha);
+        let cvar = if tail_mass <= 0.0 {
+            sorted[n - 1]
+        } else {
+            let full = (tail_mass.floor() as usize).min(n);
+            let frac = (tail_mass - (full as f64)).max(0.0);
+            let mut cvar_acc = 0.0;
+            for &v in &sorted[n - full..n] {
+                cvar_acc += v / tail_mass;
+            }
+            if frac > 0.0 && full < n {
+                cvar_acc += sorted[n - 1 - full] * (frac / tail_mass);
+            }
+            cvar_acc
+        };
         cvar + self.wasserstein_eps * lipschitz_const
     }
 

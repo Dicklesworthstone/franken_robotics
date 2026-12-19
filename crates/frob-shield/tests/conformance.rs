@@ -168,4 +168,42 @@ fn contract_sections_l6_and_cbf_sinkhorn_guard_pass() {
         }
     }
     assert_eq!(cbf_fail.checked_cmd.inner().torques_nm, vec![0.0, 0.0]);
+
+    // 4. Negative control: mismatched target_action_basis length or NaN entry must fail closed
+    for bad_basis in [
+        vec![Torque::new(1.0)],
+        vec![Torque::new(1.0), Torque::new(f64::NAN)],
+    ] {
+        let bad_rep = morph_and_guard_policy(
+            &a,
+            &b,
+            &cost,
+            MorphPolicyConfig::default(),
+            None,
+            &bad_basis,
+            CbfBarrierState {
+                h_current: 0.5,
+                h_predicted: 0.45,
+                alpha: 0.2,
+            },
+            &motors,
+            &names,
+            &omega,
+            &derate,
+            13,
+        )
+        .expect("bad basis fallback");
+        match &bad_rep.decision {
+            ShieldedMorphDecision::SafeStopFallback { reason, .. } => {
+                assert!(
+                    reason.contains("target_action_basis"),
+                    "expected target_action_basis fallback reason, got: {reason}"
+                );
+            }
+            ShieldedMorphDecision::CertifiedMorph { .. } => {
+                panic!("mismatched or non-finite target_action_basis must fail closed");
+            }
+        }
+        assert_eq!(bad_rep.checked_cmd.inner().torques_nm, vec![0.0, 0.0]);
+    }
 }

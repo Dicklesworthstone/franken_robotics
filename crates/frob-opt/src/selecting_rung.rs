@@ -73,22 +73,26 @@ pub fn winner_check(
             .total_cmp(&true_scores[a])
             .then_with(|| a.cmp(&b))
     });
-    let true_winner = true_order[0];
-    let true_best = true_scores[true_winner];
+    let true_best = true_scores[true_order[0]];
 
+    // Break predicted-score ties conservatively (lowest true score ranked first) so an
+    // uninformative flat/tied predictor cannot pass by index-order luck at the retention cut.
     let mut pred_order: Vec<usize> = (0..n).collect();
     pred_order.sort_by(|&a, &b| {
         predicted_scores[b]
             .total_cmp(&predicted_scores[a])
+            .then_with(|| true_scores[a].total_cmp(&true_scores[b]))
             .then_with(|| a.cmp(&b))
     });
 
+    // Any design achieving `true_best` is a true winner; report the best (1-based) predicted rank
+    // among true winners under the conservative tie ordering.
     let true_winner_predicted_rank = pred_order
         .iter()
-        .position(|&idx| idx == true_winner)
+        .position(|&idx| true_scores[idx] == true_best)
         .map_or(n, |pos| pos + 1);
     let retained = &pred_order[..k];
-    let winner_contained = retained.contains(&true_winner);
+    let winner_contained = retained.iter().any(|&idx| true_scores[idx] == true_best);
 
     let best_retained_true = retained
         .iter()

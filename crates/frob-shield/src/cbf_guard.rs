@@ -147,15 +147,27 @@ pub fn morph_and_guard_policy(
                 );
             }
 
+            if target_action_basis.len() != cols
+                || target_action_basis.iter().any(|t| !t.value().is_finite())
+            {
+                return safe_stop(
+                    format!(
+                        "cbf-safe-stop-fallback: target_action_basis length {} != transport cols {cols} or non-finite",
+                        target_action_basis.len()
+                    ),
+                    iterations,
+                    marginal_error,
+                );
+            }
+
             // Compute blended scalar morph weight from column marginals of transport plan P.
             let mut blended_scalar = 0.0;
-            for j in 0..cols {
+            for (j, basis_torque) in target_action_basis.iter().enumerate() {
                 let mut col_mass = 0.0;
                 for i in 0..rows {
                     col_mass += plan[i * cols + j];
                 }
-                let basis = target_action_basis.get(j).map_or(0.0, |t| t.value());
-                blended_scalar += col_mass * basis;
+                blended_scalar += col_mass * basis_torque.value();
             }
 
             if !blended_scalar.is_finite() {

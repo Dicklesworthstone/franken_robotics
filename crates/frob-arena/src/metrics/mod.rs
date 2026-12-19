@@ -56,7 +56,9 @@ pub fn summarize_task_metrics(episodes: &[EpisodeOutcome]) -> TaskMetricsSummary
         if ep.censored {
             censored_count += 1;
         }
-        times.push(ep.time_to_verdict_s.max(0.0));
+        if ep.time_to_verdict_s.is_finite() {
+            times.push(ep.time_to_verdict_s.max(0.0));
+        }
     }
     times.sort_by(f64::total_cmp);
 
@@ -83,6 +85,9 @@ pub fn summarize_task_metrics(episodes: &[EpisodeOutcome]) -> TaskMetricsSummary
 pub fn empirical_quantile(sorted: &[f64], q: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
+    }
+    if !q.is_finite() {
+        return f64::NAN;
     }
     let clamped = q.clamp(0.0, 1.0);
     let idx = ((clamped * (sorted.len() as f64)).ceil() as usize)

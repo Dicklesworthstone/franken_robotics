@@ -203,4 +203,23 @@ fn dro_and_sos_cbf_fail_closed_on_nan_losses_bad_basis_and_clamp_infeasibility()
         synthesize_dsos_barrier(&diag, &dup_off),
         Err(SosError::NonSymmetric { .. })
     ));
+
+    // Exact Rockafellar-Uryasev empirical CVaR_0.5 on [0, 0, 100]: upper 1.5 samples -> (100 + 0.5*0)/1.5 = 66.6667
+    // (previously underestimated as 50.0 by averaging sorted[floor(n*alpha)..]).
+    let dro_half = WassersteinDroBudget {
+        wasserstein_eps: 0.0,
+        cvar_alpha: 0.5,
+        loss_budget: 60.0,
+        min_update_period_s: 1.0,
+    };
+    let cvar_half = dro_half.dro_cvar_upper_bound(&[0.0, 0.0, 100.0], 1.0);
+    assert!(
+        (cvar_half - (200.0 / 3.0)).abs() < 1e-12,
+        "exact CVaR_0.5 must be 200/3, got {cvar_half}"
+    );
+    assert!(!dro_half.within_budget(&[0.0, 0.0, 100.0], 1.0));
+
+    // Empty loss samples must fail closed (+inf), never certify within_budget with 0 observations.
+    assert!(dro_half.dro_cvar_upper_bound(&[], 1.0).is_infinite());
+    assert!(!dro_half.within_budget(&[], 1.0));
 }

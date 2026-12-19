@@ -135,3 +135,26 @@ fn kendall_tau_preserves_order_across_extreme_finite_scales_and_signed_zero() {
     // -0.0 and +0.0 remain an exact tie.
     assert_eq!(kendall_tau(&[-0.0, 0.0], &[1.0, 2.0]), Some(0.0));
 }
+
+#[test]
+fn winner_check_accepts_tied_true_winner_and_refuses_flat_predictor_ties() {
+    // Tied true #1 winners: retaining design 1 (true_score == 10.0) must be accepted.
+    let tied_true = [10.0, 10.0, 1.0];
+    let pred_pick_second = [9.0, 10.0, 1.0];
+    let v_tied = winner_check(&tied_true, &pred_pick_second, 1, 0.0, 0.0).expect("tied true");
+    assert!(v_tied.winner_contained);
+    assert_eq!(v_tied.true_winner_predicted_rank, 1);
+    assert!(v_tied.accepted);
+    assert!(v_tied.retained_regret.abs() < 1e-12);
+
+    // Uninformative flat predictor: true winner at index 0 must NOT pass by index-order luck.
+    let unique_true = [10.0, 1.0, 1.0];
+    let flat_pred = [5.0, 5.0, 5.0];
+    let v_flat = winner_check(&unique_true, &flat_pred, 1, 0.0, 0.0).expect("flat predictor");
+    assert!(!v_flat.winner_contained);
+    assert!(!v_flat.accepted);
+    assert_eq!(
+        v_flat.refusal_reason,
+        Some("winner-not-contained-in-retained-cut")
+    );
+}

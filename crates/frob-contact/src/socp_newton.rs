@@ -97,6 +97,39 @@ pub fn solve_lorentz_socp(
         }
     }
 
+    // Diagonal-congruence symmetry & Sylvester SPD validation (C = D^{-1/2} W D^{-1/2})
+    // prevents non-physical asymmetric or indefinite Delassus matrices from silently producing
+    // invalid impulses while remaining invariant to extreme scale and anisotropy.
+    let s = [
+        prob.delassus[0][0].sqrt(),
+        prob.delassus[1][1].sqrt(),
+        prob.delassus[2][2].sqrt(),
+    ];
+    if s.iter().any(|&v| !v.is_finite() || v <= 0.0) {
+        return Err(ContactSolverError::NonFiniteInput { field: "delassus" });
+    }
+    let c01 = (prob.delassus[0][1] / s[0]) / s[1];
+    let c10 = (prob.delassus[1][0] / s[1]) / s[0];
+    let c02 = (prob.delassus[0][2] / s[0]) / s[2];
+    let c20 = (prob.delassus[2][0] / s[2]) / s[0];
+    let c12 = (prob.delassus[1][2] / s[1]) / s[2];
+    let c21 = (prob.delassus[2][1] / s[2]) / s[1];
+    if !((c01 - c10).abs() <= 1e-9 && (c02 - c20).abs() <= 1e-9 && (c12 - c21).abs() <= 1e-9) {
+        return Err(ContactSolverError::NonFiniteInput {
+            field: "delassus_asymmetric",
+        });
+    }
+    let a = 0.5 * (c01 + c10);
+    let b = 0.5 * (c02 + c20);
+    let c = 0.5 * (c12 + c21);
+    let minor2 = 1.0 - a * a;
+    let det3 = 1.0 - a * a - b * b - c * c + 2.0 * a * b * c;
+    if !minor2.is_finite() || minor2 <= 0.0 || !det3.is_finite() || det3 <= 0.0 {
+        return Err(ContactSolverError::NonFiniteInput {
+            field: "delassus_not_spd",
+        });
+    }
+
     // Effective free normal velocity including Newton restitution bounce target e * min(v_n, 0)
     let v_target = [
         prob.v_free[0] + prob.restitution * prob.v_free[0].min(0.0),
@@ -119,32 +152,11 @@ pub fn solve_lorentz_socp(
         });
     }
 
-    // Scale-normalized Frobenius norm prevents overflow on huge compliance and underflow stalling
-    // on stiff Delassus matrices (previously clamped at 1e-12).
-    let w_max = prob
-        .delassus
-        .iter()
-        .flat_map(|row| row.iter())
-        .fold(0.0_f64, |acc, &v| acc.max(v.abs()));
-    let w_frob = if w_max > 0.0 {
-        let scaled_sq: f64 = prob
-            .delassus
-            .iter()
-            .flat_map(|row| row.iter())
-            .map(|&v| {
-                let s = v / w_max;
-                s * s
-            })
-            .sum();
-        w_max * scaled_sq.sqrt()
-    } else {
-        0.0
-    };
-    let r_n = 0.85 / prob.delassus[0][0].max(w_frob * 0.5);
-    let r_t = 0.85
-        / prob.delassus[1][1]
-            .max(prob.delassus[2][2])
-            .max(w_frob * 0.5);
+    // Diagonal-preconditioned Alart-Curnier step sizes: for ANY 3x3 SPD matrix W with diagonal D,
+    // D^{-1/2} W D^{-1/2} has trace 3 so all eigenvalues lie in (0, 3); hence R <= 0.5 D^{-1}
+    // guarantees 0 < R^{1/2} W R^{1/2} < 1.5 I (strict contraction without stalling on anisotropic W).
+    let r_n = 0.5 / prob.delassus[0][0];
+    let r_t = 0.5 / prob.delassus[1][1].max(prob.delassus[2][2]);
     let fn_init = (-v_target[0] / prob.delassus[0][0]).max(0.0);
     if !r_n.is_finite() || !r_t.is_finite() || r_n <= 0.0 || r_t <= 0.0 || !fn_init.is_finite() {
         return Err(ContactSolverError::NonFiniteInput {

@@ -183,9 +183,13 @@ def video_path(root, episode):
         f"file-{episode[f'videos/{VIDEO}/file_index']:03}.mp4"
 
 
+def data_path(root, episode):
+    return root / "data" / f"chunk-{episode['data/chunk_index']:03}" / f"file-{episode['data/file_index']:03}.parquet"
+
+
 def episode_columns(root, episode, cache):
     import pyarrow.parquet as pq
-    path = root / "data" / f"chunk-{episode['data/chunk_index']:03}" / f"file-{episode['data/file_index']:03}.parquet"
+    path = data_path(root, episode)
     if path not in cache:
         table = pq.read_table(path, columns=["episode_index", "frame_index", *COLUMNS.values()])
         cache.clear()
@@ -198,21 +202,30 @@ def episode_columns(root, episode, cache):
     return {name: data[name][rows] for name in COLUMNS}
 
 
+def file_sha256(path):
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def episode_windows(episode):
+    start = Fraction(episode[f"videos/{VIDEO}/from_timestamp"]).limit_denominator(FPS)
+    require(start * FPS == int(start * FPS), "episode video start is not on a frame")
+    for w in cut_windows(episode["length"]):
+        yield {"episode_index": episode["episode_index"], "anchor_s": w["anchor_s"], "frames": w["frames"],
+               "video_frames": [int(start * FPS) + f for f in w["frames"]]}
+
+
 def make_plan(root, repo, revision, video_files, sha_of_files=True):
     eps = [e for e in episodes(root) if e[f"videos/{VIDEO}/file_index"] < video_files]
     require(eps, "no episodes in the downloaded video files")
     cache, windows, audit = {}, [], []
     for e in eps:
         require(video_path(root, e).is_file(), f"missing {video_path(root, e)}")
-        start = Fraction(e[f"videos/{VIDEO}/from_timestamp"]).limit_denominator(FPS)
-        require(start * FPS == int(start * FPS), "episode video start is not on a frame")
         audit.append(dict(episode_index=e["episode_index"], **provenance(episode_columns(root, e, cache))))
-        for w in cut_windows(e["length"]):
-            windows.append(dict(episode_index=e["episode_index"], anchor_s=w["anchor_s"], frames=w["frames"],
-                                video_frames=[int(start * FPS) + f for f in w["frames"]]))
+        windows.extend(episode_windows(e))
     files = sorted({str(video_path(root, e).relative_to(root)) for e in eps}) + \
         sorted(str(p.relative_to(root)) for p in (root / "data").glob("chunk-*/file-*.parquet"))
-    digests = {f: hashlib.sha256((root / f).read_bytes()).hexdigest() for f in files} if sha_of_files else {}
+    digests = {f: file_sha256(root / f) for f in files} if sha_of_files else {}
     totals = {k: sum(a[k] for a in audit) for k in ("frames", "position_equals_target", "z_equals_commanded_height",
                                                    "quaternion_equals_imu")}
     return dict(
@@ -268,17 +281,54 @@ def read_rows(path):
     return rows
 
 
+def verify_episodes(plan, root, eps):
+    """Check the local episode offsets and the bytes actually used for labels and images."""
+    selected = [eps[i] for i in plan["dataset"]["episodes"]]
+    require([w for e in selected for w in episode_windows(e)] == plan["selection"]["windows"],
+            "episode frame selection differs from the plan")
+    paths = {path for e in selected for path in (data_path(root, e), video_path(root, e))}
+    for path in sorted(paths):
+        key = str(path.relative_to(root))
+        expected = plan["dataset"]["file_sha256"].get(key)
+        require(expected and file_sha256(path) == expected, f"dataset file differs from the plan: {key}")
+
+
+def scored_windows(plan, digest, rows, checkpoint):
+    """Use the same window identity for interrupted runs and for scoring."""
+    windows = plan["selection"]["windows"]
+    planned = {(w["episode_index"], w["anchor_s"]): w["video_frames"] for w in windows}
+    require(len(planned) == len(windows), "duplicate planned window")
+    require(set(plan["presentations"]) == set(PRESENTATIONS), "camera presentations differ from the plan")
+    done = set()
+    for r in rows:
+        require(r["record"] == "window" and r["plan_sha256"] == digest, "scores from another plan")
+        require(r["checkpoint_sha256"] == checkpoint, "scores from another checkpoint")
+        key = (r["episode_index"], r["anchor_s"])
+        require(key in planned, f"unplanned window {key}")
+        require(r["video_frames"] == planned[key], f"wrong video frames for {key}")
+        name = r["presentation"]
+        require(name in PRESENTATIONS, f"unknown presentation {name}")
+        identity = (*key, name)
+        require(identity not in done, f"duplicate score for {identity}")
+        risk = r["collision_risk"]
+        require(risk == r["translation"]["collision_risk"] and 0 <= risk <= 1, f"invalid risk for {identity}")
+        done.add(identity)
+    return done
+
+
 def run(plan, digest, root, model_dir, device, out, scratch):
+    checkpoint = file_sha256(model_dir / "model.safetensors")
+    done = scored_windows(plan, digest, read_rows(out) if out.exists() else [], checkpoint)
+    if len(done) == len(plan["selection"]["windows"]) * len(PRESENTATIONS):
+        return
+    eps = {e["episode_index"]: e for e in episodes(root)}
+    verify_episodes(plan, root, eps)
     from badas3 import BADAS3Config, BADAS3VideoProcessor
     from badas3.profile import SourceProfile
     from nexar_wm_client import WorkerClient
     processor = BADAS3VideoProcessor(config=BADAS3Config.from_pretrained(str(model_dir), local_files_only=True))
     profiles = {k: SourceProfile.from_camera(name=k, width=WIDTH, height=HEIGHT, **({} if v is None else {"hfov_deg": v}))
                 for k, v in PRESENTATIONS.items()}
-    with (model_dir / "model.safetensors").open("rb") as weights:
-        checkpoint = hashlib.file_digest(weights, "sha256").hexdigest()
-    eps = {e["episode_index"]: e for e in episodes(root)}
-    done = {(row["episode_index"], row["anchor_s"], row["presentation"]) for row in read_rows(out)} if out.exists() else set()
     cache = {}
     with tempfile.TemporaryDirectory(dir=scratch, prefix="g1-wbt-badas-") as private, out.open("a") as sink, \
             WorkerClient(model_dir=model_dir, scratch_dir=private, device=device, timeout_s=120) as client:
@@ -331,19 +381,33 @@ def quantiles(values):
 
 
 def report(plan, digest, rows, sim_rows):
-    require(rows and all(r["plan_sha256"] == digest for r in rows), "scores from another plan")
-    planned = {(w["episode_index"], w["anchor_s"]) for w in plan["selection"]["windows"]}
+    require(rows, "no G1 scores")
+    checkpoint = rows[0]["checkpoint_sha256"]
+    done = scored_windows(plan, digest, rows, checkpoint)
+    planned = len(plan["selection"]["windows"])
+    missing = {name: planned - sum(p == name for _, _, p in done) for name in PRESENTATIONS}
+    # A file passed twice otherwise reweights its clips in every risk quantile and AUC.
+    seen, sim_risk = set(), []
+    for r in sim_rows:
+        require(r["checkpoint_sha256"] == checkpoint, "simulated windows from another checkpoint")
+        key = r["record_sha256"]
+        require(key not in seen, f"duplicate simulated window {key}")
+        seen.add(key)
+        require(0 <= r["collision_risk"] <= 1, f"invalid simulated risk for {key}")
+        sim_risk.append(r["collision_risk"])
     out = dict(schema="frankenrobotics.kitchen.g1-wbt-badas-report.v1", reality="no-claim", status=plan["status"],
                plan_sha256=digest, dataset=plan["dataset"]["repo"], revision=plan["dataset"]["revision"],
-               provenance=plan["provenance"]["totals"] | dict(
-                   max_integrated_command_error_m=plan["provenance"]["max_integrated_command_error_m"]),
-               planned_windows=len(planned), presentations={})
-    sim_risk = [r["collision_risk"] for r in sim_rows if "collision_risk" in r]
+               checkpoint_sha256=checkpoint, episodes=plan["dataset"]["episodes"],
+               primary_presentation=plan["primary_presentation"], intrinsics=plan["presentations"],
+               coverage={"real_complete": not any(missing.values()), "missing_by_presentation": missing,
+                         "real_scores": len(done), "simulated_windows": len(sim_risk)},
+               provenance={**plan["provenance"]["totals"], "rule": plan["provenance"]["rule"],
+                           "max_integrated_command_error_m": plan["provenance"]["max_integrated_command_error_m"]},
+               planned_windows=planned, presentations={})
     for name in PRESENTATIONS:
         group = [r for r in rows if r["presentation"] == name]
         if not group:
             continue
-        require({(r["episode_index"], r["anchor_s"]) for r in group} <= planned, "an unplanned window was scored")
         strata = {}
         for r in group:
             strata.setdefault(r["motion_stratum"], []).append(r)
@@ -421,6 +485,9 @@ def main():
         rows = read_rows(args.scores)
         sim = eye.scored(args.sim_scores) if args.sim_scores else []
         result = report(plan, args.plan_sha256, rows, sim)
+        if not result["coverage"]["real_complete"]:
+            print("Incomplete video evaluation, missing scores " +
+                  json.dumps(result["coverage"]["missing_by_presentation"]), file=sys.stderr)
         args.report_out.write_text(json.dumps(result, indent=1, allow_nan=False) + "\n")
         print(json.dumps({name: dict(windows=v["windows"], heading_final=v["a_heading_vs_imu_yaw"]["final"],
                                      translation_final=v["b_translation_vs_command"]["final"], risk=v["c_risk"])

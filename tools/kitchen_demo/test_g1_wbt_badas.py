@@ -135,6 +135,48 @@ class DecodeTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
+    def test_resume_checks_the_selected_files_and_video_offset(self):
+        episode = {"episode_index": 4, "length": 330, "data/chunk_index": 0, "data/file_index": 2,
+                   f"videos/{g.VIDEO}/chunk_index": 0, f"videos/{g.VIDEO}/file_index": 1,
+                   f"videos/{g.VIDEO}/from_timestamp": 2.}
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            hashes = {}
+            for path in (g.data_path(root, episode), g.video_path(root, episode)):
+                path.parent.mkdir(parents=True)
+                data = path.name.encode()
+                path.write_bytes(data)
+                hashes[str(path.relative_to(root))] = hashlib.sha256(data).hexdigest()
+            windows = list(g.episode_windows(episode))
+            self.assertEqual(windows[0]["video_frames"], [60 + f for f in g.cut_windows(330)[0]["frames"]])
+            plan = {"dataset": {"episodes": [4], "file_sha256": hashes}, "selection": {"windows": windows}}
+            g.verify_episodes(plan, root, {4: episode})
+            shifted = {**episode, f"videos/{g.VIDEO}/from_timestamp": 3.}
+            with self.assertRaisesRegex(ValueError, "frame selection"):
+                g.verify_episodes(plan, root, {4: shifted})
+            for key in hashes:
+                with self.subTest(changed=key), self.assertRaisesRegex(ValueError, "dataset file"):
+                    wrong = {"episodes": [4], "file_sha256": {**hashes, key: "0" * 64}}
+                    g.verify_episodes({**plan, "dataset": wrong}, root, {4: episode})
+
+    def test_resume_only_skips_distinct_scores_for_the_same_frames_and_weights(self):
+        w = {"episode_index": 7, "anchor_s": 2., "video_frames": g.cut_windows(330)[0]["frames"]}
+        plan = {"selection": {"windows": [w]}, "presentations": g.PRESENTATIONS}
+        r = {**w, "record": "window", "plan_sha256": "pin", "checkpoint_sha256": "model", "presentation": "generic",
+             "collision_risk": .3, "translation": {"collision_risk": .3}}
+        self.assertEqual(g.scored_windows(plan, "pin", [r], "model"), {(7, 2., "generic")})
+        for patch, message in [
+            ({}, "duplicate score"),
+            ({"video_frames": w["video_frames"][::-1]}, "wrong video"),
+            ({"presentation": "other"}, "unknown presentation"),
+            ({"checkpoint_sha256": "other"}, "checkpoint"),
+            ({"plan_sha256": "other"}, "plan"),
+            ({"episode_index": 8}, "unplanned"),
+            ({"presentation": "pinhole-60deg", "collision_risk": .2}, "invalid risk"),
+        ]:
+            with self.subTest(change=patch), self.assertRaisesRegex(ValueError, message):
+                g.scored_windows(plan, "pin", [r, {**r, **patch}], "model")
+
     def test_auc_and_quantiles(self):
         self.assertEqual(g.auc([.2, .8], [.5]), .5)
         self.assertEqual(g.auc([.6, .6], [.6, .1]), .75)
@@ -149,9 +191,15 @@ class ReportTests(unittest.TestCase):
                 g.read_rows(path)
 
     def test_plan_hash_and_report_grouping(self):
-        plan = dict(schema=g.SCHEMA, status="external-data evaluation", dataset=dict(repo="r", revision="v"),
-                    provenance=dict(totals=dict(frames=10), max_integrated_command_error_m=.05),
-                    selection=dict(windows=[dict(episode_index=0, anchor_s=2.), dict(episode_index=0, anchor_s=10.5)]))
+        frames = {w["anchor_s"]: w["frames"] for w in g.cut_windows(530)}
+        windows = [{"episode_index": 0, "anchor_s": t, "video_frames": f} for t, f in frames.items()]
+        plan = {
+            "schema": g.SCHEMA, "status": "external-data evaluation",
+            "dataset": {"repo": "r", "revision": "v", "episodes": [0]},
+            "provenance": {"totals": {"frames": 530}, "max_integrated_command_error_m": .05,
+                           "rule": "translation follows the command"},
+            "primary_presentation": "generic", "presentations": g.PRESENTATIONS, "selection": {"windows": windows},
+        }
         with tempfile.TemporaryDirectory() as scratch:
             path = Path(scratch) / "plan.json"
             path.write_text(json.dumps(plan))
@@ -168,12 +216,29 @@ class ReportTests(unittest.TestCase):
             heading = dict(selected_mean_displacement_error_m=heading_badas, selected_final_displacement_error_m=heading_badas,
                            constant_body_twist_mean_displacement_error_m=heading_twist,
                            constant_body_twist_final_displacement_error_m=heading_twist)
-            return dict(plan_sha256="d", presentation=presentation, episode_index=0, anchor_s=anchor,
-                        motion_stratum="turning", translation=score, heading=heading, torso_heading=heading,
-                        collision_risk=risk, measured_final_turn_rad=-.25, predicted_final_heading_rad=.01)
+            return {
+                "record": "window", "plan_sha256": "d", "checkpoint_sha256": "m", "video_frames": frames.get(anchor),
+                "presentation": presentation, "episode_index": 0, "anchor_s": anchor, "motion_stratum": "turning",
+                "translation": score, "heading": heading, "torso_heading": heading, "collision_risk": risk,
+                "measured_final_turn_rad": -.25, "predicted_final_heading_rad": .01,
+            }
 
         rows = [row(2., "generic", .1, .3, .2), row(10.5, "generic", .7, .1, .2), row(2., "pinhole-60deg", .4, .5, .2)]
-        out = g.report(plan, "d", rows, [dict(collision_risk=.5), dict(collision_risk=.2)])
+        sim = [{"record_sha256": str(i), "checkpoint_sha256": "m", "collision_risk": p} for i, p in enumerate((.5, .2))]
+        out = g.report(plan, "d", rows, sim)
+        self.assertFalse(out["coverage"]["real_complete"])
+        self.assertEqual(out["coverage"]["missing_by_presentation"],
+                         {"generic": 0, "pinhole-60deg": 1, "pinhole-70deg": 2})
+        self.assertEqual(out["intrinsics"], plan["presentations"])
+        self.assertEqual(out["provenance"]["rule"], plan["provenance"]["rule"])
+        full = [dict(r, presentation=p) for p in g.PRESENTATIONS for r in rows[:2]]
+        self.assertTrue(g.report(plan, "d", full, sim)["coverage"]["real_complete"])
+        with self.assertRaisesRegex(ValueError, "duplicate score"):
+            g.report(plan, "d", full[:-1] + [full[0]], sim)
+        with self.assertRaisesRegex(ValueError, "duplicate simulated"):
+            g.report(plan, "d", rows, sim + sim)
+        with self.assertRaisesRegex(ValueError, "checkpoint"):
+            g.report(plan, "d", rows, [dict(sim[0], checkpoint_sha256="x")])
         generic = out["presentations"]["generic"]
         self.assertEqual((generic["windows"], generic["strata"]), (2, {"turning": 2}))
         self.assertEqual((generic["a_heading_vs_imu_yaw"]["final"]["wins"], generic["a_heading_vs_imu_yaw"]["final"]["losses"]),

@@ -27,8 +27,9 @@ use frob_conformance::controls::{
 };
 use frob_conformance::gates_v0::GateRegistry;
 use frob_conformance::known_answers::{
-    CoveragePlanTime, Eligibility, ValidationOptions, compute_obligations_report_with_controls,
-    is_no_stated_control, load_and_validate, load_derivation_file, load_plan_time_seed,
+    CoveragePlanTime, Eligibility, ValidationOptions, check_changes_are_dated,
+    compute_obligations_report_with_controls, is_no_stated_control, load_and_validate,
+    load_derivation_file, load_plan_time_seed,
 };
 use frob_conformance::thesis::calc::{
     CODE_CLAIM_EXCEEDS_CEILING, CODE_DOMAIN, check_speed_claim, compute_per_decision, q_int,
@@ -530,7 +531,9 @@ fn tolerances_set_for_001_003_004_006() {
     let ratio_defect: f64 = 1.582459;
     assert_ne!(ratio_defect.to_bits(), 1.0_f64.to_bits());
 
-    // --- KA-006: relative 1e-12 vs central finite difference (h = 1e-6), non-zero ---
+    // --- KA-006: relative 1e-12 vs central finite difference (h = 1e-2), non-zero ---
+    // L_V(b) is quadratic in b so central difference has zero truncation error at any step,
+    // and h = 1e-2 avoids f64 cancellation roundoff (rel_err ~ 6.9e-16 << 1e-12).
     let ka006 = ka.get("KA-006").expect("KA-006 present");
     assert_eq!(
         ka006.tolerance,
@@ -555,7 +558,7 @@ fn tolerances_set_for_001_003_004_006() {
         .map(|&(sx, target)| (w * sx + b) - target)
         .sum::<f64>()
         / (samples.len() as f64);
-    let h = 1.0e-6_f64;
+    let h = 1.0e-2_f64;
     let g_fd = (loss(b + h) - loss(b - h)) / (2.0 * h);
     assert!(g_analytic.abs() > 0.0 && g_fd.abs() > 0.0);
     let rel_err = (g_analytic - g_fd).abs() / g_fd.abs();
@@ -613,6 +616,8 @@ fn no_obligation_rows_left_in_001_to_016() {
     // Coverage burn-down reconciles and reports zero tolerance/control obligations in KA-001..KA-016.
     let exp = CoveragePlanTime::load(&root).expect("load coverage_plan_time.toml");
     let pt_ka = load_plan_time_seed(&root).expect("load plan_time_835.toml");
+    let audit = check_changes_are_dated(&exp, pt_ka.all(), ka.all())
+        .expect("compute dated tolerance closures audit");
     let (controls, _) = Controls::load(&root).expect("load controls.toml");
     let gates = GateRegistry::load(&root).expect("load registries/gates.toml");
     let oblig = compute_obligations_report_with_controls(
@@ -621,7 +626,7 @@ fn no_obligation_rows_left_in_001_to_016() {
         &exp,
         pt_ka.all(),
         ka.all(),
-        0,
+        audit.tolerance_closures.len(),
         &controls,
         &gates,
     )

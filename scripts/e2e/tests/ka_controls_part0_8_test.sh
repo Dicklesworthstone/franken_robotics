@@ -93,7 +93,7 @@ else
   fail "_discover_product_binary_packages returned '${_pkgs}'"
 fi
 
-# 7. Four tolerance metric helper produces 4 valid rows with errors inside bounds.
+# 7. Four tolerance metric helper produces 4 valid rows with errors strictly inside bounds.
 _tol_tsv="${SCRATCH}/tol.tsv"
 _emit_four_tolerance_metrics_tsv > "${_tol_tsv}"
 _tol_rows="$(cut -f1 "${_tol_tsv}" | tr '\n' ',' | sed 's/,$//')"
@@ -101,6 +101,21 @@ if [ "${_tol_rows}" = "KA-001,KA-003,KA-004,KA-006" ]; then
   pass "_emit_four_tolerance_metrics_tsv emits KA-001, KA-003, KA-004, KA-006"
 else
   fail "_emit_four_tolerance_metrics_tsv returned '${_tol_rows}'"
+fi
+if python3 -B - "${_tol_tsv}" <<'PY'
+import sys
+rows = [line.rstrip("\n").split("\t") for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
+assert len(rows) == 4, f"expected 4 rows, got {len(rows)}"
+for row_id, tag, obs, unit, lim, oracle in rows:
+    assert float(obs) <= float(lim), f"{row_id} ({oracle}): obs={obs} > limit={lim}"
+ka6 = [r for r in rows if r[0] == "KA-006"][0]
+assert ka6[5] == "central-diff-h1e-2", f"expected central-diff-h1e-2, got {ka6[5]}"
+assert float(ka6[2]) < 1e-14, f"KA-006 h=1e-2 rel_err should be ~6.9e-16, got {ka6[2]}"
+PY
+then
+  pass "all 4 tolerance metrics satisfy obs_err <= limit numerically (KA-006 h=1e-2 < 1e-14 << 1e-12)"
+else
+  fail "numeric tolerance check failed on _emit_four_tolerance_metrics_tsv"
 fi
 
 # 8. Plant feature mapping covers nc-0665..nc-0671 and rejects unknown features.
@@ -120,6 +135,103 @@ if [ "${_map_ok}" -eq 1 ]; then
   pass "_plant_feature_to_ka maps nc-0665..nc-0671 accurately and rejects unknown features"
 else
   fail "_plant_feature_to_ka mapping check failed"
+fi
+
+# 9. Full behavioral replay + real frob-e2e lint (proving GATE-GAUNT-01 & GATE-GAUNT-02 both
+# record 7 caught negative-control assertions and pass frob-e2e lint with 0 findings).
+FROB_E2E_BIN=""
+for _cand in \
+  "${FROB_E2E_TOOL:-}" \
+  "${E2E_BIN:-}" \
+  "/Volumes/SANDISK_SSD/build/rch-target/frob-e2e/debug/frob-e2e" \
+  "${REPO_ROOT}/target/debug/frob-e2e"; do
+  if [ -n "${_cand}" ] && [ -x "${_cand}" ]; then
+    FROB_E2E_BIN="${_cand}"
+    break
+  fi
+done
+
+STUB_BIN="${SCRATCH}/stub-bin"
+mkdir -p "${STUB_BIN}"
+cat > "${STUB_BIN}/cargo" <<'STUBEOF'
+#!/usr/bin/env bash
+set -euo pipefail
+args="$*"
+if [[ "${args}" == *"--test g1_known_answers"* ]]; then
+  ka_id="${@: -1}"
+  if [ -n "${FROB_GAUNTLET_RECEIPTS_DIR:-}" ]; then
+    mkdir -p "${FROB_GAUNTLET_RECEIPTS_DIR}"
+    printf '{"schema":"frob.gauntlet.receipt/1","tier":"G1","filter":"%s","passed":1,"failed":0}\n' "${ka_id}" \
+      > "${FROB_GAUNTLET_RECEIPTS_DIR}/receipt-${ka_id}-$$.json"
+  fi
+  printf 'entry ka:%s@host [host]: pass\ntest result: ok. 1 passed; 0 failed\n' "${ka_id}"
+  exit 0
+fi
+if [[ "${args}" == *"--test ka_controls_part0_8"* ]]; then
+  printf 'test result: ok. 1 passed; 0 failed\n'
+  exit 0
+fi
+if [[ "${args}" == *"tree"* ]]; then
+  printf 'frob-cli v0.1.0\n├── frob-verbs v0.1.0\n└── frob-core v0.1.0\n'
+  exit 0
+fi
+printf 'unexpected stub cargo args: %s\n' "${args}" >&2
+exit 2
+STUBEOF
+chmod +x "${STUB_BIN}/cargo"
+
+if [ -n "${FROB_E2E_BIN}" ]; then
+  _rep_rc=0
+  PATH="${STUB_BIN}:${PATH}" \
+    FROB_E2E_TOOL="${FROB_E2E_BIN}" \
+    E2E_LOGS_ROOT="${SCRATCH}/replay-logs" \
+    E2E_SCRATCH_ROOT="${SCRATCH}/replay-scratch" \
+    FROB_GAUNTLET_RECEIPTS_DIR="${SCRATCH}/replay-receipts" \
+    /bin/bash "${TARGET}" > "${SCRATCH}/replay.out" 2> "${SCRATCH}/replay.err" || _rep_rc=$?
+  if [ "${_rep_rc}" -eq 0 ]; then
+    pass "full behavioral replay of ka_controls_part0_8.sh exits 0"
+  else
+    fail "full behavioral replay exited ${_rep_rc}: $(tail -n 10 "${SCRATCH}/replay.err")"
+  fi
+
+  _rep_ndjson="$(find "${SCRATCH}/replay-logs" -maxdepth 3 -name '*.ndjson' | head -n 1)"
+  if [ -n "${_rep_ndjson}" ] && [ -f "${_rep_ndjson}" ]; then
+    _lint_rc=0
+    "${FROB_E2E_BIN}" lint "${_rep_ndjson}" > "${SCRATCH}/replay_lint.out" 2>&1 || _lint_rc=$?
+    if [ "${_lint_rc}" -eq 0 ]; then
+      pass "real frob-e2e lint passes with 0 findings on ka_controls_part0_8 replay"
+    else
+      fail "frob-e2e lint failed (rc=${_lint_rc}): $(cat "${SCRATCH}/replay_lint.out")"
+    fi
+
+    if python3 -B - "${_rep_ndjson}" <<'PY'
+import json, sys
+events = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
+summaries = [e for e in events if e.get("event") == "summary"]
+assert len(summaries) == 1, f"expected 1 summary event, got {len(summaries)}"
+s = summaries[0]
+assert s.get("asserts_failed", 1) == 0, f"unexpected failed asserts: {s}"
+assert s.get("gates_claimable") is True, f"gates_claimable must be True: {s}"
+assert s.get("controls_caught", 0) >= 14, f"expected >=14 caught controls (7 per gate), got {s}"
+ncs = [
+    e for e in events
+    if e.get("event") == "assert"
+    and e.get("kind") == "negative-control"
+    and e.get("status") == "pass"
+    and e.get("caught") is True
+]
+for gid in ("GATE-GAUNT-01", "GATE-GAUNT-02"):
+    per_gate = [e for e in ncs if e.get("gate") == gid]
+    assert len(per_gate) == 7, f"{gid}: expected 7 caught negative-control asserts, got {len(per_gate)}"
+PY
+    then
+      pass "summary records gates_claimable=true and 7 caught negative-controls on each of GATE-GAUNT-01 and GATE-GAUNT-02"
+    else
+      fail "summary gate control counts failed verification"
+    fi
+  else
+    fail "missing replay NDJSON log"
+  fi
 fi
 
 printf 'Summary: %d passed, %d failed\n' "${PASS}" "${FAIL}"

@@ -21,8 +21,10 @@ carrier = "BD-034"
 - **Classification:** `FACT` — three reported sibling defects, not yet reproduced in this repository;
   each row remains `obligation: rerun` until `BD-034` runs against the pinned sibling and records a receipt.
 - **Tolerances (`2026-12-19`, `N00-33`):** `KA-004` is `exact` (`1.0` bitwise in the tensor's precision);
-  `KA-006` is `rel = "1e-12"` in double precision against a central finite difference with step `10⁻⁶`,
-  and strictly non-zero.
+  `KA-006` is `rel = "1e-12"` in double precision against a central finite difference with step `10⁻²`
+  (the squared-error loss is quadratic in the shared bias, so central difference has zero truncation
+  error at any step and `h = 10⁻²` avoids `f64` cancellation roundoff, achieving `~6.9 × 10⁻¹⁶`), and
+  strictly non-zero.
 
 ## Defect report and pinned sibling commit
 

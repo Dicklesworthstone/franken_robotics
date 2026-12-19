@@ -143,15 +143,16 @@ ratio_2 = math.exp(lp - lp)
 err_004 = abs(ratio_2 - 1.0)
 print(f"KA-004\texact-bitwise\t{err_004:.1f}\tratio\t0.0\tfrozen-policy-log-prob")
 
-# KA-006: critic shared-bias gradient rel error vs central finite difference h=1e-6 (rel 1e-12)
+# KA-006: critic shared-bias gradient rel error vs central finite difference h=1e-2 (rel 1e-12;
+# quadratic objective has zero truncation error, so h=1e-2 avoids f64 cancellation roundoff)
 samples = [(-1.0, 0.4), (0.5, 1.1), (1.5, 0.9), (2.0, -0.3)]
-ww, bb, hh = 0.7, -0.2, 1.0e-6
+ww, bb, hh = 0.7, -0.2, 1.0e-2
 def loss(bias):
     return sum(0.5 * ((ww * sx + bias) - tgt) ** 2 for sx, tgt in samples) / len(samples)
 g_ana = sum((ww * sx + bb) - tgt for sx, tgt in samples) / len(samples)
 g_fd = (loss(bb + hh) - loss(bb - hh)) / (2.0 * hh)
 err_006 = abs(g_ana - g_fd) / abs(g_fd)
-print(f"KA-006\trel-1e-12\t{err_006:.3e}\trel\t1e-12\tcentral-diff-h1e-6")
+print(f"KA-006\trel-1e-12\t{err_006:.3e}\trel\t1e-12\tcentral-diff-h1e-2")
 PY
 }
 
@@ -269,17 +270,40 @@ _run_thesis_control() {
         "CARGO_TERM_COLOR=never" \
     cargo test --manifest-path "${MANIFEST}" --offline -j 1 \
       -p frob-conformance --test ka_controls_part0_8 -- "${test_fn}" --exact --nocapture
-  local _status="missed"
   if [ "${E2E_LAST_EXIT}" = "0" ]; then
-    _status="caught"
     _caught_count=$((_caught_count + 1))
+    _e2e_emit_assert \
+      "control_${ka}_${nc}_${feat}_truth_${truth}_mutant_${mutant_val}_clean_${clean_val}_caught" \
+      negative-control pass --caught true \
+      --nc "${nc}" --gate "GATE-GAUNT-01" \
+      --observed "caught:${nc}:${feat}:mutant=${mutant_val}:clean=${clean_val}" \
+      --expected "caught:${nc}:${feat}:truth=${truth}"
+    _e2e_emit_assert \
+      "control_${ka}_${nc}_gate_gaunt_02_caught" \
+      negative-control pass --caught true \
+      --nc "${nc}" --gate "GATE-GAUNT-02" \
+      --observed "caught:${nc}:${feat}:mutant=${mutant_val}:clean=${clean_val}" \
+      --expected "caught:${nc}:${feat}:truth=${truth}"
+  else
+    _e2e_emit_assert \
+      "control_${ka}_${nc}_${feat}_truth_${truth}_mutant_${mutant_val}_clean_${clean_val}_caught" \
+      negative-control fail --caught false \
+      --nc "${nc}" --gate "GATE-GAUNT-01" \
+      --observed "missed:${nc}:${feat}:exit=${E2E_LAST_EXIT}" \
+      --expected "caught:${nc}:${feat}:truth=${truth}" \
+      --diff-path "${nc}" \
+      --diff-observed "missed:${nc}:${feat}:exit=${E2E_LAST_EXIT}" \
+      --diff-expected "caught:${nc}:${feat}"
+    _e2e_emit_assert \
+      "control_${ka}_${nc}_gate_gaunt_02_caught" \
+      negative-control fail --caught false \
+      --nc "${nc}" --gate "GATE-GAUNT-02" \
+      --observed "missed:${nc}:${feat}:exit=${E2E_LAST_EXIT}" \
+      --expected "caught:${nc}:${feat}:truth=${truth}" \
+      --diff-path "${nc}" \
+      --diff-observed "missed:${nc}:${feat}:exit=${E2E_LAST_EXIT}" \
+      --diff-expected "caught:${nc}:${feat}"
   fi
-  e2e_assert_eq \
-    "control_${ka}_${nc}_${feat}_truth_${truth}_mutant_${mutant_val}_clean_${clean_val}_caught" \
-    "${_status}" "caught" --gate "GATE-GAUNT-01"
-  e2e_assert_eq \
-    "control_${ka}_${nc}_gate_gaunt_02_caught" \
-    "${_status}" "caught" --gate "GATE-GAUNT-02"
 }
 
 _run_thesis_control "KA-009" "NC-0665" "nc-0665" "control_ka009_dropped_censoring_is_caught" "25_div_3" "10.00" "125_div_26"

@@ -168,8 +168,8 @@ fn ka_004(_ctx: &mut Ctx) -> Outcome {
 
 fn ka_006(_ctx: &mut Ctx) -> Outcome {
     // Squared-error critic objective L_V(b) = 0.5 * mean((w*x + b - target)^2).
-    // Analytic gradient dL_V/db vs central finite difference at h = 1e-6 must match within
-    // relative 1e-12 in f64 and be strictly non-zero.
+    // Because L_V is quadratic in b, central finite difference has zero truncation error at any h,
+    // and h = 1e-2 avoids f64 cancellation roundoff (rel_err ~ 6.9e-16 << 1e-12).
     let samples: &[(f64, f64)] = &[(-1.0, 0.4), (0.5, 1.1), (1.5, 0.9), (2.0, -0.3)];
     let w = 0.7_f64;
     let b = -0.2_f64;
@@ -189,7 +189,7 @@ fn ka_006(_ctx: &mut Ctx) -> Outcome {
         .map(|&(x, target)| (w * x + b) - target)
         .sum::<f64>()
         / (samples.len() as f64);
-    let h = 1.0e-6_f64;
+    let h = 1.0e-2_f64;
     let fd = (loss(b + h) - loss(b - h)) / (2.0 * h);
     if analytic == 0.0 || fd == 0.0 {
         return Outcome::fail(format!(

@@ -23,8 +23,14 @@ fn so2_group_axioms_and_half_angle_tangent_chart() {
     assert_eq!(e.compose(g1).expect("e*g").turns(), 0);
 
     // Associativity
-    let lhs = g1.compose(g2).expect("g1*g2").compose(g3).expect("(g1*g2)*g3");
-    let rhs = g1.compose(g2.compose(g3).expect("g2*g3")).expect("g1*(g2*g3)");
+    let lhs = g1
+        .compose(g2)
+        .expect("g1*g2")
+        .compose(g3)
+        .expect("(g1*g2)*g3");
+    let rhs = g1
+        .compose(g2.compose(g3).expect("g2*g3"))
+        .expect("g1*(g2*g3)");
     assert!((lhs.cos() - rhs.cos()).abs() <= 1e-12);
     assert!((lhs.sin() - rhs.sin()).abs() <= 1e-12);
     assert_eq!(lhs.turns(), rhs.turns());
@@ -81,7 +87,13 @@ fn so2_multi_turn_wrap_around_and_branch_cut_refusal() {
     assert_eq!(err.refusal_code(), Some("FROB-REF-213"));
     assert!(pi_rot.to_half_angle_tangent().is_err());
     // Covering half-turn chart succeeds cleanly at pi with local angle 0!
-    assert!(pi_rot.half_turn_chart_angle().expect("half-turn chart").abs() <= 1e-12);
+    assert!(
+        pi_rot
+            .half_turn_chart_angle()
+            .expect("half-turn chart")
+            .abs()
+            <= 1e-12
+    );
 
     // Off-circle negative control: never silently renormalizes!
     let bad = So2::try_from_unit_complex(2.0, 0.0, 0);
@@ -98,5 +110,8 @@ fn so2_multi_turn_wrap_around_and_branch_cut_refusal() {
 
     // Near -pi branch cut also refuses cleanly
     let near_neg_pi = So2::from_angle(-PI + 1e-9).expect("near -pi");
-    assert_eq!(near_neg_pi.log().expect_err("near -pi").refusal_code(), Some("FROB-REF-213"));
+    assert_eq!(
+        near_neg_pi.log().expect_err("near -pi").refusal_code(),
+        Some("FROB-REF-213")
+    );
 }

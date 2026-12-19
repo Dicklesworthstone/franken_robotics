@@ -1,68 +1,36 @@
-//! Minimal C-02 typed witness until BD-047 supplies the public frame API.
+//! C-02 compiler witness against the production BD-047 frame API.
 //! Compile the good expressions and each ill-typed expression separately.
 #![forbid(unsafe_code)]
-use frob_lie::{Se3, Se3Ops, Twist, Wrench};
-use std::marker::PhantomData;
+use frob_lie::{
+    Frame, Se3, Transform, Twist, TwistIn as Motion, Wrench, WrenchIn as Load, WrenchPushforward,
+};
 
 pub enum BaseFrame {}
 pub enum LinkFrame {}
 pub enum ToolFrame {}
+impl Frame for BaseFrame {}
+impl Frame for LinkFrame {}
+impl Frame for ToolFrame {}
 pub struct Reflection(pub [[f64; 3]; 3]);
-#[repr(transparent)]
-pub struct Transform<A, B>(Se3, PhantomData<fn(B) -> A>);
-#[repr(transparent)]
-pub struct Motion<F>(Twist, PhantomData<F>);
-#[repr(transparent)]
-pub struct Load<F>(Wrench, PhantomData<F>);
-#[repr(transparent)]
-pub struct TwistMap<A, B>(Transform<A, B>);
-#[repr(transparent)]
-pub struct WrenchPushforward<A, B>(Transform<A, B>);
-#[repr(transparent)]
-pub struct WrenchPullback<A, B>(Transform<A, B>);
-
-impl<A, B> Transform<A, B> {
-    fn new(g: Se3) -> Self {
-        Self(g, PhantomData)
-    }
-    fn compose<C>(self, rhs: Transform<B, C>) -> Transform<A, C> {
-        Transform::new(self.0.compose(rhs.0).unwrap())
-    }
-}
-impl<F> Motion<F> {
-    fn plus(self, y: Self) -> Self {
-        Self(self.0.plus(y.0), PhantomData)
-    }
-}
-impl<A, B> TwistMap<A, B> {
-    pub fn apply(&self, x: Motion<B>) -> Motion<A> {
-        Motion(self.0.0.adjoint_twist(x.0), PhantomData)
-    }
-}
-impl<A, B> WrenchPullback<A, B> {
-    pub fn apply(&self, w: Load<A>) -> Load<B> {
-        Load(self.0.0.pullback_wrench(w.0).unwrap(), PhantomData)
-    }
-}
 #[inline(always)]
-fn push<A, B>(m: &WrenchPushforward<A, B>, w: Load<B>) -> Load<A> {
-    Load(m.0.0.coadjoint_wrench(w.0), PhantomData)
+fn push<A: Frame, B: Frame>(m: &WrenchPushforward<A, B>, w: Load<B>) -> Load<A> {
+    m.apply(w)
 }
 
 // Keep the batch ABI untyped. The witness inside the loop must disappear.
 #[inline(never)]
 pub fn batch(g: Se3, loads: &mut [Wrench]) {
-    let m = WrenchPushforward(Transform::<BaseFrame, ToolFrame>::new(g));
+    let m = Transform::<BaseFrame, ToolFrame>::new(g).wrench_pushforward();
     for w in loads {
-        *w = push(&m, Load(*w, PhantomData)).0;
+        *w = push(&m, Load::new(*w)).raw();
     }
 }
 
 pub fn matching(g: Se3, h: Se3, x: Twist, y: Twist) -> Twist {
     let a = Transform::<BaseFrame, LinkFrame>::new(g);
     let b = Transform::<LinkFrame, ToolFrame>::new(h);
-    let moved = TwistMap(a.compose(b)).apply(Motion(x, PhantomData));
-    moved.plus(Motion(y, PhantomData)).0
+    let moved = a.compose(b).unwrap().twist_map().apply(Motion::new(x));
+    (moved + Motion::new(y)).raw()
 }
 
 // The integration test builds the valid witness itself. The extra cases
@@ -72,18 +40,18 @@ mod mismatches {
     use super::*;
     #[cfg(bad_compose)]
     pub fn bad(g: Transform<BaseFrame, LinkFrame>, h: Transform<ToolFrame, LinkFrame>) {
-        g.compose(h);
+        let _ = g.compose(h);
     }
     #[cfg(bad_add)]
     pub fn bad(x: Motion<LinkFrame>, y: Motion<ToolFrame>) {
-        x.plus(y);
+        let _ = x + y;
     }
     #[cfg(bad_motion)]
-    pub fn bad(m: &TwistMap<BaseFrame, LinkFrame>, w: Load<LinkFrame>) {
+    pub fn bad(m: &frob_lie::TwistMap<BaseFrame, LinkFrame>, w: Load<LinkFrame>) {
         push(m, w);
     }
     #[cfg(bad_pull)]
-    pub fn bad(m: &WrenchPullback<BaseFrame, LinkFrame>, w: Load<LinkFrame>) {
+    pub fn bad(m: &frob_lie::WrenchPullback<BaseFrame, LinkFrame>, w: Load<LinkFrame>) {
         push(m, w);
     }
     #[cfg(bad_reflection)]

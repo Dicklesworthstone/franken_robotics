@@ -17,6 +17,8 @@ compile_error!(
 );
 
 pub mod charts;
+pub mod frames;
+pub mod isometry;
 pub mod reference;
 pub mod se3;
 pub mod so2;
@@ -36,6 +38,12 @@ pub const MOTOR_EVEN_BLADES: [usize; 8] = [0, 3, 5, 6, 9, 10, 12, 15];
 pub const UNIT_TOLERANCE: f64 = 4.0e-12;
 
 pub use charts::{ChartCut, RotationChart};
+pub use frames::{
+    AdjointMap, ForceIn, Frame, FrameError, FrameMismatch, FrameTag, JointForces, PointIn,
+    PointJacobian, ScrewJacobian, Tagged, TaggedTransform, Transform, TwistIn, TwistMap,
+    VelocityIn, WrenchIn, WrenchPullback, WrenchPushforward, pair,
+};
+pub use isometry::{AxisConvention, Isometry, IsometryError, JointSign, MirroredJoint, Parity};
 pub use se3::{Se3Ops, twist, wrench};
 pub use so2::{So2, So2Tangent};
 pub use so3::So3Ops;

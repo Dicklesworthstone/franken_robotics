@@ -25,6 +25,13 @@ fs-rand = { path = "../../../frankensim/crates/fs-rand", default-features = fals
 default = []
 # Conformance-only mutation guard (N38b-04): refused under release builds via compile_error!.
 conformance = []
+# Frame-map controls in the planar arm and moment-arm consumers (BD-047).
+gauntlet-mutations = ["conformance"]
+cx-099 = ["gauntlet-mutations"]
+cx-117 = ["gauntlet-mutations"]
+# N13-18 M4 and the independent wrong choice of joint coordinate.
+cx-100 = ["gauntlet-mutations"]
+cx-124 = ["gauntlet-mutations"]
 # Negative-control defect (i) / N13-18 M5: angular and linear twist parts exchanged.
 twist-swap = ["conformance"]
 # Negative-control defect (ii) / plant BD-010:ad-inverse: Ad_g replaced by Ad_{g^-1}.

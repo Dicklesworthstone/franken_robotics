@@ -12,6 +12,12 @@ The exponential slice adds `dexp` and `dexp_inv` to the same `LieGroup` interfac
 
 The bounded stepping slice adds `LieGroup::cay_step` and the generic `cay_step` function: they advance a pose by a body-frame Cayley increment when the exact angular predicate admits it, or return an admitting subdivision proposal.
 
+`frames` (BD-047) tracks source and destination frames in the type of a rigid pose. Its motion map pushes twists forward. Its two load maps carry wrenches in opposite directions. A screw column moved to a point includes the angular contribution to point velocity. The two Jacobian transposes therefore take different inputs, a wrench at the frame origin and a force at the tool point. The runtime `FrameTag` checks serve model assembly. Matching static markers have no runtime representation.
+
+Composition, inverse, point action and wrench pullback propagate the host motor's numerical errors. Jacobian applications reject a non-finite input, an unrepresentable result or a mismatched joint count. The two use-site mutations `cx-099` and `cx-117` require the debug-only gauntlet features.
+
+The `Isometry` design action (N13-02) retains the declared determinant separately from the orthogonal matrix. Free linear vectors use the orthogonal part, while angular quantities include the determinant. Twists and loads include the offset of the origin. A proper action converts to a frame change by an explicit checked operation. Signed-axis mappings use checked integer arithmetic so a sensor or motor permutation never rounds a large counter through floating point. The independent `cx-100` and `cx-124` controls exercise angular parity and joint-coordinate bookkeeping.
+
 ## Inputs
 
 - Host `f64` group and algebra values represented directly by `fs-ga` types: `So3`, `Se3`, `So3Tangent`, `Twist`, `Wrench`, `Quat`, `Vec3`, `Motor`, `Mat3`, and `Mat6`.

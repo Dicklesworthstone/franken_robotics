@@ -148,10 +148,16 @@ pub fn paired_bootstrap(
             return None;
         }
         let d = a - b;
+        if !d.is_finite() {
+            return None;
+        }
         diffs.push(d);
         sum += d;
     }
     let sample_mean_diff = sum / (n as f64);
+    if !sample_mean_diff.is_finite() {
+        return None;
+    }
 
     let mut rng = SplitMix64(seed);
     let mut means = Vec::with_capacity(resamples);
@@ -164,7 +170,11 @@ pub fn paired_bootstrap(
                 acc += d;
             }
         }
-        means.push(acc / (n as f64));
+        let mean = acc / (n as f64);
+        if !mean.is_finite() {
+            return None;
+        }
+        means.push(mean);
     }
     means.sort_by(f64::total_cmp);
 

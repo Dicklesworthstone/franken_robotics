@@ -47,11 +47,31 @@ fn tiers_a_through_e_and_receipt_gated_promotion() {
     ));
     assert_eq!(node.tier, AssuranceTier::TierCScheduleDst);
 
-    // Valid 64-hex frob-verify receipt unlocks Tier D and Tier E
-    let receipt = "f".repeat(64);
-    node.promote_tier(AssuranceTier::TierDOfflineVerifyFarkasSos, Some(receipt))
-        .expect("Tier D with valid receipt");
+    // Valid 64-hex frob-verify receipt unlocks Tier D
+    let receipt_d = "f".repeat(64);
+    node.promote_tier(
+        AssuranceTier::TierDOfflineVerifyFarkasSos,
+        Some(receipt_d.clone()),
+    )
+    .expect("Tier D with valid receipt");
     assert_eq!(node.tier, AssuranceTier::TierDOfflineVerifyFarkasSos);
+
+    // Negative control: Tier D -> Tier E MUST NOT silently reuse Tier D receipt (None or same hash)
+    assert!(matches!(
+        node.promote_tier(AssuranceTier::TierELeanZeroSorry, None),
+        Err(ArtifactGraphError::UnverifiedTierPromotion { .. })
+    ));
+    assert!(matches!(
+        node.promote_tier(AssuranceTier::TierELeanZeroSorry, Some(receipt_d)),
+        Err(ArtifactGraphError::UnverifiedTierPromotion { .. })
+    ));
+    assert_eq!(node.tier, AssuranceTier::TierDOfflineVerifyFarkasSos);
+
+    // Distinct 64-hex Lean offline receipt cleanly promotes Tier D -> Tier E
+    let receipt_e = "e".repeat(64);
+    node.promote_tier(AssuranceTier::TierELeanZeroSorry, Some(receipt_e))
+        .expect("Tier E with fresh Lean receipt");
+    assert_eq!(node.tier, AssuranceTier::TierELeanZeroSorry);
 
     let d_after = node.node_digest_hex().expect("digest after");
     assert_ne!(d1, d_after);

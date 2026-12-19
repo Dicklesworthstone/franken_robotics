@@ -298,10 +298,35 @@ impl ProtectedChunk {
     /// `self.parity_blocks` corrupted blocks via exact GF(256) Gaussian inversion.
     /// Fails closed with exact corrupted block indices when `corrupted.len() > parity_blocks`.
     pub fn verify_and_recover(&self) -> Result<RecoveryReport, DurabilityError> {
-        let total = self.data_blocks + self.parity_blocks;
-        if self.blocks.len() != total || self.leaf_hashes.len() != total {
+        let Some(total) = self.data_blocks.checked_add(self.parity_blocks) else {
             return Err(DurabilityError::InvalidGeometry {
-                detail: "block/leaf count mismatch".to_owned(),
+                detail: "block count overflow".to_owned(),
+            });
+        };
+        if self.data_blocks == 0
+            || self.block_size == 0
+            || total > MAX_TOTAL_BLOCKS
+            || self.blocks.len() != total
+            || self.leaf_hashes.len() != total
+        {
+            return Err(DurabilityError::InvalidGeometry {
+                detail: format!(
+                    "invalid chunk geometry: k={}, r={}, block_size={}, blocks={}, leaves={}",
+                    self.data_blocks,
+                    self.parity_blocks,
+                    self.block_size,
+                    self.blocks.len(),
+                    self.leaf_hashes.len()
+                ),
+            });
+        }
+        let max_payload = self.data_blocks.saturating_mul(self.block_size);
+        if self.original_len > max_payload {
+            return Err(DurabilityError::InvalidGeometry {
+                detail: format!(
+                    "original_len ({}) exceeds data capacity ({max_payload})",
+                    self.original_len
+                ),
             });
         }
         let levels = build_merkle_levels(&self.leaf_hashes);

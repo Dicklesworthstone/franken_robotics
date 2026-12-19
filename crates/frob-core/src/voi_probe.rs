@@ -117,39 +117,7 @@ pub fn rank_probes(
     }
 
     if let Some(reason) = fallback_reason {
-        let mut ranked = Vec::with_capacity(probes.len());
-        // Minimax regret fallback: score each probe by worst-case regret reduction proxy
-        // (distinct observation partitions capped by uniform action spread) / cost.
-        let spread = compute_action_spread(utility_by_action);
-        for p in probes {
-            let cost = if p.cost_s.is_finite() && p.cost_s > 0.0 {
-                p.cost_s
-            } else {
-                1.0
-            };
-            let distinct = count_distinct_u32(&p.particle_obs_buckets);
-            let frac = if p.particle_obs_buckets.is_empty() {
-                0.0
-            } else {
-                (distinct as f64) / (p.particle_obs_buckets.len() as f64)
-            };
-            let regret_score = spread * frac;
-            ranked.push(RankedProbe {
-                probe_id: p.probe_id.clone(),
-                command: p.command.clone(),
-                voi: regret_score,
-                cost_s: cost,
-                voi_per_cost: regret_score / cost,
-            });
-        }
-        sort_ranked(&mut ranked);
-        return VoiRankingReport {
-            schema: "frob.voi-ranking/1".to_owned(),
-            voi_mode: VoiMode::MinimaxRegretFallback,
-            fallback_reason: Some(reason),
-            prior_best_utility: 0.0,
-            ranked,
-        };
+        return build_minimax_fallback(utility_by_action, probes, reason);
     }
 
     // Normalize prior weights
@@ -163,6 +131,13 @@ pub fn rank_probes(
             .zip(action_u.iter())
             .map(|(&p, &u)| p * u)
             .sum();
+        if !ev.is_finite() {
+            return build_minimax_fallback(
+                utility_by_action,
+                probes,
+                "non-finite-expected-utility".to_owned(),
+            );
+        }
         if ev > prior_best {
             prior_best = ev;
         }
@@ -185,6 +160,7 @@ pub fn rank_probes(
                 buckets.entry(b).or_default().push(idx);
             }
             let mut post_ev = 0.0f64;
+            let mut overflowed = false;
             for indices in buckets.values() {
                 let mut best_bucket_weighted = f64::NEG_INFINITY;
                 for action_u in utility_by_action {
@@ -194,22 +170,46 @@ pub fn rank_probes(
                             weighted_u += pr * u;
                         }
                     }
+                    if !weighted_u.is_finite() {
+                        overflowed = true;
+                        break;
+                    }
                     if weighted_u > best_bucket_weighted {
                         best_bucket_weighted = weighted_u;
                     }
+                }
+                if overflowed {
+                    break;
                 }
                 if best_bucket_weighted.is_finite() {
                     post_ev += best_bucket_weighted;
                 }
             }
-            (post_ev - prior_best).max(0.0)
+            if overflowed || !post_ev.is_finite() {
+                return build_minimax_fallback(
+                    utility_by_action,
+                    probes,
+                    "non-finite-posterior-utility".to_owned(),
+                );
+            }
+            let raw_voi = post_ev - prior_best;
+            if raw_voi.is_finite() {
+                raw_voi.max(0.0)
+            } else {
+                return build_minimax_fallback(
+                    utility_by_action,
+                    probes,
+                    "non-finite-voi-difference".to_owned(),
+                );
+            }
         };
+        let voi_per_cost = safe_ratio(voi, cost);
         ranked.push(RankedProbe {
             probe_id: p.probe_id.clone(),
             command: p.command.clone(),
             voi,
             cost_s: cost,
-            voi_per_cost: voi / cost,
+            voi_per_cost,
         });
     }
     sort_ranked(&mut ranked);
@@ -221,6 +221,54 @@ pub fn rank_probes(
         prior_best_utility: prior_best,
         ranked,
     }
+}
+
+fn build_minimax_fallback(
+    utility_by_action: &[Vec<f64>],
+    probes: &[ProbeCandidate],
+    reason: String,
+) -> VoiRankingReport {
+    let mut ranked = Vec::with_capacity(probes.len());
+    // Minimax regret fallback: score each probe by worst-case regret reduction proxy
+    // (distinct observation partitions capped by uniform action spread) / cost.
+    let spread = compute_action_spread(utility_by_action);
+    for p in probes {
+        let cost = if p.cost_s.is_finite() && p.cost_s > 0.0 {
+            p.cost_s
+        } else {
+            1.0
+        };
+        let distinct = count_distinct_u32(&p.particle_obs_buckets);
+        let frac = if p.particle_obs_buckets.is_empty() {
+            0.0
+        } else {
+            (distinct as f64) / (p.particle_obs_buckets.len() as f64)
+        };
+        let regret_score = spread * frac;
+        ranked.push(RankedProbe {
+            probe_id: p.probe_id.clone(),
+            command: p.command.clone(),
+            voi: regret_score,
+            cost_s: cost,
+            voi_per_cost: safe_ratio(regret_score, cost),
+        });
+    }
+    sort_ranked(&mut ranked);
+    VoiRankingReport {
+        schema: "frob.voi-ranking/1".to_owned(),
+        voi_mode: VoiMode::MinimaxRegretFallback,
+        fallback_reason: Some(reason),
+        prior_best_utility: 0.0,
+        ranked,
+    }
+}
+
+fn safe_ratio(num: f64, den: f64) -> f64 {
+    if !num.is_finite() || num <= 0.0 || !den.is_finite() || den <= 0.0 {
+        return 0.0;
+    }
+    let ratio = num / den;
+    if ratio.is_finite() { ratio } else { f64::MAX }
 }
 
 fn sort_ranked(ranked: &mut [RankedProbe]) {
@@ -254,7 +302,7 @@ fn compute_action_spread(utility_by_action: &[Vec<f64>]) -> f64 {
             }
         }
     }
-    if lo.is_finite() && hi.is_finite() && hi >= lo {
+    if lo.is_finite() && hi.is_finite() && hi >= lo && (hi - lo).is_finite() {
         hi - lo
     } else {
         1.0

@@ -174,6 +174,30 @@ impl ArtifactGraphNode {
                 ),
             });
         }
+        if target_tier > self.tier && target_tier.requires_offline_receipt() {
+            let Some(ref fresh_rh) = offline_receipt_hash else {
+                return Err(ArtifactGraphError::UnverifiedTierPromotion {
+                    requested: target_tier,
+                    detail: format!(
+                        "cannot promote from `{}` to `{}` without a fresh 64-hex offline verification receipt",
+                        self.tier.as_str(),
+                        target_tier.as_str()
+                    ),
+                });
+            };
+            if self.tier.requires_offline_receipt()
+                && self.receipt_hash.as_deref() == Some(fresh_rh.as_str())
+            {
+                return Err(ArtifactGraphError::UnverifiedTierPromotion {
+                    requested: target_tier,
+                    detail: format!(
+                        "cannot reuse `{}` receipt to promote to `{}`",
+                        self.tier.as_str(),
+                        target_tier.as_str()
+                    ),
+                });
+            }
+        }
         let next_receipt = offline_receipt_hash.or_else(|| self.receipt_hash.clone());
         if let Some(ref rh) = next_receipt
             && !is_hex_64(rh)

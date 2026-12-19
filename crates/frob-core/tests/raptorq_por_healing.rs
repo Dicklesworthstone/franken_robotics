@@ -69,3 +69,32 @@ fn negative_control_10_percent_unrepairable_corruption_fails_closed_with_block_d
         other => panic!("expected UnrepairableCorruption, got {other:?}"),
     }
 }
+
+#[test]
+fn crafted_invalid_chunk_geometry_fails_closed() {
+    let valid = ProtectedChunk::encode(b"payload-bytes-1234", 4).expect("encode");
+
+    let mut zero_k = valid.clone();
+    zero_k.data_blocks = 0;
+    zero_k.parity_blocks = 0;
+    zero_k.blocks.clear();
+    zero_k.leaf_hashes.clear();
+    assert!(matches!(
+        zero_k.verify_and_recover(),
+        Err(DurabilityError::InvalidGeometry { .. })
+    ));
+
+    let mut oversized_len = valid.clone();
+    oversized_len.original_len = oversized_len.data_blocks * oversized_len.block_size + 1;
+    assert!(matches!(
+        oversized_len.verify_and_recover(),
+        Err(DurabilityError::InvalidGeometry { .. })
+    ));
+
+    let mut zero_bs = valid;
+    zero_bs.block_size = 0;
+    assert!(matches!(
+        zero_bs.verify_and_recover(),
+        Err(DurabilityError::InvalidGeometry { .. })
+    ));
+}

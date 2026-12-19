@@ -199,7 +199,8 @@ impl BodyRegion {
         let inv_mu = (1.0 / lim.mass_kg) + (1.0 / robot_eff_mass_kg);
         let mu = 1.0 / inv_mu;
         let k_n_per_m = lim.spring_n_per_mm * 1000.0;
-        Some(f_t / (mu * k_n_per_m).sqrt())
+        let v_max = f_t / (mu * k_n_per_m).sqrt();
+        v_max.is_finite().then_some(v_max)
     }
 }
 

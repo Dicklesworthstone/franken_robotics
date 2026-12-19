@@ -127,6 +127,12 @@ impl BodyDescriptor {
                 detail: format!("mass_kg {} must be finite and > 0", self.mass_kg),
             });
         }
+        if self.com_m.iter().any(|c| !c.is_finite()) {
+            return Err(ContractError::InvalidInertiaCone {
+                body: self.name.clone(),
+                detail: "center-of-mass coordinates must be finite".to_owned(),
+            });
+        }
         let [ix, iy, iz] = self.principal_inertia_kg_m2;
         if !ix.is_finite() || !iy.is_finite() || !iz.is_finite() || ix < 0.0 || iy < 0.0 || iz < 0.0
         {
@@ -190,11 +196,15 @@ impl ContactImpulseRecord {
             || self.normal_impulse_ns < 0.0
             || !self.friction_mu.is_finite()
             || self.friction_mu < 0.0
+            || !self.tangent_impulse_ns[0].is_finite()
+            || !self.tangent_impulse_ns[1].is_finite()
+            || !tol.is_finite()
+            || tol < 0.0
         {
             return false;
         }
         let jt = self.tangent_impulse_ns[0].hypot(self.tangent_impulse_ns[1]);
-        jt <= self.friction_mu * self.normal_impulse_ns + tol.max(0.0)
+        jt.is_finite() && jt <= self.friction_mu * self.normal_impulse_ns + tol
     }
 }
 
@@ -375,7 +385,12 @@ impl ShieldGate {
                 ));
             }
             let bound = env.torque_max_nm;
-            let projected = tau.clamp(-bound, bound);
+            let raw_projected = tau.clamp(-bound, bound);
+            let projected = if raw_projected == 0.0 {
+                0.0
+            } else {
+                raw_projected
+            };
             if (projected - tau).abs() > 0.0 {
                 clamped += 1;
             }

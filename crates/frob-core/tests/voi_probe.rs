@@ -62,3 +62,21 @@ fn particle_budget_overflow_triggers_minimax_regret_fallback() {
             .is_some_and(|r| r.contains("particle-budget-exceeded"))
     );
 }
+
+#[test]
+fn extreme_utility_overflow_and_subnormal_cost_stay_strictly_finite() {
+    // Utilities whose sum/spread overflows f64 trigger deterministic finite fallback.
+    let prior = [0.5, 0.5];
+    let utilities = [vec![-1.0e308, 1.0e308], vec![1.0e308, 1.0e308]];
+    let probes = [ProbeCandidate {
+        probe_id: "extreme_probe".to_owned(),
+        command: "frob doctor".to_owned(),
+        cost_s: 1.0e-320,
+        particle_obs_buckets: vec![0, 1],
+    }];
+
+    let report = rank_probes(&prior, &utilities, &probes, VoiBudget::default());
+    assert_eq!(report.voi_mode, VoiMode::MinimaxRegretFallback);
+    assert!(report.ranked[0].voi.is_finite());
+    assert!(report.ranked[0].voi_per_cost.is_finite());
+}

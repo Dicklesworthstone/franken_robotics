@@ -132,4 +132,12 @@ fn causal_blame_digest_paired_bootstrap_and_kitchen_safety_labels_v3() {
     assert!(v.near_miss);
     assert!(v.event);
     assert_eq!(v.pfl_exceed, Some(true));
+
+    // Overflowing paired differences and subnormal robot mass fail closed cleanly
+    assert!(paired_bootstrap(&[1.0e308], &[-1.0e308], 32, 0.05, 1).is_none());
+    assert!(
+        BodyRegion::HandFingers
+            .pfl_max_closing_speed_mps(1.0e-320)
+            .is_none()
+    );
 }

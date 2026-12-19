@@ -150,3 +150,49 @@ fn contact_lorentz_cone_noether_residual_and_cert_wire_int53_rule() {
         Err(ContractError::UnsupportedSchemaVersion { .. })
     ));
 }
+
+#[test]
+fn m1_contracts_fail_closed_on_nonfinite_com_tol_and_canonicalize_signed_zero_receipt() {
+    let nan_com = BodyDescriptor {
+        name: "bad_com".to_owned(),
+        mass_kg: 1.0,
+        com_m: [0.0, f64::NAN, 0.0],
+        principal_inertia_kg_m2: [0.2, 0.2, 0.2],
+    };
+    assert!(matches!(
+        nan_com.validate_inertia_cone(),
+        Err(ContractError::InvalidInertiaCone { .. })
+    ));
+
+    let rec = ContactImpulseRecord {
+        body_a: "wheel".to_owned(),
+        body_b: "floor".to_owned(),
+        normal_impulse_ns: 10.0,
+        tangent_impulse_ns: [3.0, 4.0],
+        friction_mu: 0.6,
+    };
+    assert!(!rec.inside_lorentz_cone(f64::NAN));
+    assert!(!rec.inside_lorentz_cone(f64::INFINITY));
+    assert!(!rec.inside_lorentz_cone(-1e-9));
+
+    let gate = ShieldGate::new(vec![ActuatorEnvelopeView {
+        joint_name: "j0".to_owned(),
+        torque_max_nm: 10.0,
+        velocity_max_rad_s: 20.0,
+        power_max_w: 200.0,
+        temp_limit_c: 85.0,
+    }]);
+    let pos_z = gate
+        .certify_torques(Proposed::new(TorqueCmd {
+            torques_nm: vec![0.0],
+            tick: 7,
+        }))
+        .expect("+0.0");
+    let neg_z = gate
+        .certify_torques(Proposed::new(TorqueCmd {
+            torques_nm: vec![-0.0],
+            tick: 7,
+        }))
+        .expect("-0.0");
+    assert_eq!(pos_z.shield_receipt_hex(), neg_z.shield_receipt_hex());
+}

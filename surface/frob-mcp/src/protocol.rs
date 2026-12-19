@@ -9,8 +9,10 @@
 //! `unsafe`, zero stdout/stderr printing, zero bare `f64` in public signatures).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::env;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use frob_mcp::clusters::{all_clusters, validate_clusters};
@@ -580,13 +582,31 @@ fn handle_tools_call(req_id: &Tree, params: &Tree) -> Result<String, String> {
     let Some(tool_raw) = params.get("name").and_then(Tree::as_str) else {
         return encode_error(req_id, -32602, "Invalid params: missing string `name`");
     };
-    let raw_args = params
-        .get("arguments")
-        .cloned()
-        .unwrap_or_else(|| Tree::Obj(vec![]));
+    let raw_args = match params.get("arguments") {
+        None => Tree::Obj(vec![]),
+        Some(obj @ Tree::Obj(_)) => obj.clone(),
+        Some(_) => {
+            return encode_error(
+                req_id,
+                -32602,
+                "Invalid params: `arguments` must be a JSON object",
+            );
+        }
+    };
 
     // Support the declared `verb_invoke {verb, arguments}` compatibility wrapper.
     let (entry, call_args) = if tool_raw == "verb_invoke" {
+        if let Some(entries) = raw_args.as_object() {
+            for (k, _) in entries {
+                if k != "verb" && k != "arguments" {
+                    return encode_error(
+                        req_id,
+                        -32602,
+                        &format!("Invalid params: unexpected `verb_invoke` field `{k}`"),
+                    );
+                }
+            }
+        }
         let Some(vname) = raw_args.get("verb").and_then(Tree::as_str) else {
             return encode_error(
                 req_id,
@@ -597,10 +617,17 @@ fn handle_tools_call(req_id: &Tree, params: &Tree) -> Result<String, String> {
         let Some(found) = lookup(vname).or_else(|| lookup_tool(vname)) else {
             return encode_error(req_id, -32602, &format!("Unknown tool: {vname}"));
         };
-        let inner = raw_args
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| Tree::Obj(vec![]));
+        let inner = match raw_args.get("arguments") {
+            None => Tree::Obj(vec![]),
+            Some(obj @ Tree::Obj(_)) => obj.clone(),
+            Some(_) => {
+                return encode_error(
+                    req_id,
+                    -32602,
+                    "Invalid params: `verb_invoke` field `arguments` must be a JSON object",
+                );
+            }
+        };
         (found, inner)
     } else {
         // Unknown tool: exact JSON-RPC -32602 ("Unknown tool") per NJL-02 exemption `unknown-verb`.
@@ -635,11 +662,14 @@ pub fn dispatch_verb_in_process(entry: &VerbEntry, args: Tree) -> Result<WireEnv
     let registry = embedded_registry().map_err(|e| format!("embedded refusal registry: {e}"))?;
     let raw = lookup_input_schema(entry.name)
         .ok_or_else(|| format!("missing embedded input schema for `{}`", entry.name))?;
+    let merged = entry
+        .input_schema_with_common_fields_json(raw)
+        .map_err(|e| format!("derive input schema for `{}`: {e}", entry.name))?;
 
     let mut schemas = BTreeMap::new();
     schemas.insert(
         entry.name.to_owned(),
-        InputSchema::compile_for(entry, raw, registry)
+        InputSchema::compile_for(entry, &merged, registry)
             .map_err(|e| format!("compile input schema for `{}`: {e}", entry.name))?,
     );
 
@@ -663,7 +693,16 @@ pub fn dispatch_verb_in_process(entry: &VerbEntry, args: Tree) -> Result<WireEnv
         envelope_scope: str_arg("envelope_scope"),
     };
 
-    let request = Request::new(entry.name, args).with_common(common);
+    let session = env::var("FROB_SESSION")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let registries_root = env::var_os("FROB_REGISTRIES_ROOT")
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir());
+
+    let request = Request::new(entry.name, args)
+        .with_common(common)
+        .with_session(session);
     let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
 
     if let Err(refusal_env) = pipeline
@@ -675,6 +714,7 @@ pub fn dispatch_verb_in_process(entry: &VerbEntry, args: Tree) -> Result<WireEnv
 
     let cx = DispatchCx::new();
     let mut stream = InProcess::new(pipeline, handler_table())
+        .with_registries_root(registries_root)
         .submit(&cx, &request)
         .map_err(|e| format!("in-process dispatch submit error: {e}"))?;
     while let Some(frame) = stream

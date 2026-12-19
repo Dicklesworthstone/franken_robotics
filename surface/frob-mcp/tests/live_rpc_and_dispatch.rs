@@ -371,3 +371,99 @@ fn http_transport_rejects_malformed_framing_and_survives_client_drop() {
         "frob-mcp --http --max-requests 6 should exit 0 cleanly"
     );
 }
+
+#[test]
+fn stdio_tools_call_accepts_derived_common_fields_and_rejects_malformed_arguments() {
+    let mut child = Command::new(MCP_BIN)
+        .args(["--stdio", "--clusters", "all", "--with-verb-invoke"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn frob-mcp for common-field parity test");
+
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+
+    // 1. Paginated common field `limit` (derived via input_schema_with_common_fields_json)
+    //    MUST be accepted on live tools/call (previously rejected with FROB-REF-802).
+    let cap_call = rpc_roundtrip(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":101,"method":"tools/call","params":{"name":"capabilities","arguments":{"limit":5}}}"#,
+    );
+    let cap_res = cap_call.get("result").expect("capabilities result");
+    assert_eq!(
+        cap_res.get("isError").and_then(Tree::as_bool),
+        Some(false),
+        "paginated capabilities call must succeed: {cap_call:?}"
+    );
+    let cap_env = cap_res.get("structuredContent").expect("structuredContent");
+    assert_eq!(cap_env.get("ok").and_then(Tree::as_bool), Some(true));
+    assert_eq!(
+        cap_env.get("verb").and_then(Tree::as_str),
+        Some("capabilities")
+    );
+
+    // 2. Same common field via `verb_invoke` compatibility wrapper succeeds.
+    let vi_call = rpc_roundtrip(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":102,"method":"tools/call","params":{"name":"verb_invoke","arguments":{"verb":"capabilities","arguments":{"limit":3}}}}"#,
+    );
+    let vi_res = vi_call.get("result").expect("verb_invoke result");
+    assert_eq!(
+        vi_res.get("isError").and_then(Tree::as_bool),
+        Some(false),
+        "verb_invoke with derived common field must succeed: {vi_call:?}"
+    );
+
+    // 3. Non-object `arguments` returns clean JSON-RPC -32602 Invalid params.
+    let bad_args = rpc_roundtrip(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":103,"method":"tools/call","params":{"name":"doctor","arguments":"not-an-object"}}"#,
+    );
+    assert_eq!(
+        bad_args
+            .get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(Tree::as_int53),
+        Some(-32602),
+        "non-object arguments must return -32602: {bad_args:?}"
+    );
+
+    // 4. Unexpected top-level field on `verb_invoke` returns clean JSON-RPC -32602.
+    let bad_vi_field = rpc_roundtrip(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":104,"method":"tools/call","params":{"name":"verb_invoke","arguments":{"verb":"doctor","extra":1}}}"#,
+    );
+    assert_eq!(
+        bad_vi_field
+            .get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(Tree::as_int53),
+        Some(-32602),
+        "unexpected verb_invoke key must return -32602: {bad_vi_field:?}"
+    );
+
+    // 5. Non-object inner `arguments.arguments` on `verb_invoke` returns clean -32602.
+    let bad_vi_inner = rpc_roundtrip(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":105,"method":"tools/call","params":{"name":"verb_invoke","arguments":{"verb":"doctor","arguments":[1,2]}}}"#,
+    );
+    assert_eq!(
+        bad_vi_inner
+            .get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(Tree::as_int53),
+        Some(-32602),
+        "non-object verb_invoke inner arguments must return -32602: {bad_vi_inner:?}"
+    );
+
+    drop(stdin);
+    let status = child.wait().expect("wait frob-mcp");
+    assert!(status.success(), "frob-mcp stdio should exit 0 on EOF");
+}

@@ -97,38 +97,51 @@ pub fn validate_action_command(spec: &ActionSpec) -> Result<String, ActionValida
         });
     }
 
-    // Strip global CLI flags (`--json`, `--help`, `-h`, `--no-daemon`, `--session <val>`,
-    // `--explain-level <0..3>`) before `--`, matching `main.rs` before `grammar::locate`.
+    // Strip global CLI flags (`--json`, `--help`, `-h`, `--no-daemon`, `--session`,
+    // `--registries-root`, `--session-token-file`, `--explain-level`) before `--`,
+    // matching `main.rs` before `grammar::locate`.
     let mut rest = raw_tokens.into_iter().skip(1).collect::<Vec<_>>();
     let end_options = rest.iter().position(|a| a == "--").unwrap_or(rest.len());
     let trailing = rest.split_off(end_options);
     let mut command_tokens: Vec<String> = Vec::new();
-    let mut explain_err: Option<String> = None;
+    let mut global_err: Option<String> = None;
     let mut iter = rest.into_iter().peekable();
     while let Some(tok) = iter.next() {
         match tok.as_str() {
             "--json" | "--help" | "-h" | "--no-daemon" => {}
-            "--session" if iter.peek().is_some_and(|v| !v.starts_with("--")) => {
-                let _ = iter.next();
+            "--session" | "--registries-root" | "--session-token-file" => {
+                if iter.peek().is_some_and(|v| !v.starts_with("--")) {
+                    let _ = iter.next();
+                } else if global_err.is_none() {
+                    global_err = Some(format!("{tok} requires a value"));
+                }
             }
-            s if s.starts_with("--session=") => {}
+            s if s.starts_with("--session=")
+                || s.starts_with("--registries-root=")
+                || s.starts_with("--session-token-file=") =>
+            {
+                let (flag, val) = s.split_once('=').unwrap_or((s, ""));
+                if val.is_empty() && global_err.is_none() {
+                    global_err = Some(format!("{flag} cannot be empty"));
+                }
+            }
             "--explain-level" => {
                 if iter.peek().is_some_and(|v| !v.starts_with("--")) {
                     let val = iter.next().unwrap_or_default();
-                    if ExplainLevel::parse_str(&val).is_err() {
-                        explain_err = Some(format!(
+                    if ExplainLevel::parse_str(&val).is_err() && global_err.is_none() {
+                        global_err = Some(format!(
                             "invalid --explain-level `{val}`; expected 0, 1, 2, or 3"
                         ));
                     }
-                } else {
-                    explain_err =
+                } else if global_err.is_none() {
+                    global_err =
                         Some("--explain-level requires a value (0, 1, 2, or 3)".to_owned());
                 }
             }
             s if s.starts_with("--explain-level=") => {
                 let val = &s["--explain-level=".len()..];
-                if ExplainLevel::parse_str(val).is_err() {
-                    explain_err = Some(format!(
+                if ExplainLevel::parse_str(val).is_err() && global_err.is_none() {
+                    global_err = Some(format!(
                         "invalid --explain-level `{val}`; expected 0, 1, 2, or 3"
                     ));
                 }
@@ -144,7 +157,7 @@ pub fn validate_action_command(spec: &ActionSpec) -> Result<String, ActionValida
         });
     };
 
-    if let Some(detail) = explain_err {
+    if let Some(detail) = global_err {
         return Err(ActionValidationError::InvalidArguments {
             verb: entry.name.to_owned(),
             detail,

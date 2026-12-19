@@ -271,7 +271,9 @@ fn alias_count_at_most_64() {
     );
     assert_eq!(aliases.len(), 36);
     // Negative control: 65 aliases breaches the gate.
-    assert!(65 > MAX_ALIASES);
+    const {
+        assert!(65 > MAX_ALIASES);
+    }
 }
 
 fn collect_artifact_dep_dirs(exe_dir: &Path) -> (PathBuf, Vec<PathBuf>) {

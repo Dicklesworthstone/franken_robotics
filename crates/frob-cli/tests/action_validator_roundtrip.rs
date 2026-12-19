@@ -292,12 +292,36 @@ fn mcp_cluster_cap_enforces_at_most_seven_registered_tools() {
         })
     ));
 
-    // Both `--session foo` and `--session=foo` global flag forms validate cleanly
-    let ok_eq = validate_action_command(&ActionSpec {
-        command: "frob --session=sess-1 --json doctor".to_owned(),
-        availability: None,
-        required_feature: None,
-    })
-    .expect("--session= form must validate");
-    assert_eq!(ok_eq, "doctor");
+    // Both `--session foo` and `--session=foo` global flag forms validate cleanly,
+    // along with `--registries-root` and `--session-token-file` parity with main.rs.
+    for cmd in [
+        "frob --session=sess-1 --json doctor",
+        "frob --registries-root registries --json doctor",
+        "frob --registries-root=registries --session-token-file=tok.txt --json doctor",
+    ] {
+        let ok = validate_action_command(&ActionSpec {
+            command: cmd.to_owned(),
+            availability: None,
+            required_feature: None,
+        })
+        .unwrap_or_else(|e| panic!("global flag form `{cmd}` must validate: {e:?}"));
+        assert_eq!(ok, "doctor");
+    }
+
+    // Empty or missing values for value-bearing global flags fail closed cleanly.
+    for bad in [
+        "frob --session= --json doctor",
+        "frob --registries-root= --json doctor",
+        "frob --session-token-file --json doctor",
+    ] {
+        let err = validate_action_command(&ActionSpec {
+            command: bad.to_owned(),
+            availability: None,
+            required_feature: None,
+        });
+        assert!(
+            matches!(err, Err(ActionValidationError::InvalidArguments { .. })),
+            "malformed global flag `{bad}` must fail closed: {err:?}"
+        );
+    }
 }

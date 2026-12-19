@@ -26,8 +26,27 @@ pub struct ActionPair {
     pub projected: [[f64; 3]; 2],
 }
 
+impl ActionPair {
+    /// Check the recorded commands against the two measured forward passes.
+    /// Mirror parity alone would also accept a bypass that emits two zeros.
+    pub fn is_projection(&self) -> bool {
+        self.raw.iter().flatten().all(|v| v.is_finite())
+            && (0..2).all(|view| {
+                (0..3).all(|i| {
+                    self.projected[view][i]
+                        == self.raw[view][i].midpoint(SIGNS[i + 2] * self.raw[1 - view][i])
+                })
+            })
+    }
+}
+
 /// Largest absolute C2 residual across steering, throttle and brake.
+/// Use infinity for an invalid pair so a maximum over a suite cannot
+/// silently discard a NaN (including infinity minus infinity).
 pub fn mirror_defect(actions: &[[f64; 3]; 2]) -> f64 {
+    if actions.iter().flatten().any(|v| !v.is_finite()) {
+        return f64::INFINITY;
+    }
     (0..3)
         .map(|i| (actions[0][i] - SIGNS[i + 2] * actions[1][i]).abs())
         .fold(0., f64::max)
@@ -159,6 +178,16 @@ mod tests {
         assert!((mirror_defect(&pair.raw) - 0.6).abs() < 1e-14);
         assert!(mirror_defect(&pair.projected) < 1e-14);
         assert_eq!(pair.projected, [[0.2, 0.5, 0.1], [-0.2, 0.5, 0.1]]);
+        assert!(pair.is_projection());
+        for forged in [pair.raw, [[0.; 3]; 2]] {
+            assert!(
+                !ActionPair {
+                    projected: forged,
+                    ..pair
+                }
+                .is_projection()
+            );
+        }
         let [a, b] = pair.projected;
         assert_eq!(
             eval_output_reynolds(&a, &b, &paired.output_action).unwrap(),
@@ -171,6 +200,7 @@ mod tests {
             .evaluate([0.2, 1.])
             .unwrap();
         assert_eq!(unchanged.raw, unchanged.projected);
+        assert!(unchanged.is_projection());
     }
 
     #[test]
@@ -194,6 +224,41 @@ mod tests {
             let mut signs = SIGNS;
             signs[2] = bad;
             assert!(PairedHead::new(&head, CONTEXT, &CHANNELS, &signs).is_err());
+        }
+    }
+
+    #[test]
+    fn invalid_views_cannot_claim_zero_defect() {
+        let valid = [[0.2, 0.5, 0.1], [-0.2, 0.5, 0.1]];
+        assert_eq!(mirror_defect(&valid), 0.);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for view in 0..2 {
+                for channel in 0..3 {
+                    let mut pair = valid;
+                    pair[view][channel] = bad;
+                    assert_eq!(mirror_defect(&pair), f64::INFINITY);
+                    assert!(
+                        !ActionPair {
+                            raw: pair,
+                            projected: valid
+                        }
+                        .is_projection()
+                    );
+                    assert!(
+                        !ActionPair {
+                            raw: valid,
+                            projected: pair
+                        }
+                        .is_projection()
+                    );
+                }
+            }
+        }
+        let mut head = affine(0.);
+        head.layers[0].weight.data[0] = f64::MAX;
+        let paired = PairedHead::new(&head, CONTEXT, &CHANNELS, &SIGNS).unwrap();
+        for input in [[f64::NAN, 1.], [0., f64::INFINITY], [0., -1.], [2., 1.]] {
+            assert!(paired.evaluate(input).is_err());
         }
     }
 }

@@ -25,3 +25,9 @@ cat "${E2E_LAST_STDOUT}"
 e2e_assert_eq "paired_dispatch_exit" "${E2E_LAST_EXIT}" "0"
 count="$(awk '/paired_ackermann seed=100011 weight=w:/ && /"pairs":1000/ && /"forward_calls":2000/ && /"plant_steps":4000/ && /"accepted":true/ {n++} END {print n+0}' "${E2E_LAST_STDOUT}")"
 e2e_assert_eq "one_measured_run" "${count}" "1"
+# Time of suite serialization, checkpoint reload, eval and the plant steps.
+# The test dispatch timer deliberately excludes compilation and patching.
+dispatch_ns="$(awk '/paired_ackermann seed=100011 weight=w:/ {
+  for (i=1; i<=NF; i++) if ($i ~ /^dispatch_ns=[0-9]+$/) print substr($i,13)
+}' "${E2E_LAST_STDOUT}")"
+e2e_metric "paired_dispatch_wall_ns" "${dispatch_ns}" "ns" ">" 0

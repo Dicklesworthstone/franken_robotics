@@ -2730,10 +2730,12 @@ fn paired_ackermann_patch_reloads_and_measures_1000_seeded_pairs() {
     };
     fs::write(&base, snapshot.encode_canonical().unwrap()).unwrap();
     let mut seed = 100011_u64;
+    let mut first_error = None;
     let states = (0..1000)
         .map(|i| {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
             let error = ((seed >> 32) % 101) as f64 / 10000.;
+            first_error.get_or_insert(error);
             let speed = 1. + (seed % 101) as f64 / 100.;
             format!(r#"{{"id":"clip-{i}","error_m":{error},"speed_mps":{speed}}}"#)
         })
@@ -2798,7 +2800,9 @@ fn paired_ackermann_patch_reloads_and_measures_1000_seeded_pairs() {
                 &[("weight", &patched), ("suite", &suite)],
             )
         };
+        let start = std::time::Instant::now();
         let measured = evaluate("paired-live", &head, pin, "");
+        let elapsed_ns = start.elapsed().as_nanos();
         assert_eq!(measured.exit().code(), 0, "{}", measured.as_str());
         let body = measured.tree().get("result").unwrap();
         assert_eq!(body.get("weight_id"), result.get("patched_weight_id"));
@@ -2808,6 +2812,19 @@ fn paired_ackermann_patch_reloads_and_measures_1000_seeded_pairs() {
         assert_eq!(number("pairs"), 1000.);
         assert_eq!(number("forward_calls"), 2000.);
         assert_eq!(number("plant_steps"), 4000.);
+        assert_eq!(number("eps_sym"), 1e-14);
+        let error = first_error.unwrap();
+        for (key, bias) in [("first_raw", 0.3), ("first_projected", 0.)] {
+            let views = replay.get(key).unwrap().as_array().unwrap();
+            assert_eq!(views.len(), 2);
+            for (view, sign) in views.iter().zip([1., -1.]) {
+                let action = view.as_array().unwrap();
+                assert_eq!(action.len(), 3);
+                for (v, expected) in action.iter().zip([sign * error + bias, 0.5, 0.1]) {
+                    assert!((v.as_f64().unwrap() - expected).abs() < 1e-14, "{key}");
+                }
+            }
+        }
         assert!((number("raw_defect") - 0.6).abs() < 1e-14);
         assert!(number("projected_defect") < 1e-14);
         assert!(number("projected_lane_mse") < number("raw_lane_mse"));
@@ -2816,7 +2833,7 @@ fn paired_ackermann_patch_reloads_and_measures_1000_seeded_pairs() {
         use std::io::Write;
         writeln!(
             std::io::stdout().lock(),
-            "paired_ackermann seed=100011 weight={} replay={}",
+            "paired_ackermann seed=100011 weight={} dispatch_ns={elapsed_ns} replay={}",
             field("patched_weight_id"),
             replay.to_canonical().unwrap().as_str()
         )

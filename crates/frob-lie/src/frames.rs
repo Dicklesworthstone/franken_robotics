@@ -158,8 +158,25 @@ pub fn pair<F: Frame>(load: WrenchIn<F>, motion: TwistIn<F>) -> Power {
     motion.0.pair(load.0)
 }
 
-/// The pose of B in A. Composition and inversion propagate the original
-/// motor's numerical refusal instead of substituting an identity.
+// Retain the untagged host product bit for bit whenever it is admitted.
+// For opposing long moment arms, multiplying the motors directly can
+// leave an ideal-component roundoff term on the scale of the *inputs*
+// while the unit check quite properly uses the near-zero output shift.
+pub(crate) fn compose_pose(lhs: Se3, rhs: Se3) -> Result<Se3, LieError> {
+    match lhs.compose(rhs) {
+        Ok(motor) => return Ok(motor),
+        Err(crate::GaError::NotUnit { .. }) => {}
+        Err(e) => return Err(e.into()),
+    }
+    // Re-evaluate the group law in components. This neither projects
+    // the rejected motor nor normalizes the two input rotations.
+    let rotation = lhs.rotation();
+    let shift = lhs.translation() + rotation.rotate(rhs.translation())?;
+    Ok(Se3::from_parts(rotation.compose(rhs.rotation())?, shift)?)
+}
+
+/// The pose of B in A. Composition uses (RS, p + Rq). Both the rotation
+/// and the resulting motor must pass the host's numerical checks.
 #[repr(transparent)]
 pub struct Transform<A: Frame, B: Frame>(Se3, In<(A, B)>);
 impl<A: Frame, B: Frame> Copy for Transform<A, B> {}
@@ -183,7 +200,7 @@ impl<A: Frame, B: Frame> Transform<A, B> {
         self.0
     }
     pub fn compose<C: Frame>(self, rhs: Transform<B, C>) -> Result<Transform<A, C>, LieError> {
-        Ok(Transform::new(self.0.compose(rhs.0)?))
+        Ok(Transform::new(compose_pose(self.0, rhs.0)?))
     }
     pub fn inverse(self) -> Result<Transform<B, A>, LieError> {
         Ok(Transform::new(self.0.inverse()?))
@@ -319,7 +336,7 @@ impl TaggedTransform {
         Ok(Self {
             a: self.a,
             b: rhs.b,
-            motor: self.motor.compose(rhs.motor).map_err(LieError::from)?,
+            motor: compose_pose(self.motor, rhs.motor)?,
         })
     }
     pub fn act(self, point: Tagged<Vec3>) -> Result<Tagged<Vec3>, FrameError> {

@@ -239,6 +239,59 @@ fn tagged_frames_checked() {
     );
 }
 
+#[test]
+fn long_opposing_arms_preserve_the_remaining_offset() {
+    let rotation = So3::try_from_quat(Quat {
+        w: 0.5,
+        x: -0.5,
+        y: 0.5,
+        z: 0.5,
+    })
+    .unwrap();
+    let p = v(8.3e5, -3.1e5, 4.2e5);
+    let g = Transform::<Base, Link>::new(Se3::from_parts(rotation, p).unwrap());
+    for delta in [Vec3::default(), v(0.125, 0.5, -0.25)] {
+        let h = Transform::<Link, Tool>::new(
+            Se3::from_parts(
+                rotation.inverse(),
+                rotation.inverse().rotate(delta - p).unwrap(),
+            )
+            .unwrap(),
+        );
+        let product = g.compose(h).unwrap();
+        let a = FrameTag(13);
+        let b = FrameTag(21);
+        let tagged = TaggedTransform {
+            a,
+            b,
+            motor: g.raw(),
+        }
+        .compose_checked(TaggedTransform {
+            a: b,
+            b: FrameTag(34),
+            motor: h.raw(),
+        })
+        .unwrap();
+        assert_eq!(tagged.motor, product.raw());
+        assert_eq!(product.raw().translation(), delta);
+        assert_eq!(product.raw().rotation(), So3::identity());
+    }
+
+    // Include non-dyadic rotations and cancellation at different scales.
+    for i in 21..149 {
+        let r = pose(i, 117).rotation();
+        let g = Transform::<Base, Link>::new(Se3::from_parts(r, p).unwrap());
+        let closed = g.compose(g.inverse().unwrap()).unwrap().raw();
+        assert!(ulps(arm(closed), 0., 1. + arm(g.raw())) <= 64.);
+        let d = v(0.125, -0.5, 0.25);
+        let h = Transform::<Link, Tool>::new(
+            Se3::from_parts(r.inverse(), r.inverse().rotate(d - p).unwrap()).unwrap(),
+        );
+        let remainder = g.compose(h).unwrap().raw().translation();
+        assert!(ulps((remainder - d).norm(), 0., 1. + arm(g.raw())) <= 64.);
+    }
+}
+
 // A separate addressed Philox stream per pose. The exact rotations include
 // identity, coordinate half-turns, signed zeroes and both quaternion signs.
 fn pose(i: u32, seed: u64) -> Se3 {

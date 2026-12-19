@@ -19,8 +19,9 @@ on_budget = "reference-path"
 on_calibration = "reference-path"
 
 [features]
-frontier-equivariant = { tier = "F" }
-diagnostic-overrides = { tier = "F", dev_only = true }
+frontier-equivariant = { tier = "F", kill = "KILL-EQUIV" }
+# BD-326's diagnostic switch still requires the gated Frontier implementation.
+diagnostic-overrides = { tier = "S", dev_only = true, kill = "KILL-EQUIV" }
 
 [api.float_ok]
 "ckpt::BoundPolicy::latent" = "Dimensionless normalized observation features and the dimensionless actor mean before action scaling or clipping (N23a-32)."

@@ -582,10 +582,9 @@ mod stack_guard {
 mod referee {
     #[cfg(test)]
     mod tests {
+        use std::path::PathBuf;
         include!("sim_run_tests.rs");
     }
-
-    use std::path::PathBuf;
 
     use frob_chronicle::m0::{
         self, CHUNK_STEPS, DEFAULT_STEPS, Manifest, TICKS_PER_SECOND, TableId,
@@ -754,10 +753,8 @@ mod referee {
         cx: &DispatchCx,
         req: &ResolvedRequest,
     ) -> Result<Envelope, HandlerFault> {
-        let path = std::env::var_os("FROB_STORE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| "chronicle/ledger.db".into());
-        execute_at(cx, req, &path, || {})
+        let meter = crate::envelope_meter::Meter::for_process();
+        execute_at(cx, req, meter.path(), || {})
     }
 
     pub(super) fn execute_at(
@@ -950,6 +947,7 @@ mod referee {
         {
             return verify_and_build_replay(&stored, req, stack, &model_id, seed, run_digest);
         }
+        crate::envelope_meter::stepped(&mut txn, completed_steps as u64).map_err(unmapped)?;
         let episode_key = m0::episode_key(&run_id);
         let previous = txn
             .get(TableId::Episode, episode_key.as_bytes())

@@ -108,6 +108,15 @@ impl DispatchCx {
         self.deadline
     }
 
+    /// Narrow the run's deadline without losing the caller's cancellation signal.
+    #[cfg(all(feature = "meter", feature = "handlers"))]
+    pub(crate) fn bounded_by(&self, upper: Instant) -> Self {
+        Self {
+            cancelled: Arc::clone(&self.cancelled),
+            deadline: Some(self.deadline.map_or(upper, |d| d.min(upper))),
+        }
+    }
+
     /// Return `Err(Cancelled)` if cancelled or past deadline.
     pub fn checkpoint(&self) -> Result<(), Cancelled> {
         if self.is_cancelled() {
@@ -293,6 +302,8 @@ pub struct Request {
     pub session: Option<String>,
     /// Caller authorization state checked in step 3.
     pub auth: SessionAuth,
+    /// Transport metadata supplied by frob-launch, never a verb input.
+    pub envelope_token: Option<String>,
 }
 
 impl Request {
@@ -305,6 +316,7 @@ impl Request {
             common: CommonArgs::default(),
             session: None,
             auth: SessionAuth::local_full(),
+            envelope_token: std::env::var("FROB_ENVELOPE_TOKEN").ok(),
         }
     }
 

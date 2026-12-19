@@ -19,6 +19,11 @@
 
 set -euo pipefail
 
+# Avoid macOS Homebrew bash 5.3.x pipe-heredoc deadlock when launched via bare `bash`.
+if [ "$(uname -s)" = "Darwin" ] && [ "${BASH_VERSINFO[0]:-3}" -ge 5 ] && [ -x /bin/bash ] && [ -z "${FROB_REEXEC_BIN_BASH:-}" ]; then
+  exec env FROB_REEXEC_BIN_BASH=1 /bin/bash "$0" "$@"
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
@@ -42,14 +47,12 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1]) / "scripts/admission"))
 import fsim_candidate as fc
-# Conflicting single-pin domains produce UNSAT H^1 core
-res = fc.solve_compatibility_graph(
-    candidates={
-        "frankensim": [{"sha": "aaa", "asupersync": "=0.7.0", "toolchain": "nightly-2026-08-31"}],
-        "fastmcp_rust": [{"sha": "bbb", "asupersync": "=0.6.2", "toolchain": "nightly-2026-08-31"}],
-    },
-    weights={},
-)
+Stalk = fc.StalkCandidate
+stalks = {
+    "FD-FSIM": [Stalk("FD-FSIM", "frankensim", "aaa", "nightly-2026-08-31", ("0.7.0",), ("1.0.154",), (), (), 0, "on-pin", "consume", "M0")],
+    "FD-FMCP": [Stalk("FD-FMCP", "fastmcp_rust", "bbb", "nightly-2026-08-31", ("0.6.2",), ("1.0.154",), (), (), 0, "on-pin", "consume", "M0")],
+}
+res = fc.solve_compatibility_graph(stalks)
 if not res.get("coherent", False):
     sys.exit(f"Cech H^1 UNSAT obstruction properly detected: {res.get('h1_obstruction_cores')}")
 PY
@@ -61,19 +64,28 @@ fi
 
 if e2e_plant "missing-mod-e0583"; then
   e2e_step "plant_missing_mod_e0583" "Plant missing mod file in scratch crate for <2s AST completeness precheck (must fail)"
-  mkdir -p "${E2E_WORK_DIR}/e0583_crate/src"
-  printf 'mod ghost_submodule;\n' > "${E2E_WORK_DIR}/e0583_crate/src/lib.rs"
   cat > "${E2E_WORK_DIR}/plant_e0583.py" <<'PY'
+import subprocess
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1]) / "scripts/admission"))
 import fsim_candidate as fc
-missing = fc.check_mod_completeness(Path(sys.argv[2]))
+g = Path(sys.argv[2]) / "e0583_git"
+(g / "crates/fs-scenario/src").mkdir(parents=True, exist_ok=True)
+(g / "crates/fs-scenario/src/lib.rs").write_text("mod ghost_submodule;\n", encoding="utf-8")
+subprocess.run(["git", "-C", str(g), "init", "-q"], timeout=30, check=True)
+subprocess.run(["git", "-C", str(g), "config", "user.email", "t@e.test"], timeout=30, check=True)
+subprocess.run(["git", "-C", str(g), "config", "user.name", "T"], timeout=30, check=True)
+subprocess.run(["git", "-C", str(g), "add", "."], timeout=30, check=True)
+subprocess.run(["git", "-C", str(g), "commit", "-q", "-m", "e0583"], timeout=30, check=True)
+rev = subprocess.check_output(["git", "-C", str(g), "rev-parse", "HEAD"], text=True, timeout=30).strip()
+inv = fc.inventory(g, rev)
+missing = fc.ast_mod_completeness_errors(g, rev, inv)
 if missing:
     sys.exit(f"E0583 AST precheck caught missing mod: {missing}")
 PY
   e2e_cmd --name "verify_missing-mod-e0583" -- \
-    python3 "${E2E_WORK_DIR}/plant_e0583.py" "${E2E_REPO_ROOT}" "${E2E_WORK_DIR}/e0583_crate"
+    python3 "${E2E_WORK_DIR}/plant_e0583.py" "${E2E_REPO_ROOT}" "${E2E_WORK_DIR}"
   e2e_assert_eq "ast_ok_missing-mod-e0583" "${E2E_LAST_EXIT}" "0"
   exit 0
 fi
@@ -85,13 +97,16 @@ REPO_ROOT="${E2E_REPO_ROOT}"
 # ---------------------------------------------------------------------------
 # Stage 1: Compose upstream RCB-01 and RCB-11 stage scripts
 # ---------------------------------------------------------------------------
+SUB_LOGS="${E2E_WORK_DIR}/sub_logs"
+mkdir -p "${SUB_LOGS}"
+
 e2e_step "stage1_compose_upstream" "Compose rcb_01_stack_solver.sh and rcb_canary_worker.sh"
 e2e_cmd --name "run_rcb01_stage" -- \
-  bash "${REPO_ROOT}/scripts/e2e/rcb_01_stack_solver.sh"
+  env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${REPO_ROOT}/scripts/e2e/rcb_01_stack_solver.sh"
 e2e_assert_eq "rcb01_stage_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-WS-01"
 
 e2e_cmd --name "run_rcb11_stage" -- \
-  bash "${REPO_ROOT}/scripts/e2e/rcb_canary_worker.sh"
+  env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${REPO_ROOT}/scripts/e2e/rcb_canary_worker.sh"
 e2e_assert_eq "rcb11_stage_exit" "${E2E_LAST_EXIT}" "0" --gate "INT-FSIM-18"
 
 # ---------------------------------------------------------------------------

@@ -236,6 +236,24 @@ Both surfaces (`frob-cli` and `surface/frob-mcp`) submit requests through one `d
 
 ## Refusals
 
+`FROB-REF-761` (exit 4, retry after change) precedes session reservation and
+follows device fit. It names the exceeded memory, cores, devices, upper wall
+time, scope or cumulative device-hours. The four ranked repairs are to shrink
+the job, split it into bounded runs, request the named class and cite the
+approved scope, or use the request's recorded fallback. A scratch approval
+above the record reports `scratch_verdict: admitted` and starts nothing.
+
+A run launched under `FROB_ENVELOPE_TOKEN` adopts its live declaration if
+resources and remaining wall time fit. A contradictory citation raises 761 at
+`/envelope_scope`. Drop the citation or use the launcher for the cited scope.
+An expired, settled or unknown token warns and falls back to direct admission.
+After a token, scope precedence is citation, verb-derived scope, then `adhoc`.
+The `delta.compute` object contains the declaration, the run's own upper
+estimate and the scope source. Only its owner writes `delta.envelope_meter`.
+The M0 referee uses one CPU device, two cores, one GiB and an upper allowance
+of 60 seconds plus 60 seconds per simulated second. `doctor` reports the
+committed step counter and per-scope totals under `envelope_class.meter`.
+
 - Build-time failures only in N32a-02 (all `RL-01`..`RL-24` violations fail `build.rs` with non-zero exit naming the offending entry, lint ID, slug, and value).
 - `VerbEntry::resolve_action` returns `FROB-REF-802` (exit 3) when passed an undeclared action name (including naming an unnamed default action, per NJL-01 action rule 1).
 - `FROB-REF-990` is explicitly forbidden in any chapter `refusals` list (`RL-06` `internal-fault-not-listable`).

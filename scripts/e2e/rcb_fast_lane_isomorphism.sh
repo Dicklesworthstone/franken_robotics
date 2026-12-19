@@ -18,6 +18,11 @@
 
 set -euo pipefail
 
+# Avoid macOS Homebrew bash 5.3.x pipe-heredoc deadlock when launched via bare `bash`.
+if [ "$(uname -s)" = "Darwin" ] && [ "${BASH_VERSINFO[0]:-3}" -ge 5 ] && [ -x /bin/bash ] && [ -z "${FROB_REEXEC_BIN_BASH:-}" ]; then
+  exec env FROB_REEXEC_BIN_BASH=1 /bin/bash "$0" "$@"
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
@@ -41,15 +46,21 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1]) / "scripts/lib"))
 import closure_partition as cp
-part = cp.partition_crates(
-    {"frob-core": [], "frob-fsim": ["frob-core"], "frob-cert": ["frob-fsim"]},
-    airlock_roots={"frob-fsim"},
-)
-if part["frob-cert"] == "Airlock-Full":
+ws = Path(sys.argv[2]) / "plant_cross_ws"
+for c in ("frob-core", "frob-fsim", "frob-cert"):
+    (ws / "crates" / c / "src").mkdir(parents=True, exist_ok=True)
+    (ws / "crates" / c / "src" / "lib.rs").write_text("pub fn f() -> u32 { 1 }\n", encoding="utf-8")
+(ws / "Cargo.toml").write_text('[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n', encoding="utf-8")
+(ws / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "nightly-2026-08-31"\n', encoding="utf-8")
+(ws / "crates/frob-core/Cargo.toml").write_text('[package]\nname = "frob-core"\nversion = "0.0.1"\nedition = "2024"\n', encoding="utf-8")
+(ws / "crates/frob-fsim/Cargo.toml").write_text('[package]\nname = "frob-fsim"\nversion = "0.0.1"\nedition = "2024"\n[dependencies]\nfrob-core = { path = "../frob-core" }\n', encoding="utf-8")
+(ws / "crates/frob-cert/Cargo.toml").write_text('[package]\nname = "frob-cert"\nversion = "0.0.1"\nedition = "2024"\n[dependencies]\nfrob-fsim = { path = "../frob-fsim" }\n', encoding="utf-8")
+res = cp.compute_partitions(ws, mode="static")
+if res["crates"]["frob-cert"]["partition"] == "Airlock-Full":
     sys.exit("cross-partition frob-fsim edge correctly escalated frob-cert to Airlock-Full")
 PY
   e2e_cmd --name "verify_cross-partition-fsim-edge" -- \
-    python3 "${E2E_WORK_DIR}/plant_cross.py" "${E2E_REPO_ROOT}"
+    python3 "${E2E_WORK_DIR}/plant_cross.py" "${E2E_REPO_ROOT}" "${E2E_WORK_DIR}"
   e2e_assert_eq "cross_ok_cross-partition-fsim-edge" "${E2E_LAST_EXIT}" "0"
   exit 0
 fi
@@ -76,9 +87,12 @@ REPO_ROOT="${E2E_REPO_ROOT}"
 # ---------------------------------------------------------------------------
 # Stage 1: Compose upstream RCB-03 E2E stage & POSIX unit suite
 # ---------------------------------------------------------------------------
+SUB_LOGS="${E2E_WORK_DIR}/sub_logs"
+mkdir -p "${SUB_LOGS}"
+
 e2e_step "stage1_upstream_rcb03" "Compose rcb_03_fast_lane_precommit.sh and closure_partition_test.sh"
 e2e_cmd --name "run_rcb03_stage" -- \
-  bash "${REPO_ROOT}/scripts/e2e/rcb_03_fast_lane_precommit.sh"
+  env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${REPO_ROOT}/scripts/e2e/rcb_03_fast_lane_precommit.sh"
 e2e_assert_eq "rcb03_stage_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-WS-04"
 
 e2e_cmd --name "run_closure_partition_unit" -- \
@@ -199,7 +213,7 @@ e2e_metric "airlock_full_crates" "${AIR_CNT}" "crates" ">=" "3" --gate "GATE-WS-
 
 # Verify verify_shard.sh plan & isolated target dir layout
 e2e_cmd --name "verify_shard_plan_check" -- \
-  bash "${REPO_ROOT}/scripts/lib/verify_shard.sh" \
+  /bin/bash "${REPO_ROOT}/scripts/lib/verify_shard.sh" \
     --crates frob-cert,frob-cli,frob-weights,xtask,frob-fsim,frob-conformance \
     --plan-only --json
 e2e_assert_eq "verify_shard_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-WS-04"

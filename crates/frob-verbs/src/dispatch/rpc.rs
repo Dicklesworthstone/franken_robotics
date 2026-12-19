@@ -171,6 +171,9 @@ pub fn encode_request(id: &str, req: &Request) -> Result<CanonicalBytes, Dispatc
         w.object(|o| {
             o.member_term("args", &req.args)?;
             o.object("common", |co| req.common.write_canonical(co))?;
+            if let Some(token) = &req.envelope_token {
+                o.str("envelope_token", token)?;
+            }
             o.str("id", id)?;
             o.str("rpc", RPC_SCHEMA_ID)?;
             match &req.session {
@@ -380,11 +383,11 @@ pub fn decode_client_frame(line: &[u8]) -> Result<ClientFrame, RpcFrameError> {
         });
     }
 
-    // Request frame: closed member set {rpc, id, session, verb, args, common}.
+    // A launcher token is optional transport metadata, separate from arguments.
     for (k, _) in members {
         if !matches!(
             k.as_str(),
-            "rpc" | "id" | "session" | "verb" | "args" | "common"
+            "rpc" | "id" | "session" | "verb" | "args" | "common" | "envelope_token"
         ) {
             return Err(RpcFrameError::Malformed {
                 pointer: format!("/{k}"),
@@ -419,6 +422,18 @@ pub fn decode_client_frame(line: &[u8]) -> Result<ClientFrame, RpcFrameError> {
             common,
             session,
             auth: SessionAuth::local_full(),
+            envelope_token: tree
+                .get("envelope_token")
+                .map(|value| {
+                    value
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| RpcFrameError::Malformed {
+                            pointer: "/envelope_token".to_owned(),
+                            reason: "launcher token id must be a string".to_owned(),
+                        })
+                })
+                .transpose()?,
         },
     })
 }

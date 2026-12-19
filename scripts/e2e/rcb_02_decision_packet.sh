@@ -32,7 +32,10 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1]) / "tools/oracle"))
 import decision_packet as dp
-dp.kahn_toposort(["A", "B"], [("A", "B"), ("B", "A")])
+try:
+    dp.kahn_toposort(["A", "B"], [("A", "B"), ("B", "A")])
+except dp.CycleError as exc:
+    sys.exit(f"cycle-detected: {exc.cycle}")
 PY
   e2e_cmd --name "verify_cycle-in-decision-dag" -- \
     python3 "${E2E_WORK_DIR}/plant_cycle.py" "${E2E_REPO_ROOT}"

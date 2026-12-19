@@ -183,6 +183,7 @@ pub struct InProcess {
     daemon: Option<DaemonClient>,
     has_local_ledger: bool,
     diagnostic_path: String,
+    registries_root: Option<std::path::PathBuf>,
 }
 
 impl InProcess {
@@ -195,6 +196,7 @@ impl InProcess {
             daemon: None,
             has_local_ledger: false,
             diagnostic_path: ".frob/diag/dispatch-fault.txt".to_owned(),
+            registries_root: std::env::var_os("FROB_REGISTRIES_ROOT").map(Into::into),
         }
     }
 
@@ -214,6 +216,12 @@ impl InProcess {
     }
 
     #[must_use]
+    pub fn with_registries_root(mut self, root: Option<std::path::PathBuf>) -> Self {
+        self.registries_root = root;
+        self
+    }
+
+    #[must_use]
     pub const fn pipeline(&self) -> &Pipeline {
         &self.pipeline
     }
@@ -229,6 +237,7 @@ impl InProcess {
         resolved: &ResolvedRequest,
         handler: &dyn VerbHandler,
         in_process_run_warnings: bool,
+        _launcher_token: Option<&str>,
     ) -> Result<JobStream, DispatchError> {
         cx.checkpoint()?;
         let refusals = self.pipeline.refusals();
@@ -237,6 +246,32 @@ impl InProcess {
             diagnostic_path: &self.diagnostic_path,
         };
         let mut sink = VecProgressSink(Vec::new());
+
+        #[cfg(feature = "meter")]
+        let run = if in_process_run_warnings && !resolved.common.estimate_only {
+            use crate::envelope_meter::{Error, local};
+            match local::start(
+                resolved,
+                _launcher_token,
+                self.registries_root.as_deref(),
+                self.pipeline.budget().map(Arc::as_ref),
+            ) {
+                Ok(run) => Some(run),
+                Err(Error::Refused(r)) => {
+                    let env = local::refusal(&resolved.verb, &r)?;
+                    return Ok(JobStream::single_envelope(WireEnvelope::from_envelope(
+                        &env, refusals,
+                    )?));
+                }
+                Err(Error::State(e)) => return Err(DispatchError::Protocol(e)),
+            }
+        } else {
+            None
+        };
+        #[cfg(feature = "meter")]
+        let limited = run.as_ref().map(|r| cx.bounded_by(r.admission.deadline));
+        #[cfg(feature = "meter")]
+        let cx = limited.as_ref().unwrap_or(cx);
 
         let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
             handler.run(cx, resolved, &ctx, &mut sink)
@@ -261,6 +296,10 @@ impl InProcess {
                     .unwrap_or_else(|_| fault())
             }
         };
+        #[cfg(feature = "meter")]
+        if let Some(run) = run {
+            env = run.finish(cx, env)?;
+        }
 
         if resolved.bound != Bound::new() {
             env = env.with_bound(resolved.bound.clone());
@@ -383,7 +422,7 @@ impl Dispatch for InProcess {
         // Step 7: Route by (kind, run_tier, daemon reachability).
         match resolved.kind {
             Kind::Read | Kind::Mutate | Kind::Admin => {
-                self.execute_local(cx, &resolved, handler.as_ref(), false)
+                self.execute_local(cx, &resolved, handler.as_ref(), false, None)
             }
             Kind::Run => {
                 if let Some(daemon) = &self.daemon {
@@ -397,7 +436,13 @@ impl Dispatch for InProcess {
                     }
                 }
                 match resolved.run_tier {
-                    RunTier::Cpu => self.execute_local(cx, &resolved, handler.as_ref(), true),
+                    RunTier::Cpu => self.execute_local(
+                        cx,
+                        &resolved,
+                        handler.as_ref(),
+                        true,
+                        req.envelope_token.as_deref(),
+                    ),
                     RunTier::Device => self.refuse_no_daemon_device(&resolved.verb),
                 }
             }

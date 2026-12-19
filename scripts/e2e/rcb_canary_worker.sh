@@ -34,19 +34,28 @@ fi
 # ---------------------------------------------------------------------------
 if e2e_plant "api-breaking-missing-mod"; then
   e2e_step "plant_api_breaking_missing_mod" "Plant lib.rs referencing missing mod file for E0583 AST precheck (must fail)"
-  mkdir -p "${E2E_WORK_DIR}/bad_crate/src"
-  printf 'pub mod nonexistent_module;\n' > "${E2E_WORK_DIR}/bad_crate/src/lib.rs"
   cat > "${E2E_WORK_DIR}/check_mod.py" <<'PY'
+import subprocess
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1]) / "scripts/admission"))
 import fsim_candidate as fc
-missing = fc.check_mod_completeness(Path(sys.argv[2]))
+g = Path(sys.argv[2]) / "bad_crate_git"
+(g / "crates/fs-scenario/src").mkdir(parents=True, exist_ok=True)
+(g / "crates/fs-scenario/src/lib.rs").write_text("pub mod nonexistent_module;\n", encoding="utf-8")
+subprocess.run(["git", "-C", str(g), "init", "-q"], timeout=30, check=True)
+subprocess.run(["git", "-C", str(g), "config", "user.email", "t@e.test"], timeout=30, check=True)
+subprocess.run(["git", "-C", str(g), "config", "user.name", "T"], timeout=30, check=True)
+subprocess.run(["git", "-C", str(g), "add", "."], timeout=30, check=True)
+subprocess.run(["git", "-C", str(g), "commit", "-q", "-m", "e0583"], timeout=30, check=True)
+rev = subprocess.check_output(["git", "-C", str(g), "rev-parse", "HEAD"], text=True, timeout=30).strip()
+inv = fc.inventory(g, rev)
+missing = fc.ast_mod_completeness_errors(g, rev, inv)
 if missing:
     sys.exit(f"E0583 missing mod detected: {missing}")
 PY
   e2e_cmd --name "verify_api-breaking-missing-mod" -- \
-    python3 "${E2E_WORK_DIR}/check_mod.py" "${E2E_REPO_ROOT}" "${E2E_WORK_DIR}/bad_crate"
+    python3 "${E2E_WORK_DIR}/check_mod.py" "${E2E_REPO_ROOT}" "${E2E_WORK_DIR}"
   e2e_assert_eq "mod_ok_api-breaking-missing-mod" "${E2E_LAST_EXIT}" "0"
   exit 0
 fi

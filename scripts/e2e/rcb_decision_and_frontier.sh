@@ -39,10 +39,32 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1]) / "scripts/lib"))
 import swarm_frontier as sf
-w_kitchen = sf.product_weight("frob-kitchen-decoy", ["kitchen"], "open", False, False)
-w_spine = sf.product_weight("frob-bd-006", ["m0", "solid"], "open", True, False)
-if w_kitchen < w_spine:
-    sys.exit(f"kitchen weight ({w_kitchen}) properly quarantined below spine ({w_spine}); decoy flood rejected")
+b_kitchen = sf.BeadRecord(
+    id="frob-kitchen-decoy",
+    title="Kitchen decoy steering polish",
+    status="open",
+    priority=0,
+    issue_type="task",
+    assignee="",
+    description="tools/kitchen_demo/a.ts",
+    labels=("kitchen",),
+    comment_count=0,
+)
+b_spine = sf.BeadRecord(
+    id="frob-bd-006",
+    title="[BD-006] Core stack admission",
+    status="open",
+    priority=0,
+    issue_type="task",
+    assignee="",
+    description="crates/frob-core/src/lib.rs",
+    labels=("m0", "solid"),
+    comment_count=0,
+)
+w_kitchen, cat_k = sf.classify_product_weight(b_kitchen, set(), set())
+w_spine, cat_s = sf.classify_product_weight(b_spine, {"frob-bd-006"}, set())
+if w_kitchen == 0.0 and w_kitchen < w_spine:
+    sys.exit(f"kitchen weight ({w_kitchen}, {cat_k}) properly quarantined below spine ({w_spine}, {cat_s}); decoy flood rejected")
 PY
   e2e_cmd --name "verify_kitchen-decoy-flood" -- \
     python3 "${E2E_WORK_DIR}/plant_kitchen.py" "${E2E_REPO_ROOT}"
@@ -64,7 +86,7 @@ cones = {
     "B": {f"u{i}" for i in range(19)} | {"u20"},
     "C": {f"v{i}" for i in range(10)},
 }
-picked, _total, _saved = dm.celf_select(cones, weights, 2)
+picked, _total, _saved = dm.celf_submodular_select(["A", "B", "C"], cones, weights, 2)
 if [p[0] for p in picked] == ["A", "C"]:
     sys.exit("CELF correctly picked (A, C) rejecting naive overlapping (A, B)")
 PY

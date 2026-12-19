@@ -30,15 +30,21 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1]) / "scripts/lib"))
 import closure_partition as cp
-part = cp.partition_crates(
-    {"frob-core": [], "frob-fsim": ["frob-core"], "frob-cli": ["frob-core", "frob-fsim"]},
-    airlock_roots={"frob-fsim"},
-)
-if part["frob-cli"] != "Surface-Fast":
-    sys.exit("planted frob-fsim edge escalated frob-cli out of Surface-Fast")
+ws = Path(sys.argv[2]) / "plant_airlock_ws"
+for c in ("frob-core", "frob-fsim", "frob-cli"):
+    (ws / "crates" / c / "src").mkdir(parents=True, exist_ok=True)
+    (ws / "crates" / c / "src" / "lib.rs").write_text("pub fn f() -> u32 { 1 }\n", encoding="utf-8")
+(ws / "Cargo.toml").write_text('[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n', encoding="utf-8")
+(ws / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "nightly-2026-08-31"\n', encoding="utf-8")
+(ws / "crates/frob-core/Cargo.toml").write_text('[package]\nname = "frob-core"\nversion = "0.0.1"\nedition = "2024"\n', encoding="utf-8")
+(ws / "crates/frob-fsim/Cargo.toml").write_text('[package]\nname = "frob-fsim"\nversion = "0.0.1"\nedition = "2024"\n[dependencies]\nfrob-core = { path = "../frob-core" }\n', encoding="utf-8")
+(ws / "crates/frob-cli/Cargo.toml").write_text('[package]\nname = "frob-cli"\nversion = "0.0.1"\nedition = "2024"\n[dependencies]\nfrob-core = { path = "../frob-core" }\nfrob-fsim = { path = "../frob-fsim" }\n', encoding="utf-8")
+res = cp.compute_partitions(ws, mode="static")
+if res["crates"]["frob-cli"]["partition"] != "Surface-Fast":
+    sys.exit(f"planted frob-fsim edge escalated frob-cli out of Surface-Fast to {res['crates']['frob-cli']['partition']}")
 PY
   e2e_cmd --name "verify_airlock-leak-in-surface-fast" -- \
-    python3 "${E2E_WORK_DIR}/plant_airlock.py" "${E2E_REPO_ROOT}"
+    python3 "${E2E_WORK_DIR}/plant_airlock.py" "${E2E_REPO_ROOT}" "${E2E_WORK_DIR}"
   e2e_assert_eq "partition_ok_airlock-leak-in-surface-fast" "${E2E_LAST_EXIT}" "0"
   exit 0
 fi

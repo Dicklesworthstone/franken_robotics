@@ -217,6 +217,14 @@ fn copy_real_repo_to_scratch(label: &str) -> (PathBuf, PathBuf) {
         &scratch_repo.join(docking_exact),
         &siblings_root,
     );
+    // The root manifest names `surface/frob-mcp` as a workspace member outside `crates/*`
+    // (BD-023); without it `cargo metadata` refuses the whole scratch workspace.
+    let frob_mcp = "surface/frob-mcp";
+    copy_real_crate_for_metadata(
+        &real_root.join(frob_mcp),
+        &scratch_repo.join(frob_mcp),
+        &siblings_root,
+    );
 
     (base, scratch_repo)
 }
@@ -252,6 +260,9 @@ fn one_version_per_binary_clean_tree() {
         [
             "frob",
             "frob-e2e",
+            "frob-launch",
+            "frob-mcp",
+            "frob-surface-diff",
             "frob-tenfold",
             "frob-tenfold-score",
             "frob-verify",

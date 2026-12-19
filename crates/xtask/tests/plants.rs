@@ -1211,6 +1211,7 @@ fn build_real_tree_scratch_copy(label: &str) -> PathBuf {
         "schemas",
         "receipts",
         "kernels",
+        "surface",
         "tools",
     ] {
         let src = real.join(dir);

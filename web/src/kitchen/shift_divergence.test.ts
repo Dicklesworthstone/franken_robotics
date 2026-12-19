@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { comparisonBands, divergenceInputs, divergenceMarkdown, divergenceRow, divergenceTable, type DivergenceInputs } from "./shift_divergence";
+import { comparisonBands, comparisonLabels, divergenceInputs, divergenceMarkdown, divergenceRow, divergenceTable, type DivergenceInputs } from "./shift_divergence";
 
 const robot = (impulse: number, events: number, clearance: number) =>
   ({ contactImpulseNs: impulse, collisionEvents: events, nearMissTicks: 0, ttcUnder1sTicks: 2, minClearanceM: clearance });
@@ -115,24 +115,55 @@ test("the physics comparison holds the clock and draw fixed, allowing world read
   }));
   const p = run("planar");
   expect(comparisonBands(p, run("world"))).toEqual({});
+  expect(comparisonLabels(p, run("world"))).toEqual(["planar", "world"]);
   expect(() => comparisonBands(p, run("world", 1, 1, 30))).toThrow(/clock/);
   expect(() => comparisonBands(p, run("world", 1, 2))).toThrow(/seed/);
   expect(() => comparisonBands(p, run("world", 1.2))).toThrow(/labour/);
 });
 
 test("same-physics comparison compares two world variants and renders custom labels", () => {
-  const run = (digest: string) => divergenceInputs(JSON.stringify({
+  const run = (digest: string, armDogBody?: string) => divergenceInputs(JSON.stringify({
     mode: "hybrid", menu: "minestrone", opening: "storage", physics: "world", elapsed: 600,
-    history: planar.jobs, jobs: ["board-setup"], mechanicsStepS: 1 / 30, digest,
+    history: planar.jobs, jobs: ["board-setup"], mechanicsStepS: 1 / 30, digest, armDogBody,
     factors: { seed: 101, values: { labour: 1, "read-delay": 0 } },
     safety: { contactPoints: 400, contactTicks: 120, byRobot: planar.robots },
   }));
-  const authored = run("old1"), spot = run("new2");
+  const authored = run("old1"), spot = run("new2", "spot");
+  expect(comparisonLabels(authored, spot)).toEqual(["authored", "spot"]);
+  expect(comparisonLabels(spot, authored)).toEqual(["spot", "authored"]);
+  expect(comparisonLabels(authored, run("new2", "authored"))).toEqual(["world baseline", "world candidate"]);
+  expect(() => run("bad", "unknown")).toThrow(/arm-dog/);
   expect(() => comparisonBands(authored, spot)).toThrow(/planar/);
   expect(comparisonBands(authored, spot, {}, { samePhysics: true })).toEqual({});
   const rows = divergenceTable(authored, spot);
-  const md = divergenceMarkdown("Spot vs authored", authored, spot, rows, ["authored", "spot"]);
+  const md = divergenceMarkdown("Spot vs authored", authored, spot, rows);
   expect(md).toContain("- authored digest `old1`");
   expect(md).toContain("- spot digest `new2`");
   expect(md).toContain("| output | authored | spot | gap |");
+  expect(divergenceMarkdown("Body", authored, spot, rows, ["32 kg", "40.5 kg"])).toContain("- 40.5 kg digest `new2`");
+});
+
+test("Spot and authored world runs must hold sensing delay and the drivetrain setting fixed", () => {
+  const run = (settings: object) => divergenceInputs(JSON.stringify({
+    physics: "world", mode: "hybrid", menu: "minestrone", elapsed: 600, history: planar.jobs,
+    safety: { contactPoints: 400, contactTicks: 120, byRobot: planar.robots }, ...settings,
+  }));
+  const compare = (a: object, b: object) => comparisonBands(run(a), run(b), {}, { samePhysics: true });
+  const spot = { armDogBody: "spot", readDelayTicks: 2 };
+  expect(() => compare({}, spot)).toThrow(/read delay/);
+  expect(() => compare({ readDelayTicks: 2, drivetrains: { robots: [] } }, spot)).toThrow(/drivetrain/);
+  expect(compare({ factors: { values: { "read-delay": 2 } } }, spot)).toEqual({});
+  expect(compare({ readDelayTicks: 2 }, spot)).toEqual({});
+  expect(compare({}, { readDelayTicks: 2 })).toEqual({});
+});
+
+test("an earlier dry delivery by a cook stays distinct from a faster robot carry", () => {
+  const base = { ...world, jobs: [{ id: "dry", atS: 233.7, worker: "quad-arm-01" }] };
+  const spot = { ...world, jobs: [{ id: "dry", atS: 184.4, worker: "chef-line" }] };
+  const rows = divergenceTable(base, spot);
+  expect(rows[0]?.job).toEqual({ id: "dry", planarWorker: "quad-arm-01", worldWorker: "chef-line" });
+  expect(rows[0]?.gap).toBeCloseTo(-49.3, 8);
+  expect(divergenceMarkdown("Carry", base, spot, rows, ["authored", "spot"]))
+    .toContain("dry completed by quad-arm-01 (authored) and chef-line (spot)");
+  expect(divergenceMarkdown("Carry", base, base, divergenceTable(base, base))).not.toContain("dry completed by");
 });

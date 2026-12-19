@@ -199,11 +199,13 @@ export interface Probe {
 export function measureSignedShift(plant: Plant, scope: ArcScope, magnitudeM: number, probes: Probe[]) {
   const calibration = new ArcCalibration();
   const fitted = calibration.measure(scope, magnitudeM, (commands, setting) => {
-    const reading = measureArcRun(plant, scope, commands, 0.421);
+    const path: ArcState[] = [];
+    const verify = commands.at(-1)?.phase === 8;
+    const reading = measureArcRun(plant, scope, commands, 0.421, verify ? p => path.push({...p}) : undefined);
     const kind = reading.stops.length === 2 ? 'forward-left' :
       commands.find(c => c.omega !== 0)!.omega > 0 ? 'verify-positive' : 'verify-negative';
     probes.push({kind, setting, responseM: predictedShift(relativeArc(reading.stops[0]!, reading.stops[1]!)), reading});
-    return reading;
+    return verify ? {...reading, path} : reading;
   });
   return {calibration, fitted};
 }

@@ -35,6 +35,7 @@ import { worldElapsed } from "./world_clock";
 import { movingClearance, physicalFixtures, type FixtureMotion } from "./moving_fixtures";
 import { dockedChassisFootprint } from "./meal_navigation";
 import {floorRectGap, type FloorRect} from "./patrol_footprint";
+import {SidestepRun, type SidestepIntent, type SweepScene} from "./sidestep";
 import {PATROL_FAMILY, patrolRobot, type PatrolWorld} from "./patrol_world_family";
 
 export const CAYLEY_BOUND_SQUARED = 0.04;
@@ -614,6 +615,7 @@ export interface PlanarSubstep {
   y: number;
   yaw: number;
   vxBody: number;
+  requestedVx?: number;
   requestedYawRate: number;
   yawRate: number;
   steering: number;
@@ -914,6 +916,8 @@ interface InternalRobot {
   active_path: Vec3[];
   active_path_idx: number;
   task: { dockYaw: number; toleranceM: number; precision: boolean; holding: boolean; faceDockOnApproach: DockFacing; reverseWaypoint?: number;
+    sidestep?: SidestepRun;
+    brakeBeforeRoute?: boolean;
     retry?: StanceRetry;
     balanceReach?: boolean;
     /** A docked robot in FrankenSim's world is stepping back toward the centre of its station. */
@@ -1823,6 +1827,8 @@ export class CommissaryFleetController {
    * back along the final segment, keeping the front toward the bay. */
   setTaskPath(robotId: string, waypoints: Vec3[], label: string, docking?: {
     yaw?: number; toleranceM: number; faceDockOnApproach?: DockFacing; reverseApproach?: boolean;
+    /** An explicit single-goal wheel maneuver. Ordinary reverse approaches never select it. */
+    sidestep?: SidestepIntent;
     retryEmptyStance?: boolean;
     /** Counter the forward moment of a single extended arm at a work surface. */
     balanceReach?: boolean;
@@ -1844,6 +1850,11 @@ export class CommissaryFleetController {
     if (backOut && motion !== "ackermann" && motion !== "diff") {
       throw new Error("reverse approach requires an Ackermann or differential drive");
     }
+    const intent = docking?.sidestep;
+    if (intent && (backOut || waypoints.length !== 1 || docking.yaw === undefined ||
+        (robot.archetype_id !== "ackermann" && robot.archetype_id !== "diff-drive"))) {
+      throw new Error("sidestep requires a single oriented dock, supported wheel chassis and distinct maneuver intent");
+    }
     let dockYaw = robot.yaw_rad;
     for (let i = path.length - 2; i >= -1; i--) {
       const from = i < 0 ? robot.pose.t : path[i]!;
@@ -1859,6 +1870,8 @@ export class CommissaryFleetController {
       robot.task.dockYaw === (docking.yaw ?? dockYaw) && robot.task.toleranceM === docking.toleranceM &&
       robot.goal_pos_m[0] === goal[0] && robot.goal_pos_m[1] === goal[1];
     const retry = sameDock ? robot.task?.retry : undefined;
+    const interrupted = robot.task?.sidestep && !robot.task.sidestep.status().complete;
+    const brakeBeforeRoute = interrupted || robot.task?.brakeBeforeRoute;
     robot.active_path = path;
     robot.active_path_idx = 0;
     robot.goal_pos_m = [...goal];
@@ -1866,19 +1879,39 @@ export class CommissaryFleetController {
     robot.mission_leg = label;
     robot.task = { dockYaw: docking?.yaw ?? dockYaw, toleranceM: docking?.toleranceM ?? TASK_WAYPOINT_RADIUS_M,
       precision: !!docking, holding: false,
+      ...(intent ? {sidestep: new SidestepRun(intent, {x: robot.pose.t[0], y: robot.pose.t[1],
+        yawRad: robot.yaw_rad}, this.sim_time_s)} : brakeBeforeRoute ? {brakeBeforeRoute: true} : {}),
       ...(docking?.balanceReach && { balanceReach: true }),
       ...(docking?.retryEmptyStance && { retry: {attempts: retry?.attempts ?? 0, returns: retry?.returns ?? 0, stillS: 0, centredS: 0} }),
       ...(backOut ? {reverseWaypoint: path.length - 1} : {}),
       faceDockOnApproach: (motion === "legged" || motion === "holonomic") && (docking?.faceDockOnApproach ?? false) };
   }
 
+  sidestepStatus(robotId: string) {
+    return this.robots.find(r => r.id === robotId)?.task?.sidestep?.status();
+  }
+
+  /** Last body twist dispatched to the actuator loop, in m/s and rad/s. */
+  lastDriveRequest(robotId: string) {
+    const pending = (this.robots.find(r => r.id === robotId) as (InternalRobot & {
+      _pendingCmd?: {cmdVx: number; cmdVy: number; cmdWz: number};
+    }) | undefined)?._pendingCmd;
+    return pending && {vx: pending.cmdVx, vy: pending.cmdVy, omega: pending.cmdWz};
+  }
+
+  stopSidestep(robotId: string) {
+    this.robots.find(r => r.id === robotId)?.task?.sidestep?.interrupt("interrupted", this.tick);
+  }
+
   isTaskDocked(robotId: string): boolean {
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) throw new Error(`unknown robot ${robotId}`);
     const task = robot.task;
-    return !!task?.holding && robot.joints.world_settled !== false && (!task.retry || centredForReach(task.retry))
+    return !!task && (task.sidestep ? task.sidestep.status().complete : task.holding) &&
+      robot.joints.world_settled !== false && (!task.retry || centredForReach(task.retry))
       && Math.hypot(robot.pose.t[0] - robot.goal_pos_m[0], robot.pose.t[1] - robot.goal_pos_m[1]) <= task.toleranceM
-      && (ARCHETYPE_CATALOG[robot.archetype_id]?.motionClass === "ackermann" || Math.abs(wrapAngle(task.dockYaw - robot.yaw_rad)) < 0.035)
+      && ((!task.sidestep && ARCHETYPE_CATALOG[robot.archetype_id]?.motionClass === "ackermann") ||
+        Math.abs(wrapAngle(task.dockYaw - robot.yaw_rad)) < 0.035)
       && Math.hypot(...robot.linear_vel_mps) < 0.025 && Math.abs(robot.angular_vel_rps[2]) < 0.055;
   }
 
@@ -1965,7 +1998,7 @@ export class CommissaryFleetController {
   }
 
   /** A camera entry controls its named robot. Only the focal robot inherits the default when absent.
-   * If supplied, planarTrace collects one sample per robot per TS substep in execution order. */
+   * If supplied, planarTrace collects TS or native substeps in execution order. */
   step(dtS: number, focalDefault: WmStepInput, perRobot?: ReadonlyMap<string, WmStepInput>,
     translationLaw: TranslationLaw = "log", planarTrace?: PlanarSubstep[]): FleetPacket {
     // Check terminal worker failures before changing any pose or clock. A world
@@ -1981,6 +2014,7 @@ export class CommissaryFleetController {
     const oldLegs = this.robots.map(legSample);
     const lostTraction = new Set<string>();
     const peers = clearancePeers(this.robots, !this.shiftMode && this.sceneSweepsArticulatedRobots);
+    if (this.robots.some(r => r.task?.sidestep)) this.initializeNativeMechanics();
     const nextTime = this.sim_time_s + dt;
     for (const robot of this.robots) {
       const spec = loadedSpec(robot, this.sceneSweepsArticulatedRobots);
@@ -1990,7 +2024,7 @@ export class CommissaryFleetController {
       const lastWaypoint = robot.active_path_idx + 1 === robot.active_path.length;
       const approachApron = robot.task?.faceDockOnApproach && robot.active_path_idx + 2 === robot.active_path.length;
       if (robot.task && lastWaypoint) {
-        robot.task.holding = distSub <= robot.task.toleranceM;
+        robot.task.holding = (!robot.task.sidestep || robot.task.sidestep.status().complete) && distSub <= robot.task.toleranceM;
       } else if (!lastWaypoint && (approachApron
         ? distSub < 0.035 && Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < 0.045
         : distSub < (robot.task ? TASK_WAYPOINT_RADIUS_M : 0.42))) {
@@ -2258,9 +2292,61 @@ export class CommissaryFleetController {
         if (!robot.task && remaining <= 1 && subDist < WORLD_STATION_RADIUS_M) cmdVx = cmdVy = 0;
       }
 
+      // A measured maneuver owns the desired twist only while the normal
+      // supervisor, task, timing and observed scene all admit it.
+      let sweepScene: SweepScene | undefined;
+      const task = robot.task;
+      if (task?.sidestep) {
+        sweepScene = {
+          width: this.map.room_width_m, depth: this.map.room_depth_m,
+          solids: [
+            ...obstacles.map(({min_m: a, max_m: b}) => ({
+              x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, c: 1, s: 0,
+              length: (b[0] - a[0]) / 2, width: (b[1] - a[1]) / 2,
+            })),
+            ...peers.flatMap((peer, i) => {
+              if (peer.id === robot.id) return [];
+              const other = this.robots[i]!, rect = peer.rect;
+              const radius = this.wasmPhysics ? 0 : Math.max(peer.r, 0.16);
+              const length = Math.max(rect.length, radius), width = Math.max(rect.width, radius);
+              // Rechecked every tick. A moving peer can approach throughout
+              // the braking interval, including the swing of its far corner.
+              const travel = 0.5 * (Math.hypot(...other.linear_vel_mps) +
+                Math.abs(other.angular_vel_rps[2]) * Math.hypot(length, width));
+              return [{...rect, length: length + travel, width: width + travel}];
+            }),
+          ],
+        };
+        const contact = robot.mechanics.contact;
+        const cmd = task.sidestep.next({
+          tick: this.tick, timeS: this.sim_time_s, dt: dtS,
+          x: curPos[0], y: curPos[1], yawRad: robot.yaw_rad, body: robot.archetype_id,
+          backend: this.wasmPhysics ? "wasm" : "ts", goal: {x: activeSub[0], y: activeSub[1], yawRad: task.dockYaw},
+          eligibleTask: lastWaypoint && robot.active_path.length === 1 && task.precision && task.toleranceM <= 0.05 &&
+            activeSub[0] === robot.goal_pos_m[0] && activeSub[1] === robot.goal_pos_m[1] &&
+            !this.movingFixtures?.length && !inWorld && (!this.useWasm || !!this.wasmPhysics),
+          blocked: shieldActive || minClear < 0.22 || speedScale < 1 || !!wm ||
+            (!this.shiftMode && this.sim_time_s < (robot.patrolStartDelayS ?? 0)),
+          // A payload supplies mass and offset but no certified extent.
+          // A loaded peer's envelope is therefore also unknown.
+          wet: this.hazards.wet_floor, loaded: this.robots.some(r => !!r.payload),
+          vx: robot.linear_vel_mps[0], vy: robot.linear_vel_mps[1], omega: robot.angular_vel_rps[2],
+          roll: robot.roll_rad, pitch: robot.pitch_rad, heave: robot.pose.t[2],
+          rollRate: robot.roll_rate_rps, pitchRate: robot.pitch_rate_rps,
+          steer: this.wasmPhysics ? null : robot.joints.steer_rad, grip: contact.mu_floor,
+          slip: Math.max(Math.abs(contact.step_peak_slip_ratio ?? 0), Math.abs(contact.slip_ratio)),
+          bumper: contact.bumper_force_n, scene: sweepScene,
+        });
+        cmdVx = cmd.vx;
+        cmdVy = 0;
+        cmdWz = cmd.omega;
+      } else if (task?.brakeBeforeRoute) {
+        cmdVx = cmdVy = cmdWz = 0;
+        if (Math.hypot(...robot.linear_vel_mps, robot.angular_vel_rps[2]) < 1e-8) task.brakeBeforeRoute = false;
+      }
       // Record per-robot Lie control commands; dynamics & MuJoCo PGS collisions execute in coupled substeps below
       (robot as any)._pendingCmd = {
-        spec,
+        spec, sweepScene,
         // A settled whole-body stance can be clear while the coarser planar hull overlaps a wall.
         // Keep its last measured station, twist and bumper for the scene's stationary chassis sweep.
         restingDock: inWorld && this.worldDocking.has(robot.id) && robot.joints.world_settled
@@ -2401,6 +2487,17 @@ export class CommissaryFleetController {
         // attainable frame command cannot spuriously release the planted shoes.
         const remaining = NUM_SUBSTEPS - sub;
         for (const [i, robot] of this.robots.entries()) {
+          if (robot.task?.brakeBeforeRoute || robot.task?.sidestep?.status().failure) {
+            // Zero twist remains the stop request. The native servo divides
+            // the velocity change by subDt, so limit its braking effort to
+            // leave a quarter of available grip for lateral load transfer.
+            const bi = i * IN_STRIDE;
+            const floor = floorContact((robot as any)._pendingCmd.spec,
+              [bodyIn[bi + 1]!, bodyIn[bi + 2]!, 0], bodyIn[bi + 3]!, this.hazards.wet_floor,
+              undefined, this.shiftMode ? undefined : this.patrolWorld?.wetCenterM);
+            const mu = Math.min(floor.fl_mu, floor.fr_mu, floor.rl_mu, floor.rr_mu);
+            bodyIn[bi + 20] = Math.min(bodyIn[bi + 20]!, 0.75 * mu * STANDARD_GRAVITY_MPS2);
+          }
           if (robot.archetype_id !== "g1") continue;
           const bi = i * IN_STRIDE, cmd = (robot as any)._pendingCmd;
           bodyIn[bi + 17] = bodyIn[bi + 4]! + (cmd.cmdVx - bodyIn[bi + 4]!) / remaining;
@@ -2469,6 +2566,24 @@ export class CommissaryFleetController {
         );
         for (let i = 0; i < this.robots.length; i++) {
           const bo = i * OUT_STRIDE, force = out[bo + 21]!;
+          const robot = this.robots[i]!, shift = robot.task?.sidestep;
+          if (shift || planarTrace) {
+            const base = i * IN_STRIDE;
+            const p = {x: out[bo]!, y: out[bo + 1]!, yawRad: out[bo + 2]!,
+              vx: out[bo + 3]!, vy: out[bo + 4]!, omega: out[bo + 5]!,
+              heave: out[bo + 6]!, pitch: out[bo + 7]!, roll: out[bo + 8]!, steer: null};
+            shift?.observe(this.tick, p, out[bo + 10]!, out[bo + 9]!,
+              Math.max(force, out[bo + 20]!), (robot as any)._pendingCmd.sweepScene);
+            planarTrace?.push({robotId: robot.id, index: sub, x: p.x, y: p.y, yaw: p.yawRad,
+              vxBody: p.vx, requestedVx: bodyIn[base + 17]!, requestedYawRate: bodyIn[base + 19]!,
+              yawRate: p.omega, steering: robot.joints.steer_rad, contacts: out[bo + 20]!, forceN: force,
+              point: out[bo + 22]! > 0.5 ? [out[bo + 23]!, out[bo + 24]!] : null, slip: out[bo + 9]!});
+            if (shift?.status().failure) {
+              bodyIn[base + 17] = bodyIn[base + 19] = 0;
+              const ctx = (robot as any)._pendingCmd;
+              ctx.cmdVx = ctx.cmdWz = 0;
+            }
+          }
           peakSlip[i] = Math.max(peakSlip[i]!, out[bo + 9]!);
           if (oldLegs[i] && (out[bo + 9]! > 1e-6 || force > 0)) lostTraction.add(this.robots[i]!.id);
           if (out[bo + 22]! > 0.5 && force > peakContacts[i]!.force) {
@@ -2750,15 +2865,21 @@ export class CommissaryFleetController {
 
         const mech = lastMech[idx]!;
         const ctx = (robot as any)._pendingCmd;
+        const shift = robot.task?.sidestep;
+        shift?.observe(this.tick, {x: rb.x, y: rb.y, yawRad: rb.yaw, vx: vxBody, vy: vyBody, omega: rb.omegaZ,
+          roll: robot.roll_rad, pitch: robot.pitch_rad, heave: robot.pose.t[2], steer: robot.joints.steer_rad},
+          mech.contact.mu_floor, mech.contact.slip_ratio, Math.max(force, pgs.impulseCounts[idx]!), ctx.sweepScene);
         if (planarTrace) {
           const point = pgs.contactPoints[idx];
           planarTrace.push({
             robotId: robot.id, index: sub, x: rb.x, y: rb.y, yaw: rb.yaw, vxBody,
+            ...(shift && {requestedVx: ctx.cmdVx}),
             requestedYawRate: ctx.cmdWz, yawRate: rb.omegaZ, steering: robot.joints.steer_rad,
             contacts: pgs.impulseCounts[idx]!, forceN: force, point: point ? [...point] : null,
             slip: mech.contact.slip_ratio,
           });
         }
+        if (shift?.status().failure) ctx.cmdVx = ctx.cmdWz = 0;
         if (sub === NUM_SUBSTEPS - 1) {
           mech.contact.step_peak_slip_ratio = peak.slip;
           mech.contact.bumper_force_n = peak.force;
@@ -2879,6 +3000,7 @@ export class CommissaryFleetController {
       if (fraction === undefined || (Number.isFinite(fraction) && fraction >= 1)) continue;
       const robot = this.robots.find((r) => r.id === previous.id);
       if (!robot) continue;
+      robot.task?.sidestep?.interrupt("shield", start.tick);
       const end = proposed.robots.find(r => r.id === previous.id)!;
       const result = failed ? structuredClone(previous) : projectRobotMotion(previous, end, fraction, robot.workArm ?? null);
       const p = result.pose_blender_m;

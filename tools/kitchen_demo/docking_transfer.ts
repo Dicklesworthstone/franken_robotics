@@ -8,6 +8,8 @@ import {ARCHETYPE_CATALOG} from '../../web/src/kitchen/frankensim_physics';
 import {BUILTIN_COMMISSARY, CommissaryFleetController, quatFromRpy,
   type KitchenAabb, type PlanarSubstep, type TranslationLaw, type Vec3} from '../../web/src/kitchen/lie_fleet';
 import {floorRectGap} from '../../web/src/kitchen/patrol_footprint';
+import type {ArcCalibration, ArcScope} from '../../web/src/kitchen/arc_response';
+import type {SidestepIntent} from '../../web/src/kitchen/sidestep';
 
 const laws: TranslationLaw[] = ['log', 'body', 'half-angle'];
 const bodies = ['ackermann', 'mecanum', 'quad-mammal', 'mobile-manipulator'];
@@ -84,7 +86,7 @@ export interface Delivery extends Key {
   positive_drive_j: number;
 }
 
-function hullClearance(course: Course, length: number, width: number, margin: number) {
+function hullClearance(course: Pick<Course, 'fixtures'>, length: number, width: number, margin: number) {
   const fixtures = course.fixtures.map(({min_m: a, max_m: b}) => ({x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2,
     c: 1, s: 0, length: (b[0] - a[0]) / 2, width: (b[1] - a[1]) / 2}));
   return (x: number, y: number, yaw: number) => {
@@ -233,6 +235,155 @@ export function fallbackEgress() {
   return rows;
 }
 
+/** The paired wheel-only experiment has its own roster. No entry of the
+ * original four-body, 864-start transfer study is replaced. */
+export function sideBay(scope: ArcScope, yaw: number, displacementM: number, narrow: boolean) {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const point = (x: number, y: number): Vec3 => [12 + c * x - s * y, 12 + s * x + c * y, 0];
+  const goal = point(0, displacementM);
+  const box = (id: string, x: number, y: number, half: number): KitchenAabb => {
+    const p = point(x, y);
+    return {id, min_m: [p[0] - half, p[1] - half, 0], max_m: [p[0] + half, p[1] + half, 1.4]};
+  };
+  const fixtures = [box('left post', 0.35, 2.1, 0.22), box('right post', 0.35, -2.1, 0.22)];
+  // A post outside both dock footprints but inside the forward sweep.
+  if (narrow) fixtures.push(box('intervening post', scope.body === 'ackermann' ? 0.68 : 0.57, 0, 0.048));
+  const native = scope.backend === 'wasm';
+  const fleet = new CommissaryFleetController({
+    ...BUILTIN_COMMISSARY, room_width_m: side, room_depth_m: side, static_aabbs: fixtures,
+  }, 'patrol', undefined, native);
+  if (native && !fleet.initializeNativeMechanics()) throw new Error('Missing native docking mechanics');
+  if (scope.body === 'diff-drive' && !fleet.robots.some(r => r.archetype_id === scope.body)) {
+    const slot = fleet.robots.find(r => r.archetype_id === 'mobile-manipulator');
+    if (!slot) throw new Error('No slot to install differential drive');
+    fleet.setRobotArchetype(slot.id, scope.body);
+  }
+  const robot = fleet.robots.find(r => r.archetype_id === scope.body);
+  if (!robot) throw new Error('Missing wheel chassis');
+  for (const peer of [...fleet.robots]) if (peer !== robot) fleet.removeRobot(peer.id);
+  robot.yaw_rad = yaw;
+  robot.pose = {t: point(0, 0), q: quatFromRpy(0, 0, yaw)};
+  const spec = ARCHETYPE_CATALOG[scope.body]!;
+  const radius = native ? 0 : Math.max(0.16, spec.collision_radius_m);
+  const gap = hullClearance({fixtures}, Math.max(radius, spec.hull_half_len_m, 0.48 * spec.wheelbase_m),
+    Math.max(radius, spec.hull_half_wid_m, 0.52 * spec.track_width_m), 0.04);
+  return {fleet, robot, goal, gap, fixtures, point};
+}
+
+export function sideIntent(calibration: ArcCalibration, scope: ArcScope, displacementM: number): SidestepIntent {
+  return {calibration, scope, displacementM, units: 'm-rad-s', clearanceM: 0.08,
+    budgetS: horizon, observedTick: 0, allowReverse: true};
+}
+
+function attemptSideBay(scope: ArcScope, yaw: number, displacementM: number, narrow: boolean, calibration?: ArcCalibration) {
+  const {fleet, robot, goal, gap} = sideBay(scope, yaw, displacementM, narrow);
+  const hz = scope.controlHz;
+  try {
+    const sidestep = calibration && sideIntent(calibration, scope, displacementM);
+    fleet.setTaskPath(robot.id, [goal], 'lateral dock', {yaw, toleranceM, sidestep});
+    let minGapM = gap(robot.pose.t[0], robot.pose.t[1], yaw);
+    const endpointGapM = Math.min(minGapM, gap(goal[0], goal[1], yaw));
+    let steps = 0, measured = 0, workJ = 0, contacts = 0, slip = 0, shieldTicks = 0;
+    let settledS: number | null = null;
+    let positionM = Infinity, headingRad = Infinity;
+    const commands: Array<[number, number, number, number, number]> = [];
+    const h = createHash('sha256');
+    const trace: PlanarSubstep[] = [];
+    while (steps < hz * horizon) {
+      trace.length = 0;
+      const frame = fleet.step(1 / hz, idle, undefined, 'log', trace);
+      if (frame.engine_backend !== (scope.backend === 'wasm' ? backend : tsBackend) || trace.length !== scope.substeps) {
+        throw new Error('Unexpected backend or substep count');
+      }
+      const packet = frame.robots[0]!;
+      const status = fleet.sidestepStatus(robot.id);
+      const request = fleet.lastDriveRequest(robot.id)!;
+      const phase = status?.command.phase ?? -1;
+      const last = commands.at(-1);
+      if (last && last[2] === phase && last[3] === request.vx && last[4] === request.omega) last[1]++;
+      else commands.push([steps, 1, phase, request.vx, request.omega]);
+      for (const [index, p] of trace.entries()) {
+        if (p.robotId !== robot.id || p.index !== index ||
+            ![p.x, p.y, p.yaw, p.vxBody, p.requestedYawRate, p.yawRate, p.contacts, p.forceN, p.slip].every(Number.isFinite)) {
+          throw new Error('Missing drive readback');
+        }
+        if (status && !status.failure &&
+            (p.requestedVx !== status.command.vx || p.requestedYawRate !== status.command.omega)) {
+          throw new Error('Command disconnected from wheel plant');
+        }
+        const substepGap = gap(p.x, p.y, p.yaw);
+        minGapM = Math.min(minGapM, substepGap);
+        h.update(JSON.stringify([p, substepGap]));
+        slip = Math.max(slip, p.slip);
+        contacts += Number(p.contacts > 0 || p.forceN > 0);
+        measured++;
+      }
+      steps++;
+      for (const motor of packet.mechanics.actuators) workJ += Math.max(0, motor.power_w) / hz;
+      if (packet.wm_fusion.shield_active) shieldTicks++;
+      positionM = Math.hypot(robot.pose.t[0] - goal[0], robot.pose.t[1] - goal[1]);
+      const angle = robot.yaw_rad - yaw;
+      headingRad = Math.abs(Math.atan2(Math.sin(angle), Math.cos(angle)));
+      if (fleet.isTaskDocked(robot.id) && positionM <= toleranceM && headingRad < 0.035 &&
+          Math.hypot(...robot.linear_vel_mps) < 0.025 && Math.abs(robot.angular_vel_rps[2]) < 0.055) {
+        settledS = steps / hz;
+        break;
+      }
+    }
+    const status = fleet.sidestepStatus(robot.id);
+    if (![minGapM, endpointGapM, workJ, positionM, headingRad].every(Number.isFinite)) throw new Error('Invalid dock metrics');
+    return {body: scope.body, backend: scope.backend, hz, integrationHz: hz * scope.substeps,
+      version: scope.version, yaw, displacementM, narrow, calibrated: !!calibration,
+      measured, steps, chargedS: settledS ?? horizon, settledS, positionM, headingRad, workJ, contacts, slip, shieldTicks,
+      minGapM, endpointGapM, durationS: status?.durationS, sweptMarginM: status?.sweptMarginM, issued: status?.issued,
+      failure: status?.failure, commands, traceSha256: h.digest('hex')};
+  } finally {
+    fleet['wasmPhysics']?.free?.();
+  }
+}
+
+export async function sweepSidesteps() {
+  const {measureSignedShift, studyScope} = await import('./arc_response_study');
+  const {createDryEmptyWasmPlant} = await import('./bracket_shift_study');
+  const plant = await createDryEmptyWasmPlant();
+  const trials = [], costs = [];
+  let gained = 0, lost = 0, blockedOrdinarySuccess = 0;
+  try {
+    for (const engine of ['ts', 'wasm'] as const) for (const body of ['ackermann', 'diff-drive'] as const) {
+      for (const hz of [30, 60] as const) {
+        const scope = studyScope(body, [engine, hz, engine === 'ts' ? 4 : 2]);
+        const t0 = process.cpuUsage();
+        const {fitted, calibration} = measureSignedShift(plant, scope, 0.06, []);
+        const elapsed = process.cpuUsage(t0);
+        costs.push({body, engine, hz, probeTicks: fitted.probeTicks, verificationTicks: fitted.verificationTicks,
+          probes: fitted.probeCount, calibrationS: (fitted.probeTicks + fitted.verificationTicks) / hz,
+          cpuUs: elapsed.user + elapsed.system, model: fitted.key});
+        for (const yaw of [0, 1.03, -2.86]) for (const d of [0.06, -0.06]) for (const narrow of [false, true]) {
+          const ordinary = attemptSideBay(scope, yaw, d, narrow);
+          const selected = attemptSideBay(scope, yaw, d, narrow, calibration);
+          trials.push(ordinary, selected);
+          if (!narrow) {
+            gained += Number(ordinary.settledS === null && selected.settledS !== null);
+            lost += Number(ordinary.settledS !== null && selected.settledS === null);
+          } else blockedOrdinarySuccess += Number(ordinary.settledS !== null);
+        }
+      }
+    }
+  } finally {
+    plant.free?.();
+  }
+  const candidates = trials.filter(t => t.calibrated);
+  const clear = candidates.filter(t => !t.narrow && t.settledS !== null && t.settledS <= horizon &&
+    t.settledS === t.durationS && t.issued === t.steps && t.shieldTicks === 0 && t.minGapM >= 0.08 && !t.failure);
+  const refused = candidates.filter(t => t.narrow && t.endpointGapM > 0 && t.issued === 0 &&
+    t.failure?.reason === 'clearance' && t.failure.tick === 0 && t.settledS === null && t.workJ === 0);
+  const passed = clear.length === 48 && refused.length === 48 &&
+    candidates.every(t => t.measured === t.steps * t.integrationHz / t.hz && !t.contacts && !t.slip);
+  const hash = createHash('sha256').update(JSON.stringify({trials, costs}, (k, v) => k === 'cpuUs' ? undefined : v)).digest('hex');
+  return {trials, costs, summary: {hash, passed, clearGained: gained, clearLost: lost, blockedOrdinarySuccess,
+    total: trials.length, clear: clear.length, refused: refused.length}};
+}
+
 function key(k: Key) {
   return [k.body, k.scene, k.route, k.seed, k.hz, k.law].join('/');
 }
@@ -308,7 +459,15 @@ if (import.meta.main) {
   const changes = git('status', '--porcelain', '--', 'docking_transfer.ts', '../../web/src/kitchen',
     '../../web/src/figures', '../../web/static/kitchen/pkg');
   const reverseEgress = process.argv.includes('--reverse-egress');
-  if (process.argv.includes('--ts-egress')) {
+  if (process.argv.includes('--sidestep')) {
+    const {trials, costs, summary} = await sweepSidesteps();
+    const expected = process.argv.find(arg => arg.startsWith('--expect='))?.slice(9);
+    console.log(JSON.stringify({kind: 'setup', revision, changes, horizon, toleranceM, costs,
+      commandColumns: ['tick', 'count', 'phase', 'vx_mps', 'omega_rps']}));
+    for (const trial of trials) console.log(JSON.stringify({kind: 'sidestep', ...trial}));
+    console.log(JSON.stringify({kind: 'summary', ...summary}));
+    if (!summary.passed || (expected !== undefined && expected !== summary.hash)) process.exitCode = 1;
+  } else if (process.argv.includes('--ts-egress')) {
     if (reverseEgress) throw new Error('Run the two backends separately');
     console.log(JSON.stringify({kind: 'setup', revision, changes, backend: tsBackend, side, horizon, clocks, toleranceM,
       manifest: manifest.filter(c => c.route === 'egress')}));

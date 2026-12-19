@@ -1,7 +1,201 @@
 import {expect, test} from 'bun:test';
 import {initKitchenWasm} from '../../web/src/kitchen/badas_edge';
 import {BUILTIN_COMMISSARY, CommissaryFleetController, quatFromRpy, type Vec3} from '../../web/src/kitchen/lie_fleet';
-import {fallbackEgress, manifest, summarize, sweep, type Delivery} from './docking_transfer';
+import {fallbackEgress, manifest, sideBay, sideIntent, summarize, sweep, sweepSidesteps, type Delivery} from './docking_transfer';
+import {hullTravel, sidestepGap} from '../../web/src/kitchen/sidestep';
+import {measureSignedShift, studyScope} from './arc_response_study';
+import {createDryEmptyWasmPlant} from './bracket_shift_study';
+
+const idleWheel = {source: 'idle', frame_seq: 0, latency_ms: 0, speed_mps: 0, steering_rad: 0, accel_mps2: 0, collision_risk: 0};
+
+test('a turning corner can clip an obstruction missed at both endpoint attitudes', () => {
+  const scene = {width: 10, depth: 10,
+    solids: [{x: 5.65, y: 5.65, length: 0.04, width: 0.04, c: 1, s: 0}]};
+  const hull = (yaw: number) => ({x: 5, y: 5, c: Math.cos(yaw), s: Math.sin(yaw), length: 1, width: 0.2});
+  const a = hull(0), b = hull(Math.PI / 2);
+  expect(sidestepGap(a, scene)).toBeGreaterThan(0);
+  expect(sidestepGap(b, scene)).toBeGreaterThan(0);
+  expect(sidestepGap(hull(Math.PI / 4), scene)).toBeLessThan(0);
+  expect(sidestepGap(a, scene) - hullTravel(a, b)).toBeLessThan(0);
+  expect(sidestepGap({...a, x: 1.03}, scene)).toBeLessThan(0);
+  expect(sidestepGap({...a, x: 1.03, length: 0.55}, scene)).toBeGreaterThan(0);
+});
+
+test('a fleet sidestep refuses stale or mixed calibration, missing clearance, a changed load and a late supervisor stop', async () => {
+  const plant = await createDryEmptyWasmPlant();
+  try {
+    for (const body of ['ackermann', 'diff-drive'] as const) {
+      const scope = studyScope(body, ['ts', 30, 4]);
+      const {calibration, fitted} = measureSignedShift(plant, scope, 0.06, []);
+      for (const reason of ['units', 'reverse', 'deadline', 'clock', 'scope', 'stale', 'clearance',
+        'load', 'grip', 'tracking', 'context', 'shield', 'contact'] as const) {
+        const {fleet, robot, goal} = sideBay(scope, 0, 0.06, false);
+        const request = sideIntent(calibration, scope, 0.06);
+        fleet.setTaskPath(robot.id, [goal], 'offset', {yaw: 0, toleranceM: 0.05, sidestep: request});
+        for (let i = 0; i < 5; i++) fleet.step(1 / 30, idleWheel);
+        expect(fleet.sidestepStatus(robot.id)?.issued).toBe(5);
+        switch (reason) {
+          case 'units': Object.assign(request, {units: 'mm-deg-s'}); break;
+          case 'reverse': request.allowReverse = false; break;
+          case 'deadline': request.budgetS = fitted.durationS - 1 / 30; break;
+          case 'scope': request.scope = {...scope, version: 'old'}; break;
+          case 'stale': request.observedTick--; break;
+          case 'clearance': request.clearanceM /= 2; break;
+          case 'load': fleet.setPayload(robot.id, 1, [0, 0.2, 0]); break;
+          case 'grip': fleet.toggleHazard('wet_floor', true); break;
+          case 'tracking': robot.pose.t[1] += 0.01; break;
+          case 'contact': robot.mechanics.contact.bumper_force_n = 0.1; break;
+          case 'context': robot.goal_pos_m[0] += 0.2; break;
+        }
+        fleet.step(reason === 'clock' ? 1 / 60 : 1 / 30,
+          reason === 'shield' ? {...idleWheel, source: 'manual', collision_risk: 1} : idleWheel);
+        expect(fleet.sidestepStatus(robot.id)?.failure).toEqual({reason, tick: 5});
+        expect(fleet.lastDriveRequest(robot.id)).toEqual({vx: 0, vy: 0, omega: 0});
+        expect(fleet.isTaskDocked(robot.id)).toBe(false);
+        fleet.reset();
+        expect(fleet.sidestepStatus(robot.id)).toBeUndefined();
+      }
+      const {fleet, robot, goal} = sideBay(scope, 0, 0.32, false);
+      const large = measureSignedShift(plant, scope, 0.32, []);
+      expect(large.fitted.durationS).toBeGreaterThan(30);
+      fleet.setTaskPath(robot.id, [goal], 'too long', {yaw: 0, toleranceM: 0.05,
+        sidestep: sideIntent(large.calibration, scope, 0.32)});
+      fleet.step(1 / 30, idleWheel);
+      expect(fleet.sidestepStatus(robot.id)).toMatchObject({issued: 0, failure: {reason: 'deadline', tick: 0}});
+    }
+  } finally {
+    plant.free?.();
+  }
+}, 30_000);
+
+test('interruption in every phase stops issued commands without snapping the pose or resurrecting a task', async () => {
+  const plant = await createDryEmptyWasmPlant();
+  try {
+    for (const engine of ['ts', 'wasm'] as const)
+    for (const body of ['ackermann', 'diff-drive'] as const) for (const hz of [30, 60] as const) {
+      const scope = studyScope(body, [engine, hz, engine === 'ts' ? 4 : 2]);
+      const {calibration, fitted} = measureSignedShift(plant, scope, 0.06, []);
+      for (let phase = 0; phase < 9; phase++) {
+        const {fleet, robot, goal} = sideBay(scope, -0.37, -0.06, false);
+        try {
+          fleet.setTaskPath(robot.id, [goal], 'offset', {yaw: -0.37, toleranceM: 0.05, sidestep: sideIntent(calibration, scope, -0.06)});
+          const ticks = fitted.negative.findIndex(c => c.phase === phase) +
+            Math.floor(fitted.negative.filter(c => c.phase === phase).length / 2);
+          for (let i = 0; i < ticks; i++) fleet.step(1 / hz, idleWheel);
+          expect(fleet.sidestepStatus(robot.id)?.command.phase).toBe(phase);
+          const position: Vec3 = [...robot.pose.t];
+          fleet.stopSidestep(robot.id);
+          expect(robot.pose.t).toEqual(position);
+          let peakTravel = 0;
+          for (let i = 0; i < 3 * hz; i++) {
+            fleet.step(1 / hz, idleWheel);
+            peakTravel = Math.max(peakTravel, Math.hypot(robot.pose.t[0] - position[0], robot.pose.t[1] - position[1]));
+            const command = fleet.lastDriveRequest(robot.id)!;
+            const contact = robot.mechanics.contact;
+            if (command.vx || command.vy || command.omega || contact.bumper_force_n ||
+                contact.step_peak_slip_ratio !== 0 || contact.slip_ratio !== 0) {
+              throw new Error('stale command, slip or contact after stop ' + JSON.stringify({engine, body, hz, phase, i, command, contact}));
+            }
+          }
+          expect(peakTravel).toBeLessThan(0.05);
+          expect(Math.hypot(...robot.linear_vel_mps, robot.angular_vel_rps[2])).toBeLessThan(1e-8);
+          expect(fleet.isTaskDocked(robot.id)).toBe(false);
+          expect(fleet.sidestepStatus(robot.id)).toMatchObject({issued: ticks, failure: {reason: 'interrupted', tick: ticks}});
+          fleet.setTaskPath(robot.id, [goal], 'new task', {yaw: -0.37, toleranceM: 0.05});
+          expect(fleet.sidestepStatus(robot.id)).toBeUndefined();
+          fleet.step(1 / hz, idleWheel);
+          expect(fleet.lastDriveRequest(robot.id)).toEqual({vx: 0, vy: 0, omega: 0});
+        } finally {
+          fleet['wasmPhysics']?.free?.();
+        }
+      }
+    }
+  } finally {
+    plant.free?.();
+  }
+}, 60_000);
+
+test('measured shifts dock on both clocks and both plants, rejecting intervening posts before launch', async () => {
+  const {trials, costs, summary} = await sweepSidesteps();
+  expect(summary).toMatchObject({passed: true, total: 192, clear: 48, refused: 48});
+  expect(summary.clearGained).toBeGreaterThan(0);
+  expect(summary.clearLost).toBe(0);
+  expect(summary.blockedOrdinarySuccess).toBeGreaterThan(0);
+  expect(costs).toHaveLength(8);
+  for (const cost of costs) {
+    expect(cost.probes).toBeGreaterThan(2);
+    expect(cost.verificationTicks).toBeGreaterThan(0);
+    expect(cost.calibrationS).toBeGreaterThan(0);
+    const rows = trials.filter(t => t.body === cost.body && t.backend === cost.engine && t.hz === cost.hz);
+    expect(rows).toHaveLength(24);
+    for (const d of [0.06, -0.06]) {
+      const measured = rows.filter(t => t.calibrated && t.displacementM === d);
+      expect(measured).toHaveLength(6);
+      for (const row of measured) {
+        expect(row.contacts).toBe(0);
+        expect(row.slip).toBe(0);
+        expect(row.endpointGapM).toBeGreaterThan(0);
+        expect(row.measured).toBe(row.steps * row.integrationHz / cost.hz);
+        if (row.narrow) {
+          expect(row.issued).toBe(0);
+          expect(row.chargedS).toBe(30);
+          expect(row.failure).toEqual({reason: 'clearance', tick: 0});
+          expect(row.settledS).toBeNull();
+        } else {
+          expect(row.settledS).toBe(23.5);
+          expect(row.headingRad).toBeLessThan(0.035);
+          expect(row.positionM).toBeLessThan(0.05);
+          expect(row.sweptMarginM!).toBeGreaterThan(0);
+          expect(row.workJ).toBeGreaterThan(0);
+          expect(new Set(row.commands.map(c => c[2])).size).toBe(9);
+          expect(row.shieldTicks).toBe(0);
+        }
+      }
+    }
+  }
+}, 60_000);
+
+test('a moved peer or changed fixture revokes a clear swept route on the same tick', async () => {
+  const plant = await createDryEmptyWasmPlant();
+  try {
+    const scope = studyScope('ackermann', ['ts', 30, 4]);
+    const {calibration} = measureSignedShift(plant, scope, 0.06, []);
+    for (const change of ['peer', 'fixture', 'slip', 'shield', 'velocity', 'tilt', 'steering',
+      'surface', 'instantaneous', 'peer-load'] as const) {
+      const {fleet, robot, goal, fixtures, point} = sideBay(scope, 0, 0.06, false);
+      const peerId = fleet.addRobot('diff-drive', 'passing-peer', {position: point(4, 0), yaw: 0});
+      const peer = fleet.robots.find(r => r.id === peerId)!;
+      fleet.setTaskPath(peerId, [peer.pose.t], 'hold', {yaw: 0, toleranceM: 0.05});
+      fleet.setTaskPath(robot.id, [goal], 'offset', {yaw: 0, toleranceM: 0.05, sidestep: sideIntent(calibration, scope, 0.06)});
+      for (let i = 0; i < 116; i++) fleet.step(1 / 30, idleWheel);
+      expect(fleet.lastDriveRequest(robot.id)!.vx).toBeGreaterThan(0);
+      if (change === 'peer') {
+        peer.pose.t = point(0.98, 0);
+        peer.linear_vel_mps[0] = -0.1;
+      } else if (change === 'fixture') {
+        fixtures.push({id: 'closing bay', min_m: point(0.86, -0.12), max_m: [12.91, 12.2, 1]});
+      } else if (change === 'slip') robot.mechanics.contact.step_peak_slip_ratio = 0.001;
+      else if (change === 'velocity') robot.linear_vel_mps[0] *= -1;
+      else if (change === 'tilt') robot.pitch_rad += 0.02;
+      else if (change === 'steering') robot.joints.steer_rad *= -1;
+      else if (change === 'surface') robot.mechanics.contact.mu_floor -= 0.1;
+      else if (change === 'instantaneous') robot.mechanics.contact.slip_ratio = 0.001;
+      else if (change === 'peer-load') fleet.setPayload(peer.id, 2, [-0.4, 0.1, 0]);
+      else fleet.setMotionAcceptance(() => new Map([[robot.id, 0]]));
+      fleet.step(1 / 30, idleWheel);
+      const reason = ['slip', 'surface', 'instantaneous'].includes(change) ? 'grip' :
+        ['velocity', 'tilt', 'steering'].includes(change) ? 'tracking' :
+        change === 'peer-load' ? 'load' : change === 'shield' ? 'shield' : 'clearance';
+      expect(fleet.sidestepStatus(robot.id)?.failure).toEqual({reason, tick: 116});
+      if (change !== 'shield') expect(fleet.lastDriveRequest(robot.id)).toEqual({vx: 0, vy: 0, omega: 0});
+      fleet.step(1 / 30, idleWheel);
+      expect(fleet.lastDriveRequest(robot.id)).toEqual({vx: 0, vy: 0, omega: 0});
+      expect(fleet.isTaskDocked(robot.id)).toBe(false);
+    }
+  } finally {
+    plant.free?.();
+  }
+}, 30_000);
 
 // Constructed times isolate denominator and veto logic from the E2E run below.
 function paired(): Delivery[] {

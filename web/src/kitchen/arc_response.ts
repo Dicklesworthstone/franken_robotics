@@ -141,6 +141,8 @@ export interface ArcReadback {
   peakSlew: number | null;
   /** One after each dwell, starting with the launch. */
   stops: ArcState[];
+  /** Absolute state at every physics substep of a verification run. */
+  path?: readonly ArcState[];
 }
 export type MeasureArcs = (commands: readonly ArcCommand[], setting: Readonly<ArcSetting>) => ArcReadback;
 
@@ -154,7 +156,7 @@ export function settledArc(state: ArcState, backend: ArcScope['backend']): boole
 
 function observe(
   scope: ArcScope, runner: MeasureArcs, commands: readonly ArcCommand[], setting: ArcSetting, segments: number,
-): ArcState[] {
+): ArcReadback {
   const key = arcScopeKey(scope);
   const record = runner(commands, Object.freeze({peakMps: setting.peakMps, arcS: setting.arcS}));
   if (!key || !record || key !== record.scopeKey || key !== arcScopeKey(scope) ||
@@ -169,7 +171,7 @@ function observe(
       !Array.from(record.stops).every(p => settledArc(p, scope.backend))) {
     throw new Error('missing, stale, slipping, obstructed or unsettled arc');
   }
-  return record.stops;
+  return record;
 }
 
 export interface ArcFit extends ArcSetting {
@@ -187,7 +189,7 @@ export function fitForwardArc(scope: ArcScope, magnitudeM: number, run: MeasureA
   for (let arcS = 1.5; ; arcS = Math.min(scope.maxArcS, arcS * 2)) {
     const probe = (peakMps: number) => {
       const cmd = arcCommands(scope, {peakMps, arcS}, 1, true);
-      const [a, b] = observe(scope, run, cmd, {peakMps, arcS}, 1);
+      const [a, b] = observe(scope, run, cmd, {peakMps, arcS}, 1).stops;
       const measured = relativeArc(a!, b!);
       const predictedM = predictedShift(measured);
       if (!Number.isFinite(predictedM) || (peakMps === 0
@@ -248,6 +250,8 @@ export interface CalibratedArc {
   readonly durationS: number;
   readonly positive: readonly ArcCommand[];
   readonly negative: readonly ArcCommand[];
+  /** Absent for endpoint-only measurements, which cannot authorize a route. */
+  readonly paths: Readonly<Partial<Record<ArcSide, readonly Readonly<ArcState>[]>>>;
 }
 
 /** One entry per controller. Revocation also invalidates outstanding
@@ -275,10 +279,30 @@ export class ArcCalibration {
     });
     const positive = arcCommands(frozen, fit, 1);
     const negative = arcCommands(frozen, fit, -1);
+    const paths: Partial<Record<ArcSide, readonly Readonly<ArcState>[]>> = {};
     for (const commands of [positive, negative]) {
-      const stops = observe(frozen, run, commands, fit, 4);
-      if (!checkArcSequence(stops, fit.measured, commands === positive ? magnitudeM : -magnitudeM)) {
+      const side = commands === positive ? 1 : -1;
+      const {stops, path} = observe(frozen, run, commands, fit, 4);
+      if (!checkArcSequence(stops, fit.measured, side * magnitudeM)) {
         throw new Error('signed arc prediction failed');
+      }
+      if (path) {
+        if (path.length !== commands.length * frozen.substeps) throw new Error('incomplete substep path');
+        let stop = 0;
+        paths[side] = Object.freeze(Array.from(path, (p, i) => {
+          const tick = Math.floor(i / frozen.substeps);
+          if (!p || ![p.x, p.y, p.yawRad, p.vx, p.vy, p.omega, p.roll, p.pitch, p.heave,
+            p.pitchRate, p.rollRate, p.heaveRate].every(Number.isFinite) ||
+              (frozen.backend === 'ts' ? p.steer === null || !Number.isFinite(p.steer) : p.steer !== null)) {
+            throw new Error('nonfinite substep');
+          }
+          if ((i + 1) % frozen.substeps === 0 && commands[tick]!.phase % 2 === 0 &&
+              commands[tick + 1]?.phase !== commands[tick]!.phase &&
+              (!settledArc(p, frozen.backend) || !within(p, stops[stop++]!))) {
+            throw new Error('substep path disagrees with settled measurement');
+          }
+          return Object.freeze({...p, ...relativeArc(stops[0]!, p)});
+        }));
       }
     }
     if (key !== arcScopeKey(scope)) throw new Error('arc scope changed during calibration');
@@ -287,7 +311,7 @@ export class ArcCalibration {
     this.#ready = Object.freeze({
       key, magnitudeM, fit: Object.freeze(fit), probeCount, probeTicks,
       verificationTicks: positive.length + negative.length, durationS: positive.length / frozen.controlHz,
-      positive, negative,
+      positive, negative, paths: Object.freeze(paths),
     });
     return this.#ready;
   }

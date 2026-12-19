@@ -1890,7 +1890,7 @@ other = "1.0"
 
 [dependencies.fs-ga]
 features = [
-  "f1",
+  ["f1"],
   ["nested-like-bracket"],
 ]
 path = "../../../frankensim/crates/fs-ga"

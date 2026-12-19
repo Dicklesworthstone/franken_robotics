@@ -245,6 +245,7 @@ docking_exact = { path = "../../tools/pilots/docking_exact" }
 franken-kernel = { path = "../../../asupersync/franken_kernel", default-features = false }
 # D-2 checks the public APIs of construction owners in debug and release.
 # Enabling the mutation umbrella for these imports would forbid release tests.
+frob-algebra = { path = "../frob-algebra", default-features = false, features = ["testkit-projectors"] }
 frob-analyze = { path = "../frob-analyze" }
 frob-arena = { path = "../frob-arena" }
 frob-contact = { path = "../frob-contact" }
@@ -254,7 +255,7 @@ frob-foundry = { path = "../frob-foundry" }
 frob-ground = { path = "../frob-ground" }
 frob-kir = { path = "../frob-kir", default-features = false }
 frob-lemma = { path = "../frob-lemma" }
-frob-lie = { path = "../frob-lie", default-features = false }
+frob-lie = { path = "../frob-lie", default-features = false, features = ["testkit"] }
 frob-lifecycle = { path = "../frob-lifecycle" }
 frob-mission = { path = "../frob-mission" }
 frob-nemesis = { path = "../frob-nemesis" }

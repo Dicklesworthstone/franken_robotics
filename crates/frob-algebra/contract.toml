@@ -8,7 +8,7 @@ plane = "compute"
 determinism = "D0"
 evidence = "Tested"
 gates = []
-refusals = []
+refusals = ["FROB-REF-215"]
 
 [budgets]
 wall_ms = 50
@@ -19,5 +19,9 @@ on_budget = "reference-path"
 on_calibration = "reference-path"
 
 [features]
-frontier-blocks = { tier = "F" }
-testkit = { tier = "F", dev_only = true }
+frontier-blocks = { tier = "F", kill = "KILL-MARROW-BLOCKS" }
+frontier-wreath = { tier = "F", kill = "KILL-MARROW-WREATH" }
+frontier-affine-inertia = { tier = "F", kill = "KILL-MARROW-INERTIA" }
+testkit-projectors = { tier = "S", dev_only = true }
+# Development harness for the gated block implementation.
+testkit = { tier = "S", dev_only = true, kill = "KILL-MARROW-BLOCKS" }

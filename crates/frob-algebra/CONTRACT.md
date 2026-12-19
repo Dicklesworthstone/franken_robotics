@@ -8,16 +8,26 @@ Layer 1, Rank 2 — Compute plane — Tier Solid (`RCB-07B`, §13, §34.2, §34.
 
 ## Inputs
 
+- The Solid `field` module takes rational coefficients and a size budget from
+  `frob_core::exact`. The order for an n-fold rotation is lcm(n,4).
 - Finite groups (`FiniteGroup` variants `C2`, `D2`, `Dn`) and signed permutation actions (`GroupAction`, `SignedPermOp`). Signed images map each source index to its destination. Klein order is `e,lr,fb,diag`. Dihedral order is rotations then reflected rotations $r^j s$, so `Dn(2)` uses `e,diag,lr,fb`.
 - Symmetric positive-definite / linear system matrices `DenseMatrix` and right-hand-side vectors `Vec<f64>`.
 
 ## Outputs
 
+- `CyclotomicField<M>` supplies canonical elements of ℚ(ζₘ), exact inverses,
+  real signs, embeddings into common multiples and enclosing complex intervals.
+  `ExactIsometry` verifies orthogonality and determinant ±1 on real coordinates.
+  Translations affect points, polar vectors use P, and axial vectors use det(P)P.
 - Orthogonal `IsotypicProjector`s with positive rank and `IsotypicBlockSolve` with an explicit `ReynoldsMode`. The former Dn label `complement_2d` splits into `alternating` and `alternating-det` for even orders of rotation and `plane-k` for each frequency $1 \leq k < n/2$ present in the action.
 - `PreparedAction` retains an orthonormal basis across matrices. `PreparedSolve` borrows one immutable matrix, reuses its pivoted factors across right-hand sides and reports backward error and any dense fallback reason. `block_dims` reports the isotypic ranks. `factor_dims()` reports the actual numeric factor sizes, including a dense backup after first use.
 
 ## Invariants
 
+- Equality is coefficient equality after reduction modulo Φₘ. Conjugation maps
+  ζₘ to ζₘ⁻¹. Only ordering uses the distinguished primitive root and outward
+  intervals, after an exact test for zero. Checked short coefficients promote
+  to the shared integer kernel before any overflowing operation.
 - **Projector idempotence and partition of unity:** $P_\chi^2 = P_\chi$, $P_\chi P_{\chi'} = 0$ ($\chi \neq \chi'$), and $\sum_\chi P_\chi = I$ to $< 10^{-12}$.
 - **Equivariance defect bypass:** Whenever $\delta_{\text{sym}} > 10^{-11}$ (for example asymmetric left/right mass or unequal leg inertia), the solver transparently falls back to exact dense Gaussian elimination with partial pivoting and tags `ReynoldsMode::DenseBypass { delta_sym }`.
 - On a real dihedral plane, pair the reflection-even basis with its image under $(R-R^{-1})/(2\sin(2\pi k/n))$. Verify both generator actions, orthogonality and $M Q_i=Q_i A$ for each family before sharing one multiplicity factor. Retain every component of the right-hand side. This rule concerns a linear solve only.
@@ -25,6 +35,11 @@ Layer 1, Rank 2 — Compute plane — Tier Solid (`RCB-07B`, §13, §34.2, §34.
 - **Workspace hygiene (L-1, L-7, L-11):** Layer 1, rank 2, compute plane; zero `unsafe` (`#![forbid(unsafe_code)]`); zero stdout/stderr printing.
 
 ## Refusals
+
+The default 4,096-bit budget applies to reduced numerators and denominators.
+FROB-REF-215 reports the expression, input ranges, observed need and declared
+cap. No approximate value is substituted. A dense field workspace exceeding
+the 64 MiB admission estimate fails with `InvalidShape` before allocating Φ.
 
 Singular matrices return `AlgebraError::SingularMatrix` and invalid group sizes return `AlgebraError::InvalidGroupOrder`. Invalid dimensions, signed permutations, group products and requests exceeding the dense workspace limit return `DimensionMismatch` or `InvalidRepresentation`.
 An unrepresentable norm or a failed original-equation check after dense fallback returns `UnreliableSolve`.
@@ -74,11 +89,18 @@ reference path use finite binary64 (D2). These results are `Tested`.
 
 ## Validity domain
 
+- The exact mechanical policy covers 1 through 12 folds. The field accepts
+  other positive orders subject to the same size and dense storage checks.
+  Integral character tables retain their separate, narrower arithmetic limit.
 - Finite groups $C_2$, $D_2$, and $D_n$ ($n \ge 2$) acting by orthogonal signed permutations, including quotient actions.
 - Finite non-singular linear systems $A x = b$.
 
 ## Oracles
 
+- `tests/cyclotomic.rs` compares computed real minimal polynomials against
+  the seven N13-13 rows and signs against independent fixed-point root
+  bisection. It checks reciprocal, rotation order, mirror parity, refusal
+  and near-zero cases without consulting the floating-point solver.
 - A seeded periodic 18-coordinate system compares four shared 3 by 3 factors with independently pivoted Gaussian elimination and a cached full LU on 1,000 different inputs. An asymmetric single-site load must invalidate the reduction. The test reports preparation and checked application time without inferring a speedup from dimensions.
 
 - Exact residual equivalence $\|x_{\text{reynolds}} - x_{\text{dense}}\|_\infty < 10^{-12}$ on $C_2$- and $D_2$-equivariant systems (`tests/reynolds_sym.rs`).

@@ -15,7 +15,12 @@ rank = 2
 [features]
 default = []
 frontier-blocks = []
-testkit = ["frontier-blocks"]
+frontier-wreath = []
+frontier-affine-inertia = []
+# M8 only needs the Fourier/projector controls. Keep their dev dependency
+# independent of the opt-in equivariant learning layer.
+testkit-projectors = []
+testkit = ["frontier-blocks", "testkit-projectors"]
 
 [dependencies]
 frob-core = { path = "../frob-core" }

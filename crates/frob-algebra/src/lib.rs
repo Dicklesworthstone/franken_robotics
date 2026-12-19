@@ -5,6 +5,7 @@
 
 pub mod blocks;
 pub mod dense;
+pub mod field;
 pub mod group;
 pub mod isotypic_block;
 pub mod reynolds;

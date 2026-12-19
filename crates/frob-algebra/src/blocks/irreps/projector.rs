@@ -31,7 +31,7 @@ impl Characters<'_> {
         self.project(action, row, true)
     }
 
-    #[cfg(feature = "testkit")]
+    #[cfg(feature = "testkit-projectors")]
     pub fn projector_without_conjugate(
         &self,
         action: &[SignedPermOp],
@@ -139,7 +139,7 @@ impl Projector {
 
     /// Apply the matrix to the actual C_n eigenvector w_k = z^(-jk).
     /// A conjugate swap is invisible to a rank or idempotence check.
-    #[cfg(feature = "testkit")]
+    #[cfg(feature = "testkit-projectors")]
     pub fn fixes_fourier_mode(&self, j: usize) -> Result<bool> {
         let n = self.period;
         if self.dimension() != n || j >= n {

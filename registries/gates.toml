@@ -1058,8 +1058,8 @@ claim_id = "GATE-MARROW-02"
 section = "13.10"
 threshold = "Character tables and isotypic projectors correct for Cₙ and Dₙ with n ≤ 12, their products with C₂, and S₄, against tables on file."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-0755", "NC-1268", "NC-1409"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1076,8 +1076,8 @@ claim_id = "GATE-MARROW-03"
 section = "13.10"
 threshold = "Γ_mech and Γ_obs equal the groups on file for all eighteen archetypes of §14.10 and for 24 planted asymmetries (a moved sensor, a one-sided payload, a changed sole material, a reversed gear), with the correct breaker named in every case; zero disagreements."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G3:host"]
+controls = ["NC-1267", "NC-1271", "NC-1272"]
 
 [[gate.part]]
 milestone = "M3"
@@ -1094,8 +1094,8 @@ claim_id = "GATE-MARROW-04"
 section = "13.10"
 threshold = "PO-MARROW-05 holds exactly for every group of GATE-MARROW-02 on 100 random pairs of channel spaces each; all eight mutations of §13.8 are caught by at least three fixtures each."
 milestone = "M4"
-tier = ["G0:host"]
-controls = ["NC-0457", "NC-0458", "NC-0459", "NC-0460", "NC-0461", "NC-0462"]
+tier = ["G0:host", "G1:host"]
+controls = ["NC-0457", "NC-0458", "NC-0459", "NC-0460", "NC-0461", "NC-0462", "NC-0755", "NC-1269", "NC-1409"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3237,8 +3237,8 @@ claim_id = "GATE-REFLEX-07"
 section = "22.18"
 threshold = "Planted asymmetries (side slope, off-centre payload, front-only sensor, one-sided patch) remove exactly the expected generators; the two-latch fixture passes in law and fails tied; the event identity holds on regular landings and is flagged on grazing ones."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-1270"]
 
 [[gate.part]]
 milestone = "M4"

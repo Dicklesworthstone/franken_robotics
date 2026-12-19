@@ -101,7 +101,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-LEMMA-03 | known-answer | open |  | **none registered** | — |
 | GATE-LEMMA-04 | proof | open |  | **none registered** | — |
 | GATE-MARROW-01 | known-answer | open |  | 0 of 13 caught | — |
-| GATE-MARROW-02 | known-answer | open |  | **none registered** | — |
+| GATE-MARROW-02 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-MARROW-06 | known-answer | open |  | **none registered** | — |
 | GATE-PROG-SCHEDULE | known-answer | open |  | **none registered** | — |
 | GATE-REFLEX-01 | known-answer | open |  | **none registered** | — |
@@ -359,7 +359,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-HAB-13 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-HAB-14 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-LEMMA-03 | known-answer | open |  | **none registered** | — |
-| GATE-MARROW-03 | known-answer | open |  | **none registered** | — |
+| GATE-MARROW-03 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-NEMESIS-01 | known-answer | open |  | **none registered** | — |
 | GATE-NEMESIS-02 | design-comparison | open |  | **none registered** | — |
 | GATE-NEMESIS-03 | known-answer | open |  | **none registered** | — |
@@ -517,14 +517,14 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-HAB-11 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-LEMMA-03 | known-answer | open |  | **none registered** | — |
 | GATE-LEMMA-04 | proof | open |  | **none registered** | — |
-| GATE-MARROW-04 | known-answer | open |  | 0 of 6 caught | — |
+| GATE-MARROW-04 | known-answer | open |  | 0 of 9 caught | — |
 | GATE-NEMESIS-07 | known-answer | open |  | **none registered** | — |
 | GATE-PHYLUM-06 | design-comparison | open |  | **none registered** | — |
 | GATE-PHYLUM-08 | design-comparison | open |  | **none registered** | — |
 | GATE-REFLEX-01 | known-answer | open |  | **none registered** | — |
 | GATE-REFLEX-04 | design-comparison | open |  | **none registered** | — |
 | GATE-REFLEX-06 | design-comparison | open |  | **none registered** | — |
-| GATE-REFLEX-07 | known-answer | open |  | **none registered** | — |
+| GATE-REFLEX-07 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-REFLEX-08 | known-answer | open |  | **none registered** | — |
 | GATE-SENS-17 | design-comparison | open |  | **none registered** | — |
 | GATE-SHIELD-01 | known-answer | open |  | **none registered** | — |

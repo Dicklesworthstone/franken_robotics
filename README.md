@@ -349,9 +349,9 @@ say what a gate has recorded.
 | GATE-LEMMA-05             | proof             | M5                                  | open                   |              | **none registered** | —            |
 | GATE-LEMMA-06             | known-answer      | M0                                  | open                   |              | **none registered** | —            |
 | GATE-MARROW-01            | known-answer      | M0 (M0, M1)                         | open                   |              | 0 of 13 caught      | —            |
-| GATE-MARROW-02            | known-answer      | M1                                  | open                   |              | **none registered** | —            |
-| GATE-MARROW-03            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-MARROW-04            | known-answer      | M4                                  | open                   |              | 0 of 6 caught       | —            |
+| GATE-MARROW-02            | known-answer      | M1                                  | open                   |              | 0 of 3 caught       | —            |
+| GATE-MARROW-03            | known-answer      | M3                                  | open                   |              | 0 of 3 caught       | —            |
+| GATE-MARROW-04            | known-answer      | M4                                  | open                   |              | 0 of 9 caught       | —            |
 | GATE-MARROW-05            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-MARROW-06            | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
 | GATE-NEMESIS-01           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
@@ -381,7 +381,7 @@ say what a gate has recorded.
 | GATE-REFLEX-04            | design-comparison | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
 | GATE-REFLEX-05            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-REFLEX-06            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
-| GATE-REFLEX-07            | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-REFLEX-07            | known-answer      | M4                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-REFLEX-08            | known-answer      | M4                                  | open                   |              | **none registered** | —            |
 | GATE-REFLEX-09            | design-comparison | M8                                  | open                   |              | **none registered** | —            |
 | GATE-REFLEX-10            | design-comparison | M6                                  | open                   |              | **none registered** | —            |
@@ -725,7 +725,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 566, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 324)
+Summary: 577 gates (open: 566, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 321)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

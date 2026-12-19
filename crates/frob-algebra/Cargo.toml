@@ -21,6 +21,15 @@ frontier-affine-inertia = []
 # independent of the opt-in equivariant learning layer.
 testkit-projectors = []
 testkit = ["frontier-blocks", "testkit-projectors"]
+# C-03. No implementation in the library changes under these law controls.
+ka-043 = []
+ka-044 = []
+ka-045 = []
+ka-046 = []
+cx-021 = []
+cx-022 = []
+f32-shell = []
+wrong-congruence = []
 # C-09 counterexamples are compiled only into the law target, one per run.
 cx-032 = []
 ka-066 = []

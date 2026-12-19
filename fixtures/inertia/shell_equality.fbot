@@ -1,0 +1,18 @@
+{
+  "schema": "frob.design/1",
+  "name": "shell-equality",
+  "root": {
+    "body": "part",
+    "region": {"sphere": "0.1 m"},
+    "fill": "declared",
+    "mass_properties": {
+      "mass": "1 kg",
+      "com": ["0 m", "0 m", "0 m"],
+      "inertia": [
+        "1/150 kg·m^2", "1/150 kg·m^2", "1/150 kg·m^2",
+        "0 kg·m^2", "0 kg·m^2", "0 kg·m^2"
+      ]
+    }
+  },
+  "budgets": {"mass_max": "2 kg"}
+}

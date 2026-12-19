@@ -1,0 +1,11 @@
+{
+  "schema": "frob.design/1",
+  "name": "alu-box-solid",
+  "root": {
+    "body": "enclosure",
+    "region": {"box": ["0.4 m", "0.3 m", "0.2 m"]},
+    "fill": "solid",
+    "material": "al-6061-t6"
+  },
+  "budgets": {"mass_max": "100 kg"}
+}

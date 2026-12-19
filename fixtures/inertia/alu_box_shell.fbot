@@ -1,0 +1,11 @@
+{
+  "schema": "frob.design/1",
+  "name": "alu-box-shell",
+  "root": {
+    "body": "enclosure",
+    "region": {"box": ["0.4 m", "0.3 m", "0.2 m"]},
+    "fill": {"shell": "2.5 mm"},
+    "material": "al-6061-t6"
+  },
+  "budgets": {"mass_max": "100 kg"}
+}

@@ -62,19 +62,24 @@ title = "Inertia lives on a cone"
 tier = ["S", "F"]
 chapters = ["13", "14"]
 crates = ["frob-lie", "frob-model"]
-contract = ""
+contract = "docs/math/C-03.md"
 status = "active"
+# BD-051 binds the algebra subject, BD-100 the mass analysis. Bind the
+# KA-044 control after its first caught receipt, as required by D-2.
 rust_type = ""
 verb = ""
-failing_test = { test = "", control = "" }
-payoff = { gate = "", measured = "", by = "" }
-statements = []
-known_answers = []
-cards = []
-gates = []
-pilot = []
-generic_comparator = ""
-retired_when = ""
+failing_test = { test = "frob-algebra::laws_c03::s3_mass_support_refused", control = "" }
+payoff = { gate = "GATE-SKEL-07", measured = "", by = "M1" }
+statements = ["C-03.S1", "C-03.S2", "C-03.S3", "C-03.S4", "C-03.S5", "C-03.S6", "C-03.S7", "C-03.S8"]
+known_answers = ["KA-043", "KA-044", "KA-045", "KA-046"]
+cards = ["T-19"]
+# KA-043 joins the M1 part of GATE-MARROW-01, whose initial M0 part
+# only covers SO(3) and SE(3). See the C-03 contract for the tier split.
+gates = ["GATE-SKEL-07", "GATE-ATEL-02"]
+# S5 transport only. N10a-13 adds PILOT-C-03 for identification.
+pilot = ["PILOT-MARROW-03"]
+generic_comparator = "Euclidean least squares with projection onto the positive cone at each update"
+retired_when = "KILL-MARROW-INERTIA retires the Riemannian fit only"
 
 [[construction]]
 id = "C-04"

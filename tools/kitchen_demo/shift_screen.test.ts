@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync, type SpawnSyncOptionsWithStringEncoding } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import shipped from "../../web/src/kitchen/shift_factors.json";
@@ -10,9 +10,23 @@ import { summarizeShift } from "../../web/src/kitchen/shift_report";
 
 const scratch = () => mkdtempSync(join(process.env.BIG_SCRATCH ?? process.env.TMPDIR ?? "/tmp", "frob-screen-"));
 const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
-const screen = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dir, "shift_screen.ts"), ...args],
+const candidate = process.env.FROB_KITCHEN_WORLD_MODULE;
+const worldModule = candidate ? ["--world-module", candidate] : [];
+// A launch failure must never count as an expected refusal. In particular, Bun 1.4.0
+// on macOS can exhaust spawnable descriptors scanning the whole checkout for a filter.
+function runChild(exe: string, args: string[], options: SpawnSyncOptionsWithStringEncoding) {
+  const child = spawnSync(exe, args, options);
+  if (child.error && "code" in child.error && child.error.code === "EBADF") {
+    throw new Error("Child launch failed. Run bun test ./tools/kitchen_demo/shift_screen.test.ts from the repo root " +
+      "with the explicit ./ path to avoid repository-wide discovery.", { cause: child.error });
+  }
+  if (child.error) throw child.error;
+  if (child.signal) throw new Error(`${args[0]} terminated by ${child.signal}: ${child.stderr}`);
+  return child;
+}
+const screen = (...args: string[]) => runChild(process.execPath, [join(import.meta.dir, "shift_screen.ts"), ...args],
   { encoding: "utf8", timeout: 60_000 });
-const brackets = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dir, "shift_brackets.ts"), ...args],
+const brackets = (...args: string[]) => runChild(process.execPath, [join(import.meta.dir, "shift_brackets.ts"), ...args],
   { encoding: "utf8", timeout: 60_000 });
 
 test("workers and analysis use the same local receipt names", () => {
@@ -39,8 +53,8 @@ test("a single world shift uses the batch memory default and records all three r
   const dir = scratch(), name = "minestrone-hybrid-world-d3-2s";
   const { BUN_JSC_useWasmFastMemory: _, ...env } = process.env;
   const paths = shiftPaths(dir, name);
-  const run = spawnSync("sh", [join(import.meta.dir, "world_shift.sh"), dir, "minestrone", "hybrid",
-    "world", "3", "2", "--torque-readback"], {
+  const run = runChild("sh", [join(import.meta.dir, "world_shift.sh"), dir, "minestrone", "hybrid",
+    "world", "3", "2", "--torque-readback", ...worldModule], {
     env: { ...env, WALL_S: "180", MEM_GIB: "6", CORES: "2" }, encoding: "utf8", timeout: 210_000,
   });
   expect(run.status, run.stderr + (existsSync(paths.err) ? readFileSync(paths.err, "utf8") : "")).toBe(0);
@@ -54,12 +68,65 @@ test("a single world shift uses the batch memory default and records all three r
     expect(Object.keys(shift.torques?.[id] ?? {})).toHaveLength(count);
 }, 240_000);
 
+test("the arm-dog can still adjust its stance during a live D2 pantry pickup and deliver the base", () => {
+  // The fixed-target docking tests can't see the moving grasp and the cabinet clearance in the meal scene.
+  const dir = scratch(), paths = shiftPaths(dir, "minestrone-hybrid-world-d2-120s");
+  const run = runChild("sh", [join(import.meta.dir, "world_shift.sh"), dir, "minestrone", "hybrid",
+    "world", "2", "120", "--floor-zones", "shift", "--job", "base", ...worldModule], {
+    env: { ...process.env, WALL_S: "360", MEM_GIB: "2", CORES: "1" }, encoding: "utf8", timeout: 390_000,
+  });
+  expect(run.status, run.stderr + readFileSync(paths.err, "utf8")).toBe(0);
+  const shift = summarizeShift(readFileSync(paths.log, "utf8"));
+  expect(shift).toMatchObject({ readDelayTicks: 2, outcome: "milestone", witnessedJob: "base", falls: [] });
+  expect(shift.jobs.find(job => job.id === "base")?.worker).toBe("quad-arm-01");
+}, 420_000);
+
+test("a coupled D2 shift records each motor on all three robots or identifies the legacy package", () => {
+  const dir = scratch(), paths = shiftPaths(dir, "minestrone-hybrid-world-d2-2s");
+  const run = runChild("sh", [join(import.meta.dir, "world_shift.sh"), dir, "minestrone", "hybrid",
+    "world", "2", "2", "--floor-zones", "shift", "--torque-readback", "--drivetrains", ...worldModule], {
+    env: { ...process.env, WALL_S: "180", MEM_GIB: "2", CORES: "1" }, encoding: "utf8", timeout: 210_000,
+  });
+  const err = run.stderr + readFileSync(paths.err, "utf8");
+  // A candidate is required to solve. The shipped module may still predate the motor API.
+  if (!candidate && !readFileSync(new URL("../../web/static/kitchen/world/frob_kitchen_world.js", import.meta.url),
+      "utf8").includes("install_drivetrains")) {
+    expect(run.status).toBe(1);
+    expect(err).toContain("This kitchen world has no coupled drivetrains");
+    expect(read(paths.meta).exit).toBe(1);
+    return;
+  }
+  expect(run.status, err).toBe(0);
+  const shift = summarizeShift(readFileSync(paths.log, "utf8"));
+  expect(shift).toMatchObject({ ticks: 60, readDelayTicks: 2, outcome: "limit", falls: [] });
+  const drives = shift.drivetrains!;
+  expect(drives.substepS).toBe(0.0005);
+  expect(run.stdout).toContain("0.5 ms substep");
+  expect(drives.includesPlacement).toBe(true);
+  expect(drives.robots).toHaveLength(3);
+  for (const [id, n] of [["g1-01", 12], ["optimus-01", 12], ["quad-arm-01", 14]] as const) {
+    const { motors } = drives.robots.find(robot => robot.id === id)!;
+    expect(motors).toHaveLength(n);
+    expect(new Set(motors.map(m => m.motor)).size).toBe(n);
+    for (const m of motors) {
+      expect(m.timeS).toBeGreaterThan(2);
+      expect(Number.isFinite(m.windingC) && Number.isFinite(m.peakC)).toBe(true);
+      expect(m.peakC).toBeGreaterThanOrEqual(m.windingC);
+      for (const seconds of [m.deratedS, m.voltageLimitedS, m.clippedS]) {
+        expect(seconds).toBeGreaterThanOrEqual(0);
+        expect(seconds).toBeLessThanOrEqual(m.timeS);
+      }
+    }
+    expect(motors.some(m => m.windingC > 25)).toBe(true);
+  }
+}, 240_000);
+
 test("a 2 GiB world shift keeps its first reading and the same motion with a smaller heap", () => {
   const { BUN_JSC_forceRAMSize: _, ...env } = process.env;
   function run(hint?: string) {
     const dir = scratch(), paths = shiftPaths(dir, "minestrone-hybrid-world-d2-1s");
-    const child = spawnSync("sh", [join(import.meta.dir, "world_shift.sh"), dir, "minestrone", "hybrid",
-      "world", "2", "1", "--floor-zones", "shift"], {
+    const child = runChild("sh", [join(import.meta.dir, "world_shift.sh"), dir, "minestrone", "hybrid",
+      "world", "2", "1", "--floor-zones", "shift", ...worldModule], {
       env: { ...env, ...(hint && { BUN_JSC_forceRAMSize: hint }), WALL_S: "180", MEM_GIB: "2", CORES: "1" },
       encoding: "utf8", timeout: 210_000,
     });
@@ -153,14 +220,14 @@ test("resume checks the plan, including a factor file edited at the same path, b
   writeFileSync(join(dir, job.name + ".meta.json"), JSON.stringify(meta));
   const log = join(dir, job.name + ".jsonl");
   writeFileSync(log, '{"t":0.5,"temperaturesC":{}}\n');
-  const resume = () => spawnSync(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", out, "--out", dir],
+  const resume = () => runChild(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", out, "--out", dir],
     { encoding: "utf8", timeout: 60_000 });
   const same = resume();
   expect(same.status, same.stderr).toBe(0);
   expect(same.stdout).toContain("1 already done");
   writeFileSync(path, JSON.stringify({ ...shipped, factors: shipped.factors.slice(1) }));
   expect(resume().stderr).toContain("factor file changed since planning");
-  const worker = spawnSync(process.execPath, [join(import.meta.dir, "../../web/src/kitchen_service_mechanics.ts"),
+  const worker = runChild(process.execPath, [join(import.meta.dir, "../../web/src/kitchen_service_mechanics.ts"),
     ...job.args, "--factor-sha256", job.factorSha256], { encoding: "utf8", timeout: 60_000 });
   expect(worker.status).toBe(1);
   expect(worker.stderr).toContain("factor file changed since planning");
@@ -190,7 +257,7 @@ test("a historical batch can be analyzed together but never mixed with a differe
   for (const job of jobs) record(job);
   const archived = analyze();
   expect(archived.status, archived.stderr).toBe(0);
-  const resume = spawnSync(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", out, "--out", dir],
+  const resume = runChild(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", out, "--out", dir],
     { encoding: "utf8", timeout: 60_000 });
   expect(resume.status).not.toBe(0);
   expect(resume.stderr).toContain("recorded commit differs");
@@ -207,7 +274,7 @@ test("resuming beside a running or interrupted worker preserves both streams", (
   const partial = '{"t":0.5,"temperaturesC":{}}\n{"t":0.';
   writeFileSync(log, partial);
   writeFileSync(err, "running\n");
-  const resume = spawnSync(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", jobs, "--out", dir],
+  const resume = runChild(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", jobs, "--out", dir],
     { encoding: "utf8", timeout: 60_000 });
   expect(resume.status).not.toBe(0);
   expect(resume.stderr).toContain("shift log without final metadata");
@@ -220,7 +287,7 @@ test("a failed worker makes the batch fail after the remaining jobs run and keep
   const names = ["first", "second"];
   // Reject before loading the scene. Exercise the real child, envelope and exit handling.
   writeFileSync(jobs, JSON.stringify(names.map(name => ({ name, args: ["--seed", "1"] }))));
-  const run = spawnSync(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", jobs, "--out", dir,
+  const run = runChild(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", jobs, "--out", dir,
     "--parallel", "1", "--cores", "1", "--mem-gib", "2", "--wall-s", "90"], { encoding: "utf8", timeout: 240_000 });
   expect(run.status).toBe(1);
   expect(run.stderr).toContain("2 of 2 new runs failed");
@@ -235,12 +302,15 @@ test("bounded batches advance through the same jobs without touching deferred ru
   const dir = scratch(), path = join(dir, "jobs.json");
   const jobs = ["first", "second"].map(name => ({ name, args: ["--seed", "1"] }));
   writeFileSync(path, JSON.stringify(jobs));
-  const batch = (n: string) => spawnSync(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", path,
+  // macOS may have created an AppleDouble file alongside the plan on an external disk.
+  const initialFiles = readdirSync(dir).sort();
+  const batch = (n: string) => runChild(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", path,
     "--out", dir, "--max-new", n, "--cores", "1", "--wall-s", "90"], { encoding: "utf8", timeout: 120_000 });
   const invalid = batch("0");
   expect(invalid.status).not.toBe(0);
   expect(invalid.stderr).toContain("--max-new needs a positive whole number");
-  expect(readdirSync(dir)).toEqual(["jobs.json"]);
+  expect(readdirSync(dir).sort()).toEqual(initialFiles);
+  expect(readFileSync(path, "utf8")).toBe(JSON.stringify(jobs));
   const first = batch("1");
   expect(first.status, first.stderr).toBe(1);
   expect(first.stdout).toContain("1 deferred");
@@ -281,7 +351,7 @@ test("a fresh retry copies a checked stall and relaunches only failed and missin
   };
   previous(0, commit);
   previous(1, "different-build");
-  const retry = () => spawnSync(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", jobsPath,
+  const retry = () => runChild(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", jobsPath,
     "--out", target, "--retry-from", prior, "--parallel", "1", "--cores", "1", "--mem-gib", "2", "--wall-s", "90"],
     { encoding: "utf8", timeout: 240_000 });
   expect(retry().stderr).toContain("recorded commit differs");

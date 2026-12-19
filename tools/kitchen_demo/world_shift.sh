@@ -11,6 +11,10 @@
 # energy, and the zero-based tick and job of the first exceedance and peak. The report compares G1
 # mass and knee peaks with Unitree's published specifications. --duty-log-dir DIR also
 # saves the raw traces for actuator_duty.rs. Choose fresh output directories per run.
+# --world-module DIR loads frob_kitchen_world.js and its WASM from a candidate build.
+# Add --drivetrains to couple the legs and arm-dog elbows to the solve and record
+# winding temperatures, derating and clipping. This needs the motor API and the
+# authored arm-dog. Omit --drivetrains to compare the same solver with motors off.
 # With a world module supporting slip, --floor-zones shift or --floor-zones sink=0.14 enables wet zones. This script
 # passes the runner's arguments as given (a dry floor without them); shift_screen.ts world plans add --floor-zones shift.
 # --stance-log FILE also measures slip on a dry floor. Periodic worldReadback snapshots preserve

@@ -53,7 +53,7 @@ export interface ShiftSummary {
   coverage: CoverageTally | null;
   torques?: ShiftTorques;
   torqueModels?: TorqueModels;
-  drivetrains?: { mapping: string; includesPlacement: boolean; wallS: number; robots: ReturnType<WorldFleet["motorDuty"]> };
+  drivetrains?: { mapping: string; includesPlacement: boolean; substepS?: number; wallS: number; robots: ReturnType<WorldFleet["motorDuty"]> };
   floor?: ShiftFloor;
   portions: Record<string, number> | null;
   temperaturesC: Record<string, number> | null;
@@ -311,7 +311,8 @@ export function shiftReportMarkdown(name: string, s: ShiftSummary, duty = ""): s
     }
     if (s.drivetrains) {
       const d = s.drivetrains;
-      out.push("", `**Coupled drivetrains** · ${d.mapping} · ${f(d.wallS, 2)} s wall time`,
+      const step = d.substepS === undefined ? "" : ` · ${1000 * d.substepS} ms substep`;
+      out.push("", `**Coupled drivetrains** · ${d.mapping}${step} · ${f(d.wallS, 2)} s wall time`,
         d.includesPlacement ? "Each build includes its placement interval." : "",
         "", "| Robot | Build | Motor | Time s | End °C | Peak °C | Derated s | Voltage or current limited s | Clipped s |",
         "|---|---:|---|---:|---:|---:|---:|---:|---:|");

@@ -524,7 +524,7 @@ function endFloor() {
 }
 function driveRecord() {
   return values.drivetrains ? { drivetrains: {
-    mapping: "assumed generic classes, paired G1 ankles", includesPlacement: true,
+    mapping: "assumed generic classes, paired G1 ankles", includesPlacement: true, substepS: worldFleet!.substepS,
     wallS: (performance.now() - shiftStart) / 1000, robots: worldFleet!.motorDuty(),
   } } : {};
 }

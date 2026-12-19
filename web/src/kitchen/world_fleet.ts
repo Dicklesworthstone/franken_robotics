@@ -25,10 +25,14 @@ import { decodeMotorDuty, readBumper, readControllerState, readStances, readTorq
 /** Archetypes with a URDF and a whole-body controller. */
 export const WORLD_ARCHETYPES: ReadonlySet<string> = new Set(["g1", "optimus", "quad-arm"]);
 
-/** Integrator substep [s]: one per 4 ms control period. The crate's control suite passes at 2 ms and at 4 ms
+/** Default integrator substep [s]: one per 4 ms control period. The crate's control suite passes at 2 ms and at 4 ms
  * (`WORLD_H=0.004`), and 4 ms costs a third less (native: world 0.224 against 0.342 s per simulated second, three robots
  * walking). */
 export const WORLD_SUBSTEP_S = 0.004;
+/** With explicit rotors, one solve per 4 ms destabilizes Optimus during placement.
+ * The service crew's 0.25 m/s walk stays upright at 0.5 and 0.25 ms, but fails at
+ * 1 and 2 ms. Keep the controller at 4 ms and resolve the drive motion within it. */
+const COUPLED_SUBSTEP_S = 0.0005;
 /** Standing settle after a robot is placed and given its controller [s]. */
 export const WORLD_SETTLE_S = 0.5;
 const GRAVITY = 9.80665;
@@ -348,6 +352,7 @@ const NO_BUMP: BumperTick = { forceN: 0, point: null, link: null, with: null, la
 
 export class WorldFleet implements WorldPhysics {
   readonly synchronousReadback = true;
+  get substepS() { return this.options.drivetrains ? COUPLED_SUBSTEP_S : WORLD_SUBSTEP_S; }
   private world: KitchenWorldHandle | null = null;
   private members = new Map<string, Member>();
   private readonly completedDrives: { id: string; archetype: string; build: number;
@@ -481,7 +486,7 @@ export class WorldFleet implements WorldPhysics {
       this.world = null;
       return;
     }
-    const w = new this.bindings.KitchenWorld(WORLD_SUBSTEP_S, 0, 0, -GRAVITY);
+    const w = new this.bindings.KitchenWorld(this.substepS, 0, 0, -GRAVITY);
     w.add_floor(0, FLOOR_MU);
     if (this.options.floorZones?.length) w.set_floor_zones!(floorZoneRows(this.options.floorZones));
     if (this.options.torqueReadback || this.torqueSink) w.set_torque_readback(true);

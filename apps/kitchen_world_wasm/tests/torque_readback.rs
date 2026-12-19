@@ -157,7 +157,7 @@ fn d2_shank_commands_match_offline_replay_on_the_realized_motion() {
     let mut state = spec.initial_state(q[7 + k], v[6 + k]).unwrap();
     let (mut clipped, mut limited) = (0.0, 0.0);
     let mut demand = vec![0.0; v.len()];
-    for tau in torques.map(f64::from) {
+    for (offset, tau) in torques.map(f64::from).into_iter().enumerate() {
         let (pos, speed) = (q[7 + k], v[6 + k]);
         demand[6 + k] = tau;
         w.set_feedforward("r", &demand).unwrap();
@@ -172,13 +172,28 @@ fn d2_shank_commands_match_offline_replay_on_the_realized_motion() {
         } else {
             d * inertia / (inertia + H * d)
         };
-        let delivered = predicted.output_torque_nm + fold * (speed - v[6 + k]);
+        // The implicit solve integrates this revolute joint with its end velocity.
+        // Torque and heat belong to that displacement. The 12 rad/s URDF guard
+        // projects the stored velocity only afterwards, for the next prediction.
+        let realized = (q[7 + k] - pos) / H;
+        let delivered = predicted.output_torque_nm + fold * (speed - realized);
         let read = w.take_torques("r").unwrap().unwrap();
         assert_eq!(read.substeps, 1);
-        assert!((read.tau[k] - delivered).abs() < 1e-10);
-        let (next, receipt) = spec
-            .step(&state, command, pos, (q[7 + k] - pos) / H, H)
-            .unwrap();
+        assert_eq!(read.dof[k], 6 + k);
+        assert!(
+            (v[6 + k] - realized.clamp(-12.0, 12.0)).abs() < 1e-10,
+            "row {}: integrated {realized}, stored {}",
+            8041 + offset,
+            v[6 + k],
+        );
+        assert!(
+            (read.tau[k] - delivered).abs() < 1e-10,
+            "row {}: measured {}, expected {delivered}, demand {tau}, speed {speed} -> {realized}, stored {}",
+            8041 + offset,
+            read.tau[k],
+            v[6 + k],
+        );
+        let (next, receipt) = spec.step(&state, command, pos, realized, H).unwrap();
         state = next;
         if receipt.ratcheting_or_overload_clipped {
             clipped += H;

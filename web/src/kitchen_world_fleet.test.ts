@@ -20,8 +20,10 @@ import { DelayedWorldPhysics, packetSafetySample, SafetyTally } from "./kitchen/
 import { worldRobotModels } from "./kitchen/world_models";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 
-// The shipped wasm32 package (web/static/kitchen/world, built from apps/kitchen_world_wasm).
-async function bindings(pkg = new URL("../static/kitchen/world/", import.meta.url)): Promise<KitchenWorldBindings> {
+// The worker and its synchronous comparison must exercise the same solver.
+const candidate = Bun.env.FROB_KITCHEN_WORLD_MODULE;
+const pkg = candidate ? pathToFileURL(candidate + "/") : new URL("../static/kitchen/world/", import.meta.url);
+async function bindings(): Promise<KitchenWorldBindings> {
   const b = await import(new URL("frob_kitchen_world.js", pkg).href);
   b.initSync({ module: new WebAssembly.Module(readFileSync(new URL("frob_kitchen_world_bg.wasm", pkg))) });
   return b as KitchenWorldBindings;
@@ -139,9 +141,8 @@ test("an arm posture the task layer names (figure joints) is reached by the robo
 
 const IDLE = { collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, source: "idle", frame_seq: 0, latency_ms: 0 };
 
-// Run the page's worker with the shipped world. Only the browser's fetch of the WASM changes to a file read.
+// Run the page's worker. Only the browser's fetch of the WASM changes to a file read.
 async function withWorldWorker(run: (world: WorldWorkerFleet, drain: (capacity?: 1 | 3) => Promise<void>) => Promise<void>) {
-  const pkg = new URL("../static/kitchen/world/", import.meta.url);
   const url = URL.createObjectURL(new Blob([`
     import { initSync } from "${pkg}frob_kitchen_world.js";
     export { KitchenWorld } from "${pkg}frob_kitchen_world.js";
@@ -1452,12 +1453,12 @@ test("a robot walking into a wall: the bumper reads every substep of each tick, 
 }, 300_000);
 
 test("coupled drivetrains require native support and preserve heat only for continuing robots", async () => {
-  const dir = Bun.env.FROB_KITCHEN_WORLD_MODULE;
-  const b = await bindings(dir ? pathToFileURL(dir + "/") : undefined);
+  const b = await bindings();
   const models = worldRobotModels();
   const g1 = { id: "g", archetype: "g1", x: 0, y: 0, yaw: 0, spawnSeq: 1 };
   const off = new WorldFleet(b, models);
   try {
+    expect(off.substepS).toBe(WORLD_SUBSTEP_S);
     off.sync([g1], []);
     off.step(1 / 30);
     expect(off.motorDuty()).toEqual([]);
@@ -1466,7 +1467,7 @@ test("coupled drivetrains require native support and preserve heat only for cont
   }
   // Only the installed legacy module can exercise the compatibility check. A requested
   // candidate must run the coupled solve, even if someone passed a stale bundle path.
-  if (!dir && !b.KitchenWorld.prototype.install_drivetrains) {
+  if (!candidate && !b.KitchenWorld.prototype.install_drivetrains) {
     expect(() => new WorldFleet(b, models, null, { drivetrains: true })).toThrow("no coupled drivetrains");
     return;
   }
@@ -1497,6 +1498,38 @@ test("coupled drivetrains require native support and preserve heat only for cont
     fleet.dispose();
   }
 }, 30_000);
+
+test("coupled service robots settle at their starting headings and walk for two seconds", async () => {
+  const b = await bindings();
+  if (!candidate && !b.KitchenWorld.prototype.install_drivetrains) {
+    expect(() => new WorldFleet(b, worldRobotModels(), null, { drivetrains: true })).toThrow("no coupled drivetrains");
+    return;
+  }
+  const crew = new CommissaryFleetController(undefined, "service");
+  const robots = crew.robots.map(r => ({
+    id: r.id, archetype: r.archetype_id, x: r.pose.t[0], y: r.pose.t[1], yaw: r.yaw_rad,
+  }));
+  const fixtures = JSON.parse(readFileSync(new URL("../static/kitchen/world/fixture_twins.json", import.meta.url), "utf8"));
+  const world = new WorldFleet(b, worldRobotModels(), fixtures, {
+    drivetrains: true, torqueReadback: true, floorZones: parseFloorZones("shift"),
+  });
+  try {
+    world.sync(robots, []);
+    expect(world.motorDuty().map(d => d.id)).toEqual(["optimus-01", "g1-01", "quad-arm-01"]);
+    for (let i = 0; i <= 8; i++) {
+      for (const { id, x, y } of robots) {
+        const r = world.read(id)!;
+        expect(r.fallen, id).toBe(false);
+        expect(r.controller.qpFailures, id).toBe(0);
+        if (i === 8) expect(Math.hypot(r.t[0] - x, r.t[1] - y), id).toBeGreaterThan(0.1);
+        else world.command(id, 0.25, 0, 0);
+      }
+      if (i < 8) world.step(0.25);
+    }
+  } finally {
+    world.dispose();
+  }
+}, 60_000);
 
 test("a torque sink shares the physical read with getStats and retains the first build across a rebuild", async () => {
   const shift: NonNullable<WorldRobotReading["torque"]> = {};

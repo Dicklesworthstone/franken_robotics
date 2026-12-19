@@ -3146,15 +3146,24 @@ export class CommissaryFleetController {
       this.worldFolding.set(robot.id, folding);
       const foldingInPlace = folding > 0 && folding <= QUAD_ARM_FOLD_MAX_S;
       const armPosture = this.worldArmPosture(robot, fleet, dock, setOff);
-      // Once an empty quadruped has stood settled on its dock with its arm already unfolded to work, keep all four feet
-      // planted instead of re-triggering a crawl mid-reach if arm extension nudges the measured station past the 10 mm
-      // stance threshold while still within the dock's task tolerance. Never engage while carrying a load, while still
-      // folded at the start of arm extension, or mid-crawl (worldStill < 0.5 s).
-      const holdFeetForArm = robot.archetype_id === "quad-arm" && dock && !backing &&
-        !(robot.payload?.mass_kg ?? 0) && armPosture !== null &&
-        !quadArmFolded(this.worldAngles.get(robot.id)) &&
-        (this.worldStill.get(robot.id) ?? 0) >= 0.5 &&
-        this.isTaskDocked(robot.id);
+      let holdFeetForArm = false;
+      if (robot.archetype_id === "quad-arm" && dock && !backing && !robot.payload?.mass_kg &&
+          armPosture !== null && (this.worldStill.get(robot.id) ?? 0) >= 0.5) {
+        // The scene can change the grasp on every accepted sweep. Dropping its
+        // stance during the pantry approach starts a new crawl on each reach.
+        if (this.sceneSweepsArticulatedRobots) {
+          holdFeetForArm = !quadArmFolded(this.worldAngles.get(robot.id)) && this.isTaskDocked(robot.id);
+        } else if (wasDocking) {
+          // With a fixed arm target, rolling feet can trigger another crawl
+          // before the body settles. Keep all four planted once the measured
+          // station is in the dock. Work still requires a full stop.
+          const r = fleet.read(robot.id);
+          holdFeetForArm = !!r && r.controller.feet.length === 4 &&
+            r.controller.feet.every(foot => foot.stance && foot.fz > 0) &&
+            Math.hypot(r.station[0] - robot.goal_pos_m[0], r.station[1] - robot.goal_pos_m[1]) <= robot.task!.toleranceM &&
+            Math.abs(wrapAngle(r.yaw - robot.task!.dockYaw)) < 0.035;
+        }
+      }
       const unwind = f < 0.02 && !dock && !foldingInPlace ? robot.worldCoastUnwind : undefined;
       fleet.stance(robot.id, foldingInPlace || holdFeetForArm ? null : stance);
       if (dock || foldingInPlace) fleet.command(robot.id, 0, 0, 0);

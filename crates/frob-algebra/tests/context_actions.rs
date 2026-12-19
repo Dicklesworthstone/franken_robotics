@@ -127,6 +127,12 @@ fn every_stale_or_unknown_constraint_loses_the_generator_before_inference() {
             Breaker::ActuatorOrder => live.actuators.swap(0, 1),
             Breaker::Model => live.model = ModelId::from_canonical_bytes(b"other"),
             Breaker::UnknownContext => {}
+            Breaker::Gravity
+            | Breaker::Geometry
+            | Breaker::JointAxis
+            | Breaker::Transmission
+            | Breaker::JointLimits
+            | Breaker::Stale => panic!("unexpected breaker in bilateral fixture: {reason:?}"),
         }
         let now = (reason != Breaker::UnknownContext).then_some(&live);
         let tick = adapter

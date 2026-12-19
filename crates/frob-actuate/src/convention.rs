@@ -30,7 +30,7 @@ impl PowerInvariantDqCurrent {
     /// at electrical rotor angle `theta_elec`.
     #[must_use]
     pub fn from_three_phase(i_a: Current, i_b: Current, i_c: Current, theta_elec: Angle) -> Self {
-        let sqrt_two_thirds = (2.0_f64 / 3.0_f64).sqrt();
+        let sqrt_two_thirds = core::f64::consts::SQRT_2 / 3.0_f64.sqrt();
         let inv_sqrt_2 = core::f64::consts::FRAC_1_SQRT_2;
         let a = i_a.value();
         let b = i_b.value();
@@ -61,8 +61,8 @@ pub fn normalize_to_power_invariant_iq(current: Current, convention: CurrentConv
     let v = current.value();
     let scaled = match convention {
         CurrentConvention::Dc | CurrentConvention::PowerInvariantQAxis => v,
-        CurrentConvention::PhasePeak => v * (1.5_f64).sqrt(),
-        CurrentConvention::PhaseRms => v * (3.0_f64).sqrt(),
+        CurrentConvention::PhasePeak => v * (3.0_f64.sqrt() / core::f64::consts::SQRT_2),
+        CurrentConvention::PhaseRms => v * 3.0_f64.sqrt(),
     };
     Current::new(scaled)
 }

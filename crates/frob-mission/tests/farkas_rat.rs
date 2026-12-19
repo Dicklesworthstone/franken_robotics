@@ -123,3 +123,41 @@ fn farkas_never_emits_false_feasible_on_i128_overflow_and_krawczyk_guards_non_fi
     assert!(level.is_valid());
     assert!(!level.satisfied_by_counts(u64::MAX / 2, u64::MAX));
 }
+
+#[test]
+fn answer_id_commits_to_status_and_bounds_and_stern_brocot_considers_unit_endpoint() {
+    use frob_mission::answer::MissionAnswer;
+    use frob_mission::kernel::{CellStatus, PartitionCell};
+
+    // Flipping cell status or bounds must produce distinct content-addressed answer IDs
+    let c_inner = PartitionCell::new(1, Ratio::from_int(0), Ratio::from_int(1), CellStatus::Inner);
+    let c_excl = PartitionCell::new(
+        1,
+        Ratio::from_int(0),
+        Ratio::from_int(1),
+        CellStatus::Excluded,
+    );
+    let c_wide = PartitionCell::new(1, Ratio::from_int(0), Ratio::from_int(2), CellStatus::Inner);
+    let a_inner = MissionAnswer::from_partition("m", &[c_inner]);
+    let a_excl = MissionAnswer::from_partition("m", &[c_excl]);
+    let a_wide = MissionAnswer::from_partition("m", &[c_wide]);
+    assert_ne!(a_inner.answer_id, a_excl.answer_id);
+    assert_ne!(a_inner.answer_id, a_wide.answer_id);
+
+    // Inverted PartitionCell fails closed on bisect
+    let inverted = PartitionCell::new(
+        2,
+        Ratio::from_int(5),
+        Ratio::from_int(1),
+        CellStatus::Unresolved,
+    );
+    assert!(inverted.bisect(3, 4).is_none());
+
+    // Stern-Brocot considers upper endpoint (1, 1): 0.9999999 with max_den=10 must round to 1, not 9/10
+    assert_eq!(stern_brocot_approx(0.999_999_9, 10), Ratio::from_int(1));
+
+    // Extreme finite interval midpoint/radius remain finite
+    let huge = Interval::new(-1e308, 1e308).expect("huge interval");
+    assert!(huge.midpoint().is_finite());
+    assert!(huge.radius().is_finite());
+}

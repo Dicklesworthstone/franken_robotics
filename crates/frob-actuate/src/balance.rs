@@ -49,11 +49,12 @@ pub fn check_port_energy_balance(
     let e_mech = p_mech * raw_dt;
     let e_diss = p_diss * raw_dt;
     let residual = (e_elec - e_mech - e_diss) - d_stored;
+    let diss_tol = 2.0_f64.powi(-40);
     EnergyBalanceCheck {
         electrical_in: Energy::new(e_elec),
         mechanical_out: Energy::new(e_mech),
         dissipated: Energy::new(e_diss),
         residual: Energy::new(residual),
-        passive_dissipation_valid: p_diss >= -1e-12 && residual.is_finite(),
+        passive_dissipation_valid: p_diss >= -diss_tol && residual.is_finite(),
     }
 }

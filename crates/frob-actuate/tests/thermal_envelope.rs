@@ -279,4 +279,62 @@ fn thermal_and_motor_envelope_fail_closed_on_nan_instead_of_bypassing_current_li
     }
     .evaluate_bus(Current::new(5.0));
     assert!(bad_r_bus.under_voltage_fault && bad_r_bus.over_current_fault);
+
+    // L1 screening, stiction row, PHS implicit-midpoint, and gearbox must fail closed on NaN/invalid inputs
+    use frob_actuate::ladder::{ScreeningVerdict, screen_l1_operating_point};
+    use frob_actuate::phs::{MotorPhsElement, MotorPhsState};
+    use frob_actuate::rows::evaluate_stiction_row;
+    use frob_core::qty::{Inductance, MomentOfInertia};
+
+    assert_eq!(
+        screen_l1_operating_point(
+            Torque::new(f64::NAN),
+            Torque::new(2.0),
+            Power::new(10.0),
+            Power::new(100.0)
+        ),
+        ScreeningVerdict::RejectTorqueExceedsPeak
+    );
+    assert_eq!(
+        screen_l1_operating_point(
+            Torque::new(1.0),
+            Torque::new(-2.0),
+            Power::new(10.0),
+            Power::new(100.0)
+        ),
+        ScreeningVerdict::RejectTorqueExceedsPeak
+    );
+    assert_eq!(
+        evaluate_stiction_row(
+            Torque::new(1.0),
+            AngularVelocity::new(f64::NAN),
+            Torque::new(0.5),
+            Torque::new(0.2)
+        )
+        .value(),
+        0.0
+    );
+    let phs = MotorPhsElement {
+        inductance: Inductance::new(0.001),
+        resistance: Resistance::new(0.5),
+        torque_constant: TorqueConstant::new(0.12),
+        rotor_inertia: MomentOfInertia::new(0.0002),
+    };
+    let bad_phs = phs.step_implicit_midpoint(
+        MotorPhsState {
+            current: Current::new(1.0),
+            rotor_speed: AngularVelocity::new(2.0),
+        },
+        Voltage::new(12.0),
+        Torque::new(0.1),
+        Time::new(0.0),
+    );
+    assert!(!bad_phs.structurally_passive);
+    let bad_gear = GearboxModel {
+        gear_ratio: Ratio::new(f64::NAN),
+        forward_efficiency: Ratio::new(0.9),
+        backdrive_efficiency: Ratio::new(0.85),
+    }
+    .evaluate(Torque::new(1.0), AngularVelocity::new(1.0));
+    assert!(bad_gear.friction_loss_power.value().is_nan());
 }

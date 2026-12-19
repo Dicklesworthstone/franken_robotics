@@ -162,41 +162,57 @@ impl ActuatorCard {
         Ok(card)
     }
 
-    /// Verify structural passivity: strictly positive resistance, inductance, inertia, ratio,
-    /// thermal parameters, and efficiency in `(0, 1]`.
+    /// Verify structural passivity: strictly positive finite resistance, inertia, ratio,
+    /// thermal parameters, max temperature, non-negative finite inductance, and efficiency in `(0, 1]`.
     pub fn check_passivity(&self) -> Result<(), CardError> {
-        if self.torque_constant.value() <= 0.0 {
+        let kt = self.torque_constant.value();
+        if !kt.is_finite() || kt <= 0.0 {
             return Err(CardError::PassivityViolation("torque_constant must be > 0"));
         }
-        if self.phase_resistance.value() <= 0.0 {
+        let r = self.phase_resistance.value();
+        if !r.is_finite() || r <= 0.0 {
             return Err(CardError::PassivityViolation(
                 "phase_resistance must be > 0",
             ));
         }
-        if self.phase_inductance.value() < 0.0 {
+        let l = self.phase_inductance.value();
+        if !l.is_finite() || l < 0.0 {
             return Err(CardError::PassivityViolation(
                 "phase_inductance must be >= 0",
             ));
         }
-        if self.rotor_inertia.value() <= 0.0 {
+        let j = self.rotor_inertia.value();
+        if !j.is_finite() || j <= 0.0 {
             return Err(CardError::PassivityViolation("rotor_inertia must be > 0"));
         }
-        if self.gear_ratio.value() <= 0.0 {
+        let n = self.gear_ratio.value();
+        if !n.is_finite() || n <= 0.0 {
             return Err(CardError::PassivityViolation("gear_ratio must be > 0"));
         }
-        if self.efficiency.value() <= 0.0 || self.efficiency.value() > 1.0 {
+        let eta = self.efficiency.value();
+        if !eta.is_finite() || eta <= 0.0 || eta > 1.0 {
             return Err(CardError::PassivityViolation(
                 "efficiency must lie in (0, 1]",
             ));
         }
-        if self.max_phase_current.value() <= 0.0 || self.max_bus_voltage.value() <= 0.0 {
+        let i_max = self.max_phase_current.value();
+        let v_max = self.max_bus_voltage.value();
+        if !i_max.is_finite() || i_max <= 0.0 || !v_max.is_finite() || v_max <= 0.0 {
             return Err(CardError::PassivityViolation(
                 "current and voltage limits must be > 0",
             ));
         }
-        if self.heat_capacity.value() <= 0.0 || self.thermal_resistance.value() <= 0.0 {
+        let c_th = self.heat_capacity.value();
+        let r_th = self.thermal_resistance.value();
+        if !c_th.is_finite() || c_th <= 0.0 || !r_th.is_finite() || r_th <= 0.0 {
             return Err(CardError::PassivityViolation(
                 "thermal heat capacity and resistance must be > 0",
+            ));
+        }
+        let t_max = self.max_winding_temp.value();
+        if !t_max.is_finite() || t_max <= 0.0 {
+            return Err(CardError::PassivityViolation(
+                "max_winding_temp must be finite and > 0",
             ));
         }
         Ok(())

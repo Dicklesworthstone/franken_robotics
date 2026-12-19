@@ -98,8 +98,9 @@ impl ThermalModel {
                 over_temperature: true,
             };
         }
-        let r_th = raw_r_th.max(1e-12);
-        let c_th = raw_c_th.max(1e-12);
+        let min_eps = 2.0_f64.powi(-40);
+        let r_th = raw_r_th.max(min_eps);
+        let c_th = raw_c_th.max(min_eps);
         let dt_s = raw_dt.max(0.0);
         let t_eq = t_amb + p_j.value() * r_th;
         let tau = r_th * c_th;

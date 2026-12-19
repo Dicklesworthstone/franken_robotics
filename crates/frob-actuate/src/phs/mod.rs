@@ -73,11 +73,50 @@ impl MotorPhsElement {
         dt: Time,
     ) -> PhsStepReport {
         let h0 = self.hamiltonian_energy(state);
-        let dt_s = dt.value().max(1e-9);
-        let l = self.inductance.value().max(1e-12);
-        let r = self.resistance.value().max(0.0);
+        let raw_dt = dt.value();
+        let raw_l = self.inductance.value();
+        let raw_r = self.resistance.value();
         let kt = self.torque_constant.value();
-        let j = self.rotor_inertia.value().max(1e-12);
+        let raw_j = self.rotor_inertia.value();
+        let raw_v = v_in.value();
+        let raw_tau = tau_load.value();
+        let raw_i0 = state.current.value();
+        let raw_w0 = state.rotor_speed.value();
+        let valid = raw_dt.is_finite()
+            && raw_dt > 0.0
+            && raw_l.is_finite()
+            && raw_l > 0.0
+            && raw_r.is_finite()
+            && raw_r >= 0.0
+            && kt.is_finite()
+            && raw_j.is_finite()
+            && raw_j > 0.0
+            && raw_v.is_finite()
+            && raw_tau.is_finite()
+            && raw_i0.is_finite()
+            && raw_w0.is_finite();
+        if !valid {
+            return PhsStepReport {
+                next_state: MotorPhsState {
+                    current: Current::new(f64::NAN),
+                    rotor_speed: AngularVelocity::new(f64::NAN),
+                },
+                stored_energy_before: h0,
+                stored_energy_after: Energy::new(f64::NAN),
+                electrical_in_power: Power::new(f64::NAN),
+                shaft_out_power: Power::new(f64::NAN),
+                resistive_dissipation: Power::new(f64::NAN),
+                power_balance_residual: Power::new(f64::NAN),
+                structurally_passive: false,
+            };
+        }
+
+        let min_dt = 2.0_f64.powi(-30);
+        let min_eps = 2.0_f64.powi(-40);
+        let dt_s = raw_dt.max(min_dt);
+        let l = raw_l.max(min_eps);
+        let r = raw_r.max(0.0);
+        let j = raw_j.max(min_eps);
 
         // Solve 2x2 linear system for midpoint state (i_m, w_m):
         // (2*L/dt + R) * i_m + Kt * w_m = v_in + (2*L/dt) * i_0
@@ -86,19 +125,19 @@ impl MotorPhsElement {
         let a12 = kt;
         let a21 = -kt;
         let a22 = 2.0 * j / dt_s;
-        let rhs1 = v_in.value() + (2.0 * l / dt_s) * state.current.value();
-        let rhs2 = -tau_load.value() + (2.0 * j / dt_s) * state.rotor_speed.value();
+        let rhs1 = raw_v + (2.0 * l / dt_s) * raw_i0;
+        let rhs2 = -raw_tau + (2.0 * j / dt_s) * raw_w0;
         let det = a11 * a22 - a12 * a21;
 
         let i_mid = (a22 * rhs1 - a12 * rhs2) / det;
         let w_mid = (-a21 * rhs1 + a11 * rhs2) / det;
         let next = MotorPhsState {
-            current: Current::new(2.0 * i_mid - state.current.value()),
-            rotor_speed: AngularVelocity::new(2.0 * w_mid - state.rotor_speed.value()),
+            current: Current::new(2.0 * i_mid - raw_i0),
+            rotor_speed: AngularVelocity::new(2.0 * w_mid - raw_w0),
         };
         let h1 = self.hamiltonian_energy(next);
-        let p_elec = v_in.value() * i_mid;
-        let p_shaft = tau_load.value() * w_mid;
+        let p_elec = raw_v * i_mid;
+        let p_shaft = raw_tau * w_mid;
         let p_diss = r * i_mid * i_mid;
         let dh_dt = (h1.value() - h0.value()) / dt_s;
         let residual = dh_dt - (p_elec - p_shaft - p_diss);
@@ -111,7 +150,10 @@ impl MotorPhsElement {
             shaft_out_power: Power::new(p_shaft),
             resistive_dissipation: Power::new(p_diss),
             power_balance_residual: Power::new(residual),
-            structurally_passive: self.is_structurally_passive() && p_diss >= -1e-12,
+            structurally_passive: self.is_structurally_passive()
+                && p_diss.is_finite()
+                && residual.is_finite()
+                && p_diss >= -min_eps,
         }
     }
 }

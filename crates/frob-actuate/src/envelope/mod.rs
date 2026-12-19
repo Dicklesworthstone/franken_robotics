@@ -55,8 +55,9 @@ impl MotorEnvelope {
         {
             return Torque::new(0.0);
         }
-        let kt = raw_kt.max(1e-12);
-        let r = raw_r.max(1e-12);
+        let min_eps = 2.0_f64.powi(-40);
+        let kt = raw_kt.max(min_eps);
+        let r = raw_r.max(min_eps);
         let i_max = raw_i_max * raw_derate.clamp(0.0, 1.0);
         let bemf = kt * raw_omega.abs();
         let i_volt = ((raw_v_bus - bemf) / r).max(0.0);
@@ -95,14 +96,15 @@ impl MotorEnvelope {
             && raw_tau.is_finite()
             && raw_omega.is_finite()
             && raw_derate.is_finite();
-        let kt = raw_kt.max(1e-12);
-        let r = raw_r.max(1e-12);
+        let min_eps = 2.0_f64.powi(-40);
+        let kt = raw_kt.max(min_eps);
+        let r = raw_r.max(min_eps);
         let i_req = raw_tau / kt;
         let bemf = kt * raw_omega;
         let v_req = i_req * r + bemf;
         let i_cap = raw_i_max.max(0.0) * raw_derate.clamp(0.0, 1.0);
-        let within_i = valid && i_req.is_finite() && i_req.abs() <= i_cap + 1e-12;
-        let within_v = valid && v_req.is_finite() && v_req.abs() <= raw_v_bus + 1e-12;
+        let within_i = valid && i_req.is_finite() && i_req.abs() <= i_cap + min_eps;
+        let within_v = valid && v_req.is_finite() && v_req.abs() <= raw_v_bus + min_eps;
         EnvelopeCheck {
             required_current: Current::new(i_req),
             back_emf: Voltage::new(bemf),

@@ -46,6 +46,7 @@ pub fn evaluate_backlash_state(relative_angle: Angle, half_gap: Angle) -> Backla
 }
 
 /// Evaluate Coulomb stiction / kinetic friction resisting torque at joint speed `omega`.
+/// Fails closed to `0.0 N*m` if any input is non-finite.
 #[must_use]
 pub fn evaluate_stiction_row(
     applied_torque: Torque,
@@ -55,9 +56,15 @@ pub fn evaluate_stiction_row(
 ) -> Torque {
     let tau = applied_torque.value();
     let w = omega.value();
-    let tb = breakaway_torque.value().abs();
-    let tc = coulomb_torque.value().abs();
-    if w.abs() < 1e-6 {
+    let tb_raw = breakaway_torque.value();
+    let tc_raw = coulomb_torque.value();
+    if !tau.is_finite() || !w.is_finite() || !tb_raw.is_finite() || !tc_raw.is_finite() {
+        return Torque::new(0.0);
+    }
+    let tb = tb_raw.abs();
+    let tc = tc_raw.abs();
+    let stiction_speed_eps = 2.0_f64.powi(-20);
+    if w.abs() < stiction_speed_eps {
         // Static regime: friction opposes applied torque up to breakaway limit
         Torque::new(-tau.clamp(-tb, tb))
     } else if w > 0.0 {

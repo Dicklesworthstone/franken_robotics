@@ -51,6 +51,9 @@ impl PartitionCell {
     /// Bisect an unresolved cell into two child cells `[lower, mid]` and `[mid, upper]`.
     #[must_use]
     pub fn bisect(&self, left_id: u64, right_id: u64) -> Option<(Self, Self)> {
+        if self.lower > self.upper {
+            return None;
+        }
         let mid = self.exact_midpoint()?;
         Some((
             Self::new(left_id, self.lower, mid, CellStatus::Unresolved),

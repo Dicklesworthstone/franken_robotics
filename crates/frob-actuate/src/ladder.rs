@@ -55,7 +55,7 @@ pub enum ScreeningVerdict {
 }
 
 /// Fast L1 static screening filter (`N15a-04`): rejects designs violating static peak torque or power
-/// before investing higher-rung simulation budget.
+/// before investing higher-rung simulation budget. Fails closed on non-finite inputs or negative caps.
 #[must_use]
 pub fn screen_l1_operating_point(
     required_torque: Torque,
@@ -63,10 +63,15 @@ pub fn screen_l1_operating_point(
     required_power: Power,
     bus_power_cap: Power,
 ) -> ScreeningVerdict {
-    if required_torque.value().abs() > peak_torque_cap.value().abs() + 1e-12 {
+    let tol = 2.0_f64.powi(-40);
+    let rt = required_torque.value();
+    let pt = peak_torque_cap.value();
+    if !rt.is_finite() || !pt.is_finite() || pt < 0.0 || rt.abs() > pt + tol {
         return ScreeningVerdict::RejectTorqueExceedsPeak;
     }
-    if required_power.value() > bus_power_cap.value() + 1e-12 {
+    let rp = required_power.value();
+    let bp = bus_power_cap.value();
+    if !rp.is_finite() || !bp.is_finite() || bp < 0.0 || rp > bp + tol {
         return ScreeningVerdict::RejectPowerExceedsBus;
     }
     ScreeningVerdict::PassToHigherRung

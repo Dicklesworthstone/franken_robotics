@@ -27,12 +27,12 @@ impl Interval {
 
     #[must_use]
     pub fn midpoint(self) -> f64 {
-        0.5 * (self.lo + self.hi)
+        0.5 * self.lo + 0.5 * self.hi
     }
 
     #[must_use]
     pub fn radius(self) -> f64 {
-        0.5 * (self.hi - self.lo)
+        0.5 * self.hi - 0.5 * self.lo
     }
 
     #[must_use]
@@ -86,17 +86,20 @@ impl AffineForm {
                 terms.push((id, scaled));
             }
         }
+        let mut merge_err = 0.0_f64;
         for &(id, coeff) in &other.noise_terms {
             let scaled = b * coeff;
             if let Some((_, slot)) = terms.iter_mut().find(|(k, _)| *k == id) {
+                merge_err += f64::EPSILON * (slot.abs() + scaled.abs());
                 *slot += scaled;
             } else if scaled != 0.0 {
                 terms.push((id, scaled));
             }
         }
-        terms.retain(|(_, v)| v.abs() > 0.0);
+        terms.retain(|(_, v)| *v != 0.0);
         let rad = a.abs() * self.rounding_radius
             + b.abs() * other.rounding_radius
+            + merge_err
             + 4.0
                 * f64::EPSILON
                 * (self.center.abs() * a.abs() + other.center.abs() * b.abs() + c.abs());
@@ -230,6 +233,9 @@ pub fn stern_brocot_approx(val: f64, max_den: u64) -> Ratio {
         return Ratio::from_int(0);
     }
     let whole = val.floor();
+    if whole >= (i128::MAX as f64) {
+        return Ratio::from_int(i128::MAX);
+    }
     let frac = val - whole;
     let whole_i = whole as i128;
     if frac <= 1e-12 {
@@ -237,8 +243,22 @@ pub fn stern_brocot_approx(val: f64, max_den: u64) -> Ratio {
     }
     let (mut p_lo, mut q_lo) = (0u64, 1u64);
     let (mut p_hi, mut q_hi) = (1u64, 1u64);
-    let (mut best_p, mut best_q) = (0u64, 1u64);
-    let mut best_err = frac;
+    let (mut best_p, mut best_q, mut best_err) = if 1.0 - frac < frac {
+        (1u64, 1u64, 1.0 - frac)
+    } else {
+        (0u64, 1u64, frac)
+    };
+    if best_err <= 1e-12 {
+        let num = whole_i
+            .checked_mul(i128::from(best_q))
+            .and_then(|w| w.checked_add(i128::from(best_p)));
+        return match num {
+            Some(n) => {
+                Ratio::new(n, i128::from(best_q)).unwrap_or_else(|_| Ratio::from_int(whole_i))
+            }
+            None => Ratio::from_int(whole_i),
+        };
+    }
     for _ in 0..128 {
         let pm = p_lo.saturating_add(p_hi);
         let qm = q_lo.saturating_add(q_hi);
@@ -263,9 +283,12 @@ pub fn stern_brocot_approx(val: f64, max_den: u64) -> Ratio {
             q_hi = qm;
         }
     }
-    let num = whole_i
-        .saturating_mul(i128::from(best_q))
-        .saturating_add(i128::from(best_p));
+    let Some(num) = whole_i
+        .checked_mul(i128::from(best_q))
+        .and_then(|w| w.checked_add(i128::from(best_p)))
+    else {
+        return Ratio::from_int(whole_i);
+    };
     Ratio::new(num, i128::from(best_q)).unwrap_or_else(|_| Ratio::from_int(whole_i))
 }
 

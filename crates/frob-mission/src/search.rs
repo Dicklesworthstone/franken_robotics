@@ -46,11 +46,7 @@ impl CellWorklist {
                     .iter()
                     .enumerate()
                     .max_by(|(_, a), (_, b)| {
-                        let wa = cell_width_num_den(a);
-                        let wb = cell_width_num_den(b);
-                        wa.0.saturating_mul(wb.1)
-                            .cmp(&wb.0.saturating_mul(wa.1))
-                            .then_with(|| b.cell_id.cmp(&a.cell_id))
+                        cmp_cell_width(a, b).then_with(|| b.cell_id.cmp(&a.cell_id))
                     })
                     .map(|(i, _)| i)?;
                 self.queue.remove(best_idx)
@@ -69,14 +65,36 @@ impl CellWorklist {
     }
 }
 
-fn cell_width_num_den(c: &PartitionCell) -> (i128, i128) {
-    let ud = i128::try_from(c.upper.denom()).unwrap_or(1).max(1);
-    let ld = i128::try_from(c.lower.denom()).unwrap_or(1).max(1);
+fn cell_width_num_den(c: &PartitionCell) -> Option<(u128, u128)> {
+    if c.upper <= c.lower {
+        return Some((0, 1));
+    }
+    let ud = i128::try_from(c.upper.denom()).ok()?;
+    let ld = i128::try_from(c.lower.denom()).ok()?;
     let num = c
         .upper
         .numer()
-        .saturating_mul(ld)
-        .saturating_sub(c.lower.numer().saturating_mul(ud));
-    let den = ud.saturating_mul(ld).max(1);
-    (num.max(0), den)
+        .checked_mul(ld)?
+        .checked_sub(c.lower.numer().checked_mul(ud)?)?;
+    let den = c.upper.denom().checked_mul(c.lower.denom())?;
+    let num_u = u128::try_from(num).ok()?;
+    Some((num_u, den))
+}
+
+fn cell_width_f64(c: &PartitionCell) -> f64 {
+    if c.upper <= c.lower {
+        return 0.0;
+    }
+    let hi = (c.upper.numer() as f64) / (c.upper.denom() as f64);
+    let lo = (c.lower.numer() as f64) / (c.lower.denom() as f64);
+    (hi - lo).max(0.0)
+}
+
+fn cmp_cell_width(a: &PartitionCell, b: &PartitionCell) -> std::cmp::Ordering {
+    if let (Some((na, da)), Some((nb, db))) = (cell_width_num_den(a), cell_width_num_den(b))
+        && let (Some(lhs), Some(rhs)) = (na.checked_mul(db), nb.checked_mul(da))
+    {
+        return lhs.cmp(&rhs);
+    }
+    cell_width_f64(a).total_cmp(&cell_width_f64(b))
 }

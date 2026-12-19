@@ -28,9 +28,9 @@ pub fn lower_threshold_push_lp(
     //   1 * x <= avail_tread_push_n
     //  -1 * x <= -required_push_n
     // System is infeasible iff avail_tread_push_n < required_push_n, with exact Farkas dual y = [1, 1]!
-    let req_den = i128::try_from(required_push_n.denom()).unwrap_or(1).max(1);
-    let neg_req =
-        Ratio::new(-required_push_n.numer(), req_den).unwrap_or_else(|_| Ratio::from_int(0));
+    let neg_req = required_push_n
+        .neg_exact()
+        .unwrap_or_else(|_| Ratio::from_int(i128::MAX));
     LoweredLinear1D {
         form: StaticProgramForm::Linear,
         a_col: vec![Ratio::from_int(1), Ratio::from_int(-1)],

@@ -133,7 +133,8 @@ fn s3_subgroup_composition() {
             }
         }
     }
-    writeln!(std::io::stdout(), "C01_COMPOSE exact=10000 f64=2000").unwrap();
+    writeln!(std::io::stdout().lock(), "C01_COMPOSE exact=10000 f64=2000")
+        .expect("emit composition counts for spec_c01.sh");
 }
 
 #[test]
@@ -154,13 +155,13 @@ fn report(name: &str, m: Mobility, n: usize) {
         .lattice
         .map_or_else(|| "undecided".to_owned(), |d| d.to_string());
     writeln!(
-        std::io::stdout(),
+        std::io::stdout().lock(),
         "C01_{name} mobility={} rank={} count={} lattice={lattice} samples={n}",
         m.mobility,
         m.rank,
         m.count
     )
-    .unwrap();
+    .expect("emit mobility counts for spec_c01.sh");
 }
 
 #[test]

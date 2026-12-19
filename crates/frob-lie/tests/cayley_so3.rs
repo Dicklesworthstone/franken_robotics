@@ -262,7 +262,7 @@ fn pose_chart_rotates_translation_and_restores_original_element() {
 
 #[test]
 fn inverse_differential_uses_its_larger_conditioning_margin() {
-    assert!(INVERSE_DIFFERENTIAL_CUT_MARGIN_RAD > LOG_CUT_MARGIN_RAD);
+    const { assert!(INVERSE_DIFFERENTIAL_CUT_MARGIN_RAD > LOG_CUT_MARGIN_RAD) }
     let x = tangent(0.0, 0.0, 8192.0);
     let rotation = <So3 as LieGroup>::cay(x).unwrap();
     assert!(<So3 as LieGroup>::cay_inv(rotation).is_ok());

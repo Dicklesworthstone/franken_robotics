@@ -173,3 +173,83 @@ fn eval_expr_computes_commutative_worst_margins_and_fails_closed_on_unvalidated_
         ThreeValued::Unknown
     );
 }
+
+#[test]
+fn kleene_unknown_outcomes_never_emit_misleading_margins_and_int53_never_truncates() {
+    use frob_spec::mission::{FMISSION_SCHEMA, MissionSpec, QuantifierKind};
+
+    let mut trace = SignalTrace::new(3);
+    assert!(trace.insert_signal("ok_sig", vec![0.2, 0.3, 0.4]));
+    assert!(trace.insert_signal("bad_sig", vec![2.0, 2.0, 2.0]));
+
+    let sat = ReqExpr::Atom {
+        signal: "ok_sig".to_owned(),
+        op: CompareOp::Le,
+        bound: 1.0,
+    };
+    let viol = ReqExpr::Atom {
+        signal: "bad_sig".to_owned(),
+        op: CompareOp::Le,
+        bound: 1.0,
+    };
+    let unk = ReqExpr::Atom {
+        signal: "missing_sig".to_owned(),
+        op: CompareOp::Le,
+        bound: 1.0,
+    };
+
+    // And(Satisfied(+0.8), Unknown) -> (Unknown, None), never Some(+0.8)
+    let and_unk = eval_expr(&ReqExpr::And(vec![sat.clone(), unk.clone()]), &trace, 0);
+    assert_eq!(and_unk.truth, ThreeValued::Unknown);
+    assert!(
+        and_unk.margin.is_none(),
+        "Unknown And must not emit positive margin: {and_unk:?}"
+    );
+
+    // Or(Violated(-1.0), Unknown) -> (Unknown, None), never Some(-1.0)
+    let or_unk = eval_expr(&ReqExpr::Or(vec![viol.clone(), unk]), &trace, 0);
+    assert_eq!(or_unk.truth, ThreeValued::Unknown);
+    assert!(
+        or_unk.margin.is_none(),
+        "Unknown Or must not emit negative margin: {or_unk:?}"
+    );
+
+    // Truncated Always / Eventually -> (Unknown, None)
+    let trunc_always = eval_expr(
+        &ReqExpr::Always {
+            start_tick: 0,
+            end_tick: 5,
+            inner: Box::new(sat),
+        },
+        &trace,
+        0,
+    );
+    assert_eq!(trunc_always.truth, ThreeValued::Unknown);
+    assert!(trunc_always.margin.is_none());
+
+    let trunc_ev = eval_expr(
+        &ReqExpr::Eventually {
+            start_tick: 0,
+            end_tick: 5,
+            inner: Box::new(viol),
+        },
+        &trace,
+        0,
+    );
+    assert_eq!(trunc_ev.truth, ThreeValued::Unknown);
+    assert!(trunc_ev.margin.is_none());
+
+    // Canonical encoding fails closed instead of silently clamping > i64::MAX to 1
+    let huge_mission = MissionSpec {
+        schema: FMISSION_SCHEMA.to_owned(),
+        name: "overflow-test".to_owned(),
+        quantifier: QuantifierKind::ForAllWorlds,
+        world_family: "wf".to_owned(),
+        acceptance_task: "task".to_owned(),
+        max_wall_ms: u64::MAX,
+    };
+    assert!(
+        huge_mission.canonical_bytes().is_err(),
+        "u64::MAX max_wall_ms must fail canonical int53 encoding rather than clamp to 1"
+    );
+}

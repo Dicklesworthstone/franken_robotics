@@ -83,6 +83,14 @@ fn main() -> ExitCode {
                 };
                 mode = Mode::StdioOnce(payload.clone());
             }
+            s if s.starts_with("--stdio-once=") => {
+                let payload = &s["--stdio-once=".len()..];
+                if payload.is_empty() {
+                    eprintln!("frob-mcp: --stdio-once requires a JSON-RPC payload");
+                    return ExitCode::from(2);
+                }
+                mode = Mode::StdioOnce(payload.to_owned());
+            }
             "--http" => {
                 i += 1;
                 let Some(addr) = args.get(i) else {
@@ -91,12 +99,28 @@ fn main() -> ExitCode {
                 };
                 http_addr = Some(addr.clone());
             }
+            s if s.starts_with("--http=") => {
+                let addr = &s["--http=".len()..];
+                if addr.is_empty() {
+                    eprintln!("frob-mcp: --http requires a loopback address (e.g. 127.0.0.1:0)");
+                    return ExitCode::from(2);
+                }
+                http_addr = Some(addr.to_owned());
+            }
             "--port-file" => {
                 i += 1;
                 let Some(p) = args.get(i) else {
                     eprintln!("frob-mcp: --port-file requires a path");
                     return ExitCode::from(2);
                 };
+                port_file = Some(PathBuf::from(p));
+            }
+            s if s.starts_with("--port-file=") => {
+                let p = &s["--port-file=".len()..];
+                if p.is_empty() {
+                    eprintln!("frob-mcp: --port-file requires a path");
+                    return ExitCode::from(2);
+                }
                 port_file = Some(PathBuf::from(p));
             }
             "--max-requests" => {
@@ -113,6 +137,16 @@ fn main() -> ExitCode {
                     }
                 }
             }
+            s if s.starts_with("--max-requests=") => {
+                let raw = &s["--max-requests=".len()..];
+                match raw.parse::<usize>() {
+                    Ok(n) => max_requests = Some(n),
+                    Err(_) => {
+                        eprintln!("frob-mcp: invalid --max-requests `{raw}`");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
             "--clusters" => {
                 i += 1;
                 let Some(c) = args.get(i) else {
@@ -120,6 +154,14 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 };
                 cfg.cluster_filter = Some(c.clone());
+            }
+            s if s.starts_with("--clusters=") => {
+                let c = &s["--clusters=".len()..];
+                if c.is_empty() {
+                    eprintln!("frob-mcp: --clusters requires a cluster name or `all`");
+                    return ExitCode::from(2);
+                }
+                cfg.cluster_filter = Some(c.to_owned());
             }
             "--with-verb-invoke" => {
                 cfg.advertise_verb_invoke = true;

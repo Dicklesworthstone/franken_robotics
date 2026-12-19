@@ -114,15 +114,17 @@ impl MissionSpec {
                 field: "max_wall_ms",
                 detail: "expected integer".to_owned(),
             })?;
+        const MAX_INT53_U64: u64 = (1u64 << 53) - 1;
+
         let max_wall_ms =
             u64::try_from(max_wall_ms_raw).map_err(|_| MissionParseError::InvalidField {
                 field: "max_wall_ms",
                 detail: "must be > 0".to_owned(),
             })?;
-        if max_wall_ms == 0 {
+        if max_wall_ms == 0 || max_wall_ms > MAX_INT53_U64 {
             return Err(MissionParseError::InvalidField {
                 field: "max_wall_ms",
-                detail: "must be > 0".to_owned(),
+                detail: format!("must be in 1..={MAX_INT53_U64}"),
             });
         }
         Ok(Self {
@@ -149,13 +151,20 @@ impl MissionSpec {
 
 impl Canonical for MissionSpec {
     fn write(&self, v: CanonValue<'_>) -> Result<(), CanonError> {
+        if self.max_wall_ms > (1u64 << 53) - 1 {
+            return Err(CanonError::Int53OutOfRange {
+                value: i64::try_from(self.max_wall_ms).unwrap_or(i64::MAX),
+            });
+        }
+        let max_wall_ms = i64::try_from(self.max_wall_ms)
+            .map_err(|_| CanonError::Int53OutOfRange { value: i64::MAX })?;
         v.object(|o| {
             o.str("schema", &self.schema)?;
             o.str("name", &self.name)?;
             o.str("quantifier", self.quantifier.as_str())?;
             o.str("world_family", &self.world_family)?;
             o.str("acceptance_task", &self.acceptance_task)?;
-            o.int53("max_wall_ms", i64::try_from(self.max_wall_ms).unwrap_or(1))
+            o.int53("max_wall_ms", max_wall_ms)
         })
     }
 }

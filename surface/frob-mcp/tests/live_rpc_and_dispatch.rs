@@ -467,3 +467,176 @@ fn stdio_tools_call_accepts_derived_common_fields_and_rejects_malformed_argument
     let status = child.wait().expect("wait frob-mcp");
     assert!(status.success(), "frob-mcp stdio should exit 0 on EOF");
 }
+
+#[test]
+fn clusters_filter_matches_advertised_bounded_clusters_and_validates_params() {
+    // 1. `--clusters weights-inspect` (advertised in frob://docs/clusters) returns exact 4 tools <= 7
+    let inspect_out = Command::new(MCP_BIN)
+        .args([
+            "--clusters",
+            "weights-inspect",
+            "--stdio-once",
+            r#"{"jsonrpc":"2.0","id":201,"method":"tools/list","params":{}}"#,
+        ])
+        .output()
+        .expect("run --clusters weights-inspect");
+    assert!(inspect_out.status.success());
+    let inspect_doc = Tree::parse(inspect_out.stdout.as_slice().trim_ascii()).expect("parse reply");
+    let inspect_tools: Vec<&str> = inspect_doc
+        .get("result")
+        .and_then(|r| r.get("tools"))
+        .and_then(Tree::as_array)
+        .expect("tools array")
+        .iter()
+        .filter_map(|t| t.get("name").and_then(Tree::as_str))
+        .collect();
+    assert_eq!(
+        inspect_tools,
+        vec![
+            "weights_inspect",
+            "weights_diff",
+            "weights_xray",
+            "weights_dormant"
+        ],
+        "bounded cluster `weights-inspect` must list its exact 4 advertised tools"
+    );
+
+    // 2. `--clusters=wm-audit` (= syntax) returns exact 5 tools <= 7
+    let audit_out = Command::new(MCP_BIN)
+        .args([
+            "--clusters=wm-audit",
+            "--stdio-once={\"jsonrpc\":\"2.0\",\"id\":202,\"method\":\"tools/list\"}",
+        ])
+        .output()
+        .expect("run --clusters=wm-audit");
+    assert!(audit_out.status.success());
+    let audit_doc = Tree::parse(audit_out.stdout.as_slice().trim_ascii()).expect("parse reply");
+    let audit_tools = audit_doc
+        .get("result")
+        .and_then(|r| r.get("tools"))
+        .and_then(Tree::as_array)
+        .expect("tools array");
+    assert_eq!(
+        audit_tools.len(),
+        5,
+        "bounded cluster `wm-audit` must expose its exact 5 tools"
+    );
+
+    // 3. Non-object JSON-RPC `params` returns -32602 Invalid params
+    let bad_params_out = Command::new(MCP_BIN)
+        .args([
+            "--stdio-once",
+            r#"{"jsonrpc":"2.0","id":203,"method":"tools/list","params":42}"#,
+        ])
+        .output()
+        .expect("run malformed params");
+    assert!(bad_params_out.status.success());
+    let bad_params_doc =
+        Tree::parse(bad_params_out.stdout.as_slice().trim_ascii()).expect("parse error");
+    assert_eq!(
+        bad_params_doc
+            .get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(Tree::as_int53),
+        Some(-32602)
+    );
+
+    // 4. Malformed `includeTags` returns -32602 Invalid params
+    let bad_tags_out = Command::new(MCP_BIN)
+        .args([
+            "--stdio-once",
+            r#"{"jsonrpc":"2.0","id":204,"method":"tools/list","params":{"includeTags":"cluster:wm"}}"#,
+        ])
+        .output()
+        .expect("run malformed includeTags");
+    assert!(bad_tags_out.status.success());
+    let bad_tags_doc =
+        Tree::parse(bad_tags_out.stdout.as_slice().trim_ascii()).expect("parse error");
+    assert_eq!(
+        bad_tags_doc
+            .get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(Tree::as_int53),
+        Some(-32602)
+    );
+}
+
+#[test]
+fn http_rejects_missing_content_length_duplicate_auth_and_enforces_bearer() {
+    let port_file = std::env::temp_dir().join(format!(
+        "frob_mcp_http_auth_port_{}.txt",
+        std::process::id()
+    ));
+    let mut server = Command::new(MCP_BIN)
+        .env("FROB_SESSION_TOKEN", "secret-session-tok")
+        .args([
+            "--http=127.0.0.1:0",
+            "--clusters=operator",
+            "--max-requests=4",
+        ])
+        .arg(format!("--port-file={}", port_file.display()))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn frob-mcp --http with bearer token");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let addr = loop {
+        if let Ok(text) = std::fs::read_to_string(&port_file) {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                break trimmed.to_owned();
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for auth HTTP port file"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    };
+
+    // 1. Duplicate Authorization header rejected with 400 Bad Request
+    let r1 = raw_http_exchange(
+        &addr,
+        b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer a\r\nAuthorization: Bearer b\r\nContent-Length: 2\r\n\r\n{}",
+    );
+    assert!(
+        r1.starts_with("HTTP/1.1 400 "),
+        "duplicate Authorization must return 400, got: {r1}"
+    );
+
+    // 2. Wrong bearer token rejected with 401 Unauthorized
+    let r2 = raw_http_exchange(
+        &addr,
+        b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer wrong\r\nContent-Length: 2\r\n\r\n{}",
+    );
+    assert!(
+        r2.starts_with("HTTP/1.1 401 "),
+        "wrong bearer token must return 401, got: {r2}"
+    );
+
+    // 3. Valid bearer token but missing Content-Length rejected with 411 Length Required
+    let r3 = raw_http_exchange(
+        &addr,
+        b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer secret-session-tok\r\n\r\n",
+    );
+    assert!(
+        r3.starts_with("HTTP/1.1 411 "),
+        "missing Content-Length must return 411, got: {r3}"
+    );
+
+    // 4. Valid bearer token + Content-Length succeeds with 200 OK
+    let body = r#"{"jsonrpc":"2.0","id":301,"method":"tools/call","params":{"name":"doctor","arguments":{}}}"#;
+    let valid_req = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer secret-session-tok\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let r4 = raw_http_exchange(&addr, valid_req.as_bytes());
+    assert!(
+        r4.starts_with("HTTP/1.1 200 "),
+        "authorized HTTP request must return 200 OK, got: {r4}"
+    );
+
+    let status = server.wait().expect("wait auth http server");
+    assert!(status.success());
+}

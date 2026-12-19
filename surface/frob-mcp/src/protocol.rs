@@ -71,16 +71,23 @@ pub fn handle_json_rpc_line(raw: &str, cfg: &ServerConfig) -> Result<Option<Stri
         return Ok(None);
     }
     let req_id = id.unwrap_or(Tree::Null);
-    let params = req
-        .get("params")
-        .cloned()
-        .unwrap_or_else(|| Tree::Obj(vec![]));
+    let params = match req.get("params") {
+        None => Tree::Obj(vec![]),
+        Some(obj @ Tree::Obj(_)) => obj.clone(),
+        Some(_) => {
+            return Ok(Some(encode_error(
+                &req_id,
+                -32602,
+                "Invalid params: `params` must be a JSON object",
+            )?));
+        }
+    };
 
     let response = match method {
         "initialize" => handle_initialize(&req_id, &params)?,
         "ping" => encode_result(&req_id, Tree::Obj(vec![]))?,
         "tools/list" => handle_tools_list(&req_id, &params, cfg)?,
-        "tools/call" => handle_tools_call(&req_id, &params)?,
+        "tools/call" => handle_tools_call(&req_id, &params, cfg)?,
         "resources/list" => handle_resources_list(&req_id)?,
         "resources/read" => handle_resources_read(&req_id, &params)?,
         other => encode_error(&req_id, -32601, &format!("Method not found: {other}"))?,
@@ -306,6 +313,14 @@ fn handle_http_connection(stream: &mut TcpStream, cfg: &ServerConfig) -> Result<
         } else if key == "transfer-encoding" {
             has_transfer_encoding = true;
         } else if key == "authorization" {
+            if auth_header.is_some() {
+                return write_http_response(
+                    stream,
+                    400,
+                    "Bad Request",
+                    r#"{"error":"duplicate_authorization"}"#,
+                );
+            }
             auth_header = Some(val.to_owned());
         }
     }
@@ -351,7 +366,14 @@ fn handle_http_connection(stream: &mut TcpStream, cfg: &ServerConfig) -> Result<
         }
     }
 
-    let body_len = content_length.unwrap_or(0);
+    let Some(body_len) = content_length else {
+        return write_http_response(
+            stream,
+            411,
+            "Length Required",
+            r#"{"error":"missing_content_length"}"#,
+        );
+    };
     let mut body = vec![0u8; body_len];
     if let Err(err) = reader.read_exact(&mut body) {
         if err.kind() == io::ErrorKind::UnexpectedEof {
@@ -437,7 +459,8 @@ fn handle_initialize(req_id: &Tree, params: &Tree) -> Result<String, String> {
 
 fn handle_tools_list(req_id: &Tree, params: &Tree, cfg: &ServerConfig) -> Result<String, String> {
     // Validate static <=7-tool cluster definitions against `frob_verbs::registry::VERBS`.
-    if let Err(err) = validate_clusters(&all_clusters()) {
+    let clusters = all_clusters();
+    if let Err(err) = validate_clusters(&clusters) {
         return encode_error(
             req_id,
             -32603,
@@ -447,25 +470,49 @@ fn handle_tools_list(req_id: &Tree, params: &Tree, cfg: &ServerConfig) -> Result
 
     let registry = embedded_registry().map_err(|e| format!("embedded refusal registry: {e}"))?;
 
-    let include_tags: BTreeSet<String> = params
-        .get("includeTags")
-        .and_then(Tree::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Tree::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
+    let include_tags: BTreeSet<String> = match params.get("includeTags") {
+        None => BTreeSet::new(),
+        Some(Tree::Arr(arr)) => {
+            let mut tags = BTreeSet::new();
+            for item in arr {
+                let Some(s) = item.as_str() else {
+                    return encode_error(
+                        req_id,
+                        -32602,
+                        "Invalid params: `includeTags` elements must be strings",
+                    );
+                };
+                tags.insert(s.to_owned());
+            }
+            tags
+        }
+        Some(_) => {
+            return encode_error(
+                req_id,
+                -32602,
+                "Invalid params: `includeTags` must be an array of strings",
+            );
+        }
+    };
 
     let cluster_filter = cfg
         .cluster_filter
         .as_deref()
         .filter(|c| !c.is_empty() && *c != "all");
+    let matched_bounded_cluster: Option<BTreeSet<&str>> = cluster_filter.and_then(|cf| {
+        clusters
+            .iter()
+            .find(|c| c.name.as_ref() == cf)
+            .map(|c| c.verbs.iter().copied().collect())
+    });
 
     let mut tools = Vec::new();
     for entry in &VERBS {
-        if let Some(cf) = cluster_filter
+        if let Some(ref verb_set) = matched_bounded_cluster {
+            if !verb_set.contains(entry.name) {
+                continue;
+            }
+        } else if let Some(cf) = cluster_filter
             && entry.cluster != cf
             && !entry.task_clusters.contains(&cf)
         {
@@ -578,7 +625,7 @@ fn build_verb_invoke_descriptor() -> Tree {
     ])
 }
 
-fn handle_tools_call(req_id: &Tree, params: &Tree) -> Result<String, String> {
+fn handle_tools_call(req_id: &Tree, params: &Tree, cfg: &ServerConfig) -> Result<String, String> {
     let Some(tool_raw) = params.get("name").and_then(Tree::as_str) else {
         return encode_error(req_id, -32602, "Invalid params: missing string `name`");
     };
@@ -637,7 +684,8 @@ fn handle_tools_call(req_id: &Tree, params: &Tree) -> Result<String, String> {
         (found, raw_args)
     };
 
-    let wire_env = dispatch_verb_in_process(entry, call_args)?;
+    let wire_env =
+        dispatch_verb_in_process_with_session(entry, call_args, cfg.bearer_token.as_deref())?;
     let env_json = wire_env.as_str().to_owned();
     let exit_code = wire_env.exit().code();
     let is_error = !matches!(exit_code, 0 | 2 | 8);
@@ -658,7 +706,16 @@ fn handle_tools_call(req_id: &Tree, params: &Tree) -> Result<String, String> {
 
 /// Dispatch `entry` live through `frob_verbs::dispatch::InProcess` (`handler_table()`),
 /// matching `crates/frob-cli/src/main.rs` validation and execution path.
+#[allow(dead_code)]
 pub fn dispatch_verb_in_process(entry: &VerbEntry, args: Tree) -> Result<WireEnvelope, String> {
+    dispatch_verb_in_process_with_session(entry, args, None)
+}
+
+fn dispatch_verb_in_process_with_session(
+    entry: &VerbEntry,
+    args: Tree,
+    fallback_session: Option<&str>,
+) -> Result<WireEnvelope, String> {
     let registry = embedded_registry().map_err(|e| format!("embedded refusal registry: {e}"))?;
     let raw = lookup_input_schema(entry.name)
         .ok_or_else(|| format!("missing embedded input schema for `{}`", entry.name))?;
@@ -695,7 +752,12 @@ pub fn dispatch_verb_in_process(entry: &VerbEntry, args: Tree) -> Result<WireEnv
 
     let session = env::var("FROB_SESSION")
         .ok()
-        .filter(|s| !s.trim().is_empty());
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            fallback_session
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned)
+        });
     let registries_root = env::var_os("FROB_REGISTRIES_ROOT")
         .map(PathBuf::from)
         .filter(|p| p.is_dir());

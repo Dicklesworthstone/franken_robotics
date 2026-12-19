@@ -100,16 +100,25 @@ fn req_str(tbl: &Table, key: &'static str) -> Result<String, TaskParseError> {
     Ok(s.to_owned())
 }
 
+const MAX_INT53_U64: u64 = (1u64 << 53) - 1;
+
 fn req_u64(tbl: &Table, key: &'static str) -> Result<u64, TaskParseError> {
     let val = tbl.get(key).ok_or(TaskParseError::MissingField(key))?;
     let i = val.as_int().ok_or(TaskParseError::InvalidField {
         field: key,
         detail: "expected integer".to_owned(),
     })?;
-    u64::try_from(i).map_err(|_| TaskParseError::InvalidField {
+    let u = u64::try_from(i).map_err(|_| TaskParseError::InvalidField {
         field: key,
         detail: "must be non-negative".to_owned(),
-    })
+    })?;
+    if u > MAX_INT53_U64 {
+        return Err(TaskParseError::InvalidField {
+            field: key,
+            detail: format!("exceeds int53 ceiling {MAX_INT53_U64}"),
+        });
+    }
+    Ok(u)
 }
 
 impl TaskSpec {
@@ -192,46 +201,41 @@ impl TaskSpec {
     }
 }
 
+fn checked_int53(v: u64) -> Result<i64, CanonError> {
+    if v > MAX_INT53_U64 {
+        return Err(CanonError::Int53OutOfRange {
+            value: i64::try_from(v).unwrap_or(i64::MAX),
+        });
+    }
+    i64::try_from(v).map_err(|_| CanonError::Int53OutOfRange { value: i64::MAX })
+}
+
 impl Canonical for TaskSpec {
     fn write(&self, v: CanonValue<'_>) -> Result<(), CanonError> {
+        let clock_num = checked_int53(self.clock_hz.num)?;
+        let clock_den = checked_int53(self.clock_hz.den)?;
+        let horizon = checked_int53(self.horizon_ticks)?;
         v.object(|o| {
             o.str("schema", &self.schema)?;
             o.str("name", &self.name)?;
             o.str("robot_family", &self.robot_family)?;
-            o.int53(
-                "clock_num_hz",
-                i64::try_from(self.clock_num_clamped()).unwrap_or(0),
-            )?;
-            o.int53(
-                "clock_den_hz",
-                i64::try_from(self.clock_den_clamped()).unwrap_or(1),
-            )?;
-            o.int53(
-                "horizon_ticks",
-                i64::try_from(self.horizon_ticks).unwrap_or(0),
-            )?;
+            o.int53("clock_num_hz", clock_num)?;
+            o.int53("clock_den_hz", clock_den)?;
+            o.int53("horizon_ticks", horizon)?;
             o.array("requirements", |a| {
                 for req in &self.requirements {
+                    let window = checked_int53(req.window_ticks)?;
                     a.push_object(|ro| {
                         ro.str("name", &req.name)?;
                         ro.str("channel", &req.channel)?;
                         ro.str("comparator", &req.comparator)?;
                         ro.str("threshold", &req.threshold_str)?;
                         ro.str("scale", &req.scale_str)?;
-                        ro.int53("window_ticks", i64::try_from(req.window_ticks).unwrap_or(1))
+                        ro.int53("window_ticks", window)
                     })?;
                 }
                 Ok(())
             })
         })
-    }
-}
-
-impl TaskSpec {
-    fn clock_num_clamped(&self) -> u64 {
-        self.clock_hz.num
-    }
-    fn clock_den_clamped(&self) -> u64 {
-        self.clock_hz.den
     }
 }

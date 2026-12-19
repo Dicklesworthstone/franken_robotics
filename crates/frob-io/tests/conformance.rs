@@ -161,3 +161,102 @@ fn urdf_and_mjcf_importers_validate_models_and_emit_loss_reports_with_zero_silen
         Err(frob_io::ImportError::MalformedAttribute { .. })
     ));
 }
+
+#[test]
+fn importers_prevent_attr_collisions_populate_com_and_avoid_silent_drops() {
+    // 1. URDF: attribute prefix collision (`myname=`/`subtype=`), inertial CoM parsing,
+    //    non-zero rpy loss reporting, and unsupported joint type loss reporting.
+    let urdf = r#"
+<robot myname="wrong" name="quad-test">
+  <link myname="bad" name="torso">
+    <inertial>
+      <origin xyz="0.1 -0.2 0.3" rpy="0.25 0 0"/>
+      <mass value="6.5"/>
+      <inertia ixx="0.3" iyy="0.4" izz="0.5"/>
+    </inertial>
+  </link>
+  <link name="hip"/>
+  <joint subtype="fixed" name="torso_to_hip" type="planar">
+    <origin xyz="0.2 0 0" rpy="0 0 0"/>
+    <parent link="torso"/>
+    <child link="hip"/>
+  </joint>
+</robot>
+"#;
+    let out = import_urdf(urdf).expect("import URDF with CoM and planar joint");
+    assert_eq!(out.model.name, "quad-test");
+    assert_eq!(out.model.links[0].name, "torso");
+    assert_eq!(out.model.links[0].com_xyz_m, [0.1, -0.2, 0.3]);
+    assert!(out.loss_report.entries.iter().any(
+        |e| e.tag == "inertial/origin@rpy" && e.severity == LossSeverity::DynamicsApproximated
+    ));
+    assert!(
+        out.loss_report
+            .entries
+            .iter()
+            .any(|e| e.tag == "origin@xyz" && e.severity == LossSeverity::DynamicsApproximated)
+    );
+    assert!(
+        out.loss_report
+            .entries
+            .iter()
+            .any(|e| e.tag == "joint@type" && e.severity == LossSeverity::DynamicsApproximated)
+    );
+
+    // 2. MJCF: <inertial> after a nested child </body> binds to the active parent body (NOT the closed child),
+    //    populates parent com_xyz_m from pos, and logs fullinertia + root joint + unsupported ball joint.
+    let mjcf = r#"
+<mujoco model="nested-order">
+  <worldbody>
+    <body name="torso">
+      <joint name="root_free" type="free"/>
+      <body name="left_leg" pos="0 0.15 0">
+        <inertial pos="0 0 -0.1" mass="1.2" diaginertia="0.01 0.01 0.01"/>
+        <joint name="hip_ball" type="ball"/>
+      </body>
+      <inertial pos="0.05 0.0 0.12" mass="7.5" diaginertia="0.4 0.5 0.6" fullinertia="0.4 0.5 0.6 0.01 0 0"/>
+    </body>
+  </worldbody>
+</mujoco>
+"#;
+    let mj = import_mjcf(mjcf).expect("import nested MJCF");
+    let torso = mj
+        .model
+        .links
+        .iter()
+        .find(|l| l.name == "torso")
+        .expect("torso link");
+    let leg = mj
+        .model
+        .links
+        .iter()
+        .find(|l| l.name == "left_leg")
+        .expect("left_leg link");
+    assert!(
+        (torso.mass.value() - 7.5).abs() < 1e-12,
+        "parent inertial after nested child must bind to torso, got {}",
+        torso.mass.value()
+    );
+    assert!(
+        (leg.mass.value() - 1.2).abs() < 1e-12,
+        "child leg mass must not be overwritten by parent inertial, got {}",
+        leg.mass.value()
+    );
+    assert_eq!(torso.com_xyz_m, [0.05, 0.0, 0.12]);
+    assert_eq!(leg.com_xyz_m, [0.0, 0.0, -0.1]);
+    for expected_tag in [
+        "joint@root",
+        "body@pos",
+        "joint@type",
+        "inertial@fullinertia",
+    ] {
+        assert!(
+            mj.loss_report
+                .entries
+                .iter()
+                .any(|e| e.tag == expected_tag && e.severity == LossSeverity::DynamicsApproximated),
+            "missing expected DynamicsApproximated loss `{expected_tag}`: {:?}",
+            mj.loss_report.entries
+        );
+    }
+}

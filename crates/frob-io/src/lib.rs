@@ -69,10 +69,19 @@ impl std::error::Error for ImportError {}
 
 fn extract_attr<'a>(line: &'a str, attr: &str) -> Option<&'a str> {
     let needle = format!("{attr}=\"");
-    let start = line.find(&needle)? + needle.len();
-    let rest = &line[start..];
-    let end = rest.find('"')?;
-    Some(&rest[..end])
+    let bytes = line.as_bytes();
+    let mut offset = 0usize;
+    while let Some(rel) = line[offset..].find(&needle) {
+        let pos = offset + rel;
+        if pos > 0 && bytes[pos - 1].is_ascii_whitespace() {
+            let start = pos + needle.len();
+            let rest = &line[start..];
+            let end = rest.find('"')?;
+            return Some(&rest[..end]);
+        }
+        offset = pos + 1;
+    }
+    None
 }
 
 fn parse_f64_attr(line: &str, line_no: usize, attr: &str) -> Result<f64, ImportError> {
@@ -80,11 +89,50 @@ fn parse_f64_attr(line: &str, line_no: usize, attr: &str) -> Result<f64, ImportE
         line: line_no,
         detail: format!("missing `{attr}`"),
     })?;
-    raw.parse::<f64>()
+    let val = raw
+        .parse::<f64>()
         .map_err(|_| ImportError::MalformedAttribute {
             line: line_no,
             detail: format!("invalid f64 `{raw}` for `{attr}`"),
-        })
+        })?;
+    if !val.is_finite() {
+        return Err(ImportError::MalformedAttribute {
+            line: line_no,
+            detail: format!("non-finite `{attr}` attribute `{raw}`"),
+        });
+    }
+    Ok(val)
+}
+
+fn parse_vec3_str(raw: &str, line_no: usize, attr: &str) -> Result<[f64; 3], ImportError> {
+    let parts: Vec<&str> = raw.split_whitespace().collect();
+    if parts.len() != 3 {
+        return Err(ImportError::MalformedAttribute {
+            line: line_no,
+            detail: format!("expected 3 scalars in `{attr}`, got `{raw}`"),
+        });
+    }
+    let mut vals = [0.0_f64; 3];
+    for (i, tok) in parts.iter().enumerate() {
+        let v = tok
+            .parse::<f64>()
+            .map_err(|_| ImportError::MalformedAttribute {
+                line: line_no,
+                detail: format!("invalid f64 `{tok}` in `{attr}`"),
+            })?;
+        if !v.is_finite() {
+            return Err(ImportError::MalformedAttribute {
+                line: line_no,
+                detail: format!("non-finite f64 `{tok}` in `{attr}`"),
+            });
+        }
+        vals[i] = v;
+    }
+    Ok(vals)
+}
+
+fn is_nonzero_vec3(v: [f64; 3]) -> bool {
+    v.iter().any(|x| x.abs() > 1e-12)
 }
 
 fn first_tag_name(line: &str) -> Option<&str> {
@@ -103,13 +151,14 @@ fn first_tag_name(line: &str) -> Option<&str> {
     Some(&after[..end])
 }
 
-fn parse_joint_kind(raw: &str) -> JointKind {
+fn parse_joint_kind(raw: &str) -> (JointKind, bool) {
     match raw {
-        "revolute" | "hinge" => JointKind::Revolute,
-        "continuous" => JointKind::Continuous,
-        "prismatic" | "slide" => JointKind::Prismatic,
-        "floating" | "free" => JointKind::Floating,
-        _ => JointKind::Fixed,
+        "revolute" | "hinge" => (JointKind::Revolute, true),
+        "continuous" => (JointKind::Continuous, true),
+        "prismatic" | "slide" => (JointKind::Prismatic, true),
+        "floating" | "free" => (JointKind::Floating, true),
+        "fixed" => (JointKind::Fixed, true),
+        _ => (JointKind::Fixed, false),
     }
 }
 
@@ -121,7 +170,9 @@ pub fn import_urdf(xml: &str) -> Result<ImportOutcome, ImportError> {
     let mut loss_entries: Vec<LossEntry> = Vec::new();
 
     let mut cur_link: Option<String> = None;
+    let mut in_inertial = false;
     let mut cur_mass: f64 = 1.0;
+    let mut cur_com_xyz_m = [0.0_f64; 3];
     let mut cur_inertia = PrincipalInertia {
         ixx: 0.01,
         iyy: 0.01,
@@ -136,13 +187,18 @@ pub fn import_urdf(xml: &str) -> Result<ImportOutcome, ImportError> {
     for (idx, raw) in xml.lines().enumerate() {
         let line_no = idx + 1;
         let line = raw.trim();
+        if line.starts_with("</inertial>") {
+            in_inertial = false;
+            continue;
+        }
         if line.starts_with("</link>") {
+            in_inertial = false;
             if let Some(name) = cur_link.take() {
                 links.push(LinkSpec {
                     name,
                     mass: Mass::new(cur_mass),
                     inertia: cur_inertia,
-                    com_xyz_m: [0.0; 3],
+                    com_xyz_m: cur_com_xyz_m,
                 });
             }
             continue;
@@ -189,11 +245,59 @@ pub fn import_urdf(xml: &str) -> Result<ImportOutcome, ImportError> {
                     });
                 } else {
                     cur_link = Some(lname);
+                    in_inertial = false;
                     cur_mass = 1.0;
+                    cur_com_xyz_m = [0.0; 3];
                     cur_inertia = default_inertia;
                 }
             }
-            "inertial" | "origin" => {}
+            "inertial" => {
+                if !line.ends_with("/>") {
+                    in_inertial = true;
+                }
+            }
+            "origin" => {
+                if let Some(xyz_raw) = extract_attr(line, "xyz") {
+                    let xyz = parse_vec3_str(xyz_raw, line_no, "xyz")?;
+                    if in_inertial {
+                        cur_com_xyz_m = xyz;
+                    } else if is_nonzero_vec3(xyz) {
+                        let severity = if cur_joint_name.is_some() {
+                            LossSeverity::DynamicsApproximated
+                        } else {
+                            LossSeverity::VisualOnly
+                        };
+                        loss_entries.push(LossEntry {
+                            line: line_no,
+                            tag: "origin@xyz".to_owned(),
+                            severity,
+                            reason: format!(
+                                "non-inertial origin translation `xyz={xyz_raw}` not represented in simplified RobotModel"
+                            ),
+                        });
+                    }
+                }
+                if let Some(rpy_raw) = extract_attr(line, "rpy") {
+                    let rpy = parse_vec3_str(rpy_raw, line_no, "rpy")?;
+                    if is_nonzero_vec3(rpy) {
+                        let (tag_name, severity) = if in_inertial {
+                            ("inertial/origin@rpy", LossSeverity::DynamicsApproximated)
+                        } else if cur_joint_name.is_some() {
+                            ("joint/origin@rpy", LossSeverity::DynamicsApproximated)
+                        } else {
+                            ("origin@rpy", LossSeverity::VisualOnly)
+                        };
+                        loss_entries.push(LossEntry {
+                            line: line_no,
+                            tag: tag_name.to_owned(),
+                            severity,
+                            reason: format!(
+                                "origin rotation `rpy={rpy_raw}` not represented in principal-axis subset"
+                            ),
+                        });
+                    }
+                }
+            }
             "mass" => {
                 cur_mass = parse_f64_attr(line, line_no, "value")?;
             }
@@ -231,7 +335,19 @@ pub fn import_urdf(xml: &str) -> Result<ImportOutcome, ImportError> {
             }
             "joint" => {
                 cur_joint_name = Some(extract_attr(line, "name").unwrap_or("joint").to_owned());
-                cur_joint_kind = parse_joint_kind(extract_attr(line, "type").unwrap_or("fixed"));
+                let raw_type = extract_attr(line, "type").unwrap_or("fixed");
+                let (kind, supported) = parse_joint_kind(raw_type);
+                cur_joint_kind = kind;
+                if !supported {
+                    loss_entries.push(LossEntry {
+                        line: line_no,
+                        tag: "joint@type".to_owned(),
+                        severity: LossSeverity::DynamicsApproximated,
+                        reason: format!(
+                            "unsupported URDF joint type `{raw_type}` approximated as `fixed`"
+                        ),
+                    });
+                }
                 cur_joint_parent = None;
                 cur_joint_child = None;
             }
@@ -303,6 +419,19 @@ pub fn import_mjcf(xml: &str) -> Result<ImportOutcome, ImportError> {
             "worldbody" => {}
             "body" => {
                 let bname = extract_attr(line, "name").unwrap_or("body").to_owned();
+                if let Some(pos_raw) = extract_attr(line, "pos") {
+                    let pos = parse_vec3_str(pos_raw, line_no, "pos")?;
+                    if is_nonzero_vec3(pos) {
+                        loss_entries.push(LossEntry {
+                            line: line_no,
+                            tag: "body@pos".to_owned(),
+                            severity: LossSeverity::DynamicsApproximated,
+                            reason: format!(
+                                "MJCF body frame offset `pos={pos_raw}` not represented in simplified RobotModel"
+                            ),
+                        });
+                    }
+                }
                 let parent = body_stack.last().cloned();
                 links.push(LinkSpec {
                     name: bname.clone(),
@@ -327,42 +456,78 @@ pub fn import_mjcf(xml: &str) -> Result<ImportOutcome, ImportError> {
                 }
             }
             "inertial" => {
-                if let Some(last) = links.last_mut() {
-                    last.mass = Mass::new(parse_f64_attr(line, line_no, "mass")?);
+                let active_body = body_stack.last().map(String::as_str);
+                let target_idx = active_body
+                    .and_then(|name| links.iter().rposition(|l| l.name == name))
+                    .or_else(|| links.len().checked_sub(1));
+                if let Some(link) = target_idx.and_then(|idx| links.get_mut(idx)) {
+                    link.mass = Mass::new(parse_f64_attr(line, line_no, "mass")?);
+                    if let Some(pos_raw) = extract_attr(line, "pos") {
+                        link.com_xyz_m = parse_vec3_str(pos_raw, line_no, "pos")?;
+                    }
                     if let Some(diag) = extract_attr(line, "diaginertia") {
-                        let parts: Vec<&str> = diag.split_whitespace().collect();
-                        if parts.len() != 3 {
-                            return Err(ImportError::MalformedAttribute {
-                                line: line_no,
-                                detail: format!(
-                                    "expected 3 scalars in `diaginertia`, got `{diag}`"
-                                ),
-                            });
-                        }
-                        let mut vals = [0.0_f64; 3];
-                        for (idx, tok) in parts.iter().enumerate() {
-                            let v = tok.parse::<f64>().map_err(|_| {
-                                ImportError::MalformedAttribute {
-                                    line: line_no,
-                                    detail: format!("invalid f64 `{tok}` in `diaginertia`"),
-                                }
-                            })?;
-                            vals[idx] = v;
-                        }
-                        last.inertia = PrincipalInertia {
+                        let vals = parse_vec3_str(diag, line_no, "diaginertia")?;
+                        link.inertia = PrincipalInertia {
                             ixx: vals[0],
                             iyy: vals[1],
                             izz: vals[2],
                         };
                     }
+                    if let Some(full) = extract_attr(line, "fullinertia") {
+                        loss_entries.push(LossEntry {
+                            line: line_no,
+                            tag: "inertial@fullinertia".to_owned(),
+                            severity: LossSeverity::DynamicsApproximated,
+                            reason: format!(
+                                "MJCF `fullinertia={full}` not diagonalized in principal-axis subset"
+                            ),
+                        });
+                    }
+                    for orient in ["quat", "euler"] {
+                        if let Some(val) = extract_attr(line, orient) {
+                            loss_entries.push(LossEntry {
+                                line: line_no,
+                                tag: format!("inertial@{orient}"),
+                                severity: LossSeverity::DynamicsApproximated,
+                                reason: format!(
+                                    "MJCF inertial orientation `{orient}={val}` not represented in principal-axis subset"
+                                ),
+                            });
+                        }
+                    }
                 }
             }
             "joint" => {
-                if let Some(last_j) = joints.last_mut() {
+                let raw_type = extract_attr(line, "type").unwrap_or("hinge");
+                let (kind, supported) = parse_joint_kind(raw_type);
+                if !supported {
+                    loss_entries.push(LossEntry {
+                        line: line_no,
+                        tag: "joint@type".to_owned(),
+                        severity: LossSeverity::DynamicsApproximated,
+                        reason: format!(
+                            "unsupported MJCF joint type `{raw_type}` approximated as `fixed`"
+                        ),
+                    });
+                }
+                let active_body = body_stack.last().map(String::as_str);
+                if let Some(target_j) =
+                    active_body.and_then(|name| joints.iter_mut().rev().find(|j| j.child == name))
+                {
                     if let Some(jn) = extract_attr(line, "name") {
-                        last_j.name = jn.to_owned();
+                        target_j.name = jn.to_owned();
                     }
-                    last_j.kind = parse_joint_kind(extract_attr(line, "type").unwrap_or("hinge"));
+                    target_j.kind = kind;
+                } else {
+                    loss_entries.push(LossEntry {
+                        line: line_no,
+                        tag: "joint@root".to_owned(),
+                        severity: LossSeverity::DynamicsApproximated,
+                        reason: format!(
+                            "MJCF joint `{}` on root body has no parent-child joint edge in RobotModel",
+                            extract_attr(line, "name").unwrap_or("unnamed")
+                        ),
+                    });
                 }
             }
             "geom" | "site" | "camera" | "light" => {

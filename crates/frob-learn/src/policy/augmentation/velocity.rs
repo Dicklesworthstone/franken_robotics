@@ -24,7 +24,9 @@ mod cohort;
 #[cfg(feature = "diagnostic-overrides")]
 mod diagnostic;
 #[cfg(feature = "diagnostic-overrides")]
-pub use diagnostic::{Diagnostic, DiagnosticPoint, M_LABEL, diagnostic_arm_m};
+pub use diagnostic::{
+    Diagnostic, DiagnosticPoint, M_LABEL, diagnostic_arm_m, diagnostic_arm_m_with_development,
+};
 mod plant;
 #[cfg(all(test, feature = "frontier-equivariant"))]
 mod relabel;
@@ -128,6 +130,21 @@ pub enum Split {
     Test,
     Patch,
     Shift,
+    /// Fixed left film, never a training friction pair. Appended because
+    /// the ordinal participates in the random address of every world.
+    LeftPatch,
+}
+
+/// Address a fresh development panel at each zero-based look. Preserve
+/// the low word, which must be unique across the paired training seeds.
+/// Unlike the look addresses, fixed validation uses the seed unchanged.
+pub fn development_seed(seed: u64, look: usize) -> Result<u64, Error> {
+    if look >= 128 {
+        return Err(Error::Invalid(
+            "development address outside registered range",
+        ));
+    }
+    Ok(seed ^ ((look as u64 + 1) << 32))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -477,6 +494,12 @@ fn scene(seed: u64, split: Split, index: u32, plan: &Plan) -> Scene {
     };
     if orbit == 4 && index & 2 != 0 {
         paired = paired.fore_aft();
+    }
+    if split == Split::LeftPatch {
+        // Pair commands and initial conditions, but hold the film fixed
+        // in world coordinates. Training includes mirrored [90, 960]
+        // films and ordinary isotropic-range surfaces, never this law.
+        paired.traction = [45, 850];
     }
     if plan.slopes == Slopes::LeftOnly {
         paired.transverse = paired.transverse.abs().max(1);
@@ -1099,6 +1122,57 @@ mod tests {
             .zip(b)
             .map(|(x, y)| (x - y).abs())
             .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn left_patch_stays_left_across_commands_and_breaks_the_task_mirror() {
+        for cohort in [Cohort::Symmetric, Cohort::FrontLidar] {
+            let plan = Plan {
+                cohort,
+                ..Plan::default()
+            };
+            for index in 0..32 {
+                let s = scene(53, Split::LeftPatch, index, &plan);
+                assert_eq!(s.traction, [45, 850]);
+                assert!(
+                    scene(53, Split::Train, index, &plan)
+                        .traction
+                        .iter()
+                        .all(|&t| t >= 90)
+                );
+                assert_ne!(world_id(s), world_id(scene(53, Split::Patch, index, &plan)));
+            }
+            let panel = admission(53, Split::LeftPatch, 0, 16, &plan, Tying::None).unwrap();
+            assert!(!panel.elements().contains(&1));
+            assert!(
+                panel
+                    .dropped()
+                    .iter()
+                    .any(|d| d.element == 1 && d.reason == DropReason::WorldLaw)
+            );
+            assert!(
+                preview(53, Tying::Augmentation, &plan)
+                    .unwrap()
+                    .elements()
+                    .contains(&1)
+            );
+            let measured = evaluate(53, Split::LeftPatch, Control::Nominal, &plan).unwrap();
+            assert!(measured.episodes.iter().all(|e| e.stats.patch_contacts > 0));
+        }
+    }
+
+    #[test]
+    fn development_addresses_partition_looks_seeds_and_validation() {
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in [0, 1, (1 << 52) + 17, u64::MAX] {
+            assert!(seen.insert(seed));
+            for look in 0..128 {
+                let address = development_seed(seed, look).unwrap();
+                assert!(seen.insert(address));
+                assert_eq!(address as u32, seed as u32);
+            }
+        }
+        assert!(development_seed(1, 128).is_err());
     }
 
     #[test]

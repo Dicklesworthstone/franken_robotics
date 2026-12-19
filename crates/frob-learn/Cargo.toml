@@ -27,5 +27,9 @@ frob-spec = { path = "../frob-spec" }
 [dev-dependencies]
 frob-core = { path = "../frob-core", features = ["test-support"] }
 
+[[example]]
+name = "equivariance_arm_m"
+required-features = ["diagnostic-overrides"]
+
 [lints]
 workspace = true

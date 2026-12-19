@@ -29,5 +29,9 @@ required-features = ["offline-orbit"]
 name = "learning_cost"
 required-features = ["offline-orbit"]
 
+[[example]]
+name = "cortex_equivariance"
+required-features = ["diagnostic-overrides"]
+
 [lints]
 workspace = true

@@ -29,5 +29,7 @@ on_calibration = "reference-path"
 
 [features]
 offline-orbit = { tier = "S" }
-frontier-equivariant = { tier = "F" }
-diagnostic-overrides = { tier = "F", dev_only = true }
+frontier-equivariant = { tier = "F", kill = "KILL-EQUIV" }
+# BD-326's test switch only. Its dependency on the Frontier network
+# remains explicit in Cargo.toml and neither feature is enabled by default.
+diagnostic-overrides = { tier = "S", dev_only = true, kill = "KILL-EQUIV" }

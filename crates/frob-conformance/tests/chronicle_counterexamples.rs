@@ -397,9 +397,9 @@ fn cx320_midpoint_reports_5() {
     // Traces differ at ticks 1 and 5, agree at 0, 2, 3, 4.
     let differs = [false, true, false, false, false, true];
     let mut lo = 0usize;
-    let mut hi = 5usize;
+    let mut hi = differs.len();
     while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
+        let mid = lo.midpoint(hi);
         if differs[mid] {
             hi = mid;
         } else {

@@ -10,6 +10,8 @@ use crate::{
     registry::{VERBS, VerbEntry},
 };
 
+#[path = "verbs/algebra.rs"]
+mod algebra;
 #[cfg(feature = "referee")]
 #[path = "verbs/control.rs"]
 mod control;
@@ -41,6 +43,7 @@ pub fn registered_verbs() -> &'static [VerbEntry] {
 pub fn handler_table() -> HandlerTable {
     let mut table = HandlerTable::new();
     operator::register(&mut table);
+    algebra::register(&mut table);
     #[cfg(feature = "referee")]
     control::register(&mut table);
     sim_run::register(&mut table);

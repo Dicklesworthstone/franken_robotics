@@ -32,6 +32,8 @@ compile_error!("frob-verbs feature `conformance` is forbidden in release builds"
 ))]
 compile_error!("frob-verbs gauntlet/planted-defect features are forbidden in release builds");
 
+#[cfg(feature = "handlers")]
+pub mod admit;
 pub mod dispatch;
 pub mod envelope;
 #[cfg(feature = "meter")]

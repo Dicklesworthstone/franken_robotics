@@ -389,6 +389,12 @@ pub mod doctor {
 
 pub trait StatusSource {
     fn status(&self, verb: &VerbEntry) -> VerbStatus;
+
+    /// Frame typing is a kernel in the referee dependency graph. A
+    /// custom source that only knows about verbs cannot attest to it.
+    fn frame_typing(&self) -> VerbStatus {
+        VerbStatus::from_linkage(false)
+    }
 }
 
 pub struct VerbStatus {
@@ -397,9 +403,9 @@ pub struct VerbStatus {
     pub conditions: Vec<(u8, &'static str)>,
 }
 
-impl StatusSource for HandlerTable {
-    fn status(&self, verb: &VerbEntry) -> VerbStatus {
-        if self.contains(verb.name) {
+impl VerbStatus {
+    fn from_linkage(linked: bool) -> Self {
+        if linked {
             VerbStatus {
                 linked: true,
                 state: "partial",
@@ -413,6 +419,52 @@ impl StatusSource for HandlerTable {
             }
         }
     }
+
+    fn conditions(&self) -> Tree {
+        array(self.conditions.iter().map(|&(number, state)| {
+            object([
+                ("condition", Tree::Num(number.to_string())),
+                ("status", text(state)),
+            ])
+        }))
+    }
+}
+
+impl StatusSource for HandlerTable {
+    fn status(&self, verb: &VerbEntry) -> VerbStatus {
+        VerbStatus::from_linkage(self.contains(verb.name))
+    }
+
+    fn frame_typing(&self) -> VerbStatus {
+        // Only the referee backend brings frob-control and the typed
+        // frob-lie kernel into this surface. Linkage alone proves no gate.
+        VerbStatus::from_linkage(cfg!(feature = "referee"))
+    }
+}
+
+fn frame_typing_row(status: VerbStatus) -> Tree {
+    object([
+        ("id", text("cap:frame-typing")),
+        ("crate", text("frob-lie")),
+        ("verbs", Tree::Arr(Vec::new())),
+        ("linked", Tree::Bool(status.linked)),
+        ("kind", text("kernel")),
+        ("tier", text("solid")),
+        ("first_milestone", text("M1")),
+        ("status", text(status.state)),
+        ("conditions", status.conditions()),
+        (
+            "missing",
+            array(
+                status
+                    .conditions
+                    .iter()
+                    .map(|(n, _)| Tree::Num(n.to_string())),
+            ),
+        ),
+        ("gates", array([text("GATE-MARROW-01")])),
+        ("fallback", text("")),
+    ])
 }
 
 fn capabilities(req: &ResolvedRequest, _: &RefusalRegistry) -> Result<Tree, HandlerFault> {
@@ -437,17 +489,14 @@ pub fn capabilities_report(source: &dyn StatusSource, filter: Option<&str>) -> T
                 ("examples", array(entry.examples.iter().map(text))),
                 ("first_milestone", text(entry.first_milestone)),
                 ("status", text(status.state)),
-                (
-                    "conditions",
-                    array(status.conditions.into_iter().map(|(number, state)| {
-                        object([
-                            ("condition", Tree::Num(number.to_string())),
-                            ("status", text(state)),
-                        ])
-                    })),
-                ),
+                ("conditions", status.conditions()),
             ])
-        });
+        })
+        .chain(
+            filter
+                .is_none()
+                .then(|| frame_typing_row(source.frame_typing())),
+        );
     object([
         ("registry_digest", text(REGISTRY_DIGEST_HEX)),
         ("capabilities", array(rows)),

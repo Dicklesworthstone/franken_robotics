@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.algebra.irreps.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["family"]},
+  "oneOf": [{"required": ["family"]}, {"required": ["design"]}, {"required": ["generators"]}],
+  "dependentRequired": {"group": ["design"], "task": ["design"], "in": ["out"], "out": ["in"]},
+  "not": {"required": ["rep", "in"]},
+  "properties": {
+    "family": {"type": "string", "minLength": 1, "description": "C1 to C12 or D1 to D12 with optional xC2, or S4."},
+    "design": {"type": "string", "minLength": 1},
+    "task": {"type": "string", "enum": ["flat-velocity"]},
+    "group": {"type": "string", "enum": ["mech", "obs"]},
+    "generators": {"oneOf": [{"type": "string", "minLength": 1}, {"$ref": "#/$defs/generators"}]},
+    "in": {"$ref": "#/$defs/space"},
+    "out": {"$ref": "#/$defs/space"},
+    "rep": {"$ref": "#/$defs/space"}
+  },
+  "$defs": {
+    "space": {
+      "description": "A signed action per generator or a named space such as natural, permutation:4, regular*64, observations or actions.",
+      "oneOf": [{"type": "string", "minLength": 1}, {"$ref": "#/$defs/generators"}]
+    },
+    "generators": {
+      "type": "array", "minItems": 1, "maxItems": 64,
+      "items": {
+        "type": "object", "required": ["images", "signs"],
+        "properties": {
+          "images": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0, "maximum": 65535}},
+          "signs": {"type": "array", "minItems": 1, "items": {"enum": [-1, 1]}}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "examples": [{"family": "C2xC2", "rep": "permutation:4"}]
+}

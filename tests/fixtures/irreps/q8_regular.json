@@ -1,0 +1,7 @@
+{
+  "generators": [
+    {"images": [1, 0, 3, 2], "signs": [1, -1, 1, -1]},
+    {"images": [2, 3, 0, 1], "signs": [1, -1, -1, 1]}
+  ],
+  "rep": "regular"
+}

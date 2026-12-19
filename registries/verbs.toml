@@ -359,6 +359,25 @@ purpose = "Measure rank agreement between two rungs in a stratum and write the l
 use_when = "Checking which strata allow a lower rung or tier to choose finalists or discard designs."
 wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
 
+# VERBS-algebra. Both surfaces use the same exact decomposition.
+[[verb]]
+name = "algebra.irreps"
+cluster = "algebra"
+kind = "read"
+tier = "S"
+capabilities = ["algebra:read"]
+input_schema = "frob.algebra.irreps.in/1"
+output_schema = "frob.algebra.irreps.out/1"
+refusals = ["FROB-REF-214", "FROB-REF-215"]
+idempotent = true
+cost_model = "static: answered from the store or by a small CPU computation; no job"
+first_milestone = "M1"
+task_clusters = ["symmetry"]
+examples = ["frob algebra irreps C2xC2 --rep permutation:4 --json"]
+owner = "frob-algebra"
+purpose = "Isotypic decomposition and block types"
+use_when = "Counting independent weights and biases before fitting an equivariant layer."
+
 # VERBS-analyze A-03. Exact channel actions on the native planar layouts.
 [[verb]]
 name = "analyze.symmetry"

@@ -267,6 +267,53 @@ fn robot_docs_and_capabilities_cover_the_registry() {
         .and_then(Tree::as_array)
         .unwrap();
     assert_eq!(docs.len(), VERBS.len());
+    let (frame, capabilities) = capabilities.split_last().expect("frame kernel");
+    assert_eq!(
+        frame.get("id").and_then(Tree::as_str),
+        Some("cap:frame-typing")
+    );
+    assert_eq!(frame.get("crate").and_then(Tree::as_str), Some("frob-lie"));
+    assert_eq!(frame.get("kind").and_then(Tree::as_str), Some("kernel"));
+    assert_eq!(frame.get("tier").and_then(Tree::as_str), Some("solid"));
+    assert!(
+        frame
+            .get("verbs")
+            .and_then(Tree::as_array)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(frame.get("verb").is_none());
+    assert_eq!(
+        frame.get("gates").and_then(Tree::as_array).unwrap(),
+        &[Tree::Str("GATE-MARROW-01".into())]
+    );
+    let linked = frob_verbs::handlers::handler_table().contains("control.show");
+    assert_eq!(frame.get("linked").and_then(Tree::as_bool), Some(linked));
+    assert_eq!(
+        frame.get("status").and_then(Tree::as_str),
+        Some(if linked { "partial" } else { "not-in-build" })
+    );
+    let missing: Vec<_> = if linked { (2..=8).collect() } else { vec![1] };
+    let observed: Vec<_> = frame
+        .get("missing")
+        .and_then(Tree::as_array)
+        .unwrap()
+        .iter()
+        .map(|n| n.as_int53().unwrap())
+        .collect();
+    assert_eq!(observed, missing);
+    let conditions = frame.get("conditions").and_then(Tree::as_array).unwrap();
+    assert_eq!(conditions.len(), missing.len());
+    for (condition, number) in conditions.iter().zip(missing) {
+        assert_eq!(
+            condition.get("condition").and_then(Tree::as_int53),
+            Some(number)
+        );
+        assert_eq!(
+            condition.get("status").and_then(Tree::as_str),
+            Some(if linked { "not-evaluated" } else { "missing" })
+        );
+    }
     assert_eq!(capabilities.len(), VERBS.len());
     for ((doc, cap), entry) in docs.iter().zip(capabilities).zip(&VERBS) {
         assert_eq!(
@@ -281,6 +328,20 @@ fn robot_docs_and_capabilities_cover_the_registry() {
             Some(if linked { "partial" } else { "not-in-build" })
         );
     }
+}
+
+#[test]
+fn capability_verb_filter_keeps_only_the_selected_verb() {
+    let report = checked(&call(&["capabilities", "--verb", "doctor", "--json"]), 0);
+    let rows = report
+        .get("result")
+        .unwrap()
+        .get("capabilities")
+        .and_then(Tree::as_array)
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get("verb").and_then(Tree::as_str), Some("doctor"));
+    assert!(rows[0].get("id").is_none());
 }
 
 #[test]
@@ -310,10 +371,18 @@ fn refusal_724_declared_session_and_available_help() {
 #[test]
 fn schema_declared_examples_validate() {
     for (id, _) in &frob_verbs::registry::SCHEMAS {
-        let envelope = checked(&call(&["schema", id.as_str(), "--json"]), 0);
+        let output = call(&["schema", id.as_str(), "--json"]);
+        assert!(
+            output.status.success(),
+            "schema {}: {output:?}",
+            id.as_str()
+        );
+        let envelope = checked(&output, 0);
         let result = envelope.get("result").unwrap();
         let schema = Schema::compile(result.get("schema").unwrap().clone()).unwrap();
-        schema.validate(result.get("example").unwrap()).unwrap();
+        schema
+            .validate(result.get("example").unwrap())
+            .unwrap_or_else(|error| panic!("schema {}: {error:?}", id.as_str()));
     }
 }
 
@@ -460,7 +529,15 @@ fn doctor_section_registration_and_severity() {
                 .iter()
                 .map(|(name, _)| name.as_str())
                 .collect::<Vec<_>>(),
-            ["stack_receipt", "zz-test"]
+            [
+                "envelope_class",
+                "linked_verbs_ratio",
+                "mujoco_oracle",
+                "sibling_canary",
+                "stack_lock",
+                "stack_receipt",
+                "zz-test",
+            ]
         );
     }
 }

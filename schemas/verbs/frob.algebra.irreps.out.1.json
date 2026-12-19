@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.algebra.irreps.out/1",
+  "type": "object",
+  "required": [
+    "group_kind", "order", "exponent", "generators", "generator_indices", "products",
+    "class_sizes", "class_map", "character_table", "degrees", "indicators", "conjugates",
+    "input", "output", "free_parameters", "unconstrained_parameters", "parameter_ratio",
+    "bias_parameters", "reynolds_rank", "splitting_prime", "peak_bits", "cap_bits"
+  ],
+  "properties": {
+    "group_kind": {"enum": ["family", "declared", "mech", "obs"]},
+    "order": {"type": "integer", "minimum": 1, "maximum": 256},
+    "exponent": {"type": "integer", "minimum": 1},
+    "generators": {"$ref": "#/$defs/generators"},
+    "generator_indices": {"$ref": "#/$defs/vector"},
+    "products": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/vector"}},
+    "class_sizes": {"$ref": "#/$defs/vector"},
+    "class_map": {"$ref": "#/$defs/vector"},
+    "character_table": {
+      "description": "Each entry is an exact polynomial in the primitive root z of the group exponent.",
+      "type": "array", "minItems": 1,
+      "items": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+    },
+    "degrees": {"$ref": "#/$defs/vector"},
+    "indicators": {"type": "array", "minItems": 1, "items": {"enum": [-1, 0, 1]}},
+    "conjugates": {"$ref": "#/$defs/vector"},
+    "input": {"$ref": "#/$defs/space"},
+    "output": {"$ref": "#/$defs/space"},
+    "free_parameters": {"type": "integer", "minimum": 0},
+    "unconstrained_parameters": {"type": "integer", "minimum": 1},
+    "parameter_ratio": {"type": "string", "description": "Free weights divided by dense weights as an exact fraction.", "pattern": "^[0-9]+/[1-9][0-9]*$"},
+    "bias_parameters": {"type": "integer", "minimum": 0},
+    "reynolds_rank": {"type": "integer", "minimum": 0},
+    "splitting_prime": {"type": "integer", "minimum": 2},
+    "peak_bits": {"type": "integer", "minimum": 0},
+    "cap_bits": {"type": "integer", "minimum": 1}
+  },
+  "$defs": {
+    "generators": {
+      "type": "array", "minItems": 1, "maxItems": 64,
+      "items": {
+        "type": "object", "required": ["images", "signs"],
+        "properties": {
+          "images": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0, "maximum": 65535}},
+          "signs": {"type": "array", "minItems": 1, "items": {"enum": [-1, 1]}}
+        },
+        "additionalProperties": false
+      }
+    },
+    "vector": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}},
+    "space": {
+      "type": "object", "required": ["dimension", "constituents", "multiplicities", "projector_ranks"],
+      "properties": {
+        "dimension": {"type": "integer", "minimum": 1},
+        "constituents": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["character", "conjugate", "degree", "type", "multiplicity", "real_dimension"],
+            "properties": {
+              "character": {"type": "integer", "minimum": 0},
+              "conjugate": {"type": "integer", "minimum": 0},
+              "degree": {"type": "integer", "minimum": 1},
+              "type": {"enum": ["real", "complex"]},
+              "multiplicity": {"type": "integer", "minimum": 1},
+              "real_dimension": {"type": "integer", "minimum": 1}
+            },
+            "additionalProperties": false
+          }
+        },
+        "multiplicities": {"$ref": "#/$defs/vector"},
+        "projector_ranks": {"$ref": "#/$defs/vector"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "examples": [{
+    "group_kind": "family", "order": 1, "exponent": 1,
+    "generators": [{"images": [0], "signs": [1]}], "generator_indices": [0],
+    "products": [[0]], "class_sizes": [1], "class_map": [0],
+    "character_table": [["1"]], "degrees": [1], "indicators": [1], "conjugates": [0],
+    "input": {
+      "dimension": 1, "multiplicities": [1], "projector_ranks": [1],
+      "constituents": [{"character": 0, "conjugate": 0, "degree": 1, "type": "real", "multiplicity": 1, "real_dimension": 1}]
+    },
+    "output": {
+      "dimension": 1, "multiplicities": [1], "projector_ranks": [1],
+      "constituents": [{"character": 0, "conjugate": 0, "degree": 1, "type": "real", "multiplicity": 1, "real_dimension": 1}]
+    },
+    "free_parameters": 1, "unconstrained_parameters": 1, "parameter_ratio": "1/1",
+    "bias_parameters": 1, "reynolds_rank": 1, "splitting_prime": 3, "peak_bits": 1, "cap_bits": 63
+  }]
+}

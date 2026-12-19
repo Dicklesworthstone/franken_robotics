@@ -7,18 +7,19 @@ use frob_cli::{
 
 use std::{
     env, fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     panic::{self, AssertUnwindSafe},
     path::PathBuf,
     process::ExitCode,
 };
 
 use frob_verbs::{
+    admit::{MAX_ARGUMENT_BYTES, argument_document},
     dispatch::{
         CommonArgs, DaemonClient, Dispatch, DispatchCx, Frame, InProcess, InputSchema, OnCancel,
         Pipeline, Request, Socket, WireEnvelope,
     },
-    envelope::{Cost, Envelope, FaultContext, Tree, embedded_registry},
+    envelope::{Cost, Envelope, FaultContext, RefusalFields, Tree, embedded_registry},
     handlers::handler_table,
     operator,
     registry::{VERBS, VerbEntry, lookup_input_schema},
@@ -28,15 +29,22 @@ type Error = Box<dyn std::error::Error>;
 
 fn main() -> ExitCode {
     panic::set_hook(Box::new(|_| ()));
+    let mut invalid_utf8 = false;
     let mut args = env::args_os()
         .skip(1)
-        .map(|s| s.to_string_lossy().into_owned())
+        .map(|s| {
+            s.into_string().unwrap_or_else(|s| {
+                invalid_utf8 = true;
+                s.to_string_lossy().into_owned()
+            })
+        })
         .collect::<Vec<_>>();
     let mut json = false;
     let mut help = false;
     let mut no_daemon = false;
     let mut explain_level: Option<ExplainLevel> = None;
-    let mut process_error: Option<(&'static str, String)> = None;
+    let mut process_error =
+        invalid_utf8.then(|| ("args", "Arguments must be valid UTF-8.".to_owned()));
     let mut session = env::var("FROB_SESSION").ok();
     let mut registries_root: Option<PathBuf> =
         env::var_os("FROB_REGISTRIES_ROOT").map(PathBuf::from);
@@ -237,6 +245,75 @@ fn main() -> ExitCode {
     ExitCode::from(exit.unwrap_or(9))
 }
 
+// Only a process invocation may open an argument file. Registry examples,
+// proposed next actions and MCP tool calls never resolve CLI-local paths.
+fn request_args(
+    entry: &VerbEntry,
+    schema: &Tree,
+    tokens: &[String],
+) -> Result<Tree, Box<RefusalFields>> {
+    fn invalid(flag: &str, reason: &str) -> Box<RefusalFields> {
+        Box::new(operator::argument_fields(flag, reason))
+    }
+    let mut document = None;
+    let mut other = Vec::new();
+    let mut args = tokens.iter().peekable();
+    while let Some(token) = args.next() {
+        if token == "--" {
+            other.push(token.clone());
+            other.extend(args.cloned());
+            break;
+        }
+        let (name, value) = token
+            .split_once('=')
+            .map_or((token.as_str(), None), |(k, v)| (k, Some(v)));
+        if !matches!(name, "--args" | "--args-file") {
+            other.push(token.clone());
+            continue;
+        }
+        if document.is_some() {
+            return Err(invalid("args", "Supply only one argument document."));
+        }
+        let raw = value
+            .or_else(|| args.next_if(|x| !x.starts_with("--")).map(String::as_str))
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| invalid(name, "Missing argument document."))?;
+        let mut bytes = Vec::new();
+        let input = if name == "--args-file" {
+            let unreadable = || invalid("args_file", "Expected a readable regular file.");
+            if !fs::metadata(raw).is_ok_and(|meta| meta.is_file()) {
+                return Err(unreadable());
+            }
+            let file = fs::File::open(raw).map_err(|_| unreadable())?;
+            file.take(MAX_ARGUMENT_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| unreadable())?;
+            bytes.as_slice()
+        } else {
+            raw.as_bytes()
+        };
+        document = Some(argument_document(input)?);
+    }
+    let parsed =
+        grammar::parse(entry, schema, &other).map_err(|(k, reason)| invalid(&k, reason))?;
+    let Some(mut entries) = document else {
+        return Ok(parsed);
+    };
+    let Tree::Obj(flags) = parsed else {
+        return Err(invalid("args", "Expected named flags."));
+    };
+    for (key, value) in flags {
+        if entries.iter().any(|(k, _)| *k == key) {
+            return Err(invalid(
+                &key,
+                "An argument is present in both the document and command line.",
+            ));
+        }
+        entries.push((key, value));
+    }
+    Ok(Tree::Obj(entries))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run(
     located: Option<(&VerbEntry, usize)>,
@@ -259,9 +336,14 @@ fn run(
             return Ok(WireEnvelope::from_envelope(&answer, registry)?);
         }
         let doc = Tree::parse(raw.as_bytes()).map_err(|_| "invalid input schema")?;
-        request.args = match grammar::parse(entry, &doc, &command[count..]) {
+        request.args = match request_args(entry, &doc, &command[count..]) {
             Ok(args) => args,
-            Err((parameter, reason)) => return argument_refusal(entry.name, &parameter, reason),
+            Err(fields) => {
+                return Ok(WireEnvelope::from_envelope(
+                    &Envelope::from_code(entry.name, "FROB-REF-802", *fields, Cost::ZERO)?,
+                    registry,
+                )?);
+            }
         };
         let string = |key| {
             request

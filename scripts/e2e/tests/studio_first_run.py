@@ -491,11 +491,17 @@ def examples(binary, features):
         return doc
 
     rows = run(DISCOVER, 0)["result"]["capabilities"]
-    verify.assertCountEqual([v["name"] for v in registry("registries/verbs.toml")["verb"]], [v["verb"] for v in rows])
+    verbs = [row for row in rows if "verb" in row]
+    verify.assertCountEqual([v["name"] for v in registry("registries/verbs.toml")["verb"]], [v["verb"] for v in verbs])
+    frame, = (row for row in rows if "verb" not in row)
+    verify.assertEqual((frame["id"], frame["crate"], frame["kind"]), ("cap:frame-typing", "frob-lie", "kernel"))
+    verify.assertEqual(frame["gates"], ["GATE-MARROW-01"])
+    verify.assertEqual(frame["verbs"], [])
+    verify.assertEqual(frame["linked"], features == "referee")
     for row in rows:
         verify.assertIsInstance(row["linked"], bool)
         verify.assertEqual(row["status"], "partial" if row["linked"] else "not-in-build")
-    verify.assertTrue(next(v["linked"] for v in rows if v["verb"] == "sim.run"))
+    verify.assertTrue(next(v["linked"] for v in verbs if v["verb"] == "sim.run"))
     if features == "default":
         refusal = run(G1, 5)["refusal"]
         verify.assertEqual((refusal["code"], refusal["pointer"]), ("FROB-REF-790", "foundation/referee/compiled"))

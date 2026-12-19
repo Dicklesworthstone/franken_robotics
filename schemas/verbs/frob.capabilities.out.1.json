@@ -1,13 +1,43 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "frob.capabilities.out/1",
+  "$defs": {
+    "conditions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["condition", "status"],
+        "properties": {"condition": {"type": "integer", "minimum": 1, "maximum": 8}, "status": {"enum": ["missing", "not-evaluated"]}},
+        "additionalProperties": false
+      }
+    },
+    "frameTyping": {
+      "type": "object",
+      "required": ["id", "crate", "verbs", "linked", "kind", "tier", "first_milestone", "status", "conditions", "missing", "gates", "fallback"],
+      "properties": {
+        "id": {"const": "cap:frame-typing"},
+        "crate": {"const": "frob-lie"},
+        "verbs": {"const": []},
+        "linked": {"type": "boolean"},
+        "kind": {"const": "kernel"},
+        "tier": {"const": "solid"},
+        "first_milestone": {"const": "M1"},
+        "status": {"enum": ["partial", "not-in-build"]},
+        "conditions": {"$ref": "#/$defs/conditions"},
+        "missing": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1, "maximum": 8}},
+        "gates": {"const": ["GATE-MARROW-01"]},
+        "fallback": {"const": ""}
+      },
+      "additionalProperties": false
+    }
+  },
   "type": "object",
   "required": ["registry_digest", "capabilities"],
   "properties": {
     "registry_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "capabilities": {
       "type": "array",
-      "items": {
+      "items": {"oneOf": [{"$ref": "#/$defs/frameTyping"}, {
         "type": "object",
         "required": ["verb", "linked", "kind", "tier", "examples", "first_milestone", "status", "conditions"],
         "properties": {
@@ -18,18 +48,10 @@
           "examples": {"type": "array", "items": {"type": "string"}},
           "first_milestone": {"type": "string"},
           "status": {"enum": ["partial", "not-in-build"]},
-          "conditions": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": ["condition", "status"],
-              "properties": {"condition": {"type": "integer", "minimum": 1, "maximum": 8}, "status": {"enum": ["missing", "not-evaluated"]}},
-              "additionalProperties": false
-            }
-          }
+          "conditions": {"$ref": "#/$defs/conditions"}
         },
         "additionalProperties": false
-      }
+      }]}
     }
   },
   "additionalProperties": false,

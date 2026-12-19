@@ -228,6 +228,17 @@ fn contract_toml_matches_manifest_and_forbids_cert_dependency() {
         "reference-path"
     );
     safe.finish().unwrap();
+
+    // `[api.float_ok]`: every exempted public float signature states why (L-6).
+    let mut api = Fields::new(top.require_table("api").unwrap(), "api");
+    let mut float_ok = Fields::new(api.require_table("float_ok").unwrap(), "api.float_ok");
+    let reason = float_ok.require_str("bundle::sos").unwrap();
+    assert!(
+        !reason.trim().is_empty(),
+        "`[api.float_ok].\"bundle::sos\"` needs a reason"
+    );
+    float_ok.finish().unwrap();
+    api.finish().unwrap();
     top.finish().unwrap();
 
     let meta_src = extract_toml_section(CARGO_TOML, "[package.metadata.frob]");

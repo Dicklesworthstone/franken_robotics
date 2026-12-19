@@ -1,7 +1,7 @@
 //! Reynolds isotypic projectors and runtime equivariance defect detection (`RCB-07B`, Lever M5).
 
 use crate::dense::{AlgebraError, DenseMatrix};
-use crate::group::GroupAction;
+use crate::group::{GroupAction, check_workspace};
 
 /// Default equivariance defect threshold (`delta_sym > 1e-11` triggers dense bypass).
 pub const DEFAULT_SYMMETRY_TOL: f64 = 1e-11;
@@ -28,6 +28,7 @@ pub struct IsotypicProjector {
 /// Compute exact runtime equivariance defect:
 /// `delta_sym(M) = max_{g in G} ||M rho(g) - rho(g) M||_F / max(||M||_F, 1.0)`.
 pub fn equivariance_defect(m: &DenseMatrix, action: &GroupAction) -> Result<f64, AlgebraError> {
+    action.validate()?;
     if m.rows() != action.dim || m.cols() != action.dim {
         let observed = if m.rows() != action.dim {
             m.rows()
@@ -46,11 +47,16 @@ pub fn equivariance_defect(m: &DenseMatrix, action: &GroupAction) -> Result<f64,
     let denom = m_norm.max(1.0);
     let mut worst = 0.0_f64;
     for op in &action.ops {
-        let rg = op.to_matrix();
-        let lhs = m.matmul(&rg)?;
-        let rhs = rg.matmul(m)?;
-        let comm = lhs.sub(&rhs)?;
-        let rel = comm.frobenius_norm() / denom;
+        // Frobenius norm is invariant under the orthogonal row
+        // permutation. Evaluate (rho^T M rho - M) without dense rho.
+        let mut sum = 0.0;
+        for (i, &row) in op.perm.iter().enumerate() {
+            for (j, &col) in op.perm.iter().enumerate() {
+                let diff = f64::from(op.signs[i] * op.signs[j]) * m.get(row, col) - m.get(i, j);
+                sum += diff * diff;
+            }
+        }
+        let rel = sum.sqrt() / denom;
         if !rel.is_finite() {
             return Ok(f64::NAN);
         }
@@ -67,10 +73,13 @@ fn orthonormal_basis_from_projector(p: &DenseMatrix, tol: f64) -> (DenseMatrix, 
     let mut cols: Vec<Vec<f64>> = Vec::new();
     for j in 0..n {
         let mut v: Vec<f64> = (0..n).map(|i| p.get(i, j)).collect();
-        for q in &cols {
-            let dot: f64 = v.iter().zip(q.iter()).map(|(&a, &b)| a * b).sum();
-            for (vi, &qi) in v.iter_mut().zip(q.iter()) {
-                *vi -= dot * qi;
+        // Reorthogonalize before normalizing nearly dependent columns.
+        for _ in 0..2 {
+            for q in &cols {
+                let dot: f64 = v.iter().zip(q.iter()).map(|(&a, &b)| a * b).sum();
+                for (vi, &qi) in v.iter_mut().zip(q.iter()) {
+                    *vi -= dot * qi;
+                }
             }
         }
         let norm = v.iter().map(|&x| x * x).sum::<f64>().sqrt();
@@ -91,51 +100,75 @@ fn orthonormal_basis_from_projector(p: &DenseMatrix, tol: f64) -> (DenseMatrix, 
     (q, k)
 }
 
-/// Construct orthogonal Reynolds projectors `P_chi = (1/|G|) sum_g chi(g) rho(g)` plus any
-/// orthogonal complement block (for higher-dimensional irreps of non-abelian `D_n`), ensuring
-/// `sum_k P_k == I` identically.
+/// Construct the nonzero central projectors
+/// `P_chi = (dim(chi)/|G|) sum_g chi(g^-1) rho(g)`. These real characters
+/// are invariant under inversion. C2 and Klein labels are unchanged.
+/// For Dn, the old `complement_2d` is split into alternating characters
+/// (even n) and one `plane-k` per distinct nonzero frequency below n/2.
 pub fn reynolds_projectors(action: &GroupAction) -> Result<Vec<IsotypicProjector>, AlgebraError> {
-    let order = action.group.order()?;
-    let inv_g = 1.0 / (order as f64);
-    let chars = action.group.one_dim_characters()?;
-    let mats: Vec<DenseMatrix> = action
-        .ops
-        .iter()
-        .map(super::group::SignedPermOp::to_matrix)
-        .collect();
-
     let mut out = Vec::new();
-    let mut sum_p = DenseMatrix::zeros(action.dim, action.dim);
-    for (name, chi) in chars {
-        let mut p = DenseMatrix::zeros(action.dim, action.dim);
-        for (&c_g, rg) in chi.iter().zip(mats.iter()) {
-            p = p.add(&rg.scale(c_g * inv_g))?;
-        }
-        let (basis, subspace_dim) = orthonormal_basis_from_projector(&p, 1e-10);
-        if subspace_dim > 0 {
-            sum_p = sum_p.add(&p)?;
-            out.push(IsotypicProjector {
-                irrep_name: name.to_owned(),
-                projector: p,
-                basis,
-                subspace_dim,
-            });
-        }
-    }
-
-    // Orthogonal complement block for any non-1D irreps (e.g. 2D irreps in D_n, n >= 3)
-    let rem = DenseMatrix::identity(action.dim).sub(&sum_p)?;
-    if rem.frobenius_norm() > 1e-10 {
-        let (basis, subspace_dim) = orthonormal_basis_from_projector(&rem, 1e-10);
-        if subspace_dim > 0 {
-            out.push(IsotypicProjector {
-                irrep_name: "complement_2d".to_owned(),
-                projector: rem,
-                basis,
-                subspace_dim,
-            });
-        }
-    }
-
+    visit_projectors(action, |_, p| {
+        out.push(p);
+        Ok(())
+    })?;
     Ok(out)
+}
+
+/// Keep the typed frequency available to solvers without changing the
+/// public projector struct or making callers parse a display label.
+pub(crate) fn visit_projectors(
+    action: &GroupAction,
+    mut visit: impl FnMut(Option<usize>, IsotypicProjector) -> Result<(), AlgebraError>,
+) -> Result<(), AlgebraError> {
+    action.validate()?;
+    let dim = action.dim;
+    if dim == 0 {
+        return Ok(());
+    }
+    let mut rank = 0;
+    let mut count = 0;
+    for chi in action.group.real_characters()? {
+        // Retained projectors plus bases and column workspace.
+        check_workspace(dim, dim, count + 3)?;
+        let degree = if chi.frequency.is_some() { 2 } else { 1 };
+        let mut p = DenseMatrix::zeros(dim, dim);
+        for (&weight, op) in chi.values.iter().zip(&action.ops) {
+            if weight != 0.0 {
+                for (i, &dst) in op.perm.iter().enumerate() {
+                    p.set(dst, i, p.get(dst, i) + weight * f64::from(op.signs[i]));
+                }
+            }
+        }
+        let p = p.scale(degree as f64 / action.ops.len() as f64);
+        let trace = (0..dim).map(|i| p.get(i, i)).sum::<f64>();
+        let (basis, subspace_dim) = orthonormal_basis_from_projector(&p, 1e-10);
+        if !subspace_dim.is_multiple_of(degree)
+            || (trace - subspace_dim as f64).abs() > 1e-10 * dim as f64
+        {
+            return Err(AlgebraError::InvalidRepresentation(format!(
+                "unstable projector rank for {}",
+                chi.name
+            )));
+        }
+        if subspace_dim != 0 {
+            rank += subspace_dim;
+            count += 1;
+            visit(
+                chi.frequency,
+                IsotypicProjector {
+                    irrep_name: chi.name,
+                    projector: p,
+                    basis,
+                    subspace_dim,
+                },
+            )?;
+        }
+    }
+    if rank != dim {
+        return Err(AlgebraError::DimensionMismatch {
+            expected: dim,
+            observed: rank,
+        });
+    }
+    Ok(())
 }

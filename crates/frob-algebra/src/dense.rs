@@ -63,9 +63,12 @@ impl DenseMatrix {
 
     /// Construct from row-major storage.
     pub fn from_row_major(rows: usize, cols: usize, data: Vec<f64>) -> Result<Self, AlgebraError> {
-        if data.len() != rows * cols {
+        let expected = rows.checked_mul(cols).ok_or_else(|| {
+            AlgebraError::InvalidRepresentation("matrix dimensions overflow".into())
+        })?;
+        if data.len() != expected {
             return Err(AlgebraError::DimensionMismatch {
-                expected: rows * cols,
+                expected,
                 observed: data.len(),
             });
         }

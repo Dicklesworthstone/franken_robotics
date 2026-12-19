@@ -185,7 +185,7 @@ if [ "${MEASURE_ONLY}" = "1" ]; then
 fi
 
 e2e_step "register_and_funding" "Verify pilots.toml, delivery printout, and scoped fundable answers for N19b-08..N19b-10 (${VERDICT})"
-PILOTS_TARGET="${TARGET_BASE}/conformance"
+PILOTS_TARGET="${FROB_E2E_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-${TARGET_BASE}/conformance}}"
 mkdir -p "${PILOTS_TARGET}"
 PILOTS_CMD=(env "CARGO_TARGET_DIR=${PILOTS_TARGET}" "CARGO_BUILD_BUILD_DIR=${PILOTS_TARGET}"
   cargo run --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 2 -p frob-conformance --example pilots --)

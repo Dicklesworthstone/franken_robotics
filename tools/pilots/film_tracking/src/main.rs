@@ -34,6 +34,52 @@ fn extract_quoted_field(block: &str, key: &str) -> Result<String, String> {
     Ok(tail[..end].to_owned())
 }
 
+fn extract_ledger_seqs(block: &str) -> Result<(String, String), String> {
+    let (header, result_sec) = block
+        .split_once("[[pilot.result]]")
+        .ok_or_else(|| "missing [[pilot.result]] section in PILOT-HAB-02 block".to_owned())?;
+    let proto_line = header
+        .lines()
+        .find(|line| line.trim_start().starts_with("protocol ="))
+        .ok_or_else(|| "missing `protocol =` line in PILOT-HAB-02 block".to_owned())?;
+    let proto_seq = extract_quoted_field(proto_line, "ledger_seq")?;
+    let result_seq = extract_quoted_field(result_sec, "ledger_seq")?;
+    let p_num: u64 = proto_seq
+        .parse()
+        .map_err(|e| format!("invalid protocol ledger_seq `{proto_seq}`: {e}"))?;
+    let r_num: u64 = result_seq
+        .parse()
+        .map_err(|e| format!("invalid result ledger_seq `{result_seq}`: {e}"))?;
+    if p_num >= r_num {
+        return Err(format!(
+            "registration protocol ledger_seq `{proto_seq}` must strictly precede result ledger_seq `{result_seq}`"
+        ));
+    }
+    Ok((proto_seq, result_seq))
+}
+
+fn is_git_checkout_root(root: &Path) -> bool {
+    let Ok(out) = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+    else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let toplevel = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if toplevel.is_empty() {
+        return false;
+    }
+    match (Path::new(&toplevel).canonicalize(), root.canonicalize()) {
+        (Ok(top), Ok(r)) => top == r,
+        _ => false,
+    }
+}
+
 fn git_intro_commit(root: &Path, rel_path: &str) -> Result<String, String> {
     let out = Command::new("git")
         .arg("-C")
@@ -115,28 +161,39 @@ fn verify_registered_and_recorded(root: &Path, protocol: &Path) -> Result<String
         ));
     }
 
-    // Verify historical registration commit strictly precedes receipt commit (when receipt is committed).
-    let frozen_sha = git_intro_commit(root, PROTOCOL_PATH)?;
-    let scored_sha = git_intro_commit(root, &receipt_rel)?;
-    if frozen_sha == scored_sha {
-        return Err(format!(
-            "registration and result share the same commit {frozen_sha}; registration must precede result"
-        ));
-    }
-    let anc = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["merge-base", "--is-ancestor", &frozen_sha, &scored_sha])
-        .status()
-        .map_err(|e| format!("failed to run git merge-base: {e}"))?;
-    if !anc.success() {
-        return Err(format!(
-            "registration commit {frozen_sha} is not an ancestor of result commit {scored_sha}"
+    let (proto_seq, result_seq) = extract_ledger_seqs(&block)?;
+
+    // Verify historical registration commit strictly precedes receipt commit when `root`
+    // is a real git checkout; in a clean git-archive export (no `.git` at `root`), enforce
+    // strict `protocol.ledger_seq < result.ledger_seq` ordering and report the archive mode.
+    if is_git_checkout_root(root) {
+        let frozen_sha = git_intro_commit(root, PROTOCOL_PATH)?;
+        let scored_sha = git_intro_commit(root, &receipt_rel)?;
+        if frozen_sha == scored_sha {
+            return Err(format!(
+                "registration and result share the same commit {frozen_sha}; registration must precede result"
+            ));
+        }
+        let anc = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["merge-base", "--is-ancestor", &frozen_sha, &scored_sha])
+            .status()
+            .map_err(|e| format!("failed to run git merge-base: {e}"))?;
+        if !anc.success() {
+            return Err(format!(
+                "registration commit {frozen_sha} is not an ancestor of result commit {scored_sha}"
+            ));
+        }
+
+        return Ok(format!(
+            "{{\"commit_order_source\":\"git_ancestry\",\"frozen_commit\":\"{frozen_sha}\",\"protocol_blake3\":\"{expected_proto_b3}\",\"protocol_ledger_seq\":\"{proto_seq}\",\"receipt\":\"{expected_receipt_field}\",\"result_ledger_seq\":\"{result_seq}\",\"scored_commit\":\"{scored_sha}\",\"verdict\":\"{}\"}}\n",
+            report.verdict
         ));
     }
 
     Ok(format!(
-        "{{\"frozen_commit\":\"{frozen_sha}\",\"protocol_blake3\":\"{expected_proto_b3}\",\"receipt\":\"{expected_receipt_field}\",\"scored_commit\":\"{scored_sha}\",\"verdict\":\"{}\"}}\n",
+        "{{\"commit_order_source\":\"ledger_seq_only_no_git\",\"protocol_blake3\":\"{expected_proto_b3}\",\"protocol_ledger_seq\":\"{proto_seq}\",\"receipt\":\"{expected_receipt_field}\",\"result_ledger_seq\":\"{result_seq}\",\"verdict\":\"{}\"}}\n",
         report.verdict
     ))
 }
@@ -267,4 +324,107 @@ fn main() -> ExitCode {
     }
     print!("{json}");
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .canonicalize()
+            .expect("workspace root")
+    }
+
+    fn scratch_archive(tag: &str) -> (PathBuf, String) {
+        let root = repo_root();
+        let report = run_registered_pilot(&root.join(PROTOCOL_PATH)).expect("run pilot");
+        let canonical = report_to_canonical_json(&report);
+        let digest = blake3_hex(canonical.as_bytes());
+        let receipt_rel = format!("receipts/pilots/{digest}.json");
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dst = env::temp_dir().join(format!(
+            "frob_n19b07_verify_{tag}_{}_{seq}_{nanos}",
+            std::process::id()
+        ));
+        for rel in [
+            "crates/frob-conformance/registry/pilots.toml",
+            PROTOCOL_PATH,
+            receipt_rel.as_str(),
+        ] {
+            let to = dst.join(rel);
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent).expect("mkdir parent");
+            }
+            fs::copy(root.join(rel), &to).expect("copy archive fixture");
+        }
+        (dst, receipt_rel)
+    }
+
+    #[test]
+    fn verify_succeeds_in_non_git_archive_tree() {
+        let (archive, _receipt_rel) = scratch_archive("clean");
+        assert!(!is_git_checkout_root(&archive));
+        let out = verify_registered_and_recorded(&archive, &archive.join(PROTOCOL_PATH))
+            .expect("verify must succeed in non-git archive export");
+        assert!(out.contains("\"commit_order_source\":\"ledger_seq_only_no_git\""));
+        assert!(out.contains("\"protocol_ledger_seq\":\"0001\""));
+        assert!(out.contains("\"result_ledger_seq\":\"0002\""));
+        assert!(out.contains("\"verdict\":\"falsifier-rejected\""));
+    }
+
+    #[test]
+    fn verify_rejects_non_increasing_ledger_seq_without_git() {
+        let (archive, _receipt_rel) = scratch_archive("bad_seq");
+        let pilots_path = archive.join("crates/frob-conformance/registry/pilots.toml");
+        let raw = fs::read_to_string(&pilots_path).expect("read pilots.toml");
+        let start = raw.find("id = \"PILOT-HAB-02\"").expect("PILOT-HAB-02");
+        let res_pos = raw[start..].find("[[pilot.result]]").expect("result") + start;
+        let seq_pos = raw[res_pos..]
+            .find("ledger_seq = \"0002\"")
+            .expect("result ledger_seq")
+            + res_pos;
+        let mut mutated = String::with_capacity(raw.len());
+        mutated.push_str(&raw[..seq_pos]);
+        mutated.push_str("ledger_seq = \"0001\"");
+        mutated.push_str(&raw[seq_pos + "ledger_seq = \"0002\"".len()..]);
+        fs::write(&pilots_path, mutated).expect("write mutated pilots.toml");
+
+        let err = verify_registered_and_recorded(&archive, &archive.join(PROTOCOL_PATH))
+            .expect_err("non-increasing ledger_seq must fail closed");
+        assert!(err.contains("ledger_seq"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn verify_rejects_tampered_receipt_in_non_git_archive() {
+        let (archive, receipt_rel) = scratch_archive("tampered_receipt");
+        let receipt_path = archive.join(&receipt_rel);
+        let mut bytes = fs::read(&receipt_path).expect("read receipt");
+        bytes.push(b' ');
+        fs::write(&receipt_path, bytes).expect("write tampered receipt");
+
+        let err = verify_registered_and_recorded(&archive, &archive.join(PROTOCOL_PATH))
+            .expect_err("tampered receipt must fail closed");
+        assert!(err.contains("differ"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn verify_checks_git_ancestry_when_root_is_git_repo() {
+        let root = repo_root();
+        if is_git_checkout_root(&root) {
+            let out = verify_registered_and_recorded(&root, &root.join(PROTOCOL_PATH))
+                .expect("verify must pass on real git checkout");
+            assert!(out.contains("\"commit_order_source\":\"git_ancestry\""));
+            assert!(out.contains("\"verdict\":\"falsifier-rejected\""));
+        }
+    }
 }

@@ -7,6 +7,6 @@ mod score;
 mod statistics;
 
 pub use api::*;
-pub use qekf::QuaternionEkf;
+pub use qekf::{Prior, QuaternionEkf};
 pub use score::*;
 pub use statistics::{ChiSquare, chi_square_quantile};

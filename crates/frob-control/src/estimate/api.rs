@@ -1,5 +1,6 @@
 //! Sensor-only interface. No trajectory truth is part of either packet.
 
+use frob_core::qty::{Time, Velocity};
 use frob_lie::{Mat3, So3, So3Tangent, Vec3};
 
 pub use crate::iekf_se23::landmarks::SensorNoise;
@@ -31,13 +32,20 @@ pub struct Pose {
 
 impl Default for Pose {
     fn default() -> Self {
-        Self { attitude: So3::identity(), velocity: [0.; 3], position: [0.; 3] }
+        Self {
+            attitude: So3::identity(),
+            velocity: [0.; 3],
+            position: [0.; 3],
+        }
     }
 }
 
 impl Pose {
     pub(super) fn finite(self) -> bool {
-        self.position.into_iter().chain(self.velocity).all(f64::is_finite)
+        self.position
+            .into_iter()
+            .chain(self.velocity)
+            .all(f64::is_finite)
     }
 }
 
@@ -51,7 +59,7 @@ pub struct Bias {
 pub struct ImuPacket {
     /// Monotone step index, starting at one.
     pub tick: u64,
-    pub period_s: f64,
+    pub period: Time,
     pub gyro: Vector,
     pub specific_force: Vector,
 }
@@ -69,7 +77,7 @@ pub struct FootKinematics {
 pub struct WheelOdometry {
     pub velocity_body: Vector,
     pub covariance_body: Square<3>,
-    pub slip_mps: f64,
+    pub slip: Velocity,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,7 +97,7 @@ pub struct InnovationRecord {
     pub covariance: Square<MAX_OBS>,
     /// Per-row status, so a slipping foot does not mask other observations.
     pub downweighted: [bool; MAX_OBS],
-    pub speed_mps: [Option<f64>; FEET],
+    pub speed: [Option<Velocity>; FEET],
     pub slipping: [bool; FEET],
 }
 
@@ -100,8 +108,9 @@ pub struct CovarianceView<'a> {
     pub matrix: &'a Covariance,
     pub dimension: usize,
     /// Covariance of position relative to the first sample after yaw alignment,
-    /// expressed in the filter's original world frame. None only at the anchor.
-    pub relative_position: Option<Square<3>>,
+    /// expressed in the filter's original world frame, for the two possible
+    /// initial heading axes x and y. None at the anchor or for a vertical axis.
+    pub relative_position: [Option<Square<3>>; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +161,7 @@ pub(super) fn norm(v: Vector) -> f64 {
 }
 
 pub(super) fn dot(a: Vector, b: Vector) -> f64 {
-    a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 pub(super) fn apply(m: Square<3>, v: Vector) -> Vector {
@@ -169,17 +178,21 @@ pub(super) fn mul(a: Square<3>, b: Square<3>) -> Square<3> {
 }
 
 pub(super) fn diagonal(v: Vector) -> Square<3> {
-    [[v[0],0.,0.],[0.,v[1],0.],[0.,0.,v[2]]]
+    [[v[0], 0., 0.], [0., v[1], 0.], [0., 0., v[2]]]
 }
 
 pub(super) fn block<const R: usize, const C: usize>(
-    dst: &mut Matrix<R,C>, row: usize, col: usize, source: Square<3>, gain: f64
+    dst: &mut Matrix<R, C>,
+    row: usize,
+    col: usize,
+    source: Square<3>,
+    gain: f64,
 ) {
     for (i, values) in source.into_iter().enumerate() {
-        for (j,value) in values.into_iter().enumerate() {
-            dst[row+i][col+j] = value * gain;
+        for (j, value) in values.into_iter().enumerate() {
+            dst[row + i][col + j] = value * gain;
         }
     }
 }
 
-pub(super) const ID: Square<3> = [[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]];
+pub(super) const ID: Square<3> = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];

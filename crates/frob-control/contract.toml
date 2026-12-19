@@ -8,7 +8,7 @@ plane = "decision"
 determinism = "D1"
 evidence = "Tested"
 gates = []
-refusals = ["FROB-REF-443", "FROB-REF-461"]
+refusals = ["FROB-REF-443", "FROB-REF-461", "FROB-REF-464", "FROB-REF-802"]
 
 [budgets]
 wall_ms = 50
@@ -21,6 +21,7 @@ on_calibration = "reference-path"
 [features]
 
 [api.float_ok]
+"estimate" = "Mixed-unit tangent, covariance and innovation arrays in SI coordinates, dimensionless normalized errors, ratios and chi-square probabilities. Physical scalars use Time, Length, Angle and Velocity (N22a-02)."
 "iekf_se23" = "SE2(3) state matrix (R, v, p), IMU kinematics, and chi-squared NIS innovation gating statistics (RCB-07C)."
 "shield" = "Actuator-envelope-derived Galois torque limits and speed/thermal operating points (RCB-07C)."
 "synth" = "Dimensionless PD/feedforward controller gains and synthesized torque commands (RCB-07C)."

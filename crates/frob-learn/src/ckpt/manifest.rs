@@ -2,10 +2,13 @@
 //! supported contract and requires byte equality. An unknown extension,
 //! different network family, changed role or unauthorized flag fails closed.
 use super::{Channel, Channels, Error, Run, Tying, head_norm, prefix};
+use crate::policy::NetKind;
 use crate::policy::augmentation::{
     ActorCritic,
-    velocity::{self, Slopes},
+    velocity::{self, Cohort, Plan, Slopes},
 };
+#[cfg(feature = "frontier-equivariant")]
+use crate::policy::equivariant;
 use frob_core::canon::{Array, CanonError, CanonWriter, Object};
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::json::{Json, Limits, admit};
@@ -14,6 +17,9 @@ const INVALID: Error = Error::Invalid("unsupported CPU velocity policy manifest"
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PolicyManifest {
+    cohort: Cohort,
+    fit_output_bias: bool,
+    addressed_noise: bool,
     hidden: u32,
     seed: u64,
     setup: Blake3,
@@ -84,6 +90,9 @@ impl PolicyManifest {
         let scenes = prefix(run, index)?;
         let ck = &run.checkpoints[index];
         let manifest = Self {
+            cohort: run.plan.cohort,
+            fit_output_bias: run.plan.fit_output_bias,
+            addressed_noise: run.plan.addressed_noise || run.tying.tied(),
             hidden: run.plan.hidden as u32,
             seed: run.seed,
             setup: run.verified_setup(ck)?,
@@ -108,11 +117,59 @@ impl PolicyManifest {
             || !(2..=4096).contains(&(self.episodes / self.updates))
             || !(self.episodes / self.updates).is_multiple_of(2)
             || !(self.sigma.is_finite() && self.sigma > 0.)
-            || (self.tying == Tying::Augmentation && self.slopes == Slopes::LeftOnly)
+            || (self.cohort == Cohort::Symmetric
+                && !(self.episodes / self.updates).is_multiple_of(4))
+            || (self.tying.tied() && !self.addressed_noise)
         {
             return Err(INVALID);
         }
         Ok(())
+    }
+
+    /// Recompute the training action from the declared physical layout and
+    /// world law. The cohort specifies a whole orbit at each prefix.
+    pub(super) fn elements(&self) -> Result<Vec<usize>, Error> {
+        let plan = Plan {
+            cohort: self.cohort,
+            hidden: self.hidden(),
+            sigma: self.sigma,
+            slopes: self.slopes,
+            fit_output_bias: self.fit_output_bias,
+            addressed_noise: self.addressed_noise,
+            ..Plan::default()
+        };
+        Ok(velocity::preview(self.seed, self.tying, &plan)?
+            .elements()
+            .to_vec())
+    }
+
+    #[must_use]
+    pub const fn cohort(&self) -> Cohort {
+        self.cohort
+    }
+    #[must_use]
+    pub const fn kind(&self) -> NetKind {
+        self.tying.kind()
+    }
+
+    #[cfg(feature = "frontier-equivariant")]
+    fn layout(&self) -> Result<equivariant::Architecture, Error> {
+        let observed = velocity::observations(self.cohort).map_err(|_| INVALID)?;
+        Ok(equivariant::velocity::shape(
+            &observed,
+            &velocity::action_law(self.sigma),
+            self.hidden(),
+            self.fit_output_bias,
+        )?)
+    }
+
+    /// Derived from declared channels and group, never trusted metadata.
+    #[cfg(feature = "frontier-equivariant")]
+    pub fn representations(&self) -> Result<Option<equivariant::Manifest>, Error> {
+        self.tying
+            .tied()
+            .then(|| self.layout().map(|layout| layout.manifest().clone()))
+            .transpose()
     }
 
     pub(super) fn check_model(&self, model: &ActorCritic) -> Result<(), Error> {
@@ -123,6 +180,7 @@ impl PolicyManifest {
                 || net.out_dim != outputs
                 || net.action_scale != 1.
                 || net.bounded_output
+                || (!self.fit_output_bias && net.b2.iter().any(|&b| b != 0.))
             {
                 return Err(Error::Invalid("unsupported checkpoint network layout"));
             }
@@ -131,6 +189,10 @@ impl PolicyManifest {
             return Err(Error::Invalid(
                 "checkpoint weights do not match the training snapshot",
             ));
+        }
+        #[cfg(feature = "frontier-equivariant")]
+        if self.tying.tied() {
+            equivariant::velocity::verify(&self.layout()?, model)?;
         }
         head_norm(model)?;
         Ok(())
@@ -158,7 +220,10 @@ impl PolicyManifest {
 
     pub fn canonical(&self) -> Result<String, Error> {
         self.validate()?;
-        let profile = Channels::velocity();
+        let profile = Channels::for_cohort(self.cohort);
+        let elements = self.elements()?;
+        #[cfg(feature = "frontier-equivariant")]
+        let actions = self.representations()?;
         let mut inputs = CanonWriter::new();
         inputs
             .value()?
@@ -174,33 +239,46 @@ impl PolicyManifest {
                 d.str("kappa_per_s", "2.565")
             })?;
             o.object("group", |g| {
+                #[cfg(feature = "frontier-equivariant")]
+                if let Some(action) = &actions {
+                    g.str("action_rep", &action.action.to_hex())?;
+                    g.str("actor_rep", &action.actor.to_hex())?;
+                    g.str("critic_rep", &action.critic.to_hex())?;
+                }
                 g.array("declared_aug", |elts| {
-                    elts.push_int53(0)?;
-                    if self.slopes == Slopes::Paired {
-                        elts.push_int53(1)?;
+                    for &g in &elements {
+                        elts.push_int53(g as i64)?;
                     }
                     Ok(())
                 })?;
                 g.array("elements_used", |elts| {
-                    elts.push_int53(0)?;
-                    if self.tying == Tying::Augmentation {
-                        elts.push_int53(1)?;
+                    for &g in &elements {
+                        if g == 0 || self.tying != Tying::None {
+                            elts.push_int53(g as i64)?;
+                        }
                     }
                     Ok(())
                 })?;
+                #[cfg(feature = "frontier-equivariant")]
+                if let Some(action) = &actions {
+                    g.int53("free_parameters", action.free_parameters as i64)?;
+                }
                 g.str("mech", "C2xC2")?;
                 g.str(
                     "obs",
-                    if self.slopes == Slopes::Paired {
-                        "C2"
-                    } else {
-                        "identity"
+                    match elements.len() {
+                        4 => "C2xC2",
+                        2 => "C2",
+                        _ => "identity",
                     },
                 )?;
                 g.str("tying", self.tying.as_str())
             })?;
             o.str("model_id", &self.model.to_hex())?;
             o.object("network", |n| {
+                if !self.fit_output_bias {
+                    n.bool("fit_output_bias", false)?;
+                }
                 n.str("kind", "mlp")?;
                 n.bool("recurrent", false)?;
                 n.array("widths", |widths| widths.push_int53(i64::from(self.hidden)))
@@ -215,6 +293,12 @@ impl PolicyManifest {
             o.str("schema", "frob.policy/1")?;
             o.str("sigma", &self.sigma.to_string())?;
             o.object("trained_on", |t| {
+                if self.addressed_noise {
+                    t.bool("addressed_noise", true)?;
+                }
+                if self.cohort != Cohort::FrontLidar || self.tying.tied() {
+                    t.str("cohort", self.cohort.name())?;
+                }
                 t.str("determinism", "D2")?;
                 t.null("donor")?;
                 t.int53("episodes", i64::from(self.episodes))?;
@@ -246,11 +330,28 @@ impl PolicyManifest {
         let data = admit(text.as_bytes(), &limits).map_err(|_| INVALID)?;
         let root = data.value();
         let run = field(root, "trained_on")?;
+        let cohort = match run.get("cohort") {
+            Some(name) => Cohort::named(name.as_str().ok_or(INVALID)?).ok_or(INVALID)?,
+            None => Cohort::FrontLidar,
+        };
+        let fit_output_bias = field(root, "network")?
+            .get("fit_output_bias")
+            .map(|v| v.value.as_bool().ok_or(INVALID))
+            .transpose()?
+            .unwrap_or(true);
+        let addressed_noise = run
+            .get("addressed_noise")
+            .map(|v| v.value.as_bool().ok_or(INVALID))
+            .transpose()?
+            .unwrap_or(false);
         let widths = field(field(root, "network")?, "widths")?
             .as_array()
             .ok_or(INVALID)?;
         let [width] = widths else { return Err(INVALID) };
         let manifest = Self {
+            cohort,
+            fit_output_bias,
+            addressed_noise,
             hidden: width
                 .as_int53()
                 .ok()

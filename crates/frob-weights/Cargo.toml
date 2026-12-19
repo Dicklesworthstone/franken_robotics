@@ -14,6 +14,8 @@ rank = 8
 
 [features]
 offline-orbit = ["dep:frob-learn"]
+frontier-equivariant = ["offline-orbit", "frob-learn/frontier-equivariant"]
+diagnostic-overrides = ["frontier-equivariant", "frob-learn/diagnostic-overrides"]
 
 [dependencies]
 frob-core = { path = "../frob-core" }

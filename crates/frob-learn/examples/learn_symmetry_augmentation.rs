@@ -45,12 +45,18 @@ fn execute() -> Result<(), Box<dyn std::error::Error>> {
     let trial = run(seed, tying, &plan)?;
     for (i, report) in trial.updates.iter().enumerate() {
         let c = &report.cost;
+        let count = plan.episodes_per_update as usize;
+        let probe_steps = trial.probe_episodes[i * count..(i + 1) * count]
+            .iter()
+            .map(|e| e.stats.environment_steps)
+            .sum::<u64>();
         let mut status = CanonWriter::new();
         status.value()?.object(|record| {
             report.write_augmentation(record)?;
             record.u64str("backwards", c.backwards)?;
             record.u64str("diagnostic_forwards", c.diagnostic_forwards)?;
-            record.u64str("environment_steps", c.environment_steps)?;
+            record.u64str("environment_steps", c.environment_steps + probe_steps)?;
+            record.u64str("probe_environment_steps", probe_steps)?;
             record.u64str("freeze_forwards", c.freeze_forwards)?;
             record.u64str("original_transitions", c.original_transitions)?;
             record.u64str("synthetic_transitions", c.synthetic_transitions)?;
@@ -64,11 +70,14 @@ fn execute() -> Result<(), Box<dyn std::error::Error>> {
     for c in &trial.checkpoints {
         writeln!(
             out,
-            "episodes={} model={} trajectory={} steps={} validation={} validation_hit={} test={} test_hit={} residual={:?}",
+            "episodes={} model={} trajectory={} steps={} probe_steps={} probe_us={} behavior_drops={} validation={} validation_hit={} test={} test_hit={} residual={:?}",
             c.episodes,
             c.model_id,
             c.trajectory_id,
-            c.work.physical.environment_steps,
+            c.work.physical.environment_steps + c.work.probe.environment_steps,
+            c.work.probe.environment_steps,
+            c.work.probe_elapsed.as_micros(),
+            c.work.on_policy_drops,
             c.validation.mean_score,
             c.validation.reached(),
             c.test.mean_score,

@@ -4,16 +4,14 @@
 //! The prespecified trot, fixed height and per-foot block approximation
 //! do not model roll, pitch, falls or coupled free-base contact.
 use super::super::{Axis, World};
-use super::{Error, Stats};
-use frob_algebra::FiniteGroup;
-use frob_algebra::group::context::{
-    Anchor, BodyLayout, Channel, Direction, Joint, Module, ObsGroup, Observation, Placement,
-    Support,
+use super::{Cohort, Error, Stats, cohort::Body};
+use frob_algebra::group::{
+    context::{Anchor, Placement, Support},
+    quad::FRONT_UM,
 };
 use frob_contact::{ContactProblem, solve_lorentz_socp};
 use frob_control::symmetry::use_group::Twist;
 use frob_core::id::hash_blob;
-use frob_core::m1_contracts::ModelId;
 
 pub(super) const DT: f64 = 0.0025;
 pub(super) const SUBSTEPS: u32 = 80;
@@ -27,7 +25,6 @@ const SCALE: f64 = 0.48;
 const LIMIT: f64 = 0.64 / SCALE;
 const SOLVE_TOL: f64 = 1e-11;
 const GRAVITY: i64 = 9_810_000;
-const FRONT_UM: i64 = 326_000;
 const MAX_RANGE: f64 = 6.;
 
 pub(super) fn axes(sigma: f64) -> [Axis; 8] {
@@ -46,72 +43,6 @@ fn sensor(x: i64, y: i64, kind: &[u8]) -> Placement {
     }
 }
 
-pub(super) fn observed(lidar: bool) -> Result<ObsGroup, Error> {
-    let model = ModelId::from_canonical_bytes(b"frob/planar-quad-velocity/1");
-    // The pitch shaft drives forward and the roll shaft drives laterally.
-    // Observation and actuator signs come entirely from discovery.
-    let sites = [(1, 1), (1, -1), (-1, 1), (-1, -1)]
-        .map(|(x, y)| Module {
-            at: Anchor::Grid([x * 260_000, y * 190_000, 0]),
-            card: hash_blob(b"planar drive"),
-            joints: [1, 0]
-                .map(|axis| Joint {
-                    axis: Direction { axis, sign: 1 },
-                    limits: [-640_000, 640_000],
-                    gear: 1,
-                    motor_direction: 1,
-                    actuator_card: hash_blob(b"foot speed"),
-                })
-                .to_vec(),
-        })
-        .to_vec();
-    let body = BodyLayout {
-        model: model.clone(),
-        candidates: FiniteGroup::D2,
-        chassis_moments: [12, 32, 44],
-        sites,
-    };
-    let mut calibration = vec![
-        sensor(0, 0, b"command"),
-        sensor(0, 190_000, b"traction"),
-        sensor(0, -190_000, b"traction"),
-        sensor(0, 0, b"tilt"),
-    ];
-    use Channel::{Axial, Contact, MeasuredAxial, MeasuredPolar, Polar, Reading};
-    let mut sensors = vec![
-        MeasuredPolar(0, 0),
-        MeasuredPolar(0, 1),
-        MeasuredAxial(0, 2),
-        Polar(0),
-        Polar(1),
-        Axial(2),
-        MeasuredPolar(3, 0),
-        MeasuredPolar(3, 1),
-        Reading(1),
-        Reading(2),
-        Contact(0),
-        Contact(1),
-        Contact(2),
-        Contact(3),
-    ];
-    if lidar {
-        calibration.push(Placement {
-            facing: Some(Direction { axis: 0, sign: 1 }),
-            ..sensor(FRONT_UM, 0, b"front range")
-        });
-        sensors.push(Reading(4));
-    }
-    Ok(body.discover()?.observe(Observation {
-        model,
-        sensors,
-        actuators: (0..8).collect(),
-        calibration: Some(calibration),
-        soles: Some(vec![hash_blob(b"rubber"); 4]),
-        payload: Some(vec![]),
-        task: Some(vec![]),
-    })?)
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Scene {
     pub range_mm: i64,
@@ -120,13 +51,26 @@ pub(super) struct Scene {
     pub transverse: i64,
     pub traction: [u32; 2],
     pub phase: bool,
-    pub lidar: bool,
+    pub cohort: Cohort,
+    pub reverse: bool,
 }
 fn in_stance(i: usize, phase: bool) -> bool {
     (i == 0 || i == 3) == phase
 }
 
 impl Scene {
+    fn body(self) -> Body {
+        Body::for_cohort(self.cohort, MASS, INERTIA)
+    }
+
+    fn forward_sign(self) -> i64 {
+        if self.reverse { -1 } else { 1 }
+    }
+
+    pub fn progress(self, displacement: f64) -> f64 {
+        displacement * self.forward_sign() as f64
+    }
+
     fn friction(self, world_y: f64) -> f64 {
         let [left, right] = self.traction;
         if world_y.abs() < 1e-12 {
@@ -139,13 +83,19 @@ impl Scene {
     fn command(self) -> Twist {
         let forward = 240_000 + 180_000 * (self.range_mm - 2400) / 2100;
         Twist {
-            linear: [forward, self.lateral, 0],
+            linear: [self.forward_sign() * forward, self.lateral, 0],
             angular: [0, 0, self.rate],
         }
     }
 
     pub fn atom(self) -> World {
-        let mut patch = vec![sensor(FRONT_UM + 1000 * self.range_mm, 0, b"front plane")];
+        let mount = if self.cohort == Cohort::Symmetric {
+            0
+        } else {
+            FRONT_UM
+        };
+        let plane = self.forward_sign() * (mount + 1000 * self.range_mm);
+        let mut patch = vec![sensor(plane, 0, b"front plane")];
         for (i, mu) in self.traction.iter().enumerate() {
             patch.push(sensor(
                 0,
@@ -174,6 +124,13 @@ impl Scene {
         self.rate = -self.rate;
         self.transverse = -self.transverse;
         self.traction.swap(0, 1);
+        self.phase = !self.phase;
+        self
+    }
+
+    pub fn fore_aft(mut self) -> Self {
+        self.reverse = !self.reverse;
+        self.rate = -self.rate;
         self.phase = !self.phase;
         self
     }
@@ -215,7 +172,8 @@ impl State {
         let v = body_frame(self.yaw, self.velocity);
         let tilt = body_frame(self.yaw, [0., scene.transverse as f64 / 100_000.]);
         let heading = self.yaw.cos();
-        let traction = |y| (scene.friction(self.position[1] + heading * y) - 0.92) / 0.4;
+        let offset = scene.body().com_y;
+        let traction = |y| (scene.friction(self.position[1] + heading * (y - offset)) - 0.92) / 0.4;
         let mut obs = vec![
             x / 0.4,
             y / 0.10,
@@ -232,18 +190,25 @@ impl State {
         for i in 0..4 {
             obs.push(if in_stance(i, phase) { 1. } else { 0. });
         }
-        if scene.lidar {
+        let depth = if scene.cohort == Cohort::Symmetric {
+            // A centred omnidirectional range finder measures the nearest
+            // point on the plane, whichever way the body is facing.
+            (scene.range_mm as f64 * 0.001 - scene.progress(self.position[0]))
+                .abs()
+                .min(MAX_RANGE)
+        } else {
             // Intersect the mounted, forward-pointing beam with the
             // fixed plane in the world. range_mm is the initial depth.
             let mount = FRONT_UM as f64 * 1e-6;
             let wall = scene.range_mm as f64 * 0.001 + mount;
-            let depth = if heading > 0. {
-                ((wall - self.position[0]) / heading - mount).clamp(0., MAX_RANGE)
+            if heading > 0. {
+                let origin = self.position[0] + self.yaw.sin() * offset;
+                ((wall - origin) / heading - mount).clamp(0., MAX_RANGE)
             } else {
                 MAX_RANGE
-            };
-            obs.push((depth - 3.45) / 1.05);
-        }
+            }
+        };
+        obs.push((depth - 3.45) / 1.05);
         obs
     }
 
@@ -252,8 +217,9 @@ impl State {
     }
     pub fn nominal(&self, scene: Scene) -> Vec<f64> {
         let [x, y, rate] = scene.goal();
+        let offset = scene.body().com_y;
         FEET.iter()
-            .flat_map(|&[a, b]| [(x - rate * b) / SCALE, (y + rate * a) / SCALE])
+            .flat_map(|&[a, b]| [(x - rate * (b - offset)) / SCALE, (y + rate * a) / SCALE])
             .collect()
     }
 
@@ -312,11 +278,13 @@ impl State {
         // Jacobi contact update, simultaneous over the diagonal pair.
         // The two supporting blocks each see half the body mass and
         // half its yaw inertia. They share the resulting momentum.
-        let (m, j) = (2. / MASS, 2. / INERTIA);
+        let body = scene.body();
+        let (m, j) = (2. / body.mass, 2. / body.inertia);
         for (i, &[x, y]) in FEET.iter().enumerate() {
             if !in_stance(i, phase) {
                 continue;
             }
+            let y = y - body.com_y;
             let world_y = self.position[1] + s * x + c * y;
             let mu = scene.friction(world_y);
             let v_free = [
@@ -361,16 +329,16 @@ impl State {
             stats.overloads += u64::from(tx.abs().max(ty.abs()) >= 145. * DT);
         }
         self.velocity = [
-            free[0] + (c * impulse[0] - s * impulse[1]) / MASS,
-            free[1] + (s * impulse[0] + c * impulse[1]) / MASS,
+            free[0] + (c * impulse[0] - s * impulse[1]) / body.mass,
+            free[1] + (s * impulse[0] + c * impulse[1]) / body.mass,
         ];
-        self.omega += impulse[2] / INERTIA;
+        self.omega += impulse[2] / body.inertia;
         let [vx, vy] = body_frame(self.yaw, self.velocity);
         for (i, &[x, y]) in FEET.iter().enumerate() {
             if !in_stance(i, phase) {
                 continue;
             }
-            let dx = vx - self.omega * y - limited[2 * i] * SCALE;
+            let dx = vx - self.omega * (y - body.com_y) - limited[2 * i] * SCALE;
             let dy = vy + self.omega * x - limited[2 * i + 1] * SCALE;
             stats.slip_samples += u64::from(dx.hypot(dy) > 0.10);
         }
@@ -412,7 +380,8 @@ mod tests {
             transverse: 0,
             traction: [90, 960],
             phase: true,
-            lidar: true,
+            cohort: Cohort::FrontLidar,
+            reverse: false,
         };
         let mut state = State::default();
         let before = state.observe(scene);

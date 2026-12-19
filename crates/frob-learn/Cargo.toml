@@ -12,6 +12,11 @@ description = "Deterministic rollout transition buffer, pure-Rust 2-layer tanh M
 layer = 4
 rank = 5
 
+[features]
+default = []
+frontier-equivariant = ["frob-algebra/frontier-blocks"]
+diagnostic-overrides = ["frontier-equivariant"]
+
 [dependencies]
 frob-algebra = { path = "../frob-algebra" }
 frob-contact = { path = "../frob-contact" }

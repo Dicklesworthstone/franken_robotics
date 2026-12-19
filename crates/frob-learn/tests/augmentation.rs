@@ -95,6 +95,7 @@ fn validation_cadence_and_test_volume_do_not_advance_training() {
     let b = run(5, Tying::Augmentation, &plan).unwrap();
     let (a32, b32) = (&a.checkpoints[1], &b.checkpoints[0]);
     assert_eq!(a.train_episodes, b.train_episodes);
+    assert_eq!(a.probe_episodes, b.probe_episodes);
     assert_eq!(a32.model, b32.model);
     assert_eq!(a32.model_id, b32.model_id);
     assert_eq!(a32.trajectory_id, b32.trajectory_id);
@@ -119,6 +120,48 @@ fn validation_cadence_and_test_volume_do_not_advance_training() {
     }
 }
 
+#[test]
+fn policy_lateral_drift_is_reported_separately_from_the_same_world_probe() {
+    // The original multi-seed study stopped on this exact training prefix.
+    // Preserve its diagnostic without changing the admitted worlds or PPO.
+    let plan = Plan {
+        evaluation_episodes: 64,
+        ..Plan::default()
+    };
+    let trial = run(108179, Tying::Augmentation, &plan).unwrap();
+    assert!(
+        trial
+            .updates
+            .iter()
+            .any(|u| u.behavior_dropped.iter().any(|d| {
+                d.element == 1
+                    && d.reason
+                        == DropReason::Statistics {
+                            channel: 4,
+                            moment: 1,
+                        }
+            }))
+    );
+    assert!(trial.updates.iter().all(|u| u.elements_used == [0, 1]));
+    let last = trial.checkpoints.last().unwrap();
+    assert_eq!(
+        last.work.on_policy_drops,
+        trial
+            .updates
+            .iter()
+            .filter(|u| !u.behavior_dropped.is_empty())
+            .count() as u64
+    );
+    assert!(last.work.on_policy_drops > 0);
+    assert_eq!(trial.probe_episodes.len(), 512);
+    assert_eq!(last.work.probe.environment_steps, 409_600);
+    assert_eq!(last.work.physical.environment_steps, 409_600);
+    for (probe, actor) in trial.probe_episodes.iter().zip(&trial.train_episodes) {
+        assert_eq!((probe.index, probe.world), (actor.index, actor.world));
+        assert_ne!(probe.trajectory, actor.trajectory);
+    }
+}
+
 fn measured(run: &Run) {
     let mut out = io::stdout().lock();
     let mut first = None;
@@ -134,6 +177,11 @@ fn measured(run: &Run) {
         assert_eq!(model_id(&checkpoint.model), checkpoint.model_id);
         assert_eq!(work.original_transitions, originals);
         assert_eq!(work.physical.environment_steps, originals * 80);
+        assert_eq!(work.probe.environment_steps, originals * 80);
+        assert_eq!(work.probe_episodes, u64::from(episodes));
+        assert_eq!(work.probe.active_contacts, 2 * work.probe.environment_steps);
+        assert!(work.probe.max_residual <= 1e-11);
+        assert!(work.elapsed >= work.probe_elapsed + work.training + work.collection);
         assert_eq!(
             work.physical.active_contacts,
             2 * work.physical.environment_steps
@@ -153,15 +201,16 @@ fn measured(run: &Run) {
         assert_eq!(checkpoint.latest.update_cost_multiplier, multiplier as f64);
         assert!(checkpoint.test.symmetry_residual.unwrap().is_finite());
         if checkpoint.validation.reached() && first.is_none() {
-            first = Some(work.physical.environment_steps);
+            first = Some(work.physical.environment_steps + work.probe.environment_steps);
         }
         writeln!(out,
-            "checkpoint arm={} episodes={episodes} model={} trajectory={} steps={} originals={} synthetic={} backwards={} forward={} solver_iterations={} slip={} failures={} validation={} test={} test_passes={} residual={} elapsed_us={}",
+            "checkpoint arm={} episodes={episodes} model={} trajectory={} steps={} originals={} synthetic={} backwards={} forward={} solver_iterations={} slip={} failures={} validation={} test={} test_passes={} residual={} elapsed_us={} probe_steps={} probe_us={} behavior_drops={}",
             run.tying.as_str(), checkpoint.model_id, checkpoint.trajectory_id,
-            work.physical.environment_steps, originals, work.synthetic_transitions, work.backwards,
+            work.physical.environment_steps + work.probe.environment_steps, originals, work.synthetic_transitions, work.backwards,
             work.update_forwards, work.physical.solver_iterations, work.physical.slip_samples,
             work.failed_training_episodes, checkpoint.validation.mean_score, checkpoint.test.mean_score,
-            checkpoint.test.passes, checkpoint.test.symmetry_residual.unwrap(), work.elapsed.as_micros()
+            checkpoint.test.passes, checkpoint.test.symmetry_residual.unwrap(), work.elapsed.as_micros(),
+            work.probe.environment_steps, work.probe_elapsed.as_micros(), work.on_policy_drops
         ).unwrap();
     }
     let last = run.checkpoints.last().unwrap();
@@ -193,6 +242,7 @@ fn paired_velocity_controls_and_held_out_measurements() {
     let aug = run(seed, Tying::Augmentation, &plan).unwrap();
     measured(&aug);
     assert_eq!(raw.initial_model_id, aug.initial_model_id);
+    assert_eq!(raw.probe_episodes, aug.probe_episodes);
     assert_eq!(raw.train_episodes[..16], aug.train_episodes[..16]);
     assert_eq!(raw.train_episodes.len(), aug.train_episodes.len());
     assert_eq!(raw.updates.len(), aug.updates.len());

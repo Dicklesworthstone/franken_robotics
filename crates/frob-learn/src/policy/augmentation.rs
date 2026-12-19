@@ -1,6 +1,7 @@
 //! N23a-32. Signed transition augmentation for a *law* of training
 //! worlds. An admission here cannot authorize a control reduction in
-//! one of those worlds. The policy remains an ordinary unconstrained MLP.
+//! one of those worlds. Augmentation keeps an unconstrained MLP. Only
+//! explicit Frontier tying changes the optimizer's parameter space.
 //!
 //! Call `Admission::declare` before collection. Each `Trainer::update`
 //! confirms the action on measured originals, freezes the behaviour
@@ -23,6 +24,8 @@ pub use ppo::{ActorCritic, Batch, Config, Cost, Draw, Report, Statistics, Traine
 pub enum Tying {
     None,
     Augmentation,
+    #[cfg(feature = "frontier-equivariant")]
+    Equivariant,
 }
 
 impl Tying {
@@ -31,7 +34,23 @@ impl Tying {
         match self {
             Self::None => "none",
             Self::Augmentation => "augmentation",
+            #[cfg(feature = "frontier-equivariant")]
+            Self::Equivariant => "equivariant",
         }
+    }
+
+    #[must_use]
+    pub const fn kind(self) -> super::NetKind {
+        match self {
+            Self::None | Self::Augmentation => super::NetKind::Mlp,
+            #[cfg(feature = "frontier-equivariant")]
+            Self::Equivariant => super::NetKind::Equivariant,
+        }
+    }
+
+    #[must_use]
+    pub const fn tied(self) -> bool {
+        !matches!(self, Self::None | Self::Augmentation)
     }
 }
 impl std::str::FromStr for Tying {
@@ -40,6 +59,8 @@ impl std::str::FromStr for Tying {
         match s {
             "none" => Ok(Self::None),
             "augmentation" => Ok(Self::Augmentation),
+            #[cfg(feature = "frontier-equivariant")]
+            "equivariant" => Ok(Self::Equivariant),
             _ => Err(Error::Invalid("unsupported tying option")),
         }
     }
@@ -54,14 +75,14 @@ pub struct Axis {
     pub sigma: f64,
 }
 impl Axis {
-    fn valid(self) -> bool {
+    pub(super) fn valid(self) -> bool {
         self.lower.is_finite()
             && self.upper.is_finite()
             && self.lower < self.upper
             && self.sigma.is_finite()
             && self.sigma > 0.
     }
-    fn signed(self, s: i8) -> Self {
+    pub(super) fn signed(self, s: i8) -> Self {
         if s > 0 {
             self
         } else {
@@ -128,19 +149,24 @@ impl Report {
         status: &mut frob_core::canon::Object<'_>,
     ) -> Result<(), frob_core::canon::CanonError> {
         status.object("augmentation", |out| {
-            out.array("elements_dropped", |entries| {
-                for d in &self.elements_dropped {
-                    entries.push_object(|entry| {
-                        if let DropReason::Statistics { channel, moment } = d.reason {
-                            entry.int53("channel", channel as i64)?;
-                            entry.int53("moment", i64::from(moment))?;
-                        }
-                        entry.int53("element", d.element as i64)?;
-                        entry.str("reason", d.reason.name())
-                    })?;
-                }
-                Ok(())
-            })?;
+            for (name, drops) in [
+                ("elements_dropped", &self.elements_dropped),
+                ("behavior_dropped", &self.behavior_dropped),
+            ] {
+                out.array(name, |entries| {
+                    for d in drops {
+                        entries.push_object(|entry| {
+                            if let DropReason::Statistics { channel, moment } = d.reason {
+                                entry.int53("channel", channel as i64)?;
+                                entry.int53("moment", i64::from(moment))?;
+                            }
+                            entry.int53("element", d.element as i64)?;
+                            entry.str("reason", d.reason.name())
+                        })?;
+                    }
+                    Ok(())
+                })?;
+            }
             out.array("elements_used", |entries| {
                 for &g in &self.elements_used {
                     entries.push_int53(g as i64)?;
@@ -157,12 +183,13 @@ impl Report {
     }
 }
 
-/// The unnumbered N23-REF row. Diagnostics survive a statistical refusal.
+/// N23-REF's allocated late row. Diagnostics survive a statistical refusal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trivial {
     pub elements_dropped: Vec<Dropped>,
 }
 impl Trivial {
+    pub const CODE: frob_core::refusal::RefusalCode = frob_core::refusal::RefusalCode::FrobRef598;
     pub const EXIT: u8 = 3;
     pub const SLUG: &str = "tying-group-trivial";
     pub const POINTER: &str = "tying";
@@ -180,6 +207,8 @@ pub enum Error {
     Trivial(Trivial),
     OutsideGroup(usize),
     Algebra(AlgebraError),
+    #[cfg(feature = "frontier-equivariant")]
+    Equivariant(super::equivariant::Error),
     Policy(PolicyError),
     Stale {
         tick: u64,
@@ -201,6 +230,12 @@ impl From<PolicyError> for Error {
         Self::Policy(value)
     }
 }
+#[cfg(feature = "frontier-equivariant")]
+impl From<super::equivariant::Error> for Error {
+    fn from(value: super::equivariant::Error) -> Self {
+        Self::Equivariant(value)
+    }
+}
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -215,6 +250,8 @@ impl fmt::Display for Error {
             ),
             Self::OutsideGroup(g) => write!(f, "element {g} outside admitted training action"),
             Self::Algebra(err) => err.fmt(f),
+            #[cfg(feature = "frontier-equivariant")]
+            Self::Equivariant(err) => err.fmt(f),
             Self::Policy(err) => err.fmt(f),
             Self::Stale { tick } => write!(f, "stale behaviour at tick {tick}"),
             Self::Contact {

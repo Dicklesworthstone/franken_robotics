@@ -1,6 +1,8 @@
 //! Full-minibatch CPU PPO with a diagonal latent Gaussian and a separate
 //! scalar value MLP. All probabilities are log densities in natural units.
 use super::{Admission, Axis, Dropped, Error, Image, MlpPolicy, Sample, Time, Tying};
+#[cfg(feature = "frontier-equivariant")]
+use crate::policy::equivariant::velocity::Coordinates;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -275,10 +277,19 @@ impl Batch {
         declared: &Admission,
         originals: &[Sample],
     ) -> Result<Self, Error> {
-        let admission = declared.confirmed(originals)?;
-        let elements = match admission.tying {
-            Tying::None => &[0][..],
-            Tying::Augmentation => admission.elements(),
+        Self::freeze_checked(model, declared.confirmed(originals)?, originals)
+    }
+
+    fn freeze_checked(
+        model: &ActorCritic,
+        admission: Admission,
+        originals: &[Sample],
+    ) -> Result<Self, Error> {
+        let elements = if admission.tying == Tying::Augmentation {
+            admission.elements()
+        } else {
+            // Parameter tying consumes each measured row once.
+            &[0][..]
         };
         let count = originals.len().saturating_mul(elements.len());
         model.validate(&admission, count)?;
@@ -375,6 +386,9 @@ pub struct Report {
     pub symmetry_residual: Option<f64>,
     pub elements_used: Vec<usize>,
     pub elements_dropped: Vec<Dropped>,
+    /// Measured on the behavior policy. This includes only additional
+    /// exclusions beyond those already rejected by the declared law.
+    pub behavior_dropped: Vec<Dropped>,
     pub update_cost_multiplier: f64,
     pub cost: Cost,
     /// Last training loss before applying the last gradient.
@@ -586,50 +600,126 @@ impl Batch {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Trainer {
     model: ActorCritic,
-    first: ActorCritic,
-    second: ActorCritic,
+    first: Vec<f64>,
+    second: Vec<f64>,
+    fit_output_bias: bool,
+    #[cfg(feature = "frontier-equivariant")]
+    coordinates: Option<Box<Coordinates>>,
     steps: u32,
 }
 
 impl Trainer {
     #[must_use]
     pub fn new(model: ActorCritic) -> Self {
+        let n = model.weights().count();
         Self {
-            first: model.zeroed(),
-            second: model.zeroed(),
+            first: vec![0.; n],
+            second: vec![0.; n],
+            fit_output_bias: true,
+            #[cfg(feature = "frontier-equivariant")]
+            coordinates: None,
             model,
             steps: 0,
         }
+    }
+
+    pub(super) fn dense(model: ActorCritic, fit_output_bias: bool) -> Self {
+        let mut trainer = Self::new(model);
+        trainer.fit_output_bias = fit_output_bias;
+        trainer
+    }
+
+    #[cfg(feature = "frontier-equivariant")]
+    pub(super) fn tied(coordinates: Coordinates) -> Result<Self, Error> {
+        let n = coordinates.theta.len();
+        Ok(Self {
+            model: coordinates.model()?,
+            first: vec![0.; n],
+            second: vec![0.; n],
+            coordinates: Some(Box::new(coordinates)),
+            // The basis itself selects whether to fit the two output biases.
+            fit_output_bias: true,
+            steps: 0,
+        })
+    }
+
+    pub(super) fn parameters(&self) -> usize {
+        let fixed = if self.fit_output_bias {
+            0
+        } else {
+            self.model.actor.b2.len() + self.model.critic.b2.len()
+        };
+        self.first.len() - fixed
     }
     #[must_use]
     pub const fn model(&self) -> &ActorCritic {
         &self.model
     }
 
-    fn adam(&mut self, grad: &ActorCritic, cfg: Config) -> Result<(), Error> {
+    fn adam(&mut self, mut grad: ActorCritic, cfg: Config) -> Result<(), Error> {
         self.steps = self
             .steps
             .checked_add(1)
             .ok_or(Error::Invalid("optimizer step overflow"))?;
         let t = i32::try_from(self.steps).map_err(|_| Error::Invalid("optimizer step overflow"))?;
-        let norm = finite(grad.weights().fold(0.0_f64, |s, &x| s.hypot(x)))?;
+        #[cfg(feature = "frontier-equivariant")]
+        if let Some(coordinates) = &mut self.coordinates {
+            let raw = coordinates.gradient(&grad)?;
+            let norm = raw.iter().fold(0.0_f64, |s, &x| s.hypot(x));
+            Self::apply(
+                t,
+                cfg,
+                norm,
+                coordinates.theta.iter_mut().zip(&raw),
+                &mut self.first,
+                &mut self.second,
+            )?;
+            // One expansion for the whole next epoch and its rollout.
+            self.model = coordinates.model()?;
+            return Ok(());
+        }
+        if !self.fit_output_bias {
+            grad.actor.b2.fill(0.);
+            grad.critic.b2.fill(0.);
+        }
+        let norm = grad.weights().fold(0.0_f64, |s, &x| s.hypot(x));
+        Self::apply(
+            t,
+            cfg,
+            norm,
+            self.model.weights_mut().zip(grad.weights()),
+            &mut self.first,
+            &mut self.second,
+        )
+    }
+
+    fn apply<'a>(
+        t: i32,
+        cfg: Config,
+        norm: f64,
+        updates: impl Iterator<Item = (&'a mut f64, &'a f64)>,
+        first: &mut [f64],
+        second: &mut [f64],
+    ) -> Result<(), Error> {
+        let norm = finite(norm)?;
         let scale = if norm > cfg.max_gradient_norm {
             cfg.max_gradient_norm / norm
         } else {
             1.
         };
         let (c1, c2) = (1. - 0.9_f64.powi(t), 1. - 0.999_f64.powi(t));
-        for (((weight, m), v), &raw) in self
-            .model
-            .weights_mut()
-            .zip(self.first.weights_mut())
-            .zip(self.second.weights_mut())
-            .zip(grad.weights())
-        {
+        let mut updates = updates;
+        for (m, v) in first.iter_mut().zip(second) {
+            let (weight, &raw) = updates
+                .next()
+                .ok_or(Error::Invalid("missing optimizer coordinate"))?;
             let g = scale * raw;
             *m = finite(0.9 * (*m) + 0.1 * g)?;
             *v = finite(0.999 * (*v) + 0.001 * g * g)?;
             *weight = finite(*weight - cfg.learning_rate * (*m / c1) / ((*v / c2).sqrt() + 1e-8))?;
+        }
+        if updates.next().is_some() {
+            return Err(Error::Invalid("unexpected optimizer coordinate"));
         }
         Ok(())
     }
@@ -640,16 +730,69 @@ impl Trainer {
         originals: &[Sample],
         cfg: Config,
     ) -> Result<Report, Error> {
+        self.train(declared, originals, cfg, None)
+    }
+
+    /// Only the native velocity driver can produce these observations.
+    /// Every public caller supplying arbitrary samples goes through freeze.
+    pub(super) fn update_with_probe(
+        &mut self,
+        declared: &Admission,
+        originals: &[Sample],
+        cfg: Config,
+        probe: &super::velocity::Probe,
+    ) -> Result<Report, Error> {
+        self.train(declared, originals, cfg, Some(probe))
+    }
+
+    fn train(
+        &mut self,
+        declared: &Admission,
+        originals: &[Sample],
+        cfg: Config,
+        probe: Option<&super::velocity::Probe>,
+    ) -> Result<Report, Error> {
         let start = Instant::now();
         cfg.validate()?;
-        let batch = Batch::freeze(&self.model, declared, originals)?;
+        let (batch, behavior_dropped) = if let Some(probe) = probe {
+            let permission = probe.confirm(declared, originals)?;
+            let dropped = declared.behavior_drops(originals)?;
+            (
+                Batch::freeze_checked(&self.model, permission, originals)?,
+                dropped,
+            )
+        } else {
+            let batch = Batch::freeze(&self.model, declared, originals)?;
+            let dropped = batch
+                .admission
+                .dropped
+                .iter()
+                .filter(|d| declared.elements().contains(&d.element))
+                .cloned()
+                .collect();
+            (batch, dropped)
+        };
+        #[cfg(feature = "frontier-equivariant")]
+        match (&self.coordinates, declared.tying()) {
+            (Some(coords), Tying::Equivariant) => coords.validate(
+                &batch.admission.obs,
+                batch.admission.elements(),
+                &batch.admission.axes,
+            )?,
+            (Some(_), _) | (None, Tying::Equivariant) => {
+                return Err(Error::Invalid(
+                    "optimizer does not match the declared tying",
+                ));
+            }
+            _ => {}
+        }
         let mut staged = self.clone();
         let (mut objective, mut symmetry_loss) = (0., 0.);
         for _ in 0..cfg.epochs {
             let loss = batch.loss(&staged.model, cfg)?;
             objective = loss.total;
             symmetry_loss = loss.symmetry;
-            staged.adam(&loss.gradient, cfg)?;
+            staged.adam(loss.gradient, cfg)?;
         }
         let (symmetry_residual, diagnostic_forwards) = residual(
             &staged.model,
@@ -675,10 +818,14 @@ impl Trainer {
             epochs: cfg.epochs,
             elapsed: start.elapsed(),
         };
-        let elements_used = batch.rows[..batch.width]
-            .iter()
-            .map(|row| row.element)
-            .collect();
+        let elements_used = if declared.tying().tied() {
+            batch.admission.elements().to_vec()
+        } else {
+            batch.rows[..batch.width]
+                .iter()
+                .map(|row| row.element)
+                .collect()
+        };
         let work = cost.freeze_forwards + cost.update_forwards + cost.backwards;
         let baseline = 2 * original_transitions * (1 + 2 * u64::from(cfg.epochs));
         *self = staged;
@@ -687,6 +834,7 @@ impl Trainer {
             symmetry_residual,
             elements_used,
             elements_dropped: batch.admission.dropped,
+            behavior_dropped,
             update_cost_multiplier: work as f64 / baseline as f64,
             cost,
             objective,
@@ -891,6 +1039,55 @@ mod tests {
                 (fd - analytic).abs() < 2e-7,
                 "parameter {i}, fd={fd}, analytic={analytic}"
             );
+        }
+    }
+
+    #[cfg(feature = "frontier-equivariant")]
+    #[test]
+    fn free_coordinate_ppo_pullback_and_first_clipped_adam_step() {
+        let permit = permit(Tying::Equivariant);
+        let mut dense = model(false);
+        // The velocity profile has a linear, unit-scaled latent head.
+        dense.actor.action_scale = 1.;
+        dense.actor.bounded_output = false;
+        dense.critic.action_scale = 1.;
+        let coordinates = Coordinates::new(&permit.obs, &permit.axes, &dense, true).unwrap();
+        let model = coordinates.model().unwrap();
+        let rows = originals(&model, &permit);
+        let batch = Batch::freeze(&model, &permit, &rows).unwrap();
+        let config = Config {
+            epochs: 1,
+            max_gradient_norm: 0.03,
+            ..Default::default()
+        };
+        let loss = batch.loss(&model, config).unwrap();
+        let gradient = coordinates.gradient(&loss.gradient).unwrap();
+        assert_eq!(gradient.len(), coordinates.theta.len());
+        assert!(gradient.len() < dense.weights().count());
+        for (i, &g) in gradient.iter().enumerate() {
+            let value = |delta: f64| {
+                let mut neighbor = coordinates.clone();
+                neighbor.theta[i] += delta;
+                batch
+                    .loss(&neighbor.model().unwrap(), config)
+                    .unwrap()
+                    .total
+            };
+            let fd = (value(1e-6) - value(-1e-6)) / 2e-6;
+            assert!((fd - g).abs() < 2e-7, "free parameter {i}: {fd} vs {g}");
+        }
+        let norm = gradient.iter().map(|v| v * v).sum::<f64>().sqrt();
+        assert!(norm > config.max_gradient_norm);
+        let mut trainer = Trainer::tied(coordinates.clone()).unwrap();
+        let report = trainer.update(&permit, &rows, config).unwrap();
+        assert_eq!(report.cost.synthetic_transitions, 0);
+        let updated = &trainer.coordinates.as_ref().unwrap().theta;
+        for (i, &raw) in gradient.iter().enumerate() {
+            let g = raw * config.max_gradient_norm / norm;
+            let expected = coordinates.theta[i] - config.learning_rate * g / (g.abs() + 1e-8);
+            assert!((updated[i] - expected).abs() < 1e-13);
+            assert!((trainer.first[i] - 0.1 * g).abs() < 1e-14);
+            assert!((trainer.second[i] - 0.001 * g * g).abs() < 1e-14);
         }
     }
 

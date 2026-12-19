@@ -29,3 +29,5 @@ on_calibration = "reference-path"
 
 [features]
 offline-orbit = { tier = "S" }
+frontier-equivariant = { tier = "F" }
+diagnostic-overrides = { tier = "F", dev_only = true }

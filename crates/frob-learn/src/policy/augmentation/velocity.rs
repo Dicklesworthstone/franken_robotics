@@ -5,16 +5,36 @@
 //! All optimizer updates and validation views are sealed before final
 //! evaluation. Training prefixes, physical failures and network work
 //! remain separately inspectable at every checkpoint.
-use super::{ActorCritic, Admission, Config, Error, MlpPolicy, Report, Sample, Trainer, Tying};
+use super::admission::Measurement;
+use super::{
+    ActorCritic, Admission, Axis, Config, Error, MlpPolicy, Report, Sample, Trainer, Tying,
+};
+#[cfg(feature = "frontier-equivariant")]
+use crate::policy::equivariant::velocity::{Coordinates, shape};
 use crate::{GaeConfig, RolloutBuffer, Transition, compute_gae};
+pub use frob_algebra::group::quad::{Cohort, observations};
+use frob_core::addr::WorldAddr;
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::proof::CanonicalEncoder;
 use frob_core::qty::{Length, Time};
 use frob_spec::VerdictKind;
 use std::time::{Duration, Instant};
 
+mod cohort;
+#[cfg(feature = "diagnostic-overrides")]
+mod diagnostic;
+#[cfg(feature = "diagnostic-overrides")]
+pub use diagnostic::{Diagnostic, DiagnosticPoint, M_LABEL, diagnostic_arm_m};
 mod plant;
-use plant::{PERIOD, SUBSTEPS, Scene, State, axes, errors, observed};
+#[cfg(all(test, feature = "frontier-equivariant"))]
+mod relabel;
+use plant::{PERIOD, SUBSTEPS, Scene, State, axes, errors};
+
+/// Calibrated limits in latent coordinates, shared by admission and sampling.
+#[must_use]
+pub fn action_law(sigma: f64) -> [Axis; ACTIONS] {
+    axes(sigma)
+}
 
 pub const HORIZON: u32 = 10;
 pub const INPUTS: usize = 15;
@@ -37,6 +57,12 @@ pub struct Plan {
     pub validation_episodes: u32,
     pub evaluation_episodes: u32,
     pub hidden: usize,
+    pub cohort: Cohort,
+    /// Secondary parameter-matched layouts omit both output biases.
+    pub fit_output_bias: bool,
+    /// Common addressed innovations across the paired arms. Exact tying
+    /// always uses addressed noise. False preserves earlier dense traces.
+    pub addressed_noise: bool,
     pub sigma: f64,
     pub slopes: Slopes,
     pub optimizer: Config,
@@ -50,6 +76,9 @@ impl Default for Plan {
             validation_episodes: 16,
             evaluation_episodes: 32,
             hidden: 24,
+            cohort: Cohort::FrontLidar,
+            fit_output_bias: true,
+            addressed_noise: false,
             sigma: 0.12,
             slopes: Slopes::Paired,
             optimizer: Config::default(),
@@ -60,10 +89,15 @@ impl Default for Plan {
 impl Plan {
     fn validate(&self) -> Result<(), Error> {
         self.optimizer.validate()?;
+        let orbit = if self.cohort == Cohort::Symmetric {
+            4
+        } else {
+            2
+        };
         if self.episodes_per_update == 0
-            || !self.episodes_per_update.is_multiple_of(2)
-            || !self.validation_episodes.is_multiple_of(2)
-            || !self.evaluation_episodes.is_multiple_of(2)
+            || !self.episodes_per_update.is_multiple_of(orbit)
+            || !self.validation_episodes.is_multiple_of(orbit)
+            || !self.evaluation_episodes.is_multiple_of(orbit)
             || self.episodes_per_update > 4096
             || self.schedule.is_empty()
             || self.schedule.len() > 128
@@ -101,6 +135,10 @@ pub enum Control<'a> {
     Learned(&'a ActorCritic),
     Zero,
     Random(u64),
+    #[cfg(feature = "frontier-equivariant")]
+    EquivariantZero,
+    #[cfg(feature = "frontier-equivariant")]
+    EquivariantRandom(u64),
     Constant([f64; ACTIONS]),
     Nominal,
 }
@@ -171,7 +209,19 @@ pub struct Work {
     pub diagnostic_forwards: u64,
     pub updates: u64,
     pub optimizer_steps: u64,
+    /// One actor-plus-critic expansion at setup and after each tied step.
+    pub expansions: u64,
+    pub pullbacks: u64,
+    pub free_parameters: usize,
+    /// Environment work for the trainable policy alone.
     pub physical: Stats,
+    /// Separate physical work for the fixed calibration policy. Count
+    /// both this and physical for an end-to-end sampling budget.
+    pub probe: Stats,
+    pub probe_episodes: u64,
+    pub probe_elapsed: Duration,
+    /// Updates where the learned behavior distribution itself was biased.
+    pub on_policy_drops: u64,
     pub failed_training_episodes: u32,
     pub setup: Duration,
     pub collection: Duration,
@@ -206,6 +256,7 @@ pub struct Run {
     pub initial_model_id: Blake3,
     pub checkpoints: Vec<Checkpoint>,
     pub train_episodes: Vec<Episode>,
+    pub probe_episodes: Vec<Episode>,
     pub updates: Vec<Report>,
     pub elapsed: Duration,
 }
@@ -218,6 +269,16 @@ fn setup_id(seed: u64, tying: Tying, plan: &Plan, initial_model: Blake3) -> Blak
     out.str(tying.as_str());
     out.blake3(initial_model);
     out.bool(plan.slopes == Slopes::Paired);
+    if plan.cohort != Cohort::FrontLidar
+        || !plan.fit_output_bias
+        || plan.addressed_noise
+        || tying.tied()
+    {
+        out.tag(b"frob.cpu-velocity/cohort/1");
+        out.str(plan.cohort.name());
+        out.bool(plan.fit_output_bias);
+        out.bool(plan.addressed_noise || tying.tied());
+    }
     out.u32(plan.episodes_per_update);
     out.usize(plan.hidden);
     out.u32(HORIZON);
@@ -239,25 +300,76 @@ fn setup_id(seed: u64, tying: Tying, plan: &Plan, initial_model: Blake3) -> Blak
     out.finish_digest()
 }
 
-fn commitment(setup: Blake3, count: u32, model: Blake3, trajectory: Blake3) -> Blake3 {
+fn encode_stats(out: &mut CanonicalEncoder, stats: Stats) {
+    out.u64(stats.environment_steps);
+    out.u64(stats.active_contacts);
+    out.u64(stats.solver_iterations);
+    out.u64(stats.max_residual.to_bits());
+    out.u64(stats.slip_samples);
+    out.u64(stats.patch_contacts);
+    out.u64(stats.overloads);
+}
+
+fn append_calibration(chain: Blake3, probe: &Episode) -> Blake3 {
     let mut out = CanonicalEncoder::new();
-    out.tag(b"frob.cpu-velocity/checkpoint/1");
+    out.blake3(chain);
+    out.u32(probe.index);
+    out.blake3(probe.world);
+    out.blake3(probe.trajectory);
+    encode_stats(&mut out, probe.stats);
+    out.finish_digest()
+}
+
+fn commitment(
+    setup: Blake3,
+    count: u32,
+    model: Blake3,
+    trajectory: Blake3,
+    calibration: Blake3,
+    stats: Stats,
+) -> Blake3 {
+    let mut out = CanonicalEncoder::new();
+    out.tag(b"frob.cpu-velocity/checkpoint/2");
     out.blake3(setup);
     out.u32(count);
     out.blake3(model);
     out.blake3(trajectory);
+    out.blake3(calibration);
+    encode_stats(&mut out, stats);
     out.finish_digest()
 }
 
 impl Run {
     pub(crate) fn verified_setup(&self, checkpoint: &Checkpoint) -> Result<Blake3, Error> {
         let setup = setup_id(self.seed, self.tying, &self.plan, self.initial_model_id);
+        // Calibration proves that each transformed sensor is admissible on
+        // exactly this training prefix. A later checkpoint's probes and
+        // all held-out records have no authority over an earlier export.
+        let episodes = checkpoint.episodes as usize;
+        let invalid = Error::Invalid("mismatched calibration prefix");
+        let actual = self.train_episodes.get(..episodes).ok_or(invalid.clone())?;
+        let probes = self.probe_episodes.get(..episodes).ok_or(invalid.clone())?;
+        let mut calibration = hash_blob(b"frob.cpu-velocity/probe/1");
+        for (sample, probe) in actual.iter().zip(probes) {
+            if probe.index != sample.index
+                || probe.world != sample.world
+                || probe.stats.environment_steps != u64::from(HORIZON * SUBSTEPS)
+            {
+                return Err(invalid);
+            }
+            calibration = append_calibration(calibration, probe);
+        }
+        if checkpoint.work.probe_episodes != u64::from(checkpoint.episodes) {
+            return Err(invalid);
+        }
         if checkpoint.commitment
             != commitment(
                 setup,
                 checkpoint.episodes,
                 checkpoint.model_id,
                 checkpoint.trajectory_id,
+                calibration,
+                checkpoint.work.probe,
             )
         {
             return Err(Error::Invalid(
@@ -330,12 +442,17 @@ impl Stream {
     }
 }
 
-fn scene(seed: u64, split: Split, index: u32, slopes: Slopes) -> Scene {
+fn scene(seed: u64, split: Split, index: u32, plan: &Plan) -> Scene {
     // Mirror partners have equal mass. Include both hands in training,
     // along with ordinary surfaces and symmetric transverse slopes.
-    let mut random = Stream::new(seed, split, index / 2, b"world");
-    let slippery =
-        split == Split::Patch || (split == Split::Train && (index / 2).is_multiple_of(4));
+    let orbit = if plan.cohort == Cohort::Symmetric {
+        4
+    } else {
+        2
+    };
+    let base = index / orbit;
+    let mut random = Stream::new(seed, split, base, b"world");
+    let slippery = split == Split::Patch || (split == Split::Train && base.is_multiple_of(4));
     let traction = if slippery {
         [90, 960]
     } else if split == Split::Shift {
@@ -350,14 +467,18 @@ fn scene(seed: u64, split: Split, index: u32, slopes: Slopes) -> Scene {
         transverse: ((2. * random.uniform() - 1.) * 100_000.) as i64,
         phase: random.uniform() > 0.5,
         traction,
-        lidar: true,
+        cohort: plan.cohort,
+        reverse: false,
     };
     let mut paired = if index.is_multiple_of(2) {
         scene
     } else {
         scene.mirrored()
     };
-    if slopes == Slopes::LeftOnly {
+    if orbit == 4 && index & 2 != 0 {
+        paired = paired.fore_aft();
+    }
+    if plan.slopes == Slopes::LeftOnly {
         paired.transverse = paired.transverse.abs().max(1);
     }
     paired
@@ -398,19 +519,66 @@ fn world_id(scene: Scene) -> Blake3 {
         out.u32(x);
     }
     out.bool(scene.phase);
-    out.bool(scene.lidar);
+    out.bool(scene.cohort != Cohort::Symmetric);
+    if scene.cohort != Cohort::FrontLidar {
+        out.str(scene.cohort.name());
+        out.bool(scene.reverse);
+    }
     out.finish_digest()
+}
+
+/// Rollouts of the fixed, equivariant kinematic controller in exactly
+/// the same training worlds as the corresponding PPO batch. Independent
+/// plant states are advanced at every tick, including the mirror partners.
+/// No synthetic observations or policy gradients enter this measurement.
+pub(super) struct Probe {
+    first: u32,
+    observations: Vec<Vec<f64>>,
+}
+
+impl Probe {
+    pub(super) fn confirm(
+        &self,
+        declared: &Admission,
+        originals: &[Sample],
+    ) -> Result<Admission, Error> {
+        if self.observations.len() != originals.len()
+            || !originals.len().is_multiple_of(HORIZON as usize)
+        {
+            return Err(Error::Invalid("incomplete training-world probe"));
+        }
+        let mut measured = Vec::with_capacity(originals.len());
+        for (i, (obs, sample)) in self.observations.iter().zip(originals).enumerate() {
+            let start = i.is_multiple_of(HORIZON as usize);
+            let done = (i + 1).is_multiple_of(HORIZON as usize);
+            let tick = u64::from(self.first) * u64::from(HORIZON) + i as u64;
+            if sample.transition.tick != tick
+                || sample.transition.done != done
+                || (start && sample.transition.obs != *obs)
+            {
+                return Err(Error::Invalid("probe differs from training world or tick"));
+            }
+            measured.push(Measurement {
+                obs,
+                done,
+                weight: sample.weight,
+            });
+        }
+        declared.confirm_probe(&measured)
+    }
 }
 
 enum Policy<'a> {
     Sample {
         model: &'a ActorCritic,
         random: Stream,
+        address: Option<WorldAddr>,
         store: &'a mut Vec<Sample>,
     },
     Mean(&'a ActorCritic),
     Constant([f64; ACTIONS]),
     Nominal,
+    Probe(&'a mut Probe),
 }
 
 fn play(
@@ -430,14 +598,28 @@ fn play(
     let mut obs = state.observe(s);
     for t in 0..HORIZON {
         let (limited, behavior) = match &mut policy {
-            Policy::Sample { model, random, .. } => {
-                let noise: [f64; ACTIONS] = std::array::from_fn(|_| random.gaussian());
+            Policy::Sample {
+                model,
+                random,
+                address,
+                ..
+            } => {
+                let mut noise = [0.; ACTIONS];
+                if let Some(world) = address {
+                    crate::policy::innovations(*world, u64::from(t), &mut noise)?;
+                } else {
+                    noise = std::array::from_fn(|_| random.gaussian());
+                }
                 let draw = model.draw(admission, &obs, &noise)?;
                 (draw.limited, Some((draw.latent, draw.log_prob, draw.value)))
             }
             Policy::Mean(model) => (admission.clipped(&model.actor().forward(&obs)?)?, None),
             Policy::Constant(a) => (admission.clipped(a)?, None),
             Policy::Nominal => (admission.clipped(&state.nominal(s))?, None),
+            Policy::Probe(probe) => {
+                probe.observations.push(obs.clone());
+                (admission.clipped(&state.nominal(s))?, None)
+            }
         };
         let step = state.step(s, &limited, 64)?;
         let next = state.observe(s);
@@ -495,7 +677,7 @@ fn play(
     vector(&mut trace, &state.displacement());
     let normalized_error = errors(rates, s.goal());
     let score = (-0.5 * normalized_error.iter().map(|x| x * x).sum::<f64>() / 3.).exp();
-    let distance_m = state.displacement()[0];
+    let distance_m = s.progress(state.displacement()[0]);
     let crossed = distance_m >= 0.25 && stats.patch_contacts > 0;
     let pass = normalized_error.iter().all(|x| x.abs() <= 1.)
         && stats.overloads == 0
@@ -527,9 +709,14 @@ fn admission(
     tying: Tying,
 ) -> Result<Admission, Error> {
     let worlds = (offset..offset + count)
-        .map(|index| scene(seed, split, index, plan.slopes).atom())
+        .map(|index| scene(seed, split, index, plan).atom())
         .collect::<Vec<_>>();
-    Admission::declare(&observed(true)?, &worlds, &axes(plan.sigma), tying)
+    Admission::declare(
+        &observations(plan.cohort)?,
+        &worlds,
+        &axes(plan.sigma),
+        tying,
+    )
 }
 
 /// Check the actual first training law, without constructing a network,
@@ -537,6 +724,47 @@ fn admission(
 pub fn preview(seed: u64, tying: Tying, plan: &Plan) -> Result<Admission, Error> {
     plan.validate()?;
     admission(seed, Split::Train, 0, plan.episodes_per_update, plan, tying)
+}
+
+/// Count independent learned coordinates for both networks. The training
+/// profile has a fixed sigma. It is never a fitted per-channel weight.
+pub fn parameter_count(tying: Tying, plan: &Plan) -> Result<usize, Error> {
+    let admission = preview(0, tying, plan)?;
+    #[cfg(feature = "frontier-equivariant")]
+    if tying == Tying::Equivariant {
+        return Ok(shape(
+            &admission.obs,
+            &admission.axes,
+            plan.hidden,
+            plan.fit_output_bias,
+        )?
+        .manifest()
+        .free_parameters);
+    }
+    let input = admission.obs.key().sensors.len();
+    let output = admission.axes.len() + 1;
+    Ok((2 * (input + 1) + output) * plan.hidden + usize::from(plan.fit_output_bias) * output)
+}
+
+/// Secondary exact comparison. With the two output biases disabled the
+/// expanded hidden width is the only free dimension left to match.
+#[cfg(feature = "frontier-equivariant")]
+pub fn matched_width(ordinary: &Plan) -> Result<usize, Error> {
+    if ordinary.fit_output_bias {
+        return Err(Error::Invalid(
+            "equal-parameter comparison requires omitted output biases",
+        ));
+    }
+    let n = parameter_count(Tying::None, ordinary)?;
+    let order = observations(ordinary.cohort)?.elements().elements().len();
+    let tied = Plan {
+        hidden: ordinary.hidden * order,
+        ..ordinary.clone()
+    };
+    if parameter_count(Tying::Equivariant, &tied)? != n {
+        return Err(Error::Invalid("no exact parameter match"));
+    }
+    Ok(tied.hidden)
 }
 
 /// Evaluate a frozen mean or one of the independent negative controls.
@@ -557,6 +785,18 @@ pub fn evaluate(
     let permit = admission(seed, split, 0, count, plan, Tying::None)?;
     let initialized;
     let control = match program {
+        #[cfg(feature = "frontier-equivariant")]
+        Control::EquivariantZero | Control::EquivariantRandom(_) => {
+            let (key, zero) = match program {
+                Control::EquivariantRandom(n) => (n, false),
+                _ => (0, true),
+            };
+            let model = network(key, plan.hidden, zero)?;
+            initialized =
+                Coordinates::new(&permit.obs, &permit.axes, &model, plan.fit_output_bias)?
+                    .model()?;
+            Control::Learned(&initialized)
+        }
         Control::Zero | Control::Random(_) => {
             let (key, zero) = match program {
                 Control::Random(n) => (n, false),
@@ -574,7 +814,7 @@ pub fn evaluate(
     let mut total = 0.;
     let mut forwards = 0;
     for index in 0..count {
-        let s = scene(seed, split, index, plan.slopes);
+        let s = scene(seed, split, index, plan);
         let policy = match control {
             Control::Learned(model) => {
                 starts.push(State::default().observe(s));
@@ -639,18 +879,58 @@ fn targets(samples: &mut [Sample]) -> Result<(), Error> {
 /// drive limits, validation cadence and optimizer. A failed contact
 /// solve returns its tick, foot and residual without imputing an episode.
 pub fn run(seed: u64, tying: Tying, plan: &Plan) -> Result<Run, Error> {
+    train(seed, tying, plan, Mode::Native)
+}
+
+#[derive(Clone, Copy)]
+enum Mode {
+    Native,
+    #[cfg(feature = "diagnostic-overrides")]
+    Diagnostic,
+}
+
+fn optimizer(seed: u64, tying: Tying, plan: &Plan, _mode: Mode) -> Result<Trainer, Error> {
+    let initial = network(seed, plan.hidden, false)?;
+    #[cfg(feature = "frontier-equivariant")]
+    if tying == Tying::Equivariant {
+        let declaration = preview(seed, tying, plan)?;
+        let (group, axes) = (&declaration.obs, &declaration.axes);
+        let coords = match _mode {
+            Mode::Native => Coordinates::new(group, axes, &initial, plan.fit_output_bias)?,
+            #[cfg(feature = "diagnostic-overrides")]
+            Mode::Diagnostic => Coordinates::diagnostic(
+                group,
+                &observations(Cohort::Symmetric)?,
+                axes,
+                &initial,
+                plan.fit_output_bias,
+            )?,
+        };
+        return Trainer::tied(coords);
+    }
+    if tying.tied() {
+        return Err(Error::Invalid("unsupported tied optimizer"));
+    }
+    Ok(Trainer::dense(initial, plan.fit_output_bias))
+}
+
+fn train(seed: u64, tying: Tying, plan: &Plan, mode: Mode) -> Result<Run, Error> {
     let started = Instant::now();
     plan.validate()?;
-    let mut trainer = Trainer::new(network(seed, plan.hidden, false)?);
+    let mut trainer = optimizer(seed, tying, plan, mode)?;
     let initial_model_id = model_id(trainer.model());
     let setup = setup_id(seed, tying, plan, initial_model_id);
     let mut trajectory_id = hash_blob(b"frob.cpu-velocity/prefix/1");
+    let mut calibration = hash_blob(b"frob.cpu-velocity/probe/1");
     let mut work = Work {
+        expansions: u64::from(tying.tied()),
+        free_parameters: trainer.parameters(),
         setup: started.elapsed(),
         ..Work::default()
     };
     let mut frozen = Vec::new();
     let mut train_episodes = Vec::new();
+    let mut probe_episodes = Vec::new();
     let mut updates = Vec::new();
     let mut offset = 0;
     for &episodes in &plan.schedule {
@@ -665,14 +945,36 @@ pub fn run(seed: u64, tying: Tying, plan: &Plan) -> Result<Run, Error> {
                 tying,
             )?;
             let mut samples = Vec::with_capacity((plan.episodes_per_update * HORIZON) as usize);
+            work.collection += start.elapsed();
+            let start = Instant::now();
+            let mut probe = Probe {
+                first: offset,
+                observations: Vec::with_capacity(samples.capacity()),
+            };
+            for index in offset..offset + plan.episodes_per_update {
+                let episode = play(
+                    scene(seed, Split::Train, index, plan),
+                    index,
+                    &permit,
+                    Policy::Probe(&mut probe),
+                )?;
+                work.probe.add(episode.stats);
+                work.probe_episodes += 1;
+                calibration = append_calibration(calibration, &episode);
+                probe_episodes.push(episode);
+            }
+            work.probe_elapsed += start.elapsed();
+            let start = Instant::now();
             for index in offset..offset + plan.episodes_per_update {
                 let policy = Policy::Sample {
                     model: trainer.model(),
                     random: Stream::new(seed, Split::Train, index, b"latent innovations"),
+                    address: (plan.addressed_noise || tying.tied())
+                        .then(|| WorldAddr::recorded(seed, index, 0)),
                     store: &mut samples,
                 };
                 let episode = play(
-                    scene(seed, Split::Train, index, plan.slopes),
+                    scene(seed, Split::Train, index, plan),
                     index,
                     &permit,
                     policy,
@@ -685,10 +987,15 @@ pub fn run(seed: u64, tying: Tying, plan: &Plan) -> Result<Run, Error> {
             work.collection += start.elapsed();
             let start = Instant::now();
             targets(&mut samples)?;
-            let report = trainer.update(&permit, &samples, plan.optimizer)?;
+            let report = trainer.update_with_probe(&permit, &samples, plan.optimizer, &probe)?;
             work.training += start.elapsed();
+            work.on_policy_drops += u64::from(!report.behavior_dropped.is_empty());
             work.updates += 1;
             work.optimizer_steps += u64::from(report.cost.epochs);
+            if tying.tied() {
+                work.expansions += u64::from(report.cost.epochs);
+                work.pullbacks += u64::from(report.cost.epochs);
+            }
             work.original_transitions += report.cost.original_transitions;
             work.synthetic_transitions += report.cost.synthetic_transitions;
             work.collection_forwards += 2 * report.cost.original_transitions;
@@ -702,7 +1009,14 @@ pub fn run(seed: u64, tying: Tying, plan: &Plan) -> Result<Run, Error> {
         let start = Instant::now();
         let model = trainer.model().clone();
         let digest = model_id(&model);
-        let committed = commitment(setup, episodes, digest, trajectory_id);
+        let committed = commitment(
+            setup,
+            episodes,
+            digest,
+            trajectory_id,
+            calibration,
+            work.probe,
+        );
         let latest = updates
             .last()
             .ok_or(Error::Invalid("missing optimizer update"))?
@@ -746,6 +1060,7 @@ pub fn run(seed: u64, tying: Tying, plan: &Plan) -> Result<Run, Error> {
         initial_model_id,
         checkpoints,
         train_episodes,
+        probe_episodes,
         updates,
         elapsed: started.elapsed(),
     })
@@ -765,12 +1080,13 @@ mod tests {
             transverse: 55_000,
             traction: [90, 960],
             phase: true,
-            lidar: true,
+            cohort: Cohort::FrontLidar,
+            reverse: false,
         }
     }
     fn permitted(s: Scene) -> Admission {
         Admission::declare(
-            &observed(s.lidar).unwrap(),
+            &observations(s.cohort).unwrap(),
             &[s.atom(), s.mirrored().atom()],
             &axes(0.12),
             Tying::Augmentation,
@@ -787,8 +1103,14 @@ mod tests {
 
     #[test]
     fn gamma_aug_excludes_fore_aft_with_front_lidar() {
-        assert_eq!(observed(false).unwrap().elements().elements(), [0, 1, 2, 3]);
-        let group = observed(true).unwrap();
+        assert_eq!(
+            observations(Cohort::Symmetric)
+                .unwrap()
+                .elements()
+                .elements(),
+            [0, 1, 2, 3]
+        );
+        let group = observations(Cohort::FrontLidar).unwrap();
         assert_eq!(group.elements().elements(), [0, 1]);
         let a = permitted(hand());
         assert_eq!(a.elements(), [0, 1]);
@@ -805,7 +1127,14 @@ mod tests {
         let s = hand();
         let a = permitted(s);
         assert_eq!(a.elements(), [0, 1]);
-        let frame = Frame::new(observed(true).unwrap().elements().parent(), 1).unwrap();
+        let frame = Frame::new(
+            observations(Cohort::FrontLidar)
+                .unwrap()
+                .elements()
+                .parent(),
+            1,
+        )
+        .unwrap();
         assert!(!frame.fixes_direction(s.atom().gravity));
         assert!(!frame.fixes(&s.atom().patch));
         assert_eq!(
@@ -819,7 +1148,7 @@ mod tests {
         let s = hand();
         let mut wrong = s.mirrored();
         wrong.transverse = s.transverse;
-        let group = observed(true).unwrap();
+        let group = observations(Cohort::FrontLidar).unwrap();
         let refused = |worlds: &[_]| {
             let err =
                 Admission::declare(&group, worlds, &axes(0.12), Tying::Augmentation).unwrap_err();
@@ -921,6 +1250,50 @@ mod tests {
     }
 
     #[test]
+    fn four_task_images_transport_contact_phase_clipping_and_signed_progress() {
+        let s = Scene {
+            cohort: Cohort::Symmetric,
+            ..hand()
+        };
+        let orbit = [s, s.mirrored(), s.fore_aft(), s.fore_aft().mirrored()];
+        let permit = Admission::declare(
+            &observations(s.cohort).unwrap(),
+            &orbit.map(Scene::atom),
+            &axes(0.12),
+            Tying::Augmentation,
+        )
+        .unwrap();
+        assert_eq!(permit.elements(), [0, 1, 2, 3]);
+        let latent = [1.57, 0.16, 0.8, -0.14, 0.43, 0.25, 0.28, -0.20];
+        let action = permit.clipped(&latent).unwrap();
+        assert!(action[0] < latent[0]);
+        for (g, image) in orbit.into_iter().enumerate() {
+            let mut left = State::default();
+            let mut right = State::default();
+            let transported = permit.clipped(&permit.latent(g, &latent).unwrap()).unwrap();
+            assert_eq!(transported, permit.latent(g, &action).unwrap());
+            for tick in 0..HORIZON {
+                let a = left.step(s, &action, 64).unwrap();
+                let b = right.step(image, &transported, 64).unwrap();
+                assert_eq!(a.stats.active_contacts, b.stats.active_contacts);
+                let expected = permit.observation(g, &left.observe(s)).unwrap();
+                let actual = right.observe(image);
+                assert!(
+                    error(&expected, &actual) < 1e-11,
+                    "g={g} tick={tick} {expected:?} {actual:?}"
+                );
+                assert!((a.reward - b.reward).abs() < 1e-11);
+                assert!(
+                    (s.progress(left.displacement()[0]) - image.progress(right.displacement()[0]))
+                        .abs()
+                        < 1e-11
+                );
+            }
+            assert!(left.displacement()[0].abs() > 1e-3);
+        }
+    }
+
+    #[test]
     fn wrong_parity_tables_detected() {
         for sign in [1., -1.] {
             assert!(transformed_error(Some(sign), 0.).0 > 1e-2);
@@ -941,6 +1314,64 @@ mod tests {
     }
 
     #[test]
+    fn independent_world_probe_rejects_a_dynamic_sensor_bias_and_wrong_prefix() {
+        let s = hand();
+        let permit = permitted(s);
+        let model = network(5, 8, false).unwrap();
+        let mut probe = Probe {
+            first: 0,
+            observations: Vec::new(),
+        };
+        let mut original = Vec::new();
+        for (i, world) in [s, s.mirrored()].into_iter().enumerate() {
+            let index = i as u32;
+            let calibration = play(world, index, &permit, Policy::Probe(&mut probe)).unwrap();
+            let behavior = play(
+                world,
+                index,
+                &permit,
+                Policy::Sample {
+                    model: &model,
+                    random: Stream::new(5, Split::Train, index, b"draw"),
+                    address: None,
+                    store: &mut original,
+                },
+            )
+            .unwrap();
+            assert_eq!(calibration.world, behavior.world);
+            assert_ne!(calibration.trajectory, behavior.trajectory);
+        }
+        assert_eq!(
+            probe.confirm(&permit, &original).unwrap().elements(),
+            [0, 1]
+        );
+        probe.first = 2;
+        assert!(matches!(
+            probe.confirm(&permit, &original),
+            Err(Error::Invalid(_))
+        ));
+        probe.first = 0;
+        for (i, obs) in probe.observations.iter_mut().enumerate() {
+            if !i.is_multiple_of(HORIZON as usize) {
+                obs[4] = 1.;
+            }
+        }
+        let mut trainer = Trainer::new(model);
+        let before = trainer.clone();
+        let Err(Error::Trivial(r)) =
+            trainer.update_with_probe(&permit, &original, Config::default(), &probe)
+        else {
+            panic!("biased dynamic observations must reject the probe");
+        };
+        assert!(r.elements_dropped.iter().any(|d| d.reason
+            == DropReason::Statistics {
+                channel: 4,
+                moment: 1
+            }));
+        assert_eq!(trainer, before);
+    }
+
+    #[test]
     fn physical_rollout_includes_latent_images_and_preserves_terminal_masks() {
         let fixture = hand();
         let permit = permitted(fixture);
@@ -954,6 +1385,7 @@ mod tests {
                 Policy::Sample {
                     model: &model,
                     random: Stream::new(5, Split::Train, i as u32, b"draw"),
+                    address: None,
                     store: &mut original,
                 },
             )

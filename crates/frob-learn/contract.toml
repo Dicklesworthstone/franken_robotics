@@ -8,7 +8,7 @@ plane = "decision"
 determinism = "D0"
 evidence = "Estimated"
 gates = []
-refusals = []
+refusals = ["FROB-REF-161", "FROB-REF-531", "FROB-REF-598"]
 
 [budgets]
 wall_ms = 200
@@ -19,6 +19,8 @@ on_budget = "reference-path"
 on_calibration = "reference-path"
 
 [features]
+frontier-equivariant = { tier = "F" }
+diagnostic-overrides = { tier = "F", dev_only = true }
 
 [api.float_ok]
 "ckpt::BoundPolicy::latent" = "Dimensionless normalized observation features and the dimensionless actor mean before action scaling or clipping (N23a-32)."

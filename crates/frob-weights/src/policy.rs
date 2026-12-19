@@ -95,7 +95,7 @@ pub fn export_velocity(run: &Run, index: usize) -> Result<Export, Error> {
     let id = policy_id(manifest_digest, weights_digest);
     let bytes = archive.encode_canonical()?;
     // Use the same admission and role matcher as a subsequent consumer.
-    load_velocity(&bytes, id)?.bind(&Channels::velocity())?;
+    load_velocity(&bytes, id)?.bind(&Channels::for_cohort(run.plan.cohort))?;
     Ok(Export {
         id,
         bytes,
@@ -164,8 +164,9 @@ pub fn load_velocity(bytes: &[u8], expected: PolicyId) -> Result<Loaded, Error> 
     let critic = network(&archive, "critic", manifest.hidden(), 1)?;
     let model = ActorCritic::new(actor, critic).map_err(ContractError::from)?;
     let loaded = Loaded { manifest, model };
-    loaded
-        .manifest
-        .bind(loaded.model.clone(), &Channels::velocity())?;
+    loaded.manifest.bind(
+        loaded.model.clone(),
+        &Channels::for_cohort(loaded.manifest.cohort()),
+    )?;
     Ok(loaded)
 }

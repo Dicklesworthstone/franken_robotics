@@ -3,7 +3,7 @@
 //! must match the entire input and output contract before replay.
 use crate::policy::augmentation::{
     ActorCritic, Error as TrainError, Tying,
-    velocity::{self, Control, Evaluation, Plan, Run, Split},
+    velocity::{self, Cohort, Control, Evaluation, Plan, Run, Split},
 };
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::proof::CanonicalEncoder;
@@ -23,7 +23,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Invalid(reason) => f.write_str(reason),
-            Self::Mapping { role, reason } => write!(f, "policy role {role} failed {reason}"),
+            Self::Mapping { role, reason } => {
+                write!(f, "FROB-REF-531: policy role {role} failed {reason}")
+            }
             Self::Training(error) => error.fmt(f),
         }
     }
@@ -73,6 +75,7 @@ fn observation(
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Channels {
+    cohort: Cohort,
     pub observations: Vec<Channel>,
     pub actions: Vec<Channel>,
 }
@@ -82,6 +85,13 @@ impl Channels {
     /// and actuator layout. Caller order is resolved independently.
     #[must_use]
     pub fn velocity() -> Self {
+        Self::for_cohort(Cohort::FrontLidar)
+    }
+
+    /// Include the design even when two different payloads happen to have
+    /// the very same channel roles, rates and array dimensions.
+    #[must_use]
+    pub fn for_cohort(cohort: Cohort) -> Self {
         let mut observations = vec![
             observation("command.vx", "m/s", "0", "0.4"),
             observation("command.vy", "m/s", "0", "0.1"),
@@ -104,8 +114,14 @@ impl Channels {
                 });
             }
         }
-        observations.push(observation("range.front", "m", "3.45", "1.05"));
+        observations.push(observation(
+            cohort.observation_names()[14],
+            "m",
+            "3.45",
+            "1.05",
+        ));
         Self {
+            cohort,
             observations,
             actions,
         }
@@ -153,6 +169,8 @@ fn positions(source: &[Channel], target: &[Channel]) -> Result<Vec<usize>, Error
 
 #[derive(Debug, Clone)]
 pub struct BoundPolicy {
+    cohort: Cohort,
+    tied_elements: Option<Vec<usize>>,
     model: ActorCritic,
     observations: Vec<usize>,
     actions: Vec<usize>,
@@ -186,6 +204,23 @@ impl BoundPolicy {
     /// The built-in simulator uses canonical order. A binding to a
     /// differently ordered design can only be queried via `latent`.
     pub fn evaluate(&self, seed: u64, split: Split, plan: &Plan) -> Result<Evaluation, Error> {
+        if plan.cohort != self.cohort {
+            return Err(Error::Mapping {
+                role: "group.obs".into(),
+                reason: "calibration or payload changed",
+            });
+        }
+        // Bind the task distribution, not an individual held-out world.
+        // An intentionally asymmetric scene is still a valid probe of
+        // the original policy. Changing the task's symmetry law is an edit.
+        if let Some(expected) = &self.tied_elements
+            && velocity::preview(seed, Tying::None, plan)?.elements() != expected.as_slice()
+        {
+            return Err(Error::Mapping {
+                role: "group.obs".into(),
+                reason: "the target task no longer preserves the tied generators",
+            });
+        }
         if self.observations.iter().enumerate().any(|(i, &j)| i != j)
             || self.actions.iter().enumerate().any(|(i, &j)| i != j)
         {
@@ -216,8 +251,16 @@ pub fn head_norm(model: &ActorCritic) -> Result<f64, Error> {
 impl PolicyManifest {
     pub fn bind(&self, model: ActorCritic, target: &Channels) -> Result<BoundPolicy, Error> {
         self.check_model(&model)?;
-        let source = Channels::velocity();
+        if self.cohort() != target.cohort {
+            return Err(Error::Mapping {
+                role: "group.obs".into(),
+                reason: "calibration or payload changed",
+            });
+        }
+        let source = Channels::for_cohort(self.cohort());
         Ok(BoundPolicy {
+            cohort: self.cohort(),
+            tied_elements: self.tying().tied().then(|| self.elements()).transpose()?,
             model,
             observations: positions(&source.observations, &target.observations)?,
             actions: positions(&source.actions, &target.actions)?,
@@ -241,15 +284,25 @@ fn prefix(run: &Run, index: usize) -> Result<Blake3, Error> {
     let episodes = ck.episodes as usize;
     let count = (ck.episodes / run.plan.episodes_per_update) as usize;
     let originals = u64::from(ck.episodes) * u64::from(velocity::HORIZON);
-    let elements = match run.tying {
-        Tying::None => &[0][..],
-        Tying::Augmentation => declared.elements(),
+    let elements = if run.tying == Tying::None {
+        &[0][..]
+    } else {
+        declared.elements()
+    };
+    let images = if run.tying == Tying::Augmentation {
+        elements.len() as u64 - 1
+    } else {
+        0
     };
     let reports = run.updates.get(..count).ok_or(invalid.clone())?;
     if count == 0
         || ck.work.updates != count as u64
         || ck.work.original_transitions != originals
-        || ck.work.synthetic_transitions != originals * (elements.len() as u64 - 1)
+        || ck.work.synthetic_transitions != originals * images
+        || ck.work.free_parameters != velocity::parameter_count(run.tying, &run.plan)?
+        || ck.work.optimizer_steps != count as u64 * u64::from(run.plan.optimizer.epochs)
+        || ck.work.expansions != u64::from(run.tying.tied()) * (1 + ck.work.optimizer_steps)
+        || ck.work.pullbacks != u64::from(run.tying.tied()) * ck.work.optimizer_steps
         || ck.work.physical.environment_steps != originals * 80
         || reports.last() != Some(&ck.latest)
         || reports

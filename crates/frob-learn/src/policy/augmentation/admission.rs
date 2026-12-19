@@ -7,6 +7,14 @@ use frob_algebra::group::context::{Frame, Placement, Support};
 use frob_control::symmetry::use_group::Twist;
 use std::collections::BTreeMap;
 
+/// A physical observation, without an invented action, likelihood or
+/// PPO target for the samples gathered by a calibration controller.
+pub(super) struct Measurement<'a> {
+    pub obs: &'a [f64],
+    pub done: bool,
+    pub weight: f64,
+}
+
 /// A finite randomization card atom in exact units. Multiplicity is its
 /// positive mass before normalizing the entire law. The terrain's cards
 /// name the material and geometry of each cell. Support is in site order.
@@ -175,10 +183,13 @@ impl Admission {
 
     fn require(mut self) -> Result<Self, Error> {
         self.dropped.sort_by_key(|d| d.element);
-        if self.tying == Tying::Augmentation && self.group.elements().len() == 1 {
+        if self.tying != Tying::None && self.group.elements().len() == 1 {
             return Err(Error::Trivial(Trivial {
                 elements_dropped: self.dropped,
             }));
+        }
+        if self.tying.tied() && &self.group != self.obs.elements() {
+            return Err(Error::Invalid("the training law excludes a tied generator"));
         }
         Ok(self)
     }
@@ -224,13 +235,45 @@ impl Admission {
     /// Paired first- and second-moment tests against the empirical
     /// collection. Never pool transformed copies into this measurement.
     pub fn confirmed(&self, originals: &[Sample]) -> Result<Self, Error> {
+        self.rollout(originals)?.require()
+    }
+
+    fn rollout(&self, originals: &[Sample]) -> Result<Self, Error> {
+        let observations: Vec<_> = originals
+            .iter()
+            .map(|s| Measurement {
+                obs: &s.transition.obs,
+                done: s.transition.done,
+                weight: s.weight,
+            })
+            .collect();
+        self.measured(&observations)
+    }
+
+    pub(super) fn confirm_probe(&self, observations: &[Measurement<'_>]) -> Result<Self, Error> {
+        self.measured(observations)?.require()
+    }
+
+    /// An unconstrained controller can induce a biased occupancy measure
+    /// even in a symmetric world. Report its exclusions separately when
+    /// the world law was tested on independent, physical probe trajectories.
+    pub(super) fn behavior_drops(&self, originals: &[Sample]) -> Result<Vec<Dropped>, Error> {
+        Ok(self
+            .rollout(originals)?
+            .dropped
+            .into_iter()
+            .filter(|d| self.group.contains(d.element))
+            .collect())
+    }
+
+    fn measured(&self, originals: &[Measurement<'_>]) -> Result<Self, Error> {
         let width = self.obs.key().sensors.len();
         if originals.is_empty()
             || originals.iter().any(|s| {
-                s.transition.obs.len() != width
+                s.obs.len() != width
                     || !s.weight.is_finite()
                     || s.weight <= 0.
-                    || s.transition.obs.iter().any(|x| !x.is_finite())
+                    || s.obs.iter().any(|x| !x.is_finite())
             })
         {
             return Err(Error::Invalid("invalid observation statistics"));
@@ -254,7 +297,8 @@ impl Admission {
                 });
             }
         }
-        checked.require()
+        checked.dropped.sort_by_key(|d| d.element);
+        Ok(checked)
     }
 }
 
@@ -288,7 +332,7 @@ impl Differences {
     }
 }
 
-fn statistics(action: &SignedPermOp, originals: &[Sample]) -> Option<DropReason> {
+fn statistics(action: &SignedPermOp, originals: &[Measurement<'_>]) -> Option<DropReason> {
     let largest = originals.iter().map(|s| s.weight).fold(0.0_f64, f64::max);
     for (i, &j) in action.perm.iter().enumerate() {
         let sign = f64::from(action.signs[i]);
@@ -299,7 +343,7 @@ fn statistics(action: &SignedPermOp, originals: &[Sample]) -> Option<DropReason>
         let scale = originals
             .iter()
             .map(|s| {
-                let o = &s.transition.obs;
+                let o = s.obs;
                 o[i].abs().max(o[j].abs())
             })
             .fold(0.0_f64, f64::max);
@@ -310,10 +354,10 @@ fn statistics(action: &SignedPermOp, originals: &[Sample]) -> Option<DropReason>
             let mut rows = Differences::default();
             let mut episodes = Differences::default();
             let (mut difference, mut magnitude) = (0., 0.);
-            for episode in originals.split_inclusive(|s| s.transition.done) {
+            for episode in originals.split_inclusive(|s| s.done) {
                 let mut within = Differences::default();
                 for s in episode {
-                    let o = &s.transition.obs;
+                    let o = s.obs;
                     let (a, b) = (o[i] / scale, o[j] / scale);
                     let (left, right) = if moment == 1 {
                         (sign * a, b)

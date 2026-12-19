@@ -6,7 +6,47 @@ use frob_control::PdGains;
 use frob_core::m1_contracts::{Proposed, TorqueCmd};
 
 pub mod augmentation;
+#[cfg(feature = "frontier-equivariant")]
+pub mod equivariant;
 pub mod orbit;
+
+/// Parameterization of the policy, independent of its inference layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetKind {
+    Mlp,
+    #[cfg(feature = "frontier-equivariant")]
+    Equivariant,
+}
+
+/// One independent Philox counter per channel. Each pair of open-interval
+/// uniforms supplies a Box-Muller variate. All paired arms share the
+/// address law regardless of how their means are parameterized.
+fn innovations(
+    world: frob_core::addr::WorldAddr,
+    tick: u64,
+    out: &mut [f64],
+) -> Result<(), augmentation::Error> {
+    use augmentation::Error;
+    use frob_core::{
+        addr::block,
+        streams::{ACTION_SAMPLING, key},
+    };
+    let address = key::by_engine(world, ACTION_SAMPLING, 0, tick)
+        .map_err(|_| Error::Invalid("invalid action stream"))?;
+    for (i, x) in out.iter_mut().enumerate() {
+        let part = u32::try_from(i).map_err(|_| Error::Invalid("action index overflow"))?;
+        let channel = address
+            .part(part)
+            .ok_or(Error::Invalid("action part overflow"))?;
+        let [a, b, c, d] = block(channel);
+        let uniform = |hi: u32, lo: u32| {
+            let u = (u64::from(hi) << 20) | u64::from(lo >> 12);
+            (u as f64 + 0.5) / 4_503_599_627_370_496.
+        };
+        *x = (-2. * uniform(a, b).ln()).sqrt() * (std::f64::consts::TAU * uniform(c, d)).cos();
+    }
+    Ok(())
+}
 
 /// Policy construction or evaluation error.
 #[derive(Debug, Clone, PartialEq, Eq)]

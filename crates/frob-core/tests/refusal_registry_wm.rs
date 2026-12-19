@@ -286,8 +286,13 @@ fn wm_fixtures_exist_and_admit() {
             .unwrap_or_else(|e| panic!("fixture {sc_fix} failed JSON admission: {e}"));
     }
 
-    // Negative control: unknown refusal code FROB-REF-598 rejected by registry lookup.
-    assert!(reg.lookup("FROB-REF-598", "negative-control").is_err());
+    // Negative control: an unknown refusal code is rejected by registry lookup. FROB-REF-730 is
+    // retired in registries/refusal_allocations.toml and never reused, so it stays unknown;
+    // FROB-REF-598 served here until N23a-31/32 registered it.
+    assert!(matches!(
+        reg.lookup("FROB-REF-730", "negative-control"),
+        Err(RefusalRegistryError::UnknownRefusalCode { ref code, .. }) if code == "FROB-REF-730"
+    ));
 }
 
 #[test]

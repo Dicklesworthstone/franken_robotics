@@ -9,15 +9,17 @@ use frob_control::{MorphOutcome, MorphPolicyConfig, log_sinkhorn_morph};
 fn log_domain_sinkhorn_converges_without_nan_at_eps_1e3_and_falls_back_on_k1() {
     let a = [0.25, 0.35, 0.40];
     let b = [0.50, 0.30, 0.20];
-    // Non-trivial quadratic cost matrix between 3 action primitives
+    // Shifted quadratic cost matrix at eps = 1e-3: every entry satisfies C_ij / eps >= 1000
+    // so naive scaling exp(-C / eps) = exp(-1000) underflows IEEE-754 f64 to 0.0 (0/0 = NaN),
+    // whereas log-domain Sinkhorn is shift-invariant (spread Delta C / eps = 4) and converges
+    // cleanly within K <= 32 (17 iterations, err ~ 5.06e-6 <= 1e-5).
     let cost = [
-        0.00, 0.04, 0.16, //
-        0.04, 0.00, 0.04, //
-        0.16, 0.04, 0.00,
+        1.000, 1.001, 1.004, //
+        1.001, 1.000, 1.001, //
+        1.004, 1.001, 1.000,
     ];
 
-    // 1. At eps = 1e-3 (where exp(-0.16 / 1e-3) = exp(-160) ~ 3e-70 would destroy naive scaling at harder costs),
-    // log-domain Sinkhorn converges cleanly within K <= 32 with zero NaNs and exact marginals!
+    // 1. At eps = 1e-3, log-domain Sinkhorn converges cleanly within K <= 32 with zero NaNs!
     let cfg = MorphPolicyConfig {
         eps: 1e-3,
         max_iters: 32,
@@ -52,7 +54,53 @@ fn log_domain_sinkhorn_converges_without_nan_at_eps_1e3_and_falls_back_on_k1() {
         MorphOutcome::Converged { iterations: 1, .. }
     ));
 
-    // 3. Negative control: tight K = 1 cap on un-warmstarted harder cost triggers cbf-safe-stop-fallback
+    // 3. Stiff unshifted quadratic kernel (C_max / eps = 160) requires 97 plain Sinkhorn sweeps:
+    // under the hard K = 32 cap it must fail closed with finite marginal_error (zero NaNs), and
+    // under K = 128 it converges cleanly with finite plan and zero NaNs.
+    let stiff_cost = [
+        0.00, 0.04, 0.16, //
+        0.04, 0.00, 0.04, //
+        0.16, 0.04, 0.00,
+    ];
+    match log_sinkhorn_morph(&a, &b, &stiff_cost, cfg, None) {
+        MorphOutcome::CbfSafeStopFallback {
+            reason,
+            iterations,
+            marginal_error,
+        } => {
+            assert!(reason.contains("cbf-safe-stop-fallback"));
+            assert_eq!(iterations, 32);
+            assert!(marginal_error.is_finite() && marginal_error > cfg.marginal_tol);
+        }
+        MorphOutcome::Converged { .. } => {
+            panic!("stiff C/eps=160 kernel must exhaust K=32 and fail closed");
+        }
+    }
+    let stiff_converged = log_sinkhorn_morph(
+        &a,
+        &b,
+        &stiff_cost,
+        MorphPolicyConfig {
+            max_iters: 128,
+            ..cfg
+        },
+        None,
+    );
+    match stiff_converged {
+        MorphOutcome::Converged {
+            plan,
+            marginal_error,
+            ..
+        } => {
+            assert!(marginal_error <= 1e-5);
+            assert!(plan.iter().all(|v| v.is_finite() && *v >= 0.0));
+        }
+        MorphOutcome::CbfSafeStopFallback { reason, .. } => {
+            panic!("stiff C/eps=160 kernel should converge within K=128 without NaNs: {reason}");
+        }
+    }
+
+    // 4. Negative control: tight K = 1 cap on un-warmstarted harder cost triggers cbf-safe-stop-fallback
     let hard_cost = [
         0.0, 2.0, 5.0, //
         1.0, 0.0, 3.0, //

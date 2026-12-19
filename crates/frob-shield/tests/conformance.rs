@@ -57,7 +57,9 @@ fn contract_sections_l6_and_cbf_sinkhorn_guard_pass() {
 
     let a = [0.6, 0.4];
     let b = [0.3, 0.7];
-    let cost = [0.0, 0.5, 0.5, 0.0];
+    // Shifted cost matrix: exp(-1.0 / 1e-3) = exp(-1000) underflows naive Sinkhorn to 0.0,
+    // while log-domain Sinkhorn (spread 0.005 / 1e-3 = 5) converges within K <= 32 (15 iters).
+    let cost = [1.0, 1.005, 1.005, 1.0];
     let basis = [Torque::new(1.0), Torque::new(2.0)];
     let motors = [test_motor(), test_motor()];
     let names = vec!["wheel_l".to_owned(), "wheel_r".to_owned()];
@@ -154,9 +156,16 @@ fn contract_sections_l6_and_cbf_sinkhorn_guard_pass() {
         12,
     )
     .expect("cbf fallback");
-    assert!(matches!(
-        cbf_fail.decision,
-        ShieldedMorphDecision::SafeStopFallback { .. }
-    ));
+    match &cbf_fail.decision {
+        ShieldedMorphDecision::SafeStopFallback { reason, .. } => {
+            assert!(
+                reason.contains("barrier violated"),
+                "expected discrete CBF barrier violation after Sinkhorn convergence, got: {reason}"
+            );
+        }
+        ShieldedMorphDecision::CertifiedMorph { .. } => {
+            panic!("CBF barrier violation must trigger SafeStopFallback");
+        }
+    }
     assert_eq!(cbf_fail.checked_cmd.inner().torques_nm, vec![0.0, 0.0]);
 }

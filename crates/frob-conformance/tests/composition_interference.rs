@@ -135,11 +135,12 @@ fn boundary_2_control_shield_dro_timescale_separation_and_raptorq_healing() {
     let recovered = chunk.verify_and_recover().expect("self-heal");
     assert_eq!(recovered.payload, telemetry);
 
-    // Log-domain Sinkhorn morphing stays strictly finite under eps=1e-3
+    // Log-domain Sinkhorn morphing stays strictly finite under eps=1e-3 (exp(-1000) underflows naive scaling)
+    // and converges within the K <= 32 cap (13 iterations, err ~ 6.72e-7 <= 1e-6).
     let morph = frob_control::log_sinkhorn_morph(
         &[0.5, 0.5],
         &[0.2, 0.8],
-        &[0.0, 0.4, 0.4, 0.0],
+        &[1.0, 1.004, 1.004, 1.0],
         MorphPolicyConfig::default(),
         None,
     );

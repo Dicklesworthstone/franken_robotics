@@ -6402,6 +6402,298 @@ plant = [
 due = "M1"
 
 [[cx]]
+id = "CX-385"
+shortcut = "Read a winding resistance as referenced to the ambient temperature, or hold it constant"
+case = "I = 25.4 A, R₀ = 0.54 Ω at 20 °C, α = 0.00393 K⁻¹, C = 140 J/K, G = 1/2.2 W/K, start 25 °C, limit 120 °C: the limit is reached at 33.49 s; with R₀ read at 25 °C the answer is 34.08 s, and with constant resistance 39.92 s"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The reference temperature is part of a card; thermal runaway is computed with temperature-dependent resistance"
+rule_ids = ["GATE-FID-09"]
+defined_in = "§38.17"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N38b-40:cx-385", defect = "Read winding resistance R₀ = 0.54 Ω as referenced to 25 °C (or freeze resistance at 25 °C) instead of 20 °C with temperature coupling", expect = "KA-836 fails: t_lim reports 34.08 s (R₀ at 25 °C) or 39.92 s (constant R) instead of 33.49 s beyond 0.1 s tolerance on GATE-FID-09", gates = ["GATE-FID-09"], feature = "cx-385" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-386"
+shortcut = "Copy a soil exponent from a neighbouring table row"
+case = "With k_c = 0.41 kN/m^1.5, k_φ = 21.6 kN/m^2.5, n = 0.5, two tracks 0.55 m long and g = 9.81 m/s², 45 kg on 8 cm wide tracks, 75 kg on 8 cm and 75 kg on 12 cm sink 3.52, 9.79 and 4.96 cm; with n = 0.7 the same constants give 9.16, 19.01 and 11.71 cm (0.091646, 0.190127 and 0.117076 m, computed from the unrounded pressure)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A terrain card's exponent and moduli are one unit-consistent set"
+rule_ids = ["GATE-FID-09"]
+defined_in = "§38.17"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N38b-43:cx-386", defect = "Substitute soil exponent n = 0.7 from a neighbouring terrain row while keeping k_c = 0.41 and k_φ = 21.6", expect = "KA-837 fails: sinkage reports 0.091646, 0.190127 and 0.117076 m (9.16, 19.01 and 11.71 cm) instead of 0.035234, 0.097872 and 0.049643 m beyond 1e-5 m tolerance on GATE-FID-09", gates = ["GATE-FID-09"], feature = "cx-386" },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-387"
+shortcut = "Count contact strata under the mechanical symmetry group when a sensor breaks the symmetry"
+case = "Four feet with three contact states each: 27 strata under the four-element leg-permutation group, 45 under the two-element subgroup a forward-facing sensor leaves; 162 against 324 one-foot transitions"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Quotients use the observation-preserving subgroup, not the mechanical group (C-16, C-09, §13.4)"
+rule_ids = ["GATE-FID-09", "C-16", "C-09", "§13.4"]
+defined_in = "§38.17"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N38b-40:cx-387", defect = "Quotient the 81 four-foot contact states under the four-element mechanical group C₂ × C₂ instead of the two-element observation-preserving subgroup", expect = "KA-838 fails: reports 27 strata and 162 one-foot transitions instead of 45 strata and 324 transitions on GATE-FID-09", gates = ["GATE-FID-09"], feature = "cx-387" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-388"
+shortcut = "Call a root real when its imaginary part is below a tolerance"
+case = "A planted near-real conjugate pair passes a tolerance test and is not one real root; on instances with 40 and 16 real roots the conjugate-ball test certifies exactly 40 and 16"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Reality of a root is certified by ball disjointness, never by a tolerance"
+rule_ids = ["GATE-FID-09"]
+defined_in = "§38.17"
+same_as = ""
+label = "FACT (literature: Dietmaier 1998; Manseur and Doty 1989; to be re-run or re-read)"
+rerun = false
+rerun_receipt = ""
+control_kind = "mutation"
+plant = [
+  { id = "N38b-45:cx-388", defect = "Classify a polynomial root as real whenever |Im(z)| is below a fixed tolerance instead of certifying conjugate-ball disjointness", expect = "KA-839 fails: planted near-real conjugate pair is misclassified as real instead of 0 real roots (certifying exact 40 and 16 on saturation instances) on GATE-FID-09", gates = ["GATE-FID-09"], feature = "cx-388" },
+]
+due = "M8"
+
+[[cx]]
+id = "CX-389"
+shortcut = "Admit a wheel at a lip on drive torque alone"
+case = "W = 25 N, lip h = 12 mm, a = √(2rh − h²), b = r − h: a wheel of radius r = 60 mm needs M = W·a = 0.900 N·m and μ ≥ a/b = 0.7500; one of radius 75 mm needs 1.017 N·m and μ ≥ 0.6459. With μ = 0.70 and a 1.2 N·m cap a torque-only check admits both; only the 75 mm wheel is feasible"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Lift-off needs both the couple and the friction demand"
+rule_ids = ["GATE-FID-09"]
+defined_in = "§38.17"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "N38b-40:cx-389", kind = "planted-design", defect = "Evaluate wheel lift-off at a 12 mm lip on drive torque cap alone (1.2 N·m), ignoring friction demand μ ≥ 0.7500 > 0.70 for r = 60 mm", expect = "KA-840 fails: torque-only screen admits both r = 60 mm and r = 75 mm wheels at μ = 0.70, 1.2 N·m cap instead of admitting only r = 75 mm on GATE-FID-09", gates = ["GATE-FID-09"], fixture = "cx-389" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-390"
+shortcut = "Compute a variance as the mean of squares minus the squared mean when merging shards in single precision"
+case = "Shards of constants 4,095 and 4,097: the true variance is 1; the raw form returns 0 because 4,096² + 1 is not representable; likewise 8,191 and 8,193"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Statistics are merged from (count, mean, sum of squared deviations) by the exact pairwise formula"
+rule_ids = ["GATE-GAUNT-11"]
+defined_in = "§38.18"
+same_as = ""
+label = "FACT (recorded planning pilot; to be re-run or re-read)"
+rerun = false
+rerun_receipt = ""
+control_kind = "mutation"
+plant = [
+  { id = "N38b-41:cx-390", defect = "Compute single-precision merged shard variance as E[x^2] - E[x]^2 instead of centred pairwise merge of (n, mean, S)", expect = "KA-841 fails: raw second-moment form returns 0.0f32 instead of exact 1.0f32 for pairs (4095, 4097) and (8191, 8193) on GATE-GAUNT-11", gates = ["GATE-GAUNT-11"], feature = "cx-390" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-391"
+shortcut = "Rank two arms on their complete cases"
+case = "Baseline 60 of 100 valid; candidate 2 of 2 valid with 98 unresolved: the complete-case rate is 100% while the success rate lies anywhere in [2%, 100%]"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Unresolved outcomes are reported per arm and bound the rate; a preference needs complete pairs"
+rule_ids = ["GATE-GAUNT-11"]
+defined_in = "§38.18"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N38b-40:cx-391", kind = "planted-input", defect = "Rank baseline (60/100 valid) against candidate (2/2 valid, 98 unresolved) using complete-case success rates alone", expect = "KA-842 fails: complete-case ranker reports 100% and prefers candidate instead of bounding rate to [2%, 100%] with no preference on GATE-GAUNT-11", gates = ["GATE-GAUNT-11"], fixture = "cx-391" },
+]
+due = "M1"
+
+[[cx]]
+id = "CX-392"
+shortcut = "Admit a writable view when every address is in bounds"
+case = "A 2×2 view with element strides (1, 1): indices [0, 1] and [1, 0] address one element, so stores of 7 and 11 leave a result that depends on their order"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A write needs an injective index map, a declared reduction or separate storage"
+rule_ids = ["GATE-GAUNT-11"]
+defined_in = "§38.18"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N38b-41:cx-392", kind = "planted-input", defect = "Admit a 2x2 writable view with element strides (1, 1) on address-bounds verification alone without checking injectivity", expect = "KA-843 fails: bounds-only check admits aliased offsets [0, 1] and [1, 0] at offset 1 where stores of 7 and 11 depend on write order on GATE-GAUNT-11", gates = ["GATE-GAUNT-11"], fixture = "cx-392" },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-393"
+shortcut = "Infer that a certified root is real because the test also passes at its real part"
+case = "f(z) = z³ + z at z = 0.001 + 1.001·i: the test at z certifies +i; the test at Re z certifies 0, a different root; ‖z − Re z‖ = 1.001 exceeds 1/(20·γ) = 0.033"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Reality needs the robust test with the distance condition"
+rule_ids = ["GATE-GAUNT-11"]
+defined_in = "§38.18"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N38b-45:cx-393", defect = "Infer that the root certified at z = 0.001 + 1.001i is real from alpha(f, Re z) alone without enforcing ||z - Re z|| <= 1/(20*gamma)", expect = "KA-844 fails: shortcut calls root +i real despite ||z - Re z|| = 1.001 exceeding 1/(20*gamma) = 0.03340 on GATE-GAUNT-11", gates = ["GATE-GAUNT-11"], feature = "cx-393" },
+]
+due = "M8"
+
+[[cx]]
+id = "CX-394"
+shortcut = "Pair the Cayley rotation with the translation unchanged"
+case = "ω = (0, 0, 2), v = (1, 0, 0): the true translation is (I − ω̂/2)⁻¹·v = (1/2, 1/2, 0); the shortcut returns (1, 0, 0) and fails the differential test"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The rigid-motion Cayley map transforms the translation"
+rule_ids = ["GATE-GAUNT-11"]
+defined_in = "§38.18"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N38b-39:cx-394", defect = "Pair SO(3) Cayley rotation cay(omega_hat) with translation v unchanged instead of (I - omega_hat/2)^{-1} v", expect = "KA-845 fails: unpaired Cayley returns translation (1, 0, 0) instead of (1/2, 1/2, 0) and fails the differential test on GATE-GAUNT-11", gates = ["GATE-GAUNT-11"], feature = "cx-394" },
+]
+due = "M0"
+
+[[cx]]
+id = "CX-395"
+shortcut = "Erode a safe cell by the error set E when cells hold measured states"
+case = "Cell [0, 1], true = measured + e, e in [0, 0.1]: the right answer is erosion by −E, [0.1, 1.0]; erosion by E gives [0, 0.9], admitting 0.05 (measurable as −0.05) and rejecting 0.95"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The erosion is by −E, which equals E only for a centrally symmetric error set"
+rule_ids = ["GATE-GAUNT-11"]
+defined_in = "§38.18"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N38b-45:cx-395", defect = "Erode measured safe cell [0, 1] by +E = [0, 0.1] instead of -E = [-0.1, 0]", expect = "KA-846 fails: erosion by E returns [0, 0.9] instead of [0.1, 1.0], admitting unsafe 0.05 and rejecting valid 0.95 on GATE-GAUNT-11", gates = ["GATE-GAUNT-11"], feature = "cx-395" },
+]
+due = "M8"
+
+[[cx]]
+id = "CX-396"
+shortcut = "Bound a solve error by the computed residual alone"
+case = "Single precision, H = 3, b = 1: x̂ = 0.33333334, computed residual exactly 0, true error 9.93 × 10⁻⁹"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The residual bound carries the rounding margin ρ (here 2.4 × 10⁻⁷, bound 7.9 × 10⁻⁸)"
+rule_ids = ["GATE-GAUNT-11"]
+defined_in = "§38.18"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N38b-43:cx-396", defect = "Omit Higham rounding margin rho from the single-precision residual error bound (||r_hat|| + rho)/lambda_lo", expect = "KA-847 fails: residual-only bound claims 0.0 error while true error is 9.934e-9 (requiring rho = 2.384e-7, bound 7.947e-8) on GATE-GAUNT-11", gates = ["GATE-GAUNT-11"], feature = "cx-396" },
+]
+due = "M4"
+
+[[cx]]
+id = "CX-397"
+shortcut = "Average face mobilities of a film harmonically or geometrically"
+case = "Cells with thickness (1 mm, 0): the arithmetic mean of cubes is 0.5 mm³; a harmonic or geometric mean is 0, so the front never reaches a dry cell"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Face mobility is the arithmetic mean of the cubes"
+rule_ids = ["GATE-GAUNT-11"]
+defined_in = "§38.18"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N38b-44:cx-397", defect = "Compute film face mobility as harmonic or geometric mean of cell thickness cubes instead of arithmetic mean 0.5*(h_L^3 + h_R^3)", expect = "KA-848 fails: face mobility reports 0 mm^3 instead of 0.5 mm^3 for thickness pair (1 mm, 0) beyond 2% tolerance on GATE-GAUNT-11", gates = ["GATE-GAUNT-11"], feature = "cx-397" },
+]
+due = "M6"
+
+[[cx]]
+id = "CX-398"
+shortcut = "Use the adjoint of the predicted pose itself on the tail of a calibration edge"
+case = "Predicted pose of sensor 2 in sensor 1 is a translation (1, 0, 0) m; sensor 1 is rotated 0.01 rad about z: the linear residual is (0, −0.01, 0) m with the inverse pose's adjoint and (0, +0.01, 0) m with the wrong one"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The tail block of an edge uses the adjoint of the inverse predicted pose"
+rule_ids = ["GATE-GAUNT-11"]
+defined_in = "§38.18"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N38b-42:cx-398", defect = "Apply Ad(T_12) instead of Ad(T_21) on the tail Jacobian block of an extrinsic calibration graph edge", expect = "KA-849 fails: linear residual reports (0, +0.01, 0) m instead of exact (0, -0.01, 0) m on GATE-GAUNT-11", gates = ["GATE-GAUNT-11"], feature = "cx-398" },
+]
+due = "M3"
+
+[[cx]]
+id = "CX-399"
+shortcut = "Register a boundary behaviour as a negative control"
+case = "\"A 4 mm film of water is refused\" (the stable limit is 2.5 mm at a 2 cm cell and a 2 ms step) tests the limit and passes on a correct build; so do \"with a 29 m budget the witness is rejected\" and \"a tree refuses localization\". None can make its row fail"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A control is a defect, not a boundary: the build or input in which the limit was removed (§38.11 rule 3, §38.6 rule 3, BD-025)"
+rule_ids = ["GATE-GAUNT-01", "§38.11", "§38.6"]
+defined_in = "§38.11; §38.6"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N38b-04:cx-399", kind = "planted-input", target = "frob-conformance::controls::load_and_validate", defect = "planted control-registry record whose defect restates the 4 mm water-film boundary behaviour without naming removed_check", expect = "BD-025 control loader rejects the planted control record with boundary-not-control on GATE-GAUNT-01", gates = ["GATE-GAUNT-01"], fixture = "cx-399" },
+]
+due = "M0"
+
+[[cx]]
+id = "CX-400"
+shortcut = "Any miscount will do as the control of a counting rule"
+case = "For zero observed failures at δ = 0.05 and p⋆ = 10⁻⁴ the exact count is ⌈ln δ/ln(1 − p⋆)⌉ = 29,956; the stated control \"ln(1/δ)/p⋆ rounded down\" gives 29,957, which errs on the safe side and cannot fail the row. A control that undercounts is needed: ⌊ln δ/ln(1 − p⋆)⌋ = 29,955 leaves (1 − p⋆)^29,955 = 0.050004 > δ"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A control must err in the unsafe direction of the rule it tests (§38.11 rule 3, §38.6 rule 3, N38b-28)"
+rule_ids = ["GATE-GAUNT-01", "§38.11", "§38.6"]
+defined_in = "§38.11; §38.6"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N38b-04:cx-400", kind = "mutation", target = "frob-conformance::controls::check_control_against_scalar_row", defect = "Offer safe-side episode count 29,957 >= 29,956 as the negative control of the zero-failure counting rule instead of unsafe-side 29,955", expect = "N38b-28 control loader rejects safe-side 29,957 >= 29,956 with cannot-fail on GATE-GAUNT-01; unsafe-side 29,955 gives (1 - 1e-4)^29955 = 0.0500041 > 0.05", gates = ["GATE-GAUNT-01"], feature = "cx-400" },
+]
+due = "M0"
+
+[[cx]]
 id = "CX-401"
 shortcut = "Average the per-family ratios"
 case = "The six-family card: mean of 6, 7, 6.857, 7.714, 0.8125, 9 is 6.23; truth 2.647"

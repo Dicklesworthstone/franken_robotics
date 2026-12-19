@@ -1984,6 +1984,269 @@ cost = { cpu_core_h = "0.1", gpu_h = "0", wall_h = "0.1", envelope = "default" }
 tool = { name = "tools/pilots/ingest_inspect", pin = "rustc-nightly-2026-08-31-std-only", site = "host" }
 status = "registered"
 
+# VERBS-weights and VERBS-wm (37b8d68c). Each Frontier verb needs its own
+# decision under N38a-09. These are proposed paper experiments. Empty
+# protocol digests mean unregistered for funding, as in PILOT-SKEL-01.
+# The owner must freeze stimuli, code and analysis before observing results.
+# The caps below are for paper trials only. No device runs are authorized.
+
+[[pilot]]
+id = "PILOT-WSP-01"
+mechanism = "weights.xray"
+tier = "F"
+owner = "§23.8"
+bead = "UWSP-02"
+work_package = "WP-82"
+milestone = "M0"
+gated_beads = ["UWSP-03"]
+protocol = { path = "docs/pilots/PILOT-WSP-01.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "on held-out intervention pairs the top singular direction improves action-gap prediction by <= 0 over the best single-coordinate contrast, or a cosmetic-only twin ranks above its causal twin"
+ceiling = { statement = "fraction of squared contrast captured by the first singular mode", value = "sigma_1^2 / sum(sigma_i^2)", basis = "UWSP-02, rank-one approximation of the counterfactual matrix, zero for zero contrast" }
+fallback = { ships = "tensor deltas from weights.diff and direct action replay", tier = "S", kill_gate = "to-register", proposed_wording = "Withdraw direction attribution on failed held-out or cosmetic controls." }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "1", envelope = "E0" }
+tool = { name = "paired head replay and SVD", pin = "UWSP-02", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-WSP-02"
+mechanism = "weights.dormant"
+tier = "F"
+owner = "§23.8"
+bead = "UWSP-02"
+work_package = "WP-82"
+milestone = "M0"
+gated_beads = ["UWSP-03"]
+protocol = { path = "docs/pilots/PILOT-WSP-02.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "at least 1 certified candidate activates above the registered limit in a held-out rare regime, or 0 truly unused planted units survive the stratified screen"
+ceiling = { statement = "available capacity cannot exceed the intersection of the per-regime inactive sets", value = "min over regimes of inactive unit count", basis = "UWSP-02, a rare active regime excludes a unit even if the pooled mean is zero" }
+fallback = { ships = "leave every existing unit intact and train a new head", tier = "S", kill_gate = "to-register", proposed_wording = "Disable dormant-unit reuse on a missed rare activation or zero recoverable capacity." }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "1", envelope = "E0" }
+tool = { name = "stratified activation replay", pin = "UWSP-02", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-WSP-03"
+mechanism = "weights.patch"
+tier = "F"
+owner = "§14.10"
+bead = "UWSP-03"
+work_package = "WP-82"
+milestone = "M0"
+gated_beads = ["UWSP-04", "BET-WSP-01"]
+protocol = { path = "docs/pilots/PILOT-WSP-03.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "paired target success gain <= 0 versus a zero edit, or any protected anchor exceeds its ULP budget after export and reload, or 1 cosmetic twin triggers the causal edit"
+ceiling = { statement = "target success can improve only on baseline failures", value = "1 - baseline success fraction", basis = "UWSP-03, fixed target cases with separate anchor and mirror checks" }
+fallback = { ships = "keep the original checkpoint and retrain the head on broad shifts", tier = "S", kill_gate = "KILL-WSP-BRICK" }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "1", envelope = "E0" }
+tool = { name = "head edit and frozen anchor replay", pin = "UWSP-03", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-WSP-04"
+mechanism = "weights.compose"
+tier = "F"
+owner = "§23.8"
+bead = "UWSP-01"
+work_package = "WP-82"
+milestone = "M0"
+gated_beads = ["UWSP-03"]
+protocol = { path = "docs/pilots/PILOT-WSP-04.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "1 accepted combination breaches a cumulative anchor bound or disagrees with ordered replay, or 0 independent disjoint edits compose successfully"
+ceiling = { statement = "number of pairwise conflicts that screening could uncover", value = "N(N-1)/2", basis = "UWSP-01, each unordered pair is compared once and the accumulated update still needs its own check" }
+fallback = { ships = "apply single edits offline and inspect the full delta against the parent", tier = "S", kill_gate = "to-register", proposed_wording = "Disable composition if cumulative interference escapes the pairwise screen or all independent pairs are lost." }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "1", envelope = "E0" }
+tool = { name = "ordered delta replay", pin = "UWSP-01", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-WSP-05"
+mechanism = "weights.bisect"
+tier = "F"
+owner = "§23.8"
+bead = "UWSP-01"
+work_package = "WP-82"
+milestone = "M0"
+gated_beads = ["BET-WSP-01"]
+protocol = { path = "docs/pilots/PILOT-WSP-05.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "on a monotone stack of N edits the first culprit differs from exhaustive replay or needs > ceil(log2 N) + 1 checks, or single deletion fails to restore pass and a unique culprit is still reported"
+ceiling = { statement = "worst-case predicate evaluations saved against an N-prefix scan on a single-fault stack", value = "N - ceil(log2 N) - 1", basis = "UWSP-01, binary decisions plus the mandatory excision replay" }
+fallback = { ships = "scan all prefixes and inspect interactions", tier = "S", kill_gate = "to-register", proposed_wording = "Revert to exhaustive prefix replay on incorrect attribution, excess calls or a missed interaction." }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "1", envelope = "E0" }
+tool = { name = "exhaustive prefix and deletion oracle", pin = "UWSP-01", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-WSP-06"
+mechanism = "weights.eval"
+tier = "F"
+owner = "§24.13"
+bead = "UWSP-04"
+work_package = "WP-82"
+milestone = "M1"
+gated_beads = ["BET-WSP-01"]
+protocol = { path = "docs/pilots/PILOT-WSP-06.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "1 planted bricking patch survives every stage, a shield masks a raw regression, or 0 harmless controls reach the blinded comparison"
+ceiling = { statement = "recall is limited to faults excited by at least one qualification input", value = "exposed planted faults / all planted faults", basis = "UWSP-04, raw and shielded traces scored separately on the fixed bank" }
+fallback = { ships = "retain the base checkpoint and evaluate both traces offline", tier = "S", kill_gate = "to-register", proposed_wording = "Withhold patch qualification on any missed planted regression or failure to admit a clean control." }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "1", envelope = "E0" }
+tool = { name = "paired raw and shielded replay", pin = "UWSP-04", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-WSP-07"
+mechanism = "weights.promote"
+tier = "F"
+owner = "§24.13"
+bead = "UWSP-04"
+work_package = "WP-82"
+milestone = "M1"
+gated_beads = ["BET-WSP-01"]
+protocol = { path = "docs/pilots/PILOT-WSP-07.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "1 stale parent, swapped patch, missing stage or changed bank advances the anchor identity, or a clean admitted chain fails offline reproduction"
+ceiling = { statement = "only decisions bound to the complete chain are recoverable", value = "complete chains / submitted chains", basis = "UWSP-04, compare the full replay to the parent, child, bank and qualification digests" }
+fallback = { ships = "leave the active bank unchanged and export an offline inspection bundle", tier = "S", kill_gate = "to-register", proposed_wording = "Disable promotion if any invalid chain advances or an accepted change cannot be reconstructed." }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "1", envelope = "E0" }
+tool = { name = "parent and child replay", pin = "UWSP-04", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-WM-01"
+mechanism = "wm.infer"
+tier = "F"
+owner = "§14.10"
+bead = "UWM-01"
+work_package = "WP-83"
+milestone = "M0"
+gated_beads = ["UWM-03", "UWM-05"]
+protocol = { path = "docs/pilots/PILOT-WM-01.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "at least 1 cold and cached tap or action disagrees in deterministic mode, or changing a frame, preprocessing recipe or checkpoint reuses a stale entry"
+ceiling = { statement = "inference calls avoided on N windows", value = "N - distinct window keys", basis = "UWM-01, the first request for each model, window, tap and recipe is compulsory" }
+fallback = { ships = "validate the model manifest and use offline partner outputs with explicit provenance", tier = "S", kill_gate = "to-register", proposed_wording = "Disable cached inference on stale reuse or a deterministic replay mismatch." }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "1", envelope = "E0" }
+tool = { name = "deterministic window replay", pin = "UWM-01", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-WM-02"
+mechanism = "wm.audit-physics"
+tier = "F"
+owner = "§14.10"
+bead = "UWM-01"
+work_package = "WP-83"
+milestone = "M0"
+gated_beads = ["UWM-03"]
+protocol = { path = "docs/pilots/PILOT-WM-02.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "1 sign disagreement on an analytic curvature or friction-circle boundary, or no distinction between the same acceleration inside the dry circle and outside the ice circle"
+ceiling = { statement = "only violations observable in the sampled kinematics can be detected", value = "none on speed", basis = "KA-266 and KA-270 constrain steering and combined acceleration, with no claim about unmeasured contact state" }
+fallback = { ships = "publish the input trajectory and the hand-computed bounds without a model lawfulness score", tier = "S", kill_gate = "to-register", proposed_wording = "Withhold the score on a boundary error or missed friction contrast." }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "1", envelope = "E0" }
+tool = { name = "circular motion and acceleration oracle", pin = "UWM-01", site = "host" }
+status = "registered"
+
+# PILOT-WMPROBE-01 continues to decide real-model decodability. This row
+# tests whether the probe distinguishes use from mere decodability.
+[[pilot]]
+id = "PILOT-WM-03"
+mechanism = "wm.probe-latent"
+tier = "F"
+owner = "§14.10"
+bead = "UWM-08"
+work_package = "WP-83"
+milestone = "M1"
+gated_beads = ["BET-WM-01"]
+protocol = { path = "docs/pilots/PILOT-WM-03.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "at least 1 planted used or unused latent is misclassified, or the identical-arm erasure control clears 1.02 against same-rank random removal"
+ceiling = { statement = "interchange can measure use only where interventions have support", value = "on-manifold pairs / attempted pairs", basis = "UWM-08, separate used, unused and off-manifold interventions and retain the paired null" }
+fallback = { ships = "export the probe measurements and their limitations without a causal interpretation", tier = "S", kill_gate = "to-register", proposed_wording = "Withdraw causal-use claims on a failed planted intervention or identical-arm control." }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "1", envelope = "E0" }
+tool = { name = "controlled erasure and interchange", pin = "UWM-08", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-WM-04"
+mechanism = "wm.rollout"
+tier = "F"
+owner = "§22.1"
+bead = "UWM-10"
+work_package = "WP-83"
+milestone = "M6"
+gated_beads = ["BET-WM-01"]
+protocol = { path = "docs/pilots/PILOT-WM-04.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "braking margin gain on the planted wet-brake defect <= 0, or at least 1 residual exceeds its per-channel limit, survives an invalid output or breaks a previously safe run"
+ceiling = { statement = "maximum intervention in channel j on a tick", value = "rho_j times channel range R_j", basis = "UWM-10, bounded residual before the shield, which may further reduce authority" }
+fallback = { ships = "keep the baseline controller and shield, with zero residual", tier = "S", kill_gate = "to-register", proposed_wording = "Keep the head out of the control path on a lost pass, invalid residual or absent braking benefit." }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "1", envelope = "E0" }
+tool = { name = "bounded residual braking replay", pin = "UWM-10", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-WM-05"
+mechanism = "wm.dream-vs-referee"
+tier = "F"
+owner = "§22.1"
+bead = "UWM-03"
+work_package = "WP-83"
+milestone = "M1"
+gated_beads = ["UWM-10"]
+protocol = { path = "docs/pilots/PILOT-WM-05.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "at least 1 trusted prefix passes through a known infeasible horizon, or an exact constant-curvature replay is rejected before the first 0.5 s horizon"
+ceiling = { statement = "a prefix can extend only through the last contiguous observed horizon within tolerance", value = "6.4 s", basis = "UWM-03, latest open-loop comparison against the observed future and the f64 referee" }
+fallback = { ships = "report trajectory errors at measured horizons without extrapolation or a trust claim", tier = "S", kill_gate = "to-register", proposed_wording = "Suppress trust horizons when the prefix crosses a known violation or the exact control fails." }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "1", envelope = "E0" }
+tool = { name = "trajectory feasibility replay", pin = "UWM-03", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-WM-06"
+mechanism = "wm.decode-check"
+tier = "F"
+owner = "§20"
+bead = "UWM-04"
+work_package = "WP-83"
+milestone = "M2"
+gated_beads = ["BET-WM-01"]
+protocol = { path = "docs/pilots/PILOT-WM-06.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "paired action sensitivity to the causal perturbation minus sensitivity to the matched cosmetic perturbation <= 0, or a missing decoder yields a positive result"
+ceiling = { statement = "only interventions that survive the decode and encode round trip can be distinguished", value = "surviving pairs / attempted pairs", basis = "UWM-04, measured paired separation with an unmodified round-trip control" }
+fallback = { ships = "retain observed frames and predictions for offline inspection without a decoded intervention claim", tier = "S", kill_gate = "to-register", proposed_wording = "Withdraw decoded intervention attribution if the causal contrast vanishes or no decoder is available." }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "1", envelope = "E0" }
+tool = { name = "paired decoder perturbations", pin = "UWM-04", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-WM-07"
+mechanism = "wm.head-refine"
+tier = "F"
+owner = "§22"
+bead = "UWM-04"
+work_package = "WP-83"
+milestone = "M2"
+gated_beads = ["UWM-10"]
+protocol = { path = "docs/pilots/PILOT-WM-07.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "paired repair gain <= 0 on held-out observable forks, 1 protected case regresses, or the action-replay arm attributes a change before the first delivered observation difference"
+ceiling = { statement = "only observable failures with a reaction window can be recovered", value = "observable pre-deadline failures / attempted forks", basis = "UWM-04, exclude passively aliased states from the numerator while retaining the entire denominator" }
+fallback = { ships = "keep the original head and return the failing pairs for supervised retraining", tier = "S", kill_gate = "to-register", proposed_wording = "Disable automatic head refinement on a lost protected case, acausal attribution or absent repair gain." }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "1", envelope = "E0" }
+tool = { name = "paired reaction-window replay", pin = "UWM-04", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-WM-08"
+mechanism = "wm.render-set"
+tier = "F"
+owner = "§20.9"
+bead = "UWM-12"
+work_package = "WP-83"
+milestone = "M2"
+gated_beads = ["UWM-09"]
+protocol = { path = "docs/pilots/PILOT-WM-08.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "1 accepted minimal pair changes other than exactly one frozen field, accepts a substituted frame, or changes labels between import and independent replay"
+ceiling = { statement = "a render set measures controlled interventions on its frozen scene families", value = "none on speed", basis = "UWM-12, the data integrity trial provides no evidence of real-camera equivalence or inference throughput" }
+fallback = { ships = "retain provenance-labelled offline frames and omit claims based on synthetic pairs", tier = "S", kill_gate = "to-register", proposed_wording = "Exclude the render source on any accepted frame substitution, label mismatch or broken minimal pair." }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "1", envelope = "E0" }
+tool = { name = "offline minimal-pair import and replay", pin = "UWM-12", site = "host" }
+status = "registered"
+
 [[pilot]]
 id = "PILOT-EQUIV-01"
 mechanism = "equivariant policy networks under Γ_obs"

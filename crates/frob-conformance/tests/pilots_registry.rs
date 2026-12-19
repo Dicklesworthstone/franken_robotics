@@ -157,6 +157,69 @@ mod pilots_registry {
             .expect("numeric")
     }
 
+    // The decision changes at an exact tie. Sum the two panels separately
+    // as in the protocol, retaining each roundoff residual until final
+    // rounding. A tolerance on a submitted margin could turn zero into a win.
+    fn sum_scores(xs: impl IntoIterator<Item = f64>) -> f64 {
+        let mut parts = Vec::<f64>::new();
+        for mut x in xs {
+            assert!((0.0..=1.0).contains(&x));
+            let mut kept = 0;
+            for i in 0..parts.len() {
+                let mut y = parts[i];
+                if x.abs() < y.abs() {
+                    std::mem::swap(&mut x, &mut y);
+                }
+                let hi = x + y;
+                let lo = y - (hi - x);
+                if lo != 0.0 {
+                    parts[kept] = lo;
+                    kept += 1;
+                }
+                x = hi;
+            }
+            parts.truncate(kept);
+            if x != 0.0 {
+                parts.push(x);
+            }
+        }
+        let mut sum = parts.pop().unwrap_or(0.0);
+        while let Some(tail) = parts.pop() {
+            let rounded = sum + tail;
+            let err = tail - (rounded - sum);
+            sum = rounded;
+            if err != 0.0 {
+                // Break a midpoint tie toward a same-sign nonzero tail.
+                if parts
+                    .last()
+                    .is_some_and(|v| v.is_sign_positive() == err.is_sign_positive())
+                {
+                    let adjusted = sum + 2.0 * err;
+                    if (adjusted - sum).to_bits() == (2.0 * err).to_bits() {
+                        sum = adjusted;
+                    }
+                }
+                break;
+            }
+        }
+        sum
+    }
+
+    #[test]
+    fn equal_compute_cannot_round_a_tie_into_a_win() {
+        let half = f64::EPSILON / 2.0;
+        assert_eq!(sum_scores([1.0, half]).to_bits(), 1.0_f64.to_bits());
+        assert_eq!(
+            sum_scores([1.0, half, f64::MIN_POSITIVE]).to_bits(),
+            1.0_f64.next_up().to_bits()
+        );
+        assert_eq!(
+            sum_scores([half, 1.0, half]).to_bits(),
+            sum_scores([1.0, f64::EPSILON]).to_bits()
+        );
+        assert_eq!(sum_scores([0.0; 64]).to_bits(), 0);
+    }
+
     fn check_panel(panel: &JsonValue, split: &str) -> u64 {
         assert_eq!(text(panel, "split"), split);
         assert_eq!(number(panel, "n"), 64);
@@ -168,13 +231,18 @@ mod pilots_registry {
             .and_then(JsonValue::as_array)
             .expect("episodes");
         assert_eq!(scores.len(), 64);
-        let mut sum = 0.0;
-        for score in scores {
-            let value = scalar(score, "");
-            assert!((0.0..=1.0).contains(&value));
-            sum += value;
+        let sum = sum_scores(scores.iter().map(|v| scalar(v, "")));
+        assert_eq!(
+            (sum / 64.0).to_bits(),
+            scalar(panel, "/mean_return").to_bits()
+        );
+        if split == "patch" {
+            assert!(number(panel, "left_contacts") > 0);
         }
-        assert!((sum / 64.0 - scalar(panel, "/mean_return")).abs() < 1e-12);
+        assert_eq!(text(panel, "trace").len(), 64);
+        for key in ["wall_ns", "cpu_ns", "inference_ns"] {
+            assert!(number(panel, key) > 0);
+        }
         passes
     }
 
@@ -268,30 +336,108 @@ mod pilots_registry {
         }
     }
 
-    fn from_measurements(report: &JsonValue, total: u64) -> PilotStatus {
+    fn measured_controls(report: &JsonValue) -> bool {
         let controls = report.get("controls").expect("controls");
-        let valid = ["oversized", "potency", "nulls", "latches"]
-            .iter()
-            .all(|k| flag(controls, k));
+        let data = report.get("measurements").expect("raw measurements");
+        let potency = data.get("potency-40217").expect("potency");
+        let half = potency.get("half").expect("half");
+        let full = potency.get("full").expect("full");
+        check_panel(half, "final");
+        check_panel(full, "final");
+        let redundant = number(potency, "originals") == 320
+            && number(potency, "virtual") == 320
+            && number(potency, "full_rows") == 640
+            && (0.0..1e-12).contains(&scalar(potency, "/defect"))
+            && text(half, "trace") == text(full, "trace");
+        let nulls = data.get("nulls-40217").expect("nulls");
+        let trials = nulls
+            .get("trials")
+            .and_then(JsonValue::as_array)
+            .expect("trials");
+        assert_eq!(trials.len(), ARMS.len());
+        let mut negative = true;
+        for (trial, arm) in trials.iter().zip(ARMS) {
+            assert_eq!(text(trial, "arm"), arm);
+            for name in ["zero", "random"] {
+                negative &= check_panel(trial.get(name).expect("null panel"), "final") < 52;
+            }
+        }
+        let left = number(nulls, "left");
+        let right = number(nulls, "right");
+        let latches = !flag(nulls, "deterministic")
+            && (0.0..=2e-12).contains(&scalar(nulls, "/fixed_defect"))
+            && left.min(right) >= 128
+            && left.checked_add(right).is_some_and(|n| n <= 1024);
+        let patch = |arm: &str| {
+            sum_scores(SEEDS.map(|seed| {
+                let row = data.get(&format!("{arm}-{seed}")).expect("trained arm");
+                check_panel(row.get("patch").expect("patch"), "patch");
+                check_panel(row.get("shift").expect("shift"), "shift");
+                scalar(row, "/patch/mean_return")
+            }))
+        };
+        let margin = (patch("equivariant") - patch("oversized")) / SEEDS.len() as f64;
+        assert_eq!(
+            scalar(controls, "/patch_margin/value").to_bits(),
+            margin.to_bits()
+        );
+        assert_eq!(flag(controls, "oversized"), margin > 0.0);
+        assert_eq!(flag(controls, "potency"), redundant);
+        assert_eq!(flag(controls, "latches"), latches);
+        assert_eq!(flag(controls, "nulls"), negative);
+        redundant && negative && latches && margin > 0.0
+    }
+
+    fn from_measurements(report: &JsonValue, total: u64) -> PilotStatus {
+        let valid = measured_controls(report);
         let mut censored = false;
-        let mut delta = 0.0;
+        let mut tied = Vec::new();
+        let mut augmented = Vec::new();
         let mut counts = BTreeMap::from([("raw", 0), ("equivariant", 0)]);
         for seed in SEEDS {
-            let curves = ARMS.map(|a| {
+            let records = ["raw", "augment", "equivariant", "oversized"].map(|a| {
                 report
-                    .pointer(&format!("/measurements/{a}-{seed}/curve"))
+                    .pointer(&format!("/measurements/{a}-{seed}"))
+                    .expect("arm")
+            });
+            assert_eq!(text(records[0], "initial"), text(records[1], "initial"));
+            let curves = records.map(|r| {
+                r.get("curve")
                     .and_then(JsonValue::as_array)
                     .expect("paired curve")
             });
-            let budget = curves
+            let budget = curves[..ARMS.len()]
                 .iter()
                 .map(|r| number(r.last().expect("full horizon"), "wall_ns"))
                 .min()
                 .expect("wall");
-            for (arm, curve) in ARMS.into_iter().zip(curves) {
+            for (i, arm) in ["raw", "augment", "equivariant", "oversized"]
+                .into_iter()
+                .enumerate()
+            {
+                let curve = curves[i];
+                let record = records[i];
+                let exact = matches!(arm, "equivariant" | "oversized");
+                if exact {
+                    assert!((0.0..=2e-12).contains(&scalar(record, "/initial_defect")));
+                }
+                check_panel(record.get("patch").expect("patch"), "patch");
+                check_panel(record.get("shift").expect("shift"), "shift");
                 assert_eq!(curve.len(), 7);
                 let mut previous = 0;
-                for (row, episodes) in curve.iter().zip([1, 2, 4, 8, 16, 32, 64]) {
+                let mut visits = 0;
+                for (index, (row, episodes)) in
+                    curve.iter().zip([1, 2, 4, 8, 16, 32, 64]).enumerate()
+                {
+                    if exact {
+                        assert!((0.0..=2e-12).contains(&scalar(row, "/defect")));
+                    }
+                    assert_eq!(text(row, "source"), text(&curves[0][index], "source"));
+                    visits += 24 * 10 * episodes;
+                    let synthetic = if arm == "augment" { visits } else { 0 };
+                    assert_eq!(number(row, "synthetic"), synthetic);
+                    assert_eq!(number(row, "train_views"), visits + synthetic);
+                    assert_eq!(number(row, "backwards"), visits + synthetic);
                     assert_eq!(number(row, "steps"), 10 * episodes);
                     assert_eq!(number(row, "episodes"), episodes);
                     assert!(number(row, "wall_ns") > previous);
@@ -315,10 +461,10 @@ mod pilots_registry {
                     .map_or(0.0, |r| scalar(r, "/test/mean_return"));
                 assert!((0.0..=1.0).contains(&score));
                 if arm == "equivariant" {
-                    delta += score;
+                    tied.push(score);
                 }
                 if arm == "augment" {
-                    delta -= score;
+                    augmented.push(score);
                 }
             }
         }
@@ -326,13 +472,16 @@ mod pilots_registry {
         let ratio = counts["equivariant"] as f64 / counts["raw"] as f64;
         assert!((scalar(report, "/ratio/value") - ratio).abs() < 1e-12);
         assert_eq!(flag(report, "sample_clause"), !censored && ratio <= 0.70);
-        let claimed = scalar(report, "/wall_delta/value");
-        assert!((claimed - delta / 5.0).abs() < 1e-12);
-        assert_eq!(flag(report, "compute_clause"), claimed > 0.0);
+        let margin = (sum_scores(tied) - sum_scores(augmented)) / SEEDS.len() as f64;
+        assert_eq!(
+            scalar(report, "/wall_delta/value").to_bits(),
+            margin.to_bits()
+        );
+        assert_eq!(flag(report, "compute_clause"), margin > 0.0);
         reading(
             counts["equivariant"],
             counts["raw"],
-            claimed,
+            margin,
             censored,
             valid,
             total >= 36_000_000_000,

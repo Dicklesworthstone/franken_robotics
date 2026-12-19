@@ -375,6 +375,22 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-382 | §36.11 | GATE-SPARK-22 | M2 | — | A derived bandwidth ceiling can be used as a planning figure |
 | CX-383 | §36.3; §36.9 | GATE-FID-07 | M1 | — | The referee can check every device world |
 | CX-384 | §37.5 | GATE-SAFE-03, GATE-QUAL-01 | M1 | — | Let eval.qualify say which worlds failed |
+| CX-385 | §38.17 | GATE-FID-09 | M1 | — | Read a winding resistance as referenced to the ambient temperature, or hold it constant |
+| CX-386 | §38.17 | GATE-FID-09 | M4 | — | Copy a soil exponent from a neighbouring table row |
+| CX-387 | §38.17 | GATE-FID-09 | M1 | — | Count contact strata under the mechanical symmetry group when a sensor breaks the symmetry |
+| CX-388 | §38.17 | GATE-FID-09 | M8 | — | Call a root real when its imaginary part is below a tolerance |
+| CX-389 | §38.17 | GATE-FID-09 | M1 | — | Admit a wheel at a lip on drive torque alone |
+| CX-390 | §38.18 | GATE-GAUNT-11 | M2 | — | Compute a variance as the mean of squares minus the squared mean when merging shards in single precision |
+| CX-391 | §38.18 | GATE-GAUNT-11 | M1 | — | Rank two arms on their complete cases |
+| CX-392 | §38.18 | GATE-GAUNT-11 | M2 | — | Admit a writable view when every address is in bounds |
+| CX-393 | §38.18 | GATE-GAUNT-11 | M8 | — | Infer that a certified root is real because the test also passes at its real part |
+| CX-394 | §38.18 | GATE-GAUNT-11 | M0 | — | Pair the Cayley rotation with the translation unchanged |
+| CX-395 | §38.18 | GATE-GAUNT-11 | M8 | — | Erode a safe cell by the error set E when cells hold measured states |
+| CX-396 | §38.18 | GATE-GAUNT-11 | M4 | — | Bound a solve error by the computed residual alone |
+| CX-397 | §38.18 | GATE-GAUNT-11 | M6 | — | Average face mobilities of a film harmonically or geometrically |
+| CX-398 | §38.18 | GATE-GAUNT-11 | M3 | — | Use the adjoint of the predicted pose itself on the tail of a calibration edge |
+| CX-399 | §38.11; §38.6 | GATE-GAUNT-01 | M0 | — | Register a boundary behaviour as a negative control |
+| CX-400 | §38.11; §38.6 | GATE-GAUNT-01 | M0 | — | Any miscount will do as the control of a counting rule |
 | CX-401 | §39.17 | GATE-TENFOLD-03 | M3 | — | Average the per-family ratios |
 | CX-402 | §39.17 | GATE-TENFOLD-03 | M3 | — | Drop the run that never finished |
 | CX-403 | §39.17 | GATE-TENFOLD-03, GATE-TENFOLD-09 | M1 | — | Compute a ceiling on our own ledger |
@@ -590,4 +606,4 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-613 | §31.21 | GATE-FOUNDRY-06 | M5 | — | Re-select actuators inside the structure loop |
 | CX-614 | §31.21 | GATE-FOUNDRY-13 | M5 | — | A surface file needs no unit statement |
 
-Summary: 584 counterexamples.
+Summary: 600 counterexamples.

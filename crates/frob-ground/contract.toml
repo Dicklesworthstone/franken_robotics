@@ -24,4 +24,3 @@ on_calibration = "reference-path"
 [features]
 
 [api.float_ok]
-"reality_crc" = "Dimensionless Power Conformal Martingale p-values, epsilon exponents, shift scores, and reality-band radii (RCB-17)."

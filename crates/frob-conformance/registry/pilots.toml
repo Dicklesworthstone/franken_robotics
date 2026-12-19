@@ -2339,6 +2339,23 @@ limits = [
 receipt = "blake3:113578059e40bc91a13531cc213304f5a8c1ab77025bde16604c9455937cf02f"
 synthetic = false
 
+[[pilot]]
+id = "PILOT-MARROW-03"
+mechanism = "affine-invariant steps on the inertia cone"
+tier = "F"
+owner = "§13.10"
+bead = "N13-29"
+work_package = "WP-68"
+milestone = "M1"
+gated_beads = ["N13-30"]
+protocol = { path = "docs/delivery/pilots/marrow-inertia-geodesic.md", blake3 = "blake3:7bd7ca284e2086c06b25e92b25ab16156d4dc4411f9b4c97e54e11364e4893d6", frozen = "2026-12-19", ledger_seq = "0001" }
+falsifier = "a nonpositive leading minor at any tabulated geodesic point or a failed transport check at any of the ten forward points"
+ceiling = { statement = "positive-definite identification steps", value = "none on speed", basis = "feasibility on the inertia cone, with support constraints checked separately" }
+fallback = { ships = "Euclidean fit projected onto the cone (arm B of N10a-13)", tier = "S", kill_gate = "KILL-MARROW-INERTIA" }
+cost = { cpu_core_h = "0.0167", gpu_h = "0", wall_h = "0.0167", envelope = "E0" }
+tool = { name = "tools/pilots/marrow_inertia/geodesic.py", pin = "blake3:8db9ead74796b5cf1f69d1e501bdf0233d204202236d3297929df92b28dfbd06", site = "host" }
+status = "registered"
+
 # BD-145 and BD-310 share this seed. R6 is a separate, unapproved request.
 # No rung can select or discard until the protocol and class evidence exist.
 [[pilot]]

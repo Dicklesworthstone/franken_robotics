@@ -8,8 +8,8 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 
 ## Summary
 
-- Pilots: 61 (Solid-required [S]: 24, Frontier [F]: 35, Moonshot [M]: 2)
-- Statuses: registered=32, running=0, reproduced=13, differs=1, falsifier-holds=2, falsifier-rejected=12, inconclusive=1, withdrawn=0, void=0
+- Pilots: 62 (Solid-required [S]: 24, Frontier [F]: 36, Moonshot [M]: 2)
+- Statuses: registered=33, running=0, reproduced=13, differs=1, falsifier-holds=2, falsifier-rejected=12, inconclusive=1, withdrawn=0, void=0
 
 ## Pilots
 
@@ -75,4 +75,5 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 | PILOT-WM-08 | wm.render-set | F | 1 accepted minimal pair changes other than exactly one frozen field, accepts a substituted frame, or changes labels between import and independent replay | none on speed (a render set measures controlled interventions on its frozen scene families) | retain provenance-labelled offline frames and omit claims based on synthetic pairs [to-register] | registered | none |
 | PILOT-EQUIV-01 | equivariant policy networks under Γ_obs | F | equivariant steps / unaugmented steps > 0.70 or equivariance loses to augmentation at equal compute | 2 to 4 (at most \|Γ_obs\| in data) | augmentation and metamorphic testing under Γ_obs [KILL-EQUIV] | registered | falsifier-rejected (provisional: development-oracle) |
 | PILOT-MARROW-01 | irreducible blocks for equivariant policies | F | any mismatch between a predicted commutant dimension and the exact Reynolds rank on the six cases, or a failed image or control check | 2, 4 or 12 (regular layers have at most \|Γ_obs\| times fewer free weights) | Reynolds projection in f64 classed Tested [KILL-MARROW-BLOCKS] | registered | falsifier-rejected (host) |
+| PILOT-MARROW-03 | affine-invariant steps on the inertia cone | F | a nonpositive leading minor at any tabulated geodesic point or a failed transport check at any of the ten forward points | none on speed (positive-definite identification steps) | Euclidean fit projected onto the cone (arm B of N10a-13) [KILL-MARROW-INERTIA] | registered | none |
 | PILOT-RANK-01 | eval.rank-agreement | F | the lower bound on top-band Kendall τ is below 0.5 in every class tested | 1/(1 − f × d + h) (saving fraction f × d of training at overhead h) | fixed halving table with measured discard-only rungs, uninformative otherwise [KILL-RANK] | registered | none |

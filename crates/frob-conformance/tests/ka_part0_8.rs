@@ -226,10 +226,9 @@ fn collect_front_matter_bead_keys(ws: &Path, deriv_rel: &str) -> Vec<(String, St
                 && let Some(end) = t.rfind(')')
                 && end > start + 1
             {
-                let tag = t[start + 1..end].trim();
-                if !tag.is_empty() {
-                    keys.push((format!("{deriv_rel}:{}.tests", entry.id), tag.to_owned()));
-                }
+                // A tag may name several carriers, comma-separated, like the `carrier` field.
+                let tag = &t[start + 1..end];
+                push_csv_keys(&mut keys, deriv_rel, &format!("{}.tests", entry.id), tag);
             }
         }
     }

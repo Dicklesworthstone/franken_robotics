@@ -34,7 +34,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_conformance::alloc::{ALLOCATIONS_PATH, AllocationLedger};
 use frob_conformance::catalogue;
-use frob_conformance::controls::{CONTROLS_PATH, load_and_validate};
+use frob_conformance::controls::{CONTROLS_PATH, ControlFinding, load_and_validate};
 use frob_conformance::counterexamples::{
     CERTIFIERS_PATH, CxValidationOptions, JoinOptions, RULE_GATES_PATH, SAFETY_CATALOGUE_PATH,
     SEED_FINDINGS_PATH, SEED_MAP_PATH, join_tree, seed_tree, serialize_counterexamples_file,
@@ -44,8 +44,8 @@ use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::reasons::HarnessReason;
 use frob_core::id::hash_blob;
 use frob_core::testkit::registry::{
-    COUNTEREXAMPLES_PATH, ControlKind, Counterexample, Counterexamples, KNOWN_ANSWERS_PATH,
-    PlanCase,
+    COUNTEREXAMPLES_PATH, ControlKind, Controls, Counterexample, Counterexamples,
+    KNOWN_ANSWERS_PATH, PlanCase,
 };
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -266,6 +266,15 @@ const NUMERICS_CX_TABLE: &[NumericsCxSpec] = &[
         }],
     },
 ];
+
+/// BD-025 load of `tree`'s `controls.toml` against `tree`'s `gates.toml`, with fixture and
+/// mutation-feature checks resolved in the real workspace: the five-argument
+/// `controls::load_and_validate`, called the way `cx_part0_8` and `counterexamples_perf` call it.
+fn validate_tree_controls(tree: &Path) -> Result<Controls, Vec<ControlFinding>> {
+    let gates = GateRegistry::load(tree).expect("load gates.toml");
+    let raw = fs::read_to_string(tree.join(CONTROLS_PATH)).expect("read controls.toml");
+    load_and_validate(&raw, CONTROLS_PATH, None, &gates, &real_workspace_root())
+}
 
 fn real_workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1002,8 +1011,7 @@ fn cx_numerics_seeded_once() {
     let live_ws = real_workspace_root();
 
     // This bead writes no row of committed controls.toml.
-    let (live_controls, _) =
-        load_and_validate(&live_ws, None, None).expect("validate live controls.toml");
+    let live_controls = validate_tree_controls(&live_ws).expect("validate live controls.toml");
     for id in NUMERICS_CX_IDS {
         let live_for_cx = live_controls.all().iter().filter(|c| c.seed == id).count();
         assert_eq!(
@@ -1040,8 +1048,8 @@ fn cx_numerics_seeded_once() {
     let join = join_tree(&tmp, JoinOptions::default()).expect("join_tree on scratch copy");
     assert!(join.is_ok(), "join findings: {:?}", join.findings);
 
-    let (seeded_controls, _) =
-        load_and_validate(&tmp, None, None).expect("BD-025 validate scratch controls.toml");
+    let seeded_controls =
+        validate_tree_controls(&tmp).expect("BD-025 validate scratch controls.toml");
     for spec in NUMERICS_CX_TABLE {
         let matching: Vec<_> = seeded_controls
             .all()
@@ -1171,8 +1179,8 @@ fn e2e_n35_cx_verify_and_seed() {
     let join = join_tree(&tmp, JoinOptions::default()).expect("join_tree");
     assert!(join.is_ok(), "join findings: {:?}", join.findings);
 
-    let (seeded_controls, _) =
-        load_and_validate(&tmp, None, None).expect("BD-025 validate scratch controls.toml");
+    let seeded_controls =
+        validate_tree_controls(&tmp).expect("BD-025 validate scratch controls.toml");
     let mut controls_seeded = 0usize;
     let mut stale = 0usize;
     for spec in NUMERICS_CX_TABLE {

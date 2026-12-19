@@ -1465,15 +1465,18 @@ mod tests {
             "read_on_default = \"2026-11-21\"\n",
             "local_root = \"/Users/test/projects\"\n",
             "[[source]]\n",
-            "id = \"PUB-01\"\n",
-            "kind = \"published\"\n",
+            "id = \"SRC-PUB-01\"\n",
+            "kind = \"public\"\n",
             "topic = \"demo\"\n",
             "title = \"Demo\"\n",
             "locator = \"https://example.org/demo\"\n",
+            "version = \"1.0\"\n",
             "read_on = \"2026-02-30\"\n",
+            "licence = \"n/a\"\n",
             "[[source.reading]]\n",
+            "mark = \"P\"\n",
+            "version = \"1.0\"\n",
             "covers = \"torque limit\"\n",
-            "mark = \"read\"\n",
         );
         let opts = LoadOptions {
             plan_check_status: None,
@@ -1486,7 +1489,7 @@ mod tests {
 
         let good_row = bad_row.replace("2026-02-30", "2026-11-21");
         let reg = parse_bytes(good_row.as_bytes(), "sources.toml", &opts).expect("valid register");
-        let rec = reg.get("PUB-01").expect("PUB-01 present");
+        let rec = reg.get("SRC-PUB-01").expect("SRC-PUB-01 present");
         assert!(rec.reading_for_subject("torque").is_some());
         assert!(rec.reading_for_subject("").is_none());
         assert!(rec.reading_for_subject("   ").is_none());

@@ -163,10 +163,18 @@ impl ReflexHandFixture {
         self.inputs.get(key).map(String::as_str)
     }
 
-    /// Look up a named extra string field in `[expected]`.
+    /// Look up a named string field in `[expected]` (including the required
+    /// `value`, `unit`, `tolerance`, and `exactness` fields as well as any
+    /// fixture-specific extra keys).
     #[must_use]
     pub fn expected_field(&self, key: &str) -> Option<&str> {
-        self.expected.fields.get(key).map(String::as_str)
+        match key {
+            "value" => Some(self.expected.value.as_str()),
+            "unit" => Some(self.expected.unit.as_str()),
+            "tolerance" => Some(self.expected.tolerance.as_str()),
+            "exactness" => Some(self.expected.exactness.as_str()),
+            _ => self.expected.fields.get(key).map(String::as_str),
+        }
     }
 
     /// Parse a named `[inputs]` entry as an exact rational number.
@@ -324,6 +332,22 @@ fn parse_milestone_str(
     })
 }
 
+fn finish_fields<T>(
+    mut fields: Fields,
+    file: &str,
+    parse_body: impl FnOnce(&mut Fields) -> Result<T, ReflexFixtureError>,
+) -> Result<T, ReflexFixtureError> {
+    match parse_body(&mut fields) {
+        Ok(value) => {
+            fields
+                .finish()
+                .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+            Ok(value)
+        }
+        Err(err) => Err(fields.fail(err)),
+    }
+}
+
 /// Parse and strictly validate one `frob.reflex.handfixture/1` TOML document.
 ///
 /// Refuses:
@@ -339,244 +363,250 @@ pub fn parse_handfixture_str(
 ) -> Result<ReflexHandFixture, ReflexFixtureError> {
     let table =
         toml::parse(input.as_bytes()).map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    let mut top = Fields::new(table, file);
-
-    let schema = top
-        .require_str("schema")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    if schema != REFLEX_HANDFIXTURE_SCHEMA {
-        return Err(ReflexFixtureError::new(
-            file,
-            format!(
-                "unsupported schema `{schema}` (expected `{REFLEX_HANDFIXTURE_SCHEMA}`; \
-                 run manifests `{RUN_FIXTURE_SCHEMA}` are refused by the hand-fixture loader)"
-            ),
-        ));
-    }
-
-    let id = top
-        .require_str("id")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    if id.trim().is_empty() {
-        return Err(ReflexFixtureError::new(file, "id must not be empty"));
-    }
-
-    let kind_raw = top
-        .require_str("kind")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    let kind = FixtureKind::parse(&kind_raw).ok_or_else(|| {
-        ReflexFixtureError::new(
-            file,
-            format!("kind `{kind_raw}` must be `primary` or `late`"),
-        )
-    })?;
-
-    let derived_by = top
-        .require_str("derived_by")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    if derived_by.trim() != "hand" {
-        return Err(ReflexFixtureError::new(
-            file,
-            format!("derived_by `{derived_by}` must be `hand` (never generated from candidate)"),
-        ));
-    }
-
-    let ka = parse_string_list(&mut top, "ka", file)?;
-    let slug = top
-        .require_str("slug")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    if kind == FixtureKind::Late && slug.trim().is_empty() {
-        return Err(ReflexFixtureError::new(
-            file,
-            "late fixture must declare a non-empty `slug`",
-        ));
-    }
-
-    let tier_raw = top
-        .require_str("tier")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    let tier = Tier::parse(&tier_raw).ok_or_else(|| {
-        ReflexFixtureError::new(file, format!("invalid tier `{tier_raw}` (expected G0..G5)"))
-    })?;
-
-    let site_strs = parse_string_list(&mut top, "sites", file)?;
-    if site_strs.is_empty() {
-        return Err(ReflexFixtureError::new(file, "sites must not be empty"));
-    }
-    let mut sites = Vec::with_capacity(site_strs.len());
-    let mut seen_sites = BTreeSet::new();
-    for s in &site_strs {
-        let site = Site::parse(s).ok_or_else(|| {
-            ReflexFixtureError::new(file, format!("invalid execution site `{s}`"))
-        })?;
-        if !seen_sites.insert(site) {
+    finish_fields(Fields::new(table, file), file, |top| {
+        let schema = top
+            .require_str("schema")
+            .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+        if schema != REFLEX_HANDFIXTURE_SCHEMA {
             return Err(ReflexFixtureError::new(
                 file,
-                format!("duplicate execution site `{s}`"),
+                format!(
+                    "unsupported schema `{schema}` (expected `{REFLEX_HANDFIXTURE_SCHEMA}`; \
+                     run manifests `{RUN_FIXTURE_SCHEMA}` are refused by the hand-fixture loader)"
+                ),
             ));
         }
-        sites.push(site);
-    }
 
-    let owner = parse_string_list(&mut top, "owner", file)?;
-    if owner.is_empty() {
-        return Err(ReflexFixtureError::new(file, "owner must not be empty"));
-    }
+        let id = top
+            .require_str("id")
+            .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+        if id.trim().is_empty() {
+            return Err(ReflexFixtureError::new(file, "id must not be empty"));
+        }
 
-    let label = top
-        .require_str("label")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    let origin = top
-        .require_str("origin")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    if !matches!(origin.as_str(), "analytic" | "synthetic") {
-        return Err(ReflexFixtureError::new(
+        let kind_raw = top
+            .require_str("kind")
+            .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+        let kind = FixtureKind::parse(&kind_raw).ok_or_else(|| {
+            ReflexFixtureError::new(
+                file,
+                format!("kind `{kind_raw}` must be `primary` or `late`"),
+            )
+        })?;
+
+        let derived_by = top
+            .require_str("derived_by")
+            .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+        if derived_by.trim() != "hand" {
+            return Err(ReflexFixtureError::new(
+                file,
+                format!(
+                    "derived_by `{derived_by}` must be `hand` (never generated from candidate)"
+                ),
+            ));
+        }
+
+        let ka = parse_string_list(top, "ka", file)?;
+        let slug = top
+            .require_str("slug")
+            .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+        if kind == FixtureKind::Late && slug.trim().is_empty() {
+            return Err(ReflexFixtureError::new(
+                file,
+                "late fixture must declare a non-empty `slug`",
+            ));
+        }
+
+        let tier_raw = top
+            .require_str("tier")
+            .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+        let tier = Tier::parse(&tier_raw).ok_or_else(|| {
+            ReflexFixtureError::new(file, format!("invalid tier `{tier_raw}` (expected G0..G5)"))
+        })?;
+
+        let site_strs = parse_string_list(top, "sites", file)?;
+        if site_strs.is_empty() {
+            return Err(ReflexFixtureError::new(file, "sites must not be empty"));
+        }
+        let mut sites = Vec::with_capacity(site_strs.len());
+        let mut seen_sites = BTreeSet::new();
+        for s in &site_strs {
+            let site = Site::parse(s).ok_or_else(|| {
+                ReflexFixtureError::new(file, format!("invalid execution site `{s}`"))
+            })?;
+            if !seen_sites.insert(site) {
+                return Err(ReflexFixtureError::new(
+                    file,
+                    format!("duplicate execution site `{s}`"),
+                ));
+            }
+            sites.push(site);
+        }
+
+        let owner = parse_string_list(top, "owner", file)?;
+        if owner.is_empty() {
+            return Err(ReflexFixtureError::new(file, "owner must not be empty"));
+        }
+
+        let label = top
+            .require_str("label")
+            .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+        let origin = top
+            .require_str("origin")
+            .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+        if !matches!(origin.as_str(), "analytic" | "synthetic") {
+            return Err(ReflexFixtureError::new(
+                file,
+                format!("origin `{origin}` must be `analytic` or `synthetic`"),
+            ));
+        }
+
+        // [activates]
+        let act_tbl = top
+            .require_table("activates")
+            .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+        let activates = finish_fields(
+            Fields::new(act_tbl, format!("{file}:activates")),
             file,
-            format!("origin `{origin}` must be `analytic` or `synthetic`"),
-        ));
-    }
+            |act| {
+                let ms_raw = act
+                    .require_str("milestone")
+                    .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+                let milestone = parse_milestone_str(&ms_raw, "activates.milestone", file)?;
+                let gates = parse_string_list(act, "gates", file)?;
+                if gates.is_empty() {
+                    return Err(ReflexFixtureError::new(
+                        file,
+                        "activates.gates must name at least one gate",
+                    ));
+                }
+                let solver_milestone = match act
+                    .opt_str("solver_milestone")
+                    .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?
+                {
+                    Some(raw) => Some(parse_milestone_str(
+                        &raw,
+                        "activates.solver_milestone",
+                        file,
+                    )?),
+                    None => None,
+                };
+                let verb_milestone = match act
+                    .opt_str("verb_milestone")
+                    .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?
+                {
+                    Some(raw) => Some(parse_milestone_str(&raw, "activates.verb_milestone", file)?),
+                    None => None,
+                };
+                Ok(Activation {
+                    milestone,
+                    gates,
+                    solver_milestone,
+                    verb_milestone,
+                })
+            },
+        )?;
 
-    // [activates]
-    let act_tbl = top
-        .require_table("activates")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    let mut act = Fields::new(act_tbl, format!("{file}:activates"));
-    let ms_raw = act
-        .require_str("milestone")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    let milestone = parse_milestone_str(&ms_raw, "activates.milestone", file)?;
-    let gates = parse_string_list(&mut act, "gates", file)?;
-    if gates.is_empty() {
-        return Err(ReflexFixtureError::new(
-            file,
-            "activates.gates must name at least one gate",
-        ));
-    }
-    let solver_milestone = match act
-        .opt_str("solver_milestone")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?
-    {
-        Some(raw) => Some(parse_milestone_str(
-            &raw,
-            "activates.solver_milestone",
-            file,
-        )?),
-        None => None,
-    };
-    let verb_milestone = match act
-        .opt_str("verb_milestone")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?
-    {
-        Some(raw) => Some(parse_milestone_str(&raw, "activates.verb_milestone", file)?),
-        None => None,
-    };
-    act.finish()
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+        // [inputs]
+        let inputs_tbl = top
+            .require_table("inputs")
+            .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+        let inputs = parse_string_map(inputs_tbl, "inputs", file)?;
+        if inputs.is_empty() {
+            return Err(ReflexFixtureError::new(
+                file,
+                "inputs table must not be empty",
+            ));
+        }
 
-    // [inputs]
-    let inputs_tbl = top
-        .require_table("inputs")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    let inputs = parse_string_map(inputs_tbl, "inputs", file)?;
-    if inputs.is_empty() {
-        return Err(ReflexFixtureError::new(
-            file,
-            "inputs table must not be empty",
-        ));
-    }
+        // [expected]
+        let expected_tbl = top
+            .require_table("expected")
+            .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+        let mut expected_map = parse_string_map(expected_tbl, "expected", file)?;
+        let exp_value = expected_map
+            .remove("value")
+            .ok_or_else(|| ReflexFixtureError::new(file, "missing expected.value"))?;
+        let exp_unit = expected_map
+            .remove("unit")
+            .ok_or_else(|| ReflexFixtureError::new(file, "missing expected.unit"))?;
+        let exp_tol = expected_map
+            .remove("tolerance")
+            .ok_or_else(|| ReflexFixtureError::new(file, "missing expected.tolerance"))?;
+        let exp_exact_raw = expected_map
+            .remove("exactness")
+            .ok_or_else(|| ReflexFixtureError::new(file, "missing expected.exactness"))?;
+        let exactness = Exactness::parse(&exp_exact_raw).ok_or_else(|| {
+            ReflexFixtureError::new(
+                file,
+                format!(
+                    "expected.exactness `{exp_exact_raw}` must be exact-rational, exact-digest, \
+                     exact-verdict, or numeric-tolerance"
+                ),
+            )
+        })?;
 
-    // [expected]
-    let expected_tbl = top
-        .require_table("expected")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    let mut expected_map = parse_string_map(expected_tbl, "expected", file)?;
-    let exp_value = expected_map
-        .remove("value")
-        .ok_or_else(|| ReflexFixtureError::new(file, "missing expected.value"))?;
-    let exp_unit = expected_map
-        .remove("unit")
-        .ok_or_else(|| ReflexFixtureError::new(file, "missing expected.unit"))?;
-    let exp_tol = expected_map
-        .remove("tolerance")
-        .ok_or_else(|| ReflexFixtureError::new(file, "missing expected.tolerance"))?;
-    let exp_exact_raw = expected_map
-        .remove("exactness")
-        .ok_or_else(|| ReflexFixtureError::new(file, "missing expected.exactness"))?;
-    let exactness = Exactness::parse(&exp_exact_raw).ok_or_else(|| {
-        ReflexFixtureError::new(
+        // [negative_control]
+        let nc_tbl = top
+            .require_table("negative_control")
+            .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+        let negative_control = finish_fields(
+            Fields::new(nc_tbl, format!("{file}:negative_control")),
             file,
-            format!(
-                "expected.exactness `{exp_exact_raw}` must be exact-rational, exact-digest, \
-                 exact-verdict, or numeric-tolerance"
-            ),
-        )
-    })?;
+            |nc| {
+                let mutant = nc
+                    .require_str("mutant")
+                    .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+                if mutant.trim().is_empty() {
+                    return Err(ReflexFixtureError::new(
+                        file,
+                        "negative_control.mutant must not be empty",
+                    ));
+                }
+                let cx = nc
+                    .require_str("cx")
+                    .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+                let returns = nc
+                    .require_str("returns")
+                    .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
+                if returns.trim().is_empty() {
+                    return Err(ReflexFixtureError::new(
+                        file,
+                        "negative_control.returns must not be empty",
+                    ));
+                }
+                Ok(NegativeControl {
+                    mutant,
+                    cx,
+                    returns,
+                })
+            },
+        )?;
 
-    // [negative_control]
-    let nc_tbl = top
-        .require_table("negative_control")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    let mut nc = Fields::new(nc_tbl, format!("{file}:negative_control"));
-    let mutant = nc
-        .require_str("mutant")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    if mutant.trim().is_empty() {
-        return Err(ReflexFixtureError::new(
-            file,
-            "negative_control.mutant must not be empty",
-        ));
-    }
-    let cx = nc
-        .require_str("cx")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    let returns = nc
-        .require_str("returns")
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-    if returns.trim().is_empty() {
-        return Err(ReflexFixtureError::new(
-            file,
-            "negative_control.returns must not be empty",
-        ));
-    }
-    nc.finish()
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-
-    // Reject any unknown top-level keys.
-    top.finish()
-        .map_err(|e| ReflexFixtureError::new(file, e.to_string()))?;
-
-    Ok(ReflexHandFixture {
-        file: file.to_owned(),
-        schema,
-        id,
-        kind,
-        derived_by,
-        ka,
-        slug,
-        tier,
-        sites,
-        owner,
-        label,
-        origin,
-        activates: Activation {
-            milestone,
-            gates,
-            solver_milestone,
-            verb_milestone,
-        },
-        inputs,
-        expected: ExpectedBlock {
-            value: exp_value,
-            unit: exp_unit,
-            tolerance: exp_tol,
-            exactness,
-            fields: expected_map,
-        },
-        negative_control: NegativeControl {
-            mutant,
-            cx,
-            returns,
-        },
+        Ok(ReflexHandFixture {
+            file: file.to_owned(),
+            schema,
+            id,
+            kind,
+            derived_by,
+            ka,
+            slug,
+            tier,
+            sites,
+            owner,
+            label,
+            origin,
+            activates,
+            inputs,
+            expected: ExpectedBlock {
+                value: exp_value,
+                unit: exp_unit,
+                tolerance: exp_tol,
+                exactness,
+                fields: expected_map,
+            },
+            negative_control,
+        })
     })
 }
 

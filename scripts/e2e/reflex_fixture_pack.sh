@@ -95,7 +95,7 @@ for rel in files:
         dp.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(sp, dp)
 
-for subdir in ["assets/fixtures/reflex", "docs/derivations"]:
+for subdir in ["assets/fixtures/reflex", "docs/derivations", "docs/pilots", "receipts/pilots"]:
     sdir = src / subdir
     ddir = dst / subdir
     if sdir.is_dir():
@@ -194,7 +194,7 @@ THROUGH="${FROB_MILESTONE}"
 [[ "${THROUGH}" =~ ^M[0-8]$ ]] || exit 2
 
 if [ "${DRY}" != "1" ]; then
-  CARGO_TARGET_DIR="$(frob_target_dir "frob-n22c04-${E2E_RUN_ID}")"
+  CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(frob_target_dir "frob-n22c04-${E2E_RUN_ID}")}"
   export CARGO_TARGET_DIR
   export CARGO_BUILD_BUILD_DIR="${CARGO_TARGET_DIR}"
   export CARGO_PROFILE_DEV_DEBUG=0
@@ -250,12 +250,12 @@ fi
 # ---------------------------------------------------------------------------
 # Step 1: Independent exact-rational / host-arithmetic self-test
 # ---------------------------------------------------------------------------
-e2e_step "self_test" "Run reflex_fixture_pack (all 8 Test Plan unit tests)"
+e2e_step "self_test" "Run reflex_fixture_pack (all 10 unit tests covering the 8 Test Plan checks)"
 _in_workspace e2e_cmd --name "reflex_fixture_pack" -- \
   "${CARGO_TEST[@]}" reflex_fixture_pack -- --test-threads=1 --nocapture --format=pretty
 if [ "${DRY}" != "1" ]; then
   e2e_assert_eq "reflex_fixture_pack_exit" "${E2E_LAST_EXIT}" "0"
-  e2e_assert_eq "reflex_fixture_pack_8_passed" "$(_hits '8 passed; 0 failed' "${E2E_LAST_STDOUT}")" "1"
+  e2e_assert_eq "reflex_fixture_pack_10_passed" "$(_hits '10 passed; 0 failed' "${E2E_LAST_STDOUT}")" "1"
 fi
 
 # ---------------------------------------------------------------------------

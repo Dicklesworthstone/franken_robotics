@@ -825,7 +825,10 @@ fn pack_hand_values() {
     assert_eq!(f_floor, f16.expected_rational("support_n").expect("sn"));
     assert_eq!(
         f_floor,
-        f16.expected_rational("support_decimal_n").expect("sdn")
+        f16.expected_rational("support_decimal_n").expect("sdn"),
+        "fixture 16 support_decimal_n mismatch: computed {f_floor} vs expected {}",
+        f16.expected_field("support_decimal_n")
+            .unwrap_or("<missing>")
     );
     assert_eq!(f_floor, q("39.24"));
     assert!(f_floor < f16.input_rational("required_push_n").expect("req"));
@@ -1184,4 +1187,110 @@ fn pack_every_fixture_has_mutant() {
         err_cx.message.contains("N22c-99:nonexistent_plant"),
         "expected mismatched mutant id in error, got: {err_cx}"
     );
+}
+
+#[test]
+fn pack_negative_parse_surfaces_errors_without_drop_panic() {
+    let root = active_root();
+    let pack = ReflexFixturePack::load(&root).expect("load pack");
+
+    // Required [expected] keys are exposed uniformly through `expected_field`.
+    for fx in &pack.fixtures {
+        assert_eq!(
+            fx.expected_field("value"),
+            Some(fx.expected.value.as_str()),
+            "{}: expected_field(\"value\") mismatch",
+            fx.id
+        );
+        assert_eq!(
+            fx.expected_field("unit"),
+            Some(fx.expected.unit.as_str()),
+            "{}: expected_field(\"unit\") mismatch",
+            fx.id
+        );
+        assert_eq!(
+            fx.expected_field("tolerance"),
+            Some(fx.expected.tolerance.as_str()),
+            "{}: expected_field(\"tolerance\") mismatch",
+            fx.id
+        );
+        assert_eq!(
+            fx.expected_field("exactness"),
+            Some(fx.expected.exactness.as_str()),
+            "{}: expected_field(\"exactness\") mismatch",
+            fx.id
+        );
+    }
+
+    let sample_path = root
+        .join(REFLEX_FIXTURES_DIR_REL)
+        .join("02_gauge_scoring.toml");
+    let sample = fs::read_to_string(&sample_path).expect("read sample fixture");
+
+    // 1. Unknown key in top-level table (inserted before `[activates]`).
+    let top_unknown = sample.replacen("[activates]", "bogus_top_key = \"nope\"\n\n[activates]", 1);
+    let err_top = parse_handfixture_str(&top_unknown, "top_unknown.toml")
+        .expect_err("top-level unknown key must return Err without Fields::drop panic");
+    assert!(
+        err_top.message.contains("bogus_top_key"),
+        "expected bogus_top_key in error, got: {err_top}"
+    );
+
+    // 2. Unknown key in `[activates]` table.
+    let act_unknown = sample.replacen(
+        "gates = [\"GATE-REFLEX-03\"]",
+        "gates = [\"GATE-REFLEX-03\"]\nbogus_act_key = \"nope\"",
+        1,
+    );
+    let err_act = parse_handfixture_str(&act_unknown, "act_unknown.toml")
+        .expect_err("[activates] unknown key must return Err without Fields::drop panic");
+    assert!(
+        err_act.message.contains("bogus_act_key"),
+        "expected bogus_act_key in error, got: {err_act}"
+    );
+
+    // 3. Unknown key appended inside `[negative_control]` (reproduces VioletFox rework case).
+    let nc_unknown = format!("{sample}\nunregistered_key = \"planted\"\n");
+    let err_nc = parse_handfixture_str(&nc_unknown, "nc_unknown.toml")
+        .expect_err("[negative_control] unknown key must return Err without Fields::drop panic");
+    assert!(
+        err_nc.message.contains("unregistered_key"),
+        "expected unregistered_key in error, got: {err_nc}"
+    );
+
+    // 4. Value-level rejections inside top, `[activates]`, `[expected]`, and `[negative_control]`
+    // must all disarm their `Fields` guards via `Fields::fail` instead of panicking in debug Drop.
+    let cases = [
+        (
+            "bad_origin.toml",
+            sample.replace("origin = \"analytic\"", "origin = \"oracle\""),
+            "origin",
+        ),
+        (
+            "empty_gates.toml",
+            sample.replace("gates = [\"GATE-REFLEX-03\"]", "gates = []"),
+            "activates.gates",
+        ),
+        (
+            "bad_exactness.toml",
+            sample.replace("exactness = \"exact-rational\"", "exactness = \"approx\""),
+            "expected.exactness",
+        ),
+        (
+            "empty_mutant.toml",
+            sample.replace(
+                "mutant = \"N22a-02:score_with_similarity_fit\"",
+                "mutant = \"\"",
+            ),
+            "negative_control.mutant",
+        ),
+    ];
+    for (fname, bad_doc, needle) in cases {
+        let err = parse_handfixture_str(&bad_doc, fname)
+            .expect_err("malformed fixture must return Err without Fields::drop panic");
+        assert!(
+            err.message.contains(needle),
+            "{fname}: expected `{needle}` in error, got: {err}"
+        );
+    }
 }

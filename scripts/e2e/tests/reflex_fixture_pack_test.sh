@@ -128,7 +128,7 @@ if [[ "${args}" == *"--test reflex_fixture_pack"* ]]; then
     printf 'test result: ok. 1 passed; 0 failed\n'
     exit 0
   fi
-  printf 'test result: ok. 8 passed; 0 failed; 0 ignored\n'
+  printf 'test result: ok. 10 passed; 0 failed; 0 ignored\n'
   exit 0
 fi
 printf 'unexpected cargo call: %s\n' "${args}" >&2

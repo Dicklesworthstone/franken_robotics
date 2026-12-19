@@ -371,7 +371,8 @@ pub struct Cost {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report {
     pub tying: Tying,
-    pub symmetry_residual: f64,
+    /// Absent if there were no admissible nonidentity probes.
+    pub symmetry_residual: Option<f64>,
     pub elements_used: Vec<usize>,
     pub elements_dropped: Vec<Dropped>,
     pub update_cost_multiplier: f64,
@@ -411,7 +412,11 @@ impl ActorCritic {
     /// Mean relative residual on held-out observations and every
     /// nonidentity member of the admitted group, also for the baseline.
     /// The minimum reference norm is 1e-12 in latent action units.
-    pub fn residual(&self, admission: &Admission, observations: &[Vec<f64>]) -> Result<f64, Error> {
+    pub fn residual(
+        &self,
+        admission: &Admission,
+        observations: &[Vec<f64>],
+    ) -> Result<Option<f64>, Error> {
         self.validate(admission, 1)?;
         residual(self, admission, observations.iter().map(Vec::as_slice)).map(|(r, _)| r)
     }
@@ -421,7 +426,10 @@ fn residual<'a>(
     model: &ActorCritic,
     admission: &Admission,
     observations: impl Iterator<Item = &'a [f64]>,
-) -> Result<(f64, u64), Error> {
+) -> Result<(Option<f64>, u64), Error> {
+    if admission.elements().len() == 1 {
+        return Ok((None, 0));
+    }
     let (mut sum, mut count, mut forwards) = (0., 0_u64, 0_u64);
     for observation in observations {
         let y = model.actor.forward(observation)?;
@@ -443,7 +451,7 @@ fn residual<'a>(
     if forwards == 0 {
         return Err(Error::Invalid("empty diagnostic set"));
     }
-    Ok((sum / count.max(1) as f64, forwards))
+    Ok((Some(sum / count as f64), forwards))
 }
 
 /// Reverse the exact MlpPolicy inference, including output scaling and
@@ -940,6 +948,45 @@ mod tests {
     }
 
     #[test]
+    fn weightless_outlier_cannot_hide_a_broken_reflection() {
+        let policy = model(false);
+        let aug = permit(Tying::Augmentation);
+        let mut sample = originals(&policy, &aug)[0].clone();
+        sample.transition.done = true;
+        sample.transition.obs = vec![1., 1.];
+        let mut samples = vec![sample.clone(); 64];
+        assert!(matches!(aug.confirmed(&samples), Err(Error::Trivial(_))));
+        sample.transition.obs = vec![1e20, 1e20];
+        sample.weight = 1e-80;
+        samples.push(sample);
+        for _ in 0..2 {
+            assert!(matches!(aug.confirmed(&samples), Err(Error::Trivial(_))));
+            samples.reverse();
+        }
+    }
+
+    #[test]
+    fn repeated_ticks_are_not_independent_world_draws() {
+        let policy = model(false);
+        let aug = permit(Tying::Augmentation);
+        let mut samples = Vec::new();
+        let source = &originals(&policy, &aug)[0];
+        for side in [-1., -1., -1., 1.] {
+            for i in 0..100 {
+                let mut sample = source.clone();
+                sample.transition.obs = vec![side, side];
+                sample.transition.done = i == 99;
+                samples.push(sample);
+            }
+        }
+        assert_eq!(aug.confirmed(&samples).unwrap().elements(), [0, 1]);
+        for sample in &mut samples {
+            sample.transition.done = true;
+        }
+        assert!(matches!(aug.confirmed(&samples), Err(Error::Trivial(_))));
+    }
+
+    #[test]
     fn original_statistics_can_revoke_an_element_and_preserve_a_warning() {
         let p = model(false);
         let baseline = permit(Tying::None);
@@ -950,6 +997,7 @@ mod tests {
         }
         let result = baseline.confirmed(&samples).unwrap();
         assert_eq!(result.elements(), [0]);
+        assert_eq!(p.residual(&result, &[vec![1., 1.]]).unwrap(), None);
         assert!(matches!(
             result.dropped()[0].reason,
             DropReason::Statistics { moment: 1, .. }

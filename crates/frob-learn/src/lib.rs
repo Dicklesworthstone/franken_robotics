@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod ckpt;
 pub mod gae;
 pub mod policy;
 pub mod rollout;

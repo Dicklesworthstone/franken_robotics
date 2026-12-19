@@ -185,6 +185,9 @@ pub struct Work {
 
 #[derive(Clone, Debug)]
 pub struct Checkpoint {
+    // Bound before held-out evaluation. Editing any public training input,
+    // membership or model afterwards invalidates export.
+    commitment: Blake3,
     pub episodes: u32,
     pub model: ActorCritic,
     pub model_id: Blake3,
@@ -205,6 +208,72 @@ pub struct Run {
     pub train_episodes: Vec<Episode>,
     pub updates: Vec<Report>,
     pub elapsed: Duration,
+}
+
+// Validation cadence and held-out volume cannot influence this identity.
+fn setup_id(seed: u64, tying: Tying, plan: &Plan, initial_model: Blake3) -> Blake3 {
+    let mut out = CanonicalEncoder::new();
+    out.tag(b"frob.cpu-velocity/training/1");
+    out.u64(seed);
+    out.str(tying.as_str());
+    out.blake3(initial_model);
+    out.bool(plan.slopes == Slopes::Paired);
+    out.u32(plan.episodes_per_update);
+    out.usize(plan.hidden);
+    out.u32(HORIZON);
+    out.u32(SUBSTEPS);
+    out.u64(PERIOD.to_bits());
+    let config = plan.optimizer;
+    out.u32(config.epochs);
+    vector(
+        &mut out,
+        &[
+            plan.sigma,
+            config.learning_rate,
+            config.clip,
+            config.value_coefficient,
+            config.symmetry_coefficient,
+            config.max_gradient_norm,
+        ],
+    );
+    out.finish_digest()
+}
+
+fn commitment(setup: Blake3, count: u32, model: Blake3, trajectory: Blake3) -> Blake3 {
+    let mut out = CanonicalEncoder::new();
+    out.tag(b"frob.cpu-velocity/checkpoint/1");
+    out.blake3(setup);
+    out.u32(count);
+    out.blake3(model);
+    out.blake3(trajectory);
+    out.finish_digest()
+}
+
+impl Run {
+    pub(crate) fn verified_setup(&self, checkpoint: &Checkpoint) -> Result<Blake3, Error> {
+        let setup = setup_id(self.seed, self.tying, &self.plan, self.initial_model_id);
+        if checkpoint.commitment
+            != commitment(
+                setup,
+                checkpoint.episodes,
+                checkpoint.model_id,
+                checkpoint.trajectory_id,
+            )
+        {
+            return Err(Error::Invalid(
+                "training setup or checkpoint changed after collection",
+            ));
+        }
+        Ok(setup)
+    }
+}
+
+pub(crate) fn append_episode(chain: Blake3, e: &Episode) -> Blake3 {
+    let mut out = CanonicalEncoder::new();
+    out.blake3(chain);
+    out.blake3(e.world);
+    out.blake3(e.trajectory);
+    out.finish_digest()
 }
 
 fn vector(out: &mut CanonicalEncoder, v: &[f64]) {
@@ -523,8 +592,11 @@ pub fn evaluate(
         episodes.push(episode);
     }
     let symmetry_residual = if let Control::Learned(model) = control {
-        forwards += u64::from(count) * permit.elements().len() as u64;
-        Some(model.residual(&permit, &starts)?)
+        let measured = model.residual(&permit, &starts)?;
+        if measured.is_some() {
+            forwards += u64::from(count) * permit.elements().len() as u64;
+        }
+        measured
     } else {
         None
     };
@@ -571,6 +643,7 @@ pub fn run(seed: u64, tying: Tying, plan: &Plan) -> Result<Run, Error> {
     plan.validate()?;
     let mut trainer = Trainer::new(network(seed, plan.hidden, false)?);
     let initial_model_id = model_id(trainer.model());
+    let setup = setup_id(seed, tying, plan, initial_model_id);
     let mut trajectory_id = hash_blob(b"frob.cpu-velocity/prefix/1");
     let mut work = Work {
         setup: started.elapsed(),
@@ -598,13 +671,15 @@ pub fn run(seed: u64, tying: Tying, plan: &Plan) -> Result<Run, Error> {
                     random: Stream::new(seed, Split::Train, index, b"latent innovations"),
                     store: &mut samples,
                 };
-                let episode = play(scene(seed, Split::Train, index, plan.slopes), index, &permit, policy)?;
+                let episode = play(
+                    scene(seed, Split::Train, index, plan.slopes),
+                    index,
+                    &permit,
+                    policy,
+                )?;
                 work.physical.add(episode.stats);
                 work.failed_training_episodes += u32::from(!episode.verdict.is_pass());
-                let mut prefix = CanonicalEncoder::new();
-                prefix.blake3(trajectory_id);
-                prefix.blake3(episode.trajectory);
-                trajectory_id = prefix.finish_digest();
+                trajectory_id = append_episode(trajectory_id, &episode);
                 train_episodes.push(episode);
             }
             work.collection += start.elapsed();
@@ -627,6 +702,7 @@ pub fn run(seed: u64, tying: Tying, plan: &Plan) -> Result<Run, Error> {
         let start = Instant::now();
         let model = trainer.model().clone();
         let digest = model_id(&model);
+        let committed = commitment(setup, episodes, digest, trajectory_id);
         let latest = updates
             .last()
             .ok_or(Error::Invalid("missing optimizer update"))?
@@ -638,6 +714,7 @@ pub fn run(seed: u64, tying: Tying, plan: &Plan) -> Result<Run, Error> {
         work.validation_forwards += validation.forwards;
         work.elapsed = started.elapsed();
         frozen.push((
+            committed,
             episodes,
             model,
             digest,
@@ -648,9 +725,10 @@ pub fn run(seed: u64, tying: Tying, plan: &Plan) -> Result<Run, Error> {
         ));
     }
     let mut checkpoints = Vec::with_capacity(frozen.len());
-    for (episodes, model, model_id, trajectory_id, work, latest, validation) in frozen {
+    for (committed, episodes, model, model_id, trajectory_id, work, latest, validation) in frozen {
         let test = evaluate(seed, Split::Test, Control::Learned(&model), plan)?;
         checkpoints.push(Checkpoint {
+            commitment: committed,
             episodes,
             model,
             model_id,
@@ -808,7 +886,10 @@ mod tests {
             let latent = [1.57, 0.16, 0.8, -0.14, 0.43, 0.25, 0.28, -0.20];
             let mut image = permit.latent(1, &latent).unwrap();
             if let Some(sign) = mutant {
-                for (dst, src) in image.chunks_exact_mut(2).zip([1, 0, 3, 2]) {
+                let (feet, rest) = image.as_chunks_mut::<2>();
+                assert!(rest.is_empty());
+                assert_eq!(feet.len(), 4);
+                for (dst, src) in feet.iter_mut().zip([1, 0, 3, 2]) {
                     dst[0] = sign * latent[2 * src];
                     dst[1] = sign * latent[2 * src + 1];
                 }
@@ -881,8 +962,12 @@ mod tests {
         targets(&mut original).unwrap();
         let batch = Batch::freeze(&model, &permit, &original).unwrap();
         assert_eq!(batch.images().len(), 4 * HORIZON as usize);
-        for pair in batch.images().chunks_exact(2) {
-            let (a, b) = (&pair[0].sample, &pair[1].sample);
+        let (pairs, rest) = batch.images().as_chunks::<2>();
+        assert!(rest.is_empty());
+        for [original, image] in pairs {
+            assert_eq!((original.element, image.element), (0, 1));
+            assert_eq!(original.original, image.original);
+            let (a, b) = (&original.sample, &image.sample);
             assert_eq!(a.transition.reward, b.transition.reward);
             assert_eq!(a.transition.done, b.transition.done);
             assert_eq!(a.transition.task_verdict, b.transition.task_verdict);

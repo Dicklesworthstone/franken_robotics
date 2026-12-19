@@ -35,7 +35,7 @@ impl World {
         let mut patch = self
             .patch
             .iter()
-            .map(|&p| frame.placement(p))
+            .map(|p| frame.placement(p))
             .collect::<Option<Vec<_>>>()?;
         patch.sort_unstable();
         if patch.windows(2).any(|p| p[0].at == p[1].at) {
@@ -258,6 +258,36 @@ impl Admission {
     }
 }
 
+#[derive(Default)]
+struct Differences {
+    mean: f64,
+    m2: f64,
+    mass: f64,
+    mass2: f64,
+}
+
+impl Differences {
+    fn push(&mut self, delta: f64, weight: f64) {
+        if weight == 0. {
+            return;
+        }
+        self.mass += weight;
+        self.mass2 += weight * weight;
+        let d = delta - self.mean;
+        self.mean += d * (weight / self.mass);
+        self.m2 += weight * d * (delta - self.mean);
+    }
+
+    fn standard_error(&self) -> f64 {
+        let effective = self.mass * self.mass / self.mass2;
+        if effective > 1. {
+            ((self.m2 / self.mass).max(0.) / (effective - 1.)).sqrt()
+        } else {
+            0.
+        }
+    }
+}
+
 fn statistics(action: &SignedPermOp, originals: &[Sample]) -> Option<DropReason> {
     let largest = originals.iter().map(|s| s.weight).fold(0.0_f64, f64::max);
     for (i, &j) in action.perm.iter().enumerate() {
@@ -277,34 +307,40 @@ fn statistics(action: &SignedPermOp, originals: &[Sample]) -> Option<DropReason>
             continue;
         }
         for moment in [1, 2] {
-            let (mut mean, mut m2, mut mass, mut mass2) = (0., 0., 0., 0.);
-            for s in originals {
-                let weight = s.weight / largest;
-                if weight == 0. {
-                    continue;
+            let mut rows = Differences::default();
+            let mut episodes = Differences::default();
+            let (mut difference, mut magnitude) = (0., 0.);
+            for episode in originals.split_inclusive(|s| s.transition.done) {
+                let mut within = Differences::default();
+                for s in episode {
+                    let o = &s.transition.obs;
+                    let (a, b) = (o[i] / scale, o[j] / scale);
+                    let (left, right) = if moment == 1 {
+                        (sign * a, b)
+                    } else {
+                        (a * a, b * b)
+                    };
+                    let weight = s.weight / largest;
+                    if weight == 0. || (o[i] != 0. && left == 0.) || (o[j] != 0. && right == 0.) {
+                        return Some(DropReason::Statistics { channel: j, moment });
+                    }
+                    let delta = left - right;
+                    difference += weight * delta;
+                    magnitude += weight * (left.abs() + right.abs());
+                    within.push(delta, weight);
+                    rows.push(delta, weight);
                 }
-                let o = &s.transition.obs;
-                let (a, b) = (o[i] / scale, o[j] / scale);
-                let delta = if moment == 1 {
-                    sign * a - b
-                } else {
-                    a * a - b * b
-                };
-                mass += weight;
-                mass2 += weight * weight;
-                let d = delta - mean;
-                mean += d * (weight / mass);
-                m2 += weight * d * (delta - mean);
+                episodes.push(within.mean, within.mass);
             }
-            // Five estimated standard errors. With one effective draw,
-            // only numerically invariant differences can be confirmed.
-            let effective = mass * mass / mass2;
-            let sampling = if effective > 1. {
-                ((m2 / mass).max(0.) / (effective - 1.)).sqrt()
-            } else {
-                0.
-            };
-            if mean.abs() > 5. * sampling + 64. * f64::EPSILON {
+            // A slope measured every tick is still one slope draw.
+            // Guard against pseudoreplication in complete rollouts.
+            // Retain the row error floor for short or truncated batches.
+            let sampling = rows.standard_error().max(episodes.standard_error());
+            // A single nearly weightless outlier may determine the common
+            // scale, so rounding slack must follow weighted magnitudes.
+            if magnitude == 0.
+                || difference.abs() > 5. * sampling * rows.mass + 64. * f64::EPSILON * magnitude
+            {
                 return Some(DropReason::Statistics { channel: j, moment });
             }
         }

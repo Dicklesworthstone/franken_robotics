@@ -89,6 +89,74 @@ pub struct Dropped {
     pub reason: DropReason,
 }
 
+impl DropReason {
+    /// Stable reason names in the training status block.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::WorldLaw => "world-law",
+            Self::ActionLaw => "action-law",
+            Self::Statistics { .. } => "statistics",
+            Self::Closure => "closure",
+            Self::Observation(why) => match why {
+                Breaker::UnknownContext => "unknown-context",
+                Breaker::Model => "model",
+                Breaker::SensorOrder => "sensor-order",
+                Breaker::ActuatorOrder => "actuator-order",
+                Breaker::Calibration => "calibration",
+                Breaker::Soles => "soles",
+                Breaker::Payload => "payload",
+                Breaker::Task => "task",
+                Breaker::Terrain => "terrain",
+                Breaker::Contacts => "contacts",
+                Breaker::Gravity => "gravity",
+                Breaker::Geometry => "geometry",
+                Breaker::JointAxis => "joint-axis",
+                Breaker::Transmission => "transmission",
+                Breaker::JointLimits => "joint-limits",
+                Breaker::Stale => "stale",
+            },
+        }
+    }
+}
+
+impl Report {
+    /// Append the N23a-32 extension to a status or receipt object. The
+    /// caller owns the outer job identity, counters and evidence.
+    pub fn write_augmentation(
+        &self,
+        status: &mut frob_core::canon::Object<'_>,
+    ) -> Result<(), frob_core::canon::CanonError> {
+        status.object("augmentation", |out| {
+            out.array("elements_dropped", |entries| {
+                for d in &self.elements_dropped {
+                    entries.push_object(|entry| {
+                        if let DropReason::Statistics { channel, moment } = d.reason {
+                            entry.int53("channel", channel as i64)?;
+                            entry.int53("moment", i64::from(moment))?;
+                        }
+                        entry.int53("element", d.element as i64)?;
+                        entry.str("reason", d.reason.name())
+                    })?;
+                }
+                Ok(())
+            })?;
+            out.array("elements_used", |entries| {
+                for &g in &self.elements_used {
+                    entries.push_int53(g as i64)?;
+                }
+                Ok(())
+            })?;
+            if let Some(r) = self.symmetry_residual {
+                out.f64_shortest("symmetry_residual", r)?;
+            } else {
+                out.null("symmetry_residual")?;
+            }
+            out.f64_shortest("update_cost_multiplier", self.update_cost_multiplier)
+        })
+    }
+}
+
 /// The unnumbered N23-REF row. Diagnostics survive a statistical refusal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trivial {

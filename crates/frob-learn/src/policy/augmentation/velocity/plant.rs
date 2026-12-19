@@ -27,6 +27,8 @@ const SCALE: f64 = 0.48;
 const LIMIT: f64 = 0.64 / SCALE;
 const SOLVE_TOL: f64 = 1e-11;
 const GRAVITY: i64 = 9_810_000;
+const FRONT_UM: i64 = 326_000;
+const MAX_RANGE: f64 = 6.;
 
 pub(super) fn axes(sigma: f64) -> [Axis; 8] {
     [Axis {
@@ -95,7 +97,7 @@ pub(super) fn observed(lidar: bool) -> Result<ObsGroup, Error> {
     if lidar {
         calibration.push(Placement {
             facing: Some(Direction { axis: 0, sign: 1 }),
-            ..sensor(326_000, 0, b"entry range")
+            ..sensor(FRONT_UM, 0, b"front range")
         });
         sensors.push(Reading(4));
     }
@@ -125,6 +127,15 @@ fn in_stance(i: usize, phase: bool) -> bool {
 }
 
 impl Scene {
+    fn friction(self, world_y: f64) -> f64 {
+        let [left, right] = self.traction;
+        if world_y.abs() < 1e-12 {
+            0.0005 * f64::from(left + right)
+        } else {
+            0.001 * f64::from(if world_y > 0. { left } else { right })
+        }
+    }
+
     fn command(self) -> Twist {
         let forward = 240_000 + 180_000 * (self.range_mm - 2400) / 2100;
         Twist {
@@ -134,7 +145,7 @@ impl Scene {
     }
 
     pub fn atom(self) -> World {
-        let mut patch = Vec::new();
+        let mut patch = vec![sensor(FRONT_UM + 1000 * self.range_mm, 0, b"front plane")];
         for (i, mu) in self.traction.iter().enumerate() {
             patch.push(sensor(
                 0,
@@ -203,6 +214,8 @@ impl State {
         let [x, y, rate] = scene.goal();
         let v = body_frame(self.yaw, self.velocity);
         let tilt = body_frame(self.yaw, [0., scene.transverse as f64 / 100_000.]);
+        let heading = self.yaw.cos();
+        let traction = |y| (scene.friction(self.position[1] + heading * y) - 0.92) / 0.4;
         let mut obs = vec![
             x / 0.4,
             y / 0.10,
@@ -212,15 +225,24 @@ impl State {
             self.omega / 0.35,
             tilt[0],
             tilt[1],
-            (f64::from(scene.traction[0]) - 920.) / 400.,
-            (f64::from(scene.traction[1]) - 920.) / 400.,
+            traction(B),
+            traction(-B),
         ];
-        let phase = scene.phase ^ (self.tick % 2 != 0);
+        let phase = scene.phase ^ !self.tick.is_multiple_of(2);
         for i in 0..4 {
             obs.push(if in_stance(i, phase) { 1. } else { 0. });
         }
         if scene.lidar {
-            obs.push((scene.range_mm as f64 - 3450.) / 1050.);
+            // Intersect the mounted, forward-pointing beam with the
+            // fixed plane in the world. range_mm is the initial depth.
+            let mount = FRONT_UM as f64 * 1e-6;
+            let wall = scene.range_mm as f64 * 0.001 + mount;
+            let depth = if heading > 0. {
+                ((wall - self.position[0]) / heading - mount).clamp(0., MAX_RANGE)
+            } else {
+                MAX_RANGE
+            };
+            obs.push((depth - 3.45) / 1.05);
         }
         obs
     }
@@ -247,7 +269,7 @@ impl State {
         let mut stats = Stats::default();
         let position = self.position;
         let yaw = self.yaw;
-        let phase = scene.phase ^ (self.tick % 2 != 0);
+        let phase = scene.phase ^ !self.tick.is_multiple_of(2);
         let mut next = self.clone();
         for _ in 0..SUBSTEPS {
             next.substep(scene, limited, phase, iterations, &mut stats)?;
@@ -296,12 +318,7 @@ impl State {
                 continue;
             }
             let world_y = self.position[1] + s * x + c * y;
-            let [left, right] = scene.traction;
-            let mu = if world_y.abs() < 1e-12 {
-                0.0005 * f64::from(left + right)
-            } else {
-                0.001 * f64::from(if world_y > 0. { left } else { right })
-            };
+            let mu = scene.friction(world_y);
             let v_free = [
                 -DT * (GRAVITY as f64) * 1e-6,
                 vx - self.omega * y - limited[2 * i] * SCALE,
@@ -380,4 +397,33 @@ pub(super) fn errors(rates: [f64; 3], goal: [f64; 3]) -> [f64; 3] {
         (rates[1] - goal[1]) / 0.10,
         (rates[2] - goal[2]) / 0.30,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mounted_range_and_traction_follow_the_moving_body() {
+        let scene = Scene {
+            range_mm: 3000,
+            lateral: 0,
+            rate: 0,
+            transverse: 0,
+            traction: [90, 960],
+            phase: true,
+            lidar: true,
+        };
+        let mut state = State::default();
+        let before = state.observe(scene);
+        assert_ne!(before[8], before[9]);
+        state.position = [0.25, B + 0.01];
+        let moved = state.observe(scene);
+        assert_eq!(moved[8], before[8]);
+        assert_eq!(moved[9], before[8]);
+        assert!(((before[14] - moved[14]) * 1.05 - 0.25).abs() < 1e-12);
+        state.yaw = std::f64::consts::PI;
+        let turned = state.observe(scene);
+        assert_eq!(turned[14], (MAX_RANGE - 3.45) / 1.05);
+    }
 }

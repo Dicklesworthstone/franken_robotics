@@ -799,6 +799,46 @@ USAGE
   fi
 }
 
+# Workspace crates under surface/* (such as surface/frob-mcp) must be included in both
+# Step 2 (cargo fmt) and Step 3 (cargo clippy + cargo test) when modified.
+test_precommit_covers_surface_crates() {
+  _repo="${TMP_ROOT}/pc_surface"
+  make_scratch_precommit_repo "$_repo" 0
+  mkdir -p "${_repo}/surface/frob-mcp/src"
+  cat > "${_repo}/surface/frob-mcp/Cargo.toml" <<'EOF'
+[package]
+name = "frob-mcp"
+version = "0.0.1"
+edition = "2024"
+EOF
+  printf 'pub fn mcp_ok() -> i32 { 1 }\n' > "${_repo}/surface/frob-mcp/src/lib.rs"
+  git -C "$_repo" add surface/frob-mcp/Cargo.toml surface/frob-mcp/src/lib.rs
+  git -C "$_repo" commit -q -m "add surface crate"
+  printf 'pub fn mcp_ok() -> i32 { 2 }\n' > "${_repo}/surface/frob-mcp/src/lib.rs"
+
+  _trace="${TMP_ROOT}/pc_surface.trace"
+  _xtrace="${TMP_ROOT}/pc_surface.xtask"
+  _out="${TMP_ROOT}/pc_surface.out"
+  : > "$_trace"
+  : > "$_xtrace"
+
+  _rc=0
+  PATH="${_repo}/bin:${PATH}" \
+  PRECOMMIT_TRACE="$_trace" \
+  PRECOMMIT_XTASK_TRACE="$_xtrace" \
+  FROB_ENVELOPE_LOG_FILE="${TMP_ROOT}/pc_surface.env.ndjson" \
+    sh "${PRECOMMIT_SH}" --root "$_repo" --target-dir "${TMP_ROOT}/pc_surface_target" >"$_out" 2>&1 || _rc=$?
+
+  if [ "$_rc" -eq 0 ] &&
+     grep -Fq -- "cargo fmt -p frob-mcp" "$_trace" &&
+     grep -Fq -- "cargo clippy -p frob-mcp --all-targets -- -D warnings" "$_trace" &&
+     grep -Fq -- "cargo test -p frob-mcp" "$_trace"; then
+    pass "precommit_covers_surface_crates"
+  else
+    fail "precommit_covers_surface_crates" "rc=${_rc} trace=$(cat "$_trace")"
+  fi
+}
+
 # Run all unit tests
 test_argv_boundaries
 test_timeout_kills
@@ -824,6 +864,7 @@ test_precommit_parses_real_xtask_usage
 test_precommit_refuses_unparseable_xtask_usage
 test_precommit_passes_when_xtask_lists_none
 test_precommit_none_elsewhere_does_not_pass
+test_precommit_covers_surface_crates
 test_device_lane_outside_launcher_is_flagged
 
 printf '\nenvelope_test.sh: passed=%d failed=%d\n' "$PASS" "$FAIL"

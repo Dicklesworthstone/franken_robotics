@@ -160,7 +160,7 @@ STEP2="step 2 (cargo-fmt)"
 if [ -f "${ROOT}/Cargo.toml" ]; then
   FMT_PKGS_FILE="${SCRATCH_DIR}/fmt_pkgs.txt"
   : > "$FMT_PKGS_FILE"
-  for _mf in "${ROOT}/Cargo.toml" "${ROOT}"/crates/*/Cargo.toml; do
+  for _mf in "${ROOT}/Cargo.toml" "${ROOT}"/crates/*/Cargo.toml "${ROOT}"/surface/*/Cargo.toml; do
     [ -f "$_mf" ] || continue
     _pkg_name="$(awk -F'"' '
       /^\[package\]/ { in_pkg=1; next }
@@ -218,6 +218,20 @@ if [ -f "${ROOT}/Cargo.toml" ] && [ -s "$CHANGED_FILE" ]; then
             /^\[/ { in_pkg=0 }
             in_pkg && /^[[:space:]]*name[[:space:]]*=/ { print $2; exit }
           ' "${ROOT}/crates/${_tc_dir}/Cargo.toml")"
+          if [ -n "$_tc_pkg" ]; then
+            printf '%s\n' "$_tc_pkg" >> "$TOUCHED_CRATES_FILE"
+          fi
+        fi
+        ;;
+      surface/*/*)
+        _tc_dir="${_tc_path#surface/}"
+        _tc_dir="${_tc_dir%%/*}"
+        if [ -f "${ROOT}/surface/${_tc_dir}/Cargo.toml" ]; then
+          _tc_pkg="$(awk -F'"' '
+            /^\[package\]/ { in_pkg=1; next }
+            /^\[/ { in_pkg=0 }
+            in_pkg && /^[[:space:]]*name[[:space:]]*=/ { print $2; exit }
+          ' "${ROOT}/surface/${_tc_dir}/Cargo.toml")"
           if [ -n "$_tc_pkg" ]; then
             printf '%s\n' "$_tc_pkg" >> "$TOUCHED_CRATES_FILE"
           fi

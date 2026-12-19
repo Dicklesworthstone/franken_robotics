@@ -461,9 +461,17 @@ pub fn canonical_fallback_exit_rows() -> Vec<FallbackExitRow> {
 
 /// Verify that `register.fallback_exits` contains the exact twenty rows matching the
 /// first three columns (`milestone`, `failure`, `exit_with`), `kill_gates`, and `lost`
-/// of `N40-32` §1.
+/// of `N40-32` §1, and that every referenced `KILL-*` / `GATE-*` / `INT-*` gate exists
+/// in `register.gates`.
 pub fn validate_fallback_exit_table(register: &Register) -> Result<(), Vec<String>> {
     let expected = canonical_fallback_exit_rows();
+    let live_kill_ids: BTreeSet<&str> = register
+        .gates
+        .iter()
+        .filter(|g| matches!(g.kind, Some(Kind::Kill)))
+        .map(|g| g.id.as_str())
+        .collect();
+    let live_gate_ids: BTreeSet<&str> = register.gates.iter().map(|g| g.id.as_str()).collect();
     let mut errs = Vec::new();
     if register.fallback_exits.len() != expected.len() {
         errs.push(format!(
@@ -509,6 +517,19 @@ pub fn validate_fallback_exit_table(register: &Register) -> Result<(), Vec<Strin
                 "row[{idx}] lost mismatch: expected `{}`, found `{}`",
                 exp.lost, actual.lost
             ));
+        }
+        for gate_ref in &actual.kill_gates {
+            if gate_ref.starts_with("KILL-") {
+                if !live_kill_ids.contains(gate_ref.as_str()) {
+                    errs.push(format!(
+                        "row[{idx}] references missing kill gate `{gate_ref}`"
+                    ));
+                }
+            } else if (gate_ref.starts_with("GATE-") || gate_ref.starts_with("INT-"))
+                && !live_gate_ids.contains(gate_ref.as_str())
+            {
+                errs.push(format!("row[{idx}] references missing gate `{gate_ref}`"));
+            }
         }
     }
     if errs.is_empty() { Ok(()) } else { Err(errs) }

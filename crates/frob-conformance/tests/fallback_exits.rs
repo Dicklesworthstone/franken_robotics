@@ -201,6 +201,24 @@ fn twenty_rows_load_and_round_trip() {
         .expect("register::print::parse_gates_toml must accept [[fallback_exit]]");
 }
 
+#[test]
+fn dropping_referenced_kill_gate_fails_table_validation() {
+    let mut live = load_live();
+    let before = live.register.gates.len();
+    live.register.gates.retain(|g| g.id != "KILL-FSIM");
+    assert_eq!(
+        live.register.gates.len(),
+        before - 1,
+        "KILL-FSIM must exist in live register"
+    );
+    let errs = validate_fallback_exit_table(&live.register)
+        .expect_err("dropping referenced KILL-FSIM must fail validate_fallback_exit_table");
+    assert!(
+        errs.iter().any(|e| e.contains("KILL-FSIM")),
+        "expected missing KILL-FSIM diagnostic, got {errs:?}"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Twenty required per-row rehearsal tests (N40-32 Test plan)
 // ---------------------------------------------------------------------------

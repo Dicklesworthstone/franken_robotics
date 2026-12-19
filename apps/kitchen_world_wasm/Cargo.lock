@@ -464,6 +464,7 @@ version = "0.0.1"
 dependencies = [
  "fs-blake3",
  "fs-qty",
+ "fs-rand",
 ]
 
 [[package]]
@@ -479,6 +480,7 @@ version = "0.1.0"
 dependencies = [
  "asupersync",
  "frob-algebra",
+ "frob-core",
  "frob-kir",
  "fs-alloc",
  "fs-contact",
@@ -558,6 +560,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fs-detaudit"
+version = "0.0.1"
+
+[[package]]
 name = "fs-evidence"
 version = "0.0.1"
 dependencies = [
@@ -573,6 +579,7 @@ dependencies = [
  "asupersync",
  "fs-alloc",
  "fs-blake3",
+ "fs-detaudit",
  "fs-obs",
  "fs-substrate",
 ]
@@ -685,15 +692,20 @@ version = "0.0.1"
 name = "fs-mbd"
 version = "0.0.1"
 dependencies = [
+ "fs-blake3",
  "fs-contact",
+ "fs-evidence",
  "fs-exec",
  "fs-ga",
+ "fs-geom",
  "fs-la",
  "fs-math",
  "fs-modal",
  "fs-phs",
  "fs-ports",
  "fs-query",
+ "fs-rand",
+ "fs-rep-frep",
  "fs-simd",
  "fs-solver",
  "fs-sparse",
@@ -790,6 +802,7 @@ dependencies = [
  "fs-mms",
  "fs-propcheck",
  "fs-qty",
+ "fs-tropical",
 ]
 
 [[package]]
@@ -848,7 +861,10 @@ dependencies = [
  "fs-evidence",
  "fs-exec",
  "fs-geom",
+ "fs-ivl",
+ "fs-math",
  "fs-obs",
+ "fs-rand",
  "fs-rep-sdf",
 ]
 
@@ -963,6 +979,7 @@ dependencies = [
  "fs-la",
  "fs-math",
  "fs-phs",
+ "fs-qty",
  "fs-solver",
 ]
 
@@ -977,6 +994,10 @@ dependencies = [
  "fs-qty",
  "fs-rand",
 ]
+
+[[package]]
+name = "fs-tropical"
+version = "0.0.1"
 
 [[package]]
 name = "futures-core"

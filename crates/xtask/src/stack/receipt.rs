@@ -2271,7 +2271,7 @@ admission_gate = \"INT-SIB-01\"\nfallback = \"synthetic fallback\"\n"
         assert_eq!(whitespace_outside_strings(r#"{"a": 1}"#), Some(5));
         assert_eq!(whitespace_outside_strings(r#"{"a":"x\" y: z"}"#), None);
         assert_eq!(
-            whitespace_outside_strings(&text),
+            whitespace_outside_strings(text),
             None,
             "canonical JSON must have no whitespace outside strings: {text}"
         );

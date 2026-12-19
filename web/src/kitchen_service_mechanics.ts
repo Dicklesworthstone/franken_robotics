@@ -62,6 +62,7 @@ const { values } = parseArgs({
     // Report per-joint effort, peak, time above rating and energy. Optionally stream the raw actuator traces too.
     "torque-readback": { type: "boolean", default: false },
     "duty-log-dir": { type: "string" },
+    drivetrains: { type: "boolean", default: false },
     // Wet and greasy floor in world physics: `shift`, or zones at given frictions, `sink=0.14,dish=0.14`
     // (`kitchen/floor_zones.ts`). The report then carries each robot's slip.
     "floor-zones": { type: "string" },
@@ -102,6 +103,8 @@ const armDogBody: ArmDogBody = values["arm-dog"];
 assert(armDogBody === "authored" || values.physics === "world", "--arm-dog spot requires --physics world");
 assert(values["world-module"] === undefined || values.physics === "world", "--world-module requires --physics world");
 assert(values["duty-log-dir"] !== "", "--duty-log-dir needs a directory");
+assert(!values.drivetrains || (values.physics === "world" && armDogBody === "authored"),
+  "--drivetrains requires --physics world and the authored quad-arm model");
 assert(values["cook-policy"] === "yield" || values["cook-policy"] === "keep-path", "--cook-policy is yield or keep-path");
 assert(!values.severity || values.physics === "world", "--severity needs world physics: the effective masses are the world's");
 const readTorques = values["torque-readback"] || values["duty-log-dir"] !== undefined;
@@ -215,7 +218,8 @@ if (values.physics === "world") {
     addStance(floor.slip[id] ??= noSlip(), stance);
     if (values["stance-log"]) appendFileSync(values["stance-log"], JSON.stringify({ tick: ticksRun, id, archetype, ...stance }) + "\n");
   });
-  worldFleet = new WorldFleet(bindings as KitchenWorldBindings, models, fixtures, { floorZones }, onTorque, onStance);
+  worldFleet = new WorldFleet(bindings as KitchenWorldBindings, models, fixtures,
+    { floorZones, drivetrains: values.drivetrains }, onTorque, onStance);
   controller.useWorldPhysics(readDelay ? new DelayedWorldPhysics(worldFleet, readDelay) : worldFleet);
   controller.armPosture = (id) => cadFleet.workArmAngles(id);
 }
@@ -518,8 +522,15 @@ function endFloor() {
   worldFleet?.endStances();
   return floor;
 }
+function driveRecord() {
+  return values.drivetrains ? { drivetrains: {
+    mapping: "assumed generic classes, paired G1 ankles", includesPlacement: true,
+    wallS: (performance.now() - shiftStart) / 1000, robots: worldFleet!.motorDuty(),
+  } } : {};
+}
 function shiftRecord() {
   return { physics: values.physics, readDelayTicks: readDelay, ticks: ticksRun, digest: digest!.hex(), stall,
+    ...driveRecord(),
     safety: safety.report(), world: recorder?.report(torques, endFloor(), torqueModels),
     ...(values["stop-at-fall"] && { stoppedAtFall: recorder!.falls.length > 0 }),
     ...(severity && { severity: { cookPolicy: values["cook-policy"], ...severity.report() } }) };
@@ -537,6 +548,9 @@ if (recording) {
       // scheduler directly without running the failed contact step again.
       assignments: shiftReported ? undefined : Array.from(batch.assignments.values(),
         ({id, worker, phase, station, progress}) => ({id, worker, phase, station, progress})),
+      ...(values.drivetrains && !shiftReported && { completedBeforeAbort: batch.history,
+        portions: { soup: batch.portionsServed("soup"), pasta: batch.portionsServed("pasta"),
+          broccoli: batch.portionsServed("broccoli") } }),
       ...scenario, ...shiftRecord() });
     process.stdout.write(receipt + "\n", (writeError) => {
       if (writeError) console.error(writeError);
@@ -1234,7 +1248,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
           // Keep the effective clock and delay even without sensors or factors. Only finished stances
           // are in this snapshot. Closing a live stance here would change the slip measurement.
           ...(worldFleet ? {
-            worldReadback: { ticks: ticksRun, readDelayTicks: readDelay, ...scenario, torques, torqueModels, floor },
+            worldReadback: { ticks: ticksRun, readDelayTicks: readDelay, ...scenario, torques, torqueModels, floor, ...driveRecord() },
           } : {}),
           ...(digest ? { digest: digest.hex(), falls: recorder?.falls.length, fallen: recorder?.fallen } : {}),
         }),

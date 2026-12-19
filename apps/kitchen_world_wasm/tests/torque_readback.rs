@@ -52,6 +52,152 @@ fn world() -> World {
     w
 }
 
+#[test]
+fn drive_mounts_are_atomic_and_follow_each_urdf_across_recompilation() {
+    for (name, count, joint) in [
+        ("g1", 12, "left_knee_joint"),
+        ("optimus", 12, "right.knee"),
+        ("quad-arm", 14, "arm.elbow.pitch"),
+    ] {
+        let mut w = world();
+        add_robot(&mut w, "r", name, UP);
+        let link = w
+            .joint_names("r")
+            .unwrap()
+            .iter()
+            .position(|n| n.as_deref() == Some(joint))
+            .unwrap();
+        let armature = |w: &World| {
+            w.owner_link_defs("r").unwrap()[link]
+                .joint()
+                .dynamics()
+                .armature()
+        };
+        let original = armature(&w);
+        assert!(original > 0.0);
+        assert!(w.motor_duty("r").unwrap().is_empty());
+        assert!(
+            w.install_drivetrains("r", if name == "g1" { "optimus" } else { "g1" }, &[])
+                .is_err()
+        );
+        assert!(w.install_drivetrains("r", name, &[45.0]).is_err());
+        assert_eq!(armature(&w), original);
+        assert!(w.motor_duty("r").unwrap().is_empty());
+        w.install_drivetrains("r", name, &[]).unwrap();
+        assert!(w.install_drivetrains("r", name, &[]).is_err());
+        assert_eq!(armature(&w), 0.0);
+        let mut controller = Controller::new(&mut w, "r").unwrap();
+        step_controlled(&mut w, std::slice::from_mut(&mut controller), CONTROL_DT).unwrap();
+        let motors = w.motor_duty("r").unwrap();
+        assert_eq!(motors.len(), count);
+        assert!(motors.iter().any(|m| m.name == joint));
+        assert!(motors.iter().all(|m| (m.time_s - CONTROL_DT).abs() < 1e-12));
+        let heat: Vec<_> = motors.iter().map(|m| m.winding_c).collect();
+        w.add_robot_urdf(
+            "second",
+            include_str!("fixtures/g1-boxes.urdf"),
+            &BTreeMap::new(),
+            [20.0, 0.0, 5.0],
+            UP,
+            0.9,
+        )
+        .unwrap();
+        w.owner_state("r").unwrap();
+        assert_eq!(
+            heat,
+            w.motor_duty("r")
+                .unwrap()
+                .iter()
+                .map(|m| m.winding_c)
+                .collect::<Vec<_>>()
+        );
+        w.step(H).unwrap();
+        assert!(
+            w.motor_duty("r")
+                .unwrap()
+                .iter()
+                .all(|m| (m.time_s - CONTROL_DT - H).abs() < 1e-12)
+        );
+        assert!(w.motor_duty("second").unwrap().is_empty());
+    }
+}
+
+#[test]
+fn d2_shank_commands_match_offline_replay_on_the_realized_motion() {
+    use fs_control::drivetrain::{DrivetrainCommand, DrivetrainSpec};
+    // fore.left.shank, D2 7d4582a0cfa18646, rows 8041..8048 (zero based), last substep torques.
+    // quad-arm-01.1.f32 SHA256 aed37fa96c5341aa9b7675d94eb1ad761408d97b62f5d83ba3e4e9919cad88be.
+    // The coupled body moves freely. Replay the resulting displacements with the same demands.
+    let torques = [
+        -0.38910246_f32,
+        42.991825,
+        48.005276,
+        43.68897,
+        40.14349,
+        32.077896,
+        27.606726,
+        26.54628,
+    ];
+    let mut w = World::new(H, [0.0; 3]);
+    add_robot(&mut w, "r", "quad-arm", UP);
+    w.install_drivetrains("r", "quad-arm", &[]).unwrap();
+    w.set_torque_readback(true);
+    let k = w
+        .owner_q_names("r")
+        .unwrap()
+        .iter()
+        .position(|j| j == "fore.left.shank")
+        .unwrap();
+    let (mut q, mut v) = w.owner_state("r").unwrap();
+    q[7 + k] = f64::from(-1.123903_f32);
+    v[6 + k] = f64::from(-0.26325098_f32);
+    w.set_owner_configuration("r", &q).unwrap();
+    w.set_owner_velocity("r", &v).unwrap();
+    let spec = DrivetrainSpec::unitree_go2_qdd_hip_class();
+    let mut state = spec.initial_state(q[7 + k], v[6 + k]).unwrap();
+    let (mut clipped, mut limited) = (0.0, 0.0);
+    let mut demand = vec![0.0; v.len()];
+    for tau in torques.map(f64::from) {
+        let (pos, speed) = (q[7 + k], v[6 + k]);
+        demand[6 + k] = tau;
+        w.set_feedforward("r", &demand).unwrap();
+        w.step(H).unwrap();
+        (q, v) = w.owner_state("r").unwrap();
+        let command = DrivetrainCommand::JointTorque(tau);
+        let (_, predicted) = spec.step(&state, command, pos, speed, H).unwrap();
+        let inertia = spec.reflected_inertia_at(pos).unwrap();
+        let d = predicted.output_tangent_damping + H * predicted.output_tangent_stiffness;
+        let fold = if predicted.is_sticking {
+            d
+        } else {
+            d * inertia / (inertia + H * d)
+        };
+        let delivered = predicted.output_torque_nm + fold * (speed - v[6 + k]);
+        let read = w.take_torques("r").unwrap().unwrap();
+        assert_eq!(read.substeps, 1);
+        assert!((read.tau[k] - delivered).abs() < 1e-10);
+        let (next, receipt) = spec
+            .step(&state, command, pos, (q[7 + k] - pos) / H, H)
+            .unwrap();
+        state = next;
+        if receipt.ratcheting_or_overload_clipped {
+            clipped += H;
+        }
+        if receipt.voltage_limited {
+            limited += H;
+        }
+        let m = w
+            .motor_duty("r")
+            .unwrap()
+            .into_iter()
+            .find(|m| m.name == "fore.left.shank")
+            .unwrap();
+        assert_eq!((m.clipped_s, m.voltage_limited_s), (clipped, limited));
+        assert_eq!(m.winding_c, state.winding_temp_k - 273.15);
+    }
+    assert!(state.winding_temp_k > spec.motor.t_amb_k);
+}
+
 fn settled(name: &str, readback: bool) -> (World, Controller) {
     let mut w = world();
     w.set_torque_readback(readback);

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { dutyMarkdown, openDutyLog, readDuty, WindingDemand } from "./actuator_duty";
 import { shiftReportMarkdown, summarizeShift } from "./shift_report";
 import { noSlip, parseFloorZones } from "./floor_zones";
+import { decodeMotorDuty } from "./frankensim_world";
 import { runOutputs, worldSegmentObserved } from "./shift_stats";
 
 const fall = { tick: 3876, t: 129.2, robot: "optimus-01", archetype: "optimus", job: "produce", leg: "Collect chilled vegetables",
@@ -20,6 +21,41 @@ const final = { mode: "hybrid", menu: "minestrone", elapsed: 1500, jobs: ["board
   carriedSoupSpilledKg: 0.25, soupTransfer: { spilledKg: 0.5, probeC: null }, pastaTransfer: { spilledTotalKg: 1, spilledHeatJ: 9 },
   physics: "world", readDelayTicks: 2, ticks: 9000, digest: "0123456789abcdef", stall: null, world };
 const log = (...lines: unknown[]) => lines.map((l) => JSON.stringify(l)).join("\n") + "\n";
+
+test("paired winding reports preserve the two motors, interrupted builds and the final failed job", () => {
+  const names = ["left_ankle_pitch_joint+left_ankle_roll_joint/A", "left_ankle_pitch_joint+left_ankle_roll_joint/B"];
+  const raw = new Float64Array([5, 42, 48, 0, .1, .004, 5, 97, 107, 1, 2, .02]);
+  const motors = decodeMotorDuty(names, raw);
+  expect(motors[0]).toEqual({ motor: names[0]!, timeS: 5, windingC: 42, peakC: 48,
+    deratedS: 0, voltageLimitedS: .1, clippedS: .004 });
+  expect(motors[1]?.deratedS).toBe(1);
+  const drivetrains = { mapping: "assumed", includesPlacement: true, wallS: 4.5,
+    robots: [{ id: "g1", archetype: "g1", build: 1, motors }] };
+  const sample = { ...periodic, worldReadback: { ticks: 150, drivetrains } };
+  const stopped = summarizeShift(log(sample));
+  expect(stopped.outcome).toBe("interrupted");
+  expect(stopped.drivetrains).toEqual(drivetrains);
+  const failed = summarizeShift(log(sample, { physics: "world", world, drivetrains, digest: "d2", ticks: 151,
+    aborted: { t: 121, tick: 151, error: "contact", finalChecks: false },
+    completedBeforeAbort: [...periodic.newlyCompleted, { id: "wash", atS: 120.5, worker: "g1" }],
+    portions: { soup: 2 }, assignments: [{ id: "board", worker: "g1", phase: "deliver", progress: .4 }] }));
+  expect(failed.outcome).toBe("aborted");
+  expect(failed.jobs.map(j => j.id)).toEqual(["board-setup", "wash"]);
+  expect(failed.portions).toEqual({ soup: 2 });
+  const report = shiftReportMarkdown("D2", failed);
+  expect(report).toContain(names[0]! + " | 5.000 | 42.000 | 48.000 | 0.000 | 0.100 | 0.004");
+  expect(report).toContain(names[1]! + " | 5.000 | 97.000 | 107.000 | 1.000 | 2.000 | 0.020");
+  expect(summarizeShift(log({ ...final, drivetrains })).drivetrains).toEqual(drivetrains);
+  expect(shiftReportMarkdown("off", summarizeShift(log(final)))).not.toContain("Coupled drivetrains");
+});
+
+test("motor duty rejects missing, repeated, nonfinite and impossible motor data", () => {
+  expect(() => decodeMotorDuty([], new Float64Array())).toThrow();
+  expect(() => decodeMotorDuty(["hip", "hip"], new Float64Array(12))).toThrow();
+  for (const row of [[1, 2], [1, NaN, 0, 0, 0, 0], [1, 25, 24, 0, 0, 0], [1, 25, 25, 2, 0, 0]]) {
+    expect(() => decodeMotorDuty(["hip"], new Float64Array(row))).toThrow();
+  }
+});
 const breach = { schema: "frob.e2elog/1", script: "envelope", event: "assert", status: "fail", name: "envelope:wall_time" };
 
 test("winding demand follows the analytic stall lag and signed back-EMF over unequal steps", () => {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 import { makers, type Body } from "./figures/bodies";
 import { G1_JOINTS } from "./figures/g1_model";
@@ -21,8 +21,7 @@ import { worldRobotModels } from "./kitchen/world_models";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 
 // The shipped wasm32 package (web/static/kitchen/world, built from apps/kitchen_world_wasm).
-async function bindings(): Promise<KitchenWorldBindings> {
-  const pkg = new URL("../static/kitchen/world/", import.meta.url);
+async function bindings(pkg = new URL("../static/kitchen/world/", import.meta.url)): Promise<KitchenWorldBindings> {
   const b = await import(new URL("frob_kitchen_world.js", pkg).href);
   b.initSync({ module: new WebAssembly.Module(readFileSync(new URL("frob_kitchen_world_bg.wasm", pkg))) });
   return b as KitchenWorldBindings;
@@ -1451,6 +1450,53 @@ test("a robot walking into a wall: the bumper reads every substep of each tick, 
     since_spawn: { ticks: k, contacts: 1, peak_n: s.contact_peak_n, impulse_ns: impulse } } });
   fleet.dispose();
 }, 300_000);
+
+test("coupled drivetrains require native support and preserve heat only for continuing robots", async () => {
+  const dir = Bun.env.FROB_KITCHEN_WORLD_MODULE;
+  const b = await bindings(dir ? pathToFileURL(dir + "/") : undefined);
+  const models = worldRobotModels();
+  const g1 = { id: "g", archetype: "g1", x: 0, y: 0, yaw: 0, spawnSeq: 1 };
+  const off = new WorldFleet(b, models);
+  try {
+    off.sync([g1], []);
+    off.step(1 / 30);
+    expect(off.motorDuty()).toEqual([]);
+  } finally {
+    off.dispose();
+  }
+  // Only the installed legacy module can exercise the compatibility check. A requested
+  // candidate must run the coupled solve, even if someone passed a stale bundle path.
+  if (!dir && !b.KitchenWorld.prototype.install_drivetrains) {
+    expect(() => new WorldFleet(b, models, null, { drivetrains: true })).toThrow("no coupled drivetrains");
+    return;
+  }
+  const fleet = new WorldFleet(b, models, null, { drivetrains: true });
+  try {
+    fleet.sync([g1], []);
+    fleet.command(g1.id, .3, 0, 0);
+    for (let i = 0; i < 10; i++) fleet.step(1 / 30);
+    const first = fleet.motorDuty()[0]!;
+    expect(first.motors).toHaveLength(12);
+    expect(first.motors.filter(m => m.motor.includes("ankle"))).toHaveLength(4);
+    expect(first.motors.every(m => m.timeS > .8)).toBe(true);
+    expect(first.motors.some(m => m.windingC > 25)).toBe(true);
+    fleet.sync([g1], [{ id: "wall-test", min_m: [3, -1, 0], max_m: [3.1, 1, 2] }]);
+    const [saved, next] = fleet.motorDuty();
+    expect(saved).toEqual(first);
+    for (const [i, m] of next!.motors.entries()) {
+      expect(m.motor).toBe(first.motors[i]!.motor);
+      expect(m.peakC).toBeGreaterThanOrEqual(first.motors[i]!.windingC);
+    }
+    fleet.sync([{ ...g1, spawnSeq: 2 }], []);
+    const replacement = fleet.motorDuty()[2]!;
+    fleet.reset();
+    expect(fleet.motorDuty()).toEqual([]);
+    fleet.sync([g1], []);
+    expect(fleet.motorDuty()[0]!.motors).toEqual(replacement.motors);
+  } finally {
+    fleet.dispose();
+  }
+}, 30_000);
 
 test("a torque sink shares the physical read with getStats and retains the first build across a rebuild", async () => {
   const shift: NonNullable<WorldRobotReading["torque"]> = {};

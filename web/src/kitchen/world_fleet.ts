@@ -20,7 +20,7 @@ import { movingBoxRows, type FixtureMotion } from "./moving_fixtures";
 import { PATROL_FAMILY } from "./patrol_world_family";
 import { bumperContact } from "./safety_labels";
 import { addStance, floorZoneRows, hazardFloorZone, noSlip, type FloorZone, type SlipTotals } from "./floor_zones";
-import { readBumper, readControllerState, readStances, readTorques, type ControllerState, type JointTorque, type KitchenWorldBindings, type KitchenWorldHandle, type StanceReading } from "./frankensim_world";
+import { decodeMotorDuty, readBumper, readControllerState, readStances, readTorques, type ControllerState, type JointTorque, type KitchenWorldBindings, type KitchenWorldHandle, type StanceReading } from "./frankensim_world";
 
 /** Archetypes with a URDF and a whole-body controller. */
 export const WORLD_ARCHETYPES: ReadonlySet<string> = new Set(["g1", "optimus", "quad-arm"]);
@@ -171,6 +171,8 @@ export interface WorldRobotReading {
 
 /** How a `WorldFleet` reads its world beyond the robots' motion. */
 export interface WorldFleetOptions {
+  /** Couple the duty study's motors to the actual solve. The default retains the original implicit servos. */
+  drivetrains?: boolean;
   /** Read back the torque each robot joint delivers (`WorldRobotReading.torque`). Off by default: it costs a little per
    * substep and changes nothing in the motion. */
   torqueReadback?: boolean;
@@ -348,6 +350,8 @@ export class WorldFleet implements WorldPhysics {
   readonly synchronousReadback = true;
   private world: KitchenWorldHandle | null = null;
   private members = new Map<string, Member>();
+  private readonly completedDrives: { id: string; archetype: string; build: number;
+    motors: ReturnType<typeof decodeMotorDuty> }[] = [];
   private key = "";
   /** The fixtures of `key`, one entry per box. */
   private fixtureKeys: string[] = [];
@@ -370,6 +374,9 @@ export class WorldFleet implements WorldPhysics {
     fixtures: FixtureTwinAsset | null = null, private readonly options: WorldFleetOptions = {},
     private readonly torqueSink?: TorqueSink, private readonly stanceSink?: StanceSink) {
     const world = bindings.KitchenWorld.prototype as Partial<KitchenWorldHandle> | undefined;
+    if (options.drivetrains && !(world?.install_drivetrains && world.motor_names && world.motor_duty)) {
+      throw new Error("This kitchen world has no coupled drivetrains. Supply a rebuilt --world-module.");
+    }
     if (options.floorZones?.length && !world?.set_floor_zones) throw new Error("This kitchen world has no floor zones");
     if ((options.slipReadback || stanceSink) && !world?.take_stances) throw new Error("This kitchen world does not report its feet's slip");
     if (fixtures?.fixtures.length) {
@@ -388,6 +395,19 @@ export class WorldFleet implements WorldPhysics {
       this.twinBoxes = null;
       this.twinGroups = null;
     }
+  }
+
+  private currentDrives() {
+    const w = this.world;
+    if (!this.options.drivetrains || !w) return [];
+    return [...this.members.values()].map(({ id, archetype }) => ({
+      id, archetype, build: this.builds, motors: decodeMotorDuty(w.motor_names!(id), w.motor_duty!(id)),
+    }));
+  }
+
+  /** Read once at the end of a service (or on abort), independent of delayed controller observations. */
+  motorDuty() {
+    return [...this.completedDrives, ...this.currentDrives()];
   }
 
   /** Whether the world holds the kitchen's fixtures as their twins. */
@@ -448,7 +468,10 @@ export class WorldFleet implements WorldPhysics {
       if (old?.archetype === r.archetype && old.spawnSeq === r.spawnSeq) previous.set(r.id, this.read(r.id));
     }
     this.endStances();
+    const oldDrives = this.currentDrives();
+    this.completedDrives.push(...oldDrives);
     this.world?.free();
+    this.world = null;
     this.hadMovers = false;
     this.members.clear();
     this.key = key;
@@ -469,6 +492,12 @@ export class WorldFleet implements WorldPhysics {
       const x = was?.t[0] ?? r.x, y = was?.t[1] ?? r.y, yaw = was?.yaw ?? r.yaw;
       w.add_robot_urdf(r.id, m.urdf, m.hullNames.join("\n"), Uint32Array.from(m.hullCounts), Float64Array.from(m.hullPoints),
         x, y, 1.5, Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2), FLOOR_MU);
+      if (this.options.drivetrains) {
+        // A continuing robot keeps its winding temperatures. A replacement starts at ambient,
+        // even when the scheduler gives it the previous robot's id.
+        const prior = previous.has(r.id) ? oldDrives.find(d => d.id === r.id) : undefined;
+        w.install_drivetrains!(r.id, r.archetype, Float64Array.from(prior?.motors.map(m => m.windingC) ?? []));
+      }
       // A hand's palm and fingers do not collide with one another in the world: their hulls are coarser than the
       // fingers (the scene's CAD check keeps the drawn fingers apart).
       for (const side of ["left", "right"]) {
@@ -507,8 +536,9 @@ export class WorldFleet implements WorldPhysics {
         contactHistory: previous.get(r.id)?.bumper.sinceSpawn ?? { ticks: 0, contacts: 0, peakN: 0, impulseNs: 0, touching: false },
       });
     }
-    w.step_controlled(WORLD_SETTLE_S);
     this.world = w;
+    this.builds++;
+    w.step_controlled(WORLD_SETTLE_S);
     // Drain the settle without counting it as a shift tick or breaking a continuing contact.
     for (const m of this.members.values()) m.bump = this.bumperOf(m);
     // The settle's torques are the placement's, not the shift's.
@@ -521,7 +551,6 @@ export class WorldFleet implements WorldPhysics {
       w.set_slip_readback!(true);
       for (const m of this.members.values()) m.slip = noSlip();
     }
-    this.builds++;
   }
 
   private get readsSlip(): boolean {
@@ -787,6 +816,7 @@ export class WorldFleet implements WorldPhysics {
 
   reset() {
     this.dispose();
+    this.completedDrives.length = 0;
     this.builds = 0;
     this.lastStepMs = 0;
   }

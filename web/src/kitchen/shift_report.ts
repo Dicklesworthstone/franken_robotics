@@ -5,7 +5,7 @@
  */
 import { fallSignsNote, type CounterRecord, type CoverageTally, type FallRecord, type ShiftFloor, type ShiftTorques, type TorqueModels } from "./shift_record";
 import { SLIP_M } from "./floor_zones";
-import type { TorqueTick } from "./world_fleet";
+import type { TorqueTick, WorldFleet } from "./world_fleet";
 import type { ResolvedFactors } from "./shift_factors";
 import type { RestingSupport } from "./spatial_contacts";
 import { activeJobNote, activeJobs, menuServed, type ActiveJob } from "./shift_stats";
@@ -53,6 +53,7 @@ export interface ShiftSummary {
   coverage: CoverageTally | null;
   torques?: ShiftTorques;
   torqueModels?: TorqueModels;
+  drivetrains?: { mapping: string; includesPlacement: boolean; wallS: number; robots: ReturnType<WorldFleet["motorDuty"]> };
   floor?: ShiftFloor;
   portions: Record<string, number> | null;
   temperaturesC: Record<string, number> | null;
@@ -76,7 +77,7 @@ export interface ShiftSummary {
 
 type Line = Record<string, unknown>;
 type WorldReadback = Partial<Pick<ShiftSummary, "menu" | "mode" | "ticks" | "readDelayTicks" | "mechanicsStepS" |
-  "factors" | "torques" | "torqueModels" | "floor">>;
+  "factors" | "torques" | "torqueModels" | "floor" | "drivetrains">>;
 
 function sumSpilled(final: Line): number {
   const fields = (value: unknown): Line => value && typeof value === "object" ? value as Line : {};
@@ -133,7 +134,8 @@ export function summarizeShift(text: string, stderr = ""): ShiftSummary {
   const abortLine = [...lines].reverse().find((l) => "aborted" in l);
   const periodic = [...lines].reverse().find((l) => "temperaturesC" in l && "t" in l);
   const record = (abortLine ?? final) as Line | undefined;
-  const history = ((final?.history ?? lines.flatMap(l => (l.newlyCompleted ?? []) as JobTime[])) as JobTime[])
+  const history = ((final?.history ?? abortLine?.completedBeforeAbort ??
+    lines.flatMap(l => (l.newlyCompleted ?? []) as JobTime[])) as JobTime[])
     .map(({ id, atS, worker }) => ({ id, atS, worker }));
   if (!record) {
     // Keep the periodic snapshot and every recorded fall, including any after that snapshot.
@@ -153,6 +155,7 @@ export function summarizeShift(text: string, stderr = ""): ShiftSummary {
       active: activeJobs(periodic?.assign),
       ...(measured?.torques && { torques: measured.torques }),
       ...(measured?.torqueModels && { torqueModels: measured.torqueModels }),
+      ...(measured?.drivetrains && { drivetrains: measured.drivetrains }),
       ...(measured?.floor && { floor: measured.floor }),
       falls, stall: null, aborted: null,
       qpFailures: null, splitSubsteps: null, contactsCulled: null, narrowphaseErrors: null, coverage: null,
@@ -202,7 +205,8 @@ export function summarizeShift(text: string, stderr = ""): ShiftSummary {
     ...(world?.torques && { torques: world.torques }),
     ...(world?.torqueModels && { torqueModels: world.torqueModels }),
     ...(world?.floor && { floor: world.floor }),
-    portions: (final?.portions ?? null) as Record<string, number> | null,
+    ...(record.drivetrains !== undefined && { drivetrains: record.drivetrains as ShiftSummary["drivetrains"] }),
+    portions: (final?.portions ?? abortLine?.portions ?? null) as Record<string, number> | null,
     temperaturesC: (final?.temperaturesC ?? periodic?.temperaturesC ?? null) as Record<string, number> | null,
     probeC: ((final?.soupTransfer as { probeC?: number | null } | undefined)?.probeC ?? null),
     sideC: ((final?.side as { temperatureC?: number } | undefined)?.temperatureC ?? null),
@@ -304,6 +308,18 @@ export function shiftReportMarkdown(name: string, s: ShiftSummary, duty = ""): s
     if (s.coverage) {
       const c = s.coverage;
       out.push(`- coverage: ${c.scaledByNonWorldTicks} of ${c.worldRobotTicks} world-robot ticks (${f(100 * c.fraction, 2)}%) had their accepted motion scaled below 1 by bodies outside the world ${JSON.stringify(c.byBody)}; ${c.scaledTicks} scaled by anything`);
+    }
+    if (s.drivetrains) {
+      const d = s.drivetrains;
+      out.push("", `**Coupled drivetrains** · ${d.mapping} · ${f(d.wallS, 2)} s wall time`,
+        d.includesPlacement ? "Each build includes its placement interval." : "",
+        "", "| Robot | Build | Motor | Time s | End °C | Peak °C | Derated s | Voltage or current limited s | Clipped s |",
+        "|---|---:|---|---:|---:|---:|---:|---:|---:|");
+      for (const r of d.robots) for (const m of r.motors) {
+        const measures = [m.timeS, m.windingC, m.peakC, m.deratedS, m.voltageLimitedS, m.clippedS];
+        out.push(`| ${r.id} | ${r.build} | ${m.motor} | ${measures.map(x => f(x, 3)).join(" | ")} |`);
+      }
+      if (!d.robots.length) out.push("", "No coupled robots recorded.");
     }
     if (s.floor) {
       const zones = s.floor.zones.map(z => `${z.id} μ=${z.mu}`).join(", ") || "no floor zones";

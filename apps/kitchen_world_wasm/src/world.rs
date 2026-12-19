@@ -47,6 +47,9 @@ use fs_mbd::articulated::{
 use fs_mbd_material::robot_import::{LoweredShape, RobotImportOptions, import_urdf_str};
 use fs_query::gjk_epa::{CcdConfig, ConvexGeom, PosedConvex, ccd_query};
 
+mod drives;
+pub use drives::MotorDuty;
+
 /// Contact normal impedance and time constant (FrankenSim robotics referee, workload H).
 const D_IMP: f64 = 0.90;
 const TIMECONST: f64 = 0.020;
@@ -377,7 +380,8 @@ impl FootFloor {
 /// implicit integrator, so over a substep of length h a joint delivers τ = τ_ff + kp·(q_des − q − h·v′) − kd·v′: the
 /// feedforward τ_ff, plus the servo force the discrete-metric step applies (`fs_mbd`'s `act_stiffness` and
 /// `act_damping` rows, the spring evaluated at the end of the substep), with q the joint's angle at the substep's start
-/// and v′ its velocity at the end. The controller clamps τ_ff to the joint's rated effort; nothing clamps τ.
+/// and v′ its velocity at the end. For joints with an explicit drivetrain the readback instead gives the
+/// actuator force used by the solve, including the implicit rotor correction and excluding carried loads.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TorqueReadback {
     /// Each joint's local dof index (the owner's dof order, root free joint first) and rated effort [N·m] (its URDF
@@ -729,6 +733,7 @@ pub struct World {
     /// Each global link's floor contacts since they were last taken, while the slip readback is on.
     slip_readback: bool,
     foot_floor: Vec<FootFloor>,
+    drives: drives::Bank,
     owners: Vec<Owner>,
     statics: Vec<StaticGeom>,
     moving: Vec<MovingFixture>,
@@ -922,6 +927,7 @@ impl World {
             floor_spill: None,
             slip_readback: false,
             foot_floor: Vec::new(),
+            drives: drives::Bank::default(),
             owners: Vec::new(),
             statics: Vec::new(),
             moving: Vec::new(),
@@ -2588,9 +2594,15 @@ impl World {
         disp_act.resize(nv, 0.0);
         differentiate_pos_into(&c.model, &c.q_ref, &c.q, 1.0, disp_passive).map_err(err("spring displacement"))?;
         differentiate_pos_into(&c.model, &c.q_des, &c.q, 1.0, disp_act).map_err(err("servo displacement"))?;
-        // Carried loads: each weight m·g at its point, as generalized forces Jᵀ·(m·g) added to the applied forces.
+        // Both contact passes use one motor prediction. Keep the commanded servo intact for the next
+        // substep (including a shorter retry), and keep carried loads outside the motor envelope.
+        let driven = !self.drives.is_empty();
+        if driven {
+            self.drives.predict(c, disp_act, h)?;
+        }
         applied.clear();
-        applied.extend_from_slice(&c.tau);
+        applied.extend_from_slice(if driven { &self.drives.tau } else { &c.tau });
+        // Carried loads: each weight m·g at its point, as generalized forces Jᵀ·(m·g) added to the applied forces.
         if !self.loads.is_empty() {
             let gn = norm(self.gravity);
             let gu = if gn > 0.0 { self.gravity.map(|x| x / gn) } else { [0.0, 0.0, -1.0] };
@@ -2674,9 +2686,9 @@ impl World {
                 passive_stiffness: &c.pk,
                 passive_displacement: disp_passive,
                 passive_damping: &c.pd,
-                act_stiffness: &c.kp,
+                act_stiffness: if driven { &self.drives.kp } else { &c.kp },
                 act_displacement: disp_act,
-                act_damping: &c.kd,
+                act_damping: if driven { &self.drives.kd } else { &c.kd },
                 cross_couplings: &[],
                 constraints: &constraint_rows,
                 tree_awake: None,
@@ -2734,6 +2746,9 @@ impl World {
                     on_prop: Wrench::new(axis(k + 1), axis(k)),
                 });
             }
+        }
+        if driven {
+            self.drives.reconcile(c, disp_act, h)?;
         }
         // The substep's forces are final: each owner's bumper reads them (and nothing reads the bumpers back).
         self.bumpers.resize(self.owners.len(), Bumper::EMPTY);
@@ -2804,7 +2819,11 @@ impl World {
                     let d = first + rb.dof[k];
                     let v1 = c.vn[d];
                     // The servo force of the step: −kp·(u0 + h·v′) − kd·v′, with u0 = q ⊖ q_des (`disp_act`).
-                    let tau = c.tau[d] - c.kp[d] * (disp_act[d] + h * v1) - c.kd[d] * v1;
+                    let tau = if driven {
+                        self.drives.tau[d] - self.drives.kp[d] * (disp_act[d] + h * v1) - self.drives.kd[d] * v1
+                    } else {
+                        c.tau[d] - c.kp[d] * (disp_act[d] + h * v1) - c.kd[d] * v1
+                    };
                     let (mag, power) = (tau.abs(), (tau * v1).abs());
                     rb.tau[k] = tau;
                     rb.peak_tau[k] = rb.peak_tau[k].max(mag);

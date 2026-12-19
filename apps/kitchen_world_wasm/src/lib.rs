@@ -9,7 +9,7 @@
 pub mod control;
 pub mod world;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 mod web;
 
 pub use control::{CONTROL_DT, Controller, HandTarget, Kind, Sensing, Stance, Telemetry, step_controlled};

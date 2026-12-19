@@ -495,6 +495,52 @@ impl KitchenWorld {
         Ok(out)
     }
 
+    /// Install before creating the controller. Temperatures are in motor_names order, or empty for ambient.
+    pub fn install_drivetrains(
+        &mut self,
+        id: &str,
+        archetype: &str,
+        winding_c: &[f64],
+    ) -> Result<(), JsError> {
+        if self.controllers.iter().any(|c| c.id == id) {
+            return Err(JsError::new("Install drives before the controller"));
+        }
+        self.world
+            .install_drivetrains(id, archetype, winding_c)
+            .map_err(js)
+    }
+
+    pub fn motor_names(&self, id: &str) -> Result<Vec<String>, JsError> {
+        Ok(self
+            .world
+            .motor_duty(id)
+            .map_err(js)?
+            .iter()
+            .map(|m| m.name.clone())
+            .collect())
+    }
+
+    /// Per motor, including placement: elapsed s, current and peak °C, seconds derated,
+    /// voltage/current limited and mechanically clipped. Reading leaves all counters intact.
+    pub fn motor_duty(&self, id: &str) -> Result<Vec<f64>, JsError> {
+        Ok(self
+            .world
+            .motor_duty(id)
+            .map_err(js)?
+            .iter()
+            .flat_map(|m| {
+                [
+                    m.time_s,
+                    m.winding_c,
+                    m.peak_c,
+                    m.derated_s,
+                    m.voltage_limited_s,
+                    m.clipped_s,
+                ]
+            })
+            .collect())
+    }
+
     /// Read back, from the next substep on, the torque every robot joint delivers (`world::TorqueReadback`); `false`
     /// stops it. It only reads.
     pub fn set_torque_readback(&mut self, on: bool) {
@@ -520,4 +566,43 @@ impl KitchenWorld {
     pub fn link_contact_forces(&mut self) -> Result<Vec<f64>, JsError> {
         Ok(self.world.link_contact_forces().map_err(js)?.into_iter().flatten().collect())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn motor_readback_preserves_pair_order_and_heat() {
+    // Bypass the JS console panic hook when exercising these exports on native.
+    let mut w = KitchenWorld {
+        world: World::new(0.004, [0.0; 3]),
+        controllers: Vec::new(),
+    };
+    w.world
+        .add_robot_urdf(
+            "g",
+            include_str!("../tests/fixtures/g1-boxes.urdf"),
+            &BTreeMap::new(),
+            [0.0; 3],
+            [1.0, 0.0, 0.0, 0.0],
+            0.9,
+        )
+        .unwrap();
+    let temperatures: Vec<_> = (0..12).map(|i| 30.0 + f64::from(i)).collect();
+    w.install_drivetrains("g", "g1", &temperatures).unwrap();
+    let names = w.motor_names("g").unwrap();
+    assert_eq!(names.len(), 12);
+    assert_eq!(names[8], "left_ankle_pitch_joint+left_ankle_roll_joint/A");
+    assert_eq!(names[9], "left_ankle_pitch_joint+left_ankle_roll_joint/B");
+    let values = w.motor_duty("g").unwrap();
+    assert_eq!(values.len(), 72);
+    for (row, temp) in values.chunks_exact(6).zip(temperatures) {
+        assert_eq!(row, [0.0, temp, temp, 0.0, 0.0, 0.0]);
+    }
+    w.step(0.004).unwrap();
+    let after = w.motor_duty("g").unwrap();
+    assert_eq!(after, w.motor_duty("g").unwrap());
+    assert!(
+        after
+            .chunks_exact(6)
+            .all(|row| row[0] == 0.004 && row[2] >= row[1])
+    );
 }

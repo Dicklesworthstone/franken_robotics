@@ -61,6 +61,10 @@ export interface KitchenWorldHandle {
   set_torque_readback(on: boolean): void;
   /** A robot's joint torques since they were last taken (see `readTorques`); empty while the readback is off. */
   take_torques(id: string): Float64Array;
+  /** Optional until the corresponding world package has been built. Install before adding the controller. */
+  install_drivetrains?(id: string, archetype: string, windingC: Float64Array): void;
+  motor_names?(id: string): string[];
+  motor_duty?(id: string): Float64Array;
   /** Read back, from the next substep on, what the robots' feet do on the floor; `false` stops it. It only reads. */
   set_slip_readback?(on: boolean): void;
   /** A controlled robot's stances since they were last taken (see `readStances`). */
@@ -195,6 +199,21 @@ export function readBumper(world: KitchenWorldHandle, id: string): WorldBumper {
     peakN: v[0]!, link: v[1]!, other: v[2]!, point: [v[3]!, v[4]!, v[5]!], substepS: v[6]!, lastN: v[7]!, impulseNs: v[8]!,
     selfPeakN: v[9]!, selfLink: v[10]!, selfOther: v[11]!, spanS: v[12]!, substeps: v[13]!, minSubstepS: v[14]!,
   };
+}
+
+/** Cumulative physical motor readings for one build, including its placement interval.
+ * Each G1 ankle reports both joint names and the motor (A or B) sharing their load. */
+export function decodeMotorDuty(names: readonly string[], values: Float64Array) {
+  if (!names.length || new Set(names).size !== names.length || values.length !== 6 * names.length ||
+      !values.every(Number.isFinite)) throw new Error("Invalid kitchen motor readback");
+  return names.map((motor, i) => {
+    const k = 6 * i, timeS = values[k]!, windingC = values[k + 1]!, peakC = values[k + 2]!;
+    const deratedS = values[k + 3]!, voltageLimitedS = values[k + 4]!, clippedS = values[k + 5]!;
+    if (!motor || peakC < windingC || [deratedS, voltageLimitedS, clippedS].some(t => t < 0 || t > timeS)) {
+      throw new Error(`Inconsistent duty for motor ${motor}`);
+    }
+    return { motor, timeS, windingC, peakC, deratedS, voltageLimitedS, clippedS };
+  });
 }
 
 /** What one joint delivered over the substeps a torque readback covers (the crate's `world::TorqueReadback`). */

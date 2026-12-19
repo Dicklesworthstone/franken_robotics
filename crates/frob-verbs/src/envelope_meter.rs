@@ -196,8 +196,28 @@ impl Meter {
             request,
         };
         let token = admit(d, a).map_err(Error::Refused)?;
-        if token.permit().metered_pilot.is_some() && self.path != Self::for_pilot()?.path {
-            return Err(Error::state("the pilot requires its canonical ledger"));
+        let permit = token.permit();
+        if let Some(pilot) = permit.metered_pilot.as_ref() {
+            if self.path != Self::for_pilot()?.path {
+                return Err(Error::state("the pilot requires its canonical ledger"));
+            }
+            if state
+                .pending
+                .iter()
+                .any(|p| p.metered_pilot.as_ref() == Some(pilot))
+            {
+                return Err(Error::Refused(frob_core::envelope::refused(
+                    &permit.demand,
+                    "devices",
+                    "one sequential arm on device 0".to_owned(),
+                    Some(permit.class),
+                    regs.record()
+                        .requests
+                        .iter()
+                        .find(|r| r.metered_pilot.as_ref() == Some(pilot)),
+                    permit.class_wall_s,
+                )));
+            }
         }
         Ok(token)
     }

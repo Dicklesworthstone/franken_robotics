@@ -272,6 +272,13 @@ pub mod doctor {
             Ok(SectionReport {
                 rows: vec![
                     ("in_force".into(), text("E0")),
+                    #[cfg(feature = "meter")]
+                    (
+                        "meter".into(),
+                        crate::envelope_meter::Meter::for_process()
+                            .snapshot()
+                            .map_err(unmapped)?,
+                    ),
                     ("max_ram_gib".into(), Tree::Num("16".into())),
                     ("max_cores".into(), Tree::Num("8".into())),
                     ("max_wall_s".into(), Tree::Num("3600".into())),

@@ -462,6 +462,7 @@ Exit codes: 0 clean, 2 findings, 3 usage error.
 USAGE
   fi
   cp "${ENVELOPE_SH}" "${_mpr_dir}/scripts/lib/envelope.sh"
+  cp "${REPO_ROOT}/scripts/lib/envelope_guard.py" "${_mpr_dir}/scripts/lib/envelope_guard.py"
 
   cat > "${_mpr_dir}/Cargo.toml" <<'EOF'
 [package]
@@ -510,7 +511,7 @@ EOF
   git -C "$_mpr_dir" init -q
   git -C "$_mpr_dir" config user.email "test@example.com"
   git -C "$_mpr_dir" config user.name "Test"
-  git -C "$_mpr_dir" add Cargo.toml src/lib.rs scripts/lib/envelope.sh scripts/lib/tests/sample_test.sh
+  git -C "$_mpr_dir" add Cargo.toml src/lib.rs scripts/lib/envelope.sh scripts/lib/envelope_guard.py scripts/lib/tests/sample_test.sh
   git -C "$_mpr_dir" commit -q -m "init"
 }
 

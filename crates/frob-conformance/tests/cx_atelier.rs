@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_conformance::alloc::{
     ALLOCATIONS_PATH, AllocationLedger, RegistryKind, validate_cx_rows, validate_ledger,
+    validate_provisional_tags,
 };
 use frob_conformance::compendium::rat::{Rat, r, ri};
 use frob_conformance::control_runner::history::CONTROL_HISTORY_PATH;
@@ -306,7 +307,7 @@ fn block_request_of_two() {
     let late = late_atel_ids(&root);
     let (cxs, _) = Counterexamples::load(&root).expect("load counterexamples.toml");
 
-    // Negative control: unmapped provisional tag at milestone exit fails ProvisionalTagPastDue.
+    // Negative control 1: clearing a numbered row inside a `filled` block fails `MissingNumber`.
     let mut mutated = cxs.all().to_vec();
     let r0 = mutated
         .iter_mut()
@@ -326,8 +327,58 @@ fn block_request_of_two() {
         true,
         Some(&pending),
     )
-    .expect_err("unmapped late tag must fail");
-    assert_eq!(err.reason, HarnessReason::ProvisionalTagPastDue);
+    .expect_err("hole in filled N28-CX block must fail");
+    assert_eq!(err.reason, HarnessReason::MissingNumber);
+
+    // Live workspace must have zero past-due N28-CX provisional tags at M1.
+    if let Err(live_viols) = validate_provisional_tags(&root, &ledger, "M1", &[]) {
+        let n28_viols: Vec<_> = live_viols
+            .into_iter()
+            .filter(|v| v.owner == "N28-CX" || LATE_ATEL_SLUGS.contains(&v.tag.as_str()))
+            .collect();
+        assert!(
+            n28_viols.is_empty(),
+            "live workspace must have zero past-due N28-CX tags at M1: {n28_viols:?}"
+        );
+    }
+
+    // Negative control 2: unmapped provisional tag at milestone exit (M1) fails `ProvisionalTagPastDue`.
+    let scratch = scratch_dir("tag-past-due");
+    stage_registry_tree(&root, &scratch);
+    let planted_tests = scratch.join("crates/frob-conformance/tests");
+    fs::create_dir_all(&planted_tests).expect("mkdir planted tests");
+    let tag_fn = ["fn test_", "cx_28l_1", "_planted() {}\n"].concat();
+    fs::write(planted_tests.join("planted_atel_tag.rs"), tag_fn).expect("write planted test");
+    let planted_derivs = scratch.join("docs/derivations");
+    fs::create_dir_all(&planted_derivs).expect("mkdir planted derivations");
+    fs::write(
+        planted_derivs.join("planted_atel_tag.md"),
+        format!(
+            "Unmapped provisional reference to {}.\n",
+            LATE_ATEL_SLUGS[0]
+        ),
+    )
+    .expect("write planted derivation");
+    let viols = validate_provisional_tags(&scratch, &ledger, "M1", &[])
+        .expect_err("past-due provisional tag at M1 must fail");
+    assert!(
+        viols.iter().any(|v| {
+            v.reason == HarnessReason::ProvisionalTagPastDue
+                && v.tag == LATE_ATEL_SLUGS[0]
+                && v.field.starts_with("fn ")
+        }),
+        "expected ProvisionalTagPastDue on planted test fn for {}, got {viols:?}",
+        LATE_ATEL_SLUGS[0]
+    );
+    assert!(
+        viols.iter().any(|v| {
+            v.reason == HarnessReason::ProvisionalTagPastDue
+                && v.tag == LATE_ATEL_SLUGS[0]
+                && v.field == "body"
+        }),
+        "expected ProvisionalTagPastDue on planted derivation body for {}, got {viols:?}",
+        LATE_ATEL_SLUGS[0]
+    );
 }
 
 #[test]

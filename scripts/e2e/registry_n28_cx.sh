@@ -52,6 +52,7 @@ for rel in [
     "crates/frob-conformance/registry/safety.toml",
     "registries/gates.toml",
     "registries/decisions.toml",
+    "registries/refusals.toml",
     "registries/invariants.toml",
 ]:
     s = src / rel
@@ -59,6 +60,14 @@ for rel in [
         d = dst / rel
         d.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(s, d)
+for dir_rel in ["docs/pilots", "receipts/pilots"]:
+    sdir = src / dir_rel
+    if sdir.is_dir():
+        ddir = dst / dir_rel
+        ddir.mkdir(parents=True, exist_ok=True)
+        for f in sorted(sdir.iterdir()):
+            if f.is_file():
+                shutil.copy2(f, ddir / f.name)
 PY
 }
 
@@ -190,7 +199,7 @@ DRY="${E2E_DRY_RUN:-0}"
 export FROB_TEST_SEED="${E2E_SEED}"
 
 if [ "${DRY}" != "1" ] && [ -z "${FROB_N28_CX_BUILD_FREE:-}" ]; then
-  CARGO_TARGET_DIR="$(frob_target_dir "frob-n28cx-${E2E_RUN_ID}")"
+  CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(frob_target_dir "frob-n28cx-${E2E_RUN_ID}")}"
   export CARGO_TARGET_DIR
   export CARGO_BUILD_BUILD_DIR="${CARGO_TARGET_DIR}"
   export CARGO_PROFILE_DEV_DEBUG=0
@@ -219,7 +228,10 @@ _run_verify_plant() {
     caught=1
   fi
   e2e_assert_eq "plant_${plant}_caught" "${caught}" "0"
-  exit 1
+  if [ "${caught}" -eq 1 ]; then
+    exit 1
+  fi
+  exit 0
 }
 
 for _p in no-plant unknown-gate digit-changed shared-equivalent stale-tag; do
@@ -254,17 +266,25 @@ else
   SCRATCH_CTRL="${SCRATCH_TREE}/crates/frob-conformance/registry/controls.toml"
   CTRL_AFTER_P1=""
   if [ "${DRY}" != "1" ]; then
+    e2e_assert_eq "seed_controls_pass1_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
     CTRL_AFTER_P1="$(_file_sha256 "${SCRATCH_CTRL}")"
   fi
   FROB_SEED_ROOT="${SCRATCH_TREE}" _in_workspace e2e_cmd --name "seed_controls_pass2" -- \
     cargo test -p frob-conformance --test seed_controls -- --ignored seed
   if [ "${DRY}" != "1" ]; then
+    e2e_assert_eq "seed_controls_pass2_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
     e2e_assert_eq "controls_idempotent_second_seed" "$(_file_sha256 "${SCRATCH_CTRL}")" "${CTRL_AFTER_P1}" --gate "GATE-GAUNT-01"
   fi
   FROB_SEED_ROOT="${SCRATCH_TREE}" _in_workspace e2e_cmd --name "seed_join" -- \
     cargo test -p frob-conformance --test seed_join
+  if [ "${DRY}" != "1" ]; then
+    e2e_assert_eq "seed_join_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+  fi
   _in_workspace e2e_cmd --name "registry_report_ch28" -- \
     cargo run -p frob-conformance --example registry_report -- controls --chapter 28 --repo-root "${SCRATCH_TREE}" --json
+  if [ "${DRY}" != "1" ]; then
+    e2e_assert_eq "registry_report_ch28_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+  fi
 fi
 
 e2e_step "row_audit" "Audit all 19 Atelier CX rows, equivalents, arithmetic, and obligations"

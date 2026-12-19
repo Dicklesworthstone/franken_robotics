@@ -1,6 +1,7 @@
 //! Producer-side certificate serialization, independent from the offline auditor.
 //!
-//! This BD-133 slice writes exact fixed-stance and three-tick docking inclusion
+//! The rigid-frame writer emits exact polynomial identities and their
+//! counterexamples. The mission writers emit fixed-stance and docking inclusion
 //! candidates, plus fixed-box or affine-RHS Farkas exclusion bundles, from
 //! explicit mathematical inputs. The library does not solve systems,
 //! check witnesses, adapt arbitrary proof objects, or return audited evidence.

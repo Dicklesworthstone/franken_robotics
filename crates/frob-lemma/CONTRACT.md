@@ -8,6 +8,17 @@ the fixed-stance `lp-primal` and three-tick docking `finite-game` inclusion
 profiles, and the fixed-box and affine RHS interval `lp-farkas` exclusion
 profiles accepted by the independent auditor's schema.
 
+The `bundle::rigid` writer emits the unconditional polynomial profile
+for frame identities. `RigidCard::write` returns canonical query and
+bundle bytes, a query digest, the singleton Merkle root and a final
+bundle digest. The `rigid_card` example writes one specimen to stdout
+without a trailing newline. Its `--all` mode emits tab-separated names
+and canonical bytes. An expected verdict is only a test expectation.
+The statements and their independent checks cover
+[adjoint composition](../../docs/math/cards/T-04.md),
+[power pairing](../../docs/math/cards/T-05.md) and
+[the coadjoint sign and parity](../../docs/math/cards/T-16.md).
+
 The writer constructs a candidate, not an audited result. It does not solve a
 linear program, establish separation, derive equations from a robot model, or
 run `frob-verify`. The consumer must submit the returned bundle and query to

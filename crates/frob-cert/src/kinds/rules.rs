@@ -397,6 +397,7 @@ impl RuleId {
             | Self::FieldUnitsMismatch
             | Self::FieldFrameMismatch
             | Self::FieldPortOrder
+            | Self::PolyIdentityCheckFailed
             | Self::IntervalBoxCheckFailed
             | Self::FiniteGameCheckFailed
             | Self::LpFarkasCheckFailed

@@ -109,7 +109,7 @@ Every rejection names a `RuleId` from this closed catalogue (`<area>.<rule>`).
 | `class.no-receipt` | `class` | FROB-REF-834 |
 | `flags.missing` | `flags` | FROB-REF-833 |
 | `flags.true` | `flags` | FROB-REF-833 |
-| `poly-identity.check-failed` | `poly-identity` | - |
+| `poly-identity.check-failed` | `poly-identity` | FROB-REF-829 |
 | `rational-ldlt.check-failed` | `rational-ldlt` | - |
 | `interval-box.check-failed` | `interval-box` | FROB-REF-829 |
 | `interval-root.check-failed` | `interval-root` | - |

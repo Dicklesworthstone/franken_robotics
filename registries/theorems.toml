@@ -1,0 +1,41 @@
+# Polynomial candidates are hypotheses until a kernel-bound receipt is checked.
+# A route's class describes what it can establish. Only checked routes report it.
+[[card]]
+id = "T-04"
+statement = "For g and h in SE(3), Ad(gh) = Ad(g) Ad(h) and the wrench map from b to a is the inverse transpose of the twist map from b to a."
+tier = ["S"]
+routes = [{ kind = "poly-identity", route = "poly-identity", class = "Certified", status = "hypothesis" }]
+constructions = ["C-02", "C-04"]
+consumers = ["K-ad-se3"]
+statement_doc = "docs/math/cards/T-04.md"
+receipts = []
+
+[[card]]
+id = "T-05"
+statement = "Power pairing is invariant when a wrench and a twist in the same frame about the same origin move by the inverse transpose and the adjoint of the same proper rigid transform."
+tier = ["S"]
+routes = [{ kind = "poly-identity", route = "poly-identity", class = "Certified", status = "hypothesis" }]
+constructions = ["C-02"]
+consumers = ["K-ad-se3"]
+statement_doc = "docs/math/cards/T-05.md"
+receipts = []
+
+[[card]]
+id = "T-11"
+statement = "An independent rational screw basis either spans a bracket-closed Lie algebra of the stated Hervé class or has a witnessed nonzero bracket component outside its span and defines an ordered product of one-parameter subgroups."
+tier = ["S"]
+routes = [{ kind = "poly-identity", route = "poly-identity", class = "Certified", status = "hypothesis" }]
+constructions = ["C-01"]
+consumers = ["K-fk-level", "K-twist-level"]
+statement_doc = "docs/math/cards/T-11.md"
+receipts = []
+
+[[card]]
+id = "T-16"
+statement = "The algebra coadjoint is the transpose of ad with no minus sign. Mapping angular slots axially and linear slots polarly under an improper isometry preserves the bracket and pairing."
+tier = ["S"]
+routes = [{ kind = "poly-identity", route = "poly-identity", class = "Certified", status = "hypothesis" }]
+constructions = ["C-04", "C-09"]
+consumers = ["ad", "ad_star", "parity"]
+statement_doc = "docs/math/cards/T-16.md"
+receipts = []

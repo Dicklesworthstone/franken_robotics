@@ -200,7 +200,162 @@ fn balance(h: &mut [Vec<Complex>]) -> Result<(), Error> {
     Err(Error::Invalid("spectral balancing did not converge"))
 }
 
-pub(super) fn eigenvalues(matrix: &DenseMatrix) -> Result<Vec<Eigenvalue>, Error> {
+// The exact nonzero pattern admits a simultaneous permutation to block
+// triangular form. One-way feedthrough must not set a diagonal block's
+// balancing scales. In particular, it can hide a tiny edge closing a
+// three-cycle with order-one loop gain. No threshold is used here.
+fn components(matrix: &DenseMatrix) -> Vec<Vec<usize>> {
+    let n = matrix.rows();
+    let mut reach: Vec<u128> = (0..n)
+        .map(|i| {
+            (0..n).fold(1 << i, |bits, j| {
+                if matrix.get(i, j) == 0. {
+                    bits
+                } else {
+                    bits | (1 << j)
+                }
+            })
+        })
+        .collect();
+    for k in 0..n {
+        let through = reach[k];
+        for row in &mut reach {
+            if *row & (1 << k) != 0 {
+                *row |= through;
+            }
+        }
+    }
+    let mut seen = 0_u128;
+    let mut result = Vec::new();
+    for (i, &from) in reach.iter().enumerate() {
+        if seen & (1 << i) != 0 {
+            continue;
+        }
+        let mut block = Vec::new();
+        for (j, &to) in reach.iter().enumerate() {
+            if from & (1 << j) != 0 && to & (1 << i) != 0 {
+                seen |= 1 << j;
+                block.push(j);
+            }
+        }
+        result.push(block);
+    }
+    result
+}
+
+fn add_up(a: f64, b: f64) -> f64 {
+    // Nonnegative terms. For a finite sum, subtracting the larger
+    // summand is exact (Sterbenz). Keep exact row sums of one.
+    let sum = a + b;
+    if sum.is_finite() && sum - a.max(b) < a.min(b) {
+        sum.next_up()
+    } else {
+        sum
+    }
+}
+
+// A backward-stable QR iteration need not give a forward-stable verdict
+// on a nonnormal matrix. Prove rho(A) <= 1 independently on the original,
+// unscaled entries by bounding ||A^(2^k)||_inf from above. A failed bound
+// is inconclusive, not proof of instability.
+fn power_bound(matrix: &DenseMatrix, indices: &[usize]) -> bool {
+    let n = indices.len();
+    if indices.iter().all(|&i| {
+        indices
+            .iter()
+            .fold(0., |r, &j| add_up(r, matrix.get(i, j).abs()))
+            <= 1.
+    }) {
+        return true;
+    }
+    // An exact binary similarity can reduce the rounding bound by many
+    // orders. It must be reversible on the original entries, independently
+    // of any division by the largest coefficient in the QR calculation.
+    let mut scaled: Vec<Vec<Complex>> = indices
+        .iter()
+        .map(|&i| {
+            indices
+                .iter()
+                .map(|&j| Complex(matrix.get(i, j), 0.))
+                .collect()
+        })
+        .collect();
+    if balance(&mut scaled).is_err() {
+        return false;
+    }
+    let mut x: Vec<Vec<f64>> = scaled
+        .into_iter()
+        .map(|row| row.into_iter().map(|z| z.0).collect())
+        .collect();
+    let mut radius = 0.;
+    for k in 0..=16 {
+        let mut norm = 0.0_f64;
+        for row in &x {
+            let bound = row.iter().fold(0., |total, v| add_up(total, v.abs()));
+            if !bound.is_finite() {
+                return false;
+            }
+            norm = norm.max(bound);
+        }
+        if add_up(norm, radius) <= 1. {
+            return true;
+        }
+        if k == 16 {
+            break;
+        }
+        // For X approximating a power within r in the infinity norm,
+        // the next error is bounded by (2||X||+r)r plus the rounding
+        // of X*X. Each length-n FMA dot has error <= gamma_n |X||X|;
+        // use 2n eps for n<=128 and an absolute floor for underflow.
+        let propagation = (add_up(add_up(norm, norm), radius) * radius).next_up();
+        let gamma = 2. * (n as f64) * f64::EPSILON;
+        let rounding = ((norm * norm).next_up() * gamma).next_up();
+        radius = add_up(
+            propagation,
+            add_up(rounding, (2 * n * n) as f64 * f64::MIN_POSITIVE),
+        );
+        if !radius.is_finite() || radius >= 1. {
+            return false;
+        }
+        let mut square = vec![vec![0.; n]; n];
+        for (row, target) in x.iter().zip(&mut square) {
+            for (&a, right) in row.iter().zip(&x) {
+                for (entry, &b) in target.iter_mut().zip(right) {
+                    *entry = a.mul_add(b, *entry);
+                }
+            }
+        }
+        x = square;
+    }
+    false
+}
+
+fn signed_permutation(matrix: &DenseMatrix) -> bool {
+    let mut used = 0_u128;
+    for i in 0..matrix.rows() {
+        let mut found = false;
+        for j in 0..matrix.cols() {
+            let x = matrix.get(i, j);
+            if x == 0. {
+                continue;
+            }
+            if found || x.abs() != 1. || used & (1 << j) != 0 {
+                return false;
+            }
+            used |= 1 << j;
+            found = true;
+        }
+        if !found {
+            return false;
+        }
+    }
+    true
+}
+
+pub(super) fn eigenvalues(
+    matrix: &DenseMatrix,
+    projection_of: Option<&DenseMatrix>,
+) -> Result<Vec<Eigenvalue>, Error> {
     let n = matrix.rows();
     if n == 0 || n != matrix.cols() || n > 128 {
         return Err(Error::Invalid("spectrum order must be in 1..=128"));
@@ -208,8 +363,37 @@ pub(super) fn eigenvalues(matrix: &DenseMatrix) -> Result<Vec<Eigenvalue>, Error
     if (0..n).any(|i| (0..n).any(|j| !matrix.get(i, j).is_finite())) {
         return Err(Error::Invalid("nonfinite spectral operator"));
     }
+    // A signed permutation is an exact isometry. Its true orthogonal
+    // restrictions have unit-modulus poles even when the rounded Q^T A Q
+    // cannot prove contraction. The caller still checks every such pole
+    // against the original spectrum, including multiplicities.
+    let isometry = projection_of.is_some_and(signed_permutation);
+    let mut poles = Vec::with_capacity(n);
+    for indices in components(matrix) {
+        if let [i] = indices.as_slice() {
+            poles.push(Eigenvalue {
+                real: Scalar::new(matrix.get(*i, *i)),
+                imaginary: Scalar::new(0.),
+            });
+            continue;
+        }
+        let roots = component_roots(matrix, &indices)?;
+        if !isometry
+            && roots.iter().all(|z| z.modulus().value() <= 1.)
+            && !power_bound(matrix, &indices)
+        {
+            return Err(Error::Invalid("unresolved unit-circle classification"));
+        }
+        poles.extend(roots);
+    }
+    Ok(poles)
+}
+
+fn component_roots(source: &DenseMatrix, indices: &[usize]) -> Result<Vec<Eigenvalue>, Error> {
+    let n = indices.len();
+    let get = |i: usize, j: usize| source.get(indices[i], indices[j]);
     let scale = (0..n)
-        .flat_map(|i| (0..n).map(move |j| matrix.get(i, j).abs()))
+        .flat_map(|i| (0..n).map(move |j| get(i, j).abs()))
         .fold(0.0_f64, f64::max);
     if scale == 0. {
         return Ok(vec![
@@ -225,7 +409,7 @@ pub(super) fn eigenvalues(matrix: &DenseMatrix) -> Result<Vec<Eigenvalue>, Error
     // move the poles by order one.
     if (0..n).any(|i| {
         (0..n).any(|j| {
-            let v = matrix.get(i, j);
+            let v = get(i, j);
             v != 0. && !(v / scale).is_normal()
         })
     }) {
@@ -234,11 +418,7 @@ pub(super) fn eigenvalues(matrix: &DenseMatrix) -> Result<Vec<Eigenvalue>, Error
         ));
     }
     let mut h: Vec<Vec<_>> = (0..n)
-        .map(|i| {
-            (0..n)
-                .map(|j| Complex(matrix.get(i, j) / scale, 0.))
-                .collect()
-        })
+        .map(|i| (0..n).map(|j| Complex(get(i, j) / scale, 0.)).collect())
         .collect();
     balance(&mut h)?;
     for j in 0..n {
@@ -314,7 +494,10 @@ pub(super) fn eigenvalues(matrix: &DenseMatrix) -> Result<Vec<Eigenvalue>, Error
 
 // A row-wise nearest neighbour would silently compare one full root
 // twice. Enforce multiplicity with a perfect matching at the tolerance.
+// Even a sub-tolerance displacement cannot erase an outside pole. The
+// spectrum of an exact signed permutation is known to lie on the circle.
 pub(super) fn match_spectra(
+    source: &DenseMatrix,
     full: &[Eigenvalue],
     blocks: &[Eigenvalue],
     tolerance: f64,
@@ -341,12 +524,17 @@ pub(super) fn match_spectra(
     if full.len() != blocks.len() {
         return None;
     }
+    let isometry = signed_permutation(source);
     let distances: Vec<Vec<_>> = full
         .iter()
         .map(|x| {
+            let outside = !isometry && x.modulus().value() > 1.;
             blocks
                 .iter()
                 .map(|y| {
+                    if outside && y.modulus().value() <= 1. {
+                        return f64::INFINITY;
+                    }
                     (x.real.value() - y.real.value())
                         .hypot(x.imaginary.value() - y.imaginary.value())
                 })

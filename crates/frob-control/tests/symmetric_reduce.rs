@@ -290,6 +290,154 @@ fn upper_corner_and_two_lower_couplings_form_a_single_unstable_cycle() {
 }
 
 #[test]
+fn one_way_feedthrough_cannot_hide_an_unstable_diagonal_component() {
+    let obs = robot(Dn(5), 1, |_| {});
+    let mut scene = stand(5);
+    scene.conditions.twist.linear[0] = 1;
+    scene.conditions.twist.angular[2] = 1;
+    let proof = UseGroup::compute(&obs, live(&obs), &scene).unwrap();
+    assert_eq!(proof.selected().elements(), [0]);
+    // The central cycle has characteristic (z-.5)^3 - 1. The incoming
+    // and outgoing edges mask its imbalance while adding only two .5
+    // poles. Include a noncontiguous permutation of the same graph.
+    for exponent in [54, 128, 480] {
+        let h = 2_f64.powi(exponent);
+        for p in [[0, 1, 2, 3, 4], [2, 4, 1, 0, 3]] {
+            let mut a = vec![0.; 25];
+            for i in 0..5 {
+                a[i * 6] = 0.5;
+            }
+            for (i, j, x) in [
+                (0, 1, h),
+                (0, 2, 1.),
+                (1, 3, h),
+                (2, 1, 1.),
+                (3, 2, 1. / h),
+                (3, 4, h),
+            ] {
+                a[p[i] * 5 + p[j]] = x;
+            }
+            let report = blocks(&proof, &op(5, &a)).unwrap();
+            let full = &report.blocks[0];
+            assert!(full.outside_unit_circle());
+            assert_eq!(full.spectrum.len(), 5);
+            assert_eq!(
+                full.spectrum
+                    .iter()
+                    .filter(|z| z.real.value() == 0.5 && z.imaginary.value() == 0.)
+                    .count(),
+                2
+            );
+            assert!(
+                full.spectrum
+                    .iter()
+                    .any(|z| (z.real.value() - 1.5).hypot(z.imaginary.value()) < 1e-12)
+            );
+            if exponent == 54 {
+                // Closing the loop forms one strongly connected component.
+                // Perron monotonicity preserves the unstable lower bound.
+                a[p[4] * 5 + p[0]] = 2_f64.powi(-300);
+                outside_or_unresolved(&proof, &op(5, &a));
+            }
+        }
+    }
+}
+
+fn outside_or_unresolved(proof: &UseGroup, op: &LinearOperator) {
+    match blocks(proof, op) {
+        Ok(r) => assert!(r.blocks.iter().any(|b| b.outside_unit_circle())),
+        Err(Error::Invalid("unresolved unit-circle classification")) => (),
+        Err(e) => panic!("unexpected spectral failure {e:?}"),
+    }
+}
+
+#[test]
+fn weak_return_edge_in_an_irreducible_matrix_requires_a_stability_bound() {
+    let obs = robot(D2, 1, |_| {});
+    let mut scene = stand(4);
+    scene.conditions.twist.linear[0] = 1;
+    scene.conditions.twist.angular[2] = 1;
+    let proof = UseGroup::compute(&obs, live(&obs), &scene).unwrap();
+    assert_eq!(proof.selected().elements(), [0]);
+    for p in [54, 64, 80, 92] {
+        let d = 0.5 - 2_f64.powi(-p / 2 - 5);
+        let tiny = 2_f64.powi(-p);
+        // With no reverse edge, the positive root is
+        // d+sqrt(.25+gap^2+sqrt(tiny/8)). Adding the positive edge
+        // cannot decrease the spectral radius of a nonnegative matrix.
+        for (gap, reverse) in [(0., 0.), (2_f64.powi(-20), 2_f64.powi(-90))] {
+            assert!(d + (0.25 + gap * gap + (tiny / 8.).sqrt()).sqrt() > 1.);
+            let a = [
+                d + gap,
+                0.5,
+                0.,
+                0.5,
+                0.5,
+                d - gap,
+                reverse,
+                0.,
+                0.,
+                tiny,
+                d + gap,
+                0.5,
+                0.,
+                0.,
+                0.5,
+                d - gap,
+            ];
+            outside_or_unresolved(&proof, &op(4, &a));
+        }
+    }
+}
+
+#[test]
+fn sub_tolerance_rounding_cannot_hide_an_outside_pole_in_the_projected_basis() {
+    // In the normalized C2 basis, two rounded multiplies by 1/sqrt(2)
+    // can erase the one-ULP step across the stability boundary.
+    let a = 1_f64.next_up();
+    let operator = op(2, &[a, 0., 0., a]);
+    match blocks(&c2(), &operator) {
+        Ok(report) => assert!(report.blocks.iter().all(|b| b.outside_unit_circle())),
+        Err(error) => assert_eq!(failure(error).pointer, "/blocks/spectrum"),
+    }
+    // Binary-exact, stochastic rows of norm one are nonexpansive.
+    let neutral = blocks(&c2(), &op(2, &[0.5; 4])).unwrap();
+    assert!(neutral.blocks.iter().all(|b| !b.outside_unit_circle()));
+}
+
+#[test]
+fn transient_amplification_can_still_certify_a_stable_operator() {
+    let obs = robot(C2, 1, |_| {});
+    let mut scene = stand(2);
+    scene.conditions.twist.linear[0] = 1;
+    scene.conditions.twist.angular[2] = 1;
+    let proof = UseGroup::compute(&obs, live(&obs), &scene).unwrap();
+    assert_eq!(proof.selected().elements(), [0]);
+    let report = blocks(&proof, &op(2, &[0.4, 1.2, 0.05, 0.4])).unwrap();
+    let full = &report.blocks[0];
+    assert!(!full.outside_unit_circle());
+    for sign in [-1., 1.] {
+        let target = 0.4 + sign * 0.06_f64.sqrt();
+        assert!(
+            full.spectrum
+                .iter()
+                .any(|z| (z.real.value() - target).abs() < 1e-12)
+        );
+    }
+    let h = 2_f64.powi(480);
+    let skew = blocks(&proof, &op(2, &[0., h, 0.25 / h, 0.])).unwrap();
+    let full = &skew.blocks[0];
+    assert!(!full.outside_unit_circle());
+    for pole in [-0.5, 0.5] {
+        assert!(
+            full.spectrum
+                .iter()
+                .any(|z| (z.real.value() - pole).abs() < 1e-12)
+        );
+    }
+}
+
+#[test]
 fn c3_yaw_keeps_rotation_pairs_without_inventing_a_mirror() {
     let obs = robot(Dn(6), 1, |_| {});
     let mut scene = stand(6);

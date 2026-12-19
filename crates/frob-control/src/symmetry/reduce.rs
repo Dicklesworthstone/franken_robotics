@@ -370,7 +370,7 @@ pub fn blocks(proof: &UseGroup, op: &LinearOperator) -> Result<ReductionReport, 
     op.precheck(proof)?;
     let restricted = Representation::restrict(proof, op.space)?;
     let full = &op.matrix;
-    let reference = eigenvalues(full)?;
+    let reference = eigenvalues(full, None)?;
     let mut blocks = Vec::new();
     let (kind, check) = match restricted.action.projectors()? {
         None => {
@@ -401,7 +401,7 @@ pub fn blocks(proof: &UseGroup, op: &LinearOperator) -> Result<ReductionReport, 
                         "an invariant block subspace".into(),
                     ));
                 }
-                let spectrum = eigenvalues(&block)?;
+                let spectrum = eigenvalues(&block, Some(full))?;
                 roots.extend(&spectrum);
                 blocks.push(BlockInfo {
                     label: p.irrep_name,
@@ -410,11 +410,11 @@ pub fn blocks(proof: &UseGroup, op: &LinearOperator) -> Result<ReductionReport, 
                     spectrum,
                 });
             }
-            let maximum = match_spectra(&reference, &roots, SPECTRUM_BOUND).ok_or_else(|| {
+            let maximum = match_spectra(full, &reference, &roots, SPECTRUM_BOUND).ok_or_else(|| {
                 refused(
                     "/blocks/spectrum".into(),
                     "block and unrestricted eigenvalue multisets differ".into(),
-                    format!("pairing within {SPECTRUM_BOUND} including multiplicity"),
+                    format!("pairing within {SPECTRUM_BOUND} preserving multiplicity and outside poles"),
                 )
             })?;
             (

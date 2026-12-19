@@ -9904,6 +9904,205 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-659"
+section = "§26.3, §26.14"
+owner = "GATE-NEMESIS-01"
+fixture = "nemesis-illegal-edit"
+same_as = ""
+case = "Planted illegal edit"
+truth = { kind = "text", value = "Refused with FROB-REF-360 and the violated bound named; 100 of 100 planted illegal edits refused (GATE-NEMESIS-01)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A profile with the bound removed admits it", nc = [] }
+derivation = "docs/derivations/nemesis/search-space-and-oracle.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-660"
+section = "§26.5, §26.14"
+owner = "GATE-NEMESIS-01"
+fixture = "nemesis-impossible-doorway"
+same_as = ""
+case = "Planted impossible trap: a doorway narrower than the body (body 0.75 m, door 0.70 m clear)"
+truth = { kind = "text", value = "`infeasible-for-candidate` with the bottleneck named; never a counterexample; 0 of 100 planted impossible traps counted (GATE-NEMESIS-01)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee"]
+control = { text = "An oracle that checks a point robot calls it solvable (BD-271:nemesis-oracle-point-robot)", nc = [] }
+derivation = "docs/derivations/nemesis/search-space-and-oracle.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-661"
+section = "§26.5, §26.14"
+owner = "GATE-NEMESIS-01"
+fixture = "nemesis-solvable-trap"
+same_as = ""
+case = "Planted solvable trap of known nominal probability (trigger box z₁ > 2.3263 and z₂ > 2.7478: 0.01 × 0.003 = 3 × 10⁻⁵)"
+truth = { kind = "text", value = "Found, with a causal witness attached; at least 95 of 100 planted solvable traps receive a witness (GATE-NEMESIS-01)" }
+tolerance = { kind = "gate", id = "GATE-NEMESIS-01" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "Card-uniform randomization at the same budget, as the baseline (GATE-NEMESIS-02)", nc = [] }
+derivation = "docs/derivations/nemesis/search-space-and-oracle.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-662"
+section = "§26.6, §26.14"
+owner = "GATE-NEMESIS-06"
+fixture = "nemesis-artifact-guard"
+same_as = ""
+case = "Planted artifacts: box-cone traction (a box-linearized friction cone grants √2·μ along its diagonals: 49.05 N against 69.37 N for 10 kg at μ = 0.5); energy-pumping penetration recovery (1 kg, 1 mm removed in a 2 ms step: 0.5 m/s, 0.125 J per event; the compliant law at 10⁵ N/m stores 0.05 J)"
+truth = { kind = "text", value = "Each labelled `artifact-candidate`, with the variant that removed it" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["lockstep", "referee"]
+control = { text = "A genuine planted failure survives every variant (BD-272:nemesis-guard-off)", nc = [] }
+derivation = "docs/derivations/nemesis/artifact-guard.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-663"
+section = "§26.7, §26.14"
+owner = "GATE-NEMESIS-03"
+fixture = "nemesis-delta-debugging"
+same_as = ""
+case = "Planted causes of size 1, 2 and 3 among 8 to 32 edits"
+truth = { kind = "text", value = "The planted set exactly. Reference traces: n = 8, 16, 32 with planted {2}, {2, n − 1}, {1, n/2, n} take 4, 16, 26; 5, 23, 41; 6, 30, 56 distinct tests" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "The order-dependence example: with edits listed (a, c, d, e, b) and failure when {a, b} or {c, d, e} is present, delta debugging ends at {c, d, e} before the pair check (15 distinct tests) and at {a, b} after it (20 in all; at most 78 tests of one- and two-edit subsets for 12 edits) (N26a-18:nemesis-shrink-skip-pair-check)", nc = [] }
+derivation = "docs/derivations/nemesis/delta-debugging.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-664"
+section = "§26.9, §26.14"
+owner = "GATE-NEMESIS-04"
+fixture = "nemesis-zero-failure"
+same_as = ""
+case = "Zero-failure rule at δ = 0.05 for p⋆ = 10⁻⁴, 10⁻⁵, 10⁻⁶: n = ⌈ln δ/ln(1 − p⋆)⌉"
+truth = { kind = "text", value = "29,956, 299,572 and 2,995,731 nominal episodes with no failure; the tenth qualification request (δ = 0.05/110) needs 76,959 for 10⁻⁴" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Mutation N38b-57:zf-one-short: episode count one short of the exact value, ⌊ln δ/ln(1 − p⋆)⌋ (29,955; 299,571; 2,995,730; 76,958 for the tenth request; (1 − 10⁻⁴)^29,955 = 0.0500041 > 0.05); mutation N38b-57:zf-level-not-spent: the tenth request tested at the δ = 0.05 count (29,956 against 76,959); attaches GATE-GAUNT-01 (retired: cannot-fail, REC-08, CX-400: ⌊ln(1/δ)/p⋆⌋ = 29,957)", nc = [] }
+derivation = "docs/derivations/nemesis/po-nemesis-04-zero-failure.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+safe = "higher"
+
+[[ka]]
+id = "KA-665"
+section = "§26.9, §26.14"
+owner = "GATE-NEMESIS-04"
+fixture = "nemesis-defensive-mixture"
+same_as = ""
+case = "Gaussian tail by defensive mixture q = ε·p + (1 − ε)·p_shifted, shift 4, ε = 0.1; w = 1/(ε + (1 − ε)·exp(4z − 8))"
+truth = { kind = "text", value = "P(z > 4) = 3.167 × 10⁻⁵ recovered inside the confidence sequence; every weight at most 1/ε = 10 (9.970 at z = 0; 1 at z = 2; 3.727 × 10⁻⁴ at z = 4)" }
+tolerance = { kind = "gate", id = "GATE-NEMESIS-04" }
+tier = "G0"
+sites = ["host"]
+control = { text = "A mixture without its nominal share on a mis-centred proposal (failure when |z| > 4, truth 6.334 × 10⁻⁵, proposal shifted to +4 only; N26a-24:nemesis-proposal-eps-zero)", nc = [] }
+derivation = "docs/derivations/nemesis/po-nemesis-02-weight-bound.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-666"
+section = "§26.9, §26.14"
+owner = "GATE-NEMESIS-05"
+fixture = "nemesis-splitting-walk"
+same_as = ""
+case = "Splitting on a biased random walk: up-probability 0.4, start at level 1; P(reach b before 0 from a) = (1 − 1.5ᵃ)/(1 − 1.5ᵇ)"
+truth = { kind = "text", value = "Probability of reaching level 20 before level 0 is 0.5/(1.5²⁰ − 1) = 1.504 × 10⁻⁴ (level-to-level factors for levels 2, 4, 8, 16, 20: 0.4, 0.3077, 0.1649, 0.03755, 0.1973)" }
+tolerance = { kind = "gate", id = "GATE-NEMESIS-05" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Mutation BD-277:nemesis-fork-same-key (children keyed by parent address, CX-292): a walk with no noise after the fork returns identical children and is refused", nc = [] }
+derivation = "docs/derivations/nemesis/gamblers-ruin.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-667"
+section = "§26.9, §26.14"
+owner = "GATE-NEMESIS-05"
+fixture = "nemesis-good-turing"
+same_as = ""
+case = "Good–Turing monitor on a synthetic catalogue with known mode probabilities (1/2, 1/4, 1/8, 1/16, 1/32, 1/32)"
+truth = { kind = "text", value = "Unseen mass inside its interval; exact expectations at N = 20: E[N₁/N] = Σ pᵢ(1 − pᵢ)¹⁹ = 0.0635, realized unseen mass Σ pᵢ(1 − pᵢ)²⁰ = 0.0598" }
+tolerance = { kind = "gate", id = "GATE-NEMESIS-05" }
+tier = "G0"
+sites = ["host"]
+control = { text = "A monitor that counts distinct modes instead of modes seen once (0.230 at N = 20)", nc = [] }
+derivation = "docs/derivations/nemesis/good-turing.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-668"
+section = "§26.10, §26.14"
+owner = "GATE-NEMESIS-07"
+fixture = "nemesis-screening-audit"
+same_as = ""
+case = "A deliberately biased screen with a planted winner; exact bound 1 − δ^(1/m)"
+truth = { kind = "text", value = "The planted winner's removal is reported; no top-k design among 30 audited discards bounds the false-discard rate at 9.5% with 95% confidence, and 59 bound it at 5.0% (the approximation ln(1/δ)/m gives 10.0% at m = 30 and is not used)" }
+tolerance = { kind = "printed-digits", digits = 2 }
+tier = "G0"
+sites = ["host"]
+control = { text = "A screen with no bias passes; mutation N26b-06:nemesis-audit-mut-survivors-only skips discarded strata and planted winners", nc = [] }
+derivation = "docs/derivations/nemesis/screening-audit.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-669"
+section = "§26.11, §26.14"
+owner = "GATE-NEMESIS-08"
+fixture = "nemesis-coverage-certificate"
+same_as = ""
+case = "Worked instance: 40 modes of total weight 100; greedy gains 31, 22, 14, 9, 6, 4; the six largest remaining gains sum to 12"
+truth = { kind = "text", value = "86 covered; OPT₆ ≤ 86 + 12 = 98; the selection is within 86/98 = 88% of the best six-scene battery, against a worst-case guarantee of 1 − 1/e = 63%" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A selection that double-counts a mode", nc = [] }
+derivation = "docs/derivations/nemesis/po-nemesis-03-coverage-certificate.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
 id = "KA-680"
 section = "§28.4, §28.22"
 owner = "GATE-ATEL-02"

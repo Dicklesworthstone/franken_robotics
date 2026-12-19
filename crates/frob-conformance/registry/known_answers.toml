@@ -9292,7 +9292,7 @@ tier = "G1"
 sites = ["host"]
 control = { text = "The weak screen falsely accepts 1,596 bodies (N25c-12, BD-130, BD-042)", nc = [] }
 derivation = "docs/derivations/augur-stance-grid.md"
-label = "FACT: planning pilot BD-042 stance grid (to be re-run before a gate cites it)"
+label = "FACT planning pilot BD-042 stance grid (to be re-run before a gate cites it)"
 due = "M1"
 printed = ""
 slug = ""
@@ -9508,7 +9508,7 @@ tier = "G1"
 sites = ["host", "auditor"]
 control = { text = "A non-strict comparator admits the equality case (BD-129, BD-041, N25c-22)", nc = [] }
 derivation = "docs/derivations/augur-docking-family.md"
-label = "FACT: planning pilot BD-041 docking grid (to be re-run before a gate cites it)"
+label = "FACT planning pilot BD-041 docking grid (to be re-run before a gate cites it)"
 due = "M1"
 printed = ""
 slug = ""
@@ -9526,7 +9526,7 @@ tier = "G1"
 sites = ["host"]
 control = { text = "A certificate reused outside its declared hypothesis support (N25c-21, BD-041)", nc = [] }
 derivation = "docs/derivations/augur-docking-third-gain.md"
-label = "FACT: planning pilot BD-041 three-gain amendment (to be re-run before a gate cites it)"
+label = "FACT planning pilot BD-041 three-gain amendment (to be re-run before a gate cites it)"
 due = "M1"
 printed = ""
 slug = ""
@@ -9544,7 +9544,7 @@ tier = "G1"
 sites = ["host"]
 control = { text = "A fourth mechanism sharing the probe's early trace reverses all 225 held-out decisions (N25c-13, BD-291, BD-043)", nc = [] }
 derivation = "docs/derivations/augur-pad-probe.md"
-label = "FACT: planning pilot BD-043 pad-probe 900 cases (to be re-run before a gate cites it)"
+label = "FACT planning pilot BD-043 pad-probe 900 cases (to be re-run before a gate cites it)"
 due = "M3"
 printed = ""
 slug = ""
@@ -9562,7 +9562,7 @@ tier = "G1"
 sites = ["host"]
 control = { text = "A certificate applied outside its reading set (N25c-14, BD-043)", nc = [] }
 derivation = "docs/derivations/augur-pad-family.md"
-label = "FACT: planning pilot BD-043 pad family (to be re-run before a gate cites it)"
+label = "FACT planning pilot BD-043 pad family (to be re-run before a gate cites it)"
 due = "M3"
 printed = ""
 slug = ""
@@ -9706,7 +9706,7 @@ tier = "G1"
 sites = ["host"]
 control = { text = "A quotient by the mechanical group that merges {0, 3} with {1, 2} (N25b-14, N25b-17, BD-357)", nc = [] }
 derivation = "docs/derivations/ballast-projection.md"
-label = "FACT: planning pilot ballast quotient 735,471 -> 24,546 (to be re-run before a gate cites it)"
+label = "FACT planning pilot ballast quotient 735,471 -> 24,546 (to be re-run before a gate cites it)"
 due = "M3"
 printed = ""
 slug = ""
@@ -9832,7 +9832,7 @@ tier = "G2"
 sites = ["host"]
 control = { text = "none stated", nc = [] }
 derivation = "docs/derivations/augur-continuation-counts.md"
-label = "FACT: literature counts (Dietmaier/Raghavan-Roth 40 and 16; to be re-read before a gate cites it)"
+label = "FACT literature counts (Dietmaier/Raghavan-Roth 40 and 16; to be re-read before a gate cites it)"
 due = "M6"
 printed = ""
 slug = ""
@@ -9850,7 +9850,7 @@ tier = "G5"
 sites = ["host", "cuda", "metal"]
 control = { text = "Unguarded single precision: 452 false admissions and 23,438 false exclusions on the near grid (BD-355, BD-030, N25c-09)", nc = [] }
 derivation = "docs/derivations/augur-boundary-screen-65536.md"
-label = "FACT: planning pilot docking boundary 65,536 rows (to be re-run before a gate cites it)"
+label = "FACT planning pilot docking boundary 65,536 rows (to be re-run before a gate cites it)"
 due = "M4"
 printed = ""
 slug = ""
@@ -9868,7 +9868,7 @@ tier = "G2"
 sites = ["host"]
 control = { text = "none stated", nc = [] }
 derivation = "docs/derivations/augur-docking-scenario-lp.md"
-label = "FACT: planning pilot 51 scenario-tree LPs (to be re-run before a gate cites it)"
+label = "FACT planning pilot 51 scenario-tree LPs (to be re-run before a gate cites it)"
 due = "M1"
 printed = ""
 slug = ""
@@ -9886,7 +9886,7 @@ tier = "G2"
 sites = ["host"]
 control = { text = "none stated", nc = [] }
 derivation = "docs/derivations/augur-stance-second-lowering.md"
-label = "FACT: planning pilot BD-042 stance cross-check (to be re-run before a gate cites it)"
+label = "FACT planning pilot BD-042 stance cross-check (to be re-run before a gate cites it)"
 due = "M1"
 printed = ""
 slug = ""
@@ -9940,7 +9940,7 @@ tier = "G1"
 sites = ["host"]
 control = { text = "Support-polygon-plus-total-capacity screen accepts 1,596 bodies the exact classifier rejects (N28a-06, BD-100)", nc = [] }
 derivation = "docs/derivations/atelier-a08-stance.md"
-label = "FACT: planning pilot BD-042 stance enumeration (11,520 cases; to be re-run before a gate cites it)"
+label = "FACT planning pilot BD-042 stance enumeration (11,520 cases; to be re-run before a gate cites it)"
 due = "M1"
 printed = ""
 slug = ""
@@ -10012,7 +10012,7 @@ tier = "G1"
 sites = ["host"]
 control = { text = "Instantaneous-current model gives 2.6917 for both and misses the stable case (N28a-09, N28a-11)", nc = [] }
 derivation = "docs/derivations/fixture-cart-sill-dock/ka-610.md"
-label = "FACT: planning pilot wheel-loop stability (1.4820 vs 0.9207; to be re-run before a gate cites it)"
+label = "FACT planning pilot wheel-loop stability (1.4820 vs 0.9207; to be re-run before a gate cites it)"
 due = "M1"
 printed = ""
 slug = ""
@@ -10246,7 +10246,7 @@ tier = "G1"
 sites = ["host"]
 control = { text = "The key without delivery time keeps a stale promotion (BD-292, BD-347)", nc = [] }
 derivation = "docs/derivations/atelier-camera-revalidate.md"
-label = "FACT: planning pilot BD-043 four-state camera revalidation (to be re-run before a gate cites it)"
+label = "FACT planning pilot BD-043 four-state camera revalidation (to be re-run before a gate cites it)"
 due = "M3"
 printed = ""
 slug = ""
@@ -10282,7 +10282,7 @@ tier = "G1"
 sites = ["host"]
 control = { text = "A hash match taken as verdict transfer (BD-347, N28a-23)", nc = [] }
 derivation = "docs/derivations/atelier-docking-support.md"
-label = "FACT: planning pilot BD-041 docking support enlargement (34,590 positive decisions; to be re-run before a gate cites it)"
+label = "FACT planning pilot BD-041 docking support enlargement (34,590 positive decisions; to be re-run before a gate cites it)"
 due = "M4"
 printed = ""
 slug = ""

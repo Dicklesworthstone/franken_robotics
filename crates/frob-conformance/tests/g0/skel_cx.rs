@@ -19,7 +19,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use frob_conformance::alloc::{
     ALLOCATIONS_PATH, AllocationLedger, RegistryKind, validate_cx_rows, validate_ledger,
 };
-use frob_conformance::compendium::rat::{Rat, r, ri};
+use frob_conformance::compendium::{
+    d1,
+    d5::MatQ,
+    d6,
+    rat::{Rat, mat3_eye, mat3_scale, r, ri, vec3_zero},
+};
 use frob_conformance::control_runner::history::{CONTROL_HISTORY_PATH, load_history};
 use frob_conformance::controls::{
     CONTROLS_PATH, ControlReason, load_and_validate as validate_controls, serialize_controls_file,
@@ -240,7 +245,13 @@ fn cx125_masses_impl() -> Result<String, String> {
     if (m_shell_f - 1.922_737_5).abs() > 1e-9 || format!("{m_shell_f:.3}") != "1.923" {
         return Err(format!("m_shell expected 1.923 kg, got {m_shell_f:.6}"));
     }
-    let ratio = (m_solid / m_shell).to_f64();
+    let dimensions = [r(42, 100), r(20, 100), r(10, 100)];
+    let [x, y, z] = &dimensions;
+    let shell = d1::box_shell_pseudo_inertia(x, y, z, &r(1, 400), &ri(2700));
+    if shell[3][3] != m_shell || !d1::pseudo_inertia_is_consistent(&shell) {
+        return Err(format!("inconsistent shell pseudo-inertia {shell:?}"));
+    }
+    let ratio = (&m_solid / &m_shell).to_f64();
     if format!("{ratio:.1}") != "11.8" {
         return Err(format!("mass ratio expected 11.8, got {ratio:.4}"));
     }
@@ -248,6 +259,13 @@ fn cx125_masses_impl() -> Result<String, String> {
     let spiral = (ri(1) / (ri(1) - r(59, 100))).to_f64();
     if (spiral - 2.439_024).abs() > 1e-4 {
         return Err(format!("spiral multiplier mismatch: {spiral}"));
+    }
+    // The published factor rounds to 2.4. Propagate the actual structural
+    // error through the unrounded gain of the 30 cm GB-03 design.
+    let excess = m_solid - m_shell;
+    let total = &excess / &(ri(1) - r(2943, 5000));
+    if format!("{:.1}", excess.to_f64()) != "20.8" || format!("{:.0}", total.to_f64()) != "50" {
+        return Err(format!("structural error {excess} amplified to {total} kg"));
     }
     Ok(format!(
         "solid=22.68 kg, shell={m_shell_f:.3} kg, ratio={ratio:.1}x"
@@ -269,6 +287,12 @@ fn cx126_gyration_impl() -> Result<String, String> {
     let iz_in = v_in.clone() * ((ai.clone() * ai + bi.clone() * bi) / ri(12));
     let k2_shell = (iz_out - iz_in) / (v_out - v_in);
 
+    let shell = d1::box_shell_pseudo_inertia(&a, &b, &r(1, 10), &r(1, 400), &ri(2700));
+    let shell_zz = &shell[0][0] + &shell[1][1];
+    let matched_solid = &shell[3][3] * &k2_solid;
+    if &shell_zz / &shell[3][3] != k2_shell || matched_solid >= shell_zz {
+        return Err("matching shell mass must still underestimate the yaw inertia".to_owned());
+    }
     let ks_f = k2_solid.to_f64();
     let ksh_f = k2_shell.to_f64();
     let ratio = (k2_shell / k2_solid).to_f64();
@@ -288,6 +312,14 @@ fn cx126_gyration_impl() -> Result<String, String> {
 fn cx127_mass_support_impl() -> Result<String, String> {
     let m = ri(1);
     let i_diag = r(8, 1000);
+    let center = vec3_zero();
+    let inertia = mat3_scale(&i_diag, &mat3_eye());
+    let pseudo = d1::pseudo_inertia_from_rotational(&m, &center, &inertia);
+    if !d1::pseudo_inertia_is_consistent(&pseudo)
+        || d1::mass_support_holds(&center, &center, &m, &inertia, &r(1, 10))
+    {
+        return Err("positive pseudo-inertia must still fail the ball support bound".to_owned());
+    }
     let trace_ic = ri(3) * i_diag;
     let mean_r2 = trace_ic / (ri(2) * m.clone());
     let r_sq = r(1, 10) * r(1, 10);
@@ -300,6 +332,13 @@ fn cx127_mass_support_impl() -> Result<String, String> {
     let i_shell = r(2, 3) * m.clone() * r_sq.clone();
     if i_shell != r(1, 150) {
         return Err(format!("thin shell moment expected 1/150, got {i_shell}"));
+    }
+    let wall = mat3_scale(&i_shell, &mat3_eye());
+    let offset = [r(1, 1000), ri(0), ri(0)];
+    if !d1::mass_support_holds(&center, &center, &m, &wall, &r(1, 10))
+        || d1::mass_support_holds(&offset, &center, &m, &wall, &r(1, 10))
+    {
+        return Err("1 mm centre shift must break exact shell equality".to_owned());
     }
     let shell_bound = (ri(3) * i_shell) / (ri(2) * m);
     if shell_bound != r_sq {
@@ -372,58 +411,179 @@ fn cx129_packet_impl() -> Result<String, String> {
             }
         }
     }
+    let projected = MatQ::from_rows(packet.map(Vec::from).into());
+    if projected.inv().is_some() || projected.nullspace_basis() != [s.to_vec()] {
+        return Err("the eliminated joint must span the packet kernel".to_owned());
+    }
     Ok("LimbPortPacket = diag(0, 1, 1, 1, 1, 1) exact (singular, PSD)".to_owned())
 }
 
-fn cx131_rank_impl() -> Result<String, String> {
-    // 4-wheel mecanum base at (x_i, y_i) = (±1, ±1) with all roller tangents equal to t = 1:
-    // wheel map rows w_i = [1, t, x_i*t - y_i].
-    let t = ri(1);
-    let coords = [
-        (ri(1), ri(1)),
-        (ri(1), ri(-1)),
-        (ri(-1), ri(1)),
-        (ri(-1), ri(-1)),
+fn cx130_leaf_reuse_impl() -> Result<String, String> {
+    use frob_core::{
+        id::hash_blob,
+        proof::{CellRef, ProofRef},
+    };
+    use frob_mission::revalidate::{
+        Amendment, FieldRef, Provenance, RevalidationIndex, RevalidationScope,
+    };
+
+    let inputs = ["fl", "fr", "rl", "rr", "bus", "sink"].map(|name| FieldRef::new(name).unwrap());
+    let before: BTreeMap<_, _> = inputs.iter().cloned().map(|field| (field, false)).collect();
+    let source = hash_blob(&[0; 6]);
+    let globals = [
+        "stability",
+        "controller",
+        "rollout",
+        "verdict",
+        "certificate",
     ];
-    let rows: Vec<[Rat; 3]> = coords
-        .iter()
-        .map(|(x, y)| [ri(1), t.clone(), x.clone() * t.clone() - y.clone()])
-        .collect();
-    let null_twist = [-t, ri(1), ri(0)];
-    for (idx, row) in rows.iter().enumerate() {
-        let dot = row[0].clone() * null_twist[0].clone()
-            + row[1].clone() * null_twist[1].clone()
-            + row[2].clone() * null_twist[2].clone();
-        if dot != ri(0) {
-            return Err(format!("row {idx} failed null twist check: dot={dot}"));
+    let mut obligations = BTreeMap::new();
+    for (i, name) in ["fl", "fr", "rl", "rr"].into_iter().enumerate() {
+        obligations.insert(
+            ProofRef::new(name).unwrap(),
+            (
+                CellRef::new(name).unwrap(),
+                Provenance::product([inputs[i].clone()]),
+            ),
+        );
+    }
+    for name in globals {
+        obligations.insert(
+            ProofRef::new(name).unwrap(),
+            (
+                CellRef::new(name).unwrap(),
+                Provenance::product(inputs.iter().cloned()),
+            ),
+        );
+    }
+    let index = RevalidationIndex::new(source, obligations);
+    for i in [0, 4, 5] {
+        let mut after = before.clone();
+        after.insert(inputs[i].clone(), true);
+        let mut changed = [0; 6];
+        changed[i] = 1;
+        let edit = Amendment::between(source, hash_blob(&changed), &before, &after);
+        let mask = index
+            .revalidate(&edit, RevalidationScope::TouchedObligationsOnly)
+            .map_err(|e| format!("edit {i}: {e:?}"))?;
+        let mut expected: BTreeSet<_> = globals.map(|name| CellRef::new(name).unwrap()).into();
+        if i == 0 {
+            expected.insert(CellRef::new("fl").unwrap());
+        }
+        if !mask.verifies(&index, &edit)
+            || mask.invalidated != expected
+            || mask.inherited.len() + expected.len() != 9
+        {
+            return Err(format!(
+                "edit {i}: invalidated {:?}, expected {expected:?}",
+                mask.invalidated
+            ));
         }
     }
-    // Check 2x2 non-zero minor between row 0 [1,1,0] and row 1 [1,1,2] on columns (0,2): det = 2 != 0.
-    let minor = rows[0][0].clone() * rows[1][2].clone() - rows[0][2].clone() * rows[1][0].clone();
-    if minor != ri(2) {
-        return Err(format!("expected rank-2 minor = 2, got {minor}"));
+    Ok(
+        "leaf preserves three siblings, bus and sink invalidate all five global products"
+            .to_owned(),
+    )
+}
+
+// Wheel centres in metres, FL, FR, RL, RR (N14b-11). The common wheel
+// radius scales all rows equally and drops out of the rank calculation.
+fn wheel_map(tangents: [Rat; 4]) -> MatQ {
+    let corners = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
+    MatQ::from_rows(
+        corners
+            .into_iter()
+            .zip(tangents)
+            .map(|((x, y), t)| {
+                let yaw = &r(x, 4) * &t - r(y, 5);
+                vec![ri(1), t, yaw]
+            })
+            .collect(),
+    )
+}
+
+// Minimum-norm commanded twists span the row space. In se(2), a
+// two-plane either closes under the bracket or gains the third axis at
+// depth two. A line cannot grow. Embed (vx, vy, wz) in the angular-first
+// convention used by the same D.1 bracket as the spatial laws.
+fn planar_growth(map: &MatQ) -> Vec<usize> {
+    let (basis, pivots) = map.rref();
+    let rank = pivots.len();
+    let mut flag = vec![rank];
+    if rank == 2 {
+        let twist = |row: &[Rat]| {
+            d1::Twist::new(
+                [ri(0), ri(0), row[2].clone()],
+                [row[0].clone(), row[1].clone(), ri(0)],
+            )
+        };
+        let commutator = d1::bracket(&twist(&basis.data[0]), &twist(&basis.data[1]));
+        let mut extended = map.data.clone();
+        let [vx, vy, _] = commutator.v;
+        let [_, _, wz] = commutator.omega;
+        extended.push(vec![vx, vy, wz]);
+        let next = MatQ::from_rows(extended).rank();
+        if next > rank {
+            flag.push(next);
+        }
     }
-    // Unit direction at t = 1: (-1, 1, 0) / sqrt(2).
-    let inv_sqrt2 = 1.0_f64 / 2.0_f64.sqrt();
-    #[expect(
-        clippy::approx_constant,
-        reason = "pins the printed decimal of 1/sqrt(2)"
-    )]
-    let printed_inv_sqrt2 = 0.707_106_781;
-    if (inv_sqrt2 - printed_inv_sqrt2).abs() > 1e-8 {
-        return Err(format!("1/sqrt(2) mismatch: {inv_sqrt2}"));
+    flag
+}
+
+fn cx131_rank_impl() -> Result<String, String> {
+    let parallel = wheel_map([1, 1, 1, 1].map(ri));
+    let null = parallel.nullspace_basis();
+    if null != [vec![ri(-1), ri(1), ri(0)]]
+        || parallel.mul_vec(&null[0]).iter().any(|v| !v.is_zero())
+        || null[0].iter().map(|x| x * x).fold(ri(0), |sum, x| sum + x) != ri(2)
+    {
+        return Err(format!(
+            "missing unit twist must be (-1,1,0)/sqrt(2), got {null:?}"
+        ));
     }
-    // Growth vector: 2-dim distribution spans R^2 at step 1; rotating body frame bracket [v_slide, omega]
-    // adds the orthogonal translational direction, giving growth vector (2, 3) != (3).
-    let growth = [2u8, 3u8];
-    let omni = [3u8];
-    if growth[0] != 2 || growth[1] != 3 || omni[0] != 3 {
-        return Err("growth vector mismatch".to_owned());
+    let growth = planar_growth(&parallel);
+    for t in [ri(0), ri(-1), r(4, 5), r(-7, 3)] {
+        let map = wheel_map(std::array::from_fn(|_| t.clone()));
+        let missing = [-&t, ri(1), ri(0)];
+        if planar_growth(&map) != [2, 3] || map.mul_vec(&missing).iter().any(|v| !v.is_zero()) {
+            return Err(format!("common tangent {t}: wrong null twist or growth"));
+        }
     }
-    Ok("rank 2, null twist (-1, 1, 0)/sqrt(2), growth vector (2, 3) vs (3)".to_owned())
+    // Roller repair t_i = -sign(x_i y_i) restores lateral motion without a bracket.
+    let repaired = wheel_map([-1, 1, 1, -1].map(ri));
+    let omni = planar_growth(&repaired);
+    if growth != [2, 3] || omni != [3] || !repaired.nullspace_basis().is_empty() {
+        return Err(format!("parallel growth {growth:?}, repaired {omni:?}"));
+    }
+    // Reaching dimension three eventually would wrongly admit the parallel
+    // layout as omnidirectional. Also catch an unconditional rank-2 -> 3 step.
+    let translations = MatQ::from_ints(&[&[1, 0, 0], &[0, 1, 0]]);
+    if planar_growth(&translations) != [2] {
+        return Err("commuting pure translations gained a spurious yaw axis".to_owned());
+    }
+    let perturbed = wheel_map([ri(1), ri(1), ri(1), ri(1) + r(1, 1_000_000_000)]);
+    if planar_growth(&perturbed) != [3] {
+        return Err("an unequal roller tangent was rounded to parallel".to_owned());
+    }
+    Ok(format!(
+        "parallel={growth:?}, null=(-1,1,0)/sqrt(2), repaired={omni:?}"
+    ))
 }
 
 fn cx132_beacons_impl() -> Result<String, String> {
+    let anchors = [(&ri(-1), &ri(0)), (&ri(1), &ri(0))];
+    for y in [ri(1), ri(-1)] {
+        let point = (&ri(0), &y);
+        let gram = d6::range_observability_gramian_2d(point, &anchors);
+        if gram != Some([[ri(1), ri(0)], [ri(0), ri(1)]])
+            || !anchors
+                .iter()
+                .all(|&b| d6::range_squared_2d(point, b) == ri(2))
+            || d6::range_squared_2d(point, (&ri(0), &ri(2))) != (ri(2) - y).powu(2)
+        {
+            return Err("exact local information or global range alias mismatch".to_owned());
+        }
+    }
     let b1 = (-1.0_f64, 0.0_f64);
     let b2 = (1.0_f64, 0.0_f64);
     let b3 = (0.0_f64, 2.0_f64);
@@ -457,6 +617,40 @@ fn cx132_beacons_impl() -> Result<String, String> {
         ));
     }
     Ok("mirror alias sqrt(2) with Fisher=I_2; third beacon reads 1 vs 3".to_owned())
+}
+
+fn cx133_lidar_impl() -> Result<String, String> {
+    use frob_algebra::group::{
+        context::Breaker,
+        quad::{Cohort, observations},
+    };
+    // Test the actual observation action on the calibrated planar quad.
+    // The symmetric control changes only the range sensor installation.
+    let symmetric = observations(Cohort::Symmetric).map_err(|e| format!("{e:?}"))?;
+    let front = observations(Cohort::FrontLidar).map_err(|e| format!("{e:?}"))?;
+    let declared = symmetric.elements().elements();
+    let observed = front.elements().elements();
+    if symmetric.mechanical() != front.mechanical()
+        || declared != [0, 1, 2, 3]
+        || observed != [0, 1]
+    {
+        return Err(format!(
+            "expected C2xC2 restricted to C2, got {declared:?} -> {observed:?}"
+        ));
+    }
+    for &g in declared {
+        let admissible = observed.contains(&g);
+        if front.channels(g).is_ok() != admissible
+            || front.breaker(g) != (!admissible).then_some(Breaker::Calibration)
+        {
+            return Err(format!(
+                "forward lidar action {g} disagrees with the stabilizer"
+            ));
+        }
+    }
+    Ok(format!(
+        "front lidar reduces the observation action {declared:?} -> {observed:?}"
+    ))
 }
 
 fn cx134_threshold_impl() -> Result<String, String> {
@@ -497,6 +691,20 @@ fn late_fold_impl() -> Result<String, String> {
     let i_c = r(1, 100);
     let m_c = ri(1);
     let dx = r(3, 10);
+    let body = |mass: &Rat, moment: &Rat| {
+        let p = d1::pseudo_inertia_from_rotational(
+            mass,
+            &vec3_zero(),
+            &mat3_scale(moment, &mat3_eye()),
+        );
+        MatQ::from_rows(p.map(Vec::from).into())
+    };
+    let mut pose = MatQ::eye(4);
+    pose.data[0][3] = dx.clone();
+    let child = body(&m_c, &i_c);
+    let merged = body(&ri(2), &i_p).add(&pose.mul(&child).mul(&pose.transpose()));
+    let sigma = std::array::from_fn(|i| std::array::from_fn(|j| merged.data[i][j].clone()));
+    let inertia = d1::rotational_inertia_from_sigma(&sigma);
     let offset = m_c * dx.clone() * dx;
     let naive = i_p.clone() + i_c.clone();
     let fold_x = naive.clone();
@@ -504,6 +712,13 @@ fn late_fold_impl() -> Result<String, String> {
     if naive != r(3, 100) || fold_x != r(3, 100) || fold_yz != r(12, 100) || offset != r(9, 100) {
         return Err(format!(
             "fold inertia mismatch: diag({fold_x}, {fold_yz}, {fold_yz}) vs {naive}"
+        ));
+    }
+    let expected =
+        frob_conformance::compendium::rat::mat3_diag(&[fold_x, fold_yz.clone(), fold_yz]);
+    if merged.data[3][3] != ri(3) || merged.data[0][3] != r(3, 10) || inertia != expected {
+        return Err(format!(
+            "welded body lost mass, first moment or parallel-axis shift: {merged:?}"
         ));
     }
     Ok("fold diag(0.03, 0.12, 0.12) vs naive 0.03*I (error 0.09 kg*m^2)".to_owned())
@@ -533,6 +748,31 @@ fn late_reduced_impl() -> Result<String, String> {
 // ---------------------------------------------------------------------------
 
 fn cx_registry_skel_complete_impl(root: &Path) -> Result<String, String> {
+    // Exercise selection on the same table as the binary, without running
+    // any selected entry recursively. An exact leaf must stay a single test.
+    use frob_conformance::tiers::{RunOptions, select_entries};
+    let table = crate::g0_table().map_err(|e| e.to_string())?;
+    let select = |filter: &str| {
+        let mut opts = RunOptions::for_scratch(root.into(), root.join("receipts"));
+        opts.filter = Some(filter.to_owned());
+        select_entries(&table, &opts)
+            .map(|s| s.entries.into_iter().map(|e| e.id).collect::<BTreeSet<_>>())
+            .map_err(|e| e.to_string())
+    };
+    let chapter = select("registry::skel_cx")?;
+    let leaf = "registry::skel_cx::cx131_rank";
+    if chapter.len() != 18
+        || !chapter
+            .iter()
+            .all(|id| id.starts_with("registry::skel_cx::"))
+        || !chapter.is_subset(&select("cx")?)
+        || select(leaf)? != BTreeSet::from([leaf])
+        || select("registry::skel_missing_cx").is_ok()
+    {
+        return Err(format!(
+            "incorrect G0 Skeleton chapter selection: {chapter:?}"
+        ));
+    }
     let (cxs, rows) = load_skel_rows(root)?;
     if rows.len() != 13 {
         return Err(format!(
@@ -816,11 +1056,20 @@ fn run_cx128(_: &mut Ctx) -> Outcome {
 fn run_cx129(_: &mut Ctx) -> Outcome {
     wrap("registry::skel_cx::cx129_packet", cx129_packet_impl())
 }
+fn run_cx130(_: &mut Ctx) -> Outcome {
+    wrap(
+        "registry::skel_cx::cx130_leaf_reuse",
+        cx130_leaf_reuse_impl(),
+    )
+}
 fn run_cx131(_: &mut Ctx) -> Outcome {
     wrap("registry::skel_cx::cx131_rank", cx131_rank_impl())
 }
 fn run_cx132(_: &mut Ctx) -> Outcome {
     wrap("registry::skel_cx::cx132_beacons", cx132_beacons_impl())
+}
+fn run_cx133(_: &mut Ctx) -> Outcome {
+    wrap("registry::skel_cx::cx133_lidar", cx133_lidar_impl())
 }
 fn run_cx134(_: &mut Ctx) -> Outcome {
     wrap("registry::skel_cx::cx134_threshold", cx134_threshold_impl())
@@ -877,8 +1126,10 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
         ("registry::skel_cx::cx127_mass_support", run_cx127),
         ("registry::skel_cx::cx128_two_ticks_feasible", run_cx128),
         ("registry::skel_cx::cx129_packet", run_cx129),
+        ("registry::skel_cx::cx130_leaf_reuse", run_cx130),
         ("registry::skel_cx::cx131_rank", run_cx131),
         ("registry::skel_cx::cx132_beacons", run_cx132),
+        ("registry::skel_cx::cx133_lidar", run_cx133),
         ("registry::skel_cx::cx134_threshold", run_cx134),
         ("registry::skel_cx::late_stance", run_late_stance),
         ("registry::skel_cx::late_fold", run_late_fold),

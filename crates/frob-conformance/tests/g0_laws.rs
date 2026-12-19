@@ -9,7 +9,9 @@ use std::io::{self, Write as _};
 use std::process::ExitCode;
 
 use frob_conformance::status_accounting;
-use frob_conformance::tiers::{builtins, tier_main};
+use frob_conformance::tiers::{
+    FilterExtension, FilterResolution, TableError, TierTable, builtins, tier_main,
+};
 
 #[path = "g0/appendix_jl.rs"]
 pub mod appendix_jl;
@@ -60,8 +62,39 @@ pub mod skel_cx;
 #[path = "g0/spark_cx.rs"]
 pub mod spark_cx;
 
-fn main() -> ExitCode {
-    match builtins::g0_table()
+// G0 uses a custom harness. Make the chapter filters used by the catalogue
+// scripts work without treating arbitrary substrings as test selections.
+// A fallback runs only after exact IDs, row filters and existing extensions.
+const CX_CHAPTERS: FilterExtension = FilterExtension {
+    name: "counterexample_chapters",
+    prefix: "",
+    resolve: |filter, args, table| {
+        if !args.is_empty() || (filter != "cx" && !filter.ends_with("_cx")) {
+            return Err(format!(
+                "unknown G0 filter or extra arguments: {filter} {args:?}"
+            ));
+        }
+        let entry_ids = table
+            .entries()
+            .iter()
+            .filter(|entry| {
+                if let Some((chapter, _)) = entry.id.rsplit_once("::") {
+                    chapter.ends_with("_cx") && (filter == "cx" || filter == chapter)
+                } else {
+                    filter == "cx" && entry.id.starts_with("law:cx_")
+                }
+            })
+            .map(|entry| entry.id.to_owned())
+            .collect();
+        Ok(FilterResolution {
+            entry_ids,
+            count_override: None,
+        })
+    },
+};
+
+fn g0_table() -> Result<TierTable, TableError> {
+    builtins::g0_table()
         .and_then(c01::extend)
         .and_then(c02::extend)
         .and_then(c05::extend)
@@ -87,7 +120,11 @@ fn main() -> ExitCode {
         .and_then(skel_cx::extend)
         .and_then(sinew_cx::extend)
         .and_then(spark_cx::extend)
-    {
+        .and_then(|table| table.with_extensions(&[CX_CHAPTERS]))
+}
+
+fn main() -> ExitCode {
+    match g0_table() {
         Ok(table) => tier_main(&table),
         Err(err) => {
             let _ = writeln!(io::stderr(), "g0_laws table error: {err}");

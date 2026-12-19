@@ -57,9 +57,12 @@ elif plant == "missing-row":
 
 names = sorted(r["name"] for r in rows)
 expected = ["session.close", "session.focus", "session.open", "session.show"]
-errors = []
-if names != expected:
-    errors.append(f"session rows {names} != {expected}")
+expected_set = set(expected)
+names_set = set(names)
+other_errors = []
+no_alias = len(names) == len(names_set) and names_set.issubset(expected_set)
+no_missing_row = expected_set.issubset(names_set)
+no_renamed_field = True
 
 expected_kinds = {
     "session.close": ("mutate", False),
@@ -72,31 +75,54 @@ for r in rows:
     if r["name"] in expected_kinds:
         wk, wko = expected_kinds[r["name"]]
         if r.get("kind") != wk or bool(r.get("key_optional", False)) != wko:
-            errors.append(f"{r['name']}: kind/key_optional mismatch")
+            other_errors.append(f"{r['name']}: kind/key_optional mismatch")
     if r.get("capabilities") or not r.get("public"):
-        errors.append(f"{r['name']}: session rows must be public with empty capabilities")
+        other_errors.append(f"{r['name']}: session rows must be public with empty capabilities")
     out_id = r["output_schema"]
     fname = out_id.replace("/", ".") + ".json"
     schema_path = repo / "schemas/verbs" / fname
     if not schema_path.is_file():
-        errors.append(f"missing output schema {schema_path}")
+        other_errors.append(f"missing output schema {schema_path}")
     else:
         sdoc = json.loads(schema_path.read_text(encoding="utf-8"))
         if plant == "renamed-field" and r["name"] == "session.show":
             sdoc["$id"] = "frob.session.show.out/1-renamed-breaking"
         if sdoc.get("$id") != out_id:
-            errors.append(f"breaking schema mismatch for {r['name']}: {sdoc.get('$id')} != {out_id}")
+            no_renamed_field = False
 
-out = {"cluster": "session", "registry_verbs": len(rows), "errors": errors}
+errors = list(other_errors)
+if not no_alias:
+    errors.append(f"alias violation: extra/duplicate session rows in {names}")
+if not no_missing_row:
+    errors.append(f"missing-row violation: session rows {names} missing {sorted(expected_set - names_set)}")
+if not no_renamed_field:
+    errors.append("renamed-field violation: breaking schema $id mismatch")
+
+out = {
+    "cluster": "session",
+    "registry_verbs": len(rows),
+    "no_alias": no_alias,
+    "no_missing_row": no_missing_row,
+    "no_renamed_field": no_renamed_field,
+    "other_errors": len(other_errors),
+    "errors": errors,
+}
 print(json.dumps(out))
 if errors:
     for e in errors:
         print(f"ERROR: {e}", file=sys.stderr)
     sys.exit(1)
 PY
-e2e_cmd --name session_registry_audit -- python3 "${AUDIT_PY}" "${E2E_REPO_ROOT}" "${PLANT_MODE}"
-e2e_assert_eq "session_registry_exit" "${E2E_LAST_EXIT}" "0"
+e2e_cmd --expect-exit 0,1 --name session_registry_audit -- python3 "${AUDIT_PY}" "${E2E_REPO_ROOT}" "${PLANT_MODE}"
+e2e_assert_json "session_no_alias" "/no_alias" "true"
+e2e_assert_json "session_no_missing-row" "/no_missing_row" "true"
+e2e_assert_json "session_no_renamed-field" "/no_renamed_field" "true"
+e2e_assert_json "session_other_errors" "/other_errors" "0"
 e2e_metric "registry_verbs" "4" "count"
+
+if [ "${E2E_LAST_EXIT}" != "0" ]; then
+  exit 1
+fi
 
 if [ "${FAST_OFFLINE}" = "1" ] || [ ! -x "${FROB_BIN:-}" ]; then
   if [ "${FAST_OFFLINE}" = "1" ]; then

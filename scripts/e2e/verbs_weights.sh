@@ -73,40 +73,66 @@ expected_chapter = {
 }
 
 names = sorted(r["name"] for r in rows)
-errors = []
-if names != sorted(expected_chapter.keys()):
-    errors.append(f"weights rows {names} != {sorted(expected_chapter.keys())}")
+expected_set = set(expected_chapter.keys())
+names_set = set(names)
+other_errors = []
+no_alias = len(names) == len(names_set) and names_set.issubset(expected_set)
+no_missing_row = expected_set.issubset(names_set)
+no_renamed_field = True
 
 for r in rows:
     name = r["name"]
     refs = set(r.get("refusals", []))
     if name in expected_chapter and refs != expected_chapter[name]:
-        errors.append(f"{name}: refusals {sorted(refs)} != {sorted(expected_chapter[name])}")
+        other_errors.append(f"{name}: refusals {sorted(refs)} != {sorted(expected_chapter[name])}")
     for code in refs:
         if code not in known_codes:
-            errors.append(f"{name}: unknown refusal {code}")
+            other_errors.append(f"{name}: unknown refusal {code}")
     out_id = r["output_schema"]
     fname = out_id.replace("/", ".") + ".json"
     schema_path = repo / "schemas/verbs" / fname
     if not schema_path.is_file():
-        errors.append(f"missing output schema {schema_path}")
+        other_errors.append(f"missing output schema {schema_path}")
     else:
         sdoc = json.loads(schema_path.read_text(encoding="utf-8"))
         if plant == "renamed-field" and name == "weights.inspect":
             sdoc["$id"] = "frob.weights.inspect.out/1-renamed-breaking"
         if sdoc.get("$id") != out_id:
-            errors.append(f"breaking schema mismatch for {name}: {sdoc.get('$id')} != {out_id}")
+            no_renamed_field = False
 
-out = {"cluster": "weights", "registry_verbs": len(rows), "errors": errors}
+errors = list(other_errors)
+if not no_alias:
+    errors.append(f"alias violation: extra/duplicate weights rows in {names}")
+if not no_missing_row:
+    errors.append(f"missing-row violation: weights rows {names} missing {sorted(expected_set - names_set)}")
+if not no_renamed_field:
+    errors.append("renamed-field violation: breaking schema $id mismatch")
+
+out = {
+    "cluster": "weights",
+    "registry_verbs": len(rows),
+    "no_alias": no_alias,
+    "no_missing_row": no_missing_row,
+    "no_renamed_field": no_renamed_field,
+    "other_errors": len(other_errors),
+    "errors": errors,
+}
 print(json.dumps(out))
 if errors:
     for e in errors:
         print(f"ERROR: {e}", file=sys.stderr)
     sys.exit(1)
 PY
-e2e_cmd --name weights_registry_audit -- python3 "${AUDIT_PY}" "${E2E_REPO_ROOT}" "${PLANT_MODE}"
-e2e_assert_eq "weights_registry_exit" "${E2E_LAST_EXIT}" "0"
+e2e_cmd --expect-exit 0,1 --name weights_registry_audit -- python3 "${AUDIT_PY}" "${E2E_REPO_ROOT}" "${PLANT_MODE}"
+e2e_assert_json "weights_no_alias" "/no_alias" "true"
+e2e_assert_json "weights_no_missing-row" "/no_missing_row" "true"
+e2e_assert_json "weights_no_renamed-field" "/no_renamed_field" "true"
+e2e_assert_json "weights_other_errors" "/other_errors" "0"
 e2e_metric "registry_verbs" "9" "count"
+
+if [ "${E2E_LAST_EXIT}" != "0" ]; then
+  exit 1
+fi
 
 if [ "${FAST_OFFLINE}" = "1" ] || [ ! -x "${FROB_BIN:-}" ]; then
   if [ "${FAST_OFFLINE}" = "1" ]; then

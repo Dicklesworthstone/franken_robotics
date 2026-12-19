@@ -135,7 +135,7 @@ fn contract_toml_validates_against_strict_toml_and_refusal_registry() {
         include_str!("../src/refusal/code_gen.rs"),
         render_refusal_code_enum(&reg)
     );
-    assert!(ALIAS_COUNT <= MAX_ALIASES);
+    const { assert!(ALIAS_COUNT <= MAX_ALIASES) }
     assert_eq!(
         NoAuthorization::parse_json(&NoAuthorization::VALUE.to_json()).unwrap(),
         NoAuthorization::VALUE

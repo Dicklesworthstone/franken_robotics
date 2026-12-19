@@ -28,6 +28,7 @@ pub mod contract;
 pub mod envelope;
 pub mod envelope_escrow;
 pub mod evidence;
+pub mod exact;
 pub mod fork;
 pub mod graph_id;
 pub mod hindsight;

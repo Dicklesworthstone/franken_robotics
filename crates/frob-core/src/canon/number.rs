@@ -14,6 +14,8 @@ use std::str::FromStr;
 
 use super::writer::CanonError;
 
+mod arithmetic;
+
 /// Maximum magnitude of exponent allowed when normalizing an [`ExactDecimal`] string.
 const MAX_EXACT_DECIMAL_EXP: i32 = 4096;
 
@@ -192,28 +194,7 @@ impl CanonInt {
             return false;
         }
 
-        let mut a = self.limbs.clone();
-        let mut b = other.limbs.clone();
-        let tz_a = trailing_zeros_mag(&a);
-        shr_mag(&mut a, tz_a);
-        let tz_b = trailing_zeros_mag(&b);
-        shr_mag(&mut b, tz_b);
-
-        loop {
-            match cmp_mag(&a, &b) {
-                Ordering::Equal => return a.as_slice() == [1],
-                Ordering::Greater => {
-                    sub_mag_in_place(&mut a, &b);
-                    let tz = trailing_zeros_mag(&a);
-                    shr_mag(&mut a, tz);
-                }
-                Ordering::Less => {
-                    sub_mag_in_place(&mut b, &a);
-                    let tz = trailing_zeros_mag(&b);
-                    shr_mag(&mut b, tz);
-                }
-            }
-        }
+        self.gcd(other).is_one()
     }
 
     /// Render this integer as a canonical base-10 string matching `^(0|-?[1-9][0-9]*)$`.

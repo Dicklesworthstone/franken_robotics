@@ -8,6 +8,7 @@ Provide the shared, dependency-minimal vocabulary that must mean the same thing 
 
 ## Inputs
 
+- `exact` accepts finite binary32 and binary64 values, design decimals and integer ratios, and exact field matrices. A `turn` suffix denotes a rational number of revolutions. The default host budget is 4,096 magnitude bits per numerator and denominator. This bounds both unreduced source integers and the canonical result. Arithmetic on admitted inputs can temporarily use twice that width plus a carry bit. Decimal tokens, including exponent padding, must fit in `2 * cap_bits + 16` bytes before normalization. Oversized integer strings are refused on a proved lower bound before allocating limbs.
 - Raw byte slices for content-addressed blob hashing (`id::hash_blob`), raw-byte JSON admission (`json::admit`), and strict TOML-subset parsing (`registry::toml::parse`, capped at 16 MiB and nesting depth 64).
 - Validated `SchemaName` values, typed `canon::Canonical` terms, and opaque `CanonicalBytes` values for canonical encoding (`canon::CanonWriter`, `json::Admitted::into_canonical`) and domain-separated artifact identity (`id::identity`).
 - Leaf evidence parts, scopes, determinism classes, physics tiers, reality scopes, and condition flag sets combined through `evidence::ClaimProduct::combine`.
@@ -23,6 +24,7 @@ Provide the shared, dependency-minimal vocabulary that must mean the same thing 
 
 ## Outputs
 
+- `exact::Rational` exports two `canon::Int` values accepted directly by canonical serialization. Both signed zeros become 0/1. Reverse conversion to a stored float refuses any required rounding.
 - 32-byte `Blake3` digests (64 lower-case hexadecimal characters), opaque `CanonicalBytes` values (constructed solely by `canon::CanonWriter::finish` and `json::Admitted::into_canonical`), and typed identity newtypes (`DesignId`, `ModelId`, `SceneId`, `KernelId`, `PolicyId`, `EpisodeId`) prefixed `d:`, `m:`, `s:`, `k:`, `p:`, `e:`.
 - `ClaimProduct` values whose class, tier, determinism, scope, reality scope, condition set, and sorted inputs are computed solely by weakest-input-wins combination, carrying `NoAuthorization`.
 - Canonical JSON serializations of `NoAuthorization` (three `false` fields), `PacketAuthorization` (four `false` fields), and `Refusal` (omitting `detail` when absent).
@@ -38,6 +40,7 @@ Provide the shared, dependency-minimal vocabulary that must mean the same thing 
 
 ## Invariants
 
+- The integer product uses unsigned 32-bit limbs and a 64-bit multiply and carry. Every rational result is reduced and has a positive denominator. Each operation checks the canonical input and output sizes. A transient product and carry may use twice the limit plus one bit. The exact elimination routines choose the first nonzero pivot. LDLᵀ retains signs and refuses a zero pivot with a nonzero residual column.
 - **Zero `unsafe`, zero stdout/stderr printing (L-7), zero `serde`, zero async runtime (L-5).** Dependencies are strictly `std`, `fs-blake3`, and `fs-qty`.
 - **Weakest input wins by type (INV-NUM-06, INV-LEMMA-02):** `EvidenceClass` is ordered `Estimated < Tested < Certified < Proved`; `ClaimProduct::combine` takes the minimum class (capped at `Tested` for any non-`Proof` claim), weakest `DetClass` (`D4 < D3 < D2 < D1 < D0`), meet of `TierMeet` (`Static > Referee > {BatchCpu, GpuCuda, GpuMetal}` with set join across incomparable fast tiers), intersection of `Scope`, `NoClaim` unless every part shares one calibrated reality family, and union of `FlagSet` conditions (no drop/remove API).
 - **No upward conversion (GATE-LEMMA-06):** No `From<ClaimProduct>` into `Evidence<K>`, no setter on `class`, and no public constructor taking an `EvidenceClass`. Doorway constructors (`tested`, `proof_certified`, `proof_proved`, `Evidence::doorway_*`) are `#[doc(hidden)]` and `#[deprecated]` so workspace `deprecated` denial plus `xtask check-unsafe` (N34-07) confine callers to `frob-conformance`, `frob-arena`, and `frob-lemma`.
@@ -51,6 +54,7 @@ Provide the shared, dependency-minimal vocabulary that must mean the same thing 
 
 ## Refusals
 
+- `FROB-REF-215` (exit 3, `after-change`) reports the expression, input ranges, required bits and declared cap for an exact calculation. The caller can rescale, narrow ranges, factor the predicate, or justify a higher host cap.
 - `FROB-REF-802` (exit 3, `after-change`): invalid caller argument, such as an empty `parts` slice passed to `ClaimProduct::combine`.
 - `FROB-REF-816` (exit 3, `after-change`): missing, duplicate, unknown, non-boolean, or `true` no-authorization flag encountered while parsing `NoAuthorization` or `PacketAuthorization`.
 - `FROB-REF-881` (exit 3, `after-change`): quantifier-prefix mismatch across parts passed to `ClaimProduct::combine`.
@@ -75,6 +79,7 @@ Provide the shared, dependency-minimal vocabulary that must mean the same thing 
 
 ## Oracles
 
+- `tests/exact.rs` checks rational identities against independent small-integer arithmetic, exact binary round trips including subnormals, carry propagation across limbs, and an exactly positive LDLᵀ pivot of 10⁻²⁰.
 - `addr` uses the three-level N35-22 Philox counter layout and tests all five pinned block vectors. `streams::key` admits action sampling and a stationary scene field for the paired N22b-39 referee. A legacy three-word fork address requires a checked narrowing conversion. Other stream families, registry generation and device kernels remain with their respective owners.
 - Official BLAKE3 empty-input test vector (`af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262`) and `fs-blake3` derive-key domain separation.
 - Vendored `toml-test` 1.0.0 conformance corpus (717 cases: 208 valid, 509 invalid) in `tests/toml_corpus.rs` and `scripts/e2e/toml_reader.sh`.

@@ -28,7 +28,7 @@ cards = ["T-11"]
 # The subgroup part of GATE-MARROW-01 is M1. Its M0 part covers SO(3)
 # and SE(3) only. See C-01 §10 for the M1 controls and pilot.
 gates = ["GATE-ATEL-02"]
-pilot = []
+pilot = ["PILOT-C-01"]
 generic_comparator = "Grübler–Kutzbach count alone (CX-019)"
 retired_when = ""
 

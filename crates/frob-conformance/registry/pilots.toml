@@ -2263,3 +2263,47 @@ fallback = { ships = "augmentation and metamorphic testing under Γ_obs", tier =
 cost = { cpu_core_h = "30", gpu_h = "10", wall_h = "10", envelope = "E1" }
 tool = { name = "MuJoCo", pin = "3.2.7, numpy 2.2.6, CPython 3.12", site = "development-oracle" }
 status = "registered"
+
+[[pilot.result]]
+date = "2026-12-19"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:216b0fb019e4061b3071bddc7278c86b4f2be6e03627cb50bfa1deb4ff933b51"
+site = "development-oracle"
+environment = "Darwin arm64, CPython 3.12.12, MuJoCo 3.2.7, NumPy 2.2.6, CPU device 0, R15"
+commands = ["BASH_COMPAT=50 FROB_LAUNCH=frob-launch FROB_E2E_TOOL=target/debug/frob-e2e /bin/bash tools/pilots/cortex_equiv/run.sh"]
+values = [
+  { name = "settled_launches", observed = "22/22", expected = "15 primary, 5 oversized and 2 control dispatches via frob-launch --scope gate:KILL-EQUIV --request R15", kind = "known-answer" },
+  { name = "controls", observed = "potency, nulls, latches and oversized passed", expected = "4/4", kind = "known-answer" },
+  { name = "mean_actions_raw_augment_equivariant", observed = "144,44,44", expected = "uncensored primary arms", kind = "falsifier-check" },
+  { name = "equivariant_over_raw", observed = "0.305555556 [0.160714286,0.666666667]", expected = "<= 0.70", kind = "falsifier-check" },
+  { name = "matched_wall_equivariant_minus_augment", observed = "0.002786576 [0.000177137,0.006304492]", expected = "> 0", kind = "falsifier-check" },
+  { name = "matched_cpu_equivariant_minus_augment", observed = "0.000984928 [-0.000799633,0.002349438]", expected = "secondary comparison", kind = "cost-estimate" },
+  { name = "mean_seconds_raw_augment_equivariant", observed = "4.225447,2.477975,2.885055", expected = "time to attainment", kind = "cost-estimate" },
+  { name = "patch_raw_augment_equivariant_oversized", observed = "0.908339,0.917048,0.927919,0.301139", expected = "oversized below equivariant", kind = "falsifier-check" },
+  { name = "device_seconds", observed = "333.455435", expected = "<= 36000 across R15", kind = "cost-estimate" }
+]
+verdict = "falsifier-rejected"
+limits = [
+  "One simulated quadruped and five paired seeds in imitation learning. This funds the native comparison. KILL-EQUIV still needs ten paired seeds on our engine.",
+  "Augmentation tied on samples and reached the threshold faster. The CPU, final and patch difference intervals contain zero. Discrete looks do not enlarge the two-element orbit.",
+  "No hardware, cross-body, reinforcement learning or cyclic complex-block claim. No GPU was used."
+]
+receipt = "blake3:5da4d798807da6714d34a44ce5f7e247a6e487f6b8388c7e28e2c3cdefcb2e2c"
+synthetic = false
+
+[[pilot]]
+id = "PILOT-MARROW-01"
+mechanism = "irreducible blocks for equivariant policies"
+tier = "F"
+owner = "§13.5"
+bead = "N13-23"
+work_package = "WP-29"
+milestone = "M1"
+gated_beads = ["BD-325"]
+protocol = { path = "docs/delivery/pilots/marrow-blocks.md", blake3 = "blake3:271e04a118fcced0730f499745038f43425adcffcb83fd0b08e5e30597188dde", frozen = "2026-12-19", ledger_seq = "0001" }
+falsifier = "any mismatch between a predicted commutant dimension and the exact Reynolds rank on the six cases, or a failed image or control check"
+ceiling = { statement = "regular layers have at most |Γ_obs| times fewer free weights", value = "2, 4 or 12", basis = "orders for a forward sensor suite, blind fore-aft symmetric quadruped and blind radial hexapod" }
+fallback = { ships = "Reynolds projection in f64 classed Tested", tier = "S", kill_gate = "KILL-MARROW-BLOCKS" }
+cost = { cpu_core_h = "0.0167", gpu_h = "0", wall_h = "0.0167", envelope = "E0" }
+tool = { name = "tools/pilots/marrow_blocks/rank.py", pin = "blake3:b795fc54ea8d06b5edeed642c5e350844d04e69f32da6cd864add8e63b90aa40", site = "host" }
+status = "registered"

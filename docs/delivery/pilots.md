@@ -8,8 +8,8 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 
 ## Summary
 
-- Pilots: 59 (Solid-required [S]: 24, Frontier [F]: 33, Moonshot [M]: 2)
-- Statuses: registered=30, running=0, reproduced=13, differs=1, falsifier-holds=2, falsifier-rejected=12, inconclusive=1, withdrawn=0, void=0
+- Pilots: 60 (Solid-required [S]: 24, Frontier [F]: 34, Moonshot [M]: 2)
+- Statuses: registered=31, running=0, reproduced=13, differs=1, falsifier-holds=2, falsifier-rejected=12, inconclusive=1, withdrawn=0, void=0
 
 ## Pilots
 
@@ -73,4 +73,5 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 | PILOT-WM-06 | wm.decode-check | F | paired action sensitivity to the causal perturbation minus sensitivity to the matched cosmetic perturbation <= 0, or a missing decoder yields a positive result | surviving pairs / attempted pairs (only interventions that survive the decode and encode round trip can be distinguished) | retain observed frames and predictions for offline inspection without a decoded intervention claim [to-register] | registered | none |
 | PILOT-WM-07 | wm.head-refine | F | paired repair gain <= 0 on held-out observable forks, 1 protected case regresses, or the action-replay arm attributes a change before the first delivered observation difference | observable pre-deadline failures / attempted forks (only observable failures with a reaction window can be recovered) | keep the original head and return the failing pairs for supervised retraining [to-register] | registered | none |
 | PILOT-WM-08 | wm.render-set | F | 1 accepted minimal pair changes other than exactly one frozen field, accepts a substituted frame, or changes labels between import and independent replay | none on speed (a render set measures controlled interventions on its frozen scene families) | retain provenance-labelled offline frames and omit claims based on synthetic pairs [to-register] | registered | none |
-| PILOT-EQUIV-01 | equivariant policy networks under Γ_obs | F | equivariant steps / unaugmented steps > 0.70 or equivariance loses to augmentation at equal compute | 2 to 4 (at most \|Γ_obs\| in data) | augmentation and metamorphic testing under Γ_obs [KILL-EQUIV] | registered | none |
+| PILOT-EQUIV-01 | equivariant policy networks under Γ_obs | F | equivariant steps / unaugmented steps > 0.70 or equivariance loses to augmentation at equal compute | 2 to 4 (at most \|Γ_obs\| in data) | augmentation and metamorphic testing under Γ_obs [KILL-EQUIV] | registered | falsifier-rejected (provisional: development-oracle) |
+| PILOT-MARROW-01 | irreducible blocks for equivariant policies | F | any mismatch between a predicted commutant dimension and the exact Reynolds rank on the six cases, or a failed image or control check | 2, 4 or 12 (regular layers have at most \|Γ_obs\| times fewer free weights) | Reynolds projection in f64 classed Tested [KILL-MARROW-BLOCKS] | registered | none |

@@ -455,7 +455,6 @@ name = "frob-algebra"
 version = "0.0.1"
 dependencies = [
  "frob-core",
- "frob-lie",
 ]
 
 [[package]]
@@ -494,16 +493,6 @@ dependencies = [
  "fs-solver",
  "getrandom 0.4.4",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "frob-lie"
-version = "0.0.1"
-dependencies = [
- "frob-core",
- "fs-ad",
- "fs-ga",
- "fs-math",
 ]
 
 [[package]]

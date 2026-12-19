@@ -23,5 +23,9 @@ frob-learn = { path = "../frob-learn", optional = true }
 name = "steering_orbit_fit"
 required-features = ["offline-orbit"]
 
+[[example]]
+name = "learning_cost"
+required-features = ["offline-orbit"]
+
 [lints]
 workspace = true

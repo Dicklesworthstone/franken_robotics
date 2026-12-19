@@ -10,7 +10,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use frob_core::canon::CanonWriter;
-use frob_core::id::BlobHasher;
+use frob_core::id::{Blake3, BlobHasher, hash_blob};
 use frob_core::json::{Limits, admit};
 
 use crate::ulp::{
@@ -162,6 +162,70 @@ pub struct SafeTensorsArchive {
 /// Canonical constant-`false` authorization JSON value embedded under `frob.authorization/1`.
 pub const CANONICAL_NO_AUTH_JSON: &str = r#"{"execution_authorized":false,"hardware_safety_signoff":false,"sim_to_real_certified":false}"#;
 
+fn policy_error(context: &str) -> WeightsError {
+    WeightsError::DigestMismatch {
+        context: context.into(),
+        expected: "canonical policy, both digests and constant-false authorization".into(),
+        observed: "inconsistent policy metadata".into(),
+    }
+}
+
+/// Use the same sorted tensor layout digest for in-memory and streaming
+/// readers. Policy digests are raw hex, while a generic WeightId has a
+/// typed prefix. No allocation proportional to the payload is needed.
+pub(crate) fn policy_weight_digest(id: &WeightId) -> Result<Blake3, WeightsError> {
+    id.as_str()
+        .strip_prefix("w:")
+        .and_then(|hex| Blake3::from_hex(hex).ok())
+        .ok_or_else(|| policy_error("invalid policy weight ID"))
+}
+
+fn policy_digests(
+    metadata: &BTreeMap<String, String>,
+    id: &WeightId,
+) -> Result<String, WeightsError> {
+    if metadata.keys().any(|k| {
+        !matches!(
+            k.as_str(),
+            "frob.policy/1" | "frob.digests/1" | "frob.authorization/1"
+        )
+    }) || metadata.get("frob.authorization/1").map(String::as_str)
+        != Some(CANONICAL_NO_AUTH_JSON)
+    {
+        return Err(policy_error("policy metadata keys or authorization"));
+    }
+    let manifest = metadata
+        .get("frob.policy/1")
+        .ok_or_else(|| policy_error("missing policy manifest"))?;
+    let parsed = admit(manifest.as_bytes(), &Limits::default())
+        .map_err(|_| policy_error("malformed policy manifest"))?;
+    let raw = parsed
+        .value()
+        .get("authorization")
+        .ok_or_else(|| policy_error("missing policy authorization"))?;
+    if parsed.value().get("schema").and_then(|v| v.as_str()) != Some("frob.policy/1")
+        || manifest.get(raw.span.start..raw.span.end) != Some(CANONICAL_NO_AUTH_JSON)
+    {
+        return Err(policy_error("policy schema or authorization"));
+    }
+    parsed
+        .into_canonical()
+        .map_err(|_| policy_error("noncanonical policy manifest"))?;
+    Ok(format!(
+        r#"{{"manifest":"{}","weights":"{}"}}"#,
+        hash_blob(manifest.as_bytes()),
+        policy_weight_digest(id)?
+    ))
+}
+
+fn verify_policy(metadata: &BTreeMap<String, String>, id: &WeightId) -> Result<(), WeightsError> {
+    let expected = policy_digests(metadata, id)?;
+    if metadata.get("frob.digests/1") != Some(&expected) {
+        return Err(policy_error("policy manifest or tensor digest"));
+    }
+    Ok(())
+}
+
 impl SafeTensorsArchive {
     /// Compute canonical BLAKE3 `WeightId` strictly over sorted tensor names, dtypes,
     /// shapes, and little-endian tensor payload bytes (order-independent, D0) via streaming
@@ -203,10 +267,19 @@ impl SafeTensorsArchive {
             "frob.authorization/1".to_owned(),
             CANONICAL_NO_AUTH_JSON.to_owned(),
         );
-        meta.insert(
-            "frob.digests/1".to_owned(),
-            format!(r#"{{"weights_digest":"{}"}}"#, weight_id.as_str()),
-        );
+        let digests = if meta.contains_key("frob.policy/1") {
+            if self
+                .metadata
+                .get("frob.authorization/1")
+                .is_some_and(|s| s != CANONICAL_NO_AUTH_JSON)
+            {
+                return Err(policy_error("policy cannot authorize execution"));
+            }
+            policy_digests(&meta, &weight_id)?
+        } else {
+            format!(r#"{{"weights_digest":"{}"}}"#, weight_id.as_str())
+        };
+        meta.insert("frob.digests/1".to_owned(), digests);
 
         let mut data_buf = Vec::new();
         let mut entries: Vec<(&str, &TensorData, usize, usize)> =
@@ -528,7 +601,9 @@ impl SafeTensorsArchive {
         }
 
         // Verify embedded `frob.digests/1` weights_digest matches recomputed WeightId (FROB-REF-503).
-        if let Some(dig_raw) = archive.metadata.get("frob.digests/1") {
+        if archive.metadata.contains_key("frob.policy/1") {
+            verify_policy(&archive.metadata, &archive.compute_weight_id())?;
+        } else if let Some(dig_raw) = archive.metadata.get("frob.digests/1") {
             let dig_adm = admit(dig_raw.as_bytes(), &Limits::default()).map_err(|e| {
                 WeightsError::DigestMismatch {
                     context: format!("frob.digests/1 JSON invalid: {e}"),
@@ -862,7 +937,9 @@ impl SafeTensorsArchive {
         let weight_id =
             WeightId::from_hex_str(&hasher.finalize().to_hex()).expect("64 lowercase hex");
 
-        if let Some(dig_raw) = metadata.get("frob.digests/1") {
+        if metadata.contains_key("frob.policy/1") {
+            verify_policy(&metadata, &weight_id)?;
+        } else if let Some(dig_raw) = metadata.get("frob.digests/1") {
             let dig_adm = admit(dig_raw.as_bytes(), &Limits::default()).map_err(|e| {
                 WeightsError::DigestMismatch {
                     context: format!("frob.digests/1 JSON invalid: {e}"),

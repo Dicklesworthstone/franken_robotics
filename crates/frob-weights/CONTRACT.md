@@ -25,6 +25,8 @@ Layer 4, Rank 8 — Decision plane — Tier Frontier (`WP-82`, `ADR-WS-09`, `UWS
 - **Typed stride boundary (`BD-036`):** No raw stride tuple crosses the byte-stride / element-stride conversion boundary; negative strides materialize or refuse cleanly.
 - **Zero `unsafe` (`#![forbid(unsafe_code)]`)** and zero direct dependency on `frob-fsim` or `frob-worldmodel`.
 - **Fail-closed authorization flags:** Any SafeTensors metadata carrying `execution_authorized = true`, `hardware_safety_signoff = true`, or `sim_to_real_certified = true` is refused immediately.
+- **Native velocity policies.** With the existing `offline-orbit` feature, `policy::export_velocity` serializes the two trained inference heads as eight F64 tensors. The admitted metadata keys are `frob.policy/1`, `frob.authorization/1` and `frob.digests/1`. The manifest digest covers canonical bytes. The weights digest is the raw digest of the existing ordered tensor layout. The policy ID hashes their concatenated 32-byte values. Both the memory and streaming readers verify these commitments and constant-false authorization. Generic weight archives retain their existing digest encoding.
+- **Replay.** A native policy load requires a separately supplied `PolicyId`, exact shapes, explicit roles and the velocity normalizer. `tests/augmentation_checkpoint.rs` compares reloaded policies on withheld scenes, reorders joints and sensors, and corrupts the metadata and payload independently. These inference archives omit optimizer state and cannot resume training.
 
 ## Refusals
 

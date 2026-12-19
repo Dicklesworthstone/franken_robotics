@@ -15,6 +15,8 @@ use std::fmt;
 pub mod gauntlet;
 pub mod linalg;
 pub mod operators;
+#[cfg(feature = "offline-orbit")]
+pub mod policy;
 pub mod project;
 pub mod safetensors;
 pub mod steering;

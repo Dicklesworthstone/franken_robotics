@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.control.show.out/1",
+  "type": "object",
+  "required": ["controller_id", "design", "class", "standing", "group", "equivariance", "fixture"],
+  "properties": {
+    "controller_id": {"type": "string", "pattern": "^c:[0-9a-f]{64}$"},
+    "design": {"enum": ["two-latch", "quad-sym"]},
+    "class": {"enum": ["latch-pathwise", "latch-in-law", "stance-equivariant"]},
+    "standing": {"const": "synthetic"},
+    "group": {"enum": ["C2", "D2"]},
+    "equivariance": {
+      "type": "object",
+      "required": ["mode"],
+      "properties": {
+        "mode": {"enum": ["none", "pathwise", "in-law"]},
+        "draw": {
+          "type": "object",
+          "required": ["stream", "entity", "decision", "component"],
+          "properties": {
+            "stream": {"type": "integer", "minimum": 1},
+            "entity": {"type": "integer", "minimum": 0},
+            "decision": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$"},
+            "component": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        },
+        "shared_by": {"type": "array", "minItems": 1, "items": {"type": "array", "minItems": 1, "items": {"type": "string"}}}
+      },
+      "additionalProperties": false
+    },
+    "fixture": {"type": "object"}
+  },
+  "additionalProperties": false,
+  "examples": [{"controller_id": "c:0000000000000000000000000000000000000000000000000000000000000000", "design": "two-latch", "class": "latch-pathwise", "standing": "synthetic", "group": "C2", "equivariance": {"mode": "pathwise"}, "fixture": {"schema": "frob.controller.fixture/1", "kind": "latch-pathwise", "c": 1, "equivariance": {"mode": "pathwise"}}}]
+}

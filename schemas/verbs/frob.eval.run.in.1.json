@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.eval.run.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["design"]},
+  "required": ["design", "controller", "task", "worlds", "run_seed"],
+  "properties": {
+    "design": {"type": "string", "minLength": 1},
+    "task": {"type": "string", "minLength": 1},
+    "controller": {"type": "string", "minLength": 1},
+    "tier": {"enum": ["referee"], "default": "referee"},
+    "worlds": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1, "maximum": 10000},
+    "run_seed": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$", "x-frob-int-type": "u64str"}
+  },
+  "additionalProperties": false,
+  "examples": [{"design": "two-latch", "task": "two-latch", "controller": "fixture:latch-in-law", "worlds": 256, "run_seed": "1", "tier": "referee"}]
+}

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.control.show.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["controller"]},
+  "required": ["controller"],
+  "properties": {
+    "controller": {"type": "string", "minLength": 1, "description": "Full c: identity or embedded fixture:<name>."}
+  },
+  "additionalProperties": false,
+  "examples": [{"controller": "fixture:latch-in-law"}]
+}

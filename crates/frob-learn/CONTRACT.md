@@ -65,7 +65,7 @@ controls independently. All training checkpoints are frozen before testing.
 - `tests/augmentation.rs` drives the same PPO implementation with and without augmentation. The native `learn_symmetry_augmentation` example accepts `--seed 5 --tying augmentation`, `--tying none`, `--dry-run` and `--left-only`. The e2e script checks the held-out residual ratio, tracking target, slippery-side crossing, controls and costs on the paired seed.
 - `tests/equivariant.rs` checks signed layer commutators, the C₃ alternating map, reverse gradients, value invariance, an independent law test with actuator clipping, and physically stepped PPO checkpoints. `frob-weights/tests/equivariant_checkpoint.rs` exercises exported policies on withheld scenes and rejects corrupted metadata. `scripts/e2e/learn_equivariant_net.sh` checks the actual CLI group readout, counts and refusal repairs.
 
-## Exact tying
+### Exact tying
 
 The opt-in `frontier-equivariant` feature exposes `policy::equivariant`.
 Each affine map acts on a basis of intertwiners. The actor emits the signed
@@ -92,7 +92,7 @@ contact and sensor moment arms. In `diagnostic-overrides` builds only,
 had the larger group. Its output consists of labelled diagnostics with
 no loadable policy.
 
-## Native velocity diagnostic
+### Native velocity diagnostic
 
 The fixed-height planar body moves under contact impulses from two alternating
 diagonal pairs of feet. Each support uses the Lorentz contact solver with a

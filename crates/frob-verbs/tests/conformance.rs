@@ -109,6 +109,7 @@ fn contract_toml_validates_against_strict_toml_and_refusal_registry() {
     for name in [
         "registry-only",
         "handlers",
+        "meter",
         "referee",
         "conformance",
         "gauntlet-mutations",

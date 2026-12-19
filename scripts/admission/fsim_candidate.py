@@ -657,12 +657,27 @@ def _module_layouts(text: str, src_dir: str):
 
 def _root_sources(repo, files, roots):
     """Read the exact blobs from ls-tree with one Git process per revision."""
-    request = "".join(files[path] + "\n" for path in roots).encode("ascii")
-    data = subprocess.check_output(
-        ["git", "--no-optional-locks", "--no-replace-objects", "--no-lazy-fetch",
-         "-C", repo, "cat-file", "--batch"],
-        input=request, timeout=30,
-    )
+    # Git writes each blob before reading the next request. A blocking
+    # write to its stdin pipe can stall communicate() past its timeout
+    # when stdout also fills. Give Git a seekable request and drain stdout.
+    with tempfile.TemporaryFile(dir=admission_scratch_dir()) as request:
+        for path in roots:
+            request.write((files[path] + "\n").encode("ascii"))
+        request.seek(0)
+        data = subprocess.check_output(
+            [
+                "git",
+                "--no-optional-locks",
+                "--no-replace-objects",
+                "--no-lazy-fetch",
+                "-C",
+                repo,
+                "cat-file",
+                "--batch",
+            ],
+            stdin=request,
+            timeout=30,
+        )
     stream = io.BytesIO(data)
     for path in roots:
         oid, kind, size = stream.readline().split()

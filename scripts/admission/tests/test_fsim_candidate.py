@@ -87,6 +87,40 @@ class CandidateTests(unittest.TestCase):
             if count:
                 self.assertIn("kitchen.rs", errors[0])
 
+    def test_large_batch_uses_seekable_input_and_preserves_blob_order(self):
+        # Use two real objects and many paths sharing them. Both directions
+        # exceed a pipe buffer without creating thousands of fixture files.
+        bodies = ("// " + "x" * 1024 + "\n", "// λ\nmod late;\n")
+        for i, body in enumerate(bodies):
+            self.write(f"crates/sample{i}/src/lib.rs", body)
+        tree = probe.inventory(self.repo, self.commit(self.old))
+        roots = [f"crates/repeated{i}/src/lib.rs" for i in range(2048)]
+        files = {
+            p: tree[f"crates/sample{i % 2}/src/lib.rs"] for i, p in enumerate(roots)
+        }
+        expected = "".join(files[p] + "\n" for p in roots).encode("ascii")
+        self.assertGreater(len(expected), 65536)
+        run_git = subprocess.check_output
+        calls = []
+
+        def inspect_batch(argv, **kwargs):
+            # Inspect before running Git so a return to duplex pipes fails
+            # deterministically even on hosts where communicate() can hang.
+            self.assertNotIn("input", tuple(kwargs))
+            request = kwargs["stdin"]
+            self.assertTrue(request.seekable())
+            self.assertEqual(request.tell(), 0)
+            self.assertEqual(request.read(), expected)
+            request.seek(0)
+            self.assertEqual(kwargs["timeout"], 30)
+            calls.append(argv[-2:])
+            return run_git(argv, **kwargs)
+
+        with patch.object(subprocess, "check_output", new=inspect_batch):
+            actual = list(probe._root_sources(self.repo, files, roots))
+        self.assertEqual(calls, [["cat-file", "--batch"]])
+        self.assertEqual(actual, [(p, bodies[i % 2]) for i, p in enumerate(roots)])
+
     def test_scan_all_roots_and_resolve_only_the_attached_attributes(self):
         self.complete()
         for i in range(130):

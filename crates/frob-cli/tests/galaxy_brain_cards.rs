@@ -111,7 +111,7 @@ fn live_frob_binary_renders_explain_levels_0_through_3() {
     }
     assert!(!l2_out.contains("raw_witness:"), "{l2_out}");
 
-    // Level 3: includes canonical raw JSON envelope witness.
+    // Level 3: includes canonical raw JSON envelope witness terminated by a single newline.
     let l3 = run(&["capabilities", "--no-daemon", "--explain-level", "3"]);
     assert_eq!(l3.status.code(), Some(0), "{l3:?}");
     assert!(l3.stderr.is_empty(), "{l3:?}");
@@ -119,8 +119,46 @@ fn live_frob_binary_renders_explain_levels_0_through_3() {
     let (_, witness) = l3_out
         .split_once("raw_witness: ")
         .expect("Level 3 must emit raw_witness:");
-    let checked = frob_verbs::envelope::check_stream(witness.trim().as_bytes())
+    assert!(
+        witness.ends_with('\n') && !witness.starts_with(char::is_whitespace),
+        "raw_witness must be a single canonical newline-terminated stream line: {witness:?}"
+    );
+    let checked = frob_verbs::envelope::check_stream(witness.as_bytes())
         .expect("raw_witness must be a valid canonical frob.envelope/1 stream");
+    assert_eq!(checked.envelope.exit().code(), 0);
+}
+
+#[test]
+fn level_3_wire_envelope_raw_witness_stream_requires_trailing_newline() {
+    use frob_verbs::dispatch::WireEnvelope;
+    use frob_verbs::envelope::{StreamError, check_stream, embedded_registry};
+    use frob_verbs::operator;
+    use frob_verbs::registry::VERBS;
+
+    let registry = embedded_registry().expect("embedded refusal registry");
+    let entry = VERBS
+        .iter()
+        .find(|v| v.name == "capabilities")
+        .expect("capabilities verb");
+    let env = operator::help(entry, registry).expect("help envelope");
+    let wire = WireEnvelope::from_envelope(&env, registry).expect("canonical wire envelope");
+    let card = GalaxyBrainCard::from_wire_envelope(&wire);
+    let rendered = card
+        .render(ExplainLevel::Level3Witness)
+        .expect("Level 3 render");
+    let (_, raw_line) = rendered
+        .split_once("raw_witness: ")
+        .expect("Level 3 must emit raw_witness:");
+
+    // Without the trailing stream newline (as `str::trim` would strip), check_stream rejects.
+    assert!(matches!(
+        check_stream(raw_line.as_bytes()),
+        Err(StreamError::Unterminated)
+    ));
+
+    // With the single trailing newline emitted by `writeln!(out, "{rendered}")`, it parses cleanly.
+    let stream = format!("{raw_line}\n");
+    let checked = check_stream(stream.as_bytes()).expect("newline-terminated raw_witness parses");
     assert_eq!(checked.envelope.exit().code(), 0);
 }
 

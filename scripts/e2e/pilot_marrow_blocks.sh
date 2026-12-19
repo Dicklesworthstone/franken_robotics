@@ -12,6 +12,9 @@ export FROB_PILOTS_ROOT="$E2E_REPO_ROOT"
 e2e_init pilot_marrow_blocks N13-23 tool=host evidence=none \
     "scope=precedes the mechanism, no frob command" "script=$(b3sum --no-names "$script")" "$@"
 if [ "${E2E_DRY_RUN:-0}" = 1 ]; then exit 77; fi
+# e2e_init enters a scratch directory. The frozen paths and git history
+# below are relative to the working tree containing the registry.
+cd "$E2E_REPO_ROOT"
 # Use the register's own RCH-built example, with the live root. Building
 # the example is separate from the one-core, one-minute measurement.
 pilots="${FROB_PILOTS_TOOL:-target/debug/examples/pilots}"

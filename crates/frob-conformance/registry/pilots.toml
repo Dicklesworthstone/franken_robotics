@@ -2307,3 +2307,34 @@ fallback = { ships = "Reynolds projection in f64 classed Tested", tier = "S", ki
 cost = { cpu_core_h = "0.0167", gpu_h = "0", wall_h = "0.0167", envelope = "E0" }
 tool = { name = "tools/pilots/marrow_blocks/rank.py", pin = "blake3:b795fc54ea8d06b5edeed642c5e350844d04e69f32da6cd864add8e63b90aa40", site = "host" }
 status = "registered"
+
+[[pilot.result]]
+date = "2026-12-19"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:271e04a118fcced0730f499745038f43425adcffcb83fd0b08e5e30597188dde"
+site = "host"
+environment = "Darwin arm64, CPython 3.15.0, fractions.Fraction, one CPU thread"
+commands = [
+  "python3 -I -B tools/pilots/marrow_blocks/rank.py",
+  "python3 -I -B tools/pilots/marrow_blocks/rank.py --test",
+  "/bin/bash scripts/e2e/pilot_marrow_blocks.sh"
+]
+values = [
+  { name = "cyclic", observed = "3", expected = "3", kind = "known-answer" },
+  { name = "quadruped", observed = "4", expected = "4", kind = "known-answer" },
+  { name = "radial", observed = "4", expected = "4", kind = "known-answer" },
+  { name = "regular", observed = "12", expected = "12", kind = "known-answer" },
+  { name = "signed", observed = "4", expected = "4", kind = "known-answer" },
+  { name = "axial_to_polar", observed = "2", expected = "2", kind = "known-answer" },
+  { name = "two_quadruped_copies", observed = "16", expected = "16", kind = "known-answer" },
+  { name = "skew_member_C3_D3", observed = "yes,no", expected = "yes,no", kind = "falsifier-check" },
+  { name = "complex_counted_once", observed = "2", expected = "differs from 3 only for C3", kind = "falsifier-check" },
+  { name = "drop_axial_sign", observed = "3", expected = "differs from 2", kind = "falsifier-check" }
+]
+verdict = "falsifier-rejected"
+limits = [
+  "Exact convention checks for six representations. The 64-copy value 16384 is a multiplicity prediction in this program.",
+  "Learning efficiency, larger group families and all gate decisions remain separate."
+]
+receipt = "blake3:113578059e40bc91a13531cc213304f5a8c1ab77025bde16604c9455937cf02f"
+synthetic = false

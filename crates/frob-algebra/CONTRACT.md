@@ -37,6 +37,10 @@ An unrepresentable norm or a failed original-equation check after dense fallback
 
 `Tested` for verified symmetry decompositions and solves against dense linear-system oracles; never `Certified` or `Proved` without an independent offline certificate.
 
+BD-325 remains Frontier (opt-in). [PILOT-MARROW-01](../../docs/delivery/pilots/marrow-blocks-review.md)
+matched six hand counts and detected both planted errors. GATE-MARROW-04
+still governs the layer. The learning comparison is separate.
+
 ## Validity domain
 
 - Finite groups $C_2$, $D_2$, and $D_n$ ($n \ge 2$) acting by orthogonal signed permutations, including quotient actions.

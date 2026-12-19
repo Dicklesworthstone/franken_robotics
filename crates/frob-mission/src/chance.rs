@@ -25,8 +25,12 @@ impl ChanceLevel {
         let Ok(d) = i128::try_from(self.0.denom()) else {
             return false;
         };
-        let lhs = i128::from(passed).saturating_mul(d);
-        let rhs = i128::from(total).saturating_mul(self.0.numer());
+        let Some(lhs) = i128::from(passed).checked_mul(d) else {
+            return false;
+        };
+        let Some(rhs) = i128::from(total).checked_mul(self.0.numer()) else {
+            return false;
+        };
         lhs >= rhs
     }
 }

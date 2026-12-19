@@ -137,8 +137,10 @@ pub fn synthesize_dsos_barrier(
     if n == 0 {
         return Err(SosError::EmptyBasis);
     }
+    let total = n.checked_mul(n).ok_or(SosError::RationalOverflow)?;
     let zero = Ratio::from_int(0);
-    let mut entries = vec![zero; n * n];
+    let mut entries = vec![zero; total];
+    let mut seen_off = vec![false; total];
     for (i, &d) in diag.iter().enumerate() {
         if d.numer() < 0 {
             return Err(SosError::NonPsdPivot { pivot_index: i });
@@ -152,6 +154,12 @@ pub fn synthesize_dsos_barrier(
                 observed: i.max(j) + 1,
             });
         }
+        let (lo, hi) = if i < j { (i, j) } else { (j, i) };
+        let key = lo * n + hi;
+        if seen_off[key] && entries[key] != val {
+            return Err(SosError::NonSymmetric { row: i, col: j });
+        }
+        seen_off[key] = true;
         entries[i * n + j] = val;
         entries[j * n + i] = val;
     }
@@ -183,9 +191,10 @@ pub fn verify_gram_psd_exact(gram: &ExactRationalGram) -> Result<Vec<Ratio>, Sos
     if n == 0 {
         return Err(SosError::EmptyBasis);
     }
-    if gram.entries.len() != n * n {
+    let expected = n.checked_mul(n).ok_or(SosError::RationalOverflow)?;
+    if gram.entries.len() != expected {
         return Err(SosError::DimensionMismatch {
-            expected: n * n,
+            expected,
             observed: gram.entries.len(),
         });
     }
@@ -263,15 +272,18 @@ impl SosBarrierRuntime {
     }
 
     /// Evaluate `B(z) = z^T Q z` in `O(d^2)` with zero heap allocations.
+    /// Fails closed to `NaN` if `basis_z.len() != self.dim` (no silent principal-submatrix truncation).
     #[inline]
     #[must_use]
     pub fn eval_quadratic(&self, basis_z: &[f64]) -> f64 {
-        let n = self.dim.min(basis_z.len());
+        if basis_z.len() != self.dim {
+            return f64::NAN;
+        }
         let mut acc = 0.0;
-        for (i, &zi) in basis_z.iter().take(n).enumerate() {
+        for (i, &zi) in basis_z.iter().enumerate() {
             let row = i * self.dim;
             let mut row_acc = 0.0;
-            for (j, &zj) in basis_z.iter().take(n).enumerate() {
+            for (j, &zj) in basis_z.iter().enumerate() {
                 row_acc += self.gram_f64[row + j] * zj;
             }
             acc += zi * row_acc;

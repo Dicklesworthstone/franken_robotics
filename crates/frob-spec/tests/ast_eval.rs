@@ -112,3 +112,64 @@ max_wall_ms = 5000
     assert_eq!(m.quantifier, QuantifierKind::ForAllWorlds);
     assert_eq!(m.digest().expect("d1"), m.digest().expect("d2"));
 }
+
+#[test]
+fn eval_expr_computes_commutative_worst_margins_and_fails_closed_on_unvalidated_ast() {
+    let mut trace = SignalTrace::new(4);
+    assert!(trace.insert_signal("x", vec![1.1, 6.0, 0.5, 0.2]));
+
+    // Commutative STL margins in And: worst violation (-5.0) must not be masked by an earlier mild violation (-0.1).
+    let mild = ReqExpr::Atom {
+        signal: "x".to_owned(),
+        op: CompareOp::Le,
+        bound: 1.0,
+    };
+    let severe = ReqExpr::Atom {
+        signal: "x".to_owned(),
+        op: CompareOp::Le,
+        bound: -3.9,
+    };
+    let ab = eval_expr(&ReqExpr::And(vec![mild.clone(), severe.clone()]), &trace, 0);
+    let ba = eval_expr(&ReqExpr::And(vec![severe, mild]), &trace, 0);
+    assert_eq!(ab.truth, ThreeValued::Violated);
+    assert_eq!(ba.truth, ThreeValued::Violated);
+    assert!((ab.margin.expect("ab") - (-5.0)).abs() < 1e-12);
+    assert!((ba.margin.expect("ba") - (-5.0)).abs() < 1e-12);
+
+    // Always scans the full window for the worst violation (-5.0 at tick 1, not -0.1 at tick 0).
+    let always = ReqExpr::Always {
+        start_tick: 0,
+        end_tick: 3,
+        inner: Box::new(ReqExpr::Atom {
+            signal: "x".to_owned(),
+            op: CompareOp::Le,
+            bound: 1.0,
+        }),
+    };
+    let aw = eval_expr(&always, &trace, 0);
+    assert_eq!(aw.truth, ThreeValued::Violated);
+    assert!((aw.margin.expect("always worst") - (-5.0)).abs() < 1e-12);
+
+    // Unvalidated NaN bound or inverted window must yield Unknown / None rather than Violated(NaN) or vacuous Satisfied.
+    let nan_atom = ReqExpr::Atom {
+        signal: "x".to_owned(),
+        op: CompareOp::Le,
+        bound: f64::NAN,
+    };
+    assert_eq!(eval_expr(&nan_atom, &trace, 0).truth, ThreeValued::Unknown);
+    assert!(eval_expr(&nan_atom, &trace, 0).margin.is_none());
+
+    let inv_window = ReqExpr::Always {
+        start_tick: 3,
+        end_tick: 1,
+        inner: Box::new(ReqExpr::Atom {
+            signal: "x".to_owned(),
+            op: CompareOp::Ge,
+            bound: 0.0,
+        }),
+    };
+    assert_eq!(
+        eval_expr(&inv_window, &trace, 0).truth,
+        ThreeValued::Unknown
+    );
+}

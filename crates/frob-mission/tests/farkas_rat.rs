@@ -114,4 +114,12 @@ fn farkas_never_emits_false_feasible_on_i128_overflow_and_krawczyk_guards_non_fi
         krawczyk_step_1d(box_ok, f64::NAN, df_ok),
         KrawczykVerdict::RefinedNotCertified { .. }
     ));
+
+    // ChanceLevel::satisfied_by_counts must fail closed on i128 overflow rather than saturating both sides to i128::MAX.
+    let huge_den: i128 = 1_i128 << 100;
+    let level = frob_mission::chance::ChanceLevel(
+        Ratio::new(huge_den - 1, huge_den).expect("huge ratio near 1"),
+    );
+    assert!(level.is_valid());
+    assert!(!level.satisfied_by_counts(u64::MAX / 2, u64::MAX));
 }

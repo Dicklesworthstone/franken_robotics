@@ -189,4 +189,18 @@ fn dro_and_sos_cbf_fail_closed_on_nan_losses_bad_basis_and_clamp_infeasibility()
         }
         other => panic!("expected CbfProjected for huge u_nom without cancellation, got {other:?}"),
     }
+
+    // Direct eval_quadratic with mismatched basis length must fail closed to NaN (never return 0.0 on empty slice).
+    assert!(runtime.eval_quadratic(&[]).is_nan());
+    assert!(runtime.eval_quadratic(&[0.5, 0.2]).is_nan());
+
+    // Conflicting duplicate off-diagonal couplings in synthesize_dsos_barrier must be rejected as NonSymmetric.
+    let dup_off = [
+        (0, 1, Ratio::new(-1, 4).expect("-1/4")),
+        (1, 0, Ratio::new(1, 4).expect("1/4")),
+    ];
+    assert!(matches!(
+        synthesize_dsos_barrier(&diag, &dup_off),
+        Err(SosError::NonSymmetric { .. })
+    ));
 }

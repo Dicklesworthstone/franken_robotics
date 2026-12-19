@@ -66,6 +66,12 @@ impl SignalTrace {
 pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
     match expr {
         ReqExpr::Atom { signal, op, bound } => {
+            if !bound.is_finite() {
+                return EvalOutcome {
+                    truth: ThreeValued::Unknown,
+                    margin: None,
+                };
+            }
             let Some(v) = trace.sample(signal, t) else {
                 return EvalOutcome {
                     truth: ThreeValued::Unknown,
@@ -84,7 +90,7 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
                 } else {
                     ThreeValued::Violated
                 },
-                margin: Some(margin),
+                margin: margin.is_finite().then_some(margin),
             }
         }
         ReqExpr::Not(inner) => {
@@ -100,6 +106,13 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             }
         }
         ReqExpr::And(children) => {
+            if children.is_empty() {
+                return EvalOutcome {
+                    truth: ThreeValued::Unknown,
+                    margin: None,
+                };
+            }
+            let mut any_violated = false;
             let mut any_unknown = false;
             let mut min_margin: Option<f64> = None;
             for child in children {
@@ -111,18 +124,15 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
                     });
                 }
                 match r.truth {
-                    ThreeValued::Violated => {
-                        return EvalOutcome {
-                            truth: ThreeValued::Violated,
-                            margin: min_margin,
-                        };
-                    }
+                    ThreeValued::Violated => any_violated = true,
                     ThreeValued::Unknown => any_unknown = true,
                     ThreeValued::Satisfied => {}
                 }
             }
             EvalOutcome {
-                truth: if any_unknown {
+                truth: if any_violated {
+                    ThreeValued::Violated
+                } else if any_unknown {
                     ThreeValued::Unknown
                 } else {
                     ThreeValued::Satisfied
@@ -131,6 +141,13 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             }
         }
         ReqExpr::Or(children) => {
+            if children.is_empty() {
+                return EvalOutcome {
+                    truth: ThreeValued::Unknown,
+                    margin: None,
+                };
+            }
+            let mut any_satisfied = false;
             let mut any_unknown = false;
             let mut max_margin: Option<f64> = None;
             for child in children {
@@ -142,18 +159,15 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
                     });
                 }
                 match r.truth {
-                    ThreeValued::Satisfied => {
-                        return EvalOutcome {
-                            truth: ThreeValued::Satisfied,
-                            margin: max_margin,
-                        };
-                    }
+                    ThreeValued::Satisfied => any_satisfied = true,
                     ThreeValued::Unknown => any_unknown = true,
                     ThreeValued::Violated => {}
                 }
             }
             EvalOutcome {
-                truth: if any_unknown {
+                truth: if any_satisfied {
+                    ThreeValued::Satisfied
+                } else if any_unknown {
                     ThreeValued::Unknown
                 } else {
                     ThreeValued::Violated
@@ -166,6 +180,12 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             end_tick,
             inner,
         } => {
+            if start_tick > end_tick {
+                return EvalOutcome {
+                    truth: ThreeValued::Unknown,
+                    margin: None,
+                };
+            }
             let lo = t.saturating_add(*start_tick);
             let hi = t.saturating_add(*end_tick);
             if lo >= trace.ticks() {
@@ -174,6 +194,7 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
                     margin: None,
                 };
             }
+            let mut any_violated = false;
             let mut any_unknown = hi >= trace.ticks();
             let last = hi.min(trace.ticks().saturating_sub(1));
             let mut min_margin: Option<f64> = None;
@@ -186,18 +207,15 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
                     });
                 }
                 match r.truth {
-                    ThreeValued::Violated => {
-                        return EvalOutcome {
-                            truth: ThreeValued::Violated,
-                            margin: min_margin,
-                        };
-                    }
+                    ThreeValued::Violated => any_violated = true,
                     ThreeValued::Unknown => any_unknown = true,
                     ThreeValued::Satisfied => {}
                 }
             }
             EvalOutcome {
-                truth: if any_unknown {
+                truth: if any_violated {
+                    ThreeValued::Violated
+                } else if any_unknown {
                     ThreeValued::Unknown
                 } else {
                     ThreeValued::Satisfied
@@ -210,6 +228,12 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             end_tick,
             inner,
         } => {
+            if start_tick > end_tick {
+                return EvalOutcome {
+                    truth: ThreeValued::Unknown,
+                    margin: None,
+                };
+            }
             let lo = t.saturating_add(*start_tick);
             let hi = t.saturating_add(*end_tick);
             if lo >= trace.ticks() {
@@ -218,6 +242,7 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
                     margin: None,
                 };
             }
+            let mut any_satisfied = false;
             let mut any_unknown = hi >= trace.ticks();
             let last = hi.min(trace.ticks().saturating_sub(1));
             let mut max_margin: Option<f64> = None;
@@ -230,18 +255,15 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
                     });
                 }
                 match r.truth {
-                    ThreeValued::Satisfied => {
-                        return EvalOutcome {
-                            truth: ThreeValued::Satisfied,
-                            margin: max_margin,
-                        };
-                    }
+                    ThreeValued::Satisfied => any_satisfied = true,
                     ThreeValued::Unknown => any_unknown = true,
                     ThreeValued::Violated => {}
                 }
             }
             EvalOutcome {
-                truth: if any_unknown {
+                truth: if any_satisfied {
+                    ThreeValued::Satisfied
+                } else if any_unknown {
                     ThreeValued::Unknown
                 } else {
                     ThreeValued::Violated

@@ -144,6 +144,8 @@ pub mod identifiers;
 pub mod incumbent_audit;
 pub mod invariants;
 pub mod known_answers;
+#[cfg(feature = "launch")]
+pub mod launch;
 pub mod obligations;
 pub mod oracle;
 pub mod oracles;

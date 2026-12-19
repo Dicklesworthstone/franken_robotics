@@ -12,13 +12,17 @@ for tool in "$FROB_BIN" "$FROB_LAUNCH" "$FROB_E2E_TOOL"; do
     [[ "$tool" = /* && -x "$tool" ]] || { echo "missing absolute RCH-built tool $tool" >&2; exit 2; }
 done
 [[ "${E2E_DRY_RUN:-0}" = 0 ]] || exit 77
-unset FROB_STORE FROB_ENVELOPE_TOKEN FROB_REGISTRIES_ROOT
+# Keep the before and after readings on this invocation's own ledger,
+# even when the operator normally routes CLI calls to a running daemon.
+unset FROB_STORE FROB_ENVELOPE_TOKEN FROB_REGISTRIES_ROOT FROB_DISPATCH FROB_SOCKET FROB_SESSION
 frob_disk_preflight "${E2E_SCRATCH_ROOT:-$root/target}" 2
 e2e_init perf_envelope_meter N36-20 "$@"
 gate=gate:GATE-SPARK-21
 other=gate:GATE-SPARK-20
 never="$E2E_WORK_DIR/forbidden"
 trace="$E2E_ARTIFACTS_DIR/occupancy.ndjson"
+record_sha="$("$FROB_E2E_TOOL" cmp sha256 "$root/registries/compute_envelope.toml")"
+scratch_sha=""
 
 doctor() {
     e2e_cmd --name "$1" -- "$FROB_BIN" doctor --section envelope_class --json
@@ -31,30 +35,46 @@ doctor() {
 # Capture the exact output of the incumbent, any child envelopes, independent
 # world and meter counters, and both registry identities in one replayable line.
 observe() {
-    local name="$1" expected="$2" charged="$3" steps="$4" before rc
+    local name="$1" expected="$2" charged="$3" steps="$4" before rc seq err
     shift 4
     doctor "$name.before"
     before="$snapshot"
     e2e_cmd --name "$name" --expect-exit "$expected" -- "$@"
     rc="$E2E_LAST_EXIT"
     reply="$E2E_LAST_STDOUT"
-    cat "$E2E_LAST_STDERR" >&2
+    err="$E2E_LAST_STDERR"
+    seq="$E2E_LAST_CMD_SEQ"
+    cat "$err" >&2
     doctor "$name.after"
+    # A failed assertion must point to the arm, not the post-run doctor.
+    E2E_LAST_CMD_SEQ="$seq"
+    E2E_LAST_STDOUT="$reply"
+    E2E_LAST_STDERR="$err"
     e2e_assert_eq "$name.exit" "$rc" "$expected"
     local line
     line="$(jq -cn --arg name "$name" --argjson rc "$rc" --argjson before "$before" \
         --argjson after "$snapshot" --slurpfile out "$reply" --arg step "$E2E_CURRENT_STEP" \
-        --arg script "$E2E_SCRIPT" --arg seed "$E2E_SEED" --args '
+        --arg script "$E2E_SCRIPT" --arg seed "$E2E_SEED" --argjson seq "$seq" \
+        --slurpfile events "$E2E_LOG_FILE" --arg embedded "$record_sha" --arg scratch "$scratch_sha" --args '
+        def flag($key): $ARGS.positional | index($key) as $i | if $i==null then null else .[$i+1] end;
+        ($events|map(select(.event=="cmd" and .seq==$seq))|first // error("missing command")) as $cmd |
         ($out|map(select(has("verb") and has("exit")))|last) as $verb |
         ($out|map(select(.schema=="frob.envelope_meter/1"))|last) as $launch |
         ($launch // $verb.delta.envelope_meter) as $row |
         ($verb.delta.compute // $row) as $compute |
-        {ts:(now|todateiso8601),script:$script,bead:"N36-20",step:$step,event:$name,
-         seed:$seed,argv:$ARGS.positional,exit:$rc,evidence:$verb.evidence,
-         scope:$compute.scope,source:($compute.scope_source // "launcher"),
+        (if flag("--registries-root") then "override" else "embedded" end) as $origin |
+        ([$verb.refusal.observed // "" | capture(" needed=(?<class>E[0-3]|above every class)$").class]|first) as $estimate |
+        ([$verb.refusal.required // "" | capture("^(?<class>E[0-3]) ").class]|first) as $limit |
+        {ts:$cmd.ts,script:$script,bead:"N36-20",step:$step,event:$name,
+         seed:$seed,seq:$seq,argv:$cmd.argv,cmdline:$cmd.cmdline,exit:$rc,wall_ms:$cmd.wall_ms,evidence:$verb.evidence,
+         scope:($compute.scope // flag("--scope") // flag("--envelope-scope")),
+         source:($compute.scope_source // (if flag("--scope") then "launcher" else "citation" end)),
          demand:($compute.run_demand // $compute.demand // $verb.refusal.observed),
-         registry_root:$compute.registry_root,registry_digest:$compute.registry_digest,
-         class:$compute.class,class_of_record:$compute.class_of_record,needed:$compute.needed_class,
+         registry_root:($compute.registry_root // $origin),registry_digest:$compute.registry_digest,
+         registry_file_sha256:(if $origin=="override" then $scratch else $embedded end),
+         class:($compute.class // (if $verb.delta.scratch_verdict=="admitted" then $estimate else $limit end)),
+         class_of_record:($compute.class_of_record // (if $origin=="embedded" or $verb.delta.scratch_verdict then $limit else null end)),
+         needed:($compute.needed_class // $estimate),first_difference:$verb.refusal.pointer,
          scratch_verdict:$verb.delta.scratch_verdict,refusal:$verb.refusal,
          meter:$row,before:$before,after:$after}' -- "$@")"
     printf '%s\n' "$line" >> "$trace"
@@ -108,6 +128,7 @@ assert_output timeout.accounted '.[0].outcome=="timed-out" and .[0].device_secon
 
 e2e_step scoped "Override changes the decision while the embedded ceiling still prevents execution"
 scratch="$(e2e_fixture envelope-guard --copy)"
+scratch_sha="$("$FROB_E2E_TOOL" cmp sha256 "$scratch/compute_envelope.toml")"
 scoped=("${launch[@]}" --registries-root "$scratch" --devices 2)
 deny scratch_held "${scoped[@]}" --scope "$gate" --wall-s 60
 assert_output scratch_held.verdict '.[0].delta.scratch_verdict=="admitted"'

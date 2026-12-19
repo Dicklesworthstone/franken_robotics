@@ -22,6 +22,11 @@ name = "frob-e2e"
 path = "src/bin/frob-e2e.rs"
 
 [[bin]]
+name = "frob-launch"
+path = "src/bin/frob-launch.rs"
+required-features = ["launch"]
+
+[[bin]]
 name = "frob-surface-diff"
 path = "src/bin/frob-surface-diff.rs"
 
@@ -141,6 +146,8 @@ path = "pilots/coupling_budget/tests.rs"
 
 [features]
 default = []
+# N36-20 requires Chronicle's ledger but no referee physics handlers.
+launch = ["dep:frob-verbs", "frob-verbs/meter"]
 # Isolated G3 examples. These must be explicitly paired with the umbrella.
 nc-9997 = []
 nc-9998 = []

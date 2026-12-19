@@ -119,12 +119,20 @@ impl EnvelopeLimits {
 
     /// Returns the first crossed resource field name, observed value, ceiling, and unit.
     #[must_use]
-    pub fn first_violation(&self, ceiling: &Self) -> Option<(&'static str, u64, u64, &'static str)> {
+    pub fn first_violation(
+        &self,
+        ceiling: &Self,
+    ) -> Option<(&'static str, u64, u64, &'static str)> {
         if self.mem_gib > ceiling.mem_gib {
             return Some(("mem_gib", self.mem_gib, ceiling.mem_gib, "GiB"));
         }
         if self.cores > ceiling.cores {
-            return Some(("cores", u64::from(self.cores), u64::from(ceiling.cores), "cores"));
+            return Some((
+                "cores",
+                u64::from(self.cores),
+                u64::from(ceiling.cores),
+                "cores",
+            ));
         }
         if self.devices > ceiling.devices {
             return Some((
@@ -158,11 +166,25 @@ impl EnvelopeLimits {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EscrowError {
     TomlParse(String),
-    InvalidSchema { observed: String },
-    InvalidField { field: String, reason: String },
-    UnknownHost { host: String },
-    InsufficientEscrow { host: String, requested: u64, available: u64 },
-    ConservationViolation { expected: u64, observed: u64 },
+    InvalidSchema {
+        observed: String,
+    },
+    InvalidField {
+        field: String,
+        reason: String,
+    },
+    UnknownHost {
+        host: String,
+    },
+    InsufficientEscrow {
+        host: String,
+        requested: u64,
+        available: u64,
+    },
+    ConservationViolation {
+        expected: u64,
+        observed: u64,
+    },
 }
 
 impl fmt::Display for EscrowError {
@@ -227,7 +249,8 @@ pub struct ComputeEnvelopePolicy {
 impl ComputeEnvelopePolicy {
     /// Parse `registries/compute_envelope.toml` strictly via `frob-core`'s TOML-subset reader.
     pub fn parse_toml(input: &str) -> Result<Self, EscrowError> {
-        let root = toml::parse(input.as_bytes()).map_err(|e| EscrowError::TomlParse(e.to_string()))?;
+        let root =
+            toml::parse(input.as_bytes()).map_err(|e| EscrowError::TomlParse(e.to_string()))?;
         let schema = table_req_str(&root, "schema")?;
         if schema != COMPUTE_ENVELOPE_SCHEMA {
             return Err(EscrowError::InvalidSchema {
@@ -235,10 +258,11 @@ impl ComputeEnvelopePolicy {
             });
         }
         let in_force_s = table_req_str(&root, "in_force")?;
-        let in_force = EnvelopeClass::parse(in_force_s).ok_or_else(|| EscrowError::InvalidField {
-            field: "in_force".into(),
-            reason: format!("unknown class `{in_force_s}`"),
-        })?;
+        let in_force =
+            EnvelopeClass::parse(in_force_s).ok_or_else(|| EscrowError::InvalidField {
+                field: "in_force".into(),
+                reason: format!("unknown class `{in_force_s}`"),
+            })?;
 
         let mut classes = BTreeMap::new();
         if let Some(TomlValue::Table(cls_tbl)) = root.get("class") {
@@ -247,10 +271,14 @@ impl ComputeEnvelopePolicy {
                     field: format!("class.{k}"),
                     reason: "unknown envelope class".into(),
                 })?;
-                let row_tbl = spanned.value.as_table().ok_or_else(|| EscrowError::InvalidField {
-                    field: format!("class.{k}"),
-                    reason: "must be a table".into(),
-                })?;
+                let row_tbl =
+                    spanned
+                        .value
+                        .as_table()
+                        .ok_or_else(|| EscrowError::InvalidField {
+                            field: format!("class.{k}"),
+                            reason: "must be a table".into(),
+                        })?;
                 let lim_tbl = row_tbl
                     .get("limits")
                     .and_then(TomlValue::as_table)
@@ -280,10 +308,13 @@ impl ComputeEnvelopePolicy {
         let mut requests = Vec::new();
         if let Some(TomlValue::Array(req_arr)) = root.get("request") {
             for (idx, item) in req_arr.iter().enumerate() {
-                let row_tbl = item.value.as_table().ok_or_else(|| EscrowError::InvalidField {
-                    field: format!("request[{idx}]"),
-                    reason: "must be a table".into(),
-                })?;
+                let row_tbl = item
+                    .value
+                    .as_table()
+                    .ok_or_else(|| EscrowError::InvalidField {
+                        field: format!("request[{idx}]"),
+                        reason: "must be a table".into(),
+                    })?;
                 let id = table_req_str(row_tbl, "id")?.to_owned();
                 let cls_s = table_req_str(row_tbl, "class")?;
                 let cls = EnvelopeClass::parse(cls_s).ok_or_else(|| EscrowError::InvalidField {
@@ -348,7 +379,10 @@ impl ComputeEnvelopePolicy {
 
     /// Return the effective class and limits in force for `scope` (fail-closed E0).
     #[must_use]
-    pub fn effective_envelope_for_scope(&self, scope: &str) -> (EnvelopeClass, EnvelopeLimits, bool) {
+    pub fn effective_envelope_for_scope(
+        &self,
+        scope: &str,
+    ) -> (EnvelopeClass, EnvelopeLimits, bool) {
         if let Some(row) = self.approved_row_for_scope(scope) {
             return (row.class, row.limits, true);
         }
@@ -385,9 +419,7 @@ fn parse_limits_table(tbl: &Table, prefix: &str) -> Result<EnvelopeLimits, Escro
         }
     })?;
     let device_hours_milli = match tbl.get("device_hours").and_then(TomlValue::as_int) {
-        Some(dh) if dh >= 0 => u64::try_from(dh)
-            .unwrap_or(0)
-            .saturating_mul(1_000),
+        Some(dh) if dh >= 0 => u64::try_from(dh).unwrap_or(0).saturating_mul(1_000),
         Some(_) => {
             return Err(EscrowError::InvalidField {
                 field: format!("{prefix}.device_hours"),
@@ -412,13 +444,13 @@ fn parse_limits_table(tbl: &Table, prefix: &str) -> Result<EnvelopeLimits, Escro
 }
 
 fn req_nonneg_u64(tbl: &Table, key: &str, prefix: &str) -> Result<u64, EscrowError> {
-    let raw = tbl
-        .get(key)
-        .and_then(TomlValue::as_int)
-        .ok_or_else(|| EscrowError::InvalidField {
-            field: format!("{prefix}.{key}"),
-            reason: "missing integer field".into(),
-        })?;
+    let raw =
+        tbl.get(key)
+            .and_then(TomlValue::as_int)
+            .ok_or_else(|| EscrowError::InvalidField {
+                field: format!("{prefix}.{key}"),
+                reason: "missing integer field".into(),
+            })?;
     u64::try_from(raw).map_err(|_| EscrowError::InvalidField {
         field: format!("{prefix}.{key}"),
         reason: "must be non-negative".into(),
@@ -470,7 +502,11 @@ impl EscrowShard {
     ///
     /// Returns `Ok(remaining_after)` on success or a structured `FROB-REF-761` refusal if
     /// local shard rights are exhausted (never allowing local overspend).
-    pub fn consume_or_refuse_761(&mut self, scope: &str, demand_milli: u64) -> Result<u64, Refusal> {
+    pub fn consume_or_refuse_761(
+        &mut self,
+        scope: &str,
+        demand_milli: u64,
+    ) -> Result<u64, Refusal> {
         let avail = self.local_remaining();
         if demand_milli > avail {
             return Err(refusal_761(
@@ -942,7 +978,10 @@ fn apply_caveat_monotone(
                 return Err(refusal_761(
                     "/envelope_scope",
                     format!("caveat widening/incompatible scope prefix `{pfx}`"),
-                    format!("sub-prefix of `{}` matching `{}`", cur.scope_prefix, cur.scope),
+                    format!(
+                        "sub-prefix of `{}` matching `{}`",
+                        cur.scope_prefix, cur.scope
+                    ),
                     "scope",
                     "macaroon scope caveat must strictly match or narrow existing scope",
                 ));
@@ -1049,7 +1088,9 @@ pub fn admit_envelope_demand(
     if demand.is_campaign && !has_approved_row {
         return Err(Refusal::new(
             RefusalCode::FrobRef704,
-            format!("campaign-class job for scope `{candidate_scope}` has no approved compute envelope"),
+            format!(
+                "campaign-class job for scope `{candidate_scope}` has no approved compute envelope"
+            ),
             "/envelope_scope",
             candidate_scope.to_owned(),
             "approved [[request]] row in registries/compute_envelope.toml",
@@ -1057,7 +1098,9 @@ pub fn admit_envelope_demand(
             RetryPolicy::AfterChange,
             vec![
                 Repair::new("resubmit citing an approved --envelope-scope"),
-                Repair::new("request owner approval in registries/compute_envelope.toml or run E0 fallback"),
+                Repair::new(
+                    "request owner approval in registries/compute_envelope.toml or run E0 fallback",
+                ),
             ],
         ));
     }
@@ -1074,7 +1117,9 @@ pub fn admit_envelope_demand(
         eff_limits = EnvelopeLimits {
             mem_gib: eff_limits.mem_gib.min(mac_bounds.limits.mem_gib),
             cores: eff_limits.cores.min(mac_bounds.limits.cores),
-            wall_s_per_run: eff_limits.wall_s_per_run.min(mac_bounds.limits.wall_s_per_run),
+            wall_s_per_run: eff_limits
+                .wall_s_per_run
+                .min(mac_bounds.limits.wall_s_per_run),
             devices: eff_limits.devices.min(mac_bounds.limits.devices),
             device_hours_milli: eff_limits
                 .device_hours_milli

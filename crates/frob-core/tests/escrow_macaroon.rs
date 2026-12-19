@@ -12,9 +12,8 @@
 use std::path::PathBuf;
 
 use frob_core::envelope_escrow::{
-    ComputeEnvelopePolicy, EnvelopeClass, EnvelopeDemand, EnvelopeLimits, EscrowFleet,
-    EscrowMode, EscrowShard, MacaroonCaveat, MacaroonScopeToken, ScopeResolutionInputs,
-    admit_envelope_demand,
+    ComputeEnvelopePolicy, EnvelopeClass, EnvelopeDemand, EnvelopeLimits, EscrowFleet, EscrowMode,
+    EscrowShard, MacaroonCaveat, MacaroonScopeToken, ScopeResolutionInputs, admit_envelope_demand,
 };
 use frob_core::refusal::RefusalCode;
 
@@ -59,11 +58,27 @@ fn four_host_escrow_conservation_transfer_and_overspend_refusal() {
     assert_eq!(fleet.total_consumed(), 0);
 
     // Coordination-free local consumption across all 4 hosts.
-    assert_eq!(fleet.consume_local_or_refuse_761("trj", 2_500).unwrap(), 500);
-    assert_eq!(fleet.consume_local_or_refuse_761("m5-ultra", 1_000).unwrap(), 2_000);
-    assert_eq!(fleet.consume_local_or_refuse_761("ovh-b", 3_000).unwrap(), 0);
-    assert_eq!(fleet.consume_local_or_refuse_761("hz1", 1_500).unwrap(), 1_500);
-    fleet.verify_conservation().expect("conservation holds after local spends");
+    assert_eq!(
+        fleet.consume_local_or_refuse_761("trj", 2_500).unwrap(),
+        500
+    );
+    assert_eq!(
+        fleet
+            .consume_local_or_refuse_761("m5-ultra", 1_000)
+            .unwrap(),
+        2_000
+    );
+    assert_eq!(
+        fleet.consume_local_or_refuse_761("ovh-b", 3_000).unwrap(),
+        0
+    );
+    assert_eq!(
+        fleet.consume_local_or_refuse_761("hz1", 1_500).unwrap(),
+        1_500
+    );
+    fleet
+        .verify_conservation()
+        .expect("conservation holds after local spends");
     assert_eq!(fleet.total_consumed(), 8_000);
     assert_eq!(fleet.total_remaining(), 4_000);
 
@@ -72,14 +87,23 @@ fn four_host_escrow_conservation_transfer_and_overspend_refusal() {
         .consume_local_or_refuse_761("ovh-b", 500)
         .expect_err("depleted shard must refuse");
     assert_eq!(err.code, RefusalCode::FrobRef761);
-    fleet.verify_conservation().expect("conservation holds after refusal");
+    fleet
+        .verify_conservation()
+        .expect("conservation holds after refusal");
 
     // Transfer 1,000 milli-dev-h from m5-ultra -> ovh-b and spend cleanly.
-    fleet.transfer("m5-ultra", "ovh-b", 1_000).expect("transfer succeeds");
-    assert_eq!(fleet.consume_local_or_refuse_761("ovh-b", 1_000).unwrap(), 0);
+    fleet
+        .transfer("m5-ultra", "ovh-b", 1_000)
+        .expect("transfer succeeds");
+    assert_eq!(
+        fleet.consume_local_or_refuse_761("ovh-b", 1_000).unwrap(),
+        0
+    );
     assert_eq!(fleet.total_consumed(), 9_000);
     assert_eq!(fleet.total_remaining(), 3_000);
-    fleet.verify_conservation().expect("conservation holds after transfer");
+    fleet
+        .verify_conservation()
+        .expect("conservation holds after transfer");
 
     // Negative control: attempting to consume > remaining global budget across any host refuses 761.
     let over = fleet
@@ -268,7 +292,11 @@ fn convention_14_refusal_order_704_then_761_then_701() {
     let r4 = admit_envelope_demand(&policy, &mut fleet, &d_701, None)
         .expect_err("session budget must refuse 701");
     assert_eq!(r4.code, RefusalCode::FrobRef701);
-    assert_eq!(fleet.total_remaining(), before_rem, "701 refusal must not leak escrow");
+    assert_eq!(
+        fleet.total_remaining(),
+        before_rem,
+        "701 refusal must not leak escrow"
+    );
     fleet.verify_conservation().unwrap();
 
     // 5. Sufficient session budget + valid Macaroon -> ADMITTED cleanly!

@@ -112,6 +112,9 @@ fn stage_registry_tree(root: &Path, scratch: &Path) {
         "crates/frob-conformance/registry",
         "registries",
         "docs/derivations",
+        // The pilot register refuses a result whose committed receipt is absent.
+        "docs/pilots",
+        "receipts/pilots",
     ] {
         copy_dir_recursive(&root.join(rel), &scratch.join(rel));
     }

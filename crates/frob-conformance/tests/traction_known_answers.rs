@@ -137,6 +137,9 @@ fn stage_registry_tree(ws: &Path, tag: &str) -> PathBuf {
         copy_rel(ws, &dst, rel);
     }
     copy_dir_all(&ws.join("docs/derivations"), &dst.join("docs/derivations"));
+    // The pilot register refuses a result whose committed receipt is absent.
+    copy_dir_all(&ws.join("docs/pilots"), &dst.join("docs/pilots"));
+    copy_dir_all(&ws.join("receipts/pilots"), &dst.join("receipts/pilots"));
     dst
 }
 

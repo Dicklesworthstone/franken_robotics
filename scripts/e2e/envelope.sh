@@ -251,6 +251,7 @@ e2e_step "precommit_and_unit_suite" "Run scripts/precommit.sh on a clean scratch
 PC_SCRATCH="${E2E_WORK_DIR}/clean_checkout"
 mkdir -p "${PC_SCRATCH}/bin" "${PC_SCRATCH}/scripts/lib/tests" "${PC_SCRATCH}/src"
 cp "${ENVELOPE_SH}" "${PC_SCRATCH}/scripts/lib/envelope.sh"
+cp "${E2E_REPO_ROOT}/scripts/lib/envelope_guard.py" "${PC_SCRATCH}/scripts/lib/envelope_guard.py"
 cat > "${PC_SCRATCH}/Cargo.toml" <<'EOF'
 [package]
 name = "e2e-clean-checkout"
@@ -275,7 +276,7 @@ chmod +x "${PC_SCRATCH}/bin/cargo"
 git -C "${PC_SCRATCH}" init -q
 git -C "${PC_SCRATCH}" config user.email "e2e@example.com"
 git -C "${PC_SCRATCH}" config user.name "E2E"
-git -C "${PC_SCRATCH}" add Cargo.toml src/lib.rs scripts/lib/envelope.sh scripts/lib/tests/ok_test.sh
+git -C "${PC_SCRATCH}" add Cargo.toml src/lib.rs scripts/lib/envelope.sh scripts/lib/envelope_guard.py scripts/lib/tests/ok_test.sh
 git -C "${PC_SCRATCH}" commit -q -m "clean scratch checkout"
 
 e2e_cmd --name "precommit_clean_scratch" -- \

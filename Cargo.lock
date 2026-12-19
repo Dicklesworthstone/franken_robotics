@@ -893,6 +893,7 @@ name = "frob-learn"
 version = "0.0.1"
 dependencies = [
  "frob-algebra",
+ "frob-contact",
  "frob-control",
  "frob-core",
  "frob-spec",

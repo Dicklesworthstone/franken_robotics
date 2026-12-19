@@ -1,0 +1,13 @@
+{
+  "schema":"frob.design/1", "name":"sarrus", "root":{"body":"base"},
+  "joints":[
+    {"name":"ax","parent":"base","child":"x1","class":"R","limits":"unbounded","actuated":1,"screws":[{"axis":[1,0,0],"point":[0,0,0],"pitch":0}]},
+    {"name":"bx","parent":"x1","child":"x2","class":"R","limits":"unbounded","screws":[{"axis":[1,0,0],"point":[0,1,1],"pitch":0}]},
+    {"name":"cx","parent":"x2","child":"lift","class":"R","limits":"unbounded","screws":[{"axis":[1,0,0],"point":[0,0,2],"pitch":0}]},
+    {"name":"ay","parent":"base","child":"y1","class":"R","limits":"unbounded","screws":[{"axis":[0,1,0],"point":[0,0,0],"pitch":0}]},
+    {"name":"by","parent":"y1","child":"y2","class":"R","limits":"unbounded","screws":[{"axis":[0,1,0],"point":[1,0,1],"pitch":0}]},
+    {"name":"cy","parent":"y2","child":"lift","class":"R","limits":"unbounded","screws":[{"axis":[0,1,0],"point":[0,0,2],"pitch":0}]}
+  ],
+  "closures":[{"name":"platform","joint":"cy"}],
+  "samples":[["1/4","-8/15","1/4","-1/4","8/15","-1/4"],["-1/4","8/15","-1/4","1/4","-8/15","1/4"]]
+}

@@ -1,0 +1,11 @@
+{
+  "schema":"frob.design/1", "name":"bennett", "root":{"body":"base"},
+  "joints":[
+    {"name":"q1","parent":"base","child":"left","class":"R","limits":"unbounded","actuated":1,"axis":[0,0,1]},
+    {"name":"q2","parent":"left","child":"coupler","class":"R","limits":"unbounded","screws":[{"axis":["3/5",0,"4/5"],"point":[0,3,0],"pitch":0}]},
+    {"name":"q4","parent":"base","child":"right","class":"R","limits":"unbounded","screws":[{"axis":[0,"-4/5","-3/5"],"point":[-4,0,0],"pitch":0}]},
+    {"name":"q3","parent":"right","child":"coupler","class":"R","limits":"unbounded","screws":[{"axis":["3/13","-4/13","-12/13"],"point":["-16/13","-9/13","12/13"],"pitch":0}]}
+  ],
+  "closures":[{"name":"bennett","joint":"q3"}],
+  "samples":[["1/3","-5/27","5/27","-1/3"],["3/5","-15/29","15/29","-3/5"]]
+}

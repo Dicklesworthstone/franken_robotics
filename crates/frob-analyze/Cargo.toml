@@ -17,7 +17,17 @@ frob-core = { path = "../frob-core" }
 frob-actuate = { path = "../frob-actuate" }
 frob-design = { path = "../frob-design" }
 frob-model = { path = "../frob-model" }
-frob-dyn = { path = "../frob-dyn" }
+frob-dyn = { path = "../frob-dyn", optional = true }
+
+[features]
+# The default crate keeps the physics-backed stages. A static design
+# command may link just the common-frame, exact kinematic analyses.
+default = ["physics"]
+physics = ["dep:frob-dyn"]
+
+[[test]]
+name = "design_check"
+required-features = ["physics"]
 
 [dev-dependencies]
 frob-core = { path = "../frob-core", features = ["test-support"] }

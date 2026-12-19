@@ -19,6 +19,7 @@ on_budget = "reference-path"
 on_calibration = "reference-path"
 
 [features]
+physics = { tier = "S" }
 
 [api.float_ok]
 "cegis_repair" = "Bounded CEGIS repair parameter search candidates (wheel radius / torque) paired with typed .fbot lens values (RCB-07D)."

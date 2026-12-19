@@ -1,0 +1,11 @@
+{
+  "schema":"frob.design/1", "name":"spherical", "root":{"body":"base"},
+  "joints":[
+    {"name":"q1","parent":"base","child":"left","class":"R","limits":"unbounded","actuated":1,"axis":[0,0,1]},
+    {"name":"q2","parent":"left","child":"coupler","class":"R","limits":"unbounded","axis":["3/5",0,"4/5"]},
+    {"name":"q4","parent":"base","child":"right","class":"R","limits":"unbounded","axis":[0,"-4/5","-3/5"]},
+    {"name":"q3","parent":"right","child":"coupler","class":"R","limits":"unbounded","axis":["3/13","-4/13","-12/13"]}
+  ],
+  "closures":[{"name":"sphere","joint":"q3"}],
+  "samples":[["1/3","-5/27","5/27","-1/3"],["3/5","-15/29","15/29","-3/5"]]
+}

@@ -1,0 +1,11 @@
+{
+  "schema":"frob.design/1", "name":"ackermann-steer", "synthetic":true, "root":{"body":"axle-beam"},
+  "joints":[
+    {"name":"kingpin-l","parent":"axle-beam","child":"knuckle-l","class":"R","limits":"unbounded","actuated":1,"axis":[0,0,1]},
+    {"name":"outer-l","parent":"knuckle-l","child":"tie-rod","class":"R","limits":"unbounded","screws":[{"axis":[0,0,1],"point":[0,"1/5",0],"pitch":0}]},
+    {"name":"kingpin-r","parent":"axle-beam","child":"knuckle-r","class":"R","limits":"unbounded","screws":[{"axis":[0,0,1],"point":["13/10",0,0],"pitch":0}]},
+    {"name":"outer-r","parent":"knuckle-r","child":"tie-rod","class":"R","limits":"unbounded","screws":[{"axis":[0,0,1],"point":["13/10","1/5",0],"pitch":0}]}
+  ],
+  "closures":[{"name":"steer","joint":"outer-r"}],
+  "samples":[["1/9","-1/9","1/9","-1/9"],["-1/9","1/9","-1/9","1/9"]]
+}

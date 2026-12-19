@@ -247,7 +247,7 @@ impl Isometry {
     fn grid(self, input: [i64; 3], parity: i8) -> Option<[i64; 3]> {
         let mut result = [0; 3];
         let mut columns = 0u8;
-        for (out, row) in result.iter_mut().zip(self.p.m.chunks_exact(3)) {
+        for (out, row) in result.iter_mut().zip(self.p.m.as_chunks::<3>().0) {
             let mut unit = false;
             for (j, x) in row.iter().copied().enumerate() {
                 if x == 0. {

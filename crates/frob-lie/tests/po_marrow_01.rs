@@ -13,8 +13,8 @@
 //! - `sign_rule_matches_fsga` (double-cover hemisphere rule + 1,000 seeded q/-q pairs)
 //! - `fallible_ops_refuse` (`LieError::Host(GaError)` without panic or renormalization)
 
-use std::fs;
-use std::path::{Path, PathBuf};
+#[path = "support/representation.rs"]
+mod representation;
 
 #[path = "support/marrow.rs"]
 mod marrow;
@@ -29,43 +29,148 @@ use marrow::{EXPECTED_BOUNDARY_COUNT, FIELDS_PER_RECORD, TestF32, load_fixture};
 
 const FIELD_NAMES: [&str; FIELDS_PER_RECORD] = [
     // 0..14 raw inputs
-    "raw_q_g.w", "raw_q_g.x", "raw_q_g.y", "raw_q_g.z",
-    "raw_p_g.x", "raw_p_g.y", "raw_p_g.z",
-    "raw_q_h.w", "raw_q_h.x", "raw_q_h.y", "raw_q_h.z",
-    "raw_p_h.x", "raw_p_h.y", "raw_p_h.z",
+    "raw_q_g.w",
+    "raw_q_g.x",
+    "raw_q_g.y",
+    "raw_q_g.z",
+    "raw_p_g.x",
+    "raw_p_g.y",
+    "raw_p_g.z",
+    "raw_q_h.w",
+    "raw_q_h.x",
+    "raw_q_h.y",
+    "raw_q_h.z",
+    "raw_p_h.x",
+    "raw_p_h.y",
+    "raw_p_h.z",
     // 14..38 stored forms
-    "stored_so3_g.w", "stored_so3_g.x", "stored_so3_g.y", "stored_so3_g.z",
-    "stored_se3_g.m0", "stored_se3_g.m1", "stored_se3_g.m2", "stored_se3_g.m3",
-    "stored_se3_g.m4", "stored_se3_g.m5", "stored_se3_g.m6", "stored_se3_g.m7",
-    "stored_so3_h.w", "stored_so3_h.x", "stored_so3_h.y", "stored_so3_h.z",
-    "stored_se3_h.m0", "stored_se3_h.m1", "stored_se3_h.m2", "stored_se3_h.m3",
-    "stored_se3_h.m4", "stored_se3_h.m5", "stored_se3_h.m6", "stored_se3_h.m7",
+    "stored_so3_g.w",
+    "stored_so3_g.x",
+    "stored_so3_g.y",
+    "stored_so3_g.z",
+    "stored_se3_g.m0",
+    "stored_se3_g.m1",
+    "stored_se3_g.m2",
+    "stored_se3_g.m3",
+    "stored_se3_g.m4",
+    "stored_se3_g.m5",
+    "stored_se3_g.m6",
+    "stored_se3_g.m7",
+    "stored_so3_h.w",
+    "stored_so3_h.x",
+    "stored_so3_h.y",
+    "stored_so3_h.z",
+    "stored_se3_h.m0",
+    "stored_se3_h.m1",
+    "stored_se3_h.m2",
+    "stored_se3_h.m3",
+    "stored_se3_h.m4",
+    "stored_se3_h.m5",
+    "stored_se3_h.m6",
+    "stored_se3_h.m7",
     // 38..56 xi, eta, w
-    "xi.wx", "xi.wy", "xi.wz", "xi.vx", "xi.vy", "xi.vz",
-    "eta.wx", "eta.wy", "eta.wz", "eta.vx", "eta.vy", "eta.vz",
-    "w.tx", "w.ty", "w.tz", "w.fx", "w.fy", "w.fz",
+    "xi.wx",
+    "xi.wy",
+    "xi.wz",
+    "xi.vx",
+    "xi.vy",
+    "xi.vz",
+    "eta.wx",
+    "eta.wy",
+    "eta.wz",
+    "eta.vx",
+    "eta.vy",
+    "eta.vz",
+    "w.tx",
+    "w.ty",
+    "w.tz",
+    "w.fx",
+    "w.fy",
+    "w.fz",
     // 56..67 so3 outputs
-    "so3_compose.w", "so3_compose.x", "so3_compose.y", "so3_compose.z",
-    "so3_inverse.w", "so3_inverse.x", "so3_inverse.y", "so3_inverse.z",
-    "so3_rotate.x", "so3_rotate.y", "so3_rotate.z",
+    "so3_compose.w",
+    "so3_compose.x",
+    "so3_compose.y",
+    "so3_compose.z",
+    "so3_inverse.w",
+    "so3_inverse.x",
+    "so3_inverse.y",
+    "so3_inverse.z",
+    "so3_rotate.x",
+    "so3_rotate.y",
+    "so3_rotate.z",
     // 67..86 se3 outputs
-    "se3_compose.m0", "se3_compose.m1", "se3_compose.m2", "se3_compose.m3",
-    "se3_compose.m4", "se3_compose.m5", "se3_compose.m6", "se3_compose.m7",
-    "se3_inverse.m0", "se3_inverse.m1", "se3_inverse.m2", "se3_inverse.m3",
-    "se3_inverse.m4", "se3_inverse.m5", "se3_inverse.m6", "se3_inverse.m7",
-    "se3_transform_point.x", "se3_transform_point.y", "se3_transform_point.z",
+    "se3_compose.m0",
+    "se3_compose.m1",
+    "se3_compose.m2",
+    "se3_compose.m3",
+    "se3_compose.m4",
+    "se3_compose.m5",
+    "se3_compose.m6",
+    "se3_compose.m7",
+    "se3_inverse.m0",
+    "se3_inverse.m1",
+    "se3_inverse.m2",
+    "se3_inverse.m3",
+    "se3_inverse.m4",
+    "se3_inverse.m5",
+    "se3_inverse.m6",
+    "se3_inverse.m7",
+    "se3_transform_point.x",
+    "se3_transform_point.y",
+    "se3_transform_point.z",
     // 86..98 Ad_g xi
-    "ad_g_xi.wx", "ad_g_xi.wy", "ad_g_xi.wz", "ad_g_xi.vx", "ad_g_xi.vy", "ad_g_xi.vz",
-    "ad_g_mat_xi.wx", "ad_g_mat_xi.wy", "ad_g_mat_xi.wz", "ad_g_mat_xi.vx", "ad_g_mat_xi.vy", "ad_g_mat_xi.vz",
+    "ad_g_xi.wx",
+    "ad_g_xi.wy",
+    "ad_g_xi.wz",
+    "ad_g_xi.vx",
+    "ad_g_xi.vy",
+    "ad_g_xi.vz",
+    "ad_g_mat_xi.wx",
+    "ad_g_mat_xi.wy",
+    "ad_g_mat_xi.wz",
+    "ad_g_mat_xi.vx",
+    "ad_g_mat_xi.vy",
+    "ad_g_mat_xi.vz",
     // 98..110 Ad*_g w
-    "coad_g_w.tx", "coad_g_w.ty", "coad_g_w.tz", "coad_g_w.fx", "coad_g_w.fy", "coad_g_w.fz",
-    "coad_g_mat_w.tx", "coad_g_mat_w.ty", "coad_g_mat_w.tz", "coad_g_mat_w.fx", "coad_g_mat_w.fy", "coad_g_mat_w.fz",
+    "coad_g_w.tx",
+    "coad_g_w.ty",
+    "coad_g_w.tz",
+    "coad_g_w.fx",
+    "coad_g_w.fy",
+    "coad_g_w.fz",
+    "coad_g_mat_w.tx",
+    "coad_g_mat_w.ty",
+    "coad_g_mat_w.tz",
+    "coad_g_mat_w.fx",
+    "coad_g_mat_w.fy",
+    "coad_g_mat_w.fz",
     // 110..122 pullback Ad*_{g^-1} w
-    "pullback_w.tx", "pullback_w.ty", "pullback_w.tz", "pullback_w.fx", "pullback_w.fy", "pullback_w.fz",
-    "pullback_mat_w.tx", "pullback_mat_w.ty", "pullback_mat_w.tz", "pullback_mat_w.fx", "pullback_mat_w.fy", "pullback_mat_w.fz",
+    "pullback_w.tx",
+    "pullback_w.ty",
+    "pullback_w.tz",
+    "pullback_w.fx",
+    "pullback_w.fy",
+    "pullback_w.fz",
+    "pullback_mat_w.tx",
+    "pullback_mat_w.ty",
+    "pullback_mat_w.tz",
+    "pullback_mat_w.fx",
+    "pullback_mat_w.fy",
+    "pullback_mat_w.fz",
     // 122..134 bracket and ad_xi(eta)
-    "bracket_xi_eta.wx", "bracket_xi_eta.wy", "bracket_xi_eta.wz", "bracket_xi_eta.vx", "bracket_xi_eta.vy", "bracket_xi_eta.vz",
-    "ad_mat_xi_eta.wx", "ad_mat_xi_eta.wy", "ad_mat_xi_eta.wz", "ad_mat_xi_eta.vx", "ad_mat_xi_eta.vy", "ad_mat_xi_eta.vz",
+    "bracket_xi_eta.wx",
+    "bracket_xi_eta.wy",
+    "bracket_xi_eta.wz",
+    "bracket_xi_eta.vx",
+    "bracket_xi_eta.vy",
+    "bracket_xi_eta.vz",
+    "ad_mat_xi_eta.wx",
+    "ad_mat_xi_eta.wy",
+    "ad_mat_xi_eta.wz",
+    "ad_mat_xi_eta.vx",
+    "ad_mat_xi_eta.vy",
+    "ad_mat_xi_eta.vz",
     // 134 pairing
     "pairing_w_xi",
 ];
@@ -126,7 +231,10 @@ fn ulp_distance(a: f64, b: f64) -> u64 {
     if a == b {
         return 0;
     }
-    assert!(a.is_finite() && b.is_finite(), "non-finite value in ulp_distance({a}, {b})");
+    assert!(
+        a.is_finite() && b.is_finite(),
+        "non-finite value in ulp_distance({a}, {b})"
+    );
     let ua = f64_to_ordered_u64(a);
     let ub = f64_to_ordered_u64(b);
     ua.abs_diff(ub)
@@ -152,9 +260,18 @@ fn po_marrow_01_bit_parity() {
         let raw_q_h = quat_from_bits(&expected[7..11]);
         let raw_p_h = vec3_from_bits(&expected[11..14]);
 
-        let xi = twist(vec3_from_bits(&expected[38..41]), vec3_from_bits(&expected[41..44]));
-        let eta = twist(vec3_from_bits(&expected[44..47]), vec3_from_bits(&expected[47..50]));
-        let w = wrench(vec3_from_bits(&expected[50..53]), vec3_from_bits(&expected[53..56]));
+        let xi = twist(
+            vec3_from_bits(&expected[38..41]),
+            vec3_from_bits(&expected[41..44]),
+        );
+        let eta = twist(
+            vec3_from_bits(&expected[44..47]),
+            vec3_from_bits(&expected[47..50]),
+        );
+        let w = wrench(
+            vec3_from_bits(&expected[50..53]),
+            vec3_from_bits(&expected[53..56]),
+        );
 
         let so3_g = So3::try_from_quat_lie(raw_q_g)
             .unwrap_or_else(|e| panic!("record {rec_idx}: So3::try_from_quat_lie(g) failed: {e}"));
@@ -201,9 +318,9 @@ fn po_marrow_01_bit_parity() {
         let pullback_w = se3_g
             .pullback_wrench(w)
             .unwrap_or_else(|e| panic!("record {rec_idx}: Se3::pullback_wrench failed: {e}"));
-        let pullback_mat_w = se3_g
-            .pullback_wrench_matrix(w)
-            .unwrap_or_else(|e| panic!("record {rec_idx}: Se3::pullback_wrench_matrix failed: {e}"));
+        let pullback_mat_w = se3_g.pullback_wrench_matrix(w).unwrap_or_else(|e| {
+            panic!("record {rec_idx}: Se3::pullback_wrench_matrix failed: {e}")
+        });
         let bracket_xi_eta = <Twist as LieAlgebra>::bracket(xi, eta);
         let ad_mat_xi_eta = <Twist as LieAlgebra>::ad(xi).apply_twist(eta);
         let pairing_w_xi = <Twist as LieAlgebra>::pair(xi, w).value();
@@ -316,7 +433,10 @@ fn coad_is_transpose_of_ad() {
                 for col in 0..6 {
                     col_dot += ad_mat[col][row] * mu_arr[col];
                 }
-                assert_eq!(coad_ref[row], col_dot, "se3_coad != (ad_xi)^T mu at row {row}");
+                assert_eq!(
+                    coad_ref[row], col_dot,
+                    "se3_coad != (ad_xi)^T mu at row {row}"
+                );
             }
             tested_se3 += 1;
         }
@@ -342,7 +462,10 @@ fn coad_components() {
     let so3_res = So3Tangent::new(Vec3::new(1.0, 1.0, 0.0)).coad(Vec3::new(1.0, 2.0, 0.0));
     assert_eq!([so3_res.x, so3_res.y, so3_res.z], [0.0, 0.0, -1.0]);
 
-    let ref_res = reference::se3_coad([1.0, 1.0, 0.0, 0.0, 0.0, 0.0], [1.0, 2.0, 0.0, 0.0, 0.0, 0.0]);
+    let ref_res = reference::se3_coad(
+        [1.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [1.0, 2.0, 0.0, 0.0, 0.0, 0.0],
+    );
     assert_eq!(ref_res, [0.0, 0.0, -1.0, 0.0, 0.0, 0.0]);
 }
 
@@ -377,7 +500,12 @@ fn pairing_invariant_small() {
     // and 10^6 m moment-arm cancellations honestly without losing sign/algebra sensitivity).
     let fixture = load_fixture();
 
-    for (idx, rec) in fixture.records.iter().take(EXPECTED_BOUNDARY_COUNT).enumerate() {
+    for (idx, rec) in fixture
+        .records
+        .iter()
+        .take(EXPECTED_BOUNDARY_COUNT)
+        .enumerate()
+    {
         let q_g = quat_from_bits(&rec[0..4]);
         let p_g = vec3_from_bits(&rec[4..7]);
         let xi = Twist::new(vec3_from_bits(&rec[38..41]), vec3_from_bits(&rec[41..44]));
@@ -523,20 +651,41 @@ fn generic_matches_fsga() {
         let (gh_q_ref, gh_p_ref) = reference::se3_compose(q_g, p_g, q_h, p_h);
         let gh_q_fs = *se3_gh.rotation().as_quat();
         let gh_p_fs = se3_gh.translation();
-        for (c, (r, f)) in gh_q_ref.iter().zip([gh_q_fs.w, gh_q_fs.x, gh_q_fs.y, gh_q_fs.z]).enumerate() {
+        for (c, (r, f)) in gh_q_ref
+            .iter()
+            .zip([gh_q_fs.w, gh_q_fs.x, gh_q_fs.y, gh_q_fs.z])
+            .enumerate()
+        {
             assert_within_64_ulp(&format!("rec {idx} se3_compose.q[{c}]"), *r, f, 1.0);
         }
-        for (c, (r, f)) in gh_p_ref.iter().zip([gh_p_fs.x, gh_p_fs.y, gh_p_fs.z]).enumerate() {
-            assert_within_64_ulp(&format!("rec {idx} se3_compose.p[{c}]"), *r, f, pg_scale + ph_scale);
+        for (c, (r, f)) in gh_p_ref
+            .iter()
+            .zip([gh_p_fs.x, gh_p_fs.y, gh_p_fs.z])
+            .enumerate()
+        {
+            assert_within_64_ulp(
+                &format!("rec {idx} se3_compose.p[{c}]"),
+                *r,
+                f,
+                pg_scale + ph_scale,
+            );
         }
 
         let (inv_q_ref, inv_p_ref) = reference::se3_inverse(q_g, p_g);
         let inv_q_fs = *se3_g_inv.rotation().as_quat();
         let inv_p_fs = se3_g_inv.translation();
-        for (c, (r, f)) in inv_q_ref.iter().zip([inv_q_fs.w, inv_q_fs.x, inv_q_fs.y, inv_q_fs.z]).enumerate() {
+        for (c, (r, f)) in inv_q_ref
+            .iter()
+            .zip([inv_q_fs.w, inv_q_fs.x, inv_q_fs.y, inv_q_fs.z])
+            .enumerate()
+        {
             assert_within_64_ulp(&format!("rec {idx} se3_inverse.q[{c}]"), *r, f, 1.0);
         }
-        for (c, (r, f)) in inv_p_ref.iter().zip([inv_p_fs.x, inv_p_fs.y, inv_p_fs.z]).enumerate() {
+        for (c, (r, f)) in inv_p_ref
+            .iter()
+            .zip([inv_p_fs.x, inv_p_fs.y, inv_p_fs.z])
+            .enumerate()
+        {
             assert_within_64_ulp(&format!("rec {idx} se3_inverse.p[{c}]"), *r, f, pg_scale);
         }
 
@@ -557,18 +706,45 @@ fn generic_matches_fsga() {
 
         let ad_ref = reference::se3_adjoint_twist(q_g, p_g, xi_arr);
         for c in 0..6 {
-            let s = if c < 3 { xi_scale } else { xi_scale * (1.0 + pg_scale) };
-            assert_within_64_ulp(&format!("rec {idx} ad_g_xi[{c}]"), ad_ref[c], f64::from_bits(rec[86 + c]), s);
+            let s = if c < 3 {
+                xi_scale
+            } else {
+                xi_scale * (1.0 + pg_scale)
+            };
+            assert_within_64_ulp(
+                &format!("rec {idx} ad_g_xi[{c}]"),
+                ad_ref[c],
+                f64::from_bits(rec[86 + c]),
+                s,
+            );
         }
         let coad_ref = reference::se3_coadjoint_wrench(q_g, p_g, w_arr);
         for c in 0..6 {
-            let s = if c < 3 { w_scale * (1.0 + pg_scale) } else { w_scale };
-            assert_within_64_ulp(&format!("rec {idx} coad_g_w[{c}]"), coad_ref[c], f64::from_bits(rec[98 + c]), s);
+            let s = if c < 3 {
+                w_scale * (1.0 + pg_scale)
+            } else {
+                w_scale
+            };
+            assert_within_64_ulp(
+                &format!("rec {idx} coad_g_w[{c}]"),
+                coad_ref[c],
+                f64::from_bits(rec[98 + c]),
+                s,
+            );
         }
         let pb_ref = reference::se3_pullback_wrench(q_g, p_g, w_arr);
         for c in 0..6 {
-            let s = if c < 3 { w_scale * (1.0 + pg_scale) } else { w_scale };
-            assert_within_64_ulp(&format!("rec {idx} pullback_w[{c}]"), pb_ref[c], f64::from_bits(rec[110 + c]), s);
+            let s = if c < 3 {
+                w_scale * (1.0 + pg_scale)
+            } else {
+                w_scale
+            };
+            assert_within_64_ulp(
+                &format!("rec {idx} pullback_w[{c}]"),
+                pb_ref[c],
+                f64::from_bits(rec[110 + c]),
+                s,
+            );
         }
         let br_ref = reference::se3_bracket(xi_arr, eta_arr);
         for c in 0..6 {
@@ -601,7 +777,11 @@ fn generic_matches_fsga() {
         let pushed = reference::se3_coadjoint_wrench(q_const, p, w_const);
         pushed[1] // tau_y = -px * f_z => d(tau_y)/d(px) = -1.0
     });
-    assert!((grad_px[0] + 1.0).abs() < 1e-15, "Dual64 derivative expected -1.0, got {}", grad_px[0]);
+    assert!(
+        (grad_px[0] + 1.0).abs() < 1e-15,
+        "Dual64 derivative expected -1.0, got {}",
+        grad_px[0]
+    );
 
     // Verify generic reference instantiates cleanly at single precision (TestF32).
     let q32 = [0.5_f64, 0.5, 0.5, 0.5].map(TestF32::from_f64);
@@ -622,51 +802,7 @@ fn generic_matches_fsga() {
 
 #[test]
 fn no_private_vector_types() {
-    let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    collect_rs_files(&src_dir, &mut files);
-    assert!(!files.is_empty());
-
-    for file in files {
-        let content = fs::read_to_string(&file).expect("read src file");
-        for (idx, line) in content.lines().enumerate() {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("//") {
-                continue;
-            }
-            // Refusal diagnostic payloads (not replacement vector/quaternion/pose geometry types).
-            let file_name = file.file_name().and_then(|s| s.to_str());
-            let refusal_metadata = (file_name == Some("charts.rs")
-                && trimmed == "pub struct ChartCut {")
-                || (file_name == Some("steps.rs")
-                    && matches!(
-                        trimmed,
-                        "pub struct CayleyBound {" | "pub struct CayleySubdivisionLimit {"
-                    ));
-            assert!(
-                refusal_metadata
-                    || (!trimmed.starts_with("pub struct ") && !trimmed.starts_with("struct ")),
-                "ADR-MARROW-01 forbids private vector/quaternion/pose structs; found `{trimmed}` at {}:{}",
-                file.display(),
-                idx + 1
-            );
-        }
-    }
-}
-
-fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
-        .expect("read_dir")
-        .map(|e| e.expect("entry").path())
-        .collect();
-    entries.sort();
-    for p in entries {
-        if p.is_dir() {
-            collect_rs_files(&p, out);
-        } else if p.extension().and_then(|s| s.to_str()) == Some("rs") {
-            out.push(p);
-        }
-    }
+    representation::assert_host_storage();
 }
 
 #[test]
@@ -678,7 +814,9 @@ fn sign_rule_matches_fsga() {
         (quat(-0.0, 0.0, -0.0, -1.0), quat(0.0, 0.0, 0.0, 1.0)),
     ];
     for (raw, want) in cases {
-        let got = *So3::try_from_quat_lie(raw).expect("valid unit quat").as_quat();
+        let got = *So3::try_from_quat_lie(raw)
+            .expect("valid unit quat")
+            .as_quat();
         assert_eq!(got.w.to_bits(), want.w.to_bits(), "w bits for {raw:?}");
         assert_eq!(got.x.to_bits(), want.x.to_bits(), "x bits for {raw:?}");
         assert_eq!(got.y.to_bits(), want.y.to_bits(), "y bits for {raw:?}");
@@ -724,8 +862,18 @@ fn sign_rule_matches_fsga() {
         let qp = *r_pos.as_quat();
         let qn = *r_neg.as_quat();
         assert_eq!(
-            [qp.w.to_bits(), qp.x.to_bits(), qp.y.to_bits(), qp.z.to_bits()],
-            [qn.w.to_bits(), qn.x.to_bits(), qn.y.to_bits(), qn.z.to_bits()],
+            [
+                qp.w.to_bits(),
+                qp.x.to_bits(),
+                qp.y.to_bits(),
+                qp.z.to_bits()
+            ],
+            [
+                qn.w.to_bits(),
+                qn.x.to_bits(),
+                qn.y.to_bits(),
+                qn.z.to_bits()
+            ],
             "seeded pair {i}: So3(q) != So3(-q)"
         );
 

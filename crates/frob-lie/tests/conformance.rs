@@ -3,7 +3,10 @@
 //! Contract and structural conformance checks for `frob-lie` (`BD-010`, `N34-08`, `N38b-04`).
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+#[path = "support/representation.rs"]
+mod representation;
 
 use frob_core::registry::toml::{self, Value};
 
@@ -38,12 +41,24 @@ fn contract_files_exist_and_match_layer_map() {
         .get("crate")
         .and_then(Value::as_table)
         .expect("[crate] table must exist");
-    assert_eq!(crate_tbl.get("name").and_then(Value::as_str), Some("frob-lie"));
+    assert_eq!(
+        crate_tbl.get("name").and_then(Value::as_str),
+        Some("frob-lie")
+    );
     assert_eq!(crate_tbl.get("layer").and_then(Value::as_int), Some(1));
     assert_eq!(crate_tbl.get("rank").and_then(Value::as_int), Some(1));
-    assert_eq!(crate_tbl.get("plane").and_then(Value::as_str), Some("compute"));
-    assert_eq!(crate_tbl.get("determinism").and_then(Value::as_str), Some("D2"));
-    assert_eq!(crate_tbl.get("evidence").and_then(Value::as_str), Some("Tested"));
+    assert_eq!(
+        crate_tbl.get("plane").and_then(Value::as_str),
+        Some("compute")
+    );
+    assert_eq!(
+        crate_tbl.get("determinism").and_then(Value::as_str),
+        Some("D2")
+    );
+    assert_eq!(
+        crate_tbl.get("evidence").and_then(Value::as_str),
+        Some("Tested")
+    );
 
     let features_tbl = root
         .get("features")
@@ -103,50 +118,5 @@ fn capture_tool_depends_on_fs_ga_and_not_frob_lie() {
 
 #[test]
 fn no_private_vector_types_in_src() {
-    let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut rs_files = Vec::new();
-    collect_rs_files(&src_dir, &mut rs_files);
-    assert!(!rs_files.is_empty(), "frob-lie/src must contain Rust files");
-
-    for path in rs_files {
-        let text = fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("failed reading {}: {e}", path.display()));
-        for (line_idx, raw_line) in text.lines().enumerate() {
-            let trimmed = raw_line.trim_start();
-            if trimmed.starts_with("//") {
-                continue;
-            }
-            // Refusal diagnostic payloads (not replacement vector/quaternion/pose geometry types).
-            let file_name = path.file_name().and_then(|s| s.to_str());
-            let refusal_metadata = (file_name == Some("charts.rs")
-                && trimmed == "pub struct ChartCut {")
-                || (file_name == Some("steps.rs")
-                    && matches!(
-                        trimmed,
-                        "pub struct CayleyBound {" | "pub struct CayleySubdivisionLimit {"
-                    ));
-            assert!(
-                refusal_metadata
-                    || (!trimmed.starts_with("pub struct ") && !trimmed.starts_with("struct ")),
-                "ADR-MARROW-01 violation: struct declaration found in {}:{}: `{trimmed}`",
-                path.display(),
-                line_idx + 1
-            );
-        }
-    }
-}
-
-fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("failed reading dir {}: {e}", dir.display()))
-        .map(|res| res.expect("dir entry").path())
-        .collect();
-    entries.sort();
-    for path in entries {
-        if path.is_dir() {
-            collect_rs_files(&path, out);
-        } else if path.extension().and_then(|s| s.to_str()) == Some("rs") {
-            out.push(path);
-        }
-    }
+    representation::assert_host_storage();
 }

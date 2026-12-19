@@ -542,7 +542,7 @@ fn reflections_law() {
         let back = s.pseudo_inertia(image);
         let scale = j.into_iter().chain(back).map(max_abs).fold(0., f64::max);
         for (one, two) in back.into_iter().zip(j) {
-            let row = |[x, y, z, w]| [x, y, z, w, 0., 0.];
+            let row = |[x, y, z, w]: [f64; 4]| [x, y, z, w, 0., 0.];
             check(2, worst(one, two, scale), row(one), row(two));
         }
         let axis = a.scale(1. / a.norm());

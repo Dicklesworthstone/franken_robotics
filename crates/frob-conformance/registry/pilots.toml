@@ -2385,6 +2385,23 @@ limits = [
 receipt = "blake3:8a14f6a9397fd1b0f093ae5586a90732ec0421d869c940abc6bd2d71a32aec11"
 synthetic = false
 
+[[pilot]]
+id = "PILOT-C-01"
+mechanism = "C-01 lattice mobility"
+tier = "F"
+owner = "§13.10"
+bead = "N13-27"
+work_package = "N13-28"
+milestone = "M1"
+gated_beads = ["N13-28"]
+protocol = { path = "docs/delivery/pilots/marrow-lattice-mobility.md", blake3 = "blake3:baf846bd3e0fa467cc31b56fb31ebf86f5bb42e01b331c9200223ed1156142c9", frozen = "2026-12-19", ledger_seq = "0001" }
+falsifier = "one decided lattice answer differs from exact rank mobility at an admitted pose, any number on Bennett, or a failed assembly or control check"
+ceiling = { statement = "explain mobility on exceptional over-constrained loops and abstain on Bennett", value = "none on speed", basis = "intersection of the filled Sarrus limb algebras gives one translation despite a spatial count of zero" }
+fallback = { ships = "exact rank of the constraint Jacobian at rational samples as the only mobility method, labelled rank", tier = "S", kill_gate = "KILL-MARROW-LATTICE" }
+cost = { cpu_core_h = "0.0167", gpu_h = "0", wall_h = "0.0167", envelope = "E0" }
+tool = { name = "pilots/c01-lattice-mobility/mobility.py", pin = "blake3:ba11c3f8eeb5eab2dc0c5c1a99da4221248a48f96c498cbc3ae85b51d83856d3", site = "host" }
+status = "registered"
+
 # BD-145 and BD-310 share this seed. R6 is a separate, unapproved request.
 # No rung can select or discard until the protocol and class evidence exist.
 [[pilot]]

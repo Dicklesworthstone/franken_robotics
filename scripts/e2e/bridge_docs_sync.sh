@@ -19,6 +19,11 @@
 
 set -euo pipefail
 
+# Avoid macOS Homebrew bash 5.3.x pipe-heredoc deadlock when launched via bare `bash`.
+if [ "$(uname -s)" = "Darwin" ] && [ "${BASH_VERSINFO[0]:-3}" -ge 5 ] && [ -x /bin/bash ] && [ -z "${FROB_REEXEC_BIN_BASH:-}" ]; then
+  exec env FROB_REEXEC_BIN_BASH=1 /bin/bash "$0" "$@"
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 FIRST_RUN="${SCRIPT_DIR}/tests/studio_first_run.py"
 # Standalone, build-free subsets. The verifier supplies both centrally built CLIs
@@ -177,7 +182,14 @@ def check_rcb06(
         errs.append(f"unexpected-ft-confinement: {sorted(ft_confined)}")
 
     weights_doc = tomllib.loads(weights_toml_path.read_text(encoding="utf-8"))
-    deps = set(weights_doc.get("dependencies", {}).keys())
+    deps_tbl = weights_doc.get("dependencies", {})
+    deps = set(deps_tbl.keys())
+    default_deps = {
+        k for k, v in deps_tbl.items()
+        if not (isinstance(v, dict) and v.get("optional") is True)
+    }
+    optional_deps = deps - default_deps
+    default_features = set(weights_doc.get("features", {}).get("default", []))
     forbidden_siblings = {
         "franken_numpy", "fnp-dtype", "fnp-ndarray", "fnp-linalg", "fnp-io",
         "frankentorch", "ft-core", "ft-nn", "ft-autograd", "ft-serialize",
@@ -186,8 +198,16 @@ def check_rcb06(
     leaked = sorted(deps & forbidden_siblings)
     if leaked:
         errs.append(f"L-4.foundation-confined: frob-weights Cargo.toml directly depends on {leaked}")
-    if deps != {"frob-core"}:
-        errs.append(f"frob-weights-non-pure-deps: expected ['frob-core'], got {sorted(deps)}")
+    if default_deps != {"frob-core"}:
+        errs.append(f"frob-weights-non-pure-default-deps: expected ['frob-core'], got {sorted(default_deps)}")
+    if default_features:
+        errs.append(f"frob-weights-non-empty-default-features: expected [], got {sorted(default_features)}")
+    bad_opt = sorted(
+        k for k in optional_deps
+        if not k.startswith("frob-") or not (isinstance(deps_tbl[k], dict) and "path" in deps_tbl[k])
+    )
+    if bad_opt:
+        errs.append(f"frob-weights-non-pure-optional-deps: {bad_opt}")
 
     stride_rs = (repo / "crates/frob-weights/src/stride.rs").read_text(encoding="utf-8")
     for sym in (

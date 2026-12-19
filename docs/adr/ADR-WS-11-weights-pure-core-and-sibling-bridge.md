@@ -19,9 +19,10 @@ Neither foundation names `frob-weights` in `confined_to`. Adding direct `franken
 
 Adopt **Option (b) — Pure-Rust D0 `frob-weights` Core + Already-Confined Boundary Adapters**:
 
-1. **`crates/frob-weights` remains 100% pure-Rust D0 (`frob-core` only):**
-   - `crates/frob-weights/Cargo.toml` takes **zero** sibling dependencies (`frankensim`, `franken_numpy`, `frankentorch`, `asupersync`, etc. are forbidden in `frob-weights`).
-   - `frob-weights` remains in the `Surface-Fast` Merkle partition (`RCB-03`), compiles cleanly offline with `#![deny(unsafe_code)]`, and preserves all `AU-01a/01b/06a` and `weights.*` pure-Rust proofs and offline `frob-verify` receipts.
+1. **`crates/frob-weights` remains 100% pure-Rust D0 (`frob-core` only in default builds):**
+   - `crates/frob-weights/Cargo.toml` takes **zero** sibling dependencies (`frankensim`, `franken_numpy`, `frankentorch`, `asupersync`, etc. are forbidden in `frob-weights`, even behind optional features).
+   - Default features remain empty (`default = []`) with default dependencies strictly `frob-core` only; any opt-in non-default feature (such as `offline-orbit = ["dep:frob-learn"]`) may depend solely on pure internal `frob-*` workspace path crates and must keep `frob-weights` in the `Surface-Fast` Merkle partition (`RCB-03`).
+   - `frob-weights` compiles cleanly offline with `#![deny(unsafe_code)]`, and preserves all `AU-01a/01b/06a` and `weights.*` pure-Rust proofs and offline `frob-verify` receipts.
    - `frob_weights::stride` (`ByteStrides`, `ElementStrides`, `NegativeStridePolicy::{RefuseZeroCopy, MaterializeCopy}`, `ConvertedBuffer`) is the single canonical pure-Rust implementation of the `BD-036` / `INT-FNP-02` signed-byte-stride to unsigned-element-stride conversion contract (preventing the 2×2 `f32` element-3 vs byte-offset-12 bug and failing closed on negative strides unless explicit copy materialization is requested).
 2. **Concrete `FD-FNP` and `FD-FT` bindings stay strictly inside `franken-stack.lock` `confined_to` crates:**
    - `FD-FNP` (`franken_numpy`) array I/O and stride bridging run exclusively in `frob-conformance`, `frob-chronicle`, and `bindings/frob-gymnasium`, calling `frob_weights::stride::ByteStrides::to_element_strides()` and `convert_buffer()` at the boundary (`INT-FNP-01`, `INT-FNP-02`).
@@ -41,7 +42,7 @@ Adopt **Option (b) — Pure-Rust D0 `frob-weights` Core + Already-Confined Bound
 ## Verification
 
 - `scripts/e2e/bridge_docs_sync.sh` verifies:
-  1. `crates/frob-weights/Cargo.toml` depends only on `frob-core` (zero sibling edges) and stays in `Surface-Fast`.
+  1. `crates/frob-weights/Cargo.toml` default dependencies are strictly `frob-core` only (empty default features, zero sibling edges even behind optional features, optional deps restricted to pure internal `frob-*` path crates) and `frob-weights` stays in `Surface-Fast`.
   2. `franken-stack.lock` confines `FD-FNP` to `["frob-chronicle", "frob-conformance", "bindings/frob-gymnasium"]` and `FD-FT` to `["spark/frob-spark-metal", "frob-learn"]`.
   3. `crates/frob-weights/src/stride.rs` implements `ByteStrides`, `ElementStrides`, `NegativeStridePolicy::RefuseZeroCopy`, and `NegativeStridePolicy::MaterializeCopy`.
   4. Planted negative control injecting `franken_numpy` into a scratch `frob-weights/Cargo.toml` is caught as an `L-4.foundation-confined` violation.

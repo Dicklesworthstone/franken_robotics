@@ -12,6 +12,11 @@
 
 set -euo pipefail
 
+# Avoid macOS Homebrew bash 5.3.x pipe-heredoc deadlock when launched via bare `bash`.
+if [ "$(uname -s)" = "Darwin" ] && [ "${BASH_VERSINFO[0]:-3}" -ge 5 ] && [ -x /bin/bash ] && [ -z "${FROB_REEXEC_BIN_BASH:-}" ]; then
+  exec env FROB_REEXEC_BIN_BASH=1 /bin/bash "$0" "$@"
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
@@ -75,10 +80,15 @@ else
 fi
 e2e_assert_eq "rcb09_exit" "${E2E_LAST_EXIT}" "0"
 
+RUN_ALL_PATH="${PATH}"
+if [ "$(uname -s)" = "Darwin" ] && [ -x /bin/bash ]; then
+  RUN_ALL_PATH="/bin:${PATH}"
+fi
+
 e2e_step "stage2_verify_m5_m8_plants" "Run run-all.sh --verify-plants on rcb_09b_lean_capsules and rcb_09_m5_m8_foundry_ground_m7"
 for sc in rcb_09b_lean_capsules rcb_09_m5_m8_foundry_ground_m7; do
   e2e_cmd --name "verify_plants_${sc}" -- \
-    env "FROB_E2E_TOOL=${FROB_E2E_TOOL}" /bin/bash "${SCRIPT_DIR}/run-all.sh" \
+    env "PATH=${RUN_ALL_PATH}" "FROB_E2E_TOOL=${FROB_E2E_TOOL}" /bin/bash "${SCRIPT_DIR}/run-all.sh" \
       --script "${sc}" --verify-plants --logs-dir "${SUB_LOGS}"
   e2e_assert_eq "plants_${sc}_exit" "${E2E_LAST_EXIT}" "0"
 done

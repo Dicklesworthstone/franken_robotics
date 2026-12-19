@@ -10,6 +10,11 @@
 
 set -euo pipefail
 
+# Avoid macOS Homebrew bash 5.3.x pipe-heredoc deadlock when launched via bare `bash`.
+if [ "$(uname -s)" = "Darwin" ] && [ "${BASH_VERSINFO[0]:-3}" -ge 5 ] && [ -x /bin/bash ] && [ -z "${FROB_REEXEC_BIN_BASH:-}" ]; then
+  exec env FROB_REEXEC_BIN_BASH=1 /bin/bash "$0" "$@"
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
@@ -122,10 +127,15 @@ e2e_cmd --name "verify_legal_pack" -- \
 e2e_assert_eq "legal_pack_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "legal_pack_ok" "/ok" "true"
 
+RUN_ALL_PATH="${PATH}"
+if [ "$(uname -s)" = "Darwin" ] && [ -x /bin/bash ]; then
+  RUN_ALL_PATH="/bin:${PATH}"
+fi
+
 e2e_step "stage2_verify_all_lever_plants" "Run run-all.sh --verify-plants across all 7 lever scripts rcb_14..rcb_20 (14 planted negative controls)"
 for sc in rcb_14_artifact_graph_voi rcb_15_sos_cbf_dro rcb_16_escrow_macaroons rcb_17_mondrian_crc rcb_18_ldfi_roughpath_fdr rcb_19_orbit_schrodinger rcb_20_raptorq_por; do
   e2e_cmd --name "verify_plants_${sc}" -- \
-    env "FROB_E2E_TOOL=${FROB_E2E_TOOL}" /bin/bash "${SCRIPT_DIR}/run-all.sh" \
+    env "PATH=${RUN_ALL_PATH}" "FROB_E2E_TOOL=${FROB_E2E_TOOL}" /bin/bash "${SCRIPT_DIR}/run-all.sh" \
       --script "${sc}" --verify-plants --logs-dir "${SUB_LOGS}"
   e2e_assert_eq "plants_${sc}_exit" "${E2E_LAST_EXIT}" "0"
 done

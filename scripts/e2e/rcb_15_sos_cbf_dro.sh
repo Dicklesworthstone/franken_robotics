@@ -96,8 +96,14 @@ fi
 if e2e_plant "frob-cert-ext-dep"; then
   e2e_step "plant_cert_ext_dep" "Plant external dep into scratch frob-cert Cargo.toml (must fail)"
   BAD_TOML="${E2E_WORK_DIR}/bad_cert_Cargo.toml"
-  cp "${E2E_REPO_ROOT}/crates/frob-cert/Cargo.toml" "${BAD_TOML}"
-  printf '\n[dependencies]\nserde = "1.0"\n' >> "${BAD_TOML}"
+  cat > "${E2E_WORK_DIR}/inject_dep.py" <<'PY'
+import sys
+from pathlib import Path
+src = Path(sys.argv[1]).read_text(encoding="utf-8")
+out = src.replace("[dependencies]\n", '[dependencies]\nserde = "1.0"\n', 1) if "[dependencies]\n" in src else src + '\n[dependencies]\nserde = "1.0"\n'
+Path(sys.argv[2]).write_text(out, encoding="utf-8")
+PY
+  python3 "${E2E_WORK_DIR}/inject_dep.py" "${E2E_REPO_ROOT}/crates/frob-cert/Cargo.toml" "${BAD_TOML}"
   e2e_cmd --name "verify_deps_frob-cert-ext-dep" -- \
     python3 "${HELPER_PY}" check-cert-deps "${E2E_REPO_ROOT}" "${BAD_TOML}"
   e2e_assert_eq "deps_ok_frob-cert-ext-dep" "${E2E_LAST_EXIT}" "0"

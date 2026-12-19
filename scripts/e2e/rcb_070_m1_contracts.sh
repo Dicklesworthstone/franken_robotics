@@ -123,8 +123,14 @@ fi
 if e2e_plant "frob-cert-ext-dep"; then
   e2e_step "plant_frob_cert_ext_dep" "Plant external dep into scratch frob-cert Cargo.toml and verify zero-dep check fails"
   PLANT_TOML="${E2E_WORK_DIR}/plant_cert_Cargo.toml"
-  cp "${E2E_REPO_ROOT}/crates/frob-cert/Cargo.toml" "${PLANT_TOML}"
-  printf '\n[dependencies]\nanyhow = "1.0"\n' >> "${PLANT_TOML}"
+  cat > "${E2E_WORK_DIR}/inject_dep.py" <<'PY'
+import sys
+from pathlib import Path
+src = Path(sys.argv[1]).read_text(encoding="utf-8")
+out = src.replace("[dependencies]\n", '[dependencies]\nanyhow = "1.0"\n', 1) if "[dependencies]\n" in src else src + '\n[dependencies]\nanyhow = "1.0"\n'
+Path(sys.argv[2]).write_text(out, encoding="utf-8")
+PY
+  python3 "${E2E_WORK_DIR}/inject_dep.py" "${E2E_REPO_ROOT}/crates/frob-cert/Cargo.toml" "${PLANT_TOML}"
   e2e_cmd --name "check_cert_deps_frob-cert-ext-dep" -- \
     python3 "${HELPER_PY}" check-cert-deps "${E2E_REPO_ROOT}" "${PLANT_TOML}"
   e2e_assert_eq "cert_deps_ok_frob-cert-ext-dep" "${E2E_LAST_EXIT}" "0"

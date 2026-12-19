@@ -219,6 +219,7 @@ fn broken_context_uses_matching_raw_and_bad_clips_never_advance_any_arm() {
     assert_eq!(fit.transitions(), 12);
 }
 
+#[cfg(feature = "offline-orbit")]
 fn label(lateral_m: f64, forward_mps: f64) -> Example {
     use frob_weights::steering::orbit::WHEELBASE_M;
     Example {
@@ -233,6 +234,7 @@ fn label(lateral_m: f64, forward_mps: f64) -> Example {
         ],
     }
 }
+#[cfg(feature = "offline-orbit")]
 fn source_tick(tick: usize, example: Example) -> frob_weights::steering::orbit::SourceTick {
     use frob_weights::steering::orbit::{SourceTick, WHEELBASE_M};
     SourceTick {
@@ -252,6 +254,7 @@ fn source_tick(tick: usize, example: Example) -> frob_weights::steering::orbit::
 // An independent full 17 by 17 normal system on both actual views and
 // partial-pivoting elimination. It shares neither feature extraction,
 // moment averaging nor block reduction with the candidate.
+#[cfg(feature = "offline-orbit")]
 fn two_view(
     head: &frob_weights::xray::MlpHead,
     examples: &[Example],
@@ -303,6 +306,7 @@ fn two_view(
     g
 }
 
+#[cfg(feature = "offline-orbit")]
 #[test]
 fn native_frozen_fit_matches_both_views_and_independent_backup_at_seven_prefixes() {
     use frob_learn::policy::orbit::BlockPolicy;
@@ -426,6 +430,7 @@ fn native_frozen_fit_matches_both_views_and_independent_backup_at_seven_prefixes
     );
 }
 
+#[cfg(feature = "offline-orbit")]
 #[test]
 fn every_source_tick_is_checked_before_publishing_either_update() {
     use frob_learn::policy::orbit::BlockPolicy;

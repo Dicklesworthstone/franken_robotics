@@ -10,6 +10,7 @@ use crate::safetensors::{SafeTensorsArchive, TensorData};
 use crate::xray::{Activation, DenseLayer, MlpHead};
 use crate::{TensorDtype, WeightsError};
 
+#[cfg(feature = "offline-orbit")]
 pub mod orbit;
 
 const WIDTH: usize = 16;

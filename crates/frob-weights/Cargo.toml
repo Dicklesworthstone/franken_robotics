@@ -12,9 +12,16 @@ description = "Algebraic Weight-Space Programming studio: SafeTensors content-ad
 layer = 4
 rank = 8
 
+[features]
+offline-orbit = ["dep:frob-learn"]
+
 [dependencies]
 frob-core = { path = "../frob-core" }
-frob-learn = { path = "../frob-learn" }
+frob-learn = { path = "../frob-learn", optional = true }
+
+[[example]]
+name = "steering_orbit_fit"
+required-features = ["offline-orbit"]
 
 [lints]
 workspace = true

@@ -286,6 +286,108 @@ else
   fail "fast_check_and_verify_shard_drivers" "driver script exited non-zero"
 fi
 
+# 7. Per-edge default-features = false and transitive feature propagation (e.g. frob-verbs -> frob-analyze, frob-cli -> frob-verbs/referee)
+DF_WS="${TMP_ROOT}/df_ws"
+mkdir -p "${DF_WS}/crates/core/src" "${DF_WS}/crates/mid/src" "${DF_WS}/crates/surface/src" "${DF_WS}/crates/cli/src" "${DF_WS}/crates/frob-fsim/src"
+cat > "${DF_WS}/Cargo.toml" <<'EOF'
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+EOF
+cat > "${DF_WS}/rust-toolchain.toml" <<'EOF'
+[toolchain]
+channel = "nightly-2026-08-31"
+EOF
+for c in core mid surface cli frob-fsim; do
+  printf 'pub fn %s() -> u32 { 1 }\n' "$(printf '%s' "${c}" | tr '-' '_')" > "${DF_WS}/crates/${c}/src/lib.rs"
+done
+cat > "${DF_WS}/crates/core/Cargo.toml" <<'EOF'
+[package]
+name = "core"
+version = "0.0.1"
+edition = "2024"
+EOF
+cat > "${DF_WS}/crates/frob-fsim/Cargo.toml" <<'EOF'
+[package]
+name = "frob-fsim"
+version = "0.0.1"
+edition = "2024"
+EOF
+cat > "${DF_WS}/crates/mid/Cargo.toml" <<'EOF'
+[package]
+name = "mid"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+core = { path = "../core" }
+frob-fsim = { path = "../frob-fsim", optional = true }
+
+[features]
+default = ["physics"]
+physics = ["dep:frob-fsim"]
+EOF
+cat > "${DF_WS}/crates/surface/Cargo.toml" <<'EOF'
+[package]
+name = "surface"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+mid = { path = "../mid", default-features = false }
+
+[features]
+default = []
+referee = ["mid/physics"]
+EOF
+cat > "${DF_WS}/crates/cli/Cargo.toml" <<'EOF'
+[package]
+name = "cli"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+surface = { path = "../surface", default-features = false }
+
+[features]
+default = []
+referee = ["surface/referee"]
+EOF
+
+DF_BASE="${TMP_ROOT}/df_base.json"
+DF_CLI_REF="${TMP_ROOT}/df_cli_ref.json"
+LIVE_CLI_DEF="${TMP_ROOT}/live_cli_def.json"
+LIVE_CLI_REF="${TMP_ROOT}/live_cli_ref.json"
+python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${DF_WS}" --mode static --json > "${DF_BASE}"
+python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${DF_WS}" --mode static --crate cli --features referee --json > "${DF_CLI_REF}"
+python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${REPO_ROOT}" --mode static --crate frob-cli --json > "${LIVE_CLI_DEF}"
+python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${REPO_ROOT}" --mode static --crate frob-cli --features referee --json > "${LIVE_CLI_REF}"
+
+if python3 - "${DF_BASE}" "${DF_CLI_REF}" "${LIVE_CLI_DEF}" "${LIVE_CLI_REF}" <<'PY'
+import json, sys
+base, cli_ref, live_def, live_ref = [json.load(open(p)) for p in sys.argv[1:5]]
+# mid itself has default=["physics"] -> Airlock-Full, while surface & cli pass default-features=false -> Surface-Fast
+assert base["crates"]["mid"]["partition"] == "Airlock-Full", base["crates"]["mid"]
+assert base["crates"]["surface"]["partition"] == "Surface-Fast", base["crates"]["surface"]
+assert base["crates"]["cli"]["partition"] == "Surface-Fast", base["crates"]["cli"]
+assert "frob-fsim" not in base["crates"]["surface"]["closure"]
+assert "frob-fsim" not in base["crates"]["cli"]["closure"]
+# Transitive feature forwarding cli/referee -> surface/referee -> mid/physics -> dep:frob-fsim flips cli to Airlock-Full
+assert cli_ref["overall_partition"] == "Airlock-Full", cli_ref
+assert "frob-fsim" in cli_ref["crates"]["cli"]["airlock_boundary_hits"]
+assert cli_ref["crates"]["cli"]["merkle_closure_digest"] != base["crates"]["cli"]["merkle_closure_digest"]
+# Live workspace frob-cli default is Surface-Fast, while frob-cli --features referee propagates through frob-verbs to Airlock-Full
+assert live_def["overall_partition"] == "Surface-Fast", live_def
+assert live_ref["overall_partition"] == "Airlock-Full", live_ref
+assert "frob-fsim" in live_ref["crates"]["frob-cli"]["airlock_boundary_hits"]
+assert live_def["crates"]["frob-cli"]["merkle_closure_digest"] != live_ref["crates"]["frob-cli"]["merkle_closure_digest"]
+PY
+then
+  pass "default_features_false_and_transitive_feature_propagation"
+else
+  fail "default_features_false_and_transitive_feature_propagation" "default-features=false or transitive feature propagation check failed"
+fi
+
 printf '\nclosure_partition_test.sh: passed=%s failed=%s\n' "${PASS}" "${FAIL}"
 if [ "${FAIL}" -ne 0 ]; then
   exit 1

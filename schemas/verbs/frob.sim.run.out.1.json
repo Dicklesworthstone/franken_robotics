@@ -10,6 +10,9 @@
   "required": ["run", "final_state_digest", "chunks", "steps", "sim_seconds", "oracle_match", "rollout_match", "reproduced", "recorded_command", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
   "properties": {
     "run": {"type": "string", "pattern": "^r:[0-9a-f]{64}$"},
+    "controller_id": {"type": "string", "pattern": "^c:[0-9a-f]{64}$"},
+    "task": {"type": "string"},
+    "verdict": {"type": "object"},
     "final_state_digest": {"$ref": "#/$defs/digest"},
     "chunks": {
       "type": "array",

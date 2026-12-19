@@ -5,7 +5,9 @@
   "x-frob-cli": {"positional": ["design"]},
   "required": ["design", "tier"],
   "properties": {
-    "design": {"type": "string", "minLength": 1, "description": "Catalog design. The M0 referee implements g1."},
+    "design": {"type": "string", "minLength": 1, "description": "Catalog design. The referee supports g1 and the two-latch and quad-sym fixture tasks."},
+    "controller": {"type": "string", "minLength": 1, "description": "Registered fixture:<name> or its complete controller ID. Requires the matching task."},
+    "task": {"type": "string", "minLength": 1},
     "tier": {"enum": ["referee", "batch-cpu", "gpu-cuda", "gpu-metal"]},
     "seconds": {
       "type": "string",

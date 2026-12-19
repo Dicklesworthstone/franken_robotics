@@ -71,7 +71,27 @@ fn referee_demand(r: &ResolvedRequest) -> Demand {
         .and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?))
         .or_else(|| duration.parse::<f64>().ok())
         .unwrap_or(2.0);
-    let wall_s_upper = 60_u64.saturating_add((seconds * 60.0).ceil() as u64);
+    let wall_s_upper =
+        if r.verb == "eval.run" || (r.verb == "sim.run" && r.args.get("task").is_some()) {
+            // Single-task referee. Bound the setup plus all worlds, including
+            // the mirrored contact replay and per-world ledger records. Unknown
+            // tasks take the larger allowance and are rejected by the handler.
+            let worlds = r
+                .args
+                .get("worlds")
+                .and_then(Tree::as_int53)
+                .and_then(|x| u64::try_from(x).ok())
+                .unwrap_or(1)
+                .max(1);
+            let allowance = if r.args.get("task").and_then(Tree::as_str) == Some("two-latch") {
+                worlds.div_ceil(20)
+            } else {
+                worlds
+            };
+            60_u64.saturating_add(allowance)
+        } else {
+            60_u64.saturating_add((seconds * 60.0).ceil() as u64)
+        };
     Demand {
         scope: "adhoc".into(),
         machine: machine(),

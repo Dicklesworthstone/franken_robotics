@@ -275,9 +275,49 @@ task_clusters = ["simulate"]
 examples = ["frob sim run g1 --tier referee --seconds 2 --key run-m0 --json"]
 owner = "frob-dyn"
 purpose = "Run worlds under a selected tier, recording the outcome and state digests."
-use_when = "Stepping the built-in G1 on the M0 referee tier."
+use_when = "Stepping the built-in G1 or an embedded controller fixture on the referee tier."
 wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
 conformance_only = ["perturb_ulp"]
+
+# VERBS-control and VERBS-eval. N22b-39 supplies the fixture and
+# single-task forms. Battery, policy and synthesis fields enter with their
+# owning implementations. Neither handler accepts an arbitrary host path.
+[[verb]]
+name = "control.show"
+cluster = "control"
+kind = "read"
+tier = "S"
+capabilities = ["control:read"]
+input_schema = "frob.control.show.in/1"
+output_schema = "frob.control.show.out/1"
+refusals = []
+idempotent = true
+cost_model = "static: read the embedded controller manifest"
+first_milestone = "M1"
+task_clusters = ["control"]
+examples = ["frob control show fixture:latch-in-law --json"]
+owner = "frob-control"
+purpose = "Show a controller and its equivariance contract."
+use_when = "Reading the controller identity, symmetry mode and shared draw groups without a rollout."
+
+[[verb]]
+name = "eval.run"
+cluster = "eval"
+kind = "run"
+tier = "S"
+capabilities = ["eval:run"]
+input_schema = "frob.eval.run.in/1"
+output_schema = "frob.eval.run.out/1"
+refusals = ["FROB-REF-790"]
+idempotent = false
+cost_model = "estimated: CPU core-seconds and memory from the world count and task horizon"
+first_milestone = "M2"
+task_clusters = ["learn", "batteries"]
+examples = ["frob eval run two-latch --task two-latch --controller fixture:latch-in-law --worlds 256 --run-seed 1 --tier referee --key ev-1 --json"]
+owner = "frob-arena"
+purpose = "Run a single task on addressed worlds and record verdicts."
+use_when = "Comparing fixture controllers on common worlds, with one verdict for each address."
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
 
 # VERBS-weights (WP-82, ADR-WS-09, N37-REF FROB-REF-832).
 [[verb]]

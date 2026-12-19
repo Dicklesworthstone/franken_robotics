@@ -304,7 +304,10 @@ fn run(
     } else {
         InProcess::new(pipeline, handler_table())
             .with_registries_root(registries_root)
-            .with_local_ledger(cfg!(feature = "referee") && request.verb == "sim.run")
+            .with_local_ledger(
+                cfg!(feature = "referee")
+                    && matches!(request.verb.as_str(), "sim.run" | "eval.run"),
+            )
             .submit(&cx, &request)?
     };
     while let Some(frame) = stream.next_frame(&cx)? {

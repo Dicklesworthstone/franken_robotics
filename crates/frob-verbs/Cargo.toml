@@ -13,6 +13,8 @@ layer = 6
 rank = 4
 
 [dependencies]
+frob-arena = { path = "../frob-arena", optional = true }
+frob-control = { path = "../frob-control", optional = true }
 frob-core = { path = "../frob-core" }
 frob-chronicle = { path = "../frob-chronicle", optional = true }
 frob-fsim = { path = "../frob-fsim", default-features = false, optional = true }
@@ -33,7 +35,7 @@ default = ["handlers"]
 registry-only = []
 handlers = ["dep:frob-weights", "dep:frob-worldmodel"]
 meter = ["dep:frob-chronicle"]
-referee = ["handlers", "meter", "dep:frob-fsim", "frob-fsim/referee"]
+referee = ["handlers", "meter", "dep:frob-fsim", "frob-fsim/referee", "dep:frob-arena", "dep:frob-control"]
 conformance = []
 # Planted defects for GATE-TETHER-03 and GATE-TETHER-02 negative controls (N32a-03, NJL-01); never enabled in a build.
 gauntlet-mutations = []

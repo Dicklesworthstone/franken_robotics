@@ -15,6 +15,11 @@ pub(super) fn register(table: &mut HandlerTable) {
     table.register("sim.run", Arc::new(FnHandler(run)));
 }
 
+#[cfg(feature = "referee")]
+pub(super) fn covers_fixture_horizon(seconds: &str) -> bool {
+    referee::whole_steps(seconds).is_some_and(|n| n >= 480)
+}
+
 fn refused(code: &str, fields: RefusalFields) -> HandlerFault {
     HandlerFault::Refused {
         code: code.into(),
@@ -38,6 +43,15 @@ fn run(
     _: &mut dyn crate::dispatch::ProgressEmit,
 ) -> Result<crate::envelope::Envelope, HandlerFault> {
     let string = |name| req.args.get(name).and_then(crate::envelope::Tree::as_str);
+    if string("controller").is_some() || string("task").is_some() {
+        #[cfg(feature = "referee")]
+        return super::control::execute(cx, req);
+        #[cfg(not(feature = "referee"))]
+        return Err(refused(
+            "FROB-REF-790",
+            RefusalFields::of(&referee_group_absent()),
+        ));
+    }
     for (field, supported) in [("tier", "referee"), ("design", "g1")] {
         let supplied = string(field).unwrap_or_default();
         if supplied != supported {
@@ -108,7 +122,7 @@ mod without_referee_tests {
 /// Durable stack-identity binding and replay/comparison enforcement for `sim.run`
 /// (`N33a-06`, `N33-REF`, `BD-024`, `frob-g1-stack-replay-0bv4t`).
 #[cfg(any(feature = "referee", test))]
-mod stack_guard {
+pub(super) mod stack_guard {
     use frob_core::evidence::{
         ClaimKind, ClaimProduct, DetClass, FlagSet, InputRef, RealityScope, Scope, TierMeet,
     };
@@ -126,23 +140,23 @@ mod stack_guard {
         Mismatch(Tree),
     }
 
-    pub(super) fn unmapped(error: impl ToString) -> HandlerFault {
+    pub(in crate::handlers) fn unmapped(error: impl ToString) -> HandlerFault {
         HandlerFault::Unmapped(error.to_string())
     }
 
-    pub(super) fn object<const N: usize>(members: [(&str, Tree); N]) -> Tree {
+    pub(in crate::handlers) fn object<const N: usize>(members: [(&str, Tree); N]) -> Tree {
         Tree::Obj(members.into_iter().map(|(k, v)| (k.into(), v)).collect())
     }
 
-    pub(super) fn text(s: impl ToString) -> Tree {
+    pub(in crate::handlers) fn text(s: impl ToString) -> Tree {
         Tree::Str(s.to_string())
     }
 
-    pub(super) fn num(n: impl ToString) -> Tree {
+    pub(in crate::handlers) fn num(n: impl ToString) -> Tree {
         Tree::Num(n.to_string())
     }
 
-    pub(super) fn stack_identity_tree(stack: &StackIdentity) -> Tree {
+    pub(in crate::handlers) fn stack_identity_tree(stack: &StackIdentity) -> Tree {
         object([
             ("dev", Tree::Bool(stack.dev)),
             ("lock", text(stack.lock)),
@@ -164,7 +178,7 @@ mod stack_guard {
         ]
     }
 
-    fn conflict_803(
+    pub(in crate::handlers) fn conflict_803(
         message: &str,
         observed: impl Into<String>,
         required: impl Into<String>,
@@ -215,7 +229,7 @@ mod stack_guard {
     ///
     /// Never infers that an absent, partial, or legacy stack block is a clean build;
     /// every missing or malformed field fails closed with `FROB-REF-890`.
-    pub(super) fn parse_stored_stack(
+    pub(in crate::handlers) fn parse_stored_stack(
         record: &Tree,
         current: &StackIdentity,
         what: &str,
@@ -295,7 +309,7 @@ mod stack_guard {
 
     /// Enforce `N33a-06` `require_same_stack` and exact lock-digest agreement before any
     /// comparison, substitution, or cached replay.
-    pub(super) fn enforce_same_stack(
+    pub(in crate::handlers) fn enforce_same_stack(
         stored: &StackIdentity,
         current: &StackIdentity,
         what: &str,
@@ -388,7 +402,7 @@ mod stack_guard {
         Ok(env)
     }
 
-    pub(super) fn encode_meta_receipt(
+    pub(in crate::handlers) fn encode_meta_receipt(
         req_digest: Blake3,
         stack: StackIdentity,
         model_id: &str,

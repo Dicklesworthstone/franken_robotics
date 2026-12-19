@@ -2779,16 +2779,22 @@ fn paired_ackermann_patch_reloads_and_measures_1000_seeded_pairs() {
         let outcomes = [r#"{"baseline_error":0.8,"patched_error":0.1}"#; 12].join(",");
         let run = bank_runner();
         let evaluate = |key, descriptor: &str, digest: &str, extra: &str| {
+            let mut selection = String::new();
+            if !descriptor.is_empty() {
+                selection.push_str(&format!(r#","paired_head":{descriptor}"#));
+            }
+            if !digest.is_empty() {
+                selection.push_str(&format!(r#","paired_head_blake3":"{digest}""#));
+            }
             fs::write(
                 &suite,
                 format!(
                     r#"{{
                 "suite":"paired-straight","parent_weight_id":"{parent_id}","patch_id":"{patch_id}",
-                "paired_head":{descriptor},"paired_head_blake3":"{digest}",
                 "sealed_held_out_digest":"{}","eps_sym":1e-14,
                 "paired_outcomes":[{outcomes}],"held_out_outcomes":[{outcomes}],
                 "cosmetic_twin_margins":[0.9],"physical_safe_margins":[-0.5],"trigger_threshold":0.5
-                {extra}
+                {selection}{extra}
             }}"#,
                     "a".repeat(64)
                 ),
@@ -2842,6 +2848,45 @@ fn paired_ackermann_patch_reloads_and_measures_1000_seeded_pairs() {
             replay.get("paired_head_blake3").and_then(Tree::as_str),
             Some(pin)
         );
+        // Same well-formed tensors and biases, but bytes from the unedited
+        // parent. The descriptor carries the *actual* reloaded identity.
+        let wrong_model = run(
+            "weights.eval",
+            "wrong-model",
+            &[("weight", &base), ("suite", &suite)],
+        );
+        assert_eq!(wrong_model.refusal_code(), Some("FROB-REF-503"));
+        let legacy = evaluate("ordinary", "", "", r#","symmetry_defect":0"#);
+        assert_eq!(legacy.exit().code(), 0, "{}", legacy.as_str());
+        assert!(
+            legacy
+                .tree()
+                .get("result")
+                .unwrap()
+                .get("paired_replay")
+                .is_none()
+        );
+        for (key, descriptor, digest, extra) in [
+            ("missing-pin", head.as_str(), "", ""),
+            ("missing-head", "", pin, ""),
+            (
+                "forged-replay",
+                "",
+                "",
+                r#","paired_replay":{"accepted":true}"#,
+            ),
+            ("forged-defect", &head, pin, r#","projected_defect":0"#),
+            ("forged-mse", &head, pin, r#","projected_lane_mse":0"#),
+            ("forged-calls", &head, pin, r#","forward_calls":2000"#),
+        ] {
+            let bad = evaluate(key, descriptor, digest, extra);
+            assert_eq!(
+                bad.refusal_code(),
+                Some("FROB-REF-802"),
+                "{key}: {}",
+                bad.as_str()
+            );
+        }
         assert_eq!(
             evaluate("supplied", &head, pin, r#","symmetry_defect":0"#).refusal_code(),
             Some("FROB-REF-802")
@@ -2853,7 +2898,20 @@ fn paired_ackermann_patch_reloads_and_measures_1000_seeded_pairs() {
         for (key, before, after, code) in [
             ("swap", "-1,1,-1,1,1", "-1,1,1,-1,1", "FROB-REF-509"),
             ("bias", "action.bias", "missing.bias", "FROB-REF-802"),
+            (
+                "bias-absent",
+                r#""bias_tensor":"action.bias","#,
+                "",
+                "FROB-REF-802",
+            ),
             ("holdout", "clip-0", "other", "FROB-REF-503"),
+            (
+                "wrong-task",
+                "straight-empty-lane",
+                "loaded-lane",
+                "FROB-REF-509",
+            ),
+            ("wrong-activation", "linear", "tanh", "FROB-REF-503"),
             ("reuse", "clip-0", "clip-1", "FROB-REF-802"),
             ("bypass", "output-reynolds", "none", "FROB-REF-802"),
             ("camera", "lateral_error_m", "camera", "FROB-REF-509"),

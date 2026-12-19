@@ -240,8 +240,44 @@ pub struct PairedReplay {
 }
 
 impl PairedReplay {
+    /// Both the public summary and the gauntlet use these invariants.
+    /// A zero mirror defect alone admits a pair of zero commands even
+    /// when neither is the projection of the recorded forward passes.
+    fn valid_measurements(&self) -> bool {
+        use crate::project::ackermann::mirror_defect;
+        if self.pairs == 0
+            || self.pairs.checked_mul(4).is_none()
+            || !self.first_actions.is_projection()
+            || [
+                self.raw_defect,
+                self.projected_defect,
+                self.raw_lane_mse,
+                self.projected_lane_mse,
+            ]
+            .iter()
+            .any(|v| !v.is_finite() || *v < 0.0)
+        {
+            return false;
+        }
+        let covers = |maximum: f64, first: f64| {
+            if self.pairs == 1 {
+                maximum == first
+            } else {
+                maximum >= first
+            }
+        };
+        covers(self.raw_defect, mirror_defect(&self.first_actions.raw))
+            && covers(
+                self.projected_defect,
+                mirror_defect(&self.first_actions.projected),
+            )
+    }
+
     pub fn accepted(&self, epsilon: f64) -> bool {
-        self.projected_defect <= epsilon
+        epsilon.is_finite()
+            && epsilon >= 0.0
+            && self.valid_measurements()
+            && self.projected_defect <= epsilon
             && self.projected_defect < 1e-14
             && self.projected_lane_mse <= self.raw_lane_mse
     }
@@ -907,21 +943,13 @@ pub fn run_paired_betting_e_process(
 /// Evaluate Stages 1–4 of the anti-bricking gauntlet deterministically.
 pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, WeightsError> {
     if let Some(replay) = &req.paired_replay
-        && (replay.pairs == 0
+        && (!replay.valid_measurements()
             || req.replay_layer.is_none()
-            || req.symmetry_defect != replay.projected_defect
-            || [
-                replay.raw_defect,
-                replay.projected_defect,
-                replay.raw_lane_mse,
-                replay.projected_lane_mse,
-            ]
-            .iter()
-            .any(|v| !v.is_finite() || *v < 0.0))
+            || req.symmetry_defect != replay.projected_defect)
     {
         return Err(WeightsError::InvalidStoreInput {
             context: "paired_head".into(),
-            detail: "expected a measured finite paired replay matching the symmetry score".into(),
+            detail: "expected projected actions and finite paired measurements matching the symmetry score".into(),
         });
     }
     if let Some(measured) = &req.measured_anchors
@@ -2354,6 +2382,53 @@ mod tests {
         });
         promote_gauntlet(&req, &good, &mut bank, &repair).unwrap();
         assert_eq!(bank.sample_count, 1);
+    }
+
+    #[test]
+    fn paired_replay_checks_actions_denominators_and_maxima_before_scoring() {
+        let valid = PairedReplay {
+            descriptor: frob_core::id::hash_blob(b"explicit action pair"),
+            first_actions: crate::project::ackermann::ActionPair {
+                raw: [[0.5, 0.5, 0.1], [0.1, 0.5, 0.1]],
+                projected: [[0.2, 0.5, 0.1], [-0.2, 0.5, 0.1]],
+            },
+            pairs: 1,
+            raw_defect: 0.6,
+            projected_defect: 0.,
+            raw_lane_mse: 0.5,
+            projected_lane_mse: 0.4,
+        };
+        assert!(valid.accepted(0.));
+        for eps in [f64::INFINITY, f64::NAN, -1.] {
+            assert!(!valid.accepted(eps));
+        }
+        let reject = |edit: fn(&mut PairedReplay)| {
+            let mut changed = valid.clone();
+            edit(&mut changed);
+            assert!(!changed.accepted(1e-14));
+            let mut req = sample_req();
+            req.symmetry_defect = changed.projected_defect;
+            req.paired_replay = Some(changed);
+            let error = evaluate_gauntlet(&req).expect_err("invalid pair cannot reach scoring");
+            assert_eq!(error.refusal_code(), "FROB-REF-802");
+        };
+        reject(|r| r.first_actions.projected = [[0.; 3]; 2]);
+        reject(|r| r.first_actions.projected = r.first_actions.raw);
+        reject(|r| r.first_actions.raw[0][1] = f64::NAN);
+        reject(|r| r.first_actions.projected[1][2] = f64::INFINITY);
+        reject(|r| r.raw_defect = 0.);
+        reject(|r| r.raw_defect = 0.7);
+        reject(|r| r.projected_defect = 1e-15);
+        reject(|r| r.pairs = 0);
+        reject(|r| r.pairs = usize::MAX / 4 + 1);
+        reject(|r| r.raw_lane_mse = f64::INFINITY);
+        reject(|r| r.projected_lane_mse = -0.01);
+        let mut multi = valid;
+        multi.pairs = 2;
+        multi.raw_defect = 0.7;
+        assert!(multi.accepted(0.));
+        multi.raw_defect = 0.59;
+        assert!(!multi.accepted(0.));
     }
 
     #[test]

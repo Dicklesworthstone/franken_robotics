@@ -165,6 +165,12 @@ pub(super) fn replay(
     patch: &PatchId,
     selected: Option<&str>,
 ) -> Result<Option<(PairedReplay, DenseLayer)>, HandlerFault> {
+    if spec.get("paired_replay").is_some() {
+        return Err(bad_arg(
+            "paired_replay",
+            "measurement is an output of weights.eval",
+        ));
+    }
     let (node, pin) = match (spec.get("paired_head"), spec.get("paired_head_blake3")) {
         (None, None) => return Ok(None),
         (Some(node), Some(pin)) => (
@@ -179,11 +185,23 @@ pub(super) fn replay(
             ));
         }
     };
-    if spec.get("symmetry_defect").is_some() {
-        return Err(bad_arg(
-            "symmetry_defect",
-            "paired evaluation measures its own defect",
-        ));
+    for field in [
+        "symmetry_defect",
+        "raw_defect",
+        "projected_defect",
+        "first_raw",
+        "first_projected",
+        "raw_lane_mse",
+        "projected_lane_mse",
+        "forward_calls",
+        "plant_steps",
+    ] {
+        if spec.get(field).is_some() {
+            return Err(bad_arg(
+                field,
+                "paired evaluation measures its own outcomes",
+            ));
+        }
     }
     let archive =
         archive.ok_or_else(|| bad_arg("weight", "paired evaluation requires a checkpoint path"))?;
@@ -230,6 +248,12 @@ pub(super) fn replay(
         .zip(std::iter::once(Ok(first_actions)).chain(actions))
     {
         let actions = pair?;
+        if !actions.is_projection() {
+            return Err(bad_arg(
+                "paired_head",
+                "actions bypassed the selected projection",
+            ));
+        }
         let raw = mirror_defect(&actions.raw);
         let projected = mirror_defect(&actions.projected);
         if !raw.is_finite() || !projected.is_finite() {

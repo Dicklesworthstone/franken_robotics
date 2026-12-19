@@ -25,6 +25,14 @@ cat "${E2E_LAST_STDOUT}"
 e2e_assert_eq "paired_dispatch_exit" "${E2E_LAST_EXIT}" "0"
 count="$(awk '/paired_ackermann seed=100011 weight=w:/ && /"pairs":1000/ && /"forward_calls":2000/ && /"plant_steps":4000/ && /"accepted":true/ {n++} END {print n+0}' "${E2E_LAST_STDOUT}")"
 e2e_assert_eq "one_measured_run" "${count}" "1"
+replay="$(awk '/paired_ackermann seed=100011 weight=w:/ {sub(/^.* replay=/, ""); print}' "${E2E_LAST_STDOUT}")"
+e2e_assert_eq "precision" "$(jq -er '.precision' <<< "$replay")" f64
+e2e_assert_eq "mode" "$(jq -er '.mode' <<< "$replay")" output-reynolds
+e2e_assert_eq "two_views_per_pair" "$(jq -r '.forward_calls == (2 * .pairs)' <<< "$replay")" true
+e2e_assert_eq "no_lane_regression" "$(jq -r '.projected_lane_mse <= .raw_lane_mse' <<< "$replay")" true
+e2e_metric "raw_defect" "$(jq -er '.raw_defect' <<< "$replay")" action ">" 0.59
+e2e_metric "projected_defect" "$(jq -er '.projected_defect' <<< "$replay")" action "<" \
+  "$(jq -er '.eps_sym' <<< "$replay")"
 # Time of suite serialization, checkpoint reload, eval and the plant steps.
 # The test dispatch timer deliberately excludes compilation and patching.
 dispatch_ns="$(awk '/paired_ackermann seed=100011 weight=w:/ {

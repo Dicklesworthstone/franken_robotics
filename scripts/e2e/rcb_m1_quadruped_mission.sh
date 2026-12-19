@@ -109,6 +109,7 @@ e2e_step "stage1_quadruped_sos_and_cert_sources" "Verify 12-DoF quadruped, SOS/C
 e2e_assert_file "quad_ctrl_src" "${E2E_REPO_ROOT}/crates/frob-control/src/quad_ctrl.rs"
 e2e_assert_file "sos_synth_src" "${E2E_REPO_ROOT}/crates/frob-shield/src/sos_synth.rs"
 e2e_assert_file "cert_roundtrip_test" "${E2E_REPO_ROOT}/crates/frob-conformance/tests/cert_roundtrip.rs"
+e2e_assert_file "m1_flagship_loop_test" "${E2E_REPO_ROOT}/crates/frob-conformance/tests/m1_flagship_loop.rs"
 e2e_assert_file "lemma_issue_doorway" "${E2E_REPO_ROOT}/crates/frob-lemma/src/issue.rs"
 
 e2e_cmd --name "verify_quadruped_sources" -- python3 "${HELPER_PY}" check-sources "${E2E_REPO_ROOT}"
@@ -135,9 +136,14 @@ if [ "${FAST_OFFLINE}" = "0" ]; then
   MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
   TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb-t07-quad-${E2E_RUN_ID}}"
   mkdir -p "${TARGET_DIR}"
-  e2e_step "stage2_cargo_quadruped_cert_tests" "Run frob-shield and frob-conformance cert_roundtrip tests via rch cargo"
+  e2e_step "stage2_cargo_quadruped_cert_tests" "Run frob-conformance cert_roundtrip and m1_flagship_loop tests via rch cargo"
   e2e_cmd --name "cargo_test_cert_roundtrip" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
     cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test cert_roundtrip
   e2e_assert_eq "cert_roundtrip_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_cmd --name "cargo_test_m1_flagship_loop" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test m1_flagship_loop
+  e2e_assert_eq "m1_flagship_loop_exit" "${E2E_LAST_EXIT}" "0"
 fi

@@ -1,0 +1,20 @@
+# synthetic
+# Negative-control fixture for NC-0421 (GATE-SPARK-07, N21c-30, RCB-05B / RCB-T04):
+# Hardware fingerprint omitting a required discrete field without an explicit
+# unavailable reason fails GATE-SPARK-07 completeness verification.
+
+schema = "frob.spark.control/1"
+control_id = "NC-0421"
+seed_row = "GATE-SPARK-07"
+target = "N21c-30:spark-07-unexplained-missing-field"
+required_fields = [
+    "backend",
+    "device_name",
+    "driver_version",
+    "compute_capability",
+    "memory_gib",
+    "fp_contraction_guard",
+]
+omitted_field = "driver_version"
+unavailable_reason = ""
+expect_completeness_check_fails_gate_spark_07 = true

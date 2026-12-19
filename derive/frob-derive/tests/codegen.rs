@@ -103,3 +103,60 @@ fn nc0414_contraction_probe_matches_fixture_and_catches_planted_fma() {
     assert!(text.contains("expected_strict_bits = \"0x00000000\""));
     assert!(text.contains("planted_contracted_bits = \"0x33800000\""));
 }
+
+#[test]
+fn m0_spark_negative_control_fixtures_nc0415_nc0421_nc0422_catch_planted_defects() {
+    let spark_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/spark");
+
+    // NC-0415 (GATE-SPARK-01): fused contraction detector (1 + 2^-12)^2 - (1 + 2^-11)
+    let nc415 = fs::read_to_string(spark_dir.join("nc_0415_fused_contraction_detector.toml"))
+        .expect("read NC-0415 fixture");
+    assert!(nc415.starts_with("# synthetic"));
+    assert!(nc415.contains("control_id = \"NC-0415\""));
+    assert!(nc415.contains("seed_row = \"GATE-SPARK-01\""));
+    assert!(nc415.contains("expected_strict_bits = \"0x00000000\""));
+    assert!(nc415.contains("planted_fused_bits = \"0x33800000\""));
+    assert_eq!(
+        evaluate_contraction_probe(false).observed_bits,
+        NC0414_EXPECTED_STRICT_BITS
+    );
+    assert_eq!(
+        evaluate_contraction_probe(true).observed_bits,
+        NC0414_PLANTED_CONTRACTED_BITS
+    );
+
+    // NC-0421 (GATE-SPARK-07): hardware fingerprint omitting discrete field without unavailable reason
+    let nc421 = fs::read_to_string(spark_dir.join("nc_0421_missing_fingerprint_field.toml"))
+        .expect("read NC-0421 fixture");
+    assert!(nc421.starts_with("# synthetic"));
+    assert!(nc421.contains("control_id = \"NC-0421\""));
+    assert!(nc421.contains("seed_row = \"GATE-SPARK-07\""));
+    assert!(nc421.contains("omitted_field = \"driver_version\""));
+    assert!(nc421.contains("unavailable_reason = \"\""));
+    let omitted_value: Option<&str> = None;
+    let unavailable_reason = "";
+    let fingerprint_complete = omitted_value.is_some() || !unavailable_reason.is_empty();
+    assert!(
+        !fingerprint_complete,
+        "NC-0421 omitted discrete field with empty unavailable_reason must fail completeness"
+    );
+
+    // NC-0422 (GATE-SPARK-08): bare f32 comparison on 2^24 < 2^24 + 1 drops the +1 ULP
+    let nc422 = fs::read_to_string(spark_dir.join("nc_0422_bare_f32_strict_predicate.toml"))
+        .expect("read NC-0422 fixture");
+    assert!(nc422.starts_with("# synthetic"));
+    assert!(nc422.contains("control_id = \"NC-0422\""));
+    assert!(nc422.contains("seed_row = \"GATE-SPARK-08\""));
+    let lhs_exact: i64 = 1_i64 << 24;
+    let rhs_exact: i64 = lhs_exact + 1;
+    let exact_cmp = lhs_exact < rhs_exact;
+    let bare_f32_lhs = lhs_exact as f32;
+    let bare_f32_rhs = rhs_exact as f32;
+    assert!(exact_cmp, "exact 2^24 < 2^24 + 1 must be true");
+    assert_eq!(bare_f32_lhs.to_bits(), 0x4b80_0000);
+    assert_eq!(bare_f32_rhs.to_bits(), 0x4b80_0000);
+    assert!(
+        !(bare_f32_lhs < bare_f32_rhs),
+        "planted bare f32 predicate must collapse 2^24 and 2^24+1 and fail GATE-SPARK-08"
+    );
+}

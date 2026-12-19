@@ -1,0 +1,18 @@
+# synthetic
+# Negative-control fixture for NC-0415 (GATE-SPARK-01, N21c-30, RCB-05B / RCB-T04):
+# Fused multiply-add form in contraction detector (1 + 2^-12)^2 - (1 + 2^-11)
+# yields 2^-24 (0x33800000) instead of 0.0 (0x00000000) and fails GATE-SPARK-01.
+
+schema = "frob.spark.control/1"
+control_id = "NC-0415"
+seed_row = "GATE-SPARK-01"
+target = "N21c-30:spark-01-fused-contraction-detector"
+kernel = "K-contraction-detector"
+expression = "(1 + 2^-12)^2 - (1 + 2^-11)"
+probe_a_bits = "0x3f800800"
+probe_b_bits = "0x3f801000"
+expected_strict_f32 = 0.0
+expected_strict_bits = "0x00000000"
+planted_fused_f32 = 5.960464477539063e-08
+planted_fused_bits = "0x33800000"
+expect_detector_fails_gate_spark_01 = true

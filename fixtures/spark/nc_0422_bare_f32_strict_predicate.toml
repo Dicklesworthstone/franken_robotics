@@ -1,0 +1,18 @@
+# synthetic
+# Negative-control fixture for NC-0422 (GATE-SPARK-08, N21c-30, RCB-05B / RCB-T04):
+# Bare f32 comparison on strict predicate 2^24 < 2^24 + 1 loses the +1 ULP at
+# 16_777_216.0_f32 (where ULP = 2.0_f32), returning false instead of true and
+# mislabeling boundary-tie rows, failing GATE-SPARK-08.
+
+schema = "frob.spark.control/1"
+control_id = "NC-0422"
+seed_row = "GATE-SPARK-08"
+target = "N21c-30:spark-08-bare-f32-strict-predicate"
+predicate = "2^24 < 2^24 + 1"
+lhs_exact_i64 = 16777216
+rhs_exact_i64 = 16777217
+lhs_f32_bits = "0x4b800000"
+rhs_f32_bits = "0x4b800000"
+expected_exact_result = true
+planted_bare_f32_result = false
+expect_boundary_check_fails_gate_spark_08 = true

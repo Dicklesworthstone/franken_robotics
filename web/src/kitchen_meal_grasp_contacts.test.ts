@@ -1767,6 +1767,85 @@ for (const {hz, lostStage, wetDelay} of interruptedRinses) {
   }, 120000);
 }
 
+test.each([30, 32])("Optimus engages steadyRinse at half the sink dock band and finishes a long delayed rinse without striking the rim at %i Hz", async hz => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
+  bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
+  const fixtures = await asset("world/fixture_twins.json").json();
+  const {lab, stations, controller, cadFleet, contacts, cell} = await fittedWorkcell("cold-start");
+  const world = new WorldFleet(bindings, worldRobotModels(), fixtures, {});
+  controller.useWorldPhysics(new DelayedWorldPhysics(world, 1));
+  controller.armPosture = worker => cadFleet.workArmAngles(worker);
+
+  // Nominal seed 102 (read-delay 1, labour 1.4769): Optimus holds the rinse
+  // paddle for >130 s while 1-tick-delayed neutralPitch sag slides the soles
+  // backward. Waiting until 0.8 * 20 mm (16 mm) lets left.wrist.yaw drift back
+  // onto the sink rim (y = 18.770) at d = 14.58 mm; engaging steadyRinse at
+  // 0.5 * 20 mm (10 mm) arrests the drift with >3 mm of rim margin.
+  const dt = 1 / hz, id = "optimus-01", yaw = Math.PI / 2;
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  batch.scaleLabour(1.4768583435163856);
+  for (const job of ["board-setup", "water", "base", "produce", "beans"] as const) batch.completed.add(job);
+  batch.lots.produce.at = "sink";
+  batch.assignments.set(id, {id: "wash", worker: id, phase: "collect", station: "sink", progress: 0});
+  cell.start("hybrid", "minestrone", batch);
+  for (const peer of [...controller.robots]) if (peer.id !== id) controller.removeRobot(peer.id);
+  const robot = controller.robots[0]!;
+  robot.pose.t = [2.586743041101895, 18.2707, 0];
+  robot.pose.q = [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)];
+  robot.yaw_rad = yaw;
+  cell["handStages"].set(id, {key: "wash/collect/sink/", step: 1});
+  cell["releasing"].set(id, {object: "rinse-sprayer", job: "wash", station: "sink", stance: [2.587, 18.278], yaw});
+
+  const steel = {fixture: "fx_" + stations.sink.fixture.replaceAll("-", "_")};
+  let packet = controller.snapshot();
+  let maxSepM = 0, pressedTicks = 0, steadyTicks = 0;
+  try {
+    const budgetTicks = Math.ceil((batch.jobSeconds("wash") + 40) * hz);
+    for (let tick = 0; tick < budgetTicks && !batch.completed.has("wash"); tick++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, idleCamera);
+      cell.afterStep(packet);
+      const hit = world.read(id)!.bumper;
+      if (hit.with === "static" && bumperContact(hit.forceN, hit.with)) {
+        throw new Error(`Rinse fixture strike at tick ${packet.tick}: ${JSON.stringify(hit)}`);
+      }
+      for (const c of contacts.world.gapsBetween({agent: id}, steel, 0)) {
+        expect(c.gap_m).toBeGreaterThanOrEqual(-GRASP_SURFACE_TOLERANCE_M);
+      }
+      const stage = cell["handStages"].get(id);
+      if (stage?.rinseAnchor && contacts.grasp.robotRinseContact(id)) {
+        pressedTicks++;
+        const sepM = Math.hypot(robot.pose.t[0] - 2.587, robot.pose.t[1] - 18.278);
+        maxSepM = Math.max(maxSepM, sepM);
+        if (sepM > .010) {
+          steadyTicks++;
+          const wp = cadFleet.saveWorkGrip(id)?.waistPitch;
+          if (wp !== undefined) expect(wp).toBeGreaterThanOrEqual(-.036);
+        }
+      }
+    }
+    expect(batch.completed.has("wash")).toBe(true);
+    expect(pressedTicks).toBeGreaterThan(Math.floor(batch.jobSeconds("wash") * hz * .95));
+    expect(maxSepM).toBeLessThan(.0135);
+    expect(steadyTicks).toBeGreaterThan(0);
+    for (let i = 0; i < hz * 20 && cell["releasing"].has(id); i++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, idleCamera);
+      cell.afterStep(packet);
+      const hit = world.read(id)!.bumper;
+      if (hit.with === "static" && bumperContact(hit.forceN, hit.with)) {
+        throw new Error(`Rinse withdrawal strike at tick ${packet.tick}: ${JSON.stringify(hit)}`);
+      }
+    }
+    expect(cell["releasing"].has(id)).toBe(false);
+    expect(controller.worldFall).toBeNull();
+  } finally {
+    controller.useWorldPhysics(null);
+    cell.dispose();
+  }
+}, 180_000);
+
 test("the wet Optimus hand releases the sink while a distant arm-dog takes a fast stride", async () => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
   const {rinse} = localProps;

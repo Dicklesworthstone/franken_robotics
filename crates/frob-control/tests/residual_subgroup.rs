@@ -14,9 +14,7 @@ use frob_algebra::{
 };
 use frob_control::symmetry::{
     Error,
-    allocation::{
-        AllocationController, Applied, ControlLoop, Drive, Execution, Interval, Sample, TOLERANCE,
-    },
+    allocation::{AllocationController, Applied, ControlLoop, Drive, Execution, Interval, Sample},
 };
 use frob_core::id::hash_blob;
 use frob_core::m1_contracts::{Proposed, TorqueCmd};
@@ -30,6 +28,8 @@ use std::io::{self, Write};
 use symmetric::{robot, stand};
 
 const DT: f64 = 0.0005;
+// Independent of the implementation's acceptance threshold.
+const TOLERANCE: f64 = 1e-12;
 fn drive(velocity: f64) -> Drive {
     Drive {
         motor: MotorEnvelope {
@@ -117,6 +117,9 @@ fn compare(lane: &str, actual: &[Applied], reference: &[Applied]) {
         assert_eq!(command.torques_nm.len(), dense.torques_nm.len());
         assert_eq!(a.key, b.key);
         assert_eq!(a.group, b.group);
+        assert_eq!(a.lost, b.lost);
+        assert_eq!(a.generators, b.generators);
+        assert_eq!(a.retained, b.retained);
         assert_eq!(a.saturation, b.saturation);
         assert_eq!(a.overload, b.overload);
         assert_eq!(a.slip, b.slip);
@@ -132,9 +135,10 @@ fn compare(lane: &str, actual: &[Applied], reference: &[Applied]) {
             .map(|(x, y)| (x - y).abs())
             .fold(0.0_f64, f64::max);
         assert!(error <= TOLERANCE);
-        assert!((a.work.value() - b.work.value()).abs() <= TOLERANCE);
+        let work_error = (a.work.value() - b.work.value()).abs();
+        assert!(work_error <= TOLERANCE);
         writeln!(io::stdout().lock(),
-            "allocation lane={lane} step={t} tick={} key={} lost={:?} retained={:?} generators={:?} generation={} factor_count={} dims={:?} cause={:?} full={:?} actual={:?} diff={} work_j={} full_work_j={} relative_residual={} tolerance={} ns={} full_ns={} overload={} slip={} infeasible=false",
+            "allocation lane={lane} step={t} tick={} key={} lost={:?} retained={:?} generators={:?} generation={} factor_count={} dims={:?} cause={:?} full={:?} actual={:?} diff={} work_j={} full_work_j={} work_diff={work_error} relative_residual={} tolerance={} ns={} full_ns={} overload={} slip={} infeasible=false",
             command.tick,a.key,a.lost,a.retained,a.generators,a.generation,a.factor_dims.len(),a.factor_dims,a.execution,
             dense.torques_nm,command.torques_nm,error,a.work.value(),b.work.value(),a.residual.value(),TOLERANCE,
             a.elapsed.as_nanos(),b.elapsed.as_nanos(),a.overload,a.slip).unwrap();
@@ -905,4 +909,74 @@ fn revoked_acquisition_consumes_time_but_issues_no_effort() {
     assert_eq!(io.output.len(), 2);
     assert_eq!(io.output[1].command.inner().tick, 2);
     assert_eq!(io.output[1].execution, Execution::Revalidated);
+}
+
+#[test]
+fn a_zero_prime_cannot_mask_an_operator_defect_or_poor_conditioning() {
+    for almost_commuting in [true, false] {
+        let mut seq = vec![six(0), six(1)];
+        for s in &mut seq {
+            let mut rhs = vec![0.; 6];
+            if almost_commuting {
+                for i in 0..6 {
+                    s.allocation.set(i, i, 0.01);
+                }
+                s.allocation.set(2, 2, 0.01 + 2e-14);
+                if s.tick == 1 {
+                    rhs[2] = 0.04;
+                }
+            } else {
+                // Perfectly equivariant, tiny eigenvalue on the constant
+                // mode. A zero first proposal cannot certify later RHSs.
+                for i in 0..6 {
+                    for j in 0..6 {
+                        let identity = if i == j { 1. } else { 0. };
+                        s.allocation.set(i, j, identity - (1. - 1e-6) / 6.);
+                    }
+                }
+                if s.tick == 1 {
+                    rhs.fill(4e-6);
+                }
+            }
+            s.base = Ok(proposal(s.tick, rhs));
+        }
+        let checked = replay(seq.clone(), BlockPolicy::Checked).unwrap();
+        let dense = replay(seq, BlockPolicy::ReferenceOnly).unwrap();
+        compare("synthetic-forward-error", &checked, &dense);
+        let loaded = &checked[1];
+        assert_eq!(loaded.command, dense[1].command);
+        assert!(loaded.factor_dims.is_empty());
+        if almost_commuting {
+            assert_eq!(loaded.execution, Execution::Dense(DenseReason::Commutator));
+            assert!((loaded.command.inner().torques_nm[2] - 4.).abs() > 5e-12);
+        } else {
+            assert_eq!(
+                loaded.execution,
+                Execution::Dense(DenseReason::Conditioning)
+            );
+            assert!((loaded.command.inner().torques_nm[2] - 4.).abs() < 1e-8);
+        }
+    }
+}
+
+#[test]
+fn small_motor_discrepancies_must_also_bound_total_work() {
+    let mut seq = vec![six_fixture(0), six_fixture(1)];
+    for s in &mut seq {
+        // Artificially large integration window amplifies even sub-ulp
+        // shaft uncertainty into uncertainty above the work budget.
+        s.period = Time::new(1e6);
+        if s.tick == 0 {
+            s.base = Ok(proposal(0, vec![0.; 6]));
+        }
+    }
+    let out = replay(seq.clone(), BlockPolicy::Checked).unwrap();
+    let dense = replay(seq, BlockPolicy::ReferenceOnly).unwrap();
+    assert_eq!(out[0].execution, Execution::Revalidated);
+    assert_eq!(
+        out[1].execution,
+        Execution::Dense(DenseReason::Conditioning)
+    );
+    assert_eq!(out[1].work, dense[1].work);
+    assert!(out[1].work.value().abs() > 1e3);
 }

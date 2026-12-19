@@ -44,6 +44,28 @@ for lane in synthetic-six quadruped-12dof; do
   ' "${E2E_LAST_STDOUT}")"
   if [ "$lane" = synthetic-six ]; then expected=12; else expected=16; fi
   e2e_assert_eq "ticks_$lane" "$count" "$expected"
+  for field in diff work_diff relative_residual; do
+    worst="$(awk -v lane="$lane" -v field="$field" '
+      index($0, "allocation lane=" lane " ") {
+        seen=0
+        for (i=1;i<=NF;i++) {
+          if (index($i, field "=") != 1) continue
+          v=substr($i,length(field)+2)
+          if (v !~ /^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$/) invalid=1
+          if (v+0>maximum) maximum=v+0
+          seen++
+        }
+        if (seen!=1) invalid=1
+      }
+      END { if (invalid) print "invalid"; else printf "%.17g",maximum+0 }
+    ' "${E2E_LAST_STDOUT}")"
+    case "$field" in
+      diff) unit="N.m" ;;
+      work_diff) unit="J" ;;
+      relative_residual) unit="ratio" ;;
+    esac
+    e2e_metric "${lane}_max_${field}" "$worst" "$unit" '<=' 1e-12 --n "$expected"
+  done
 done
 for cause in Revalidated Reduced Identity RotationOnly; do
   seen="$(awk -v cause="$cause" 'index($0," cause=" cause " "){found=1} END{print found+0}' "${E2E_LAST_STDOUT}")"

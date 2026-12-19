@@ -31,7 +31,7 @@ use std::time::{Duration, Instant as Clock};
 
 /// Strict upper bound on both the original relative residual and the
 /// preparation comparison in N m. Use the dense path on disagreement.
-pub const TOLERANCE: f64 = 1e-12;
+const TOLERANCE: f64 = 1e-12;
 
 /// Application-specific active constraints before the independent motor
 /// envelope. A zero-width interval can lock an actuator at zero.
@@ -266,8 +266,54 @@ impl Admitted {
         {
             return Err(DenseReason::Residual);
         }
-        self.check(solve.solution.x)
-            .map_err(|_| DenseReason::Residual)
+        let checked = self
+            .check(solve.solution.x)
+            .map_err(|_| DenseReason::Residual)?;
+        if !self.forward_certified(&checked.x, b) {
+            return Err(DenseReason::Conditioning);
+        }
+        Ok(checked)
+    }
+
+    // Small backward error alone does not bound the delivered effort.
+    // Varah's bound for a strictly row diagonally dominant matrix A is
+    // ||A^-1||∞ <= 1/min_i (|a_ii| - sum_{j!=i} |a_ij|). Enclose b-Ax
+    // by rounding each fused operation outwards. This has to hold for
+    // *every* new RHS, even if the first check was a zero-torque tick.
+    // The final clipping projections are nonexpansive in ||.||∞.
+    fn forward_certified(&self, x: &[f64], b: &[f64]) -> bool {
+        let matrix = &self.sample.allocation;
+        let mut margin = f64::INFINITY;
+        let mut residual = 0.0_f64;
+        let mut speed = 0.0_f64;
+        for (i, &rhs) in b.iter().enumerate() {
+            let mut gap = matrix.get(i, i).abs();
+            let (mut lo, mut hi) = (rhs, rhs);
+            for (j, &effort) in x.iter().enumerate() {
+                let a = matrix.get(i, j);
+                if a == 0. {
+                    continue;
+                }
+                if i != j {
+                    gap = (gap - a.abs()).next_down();
+                }
+                if effort != 0. {
+                    lo = (-a).mul_add(effort, lo).next_down();
+                    hi = (-a).mul_add(effort, hi).next_up();
+                }
+            }
+            if gap <= 0. || !lo.is_finite() || !hi.is_finite() {
+                return false;
+            }
+            margin = margin.min(gap);
+            residual = residual.max(lo.abs()).max(hi.abs());
+            speed = (speed + self.sample.drives[i].velocity.value().abs()).next_up();
+        }
+        let command_error = (residual / margin).next_up();
+        let work_error = ((command_error * speed).next_up() * self.sample.period.value()).next_up();
+        // Leave half the tolerance for reference arithmetic and check
+        // both motor efforts [N m] and absolute one-step work [J].
+        command_error <= 0.5 * TOLERANCE && work_error <= 0.5 * TOLERANCE
     }
 
     fn permit(&self, side: &[i8]) -> Result<Evidence, Error> {
@@ -479,7 +525,10 @@ impl AllocationController {
             };
             let prepared = basis
                 .as_ref()
-                .map(|basis| basis.prepare(&origin.sample.allocation, TOLERANCE))
+                // A small commutator can hide a large shaft error even
+                // with a tiny input residual. Actuator maps must commute
+                // exactly with every signed permutation of this plan.
+                .map(|basis| basis.prepare(&origin.sample.allocation, 0.0))
                 .transpose()?;
             let mut reason = None;
             let mut dims = Vec::new();

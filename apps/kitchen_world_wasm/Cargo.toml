@@ -16,13 +16,14 @@ crate-type = ["cdylib", "rlib"]
 [features]
 # Explicit native experiment. The shipped browser and default controller
 # keep the original scalar readout and have no KIR build dependency.
-stance-kernel = ["dep:frob-kir", "dep:frob-algebra"]
+stance-kernel = ["dep:frob-kir", "dep:frob-algebra", "dep:frob-core"]
 
 [build-dependencies]
 frob-kir = { path = "../../crates/frob-kir", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 frob-algebra = { path = "../../crates/frob-algebra", optional = true }
+frob-core = { path = "../../crates/frob-core", optional = true }
 frob-kir = { path = "../../crates/frob-kir", optional = true }
 
 [dependencies]

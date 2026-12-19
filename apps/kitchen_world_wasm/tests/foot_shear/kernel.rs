@@ -3,6 +3,7 @@
 //! Run with --features stance-kernel --test foot_shear kernel:: -- --nocapture.
 
 use super::{CONTROL_DT, Controller, G, LOADED, World, robot};
+use frob_core::id::hash_blob;
 use frob_kitchen_world::control::stance_kernel::{Fallback, Request};
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_4;
@@ -53,8 +54,18 @@ fn verify_counterexample(c: &Controller) {
 }
 
 fn paired(name: &str, yaw: f64) -> BTreeMap<usize, &'static str> {
+    let fixture = |ext: &str| {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+        hash_blob(&std::fs::read(format!("{dir}/{name}.{ext}")).unwrap()).to_hex()
+    };
+    let urdf = fixture("urdf");
+    let hulls = fixture("hulls.json");
+    let controller = hash_blob(include_bytes!("../../src/control.rs")).to_hex();
+    let kernel = hash_blob(include_bytes!("../../src/control/stance_kernel.rs")).to_hex();
     let (mut a, mut full) = robot(name, yaw);
     let (mut b, mut candidate) = robot(name, yaw);
+    let t0 = a.time();
+    assert_eq!(t0, b.time());
     for world in [&mut a, &mut b] {
         world.set_slip_readback(true);
         world.set_torque_readback(true);
@@ -79,6 +90,8 @@ fn paired(name: &str, yaw: f64) -> BTreeMap<usize, &'static str> {
     let mut switches = 0;
     let mut prior = None;
     let mut max_tau_delta = 0.0_f64;
+    let mut max_load_delta = 0.0_f64;
+    let mut max_pose_delta = 0.0_f64;
     let mut peak_power = 0.0_f64;
     let mut peak_effort = 0.0_f64;
     let mut violations = 0;
@@ -116,6 +129,9 @@ fn paired(name: &str, yaw: f64) -> BTreeMap<usize, &'static str> {
             elapsed[1] = period(&mut b, &mut candidate, request);
             elapsed[0] = period(&mut a, &mut full, None);
         }
+        let time_s = a.time();
+        assert_eq!(time_s, b.time());
+        assert!((time_s - (t0 + tick as f64 * CONTROL_DT)).abs() < 1e-10);
         for i in 0..2 {
             controller_ns[i] += elapsed[i];
             block[i] += elapsed[i];
@@ -159,7 +175,7 @@ fn paired(name: &str, yaw: f64) -> BTreeMap<usize, &'static str> {
                 if reason == Fallback::ActiveSet {
                     active_fallbacks += 1;
                 }
-                fallback_ticks.push((tick, reason));
+                fallback_ticks.push((tick, time_s, reason));
             }
         }
         let (qa, va) = a.owner_state(name).unwrap();
@@ -197,14 +213,28 @@ fn paired(name: &str, yaw: f64) -> BTreeMap<usize, &'static str> {
         }
         let range_a = a.owner_links(name).unwrap();
         let range_b = b.owner_links(name).unwrap();
+        // Both measurements follow world.step. The controller's input Fz
+        // is one period too old to label a support transition here.
+        let forces_a = a.link_contact_forces().unwrap();
+        let forces_b = b.link_contact_forces().unwrap();
+        let poses_a = a.link_poses().unwrap();
+        let poses_b = b.link_poses().unwrap();
         let mut mask = 0;
         for (i, f) in candidate.feet.iter().enumerate() {
-            let a_floor = a.take_foot_floor(range_a.start + f.link);
-            let b_floor = b.take_foot_floor(range_b.start + f.link);
+            let la = range_a.start + full.feet[i].link;
+            let lb = range_b.start + f.link;
+            max_load_delta = max_load_delta.max(max_error(&forces_a[la], &forces_b[lb]));
+            max_pose_delta = max_pose_delta.max(max_error(
+                &poses_a[7 * la..7 * la + 7],
+                &poses_b[7 * lb..7 * lb + 7],
+            ));
+            assert!(max_load_delta < 1e-8 && max_pose_delta < 1e-10);
+            let a_floor = a.take_foot_floor(la);
+            let b_floor = b.take_foot_floor(lb);
             assert_eq!(a_floor, b_floor);
             slide_m += b_floor.slide_m;
             load_time += b_floor.loaded_s;
-            if b_floor.normal_ns > LOADED * candidate.mass * G * CONTROL_DT {
+            if forces_b[lb][2] > LOADED * candidate.mass * G {
                 mask |= 1 << i;
             }
         }
@@ -234,6 +264,11 @@ fn paired(name: &str, yaw: f64) -> BTreeMap<usize, &'static str> {
     } else {
         "retain-full"
     };
+    println!(
+        "body={name} yaw={yaw} urdf={urdf} hulls={hulls} controller={controller} kernel={kernel} start_s={t0} full_end_s={} candidate_end_s={} dt_s={CONTROL_DT} max_force_delta_n={max_load_delta} max_pose_delta={max_pose_delta}",
+        a.time(),
+        b.time()
+    );
     println!(
         "body={name} yaw={yaw} frame_eighth_turns={frame_turn} program={digests:?} generated={count}/600 fallback_ticks={fallback_ticks:?} changes={switches} torque_samples={torque_count} max_delta_nm={max_tau_delta} peak_effort_fraction={peak_effort} peak_joint_power_w={peak_power} slip_m={slide_m} infeasible_full={full_infeasible} infeasible_candidate={candidate_infeasible} peak_primal={max_primal} realized_over_limit={violations} new_violations={new_violations} full_ns={} candidate_ns={} faster_blocks={faster}/12 decision={decision}",
         controller_ns[0], controller_ns[1]

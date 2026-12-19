@@ -41,6 +41,37 @@ BD-325 remains Frontier (opt-in). [PILOT-MARROW-01](../../docs/delivery/pilots/m
 matched six hand counts and detected both planted errors. GATE-MARROW-04
 still governs the layer. The learning comparison is separate.
 
+### Observation-equivariant layers
+
+With `frontier-blocks`, pass `EquivariantLinear::new` an `ObsGroup` and two
+signed channel actions in its element order. Both must respect all generator
+products. `LayerCache` holds one decomposition per instance. Reuse requires
+the same observation key (including the model), subgroup and ordered actions.
+Use one cache per layer to retain several decompositions.
+
+Frobenius reciprocity reduces each orbit to the signed eigenspace of its
+stabilizer. Applying the same irrep matrices to those directions aligns
+copies across both spaces. In the real case the free matrix acts on copy
+indices. A complex pair has two real coordinates per pair of copies, for
+the identity and a quarter turn. `parameter_count` counts weights alone.
+`num_params` also counts one bias per fixed output direction. The basis
+maps have unit Frobenius norm, so `transpose` is both the gradient pullback
+and the coordinate map for orthogonal projection. `apply_blocks` applies
+the linear part. Add `expand_bias` separately.
+
+For canonical presentations, `Presentation::audit` checks the full column
+Gram matrices and every unit map under the generators. It compares the
+dimension with a separate count of signed matrix-unit orbits whose
+stabilizers preserve sign. This audit confers no authority to tie a policy.
+The 49 presentations cover Cn and Dn for n from 1 through 12, their
+products with C2, and S4. Unsupported and quaternionic cases are refused
+with FROB-REF-214. Exact sums reduce modulo the cyclotomic polynomial of
+order 4n with a 63-bit magnitude budget (FROB-REF-215). Ordered spaces
+have 1 to 1,024 channels each and the dense workspace limit is 64 MiB.
+The construction uses exact phases and integral axes. Normalization,
+expansion, application and the idempotence-checked `reynolds_layer`
+reference path use finite binary64 (D2). These results are `Tested`.
+
 ## Validity domain
 
 - Finite groups $C_2$, $D_2$, and $D_n$ ($n \ge 2$) acting by orthogonal signed permutations, including quotient actions.
@@ -56,4 +87,5 @@ still governs the layer. The learning comparison is separate.
 
 ## Known gaps
 
-- Plane characters use trigonometric evaluation. Exact character arithmetic and the `algebra.irreps` verb remain separate work.
+- The dense solver evaluates plane characters numerically. The opt-in layer
+  checks character products exactly for its supported presentations.

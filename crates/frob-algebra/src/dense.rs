@@ -10,6 +10,8 @@ pub enum AlgebraError {
     UnreliableSolve { backward_error: f64 },
     InvalidGroupOrder(usize),
     InvalidRepresentation(String),
+    UnsupportedConstituent(String),
+    ExactBudget { expression: &'static str, bits: u32 },
 }
 
 impl fmt::Display for AlgebraError {
@@ -33,6 +35,10 @@ impl fmt::Display for AlgebraError {
             }
             Self::InvalidGroupOrder(n) => write!(f, "invalid finite-group order {n}"),
             Self::InvalidRepresentation(msg) => write!(f, "invalid group representation: {msg}"),
+            Self::UnsupportedConstituent(msg) => write!(f, "FROB-REF-214: {msg}"),
+            Self::ExactBudget { expression, bits } => {
+                write!(f, "FROB-REF-215: {expression} exceeds {bits} bits")
+            }
         }
     }
 }

@@ -3,11 +3,15 @@
 
 #![forbid(unsafe_code)]
 
+pub mod blocks;
 pub mod dense;
 pub mod group;
 pub mod isotypic_block;
 pub mod reynolds;
 
+pub use blocks::irreps;
+#[cfg(feature = "frontier-blocks")]
+pub use blocks::{EquivariantLinear, LayerCache, regular};
 pub use dense::{AlgebraError, DenseMatrix, PreparedDense, solve_dense};
 pub use group::{FiniteGroup, GroupAction, RealCharacter, SignedPermOp};
 pub use isotypic_block::{

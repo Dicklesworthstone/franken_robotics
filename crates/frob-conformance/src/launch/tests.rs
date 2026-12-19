@@ -4,21 +4,56 @@ use frob_core::envelope::{class_in_force, utc};
 use frob_core::envelope_escrow::EnvelopeClass;
 use frob_core::refusal::RefusalCode;
 use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 thread_local! {
-    pub(super) static SPAWNS:Cell<usize> = const {Cell::new(0)};
+    pub(super) static SPAWNS: Cell<usize> = const { Cell::new(0) };
 }
 const GATE: &str = "gate:GATE-SPARK-21";
 
 fn meter() -> Meter {
-    let dir = std::env::temp_dir().join(format!(
-        "frob-launch-test-{}-{}",
-        std::process::id(),
-        now_us()
-    ));
-    std::fs::create_dir(&dir).unwrap();
-    Meter::at(dir.join("ledger.db"))
+    meter_at(now_us()).expect("create isolated launcher test directory")
+}
+
+fn meter_at(started_us: u64) -> io::Result<Meter> {
+    // Concurrent tests can begin on the same clock tick. Never share a
+    // ledger, even if a retained test directory predates this process.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let pid = std::process::id();
+    loop {
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("frob-launch-test-{pid}-{started_us}-{seq}"));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(Meter::at(dir.join("ledger.db"))),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+#[test]
+fn equal_clock_ticks_use_distinct_launch_meters() -> io::Result<()> {
+    let tick = now_us();
+    let a = meter_at(tick)?;
+    let b = meter_at(tick)?;
+    assert_ne!(a.path(), b.path());
+    let t = request(&a, demand(60), &Command::new("true")).unwrap();
+    assert!(a.owns(t.permit()).unwrap());
+    assert!(!b.owns(t.permit()).unwrap());
+    a.append(&settle(
+        t,
+        Usage {
+            outcome: Outcome::Cancelled,
+            wall_us: 1,
+            core_us: 0,
+            peak_memory_bytes: 0,
+        },
+    ))
+    .unwrap();
+    assert_eq!(a.total(GATE).unwrap().rows, 1);
+    assert_eq!(b.total(GATE).unwrap().rows, 0);
+    Ok(())
 }
 
 fn demand(wall: u64) -> Demand {
@@ -58,6 +93,7 @@ fn amount(row: &Tree, key: &str) -> u64 {
 #[test]
 fn launch_measures_occupancy() {
     let m = meter();
+    let before = SPAWNS.with(Cell::get);
     let mut cmd = Command::new("sleep");
     cmd.arg("2");
     let token = request(&m, demand(60), &cmd).unwrap();
@@ -71,7 +107,7 @@ fn launch_measures_occupancy() {
     assert_eq!(amount(&row, "device_us"), wall);
     assert_eq!(m.total(GATE).unwrap().device_us, wall);
     assert!(amount(&row, "peak_memory_bytes") > 0);
-    assert_eq!(SPAWNS.with(Cell::get), 1);
+    assert_eq!(SPAWNS.with(Cell::get), before + 1);
     // E0 permits one real device. Check the multi-device accounting rule
     // against the same measured duration without allocating more devices.
     permit.demand.devices = vec![0, 1, 2];
@@ -211,6 +247,7 @@ fn launch_does_not_substitute_commands_or_disclose_arguments() {
 
 #[test]
 fn launch_accepts_only_the_registered_cpu_arms_and_seeds() {
+    let before = SPAWNS.with(Cell::get);
     fn command(arm: &str, seed: &str) -> Command {
         let mut cmd = Command::new("uv");
         cmd.args([
@@ -293,7 +330,7 @@ fn launch_accepts_only_the_registered_cpu_arms_and_seeds() {
     assert!(
         matches!(refused,Err(Error::Refused(r)) if r.code==RefusalCode::FrobRef761 && r.pointer=="request")
     );
-    assert_eq!(SPAWNS.with(Cell::get), 0);
+    assert_eq!(SPAWNS.with(Cell::get), before);
 }
 
 #[test]

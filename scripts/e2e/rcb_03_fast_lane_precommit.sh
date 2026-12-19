@@ -9,6 +9,11 @@
 
 set -euo pipefail
 
+# Avoid macOS Homebrew bash 5.3.x pipe-heredoc deadlock when launched via bare `bash`.
+if [ "$(uname -s)" = "Darwin" ] && [ "${BASH_VERSINFO[0]:-3}" -ge 5 ] && [ -x /bin/bash ] && [ -z "${FROB_REEXEC_BIN_BASH:-}" ]; then
+  exec env FROB_REEXEC_BIN_BASH=1 /bin/bash "$0" "$@"
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
@@ -126,12 +131,12 @@ else
 fi
 
 e2e_cmd --name "fast_check_dry_run" -- \
-  bash "${E2E_REPO_ROOT}/scripts/lib/fast_check.sh" -p frob-cli -p frob-cert -p xtask --mode static --dry-run --json
+  /bin/bash "${E2E_REPO_ROOT}/scripts/lib/fast_check.sh" -p frob-cli -p frob-cert -p xtask --mode static --dry-run --json
 e2e_assert_eq "fast_check_dry_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "fast_check_surface_fast" "/overall_partition" "Surface-Fast"
 
 e2e_cmd --name "verify_shard_plan" -- \
-  bash "${E2E_REPO_ROOT}/scripts/lib/verify_shard.sh" --crates frob-cert,frob-core,frob-fsim,frob-conformance --plan-only --json
+  /bin/bash "${E2E_REPO_ROOT}/scripts/lib/verify_shard.sh" --crates frob-cert,frob-core,frob-fsim,frob-conformance --plan-only --json
 e2e_assert_eq "verify_shard_plan_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "verify_shard_schema" "/schema" "frob.srpt-schedule/1"
 

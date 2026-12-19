@@ -260,8 +260,12 @@ fi
 # 6. fast_check.sh --dry-run --json & verify_shard.sh --plan-only --json
 FAST_OUT="${TMP_ROOT}/fast_dry.json"
 SHARD_OUT="${TMP_ROOT}/shard_plan.json"
-if bash "${REPO_ROOT}/scripts/lib/fast_check.sh" -p frob-cert -p frob-core --mode static --dry-run --json > "${FAST_OUT}" \
-  && bash "${REPO_ROOT}/scripts/lib/verify_shard.sh" --crates frob-cert,frob-core,frob-fsim --plan-only --json > "${SHARD_OUT}"; then
+BASH_BIN="bash"
+if [ "$(uname -s)" = "Darwin" ] && [ -x /bin/bash ]; then
+  BASH_BIN="/bin/bash"
+fi
+if "${BASH_BIN}" "${REPO_ROOT}/scripts/lib/fast_check.sh" -p frob-cert -p frob-core --mode static --dry-run --json > "${FAST_OUT}" \
+  && "${BASH_BIN}" "${REPO_ROOT}/scripts/lib/verify_shard.sh" --crates frob-cert,frob-core,frob-fsim --plan-only --json > "${SHARD_OUT}"; then
   if python3 - "${FAST_OUT}" "${SHARD_OUT}" <<'PY'
 import json, sys
 f = json.load(open(sys.argv[1]))

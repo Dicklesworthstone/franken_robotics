@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-T01 milestone=M0 labels=e2e,m0,negative-control,reality-check,suite,test,worker,wp-84 gates=GATE-WS-01,INT-FSIM-18 seed=0 timeout_s=300 needs=cpu plants=cech-h1-unsat-nerve,missing-mod-e0583
+# e2e: bead=RCB-T01 milestone=M0 labels=e2e,m0,negative-control,reality-check,suite,test,worker,wp-84 gates=GATE-WS-01,INT-FSIM-18 seed=0 timeout_s=600 needs=cpu plants=cech-h1-unsat-nerve,missing-mod-e0583
 #
 # Companion Test, Negative-Control & E2E Verification Suite for [RCB-01] & [RCB-11] ([RCB-T01],
 # frob-wp-84-rc-bridge-se9as.10):
@@ -257,3 +257,49 @@ e2e_expect_caught "nc4_external_pin_missing" --gate "GATE-WS-01" -- \
   python3 "${NC_T01}" nc4_external_pin_missing "${REPO_ROOT}" "${E2E_WORK_DIR}"
 _m4="0"; grep -qsF "missing-external-pin-caught" "${E2E_LAST_STDERR}" && _m4="1"
 e2e_assert_eq "nc4_named" "${_m4}" "1" --gate "GATE-WS-01"
+
+# ---------------------------------------------------------------------------
+# Stage 4: AC7 worker_session compile_fail doctest + 1,000-schedule DST sweep
+# ---------------------------------------------------------------------------
+e2e_step "stage4_worker_typestate_and_dst" "Verify AC7 worker_session compile_fail doctests (zero trybuild), 1,000-schedule dst_worker.rs, and 2,000-step/SIGKILL worker_parity.rs"
+AC7_PY="${E2E_WORK_DIR}/check_ac7_worker.py"
+cat > "${AC7_PY}" <<'PY'
+import json, sys
+from pathlib import Path
+
+repo = Path(sys.argv[1])
+ws = (repo / "crates/frob-fsim/src/worker_session.rs").read_text(encoding="utf-8")
+dw = (repo / "crates/frob-fsim/tests/dst_worker.rs").read_text(encoding="utf-8")
+wp = (repo / "crates/frob-fsim/tests/worker_parity.rs").read_text(encoding="utf-8")
+cargo_toml = (repo / "crates/frob-fsim/Cargo.toml").read_text(encoding="utf-8")
+
+compile_fail_count = ws.count("compile_fail")
+assert compile_fail_count >= 2, f"expected >=2 compile_fail doctests in worker_session.rs, got {compile_fail_count}"
+assert "trybuild" not in cargo_toml, "forbidden trybuild dependency in frob-fsim/Cargo.toml"
+assert "0..1_000u64" in dw, "missing 1,000-schedule DST loop in dst_worker.rs"
+assert "SubprocessPipeTransport" in wp and "750" in wp and "2_000" in wp, "missing 2,000-step/SIGKILL subprocess parity in worker_parity.rs"
+print(json.dumps({
+    "ok": True,
+    "compile_fail_doctests": compile_fail_count,
+    "zero_trybuild": True,
+    "dst_schedules": 1000,
+    "subprocess_parity_steps": 2000,
+}))
+PY
+e2e_cmd --name "verify_ac7_worker_controls" -- python3 "${AC7_PY}" "${REPO_ROOT}"
+e2e_assert_eq "ac7_worker_exit" "${E2E_LAST_EXIT}" "0" --gate "INT-FSIM-18"
+e2e_assert_json "ac7_worker_ok" "/ok" "true" --gate "INT-FSIM-18"
+e2e_assert_json "ac7_zero_trybuild" "/zero_trybuild" "true" --gate "INT-FSIM-18"
+
+if [ "${E2E_RUN_CARGO_WORKER_TESTS:-0}" = "1" ]; then
+  TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcbt01-${E2E_RUN_ID}}"
+  mkdir -p "${TARGET_DIR}"
+  e2e_cmd --name "cargo_doctest_worker_session_t01" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${REPO_ROOT}/Cargo.toml" -p frob-fsim --no-default-features --doc worker_session
+  e2e_assert_eq "ac7_doctest_exit" "${E2E_LAST_EXIT}" "0" --gate "INT-FSIM-18"
+  e2e_cmd --name "cargo_test_worker_parity_and_dst_t01" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${REPO_ROOT}/Cargo.toml" -p frob-fsim --no-default-features --test worker_parity --test dst_worker
+  e2e_assert_eq "ac7_cargo_tests_exit" "${E2E_LAST_EXIT}" "0" --gate "INT-FSIM-18"
+fi

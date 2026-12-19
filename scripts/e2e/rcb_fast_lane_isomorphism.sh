@@ -131,14 +131,21 @@ assert p1["schema"] == "frob.closure-partition/1"
 assert p1["cycle_free"] is True and p2["cycle_free"] is True
 
 key_fast = ("frob-cert", "frob-cli", "frob-weights", "xtask")
+key_air = ("frob-fsim", "frob-conformance", "frob-chronicle", "frob-lie")
+# In a multi-agent checkout, another agent may save a file in the ~1s window
+# between p1 and p2; allow a single re-sample pair if a live edit lands mid-read.
+if any(p1["crates"][c]["merkle_closure_digest"] != p2["crates"][c]["merkle_closure_digest"] for c in key_fast + key_air):
+    p1 = run_part()
+    p2 = run_part()
+
 for c in key_fast:
     assert p1["crates"][c]["partition"] == "Surface-Fast", f"{c} not Surface-Fast"
     assert p1["crates"][c]["airlock_boundary_hits"] == [], f"{c} leaked airlock boundary"
     assert p1["crates"][c]["merkle_closure_digest"] == p2["crates"][c]["merkle_closure_digest"], f"{c} digest drift"
 
-for c in ("frob-fsim", "frob-conformance", "frob-chronicle", "frob-lie"):
+for c in key_air:
     assert p1["crates"][c]["partition"] == "Airlock-Full", f"{c} not Airlock-Full"
-    assert p1["crates"][c]["merkle_closure_digest"] == p2["crates"][c]["merkle_closure_digest"]
+    assert p1["crates"][c]["merkle_closure_digest"] == p2["crates"][c]["merkle_closure_digest"], f"{c} digest drift"
 
 # .rch/config.toml retention check: bulk dirs excluded, zero workspace .rs / Cargo.toml / registries / fixtures excluded
 cfg = tomllib.loads((repo / ".rch/config.toml").read_text(encoding="utf-8"))

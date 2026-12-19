@@ -4,6 +4,8 @@
 mod c01;
 #[path = "support/c01_composition.rs"]
 mod composition;
+#[path = "support/live_c01.rs"]
+mod live_c01;
 use c01::*;
 use std::io::Write as _;
 
@@ -27,9 +29,8 @@ fn plant() -> Defect {
     }
 }
 
-// One binding for BD-046 to replace when its production classifier lands.
 fn subject() -> impl Classifier {
-    Reference(plant())
+    live_c01::Production(plant())
 }
 
 fn samples() -> impl FnMut() -> i128 {

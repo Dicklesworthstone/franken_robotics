@@ -177,6 +177,10 @@ impl LieGroup for Se3 {
         Self::compose(self, rhs).map_err(LieError::from)
     }
 
+    fn compose_factor(self, rhs: Self) -> Result<Self, LieError> {
+        crate::frames::compose_pose(self, rhs)
+    }
+
     #[inline]
     fn inverse(self) -> Result<Self, LieError> {
         Self::inverse(self).map_err(LieError::from)
@@ -507,7 +511,7 @@ fn block_matrix(
 /// The expansion is s^2 v + s (u x v) + u (u . v). Multiplying each factor
 /// into v before combining prevents underflow in s^2, or overflow in u . v,
 /// from destroying a representable translation.
-fn cayley_translation(rotation: So3, linear: Vec3) -> Vec3 {
+pub(crate) fn cayley_translation(rotation: So3, linear: Vec3) -> Vec3 {
     let q = rotation.as_quat();
     let u = [q.x, q.y, q.z];
     let v = [linear.x, linear.y, linear.z];

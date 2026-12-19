@@ -21,12 +21,57 @@ fn declarations(path: &str) -> &'static [&'static str] {
             "struct So2Tangent(pub f64);",
             "struct So2 { cos: f64, sin: f64, turns: i64, }",
         ],
+        // Planar frames have no winding counter. Every spatial column
+        // remains an fs-ga value, including inside a block operator.
+        "se2.rs" => &[
+            "struct Se2 { z: [f64; 2], p: [f64; 2], }",
+            "struct Se2Tangent { pub angular: f64, pub linear: [f64; 2], }",
+            "struct Se2Wrench { pub torque: f64, pub force: [f64; 2], }",
+        ],
+        "extended.rs" => &[
+            "struct ExtendedPose<const N: usize> { rotation: So3, columns: [Vec3; N], }",
+            "struct ExtendedTangent<const N: usize> { pub angular: Vec3, pub linear: [Vec3; N], }",
+            "struct ExtendedDual<const N: usize> { pub torque: Vec3, pub forces: [Vec3; N], }",
+            "struct ExtendedOperator<const N: usize> { pub angular: Mat3, pub linear: Mat3,
+                pub coupling: [Mat3; N], }",
+        ],
+        "product.rs" => &["struct Product<A, B>(pub A, pub B);"],
+        "product/dynamic.rs" => &["struct DynProduct<T = Factor>(Vec<T>);"],
+        // Rational design coordinates are distinct from host kinematics.
+        // Compiled axes use fs-ga Twist, including for a non-closed joint.
+        "subgroups.rs" => &[
+            "struct ScrewBasis { screws: Vec<Screw>, }",
+            "struct JointSubgroup { pub class: HerveClass, pub screws: ScrewBasis,
+                pub normal_form: NormalForm, pub angular_rows: Vec<u8>,
+                pub witness: ClosureWitness, pub reduced: ScrewBasis,
+                pub digest: Blake3, pub frame_digest: Blake3, }",
+        ],
+        "subgroups/maps.rs" => &["struct JointMap { factors: Vec<(Twist, Parameter)>, }"],
+        // Predicate metadata, measured residuals and integer widths never
+        // carry spatial poses, vectors or alternative frame storage.
+        "predicates.rs" => &[
+            "struct InputRange { pub lo: i16, pub hi: i16, }",
+            "struct PredicateSpec<'a> { pub id: &'a str, pub polynomial: Polynomial<'a>,
+                pub inputs: &'a [InputRange], pub comparator: Comparator,
+                pub class: PredicateClass, pub outcome: &'a str, }",
+            "struct Predicate<'a> { spec: PredicateSpec<'a>, budget_bits: usize, operations: usize, }",
+            "struct Decision { pub sign: Sign, pub accepted: bool, pub route: Route,
+                pub rounded: f32, pub bound: f32, }",
+            "struct Dyadic { pub coefficient: Int, pub exponent: i32, pub peak_bits: usize, }",
+        ],
+        "predicates/budget.rs" => &["struct Width { scale: i32, upper: i32, terms: Int, }"],
+        "predicates/guarded.rs" => &["struct Estimate { value: f32, absolute: f32, safe: bool, }"],
         // Opt-in test metadata may reference host operations, but may
         // neither introduce nor hide additional geometry storage.
         "testkit/mod.rs" => &[
             "struct Ops { pub compose: fn(Se3, Se3) -> Result<Se3, LieError>,
                  pub coad: fn(Twist, Wrench) -> Wrench, pub bracket: fn(Twist, Twist) -> Twist,
-                 pub se2_column: fn([f64; 2]) -> [f64; 2], mutation: Option<MutationId>, }",
+                 pub se2_column: fn([f64; 2]) -> [f64; 2],
+                 pub curvature_bracket: fn(i8) -> i8,
+                 pub coadjoint: fn(Se3, Wrench) -> Wrench,
+                 pub move_load: fn(Se3, Wrench) -> Result<Wrench, LieError>,
+                 pub axis: fn(Isometry, Vec3) -> Vec3, pub twist: fn(Vec3, Vec3) -> Twist,
+                 mutation: Option<MutationId>, }",
             "struct LawSpec { pub id: LawId, pub group: Group, pub cases: u32, pub tol_ulp: u32,
                  pub scalar: Scalar, pub expected_refusals: &'static [(Boundary, RefusalKind)],
                  pub seed: u64, pub threads: u8, pub ops: Ops, }",
@@ -157,8 +202,33 @@ fn rejects_private_storage_and_disguised_replacements() {
 }
 
 #[test]
+fn reject_substitution_addition_or_loss_in_every_product_and_pose() {
+    for (path, field) in [
+        ("se2.rs", "[f64; 2]"),
+        ("extended.rs", "So3"),
+        ("product.rs", "pub B"),
+        ("product/dynamic.rs", "Vec<T>"),
+        ("subgroups.rs", "Vec<Screw>"),
+        ("subgroups/maps.rs", "Twist"),
+    ] {
+        let valid = declarations(path).join("\n");
+        check(path, &valid).unwrap();
+        for invalid in [
+            valid.replacen(field, "[f64; 4]", 1),
+            format!("{valid}\nstruct Extra(Vec3);"),
+            declarations(path)[1..].join("\n"),
+        ] {
+            assert!(check(path, &invalid).is_err(), "{path} accepted {invalid}");
+        }
+    }
+}
+
+#[test]
 fn test_metadata_cannot_substitute_or_hide_host_storage() {
     for (path, field) in [
+        ("predicates.rs", "Int"),
+        ("predicates/budget.rs", "Int"),
+        ("predicates/guarded.rs", "f32"),
         ("testkit/mod.rs", "Twist"),
         ("testkit/generate.rs", "LawId"),
         ("testkit/metrics.rs", "usize"),

@@ -281,6 +281,13 @@ fn runner_reports_first_failure() {
         assert!(line.contains(&expected));
     }
     let serial = run_law(LawSpec { threads: 1, ..s }, |c| associativity(c, true)).unwrap();
+    assert!(line.contains(r#""thread_limit":8,"#));
+    assert!(
+        serial
+            .line("a46e31", "nightly")
+            .unwrap()
+            .contains(r#""thread_limit":1,"#)
+    );
     assert_eq!(report.worst, serial.worst);
     assert_eq!(report.first_failure, serial.first_failure);
 }
@@ -311,11 +318,17 @@ fn mutation_hook_swaps_one_op() {
     let y = c.twist(1).unwrap();
     let f = c.dual(2);
     let (a, b) = (c.se3(0).unwrap(), c.se3(1).unwrap());
+    let mirror = frob_lie::Isometry::from_signed_axes([[1, 0, 0], [0, -1, 0], [0, 0, 1]]).unwrap();
     for (index, id) in [
         MutationId::ReverseComposition,
         MutationId::ReversedCoadjoint,
         MutationId::SwappedBracket,
         MutationId::Se2AdSign,
+        MutationId::CurvatureSign,
+        MutationId::InverseCoadjoint,
+        MutationId::PullbackAtUseSite,
+        MutationId::PolarAxis,
+        MutationId::LinearFirst,
     ]
     .into_iter()
     .enumerate()
@@ -326,6 +339,11 @@ fn mutation_hook_swaps_one_op() {
                 (ops.coad)(x, f) != (original.coad)(x, f),
                 (ops.bracket)(x, y) != (original.bracket)(x, y),
                 (ops.se2_column)([2., 3.]) != (original.se2_column)([2., 3.]),
+                (ops.curvature_bracket)(1) != (original.curvature_bracket)(1),
+                (ops.coadjoint)(a, f) != (original.coadjoint)(a, f),
+                (ops.move_load)(a, f).unwrap() != (original.move_load)(a, f).unwrap(),
+                (ops.axis)(mirror, x.angular) != (original.axis)(mirror, x.angular),
+                (ops.twist)(x.angular, x.linear) != (original.twist)(x.angular, x.linear),
             ];
             assert_eq!(changed, std::array::from_fn(|i| i == index));
             assert_eq!(ops.mutation(), Some(id));

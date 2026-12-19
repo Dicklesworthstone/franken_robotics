@@ -23,12 +23,16 @@ pub enum RefusalKind {
     CayleyBound,
     InvalidStep,
     CayleySubdivisionLimit,
+    ProductShape,
     Deferred,
 }
 
 impl From<LieError> for RefusalKind {
     fn from(error: LieError) -> Self {
         match error {
+            LieError::Component { cause, .. } => {
+                cause.original().map_or(Self::ProductShape, Self::from)
+            }
             LieError::Host(e) => match e {
                 GaError::IdealPoint => Self::IdealPoint,
                 GaError::ZeroWeight { .. } => Self::ZeroWeight,
@@ -236,15 +240,28 @@ fn sides(r: Residual) -> String {
 /// zero before construction. Arbitrary further streams can be replayed
 /// by index and component. Only the two recorded examples allocate.
 fn inputs(case: Case) -> String {
-    let mut rows = Vec::with_capacity(3);
-    for i in 0..3 {
+    use super::Group;
+    // Each additional column or joint uses another triple of streams.
+    // Retain all measured BD-045 coordinates in failure receipts.
+    let n = match case.group {
+        Group::Product => 6,
+        Group::DynProduct => 39,
+        Group::Extended(n @ 1..=6) => 3 * n,
+        _ => 3,
+    };
+    let mut rows = Vec::with_capacity(usize::from(n));
+    for i in 0..n {
         let q = case.raw_quat(i);
         let t = case.translation(i);
         let mut bits = vec![q.w, q.x, q.y, q.z, t.x, t.y, t.z];
-        if matches!(case.group, super::Group::So2 | super::Group::Se2)
+        let joint = i >= 3 && matches!(case.group, Group::Product | Group::DynProduct);
+        if (joint || matches!(case.group, Group::So2 | Group::Se2))
             && let Ok(z) = case.so2(i)
         {
             bits.extend([z.cos(), z.sin()]);
+            if joint {
+                bits.push(case.stream(i, 8).next_f64());
+            }
         }
         if let Ok(v) = case.twist(i) {
             bits.extend(v.to_array());
@@ -317,7 +334,7 @@ impl LawReport {
             .mutation()
             .map_or_else(|| String::from("null"), |m| format!(r#""{m:?}""#));
         Ok(format!(
-            r#"{{"law":"{:?}","known_answer":{},"group":"{:?}","scalar":"{}","cases":{},"boundary":{},"refused_expected":{},"worst_ulp":{worst},"worst_case":{worst_case},"tol_ulp":{},"passed":{},"partial":{},"first_failure":{failure},"mutation":{mutation},"seed":{},"commit":"{commit}","toolchain":"{toolchain}","wall_ns":{}}}"#,
+            r#"{{"law":"{:?}","known_answer":{},"group":"{:?}","scalar":"{}","cases":{},"boundary":{},"refused_expected":{},"worst_ulp":{worst},"worst_case":{worst_case},"tol_ulp":{},"passed":{},"partial":{},"first_failure":{failure},"mutation":{mutation},"seed":{},"thread_limit":{},"commit":"{commit}","toolchain":"{toolchain}","wall_ns":{}}}"#,
             spec.id,
             spec.id.known_answer(),
             spec.group,
@@ -333,6 +350,7 @@ impl LawReport {
             self.passed(),
             self.partial(),
             spec.seed,
+            spec.threads,
             self.wall.as_nanos()
         ))
     }

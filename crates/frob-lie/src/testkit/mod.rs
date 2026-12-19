@@ -4,7 +4,10 @@
 //! belongs to the specification, so a negative control cannot leak into
 //! another test on the same worker. This module is opt-in.
 
-use crate::{LieAlgebra, LieError, LieGroup, Se3, Twist, Wrench};
+use crate::{
+    Frame, Isometry, LieAlgebra, LieError, LieGroup, Se3, Se3Ops, Transform, Twist, Vec3, Wrench,
+    WrenchIn,
+};
 
 mod generate;
 mod metrics;
@@ -119,6 +122,32 @@ pub enum MutationId {
     ReversedCoadjoint,
     SwappedBracket,
     Se2AdSign,
+    CurvatureSign,
+    InverseCoadjoint,
+    PullbackAtUseSite,
+    PolarAxis,
+    LinearFirst,
+}
+
+enum World {}
+enum Body {}
+impl Frame for World {}
+impl Frame for Body {}
+
+fn move_load(g: Se3, w: Wrench) -> Result<Wrench, LieError> {
+    Ok(Transform::<World, Body>::new(g)
+        .wrench_pushforward()
+        .apply(WrenchIn::new(w))
+        .raw())
+}
+
+// M3 deliberately gives the *use site* a load in the wrong frame.
+// M2 instead changes the group coadjoint, leaving this typed path intact.
+fn pull_load(g: Se3, w: Wrench) -> Result<Wrench, LieError> {
+    Ok(Transform::<World, Body>::new(g)
+        .wrench_pullback()
+        .apply(WrenchIn::new(w))?
+        .raw())
 }
 
 /// Every function pointer is immutable during a run. Mutations replace
@@ -129,6 +158,11 @@ pub struct Ops {
     pub coad: fn(Twist, Wrench) -> Wrench,
     pub bracket: fn(Twist, Twist) -> Twist,
     pub se2_column: fn([f64; 2]) -> [f64; 2],
+    pub curvature_bracket: fn(i8) -> i8,
+    pub coadjoint: fn(Se3, Wrench) -> Wrench,
+    pub move_load: fn(Se3, Wrench) -> Result<Wrench, LieError>,
+    pub axis: fn(Isometry, Vec3) -> Vec3,
+    pub twist: fn(Vec3, Vec3) -> Twist,
     mutation: Option<MutationId>,
 }
 impl Default for Ops {
@@ -137,7 +171,12 @@ impl Default for Ops {
             compose: <Se3 as LieGroup>::compose,
             coad: <Twist as LieAlgebra>::coad,
             bracket: <Twist as LieAlgebra>::bracket,
-            se2_column: |[x, y]| [y, -x],
+            se2_column: crate::se2::ad_column,
+            curvature_bracket: std::convert::identity,
+            coadjoint: Se3::coadjoint_wrench,
+            move_load,
+            axis: Isometry::axial,
+            twist: crate::twist,
             mutation: None,
         }
     }
@@ -163,6 +202,13 @@ pub fn with_mutation<R>(id: MutationId, apply: impl FnOnce(Ops) -> R) -> R {
         }
         MutationId::SwappedBracket => ops.bracket = |a, b| <Twist as LieAlgebra>::bracket(b, a),
         MutationId::Se2AdSign => ops.se2_column = |[x, y]| [-y, x],
+        MutationId::CurvatureSign => ops.curvature_bracket = |sign| -sign,
+        MutationId::InverseCoadjoint => {
+            ops.coadjoint = |g, w| g.adjoint().transpose().apply_wrench(w)
+        }
+        MutationId::PullbackAtUseSite => ops.move_load = pull_load,
+        MutationId::PolarAxis => ops.axis = Isometry::polar,
+        MutationId::LinearFirst => ops.twist = |omega, v| Twist::new(v, omega),
     }
     apply(ops)
 }

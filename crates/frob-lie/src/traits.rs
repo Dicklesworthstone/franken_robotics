@@ -8,6 +8,45 @@ use fs_ga::GaError;
 use crate::charts::ChartCut;
 use crate::steps::{CayleyBound, CayleySubdivisionLimit};
 
+/// The original refusal at a product leaf. Keeping it flat preserves
+/// the complete chart or subdivision payload without heap allocation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FactorFailure {
+    Host(GaError),
+    ChartCut(ChartCut),
+    CayleyBound(CayleyBound),
+    InvalidStep {
+        step_seconds: f64,
+    },
+    CayleySubdivisionLimit(CayleySubdivisionLimit),
+    DeferredOperation {
+        op: &'static str,
+        bead: &'static str,
+    },
+    /// A missing factor is represented by None on its side of the pair.
+    Shape {
+        expected: Option<crate::FactorKind>,
+        actual: Option<crate::FactorKind>,
+    },
+}
+
+impl FactorFailure {
+    /// Recover the original failure for scalar dispatch. A shape mismatch
+    /// is a product-level error and has no single-factor counterpart.
+    #[must_use]
+    pub const fn original(self) -> Option<LieError> {
+        Some(match self {
+            Self::Host(e) => LieError::Host(e),
+            Self::ChartCut(e) => LieError::ChartCut(e),
+            Self::CayleyBound(e) => LieError::CayleyBound(e),
+            Self::InvalidStep { step_seconds } => LieError::InvalidStep { step_seconds },
+            Self::CayleySubdivisionLimit(e) => LieError::CayleySubdivisionLimit(e),
+            Self::DeferredOperation { op, bead } => LieError::DeferredOperation { op, bead },
+            Self::Shape { .. } => return None,
+        })
+    }
+}
+
 /// Error returned by fallible Lie-group operations in `frob-lie`.
 ///
 /// Wraps `fs_ga::GaError` directly so non-finite inputs, degenerate norms, and
@@ -15,6 +54,8 @@ use crate::steps::{CayleyBound, CayleySubdivisionLimit};
 /// panicking or silent renormalization.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LieError {
+    /// Flattened, zero-based factor index and unmodified cause.
+    Component { index: usize, cause: FactorFailure },
     /// Underlying `fs-ga` host representation refusal.
     Host(GaError),
     /// A local inverse was requested too close to its rotation chart cut.
@@ -36,12 +77,46 @@ pub enum LieError {
 }
 
 impl LieError {
+    pub(crate) fn in_factor(self, offset: usize) -> Self {
+        let cause = match self {
+            Self::Component { index, cause } => {
+                return Self::Component {
+                    index: offset + index,
+                    cause,
+                };
+            }
+            Self::Host(e) => FactorFailure::Host(e),
+            Self::ChartCut(e) => FactorFailure::ChartCut(e),
+            Self::CayleyBound(e) => FactorFailure::CayleyBound(e),
+            Self::InvalidStep { step_seconds } => FactorFailure::InvalidStep { step_seconds },
+            Self::CayleySubdivisionLimit(e) => FactorFailure::CayleySubdivisionLimit(e),
+            Self::DeferredOperation { op, bead } => FactorFailure::DeferredOperation { op, bead },
+        };
+        Self::Component {
+            index: offset,
+            cause,
+        }
+    }
+
+    #[must_use]
+    pub const fn component_index(self) -> Option<usize> {
+        match self {
+            Self::Component { index, .. } => Some(index),
+            _ => None,
+        }
+    }
+
     /// Return the underlying `fs_ga::GaError` when this refusal came from `fs-ga`.
     #[must_use]
     pub const fn ga_error(self) -> Option<GaError> {
         match self {
-            Self::Host(err) => Some(err),
-            Self::ChartCut(_)
+            Self::Host(err)
+            | Self::Component {
+                cause: FactorFailure::Host(err),
+                ..
+            } => Some(err),
+            Self::Component { .. }
+            | Self::ChartCut(_)
             | Self::CayleyBound(_)
             | Self::InvalidStep { .. }
             | Self::CayleySubdivisionLimit(_)
@@ -53,9 +128,18 @@ impl LieError {
     #[must_use]
     pub const fn refusal_code(self) -> Option<&'static str> {
         match self {
-            Self::ChartCut(_) => Some("FROB-REF-213"),
-            Self::CayleyBound(_) => Some("FROB-REF-212"),
-            Self::Host(_)
+            Self::ChartCut(_)
+            | Self::Component {
+                cause: FactorFailure::ChartCut(_),
+                ..
+            } => Some("FROB-REF-213"),
+            Self::CayleyBound(_)
+            | Self::Component {
+                cause: FactorFailure::CayleyBound(_),
+                ..
+            } => Some("FROB-REF-212"),
+            Self::Component { .. }
+            | Self::Host(_)
             | Self::InvalidStep { .. }
             | Self::CayleySubdivisionLimit(_)
             | Self::DeferredOperation { .. } => None,
@@ -73,6 +157,13 @@ impl From<GaError> for LieError {
 impl fmt::Display for LieError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Component { index, cause } => {
+                write!(f, "product factor {index}: ")?;
+                match cause.original() {
+                    Some(e) => fmt::Display::fmt(&e, f),
+                    None => write!(f, "{cause:?}"),
+                }
+            }
             Self::Host(err) => write!(f, "fs-ga refusal: {err}"),
             Self::ChartCut(cut) => write!(
                 f,
@@ -103,8 +194,13 @@ impl fmt::Display for LieError {
 impl std::error::Error for LieError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Host(err) => Some(err),
-            Self::ChartCut(_)
+            Self::Host(err)
+            | Self::Component {
+                cause: FactorFailure::Host(err),
+                ..
+            } => Some(err),
+            Self::Component { .. }
+            | Self::ChartCut(_)
             | Self::CayleyBound(_)
             | Self::InvalidStep { .. }
             | Self::CayleySubdivisionLimit(_)
@@ -126,6 +222,9 @@ pub trait LieGroup: Copy + Sized {
     /// Real dimension of the group manifold (`3` for `SO(3)`, `6` for `SE(3)`).
     const DIM: usize;
 
+    /// Number of leaves in a nested Cartesian product.
+    const FACTOR_COUNT: usize = 1;
+
     /// Group identity element `e`.
     #[must_use]
     fn identity() -> Self;
@@ -133,6 +232,13 @@ pub trait LieGroup: Copy + Sized {
     /// Group composition `self * rhs` (reads left-to-right cancelling inner frames:
     /// `a_from_b.compose(b_from_c) = a_from_c`).
     fn compose(self, rhs: Self) -> Result<Self, LieError>;
+
+    /// Compose as a factor of a larger configuration. Motor-based
+    /// implementations may use the equivalent semidirect coordinates
+    /// here to retain precision when large translations cancel.
+    fn compose_factor(self, rhs: Self) -> Result<Self, LieError> {
+        self.compose(rhs)
+    }
 
     /// Group inverse `self^{-1}`.
     fn inverse(self) -> Result<Self, LieError>;

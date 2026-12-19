@@ -17,13 +17,19 @@ compile_error!(
 );
 
 pub mod charts;
+pub mod connection;
+pub mod extended;
 pub mod frames;
 pub mod isometry;
+pub mod predicates;
+pub mod product;
 pub mod reference;
+pub mod se2;
 pub mod se3;
 pub mod so2;
 pub mod so3;
 pub mod steps;
+pub mod subgroups;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 pub mod traits;
@@ -40,12 +46,19 @@ pub const MOTOR_EVEN_BLADES: [usize; 8] = [0, 3, 5, 6, 9, 10, 12, 15];
 pub const UNIT_TOLERANCE: f64 = 4.0e-12;
 
 pub use charts::{ChartCut, RotationChart};
+pub use extended::{ExtendedDual, ExtendedOperator, ExtendedPose, ExtendedTangent};
 pub use frames::{
     AdjointMap, ForceIn, Frame, FrameError, FrameMismatch, FrameTag, JointForces, PointIn,
     PointJacobian, ScrewJacobian, Tagged, TaggedTransform, Transform, TwistIn, TwistMap,
     VelocityIn, WrenchIn, WrenchPullback, WrenchPushforward, pair,
 };
+pub use frob_core::exact;
 pub use isometry::{AxisConvention, Isometry, IsometryError, JointSign, MirroredJoint, Parity};
+pub use product::{
+    ApplyTangent, DynProduct, Factor, FactorDual, FactorKind, FactorOperator, FactorTangent,
+    FromFactors, Product,
+};
+pub use se2::{Se2, Se2Tangent, Se2Wrench};
 pub use se3::{Se3Ops, twist, wrench};
 pub use so2::{So2, So2Tangent};
 pub use so3::So3Ops;
@@ -53,4 +66,8 @@ pub use steps::{
     CAYLEY_BOUND_SQUARED, CAYLEY_BOUND_SQUARED_BITS, CayleyBound, CayleySubdivisionLimit, cay_step,
     cayley_admitted,
 };
-pub use traits::{LieAlgebra, LieError, LieGroup};
+pub use subgroups::{
+    ClassifyError, ClosureWitness, Coordinate, HerveClass, JointMap, JointSubgroup, JointVerdict,
+    MapError, NormalForm, ScrewBasis, classify,
+};
+pub use traits::{FactorFailure, LieAlgebra, LieError, LieGroup};

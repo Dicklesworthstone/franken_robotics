@@ -5,7 +5,7 @@ use std::array::from_fn;
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Q(i128, i128);
+pub struct Q(pub(crate) i128, pub(crate) i128);
 
 pub const O: Q = Q(0, 1);
 pub const I: Q = Q(1, 1);

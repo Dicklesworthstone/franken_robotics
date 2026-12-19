@@ -255,5 +255,13 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0669 | KA-013 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::compute_per_decision |
 | NC-0670 | KA-015 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::pruning_cap |
 | NC-0671 | KA-016 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::paired_gain |
+| NC-0755 | CX-122 | GATE-MARROW-02, GATE-MARROW-04 | mutation | M4 | obligation | — | N13-14:cx-122 |
+| NC-1267 | KA-066 | GATE-MARROW-03 | mutation | M1 | obligation | — | SPEC-C-09:ka-066 |
+| NC-1268 | KA-067 | GATE-MARROW-02 | mutation | M1 | obligation | — | SPEC-C-09:ka-067 |
+| NC-1269 | KA-068 | GATE-MARROW-04 | mutation | M1 | obligation | — | SPEC-C-09:ka-068 |
+| NC-1270 | KA-069 | GATE-REFLEX-07 | mutation | M1 | obligation | — | SPEC-C-09:ka-069 |
+| NC-1271 | KA-070 | GATE-MARROW-03 | mutation | M1 | obligation | — | SPEC-C-09:ka-070 |
+| NC-1272 | KA-071 | GATE-MARROW-03 | mutation | M1 | obligation | — | SPEC-C-09:ka-071 |
+| NC-1409 | KA-249 | GATE-MARROW-02, GATE-MARROW-04 | mutation | M1 | obligation | — | N13-18:M8 |
 
-Summary: 250 controls (obligation: 69, runnable: 181; history records: 0).
+Summary: 258 controls (obligation: 77, runnable: 181; history records: 0).

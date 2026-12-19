@@ -364,12 +364,24 @@ fn hand_values() {
     assert!((half_turn_y - printed_half_turn_y).abs() < 1e-6);
     for (d, expected) in [(0.01_f64, 0.178_512_f64), (0.10_f64, 0.553_669_f64)] {
         let b = 0.20_f64;
-        let alpha = 2.0 * (d / (4.0 * b)).sqrt().asin();
-        let cost = 2.0 * b * alpha + (2.0 * b * alpha.sin() - d).abs();
-        let min_cost = 4.0 * b * (d / (4.0 * b)).sqrt().asin();
-        let _ = cost;
+        // GB-05 four-move manoeuvre wheel travel: C(alpha) = 2*alpha*b + d*cot(alpha/2).
+        // Stationary point: sin(alpha*/2) = sqrt(d / (4*b)), giving exact optimum
+        // C(alpha*) = 4*b*asin(sqrt(d/(4*b))) + sqrt(d*(4*b - d)).
+        let half_alpha = (d / (4.0 * b)).sqrt().asin();
+        let alpha = 2.0 * half_alpha;
+        let cost = |a: f64| 2.0 * b * a + d / (a / 2.0).tan();
+        let min_cost = cost(alpha);
+        let closed_form = 4.0 * b * half_alpha + (d * (4.0 * b - d)).sqrt();
         assert!(
-            (min_cost - expected).abs() < 0.02,
+            (min_cost - closed_form).abs() < 1e-12,
+            "min_cost={min_cost} closed_form={closed_form}"
+        );
+        assert!(
+            cost(alpha - 1e-3) > min_cost && cost(alpha + 1e-3) > min_cost,
+            "alpha={alpha} must strictly minimize GB-05 sideways cost"
+        );
+        assert!(
+            (min_cost - expected).abs() < 1e-6,
             "min_cost={min_cost} exp={expected}"
         );
     }

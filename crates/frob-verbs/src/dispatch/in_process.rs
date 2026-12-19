@@ -266,7 +266,13 @@ impl InProcess {
         let mut sink = VecProgressSink(Vec::new());
 
         #[cfg(feature = "meter")]
-        let run = if local_run && !self.synthetic_fixture && !resolved.common.estimate_only {
+        let event_read =
+            resolved.verb == "control.symmetry" && resolved.args.get("events").is_some();
+        #[cfg(feature = "meter")]
+        let run = if (local_run || event_read)
+            && !self.synthetic_fixture
+            && !resolved.common.estimate_only
+        {
             use crate::envelope_meter::{Error, local};
             match local::start(
                 resolved,

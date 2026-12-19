@@ -1,0 +1,6 @@
+{
+  "schema": "frob.scene/1",
+  "name": "tilt-10deg",
+  "synthetic": true,
+  "cross_slope_deg": 10
+}

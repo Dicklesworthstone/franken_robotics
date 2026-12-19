@@ -1036,7 +1036,9 @@ dependencies = [
 name = "frob-verbs"
 version = "0.0.1"
 dependencies = [
+ "frob-arena",
  "frob-chronicle",
+ "frob-control",
  "frob-core",
  "frob-fsim",
  "frob-weights",

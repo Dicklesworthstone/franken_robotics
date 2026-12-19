@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.eval.rank-agreement.in/1",
+  "type": "object",
+  "properties": {
+    "designs": {"type": "string", "minLength": 1},
+    "pair": {"type": "string", "minLength": 1},
+    "class": {"type": "string", "minLength": 1},
+    "task": {"type": "string", "minLength": 1},
+    "controller": {"type": "string", "minLength": 1},
+    "stratum": {"type": "string", "minLength": 1},
+    "episodes_per_design": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1},
+    "k": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1},
+    "m": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1},
+    "band": {"type": "string", "minLength": 1},
+    "fixture": {"type": "string", "minLength": 1}
+  },
+  "oneOf": [
+    {"required": ["designs", "pair"], "not": {"required": ["fixture"]}},
+    {"required": ["fixture"], "not": {"anyOf": [{"required": ["designs"]}, {"required": ["pair"]}]}}
+  ],
+  "additionalProperties": false,
+  "examples": [
+    {"designs": "@set:40", "pair": "tier:gpu-cuda,referee"},
+    {"fixture": "forty-design-winner-third", "k": 2, "m": 1, "band": "true-top-10"}
+  ]
+}

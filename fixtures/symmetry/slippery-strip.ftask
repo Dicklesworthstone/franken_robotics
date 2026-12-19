@@ -1,0 +1,10 @@
+{
+  "schema": "frob.task/1",
+  "name": "slippery-strip",
+  "synthetic": true,
+  "design": "quad-sym",
+  "scene": "slippery-strip",
+  "horizon_ms": 1000,
+  "command_mm_s": 950,
+  "success": {"minimum_forward_um": 500000}
+}

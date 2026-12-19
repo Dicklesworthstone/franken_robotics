@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.eval.rank-agreement.out/1",
+  "type": "object",
+  "required": ["synthetic", "strata"],
+  "properties": {
+    "synthetic": {"type": "boolean"},
+    "strata": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["stratum", "mode", "mode_reason", "tau", "interval", "permitted_use"],
+        "properties": {
+          "stratum": {"type": "string", "minLength": 1},
+          "mode": {"enum": ["selective", "discard-only", "uninformative"]},
+          "mode_reason": {"enum": ["measured", "winner-lost", "calibration-invalid", "unmeasured"]},
+          "tau": {"type": "number", "minimum": -1, "maximum": 1},
+          "interval": {"type": "array", "items": {"type": "number", "minimum": -1, "maximum": 1}, "minItems": 2, "maxItems": 2},
+          "permitted_use": {"type": "string", "minLength": 1},
+          "tau_band": {"type": "number", "minimum": -1, "maximum": 1},
+          "band_interval": {"type": "array", "items": {"type": "number", "minimum": -1, "maximum": 1}, "minItems": 2, "maxItems": 2},
+          "top_k_recall": {"type": "number", "minimum": 0, "maximum": 1},
+          "containment_rank": {"type": "integer", "minimum": 1},
+          "regret": {"type": "number", "minimum": 0},
+          "admissible": {"type": "boolean"}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {"synthetic": true, "strata": [{"stratum": "fixture", "mode": "discard-only", "mode_reason": "measured", "tau": 0.6, "interval": [0.55, 0.65], "permitted_use": "discard"}]}
+  ]
+}

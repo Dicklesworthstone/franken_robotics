@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.control.symmetry.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["design"]},
+  "required": ["design"],
+  "properties": {
+    "design": {"type": "string", "enum": ["quad-sym", "quad-odd-soles", "quad-front-lidar", "quad-payload-left"]},
+    "task": {"type": "string", "enum": ["stand", "stand-tilt-10deg", "slippery-strip", "drop-landing", "graze-landing"]},
+    "controller": {"type": "string", "minLength": 1, "description": "A compatible embedded c: identity or fixture:<name>."},
+    "gravity": {"type": "string", "description": "Nonzero body-frame x y z on a fixed millionth grid."},
+    "slope": {"type": "string", "description": "Cross slope in degrees on a fixed millionth grid."},
+    "scene": {"type": "string", "enum": ["level", "tilt-10deg", "strip-left", "slippery-strip"]},
+    "mode": {"type": "string", "description": "Space-separated loaded feet from FL FR RL RR, or flight."},
+    "twist_linear": {"type": "string", "description": "Body linear velocity x y z in m/s."},
+    "twist_angular": {"type": "string", "description": "Body angular velocity x y z in rad/s."},
+    "events": {"type": "string", "enum": ["landing"]},
+    "budget": {
+      "type": "object",
+      "required": ["steps"],
+      "properties": {"steps": {"type": "integer", "minimum": 0, "description": "Physical step cap. A regular landing requires 256 steps."}},
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {"not": {"required": ["gravity", "slope"]}},
+    {
+      "if": {"required": ["events"]},
+      "then": {
+        "required": ["task"],
+        "properties": {
+          "design": {"enum": ["quad-sym", "quad-odd-soles"]},
+          "task": {"enum": ["drop-landing", "graze-landing"]}
+        },
+        "not": {"anyOf": [
+          {"required": ["controller"]}, {"required": ["gravity"]}, {"required": ["slope"]},
+          {"required": ["scene"]}, {"required": ["mode"]}, {"required": ["twist_linear"]},
+          {"required": ["twist_angular"]}
+        ]}
+      },
+      "else": {
+        "properties": {"task": {"enum": ["stand", "stand-tilt-10deg", "slippery-strip"]}},
+        "not": {"required": ["budget"]}
+      }
+    }
+  ],
+  "examples": [
+    {"design": "quad-sym", "task": "stand"},
+    {"design": "quad-odd-soles", "task": "drop-landing", "events": "landing"}
+  ]
+}

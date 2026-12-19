@@ -15,6 +15,8 @@ const PAIR: &[u8] = include_bytes!("../../../../../fixtures/symmetry/mirrored-le
 pub(super) const QUAD: &[u8] = include_bytes!("../../../../../fixtures/symmetry/quad-sym.fbot");
 pub(super) const RAIL: &[u8] = include_bytes!("../../../../../fixtures/symmetry/two-latch.fbot");
 pub(super) const TASK: &[u8] = include_bytes!("../../../../../fixtures/symmetry/two-latch.ftask");
+pub(super) const STRIP_TASK: &[u8] =
+    include_bytes!("../../../../../fixtures/symmetry/slippery-strip.ftask");
 pub(in crate::symmetry) const SCENE: &[u8] =
     include_bytes!("../../../../../fixtures/symmetry/slippery-strip.fscene");
 

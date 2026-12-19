@@ -2,6 +2,8 @@
 
 use crate::cone::LorentzImpulse;
 
+pub mod derivative;
+
 /// Resolved contact impulse together with post-impact local velocity and non-negative dissipation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContactEvent {

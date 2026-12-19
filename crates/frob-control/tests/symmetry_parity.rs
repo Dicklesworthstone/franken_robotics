@@ -72,10 +72,10 @@ fn destination_screw_reversed_gear_and_tensor_order_enter_the_action() {
 
 #[test]
 fn flip_all_or_none_fails() {
-    let correct = step_residual(StepControl::Computed).unwrap();
+    let correct = step_residual(StepControl::Computed).unwrap().value();
     assert!(correct <= 1e-12, "computed residual {correct:e}");
     for control in [StepControl::FlipAll, StepControl::FlipNone] {
-        let residual = step_residual(control).unwrap();
+        let residual = step_residual(control).unwrap().value();
         assert!(residual > 1e-6, "{control:?} residual {residual:e}");
     }
 }

@@ -1,0 +1,8 @@
+{
+  "schema": "frob.design/1",
+  "name": "quad-payload-left",
+  "synthetic": true,
+  "inherits": "quad-sym",
+  "payload_g": 500,
+  "at_um": [0, 60000, 0]
+}

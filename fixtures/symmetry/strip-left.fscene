@@ -1,0 +1,8 @@
+{
+  "schema": "frob.scene/1",
+  "name": "strip-left",
+  "synthetic": true,
+  "material_um": [0, 160000, 0],
+  "friction_ppm": 80000,
+  "background_friction_ppm": 720000
+}

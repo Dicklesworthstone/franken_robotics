@@ -7,6 +7,7 @@ use super::{Action, Error};
 use crate::symmetry::fixtures::leg_design;
 use frob_algebra::group::context::{Anchor, BodyLayout};
 use frob_algebra::{DenseMatrix, SignedPermOp, solve_dense};
+use frob_core::qty::Ratio;
 
 const N: usize = 15;
 const DT: f64 = 0.001;
@@ -77,8 +78,9 @@ fn advance(
     Ok((std::array::from_fn(|i| q[i] + DT * rates[i]), rates))
 }
 
-/// Max discrepancy across torso/leg angles and rates in one coupled step.
-pub fn step_residual(control: StepControl) -> Result<f64, Error> {
+/// Max discrepancy across torso/leg angles and rates in one coupled step,
+/// normalized by one radian and one radian per second, respectively.
+pub fn step_residual(control: StepControl) -> Result<Ratio, Error> {
     let group = leg_design("quad-sym")?;
     let body = group.mechanical().layout();
     let mirror = Action::new(&group, 1)?;
@@ -133,5 +135,5 @@ pub fn step_residual(control: StepControl) -> Result<f64, Error> {
             residual = residual.max(delta);
         }
     }
-    Ok(residual)
+    Ok(Ratio::new(residual))
 }

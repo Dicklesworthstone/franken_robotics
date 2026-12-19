@@ -1,0 +1,9 @@
+{
+  "schema": "frob.design/1",
+  "name": "quad-front-lidar",
+  "synthetic": true,
+  "inherits": "quad-sym",
+  "field_of_view_deg": 110,
+  "at_um": [300000, 0, 100000],
+  "facing": [1, 0, 0]
+}

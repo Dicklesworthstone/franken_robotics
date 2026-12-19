@@ -1,0 +1,7 @@
+{
+  "schema": "frob.task/1",
+  "name": "stand",
+  "synthetic": true,
+  "scene": "level",
+  "mode": "FL FR RL RR"
+}

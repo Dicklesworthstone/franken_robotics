@@ -402,7 +402,7 @@ pub(super) mod stack_guard {
         Ok(env)
     }
 
-    pub(in crate::handlers) fn encode_meta_receipt(
+    pub(super) fn encode_meta_receipt(
         req_digest: Blake3,
         stack: StackIdentity,
         model_id: &str,

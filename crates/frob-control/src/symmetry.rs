@@ -8,6 +8,7 @@ use std::fmt;
 pub mod allocation;
 mod context_id;
 pub mod equivariance;
+pub mod event;
 pub mod fixtures;
 pub mod parity;
 pub mod patch;

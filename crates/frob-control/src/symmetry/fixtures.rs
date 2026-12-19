@@ -4,12 +4,15 @@
 
 pub(super) mod design;
 mod latch;
+mod scene;
+pub use scene::Scene;
 
 use super::Error;
 use super::equivariance::{EquivarianceMode, StreamAddress};
 use super::use_group::ControllerId;
 pub use design::{latch_mirror, leg_design};
 use frob_core::canon::{CanonError, Canonical, Value, to_canonical};
+use frob_core::id::{Blake3, ModelId};
 use frob_core::proof::CanonicalEncoder;
 use frob_core::refusal::{Refusal, RefusalCode, Repair, RetryPolicy};
 use frob_core::registry::toml::{Table, parse};
@@ -158,26 +161,54 @@ fn invalid(name: &str) -> Error {
 pub struct Fixture {
     recipe: Recipe,
     id: ControllerId,
+    model_id: ModelId,
+    task_digest: Blake3,
 }
 
 impl Fixture {
     fn build(recipe: Recipe) -> Result<Self, Error> {
         let mut out = CanonicalEncoder::new();
         out.str("frob.controller.fixture/1");
-        let files = if matches!(recipe.law, Law::Stance { .. }) {
+        let (model, task, scene) = if matches!(recipe.law, Law::Stance { .. }) {
             leg_design("quad-sym")?;
-            [design::QUAD, design::SCENE]
+            let task = design::document(design::STRIP_TASK, "frob.task/1", "slippery-strip")?;
+            let root = task.root();
+            if root.get("design").and_then(|x| x.as_str()) != Some("quad-sym")
+                || root.get("scene").and_then(|x| x.as_str()) != Some("slippery-strip")
+                || root.get("horizon_ms").and_then(|x| x.as_int53().ok()) != Some(1000)
+                || root.get("command_mm_s").and_then(|x| x.as_int53().ok()) != Some(950)
+                || root
+                    .get("success")
+                    .and_then(|x| x.get("minimum_forward_um"))
+                    .and_then(|x| x.as_int53().ok())
+                    != Some(500_000)
+            {
+                return Err(Error::Invalid("unsupported strip task"));
+            }
+            (design::QUAD, design::STRIP_TASK, Some(design::SCENE))
         } else {
             latch_mirror()?;
-            [design::RAIL, design::TASK]
+            (design::RAIL, design::TASK, None)
         };
-        for bytes in files {
+        let canonicalize = |bytes: &'static [u8]| {
             let doc = frob_core::json::admit(bytes, &Default::default())
                 .map_err(|_| Error::Invalid("invalid fixture document"))?;
-            let canonical = doc
-                .into_canonical()
-                .map_err(|_| Error::Invalid("invalid fixture identity"))?;
+            doc.into_canonical()
+                .map_err(|_| Error::Invalid("invalid fixture identity"))
+        };
+        let model = canonicalize(model)?;
+        let model_hash = frob_core::m1_contracts::ModelId::from_canonical_bytes(model.as_bytes());
+        let model_id = ModelId::from_digest(
+            Blake3::from_hex(model_hash.as_str())
+                .map_err(|_| Error::Invalid("invalid canonical model identity"))?,
+        );
+        out.tag(model.as_bytes());
+        let mut task_id = CanonicalEncoder::new();
+        task_id.str("frob.fixture.task/1");
+        for bytes in std::iter::once(task).chain(scene) {
+            let canonical = canonicalize(bytes)?;
             out.tag(canonical.as_bytes());
+            task_id.tag(canonical.as_bytes());
         }
         let bytes =
             to_canonical(&recipe).map_err(|_| Error::Invalid("invalid controller identity"))?;
@@ -185,6 +216,8 @@ impl Fixture {
         Ok(Self {
             recipe,
             id: ControllerId(out.finish_digest()),
+            model_id,
+            task_digest: task_id.finish_digest(),
         })
     }
 
@@ -223,6 +256,22 @@ impl Fixture {
     #[must_use]
     pub const fn id(&self) -> ControllerId {
         self.id
+    }
+    #[must_use]
+    pub const fn model_id(&self) -> ModelId {
+        self.model_id
+    }
+    #[must_use]
+    pub const fn task_digest(&self) -> Blake3 {
+        self.task_digest
+    }
+    #[must_use]
+    pub const fn task(&self) -> &'static str {
+        if self.terrain().is_some() {
+            "slippery-strip"
+        } else {
+            "two-latch"
+        }
     }
     #[must_use]
     pub fn identity(&self) -> String {

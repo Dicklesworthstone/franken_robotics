@@ -9,6 +9,11 @@ use super::parity::Action;
 use frob_algebra::group::context::Anchor;
 use frob_contact::{ContactProblem, solve_lorentz_socp};
 use frob_core::addr::{WorldAddr, block, uniform_f32};
+use frob_core::id::Blake3;
+use frob_core::proof::CanonicalEncoder;
+use frob_core::qty::{
+    Acceleration, AngularAcceleration, FrictionCoefficient, Impulse, Length, Ratio,
+};
 use frob_core::streams::{SCENE_FIELD, key};
 
 const DT: f64 = 0.01;
@@ -24,21 +29,27 @@ type Feet = [Pair; 4];
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Observation {
     /// Desired linear and angular acceleration in body coordinates.
-    pub linear: [f64; 2],
-    pub angular: f64,
-    pub friction: [f64; 4],
+    pub linear: [Acceleration; 2],
+    pub angular: AngularAcceleration,
+    pub friction: [FrictionCoefficient; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PatchEpisode {
     pub world: WorldAddr,
-    pub friction: [f64; 2],
-    pub score: f64,
-    pub forward_m: f64,
+    pub friction: [FrictionCoefficient; 2],
+    /// Negative mean squared speed error in units of (1 m/s)².
+    pub score: Ratio,
+    pub forward: Length,
     pub asymmetric: bool,
-    pub mirror_error: f64,
-    pub contact_residual: f64,
+    /// Largest mirror discrepancy divided by that coordinate's SI unit.
+    pub mirror_error: Ratio,
+    pub contact_residual: Impulse,
     pub contacts: usize,
+    /// World address, friction, contact commands and integrated trajectory.
+    pub trajectory: Blake3,
+    /// Integrated torso position, orientation and velocities at the horizon.
+    pub final_state: Blake3,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -102,14 +113,20 @@ impl Stance {
     /// About the weighted center c, a tangential couple J(r-c) contributes
     /// zero net force. Its moment arm sum is Σw‖r-c‖². Choose its magnitude
     /// to cancel the uneven allocation's moment and track the requested yaw.
-    pub fn command(&self, o: Observation) -> Result<Feet, Error> {
-        if o.linear.iter().any(|x| !x.is_finite())
-            || !o.angular.is_finite()
-            || o.friction.iter().any(|&x| !x.is_finite() || x <= 0.)
+    pub fn command(&self, o: Observation) -> Result<[[Acceleration; 2]; 4], Error> {
+        self.allocate(o)
+            .map(|commands| commands.map(|foot| foot.map(Acceleration::new)))
+    }
+
+    fn allocate(&self, o: Observation) -> Result<Feet, Error> {
+        let friction = o.friction.map(FrictionCoefficient::value);
+        if o.linear.iter().any(|x| !x.value().is_finite())
+            || !o.angular.value().is_finite()
+            || friction.iter().any(|&x| !x.is_finite() || x <= 0.)
         {
             return Err(Error::Invalid("invalid observed stance"));
         }
-        let observed = if self.terrain { o.friction } else { [1.; 4] };
+        let observed = if self.terrain { friction } else { [1.; 4] };
         let sum = observed.iter().sum::<f64>();
         let weights = observed.map(|mu| 4. * mu / sum);
         let mut center = [0.; 2];
@@ -126,8 +143,9 @@ impl Stance {
         if !moment.is_finite() || moment <= 0. {
             return Err(Error::Invalid("degenerate support"));
         }
-        let [a, b] = o.linear;
-        let scale = 4. * (INERTIA / MASS * o.angular - center[0] * b + center[1] * a) / moment;
+        let [a, b] = o.linear.map(Acceleration::value);
+        let scale =
+            4. * (INERTIA / MASS * o.angular.value() - center[0] * b + center[1] * a) / moment;
         let output: Feet = std::array::from_fn(|i| {
             [
                 weights[i] * (a - scale * arms[i][1]),
@@ -154,36 +172,45 @@ impl Stance {
         }
         let mut normal = Body::default();
         let mut mirrored = Body::default();
-        let mut result = PatchEpisode {
-            world,
-            friction,
-            score: 0.,
-            forward_m: 0.,
-            asymmetric: false,
-            mirror_error: 0.,
-            contact_residual: 0.,
-            contacts: 0,
-        };
+        let mut trace = CanonicalEncoder::new();
+        trace.str("frob.patch.trajectory/1");
+        trace.u64(world.run_seed);
+        for n in [world.namespace, world.world, world.episode, world.fork] {
+            trace.u32(n);
+        }
+        for mu in friction {
+            trace.u64(mu.to_bits());
+        }
+        let (mut score, mut mirror_error, mut worst) = (0f64, 0f64, 0f64);
+        let mut asymmetric = false;
+        let mut contacts = 0;
         for _ in 0..STEPS {
             let left = normal.observe(self.feet, friction, 1.);
             let right = mirrored.observe(self.feet, friction, -1.);
-            let u = self.command(left)?;
-            let v = self.command(right)?;
+            let u = self.allocate(left)?;
+            let v = self.allocate(right)?;
             for (i, j) in self.mirror.into_iter().enumerate() {
-                result.asymmetric |=
+                trace.u64(left.friction[i].value().to_bits());
+                trace.u64(u[i][0].to_bits());
+                trace.u64(u[i][1].to_bits());
+                asymmetric |=
                     (u[i][0] - u[j][0]).abs() > 1e-10 || (u[i][1] + u[j][1]).abs() > 1e-10;
                 for delta in [
                     u[i][0] - v[j][0],
                     u[i][1] + v[j][1],
-                    left.friction[i] - right.friction[j],
+                    (left.friction[i] - right.friction[j]).value(),
                 ] {
-                    result.mirror_error = result.mirror_error.max(delta.abs());
+                    mirror_error = mirror_error.max(delta.abs());
                 }
             }
-            let a = normal.advance(self.feet, u, left.friction)?;
-            let b = mirrored.advance(self.feet, v, right.friction)?;
-            result.contacts += 4;
-            result.contact_residual = result.contact_residual.max(a).max(b);
+            let a = normal.advance(self.feet, u, left.friction.map(FrictionCoefficient::value))?;
+            let b =
+                mirrored.advance(self.feet, v, right.friction.map(FrictionCoefficient::value))?;
+            contacts += 4;
+            worst = worst.max(a).max(b);
+            for x in normal.coordinates() {
+                trace.u64(x.to_bits());
+            }
             for delta in [
                 normal.x - mirrored.x,
                 normal.y + mirrored.y,
@@ -192,18 +219,33 @@ impl Stance {
                 normal.vy + mirrored.vy,
                 normal.omega + mirrored.omega,
             ] {
-                result.mirror_error = result.mirror_error.max(delta.abs());
+                mirror_error = mirror_error.max(delta.abs());
             }
             // One second of squared velocity error relative to the same
             // world-frame command. Yaw uses the hip radius as lever arm.
-            result.score -= DT
+            score -= DT
                 * ((normal.vx - SPEED).powi(2) + normal.vy.powi(2) + (0.35 * normal.omega).powi(2));
         }
-        result.forward_m = normal.x;
-        if !result.score.is_finite() {
+        if !score.is_finite() {
             return Err(Error::Invalid("invalid trajectory return"));
         }
-        Ok(result)
+        let mut state = CanonicalEncoder::new();
+        state.str("frob.patch.state/1");
+        for x in normal.coordinates() {
+            state.u64(x.to_bits());
+        }
+        Ok(PatchEpisode {
+            world,
+            friction: friction.map(FrictionCoefficient::new),
+            score: Ratio::new(score),
+            forward: Length::new(normal.x),
+            asymmetric,
+            mirror_error: Ratio::new(mirror_error),
+            contact_residual: Impulse::new(worst),
+            contacts,
+            trajectory: trace.finish_digest(),
+            final_state: state.finish_digest(),
+        })
     }
 }
 
@@ -218,6 +260,10 @@ struct Body {
 }
 
 impl Body {
+    fn coordinates(&self) -> [f64; 6] {
+        [self.x, self.y, self.yaw, self.vx, self.vy, self.omega]
+    }
+
     fn observe(&self, feet: Feet, surface: Pair, side: f64) -> Observation {
         let (s, c) = self.yaw.sin_cos();
         // A straight body-forward command and zero requested yaw torque
@@ -225,16 +271,18 @@ impl Body {
         // the allocator's inputs. Never feed the patch side to the control.
         let ax = (5. * (SPEED - c * self.vx - s * self.vy)).clamp(-2., 2.);
         Observation {
-            linear: [ax, 0.],
-            angular: 0.,
-            friction: feet.map(|[x, y]| {
-                let world_y = self.y + s * x + c * y;
-                if side * world_y > 0. {
-                    surface[0]
-                } else {
-                    surface[1]
-                }
-            }),
+            linear: [ax, 0.].map(Acceleration::new),
+            angular: AngularAcceleration::new(0.),
+            friction: feet
+                .map(|[x, y]| {
+                    let world_y = self.y + s * x + c * y;
+                    if side * world_y > 0. {
+                        surface[0]
+                    } else {
+                        surface[1]
+                    }
+                })
+                .map(FrictionCoefficient::new),
         }
     }
 
@@ -274,10 +322,7 @@ impl Body {
         self.x += self.vx * DT;
         self.y += self.vy * DT;
         self.yaw += self.omega * DT;
-        if [self.x, self.y, self.yaw, self.vx, self.vy, self.omega]
-            .iter()
-            .any(|x| !x.is_finite())
-        {
+        if self.coordinates().iter().any(|x| !x.is_finite()) {
             return Err(Error::Invalid("nonfinite patch state"));
         }
         Ok(worst)

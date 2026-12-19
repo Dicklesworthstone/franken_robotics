@@ -1,0 +1,10 @@
+{
+  "schema": "frob.task/1",
+  "name": "graze-landing",
+  "synthetic": true,
+  "scene": "level",
+  "event": "landing",
+  "drop_um": 0,
+  "normal_nm_s": -1,
+  "tangential_mm_s": 1000
+}

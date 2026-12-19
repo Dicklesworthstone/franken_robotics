@@ -301,6 +301,24 @@ purpose = "Show a controller and its equivariance contract."
 use_when = "Reading the controller identity, symmetry mode and shared draw groups without a rollout."
 
 [[verb]]
+name = "control.symmetry"
+cluster = "control"
+kind = "read"
+tier = "S"
+capabilities = ["control:read"]
+input_schema = "frob.control.symmetry.in/1"
+output_schema = "frob.control.symmetry.out/1"
+refusals = ["FROB-REF-443", "FROB-REF-461"]
+idempotent = true
+cost_model = "estimated: static inspection or up to 256 CPU contact steps with --events landing"
+first_milestone = "M4"
+task_clusters = ["gaits", "control", "symmetry"]
+examples = ["frob control symmetry quad-sym --task stand --json", "frob control symmetry quad-odd-soles --task drop-landing --events landing --json"]
+owner = "frob-control"
+purpose = "Inspect mechanical and observed symmetry, task stabilizers and event transport."
+use_when = "Checking which symmetries survive the current context or a four-foot landing."
+
+[[verb]]
 name = "eval.run"
 cluster = "eval"
 kind = "run"
@@ -317,6 +335,28 @@ examples = ["frob eval run two-latch --task two-latch --controller fixture:latch
 owner = "frob-arena"
 purpose = "Run a single task on addressed worlds and record verdicts."
 use_when = "Comparing fixture controllers on common worlds, with one verdict for each address."
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+# RL-03 replacement for eval.rankcheck and fidelity.rank. VERBS-eval
+# reserves the name now. Capabilities continue to report no executor (724)
+# until BD-265 / BD-328 register their handlers and 537, 545, 546 and 548.
+[[verb]]
+name = "eval.rank-agreement"
+cluster = "eval"
+kind = "run"
+tier = "F"
+capabilities = ["eval:run"]
+input_schema = "frob.eval.rank-agreement.in/1"
+output_schema = "frob.eval.rank-agreement.out/1"
+refusals = []
+idempotent = false
+cost_model = "estimated: paired design count times episodes per design and duration in each tier"
+first_milestone = "M4"
+task_clusters = ["fidelity", "inherit", "ladder"]
+examples = ["frob eval rank-agreement --designs @set:40 --pair tier:gpu-cuda,referee --key ra-1 --json"]
+owner = "frob-opt"
+purpose = "Measure rank agreement between two rungs in a stratum and write the ledger record."
+use_when = "Checking which strata allow a lower rung or tier to choose finalists or discard designs."
 wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
 
 # VERBS-weights (WP-82, ADR-WS-09, N37-REF FROB-REF-832).

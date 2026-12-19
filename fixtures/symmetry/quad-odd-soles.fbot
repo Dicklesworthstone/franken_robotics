@@ -1,0 +1,9 @@
+{
+  "schema": "frob.design/1",
+  "name": "quad-odd-soles",
+  "synthetic": true,
+  "inherits": "quad-sym",
+  "site_order": ["fl", "fr", "rl", "rr"],
+  "sole_stiffness_n_m": [22000, 15000, 22000, 15000],
+  "sole_damping_ns_m": [40, 26, 40, 26]
+}

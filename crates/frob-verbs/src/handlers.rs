@@ -13,6 +13,8 @@ use crate::{
 #[cfg(feature = "referee")]
 #[path = "verbs/control.rs"]
 mod control;
+#[cfg(feature = "referee")]
+pub(crate) use control::symmetry::check_budget as check_event_budget;
 #[path = "verbs/sim_run.rs"]
 mod sim_run;
 #[path = "verbs/weights.rs"]

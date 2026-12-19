@@ -1,0 +1,10 @@
+{
+  "schema": "frob.task/1",
+  "name": "drop-landing",
+  "synthetic": true,
+  "scene": "level",
+  "event": "landing",
+  "drop_um": 50000,
+  "normal_nm_s": 0,
+  "tangential_mm_s": 0
+}

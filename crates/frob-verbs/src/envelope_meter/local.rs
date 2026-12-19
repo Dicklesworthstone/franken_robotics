@@ -1,5 +1,5 @@
-//! Narrow bridge to in-process Dispatch. Only real run verbs reach this
-//! point. Schema errors, help, estimates and reads do not reserve a job.
+//! Narrow bridge to in-process Dispatch. Runs and requested landing
+//! simulations are metered. Static reads and schema errors remain free.
 use super::*;
 use crate::dispatch::{DispatchCx, DispatchError, ResolvedRequest, SessionBudget};
 use crate::envelope::{Cost, Envelope, JsonBody, Warning};
@@ -71,27 +71,30 @@ fn referee_demand(r: &ResolvedRequest) -> Demand {
         .and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?))
         .or_else(|| duration.parse::<f64>().ok())
         .unwrap_or(2.0);
-    let wall_s_upper =
-        if r.verb == "eval.run" || (r.verb == "sim.run" && r.args.get("task").is_some()) {
-            // Single-task referee. Bound the setup plus all worlds, including
-            // the mirrored contact replay and per-world ledger records. Unknown
-            // tasks take the larger allowance and are rejected by the handler.
-            let worlds = r
-                .args
-                .get("worlds")
-                .and_then(Tree::as_int53)
-                .and_then(|x| u64::try_from(x).ok())
-                .unwrap_or(1)
-                .max(1);
-            let allowance = if r.args.get("task").and_then(Tree::as_str) == Some("two-latch") {
-                worlds.div_ceil(20)
-            } else {
-                worlds
-            };
-            60_u64.saturating_add(allowance)
+    let wall_s_upper = if r.verb == "control.symmetry" {
+        // The four-contact Jacobian checks use at most 256 implicit
+        // steps. Allow a full second per step after ledger setup.
+        60 + 256
+    } else if r.verb == "eval.run" || (r.verb == "sim.run" && r.args.get("task").is_some()) {
+        // Single-task referee. Bound the setup plus all worlds, including
+        // the mirrored contact replay and per-world ledger records. Unknown
+        // tasks take the larger allowance and are rejected by the handler.
+        let worlds = r
+            .args
+            .get("worlds")
+            .and_then(Tree::as_int53)
+            .and_then(|x| u64::try_from(x).ok())
+            .unwrap_or(1)
+            .max(1);
+        let allowance = if r.args.get("task").and_then(Tree::as_str) == Some("two-latch") {
+            worlds.div_ceil(20)
         } else {
-            60_u64.saturating_add((seconds * 60.0).ceil() as u64)
+            worlds
         };
+        60_u64.saturating_add(allowance)
+    } else {
+        60_u64.saturating_add((seconds * 60.0).ceil() as u64)
+    };
     Demand {
         scope: "adhoc".into(),
         machine: machine(),
@@ -108,6 +111,10 @@ pub(crate) fn start(
     root: Option<&Path>,
     session: Option<&Mutex<SessionBudget>>,
 ) -> Result<LocalRun, Error> {
+    #[cfg(feature = "referee")]
+    if r.verb == "control.symmetry" {
+        crate::handlers::check_event_budget(r).map_err(Error::Refused)?;
+    }
     let meter = Meter::for_process();
     let admission = admit_run(
         &meter,

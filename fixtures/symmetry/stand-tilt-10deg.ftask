@@ -1,0 +1,7 @@
+{
+  "schema": "frob.task/1",
+  "name": "stand-tilt-10deg",
+  "synthetic": true,
+  "scene": "tilt-10deg",
+  "mode": "FL FR RL RR"
+}

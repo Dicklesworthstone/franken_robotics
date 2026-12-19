@@ -11,6 +11,7 @@ use frob_control::symmetry::{
 };
 use frob_core::addr::WorldAddr;
 use frob_core::canon::to_canonical;
+use frob_core::qty::{Acceleration, AngularAcceleration, FrictionCoefficient};
 use frob_core::refusal::RefusalCode;
 use frob_core::streams::ACTION_SAMPLING;
 
@@ -177,32 +178,32 @@ fn terrain_conditioned_equivariance() {
     let law = Stance::new(&f).unwrap();
     let design = leg_design("quad-sym").unwrap();
     let input = Observation {
-        linear: [1.3, -0.2],
-        angular: 0.7,
-        friction: [0.07, 0.78, 0.09, 0.65],
+        linear: [1.3, -0.2].map(Acceleration::new),
+        angular: AngularAcceleration::new(0.7),
+        friction: [0.07, 0.78, 0.09, 0.65].map(FrictionCoefficient::new),
     };
     let u = law.command(input).unwrap();
-    assert!((u[0][0] - u[1][0]).abs() > 0.1);
+    assert!((u[0][0] - u[1][0]).value().abs() > 0.1);
     for &g in design.elements().elements() {
         let m = Action::new(&design, g).unwrap();
         let p = m.cartesian().unwrap();
         let [sx, sy, _] = p.polar_exact([1, 1, 0]).unwrap().map(|s| s as f64);
         let mut transformed = Observation {
-            linear: [sx * input.linear[0], sy * input.linear[1]],
-            angular: f64::from(p.parity().sign()) * input.angular,
-            friction: [0.; 4],
+            linear: [input.linear[0] * sx, input.linear[1] * sy],
+            angular: input.angular * f64::from(p.parity().sign()),
+            friction: [FrictionCoefficient::new(0.); 4],
         };
         for (i, &j) in m.sites().iter().enumerate() {
             transformed.friction[j] = input.friction[i];
         }
         let v = law.command(transformed).unwrap();
         for (i, &j) in m.sites().iter().enumerate() {
-            assert!((v[j][0] - sx * u[i][0]).abs() < 1e-12);
-            assert!((v[j][1] - sy * u[i][1]).abs() < 1e-12);
+            assert!((v[j][0] - u[i][0] * sx).value().abs() < 1e-12);
+            assert!((v[j][1] - u[i][1] * sy).value().abs() < 1e-12);
         }
     }
     let mut invalid = input;
-    invalid.friction[2] = f64::NAN;
+    invalid.friction[2] = FrictionCoefficient::new(f64::NAN);
     assert!(law.command(invalid).is_err());
 }
 
@@ -218,13 +219,14 @@ fn patch_uses_common_worlds_and_actual_contact() {
         assert_eq!(a.world, b.world);
         assert_eq!(a.friction, b.friction);
         assert!(a.asymmetric && !b.asymmetric);
-        assert!(a.forward_m > 0.5, "world {world:?} {a:?}");
+        assert!(a.forward.value() > 0.5, "world {world:?} {a:?}");
+        assert_ne!(a.trajectory, b.trajectory);
         for episode in [a, b] {
-            assert!(episode.mirror_error <= 1e-10, "{episode:?}");
+            assert!(episode.mirror_error.value() <= 1e-10, "{episode:?}");
             assert_eq!(episode.contacts, 400);
-            assert!(episode.contact_residual <= 1e-13);
+            assert!(episode.contact_residual.value() <= 1e-13);
         }
-        difference += a.score - b.score;
+        difference += (a.score - b.score).value();
     }
     assert!(difference > 0., "paired difference {}", difference / 64.);
 }

@@ -40,6 +40,8 @@ Later-bead entry fields remain refused as `unknown-field` until their owning bea
 
 ## Inputs
 
+- With `referee`, `control.show`, `sim.run` and `eval.run` resolve the four N22b-39 synthetic controllers from an embedded `fixture:<name>` or a complete controller identity. The only accepted pairs are `two-latch` on its own task and `quad-sym` on `slippery-strip`. An unknown controller, mismatched task or partial fixture horizon is refused before the first physical step.
+
 - `registries/verbs.toml` (or the negative-control override `FROB_VERBS_REGISTRY`, rejected in release verification by `N34p4-03`'s `xtask check-generated`).
 - Referenced JSON Schema files under `schemas/` (`<schema id with / replaced by .>.json`, or `FROB_VERBS_SCHEMAS_DIR`).
 - `registries/refusals.toml` through `frob_core::registry::refusals::RefusalRegistry`.
@@ -221,6 +223,9 @@ Both surfaces (`frob-cli` and `surface/frob-mcp`) submit requests through one `d
 
 ## Invariants
 
+- World draws depend on the run seed and address. Invocation keys and controller spellings are absent from the resolved manifest. The run, ordered episodes, scorecard, execution receipt and physical step count commit together. Reusing a key with different input fails with 803. A fresh key recomputes every draw and compares the persisted trajectory and verdict bytes on the same stack.
+- The single-task scorecard counts requirement satisfaction independently of return. The stance task additionally integrates and meters a mirrored trajectory in each world. These synthetic results carry no authorization or physical qualification.
+
 - **Zero `unsafe`, zero stdout/stderr printing in library code (L-7), zero `serde`, zero async runtime.**
 - **Parity by construction (ADR-TETHER-01):** One build-time static table governs both CLI and MCP surfaces; no per-verb code belongs in surface crates.
 - **Closed schema (`RL-13`):** Unknown top-level keys, entry fields, action members, wait members, or later-bead fields fail the build immediately rather than defaulting.
@@ -276,6 +281,8 @@ committed step counter and per-scope totals under `envelope_class.meter`.
 - Build budget: `< 1 s` for 300 entries.
 
 ## Oracles
+
+- The `handlers::control::tests` module exercises the registered input and output schemas, physical latch and strip trials, same-key replay, a second invocation, conflicting keys and unknown fixture controls against a fresh Chronicle store. `scripts/e2e/control_equivariance.sh` drives the CLI and parity negative controls.
 
 - Known-answer name mappings (`design.check` → `design_check`, `telemetry.inspect-pixel` → `telemetry_inspect_pixel`, `robot-docs` → `robot_docs`) and base-tool set `{session_focus, job_wait, job_cancel}`.
 - Planted negative controls for `RL-01`..`RL-24` (unit suite `cargo test -p frob-verbs registry` and `scripts/e2e/tether_registry.sh` via `FROB_VERBS_REGISTRY`).

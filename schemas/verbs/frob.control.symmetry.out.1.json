@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.control.symmetry.out/1",
+  "type": "object",
+  "required": ["design", "task", "mech", "obs", "stabilizers", "use"],
+  "properties": {
+    "design": {"type": "string"},
+    "task": {"type": "string"},
+    "mech": {
+      "type": "object",
+      "required": ["order", "elements", "generators", "actions"],
+      "properties": {
+        "order": {"const": 4},
+        "elements": {"type": "array", "minItems": 4, "maxItems": 4, "uniqueItems": true},
+        "generators": {"type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true},
+        "actions": {
+          "type": "array", "minItems": 4, "maxItems": 4,
+          "items": {
+            "type": "object", "required": ["name", "det", "matrix", "body_perm", "joint_perm", "joint_signs"],
+            "properties": {
+              "name": {"enum": ["e", "m_lr", "m_fa", "r"]},
+              "det": {"enum": [-1, 1]},
+              "matrix": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"enum": [-1, 0, 1]}}},
+              "body_perm": {"type": "array", "minItems": 4, "maxItems": 4, "uniqueItems": true, "items": {"type": "integer", "minimum": 0, "maximum": 3}},
+              "joint_perm": {"type": "array", "minItems": 12, "maxItems": 12, "uniqueItems": true, "items": {"type": "integer", "minimum": 0, "maximum": 11}},
+              "joint_signs": {"type": "array", "minItems": 12, "maxItems": 12, "items": {"enum": [-1, 1]}}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "obs": {"type": "object", "required": ["elements", "breakers"]},
+    "stabilizers": {"type": "object", "required": ["gravity", "boundary", "contact", "twist"]},
+    "use": {"type": "object", "required": ["id", "elements", "context_id", "mode"]},
+    "steps": {"type": "integer", "minimum": 0, "maximum": 256},
+    "method": {"const": "coupled-compliant-richardson"},
+    "strict": {"type": "object", "required": ["status", "reason"], "properties": {"status": {"const": "not-run"}, "reason": {"type": "string", "minLength": 1}}},
+    "events": {
+      "type": "array", "minItems": 8, "maxItems": 8, "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "required": ["generator", "event", "source", "image", "source_law", "image_law", "status", "original_norm", "image_norm"],
+        "properties": {
+          "generator": {"enum": ["m_lr", "m_fa"]}, "event": {"const": "touchdown"},
+          "source": {"enum": ["fl", "fr", "rl", "rr"]}, "image": {"enum": ["fl", "fr", "rl", "rr"]},
+          "source_law": {"type": "string"}, "image_law": {"type": "string"},
+          "original_norm": {"type": "number", "minimum": 0}, "image_norm": {"type": "number", "minimum": 0},
+          "status": {"enum": ["pass", "fail", "flagged"]},
+          "residual": {"type": "number", "minimum": 0}, "tolerance": {"type": "number", "minimum": 0},
+          "predicted": {"type": "number", "minimum": 0}, "realized": {"type": "number", "minimum": 0},
+          "largest": {"type": "object", "required": ["row", "column", "value"]},
+          "reason": {"const": "grazing"}, "side": {"enum": ["original", "image"]},
+          "transversality_norm": {"type": "number", "minimum": 0}
+        },
+        "if": {"properties": {"status": {"const": "flagged"}}},
+        "then": {
+          "required": ["reason", "side", "transversality_norm"],
+          "not": {"anyOf": [{"required": ["residual"]}, {"required": ["tolerance"]}, {"required": ["predicted"]}, {"required": ["realized"]}, {"required": ["largest"]}]}
+        },
+        "else": {
+          "required": ["residual", "tolerance", "predicted", "realized", "largest"],
+          "not": {"anyOf": [{"required": ["reason"]}, {"required": ["side"]}, {"required": ["transversality_norm"]}]}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "if": {"required": ["events"]},
+  "then": {"required": ["steps", "method", "strict"]},
+  "else": {"not": {"anyOf": [{"required": ["steps"]}, {"required": ["method"]}, {"required": ["strict"]}]}},
+  "additionalProperties": false
+}

@@ -270,7 +270,7 @@ impl ScheduledStance {
         let mut difference = 0.;
         let mut candidate = full.clone();
         if !changed && self.disabled.is_none() {
-            for (i, row) in self.gain.entries().chunks_exact(12).enumerate() {
+            for (i, row) in self.gain.entries().as_chunks::<12>().0.iter().enumerate() {
                 candidate[i] = row
                     .iter()
                     .zip(&joint.torques_nm)

@@ -8,6 +8,7 @@ version = "0.0.1"
 dependencies = [
  "fs-blake3",
  "fs-qty",
+ "fs-rand",
 ]
 
 [[package]]
@@ -30,8 +31,19 @@ name = "fs-blake3"
 version = "0.0.1"
 
 [[package]]
+name = "fs-math"
+version = "0.0.1"
+
+[[package]]
 name = "fs-qty"
 version = "0.0.1"
 dependencies = [
  "fs-blake3",
+]
+
+[[package]]
+name = "fs-rand"
+version = "0.0.1"
+dependencies = [
+ "fs-math",
 ]

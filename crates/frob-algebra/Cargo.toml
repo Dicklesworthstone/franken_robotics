@@ -12,9 +12,13 @@ description = "Finite-group representation theory (C2/D2/Dn), Reynolds isotypic 
 layer = 1
 rank = 2
 
+[features]
+default = []
+frontier-blocks = []
+testkit = ["frontier-blocks"]
+
 [dependencies]
 frob-core = { path = "../frob-core" }
-frob-lie = { path = "../frob-lie" }
 
 [dev-dependencies]
 frob-core = { path = "../frob-core", features = ["test-support"] }

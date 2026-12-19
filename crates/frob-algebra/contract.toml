@@ -19,3 +19,5 @@ on_budget = "reference-path"
 on_calibration = "reference-path"
 
 [features]
+frontier-blocks = { tier = "F" }
+testkit = { tier = "F", dev_only = true }

@@ -3,6 +3,7 @@
 use crate::dense::{AlgebraError, DenseMatrix};
 
 pub mod context;
+pub mod quad;
 
 /// Supported finite robotics symmetry groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -131,7 +132,7 @@ impl SignedPermOp {
         Ok(op)
     }
 
-    fn validate(&self, dim: usize) -> Result<(), AlgebraError> {
+    pub(crate) fn validate(&self, dim: usize) -> Result<(), AlgebraError> {
         for observed in [self.perm.len(), self.signs.len()] {
             if observed != dim {
                 return Err(AlgebraError::DimensionMismatch {

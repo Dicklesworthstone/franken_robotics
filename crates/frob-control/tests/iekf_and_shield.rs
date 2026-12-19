@@ -100,4 +100,20 @@ fn iekf_nis_gate_and_imu_propagate_fail_closed_on_nan_threshold_or_nonfinite_inp
     assert_eq!(ekf.state, before);
     ekf.propagate_imu([0.1, 0.2, 0.3], [0.0, 0.0, 9.80665], -0.01);
     assert_eq!(ekf.state, before);
+    // Overflowing dt must leave state uncorrupted instead of writing Inf/NaN into p/v.
+    ekf.propagate_imu([0.1, 0.0, 0.0], [1.0, 0.0, 9.80665], 1e200);
+    assert_eq!(ekf.state, before);
+
+    // so3_exp must remain strictly finite and orthogonal even at huge finite angle vector 1e200.
+    let mut big_ekf = RightInvariantEkf::new(Se23State::default(), 11.345);
+    big_ekf.state.r = frob_control::iekf_se23::so3_exp([1e200, 0.0, 0.0]);
+    assert!(
+        big_ekf
+            .state
+            .r
+            .iter()
+            .flat_map(|row| row.iter())
+            .all(|x| x.is_finite())
+    );
+    assert!(big_ekf.rotation_orthogonality_error() < 1e-12);
 }

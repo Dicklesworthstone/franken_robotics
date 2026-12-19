@@ -80,7 +80,7 @@ pub fn log_sinkhorn_morph(
     let m = b.len();
     if n == 0
         || m == 0
-        || cost.len() != n * m
+        || n.checked_mul(m) != Some(cost.len())
         || !cfg.eps.is_finite()
         || cfg.eps <= 0.0
         || !cfg.marginal_tol.is_finite()

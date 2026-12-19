@@ -291,4 +291,13 @@ fn mcp_cluster_cap_enforces_at_most_seven_registered_tools() {
             ..
         })
     ));
+
+    // Both `--session foo` and `--session=foo` global flag forms validate cleanly
+    let ok_eq = validate_action_command(&ActionSpec {
+        command: "frob --session=sess-1 --json doctor".to_owned(),
+        availability: None,
+        required_feature: None,
+    })
+    .expect("--session= form must validate");
+    assert_eq!(ok_eq, "doctor");
 }

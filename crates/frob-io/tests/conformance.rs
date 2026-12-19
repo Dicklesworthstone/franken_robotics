@@ -144,4 +144,20 @@ fn urdf_and_mjcf_importers_validate_models_and_emit_loss_reports_with_zero_silen
         import_mjcf(bad_mjcf),
         Err(frob_io::ImportError::MalformedAttribute { .. })
     ));
+
+    // Malformed or non-finite URDF off-diagonal inertia returns MalformedAttribute (zero silent drop)
+    let nan_offdiag_urdf = r#"
+<robot name="bad-offdiag">
+  <link name="chassis">
+    <inertial>
+      <mass value="4.0"/>
+      <inertia ixx="0.2" iyy="0.2" izz="0.2" ixy="NaN"/>
+    </inertial>
+  </link>
+</robot>
+"#;
+    assert!(matches!(
+        import_urdf(nan_offdiag_urdf),
+        Err(frob_io::ImportError::MalformedAttribute { .. })
+    ));
 }

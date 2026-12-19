@@ -203,17 +203,29 @@ pub fn import_urdf(xml: &str) -> Result<ImportOutcome, ImportError> {
                 let izz = parse_f64_attr(line, line_no, "izz")?;
                 cur_inertia = PrincipalInertia { ixx, iyy, izz };
                 for off in ["ixy", "ixz", "iyz"] {
-                    if let Some(v) = extract_attr(line, off)
-                        && v.parse::<f64>().is_ok_and(|x| x.abs() > 1e-12)
-                    {
-                        loss_entries.push(LossEntry {
-                            line: line_no,
-                            tag: format!("inertia@{off}"),
-                            severity: LossSeverity::DynamicsApproximated,
-                            reason: format!(
-                                "off-diagonal inertia `{off}={v}` not diagonalized in principal-axis subset"
-                            ),
-                        });
+                    if let Some(v) = extract_attr(line, off) {
+                        let parsed =
+                            v.parse::<f64>()
+                                .map_err(|_| ImportError::MalformedAttribute {
+                                    line: line_no,
+                                    detail: format!("invalid f64 `{v}` for `{off}`"),
+                                })?;
+                        if !parsed.is_finite() {
+                            return Err(ImportError::MalformedAttribute {
+                                line: line_no,
+                                detail: format!("non-finite `{off}` attribute `{v}`"),
+                            });
+                        }
+                        if parsed.abs() > 1e-12 {
+                            loss_entries.push(LossEntry {
+                                line: line_no,
+                                tag: format!("inertia@{off}"),
+                                severity: LossSeverity::DynamicsApproximated,
+                                reason: format!(
+                                    "off-diagonal inertia `{off}={v}` not diagonalized in principal-axis subset"
+                                ),
+                            });
+                        }
                     }
                 }
             }

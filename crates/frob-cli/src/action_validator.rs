@@ -111,6 +111,7 @@ pub fn validate_action_command(spec: &ActionSpec) -> Result<String, ActionValida
             "--session" if iter.peek().is_some_and(|v| !v.starts_with("--")) => {
                 let _ = iter.next();
             }
+            s if s.starts_with("--session=") => {}
             "--explain-level" => {
                 if iter.peek().is_some_and(|v| !v.starts_with("--")) {
                     let val = iter.next().unwrap_or_default();

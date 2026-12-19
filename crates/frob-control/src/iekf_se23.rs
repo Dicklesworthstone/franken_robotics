@@ -52,21 +52,36 @@ fn mat3_vec(a: [[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
 }
 
 /// Rodrigues exponential map `exp([phi]_x) in SO(3)`.
+///
+/// Normalizes the rotation axis `u = phi / ||phi||` for non-tiny angles so `so3_exp` remains
+/// overflow-free and orthogonal across the entire finite `f64` domain.
 #[must_use]
 pub fn so3_exp(phi: [f64; 3]) -> [[f64; 3]; 3] {
-    let theta = phi[0].hypot(phi[1]).hypot(phi[2]);
+    if phi.iter().any(|x| !x.is_finite()) {
+        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    }
+    let scale = phi[0].abs().max(phi[1].abs()).max(phi[2].abs());
+    if scale == 0.0 {
+        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    }
+    let s0 = phi[0] / scale;
+    let s1 = phi[1] / scale;
+    let s2 = phi[2] / scale;
+    let s_norm = s0.hypot(s1).hypot(s2);
+    let theta = scale * s_norm;
     if !theta.is_finite() {
         return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     }
-    let (a, b) = if theta < 1e-8 {
-        (1.0 - theta * theta / 6.0, 0.5 - theta * theta / 24.0)
+    let (a, b, axis) = if theta < 1e-8 {
+        (1.0 - theta * theta / 6.0, 0.5 - theta * theta / 24.0, phi)
     } else {
-        (theta.sin() / theta, (1.0 - theta.cos()) / (theta * theta))
+        let u = [s0 / s_norm, s1 / s_norm, s2 / s_norm];
+        (theta.sin(), 1.0 - theta.cos(), u)
     };
     let k = [
-        [0.0, -phi[2], phi[1]],
-        [phi[2], 0.0, -phi[0]],
-        [-phi[1], phi[0], 0.0],
+        [0.0, -axis[2], axis[1]],
+        [axis[2], 0.0, -axis[0]],
+        [-axis[1], axis[0], 0.0],
     ];
     let k2 = mat3_mul(k, k);
     let mut out = [[0.0; 3]; 3];
@@ -124,12 +139,28 @@ impl RightInvariantEkf {
         ];
         let a_world_no_g = mat3_vec(self.state.r, accel_body_mps2);
         let a_world = [a_world_no_g[0], a_world_no_g[1], a_world_no_g[2] - 9.80665];
+        let mut next_p = self.state.p;
+        let mut next_v = self.state.v;
         for i in 0..3 {
-            self.state.p[i] += self.state.v[i] * dt_s + 0.5 * a_world[i] * dt_s * dt_s;
-            self.state.v[i] += a_world[i] * dt_s;
+            next_p[i] += self.state.v[i] * dt_s + 0.5 * a_world[i] * dt_s * dt_s;
+            next_v[i] += a_world[i] * dt_s;
         }
-        self.state.r = mat3_mul(self.state.r, so3_exp(dphi));
-        self.vel_var += self.process_var_rate * dt_s;
+        let next_r = mat3_mul(self.state.r, so3_exp(dphi));
+        let next_vel_var = self.vel_var + self.process_var_rate * dt_s;
+        if next_p.iter().any(|x| !x.is_finite())
+            || next_v.iter().any(|x| !x.is_finite())
+            || next_r
+                .iter()
+                .flat_map(|row| row.iter())
+                .any(|x| !x.is_finite())
+            || !next_vel_var.is_finite()
+        {
+            return;
+        }
+        self.state.p = next_p;
+        self.state.v = next_v;
+        self.state.r = next_r;
+        self.vel_var = next_vel_var;
     }
 
     fn gate_contact(&self, v_meas_world: [f64; 3]) -> NisGateOutcome {

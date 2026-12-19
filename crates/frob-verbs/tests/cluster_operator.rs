@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use frob_verbs::envelope::{Schema, Tree, embedded_registry};
 use frob_verbs::registry::{
-    Kind, MAX_TOOLS_PER_TASK_CLUSTER, Milestone, Tier, VERBS, VerbEntry, lookup,
+    Kind, MAX_TOOLS_PER_TASK_CLUSTER, Milestone, Scope, Tier, VERBS, VerbEntry, lookup,
     lookup_input_schema, lookup_schema, lookup_tool, parse_arguments,
 };
 
@@ -126,15 +126,29 @@ fn refusal_lists() {
     assert_ne!(planted_chapter, Vec::<u16>::new());
 }
 
+/// The operator rows' rule: every row is public and needs no capability.
+fn public_row_violation(row: &VerbEntry) -> Option<&'static str> {
+    if !row.public {
+        Some("not public")
+    } else if !row.capabilities.is_empty() {
+        Some("requires a capability")
+    } else {
+        None
+    }
+}
+
 #[test]
 fn public_rows() {
     for row in operator_rows() {
-        assert!(row.capabilities.is_empty());
-        assert!(row.public);
+        assert_eq!(public_row_violation(row), None, "{}", row.name);
     }
-    // Negative control: planting `operator:read` violates the public-rows rule.
-    let planted_caps = ["operator:read"];
-    assert!(!planted_caps.is_empty());
+    // Negative control: a real operator row planted with `operator:read` must break the rule.
+    let mut planted = *operator_rows().next().expect("an operator row");
+    planted.capabilities = &[Scope("operator:read")];
+    assert_eq!(
+        public_row_violation(&planted),
+        Some("requires a capability")
+    );
 }
 
 #[test]

@@ -176,3 +176,26 @@ fn scorecard_preserves_infeasible_denominator_and_qual_rejects_train_leakage() {
         Err(QualificationError::NonHeldOutRowLeakage { .. })
     ));
 }
+
+#[test]
+fn ons_rejects_subnormal_alpha_and_mlmc_survives_extreme_finite_scales_without_nan_bypass() {
+    // Subnormal alpha where 1.0 / alpha == inf must be rejected instead of silently creating an unreachable threshold.
+    assert!(OnsBettingEProcess::new(1e-320, 0.5).is_none());
+
+    // Extreme finite scale [1e160, -1e160]: uncorrelated fast tier must NOT overflow cov^2/(var_r*var_f) to NaN
+    // and bypass the TierSensitive reversion guard.
+    let big_ref = [1.0e160, -1.0e160, 1.0e160, -1.0e160];
+    let uncorr_fast = [1.0e160, 1.0e160, -1.0e160, -1.0e160];
+    let extra = [0.0, 0.0];
+    let rev =
+        estimate_mlmc_two_level(&big_ref, &uncorr_fast, &extra, false).expect("extreme scale MLMC");
+    assert_eq!(rev.tag, MlmcScorecardTag::TierSensitive);
+    assert!(rev.rho_squared.is_finite() && rev.rho_squared < 0.50);
+    assert!(rev.estimate.is_finite());
+
+    // Sum-overflow scale [1e308, 1e308] must keep mean_ref finite under safe_mean.
+    let huge_const = [1.0e308, 1.0e308];
+    let fixed = estimate_mlmc_two_level(&huge_const, &huge_const, &[], true).expect("huge fixed");
+    assert_eq!(fixed.tag, MlmcScorecardTag::FixedNFallback);
+    assert!(fixed.estimate.is_finite() && (fixed.estimate - 1.0e308).abs() <= 1.0e296);
+}

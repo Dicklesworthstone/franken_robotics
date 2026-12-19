@@ -37,6 +37,7 @@ impl OnsBettingEProcess {
         if !alpha.is_finite()
             || alpha <= 0.0
             || alpha >= 1.0
+            || !(1.0 / alpha).is_finite()
             || !mu0.is_finite()
             || mu0 <= 0.0
             || mu0 >= 1.0
@@ -123,6 +124,21 @@ pub struct MlmcEstimate {
     pub tag: MlmcScorecardTag,
 }
 
+fn safe_mean(xs: &[f64]) -> Option<f64> {
+    if xs.is_empty() {
+        return None;
+    }
+    let inv_n = 1.0 / (xs.len() as f64);
+    let mut acc = 0.0f64;
+    for &x in xs {
+        if !x.is_finite() {
+            return None;
+        }
+        acc += x * inv_n;
+    }
+    acc.is_finite().then_some(acc)
+}
+
 /// Compute Giles 2-level MLMC / control-variate estimate with automatic `rho^2 < 0.50`
 /// online guard (`RCB-07D` AC3/AC4).
 ///
@@ -148,8 +164,8 @@ pub fn estimate_mlmc_two_level(
         return None;
     }
 
-    let mean_ref = paired_ref.iter().sum::<f64>() / (m as f64);
-    let mean_fast_paired = paired_fast.iter().sum::<f64>() / (m as f64);
+    let mean_ref = safe_mean(paired_ref)?;
+    let mean_fast_paired = safe_mean(paired_fast)?;
 
     if force_fixed_n {
         return Some(MlmcEstimate {
@@ -160,24 +176,74 @@ pub fn estimate_mlmc_two_level(
         });
     }
 
-    let mut cov = 0.0f64;
-    let mut var_ref = 0.0f64;
-    let mut var_fast = 0.0f64;
-    for (&r, &f) in paired_ref.iter().zip(paired_fast.iter()) {
-        let dr = r - mean_ref;
-        let df = f - mean_fast_paired;
-        cov += dr * df;
-        var_ref += dr * dr;
-        var_fast += df * df;
+    // Scale-invariant half-shifted deviations avoid sum/square overflow on extreme finite inputs
+    // so `rho_squared` can never turn into `NaN` and bypass the `TierSensitive` guard.
+    let half_mr = 0.5 * mean_ref;
+    let half_mf = 0.5 * mean_fast_paired;
+    let scale_r = paired_ref
+        .iter()
+        .map(|&r| (0.5 * r - half_mr).abs())
+        .fold(0.0_f64, f64::max);
+    let scale_f = paired_fast
+        .iter()
+        .map(|&f| (0.5 * f - half_mf).abs())
+        .fold(0.0_f64, f64::max);
+
+    let (rho_squared, beta_cv) =
+        if scale_r.is_finite() && scale_f.is_finite() && scale_r > 1e-18 && scale_f > 1e-18 {
+            let mut u_cov = 0.0f64;
+            let mut u_var_r = 0.0f64;
+            let mut u_var_f = 0.0f64;
+            for (&r, &f) in paired_ref.iter().zip(paired_fast.iter()) {
+                let ur = (0.5 * r - half_mr) / scale_r;
+                let uf = (0.5 * f - half_mf) / scale_f;
+                u_cov += ur * uf;
+                u_var_r += ur * ur;
+                u_var_f += uf * uf;
+            }
+            if u_var_r > 1e-18 && u_var_f > 1e-18 {
+                let raw_r2 = (u_cov * u_cov) / (u_var_r * u_var_f);
+                let r2 = if raw_r2.is_finite() {
+                    raw_r2.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let beta = (u_cov / u_var_f) * (scale_r / scale_f);
+                (r2, beta)
+            } else {
+                (0.0, 0.0)
+            }
+        } else {
+            (0.0, 0.0)
+        };
+
+    if !rho_squared.is_finite()
+        || rho_squared < MIN_MLMC_RHO_SQUARED
+        || extra_fast.is_empty()
+        || !beta_cv.is_finite()
+    {
+        return Some(MlmcEstimate {
+            estimate: mean_ref,
+            rho_squared: if rho_squared.is_finite() {
+                rho_squared
+            } else {
+                0.0
+            },
+            beta_cv: 0.0,
+            tag: MlmcScorecardTag::TierSensitive,
+        });
     }
 
-    let rho_squared = if var_ref > 1e-18 && var_fast > 1e-18 {
-        ((cov * cov) / (var_ref * var_fast)).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-
-    if rho_squared < MIN_MLMC_RHO_SQUARED || extra_fast.is_empty() {
+    let total_fast_count = m + extra_fast.len();
+    let inv_total = 1.0 / (total_fast_count as f64);
+    let mean_fast_all: f64 = paired_fast
+        .iter()
+        .chain(extra_fast.iter())
+        .map(|&x| x * inv_total)
+        .sum();
+    let delta_fast = mean_fast_all - mean_fast_paired;
+    let estimate = mean_ref + beta_cv * delta_fast;
+    if !mean_fast_all.is_finite() || !delta_fast.is_finite() || !estimate.is_finite() {
         return Some(MlmcEstimate {
             estimate: mean_ref,
             rho_squared,
@@ -185,12 +251,6 @@ pub fn estimate_mlmc_two_level(
             tag: MlmcScorecardTag::TierSensitive,
         });
     }
-
-    let beta_cv = cov / var_fast;
-    let total_fast_count = m + extra_fast.len();
-    let mean_fast_all = (paired_fast.iter().sum::<f64>() + extra_fast.iter().sum::<f64>())
-        / (total_fast_count as f64);
-    let estimate = mean_ref + beta_cv * (mean_fast_all - mean_fast_paired);
 
     Some(MlmcEstimate {
         estimate,

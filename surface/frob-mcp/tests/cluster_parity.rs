@@ -23,13 +23,19 @@ fn mcp_clusters_obey_cap_7_match_verbs_registry_and_reject_8th_tool() {
         VERBS.len(),
         "MCP clusters must cover every registered verb in registries/verbs.toml"
     );
+    let mut cluster_names = std::collections::BTreeSet::new();
     for c in &clusters {
+        assert!(
+            cluster_names.insert(c.name.as_ref()),
+            "duplicate MCP cluster name `{}`",
+            c.name
+        );
         assert!(
             c.verbs.len() <= MAX_TOOLS_PER_TASK_CLUSTER,
             "cluster {} exceeded cap 7",
             c.name
         );
-        for &v in c.verbs {
+        for &v in c.verbs.as_ref() {
             let entry_json = lookup_entry_json(v).expect("registered verb JSON schema");
             assert!(entry_json.contains(v));
         }
@@ -45,10 +51,10 @@ fn mcp_clusters_obey_cap_7_match_verbs_registry_and_reject_8th_tool() {
     }
 
     // 3. Negative control: planting an 8th tool in a cluster MUST fail ClusterError::ExceedsCap
-    let bloated = McpCluster {
-        name: "planted-8-tool-cluster",
-        purpose: "Negative control exceeding 7-tool cap",
-        verbs: &[
+    let bloated = McpCluster::static_cluster(
+        "planted-8-tool-cluster",
+        "Negative control exceeding 7-tool cap",
+        &[
             "weights.inspect",
             "weights.diff",
             "weights.xray",
@@ -58,7 +64,7 @@ fn mcp_clusters_obey_cap_7_match_verbs_registry_and_reject_8th_tool() {
             "weights.bisect",
             "weights.eval",
         ],
-    };
+    );
     assert!(matches!(
         validate_clusters(&[bloated]).expect_err("8 tools must fail cluster cap"),
         ClusterError::ExceedsCap {
@@ -68,7 +74,15 @@ fn mcp_clusters_obey_cap_7_match_verbs_registry_and_reject_8th_tool() {
         }
     ));
 
-    // 4. Negative control: unregistered or retired verb names MUST fail ClusterError::UnregisteredVerb
+    // 4. Negative control: cross-cluster duplicate verb MUST fail ClusterError::DuplicateTool
+    let dup_a = McpCluster::static_cluster("dup-a", "Duplicate A", &["doctor"]);
+    let dup_b = McpCluster::static_cluster("dup-b", "Duplicate B", &["doctor"]);
+    assert!(matches!(
+        validate_clusters(&[dup_a, dup_b]).expect_err("cross-cluster duplicate must fail"),
+        ClusterError::DuplicateTool { .. }
+    ));
+
+    // 5. Negative control: unregistered or retired verb names MUST fail ClusterError::UnregisteredVerb
     const BAD_VERBS: &[&[&str]] = &[
         &["design.nonexistent_flag"],
         &["eval.audit"],
@@ -76,11 +90,11 @@ fn mcp_clusters_obey_cap_7_match_verbs_registry_and_reject_8th_tool() {
         &["cert.bundle"],
     ];
     for verbs in BAD_VERBS {
-        let bogus = McpCluster {
-            name: "planted-unknown-or-retired-verb",
-            purpose: "Negative control for unknown or retired verb",
+        let bogus = McpCluster::static_cluster(
+            "planted-unknown-or-retired-verb",
+            "Negative control for unknown or retired verb",
             verbs,
-        };
+        );
         assert!(matches!(
             validate_clusters(&[bogus]).expect_err("unknown/retired verb must fail"),
             ClusterError::UnregisteredVerb { .. }

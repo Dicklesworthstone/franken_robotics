@@ -20,9 +20,17 @@
 
 set -euo pipefail
 
-# Avoid macOS Homebrew bash 5.3.x pipe-heredoc deadlock when launched via bare `bash`.
-if [ "$(uname -s)" = "Darwin" ] && [ "${BASH_VERSINFO[0]:-3}" -ge 5 ] && [ -x /bin/bash ] && [ -z "${FROB_REEXEC_BIN_BASH:-}" ]; then
-  exec env FROB_REEXEC_BIN_BASH=1 /bin/bash "$0" "$@"
+# Avoid macOS Homebrew bash 5.3.x pipe-heredoc deadlock when launched via bare `bash`
+# or when composed child scripts (e.g. rcb_05c_mujoco_oracle.sh -> mujoco_env.sh) invoke bare `bash`.
+if [ "$(uname -s)" = "Darwin" ] && [ -x /bin/bash ]; then
+  if [ "${BASH_VERSINFO[0]:-3}" -ge 5 ] && [ -z "${FROB_REEXEC_BIN_BASH:-}" ]; then
+    exec env FROB_REEXEC_BIN_BASH=1 PATH="/bin:${PATH}" /bin/bash "$0" "$@"
+  fi
+  case "${PATH}" in
+    /bin:*) ;;
+    *) PATH="/bin:${PATH}" ;;
+  esac
+  export PATH
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"

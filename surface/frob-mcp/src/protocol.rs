@@ -731,8 +731,8 @@ fn handle_resources_read(req_id: &Tree, params: &Tree) -> Result<String, String>
             })
             .collect();
         rows.push(obj(vec![
-            ("name", Tree::Str(c.name.to_owned())),
-            ("purpose", Tree::Str(c.purpose.to_owned())),
+            ("name", Tree::Str(c.name.as_ref().to_owned())),
+            ("purpose", Tree::Str(c.purpose.as_ref().to_owned())),
             ("tool_count", Tree::Num(c.verbs.len().to_string())),
             ("tools", Tree::Arr(tools)),
         ]));

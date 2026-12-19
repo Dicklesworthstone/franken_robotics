@@ -63,13 +63,27 @@ if mode == "check-sources":
     fw = (repo / "crates/frob-verbs/src/frontier_wire.rs").read_text(encoding="utf-8")
     for sym in ("MAX_MCP_TOOLS_PER_CLUSTER", "verify_frontier_cluster_partition"):
         assert sym in fw, f"missing `{sym}` in frontier_wire.rs"
+    import collections
     import tomllib
     verbs_doc = tomllib.loads((repo / "registries/verbs.toml").read_text(encoding="utf-8"))
-    reg_verbs = [v["name"] for v in verbs_doc.get("verb", [])]
-    mcp_text = (repo / "surface/frob-mcp/src/clusters/mod.rs").read_text(encoding="utf-8") + "\n" + fw
-    missing_mcp = [v for v in reg_verbs if f'"{v}"' not in mcp_text]
-    assert not missing_mcp, f"MCP cluster definitions missing registered verbs: {missing_mcp}"
-    print(json.dumps({"ok": True, "axes": 5, "files_checked": len(files), "verbs_covered": len(reg_verbs)}))
+    reg_entries = verbs_doc.get("verb", [])
+    reg_verbs = [v["name"] for v in reg_entries]
+    # Every Frontier weights.*/wm.* verb must appear in frontier_wire.rs
+    frontier_verbs = [v for v in reg_verbs if v.startswith("weights.") or v.startswith("wm.")]
+    missing_frontier = [v for v in frontier_verbs if f'"{v}"' not in fw]
+    assert not missing_frontier, f"frontier_wire.rs missing Frontier verbs: {missing_frontier}"
+    # Every declared task_cluster in registries/verbs.toml must obey the <=7 cap
+    tc_counts = collections.defaultdict(list)
+    for entry in reg_entries:
+        for tc in entry.get("task_clusters", []):
+            tc_counts[tc].append(entry["name"])
+    over_cap = {tc: vs for tc, vs in tc_counts.items() if len(vs) > 7}
+    assert not over_cap, f"registries/verbs.toml task_clusters exceed <=7 cap: {over_cap}"
+    # surface/frob-mcp must derive non-curated clusters dynamically from VERBS with <=7 chunking
+    mcp_mod = (repo / "surface/frob-mcp/src/clusters/mod.rs").read_text(encoding="utf-8")
+    for sym in ("for entry in &VERBS", "chunks(MAX_TOOLS_PER_TASK_CLUSTER)"):
+        assert sym in mcp_mod, f"missing dynamic registry cluster derivation `{sym}` in clusters/mod.rs"
+    print(json.dumps({"ok": True, "axes": 5, "files_checked": len(files), "verbs_registered": len(reg_verbs), "frontier_verbs": len(frontier_verbs), "task_clusters": len(tc_counts)}))
     sys.exit(0)
 
 if mode == "check-cluster-cap":

@@ -421,6 +421,7 @@ _frob_read_registry_row() {
         found_admits = req_admits
         found_ceiling = req_ceiling
         found_kill_rule = req_kill_rule
+        found_metered_pilot = req_metered_pilot
         found_raw = req_raw
       }
     }
@@ -444,7 +445,7 @@ _frob_read_registry_row() {
         req_id = ""; req_class = ""; req_status = ""
         req_approved_by = ""; req_date = ""; req_expires = ""
         req_limits = ""; req_packages = ""; req_admits = ""
-        req_ceiling = ""; req_kill_rule = ""
+        req_ceiling = ""; req_kill_rule = ""; req_metered_pilot = ""
         req_raw = raw_line "\n"
         next
       }
@@ -482,6 +483,7 @@ _frob_read_registry_row() {
         else if (key == "admits") req_admits = val
         else if (key == "ceiling") req_ceiling = unquote(val)
         else if (key == "kill_rule") req_kill_rule = unquote(val)
+        else if (key == "metered_pilot") req_metered_pilot = unquote(val)
       } else if (section != "other") {
         if (key == "state") class_state[section] = unquote(val)
         else if (key == "limits") class_limits[section] = val
@@ -503,6 +505,7 @@ _frob_read_registry_row() {
         printf "ROW_ADMITS=%s\n", found_admits
         printf "ROW_CEILING=%s\n", found_ceiling
         printf "ROW_KILL_RULE=%s\n", found_kill_rule
+        printf "ROW_METERED_PILOT=%s\n", found_metered_pilot
         printf "CLASS_STATE=%s\n", class_state[found_class]
         printf "CLASS_LIMITS=%s\n", class_limits[found_class]
         printf "ROW_RAW_BEGIN\n%sROW_RAW_END\n", found_raw
@@ -662,7 +665,8 @@ frob_envelope_run() {
     fi
   fi
 
-  if [ "$_fer_needs_approval" -eq 1 ]; then
+  # Even an E0 launch cannot cite an unverified or meter-only request.
+  if [ "$_fer_needs_approval" -eq 1 ] || [ -n "$_fer_approval" ]; then
     if [ -z "$_fer_approval" ]; then
       _frob_emit_refusal_assert \
         "envelope:approval_required" \
@@ -693,6 +697,7 @@ frob_envelope_run() {
     _fer_row_limits=""
     _fer_row_ceiling=""
     _fer_row_kill_rule=""
+    _fer_row_metered_pilot=""
     _fer_class_state=""
     _fer_class_limits=""
     _fer_row_raw=""
@@ -720,6 +725,7 @@ frob_envelope_run() {
         ROW_LIMITS=*) _fer_row_limits="${_fer_pl#ROW_LIMITS=}" ;;
         ROW_CEILING=*) _fer_row_ceiling="${_fer_pl#ROW_CEILING=}" ;;
         ROW_KILL_RULE=*) _fer_row_kill_rule="${_fer_pl#ROW_KILL_RULE=}" ;;
+        ROW_METERED_PILOT=*) _fer_row_metered_pilot="${_fer_pl#ROW_METERED_PILOT=}" ;;
         CLASS_STATE=*) _fer_class_state="${_fer_pl#CLASS_STATE=}" ;;
         CLASS_LIMITS=*) _fer_class_limits="${_fer_pl#CLASS_LIMITS=}" ;;
       esac
@@ -748,6 +754,18 @@ EOF
     fi
 
     _fer_approval_hash="$(_frob_hash_text "$_fer_row_raw")"
+
+    # The shell guard has no per-pilot ledger. Even if a later decision
+    # ratifies the whole class, this row still needs the metered launcher.
+    if [ -n "$_fer_row_metered_pilot" ]; then
+      _frob_emit_refusal_assert \
+        "envelope:metered_pilot" \
+        "$_fer_row_metered_pilot" \
+        "frob-launch --request $_fer_approval" \
+        "" \
+        "approval row '$_fer_approval' requires the cumulative pilot meter"
+      return 4
+    fi
 
     case "$_fer_row_status" in
       approved|amended) ;;
@@ -867,6 +885,13 @@ EOF
 
     if [ -n "$_fer_l_dev" ] && _frob_is_positive_int "$_fer_l_dev"; then
       _fer_eff_devices="$_fer_l_dev"
+    fi
+    if [ "$_fer_needs_approval" -eq 0 ]; then
+      # An optional citation may tighten E0, never silently raise it.
+      _fer_eff_mem="$(awk -v a="$_fer_eff_mem" -v b="$FROB_ENVELOPE_E0_MEM_GIB" 'BEGIN {print (a + 0 < b + 0 ? a : b)}')"
+      _fer_eff_wall="$(awk -v a="$_fer_eff_wall" -v b="$FROB_ENVELOPE_E0_WALL_S" 'BEGIN {print (a + 0 < b + 0 ? a : b)}')"
+      [ "$_fer_eff_cores" -le "$FROB_ENVELOPE_E0_CORES" ] || _fer_eff_cores="$FROB_ENVELOPE_E0_CORES"
+      _fer_eff_devices=1
     fi
   fi
 

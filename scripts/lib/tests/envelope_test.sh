@@ -65,6 +65,18 @@ state = "${_wsr_e2_state}"
 reference = "docs/adr/ADR-OPEN-SPARK-2.md"
 
 [[request]]
+id = "R-PILOT"
+scope = "metered gate only"
+admits = ["gate:TEST-PILOT"]
+class = "E1"
+limits = { mem_gib = 1, cores = 1, wall_s_per_run = 5, devices = 1, device_hours = 1 }
+metered_pilot = "PILOT-TEST-01"
+status = "amended"
+approved_by = "owner"
+date = "2026-11-24"
+expires = "2099-12-31"
+
+[[request]]
 id = "R-E1-OK"
 parent = ""
 packages = ["WP-01"]
@@ -343,6 +355,27 @@ test_approval_row_requested_refuses() {
     pass "approval_row_requested_refuses"
   else
     fail "approval_row_requested_refuses" "expected exit 4 and no run; got rc=${_rc}"
+  fi
+}
+
+test_metered_pilot_requires_launcher() {
+  for _cls in E0 E1; do
+    _log="${TMP_ROOT}/pilot-$_cls.ndjson"
+    _sent="${TMP_ROOT}/pilot-unmetered-$_cls"
+    _rc=0
+    FROB_ENVELOPE_LOG_FILE="$_log" frob_envelope_run --class "$_cls" --approval R-PILOT --registry "$REG_OK" -- touch "$_sent" || _rc=$?
+    if [ "$_rc" -eq 4 ] && [ ! -e "$_sent" ] && grep -q "envelope:metered_pilot" "$_log"; then
+      pass "metered_pilot_requires_launcher_even_after_class_approval_$_cls"
+    else
+      fail "metered_pilot_requires_launcher_even_after_class_approval_$_cls" "expected metered-pilot refusal and no run, got rc=${_rc}"
+    fi
+  done
+  _rc=0
+  _out="$(FROB_ENVELOPE_LOG_FILE="${TMP_ROOT}/e0-cited.ndjson" frob_envelope_run --class E0 --approval R-E1-OK --registry "$REG_OK" -- sh -c 'printf "%s:%s:%s" "$FROB_ENVELOPE_MEM_GIB" "$FROB_ENVELOPE_CORES" "$FROB_ENVELOPE_WALL_S"')" || _rc=$?
+  if [ "$_rc" -eq 0 ] && [ "$_out" = "16:8:3600" ]; then
+    pass "e0_citation_does_not_enlarge_limits"
+  else
+    fail "e0_citation_does_not_enlarge_limits" "expected 16:8:3600, got $_out rc=${_rc}"
   fi
 }
 
@@ -777,6 +810,7 @@ test_signal_to_parent_reaps_children
 test_class_above_default_needs_approval
 test_approval_class_mismatch_refuses
 test_approval_row_requested_refuses
+test_metered_pilot_requires_launcher
 test_approval_row_expired_refuses
 test_approval_class_still_proposed_refuses
 test_approved_row_runs_with_row_limits_and_hash

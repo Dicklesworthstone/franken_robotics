@@ -182,10 +182,20 @@ export function paired(xs:{seed:number;value:number}[],ys:{seed:number;value:num
   return interval(xs.map(v=>v.value),ys.map(v=>v.value),ratio);
 }
 
-export function auditSteering(w:Float64Array) {
+/** Only a finite but uninformative response is a model refusal.
+ * Corruption, shape errors and nonfinite arithmetic invalidate the run. */
+export class FlatSteering extends Error {}
+
+export function auditSteering(w:Float64Array,native=false) {
   const probe=(y:number):Action=>forward(w,[y,.82]);
   const outputs=[probe(-.31),probe(0),probe(.31)];
-  if (!outputs.flat().every(Number.isFinite) ||
-      Math.abs(outputs[0]![0]-outputs[2]![0])<1e-12) throw new Error('constant or invalid steering');
+  // Apply the native loader's additional rejection criterion before
+  // selecting a checkpoint, even for the two native ablations.
+  const loader=native?[forward(w,[-.4,.6]),forward(w,[.4,.6])]:[];
+  if (![...outputs,...loader].flat().every(Number.isFinite)) throw new Error('invalid steering');
+  if (Math.abs(outputs[0]![0]-outputs[2]![0])<1e-12 ||
+      native && Math.abs(loader[0]![0]-loader[1]![0])<1e-12) {
+    throw new FlatSteering('uninformative steering model');
+  }
   return outputs;
 }

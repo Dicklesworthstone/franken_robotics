@@ -22,7 +22,7 @@ import {learner} from './steering_orbit';
 import {digest,epochs,forward,freeze,reload} from './steering_policy';
 import {add,bodies,checkSplit,choose,cohort,demonstration,hash,methods,nativeKind,protocol,protocolId,
   validation,type Arm,type Body,type Choice,type Cost,type Look} from './steering_reuse';
-import {checkOutcome,evaluate,sourceCases,sourceGain,targetCases,walker,
+import {checkOutcome,evaluate,sourceCases,sourceDecision,targetCases,walker,type Denial,
   type Outcome,type Plant,type Systems,type Weights} from './steering_reuse_plant';
 import {clipLength} from './steering_results';
 import {native} from './steering_study';
@@ -135,7 +135,7 @@ function unpack(dir:string,seed:number,arm:Arm,p:Point,panel?:ReturnType<typeof 
 }
 
 interface SourceResult {
-  look:Look; point:Point; gain:number|null; calibrationCalls:number; costs:{
+  look:Look; point:Point; gain:number|null; denial:Denial; calibrationCalls:number; costs:{
     acquisition:Cost; preparation:Cost; fit:Cost; child:Cost; reload:Cost; calibration:Cost; validation:Cost;
   }; validation:Outcome[];
 }
@@ -149,9 +149,10 @@ function sourceRow(dir:string,binary:string,systems:Systems,seed:number,input:So
   }
   state.points.push(point);
   const t=startClock(), weights=unpack(dir,seed,arm,point), reload=elapsed(t);
-  const c=startClock(), gain=sourceGain(arm,weights), calibration=elapsed(c);
+  const c=startClock(), decision=sourceDecision(arm,weights), calibration=elapsed(c);
+  const {gain,denial}=decision;
   const validationStart=startClock();
-  const results=sourceCases().map(trial=>evaluate(systems,'ackermann',arm,weights,gain,trial));
+  const results=sourceCases().map(trial=>evaluate(systems,'ackermann',arm,weights,gain,trial,undefined,denial));
   const validationCost=elapsed(validationStart);
   state.fits=add(state.fits,cost);
   state.tests=add(state.tests,reload,calibration,validationCost);
@@ -162,7 +163,7 @@ function sourceRow(dir:string,binary:string,systems:Systems,seed:number,input:So
   const look:Look={seed,arm,steps,source:point.source,model:point.model,raw:point.raw,
     stage:'source',body:'ackermann',split:hash(validation),passes:results.filter(r=>r.pass).length,
     refused:gain===null,cold:add(shared,state.fits),cached:add(shared,cost)};
-  return {look,point,gain,calibrationCalls:arm==='Default'||arm==='Gain'?2:0,
+  return {look,point,...decision,
     costs:{acquisition,preparation,fit:cost,child,reload,calibration,validation:validationCost},validation:results};
 }
 
@@ -249,7 +250,7 @@ function fit(dir:string,binary:string,expected:string,systems:Systems):Decision 
 function verifyCurve(curve:SeedCurve) {
   const states=new Map<Arm,State>();
   const trials=sourceCases();
-  for(const {look,point,gain,costs,validation:rows} of curve.rows) {
+  for(const {look,point,gain,denial,calibrationCalls,costs,validation:rows} of curve.rows) {
     const {arm,steps,seed}=look;
     const st=states.get(arm)??{fits:zero(),tests:zero(),points:[] as Point[]};
     st.fits=add(st.fits,costs.fit);
@@ -259,9 +260,10 @@ function verifyCurve(curve:SeedCurve) {
         point.model!==look.model || point.raw!==look.raw || point.source!==look.source ||
         hash(add(common,st.fits))!==hash(look.cold) || hash(add(common,costs.fit))!==hash(look.cached) ||
         look.refused!==(gain===null) || point.original!==(arm==='Fixed'?0:steps) ||
+        calibrationCalls!==((arm==='Default'||arm==='Gain')&&denial!=='uninformative steering model'?2:0) ||
         rows.length!==trials.length || gain!==null&&(!(gain>0&&gain<=3)||!Number.isFinite(gain)) ||
         look.passes!==rows.filter(r=>r.pass).length) throw new Error('unverified validation or prefix');
-    rows.forEach((r,i)=>checkOutcome(r,trials[i]!,'ackermann',arm,gain));
+    rows.forEach((r,i)=>checkOutcome(r,trials[i]!,'ackermann',arm,gain,undefined,undefined,denial));
     st.points.push(point);
     states.set(arm,st);
   }
@@ -294,10 +296,14 @@ export function openStudy(dir:string,pin:string) {
   }
   function load(seed:number,arm:Arm,steps:number) {
     const sample=point(seed,arm,steps);
-    const weights=unpack(dir,seed,arm,sample.point,panel);
+    // A source refusal has no executable policy. Verify both pinned
+    // archives and the refusal instead of constructing a controller.
+    const flat=sample.denial==='uninformative steering model';
+    const weights=unpack(dir,seed,arm,sample.point,flat?undefined:panel);
+    if(flat && sourceDecision(arm,weights).denial!==sample.denial) throw new Error('false source refusal');
     // The destination sees the stored source gain. No gain fitting,
     // threshold change or checkpoint choice can use target observations.
-    return {weights,gain:sample.gain};
+    return {weights,gain:sample.gain,denial:sample.denial};
   }
   return {sealed,choices,point,load,pin};
 }
@@ -382,11 +388,11 @@ export function shardPath(dir:string,body:Body,seed:number,replay=false) {
 function runPoint(study:Study,systems:Systems,body:Body,choice:Choice,steps:number) {
   const {arm,seed}=choice;
   const t=startClock();
-  const {weights,gain}=study.load(seed,arm,steps);
+  const {weights,gain,denial}=study.load(seed,arm,steps);
   const reload=elapsed(t);
   const {look}=study.point(seed,arm,steps);
   const tests=targetCases(body,choice.steps===steps);
-  const rows=tests.map(trial=>evaluate(systems,body,arm,weights,gain,trial,study.sealed.route.fit.curve));
+  const rows=tests.map(trial=>evaluate(systems,body,arm,weights,gain,trial,study.sealed.route.fit.curve,denial));
   return {seed,body,arm,steps,model:look.model,raw:look.raw,gain,reload,rows,actions:observations(rows)};
 }
 export type Result=ReturnType<typeof runPoint>;
@@ -400,7 +406,7 @@ export function readShard(bytes:Buffer,study:Study,body:Body,seed:number) {
   const rows:Result[]=events.map(line=>JSON.parse(line));
   for(const result of rows) {
     const {arm,steps}=result;
-    const {look,gain}=study.point(seed,arm,steps);
+    const {look,gain,denial}=study.point(seed,arm,steps);
     const key=arm+'/'+steps;
     const selected=study.choices.find(c=>c.seed===seed&&c.arm===arm)!.steps===steps;
     const tests=targetCases(body,selected);
@@ -409,7 +415,7 @@ export function readShard(bytes:Buffer,study:Study,body:Body,seed:number) {
        result.actions!==observations(result.rows)||add(result.reload).wall_us<=0) throw new Error('wrong shard identity');
     seen.add(key);
     for(const [i,r] of result.rows.entries()) {
-      checkOutcome(r,tests[i]!,body,arm,gain,study.sealed.route.fit.curve,study.sealed.inputs.walk.loadTick);
+      checkOutcome(r,tests[i]!,body,arm,gain,study.sealed.route.fit.curve,study.sealed.inputs.walk.loadTick,denial);
     }
   }
   return rows;

@@ -6,7 +6,7 @@ import {prefixes} from './steering_native';
 import {centreline,digest,forward,initial} from './steering_policy';
 import {learner} from './steering_orbit';
 import {lane} from './steering_lane';
-import {checkOutcome,evaluate,sourceCases,targetCases,policy,sourceGain} from './steering_reuse_plant';
+import {checkOutcome,evaluate,sourceCases,targetCases,policy,sourceDecision} from './steering_reuse_plant';
 import {observations,readPinned} from './steering_reuse_study';
 import {difference,joint} from './steering_reuse_results';
 import {heldOut,native,track} from './steering_study';
@@ -116,10 +116,37 @@ test('case denominators include each control and both signs without fitting to a
   }
 });
 
+test('a flat checkpoint costs every planned start, a corrupt checkpoint still aborts',async()=>{
+  const primary=initial(719137).fill(0);
+  primary[48]=.52;
+  const backup=initial(719137);
+  const plant=await native();
+  const protocol=setup({expected:''});
+  try {
+    for(const arm of methods) {
+      for(const weights of [{primary,backup},{primary:backup,backup:primary}]) {
+        const {gain,denial,calibrationCalls}=sourceDecision(arm,weights);
+        expect([gain,denial,calibrationCalls]).toEqual([null,'uninformative steering model',0]);
+        const starts=sourceCases();
+        const results=starts.map(t=>evaluate({plant,protocol},
+          'ackermann',arm,weights,gain,t,undefined,denial));
+        expect(results.length).toBe(20);
+        for(const [i,r] of results.entries()) {
+          expect([r.pass,r.result,r.refusal]).toEqual([false,null,denial]);
+          checkOutcome(r,starts[i]!,'ackermann',arm,gain,undefined,undefined,denial);
+          expect(()=>checkOutcome(r,starts[i]!,'ackermann',arm,1)).toThrow();
+        }
+      }
+    }
+    expect(()=>sourceDecision('Ordinary',{primary,backup:backup.fill(NaN)})).toThrow('nonfinite prediction');
+    expect(()=>sourceDecision('Schur',{primary,backup:new Float64Array()})).toThrow('invalid head input');
+  } finally { plant.free?.(); }
+});
+
 test('offline default exactly follows the shipped actor and switches on the triggering sample',()=>{
   const primary=learner(43,'F').snapshot(), backup=initial(43);
   const weights={primary,backup};
-  const gain=sourceGain('Default',weights);
+  const {gain}=sourceDecision('Default',weights);
   expect(gain).toBeGreaterThan(0);
   for(const body of bodies) {
     const ctx=centreline(body==='diff-drive'?body:'ackermann');

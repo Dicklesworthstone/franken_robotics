@@ -7,7 +7,7 @@ import type {Lane} from './steering_lane';
 import {frozenRoute} from './steering_lane_study';
 import {elapsed,startClock} from './steering_native_study';
 import {breaker,forward,project,width,type Action,type Context,type Observation} from './steering_policy';
-import {add,auditSteering,final,hash,legStarts,routes,validation,
+import {add,auditSteering,final,FlatSteering,hash,legStarts,nativeKind,routes,validation,
   type Arm,type Body,type Start} from './steering_reuse';
 
 export type Plant = Parameters<typeof frozenRoute>[1];
@@ -40,13 +40,25 @@ export function targetCases(body:Body,selected:boolean) {
 
 /** Fit only at the source. Both gain arms pay for the two steering probes.
  * A non-restoring load is a refused model, never a denominator change. */
-export function sourceGain(arm:Arm,weights:Weights) {
-  auditSteering(weights.primary);
-  auditSteering(weights.backup);
-  if (arm!=='Default' && arm!=='Gain') return 1;
-  try { return steeringGain(x=>forward(weights.primary,x)); }
+export type Denial = 'uninformative steering model'|'non-restoring steering response'|null;
+export function sourceDecision(arm:Arm,weights:Weights):{
+    gain:number|null;denial:Denial;calibrationCalls:number} {
+  const native=nativeKind(arm)!==undefined;
+  let flat=false;
+  for(const net of [weights.primary,weights.backup]) {
+    try { auditSteering(net,native); }
+    catch(error) {
+      if (!(error instanceof FlatSteering)) throw error;
+      flat=true;
+    }
+  }
+  if(flat) return {gain:null,denial:'uninformative steering model',calibrationCalls:0};
+  if (arm!=='Default' && arm!=='Gain') return {gain:1,denial:null,calibrationCalls:0};
+  try { return {gain:steeringGain(x=>forward(weights.primary,x)),denial:null,calibrationCalls:2}; }
   catch(error) {
-    if (error instanceof Error && error.message==='non-restoring steering response') return null;
+    if (error instanceof Error && error.message==='non-restoring steering response') {
+      return {gain:null,denial:'non-restoring steering response',calibrationCalls:2};
+    }
     throw error;
   }
 }
@@ -111,13 +123,14 @@ function layout(body:Body,trial:Trial,trained?:Compound) {
 }
 
 export function evaluate(systems:Systems,body:Body,arm:Arm,weights:Weights,gain:number|null,
-  trial:Trial,trained?:Compound) {
+  trial:Trial,trained?:Compound,denial:Denial=null) {
   const {plant,world,protocol}=systems;
   const {suite,initial}=trial;
   const start=startClock();
   const {mode,condition,frame,truth,input,legs}=layout(body,trial,trained);
   const identity={...trial,input};
-  if (gain===null) return {...identity,pass:false,refusal:'non-restoring steering response',
+  if ((gain===null)!==(denial!==null)) throw new Error('missing refusal or unexpected gain');
+  if (gain===null) return {...identity,pass:false,refusal:denial,
     cost:elapsed(start),result:null};
   const actor=policy(body,arm,weights,gain,suite!=='unbounded');
   try {
@@ -151,16 +164,18 @@ const fingerprint=(x:unknown)=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 /** Source and target sweeps must prove the same task and telemetry.
  * A producer-supplied pass flag cannot determine a stopping point. */
 export function checkOutcome(r:Outcome,trial:Trial,body:Body,arm:Arm,gain:number|null,
-  trained?:Compound,loadTick?:number) {
+  trained?:Compound,loadTick?:number,denial:Denial=null) {
   const {legs,mode,input}=layout(body,trial,trained);
   const g=r.result;
   if (r.input!==input || r.suite!==trial.suite||r.side!==trial.side||r.index!==trial.index||
       hash(r.initial)!==hash(trial.initial)||r.pass!==(g?.pass??false)||add(r.cost).wall_us<=0||
-      (gain===null)!==(r.refusal==='non-restoring steering response')) throw new Error('trial substitution');
+      (gain===null)!==(denial!==null) || denial!==null&&r.refusal!==denial) throw new Error('trial substitution');
   if (!g) {
-    if (r.result!==null || (gain===null?!(arm==='Default'||arm==='Gain'):
+    if (r.result!==null || (gain===null?
+        'partial' in r || !(denial==='uninformative steering model' ||
+         denial==='non-restoring steering response'&&(arm==='Default'||arm==='Gain')):
         !['bends','wrong-bends'].includes(r.suite)||
-        !['ambiguous compound projection','compound projection did not converge'].includes(r.refusal)||
+        !r.refusal||!['ambiguous compound projection','compound projection did not converge'].includes(r.refusal)||
         !('partial' in r)||!fingerprint(r.partial.actions))) throw new Error('false refusal');
     return;
   }

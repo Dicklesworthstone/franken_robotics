@@ -5,6 +5,7 @@ use std::fmt;
 use frob_control::PdGains;
 use frob_core::m1_contracts::{Proposed, TorqueCmd};
 
+pub mod augmentation;
 pub mod orbit;
 
 /// Policy construction or evaluation error.
@@ -210,6 +211,12 @@ impl MlpPolicy {
 
     /// Evaluate 2-layer `tanh` MLP forward pass, returning raw dimensionless actions.
     pub fn forward(&self, obs: &[f64]) -> Result<Vec<f64>, PolicyError> {
+        self.forward_cached(obs).map(|(_, output)| output)
+    }
+
+    // PPO reverses the same arithmetic used at collection. Recomputing
+    // hidden units by a different kernel can change a frozen log density.
+    fn forward_cached(&self, obs: &[f64]) -> Result<(Vec<f64>, Vec<f64>), PolicyError> {
         if obs.len() != self.in_dim {
             return Err(PolicyError::DimensionMismatch {
                 expected: self.in_dim,
@@ -245,7 +252,7 @@ impl MlpPolicy {
             }
             out.push(val);
         }
-        Ok(out)
+        Ok((hidden, out))
     }
 
     /// Evaluate MLP forward pass and emit untrusted `Proposed<TorqueCmd>` for downstream shielding.

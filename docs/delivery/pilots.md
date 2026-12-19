@@ -8,8 +8,8 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 
 ## Summary
 
-- Pilots: 43 (Solid-required [S]: 24, Frontier [F]: 17, Moonshot [M]: 2)
-- Statuses: registered=14, running=0, reproduced=13, differs=1, falsifier-holds=2, falsifier-rejected=12, inconclusive=1, withdrawn=0, void=0
+- Pilots: 44 (Solid-required [S]: 24, Frontier [F]: 18, Moonshot [M]: 2)
+- Statuses: registered=15, running=0, reproduced=13, differs=1, falsifier-holds=2, falsifier-rejected=12, inconclusive=1, withdrawn=0, void=0
 
 ## Pilots
 
@@ -58,3 +58,4 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 | PILOT-HAB-02 | robot-advected films | F | tracked low-friction length l = N * 2*pi*r is under one wheel circumference (N = 0, share_at_least_one = 0) across the entire admitted parameter box | none on speed (none on throughput; the count of failure classes a static patch cannot produce) | static film-friction patches [KILL-ADVECT] | falsifier-rejected | falsifier-rejected (host) |
 | PILOT-FARFIELD-01 | far-field field reuse across forks | M | d above 4.21% on the two-room case (two-room-dry or two-room-wet), or b above 5%, or 1 or more tile digest mismatches across the 256x256-tile (16x16 cells/tile) 100-fork lattice | 1 / ((1 - a) + b) for living-field forks (a >= 0.8 only) (with every far tile clean (d = 0, b = 0.01), fork factor 1 / ((1 - a) + b) is 1.23 at a = 0.20, 4.76 at a = 0.80, and 16.7 at a = 0.95; applies only to forks of living-field worlds with a >= 0.8, never to first runs or whole-world reuse) | full-replay forks, exact and with no dependency tracking [KILL-FARFIELD] | falsifier-holds | falsifier-holds (host) |
 | PILOT-HAB-03 | real-place ingestion, twin-package lane | F | any of the three required twin-package items (four non-coplanar landmarks with V / L^3 >= 0.01, a scale witness supporting scale label witnessed or better, or per-region coverage/confidence distinguishing unknown space) is absent, partial, or ambiguous (fail-closed); if so, FD-FSS-01 must land before the importer is funded | none on decision time (no effect on decision time; it is the precondition for any Reality claim about one particular real place (North-Star scenario 'your own kitchen')) | tape-measure survey authored in the interior grammar with every surveyed dimension recorded as measured, labelled as a proxy (N19c-06) [KILL-INGEST] | registered | none |
+| PILOT-EQUIV-01 | equivariant policy networks under Γ_obs | F | equivariant steps / unaugmented steps > 0.70 or equivariance loses to augmentation at equal compute | 2 to 4 (at most \|Γ_obs\| in data) | augmentation and metamorphic testing under Γ_obs [KILL-EQUIV] | registered | none |

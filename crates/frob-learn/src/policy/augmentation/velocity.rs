@@ -1,0 +1,896 @@
+//! Native CPU comparison on the planar four-foot velocity task. This
+//! is a short deterministic experiment with an explicit dynamical model.
+//! It cannot stand in for a free-base or cross-backend qualification.
+//!
+//! All optimizer updates and validation views are sealed before final
+//! evaluation. Training prefixes, physical failures and network work
+//! remain separately inspectable at every checkpoint.
+use super::{ActorCritic, Admission, Config, Error, MlpPolicy, Report, Sample, Trainer, Tying};
+use crate::{GaeConfig, RolloutBuffer, Transition, compute_gae};
+use frob_core::id::{Blake3, hash_blob};
+use frob_core::proof::CanonicalEncoder;
+use frob_core::qty::{Length, Time};
+use frob_spec::VerdictKind;
+use std::time::{Duration, Instant};
+
+mod plant;
+use plant::{PERIOD, SUBSTEPS, Scene, State, axes, errors, observed};
+
+pub const HORIZON: u32 = 10;
+pub const INPUTS: usize = 15;
+pub const ACTIONS: usize = 8;
+/// Native diagnostic target on disjoint development episodes. The full
+/// BD-198 scorecard has a different plant and its own registered threshold.
+pub const TARGET: f64 = 0.60;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slopes {
+    Paired,
+    LeftOnly,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plan {
+    /// Positive, strictly increasing cumulative training episode counts.
+    pub schedule: Vec<u32>,
+    pub episodes_per_update: u32,
+    pub validation_episodes: u32,
+    pub evaluation_episodes: u32,
+    pub hidden: usize,
+    pub sigma: f64,
+    pub slopes: Slopes,
+    pub optimizer: Config,
+}
+
+impl Default for Plan {
+    fn default() -> Self {
+        Self {
+            schedule: vec![16, 32, 64, 128, 256, 512],
+            episodes_per_update: 16,
+            validation_episodes: 16,
+            evaluation_episodes: 32,
+            hidden: 24,
+            sigma: 0.12,
+            slopes: Slopes::Paired,
+            optimizer: Config::default(),
+        }
+    }
+}
+
+impl Plan {
+    fn validate(&self) -> Result<(), Error> {
+        self.optimizer.validate()?;
+        if self.episodes_per_update == 0
+            || !self.episodes_per_update.is_multiple_of(2)
+            || !self.validation_episodes.is_multiple_of(2)
+            || !self.evaluation_episodes.is_multiple_of(2)
+            || self.episodes_per_update > 4096
+            || self.schedule.is_empty()
+            || self.schedule.len() > 128
+            || self.validation_episodes > 4096
+            || self.evaluation_episodes > 4096
+            || self.schedule.last().is_some_and(|&n| n > 65_536)
+            || self.schedule.windows(2).any(|p| p[0] >= p[1])
+            || self
+                .schedule
+                .iter()
+                .any(|&n| n == 0 || !n.is_multiple_of(self.episodes_per_update))
+            || self.hidden == 0
+            || self.hidden > 1024
+            || self.evaluation_episodes == 0
+            || self.validation_episodes == 0
+            || !(self.sigma > 0. && self.sigma.is_finite())
+        {
+            return Err(Error::Invalid("invalid native velocity plan"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Split {
+    Train,
+    Validation,
+    Test,
+    Patch,
+    Shift,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Control<'a> {
+    Learned(&'a ActorCritic),
+    Zero,
+    Random(u64),
+    Constant([f64; ACTIONS]),
+    Nominal,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Stats {
+    pub environment_steps: u64,
+    pub active_contacts: u64,
+    pub solver_iterations: u64,
+    pub max_residual: f64,
+    pub slip_samples: u64,
+    pub patch_contacts: u64,
+    pub overloads: u64,
+}
+impl Stats {
+    fn add(&mut self, rhs: Self) {
+        self.environment_steps += rhs.environment_steps;
+        self.active_contacts += rhs.active_contacts;
+        self.solver_iterations += rhs.solver_iterations;
+        self.max_residual = self.max_residual.max(rhs.max_residual);
+        self.slip_samples += rhs.slip_samples;
+        self.patch_contacts += rhs.patch_contacts;
+        self.overloads += rhs.overloads;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Episode {
+    pub index: u32,
+    pub world: Blake3,
+    pub trajectory: Blake3,
+    pub stats: Stats,
+    pub return_sum: f64,
+    pub normalized_error: [f64; 3],
+    pub distance: Length,
+    pub score: f64,
+    pub crossed: bool,
+    pub verdict: VerdictKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Evaluation {
+    /// Actor calls include residual probes on the common initial views.
+    pub forwards: u64,
+    pub symmetry_residual: Option<f64>,
+    pub split: Split,
+    pub episodes: Vec<Episode>,
+    pub stats: Stats,
+    pub mean_score: f64,
+    pub passes: u32,
+    pub elapsed: Duration,
+}
+impl Evaluation {
+    #[must_use]
+    pub fn reached(&self) -> bool {
+        self.mean_score >= TARGET && f64::from(self.passes) >= TARGET * self.episodes.len() as f64
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Work {
+    pub original_transitions: u64,
+    pub synthetic_transitions: u64,
+    pub collection_forwards: u64,
+    pub freeze_forwards: u64,
+    pub update_forwards: u64,
+    pub backwards: u64,
+    pub diagnostic_forwards: u64,
+    pub updates: u64,
+    pub optimizer_steps: u64,
+    pub physical: Stats,
+    pub failed_training_episodes: u32,
+    pub setup: Duration,
+    pub collection: Duration,
+    pub training: Duration,
+    pub snapshot: Duration,
+    pub validation: Duration,
+    pub validation_steps: u64,
+    pub validation_forwards: u64,
+    pub elapsed: Duration,
+}
+
+#[derive(Clone, Debug)]
+pub struct Checkpoint {
+    pub episodes: u32,
+    pub model: ActorCritic,
+    pub model_id: Blake3,
+    pub trajectory_id: Blake3,
+    pub work: Work,
+    pub latest: Report,
+    pub validation: Evaluation,
+    pub test: Evaluation,
+}
+
+#[derive(Clone, Debug)]
+pub struct Run {
+    pub seed: u64,
+    pub tying: Tying,
+    pub plan: Plan,
+    pub initial_model_id: Blake3,
+    pub checkpoints: Vec<Checkpoint>,
+    pub train_episodes: Vec<Episode>,
+    pub updates: Vec<Report>,
+    pub elapsed: Duration,
+}
+
+fn vector(out: &mut CanonicalEncoder, v: &[f64]) {
+    out.usize(v.len());
+    for &x in v {
+        out.u64(x.to_bits());
+    }
+}
+#[must_use]
+pub fn model_id(model: &ActorCritic) -> Blake3 {
+    let mut out = CanonicalEncoder::new();
+    out.tag(b"frob.cpu-velocity/multilayer-policy/1");
+    for network in [model.actor(), model.critic()] {
+        out.usize(network.in_dim);
+        out.usize(network.hidden_dim);
+        out.usize(network.out_dim);
+        out.u64(network.action_scale.to_bits());
+        out.bool(network.bounded_output);
+        for p in [&network.w1, &network.b1, &network.w2, &network.b2] {
+            vector(&mut out, p);
+        }
+    }
+    out.finish_digest()
+}
+
+// Independent, reproducible addresses for setup, worlds and innovations.
+// Changing the number of evaluations does not consume training randomness.
+struct Stream(u64);
+
+impl Stream {
+    fn new(seed: u64, split: Split, index: u32, purpose: &[u8]) -> Self {
+        let mut key = CanonicalEncoder::new();
+        key.tag(b"frob.cpu-velocity/stream/1");
+        key.u64(seed);
+        key.i8(split as i8);
+        key.u32(index);
+        key.tag(purpose);
+        let mut bytes = [0_u8; 8];
+        bytes.copy_from_slice(&key.finish_digest().as_bytes()[..8]);
+        Self(u64::from_le_bytes(bytes))
+    }
+
+    fn uniform(&mut self) -> f64 {
+        // SplitMix64, retaining 52 bits in the open interval (0,1).
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        (((z ^ (z >> 31)) >> 12) as f64 + 0.5) / 4_503_599_627_370_496.
+    }
+    fn gaussian(&mut self) -> f64 {
+        let r = (-2. * self.uniform().ln()).sqrt();
+        r * (std::f64::consts::TAU * self.uniform()).cos()
+    }
+}
+
+fn scene(seed: u64, split: Split, index: u32, slopes: Slopes) -> Scene {
+    // Mirror partners have equal mass. Include both hands in training,
+    // along with ordinary surfaces and symmetric transverse slopes.
+    let mut random = Stream::new(seed, split, index / 2, b"world");
+    let slippery =
+        split == Split::Patch || (split == Split::Train && (index / 2).is_multiple_of(4));
+    let traction = if slippery {
+        [90, 960]
+    } else if split == Split::Shift {
+        std::array::from_fn(|_| 320 + (240. * random.uniform()) as u32)
+    } else {
+        std::array::from_fn(|_| 720 + (400. * random.uniform()) as u32)
+    };
+    let scene = Scene {
+        range_mm: 2400 + (2100. * random.uniform()) as i64,
+        lateral: ((2. * random.uniform() - 1.) * 100_000.) as i64,
+        rate: ((2. * random.uniform() - 1.) * 250_000.) as i64,
+        transverse: ((2. * random.uniform() - 1.) * 100_000.) as i64,
+        phase: random.uniform() > 0.5,
+        traction,
+        lidar: true,
+    };
+    let mut paired = if index.is_multiple_of(2) {
+        scene
+    } else {
+        scene.mirrored()
+    };
+    if slopes == Slopes::LeftOnly {
+        paired.transverse = paired.transverse.abs().max(1);
+    }
+    paired
+}
+
+fn network(seed: u64, hidden: usize, zero: bool) -> Result<ActorCritic, Error> {
+    let mut random = Stream::new(seed, Split::Train, 0, b"initial weights");
+    let mut mlp = |outputs: usize| -> Result<MlpPolicy, Error> {
+        let mut weights = |n: usize, scale: f64| -> Vec<f64> {
+            if zero {
+                vec![0.; n]
+            } else {
+                (0..n).map(|_| random.gaussian() * scale).collect()
+            }
+        };
+        Ok(MlpPolicy::new(
+            INPUTS,
+            hidden,
+            outputs,
+            weights(hidden * INPUTS, 0.5 / (INPUTS as f64).sqrt()),
+            vec![0.; hidden],
+            weights(hidden * outputs, 0.04 / (hidden as f64).sqrt()),
+            vec![0.; outputs],
+            1.,
+            false,
+        )?)
+    };
+    ActorCritic::new(mlp(ACTIONS)?, mlp(1)?)
+}
+
+fn world_id(scene: Scene) -> Blake3 {
+    let mut out = CanonicalEncoder::new();
+    out.tag(b"frob.cpu-velocity/world/1");
+    for x in [scene.range_mm, scene.lateral, scene.rate, scene.transverse] {
+        out.i128(i128::from(x));
+    }
+    for x in scene.traction {
+        out.u32(x);
+    }
+    out.bool(scene.phase);
+    out.bool(scene.lidar);
+    out.finish_digest()
+}
+
+enum Policy<'a> {
+    Sample {
+        model: &'a ActorCritic,
+        random: Stream,
+        store: &'a mut Vec<Sample>,
+    },
+    Mean(&'a ActorCritic),
+    Constant([f64; ACTIONS]),
+    Nominal,
+}
+
+fn play(
+    s: Scene,
+    index: u32,
+    admission: &Admission,
+    mut policy: Policy<'_>,
+) -> Result<Episode, Error> {
+    let mut state = State::default();
+    let mut trace = CanonicalEncoder::new();
+    let world = world_id(s);
+    trace.tag(b"frob.cpu-velocity/path/1");
+    trace.blake3(world);
+    let mut stats = Stats::default();
+    let mut return_sum = 0.;
+    let mut rates = [0.; 3];
+    let mut obs = state.observe(s);
+    for t in 0..HORIZON {
+        let (limited, behavior) = match &mut policy {
+            Policy::Sample { model, random, .. } => {
+                let noise: [f64; ACTIONS] = std::array::from_fn(|_| random.gaussian());
+                let draw = model.draw(admission, &obs, &noise)?;
+                (draw.limited, Some((draw.latent, draw.log_prob, draw.value)))
+            }
+            Policy::Mean(model) => (admission.clipped(&model.actor().forward(&obs)?)?, None),
+            Policy::Constant(a) => (admission.clipped(a)?, None),
+            Policy::Nominal => (admission.clipped(&state.nominal(s))?, None),
+        };
+        let step = state.step(s, &limited, 64)?;
+        let next = state.observe(s);
+        stats.add(step.stats);
+        return_sum += step.reward;
+        if t >= 2 {
+            for (sum, v) in rates.iter_mut().zip(step.rates) {
+                *sum += v / f64::from(HORIZON - 2);
+            }
+        }
+        vector(&mut trace, &obs);
+        vector(&mut trace, &limited);
+        vector(&mut trace, &step.rates);
+        trace.u64(step.reward.to_bits());
+        trace.u64(step.stats.environment_steps);
+        trace.u64(step.stats.slip_samples);
+        trace.u64(step.stats.overloads);
+        trace.u64(step.stats.patch_contacts);
+        trace.u64(step.stats.solver_iterations);
+        trace.u64(step.stats.max_residual.to_bits());
+        if let (Policy::Sample { store, .. }, Some((latent, log_prob, value))) =
+            (&mut policy, behavior)
+        {
+            vector(&mut trace, &latent);
+            trace.u64(log_prob.to_bits());
+            trace.u64(value.to_bits());
+            let tracked = errors(step.rates, s.goal()).iter().all(|x| x.abs() <= 1.);
+            let transition = Transition {
+                tick: u64::from(index) * u64::from(HORIZON) + u64::from(t),
+                obs,
+                action: latent,
+                reward: step.reward,
+                value_estimate: value,
+                done: t + 1 == HORIZON,
+                task_verdict: if tracked {
+                    VerdictKind::Pass
+                } else {
+                    VerdictKind::Fail
+                },
+            };
+            store.push(Sample {
+                transition,
+                next_obs: next.clone(),
+                log_prob,
+                dt_sim: Time::new(PERIOD),
+                environment_steps: SUBSTEPS,
+                weight: 1.,
+                advantage: 0.,
+                value_target: 0.,
+            });
+        }
+        obs = next;
+    }
+    vector(&mut trace, &obs);
+    vector(&mut trace, &state.displacement());
+    let normalized_error = errors(rates, s.goal());
+    let score = (-0.5 * normalized_error.iter().map(|x| x * x).sum::<f64>() / 3.).exp();
+    let distance_m = state.displacement()[0];
+    let crossed = distance_m >= 0.25 && stats.patch_contacts > 0;
+    let pass = normalized_error.iter().all(|x| x.abs() <= 1.)
+        && stats.overloads == 0
+        && distance_m >= 0.25;
+    Ok(Episode {
+        index,
+        world,
+        trajectory: trace.finish_digest(),
+        stats,
+        return_sum,
+        normalized_error,
+        score,
+        distance: Length::new(distance_m),
+        crossed,
+        verdict: if pass {
+            VerdictKind::Pass
+        } else {
+            VerdictKind::Fail
+        },
+    })
+}
+
+fn admission(
+    seed: u64,
+    split: Split,
+    offset: u32,
+    count: u32,
+    plan: &Plan,
+    tying: Tying,
+) -> Result<Admission, Error> {
+    let worlds = (offset..offset + count)
+        .map(|index| scene(seed, split, index, plan.slopes).atom())
+        .collect::<Vec<_>>();
+    Admission::declare(&observed(true)?, &worlds, &axes(plan.sigma), tying)
+}
+
+/// Check the actual first training law, without constructing a network,
+/// stepping the plant or claiming the empirical check has passed.
+pub fn preview(seed: u64, tying: Tying, plan: &Plan) -> Result<Admission, Error> {
+    plan.validate()?;
+    admission(seed, Split::Train, 0, plan.episodes_per_update, plan, tying)
+}
+
+/// Evaluate a frozen mean or one of the independent negative controls.
+/// No stream advances any training or optimizer state.
+pub fn evaluate(
+    seed: u64,
+    split: Split,
+    program: Control<'_>,
+    plan: &Plan,
+) -> Result<Evaluation, Error> {
+    let start = Instant::now();
+    plan.validate()?;
+    let count = if split == Split::Validation {
+        plan.validation_episodes
+    } else {
+        plan.evaluation_episodes
+    };
+    let permit = admission(seed, split, 0, count, plan, Tying::None)?;
+    let initialized;
+    let control = match program {
+        Control::Zero | Control::Random(_) => {
+            let (key, zero) = match program {
+                Control::Random(n) => (n, false),
+                _ => (0, true),
+            };
+            initialized = network(key, plan.hidden, zero)?;
+            Control::Learned(&initialized)
+        }
+        other => other,
+    };
+    let mut episodes = Vec::with_capacity(count as usize);
+    let mut starts = Vec::with_capacity(count as usize);
+    let mut passes = 0;
+    let mut stats = Stats::default();
+    let mut total = 0.;
+    let mut forwards = 0;
+    for index in 0..count {
+        let s = scene(seed, split, index, plan.slopes);
+        let policy = match control {
+            Control::Learned(model) => {
+                starts.push(State::default().observe(s));
+                forwards += u64::from(HORIZON);
+                Policy::Mean(model)
+            }
+            Control::Constant(a) => Policy::Constant(a),
+            Control::Nominal => Policy::Nominal,
+            _ => return Err(Error::Invalid("unresolved evaluation control")),
+        };
+        let episode = play(s, index, &permit, policy)?;
+        total += episode.score;
+        passes += u32::from(episode.verdict.is_pass());
+        stats.add(episode.stats);
+        episodes.push(episode);
+    }
+    let symmetry_residual = if let Control::Learned(model) = control {
+        forwards += u64::from(count) * permit.elements().len() as u64;
+        Some(model.residual(&permit, &starts)?)
+    } else {
+        None
+    };
+    Ok(Evaluation {
+        split,
+        episodes,
+        stats,
+        mean_score: total / f64::from(count),
+        passes,
+        symmetry_residual,
+        forwards,
+        elapsed: start.elapsed(),
+    })
+}
+
+// Exactly one GAE pass over actual trajectories. An augmented copy
+// neither triggers a new simulation nor creates a second advantage.
+fn targets(samples: &mut [Sample]) -> Result<(), Error> {
+    let mut buffer = RolloutBuffer::with_capacity(samples.len());
+    for s in samples.iter() {
+        buffer.push(s.transition.clone());
+    }
+    let gae = compute_gae(
+        &buffer,
+        GaeConfig {
+            gamma: (-0.5025 * PERIOD).exp(),
+            lambda: (-2.565 * PERIOD).exp(),
+            bootstrap_value: 0.,
+        },
+    )
+    .map_err(|_| Error::Invalid("invalid original rollout for GAE"))?;
+    for ((s, a), v) in samples.iter_mut().zip(gae.advantages).zip(gae.returns) {
+        s.advantage = a;
+        s.value_target = v;
+    }
+    Ok(())
+}
+
+/// Train on fixed prefixes. Both arms use the same random addresses,
+/// drive limits, validation cadence and optimizer. A failed contact
+/// solve returns its tick, foot and residual without imputing an episode.
+pub fn run(seed: u64, tying: Tying, plan: &Plan) -> Result<Run, Error> {
+    let started = Instant::now();
+    plan.validate()?;
+    let mut trainer = Trainer::new(network(seed, plan.hidden, false)?);
+    let initial_model_id = model_id(trainer.model());
+    let mut trajectory_id = hash_blob(b"frob.cpu-velocity/prefix/1");
+    let mut work = Work {
+        setup: started.elapsed(),
+        ..Work::default()
+    };
+    let mut frozen = Vec::new();
+    let mut train_episodes = Vec::new();
+    let mut updates = Vec::new();
+    let mut offset = 0;
+    for &episodes in &plan.schedule {
+        while offset < episodes {
+            let start = Instant::now();
+            let permit = admission(
+                seed,
+                Split::Train,
+                offset,
+                plan.episodes_per_update,
+                plan,
+                tying,
+            )?;
+            let mut samples = Vec::with_capacity((plan.episodes_per_update * HORIZON) as usize);
+            for index in offset..offset + plan.episodes_per_update {
+                let policy = Policy::Sample {
+                    model: trainer.model(),
+                    random: Stream::new(seed, Split::Train, index, b"latent innovations"),
+                    store: &mut samples,
+                };
+                let episode = play(scene(seed, Split::Train, index, plan.slopes), index, &permit, policy)?;
+                work.physical.add(episode.stats);
+                work.failed_training_episodes += u32::from(!episode.verdict.is_pass());
+                let mut prefix = CanonicalEncoder::new();
+                prefix.blake3(trajectory_id);
+                prefix.blake3(episode.trajectory);
+                trajectory_id = prefix.finish_digest();
+                train_episodes.push(episode);
+            }
+            work.collection += start.elapsed();
+            let start = Instant::now();
+            targets(&mut samples)?;
+            let report = trainer.update(&permit, &samples, plan.optimizer)?;
+            work.training += start.elapsed();
+            work.updates += 1;
+            work.optimizer_steps += u64::from(report.cost.epochs);
+            work.original_transitions += report.cost.original_transitions;
+            work.synthetic_transitions += report.cost.synthetic_transitions;
+            work.collection_forwards += 2 * report.cost.original_transitions;
+            work.freeze_forwards += report.cost.freeze_forwards;
+            work.update_forwards += report.cost.update_forwards;
+            work.backwards += report.cost.backwards;
+            work.diagnostic_forwards += report.cost.diagnostic_forwards;
+            updates.push(report);
+            offset += plan.episodes_per_update;
+        }
+        let start = Instant::now();
+        let model = trainer.model().clone();
+        let digest = model_id(&model);
+        let latest = updates
+            .last()
+            .ok_or(Error::Invalid("missing optimizer update"))?
+            .clone();
+        work.snapshot += start.elapsed();
+        let validation = evaluate(seed, Split::Validation, Control::Learned(&model), plan)?;
+        work.validation += validation.elapsed;
+        work.validation_steps += validation.stats.environment_steps;
+        work.validation_forwards += validation.forwards;
+        work.elapsed = started.elapsed();
+        frozen.push((
+            episodes,
+            model,
+            digest,
+            trajectory_id,
+            work,
+            latest,
+            validation,
+        ));
+    }
+    let mut checkpoints = Vec::with_capacity(frozen.len());
+    for (episodes, model, model_id, trajectory_id, work, latest, validation) in frozen {
+        let test = evaluate(seed, Split::Test, Control::Learned(&model), plan)?;
+        checkpoints.push(Checkpoint {
+            episodes,
+            model,
+            model_id,
+            trajectory_id,
+            work,
+            latest,
+            validation,
+            test,
+        });
+    }
+    Ok(Run {
+        seed,
+        tying,
+        plan: plan.clone(),
+        initial_model_id,
+        checkpoints,
+        train_episodes,
+        updates,
+        elapsed: started.elapsed(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::augmentation::{Batch, DropReason, Trivial};
+    use frob_algebra::group::context::{Breaker, Frame};
+
+    fn hand() -> Scene {
+        Scene {
+            range_mm: 3000,
+            lateral: 42_000,
+            rate: -130_000,
+            transverse: 55_000,
+            traction: [90, 960],
+            phase: true,
+            lidar: true,
+        }
+    }
+    fn permitted(s: Scene) -> Admission {
+        Admission::declare(
+            &observed(s.lidar).unwrap(),
+            &[s.atom(), s.mirrored().atom()],
+            &axes(0.12),
+            Tying::Augmentation,
+        )
+        .unwrap()
+    }
+    fn error(a: &[f64], b: &[f64]) -> f64 {
+        assert_eq!(a.len(), b.len());
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn gamma_aug_excludes_fore_aft_with_front_lidar() {
+        assert_eq!(observed(false).unwrap().elements().elements(), [0, 1, 2, 3]);
+        let group = observed(true).unwrap();
+        assert_eq!(group.elements().elements(), [0, 1]);
+        let a = permitted(hand());
+        assert_eq!(a.elements(), [0, 1]);
+        assert!(
+            a.dropped().iter().any(
+                |d| d.element == 2 && d.reason == DropReason::Observation(Breaker::Calibration)
+            )
+        );
+        assert_eq!(a.latent(2, &[0.; 8]), Err(Error::OutsideGroup(2)));
+    }
+
+    #[test]
+    fn gamma_aug_admits_mirror_with_symmetric_slopes() {
+        let s = hand();
+        let a = permitted(s);
+        assert_eq!(a.elements(), [0, 1]);
+        let frame = Frame::new(observed(true).unwrap().elements().parent(), 1).unwrap();
+        assert!(!frame.fixes_direction(s.atom().gravity));
+        assert!(!frame.fixes(&s.atom().patch));
+        assert_eq!(
+            frame.grid_vector(s.atom().gravity, false),
+            Some(s.mirrored().atom().gravity)
+        );
+    }
+
+    #[test]
+    fn gamma_aug_refuses_one_sided_slopes() {
+        let s = hand();
+        let mut wrong = s.mirrored();
+        wrong.transverse = s.transverse;
+        let group = observed(true).unwrap();
+        let refused = |worlds: &[_]| {
+            let err =
+                Admission::declare(&group, worlds, &axes(0.12), Tying::Augmentation).unwrap_err();
+            let Error::Trivial(report) = err else {
+                panic!("wrong refusal {err}")
+            };
+            assert!(
+                report
+                    .elements_dropped
+                    .iter()
+                    .any(|d| d.element == 1 && d.reason == DropReason::WorldLaw)
+            );
+        };
+        refused(&[s.atom(), wrong.atom()]);
+        let mut overweight = s.mirrored().atom();
+        overweight.multiplicity = 2;
+        refused(&[s.atom(), overweight]);
+        let mut wrong_command = s.mirrored().atom();
+        wrong_command.command = s.atom().command;
+        refused(&[s.atom(), wrong_command]);
+        // Each marginal is symmetric. A joint mirror toggles all three
+        // bits, sending this even-parity support to a disjoint odd one.
+        let atoms = [s.atom(), s.mirrored().atom()];
+        let even = [(0, 0, 0), (1, 0, 1), (1, 1, 0), (0, 1, 1)].map(|(terrain, command, phase)| {
+            super::super::World {
+                command: atoms[command].command,
+                support: atoms[phase].support.clone(),
+                ..atoms[terrain].clone()
+            }
+        });
+        refused(&even);
+        assert_eq!(Trivial::EXIT, 3);
+        assert_eq!(Trivial::SLUG, "tying-group-trivial");
+        assert_eq!(Trivial::POINTER, "tying");
+        assert_eq!(Trivial::OBSERVED, "aug order 1");
+        assert!(Trivial::REPAIRS[0].contains("--tying none"));
+        assert!(Trivial::REPAIRS[1].contains("frob analyze symmetry"));
+        let baseline = Admission::declare(&group, &[s.atom()], &axes(0.12), Tying::None).unwrap();
+        assert_eq!(baseline.elements(), [0]);
+    }
+
+    #[test]
+    fn sagittal_mirror_parity_pitch_keeps_sign() {
+        let a = permitted(hand());
+        let motors = a.latent(1, &[1., 2., 3., 4., 5., 6., 7., 8.]).unwrap();
+        assert_eq!(motors, [3., -4., 1., -2., 7., -8., 5., -6.]);
+        let mut channels = [0.; INPUTS];
+        channels[0] = 1.;
+        channels[1] = 2.;
+        channels[2] = 3.;
+        channels[5] = 4.;
+        let mirrored = a.observation(1, &channels).unwrap();
+        assert_eq!(&mirrored[..3], &[1., -2., -3.]);
+        assert_eq!(mirrored[5], -4.);
+    }
+
+    fn transformed_error(mutant: Option<f64>, bias: f64) -> (f64, f64) {
+        let s = hand();
+        let permit = permitted(s);
+        let (mut left, mut right) = (State::default(), State::default());
+        let mut worst = 0.0_f64;
+        let mut reward = 0.0_f64;
+        for tick in 0..HORIZON {
+            let latent = [1.57, 0.16, 0.8, -0.14, 0.43, 0.25, 0.28, -0.20];
+            let mut image = permit.latent(1, &latent).unwrap();
+            if let Some(sign) = mutant {
+                for (dst, src) in image.chunks_exact_mut(2).zip([1, 0, 3, 2]) {
+                    dst[0] = sign * latent[2 * src];
+                    dst[1] = sign * latent[2 * src + 1];
+                }
+            }
+            let a = left.step(s, &permit.clipped(&latent).unwrap(), 64).unwrap();
+            let b = right
+                .step(s.mirrored(), &permit.clipped(&image).unwrap(), 64)
+                .unwrap();
+            assert_eq!(a.stats.environment_steps, u64::from(SUBSTEPS));
+            assert_eq!(a.stats.active_contacts, 2 * u64::from(SUBSTEPS));
+            assert_eq!(left.tick, tick + 1);
+            let transformed = permit.observation(1, &left.observe(s)).unwrap();
+            let actual = right.observe(s.mirrored());
+            worst = worst.max(error(&transformed, &actual));
+            reward =
+                reward.max(((a.reward + bias * a.rates[1]) - (b.reward + bias * b.rates[1])).abs());
+        }
+        (worst, reward)
+    }
+
+    #[test]
+    fn augment_transition_is_real_transition_of_mirrored_world() {
+        let (next, reward) = transformed_error(None, 0.);
+        assert!(
+            next < 1e-11 && reward < 1e-11,
+            "next {next}, reward {reward}"
+        );
+        assert!(transformed_error(None, 1.).1 > 1e-3);
+    }
+
+    #[test]
+    fn wrong_parity_tables_detected() {
+        for sign in [1., -1.] {
+            assert!(transformed_error(Some(sign), 0.).0 > 1e-2);
+        }
+    }
+
+    #[test]
+    fn unverified_contact_never_commits_partial_state() {
+        let mut state = State::default();
+        let before = state.observe(hand());
+        assert!(matches!(
+            state.step(hand(), &[1.; ACTIONS], 1),
+            Err(Error::Contact { .. })
+        ));
+        assert_eq!(state.tick, 0);
+        assert_eq!(state.displacement(), [0.; 2]);
+        assert_eq!(state.observe(hand()), before);
+    }
+
+    #[test]
+    fn physical_rollout_includes_latent_images_and_preserves_terminal_masks() {
+        let fixture = hand();
+        let permit = permitted(fixture);
+        let model = network(5, 8, false).unwrap();
+        let mut original = Vec::new();
+        for (i, world) in [fixture, fixture.mirrored()].into_iter().enumerate() {
+            play(
+                world,
+                i as u32,
+                &permit,
+                Policy::Sample {
+                    model: &model,
+                    random: Stream::new(5, Split::Train, i as u32, b"draw"),
+                    store: &mut original,
+                },
+            )
+            .unwrap();
+        }
+        targets(&mut original).unwrap();
+        let batch = Batch::freeze(&model, &permit, &original).unwrap();
+        assert_eq!(batch.images().len(), 4 * HORIZON as usize);
+        for pair in batch.images().chunks_exact(2) {
+            let (a, b) = (&pair[0].sample, &pair[1].sample);
+            assert_eq!(a.transition.reward, b.transition.reward);
+            assert_eq!(a.transition.done, b.transition.done);
+            assert_eq!(a.transition.task_verdict, b.transition.task_verdict);
+            assert_eq!(a.advantage, b.advantage);
+            assert_eq!(a.value_target, b.value_target);
+            assert_eq!(a.dt_sim, b.dt_sim);
+            assert_eq!(a.weight, b.weight);
+            assert_eq!(permit.observation(1, &a.next_obs).unwrap(), b.next_obs);
+        }
+    }
+}

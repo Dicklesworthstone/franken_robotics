@@ -19,6 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use frob_core::registry::toml::{self, Fields, Value};
@@ -396,8 +397,11 @@ impl WorkspacePackages {
             return;
         };
 
-        // Pass 1: collect WP issue ids -> WP external_ref and upper-tier tags.
+        // Pass 1: collect WP issue ids -> WP external_ref, upper-tier tags, and every
+        // `parent-child` edge so multi-hop sub-epics (e.g. N20a-19 -> BD-418 -> WP-74)
+        // resolve transitively to their enclosing work package.
         let mut wp_id_to_ref: BTreeMap<String, String> = BTreeMap::new();
+        let mut issue_parent: BTreeMap<String, String> = BTreeMap::new();
         let mut bead_parent_ids: Vec<(String, String)> = Vec::new();
 
         for line in text.lines() {
@@ -454,24 +458,39 @@ impl WorkspacePackages {
                         },
                     );
                 }
-            } else if let Some(bead_ref) = ext_ref
-                && let Some(deps) = val.get("dependencies").and_then(JsonValue::as_array)
-            {
+            } else if let Some(deps) = val.get("dependencies").and_then(JsonValue::as_array) {
                 for dep in deps {
                     if dep.get("type").and_then(JsonValue::as_str) == Some("parent-child")
                         && let Some(parent_id) =
                             dep.get("depends_on_id").and_then(JsonValue::as_str)
                     {
-                        bead_parent_ids.push((bead_ref.to_owned(), parent_id.to_owned()));
+                        if let Some(issue_id) = id {
+                            issue_parent
+                                .entry(issue_id.to_owned())
+                                .or_insert_with(|| parent_id.to_owned());
+                        }
+                        if let Some(bead_ref) = ext_ref {
+                            bead_parent_ids.push((bead_ref.to_owned(), parent_id.to_owned()));
+                        }
                     }
                 }
             }
         }
 
-        // Pass 2: resolve parent issue ids to WP-nn external refs.
-        for (bead_ref, parent_id) in bead_parent_ids {
-            if let Some(wp_ref) = wp_id_to_ref.get(&parent_id) {
-                self.bead_to_package.insert(bead_ref, wp_ref.clone());
+        // Pass 2: walk `parent-child` edges transitively (cycle-safe) until an enclosing WP-nn
+        // ancestor is reached.
+        for (bead_ref, first_parent_id) in bead_parent_ids {
+            let mut curr: &str = first_parent_id.as_str();
+            let mut visited: BTreeSet<&str> = BTreeSet::new();
+            while visited.insert(curr) {
+                if let Some(wp_ref) = wp_id_to_ref.get(curr) {
+                    self.bead_to_package.insert(bead_ref, wp_ref.clone());
+                    break;
+                }
+                let Some(next) = issue_parent.get(curr) else {
+                    break;
+                };
+                curr = next.as_str();
             }
         }
     }
@@ -557,6 +576,89 @@ impl WorkspacePackages {
                         milestone: resolved_ms,
                         mechanisms: Vec::new(),
                     });
+            }
+        }
+
+        // When `.beads/issues.jsonl` is excluded (e.g. remote clean build sync), reconstruct
+        // transitive `bead -> WP-*` parent chains from tracked staging front-matter.
+        if self.bead_to_package.is_empty() {
+            self.load_staging_bead_parents(root);
+        }
+    }
+
+    fn load_staging_bead_parents(&mut self, root: &Path) {
+        let defs_root = root.join("planning/fable/beads/defs");
+        let Ok(unit_rd) = fs::read_dir(&defs_root) else {
+            return;
+        };
+        let mut unit_dirs: Vec<_> = unit_rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        unit_dirs.sort();
+
+        let mut parent_by_key: BTreeMap<String, String> = BTreeMap::new();
+        for udir in unit_dirs {
+            let Ok(rd) = fs::read_dir(&udir) else {
+                continue;
+            };
+            let mut files: Vec<_> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("md"))
+                .collect();
+            files.sort();
+
+            for path in files {
+                let Ok(file) = fs::File::open(&path) else {
+                    continue;
+                };
+                let mut reader = BufReader::new(file);
+                let mut line = String::new();
+                if reader.read_line(&mut line).ok().unwrap_or(0) == 0 || line.trim() != "---" {
+                    continue;
+                }
+                let mut key = String::new();
+                let mut parent = String::new();
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).ok().unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let trimmed = line.trim();
+                    if trimmed == "---" {
+                        break;
+                    }
+                    if let Some(rest) = trimmed.strip_prefix("key:") {
+                        key = rest.trim().trim_matches('"').trim_matches('\'').to_owned();
+                    } else if let Some(rest) = trimmed.strip_prefix("parent:") {
+                        parent = rest.trim().trim_matches('"').trim_matches('\'').to_owned();
+                    }
+                }
+                if !key.is_empty() && !parent.is_empty() {
+                    parent_by_key.insert(key, parent);
+                }
+            }
+        }
+
+        for (bead_key, first_parent) in &parent_by_key {
+            if bead_key.starts_with("WP-") {
+                continue;
+            }
+            let mut curr: &str = first_parent.as_str();
+            let mut visited: BTreeSet<&str> = BTreeSet::new();
+            visited.insert(bead_key.as_str());
+            while visited.insert(curr) {
+                if curr.starts_with("WP-") {
+                    self.bead_to_package
+                        .insert(bead_key.clone(), curr.to_owned());
+                    break;
+                }
+                let Some(next) = parent_by_key.get(curr) else {
+                    break;
+                };
+                curr = next.as_str();
             }
         }
     }

@@ -3,7 +3,11 @@
 //! In-workspace oracle re-derivation and negative-control tests for the tactile-arrays
 //! analytic Hertz indentation pilot (`N20a-18`, `WP-74`, `BD-418`, §20.5, `KILL-TAXEL`, `KA-523`).
 
-use frob_conformance::pilots::PilotStatus;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use frob_conformance::pilots::tactile_arrays::{
     HertzFixture, KA_523_F32_REL_TOL, KA_523_F64_REL_TOL, TACTILE_COST_LIMIT,
     TACTILE_FALLBACK_MODEL, TACTILE_KILL_GATE, TACTILE_NOT_DUE_REASON, TactileArrayVerdict,
@@ -11,6 +15,30 @@ use frob_conformance::pilots::tactile_arrays::{
     decide_tactile_arrays, evaluate_taxel_grid, hertz_peak_pressure_pa, numeric_clipped_load_n,
     numeric_disc_total_load_n, saturation_radius_m,
 };
+use frob_conformance::pilots::{PILOTS_PATH, PilotStatus, WorkspacePackages, fundable_bead_at};
+use frob_conformance::reasons::HarnessReason;
+
+static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("workspace root")
+}
+
+fn scratch_dir(tag: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "frob_n20a18_{tag}_{}_{seq}_{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).expect("create scratch dir");
+    dir
+}
 
 /// Planted defect selected by the e2e script's `--verify-plants` run (`FROB_PILOT_PLANT`). The
 /// named mutant then replaces the honest model in the truth checks below, which must fail.
@@ -248,4 +276,83 @@ fn falsifier_rule_table() {
             mut_rep.normal_sum_n / fx.load_n,
         );
     }
+}
+
+#[test]
+fn n20a_19_blocked_until_tactile_pilot_registered() {
+    let root = workspace_root();
+    let ws = WorkspacePackages::load(&root);
+    assert_eq!(
+        ws.bead_to_package.get("BD-418").map(String::as_str),
+        Some("WP-74"),
+        "BD-418 tactile epic must resolve to WP-74"
+    );
+    assert_eq!(
+        ws.bead_to_package.get("N20a-19").map(String::as_str),
+        Some("WP-74"),
+        "N20a-19 (child of BD-418 -> WP-74) must transitively resolve to WP-74"
+    );
+
+    let pilots_raw = fs::read_to_string(root.join(PILOTS_PATH)).expect("read pilots.toml");
+    if !pilots_raw.contains("docs/pilots/sense-tactile-arrays.md") {
+        let bf = fundable_bead_at(&root, "N20a-19").expect("fundable_bead_at N20a-19");
+        assert_eq!(bf.work_package.as_deref(), Some("WP-74"));
+        assert!(
+            !bf.fundable,
+            "N20a-19 must not be fundable while no tactile pilot is registered in pilots.toml: {bf:?}"
+        );
+        assert_eq!(bf.reason, Some(HarnessReason::Missing));
+    }
+}
+
+#[test]
+fn transitive_epic_parent_resolved_without_beads_jsonl_and_with_cycles() {
+    let root = workspace_root();
+    // 1. Staging-file fallback (no `.beads/issues.jsonl`) resolves 2-hop N20a-19 -> BD-418 -> WP-74.
+    let staging_only = scratch_dir("staging_fallback");
+    for rel in [
+        "docs/delivery/work-packages.plan.tsv",
+        "planning/fable/beads/defs/U44/WP-74.md",
+        "planning/fable/beads/defs/U38a/BD-418.md",
+        "planning/fable/beads/defs/U20a/N20a-19.md",
+    ] {
+        let dst = staging_only.join(rel);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).expect("mkdir parent");
+        }
+        fs::copy(root.join(rel), &dst).expect("copy staging file");
+    }
+    let ws_staging = WorkspacePackages::load(&staging_only);
+    assert!(ws_staging.upper_tier_packages.contains_key("WP-74"));
+    assert_eq!(
+        ws_staging
+            .bead_to_package
+            .get("N20a-19")
+            .map(String::as_str),
+        Some("WP-74")
+    );
+
+    // 2. `.beads/issues.jsonl` transitive resolution handles both multi-hop epics and cyclic parents.
+    let jsonl_scratch = scratch_dir("jsonl_transitive");
+    fs::create_dir_all(jsonl_scratch.join(".beads")).expect("mkdir .beads");
+    let synthetic_jsonl = concat!(
+        "{\"id\":\"frob-wp-74-ajd\",\"external_ref\":\"WP-74\",\"title\":\"WP-74 Frontier\",\"labels\":[\"m6\",\"frontier\",\"moonshot\"],\"dependencies\":[]}\n",
+        "{\"id\":\"frob-bd-418-6rd\",\"external_ref\":\"BD-418\",\"title\":\"Epic tactile\",\"labels\":[\"m6\",\"moonshot\"],\"dependencies\":[{\"type\":\"parent-child\",\"depends_on_id\":\"frob-wp-74-ajd\"}]}\n",
+        "{\"id\":\"frob-n20a-19-ekqxb\",\"external_ref\":\"N20a-19\",\"title\":\"Tactile arrays\",\"labels\":[\"m6\",\"frontier\"],\"dependencies\":[{\"type\":\"parent-child\",\"depends_on_id\":\"frob-bd-418-6rd\"}]}\n",
+        "{\"id\":\"frob-cyc-a\",\"external_ref\":\"CYC-A\",\"title\":\"Cycle A\",\"labels\":[],\"dependencies\":[{\"type\":\"parent-child\",\"depends_on_id\":\"frob-cyc-b\"}]}\n",
+        "{\"id\":\"frob-cyc-b\",\"external_ref\":\"CYC-B\",\"title\":\"Cycle B\",\"labels\":[],\"dependencies\":[{\"type\":\"parent-child\",\"depends_on_id\":\"frob-cyc-a\"}]}\n",
+    );
+    fs::write(jsonl_scratch.join(".beads/issues.jsonl"), synthetic_jsonl)
+        .expect("write synthetic issues.jsonl");
+    let ws_jsonl = WorkspacePackages::load(&jsonl_scratch);
+    assert_eq!(
+        ws_jsonl.bead_to_package.get("N20a-19").map(String::as_str),
+        Some("WP-74")
+    );
+    assert_eq!(
+        ws_jsonl.bead_to_package.get("BD-418").map(String::as_str),
+        Some("WP-74")
+    );
+    assert!(!ws_jsonl.bead_to_package.contains_key("CYC-A"));
+    assert!(!ws_jsonl.bead_to_package.contains_key("CYC-B"));
 }

@@ -12,7 +12,7 @@ Sorted by family (`1xx`..`9xx`), then numerically; codes are compared as whole t
 | `1xx` | Design and model | 3 | 42 | 0 | 0 | ok (55 free 3-digit) |
 | `2xx` | Numerics and integrator admission | 3 | 26 | 8 | 0 | ok (72 free 3-digit) |
 | `3xx` | Scene | 3 | 22 | 0 | 0 | ok (77 free 3-digit) |
-| `4xx` | Control and estimation | 3 | 17 | 2 | 0 | ok (82 free 3-digit) |
+| `4xx` | Control and estimation | 3 | 17 | 3 | 0 | ok (82 free 3-digit) |
 | `5xx` | Learning and evaluation protocol | 3 | 56 | 19 | 0 | ok (3 free 3-digit) |
 | `6xx` | Backend and device | 6 | 18 | 18 | 0 | ok (80 free 3-digit) |
 | `7xx` | Budget and capability | 4 | 19 | 14 | 0 | ok (78 free 3-digit) |
@@ -46,6 +46,7 @@ _No rows registered yet at current milestone._
 |---|---|---|---:|
 | `FROB-REF-443` | A symmetry consumer names a group element outside the current observation-preserving subgroup Γ_obs or presents a stale subgroup | §20.18 | 3 |
 | `FROB-REF-461` | A symmetric reduction requests a group outside Γ_use or the reduced and full models disagree at a mode switch | §22.14 | 3 |
+| `FROB-REF-464` | An estimator was scored with a fitted scale, or an estimated-state run lacks a sensor the filter needs | §22.14 | 3 |
 
 ## Family `5xx` — Learning and evaluation protocol
 

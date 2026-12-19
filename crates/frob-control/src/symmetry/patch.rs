@@ -109,11 +109,9 @@ impl Stance {
         {
             return Err(Error::Invalid("invalid observed stance"));
         }
-        if !self.terrain {
-            return Ok([o.linear; 4]);
-        }
-        let sum = o.friction.iter().sum::<f64>();
-        let weights = o.friction.map(|mu| 4. * mu / sum);
+        let observed = if self.terrain { o.friction } else { [1.; 4] };
+        let sum = observed.iter().sum::<f64>();
+        let weights = observed.map(|mu| 4. * mu / sum);
         let mut center = [0.; 2];
         for (w, [x, y]) in weights.into_iter().zip(self.feet) {
             center[0] += w * x * 0.25;
@@ -222,11 +220,13 @@ struct Body {
 impl Body {
     fn observe(&self, feet: Feet, surface: Pair, side: f64) -> Observation {
         let (s, c) = self.yaw.sin_cos();
-        let ax = (5. * (SPEED - self.vx)).clamp(-2., 2.);
-        let ay = (-5. * self.vy).clamp(-2., 2.);
+        // A straight body-forward command and zero requested yaw torque
+        // are common to both laws. Only measured traction distinguishes
+        // the allocator's inputs. Never feed the patch side to the control.
+        let ax = (5. * (SPEED - c * self.vx - s * self.vy)).clamp(-2., 2.);
         Observation {
-            linear: [c * ax + s * ay, -s * ax + c * ay],
-            angular: -5. * self.omega - 8. * self.yaw,
+            linear: [ax, 0.],
+            angular: 0.,
             friction: feet.map(|[x, y]| {
                 let world_y = self.y + s * x + c * y;
                 if side * world_y > 0. {

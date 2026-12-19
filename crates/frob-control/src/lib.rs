@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod cart_ctrl;
+pub mod estimate;
 pub mod iekf_se23;
 pub mod quad_ctrl;
 pub mod schrodinger_morph;
@@ -12,6 +13,7 @@ pub mod symmetry;
 pub mod synth;
 
 pub use cart_ctrl::ThresholdCartController;
+pub use estimate as estimator_scoring;
 pub use iekf_se23::{NisGateOutcome, RightInvariantEkf, Se23State};
 pub use quad_ctrl::QuadrupedStanceController;
 pub use schrodinger_morph::{MorphOutcome, MorphPolicyConfig, log_sinkhorn_morph};

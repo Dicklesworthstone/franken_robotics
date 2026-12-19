@@ -130,6 +130,15 @@ retry = "after-change"
 repairs = ["Use Γ_use", "Remove the asymmetry with the restoring edit proposed by analysis A-03"]
 raised_by = ["BD-327", "N22b-37", "N22b-38", "N22a-31"]
 
+[[refusal]]
+code = "FROB-REF-464"
+meaning = "An estimator was scored with a fitted scale, or an estimated-state run lacks a sensor the filter needs"
+defined_in = "§22.14"
+exit = 3
+retry = "after-change"
+repairs = ["Score with translation and yaw alignment only", "Add the sensor, or run privileged and say so"]
+raised_by = ["N22a-02", "N22a-03", "N22a-04"]
+
 # Algebraic Weight-Space Programming refusal codes (NWSP-REF, WP-82, §48.1, exit 3).
 [[refusal]]
 code = "FROB-REF-503"

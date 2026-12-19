@@ -29,6 +29,8 @@ pub enum RefusalCode {
     FrobRef443 = 443,
     /// FROB-REF-461 (§22.14): A symmetric reduction requests a group outside Γ_use or the reduced and full models disagree at a mode switch
     FrobRef461 = 461,
+    /// FROB-REF-464 (§22.14): An estimator was scored with a fitted scale, or an estimated-state run lacks a sensor the filter needs
+    FrobRef464 = 464,
     /// FROB-REF-503 (§48.1): SafeTensors tensor digest or frob.digests/1 metadata disagrees with declared WeightId, .fwpatch parent_weight_id, or expected patched_weight_id; pointer /weight_id or /patch_path
     FrobRef503 = 503,
     /// FROB-REF-504 (§48.1): Surgical weight edit rounds to zero or loses more than 50 percent Frobenius norm after casting to target tensor dtype (bf16, fp16, or f32); pointer /tensors/<name>/dtype
@@ -202,6 +204,7 @@ impl RefusalCode {
         Self::FrobRef252,
         Self::FrobRef443,
         Self::FrobRef461,
+        Self::FrobRef464,
         Self::FrobRef503,
         Self::FrobRef504,
         Self::FrobRef505,
@@ -314,6 +317,7 @@ impl RefusalCode {
             Self::FrobRef252 => "FROB-REF-252",
             Self::FrobRef443 => "FROB-REF-443",
             Self::FrobRef461 => "FROB-REF-461",
+            Self::FrobRef464 => "FROB-REF-464",
             Self::FrobRef503 => "FROB-REF-503",
             Self::FrobRef504 => "FROB-REF-504",
             Self::FrobRef505 => "FROB-REF-505",
@@ -410,6 +414,7 @@ impl RefusalCode {
             "FROB-REF-252" => Some(Self::FrobRef252),
             "FROB-REF-443" => Some(Self::FrobRef443),
             "FROB-REF-461" => Some(Self::FrobRef461),
+            "FROB-REF-464" => Some(Self::FrobRef464),
             "FROB-REF-503" => Some(Self::FrobRef503),
             "FROB-REF-504" => Some(Self::FrobRef504),
             "FROB-REF-505" => Some(Self::FrobRef505),

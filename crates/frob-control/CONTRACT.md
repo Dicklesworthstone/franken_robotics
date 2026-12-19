@@ -8,6 +8,7 @@ Layer 4, Rank 2 — Decision plane — Tier Solid+Frontier (`RCB-07C`, `RCB-19`,
 
 ## Inputs
 
+- `estimate` compares proprioceptive estimators on identical time-stamped IMU increments and body-frame contact kinematics. The scorer alone receives trajectory truth and optional planted IMU biases.
 - IMU angular velocity / specific force measurements and foot-contact velocity observations for $SE_2(3)$ IEKF updates.
 - Biped replay takes contiguous IMU intervals and zero, one, or two loaded sole-centre positions in the IMU frame. The instrumented kitchen adapter derives those positions from encoder angles and the robot model. It uses simulated base poses only to check kinematics, derive specific force and supply the separate scoring stream.
 - Actuator electrical/thermal envelopes from `frob-actuate` and controller `Proposed<TorqueCmd>` outputs.
@@ -15,6 +16,7 @@ Layer 4, Rank 2 — Decision plane — Tier Solid+Frontier (`RCB-07C`, `RCB-19`,
 
 ## Outputs
 
+- Each scoring column includes a manifest digest, packet counts, first-sample gauge and drift, secondary least-squares RMS, observable and relative-position coverage, normalized innovations and terminal observable estimation error. Drift and overconfidence have independent flags.
 - Filtered `Se23State` estimates with explicit `NisGateOutcome` (`Accepted` vs `SlipRejected`).
 - `iekf_se23::landmarks::LandmarkFilter` additionally estimates body-frame IMU biases, world contact positions, the $15+3k$ dimensional right-invariant covariance and a joint innovation with per-foot down-weighting flags. This is an opt-in, imperfect-invariant estimator for the biped replay.
 - Sealed `Checked<TorqueCmd>` envelopes certified by `frob_core::m1_contracts::ShieldGate`.
@@ -22,6 +24,7 @@ Layer 4, Rank 2 — Decision plane — Tier Solid+Frontier (`RCB-07C`, `RCB-19`,
 
 ## Invariants
 
+- A trajectory gets one initial yaw and translation. The score removes this same gauge from the covariance using the propagated cross-covariance with the anchor. Only tilt and body velocity enter the terminal consistency test. Innovations may be pooled over time. Terminal errors may be pooled only over independent seeds.
 - INV-REFLEX-04 ties a controller only within Γ_use. The controller intersects the licensed observation action with gravity, boundary conditions, instantaneous contact roles and commanded twist. A separate stride token checks the contact sequence with phase shifts. Measured gravity uses the reported invariant direction within its declared angular tolerance.
 - Linear reductions require a current instant token. Rational gain projection must agree exactly with the independent gain. For operators up to order 128, the commutator check precedes block analysis and a one-to-one comparison with the full spectrum at absolute tolerance 1e-12. A cyclic subgroup pairs conjugate characters into real blocks without assuming any reflection.
 - Spectrum evaluation separates exact strongly connected components before balancing. When QR finds no outside pole in a component, an outward-rounded bound on the infinity norm of a matrix power must confirm that its spectral radius is at most one. An inconclusive bound refuses classification. Matching the projected spectrum must preserve every outside pole even when the numerical distance is below tolerance. For a signed permutation, the physical transition is an exact isometry, and the full-spectrum match checks its projected poles. A unit-circle pole alone gives no guarantee of asymptotic stability or bounded transient gain.
@@ -36,22 +39,30 @@ Layer 4, Rank 2 — Decision plane — Tier Solid+Frontier (`RCB-07C`, `RCB-19`,
 
 ## Refusals
 
+Scoring with a fitted scale, full rotation or time warp raises FROB-REF-464. Invalid packet clocks and non-positive innovation pivots fail before a measurement correction can enter the report.
+
 The sensing guard raises FROB-REF-443 on a stale or unlicensed observation request before FROB-REF-461 checks context containment. Invalid torque dimensions and non-finite inputs propagate FROB-REF-701 from `ShieldGate`.
 
 ## Determinism class
+
+`D2` scoring is conditional on the recorded packet and truth streams and the content-hashed scoring manifest.
 
 `D1` (deterministic IEEE-754) for IEKF state estimation, controller stepping, and log-domain Sinkhorn iterations.
 
 ## Evidence class of outputs
 
+The quaternion comparator and estimator scores are `Tested` on synthetic recordings.
+
 `Tested` for verified $SE_2(3)$ NIS rejection, Galois torque clamping, and log-domain Sinkhorn marginal convergence.
 
 ## Validity domain
 
+- The quaternion error-state model accepts up to four ordered foot identities, a positive IMU period and metric covariance in SI units. A stationary trajectory has no drift fraction. Relative-position coverage excludes the zero-variance anchor.
 - Finite IMU/contact measurements, positive-definite covariance diagonals, valid `frob-actuate` motor envelopes, and non-empty finite probability simplexes (`sum == 1`) with $\varepsilon > 0$.
 
 ## Oracles
 
+- `tests/estimator_scoring.rs` covers KA-084, KA-554, the bias control of KA-555 and CX-234. `scripts/e2e/reflex_estimator_scoring.sh` logs the synthetic gauge, chi-square, linear Kalman and real quaternion fixtures in debug and release.
 - `tests/use_group.rs` and `tests/symmetric_reduce.rs` cover sensor priority, stride versus instant permissions, exact gain projection, labelled real and complex spectra, the rotated three-cycle, a ten-degree slope and both sides of a stand-to-trot transition with a stale controller mutation.
 - `scripts/e2e/control_symmetry.sh` runs those tests and `tests/residual_subgroup.rs`. It requires twelve synthetic six-module ticks and sixteen native quadruped ticks, each paired with an unrestricted run. The latter integrates hip and two-link sagittal chains with the certified motor commands. Contact roles are prescribed. The replay makes no claim about a floating torso, closed-loop slip estimation or hardware authorization.
 

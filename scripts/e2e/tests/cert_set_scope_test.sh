@@ -62,8 +62,16 @@ fi
 gen_dir="${WORK_ROOT}/gen_inputs"
 gen_manifest="${WORK_ROOT}/gen_manifest.json"
 gen_out="$(python3 -B "${helper_py}" generate "${gen_dir}" "${gen_manifest}")"
-if printf '%s' "${gen_out}" | grep -Fq "six_root=bb0696999c0463d785654f9f0ad185e9d16369f30fe54155bbbfcafd3bc5aa65" \
-  && printf '%s' "${gen_out}" | grep -Fq "widths=[6, 3, 2, 1]"; then
+if printf '%s' "${gen_out}" | grep -Fq "six_root=47fd05684e3b429ad8b45aab975488695c7d39129a46da264ff0f471e928f0b3" \
+  && printf '%s' "${gen_out}" | grep -Fq "widths=[6, 3, 2, 1]" \
+  && python3 -B - "${gen_manifest}" <<'PY'
+import json, pathlib, sys
+m = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert m["six_root"] == "47fd05684e3b429ad8b45aab975488695c7d39129a46da264ff0f471e928f0b3", m["six_root"]
+assert m["pair_root"] == "6b71d5ceeb1a20479d09f14523a25eb6ae5e4f9a5b359ed87882c7546bdf56fc", m["pair_root"]
+assert m["u_root"] == "c36a67905de05713973929c5f1f93e958aaa9ee32583636aee06e40de636cafd", m["u_root"]
+PY
+then
   pass "six_leaf_odd_carry_oracle_fixture_generation"
 else
   fail "six_leaf_odd_carry_oracle_fixture_generation" "unexpected gen_out=${gen_out}"

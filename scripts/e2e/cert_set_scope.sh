@@ -190,10 +190,13 @@ def canonical_json(obj) -> str:
 
 
 def bundle_leaf_digest(doc: dict) -> bytes:
+    # N12-03 Merkle leaf rule: BLAKE3 over canonical JSON bytes with
+    # `lineage.merkle_root` set to "" (no 0x00 prefix; inner nodes prefix 0x01,
+    # disjoint from canonical JSON's leading '{').
     cloned = json.loads(canonical_json(doc))
-    cloned["lineage"].pop("merkle_root", None)
+    cloned["lineage"]["merkle_root"] = ""
     body = canonical_json(cloned).encode("utf-8")
-    return blake3_bytes(b"\x00" + body)
+    return blake3_bytes(body)
 
 
 def merkle_root_and_widths(leaves):
@@ -394,6 +397,7 @@ def cmd_run_matrix(
     matrix_out: pathlib.Path,
 ):
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    out_dir.mkdir(parents=True, exist_ok=True)
     digests = manifest["input_digests"]
     b1_root = manifest["b1_root"]
     pair_root = manifest["pair_root"]

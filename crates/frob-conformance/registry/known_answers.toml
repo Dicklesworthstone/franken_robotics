@@ -8023,7 +8023,7 @@ truth = { kind = "rational", value = "1" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Scale-fitted scoring reports zero residual after fitted factor 1/2 and is refused with FROB-REF-464 (N22a-02, N22a-04)", nc = [] }
+control = { text = "Scale-fitted scoring with fitted factor 1/2 reports 0 m residual instead of 1 m where FROB-REF-464 forbids scale fitting (N22a-02, N22a-04)", nc = [] }
 derivation = "docs/derivations/reflex-ka-554-gauge-scoring.md"
 label = "DESIGN"
 due = "M1"
@@ -8221,7 +8221,7 @@ truth = { kind = "rational", value = "25/3" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Lower rows of a space-frame screw Jacobian give a wrong force bound instead of 25/3 N along c = (1, 0) (N22b-02, N22b-03, N22b-05, BD-336)", nc = [] }
+control = { text = "Lower rows of a space-frame screw Jacobian omit Fx coupling and report 10 N admissible instead of 25/3 N along c = (1, 0) (N22b-02, N22b-03, N22b-05, BD-336)", nc = [] }
 derivation = "docs/derivations/reflex-ka-565-two-link-witness.md"
 label = "DESIGN"
 due = "M4"
@@ -8311,7 +8311,7 @@ truth = { kind = "rational", value = "0" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["referee"]
-control = { text = "Budget with planted unlisted spring or payload-only budget breaks zero-exceedance over 10^4 randomized contact sequences (N22b-15, N22b-12, BD-337)", nc = [] }
+control = { text = "Budget with planted unlisted spring or payload-only budget breaks zero-exceedance and reports 1 exceedance instead of 0 over 10^4 randomized contact sequences (N22b-15, N22b-12, BD-337)", nc = [] }
 derivation = "docs/derivations/reflex-ka-570-energy-tier-referee.md"
 label = "DESIGN"
 due = "M4"
@@ -10201,7 +10201,7 @@ truth = { kind = "exact", value = 38 }
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Calibration from survivors only (BD-329)", nc = [] }
+control = { text = "Calibration from survivors only drops two failed trials and reports 37 instead of 38 (BD-329)", nc = [] }
 derivation = "docs/derivations/atelier-conformal-margin.md"
 label = "DESIGN"
 due = "M4"
@@ -11839,7 +11839,7 @@ truth = { kind = "exact", value = 0 }
 tolerance = { kind = "exact" }
 tier = "G4"
 sites = ["host", "daemon"]
-control = { text = "Supplied controls: handler copying label into warnings; tool description built from stored name; next_actions.command built from raw name; prompt interpolating stored label (N37-04, BD-304, N37-10)", nc = [] }
+control = { text = "Supplied controls: handler copying label into warnings reports 1 leaked hostile string; tool description built from stored name; next_actions.command built from raw name; prompt interpolating stored label (N37-04, BD-304, N37-10)", nc = [] }
 derivation = "docs/derivations/hostile-strings-200.md"
 label = "DESIGN"
 due = "M3"
@@ -15205,7 +15205,7 @@ truth = { kind = "rational", value = "981/25" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Capability table with one outer row tightened by 5% violates inner <= outer inclusion (N14b-29, N14b-32, N14b-27)", nc = [] }
+control = { text = "Capability table with one outer row tightened by 5% reports 38 N limit instead of 40 N and violates inner <= outer inclusion (N14b-29, N14b-32, N14b-27)", nc = [] }
 derivation = "docs/derivations/skel-ka-987-square-stance-admit.md"
 label = "DESIGN"
 due = "M1"
@@ -15223,7 +15223,7 @@ truth = { kind = "rational", value = "981/10" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Composing with twist map instead of wrench map loses moment arm and falsely admits 98.1 N > 80 N (N14b-29, N14b-32)", nc = [] }
+control = { text = "Composing with twist map instead of wrench map loses moment arm, reports 1962/25 N instead of 981/10 N, and falsely admits 98.1 N > 80 N (N14b-29, N14b-32)", nc = [] }
 derivation = "docs/derivations/skel-ka-988-forward-com-exclude.md"
 label = "DESIGN"
 due = "M1"
@@ -15241,7 +15241,7 @@ truth = { kind = "rational", value = "1962/25" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Screen ignoring stance set (assuming four feet always in contact) falsely admits 78.48 N > 40 N per foot (N14b-29, N14b-32)", nc = [] }
+control = { text = "Screen ignoring stance set (assuming four feet always in contact) reports 981/25 N instead of 1962/25 N and falsely admits 78.48 N > 40 N per foot (N14b-29, N14b-32)", nc = [] }
 derivation = "docs/derivations/skel-ka-989-diagonal-trot-exclude.md"
 label = "DESIGN"
 due = "M1"

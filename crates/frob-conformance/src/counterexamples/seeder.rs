@@ -22,7 +22,10 @@ use frob_core::testkit::registry::{
     Counterexample, Counterexamples, KNOWN_ANSWERS_PATH, KnownAnswers, Plant, Row, Tolerance,
 };
 
-use crate::controls::{is_placeholder_target, kind_str, parse_nc_id, serialize_controls_file};
+use crate::controls::{
+    extract_planted_numeric_from_expect, is_placeholder_target, kind_str, parse_nc_id,
+    row_truth_rational, serialize_controls_file,
+};
 use crate::counterexamples::chapters::{
     classify_shortcut_text, cx_number, is_reserved_nc_num, reserved_nc_for_seed,
 };
@@ -573,9 +576,7 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
                 kind,
                 target,
                 defect: row.control.text.trim().to_owned(),
-                expect: format!(
-                    "{ka_id} fails: the observed value leaves the row's tolerance about its truth"
-                ),
+                expect: derive_ka_expect(&ka_id, row, row.control.text.trim()),
                 last_seen: None,
                 feature,
                 fixture,
@@ -687,6 +688,7 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
                     ControlState::Runnable
                 };
                 let defect = extract_plant_clause(&row.control.text, plant_id);
+                let expect = derive_ka_expect(&ka_id, row, &defect);
 
                 let ctrl = Control {
                     id: nc_id.clone(),
@@ -695,9 +697,7 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
                     kind,
                     target: plant_id.clone(),
                     defect,
-                    expect: format!(
-                        "{ka_id} fails: the observed value leaves the row's tolerance about its truth"
-                    ),
+                    expect,
                     last_seen: None,
                     feature,
                     fixture,
@@ -1170,4 +1170,13 @@ fn extract_plant_clause(cell_text: &str, plant_id: &str) -> String {
         }
     }
     cell_text.trim().to_owned()
+}
+
+fn derive_ka_expect(ka_id: &str, row: &Row, control_text: &str) -> String {
+    if row_truth_rational(row).is_some()
+        && let Some(planted) = extract_planted_numeric_from_expect(control_text)
+    {
+        return format!("{ka_id} fails: reports {planted} outside the row's tolerance");
+    }
+    format!("{ka_id} fails: the observed value leaves the row's tolerance about its truth")
 }

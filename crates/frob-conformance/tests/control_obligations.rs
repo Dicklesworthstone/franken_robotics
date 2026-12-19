@@ -588,6 +588,8 @@ fn boundary_only_control_rejected() {
     for bad_cx106_expect in [
         "lemma reject kind.unknown proof.kind FROB-REF-823",
         "expected Accept, got Reject(kind.unknown, FROB-REF-823)",
+        "duplicate-children request raises FROB-REF-569",
+        "mid-span moment check fires FROB-REF-167",
     ] {
         let bad_cx106 = cx106_mutation.replace(
             "expected Reject(kind.unknown, FROB-REF-823), got Accept",
@@ -607,6 +609,32 @@ fn boundary_only_control_rejected() {
                 .iter()
                 .any(|f| f.reason == ControlReason::BoundaryNotControl),
             "expect=`{bad_cx106_expect}` expected boundary-not-control, got: {findings:?}"
+        );
+    }
+
+    // Genuine mutation controls whose `expect` states numeric corruption and a missing
+    // refusal (`fail to raise FROB-REF-569` on CX-292, `FROB-REF-167 fails to fire` on CX-336)
+    // must pass Rule 5 without needing `removed_check`.
+    for defect_expect in [
+        "duplicate-children test and CERT-13 fail when identical children corrupt the 1.504e-4 random-walk splitting estimate and fail to raise FROB-REF-569",
+        "mid-span moment becomes P*L/3 (18 N*m vs 9 N*m true), drops to 0 with opposite signs, and FROB-REF-167 fails to fire",
+    ] {
+        let good_mut = cx106_mutation.replace(
+            "expected Reject(kind.unknown, FROB-REF-823), got Accept",
+            defect_expect,
+        );
+        let parsed = load_and_validate_with_known_answers(
+            &good_mut,
+            CONTROLS_PATH,
+            None,
+            &gates,
+            None,
+            &root,
+        )
+        .unwrap_or_else(|e| panic!("mutation defect `{defect_expect}` must pass Rule 5: {e:?}"));
+        assert!(
+            control_passes_loader_rule(&parsed.all()[0], &gates, None, &root),
+            "control_passes_loader_rule must accept `{defect_expect}`"
         );
     }
 }
@@ -1471,5 +1499,75 @@ fn probe_controls_ka033() {
         );
         let obs = line.observed.replace(['\t', '\n', '\r'], " ");
         writeln!(out, "KA033_CTRL\t{}\tcaught\t{obs}", line.id).expect("write ctrl");
+    }
+}
+
+#[test]
+fn claim_reading_blocked_gate_defers_future_plant_checks() {
+    let root = root_dir();
+    let gate_toml = |status: &str, detail: &str| {
+        format!(
+            "schema = \"frob.gates/1\"\n\n\
+             [[gate]]\n\
+             id = \"GATE-KIN-08\"\n\
+             claim = \"known-answer\"\n\
+             claim_id = \"GATE-KIN-08\"\n\
+             section = \"16.12\"\n\
+             threshold = \"synthetic claim-reading gate\"\n\
+             milestone = \"M2\"\n\
+             tier = [\"G1:host\"]\n\
+             controls = []\n\n\
+             [[gate.part]]\n\
+             milestone = \"M2\"\n\
+             status = \"{status}\"\n\
+             measured = \"\"\n\
+             evidence = []\n\
+             recorded = {{ date = \"\", session = \"\", implemented_by = \"\" }}\n\
+             detail = \"{detail}\"\n"
+        )
+    };
+    let ctrl_toml = "schema = \"frob.gauntlet.controls/1\"\n\n\
+         [[control]]\n\
+         id = \"NC-0950\"\n\
+         seed = \"CX-530\"\n\
+         gate = [\"GATE-KIN-08\"]\n\
+         kind = \"mutation\"\n\
+         target = \"frob-dyn::queue::reset_only_row_class_sort\"\n\
+         defect = \"Assign worlds to row-count solve classes once at reset\"\n\
+         expect = \"Quadruped crossing 8 <-> 16 active contacts violates class bound on GATE-KIN-08\"\n\
+         feature = \"kin-k1\"\n\
+         due = \"M2\"\n\
+         state = \"runnable\"\n";
+
+    // Positive: an N40-10 claim-reading blocked part has no recorded measurement yet,
+    // so it does not require future-milestone plant features to exist on disk.
+    let claim_gates = GateRegistry::parse_str(
+        &gate_toml("blocked", "claim-reading: N16c-05"),
+        "gates.toml",
+    )
+    .expect("parse claim-reading blocked gate");
+    load_and_validate_with_known_answers(ctrl_toml, CONTROLS_PATH, None, &claim_gates, None, &root)
+        .expect("claim-reading blocked gate must not trigger FeatureMissing for unbuilt M2 plant");
+
+    // Negative controls: blocked with empty detail, empty claim-reading bead, or another
+    // reason is treated as an active recorded part and MUST still report FeatureMissing.
+    for bad_detail in ["", "claim-reading:", "hardware outage"] {
+        let active_gates = GateRegistry::parse_str(&gate_toml("blocked", bad_detail), "gates.toml")
+            .expect("parse non-claim-reading blocked gate");
+        let findings = load_and_validate_with_known_answers(
+            ctrl_toml,
+            CONTROLS_PATH,
+            None,
+            &active_gates,
+            None,
+            &root,
+        )
+        .expect_err("non-claim-reading blocked gate must still require declared feature");
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.reason == ControlReason::FeatureMissing),
+            "detail=`{bad_detail}` expected FeatureMissing, got: {findings:?}"
+        );
     }
 }

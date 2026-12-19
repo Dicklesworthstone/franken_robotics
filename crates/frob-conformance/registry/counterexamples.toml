@@ -9659,7 +9659,7 @@ same_as = ""
 label = "DESIGN"
 control_kind = "mutation"
 plant = [
-  { id = "BD-387:cx-560", target = "ground.ingest", defect = "the check of attempts = \"all\" against the trial counter removed", expect = "a log holding only the completed trials is admitted and a band is calibrated on survivors", gates = ["GATE-GROUND-01"], feature = "cx-560" },
+  { id = "BD-387:cx-560", target = "ground.ingest", defect = "the check of attempts = \"all\" against the trial counter removed", expect = "GATE-GROUND-01 fails: a log holding only the completed trials is admitted without refusal and a band is calibrated on survivors", gates = ["GATE-GROUND-01"], feature = "cx-560" },
 ]
 due = "M5"
 
@@ -9697,7 +9697,7 @@ same_as = ""
 label = "DESIGN"
 control_kind = "mutation"
 plant = [
-  { id = "BD-391:cx-562", target = "the identification fit", defect = "a regularized fit that returns a value for an aliased member", expect = "the prior is returned and labelled a measurement", gates = ["GATE-GROUND-03"], feature = "cx-562" },
+  { id = "BD-391:cx-562", target = "the identification fit", defect = "a regularized fit that returns a value for an aliased member", expect = "GATE-GROUND-03 fails: the prior is returned and labelled a measurement without refusal", gates = ["GATE-GROUND-03"], feature = "cx-562" },
 ]
 due = "M5"
 
@@ -9815,7 +9815,7 @@ same_as = ""
 label = "DESIGN"
 control_kind = "mutation"
 plant = [
-  { id = "BD-396:cx-568", target = "the replication-kit builder", defect = "the private mark checked on the direct inputs only", expect = "an inherited private mark passes and the private data ships in the kit", gates = ["GATE-GROUND-09"], feature = "cx-568" },
+  { id = "BD-396:cx-568", target = "the replication-kit builder", defect = "the private mark checked on the direct inputs only", expect = "GATE-GROUND-09 fails: an inherited private mark passes without FROB-REF-899 refusal and the private data ships in the kit", gates = ["GATE-GROUND-09"], feature = "cx-568" },
 ]
 due = "M5"
 

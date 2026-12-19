@@ -384,13 +384,20 @@ pub fn validate_with_known_answers(
     let mut findings = Vec::new();
 
     // The latest recorded part determines which plants must already exist.
+    // N40-10 `blocked` parts with `detail = "claim-reading: <bead>"` record no measurement
+    // (same predicate as `check_registry`), so they do not force future-milestone plants to
+    // exist before the claim reading and planting beads land.
     let mut active_gates = BTreeMap::new();
     let mut active_controls = BTreeMap::<&str, u32>::new();
     for gate in gates.all() {
         let milestone = gate
             .parts
             .iter()
-            .filter(|part| !part.status.is_not_run())
+            .filter(|part| {
+                !part.status.is_not_run()
+                    && !(part.status == GatePartStatus::Blocked
+                        && claim_reading_block(part.detail.as_deref()).is_some())
+            })
             .filter_map(|part| parse_milestone_num(&part.milestone))
             .max();
         if let Some(milestone) = milestone {
@@ -1082,8 +1089,14 @@ fn expect_is_bare_or_direct_boundary_refusal(expect: &str) -> bool {
     const DEFECT_CUES: &[&str] = &[
         "accepted where",
         "admitted where",
+        "fail to refuse",
         "fails to refuse",
+        "fail to reject",
         "fails to reject",
+        "fail to raise",
+        "fails to raise",
+        "fail to fire",
+        "fails to fire",
         "not refused",
         "bypasses",
         "without refusal",

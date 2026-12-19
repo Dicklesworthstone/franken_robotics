@@ -2070,3 +2070,82 @@ fn seeded_controls_pass_bd025_loader() {
         "seeded controls.toml must contain controls"
     );
 }
+
+#[test]
+fn scalar_ka_seeding_preserves_planted_numeric_observation_and_rejects_missing() {
+    use frob_conformance::controls::load_and_validate_with_known_answers;
+
+    let gates_toml = minimal_gates_toml(&["GATE-SYN-01"]);
+    let cx_toml = "schema = \"frob.gauntlet.counterexamples/1\"\n";
+    let ka_ok = "schema = \"frob.gauntlet.known-answers/1\"\n\n\
+         [[ka]]\n\
+         id = \"KA-587\"\n\
+         section = \"§23\"\n\
+         owner = \"GATE-SYN-01\"\n\
+         fixture = \"cortex-shard\"\n\
+         same_as = \"\"\n\
+         case = \"global mean vs mean of shard means\"\n\
+         truth = { kind = \"rational\", value = \"1/4\" }\n\
+         tolerance = { kind = \"exact\" }\n\
+         tier = \"G0\"\n\
+         sites = [\"host\"]\n\
+         control = { text = \"Mean of per-shard means gives 1/2 instead of 1/4 (N23a-19)\", nc = [] }\n\
+         derivation = \"\"\n\
+         label = \"DESIGN\"\n\
+         due = \"M2\"\n\
+         printed = \"\"\n\
+         slug = \"\"\n";
+
+    let ws_ok = scratch_dir("scalar_ka_ok");
+    write_scratch_tree(&ws_ok, &gates_toml, None, cx_toml, ka_ok, None, None);
+    let _ = seed_tree(&ws_ok, None).expect("seed scalar KA with explicit planted value");
+    let gates = GateRegistry::load(&ws_ok).expect("load gates");
+    let (ka_parsed, _) = KnownAnswers::load(&ws_ok).expect("load ka");
+    let ctrl_raw = fs::read_to_string(ws_ok.join(CONTROLS_PATH)).expect("read controls");
+    let validated = load_and_validate_with_known_answers(
+        &ctrl_raw,
+        CONTROLS_PATH,
+        None,
+        &gates,
+        Some(&ka_parsed),
+        &ws_ok,
+    )
+    .expect("seeded scalar KA control with planted 1/2 must pass BD-025 Rule 3");
+    let seeded = validated
+        .all()
+        .iter()
+        .find(|c| c.seed == "KA-587")
+        .expect("seeded KA-587 control");
+    assert!(
+        seeded.expect.contains("1/2"),
+        "expected seeded expect to preserve planted numeric value 1/2, got: {}",
+        seeded.expect
+    );
+
+    // Negative control: scalar KA row whose control text states NO planted numeric observation
+    // must still fail BD-025 Rule 3 (`CannotFail`) — seeder never fabricates a number.
+    let ka_missing = ka_ok.replace(
+        "Mean of per-shard means gives 1/2 instead of 1/4 (N23a-19)",
+        "Mean of per-shard means disagrees with truth (N23a-19)",
+    );
+    let ws_bad = scratch_dir("scalar_ka_missing");
+    write_scratch_tree(&ws_bad, &gates_toml, None, cx_toml, &ka_missing, None, None);
+    let _ = seed_tree(&ws_bad, None).expect("seed scalar KA without planted number");
+    let (ka_bad, _) = KnownAnswers::load(&ws_bad).expect("load bad ka");
+    let bad_raw = fs::read_to_string(ws_bad.join(CONTROLS_PATH)).expect("read bad controls");
+    let findings = load_and_validate_with_known_answers(
+        &bad_raw,
+        CONTROLS_PATH,
+        None,
+        &gates,
+        Some(&ka_bad),
+        &ws_bad,
+    )
+    .expect_err("scalar KA row without planted numeric observation must fail CannotFail");
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.reason == ControlReason::CannotFail),
+        "expected CannotFail, got: {findings:?}"
+    );
+}

@@ -3,12 +3,16 @@
 
 use frob_conformance::{
     alloc::{ALLOCATIONS_PATH, AllocationLedger, RegistryKind, issue_pending, validate_ledger},
-    control_runner::mutation::{MutationRoute, inspect_cargo_args, resolve_mutation_route},
+    control_runner::{
+        ControlEval, ControlRunnerConfig, evaluate_control_default, expect_matches,
+        mutation::{MutationRoute, inspect_cargo_args, resolve_mutation_route},
+    },
     controls::{CONTROLS_PATH, serialize_controls_file},
     counterexamples::{RuleGates, SeedFindings, SeedInput, SeedMap, seed_in_memory},
     gates_v0::GateRegistry,
     known_answers::{KNOWN_ANSWERS_PATH, format_registry_toml},
     pilots::load_register,
+    tiers::Milestone,
 };
 use frob_core::testkit::registry::{
     ControlKind, ControlState, Controls, Counterexamples, KnownAnswers,
@@ -46,6 +50,13 @@ fn complete_ka_input(root: &Path) -> KnownAnswers {
 // Full catalogue rows, including the aliases that share an executable
 // mutation. Neither the allocation nor its order comes from this list.
 const BINDINGS: &[(&str, &str, &str)] = &[
+    ("CX-021", "SPEC-C-03:cx-021", "frob-conformance"),
+    ("CX-022", "SPEC-C-03:cx-022", "frob-conformance"),
+    ("CX-032", "SPEC-C-09:cx-032", "frob-algebra"),
+    ("KA-043", "SPEC-C-03:ka-043", "frob-algebra"),
+    ("KA-044", "SPEC-C-03:ka-044", "frob-algebra"),
+    ("KA-045", "SPEC-C-03:ka-045", "frob-algebra"),
+    ("KA-046", "SPEC-C-03:ka-046", "frob-algebra"),
     ("KA-066", "SPEC-C-09:ka-066", "frob-algebra"),
     ("KA-067", "SPEC-C-09:ka-067", "frob-conformance"),
     ("KA-068", "SPEC-C-09:ka-068", "frob-algebra"),
@@ -85,20 +96,48 @@ fn calibrated_controls() {
             .get(seed, plant)
             .unwrap_or_else(|| panic!("unbound {seed}"));
         let ctrl = full.controls.iter().find(|c| c.id == id).unwrap();
-        assert_eq!(ctrl.kind, ControlKind::Mutation);
         assert_eq!(ctrl.state, ControlState::Runnable);
         assert_eq!(ctrl.target, plant);
+        assert!(!ctrl.gate.is_empty());
+        if matches!(seed, "CX-021" | "CX-022") {
+            assert_eq!(ctrl.kind, ControlKind::PlantedDesign);
+            let config = ControlRunnerConfig::new(root.clone(), Milestone::M1);
+            for gate in &ctrl.gate {
+                let outcome = evaluate_control_default(ctrl, gate, &config);
+                let ControlEval::Failed { observed } = outcome else {
+                    panic!("{seed} not caught: {outcome:?}")
+                };
+                assert!(
+                    expect_matches(&ctrl.expect, &observed),
+                    "{seed}: {observed}"
+                );
+                assert_eq!(ctrl.expect, observed, "{seed} exact quantities");
+            }
+            if let Some(shipped) = input.controls.get(id) {
+                assert_eq!(shipped, ctrl)
+            }
+            map.insert(seed, plant, id);
+            ids.insert(id);
+            continue;
+        }
+        assert_eq!(ctrl.kind, ControlKind::Mutation);
         let suffix = plant.split_once(':').unwrap().1;
         assert_eq!(
             ctrl.feature.as_deref().unwrap(),
             format!("{owner}/{suffix}")
         );
-        assert!(!ctrl.gate.is_empty());
         for gate in &ctrl.gate {
             let route = resolve_mutation_route(&root, ctrl, gate, "g3_metamorphic", false).unwrap();
             let (expected, target) = if owner == "frob-algebra" {
                 assert!(matches!(route, MutationRoute::LawSuite { .. }));
-                (suffix.to_owned(), "laws_c09")
+                (
+                    suffix.to_owned(),
+                    if plant.starts_with("SPEC-C-03:") {
+                        "laws_c03"
+                    } else {
+                        "laws_c09"
+                    },
+                )
             } else {
                 assert!(
                     matches!(&route, MutationRoute::WorkspaceTier { gate_filter, .. } if gate_filter == "GATE-MARROW-02")
@@ -122,7 +161,7 @@ fn calibrated_controls() {
         map.insert(seed, plant, id);
         ids.insert(id);
     }
-    assert_eq!(ids.len(), 8);
+    assert_eq!(ids.len(), 15);
     for entry in input.seed_map.all() {
         assert_eq!(map.get(&entry.seed, &entry.plant), Some(entry.nc.as_str()));
     }

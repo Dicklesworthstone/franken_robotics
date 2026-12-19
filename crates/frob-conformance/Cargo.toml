@@ -175,6 +175,10 @@ gauntlet-mutations = [
 # Conformance-only mutation guard (N38b-04): implies `gauntlet-mutations` and is
 # refused in release builds (`not(debug_assertions)`).
 conformance = ["gauntlet-mutations"]
+# C-09 and KA-258. Only isolated control builds select these defects.
+cx-122 = ["conformance"]
+ka-067 = ["conformance"]
+M8 = ["conformance"]
 # M0 host stand-in mutation for NC-0412 (CX-262: explicit Euler, current before
 # wheel speed, at 0.5 ms). Never a default and never listed in `gauntlet-mutations`.
 cx-262 = ["conformance"]

@@ -37,8 +37,8 @@ use frob_conformance::known_answers::{
 };
 use frob_core::registry::toml::Value;
 use frob_core::testkit::registry::{
-    COUNTEREXAMPLES_PATH, ControlKind, ControlState, Controls, Counterexamples, KNOWN_ANSWERS_PATH,
-    KnownAnswers, PlanCase, RELATIONS_PATH, Row, Safe, Tolerance, Truth,
+    COUNTEREXAMPLES_PATH, ControlCell, ControlKind, ControlState, Controls, Counterexamples,
+    KNOWN_ANSWERS_PATH, KnownAnswers, PlanCase, RELATIONS_PATH, Row, Safe, Tolerance, Truth,
 };
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -778,9 +778,10 @@ fn cx_391() {
     assert_eq!(complete_case_rate, Rat::one());
 
     // Exact interval verdict: intervals [0.60, 0.60] and [0.02, 1.00] overlap => no preference.
+    let intervals_overlap = cand_lo <= base_hi && base_lo <= cand_hi;
     assert!(
-        cand_lo <= base_hi && base_lo <= cand_hi,
-        "the two intervals overlap"
+        intervals_overlap,
+        "overlapping intervals give no preference"
     );
     let true_prefers_candidate = cand_lo > base_hi;
     let shortcut_prefers_candidate = complete_case_rate > base_hi;
@@ -1093,7 +1094,7 @@ fn cx_400_safe_side_flagged() {
         tolerance: Tolerance::Exact,
         tier: "G0".to_owned(),
         sites: vec!["host".to_owned()],
-        control: frob_core::testkit::registry::ControlCell {
+        control: ControlCell {
             text: "undercount by 1 (29,955)".to_owned(),
             nc: Vec::new(),
             removed_check: None,

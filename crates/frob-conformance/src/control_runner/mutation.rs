@@ -218,8 +218,19 @@ pub fn resolve_mutation_route(
         });
     }
 
-    // A KA plant keeps its catalogue identifier. The C-09 controls live
-    // in the law target, separate from the G1/G3 known-answer carriers.
+    // The plants keep their catalogue identifiers. The law targets are
+    // separate from the G0/G1/G3 known-answer carriers.
+    if crate_name == "frob-algebra"
+        && matches!(feature.as_str(), "ka-043" | "ka-044" | "ka-045" | "ka-046")
+        && control.target == format!("SPEC-C-03:{feature}")
+    {
+        return Ok(MutationRoute::LawSuite {
+            crate_name,
+            feature,
+            test_target: "laws_c03".to_owned(),
+            test_name: None,
+        });
+    }
     if crate_name == "frob-algebra"
         && matches!(
             feature.as_str(),

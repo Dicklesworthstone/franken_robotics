@@ -787,7 +787,7 @@ truth = { kind = "text", value = "Identity over Q and within 1e-12 relative in f
 tolerance = { kind = "rel", value = "1e-12" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Seed a principal moment greater than the other two combined", nc = [] }
+control = { text = "Mutation SPEC-C-03:ka-043 (feature frob-algebra/ka-043) accepts a principal moment greater than the other two combined.", nc = [] }
 derivation = "docs/derivations/c03-inertia.md"
 label = "DESIGN"
 due = "M1"
@@ -805,7 +805,7 @@ truth = { kind = "text", value = "Passes positivity and triangle tests but needs
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Stop at positivity and the triangle inequalities", nc = [] }
+control = { text = "Mutation SPEC-C-03:ka-044 (feature frob-algebra/ka-044) stops at positivity and the triangle inequalities.", nc = [] }
 derivation = "docs/derivations/c03-inertia.md"
 label = "DESIGN"
 due = "M1"
@@ -823,7 +823,7 @@ truth = { kind = "text", value = "Each principal moment is 1/150 kg m² and the 
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Drop the factor of one half from the support test", nc = [] }
+control = { text = "Mutation SPEC-C-03:ka-045 (feature frob-algebra/ka-045) drops the factor of one half from the support test.", nc = [] }
 derivation = "docs/derivations/c03-inertia.md"
 label = "DESIGN"
 due = "M1"
@@ -841,7 +841,7 @@ truth = { kind = "text", value = "Solid 64.8 kg, shell 275967/80000 kg (3.45 kg)
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Accept a solid fill without a density warning", nc = [] }
+control = { text = "Mutation SPEC-C-03:ka-046 (feature frob-algebra/ka-046) accepts a solid fill without a density warning.", nc = [] }
 derivation = "docs/derivations/c03-inertia.md"
 label = "DESIGN"
 due = "M1"

@@ -349,7 +349,7 @@ defined_in = "C-03"
 same_as = ""
 label = "DESIGN"
 control_kind = "planted-design"
-plant = "SPEC-C-03:cx-021"
+plant = [{ id = "SPEC-C-03:cx-021", fixture = "crates/frob-conformance/fixtures/marrow-plants/cx-021.json", gates = ["GATE-MARROW-01", "GATE-SKEL-07"], expect = "CX-021 positive inertia violates mass support: 3/250 exceeds 1/100 m²" }]
 
 [[cx]]
 id = "CX-022"
@@ -364,7 +364,7 @@ defined_in = "C-03"
 same_as = ""
 label = "DESIGN"
 control_kind = "planted-design"
-plant = "SPEC-C-03:cx-022"
+plant = [{ id = "SPEC-C-03:cx-022", fixture = "crates/frob-conformance/fixtures/marrow-plants/cx-022.json", gates = ["GATE-MARROW-01", "GATE-SKEL-07"], expect = "CX-022 declared solid mass 324/5 kg exceeds shell mass 275967/80000 kg" }]
 
 [[cx]]
 id = "CX-023"
@@ -517,7 +517,7 @@ defined_in = "C-09"
 same_as = ""
 label = "DESIGN"
 control_kind = "mutation"
-plant = "SPEC-C-09:cx-032"
+plant = [{ id = "SPEC-C-09:cx-032", feature = "frob-algebra/cx-032", gates = ["GATE-MARROW-03", "GATE-MARROW-04"], expect = "KA-068 observed roll under the sagittal mirror" }]
 
 [[cx]]
 id = "CX-033"

@@ -20,6 +20,7 @@
 //! no driver is registered for that workspace.
 
 pub mod examples;
+mod geometry;
 pub mod guard;
 pub mod history;
 mod lemma;
@@ -1038,6 +1039,9 @@ pub fn evaluate_control_default(
             }
         }
         ControlKind::PlantedInput => evaluate_planted_input(ctrl, config),
+        ControlKind::PlantedDesign if geometry::recognizes(&ctrl.target) => {
+            geometry::evaluate(ctrl, config)
+        }
         // A fixture's kind does not identify its evaluator. In particular the
         // docking example has default gains and would reject a completely
         // unrelated, well-formed world (e.g. the CX-120 slippery patch).

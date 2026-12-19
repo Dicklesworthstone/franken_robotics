@@ -28,7 +28,9 @@ fn native_qp_ports_keep_jacobians_in_metres_and_apply_weight_once() {
         assert_eq!(program.inputs.len(), 3 + count * 6);
         assert!(program.inputs.iter().all(|p| p.ty == Ty::F64));
         assert_eq!(program.inputs[2].dim, Dim(Force::DIMENSION));
-        for (k, pair) in program.inputs[3..].chunks_exact(2).enumerate() {
+        let (pairs, remainder) = program.inputs[3..].as_chunks::<2>();
+        assert!(remainder.is_empty(), "unpaired Jacobian or force port");
+        for (k, pair) in pairs.iter().enumerate() {
             let axis = ["x", "y", "z"][k % 3];
             assert_eq!(pair[0].name, format!("j_world_{}_{axis}", k / 3));
             assert_eq!(pair[1].name, format!("fraction_world_{}_{axis}", k / 3));

@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-645 / X41-31, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-645"
+slug = "X41-31"
+plant = "envelope-exceeded-unapproved"
+control_kind = "planted-input"
+due = "M1"
+target_file = "registries/compute_envelope.toml"
+operation = "envelope_exceeded_unapproved"
+catching_beads = ["N41-17"]
+catching_test = "envelope_exceeded_unapproved_rejected"
+expected_reason = "not-ready-no-approval"
+defect = "A run above the default envelope recorded with no approval cited"
+removed_check = "compute-envelope approval guard refusing above-E0 runs without a cited owner approval record"

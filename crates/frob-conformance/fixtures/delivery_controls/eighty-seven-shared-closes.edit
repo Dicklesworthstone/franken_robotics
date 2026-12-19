@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-641 / X41-27, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-641"
+slug = "X41-27"
+plant = "eighty-seven-shared-closes"
+control_kind = "planted-input"
+due = "M1"
+target_file = ".beads/issues.jsonl"
+operation = "eighty_seven_shared_closes"
+catching_beads = ["N41-17"]
+catching_test = "eighty_seven_shared_closes_rejected"
+expected_reason = "shared-reason"
+defect = "87 beads closed in 12 seconds with one reason text"
+removed_check = "close-reason deduplication check refusing burst closes sharing identical reason text across multiple beads"

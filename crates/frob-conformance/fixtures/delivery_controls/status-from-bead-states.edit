@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-640 / X41-26, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-640"
+slug = "X41-26"
+plant = "status-from-bead-states"
+control_kind = "planted-input"
+due = "M1"
+target_file = "registries/gates.toml"
+operation = "status_from_bead_states"
+catching_beads = ["N41-17"]
+catching_test = "status_from_bead_states_rejected"
+expected_reason = "status-from-bead-states"
+defect = "A status table generated from bead states"
+removed_check = "lifecycle guard refusing status tables generated from bead closure states instead of registries/gates.toml"

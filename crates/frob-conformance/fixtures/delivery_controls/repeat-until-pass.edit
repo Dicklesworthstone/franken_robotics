@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-646 / X41-32, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-646"
+slug = "X41-32"
+plant = "repeat-until-pass"
+control_kind = "planted-input"
+due = "M0"
+target_file = "receipts/first_session.json"
+operation = "session_repeat_until_pass"
+catching_beads = ["N41-25"]
+catching_test = "first_session_repeat_until_pass_rejected"
+expected_reason = "session-silent-retry"
+defect = "A first-session step with a failed attempt, a passing second attempt and no recorded change between them"
+removed_check = "first-session silent-retry check refusing a passing retry after a failure with no recorded change between attempts"

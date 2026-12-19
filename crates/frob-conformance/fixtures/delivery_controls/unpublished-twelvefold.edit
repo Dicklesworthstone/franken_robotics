@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-652 / X41-38, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-652"
+slug = "X41-38"
+plant = "unpublished-twelvefold"
+control_kind = "planted-input"
+due = "M1"
+target_file = "registries/release.toml"
+operation = "done_unpublished_twelvefold"
+catching_beads = ["N41-26"]
+catching_test = "done_unpublished_twelvefold_rejected"
+expected_reason = "done-clause-invalid"
+defect = "A done report with an unpublished ratio of 12; another with a published ratio of 2 and a complete ledger"
+removed_check = "definition-of-done publication check refusing unpublished ratio claims while admitting complete published ledgers"

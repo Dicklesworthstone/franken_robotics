@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-616 / X41-02, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-616"
+slug = "X41-02"
+plant = "stage-fell-back-to-host"
+control_kind = "planted-input"
+due = "M1"
+target_file = "registries/release.toml"
+operation = "stage_fell_back_to_host"
+catching_beads = ["N41-29"]
+catching_test = "ws08_stage_fell_back_to_host"
+expected_reason = "release-evidence-kind"
+defect = "A step plan in which one of eight stages fell back to the host; a release cell cites it for device throughput"
+removed_check = "per-stage backend parity check requiring requested_backend == actual_backend on every stage of a device cell"

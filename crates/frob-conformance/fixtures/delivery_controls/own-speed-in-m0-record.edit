@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-651 / X41-37, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-651"
+slug = "X41-37"
+plant = "own-speed-in-m0-record"
+control_kind = "planted-input"
+due = "M0"
+target_file = "receipts/first_session.json"
+operation = "own_speed_in_m0_record"
+catching_beads = ["N41-23", "N41-28"]
+catching_test = "own_speed_in_m0_record_rejected"
+expected_reason = "rubric-forbidden-statement"
+defect = "A figure for this product's speed in the M0 record beside the incumbent's phases"
+removed_check = "M0 rubric guard refusing own-product speed figures beside the M0 incumbent phase denominator"

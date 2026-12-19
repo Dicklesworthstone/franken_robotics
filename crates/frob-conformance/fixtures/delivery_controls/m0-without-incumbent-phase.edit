@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-662 / X41-48, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-662"
+slug = "X41-48"
+plant = "m0-without-incumbent-phase"
+control_kind = "planted-input"
+due = "M0"
+target_file = "registries/premortem.toml"
+operation = "m0_without_incumbent_phase"
+catching_beads = ["N41-PM", "N41-04"]
+catching_test = "m0_without_incumbent_phase_rejected"
+expected_reason = "premortem-warning-unanswered"
+defect = "An M0 exit with no incumbent phase measurement on record"
+removed_check = "pre-mortem exit check refusing M0 exit with unanswered incumbent-phase outcome warning"

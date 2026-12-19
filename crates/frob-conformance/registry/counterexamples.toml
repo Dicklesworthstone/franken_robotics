@@ -10667,3 +10667,1105 @@ control_kind = "planted-input"
 plant = [{ id = "N31b-32:stl-in-millimetres", target = "foundry.check pre-review item M2", defect = "exported STL surface in millimetres without a unit statement checked with M2 removed", expect = "packet fails to flag the 10^9 volume ratio and offending file name at GATE-FOUNDRY-13", removed_check = "pre-review item M2 cross-export volume-ratio and unit check", fixture = "stl-in-millimetres", gates = ["GATE-FOUNDRY-13"] }]
 due = "M5"
 slug = "L31-6"
+
+[[cx]]
+id = "CX-615"
+shortcut = "A passing build means the pins are compatible"
+case = "A second exact pin on one package, reachable only through an optional feature group that is off by default: the default build resolves, and the conflict appears when the group is first enabled at the oracle's milestone"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Dependency resolution is checked with every optional feature group enabled"
+rule_ids = ["GATE-GAUNT-01", "GATE-WS-07", "§41.5", "plant-missed"]
+defined_in = "§41.5"
+same_as = "CX-430"
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "N41-CX:second-pin-behind-feature", kind = "planted-design", target = "Dependency resolution is checked with every optional feature group enabled", defect = "A second exact pin on one package, reachable only through an optional feature group that is off by default: the default build resolves, and the conflict appears when the group is first enabled at the oracle's milestone", expect = "ws07_build_second_pin_behind_feature (N41-02) refuses the planted scratch copy with `plant-missed` (fails without guard: all-features dependency resolution check verifying exact pin compatibility across optional feature groups)", gates = ["GATE-GAUNT-01", "GATE-WS-07"], fixture = "crates/frob-conformance/fixtures/delivery_controls/second-pin-behind-feature.edit", removed_check = "all-features dependency resolution check verifying exact pin compatibility across optional feature groups" },
+]
+due = "M0"
+slug = "X41-01"
+
+[[cx]]
+id = "CX-616"
+shortcut = "The run gave correct results and a receipt, so it shows the device path"
+case = "A step plan in which one of eight stages fell back to the host; a release cell cites it for device throughput"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A device cell needs requested backend equal to actual backend on every stage it claims"
+rule_ids = ["GATE-GAUNT-01", "GATE-WS-08", "§47.4", "release-evidence-kind"]
+defined_in = "§47.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:stage-fell-back-to-host", kind = "planted-input", target = "A device cell needs requested backend equal to actual backend on every stage it claims", defect = "A step plan in which one of eight stages fell back to the host; a release cell cites it for device throughput", expect = "ws08_stage_fell_back_to_host (N41-29) refuses the planted scratch copy with `release-evidence-kind` (fails without guard: per-stage backend parity check requiring requested_backend == actual_backend on every stage of a device cell)", gates = ["GATE-GAUNT-01", "GATE-WS-08"], fixture = "crates/frob-conformance/fixtures/delivery_controls/stage-fell-back-to-host.edit", removed_check = "per-stage backend parity check requiring requested_backend == actual_backend on every stage of a device cell" },
+]
+due = "M1"
+slug = "X41-02"
+
+[[cx]]
+id = "CX-617"
+shortcut = "A successful CPU run on the large Mac, or in a shell on the training machine, establishes the path"
+case = "A device cell backed only by a CPU receipt"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A CPU run establishes the CPU path and nothing about a device path"
+rule_ids = ["GATE-GAUNT-01", "GATE-WS-08", "§47.4", "release-evidence-kind"]
+defined_in = "§47.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:device-cell-cpu-receipt", kind = "planted-input", target = "A CPU run establishes the CPU path and nothing about a device path", defect = "A device cell backed only by a CPU receipt", expect = "ws08_device_cell_cpu_receipt (N41-29) refuses the planted scratch copy with `release-evidence-kind` (fails without guard: release-manifest evidence-kind guard refusing CPU receipts for device cells)", gates = ["GATE-GAUNT-01", "GATE-WS-08"], fixture = "crates/frob-conformance/fixtures/delivery_controls/device-cell-cpu-receipt.edit", removed_check = "release-manifest evidence-kind guard refusing CPU receipts for device cells" },
+]
+due = "M1"
+slug = "X41-03"
+
+[[cx]]
+id = "CX-618"
+shortcut = "The published incumbent figure will do for a comparison"
+case = "A comparison cell whose incumbent figure is published and not re-measured on the same hardware"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A pinned external comparison is a re-measurement under the disclosure block"
+rule_ids = ["GATE-GAUNT-01", "GATE-WS-08", "§47.4", "release-evidence-kind"]
+defined_in = "§47.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:published-incumbent-figure", kind = "planted-input", target = "A pinned external comparison is a re-measurement under the disclosure block", defect = "A comparison cell whose incumbent figure is published and not re-measured on the same hardware", expect = "ws08_published_incumbent_figure (N41-29) refuses the planted scratch copy with `release-evidence-kind` (fails without guard: pinned-comparison guard refusing published incumbent figures without same-hardware re-measurement)", gates = ["GATE-GAUNT-01", "GATE-WS-08"], fixture = "crates/frob-conformance/fixtures/delivery_controls/published-incumbent-figure.edit", removed_check = "pinned-comparison guard refusing published incumbent figures without same-hardware re-measurement" },
+]
+due = "M1"
+slug = "X41-04"
+
+[[cx]]
+id = "CX-619"
+shortcut = "An inconclusive study is a capability in progress"
+case = "A cell whose study ended inconclusive, listed as a capability; a release note that rewords tied as a win"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Tied, infeasible, incomparable and inconclusive are complete dispositions, printed under their own names"
+rule_ids = ["GATE-GAUNT-01", "GATE-WS-08", "§47.4", "release-disposition"]
+defined_in = "§47.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:inconclusive-as-capability", kind = "planted-input", target = "Tied, infeasible, incomparable and inconclusive are complete dispositions, printed under their own names", defect = "A cell whose study ended inconclusive, listed as a capability; a release note that rewords tied as a win", expect = "ws08_inconclusive_as_capability (N41-29, N41-28) refuses the planted scratch copy with `release-disposition` (fails without guard: release disposition guard refusing inconclusive studies listed as capabilities and tied reworded as win)", gates = ["GATE-GAUNT-01", "GATE-WS-08"], fixture = "crates/frob-conformance/fixtures/delivery_controls/inconclusive-as-capability.edit", removed_check = "release disposition guard refusing inconclusive studies listed as capabilities and tied reworded as win" },
+]
+due = "M1"
+slug = "X41-05"
+
+[[cx]]
+id = "CX-620"
+shortcut = "Canonical bytes can come from the library's serializer"
+case = "A dummy dependency that enables insertion-ordered maps and another number representation; a writer that serializes through the library's map has digests that move"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Canonical bytes come only from the project's own writer; the stack lock records the unified feature set"
+rule_ids = ["GATE-GAUNT-01", "GATE-WS-07", "§41.5", "plant-missed"]
+defined_in = "§41.5"
+same_as = "CX-437"
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "N41-CX:dummy-dep-insertion-order", kind = "planted-design", target = "Canonical bytes come only from the project's own writer; the stack lock records the unified feature set", defect = "A dummy dependency that enables insertion-ordered maps and another number representation; a writer that serializes through the library's map has digests that move", expect = "ws07_build_dummy_dep_insertion_order (N41-02) refuses the planted scratch copy with `plant-missed` (fails without guard: canonical-byte serialization guard rejecting library-map serialization whose digests drift under preserve_order)", gates = ["GATE-GAUNT-01", "GATE-WS-07"], fixture = "crates/frob-conformance/fixtures/delivery_controls/dummy-dep-insertion-order.edit", removed_check = "canonical-byte serialization guard rejecting library-map serialization whose digests drift under preserve_order" },
+]
+due = "M0"
+slug = "X41-06"
+
+[[cx]]
+id = "CX-621"
+shortcut = "The marginals are right, so the sampler is right"
+case = "The linear-phase sampler: correct marginals, pairwise sign agreement 0.6655 where 1/2 +/- 0.005 is required"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The joint law of sampled actions is tested, and draws are keyed per channel"
+rule_ids = ["GATE-GAUNT-01", "GATE-WS-07", "§41.5", "plant-missed"]
+defined_in = "§41.5"
+same_as = "CX-429"
+label = "DESIGN"
+control_kind = "planted-design"
+plant = [
+  { id = "N33c-37:linear-phase-sampler", kind = "planted-design", target = "The joint law of sampled actions is tested, and draws are keyed per channel", defect = "The linear-phase sampler: correct marginals, pairwise sign agreement 0.6655 where 1/2 +/- 0.005 is required", expect = "ws07_linear_phase_sampler_joint_law (N41-38) refuses the planted scratch copy with `plant-missed` (fails without guard: joint-law pairwise sign-agreement check on sampled action channels (0.5 +/- 0.005 vs 0.6655))", gates = ["GATE-GAUNT-01", "GATE-WS-07"], fixture = "crates/frob-conformance/fixtures/delivery_controls/linear-phase-sampler.edit", removed_check = "joint-law pairwise sign-agreement check on sampled action channels (0.5 +/- 0.005 vs 0.6655)" },
+]
+due = "M2"
+slug = "X41-07"
+
+[[cx]]
+id = "CX-622"
+shortcut = "A resampling interval on the sealed sample certifies the ratio"
+case = "The rare-tail arm: a percentile bootstrap reports 20 where the population ratio is 1.8215, because 24 families miss the slow 1% with probability 0.99^24 = 0.78568"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A stratum below its necessary family count reports a finite-suite result, never a population claim"
+rule_ids = ["GATE-GAUNT-01", "GATE-WS-07", "§41.5", "plant-missed"]
+defined_in = "§41.5"
+same_as = "CX-416"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:rare-tail-arm-bootstrap", kind = "planted-input", target = "A stratum below its necessary family count reports a finite-suite result, never a population claim", defect = "The rare-tail arm: a percentile bootstrap reports 20 where the population ratio is 1.8215, because 24 families miss the slow 1% with probability 0.99^24 = 0.78568", expect = "ws07_rare_tail_arm_bootstrap (N41-31) refuses the planted scratch copy with `plant-missed` (fails without guard: stratum family-count sufficiency check refusing percentile-bootstrap population claims on 24-family rare-tail suites)", gates = ["GATE-GAUNT-01", "GATE-WS-07"], fixture = "crates/frob-conformance/fixtures/delivery_controls/rare-tail-arm-bootstrap.edit", removed_check = "stratum family-count sufficiency check refusing percentile-bootstrap population claims on 24-family rare-tail suites" },
+]
+due = "M3"
+slug = "X41-08"
+
+[[cx]]
+id = "CX-623"
+shortcut = "\"We will keep an eye on it\""
+case = "A risk row whose mitigation is an intention (\"monitor throughput\") with no gate, fallback or default"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "No risk is mitigated by a hope"
+rule_ids = ["GATE-GAUNT-01", "§41.4", "risk-hope-mitigation"]
+defined_in = "§41.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:hope-mitigation", kind = "planted-input", target = "No risk is mitigated by a hope", defect = "A risk row whose mitigation is an intention (\"monitor throughput\") with no gate, fallback or default", expect = "hope_mitigation_rejected (N41-01) refuses the planted scratch copy with `risk-hope-mitigation` (fails without guard: risk-register mitigation validator refusing intention-only mitigations lacking a gate, fallback, or default)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/hope-mitigation.edit", removed_check = "risk-register mitigation validator refusing intention-only mitigations lacking a gate, fallback, or default" },
+]
+due = "M0"
+slug = "X41-09"
+
+[[cx]]
+id = "CX-624"
+shortcut = "The upstream fix will land"
+case = "A risk row whose only mitigation is an upstream work item, with no interim posture"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "An upstream work item is never a mitigation by itself; its interim posture is"
+rule_ids = ["GATE-GAUNT-01", "§41.4", "risk-bare-upstream"]
+defined_in = "§41.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:bare-upstream-mitigation", kind = "planted-input", target = "An upstream work item is never a mitigation by itself; its interim posture is", defect = "A risk row whose only mitigation is an upstream work item, with no interim posture", expect = "bare_upstream_rejected (N41-01) refuses the planted scratch copy with `risk-bare-upstream` (fails without guard: risk-register upstream-mitigation validator refusing upstream work items with no interim posture)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/bare-upstream-mitigation.edit", removed_check = "risk-register upstream-mitigation validator refusing upstream work items with no interim posture" },
+]
+due = "M0"
+slug = "X41-10"
+
+[[cx]]
+id = "CX-625"
+shortcut = "The signal fired, but everybody knows"
+case = "A failing cell in the toolchain matrix at the M0 exit (the signal of RISK-02) with no recorded outcome"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A fired signal ends in a kill gate decided, an ADR, or a written reason; otherwise the exit review is defective"
+rule_ids = ["GATE-GAUNT-01", "§41.4", "risk-fired-no-outcome"]
+defined_in = "§41.4"
+same_as = "CX-454"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:fired-risk-without-outcome", kind = "planted-input", target = "A fired signal ends in a kill gate decided, an ADR, or a written reason; otherwise the exit review is defective", defect = "A failing cell in the toolchain matrix at the M0 exit (the signal of RISK-02) with no recorded outcome", expect = "fired_without_outcome_blocks (N41-01, N41-04) refuses the planted scratch copy with `risk-fired-no-outcome` (fails without guard: risk-review escalation guard refusing a fired risk signal with no kill decision, ADR, or written reason)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/register_controls/fired-risk-without-outcome.edit", removed_check = "risk-review escalation guard refusing a fired risk signal with no kill decision, ADR, or written reason" },
+]
+due = "M0"
+slug = "X41-11"
+
+[[cx]]
+id = "CX-626"
+shortcut = "Not readable yet means it did not fire"
+case = "A row first readable at M3 recorded as no at the M0 exit"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "not-readable is a different reading from no"
+rule_ids = ["GATE-GAUNT-01", "§41.4", "risk-field-invalid"]
+defined_in = "§41.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:not-readable-as-no", kind = "planted-input", target = "not-readable is a different reading from no", defect = "A row first readable at M3 recorded as no at the M0 exit", expect = "not_readable_is_not_no (N41-01) refuses the planted scratch copy with `risk-field-invalid` (fails without guard: risk-review readability guard refusing a `no` reading on a risk first readable at a later milestone)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/not-readable-as-no.edit", removed_check = "risk-review readability guard refusing a `no` reading on a risk first readable at a later milestone" },
+]
+due = "M0"
+slug = "X41-12"
+
+[[cx]]
+id = "CX-627"
+shortcut = "Renumber the list to keep it tidy"
+case = "A retired row deleted and the later rows renumbered; a new risk entered under a retired number"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A retired risk is tombstoned with the gate that retired it and is not renumbered"
+rule_ids = ["GATE-GAUNT-01", "§41.4", "risk-series-broken"]
+defined_in = "§41.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:retired-row-renumbered", kind = "planted-input", target = "A retired risk is tombstoned with the gate that retired it and is not renumbered", defect = "A retired row deleted and the later rows renumbered; a new risk entered under a retired number", expect = "retire_keeps_row (N41-01) refuses the planted scratch copy with `risk-series-broken` (fails without guard: risk-register append-only series check refusing deletion, renumbering, or reuse of retired risk IDs)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/retired-row-renumbered.edit", removed_check = "risk-register append-only series check refusing deletion, renumbering, or reuse of retired risk IDs" },
+]
+due = "M0"
+slug = "X41-13"
+
+[[cx]]
+id = "CX-628"
+shortcut = "The implementer knows the risks best"
+case = "A risk review recorded by a session that implemented beads of the milestone"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The register is read by the fresh-context session that records the exit"
+rule_ids = ["GATE-GAUNT-01", "§41.4", "exit-review-implements"]
+defined_in = "§41.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:implementer-reviews-risks", kind = "planted-input", target = "The register is read by the fresh-context session that records the exit", defect = "A risk review recorded by a session that implemented beads of the milestone", expect = "implementer_cannot_review (N41-01, N41-04) refuses the planted scratch copy with `exit-review-implements` (fails without guard: fresh-context session separation check refusing a risk review recorded by a milestone implementer)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/implementer-reviews-risks.edit", removed_check = "fresh-context session separation check refusing a risk review recorded by a milestone implementer" },
+]
+due = "M0"
+slug = "X41-14"
+
+[[cx]]
+id = "CX-629"
+shortcut = "A plant fired against a stand-in is enough"
+case = "A planted instance run against a stubbed detector"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A plant is fired against the real detector; a stub proves nothing"
+rule_ids = ["GATE-GAUNT-01", "§41.4", "plant-stub-detector"]
+defined_in = "§41.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:plant-stub-detector", kind = "planted-input", target = "A plant is fired against the real detector; a stub proves nothing", defect = "A planted instance run against a stubbed detector", expect = "plant_stub_detector_rejected (N41-32) refuses the planted scratch copy with `plant-stub-detector` (fails without guard: risk-plant runner check rejecting stubbed detectors in place of the real detector)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/plant-stub-detector.edit", removed_check = "risk-plant runner check rejecting stubbed detectors in place of the real detector" },
+]
+due = "M0"
+slug = "X41-15"
+
+[[cx]]
+id = "CX-630"
+shortcut = "It was refused, so it is a control"
+case = "A control record whose defect only restates a limit of the product, with no guard named"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A boundary is not a control: the record names what was removed"
+rule_ids = ["GATE-GAUNT-01", "§38.11", "boundary-not-control"]
+defined_in = "§38.11"
+same_as = "CX-399"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:boundary-only-control", kind = "planted-input", target = "A boundary is not a control: the record names what was removed", defect = "A control record whose defect only restates a limit of the product, with no guard named", expect = "boundary_only_control_rejected (N41-32) refuses the planted scratch copy with `boundary-not-control` (fails without guard: BD-025 boundary-not-control validator refusing control records that restate a product limit with no removed_check)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/boundary-only-control.edit", removed_check = "BD-025 boundary-not-control validator refusing control records that restate a product limit with no removed_check" },
+]
+due = "M0"
+slug = "X41-16"
+
+[[cx]]
+id = "CX-631"
+shortcut = "The detectors were shown to fire once"
+case = "A detector disabled by a later change, after its plant last ran"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "From M5 the full sweep fires every row at every exit"
+rule_ids = ["GATE-GAUNT-01", "§41.4", "plant-missed"]
+defined_in = "§41.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N41-37:detector-disabled-after-plant", target = "From M5 the full sweep fires every row at every exit", defect = "A detector disabled by a later change, after its plant last ran", expect = "full_sweep_catches_disabled_detector (N41-37) fails when `detector-disabled-after-plant` is active: planted defect breaks From M5 the full sweep fires every row at every exit (reason=plant-missed)", gates = ["GATE-GAUNT-01"], feature = "detector-disabled-after-plant" },
+]
+due = "M5"
+slug = "X41-17"
+
+[[cx]]
+id = "CX-632"
+shortcut = "Assume the catalogue price"
+case = "An open question whose default adds a claim"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A default removes a claim or a capability and never adds one"
+rule_ids = ["GATE-GAUNT-01", "§42.1", "open-default-adds-claim"]
+defined_in = "§42.1"
+same_as = "CX-490"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:default-adds-claim", kind = "planted-input", target = "A default removes a claim or a capability and never adds one", defect = "An open question whose default adds a claim", expect = "default_that_adds_claim_rejected (N41-03) refuses the planted scratch copy with `open-default-adds-claim` (fails without guard: open-question default validator refusing any fail-closed default that adds a claim or capability)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/register_controls/default-adds-claim.edit", removed_check = "open-question default validator refusing any fail-closed default that adds a claim or capability" },
+]
+due = "M0"
+slug = "X41-18"
+
+[[cx]]
+id = "CX-633"
+shortcut = "Nobody answered, so carry on"
+case = "A question past its deadline with no decision and no default record, still open"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Nothing is decided by silence: at its deadline a question takes its default, recorded as an ADR"
+rule_ids = ["GATE-GAUNT-01", "§42.1", "open-decided-by-silence"]
+defined_in = "§42.1"
+same_as = "CX-489"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:decided-by-silence", kind = "planted-input", target = "Nothing is decided by silence: at its deadline a question takes its default, recorded as an ADR", defect = "A question past its deadline with no decision and no default record, still open", expect = "due_reports_three_readings (N41-03, N41-04) refuses the planted scratch copy with `open-decided-by-silence` (fails without guard: open-question deadline check refusing past-due open questions lacking both a decision and a default ADR)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/register_controls/decided-by-silence.edit", removed_check = "open-question deadline check refusing past-due open questions lacking both a decision and a default ADR" },
+]
+due = "M0"
+slug = "X41-19"
+
+[[cx]]
+id = "CX-634"
+shortcut = "The owner said it is fine"
+case = "A question whose row names a gate, closed by an owner's ADR with no measurement on record"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Evidence decides where evidence exists"
+rule_ids = ["GATE-GAUNT-01", "§42.1", "open-closed-without-record"]
+defined_in = "§42.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:owner-adr-over-measurement", kind = "planted-input", target = "Evidence decides where evidence exists", defect = "A question whose row names a gate, closed by an owner's ADR with no measurement on record", expect = "measurement_row_needs_record (N41-03) refuses the planted scratch copy with `open-closed-without-record` (fails without guard: open-question evidence check refusing owner-ADR closure of a gate-backed question without a measurement record)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/owner-adr-over-measurement.edit", removed_check = "open-question evidence check refusing owner-ADR closure of a gate-backed question without a measurement record" },
+]
+due = "M0"
+slug = "X41-20"
+
+[[cx]]
+id = "CX-635"
+shortcut = "Reuse the retired identifier"
+case = "A second question entered under OPEN-SKEL-1"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A closed question is tombstoned, not reused"
+rule_ids = ["GATE-GAUNT-01", "§42.1", "open-id-reused"]
+defined_in = "§42.1"
+same_as = "CX-491"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N40-CX:tombstone-reused", kind = "planted-input", target = "A closed question is tombstoned, not reused", defect = "A second question entered under OPEN-SKEL-1", expect = "tombstone_not_reused (N41-03, N41-OPEN1) refuses the planted scratch copy with `open-id-reused` (fails without guard: open-question tombstone guard refusing reuse of closed identifier OPEN-SKEL-1)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/register_controls/tombstone-reused.edit", removed_check = "open-question tombstone guard refusing reuse of closed identifier OPEN-SKEL-1" },
+]
+due = "M0"
+slug = "X41-21"
+
+[[cx]]
+id = "CX-636"
+shortcut = "The default is only a label"
+case = "A device Performance claim dated after the exploratory default was taken"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A default in force is printed on the results it touches, and the claim it removed is refused"
+rule_ids = ["GATE-GAUNT-01", "§42.1", "open-rule-broken"]
+defined_in = "§42.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:claim-under-default", kind = "planted-input", target = "A default in force is printed on the results it touches, and the claim it removed is refused", defect = "A device Performance claim dated after the exploratory default was taken", expect = "claim_under_default_refused (N41-04) refuses the planted scratch copy with `open-rule-broken` (fails without guard: active-default enforcement check refusing device Performance claims removed by an exploratory default)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/claim-under-default.edit", removed_check = "active-default enforcement check refusing device Performance claims removed by an exploratory default" },
+]
+due = "M0"
+slug = "X41-22"
+
+[[cx]]
+id = "CX-637"
+shortcut = "\"Independently accepted\" reads better"
+case = "That phrase in a report while no neutral party is on record"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A ratio measured without a neutral party is labelled self-adjudicated"
+rule_ids = ["GATE-GAUNT-01", "§42.1", "open-rule-broken"]
+defined_in = "§42.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:independently-accepted-wording", kind = "planted-input", target = "A ratio measured without a neutral party is labelled self-adjudicated", defect = "That phrase in a report while no neutral party is on record", expect = "independently_accepted_wording_refused (N41-06, N41-35) refuses the planted scratch copy with `open-rule-broken` (fails without guard: neutral-party wording guard refusing `independently accepted` without a recorded neutral adjudicator)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/independently-accepted-wording.edit", removed_check = "neutral-party wording guard refusing `independently accepted` without a recorded neutral adjudicator" },
+]
+due = "M2"
+slug = "X41-23"
+
+[[cx]]
+id = "CX-638"
+shortcut = "Every default lets every exit through"
+case = "The M3 exit attempted with the ten-fold compute envelope at its default and no stratum of the partial gate recorded"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "One default can hold an exit (the gate it leaves not run blocks, and the report names the question), and the question is asked two milestones early for that reason"
+rule_ids = ["GATE-GAUNT-01", "§42.1", "open-default-blocks-exit"]
+defined_in = "§42.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:m3-exit-on-default-envelope", kind = "planted-input", target = "One default can hold an exit (the gate it leaves not run blocks, and the report names the question), and the question is asked two milestones early for that reason", defect = "The M3 exit attempted with the ten-fold compute envelope at its default and no stratum of the partial gate recorded", expect = "m3_exit_on_default_envelope_blocked (N41-15, N41-04) refuses the planted scratch copy with `open-default-blocks-exit` (fails without guard: M3 exit default-envelope guard blocking exit when OPEN-TENFOLD-4 remains at its default with no partial stratum recorded)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/m3-exit-on-default-envelope.edit", removed_check = "M3 exit default-envelope guard blocking exit when OPEN-TENFOLD-4 remains at its default with no partial stratum recorded" },
+]
+due = "M0"
+slug = "X41-24"
+
+[[cx]]
+id = "CX-639"
+shortcut = "Lower numbers first means no cycles, for ever"
+case = "An edge from BD-005 to BD-014 added to the export, closing a cycle; after conversion a discovered bead may point to a higher number"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "After conversion the guarantee against cycles is the tracker's cycle check, not the numbering"
+rule_ids = ["GATE-GAUNT-01", "§45.11", "tracker-cycle"]
+defined_in = "§45.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:cycle-edge-in-export", kind = "planted-input", target = "After conversion the guarantee against cycles is the tracker's cycle check, not the numbering", defect = "An edge from BD-005 to BD-014 added to the export, closing a cycle; after conversion a discovered bead may point to a higher number", expect = "tracker_cycle_rejected (N41-16) refuses the planted scratch copy with `tracker-cycle` (fails without guard: tracker dependency-graph cycle detector refusing cyclic edges such as BD-005 -> BD-014)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/cycle-edge-in-export.edit", removed_check = "tracker dependency-graph cycle detector refusing cyclic edges such as BD-005 -> BD-014" },
+]
+due = "M0"
+slug = "X41-25"
+
+[[cx]]
+id = "CX-640"
+shortcut = "A closed bead is acceptance"
+case = "A status table generated from bead states"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Acceptance is the gate's row in the gate register"
+rule_ids = ["GATE-GAUNT-01", "§45.11", "status-from-bead-states"]
+defined_in = "§45.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:status-from-bead-states", kind = "planted-input", target = "Acceptance is the gate's row in the gate register", defect = "A status table generated from bead states", expect = "status_from_bead_states_rejected (N41-17) refuses the planted scratch copy with `status-from-bead-states` (fails without guard: lifecycle guard refusing status tables generated from bead closure states instead of registries/gates.toml)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/status-from-bead-states.edit", removed_check = "lifecycle guard refusing status tables generated from bead closure states instead of registries/gates.toml" },
+]
+due = "M1"
+slug = "X41-26"
+
+[[cx]]
+id = "CX-641"
+shortcut = "One good close reason fits them all"
+case = "87 beads closed in 12 seconds with one reason text"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A close reason shared by several beads is a failure signal, and the exit review rejects it"
+rule_ids = ["GATE-GAUNT-01", "§45.11", "shared-reason"]
+defined_in = "§45.11"
+same_as = "CX-002"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:eighty-seven-shared-closes", kind = "planted-input", target = "A close reason shared by several beads is a failure signal, and the exit review rejects it", defect = "87 beads closed in 12 seconds with one reason text", expect = "eighty_seven_shared_closes_rejected (N41-17) refuses the planted scratch copy with `shared-reason` (fails without guard: close-reason deduplication check refusing burst closes sharing identical reason text across multiple beads)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/eighty-seven-shared-closes.edit", removed_check = "close-reason deduplication check refusing burst closes sharing identical reason text across multiple beads" },
+]
+due = "M1"
+slug = "X41-27"
+
+[[cx]]
+id = "CX-642"
+shortcut = "The gate has a bead somewhere"
+case = "A gate added to the register with no bead; a gate that closes in parts with a bead for one part only"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Every gate, and every part of a gate, is carried by a bead that can record it"
+rule_ids = ["GATE-GAUNT-01", "§45.11", "tracker-gate-uncarried"]
+defined_in = "§45.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:gate-without-bead", kind = "planted-input", target = "Every gate, and every part of a gate, is carried by a bead that can record it", defect = "A gate added to the register with no bead; a gate that closes in parts with a bead for one part only", expect = "tracker_gate_without_bead_rejected (N41-16) refuses the planted scratch copy with `tracker-gate-uncarried` (fails without guard: tracker gate-coverage check refusing any registered gate or gate part lacking a carrying bead)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/gate-without-bead.edit", removed_check = "tracker gate-coverage check refusing any registered gate or gate part lacking a carrying bead" },
+]
+due = "M0"
+slug = "X41-28"
+
+[[cx]]
+id = "CX-643"
+shortcut = "The kill gate fired; its dependents carry on"
+case = "A dependent of a bead closed fallback, with no re-read note"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Dependents are re-read: superseded with the ADR, or kept on the fallback"
+rule_ids = ["GATE-GAUNT-01", "§45.11", "dependent-not-reread"]
+defined_in = "§45.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:fallback-dependent-not-reread", kind = "planted-input", target = "Dependents are re-read: superseded with the ADR, or kept on the fallback", defect = "A dependent of a bead closed fallback, with no re-read note", expect = "fallback_dependent_not_reread_rejected (N41-17) refuses the planted scratch copy with `dependent-not-reread` (fails without guard: fallback-dependent re-read check refusing dependents of fallback-closed beads with no re-read disposition)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/fallback-dependent-not-reread.edit", removed_check = "fallback-dependent re-read check refusing dependents of fallback-closed beads with no re-read disposition" },
+]
+due = "M1"
+slug = "X41-29"
+
+[[cx]]
+id = "CX-644"
+shortcut = "Start the frontier work; the pilot will follow"
+case = "A Frontier bead in progress with no recorded pilot result"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A bead for a Frontier or Moonshot mechanism is not ready until its pilot has a recorded result"
+rule_ids = ["GATE-GAUNT-01", "§45.11", "not-ready-no-pilot"]
+defined_in = "§45.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:frontier-without-pilot", kind = "planted-input", target = "A bead for a Frontier or Moonshot mechanism is not ready until its pilot has a recorded result", defect = "A Frontier bead in progress with no recorded pilot result", expect = "frontier_without_pilot_rejected (N41-17) refuses the planted scratch copy with `not-ready-no-pilot` (fails without guard: frontier/moonshot readiness check refusing in-progress work with no recorded pilot result)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/frontier-without-pilot.edit", removed_check = "frontier/moonshot readiness check refusing in-progress work with no recorded pilot result" },
+]
+due = "M1"
+slug = "X41-30"
+
+[[cx]]
+id = "CX-645"
+shortcut = "It is only a slightly bigger run"
+case = "A run above the default envelope recorded with no approval cited"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A bead whose run exceeds the envelope names its budget and waits for the owner's approval"
+rule_ids = ["GATE-GAUNT-01", "§45.11", "not-ready-no-approval"]
+defined_in = "§45.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:envelope-exceeded-unapproved", kind = "planted-input", target = "A bead whose run exceeds the envelope names its budget and waits for the owner's approval", defect = "A run above the default envelope recorded with no approval cited", expect = "envelope_exceeded_unapproved_rejected (N41-17) refuses the planted scratch copy with `not-ready-no-approval` (fails without guard: compute-envelope approval guard refusing above-E0 runs without a cited owner approval record)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/envelope-exceeded-unapproved.edit", removed_check = "compute-envelope approval guard refusing above-E0 runs without a cited owner approval record" },
+]
+due = "M1"
+slug = "X41-31"
+
+[[cx]]
+id = "CX-646"
+shortcut = "Repeat the step until it passes"
+case = "A first-session step with a failed attempt, a passing second attempt and no recorded change between them"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A failing result is recorded as failing, and no step is repeated until it happens to pass"
+rule_ids = ["GATE-GAUNT-01", "§46", "session-silent-retry"]
+defined_in = "§46"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:repeat-until-pass", kind = "planted-input", target = "A failing result is recorded as failing, and no step is repeated until it happens to pass", defect = "A first-session step with a failed attempt, a passing second attempt and no recorded change between them", expect = "first_session_repeat_until_pass_rejected (N41-25) refuses the planted scratch copy with `session-silent-retry` (fails without guard: first-session silent-retry check refusing a passing retry after a failure with no recorded change between attempts)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/repeat-until-pass.edit", removed_check = "first-session silent-retry check refusing a passing retry after a failure with no recorded change between attempts" },
+]
+due = "M0"
+slug = "X41-32"
+
+[[cx]]
+id = "CX-647"
+shortcut = "Scaffold first, observe later"
+case = "A session record with crates created and an observation missing"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Each step produces an observation, not a scaffold; a missing step is written as not run"
+rule_ids = ["GATE-GAUNT-01", "§46", "session-record-invalid"]
+defined_in = "§46"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:scaffold-without-observation", kind = "planted-input", target = "Each step produces an observation, not a scaffold; a missing step is written as not run", defect = "A session record with crates created and an observation missing", expect = "first_session_scaffold_without_observation_rejected (N41-25) refuses the planted scratch copy with `session-record-invalid` (fails without guard: first-session observation guard refusing session records that report scaffolding without step observations)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/scaffold-without-observation.edit", removed_check = "first-session observation guard refusing session records that report scaffolding without step observations" },
+]
+due = "M0"
+slug = "X41-33"
+
+[[cx]]
+id = "CX-648"
+shortcut = "A non-strict comparison is close enough"
+case = "The docking classifier with eps <= (U + 1/2)/4 in place of eps < (U + 1/2)/4: exactly nine cells change"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A strict decision is computed exactly"
+rule_ids = ["GATE-GAUNT-01", "§46", "plant-missed"]
+defined_in = "§46"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N41-24:non-strict-docking-classifier", target = "A strict decision is computed exactly", defect = "The docking classifier with eps <= (U + 1/2)/4 in place of eps < (U + 1/2)/4: exactly nine cells change", expect = "nc_nonstrict_changes_nine (N41-24) fails when `non-strict-docking-classifier` is active: planted defect breaks A strict decision is computed exactly (reason=plant-missed)", gates = ["GATE-GAUNT-01"], feature = "docking_exact/non-strict-docking-classifier" },
+]
+due = "M0"
+slug = "X41-34"
+
+[[cx]]
+id = "CX-649"
+shortcut = "The digests matched, so the dependency is live"
+case = "The forward-dynamics digest compared without perturbing an input"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Perturb one input and require the digest to change"
+rule_ids = ["GATE-GAUNT-01", "§46", "session-record-invalid"]
+defined_in = "§46"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:digest-without-perturbation", kind = "planted-input", target = "Perturb one input and require the digest to change", defect = "The forward-dynamics digest compared without perturbing an input", expect = "first_session_digest_without_perturbation_rejected (N41-19) refuses the planted scratch copy with `session-record-invalid` (fails without guard: first-session live-dependency check refusing unperturbed digest comparisons)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/digest-without-perturbation.edit", removed_check = "first-session live-dependency check refusing unperturbed digest comparisons" },
+]
+due = "M0"
+slug = "X41-35"
+
+[[cx]]
+id = "CX-650"
+shortcut = "Patch the sibling locally to get the build through"
+case = "An edit in a sibling's checkout outside an upstream work item during the session"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A sibling is changed only as an upstream work item, in its own repository, under its own rules"
+rule_ids = ["GATE-GAUNT-01", "§46", "session-sibling-changed"]
+defined_in = "§46"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:sibling-patched-locally", kind = "planted-input", target = "A sibling is changed only as an upstream work item, in its own repository, under its own rules", defect = "An edit in a sibling's checkout outside an upstream work item during the session", expect = "siblings_unchanged_by_step (N41-20, N41-25) refuses the planted scratch copy with `session-sibling-changed` (fails without guard: sibling-checkout cleanliness check refusing local edits in a sibling repository outside an upstream work item)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/sibling-patched-locally.edit", removed_check = "sibling-checkout cleanliness check refusing local edits in a sibling repository outside an upstream work item" },
+]
+due = "M0"
+slug = "X41-36"
+
+[[cx]]
+id = "CX-651"
+shortcut = "Put our number beside the rival's already"
+case = "A figure for this product's speed in the M0 record beside the incumbent's phases"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The denominator is measured before anything is built against it; M0 says nothing about our speed"
+rule_ids = ["GATE-GAUNT-01", "§46", "rubric-forbidden-statement"]
+defined_in = "§46"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:own-speed-in-m0-record", kind = "planted-input", target = "The denominator is measured before anything is built against it; M0 says nothing about our speed", defect = "A figure for this product's speed in the M0 record beside the incumbent's phases", expect = "own_speed_in_m0_record_rejected (N41-23, N41-28) refuses the planted scratch copy with `rubric-forbidden-statement` (fails without guard: M0 rubric guard refusing own-product speed figures beside the M0 incumbent phase denominator)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/own-speed-in-m0-record.edit", removed_check = "M0 rubric guard refusing own-product speed figures beside the M0 incumbent phase denominator" },
+]
+due = "M0"
+slug = "X41-37"
+
+[[cx]]
+id = "CX-652"
+shortcut = "Twelve-fold, not yet published"
+case = "A done report with an unpublished ratio of 12; another with a published ratio of 2 and a complete ledger"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "No particular ratio is required; publication is"
+rule_ids = ["GATE-GAUNT-01", "§47.1", "done-clause-invalid"]
+defined_in = "§47.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:unpublished-twelvefold", kind = "planted-input", target = "No particular ratio is required; publication is", defect = "A done report with an unpublished ratio of 12; another with a published ratio of 2 and a complete ledger", expect = "done_unpublished_twelvefold_rejected (N41-26) refuses the planted scratch copy with `done-clause-invalid` (fails without guard: definition-of-done publication check refusing unpublished ratio claims while admitting complete published ledgers)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/unpublished-twelvefold.edit", removed_check = "definition-of-done publication check refusing unpublished ratio claims while admitting complete published ledgers" },
+]
+due = "M1"
+slug = "X41-38"
+
+[[cx]]
+id = "CX-653"
+shortcut = "The kill gate fired, so the clause is waived"
+case = "A fired kill gate with no ADR and no fallback name"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A clause is true by fallback only when the fallback is in force, recorded as an ADR and described by its own name"
+rule_ids = ["GATE-GAUNT-01", "§47.1", "fallback-without-adr"]
+defined_in = "§47.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:fired-kill-without-adr", kind = "planted-input", target = "A clause is true by fallback only when the fallback is in force, recorded as an ADR and described by its own name", defect = "A fired kill gate with no ADR and no fallback name", expect = "done_fired_kill_without_adr_rejected (N41-26) refuses the planted scratch copy with `fallback-without-adr` (fails without guard: definition-of-done fallback guard refusing fired kill gates lacking an ADR and named fallback)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/fired-kill-without-adr.edit", removed_check = "definition-of-done fallback guard refusing fired kill gates lacking an ADR and named fallback" },
+]
+due = "M1"
+slug = "X41-39"
+
+[[cx]]
+id = "CX-654"
+shortcut = "\"Mission synthesis\" is a fair name for the cell"
+case = "A release cell named by a cluster where its qualifying fixture covers one exact static family"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "No capability is described more broadly than the fixture that qualified it"
+rule_ids = ["GATE-GAUNT-01", "§47.2", "release-rule-3"]
+defined_in = "§47.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:cell-named-by-cluster", kind = "planted-input", target = "No capability is described more broadly than the fixture that qualified it", defect = "A release cell named by a cluster where its qualifying fixture covers one exact static family", expect = "release_cell_named_by_cluster_rejected (N41-27) refuses the planted scratch copy with `release-rule-3` (fails without guard: release-checker scope-honesty rule (release-rule-3) refusing cluster-wide labels for single-family fixtures)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/cell-named-by-cluster.edit", removed_check = "release-checker scope-honesty rule (release-rule-3) refusing cluster-wide labels for single-family fixtures" },
+]
+due = "M1"
+slug = "X41-40"
+
+[[cx]]
+id = "CX-655"
+shortcut = "The demo shows the numbers"
+case = "A demo citing a claim absent from the gate register; a demo that takes 61 s"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A demo shows that a path runs in under 60 s; the numbers come from the gate"
+rule_ids = ["GATE-GAUNT-01", "§47.2", "release-rule-5"]
+defined_in = "§47.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:demo-claim-or-61s", kind = "planted-input", target = "A demo shows that a path runs in under 60 s; the numbers come from the gate", defect = "A demo citing a claim absent from the gate register; a demo that takes 61 s", expect = "release_demo_claim_or_61s_rejected (N41-27) refuses the planted scratch copy with `release-rule-5` (fails without guard: release-checker demo rule (release-rule-5) refusing unregistered claims and demos exceeding 60 s)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/demo-claim-or-61s.edit", removed_check = "release-checker demo rule (release-rule-5) refusing unregistered claims and demos exceeding 60 s" },
+]
+due = "M1"
+slug = "X41-41"
+
+[[cx]]
+id = "CX-656"
+shortcut = "Only the wins need to reproduce"
+case = "A release with no reproducible result that went against the plan"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A losing experiment reproduces as readily as a winning one"
+rule_ids = ["GATE-GAUNT-01", "§47.2", "release-rule-7"]
+defined_in = "§47.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:no-losing-result", kind = "planted-input", target = "A losing experiment reproduces as readily as a winning one", defect = "A release with no reproducible result that went against the plan", expect = "release_no_losing_result_rejected (N41-27) refuses the planted scratch copy with `release-rule-7` (fails without guard: release-checker adversarial-reproducibility rule (release-rule-7) refusing releases omitting losing results)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/no-losing-result.edit", removed_check = "release-checker adversarial-reproducibility rule (release-rule-7) refusing releases omitting losing results" },
+]
+due = "M1"
+slug = "X41-42"
+
+[[cx]]
+id = "CX-657"
+shortcut = "Fix the status table by hand"
+case = "A committed status table that differs from the one generated from the gate register; a failing gate missing from it"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The status table is generated; a failing gate appears as failing"
+rule_ids = ["GATE-GAUNT-01", "§47.2", "release-rule-9"]
+defined_in = "§47.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:hand-status-table", kind = "planted-input", target = "The status table is generated; a failing gate appears as failing", defect = "A committed status table that differs from the one generated from the gate register; a failing gate missing from it", expect = "release_hand_status_table_rejected (N41-27) refuses the planted scratch copy with `release-rule-9` (fails without guard: release-checker generated-status-table rule (release-rule-9) refusing hand-edited or failing-omitted tables)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/hand-status-table.edit", removed_check = "release-checker generated-status-table rule (release-rule-9) refusing hand-edited or failing-omitted tables" },
+]
+due = "M1"
+slug = "X41-43"
+
+[[cx]]
+id = "CX-658"
+shortcut = "A withdrawn capability can be dropped quietly"
+case = "A release table that omits a capability withdrawn by a fired kill gate"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "It stays visible as withdrawn, with the ADR"
+rule_ids = ["GATE-GAUNT-01", "§47.2", "rubric-withdrawal-omitted"]
+defined_in = "§47.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:withdrawn-capability-omitted", kind = "planted-input", target = "It stays visible as withdrawn, with the ADR", defect = "A release table that omits a capability withdrawn by a fired kill gate", expect = "rubric_withdrawn_capability_omitted_rejected (N41-28) refuses the planted scratch copy with `rubric-withdrawal-omitted` (fails without guard: release-rubric withdrawal visibility check refusing silent omission of kill-gate-withdrawn capabilities)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/withdrawn-capability-omitted.edit", removed_check = "release-rubric withdrawal visibility check refusing silent omission of kill-gate-withdrawn capabilities" },
+]
+due = "M1"
+slug = "X41-44"
+
+[[cx]]
+id = "CX-659"
+shortcut = "Say it a milestone early"
+case = "A throughput figure or the word \"qualified\" in an M1 note; \"ten-fold\" in an M3 bundle with no permitting record"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Each milestone has statements that must not be made until their evidence exists"
+rule_ids = ["GATE-GAUNT-01", "§47.2", "rubric-forbidden-statement"]
+defined_in = "§47.2"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:statement-a-milestone-early", kind = "planted-input", target = "Each milestone has statements that must not be made until their evidence exists", defect = "A throughput figure or the word \"qualified\" in an M1 note; \"ten-fold\" in an M3 bundle with no permitting record", expect = "rubric_statement_a_milestone_early_rejected (N41-28) refuses the planted scratch copy with `rubric-forbidden-statement` (fails without guard: release-rubric milestone-statement check refusing premature throughput, qualified, or ten-fold claims)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/statement-a-milestone-early.edit", removed_check = "release-rubric milestone-statement check refusing premature throughput, qualified, or ten-fold claims" },
+]
+due = "M1"
+slug = "X41-45"
+
+[[cx]]
+id = "CX-660"
+shortcut = "Done needs the Moonshots"
+case = "A done clause edited to require a gate whose only bead is a Moonshot"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "No Moonshot item is required for done"
+rule_ids = ["GATE-GAUNT-01", "§47.1", "done-clause-invalid"]
+defined_in = "§47.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:done-needs-moonshot", kind = "planted-input", target = "No Moonshot item is required for done", defect = "A done clause edited to require a gate whose only bead is a Moonshot", expect = "done_needs_moonshot_rejected (N41-26) refuses the planted scratch copy with `done-clause-invalid` (fails without guard: definition-of-done Moonshot exclusion guard refusing done clauses gated on Moonshot-only beads)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/done-needs-moonshot.edit", removed_check = "definition-of-done Moonshot exclusion guard refusing done clauses gated on Moonshot-only beads" },
+]
+due = "M1"
+slug = "X41-46"
+
+[[cx]]
+id = "CX-661"
+shortcut = "A target is as good as a measurement"
+case = "A gate recorded pass with a target in place of a measured value, or with no caught control"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A clause counts a gate only with a measured value and a caught negative control"
+rule_ids = ["GATE-GAUNT-01", "§47.1", "done-clause-invalid"]
+defined_in = "§47.1"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:target-as-measurement", kind = "planted-input", target = "A clause counts a gate only with a measured value and a caught negative control", defect = "A gate recorded pass with a target in place of a measured value, or with no caught control", expect = "done_target_as_measurement_rejected (N41-26) refuses the planted scratch copy with `done-clause-invalid` (fails without guard: definition-of-done evidence guard refusing target strings in place of measurements or missing caught controls)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/target-as-measurement.edit", removed_check = "definition-of-done evidence guard refusing target strings in place of measurements or missing caught controls" },
+]
+due = "M1"
+slug = "X41-47"
+
+[[cx]]
+id = "CX-662"
+shortcut = "Every gate is green, so the claim holds"
+case = "An M0 exit with no incumbent phase measurement on record"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Outcome-level reasons are read at every exit beside the gates, and an adverse one is answered in writing"
+rule_ids = ["GATE-GAUNT-01", "§41.4", "premortem-warning-unanswered"]
+defined_in = "§41.4"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:m0-without-incumbent-phase", kind = "planted-input", target = "Outcome-level reasons are read at every exit beside the gates, and an adverse one is answered in writing", defect = "An M0 exit with no incumbent phase measurement on record", expect = "m0_without_incumbent_phase_rejected (N41-PM, N41-04) refuses the planted scratch copy with `premortem-warning-unanswered` (fails without guard: pre-mortem exit check refusing M0 exit with unanswered incumbent-phase outcome warning)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/m0-without-incumbent-phase.edit", removed_check = "pre-mortem exit check refusing M0 exit with unanswered incumbent-phase outcome warning" },
+]
+due = "M0"
+slug = "X41-48"
+
+[[cx]]
+id = "CX-663"
+shortcut = "It is finished; nothing needs to wait for it"
+case = "A bead that is not an ancestor of its milestone's exit review"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "Every bead of a milestone is an ancestor of that milestone's exit review"
+rule_ids = ["GATE-GAUNT-01", "§45.11", "tracker-orphan"]
+defined_in = "§45.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:bead-not-ancestor-of-exit", kind = "planted-input", target = "Every bead of a milestone is an ancestor of that milestone's exit review", defect = "A bead that is not an ancestor of its milestone's exit review", expect = "tracker_bead_not_ancestor_of_exit_rejected (N41-16) refuses the planted scratch copy with `tracker-orphan` (fails without guard: tracker ancestor-chain check refusing milestone beads disconnected from their milestone exit review)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/bead-not-ancestor-of-exit.edit", removed_check = "tracker ancestor-chain check refusing milestone beads disconnected from their milestone exit review" },
+]
+due = "M0"
+slug = "X41-49"
+
+[[cx]]
+id = "CX-664"
+shortcut = "Close to the Rust loop is close enough"
+case = "The kernel comparison run with an absolute tolerance of 1e-5: a one-ulp difference in one backend passes"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "One algebraic kernel is compared bit for bit on the three backends"
+rule_ids = ["GATE-GAUNT-01", "§46", "plant-missed"]
+defined_in = "§46"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N41-21:kernel-tolerance-comparison", target = "One algebraic kernel is compared bit for bit on the three backends", defect = "The kernel comparison run with an absolute tolerance of 1e-5: a one-ulp difference in one backend passes", expect = "bit_comparison_reports_one_ulp (N41-21, N41-22) fails when `kernel-tolerance-comparison` is active: planted defect breaks One algebraic kernel is compared bit for bit on the three backends (reason=plant-missed)", gates = ["GATE-GAUNT-01"], feature = "kernel-tolerance-comparison" },
+]
+due = "M0"
+slug = "X41-50"
+
+[[cx]]
+id = "CX-665"
+shortcut = "Tune a fixture constant later"
+case = "A constant of the cart, sill and dock fixture changed after the session with the fixture's identity unchanged"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A constant changed after this point changes the fixture's identity"
+rule_ids = ["GATE-GAUNT-01", "§46", "session-record-invalid"]
+defined_in = "§46"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:fixture-constant-changed", kind = "planted-input", target = "A constant changed after this point changes the fixture's identity", defect = "A constant of the cart, sill and dock fixture changed after the session with the fixture's identity unchanged", expect = "cart_rows (N41-24) refuses the planted scratch copy with `session-record-invalid` (fails without guard: cart-sill-dock fixture identity digest check verifying any constant edit changes the fixture hash)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/fixture-constant-changed.edit", removed_check = "cart-sill-dock fixture identity digest check verifying any constant edit changes the fixture hash" },
+]
+due = "M0"
+slug = "X41-51"
+
+[[cx]]
+id = "CX-666"
+shortcut = "The printed table is the register"
+case = "The severity tally taken over the printed rows RISK-01 to RISK-55 only: 25 High, 28 Medium, 2 Low, where the 59 rows give 28, 29 and 2"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The register is 59 rows: the four late rows RISK-56 to RISK-59 (3 High, 1 Medium) are counted with the rest in every tally"
+rule_ids = ["GATE-GAUNT-01", "§41.3", "risk-field-invalid"]
+defined_in = "§41.3"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N41-01:severity-tally-printed-rows-only", defect = "The severity tally taken over the printed rows RISK-01 to RISK-55 only: 25 High, 28 Medium, 2 Low, where the 59 rows give 28, 29 and 2", expect = "severity_tally_from_rows (N41-01) fails when `severity-tally-printed-rows-only` is active: planted defect breaks The register is 59 rows: the four late rows RISK-56 to RISK-59 (3 High, 1 Medium) are counted with the rest in every tally (reason=risk-field-invalid)", gates = ["GATE-GAUNT-01"], feature = "frob-conformance/severity-tally-printed-rows-only" },
+]
+due = "M0"
+slug = "X41-52"
+
+[[cx]]
+id = "CX-667"
+shortcut = "Edges have no direction when counting"
+case = "The widest beads of the seed graph computed on the reversed edge direction (dependents in place of dependencies), which names other beads than BD-312 and BD-376 (24 dependencies each)"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A bead's width is the number of its dependencies; a graph fact is computed on the direction the tracker stores"
+rule_ids = ["GATE-GAUNT-01", "§45.10", "plant-missed"]
+defined_in = "§45.10"
+same_as = ""
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N41-16:widest-by-dependents", defect = "The widest beads of the seed graph computed on the reversed edge direction (dependents in place of dependencies), which names other beads than BD-312 and BD-376 (24 dependencies each)", expect = "seed_widest_24 (N41-16) fails when `widest-by-dependents` is active: planted defect breaks A bead's width is the number of its dependencies; a graph fact is computed on the direction the tracker stores (reason=plant-missed)", gates = ["GATE-GAUNT-01"], feature = "widest-by-dependents" },
+]
+due = "M0"
+slug = "X41-53"
+
+[[cx]]
+id = "CX-668"
+shortcut = "List the orphan as related and the exemption covers it"
+case = "A bead in BD-378's related that is no item of the upstream register, has no item among its ancestors and is not an ancestor of the exit review"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "The exemption from the ancestor rule needs both the exit review's related and an upstream item (the bead or one of its ancestors; never FD-ASUP-01 or FD-FMCP-01); related alone hides no orphan (tracker-orphan)"
+rule_ids = ["GATE-GAUNT-01", "§45.11", "tracker-orphan"]
+defined_in = "§45.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:orphan-hidden-in-related", kind = "planted-input", target = "The exemption from the ancestor rule needs both the exit review's related and an upstream item (the bead or one of its ancestors; never FD-ASUP-01 or FD-FMCP-01); related alone hides no orphan (tracker-orphan)", defect = "A bead in BD-378's related that is no item of the upstream register, has no item among its ancestors and is not an ancestor of the exit review", expect = "related_does_not_hide_orphan (N41-16) refuses the planted scratch copy with `tracker-orphan` (fails without guard: tracker ancestor-exemption check refusing non-upstream orphans listed only in exit-review related)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/orphan-hidden-in-related.edit", removed_check = "tracker ancestor-exemption check refusing non-upstream orphans listed only in exit-review related" },
+]
+due = "M0"
+slug = "X41-54"
+
+[[cx]]
+id = "CX-669"
+shortcut = "No unlabelled bead depends on a sibling item, so no exit waits on one"
+case = "An edge from BD-224 to N33b-04 and from N33b-04 to the M1 item FD-FSIM-11: the exit review reaches the item through a labelled in-repository bead, which the direct-edge lint does not see"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "No milestone waits on a sibling change landing: an exit review with a non-P0 upstream item among its ancestors is listed with one path to it (the warning tracker-exit-waits-on-upstream)"
+rule_ids = ["GATE-GAUNT-01", "§45.11", "tracker-exit-waits-on-upstream"]
+defined_in = "§45.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:exit-waits-through-labelled-bead", kind = "planted-input", target = "No milestone waits on a sibling change landing: an exit review with a non-P0 upstream item among its ancestors is listed with one path to it (the warning tracker-exit-waits-on-upstream)", defect = "An edge from BD-224 to N33b-04 and from N33b-04 to the M1 item FD-FSIM-11: the exit review reaches the item through a labelled in-repository bead, which the direct-edge lint does not see", expect = "exit_waiting_on_upstream_listed (N41-16) refuses the planted scratch copy with `tracker-exit-waits-on-upstream` (fails without guard: transitive upstream-ancestor check detecting exit reviews reaching non-P0 sibling items through labelled beads)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/exit-waits-through-labelled-bead.edit", removed_check = "transitive upstream-ancestor check detecting exit reviews reaching non-P0 sibling items through labelled beads" },
+]
+due = "M0"
+slug = "X41-55"
+
+[[cx]]
+id = "CX-670"
+shortcut = "The gate failed and was recorded, so the bead closes recorded"
+case = "A recorded close on a gate no kill row reads; and one on a read gate whose trigger names a repair cycle, with no note line opening the cycle before the cited fail line"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "recorded closes only the measurement of a gate that a kill gate's trigger reads, on a fail line recorded by another session with every control caught and, where the trigger names a cycle, after the line that opened it (recorded-close-invalid)"
+rule_ids = ["GATE-GAUNT-01", "§45.11", "recorded-close-invalid"]
+defined_in = "§45.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:recorded-close-without-cycle", kind = "planted-input", target = "recorded closes only the measurement of a gate that a kill gate's trigger reads, on a fail line recorded by another session with every control caught and, where the trigger names a cycle, after the line that opened it (recorded-close-invalid)", defect = "A recorded close on a gate no kill row reads; and one on a read gate whose trigger names a repair cycle, with no note line opening the cycle before the cited fail line", expect = "recorded_close_after_repair_cycle (N41-17) refuses the planted scratch copy with `recorded-close-invalid` (fails without guard: recorded-close lifecycle validator refusing unread gates and repair-cycle closes lacking an opening note line)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/recorded-close-without-cycle.edit", removed_check = "recorded-close lifecycle validator refusing unread gates and repair-cycle closes lacking an opening note line" },
+]
+due = "M1"
+slug = "X41-56"
+
+[[cx]]
+id = "CX-671"
+shortcut = "Any decision record will do behind a withdrawn close"
+case = "A fallback-work bead closed withdrawn: not needed: KILL-X not fired, docs/adr/ADR-KILL-X-M2.md while the ADR's entry in force is fired"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A withdrawn close that cites a decision cites one that exists and says what the close says (withdrawn-without-decision)"
+rule_ids = ["GATE-GAUNT-01", "§45.11", "withdrawn-without-decision"]
+defined_in = "§45.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:withdrawn-on-contrary-adr", kind = "planted-input", target = "A withdrawn close that cites a decision cites one that exists and says what the close says (withdrawn-without-decision)", defect = "A fallback-work bead closed withdrawn: not needed: KILL-X not fired, docs/adr/ADR-KILL-X-M2.md while the ADR's entry in force is fired", expect = "untaken_branch_withdrawn_needs_adr (N41-17) refuses the planted scratch copy with `withdrawn-without-decision` (fails without guard: withdrawn-close ADR concordance check refusing closes whose cited ADR records the opposite outcome)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/withdrawn-on-contrary-adr.edit", removed_check = "withdrawn-close ADR concordance check refusing closes whose cited ADR records the opposite outcome" },
+]
+due = "M1"
+slug = "X41-57"
+
+[[cx]]
+id = "CX-672"
+shortcut = "A decision taken after its exit review needs no later exit to wait on it"
+case = "An M1 bead depending on BD-147 that is no ancestor of BD-224"
+numeric = true
+plan_case = "numbers"
+case_supplied_by = ""
+rule = "A bead with its milestone's exit review among its ancestors is an ancestor of the next exit review, and after the M8 review (BD-442) there is none (tracker-orphan)"
+rule_ids = ["GATE-GAUNT-01", "§45.11", "tracker-orphan"]
+defined_in = "§45.11"
+same_as = ""
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N41-CX:post-exit-bead-not-held", kind = "planted-input", target = "A bead with its milestone's exit review among its ancestors is an ancestor of the next exit review, and after the M8 review (BD-442) there is none (tracker-orphan)", defect = "An M1 bead depending on BD-147 that is no ancestor of BD-224", expect = "post_exit_bead_held_to_next_exit (N41-16) refuses the planted scratch copy with `tracker-orphan` (fails without guard: post-exit ancestor-chain check requiring beads after an exit review to be ancestors of the next milestone exit)", gates = ["GATE-GAUNT-01"], fixture = "crates/frob-conformance/fixtures/delivery_controls/post-exit-bead-not-held.edit", removed_check = "post-exit ancestor-chain check requiring beads after an exit review to be ancestors of the next milestone exit" },
+]
+due = "M0"
+slug = "X41-58"

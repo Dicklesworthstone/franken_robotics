@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-628 / X41-14, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-628"
+slug = "X41-14"
+plant = "implementer-reviews-risks"
+control_kind = "planted-input"
+due = "M0"
+target_file = "registries/risks.toml"
+operation = "risk_implementer_reviews"
+catching_beads = ["N41-01", "N41-04"]
+catching_test = "implementer_cannot_review"
+expected_reason = "exit-review-implements"
+defect = "A risk review recorded by a session that implemented beads of the milestone"
+removed_check = "fresh-context session separation check refusing a risk review recorded by a milestone implementer"

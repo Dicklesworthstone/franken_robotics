@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-654 / X41-40, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-654"
+slug = "X41-40"
+plant = "cell-named-by-cluster"
+control_kind = "planted-input"
+due = "M1"
+target_file = "registries/release.toml"
+operation = "release_cell_named_by_cluster"
+catching_beads = ["N41-27"]
+catching_test = "release_cell_named_by_cluster_rejected"
+expected_reason = "release-rule-3"
+defect = "A release cell named by a cluster where its qualifying fixture covers one exact static family"
+removed_check = "release-checker scope-honesty rule (release-rule-3) refusing cluster-wide labels for single-family fixtures"

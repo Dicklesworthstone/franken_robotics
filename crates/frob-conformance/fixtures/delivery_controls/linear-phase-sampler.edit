@@ -1,0 +1,18 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-621 / X41-07, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-621"
+slug = "X41-07"
+plant = "linear-phase-sampler"
+control_kind = "planted-design"
+due = "M2"
+target_file = "crates/frob-conformance/src/plants.rs"
+operation = "linear_phase_sampler"
+catching_beads = ["N41-38"]
+catching_test = "ws07_linear_phase_sampler_joint_law"
+expected_reason = "plant-missed"
+defect = "The linear-phase sampler: correct marginals, pairwise sign agreement 0.6655 where 1/2 +/- 0.005 is required"
+removed_check = "joint-law pairwise sign-agreement check on sampled action channels (0.5 +/- 0.005 vs 0.6655)"
+shared_symbol = "frob_conformance::plants::linear_phase_sampler"

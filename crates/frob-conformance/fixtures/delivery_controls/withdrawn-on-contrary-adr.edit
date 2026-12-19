@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-671 / X41-57, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-671"
+slug = "X41-57"
+plant = "withdrawn-on-contrary-adr"
+control_kind = "planted-input"
+due = "M1"
+target_file = ".beads/issues.jsonl"
+operation = "withdrawn_on_contrary_adr"
+catching_beads = ["N41-17"]
+catching_test = "untaken_branch_withdrawn_needs_adr"
+expected_reason = "withdrawn-without-decision"
+defect = "A fallback-work bead closed withdrawn: not needed: KILL-X not fired, docs/adr/ADR-KILL-X-M2.md while the ADR's entry in force is fired"
+removed_check = "withdrawn-close ADR concordance check refusing closes whose cited ADR records the opposite outcome"

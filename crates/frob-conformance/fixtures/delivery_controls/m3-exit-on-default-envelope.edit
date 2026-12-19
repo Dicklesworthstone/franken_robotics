@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-638 / X41-24, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-638"
+slug = "X41-24"
+plant = "m3-exit-on-default-envelope"
+control_kind = "planted-input"
+due = "M0"
+target_file = "registries/open.toml"
+operation = "open_m3_exit_default_envelope"
+catching_beads = ["N41-15", "N41-04"]
+catching_test = "m3_exit_on_default_envelope_blocked"
+expected_reason = "open-default-blocks-exit"
+defect = "The M3 exit attempted with the ten-fold compute envelope at its default and no stratum of the partial gate recorded"
+removed_check = "M3 exit default-envelope guard blocking exit when OPEN-TENFOLD-4 remains at its default with no partial stratum recorded"

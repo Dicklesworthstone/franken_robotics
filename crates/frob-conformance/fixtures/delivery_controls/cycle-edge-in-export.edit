@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-639 / X41-25, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-639"
+slug = "X41-25"
+plant = "cycle-edge-in-export"
+control_kind = "planted-input"
+due = "M0"
+target_file = ".beads/issues.jsonl"
+operation = "tracker_cycle_edge"
+catching_beads = ["N41-16"]
+catching_test = "tracker_cycle_rejected"
+expected_reason = "tracker-cycle"
+defect = "An edge from BD-005 to BD-014 added to the export, closing a cycle; after conversion a discovered bead may point to a higher number"
+removed_check = "tracker dependency-graph cycle detector refusing cyclic edges such as BD-005 -> BD-014"

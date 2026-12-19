@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-620 / X41-06, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-620"
+slug = "X41-06"
+plant = "dummy-dep-insertion-order"
+control_kind = "planted-design"
+due = "M0"
+target_file = "Cargo.toml"
+operation = "dummy_dep_insertion_order"
+catching_beads = ["N41-02"]
+catching_test = "ws07_build_dummy_dep_insertion_order"
+expected_reason = "plant-missed"
+defect = "A dummy dependency that enables insertion-ordered maps and another number representation; a writer that serializes through the library's map has digests that move"
+removed_check = "canonical-byte serialization guard rejecting library-map serialization whose digests drift under preserve_order"

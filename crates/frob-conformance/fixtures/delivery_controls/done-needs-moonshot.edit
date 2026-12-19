@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-660 / X41-46, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-660"
+slug = "X41-46"
+plant = "done-needs-moonshot"
+control_kind = "planted-input"
+due = "M1"
+target_file = "registries/gates.toml"
+operation = "done_needs_moonshot"
+catching_beads = ["N41-26"]
+catching_test = "done_needs_moonshot_rejected"
+expected_reason = "done-clause-invalid"
+defect = "A done clause edited to require a gate whose only bead is a Moonshot"
+removed_check = "definition-of-done Moonshot exclusion guard refusing done clauses gated on Moonshot-only beads"

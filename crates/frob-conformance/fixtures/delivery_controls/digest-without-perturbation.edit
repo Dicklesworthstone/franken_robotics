@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-649 / X41-35, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-649"
+slug = "X41-35"
+plant = "digest-without-perturbation"
+control_kind = "planted-input"
+due = "M0"
+target_file = "receipts/first_session.json"
+operation = "session_digest_without_perturbation"
+catching_beads = ["N41-19"]
+catching_test = "first_session_digest_without_perturbation_rejected"
+expected_reason = "session-record-invalid"
+defect = "The forward-dynamics digest compared without perturbing an input"
+removed_check = "first-session live-dependency check refusing unperturbed digest comparisons"

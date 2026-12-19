@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-630 / X41-16, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-630"
+slug = "X41-16"
+plant = "boundary-only-control"
+control_kind = "planted-input"
+due = "M0"
+target_file = "crates/frob-conformance/registry/controls.toml"
+operation = "boundary_only_control"
+catching_beads = ["N41-32"]
+catching_test = "boundary_only_control_rejected"
+expected_reason = "boundary-not-control"
+defect = "A control record whose defect only restates a limit of the product, with no guard named"
+removed_check = "BD-025 boundary-not-control validator refusing control records that restate a product limit with no removed_check"

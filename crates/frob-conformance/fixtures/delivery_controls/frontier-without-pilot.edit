@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-644 / X41-30, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-644"
+slug = "X41-30"
+plant = "frontier-without-pilot"
+control_kind = "planted-input"
+due = "M1"
+target_file = ".beads/issues.jsonl"
+operation = "frontier_without_pilot"
+catching_beads = ["N41-17"]
+catching_test = "frontier_without_pilot_rejected"
+expected_reason = "not-ready-no-pilot"
+defect = "A Frontier bead in progress with no recorded pilot result"
+removed_check = "frontier/moonshot readiness check refusing in-progress work with no recorded pilot result"

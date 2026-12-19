@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-650 / X41-36, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-650"
+slug = "X41-36"
+plant = "sibling-patched-locally"
+control_kind = "planted-input"
+due = "M0"
+target_file = "receipts/first_session.json"
+operation = "session_sibling_patched_locally"
+catching_beads = ["N41-20", "N41-25"]
+catching_test = "siblings_unchanged_by_step"
+expected_reason = "session-sibling-changed"
+defect = "An edit in a sibling's checkout outside an upstream work item during the session"
+removed_check = "sibling-checkout cleanliness check refusing local edits in a sibling repository outside an upstream work item"

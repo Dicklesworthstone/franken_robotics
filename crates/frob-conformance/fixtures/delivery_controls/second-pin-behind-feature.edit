@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-615 / X41-01, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-615"
+slug = "X41-01"
+plant = "second-pin-behind-feature"
+control_kind = "planted-design"
+due = "M0"
+target_file = "Cargo.toml"
+operation = "second_pin_behind_feature"
+catching_beads = ["N41-02"]
+catching_test = "ws07_build_second_pin_behind_feature"
+expected_reason = "plant-missed"
+defect = "A second exact pin on one package, reachable only through an optional feature group that is off by default: the default build resolves, and the conflict appears when the group is first enabled at the oracle's milestone"
+removed_check = "all-features dependency resolution check verifying exact pin compatibility across optional feature groups"

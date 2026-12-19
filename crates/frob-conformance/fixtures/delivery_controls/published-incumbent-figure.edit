@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-618 / X41-04, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-618"
+slug = "X41-04"
+plant = "published-incumbent-figure"
+control_kind = "planted-input"
+due = "M1"
+target_file = "registries/release.toml"
+operation = "published_incumbent_figure"
+catching_beads = ["N41-29"]
+catching_test = "ws08_published_incumbent_figure"
+expected_reason = "release-evidence-kind"
+defect = "A comparison cell whose incumbent figure is published and not re-measured on the same hardware"
+removed_check = "pinned-comparison guard refusing published incumbent figures without same-hardware re-measurement"

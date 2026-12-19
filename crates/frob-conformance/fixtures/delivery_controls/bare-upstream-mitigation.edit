@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-624 / X41-10, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-624"
+slug = "X41-10"
+plant = "bare-upstream-mitigation"
+control_kind = "planted-input"
+due = "M0"
+target_file = "registries/risks.toml"
+operation = "risk_bare_upstream"
+catching_beads = ["N41-01"]
+catching_test = "bare_upstream_rejected"
+expected_reason = "risk-bare-upstream"
+defect = "A risk row whose only mitigation is an upstream work item, with no interim posture"
+removed_check = "risk-register upstream-mitigation validator refusing upstream work items with no interim posture"

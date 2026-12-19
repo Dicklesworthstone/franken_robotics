@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-658 / X41-44, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-658"
+slug = "X41-44"
+plant = "withdrawn-capability-omitted"
+control_kind = "planted-input"
+due = "M1"
+target_file = "registries/rubric.toml"
+operation = "rubric_withdrawn_capability_omitted"
+catching_beads = ["N41-28"]
+catching_test = "rubric_withdrawn_capability_omitted_rejected"
+expected_reason = "rubric-withdrawal-omitted"
+defect = "A release table that omits a capability withdrawn by a fired kill gate"
+removed_check = "release-rubric withdrawal visibility check refusing silent omission of kill-gate-withdrawn capabilities"

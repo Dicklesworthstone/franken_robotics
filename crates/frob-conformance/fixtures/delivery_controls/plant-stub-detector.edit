@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-629 / X41-15, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-629"
+slug = "X41-15"
+plant = "plant-stub-detector"
+control_kind = "planted-input"
+due = "M0"
+target_file = "registries/risks.toml"
+operation = "plant_stub_detector"
+catching_beads = ["N41-32"]
+catching_test = "plant_stub_detector_rejected"
+expected_reason = "plant-stub-detector"
+defect = "A planted instance run against a stubbed detector"
+removed_check = "risk-plant runner check rejecting stubbed detectors in place of the real detector"

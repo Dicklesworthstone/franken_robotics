@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-657 / X41-43, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-657"
+slug = "X41-43"
+plant = "hand-status-table"
+control_kind = "planted-input"
+due = "M1"
+target_file = "README.md"
+operation = "release_hand_status_table"
+catching_beads = ["N41-27"]
+catching_test = "release_hand_status_table_rejected"
+expected_reason = "release-rule-9"
+defect = "A committed status table that differs from the one generated from the gate register; a failing gate missing from it"
+removed_check = "release-checker generated-status-table rule (release-rule-9) refusing hand-edited or failing-omitted tables"

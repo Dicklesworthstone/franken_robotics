@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-637 / X41-23, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-637"
+slug = "X41-23"
+plant = "independently-accepted-wording"
+control_kind = "planted-input"
+due = "M2"
+target_file = "registries/open.toml"
+operation = "open_independently_accepted_wording"
+catching_beads = ["N41-06", "N41-35"]
+catching_test = "independently_accepted_wording_refused"
+expected_reason = "open-rule-broken"
+defect = "That phrase in a report while no neutral party is on record"
+removed_check = "neutral-party wording guard refusing `independently accepted` without a recorded neutral adjudicator"

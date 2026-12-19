@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-617 / X41-03, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-617"
+slug = "X41-03"
+plant = "device-cell-cpu-receipt"
+control_kind = "planted-input"
+due = "M1"
+target_file = "registries/release.toml"
+operation = "device_cell_cpu_receipt"
+catching_beads = ["N41-29"]
+catching_test = "ws08_device_cell_cpu_receipt"
+expected_reason = "release-evidence-kind"
+defect = "A device cell backed only by a CPU receipt"
+removed_check = "release-manifest evidence-kind guard refusing CPU receipts for device cells"

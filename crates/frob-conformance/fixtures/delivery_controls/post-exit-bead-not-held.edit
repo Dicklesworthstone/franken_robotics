@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-672 / X41-58, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-672"
+slug = "X41-58"
+plant = "post-exit-bead-not-held"
+control_kind = "planted-input"
+due = "M0"
+target_file = ".beads/issues.jsonl"
+operation = "post_exit_bead_not_held"
+catching_beads = ["N41-16"]
+catching_test = "post_exit_bead_held_to_next_exit"
+expected_reason = "tracker-orphan"
+defect = "An M1 bead depending on BD-147 that is no ancestor of BD-224"
+removed_check = "post-exit ancestor-chain check requiring beads after an exit review to be ancestors of the next milestone exit"

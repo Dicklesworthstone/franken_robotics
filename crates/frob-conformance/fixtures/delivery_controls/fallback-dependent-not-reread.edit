@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-643 / X41-29, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-643"
+slug = "X41-29"
+plant = "fallback-dependent-not-reread"
+control_kind = "planted-input"
+due = "M1"
+target_file = ".beads/issues.jsonl"
+operation = "fallback_dependent_not_reread"
+catching_beads = ["N41-17"]
+catching_test = "fallback_dependent_not_reread_rejected"
+expected_reason = "dependent-not-reread"
+defect = "A dependent of a bead closed fallback, with no re-read note"
+removed_check = "fallback-dependent re-read check refusing dependents of fallback-closed beads with no re-read disposition"

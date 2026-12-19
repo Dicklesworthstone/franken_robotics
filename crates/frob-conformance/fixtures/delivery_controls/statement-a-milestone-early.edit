@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-659 / X41-45, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-659"
+slug = "X41-45"
+plant = "statement-a-milestone-early"
+control_kind = "planted-input"
+due = "M1"
+target_file = "registries/rubric.toml"
+operation = "rubric_statement_a_milestone_early"
+catching_beads = ["N41-28"]
+catching_test = "rubric_statement_a_milestone_early_rejected"
+expected_reason = "rubric-forbidden-statement"
+defect = "A throughput figure or the word \"qualified\" in an M1 note; \"ten-fold\" in an M3 bundle with no permitting record"
+removed_check = "release-rubric milestone-statement check refusing premature throughput, qualified, or ten-fold claims"

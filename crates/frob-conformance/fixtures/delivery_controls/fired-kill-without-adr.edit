@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-653 / X41-39, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-653"
+slug = "X41-39"
+plant = "fired-kill-without-adr"
+control_kind = "planted-input"
+due = "M1"
+target_file = "registries/gates.toml"
+operation = "done_fired_kill_without_adr"
+catching_beads = ["N41-26"]
+catching_test = "done_fired_kill_without_adr_rejected"
+expected_reason = "fallback-without-adr"
+defect = "A fired kill gate with no ADR and no fallback name"
+removed_check = "definition-of-done fallback guard refusing fired kill gates lacking an ADR and named fallback"

@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-669 / X41-55, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-669"
+slug = "X41-55"
+plant = "exit-waits-through-labelled-bead"
+control_kind = "planted-input"
+due = "M0"
+target_file = ".beads/issues.jsonl"
+operation = "tracker_exit_waits_through_labelled_bead"
+catching_beads = ["N41-16"]
+catching_test = "exit_waiting_on_upstream_listed"
+expected_reason = "tracker-exit-waits-on-upstream"
+defect = "An edge from BD-224 to N33b-04 and from N33b-04 to the M1 item FD-FSIM-11: the exit review reaches the item through a labelled in-repository bead, which the direct-edge lint does not see"
+removed_check = "transitive upstream-ancestor check detecting exit reviews reaching non-P0 sibling items through labelled beads"

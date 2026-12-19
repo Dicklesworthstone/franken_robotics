@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-670 / X41-56, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-670"
+slug = "X41-56"
+plant = "recorded-close-without-cycle"
+control_kind = "planted-input"
+due = "M1"
+target_file = ".beads/issues.jsonl"
+operation = "recorded_close_without_cycle"
+catching_beads = ["N41-17"]
+catching_test = "recorded_close_after_repair_cycle"
+expected_reason = "recorded-close-invalid"
+defect = "A recorded close on a gate no kill row reads; and one on a read gate whose trigger names a repair cycle, with no note line opening the cycle before the cited fail line"
+removed_check = "recorded-close lifecycle validator refusing unread gates and repair-cycle closes lacking an opening note line"

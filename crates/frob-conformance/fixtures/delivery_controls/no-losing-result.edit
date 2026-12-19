@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-656 / X41-42, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-656"
+slug = "X41-42"
+plant = "no-losing-result"
+control_kind = "planted-input"
+due = "M1"
+target_file = "registries/release.toml"
+operation = "release_no_losing_result"
+catching_beads = ["N41-27"]
+catching_test = "release_no_losing_result_rejected"
+expected_reason = "release-rule-7"
+defect = "A release with no reproducible result that went against the plan"
+removed_check = "release-checker adversarial-reproducibility rule (release-rule-7) refusing releases omitting losing results"

@@ -605,5 +605,63 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-612 | §31.21 | GATE-FOUNDRY-06 | M5 | — | Fresh random worlds per iteration are a fair test of loop convergence |
 | CX-613 | §31.21 | GATE-FOUNDRY-06 | M5 | — | Re-select actuators inside the structure loop |
 | CX-614 | §31.21 | GATE-FOUNDRY-13 | M5 | — | A surface file needs no unit statement |
+| CX-615 | §41.5 | GATE-GAUNT-01, GATE-WS-07 | M0 | — | A passing build means the pins are compatible |
+| CX-616 | §47.4 | GATE-GAUNT-01, GATE-WS-08 | M1 | — | The run gave correct results and a receipt, so it shows the device path |
+| CX-617 | §47.4 | GATE-GAUNT-01, GATE-WS-08 | M1 | — | A successful CPU run on the large Mac, or in a shell on the training machine, establishes the path |
+| CX-618 | §47.4 | GATE-GAUNT-01, GATE-WS-08 | M1 | — | The published incumbent figure will do for a comparison |
+| CX-619 | §47.4 | GATE-GAUNT-01, GATE-WS-08 | M1 | — | An inconclusive study is a capability in progress |
+| CX-620 | §41.5 | GATE-GAUNT-01, GATE-WS-07 | M0 | — | Canonical bytes can come from the library's serializer |
+| CX-621 | §41.5 | GATE-GAUNT-01, GATE-WS-07 | M2 | — | The marginals are right, so the sampler is right |
+| CX-622 | §41.5 | GATE-GAUNT-01, GATE-WS-07 | M3 | — | A resampling interval on the sealed sample certifies the ratio |
+| CX-623 | §41.4 | GATE-GAUNT-01 | M0 | — | "We will keep an eye on it" |
+| CX-624 | §41.4 | GATE-GAUNT-01 | M0 | — | The upstream fix will land |
+| CX-625 | §41.4 | GATE-GAUNT-01 | M0 | — | The signal fired, but everybody knows |
+| CX-626 | §41.4 | GATE-GAUNT-01 | M0 | — | Not readable yet means it did not fire |
+| CX-627 | §41.4 | GATE-GAUNT-01 | M0 | — | Renumber the list to keep it tidy |
+| CX-628 | §41.4 | GATE-GAUNT-01 | M0 | — | The implementer knows the risks best |
+| CX-629 | §41.4 | GATE-GAUNT-01 | M0 | — | A plant fired against a stand-in is enough |
+| CX-630 | §38.11 | GATE-GAUNT-01 | M0 | — | It was refused, so it is a control |
+| CX-631 | §41.4 | GATE-GAUNT-01 | M5 | — | The detectors were shown to fire once |
+| CX-632 | §42.1 | GATE-GAUNT-01 | M0 | — | Assume the catalogue price |
+| CX-633 | §42.1 | GATE-GAUNT-01 | M0 | — | Nobody answered, so carry on |
+| CX-634 | §42.1 | GATE-GAUNT-01 | M0 | — | The owner said it is fine |
+| CX-635 | §42.1 | GATE-GAUNT-01 | M0 | — | Reuse the retired identifier |
+| CX-636 | §42.1 | GATE-GAUNT-01 | M0 | — | The default is only a label |
+| CX-637 | §42.1 | GATE-GAUNT-01 | M2 | — | "Independently accepted" reads better |
+| CX-638 | §42.1 | GATE-GAUNT-01 | M0 | — | Every default lets every exit through |
+| CX-639 | §45.11 | GATE-GAUNT-01 | M0 | — | Lower numbers first means no cycles, for ever |
+| CX-640 | §45.11 | GATE-GAUNT-01 | M1 | — | A closed bead is acceptance |
+| CX-641 | §45.11 | GATE-GAUNT-01 | M1 | — | One good close reason fits them all |
+| CX-642 | §45.11 | GATE-GAUNT-01 | M0 | — | The gate has a bead somewhere |
+| CX-643 | §45.11 | GATE-GAUNT-01 | M1 | — | The kill gate fired; its dependents carry on |
+| CX-644 | §45.11 | GATE-GAUNT-01 | M1 | — | Start the frontier work; the pilot will follow |
+| CX-645 | §45.11 | GATE-GAUNT-01 | M1 | — | It is only a slightly bigger run |
+| CX-646 | §46 | GATE-GAUNT-01 | M0 | — | Repeat the step until it passes |
+| CX-647 | §46 | GATE-GAUNT-01 | M0 | — | Scaffold first, observe later |
+| CX-648 | §46 | GATE-GAUNT-01 | M0 | — | A non-strict comparison is close enough |
+| CX-649 | §46 | GATE-GAUNT-01 | M0 | — | The digests matched, so the dependency is live |
+| CX-650 | §46 | GATE-GAUNT-01 | M0 | — | Patch the sibling locally to get the build through |
+| CX-651 | §46 | GATE-GAUNT-01 | M0 | — | Put our number beside the rival's already |
+| CX-652 | §47.1 | GATE-GAUNT-01 | M1 | — | Twelve-fold, not yet published |
+| CX-653 | §47.1 | GATE-GAUNT-01 | M1 | — | The kill gate fired, so the clause is waived |
+| CX-654 | §47.2 | GATE-GAUNT-01 | M1 | — | "Mission synthesis" is a fair name for the cell |
+| CX-655 | §47.2 | GATE-GAUNT-01 | M1 | — | The demo shows the numbers |
+| CX-656 | §47.2 | GATE-GAUNT-01 | M1 | — | Only the wins need to reproduce |
+| CX-657 | §47.2 | GATE-GAUNT-01 | M1 | — | Fix the status table by hand |
+| CX-658 | §47.2 | GATE-GAUNT-01 | M1 | — | A withdrawn capability can be dropped quietly |
+| CX-659 | §47.2 | GATE-GAUNT-01 | M1 | — | Say it a milestone early |
+| CX-660 | §47.1 | GATE-GAUNT-01 | M1 | — | Done needs the Moonshots |
+| CX-661 | §47.1 | GATE-GAUNT-01 | M1 | — | A target is as good as a measurement |
+| CX-662 | §41.4 | GATE-GAUNT-01 | M0 | — | Every gate is green, so the claim holds |
+| CX-663 | §45.11 | GATE-GAUNT-01 | M0 | — | It is finished; nothing needs to wait for it |
+| CX-664 | §46 | GATE-GAUNT-01 | M0 | — | Close to the Rust loop is close enough |
+| CX-665 | §46 | GATE-GAUNT-01 | M0 | — | Tune a fixture constant later |
+| CX-666 | §41.3 | GATE-GAUNT-01 | M0 | — | The printed table is the register |
+| CX-667 | §45.10 | GATE-GAUNT-01 | M0 | — | Edges have no direction when counting |
+| CX-668 | §45.11 | GATE-GAUNT-01 | M0 | — | List the orphan as related and the exemption covers it |
+| CX-669 | §45.11 | GATE-GAUNT-01 | M0 | — | No unlabelled bead depends on a sibling item, so no exit waits on one |
+| CX-670 | §45.11 | GATE-GAUNT-01 | M1 | — | The gate failed and was recorded, so the bead closes recorded |
+| CX-671 | §45.11 | GATE-GAUNT-01 | M1 | — | Any decision record will do behind a withdrawn close |
+| CX-672 | §45.11 | GATE-GAUNT-01 | M0 | — | A decision taken after its exit review needs no later exit to wait on it |
 
-Summary: 600 counterexamples.
+Summary: 658 counterexamples.

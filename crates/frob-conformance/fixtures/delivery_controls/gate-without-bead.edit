@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-642 / X41-28, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-642"
+slug = "X41-28"
+plant = "gate-without-bead"
+control_kind = "planted-input"
+due = "M0"
+target_file = "registries/gates.toml"
+operation = "tracker_gate_without_bead"
+catching_beads = ["N41-16"]
+catching_test = "tracker_gate_without_bead_rejected"
+expected_reason = "tracker-gate-uncarried"
+defect = "A gate added to the register with no bead; a gate that closes in parts with a bead for one part only"
+removed_check = "tracker gate-coverage check refusing any registered gate or gate part lacking a carrying bead"

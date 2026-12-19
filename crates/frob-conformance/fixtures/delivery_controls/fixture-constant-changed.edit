@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-665 / X41-51, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-665"
+slug = "X41-51"
+plant = "fixture-constant-changed"
+control_kind = "planted-input"
+due = "M0"
+target_file = "fixtures/pilots/cart_sill_dock_constants.toml"
+operation = "docking_fixture_constant_changed"
+catching_beads = ["N41-24"]
+catching_test = "cart_rows"
+expected_reason = "session-record-invalid"
+defect = "A constant of the cart, sill and dock fixture changed after the session with the fixture's identity unchanged"
+removed_check = "cart-sill-dock fixture identity digest check verifying any constant edit changes the fixture hash"

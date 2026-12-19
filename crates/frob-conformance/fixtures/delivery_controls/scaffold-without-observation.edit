@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-647 / X41-33, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-647"
+slug = "X41-33"
+plant = "scaffold-without-observation"
+control_kind = "planted-input"
+due = "M0"
+target_file = "receipts/first_session.json"
+operation = "session_scaffold_without_observation"
+catching_beads = ["N41-25"]
+catching_test = "first_session_scaffold_without_observation_rejected"
+expected_reason = "session-record-invalid"
+defect = "A session record with crates created and an observation missing"
+removed_check = "first-session observation guard refusing session records that report scaffolding without step observations"

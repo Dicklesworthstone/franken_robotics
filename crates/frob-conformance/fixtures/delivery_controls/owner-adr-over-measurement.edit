@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-634 / X41-20, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-634"
+slug = "X41-20"
+plant = "owner-adr-over-measurement"
+control_kind = "planted-input"
+due = "M0"
+target_file = "registries/open.toml"
+operation = "open_owner_adr_over_measurement"
+catching_beads = ["N41-03"]
+catching_test = "measurement_row_needs_record"
+expected_reason = "open-closed-without-record"
+defect = "A question whose row names a gate, closed by an owner's ADR with no measurement on record"
+removed_check = "open-question evidence check refusing owner-ADR closure of a gate-backed question without a measurement record"

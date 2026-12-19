@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-661 / X41-47, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-661"
+slug = "X41-47"
+plant = "target-as-measurement"
+control_kind = "planted-input"
+due = "M1"
+target_file = "registries/gates.toml"
+operation = "done_target_as_measurement"
+catching_beads = ["N41-26"]
+catching_test = "done_target_as_measurement_rejected"
+expected_reason = "done-clause-invalid"
+defect = "A gate recorded pass with a target in place of a measured value, or with no caught control"
+removed_check = "definition-of-done evidence guard refusing target strings in place of measurements or missing caught controls"

@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-622 / X41-08, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-622"
+slug = "X41-08"
+plant = "rare-tail-arm-bootstrap"
+control_kind = "planted-input"
+due = "M3"
+target_file = "crates/frob-conformance/fixtures/delivery_controls/rare-tail-arm-bootstrap.edit"
+operation = "rare_tail_arm_bootstrap"
+catching_beads = ["N41-31"]
+catching_test = "ws07_rare_tail_arm_bootstrap"
+expected_reason = "plant-missed"
+defect = "The rare-tail arm: a percentile bootstrap reports 20 where the population ratio is 1.8215, because 24 families miss the slow 1% with probability 0.99^24 = 0.78568"
+removed_check = "stratum family-count sufficiency check refusing percentile-bootstrap population claims on 24-family rare-tail suites"

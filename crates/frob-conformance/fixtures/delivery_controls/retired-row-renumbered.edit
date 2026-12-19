@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-627 / X41-13, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-627"
+slug = "X41-13"
+plant = "retired-row-renumbered"
+control_kind = "planted-input"
+due = "M0"
+target_file = "registries/risks.toml"
+operation = "risk_retired_renumbered"
+catching_beads = ["N41-01"]
+catching_test = "retire_keeps_row"
+expected_reason = "risk-series-broken"
+defect = "A retired row deleted and the later rows renumbered; a new risk entered under a retired number"
+removed_check = "risk-register append-only series check refusing deletion, renumbering, or reuse of retired risk IDs"

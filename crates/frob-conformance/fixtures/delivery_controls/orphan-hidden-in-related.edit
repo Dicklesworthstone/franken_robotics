@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-668 / X41-54, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-668"
+slug = "X41-54"
+plant = "orphan-hidden-in-related"
+control_kind = "planted-input"
+due = "M0"
+target_file = ".beads/issues.jsonl"
+operation = "tracker_orphan_hidden_in_related"
+catching_beads = ["N41-16"]
+catching_test = "related_does_not_hide_orphan"
+expected_reason = "tracker-orphan"
+defect = "A bead in BD-378's related that is no item of the upstream register, has no item among its ancestors and is not an ancestor of the exit review"
+removed_check = "tracker ancestor-exemption check refusing non-upstream orphans listed only in exit-review related"

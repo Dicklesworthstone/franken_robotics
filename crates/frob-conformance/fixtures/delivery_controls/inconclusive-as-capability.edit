@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-619 / X41-05, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-619"
+slug = "X41-05"
+plant = "inconclusive-as-capability"
+control_kind = "planted-input"
+due = "M1"
+target_file = "registries/release.toml"
+operation = "inconclusive_as_capability"
+catching_beads = ["N41-29", "N41-28"]
+catching_test = "ws08_inconclusive_as_capability"
+expected_reason = "release-disposition"
+defect = "A cell whose study ended inconclusive, listed as a capability; a release note that rewords tied as a win"
+removed_check = "release disposition guard refusing inconclusive studies listed as capabilities and tied reworded as win"

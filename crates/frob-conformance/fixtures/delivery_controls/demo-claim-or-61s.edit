@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-655 / X41-41, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-655"
+slug = "X41-41"
+plant = "demo-claim-or-61s"
+control_kind = "planted-input"
+due = "M1"
+target_file = "registries/release.toml"
+operation = "release_demo_claim_or_61s"
+catching_beads = ["N41-27"]
+catching_test = "release_demo_claim_or_61s_rejected"
+expected_reason = "release-rule-5"
+defect = "A demo citing a claim absent from the gate register; a demo that takes 61 s"
+removed_check = "release-checker demo rule (release-rule-5) refusing unregistered claims and demos exceeding 60 s"

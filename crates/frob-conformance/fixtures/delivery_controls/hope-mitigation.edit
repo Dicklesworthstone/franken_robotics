@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-623 / X41-09, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-623"
+slug = "X41-09"
+plant = "hope-mitigation"
+control_kind = "planted-input"
+due = "M0"
+target_file = "registries/risks.toml"
+operation = "risk_hope_mitigation"
+catching_beads = ["N41-01"]
+catching_test = "hope_mitigation_rejected"
+expected_reason = "risk-hope-mitigation"
+defect = "A risk row whose mitigation is an intention (\"monitor throughput\") with no gate, fallback or default"
+removed_check = "risk-register mitigation validator refusing intention-only mitigations lacking a gate, fallback, or default"

@@ -1,0 +1,17 @@
+# synthetic
+# Delivery-control scratch-copy edit script (CX-636 / X41-22, N41-CX).
+# Applied ONLY to an isolated scratch copy; never mutates live registers or tracker.
+schema = "frob.delivery-control.edit/1"
+fixture_kind = "synthetic"
+cx_id = "CX-636"
+slug = "X41-22"
+plant = "claim-under-default"
+control_kind = "planted-input"
+due = "M0"
+target_file = "registries/open.toml"
+operation = "open_claim_under_default"
+catching_beads = ["N41-04"]
+catching_test = "claim_under_default_refused"
+expected_reason = "open-rule-broken"
+defect = "A device Performance claim dated after the exploratory default was taken"
+removed_check = "active-default enforcement check refusing device Performance claims removed by an exploratory default"

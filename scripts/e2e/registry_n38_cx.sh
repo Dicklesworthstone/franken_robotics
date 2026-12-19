@@ -85,7 +85,7 @@ plant = sys.argv[2]
 cx_path = tree / "crates/frob-conformance/registry/counterexamples.toml"
 ctrl_path = tree / "crates/frob-conformance/registry/controls.toml"
 
-if plant in ("drop-plant", "unknown-gate"):
+if plant == "drop-plant":
     txt = cx_path.read_text(encoding="utf-8")
     idx = txt.find('id = "CX-385"')
     if idx < 0:
@@ -94,12 +94,22 @@ if plant in ("drop-plant", "unknown-gate"):
     if nxt < 0:
         nxt = len(txt)
     head, block, tail = txt[:idx], txt[idx:nxt], txt[nxt:]
-    if plant == "drop-plant":
-        new_block = re.sub(r"plant = \[\n.*?\n\]", "plant = []", block, count=1, flags=re.S)
-    else:
-        new_block = block.replace("GATE-FID-09", "GATE-GAUNT-99")
+    new_block = re.sub(r"plant = \[\n.*?\n\]", "plant = []", block, count=1, flags=re.S)
     if new_block == block:
-        sys.exit(f"plant {plant} did not mutate CX-385")
+        sys.exit("plant drop-plant did not mutate CX-385")
+    cx_path.write_text(head + new_block + tail, encoding="utf-8")
+elif plant == "unknown-gate":
+    txt = cx_path.read_text(encoding="utf-8")
+    idx = txt.find('id = "CX-394"')
+    if idx < 0:
+        sys.exit("CX-394 not found in counterexamples.toml")
+    nxt = txt.find("\n[[cx]]", idx + 1)
+    if nxt < 0:
+        nxt = len(txt)
+    head, block, tail = txt[:idx], txt[idx:nxt], txt[nxt:]
+    new_block = block.replace("GATE-GAUNT-11", "GATE-GAUNT-99")
+    if new_block == block:
+        sys.exit("plant unknown-gate did not mutate CX-394")
     cx_path.write_text(head + new_block + tail, encoding="utf-8")
 elif plant == "digit-changed":
     txt = cx_path.read_text(encoding="utf-8")
@@ -289,8 +299,8 @@ if [ -n "${E2E_PLANT_FAILURE:-}" ]; then
     exit 0
   fi
   if e2e_plant "unknown-gate"; then
-    _run_gauntlet_plant "unknown-gate" "GATE-GAUNT-01"
-    e2e_assert_eq "unknown-gate:plant_active" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+    _run_gauntlet_plant "unknown-gate" "GATE-GAUNT-11"
+    e2e_assert_eq "unknown-gate:plant_active" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-11"
     exit 0
   fi
   if e2e_plant "digit-changed"; then
@@ -398,10 +408,10 @@ _nz=0
 if [ "${E2E_LAST_EXIT}" -ne 0 ]; then _nz=1; fi
 e2e_assert_eq "plant_drop_plant_rejected" "${_nz}" "1" --gate "GATE-GAUNT-01"
 
-_run_gauntlet_plant "unknown-gate" "GATE-GAUNT-01"
+_run_gauntlet_plant "unknown-gate" "GATE-GAUNT-11"
 _nz=0
 if [ "${E2E_LAST_EXIT}" -ne 0 ]; then _nz=1; fi
-e2e_assert_eq "plant_unknown_gate_rejected" "${_nz}" "1" --gate "GATE-GAUNT-01"
+e2e_assert_eq "plant_unknown_gate_rejected" "${_nz}" "1" --gate "GATE-GAUNT-11"
 
 _run_gauntlet_plant "digit-changed" "GATE-FID-09"
 _nz=0

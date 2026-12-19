@@ -751,7 +751,10 @@ fn eval_order_stability() {
     assert_eq!(d1, d2, "repeated evaluations must be bit-identical");
 
     if std::env::var("FROB_PRINT_EVAL_DIGEST").as_deref() == Ok("1") {
-        println!("EVAL_ORDER_DIGEST={d1}");
+        #[allow(clippy::print_stdout)] // opt-in digest dump for eval-order pinning
+        {
+            println!("EVAL_ORDER_DIGEST={d1}");
+        }
     }
 
     assert_eq!(

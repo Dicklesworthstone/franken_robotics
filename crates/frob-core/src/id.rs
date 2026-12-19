@@ -469,7 +469,7 @@ mod tests {
         };
         for _ in 0..256 {
             let mut bytes = [0u8; 32];
-            for c in bytes.chunks_exact_mut(8) {
+            for c in bytes.as_chunks_mut::<8>().0 {
                 c.copy_from_slice(&next().to_le_bytes());
             }
             let h = Blake3::from_bytes(bytes);

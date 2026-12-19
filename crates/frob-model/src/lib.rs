@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod inertia;
+pub mod kinematics;
 pub mod model;
 
 pub use inertia::{InertiaError, PrincipalInertia};

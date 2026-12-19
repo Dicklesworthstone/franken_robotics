@@ -11,7 +11,7 @@ fn candidate_is_plain_data() {
     let lane = LaneId::new("synth.static-box");
     let label = CandidateLabel::new("carrier-v1");
     let nominal = TrajectoryRef {
-        episode: episode.clone(),
+        episode,
         horizon_steps: 250,
     };
     let sensitivities = vec![Sensitivity {
@@ -21,7 +21,7 @@ fn candidate_is_plain_data() {
     }];
 
     let c = Candidate {
-        design: design.clone(),
+        design,
         lane: lane.clone(),
         label: label.clone(),
         nominal: Some(nominal.clone()),

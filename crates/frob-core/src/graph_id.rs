@@ -1191,7 +1191,7 @@ mod tests {
     #[test]
     fn trace_id_layout() {
         let ts = 1_700_000_000_000u64;
-        let rand = 0xABCD_EF01_2345_6789_ABu128;
+        let rand = 0x00AB_CDEF_0123_4567_89AB_u128;
         let id = TraceId::from_parts(ts, rand);
         assert_eq!(id.timestamp_ms(), ts);
         assert_eq!(id.random_bits(), rand);
@@ -1227,7 +1227,7 @@ mod tests {
         let samples = [
             TraceId::from_raw(0),
             TraceId::from_raw(u128::MAX),
-            TraceId::from_parts(1_700_000_000_000, 0xABCD_EF01_2345_6789_AB),
+            TraceId::from_parts(1_700_000_000_000, 0x00AB_CDEF_0123_4567_89AB),
             TraceId::from_parts(TraceId::MAX_TIMESTAMP_MS, 0),
         ];
         for id in samples {

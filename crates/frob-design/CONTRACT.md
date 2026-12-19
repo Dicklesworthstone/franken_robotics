@@ -8,6 +8,8 @@ Layer 2, Rank 2 — Compute plane — Tier Solid (`RCB-07A`, §14, §6.2, §34.2
 
 ## Inputs
 
+- The A-01 kinematic projection reads the JSON view with an explicit root, joints, closures and samples. Axes and points use the common home frame. Lengths are metres. Rational coefficients are signed integer strings or ratios. A rotation coordinate is the tangent of the half-angle divided by the axis norm. The reader rejects duplicate and unknown fields.
+
 - `.fbot` source strings declaring robot name, symmetry family, dimensional scalar fields (e.g., `wheel_radius = 60 mm`, `mass = 4.5 kg`, `max_torque = 1.2 N*m`), and link/joint sections.
 - Typed field edit operations (`FieldPath`, `FieldValue`) for bidirectional lens updates.
 

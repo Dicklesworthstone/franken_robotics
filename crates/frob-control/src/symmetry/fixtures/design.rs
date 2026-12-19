@@ -129,7 +129,7 @@ pub fn leg_design(name: &str) -> Result<ObsGroup, Error> {
         payload: Some(vec![]),
         task: Some(vec![]),
     };
-    Ok(body.discover()?.observe(key)?)
+    Ok(body.discover_checked_grid()?.observe(key)?)
 }
 
 /// Binary actuators are polar scalar channels. Geometry fixes their

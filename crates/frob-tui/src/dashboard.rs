@@ -65,8 +65,50 @@ pub struct RenderedFrame {
     pub no_auth: NoAuthorization,
 }
 
-/// Strip ANSI CSI (`ESC [` ... final byte), OSC (`ESC ]` ... BEL/ST), and raw C0/C1 control
-/// bytes from untrusted telemetry strings before terminal rendering (`GATE-SAFE-02`).
+/// Returns `true` for Unicode bidirectional override/isolate/mark characters
+/// that can visually spoof rendered terminal status lines (Trojan Source).
+const fn is_bidi_control(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// Skip the remainder of an ECMA-48 CSI sequence (`0x40..=0x7e` final byte).
+fn skip_csi_body(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
+        i += 1;
+    }
+    if i < bytes.len() {
+        i += 1;
+    }
+    i
+}
+
+/// Skip an ECMA-48 string-terminated sequence (OSC, DCS, SOS, PM, APC) until
+/// BEL (`0x07`, when `allow_bel`), 7-bit ST (`ESC \`), or 8-bit C1 ST (`\u{009c}`).
+fn skip_st_terminated_body(bytes: &[u8], mut i: usize, allow_bel: bool) -> usize {
+    while i < bytes.len() {
+        if allow_bel && bytes[i] == 0x07 {
+            return i + 1;
+        }
+        if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+            return i + 2;
+        }
+        // UTF-8 encoding of U+009C (C1 ST) is 0xC2 0x9C.
+        if bytes[i] == 0xc2 && i + 1 < bytes.len() && bytes[i + 1] == 0x9c {
+            return i + 2;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// Strip ANSI CSI (`ESC [` ... final byte), OSC (`ESC ]` ... BEL/ST), ECMA-48 string
+/// sequences (DCS/SOS/PM/APC `ESC P/X/^/_` ... ST), 8-bit C1 equivalents (`\u{0090}`,
+/// `\u{0098}`, `\u{009b}`, `\u{009d}`, `\u{009e}`, `\u{009f}`), Unicode bidi overrides,
+/// and raw C0/C1 control bytes from untrusted telemetry strings before terminal rendering
+/// (`GATE-SAFE-02`).
 ///
 /// Returns `(sanitized_text, stripped_escape_count)`.
 #[must_use]
@@ -80,35 +122,19 @@ pub fn sanitize_terminal_text(input: &str) -> (String, usize) {
         if bytes[i] == 0x1b {
             stripped += 1;
             i += 1;
-            if i < bytes.len() && bytes[i] == b'[' {
-                // CSI sequence: skip parameter/intermediate bytes until final byte 0x40..=0x7e.
-                i += 1;
-                while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
-                    i += 1;
-                }
-                if i < bytes.len() {
-                    i += 1;
-                }
-            } else if i < bytes.len() && bytes[i] == b']' {
-                // OSC sequence: skip until BEL (0x07) or ST (`ESC \`).
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == 0x07 {
-                        i += 1;
-                        break;
+            if i < bytes.len() {
+                match bytes[i] {
+                    b'[' => i = skip_csi_body(bytes, i + 1),
+                    b']' => i = skip_st_terminated_body(bytes, i + 1, true),
+                    b'P' | b'X' | b'^' | b'_' => i = skip_st_terminated_body(bytes, i + 1, false),
+                    _ => {
+                        // Skip one complete UTF-8 scalar after ESC rather than slicing mid-character.
+                        if let Some(ch) = input[i..].chars().next() {
+                            i += ch.len_utf8();
+                        } else {
+                            i = bytes.len();
+                        }
                     }
-                    if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
-                        i += 2;
-                        break;
-                    }
-                    i += 1;
-                }
-            } else if i < bytes.len() {
-                // Skip one complete UTF-8 scalar after ESC rather than slicing mid-character.
-                if let Some(ch) = input[i..].chars().next() {
-                    i += ch.len_utf8();
-                } else {
-                    i = bytes.len();
                 }
             }
             while i < bytes.len() && !input.is_char_boundary(i) {
@@ -122,15 +148,44 @@ pub fn sanitize_terminal_text(input: &str) -> (String, usize) {
             break;
         };
         let len = ch.len_utf8();
-        if ch.is_control() {
-            stripped += 1;
-            if ch == '\t' || ch == '\n' || ch == '\r' {
-                out.push(' ');
+        match ch {
+            '\u{009b}' => {
+                stripped += 1;
+                i = skip_csi_body(bytes, i + len);
+                while i < bytes.len() && !input.is_char_boundary(i) {
+                    i += 1;
+                }
             }
-        } else {
-            out.push(ch);
+            '\u{009d}' => {
+                stripped += 1;
+                i = skip_st_terminated_body(bytes, i + len, true);
+                while i < bytes.len() && !input.is_char_boundary(i) {
+                    i += 1;
+                }
+            }
+            '\u{0090}' | '\u{0098}' | '\u{009e}' | '\u{009f}' => {
+                stripped += 1;
+                i = skip_st_terminated_body(bytes, i + len, false);
+                while i < bytes.len() && !input.is_char_boundary(i) {
+                    i += 1;
+                }
+            }
+            c if c.is_control() => {
+                stripped += 1;
+                if c == '\t' || c == '\n' || c == '\r' {
+                    out.push(' ');
+                }
+                i += len;
+            }
+            c if is_bidi_control(c) => {
+                stripped += 1;
+                i += len;
+            }
+            c => {
+                out.push(c);
+                i += len;
+            }
         }
-        i += len;
     }
 
     (out, stripped)

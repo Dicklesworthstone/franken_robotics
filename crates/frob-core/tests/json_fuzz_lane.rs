@@ -379,6 +379,7 @@ fn fuzz_manifest_and_lockfile_present_and_validator_enforces_ac7() {
 }
 
 #[test]
+#[allow(clippy::print_stderr)] // --nocapture summary stats for the manual 10^7 fuzz lane
 #[ignore = "pinned N34-17 AC7 fuzz lane (10^7 runs): run on ovh-a with --ignored --nocapture"]
 fn json_admit_fuzz_10m() {
     let outcome = run_admit_fuzz_lane("ac7-10m", AC7_RUNS, None, true).unwrap_or_else(|err| {
@@ -411,6 +412,7 @@ fn json_admit_fuzz_10m() {
 }
 
 #[test]
+#[allow(clippy::print_stderr)] // --nocapture diagnostic for the planted-negative fuzz lane
 #[ignore = "pinned N34-17 AC7 fuzz planted negative: run on ovh-a with --ignored --nocapture"]
 fn json_admit_fuzz_planted_negative_caught() {
     let failure = run_admit_fuzz_lane(

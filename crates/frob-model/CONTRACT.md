@@ -8,6 +8,8 @@ Layer 2, Rank 3 — Compute plane — Tier Solid (`RCB-07A`, §14, `C-03`; scope
 
 ## Inputs
 
+- A-01 compiles a directed tree and explicit closure joints from the kinematic design. Tangent half-angle coordinates and signed travel define ordered elementary motions. A graph is usable only after its tree reaches each chord endpoint and every joint passes exact dimension and Lie-bracket checks.
+
 - Link and joint descriptions (`LinkSpec`, `JointSpec`) constructed directly or lowered from `frob-design` `.fbot` documents and `frob-io` importers.
 
 ## Outputs
@@ -15,6 +17,8 @@ Layer 2, Rank 3 — Compute plane — Tier Solid (`RCB-07A`, §14, `C-03`; scope
 - Validated `RobotModel` structures carrying canonical `ModelId`, verified `C-03` inertia certificates, and `SymmetryGroupTag` (`C2`, `D2`, `None`).
 
 ## Invariants
+
+- The acyclic robot tree stays acyclic. The kinematic graph stores each extra edge separately, cancels shared path prefixes and transforms all instantaneous screws into one frame. Exact assembly compares all twelve rotation and translation entries. A nonzero helical rotation is outside the rational pose evaluator.
 
 - **Physical inertia cone `C-03`:** Every body satisfies $m > 0$, $I_x, I_y, I_z > 0$, and strict triangle inequalities $I_x + I_y > I_z$, $I_y + I_z > I_x$, $I_z + I_x > I_y$.
 - **Acyclic kinematic tree:** Every non-root link references an existing parent link with zero cycles.

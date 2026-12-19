@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod kinematics;
 pub mod lens;
 pub mod parser;
 

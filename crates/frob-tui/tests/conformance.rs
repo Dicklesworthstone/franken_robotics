@@ -92,3 +92,26 @@ fn sanitize_handles_escape_before_multibyte_utf8_without_panicking() {
     let (clean, _) = sanitize_terminal_text("\x1b🦀safe");
     assert_eq!(clean, "safe");
 }
+
+#[test]
+fn sanitize_strips_dcs_apc_pm_sos_c1_sequences_and_bidi_overrides() {
+    let hostile = concat!(
+        "\x1bP+q544e\x1b\\",
+        "\x1b_Ga=T,f=100;AAAA\x1b\\",
+        "\x1b^pm-hidden\x1b\\",
+        "\x1bXsos-hidden\x1b\\",
+        "\u{009b}31m",
+        "OK",
+        "\u{009b}0m",
+        "\u{009d}0;spoofed-title\u{009c}",
+        "\u{0090}c1-dcs\u{009c}",
+        "\u{202e}SAFE"
+    );
+    let (clean, count) = sanitize_terminal_text(hostile);
+    assert_eq!(clean, "OKSAFE");
+    assert_eq!(count, 9);
+    assert!(!clean.contains("544e"));
+    assert!(!clean.contains("pm-hidden"));
+    assert!(!clean.contains("spoofed-title"));
+    assert!(!clean.contains('\u{202e}'));
+}

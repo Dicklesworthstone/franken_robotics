@@ -267,6 +267,7 @@ fn read_case_list(path: &Path) -> Vec<String> {
 }
 
 #[test]
+#[allow(clippy::print_stdout)] // emits TOML_CORPUS_SUMMARY for scripts/e2e/toml_reader.sh
 fn toml_test_1_0_0_conformance_corpus() {
     let root = corpus_root();
     assert!(

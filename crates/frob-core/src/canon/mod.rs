@@ -184,7 +184,7 @@ mod tests {
                         1e-6,
                         1e-7,
                         1.5e-7,
-                        9.999999999999999e-7,
+                        f64::from_bits(1e-6_f64.to_bits() - 1),
                         1e20,
                         1e21,
                         1.2345e22,
@@ -708,7 +708,7 @@ mod tests {
         // 10^6 seeded random finite doubles including subnormals and -0.
         let mut count = 0usize;
         while count < 1_000_000 {
-            let bits = if count % 10 == 0 {
+            let bits = if count.is_multiple_of(10) {
                 // Guarantee heavy subnormal coverage (100,000 subnormals).
                 let sign = (rng.next_u64() & 1) << 63;
                 let frac = (rng.next_u64() & ((1u64 << 52) - 1)).max(1);

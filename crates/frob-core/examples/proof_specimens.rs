@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+
 //! CLI example emitting the two KA-624 stance proof-object specimens (`lp-primal` and `lp-farkas`)
 //! as deterministic canonical JSON (`N25b-01`).
 //!

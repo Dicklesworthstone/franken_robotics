@@ -34,7 +34,11 @@ esac
 for p in drop-plant unknown-gate digit-changed second-control; do
   grep -F "e2e_plant \"${p}\"" "${TARGET}" >/dev/null || fail "missing literal e2e_plant \"${p}\""
 done
-pass "all four declared plants match literal e2e_plant contract"
+for g in GATE-GAUNT-01 GATE-FID-09 GATE-GAUNT-11; do
+  grep -F "\"${g}\"" "${TARGET}" | grep -F "_run_gauntlet_plant" >/dev/null \
+    || fail "missing negative-control plant coverage for ${g}"
+done
+pass "all four declared plants match literal e2e_plant contract and cover all 3 gates"
 
 if grep -E 'e2e_cmd.*record_gate' "${TARGET}" >/dev/null 2>&1; then
   fail "e2e_cmd must never invoke record_gate"

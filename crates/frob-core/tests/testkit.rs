@@ -728,6 +728,7 @@ plant = [{ target = "frob-core::x" }]
 }
 
 #[test]
+#[allow(clippy::print_stdout)] // reports registry inventory counts under --nocapture
 fn registry_of_record_loads() {
     let ws = registry::root().expect("workspace root with franken-stack.lock");
 

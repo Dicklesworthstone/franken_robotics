@@ -66,12 +66,7 @@ pub fn state_digest_bytes(links: u32, q: &[f64], v: &[f64]) -> [u8; 32] {
 
 /// Compute the 32-byte BLAKE3 digest of a referee forward-dynamics evaluation (`tag = 0x01`).
 #[must_use]
-pub fn forward_dynamics_digest_bytes(
-    links: u32,
-    q: &[f64],
-    v: &[f64],
-    accel: &[f64],
-) -> [u8; 32] {
+pub fn forward_dynamics_digest_bytes(links: u32, q: &[f64], v: &[f64], accel: &[f64]) -> [u8; 32] {
     let bytes = encode_state_bytes(links, q, v, Some(accel));
     *fs_blake3::hash_bytes(&bytes).as_bytes()
 }

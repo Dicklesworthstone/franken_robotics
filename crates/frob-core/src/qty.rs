@@ -219,7 +219,7 @@ mod tests {
     #[test]
     fn alias_count_and_closed_products() {
         assert_eq!(ALIAS_NAMES.len(), ALIAS_COUNT);
-        assert!(ALIAS_COUNT <= MAX_ALIASES);
+        const { assert!(ALIAS_COUNT <= MAX_ALIASES) };
         let p: Pressure = Force::new(10.0) / Area::new(2.0);
         assert!((p.value() - 5.0).abs() < 1e-12);
         let v: Velocity = Length::new(6.0) / Time::new(2.0);

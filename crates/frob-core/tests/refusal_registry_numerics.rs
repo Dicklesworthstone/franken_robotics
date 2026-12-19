@@ -144,7 +144,10 @@ fn refusals_numerics_related_symmetric() {
                 );
             }
             Err(RefusalRegistryError::UnknownRefusalCode { .. }) => {
-                eprintln!("unbound relationship: {lhs} -> {rhs}; partner row absent");
+                #[allow(clippy::print_stderr)] // diagnostic for not-yet-landed partner rows
+                {
+                    eprintln!("unbound relationship: {lhs} -> {rhs}; partner row absent");
+                }
             }
             Err(error) => panic!("could not look up {rhs}: {error}"),
         }

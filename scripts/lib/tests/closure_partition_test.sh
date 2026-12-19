@@ -216,6 +216,19 @@ sched = schedule_srpt_with_aging(jobs, num_lanes=1, short_epoch_s=10.0, aging_mu
 heavy_row = [r for r in sched["schedule"] if r["job_id"] == "heavy-0"][0]
 assert heavy_row["aged_override"] is True, f"expected aged_override on heavy-0: {heavy_row}"
 assert heavy_row["wait_s"] <= 30.0, f"heavy-0 starved past aging bound: {heavy_row}"
+
+# Verify malformed non-finite / negative job timings fail closed instead of crashing in ceil()
+import math
+for bad_job in (
+    VerifyJob("neg", "frob-core", "Surface-Fast", -1.0, 1.0, 1.0, 0.0),
+    VerifyJob("inf", "frob-core", "Surface-Fast", math.inf, 1.0, 1.0, 0.0),
+):
+    try:
+        schedule_srpt_with_aging([bad_job], num_lanes=1)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"expected ValueError for malformed job {bad_job}")
 PY
 then
   pass "tropical_min_plus_and_srpt_anti_starvation"

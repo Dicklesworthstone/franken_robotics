@@ -126,6 +126,22 @@ def schedule_srpt_with_aging(
     8 concurrent `Airlock-Full` jobs cannot head-of-line block a 15 s `Surface-Fast` job.
     """
     lanes = max(1, int(num_lanes))
+    if (
+        not math.isfinite(short_epoch_s)
+        or short_epoch_s <= 0.0
+        or not math.isfinite(aging_multiplier)
+        or aging_multiplier <= 0.0
+    ):
+        raise ValueError("short_epoch_s and aging_multiplier must be finite and > 0")
+    for job in jobs:
+        for field_name, val in (
+            ("sync_s", job.sync_s),
+            ("compile_s", job.compile_s),
+            ("test_s", job.test_s),
+            ("arrival_s", job.arrival_s),
+        ):
+            if not math.isfinite(val) or val < 0.0:
+                raise ValueError(f"job `{job.job_id}` has invalid {field_name}: {val}")
     aging_cap_s = max(1.0, float(short_epoch_s) * float(aging_multiplier))
     pending = list(jobs)
     lane_free_at: List[float] = [0.0] * lanes
@@ -245,15 +261,27 @@ def _jobs_from_json(raw: Mapping[str, object]) -> List[VerifyJob]:
         default_sync = 8.0 if part == "Surface-Fast" else 148.0
         default_comp = 5.0 if part == "Surface-Fast" else 45.0
         default_test = 2.0 if part == "Surface-Fast" else 60.0
+        sync_s = float(it.get("sync_s", default_sync))
+        compile_s = float(it.get("compile_s", default_comp))
+        test_s = float(it.get("test_s", default_test))
+        arrival_s = float(it.get("arrival_s", 0.0))
+        for field_name, val in (
+            ("sync_s", sync_s),
+            ("compile_s", compile_s),
+            ("test_s", test_s),
+            ("arrival_s", arrival_s),
+        ):
+            if not math.isfinite(val) or val < 0.0:
+                raise ValueError(f"job entry {idx} has invalid {field_name}: {val}")
         jobs.append(
             VerifyJob(
                 job_id=str(it.get("job_id", f"job-{idx+1}")),
                 crate=str(it.get("crate", f"crate-{idx+1}")),
                 partition=part,
-                sync_s=float(it.get("sync_s", default_sync)),
-                compile_s=float(it.get("compile_s", default_comp)),
-                test_s=float(it.get("test_s", default_test)),
-                arrival_s=float(it.get("arrival_s", 0.0)),
+                sync_s=sync_s,
+                compile_s=compile_s,
+                test_s=test_s,
+                arrival_s=arrival_s,
             )
         )
     return jobs
@@ -291,12 +319,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.fifo_fallback:
         payload = schedule_fifo_fallback(jobs, num_lanes=args.lanes)
     else:
-        payload = schedule_srpt_with_aging(
-            jobs,
-            num_lanes=args.lanes,
-            short_epoch_s=args.short_epoch_s,
-            aging_multiplier=args.aging_mult,
-        )
+        try:
+            payload = schedule_srpt_with_aging(
+                jobs,
+                num_lanes=args.lanes,
+                short_epoch_s=args.short_epoch_s,
+                aging_multiplier=args.aging_mult,
+            )
+        except ValueError as exc:
+            print(json.dumps({"schema": SCHEMA_ID, "error": str(exc)}), file=sys.stderr)
+            return 2
 
     if args.json:
         print(json.dumps(payload, indent=2, sort_keys=True))

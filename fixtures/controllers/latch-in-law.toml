@@ -1,0 +1,9 @@
+schema = "frob.controller.fixture/1"
+kind = "latch-in-law"
+shared_by = [["latch_L", "latch_R"]]
+
+[draw]
+stream = "action-sampling"
+entity = 0
+decision = 0
+component = 0

@@ -1,0 +1,12 @@
+{
+  "schema": "frob.design/1",
+  "name": "mirrored-leg",
+  "synthetic": true,
+  "root": {"body": "pelvis"},
+  "hips_um": [[0, 160000, 0], [0, -160000, 0]],
+  "leg": {
+    "revolute_axes": [[1, 0, 0], [0, 1, 0], [0, 1, 0]],
+    "limits_urad": [-2000000, 2000000],
+    "gear": 6
+  }
+}

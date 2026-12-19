@@ -1,0 +1,3 @@
+schema = "frob.controller.fixture/1"
+kind = "stance-equivariant"
+terrain = false

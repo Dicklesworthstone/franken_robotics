@@ -14,6 +14,7 @@ rank = 2
 
 [dependencies]
 frob-algebra = { path = "../frob-algebra" }
+frob-contact = { path = "../frob-contact" }
 frob-core = { path = "../frob-core" }
 frob-lie = { path = "../frob-lie" }
 frob-actuate = { path = "../frob-actuate" }

@@ -1,0 +1,10 @@
+{
+  "schema": "frob.design/1",
+  "name": "two-latch",
+  "synthetic": true,
+  "root": {"body": "rail"},
+  "actuators": [
+    {"id": "latch_L", "xyz_um": [0, 125000, 0], "card": "binary-latch"},
+    {"id": "latch_R", "xyz_um": [0, -125000, 0], "card": "binary-latch"}
+  ]
+}

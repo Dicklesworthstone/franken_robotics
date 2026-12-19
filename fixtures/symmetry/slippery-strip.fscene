@@ -1,0 +1,9 @@
+{
+  "schema": "frob.scene/1",
+  "name": "slippery-strip",
+  "synthetic": true,
+  "normal": [0, 1, 0],
+  "offset_um": 0,
+  "positive_friction_ppm": [65000, 95000],
+  "negative_friction_ppm": [640000, 800000]
+}

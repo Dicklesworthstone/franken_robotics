@@ -1,0 +1,13 @@
+{
+  "schema": "frob.design/1",
+  "name": "quad-sym",
+  "synthetic": true,
+  "root": {"body": "torso"},
+  "hips_um": [[310000, 160000, 0], [310000, -160000, 0],
+              [-310000, 160000, 0], [-310000, -160000, 0]],
+  "leg": {
+    "revolute_axes": [[1, 0, 0], [0, 1, 0], [0, 1, 0]],
+    "limits_urad": [-2000000, 2000000],
+    "gear": 6
+  }
+}

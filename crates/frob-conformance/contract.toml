@@ -43,6 +43,7 @@ on_budget = "reference-path"
 on_calibration = "reference-path"
 
 [features]
+launch = { tier = "S" }
 gauntlet-mutations = { tier = "S" }
 conformance = { tier = "S" }
 cx-262 = { tier = "S" }

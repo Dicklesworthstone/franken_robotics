@@ -2356,6 +2356,35 @@ cost = { cpu_core_h = "0.0167", gpu_h = "0", wall_h = "0.0167", envelope = "E0" 
 tool = { name = "tools/pilots/marrow_inertia/geodesic.py", pin = "blake3:8db9ead74796b5cf1f69d1e501bdf0233d204202236d3297929df92b28dfbd06", site = "host" }
 status = "registered"
 
+[[pilot.result]]
+date = "2026-12-19"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:7bd7ca284e2086c06b25e92b25ab16156d4dc4411f9b4c97e54e11364e4893d6"
+site = "host"
+environment = "Darwin arm64, CPython 3.15.0, integer bounds in units of 2^-200, one CPU thread"
+commands = [
+  "python3 -I -B tools/pilots/marrow_inertia/geodesic.py",
+  "python3 -I -B tools/pilots/marrow_inertia/test_geodesic.py -v",
+  "scripts/e2e/pilot_marrow_inertia.sh"
+]
+values = [
+  { name = "forward_positive", observed = "10", expected = "10", kind = "known-answer" },
+  { name = "reverse_extrapolated_positive", observed = "10", expected = "10", kind = "known-answer" },
+  { name = "midpoint", observed = "1/300,1/300,1/300,2", expected = "1/300,1/300,1/300,2", kind = "known-answer" },
+  { name = "shifted_overlap", observed = "10", expected = "10", kind = "known-answer" },
+  { name = "shifted_exact_anchors", observed = "2", expected = "2", kind = "known-answer" },
+  { name = "max_width_in_2^-200", observed = "82113", expected = "below 2^50", kind = "falsifier-check" },
+  { name = "linear_zero_times", observed = "16/15,4/3", expected = "16/15,4/3", kind = "known-answer" },
+  { name = "wrong_midpoint_detected", observed = "yes", expected = "yes", kind = "falsifier-check" }
+]
+verdict = "falsifier-rejected"
+limits = [
+  "Two uniform boxes and one translated frame. Positive definiteness alone does not certify a mass-support bound.",
+  "No identification, speed or hardware result. KILL-MARROW-INERTIA also reads PILOT-C-03."
+]
+receipt = "blake3:8a14f6a9397fd1b0f093ae5586a90732ec0421d869c940abc6bd2d71a32aec11"
+synthetic = false
+
 # BD-145 and BD-310 share this seed. R6 is a separate, unapproved request.
 # No rung can select or discard until the protocol and class evidence exist.
 [[pilot]]

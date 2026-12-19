@@ -114,7 +114,7 @@ fn copy_live_registries(src: &Path, dst: &Path) {
         }
     }
     #[cfg(unix)]
-    for dir_rel in ["docs/derivations", "fixtures", "receipts"] {
+    for dir_rel in ["docs/derivations", "docs/pilots", "fixtures", "receipts"] {
         let from = src.join(dir_rel);
         let to = dst.join(dir_rel);
         if from.is_dir() && !to.exists() {
@@ -591,6 +591,16 @@ fn cx_seeded_once() {
     assert!(
         full_ch10_findings.is_empty(),
         "BD-025 loader must accept all 79 Chapter 10 seeded controls: {full_ch10_findings:?}"
+    );
+    let cx31_ctrl = full_parsed
+        .all()
+        .iter()
+        .find(|c| c.seed == "CX-031")
+        .expect("CX-031 seeded control must be present in full-79 seed");
+    assert!(
+        cx31_ctrl.expect.contains("fails") && cx31_ctrl.expect.contains("asymmetric-action"),
+        "CX-031 seeded control must state concrete observable expect, got: {}",
+        cx31_ctrl.expect
     );
 }
 

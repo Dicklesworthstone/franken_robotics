@@ -502,7 +502,7 @@ defined_in = "C-09"
 same_as = ""
 label = "DESIGN"
 control_kind = "planted-design"
-plant = "SPEC-C-09:cx-031"
+plant = [{ id = "SPEC-C-09:cx-031", expect = "the Γ_mech-reduced policy fails the asymmetric-action check on the one-sided slippery patch" }]
 
 [[cx]]
 id = "CX-032"

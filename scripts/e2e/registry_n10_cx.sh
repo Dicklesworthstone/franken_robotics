@@ -96,7 +96,7 @@ for rel in files:
         dp = dst / rel
         dp.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(sp, dp)
-for rel_dir in ["docs/derivations", "fixtures", "receipts"]:
+for rel_dir in ["docs/derivations", "docs/pilots", "fixtures", "receipts"]:
     sp = src / rel_dir
     dp = dst / rel_dir
     if sp.is_dir() and not dp.exists():
@@ -213,7 +213,7 @@ export FROB_TEST_SEED="${E2E_SEED}"
 export FROB_MILESTONE="M1"
 
 if [ "${DRY}" != "1" ]; then
-  CARGO_TARGET_DIR="$(frob_target_dir "frob-n10-cx-${E2E_RUN_ID}")"
+  CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(frob_target_dir "frob-n10-cx-${E2E_RUN_ID}")}"
   export CARGO_TARGET_DIR
   mkdir -p "${CARGO_TARGET_DIR}"
   frob_disk_preflight "${CARGO_TARGET_DIR}" 5

@@ -43,7 +43,7 @@ from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 SCHEMA_ID = "frob.closure-partition/1"
 
-BEDROCK_DIRECT_CRATES = frozenset({"fs-blake3", "fs-qty"})
+BEDROCK_DIRECT_CRATES = frozenset({"fs-blake3", "fs-qty", "fs-rand"})
 
 AIRLOCK_BOUNDARY_PREFIXES = (
     "frob-fsim",

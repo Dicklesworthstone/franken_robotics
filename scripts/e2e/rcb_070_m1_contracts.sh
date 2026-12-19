@@ -11,6 +11,11 @@
 
 set -euo pipefail
 
+# Avoid macOS Homebrew bash 5.3.x pipe-heredoc deadlock when launched via bare `bash`.
+if [ "$(uname -s)" = "Darwin" ] && [ "${BASH_VERSINFO[0]:-3}" -ge 5 ] && [ -x /bin/bash ] && [ -z "${FROB_REEXEC_BIN_BASH:-}" ]; then
+  exec env FROB_REEXEC_BIN_BASH=1 /bin/bash "$0" "$@"
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
@@ -49,7 +54,8 @@ if mode == "check-core-deps":
     if "serde" in deps:
         print(json.dumps({"ok": False, "error": "serde-forbidden-in-frob-core", "deps": deps}))
         sys.exit(1)
-    if deps != ["fs-blake3", "fs-qty"]:
+    allowed_bedrock = {"fs-blake3", "fs-qty", "fs-rand"}
+    if not {"fs-blake3", "fs-qty"}.issubset(deps) or not set(deps).issubset(allowed_bedrock):
         print(json.dumps({"ok": False, "error": "unexpected-core-deps", "deps": deps}))
         sys.exit(1)
     print(json.dumps({"ok": True, "deps": deps}))

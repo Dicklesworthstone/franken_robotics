@@ -1699,6 +1699,10 @@ pub struct ObligationsReport {
     pub plan_time_tolerance: usize,
     pub dated_control_closures: usize,
     pub dated_tolerance_closures: usize,
+    /// Open obligations carried by appended rows (live rows absent from the plan-time seed). A
+    /// count may rise only through appended rows (`N38b-49`), so the plan-time identity adds
+    /// them. Not serialized: each appended row's open obligation is already an entry.
+    pub appended_open: ObligationColumns,
     pub totals: ObligationColumns,
     pub due_by_milestone: ObligationColumns,
     pub due_by_m3: ObligationColumns,
@@ -1709,27 +1713,37 @@ pub struct ObligationsReport {
 
 impl ObligationsReport {
     /// Verify internal consistency and exact reconciliation with `coverage_plan_time.toml`
-    /// (`totals.control == 325 - dated_control_closures`, `totals.tolerance == 133 - dated_tolerance_closures`).
+    /// (`totals.control == 325 - dated_control_closures + appended_open.control`, and the same
+    /// for `tolerance` from 133): plan-time obligations close only through dated lines, and
+    /// appended rows add exactly their own open obligations.
     pub fn check_coverage_reconciliation(&self) -> Result<(), CoverageError> {
         let mut errs = Vec::new();
 
         let expected_control = self
             .plan_time_control
-            .saturating_sub(self.dated_control_closures);
+            .saturating_sub(self.dated_control_closures)
+            + self.appended_open.control;
         if self.totals.control != expected_control {
             errs.push(format!(
-                "control total {} != plan_time ({}) - dated_closures ({}) = {expected_control}",
-                self.totals.control, self.plan_time_control, self.dated_control_closures
+                "control total {} != plan_time ({}) - dated_closures ({}) + appended_open ({}) = {expected_control}",
+                self.totals.control,
+                self.plan_time_control,
+                self.dated_control_closures,
+                self.appended_open.control
             ));
         }
 
         let expected_tolerance = self
             .plan_time_tolerance
-            .saturating_sub(self.dated_tolerance_closures);
+            .saturating_sub(self.dated_tolerance_closures)
+            + self.appended_open.tolerance;
         if self.totals.tolerance != expected_tolerance {
             errs.push(format!(
-                "tolerance total {} != plan_time ({}) - dated_closures ({}) = {expected_tolerance}",
-                self.totals.tolerance, self.plan_time_tolerance, self.dated_tolerance_closures
+                "tolerance total {} != plan_time ({}) - dated_closures ({}) + appended_open ({}) = {expected_tolerance}",
+                self.totals.tolerance,
+                self.plan_time_tolerance,
+                self.dated_tolerance_closures,
+                self.appended_open.tolerance
             ));
         }
 
@@ -2012,6 +2026,7 @@ fn compute_obligations_report_impl(
 
     let mut due_acc: BTreeMap<(u8, String), (usize, ObligationColumns)> = BTreeMap::new();
     let mut totals = ObligationColumns::default();
+    let mut appended_open = ObligationColumns::default();
     let mut due_by_milestone = ObligationColumns::default();
     let mut due_by_m3 = ObligationColumns::default();
     let mut entries = Vec::new();
@@ -2133,6 +2148,9 @@ fn compute_obligations_report_impl(
         due_slot.1.add_assign(row_cols);
 
         totals.add_assign(row_cols);
+        if !pt_keys.contains(key.as_str()) {
+            appended_open.add_assign(row_cols);
+        }
         if row_due <= run_ms {
             due_by_milestone.add_assign(row_cols);
         }
@@ -2176,6 +2194,7 @@ fn compute_obligations_report_impl(
         plan_time_tolerance: exp.totals.tolerance_to_set,
         dated_control_closures,
         dated_tolerance_closures,
+        appended_open,
         totals,
         due_by_milestone,
         due_by_m3,

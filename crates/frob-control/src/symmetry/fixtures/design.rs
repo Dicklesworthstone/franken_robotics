@@ -105,8 +105,9 @@ pub fn leg_design(name: &str) -> Result<ObsGroup, Error> {
             joints: chain.clone(),
         });
     }
-    let canonical = doc
-        .into_canonical()
+    // Embedded fixture files are human-readable. Their identity belongs to
+    // the admitted value, independent of indentation and member ordering.
+    let canonical = frob_core::canon::write_json(doc.value())
         .map_err(|_| Error::Invalid("invalid design identity"))?;
     let model = ModelId::from_canonical_bytes(canonical.as_bytes());
     let n = expected * chain.len();

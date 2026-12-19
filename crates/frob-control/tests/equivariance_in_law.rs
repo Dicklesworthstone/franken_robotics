@@ -20,6 +20,47 @@ fn latch() -> Fixture {
 }
 
 #[test]
+fn indented_fixture_models_and_tasks_use_canonical_identity() {
+    use frob_core::{
+        canon::write_json, json::admit, m1_contracts::ModelId, proof::CanonicalEncoder,
+    };
+    fn canonical(bytes: &[u8]) -> Vec<u8> {
+        let doc = admit(bytes, &Default::default()).unwrap();
+        let rendered = write_json(doc.value()).unwrap();
+        let checked = admit(rendered.as_bytes(), &Default::default())
+            .unwrap()
+            .into_canonical()
+            .unwrap();
+        checked.as_bytes().to_vec()
+    }
+    let mirrored = include_bytes!("../../../fixtures/symmetry/mirrored-leg.fbot").as_slice();
+    let quad = include_bytes!("../../../fixtures/symmetry/quad-sym.fbot").as_slice();
+    let rail = include_bytes!("../../../fixtures/symmetry/two-latch.fbot").as_slice();
+    for (name, data) in [("mirrored-leg", mirrored), ("quad-sym", quad)] {
+        let expected = ModelId::from_canonical_bytes(&canonical(data));
+        assert_eq!(leg_design(name).unwrap().key().model, expected);
+        assert_ne!(ModelId::from_canonical_bytes(data), expected);
+    }
+    let strip = include_bytes!("../../../fixtures/symmetry/slippery-strip.ftask").as_slice();
+    let scene = include_bytes!("../../../fixtures/symmetry/slippery-strip.fscene").as_slice();
+    let task = include_bytes!("../../../fixtures/symmetry/two-latch.ftask").as_slice();
+    for (name, data, inputs) in [
+        ("fixture:latch-in-law", rail, &[task][..]),
+        ("fixture:patch-terrain", quad, &[strip, scene][..]),
+    ] {
+        let f = Fixture::load(name).unwrap();
+        let expected = ModelId::from_canonical_bytes(&canonical(data));
+        assert_eq!(f.model_id().digest().to_hex(), expected.as_str());
+        let mut encoder = CanonicalEncoder::new();
+        encoder.str("frob.fixture.task/1");
+        for doc in inputs {
+            encoder.tag(&canonical(doc));
+        }
+        assert_eq!(f.task_digest(), encoder.finish_digest());
+    }
+}
+
+#[test]
 fn fixture_controller_form_and_show() {
     let mut ids = Vec::new();
     for name in [

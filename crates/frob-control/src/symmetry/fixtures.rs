@@ -193,7 +193,7 @@ impl Fixture {
         let canonicalize = |bytes: &'static [u8]| {
             let doc = frob_core::json::admit(bytes, &Default::default())
                 .map_err(|_| Error::Invalid("invalid fixture document"))?;
-            doc.into_canonical()
+            frob_core::canon::write_json(doc.value())
                 .map_err(|_| Error::Invalid("invalid fixture identity"))
         };
         let model = canonicalize(model)?;

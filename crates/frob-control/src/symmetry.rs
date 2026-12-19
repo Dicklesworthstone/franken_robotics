@@ -5,6 +5,7 @@ use frob_algebra::AlgebraError;
 use frob_core::refusal::{Refusal, RefusalCode, Repair, RetryPolicy};
 use std::fmt;
 
+pub mod allocation;
 mod context_id;
 pub mod reduce;
 mod representation;
@@ -19,6 +20,7 @@ pub enum Error {
     Invalid(&'static str),
     Refused(Box<Refusal>),
     Algebra(AlgebraError),
+    Revoked(frob_algebra::group::context::Breaker),
 }
 
 impl From<AlgebraError> for Error {
@@ -39,6 +41,7 @@ impl fmt::Display for Error {
             Self::Invalid(msg) => f.write_str(msg),
             Self::Refused(r) => r.fmt(f),
             Self::Algebra(a) => a.fmt(f),
+            Self::Revoked(why) => write!(f, "controller permission revoked by {why:?}"),
         }
     }
 }

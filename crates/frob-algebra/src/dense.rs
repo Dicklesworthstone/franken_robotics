@@ -7,6 +7,7 @@ use std::fmt;
 pub enum AlgebraError {
     DimensionMismatch { expected: usize, observed: usize },
     SingularMatrix { pivot_row: usize, abs_pivot: f64 },
+    UnreliableSolve { backward_error: f64 },
     InvalidGroupOrder(usize),
     InvalidRepresentation(String),
 }
@@ -24,6 +25,12 @@ impl fmt::Display for AlgebraError {
                 f,
                 "singular matrix at row {pivot_row} (|pivot| = {abs_pivot:e})"
             ),
+            Self::UnreliableSolve { backward_error } => {
+                write!(
+                    f,
+                    "unreliable linear solve (backward error {backward_error:e})"
+                )
+            }
             Self::InvalidGroupOrder(n) => write!(f, "invalid finite-group order {n}"),
             Self::InvalidRepresentation(msg) => write!(f, "invalid group representation: {msg}"),
         }
@@ -152,7 +159,7 @@ impl DenseMatrix {
     /// Frobenius norm `sqrt(sum_{i,j} a_{ij}^2)`.
     #[must_use]
     pub fn frobenius_norm(&self) -> f64 {
-        self.data.iter().map(|&v| v * v).sum::<f64>().sqrt()
+        norm(&self.data)
     }
 
     /// Entrywise difference `self - rhs`.
@@ -205,6 +212,202 @@ impl DenseMatrix {
             cols: self.cols,
             data: self.data.iter().map(|&v| v * scalar).collect(),
         }
+    }
+}
+
+// Squaring a finite value can overflow or underflow. Keep the inexpensive
+// reduction for ordinary observations and retry extreme scales with hypot.
+fn norm(values: &[f64]) -> f64 {
+    let sum = values.iter().map(|v| v * v).sum::<f64>();
+    if sum.is_normal() {
+        sum.sqrt()
+    } else {
+        values.iter().copied().fold(0.0, f64::hypot)
+    }
+}
+
+pub(crate) fn finite_vector(b: &[f64], n: usize) -> Result<(), AlgebraError> {
+    if b.len() != n {
+        return Err(AlgebraError::DimensionMismatch {
+            expected: n,
+            observed: b.len(),
+        });
+    }
+    if let Some((i, v)) = b.iter().enumerate().find(|(_, v)| !v.is_finite()) {
+        return Err(AlgebraError::SingularMatrix {
+            pivot_row: i,
+            abs_pivot: v.abs(),
+        });
+    }
+    Ok(())
+}
+
+/// Compact row-pivoted LU. Swapping entire rows permutes earlier multipliers
+/// as well, so the final row permutation is applied once per right-hand side.
+#[derive(Debug)]
+pub(crate) struct PivotedLu {
+    lu: DenseMatrix,
+    rows: Vec<usize>,
+}
+
+impl PivotedLu {
+    pub(crate) fn factor(mut a: DenseMatrix) -> Result<Self, AlgebraError> {
+        let n = a.rows;
+        if a.cols != n {
+            return Err(AlgebraError::DimensionMismatch {
+                expected: n,
+                observed: a.cols,
+            });
+        }
+        for (i, &v) in a.data.iter().enumerate() {
+            if !v.is_finite() {
+                return Err(AlgebraError::SingularMatrix {
+                    pivot_row: i / n,
+                    abs_pivot: v.abs(),
+                });
+            }
+        }
+        let mut rows: Vec<_> = (0..n).collect();
+        for j in 0..n {
+            let mut pivot = j;
+            for i in j + 1..n {
+                if a.get(i, j).abs() > a.get(pivot, j).abs() {
+                    pivot = i;
+                }
+            }
+            let value = a.get(pivot, j);
+            // Preserve the legacy dense solver's absolute pivot floor.
+            if !value.is_finite() || value.abs() < 1e-14 {
+                return Err(AlgebraError::SingularMatrix {
+                    pivot_row: j,
+                    abs_pivot: value.abs(),
+                });
+            }
+            if pivot != j {
+                rows.swap(pivot, j);
+                for k in 0..n {
+                    a.data.swap(pivot * n + k, j * n + k);
+                }
+            }
+            for i in j + 1..n {
+                let coefficient = a.get(i, j) / value;
+                a.set(i, j, coefficient);
+                if coefficient != 0.0 {
+                    for k in j + 1..n {
+                        let v = a.get(i, k) - coefficient * a.get(j, k);
+                        if !v.is_finite() {
+                            return Err(AlgebraError::SingularMatrix {
+                                pivot_row: i,
+                                abs_pivot: v.abs(),
+                            });
+                        }
+                        a.set(i, k, v);
+                    }
+                }
+            }
+        }
+        Ok(Self { lu: a, rows })
+    }
+
+    pub(crate) fn solve(&self, b: &[f64]) -> Result<Vec<f64>, AlgebraError> {
+        let n = self.rows.len();
+        finite_vector(b, n)?;
+        let mut x = Vec::with_capacity(n);
+        for (i, &src) in self.rows.iter().enumerate() {
+            let mut value = b[src];
+            for (j, &y) in x.iter().enumerate() {
+                value -= self.lu.get(i, j) * y;
+            }
+            x.push(value);
+        }
+        for i in (0..n).rev() {
+            let mut value = x[i];
+            for (j, &y) in x.iter().enumerate().skip(i + 1) {
+                value -= self.lu.get(i, j) * y;
+            }
+            x[i] = value / self.lu.get(i, i);
+        }
+        finite_vector(&x, n)?;
+        Ok(x)
+    }
+
+    /// Exact Frobenius norm of the inverse up to rounding. Compute one
+    /// column at a time during preparation, without storing an inverse.
+    pub(crate) fn inverse_norm(&self) -> Result<f64, AlgebraError> {
+        let mut column = vec![0.0; self.rows.len()];
+        let mut total = 0.0_f64;
+        for i in 0..column.len() {
+            column[i] = 1.0;
+            total = total.hypot(norm(&self.solve(&column)?));
+            column[i] = 0.0;
+        }
+        Ok(total)
+    }
+}
+
+/// Evaluate the original equation, including when a proposed solution
+/// was reconstructed from a lower-dimensional system.
+pub(crate) fn check_original(
+    a: &DenseMatrix,
+    a_norm: f64,
+    x: &[f64],
+    b: &[f64],
+) -> Result<f64, AlgebraError> {
+    finite_vector(x, a.cols)?;
+    finite_vector(b, a.rows)?;
+    let mut residual = a.matvec(x)?;
+    for (r, y) in residual.iter_mut().zip(b) {
+        *r -= y;
+    }
+    let r = norm(&residual);
+    let scale = a_norm * norm(x) + norm(b);
+    let backward_error = if !scale.is_finite() || !r.is_finite() {
+        f64::NAN
+    } else if scale == 0.0 && r == 0.0 {
+        0.0
+    } else {
+        r / scale
+    };
+    if !backward_error.is_finite() || backward_error > 1e-11 {
+        return Err(AlgebraError::UnreliableSolve { backward_error });
+    }
+    Ok(backward_error)
+}
+
+/// Equally cached dense reference for repeated solves. The immutable borrow
+/// binds the pivoted factors and the residual check to the same matrix.
+#[derive(Debug)]
+pub struct PreparedDense<'m> {
+    original: &'m DenseMatrix,
+    norm: f64,
+    lu: PivotedLu,
+}
+
+impl<'m> PreparedDense<'m> {
+    pub fn new(a: &'m DenseMatrix) -> Result<Self, AlgebraError> {
+        crate::group::check_workspace(a.rows, a.cols, 1)?;
+        let lu = PivotedLu::factor(a.clone())?;
+        let norm = a.frobenius_norm();
+        if !norm.is_finite() {
+            return Err(AlgebraError::UnreliableSolve {
+                backward_error: f64::NAN,
+            });
+        }
+        Ok(Self {
+            original: a,
+            norm,
+            lu,
+        })
+    }
+
+    pub fn solve(&self, b: &[f64]) -> Result<Vec<f64>, AlgebraError> {
+        Ok(self.checked(b)?.0)
+    }
+
+    pub(crate) fn checked(&self, b: &[f64]) -> Result<(Vec<f64>, f64), AlgebraError> {
+        let x = self.lu.solve(b)?;
+        let error = check_original(self.original, self.norm, &x, b)?;
+        Ok((x, error))
     }
 }
 

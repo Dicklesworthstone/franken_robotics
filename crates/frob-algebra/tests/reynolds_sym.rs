@@ -3,10 +3,12 @@
 //! Owned integration tests for `frob-algebra` Reynolds symmetry projection & dense bypass (`RCB-07B`).
 
 use std::io::{self, Write};
+use std::time::Instant;
 
 use frob_algebra::{
-    DEFAULT_SYMMETRY_TOL, DenseMatrix, FiniteGroup, GroupAction, ReynoldsMode, SignedPermOp,
-    equivariance_defect, reynolds_projectors, solve_dense, solve_isotypic_or_bypass,
+    AlgebraError, BlockPolicy, DEFAULT_SYMMETRY_TOL, DenseMatrix, DenseReason, FiniteGroup,
+    GroupAction, PreparedAction, PreparedDense, ReynoldsMode, SignedPermOp, equivariance_defect,
+    reynolds_projectors, solve_dense, solve_isotypic_or_bypass,
 };
 
 #[test]
@@ -87,8 +89,6 @@ fn d2_quadruped_reynolds_matches_dense_to_1e12_and_bypasses_asymmetry() {
 
 #[test]
 fn reynolds_and_dense_solver_reject_nan_inputs_and_nan_tolerance_bypass() {
-    use frob_algebra::AlgebraError;
-
     let action = GroupAction::bilateral_c2(1).expect("C2 action");
 
     // Non-finite matrix must report NaN equivariance defect (never 0.0) and fail solve.
@@ -438,4 +438,320 @@ fn six_site_three_channel_public_solver_resolves_fourier_modes() {
     for (x, y) in answer.x.iter().zip(solve_dense(&m, &b).unwrap()) {
         assert!((x - y).abs() < 1e-10);
     }
+}
+
+fn square(n: usize, data: &[f64]) -> DenseMatrix {
+    DenseMatrix::from_row_major(n, n, data.to_vec()).unwrap()
+}
+
+fn rel_vec(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    let diff = a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| (x - y) * (x - y))
+        .sum::<f64>()
+        .sqrt();
+    let norm = b.iter().map(|y| y * y).sum::<f64>().sqrt();
+    if norm == 0.0 { diff } else { diff / norm }
+}
+
+#[test]
+fn tiny_scale_hidden_rhs_and_near_singularity_require_independent_checks() {
+    let group = GroupAction::bilateral_c2(1).unwrap();
+    let basis = PreparedAction::new(&group).unwrap();
+    let small = square(2, &[1e-12, 0.0, 0.0, 2e-12]);
+    let rhs = [1e-12, 2e-12];
+    assert!(equivariance_defect(&small, &group).unwrap() < DEFAULT_SYMMETRY_TOL);
+    let wrong = small.matvec(&[2.0 / 3.0, 4.0 / 3.0]).unwrap();
+    assert!(rel_vec(&wrong, &rhs) > 0.3);
+    let prepared = basis.prepare(&small, DEFAULT_SYMMETRY_TOL).unwrap();
+    let answer = prepared.solve(&rhs).unwrap();
+    assert_eq!(answer.fallback, Some(DenseReason::Reconstruction));
+    assert_eq!(answer.solution.x, [1.0, 1.0]);
+    assert_eq!(answer.backward_error, 0.0);
+    assert_eq!(prepared.factor_dims(), [2]);
+    assert_eq!(
+        solve_isotypic_or_bypass(&small, &rhs, &group, DEFAULT_SYMMETRY_TOL).unwrap(),
+        answer.solution
+    );
+
+    // This perturbation takes the odd coordinate into the even coordinate.
+    // It vanishes on an even RHS and is below the matrix admission bound.
+    let e = 3.0e-11;
+    let almost = square(2, &[1.0 + e, -e, e, 1.0 - e]);
+    let two = basis.prepare(&almost, 1e-8).unwrap();
+    let even = two.solve(&[1.0, 1.0]).unwrap();
+    assert_eq!(even.fallback, None);
+    assert_eq!(two.factor_dims(), [1, 1]);
+    let odd = two.solve(&[1.0, -1.0]).unwrap();
+    assert_eq!(odd.fallback, Some(DenseReason::Residual));
+    assert!(
+        rel_vec(
+            &odd.solution.x,
+            &solve_dense(&almost, &[1.0, -1.0]).unwrap()
+        ) < 1e-14
+    );
+    assert_eq!(two.factor_dims(), [1, 1, 2]);
+    assert_eq!(two.solve(&[1.0, -1.0]).unwrap(), odd);
+    assert_eq!(two.solve(&[1.0, 1.0]).unwrap(), even);
+    assert_eq!(two.factor_dims(), [1, 1, 2]);
+    let near = square(2, &[1.0, 1.0 - 1e-12, 1.0 - 1e-12, 1.0]);
+    let near_answer = basis
+        .prepare(&near, DEFAULT_SYMMETRY_TOL)
+        .unwrap()
+        .solve(&[1.0, -1.0])
+        .unwrap();
+    assert_eq!(near_answer.fallback, Some(DenseReason::Conditioning));
+    assert!(near_answer.backward_error < 1e-11);
+    let singular = square(2, &[1.0, 1.0, 1.0, 1.0]);
+    assert!(matches!(
+        basis.prepare(&singular, DEFAULT_SYMMETRY_TOL),
+        Err(AlgebraError::SingularMatrix { .. })
+    ));
+}
+
+#[test]
+fn prepared_factors_bind_matrix_action_and_reference_policy() {
+    let a = GroupAction::bilateral_c2(1).unwrap();
+    let basis = PreparedAction::new(&a).unwrap();
+    let first = DenseMatrix::identity(2);
+    let second = first.scale(2.0);
+    let old = basis.prepare(&first, DEFAULT_SYMMETRY_TOL).unwrap();
+    let new = basis.prepare(&second, DEFAULT_SYMMETRY_TOL).unwrap();
+    assert!(rel_vec(&old.solve(&[3.0, -4.0]).unwrap().solution.x, &[3.0, -4.0]) < 1e-14);
+    assert!(rel_vec(&new.solve(&[3.0, -4.0]).unwrap().solution.x, &[1.5, -2.0]) < 1e-14);
+    assert_eq!(old.solve(&[0.0, 0.0]).unwrap().backward_error, 0.0);
+    for tol in [-1.0, f64::NAN, f64::INFINITY] {
+        let dense = basis.prepare(&first, tol).unwrap();
+        assert_eq!(
+            dense.solve(&[1.0, 0.0]).unwrap().fallback,
+            Some(DenseReason::InvalidTolerance)
+        );
+    }
+    let reference = basis
+        .prepare_with_policy(&first, DEFAULT_SYMMETRY_TOL, BlockPolicy::ReferenceOnly)
+        .unwrap();
+    assert_eq!(reference.factor_dims(), [2]);
+    assert_eq!(
+        reference.solve(&[2.0, -2.0]).unwrap().fallback,
+        Some(DenseReason::ReferenceOnly)
+    );
+    let mut corrupted = a.clone();
+    corrupted.ops[1].signs[0] = -1;
+    assert!(PreparedAction::new(&corrupted).is_err());
+    let bad = [f64::INFINITY, f64::NEG_INFINITY, f64::NAN];
+    for invalid in bad {
+        assert!(
+            basis
+                .prepare(&square(2, &[1.0, invalid, 0.0, 1.0]), DEFAULT_SYMMETRY_TOL)
+                .is_err()
+        );
+        assert!(old.solve(&[invalid, 0.0]).is_err());
+    }
+    let huge = f64::MAX;
+    assert!(
+        basis
+            .prepare(&first.scale(huge), DEFAULT_SYMMETRY_TOL)
+            .is_err()
+    );
+    assert!(old.solve(&[huge, huge]).is_err());
+    assert!(PreparedDense::new(&square(2, &[huge, huge, huge, -huge])).is_err());
+    assert!(old.solve(&[1.0]).is_err());
+    assert!(
+        basis
+            .prepare(&DenseMatrix::zeros(2, 3), DEFAULT_SYMMETRY_TOL)
+            .is_err()
+    );
+    let empty = GroupAction::bilateral_c2(0).unwrap();
+    let zero = DenseMatrix::zeros(0, 0);
+    let empty_basis = PreparedAction::new(&empty).unwrap();
+    let no_modes = empty_basis.prepare(&zero, 0.0).unwrap();
+    assert!(no_modes.factor_dims().is_empty());
+    assert!(no_modes.solve(&[]).unwrap().solution.x.is_empty());
+}
+
+#[test]
+fn signed_repeated_planes_and_quotients_preserve_nonsymmetric_pivots() {
+    let pivot = square(3, &[0., 1., 2., 0., 2., 1., 4., 3., -1.]);
+    let cached = PreparedDense::new(&pivot).unwrap();
+    for b in [[2., -1., 0.], [-5., 1., 3.]] {
+        let x = cached.solve(&b).unwrap();
+        assert!(rel_vec(&pivot.matvec(&x).unwrap(), &b) < 1e-14);
+    }
+    for a in [
+        polygon(3, 1, false),
+        signed_relabel(&polygon(5, 2, true)),
+        signed_relabel(&polygon(6, 3, false)),
+        GroupAction::quadruped_d2(2).unwrap(),
+    ] {
+        // Average a nonsymmetric, diagonally dominant operator by literal
+        // conjugation. This covers signed actions with no preferred ordering.
+        let d = a.dim;
+        let mut raw = DenseMatrix::identity(d).scale(3.0);
+        for i in 0..d {
+            raw.set(i, (i + 1) % d, 0.7);
+            raw.set((i + 2) % d, i, 0.01 * (i + 1) as f64);
+        }
+        let mut m = DenseMatrix::zeros(d, d);
+        for op in &a.ops {
+            let q = op.to_matrix();
+            m = m
+                .add(&q.matmul(&raw).unwrap().matmul(&q.transpose()).unwrap())
+                .unwrap();
+        }
+        let m = m.scale(1.0 / a.ops.len() as f64);
+        let b: Vec<_> = (0..d)
+            .map(|i| if i % 3 == 1 { -(i as f64) } else { 1.0 })
+            .collect();
+        let basis = PreparedAction::new(&a).unwrap();
+        let solve = basis.prepare(&m, DEFAULT_SYMMETRY_TOL).unwrap();
+        let result = solve.solve(&b).unwrap();
+        assert_eq!(result.fallback, None);
+        assert!(rel_vec(&result.solution.x, &solve_dense(&m, &b).unwrap()) < 1e-11);
+        if d == 3 {
+            assert_eq!(solve.factor_dims(), [1, 1]);
+        }
+        if d == 18 {
+            assert_eq!(solve.factor_dims(), [3, 3, 3, 3]);
+        }
+        if d == 20 {
+            assert_eq!(solve.factor_dims(), [2, 2, 4, 4]);
+        }
+    }
+}
+
+fn sample_signed(seed: &mut u64) -> f64 {
+    *seed = seed
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    ((*seed >> 11) as f64) * (2.0 / (1_u64 << 53) as f64) - 1.0
+}
+
+fn periodic_ring(seed: &mut u64) -> DenseMatrix {
+    // I x A + sum_j (2I - R^j - R^-j) x B_j. The two antipodal
+    // neighbors at j=3 coincide, so that contribution is counted twice.
+    let mut m = DenseMatrix::zeros(18, 18);
+    for jump in 0..=3 {
+        let raw = square(3, &std::array::from_fn::<_, 9, _>(|_| sample_signed(seed)));
+        let block = raw
+            .transpose()
+            .matmul(&raw)
+            .unwrap()
+            .add(&DenseMatrix::identity(3).scale(1.0 + jump as f64 * 0.1))
+            .unwrap();
+        for i in 0..18 {
+            for j in 0..18 {
+                let site = i / 3;
+                let other = j / 3;
+                let weight = if jump == 0 {
+                    i32::from(site == other)
+                } else {
+                    2 * i32::from(site == other)
+                        - i32::from((site + jump) % 6 == other)
+                        - i32::from((other + jump) % 6 == site)
+                };
+                m.set(
+                    i,
+                    j,
+                    m.get(i, j) + f64::from(weight) * block.get(i % 3, j % 3),
+                );
+            }
+        }
+    }
+    m
+}
+
+// Linux worker thread CPU, excluding unrelated tests. Keep wall time
+// separate, and report absence on platforms without this clock.
+fn thread_cpu_ns() -> Option<u64> {
+    std::fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+fn measured<T>(label: &str, run: impl FnOnce() -> T) -> T {
+    let cpu = thread_cpu_ns();
+    let start = Instant::now();
+    let value = run();
+    let wall = start.elapsed().as_nanos();
+    let cpu = cpu.zip(thread_cpu_ns()).and_then(|(a, b)| b.checked_sub(a));
+    writeln!(
+        io::stdout().lock(),
+        "group=D6 stage={label} wall_ns={wall} thread_cpu_ns={cpu:?}"
+    )
+    .unwrap();
+    value
+}
+
+#[test]
+fn periodic_ring_reuses_four_factors_for_one_thousand_independent_rhs() {
+    const SEED: u64 = 0xd6_03_2026;
+    let mut seed = SEED;
+    let m = periodic_ring(&mut seed);
+    let action = polygon(6, 3, false);
+    let inputs: Vec<[f64; 18]> = (0..1000)
+        .map(|_| std::array::from_fn(|_| sample_signed(&mut seed)))
+        .collect();
+    assert!(inputs.iter().all(|b| b[0] != b[3] && b[3] != b[15]));
+    let basis = PreparedAction::new(&action).unwrap();
+    let prepared = measured("schur_basis_and_factors", || {
+        basis.prepare(&m, DEFAULT_SYMMETRY_TOL).unwrap()
+    });
+    assert_eq!(prepared.factor_dims(), [3, 3, 3, 3]);
+    let dense = measured("dense_factor", || PreparedDense::new(&m).unwrap());
+    let cold: Vec<_> = measured("cold_gaussian", || {
+        inputs.iter().map(|b| solve_dense(&m, b).unwrap()).collect()
+    });
+    let cached: Vec<_> = measured("cached_dense_apply_and_check", || {
+        inputs.iter().map(|b| dense.solve(b).unwrap()).collect()
+    });
+    let reduced: Vec<_> = measured("schur_apply_and_check", || {
+        inputs.iter().map(|b| prepared.solve(b).unwrap()).collect()
+    });
+    let mut max_error = 0.0_f64;
+    let mut max_residual = 0.0_f64;
+    let mut max_backward = 0.0_f64;
+    let mut hits = 0;
+    for (((b, x), y), z) in inputs.iter().zip(&cold).zip(&cached).zip(&reduced) {
+        assert!(matches!(
+            z.solution.mode,
+            ReynoldsMode::IsotypicReduced { block_count: 4, .. }
+        ));
+        assert_eq!(z.solution.block_dims, [3, 3, 6, 6]);
+        assert_eq!(z.fallback, None);
+        assert!(rel_vec(y, x) < 1e-10);
+        let error = rel_vec(&z.solution.x, x);
+        let residual = rel_vec(&m.matvec(&z.solution.x).unwrap(), b);
+        assert!(error <= 1e-10 && residual <= 1e-10 && z.backward_error <= 1e-11);
+        max_error = max_error.max(error);
+        max_residual = max_residual.max(residual);
+        max_backward = max_backward.max(z.backward_error);
+        hits += 1;
+    }
+    assert_eq!(hits, 1000);
+    let dims = prepared.factor_dims();
+    assert_eq!(dims, [3, 3, 3, 3]);
+    let mut loaded = m.clone();
+    for i in 0..3 {
+        loaded.set(i, i, loaded.get(i, i) + 10.0);
+    }
+    let changed = basis.prepare(&loaded, DEFAULT_SYMMETRY_TOL).unwrap();
+    let control = changed.solve(&inputs[0]).unwrap();
+    assert_eq!(control.fallback, Some(DenseReason::Commutator));
+    assert_eq!(changed.factor_dims(), [18]);
+    assert!(
+        rel_vec(
+            &control.solution.x,
+            &solve_dense(&loaded, &inputs[0]).unwrap()
+        ) < 1e-11
+    );
+    assert!(rel_vec(&loaded.matvec(&reduced[0].solution.x).unwrap(), &inputs[0]) > 1e-4);
+    writeln!(io::stdout().lock(),
+        "group=D6 seed={SEED} order=12 ranks={:?} factors={dims:?} factor_count={} rhs={} prepared_hits={hits} delta={:e} max_residual={max_residual:e} max_error={max_error:e} max_backward={max_backward:e} changed_delta={:e} changed_fallback={:?}",
+        reduced[0].solution.block_dims,dims.len(),inputs.len(),equivariance_defect(&m,&action).unwrap(),
+        equivariance_defect(&loaded,&action).unwrap(),control.fallback).unwrap();
 }

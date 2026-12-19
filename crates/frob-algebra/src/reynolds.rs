@@ -11,7 +11,8 @@ pub const DEFAULT_SYMMETRY_TOL: f64 = 1e-11;
 pub enum ReynoldsMode {
     /// Matrix satisfied equivariance (`delta_sym <= tol`); solved blockwise in isotypic basis.
     IsotypicReduced { delta_sym: f64, block_count: usize },
-    /// Matrix violated equivariance (`delta_sym > tol`); transparently bypassed to dense solve.
+    /// The equivariance or numerical checks did not license a reduced
+    /// solve, or the caller explicitly selected the reference path.
     DenseBypass { delta_sym: f64 },
 }
 
@@ -53,10 +54,11 @@ pub fn equivariance_defect(m: &DenseMatrix, action: &GroupAction) -> Result<f64,
         for (i, &row) in op.perm.iter().enumerate() {
             for (j, &col) in op.perm.iter().enumerate() {
                 let diff = f64::from(op.signs[i] * op.signs[j]) * m.get(row, col) - m.get(i, j);
-                sum += diff * diff;
+                let scaled = diff / denom;
+                sum += scaled * scaled;
             }
         }
-        let rel = sum.sqrt() / denom;
+        let rel = sum.sqrt();
         if !rel.is_finite() {
             return Ok(f64::NAN);
         }
@@ -68,7 +70,7 @@ pub fn equivariance_defect(m: &DenseMatrix, action: &GroupAction) -> Result<f64,
 }
 
 /// Extract an orthonormal basis (modified Gram-Schmidt) for the column space of a symmetric projector.
-fn orthonormal_basis_from_projector(p: &DenseMatrix, tol: f64) -> (DenseMatrix, usize) {
+pub(crate) fn orthonormal_basis_from_projector(p: &DenseMatrix, tol: f64) -> (DenseMatrix, usize) {
     let n = p.rows();
     let mut cols: Vec<Vec<f64>> = Vec::new();
     for j in 0..n {

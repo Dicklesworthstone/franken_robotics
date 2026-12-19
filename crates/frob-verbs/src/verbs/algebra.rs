@@ -19,7 +19,7 @@ use crate::envelope::{
 use frob_algebra::{
     SignedPermOp,
     blocks::COEFFICIENT_BITS,
-    irreps::{Characters, Constituent, Error, Result as Exact},
+    irreps::{Characters, Constituent, Error, Group, Result as Exact},
 };
 use frob_core::{
     evidence::{ClaimKind, ClaimProduct, DetClass, FlagSet, InputRef, Scope, TierMeet},
@@ -70,19 +70,45 @@ fn component(c: &Constituent) -> Tree {
     ])
 }
 
-fn report(table: &Characters<'_>, action: &[SignedPermOp], parts: &[Constituent]) -> Exact<Tree> {
+fn report(
+    group: &Group,
+    table: &Characters<'_>,
+    action: &[SignedPermOp],
+    parts: &[Constituent],
+) -> Exact<Tree> {
     let mut multiplicities = vec![0; table.rows().len()];
     for c in parts {
         multiplicities[c.character] = c.multiplicity;
         multiplicities[c.conjugate] = c.multiplicity;
     }
     let mut ranks = vec![];
+    let mut traces = Vec::with_capacity(multiplicities.len());
     for (i, (row, &m)) in table.rows().iter().zip(&multiplicities).enumerate() {
-        let rank = table.projector(action, i)?.rank()?;
+        #[cfg(not(feature = "nc-algebra-irreps"))]
+        let projector = table.projector(action, i)?;
+        #[cfg(feature = "nc-algebra-irreps")]
+        let projector = if group.order() == 3 {
+            table.projector_without_conjugate(action, i)?
+        } else {
+            table.projector(action, i)?
+        };
+        let rank = projector.rank()?;
         if rank != m * row.degree {
             return Err(Error::Inconsistent("wrong exact projector rank"));
         }
         ranks.push(rank);
+        // Equal-rank conjugate summands can be exchanged undetected by
+        // rank and idempotence. Measure |G| tr(rho(g) P_i) on the actual
+        // projector, independently of the character values we report.
+        let trace = group
+            .classes()
+            .iter()
+            .map(|class| {
+                let g = usize::from(class.members[0]);
+                projector.trace_numerator(&action[g]).map(text)
+            })
+            .collect::<Exact<Vec<_>>>()?;
+        traces.push(Tree::Arr(trace));
     }
     Ok(object([
         ("dimension", num(action[0].perm.len())),
@@ -92,6 +118,7 @@ fn report(table: &Characters<'_>, action: &[SignedPermOp], parts: &[Constituent]
         ),
         ("multiplicities", numbers(multiplicities)),
         ("projector_ranks", numbers(ranks)),
+        ("projector_trace_numerators", Tree::Arr(traces)),
     ]))
 }
 
@@ -100,13 +127,39 @@ fn calculate(source: &Source, args: &Tree, table: &Characters<'_>) -> Exact<Tree
     let input = source.channels(args, "in")?;
     let output = source.channels(args, "out")?;
     let count = table.count(&input, &output)?;
-    let a = report(table, &input, &count.input)?;
+    let a = report(g, table, &input, &count.input)?;
     let b = if input == output {
         a.clone()
     } else {
-        report(table, &output, &count.output)?
+        report(g, table, &output, &count.output)?
     };
     let rows = table.rows();
+    let products: Vec<_> = g.table().iter().map(numbers).collect();
+    let characters: Vec<_> = rows
+        .iter()
+        .map(|r| Tree::Arr(r.values.iter().map(text).collect()))
+        .collect();
+    #[cfg(feature = "nc-algebra-irreps")]
+    let (products, characters) = {
+        let (mut products, mut characters) = (products, characters);
+        match args.get("family").and_then(Tree::as_str) {
+            Some("S4") => {
+                if let Tree::Arr(row) = &mut products[0] {
+                    row[1] = num(g.table()[0][1] ^ 1);
+                }
+            }
+            Some("D5") => {
+                if let Some(i) = rows.iter().position(|r| r.degree == 2)
+                    && let Tree::Arr(row) = &mut characters[i]
+                {
+                    let identity = g.class_map()[0];
+                    row[identity] = text(format!("-{}", rows[i].values[identity]));
+                }
+            }
+            _ => {}
+        }
+        (products, characters)
+    };
     Ok(object([
         ("group_kind", text(source.kind)),
         ("order", num(g.order())),
@@ -121,23 +174,13 @@ fn calculate(source: &Source, args: &Tree, table: &Characters<'_>) -> Exact<Tree
             ),
         ),
         ("generator_indices", numbers(g.generators())),
-        (
-            "products",
-            Tree::Arr(g.table().iter().map(numbers).collect()),
-        ),
+        ("products", Tree::Arr(products)),
         (
             "class_sizes",
             numbers(g.classes().iter().map(|c| c.members.len())),
         ),
         ("class_map", numbers(g.class_map())),
-        (
-            "character_table",
-            Tree::Arr(
-                rows.iter()
-                    .map(|r| Tree::Arr(r.values.iter().map(text).collect()))
-                    .collect(),
-            ),
-        ),
+        ("character_table", Tree::Arr(characters)),
         ("degrees", numbers(rows.iter().map(|r| r.degree))),
         ("indicators", numbers(rows.iter().map(|r| r.indicator))),
         ("conjugates", numbers(rows.iter().map(|r| r.conjugate))),

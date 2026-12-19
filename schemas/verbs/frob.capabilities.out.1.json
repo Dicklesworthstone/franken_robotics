@@ -35,6 +35,29 @@
   "required": ["registry_digest", "capabilities"],
   "properties": {
     "registry_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "exact_arithmetic": {
+      "type": "object",
+      "required": ["cyclotomic", "characters"],
+      "properties": {
+        "cyclotomic": {
+          "type": "object",
+          "required": ["route", "max_rotation_order", "coefficient_bits"],
+          "properties": {
+            "route": {"const": "rational-cyclotomic"},
+            "max_rotation_order": {"type": "integer", "minimum": 1},
+            "coefficient_bits": {"type": "integer", "minimum": 1}
+          },
+          "additionalProperties": false
+        },
+        "characters": {
+          "type": "object",
+          "required": ["coefficient_bits"],
+          "properties": {"coefficient_bits": {"type": "integer", "minimum": 1}},
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "capabilities": {
       "type": "array",
       "items": {"oneOf": [{"$ref": "#/$defs/frameTyping"}, {

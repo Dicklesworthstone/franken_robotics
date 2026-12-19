@@ -162,6 +162,36 @@ fn c2xc2_regular_64_is_16384() {
 }
 
 #[test]
+fn labelled_projector_traces_disambiguate_conjugates() {
+    let r = result(cli(&["C3", "--in", "natural", "--out", "regular*2"]));
+    let rows = r.get("character_table").unwrap().as_array().unwrap();
+    let index = |value: &Tree| usize::try_from(value.as_int53().unwrap()).unwrap();
+    let cycle = index(&r.get("generator_indices").unwrap().as_array().unwrap()[0]);
+    let c = index(&r.get("class_map").unwrap().as_array().unwrap()[cycle]);
+    let row = rows
+        .iter()
+        .position(|x| x.as_array().unwrap()[c] == text("z"))
+        .unwrap();
+    for (key, n) in [("input", 3), ("output", 6)] {
+        let space = r.get(key).unwrap();
+        let traces = space
+            .get("projector_trace_numerators")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        let actual = &traces[row].as_array().unwrap()[c];
+        assert_eq!(
+            space.get("projector_ranks").unwrap().as_array().unwrap()[row],
+            num(n / 3)
+        );
+        #[cfg(not(feature = "nc-algebra-irreps"))]
+        assert_eq!(actual, &text(format!("{n}*z")));
+        #[cfg(feature = "nc-algebra-irreps")]
+        assert_eq!(actual, &text(format!("-{n}-{n}*z")));
+    }
+}
+
+#[test]
 fn d6_slots_is_four() {
     count("D6", "permutation:6", 4, 36, 4, 0, 1);
 }

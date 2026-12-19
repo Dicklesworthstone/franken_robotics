@@ -497,10 +497,51 @@ pub fn capabilities_report(source: &dyn StatusSource, filter: Option<&str>) -> T
                 .is_none()
                 .then(|| frame_typing_row(source.frame_typing())),
         );
-    object([
-        ("registry_digest", text(REGISTRY_DIGEST_HEX)),
-        ("capabilities", array(rows)),
-    ])
+    // A per-verb filter must not advertise unrelated kernel facilities.
+    // The character lift and the wider field use different integer bounds.
+    let mut result = vec![
+        ("registry_digest".into(), text(REGISTRY_DIGEST_HEX)),
+        ("capabilities".into(), array(rows)),
+    ];
+    if let Some(arithmetic) = exact_arithmetic(filter) {
+        result.push(("exact_arithmetic".into(), arithmetic));
+    }
+    Tree::Obj(result)
+}
+
+#[cfg(feature = "handlers")]
+fn exact_arithmetic(filter: Option<&str>) -> Option<Tree> {
+    use frob_algebra::{blocks, field};
+    filter.is_none().then(|| {
+        object([
+            (
+                "cyclotomic",
+                object([
+                    ("route", text(field::ROUTE)),
+                    (
+                        "max_rotation_order",
+                        Tree::Num(field::MAX_ROTATION_ORDER.to_string()),
+                    ),
+                    (
+                        "coefficient_bits",
+                        Tree::Num(field::COEFFICIENT_BITS.to_string()),
+                    ),
+                ]),
+            ),
+            (
+                "characters",
+                object([(
+                    "coefficient_bits",
+                    Tree::Num(blocks::COEFFICIENT_BITS.to_string()),
+                )]),
+            ),
+        ])
+    })
+}
+
+#[cfg(not(feature = "handlers"))]
+fn exact_arithmetic(_: Option<&str>) -> Option<Tree> {
+    None
 }
 
 fn refusal_row(row: &RefusalRow) -> [(&'static str, Tree); 6] {

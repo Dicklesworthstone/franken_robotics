@@ -47,6 +47,9 @@ nc-second-envelope = ["gauntlet-mutations", "conformance"]
 nc-omit-805 = ["gauntlet-mutations"]
 nc-key-in-required = ["gauntlet-mutations"]
 nc-append-990 = ["gauntlet-mutations"]
+# N13-20. The three faults affect disjoint presentations, so one
+# debug-only executable can exercise all three against the same oracle.
+nc-algebra-irreps = ["gauntlet-mutations", "handlers", "frob-algebra/testkit-projectors"]
 
 [lints]
 workspace = true

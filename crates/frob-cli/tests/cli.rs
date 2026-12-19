@@ -254,6 +254,40 @@ fn robot_docs_and_capabilities_cover_the_registry() {
     assert_eq!(docs.stdout, call(&["--json", "robot-docs"]).stdout);
     let docs = checked(&docs, 0);
     let capabilities = checked(&call(&["capabilities", "--json"]), 0);
+    let arithmetic = capabilities
+        .get("result")
+        .unwrap()
+        .get("exact_arithmetic")
+        .unwrap();
+    let field = arithmetic.get("cyclotomic").unwrap();
+    assert_eq!(
+        field.get("route").and_then(Tree::as_str),
+        Some("rational-cyclotomic")
+    );
+    assert_eq!(
+        field.get("max_rotation_order").and_then(Tree::as_int53),
+        Some(12)
+    );
+    assert_eq!(
+        field.get("coefficient_bits").and_then(Tree::as_int53),
+        Some(4096)
+    );
+    assert_eq!(
+        arithmetic
+            .get("characters")
+            .unwrap()
+            .get("coefficient_bits")
+            .and_then(Tree::as_int53),
+        Some(63)
+    );
+    let filtered = checked(&call(&["capabilities", "--verb", "doctor", "--json"]), 0);
+    assert!(
+        filtered
+            .get("result")
+            .unwrap()
+            .get("exact_arithmetic")
+            .is_none()
+    );
     let docs = docs
         .get("result")
         .unwrap()

@@ -50,7 +50,7 @@
     },
     "vector": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}},
     "space": {
-      "type": "object", "required": ["dimension", "constituents", "multiplicities", "projector_ranks"],
+      "type": "object", "required": ["dimension", "constituents", "multiplicities", "projector_ranks", "projector_trace_numerators"],
       "properties": {
         "dimension": {"type": "integer", "minimum": 1},
         "constituents": {
@@ -70,7 +70,12 @@
           }
         },
         "multiplicities": {"$ref": "#/$defs/vector"},
-        "projector_ranks": {"$ref": "#/$defs/vector"}
+        "projector_ranks": {"$ref": "#/$defs/vector"},
+        "projector_trace_numerators": {
+          "description": "Entry [i][c] is the group order times tr(rho(g_c) P_i) for the actual isotypic projector and class representative, in the character table's exact basis. This distinguishes conjugate summands of equal rank.",
+          "type": "array", "minItems": 1,
+          "items": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+        }
       },
       "additionalProperties": false
     }
@@ -83,10 +88,12 @@
     "character_table": [["1"]], "degrees": [1], "indicators": [1], "conjugates": [0],
     "input": {
       "dimension": 1, "multiplicities": [1], "projector_ranks": [1],
+      "projector_trace_numerators": [["1"]],
       "constituents": [{"character": 0, "conjugate": 0, "degree": 1, "type": "real", "multiplicity": 1, "real_dimension": 1}]
     },
     "output": {
       "dimension": 1, "multiplicities": [1], "projector_ranks": [1],
+      "projector_trace_numerators": [["1"]],
       "constituents": [{"character": 0, "conjugate": 0, "degree": 1, "type": "real", "multiplicity": 1, "real_dimension": 1}]
     },
     "free_parameters": 1, "unconstrained_parameters": 1, "parameter_ratio": "1/1",

@@ -287,7 +287,9 @@ unsafe_code = \"deny\"\n",
         &format!("[env]\n{ENV_SALT} = \"{EXPECTED_DEV_SALT}\"\n"),
     );
 
+    // Every file frob-core's library embeds with include_str!.
     for rel in [
+        "registries/compute_envelope.toml",
         "registries/refusals.toml",
         "registries/refusal_allocations.toml",
         "planning/fable/blend/APPENDIX_O_REFUSALS.md",
@@ -322,6 +324,25 @@ unsafe_code = \"deny\"\n",
 [dependencies]\nfs-blake3 = { path = \"../fs-blake3\" }\n",
     );
 
+    // frob-core's bedrock fs-rand (RCB-070) and its only dependency, fs-math.
+    copy_dir_recursive(
+        &real_frankensim.join("crates/fs-math/src"),
+        &root.join("vendor/fs-math/src"),
+    );
+    write_file(
+        &root.join("vendor/fs-math/Cargo.toml"),
+        "[package]\nname = \"fs-math\"\nversion = \"0.0.1\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\n",
+    );
+    copy_dir_recursive(
+        &real_frankensim.join("crates/fs-rand/src"),
+        &root.join("vendor/fs-rand/src"),
+    );
+    write_file(
+        &root.join("vendor/fs-rand/Cargo.toml"),
+        "[package]\nname = \"fs-rand\"\nversion = \"0.0.1\"\nedition = \"2024\"\npublish = false\n\n\
+[dependencies]\nfs-math = { path = \"../fs-math\" }\n",
+    );
+
     copy_dir_recursive(&real_core.join("src"), &root.join("crates/frob-core/src"));
     let mut build_rs = fs::read_to_string(real_core.join("build.rs")).expect("read build.rs");
     if let Some(wins) = receipt_wins_when_both {
@@ -352,7 +373,8 @@ unsafe_code = \"deny\"\n",
             "../../../frankensim/crates/fs-blake3",
             "../../vendor/fs-blake3",
         )
-        .replace("../../../frankensim/crates/fs-qty", "../../vendor/fs-qty");
+        .replace("../../../frankensim/crates/fs-qty", "../../vendor/fs-qty")
+        .replace("../../../frankensim/crates/fs-rand", "../../vendor/fs-rand");
     write_file(&root.join("crates/frob-core/Cargo.toml"), &core_toml);
     write_file(&root.join("crates/frob-core/tests/testkit.rs"), "");
 

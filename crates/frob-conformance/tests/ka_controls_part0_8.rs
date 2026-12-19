@@ -20,11 +20,10 @@ use frob_conformance::control_runner::mutation::{
     MutationRoute, check_manifest_declares_feature, resolve_mutation_route,
 };
 use frob_conformance::control_runner::{
-    ControlRunnerConfig, ControlStatus, check_mutation_guard, evaluate_control_default,
-    run_control_lines,
+    ControlRunnerConfig, ControlStatus, check_mutation_guard, run_controls_for_gate_default,
 };
 use frob_conformance::controls::{
-    CONTROLS_PATH, check_registry, load_and_validate_with_known_answers,
+    CONTROLS_PATH, check_registry, load_and_validate_with_known_answers, serialize_controls_file,
 };
 use frob_conformance::gates_v0::GateRegistry;
 use frob_conformance::known_answers::{
@@ -186,26 +185,29 @@ fn verify_thesis_control_caught(nc_id: &str, ka_id: &str, expected_mutant_tokens
 
     let mut cfg = ControlRunnerConfig::new(root.clone(), Milestone::M0);
     cfg.tier_target = "g1_known_answers".to_owned();
-    cfg.target_dir = Some(target_dir);
+    cfg.cargo_target_dir = Some(target_dir);
     cfg.offline = true;
     cfg.evidence_dir = None;
 
-    let lines = run_control_lines("GATE-GAUNT-02", vec![ctrl], &cfg, |c, runner_cfg| {
-        evaluate_control_default(c, "GATE-GAUNT-02", runner_cfg)
-    });
+    let subset = Controls::parse_str(
+        &serialize_controls_file(std::slice::from_ref(ctrl)),
+        CONTROLS_PATH,
+    )
+    .expect("serialize single thesis control");
+    let verdict = run_controls_for_gate_default("GATE-GAUNT-02", true, &subset, &cfg);
     assert_eq!(
-        lines.len(),
+        verdict.lines.len(),
         1,
         "expected exactly one control line for {nc_id}"
     );
-    let line = &lines[0];
+    let line = &verdict.lines[0];
     assert_eq!(
         line.status,
         ControlStatus::Caught,
-        "{nc_id} ({ka_id}) must be Caught (not CaughtUnexpected/Missed/Stale), got {:?}: observed={:?}, reason={:?}",
+        "{nc_id} ({ka_id}) must be Caught (not CaughtUnexpected/Missed/Stale), got {:?}: observed={:?}, detail={:?}",
         line.status,
         line.observed,
-        line.reason
+        line.detail
     );
     for tok in expected_mutant_tokens {
         assert!(

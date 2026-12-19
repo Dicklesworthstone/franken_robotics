@@ -506,10 +506,7 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
     add("ka:KA-013@host", &["NC-0669"], ka_013);
     add("ka:KA-015@host", &["NC-0670"], ka_015);
     add("ka:KA-016@host", &["NC-0671"], ka_016);
-    TierTable::with_controls_and_extensions(
-        base.tier(),
-        entries,
-        base.controls().to_vec(),
-        base.extensions().to_vec(),
-    )
+    TierTable::new(base.tier(), &entries)?
+        .with_controls(base.controls())
+        .with_extensions(base.extensions())
 }

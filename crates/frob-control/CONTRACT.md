@@ -23,6 +23,8 @@ Layer 4, Rank 2 — Decision plane — Tier Solid+Frontier (`RCB-07C`, `RCB-19`,
 ## Invariants
 
 - INV-REFLEX-04 ties a controller only within Γ_use. The controller intersects the licensed observation action with gravity, boundary conditions, instantaneous contact roles and commanded twist. A separate stride token checks the contact sequence with phase shifts. Measured gravity uses the reported invariant direction within its declared angular tolerance.
+- Linear reductions require a current instant token. Rational gain projection must agree exactly with the independent gain. For operators up to order 128, the commutator check precedes block analysis and a one-to-one comparison with the full spectrum at absolute tolerance 1e-12. A cyclic subgroup pairs conjugate characters into real blocks without assuming any reflection.
+- The quasi-static stance schedule requires a centered rectangular support plane, positive center-of-mass height, downward gravity and feasible nonnegative minimum-norm loads. It scales the existing joint PD law by relative load at one part per million resolution and transforms it to motor order through signed gear ratios. Swing legs retain nominal tracking. Each proposed torque is checked against the independent full command within 1e-12 N m. The reported gravity effect compares to the measured direction before any replacement.
 - **Right-Invariant $SE_2(3)$ state integrity:** Rotation matrices stay orthogonal on $SO(3)$ ($\|R^T R - I\|_F < 10^{-11}$) and high-NIS slip outliers are rejected before corrupting velocity/position estimates.
 - **Biped observation update.** Every simultaneous velocity gate uses the same prior. The landmark estimator removes released feet, propagates process noise through the extended-pose adjoint, applies one stacked Joseph update for maintained feet and augments touchdowns. It inflates both process and measurement variance on slip. A clock gap, nonfinite state or failed positive-definiteness check leaves state and history unchanged.
 - **Sealed torque typestate (L-1):** Controllers emit `Proposed<TorqueCmd>`; only `GaloisActuatorShield::certify` produces `Checked<TorqueCmd>`.
@@ -46,6 +48,8 @@ The sensing guard raises FROB-REF-443 on a stale or unlicensed observation reque
 - Finite IMU/contact measurements, positive-definite covariance diagonals, valid `frob-actuate` motor envelopes, and non-empty finite probability simplexes (`sum == 1`) with $\varepsilon > 0$.
 
 ## Oracles
+
+- `tests/use_group.rs` and `tests/symmetric_reduce.rs` cover sensor priority, stride versus instant permissions, exact gain projection, labelled real and complex spectra, the rotated three-cycle, a ten-degree slope and both sides of a stand-to-trot transition with a stale controller mutation.
 
 - $SE_2(3)$ NIS slip-rejection & Galois torque-shield clamping tests (`tests/iekf_and_shield.rs`).
 - `tests/contact_replay.rs` checks covariance, gauge, interval continuity, simultaneous measurements and support changes. `tools/pilots/contact_measurements.test.ts` independently reconstructs the IMU increments from loaded G1 and Optimus turns. Generate fresh captures with `bun --smol tools/pilots/contact_measurements.ts NEW_DIR` and replay with the `contact_replay` example on that directory. Seeded measurement noise, clocks and fault windows are shared by the ungated, NIS-gated and landmark estimators. A single initial yaw and translation align the trajectories. A loss in any reported error or a wall-time regression retains the NIS baseline.

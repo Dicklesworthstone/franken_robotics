@@ -6,6 +6,10 @@ use frob_core::refusal::{Refusal, RefusalCode, Repair, RetryPolicy};
 use std::fmt;
 
 mod context_id;
+pub mod reduce;
+mod representation;
+mod spectrum;
+pub mod stance;
 pub mod use_group;
 
 /// Keep observation refusals, context refusals and numerical errors
@@ -42,7 +46,11 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 fn refused(pointer: String, observed: String, required: String) -> Error {
-    Error::Refused(Box::new(Refusal::new(
+    Error::Refused(refusal(pointer, observed, required))
+}
+
+fn refusal(pointer: String, observed: String, required: String) -> Box<Refusal> {
+    Box::new(Refusal::new(
         RefusalCode::FrobRef461,
         "A symmetric reduction was requested under a group not contained in Γ_use",
         pointer,
@@ -54,5 +62,5 @@ fn refused(pointer: String, observed: String, required: String) -> Error {
             Repair::new("Use Γ_use"),
             Repair::new("Remove the asymmetry with the restoring edit proposed by analysis A-03"),
         ],
-    )))
+    ))
 }

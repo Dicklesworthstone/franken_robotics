@@ -1,7 +1,7 @@
 //! Reynolds isotypic projectors and runtime equivariance defect detection (`RCB-07B`, Lever M5).
 
 use crate::dense::{AlgebraError, DenseMatrix};
-use crate::group::{GroupAction, check_workspace};
+use crate::group::{GroupAction, SignedPermOp, check_workspace};
 
 /// Default equivariance defect threshold (`delta_sym > 1e-11` triggers dense bypass).
 pub const DEFAULT_SYMMETRY_TOL: f64 = 1e-11;
@@ -123,6 +123,99 @@ pub fn reynolds_projectors(action: &GroupAction) -> Result<Vec<IsotypicProjector
         out.push(p);
         Ok(())
     })?;
+    Ok(out)
+}
+
+/// Real isotypic projectors on a rotation-only subgroup, with one
+/// signed permutation per power of the generator, starting at identity.
+/// Unlike the real-type dihedral planes, conjugate character pairs here
+/// have a complex commutant. The pair's weights already sum χ and χ̄:
+/// there is no further degree-two multiplier and no Schur factor reuse.
+pub fn cyclic_projectors(ops: &[SignedPermOp]) -> Result<Vec<IsotypicProjector>, AlgebraError> {
+    let n = ops.len();
+    if !(3..=12).contains(&n) {
+        return Err(AlgebraError::InvalidGroupOrder(n));
+    }
+    let dim = ops[0].perm.len();
+    check_workspace(dim, dim, 3)?;
+    for op in ops {
+        if op.perm.len() != dim || op.signs.len() != dim {
+            return Err(AlgebraError::InvalidRepresentation(
+                "cyclic action dimensions differ".into(),
+            ));
+        }
+        SignedPermOp::new(op.perm.clone(), op.signs.clone())?;
+    }
+    if ops[0] != SignedPermOp::identity(dim) {
+        return Err(AlgebraError::InvalidRepresentation(
+            "cyclic action requires identity first".into(),
+        ));
+    }
+    let generator = &ops[1];
+    for (j, op) in ops.iter().enumerate() {
+        let next = &ops[(j + 1) % n];
+        for (i, &r) in op.perm.iter().enumerate() {
+            if next.perm[i] != generator.perm[r]
+                || next.signs[i] != op.signs[i] * generator.signs[r]
+            {
+                return Err(AlgebraError::InvalidRepresentation(
+                    "incorrect cyclic power or inverse sign".into(),
+                ));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut rank = 0;
+    for k in 0..=n / 2 {
+        check_workspace(dim, dim, out.len() + 3)?;
+        let paired = k != 0 && 2 * k != n;
+        let mut p = DenseMatrix::zeros(dim, dim);
+        for (j, op) in ops.iter().enumerate() {
+            let weight = if paired {
+                let phase = k * j % n;
+                2.0 * (std::f64::consts::TAU * phase.min(n - phase) as f64 / n as f64).cos()
+            } else if k == 0 || j.is_multiple_of(2) {
+                1.0
+            } else {
+                -1.0
+            };
+            for (i, &r) in op.perm.iter().enumerate() {
+                p.set(r, i, p.get(r, i) + weight * f64::from(op.signs[i]));
+            }
+        }
+        let p = p.scale(1.0 / n as f64);
+        let trace = (0..dim).map(|i| p.get(i, i)).sum::<f64>();
+        let (basis, subspace_dim) = orthonormal_basis_from_projector(&p, 1e-10);
+        if (paired && !subspace_dim.is_multiple_of(2))
+            || (trace - subspace_dim as f64).abs() > 1e-10 * dim as f64
+        {
+            return Err(AlgebraError::InvalidRepresentation(
+                "unstable cyclic projector rank".into(),
+            ));
+        }
+        if subspace_dim != 0 {
+            rank += subspace_dim;
+            let irrep_name = if paired {
+                format!("pair-{k}")
+            } else if k == 0 {
+                "trivial".into()
+            } else {
+                "alternating".into()
+            };
+            out.push(IsotypicProjector {
+                irrep_name,
+                projector: p,
+                basis,
+                subspace_dim,
+            });
+        }
+    }
+    if rank != dim {
+        return Err(AlgebraError::DimensionMismatch {
+            expected: dim,
+            observed: rank,
+        });
+    }
     Ok(out)
 }
 

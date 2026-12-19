@@ -2310,3 +2310,1239 @@ retired_when = ""
         );
     }
 }
+
+// ============================================================================
+// 9. Doctrine D-4 & D-9 checks (`N10a-05`)
+// ============================================================================
+
+mod doctrine_structure_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    use frob_conformance::compendium::rat::{r, ri};
+    use frob_conformance::constructions::parse_constructions_bytes;
+    use frob_conformance::counterexamples::{SeedFindings, SeedMap};
+    use frob_conformance::doctrine::d4_d9::{
+        D4D9Context, D4D9Finding, D4D9Hashes, D4D9Options, D4D9Reason, GeneratorAuditStatus,
+        NamedExampleStatus, PinnedRelationStatus, TestSymbolIndex, check_d4_d9,
+        check_d9_append_only, check_d9_new_rule_hook, check_structure_tree,
+        evaluate_d9_four_examples, generate_relation_stubs, parse_decision_records_bytes,
+        render_generated_relations_toml, write_doctrine_structure_receipt,
+    };
+    use frob_core::testkit::registry::{Counterexamples, Relations};
+
+    fn has_d4d9_reason(findings: &[D4D9Finding], reason: D4D9Reason) -> bool {
+        findings.iter().any(|f| f.reason == reason)
+    }
+
+    fn write_synthetic_contract(dir: &std::path::Path, rel: &str, rows_md: &str) {
+        let path = dir.join(rel);
+        if let Some(p) = path.parent() {
+            fs::create_dir_all(p).expect("mkdir contract parent");
+        }
+        let doc = format!(
+            "# synthetic\n\
+             ## 1. Object and definitions\nSynthetic object.\n\n\
+             ## 2. What it replaces and the payoff\nSynthetic payoff.\n\n\
+             ## 3. Conventions fixed\nSynthetic conventions.\n\n\
+             ## 4. Statements\n\n\
+             | id | kind | statement | proof class | route and checker | test | negative control |\n\
+             |---|---|---|---|---|---|---|\n\
+             {rows_md}\n\n\
+             ## 5. Formulas\nSynthetic.\n\n\
+             ## 6. Fixtures and known answers\nSynthetic.\n\n\
+             ## 7. Failure cases, refusals and the retirement condition\nSynthetic.\n\n\
+             ## 8. What it does not claim\nSynthetic.\n\n\
+             ## 9. Foundations\nSynthetic.\n\n\
+             ## 10. Implementation map\nSynthetic.\n"
+        );
+        fs::write(&path, doc).expect("write synthetic contract");
+    }
+
+    fn synthetic_constructions_toml(
+        rows_toml: &str,
+    ) -> frob_conformance::constructions::ConstructionRegister {
+        let raw = format!("# synthetic\nschema = \"frob.constructions/1\"\n\n{rows_toml}\n");
+        parse_constructions_bytes(raw.as_bytes(), "synthetic_constructions.toml")
+            .expect("parse synthetic constructions")
+    }
+
+    fn synthetic_construction_entry(id: &str, contract: &str, gate: &str) -> String {
+        let gates_field = if gate.is_empty() {
+            "[]".to_owned()
+        } else {
+            format!("[\"{gate}\"]")
+        };
+        format!(
+            "[[construction]]\n\
+             id = \"{id}\"\n\
+             title = \"Synthetic {id}\"\n\
+             tier = [\"S\"]\n\
+             chapters = [\"13\"]\n\
+             crates = [\"frob-lie\"]\n\
+             contract = \"{contract}\"\n\
+             status = \"active\"\n\
+             rust_type = \"frob_core::id::Blake3\"\n\
+             verb = \"doctor\"\n\
+             failing_test = {{ test = \"s1_ok\", control = \"\" }}\n\
+             payoff = {{ gate = \"{gate}\", measured = \"\", by = \"\" }}\n\
+             statements = []\n\
+             known_answers = []\n\
+             cards = []\n\
+             gates = {gates_field}\n\
+             pilot = []\n\
+             generic_comparator = \"\"\n\
+             retired_when = \"\"\n"
+        )
+    }
+
+    fn synthetic_gate_toml(gate_id: &str, milestone: &str) -> GateRegistry {
+        let raw = format!(
+            "# synthetic\n\
+             schema = \"frob.gates/1\"\n\n\
+             [[gate]]\n\
+             id = \"{gate_id}\"\n\
+             claim = \"known-answer\"\n\
+             claim_id = \"{gate_id}\"\n\
+             section = \"10\"\n\
+             threshold = \"synthetic\"\n\
+             milestone = \"{milestone}\"\n\
+             tier = [\"G0:host\"]\n\
+             controls = [\"NC-0901\"]\n\n\
+             [[gate.part]]\n\
+             milestone = \"{milestone}\"\n\
+             status = \"not-run\"\n\
+             measured = \"\"\n\
+             evidence = []\n\
+             recorded = {{ date = \"\", session = \"\", implemented_by = \"\" }}\n"
+        );
+        GateRegistry::parse_str(&raw, GATES_PATH).expect("parse synthetic gate")
+    }
+
+    fn synthetic_controls_toml(entries: &str) -> Controls {
+        let raw = format!("# synthetic\nschema = \"frob.gauntlet.controls/1\"\n\n{entries}\n");
+        Controls::parse_str(&raw, "synthetic_controls.toml").expect("parse synthetic controls")
+    }
+
+    fn synthetic_control_entry(
+        id: &str,
+        seed: &str,
+        gate: &str,
+        caught: bool,
+        due: &str,
+    ) -> String {
+        let gate_arr = if gate.is_empty() {
+            "[]".to_owned()
+        } else {
+            format!("[\"{gate}\"]")
+        };
+        let last_seen = if caught {
+            "last_seen = { caught = true, session = \"sess-syn\", date = \"2026-12-19\" }\n"
+        } else {
+            "last_seen = { caught = false, session = \"sess-syn\", date = \"2026-12-19\" }\n"
+        };
+        format!(
+            "[[control]]\n\
+             id = \"{id}\"\n\
+             seed = \"{seed}\"\n\
+             gate = {gate_arr}\n\
+             kind = \"planted-input\"\n\
+             target = \"frob-conformance::doctrine::d4_d9\"\n\
+             defect = \"synthetic defect\"\n\
+             expect = \"fails with expected reason\"\n\
+             {last_seen}\
+             fixture = \"fixtures/gauntlet/v0_empty_controls.toml\"\n\
+             due = \"{due}\"\n\
+             state = \"runnable\"\n"
+        )
+    }
+
+    fn synthetic_relations_toml(entries: &str) -> Relations {
+        let raw = format!("# synthetic\nschema = \"frob.gauntlet.relations/1\"\n\n{entries}\n");
+        Relations::parse_str(&raw, "synthetic_relations.toml").expect("parse synthetic relations")
+    }
+
+    fn synthetic_cx_toml(entries: &str) -> Counterexamples {
+        let raw =
+            format!("# synthetic\nschema = \"frob.gauntlet.counterexamples/1\"\n\n{entries}\n");
+        Counterexamples::parse_str(&raw, "synthetic_cx.toml").expect("parse synthetic cx")
+    }
+
+    #[test]
+    fn d4_statement_has_test_and_control() {
+        let dir = scratch_dir("d4-stmt-test-ctrl");
+        write_synthetic_contract(
+            &dir,
+            "docs/math/C-01.md",
+            "| C-01.S1 | verdict | Synthetic verdict | Tested | route | `s1_real_test` | NC-0901 |",
+        );
+        let cons = synthetic_constructions_toml(&synthetic_construction_entry(
+            "C-01",
+            "docs/math/C-01.md",
+            "GATE-SYN-01",
+        ));
+        let gates = synthetic_gate_toml("GATE-SYN-01", "M1");
+        let controls_ok = synthetic_controls_toml(&synthetic_control_entry(
+            "NC-0901",
+            "C-01",
+            "GATE-SYN-01",
+            true,
+            "M1",
+        ));
+        let rels = Relations::default();
+        let cxs = Counterexamples::default();
+        let smap = SeedMap::default();
+        let sfind = SeedFindings::default();
+        let idx_ok = TestSymbolIndex::from_names(["s1_real_test"]);
+        let opts = D4D9Options::synthetic(1);
+
+        // 1. Valid case passes.
+        let rep = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls_ok,
+                relations: &rels,
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx_ok,
+            },
+            &opts,
+            D4D9Hashes::default(),
+        );
+        assert!(rep.is_ok(), "valid case must pass: {:?}", rep.d4_findings);
+
+        // 2. Missing test fails naming C-01.S1.
+        let idx_missing = TestSymbolIndex::default();
+        let rep_no_test = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls_ok,
+                relations: &rels,
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx_missing,
+            },
+            &opts,
+            D4D9Hashes::default(),
+        );
+        assert!(has_d4d9_reason(
+            &rep_no_test.d4_findings,
+            D4D9Reason::D4StatementTestMissing
+        ));
+        assert!(
+            rep_no_test
+                .d4_findings
+                .iter()
+                .any(|f| f.subject == "C-01.S1")
+        );
+
+        // 3. Missing control fails naming C-01.S1.
+        let controls_empty = Controls::default();
+        let rep_no_ctrl = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls_empty,
+                relations: &rels,
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx_ok,
+            },
+            &opts,
+            D4D9Hashes::default(),
+        );
+        assert!(has_d4d9_reason(
+            &rep_no_ctrl.d4_findings,
+            D4D9Reason::D4StatementControlMissing
+        ));
+        assert!(
+            rep_no_ctrl
+                .d4_findings
+                .iter()
+                .any(|f| f.subject == "C-01.S1")
+        );
+
+        // 4. Uncaught control fails naming C-01.S1.
+        let controls_uncaught = synthetic_controls_toml(&synthetic_control_entry(
+            "NC-0901",
+            "C-01",
+            "GATE-SYN-01",
+            false,
+            "M1",
+        ));
+        let rep_uncaught = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls_uncaught,
+                relations: &rels,
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx_ok,
+            },
+            &opts,
+            D4D9Hashes::default(),
+        );
+        assert!(has_d4d9_reason(
+            &rep_uncaught.d4_findings,
+            D4D9Reason::D4StatementControlUncaught
+        ));
+        assert!(
+            rep_uncaught
+                .d4_findings
+                .iter()
+                .any(|f| f.subject == "C-01.S1")
+        );
+
+        // 5. Control with empty gate fails naming NC-0901.
+        let controls_nogate =
+            synthetic_controls_toml(&synthetic_control_entry("NC-0901", "C-01", "", true, "M1"));
+        let rep_nogate = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls_nogate,
+                relations: &rels,
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx_ok,
+            },
+            &opts,
+            D4D9Hashes::default(),
+        );
+        assert!(has_d4d9_reason(
+            &rep_nogate.d9_findings,
+            D4D9Reason::D9ControlWithoutGate
+        ));
+        assert!(
+            rep_nogate
+                .d9_findings
+                .iter()
+                .any(|f| f.subject == "NC-0901")
+        );
+    }
+
+    #[test]
+    fn d4_structure_has_relation() {
+        let dir = scratch_dir("d4-structure-rel");
+        write_synthetic_contract(
+            &dir,
+            "docs/math/C-05.md",
+            "| C-05.S1 | conservation | Energy conserved | Tested | route | `s1_energy` | NC-0901 |\n\
+             | C-05.S2 | enumeration | Finite table enumeration | Tested | route | `s2_enum` | NC-0901 |",
+        );
+        let cons = synthetic_constructions_toml(&synthetic_construction_entry(
+            "C-05",
+            "docs/math/C-05.md",
+            "GATE-SYN-05",
+        ));
+        let gates = synthetic_gate_toml("GATE-SYN-05", "M1");
+        let controls = synthetic_controls_toml(&synthetic_control_entry(
+            "NC-0901",
+            "C-05",
+            "GATE-SYN-05",
+            true,
+            "M1",
+        ));
+        let rels_empty = Relations::default();
+        let cxs = Counterexamples::default();
+        let smap = SeedMap::default();
+        let sfind = SeedFindings::default();
+        let idx = TestSymbolIndex::from_names(["s1_energy", "s2_enum"]);
+
+        // At M2 with no relation: conservation fails naming C-05.S1; enumeration does NOT fail.
+        let rep = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls,
+                relations: &rels_empty,
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx,
+            },
+            &D4D9Options::synthetic(2),
+            D4D9Hashes::default(),
+        );
+        assert!(has_d4d9_reason(
+            &rep.d4_findings,
+            D4D9Reason::D4StructureMissingRelation
+        ));
+        assert!(rep.d4_findings.iter().any(|f| f.subject == "C-05.S1"));
+        assert!(!rep.d4_findings.iter().any(|f| f.subject == "C-05.S2"));
+
+        // An enumeration-only contract passes at M2 without any relation.
+        write_synthetic_contract(
+            &dir,
+            "docs/math/C-05.md",
+            "| C-05.S2 | enumeration | Finite table enumeration | Tested | route | `s2_enum` | NC-0901 |",
+        );
+        let rep_enum = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls,
+                relations: &rels_empty,
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx,
+            },
+            &D4D9Options::synthetic(2),
+            D4D9Hashes::default(),
+        );
+        assert!(
+            rep_enum.is_ok(),
+            "enumeration-only contract should pass without relation: {:?}",
+            rep_enum.d4_findings
+        );
+    }
+
+    #[test]
+    fn d4_generator_deterministic() {
+        let root = real_workspace_root();
+        let cons = load_constructions(&root).expect("load committed constructions");
+        let stubs_a = generate_relation_stubs(&root, &cons);
+        let stubs_b = generate_relation_stubs(&root, &cons);
+        assert_eq!(stubs_a, stubs_b, "generator stubs must be D0 deterministic");
+        assert!(
+            !stubs_a.is_empty(),
+            "active contracts must yield at least one relation stub"
+        );
+        let toml_a = render_generated_relations_toml(&stubs_a);
+        let toml_b = render_generated_relations_toml(&stubs_b);
+        assert_eq!(
+            toml_a, toml_b,
+            "rendered generated relations must match byte-for-byte"
+        );
+        assert!(toml_a.contains("generated_from = \""));
+    }
+
+    #[test]
+    fn d4_relation_grace() {
+        let dir = scratch_dir("d4-rel-grace");
+        write_synthetic_contract(
+            &dir,
+            "docs/math/C-09.md",
+            "| C-09.S1 | symmetry | Equivariance under mechanical group | Tested | route | `s1_sym` | NC-0901 |",
+        );
+        let cons = synthetic_constructions_toml(&synthetic_construction_entry(
+            "C-09",
+            "docs/math/C-09.md",
+            "GATE-SYN-09",
+        ));
+        let gates = synthetic_gate_toml("GATE-SYN-09", "M1");
+        let controls = synthetic_controls_toml(&synthetic_control_entry(
+            "NC-0901",
+            "C-09",
+            "GATE-SYN-09",
+            true,
+            "M1",
+        ));
+        let idx = TestSymbolIndex::from_names(["s1_sym"]);
+        let cxs = Counterexamples::default();
+        let smap = SeedMap::default();
+        let sfind = SeedFindings::default();
+
+        // 1. Symmetry statement of an M1 construction with no relation: pending at M1, fails at M2.
+        let rep_m1 = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls,
+                relations: &Relations::default(),
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx,
+            },
+            &D4D9Options::synthetic(1),
+            D4D9Hashes::default(),
+        );
+        assert!(
+            rep_m1.is_ok(),
+            "missing relation must be pending at M1: {:?}",
+            rep_m1.d4_findings
+        );
+        assert_eq!(rep_m1.coverage[0].relations_pending, 1);
+
+        let rep_m2 = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls,
+                relations: &Relations::default(),
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx,
+            },
+            &D4D9Options::synthetic(2),
+            D4D9Hashes::default(),
+        );
+        assert!(has_d4d9_reason(
+            &rep_m2.d4_findings,
+            D4D9Reason::D4StructureMissingRelation
+        ));
+
+        // 2. Pinned MR-C01 present at M2 with valid mutation passes; empty mutation fails;
+        //    MR-38 with C-14 passes as C-14's relation; MR-38 without C-14 fails naming MR-38.
+        let mut opts_pinned = D4D9Options::synthetic(2);
+        opts_pinned.check_pinned_relations = true;
+        // Restrict due override so only MR-C01 and MR-38 are due at M2 (others at M3 for this focused test).
+        for id in [
+            "MR-C02", "MR-C03", "MR-C04", "MR-C05", "MR-C11", "MR-41", "MR-14", "MR-28", "MR-25",
+        ] {
+            opts_pinned.pinned_due_overrides.insert(id.to_owned(), 3);
+        }
+
+        let rels_ok = synthetic_relations_toml(
+            r#"
+[[relation]]
+id = "MR-C01"
+statement = "Symmetry equivariance."
+source = ["C-09"]
+sites = ["host"]
+compare = "bits"
+mutation = { name = "limb-labels", text = "Omit limb permutation.", control = "NC-0577", feature = "nc-0577" }
+entry = "mr:MR-C01"
+owner = "§13"
+due = "M2"
+
+[[relation]]
+id = "MR-38"
+statement = "Class-E rewrite changes no bit."
+source = ["C-14", "INV-SPARK-09"]
+sites = ["host"]
+compare = "bits"
+mutation = { name = "reassoc-class-e", text = "File a reassociation as class E.", control = "NC-0620", feature = "nc-0620" }
+entry = "mr:MR-38"
+owner = "§21"
+due = "M2"
+"#,
+        );
+        let rep_ok = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls,
+                relations: &rels_ok,
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx,
+            },
+            &opts_pinned,
+            D4D9Hashes::default(),
+        );
+        assert!(
+            rep_ok.is_ok(),
+            "pinned MR-C01 + MR-38 with C-14 must pass: {:?}",
+            rep_ok.d4_findings
+        );
+        assert!(matches!(
+            rep_ok.pinned_relations.get("MR-C01"),
+            Some(PinnedRelationStatus::Present { .. })
+        ));
+        assert!(matches!(
+            rep_ok.pinned_relations.get("MR-38"),
+            Some(PinnedRelationStatus::Present { .. })
+        ));
+
+        // MR-C01 with empty mutation fails naming MR-C01.
+        let rels_empty_mut = synthetic_relations_toml(
+            r#"
+[[relation]]
+id = "MR-C01"
+statement = "Symmetry equivariance."
+source = ["C-09"]
+sites = ["host"]
+compare = "bits"
+mutation = []
+entry = "mr:MR-C01"
+owner = "§13"
+due = "M2"
+
+[[relation]]
+id = "MR-38"
+statement = "Class-E rewrite changes no bit."
+source = ["C-14", "INV-SPARK-09"]
+sites = ["host"]
+compare = "bits"
+mutation = { name = "reassoc-class-e", text = "File a reassociation as class E.", control = "NC-0620", feature = "nc-0620" }
+entry = "mr:MR-38"
+owner = "§21"
+due = "M2"
+"#,
+        );
+        let rep_empty_mut = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls,
+                relations: &rels_empty_mut,
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx,
+            },
+            &opts_pinned,
+            D4D9Hashes::default(),
+        );
+        assert!(has_d4d9_reason(
+            &rep_empty_mut.d4_findings,
+            D4D9Reason::D4RelationMissingMutation
+        ));
+        assert!(
+            rep_empty_mut
+                .d4_findings
+                .iter()
+                .any(|f| f.subject == "MR-C01")
+        );
+
+        // MR-38 with C-14 removed from source fails naming MR-38.
+        let rels_bad_src = synthetic_relations_toml(
+            r#"
+[[relation]]
+id = "MR-C01"
+statement = "Symmetry equivariance."
+source = ["C-09"]
+sites = ["host"]
+compare = "bits"
+mutation = { name = "limb-labels", text = "Omit limb permutation.", control = "NC-0577", feature = "nc-0577" }
+entry = "mr:MR-C01"
+owner = "§13"
+due = "M2"
+
+[[relation]]
+id = "MR-38"
+statement = "Class-E rewrite changes no bit."
+source = ["INV-SPARK-09"]
+sites = ["host"]
+compare = "bits"
+mutation = { name = "reassoc-class-e", text = "File a reassociation as class E.", control = "NC-0620", feature = "nc-0620" }
+entry = "mr:MR-38"
+owner = "§21"
+due = "M2"
+"#,
+        );
+        let rep_bad_src = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls,
+                relations: &rels_bad_src,
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx,
+            },
+            &opts_pinned,
+            D4D9Hashes::default(),
+        );
+        assert!(has_d4d9_reason(
+            &rep_bad_src.d4_findings,
+            D4D9Reason::D4PinnedRelationWrongSource
+        ));
+        assert!(rep_bad_src.d4_findings.iter().any(|f| f.subject == "MR-38"));
+
+        // Pinned C-09 record MR-C01 made due at M1 and then removed fails naming MR-C01 (AC2).
+        let mut opts_m1_removed = D4D9Options::synthetic(1);
+        opts_m1_removed.check_pinned_relations = true;
+        opts_m1_removed
+            .pinned_due_overrides
+            .insert("MR-C01".to_owned(), 1);
+        let rep_removed = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls,
+                relations: &Relations::default(),
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx,
+            },
+            &opts_m1_removed,
+            D4D9Hashes::default(),
+        );
+        assert!(has_d4d9_reason(
+            &rep_removed.d4_findings,
+            D4D9Reason::D4PinnedRelationMissing
+        ));
+        assert!(
+            rep_removed
+                .d4_findings
+                .iter()
+                .any(|f| f.subject == "MR-C01")
+        );
+    }
+
+    #[test]
+    fn d4_generated_from_resolves() {
+        let dir = scratch_dir("d4-gen-from");
+        write_synthetic_contract(
+            &dir,
+            "docs/math/C-09.md",
+            "| C-09.S2 | symmetry | Mass matrix equivariance | Tested | route | `s2_mass` | NC-0901 |",
+        );
+        let cons = synthetic_constructions_toml(&synthetic_construction_entry(
+            "C-09",
+            "docs/math/C-09.md",
+            "GATE-SYN-09",
+        ));
+        let gates = synthetic_gate_toml("GATE-SYN-09", "M1");
+        let controls = synthetic_controls_toml(&synthetic_control_entry(
+            "NC-0901",
+            "C-09",
+            "GATE-SYN-09",
+            true,
+            "M1",
+        ));
+        let idx = TestSymbolIndex::from_names(["s2_mass"]);
+        let cxs = Counterexamples::default();
+        let smap = SeedMap::default();
+        let sfind = SeedFindings::default();
+
+        // 1. Empty relations.toml reports Pending, never Checked/pass (AC5).
+        let rep_empty = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls,
+                relations: &Relations::default(),
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx,
+            },
+            &D4D9Options::synthetic(1),
+            D4D9Hashes::default(),
+        );
+        assert_eq!(rep_empty.generator_status, GeneratorAuditStatus::Pending);
+
+        // 2. Valid `generated_from = "C-09.S2"` counted as generated; record without field counted as hand-written.
+        let rels_valid = synthetic_relations_toml(
+            r#"
+[[relation]]
+id = "MR-C01"
+statement = "Mass matrix equivariance."
+source = ["C-09"]
+sites = ["host"]
+compare = "bits"
+mutation = { name = "m1", text = "d1", control = "NC-0901", feature = "nc-0901" }
+entry = "mr:MR-C01"
+owner = "§13"
+due = "M2"
+generated_from = "C-09.S2"
+
+[[relation]]
+id = "MR-C02"
+statement = "Hand-written horizontal invariance."
+source = ["C-09"]
+sites = ["host"]
+compare = "bits"
+mutation = { name = "m2", text = "d2", control = "NC-0901", feature = "nc-0901" }
+entry = "mr:MR-C02"
+owner = "§20"
+due = "M2"
+"#,
+        );
+        let rep_valid = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls,
+                relations: &rels_valid,
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx,
+            },
+            &D4D9Options::synthetic(2),
+            D4D9Hashes::default(),
+        );
+        assert!(rep_valid.is_ok(), "{:?}", rep_valid.d4_findings);
+        assert_eq!(
+            rep_valid.generator_status,
+            GeneratorAuditStatus::Checked {
+                total_records: 2,
+                generated_total: 1,
+                hand_written_total: 1,
+                generated_per_construction: BTreeMap::from([("C-09".to_owned(), 1)]),
+                hand_written_per_construction: BTreeMap::from([("C-09".to_owned(), 1)]),
+            }
+        );
+
+        // 3. Planted `generated_from = "C-09.S99"` fails naming MR-C01.
+        let rels_bad = synthetic_relations_toml(
+            r#"
+[[relation]]
+id = "MR-C01"
+statement = "Invalid origin."
+source = ["C-09"]
+sites = ["host"]
+compare = "bits"
+mutation = { name = "m1", text = "d1", control = "NC-0901", feature = "nc-0901" }
+entry = "mr:MR-C01"
+owner = "§13"
+due = "M2"
+generated_from = "C-09.S99"
+"#,
+        );
+        let rep_bad = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls,
+                relations: &rels_bad,
+                counterexamples: &cxs,
+                seed_map: &smap,
+                seed_findings: &sfind,
+                decisions: &[],
+                test_index: &idx,
+            },
+            &D4D9Options::synthetic(2),
+            D4D9Hashes::default(),
+        );
+        assert!(has_d4d9_reason(
+            &rep_bad.d4_findings,
+            D4D9Reason::D4InvalidGeneratedFrom
+        ));
+        assert!(
+            rep_bad
+                .d4_findings
+                .iter()
+                .any(|f| f.subject == "MR-C01" && f.detail.contains("C-09.S99"))
+        );
+    }
+
+    #[test]
+    fn d9_four_examples() {
+        let res = evaluate_d9_four_examples();
+
+        // Example 1 (CX-023, KA-049/KA-050): torques (-3, -3) vs shortcut (0, 0),
+        // velocity (-0.03, 0.08), power -0.3 W by both computations.
+        assert_eq!(res.jacobian_true_torques, [ri(-3), ri(-3)]);
+        assert_eq!(res.jacobian_shortcut_torques, [ri(0), ri(0)]);
+        assert_ne!(res.jacobian_true_torques, res.jacobian_shortcut_torques);
+        assert_eq!(res.jacobian_tool_velocity, [r(-3, 100), r(8, 100)]);
+        assert_eq!(res.jacobian_power_task, r(-3, 10));
+        assert_eq!(res.jacobian_power_joint, r(-3, 10));
+        assert_eq!(res.jacobian_power_task, res.jacobian_power_joint);
+
+        // Example 2 (CX-074, KA-155): unconstrained (1.25, 0.25), clipped (1, 0.25) violates 1.5,
+        // exact breakpoint answer (1, 0.5) satisfies 1.5.
+        assert_eq!(res.proj_unconstrained, [r(5, 4), r(1, 4)]);
+        assert_eq!(res.proj_clipped, [ri(1), r(1, 4)]);
+        assert_eq!(res.proj_clipped_lhs, r(5, 4));
+        assert!(res.proj_clipped_lhs < res.proj_rhs);
+        assert_eq!(res.proj_breakpoint, [ri(1), r(1, 2)]);
+        assert_eq!(res.proj_breakpoint_lhs, res.proj_rhs);
+        assert_ne!(res.proj_breakpoint, res.proj_clipped);
+
+        // Example 3 (CX-051, KA-105): docking with late packet, strict inclusion F(V) ⊊ ⋂ F({w}).
+        assert_eq!(res.docking_grid_size, 729);
+        assert!(res.docking_feasible_gain1 > 0);
+        assert!(res.docking_feasible_gain2 > 0);
+        assert_eq!(res.docking_feasible_joint, 0);
+        assert!(res.docking_shortcut_claims_feasible);
+
+        // Example 4 (CX-048, KA-114): pairwise non-empty, triple empty (Farkas gap 1/3), 2 labels.
+        assert_eq!(res.pairwise_s1_s2_witness, [r(2, 3), r(2, 3)]);
+        assert_eq!(res.pairwise_s1_s3_witness, [r(2, 3), r(1, 3)]);
+        assert_eq!(res.pairwise_s2_s3_witness, [r(1, 3), r(2, 3)]);
+        assert_eq!(res.pairwise_triple_farkas_gap, r(1, 3));
+        assert_eq!(res.pairwise_min_labels, 2);
+        assert!(res.pairwise_shortcut_claims_one_label);
+
+        // AC3: scratch check where C-04 is due at M1 and CX-023's control is removed fails naming CX-023.
+        let dir = scratch_dir("d9-cx023-removed");
+        let cons =
+            synthetic_constructions_toml(&synthetic_construction_entry("C-04", "", "GATE-SYN-04"));
+        let gates = synthetic_gate_toml("GATE-SYN-04", "M1");
+        let cxs = synthetic_cx_toml(
+            r#"
+[[cx]]
+id = "CX-023"
+shortcut = "Lower three rows of space Jacobian"
+case = "2R planar chain"
+numeric = true
+plan_case = "numbers"
+rule = "Use point Jacobian"
+rule_ids = ["C-04"]
+defined_in = "C-04"
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-04:cx-023"
+
+[[cx]]
+id = "CX-048"
+shortcut = "Pairwise as joint"
+case = "Three sets"
+numeric = true
+plan_case = "numbers"
+rule = "Joint check"
+rule_ids = ["C-18"]
+defined_in = "C-18"
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-18:cx-048"
+
+[[cx]]
+id = "CX-051"
+shortcut = "Per-world intersection"
+case = "Docking"
+numeric = true
+plan_case = "numbers"
+rule = "Causal policy"
+rule_ids = ["C-19"]
+defined_in = "C-19"
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N10b-09:cx-051"
+
+[[cx]]
+id = "CX-074"
+shortcut = "Project then clip"
+case = "Box constraint"
+numeric = true
+plan_case = "numbers"
+rule = "Breakpoint method"
+rule_ids = ["C-31"]
+defined_in = "C-31"
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N10c-02:project_then_clip"
+"#,
+        );
+        let mut opts = D4D9Options::synthetic(1);
+        opts.check_named_examples = true;
+        let rep = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &Controls::default(),
+                relations: &Relations::default(),
+                counterexamples: &cxs,
+                seed_map: &SeedMap::default(),
+                seed_findings: &SeedFindings::default(),
+                decisions: &[],
+                test_index: &TestSymbolIndex::default(),
+            },
+            &opts,
+            D4D9Hashes::default(),
+        );
+        assert!(has_d4d9_reason(
+            &rep.d9_findings,
+            D4D9Reason::D9CounterexampleWithoutControl
+        ));
+        assert!(rep.d9_findings.iter().any(|f| f.subject == "CX-023"));
+        assert!(matches!(
+            rep.named_examples.get("CX-023"),
+            Some(NamedExampleStatus::Failed { .. })
+        ));
+        assert!(matches!(
+            rep.named_examples.get("CX-048"),
+            Some(NamedExampleStatus::Pending { .. })
+        ));
+    }
+
+    #[test]
+    fn d9_cx_join_for_constructions() {
+        let dir = scratch_dir("d9-cx-join");
+        let cons =
+            synthetic_constructions_toml(&synthetic_construction_entry("C-04", "", "GATE-SYN-04"));
+        let gates = synthetic_gate_toml("GATE-SYN-04", "M1");
+        let cxs = synthetic_cx_toml(
+            r#"
+[[cx]]
+id = "CX-023"
+shortcut = "Lower three rows"
+case = "2R chain"
+numeric = true
+plan_case = "numbers"
+rule = "Point Jacobian"
+rule_ids = ["C-04"]
+defined_in = "C-04"
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-04:cx-023"
+
+[[cx]]
+id = "CX-024"
+shortcut = "Unmatched shortcut"
+case = "Synthetic case"
+numeric = true
+plan_case = "numbers"
+rule = "Synthetic rule"
+rule_ids = ["C-04"]
+defined_in = "C-04"
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-04:cx-024"
+"#,
+        );
+        let controls_partial = synthetic_controls_toml(&synthetic_control_entry(
+            "NC-0910",
+            "CX-023",
+            "GATE-SYN-04",
+            true,
+            "M1",
+        ));
+        let rep = check_d4_d9(
+            &dir,
+            &D4D9Context {
+                constructions: &cons,
+                gates: &gates,
+                controls: &controls_partial,
+                relations: &Relations::default(),
+                counterexamples: &cxs,
+                seed_map: &SeedMap::default(),
+                seed_findings: &SeedFindings::default(),
+                decisions: &[],
+                test_index: &TestSymbolIndex::default(),
+            },
+            &D4D9Options::synthetic(1),
+            D4D9Hashes::default(),
+        );
+        assert!(has_d4d9_reason(
+            &rep.d9_findings,
+            D4D9Reason::D9CounterexampleWithoutControl
+        ));
+        assert!(rep.d9_findings.iter().any(|f| f.subject == "CX-024"));
+        assert!(!rep.d9_findings.iter().any(|f| f.subject == "CX-023"));
+    }
+
+    #[test]
+    fn d9_new_rule_hook() {
+        let cxs = synthetic_cx_toml(
+            r#"
+[[cx]]
+id = "CX-023"
+shortcut = "Lower three rows"
+case = "2R chain"
+numeric = true
+plan_case = "numbers"
+rule = "Point Jacobian"
+rule_ids = ["C-04"]
+defined_in = "C-04"
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-04:cx-023"
+"#,
+        );
+        let raw_ok = r#"
+schema = "frob.decisions/1"
+
+[[decision]]
+id = "ADR-SYN-OK"
+doc = "docs/adr/ADR-SYN-OK.md"
+status = "accepted"
+tags = ["forbids-shortcut"]
+counterexamples = ["CX-023"]
+
+[[decision]]
+id = "ADR-SYN-UNTAGGED"
+doc = "docs/adr/ADR-SYN-UNTAGGED.md"
+status = "accepted"
+"#;
+        let dec_ok = parse_decision_records_bytes(raw_ok.as_bytes(), "decisions.toml")
+            .expect("parse ok decisions");
+        assert!(check_d9_new_rule_hook(&dec_ok, &cxs).is_empty());
+
+        let raw_bad = r#"
+schema = "frob.decisions/1"
+
+[[decision]]
+id = "ADR-SYN-MISSING-CX"
+doc = "docs/adr/ADR-SYN-MISSING-CX.md"
+status = "accepted"
+tags = ["forbids-shortcut"]
+enforcement = ["GATE-SYN-01"]
+"#;
+        let dec_bad = parse_decision_records_bytes(raw_bad.as_bytes(), "decisions.toml")
+            .expect("parse bad decisions");
+        let findings = check_d9_new_rule_hook(&dec_bad, &cxs);
+        assert!(has_d4d9_reason(
+            &findings,
+            D4D9Reason::D9ForbidsShortcutMissingCx
+        ));
+        assert!(findings.iter().any(|f| f.subject == "ADR-SYN-MISSING-CX"));
+    }
+
+    #[test]
+    fn d9_append_only() {
+        let base = synthetic_cx_toml(
+            r#"
+[[cx]]
+id = "CX-023"
+shortcut = "Lower three rows"
+case = "2R chain"
+numeric = true
+plan_case = "numbers"
+rule = "Point Jacobian"
+rule_ids = ["C-04"]
+defined_in = "C-04"
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-04:cx-023"
+"#,
+        );
+        // Appending CX-024 passes.
+        let appended = synthetic_cx_toml(
+            r#"
+[[cx]]
+id = "CX-023"
+shortcut = "Lower three rows"
+case = "2R chain"
+numeric = true
+plan_case = "numbers"
+rule = "Point Jacobian"
+rule_ids = ["C-04"]
+defined_in = "C-04"
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-04:cx-023"
+
+[[cx]]
+id = "CX-024"
+shortcut = "Another shortcut"
+case = "Case 2"
+numeric = true
+plan_case = "numbers"
+rule = "Rule 2"
+rule_ids = ["C-04"]
+defined_in = "C-04"
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-04:cx-024"
+"#,
+        );
+        assert!(check_d9_append_only(&base, &appended).is_empty());
+
+        // Reusing/repurposing CX-023 fails with D9RenumberedCx.
+        let reused = synthetic_cx_toml(
+            r#"
+[[cx]]
+id = "CX-023"
+shortcut = "Different repurposed shortcut"
+case = "Other case"
+numeric = true
+plan_case = "numbers"
+rule = "Other rule"
+rule_ids = ["C-05"]
+defined_in = "C-05"
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-05:other"
+"#,
+        );
+        let findings_reused = check_d9_append_only(&base, &reused);
+        assert!(has_d4d9_reason(
+            &findings_reused,
+            D4D9Reason::D9RenumberedCx
+        ));
+        assert!(findings_reused.iter().any(|f| f.subject == "CX-023"));
+
+        // Renumbering CX-023 -> CX-024 (deleting CX-023) fails with D9RenumberedCx.
+        let renumbered = synthetic_cx_toml(
+            r#"
+[[cx]]
+id = "CX-024"
+shortcut = "Lower three rows"
+case = "2R chain"
+numeric = true
+plan_case = "numbers"
+rule = "Point Jacobian"
+rule_ids = ["C-04"]
+defined_in = "C-04"
+label = "DESIGN"
+control_kind = "mutation"
+plant = "SPEC-C-04:cx-023"
+"#,
+        );
+        let findings_renum = check_d9_append_only(&base, &renumbered);
+        assert!(has_d4d9_reason(&findings_renum, D4D9Reason::D9RenumberedCx));
+        assert!(findings_renum.iter().any(|f| f.subject == "CX-023"));
+    }
+
+    #[test]
+    fn d4_d9_committed_structure_and_coverage() {
+        let t0 = Instant::now();
+        let root = lint_root();
+        let opts = D4D9Options::for_tree(&root);
+        let report = check_structure_tree(&root, &opts).expect("D-4/D-9 tree load must succeed");
+
+        print!("{}", report.format_summary());
+
+        let receipts_dir = env::var_os("FROB_GAUNTLET_RECEIPTS_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| scratch_dir("doctrine-structure-receipts"));
+        let session = env::var("FROB_SESSION_ID")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "g0-doctrine-structure".to_owned());
+        let wall_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
+
+        let (receipt, receipt_path, receipt_hash) =
+            write_doctrine_structure_receipt(&root, &receipts_dir, &report, wall_ms, &session)
+                .expect("write G0 doctrine structure receipt");
+        let (verified, verified_hash) =
+            read_and_verify_receipt(&receipt_path).expect("verify G0 doctrine structure receipt");
+        assert_eq!(verified, receipt);
+        assert_eq!(verified_hash, receipt_hash);
+        assert_eq!(verified.tier, Tier::G0Laws);
+        assert!(!verified.commit.is_empty(), "receipt must name commit");
+
+        println!("receipt: {}", receipt_path.display());
+
+        assert!(
+            report.is_ok(),
+            "D-4/D-9 doctrine check failed on `{}`:\n{}",
+            root.display(),
+            report.format_summary()
+        );
+    }
+}

@@ -30,6 +30,7 @@ use crate::tiers::{Site, Tier};
 
 pub mod d10;
 pub mod d17;
+pub mod d4_d9;
 pub mod d6;
 
 pub use d6::{CapExceeded, MAX_MOONSHOT_CAP, moonshot_cap};

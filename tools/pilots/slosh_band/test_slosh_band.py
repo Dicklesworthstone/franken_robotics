@@ -1,16 +1,41 @@
+import os
 import random
+import shutil
+import tempfile
 import unittest
 from decimal import Decimal as D
+from pathlib import Path
 
 from slosh_band import (
+    ASSET,
     BAND,
+    PROTOCOL,
+    REGISTER,
+    ROOT,
     canonical,
     compare_receipt,
     deep_limit,
+    is_git_checkout_root,
     measure,
     mode,
+    record,
     verify,
 )
+
+
+def _stage_non_git_archive(tag: str) -> tuple[Path, Path]:
+    base = Path(os.environ.get("BIG_SCRATCH") or tempfile.gettempdir())
+    dst = Path(tempfile.mkdtemp(prefix=f"frob_n19b12_{tag}_", dir=base))
+    p = record((ROOT / REGISTER).read_bytes())
+    (result,) = p["result"]
+    receipt_rel = (
+        "receipts/pilots/" + result["receipt"].removeprefix("blake3:") + ".json"
+    )
+    for rel in (REGISTER, PROTOCOL, ASSET, receipt_rel):
+        target = dst / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / rel, target)
+    return dst, dst / receipt_rel
 
 
 class SloshBand(unittest.TestCase):
@@ -77,11 +102,49 @@ class SloshBand(unittest.TestCase):
     def test_registered_replay(self):
         result = measure()
         replay = verify(canonical(result))
-        self.assertNotEqual(replay["frozen"], replay["scored"])
+        if is_git_checkout_root(ROOT):
+            self.assertEqual(replay["commit_order_source"], "git_ancestry")
+            self.assertNotEqual(replay["frozen"], replay["scored"])
+        else:
+            self.assertEqual(replay["commit_order_source"], "ledger_seq_only_no_git")
+            self.assertLess(
+                int(replay["protocol_ledger_seq"]), int(replay["result_ledger_seq"])
+            )
         self.assertEqual(replay["verdict"], result["verdict"])
         result["grid"][0]["in_band"] = not result["grid"][0]["in_band"]
         with self.assertRaisesRegex(ValueError, "First differing grid point 0"):
             verify(canonical(result))
+
+    def test_verify_non_git_archive_tree(self):
+        archive, _ = _stage_non_git_archive("clean")
+        self.assertFalse(is_git_checkout_root(archive))
+        replay = verify(canonical(measure()), root=archive)
+        self.assertEqual(replay["commit_order_source"], "ledger_seq_only_no_git")
+        self.assertEqual(replay["protocol_ledger_seq"], "0001")
+        self.assertEqual(replay["result_ledger_seq"], "0002")
+        self.assertEqual(replay["verdict"], "falsifier-rejected")
+
+    def test_verify_rejects_non_increasing_ledger_seq_without_git(self):
+        archive, _ = _stage_non_git_archive("bad_seq")
+        reg_path = archive / REGISTER
+        raw = reg_path.read_text(encoding="utf-8")
+        start = raw.index('id = "PILOT-HAB-01"')
+        res_pos = raw.index("[[pilot.result]]", start)
+        seq_pos = raw.index('ledger_seq = "0002"', res_pos)
+        mutated = (
+            raw[:seq_pos]
+            + 'ledger_seq = "0001"'
+            + raw[seq_pos + len('ledger_seq = "0002"') :]
+        )
+        reg_path.write_text(mutated, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "ledger order"):
+            verify(canonical(measure()), root=archive)
+
+    def test_verify_rejects_tampered_receipt_in_non_git_archive(self):
+        archive, receipt_path = _stage_non_git_archive("tampered_receipt")
+        receipt_path.write_bytes(receipt_path.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "Receipt does not match"):
+            verify(canonical(measure()), root=archive)
 
     def test_grid_and_intervals(self):
         result = measure()

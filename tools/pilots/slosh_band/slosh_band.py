@@ -108,8 +108,25 @@ def canonical(result):
     return (text + "\n").encode()
 
 
-def git(*args):
-    return subprocess.check_output(["git", *args], cwd=ROOT, timeout=30)
+def git(*args, root=ROOT):
+    return subprocess.check_output(["git", *args], cwd=root, timeout=30)
+
+
+def is_git_checkout_root(root=ROOT):
+    base = Path(root).resolve()
+    try:
+        top = subprocess.check_output(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=base,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    text = top.decode().strip()
+    if not text:
+        return False
+    return Path(text).resolve() == base
 
 
 def digest(data):
@@ -125,8 +142,8 @@ def record(raw):
     return pilot
 
 
-def introduction(path):
-    output = git("log", "-1", "--diff-filter=A", "--format=%H", "--", path)
+def introduction(path, root=ROOT):
+    output = git("log", "-1", "--diff-filter=A", "--format=%H", "--", path, root=root)
     rev = output.decode().strip()
     if not rev:
         raise ValueError(f"No committed introduction of {path}")
@@ -151,28 +168,15 @@ def compare_receipt(expected, output):
     return observed
 
 
-def verify(output):
+def verify(output, root=ROOT):
     """Verify the historical freeze, committed receipt and current replay."""
-    p = record((ROOT / REGISTER).read_bytes())
+    base = Path(root)
+    p = record((base / REGISTER).read_bytes())
     (result,) = p["result"]
     path = "receipts/pilots/" + result["receipt"].removeprefix("blake3:") + ".json"
-    frozen, scored = introduction(PROTOCOL), introduction(path)
-    previous = record(git("show", f"{frozen}:{REGISTER}"))
-    if frozen == scored or previous.get("result") or previous["status"] != "registered":
-        raise ValueError("Registration must precede scoring")
-    git("merge-base", "--is-ancestor", frozen, scored)
-    registration = {k: v for k, v in p.items() if k != "result"}
-    if previous != {**registration, "status": "registered"}:
-        raise ValueError("Registration changed after freeze")
-    if (
-        p != record(git("show", f"{scored}:{REGISTER}"))
-        or record(git("show", f"{scored}^:{REGISTER}")) != previous
-    ):
-        raise ValueError("Result and receipt must arrive together")
-    protocol = (ROOT / PROTOCOL).read_bytes()
+    protocol = (base / PROTOCOL).read_bytes()
     if not (
-        protocol == git("show", f"{frozen}:{PROTOCOL}")
-        and compare_digest(p["protocol"]["blake3"], digest(protocol))
+        compare_digest(p["protocol"]["blake3"], digest(protocol))
         and compare_digest(result["protocol_blake3"], p["protocol"]["blake3"])
         and p["protocol"]["frozen"] <= result["date"]
         and int(p["protocol"]["ledger_seq"]) < int(result["ledger_seq"])
@@ -181,13 +185,11 @@ def verify(output):
         raise ValueError("Protocol, scope or ledger order differs")
     # The Markdown contains a backtick-delimited hex string. Only the TOML
     # register uses the algorithm-prefixed form.
-    asset_hex = digest((ROOT / ASSET).read_bytes()).removeprefix("blake3:")
+    asset_hex = digest((base / ASSET).read_bytes()).removeprefix("blake3:")
     if f"`{asset_hex}`".encode() not in protocol:
         raise ValueError("Pan geometry differs from the registered mesh")
-    expected = (ROOT / path).read_bytes()
-    if expected != git("show", f"{scored}:{path}") or not compare_digest(
-        digest(expected), result["receipt"]
-    ):
+    expected = (base / path).read_bytes()
+    if not compare_digest(digest(expected), result["receipt"]):
         raise ValueError("Receipt does not match committed bytes and BLAKE3")
     observed = compare_receipt(expected, output)
     for value in result["values"]:
@@ -195,9 +197,42 @@ def verify(output):
             raise ValueError(f"Register value differs for {value['name']}")
     if not p["status"] == result["verdict"] == observed["verdict"]:
         raise ValueError("Decision differs from register")
+
+    if is_git_checkout_root(base):
+        frozen = introduction(PROTOCOL, root=base)
+        scored = introduction(path, root=base)
+        previous = record(git("show", f"{frozen}:{REGISTER}", root=base))
+        if (
+            frozen == scored
+            or previous.get("result")
+            or previous["status"] != "registered"
+        ):
+            raise ValueError("Registration must precede scoring")
+        git("merge-base", "--is-ancestor", frozen, scored, root=base)
+        registration = {k: v for k, v in p.items() if k != "result"}
+        if previous != {**registration, "status": "registered"}:
+            raise ValueError("Registration changed after freeze")
+        if (
+            p != record(git("show", f"{scored}:{REGISTER}", root=base))
+            or record(git("show", f"{scored}^:{REGISTER}", root=base)) != previous
+        ):
+            raise ValueError("Result and receipt must arrive together")
+        if protocol != git("show", f"{frozen}:{PROTOCOL}", root=base):
+            raise ValueError("Protocol, scope or ledger order differs")
+        if expected != git("show", f"{scored}:{path}", root=base):
+            raise ValueError("Receipt does not match committed bytes and BLAKE3")
+        return {
+            "commit_order_source": "git_ancestry",
+            "frozen": frozen,
+            "scored": scored,
+            "receipt": result["receipt"],
+            "verdict": result["verdict"],
+        }
+
     return {
-        "frozen": frozen,
-        "scored": scored,
+        "commit_order_source": "ledger_seq_only_no_git",
+        "protocol_ledger_seq": p["protocol"]["ledger_seq"],
+        "result_ledger_seq": result["ledger_seq"],
         "receipt": result["receipt"],
         "verdict": result["verdict"],
     }
@@ -208,7 +243,10 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--plant", choices=PLANTS)
     group.add_argument("--verify", action="store_true")
+    parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args()
     with localcontext(CONTEXT):
         data = canonical(measure(args.plant or "registered"))
-        sys.stdout.buffer.write(canonical(verify(data)) if args.verify else data)
+        sys.stdout.buffer.write(
+            canonical(verify(data, root=args.root)) if args.verify else data
+        )

@@ -1003,7 +1003,7 @@ truth = { kind = "text", value = "The box admits (μγₙ, μγₙ) with norm �
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["lockstep"]
-control = { text = "Plant the box as the contact law", nc = [] }
+control = { text = "Mutation SPEC-C-06:ka-055 (feature frob-algebra/ka-055) clamps the two tangent components independently.", nc = [] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M1"
@@ -1021,7 +1021,7 @@ truth = { kind = "text", value = "T-07 projection identities hold exactly at rat
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Raise only the normal component or give the contact potential negative curvature", nc = [] }
+control = { text = "Mutation SPEC-C-06:ka-056 (feature frob-algebra/ka-056) raises only the normal component. Mutation SPEC-C-06:negative-curvature (feature frob-algebra/negative-curvature) reverses the stiffness sign.", nc = [] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M1"
@@ -1039,7 +1039,7 @@ truth = { kind = "text", value = "For λ a positive lower eigenvalue bound and �
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["lockstep"]
-control = { text = "Reuse a column across a boundary", nc = [] }
+control = { text = "Mutation SPEC-C-06:ka-057 (feature frob-algebra/ka-057) reuses an interior factor across a mode boundary.", nc = [] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M1"

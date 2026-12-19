@@ -140,6 +140,58 @@ fn ka1_controls_resolve() {
         pilots: Some(&pilots),
     })
     .unwrap();
+    // The negative-control allocator owns the IDs. Check the generated
+    // route before passing any identity to the C-06 end-to-end harness.
+    use frob_conformance::control_runner::mutation::{MutationRoute, resolve_mutation_route};
+    for (seed, feature, gate, test) in [
+        ("KA-055", "ka-055", "GATE-TRAC-01", "s7_pyramid_excess"),
+        ("CX-026", "cx-026", "GATE-TRAC-01", "s7_pyramid_excess"),
+        (
+            "KA-056",
+            "ka-056",
+            "GATE-MARROW-01",
+            "s1_projection_three_cases_exact",
+        ),
+        (
+            "KA-056",
+            "negative-curvature",
+            "GATE-MARROW-01",
+            "s4_hessian_psd",
+        ),
+        ("KA-057", "ka-057", "GATE-TRAC-09", "s6_factor_reuse_bound"),
+    ] {
+        let plant = format!("SPEC-C-06:{feature}");
+        let id = seeded
+            .seed_map
+            .get(seed, &plant)
+            .unwrap_or_else(|| panic!("missing {plant}"));
+        let ctrl = seeded.controls.iter().find(|c| c.id == id).unwrap();
+        assert!(ctrl.gate.iter().any(|g| g == gate), "{plant} {gate}");
+        assert_eq!(ctrl.target, plant);
+        if seed.starts_with("KA-") {
+            let ka = seeded.known_answers.iter().find(|r| r.id == seed).unwrap();
+            assert!(ka.control.nc.iter().any(|nc| nc == id));
+        }
+        let route = resolve_mutation_route(&ws, ctrl, gate, "g1_known_answers", false).unwrap();
+        let MutationRoute::LawSuite {
+            crate_name,
+            feature: actual,
+            test_target,
+            test_name,
+        } = route
+        else {
+            panic!("wrong C-06 target for {plant}")
+        };
+        assert_eq!(crate_name, "frob-algebra");
+        assert_eq!(actual, feature);
+        assert_eq!(test_target, "laws_c06");
+        assert_eq!(test_name.as_deref(), Some(test));
+        writeln!(
+            io::stdout().lock(),
+            "C06_CONTROL {feature} {gate} {test} {id}"
+        )
+        .unwrap();
+    }
     for original in chapter(&known) {
         let row = seeded
             .known_answers
@@ -228,23 +280,28 @@ fn ka1_mechanics_hosts_match_registry() {
     for tier in [Tier::G0Laws, Tier::G1KnownAnswers, Tier::G3Metamorphic] {
         let table = construction_mechanics::extend(TierTable::new(tier, &[]).unwrap()).unwrap();
         for entry in table.entries() {
-            let id = entry
+            let (id, site) = entry
                 .id
                 .strip_prefix("ka:")
                 .unwrap()
-                .strip_suffix("@host")
+                .split_once('@')
                 .unwrap();
+            let lockstep = matches!(id, "KA-055" | "KA-057");
+            assert_eq!(site, if lockstep { "lockstep" } else { "host" });
             let row = rows.get(id).unwrap();
             assert!(seen.insert(id), "duplicate {id}");
             assert_eq!(row.tier, tier.code(), "{id}");
-            assert_eq!(entry.site, Site::Host);
-            assert!(row.sites.iter().any(|site| site == "host"), "{id}");
+            assert_eq!(
+                entry.site,
+                if lockstep { Site::Lockstep } else { Site::Host }
+            );
+            assert!(row.sites.iter().any(|s| s == site), "{id}");
             assert_eq!(entry.gates, [row.owner.as_str()], "{id}");
             assert_eq!(Some(entry.milestone), Milestone::parse(&row.due), "{id}");
             let mut ctx = Ctx {
                 seed: 0,
                 tier,
-                site: Site::Host,
+                site: entry.site,
                 milestone: entry.milestone,
                 workspace_root: ws.clone(),
                 requested_count: None,
@@ -294,6 +351,8 @@ fn ka1_mechanics_hosts_match_registry() {
                 "KA-045" => assert_eq!(m.value, "true,1/100,true"),
                 "KA-046" => assert_eq!(m.value, format!("{},{}", r(648, 10), r(275967, 80000))),
                 "KA-049" => assert_eq!(m.value, "-3/10,-3/10"),
+                "KA-055" => assert_eq!(m.value, "2,(true, false, true)"),
+                "KA-057" => assert_eq!(m.value, "1/100663296,3"),
                 "KA-067" => assert_eq!(m.value, "[1, 1, 4]"),
                 "KA-070" => assert_eq!(m.value, "4,2"),
                 "KA-072" => assert_eq!(m.value, "8,23/6,26/8,3"),
@@ -302,12 +361,13 @@ fn ka1_mechanics_hosts_match_registry() {
                 "KA-084" => assert_eq!(m.value, "1,0"),
                 _ => {}
             }
-            writeln!(io::stdout().lock(), "KA1_HOST {id} {}", m.value).unwrap();
+            let tag = if lockstep { "KA1_LOCKSTEP" } else { "KA1_HOST" };
+            writeln!(io::stdout().lock(), "{tag} {id} {}", m.value).unwrap();
         }
     }
     let expected = [
-        43, 44, 45, 46, 48, 49, 50, 51, 56, 58, 59, 60, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72,
-        73, 74, 77, 79, 80, 83, 84,
+        43, 44, 45, 46, 48, 49, 50, 51, 55, 56, 57, 58, 59, 60, 62, 63, 64, 65, 66, 67, 68, 69, 70,
+        71, 72, 73, 74, 77, 79, 80, 83, 84,
     ];
     assert!(
         seen.iter()

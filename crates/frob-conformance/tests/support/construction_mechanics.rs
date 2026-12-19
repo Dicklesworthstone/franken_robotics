@@ -242,8 +242,30 @@ fn eliminate_axis(_: &mut Ctx) -> Outcome {
 fn contact(_: &mut Ctx) -> Outcome {
     let mu = r(1, 2);
     let mut worst = 0;
-    for n in [-4, 1, 10, 12] {
+    for n in [-6, -4, 1, 5, 10, 12] {
         let x = d3::Cone3::new(ri(n), ri(3), ri(4));
+        // On the unit cone, clipping the two eigenvalues must give the
+        // Euclidean projection. Scaling the normal would change this metric
+        // for the non-unit coefficient checked separately below.
+        let spin = d3::SpinFactor::new(x.n.clone(), x.t.clone());
+        let Some((lo, hi)) = d3::jordan_eigenvalues_exact(&spin) else {
+            return Outcome::fail("missing rational spectrum for a 3-4-5 tangent");
+        };
+        let square = d3::jordan_square(&spin);
+        if !d3::jordan_in_cone_exact(&square)
+            || square.x0 != x.norm_sq()
+            || square.xbar != [ri(6 * n), ri(8 * n)]
+        {
+            return Outcome::fail(format!("spin square {spin:?} -> {square:?}"));
+        }
+        let (a, b) = (lo.max(ri(0)), hi.max(ri(0)));
+        let delta = &b - &a;
+        let spectral = d3::Cone3::new((&a + &b) * r(1, 2), &delta * &r(3, 10), &delta * &r(2, 5));
+        if d3::project_friction_cone_rational(&x, &ri(1)).as_ref() != Some(&spectral) {
+            return Outcome::fail(format!(
+                "unit cone spectral projection {x:?} -> {spectral:?}"
+            ));
+        }
         let Some(p) = d3::project_friction_cone_rational(&x, &mu) else {
             return Outcome::fail("projection failed on a rational-norm input");
         };
@@ -286,6 +308,59 @@ fn contact(_: &mut Ctx) -> Outcome {
         return Outcome::fail("contact curvature sign");
     }
     residual("friction cone projection", worst as f64, "ulp", 64.)
+}
+
+fn diagonal_traction(_: &mut Ctx) -> Outcome {
+    let corner = d3::Cone3::new(ri(1), ri(1), ri(1));
+    let limit = ri(1);
+    let diagonal = corner.tangent_norm_sq();
+    let axial = r(6, 5).powu(2);
+    let flips = limit < axial && axial < diagonal;
+    let observed = (
+        d3::in_friction_box_exact(&corner, &limit),
+        d3::in_friction_cone_exact(&corner, &limit),
+        flips,
+    );
+    exact(
+        "diagonal squared, box, cone, conditional",
+        format!("{diagonal},{observed:?}"),
+        "2,(true, false, true)",
+    )
+}
+
+fn fixed_contact(_: &mut Ctx) -> Outcome {
+    // A=3I. Round the computed solution and the explicit residual to
+    // binary32, then account for their exact values independently in Q.
+    let x = 1_f32 / 3.;
+    let residual = 1_f32 - 3. * x;
+    // 1/3 lies in [2^-2, 2^-1), so the significand has weight 2^-25.
+    let significand = (x.to_bits() & 0x7f_ffff) | (1 << 23);
+    let rounded = r(i64::from(significand), 1 << 25);
+    let error = (&rounded - &r(1, 3)).abs();
+    let gamma = r(2, (1 << 24) - 2);
+    let bound = gamma * (ri(3) * rounded + ri(1)) / ri(3);
+    if residual != 0. || !error.is_pos() || error > bound {
+        return Outcome::fail(format!(
+            "binary32 residual {residual}, error {error}, bound {bound}"
+        ));
+    }
+    // The base solution is strictly inside the cone. A boundary tie
+    // needs the full solve as much as a change to sliding or open.
+    let mut rerouted = 0;
+    for (b, t, expected) in [(2, 1, false), (1, 1, true), (1, 2, true), (-2, 1, true)] {
+        let trial = d3::Cone3::new(r(b, 3), r(t, 3), ri(0));
+        let guard = !d3::in_friction_cone_exact(&trial, &ri(1))
+            || trial.tangent_norm_sq() == trial.n.powu(2);
+        if guard != expected {
+            return Outcome::fail(format!("wrong reuse route for {trial:?}"));
+        }
+        rerouted += usize::from(guard);
+    }
+    exact(
+        "error and rerouted columns",
+        format!("{error},{rerouted}"),
+        "1/100663296,3",
+    )
 }
 
 // At the origin of chained coordinates, X=e1+x2 e3+x3 e4+... and
@@ -611,7 +686,11 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
         entries.push(Entry {
             id,
             tier,
-            site: Site::Host,
+            site: if id.ends_with("@lockstep") {
+                Site::Lockstep
+            } else {
+                Site::Host
+            },
             gates,
             controls: &[],
             milestone,
@@ -650,6 +729,13 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
             add("ka:KA-046@host", SKEL, M1, enclosure);
             add("ka:KA-049@host", KIN, M1, arm);
             add("ka:KA-051@host", KIN, M1, eliminate_axis);
+            add(
+                "ka:KA-055@lockstep",
+                &["GATE-TRAC-01"],
+                M1,
+                diagonal_traction,
+            );
+            add("ka:KA-057@lockstep", &["GATE-TRAC-09"], M1, fixed_contact);
             add("ka:KA-058@host", ATEL, M1, rolling);
             add("ka:KA-059@host", ATEL, M1, chord);
             add("ka:KA-062@host", ATEL, M1, one_sided);

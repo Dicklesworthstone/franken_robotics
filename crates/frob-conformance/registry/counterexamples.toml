@@ -425,7 +425,7 @@ defined_in = "C-06"
 same_as = ""
 label = "DESIGN"
 control_kind = "mutation"
-plant = "SPEC-C-06:cx-026"
+plant = [{ id = "SPEC-C-06:cx-026", feature = "frob-algebra/cx-026", gates = ["GATE-TRAC-01"], expect = "KA-055 fails when the pyramid reverses the diagonal traction ranking" }]
 
 [[cx]]
 id = "CX-027"

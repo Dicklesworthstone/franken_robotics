@@ -231,6 +231,22 @@ pub fn resolve_mutation_route(
         });
     }
 
+    if crate_name == "frob-algebra" && control.target == format!("SPEC-C-06:{feature}") {
+        let test = match feature.as_str() {
+            "ka-055" | "cx-026" => "s7_pyramid_excess",
+            "ka-056" => "s1_projection_three_cases_exact",
+            "negative-curvature" => "s4_hessian_psd",
+            "ka-057" => "s6_factor_reuse_bound",
+            _ => return Err(format!("unknown C-06 control {feature}")),
+        };
+        return Ok(MutationRoute::LawSuite {
+            crate_name,
+            feature,
+            test_target: "laws_c06".to_owned(),
+            test_name: Some(test.to_owned()),
+        });
+    }
+
     // CX-106 lives in the schema integration suite, outside the G0 law suites.
     if control.target == "frob-cert::tests::schema::unknown_kind_consistent_hashes_rejects"
         && crate_name == "frob-cert"

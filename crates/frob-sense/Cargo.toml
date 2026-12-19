@@ -13,6 +13,7 @@ layer = 3
 rank = 5
 
 [dependencies]
+frob-algebra = { path = "../frob-algebra" }
 frob-core = { path = "../frob-core" }
 frob-dyn = { path = "../frob-dyn" }
 frob-model = { path = "../frob-model" }

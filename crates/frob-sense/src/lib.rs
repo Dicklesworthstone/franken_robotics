@@ -6,6 +6,10 @@
 
 #![forbid(unsafe_code)]
 
+pub mod symmetry {
+    pub mod guard;
+}
+
 use std::collections::VecDeque;
 
 use frob_core::qty::{Acceleration, Angle, AngularVelocity, Force, Ratio, Time};

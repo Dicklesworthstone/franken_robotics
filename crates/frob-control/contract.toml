@@ -8,7 +8,7 @@ plane = "decision"
 determinism = "D1"
 evidence = "Tested"
 gates = []
-refusals = []
+refusals = ["FROB-REF-443", "FROB-REF-461"]
 
 [budgets]
 wall_ms = 50

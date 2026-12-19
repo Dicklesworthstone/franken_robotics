@@ -2,11 +2,48 @@
 //! The basis loads below check the kernel independently of the QP.
 
 use frob_core::id::hash_blob;
+use frob_core::qty::{Force, QuantityAlias, Torque};
 use frob_kir::emit::{emit_dialect, emit_rust};
-use frob_kir::stance::{Fallback, Layout, StanceKernel, stance_program, torque_reference};
+use frob_kir::ir::{Dim, Ty};
+use frob_kir::stance::{
+    Fallback, Layout, StanceKernel, solver_stance_program, stance_program, torque_reference,
+};
 
 const G1: &str = include_str!("../../../apps/kitchen_world_wasm/tests/fixtures/g1.urdf");
 const OPTIMUS: &str = include_str!("../../../apps/kitchen_world_wasm/tests/fixtures/optimus.urdf");
+
+#[test]
+fn native_qp_ports_keep_jacobians_in_metres_and_apply_weight_once() {
+    let mut hashes = std::collections::BTreeSet::new();
+    for count in 1..=8 {
+        let program = solver_stance_program(count).unwrap();
+        program.typecheck().unwrap();
+        let hash = program.content_hash().unwrap().to_hex();
+        assert!(emit_rust(&program).unwrap().contains(&hash));
+        assert!(hashes.insert(hash));
+        assert!(
+            emit_dialect(&program).is_err(),
+            "the device dialect is f32 only"
+        );
+        assert_eq!(program.inputs.len(), 3 + count * 6);
+        assert!(program.inputs.iter().all(|p| p.ty == Ty::F64));
+        assert_eq!(program.inputs[2].dim, Dim(Force::DIMENSION));
+        for (k, pair) in program.inputs[3..].chunks_exact(2).enumerate() {
+            let axis = ["x", "y", "z"][k % 3];
+            assert_eq!(pair[0].name, format!("j_world_{}_{axis}", k / 3));
+            assert_eq!(pair[1].name, format!("fraction_world_{}_{axis}", k / 3));
+            assert_eq!(pair[0].dim, Dim::LENGTH);
+            assert_eq!(pair[1].dim, Dim::DIMENSIONLESS);
+        }
+        for (output, _) in &program.outputs {
+            assert_eq!(output.ty, Ty::F64);
+            assert_eq!(output.dim, Dim(Torque::DIMENSION));
+        }
+        let mut double_scaled = program.clone();
+        double_scaled.inputs[4].dim = Dim(Force::DIMENSION);
+        assert!(double_scaled.typecheck().is_err());
+    }
+}
 
 fn layout(urdf: &str, expected: usize) -> Layout {
     let effort_nm: Vec<f32> = urdf

@@ -19,13 +19,14 @@ Layer 3, Rank 5 — Compute plane — Tier Solid (`RCB-08`, §20; scope cap 14,0
 
 ## Invariants
 
+- INV-SENS-08 requires a current observation group before a closed-loop reduction. The licence checks the full request against the acquired model, ordered sensor and actuator channels, calibration, soles, payload, task and scene family before any finer controller check.
 - **Bit-exact seed replay (`D0`):** Identical seed and true-state sequence produce identical readings across invocations with zero ambient RNG or wall-clock entropy.
 - **Causal transport delay:** An encoder configured with latency `L` ticks emits the delayed reading from `L` ticks prior (clamped to initial sample during warm-up), never future state.
 - **Workspace hygiene (L-1, L-6, L-7, L-11):** Layer 3, rank 5, compute plane; zero bare `f64` in public signatures; zero `unsafe` (`#![forbid(unsafe_code)]`); zero stdout/stderr printing.
 
 ## Refusals
 
-No crate-local refusal codes at initial landing (`refusals = []`).
+FROB-REF-443 refuses a stale observation tuple or any requested element outside Γ_obs. Its ranked repairs give the licensed set, the restoring edit and the open-loop option.
 
 ## Determinism class
 

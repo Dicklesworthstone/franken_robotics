@@ -16,31 +16,55 @@ use crate::ir::{Dim, Program, ProgramBuilder, Ty};
 /// clip cancelling loads and violate virtual work.
 #[allow(clippy::result_large_err)]
 pub fn stance_program(contacts: usize) -> Result<Program, Refusal> {
+    program(contacts, Ty::F32)
+}
+
+/// Native double-precision readout from the kitchen controller's QP.
+/// It solves for *fractions* of the robot's weight, so the force scale
+/// must be applied exactly once. Preserve the solver's multiplication
+/// order (J times fraction, then newtons) for closed-loop replay.
+#[allow(clippy::result_large_err)]
+pub fn solver_stance_program(contacts: usize) -> Result<Program, Refusal> {
+    program(contacts, Ty::F64)
+}
+
+#[allow(clippy::result_large_err)]
+fn program(contacts: usize, ty: Ty) -> Result<Program, Refusal> {
+    let solver = ty == Ty::F64;
+    let prefix = if solver { "K-stance-qp" } else { "K-stance" };
     let mut b = ProgramBuilder::new(
-        format!("K-stance-{contacts}"),
+        format!("{prefix}-{contacts}"),
         "frob_kir::stance::torque_reference",
         DetClass::D2PerBackend,
     );
     let torque = Dim(Torque::DIMENSION);
-    let mut tau = b.input("inertial_nm", Ty::F32, torque)?;
-    let effort = b.input("effort_nm", Ty::F32, torque)?;
+    let mut tau = b.input("inertial_nm", ty, torque)?;
+    let effort = b.input("effort_nm", ty, torque)?;
+    let force = Dim(Force::DIMENSION);
+    let scale = if solver {
+        Some(b.input("force_unit_n", ty, force)?)
+    } else {
+        None
+    };
     for i in 0..contacts {
         for axis in ["x", "y", "z"] {
-            let j = b.input(format!("j_world_{i}_{axis}"), Ty::F32, Dim::LENGTH)?;
-            let f = b.input(
-                format!("force_world_{i}_{axis}"),
-                Ty::F32,
-                Dim(Force::DIMENSION),
-            )?;
-            let load = b.mul(j, f, "J * force")?;
+            let j = b.input(format!("j_world_{i}_{axis}"), ty, Dim::LENGTH)?;
+            let load = if let Some(scale) = scale {
+                let f = b.input(format!("fraction_world_{i}_{axis}"), ty, Dim::DIMENSIONLESS)?;
+                let fraction = b.mul(j, f, "J * fraction")?;
+                b.mul(fraction, scale, "J * fraction * force_unit_n")?
+            } else {
+                let f = b.input(format!("force_world_{i}_{axis}"), ty, force)?;
+                b.mul(j, f, "J * force")?
+            };
             tau = b.sub(tau, load, "tau - J * force")?;
         }
     }
     let lower = b.neg(effort, "-effort")?;
     let above = b.max(tau, lower, "lower bound")?;
     let bounded = b.min(above, effort, "upper bound")?;
-    b.output("unclamped_nm", Ty::F32, torque, tau);
-    b.output("command_nm", Ty::F32, torque, bounded);
+    b.output("unclamped_nm", ty, torque, tau);
+    b.output("command_nm", ty, torque, bounded);
     b.build()
 }
 

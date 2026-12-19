@@ -8,6 +8,7 @@ pub mod iekf_se23;
 pub mod quad_ctrl;
 pub mod schrodinger_morph;
 pub mod shield;
+pub mod symmetry;
 pub mod synth;
 
 pub use cart_ctrl::ThresholdCartController;

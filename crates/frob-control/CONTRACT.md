@@ -22,6 +22,7 @@ Layer 4, Rank 2 — Decision plane — Tier Solid+Frontier (`RCB-07C`, `RCB-19`,
 
 ## Invariants
 
+- INV-REFLEX-04 ties a controller only within Γ_use. The controller intersects the licensed observation action with gravity, boundary conditions, instantaneous contact roles and commanded twist. A separate stride token checks the contact sequence with phase shifts. Measured gravity uses the reported invariant direction within its declared angular tolerance.
 - **Right-Invariant $SE_2(3)$ state integrity:** Rotation matrices stay orthogonal on $SO(3)$ ($\|R^T R - I\|_F < 10^{-11}$) and high-NIS slip outliers are rejected before corrupting velocity/position estimates.
 - **Biped observation update.** Every simultaneous velocity gate uses the same prior. The landmark estimator removes released feet, propagates process noise through the extended-pose adjoint, applies one stacked Joseph update for maintained feet and augments touchdowns. It inflates both process and measurement variance on slip. A clock gap, nonfinite state or failed positive-definiteness check leaves state and history unchanged.
 - **Sealed torque typestate (L-1):** Controllers emit `Proposed<TorqueCmd>`; only `GaloisActuatorShield::certify` produces `Checked<TorqueCmd>`.
@@ -30,7 +31,7 @@ Layer 4, Rank 2 — Decision plane — Tier Solid+Frontier (`RCB-07C`, `RCB-19`,
 
 ## Refusals
 
-No crate-local refusal codes at initial landing (`refusals = []`); invalid torque dimensions/non-finite inputs bubble `frob-core` `FROB-REF-701` refusals via `ShieldGate`.
+The sensing guard raises FROB-REF-443 on a stale or unlicensed observation request before FROB-REF-461 checks context containment. Invalid torque dimensions and non-finite inputs propagate FROB-REF-701 from `ShieldGate`.
 
 ## Determinism class
 

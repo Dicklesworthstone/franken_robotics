@@ -13,11 +13,13 @@ layer = 4
 rank = 2
 
 [dependencies]
+frob-algebra = { path = "../frob-algebra" }
 frob-core = { path = "../frob-core" }
 frob-lie = { path = "../frob-lie" }
 frob-actuate = { path = "../frob-actuate" }
 frob-model = { path = "../frob-model" }
 frob-dyn = { path = "../frob-dyn" }
+frob-sense = { path = "../frob-sense" }
 
 [dev-dependencies]
 frob-core = { path = "../frob-core", features = ["test-support"] }

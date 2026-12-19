@@ -5,6 +5,8 @@ use std::fmt;
 use frob_control::PdGains;
 use frob_core::m1_contracts::{Proposed, TorqueCmd};
 
+pub mod orbit;
+
 /// Policy construction or evaluation error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyError {
@@ -82,12 +84,17 @@ impl LinearPolicy {
         Self::new(in_dim, out_dim, weights, vec![0.0; out_dim])
     }
 
-    /// Evaluate linear forward pass and wrap output in untrusted `Proposed<TorqueCmd>`.
-    pub fn propose_torques(
-        &self,
-        obs: &[f64],
-        tick: u64,
-    ) -> Result<Proposed<TorqueCmd>, PolicyError> {
+    /// Evaluate an affine readout without assigning actuator semantics.
+    pub fn forward(&self, obs: &[f64]) -> Result<Vec<f64>, PolicyError> {
+        let expected = self.in_dim.saturating_mul(self.out_dim);
+        if self.weights.len() != expected || self.bias.len() != self.out_dim {
+            let (expected, observed) = if self.weights.len() != expected {
+                (expected, self.weights.len())
+            } else {
+                (self.out_dim, self.bias.len())
+            };
+            return Err(PolicyError::DimensionMismatch { expected, observed });
+        }
         if obs.len() != self.in_dim {
             return Err(PolicyError::DimensionMismatch {
                 expected: self.in_dim,
@@ -101,16 +108,25 @@ impl LinearPolicy {
         for row in 0..self.out_dim {
             let mut acc = self.bias[row];
             let base = row * self.in_dim;
-            for col in 0..self.in_dim {
-                acc += self.weights[base + col] * obs[col];
+            for (col, &v) in obs.iter().enumerate() {
+                acc += self.weights[base + col] * v;
             }
             if !acc.is_finite() {
                 return Err(PolicyError::NonFiniteValue);
             }
             out.push(acc);
         }
+        Ok(out)
+    }
+
+    /// Only for torque-labelled readouts. This is an untrusted proposal.
+    pub fn propose_torques(
+        &self,
+        obs: &[f64],
+        tick: u64,
+    ) -> Result<Proposed<TorqueCmd>, PolicyError> {
         Ok(Proposed::new(TorqueCmd {
-            torques_nm: out,
+            torques_nm: self.forward(obs)?,
             tick,
         }))
     }

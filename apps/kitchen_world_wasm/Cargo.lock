@@ -451,10 +451,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "frob-algebra"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+ "frob-lie",
+]
+
+[[package]]
+name = "frob-core"
+version = "0.0.1"
+dependencies = [
+ "fs-blake3",
+ "fs-qty",
+]
+
+[[package]]
+name = "frob-kir"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+]
+
+[[package]]
 name = "frob-kitchen-world-wasm"
 version = "0.1.0"
 dependencies = [
  "asupersync",
+ "frob-algebra",
+ "frob-kir",
  "fs-alloc",
  "fs-contact",
  "fs-control",
@@ -467,6 +492,16 @@ dependencies = [
  "fs-solver",
  "getrandom 0.4.4",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "frob-lie"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+ "fs-ad",
+ "fs-ga",
+ "fs-math",
 ]
 
 [[package]]

@@ -40,6 +40,9 @@ use fs_solver::qp::{QpProblem, QpStart, QpStatus, QpWorkspace, solve_qp};
 
 use crate::world::{FootFloor, World, WorldError};
 
+#[cfg(all(feature = "stance-kernel", not(target_arch = "wasm32")))]
+pub mod stance_kernel;
+
 type R<T> = Result<T, WorldError>;
 fn err<E: std::fmt::Debug>(what: &str) -> impl FnOnce(E) -> WorldError + '_ {
     move |e| WorldError(format!("{what}: {e:?}"))
@@ -857,6 +860,8 @@ pub struct Controller {
     /// The shear probe's QP workspace, once on ([`Self::set_shear_probe`]): its own, so the period's solve and its warm
     /// start are untouched.
     probe: Option<ShearProbe>,
+    #[cfg(all(feature = "stance-kernel", not(target_arch = "wasm32")))]
+    stance_kernel: Option<stance_kernel::Readout>,
     /// Each foot's centre of pressure as last planned, from its sole's centre (world x, y): where the twist box is
     /// taken.
     foot_cop: Vec<Option<[f64; 2]>>,
@@ -1690,6 +1695,8 @@ impl Controller {
             scratch: Scratch::default(),
             sensor: None,
             probe: None,
+            #[cfg(all(feature = "stance-kernel", not(target_arch = "wasm32")))]
+            stance_kernel: None,
             foot_cop: Vec::new(),
             twist_box: true,
         })
@@ -1973,6 +1980,10 @@ impl Controller {
     /// One control period: read the robot, plan, solve the QP, and send torques and servo targets to the world.
     #[allow(clippy::too_many_lines)]
     pub fn update(&mut self, world: &mut World, dt: f64) -> R<()> {
+        #[cfg(all(feature = "stance-kernel", not(target_arch = "wasm32")))]
+        if let Some(kernel) = self.stance_kernel.as_mut() {
+            kernel.begin_tick();
+        }
         self.follow_request(dt);
         // The period's buffers, taken out of `self` so that they can be filled while `self` is borrowed, and put back
         // at the end (a period that fails drops them; the next one starts afresh).
@@ -3969,6 +3980,10 @@ impl Controller {
             let cx = Cx::new(gate, arena, key, Budget::INFINITE, ExecMode::Deterministic);
             match solve_qp(&problem, qpw, if warm { QpStart::Warm } else { QpStart::Cold }, &cx) {
                 Ok(rep) => {
+                    #[cfg(all(feature = "stance-kernel", not(target_arch = "wasm32")))]
+                    if let Some(kernel) = self.stance_kernel.as_mut() {
+                        kernel.solved(self.telemetry.qp_solves + 1, &rep);
+                    }
                     solution.clear();
                     solution.extend_from_slice(rep.solution);
                     Ok((rep.status, rep.iterations))
@@ -3991,18 +4006,34 @@ impl Controller {
             self.telemetry.com_acc_qp = core::array::from_fn(|k| jcom[k].iter().zip(qdd.iter()).map(|(a, b)| a * b).sum());
             self.telemetry.force_plan =
                 core::array::from_fn(|k| (0..nc).map(|i| x[ns + 3 * i + k]).sum::<f64>() * fs);
-            for &(_, d) in torque_rows.iter() {
+            let inertial = |d: usize| {
                 let mut t = h[d];
                 let m_d = &m[d * nv..(d + 1) * nv];
                 for (&dj, &xc) in self.sel.iter().zip(&x[..ns]) {
                     t += m_d[dj] * xc;
                 }
-                for (jk, f) in jc.iter().zip(x[ns..].as_chunks::<3>().0) {
-                    for axis in 0..3 {
-                        t -= jk[axis][d] * f[axis] * fs;
+                t
+            };
+            #[cfg(all(feature = "stance-kernel", not(target_arch = "wasm32")))]
+            let generated = self.stance_kernel.as_mut().is_some_and(|kernel| {
+                kernel.apply(stance_kernel::Inputs {
+                    gravity, contacts: contact_links, jacobian: jc, fractions: x[ns..].as_chunks::<3>().0,
+                    force_unit_n: fs, joints: torque_rows, effort: &self.effort, velocity: v,
+                    rows: a_rows, upper: hi, force_start: ns, first_face: 6 + n_act + n_eq,
+                }, inertial, tau)
+            });
+            #[cfg(not(all(feature = "stance-kernel", not(target_arch = "wasm32"))))]
+            let generated = false;
+            if !generated {
+                for &(_, d) in torque_rows.iter() {
+                    let mut t = inertial(d);
+                    for (jk, f) in jc.iter().zip(x[ns..].as_chunks::<3>().0) {
+                        for axis in 0..3 {
+                            t -= jk[axis][d] * f[axis] * fs;
+                        }
                     }
+                    tau[d] = t.clamp(-self.effort[d], self.effort[d]);
                 }
-                tau[d] = t.clamp(-self.effort[d], self.effort[d]);
             }
         } else {
             // No solution this period: gravity and Coriolis compensation, the servos holding the posture.

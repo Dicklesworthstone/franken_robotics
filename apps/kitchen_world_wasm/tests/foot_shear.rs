@@ -23,6 +23,10 @@ use frob_kitchen_world::{CONTROL_DT, ContactRecord, Controller, FloorZone, World
 #[path = "foot_shear/yaw.rs"]
 mod yaw;
 
+#[cfg(all(feature = "stance-kernel", not(target_arch = "wasm32")))]
+#[path = "foot_shear/kernel.rs"]
+mod kernel;
+
 const G: f64 = 9.80665;
 /// The kitchen's dry floor (`world_fleet.ts` `FLOOR_MU`), which the robots' own colliders have too.
 const DRY: f64 = 0.78;

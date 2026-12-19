@@ -333,6 +333,21 @@ impl MechGroup {
         &self.layout
     }
 
+    /// Signed joint coordinates and motors in the discovered mechanical
+    /// order. These describe the chassis. Policy channels require the
+    /// separate observation and task checks on `ObsGroup`.
+    pub fn coordinate_images(
+        &self,
+        element: usize,
+    ) -> Result<(&SignedPermOp, &SignedPermOp), AlgebraError> {
+        let image = self
+            .images
+            .get(element)
+            .and_then(|x| x.as_ref().ok())
+            .ok_or_else(|| invalid("element outside the mechanical group"))?;
+        Ok((&image.joints, &image.motors))
+    }
+
     #[must_use]
     pub fn breaker(&self, g: usize) -> Option<Breaker> {
         self.images

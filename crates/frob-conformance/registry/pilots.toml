@@ -1983,3 +1983,20 @@ fallback = { ships = "tape-measure survey authored in the interior grammar with 
 cost = { cpu_core_h = "0.1", gpu_h = "0", wall_h = "0.1", envelope = "default" }
 tool = { name = "tools/pilots/ingest_inspect", pin = "rustc-nightly-2026-08-31-std-only", site = "host" }
 status = "registered"
+
+[[pilot]]
+id = "PILOT-EQUIV-01"
+mechanism = "equivariant policy networks under Γ_obs"
+tier = "F"
+owner = "§23.13"
+bead = "N23b-22"
+work_package = "WP-29"
+milestone = "M3"
+gated_beads = ["BD-325", "BD-326", "N23a-31"]
+protocol = { path = "docs/pilots/PILOT-EQUIV-01.md", blake3 = "blake3:216b0fb019e4061b3071bddc7278c86b4f2be6e03627cb50bfa1deb4ff933b51", frozen = "2026-12-19", ledger_seq = "0001" }
+falsifier = "equivariant steps / unaugmented steps > 0.70 or equivariance loses to augmentation at equal compute"
+ceiling = { statement = "at most |Γ_obs| in data", value = "2 to 4", basis = "GB-02" }
+fallback = { ships = "augmentation and metamorphic testing under Γ_obs", tier = "S", kill_gate = "KILL-EQUIV" }
+cost = { cpu_core_h = "30", gpu_h = "10", wall_h = "10", envelope = "E1" }
+tool = { name = "MuJoCo", pin = "3.2.7, numpy 2.2.6, CPython 3.12", site = "development-oracle" }
+status = "registered"

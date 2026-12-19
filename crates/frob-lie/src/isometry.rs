@@ -170,11 +170,33 @@ impl Isometry {
         }
         let n = [normal.x / k, normal.y / k, normal.z / k];
         let v = Vec3::new(n[0], n[1], n[2]);
-        let factor = 2. / v.dot(v);
+        let norm2 = fs_math::eft::dot2(&n, &n);
+        let factor = 2. / norm2;
         let p = Mat3 {
-            m: core::array::from_fn(|i| Mat3::identity().m[i] - factor * (n[i / 3] * n[i % 3])),
+            m: core::array::from_fn(|i| {
+                let (r, c) = (i / 3, i % 3);
+                if r == c {
+                    // Avoid subtracting a rounded ratio from one, especially
+                    // for almost axis-aligned normals.
+                    let mut signed = n;
+                    signed[r] = -signed[r];
+                    fs_math::eft::dot2(&signed, &n) / norm2
+                } else {
+                    -2. * n[r] * n[c] / norm2
+                }
+            }),
         };
-        let t = v.scale(factor * (offset / k));
+        // Order the two scalings so an intermediate overflow or subnormal
+        // rounding does not spoil a representable translation. The largest
+        // component of v has magnitude one.
+        let magnitude = if (k >= 1. && (factor <= 1. || offset.abs() <= f64::MAX / factor))
+            || (k < 1. && offset.abs() > f64::MAX * k)
+        {
+            (factor * offset) / k
+        } else {
+            factor * (offset / k)
+        };
+        let t = v.scale(magnitude);
         if !finite(t) {
             return Err(IsometryError::NonFinite);
         }
@@ -276,20 +298,15 @@ impl Isometry {
     }
 
     /// Composition applies rhs first. Parity is multiplied exactly.
+    /// Recheck the Gram matrix so that squaring a tiny admitted scale
+    /// defect cannot eventually return an unbounded "isometry".
     pub fn compose(self, rhs: Self) -> Result<Self, IsometryError> {
-        let t = self.point(rhs.t);
-        if !finite(t) {
-            return Err(IsometryError::NonFinite);
-        }
-        Ok(Self {
-            p: self.p.compose(rhs.p),
-            t,
-            det: if self.det == rhs.det {
-                Parity::Proper
-            } else {
-                Parity::Improper
-            },
-        })
+        let det = if self.det == rhs.det {
+            Parity::Proper
+        } else {
+            Parity::Improper
+        };
+        Self::from_orthogonal(self.p.compose(rhs.p), self.point(rhs.t), det)
     }
 
     pub fn inverse(self) -> Result<Self, IsometryError> {

@@ -6,9 +6,10 @@
 //! integer turn counter `turns: i64` (`total_angle = 2*pi*turns + atan2(sin, cos)`),
 //! plus explicit half-angle-tangent chart `t = tan(theta / 2) = sin / (1 + cos)`.
 //!
-//! Determinism class D0 (uses `fs_math::det` exclusively); zero `unsafe`; never
+//! D0 turn updates on stored inputs, D2 floating coordinates. Zero `unsafe`; never
 //! silently renormalizes off-circle inputs (returns `LieError::Host(GaError::NotUnit)`).
 
+use core::cmp::Ordering;
 use core::f64::consts::{PI, TAU};
 
 use frob_core::qty::Power;
@@ -19,7 +20,7 @@ use crate::UNIT_TOLERANCE;
 use crate::charts::{
     ChartCut, INVERSE_DIFFERENTIAL_CUT_MARGIN_RAD, LOG_CUT_MARGIN_RAD, RotationChart,
 };
-use crate::steps::cayley_admitted;
+use crate::steps::{add_word, dyadic, require_admitted};
 use crate::traits::{LieAlgebra, LieError, LieGroup};
 
 /// Tangent velocity / angle increment in the 1D abelian Lie algebra `so(2) ≅ R`.
@@ -111,8 +112,9 @@ impl So2 {
         Ok(Self { cos, sin, turns })
     }
 
-    /// Construct from an arbitrary finite unwrapped angle `theta` [rad], splitting cleanly
-    /// into integer turns `round(theta / (2*pi))` and principal residual `r in [-pi, pi]`.
+    /// Decompose the stored angle with respect to the stored period.
+    /// The branch is (-π, π], so the two half-turns have counters 0
+    /// and −1. Integer division also preserves a turn above 2^53.
     pub fn from_angle(theta: f64) -> Result<Self, LieError> {
         if !theta.is_finite() {
             return Err(GaError::NonFinite {
@@ -121,18 +123,44 @@ impl So2 {
             }
             .into());
         }
-        let turns_f = (theta / TAU).round();
-        if !turns_f.is_finite() || turns_f < (i64::MIN as f64) || turns_f > (i64::MAX as f64) {
-            return Err(GaError::NonFinite {
-                context: "So2::from_angle(turns overflow)",
-                index: 0,
+        let (m, e) = dyadic(theta);
+        let (period, p) = dyadic(TAU);
+        let overflow = GaError::NonFinite {
+            context: "So2::from_angle(turns overflow)",
+            index: 0,
+        };
+        let (whole, rem) = if e < p {
+            (0, theta.abs())
+        } else {
+            // Even the smallest value here would exceed 2^63 periods.
+            if e - p >= 64 {
+                return Err(overflow.into());
             }
-            .into());
+            let numerator = u128::from(m) << (e - p);
+            let period = u128::from(period);
+            (
+                (numerator / period) as i128,
+                (numerator % period) as f64 * 2_f64.powi(p),
+            )
+        };
+        let carry = rem > PI || (rem == PI && theta < 0.);
+        let mut k = whole + i128::from(carry);
+        let mut residual = if carry { rem - TAU } else { rem };
+        if theta < 0. {
+            k = -k;
+            residual = -residual;
         }
-        let turns = turns_f as i64;
-        let residual = theta - (turns as f64) * TAU;
-        let (sin, cos) = det::sin_cos(residual);
-        Ok(Self { cos, sin, turns })
+        let turns = i64::try_from(k).map_err(|_| overflow)?;
+        let (sin, cos) = if residual == PI {
+            (0., -1.)
+        } else if residual.abs() == PI / 2. {
+            (residual.signum(), 0.)
+        } else if residual == 0. {
+            (0., 1.)
+        } else {
+            det::sin_cos(residual)
+        };
+        Self::try_from_unit_complex(cos, sin, turns)
     }
 
     /// Real component `cos(theta)`.
@@ -153,16 +181,69 @@ impl So2 {
         self.turns
     }
 
-    /// Principal angle `atan2(sin, cos)` in `[-pi, pi]` via deterministic `fs_math::det::atan2`.
+    /// Principal angle on (-π, π]. Both signs of zero at the cut belong
+    /// to the upper side. Keep the original sine bits for diagnostics.
     #[must_use]
     pub fn principal_angle_rad(self) -> f64 {
-        det::atan2(self.sin, self.cos)
+        if self.at_cut() {
+            PI
+        } else {
+            det::atan2(self.sin, self.cos)
+        }
     }
 
     /// Unwrapped total angle `2*pi*turns + atan2(sin, cos)` [rad].
     #[must_use]
     pub fn total_angle_rad(self) -> f64 {
         (self.turns as f64) * TAU + self.principal_angle_rad()
+    }
+
+    /// Unwrapped encoder angle, in radians.
+    #[must_use]
+    pub fn lifted_angle(self) -> f64 {
+        self.total_angle_rad()
+    }
+
+    fn at_cut(self) -> bool {
+        self.sin == 0. && self.cos < 0.
+    }
+
+    /// Compare lifted joint coordinates, including exact limits and
+    /// subnormal displacements. Never round an angle to decide a limit.
+    #[must_use]
+    pub fn compare_limit(self, limit: Self) -> Ordering {
+        if self.turns != limit.turns {
+            return self.turns.cmp(&limit.turns);
+        }
+        if self.at_cut() || limit.at_cut() {
+            return self.at_cut().cmp(&limit.at_cut());
+        }
+        if (self.sin < 0.) != (limit.sin < 0.) {
+            return (limit.sin < 0.).cmp(&(self.sin < 0.));
+        }
+        if self.cos <= -1. || limit.cos <= -1. {
+            // Rounding cos(π ± δ) to -1 does not make nonzero sin a
+            // cut. On either open branch cot(φ/2)=s/(1-c) decreases.
+            if self.cos > -1. || limit.cos > -1. {
+                // A zero denominator puts this value beyond every
+                // ordinary value on this side. Use the complementary
+                // chart only to order two tied zero denominators.
+                let order = (self.cos <= -1.).cmp(&(limit.cos <= -1.));
+                return if self.sin < 0. {
+                    order.reverse()
+                } else {
+                    order
+                };
+            }
+            return compare_half_angle(self, limit, -1.).reverse();
+        }
+        compare_half_angle(self, limit, 1.)
+    }
+
+    /// Inclusive multi-turn upper bound.
+    #[must_use]
+    pub fn at_or_below(self, limit: Self) -> bool {
+        self.compare_limit(limit) != Ordering::Greater
     }
 
     /// Rotate a 2D vector `(x, y)` in the plane: `(c*x - s*y, s*x + c*y)`.
@@ -181,17 +262,30 @@ impl So2 {
             }
             .into());
         }
-        Ok([
+        let out = [
             self.cos * v[0] - self.sin * v[1],
             self.sin * v[0] + self.cos * v[1],
-        ])
+        ];
+        if let Some(index) = out.iter().position(|v| !v.is_finite()) {
+            return Err(GaError::NonFinite {
+                context: "So2::rotate_vec2(output)",
+                index,
+            }
+            .into());
+        }
+        Ok(out)
     }
 
     /// Half-angle tangent chart coordinate `t = tan(theta / 2) = sin / (1 + cos)`.
     /// Refuses within [`LOG_CUT_MARGIN_RAD`] of the `+/- pi` branch cut (`FROB-REF-213`).
     pub fn to_half_angle_tangent(self) -> Result<f64, LieError> {
         self.check_principal_cut("So2::to_half_angle_tangent", LOG_CUT_MARGIN_RAD)?;
-        Ok(self.sin / (1.0 + self.cos))
+        // Avoid cancellation of 1 + c on the far side of the circle.
+        Ok(if self.cos < 0. {
+            (1. - self.cos) / self.sin
+        } else {
+            self.sin / (1. + self.cos)
+        })
     }
 
     /// Construct a principal (`turns = 0`) element from its rational half-angle tangent `t`:
@@ -204,18 +298,13 @@ impl So2 {
             }
             .into());
         }
-        let t2 = t * t;
+        let reciprocal = t.abs() > 1.;
+        let v = if reciprocal { 1. / t } else { t };
+        let t2 = v * v;
         let denom = 1.0 + t2;
-        if !denom.is_finite() || denom == 0.0 {
-            return Err(GaError::NonFinite {
-                context: "So2::from_half_angle_tangent",
-                index: 0,
-            }
-            .into());
-        }
         let cos = (1.0 - t2) / denom;
-        let sin = (2.0 * t) / denom;
-        Self::try_from_unit_complex(cos, sin, 0)
+        let sin = (2.0 * v) / denom;
+        Self::try_from_unit_complex(if reciprocal { -cos } else { cos }, sin, 0)
     }
 
     /// Covering chart shifted by half-turn (`pi`) for angles near the principal cut:
@@ -247,6 +336,54 @@ impl So2 {
         }
         Ok(())
     }
+
+    fn normalized_product(self, rhs: Self) -> Result<(f64, f64), LieError> {
+        let c = self.cos * rhs.cos - self.sin * rhs.sin;
+        let s = self.sin * rhs.cos + self.cos * rhs.sin;
+        let norm = det::sqrt(c * c + s * s);
+        if !norm.is_finite() || norm == 0. {
+            return Err(GaError::DegenerateNorm {
+                context: "So2::compose",
+                norm_squared: c * c + s * s,
+            }
+            .into());
+        }
+        Ok((c / norm, s / norm))
+    }
+}
+
+// Exact sign of a.s*(1 + sign*b.c) - b.s*(1 + sign*a.c). Splitting
+// each input into a significand and exponent avoids a rounded 1+c and
+// also handles a product below the least positive subnormal. The
+// admitted coordinates have magnitude < 2. Four products cannot fill
+// 34 words above the least binary64 product exponent, -2148.
+fn compare_half_angle(a: So2, b: So2, sign: f64) -> Ordering {
+    let mut positive = [0u64; 34];
+    let mut negative = [0u64; 34];
+    for (x, y) in [
+        (a.sin, 1.),
+        (a.sin, sign * b.cos),
+        (-b.sin, 1.),
+        (-b.sin, sign * a.cos),
+    ] {
+        let (m, e) = dyadic(x);
+        let (n, f) = dyadic(y);
+        let product = u128::from(m) * u128::from(n);
+        let sum = if x.is_sign_negative() == y.is_sign_negative() {
+            &mut positive
+        } else {
+            &mut negative
+        };
+        let shift = (2148 + e + f) as usize;
+        let i = shift / 64;
+        let offset = shift % 64;
+        add_word(sum, i, (product << offset) as u64);
+        add_word(sum, i + 1, (product >> (64 - offset)) as u64);
+        if offset != 0 {
+            add_word(sum, i + 2, (product >> (128 - offset)) as u64);
+        }
+    }
+    positive.iter().rev().cmp(negative.iter().rev())
 }
 
 impl LieGroup for So2 {
@@ -263,54 +400,37 @@ impl LieGroup for So2 {
     }
 
     fn compose(self, rhs: Self) -> Result<Self, LieError> {
-        let c = self.cos * rhs.cos - self.sin * rhs.sin;
-        let s = self.sin * rhs.cos + self.cos * rhs.sin;
-        let a_self = self.principal_angle_rad();
-        let a_rhs = rhs.principal_angle_rad();
-        let a_sum = a_self + a_rhs;
-        let carry: i64 = if a_sum > PI {
-            1
-        } else if a_sum <= -PI {
-            -1
-        } else {
-            0
-        };
-        let turns = self
-            .turns
-            .checked_add(rhs.turns)
-            .and_then(|t| t.checked_add(carry))
-            .ok_or(GaError::NonFinite {
+        let (c, s) = self.normalized_product(rhs)?;
+        // Sum in (-2π,2π]. Only same-side inputs can cross a cut.
+        // The sum π stays in the upper branch; −π belongs to the
+        // preceding revolution. Two exact half-turns give one turn.
+        let carry: i128 =
+            if (self.sin >= 0. && rhs.sin >= 0. && s < 0.) || (self.at_cut() && rhs.at_cut()) {
+                1
+            } else if self.sin < 0. && rhs.sin < 0. && s >= 0. {
+                -1
+            } else {
+                0
+            };
+        let turns = i64::try_from(i128::from(self.turns) + i128::from(rhs.turns) + carry).map_err(
+            |_| GaError::NonFinite {
                 context: "So2::compose(turns overflow)",
                 index: 0,
-            })?;
-        // Normalize residual drift strictly within unit circle bounds if composition accumulated 1-2 ULP
-        let norm = det::sqrt(c * c + s * s);
-        if !norm.is_finite() || norm == 0.0 {
-            return Err(GaError::DegenerateNorm {
-                context: "So2::compose",
-                norm_squared: c * c + s * s,
-            }
-            .into());
-        }
-        Self::try_from_unit_complex(c / norm, s / norm, turns)
+            },
+        )?;
+        Self::try_from_unit_complex(c, s, turns)
     }
 
     fn inverse(self) -> Result<Self, LieError> {
-        let neg_turns = self.turns.checked_neg().ok_or(GaError::NonFinite {
+        // At the cut -k-1 is representable even for k=i64::MIN.
+        if self.at_cut() {
+            return Self::try_from_unit_complex(self.cos, 0., !self.turns);
+        }
+        let turns = self.turns.checked_neg().ok_or(GaError::NonFinite {
             context: "So2::inverse(turns overflow)",
             index: 0,
         })?;
-        // If sin == 0 and cos == -1 (exact pi), principal inverse is also pi with carry -1
-        let (sin_inv, carry) = if self.sin == 0.0 && self.cos < 0.0 {
-            (0.0, -1i64)
-        } else {
-            (-self.sin, 0i64)
-        };
-        let turns = neg_turns.checked_add(carry).ok_or(GaError::NonFinite {
-            context: "So2::inverse(turns overflow)",
-            index: 0,
-        })?;
-        Self::try_from_unit_complex(self.cos, sin_inv, turns)
+        Self::try_from_unit_complex(self.cos, -self.sin, turns)
     }
 
     fn exp(x: Self::Algebra) -> Result<Self, LieError> {
@@ -353,49 +473,49 @@ impl LieGroup for So2 {
             }
             .into());
         }
-        Self::from_half_angle_tangent(0.5 * x.0)
+        if x.0.abs() <= 1. {
+            // Keep the original numerator. Halving a subnormal and
+            // doubling it again can otherwise erase the entire step.
+            let t = 0.5 * x.0;
+            let d = 1. + t * t;
+            Self::try_from_unit_complex((1. - t * t) / d, x.0 / d, 0)
+        } else {
+            Self::from_half_angle_tangent(0.5 * x.0)
+        }
     }
 
     /// Bounded body-velocity Cayley step reusing `frob-lie`'s exact `CAYLEY_BOUND_SQUARED` gate.
     fn cay_step(self, velocity: Self::Algebra, h: f64) -> Result<Self, LieError> {
-        if !velocity.0.is_finite() {
-            return Err(GaError::NonFinite {
-                context: "So2::cay_step",
-                index: 0,
-            }
-            .into());
-        }
-        if !h.is_finite() || h < 0.0 {
-            return Err(LieError::InvalidStep { step_seconds: h });
-        }
-        if !cayley_admitted(Vec3::new(0.0, 0.0, velocity.0), h)? {
-            // Re-run `so3_step` admission via exact bound refusal helper? Return structured CayleyBound.
-            let omega_h = velocity.0.abs() * h;
-            let bound = det::sqrt(crate::CAYLEY_BOUND_SQUARED);
-            let mut substeps = (omega_h / bound).ceil().max(1.0) as u64;
-            while substeps < u64::MAX
-                && !cayley_admitted(Vec3::new(0.0, 0.0, velocity.0), h / (substeps as f64))?
-            {
-                substeps = substeps.saturating_add(1);
-            }
-            return Err(LieError::CayleyBound(crate::CayleyBound {
-                omega: [0.0, 0.0, velocity.0],
-                step_seconds: h,
-                omega_h,
-                substeps,
-                substep_seconds: h / (substeps as f64),
-            }));
-        }
+        require_admitted(Vec3::new(0., 0., velocity.0), h)?;
         if h == 0.0 {
             return Ok(self);
         }
         let step = Self::cay(So2Tangent(velocity.0 * h))?;
-        self.compose(step)
+        let (c, s) = self.normalized_product(step)?;
+        // A bounded step crosses at most one ray. A sign change near
+        // the positive real axis never increments the winding counter.
+        let carry = if c < 0. && self.sin >= 0. && s < 0. {
+            1
+        } else if c < 0. && self.sin < 0. && s >= 0. {
+            -1
+        } else {
+            0
+        };
+        let turns = self.turns.checked_add(carry).ok_or(GaError::NonFinite {
+            context: "So2::cay_step(turns overflow)",
+            index: 0,
+        })?;
+        Self::try_from_unit_complex(c, s, turns)
     }
 
     /// Inverse Cayley retraction `2 * tan(theta / 2) = 2 * sin / (1 + cos)`.
     fn cay_inv(self) -> Result<Self::Algebra, LieError> {
-        Ok(So2Tangent(2.0 * self.to_half_angle_tangent()?))
+        self.check_principal_cut("So2::cay_inv", LOG_CUT_MARGIN_RAD)?;
+        Ok(So2Tangent(if self.cos < 0. {
+            (2. * (1. - self.cos)) / self.sin
+        } else {
+            (2. * self.sin) / (1. + self.cos)
+        }))
     }
 
     /// Left-trivialized Cayley differential `dcay(x) = 1 / (1 + x^2 / 4)`.
@@ -407,7 +527,12 @@ impl LieGroup for So2 {
             }
             .into());
         }
-        Ok(1.0 / (1.0 + 0.25 * x.0 * x.0))
+        if x.0.abs() > 2. {
+            let r = 2. / x.0;
+            Ok(r * r / (1. + r * r))
+        } else {
+            Ok(1.0 / (1.0 + 0.25 * x.0 * x.0))
+        }
     }
 
     /// Inverse Cayley differential `dcay_inv(x) = 1 + x^2 / 4`, refusing near `+/- pi`.

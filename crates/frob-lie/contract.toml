@@ -19,6 +19,7 @@ on_budget = "reference-path"
 on_calibration = "reference-path"
 
 [features]
+testkit = { tier = "S", dev_only = true }
 conformance = { tier = "S", dev_only = true }
 gauntlet-mutations = { tier = "S", dev_only = true }
 cx-099 = { tier = "S", dev_only = true }

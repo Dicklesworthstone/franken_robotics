@@ -24,6 +24,8 @@ pub mod se3;
 pub mod so2;
 pub mod so3;
 pub mod steps;
+#[cfg(feature = "testkit")]
+pub mod testkit;
 pub mod traits;
 
 // ADR-MARROW-01: re-export `fs-ga` host representation directly; define no

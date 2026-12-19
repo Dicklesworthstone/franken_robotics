@@ -20,6 +20,7 @@ The `Isometry` design action (N13-02) retains the declared determinant separatel
 
 ## Inputs
 
+- The optional `testkit` feature takes a law, group, scalar and case budget. Its Philox streams are keyed by seed, law, case, component and channel. Boundary cases include raw quaternion sign pairs, the planar cut and its neighbours, a 33 m translation and a singular full-turn twist with the same translation.
 - Host `f64` group and algebra values represented directly by `fs-ga` types: `So3`, `Se3`, `So3Tangent`, `Twist`, `Wrench`, `Quat`, `Vec3`, `Motor`, `Mat3`, and `Mat6`.
 - For `cay_step`, algebra coordinates are body angular velocity in radians/second and linear velocity in metres/second, and `h` is a finite nonnegative duration in seconds. Reverse motion uses negated velocity. Both signs of zero duration return the unchanged pose after input validation.
 - Generic scalar inputs over any `S: fs_ad::Real` (including `f64`, `fs_ad::Dual<T, N>`, and test-only `f32` wrappers) passed as fixed-size arrays (`[S; 3]`, `[S; 4]`, `[S; 6]`) to `frob_lie::reference`.
@@ -27,6 +28,7 @@ The `Isometry` design action (N13-02) retains the declared determinant separatel
 
 ## Outputs
 
+- Each `testkit::run_law` report records actual case, boundary and expected-refusal counts, the worst residual and the earliest failed case. Its NDJSON line includes replayable input bits and both compared words. Fewer than 1,000,000 cases sets `partial`. The test driver attaches the source revision and toolchain to records under `target/marrow-laws/`.
 - Group elements (`So3`, `Se3`), Lie-algebra elements (`So3Tangent`, `Twist`), dual elements (`Vec3`, `Wrench`), adjoint and coadjoint linear operators (`Mat3`, `Mat6`), and SI power pairings (`frob_core::qty::Power`).
 - Fallible operations (`compose`, `Se3::inverse`, `exp`, `try_from_quat_lie`, `from_parts_lie`, `try_from_motor_lie`, `rotate_vec`, `transform_point_lie`, `pullback_wrench`) return `Result<_, LieError>` carrying the underlying `fs_ga::GaError` cause without panicking or silently renormalizing.
 - `LieGroup::log`, `cay_inv`, `dcay_inv`, and `dexp_inv` return chart-cut diagnostics when their requested local chart is outside its admitted domain. The inherent upstream `log` and `log_exact` retain their original parity semantics.
@@ -34,6 +36,7 @@ The `Isometry` design action (N13-02) retains the declared determinant separatel
 
 ## Invariants
 
+- Law tests evaluate fixed boundaries before random cases and reduce up to eight contiguous shards in index order. Maximum tolerances are 64 ULP for binary64, 16 ULP for binary32 and zero for exact rows. A unit quantity has scale floor one. A vector uses its infinity norm. Non-finite comparisons fail regardless of tolerance.
 - **ADR-MARROW-01 (No private vector/quaternion/pose vocabulary):** `frob-lie` defines no public vector, quaternion, or pose struct of its own; `So3`, `Se3`, `Twist`, `Wrench`, `Quat`, `Vec3`, `Motor`, `Mat3`, and `Mat6` are re-exported directly from `fs-ga`.
 - **Normative conventions:** `g = (R, p)` is `a_from_b` acting as `x_a = R x_b + p`; twists are `xi = (omega, v)` angular-first; wrenches are `w = (tau, f)` torque-first; `Ad_g(omega, v) = (R omega, R v + p x R omega)`; `Ad*_g = (Ad_g)^{-T}` maps `(tau, f)` to `(R tau + p x R f, R f)`; `[xi, eta] = (omega x eta_omega, omega x eta_v + v x eta_omega)`.
 - **ADR-MARROW-05 (Infinitesimal coadjoint sign):** `ad*_xi = (ad_xi)^T` with no minus sign, satisfying `<ad*_xi mu, eta> = <mu, [xi, eta]>` identically: on `so(3)`, `coad_omega(mu) = mu x omega`; on `se(3)`, `coad_xi(pi, ell) = (pi x omega + ell x v, ell x omega)`.
@@ -50,6 +53,7 @@ The `Isometry` design action (N13-02) retains the declared determinant separatel
 
 ## Refusals
 
+- A law can expect one named refusal on a fixed boundary. An omitted, duplicated or unavailable boundary, a wrong or missing refusal and every unexpected error prevent a passing run. A 33 m pure translation has a finite differential. Its full-turn counterpart exercises the inverse differential's actual singularity.
 - Non-finite inputs, degenerate norms, and unit-norm or PGA-study-condition defects above `fs_ga::UNIT_TOLERANCE` (`4e-12`, with translation-relative tolerance beyond 1 m for `Se3`) are refused as `LieError::Host(GaError)` without panicking or silent renormalization.
 - `FROB-REF-212` (`LieError::CayleyBound`) reports an excessive Cayley increment with its angular velocity, duration, proposed substep count and substep duration. The returned duration is computed as `h / (substeps as f64)` and checked with the same exact predicate; callers admit each proposed substep again. The ranked repairs are subdivision, then the exponential on a tier that provides it.
 - Invalid stepping durations have a distinct typed error. A proposal requiring more than the supported `u64` subdivision count has a distinct unsupported-count error, never a saturated count presented as admitting the step. These are input/planning-domain limits, not singular poses.
@@ -85,6 +89,6 @@ The `Isometry` design action (N13-02) retains the declared determinant separatel
 
 ## Known gaps
 
-- The full N13-08/N13-09 group-law and gate evidence, including the prescribed million-case laws and long repeated-step membership measurements, remain in BD-011. The implemented retractions, differentials and bounded stepping do not close the whole bead or establish those gates. The device guarded predicate and step planner are separate work items.
+- N13-08 supplies the runner and group composition tests. A passing composition row cannot establish all seventeen Marrow rows. Long repeated-step membership, the remaining group-specific stages and the final gate are separate work. The device guarded predicate and step planner are separate work items.
 - Additional groups (`SO(2)` in `BD-012`; `SE(2)`, `SE_2(3)`, `SE_{2+k}(3)`, products in `BD-045`; joint subgroups in `BD-046`), frame-typed wrappers (`BD-047`), reflections (`N13-02`), exact predicate classes (`N13-10`), and single-layout descriptions (`N13-12`) are out of scope for `BD-010`.
 - `fs_ad::Real` is implemented upstream for `f64` and `Dual<T, N>` only; `f32` testing in `BD-010` wraps `f32` locally in test code without modifying `../frankensim`.

@@ -17,12 +17,15 @@ frob-core = { path = "../frob-core" }
 fs-ad = { path = "../../../frankensim/crates/fs-ad", default-features = false }
 fs-ga = { path = "../../../frankensim/crates/fs-ga", default-features = false }
 fs-math = { path = "../../../frankensim/crates/fs-math", default-features = false }
+fs-rand = { path = "../../../frankensim/crates/fs-rand", default-features = false, optional = true }
 
 [dev-dependencies]
 fs-rand = { path = "../../../frankensim/crates/fs-rand", default-features = false }
 
 [features]
 default = []
+# Law fixtures and per-case operations, never linked into the default library.
+testkit = ["dep:fs-rand"]
 # Conformance-only mutation guard (N38b-04): refused under release builds via compile_error!.
 conformance = []
 # Frame-map controls in the planar arm and moment-arm consumers (BD-047).

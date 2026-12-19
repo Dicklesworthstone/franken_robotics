@@ -123,7 +123,7 @@ fn finite_vector(values: [f64; 3], offset: usize, context: &'static str) -> Resu
     Ok(())
 }
 
-fn require_admitted(omega: Vec3, h: f64) -> Result<(), LieError> {
+pub(crate) fn require_admitted(omega: Vec3, h: f64) -> Result<(), LieError> {
     if cayley_admitted(omega, h)? {
         return Ok(());
     }
@@ -250,7 +250,7 @@ fn exact_admitted(omega: [f64; 3], h: f64) -> bool {
 }
 
 /// Decompose the magnitude of a finite binary64 without rounding.
-fn dyadic(value: f64) -> (u64, i32) {
+pub(crate) fn dyadic(value: f64) -> (u64, i32) {
     let bits = value.to_bits();
     let exponent = ((bits >> 52) & 0x7ff) as i32;
     let fraction = bits & 0x000f_ffff_ffff_ffff;
@@ -278,7 +278,7 @@ fn square_pair(pair: u128) -> [u64; 4] {
     product
 }
 
-fn add_word(sum: &mut [u64; ACCUMULATOR_WORDS], mut index: usize, mut value: u64) {
+pub(crate) fn add_word(sum: &mut [u64], mut index: usize, mut value: u64) {
     // Leading zero product words may lie beyond the grid; never index them.
     // All nonzero bits and carries fit by the exponent/top-bit check above.
     while value != 0 {

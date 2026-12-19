@@ -77,7 +77,8 @@ export function controller(w: Float64Array, arm: Arm, body: Body, raw: Float64Ar
 
 /** Use the same body layout and two native substeps as lie_fleet. No
  * high-level navigation servo can complete the task on the learner's behalf. */
-export function track(plant: Plant, body: Body, start: Start, policy: Policy, patch = false, horizon = ticks) {
+export function track(plant: Plant, body: Body, start: Start, policy: Policy, patch = false, horizon = ticks,
+  observe?: (tick: WheelTick) => void) {
   const s = ARCHETYPE_CATALOG[body]!, ctx = centreline(body);
   const x0 = 6.4, y0 = patch ? 7.2 : 14; // native spill edge runs along y=7.20
   if (patch) ctx.terrain = 'patch';
@@ -90,7 +91,9 @@ export function track(plant: Plant, body: Body, start: Start, policy: Policy, pa
   for (let t = 0; t < horizon; t++) {
     const yaw = state[3]!;
     const lateral = (y0 - state[2]!) * Math.cos(yaw) - lookahead * Math.sin(yaw);
-    const cmd = drive(body, policy([lateral, state[4]!], ctx));
+    const input: Observation = [lateral, state[4]!];
+    const action = policy(input, ctx);
+    const cmd = drive(body, action);
     state[17] = cmd.vx;
     state[19] = cmd.omega;
     for (let sub = 0; sub < 2; sub++) {
@@ -104,6 +107,7 @@ export function track(plant: Plant, body: Body, start: Start, policy: Policy, pa
       split = Math.max(split, Math.abs(out[15]! - out[16]!), Math.abs(out[17]! - out[18]!));
       if (force > 0) ctx.contact = 'bumper';
     }
+    observe?.({t, input, action, ctx: {...ctx}, cmd, force, split, slip});
   }
   const progress = state[1]! - x0, error = state[2]! - y0, heading = state[3]!;
   const pass = progress >= 3 && Math.abs(error) <= .07 && Math.abs(heading) <= .08 && peak <= 1.3 && force === 0;
@@ -113,19 +117,27 @@ export function track(plant: Plant, body: Body, start: Start, policy: Policy, pa
 const cpu = () => { const {user, system} = process.cpuUsage(); return user + system; };
 const count = (rows: {pass: boolean}[]) => rows.filter(r => r.pass).length;
 
-export function demonstrations(plant: Plant, seed: number, body: Body = 'ackermann') {
+/** The exact input and twist just consumed by both physics substeps.
+ * Force, grip split and slip are inclusive peaks through this command. */
+export interface WheelTick {
+  t: number; input: Observation; action: Action; ctx: Context;
+  cmd: ReturnType<typeof drive>; force: number; split: number; slip: number;
+}
+
+export function demonstrations(plant: Plant, seed: number, body: Body = 'ackermann',
+  observe?: (clip: number, tick: WheelTick) => void) {
   const random = rng(seed ^ 0x93cf0);
   const starts = Array.from({length: clips.at(-1)!}, (): Start =>
     [1.8 * (random() - .5), .7 * (random() - .5), random() * 1.1]);
   validateSplit(starts, heldOut);
   const startTime = cpu();
-  return starts.map(start => {
+  return starts.map((start, clip) => {
     const samples: Sample[] = [];
     const trajectory = track(plant, body, start, input => {
       const label = teacher(input);
       samples.push({input, label});
       return label;
-    }, false, clipLength);
+    }, false, clipLength, observe && (row => observe(clip, row)));
     if (trajectory.split !== 0 || trajectory.force > 0) throw new Error('asymmetric training trajectory');
     return {samples, start, cpu_us: cpu() - startTime};
   });

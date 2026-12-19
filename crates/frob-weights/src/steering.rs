@@ -10,6 +10,8 @@ use crate::safetensors::{SafeTensorsArchive, TensorData};
 use crate::xray::{Activation, DenseLayer, MlpHead};
 use crate::{TensorDtype, WeightsError};
 
+pub mod orbit;
+
 const WIDTH: usize = 16;
 const PARITY: [f64; 3] = [-1., 1., 1.];
 const EPOCHS: usize = 12;
@@ -233,21 +235,25 @@ impl SteeringFit {
 
     /// Use the exact named layout accepted by weights.xray and weights.eval.
     pub fn checkpoint(&self, arm: Arm) -> Result<SafeTensorsArchive, WeightsError> {
-        let mut archive = SafeTensorsArchive {
-            metadata: Default::default(),
-            tensors: Default::default(),
-        };
-        for layer in &self.heads[arm as usize].layers {
-            let w = &layer.weight;
-            archive.tensors.insert(
-                layer.name.clone(),
-                TensorData::from_f64(vec![w.rows, w.cols], &w.data, TensorDtype::F64)?,
-            );
-            archive.tensors.insert(
-                layer.name.replace(".weight", ".bias"),
-                TensorData::from_f64(vec![w.rows], &layer.bias, TensorDtype::F64)?,
-            );
-        }
-        Ok(archive)
+        archive(&self.heads[arm as usize])
     }
+}
+
+fn archive(head: &MlpHead) -> Result<SafeTensorsArchive, WeightsError> {
+    let mut archive = SafeTensorsArchive {
+        metadata: Default::default(),
+        tensors: Default::default(),
+    };
+    for layer in &head.layers {
+        let w = &layer.weight;
+        archive.tensors.insert(
+            layer.name.clone(),
+            TensorData::from_f64(vec![w.rows, w.cols], &w.data, TensorDtype::F64)?,
+        );
+        archive.tensors.insert(
+            layer.name.replace(".weight", ".bias"),
+            TensorData::from_f64(vec![w.rows], &layer.bias, TensorDtype::F64)?,
+        );
+    }
+    Ok(archive)
 }

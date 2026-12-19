@@ -218,3 +218,256 @@ fn broken_context_uses_matching_raw_and_bad_clips_never_advance_any_arm() {
     }
     assert_eq!(fit.transitions(), 12);
 }
+
+fn label(lateral_m: f64, forward_mps: f64) -> Example {
+    use frob_weights::steering::orbit::WHEELBASE_M;
+    Example {
+        lateral_m,
+        forward_mps,
+        action: [
+            ((2.0 * WHEELBASE_M / 1.15_f64.powi(2)) * lateral_m)
+                .atan()
+                .clamp(-0.52, 0.52),
+            0.82 - 0.15 * lateral_m.abs().min(1.0),
+            0.4 * (forward_mps - 0.82).max(0.0),
+        ],
+    }
+}
+fn source_tick(tick: usize, example: Example) -> frob_weights::steering::orbit::SourceTick {
+    use frob_weights::steering::orbit::{SourceTick, WHEELBASE_M};
+    SourceTick {
+        tick,
+        example,
+        wheelbase_m: WHEELBASE_M,
+        sensor_y_m: 0.0,
+        payload_y_m: 0.0,
+        goal_y_m: 0.0,
+        dry: true,
+        bumper_peak_n: 0.0,
+        friction_split: 0.0,
+        signs: [-1, 1, -1, 1, 1],
+    }
+}
+
+// An independent full 17 by 17 normal system on both actual views and
+// partial-pivoting elimination. It shares neither feature extraction,
+// moment averaging nor block reduction with the candidate.
+fn two_view(
+    head: &frob_weights::xray::MlpHead,
+    examples: &[Example],
+    penalize_bias: bool,
+) -> Vec<Vec<f64>> {
+    let mut g = vec![vec![0.0; 20]; 17];
+    for e in examples {
+        for sign in [-1.0, 1.0] {
+            let mut x = head.layers[0]
+                .forward(&[sign * e.lateral_m, e.forward_mps])
+                .unwrap();
+            x.push(1.0);
+            x.extend([sign * e.action[0], e.action[1], e.action[2]]);
+            for i in 0..17 {
+                for j in 0..20 {
+                    g[i][j] += x[i] * x[j];
+                }
+            }
+        }
+    }
+    for (i, row) in g
+        .iter_mut()
+        .take(if penalize_bias { 17 } else { 16 })
+        .enumerate()
+    {
+        row[i] += 2.0 * examples.len() as f64 * 0.001;
+    }
+    for i in 0..17 {
+        let pivot = (i..17)
+            .max_by(|&a, &b| g[a][i].abs().total_cmp(&g[b][i].abs()))
+            .unwrap();
+        g.swap(i, pivot);
+        let diagonal = g[i][i];
+        assert!(diagonal.abs() > 1e-10);
+        for v in &mut g[i] {
+            *v /= diagonal;
+        }
+        let reference = g[i].clone();
+        for (j, row) in g.iter_mut().enumerate() {
+            if j == i {
+                continue;
+            }
+            let k = row[i];
+            for (a, b) in row.iter_mut().zip(&reference) {
+                *a -= k * b;
+            }
+        }
+    }
+    g
+}
+
+#[test]
+fn native_frozen_fit_matches_both_views_and_independent_backup_at_seven_prefixes() {
+    use frob_learn::policy::orbit::BlockPolicy;
+    use frob_weights::steering::orbit::{Fit, FrozenSteering, PREFIXES};
+    let frozen = FrozenSteering::new(11, [label(-0.222, 1.08), label(0.222, 1.08)]).unwrap();
+    let hidden = SteeringFit::new(11)
+        .policy(Arm::Tied, Some(CONTEXT))
+        .1
+        .layers[0]
+        .clone();
+    let mut raw = SteeringFit::new(11);
+    let mut streams = [Fit::Schur, Fit::Literal, Fit::Analytic, Fit::Ordinary]
+        .map(|arm| frozen.stream(arm).unwrap());
+    let mut examples = Vec::new();
+    let mut tested = 0;
+    for c in 0..64 {
+        let rows = if c == 0 {
+            clip()
+        } else {
+            std::array::from_fn(|j| {
+                let i = c * CLIP_LENGTH + j;
+                label(
+                    (i as f64 * 0.071).sin() * 1.2,
+                    0.85 + 0.35 * (i as f64 * 0.57).cos(),
+                )
+            })
+        };
+        let ticks = std::array::from_fn(|j| source_tick(examples.len() + j, rows[j]));
+        examples.extend(rows);
+        raw.train(Some(CONTEXT), &rows).unwrap();
+        for (i, stream) in streams.iter_mut().enumerate() {
+            let cost = stream.train(&ticks).unwrap();
+            assert_eq!(cost.main.feature_calls, if i == 1 { 24 } else { 12 });
+            assert_eq!((cost.backup_forwards, cost.backup_backwards), (144, 144));
+        }
+        if !PREFIXES.contains(&examples.len()) {
+            continue;
+        }
+        tested += 1;
+        let models = streams
+            .each_ref()
+            .map(|s| s.snapshot(BlockPolicy::Checked).unwrap());
+        let block = &models[0];
+        assert_eq!(block.steps, examples.len());
+        assert_eq!(block.seed, 11);
+        assert_eq!(block.readout.factor_dims, [9, 8]);
+        assert!(block.readout.dense_fallback.is_none());
+        let [primary, backup] = block.archives().unwrap();
+        let encoded = primary.encode_canonical().unwrap();
+        let decoded = SafeTensorsArchive::decode_and_verify(&encoded).unwrap();
+        assert_eq!(decoded.compute_weight_id(), primary.compute_weight_id());
+        assert_eq!(
+            decoded
+                .tensors
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            [
+                "hidden.bias",
+                "hidden.weight",
+                "output.bias",
+                "output.weight"
+            ]
+        );
+        assert_eq!(
+            decoded.tensors["output.weight"].to_f64_vec().unwrap(),
+            block.primary().layers[1].weight.data
+        );
+        assert_eq!(
+            decoded.tensors["output.bias"].to_f64_vec().unwrap(),
+            block.primary().layers[1].bias
+        );
+        let mut wrong = decoded;
+        let a = wrong.tensors["output.weight"].clone();
+        let b = wrong.tensors["hidden.weight"].clone();
+        wrong.tensors.insert("hidden.weight".into(), a);
+        wrong.tensors.insert("output.weight".into(), b);
+        assert_ne!(wrong.compute_weight_id(), primary.compute_weight_id());
+        assert_eq!(
+            backup.compute_weight_id(),
+            raw.checkpoint(Arm::Raw).unwrap().compute_weight_id()
+        );
+        for model in &models {
+            assert_eq!(model.primary().layers[0], hidden);
+            assert_eq!(model.backup(), raw.policy(Arm::Raw, None).1);
+        }
+        let expected = two_view(block.primary(), &examples, false);
+        let penalized = two_view(block.primary(), &examples, true);
+        assert!((penalized[16][18] - expected[16][18]).abs() > 1e-6);
+        for x in [
+            [-1.25, 1.13],
+            [1.25, 1.13],
+            [0.0, 0.0],
+            [-0.45, 0.6],
+            [0.45, 0.6],
+        ] {
+            let mut h = hidden.forward(&x).unwrap();
+            h.push(1.0);
+            for model in &models[..3] {
+                let got = model.primary().forward(&x).unwrap();
+                for (j, a) in got.iter().enumerate() {
+                    let reference = h
+                        .iter()
+                        .zip(&expected)
+                        .map(|(&v, row)| v * row[17 + j])
+                        .sum::<f64>();
+                    assert!(
+                        (a - reference).abs() <= 1e-10,
+                        "n={} output={j} got={a} want={reference}",
+                        examples.len()
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(tested, 7);
+    assert!(
+        examples
+            .iter()
+            .any(|r| r.action[2] > 0.0 && r.action[0].abs() == 0.52)
+    );
+}
+
+#[test]
+fn every_source_tick_is_checked_before_publishing_either_update() {
+    use frob_learn::policy::orbit::BlockPolicy;
+    use frob_weights::steering::orbit::{Fit, FrozenSteering, SourceTick};
+    let a = label(0.222, 1.08);
+    assert!(FrozenSteering::new(11, [a, a]).is_err());
+    let fit = FrozenSteering::new(11, [label(-0.222, 1.08), a]).unwrap();
+    let mut live = fit.stream(Fit::Schur).unwrap();
+    let mut control = fit.stream(Fit::Schur).unwrap();
+    let initial = std::array::from_fn(|i| source_tick(i, clip()[i]));
+    let next = std::array::from_fn(|i| source_tick(i + 12, label(1.0 - i as f64 / 7.0, 0.92)));
+    live.train(&initial).unwrap();
+    assert!(live.train(&initial).is_err());
+    let invalid: [fn(&mut SourceTick); 12] = [
+        |t| t.tick += 1,
+        |t| t.sensor_y_m = 0.01,
+        |t| t.goal_y_m = 0.1,
+        |t| t.payload_y_m = f64::NAN,
+        |t| t.dry = false,
+        |t| t.bumper_peak_n = 0.1,
+        |t| t.friction_split = 1e-9,
+        |t| t.signs[2] = 1,
+        |t| t.wheelbase_m += 0.1,
+        |t| t.example.action[1] = f64::NAN,
+        |t| t.example.action[0] *= -1.0,
+        |t| t.example.action = [0.0; 3],
+    ];
+    for mutate in invalid {
+        let mut bad = next;
+        mutate(&mut bad[11]);
+        assert!(live.train(&bad).is_err());
+        assert_eq!(live.originals(), 12);
+    }
+    live.train(&next).unwrap();
+    control.train(&initial).unwrap();
+    control.train(&next).unwrap();
+    let ids = |s: &frob_weights::steering::orbit::Stream<'_>| {
+        s.snapshot(BlockPolicy::Checked)
+            .unwrap()
+            .archives()
+            .unwrap()
+            .map(|a| a.compute_weight_id())
+    };
+    assert_eq!(ids(&live), ids(&control));
+}

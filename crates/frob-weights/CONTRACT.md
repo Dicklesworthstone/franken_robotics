@@ -19,6 +19,7 @@ Layer 4, Rank 8 — Decision plane — Tier Frontier (`WP-82`, `ADR-WS-09`, `UWS
 
 ## Invariants
 
+- **Offline steering fits.** `steering::orbit` freezes the seed's tied tanh features and fits the last affine layer with `frob-learn` on validated Ackermann samples. The supervisor checks every command interval for sensor, load, goal, terrain, contact, channel and teacher agreement. It rejects a whole clip before either checkpoint advances on failure. The native panel requires an external pin, the prefix source digest and the independently fitted raw backup. The paired evaluator and steering defaults are separate.
 - **No LLM in real-time control loops (§6.3):** Frontier agents interact with `frob-weights` strictly offline; only deterministic patched weights execute at runtime.
 - **Canonical content addressing (D0):** `WeightId` and `PatchId` hash sorted tensor names, dtypes, shapes, and canonical little-endian bytes via BLAKE3 (`frob-core::id::hash_blob`); tensor insertion order never changes an identity.
 - **Typed stride boundary (`BD-036`):** No raw stride tuple crosses the byte-stride / element-stride conversion boundary; negative strides materialize or refuse cleanly.

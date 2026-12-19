@@ -1045,6 +1045,7 @@ name = "frob-weights"
 version = "0.0.1"
 dependencies = [
  "frob-core",
+ "frob-learn",
 ]
 
 [[package]]

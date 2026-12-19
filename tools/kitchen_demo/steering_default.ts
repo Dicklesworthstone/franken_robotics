@@ -40,7 +40,7 @@ export type Checkpoint = ReturnType<typeof loadCheckpoint>;
  * speed limit. Bound that net step relative to the measurement, in both
  * directions. 0.10 m/s over the first 1/60 s substep asks for at most
  * 6 m/s² longitudinally on the dry course. Never delay a stop request. */
-function wheelAction([angle,throttle,brake]: Action, speed: number, gain: number): Action {
+export function wheelAction([angle,throttle,brake]: Action, speed: number, gain: number): Action {
   const steer = Math.min(.52,Math.max(-.52,gain*angle));
   const target = Math.min(1,Math.max(0,throttle)) - Math.min(1,Math.max(0,brake));
   if (target <= 0 || Math.abs(target-speed) <= .10) return [steer,throttle,brake];

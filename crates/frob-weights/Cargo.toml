@@ -14,6 +14,7 @@ rank = 8
 
 [dependencies]
 frob-core = { path = "../frob-core" }
+frob-learn = { path = "../frob-learn" }
 
 [lints]
 workspace = true

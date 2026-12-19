@@ -4,7 +4,9 @@
 
 use std::f64::consts::TAU;
 
-use frob_autopsy::{RoughSigError, chen_multiply, compute_level3_signature, signature_distance};
+use frob_autopsy::{
+    RoughSigError, RoughSignature, chen_multiply, compute_level3_signature, signature_distance,
+};
 
 #[test]
 fn rough_signature_detects_mean_variance_matched_phase_chatter_and_obeys_chen_reparam_invariance() {
@@ -56,4 +58,23 @@ fn rough_signature_detects_mean_variance_matched_phase_chatter_and_obeys_chen_re
             max: 6
         })
     );
+
+    // Overflowing segment/signature fails closed with NonFiniteSample instead of returning +inf
+    let huge_path = vec![vec![-1e308], vec![1e308]];
+    assert!(matches!(
+        compute_level3_signature(&huge_path),
+        Err(RoughSigError::NonFiniteSample { .. })
+    ));
+
+    // Malformed signature shape fails closed with DimensionMismatch instead of panicking
+    let mut malformed = RoughSignature::identity(2);
+    malformed.s2.pop();
+    assert!(matches!(
+        chen_multiply(&malformed, &RoughSignature::identity(2)),
+        Err(RoughSigError::DimensionMismatch { .. })
+    ));
+    assert!(matches!(
+        signature_distance(&malformed, &RoughSignature::identity(2)),
+        Err(RoughSigError::DimensionMismatch { .. })
+    ));
 }

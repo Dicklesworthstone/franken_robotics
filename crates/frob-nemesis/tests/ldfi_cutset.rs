@@ -45,4 +45,17 @@ fn ldfi_breaks_two_factor_coupled_failure_in_at_most_5_probes_and_respects_64_va
     assert_eq!(called, 0);
     assert_eq!(zero_out.probes_executed, 0);
     assert!(zero_out.breaking_cutset.is_none());
+
+    // SobolBudgetFallback (>64 variables) uses probes beyond 32 when max_probes > 32
+    let fallback_out = ldfi_search_faults(45, 1, |faults: &BTreeSet<u32>| {
+        if faults.contains(&38) {
+            Err(())
+        } else {
+            Ok(ProvenanceLineage::from_slice(
+                &(0u32..70).collect::<Vec<_>>(),
+            ))
+        }
+    });
+    assert_eq!(fallback_out.mode, LdfiMode::SobolBudgetFallback);
+    assert_eq!(fallback_out.breaking_cutset, Some(BTreeSet::from([38u32])));
 }

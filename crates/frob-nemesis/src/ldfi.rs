@@ -165,7 +165,7 @@ where
     }
 
     while probes < max_probes {
-        let (m, candidates) = minimal_hitting_sets(&lineages, max_cutset_size, 32);
+        let (m, candidates) = minimal_hitting_sets(&lineages, max_cutset_size, max_probes.max(32));
         mode = m;
         let next_cand = candidates.into_iter().find(|c| {
             let key: Vec<u32> = c.iter().copied().collect();

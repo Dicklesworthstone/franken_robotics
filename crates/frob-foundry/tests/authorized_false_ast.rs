@@ -54,4 +54,20 @@ fn foundry_packet_statically_forbids_authorization_and_enacts_worst_case_toleran
     );
     let err = PacketAuthorization::parse_json(&forged).expect_err("must reject forged release");
     assert_eq!(err.code, RefusalCode::FrobRef816);
+
+    // Scale-normalized RSS stays finite and <= worst-case half-width even at large finite scale (1e200)
+    let large = compute_worst_case_stackup(&[
+        ToleranceContributor {
+            part_name: "a".to_owned(),
+            nominal: Length::new(0.0),
+            half_width: Length::new(1e200),
+        },
+        ToleranceContributor {
+            part_name: "b".to_owned(),
+            nominal: Length::new(0.0),
+            half_width: Length::new(1e200),
+        },
+    ]);
+    assert!(large.refuted_rss_reference.value().is_finite());
+    assert!(large.refuted_rss_reference.value() < large.worst_case_half_width.value());
 }

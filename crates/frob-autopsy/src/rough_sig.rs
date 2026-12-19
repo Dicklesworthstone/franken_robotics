@@ -111,6 +111,9 @@ impl RoughSignature {
     #[must_use]
     pub fn levy_area(&self, i: usize, j: usize) -> f64 {
         let d = self.dim;
+        if i >= d || j >= d || self.s2.len() < d.saturating_mul(d) {
+            return f64::NAN;
+        }
         0.5 * (self.s2[i * d + j] - self.s2[j * d + i])
     }
 
@@ -125,6 +128,31 @@ impl RoughSignature {
         }
         worst
     }
+
+    fn validate_shapes(&self) -> Result<(), RoughSigError> {
+        let d = self.dim;
+        let expected2 = d.saturating_mul(d);
+        let expected3 = expected2.saturating_mul(d);
+        if self.s1.len() != d {
+            return Err(RoughSigError::DimensionMismatch {
+                left: d,
+                right: self.s1.len(),
+            });
+        }
+        if self.s2.len() != expected2 {
+            return Err(RoughSigError::DimensionMismatch {
+                left: expected2,
+                right: self.s2.len(),
+            });
+        }
+        if self.s3.len() != expected3 {
+            return Err(RoughSigError::DimensionMismatch {
+                left: expected3,
+                right: self.s3.len(),
+            });
+        }
+        Ok(())
+    }
 }
 
 /// Exact Chen tensor product `Sig(X * Y) = Sig(X) \otimes Sig(Y)` truncated at Level 3.
@@ -138,6 +166,8 @@ pub fn chen_multiply(
             right: b.dim,
         });
     }
+    a.validate_shapes()?;
+    b.validate_shapes()?;
     let d = a.dim;
     let mut s1 = vec![0.0; d];
     let mut s2 = vec![0.0; d * d];
@@ -202,9 +232,24 @@ pub fn compute_level3_signature(path: &[Vec<f64>]) -> Result<RoughSignature, Rou
     for t in 1..path.len() {
         for c in 0..d {
             dx[c] = path[t][c] - path[t - 1][c];
+            if !dx[c].is_finite() {
+                return Err(RoughSigError::NonFiniteSample {
+                    point_idx: t,
+                    channel: c,
+                });
+            }
         }
         let seg = RoughSignature::from_segment(&dx);
         acc = chen_multiply(&acc, &seg)?;
+        if acc.s1.iter().any(|v| !v.is_finite())
+            || acc.s2.iter().any(|v| !v.is_finite())
+            || acc.s3.iter().any(|v| !v.is_finite())
+        {
+            return Err(RoughSigError::NonFiniteSample {
+                point_idx: t,
+                channel: 0,
+            });
+        }
     }
     Ok(acc)
 }
@@ -217,20 +262,29 @@ pub fn signature_distance(a: &RoughSignature, b: &RoughSignature) -> Result<f64,
             right: b.dim,
         });
     }
-    let d1: f64 =
+    a.validate_shapes()?;
+    b.validate_shapes()?;
+    let diffs =
         a.s1.iter()
             .zip(b.s1.iter())
-            .map(|(&x, &y)| (x - y).powi(2))
-            .sum();
-    let d2: f64 =
-        a.s2.iter()
-            .zip(b.s2.iter())
-            .map(|(&x, &y)| (x - y).powi(2))
-            .sum();
-    let d3: f64 =
-        a.s3.iter()
-            .zip(b.s3.iter())
-            .map(|(&x, &y)| (x - y).powi(2))
-            .sum();
-    Ok((d1 + d2 + d3).sqrt())
+            .chain(a.s2.iter().zip(b.s2.iter()))
+            .chain(a.s3.iter().zip(b.s3.iter()));
+    let mut max_half = 0.0_f64;
+    for (&x, &y) in diffs.clone() {
+        let h = (0.5 * x - 0.5 * y).abs();
+        if !h.is_finite() {
+            return Ok(h);
+        }
+        max_half = max_half.max(h);
+    }
+    if max_half == 0.0 {
+        return Ok(0.0);
+    }
+    let scaled_sq: f64 = diffs
+        .map(|(&x, &y)| {
+            let d = (0.5 * x - 0.5 * y) / max_half;
+            d * d
+        })
+        .sum();
+    Ok(2.0 * max_half * scaled_sq.sqrt())
 }

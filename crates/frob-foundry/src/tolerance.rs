@@ -30,18 +30,30 @@ pub struct WorstCaseToleranceBox {
 pub fn compute_worst_case_stackup(contributors: &[ToleranceContributor]) -> WorstCaseToleranceBox {
     let mut nom = 0.0_f64;
     let mut wc = 0.0_f64;
-    let mut rss_sq = 0.0_f64;
+    let mut max_h = 0.0_f64;
     for c in contributors {
         let h = c.half_width.value().abs();
         nom += c.nominal.value();
         wc += h;
-        rss_sq += h * h;
+        max_h = max_h.max(h);
     }
+    let rss = if max_h.is_finite() && max_h > 0.0 {
+        let scaled_sq: f64 = contributors
+            .iter()
+            .map(|c| {
+                let s = c.half_width.value().abs() / max_h;
+                s * s
+            })
+            .sum();
+        max_h * scaled_sq.sqrt()
+    } else {
+        max_h
+    };
     WorstCaseToleranceBox {
         nominal_total: Length::new(nom),
         worst_case_half_width: Length::new(wc),
         min_bound: Length::new(nom - wc),
         max_bound: Length::new(nom + wc),
-        refuted_rss_reference: Length::new(rss_sq.sqrt()),
+        refuted_rss_reference: Length::new(rss),
     }
 }

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.analyze.symmetry.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["design"]},
+  "required": ["design"],
+  "properties": {
+    "design": {"type": "string", "minLength": 1},
+    "task": {"type": "string", "minLength": 1},
+    "near_rank": {"type": "integer", "minimum": 0, "default": 2}
+  },
+  "additionalProperties": false,
+  "examples": [{"design": "velocity-quad-sym", "task": "flat-velocity"}]
+}

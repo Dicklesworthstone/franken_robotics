@@ -34,6 +34,7 @@ on_calibration = "reference-path"
 
 [features]
 referee = { tier = "S" }
+frontier-equivariant = { tier = "F" }
 
 [[gate]]
 id = "GATE-TETHER-01"

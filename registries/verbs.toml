@@ -359,6 +359,46 @@ purpose = "Measure rank agreement between two rungs in a stratum and write the l
 use_when = "Checking which strata allow a lower rung or tier to choose finalists or discard designs."
 wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
 
+# VERBS-analyze A-03. Exact channel actions on the native planar layouts.
+[[verb]]
+name = "analyze.symmetry"
+cluster = "analyze"
+kind = "read"
+tier = "S"
+capabilities = ["analyze:read"]
+input_schema = "frob.analyze.symmetry.in/1"
+output_schema = "frob.analyze.symmetry.out/1"
+refusals = ["FROB-REF-214", "FROB-REF-215"]
+idempotent = true
+cost_model = "static: exact enumeration of the calibrated symmetry group and signed channel actions"
+first_milestone = "M1"
+task_clusters = ["analyze-body", "symmetry"]
+examples = ["frob analyze symmetry quad-a --json", "frob analyze symmetry velocity-quad-front-lidar --task flat-velocity --json"]
+owner = "frob-analyze"
+purpose = "Inspect mechanical and observed symmetry, excluded generators and repairs."
+use_when = "Choosing a group for policy tying on the native flat-velocity task."
+
+# VERBS-train. Architecture admission is live. The N23a-14 job executor
+# and additional backend-specific options are staged separately.
+[[verb]]
+name = "train.start"
+cluster = "train"
+kind = "run"
+tier = "S"
+capabilities = ["train:run"]
+input_schema = "frob.train.start.in/1"
+output_schema = "frob.train.start.out/1"
+refusals = ["FROB-REF-161", "FROB-REF-598"]
+idempotent = false
+cost_model = "estimated: CPU architecture admission for --dry-run, zero environment steps"
+first_milestone = "M2"
+task_clusters = ["learn"]
+examples = ["frob train start quad-a --task flat-velocity --algo ppo --dry-run --key tr-1 --json", "frob train start velocity-quad-front-lidar --task flat-velocity --tying equivariant --group obs --dry-run --key tr-2 --json"]
+owner = "frob-learn"
+purpose = "Check the training architecture and policy symmetry before collecting observations."
+use_when = "Checking the admitted group, expanded layer widths and free parameter count with --dry-run."
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
 # VERBS-weights (WP-82, ADR-WS-09, N37-REF FROB-REF-832).
 [[verb]]
 name = "weights.inspect"

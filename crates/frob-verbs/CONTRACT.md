@@ -282,6 +282,8 @@ committed step counter and per-scope totals under `envelope_class.meter`.
 
 ## Oracles
 
+- Under `referee`, `analyze.symmetry` enumerates the signed channel actions of the planar velocity layouts and reapplies each proposed calibration or payload edit. `train.start --dry-run` validates those layouts and counts independent actor and critic parameters. The `frontier-equivariant` feature additionally admits `--tying equivariant`. Its widths count copies of the regular representation. `handlers::train::tests` and `scripts/e2e/learn_equivariant_net.sh` check the schemas, counts, excluded generator and identity-group refusal.
+
 - The `handlers::control::tests` module exercises the registered input and output schemas, physical latch and strip trials, same-key replay, a second invocation, conflicting keys and unknown fixture controls against a fresh Chronicle store. `scripts/e2e/control_equivariance.sh` drives the CLI and parity negative controls.
 
 - Known-answer name mappings (`design.check` → `design_check`, `telemetry.inspect-pixel` → `telemetry_inspect_pixel`, `robot-docs` → `robot_docs`) and base-tool set `{session_focus, job_wait, job_cancel}`.
@@ -293,6 +295,8 @@ committed step counter and per-scope totals under `envelope_class.meter`.
 - Unit-test conventions (`STD-TEST`): [docs/testing/CONVENTIONS.md](../../docs/testing/CONVENTIONS.md) governs test placement, registry-bound naming, the no-mocks rule, and determinism lanes.
 
 ## Known gaps
+
+- The native flat-velocity training command handles architecture admission only. It never collects a transition or submits a job. The empirical observation check runs during physical collection in the native learner. The training job executor and other task and backend options require N23a-14.
 
 - `registries/verbs.toml` begins schema-valid with zero `[[verb]]` rows at N32a-02; M0 operator verb entries (`doctor`, `capabilities`, `schema`, `robot-docs`) land in BD-022 and milestone verb rows in BD-137..BD-409.
 - Derivation (NJL-01). Variation 9 adds `FROB-REF-734` and `FROB-REF-828` when their N37-REF rows enter the refusal registry. NJL-02 runs the CLI stages with the BD-022 binary. BD-023 owns MCP parity, and N32a-09 and BD-138 supply the M1 session admission needed by stage 7. The script exits 77 when the CLI binary is absent.

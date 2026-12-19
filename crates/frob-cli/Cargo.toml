@@ -26,6 +26,7 @@ frob-core = { path = "../frob-core" }
 # UBR-03: referee is opt-in (`--features referee`) so default CLI builds stay isolated from volatile `../frankensim`.
 default = []
 referee = ["frob-verbs/referee"]
+frontier-equivariant = ["referee", "frob-verbs/frontier-equivariant"]
 
 [lints]
 workspace = true

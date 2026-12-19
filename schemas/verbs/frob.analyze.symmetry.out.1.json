@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.analyze.symmetry.out/1",
+  "type": "object",
+  "$defs": {
+    "element": {"enum": ["e", "m_lr", "m_fa", "r"]},
+    "group": {
+      "type": "object", "required": ["order", "name", "generators", "elements"],
+      "properties": {
+        "order": {"enum": [1, 2, 4]},
+        "name": {"enum": ["identity", "C2", "C2xC2"]},
+        "elements": {"type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 4, "items": {"$ref": "#/$defs/element"}},
+        "generators": {"type": "array", "uniqueItems": true, "maxItems": 2, "items": {"enum": ["m_lr", "m_fa"]}}
+      },
+      "additionalProperties": false
+    },
+    "map": {
+      "type": "object", "required": ["roles", "permutation", "signs"],
+      "properties": {
+        "roles": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"}},
+        "permutation": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer", "minimum": 0}},
+        "signs": {"type": "array", "minItems": 1, "items": {"enum": [-1, 1]}}
+      },
+      "additionalProperties": false
+    },
+    "edits": {
+      "type": "array", "minItems": 1, "maxItems": 2,
+      "items": {
+        "type": "object", "required": ["op", "path", "current", "image", "value"],
+        "properties": {
+          "op": {"const": "replace"}, "path": {"enum": ["/calibration/4", "/payload/0"]},
+          "current": {"type": "object"}, "image": {"type": "object"}, "value": {"type": "object"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "breaker": {
+      "type": "object", "required": ["element", "field", "rank", "edits", "predicted_obs"],
+      "properties": {
+        "element": {"$ref": "#/$defs/element"}, "field": {"type": "string"},
+        "rank": {"enum": [1, 2]}, "edits": {"$ref": "#/$defs/edits"},
+        "predicted_obs": {"$ref": "#/$defs/group"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": ["design", "task", "mech", "obs", "obs_scope", "representations", "breakers", "near_symmetries", "forced_ties", "route", "next_actions"],
+  "properties": {
+    "design": {"enum": ["velocity-quad-sym", "velocity-quad-front-lidar", "velocity-quad-loaded"]},
+    "task": {"const": "flat-velocity"},
+    "mech": {"$ref": "#/$defs/group"},
+    "obs": {"$ref": "#/$defs/group"},
+    "obs_scope": {"type": "string"},
+    "representations": {
+      "type": "array", "minItems": 1, "maxItems": 4,
+      "items": {
+        "type": "object", "required": ["element", "observations", "actions"],
+        "properties": {
+          "element": {"$ref": "#/$defs/element"},
+          "observations": {"$ref": "#/$defs/map"}, "actions": {"$ref": "#/$defs/map"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "breakers": {"type": "array", "items": {"$ref": "#/$defs/breaker"}},
+    "near_symmetries": {"type": "array", "items": {"$ref": "#/$defs/breaker"}},
+    "forced_ties": {"type": "array", "items": {"type": "object", "required": ["element", "dimension", "basis"]}},
+    "route": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "object", "required": ["element", "method"]}},
+    "next_actions": {"type": "array", "items": {"$ref": "#/$defs/edits"}}
+  },
+  "additionalProperties": false,
+  "examples": [{
+    "design": "velocity-quad-sym", "task": "flat-velocity",
+    "mech": {"order": 4, "name": "C2xC2", "elements": ["e", "m_lr", "m_fa", "r"], "generators": ["m_lr", "m_fa"]},
+    "obs": {"order": 4, "name": "C2xC2", "elements": ["e", "m_lr", "m_fa", "r"], "generators": ["m_lr", "m_fa"]},
+    "obs_scope": "calibrated planar task channels before physical collection",
+    "representations": [
+      {"element": "e",
+       "observations": {
+         "roles": ["command.vx","command.vy","command.yaw_rate","body.vx","body.vy","body.yaw_rate","gravity.x","gravity.y","traction.left","traction.right","leg[0].stance","leg[1].stance","leg[2].stance","leg[3].stance","range.center"],
+         "permutation": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14], "signs": [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]},
+       "actions": {
+         "roles": ["leg[0].pitch","leg[0].roll","leg[1].pitch","leg[1].roll","leg[2].pitch","leg[2].roll","leg[3].pitch","leg[3].roll"],
+         "permutation": [0,1,2,3,4,5,6,7], "signs": [1,1,1,1,1,1,1,1]}},
+      {"element": "m_lr",
+       "observations": {
+         "roles": ["command.vx","command.vy","command.yaw_rate","body.vx","body.vy","body.yaw_rate","gravity.x","gravity.y","traction.left","traction.right","leg[0].stance","leg[1].stance","leg[2].stance","leg[3].stance","range.center"],
+         "permutation": [0,1,2,3,4,5,6,7,9,8,11,10,13,12,14], "signs": [1,-1,-1,1,-1,-1,1,-1,1,1,1,1,1,1,1]},
+       "actions": {
+         "roles": ["leg[0].pitch","leg[0].roll","leg[1].pitch","leg[1].roll","leg[2].pitch","leg[2].roll","leg[3].pitch","leg[3].roll"],
+         "permutation": [2,3,0,1,6,7,4,5], "signs": [1,-1,1,-1,1,-1,1,-1]}},
+      {"element": "m_fa",
+       "observations": {
+         "roles": ["command.vx","command.vy","command.yaw_rate","body.vx","body.vy","body.yaw_rate","gravity.x","gravity.y","traction.left","traction.right","leg[0].stance","leg[1].stance","leg[2].stance","leg[3].stance","range.center"],
+         "permutation": [0,1,2,3,4,5,6,7,8,9,12,13,10,11,14], "signs": [-1,1,-1,-1,1,-1,-1,1,1,1,1,1,1,1,1]},
+       "actions": {
+         "roles": ["leg[0].pitch","leg[0].roll","leg[1].pitch","leg[1].roll","leg[2].pitch","leg[2].roll","leg[3].pitch","leg[3].roll"],
+         "permutation": [4,5,6,7,0,1,2,3], "signs": [-1,1,-1,1,-1,1,-1,1]}},
+      {"element": "r",
+       "observations": {
+         "roles": ["command.vx","command.vy","command.yaw_rate","body.vx","body.vy","body.yaw_rate","gravity.x","gravity.y","traction.left","traction.right","leg[0].stance","leg[1].stance","leg[2].stance","leg[3].stance","range.center"],
+         "permutation": [0,1,2,3,4,5,6,7,9,8,13,12,11,10,14], "signs": [-1,-1,1,-1,-1,1,-1,-1,1,1,1,1,1,1,1]},
+       "actions": {
+         "roles": ["leg[0].pitch","leg[0].roll","leg[1].pitch","leg[1].roll","leg[2].pitch","leg[2].roll","leg[3].pitch","leg[3].roll"],
+         "permutation": [6,7,4,5,2,3,0,1], "signs": [-1,-1,-1,-1,-1,-1,-1,-1]}}
+    ],
+    "breakers": [], "near_symmetries": [], "next_actions": [],
+    "forced_ties": [
+      {"element": "m_lr", "dimension": 4, "basis": [
+        [{"channel": 0, "sign": 1}, {"channel": 2, "sign": 1}],
+        [{"channel": 1, "sign": 1}, {"channel": 3, "sign": -1}],
+        [{"channel": 4, "sign": 1}, {"channel": 6, "sign": 1}],
+        [{"channel": 5, "sign": 1}, {"channel": 7, "sign": -1}]]},
+      {"element": "m_fa", "dimension": 4, "basis": [
+        [{"channel": 0, "sign": 1}, {"channel": 4, "sign": -1}],
+        [{"channel": 1, "sign": 1}, {"channel": 5, "sign": 1}],
+        [{"channel": 2, "sign": 1}, {"channel": 6, "sign": -1}],
+        [{"channel": 3, "sign": 1}, {"channel": 7, "sign": 1}]]},
+      {"element": "r", "dimension": 4, "basis": [
+        [{"channel": 0, "sign": 1}, {"channel": 6, "sign": -1}],
+        [{"channel": 1, "sign": 1}, {"channel": 7, "sign": -1}],
+        [{"channel": 2, "sign": 1}, {"channel": 4, "sign": -1}],
+        [{"channel": 3, "sign": 1}, {"channel": 5, "sign": -1}]]}
+    ],
+    "route": [
+      {"element": "e", "method": "exact-field-arithmetic"},
+      {"element": "m_lr", "method": "exact-field-arithmetic"},
+      {"element": "m_fa", "method": "exact-field-arithmetic"},
+      {"element": "r", "method": "exact-field-arithmetic"}
+    ]
+  }]
+}

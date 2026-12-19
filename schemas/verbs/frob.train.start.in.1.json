@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.train.start.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["design"]},
+  "required": ["design", "task"],
+  "properties": {
+    "design": {"type": "string", "minLength": 1},
+    "task": {"type": "string", "minLength": 1},
+    "algo": {"type": "string", "const": "ppo"},
+    "network": {"type": "string", "maxLength": 84, "pattern": "^mlp:[1-9][0-9]*(,[1-9][0-9]*)*$"},
+    "tying": {"type": "string", "enum": ["none", "augmentation", "equivariant"]},
+    "group": {"type": "string", "enum": ["obs", "mech"]},
+    "dry_run": {"type": "boolean", "description": "Only admit the architecture and count free parameters."}
+  },
+  "if": {"required": ["group"]},
+  "then": {"required": ["tying"], "properties": {"tying": {"const": "equivariant"}}},
+  "additionalProperties": false,
+  "examples": [
+    {"design": "velocity-quad-sym", "task": "flat-velocity", "network": "mlp:64,64,32", "tying": "equivariant", "dry_run": true},
+    {"design": "velocity-quad-front-lidar", "task": "flat-velocity", "group": "obs", "tying": "equivariant", "dry_run": true}
+  ]
+}

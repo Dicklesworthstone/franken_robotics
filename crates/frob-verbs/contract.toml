@@ -23,6 +23,7 @@ registry-only = { tier = "S" }
 handlers = { tier = "S" }
 meter = { tier = "S" }
 referee = { tier = "S" }
+frontier-equivariant = { tier = "F" }
 conformance = { tier = "S" }
 gauntlet-mutations = { tier = "S" }
 nc-bare-unknown-verb = { tier = "S" }

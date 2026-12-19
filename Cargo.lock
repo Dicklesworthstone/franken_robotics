@@ -700,6 +700,7 @@ dependencies = [
  "docking_exact",
  "franken-kernel",
  "frob-actuate",
+ "frob-algebra",
  "frob-analyze",
  "frob-arena",
  "frob-cert",
@@ -1041,6 +1042,7 @@ dependencies = [
  "frob-control",
  "frob-core",
  "frob-fsim",
+ "frob-learn",
  "frob-weights",
  "frob-worldmodel",
 ]

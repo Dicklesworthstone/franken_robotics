@@ -17,6 +17,9 @@ mod control;
 pub(crate) use control::symmetry::check_budget as check_event_budget;
 #[path = "verbs/sim_run.rs"]
 mod sim_run;
+#[cfg(feature = "referee")]
+#[path = "verbs/train.rs"]
+mod train;
 #[path = "verbs/weights.rs"]
 mod weights;
 #[path = "verbs/wm.rs"]
@@ -41,6 +44,8 @@ pub fn handler_table() -> HandlerTable {
     #[cfg(feature = "referee")]
     control::register(&mut table);
     sim_run::register(&mut table);
+    #[cfg(feature = "referee")]
+    train::register(&mut table);
     weights::register(&mut table);
     wm::register(&mut table);
     table

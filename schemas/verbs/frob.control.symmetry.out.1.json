@@ -70,5 +70,33 @@
   "if": {"required": ["events"]},
   "then": {"required": ["steps", "method", "strict"]},
   "else": {"not": {"anyOf": [{"required": ["steps"]}, {"required": ["method"]}, {"required": ["strict"]}]}},
-  "additionalProperties": false
+  "additionalProperties": false,
+  "examples": [{
+    "design": "quad-sym", "task": "stand",
+    "mech": {
+      "order": 4, "elements": ["e", "m_lr", "m_fa", "r"], "generators": ["m_lr", "m_fa"],
+      "actions": [
+        {"name": "e", "det": 1, "matrix": [[1,0,0],[0,1,0],[0,0,1]],
+         "body_perm": [0,1,2,3], "joint_perm": [0,1,2,3,4,5,6,7,8,9,10,11],
+         "joint_signs": [1,1,1,1,1,1,1,1,1,1,1,1]},
+        {"name": "m_lr", "det": -1, "matrix": [[1,0,0],[0,-1,0],[0,0,1]],
+         "body_perm": [1,0,3,2], "joint_perm": [3,4,5,0,1,2,9,10,11,6,7,8],
+         "joint_signs": [-1,1,1,-1,1,1,-1,1,1,-1,1,1]},
+        {"name": "m_fa", "det": -1, "matrix": [[-1,0,0],[0,1,0],[0,0,1]],
+         "body_perm": [2,3,0,1], "joint_perm": [6,7,8,9,10,11,0,1,2,3,4,5],
+         "joint_signs": [1,-1,-1,1,-1,-1,1,-1,-1,1,-1,-1]},
+        {"name": "r", "det": 1, "matrix": [[-1,0,0],[0,-1,0],[0,0,1]],
+         "body_perm": [3,2,1,0], "joint_perm": [9,10,11,6,7,8,3,4,5,0,1,2],
+         "joint_signs": [-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1]}
+      ]
+    },
+    "obs": {"elements": ["e", "m_lr", "m_fa", "r"], "breakers": []},
+    "stabilizers": {
+      "gravity": {"elements": ["e", "m_lr", "m_fa", "r"], "remaining": ["e", "m_lr", "m_fa", "r"], "removed": [], "witnesses": []},
+      "boundary": {"elements": ["e", "m_lr", "m_fa", "r"], "remaining": ["e", "m_lr", "m_fa", "r"], "removed": [], "witnesses": []},
+      "contact": {"elements": ["e", "m_lr", "m_fa", "r"], "remaining": ["e", "m_lr", "m_fa", "r"], "removed": [], "witnesses": []},
+      "twist": {"elements": ["e", "m_lr", "m_fa", "r"], "remaining": ["e", "m_lr", "m_fa", "r"], "removed": [], "witnesses": []}
+    },
+    "use": {"id": "example:quad-sym", "context_id": "example:level-stand", "elements": ["e", "m_lr", "m_fa", "r"], "mode": "none declared"}
+  }]
 }

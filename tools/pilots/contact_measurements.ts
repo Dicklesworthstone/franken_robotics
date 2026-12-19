@@ -20,6 +20,7 @@ const wetZone = {id: 'left', bounds: [10.1, 12, 12, 13.4] as const,
   mu: .28, outer: .03, width: .06, smooth: true};
 
 type V = [number, number, number];
+type Joint = {parent: string, index: number, axis: V, xyz: V, rpy: V};
 
 function axisTurn([a,b,c]: V, angle: number, [x,y,z]: V): V {
   const s = Math.sin(angle), k = Math.cos(angle), d = (1-k)*(a*x+b*y+c*z);
@@ -29,7 +30,7 @@ function axisTurn([a,b,c]: V, angle: number, [x,y,z]: V): V {
 // Decode only the fixed/revolute chains emitted by robot_urdf.ts. Missing
 // joints fail capture. Ground truth poses never enter this measurement.
 export function encoderLever(urdf: string, root: string, ankle: string, names: readonly string[], sole: V) {
-  const joints = new Map<string, {parent: string, index: number, axis: V, xyz: V, rpy: V}>();
+  const joints = new Map<string, Joint>();
   const triple = (s: string): V => {
     const v = s.trim().split(/\s+/).map(Number);
     if (v.length !== 3 || !v.every(Number.isFinite)) throw new Error('invalid joint vector');
@@ -45,7 +46,7 @@ export function encoderLever(urdf: string, root: string, ankle: string, names: r
     joints.set(m[4]!, {parent: m[3]!, index, axis: [axis[0]/norm,axis[1]/norm,axis[2]/norm],
       xyz: triple(m[5]!), rpy: triple(m[6]!)});
   }
-  const chain = [];
+  const chain: Joint[] = [];
   for (let name = ankle; name !== root;) {
     const joint = joints.get(name);
     if (!joint || chain.length >= joints.size) throw new Error('incomplete leg chain ' + name);

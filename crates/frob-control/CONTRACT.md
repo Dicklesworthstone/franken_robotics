@@ -9,18 +9,21 @@ Layer 4, Rank 2 — Decision plane — Tier Solid+Frontier (`RCB-07C`, `RCB-19`,
 ## Inputs
 
 - IMU angular velocity / specific force measurements and foot-contact velocity observations for $SE_2(3)$ IEKF updates.
+- Biped replay takes contiguous IMU intervals and zero, one, or two loaded sole-centre positions in the IMU frame. The instrumented kitchen adapter derives those positions from encoder angles and the robot model. It uses simulated base poses only to check kinematics, derive specific force and supply the separate scoring stream.
 - Actuator electrical/thermal envelopes from `frob-actuate` and controller `Proposed<TorqueCmd>` outputs.
 - Source and target discrete policy distributions plus transport cost matrices and entropic regularization $\varepsilon > 0$ for log-domain Sinkhorn morphing.
 
 ## Outputs
 
 - Filtered `Se23State` estimates with explicit `NisGateOutcome` (`Accepted` vs `SlipRejected`).
+- `iekf_se23::landmarks::LandmarkFilter` additionally estimates body-frame IMU biases, world contact positions, the $15+3k$ dimensional right-invariant covariance and a joint innovation with per-foot down-weighting flags. This is an opt-in, imperfect-invariant estimator for the biped replay.
 - Sealed `Checked<TorqueCmd>` envelopes certified by `frob_core::m1_contracts::ShieldGate`.
 - Converged doubly-stochastic Schrödinger-Bridge transport plans (`MorphOutcome::Converged`) or fail-closed `MorphOutcome::CbfSafeStopFallback` when Sinkhorn iteration budget `K` is insufficient.
 
 ## Invariants
 
 - **Right-Invariant $SE_2(3)$ state integrity:** Rotation matrices stay orthogonal on $SO(3)$ ($\|R^T R - I\|_F < 10^{-11}$) and high-NIS slip outliers are rejected before corrupting velocity/position estimates.
+- **Biped observation update.** Every simultaneous velocity gate uses the same prior. The landmark estimator removes released feet, propagates process noise through the extended-pose adjoint, applies one stacked Joseph update for maintained feet and augments touchdowns. It inflates both process and measurement variance on slip. A clock gap, nonfinite state or failed positive-definiteness check leaves state and history unchanged.
 - **Sealed torque typestate (L-1):** Controllers emit `Proposed<TorqueCmd>`; only `GaloisActuatorShield::certify` produces `Checked<TorqueCmd>`.
 - **Zero-NaN log-domain Sinkhorn (`RCB-19`):** Stabilization via `log-sum-exp` produces finite, non-negative, marginal-conserving plans at $\varepsilon = 10^{-3}$ with zero IEEE-754 underflow, and falls back to `cbf-safe-stop-fallback` whenever `max_iters` is exhausted (`K = 1` negative control).
 - **Workspace hygiene (L-1, L-6, L-7, L-11):** Layer 4, rank 2, decision plane (zero upward dependency on Layer-5 `frob-shield` or Layer-6 `frob-chronicle`); zero `unsafe` (`#![forbid(unsafe_code)]`); zero stdout/stderr printing.
@@ -44,8 +47,9 @@ No crate-local refusal codes at initial landing (`refusals = []`); invalid torqu
 ## Oracles
 
 - $SE_2(3)$ NIS slip-rejection & Galois torque-shield clamping tests (`tests/iekf_and_shield.rs`).
+- `tests/contact_replay.rs` checks covariance, gauge, interval continuity, simultaneous measurements and support changes. `tools/pilots/contact_measurements.test.ts` independently reconstructs the IMU increments from loaded G1 and Optimus turns. Generate fresh captures with `bun --smol tools/pilots/contact_measurements.ts NEW_DIR` and replay with the `contact_replay` example on that directory. Seeded measurement noise, clocks and fault windows are shared by the ungated, NIS-gated and landmark estimators. A single initial yaw and translation align the trajectories. A loss in any reported error or a wall-time regression retains the NIS baseline.
 - Log-domain Sinkhorn at $\varepsilon = 10^{-3}$ (`K <= 32`) + `K = 1` `cbf-safe-stop-fallback` negative control (`tests/schrodinger_morph_cbf.rs`).
 
 ## Known gaps
 
-- Full $15 \times 15$ bias-augmented IMU Riccati covariance propagation and Layer-5 `frob-shield` CBF composition hook integrate downstream.
+- The biped pilot uses simulated isotropic, post-kinematic position noise. It does not establish calibration, synthetic battery gates, wheel odometry or hardware transfer. Layer-5 `frob-shield` CBF composition remains downstream.

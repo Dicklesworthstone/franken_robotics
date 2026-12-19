@@ -1,5 +1,6 @@
 import {test, expect} from 'bun:test';
-import {acquire, nativeController, nativePanel, panelBytes, prefixes, supervisor, type NativePoint} from './steering_native';
+import {acquire, nativeController, nativePanel, panelBytes, prefixes, supervisor, verifyTraining,
+  type NativePoint, type Timing} from './steering_native';
 import {centreline, digest, forward, freeze, initial, learn, tie, type Action} from './steering_policy';
 import {drive, native, teacher, track, type WheelTick} from './steering_study';
 import {learner} from './steering_orbit';
@@ -7,6 +8,30 @@ import {steeringPanel, wheelAction} from './steering_default';
 import {compareStarts,referenceModels,wheelCases} from './steering_native_study';
 
 const seed = 11;
+test('a timing record cannot silently substitute a different factorization, source or cost',async()=>{
+  const plant=await native();
+  try {
+    const input=acquire(plant,seed);
+    // Metadata boundary cases only. These counts are not experiment data.
+    const rows:Timing[]=prefixes.slice(0,2).map(n=>({
+      seed,steps:n,kind:'Schur',source:digest(input.prefix(n).bytes),model:'w:'+'1'.repeat(64),
+      raw:'w:'+'2'.repeat(64),virtual:n,features:n,validation_features:2,
+      backup_forwards:12*n,backup_backwards:12*n,ranks:[9,8],factors:[9,8],fallback:false,defect:0,
+      setup_ns:10,preprocess_ns:n,features_and_moments_ns:n,backup_ns:2*n,averaging_ns:12,
+      prepare_ns:3,solve_ns:4,export_ns:5,elapsed_ns:10*n,
+    }));
+    const check=(xs:Timing[],cpu=51,wall=71)=>verifyTraining(seed,'Schur',input,24,xs,cpu,wall);
+    check(rows);
+    for(const bad of [{factors:'9,8'},{ranks:['9',8]},{ranks:[8,9]},{fallback:undefined},
+      {fallback:true},{source:rows[0]!.source},{elapsed_ns:120},{backup_ns:1},{setup_ns:11},
+      {features:48},{backup_forwards:0},{virtual:12},{solve_ns:NaN},{export_ns:-1}]) {
+      expect(()=>check([rows[0]!,Object.assign({},rows[1],bad)])).toThrow();
+    }
+    expect(()=>check(rows.slice(1))).toThrow();
+    expect(()=>check(rows,0)).toThrow();
+    expect(()=>check(rows,1,Infinity)).toThrow();
+  } finally {plant.free?.();}
+});
 const makePanel = async () => {
   const plant = await native();
   try {

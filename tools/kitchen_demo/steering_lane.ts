@@ -105,13 +105,25 @@ export function lane(frame: Lane) {
 /** With no weights use the fixed feedback law. A pinned checkpoint uses
  * the projected head. Explicit tied/raw pairs retain compact inference. */
 export function lanePolicy(frame: Lane, ...args: [Platform] | [Platform, Checkpoint] | [Body, Model, Model]) {
-  const {measure} = lane(frame);
   const body = chassis(args[0]);
-  const wheels = body === args[0];
-  const wheelbase = ARCHETYPE_CATALOG.ackermann?.wheelbase_m;
-  if (!wheelbase || wheelbase <= 0 || !Number.isFinite(wheelbase)) throw new Error('invalid tug wheelbase');
   const actor = args.length === 1 ? null : args.length === 2
     ? steeringPolicy(args[0],args[1]) : loadActor('compact',body,args[1],args[2]);
+  return laneFeedback(frame,args[0],actor);
+}
+
+export interface LaneActor {
+  decide: (input: Observation, ctx: Context) => Action;
+  counts: () => {calls:number;fallback:number};
+  calibrationCalls?: number;
+}
+
+/** Share the curvature adapter with the offline frozen-head comparison.
+ * The actor receives only the two observations and the context guard. */
+export function laneFeedback(frame: Lane, platform: Platform, actor: LaneActor | null) {
+  const {measure} = lane(frame);
+  const body = chassis(platform), wheels = body === platform;
+  const wheelbase = ARCHETYPE_CATALOG.ackermann?.wheelbase_m;
+  if (!wheelbase || wheelbase <= 0 || !Number.isFinite(wheelbase)) throw new Error('invalid tug wheelbase');
   let stops = 0;
   return {
     at(tick: number, reading: Reading, ctx: Context) {
@@ -138,6 +150,6 @@ export function lanePolicy(frame: Lane, ...args: [Platform] | [Platform, Checkpo
       return {input,reason,action};
     },
     counts: actor?.counts ?? (() => ({calls:0,fallback:stops})),
-    calibrationCalls: actor && 'calibrationCalls' in actor ? actor.calibrationCalls : 0,
+    calibrationCalls: actor?.calibrationCalls ?? 0,
   };
 }

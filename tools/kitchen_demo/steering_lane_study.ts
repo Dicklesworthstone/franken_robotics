@@ -12,7 +12,7 @@ import {ARCHETYPE_CATALOG} from '../../web/src/kitchen/frankensim_physics';
 import {WORLD_SETTLE_S, WorldFleet} from '../../web/src/kitchen/world_fleet';
 import {worldRobotModels} from '../../web/src/kitchen/world_models';
 import {openPanel, writeAnalysis} from './steering_frames';
-import {lane, lanePolicy, wrap, type Curve, type Lane, type Pose} from './steering_lane';
+import {lane, laneFeedback, lanePolicy, wrap, type Curve, type Lane, type LaneActor, type Pose} from './steering_lane';
 import {learnLane} from './steering_imitation';
 import {learnCompound, placeCompound, type Compound} from './steering_compound';
 import {breaker, centreline, digest, forward, reload, rng, type Action, type Body, type Observation} from './steering_policy';
@@ -103,11 +103,12 @@ function relative(frame: Lane, p: Pose): Pose {
 
 // Both mutants corrupt the feedback only. Launch, native state, scoring
 // and the measured world-frame support axes always use the real frame.
-function planner(frame: Lane, body: Platform, head: Head, mode: Mode) {
+function planner(frame: Lane, body: Platform, head: Head, mode: Mode, frozen?: LaneActor) {
   const chassis = isWalker(body) ? 'ackermann' : body;
   const ctx = centreline(chassis), axis = original(body);
   const path = lane(frame);
-  const actor = mode === 'default' ? lanePolicy(frame,body) : head && lanePolicy(frame,chassis,head.tied,head.raw);
+  const actor = frozen ? laneFeedback(frame,body,frozen) :
+    mode === 'default' ? lanePolicy(frame,body) : head && lanePolicy(frame,chassis,head.tied,head.raw);
   const tug = ARCHETYPE_CATALOG.ackermann;
   if (!tug) throw new Error('missing tug physics');
   const wheelbase = tug.wheelbase_m;
@@ -124,6 +125,12 @@ function planner(frame: Lane, body: Platform, head: Head, mode: Mode) {
     const action = decision?.action ?? fixed(input);
     if (decision && decision.reason !== reason) throw new Error('changed context');
     if (reason && actor) firstFallback ??= k;
+    if (frozen) {
+      const p = reference(frame,path.local(r));
+      near(input[0],-p.y*Math.cos(p.yaw)-1.15*Math.sin(p.yaw),'frozen lateral observation');
+      near(input[1],r.vxBody,'frozen speed');
+      return {request:isWalker(body) ? twist(action) : drive(body,action), reason};
+    }
     if (mode === 'default') {
       const p = reference(frame,path.local(r));
       const y = -p.y*Math.cos(p.yaw)-1.15*Math.sin(p.yaw);
@@ -164,7 +171,14 @@ function planner(frame: Lane, body: Platform, head: Head, mode: Mode) {
   function finish(condition: Condition, n: number, loadTick: number) {
     const expected = condition === 'wet' ? 0 : condition === 'load' ? loadTick : null;
     const fallback = actor?.counts().fallback ?? 0;
-    if (actor && (actor.counts().calls !== (mode === 'default' ? 0 : n) ||
+    if (frozen) {
+      // A bumper on the scoring route is an observed failure. Preserve
+      // the actual triggering sample including a contact before loadTick.
+      if(fallback!==(firstFallback===null?0:n-firstFallback) ||
+        expected!==null && (firstFallback===null || firstFallback>expected)) {
+        throw new Error('late frozen fallback');
+      }
+    } else if (actor && (actor.counts().calls !== (mode === 'default' ? 0 : n) ||
         firstFallback !== expected || fallback !== (expected === null ? 0 : n-expected))) {
       throw new Error('incorrect fallback timing');
     }
@@ -192,8 +206,9 @@ function score(frame: Lane, poses: Motion[], commands: Command[], peak: number, 
 }
 
 function wheels(plant: Plant, body: Body, initial: readonly [number,number,number], frame: Lane,
-  head: Head, mode: Mode, condition: Condition, truth = frame, samples?: Pick<Pose,'x'|'y'>[], through=120) {
-  const s = ARCHETYPE_CATALOG[body]!, {path,step,ctx,finish} = planner(frame,body,head,mode);
+  head: Head, mode: Mode, condition: Condition, truth = frame, samples?: Pick<Pose,'x'|'y'>[], through=120,
+  frozen?:LaneActor) {
+  const s = ARCHETYPE_CATALOG[body]!, {path,step,ctx,finish} = planner(frame,body,head,mode,frozen);
   const [offset,heading,v] = initial;
   const k = frame.curve?.kind === 'arc' ? frame.curve.curvaturePerM : 0;
   const spawn = path.world({x:0,y:offset,yaw:heading});
@@ -237,10 +252,11 @@ function wheels(plant: Plant, body: Body, initial: readonly [number,number,numbe
 }
 
 function biped(b: World, protocol: ReturnType<typeof setup>, body: Walker, start: number, frame: Lane,
-  head: Head, mode: Mode, condition: Condition, truth = frame) {
-  const {path,step,ctx,finish} = planner(frame,body,head,mode);
+  head: Head, mode: Mode, condition: Condition, truth = frame,
+  trial?: {actor:LaneActor;initial:readonly [number,number];transport:'support'|'omitted'|'wrong-sign'}) {
+  const {path,step,ctx,finish} = planner(frame,body,head,mode,trial?.actor);
   const {starts,horizon,wet,loadTick} = protocol;
-  const [offset,heading] = starts[start]!;
+  const [offset,heading] = trial?.initial ?? starts[start]!;
   const spawn = path.world({x:0,y:offset,yaw:heading});
   if (condition === 'wet') ctx.terrain = 'patch';
   const fleet = new WorldFleet(b,worldRobotModels(),null,{
@@ -256,6 +272,7 @@ function biped(b: World, protocol: ReturnType<typeof setup>, body: Walker, start
     let fallen = r.fallen, peak = Math.max(Math.abs(offset),Math.abs(initial.y));
     const initialFailures = r.controller.qpFailures;
     let reference: Soles|undefined;
+    let calibrationUs=0, supportBypass=0, supportSamples=0;
     for (let k=0;k<horizon;k++) {
       if (condition === 'load' && k === loadTick) {
         fleet.payload(body,1.2,.12);
@@ -264,9 +281,18 @@ function biped(b: World, protocol: ReturnType<typeof setup>, body: Walker, start
       if (r.bumper.sinceSpawn.peakN > 0) ctx.contact = 'bumper';
       const {request,reason} = step(k,read());
       const feet = r.controller.feet.map(f=>[Number(f.stance),f.fz,...f.at]);
-      const now = sample(fleet,body,r);
-      near(now.time,WORLD_SETTLE_S+elapsed(k),'world clock');
-      const issued = transport('support',request,reason,spawn.yaw,reference ??= now,now,now.time,r.yaw,feet);
+      const modeFrame=trial?.transport??'support';
+      const issued = (()=>{
+        if(modeFrame==='omitted')return {...request,vy:0,why:reason};
+        const stamp=trial && k===0 ? cpu() : 0;
+        const now = sample(fleet,body,r);
+        near(now.time,WORLD_SETTLE_S+elapsed(k),'world clock');
+        const cmd=transport(modeFrame,request,reason,spawn.yaw,reference ??= now,now,now.time,r.yaw,feet);
+        if (trial && k===0) calibrationUs=cpu()-stamp;
+        supportSamples++;
+        if (cmd.why!==null) supportBypass++;
+        return cmd;
+      })();
       if (reason && (issued.why !== reason || issued.vy !== 0 || issued.vx !== request.vx)) {
         throw new Error('support transport active on fallback');
       }
@@ -291,13 +317,28 @@ function biped(b: World, protocol: ReturnType<typeof setup>, body: Walker, start
       throw new Error('nonfinite physical readback');
     }
     return {...score(truth,poses,commands,peak,r.bumper.sinceSpawn.peakN,fallen),...finish(condition,horizon,loadTick),
-      slip:r.slip.slips,slideM:r.slip.slideM,jointOverS,peakRatio,qpFailures};
+      slip:r.slip.slips,slideM:r.slip.slideM,jointOverS,peakRatio,qpFailures,
+      ...(trial && {calibrationUs,supportSamples,supportBypass,initialFailures})};
   } finally {
     fleet.dispose();
   }
 }
 
 type Run = ReturnType<typeof wheels> | ReturnType<typeof biped>;
+
+/** Run a study actor on the same physical course as the published planner.
+ * The withheld scoring geometry has no path to the actor or initial pose. */
+export function frozenRoute(body:Platform, plant:Plant, world:World|undefined, protocol:ReturnType<typeof setup>,
+    start:readonly [number,number,number], frame:Lane, truth:Lane, actor:LaneActor,
+    condition:Condition, transportMode:'support'|'omitted'|'wrong-sign') {
+  if (isWalker(body)) {
+    if (!world || start[2]!==0) throw new Error('walker requires rest and an articulated world');
+    return biped(world,protocol,body,0,frame,null,'full',condition,truth,
+      {actor,initial:[start[0],start[1]],transport:transportMode});
+  }
+  if (condition==='load' || transportMode!=='omitted') throw new Error('unsupported wheel intervention');
+  return wheels(plant,body,start,frame,null,'full',condition,truth,undefined,120,actor);
+}
 
 // Re-run the unchanged axis protocols and verify the complete walker
 // command trace before using the new runner as a paired reference.

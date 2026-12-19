@@ -52,7 +52,7 @@ export function wheelAction([angle,throttle,brake]: Action, speed: number, gain:
 /** Match the tug's pure-pursuit small-error response at cruise. The two
  * measurements cost two forwards once at load. They need neither labels
  * from a rollout nor the destination body's pose or wheelbase. */
-function steeringGain(head: (x: Observation) => Action) {
+export function steeringGain(head: (x: Observation) => Action) {
   const probe = .01;
   const nominal = Math.atan2(2*ARCHETYPE_CATALOG.ackermann!.wheelbase_m*probe,1.15**2);
   const measured = project(head,[probe,.82])[0];

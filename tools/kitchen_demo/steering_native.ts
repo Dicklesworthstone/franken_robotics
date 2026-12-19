@@ -88,6 +88,40 @@ const id = /^w:[0-9a-f]{64}$/;
 const hash = /^[0-9a-f]{64}$/;
 export const folder = (dir: string, seed: number, kind: Kind) => join(dir,String(seed)+'-'+kind);
 
+/** A solver fallback changes what was timed. Scalars that stringify as
+ * arrays, missing flags and negative or non-cumulative costs are invalid. */
+export function verifyTraining(seed: number, kind: Kind, input: Source, stop: number,
+  rows: Timing[], cpu_us: number, elapsed_us: number) {
+  validateSeed(seed);
+  if (!kinds.includes(kind) || !prefixes.includes(stop) || !Array.isArray(rows) ||
+      rows.length!==prefixes.indexOf(stop)+1) throw new Error('missing prefix');
+  if (!Number.isSafeInteger(cpu_us) || cpu_us<=0 || !Number.isFinite(elapsed_us) ||
+      elapsed_us<=0) throw new Error('invalid training costs');
+  const dims=(got:number[],expected:number[])=>Array.isArray(got) &&
+    got.length===expected.length && expected.every((v,i)=>got[i]===v);
+  let last: Timing | undefined;
+  for (const [i,r] of rows.entries()) {
+    const n=prefixes[i]!;
+    const stages=[r.setup_ns,r.preprocess_ns,r.features_and_moments_ns,r.backup_ns,
+      r.averaging_ns,r.prepare_ns,r.solve_ns,r.export_ns];
+    if (r.seed!==seed || r.kind!==kind || r.steps!==n || r.source!==digest(input.prefix(n).bytes) ||
+       typeof r.model!=='string' || typeof r.raw!=='string' || !id.test(r.model) || !id.test(r.raw) ||
+       r.model===r.raw || r.virtual!==(kind==='Ordinary'?0:n) ||
+       r.features!==n*(kind==='Literal'?2:1) || r.validation_features!==2 ||
+       r.backup_forwards!==12*n || r.backup_backwards!==12*n ||
+       !Number.isFinite(r.defect) || r.defect<0 || (kind!=='Ordinary' && r.defect>1e-10) ||
+       r.fallback!==false || !dims(r.factors,kind==='Schur'?[9,8]:[17]) ||
+       !dims(r.ranks,kind==='Schur'?[9,8]:[]) ||
+       ![...stages,r.elapsed_ns].every(t=>Number.isSafeInteger(t)&&t>=0&&t<=r.elapsed_ns) ||
+       r.elapsed_ns<=0 || (last && (r.setup_ns!==last.setup_ns || r.elapsed_ns<=last.elapsed_ns ||
+         r.preprocess_ns<last.preprocess_ns || r.backup_ns<last.backup_ns ||
+         r.features_and_moments_ns<last.features_and_moments_ns))) {
+      throw new Error('invalid native model, training counts or source');
+    }
+    last=r;
+  }
+}
+
 export function trainNative(binary: string, dir: string, seed: number, kind: Kind,
   input: Source, stop=prefixes.at(-1)!) {
   validateSeed(seed);
@@ -102,20 +136,7 @@ export function trainNative(binary: string, dir: string, seed: number, kind: Kin
   }
   const cpu_us=Number(run.resourceUsage.cpuTime.total);
   const rows=run.stdout.toString().trim().split('\n').map(line=>JSON.parse(line) as Timing);
-  if (rows.length!==prefixes.indexOf(stop)+1) throw new Error('missing prefix');
-  for (const [i,r] of rows.entries()) {
-    const n=prefixes[i]!;
-    if (r.seed!==seed || r.kind!==kind || r.steps!==n || r.source!==digest(input.prefix(n).bytes) ||
-       !id.test(r.model) || !id.test(r.raw) || r.model===r.raw || r.virtual!==(kind==='Ordinary'?0:n) ||
-       r.features!==n*(kind==='Literal'?2:1) || r.validation_features!==2 ||
-       r.backup_forwards!==12*n || r.backup_backwards!==12*n ||
-       !Number.isFinite(r.defect) || r.defect<0 || (kind!=='Ordinary' && r.defect>1e-10) ||
-       r.fallback || (kind==='Schur' && (String(r.factors)!=='9,8' || String(r.ranks)!=='9,8')) ||
-       ![r.setup_ns,r.preprocess_ns,r.features_and_moments_ns,r.backup_ns,r.averaging_ns,
-          r.prepare_ns,r.solve_ns,r.export_ns,r.elapsed_ns].every(t=>Number.isSafeInteger(t)&&t>=0)) {
-      throw new Error('invalid native model, training counts or source');
-    }
-  }
+  verifyTraining(seed,kind,input,stop,rows,cpu_us,elapsed_us);
   return {rows,elapsed_us,cpu_us};
 }
 

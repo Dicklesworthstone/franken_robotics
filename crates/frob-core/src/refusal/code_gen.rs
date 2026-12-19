@@ -25,6 +25,10 @@ pub enum RefusalCode {
     FrobRef251 = 251,
     /// FROB-REF-252 (§35.11): Strict predicate in floating point without an exact form or certified guard (build time); pointer kernel and comparison; observed predicate class; required exact or guarded
     FrobRef252 = 252,
+    /// FROB-REF-443 (§20.18): A symmetry consumer names a group element outside the current observation-preserving subgroup Γ_obs or presents a stale subgroup
+    FrobRef443 = 443,
+    /// FROB-REF-461 (§22.14): A symmetric reduction requests a group outside Γ_use or the reduced and full models disagree at a mode switch
+    FrobRef461 = 461,
     /// FROB-REF-503 (§48.1): SafeTensors tensor digest or frob.digests/1 metadata disagrees with declared WeightId, .fwpatch parent_weight_id, or expected patched_weight_id; pointer /weight_id or /patch_path
     FrobRef503 = 503,
     /// FROB-REF-504 (§48.1): Surgical weight edit rounds to zero or loses more than 50 percent Frobenius norm after casting to target tensor dtype (bf16, fp16, or f32); pointer /tensors/<name>/dtype
@@ -196,6 +200,8 @@ impl RefusalCode {
         Self::FrobRef250,
         Self::FrobRef251,
         Self::FrobRef252,
+        Self::FrobRef443,
+        Self::FrobRef461,
         Self::FrobRef503,
         Self::FrobRef504,
         Self::FrobRef505,
@@ -306,6 +312,8 @@ impl RefusalCode {
             Self::FrobRef250 => "FROB-REF-250",
             Self::FrobRef251 => "FROB-REF-251",
             Self::FrobRef252 => "FROB-REF-252",
+            Self::FrobRef443 => "FROB-REF-443",
+            Self::FrobRef461 => "FROB-REF-461",
             Self::FrobRef503 => "FROB-REF-503",
             Self::FrobRef504 => "FROB-REF-504",
             Self::FrobRef505 => "FROB-REF-505",
@@ -400,6 +408,8 @@ impl RefusalCode {
             "FROB-REF-250" => Some(Self::FrobRef250),
             "FROB-REF-251" => Some(Self::FrobRef251),
             "FROB-REF-252" => Some(Self::FrobRef252),
+            "FROB-REF-443" => Some(Self::FrobRef443),
+            "FROB-REF-461" => Some(Self::FrobRef461),
             "FROB-REF-503" => Some(Self::FrobRef503),
             "FROB-REF-504" => Some(Self::FrobRef504),
             "FROB-REF-505" => Some(Self::FrobRef505),

@@ -172,7 +172,6 @@ fn main() -> ExitCode {
             _ => command.push(arg),
         }
     }
-    let _ = &registries_root;
     command.extend(trailing);
     let mut stdout = io::stdout().lock();
     if command == ["--version"] {
@@ -217,6 +216,7 @@ fn main() -> ExitCode {
             &command,
             &mut fault,
             session,
+            registries_root,
             help,
             no_daemon,
             json,
@@ -243,6 +243,7 @@ fn run(
     command: &[String],
     fault: &mut FaultContext,
     session: Option<String>,
+    registries_root: Option<PathBuf>,
     help: bool,
     no_daemon: bool,
     json: bool,
@@ -302,6 +303,7 @@ fn run(
         Socket::new(DaemonClient::new(path, registry.clone())?).submit(&cx, &request)?
     } else {
         InProcess::new(pipeline, handler_table())
+            .with_registries_root(registries_root)
             .with_local_ledger(cfg!(feature = "referee") && request.verb == "sim.run")
             .submit(&cx, &request)?
     };

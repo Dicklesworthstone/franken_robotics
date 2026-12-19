@@ -1,0 +1,5 @@
+# synthetic
+# Planted negative-control fixture for KA-157 (N10-KA3): C-32 four §12.4 stance mutations (swapped order, floor, authority, torque)
+kind = "synthetic"
+ka = "KA-157"
+mode = "planted"

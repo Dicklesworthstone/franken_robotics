@@ -172,3 +172,248 @@ nc = "NC-0432"
 seed = "bd042-ka-658"
 plant = "ka:stance-family:NC-0431"
 nc = "NC-0431"
+
+[[entry]]
+seed = "KA-142"
+plant = "ka:minimal-edit-pair"
+nc = "NC-1410"
+
+[[entry]]
+seed = "KA-143"
+plant = "ka:narrow-door-witness"
+nc = "NC-1411"
+
+[[entry]]
+seed = "KA-144"
+plant = "ka:minimal-world-replay"
+nc = "NC-1412"
+
+[[entry]]
+seed = "KA-145"
+plant = "ka:empty-intervention"
+nc = "NC-1413"
+
+[[entry]]
+seed = "KA-146"
+plant = "ka:coalition-shapley"
+nc = "NC-1414"
+
+[[entry]]
+seed = "KA-147"
+plant = "ka:chaotic-placebo"
+nc = "NC-1415"
+
+[[entry]]
+seed = "KA-148"
+plant = "ka:planted-first-factor"
+nc = "NC-1416"
+
+[[entry]]
+seed = "KA-149"
+plant = "ka:normalized-clearance"
+nc = "NC-1417"
+
+[[entry]]
+seed = "KA-150"
+plant = "ka:streaming-history"
+nc = "NC-1418"
+
+[[entry]]
+seed = "KA-151"
+plant = "ka:truncated-window"
+nc = "NC-1419"
+
+[[entry]]
+seed = "KA-152"
+plant = "ka:future-past-rewrite"
+nc = "NC-1420"
+
+[[entry]]
+seed = "KA-153"
+plant = "ka:guard-energy-card"
+nc = "NC-1421"
+
+[[entry]]
+seed = "KA-154"
+plant = "ka:energy-exclusion"
+nc = "NC-1422"
+
+[[entry]]
+seed = "KA-155"
+plant = "ka:one-row-filter"
+nc = "NC-1423"
+
+[[entry]]
+seed = "KA-156"
+plant = "ka:filter-quantifier"
+nc = "NC-1424"
+
+[[entry]]
+seed = "KA-157"
+plant = "ka:stance-family"
+nc = "NC-1425"
+
+[[entry]]
+seed = "KA-158"
+plant = "ka:stance-family"
+nc = "NC-1426"
+
+[[entry]]
+seed = "KA-159"
+plant = "ka:stance-family"
+nc = "NC-1427"
+
+[[entry]]
+seed = "KA-160"
+plant = "ka:stance-family"
+nc = "NC-1428"
+
+[[entry]]
+seed = "KA-161"
+plant = "ka:turning-ladder"
+nc = "NC-1429"
+
+[[entry]]
+seed = "KA-162"
+plant = "ka:doorway-band"
+nc = "NC-1430"
+
+[[entry]]
+seed = "KA-163"
+plant = "ka:reference-clearance"
+nc = "NC-1431"
+
+[[entry]]
+seed = "KA-164"
+plant = "ka:three-pose-dyad"
+nc = "NC-1432"
+
+[[entry]]
+seed = "KA-165"
+plant = "ka:grashof-four-bar"
+nc = "NC-1433"
+
+[[entry]]
+seed = "KA-166"
+plant = "ka:synthesis-root-counts"
+nc = "NC-1434"
+
+[[entry]]
+seed = "KA-167"
+plant = "ka:smale-alpha"
+nc = "NC-1435"
+
+[[entry]]
+seed = "KA-168"
+plant = "ka:two-bar-truss"
+nc = "NC-1436"
+
+[[entry]]
+seed = "KA-169"
+plant = "ka:basquin-block"
+nc = "NC-1437"
+
+[[entry]]
+seed = "KA-170"
+plant = "ka:rainflow-residue"
+nc = "NC-1438"
+
+[[entry]]
+seed = "KA-171"
+plant = "ka:tolerance-allocation"
+nc = "NC-1439"
+
+[[entry]]
+seed = "KA-172"
+plant = "ka:left-dcay"
+nc = "NC-1440"
+
+[[entry]]
+seed = "KA-173"
+plant = "ka:variational-free-body"
+nc = "NC-1441"
+
+[[entry]]
+seed = "KA-174"
+plant = "ka:variational-gravity"
+nc = "NC-1442"
+
+[[entry]]
+seed = "KA-175"
+plant = "ka:chaplygin-sleigh"
+nc = "NC-1443"
+
+[[entry]]
+seed = "KA-176"
+plant = "ka:nonholonomic-projection"
+nc = "NC-1444"
+
+[[entry]]
+seed = "KA-177"
+plant = "ka:skid-steer-rows"
+nc = "NC-1445"
+
+[[entry]]
+seed = "KA-178"
+plant = "ka:coupled-slide-spin"
+nc = "NC-1446"
+
+[[entry]]
+seed = "KA-179"
+plant = "ka:pure-spin-limit"
+nc = "NC-1447"
+
+[[entry]]
+seed = "KA-180"
+plant = "ka:cone4-projection"
+nc = "NC-1448"
+
+[[entry]]
+seed = "KA-181"
+plant = "ka:stiction-ramp"
+nc = "NC-1449"
+
+[[entry]]
+seed = "KA-182"
+plant = "ka:backlash-triangle"
+nc = "NC-1450"
+
+[[entry]]
+seed = "KA-183"
+plant = "ka:locked-rotor-current"
+nc = "NC-1451"
+
+[[entry]]
+seed = "KA-184"
+plant = "ka:motor-port-balance"
+nc = "NC-1452"
+
+[[entry]]
+seed = "KA-185"
+plant = "ka:thermal-runaway-half-watt"
+nc = "NC-1453"
+
+[[entry]]
+seed = "KA-186"
+plant = "ka:thermal-entropy"
+nc = "NC-1454"
+
+[[entry]]
+seed = "KA-187"
+plant = "ka:evsi-quadrature"
+nc = "NC-1455"
+
+[[entry]]
+seed = "KA-188"
+plant = "ka:two-law-probe"
+nc = "NC-1456"
+
+[[entry]]
+seed = "KA-189"
+plant = "ka:shared-surface-dominance"
+nc = "NC-1457"
+
+[[entry]]
+seed = "KA-190"
+plant = "ka:branch-coverage"
+nc = "NC-1458"

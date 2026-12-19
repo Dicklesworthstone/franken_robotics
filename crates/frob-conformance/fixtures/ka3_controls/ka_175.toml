@@ -1,0 +1,5 @@
+# synthetic
+# Planted negative-control fixture for KA-175 (N10-KA3): C-36 holonomic C-04 momentum test rejects valid Chaplygin sleigh step
+kind = "synthetic"
+ka = "KA-175"
+mode = "planted"

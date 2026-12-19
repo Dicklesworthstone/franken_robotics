@@ -1,0 +1,5 @@
+# synthetic
+# Planted negative-control fixture for KA-182 (N10-KA3): C-37 torque_dead_zone omits backlash closure impact and hysteresis loop
+kind = "synthetic"
+ka = "KA-182"
+mode = "planted"

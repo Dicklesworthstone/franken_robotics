@@ -1,0 +1,5 @@
+# synthetic
+# Planted negative-control fixture for KA-158 (N10-KA3): C-32 perturbed Farkas exclusion dual multiplier rejected
+kind = "synthetic"
+ka = "KA-158"
+mode = "planted"

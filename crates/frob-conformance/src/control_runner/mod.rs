@@ -23,6 +23,7 @@ pub mod examples;
 mod geometry;
 pub mod guard;
 pub mod history;
+pub mod ka3_constructions;
 mod lemma;
 pub mod mutation;
 pub mod register_ka;
@@ -1374,6 +1375,12 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
         .strip_prefix("frob-conformance::control_runner::register_ka::")
     {
         return register_ka::evaluate(&config.workspace_root, ka_key, &text);
+    }
+    if let Some(ka_key) = ctrl
+        .target
+        .strip_prefix("frob-conformance::control_runner::ka3_constructions::")
+    {
+        return ka3_constructions::evaluate(&config.workspace_root, ka_key, &text);
     }
     if ctrl
         .target

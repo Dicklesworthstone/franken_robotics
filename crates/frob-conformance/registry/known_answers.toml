@@ -2570,7 +2570,7 @@ truth = { kind = "text", value = "The search returns {3, 6}" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Non-monotone control: a grease patch (edit 1) fails the design and a rug over it (edit 2) masks it, so {1} fails and {1, 2} passes; the tool returns {1} and does not describe it as a distance", nc = [] }
+control = { text = "Non-monotone control: a grease patch (edit 1) fails the design and a rug over it (edit 2) masks it, so {1} fails and {1, 2} passes; the tool returns {1} and does not describe it as a distance", nc = ["NC-1410"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M3"
@@ -2588,7 +2588,7 @@ truth = { kind = "text", value = "Rejected as a counterexample for lack of a sol
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Mutant `keep_any_failure`, which keeps the trap as a counterexample (the shortcut of CX-068); the printed note stands: the row is itself a control", nc = [] }
+control = { text = "Mutant `keep_any_failure`, which keeps the trap as a counterexample (the shortcut of CX-068); the printed note stands: the row is itself a control", nc = ["NC-1411"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M3"
@@ -2606,7 +2606,7 @@ truth = { kind = "text", value = "The stored world reproduces its state hash" }
 tolerance = { kind = "exact" }
 tier = "G5"
 sites = ["referee"]
-control = { text = "Mutant `edit_changed_after_hash`: one edit value altered after hashing, so the replay digest differs", nc = [] }
+control = { text = "Mutant `edit_changed_after_hash`: one edit value altered after hashing, so the replay digest differs", nc = ["NC-1412"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M3"
@@ -2624,7 +2624,7 @@ truth = { kind = "text", value = "The empty intervention replays the recorded fa
 tolerance = { kind = "exact" }
 tier = "G5"
 sites = ["referee"]
-control = { text = "Mutant `reseed_on_fork`: the fork restores state and re-seeds the streams", nc = [] }
+control = { text = "Mutant `reseed_on_fork`: the fork restores state and re-seeds the streams", nc = ["NC-1413"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M2"
@@ -2642,7 +2642,7 @@ truth = { kind = "text", value = "Both cases give φ = (½, ½), although the fi
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Reading the Shapley value as necessity: the two cases are indistinguishable by φ", nc = [] }
+control = { text = "Reading the Shapley value as necessity: the two cases are indistinguishable by φ", nc = ["NC-1414"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M3"
@@ -2660,7 +2660,7 @@ truth = { kind = "text", value = "The report is `chaotic: unattributable`" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host", "referee"]
-control = { text = "Mutant `no_placebo`: the contrast computed with ρ₀ = 0", nc = [] }
+control = { text = "Mutant `no_placebo`: the contrast computed with ρ₀ = 0", nc = ["NC-1415"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M3"
@@ -2678,7 +2678,7 @@ truth = { kind = "text", value = "Recovered as first-ranked in at least 90% of p
 tolerance = { kind = "gate", id = "GATE-AUTOPSY-03" }
 tier = "G1"
 sites = ["host", "referee"]
-control = { text = "Mutant `names_top_without_test`: names the top factor of a no-cause failure", nc = [] }
+control = { text = "Mutant `names_top_without_test`: names the top factor of a no-cause failure", nc = ["NC-1416"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M3"
@@ -2696,7 +2696,7 @@ truth = { kind = "text", value = "Normalized values 0.2 and 1.5; clearance binds
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "The unnormalized minimum is 0.02 in metres and kelvin and 15 in millimetres and kelvin, so its binding atom changes with the unit system", nc = [] }
+control = { text = "The unnormalized minimum is 0.02 in metres and kelvin and 15 in millimetres and kelvin, so its binding atom changes with the unit system", nc = ["NC-1417"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M1"
@@ -2714,7 +2714,7 @@ truth = { kind = "text", value = "Equal to the brute-force window minimum on ran
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Mutant `deque_without_expiry`: the expiry step of the deque omitted", nc = [] }
+control = { text = "Mutant `deque_without_expiry`: the expiry step of the deque omitted", nc = ["NC-1418"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M3"
@@ -2732,7 +2732,7 @@ truth = { kind = "text", value = "`undetermined` (§24.5)" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "A monitor that returns the minimum over the truncated window", nc = [] }
+control = { text = "A monitor that returns the minimum over the truncated window", nc = ["NC-1419"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M1"
@@ -2750,7 +2750,7 @@ truth = { kind = "text", value = "G_[0,T] φ at time 0 equals H_[0,T] φ at time
 tolerance = { kind = "exact" }
 tier = "G3"
 sites = ["host"]
-control = { text = "Mutant `off_by_one_window`: H evaluated over [1, T]", nc = [] }
+control = { text = "Mutant `off_by_one_window`: H evaluated over [1, T]", nc = ["NC-1420"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M1"
@@ -2768,7 +2768,7 @@ truth = { kind = "text", value = "8 kg at 0.4 m/s is 0.64 J; a 20 W drive over a
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["auditor"]
-control = { text = "Omitted-term control: a budget without the gravity term over the stroke is rejected by the checker", nc = [], removed_check = "Include the gravity term over the stroke in the guided-stop energy budget" }
+control = { text = "Omitted-term control: a budget without the gravity term over the stroke is rejected by the checker", nc = ["NC-1421"], removed_check = "Include the gravity term over the stroke in the guided-stop energy budget" }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M4"
@@ -2786,7 +2786,7 @@ truth = { kind = "text", value = "8 × 9.81 × 0.012 = 0.94176 J is needed, abov
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["auditor"]
-control = { text = "An exclusion issued with the approach-energy term omitted", nc = [] }
+control = { text = "An exclusion issued with the approach-energy term omitted", nc = ["NC-1422"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M4"
@@ -2804,7 +2804,7 @@ truth = { kind = "text", value = "The breakpoint method gives (1, 0.5)" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "The projection that ignores the box gives (1.25, 0.25), which leaves the box, and clipping it gives (1, 0.25), which violates the row", nc = [] }
+control = { text = "The projection that ignores the box gives (1.25, 0.25), which leaves the box, and clipping it gives (1, 0.25), which violates the row", nc = ["NC-1423"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M4"
@@ -2822,7 +2822,7 @@ truth = { kind = "text", value = "A certificate proved in the order ∀w ∃u is
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["auditor"]
-control = { text = "The reordered certificate is the control", nc = [] }
+control = { text = "The reordered certificate is the control", nc = ["NC-1424"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M4"
@@ -2840,7 +2840,7 @@ truth = { kind = "text", value = "At the positive corner the two moment equation
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["auditor"]
-control = { text = "The four mutations of §12.4: a swapped foot order with unchanged forces; an unreported positive force floor; a passive-authority tag; (60, 30) passed as the torque", nc = [] }
+control = { text = "The four mutations of §12.4: a swapped foot order with unchanged forces; an unreported positive force floor; a passive-authority tag; (60, 30) passed as the torque", nc = ["NC-1425"] }
 derivation = "docs/derivations/stance-family.md"
 label = "DESIGN"
 due = "M1"
@@ -2858,7 +2858,7 @@ truth = { kind = "text", value = "Half the x-moment equation divided by a plus h
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["auditor"]
-control = { text = "A perturbed multiplier is rejected (§12.7)", nc = [], removed_check = "Verify the dual witness with the exact multipliers before reporting infeasibility" }
+control = { text = "A perturbed multiplier is rejected (§12.7)", nc = ["NC-1426"], removed_check = "Verify the dual witness with the exact multipliers before reporting infeasibility" }
 derivation = "docs/derivations/stance-family.md"
 label = "DESIGN"
 due = "M1"
@@ -2876,7 +2876,7 @@ truth = { kind = "text", value = "Active allocation gives (155, 135, 105, 5) N; 
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "An inclusion proved for independently commanded forces and offered for a passive suspension is rejected", nc = [], removed_check = "Match the suspension authority to the certified force set" }
+control = { text = "An inclusion proved for independently commanded forces and offered for a passive suspension is rejected", nc = ["NC-1427"], removed_check = "Match the suspension authority to the certified force set" }
 derivation = "docs/derivations/stance-family.md"
 label = "DESIGN"
 due = "M1"
@@ -2894,7 +2894,7 @@ truth = { kind = "text", value = "The support torque is (P_y, −P_x, 0); P = (6
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["auditor"]
-control = { text = "A packet that passes (60, 30) as the torque is rejected", nc = [], removed_check = "Rotate the first moments into the signed support torque" }
+control = { text = "A packet that passes (60, 30) as the torque is rejected", nc = ["NC-1428"], removed_check = "Rotate the first moments into the signed support torque" }
 derivation = "docs/derivations/stance-family.md"
 label = "DESIGN"
 due = "M1"
@@ -2912,7 +2912,7 @@ truth = { kind = "text", value = "It turns exactly when L ≤ 2√2·a" }
 tolerance = { kind = "gate", id = "GATE-HAB-10" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Scalar radius: the circumscribed-disc test, L ≤ a, refuses every rod between a and 2.83·a although each passes; the inscribed-disc test accepts rods longer than 2.83·a, which jam", nc = [], removed_check = "Account for orientation when bracketing the turning clearance" }
+control = { text = "Scalar radius: the circumscribed-disc test, L ≤ a, refuses every rod between a and 2.83·a although each passes; the inscribed-disc test accepts rods longer than 2.83·a, which jam", nc = ["NC-1429"], removed_check = "Account for orientation when bracketing the turning clearance" }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M3"
@@ -2930,7 +2930,7 @@ truth = { kind = "text", value = "The inner certificate holds below D minus the 
 tolerance = { kind = "gate", id = "GATE-HAB-10" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Planted wall: closing a gap by one cell flips the outer verdict", nc = [] }
+control = { text = "Planted wall: closing a gap by one cell flips the outer verdict", nc = ["NC-1430"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M3"
@@ -2948,7 +2948,7 @@ truth = { kind = "text", value = "No false route and no false impossibility" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "One false route or one false impossibility falsifies the pilot", nc = [] }
+control = { text = "One false route or one false impossibility falsifies the pilot", nc = ["NC-1431"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M3"
@@ -2966,7 +2966,7 @@ truth = { kind = "text", value = "O = (0, 0) and radius 1; collinear positions a
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Mutant `collinear_returns_pivot`: the singular system of collinear positions solved by least squares", nc = [] }
+control = { text = "Mutant `collinear_returns_pivot`: the singular system of collinear positions solved by least squares", nc = ["NC-1432"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M4"
@@ -2984,7 +2984,7 @@ truth = { kind = "text", value = "1 + 4 ≤ 3.5 + 3, so the crank turns fully an
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "A candidate whose target poses lie on different circuits is rejected", nc = [], removed_check = "Verify that all target poses share a reachable circuit" }
+control = { text = "A candidate whose target poses lie on different circuits is rejected", nc = ["NC-1433"], removed_check = "Verify that all target poses share a reachable circuit" }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M4"
@@ -3002,7 +3002,7 @@ truth = { kind = "text", value = "At most 4 Burmester point pairs for five poses
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "A result is `Complete` only when the certified count equals an independent generic count with no lost path, otherwise `Partial(certified, lost)`; kill at more than 0.1% of paths lost or a certified count below 40", nc = [] }
+control = { text = "A result is `Complete` only when the certified count equals an independent generic count with no lost path, otherwise `Partial(certified, lost)`; kill at more than 0.1% of paths lost or a certified count below 40", nc = ["NC-1434"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "FACT"
 due = "M4"
@@ -3020,7 +3020,7 @@ truth = { kind = "text", value = "α(f, z) < (13 − 3√17)/4 ≈ 0.157671 prov
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["auditor"]
-control = { text = "Mutant `threshold_rounded_up`: uses 0.158", nc = [] }
+control = { text = "Mutant `threshold_rounded_up`: uses 0.158", nc = ["NC-1435"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M4"
@@ -3038,7 +3038,7 @@ truth = { kind = "text", value = "The volume at fixed stress is proportional to 
 tolerance = { kind = "gate", id = "GATE-FOUNDRY-04" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Mutant `sensitivity_sign_flipped`: the optimizer moves away from 45°", nc = [] }
+control = { text = "Mutant `sensitivity_sign_flipped`: the optimizer moves away from 45°", nc = ["NC-1436"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M5"
@@ -3056,7 +3056,7 @@ truth = { kind = "text", value = "10⁶ cycles at an amplitude of life 2·10⁶ 
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Mutant `drops_rare_cycles`: discards blocks below 1% of the count and reports D = 0.5", nc = [] }
+control = { text = "Mutant `drops_rare_cycles`: discards blocks below 1% of the count and reports D = 0.5", nc = ["NC-1437"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M5"
@@ -3074,7 +3074,7 @@ truth = { kind = "text", value = "One full cycle of range 10" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "A counter that drops residues at window ends counts none", nc = [] }
+control = { text = "A counter that drops residues at window ends counts none", nc = ["NC-1438"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M5"
@@ -3092,7 +3092,7 @@ truth = { kind = "text", value = "tᵢ ∝ (kᵢ/aᵢ²)^⅓ gives the ratio 1 :
 tolerance = { kind = "rel", value = "1e-9" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Mutant `square_root_rule_for_statistical`: applies the worst-case exponent and returns 1 : √8", nc = [] }
+control = { text = "Mutant `square_root_rule_for_statistical`: applies the worst-case exponent and returns 1 : √8", nc = ["NC-1439"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M5"
@@ -3110,7 +3110,7 @@ truth = { kind = "text", value = "The stated matrix (Dcay_x)⁻¹ times a finite
 tolerance = { kind = "abs", value = "1e-7" }
 tier = "G0"
 sites = ["host"]
-control = { text = "The differential taken at +hξ_k (see the next row)", nc = [] }
+control = { text = "The differential taken at +hξ_k (see the next row)", nc = ["NC-1440"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M1"
@@ -3128,7 +3128,7 @@ truth = { kind = "text", value = "Spatial momentum constant to round-off; energy
 tolerance = { kind = "gate", id = "GATE-KIN-01" }
 tier = "G1"
 sites = ["referee", "strict"]
-control = { text = "Evaluating step 2 with the differential at +hξ_k leaves momentum exact, because step 3 conserves it for any ξ, and destroys the energy bound: detection is by energy and reversibility, never by momentum", nc = [] }
+control = { text = "Evaluating step 2 with the differential at +hξ_k leaves momentum exact, because step 3 conserves it for any ξ, and destroys the energy bound: detection is by energy and reversibility, never by momentum", nc = ["NC-1441"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M1"
@@ -3146,7 +3146,7 @@ truth = { kind = "text", value = "Vertical angular momentum and horizontal linea
 tolerance = { kind = "rel", value = "1e-12" }
 tier = "G1"
 sites = ["referee", "strict"]
-control = { text = "Mutant `kick_in_wrong_frame`: the potential wrench applied without transport, which breaks the symmetry momenta", nc = [] }
+control = { text = "Mutant `kick_in_wrong_frame`: the potential wrench applied without transport, which breaks the symmetry momenta", nc = ["NC-1442"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M1"
@@ -3164,7 +3164,7 @@ truth = { kind = "text", value = "v̇ = a·ω² and ω̇ = −m·a·v·ω/(I + m
 tolerance = { kind = "rel", value = "1e-3" }
 tier = "G1"
 sites = ["referee"]
-control = { text = "Applying the momentum test of C-04 to this system fails a correct step", nc = [] }
+control = { text = "Applying the momentum test of C-04 to this system fails a correct step", nc = ["NC-1443"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M1"
@@ -3182,7 +3182,7 @@ truth = { kind = "text", value = "‖v⁺‖_M ≤ ‖v*‖_M" }
 tolerance = { kind = "gate", id = "GATE-TRAC-01" }
 tier = "G0"
 sites = ["host", "referee"]
-control = { text = "Mutant `euclidean_projection`: projects in the Euclidean metric and can increase the kinetic norm", nc = [] }
+control = { text = "Mutant `euclidean_projection`: projects in the Euclidean metric and can increase the kinetic norm", nc = ["NC-1444"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M1"
@@ -3200,7 +3200,7 @@ truth = { kind = "text", value = "As ideal rows they return ω = 0 under any com
 tolerance = { kind = "rel", value = "1e-9" }
 tier = "G1"
 sites = ["referee"]
-control = { text = "Mutant `all_wheels_ideal`: the skid-steer base cannot turn (the printed note, that the ideal-row result ω = 0 is itself the control, stands)", nc = [] }
+control = { text = "Mutant `all_wheels_ideal`: the skid-steer base cannot turn (the printed note, that the ideal-row result ω = 0 is itself the control, stands)", nc = ["NC-1445"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M1"
@@ -3218,7 +3218,7 @@ truth = { kind = "text", value = "At v_t = r·ω_n the tangential friction magni
 tolerance = { kind = "rel", value = "0.005" }
 tier = "G1"
 sites = ["referee"]
-control = { text = "An uncoupled model gives μ·λ_n", nc = [] }
+control = { text = "An uncoupled model gives μ·λ_n", nc = ["NC-1446"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M2"
@@ -3236,7 +3236,7 @@ truth = { kind = "text", value = "The limiting moment is μ·λ_n·r; r = 2R/3 f
 tolerance = { kind = "rel", value = "0.01" }
 tier = "G1"
 sites = ["referee"]
-control = { text = "Mutant `radius_is_patch_radius`: uses r = R", nc = [] }
+control = { text = "Mutant `radius_is_patch_radius`: uses r = R", nc = ["NC-1447"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M2"
@@ -3254,7 +3254,7 @@ truth = { kind = "text", value = "P(x) ∈ 𝒦, P(x) − x ∈ 𝒦*, ⟨P(x), 
 tolerance = { kind = "rel", value = "1e-12" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Mutant `projection_onto_pyramid`", nc = [] }
+control = { text = "Mutant `projection_onto_pyramid`", nc = ["NC-1448"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M2"
@@ -3272,7 +3272,7 @@ truth = { kind = "text", value = "A joint with stiction τ_s first moves at t = 
 tolerance = { kind = "abs", value = "1" }
 tier = "G1"
 sites = ["referee"]
-control = { text = "Mutant `viscous_only`, which moves from t = 0", nc = [] }
+control = { text = "Mutant `viscous_only`, which moves from t = 0", nc = ["NC-1449"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M1"
@@ -3290,7 +3290,7 @@ truth = { kind = "text", value = "Output amplitude A − β/2; hysteresis loop o
 tolerance = { kind = "rel", value = "0.01" }
 tier = "G1"
 sites = ["referee"]
-control = { text = "Mutant `torque_dead_zone`: no impact at closure and a wrong loop", nc = [] }
+control = { text = "Mutant `torque_dead_zone`: no impact at closure and a wrong loop", nc = ["NC-1450"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M1"
@@ -3308,7 +3308,7 @@ truth = { kind = "text", value = "The current rises as (V/R_w)·(1 − e^(−t/�
 tolerance = { kind = "rel", value = "0.01" }
 tier = "G1"
 sites = ["referee"]
-control = { text = "Mutant `back_emf_sign_flipped`: the gyrator is not skew and a free rotor accelerates without bound", nc = [] }
+control = { text = "Mutant `back_emf_sign_flipped`: the gyrator is not skew and a free rotor accelerates without bound", nc = ["NC-1451"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M1"
@@ -3326,7 +3326,7 @@ truth = { kind = "text", value = "supplied = stored change + dissipated + export
 tolerance = { kind = "rel", value = "1e-9" }
 tier = "G1"
 sites = ["referee"]
-control = { text = "Double-count control: a ledger that books heat entering the node as both stored and lost shows a deficit equal to that heat and is flagged", nc = [] }
+control = { text = "Double-count control: a ledger that books heat entering the node as both stored and lost shows a deficit equal to that heat and is flagged", nc = ["NC-1452"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M1"
@@ -3344,7 +3344,7 @@ truth = { kind = "text", value = "Critical current √(0.5/0.00039) ≈ 35.8 A; 
 tolerance = { kind = "rel", value = "0.005" }
 tier = "G1"
 sites = ["referee"]
-control = { text = "Mutant `constant_resistance`, which shows no runaway at 40 A", nc = [] }
+control = { text = "Mutant `constant_resistance`, which shows no runaway at 40 A", nc = ["NC-1453"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M1"
@@ -3362,7 +3362,7 @@ truth = { kind = "text", value = "σ = P_loss/T_w + G_th·(T_w − T_amb)²/(T_w
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["referee"]
-control = { text = "Sign control: a regenerative mode with a negated copper loss gives σ < 0 and is rejected", nc = [], removed_check = "Require nonnegative copper loss during regeneration" }
+control = { text = "Sign control: a regenerative mode with a negated copper loss gives σ < 0 and is rejected", nc = ["NC-1454"], removed_check = "Require nonnegative copper loss during regeneration" }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M1"
@@ -3380,7 +3380,7 @@ truth = { kind = "text", value = "0 when s̃ = 0; increasing in s̃; decreasing 
 tolerance = { kind = "abs", value = "1e-10" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Mutant `value_ignores_mean`, which returns s̃/√(2π) for every m and never stops", nc = [] }
+control = { text = "Mutant `value_ignores_mean`, which returns s̃/√(2π) for every m and never stops", nc = ["NC-1455"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN TARGET"
 due = "M4"
@@ -3398,7 +3398,7 @@ truth = { kind = "text", value = "They agree at 0.5 m/s and imply opposite desig
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Omitted-mechanism control: a third law that follows μ₁ up to 1.0 m/s and departs later defeats the 1.0 m/s probe, and the tool must state that its certificate is conditional on the two laws it was given", nc = [] }
+control = { text = "Omitted-mechanism control: a third law that follows μ₁ up to 1.0 m/s and departs later defeats the 1.0 m/s probe, and the tool must state that its certificate is conditional on the two laws it was given", nc = ["NC-1456"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M4"
@@ -3416,7 +3416,7 @@ truth = { kind = "text", value = "Neither is guaranteed; under the shared z the 
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["auditor"]
-control = { text = "Enclosing the two outcomes separately admits all four pairs, including the impossible one", nc = [] }
+control = { text = "Enclosing the two outcomes separately admits all four pairs, including the impossible one", nc = ["NC-1457"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M4"
@@ -3434,7 +3434,7 @@ truth = { kind = "text", value = "A product whose internal branches are wrongly 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["auditor"]
-control = { text = "The wrongly tied product is the control", nc = [] }
+control = { text = "The wrongly tied product is the control", nc = ["NC-1458"] }
 derivation = "docs/derivations/c28-c40.md"
 label = "DESIGN"
 due = "M4"

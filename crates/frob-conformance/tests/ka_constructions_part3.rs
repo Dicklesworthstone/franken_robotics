@@ -12,11 +12,16 @@ use frob_conformance::{
         d8,
         rat::{Rat, r, ri},
     },
+    control_runner::{
+        ControlEval, ControlRunnerConfig, evaluate_control_default, expect_matches,
+        ka3_constructions,
+    },
     controls::{
-        CONTROLS_PATH, ControlReason,
+        CONTROLS_PATH, ControlReason, check_registry,
         load_and_validate_with_known_answers as load_and_validate_controls_with_ka,
         serialize_controls_file,
     },
+    controls_print::{CONTROL_HISTORY_PATH, CONTROLS_PRINTOUT_PATH, print as print_controls_md},
     counterexamples::{RuleGates, SeedFindings, SeedInput, SeedMap, seed_in_memory},
     gates_v0::GateRegistry,
     known_answers::{
@@ -36,7 +41,7 @@ use frob_conformance::{
 use frob_core::{
     id::hash_blob,
     registry::toml,
-    testkit::registry::{Controls, Counterexamples, KnownAnswers, Row, Tolerance},
+    testkit::registry::{ControlState, Controls, Counterexamples, KnownAnswers, Row, Tolerance},
 };
 use std::{
     fs,
@@ -220,7 +225,7 @@ fn ka3_owner_set_cells() {
         "KA3_COUNTS {tolerances} {empty} {unseeded}"
     )
     .unwrap();
-    assert_eq!((tolerances, empty), (0, 0));
+    assert_eq!((tolerances, empty, unseeded), (0, 0, 0));
 }
 
 #[test]
@@ -581,4 +586,122 @@ fn ka3_seeded_controls_pass_bd025_loader() {
             "{id} without removed_check expected boundary-not-control, got {errs:?}"
         );
     }
+}
+
+#[test]
+fn ka3_all_49_controls_registered_and_19_m1_caught_honestly() {
+    let root = workspace_root();
+    let (ka, report) = load_and_validate(&root, &ValidationOptions::for_root(&root)).unwrap();
+    let (controls, _) = Controls::load(&root).unwrap();
+    let gates = GateRegistry::load(&root).unwrap();
+
+    // Live registry & CONTROLS.md printout agree byte-for-byte.
+    let reg_report = check_registry(&gates, &controls);
+    assert!(
+        reg_report.is_ok(),
+        "live check_registry failed:\n{}",
+        reg_report.format_summary()
+    );
+    let printed_controls = print_controls_md(
+        &fs::read(root.join(CONTROLS_PATH)).unwrap(),
+        &fs::read(root.join(CONTROL_HISTORY_PATH)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join(CONTROLS_PRINTOUT_PATH)).unwrap(),
+        printed_controls,
+        "docs/registers/CONTROLS.md must match controls.toml byte-for-byte"
+    );
+
+    let cfg = ControlRunnerConfig::new(root.clone(), Milestone::M1);
+    let mut m1_checked = 0usize;
+    let mut total_checked = 0usize;
+
+    for row in chapter(&ka) {
+        total_checked += 1;
+        assert_eq!(
+            row.control.nc.len(),
+            1,
+            "{}: expected 1 registered NC control",
+            row.id
+        );
+        let nc_id = &row.control.nc[0];
+        let ctrl = controls
+            .get(nc_id)
+            .unwrap_or_else(|| panic!("{}: control `{nc_id}` missing from controls.toml", row.id));
+        assert_eq!(ctrl.seed, row.id);
+        assert!(
+            ctrl.gate.iter().any(|g| g == &row.owner),
+            "{nc_id} must list owner gate {}",
+            row.owner
+        );
+        let gate = gates.get(&row.owner).unwrap();
+        assert!(
+            gate.controls.iter().any(|c| c == nc_id),
+            "gate {} must list {nc_id}",
+            row.owner
+        );
+
+        let status = report.row(&row.id).unwrap();
+        assert!(
+            !status.has_state(&Eligibility::ObligationControl),
+            "{} must have zero control obligation once {nc_id} is registered",
+            row.id
+        );
+
+        if row.due == "M1" {
+            m1_checked += 1;
+            assert!(
+                status.is_eligible(),
+                "M1 row {} must be eligible, got {:?}",
+                row.id,
+                status.states
+            );
+            assert_eq!(
+                ctrl.state,
+                ControlState::Runnable,
+                "M1 control {nc_id} ({}) must be runnable",
+                row.id
+            );
+
+            // Planted fixture must fail with matching observable.
+            let eval = evaluate_control_default(ctrl, &row.owner, &cfg);
+            let ControlEval::Failed { observed } = eval else {
+                panic!(
+                    "M1 control {nc_id} ({}) expected Failed, got {eval:?}",
+                    row.id
+                );
+            };
+            assert!(
+                expect_matches(&ctrl.expect, &observed),
+                "M1 control {nc_id} ({}) observed `{observed}` did not match expect `{}`",
+                row.id,
+                ctrl.expect
+            );
+
+            // Clean unplanted twin must NOT fail (proving zero hard-coded catches).
+            let leaf = ctrl
+                .target
+                .strip_prefix("frob-conformance::control_runner::ka3_constructions::")
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{nc_id} target `{}` missing ka3_constructions prefix",
+                        ctrl.target
+                    )
+                });
+            let clean_fixture = format!(
+                "# synthetic\nkind = \"synthetic\"\nka = \"{}\"\nmode = \"clean\"\n",
+                row.id
+            );
+            let clean_eval = ka3_constructions::evaluate(&root, leaf, &clean_fixture);
+            assert!(
+                matches!(clean_eval, ControlEval::DidNotFail { .. }),
+                "M1 control {nc_id} ({}) clean twin must not fail, got {clean_eval:?}",
+                row.id
+            );
+        }
+    }
+
+    assert_eq!(total_checked, 49);
+    assert_eq!(m1_checked, 19);
 }

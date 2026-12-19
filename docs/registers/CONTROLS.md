@@ -263,5 +263,54 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-1271 | KA-070 | GATE-MARROW-03 | mutation | M1 | obligation | — | SPEC-C-09:ka-070 |
 | NC-1272 | KA-071 | GATE-MARROW-03 | mutation | M1 | obligation | — | SPEC-C-09:ka-071 |
 | NC-1409 | KA-249 | GATE-MARROW-02, GATE-MARROW-04 | mutation | M1 | obligation | — | N13-18:M8 |
+| NC-1410 | KA-142 | GATE-NEMESIS-03 | planted-input | M3 | obligation | — | minimal-edit-pair |
+| NC-1411 | KA-143 | GATE-NEMESIS-01 | mutation | M3 | obligation | — | narrow-door-witness |
+| NC-1412 | KA-144 | GATE-NEMESIS-03 | mutation | M3 | obligation | — | minimal-world-replay |
+| NC-1413 | KA-145 | GATE-AUTOPSY-01 | mutation | M2 | obligation | — | empty-intervention |
+| NC-1414 | KA-146 | GATE-AUTOPSY-04 | planted-input | M3 | obligation | — | coalition-shapley |
+| NC-1415 | KA-147 | GATE-AUTOPSY-05 | mutation | M3 | obligation | — | chaotic-placebo |
+| NC-1416 | KA-148 | GATE-AUTOPSY-03 | mutation | M3 | obligation | — | planted-first-factor |
+| NC-1417 | KA-149 | GATE-ARENA-03 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_149 |
+| NC-1418 | KA-150 | GATE-CORTEX-10 | mutation | M3 | obligation | — | streaming-history |
+| NC-1419 | KA-151 | GATE-ARENA-03 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_151 |
+| NC-1420 | KA-152 | GATE-ARENA-03 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_152 |
+| NC-1421 | KA-153 | GATE-SHIELD-01 | planted-input | M4 | obligation | — | guard-energy-card |
+| NC-1422 | KA-154 | GATE-SHIELD-01 | mutation | M4 | obligation | — | energy-exclusion |
+| NC-1423 | KA-155 | GATE-SHIELD-02 | mutation | M4 | obligation | — | one-row-filter |
+| NC-1424 | KA-156 | GATE-SHIELD-02 | planted-input | M4 | obligation | — | filter-quantifier |
+| NC-1425 | KA-157 | GATE-AUGUR-02 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_157 |
+| NC-1426 | KA-158 | GATE-AUGUR-02 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_158 |
+| NC-1427 | KA-159 | GATE-AUGUR-02 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_159 |
+| NC-1428 | KA-160 | GATE-AUGUR-02 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_160 |
+| NC-1429 | KA-161 | GATE-HAB-10 | planted-input | M3 | obligation | — | turning-ladder |
+| NC-1430 | KA-162 | GATE-HAB-10 | planted-input | M3 | obligation | — | doorway-band |
+| NC-1431 | KA-163 | GATE-HAB-10 | planted-input | M3 | obligation | — | reference-clearance |
+| NC-1432 | KA-164 | GATE-AUGUR-17 | mutation | M4 | obligation | — | three-pose-dyad |
+| NC-1433 | KA-165 | GATE-AUGUR-17 | planted-input | M4 | obligation | — | grashof-four-bar |
+| NC-1434 | KA-166 | GATE-AUGUR-17 | planted-input | M4 | obligation | — | synthesis-root-counts |
+| NC-1435 | KA-167 | GATE-AUGUR-17 | mutation | M4 | obligation | — | smale-alpha |
+| NC-1436 | KA-168 | GATE-FOUNDRY-04 | mutation | M5 | obligation | — | two-bar-truss |
+| NC-1437 | KA-169 | GATE-FOUNDRY-03 | mutation | M5 | obligation | — | basquin-block |
+| NC-1438 | KA-170 | GATE-FOUNDRY-03 | mutation | M5 | obligation | — | rainflow-residue |
+| NC-1439 | KA-171 | GATE-FOUNDRY-08 | mutation | M5 | obligation | — | tolerance-allocation |
+| NC-1440 | KA-172 | GATE-KIN-01 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_172 |
+| NC-1441 | KA-173 | GATE-KIN-01 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_173 |
+| NC-1442 | KA-174 | GATE-KIN-01 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_174 |
+| NC-1443 | KA-175 | GATE-TRAC-01 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_175 |
+| NC-1444 | KA-176 | GATE-TRAC-01 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_176 |
+| NC-1445 | KA-177 | GATE-TRAC-01 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_177 |
+| NC-1446 | KA-178 | GATE-TRAC-04 | planted-input | M2 | obligation | — | coupled-slide-spin |
+| NC-1447 | KA-179 | GATE-TRAC-04 | mutation | M2 | obligation | — | pure-spin-limit |
+| NC-1448 | KA-180 | GATE-TRAC-04 | mutation | M2 | obligation | — | cone4-projection |
+| NC-1449 | KA-181 | GATE-SINEW-04 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_181 |
+| NC-1450 | KA-182 | GATE-SINEW-04 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_182 |
+| NC-1451 | KA-183 | GATE-SINEW-01 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_183 |
+| NC-1452 | KA-184 | GATE-SINEW-02 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_184 |
+| NC-1453 | KA-185 | GATE-SINEW-05 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_185 |
+| NC-1454 | KA-186 | GATE-SINEW-08 | planted-input | M1 | runnable | — | frob-conformance::control_runner::ka3_constructions::ka_186 |
+| NC-1455 | KA-187 | GATE-ATEL-15 | mutation | M4 | obligation | — | evsi-quadrature |
+| NC-1456 | KA-188 | GATE-AUGUR-11 | mutation | M4 | obligation | — | two-law-probe |
+| NC-1457 | KA-189 | GATE-AUGUR-16 | planted-input | M4 | obligation | — | shared-surface-dominance |
+| NC-1458 | KA-190 | GATE-AUGUR-16 | mutation | M4 | obligation | — | branch-coverage |
 
-Summary: 258 controls (obligation: 77, runnable: 181; history records: 0).
+Summary: 307 controls (obligation: 107, runnable: 200; history records: 0).

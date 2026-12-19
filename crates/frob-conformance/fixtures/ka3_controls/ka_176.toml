@@ -1,0 +1,5 @@
+# synthetic
+# Planted negative-control fixture for KA-176 (N10-KA3): C-36 euclidean_projection increases kinetic norm on rolling constraint
+kind = "synthetic"
+ka = "KA-176"
+mode = "planted"

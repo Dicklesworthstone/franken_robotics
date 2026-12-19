@@ -3140,3 +3140,613 @@ defect = "Mutation N13-18:M8 (feature frob-conformance/M8) omits conjugation in 
 expect = "KA-249 fails: the observed value leaves the row's tolerance about its truth"
 feature = "frob-conformance/M8"
 due = "M1"
+
+[[control]]
+id = "NC-1410"
+seed = "KA-142"
+gate = ["GATE-NEMESIS-03"]
+kind = "planted-input"
+target = "minimal-edit-pair"
+defect = "Non-monotone control: a grease patch (edit 1) fails the design and a rug over it (edit 2) masks it, so {1} fails and {1, 2} passes; the tool returns {1} and does not describe it as a distance"
+expect = "KA-142 fails: the observed value leaves the row's tolerance about its truth"
+fixture = "minimal-edit-pair"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-1411"
+seed = "KA-143"
+gate = ["GATE-NEMESIS-01"]
+kind = "mutation"
+target = "narrow-door-witness"
+defect = "Mutant `keep_any_failure`, which keeps the trap as a counterexample (the shortcut of CX-068); the printed note stands: the row is itself a control"
+expect = "KA-143 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-143"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-1412"
+seed = "KA-144"
+gate = ["GATE-NEMESIS-03"]
+kind = "mutation"
+target = "minimal-world-replay"
+defect = "Mutant `edit_changed_after_hash`: one edit value altered after hashing, so the replay digest differs"
+expect = "KA-144 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-144"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-1413"
+seed = "KA-145"
+gate = ["GATE-AUTOPSY-01"]
+kind = "mutation"
+target = "empty-intervention"
+defect = "Mutant `reseed_on_fork`: the fork restores state and re-seeds the streams"
+expect = "KA-145 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-145"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-1414"
+seed = "KA-146"
+gate = ["GATE-AUTOPSY-04"]
+kind = "planted-input"
+target = "coalition-shapley"
+defect = "Reading the Shapley value as necessity: the two cases are indistinguishable by φ"
+expect = "KA-146 fails: the observed value leaves the row's tolerance about its truth"
+fixture = "coalition-shapley"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-1415"
+seed = "KA-147"
+gate = ["GATE-AUTOPSY-05"]
+kind = "mutation"
+target = "chaotic-placebo"
+defect = "Mutant `no_placebo`: the contrast computed with ρ₀ = 0"
+expect = "KA-147 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-147"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-1416"
+seed = "KA-148"
+gate = ["GATE-AUTOPSY-03"]
+kind = "mutation"
+target = "planted-first-factor"
+defect = "Mutant `names_top_without_test`: names the top factor of a no-cause failure"
+expect = "KA-148 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-148"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-1417"
+seed = "KA-149"
+gate = ["GATE-ARENA-03"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_149"
+defect = "The unnormalized minimum is 0.02 in metres and kelvin and 15 in millimetres and kelvin, so its binding atom changes with the unit system"
+expect = "KA-149 fails: unnormalized minimum flips binding atom from clearance (0.02 m) to thermal (15 K) under m->mm"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_149.toml"
+due = "M1"
+state = "runnable"
+removed_check = "unit-normalized atom robustness scaling before conjunction minimum"
+
+[[control]]
+id = "NC-1418"
+seed = "KA-150"
+gate = ["GATE-CORTEX-10"]
+kind = "mutation"
+target = "streaming-history"
+defect = "Mutant `deque_without_expiry`: the expiry step of the deque omitted"
+expect = "KA-150 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-150"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-1419"
+seed = "KA-151"
+gate = ["GATE-ARENA-03"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_151"
+defect = "A monitor that returns the minimum over the truncated window"
+expect = "KA-151 fails: truncated monitor returns Known instead of Undetermined on 30 s trace over 45 s horizon"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_151.toml"
+due = "M1"
+state = "runnable"
+removed_check = "three-valued horizon completeness guard before collapsing to known minimum"
+
+[[control]]
+id = "NC-1420"
+seed = "KA-152"
+gate = ["GATE-ARENA-03"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_152"
+defect = "Mutant `off_by_one_window`: H evaluated over [1, T]"
+expect = "KA-152 fails: off_by_one_window H_[1,T] disagrees with G_[0,T] at right-endpoint fault"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_152.toml"
+due = "M1"
+state = "runnable"
+removed_check = "closed [0, T] window endpoint inclusion in bounded future-to-past rewrite"
+
+[[control]]
+id = "NC-1421"
+seed = "KA-153"
+gate = ["GATE-SHIELD-01"]
+kind = "planted-input"
+target = "guard-energy-card"
+defect = "Omitted-term control: a budget without the gravity term over the stroke is rejected by the checker"
+expect = "KA-153 fails: the observed value leaves the row's tolerance about its truth"
+fixture = "guard-energy-card"
+due = "M4"
+state = "obligation"
+removed_check = "Include the gravity term over the stroke in the guided-stop energy budget"
+
+[[control]]
+id = "NC-1422"
+seed = "KA-154"
+gate = ["GATE-SHIELD-01"]
+kind = "mutation"
+target = "energy-exclusion"
+defect = "An exclusion issued with the approach-energy term omitted"
+expect = "KA-154 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-154"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-1423"
+seed = "KA-155"
+gate = ["GATE-SHIELD-02"]
+kind = "mutation"
+target = "one-row-filter"
+defect = "The projection that ignores the box gives (1.25, 0.25), which leaves the box, and clipping it gives (1, 0.25), which violates the row"
+expect = "KA-155 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-155"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-1424"
+seed = "KA-156"
+gate = ["GATE-SHIELD-02"]
+kind = "planted-input"
+target = "filter-quantifier"
+defect = "The reordered certificate is the control"
+expect = "KA-156 fails: the observed value leaves the row's tolerance about its truth"
+fixture = "filter-quantifier"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-1425"
+seed = "KA-157"
+gate = ["GATE-AUGUR-02"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_157"
+defect = "The four mutations of §12.4: a swapped foot order with unchanged forces; an unreported positive force floor; a passive-authority tag; (60, 30) passed as the torque"
+expect = "KA-157 fails: stance verifier rejects all four §12.4 mutations (swapped foot order, positive force floor, passive authority, wrong torque)"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_157.toml"
+due = "M1"
+state = "runnable"
+removed_check = "primal foot-order, non-negativity, authority-model, and support-torque certificate checks"
+
+[[control]]
+id = "NC-1426"
+seed = "KA-158"
+gate = ["GATE-AUGUR-02"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_158"
+defect = "A perturbed multiplier is rejected (§12.7)"
+expect = "KA-158 fails: perturbed Farkas multiplier rejected by verify_exclusion_dual"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_158.toml"
+due = "M1"
+state = "runnable"
+removed_check = "Verify the dual witness with the exact multipliers before reporting infeasibility"
+
+[[control]]
+id = "NC-1427"
+seed = "KA-159"
+gate = ["GATE-AUGUR-02"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_159"
+defect = "An inclusion proved for independently commanded forces and offered for a passive suspension is rejected"
+expect = "KA-159 fails: active-authority inclusion rejected for passive equal-spring suspension (175 N > 160 N)"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_159.toml"
+due = "M1"
+state = "runnable"
+removed_check = "Match the suspension authority to the certified force set"
+
+[[control]]
+id = "NC-1428"
+seed = "KA-160"
+gate = ["GATE-AUGUR-02"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_160"
+defect = "A packet that passes (60, 30) as the torque is rejected"
+expect = "KA-160 fails: support torque mismatch rejected when (60, 30, 0) offered instead of (30, -60, 0)"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_160.toml"
+due = "M1"
+state = "runnable"
+removed_check = "Rotate the first moments into the signed support torque"
+
+[[control]]
+id = "NC-1429"
+seed = "KA-161"
+gate = ["GATE-HAB-10"]
+kind = "planted-input"
+target = "turning-ladder"
+defect = "Scalar radius: the circumscribed-disc test, L ≤ a, refuses every rod between a and 2.83·a although each passes; the inscribed-disc test accepts rods longer than 2.83·a, which jam"
+expect = "KA-161 fails: the observed value leaves the row's tolerance about its truth"
+fixture = "turning-ladder"
+due = "M3"
+state = "obligation"
+removed_check = "Account for orientation when bracketing the turning clearance"
+
+[[control]]
+id = "NC-1430"
+seed = "KA-162"
+gate = ["GATE-HAB-10"]
+kind = "planted-input"
+target = "doorway-band"
+defect = "Planted wall: closing a gap by one cell flips the outer verdict"
+expect = "KA-162 fails: the observed value leaves the row's tolerance about its truth"
+fixture = "doorway-band"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-1431"
+seed = "KA-163"
+gate = ["GATE-HAB-10"]
+kind = "planted-input"
+target = "reference-clearance"
+defect = "One false route or one false impossibility falsifies the pilot"
+expect = "KA-163 fails: the observed value leaves the row's tolerance about its truth"
+fixture = "reference-clearance"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-1432"
+seed = "KA-164"
+gate = ["GATE-AUGUR-17"]
+kind = "mutation"
+target = "three-pose-dyad"
+defect = "Mutant `collinear_returns_pivot`: the singular system of collinear positions solved by least squares"
+expect = "KA-164 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-164"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-1433"
+seed = "KA-165"
+gate = ["GATE-AUGUR-17"]
+kind = "planted-input"
+target = "grashof-four-bar"
+defect = "A candidate whose target poses lie on different circuits is rejected"
+expect = "KA-165 fails: the observed value leaves the row's tolerance about its truth"
+fixture = "grashof-four-bar"
+due = "M4"
+state = "obligation"
+removed_check = "Verify that all target poses share a reachable circuit"
+
+[[control]]
+id = "NC-1434"
+seed = "KA-166"
+gate = ["GATE-AUGUR-17"]
+kind = "planted-input"
+target = "synthesis-root-counts"
+defect = "A result is `Complete` only when the certified count equals an independent generic count with no lost path, otherwise `Partial(certified, lost)`; kill at more than 0.1% of paths lost or a certified count below 40"
+expect = "KA-166 fails: the observed value leaves the row's tolerance about its truth"
+fixture = "synthesis-root-counts"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-1435"
+seed = "KA-167"
+gate = ["GATE-AUGUR-17"]
+kind = "mutation"
+target = "smale-alpha"
+defect = "Mutant `threshold_rounded_up`: uses 0.158"
+expect = "KA-167 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-167"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-1436"
+seed = "KA-168"
+gate = ["GATE-FOUNDRY-04"]
+kind = "mutation"
+target = "two-bar-truss"
+defect = "Mutant `sensitivity_sign_flipped`: the optimizer moves away from 45°"
+expect = "KA-168 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-168"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-1437"
+seed = "KA-169"
+gate = ["GATE-FOUNDRY-03"]
+kind = "mutation"
+target = "basquin-block"
+defect = "Mutant `drops_rare_cycles`: discards blocks below 1% of the count and reports D = 0.5"
+expect = "KA-169 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-169"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-1438"
+seed = "KA-170"
+gate = ["GATE-FOUNDRY-03"]
+kind = "mutation"
+target = "rainflow-residue"
+defect = "A counter that drops residues at window ends counts none"
+expect = "KA-170 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-170"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-1439"
+seed = "KA-171"
+gate = ["GATE-FOUNDRY-08"]
+kind = "mutation"
+target = "tolerance-allocation"
+defect = "Mutant `square_root_rule_for_statistical`: applies the worst-case exponent and returns 1 : √8"
+expect = "KA-171 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-171"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-1440"
+seed = "KA-172"
+gate = ["GATE-KIN-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_172"
+defect = "The differential taken at +hξ_k (see the next row)"
+expect = "KA-172 fails: left-trivialized Cayley inverse differential at +h*xi violates identity residual > 1e-7"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_172.toml"
+due = "M1"
+state = "runnable"
+removed_check = "left-trivialized sign (-h*xi) in SE(3) Cayley inverse differential"
+
+[[control]]
+id = "NC-1441"
+seed = "KA-173"
+gate = ["GATE-KIN-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_173"
+defect = "Evaluating step 2 with the differential at +hξ_k leaves momentum exact, because step 3 conserves it for any ξ, and destroys the energy bound: detection is by energy and reversibility, never by momentum"
+expect = "KA-173 fails: +h*xi differential in step 2 destroys variational free-body energy bound and reversibility"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_173.toml"
+due = "M1"
+state = "runnable"
+removed_check = "time-reversible -h*xi Cayley differential in step 2 of the four-step variational map"
+
+[[control]]
+id = "NC-1442"
+seed = "KA-174"
+gate = ["GATE-KIN-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_174"
+defect = "Mutant `kick_in_wrong_frame`: the potential wrench applied without transport, which breaks the symmetry momenta"
+expect = "KA-174 fails: kick_in_wrong_frame breaks vertical angular momentum conservation under gravity"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_174.toml"
+due = "M1"
+state = "runnable"
+removed_check = "body-frame pullback transport R^T of spatial gravity wrench before kick"
+
+[[control]]
+id = "NC-1443"
+seed = "KA-175"
+gate = ["GATE-TRAC-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_175"
+defect = "Applying the momentum test of C-04 to this system fails a correct step"
+expect = "KA-175 fails: holonomic C-04 momentum test rejects energy-conserving Chaplygin sleigh step"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_175.toml"
+due = "M1"
+state = "runnable"
+removed_check = "nonholonomic energy-only invariant selector excluding holonomic momentum conservation"
+
+[[control]]
+id = "NC-1444"
+seed = "KA-176"
+gate = ["GATE-TRAC-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_176"
+defect = "Mutant `euclidean_projection`: projects in the Euclidean metric and can increase the kinetic norm"
+expect = "KA-176 fails: euclidean_projection increases kinetic norm from 1 to 5/2 on rolling constraint"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_176.toml"
+due = "M1"
+state = "runnable"
+removed_check = "kinetic-metric M^-1 orthogonal projection on nonholonomic rolling row"
+
+[[control]]
+id = "NC-1445"
+seed = "KA-177"
+gate = ["GATE-TRAC-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_177"
+defect = "Mutant `all_wheels_ideal`: the skid-steer base cannot turn (the printed note, that the ideal-row result ω = 0 is itself the control, stands)"
+expect = "KA-177 fails: all_wheels_ideal collapses four-wheel skid-steer yaw rate to omega = 0"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_177.toml"
+due = "M1"
+state = "runnable"
+removed_check = "friction-cone-bounded lateral wheel rows replacing ideal zero-slip rows"
+
+[[control]]
+id = "NC-1446"
+seed = "KA-178"
+gate = ["GATE-TRAC-04"]
+kind = "planted-input"
+target = "coupled-slide-spin"
+defect = "An uncoupled model gives μ·λ_n"
+expect = "KA-178 fails: the observed value leaves the row's tolerance about its truth"
+fixture = "coupled-slide-spin"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-1447"
+seed = "KA-179"
+gate = ["GATE-TRAC-04"]
+kind = "mutation"
+target = "pure-spin-limit"
+defect = "Mutant `radius_is_patch_radius`: uses r = R"
+expect = "KA-179 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-179"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-1448"
+seed = "KA-180"
+gate = ["GATE-TRAC-04"]
+kind = "mutation"
+target = "cone4-projection"
+defect = "Mutant `projection_onto_pyramid`"
+expect = "KA-180 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-180"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-1449"
+seed = "KA-181"
+gate = ["GATE-SINEW-04"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_181"
+defect = "Mutant `viscous_only`, which moves from t = 0"
+expect = "KA-181 fails: viscous_only moves immediately at t = 0 before stiction breakaway tau_s/k"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_181.toml"
+due = "M1"
+state = "runnable"
+removed_check = "static Coulomb/stiction breakaway row holding zero speed below tau_s"
+
+[[control]]
+id = "NC-1450"
+seed = "KA-182"
+gate = ["GATE-SINEW-04"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_182"
+defect = "Mutant `torque_dead_zone`: no impact at closure and a wrong loop"
+expect = "KA-182 fails: torque_dead_zone yields wrong backlash output amplitude and zero closure impact"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_182.toml"
+due = "M1"
+state = "runnable"
+removed_check = "two-unilateral backlash complementarity rows with contact closure impact"
+
+[[control]]
+id = "NC-1451"
+seed = "KA-183"
+gate = ["GATE-SINEW-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_183"
+defect = "Mutant `back_emf_sign_flipped`: the gyrator is not skew and a free rotor accelerates without bound"
+expect = "KA-183 fails: back_emf_sign_flipped breaks PHS gyrator skew-symmetry and free rotor accelerates"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_183.toml"
+due = "M1"
+state = "runnable"
+removed_check = "skew-symmetric port-Hamiltonian electromechanical gyrator coupling"
+
+[[control]]
+id = "NC-1452"
+seed = "KA-184"
+gate = ["GATE-SINEW-02"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_184"
+defect = "Double-count control: a ledger that books heat entering the node as both stored and lost shows a deficit equal to that heat and is flagged"
+expect = "KA-184 fails: double-count motor ledger reports nonzero energy deficit equal to incoming heat"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_184.toml"
+due = "M1"
+state = "runnable"
+removed_check = "single-entry thermal-node energy conservation accounting in motor port ledger"
+
+[[control]]
+id = "NC-1453"
+seed = "KA-185"
+gate = ["GATE-SINEW-05"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_185"
+defect = "Mutant `constant_resistance`, which shows no runaway at 40 A"
+expect = "KA-185 fails: constant_resistance shows stable equilibrium instead of thermal runaway at 40 A"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_185.toml"
+due = "M1"
+state = "runnable"
+removed_check = "temperature-dependent winding resistance R(T) = R_0(1 + alpha*(T - T_0)) in thermal node"
+
+[[control]]
+id = "NC-1454"
+seed = "KA-186"
+gate = ["GATE-SINEW-08"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::ka3_constructions::ka_186"
+defect = "Sign control: a regenerative mode with a negated copper loss gives σ < 0 and is rejected"
+expect = "KA-186 fails: negated regenerative copper loss yields negative entropy production sigma < 0 and is rejected"
+fixture = "crates/frob-conformance/fixtures/ka3_controls/ka_186.toml"
+due = "M1"
+state = "runnable"
+removed_check = "Require nonnegative copper loss during regeneration"
+
+[[control]]
+id = "NC-1455"
+seed = "KA-187"
+gate = ["GATE-ATEL-15"]
+kind = "mutation"
+target = "evsi-quadrature"
+defect = "Mutant `value_ignores_mean`, which returns s̃/√(2π) for every m and never stops"
+expect = "KA-187 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-187"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-1456"
+seed = "KA-188"
+gate = ["GATE-AUGUR-11"]
+kind = "mutation"
+target = "two-law-probe"
+defect = "Omitted-mechanism control: a third law that follows μ₁ up to 1.0 m/s and departs later defeats the 1.0 m/s probe, and the tool must state that its certificate is conditional on the two laws it was given"
+expect = "KA-188 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-188"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-1457"
+seed = "KA-189"
+gate = ["GATE-AUGUR-16"]
+kind = "planted-input"
+target = "shared-surface-dominance"
+defect = "Enclosing the two outcomes separately admits all four pairs, including the impossible one"
+expect = "KA-189 fails: the observed value leaves the row's tolerance about its truth"
+fixture = "shared-surface-dominance"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-1458"
+seed = "KA-190"
+gate = ["GATE-AUGUR-16"]
+kind = "mutation"
+target = "branch-coverage"
+defect = "The wrongly tied product is the control"
+expect = "KA-190 fails: the observed value leaves the row's tolerance about its truth"
+feature = "ka-190"
+due = "M4"
+state = "obligation"

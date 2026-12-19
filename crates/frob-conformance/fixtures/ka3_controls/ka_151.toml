@@ -1,0 +1,5 @@
+# synthetic
+# Planted negative-control fixture for KA-151 (N10-KA3): C-30 truncated-window monitor drops Undetermined over 45 s horizon
+kind = "synthetic"
+ka = "KA-151"
+mode = "planted"

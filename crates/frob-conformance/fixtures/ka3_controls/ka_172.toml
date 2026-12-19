@@ -1,0 +1,5 @@
+# synthetic
+# Planted negative-control fixture for KA-172 (N10-KA3): C-36 left-trivialized SE(3) Cayley differential evaluated at +h*xi
+kind = "synthetic"
+ka = "KA-172"
+mode = "planted"

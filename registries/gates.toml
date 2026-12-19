@@ -1301,7 +1301,7 @@ section = "15.14"
 threshold = "Known answers within 1%: stall torque, no-load speed, electrical and mechanical time constants of a DC motor step, thermal steady-state rise ΔT = P·R_th."
 milestone = "M1"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1451"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1319,7 +1319,7 @@ section = "15.14"
 threshold = "Port energy balance closes to 10⁻⁹ relative on the referee and 10⁻⁴ relative per episode on single-precision tiers."
 milestone = "M1"
 tier = ["G1:host"]
-controls = ["NC-0530", "NC-0531", "NC-0534", "NC-0536"]
+controls = ["NC-0530", "NC-0531", "NC-0534", "NC-0536", "NC-1452"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1364,7 +1364,7 @@ section = "15.14"
 threshold = "The six cases of §15.6: breakaway within one step of τ_s/r; amplitude loss per cycle within 2% of 4·τ_c/k; drift at most ε·t; zero output motion inside the gap; loop width within 1% of β; closure speed and energy loss within 1%. Referee exact; batched tiers within their stated regularization."
 milestone = "M1"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1449", "NC-1450"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1391,7 +1391,7 @@ section = "15.14"
 threshold = "Thermal: equilibrium, time constant, critical current and time to limit within 0.5% of the closed forms of §15.7; the two-node condition; tangency under torque holding within 1%; the worked card's 20 A point admitted by the constant-resistance check and refused by the corrected one."
 milestone = "M1"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1453"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1445,7 +1445,7 @@ section = "15.14"
 threshold = "Passivity and second law: over 10⁶ random operating points in all four quadrants every loss and every entropy production is nonnegative; the single-multiplier gear fixture refuses; every card in the catalog passes `actuator.check`."
 milestone = "M1"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1454"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1481,7 +1481,7 @@ section = "16.17"
 threshold = "Pendulum period within 10⁻⁶ relative at h = 1 ms; symmetric-top precession within 10⁻⁴; free-flight momentum conserved to 10⁻¹² relative over 10⁶ steps on the variational lane; ballistic invariants of C-04."
 milestone = "M1"
 tier = ["unassigned"]
-controls = ["NC-0473", "NC-0474"]
+controls = ["NC-0473", "NC-0474", "NC-1440", "NC-1441", "NC-1442"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1904,7 +1904,7 @@ section = "18.17"
 threshold = "Every row of §18.16 that tests a Solid mechanism passes on `strict` and on `batch-cpu`, and on `referee` for the rows FrankenSim's solve can express (the list is recorded with the gate); rows for the fast law pass on GPU tiers within the stated creep."
 milestone = "M1"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1443", "NC-1444", "NC-1445"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1965,7 +1965,7 @@ section = "18.17"
 threshold = "Cone and joint rows: spin stop, ring co-stop, stiction breakaway and backlash values within 1%; coupled and diagonal forces within 0.5% of μ·N/√2 and μ·N; the pyramid and independent-row mutations fail."
 milestone = "M2"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1446", "NC-1447", "NC-1448"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2280,7 +2280,7 @@ section = "19.19"
 threshold = "Clearance complexes [F]: the corridor closed form bracketed by witness and cut on 100 (a, b) pairs; zero false witnesses and zero false cuts on the seven archetype fixtures against a brute-force grid at four times the resolution; the checker accepts every certificate and rejects six mutated ones."
 milestone = "M3"
 tier = ["G1:host", "G1:auditor"]
-controls = ["NC-0442"]
+controls = ["NC-0442", "NC-1429", "NC-1430", "NC-1431"]
 
 [[gate.part]]
 milestone = "M3"
@@ -3346,7 +3346,7 @@ section = "22.18"
 threshold = "Energy tier: the worked card reproduces; no exceedance over 10⁴ randomized contact sequences with μ in [0, 5], restitution in [0, 1] and every contact law; a budget with a planted unlisted spring is refused; a payload-only budget shows an exceedance."
 milestone = "M4"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1421", "NC-1422"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3364,7 +3364,7 @@ section = "22.18"
 threshold = "PO-SHIELD-02 with zero box violations; the worked example gives (1, 0.5); a planted non-convergent multi-row instance invokes the backup; PO-SHIELD-03."
 milestone = "M4"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1423", "NC-1424"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3599,7 +3599,7 @@ section = "23.23"
 threshold = "Streaming past-time robustness equals offline evaluation on 10⁴ random traces; the mixed-unit fixture binds on the clearance in both unit systems; a future-time online reward is refused."
 milestone = "M3"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1418"]
 
 [[gate.part]]
 milestone = "M3"
@@ -3805,7 +3805,7 @@ section = "24.17"
 threshold = "Monitors: the three evaluators agree bit for bit on 10⁶ random traces per operator, including multi-rate signals and windows with rounding; every requirement-language refusal of §24.14 (FROB-REF-520, -535, -536, -523, -538, -525, -526, -539 and -528) is triggered by its planted task file."
 milestone = "M1"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1417", "NC-1419", "NC-1420"]
 
 [[gate.part]]
 milestone = "M1"
@@ -3967,7 +3967,7 @@ section = "25.27"
 threshold = "Stance family through the public verb: boundary exactly 3/14 m; four vertex witnesses; dual (0, 1/2, 1/2) for the excluded cell; 11,520 of 11,520 grid states agree with an independent zonotope test; lifted and projected forms agree; the passive-spring amendment withdraws the cell at b = 1/4 m."
 milestone = "M1"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1425", "NC-1426", "NC-1427", "NC-1428"]
 
 [[gate.part]]
 milestone = "M1"
@@ -4145,7 +4145,7 @@ section = "25.27"
 threshold = "Probe design: 675 of 675 in class; zero unconditional verdicts issued on the withheld law; the direct measurement is offered in every proposal list and is right in 900 of 900."
 milestone = "M4"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1456"]
 
 [[gate.part]]
 milestone = "M4"
@@ -4242,7 +4242,7 @@ section = "25.27"
 threshold = "Product dominance: the z fixture exact; on the contact-transition pilot zero mislabelled joint outcomes against per-case referee replay over 10⁴ draws."
 milestone = "M4"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1457", "NC-1458"]
 
 [[gate.part]]
 milestone = "M4"
@@ -4260,7 +4260,7 @@ section = "25.27"
 threshold = "Constructive lanes: the co-design fixed point equals the GB-03 closed form and rejects the additive-peak rule on the bus fixture; the three-pose dyad and both circuit fixtures exact; zero certified linkages change circuit on the referee across 240 instances."
 milestone = "M4"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1432", "NC-1433", "NC-1434", "NC-1435"]
 
 [[gate.part]]
 milestone = "M4"
@@ -4404,7 +4404,7 @@ section = "26.15"
 threshold = "Legality and oracle: 100 of 100 planted illegal edits refused; 0 of 100 planted impossible traps counted; at least 95 of 100 planted solvable traps receive a witness."
 milestone = "M3"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1411"]
 
 [[gate.part]]
 milestone = "M3"
@@ -4440,7 +4440,7 @@ section = "26.15"
 threshold = "Shrinking: planted causes recovered exactly in at least 95 of 100 trials; every `.fmcw` replays with identical digests in 100 of 100; on unplanted failures the share of worlds with at most three edits is recorded."
 milestone = "M3"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1410", "NC-1412"]
 
 [[gate.part]]
 milestone = "M3"
@@ -4548,7 +4548,7 @@ section = "27.17"
 threshold = "Null forks of 1,000 failing worlds replay with identical digests on the originating backend; a world forked alone and in a batch of 512 children gives identical digests."
 milestone = "M2"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1413"]
 
 [[gate.part]]
 milestone = "M2"
@@ -4585,7 +4585,7 @@ consumers = ["27.19"]
 threshold = "Planted single causes: the planted factor ranks first in at least 90% of 200 failures in double precision, and in the single-precision lane for windows of at most 1 s (GATE-AUTOPSY-09 gates that lane), and the top factor changes in at most 30% of cases under 10⁻⁷ perturbation; the agreement between ten one-at-a-time forks and the full coalition table is recorded."
 milestone = "M3"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1416"]
 
 [[gate.part]]
 milestone = "M3"
@@ -4603,7 +4603,7 @@ section = "27.17"
 threshold = "Coalitions: planted joint and alternative causes are labelled correctly in at least 95 of 100; the Shapley identities hold exactly; the negative-value case is reproduced."
 milestone = "M3"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1414"]
 
 [[gate.part]]
 milestone = "M3"
@@ -4621,7 +4621,7 @@ section = "27.17"
 threshold = "Abstention: a planted chaotic failure and a planted no-cause failure name no factor in 100 of 100."
 milestone = "M3"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1415"]
 
 [[gate.part]]
 milestone = "M3"
@@ -5022,7 +5022,7 @@ section = "28.23"
 threshold = "The offline replay of §28.9: the knowledge-gradient chooser at least 1.5 times better than the agent chooser in evaluations to a true top-3; the value is exactly zero on a fixture where no outcome can change the choice."
 milestone = "M4"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1455"]
 
 [[gate.part]]
 milestone = "M4"
@@ -5530,7 +5530,7 @@ section = "31.19"
 threshold = "Fatigue block and rainflow sequence exact to 10⁻¹² relative; the window-split mutation reproduces its 10.7% and is caught."
 milestone = "M5"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1437", "NC-1438"]
 
 [[gate.part]]
 milestone = "M5"
@@ -5548,7 +5548,7 @@ section = "31.19"
 threshold = "Two-bar compliance within 10% and bar angle within 5°; the extracted surface meshes and passes the mesh audit on 20 of 20 fixtures."
 milestone = "M5"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1436"]
 
 [[gate.part]]
 milestone = "M5"
@@ -5620,7 +5620,7 @@ section = "31.19"
 threshold = "The worked allocation to 10⁻⁹; the zero-sensitivity and quadratic cases handled as specified; a correlated stack equals its hand value."
 milestone = "M5"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1439"]
 
 [[gate.part]]
 milestone = "M5"

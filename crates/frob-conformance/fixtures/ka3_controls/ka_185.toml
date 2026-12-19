@@ -1,0 +1,5 @@
+# synthetic
+# Planted negative-control fixture for KA-185 (N10-KA3): C-38 constant_resistance shows false stability at 40 A above I_crit = 35.8 A
+kind = "synthetic"
+ka = "KA-185"
+mode = "planted"

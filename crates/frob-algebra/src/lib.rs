@@ -9,6 +9,7 @@ pub mod field;
 pub mod group;
 pub mod isotypic_block;
 pub mod reynolds;
+pub mod symmetry;
 
 pub use blocks::irreps;
 #[cfg(feature = "frontier-blocks")]

@@ -19,6 +19,8 @@ allowed_in = ["frob-io", "frob-verbs", "frob-chronicle", "frob-design", "frob-sp
 [json_library.features]
 frob = []
 frob-e2e = []
+frob-mcp = []
+frob-surface-diff = []
 frob-tenfold = []
 frob-tenfold-score = []
 frob-verify = []

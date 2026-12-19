@@ -184,6 +184,8 @@ pub struct InProcess {
     has_local_ledger: bool,
     diagnostic_path: String,
     registries_root: Option<std::path::PathBuf>,
+    #[cfg(feature = "meter")]
+    synthetic_fixture: bool,
 }
 
 impl InProcess {
@@ -197,6 +199,22 @@ impl InProcess {
             has_local_ledger: false,
             diagnostic_path: ".frob/diag/dispatch-fault.txt".to_owned(),
             registries_root: std::env::var_os("FROB_REGISTRIES_ROOT").map(Into::into),
+            #[cfg(feature = "meter")]
+            synthetic_fixture: false,
+        }
+    }
+
+    /// N32a-04 compares two deterministic, synthetic evaluators. Neither
+    /// executes a world or owns an occupancy interval. Bind both parts of
+    /// this fixture here so no supplied handler can opt out of admission.
+    pub(super) fn synthetic_fixture() -> Self {
+        Self {
+            #[cfg(feature = "meter")]
+            synthetic_fixture: true,
+            ..Self::new(
+                super::fixture::synthetic_pipeline(),
+                super::fixture::synthetic_handler_table(),
+            )
         }
     }
 
@@ -236,7 +254,7 @@ impl InProcess {
         cx: &DispatchCx,
         resolved: &ResolvedRequest,
         handler: &dyn VerbHandler,
-        in_process_run_warnings: bool,
+        local_run: bool,
         _launcher_token: Option<&str>,
     ) -> Result<JobStream, DispatchError> {
         cx.checkpoint()?;
@@ -248,7 +266,7 @@ impl InProcess {
         let mut sink = VecProgressSink(Vec::new());
 
         #[cfg(feature = "meter")]
-        let run = if in_process_run_warnings && !resolved.common.estimate_only {
+        let run = if local_run && !self.synthetic_fixture && !resolved.common.estimate_only {
             use crate::envelope_meter::{Error, local};
             match local::start(
                 resolved,
@@ -304,7 +322,7 @@ impl InProcess {
         if resolved.bound != Bound::new() {
             env = env.with_bound(resolved.bound.clone());
         }
-        if in_process_run_warnings {
+        if local_run {
             env = env.with_warning(Warning::executor_in_process());
             if !self.has_local_ledger
                 && let Ok(w) = Warning::new(
@@ -752,6 +770,10 @@ mod tests {
             .into_parts()
             .expect("envelope");
         assert_eq!(env2.exit(), ExitCode::Completed);
+        assert!(
+            matches!(env2.tree().get("delta"), None | Some(Tree::Null)),
+            "a synthetic fixture must never settle a real job"
+        );
         let warnings: Vec<&str> = env2
             .tree()
             .get("warnings")

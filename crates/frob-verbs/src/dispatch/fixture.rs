@@ -580,7 +580,7 @@ pub fn synthetic_handler_table() -> HandlerTable {
 #[cfg(feature = "handlers")]
 #[must_use]
 pub fn synthetic_in_process() -> InProcess {
-    InProcess::new(synthetic_pipeline(), synthetic_handler_table())
+    InProcess::synthetic_fixture()
 }
 
 /// Pure `Dispatch` server implementation of the synthetic fixture that compiles under BOTH

@@ -8,6 +8,11 @@
 
 set -euo pipefail
 
+# Avoid macOS Homebrew bash 5.3.x pipe-heredoc deadlock when launched via bare `bash`.
+if [ "$(uname -s)" = "Darwin" ] && [ "${BASH_VERSINFO[0]:-3}" -ge 5 ] && [ -x /bin/bash ] && [ -z "${FROB_REEXEC_BIN_BASH:-}" ]; then
+  exec env FROB_REEXEC_BIN_BASH=1 /bin/bash "$0" "$@"
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
@@ -58,7 +63,13 @@ if mode == "check-sources":
     fw = (repo / "crates/frob-verbs/src/frontier_wire.rs").read_text(encoding="utf-8")
     for sym in ("MAX_MCP_TOOLS_PER_CLUSTER", "verify_frontier_cluster_partition"):
         assert sym in fw, f"missing `{sym}` in frontier_wire.rs"
-    print(json.dumps({"ok": True, "axes": 5, "files_checked": len(files)}))
+    import tomllib
+    verbs_doc = tomllib.loads((repo / "registries/verbs.toml").read_text(encoding="utf-8"))
+    reg_verbs = [v["name"] for v in verbs_doc.get("verb", [])]
+    mcp_text = (repo / "surface/frob-mcp/src/clusters/mod.rs").read_text(encoding="utf-8") + "\n" + fw
+    missing_mcp = [v for v in reg_verbs if f'"{v}"' not in mcp_text]
+    assert not missing_mcp, f"MCP cluster definitions missing registered verbs: {missing_mcp}"
+    print(json.dumps({"ok": True, "axes": 5, "files_checked": len(files), "verbs_covered": len(reg_verbs)}))
     sys.exit(0)
 
 if mode == "check-cluster-cap":

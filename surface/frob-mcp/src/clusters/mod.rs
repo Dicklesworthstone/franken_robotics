@@ -96,10 +96,30 @@ pub const M1_DESIGN_SIM_CLUSTER: McpCluster = McpCluster {
     verbs: &["sim.run", "sim.replay", "sim.estimate"],
 };
 
+/// Control cluster (`<= 7` tools, all registered `control.*` verbs in `registries/verbs.toml`).
+pub const CONTROL_CLUSTER: McpCluster = McpCluster {
+    name: "control",
+    purpose: "Control inspection and physical symmetry checks",
+    verbs: &["control.show", "control.symmetry"],
+};
+
+/// Evaluation cluster (`<= 7` tools, all registered `eval.*` verbs in `registries/verbs.toml`).
+pub const EVAL_CLUSTER: McpCluster = McpCluster {
+    name: "eval",
+    purpose: "Evaluation batteries and cross-tier rank-agreement studies",
+    verbs: &["eval.run", "eval.rank-agreement"],
+};
+
 /// All canonical MCP clusters registered by `surface/frob-mcp`.
 #[must_use]
 pub fn all_clusters() -> Vec<McpCluster> {
-    let mut out = vec![OPERATOR_CLUSTER, SESSION_CLUSTER, M1_DESIGN_SIM_CLUSTER];
+    let mut out = vec![
+        OPERATOR_CLUSTER,
+        SESSION_CLUSTER,
+        M1_DESIGN_SIM_CLUSTER,
+        CONTROL_CLUSTER,
+        EVAL_CLUSTER,
+    ];
     out.extend_from_slice(&weights_wm::WEIGHTS_WM_CLUSTERS);
     out
 }

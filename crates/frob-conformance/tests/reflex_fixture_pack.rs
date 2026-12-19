@@ -591,7 +591,8 @@ fn pack_hand_values() {
         w_drv,
         f10.expected_rational("w_drive_j").expect("w_drv_exp")
     );
-    assert_eq!(w_grav_exact, q("251136/1000000"));
+    assert_eq!(w_grav_exact, q("3924/15625"));
+    assert_eq!(w_grav_exact, q("0.251136"));
     assert_printed_decimals(
         "f10 w_grav_j",
         0.251_136,

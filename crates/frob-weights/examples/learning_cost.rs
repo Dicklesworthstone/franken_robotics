@@ -4,7 +4,7 @@
 //!
 //! Each policy is frozen at cumulative original transitions. At a common
 //! time cap use the last affordable export, with a missing model scoring
-//! zero. Acquisition covers collection, updates, ordinary validation,
+//! zero. Acquisition covers the fixed probe, collection, updates, validation,
 //! snapshots, export, reload and independent development looks. Keep all
 //! final test, patch and shift work separate. Report an A advantage only
 //! with no censoring, upper sample ratio <= 0.70, positive paired lower
@@ -60,7 +60,7 @@ fn registration() -> Blake3 {
     hash.finish_digest()
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Panels {
     seen: BTreeSet<Blake3>,
     order: Vec<Blake3>,
@@ -182,6 +182,11 @@ fn measure(run: &Run, out: &mut impl Write) -> Result<(Curve, Panels)> {
     let arm = run.tying.as_str();
     let mut panels = Panels::default();
     panels.observe(&run.train_episodes)?;
+    // A probe revisits the same worlds under a fixed controller. It doubles
+    // physical acquisition, without producing any optimizer examples.
+    if !equal_worlds(&run.train_episodes, &run.probe_episodes) {
+        return Err("world probe did not revisit the training panel".into());
+    }
     let mut fixed_worlds = Vec::new();
     let mut points = Vec::new();
     let mut extra = Duration::ZERO;
@@ -203,6 +208,39 @@ fn measure(run: &Run, out: &mut impl Write) -> Result<(Curve, Panels)> {
         if w.original_transitions != count || w.synthetic_transitions != expected_copies {
             return Err("incorrect original or mirrored transition count".into());
         }
+        let probe = run
+            .probe_episodes
+            .get(..c.episodes as usize)
+            .ok_or("missing admission probe")?;
+        let mut trace = CanonicalEncoder::new();
+        trace.tag(b"frob.native.velocity.probe/1");
+        for episode in probe {
+            trace.blake3(episode.world);
+            trace.blake3(episode.trajectory);
+        }
+        if w.probe_episodes != u64::from(c.episodes)
+            || w.probe.environment_steps != w.physical.environment_steps
+            || w.probe.environment_steps
+                != probe.iter().map(|e| e.stats.environment_steps).sum::<u64>()
+            || w.probe_elapsed.is_zero()
+            || w.probe_elapsed + w.collection + w.training > w.elapsed
+            || w.on_policy_drops > w.updates
+        {
+            return Err("invalid physical or clock accounting for the probe".into());
+        }
+        writeln!(
+            out,
+            "probe seed={seed} arm={arm} transitions={count} episodes={} env={} elapsed_ns={} trace={} updates={} on_policy_drops={} slips={} overloads={} solver_iterations={}",
+            w.probe_episodes,
+            w.probe.environment_steps,
+            w.probe_elapsed.as_nanos(),
+            trace.finish_digest(),
+            w.updates,
+            w.on_policy_drops,
+            w.probe.slip_samples,
+            w.probe.overloads,
+            w.probe.solver_iterations,
+        )?;
         let start = Instant::now();
         let export = export_velocity(run, i)?;
         let loaded = load_velocity(&export.bytes, export.id)?.bind(&Channels::velocity())?;
@@ -250,7 +288,10 @@ fn measure(run: &Run, out: &mut impl Write) -> Result<(Curve, Panels)> {
             + w.diagnostic_forwards
             + w.validation_forwards
             + extra_forwards;
-        let env = w.physical.environment_steps + w.validation_steps + extra_steps;
+        let env = w.physical.environment_steps
+            + w.probe.environment_steps
+            + w.validation_steps
+            + extra_steps;
         let left = left_rate(&patch);
         writeln!(
             out,
@@ -374,6 +415,7 @@ fn paired_runs(seed: u64, swap: bool, p: &Plan, out: &mut impl Write) -> Result<
     if n.initial_model_id != a.initial_model_id
         || n.train_episodes[..prefix] != a.train_episodes[..prefix]
         || !equal_worlds(&n.train_episodes, &a.train_episodes)
+        || n.probe_episodes != a.probe_episodes
     {
         return Err("initial model, common prefix or paired training worlds changed".into());
     }
@@ -609,6 +651,31 @@ mod tests {
         panels.insert([train, dev]).unwrap();
         assert!(panels.insert([hash_blob(b"test"), dev]).is_err());
         assert!(Panels::default().insert([dev, dev]).is_err());
+    }
+
+    #[test]
+    fn uncharged_or_substituted_probe_is_refused_before_comparison() {
+        let p = Plan {
+            schedule: vec![16],
+            ..plan()
+        };
+        let mut run = velocity::run(SEEDS[0], Tying::None, &p).unwrap();
+        let original = run.checkpoints[0].work.probe.environment_steps;
+        run.checkpoints[0].work.probe.environment_steps = 0;
+        assert!(
+            measure(&run, &mut io::sink())
+                .unwrap_err()
+                .to_string()
+                .contains("clock accounting")
+        );
+        run.checkpoints[0].work.probe.environment_steps = original;
+        run.probe_episodes.swap(0, 1);
+        assert!(
+            measure(&run, &mut io::sink())
+                .unwrap_err()
+                .to_string()
+                .contains("revisit")
+        );
     }
 
     #[test]

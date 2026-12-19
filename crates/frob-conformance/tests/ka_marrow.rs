@@ -843,11 +843,17 @@ fn orbit_counts() {
     assert_eq!(retained, [0, 1]);
     type Feet = [u8; 4];
     let act = |x: Feet, g: usize| -> Feet { std::array::from_fn(|i| x[i ^ g]) };
-    for (sym, expected_states, expected_moves) in [(&group[..], 27, 162), (&retained[..], 45, 324)]
-    {
+    let hamming =
+        |a: Feet, b: Feet| -> usize { a.into_iter().zip(b).filter(|(u, v)| u != v).count() };
+    for (sym, expected_states, expected_moves, expected_indep_bad_raw, expected_indep_bad_reps) in [
+        (&group[..], 27, 162, 176, 44),
+        (&retained[..], 45, 324, 120, 60),
+    ] {
         let mut states = BTreeSet::new();
         let mut moves = BTreeSet::new();
+        let mut indep_moves = BTreeSet::new();
         let mut raw = 0;
+        let mut indep_bad_raw = 0;
         let mut fixed_sum = 0;
         for mut i in 0..81 {
             let x: Feet = std::array::from_fn(|_| {
@@ -856,7 +862,8 @@ fn orbit_counts() {
                 digit
             });
             fixed_sum += sym.iter().filter(|&&g| act(x, g) == x).count();
-            states.insert(sym.iter().map(|&g| act(x, g)).min().unwrap());
+            let x_rep = sym.iter().map(|&g| act(x, g)).min().unwrap();
+            states.insert(x_rep);
             for foot in 0..4 {
                 for new in 0..3 {
                     if new == x[foot] {
@@ -868,7 +875,23 @@ fn orbit_counts() {
                     // A single change of labelling acts on the *whole edge*.
                     let orbit: BTreeSet<_> = sym.iter().map(|&g| (act(x, g), act(y, g))).collect();
                     assert_eq!(orbit.len(), sym.len());
-                    moves.insert(*orbit.first().unwrap());
+                    let rep = *orbit.first().unwrap();
+                    assert_eq!(
+                        hamming(rep.0, rep.1),
+                        1,
+                        "simultaneous orbit representative must preserve one-foot transition"
+                    );
+                    moves.insert(rep);
+
+                    // Negative control: canonicalizing source and target independently
+                    // yields the same orbit count (162 / 324) while violating the one-foot
+                    // transition rule on 176/648 (44 reps) under C2 x C2 and 120/648
+                    // (60 reps) under its forward-sensor subgroup.
+                    let y_rep = sym.iter().map(|&g| act(y, g)).min().unwrap();
+                    if hamming(x_rep, y_rep) != 1 {
+                        indep_bad_raw += 1;
+                    }
+                    indep_moves.insert((x_rep, y_rep));
                 }
             }
         }
@@ -880,6 +903,28 @@ fn orbit_counts() {
             (expected_states, expected_moves)
         );
         assert_eq!(moves.len() * sym.len(), raw);
+        assert!(moves.iter().all(|&(a, b)| hamming(a, b) == 1));
+        assert_eq!(indep_moves.len(), expected_moves);
+        assert_eq!(indep_bad_raw, expected_indep_bad_raw);
+        let indep_bad_reps = indep_moves
+            .iter()
+            .filter(|&&(a, b)| hamming(a, b) != 1)
+            .count();
+        assert_eq!(indep_bad_reps, expected_indep_bad_reps);
+
+        // Concrete witness: (0,0,0,1) -> (0,0,2,1) stays one-foot under simultaneous action
+        // but collapses to a two-foot jump (0,0,0,1) -> (0,0,1,2) under independent relabelling.
+        let wx: Feet = [0, 0, 0, 1];
+        let wy: Feet = [0, 0, 2, 1];
+        let sim_witness = sym.iter().map(|&g| (act(wx, g), act(wy, g))).min().unwrap();
+        assert_eq!(sim_witness, ([0, 0, 0, 1], [0, 0, 2, 1]));
+        assert_eq!(hamming(sim_witness.0, sim_witness.1), 1);
+        let ind_witness = (
+            sym.iter().map(|&g| act(wx, g)).min().unwrap(),
+            sym.iter().map(|&g| act(wy, g)).min().unwrap(),
+        );
+        assert_eq!(ind_witness, ([0, 0, 0, 1], [0, 0, 1, 2]));
+        assert_eq!(hamming(ind_witness.0, ind_witness.1), 2);
     }
 }
 

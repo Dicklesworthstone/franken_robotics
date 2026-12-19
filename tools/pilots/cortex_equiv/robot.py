@@ -215,7 +215,11 @@ class Quadruped:
                         dy = v[1] + omega[2] * r[0] - omega[0] * r[2]
                         slips += int(dx * dx + dy * dy > .10**2)
                         patches += int(self.left in (a, b))
+        # mj_step integrates qpos after computing derived poses. Refresh
+        # those poses at the same endpoint used for the displacement.
+        mj.mj_forward(self.m, self.d)
         self._healthy()
+        fallen |= bool(self.d.xmat[self.torso, 8] < .75)
         self.rate = rate / TICKS
         self.phase = -self.phase
         return self.observe(), self.rate.copy(), fallen, slips, overloads, patches

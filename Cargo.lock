@@ -740,6 +740,7 @@ version = "0.0.1"
 dependencies = [
  "frob-actuate",
  "frob-algebra",
+ "frob-contact",
  "frob-core",
  "frob-dyn",
  "frob-lie",
@@ -753,6 +754,7 @@ version = "0.0.1"
 dependencies = [
  "fs-blake3",
  "fs-qty",
+ "fs-rand",
 ]
 
 [[package]]

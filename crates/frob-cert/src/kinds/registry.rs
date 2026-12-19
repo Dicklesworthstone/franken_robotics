@@ -1,11 +1,4 @@
 //! Closed, versioned proof-kind registry for `frob-cert` (N12-02, ADR-LEMMA-04, INV-LEMMA-04).
-//!
-//! This module is the single source of truth for the registry version string,
-//! all 27 registered proof kinds, the closed `claim.kind -> Scope` table,
-//! class-cap enforcement, and `(kind, version, scope) -> Checker` dispatch.
-//!
-//! No runtime registration exists: every row type has private fields and no public
-//! constructor.
 
 use std::fmt;
 
@@ -18,147 +11,61 @@ use crate::kinds::rules::{
 #[cfg(all(feature = "registry-fixture", not(debug_assertions)))]
 compile_error!("frob-cert `registry-fixture` feature is test-only and forbidden in release builds");
 
-/// The sole definition of the compiled proof-kind registry version in `frob-cert`.
 pub const REGISTRY_VERSION: &str = "frob.cert.kinds/1";
 
-/// Evidence class order (`Estimated < Tested < Certified < Proved`, §12.2 / D-5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Class {
-    Estimated,
-    Tested,
-    Certified,
-    Proved,
-}
-
-impl Class {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Estimated => "Estimated",
-            Self::Tested => "Tested",
-            Self::Certified => "Certified",
-            Self::Proved => "Proved",
+macro_rules! str_enum {
+    ($name:ident, [$($der:ident),*], parse: $has_parse:tt, { $($var:ident => $s:expr),* $(,)? }) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash $(, $der)*)]
+        pub enum $name { $($var),* }
+        impl $name {
+            pub const fn as_str(self) -> &'static str {
+                match self { $(Self::$var => $s),* }
+            }
+            str_enum!(@parse $has_parse, $($var => $s),*);
         }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "Estimated" => Some(Self::Estimated),
-            "Tested" => Some(Self::Tested),
-            "Certified" => Some(Self::Certified),
-            "Proved" => Some(Self::Proved),
-            _ => None,
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(self.as_str())
+            }
         }
-    }
-}
-
-impl fmt::Display for Class {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// Claim scope governing which proof kinds may back a bundle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Scope {
-    Kernel,
-    Analysis,
-    Mission,
-    Study,
-}
-
-impl Scope {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Kernel => "kernel",
-            Self::Analysis => "analysis",
-            Self::Mission => "mission",
-            Self::Study => "study",
+    };
+    (@parse yes, $($var:ident => $s:expr),*) => {
+        pub fn parse(s: &str) -> Option<Self> {
+            match s { $($s => Some(Self::$var),)* _ => None }
         }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "kernel" => Some(Self::Kernel),
-            "analysis" => Some(Self::Analysis),
-            "mission" => Some(Self::Mission),
-            "study" => Some(Self::Study),
-            _ => None,
-        }
-    }
+    };
+    (@parse no, $($var:ident => $s:expr),*) => {};
 }
 
-impl fmt::Display for Scope {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
+str_enum!(Class, [PartialOrd, Ord], parse: yes, {
+    Estimated => "Estimated", Tested => "Tested", Certified => "Certified", Proved => "Proved",
+});
+str_enum!(Scope, [PartialOrd, Ord], parse: yes, {
+    Kernel => "kernel", Analysis => "analysis", Mission => "mission", Study => "study",
+});
+str_enum!(Tier, [], parse: no, {
+    Solid => "S", Frontier => "F", Moonshot => "M",
+});
+str_enum!(KindStatus, [], parse: no, {
+    Enabled => "enabled",
+    DisabledPendingCause => "disabled-pending-cause",
+    NotImplemented => "not-implemented",
+});
+
+macro_rules! const_getters {
+    ($($field:ident : $ty:ty;)*) => {
+        $(pub const fn $field(&self) -> $ty { self.$field })*
+    };
 }
 
-/// Program tier of a proof kind (`Solid`, `Frontier`, `Moonshot`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Tier {
-    Solid,
-    Frontier,
-    Moonshot,
-}
-
-impl Tier {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Solid => "S",
-            Self::Frontier => "F",
-            Self::Moonshot => "M",
-        }
-    }
-}
-
-impl fmt::Display for Tier {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// Lifecycle status of a registered proof kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum KindStatus {
-    Enabled,
-    DisabledPendingCause,
-    NotImplemented,
-}
-
-impl KindStatus {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Enabled => "enabled",
-            Self::DisabledPendingCause => "disabled-pending-cause",
-            Self::NotImplemented => "not-implemented",
-        }
-    }
-}
-
-impl fmt::Display for KindStatus {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// One row of the closed compiled proof-kind registry.
-///
-/// All fields are private and there is no public constructor so no code outside
-/// `frob-cert` can register or fabricate a proof-kind row at run time:
+/// One row of the closed compiled proof-kind registry (private fields, no public constructor).
 ///
 /// ```compile_fail
 /// use frob_cert::kinds::registry::{Class, KindRow, KindStatus, Scope, Tier};
 /// let _row = KindRow {
-///     name: "fabricated",
-///     version: 1,
-///     cap: Class::Certified,
-///     capped_by_inputs: false,
-///     tier: Tier::Solid,
-///     checker_bead: "NONE",
-///     scopes: &[Scope::Mission],
-///     recomputes: "none",
-///     requires_side_conditions: &[],
-///     payload_schema: "none",
+///     name: "fabricated", version: 1, cap: Class::Certified, capped_by_inputs: false,
+///     tier: Tier::Solid, checker_bead: "NONE", scopes: &[Scope::Mission],
+///     recomputes: "none", requires_side_conditions: &[], payload_schema: "none",
 ///     status: KindStatus::Enabled,
 /// };
 /// ```
@@ -178,22 +85,19 @@ pub struct KindRow {
 }
 
 impl KindRow {
-    pub const fn name(&self) -> &'static str {
-        self.name
+    const_getters! {
+        name: &'static str;
+        version: u32;
+        cap: Class;
+        capped_by_inputs: bool;
+        tier: Tier;
+        checker_bead: &'static str;
+        scopes: &'static [Scope];
+        recomputes: &'static str;
+        requires_side_conditions: &'static [&'static str];
+        payload_schema: &'static str;
+        status: KindStatus;
     }
-
-    pub const fn version(&self) -> u32 {
-        self.version
-    }
-
-    pub const fn cap(&self) -> Class {
-        self.cap
-    }
-
-    pub const fn capped_by_inputs(&self) -> bool {
-        self.capped_by_inputs
-    }
-
     pub const fn cap_display(&self) -> &'static str {
         if self.capped_by_inputs {
             "Certified, capped by inputs"
@@ -201,52 +105,16 @@ impl KindRow {
             self.cap.as_str()
         }
     }
-
-    pub const fn tier(&self) -> Tier {
-        self.tier
-    }
-
-    pub const fn checker_bead(&self) -> &'static str {
-        self.checker_bead
-    }
-
-    pub const fn scopes(&self) -> &'static [Scope] {
-        self.scopes
-    }
-
-    pub const fn recomputes(&self) -> &'static str {
-        self.recomputes
-    }
-
-    pub const fn requires_side_conditions(&self) -> &'static [&'static str] {
-        self.requires_side_conditions
-    }
-
-    pub const fn payload_schema(&self) -> &'static str {
-        self.payload_schema
-    }
-
-    pub const fn status(&self) -> KindStatus {
-        self.status
-    }
-
-    /// True iff `scope` is in this kind's declared scope list.
     pub fn allows_scope(&self, scope: Scope) -> bool {
         self.scopes.contains(&scope)
     }
 }
 
-/// One row of the closed `claim.kind -> Scope` mapping table.
-///
-/// Fields are private so no external code can mint a claim-kind entry:
+/// One row of the closed `claim.kind -> Scope` mapping table (private fields).
 ///
 /// ```compile_fail
 /// use frob_cert::kinds::registry::{ClaimKindScope, Scope};
-/// let _row = ClaimKindScope {
-///     claim_kind: "invented",
-///     scope: Scope::Analysis,
-///     description: "none",
-/// };
+/// let _row = ClaimKindScope { claim_kind: "invented", scope: Scope::Analysis, description: "none" };
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClaimKindScope {
@@ -256,77 +124,34 @@ pub struct ClaimKindScope {
 }
 
 impl ClaimKindScope {
-    pub const fn claim_kind(&self) -> &'static str {
-        self.claim_kind
-    }
-
-    pub const fn scope(&self) -> Scope {
-        self.scope
-    }
-
-    pub const fn description(&self) -> &'static str {
-        self.description
+    const_getters! {
+        claim_kind: &'static str;
+        scope: Scope;
+        description: &'static str;
     }
 }
 
-/// Closed table mapping every admitted `claim.kind` value to its dispatch `Scope`
-/// (N12-02 item 3 + round-4 slice S-04 review note resolving the `analysis` claim kinds).
-///
-/// Any `claim.kind` outside this table is rejected with `RuleId::KindOutOfScope` (`FROB-REF-823`).
-pub const CLAIM_KIND_SCOPES: &[ClaimKindScope] = &[
-    ClaimKindScope {
-        claim_kind: "kernel-identity",
-        scope: Scope::Kernel,
-        description: "Exact algebraic or numeric kernel identity certificate (BD-027, N12-20)",
-    },
-    ClaimKindScope {
-        claim_kind: "family-inclusion",
-        scope: Scope::Mission,
-        description: "Mission design-family inclusion certificate",
-    },
-    ClaimKindScope {
-        claim_kind: "family-exclusion",
-        scope: Scope::Mission,
-        description: "Mission design-family exclusion certificate",
-    },
-    ClaimKindScope {
-        claim_kind: "partition",
-        scope: Scope::Mission,
-        description: "Mission parameter-box partition certificate",
-    },
-    ClaimKindScope {
-        claim_kind: "qualification-receipt",
-        scope: Scope::Study,
-        description: "Empirical study / qualification receipt (Tested cap, sample-coverage)",
-    },
-    ClaimKindScope {
-        claim_kind: "analysis",
-        scope: Scope::Analysis,
-        description: "General model or mechanism analysis certificate",
-    },
-    ClaimKindScope {
-        claim_kind: "card-instance",
-        scope: Scope::Analysis,
-        description: "Theorem-card instance certificate (e.g., T-19 inertia, T-38)",
-    },
-    ClaimKindScope {
-        claim_kind: "law-convexity",
-        scope: Scope::Analysis,
-        description: "Per-law contact/joint potential convexity certificate (LawConvexity, N12-51 / T-08)",
-    },
-    ClaimKindScope {
-        claim_kind: "energy-budget",
-        scope: Scope::Analysis,
-        description: "Mechanism energy-budget analysis certificate (N12-17 / T-28)",
-    },
-    ClaimKindScope {
-        claim_kind: "theorem-card",
-        scope: Scope::Analysis,
-        description: "Sealed theorem-card proof certificate (e.g., lean-capsule, BD-381)",
-    },
-];
+macro_rules! define_claim_scopes {
+    ($($k:expr => $s:ident : $d:expr;)*) => {
+        pub const CLAIM_KIND_SCOPES: &[ClaimKindScope] = &[$(
+            ClaimKindScope { claim_kind: $k, scope: Scope::$s, description: $d },
+        )*];
+    };
+}
 
-/// Verdict produced by registry dispatch, cap checks, and individual proof checkers.
+define_claim_scopes! {
+    "kernel-identity" => Kernel : "Exact algebraic or numeric kernel identity certificate (BD-027, N12-20)";
+    "family-inclusion" => Mission : "Mission design-family inclusion certificate";
+    "family-exclusion" => Mission : "Mission design-family exclusion certificate";
+    "partition" => Mission : "Mission parameter-box partition certificate";
+    "qualification-receipt" => Study : "Empirical study / qualification receipt (Tested cap, sample-coverage)";
+    "analysis" => Analysis : "General model or mechanism analysis certificate";
+    "card-instance" => Analysis : "Theorem-card instance certificate (e.g., T-19 inertia, T-38)";
+    "law-convexity" => Analysis : "Per-law contact/joint potential convexity certificate (LawConvexity, N12-51 / T-08)";
+    "energy-budget" => Analysis : "Mechanism energy-budget analysis certificate (N12-17 / T-28)";
+    "theorem-card" => Analysis : "Sealed theorem-card proof certificate (e.g., lean-capsule, BD-381)";
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckVerdict {
     Accept,
@@ -353,7 +178,6 @@ impl CheckVerdict {
     }
 }
 
-/// Outcome of a full registry probe (`kind`, `version`, `claim_kind`, `class`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeOutcome {
     pub scope: Option<Scope>,
@@ -362,7 +186,6 @@ pub struct ProbeOutcome {
     pub verdict: CheckVerdict,
 }
 
-/// Detailed checker result, including values computed independently of the producer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckOutcome {
     pub verdict: CheckVerdict,
@@ -370,14 +193,10 @@ pub struct CheckOutcome {
     pub recomputed_values: Option<JsonValue>,
 }
 
-/// Trait implemented by every compiled proof-kind checker inside `frob-cert`.
 pub trait Checker: Send + Sync {
     fn kind(&self) -> &'static str;
     fn version(&self) -> u32;
-    /// Check the arithmetic payload. Bundle acceptance also requires statement binding.
     fn check(&self, payload: &JsonValue) -> CheckVerdict;
-
-    /// Check an already validated envelope and bind the arithmetic to its statement.
     fn check_bundle(
         &self,
         bundle: &crate::schema::Bundle,
@@ -385,7 +204,7 @@ pub trait Checker: Send + Sync {
     ) -> CheckOutcome {
         CheckOutcome {
             verdict: self.check(&bundle.proof.payload),
-            path: "proof.payload".to_string(),
+            path: "proof.payload".into(),
             recomputed_values: None,
         }
     }
@@ -401,414 +220,96 @@ const ALPHA_ROOT_STATUS: KindStatus = KindStatus::DisabledPendingCause;
 #[cfg(not(feature = "registry-fixture"))]
 const ALPHA_ROOT_STATUS: KindStatus = KindStatus::NotImplemented;
 
-/// Closed table of all 27 proof kinds in this registry baseline.
-pub const REGISTRY: &[KindRow] = &[
-    KindRow {
-        name: "poly-identity",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Solid,
-        checker_bead: "BD-027",
-        scopes: SCOPE_KERNEL_ANALYSIS,
-        recomputes: "Normal-form equality of two polynomial expressions over Q",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.poly-identity/1",
-        status: KindStatus::Enabled,
-    },
-    KindRow {
-        name: "rational-ldlt",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Solid,
-        checker_bead: "BD-027",
-        scopes: SCOPE_KERNEL_ANALYSIS,
-        recomputes: "Exact LDL^T with positive pivots",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.rational-ldlt/1",
-        status: KindStatus::Enabled,
-    },
-    KindRow {
-        name: "interval-box",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Frontier,
-        checker_bead: "BD-132",
-        scopes: SCOPE_MISSION,
-        recomputes: "Outward-rounded enclosure of a constraint over a box (split set at most six parameters)",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.interval-box/1",
-        status: KindStatus::Enabled,
-    },
-    KindRow {
-        name: "interval-root",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Frontier,
-        checker_bead: "N12-16",
-        scopes: SCOPE_KERNEL_ANALYSIS,
-        recomputes: "Existence and uniqueness of a root in a box",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.interval-root/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "taylor-box",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Frontier,
-        checker_bead: "N12-16",
-        scopes: SCOPE_MISSION,
-        recomputes: "The enclosure of a constraint over a box by a Taylor model: remainder bound and range",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.taylor-box/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "sos-gram",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Frontier,
-        checker_bead: "N12-16",
-        scopes: SCOPE_MISSION,
-        recomputes: "Nonnegativity of a polynomial on a box: exact polynomial identity of a rational Gram matrix and multipliers, and PSD by LDL^T over Q",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.sos-gram/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "lp-farkas",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Solid,
-        checker_bead: "BD-132",
-        scopes: SCOPE_MISSION,
-        recomputes: "Exact A^T y and box support using force floors and capacities; strict fixed-RHS separation or affine-RHS interval endpoint gaps with open/closed boundary checks",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.lp-farkas/1",
-        status: KindStatus::Enabled,
-    },
-    KindRow {
-        name: "conic-farkas",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Frontier,
-        checker_bead: "N12-16",
-        scopes: SCOPE_MISSION,
-        recomputes: "M^T y in the dual second-order cone by exact squaring; strict separation",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.conic-farkas/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "lp-primal",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Solid,
-        checker_bead: "BD-132",
-        scopes: SCOPE_MISSION,
-        recomputes: "An explicit static witness against the primitive equations at every vertex, with the convexity or monotonicity argument named",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.lp-primal/1",
-        status: KindStatus::Enabled,
-    },
-    KindRow {
-        name: "finite-game",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Solid,
-        checker_bead: "BD-132",
-        scopes: SCOPE_MISSION,
-        recomputes: "A policy table against every world and error vertex; equal histories receive equal commands",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.finite-game/1",
-        status: KindStatus::Enabled,
-    },
-    KindRow {
-        name: "trace-witness",
-        version: 1,
-        cap: Class::Tested,
-        capped_by_inputs: false,
-        tier: Tier::Solid,
-        checker_bead: "BD-132",
-        scopes: SCOPE_MISSION,
-        recomputes: "Format and digest of a replayed execution",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.trace-witness/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "partition",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Solid,
-        checker_bead: "BD-132",
-        scopes: SCOPE_MISSION,
-        recomputes: "That the listed cells cover the claimed region, interiors disjoint, and that each carries its own certificate",
-        requires_side_conditions: &["cell-certificates"],
-        payload_schema: "frob.cert.payload.partition/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "monotone-transport",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Frontier,
-        checker_bead: "N12-14",
-        scopes: SCOPE_MISSION,
-        recomputes: "A recorded monotonicity or polarity implication between two cells or two assumption sets",
-        requires_side_conditions: &["source-certificate"],
-        payload_schema: "frob.cert.payload.monotone-transport/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "symmetry-transport",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Frontier,
-        checker_bead: "N12-14",
-        scopes: SCOPE_MISSION,
-        recomputes: "The exact images of a verdict under a signed permutation, with invariance of the mission, world set, and observation map",
-        requires_side_conditions: &["source-certificate"],
-        payload_schema: "frob.cert.payload.symmetry-transport/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "composition",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Frontier,
-        checker_bead: "N12-14",
-        scopes: SCOPE_MISSION,
-        recomputes: "Each end-set subset entry-set inclusion of a chain of stage contracts; no clock or resource spent twice",
-        requires_side_conditions: &["stage-certificates"],
-        payload_schema: "frob.cert.payload.composition/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "monomial-product",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Frontier,
-        checker_bead: "N12-14",
-        scopes: SCOPE_MISSION,
-        recomputes: "The monomial screen in exponent coordinates, with a cell's box bounds entered as constraints",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.monomial-product/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "complex-connectivity",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Solid,
-        checker_bead: "N12-15",
-        scopes: SCOPE_KERNEL_ANALYSIS,
-        recomputes: "A path inside the inner complex, or component labels of the outer complex",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.complex-connectivity/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "tube-inclusion",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Moonshot,
-        checker_bead: "N12-19",
-        scopes: SCOPE_KERNEL_ANALYSIS,
-        recomputes: "The tube inclusion for every cell and enabled guard of a table",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.tube-inclusion/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "rewrite-trace",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Frontier,
-        checker_bead: "N12p2-02",
-        scopes: SCOPE_KERNEL_ANALYSIS,
-        recomputes: "Replay of a class-E rule trace from source to target",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.rewrite-trace/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "orbit-count",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Solid,
-        checker_bead: "N12-18",
-        scopes: SCOPE_KERNEL_ANALYSIS,
-        recomputes: "Orbit representatives and counts",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.orbit-count/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "group-enumeration",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Frontier,
-        checker_bead: "N12-18",
-        scopes: SCOPE_KERNEL_ANALYSIS,
-        recomputes: "The subgroup lattice of a small group",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.group-enumeration/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "energy-budget",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: true,
-        tier: Tier::Solid,
-        checker_bead: "N12-17",
-        scopes: SCOPE_KERNEL_ANALYSIS_MISSION,
-        recomputes: "The energy-budget inequality with its error bounds and its list of sources",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.energy-budget/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "alias-pair",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Solid,
-        checker_bead: "BD-132",
-        scopes: SCOPE_MISSION,
-        recomputes: "Two exact replays with identical packet histories and disjoint success sets",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.alias-pair/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "product-unreachable",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Frontier,
-        checker_bead: "N12-17",
-        scopes: SCOPE_MISSION,
-        recomputes: "Exact case analysis or enclosure of a product model's outcome pairs",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.product-unreachable/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "alpha-root",
-        version: 1,
-        cap: Class::Certified,
-        capped_by_inputs: false,
-        tier: Tier::Moonshot,
-        checker_bead: "N12p1-01",
-        scopes: SCOPE_KERNEL_ANALYSIS,
-        recomputes: "The alpha bound of a rational point, with Smale's theorem as a named assumption",
-        requires_side_conditions: &["smale-assumption"],
-        payload_schema: "frob.cert.payload.alpha-root/1",
-        status: ALPHA_ROOT_STATUS,
-    },
-    KindRow {
-        name: "lean-capsule",
-        version: 1,
-        cap: Class::Proved,
-        capped_by_inputs: false,
-        tier: Tier::Frontier,
-        checker_bead: "BD-381",
-        scopes: SCOPE_KERNEL_ANALYSIS,
-        recomputes: "The hash of a sealed FrankenLean capsule and the statement it proves; the capsule is checked by fln",
-        requires_side_conditions: &["sealed-capsule"],
-        payload_schema: "frob.cert.payload.lean-capsule/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "sample-coverage",
-        version: 1,
-        cap: Class::Tested,
-        capped_by_inputs: false,
-        tier: Tier::Solid,
-        checker_bead: "N12-13",
-        scopes: SCOPE_MISSION_STUDY,
-        recomputes: "The arithmetic of a recorded study (counts, e-values, spent alpha). Never a proof",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.sample-coverage/1",
-        status: KindStatus::NotImplemented,
-    },
-    KindRow {
-        name: "weight-patch-audit",
-        version: 1,
-        cap: Class::Tested,
-        capped_by_inputs: false,
-        tier: Tier::Frontier,
-        checker_bead: "UWSP-04",
-        scopes: SCOPE_MISSION_STUDY,
-        recomputes: "Exact rational edit sparsity, outward-rounded leakage/symmetry/ULP interval bounds, paired betting e-process product, lineage Merkle root, and interim stage honesty",
-        requires_side_conditions: &[],
-        payload_schema: "frob.cert.payload.weight-patch-audit/1",
-        status: KindStatus::Enabled,
-    },
-];
+macro_rules! define_registry {
+    ($($name:expr => ($cap:ident, $cbi:expr, $tier:ident, $bead:expr, $scopes:expr, $side:expr, $status:expr, $recomp:expr);)*) => {
+        pub const REGISTRY: &[KindRow] = &[$(KindRow {
+            name: $name,
+            version: 1,
+            cap: Class::$cap,
+            capped_by_inputs: $cbi,
+            tier: Tier::$tier,
+            checker_bead: $bead,
+            scopes: $scopes,
+            recomputes: $recomp,
+            requires_side_conditions: $side,
+            payload_schema: concat!("frob.cert.payload.", $name, "/1"),
+            status: $status,
+        },)*];
+    };
+}
 
-/// Return all currently enabled `(kind, version)` pairs in compiled table order.
+define_registry! {
+    "poly-identity" => (Certified, false, Solid, "BD-027", SCOPE_KERNEL_ANALYSIS, &[], KindStatus::Enabled, "Normal-form equality of two polynomial expressions over Q");
+    "rational-ldlt" => (Certified, false, Solid, "BD-027", SCOPE_KERNEL_ANALYSIS, &[], KindStatus::Enabled, "Exact LDL^T with positive pivots");
+    "interval-box" => (Certified, false, Frontier, "BD-132", SCOPE_MISSION, &[], KindStatus::Enabled, "Outward-rounded enclosure of a constraint over a box (split set at most six parameters)");
+    "interval-root" => (Certified, false, Frontier, "N12-16", SCOPE_KERNEL_ANALYSIS, &[], KindStatus::NotImplemented, "Existence and uniqueness of a root in a box");
+    "taylor-box" => (Certified, false, Frontier, "N12-16", SCOPE_MISSION, &[], KindStatus::NotImplemented, "The enclosure of a constraint over a box by a Taylor model: remainder bound and range");
+    "sos-gram" => (Certified, false, Frontier, "N12-16", SCOPE_MISSION, &[], KindStatus::NotImplemented, "Nonnegativity of a polynomial on a box: exact polynomial identity of a rational Gram matrix and multipliers, and PSD by LDL^T over Q");
+    "lp-farkas" => (Certified, false, Solid, "BD-132", SCOPE_MISSION, &[], KindStatus::Enabled, "Exact A^T y and box support using force floors and capacities; strict fixed-RHS separation or affine-RHS interval endpoint gaps with open/closed boundary checks");
+    "conic-farkas" => (Certified, false, Frontier, "N12-16", SCOPE_MISSION, &[], KindStatus::NotImplemented, "M^T y in the dual second-order cone by exact squaring; strict separation");
+    "lp-primal" => (Certified, false, Solid, "BD-132", SCOPE_MISSION, &[], KindStatus::Enabled, "An explicit static witness against the primitive equations at every vertex, with the convexity or monotonicity argument named");
+    "finite-game" => (Certified, false, Solid, "BD-132", SCOPE_MISSION, &[], KindStatus::Enabled, "A policy table against every world and error vertex; equal histories receive equal commands");
+    "trace-witness" => (Tested, false, Solid, "BD-132", SCOPE_MISSION, &[], KindStatus::NotImplemented, "Format and digest of a replayed execution");
+    "partition" => (Certified, false, Solid, "BD-132", SCOPE_MISSION, &["cell-certificates"], KindStatus::NotImplemented, "That the listed cells cover the claimed region, interiors disjoint, and that each carries its own certificate");
+    "monotone-transport" => (Certified, false, Frontier, "N12-14", SCOPE_MISSION, &["source-certificate"], KindStatus::NotImplemented, "A recorded monotonicity or polarity implication between two cells or two assumption sets");
+    "symmetry-transport" => (Certified, false, Frontier, "N12-14", SCOPE_MISSION, &["source-certificate"], KindStatus::NotImplemented, "The exact images of a verdict under a signed permutation, with invariance of the mission, world set, and observation map");
+    "composition" => (Certified, false, Frontier, "N12-14", SCOPE_MISSION, &["stage-certificates"], KindStatus::NotImplemented, "Each end-set subset entry-set inclusion of a chain of stage contracts; no clock or resource spent twice");
+    "monomial-product" => (Certified, false, Frontier, "N12-14", SCOPE_MISSION, &[], KindStatus::NotImplemented, "The monomial screen in exponent coordinates, with a cell's box bounds entered as constraints");
+    "complex-connectivity" => (Certified, false, Solid, "N12-15", SCOPE_KERNEL_ANALYSIS, &[], KindStatus::NotImplemented, "A path inside the inner complex, or component labels of the outer complex");
+    "tube-inclusion" => (Certified, false, Moonshot, "N12-19", SCOPE_KERNEL_ANALYSIS, &[], KindStatus::NotImplemented, "The tube inclusion for every cell and enabled guard of a table");
+    "rewrite-trace" => (Certified, false, Frontier, "N12p2-02", SCOPE_KERNEL_ANALYSIS, &[], KindStatus::NotImplemented, "Replay of a class-E rule trace from source to target");
+    "orbit-count" => (Certified, false, Solid, "N12-18", SCOPE_KERNEL_ANALYSIS, &[], KindStatus::NotImplemented, "Orbit representatives and counts");
+    "group-enumeration" => (Certified, false, Frontier, "N12-18", SCOPE_KERNEL_ANALYSIS, &[], KindStatus::NotImplemented, "The subgroup lattice of a small group");
+    "energy-budget" => (Certified, true, Solid, "N12-17", SCOPE_KERNEL_ANALYSIS_MISSION, &[], KindStatus::NotImplemented, "The energy-budget inequality with its error bounds and its list of sources");
+    "alias-pair" => (Certified, false, Solid, "BD-132", SCOPE_MISSION, &[], KindStatus::NotImplemented, "Two exact replays with identical packet histories and disjoint success sets");
+    "product-unreachable" => (Certified, false, Frontier, "N12-17", SCOPE_MISSION, &[], KindStatus::NotImplemented, "Exact case analysis or enclosure of a product model's outcome pairs");
+    "alpha-root" => (Certified, false, Moonshot, "N12p1-01", SCOPE_KERNEL_ANALYSIS, &["smale-assumption"], ALPHA_ROOT_STATUS, "The alpha bound of a rational point, with Smale's theorem as a named assumption");
+    "lean-capsule" => (Proved, false, Frontier, "BD-381", SCOPE_KERNEL_ANALYSIS, &["sealed-capsule"], KindStatus::NotImplemented, "The hash of a sealed FrankenLean capsule and the statement it proves; the capsule is checked by fln");
+    "sample-coverage" => (Tested, false, Solid, "N12-13", SCOPE_MISSION_STUDY, &[], KindStatus::NotImplemented, "The arithmetic of a recorded study (counts, e-values, spent alpha). Never a proof");
+    "weight-patch-audit" => (Tested, false, Frontier, "UWSP-04", SCOPE_MISSION_STUDY, &[], KindStatus::Enabled, "Exact rational edit sparsity, outward-rounded leakage/symmetry/ULP interval bounds, paired betting e-process product, lineage Merkle root, and interim stage honesty");
+}
+
 pub fn enabled_kinds() -> Vec<(&'static str, u32)> {
     REGISTRY
         .iter()
-        .filter(|row| row.status == KindStatus::Enabled)
-        .map(|row| (row.name, row.version))
+        .filter(|r| r.status == KindStatus::Enabled)
+        .map(|r| (r.name, r.version))
         .collect()
 }
 
-/// Look up the first row matching `kind` regardless of version.
 pub fn lookup(kind: &str) -> Option<&'static KindRow> {
-    REGISTRY.iter().find(|row| row.name == kind)
+    REGISTRY.iter().find(|r| r.name == kind)
 }
 
-/// Look up the row matching exact `(kind, version)`.
 pub fn lookup_version(kind: &str, version: u32) -> Option<&'static KindRow> {
     REGISTRY
         .iter()
-        .find(|row| row.name == kind && row.version == version)
+        .find(|r| r.name == kind && r.version == version)
 }
 
-/// Resolve a bundle's `claim.kind` string into its dispatch `Scope` through the
-/// closed `CLAIM_KIND_SCOPES` table. Any unlisted claim kind is rejected with
-/// `RuleId::KindOutOfScope` (`FROB-REF-823`).
-pub fn scope_for_claim_kind(claim_kind: &str) -> Result<Scope, CheckVerdict> {
-    if let Some(entry) = CLAIM_KIND_SCOPES
-        .iter()
-        .find(|entry| entry.claim_kind == claim_kind)
-    {
-        return Ok(entry.scope);
-    }
-    Err(CheckVerdict::Reject {
-        rule: RuleId::KindOutOfScope,
+fn reject_kind(rule: RuleId, repairs: &'static [&'static str], message: String) -> CheckVerdict {
+    CheckVerdict::Reject {
+        rule,
         refusal: Some(REFUSAL_UNKNOWN_PROOF_KIND),
-        repairs: REPAIRS_UNKNOWN_KIND,
-        message: format!("claim.kind {claim_kind:?} is not in the closed claim-kind scope table"),
-    })
+        repairs,
+        message,
+    }
 }
 
-/// Check that a bundle's claimed `Class` does not exceed the proof kind's compiled cap.
+pub fn scope_for_claim_kind(claim_kind: &str) -> Result<Scope, CheckVerdict> {
+    CLAIM_KIND_SCOPES
+        .iter()
+        .find(|e| e.claim_kind == claim_kind)
+        .map(|e| e.scope)
+        .ok_or_else(|| {
+            reject_kind(
+                RuleId::KindOutOfScope,
+                REPAIRS_UNKNOWN_KIND,
+                format!("claim.kind {claim_kind:?} is not in the closed claim-kind scope table"),
+            )
+        })
+}
+
 pub fn check_class_cap(row: &KindRow, claimed: Class) -> Result<(), CheckVerdict> {
     if claimed > row.cap {
         return Err(CheckVerdict::Reject {
@@ -829,33 +330,22 @@ pub fn check_class_cap(row: &KindRow, claimed: Class) -> Result<(), CheckVerdict
 
 #[cfg(feature = "shortcut-accept-on-hashes")]
 struct ShortcutAcceptOnHashesMutant;
-
 #[cfg(feature = "shortcut-accept-on-hashes")]
 impl Checker for ShortcutAcceptOnHashesMutant {
     fn kind(&self) -> &'static str {
         "<shortcut-accept-on-hashes-mutant>"
     }
-
     fn version(&self) -> u32 {
         0
     }
-
     fn check(&self, _payload: &JsonValue) -> CheckVerdict {
         CheckVerdict::Accept
     }
 }
-
 #[cfg(feature = "shortcut-accept-on-hashes")]
 static SHORTCUT_ACCEPT_ON_HASHES_MUTANT: ShortcutAcceptOnHashesMutant =
     ShortcutAcceptOnHashesMutant;
 
-/// Closed `(kind, version, scope) -> &'static dyn Checker` dispatch against `REGISTRY`.
-///
-/// Never reads a digest: an unknown kind is always rejected with `RuleId::KindUnknown`
-/// (`FROB-REF-823`), an unknown version with `RuleId::KindVersionUnknown` (`FROB-REF-823`),
-/// out-of-scope use with `RuleId::KindOutOfScope` (`FROB-REF-823`), a disabled kind with
-/// `RuleId::KindDisabled` (`FROB-REF-823`), and a `not-implemented` kind with
-/// `CheckVerdict::Unsupported` (never `Accept`).
 pub fn dispatch(
     kind: &str,
     version: u32,
@@ -864,96 +354,78 @@ pub fn dispatch(
     dispatch_in_table(REGISTRY, kind, version, scope)
 }
 
+fn find_row(
+    rows: &'static [KindRow],
+    kind: &str,
+    version: u32,
+) -> Result<&'static KindRow, CheckVerdict> {
+    if !rows.iter().any(|r| r.name == kind) {
+        return Err(reject_kind(
+            RuleId::KindUnknown,
+            REPAIRS_UNKNOWN_KIND,
+            format!("unknown proof kind {kind:?} not in {REGISTRY_VERSION}"),
+        ));
+    }
+    rows.iter()
+        .find(|r| r.name == kind && r.version == version)
+        .ok_or_else(|| {
+            reject_kind(
+                RuleId::KindVersionUnknown,
+                REPAIRS_UNKNOWN_KIND,
+                format!("proof kind {kind:?} has no version {version} in {REGISTRY_VERSION}"),
+            )
+        })
+}
+
 fn dispatch_in_table(
     rows: &'static [KindRow],
     kind: &str,
     version: u32,
     scope: Scope,
 ) -> Result<&'static dyn Checker, CheckVerdict> {
-    let any_name = rows.iter().any(|row| row.name == kind);
-    if !any_name {
-        #[cfg(feature = "shortcut-accept-on-hashes")]
-        {
-            return Ok(&SHORTCUT_ACCEPT_ON_HASHES_MUTANT);
-        }
-        #[cfg(not(feature = "shortcut-accept-on-hashes"))]
-        {
-            return Err(CheckVerdict::Reject {
-                rule: RuleId::KindUnknown,
-                refusal: Some(REFUSAL_UNKNOWN_PROOF_KIND),
-                repairs: REPAIRS_UNKNOWN_KIND,
-                message: format!("unknown proof kind {kind:?} not in {REGISTRY_VERSION}"),
-            });
-        }
+    #[cfg(feature = "shortcut-accept-on-hashes")]
+    if !rows.iter().any(|r| r.name == kind) {
+        return Ok(&SHORTCUT_ACCEPT_ON_HASHES_MUTANT);
     }
-
-    let Some(row) = rows
-        .iter()
-        .find(|row| row.name == kind && row.version == version)
-    else {
-        return Err(CheckVerdict::Reject {
-            rule: RuleId::KindVersionUnknown,
-            refusal: Some(REFUSAL_UNKNOWN_PROOF_KIND),
-            repairs: REPAIRS_UNKNOWN_KIND,
-            message: format!("proof kind {kind:?} has no version {version} in {REGISTRY_VERSION}"),
-        });
-    };
-
+    let row = find_row(rows, kind, version)?;
     if !row.allows_scope(scope) {
-        return Err(CheckVerdict::Reject {
-            rule: RuleId::KindOutOfScope,
-            refusal: Some(REFUSAL_UNKNOWN_PROOF_KIND),
-            repairs: REPAIRS_UNKNOWN_KIND,
-            message: format!(
+        return Err(reject_kind(
+            RuleId::KindOutOfScope,
+            REPAIRS_UNKNOWN_KIND,
+            format!(
                 "proof kind {} v{} is not permitted under scope {}",
                 row.name,
                 row.version,
                 scope.as_str()
             ),
-        });
+        ));
     }
-
-    match row.status {
-        KindStatus::DisabledPendingCause => Err(CheckVerdict::Reject {
-            rule: RuleId::KindDisabled,
-            refusal: Some(REFUSAL_UNKNOWN_PROOF_KIND),
-            repairs: REPAIRS_DISABLED_KIND,
-            message: format!(
+    match (row.status, row.name, row.version) {
+        (KindStatus::DisabledPendingCause, _, _) => Err(reject_kind(
+            RuleId::KindDisabled,
+            REPAIRS_DISABLED_KIND,
+            format!(
                 "proof kind {} v{} is disabled pending cause investigation",
                 row.name, row.version
             ),
-        }),
-        KindStatus::NotImplemented => Err(CheckVerdict::Unsupported {
-            kind: row.name.to_string(),
+        )),
+        (KindStatus::NotImplemented, _, _) => Err(CheckVerdict::Unsupported {
+            kind: row.name.into(),
             version: row.version,
             message: format!(
                 "proof kind {} v{} is registered (checker {}) but not implemented in this build",
                 row.name, row.version, row.checker_bead
             ),
         }),
-        KindStatus::Enabled if row.name == "poly-identity" && row.version == 1 => {
-            Ok(&super::poly_identity::CHECKER)
-        }
-        KindStatus::Enabled if row.name == "rational-ldlt" && row.version == 1 => {
-            Ok(&super::rational_ldlt::CHECKER)
-        }
-        KindStatus::Enabled if row.name == "interval-box" && row.version == 1 => {
-            Ok(&super::interval_box::CHECKER)
-        }
-        KindStatus::Enabled if row.name == "finite-game" && row.version == 1 => {
-            Ok(&super::finite_game::CHECKER)
-        }
-        KindStatus::Enabled if row.name == "lp-farkas" && row.version == 1 => {
-            Ok(&super::lp_farkas::CHECKER)
-        }
-        KindStatus::Enabled if row.name == "lp-primal" && row.version == 1 => {
-            Ok(&super::lp_primal::CHECKER)
-        }
-        KindStatus::Enabled if row.name == "weight-patch-audit" && row.version == 1 => {
-            Ok(&super::weight_patch_audit::CHECKER)
-        }
-        KindStatus::Enabled => Err(CheckVerdict::Unsupported {
-            kind: row.name.to_string(),
+        (KindStatus::Enabled, "poly-identity", 1) => Ok(&super::poly_identity::CHECKER),
+        (KindStatus::Enabled, "rational-ldlt", 1) => Ok(&super::rational_ldlt::CHECKER),
+        (KindStatus::Enabled, "interval-box", 1) => Ok(&super::interval_box::CHECKER),
+        (KindStatus::Enabled, "finite-game", 1) => Ok(&super::finite_game::CHECKER),
+        (KindStatus::Enabled, "lp-farkas", 1) => Ok(&super::lp_farkas::CHECKER),
+        (KindStatus::Enabled, "lp-primal", 1) => Ok(&super::lp_primal::CHECKER),
+        (KindStatus::Enabled, "weight-patch-audit", 1) => Ok(&super::weight_patch_audit::CHECKER),
+        (KindStatus::Enabled, _, _) => Err(CheckVerdict::Unsupported {
+            kind: row.name.into(),
             version: row.version,
             message: format!(
                 "proof kind {} v{} enabled without compiled checker",
@@ -963,140 +435,78 @@ fn dispatch_in_table(
     }
 }
 
-/// Evaluate the full closed-registry decision chain for `(kind, version, claim_kind, class)`.
-///
-/// Order:
-/// 1. Kind existence (`kind.unknown`, FROB-REF-823)
-/// 2. Version existence (`kind.version-unknown`, FROB-REF-823)
-/// 3. Claim-kind -> scope resolution and row scope check (`kind.out-of-scope`, FROB-REF-823)
-/// 4. Class cap check (`class.above-kind-cap`, FROB-REF-834)
-/// 5. Lifecycle status & checker dispatch (`kind.disabled`, `unsupported`, or enabled checker)
 pub fn probe(kind: &str, version: u32, claim_kind: &str, claimed_class: Class) -> ProbeOutcome {
-    if lookup(kind).is_none() {
-        #[cfg(feature = "shortcut-accept-on-hashes")]
-        {
-            return ProbeOutcome {
-                scope: None,
-                scope_check: "skipped",
-                cap_check: "skipped",
-                verdict: CheckVerdict::Accept,
-            };
-        }
-        #[cfg(not(feature = "shortcut-accept-on-hashes"))]
-        {
-            return ProbeOutcome {
-                scope: None,
-                scope_check: "not-reached",
-                cap_check: "not-reached",
-                verdict: CheckVerdict::Reject {
-                    rule: RuleId::KindUnknown,
-                    refusal: Some(REFUSAL_UNKNOWN_PROOF_KIND),
-                    repairs: REPAIRS_UNKNOWN_KIND,
-                    message: format!("unknown proof kind {kind:?} not in {REGISTRY_VERSION}"),
-                },
-            };
-        }
-    }
-
-    let Some(row) = lookup_version(kind, version) else {
-        return ProbeOutcome {
-            scope: None,
-            scope_check: "not-reached",
-            cap_check: "not-reached",
-            verdict: CheckVerdict::Reject {
-                rule: RuleId::KindVersionUnknown,
-                refusal: Some(REFUSAL_UNKNOWN_PROOF_KIND),
-                repairs: REPAIRS_UNKNOWN_KIND,
-                message: format!(
-                    "proof kind {kind:?} has no version {version} in {REGISTRY_VERSION}"
-                ),
-            },
-        };
+    let out = |scope, scope_check, cap_check, verdict| ProbeOutcome {
+        scope,
+        scope_check,
+        cap_check,
+        verdict,
     };
-
+    #[cfg(feature = "shortcut-accept-on-hashes")]
+    if lookup(kind).is_none() {
+        return out(None, "skipped", "skipped", CheckVerdict::Accept);
+    }
+    let row = match find_row(REGISTRY, kind, version) {
+        Ok(r) => r,
+        Err(v) => return out(None, "not-reached", "not-reached", v),
+    };
     let scope = match scope_for_claim_kind(claim_kind) {
         Ok(s) => s,
-        Err(verdict) => {
-            return ProbeOutcome {
-                scope: None,
-                scope_check: "fail",
-                cap_check: "not-reached",
-                verdict,
-            };
-        }
+        Err(v) => return out(None, "fail", "not-reached", v),
     };
-
     if !row.allows_scope(scope) {
-        return ProbeOutcome {
-            scope: Some(scope),
-            scope_check: "fail",
-            cap_check: "not-reached",
-            verdict: CheckVerdict::Reject {
-                rule: RuleId::KindOutOfScope,
-                refusal: Some(REFUSAL_UNKNOWN_PROOF_KIND),
-                repairs: REPAIRS_UNKNOWN_KIND,
-                message: format!(
+        return out(
+            Some(scope),
+            "fail",
+            "not-reached",
+            reject_kind(
+                RuleId::KindOutOfScope,
+                REPAIRS_UNKNOWN_KIND,
+                format!(
                     "proof kind {} v{} is not permitted under claim.kind {} (scope {})",
                     row.name,
                     row.version,
                     claim_kind,
                     scope.as_str()
                 ),
-            },
-        };
+            ),
+        );
     }
-
-    if let Err(verdict) = check_class_cap(row, claimed_class) {
-        return ProbeOutcome {
-            scope: Some(scope),
-            scope_check: "pass",
-            cap_check: "fail",
-            verdict,
-        };
+    if let Err(v) = check_class_cap(row, claimed_class) {
+        return out(Some(scope), "pass", "fail", v);
     }
-
-    let verdict = match dispatch(kind, version, scope) {
-        Ok(_checker) => CheckVerdict::Accept,
-        Err(v) => v,
-    };
-
-    ProbeOutcome {
-        scope: Some(scope),
-        scope_check: "pass",
-        cap_check: "pass",
-        verdict,
-    }
+    let verdict = dispatch(kind, version, scope).map_or_else(|v| v, |_| CheckVerdict::Accept);
+    out(Some(scope), "pass", "pass", verdict)
 }
 
 /// Deterministically render `docs/registries/cert-kinds.md` from the compiled `const` tables.
 pub fn render_registry_markdown() -> String {
+    use std::fmt::Write as _;
     let mut out = String::new();
-    out.push_str("# FrankenRobotics Certificate Proof-Kind Registry\n\n");
-    out.push_str(&format!("- **Registry version:** `{REGISTRY_VERSION}`\n"));
-    out.push_str(&format!(
-        "- **Registered proof kinds:** `{}`\n",
-        REGISTRY.len()
-    ));
-    let enabled = enabled_kinds();
-    out.push_str(&format!(
-        "- **Enabled checkers in this build:** `{}`\n",
-        enabled.len()
-    ));
-    out.push_str("- **Determinism class:** `D0`\n");
-    out.push_str("- **Authority:** Generated directly from `crates/frob-cert/src/kinds/registry.rs` (`cargo run -p frob-cert --example kind_registry -- --doc`). Do not edit by hand.\n\n");
-
-    out.push_str("## 1. Proof Kinds\n\n");
-    out.push_str("| Kind | Version | Cap | Tier | Scope | Status | Checker | Side Conditions | What the auditor recomputes |\n");
-    out.push_str("|---|---:|---|---|---|---|---|---|---|\n");
+    let _ = writeln!(
+        out,
+        "# FrankenRobotics Certificate Proof-Kind Registry\n\n\
+         - **Registry version:** `{REGISTRY_VERSION}`\n\
+         - **Registered proof kinds:** `{}`\n\
+         - **Enabled checkers in this build:** `{}`\n\
+         - **Determinism class:** `D0`\n\
+         - **Authority:** Generated directly from `crates/frob-cert/src/kinds/registry.rs` (`cargo run -p frob-cert --example kind_registry -- --doc`). Do not edit by hand.\n\n\
+         ## 1. Proof Kinds\n\n\
+         | Kind | Version | Cap | Tier | Scope | Status | Checker | Side Conditions | What the auditor recomputes |\n\
+         |---|---:|---|---|---|---|---|---|---|",
+        REGISTRY.len(),
+        enabled_kinds().len(),
+    );
     for row in REGISTRY {
         let scopes: Vec<&str> = row.scopes.iter().map(|s| s.as_str()).collect();
         let side = if row.requires_side_conditions.is_empty() {
-            "-".to_string()
+            "-".into()
         } else {
             row.requires_side_conditions.join(", ")
         };
-        out.push_str(&format!(
-            "| `{}` | {} | {} | {} | {} | `{}` | {} | {} | {} |\n",
+        let _ = writeln!(
+            out,
+            "| `{}` | {} | {} | {} | {} | `{}` | {} | {} | {} |",
             row.name,
             row.version,
             row.cap_display(),
@@ -1106,36 +516,35 @@ pub fn render_registry_markdown() -> String {
             row.checker_bead,
             side,
             row.recomputes,
-        ));
+        );
     }
-
-    out.push_str("\n## 2. Closed Claim-Kind Scope Table\n\n");
-    out.push_str("Every bundle's `claim.kind` must appear in this closed table; any unlisted `claim.kind` is rejected with `kind.out-of-scope` (`FROB-REF-823`).\n\n");
-    out.push_str("| `claim.kind` | Scope | Meaning |\n");
-    out.push_str("|---|---|---|\n");
-    for entry in CLAIM_KIND_SCOPES {
-        out.push_str(&format!(
-            "| `{}` | `{}` | {} |\n",
-            entry.claim_kind,
-            entry.scope.as_str(),
-            entry.description,
-        ));
-    }
-
-    out.push_str("\n## 3. Closed Rule Identifier Catalogue\n\n");
     out.push_str(
-        "Every rejection names a `RuleId` from this closed catalogue (`<area>.<rule>`).\n\n",
+        "\n## 2. Closed Claim-Kind Scope Table\n\n\
+         Every bundle's `claim.kind` must appear in this closed table; any unlisted `claim.kind` is rejected with `kind.out-of-scope` (`FROB-REF-823`).\n\n\
+         | `claim.kind` | Scope | Meaning |\n|---|---|---|\n",
     );
-    out.push_str("| `RuleId` | Area | Refusal Code |\n");
-    out.push_str("|---|---|---|\n");
+    for e in CLAIM_KIND_SCOPES {
+        let _ = writeln!(
+            out,
+            "| `{}` | `{}` | {} |",
+            e.claim_kind,
+            e.scope.as_str(),
+            e.description
+        );
+    }
+    out.push_str(
+        "\n## 3. Closed Rule Identifier Catalogue\n\n\
+         Every rejection names a `RuleId` from this closed catalogue (`<area>.<rule>`).\n\n\
+         | `RuleId` | Area | Refusal Code |\n|---|---|---|\n",
+    );
     for &rule in RULE_CATALOGUE {
-        let refusal = rule.refusal_code().unwrap_or("-");
-        out.push_str(&format!(
-            "| `{}` | `{}` | {} |\n",
+        let _ = writeln!(
+            out,
+            "| `{}` | `{}` | {} |",
             rule.as_str(),
             rule.area(),
-            refusal,
-        ));
+            rule.refusal_code().unwrap_or("-")
+        );
     }
     out
 }
@@ -1143,8 +552,7 @@ pub fn render_registry_markdown() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    static DISABLED_FIXTURE_TABLE: &[KindRow] = &[KindRow {
+    static DISABLED: &[KindRow] = &[KindRow {
         name: "fixture-disabled-kind",
         version: 1,
         cap: Class::Certified,
@@ -1157,29 +565,19 @@ mod tests {
         payload_schema: "frob.cert.payload.fixture/1",
         status: KindStatus::DisabledPendingCause,
     }];
-
     #[test]
     fn disabled_kind_rejects_in_table() {
-        let err = dispatch_in_table(
-            DISABLED_FIXTURE_TABLE,
-            "fixture-disabled-kind",
-            1,
-            Scope::Kernel,
-        )
-        .err()
-        .expect("disabled row must not dispatch to an executable checker");
-        match err {
+        let err = dispatch_in_table(DISABLED, "fixture-disabled-kind", 1, Scope::Kernel)
+            .err()
+            .expect("disabled row must reject");
+        assert!(matches!(
+            err,
             CheckVerdict::Reject {
-                rule,
-                refusal,
+                rule: RuleId::KindDisabled,
+                refusal: Some(REFUSAL_UNKNOWN_PROOF_KIND),
                 repairs,
                 ..
-            } => {
-                assert_eq!(rule, RuleId::KindDisabled);
-                assert_eq!(refusal, Some(REFUSAL_UNKNOWN_PROOF_KIND));
-                assert_eq!(repairs, REPAIRS_DISABLED_KIND);
-            }
-            other => panic!("expected Reject(KindDisabled), got {other:?}"),
-        }
+            } if repairs == REPAIRS_DISABLED_KIND
+        ));
     }
 }

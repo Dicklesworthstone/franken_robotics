@@ -12,7 +12,7 @@ impl Budget<'_> {
         op: fn(&Q, &Q) -> Result<Q, crate::bigint::ArithError>,
     ) -> Check<Q> {
         self.charge(1, P)?;
-        self.arithmetic_surcharge(x, y, P)?;
+        self.surcharge(x, y, P)?;
         self.coefficient(op(x, y), P)
     }
 

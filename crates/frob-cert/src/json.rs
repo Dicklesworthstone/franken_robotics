@@ -1,19 +1,4 @@
 //! Strict canonical JSON reader and re-serializer for `frob-cert` (BD-026).
-//!
-//! Enforces rules in the exact order required by BD-026 item 1:
-//! - 1a: file size <= `max_file_bytes`, valid UTF-8, no BOM (`json.bom`), valid JSON
-//!   grammar (`json.syntax`), nesting depth <= `max_json_depth` (`limits.exceeded`),
-//!   numeric entry count <= `max_numeric_entries` (`limits.exceeded`).
-//! - 1b: no duplicate object keys at any nesting level, checked after escape decoding
-//!   (`json.duplicate-key`).
-//! - 1c: integers only within `±(2^53 - 1)`, no decimal point or exponent
-//!   (`num.float-in-bundle`), no `-0` (`num.int-form`), no out-of-range integer
-//!   (`num.int-range`).
-//! - 1d: canonical form — keys in ascending Unicode code-point / UTF-8 byte order
-//!   (`json.key-order`), zero insignificant whitespace including trailing newline
-//!   (`json.whitespace`), minimal string escapes (`\"`, `\\`, and lowercase `\u00xx`
-//!   for code points below U+0020; nothing else escaped, `json.escape`), and final
-//!   re-serialize byte equality against the input.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -26,7 +11,6 @@ use crate::limits::{
 };
 use crate::rational::Rational;
 
-/// Value tree produced by the strict canonical JSON reader (no floats).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JsonValue {
     Null,
@@ -34,68 +18,60 @@ pub enum JsonValue {
     Int(i64),
     Str(String),
     Arr(Vec<JsonValue>),
-    /// Object members preserved in parsed order (strictly ascending code-point order when canonical).
     Obj(Vec<(String, JsonValue)>),
 }
 
 impl JsonValue {
     pub fn as_obj(&self) -> Option<&[(String, JsonValue)]> {
         match self {
-            Self::Obj(entries) => Some(entries),
+            Self::Obj(e) => Some(e),
             _ => None,
         }
     }
-
     pub fn get(&self, key: &str) -> Option<&JsonValue> {
         self.as_obj()?
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, v)| v)
     }
-
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Self::Str(s) => Some(s),
             _ => None,
         }
     }
-
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             Self::Int(n) => Some(*n),
             _ => None,
         }
     }
-
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Self::Bool(b) => Some(*b),
             _ => None,
         }
     }
-
     pub fn as_arr(&self) -> Option<&[JsonValue]> {
         match self {
-            Self::Arr(items) => Some(items),
+            Self::Arr(a) => Some(a),
             _ => None,
         }
     }
 
-    /// Parse an exact integer from either a canonical JSON `Int` or a strict decimal `Str`.
     pub fn parse_bigint(&self) -> Result<BigInt, ArithError> {
         match self {
             Self::Int(n) => Ok(BigInt::from_i64(*n)),
             Self::Str(s) => BigInt::parse_strict(s),
             _ => Err(ArithError::InvalidIntForm(
-                "expected integer or decimal string".to_string(),
+                "expected integer or decimal string".into(),
             )),
         }
     }
 
-    /// Parse a strict pair-encoded rational `["p", "q"]` (BD-026 item 2).
     pub fn parse_rational_pair(&self) -> Result<Rational, ArithError> {
         let items = self.as_arr().ok_or_else(|| {
-            ArithError::InvalidRationalForm("expected 2-element string array".to_string())
+            ArithError::InvalidRationalForm("expected 2-element string array".into())
         })?;
         if items.len() != 2 {
             return Err(ArithError::InvalidRationalForm(format!(
@@ -104,24 +80,22 @@ impl JsonValue {
             )));
         }
         let p = items[0].as_str().ok_or_else(|| {
-            ArithError::InvalidRationalForm("rational pair numerator must be string".to_string())
+            ArithError::InvalidRationalForm("rational pair numerator must be string".into())
         })?;
         let q = items[1].as_str().ok_or_else(|| {
-            ArithError::InvalidRationalForm("rational pair denominator must be string".to_string())
+            ArithError::InvalidRationalForm("rational pair denominator must be string".into())
         })?;
         Rational::parse_pair_strict(p, q)
     }
 
-    /// Parse a strict slash-encoded rational `"p/q"` or whole `"p"` (BD-026 item 2).
     pub fn parse_rational_slash(&self) -> Result<Rational, ArithError> {
         let s = self.as_str().ok_or_else(|| {
-            ArithError::InvalidRationalForm("expected string for slash rational".to_string())
+            ArithError::InvalidRationalForm("expected string for slash rational".into())
         })?;
         Rational::parse_slash_strict(s)
     }
 }
 
-/// Structured error returned by the canonical JSON reader.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsonError {
     pub rule: &'static str,
@@ -150,58 +124,60 @@ struct ParseOptions {
     dup_first_wins: bool,
 }
 
-/// Parse strict canonical JSON under `limits`.
 pub fn parse_canonical(bytes: &[u8], limits: &Limits) -> Result<JsonValue, JsonError> {
-    let opts = ParseOptions {
-        enforce_canonical: true,
-        skip_key_order: cfg!(feature = "nc-skip-key-order"),
-        dup_first_wins: cfg!(feature = "nc-dup-key-first-wins"),
-    };
-    parse_with_options(bytes, limits, opts)
+    parse_with_options(
+        bytes,
+        limits,
+        ParseOptions {
+            enforce_canonical: true,
+            skip_key_order: cfg!(feature = "nc-skip-key-order"),
+            dup_first_wins: cfg!(feature = "nc-dup-key-first-wins"),
+        },
+    )
 }
 
-/// Parse JSON enforcing rules 1a (UTF-8, no BOM, grammar, size/depth/count limits),
-/// 1b (decoded duplicate keys), and 1c (integers only in `±(2^53 - 1)`), while
-/// allowing non-canonical whitespace, escapes, and unsorted object keys.
 pub fn parse_non_canonical(bytes: &[u8], limits: &Limits) -> Result<JsonValue, JsonError> {
-    let opts = ParseOptions {
-        enforce_canonical: false,
-        skip_key_order: true,
-        dup_first_wins: false,
-    };
-    parse_with_options(bytes, limits, opts)
+    parse_with_options(
+        bytes,
+        limits,
+        ParseOptions {
+            enforce_canonical: false,
+            skip_key_order: true,
+            dup_first_wins: false,
+        },
+    )
 }
 
-/// Admit non-canonical JSON (enforcing 1a–1c) and emit its unique canonical bytes.
 pub fn canonicalize_bytes(bytes: &[u8], limits: &Limits) -> Result<Vec<u8>, JsonError> {
-    let val = parse_non_canonical(bytes, limits)?;
-    Ok(serialize_canonical(&val).into_bytes())
+    Ok(serialize_canonical(&parse_non_canonical(bytes, limits)?).into_bytes())
 }
 
-/// Negative-control mutant: canonical JSON reader with key-order checking disabled.
 #[cfg(any(test, feature = "nc-skip-key-order"))]
 pub fn parse_skip_key_order_mutant(bytes: &[u8], limits: &Limits) -> Result<JsonValue, JsonError> {
-    let opts = ParseOptions {
-        enforce_canonical: true,
-        skip_key_order: true,
-        dup_first_wins: false,
-    };
-    parse_with_options(bytes, limits, opts)
+    parse_with_options(
+        bytes,
+        limits,
+        ParseOptions {
+            enforce_canonical: true,
+            skip_key_order: true,
+            dup_first_wins: false,
+        },
+    )
 }
 
-/// Negative-control mutant: canonical JSON reader that silently keeps the first duplicate key.
 #[cfg(any(test, feature = "nc-dup-key-first-wins"))]
 pub fn parse_dup_first_wins_mutant(bytes: &[u8], limits: &Limits) -> Result<JsonValue, JsonError> {
-    let opts = ParseOptions {
-        enforce_canonical: true,
-        skip_key_order: false,
-        dup_first_wins: true,
-    };
-    parse_with_options(bytes, limits, opts)
+    parse_with_options(
+        bytes,
+        limits,
+        ParseOptions {
+            enforce_canonical: true,
+            skip_key_order: false,
+            dup_first_wins: true,
+        },
+    )
 }
 
-/// Serialize any `JsonValue` into canonical JSON bytes (sorted keys by Unicode code point,
-/// zero insignificant whitespace, minimal string escapes).
 pub fn serialize_canonical(value: &JsonValue) -> String {
     let mut out = String::new();
     write_canonical_value(&mut out, value);
@@ -211,14 +187,13 @@ pub fn serialize_canonical(value: &JsonValue) -> String {
 fn write_canonical_value(out: &mut String, value: &JsonValue) {
     match value {
         JsonValue::Null => out.push_str("null"),
-        JsonValue::Bool(true) => out.push_str("true"),
-        JsonValue::Bool(false) => out.push_str("false"),
+        JsonValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         JsonValue::Int(n) => out.push_str(&n.to_string()),
         JsonValue::Str(s) => write_canonical_string(out, s),
         JsonValue::Arr(items) => {
             out.push('[');
-            for (idx, item) in items.iter().enumerate() {
-                if idx > 0 {
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
                     out.push(',');
                 }
                 write_canonical_value(out, item);
@@ -228,16 +203,14 @@ fn write_canonical_value(out: &mut String, value: &JsonValue) {
         JsonValue::Obj(entries) => {
             out.push('{');
             let mut order: Vec<usize> = (0..entries.len()).collect();
-            // Sort by UTF-8 byte order, which equals Unicode scalar / code-point order.
             order.sort_by(|&a, &b| entries[a].0.as_bytes().cmp(entries[b].0.as_bytes()));
             for (pos, idx) in order.into_iter().enumerate() {
                 if pos > 0 {
                     out.push(',');
                 }
-                let (k, v) = &entries[idx];
-                write_canonical_string(out, k);
+                write_canonical_string(out, &entries[idx].0);
                 out.push(':');
-                write_canonical_value(out, v);
+                write_canonical_value(out, &entries[idx].1);
             }
             out.push('}');
         }
@@ -247,12 +220,12 @@ fn write_canonical_value(out: &mut String, value: &JsonValue) {
 fn write_canonical_string(out: &mut String, s: &str) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     out.push('"');
-    let mut chunk_start = 0;
+    let mut start = 0;
     for (idx, ch) in s.char_indices() {
         let code = ch as u32;
         if ch == '"' || ch == '\\' || code < 0x20 {
-            if idx > chunk_start {
-                out.push_str(&s[chunk_start..idx]);
+            if idx > start {
+                out.push_str(&s[start..idx]);
             }
             match ch {
                 '"' => out.push_str("\\\""),
@@ -264,13 +237,23 @@ fn write_canonical_string(out: &mut String, s: &str) {
                     out.push(HEX[(b & 0x0f) as usize] as char);
                 }
             }
-            chunk_start = idx + ch.len_utf8();
+            start = idx + ch.len_utf8();
         }
     }
-    if chunk_start < s.len() {
-        out.push_str(&s[chunk_start..]);
+    if start < s.len() {
+        out.push_str(&s[start..]);
     }
     out.push('"');
+}
+
+fn root_err(rule: &'static str, offset: usize, message: impl Into<String>) -> JsonError {
+    JsonError {
+        rule,
+        refusal: None,
+        path: "$".into(),
+        offset,
+        message: message.into(),
+    }
 }
 
 fn parse_with_options(
@@ -278,40 +261,33 @@ fn parse_with_options(
     limits: &Limits,
     opts: ParseOptions,
 ) -> Result<JsonValue, JsonError> {
-    // 1a: size limit first so oversized inputs are refused without scanning.
     if bytes.len() > limits.max_file_bytes {
-        return Err(JsonError {
-            rule: RULE_LIMITS_EXCEEDED,
-            refusal: None,
-            path: "$".to_string(),
-            offset: 0,
-            message: format!(
+        return Err(root_err(
+            RULE_LIMITS_EXCEEDED,
+            0,
+            format!(
                 "file size {} bytes exceeds limit {} bytes",
                 bytes.len(),
                 limits.max_file_bytes
             ),
-        });
+        ));
     }
-    // 1a: refuse UTF-8 BOM explicitly.
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return Err(JsonError {
-            rule: RULE_JSON_BOM,
-            refusal: None,
-            path: "$".to_string(),
-            offset: 0,
-            message: "UTF-8 byte-order mark is forbidden".to_string(),
-        });
+        return Err(root_err(
+            RULE_JSON_BOM,
+            0,
+            "UTF-8 byte-order mark is forbidden",
+        ));
     }
-    // 1a: valid UTF-8.
-    let src = std::str::from_utf8(bytes).map_err(|e| JsonError {
-        rule: RULE_JSON_SYNTAX,
-        refusal: None,
-        path: "$".to_string(),
-        offset: e.valid_up_to(),
-        message: format!("invalid UTF-8: {e}"),
+    let src = std::str::from_utf8(bytes).map_err(|e| {
+        root_err(
+            RULE_JSON_SYNTAX,
+            e.valid_up_to(),
+            format!("invalid UTF-8: {e}"),
+        )
     })?;
 
-    let mut parser = Parser {
+    let mut p = Parser {
         src,
         bytes,
         pos: 0,
@@ -322,39 +298,27 @@ fn parse_with_options(
         path: Vec::new(),
         first_canon_err: None,
     };
-
-    parser.skip_ws();
-    let val = parser.parse_value()?;
-    parser.skip_ws();
-    if parser.pos != parser.bytes.len() {
-        return Err(parser.err(
-            RULE_JSON_SYNTAX,
-            None,
-            parser.pos,
-            "trailing bytes after JSON document".to_string(),
-        ));
+    p.skip_ws();
+    let val = p.parse_value()?;
+    p.skip_ws();
+    if p.pos != p.bytes.len() {
+        return Err(p.syntax(p.pos, "trailing bytes after JSON document"));
     }
-
-    // 1d: only surfaced after 1a, 1b, and 1c have all succeeded.
     if opts.enforce_canonical {
-        if let Some(canon_err) = parser.first_canon_err {
+        if let Some(canon_err) = p.first_canon_err {
             return Err(canon_err);
         }
-        // Final belt-and-suspenders byte-exactness check (skipped only under nc-* mutants).
-        if !opts.skip_key_order && !opts.dup_first_wins {
-            let reserialized = serialize_canonical(&val);
-            if reserialized.as_bytes() != bytes {
-                return Err(JsonError {
-                    rule: RULE_JSON_SYNTAX,
-                    refusal: None,
-                    path: "$".to_string(),
-                    offset: 0,
-                    message: "re-serialized canonical JSON differed from input bytes".to_string(),
-                });
-            }
+        if !opts.skip_key_order
+            && !opts.dup_first_wins
+            && serialize_canonical(&val).as_bytes() != bytes
+        {
+            return Err(root_err(
+                RULE_JSON_SYNTAX,
+                0,
+                "re-serialized canonical JSON differed from input bytes",
+            ));
         }
     }
-
     Ok(val)
 }
 
@@ -400,18 +364,22 @@ impl<'a> Parser<'a> {
         rule: &'static str,
         refusal: Option<&'static str>,
         offset: usize,
-        message: String,
+        message: impl Into<String>,
     ) -> JsonError {
         JsonError {
             rule,
             refusal,
             path: self.format_path(),
             offset,
-            message,
+            message: message.into(),
         }
     }
 
-    fn record_canon_err(&mut self, rule: &'static str, offset: usize, message: String) {
+    fn syntax(&self, offset: usize, message: impl Into<String>) -> JsonError {
+        self.err(RULE_JSON_SYNTAX, None, offset, message)
+    }
+
+    fn record_canon_err(&mut self, rule: &'static str, offset: usize, message: impl Into<String>) {
         if self.opts.enforce_canonical && self.first_canon_err.is_none() {
             self.first_canon_err = Some(self.err(rule, None, offset, message));
         }
@@ -423,65 +391,19 @@ impl<'a> Parser<'a> {
 
     fn skip_ws(&mut self) {
         let start = self.pos;
-        while let Some(b) = self.peek() {
-            if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
-                self.pos += 1;
-            } else {
-                break;
-            }
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+            self.pos += 1;
         }
         if self.pos > start {
             self.record_canon_err(
                 RULE_JSON_WHITESPACE,
                 start,
-                "insignificant whitespace outside strings is forbidden".to_string(),
+                "insignificant whitespace outside strings is forbidden",
             );
         }
     }
 
-    fn parse_value(&mut self) -> Result<JsonValue, JsonError> {
-        let Some(b) = self.peek() else {
-            return Err(self.err(
-                RULE_JSON_SYNTAX,
-                None,
-                self.pos,
-                "unexpected end of input".to_string(),
-            ));
-        };
-        match b {
-            b'{' => self.parse_object(),
-            b'[' => self.parse_array(),
-            b'"' => self.parse_string().map(JsonValue::Str),
-            b't' => self.parse_literal(b"true", JsonValue::Bool(true)),
-            b'f' => self.parse_literal(b"false", JsonValue::Bool(false)),
-            b'n' => self.parse_literal(b"null", JsonValue::Null),
-            b'-' | b'0'..=b'9' => self.parse_number(),
-            other => Err(self.err(
-                RULE_JSON_SYNTAX,
-                None,
-                self.pos,
-                format!("unexpected byte 0x{other:02x} expecting JSON value"),
-            )),
-        }
-    }
-
-    fn parse_literal(&mut self, expected: &[u8], value: JsonValue) -> Result<JsonValue, JsonError> {
-        let start = self.pos;
-        if self.bytes[start..].starts_with(expected) {
-            self.pos += expected.len();
-            Ok(value)
-        } else {
-            Err(self.err(
-                RULE_JSON_SYNTAX,
-                None,
-                start,
-                format!("invalid literal at byte {start}"),
-            ))
-        }
-    }
-
-    fn parse_array(&mut self) -> Result<JsonValue, JsonError> {
-        let open_pos = self.pos;
+    fn enter_container(&mut self, open_pos: usize) -> Result<(), JsonError> {
         self.depth += 1;
         if self.depth > self.limits.max_json_depth {
             return Err(self.err(
@@ -494,15 +416,48 @@ impl<'a> Parser<'a> {
                 ),
             ));
         }
-        self.pos += 1; // consume '['
+        self.pos += 1;
         self.skip_ws();
+        Ok(())
+    }
+
+    fn parse_value(&mut self) -> Result<JsonValue, JsonError> {
+        let Some(b) = self.peek() else {
+            return Err(self.syntax(self.pos, "unexpected end of input"));
+        };
+        match b {
+            b'{' => self.parse_object(),
+            b'[' => self.parse_array(),
+            b'"' => self.parse_string().map(JsonValue::Str),
+            b't' => self.parse_literal(b"true", JsonValue::Bool(true)),
+            b'f' => self.parse_literal(b"false", JsonValue::Bool(false)),
+            b'n' => self.parse_literal(b"null", JsonValue::Null),
+            b'-' | b'0'..=b'9' => self.parse_number(),
+            other => Err(self.syntax(
+                self.pos,
+                format!("unexpected byte 0x{other:02x} expecting JSON value"),
+            )),
+        }
+    }
+
+    fn parse_literal(&mut self, expected: &[u8], value: JsonValue) -> Result<JsonValue, JsonError> {
+        if self.bytes[self.pos..].starts_with(expected) {
+            self.pos += expected.len();
+            Ok(value)
+        } else {
+            Err(self.syntax(self.pos, format!("invalid literal at byte {}", self.pos)))
+        }
+    }
+
+    fn parse_array(&mut self) -> Result<JsonValue, JsonError> {
+        self.enter_container(self.pos)?;
         let mut items = Vec::new();
         if self.peek() == Some(b']') {
             self.pos += 1;
             self.depth -= 1;
             return Ok(JsonValue::Arr(items));
         }
-        let mut idx = 0_usize;
+        let mut idx = 0;
         loop {
             self.path.push(PathSeg::Index(idx));
             let val = self.parse_value()?;
@@ -520,65 +475,32 @@ impl<'a> Parser<'a> {
                     self.depth -= 1;
                     return Ok(JsonValue::Arr(items));
                 }
-                _ => {
-                    return Err(self.err(
-                        RULE_JSON_SYNTAX,
-                        None,
-                        self.pos,
-                        "expected ',' or ']' in JSON array".to_string(),
-                    ));
-                }
+                _ => return Err(self.syntax(self.pos, "expected ',' or ']' in JSON array")),
             }
         }
     }
 
     fn parse_object(&mut self) -> Result<JsonValue, JsonError> {
-        let open_pos = self.pos;
-        self.depth += 1;
-        if self.depth > self.limits.max_json_depth {
-            return Err(self.err(
-                RULE_LIMITS_EXCEEDED,
-                None,
-                open_pos,
-                format!(
-                    "JSON nesting depth {} exceeds limit {}",
-                    self.depth, self.limits.max_json_depth
-                ),
-            ));
-        }
-        self.pos += 1; // consume '{'
-        self.skip_ws();
-        let mut entries: Vec<(String, JsonValue)> = Vec::new();
+        self.enter_container(self.pos)?;
+        let mut entries = Vec::new();
         if self.peek() == Some(b'}') {
             self.pos += 1;
             self.depth -= 1;
             return Ok(JsonValue::Obj(entries));
         }
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut prev_key: Option<String> = None;
+        let (mut seen, mut prev_key): (HashSet<String>, Option<String>) = (HashSet::new(), None);
         loop {
             let key_pos = self.pos;
             if self.peek() != Some(b'"') {
-                return Err(self.err(
-                    RULE_JSON_SYNTAX,
-                    None,
-                    key_pos,
-                    "expected string key in JSON object".to_string(),
-                ));
+                return Err(self.syntax(key_pos, "expected string key in JSON object"));
             }
             let key = self.parse_string()?;
             self.skip_ws();
             if self.peek() != Some(b':') {
-                return Err(self.err(
-                    RULE_JSON_SYNTAX,
-                    None,
-                    self.pos,
-                    "expected ':' after JSON object key".to_string(),
-                ));
+                return Err(self.syntax(self.pos, "expected ':' after JSON object key"));
             }
-            self.pos += 1; // consume ':'
+            self.pos += 1;
             self.skip_ws();
-
             let is_dup = seen.contains(&key);
             if is_dup && !self.opts.dup_first_wins {
                 return Err(self.err(
@@ -588,7 +510,6 @@ impl<'a> Parser<'a> {
                     format!("duplicate object key {key:?} (after escape decoding)"),
                 ));
             }
-
             if !is_dup {
                 if !self.opts.skip_key_order
                     && let Some(prev) = &prev_key
@@ -603,15 +524,12 @@ impl<'a> Parser<'a> {
                 seen.insert(key.clone());
                 prev_key = Some(key.clone());
             }
-
             self.path.push(PathSeg::Key(key.clone()));
             let val = self.parse_value()?;
             self.path.pop();
-
             if !is_dup {
                 entries.push((key, val));
             }
-
             self.skip_ws();
             match self.peek() {
                 Some(b',') => {
@@ -623,162 +541,91 @@ impl<'a> Parser<'a> {
                     self.depth -= 1;
                     return Ok(JsonValue::Obj(entries));
                 }
-                _ => {
-                    return Err(self.err(
-                        RULE_JSON_SYNTAX,
-                        None,
-                        self.pos,
-                        "expected ',' or '}' in JSON object".to_string(),
-                    ));
-                }
+                _ => return Err(self.syntax(self.pos, "expected ',' or '}' in JSON object")),
             }
         }
     }
 
     fn parse_string(&mut self) -> Result<String, JsonError> {
         debug_assert_eq!(self.peek(), Some(b'"'));
-        self.pos += 1; // consume opening '"'
-        let mut out = String::new();
-        let mut chunk_start = self.pos;
-
+        self.pos += 1;
+        let (mut out, mut start) = (String::new(), self.pos);
         while self.pos < self.bytes.len() {
             let b = self.bytes[self.pos];
             if b == b'"' {
-                if self.pos > chunk_start {
-                    out.push_str(&self.src[chunk_start..self.pos]);
+                if self.pos > start {
+                    out.push_str(&self.src[start..self.pos]);
                 }
                 self.pos += 1;
                 return Ok(out);
             }
             if b < 0x20 {
-                return Err(self.err(
-                    RULE_JSON_SYNTAX,
-                    None,
+                return Err(self.syntax(
                     self.pos,
                     format!("unescaped control byte 0x{b:02x} in JSON string"),
                 ));
             }
             if b == b'\\' {
-                if self.pos > chunk_start {
-                    out.push_str(&self.src[chunk_start..self.pos]);
+                if self.pos > start {
+                    out.push_str(&self.src[start..self.pos]);
                 }
                 let esc_pos = self.pos;
                 self.pos += 1;
                 let Some(esc) = self.peek() else {
-                    return Err(self.err(
-                        RULE_JSON_SYNTAX,
-                        None,
-                        esc_pos,
-                        "unterminated escape sequence in JSON string".to_string(),
-                    ));
+                    return Err(self.syntax(esc_pos, "unterminated escape sequence in JSON string"));
                 };
                 self.pos += 1;
                 match esc {
                     b'"' => out.push('"'),
                     b'\\' => out.push('\\'),
-                    b'/' => {
-                        self.record_canon_err(
-                            RULE_JSON_ESCAPE,
-                            esc_pos,
-                            "non-minimal escape '\\/' (must be raw '/')".to_string(),
-                        );
-                        out.push('/');
-                    }
-                    b'b' => {
-                        self.record_canon_err(
-                            RULE_JSON_ESCAPE,
-                            esc_pos,
-                            "non-minimal escape '\\b' (must be '\\u0008')".to_string(),
-                        );
-                        out.push('\u{0008}');
-                    }
-                    b'f' => {
-                        self.record_canon_err(
-                            RULE_JSON_ESCAPE,
-                            esc_pos,
-                            "non-minimal escape '\\f' (must be '\\u000c')".to_string(),
-                        );
-                        out.push('\u{000C}');
-                    }
-                    b'n' => {
-                        self.record_canon_err(
-                            RULE_JSON_ESCAPE,
-                            esc_pos,
-                            "non-minimal escape '\\n' (must be '\\u000a')".to_string(),
-                        );
-                        out.push('\n');
-                    }
-                    b'r' => {
-                        self.record_canon_err(
-                            RULE_JSON_ESCAPE,
-                            esc_pos,
-                            "non-minimal escape '\\r' (must be '\\u000d')".to_string(),
-                        );
-                        out.push('\r');
-                    }
-                    b't' => {
-                        self.record_canon_err(
-                            RULE_JSON_ESCAPE,
-                            esc_pos,
-                            "non-minimal escape '\\t' (must be '\\u0009')".to_string(),
-                        );
-                        out.push('\t');
+                    b'/' | b'b' | b'f' | b'n' | b'r' | b't' => {
+                        let (ch, msg) = match esc {
+                            b'/' => ('/', "non-minimal escape '\\/' (must be raw '/')"),
+                            b'b' => ('\u{0008}', "non-minimal escape '\\b' (must be '\\u0008')"),
+                            b'f' => ('\u{000C}', "non-minimal escape '\\f' (must be '\\u000c')"),
+                            b'n' => ('\n', "non-minimal escape '\\n' (must be '\\u000a')"),
+                            b'r' => ('\r', "non-minimal escape '\\r' (must be '\\u000d')"),
+                            _ => ('\t', "non-minimal escape '\\t' (must be '\\u0009')"),
+                        };
+                        self.record_canon_err(RULE_JSON_ESCAPE, esc_pos, msg);
+                        out.push(ch);
                     }
                     b'u' => {
                         let (code, all_lower) = self.parse_hex4(esc_pos)?;
                         if (0xD800..=0xDBFF).contains(&code) {
-                            // High surrogate: must be immediately followed by \uXXXX low surrogate.
                             if self.pos + 2 > self.bytes.len()
                                 || self.bytes[self.pos] != b'\\'
                                 || self.bytes[self.pos + 1] != b'u'
                             {
-                                return Err(self.err(
-                                    RULE_JSON_SYNTAX,
-                                    None,
+                                return Err(self.syntax(
                                     esc_pos,
-                                    "unpaired high UTF-16 surrogate in JSON string".to_string(),
+                                    "unpaired high UTF-16 surrogate in JSON string",
                                 ));
                             }
                             self.pos += 2;
                             let (low, _) = self.parse_hex4(esc_pos)?;
                             if !(0xDC00..=0xDFFF).contains(&low) {
-                                return Err(self.err(
-                                    RULE_JSON_SYNTAX,
-                                    None,
+                                return Err(self.syntax(
                                     esc_pos,
-                                    "invalid low UTF-16 surrogate in JSON string".to_string(),
+                                    "invalid low UTF-16 surrogate in JSON string",
                                 ));
                             }
                             let scalar = 0x10000 + (((code - 0xD800) << 10) | (low - 0xDC00));
                             let ch = char::from_u32(scalar).ok_or_else(|| {
-                                self.err(
-                                    RULE_JSON_SYNTAX,
-                                    None,
-                                    esc_pos,
-                                    "invalid Unicode scalar from surrogate pair".to_string(),
-                                )
+                                self.syntax(esc_pos, "invalid Unicode scalar from surrogate pair")
                             })?;
                             self.record_canon_err(
                                 RULE_JSON_ESCAPE,
                                 esc_pos,
-                                "non-minimal surrogate escape (must be raw UTF-8)".to_string(),
+                                "non-minimal surrogate escape (must be raw UTF-8)",
                             );
                             out.push(ch);
                         } else if (0xDC00..=0xDFFF).contains(&code) {
-                            return Err(self.err(
-                                RULE_JSON_SYNTAX,
-                                None,
-                                esc_pos,
-                                "unpaired low UTF-16 surrogate in JSON string".to_string(),
-                            ));
+                            return Err(self
+                                .syntax(esc_pos, "unpaired low UTF-16 surrogate in JSON string"));
                         } else {
                             let ch = char::from_u32(code).ok_or_else(|| {
-                                self.err(
-                                    RULE_JSON_SYNTAX,
-                                    None,
-                                    esc_pos,
-                                    "invalid Unicode scalar in \\uXXXX escape".to_string(),
-                                )
+                                self.syntax(esc_pos, "invalid Unicode scalar in \\uXXXX escape")
                             })?;
                             if code >= 0x20 || !all_lower {
                                 self.record_canon_err(
@@ -793,56 +640,34 @@ impl<'a> Parser<'a> {
                         }
                     }
                     other => {
-                        return Err(self.err(
-                            RULE_JSON_SYNTAX,
-                            None,
+                        return Err(self.syntax(
                             esc_pos,
                             format!("invalid escape byte 0x{other:02x} in JSON string"),
                         ));
                     }
                 }
-                chunk_start = self.pos;
+                start = self.pos;
                 continue;
             }
             self.pos += 1;
         }
-
-        Err(self.err(
-            RULE_JSON_SYNTAX,
-            None,
-            self.pos,
-            "unterminated JSON string".to_string(),
-        ))
+        Err(self.syntax(self.pos, "unterminated JSON string"))
     }
 
     fn parse_hex4(&mut self, esc_pos: usize) -> Result<(u32, bool), JsonError> {
         if self.pos + 4 > self.bytes.len() {
-            return Err(self.err(
-                RULE_JSON_SYNTAX,
-                None,
-                esc_pos,
-                "truncated \\uXXXX escape".to_string(),
-            ));
+            return Err(self.syntax(esc_pos, "truncated \\uXXXX escape"));
         }
-        let mut val = 0_u32;
-        let mut all_lower = true;
+        let (mut val, mut all_lower) = (0_u32, true);
         for i in 0..4 {
-            let b = self.bytes[self.pos + i];
-            let digit = match b {
-                b'0'..=b'9' => u32::from(b - b'0'),
-                b'a'..=b'f' => u32::from(b - b'a' + 10),
-                b'A'..=b'F' => {
+            let digit = match self.bytes[self.pos + i] {
+                b @ b'0'..=b'9' => u32::from(b - b'0'),
+                b @ b'a'..=b'f' => u32::from(b - b'a' + 10),
+                b @ b'A'..=b'F' => {
                     all_lower = false;
                     u32::from(b - b'A' + 10)
                 }
-                _ => {
-                    return Err(self.err(
-                        RULE_JSON_SYNTAX,
-                        None,
-                        self.pos + i,
-                        "non-hex byte in \\uXXXX escape".to_string(),
-                    ));
-                }
+                _ => return Err(self.syntax(self.pos + i, "non-hex byte in \\uXXXX escape")),
             };
             val = (val << 4) | digit;
         }
@@ -850,26 +675,28 @@ impl<'a> Parser<'a> {
         Ok((val, all_lower))
     }
 
+    fn consume_digits(&mut self, err_msg: &str) -> Result<(), JsonError> {
+        if !matches!(self.peek(), Some(b'0'..=b'9')) {
+            return Err(self.syntax(self.pos, err_msg));
+        }
+        while matches!(self.peek(), Some(b'0'..=b'9')) {
+            self.pos += 1;
+        }
+        Ok(())
+    }
+
     fn parse_number(&mut self) -> Result<JsonValue, JsonError> {
         let start = self.pos;
-        let neg = if self.peek() == Some(b'-') {
+        let neg = self.peek() == Some(b'-');
+        if neg {
             self.pos += 1;
-            true
-        } else {
-            false
-        };
-
+        }
         let digits_start = self.pos;
         match self.peek() {
             Some(b'0') => {
                 self.pos += 1;
                 if matches!(self.peek(), Some(b'0'..=b'9')) {
-                    return Err(self.err(
-                        RULE_JSON_SYNTAX,
-                        None,
-                        start,
-                        "leading zero in JSON number".to_string(),
-                    ));
+                    return Err(self.syntax(start, "leading zero in JSON number"));
                 }
             }
             Some(b'1'..=b'9') => {
@@ -878,33 +705,15 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                 }
             }
-            _ => {
-                return Err(self.err(
-                    RULE_JSON_SYNTAX,
-                    None,
-                    start,
-                    "expected digit in JSON number".to_string(),
-                ));
-            }
+            _ => return Err(self.syntax(start, "expected digit in JSON number")),
         }
         let digits_end = self.pos;
 
-        // Check for fraction or exponent: validate grammar, then refuse as float-in-bundle.
         let mut is_float = false;
         if self.peek() == Some(b'.') {
             is_float = true;
             self.pos += 1;
-            if !matches!(self.peek(), Some(b'0'..=b'9')) {
-                return Err(self.err(
-                    RULE_JSON_SYNTAX,
-                    None,
-                    self.pos,
-                    "expected digit after decimal point".to_string(),
-                ));
-            }
-            while matches!(self.peek(), Some(b'0'..=b'9')) {
-                self.pos += 1;
-            }
+            self.consume_digits("expected digit after decimal point")?;
         }
         if matches!(self.peek(), Some(b'e' | b'E')) {
             is_float = true;
@@ -912,19 +721,8 @@ impl<'a> Parser<'a> {
             if matches!(self.peek(), Some(b'+' | b'-')) {
                 self.pos += 1;
             }
-            if !matches!(self.peek(), Some(b'0'..=b'9')) {
-                return Err(self.err(
-                    RULE_JSON_SYNTAX,
-                    None,
-                    self.pos,
-                    "expected digit in number exponent".to_string(),
-                ));
-            }
-            while matches!(self.peek(), Some(b'0'..=b'9')) {
-                self.pos += 1;
-            }
+            self.consume_digits("expected digit in number exponent")?;
         }
-
         if is_float {
             let raw = &self.src[start..self.pos];
             return Err(self.err(
@@ -941,28 +739,21 @@ impl<'a> Parser<'a> {
                 RULE_NUM_INT_FORM,
                 Some(REFUSAL_ARITHMETIC_MALFORMED),
                 start,
-                "negative zero '-0' is forbidden".to_string(),
+                "negative zero '-0' is forbidden",
             ));
         }
-
-        // Enforce ±(2^53 - 1) bound (MAX_JSON_INT = 9007199254740991, 16 digits).
-        if digits.len() > 16 {
-            let raw = &self.src[start..digits_end];
-            return Err(self.err(
-                RULE_NUM_INT_RANGE,
-                Some(REFUSAL_ARITHMETIC_MALFORMED),
-                start,
-                format!("JSON integer {raw} exceeds ±(2^53 - 1)"),
-            ));
-        }
-        let mag: u64 = digits.parse().map_err(|_| {
-            self.err(
-                RULE_NUM_INT_RANGE,
-                Some(REFUSAL_ARITHMETIC_MALFORMED),
-                start,
-                "JSON integer overflow".to_string(),
-            )
-        })?;
+        let mag: u64 = if digits.len() <= 16 {
+            digits.parse().map_err(|_| {
+                self.err(
+                    RULE_NUM_INT_RANGE,
+                    Some(REFUSAL_ARITHMETIC_MALFORMED),
+                    start,
+                    "JSON integer overflow",
+                )
+            })?
+        } else {
+            u64::MAX
+        };
         if mag > MAX_JSON_INT as u64 {
             let raw = &self.src[start..digits_end];
             return Err(self.err(
@@ -985,41 +776,40 @@ impl<'a> Parser<'a> {
                 ),
             ));
         }
-
-        let signed = if neg { -(mag as i64) } else { mag as i64 };
-        Ok(JsonValue::Int(signed))
+        Ok(JsonValue::Int(if neg { -(mag as i64) } else { mag as i64 }))
     }
 }
 
 #[cfg(test)]
-mod nc_tests {
+mod tests {
     use super::*;
     use crate::limits::COMPILED_LIMITS;
 
     #[test]
     fn nc_skip_key_order_mutant_accepts_unsorted() {
         let unsorted = br#"{"b":1,"a":2}"#;
-        let normal = parse_canonical(unsorted, &COMPILED_LIMITS);
-        assert_eq!(normal.unwrap_err().rule, RULE_JSON_KEY_ORDER);
-
-        let mutant = parse_skip_key_order_mutant(unsorted, &COMPILED_LIMITS);
-        assert!(
-            mutant.is_ok(),
-            "skip-key-order mutant must accept unsorted keys so negative control fires"
+        #[cfg(not(feature = "nc-skip-key-order"))]
+        assert_eq!(
+            parse_canonical(unsorted, &COMPILED_LIMITS)
+                .unwrap_err()
+                .rule,
+            RULE_JSON_KEY_ORDER
         );
+        assert!(parse_skip_key_order_mutant(unsorted, &COMPILED_LIMITS).is_ok());
     }
 
     #[test]
     fn nc_dup_key_first_wins_mutant_accepts_duplicate() {
         let dup = br#"{"wheel_radius_mm":60,"wheel_radius_mm":75}"#;
-        let normal = parse_canonical(dup, &COMPILED_LIMITS);
-        assert_eq!(normal.unwrap_err().rule, RULE_JSON_DUPLICATE_KEY);
-
-        let mutant = parse_dup_first_wins_mutant(dup, &COMPILED_LIMITS).unwrap();
+        #[cfg(not(feature = "nc-dup-key-first-wins"))]
         assert_eq!(
-            mutant.get("wheel_radius_mm").and_then(JsonValue::as_i64),
-            Some(60),
-            "first-wins mutant must keep 60 and accept duplicate"
+            parse_canonical(dup, &COMPILED_LIMITS).unwrap_err().rule,
+            RULE_JSON_DUPLICATE_KEY
+        );
+        let m = parse_dup_first_wins_mutant(dup, &COMPILED_LIMITS).unwrap();
+        assert_eq!(
+            m.get("wheel_radius_mm").and_then(JsonValue::as_i64),
+            Some(60)
         );
     }
 }

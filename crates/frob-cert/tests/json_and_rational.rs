@@ -56,7 +56,9 @@ fn json_canonical_roundtrip() {
     // Key order violation.
     let unsorted = br#"{"b":1,"a":2}"#;
     assert_eq!(
-        parse_canonical(unsorted, &COMPILED_LIMITS).unwrap_err().rule,
+        parse_canonical(unsorted, &COMPILED_LIMITS)
+            .unwrap_err()
+            .rule,
         RULE_JSON_KEY_ORDER
     );
 
@@ -210,7 +212,9 @@ fn json_limits_and_bom() {
     let mut with_bom = vec![0xEF, 0xBB, 0xBF];
     with_bom.extend_from_slice(br#"{"a":1}"#);
     assert_eq!(
-        parse_canonical(&with_bom, &COMPILED_LIMITS).unwrap_err().rule,
+        parse_canonical(&with_bom, &COMPILED_LIMITS)
+            .unwrap_err()
+            .rule,
         RULE_JSON_BOM
     );
 
@@ -253,14 +257,20 @@ fn rational_forms() {
         .parse_rational_pair()
         .unwrap();
     assert_eq!(r_pair, Rational::from_i64_pair(3, 14).unwrap());
-    assert_eq!(r_pair.to_pair_strings(), ("3".to_string(), "14".to_string()));
+    assert_eq!(
+        r_pair.to_pair_strings(),
+        ("3".to_string(), "14".to_string())
+    );
     assert_eq!(r_pair.to_slash_string(), "3/14");
 
     assert_eq!(
         Rational::parse_pair_strict("-3", "14").unwrap(),
         Rational::from_i64_pair(-3, 14).unwrap()
     );
-    assert_eq!(Rational::parse_pair_strict("0", "1").unwrap(), Rational::zero());
+    assert_eq!(
+        Rational::parse_pair_strict("0", "1").unwrap(),
+        Rational::zero()
+    );
 
     // Accepted slash forms.
     assert_eq!(
@@ -275,10 +285,7 @@ fn rational_forms() {
         Rational::parse_slash_strict("-3").unwrap(),
         Rational::from_i64(-3)
     );
-    assert_eq!(
-        Rational::parse_slash_strict("0").unwrap(),
-        Rational::zero()
-    );
+    assert_eq!(Rational::parse_slash_strict("0").unwrap(), Rational::zero());
 
     // Refused pair forms: unreduced, negative denominator, zero denominator, -0, leading zero.
     for (p, q) in [
@@ -297,7 +304,9 @@ fn rational_forms() {
     }
 
     // Refused slash forms: unreduced, whole with "/1", "-0", negative/zero den, extra slash.
-    for bad in ["6/28", "3/1", "0/1", "-0", "3/0", "3/-14", "03/14", "1/2/3", ""] {
+    for bad in [
+        "6/28", "3/1", "0/1", "-0", "3/0", "3/-14", "03/14", "1/2/3", "",
+    ] {
         let err = Rational::parse_slash_strict(bad).unwrap_err();
         assert_eq!(err.rule(), RULE_NUM_RATIONAL_FORM, "slash {bad:?}");
         assert_eq!(err.refusal(), Some(REFUSAL_ARITHMETIC_MALFORMED));
@@ -314,8 +323,22 @@ fn next_u64(state: &mut u64) -> u64 {
 
 fn random_string(state: &mut u64) -> String {
     let pool = [
-        'a', 'b', 'c', 'Z', '0', '"', '\\', '/', '\n', '\r', '\t', '\u{0001}', '\u{001f}', 'é',
-        '\u{FFFF}', '\u{10000}',
+        'a',
+        'b',
+        'c',
+        'Z',
+        '0',
+        '"',
+        '\\',
+        '/',
+        '\n',
+        '\r',
+        '\t',
+        '\u{0001}',
+        '\u{001f}',
+        'é',
+        '\u{FFFF}',
+        '\u{10000}',
     ];
     let len = (next_u64(state) % 6) as usize;
     let mut s = String::new();
@@ -336,7 +359,11 @@ fn random_json_value(state: &mut u64, depth: usize) -> JsonValue {
         1 => JsonValue::Bool((next_u64(state) & 1) == 1),
         2 => {
             let mag = (next_u64(state) & ((1_u64 << 52) - 1)) as i64;
-            let val = if (next_u64(state) & 1) == 1 { -mag } else { mag };
+            let val = if (next_u64(state) & 1) == 1 {
+                -mag
+            } else {
+                mag
+            };
             JsonValue::Int(val)
         }
         3 => JsonValue::Str(random_string(state)),

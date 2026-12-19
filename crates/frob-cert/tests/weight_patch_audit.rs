@@ -452,3 +452,493 @@ fn weight_patch_audit_rejects_interim_laundering_e_value_tamper_and_cross_run_re
         "proof.payload.replay_measured",
     );
 }
+
+mod payload_unit_tests {
+    use frob_cert::blake3;
+    use frob_cert::json::{JsonValue, serialize_canonical};
+    use frob_cert::kinds::rules::RuleId;
+    use frob_cert::kinds::weight_patch_audit::{
+        PAYLOAD_SCHEMA, canonical_deferred_bd_267_flags, compute_deferred_flags_digest,
+        compute_e_process_transcript_digest, compute_eval_receipt_digest,
+        compute_lineage_merkle_root, compute_stage_interim_receipt, compute_thresholds_digest,
+        missing_replay_evidence_digest, verify_payload,
+    };
+    use frob_cert::limits::{COMPILED_LIMITS, Limits};
+    use frob_cert::rational::Rational;
+
+    fn rat_slash(r: &Rational) -> String {
+        format!("{}/{}", r.num(), r.den())
+    }
+
+    fn rational_to_json(r: &Rational) -> JsonValue {
+        JsonValue::Arr(vec![
+            JsonValue::Str(r.num().to_string()),
+            JsonValue::Str(r.den().to_string()),
+        ])
+    }
+
+    fn build_sample_payload_with(
+        seed: char,
+        suite: &str,
+        step_count: usize,
+        lam: (i64, i64),
+        out: (i64, i64),
+    ) -> JsonValue {
+        let parent = format!("w:{}", seed.to_string().repeat(64));
+        let next_ch = if seed == 'a' { 'b' } else { 'e' };
+        let patch_ch = if seed == 'a' { 'c' } else { 'f' };
+        let patched = format!("w:{}", next_ch.to_string().repeat(64));
+        let patch = format!("wp:{}", patch_ch.to_string().repeat(64));
+        let root = compute_lineage_merkle_root(&parent, &patched, &patch);
+        let alpha = Rational::from_i64_pair(1, 20).unwrap();
+        let anchor_leakage = Rational::from_i64_pair(1, 1000).unwrap();
+        let eps_leak = Rational::from_i64_pair(1, 100).unwrap();
+        let sym_defect = Rational::from_i64_pair(1, 1000).unwrap();
+        let eps_sym = Rational::from_i64_pair(1, 100).unwrap();
+        let held_out_reg = Rational::from_i64_pair(1, 1000).unwrap();
+        let max_reg = Rational::from_i64_pair(1, 200).unwrap();
+        let max_dof = Rational::from_i64_pair(1, 10).unwrap();
+        let ulp = Rational::from_i64_pair(99, 100).unwrap();
+        let lam_r = Rational::from_i64_pair(lam.0, lam.1).unwrap();
+        let out_r = Rational::from_i64_pair(out.0, out.1).unwrap();
+        let half = Rational::from_i64_pair(1, 2).unwrap();
+        let step_factor = Rational::one()
+            .add(&lam_r.mul(&out_r.sub(&half).unwrap()).unwrap())
+            .unwrap();
+        let mut e_final = Rational::one();
+        let mut parsed_steps = Vec::with_capacity(step_count);
+        let mut steps_json = Vec::with_capacity(step_count);
+        for _ in 0..step_count {
+            e_final = e_final.mul(&step_factor).unwrap();
+            parsed_steps.push((lam_r.clone(), out_r.clone()));
+            steps_json.push(JsonValue::Obj(vec![
+                ("lambda".to_string(), rational_to_json(&lam_r)),
+                ("outcome".to_string(), rational_to_json(&out_r)),
+            ]));
+        }
+
+        let sealed = blake3::hash_hex(format!("sealed:{seed}:{suite}").as_bytes());
+        let paired = blake3::hash_hex(format!("paired:{seed}").as_bytes());
+        let held_out = blake3::hash_hex(format!("held_out:{seed}").as_bytes());
+        let detectors = blake3::hash_hex(format!("detectors:{seed}").as_bytes());
+        let replay = blake3::hash_hex(format!("replay:{seed}").as_bytes());
+        let anchor_bank = blake3::hash_hex(format!("bank:{seed}").as_bytes());
+        let deferred_flags = canonical_deferred_bd_267_flags();
+        let deferred_digest = compute_deferred_flags_digest(&deferred_flags);
+        let thresholds_digest = compute_thresholds_digest(
+            &alpha,
+            &eps_leak,
+            &eps_sym,
+            &max_reg,
+            &max_dof,
+            64,
+            256,
+            16,
+            8,
+            0,
+            "gamma-obs-only",
+        );
+        let transcript_digest =
+            compute_e_process_transcript_digest(&alpha, &e_final, &parsed_steps);
+        let run_hdr = format!("{parent}|{patched}|{patch}|{suite}|{sealed}|{thresholds_digest}");
+        let s1_rec = compute_stage_interim_receipt(
+            1,
+            "BD-124",
+            true,
+            &format!("{run_hdr}|paired={paired}|transcript={transcript_digest}"),
+        );
+        let s2_rec = compute_stage_interim_receipt(
+            2,
+            "BD-267",
+            true,
+            &format!(
+                "{run_hdr}|detectors={detectors}|replay_measured=true|replay={replay}|leak={}|ulp={}|sym={}|deferred={deferred_digest}",
+                rat_slash(&anchor_leakage),
+                rat_slash(&ulp),
+                rat_slash(&sym_defect),
+            ),
+        );
+        let s3_rec = compute_stage_interim_receipt(
+            3,
+            "BD-263",
+            true,
+            &format!(
+                "{run_hdr}|paired={paired}|sym={}|dof=8/256|appended=0",
+                rat_slash(&sym_defect),
+            ),
+        );
+        let s4_rec = compute_stage_interim_receipt(
+            4,
+            "BD-259",
+            true,
+            &format!(
+                "{run_hdr}|held_out={held_out}|reg={}",
+                rat_slash(&held_out_reg)
+            ),
+        );
+        let stage_tokens = [
+            format!("BD-124:interim:true:{s1_rec}"),
+            format!("BD-267:interim:true:{s2_rec}"),
+            format!("BD-263:interim:true:{s3_rec}"),
+            format!("BD-259:interim:true:{s4_rec}"),
+        ];
+        let eval_receipt_digest = compute_eval_receipt_digest(
+            &parent,
+            &patched,
+            &patch,
+            suite,
+            &sealed,
+            &thresholds_digest,
+            &paired,
+            &held_out,
+            &detectors,
+            true,
+            &replay,
+            &transcript_digest,
+            true,
+            true,
+            &deferred_digest,
+            &stage_tokens,
+        );
+        let stages = vec![
+            (1, "BD-124", "interim", s1_rec),
+            (2, "BD-267", "interim", s2_rec),
+            (3, "BD-263", "interim", s3_rec),
+            (4, "BD-259", "interim", s4_rec),
+            (5, "UWSP-04", "owner:UWSP-04", anchor_bank.clone()),
+        ]
+        .into_iter()
+        .map(|(num, owner, imp, receipt)| {
+            JsonValue::Obj(vec![
+                (
+                    "implementation".to_string(),
+                    JsonValue::Str(imp.to_string()),
+                ),
+                ("owner_bead".to_string(), JsonValue::Str(owner.to_string())),
+                ("passed".to_string(), JsonValue::Bool(true)),
+                ("receipt_digest".to_string(), JsonValue::Str(receipt)),
+                ("stage".to_string(), JsonValue::Int(num)),
+            ])
+        })
+        .collect();
+
+        JsonValue::Obj(vec![
+            ("alpha".to_string(), rational_to_json(&alpha)),
+            (
+                "anchor_bank_digest".to_string(),
+                JsonValue::Str(anchor_bank),
+            ),
+            (
+                "anchor_leakage".to_string(),
+                rational_to_json(&anchor_leakage),
+            ),
+            ("claim_carries_interim".to_string(), JsonValue::Bool(true)),
+            ("declared_e_final".to_string(), rational_to_json(&e_final)),
+            (
+                "deferred_bd_267_flags".to_string(),
+                JsonValue::Arr(deferred_flags.into_iter().map(JsonValue::Str).collect()),
+            ),
+            (
+                "detector_inputs_digest".to_string(),
+                JsonValue::Str(detectors),
+            ),
+            ("e_process_steps".to_string(), JsonValue::Arr(steps_json)),
+            (
+                "e_process_transcript_digest".to_string(),
+                JsonValue::Str(transcript_digest),
+            ),
+            ("edit_dof".to_string(), JsonValue::Int(8)),
+            ("eps_leak".to_string(), rational_to_json(&eps_leak)),
+            ("eps_sym".to_string(), rational_to_json(&eps_sym)),
+            (
+                "eval_receipt_digest".to_string(),
+                JsonValue::Str(eval_receipt_digest),
+            ),
+            (
+                "held_out_inputs_digest".to_string(),
+                JsonValue::Str(held_out),
+            ),
+            (
+                "held_out_regression".to_string(),
+                rational_to_json(&held_out_reg),
+            ),
+            ("lineage_merkle_root".to_string(), JsonValue::Str(root)),
+            ("max_edit_dof_ratio".to_string(), rational_to_json(&max_dof)),
+            ("max_params_appended".to_string(), JsonValue::Int(64)),
+            ("max_regression".to_string(), rational_to_json(&max_reg)),
+            ("paired_inputs_digest".to_string(), JsonValue::Str(paired)),
+            ("params_appended".to_string(), JsonValue::Int(0)),
+            ("params_modified".to_string(), JsonValue::Int(16)),
+            ("params_total".to_string(), JsonValue::Int(256)),
+            ("parent_weight_id".to_string(), JsonValue::Str(parent)),
+            ("patch_id".to_string(), JsonValue::Str(patch)),
+            ("patched_weight_id".to_string(), JsonValue::Str(patched)),
+            ("replay_evidence_digest".to_string(), JsonValue::Str(replay)),
+            (
+                "replay_max_abs_diff".to_string(),
+                rational_to_json(&Rational::zero()),
+            ),
+            ("replay_measured".to_string(), JsonValue::Bool(true)),
+            (
+                "schema".to_string(),
+                JsonValue::Str(PAYLOAD_SCHEMA.to_string()),
+            ),
+            ("sealed_held_out_digest".to_string(), JsonValue::Str(sealed)),
+            ("stages".to_string(), JsonValue::Arr(stages)),
+            ("suite".to_string(), JsonValue::Str(suite.to_string())),
+            ("symmetry_defect".to_string(), rational_to_json(&sym_defect)),
+            (
+                "symmetry_group_scope".to_string(),
+                JsonValue::Str("gamma-obs-only".to_string()),
+            ),
+            (
+                "thresholds_digest".to_string(),
+                JsonValue::Str(thresholds_digest),
+            ),
+            ("ulp_fidelity_ratio".to_string(), rational_to_json(&ulp)),
+        ])
+    }
+
+    fn sample_payload() -> JsonValue {
+        build_sample_payload_with('a', "split-mu", 10, (4, 5), (1, 1))
+    }
+
+    fn set_field(obj: &mut JsonValue, key: &str, value: JsonValue) {
+        if let JsonValue::Obj(entries) = obj {
+            for (k, v) in entries.iter_mut() {
+                if k == key {
+                    *v = value;
+                    return;
+                }
+            }
+        }
+        panic!("field {key} not found in payload");
+    }
+
+    #[test]
+    fn valid_weight_patch_audit_payload_accepts() {
+        let p = sample_payload();
+        let summary = verify_payload(&p, &COMPILED_LIMITS).expect("valid payload must accept");
+        assert_eq!(summary.steps_checked, 10);
+        assert_eq!(summary.interim_stages, 4);
+        assert_eq!(summary.passed_stages, 5);
+        assert!(!serialize_canonical(&p).is_empty());
+    }
+
+    #[test]
+    fn fixed_stake_fourteen_accepts_and_thirteen_rejects_at_threshold_twenty() {
+        let p14 = build_sample_payload_with('a', "fixed-stake-hand-case", 14, (1, 2), (1, 1));
+        let s14 = verify_payload(&p14, &COMPILED_LIMITS).expect("(5/4)^14 must exceed 20");
+        assert_eq!(s14.steps_checked, 14);
+        assert_eq!(s14.e_final.num().to_string(), "6103515625");
+        assert_eq!(s14.e_final.den().to_string(), "268435456");
+
+        let p13 = build_sample_payload_with('a', "fixed-stake-hand-case", 13, (1, 2), (1, 1));
+        let err13 = verify_payload(&p13, &COMPILED_LIMITS).expect_err("(5/4)^13 must reject < 20");
+        assert_eq!(err13.rule, RuleId::WeightPatchAuditCheckFailed);
+        assert_eq!(err13.path, "proof.payload.declared_e_final");
+    }
+
+    #[test]
+    fn tampered_e_final_rejects() {
+        let mut p = sample_payload();
+        set_field(
+            &mut p,
+            "declared_e_final",
+            JsonValue::Arr(vec![
+                JsonValue::Str("21".to_string()),
+                JsonValue::Str("1".to_string()),
+            ]),
+        );
+        let err = verify_payload(&p, &COMPILED_LIMITS).expect_err("tampered E_final must reject");
+        assert_eq!(err.rule, RuleId::WeightPatchAuditCheckFailed);
+        assert_eq!(err.path, "proof.payload.declared_e_final");
+    }
+
+    #[test]
+    fn relabelling_interim_stage_as_owner_rejects_even_with_fresh_hash() {
+        let mut p = sample_payload();
+        if let JsonValue::Obj(entries) = &mut p {
+            for (k, v) in entries.iter_mut() {
+                if k == "stages"
+                    && let JsonValue::Arr(stages) = v
+                    && let JsonValue::Obj(st) = &mut stages[1]
+                {
+                    for (sk, sv) in st.iter_mut() {
+                        if sk == "implementation" {
+                            *sv = JsonValue::Str("owner:BD-267".to_string());
+                        }
+                    }
+                }
+            }
+        }
+        let err =
+            verify_payload(&p, &COMPILED_LIMITS).expect_err("relabelled interim stage must reject");
+        assert_eq!(err.rule, RuleId::WeightPatchAuditCheckFailed);
+        assert_eq!(err.path, "proof.payload.stages[1].implementation");
+
+        if let JsonValue::Obj(entries) = &mut p {
+            for (k, v) in entries.iter_mut() {
+                if k == "stages"
+                    && let JsonValue::Arr(stages) = v
+                    && let JsonValue::Obj(st) = &mut stages[1]
+                {
+                    for (sk, sv) in st.iter_mut() {
+                        if sk == "receipt_digest" {
+                            *sv = JsonValue::Str("9".repeat(64));
+                        }
+                    }
+                }
+            }
+        }
+        let err2 = verify_payload(&p, &COMPILED_LIMITS)
+            .expect_err("non-interim owner stage without owner evidence must reject");
+        assert_eq!(err2.rule, RuleId::WeightPatchAuditCheckFailed);
+        assert_eq!(err2.path, "proof.payload.stages[1].implementation");
+    }
+
+    #[test]
+    fn cross_run_swapped_stage_sealed_holdout_replay_and_missing_replay_reject() {
+        let pa = build_sample_payload_with('a', "split-mu", 10, (4, 5), (1, 1));
+        let pb = build_sample_payload_with('d', "split-mu", 10, (4, 5), (1, 1));
+        verify_payload(&pa, &COMPILED_LIMITS).expect("payload A accepts");
+        verify_payload(&pb, &COMPILED_LIMITS).expect("payload B accepts");
+
+        let mut cross_stage = pa.clone();
+        let b_stage2 = pb.get("stages").and_then(JsonValue::as_arr).unwrap()[1].clone();
+        if let JsonValue::Obj(entries) = &mut cross_stage {
+            for (k, v) in entries.iter_mut() {
+                if k == "stages"
+                    && let JsonValue::Arr(stages) = v
+                {
+                    stages[1] = b_stage2.clone();
+                }
+            }
+        }
+        let err_s = verify_payload(&cross_stage, &COMPILED_LIMITS)
+            .expect_err("crossed stage 2 receipt must reject");
+        assert_eq!(err_s.path, "proof.payload.stages[1].receipt_digest");
+
+        let mut cross_sealed = pa.clone();
+        let b_sealed = pb
+            .get("sealed_held_out_digest")
+            .and_then(JsonValue::as_str)
+            .unwrap()
+            .to_string();
+        set_field(
+            &mut cross_sealed,
+            "sealed_held_out_digest",
+            JsonValue::Str(b_sealed),
+        );
+        let err_seal = verify_payload(&cross_sealed, &COMPILED_LIMITS)
+            .expect_err("swapped sealed digest must reject");
+        assert_eq!(err_seal.path, "proof.payload.stages[0].receipt_digest");
+
+        let mut cross_ho = pa.clone();
+        let b_ho = pb
+            .get("held_out_inputs_digest")
+            .and_then(JsonValue::as_str)
+            .unwrap()
+            .to_string();
+        set_field(
+            &mut cross_ho,
+            "held_out_inputs_digest",
+            JsonValue::Str(b_ho),
+        );
+        let err_ho = verify_payload(&cross_ho, &COMPILED_LIMITS)
+            .expect_err("swapped holdout digest must reject");
+        assert_eq!(err_ho.path, "proof.payload.stages[3].receipt_digest");
+
+        let mut bad_replay = pa.clone();
+        let b_rep = pb
+            .get("replay_evidence_digest")
+            .and_then(JsonValue::as_str)
+            .unwrap()
+            .to_string();
+        set_field(
+            &mut bad_replay,
+            "replay_evidence_digest",
+            JsonValue::Str(b_rep),
+        );
+        let err_rep = verify_payload(&bad_replay, &COMPILED_LIMITS)
+            .expect_err("changed replay digest must reject");
+        assert_eq!(err_rep.path, "proof.payload.stages[1].receipt_digest");
+
+        let mut unmeasured = pa.clone();
+        set_field(&mut unmeasured, "replay_measured", JsonValue::Bool(false));
+        let err_unm = verify_payload(&unmeasured, &COMPILED_LIMITS)
+            .expect_err("unmeasured replay must reject");
+        assert_eq!(err_unm.path, "proof.payload.replay_measured");
+
+        let mut sentinel = pa.clone();
+        set_field(
+            &mut sentinel,
+            "replay_evidence_digest",
+            JsonValue::Str(missing_replay_evidence_digest()),
+        );
+        let err_sent = verify_payload(&sentinel, &COMPILED_LIMITS)
+            .expect_err("missing-replay sentinel digest must reject");
+        assert_eq!(err_sent.path, "proof.payload.replay_evidence_digest");
+
+        let mut bad_bank = pa.clone();
+        set_field(
+            &mut bad_bank,
+            "anchor_bank_digest",
+            JsonValue::Str("7".repeat(64)),
+        );
+        let err_bank = verify_payload(&bad_bank, &COMPILED_LIMITS)
+            .expect_err("stage 5 anchor_bank_digest mismatch must reject");
+        assert_eq!(err_bank.path, "proof.payload.stages[4].receipt_digest");
+
+        let mut bad_flags = pa.clone();
+        let mut fewer = canonical_deferred_bd_267_flags();
+        fewer.pop();
+        set_field(
+            &mut bad_flags,
+            "deferred_bd_267_flags",
+            JsonValue::Arr(fewer.into_iter().map(JsonValue::Str).collect()),
+        );
+        let err_flags = verify_payload(&bad_flags, &COMPILED_LIMITS)
+            .expect_err("missing deferred flag must reject");
+        assert_eq!(err_flags.path, "proof.payload.deferred_bd_267_flags");
+    }
+
+    #[test]
+    fn low_ulp_fidelity_rejects() {
+        let mut p = sample_payload();
+        set_field(
+            &mut p,
+            "ulp_fidelity_ratio",
+            JsonValue::Arr(vec![
+                JsonValue::Str("49".to_string()),
+                JsonValue::Str("100".to_string()),
+            ]),
+        );
+        let err = verify_payload(&p, &COMPILED_LIMITS).expect_err("ulp < 1/2 must reject");
+        assert_eq!(err.rule, RuleId::WeightPatchAuditCheckFailed);
+        assert_eq!(err.path, "proof.payload.ulp_fidelity_ratio");
+    }
+
+    #[test]
+    fn verify_payload_enforces_caller_limits_with_limits_exceeded_rule() {
+        let p = sample_payload();
+
+        let tight_bits = Limits {
+            max_bigint_bits: 4,
+            ..COMPILED_LIMITS
+        };
+        let err_bits = verify_payload(&p, &tight_bits)
+            .expect_err("tight max_bigint_bits must reject sample payload");
+        assert_eq!(err_bits.rule, RuleId::LimitsExceeded);
+        assert_eq!(err_bits.refusal, None);
+
+        let tight_entries = Limits {
+            max_numeric_entries: 16,
+            ..COMPILED_LIMITS
+        };
+        let err_entries = verify_payload(&p, &tight_entries)
+            .expect_err("tight max_numeric_entries must reject sample payload");
+        assert_eq!(err_entries.rule, RuleId::LimitsExceeded);
+        assert_eq!(err_entries.refusal, None);
+    }
+}

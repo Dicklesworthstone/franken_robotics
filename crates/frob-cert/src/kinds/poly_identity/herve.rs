@@ -7,7 +7,7 @@ mod equations;
 
 use super::{
     Budget, JsonValue, Limits, MAX_WORK, Rational, RuleId, RuleRejection, closed, fail, index,
-    required,
+    required_named as required,
 };
 type Check<T> = Result<T, RuleRejection>;
 type Screw = [Rational; 6];

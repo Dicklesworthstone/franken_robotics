@@ -13,6 +13,11 @@
 
 set -euo pipefail
 
+# Avoid macOS Homebrew bash 5.3.x pipe-heredoc deadlock when launched via bare `bash`.
+if [ "$(uname -s)" = "Darwin" ] && [ "${BASH_VERSINFO[0]:-3}" -ge 5 ] && [ -x /bin/bash ] && [ -z "${FROB_REEXEC_BIN_BASH:-}" ]; then
+  exec env FROB_REEXEC_BIN_BASH=1 /bin/bash "$0" "$@"
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
@@ -69,13 +74,16 @@ PY
   exit 0
 fi
 
+SUB_LOGS="${E2E_WORK_DIR}/sub_logs"
+mkdir -p "${SUB_LOGS}"
+
 e2e_step "stage1_owned_stage_scripts" "Execute RCB-10 (rcb_swarm_frontier.sh) and RCB-02 (rcb_02_decision_packet.sh) as verified stages"
 e2e_cmd --name "stage_rcb10_swarm_frontier" -- \
-  bash "${E2E_REPO_ROOT}/scripts/e2e/rcb_swarm_frontier.sh"
+  env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${E2E_REPO_ROOT}/scripts/e2e/rcb_swarm_frontier.sh"
 e2e_assert_eq "stage_rcb10_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_cmd --name "stage_rcb02_decision_packet" -- \
-  bash "${E2E_REPO_ROOT}/scripts/e2e/rcb_02_decision_packet.sh"
+  env "E2E_LOGS_ROOT=${SUB_LOGS}" /bin/bash "${E2E_REPO_ROOT}/scripts/e2e/rcb_02_decision_packet.sh"
 e2e_assert_eq "stage_rcb02_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_step "stage2_cross_bead_math_equivalence" "Prove exact Kahn, Lengauer-Tarjan, and CELF equivalence between dag_math.py (RCB-10) and decision_packet.py (RCB-02)"

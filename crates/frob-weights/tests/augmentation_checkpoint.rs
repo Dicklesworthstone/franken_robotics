@@ -7,7 +7,7 @@ use frob_core::id::{PolicyId, hash_blob};
 use frob_learn::ckpt::{Channels, Error as ContractError, PolicyManifest, head_norm};
 use frob_learn::policy::augmentation::{
     ActorCritic, Tying,
-    velocity::{Control, Plan, Run, Split, evaluate, run},
+    velocity::{Cohort, Control, Plan, Run, Split, evaluate, run},
 };
 use frob_weights::policy::{Error, export_velocity, load_velocity};
 use frob_weights::safetensors::{CANONICAL_NO_AUTH_JSON, SafeTensorsArchive};
@@ -57,8 +57,30 @@ fn export_independently_trained_final_models_and_replay_both_surfaces() {
     }
 }
 
+#[test]
+fn symmetric_quad_repeats_the_same_seed_and_replays_both_surfaces() {
+    // Match the learner's 512 training worlds but omit three evaluation
+    // checkpoints. Its model and training trace must still match here.
+    let plan = Plan {
+        cohort: Cohort::Symmetric,
+        schedule: vec![16, 32, 512],
+        ..Plan::default()
+    };
+    for arm in [Tying::None, Tying::Augmentation] {
+        let trial = run(5, arm, &plan).unwrap();
+        assert_eq!(trial.train_episodes.len(), 512);
+        assert_eq!(trial.checkpoints.len(), 3);
+        replay(&trial);
+    }
+}
+
 fn replay(trial: &Run) {
-    let target = Channels::velocity();
+    let target = Channels::for_cohort(trial.plan.cohort);
+    let label = if trial.plan.cohort == Cohort::Symmetric {
+        "policy_replay_d2"
+    } else {
+        "policy_replay"
+    };
     let mut previous = None;
     for (index, ck) in trial.checkpoints.iter().enumerate() {
         let export = export_velocity(trial, index).unwrap();
@@ -90,6 +112,7 @@ fn replay(trial: &Run) {
         let loaded = load_velocity(&export.bytes, export.id).unwrap();
         let manifest = loaded.manifest();
         assert_eq!(manifest.canonical().unwrap(), export.manifest);
+        assert_eq!(manifest.cohort(), trial.plan.cohort);
         assert_eq!(manifest.tying(), trial.tying);
         assert_eq!(manifest.seed(), trial.seed);
         assert_eq!(manifest.episodes(), ck.episodes);
@@ -112,7 +135,7 @@ fn replay(trial: &Run) {
         assert_eq!(patch.episodes, original.episodes);
         writeln!(
             io::stdout().lock(),
-            "policy_replay arm={} episodes={} id={} bytes={} head_norm={} held_out={} patch={} model={} trajectory={} crossed={}",
+            "{label} arm={} episodes={} id={} bytes={} head_norm={} held_out={} patch={} model={} trajectory={} crossed={}",
             trial.tying.as_str(),
             ck.episodes,
             export.id,

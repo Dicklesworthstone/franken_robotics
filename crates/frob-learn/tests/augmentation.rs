@@ -3,7 +3,9 @@
 //! seed and the actual number of physical substeps in each budget.
 use frob_learn::policy::augmentation::{
     DropReason, Error, Trivial, Tying,
-    velocity::{Control, HORIZON, Plan, Run, Slopes, Split, evaluate, model_id, preview, run},
+    velocity::{
+        Cohort, Control, HORIZON, Plan, Run, Slopes, Split, evaluate, model_id, preview, run,
+    },
 };
 use std::io::{self, Write};
 
@@ -162,14 +164,19 @@ fn policy_lateral_drift_is_reported_separately_from_the_same_world_probe() {
     }
 }
 
-fn measured(run: &Run) {
+fn measured(run: &Run, suffix: &str, admitted: &[usize]) {
     let mut out = io::stdout().lock();
     let mut first = None;
-    let multiplier = if run.tying == Tying::Augmentation {
-        2
+    let elements = if run.tying == Tying::Augmentation {
+        admitted
     } else {
-        1
+        &[0][..]
     };
+    let multiplier = elements.len() as u64;
+    for report in &run.updates {
+        assert_eq!(report.elements_used, elements);
+        assert_eq!(report.elements_dropped.len(), 4 - admitted.len());
+    }
     for (&episodes, checkpoint) in run.plan.schedule.iter().zip(&run.checkpoints) {
         let work = checkpoint.work;
         let originals = u64::from(episodes) * u64::from(HORIZON);
@@ -204,7 +211,7 @@ fn measured(run: &Run) {
             first = Some(work.physical.environment_steps + work.probe.environment_steps);
         }
         writeln!(out,
-            "checkpoint arm={} episodes={episodes} model={} trajectory={} steps={} originals={} synthetic={} backwards={} forward={} solver_iterations={} slip={} failures={} validation={} test={} test_passes={} residual={} elapsed_us={} probe_steps={} probe_us={} behavior_drops={}",
+            "checkpoint{suffix} arm={} episodes={episodes} model={} trajectory={} steps={} originals={} synthetic={} backwards={} forward={} solver_iterations={} slip={} failures={} validation={} test={} test_passes={} residual={} elapsed_us={} probe_steps={} probe_us={} behavior_drops={}",
             run.tying.as_str(), checkpoint.model_id, checkpoint.trajectory_id,
             work.physical.environment_steps + work.probe.environment_steps, originals, work.synthetic_transitions, work.backwards,
             work.update_forwards, work.physical.solver_iterations, work.physical.slip_samples,
@@ -225,7 +232,7 @@ fn measured(run: &Run) {
     assert!(patch.episodes.iter().all(|e| e.stats.patch_contacts > 0));
     // A censored run has zero *observed* threshold steps and hit=0.
     writeln!(out,
-        "arm name={} seed={} residual={} hit={} steps_to_threshold={} multiplier={} elements_used={} elements_dropped={} score={} passed={} crossed={} patch_n={} used={:?} dropped={:?}",
+        "arm{suffix} name={} seed={} residual={} hit={} steps_to_threshold={} multiplier={} elements_used={} elements_dropped={} score={} passed={} crossed={} patch_n={} used={:?} dropped={:?}",
         run.tying.as_str(), run.seed, last.test.symmetry_residual.unwrap(), u8::from(first.is_some()),
         first.unwrap_or(0), last.latest.update_cost_multiplier, last.latest.elements_used.len(),
         last.latest.elements_dropped.len(), last.test.mean_score, u8::from(last.test.reached()), crossed,
@@ -235,12 +242,29 @@ fn measured(run: &Run) {
 
 #[test]
 fn paired_velocity_controls_and_held_out_measurements() {
-    let plan = Plan::default();
+    paired(Plan::default(), "", &[0, 1]);
+}
+
+// Same prescribed seed, prefix budget and hyperparameters as the
+// front-only lidar comparison. Four-element orbits include reverse travel.
+#[test]
+fn symmetric_quad_paired_velocity_controls_and_held_out_measurements() {
+    paired(
+        Plan {
+            cohort: Cohort::Symmetric,
+            ..Plan::default()
+        },
+        "_d2",
+        &[0, 1, 2, 3],
+    );
+}
+
+fn paired(plan: Plan, suffix: &str, admitted: &[usize]) {
     let seed = 5;
     let raw = run(seed, Tying::None, &plan).unwrap();
-    measured(&raw);
+    measured(&raw, suffix, admitted);
     let aug = run(seed, Tying::Augmentation, &plan).unwrap();
-    measured(&aug);
+    measured(&aug, suffix, admitted);
     assert_eq!(raw.initial_model_id, aug.initial_model_id);
     assert_eq!(raw.probe_episodes, aug.probe_episodes);
     assert_eq!(raw.train_episodes[..16], aug.train_episodes[..16]);
@@ -256,7 +280,7 @@ fn paired_velocity_controls_and_held_out_measurements() {
         a.work.physical.environment_steps,
         b.work.physical.environment_steps
     );
-    assert_eq!(a.work.backwards * 2, b.work.backwards);
+    assert_eq!(a.work.backwards * admitted.len() as u64, b.work.backwards);
     assert_eq!(a.test.episodes.len(), plan.evaluation_episodes as usize);
     for (x, y) in a.test.episodes.iter().zip(&b.test.episodes) {
         assert_eq!(x.world, y.world);
@@ -273,7 +297,7 @@ fn paired_velocity_controls_and_held_out_measurements() {
             "plant failed nominal control on {split:?}"
         );
         writeln!(io::stdout().lock(),
-            "controls split={split:?} zero={} random={} nominal={} zero_pass={} random_pass={} nominal_pass={}",
+            "controls{suffix} split={split:?} zero={} random={} nominal={} zero_pass={} random_pass={} nominal_pass={}",
             zero.mean_score, random.mean_score, nominal.mean_score, u8::from(zero.reached()),
             u8::from(random.reached()), u8::from(nominal.reached())
         ).unwrap();
@@ -289,7 +313,7 @@ fn paired_velocity_controls_and_held_out_measurements() {
     assert!(raw_r > 0. && aug_r >= 0.);
     writeln!(
         io::stdout().lock(),
-        "comparison factor={} seed={seed}",
+        "comparison{suffix} factor={} seed={seed}",
         raw_r / aug_r.max(f64::EPSILON)
     )
     .unwrap();

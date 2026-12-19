@@ -1,6 +1,9 @@
 //! Independent, bounded polynomial identity checking over exact rationals (BD-027).
 //!
-//! This profile checks unconditional equality. Relations and cofactors are rejected.
+//! The plain profile checks unconditional equality. T-11 selects a separate
+//! closed payload for screw brackets. Neither accepts relations or cofactors.
+
+mod herve;
 
 use std::collections::BTreeMap;
 
@@ -43,6 +46,12 @@ impl Checker for PolyIdentityChecker {
     }
 
     fn check(&self, payload: &JsonValue) -> CheckVerdict {
+        if herve::selected(payload) {
+            return match herve::verify(payload, &COMPILED_LIMITS) {
+                Ok(_) => CheckVerdict::Accept,
+                Err(error) => rejected(error).verdict,
+            };
+        }
         match verify_identity(payload, &COMPILED_LIMITS) {
             Ok(_) => CheckVerdict::Accept,
             Err(error) => rejected(error).verdict,
@@ -50,9 +59,20 @@ impl Checker for PolyIdentityChecker {
     }
 
     fn check_bundle(&self, bundle: &Bundle, limits: &Limits) -> CheckOutcome {
-        match bind_statement(bundle, limits)
-            .and_then(|()| verify_identity(&bundle.proof.payload, limits))
-        {
+        if let Err(error) = bind_statement(bundle, limits) {
+            return rejected(error);
+        }
+        if herve::selected(&bundle.proof.payload) {
+            return match herve::verify(&bundle.proof.payload, limits) {
+                Ok(values) => CheckOutcome {
+                    verdict: CheckVerdict::Accept,
+                    path: "proof.payload".to_string(),
+                    recomputed_values: Some(values),
+                },
+                Err(error) => rejected(error),
+            };
+        }
+        match verify_identity(&bundle.proof.payload, limits) {
             Ok(summary) => CheckOutcome {
                 verdict: CheckVerdict::Accept,
                 path: "proof.payload".to_string(),
@@ -180,6 +200,9 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
         ));
     }
     let statement = required(&query, "statement", "query.bytes.statement")?;
+    if herve::selected(&bundle.proof.payload) {
+        return herve::bind(statement, &bundle.proof.payload);
+    }
     closed(
         statement,
         &["schema", "variables", "lhs", "rhs"],

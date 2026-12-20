@@ -94,6 +94,23 @@ fn copy_rel(src_root: &Path, dst_root: &Path, rel: &str) {
     assert!(res.is_ok(), "copy `{rel}` into scratch: {res:?}");
 }
 
+/// Copy the top-level `docs/adr/*.md` files: a scratch root with `registries/open.toml` needs
+/// them, because open.toml's rule 4 requires each closed row's decision ADR under the root
+/// (OPEN-SUITE-2 closed with one).
+fn copy_adrs(src_root: &Path, dst_root: &Path) {
+    for entry in fs::read_dir(src_root.join("docs/adr")).expect("read docs/adr") {
+        let path = entry.expect("docs/adr entry").path();
+        if path.is_file() {
+            let name = path
+                .file_name()
+                .expect("file name")
+                .to_string_lossy()
+                .into_owned();
+            copy_rel(src_root, dst_root, &format!("docs/adr/{name}"));
+        }
+    }
+}
+
 fn n40_rows(ka: &KnownAnswers) -> Vec<&Row> {
     ka.all()
         .iter()
@@ -597,6 +614,7 @@ fn all_controls_bite() {
     fs::create_dir_all(tmp_878_shift.join("registries")).expect("mkdir registries");
     fs::write(tmp_878_shift.join(OPEN_PATH), open_shifted.as_bytes())
         .expect("write shifted open.toml");
+    copy_adrs(&root, &tmp_878_shift);
     match eval_ka_878_checked(&tmp_878_shift) {
         RowEval::Fail(msg) => {
             assert!(
@@ -668,6 +686,7 @@ fn all_controls_bite() {
     copy_rel(&root, &tmp, MILESTONES_PATH);
     copy_rel(&root, &tmp, EV_MATRIX_REL);
     copy_rel(&root, &tmp, OPEN_PATH);
+    copy_adrs(&root, &tmp);
     copy_rel(&root, &tmp, "fixtures/gauntlet/own_gaunt10_status.toml");
     copy_rel(&root, &tmp, frob_conformance::bets::BETS_REGISTRY_PATH);
     copy_rel(

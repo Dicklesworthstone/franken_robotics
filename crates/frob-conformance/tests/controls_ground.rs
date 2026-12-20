@@ -60,6 +60,11 @@ fn copy_live_registry_to_scratch(ws: &Path, dst: &Path) {
         &dst.join("crates/frob-conformance/registry"),
     );
     copy_dir_files(&ws.join("registries"), &dst.join("registries"));
+    // Seeding validates the pilot register, which refuses a result whose committed receipt or
+    // protocol is absent (`pilot-receipt-uncommitted`), so the scratch tree carries both.
+    for dir_rel in ["docs/pilots", "receipts/pilots"] {
+        copy_dir_files(&ws.join(dir_rel), &dst.join(dir_rel));
+    }
 }
 
 fn ground_ids() -> Vec<String> {

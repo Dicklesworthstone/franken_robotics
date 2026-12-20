@@ -257,4 +257,19 @@ fn aba_and_energy_reject_non_finite_state_or_params_and_tiny_lip_preserves_preci
         "expected non-zero relative residual, got {:e}",
         huge_ledger.relative_residual
     );
+
+    // Micro-scale wheel (r = 1e-200, h = 5e-201 => u = 0.5) must NOT underflow h*(2r-h) to 0.0
+    // and claim climbs = true with zero torque and zero friction; exact ratio is sqrt(3).
+    let micro = evaluate_threshold_cart_climb(1e-200, 5e-201, 0.0, 50.0, 0.0);
+    assert!(
+        !micro.climbs && !micro.torque_sufficient && !micro.grip_sufficient,
+        "zero torque/friction micro wheel must not climb: {micro:?}"
+    );
+    let sqrt3 = 3.0_f64.sqrt();
+    assert!(
+        (micro.push_over_load_ratio - sqrt3).abs() < 1e-12,
+        "micro push_over_load_ratio = {:e}, expected sqrt(3) = {:e}",
+        micro.push_over_load_ratio,
+        sqrt3
+    );
 }

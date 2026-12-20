@@ -2349,15 +2349,18 @@ pub fn audit_patch_stack_interference(
             });
         }
         let spectral_alignment_ratio = if triangle_spectral_bound > 0.0 {
-            (combined_spectral_norm / triangle_spectral_bound).min(1.0)
+            let raw_ratio = combined_spectral_norm / triangle_spectral_bound;
+            if !raw_ratio.is_finite() {
+                return Err(WeightsError::NonFinite {
+                    context: format!(
+                        "audit_patch_stack_interference alignment ratio for `{tensor}`"
+                    ),
+                });
+            }
+            raw_ratio.min(1.0)
         } else {
             0.0
         };
-        if !spectral_alignment_ratio.is_finite() {
-            return Err(WeightsError::NonFinite {
-                context: format!("audit_patch_stack_interference alignment ratio for `{tensor}`"),
-            });
-        }
 
         max_spectral_alignment_ratio = max_spectral_alignment_ratio.max(spectral_alignment_ratio);
         max_combined_spectral_norm = max_combined_spectral_norm.max(combined_spectral_norm);

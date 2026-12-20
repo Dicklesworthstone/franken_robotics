@@ -126,11 +126,28 @@ pub fn evaluate_threshold_cart_climb(
 
     let r = wheel_radius_m;
     let h = lip_height_m;
+    let u = h / r;
+    if !u.is_finite() || u >= 1.0 {
+        let tread_push_n = total_axle_torque_nm / r;
+        return ThresholdCartClimbReport {
+            wheel_radius_m: r,
+            lip_height_m: h,
+            tread_push_n,
+            lever_arm_m: 0.0,
+            push_over_load_ratio: f64::INFINITY,
+            required_push_n: f64::INFINITY,
+            torque_sufficient: false,
+            grip_sufficient: false,
+            climbs: false,
+        };
+    }
     let tread_push_n = total_axle_torque_nm / r;
-    let vertical_arm = r - h;
-    // Use h * (2*r - h) == r^2 - (r - h)^2 to avoid catastrophic cancellation when h << r.
-    let lever_arm_m = (h * (2.0 * r - h)).max(0.0).sqrt();
-    let push_over_load_ratio = lever_arm_m / vertical_arm;
+    // Scale by dimensionless ratio u = h / r in [0, 1) so micro-scale wheels (r ~ 1e-200)
+    // cannot underflow h * (2*r - h) to 0.0 and falsely certify climbs = true, and large
+    // radii cannot overflow while avoiding catastrophic cancellation when h << r.
+    let geom_sin = (u * (2.0 - u)).max(0.0).sqrt();
+    let lever_arm_m = r * geom_sin;
+    let push_over_load_ratio = geom_sin / (1.0 - u);
     let required_push_n = front_axle_normal_load_n * push_over_load_ratio;
     let torque_sufficient = tread_push_n.is_finite()
         && required_push_n.is_finite()

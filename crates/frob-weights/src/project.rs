@@ -951,8 +951,13 @@ impl FrequentDirectionsSketch {
                     continue;
                 }
                 for j in 0..self.dim {
-                    let prev = cov.get(i, j);
-                    cov.set(i, j, prev + ri * row[j]);
+                    let next = cov.get(i, j) + ri * row[j];
+                    if !next.is_finite() {
+                        return Err(WeightsError::NonFinite {
+                            context: "FrequentDirectionsSketch::covariance_matrix".to_owned(),
+                        });
+                    }
+                    cov.set(i, j, next);
                 }
             }
         }
@@ -1943,5 +1948,14 @@ mod tests {
         let tik = TikhonovProjector::from_covariance(&cov, 1e308, 0.0).unwrap();
         assert!((tik.matrix.get(0, 0) - 0.5).abs() < 1e-12);
         assert!((tik.matrix.get(1, 1) - 1.0).abs() < 1e-12);
+
+        // 4. FrequentDirectionsSketch::covariance_matrix must fail closed on overflow
+        //    instead of returning Ok(Matrix) containing +inf.
+        let mut huge_sketch = FrequentDirectionsSketch::new(2, 2).unwrap();
+        huge_sketch.push_batch(&[vec![1e200, 0.0]]).unwrap();
+        assert!(matches!(
+            huge_sketch.covariance_matrix(),
+            Err(WeightsError::NonFinite { .. })
+        ));
     }
 }

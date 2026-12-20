@@ -65,18 +65,47 @@ fn particle_budget_overflow_triggers_minimax_regret_fallback() {
 
 #[test]
 fn extreme_utility_overflow_and_subnormal_cost_stay_strictly_finite() {
-    // Utilities whose sum/spread overflows f64 trigger deterministic finite fallback.
-    let prior = [0.5, 0.5];
-    let utilities = [vec![-1.0e308, 1.0e308], vec![1.0e308, 1.0e308]];
+    // 1. Utilities whose prior EV (-0.5e308) and posterior EV (+1.5e308) are individually finite
+    //    but whose VOI difference (+2.0e308) overflows f64 trigger deterministic finite fallback,
+    //    exercising both `non-finite-voi-difference`, `compute_action_spread` overflow, and
+    //    subnormal-cost clamping in `safe_ratio`.
+    let prior = [1.0, 1.0, 1.0];
+    let utilities = [
+        vec![1.5e308, -1.5e308, -1.5e308],
+        vec![-1.5e308, 1.5e308, -1.5e308],
+        vec![-1.5e308, -1.5e308, 1.5e308],
+    ];
     let probes = [ProbeCandidate {
         probe_id: "extreme_probe".to_owned(),
         command: "frob doctor".to_owned(),
         cost_s: 1.0e-320,
-        particle_obs_buckets: vec![0, 1],
+        particle_obs_buckets: vec![0, 1, 2],
     }];
 
     let report = rank_probes(&prior, &utilities, &probes, VoiBudget::default());
     assert_eq!(report.voi_mode, VoiMode::MinimaxRegretFallback);
+    assert_eq!(
+        report.fallback_reason.as_deref(),
+        Some("non-finite-voi-difference")
+    );
     assert!(report.ranked[0].voi.is_finite());
     assert!(report.ranked[0].voi_per_cost.is_finite());
+
+    // 2. Large finite utilities whose VOI remains finite (+0.5e308) stay in exact Bayes
+    //    quadrature while still keeping subnormal-cost `voi_per_cost` strictly finite.
+    let finite_report = rank_probes(
+        &[0.5, 0.5],
+        &[vec![-1.0e308, 1.0e308], vec![0.0, 0.0]],
+        &[ProbeCandidate {
+            probe_id: "finite_extreme_probe".to_owned(),
+            command: "frob doctor".to_owned(),
+            cost_s: 1.0e-320,
+            particle_obs_buckets: vec![0, 1],
+        }],
+        VoiBudget::default(),
+    );
+    assert_eq!(finite_report.voi_mode, VoiMode::ExactBayesQuadrature);
+    assert!(finite_report.ranked[0].voi.is_finite());
+    assert!(finite_report.ranked[0].voi > 0.0);
+    assert!(finite_report.ranked[0].voi_per_cost.is_finite());
 }

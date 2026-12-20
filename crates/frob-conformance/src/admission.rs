@@ -1511,22 +1511,35 @@ fn collect_descendant_pids(root_pid: u32) -> Vec<u32> {
 }
 
 #[cfg(unix)]
-fn terminate_process_tree(child: &mut std::process::Child) {
-    let pgid = child.id();
-    let pgid_arg = format!("-{pgid}");
-    // Collect any descendants before killing the direct child so reparenting cannot hide them.
-    let descendants = collect_descendant_pids(pgid);
-    let _ = Command::new("kill")
-        .args(["-TERM", "--", &pgid_arg])
+fn send_signal_to_pgid(sig: &str, pgid: u32) {
+    // Use POSIX shell builtin `kill` because Linux procps `/bin/kill` rejects `-- -<pgid>`.
+    let script = format!(
+        "kill -s {sig} -- -\"$1\" 2>/dev/null || kill -s {sig} -\"$1\" 2>/dev/null || true"
+    );
+    let _ = Command::new("sh")
+        .args(["-c", &script, "_", &pgid.to_string()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+#[cfg(unix)]
+fn send_signal_to_pid(sig: &str, pid: u32) {
+    let _ = Command::new("kill")
+        .args(["-s", sig, &pid.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(unix)]
+fn terminate_process_tree(child: &mut std::process::Child) {
+    let pgid = child.id();
+    // Collect any descendants before killing the direct child so reparenting cannot hide them.
+    let mut descendants = collect_descendant_pids(pgid);
+    send_signal_to_pgid("TERM", pgid);
     for &pid in &descendants {
-        let _ = Command::new("kill")
-            .args(["-TERM", &pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        send_signal_to_pid("TERM", pid);
     }
     let grace = Instant::now();
     while grace.elapsed() < Duration::from_millis(200) {
@@ -1535,17 +1548,14 @@ fn terminate_process_tree(child: &mut std::process::Child) {
         }
         thread::sleep(Duration::from_millis(20));
     }
-    let _ = Command::new("kill")
-        .args(["-KILL", "--", &pgid_arg])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    for pid in collect_descendant_pids(pgid) {
+        if !descendants.contains(&pid) {
+            descendants.push(pid);
+        }
+    }
+    send_signal_to_pgid("KILL", pgid);
     for &pid in &descendants {
-        let _ = Command::new("kill")
-            .args(["-KILL", &pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        send_signal_to_pid("KILL", pid);
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -2438,15 +2448,27 @@ mod tests {
             .trim()
             .parse()
             .expect("grandchild pid printed before timeout");
-        let still_alive = Command::new("kill")
-            .args(["-0", &child_pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
+        // Wait briefly for the kernel / init subreaper to tear down the killed grandchild;
+        // on Linux `kill -0` returns 0 on a zombie until reaped, so inspect `ps -o stat=`.
+        let wait_deadline = Instant::now() + Duration::from_secs(2);
+        let mut still_running = true;
+        while Instant::now() < wait_deadline {
+            let ps_out = Command::new("ps")
+                .args(["-o", "stat=", "-p", &child_pid.to_string()])
+                .output()
+                .ok();
+            let stat = ps_out
+                .as_ref()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+                .unwrap_or_default();
+            if stat.is_empty() || stat.starts_with('Z') {
+                still_running = false;
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
         assert!(
-            !still_alive,
+            !still_running,
             "grandchild pid {child_pid} must not survive admission timeout"
         );
     }

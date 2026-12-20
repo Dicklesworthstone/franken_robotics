@@ -134,6 +134,23 @@ fn stage_registry_tree(src: &Path, dst: &Path) -> Result<(), String> {
             fs::copy(&sp, &dp).map_err(|e| format!("copy `{rel}`: {e}"))?;
         }
     }
+    // Seeding validates the pilot register, which refuses a result whose committed receipt or
+    // protocol is absent (`pilot-receipt-uncommitted`), so the scratch tree carries both.
+    for dir_rel in ["docs/pilots", "receipts/pilots"] {
+        let from = src.join(dir_rel);
+        if !from.is_dir() {
+            continue;
+        }
+        let to = dst.join(dir_rel);
+        fs::create_dir_all(&to).map_err(|e| format!("mkdir `{}`: {e}", to.display()))?;
+        for entry in fs::read_dir(&from).map_err(|e| format!("read `{dir_rel}`: {e}"))? {
+            let path = entry.map_err(|e| format!("read `{dir_rel}`: {e}"))?.path();
+            if let Some(name) = path.file_name().filter(|_| path.is_file()) {
+                fs::copy(&path, to.join(name))
+                    .map_err(|e| format!("copy `{}`: {e}", path.display()))?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -180,6 +197,17 @@ fn load_skel_rows(root: &Path) -> Result<(Counterexamples, Vec<Counterexample>),
         rows.push(row.clone());
     }
     Ok((cxs, rows))
+}
+
+/// Every gate a plant may name: the ordinary rows `all()` lists and the kill rows, which are
+/// control targets too (`GateRegistry::is_control_target`).
+fn control_target_ids(gates: &GateRegistry) -> BTreeSet<String> {
+    gates
+        .all()
+        .iter()
+        .map(|g| g.id.clone())
+        .chain(gates.kill_gate_ids().map(str::to_owned))
+        .collect()
 }
 
 fn check_plant_rows(rows: &[Counterexample], gate_ids: &BTreeSet<String>) -> Result<(), String> {
@@ -858,7 +886,7 @@ fn cx_registry_skel_complete_impl(root: &Path) -> Result<String, String> {
 fn cx_entries_have_kind_and_plant_impl(root: &Path) -> Result<String, String> {
     let (_cxs, rows) = load_skel_rows(root)?;
     let gates = GateRegistry::load(root).map_err(|e| format!("load gates.toml: {e}"))?;
-    let gate_ids: BTreeSet<String> = gates.all().iter().map(|g| g.id.clone()).collect();
+    let gate_ids = control_target_ids(&gates);
     check_plant_rows(&rows, &gate_ids)?;
 
     // Negative control: empty plant on a mutation row must fail.

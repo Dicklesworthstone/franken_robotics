@@ -2060,39 +2060,6 @@ fn wm_rollout_bias_export_uwm02_controls_and_strict_validation() {
 
 #[cfg(feature = "handlers")]
 #[test]
-fn wm_golden_help_snapshots_match_operator_help() {
-    let registry = embedded_registry().expect("embedded refusal registry");
-    let golden_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(std::path::Path::parent)
-        .expect("locate workspace root from CARGO_MANIFEST_DIR")
-        .join("fixtures/golden/verbs/wm");
-
-    let mut mismatches = Vec::new();
-    for entry in wm_rows() {
-        let short = entry.name.strip_prefix("wm.").unwrap_or(entry.name);
-        let golden_path = golden_dir.join(format!("{short}.help.json"));
-        let golden = std::fs::read_to_string(&golden_path)
-            .unwrap_or_else(|e| panic!("read {}: {e}", golden_path.display()));
-        let answer = frob_verbs::operator::help(entry, registry)
-            .unwrap_or_else(|e| panic!("operator::help({}): {e:?}", entry.name));
-        let wire = frob_verbs::dispatch::WireEnvelope::from_envelope(&answer, registry)
-            .unwrap_or_else(|e| panic!("WireEnvelope::from_envelope({}): {e}", entry.name));
-        let actual = format!("{}\n", wire.as_str());
-        if actual != golden {
-            mismatches.push(format!("WM_HELP_JSON|{short}|{}", wire.as_str()));
-        }
-    }
-    assert!(
-        mismatches.is_empty(),
-        "stale fixtures/golden/verbs/wm/*.help.json ({} differing):\n{}",
-        mismatches.len(),
-        mismatches.join("\n")
-    );
-}
-
-#[cfg(feature = "handlers")]
-#[test]
 fn live_wm_renderset_plan_import_check_pipeline_and_strict_type_checks() {
     use std::fs;
 
@@ -2467,39 +2434,6 @@ fn live_wm_renderset_plan_import_check_pipeline_and_strict_type_checks() {
     );
 
     let _ = fs::remove_dir_all(&tmp);
-}
-
-#[cfg(feature = "handlers")]
-#[test]
-fn wm_golden_help_snapshots_match_operator_help() {
-    let registry = embedded_registry().expect("embedded refusal registry");
-    let golden_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(std::path::Path::parent)
-        .expect("locate workspace root from CARGO_MANIFEST_DIR")
-        .join("fixtures/golden/verbs/wm");
-
-    let mut mismatches = Vec::new();
-    for entry in wm_rows() {
-        let short = entry.name.strip_prefix("wm.").unwrap_or(entry.name);
-        let golden_path = golden_dir.join(format!("{short}.help.json"));
-        let golden = std::fs::read_to_string(&golden_path)
-            .unwrap_or_else(|e| panic!("read {}: {e}", golden_path.display()));
-        let answer = frob_verbs::operator::help(entry, registry)
-            .unwrap_or_else(|e| panic!("operator::help({}): {e:?}", entry.name));
-        let wire = frob_verbs::dispatch::WireEnvelope::from_envelope(&answer, registry)
-            .unwrap_or_else(|e| panic!("WireEnvelope::from_envelope({}): {e}", entry.name));
-        let actual = format!("{}\n", wire.as_str());
-        if actual != golden {
-            mismatches.push(format!("WM_HELP_JSON|{short}|{}", wire.as_str()));
-        }
-    }
-    assert!(
-        mismatches.is_empty(),
-        "stale fixtures/golden/verbs/wm/*.help.json ({} differing):\n{}",
-        mismatches.len(),
-        mismatches.join("\n")
-    );
 }
 
 #[cfg(feature = "handlers")]

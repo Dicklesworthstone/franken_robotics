@@ -210,7 +210,7 @@ fn idempotency_key_conflict_with_different_request_content_refuses_with_frob_ref
         .expect_err("reused key with different payload must refuse");
     assert_eq!(conflict.code, RefusalCode::FrobRef803);
     assert_eq!(conflict.pointer, "/idempotency_key");
-    assert_ne!(conflict.observed, conflict.expected);
+    assert_ne!(conflict.observed, conflict.required);
 
     // Original cached entry remains intact for an authentic retry after the conflict.
     let still_intact = router

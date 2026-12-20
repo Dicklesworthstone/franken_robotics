@@ -231,11 +231,13 @@ PY
 )"
 
 e2e_assert_eq "declarations_read_matches_raw_blocks${PLANT_SUFFIX}" "${DECLS_READ}" "${RAW_GATE_COUNT}" --gate "GATE-GAUNT-10"
-e2e_metric "rows_compared" "${ROWS_COMPARED}" "rows" ">=" "1" --gate "GATE-GAUNT-10"
-e2e_metric "declarations_read" "${DECLS_READ}" "blocks" "==" "${RAW_GATE_COUNT}" --gate "GATE-GAUNT-10"
+# Thresholded metrics carry the active plant's name too: run-all --verify-plants counts a plant as caught only when
+# every failed assert names it, and a planted register fails these clean-tree thresholds as well.
+e2e_metric "rows_compared${PLANT_SUFFIX}" "${ROWS_COMPARED}" "rows" ">=" "1" --gate "GATE-GAUNT-10"
+e2e_metric "declarations_read${PLANT_SUFFIX}" "${DECLS_READ}" "blocks" "==" "${RAW_GATE_COUNT}" --gate "GATE-GAUNT-10"
 e2e_metric "pending_rows" "${PENDING_COUNT}" "rows" --observe
-e2e_metric "resolved_discrepancies" "${RESOLVED_COUNT}" "rows" "==" "25" --gate "GATE-GAUNT-10"
-e2e_metric "differences_found" "${FINDINGS_COUNT}" "findings" "==" "0" --gate "GATE-GAUNT-10"
+e2e_metric "resolved_discrepancies${PLANT_SUFFIX}" "${RESOLVED_COUNT}" "rows" "==" "25" --gate "GATE-GAUNT-10"
+e2e_metric "differences_found${PLANT_SUFFIX}" "${FINDINGS_COUNT}" "findings" "==" "0" --gate "GATE-GAUNT-10"
 
 # ---------------------------------------------------------------------------
 # Step 2: Unit and property tests (`register_agreement`)

@@ -281,10 +281,12 @@ _pending_count=0
 _gates_touched=""
 while IFS= read -r _line; do
   case "${_line}" in
-    "REFLEX_CX_CONTROL "*)
+    *"REFLEX_CX_CONTROL "*)
+      _line="REFLEX_CX_CONTROL ${_line#*REFLEX_CX_CONTROL }"
       printf 'control: %s\n' "${_line#REFLEX_CX_CONTROL }"
       ;;
-    "REFLEX_CX_SUMMARY "*)
+    *"REFLEX_CX_SUMMARY "*)
+      _line="REFLEX_CX_SUMMARY ${_line#*REFLEX_CX_SUMMARY }"
       _cx_blake3="$(_kv_field "${_line}" "cx_blake3" || true)"
       _ctrl1_blake3="$(_kv_field "${_line}" "ctrl1_blake3" || true)"
       _ctrl2_blake3="$(_kv_field "${_line}" "ctrl2_blake3" || true)"
@@ -357,11 +359,10 @@ payload = {
 out_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 PY
 
-e2e_metric "entries" "21"
-e2e_metric "plants" "21"
-e2e_metric "caught" "${_caught_count}"
-e2e_metric "missed" "${_missed_count}"
-e2e_metric "never_run" "${_never_run_count}"
-e2e_metric "pending" "${_pending_count}"
-e2e_artifact "n22_cx_summary" "${_summary_json}"
-e2e_finish
+e2e_metric "entries" "21" "count"
+e2e_metric "plants" "21" "count"
+e2e_metric "caught" "${_caught_count}" "count"
+e2e_metric "missed" "${_missed_count}" "count"
+e2e_metric "never_run" "${_never_run_count}" "count"
+e2e_metric "pending" "${_pending_count}" "count"
+e2e_assert_file "n22_cx_summary" "${_summary_json}" --gate "GATE-GAUNT-01"

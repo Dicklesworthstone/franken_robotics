@@ -368,7 +368,6 @@ fn thermal_and_motor_envelope_fail_closed_on_nan_instead_of_bypassing_current_li
 
     // Non-finite phase resistance must propagate NaN in copper_loss, and gearbox power overflow
     // must fail closed to NaN rather than masking Inf - Inf = NaN friction loss to 0.0.
-    use frob_actuate::convention::PowerInvariantDqCurrent;
     let dq = PowerInvariantDqCurrent {
         i_d: Current::new(0.0),
         i_q: Current::new(5.0),

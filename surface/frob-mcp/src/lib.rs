@@ -16,7 +16,7 @@ pub mod clusters;
 pub mod safe02;
 
 use std::collections::BTreeMap;
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
 
 use frob_core::auth::NoAuthorization;
 use frob_core::canon::{CanonError, Canonical, Value, to_canonical};
@@ -95,9 +95,25 @@ impl HttpBindError {
     }
 }
 
-/// Attempt to bind a loopback HTTP MCP listener; on port collision return structured `bind_failed`.
+/// Attempt to bind a loopback HTTP MCP listener; refuses non-loopback addresses and on port
+/// collision returns structured `bind_failed`.
 pub fn try_bind_http_loopback(addr: &str) -> Result<TcpListener, HttpBindError> {
-    TcpListener::bind(addr).map_err(|err| HttpBindError {
+    let resolved: Vec<SocketAddr> = addr
+        .to_socket_addrs()
+        .map_err(|err| HttpBindError {
+            code: "bind_failed",
+            address: addr.to_owned(),
+            detail: err.to_string(),
+        })?
+        .collect();
+    if resolved.is_empty() || resolved.iter().any(|sa| !sa.ip().is_loopback()) {
+        return Err(HttpBindError {
+            code: "bind_failed",
+            address: addr.to_owned(),
+            detail: format!("refusing non-loopback HTTP bind address `{addr}`"),
+        });
+    }
+    TcpListener::bind(resolved.as_slice()).map_err(|err| HttpBindError {
         code: "bind_failed",
         address: addr.to_owned(),
         detail: err.to_string(),
@@ -161,8 +177,58 @@ impl Canonical for McpCallResponse {
 /// Stateful pure-Rust MCP router with `--key` idempotency cache and Convention 14 enforcement.
 #[derive(Debug, Default)]
 pub struct McpRouter {
-    idempotency_cache: BTreeMap<String, McpCallResponse>,
+    /// Maps `(verb, key)` to `(canonical_request_content_digest, cached_response)` so reusing an
+    /// idempotency key with different semantic request content refuses with `FROB-REF-803`.
+    idempotency_cache: BTreeMap<String, (Blake3, McpCallResponse)>,
     next_job_token: u64,
+}
+
+fn canonical_request_content_digest(verb: &str, req: &McpCallRequest) -> Blake3 {
+    struct RequestContent<'a> {
+        verb: &'a str,
+        envelope_scope: Option<&'a str>,
+        exceeds_e0: bool,
+        exceeds_budget_cap: bool,
+        untrusted_text: Option<&'a str>,
+    }
+
+    impl Canonical for RequestContent<'_> {
+        fn write(&self, value: Value<'_>) -> Result<(), CanonError> {
+            value.object(|o| {
+                o.str("verb", self.verb)?;
+                if let Some(scope) = self.envelope_scope {
+                    o.str("envelope_scope", scope)?;
+                } else {
+                    o.null("envelope_scope")?;
+                }
+                o.bool("exceeds_e0", self.exceeds_e0)?;
+                o.bool("exceeds_budget_cap", self.exceeds_budget_cap)?;
+                if let Some(text) = self.untrusted_text {
+                    o.str("untrusted_text", text)
+                } else {
+                    o.null("untrusted_text")
+                }
+            })
+        }
+    }
+
+    let content = RequestContent {
+        verb,
+        envelope_scope: req.envelope_scope.as_deref(),
+        exceeds_e0: req.exceeds_e0,
+        exceeds_budget_cap: req.exceeds_budget_cap,
+        untrusted_text: req.untrusted_text.as_deref(),
+    };
+    let bytes = to_canonical(&content)
+        .map(|c| c.as_str().as_bytes().to_vec())
+        .unwrap_or_else(|_| {
+            format!(
+                "{verb}:{:?}:{}:{}:{:?}",
+                req.envelope_scope, req.exceeds_e0, req.exceeds_budget_cap, req.untrusted_text
+            )
+            .into_bytes()
+        });
+    hash_blob(&bytes)
 }
 
 impl McpRouter {
@@ -276,15 +342,35 @@ impl McpRouter {
         // 3. Enforce Convention 14 refusal precedence (704 -> 761 -> 701)
         Self::check_envelope_c14(req)?;
 
-        // 4. Convention 5 `--key` idempotency lookup (ignore empty/whitespace keys)
+        // 4. Convention 5 `--key` idempotency lookup (ignore empty/whitespace keys).
+        //    Same (verb, key) + identical canonical request content -> idempotent hit.
+        //    Same (verb, key) + different canonical request content -> FROB-REF-803 conflict.
         let effective_key = req
             .idempotency_key
             .as_deref()
             .map(str::trim)
             .filter(|k| !k.is_empty());
-        if let Some(key) = effective_key {
+        let content_digest =
+            effective_key.map(|_| canonical_request_content_digest(entry.name, req));
+        if let (Some(key), Some(req_digest)) = (effective_key, content_digest) {
             let cache_k = format!("{}::{key}", entry.name);
-            if let Some(mut cached) = self.idempotency_cache.get(&cache_k).cloned() {
+            if let Some((stored_digest, cached_resp)) = self.idempotency_cache.get(&cache_k) {
+                if *stored_digest != req_digest {
+                    return Err(Refusal::new(
+                        RefusalCode::FrobRef803,
+                        "idempotency key reused with different canonical request content",
+                        "/idempotency_key",
+                        req_digest.to_hex(),
+                        stored_digest.to_hex(),
+                        "",
+                        RetryPolicy::AfterChange,
+                        vec![
+                            Repair::new("Use a new idempotency key for the new request"),
+                            Repair::new("Resend the original content returned by job.find"),
+                        ],
+                    ));
+                }
+                let mut cached = cached_resp.clone();
                 cached.idempotent_hit = true;
                 cached.request_id = req.request_id.clone();
                 return Ok(cached);
@@ -333,9 +419,10 @@ impl McpRouter {
             authorization: NoAuthorization::VALUE,
         };
 
-        if let Some(key) = effective_key {
+        if let (Some(key), Some(req_digest)) = (effective_key, content_digest) {
             let cache_k = format!("{}::{key}", entry.name);
-            self.idempotency_cache.insert(cache_k, response.clone());
+            self.idempotency_cache
+                .insert(cache_k, (req_digest, response.clone()));
         }
         Ok(response)
     }

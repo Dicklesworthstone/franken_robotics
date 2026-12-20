@@ -41,9 +41,13 @@ for rel in [
     "crates/frob-conformance/registry/seed_map.toml",
     "crates/frob-conformance/registry/seed_findings.toml",
     "crates/frob-conformance/registry/relations.toml",
+    "crates/frob-conformance/registry/certifiers.toml",
+    "crates/frob-conformance/registry/safety.toml",
     "crates/frob-conformance/registry/pilots.toml",
     "crates/frob-conformance/registry/coverage_plan_time.toml",
     "registries/gates.toml",
+    "registries/risks.toml",
+    "registries/refusals.toml",
     "registries/decisions.toml",
     "registries/invariants.toml",
 ]:

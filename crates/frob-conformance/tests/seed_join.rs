@@ -161,6 +161,8 @@ fn join_no_unmatched_row() {
             KNOWN_ANSWERS_PATH,
             CONTROLS_PATH,
             RELATIONS_PATH,
+            CERTIFIERS_PATH,
+            SAFETY_CATALOGUE_PATH,
             SEED_MAP_PATH,
             "crates/frob-conformance/registry/seed_findings.toml",
             "crates/frob-conformance/registry/pilots.toml",

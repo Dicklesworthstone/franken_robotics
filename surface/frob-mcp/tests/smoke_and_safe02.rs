@@ -158,3 +158,64 @@ fn http_bind_error_to_json_escapes_hostile_address_strings() {
     assert!(!rendered.contains("\"stdio_unaffected\":false"));
     assert!(rendered.contains("\\\"stdio_unaffected\\\":false"));
 }
+
+#[test]
+fn try_bind_http_loopback_rejects_non_loopback_addresses() {
+    for addr in ["0.0.0.0:0", "[::]:0"] {
+        let err =
+            try_bind_http_loopback(addr).expect_err("non-loopback bind address must fail closed");
+        assert_eq!(err.code, "bind_failed");
+        assert!(
+            err.detail.contains("non-loopback"),
+            "unexpected detail for `{addr}`: {}",
+            err.detail
+        );
+    }
+}
+
+#[test]
+fn idempotency_key_conflict_with_different_request_content_refuses_with_frob_ref_803() {
+    let mut router = McpRouter::new();
+    let original = McpCallRequest {
+        request_id: "req-idem-1".to_owned(),
+        transport: McpTransport::Stdio,
+        tool_or_verb: "sim.run".to_owned(),
+        idempotency_key: Some("k-conflict-001".to_owned()),
+        envelope_scope: None,
+        exceeds_e0: false,
+        scope_signature_valid: true,
+        exceeds_budget_cap: false,
+        sync_wait_ms: 500,
+        simulated_exec_ms: 20,
+        untrusted_text: Some("scene-alpha".to_owned()),
+    };
+    let first = router.dispatch(&original).expect("initial request");
+    assert!(!first.idempotent_hit);
+
+    // Retry with identical canonical content (different request_id/transport) -> idempotent hit.
+    let mut same_retry = original.clone();
+    same_retry.request_id = "req-idem-2".to_owned();
+    same_retry.transport = McpTransport::Http;
+    let replayed = router.dispatch(&same_retry).expect("identical retry");
+    assert!(replayed.idempotent_hit);
+    assert_eq!(replayed.request_id, "req-idem-2");
+    assert_eq!(replayed.response_digest, first.response_digest);
+
+    // Reusing the same key with different untrusted_text -> FROB-REF-803 conflict.
+    let mut changed_payload = original.clone();
+    changed_payload.request_id = "req-idem-3".to_owned();
+    changed_payload.untrusted_text = Some("scene-beta".to_owned());
+    let conflict = router
+        .dispatch(&changed_payload)
+        .expect_err("reused key with different payload must refuse");
+    assert_eq!(conflict.code, RefusalCode::FrobRef803);
+    assert_eq!(conflict.pointer, "/idempotency_key");
+    assert_ne!(conflict.observed, conflict.expected);
+
+    // Original cached entry remains intact for an authentic retry after the conflict.
+    let still_intact = router
+        .dispatch(&same_retry)
+        .expect("cached entry preserved after conflict");
+    assert!(still_intact.idempotent_hit);
+    assert_eq!(still_intact.response_digest, first.response_digest);
+}

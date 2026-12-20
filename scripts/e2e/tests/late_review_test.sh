@@ -76,7 +76,7 @@ assert_contains "plain_table_total_66" "${PLAIN_OUT}" "TOTAL"
 assert_contains "plain_ok_line" "${PLAIN_OUT}" "OK: 66/66 mechanisms reviewed (Rounds 19 & 20)"
 assert_contains "plain_zero_ready_crit" "${PLAIN_OUT}" "(0 on ready beads)"
 
-PLAIN_NDJSON="$(find "${SCRATCH}/plain-logs" -maxdepth 3 -name '*.ndjson' | head -n 1)"
+PLAIN_NDJSON="$(find "${SCRATCH}/plain-logs" -maxdepth 2 -name '*.ndjson' | head -n 1)"
 assert_eq "plain_ndjson_exists" "$([ -n "${PLAIN_NDJSON}" ] && [ -f "${PLAIN_NDJSON}" ] && echo 1 || echo 0)" "1"
 assert_contains "plain_ndjson_mechanisms_reviewed" "${PLAIN_NDJSON}" '"mechanisms_reviewed"'
 assert_contains "plain_ndjson_critical_open" "${PLAIN_NDJSON}" '"critical_findings_open"'

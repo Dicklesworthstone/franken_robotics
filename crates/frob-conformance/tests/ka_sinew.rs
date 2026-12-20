@@ -30,8 +30,9 @@ use frob_conformance::alloc::{
 use frob_conformance::compendium::rat::{r, ri};
 use frob_conformance::controls::CONTROLS_PATH;
 use frob_conformance::counterexamples::{
-    JoinOptions, RISKS_PATH, RULE_GATES_PATH, RuleGates, SEED_MAP_PATH, SeedFindings, SeedInput,
-    SeedMap, extract_plant_ids, join_tree, seed_in_memory, seed_tree,
+    CERTIFIERS_PATH, JoinOptions, RISKS_PATH, RULE_GATES_PATH, RuleGates, SAFETY_CATALOGUE_PATH,
+    SEED_MAP_PATH, SeedFindings, SeedInput, SeedMap, extract_plant_ids, join_tree, seed_in_memory,
+    seed_tree,
 };
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::known_answers::{
@@ -1167,6 +1168,8 @@ fn every_gate_has_control() {
         KNOWN_ANSWERS_PATH,
         CONTROLS_PATH,
         RELATIONS_PATH,
+        CERTIFIERS_PATH,
+        SAFETY_CATALOGUE_PATH,
         SEED_MAP_PATH,
         "crates/frob-conformance/registry/seed_findings.toml",
         PILOTS_PATH,

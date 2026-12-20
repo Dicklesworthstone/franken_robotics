@@ -75,6 +75,8 @@ _make_scratch_tree() {
     crates/frob-conformance/registry/known_answers.toml \
     crates/frob-conformance/registry/controls.toml \
     crates/frob-conformance/registry/relations.toml \
+    crates/frob-conformance/registry/certifiers.toml \
+    crates/frob-conformance/registry/safety.toml \
     crates/frob-conformance/registry/pilots.toml \
     crates/frob-conformance/registry/constructions.toml \
     crates/frob-conformance/registry/bets.toml \

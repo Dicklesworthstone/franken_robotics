@@ -432,6 +432,8 @@ fn copy_registry_tree(src: &Path, dst: &Path) {
         SEED_MAP_PATH,
         SEED_FINDINGS_PATH,
         "crates/frob-conformance/registry/relations.toml",
+        "crates/frob-conformance/registry/certifiers.toml",
+        "crates/frob-conformance/registry/safety.toml",
         "crates/frob-conformance/registry/pilots.toml",
         "crates/frob-conformance/registry/constructions.toml",
         "crates/frob-conformance/registry/bets.toml",

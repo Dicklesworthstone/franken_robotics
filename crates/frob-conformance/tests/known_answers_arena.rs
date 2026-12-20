@@ -25,8 +25,8 @@ use frob_conformance::alloc::{
 use frob_conformance::compendium::rat::Rat;
 use frob_conformance::controls::{self, CONTROLS_PATH};
 use frob_conformance::counterexamples::{
-    JoinOptions, RISKS_PATH, RULE_GATES_PATH, SEED_FINDINGS_PATH, SEED_MAP_PATH, SeedFindings,
-    join_tree, seed_tree,
+    CERTIFIERS_PATH, JoinOptions, RISKS_PATH, RULE_GATES_PATH, SAFETY_CATALOGUE_PATH,
+    SEED_FINDINGS_PATH, SEED_MAP_PATH, SeedFindings, join_tree, seed_tree,
 };
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::known_answers::{
@@ -121,6 +121,8 @@ fn copy_support_tree(src: &Path, dst: &Path) -> Result<(), String> {
         KNOWN_ANSWERS_PATH,
         CONTROLS_PATH,
         RELATIONS_PATH,
+        CERTIFIERS_PATH,
+        SAFETY_CATALOGUE_PATH,
         ALLOCATIONS_PATH,
         COVERAGE_PLAN_TIME_PATH,
         SEED_MAP_PATH,

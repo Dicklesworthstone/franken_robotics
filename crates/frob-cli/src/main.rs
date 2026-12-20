@@ -422,12 +422,32 @@ fn run(
     Err("dispatch omitted its terminal envelope".into())
 }
 
+const MAX_SESSION_TOKEN_BYTES: usize = 4096;
+
 fn read_session_token_file(path: &str) -> Result<String, String> {
     if path.is_empty() {
         return Err("--session-token-file path cannot be empty".to_owned());
     }
-    let raw = fs::read_to_string(path)
+    let meta = fs::metadata(path)
         .map_err(|err| format!("failed to read --session-token-file `{path}`: {err}"))?;
+    if !meta.is_file() {
+        return Err(format!(
+            "--session-token-file `{path}` must be a regular file"
+        ));
+    }
+    let file = fs::File::open(path)
+        .map_err(|err| format!("failed to read --session-token-file `{path}`: {err}"))?;
+    let mut buf = Vec::new();
+    file.take(MAX_SESSION_TOKEN_BYTES as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|err| format!("failed to read --session-token-file `{path}`: {err}"))?;
+    if buf.len() > MAX_SESSION_TOKEN_BYTES {
+        return Err(format!(
+            "--session-token-file `{path}` exceeds {MAX_SESSION_TOKEN_BYTES} bytes"
+        ));
+    }
+    let raw = String::from_utf8(buf)
+        .map_err(|err| format!("--session-token-file `{path}` is not valid UTF-8: {err}"))?;
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(format!("--session-token-file `{path}` is empty"));
@@ -535,4 +555,44 @@ fn render_help(
         writeln!(out, "  {example}")?;
     }
     Ok(answer.exit().code())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_SESSION_TOKEN_BYTES, read_session_token_file};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn session_token_file_bounds_size_and_rejects_directories() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir =
+            std::env::temp_dir().join(format!("frob_cli_tok_test_{}_{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).expect("create temp dir");
+
+        let dir_err = read_session_token_file(dir.to_str().expect("utf8 path"))
+            .expect_err("directory must be rejected");
+        assert!(
+            dir_err.contains("regular file"),
+            "unexpected err: {dir_err}"
+        );
+
+        let ok_path = dir.join("ok.tok");
+        fs::write(&ok_path, "  tok-123  \n").expect("write ok token");
+        assert_eq!(
+            read_session_token_file(ok_path.to_str().expect("utf8 path")).expect("valid token"),
+            "tok-123"
+        );
+
+        let big_path = dir.join("big.tok");
+        fs::write(&big_path, vec![b'a'; MAX_SESSION_TOKEN_BYTES + 1]).expect("write big token");
+        let big_err = read_session_token_file(big_path.to_str().expect("utf8 path"))
+            .expect_err("oversized token file must be rejected");
+        assert!(
+            big_err.contains(&MAX_SESSION_TOKEN_BYTES.to_string()),
+            "unexpected err: {big_err}"
+        );
+    }
 }

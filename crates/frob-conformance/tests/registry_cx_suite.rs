@@ -30,8 +30,9 @@ use frob_conformance::alloc::{
 use frob_conformance::catalogue;
 use frob_conformance::controls::{CONTROLS_PATH, validate as validate_controls};
 use frob_conformance::counterexamples::{
-    CxValidationOptions, JoinOptions, RULE_GATES_PATH, SEED_FINDINGS_PATH, SEED_MAP_PATH,
-    SeedFindings, join_tree, seed_tree, validate as validate_cx,
+    CERTIFIERS_PATH, CxValidationOptions, JoinOptions, RISKS_PATH, RULE_GATES_PATH,
+    SAFETY_CATALOGUE_PATH, SEED_FINDINGS_PATH, SEED_MAP_PATH, SeedFindings, join_tree, seed_tree,
+    validate as validate_cx,
 };
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::reasons::HarnessReason;
@@ -339,11 +340,14 @@ fn copy_registry_tree(ws: &Path, dst: &Path) {
         ALLOCATIONS_PATH,
         CONTROLS_PATH,
         GATES_PATH,
+        RISKS_PATH,
         KNOWN_ANSWERS_PATH,
         RULE_GATES_PATH,
         SEED_MAP_PATH,
         SEED_FINDINGS_PATH,
         RELATIONS_PATH,
+        CERTIFIERS_PATH,
+        SAFETY_CATALOGUE_PATH,
     ] {
         let src = ws.join(rel);
         if src.is_file() {

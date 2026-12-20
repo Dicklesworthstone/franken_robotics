@@ -832,15 +832,23 @@ fn cx_pending_report() {
     let (ws, out, _) = seed_scratch("pending-report", &root);
 
     // At M1 (the chapter milestone for pending constructions and C-15):
-    // - Open rule-without-gate finding CX-021 (C-03, milestone M1) MUST appear in the exit report.
+    // - CX-021 (C-03) was wired to GATE-MARROW-01 and GATE-SKEL-07 in 4a9a2f1c, so it is no
+    //   longer an open rule-without-gate finding.
+    // - Open rule-without-gate finding CX-023 (C-04, milestone M1) MUST appear in the exit report.
     // - Obligation control CX-040 (C-15, milestone M1) MUST appear in the exit report.
     let at_m1 = pending_past_milestone_report(&ws, Milestone::M1, &out.controls, &out.findings)
         .expect("compute pending report at M1");
     assert!(
-        at_m1
+        !at_m1
             .iter()
             .any(|it| it.cx_id == "CX-021" && it.kind == "finding:rule-without-gate"),
-        "open finding CX-021 (C-03 @ M1) must appear in M1 exit report: {at_m1:?}"
+        "gated CX-021 (C-03) must not appear as rule-without-gate: {at_m1:?}"
+    );
+    assert!(
+        at_m1
+            .iter()
+            .any(|it| it.cx_id == "CX-023" && it.kind == "finding:rule-without-gate"),
+        "open finding CX-023 (C-04 @ M1) must appear in M1 exit report: {at_m1:?}"
     );
     assert!(
         at_m1
@@ -849,13 +857,13 @@ fn cx_pending_report() {
         "obligation CX-040 (C-15 @ M1) must appear in M1 exit report: {at_m1:?}"
     );
 
-    // At M0, an M1 construction entry (CX-021 on C-03, CX-040 on C-15) has NOT passed its
+    // At M0, an M1 construction entry (CX-023 on C-04, CX-040 on C-15) has NOT passed its
     // milestone and must NOT be reported overdue yet.
     let at_m0 = pending_past_milestone_report(&ws, Milestone::M0, &out.controls, &out.findings)
         .expect("compute pending report at M0");
     assert!(
-        !at_m0.iter().any(|it| it.cx_id == "CX-021"),
-        "M1 entry CX-021 must not appear overdue at M0: {at_m0:?}"
+        !at_m0.iter().any(|it| it.cx_id == "CX-023"),
+        "M1 entry CX-023 must not appear overdue at M0: {at_m0:?}"
     );
     assert!(
         !at_m0.iter().any(|it| it.cx_id == "CX-040"),

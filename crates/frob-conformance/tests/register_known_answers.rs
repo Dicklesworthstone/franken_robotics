@@ -315,6 +315,11 @@ fn all_controls_bite() {
             row.id, row.id
         );
     }
+    n40_control_subset.sort_by_key(|c| {
+        c.id.strip_prefix("NC-")
+            .and_then(|n| n.parse::<u64>().ok())
+            .unwrap_or(u64::MAX)
+    });
     let subset_all =
         Controls::parse_str(&serialize_controls_file(&n40_control_subset), CONTROLS_PATH)
             .expect("serialize all N40-KA controls");

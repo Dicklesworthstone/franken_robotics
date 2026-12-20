@@ -100,21 +100,30 @@ fn stage_registry_tree(src: &Path, dst: &Path) {
             fs::copy(&sp, &dp).expect("copy registry file");
         }
     }
-    // The pilot register refuses a result whose committed receipt or protocol is absent
-    // (`pilot-receipt-uncommitted`), so the scratch tree carries both flat directories.
-    for dir_rel in ["docs/pilots", "receipts/pilots"] {
+    // The loader and pilot register need derivations, pilot protocols, and committed receipts,
+    // so link `docs` and `receipts` read-only into the scratch tree.
+    #[cfg(unix)]
+    for dir_rel in ["docs", "receipts"] {
+        let from = src.join(dir_rel);
+        let to = dst.join(dir_rel);
+        if from.is_dir() && !to.exists() {
+            std::os::unix::fs::symlink(&from, &to).expect("symlink support dir");
+        }
+    }
+    #[cfg(not(unix))]
+    for dir_rel in ["docs/pilots", "docs/derivations", "receipts/pilots"] {
         let from = src.join(dir_rel);
         if !from.is_dir() {
             continue;
         }
         let to = dst.join(dir_rel);
-        fs::create_dir_all(&to).expect("mkdir pilot dir");
-        for entry in fs::read_dir(&from).expect("read pilot dir") {
-            let path = entry.expect("pilot dir entry").path();
+        fs::create_dir_all(&to).expect("mkdir support dir");
+        for entry in fs::read_dir(&from).expect("read support dir") {
+            let path = entry.expect("support dir entry").path();
             if let Some(name) = path.file_name()
                 && path.is_file()
             {
-                fs::copy(&path, to.join(name)).expect("copy pilot file");
+                fs::copy(&path, to.join(name)).expect("copy support file");
             }
         }
     }
@@ -208,12 +217,37 @@ fn ka_cortex_rows_load_under_suite_loader() {
             row.derivation
         );
         let rr = rep.rows.iter().find(|r| r.id == id).expect("row report");
+        assert!(
+            rr.flags.is_empty(),
+            "{id}: unexpected harness flags {:?}",
+            rr.flags
+        );
+        assert!(
+            !rr.states.contains(&Eligibility::ObligationDerivation)
+                && !rr.states.contains(&Eligibility::ObligationRerun),
+            "{id}: unexpected derivation/rerun obligation (states={:?})",
+            rr.states
+        );
         if id == "KA-589" {
             assert!(is_no_stated_control(&row.control));
             assert!(rr.states.contains(&Eligibility::ObligationControl));
         } else if to_set_ids.contains(id.as_str()) {
             assert_eq!(row.tolerance, Tolerance::ToSet);
             assert!(rr.states.contains(&Eligibility::ObligationTolerance));
+        } else if row.control.nc.is_empty() {
+            // Under N38b-28, live known_answers.toml leaves control.nc empty until seeded.
+            assert!(!rr.unreconciled, "{id}: unexpected unreconciled flag");
+            assert_eq!(
+                rr.eligibility,
+                Eligibility::ObligationControl,
+                "{id}: unseeded live row must carry only ObligationControl (states={:?})",
+                rr.states
+            );
+            assert_eq!(
+                rr.states,
+                vec![Eligibility::ObligationControl],
+                "{id}: unexpected extra states on live row"
+            );
         } else {
             assert_eq!(
                 rr.eligibility,
@@ -293,12 +327,28 @@ fn ka_cortex_negative_controls_registered() {
     assert!(second.is_noop(), "second seeding must be a no-op");
 
     let (seeded_kas, _) = KnownAnswers::load(&scratch).expect("load seeded known_answers");
+    let (_, seeded_rep) = load_and_validate(&scratch, &ValidationOptions::for_root(&scratch))
+        .expect("seeded known_answers validate");
     let gates = GateRegistry::load(&scratch).expect("load gates");
+    let to_set_ids: BTreeSet<&str> = ["KA-578", "KA-583", "KA-585", "KA-586"]
+        .into_iter()
+        .collect();
     for id in all_cortex_ids(&root) {
         let row = seeded_kas.get(&id).expect("row");
+        let srr = seeded_rep
+            .rows
+            .iter()
+            .find(|r| r.id == id)
+            .expect("seeded row report");
+        assert!(
+            srr.flags.is_empty(),
+            "{id}: unexpected flags after seeding: {:?}",
+            srr.flags
+        );
         if id == "KA-589" {
             assert!(is_no_stated_control(&row.control));
             assert!(row.owner.is_empty());
+            assert_eq!(srr.eligibility, Eligibility::ObligationControl);
         } else {
             assert!(
                 gates.is_control_target(&row.owner),
@@ -310,6 +360,21 @@ fn ka_cortex_negative_controls_registered() {
                 !row.control.nc.is_empty(),
                 "{id}: stated control must register into control.nc"
             );
+            assert!(
+                !srr.states.contains(&Eligibility::ObligationControl),
+                "{id}: must clear ObligationControl after seeding (states={:?})",
+                srr.states
+            );
+            if to_set_ids.contains(id.as_str()) {
+                assert_eq!(srr.eligibility, Eligibility::ObligationTolerance);
+            } else {
+                assert_eq!(
+                    srr.eligibility,
+                    Eligibility::Eligible,
+                    "{id}: must be Eligible after seeding (states={:?})",
+                    srr.states
+                );
+            }
         }
     }
 }

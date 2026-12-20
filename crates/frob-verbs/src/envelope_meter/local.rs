@@ -20,6 +20,36 @@ struct ProcessUsage {
     rss: u64,
 }
 
+fn parse_ps_time_seconds(raw: &str) -> Option<f64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (days, hms) = match trimmed.split_once('-') {
+        Some((d, rest)) => {
+            if d.is_empty() || !d.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            (d.parse::<u64>().ok()? as f64, rest)
+        }
+        None => (0.0, trimmed),
+    };
+    let mut count = 0usize;
+    let hms_secs = hms.split(':').try_fold(0.0_f64, |sum, part| {
+        count += 1;
+        let v = part.parse::<f64>().ok()?;
+        if !v.is_finite() || v < 0.0 {
+            return None;
+        }
+        Some(sum * 60.0 + v)
+    })?;
+    if !(2..=3).contains(&count) {
+        return None;
+    }
+    let total = days * 86_400.0 + hms_secs;
+    (total.is_finite() && total >= 0.0).then_some(total)
+}
+
 fn process_usage() -> ProcessUsage {
     // The process is long lived on MCP. Charge the CPU delta, not all of
     // its previous work. ps reports cumulative CPU time and KiB on both hosts.
@@ -34,15 +64,13 @@ fn process_usage() -> ProcessUsage {
     let mut parts = line.split_whitespace();
     let seconds = parts
         .next()
-        .unwrap_or_default()
-        .split(':')
-        .try_fold(0.0, |sum, v| Some(sum * 60.0 + v.parse::<f64>().ok()?))
+        .and_then(parse_ps_time_seconds)
         .unwrap_or_default();
     let mut rss = parts
         .next()
         .and_then(|r| r.parse::<u64>().ok())
         .unwrap_or(0)
-        * 1024;
+        .saturating_mul(1024);
     #[cfg(target_os = "linux")]
     if let Ok(info) = std::fs::read_to_string("/proc/self/status")
         && let Some(kib) = info.lines().find_map(|line| {
@@ -55,9 +83,45 @@ fn process_usage() -> ProcessUsage {
     {
         rss = rss.max(kib.saturating_mul(1024));
     }
-    ProcessUsage {
-        cpu_us: (seconds * 1_000_000.0) as u64,
-        rss,
+    let cpu_us_f = seconds * 1_000_000.0;
+    let cpu_us = if !cpu_us_f.is_finite() || cpu_us_f < 0.0 {
+        0
+    } else if cpu_us_f >= u64::MAX as f64 {
+        u64::MAX
+    } else {
+        cpu_us_f as u64
+    };
+    ProcessUsage { cpu_us, rss }
+}
+
+fn duration_wall_s_upper(duration: &str) -> u64 {
+    let parsed = duration
+        .split_once('/')
+        .and_then(|(n, d)| {
+            let num = n.trim().parse::<f64>().ok()?;
+            let den = d.trim().parse::<f64>().ok()?;
+            if !num.is_finite() || !den.is_finite() || den <= 0.0 || num < 0.0 {
+                return None;
+            }
+            Some(num / den)
+        })
+        .or_else(|| {
+            let v = duration.trim().parse::<f64>().ok()?;
+            (v.is_finite() && v >= 0.0).then_some(v)
+        });
+    match parsed {
+        Some(s) if s.is_infinite() && s.is_sign_positive() => u64::MAX,
+        Some(s) if s.is_finite() && s >= 0.0 => {
+            let scaled = (s * 60.0).ceil();
+            if !scaled.is_finite() || scaled >= u64::MAX as f64 {
+                u64::MAX
+            } else {
+                60_u64.saturating_add(scaled as u64)
+            }
+        }
+        // Malformed, negative, or zero-denominator durations are rejected by the handler;
+        // fall back to the 2s default upper bound rather than masking NaN to 0s.
+        _ => 60_u64.saturating_add(120),
     }
 }
 
@@ -66,11 +130,6 @@ fn process_usage() -> ProcessUsage {
 // per simulated second. Never round the upper end down to a point estimate.
 fn referee_demand(r: &ResolvedRequest) -> Demand {
     let duration = r.args.get("seconds").and_then(Tree::as_str).unwrap_or("2");
-    let seconds = duration
-        .split_once('/')
-        .and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?))
-        .or_else(|| duration.parse::<f64>().ok())
-        .unwrap_or(2.0);
     let wall_s_upper = if r.verb == "control.symmetry" {
         // The four-contact Jacobian checks use at most 256 implicit
         // steps. Allow a full second per step after ledger setup.
@@ -93,7 +152,7 @@ fn referee_demand(r: &ResolvedRequest) -> Demand {
         };
         60_u64.saturating_add(allowance)
     } else {
-        60_u64.saturating_add((seconds * 60.0).ceil() as u64)
+        duration_wall_s_upper(duration)
     };
     Demand {
         scope: "adhoc".into(),
@@ -204,5 +263,33 @@ impl LocalRun {
         ]);
         env.with_delta(JsonBody::from_term(&fields).map_err(DispatchError::Envelope)?)
             .map_err(DispatchError::Envelope)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{duration_wall_s_upper, parse_ps_time_seconds};
+
+    #[test]
+    fn ps_time_parses_days_hours_minutes_seconds() {
+        assert_eq!(parse_ps_time_seconds("00:12.50"), Some(12.5));
+        assert_eq!(parse_ps_time_seconds("01:02:03"), Some(3723.0));
+        assert_eq!(parse_ps_time_seconds("1-02:03:04"), Some(93_784.0));
+        assert_eq!(parse_ps_time_seconds("2-00:00:00.25"), Some(172_800.25));
+        assert_eq!(parse_ps_time_seconds("-1-00:00:01"), None);
+        assert_eq!(parse_ps_time_seconds("NaN:01"), None);
+        assert_eq!(parse_ps_time_seconds("42"), None);
+    }
+
+    #[test]
+    fn duration_wall_s_upper_handles_fractions_overflow_and_invalid_inputs() {
+        assert_eq!(duration_wall_s_upper("2"), 180);
+        assert_eq!(duration_wall_s_upper("1/2"), 90);
+        assert_eq!(duration_wall_s_upper("0/0"), 180);
+        assert_eq!(duration_wall_s_upper("1/0"), 180);
+        assert_eq!(duration_wall_s_upper("NaN"), 180);
+        assert_eq!(duration_wall_s_upper("-10"), 180);
+        assert_eq!(duration_wall_s_upper("1e308"), u64::MAX);
+        assert_eq!(duration_wall_s_upper("1e308/1e-10"), u64::MAX);
     }
 }

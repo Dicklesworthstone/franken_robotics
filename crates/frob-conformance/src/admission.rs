@@ -1284,7 +1284,11 @@ pub fn run_cli(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
             "--date" => next_val(&mut i, "--date").map(|v| date_ov = Some(v)),
             "--session" => next_val(&mut i, "--session").map(|v| session_ov = Some(v)),
             "--implemented-by" => next_val(&mut i, "--implemented-by").map(|v| impl_ov = Some(v)),
-            "--host-class" => next_val(&mut i, "--host-class").map(|v| host_ov = Some(v)),
+            "--host-class" => next_val(&mut i, "--host-class").and_then(|v| {
+                check_host(&v, None)?;
+                host_ov = Some(v);
+                Ok(())
+            }),
             "--timeout" => next_val(&mut i, "--timeout").and_then(|raw| {
                 timeout_secs = raw
                     .parse::<u64>()
@@ -2016,7 +2020,28 @@ fn decode_facts_vec(node: &Json<'_>) -> Result<Vec<FactReread>, AdmissionError> 
 fn decode_host(node: &Json<'_>) -> Result<HostInfo, AdmissionError> {
     let class = req_str(node, "class")?;
     let fingerprint = opt_nullable_str(node, "fingerprint")?;
+    check_host(&class, fingerprint.as_deref())
+        .map_err(|m| AdmissionError::new("parse-error", format!("host: {m}")))?;
     Ok(HostInfo { class, fingerprint })
+}
+
+/// The validator's host rules (`xtask` `stack::admission`): the class names a reference host, and a
+/// fingerprint, when present, is 64 lower-case hex digits. The writer applies them to the input and
+/// to `--host-class`, so it never writes a record that the validator refuses to parse.
+fn check_host(class: &str, fingerprint: Option<&str>) -> Result<(), String> {
+    if !matches!(class, "trj" | "m5-ultra") {
+        return Err(format!(
+            "invalid host class `{class}` (expected `trj` or `m5-ultra`)"
+        ));
+    }
+    if let Some(fp) = fingerprint
+        && !is_lower_hex(fp, 64)
+    {
+        return Err(format!(
+            "host.fingerprint `{fp}` must be 64 lower-case hex digits"
+        ));
+    }
+    Ok(())
 }
 
 fn decode_recorded(node: &Json<'_>) -> Result<RecordedBy, AdmissionError> {
@@ -2140,6 +2165,26 @@ mod tests {
         .expect("write stack receipt");
         fs::write(repo.join("receipts/HEAD"), format!("{sr_hash}\n")).expect("write HEAD");
         (repo, sr_hash)
+    }
+
+    #[test]
+    fn host_block_follows_the_validator() {
+        let host = |raw: &str| {
+            let admitted = json::admit(raw.as_bytes(), &Limits::default()).expect("host JSON");
+            decode_host(admitted.value())
+        };
+        let mac = host(r#"{"class":"m5-ultra","fingerprint":null}"#).expect("m5-ultra, no fingerprint");
+        assert_eq!(mac.class, "m5-ultra");
+        let fp = "0123456789abcdef".repeat(4);
+        let trj = host(&format!(r#"{{"class":"trj","fingerprint":"{fp}"}}"#)).expect("trj with a hex fingerprint");
+        assert_eq!(trj.fingerprint.as_deref(), Some(fp.as_str()));
+        // The host block of the first INT-FSIM-01 record: an rch worker's name and a free-text fingerprint.
+        let worker = host(r#"{"class":"vmi1153651","fingerprint":null}"#).expect_err("a worker name is not a host class");
+        assert!(worker.to_string().contains("vmi1153651"), "{worker}");
+        let text = host(r#"{"class":"trj","fingerprint":"rch worker, x86_64 Linux, 10 CPUs"}"#)
+            .expect_err("free text is not a fingerprint");
+        assert!(text.to_string().contains("64 lower-case hex"), "{text}");
+        assert!(check_host("vmi1153651", None).is_err(), "`--host-class` takes the same rule");
     }
 
     fn sample_input() -> RecordInput {

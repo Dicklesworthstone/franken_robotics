@@ -728,6 +728,58 @@ plant = [{ target = "frob-core::x" }]
 }
 
 #[test]
+fn ka_and_cx_rows_accept_an_amendment_note() {
+    // The identifier check (frob-conformance `identifiers`) asks for an `amendment` note when a
+    // row's defining fields change, so both loaders accept one as a string and refuse any other type.
+    let note = "amendment = \"2026-12-20: control text corrected\"";
+    let ka = format!(
+        r#"
+[[ka]]
+id = "KA-011"
+section = "§10"
+fixture = "amended"
+case = "amended row"
+truth = {{ kind = "int", value = 1 }}
+tolerance = {{ kind = "exact" }}
+tier = "G1"
+sites = ["host"]
+control = {{ text = "none stated", nc = [] }}
+derivation = "docs/derivations/x.md"
+label = "DESIGN"
+{note}
+"#
+    );
+    let kas = KnownAnswers::parse_str(&ka, "amended-ka.toml").expect("KA row with an amendment note");
+    assert!(kas.get("KA-011").is_some(), "amended KA row must load");
+    let bad_ka = ka.replace(note, "amendment = 1");
+    let err = KnownAnswers::parse_str(&bad_ka, "bad-ka.toml").expect_err("non-string KA amendment must fail");
+    assert!(err.to_string().contains("amendment"), "error must name the key: {err}");
+
+    let cx = format!(
+        r#"
+[[cx]]
+id = "CX-099"
+shortcut = "amended row"
+case = "case"
+numeric = true
+plan_case = "numbers"
+rule = "rule"
+rule_ids = ["GATE-X-01"]
+defined_in = "§10"
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N10-CX:cx-099"
+{note}
+"#
+    );
+    let cxs = Counterexamples::parse_str(&cx, "amended-cx.toml").expect("CX row with an amendment note");
+    assert!(cxs.get("CX-099").is_some(), "amended CX row must load");
+    let bad_cx = cx.replace(note, "amendment = [\"a\"]");
+    let err = Counterexamples::parse_str(&bad_cx, "bad-cx.toml").expect_err("non-string CX amendment must fail");
+    assert!(err.to_string().contains("amendment"), "error must name the key: {err}");
+}
+
+#[test]
 #[allow(clippy::print_stdout)] // reports registry inventory counts under --nocapture
 fn registry_of_record_loads() {
     let ws = registry::root().expect("workspace root with franken-stack.lock");

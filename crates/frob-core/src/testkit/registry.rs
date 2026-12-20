@@ -850,6 +850,10 @@ impl KnownAnswers {
                 Some("lower") => Some(Safe::Lower),
                 Some(b) => return Err(rf.err(format!("invalid `safe` `{b}`"))),
             };
+            // The amendment note that the identifier check (frob-conformance `identifiers`)
+            // requires when a row's defining fields change. That check reads the note from the
+            // TOML itself, so the loader only checks that it is a string.
+            let _amendment = rf.opt_str("amendment")?;
             rf.finish()?;
             rows.push(Row {
                 id,
@@ -1664,6 +1668,8 @@ impl Counterexamples {
                 }
             };
             let (due, slug) = (rf.opt_str("due")?, rf.opt_str("slug")?);
+            // Amendment note for the identifier check, as on known-answer rows.
+            let _amendment = rf.opt_str("amendment")?;
             rf.finish()?;
             rows.push(Counterexample {
                 id,

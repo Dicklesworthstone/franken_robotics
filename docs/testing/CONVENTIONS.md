@@ -96,6 +96,7 @@ A second physical copy of any registry, or a chapter-private registry file or ro
 
 - **`KnownAnswers::get(id_or_slug) -> Row` (`N38a-12`):**
   - Fields: `id`, `section`, `owner`, `fixture`, `same_as`, `case`, `truth { kind, value }`, `tolerance`, `tier`, `sites`, `control { text, nc, removed_check }`, `derivation`, `label`, `due`, `printed`, `slug`, `safe` (`Option<Safe>`: `"higher"` | `"lower"`).
+  - A row may also carry `amendment`, a string: the dated note that the identifier check requires when a row's defining fields change. The loader checks only that it is a string; the identifier check reads it from the TOML.
   - Late rows before number allocation may carry `id = ""` when `slug` is non-empty; `KnownAnswers::get` resolves such rows by `slug`, and a row with both `id` and `slug` empty is a load error.
   - `Tolerance` variants: `Exact | Abs(q) | Rel(q) | PrintedDigits(n) | Gate(id) | ToSet`.
   - `testkit::assert_ka(&row, site, observed)` compares using exact rational/decimal arithmetic (never rounded floating-point subtraction) and reports the site. Under `Tolerance::ToSet`, or when `control.text == "none stated"` or `control.nc.is_empty()`, it reports `obligation` with reason `tolerance` or `control`, never `pass`.
@@ -106,6 +107,7 @@ A second physical copy of any registry, or a chapter-private registry file or ro
   - Fields: `id` (`MR-nn` or `MR-Cnn`), `statement`, `source`, `sites`, `compare` (`Bits | Exact | Digest | Bound | Order | LeadingOrder`), `bound`, `mutations` (`Vec<{ name, text, control, feature }>`, parsed from TOML `mutation` as either one table or an array of tables), `entry`, `owner`, `due`, `generated_from` (`Option<String>`).
 - **`Counterexamples::get(id) -> Counterexample` (`N38b-05`):**
   - Fields: `id`, `shortcut`, `case`, `numeric`, `plan_case`, `case_supplied_by`, `rule`, `rule_ids`, `defined_in`, `same_as`, `label`, `rerun` (`Option<bool>`, present on `FACT` entries only), `rerun_receipt`, `control_kind`, `plant`, `due`, `slug`.
+  - A row may also carry `amendment`, a string, as on known-answer rows.
   - `plant` is a `Vec<Plant>` where `Plant { id, kind, target, defect, expect, gates, feature, fixture, removed_check }` (`id` required, rest optional). A plain string `plant = "SPEC-C-01:cx-019"` loads as `[Plant { id: "SPEC-C-01:cx-019", .. }]`; an empty list represents an obligation with no plant yet.
 
 ### Where Numbers Come From

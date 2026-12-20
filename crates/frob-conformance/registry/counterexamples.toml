@@ -10955,6 +10955,7 @@ slug = "X41-15"
 
 [[cx]]
 id = "CX-630"
+amendment = "2026-12-19 (50f50c61, N41-CX): defined_in corrected from §38.11 to §41.4, where the delivery-register counterexamples are defined; §41.4 added to rule_ids"
 shortcut = "It was refused, so it is a control"
 case = "A control record whose defect only restates a limit of the product, with no guard named"
 numeric = true

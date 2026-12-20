@@ -13,10 +13,10 @@ Sorted by family (`1xx`..`9xx`), then numerically; codes are compared as whole t
 | `2xx` | Numerics and integrator admission | 3 | 26 | 10 | 0 | ok (72 free 3-digit) |
 | `3xx` | Scene | 3 | 22 | 0 | 0 | ok (77 free 3-digit) |
 | `4xx` | Control and estimation | 3 | 17 | 3 | 0 | ok (82 free 3-digit) |
-| `5xx` | Learning and evaluation protocol | 3 | 56 | 21 | 0 | ok (2 free 3-digit) |
+| `5xx` | Learning and evaluation protocol | 3 | 56 | 36 | 0 | ok (2 free 3-digit) |
 | `6xx` | Backend and device | 6 | 18 | 18 | 0 | ok (80 free 3-digit) |
 | `7xx` | Budget and capability | 4 | 19 | 14 | 0 | ok (78 free 3-digit) |
-| `8xx` | Evidence and protocol | 3 | 94 | 27 | 8 | over capacity (4 free 3-digit; continues at FROB-REF-8100 per ADR-NUM-refusal-8xx) |
+| `8xx` | Evidence and protocol | 3 | 94 | 33 | 8 | over capacity (4 free 3-digit; continues at FROB-REF-8100 per ADR-NUM-refusal-8xx) |
 | `9xx` | Internal | 9 | 0 | 1 | 0 | ok (97 free 3-digit) |
 
 ## Family `1xx` — Design and model
@@ -56,6 +56,7 @@ _No rows registered yet at current milestone._
 
 | Code | Meaning | Defined in | Exit |
 |---|---|---|---:|
+| `FROB-REF-502` | An evaluation reuses a scene from the policy's training manifest (carried from the scene-split rule) | §24.14 | 3 |
 | `FROB-REF-503` | SafeTensors tensor digest or frob.digests/1 metadata disagrees with declared WeightId, .fwpatch parent_weight_id, or expected patched_weight_id; pointer /weight_id or /patch_path | §48.1 | 3 |
 | `FROB-REF-504` | Surgical weight edit rounds to zero or loses more than 50 percent Frobenius norm after casting to target tensor dtype (bf16, fp16, or f32); pointer /tensors/<name>/dtype | §48.1 | 3 |
 | `FROB-REF-505` | Candidate weight patch exceeds empirical nominal-anchor action deviation tolerance after Tikhonov P_lambda projection; pointer /null_space/max_leakage | §48.1 | 3 |
@@ -73,7 +74,21 @@ _No rows registered yet at current milestone._
 | `FROB-REF-517` | Track-B native FrankenTorch layer or head outputs diverge from the Track-A G2 parity oracle beyond declared cosine-similarity or max-abs tolerance; pointer /parity/layer/<name> | §48.2 | 3 |
 | `FROB-REF-518` | Export bundle, trace, or refusal payload for a private-scoped real dashcam or Arena dataset attempted to embed raw image frames, EXIF/GPS PII, unredacted host paths, or derived tensors (latents, activation caches, anchor covariance, delta-z, probes, or head weights; category private-derived-tensor); pointer /export/redaction | §48.2 | 3 |
 | `FROB-REF-519` | Offline render set (frob.wm.renderset/1) failed wm.render-set import or check; reasons checked in order: frame-count, label-misaligned, missing-identity, asset-licence, digest-mismatch, pair-noise-floor; pointer /renderset/<field> | §48.2 | 3 |
+| `FROB-REF-520` | An atom has no scale and is not declared exact | §24.14 | 3 |
+| `FROB-REF-523` | A future-time operator appears in an online signal | §24.14 | 3 |
+| `FROB-REF-525` | A signal is read across clocks without a declared reduction, or its channel kind does not admit the reduction | §24.14 | 3 |
+| `FROB-REF-526` | The episode horizon is shorter than the reach of the verdict | §24.14 | 3 |
+| `FROB-REF-528` | An online window exceeds its capacity | §24.14 | 3 |
+| `FROB-REF-529` | No settled-pose cache for this model and task | §24.14 | 3 |
+| `FROB-REF-530` | A run offered as a fixture run does not match the fixture's recorded hash | §24.14 | 3 |
 | `FROB-REF-531` | A policy mapping table does not match the design or cannot be built for the edit. The response names the first unmatched role and the differing attribute, including group.obs for a changed observation group | §23.19 | 3 |
+| `FROB-REF-532` | A fixed-n study has no pre-analysis, or names a verdict it cannot reach | §24.14 | 3 |
+| `FROB-REF-533` | Paired statistics requested under an uncontrolled determinism class | §24.14 | 3 |
+| `FROB-REF-535` | Dimension mismatch inside an atom | §24.14 | 3 |
+| `FROB-REF-536` | A temporal operator has no finite window | §24.14 | 3 |
+| `FROB-REF-538` | A window bound is not a multiple of the clock period and no rounding is declared | §24.14 | 3 |
+| `FROB-REF-539` | A requirement has no labelled examples, or the monitor disagrees with a label | §24.14 | 3 |
+| `FROB-REF-552` | A request mixes study types | §24.14 | 3 |
 | `FROB-REF-561` | Paired statistic requested with a D4 or unrecorded arm, or paired across device families without D1, at the numerics licence check (licence::check, N35-07). On eval.compare, pairing::admit first raises FROB-REF-542 for a D4 arm, different classes, or a D3 pair lacking decision equivalence; 561 covers an unrecorded class or an exact pairing the placement cannot license. On eval.detect, 561 covers a D4 or unrecorded arm. On eval.promote, 561 covers a fast-tier result and its re-evaluation paired across device families without D1, or arms that cannot be paired. On study.compare and eval.promote the stored-result evidence boundary raises FROB-REF-825 for D4 or unrecorded evidence; Arena study::admit raises FROB-REF-533. Pointer arm; observed class/profile or both device families; required both arms D2 on one family with current batch-independence record, D1 across families, or D3 with decision-equivalence record | §35.11 | 3 |
 | `FROB-REF-562` | Attribution or counterfactual fork requested below class D2 (source run class D3, D4 or unrecorded, or device family batch-independence record not current) at fork or re-run admission (distinct from attribution-time fork-set failure FROB-REF-584); pointer source run; observed class and record age; required D2 with GATE-SPARK-15 current for the family | §35.11 | 3 |
 | `FROB-REF-598` | The requested observation-preserving or augmentation group has order one | §23.13 | 3 |
@@ -140,6 +155,12 @@ _No rows registered yet at current milestone._
 | `FROB-REF-825` | A stored result of determinism class D4 or unrecorded offered as evidence (d4-offered-as-evidence) to promotion, qualification, a certificate, a build packet, or paired statistics over stored results (distinct from planning/admission codes FROB-REF-542, FROB-REF-533, and FROB-REF-561); observed D4 or unrecorded and profile name | §37.12 | 3 |
 | `FROB-REF-828` | A payload that carries code, or a weight format outside the allowlist (code-payload-or-weight-format); observed in {elf, mach-o, pe, wasm-module, script, pickle, zip, bitcode, hdf5, array-file, not-plain-layout, unaccounted-bytes, non-finite-value, unknown-metadata-key, family-not-allowlisted, layout-mismatch} | §37.12 | 3 |
 | `FROB-REF-832` | An import over its size, depth, or polygon limit (import-over-limit) for the import profile in force; observed limit key, observed value, limit, profile name, and digest | §37.12 | 3 |
+| `FROB-REF-840` | A session without qual:admin asks for sealed confirmation data before close | §24.14 | 5 |
+| `FROB-REF-841` | A confirmation request was not committed first, or differs from its commitment | §24.14 | 3 |
+| `FROB-REF-842` | The units the request needs at its level exceed its budget; the reachable verdicts are attached | §24.14 | 3 |
+| `FROB-REF-843` | The candidate's lineage contains data from the sealed family | §24.14 | 3 |
+| `FROB-REF-844` | A cluster would be used twice | §24.14 | 3 |
+| `FROB-REF-845` | A result is cited as qualified without a promoting receipt | §24.14 | 3 |
 | `FROB-REF-861` | Number observed during a fast-training run (learning curve or training return) cited as evidence, or a policy trained under fast-training offered for a claim without re-evaluation under device-replay or stricter (distinct from frob-learn consumer code FROB-REF-867); pointer cited value and run or policy; observed trained_under: D4; required re-evaluation record for the same PolicyId | §35.11 | 3 |
 | `FROB-REF-862` | Performance figure without a complete disclosure block. Triggers: (1) required field absent; (2) na used where applicability table forbids it; (3) energy is zero instead of a value or named gap; (4) step rate without its decimation; (5) stale fingerprint digest; (6) ratio block without comparator revision or fewer than ten pairs; (7) parity-defect field missing while a defect is open. Interim trigger: rates violate unit ordering raised with detail = "rates-violate-unit-ordering" and pointer rates.ordering (N36-REF ledger request rates-violate-unit-ordering). Pointer first missing or inadmissible field inside the figure's block; observed missing/inadmissible fields by name; required complete block | §35.11 | 3 |
 | `FROB-REF-863` | Performance ratio without a paired lower bound. Triggers: (1) ratio stated with no campaign; (2) campaign of fewer than ten pairs; (3) arms whose units or decimations are not comparable; (4) void campaign where an arm failed; (5) threshold judged on mean instead of bound. Pointer ratio field; observed pair count and whether a bound was computed; required at least ten pairs and the one-sided 95% bound exp(l_bar - t * s / sqrt(n)) | §35.11 | 3 |

@@ -37,6 +37,8 @@ pub enum RefusalCode {
     FrobRef461 = 461,
     /// FROB-REF-464 (§22.14): An estimator was scored with a fitted scale, or an estimated-state run lacks a sensor the filter needs
     FrobRef464 = 464,
+    /// FROB-REF-502 (§24.14): An evaluation reuses a scene from the policy's training manifest (carried from the scene-split rule)
+    FrobRef502 = 502,
     /// FROB-REF-503 (§48.1): SafeTensors tensor digest or frob.digests/1 metadata disagrees with declared WeightId, .fwpatch parent_weight_id, or expected patched_weight_id; pointer /weight_id or /patch_path
     FrobRef503 = 503,
     /// FROB-REF-504 (§48.1): Surgical weight edit rounds to zero or loses more than 50 percent Frobenius norm after casting to target tensor dtype (bf16, fp16, or f32); pointer /tensors/<name>/dtype
@@ -71,8 +73,36 @@ pub enum RefusalCode {
     FrobRef518 = 518,
     /// FROB-REF-519 (§48.2): Offline render set (frob.wm.renderset/1) failed wm.render-set import or check; reasons checked in order: frame-count, label-misaligned, missing-identity, asset-licence, digest-mismatch, pair-noise-floor; pointer /renderset/<field>
     FrobRef519 = 519,
+    /// FROB-REF-520 (§24.14): An atom has no scale and is not declared exact
+    FrobRef520 = 520,
+    /// FROB-REF-523 (§24.14): A future-time operator appears in an online signal
+    FrobRef523 = 523,
+    /// FROB-REF-525 (§24.14): A signal is read across clocks without a declared reduction, or its channel kind does not admit the reduction
+    FrobRef525 = 525,
+    /// FROB-REF-526 (§24.14): The episode horizon is shorter than the reach of the verdict
+    FrobRef526 = 526,
+    /// FROB-REF-528 (§24.14): An online window exceeds its capacity
+    FrobRef528 = 528,
+    /// FROB-REF-529 (§24.14): No settled-pose cache for this model and task
+    FrobRef529 = 529,
+    /// FROB-REF-530 (§24.14): A run offered as a fixture run does not match the fixture's recorded hash
+    FrobRef530 = 530,
     /// FROB-REF-531 (§23.19): A policy mapping table does not match the design or cannot be built for the edit. The response names the first unmatched role and the differing attribute, including group.obs for a changed observation group
     FrobRef531 = 531,
+    /// FROB-REF-532 (§24.14): A fixed-n study has no pre-analysis, or names a verdict it cannot reach
+    FrobRef532 = 532,
+    /// FROB-REF-533 (§24.14): Paired statistics requested under an uncontrolled determinism class
+    FrobRef533 = 533,
+    /// FROB-REF-535 (§24.14): Dimension mismatch inside an atom
+    FrobRef535 = 535,
+    /// FROB-REF-536 (§24.14): A temporal operator has no finite window
+    FrobRef536 = 536,
+    /// FROB-REF-538 (§24.14): A window bound is not a multiple of the clock period and no rounding is declared
+    FrobRef538 = 538,
+    /// FROB-REF-539 (§24.14): A requirement has no labelled examples, or the monitor disagrees with a label
+    FrobRef539 = 539,
+    /// FROB-REF-552 (§24.14): A request mixes study types
+    FrobRef552 = 552,
     /// FROB-REF-561 (§35.11): Paired statistic requested with a D4 or unrecorded arm, or paired across device families without D1, at the numerics licence check (licence::check, N35-07). On eval.compare, pairing::admit first raises FROB-REF-542 for a D4 arm, different classes, or a D3 pair lacking decision equivalence; 561 covers an unrecorded class or an exact pairing the placement cannot license. On eval.detect, 561 covers a D4 or unrecorded arm. On eval.promote, 561 covers a fast-tier result and its re-evaluation paired across device families without D1, or arms that cannot be paired. On study.compare and eval.promote the stored-result evidence boundary raises FROB-REF-825 for D4 or unrecorded evidence; Arena study::admit raises FROB-REF-533. Pointer arm; observed class/profile or both device families; required both arms D2 on one family with current batch-independence record, D1 across families, or D3 with decision-equivalence record
     FrobRef561 = 561,
     /// FROB-REF-562 (§35.11): Attribution or counterfactual fork requested below class D2 (source run class D3, D4 or unrecorded, or device family batch-independence record not current) at fork or re-run admission (distinct from attribution-time fork-set failure FROB-REF-584); pointer source run; observed class and record age; required D2 with GATE-SPARK-15 current for the family
@@ -175,6 +205,18 @@ pub enum RefusalCode {
     FrobRef828 = 828,
     /// FROB-REF-832 (§37.12): An import over its size, depth, or polygon limit (import-over-limit) for the import profile in force; observed limit key, observed value, limit, profile name, and digest
     FrobRef832 = 832,
+    /// FROB-REF-840 (§24.14): A session without qual:admin asks for sealed confirmation data before close
+    FrobRef840 = 840,
+    /// FROB-REF-841 (§24.14): A confirmation request was not committed first, or differs from its commitment
+    FrobRef841 = 841,
+    /// FROB-REF-842 (§24.14): The units the request needs at its level exceed its budget; the reachable verdicts are attached
+    FrobRef842 = 842,
+    /// FROB-REF-843 (§24.14): The candidate's lineage contains data from the sealed family
+    FrobRef843 = 843,
+    /// FROB-REF-844 (§24.14): A cluster would be used twice
+    FrobRef844 = 844,
+    /// FROB-REF-845 (§24.14): A result is cited as qualified without a promoting receipt
+    FrobRef845 = 845,
     /// FROB-REF-861 (§35.11): Number observed during a fast-training run (learning curve or training return) cited as evidence, or a policy trained under fast-training offered for a claim without re-evaluation under device-replay or stricter (distinct from frob-learn consumer code FROB-REF-867); pointer cited value and run or policy; observed trained_under: D4; required re-evaluation record for the same PolicyId
     FrobRef861 = 861,
     /// FROB-REF-862 (§35.11): Performance figure without a complete disclosure block. Triggers: (1) required field absent; (2) na used where applicability table forbids it; (3) energy is zero instead of a value or named gap; (4) step rate without its decimation; (5) stale fingerprint digest; (6) ratio block without comparator revision or fewer than ten pairs; (7) parity-defect field missing while a defect is open. Interim trigger: rates violate unit ordering raised with detail = "rates-violate-unit-ordering" and pointer rates.ordering (N36-REF ledger request rates-violate-unit-ordering). Pointer first missing or inadmissible field inside the figure's block; observed missing/inadmissible fields by name; required complete block
@@ -218,6 +260,7 @@ impl RefusalCode {
         Self::FrobRef443,
         Self::FrobRef461,
         Self::FrobRef464,
+        Self::FrobRef502,
         Self::FrobRef503,
         Self::FrobRef504,
         Self::FrobRef505,
@@ -235,7 +278,21 @@ impl RefusalCode {
         Self::FrobRef517,
         Self::FrobRef518,
         Self::FrobRef519,
+        Self::FrobRef520,
+        Self::FrobRef523,
+        Self::FrobRef525,
+        Self::FrobRef526,
+        Self::FrobRef528,
+        Self::FrobRef529,
+        Self::FrobRef530,
         Self::FrobRef531,
+        Self::FrobRef532,
+        Self::FrobRef533,
+        Self::FrobRef535,
+        Self::FrobRef536,
+        Self::FrobRef538,
+        Self::FrobRef539,
+        Self::FrobRef552,
         Self::FrobRef561,
         Self::FrobRef562,
         Self::FrobRef598,
@@ -287,6 +344,12 @@ impl RefusalCode {
         Self::FrobRef825,
         Self::FrobRef828,
         Self::FrobRef832,
+        Self::FrobRef840,
+        Self::FrobRef841,
+        Self::FrobRef842,
+        Self::FrobRef843,
+        Self::FrobRef844,
+        Self::FrobRef845,
         Self::FrobRef861,
         Self::FrobRef862,
         Self::FrobRef863,
@@ -336,6 +399,7 @@ impl RefusalCode {
             Self::FrobRef443 => "FROB-REF-443",
             Self::FrobRef461 => "FROB-REF-461",
             Self::FrobRef464 => "FROB-REF-464",
+            Self::FrobRef502 => "FROB-REF-502",
             Self::FrobRef503 => "FROB-REF-503",
             Self::FrobRef504 => "FROB-REF-504",
             Self::FrobRef505 => "FROB-REF-505",
@@ -353,7 +417,21 @@ impl RefusalCode {
             Self::FrobRef517 => "FROB-REF-517",
             Self::FrobRef518 => "FROB-REF-518",
             Self::FrobRef519 => "FROB-REF-519",
+            Self::FrobRef520 => "FROB-REF-520",
+            Self::FrobRef523 => "FROB-REF-523",
+            Self::FrobRef525 => "FROB-REF-525",
+            Self::FrobRef526 => "FROB-REF-526",
+            Self::FrobRef528 => "FROB-REF-528",
+            Self::FrobRef529 => "FROB-REF-529",
+            Self::FrobRef530 => "FROB-REF-530",
             Self::FrobRef531 => "FROB-REF-531",
+            Self::FrobRef532 => "FROB-REF-532",
+            Self::FrobRef533 => "FROB-REF-533",
+            Self::FrobRef535 => "FROB-REF-535",
+            Self::FrobRef536 => "FROB-REF-536",
+            Self::FrobRef538 => "FROB-REF-538",
+            Self::FrobRef539 => "FROB-REF-539",
+            Self::FrobRef552 => "FROB-REF-552",
             Self::FrobRef561 => "FROB-REF-561",
             Self::FrobRef562 => "FROB-REF-562",
             Self::FrobRef598 => "FROB-REF-598",
@@ -405,6 +483,12 @@ impl RefusalCode {
             Self::FrobRef825 => "FROB-REF-825",
             Self::FrobRef828 => "FROB-REF-828",
             Self::FrobRef832 => "FROB-REF-832",
+            Self::FrobRef840 => "FROB-REF-840",
+            Self::FrobRef841 => "FROB-REF-841",
+            Self::FrobRef842 => "FROB-REF-842",
+            Self::FrobRef843 => "FROB-REF-843",
+            Self::FrobRef844 => "FROB-REF-844",
+            Self::FrobRef845 => "FROB-REF-845",
             Self::FrobRef861 => "FROB-REF-861",
             Self::FrobRef862 => "FROB-REF-862",
             Self::FrobRef863 => "FROB-REF-863",
@@ -438,6 +522,7 @@ impl RefusalCode {
             "FROB-REF-443" => Some(Self::FrobRef443),
             "FROB-REF-461" => Some(Self::FrobRef461),
             "FROB-REF-464" => Some(Self::FrobRef464),
+            "FROB-REF-502" => Some(Self::FrobRef502),
             "FROB-REF-503" => Some(Self::FrobRef503),
             "FROB-REF-504" => Some(Self::FrobRef504),
             "FROB-REF-505" => Some(Self::FrobRef505),
@@ -455,7 +540,21 @@ impl RefusalCode {
             "FROB-REF-517" => Some(Self::FrobRef517),
             "FROB-REF-518" => Some(Self::FrobRef518),
             "FROB-REF-519" => Some(Self::FrobRef519),
+            "FROB-REF-520" => Some(Self::FrobRef520),
+            "FROB-REF-523" => Some(Self::FrobRef523),
+            "FROB-REF-525" => Some(Self::FrobRef525),
+            "FROB-REF-526" => Some(Self::FrobRef526),
+            "FROB-REF-528" => Some(Self::FrobRef528),
+            "FROB-REF-529" => Some(Self::FrobRef529),
+            "FROB-REF-530" => Some(Self::FrobRef530),
             "FROB-REF-531" => Some(Self::FrobRef531),
+            "FROB-REF-532" => Some(Self::FrobRef532),
+            "FROB-REF-533" => Some(Self::FrobRef533),
+            "FROB-REF-535" => Some(Self::FrobRef535),
+            "FROB-REF-536" => Some(Self::FrobRef536),
+            "FROB-REF-538" => Some(Self::FrobRef538),
+            "FROB-REF-539" => Some(Self::FrobRef539),
+            "FROB-REF-552" => Some(Self::FrobRef552),
             "FROB-REF-561" => Some(Self::FrobRef561),
             "FROB-REF-562" => Some(Self::FrobRef562),
             "FROB-REF-598" => Some(Self::FrobRef598),
@@ -507,6 +606,12 @@ impl RefusalCode {
             "FROB-REF-825" => Some(Self::FrobRef825),
             "FROB-REF-828" => Some(Self::FrobRef828),
             "FROB-REF-832" => Some(Self::FrobRef832),
+            "FROB-REF-840" => Some(Self::FrobRef840),
+            "FROB-REF-841" => Some(Self::FrobRef841),
+            "FROB-REF-842" => Some(Self::FrobRef842),
+            "FROB-REF-843" => Some(Self::FrobRef843),
+            "FROB-REF-844" => Some(Self::FrobRef844),
+            "FROB-REF-845" => Some(Self::FrobRef845),
             "FROB-REF-861" => Some(Self::FrobRef861),
             "FROB-REF-862" => Some(Self::FrobRef862),
             "FROB-REF-863" => Some(Self::FrobRef863),

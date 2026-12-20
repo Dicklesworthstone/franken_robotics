@@ -33,7 +33,7 @@ schema = "frob.refusals/1"
 "9xx" = 9
 conflict = ["FROB-REF-803", "FROB-REF-804", "FROB-REF-809"]
 integrity = ["FROB-REF-810"]
-capability = []
+capability = ["FROB-REF-840"]
 
 [[refusal]]
 code = "FROB-REF-161"
@@ -168,6 +168,16 @@ exit = 3
 retry = "after-change"
 repairs = ["Score with translation and yaw alignment only", "Add the sensor, or run privileged and say so"]
 raised_by = ["N22a-02", "N22a-03", "N22a-04"]
+
+# Arena refusal codes (N24-REF, §24.14; 502 carried from scene split rule).
+[[refusal]]
+code = "FROB-REF-502"
+meaning = "An evaluation reuses a scene from the policy's training manifest (carried from the scene-split rule)"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Evaluate on the held-out side of the split", "Publish a battery version without the scene (a recorded event that changes the battery identity)", "Report the score as in-distribution, not held-out"]
+raised_by = ["N24a-31"]
 
 # Algebraic Weight-Space Programming refusal codes (NWSP-REF, WP-82, §48.1, exit 3).
 [[refusal]]
@@ -324,6 +334,70 @@ retry = "after-change"
 repairs = ["Re-import from the same plan and frames or re-plan so frames, labels, and digests agree", "Re-capture in a fresh session on the pinned browser with every identity field recorded and same-host pairs true", "Add the asset licence record to assets.toml or drop the asset"]
 raised_by = ["UWM-12"]
 
+# Arena requirement-language, reset-cache, fixture, and study refusal codes (N24-REF, §24.14, exit 3).
+[[refusal]]
+code = "FROB-REF-520"
+meaning = "An atom has no scale and is not declared exact"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Add a scale of the expression's dimension", "Declare :exact if the signal is integer-valued"]
+raised_by = ["BD-122"]
+
+[[refusal]]
+code = "FROB-REF-523"
+meaning = "A future-time operator appears in an online signal"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Move the formula into the verdict", "Rewrite as past time (G over [0, T] at 0 equals H over [0, T] at T)"]
+raised_by = ["BD-122"]
+
+[[refusal]]
+code = "FROB-REF-525"
+meaning = "A signal is read across clocks without a declared reduction, or its channel kind does not admit the reduction"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Declare the reduction", "Use the extremum matching the channel kind"]
+raised_by = ["BD-122"]
+
+[[refusal]]
+code = "FROB-REF-526"
+meaning = "The episode horizon is shorter than the reach of the verdict"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Lengthen the horizon", "Shorten a window"]
+raised_by = ["BD-122"]
+
+[[refusal]]
+code = "FROB-REF-528"
+meaning = "An online window exceeds its capacity"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Shorten the window", "Move the formula to the verdict (offline only)", "Use a slower requirement clock"]
+raised_by = ["BD-122"]
+
+[[refusal]]
+code = "FROB-REF-529"
+meaning = "No settled-pose cache for this model and task"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Run task.settle for this model and task", "Settle the edited model"]
+raised_by = ["N24a-16"]
+
+[[refusal]]
+code = "FROB-REF-530"
+meaning = "A run offered as a fixture run does not match the fixture's recorded hash"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Re-run from the registered fixture identity", "Register the changed fixture under a new identity", "Cite the run as an ordinary run"]
+raised_by = ["N24b-03"]
+
 [[refusal]]
 code = "FROB-REF-531"
 meaning = "A policy mapping table does not match the design or cannot be built for the edit. The response names the first unmatched role and the differing attribute, including group.obs for a changed observation group"
@@ -332,6 +406,69 @@ exit = 3
 retry = "after-change"
 repairs = ["Supply the correspondence in the typed edit", "Train fresh"]
 raised_by = ["N23a-13", "N23a-27", "BD-320", "N23a-25", "N23a-31"]
+
+[[refusal]]
+code = "FROB-REF-532"
+meaning = "A fixed-n study has no pre-analysis, or names a verdict it cannot reach"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Run eval.preanalyze", "Raise n to the first n at which the verdict is reachable", "Remove the verdict from the declared set"]
+raised_by = ["BD-124", "N24b-14"]
+
+[[refusal]]
+code = "FROB-REF-533"
+meaning = "Paired statistics requested under an uncontrolled determinism class"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Run both arms under a replayable profile on one backend", "Record decision-level equivalence", "Compare unpaired by declaration"]
+raised_by = ["BD-124", "N24b-14"]
+
+[[refusal]]
+code = "FROB-REF-535"
+meaning = "Dimension mismatch inside an atom"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Correct the unit of the offending term"]
+raised_by = ["BD-122"]
+
+[[refusal]]
+code = "FROB-REF-536"
+meaning = "A temporal operator has no finite window"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Add a finite window"]
+raised_by = ["BD-122"]
+
+[[refusal]]
+code = "FROB-REF-538"
+meaning = "A window bound is not a multiple of the clock period and no rounding is declared"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Declare :round inward or :round outward", "Change the bound to a multiple", "Change the requirement clock"]
+raised_by = ["BD-122"]
+
+[[refusal]]
+code = "FROB-REF-539"
+meaning = "A requirement has no labelled examples, or the monitor disagrees with a label"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Correct the formula at the binding atom reported", "Correct the label", "Add a near-boundary example"]
+raised_by = ["BD-122", "N24a-12"]
+
+[[refusal]]
+code = "FROB-REF-552"
+meaning = "A request mixes study types"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Declare one type before the first episode", "Open a second study for the other inference"]
+raised_by = ["BD-124", "N24b-14"]
 
 [[refusal]]
 code = "FROB-REF-561"
@@ -811,6 +948,61 @@ exit = 3
 retry = "after-change"
 repairs = ["Reduce the input (decimate, prune, or split)", "Expand macros outside and remove generated duplication", "Ask the owner to select a larger import profile"]
 raised_by = ["N37-REF", "N37-05", "N37-07", "BD-307"]
+
+# Arena blinded qualification-lane refusal codes (N24-REF, §24.14; 840 exit 5 via exit_rule.capability).
+[[refusal]]
+code = "FROB-REF-840"
+meaning = "A session without qual:admin asks for sealed confirmation data before close"
+defined_in = "§24.14"
+exit = 5
+retry = "after-change"
+repairs = ["Read eval.ledger (index, levels, receipts)", "Wait for the campaign to close"]
+raised_by = ["BD-261"]
+
+[[refusal]]
+code = "FROB-REF-841"
+meaning = "A confirmation request was not committed first, or differs from its commitment"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Commit the request, then submit it unchanged", "Submit a new request (which consumes the next index)"]
+raised_by = ["N24b-16", "BD-259"]
+
+[[refusal]]
+code = "FROB-REF-842"
+meaning = "The units the request needs at its level exceed its budget; the reachable verdicts are attached"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Raise the budget", "Claim a verdict reachable at this n (the attachment lists them)", "Accept that later requests cost more (ln(1/alpha_i) growth)"]
+raised_by = ["N24b-16", "BD-259"]
+
+[[refusal]]
+code = "FROB-REF-843"
+meaning = "The candidate's lineage contains data from the sealed family"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Retrain without the data; the family is retired if it informed selection", "For an item-bank refit, drop the rows of the sealed family or wait for its retirement into discovery"]
+raised_by = ["N24b-16", "N24b-17", "N24c-30", "N25e-04", "N25e-14"]
+
+[[refusal]]
+code = "FROB-REF-844"
+meaning = "A cluster would be used twice"
+defined_in = "§24.14"
+exit = 3
+retry = "backoff"
+repairs = ["Allow the service to derive another cluster; report a persistent collision as an integrity fault"]
+raised_by = ["N24b-17"]
+
+[[refusal]]
+code = "FROB-REF-845"
+meaning = "A result is cited as qualified without a promoting receipt"
+defined_in = "§24.14"
+exit = 3
+retry = "after-change"
+repairs = ["Cite the result as a discovery-lane comparison", "Obtain a receipt through eval.qualify"]
+raised_by = ["N24b-19"]
 
 [[refusal]]
 code = "FROB-REF-861"

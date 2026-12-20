@@ -897,11 +897,13 @@ pub fn record(opts: &RecordOptions, input: &RecordInput) -> Result<RecordOutcome
         .map(|s| s.rev.clone());
 
     // 2. Run the measuring command through PATH under bounded timeout.
-    let (exit_code, raw_output) = run_command_with_timeout(
+    let run = run_command_with_timeout(
         repo_root,
         &input.command,
         Duration::from_secs(opts.timeout_secs),
     )?;
+    let exit_code = run.exit_code;
+    let raw_output = run.output;
 
     // 3. Determine target status.
     let all_thresholds_met = input.measured.iter().all(|m| {
@@ -911,7 +913,9 @@ pub fn record(opts: &RecordOptions, input: &RecordInput) -> Result<RecordOutcome
     let status = match input.status {
         Some(s) => s,
         None => {
-            if exit_code == 0 && all_thresholds_met {
+            if run.timed_out || run.signaled || exit_code == 124 {
+                AdmissionStatus::Killed
+            } else if exit_code == 0 && all_thresholds_met {
                 AdmissionStatus::Pass
             } else {
                 AdmissionStatus::Fail
@@ -945,6 +949,21 @@ pub fn record(opts: &RecordOptions, input: &RecordInput) -> Result<RecordOutcome
     // 5. Enforce rules 4–8 BEFORE writing any output or record file.
     //    If a `pass` is refused, return Err naming the exact finding and write NOTHING!
     if status == AdmissionStatus::Pass {
+        if run.timed_out || run.signaled || exit_code != 0 {
+            return Err(AdmissionError::new(
+                "pass-on-nonzero-exit",
+                format!(
+                    "status `pass` refused: command exited {exit_code} (timed_out={}, signaled={})",
+                    run.timed_out, run.signaled
+                ),
+            ));
+        }
+        if !all_thresholds_met {
+            return Err(AdmissionError::new(
+                "pass-on-threshold-miss",
+                "status `pass` refused: one or more measured thresholds were not satisfied",
+            ));
+        }
         // Rule 4 (`pass-on-dirty`): INV-SUITE-03 dirty-tree + asupersync-duplicate guard.
         if sr_info.repo_dirty {
             return Err(AdmissionError::new(
@@ -991,7 +1010,8 @@ pub fn record(opts: &RecordOptions, input: &RecordInput) -> Result<RecordOutcome
         // Rule 6 (`self-certified`).
         let sess = recorded.session.trim();
         let impl_by = recorded.implemented_by.trim();
-        if sess.is_empty() || impl_by.is_empty() || sess == impl_by {
+        let listed_implementer = impl_by.split(',').any(|p| p.trim() == sess);
+        if sess.is_empty() || impl_by.is_empty() || sess == impl_by || listed_implementer {
             return Err(AdmissionError::new(
                 "self-certified",
                 format!(
@@ -1449,20 +1469,115 @@ fn is_gate_own_scope_spec(spec: &GateDefault, foundation: &str, covers: &Admissi
     covers.normalized_key() == (exp_crates, exp_groups, exp_tool)
 }
 
+struct CommandRun {
+    exit_code: i64,
+    output: Vec<u8>,
+    timed_out: bool,
+    signaled: bool,
+}
+
+#[cfg(unix)]
+fn collect_descendant_pids(root_pid: u32) -> Vec<u32> {
+    let Ok(out) = Command::new("ps").args(["-Ao", "pid=,ppid="]).output() else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let mut children: std::collections::BTreeMap<u32, Vec<u32>> = std::collections::BTreeMap::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(p), Some(pp)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if let (Ok(pid), Ok(ppid)) = (p.parse::<u32>(), pp.parse::<u32>()) {
+            children.entry(ppid).or_default().push(pid);
+        }
+    }
+    let mut descendants = Vec::new();
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back(root_pid);
+    while let Some(cur) = queue.pop_front() {
+        if let Some(kids) = children.get(&cur) {
+            for &kid in kids {
+                if kid != root_pid && !descendants.contains(&kid) {
+                    descendants.push(kid);
+                    queue.push_back(kid);
+                }
+            }
+        }
+    }
+    descendants
+}
+
+#[cfg(unix)]
+fn terminate_process_tree(child: &mut std::process::Child) {
+    let pgid = child.id();
+    let pgid_arg = format!("-{pgid}");
+    // Collect any descendants before killing the direct child so reparenting cannot hide them.
+    let descendants = collect_descendant_pids(pgid);
+    let _ = Command::new("kill")
+        .args(["-TERM", "--", &pgid_arg])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    for &pid in &descendants {
+        let _ = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let grace = Instant::now();
+    while grace.elapsed() < Duration::from_millis(200) {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let _ = Command::new("kill")
+        .args(["-KILL", "--", &pgid_arg])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    for &pid in &descendants {
+        let _ = Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(not(unix))]
+fn terminate_process_tree(child: &mut std::process::Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 fn run_command_with_timeout(
     repo_root: &Path,
     argv: &[String],
     timeout: Duration,
-) -> Result<(i64, Vec<u8>), AdmissionError> {
+) -> Result<CommandRun, AdmissionError> {
     let (prog, rest) = argv
         .split_first()
         .ok_or_else(|| AdmissionError::new("invalid-command", "empty argv"))?;
     // Never invoke cargo by absolute path; resolve `prog` via PATH so cargo flows through rch.
-    let mut child = Command::new(prog)
-        .args(rest)
+    let mut cmd = Command::new(prog);
+    cmd.args(rest)
         .current_dir(repo_root)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    // Place the child in its own process group so timeout termination reaps descendants too.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        cmd.process_group(0);
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| AdmissionError::new("spawn-failed", format!("spawn `{prog}`: {e}")))?;
 
@@ -1484,18 +1599,30 @@ fn run_command_with_timeout(
     });
 
     let start = Instant::now();
-    let exit_code = loop {
+    let (exit_code, timed_out, signaled) = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break i64::from(status.code().unwrap_or(1)),
+            Ok(Some(status)) => {
+                if let Some(code) = status.code() {
+                    break (i64::from(code), false, false);
+                }
+                #[cfg(unix)]
+                let sig_exit = {
+                    use std::os::unix::process::ExitStatusExt as _;
+                    status.signal().map_or(137, |s| 128 + i64::from(s))
+                };
+                #[cfg(not(unix))]
+                let sig_exit = 137;
+                break (sig_exit, false, true);
+            }
             Ok(None) => {
                 if start.elapsed() >= timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break 124;
+                    terminate_process_tree(&mut child);
+                    break (124, true, false);
                 }
                 thread::sleep(Duration::from_millis(20));
             }
             Err(e) => {
+                terminate_process_tree(&mut child);
                 return Err(AdmissionError::new(
                     "wait-failed",
                     format!("wait `{prog}`: {e}"),
@@ -1512,7 +1639,12 @@ fn run_command_with_timeout(
         }
         combined.extend_from_slice(&stderr_bytes);
     }
-    Ok((exit_code, combined))
+    Ok(CommandRun {
+        exit_code,
+        output: combined,
+        timed_out,
+        signaled,
+    })
 }
 
 fn utf8_tail_excerpt(raw: &[u8], max_bytes: usize) -> String {
@@ -2261,5 +2393,73 @@ mod tests {
         assert!(AdmissionRecord::from_json_bytes(stripped.as_bytes()).is_err());
         let bad = raw.replace("\"harness_receipt\":null", "\"harness_receipt\":\"bad\"");
         assert!(AdmissionRecord::from_json_bytes(bad.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn rule6_multi_implementer_self_certification_refused() {
+        let (repo, _) = build_synthetic_repo("r6_multi", false);
+        let mut inp = sample_input();
+        inp.recorded = Some(RecordedBy {
+            date: "2026-12-20T00:00:00Z".to_owned(),
+            session: "VioletFox".to_owned(),
+            implemented_by: "BronzePelican, VioletFox".to_owned(),
+        });
+        let err = record(&RecordOptions::new(&repo, "INT-FSIM-01"), &inp)
+            .expect_err("listed co-implementer must be refused");
+        assert_eq!(err.kind, "self-certified");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn timeout_records_killed_status_and_reaps_descendants() {
+        let (repo, _) = build_synthetic_repo("timeout_reap", false);
+        let mut opts = RecordOptions::new(&repo, "INT-FSIM-01");
+        opts.timeout_secs = 1;
+        let mut inp = sample_input();
+        // Spawn a grandchild sleep that holds stdout open; if descendants survive timeout,
+        // pipe-reader join hangs for 30s and the grandchild stays alive.
+        inp.command = vec![
+            "sh".to_owned(),
+            "-c".to_owned(),
+            "sleep 30 & echo $!; wait".to_owned(),
+        ];
+        let started = Instant::now();
+        let out = record(&opts, &inp).expect("timed-out run writes killed record");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "timeout must reap descendants promptly without hanging on pipe EOF"
+        );
+        assert_eq!(out.status, AdmissionStatus::Killed);
+        assert_eq!(out.record.exit, 124);
+
+        let child_pid: u32 = out
+            .record
+            .output_excerpt
+            .trim()
+            .parse()
+            .expect("grandchild pid printed before timeout");
+        let still_alive = Command::new("kill")
+            .args(["-0", &child_pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(
+            !still_alive,
+            "grandchild pid {child_pid} must not survive admission timeout"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn signal_killed_command_records_killed_status() {
+        let (repo, _) = build_synthetic_repo("sig_killed", false);
+        let mut inp = sample_input();
+        inp.command = vec!["sh".to_owned(), "-c".to_owned(), "kill -KILL $$".to_owned()];
+        let out = record(&RecordOptions::new(&repo, "INT-FSIM-01"), &inp)
+            .expect("signal-killed run writes killed record");
+        assert_eq!(out.status, AdmissionStatus::Killed);
+        assert_eq!(out.record.exit, 137);
     }
 }

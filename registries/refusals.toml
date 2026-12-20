@@ -424,6 +424,7 @@ exit = 3
 retry = "after-change"
 repairs = ["Run both arms under a replayable profile on one backend", "Record decision-level equivalence", "Compare unpaired by declaration"]
 raised_by = ["BD-124", "N24b-14"]
+related = ["FROB-REF-561", "FROB-REF-825"]
 
 [[refusal]]
 code = "FROB-REF-535"

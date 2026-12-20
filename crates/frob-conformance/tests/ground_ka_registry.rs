@@ -303,13 +303,29 @@ fn ground_ka_rows_are_sixteen() {
         assert_ne!(row.tolerance, Tolerance::ToSet, "{id}: tolerance to-set");
     }
 
-    // KA-735 is eligible at M1 (has derivation, exact tolerance, control text, DESIGN label).
+    // KA-735 has derivation, exact tolerance, stated control, and DESIGN label; on the live
+    // unseeded tree (N38b-28) it carries only ObligationControl until seed_tree populates control.nc
+    // (where ground_ka_negative_controls_seeded asserts it becomes strictly Eligible).
+    let ka735 = ka.get("KA-735").expect("KA-735 row");
     let elig735 = report
         .rows
         .iter()
         .find(|r| r.id == "KA-735")
         .expect("KA-735 eligibility entry");
-    assert_eq!(elig735.eligibility, Eligibility::Eligible);
+    assert!(
+        !elig735.has_state(&Eligibility::ObligationDerivation)
+            && !elig735.has_state(&Eligibility::ObligationTolerance)
+            && !elig735.has_state(&Eligibility::ObligationRerun)
+            && !elig735.is_unreconciled(),
+        "KA-735 unexpected non-control obligation (states={:?})",
+        elig735.states
+    );
+    let expected_735 = if ka735.control.nc.is_empty() {
+        Eligibility::ObligationControl
+    } else {
+        Eligibility::Eligible
+    };
+    assert_eq!(elig735.eligibility, expected_735);
 }
 
 #[test]
@@ -522,11 +538,41 @@ fn ground_ka_negative_controls_seeded() {
     let prior_split_count = controls
         .all()
         .iter()
-        .filter(|c| c.target.contains("N30b-29:cx-556"))
+        .filter(|c| {
+            c.feature.as_deref() == Some("cx-556")
+                || c.target.contains("alias-9 fit")
+                || c.target.contains("N30b-29:cx-556")
+        })
         .count();
     assert_eq!(
         prior_split_count, 1,
         "no second record of the prior-split fit may be allocated"
+    );
+    assert_eq!(
+        pass1.seed_map.get("CX-556", "N30b-29:cx-556"),
+        Some(cx556_ctrls[0].id.as_str()),
+        "CX-556 seed_map must point to prior-split control"
+    );
+    assert_eq!(
+        pass1.seed_map.get(&late[0], "N30b-29:cx-556"),
+        Some(cx556_ctrls[0].id.as_str()),
+        "KA-944 seed_map must reuse the exact same CX-556 prior-split control"
+    );
+
+    let mut seeded_opts = ValidationOptions::for_root(&tmp);
+    seeded_opts.check_second_files = false;
+    let (_, seeded_rep) =
+        load_and_validate(&tmp, &seeded_opts).expect("validate seeded known_answers");
+    let seeded_735 = seeded_rep
+        .rows
+        .iter()
+        .find(|r| r.id == "KA-735")
+        .expect("seeded KA-735 eligibility");
+    assert_eq!(
+        seeded_735.eligibility,
+        Eligibility::Eligible,
+        "KA-735 must be strictly Eligible after seeding (states={:?})",
+        seeded_735.states
     );
 
     let join = join_tree(&tmp, JoinOptions::default()).expect("join_tree");

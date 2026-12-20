@@ -70,7 +70,22 @@ impl GearboxModel {
             (raw_tau * eta_b) / n
         };
         let p_mot = motor_tau * motor_omega;
-        let loss = (p_mot - p_out).max(0.0);
+        let raw_loss = p_mot - p_out;
+        if !p_out.is_finite()
+            || !motor_omega.is_finite()
+            || !motor_tau.is_finite()
+            || !p_mot.is_finite()
+            || !raw_loss.is_finite()
+        {
+            return GearboxFlow {
+                motor_torque: Torque::new(f64::NAN),
+                motor_speed: AngularVelocity::new(f64::NAN),
+                output_power: Power::new(f64::NAN),
+                motor_power: Power::new(f64::NAN),
+                friction_loss_power: Power::new(f64::NAN),
+            };
+        }
+        let loss = raw_loss.max(0.0);
         GearboxFlow {
             motor_torque: Torque::new(motor_tau),
             motor_speed: AngularVelocity::new(motor_omega),

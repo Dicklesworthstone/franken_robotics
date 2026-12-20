@@ -349,14 +349,27 @@ pub fn audit_trajectory(
     // when decelerating smoothly, so constant-decel stopping curves hit exact analytical v0.
     let v0_est = if speeds.len() >= 2 && speeds[1] < speeds[0] {
         let a_init = (speeds[1] - speeds[0]) / (0.5 * (seg_dts[0] + seg_dts[1]));
-        (speeds[0] - 0.5 * a_init * seg_dts[0]).max(speeds[0])
+        let v0_extrap = speeds[0] - 0.5 * a_init * seg_dts[0];
+        if !a_init.is_finite() || !v0_extrap.is_finite() {
+            return Err(WorldModelError::PhysicsAuditInput {
+                detail: "non-finite initial deceleration extrapolation".to_owned(),
+            });
+        }
+        v0_extrap.max(speeds[0])
     } else {
         speeds[0]
     };
     let v_end = *speeds.last().unwrap_or(&0.0);
     let stopping_distance_shortfall_m = if v0_est > 0.5 && v_end <= 0.1 * v0_est {
-        let d_min_required = (v0_est * v0_est - v_end * v_end).max(0.0) / (2.0 * friction_limit);
-        (d_min_required - total_arc_m).max(0.0)
+        let v_sq_diff = (v0_est - v_end) * (v0_est + v_end);
+        let d_min_required = v_sq_diff / (2.0 * friction_limit);
+        let raw_shortfall = d_min_required - total_arc_m;
+        if !v_sq_diff.is_finite() || !d_min_required.is_finite() || !raw_shortfall.is_finite() {
+            return Err(WorldModelError::PhysicsAuditInput {
+                detail: "non-finite stopping-distance calculation".to_owned(),
+            });
+        }
+        raw_shortfall.max(0.0)
     } else {
         0.0
     };
@@ -581,5 +594,37 @@ mod tests {
         )
         .expect_err("overflowing stopping_distance_shortfall_m must error");
         assert!(matches!(err, WorldModelError::PhysicsAuditInput { .. }));
+
+        // Both v0_est^2 and v_end^2 overflow f64 to +Inf when v_end = 5e158 <= 0.1 * v0_est;
+        // previously (Inf - Inf).max(0.0) masked NaN to 0.0 and accepted the trajectory.
+        let huge_partial_stop = vec![
+            TrajectoryPoint {
+                x_m: 0.0,
+                y_m: 0.0,
+                t_s: 0.0,
+            },
+            TrajectoryPoint {
+                x_m: 1e160,
+                y_m: 0.0,
+                t_s: 1.0,
+            },
+            TrajectoryPoint {
+                x_m: 1.05e160,
+                y_m: 0.0,
+                t_s: 2.0,
+            },
+        ];
+        let err_partial = audit_trajectory(
+            "overflow-partial-stop",
+            &huge_partial_stop,
+            &kin,
+            0.85,
+            STANDARD_GRAVITY_MPS2,
+        )
+        .expect_err("both-squared-overflow stopping distance must fail closed");
+        assert!(matches!(
+            err_partial,
+            WorldModelError::PhysicsAuditInput { .. }
+        ));
     }
 }

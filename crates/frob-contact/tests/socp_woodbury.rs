@@ -226,4 +226,19 @@ fn lorentz_projection_woodbury_socp_and_aabb_handle_extreme_scales_and_nonfinite
     assert!(sol_aniso.impulse.in_lorentz_cone(0.5, 1e-12));
     assert!((sol_aniso.impulse.fn_n - 1.0e-4).abs() < 1e-10);
     assert!((sol_aniso.impulse.ft1 + 5.0e-5).abs() < 1e-10);
+
+    // 6. Intermediate overflow in dissipation or Delassus product must return solution_overflow
+    //    rather than masking Inf - Inf = NaN to 0.0 via .max(0.0).
+    let overflow_diss = ContactProblem {
+        v_free: [-1e200, 1e200, 0.0],
+        delassus: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        mu: 0.5,
+        restitution: 0.0,
+    };
+    assert!(matches!(
+        solve_lorentz_socp(overflow_diss, 50, 1e-12),
+        Err(ContactSolverError::NonFiniteInput {
+            field: "solution_overflow"
+        })
+    ));
 }

@@ -70,4 +70,21 @@ fn foundry_packet_statically_forbids_authorization_and_enacts_worst_case_toleran
     ]);
     assert!(large.refuted_rss_reference.value().is_finite());
     assert!(large.refuted_rss_reference.value() < large.worst_case_half_width.value());
+
+    // NaN half-width alongside zero half-widths must propagate NaN into refuted_rss_reference
+    // rather than collapsing to 0.0 via f64::max(0.0, NaN).
+    let with_nan = compute_worst_case_stackup(&[
+        ToleranceContributor {
+            part_name: "zero".to_owned(),
+            nominal: Length::new(0.01),
+            half_width: Length::new(0.0),
+        },
+        ToleranceContributor {
+            part_name: "corrupt".to_owned(),
+            nominal: Length::new(0.02),
+            half_width: Length::new(f64::NAN),
+        },
+    ]);
+    assert!(with_nan.worst_case_half_width.value().is_nan());
+    assert!(with_nan.refuted_rss_reference.value().is_nan());
 }

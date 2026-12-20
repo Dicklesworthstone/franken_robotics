@@ -31,13 +31,19 @@ pub fn compute_worst_case_stackup(contributors: &[ToleranceContributor]) -> Wors
     let mut nom = 0.0_f64;
     let mut wc = 0.0_f64;
     let mut max_h = 0.0_f64;
+    let mut has_nan = false;
     for c in contributors {
         let h = c.half_width.value().abs();
+        if h.is_nan() {
+            has_nan = true;
+        }
         nom += c.nominal.value();
         wc += h;
         max_h = max_h.max(h);
     }
-    let rss = if max_h.is_finite() && max_h > 0.0 {
+    let rss = if has_nan {
+        f64::NAN
+    } else if max_h.is_finite() && max_h > 0.0 {
         let scaled_sq: f64 = contributors
             .iter()
             .map(|c| {

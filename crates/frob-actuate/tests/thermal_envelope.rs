@@ -281,6 +281,7 @@ fn thermal_and_motor_envelope_fail_closed_on_nan_instead_of_bypassing_current_li
     assert!(bad_r_bus.under_voltage_fault && bad_r_bus.over_current_fault);
 
     // L1 screening, stiction row, PHS implicit-midpoint, and gearbox must fail closed on NaN/invalid inputs
+    use frob_actuate::convention::PowerInvariantDqCurrent;
     use frob_actuate::ladder::{ScreeningVerdict, screen_l1_operating_point};
     use frob_actuate::phs::{MotorPhsElement, MotorPhsState};
     use frob_actuate::rows::{evaluate_stiction_row, reflected_rotor_inertia};
@@ -364,4 +365,21 @@ fn thermal_and_motor_envelope_fail_closed_on_nan_instead_of_bypassing_current_li
             .value()
             .is_nan()
     );
+
+    // Non-finite phase resistance must propagate NaN in copper_loss, and gearbox power overflow
+    // must fail closed to NaN rather than masking Inf - Inf = NaN friction loss to 0.0.
+    use frob_actuate::convention::PowerInvariantDqCurrent;
+    let dq = PowerInvariantDqCurrent {
+        i_d: Current::new(0.0),
+        i_q: Current::new(5.0),
+    };
+    assert!(dq.copper_loss(Resistance::new(f64::NAN)).value().is_nan());
+    let overflow_gear = GearboxModel {
+        gear_ratio: Ratio::new(1.0),
+        forward_efficiency: Ratio::new(0.9),
+        backdrive_efficiency: Ratio::new(0.85),
+    }
+    .evaluate(Torque::new(1e200), AngularVelocity::new(1e200));
+    assert!(overflow_gear.friction_loss_power.value().is_nan());
+    assert!(overflow_gear.motor_power.value().is_nan());
 }

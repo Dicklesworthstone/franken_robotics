@@ -157,12 +157,14 @@ pub fn solve_lorentz_socp(
     // guarantees 0 < R^{1/2} W R^{1/2} < 1.5 I (strict contraction without stalling on anisotropic W).
     let r_n = 0.5 / prob.delassus[0][0];
     let r_t = 0.5 / prob.delassus[1][1].max(prob.delassus[2][2]);
-    let fn_init = (-v_target[0] / prob.delassus[0][0]).max(0.0);
-    if !r_n.is_finite() || !r_t.is_finite() || r_n <= 0.0 || r_t <= 0.0 || !fn_init.is_finite() {
+    let fn_init_raw = -v_target[0] / prob.delassus[0][0];
+    if !r_n.is_finite() || !r_t.is_finite() || r_n <= 0.0 || r_t <= 0.0 || !fn_init_raw.is_finite()
+    {
         return Err(ContactSolverError::NonFiniteInput {
             field: "solution_overflow",
         });
     }
+    let fn_init = fn_init_raw.max(0.0);
 
     let mut lam = LorentzImpulse::new(fn_init, 0.0, 0.0);
     let mut residual = f64::INFINITY;
@@ -176,16 +178,22 @@ pub fn solve_lorentz_socp(
             v_target[1] + w_lam[1],
             v_target[2] + w_lam[2],
         ];
-        // Normal projection: fn >= 0, v_n >= 0, fn * v_n == 0
-        let fn_next = (lam.fn_n - r_n * v_eff[0]).max(0.0);
-        // Tangential projection onto circular disk ||ft||_2 <= mu * fn_next
-        let ft1_raw = lam.ft1 - r_t * v_eff[1];
-        let ft2_raw = lam.ft2 - r_t * v_eff[2];
-        if !fn_next.is_finite() || !ft1_raw.is_finite() || !ft2_raw.is_finite() {
+        if !v_eff[0].is_finite() || !v_eff[1].is_finite() || !v_eff[2].is_finite() {
             return Err(ContactSolverError::NonFiniteInput {
                 field: "solution_overflow",
             });
         }
+        // Normal projection: fn >= 0, v_n >= 0, fn * v_n == 0
+        let fn_raw = lam.fn_n - r_n * v_eff[0];
+        // Tangential projection onto circular disk ||ft||_2 <= mu * fn_next
+        let ft1_raw = lam.ft1 - r_t * v_eff[1];
+        let ft2_raw = lam.ft2 - r_t * v_eff[2];
+        if !fn_raw.is_finite() || !ft1_raw.is_finite() || !ft2_raw.is_finite() {
+            return Err(ContactSolverError::NonFiniteInput {
+                field: "solution_overflow",
+            });
+        }
+        let fn_next = fn_raw.max(0.0);
         let ft_norm = ft1_raw.hypot(ft2_raw);
         let limit = prob.mu * fn_next;
         let (ft1_next, ft2_next) = if limit.is_finite() && ft_norm > limit && ft_norm > 0.0 {
@@ -221,22 +229,23 @@ pub fn solve_lorentz_socp(
         prob.v_free[2] + w_lam[2],
     ];
     // Energy dissipated by contact impulse: -(v_free + v_post)/2 . lambda (split normal vs tangential)
-    let impact_dissipation_j = (-0.5 * (prob.v_free[0] + v_post[0]) * lam.fn_n).max(0.0);
-    let friction_dissipation_j = (-0.5
-        * ((prob.v_free[1] + v_post[1]) * lam.ft1 + (prob.v_free[2] + v_post[2]) * lam.ft2))
-        .max(0.0);
+    let raw_impact_diss = -0.5 * (prob.v_free[0] + v_post[0]) * lam.fn_n;
+    let raw_friction_diss =
+        -0.5 * ((prob.v_free[1] + v_post[1]) * lam.ft1 + (prob.v_free[2] + v_post[2]) * lam.ft2);
     if !lam.fn_n.is_finite()
         || !lam.ft1.is_finite()
         || !lam.ft2.is_finite()
         || v_post.iter().any(|v| !v.is_finite())
         || !residual.is_finite()
-        || !impact_dissipation_j.is_finite()
-        || !friction_dissipation_j.is_finite()
+        || !raw_impact_diss.is_finite()
+        || !raw_friction_diss.is_finite()
     {
         return Err(ContactSolverError::NonFiniteInput {
             field: "solution_overflow",
         });
     }
+    let impact_dissipation_j = raw_impact_diss.max(0.0);
+    let friction_dissipation_j = raw_friction_diss.max(0.0);
 
     Ok(ContactSolution {
         impulse: lam,

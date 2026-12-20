@@ -49,9 +49,13 @@ impl PowerInvariantDqCurrent {
     /// Ohmic copper dissipation `R_phase * (i_d^2 + i_q^2)` (invariant under Clarke-Park!).
     #[must_use]
     pub fn copper_loss(self, phase_resistance: Resistance) -> Power {
+        let r = phase_resistance.value();
+        if !r.is_finite() {
+            return Power::new(f64::NAN);
+        }
         let id = self.i_d.value();
         let iq = self.i_q.value();
-        Power::new(phase_resistance.value().max(0.0) * (id * id + iq * iq))
+        Power::new(r.max(0.0) * (id * id + iq * iq))
     }
 }
 

@@ -892,7 +892,9 @@ fn canonical_root_payload(
     expires_unix_s: u64,
 ) -> String {
     format!(
-        "frob.macaroon/1|id={token_id}|scope={scope}|class={}|mem={}|cores={}|wall={}|dev={}|dhm={}|exp={expires_unix_s}",
+        "frob.macaroon/1|id_len={}|id={token_id}|scope_len={}|scope={scope}|class={}|mem={}|cores={}|wall={}|dev={}|dhm={}|exp={expires_unix_s}",
+        token_id.len(),
+        scope.len(),
         class.as_str(),
         limits.mem_gib,
         limits.cores,
@@ -1167,7 +1169,17 @@ pub fn admit_envelope_demand(
         ));
     }
 
-    // Step 2d: Check local escrow shard capacity (`FROB-REF-761`) WITHOUT debiting until Step 3 passes.
+    // Step 2d: Check escrow fleet scope binding and local shard capacity (`FROB-REF-761`)
+    // WITHOUT debiting until Step 3 passes.
+    if fleet.scope != resolved_scope {
+        return Err(refusal_761(
+            "/envelope_scope",
+            resolved_scope,
+            format!("escrow fleet bound to scope `{}`", fleet.scope),
+            "scope",
+            "debit the escrow fleet bound to the resolved envelope scope",
+        ));
+    }
     let demand_milli = demand.demand_limits.device_hours_milli;
     let Some(shard) = fleet.shards.get(&demand.host_id) else {
         return Err(refusal_761(

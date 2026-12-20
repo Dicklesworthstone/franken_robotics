@@ -200,6 +200,23 @@ fn macaroon_monotone_attenuation_and_widening_negative_controls() {
         .verify(&wrong_key, "gate:GATE-SPARK-03", 1_800_000_000)
         .expect_err("wrong root key must refuse");
     assert_eq!(bad_key.code, RefusalCode::FrobRef761);
+
+    // Negative control 6: delimiter-injection field boundary shift MUST refuse FROB-REF-761.
+    let delim_tok = MacaroonScopeToken::mint(
+        &root_key,
+        "t1",
+        "foo|scope=bar",
+        EnvelopeClass::E1,
+        root_limits,
+        2_000_000_000,
+    );
+    let mut shifted = delim_tok.clone();
+    shifted.token_id = "t1|scope=foo".to_owned();
+    shifted.scope = "bar".to_owned();
+    let forged_scope = shifted
+        .verify(&root_key, "bar", 1_800_000_000)
+        .expect_err("delimiter-shifted macaroon must refuse");
+    assert_eq!(forged_scope.code, RefusalCode::FrobRef761);
 }
 
 #[test]
@@ -324,6 +341,14 @@ fn convention_14_refusal_order_704_then_761_then_701() {
     assert_eq!(receipt.debited_milli, 1_000);
     assert_eq!(receipt.shard_remaining_milli, 1_000);
     fleet.verify_conservation().unwrap();
+
+    // 6. Cross-scope escrow fleet mismatch MUST refuse FROB-REF-761 without debiting fleet.
+    let mut wrong_fleet = EscrowFleet::new_uniform("gate:OTHER", 4_000, &["trj"]).unwrap();
+    let r6 = admit_envelope_demand(&policy, &mut wrong_fleet, &d_ok, Some((&tok, &root_key)))
+        .expect_err("cross-scope escrow fleet must refuse 761");
+    assert_eq!(r6.code, RefusalCode::FrobRef761);
+    assert_eq!(wrong_fleet.total_remaining(), 4_000);
+    wrong_fleet.verify_conservation().unwrap();
 }
 
 #[test]

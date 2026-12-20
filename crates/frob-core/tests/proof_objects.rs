@@ -24,11 +24,6 @@ use frob_core::proof::{
 use frob_core::registry::toml as strict_toml;
 
 #[allow(dead_code)] // Reuse the specimen builders without the example's CLI.
-#[expect(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "the example's CLI prints its JSON; this test only reuses its LP builders"
-)]
 #[path = "../examples/proof_specimens.rs"]
 mod proof_specimens;
 use proof_specimens::{build_stance_lp_farkas, build_stance_lp_primal};

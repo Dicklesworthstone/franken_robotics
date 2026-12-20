@@ -122,9 +122,9 @@ where
 
     let mut best: Vec<T> = items.to_vec();
     let mut granularity: usize = 2;
-    let mut budget_exhausted = false;
+    let mut converged = best.len() <= budget.min_elements;
 
-    while best.len() > budget.min_elements && evaluations < budget.max_evaluations {
+    while !converged && evaluations < budget.max_evaluations {
         let n = best.len();
         let chunks = granularity.min(n);
         let base_chunk = n / chunks;
@@ -139,17 +139,18 @@ where
         }
 
         let mut reduced = false;
+        let mut stopped_by_budget = false;
 
         // Phase 1: try keeping a single chunk (aggressive binary reduction)
         if chunks >= 2 {
             for &(start, end) in &ranges {
-                if evaluations >= budget.max_evaluations {
-                    budget_exhausted = true;
-                    break;
-                }
                 let cand_len = end.saturating_sub(start);
                 if cand_len < budget.min_elements || cand_len >= best.len() {
                     continue;
+                }
+                if evaluations >= budget.max_evaluations {
+                    stopped_by_budget = true;
+                    break;
                 }
                 let Some(slice) = best.get(start..end) else {
                     continue;
@@ -168,49 +169,62 @@ where
         }
 
         if reduced {
+            if best.len() <= budget.min_elements {
+                converged = true;
+            }
             continue;
         }
-        if budget_exhausted {
+        if stopped_by_budget {
             break;
         }
 
-        // Phase 2: try removing one chunk (complement)
-        for &(start, end) in &ranges {
-            if evaluations >= budget.max_evaluations {
-                budget_exhausted = true;
-                break;
-            }
-            let cand_len = best.len().saturating_sub(end.saturating_sub(start));
-            if cand_len < budget.min_elements || cand_len >= best.len() {
-                continue;
-            }
-            let mut cand = Vec::with_capacity(cand_len);
-            if let Some(left) = best.get(..start) {
-                cand.extend_from_slice(left);
-            }
-            if let Some(right) = best.get(end..) {
-                cand.extend_from_slice(right);
-            }
-            evaluations += 1;
-            if matches!(
-                check(&cand),
-                ShrinkVerdict::Reproduced { signature: ref observed } if tag_matches(observed, expected_signature)
-            ) {
-                best = cand;
-                granularity = (chunks.saturating_sub(1)).max(2);
-                reduced = true;
-                break;
+        // Phase 2: try removing one chunk (complement). When `chunks == 2`, the complements
+        // are identical to the two chunks already evaluated in Phase 1.
+        if chunks != 2 {
+            for &(start, end) in &ranges {
+                let cand_len = best.len().saturating_sub(end.saturating_sub(start));
+                if cand_len < budget.min_elements || cand_len >= best.len() {
+                    continue;
+                }
+                if evaluations >= budget.max_evaluations {
+                    stopped_by_budget = true;
+                    break;
+                }
+                let mut cand = Vec::with_capacity(cand_len);
+                if let Some(left) = best.get(..start) {
+                    cand.extend_from_slice(left);
+                }
+                if let Some(right) = best.get(end..) {
+                    cand.extend_from_slice(right);
+                }
+                evaluations += 1;
+                if matches!(
+                    check(&cand),
+                    ShrinkVerdict::Reproduced { signature: ref observed } if tag_matches(observed, expected_signature)
+                ) {
+                    best = cand;
+                    granularity = (chunks.saturating_sub(1)).max(2);
+                    reduced = true;
+                    break;
+                }
             }
         }
 
-        if !reduced {
-            if granularity >= best.len() {
-                break;
+        if reduced {
+            if best.len() <= budget.min_elements {
+                converged = true;
             }
+        } else if stopped_by_budget {
+            break;
+        } else if granularity >= best.len() {
+            converged = true;
+            break;
+        } else {
             granularity = (granularity.saturating_mul(2)).min(best.len());
         }
     }
 
+    let budget_exhausted = !converged && evaluations >= budget.max_evaluations;
     let witness_digest_hex = compute_witness_digest(expected_signature, &best, &fingerprint);
     Ok(ShrinkResult {
         initial_size: items.len(),

@@ -153,3 +153,97 @@ fn log_domain_sinkhorn_fails_closed_on_marginal_sum_overflow_and_invalid_toleran
         MorphOutcome::CbfSafeStopFallback { .. }
     ));
 }
+
+#[test]
+fn log_domain_sinkhorn_is_shift_invariant_under_large_cost_and_warm_start_offsets() {
+    let a = [0.25, 0.35, 0.40];
+    let b = [0.50, 0.30, 0.20];
+    // Use exact dyadic cost entries with offset 2^36 so `(c + offset) - offset == c` is exact
+    // in IEEE-754 f64 while unshifted `(f + g - C) / eps` loses >10 digits and fails to converge.
+    let d1 = 1.0 / 1024.0;
+    let d4 = 4.0 / 1024.0;
+    let base_cost = [
+        0.0, d1, d4, //
+        d1, 0.0, d1, //
+        d4, d1, 0.0,
+    ];
+    let offset = (1u64 << 36) as f64;
+    let shifted_cost: Vec<f64> = base_cost.iter().map(|&c| c + offset).collect();
+    let cfg = MorphPolicyConfig {
+        eps: 1e-3,
+        max_iters: 32,
+        marginal_tol: 1e-5,
+    };
+
+    let (base_plan, dual_f, dual_g) = match log_sinkhorn_morph(&a, &b, &base_cost, cfg, None) {
+        MorphOutcome::Converged {
+            plan,
+            dual_f,
+            dual_g,
+            ..
+        } => (plan, dual_f, dual_g),
+        MorphOutcome::CbfSafeStopFallback { reason, .. } => {
+            panic!("base cost should converge: {reason}");
+        }
+    };
+    match log_sinkhorn_morph(&a, &b, &shifted_cost, cfg, None) {
+        MorphOutcome::Converged {
+            plan,
+            marginal_error,
+            ..
+        } => {
+            assert!(marginal_error <= 1e-5);
+            for (p0, p1) in base_plan.iter().zip(plan.iter()) {
+                assert!(
+                    (p0 - p1).abs() < 1e-12,
+                    "large constant cost shift must preserve transport plan exactly: {p0} vs {p1}"
+                );
+            }
+        }
+        MorphOutcome::CbfSafeStopFallback { reason, .. } => {
+            panic!("large constant cost shift must not suffer cancellation fallback: {reason}");
+        }
+    }
+
+    // Dual potentials shifted by (+S, -S) represent the identical transport coupling and
+    // must still warm-start cleanly without cancellation (1 iteration at 1e8; <= 4 at 1e9,
+    // where uncentered Sinkhorn fails to converge within K=32).
+    let shifted_f_8: Vec<f64> = dual_f.iter().map(|&v| v + 1.0e8).collect();
+    let shifted_g_8: Vec<f64> = dual_g.iter().map(|&v| v - 1.0e8).collect();
+    let warm_8 = log_sinkhorn_morph(
+        &a,
+        &b,
+        &shifted_cost,
+        cfg,
+        Some((&shifted_f_8, &shifted_g_8)),
+    );
+    assert!(matches!(
+        warm_8,
+        MorphOutcome::Converged { iterations: 1, .. }
+    ));
+
+    let shifted_f_9: Vec<f64> = dual_f.iter().map(|&v| v + 1.0e9).collect();
+    let shifted_g_9: Vec<f64> = dual_g.iter().map(|&v| v - 1.0e9).collect();
+    match log_sinkhorn_morph(
+        &a,
+        &b,
+        &shifted_cost,
+        cfg,
+        Some((&shifted_f_9, &shifted_g_9)),
+    ) {
+        MorphOutcome::Converged {
+            iterations,
+            marginal_error,
+            ..
+        } => {
+            assert!(
+                iterations <= 4,
+                "expected fast warm start, got {iterations}"
+            );
+            assert!(marginal_error <= 1e-5);
+        }
+        MorphOutcome::CbfSafeStopFallback { reason, .. } => {
+            panic!("shifted warm start at 1e9 should converge cleanly: {reason}");
+        }
+    }
+}

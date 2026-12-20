@@ -81,6 +81,71 @@ fn world_shrinker_isolates_minimal_witness_and_rejects_clean_baseline() {
         err,
         Err(ShrinkError::BaselineDidNotReproduce { .. })
     ));
+
+    // Exact budget boundary: max_evaluations == 1 on a shrinkable sequence must report
+    // budget_exhausted == true, whereas an already-minimal 1-element input reports false.
+    let tight = shrink_sequence(
+        &[17u32, 83],
+        "collision:rack",
+        ShrinkBudget {
+            max_evaluations: 1,
+            min_elements: 1,
+        },
+        |cand| {
+            if cand.contains(&17) && cand.contains(&83) {
+                ShrinkVerdict::Reproduced {
+                    signature: "collision:rack".to_owned(),
+                }
+            } else {
+                ShrinkVerdict::Clean
+            }
+        },
+        |x| x.to_le_bytes().to_vec(),
+    )
+    .expect("tight budget returns baseline witness");
+    assert_eq!(tight.evaluations, 1);
+    assert!(tight.budget_exhausted);
+
+    // Irreducible 2-element witness converges in exactly 3 evaluations (baseline + 2 singletons,
+    // without re-evaluating identical 2-chunk complements) with budget_exhausted == false.
+    let exact_converged = shrink_sequence(
+        &[17u32, 83],
+        "collision:rack",
+        ShrinkBudget {
+            max_evaluations: 3,
+            min_elements: 1,
+        },
+        |cand| {
+            if cand.contains(&17) && cand.contains(&83) {
+                ShrinkVerdict::Reproduced {
+                    signature: "collision:rack".to_owned(),
+                }
+            } else {
+                ShrinkVerdict::Clean
+            }
+        },
+        |x| x.to_le_bytes().to_vec(),
+    )
+    .expect("exact convergence at budget boundary");
+    assert_eq!(exact_converged.minimal_items, vec![17, 83]);
+    assert_eq!(exact_converged.evaluations, 3);
+    assert!(!exact_converged.budget_exhausted);
+
+    let already_min = shrink_sequence(
+        &[17u32],
+        "single",
+        ShrinkBudget {
+            max_evaluations: 1,
+            min_elements: 1,
+        },
+        |_| ShrinkVerdict::Reproduced {
+            signature: "single".to_owned(),
+        },
+        |x| x.to_le_bytes().to_vec(),
+    )
+    .expect("already minimal");
+    assert_eq!(already_min.evaluations, 1);
+    assert!(!already_min.budget_exhausted);
 }
 
 #[test]

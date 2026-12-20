@@ -52,6 +52,9 @@ pub enum MorphOutcome {
 fn log_sum_exp(xs: &[f64]) -> f64 {
     let mut m = f64::NEG_INFINITY;
     for &x in xs {
+        if x.is_nan() {
+            return f64::NAN;
+        }
         if x > m {
             m = x;
         }
@@ -124,12 +127,30 @@ pub fn log_sinkhorn_morph(
         };
     }
 
-    let mut f = match warm_start {
-        Some((wf, _)) if wf.len() == n && wf.iter().all(|v| v.is_finite()) => wf.to_vec(),
-        _ => vec![0.0; n],
-    };
+    // Subtract the constant minimum cost shift so Sinkhorn is exact and free of catastrophic
+    // cancellation even when cost has a huge constant offset (e.g. C_0 = 1e13 at eps = 1e-3).
+    let c_shift = cost.iter().copied().fold(f64::INFINITY, f64::min);
+    let shifted_cost: Vec<f64> = cost.iter().map(|&c| c - c_shift).collect();
+    if shifted_cost.iter().any(|v| !v.is_finite()) {
+        return MorphOutcome::CbfSafeStopFallback {
+            reason: "cbf-safe-stop-fallback: shifted cost range overflowed".to_owned(),
+            iterations: 0,
+            marginal_error: f64::INFINITY,
+        };
+    }
+
+    let mut f = vec![0.0; n];
     let mut g = match warm_start {
-        Some((_, wg)) if wg.len() == m && wg.iter().all(|v| v.is_finite()) => wg.to_vec(),
+        Some((_, wg)) if wg.len() == m && wg.iter().all(|v| v.is_finite()) => {
+            // Center warm-start dual potential g (invariant under (f + s, g - s)) so shifted
+            // warm-starts never lose precision in `(g[j] - shifted_cost) / eps`.
+            let g_mean = wg.iter().sum::<f64>() / (m as f64);
+            if g_mean.is_finite() {
+                wg.iter().map(|&v| v - g_mean).collect()
+            } else {
+                vec![0.0; m]
+            }
+        }
         _ => vec![0.0; m],
     };
 
@@ -140,17 +161,17 @@ pub fn log_sinkhorn_morph(
 
     for iter in 0..cfg.max_iters {
         iters = iter + 1;
-        // f_i = eps * log(a_i) - eps * logsumexp_j((g_j - C_{ij}) / eps)
+        // f_i = eps * log(a_i) - eps * logsumexp_j((g_j - C'_{ij}) / eps)
         for i in 0..n {
             for j in 0..m {
-                scratch_m[j] = (g[j] - cost[i * m + j]) / cfg.eps;
+                scratch_m[j] = (g[j] - shifted_cost[i * m + j]) / cfg.eps;
             }
             f[i] = cfg.eps * (log_a[i] - log_sum_exp(&scratch_m));
         }
-        // g_j = eps * log(b_j) - eps * logsumexp_i((f_i - C_{ij}) / eps)
+        // g_j = eps * log(b_j) - eps * logsumexp_i((f_i - C'_{ij}) / eps)
         for j in 0..m {
             for i in 0..n {
-                scratch_n[i] = (f[i] - cost[i * m + j]) / cfg.eps;
+                scratch_n[i] = (f[i] - shifted_cost[i * m + j]) / cfg.eps;
             }
             g[j] = cfg.eps * (log_b[j] - log_sum_exp(&scratch_n));
         }
@@ -161,7 +182,7 @@ pub fn log_sinkhorn_morph(
         for i in 0..n {
             let mut row_sum = 0.0;
             for j in 0..m {
-                let p_ij = ((f[i] + g[j] - cost[i * m + j]) / cfg.eps).exp();
+                let p_ij = ((f[i] + g[j] - shifted_cost[i * m + j]) / cfg.eps).exp();
                 row_sum += p_ij;
                 col_sums[j] += p_ij;
             }
@@ -172,7 +193,11 @@ pub fn log_sinkhorn_morph(
             .enumerate()
             .map(|(j, &cs)| (cs - b[j] / sum_b).abs())
             .sum();
-        marginal_err = row_err.max(col_err);
+        marginal_err = if !row_err.is_finite() || !col_err.is_finite() {
+            f64::NAN
+        } else {
+            row_err.max(col_err)
+        };
 
         if marginal_err.is_finite()
             && marginal_err <= cfg.marginal_tol
@@ -182,17 +207,20 @@ pub fn log_sinkhorn_morph(
             let mut plan = Vec::with_capacity(n * m);
             for i in 0..n {
                 for j in 0..m {
-                    plan.push(((f[i] + g[j] - cost[i * m + j]) / cfg.eps).exp());
+                    plan.push(((f[i] + g[j] - shifted_cost[i * m + j]) / cfg.eps).exp());
                 }
             }
-            if plan.iter().all(|v| v.is_finite() && *v >= 0.0) {
+            let dual_f: Vec<f64> = f.iter().map(|&v| v + c_shift).collect();
+            if plan.iter().all(|v| v.is_finite() && *v >= 0.0)
+                && dual_f.iter().all(|v| v.is_finite())
+            {
                 return MorphOutcome::Converged {
                     plan,
                     rows: n,
                     cols: m,
                     iterations: iters,
                     marginal_error: marginal_err,
-                    dual_f: f,
+                    dual_f,
                     dual_g: g,
                 };
             }

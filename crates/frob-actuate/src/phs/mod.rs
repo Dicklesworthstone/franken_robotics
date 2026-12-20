@@ -41,19 +41,30 @@ impl MotorPhsElement {
     /// Total Hamiltonian stored energy `H = 0.5 * L * i^2 + 0.5 * J * omega^2`.
     #[must_use]
     pub fn hamiltonian_energy(&self, state: MotorPhsState) -> Energy {
+        let l = self.inductance.value();
+        let j = self.rotor_inertia.value();
         let i = state.current.value();
         let w = state.rotor_speed.value();
-        let h_mag = 0.5 * self.inductance.value().max(0.0) * i * i;
-        let h_kin = 0.5 * self.rotor_inertia.value().max(0.0) * w * w;
+        if !l.is_finite() || !j.is_finite() || !i.is_finite() || !w.is_finite() {
+            return Energy::new(f64::NAN);
+        }
+        let h_mag = 0.5 * l.max(0.0) * i * i;
+        let h_kin = 0.5 * j.max(0.0) * w * w;
         Energy::new(h_mag + h_kin)
     }
 
-    /// Structural passivity check (`PO-SINEW-01`): `L > 0`, `R >= 0`, `J > 0`.
+    /// Structural passivity check (`PO-SINEW-01`): finite `L > 0`, `R >= 0`, `J > 0`, finite `Kt`.
     #[must_use]
     pub fn is_structurally_passive(&self) -> bool {
-        self.inductance.value() > 0.0
-            && self.resistance.value() >= 0.0
-            && self.rotor_inertia.value() > 0.0
+        let l = self.inductance.value();
+        let r = self.resistance.value();
+        let j = self.rotor_inertia.value();
+        l.is_finite()
+            && l > 0.0
+            && r.is_finite()
+            && r >= 0.0
+            && j.is_finite()
+            && j > 0.0
             && self.torque_constant.value().is_finite()
     }
 

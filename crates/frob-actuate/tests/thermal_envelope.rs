@@ -283,7 +283,7 @@ fn thermal_and_motor_envelope_fail_closed_on_nan_instead_of_bypassing_current_li
     // L1 screening, stiction row, PHS implicit-midpoint, and gearbox must fail closed on NaN/invalid inputs
     use frob_actuate::ladder::{ScreeningVerdict, screen_l1_operating_point};
     use frob_actuate::phs::{MotorPhsElement, MotorPhsState};
-    use frob_actuate::rows::evaluate_stiction_row;
+    use frob_actuate::rows::{evaluate_stiction_row, reflected_rotor_inertia};
     use frob_core::qty::{Inductance, MomentOfInertia};
 
     assert_eq!(
@@ -337,4 +337,31 @@ fn thermal_and_motor_envelope_fail_closed_on_nan_instead_of_bypassing_current_li
     }
     .evaluate(Torque::new(1.0), AngularVelocity::new(1.0));
     assert!(bad_gear.friction_loss_power.value().is_nan());
+
+    // Infinite PHS parameters must fail structural passivity, and NaN inductance / inertia must
+    // propagate NaN rather than collapsing to 0.0 via f64::NAN.max(0.0).
+    let inf_phs = MotorPhsElement {
+        inductance: Inductance::new(f64::INFINITY),
+        ..phs
+    };
+    assert!(!inf_phs.is_structurally_passive());
+    let nan_phs = MotorPhsElement {
+        inductance: Inductance::new(f64::NAN),
+        ..phs
+    };
+    assert!(!nan_phs.is_structurally_passive());
+    assert!(
+        nan_phs
+            .hamiltonian_energy(MotorPhsState {
+                current: Current::new(2.0),
+                rotor_speed: AngularVelocity::new(0.0),
+            })
+            .value()
+            .is_nan()
+    );
+    assert!(
+        reflected_rotor_inertia(MomentOfInertia::new(f64::NAN), Ratio::new(10.0))
+            .value()
+            .is_nan()
+    );
 }

@@ -119,7 +119,7 @@ fn cli_delivery_controls_do_not_change_request_identity() {
                 OnCancel::Leave
             }
         );
-        // These controls still reach the handler, but never alter the admission
+        // These controls still reach dispatch, but never alter the admission
         // identity on flat or split requests, before or after RPC framing.
         let transport = cli_request(&[]).with_common(resolved.common.clone());
         for request in [&request, &transport] {
@@ -133,6 +133,103 @@ fn cli_delivery_controls_do_not_change_request_identity() {
     assert_eq!(baseline.common.idempotency_key, None);
     // M0 still allows missing keys; N32a-09 owns the later 805 admission refusal.
     assert!(lookup("sim.run").unwrap().needs_key());
+}
+
+#[cfg(feature = "handlers")]
+#[test]
+fn estimate_only_does_not_publish_an_audit_bundle() {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use frob_verbs::dispatch::{Dispatch, DispatchCx, InProcess, SessionAuth};
+    use frob_verbs::handlers::handler_table;
+
+    let scratch = std::env::var_os("BIG_SCRATCH")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let started_ns = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = scratch.join(format!("frob-estimate-{}-{started_ns}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let input = root.join("input.json");
+    let output = root.join("bundle");
+    fs::write(
+        &input,
+        br#"{"dataset_scope":"synthetic","metadata":{"weather":"clear"}}"#,
+    )
+    .unwrap();
+
+    let entry = *lookup("wm.export-audit").unwrap();
+    let raw = lookup_input_schema(entry.name).unwrap();
+    let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+    let runner = InProcess::new(pipeline_for(entry, &merged), handler_table());
+    let request = |flag: Option<&str>| {
+        let mut argv = vec![
+            "nexar-1b".to_owned(),
+            "--audit".to_owned(),
+            input.to_str().unwrap().to_owned(),
+            "--out".to_owned(),
+            output.to_str().unwrap().to_owned(),
+            "--key".to_owned(),
+            "audit-estimate".to_owned(),
+        ];
+        argv.extend(flag.map(str::to_owned));
+        let args = parse_arguments(&json(raw), &entry.common_properties(), &argv).unwrap();
+        Request::new(entry.name, args)
+    };
+    let submit = |req: &Request| {
+        let stream = runner.submit(&DispatchCx::new(), req).unwrap();
+        let (progress, env) = stream.into_parts().unwrap();
+        assert!(progress.is_empty());
+        env
+    };
+    let flat = request(Some("--estimate"));
+    let split = request(None).with_common(CommonArgs {
+        estimate_only: true,
+        ..Default::default()
+    });
+    let denied = flat
+        .clone()
+        .with_auth(SessionAuth::scoped("limited", ["wm:run"]));
+    assert_eq!(submit(&denied).refusal_code(), Some("FROB-REF-720"));
+    let invalid = Request::new(entry.name, json(r#"{"estimate_only":true}"#));
+    assert_eq!(submit(&invalid).refusal_code(), Some("FROB-REF-802"));
+
+    for req in [flat, rpc_round_trip(&split)] {
+        let env = submit(&req);
+        assert_eq!(env.refusal_code(), Some("FROB-REF-724"), "{}", env.as_str());
+        assert_eq!(env.exit().code(), 5);
+        let refusal = env.tree().get("refusal").unwrap();
+        assert_eq!(
+            refusal.get("pointer").and_then(Tree::as_str),
+            Some("/mechanism")
+        );
+        assert_eq!(
+            refusal.get("observed").and_then(Tree::as_str),
+            Some("estimate")
+        );
+        assert!(env.tree().get("job").is_none());
+        let cost = env.tree().get("cost").unwrap();
+        for key in ["wall_ms", "cpu_core_s", "gpu_s"] {
+            assert_eq!(cost.get(key).and_then(Tree::as_f64), Some(0.0));
+        }
+        assert!(!output.try_exists().unwrap());
+    }
+    // The same key and output path must remain available to the requested run.
+    let env = submit(&request(Some("--estimate=false")));
+    assert_eq!(env.exit().code(), 0, "{}", env.as_str());
+    let audit = json(&fs::read_to_string(output.join("audit.json")).unwrap());
+    assert_eq!(
+        audit
+            .get("metadata")
+            .and_then(|m| m.get("weather"))
+            .and_then(Tree::as_str),
+        Some("clear")
+    );
+    assert!(output.join("manifest.b3").is_file());
+    assert!(output.join("REPORT.md").is_file());
 }
 
 #[test]

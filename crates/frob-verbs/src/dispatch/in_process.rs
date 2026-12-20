@@ -2,7 +2,7 @@
 //! (bead N32a-04, §32.3).
 //!
 //! Executes pipeline steps 1–5 via [`Pipeline`], checks step 6 (`FROB-REF-724` when no handler
-//! is registered), and routes step 7:
+//! or resource estimator is linked for the requested operation), and routes step 7:
 //! - `read`, `mutate`, and `admin` run in the calling process through [`HandlerTable`].
 //! - `run` verbs forward to `frobd` via [`DaemonClient`] whenever a daemon answers.
 //! - With no daemon answering: CPU-tier `run` runs in process with `executor: in-process`
@@ -25,7 +25,7 @@ use frob_core::refusal::{RefusalFingerprint, Repair, RetryPolicy};
 use frob_core::registry::refusals::RefusalRegistry;
 
 use crate::envelope::{Bound, Cost, Envelope, FaultContext, HandlerFault, RefusalFields, Warning};
-use crate::registry::{Kind, LintError};
+use crate::registry::{Kind, LintError, lookup_in};
 
 use super::pipeline::Pipeline;
 use super::socket::{DaemonClient, SocketError};
@@ -269,10 +269,7 @@ impl InProcess {
         let event_read =
             resolved.verb == "control.symmetry" && resolved.args.get("events").is_some();
         #[cfg(feature = "meter")]
-        let run = if (local_run || event_read)
-            && !self.synthetic_fixture
-            && !resolved.common.estimate_only
-        {
+        let run = if (local_run || event_read) && !self.synthetic_fixture {
             use crate::envelope_meter::{Error, local};
             match local::start(
                 resolved,
@@ -443,6 +440,36 @@ impl Dispatch for InProcess {
             return Ok(JobStream::single_envelope(env));
         };
 
+        // An estimate shares a digest with the run, but must never submit that job.
+        // Until N32a-15 links estimators, refuse before either execution route.
+        if resolved.common.estimate_only {
+            let entry = lookup_in(self.pipeline.verbs(), &resolved.verb).ok_or_else(|| {
+                DispatchError::Protocol("resolved verb missing from the dispatch registry".into())
+            })?;
+            let env = self.pipeline.refusal_envelope(
+                entry.name,
+                "FROB-REF-724",
+                RefusalFields {
+                    message: format!(
+                        "Resource estimate unavailable for `{}` (reason=not-linked, mechanism=estimate, declared_tier={}). No work was submitted.",
+                        entry.name, entry.tier
+                    ),
+                    pointer: "/mechanism".to_owned(),
+                    observed: "estimate".to_owned(),
+                    required: "a linked resource estimator".to_owned(),
+                    unit: String::new(),
+                    detail: None,
+                    affected_claims: Vec::new(),
+                    retry: RetryPolicy::Never,
+                    repairs: vec![Repair::with_detail(
+                        "frob capabilities --json",
+                        "Check which capabilities are available in this build.",
+                    )],
+                },
+            )?;
+            return Ok(JobStream::single_envelope(env));
+        }
+
         // Step 7: Route by (kind, run_tier, daemon reachability).
         match resolved.kind {
             Kind::Read | Kind::Mutate | Kind::Admin => {
@@ -515,6 +542,54 @@ mod tests {
                 .and_then(Tree::as_str),
             Some("never")
         );
+    }
+
+    #[test]
+    fn estimate_does_not_submit_cpu_or_device_jobs_to_a_daemon() {
+        use crate::dispatch::{CommonArgs, InputSchema};
+
+        let refusals = fixture::synthetic_refusals();
+        let sock = test_socket_path("estimate");
+        let server = RpcServerHandle::spawn_current_uid(
+            &sock,
+            fixture::synthetic_dispatch_service(),
+            refusals.clone(),
+        )
+        .unwrap();
+        let client = DaemonClient::new(&sock, refusals.clone()).unwrap();
+        // Like the CLI, serve the schema with the registry's common controls.
+        let entry = *lookup_in(fixture::SYNTHETIC_VERBS, "sim.run").unwrap();
+        let raw = fixture::synthetic_schema_json(entry.name);
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        let schema = InputSchema::compile_for(&entry, &merged, &refusals).unwrap();
+        let pipe = Pipeline::new(
+            vec![entry],
+            [(entry.name.to_owned(), schema)].into(),
+            refusals,
+        );
+        let runner = InProcess::new(pipe, fixture::synthetic_handler_table()).with_daemon(client);
+        let cx = DispatchCx::new();
+        for tier in ["cpu", "device"] {
+            let args = Tree::Obj(vec![
+                ("design".into(), Tree::Str("quad-a".into())),
+                ("duration_s".into(), Tree::Num("1".into())),
+                ("tier".into(), Tree::Str(tier.into())),
+            ]);
+            let run = Request::new(entry.name, args);
+            let request = run.clone().with_common(CommonArgs {
+                estimate_only: true,
+                ..Default::default()
+            });
+            let before = server.request_count();
+            let (progress, env) = runner.submit(&cx, &request).unwrap().into_parts().unwrap();
+            assert!(progress.is_empty());
+            assert_eq!(env.refusal_code(), Some("FROB-REF-724"), "{}", env.as_str());
+            assert_eq!(server.request_count(), before);
+            let (_, env) = runner.submit(&cx, &run).unwrap().into_parts().unwrap();
+            assert_eq!(env.exit(), ExitCode::Completed, "{}", env.as_str());
+            assert_eq!(server.request_count(), before + 1);
+        }
+        server.shutdown().unwrap();
     }
 
     #[test]

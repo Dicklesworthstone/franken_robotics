@@ -348,13 +348,27 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
-# 1. e2e_init <script> <bead>
+# 1. e2e_init <script> <bead> [script arguments...]
 # ---------------------------------------------------------------------------
 e2e_init() {
   [ "$#" -ge 2 ] || _e2e_harness_error "e2e_init requires <script> <bead>"
   E2E_SCRIPT="$1"
   E2E_BEAD="$2"
   shift 2
+
+  # A forwarded --dry-run must stop before even building frob-e2e.
+  # Scripts that consume the flag themselves can still use E2E_DRY_RUN
+  # for logged previews. Arguments after -- belong to the child command.
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      --) break ;;
+      --dry-run)
+        printf '[dry-run] %s.sh\n' "$E2E_SCRIPT"
+        exit 77
+        ;;
+    esac
+  done
 
   _e2e_ensure_tool
 

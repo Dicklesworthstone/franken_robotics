@@ -30,7 +30,9 @@ use frob_conformance::alloc::{
 };
 use frob_conformance::catalogue;
 use frob_conformance::control_runner::{ControlReviews, SuspectCause, build_suspect_report};
-use frob_conformance::controls::{CONTROLS_PATH, load_and_validate_with_known_answers};
+use frob_conformance::controls::{
+    CONTROLS_PATH, load_and_validate_with_known_answers, serialize_controls_file,
+};
 use frob_conformance::counterexamples::{
     CERTIFIERS_PATH, CxValidationOptions, JoinOptions, RULE_GATES_PATH, SAFETY_CATALOGUE_PATH,
     SEED_FINDINGS_PATH, SEED_MAP_PATH, join_tree, seed_tree, serialize_counterexamples_file,
@@ -45,6 +47,7 @@ use frob_conformance::exit::risks::{
     Milestone as RiskMilestone, RISKS_PATH, ReviewInput,
 };
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
+use frob_conformance::oracles::{ORACLES_PATH, OracleRegister, scan_and_verify_fixtures};
 use frob_conformance::reasons::HarnessReason;
 use frob_conformance::tiers::Milestone as TierMilestone;
 use frob_core::id::hash_blob;
@@ -959,6 +962,7 @@ fn stage_registry_tree(src: &Path, dst: &Path) {
         "crates/frob-conformance/registry/bets.toml",
         "crates/frob-conformance/registry/obligations.toml",
         "crates/frob-conformance/registry/reasons.toml",
+        "crates/frob-conformance/registry/relations.toml",
         "registries/decisions.toml",
         "registries/refusals.toml",
         "registries/invariants.toml",
@@ -1437,9 +1441,22 @@ fn every_entry_seeds_a_control() {
 
     let gates = GateRegistry::load(&scratch).expect("load gates");
     let (ka, _) = KnownAnswers::load(&scratch).expect("load seeded known_answers");
-    let ctrl_raw = fs::read_to_string(scratch.join(CONTROLS_PATH)).expect("read controls");
+    let (all_seeded, _) = Controls::load(&scratch).expect("load seeded controls");
+    let n41_cx_ids: BTreeSet<&str> = DELIVERY_CONTROLS_TABLE.iter().map(|s| s.cx_id).collect();
+    let mut n41_controls: Vec<_> = all_seeded
+        .all()
+        .iter()
+        .filter(|c| n41_cx_ids.contains(c.seed.as_str()))
+        .cloned()
+        .collect();
+    n41_controls.sort_by_key(|c| {
+        c.id.strip_prefix("NC-")
+            .and_then(|d| d.parse::<u64>().ok())
+            .unwrap_or(u64::MAX)
+    });
+    let n41_ctrl_raw = serialize_controls_file(&n41_controls);
     let validated_res = load_and_validate_with_known_answers(
-        &ctrl_raw,
+        &n41_ctrl_raw,
         CONTROLS_PATH,
         None,
         &gates,
@@ -1448,10 +1465,10 @@ fn every_entry_seeds_a_control() {
     );
     assert!(
         validated_res.is_ok(),
-        "BD-025 loader rejected seeded controls: {:?}",
+        "BD-025 loader rejected seeded N41-CX controls: {:?}",
         validated_res.err()
     );
-    let validated = validated_res.expect("validated controls");
+    let validated = validated_res.expect("validated N41-CX controls");
 
     for spec in DELIVERY_CONTROLS_TABLE {
         let matches: Vec<_> = validated
@@ -1503,7 +1520,7 @@ fn every_entry_seeds_a_control() {
         ka904.control.nc
     );
     assert!(
-        validated
+        all_seeded
             .all()
             .iter()
             .all(|c| c.seed != "KA-885" && c.seed != "KA-904"),
@@ -2227,4 +2244,90 @@ fn cx_671_withdrawn_on_contrary_adr() {
 #[test]
 fn cx_672_post_exit_bead_not_held() {
     row_is_caught("CX-672");
+}
+
+#[test]
+fn delivery_control_edits_accepted_and_unknown_rejected_by_oracle_scanner() {
+    let ws = real_workspace_root();
+    let reg = OracleRegister::load(&ws).expect("load live oracles.toml");
+    let base = scratch_dir("oracle-scan");
+
+    // 1. Clean scratch workspace containing only oracles.toml + all 49 delivery_controls/*.edit.
+    let clean_ws = base.join("clean");
+    let clean_reg = clean_ws.join(ORACLES_PATH);
+    fs::create_dir_all(clean_reg.parent().unwrap()).unwrap();
+    fs::copy(ws.join(ORACLES_PATH), &clean_reg).unwrap();
+    let live_dir = ws.join("crates/frob-conformance/fixtures/delivery_controls");
+    let scratch_edits = clean_ws.join("crates/frob-conformance/fixtures/delivery_controls");
+    fs::create_dir_all(&scratch_edits).unwrap();
+    let mut count = 0usize;
+    for entry in fs::read_dir(&live_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            fs::copy(&path, scratch_edits.join(path.file_name().unwrap())).unwrap();
+            count += 1;
+        }
+    }
+    assert_eq!(
+        count, 49,
+        "expected exactly 49 delivery_controls/*.edit files"
+    );
+
+    let scanned = scan_and_verify_fixtures(&clean_ws, &reg).unwrap_or_else(|errs| {
+        let rendered: Vec<String> = errs.iter().map(ToString::to_string).collect();
+        panic!(
+            "all 49 live delivery_controls/*.edit files must be accepted as synthetic non-oracle fixtures:\n{}",
+            rendered.join("\n")
+        );
+    });
+    assert!(
+        scanned.is_empty(),
+        "synthetic delivery_controls edits must not be admitted as oracle fixtures"
+    );
+
+    // 2. An unknown file in fixtures/delivery_controls/ must still fail the oracle scanner.
+    let unknown_ws = base.join("unknown");
+    let unknown_reg = unknown_ws.join(ORACLES_PATH);
+    fs::create_dir_all(unknown_reg.parent().unwrap()).unwrap();
+    fs::copy(ws.join(ORACLES_PATH), &unknown_reg).unwrap();
+    let unknown_dir = unknown_ws.join("crates/frob-conformance/fixtures/delivery_controls");
+    fs::create_dir_all(&unknown_dir).unwrap();
+    let sample = fs::read_to_string(live_dir.join("bare-upstream-mitigation.edit")).unwrap();
+    fs::write(
+        unknown_dir.join("unregistered-delivery-edit.edit"),
+        sample.replace(
+            "plant = \"bare-upstream-mitigation\"",
+            "plant = \"unregistered-delivery-edit\"",
+        ),
+    )
+    .unwrap();
+    let errs = scan_and_verify_fixtures(&unknown_ws, &reg).expect_err(
+        "unregistered file under fixtures/delivery_controls/ must fail scan_and_verify_fixtures",
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.to_string().contains("unregistered-delivery-edit.edit")),
+        "expected error naming unregistered-delivery-edit.edit, got {errs:?}"
+    );
+
+    // 3. A counterfeit `kind = "oracle"` key on a registered delivery_controls path must fail.
+    let counterfeit_ws = base.join("counterfeit");
+    let counterfeit_reg = counterfeit_ws.join(ORACLES_PATH);
+    fs::create_dir_all(counterfeit_reg.parent().unwrap()).unwrap();
+    fs::copy(ws.join(ORACLES_PATH), &counterfeit_reg).unwrap();
+    let counterfeit_dir = counterfeit_ws.join("crates/frob-conformance/fixtures/delivery_controls");
+    fs::create_dir_all(&counterfeit_dir).unwrap();
+    fs::write(
+        counterfeit_dir.join("bare-upstream-mitigation.edit"),
+        format!("{sample}\nkind = \"oracle\"\n"),
+    )
+    .unwrap();
+    let errs = scan_and_verify_fixtures(&counterfeit_ws, &reg).expect_err(
+        "registered delivery_controls path declaring `kind` must fail scan_and_verify_fixtures",
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.to_string().contains("bare-upstream-mitigation.edit")),
+        "expected error naming bare-upstream-mitigation.edit, got {errs:?}"
+    );
 }

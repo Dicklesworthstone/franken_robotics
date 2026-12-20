@@ -120,7 +120,62 @@ fn null_fork_empty_dirty_set() {
     );
     assert_eq!(metrics.dirty_tile_updates, 0);
     assert_eq!(metrics.digest_mismatches, 0);
+    assert_eq!(metrics.first_mismatch, None);
     assert!(metrics.substep_samples.iter().all(|s| s.dirty_tiles == 0));
+}
+
+#[test]
+fn omitted_event_retains_first_difference_and_counts_later_tiles() {
+    let spec = GridSpec {
+        tiles_x: 12,
+        tiles_y: 9,
+        has_wall: false,
+        wall_x_left: 0,
+        doorway_y_start: 0,
+        doorway_y_end: 0,
+    };
+    let initial = vec![[0u32; CELLS_PER_TILE]; spec.total_tiles()];
+    let mut events = vec![SubstepEvents::new(); 4];
+    // The first step agrees. Deposit on two tiles in reverse row order.
+    for (x, y) in [(2, 6), (7, 3)] {
+        events[1].insert(
+            spec.idx(x, y),
+            TileEvent {
+                contact_active: true,
+                deposit_quanta: 50,
+                ..TileEvent::default()
+            },
+        );
+    }
+    let mut reference = initial.clone();
+    farfield_pilot::step_dense(spec, &initial, &mut reference, &events[1]);
+    let mut parent = run_parent(
+        spec,
+        initial,
+        0,
+        events.len(),
+        vec![SubstepEvents::new(); events.len()],
+        PlantMode::KeyWithoutEvents,
+    );
+    let fork = run_fork_both_arms(
+        &mut parent,
+        17,
+        0x5eed,
+        ForkAction::Stop,
+        &events,
+        PlantMode::KeyWithoutEvents,
+        true,
+    );
+    let diff = fork.first_mismatch.expect("stale dry tile after deposit");
+    assert_eq!((diff.substep, diff.tile_x, diff.tile_y), (1, 7, 3));
+    assert_eq!(diff.reuse, dry_tile_digest());
+    assert_eq!(
+        diff.no_reuse,
+        tile_content_digest(&reference[spec.idx(7, 3)])
+    );
+    assert_ne!(diff.reuse, diff.no_reuse);
+    assert_eq!(fork.digest_mismatches, 6);
+    assert_eq!(fork.substep_samples.len(), events.len());
 }
 
 #[test]

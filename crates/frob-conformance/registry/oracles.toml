@@ -152,6 +152,15 @@ roles = ["reference:key-order-pair"]
 family = ""
 held_out = ""
 
+[[oracle]]
+id = "KA-258/analytic"
+posture = "out-of-process"
+pin = { kind = "release", value = "3.15.0", sha256 = "" }
+admission = { test = "g0:ka_258_character_tables", control = "NC-0002", status = "not-admitted", date = "" }
+roles = ["reference:known-answers"]
+family = ""
+held_out = ""
+
 [[pin_move]]
 oracle = "mujoco-c-f64"
 from = "3.2.7"

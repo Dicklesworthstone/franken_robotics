@@ -70,12 +70,20 @@ _independent_fixture_sha256() {
 import hashlib, re, sys
 txt = open(sys.argv[1], "r", encoding="utf-8").read()
 zero = "0" * 64
-masked, n = re.subn(
-    r'(?m)^[ \t]*bytes_sha256\s*=\s*"[0-9a-f]{64}"',
-    f'bytes_sha256 = "{zero}"',
-    txt,
-    count=1,
-)
+if txt.lstrip().startswith("{"):
+    masked, n = re.subn(
+        r'("bytes_sha256"\s*:\s*")([0-9a-f]{64})"',
+        rf'\g<1>{zero}"',
+        txt,
+        count=1,
+    )
+else:
+    masked, n = re.subn(
+        r'(?m)^[ \t]*bytes_sha256\s*=\s*"[0-9a-f]{64}"',
+        f'bytes_sha256 = "{zero}"',
+        txt,
+        count=1,
+    )
 if n != 1:
     sys.exit(1)
 print(hashlib.sha256(masked.encode("utf-8")).hexdigest())
@@ -160,7 +168,8 @@ PY
         e2e_metric "oracle_findings_total" "${_e}" "findings" --observe
         ;;
       ORACLE)
-        e2e_metric "fixtures_oracle_${_a}" "${_b}" "fixtures" --observe
+        _oid_tag="$(printf '%s' "${_a}" | tr -c 'A-Za-z0-9_-' '_' | sed 's/_$//')"
+        e2e_metric "fixtures_oracle_${_oid_tag}" "${_b}" "fixtures" --observe
         ;;
       FIXTURE)
         _disk_hash="$(_independent_fixture_sha256 "${E2E_REPO_ROOT}/${_a}")"

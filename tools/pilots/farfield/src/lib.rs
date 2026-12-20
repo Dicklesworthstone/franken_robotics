@@ -1157,6 +1157,16 @@ pub struct SubstepSample {
     pub cone_tiles: u64,
 }
 
+/// First difference in substep and row-major tile order within a fork.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DigestMismatch {
+    pub substep: usize,
+    pub tile_x: usize,
+    pub tile_y: usize,
+    pub reuse: Digest,
+    pub no_reuse: Digest,
+}
+
 /// Complete measurement for one fork across both arms.
 #[derive(Debug, Clone)]
 pub struct ForkMetrics {
@@ -1169,6 +1179,7 @@ pub struct ForkMetrics {
     pub dirty_tile_updates: u64,
     pub total_tile_updates: u64,
     pub digest_mismatches: u64,
+    pub first_mismatch: Option<DigestMismatch>,
     pub cone_violations: u64,
     pub reuse_wall_s: f64,
     pub bookkeeping_wall_s: f64,
@@ -1376,6 +1387,7 @@ pub fn run_fork_both_arms(
 
     // --- Arm 2: Full no-reuse arm + exact tile-by-tile digest audit ---
     let mut digest_mismatches = 0u64;
+    let mut first_mismatch = None;
     let mut a = 1.0_f64;
     let mut b = 0.0_f64;
     let mut no_reuse_wall_s = 0.0_f64;
@@ -1403,6 +1415,15 @@ pub fn run_fork_both_arms(
                     tile_content_digest(tile)
                 };
                 if d_ref != expected[idx] {
+                    if digest_mismatches == 0 {
+                        first_mismatch = Some(DigestMismatch {
+                            substep: k,
+                            tile_x: idx % spec.tiles_x,
+                            tile_y: idx / spec.tiles_x,
+                            reuse: expected[idx],
+                            no_reuse: d_ref,
+                        });
+                    }
                     digest_mismatches += 1;
                 }
             }
@@ -1434,6 +1455,7 @@ pub fn run_fork_both_arms(
         dirty_tile_updates,
         total_tile_updates,
         digest_mismatches,
+        first_mismatch,
         cone_violations,
         reuse_wall_s,
         bookkeeping_wall_s,
@@ -2042,7 +2064,7 @@ fn push_variant_json(out: &mut String, v: &VariantReport) {
         }
         let _ = write!(
             out,
-            "{{\"a\":{:.6},\"action\":{},\"b\":{:.6},\"bookkeeping_wall_s\":{:.6},\"cone_violations\":{},\"d\":{:.8},\"digest_mismatches\":{},\"dirty_shrank\":{},\"dirty_tile_updates\":{},\"fork_address\":\"0x{:016x}\",\"fork_idx\":{},\"no_reuse_wall_s\":{:.6},\"reuse_wall_s\":{:.6},\"total_tile_updates\":{}}}",
+            "{{\"a\":{:.6},\"action\":{},\"b\":{:.6},\"bookkeeping_wall_s\":{:.6},\"cone_violations\":{},\"d\":{:.8},\"digest_mismatches\":{},\"dirty_shrank\":{},\"dirty_tile_updates\":{},\"first_mismatch\":",
             f.a,
             json_escape(f.action.as_str()),
             f.b,
@@ -2052,12 +2074,36 @@ fn push_variant_json(out: &mut String, v: &VariantReport) {
             f.digest_mismatches,
             f.dirty_shrank,
             f.dirty_tile_updates,
-            f.fork_address,
-            f.fork_idx,
-            f.no_reuse_wall_s,
-            f.reuse_wall_s,
-            f.total_tile_updates
         );
+        if let Some(diff) = f.first_mismatch {
+            let _ = write!(
+                out,
+                "{{\"no_reuse\":\"{}\",\"reuse\":\"{}\",\"substep\":{},\"tile_x\":{},\"tile_y\":{}}}",
+                digest_to_hex(&diff.no_reuse),
+                digest_to_hex(&diff.reuse),
+                diff.substep,
+                diff.tile_x,
+                diff.tile_y,
+            );
+        } else {
+            out.push_str("null");
+        }
+        let _ = write!(
+            out,
+            ",\"fork_address\":\"0x{:016x}\",\"fork_idx\":{},\"no_reuse_wall_s\":{:.6},\"reuse_wall_s\":{:.6},\"substep_samples\":[",
+            f.fork_address, f.fork_idx, f.no_reuse_wall_s, f.reuse_wall_s,
+        );
+        for (n, s) in f.substep_samples.iter().enumerate() {
+            if n > 0 {
+                out.push(',');
+            }
+            let _ = write!(
+                out,
+                "{{\"cone_tiles\":{},\"dirty_tiles\":{},\"substep\":{}}}",
+                s.cone_tiles, s.dirty_tiles, s.substep,
+            );
+        }
+        let _ = write!(out, "],\"total_tile_updates\":{}}}", f.total_tile_updates);
     }
     out.push(']');
     let _ = write!(

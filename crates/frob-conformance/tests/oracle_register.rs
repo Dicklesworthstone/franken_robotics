@@ -753,3 +753,96 @@ fn register_control_edits_validate_identity_and_refuse_unknown_or_counterfeit() 
         );
     }
 }
+
+#[test]
+fn json_oracle_fixtures_verified_and_tamper_rejected() {
+    let root = workspace_root();
+    let reg = OracleRegister::load(&root).expect("load live oracles.toml");
+    assert!(
+        reg.get("KA-258/analytic").is_some(),
+        "KA-258/analytic oracle row must be registered in oracles.toml"
+    );
+
+    for rel in [
+        "tests/fixtures/oracle/characters/C1.json",
+        "tests/fixtures/oracle/characters/S4.json",
+        "tests/fixtures/oracle/characters/C12xC2.json",
+    ] {
+        let content = fs::read_to_string(root.join(rel)).expect("read character oracle json");
+        let fx = parse_and_verify_fixture(&content, rel)
+            .unwrap_or_else(|e| panic!("JSON oracle `{rel}` must verify cleanly: {e}"));
+        assert_eq!(fx.oracle, "KA-258/analytic");
+        assert_eq!(fx.pin, "3.15.0");
+        assert_eq!(fx.bytes_sha256, compute_fixture_bytes_sha256(&content));
+        verify_fixture_against_workspace(&root, &reg, &fx)
+            .unwrap_or_else(|e| panic!("JSON oracle `{rel}` failed workspace verification: {e}"));
+    }
+
+    // Tampering a single payload field must fail cryptographic bytes_sha256 verification.
+    let rel = "tests/fixtures/oracle/characters/C1.json";
+    let content = fs::read_to_string(root.join(rel)).expect("read C1.json");
+    let tampered = content.replacen("\"order\":1", "\"order\":2", 1);
+    assert_ne!(tampered, content);
+    let err = parse_and_verify_fixture(&tampered, rel)
+        .expect_err("tampered JSON oracle payload must fail FixtureHashMismatch");
+    assert_eq!(err.kind, OracleErrorKind::FixtureHashMismatch);
+}
+
+#[test]
+fn marrow_plant_fixtures_accepted_and_unknown_rejected_by_oracle_scanner() {
+    let root = workspace_root();
+    let reg = OracleRegister::load(&root).expect("load live oracles.toml");
+
+    // 1. Clean scratch workspace with both tracked Marrow synthetic plant JSONs passes.
+    let ws_ok = scratch_dir("marrow-plants-ok");
+    for rel in [
+        "crates/frob-conformance/fixtures/marrow-plants/cx-021.json",
+        "crates/frob-conformance/fixtures/marrow-plants/cx-022.json",
+    ] {
+        let dst = ws_ok.join(rel);
+        fs::create_dir_all(dst.parent().unwrap()).expect("mkdir marrow-plants");
+        fs::copy(root.join(rel), &dst).expect("copy marrow plant json");
+    }
+    let ok_fixtures = scan_and_verify_fixtures(&ws_ok, &reg)
+        .expect("registered Marrow synthetic plant JSONs must pass oracle fixture scan");
+    assert!(
+        ok_fixtures.is_empty(),
+        "synthetic Marrow plant JSON must not be admitted as an oracle fixture"
+    );
+
+    // 2. Unregistered JSON file in `marrow-plants/` must fail closed.
+    let ws_unknown = scratch_dir("marrow-plants-unknown");
+    let unknown_rel = "crates/frob-conformance/fixtures/marrow-plants/cx-999.json";
+    let unknown_dst = ws_unknown.join(unknown_rel);
+    fs::create_dir_all(unknown_dst.parent().unwrap()).expect("mkdir marrow-plants");
+    fs::write(
+        &unknown_dst,
+        "{\"kind\":\"synthetic\",\"plant\":\"SPEC-C-03:cx-999\"}\n",
+    )
+    .expect("write unknown marrow plant");
+    let errs_unknown = scan_and_verify_fixtures(&ws_unknown, &reg)
+        .expect_err("unregistered JSON under marrow-plants/ must fail");
+    assert!(
+        errs_unknown
+            .iter()
+            .any(|e| e.kind == OracleErrorKind::FixtureHeaderMissing && e.subject == unknown_rel),
+        "expected fixture-header-missing on unregistered marrow plant, got: {errs_unknown:?}"
+    );
+
+    // 3. Counterfeit oracle claim on a tracked path must fail closed.
+    let ws_bad = scratch_dir("marrow-plants-counterfeit");
+    let tracked_rel = "crates/frob-conformance/fixtures/marrow-plants/cx-021.json";
+    let tracked_dst = ws_bad.join(tracked_rel);
+    fs::create_dir_all(tracked_dst.parent().unwrap()).expect("mkdir marrow-plants");
+    fs::write(
+        &tracked_dst,
+        "{\"kind\":\"oracle\",\"plant\":\"SPEC-C-03:cx-021\"}\n",
+    )
+    .expect("write counterfeit marrow plant");
+    let errs_bad = scan_and_verify_fixtures(&ws_bad, &reg)
+        .expect_err("counterfeit kind=oracle on marrow plant must fail");
+    assert!(
+        errs_bad.iter().any(|e| e.subject == tracked_rel),
+        "expected error naming {tracked_rel}, got: {errs_bad:?}"
+    );
+}

@@ -1036,10 +1036,19 @@ pub struct OracleFixture {
 }
 
 /// Compute the self-authenticating SHA-256 over a fixture file's exact bytes
-/// (masking only the 64-hex digest value on the `bytes_sha256 = "..."` line
-/// with 64 zeros so every single byte in the header and payload is covered).
+/// (masking only the 64-hex digest value of `bytes_sha256` with 64 zeros so
+/// every single byte in the header and payload is covered, for both TOML and
+/// canonical JSON oracle fixtures).
 #[must_use]
 pub fn compute_fixture_bytes_sha256(content: &str) -> String {
+    if content.trim_start().starts_with('{')
+        && let Ok(doc) = frob_core::json::admit(content.as_bytes(), &Default::default())
+        && let Some(digest_sp) = doc.value().get("bytes_sha256")
+        && digest_sp.as_str().is_some()
+        && let Some(masked) = mask_json_bytes_sha256(content.as_bytes(), digest_sp.span)
+    {
+        return sha256_hex(&masked);
+    }
     let mut masked = String::with_capacity(content.len());
     let mut replaced = false;
     for chunk in content.split_inclusive('\n') {
@@ -1060,11 +1069,31 @@ pub fn compute_fixture_bytes_sha256(content: &str) -> String {
     sha256_hex(masked.as_bytes())
 }
 
-/// Parse and authenticate one oracle fixture file (`kind = "oracle"`).
+fn mask_json_bytes_sha256(raw: &[u8], span: frob_core::json::Span) -> Option<Vec<u8>> {
+    if span.end > raw.len() || span.len() < 2 {
+        return None;
+    }
+    if raw[span.start] != b'"' || raw[span.end - 1] != b'"' {
+        return None;
+    }
+    let mut out = Vec::with_capacity(raw.len());
+    out.extend_from_slice(&raw[..span.start]);
+    out.push(b'"');
+    out.extend_from_slice(ZERO_SHA256.as_bytes());
+    out.push(b'"');
+    out.extend_from_slice(&raw[span.end..]);
+    Some(out)
+}
+
+/// Parse and authenticate one oracle fixture file (`kind = "oracle"`), supporting
+/// both strict TOML/frobfix and canonical JSON oracle fixtures.
 pub fn parse_and_verify_fixture(
     content: &str,
     rel_path: &str,
 ) -> Result<OracleFixture, OracleError> {
+    if rel_path.ends_with(".json") && content.trim_start().starts_with('{') {
+        return parse_and_verify_json_fixture(content, rel_path);
+    }
     let root = toml::parse(content.as_bytes()).map_err(|e| {
         OracleError::new(
             OracleErrorKind::FixtureHeaderMissing,
@@ -1189,6 +1218,264 @@ fn parse_fixture_ref(tbl: Table, rel_path: &str, ctx: &str) -> Result<FixtureRef
     let path = f.require_str("path").map_err(err)?;
     let sha256 = f.require_str("sha256").map_err(err)?;
     f.finish().map_err(err)?;
+    if path.trim().is_empty() {
+        return Err(OracleError::new(
+            OracleErrorKind::FixtureHeaderMissing,
+            rel_path,
+            format!("`{ctx}.path` must be non-empty"),
+        ));
+    }
+    if !is_hex_len(&sha256, 64) {
+        return Err(OracleError::new(
+            OracleErrorKind::InvalidDigest,
+            rel_path,
+            format!("`{ctx}.sha256` `{sha256}` must be a 64-hex SHA-256 digest"),
+        ));
+    }
+    Ok(FixtureRef { path, sha256 })
+}
+
+fn parse_and_verify_json_fixture(
+    content: &str,
+    rel_path: &str,
+) -> Result<OracleFixture, OracleError> {
+    let doc = frob_core::json::admit(content.as_bytes(), &Default::default()).map_err(|e| {
+        OracleError::new(
+            OracleErrorKind::FixtureHeaderMissing,
+            rel_path,
+            e.to_string(),
+        )
+    })?;
+    let root = doc.value();
+    let members = root.as_object().ok_or_else(|| {
+        OracleError::new(
+            OracleErrorKind::FixtureHeaderMissing,
+            rel_path,
+            "JSON oracle fixture root must be an object",
+        )
+    })?;
+    for m in members {
+        if !matches!(
+            m.name.as_str(),
+            "kind"
+                | "oracle"
+                | "pin"
+                | "captured"
+                | "script"
+                | "inputs"
+                | "units"
+                | "tolerance_note"
+                | "bytes_sha256"
+                | "status"
+                | "payload"
+        ) {
+            return Err(OracleError::new(
+                OracleErrorKind::FixtureHeaderMissing,
+                rel_path,
+                format!("unknown JSON oracle fixture key `{}`", m.name),
+            ));
+        }
+    }
+
+    let req_str = |key: &str| -> Result<String, OracleError> {
+        root.get(key)
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                OracleError::new(
+                    OracleErrorKind::FixtureHeaderMissing,
+                    rel_path,
+                    format!("JSON oracle fixture missing string field `{key}`"),
+                )
+            })
+    };
+
+    let kind = req_str("kind")?;
+    if kind != "oracle" {
+        return Err(OracleError::new(
+            OracleErrorKind::FixtureHeaderMissing,
+            rel_path,
+            format!("fixture header must set kind = \"oracle\", found `{kind}`"),
+        ));
+    }
+    let oracle = req_str("oracle")?;
+    let pin = req_str("pin")?;
+    let captured = req_str("captured")?;
+    let script_val = root.get("script").ok_or_else(|| {
+        OracleError::new(
+            OracleErrorKind::FixtureHeaderMissing,
+            rel_path,
+            "JSON oracle fixture missing `script` object",
+        )
+    })?;
+    let script = parse_json_fixture_ref(script_val, rel_path, "script")?;
+    let raw_inputs = root
+        .get("inputs")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            OracleError::new(
+                OracleErrorKind::FixtureHeaderMissing,
+                rel_path,
+                "JSON oracle fixture missing `inputs` array",
+            )
+        })?;
+    let mut inputs = Vec::with_capacity(raw_inputs.len());
+    for (idx, item) in raw_inputs.iter().enumerate() {
+        inputs.push(parse_json_fixture_ref(
+            item,
+            rel_path,
+            &format!("inputs[{idx}]"),
+        )?);
+    }
+    let units = req_str("units")?;
+    let tolerance_note = req_str("tolerance_note")?;
+    let digest_sp = root.get("bytes_sha256").ok_or_else(|| {
+        OracleError::new(
+            OracleErrorKind::FixtureHeaderMissing,
+            rel_path,
+            "JSON oracle fixture missing `bytes_sha256`",
+        )
+    })?;
+    let bytes_sha256 = digest_sp
+        .as_str()
+        .ok_or_else(|| {
+            OracleError::new(
+                OracleErrorKind::FixtureHeaderMissing,
+                rel_path,
+                "JSON oracle fixture `bytes_sha256` must be a string",
+            )
+        })?
+        .to_owned();
+    let status = match root.get("status") {
+        None => FixtureStatus::Active,
+        Some(v) => match v.as_str() {
+            Some("active") => FixtureStatus::Active,
+            Some("disputed") => FixtureStatus::Disputed,
+            Some(other) => {
+                return Err(OracleError::new(
+                    OracleErrorKind::FixtureHeaderMissing,
+                    rel_path,
+                    format!("unknown fixture status `{other}` (expected active | disputed)"),
+                ));
+            }
+            None => {
+                return Err(OracleError::new(
+                    OracleErrorKind::FixtureHeaderMissing,
+                    rel_path,
+                    "JSON oracle fixture `status` must be a string",
+                ));
+            }
+        },
+    };
+    if let Some(payload_val) = root.get("payload")
+        && payload_val.as_object().is_none()
+    {
+        return Err(OracleError::new(
+            OracleErrorKind::FixtureHeaderMissing,
+            rel_path,
+            "JSON oracle fixture `payload` must be an object",
+        ));
+    }
+
+    for (k, v) in [
+        ("oracle", oracle.as_str()),
+        ("pin", pin.as_str()),
+        ("captured", captured.as_str()),
+        ("units", units.as_str()),
+        ("tolerance_note", tolerance_note.as_str()),
+    ] {
+        if v.trim().is_empty() {
+            return Err(OracleError::new(
+                OracleErrorKind::FixtureHeaderMissing,
+                rel_path,
+                format!("fixture header field `{k}` must be non-empty"),
+            ));
+        }
+    }
+    if !is_hex_len(&bytes_sha256, 64) {
+        return Err(OracleError::new(
+            OracleErrorKind::FixtureHashMismatch,
+            rel_path,
+            format!("fixture `bytes_sha256` `{bytes_sha256}` is not a 64-hex SHA-256 digest"),
+        ));
+    }
+    let masked = mask_json_bytes_sha256(content.as_bytes(), digest_sp.span).ok_or_else(|| {
+        OracleError::new(
+            OracleErrorKind::FixtureHashMismatch,
+            rel_path,
+            "could not mask `bytes_sha256` string span in JSON oracle fixture",
+        )
+    })?;
+    let computed = sha256_hex(&masked);
+    if computed != bytes_sha256 {
+        return Err(OracleError::new(
+            OracleErrorKind::FixtureHashMismatch,
+            rel_path,
+            format!(
+                "fixture bytes hash mismatch: header declares `{bytes_sha256}`, computed `{computed}`"
+            ),
+        ));
+    }
+
+    Ok(OracleFixture {
+        rel_path: rel_path.to_owned(),
+        kind,
+        oracle,
+        pin,
+        captured,
+        script,
+        inputs,
+        units,
+        tolerance_note,
+        bytes_sha256,
+        status,
+        payload: Table::new(),
+    })
+}
+
+fn parse_json_fixture_ref(
+    val: &frob_core::json::Spanned<'_>,
+    rel_path: &str,
+    ctx: &str,
+) -> Result<FixtureRef, OracleError> {
+    let members = val.as_object().ok_or_else(|| {
+        OracleError::new(
+            OracleErrorKind::FixtureHeaderMissing,
+            rel_path,
+            format!("`{ctx}` must be a JSON object"),
+        )
+    })?;
+    for m in members {
+        if !matches!(m.name.as_str(), "path" | "sha256") {
+            return Err(OracleError::new(
+                OracleErrorKind::FixtureHeaderMissing,
+                rel_path,
+                format!("unknown key `{}` in `{ctx}`", m.name),
+            ));
+        }
+    }
+    let path = val
+        .get("path")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            OracleError::new(
+                OracleErrorKind::FixtureHeaderMissing,
+                rel_path,
+                format!("`{ctx}.path` must be a string"),
+            )
+        })?
+        .to_owned();
+    let sha256 = val
+        .get("sha256")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            OracleError::new(
+                OracleErrorKind::FixtureHeaderMissing,
+                rel_path,
+                format!("`{ctx}.sha256` must be a string"),
+            )
+        })?
+        .to_owned();
     if path.trim().is_empty() {
         return Err(OracleError::new(
             OracleErrorKind::FixtureHeaderMissing,
@@ -1568,6 +1855,36 @@ fn is_performance_record(path: &str, txt: &str) -> bool {
         && root.get("oracle").is_none()
 }
 
+/// Exact set of Marrow planted-input synthetic JSON fixtures (`SPEC-C-03`).
+/// Every file is verified for exact path identity, strict JSON syntax,
+/// `kind == "synthetic"`, absent `oracle`, and matching `plant` identifier.
+const REGISTERED_MARROW_PLANT_FIXTURES: &[(&str, &str)] = &[
+    (
+        "crates/frob-conformance/fixtures/marrow-plants/cx-021.json",
+        "SPEC-C-03:cx-021",
+    ),
+    (
+        "crates/frob-conformance/fixtures/marrow-plants/cx-022.json",
+        "SPEC-C-03:cx-022",
+    ),
+];
+
+fn is_valid_marrow_plant_fixture(path: &str, txt: &str) -> bool {
+    let Some((_, expected_plant)) = REGISTERED_MARROW_PLANT_FIXTURES
+        .iter()
+        .find(|&&(p, _)| p == path)
+    else {
+        return false;
+    };
+    let Ok(doc) = frob_core::json::admit(txt.as_bytes(), &Default::default()) else {
+        return false;
+    };
+    let root = doc.value();
+    root.get("kind").and_then(|v| v.as_str()) == Some("synthetic")
+        && root.get("plant").and_then(|v| v.as_str()) == Some(*expected_plant)
+        && root.get("oracle").is_none()
+}
+
 /// Discover and validate all fixtures under `tests/fixtures/oracle/` and
 /// `crates/frob-conformance/fixtures/`.
 pub fn scan_and_verify_fixtures(
@@ -1612,6 +1929,9 @@ pub fn scan_and_verify_fixtures(
                     continue;
                 }
                 if is_valid_delivery_control_edit(&rel, &txt) {
+                    continue;
+                }
+                if is_valid_marrow_plant_fixture(&rel, &txt) {
                     continue;
                 }
                 match parse_and_verify_fixture(&txt, &rel) {

@@ -71,11 +71,22 @@ e2e_cmd --name farfield_run -- "${PILOT_CMD[@]}" --protocol "$PROTO" --cxh-c "$C
 e2e_assert_eq farfield_run_exit "$E2E_LAST_EXIT" 0
 if [ "$E2E_LAST_EXIT" -ne 0 ]; then exit 1; fi
 
+e2e_step "trace" "Capture all 300 forks and 6,000 dirty-set samples with the first differing tile"
+# Keep the structured measurements in a hashed command artifact. STD-E2E
+# scalar metrics alone cannot carry two digests or a complete fork record.
+e2e_cmd --name farfield_trace -- python3 -I -B "$E2E_REPO_ROOT/tools/pilots/farfield/trace.py" \
+  "$REPORT_JSON" "$E2E_RUN_ID"
+e2e_assert_eq trace_exit "$E2E_LAST_EXIT" 0
+if [ "$E2E_LAST_EXIT" -ne 0 ]; then exit 1; fi
+e2e_assert_file farfield_trace "$E2E_LAST_STDOUT"
+
 e2e_step "controls" "Verify all three planted negative controls fail non-zero"
 for plant in key-without-events recompute-flags key-without-stencil; do
   e2e_cmd --name "control_${plant}" --expect-exit 1 -- "${PILOT_CMD[@]}" --cxh-c "$CXH_C" --plant "$plant"
   caught=false
-  if [ "$E2E_LAST_EXIT" -ne 0 ]; then caught=true; fi
+  if [ "$E2E_LAST_EXIT" -eq 1 ] && grep -Eq "^plant=$plant .+ caught=true$" "$E2E_LAST_STDERR"; then
+    caught=true
+  fi
   e2e_assert_eq "${plant}_caught" "$caught" "true"
 done
 
@@ -102,13 +113,13 @@ print("\t".join(fields))
 PY
 )
 e2e_metric two_room_pooled_a "$POOLED_A" fraction
-e2e_metric two_room_pooled_d "$POOLED_D" fraction
-e2e_metric two_room_pooled_b "$POOLED_B" fraction
-e2e_metric two_room_dry_d "$DRY_D" fraction
-e2e_metric two_room_wet_d "$WET_D" fraction
+e2e_metric two_room_pooled_d "$POOLED_D" fraction "<=" 0.0421 --observe
+e2e_metric two_room_pooled_b "$POOLED_B" fraction "<=" 0.05 --observe
+e2e_metric two_room_dry_d "$DRY_D" fraction "<=" 0.0421 --observe
+e2e_metric two_room_wet_d "$WET_D" fraction "<=" 0.0421 --observe
 e2e_metric open_plan_d "$OPEN_D" fraction
-e2e_metric peak_store_bytes "$PEAK_BYTES" bytes
-e2e_metric total_mismatches "$MISMATCHES" count
+e2e_metric peak_store_bytes "$PEAK_BYTES" bytes "<=" 17179869184
+e2e_metric total_mismatches "$MISMATCHES" count "==" 0 --observe
 while IFS=$'\t' read -r m_name m_val m_unit; do
   [ -n "$m_name" ] || continue
   e2e_metric "$m_name" "$m_val" "$m_unit"
@@ -119,6 +130,7 @@ with open(sys.argv[1], "r", encoding="utf-8") as f:
     r = json.load(f)
 for vkey in ("two_room_dry", "two_room_wet", "open_plan"):
     v = r[vkey]
+    print(f"{vkey}_pooled_b\t{v['pooled_b']:.6f}\tfraction")
     for fk in v["forks"]:
         idx = fk["fork_idx"]
         print(f"{vkey}_fork_{idx:03d}_d\t{fk['d']:.8f}\tfraction")

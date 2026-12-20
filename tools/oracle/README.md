@@ -21,7 +21,7 @@ Every capture script under `tools/oracle/`:
 | `tools/oracle/key_order_pair.py` | `b3sum` | `tests/fixtures/oracle/key_order_pair.toml` | `python3 tools/oracle/key_order_pair.py --pin 1.8.7 --out "$BIG_SCRATCH/key_order_pair.toml"` (Python 3.11+, fresh output path) |
 | `tools/oracle/analytic/pendulum_period.sh` | `analytic-derivations` | `crates/frob-conformance/fixtures/pendulum_period.toml` | `tools/oracle/analytic/pendulum_period.sh --pin "docs/derivations/" --out crates/frob-conformance/fixtures/pendulum_period.toml` |
 | `tools/oracle/fsim_g1_digest.sh` | `frankensim-intree-g1` | `tests/fixtures/oracle/fsim/g1_fd_digest.toml` | `tools/oracle/fsim_g1_digest.sh --pin "a6633996dbf760bef8ff164f0538180fd8b51eb8" --out tests/fixtures/oracle/fsim/g1_fd_digest.toml` |
-| `tools/oracle/marrow_fsga_capture/src/main.rs` | `frankensim-referee` | `tests/fixtures/oracle/marrow/po_marrow_01.frobfix` | `cargo run --manifest-path tools/oracle/marrow_fsga_capture/Cargo.toml -- --out tests/fixtures/oracle/marrow/po_marrow_01.frobfix` |
+| `tools/oracle/marrow_fsga_capture/src/main.rs` | `frankensim-referee` | `tests/fixtures/oracle/marrow/po_marrow_01.frobfix` | `cargo run --manifest-path tools/oracle/marrow_fsga_capture/Cargo.toml -- --oracle-pin "a6633996dbf760bef8ff164f0538180fd8b51eb8" --frankensim-commit "a6633996dbf760bef8ff164f0538180fd8b51eb8" --date 2026-12-19 --out tests/fixtures/oracle/marrow/po_marrow_01.frobfix` |
 
 ## Comparing G1 state traces
 

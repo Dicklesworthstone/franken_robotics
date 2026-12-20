@@ -3,9 +3,11 @@
     BIG_SCRATCH=/big/disk python3 -B scripts/admission/int_fsim_01.py checks
     BIG_SCRATCH=/big/disk python3 -B scripts/admission/int_fsim_01.py necessity
     BIG_SCRATCH=/big/disk python3 -B scripts/admission/int_fsim_01.py tests
+    RCH_SHIM_LOCAL_IDE=1 BIG_SCRATCH=/big/disk python3 -B scripts/admission/int_fsim_01.py checks --local
 
 Each mode exports this repository's HEAD and the four siblings the core workspace compiles, each at its
-franken-stack.lock revision, and runs one remote job over those exports. `checks` measures the cold, warm and
+franken-stack.lock revision, and runs one remote job over those exports (with `--local`, the same job on this
+machine, for the m5-ultra host class; the record's host block names the machine that measured). `checks` measures the cold, warm and
 touched-file checks and counts the dependency closure. `necessity` repeats the check without the build identity,
 without the root patch and without the FrankenSQLite profile overrides. `tests` runs the frob-fsim suite with and without
 those overrides. Results land in results/measured.json and one log per step. This script writes no admission
@@ -42,17 +44,43 @@ TRACKERS = {".beads", ".github", ".rch", ".rch.env", ".rchignore"}
 # ---------------------------------------------------------------------------
 
 
+DARWIN = sys.platform == "darwin"
+
+
 def crate_of(pid):
     """The `--crate-name` of a rustc process, or its program name."""
     try:
-        argv = Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").split("\0")
-    except OSError:
+        if DARWIN:
+            argv = subprocess.run(
+                ["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, check=True
+            ).stdout.split()
+        else:
+            argv = Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").split("\0")
+    except (OSError, subprocess.CalledProcessError):
+        return "?"
+    if not argv:
         return "?"
     return argv[argv.index("--crate-name") + 1] if "--crate-name" in argv else Path(argv[0]).name
 
 
+def tree_rss_darwin(group):
+    """macOS has no /proc: the same sums from `ps`, by process group (the child leads a new session and group)."""
+    total, largest, pid = 0, 0, None
+    rows = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,rss="], capture_output=True, text=True).stdout
+    for row in rows.splitlines():
+        fields = row.split()
+        if len(fields) == 3 and int(fields[1]) == group:
+            rss = int(fields[2]) * 1024
+            total += rss
+            if rss > largest:
+                largest, pid = rss, fields[0]
+    return total, largest, pid
+
+
 def tree_rss(session):
     """Resident bytes of every process in `session`, which holds the whole cargo process tree, and the largest one."""
+    if DARWIN:
+        return tree_rss_darwin(session)
     total, largest, pid = 0, 0, None
     page = os.sysconf("SC_PAGE_SIZE")
     for stat in Path("/proc").glob("[0-9]*/stat"):
@@ -109,7 +137,7 @@ class Worker:
                     os.killpg(child.pid, 9)
                 time.sleep(0.2)
         child.returncode = os.waitstatus_to_exitcode(status)
-        largest = usage.ru_maxrss * 1024
+        largest = usage.ru_maxrss * (1 if DARWIN else 1024)  # bytes on macOS, KiB on Linux
         self.steps[name] = {
             "argv": argv,
             "exit": child.returncode,
@@ -240,13 +268,18 @@ def worker_tests(w):
 def worker(mode, channel):
     os.environ["RUSTUP_TOOLCHAIN"] = channel
     w = Worker(Path.cwd())
-    memory = re.search(r"MemTotal:\s+(\d+) kB", Path("/proc/meminfo").read_text())
+    if DARWIN:
+        memory_bytes = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout)
+    else:
+        memory = re.search(r"MemTotal:\s+(\d+) kB", Path("/proc/meminfo").read_text())
+        memory_bytes = int(memory.group(1)) * 1024
     rustc = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True).stdout
     (w.out / "rustc.txt").write_text(rustc)
     w.save(
         host={
             "cpus": os.cpu_count(),
-            "memory_bytes": int(memory.group(1)) * 1024,
+            "memory_bytes": memory_bytes,
+            "platform": sys.platform,
             "rustc": rustc.splitlines()[0],
             "toolchain": channel,
             "jobs": int(JOBS),
@@ -265,6 +298,11 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("mode", choices=("checks", "necessity", "tests"))
+    parser.add_argument(
+        "--local",
+        action="store_true",
+        help="run the worker side on this machine (the m5-ultra host class) instead of an rch worker",
+    )
     args = parser.parse_args()
 
     core = base.git(base.ROOT, "rev-parse", "HEAD").decode().strip()
@@ -287,7 +325,13 @@ def main():
     (root / "run.py").write_bytes(Path(__file__).read_bytes())
     (root / "run.sh").write_text('#!/usr/bin/env bash\nexec python3 -B run.py --worker "$1" ' + args.mode + "\n")
     channel = stack["toolchain"]
-    results, _ = base.pinned.remote(root, channel, base.workers(channel), time.monotonic() + 3400)
+    if args.local:
+        # The same worker side, run here from the same exports. Cargo goes through this machine's shim, so the
+        # caller sets RCH_SHIM_LOCAL_IDE=1 for a local build; JOBS still caps the build at one rustc.
+        subprocess.run([sys.executable, "-B", "run.py", "--worker", channel, args.mode], cwd=root, check=True)
+        results = root / "results"
+    else:
+        results, _ = base.pinned.remote(root, channel, base.workers(channel), time.monotonic() + 3400)
     print((results / "measured.json").read_text())
 
 

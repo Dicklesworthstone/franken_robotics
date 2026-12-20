@@ -25,35 +25,35 @@
   "measured": [
     {
       "name": "cold_check_s",
-      "value": 1182.651,
+      "value": 449.811,
       "unit": "s",
       "threshold": 3600,
       "relation": "<="
     },
     {
       "name": "warm_check_s",
-      "value": 3.009,
+      "value": 5.636,
       "unit": "s",
       "threshold": 3600,
       "relation": "<="
     },
     {
       "name": "warm_touch_s",
-      "value": 3.21,
+      "value": 7.402,
       "unit": "s",
       "threshold": 3600,
       "relation": "<="
     },
     {
       "name": "peak_rss_bytes",
-      "value": 10535497728,
+      "value": 10660577280,
       "unit": "bytes",
       "threshold": 17179869184,
       "relation": "<="
     },
     {
       "name": "max_single_process_rss_bytes",
-      "value": 10445635584,
+      "value": 10610065408,
       "unit": "bytes",
       "threshold": 17179869184,
       "relation": "<="
@@ -153,7 +153,7 @@
     {
       "fact": "toolchain_matrix_core_row_candidate_a",
       "path": "rust-toolchain.toml",
-      "value": "nightly-2026-08-31: builds (exit 0 on rch worker vmi1153651, rustc 1.100.0-nightly (908501772 2026-08-30); the five admitted crates bring 47 FrankenSim crates and the default build 74; candidate (b) nightly-2026-07-06 not needed)"
+      "value": "nightly-2026-08-31: builds (exit 0 on the m5-ultra host, rustc 1.100.0-nightly (908501772 2026-08-30), 36 CPUs, 274877906944 bytes memory, -j 1; also exit 0 on rch worker vmi1153651 on 2026-12-19); the five admitted crates bring 47 FrankenSim crates and the default build 74; candidate (b) nightly-2026-07-06 not needed"
     },
     {
       "fact": "admitted_items_exercised",
@@ -217,8 +217,8 @@
     }
   ],
   "host": {
-    "class": "vmi1153651",
-    "fingerprint": "rch worker, x86_64 Linux, 10 CPUs, 63193358336 bytes memory, rustc 1.100.0-nightly (908501772 2026-08-30); cold check 2026-12-19"
+    "class": "m5-ultra",
+    "fingerprint": null
   },
   "recorded": {
     "date": "2026-11-25T04:00:00Z",

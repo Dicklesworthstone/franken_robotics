@@ -139,8 +139,11 @@ case "${args}" in
   *"-- d4 d9"*)
     printf 'running 10 tests\n'
     if [ "${mode}" != "missing_summary" ]; then
-      printf 'D4D9_SUMMARY milestone=M0 d4_failing=0 d9_failing=0 statements=83 tests=83 relations_present=6 relations_pending=5 cx_entries=79 cx_controls=5 cx_caught=0 cx_pending=74 generator=checked(gen=0,hand=11) non_numeric_cx=0\n'
+      # Match real libtest `--nocapture --test-threads=1` output where the test's first stdout
+      # line (`D4D9_SUMMARY ...`) is glued to the `test <fn> ... ` prefix on the same line.
+      printf 'test %s ... D4D9_SUMMARY milestone=M0 d4_failing=0 d9_failing=0 statements=83 tests=83 relations_present=6 relations_pending=5 cx_entries=79 cx_controls=5 cx_caught=0 cx_pending=74 generator=checked(gen=0,hand=11) non_numeric_cx=0\n' "${fn}"
       printf 'D4D9_ROW construction=C-01 first_gate=M1 statements=7 tests=7 tests_pending=0 stmt_controls_caught=0 stmt_controls_pending=7 relations=0 relations_pending=0 generated=0 hand_written=0 cx=1 cx_controls=1 cx_caught=0 cx_owed=0 cx_pending=1 cx_uncovered=0\n'
+      printf 'ok\n'
     fi
     printf 'test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
     exit 0

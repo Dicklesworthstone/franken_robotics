@@ -345,7 +345,8 @@ _tot_cx_ctrl=0
 _row_lines=0
 while IFS= read -r _line; do
   case "${_line}" in
-    "D4D9_SUMMARY "*)
+    *"D4D9_SUMMARY "*)
+      _line="D4D9_SUMMARY ${_line#*D4D9_SUMMARY }"
       _summary_seen=1
       _d4_fail="$(_kv_field "${_line}" "d4_failing" || echo 99)"
       _d9_fail="$(_kv_field "${_line}" "d9_failing" || echo 99)"
@@ -356,7 +357,7 @@ while IFS= read -r _line; do
       _tot_cx="$(_kv_field "${_line}" "cx_entries" || echo 0)"
       _tot_cx_ctrl="$(_kv_field "${_line}" "cx_controls" || echo 0)"
       ;;
-    "D4D9_ROW "*)
+    *"D4D9_ROW "*)
       _row_lines=$((_row_lines + 1))
       ;;
   esac

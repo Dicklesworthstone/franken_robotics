@@ -7,7 +7,7 @@ confining FrankenSim's volatile path dependencies behind FrankenRobotics-owned
 traits, a static feature-group registry, and structured `FROB-REF-790` refusals
 (`ADR-SUITE-01`, `INV-SUITE-01`, `BD-006`, `N33a-11`, gate `INT-FSIM-01`).
 
-- **Pinned FrankenSim revision (`franken-stack.lock`):** `08e9195c6faea3363377b7fdfb6d6b07f5b552f3`
+- **Pinned FrankenSim revision (`franken-stack.lock`):** `a6633996dbf760bef8ff164f0538180fd8b51eb8`
 - **Admitted `INT-FSIM-01` core smoke crates (`BD-006`, `default-features = false`):**
   `fs-contact`, `fs-ga`, `fs-mbd`, `fs-query`, `fs-time` (none requires extra Cargo features).
 - **Ten airlock feature groups** (plus the M1 `optimize-race` sub-feature per

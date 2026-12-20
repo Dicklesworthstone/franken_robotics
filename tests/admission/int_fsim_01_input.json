@@ -25,49 +25,35 @@
   "measured": [
     {
       "name": "cold_check_s",
-      "value": 649.346,
-      "unit": "s",
-      "threshold": 3600,
-      "relation": "<="
-    },
-    {
-      "name": "cold_check_remote_s",
-      "value": 455.895,
+      "value": 1182.651,
       "unit": "s",
       "threshold": 3600,
       "relation": "<="
     },
     {
       "name": "warm_check_s",
-      "value": 1.58,
-      "unit": "s",
-      "threshold": 3600,
-      "relation": "<="
-    },
-    {
-      "name": "warm_check_e2e_s",
-      "value": 151.086,
+      "value": 3.009,
       "unit": "s",
       "threshold": 3600,
       "relation": "<="
     },
     {
       "name": "warm_touch_s",
-      "value": 1.66,
-      "unit": "s",
-      "threshold": 3600,
-      "relation": "<="
-    },
-    {
-      "name": "warm_touch_e2e_s",
-      "value": 192.827,
+      "value": 3.21,
       "unit": "s",
       "threshold": 3600,
       "relation": "<="
     },
     {
       "name": "peak_rss_bytes",
-      "value": 1131048960,
+      "value": 10535497728,
+      "unit": "bytes",
+      "threshold": 17179869184,
+      "relation": "<="
+    },
+    {
+      "name": "max_single_process_rss_bytes",
+      "value": 10445635584,
       "unit": "bytes",
       "threshold": 17179869184,
       "relation": "<="
@@ -80,43 +66,43 @@
       "relation": "<="
     },
     {
-      "name": "max_single_process_rss_bytes",
-      "value": 974606336,
-      "unit": "bytes",
-      "threshold": 17179869184,
-      "relation": "<="
-    },
-    {
-      "name": "local_client_max_rss_bytes",
-      "value": 101613568,
-      "unit": "bytes",
-      "threshold": 17179869184,
-      "relation": "<="
-    },
-    {
       "name": "fsim_crates_compiled",
-      "value": 45,
+      "value": 47,
       "unit": "crates",
       "threshold": 1,
       "relation": ">="
     },
     {
       "name": "fsim_lib_lines_compiled",
-      "value": 1734377,
+      "value": 2029538,
+      "unit": "lines",
+      "threshold": 1,
+      "relation": ">="
+    },
+    {
+      "name": "fsim_crates_compiled_default",
+      "value": 74,
+      "unit": "crates",
+      "threshold": 1,
+      "relation": ">="
+    },
+    {
+      "name": "fsim_lib_lines_compiled_default",
+      "value": 2734187,
       "unit": "lines",
       "threshold": 1,
       "relation": ">="
     },
     {
       "name": "lockfile_packages_total",
-      "value": 233,
+      "value": 405,
       "unit": "packages",
       "threshold": 1,
       "relation": ">="
     },
     {
       "name": "lockfile_packages_registry",
-      "value": 175,
+      "value": 218,
       "unit": "packages",
       "threshold": 0,
       "relation": ">="
@@ -129,31 +115,17 @@
       "relation": "=="
     },
     {
-      "name": "necessity_patch_removed_5crate_exit",
+      "name": "necessity_patch_removed_exit",
       "value": 0,
       "unit": "exit_code",
       "threshold": 0,
       "relation": "=="
     },
     {
-      "name": "necessity_patch_removed_5crate_asupersync",
-      "value": 1,
-      "unit": "packages",
-      "threshold": 1,
-      "relation": "=="
-    },
-    {
-      "name": "necessity_patch_removed_registry_consumer_asupersync",
+      "name": "necessity_patch_removed_asupersync",
       "value": 2,
       "unit": "packages",
       "threshold": 2,
-      "relation": "=="
-    },
-    {
-      "name": "necessity_patch_present_registry_consumer_asupersync",
-      "value": 1,
-      "unit": "packages",
-      "threshold": 1,
       "relation": "=="
     },
     {
@@ -181,7 +153,7 @@
     {
       "fact": "toolchain_matrix_core_row_candidate_a",
       "path": "rust-toolchain.toml",
-      "value": "nightly-2026-08-31: builds (exit 0 on rch worker hz3; 45 FrankenSim crates including fs-qty and fs-la compiled cleanly; candidate (b) nightly-2026-07-06 not needed)"
+      "value": "nightly-2026-08-31: builds (exit 0 on rch worker vmi1153651, rustc 1.100.0-nightly (908501772 2026-08-30); the five admitted crates bring 47 FrankenSim crates and the default build 74; candidate (b) nightly-2026-07-06 not needed)"
     },
     {
       "fact": "admitted_items_exercised",
@@ -191,22 +163,17 @@
     {
       "fact": "frankensim_lockfile_packages",
       "path": "../frankensim/Cargo.lock",
-      "value": "488 total, 269 registry, 2 asupersync (0.6.2 registry + 0.7.0 path); plan-time 2026-11-21 was 479 total, 262 registry"
+      "value": "466 total, 256 registry, 2 asupersync (0.4.11 registry + 0.5.0 path) at the pin; 2026-11-25 was 488 total, 269 registry; plan-time 2026-11-21 was 479 total, 262 registry"
     },
     {
       "fact": "frankensim_fs_mbd_closure",
       "path": "../frankensim/crates/fs-mbd/Cargo.toml",
-      "value": "45 FrankenSim crates (44 other), 1734377 lib .rs lines (plan-time was 42 other, ~1.57M); fs-mbd total .rs=306470, fs-contact total .rs=146603; 30d churn=412 commits on 19 days"
-    },
-    {
-      "fact": "frankensim_m1_sample_closure",
-      "path": "../frankensim/Cargo.toml",
-      "value": "49 FrankenSim crates, 1796637 lib .rs lines across 13 M1 roots (plan-time M1 set was 65 crates, ~2.06M)"
+      "value": "47 FrankenSim crates, 2029538 lib .rs lines for the five admitted crates (2026-11-25 was 45 and 1734377; plan-time was 42 other, ~1.57M); fs-mbd total .rs=432659, fs-contact total .rs=216376; fs-mbd had 89 commits on 18 days in the 30 days before the pin"
     },
     {
       "fact": "frankensim_contact_capacity",
       "path": "../frankensim/crates/fs-contact/src/sustained/solve.rs",
-      "value": "MAX_CONTACTS = 21"
+      "value": "MAX_CONTACTS = 256 (was 21 at the first pin)"
     },
     {
       "fact": "frankensim_constellation_lock",
@@ -221,17 +188,32 @@
     {
       "fact": "necessity_patch_hypothesis",
       "path": "Cargo.toml",
-      "value": "CONFIRMED non-propagation: 5-crate closure alone pulls asupersync 0.7.0 only by path via fs-exec (1 pkg without patch), but adding any crates.io asupersync 0.7 consumer produces 2 packages without root [patch.crates-io] vs 1 with root patch"
+      "value": "root [patch.crates-io] asupersync removed: cargo check exits 0 and the graph holds 2 asupersync packages instead of 1; patches in ../frankensim/Cargo.toml do not reach a path consumer"
     },
     {
       "fact": "necessity_profiles_hypothesis",
       "path": "Cargo.toml",
-      "value": "5-crate closure contains 0 fsqlite* packages (Cargo emits 19 unused profile warnings); removing overrides exits 0 with no test-time delta until BD-009 links fsqlite"
+      "value": "fsqlite* profile overrides removed: cargo check exits 0 in 338.839 s on ts1"
     },
     {
       "fact": "necessity_build_identity_fail_closed",
       "path": "../frankensim/crates/fs-la/build.rs",
-      "value": "CAUGHT (exit 101 on hz3, output b3=608a60798b432921b49ee23b0446b6c26efa5afd129cf3aa7fdc8bf591ae8084): clearing FRANKENSIM_DEPGRAPH_SALT overrides .cargo/config.toml (force=false) and panics at crates/fs-la/build.rs:327:9 (`FRANKENSIM_DEPGRAPH_SALT must be short printable ASCII, got \"\"`), proving no propagation from ../frankensim/.cargo/config.toml and zero fallback defaults"
+      "value": "CAUGHT (exit 101 on ts1): with FRANKENSIM_DEPGRAPH_SALT removed from .cargo/config.toml, fs-la/build.rs panics: `GEMM build identity requires dependency-graph evidence (bead fz2.6): export FRANKENSIM_DEPGRAPH_RECEIPT via `cargo run -p xtask -- depgraph-receipt --`; [env] in ../frankensim/.cargo/config.toml does not reach a path consumer"
+    },
+    {
+      "fact": "frob_fsim_default_closure",
+      "path": "crates/frob-fsim/Cargo.toml",
+      "value": "74 FrankenSim crates, 2734187 lib .rs lines under the default groups referee, geometry and ledger (plan-time M1 set was 65 crates, ~2.06M)"
+    },
+    {
+      "fact": "peak_process_of_the_cold_check",
+      "path": "scripts/admission/int_fsim_01.py",
+      "value": "asupersync: 10445635584 bytes resident, so the check runs one compile job to stay inside 16 GiB"
+    },
+    {
+      "fact": "cold_check_attempts",
+      "path": "scripts/admission/int_fsim_01.py",
+      "value": "three on 2026-12-19: ts1, 4 jobs, exit 101 after 107 s because the export lacked planning/fable/blend/APPENDIX_O_REFUSALS.md, with 18.6 GB resident while the root patch was removed, so later runs use one job; trj, 1 job, stopped unfinished after 52 min; vmi1153651, 1 job, exit 0 in 1182.651 s, recorded here"
     }
   ],
   "host": {

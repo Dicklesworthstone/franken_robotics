@@ -236,7 +236,8 @@ echo "=== BUILD_SUMMARY_BEGIN ==="
 grep -E '^(   Compiling (frob-digest-probe|fs-mbd|fs-ga|fs-blake3)|    Finished )' "\${BUILD_LOG}" || tail -n 10 "\${BUILD_LOG}"
 echo "=== BUILD_SUMMARY_END ==="
 echo "=== PROBE_OUT_BEGIN ==="
-cargo run --quiet --offline -j 1 "\$@"
+# Not through cargo run: it would replay every compiler warning of the graph into the capture log.
+"\${CARGO_TARGET_DIR}/debug/frob-digest-probe" "\$@"
 echo "=== PROBE_OUT_END ==="
 EOF
 chmod +x "${RUNNER_SH}"
@@ -262,7 +263,7 @@ printf 'oracle-capture-tool: frankensim-intree-g1 (pin=%s; toolchain=%s; eligibl
       RCH_WORKERS="${ELIGIBLE_WORKERS}" \
       RCH_CANONICAL_PROJECT_ROOT="${SCRATCH_BASE}" \
       RCH_DAEMON_WAIT_RESPONSE_TIMEOUT_SECS="${RCH_DAEMON_WAIT_RESPONSE_TIMEOUT_SECS:-1800}" \
-      rch exec --job -- ./run_probe.sh -- --diagnostic \
+      rch exec --job -- ./run_probe.sh --diagnostic \
       >"${JOB_RAW_LOG}" 2>&1
   else
     env -u RUSTUP_TOOLCHAIN -u FRANKENSIM_DEPGRAPH_SALT -u FRANKENSIM_DEPGRAPH_RECEIPT \

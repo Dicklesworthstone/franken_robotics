@@ -1054,10 +1054,15 @@ fn stale_admission_detected() {
     .expect("write admission record");
 
     let orig_lock = fs::read_to_string(scratch.join("franken-stack.lock")).expect("read lock");
+    let live_pin = orig_lock
+        .split("\n[[foundation]]")
+        .find(|block| block.contains("\nid = \"FD-FSIM\"\n"))
+        .and_then(|block| block.lines().find(|line| line.starts_with("git_rev = ")))
+        .expect("FD-FSIM row has a git_rev");
     let stale_lock = replace_in_block(
         &orig_lock,
         "FD-FSIM",
-        "git_rev = \"08e9195c6faea3363377b7fdfb6d6b07f5b552f3\"",
+        live_pin,
         &format!("git_rev = \"{new_rev}\""),
     );
     fs::write(scratch.join("franken-stack.lock"), &stale_lock).expect("write stale lock");
@@ -1087,7 +1092,7 @@ fn stale_admission_detected() {
     let fresh_lock = replace_in_block(
         &orig_lock,
         "FD-FSIM",
-        "git_rev = \"08e9195c6faea3363377b7fdfb6d6b07f5b552f3\"",
+        live_pin,
         &format!("git_rev = \"{old_rev}\""),
     );
     fs::write(scratch.join("franken-stack.lock"), &fresh_lock).expect("write matching lock");

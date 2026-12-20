@@ -137,7 +137,7 @@ held_out = "INT-FSIM-05 (BD-033, FD-FSIM-11): planar_drive returns zero translat
 [[oracle]]
 id = "frankensim-intree-g1"
 posture = "consume"
-pin = { kind = "commit", repo = "frankensim", value = "08e9195c6faea3363377b7fdfb6d6b07f5b552f3" }
+pin = { kind = "commit", repo = "frankensim", value = "a6633996dbf760bef8ff164f0538180fd8b51eb8" }
 admission = { test = "g2:int-fsim-01-g1-digest", control = "NC-0002", status = "not-admitted", date = "" }
 roles = ["parity:batched-kinematics-dynamics", "referee"]
 family = "frankensim-referee"
@@ -160,3 +160,12 @@ date = "2026-12-02"
 reason = "Pin the Linux x86_64 native library used for the pendulum period and gravity control runs."
 by = "Codex"
 fixtures_recaptured = []
+
+[[pin_move]]
+oracle = "frankensim-intree-g1"
+from = "08e9195c6faea3363377b7fdfb6d6b07f5b552f3"
+to = "a6633996dbf760bef8ff164f0538180fd8b51eb8"
+date = "2026-12-19"
+reason = "FD-FSIM moved forward 1867 commits: the first pin declares two modules that are not in its tree, so it never compiled from a clean export (BD-006)."
+by = "VioletFox"
+fixtures_recaptured = ["tests/fixtures/oracle/fsim/g1_fd_digest.toml"]

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Quaternion, Scene, Vector3 } from "three";
+import { BoxGeometry, CylinderGeometry, Mesh, ObjectLoader, Quaternion, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { addPack } from "./figures/three-kit";
@@ -64,7 +64,43 @@ test("the arm-dog backs clear of the holding cabinet before pivoting after dry d
   expect(clearDockTurn([2, .5], 0, body, pocket, tolerance)).toBeNull();
 });
 
-test.each([30, 32] as const)("a released ladle lets the P50 step away from the seated vegetable carrier before crossing the range at %i Hz (frob-68pto)", async (hz) => {
+// The trained shift used the wider carrier. Refit its removable sheet and
+// two guides at the dimensions in 4755b679, meal_pour.ts. Only the steel
+// and board remain on the rest after all eleven pieces have been poured.
+async function emptiedWideCarrier() {
+  const file = new URL("./kitchen/testdata/recorded-wide-produce.json", import.meta.url);
+  const carrier = new ObjectLoader().parse(await Bun.file(file).json());
+  const tray = carrier.getObjectByName("prep-board-insert")?.parent;
+  if (!tray) throw new Error("Recorded carrier lacks the mounted prep board");
+  const board = tray.children.findIndex(child => child.name === "prep-board-insert");
+  expect(board).toBe(8);
+  const food = tray.children.slice(board + 1);
+  expect(food).toHaveLength(11);
+  for (const piece of food) piece.visible = false;
+  const sheet = new Mesh(new BoxGeometry(Math.hypot(.084, .034), .003, .195));
+  sheet.rotation.z = Math.atan2(.034, .084);
+  sheet.position.set(.114, .0435, 0);
+  tray.add(sheet);
+  for (const side of [-1, 1]) {
+    const a = new Vector3(.072, .036, side * .095), b = new Vector3(.156, .070, side * .067);
+    const axis = b.clone().sub(a);
+    const guide = new Mesh(new CylinderGeometry(.0045, .0045, axis.length(), 12));
+    guide.position.copy(a).lerp(b, .5);
+    guide.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), axis.normalize());
+    tray.add(guide);
+  }
+  return carrier;
+}
+
+test.each([30, 32] as const)("a released ladle lets the P50 step away from the seated vegetable carrier before crossing the range at %i Hz (frob-68pto)",
+  hz => replayLadleExit(hz), 45_000);
+
+const recordedExits = [30, 32].flatMap(hz => Array.from({length: 8}, (_, k) => [hz, k] as const));
+test.each(recordedExits)("the recorded P50 ladle exit clears the empty caddy at %i Hz with G1 heading %iπ/4 (frob-68pto)",
+  (hz, heading) => replayLadleExit(hz, heading), 45_000);
+
+async function replayLadleExit(hz: number, recordedHeading?: number) {
+  const recorded = recordedHeading !== undefined;
   const directory = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
   thermal.initSync({module: await Bun.file(new URL("thermal/fs_kitchen_engine_bg.wasm", directory)).arrayBuffer()});
   const lab = measureKitchenLab(thermal), stations = mealStations(model.fixtures);
@@ -78,9 +114,9 @@ test.each([30, 32] as const)("a released ladle lets the P50 step away from the s
   addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
   fleet.startServiceShift("hybrid");
   // All three base positions came from the trained terminal state. Exercise
-  // complete idle CAD rigs, with the nearest G1 facing the cook's path.
+  // complete idle CAD rigs, varying the heading of the nearest G1.
   for (const [robot, x, y, yaw] of [
-    ["g1-01", 13.062193557304196, 7.708113043439863, 0],
+    ["g1-01", 13.062193557304196, 7.708113043439863, (recordedHeading ?? 0) * Math.PI / 4],
     ["optimus-01", 13.839125678355234, 10.247266926279993, 1.5660362857711139],
     ["quad-arm-01", 7.167936831840027, 1.5430878652730664, .00010555761483210802],
   ] as const) {
@@ -97,13 +133,15 @@ test.each([30, 32] as const)("a released ladle lets the P50 step away from the s
   const start = {x: 14.001711895679625, y: 7.87303794722154, yaw};
   const other = {x: 12.276825890685213, y: 9.526576749403596, yaw: 1.6533852424234539};
   const exit: FloorPoint = [14.001711895773973, 8.333037947221541];
-  // On the tipping rest, a settled carrier whose handle projects toward the aisle (or a closer
-  // stove stance against the unrotated parked carrier) stops the lateral +Y exit at torso_upper.
+  // R4 trained shift, sim 1552.625 s, firstHit and last settled cargoMotion.to
+  // (log SHA-256 d1e63c0162850adc3ff975396635625acaba2c8e37a2844b864a4bac23d37e59).
+  // The contemporary carrier instead presents its handle toward the aisle.
   const produce: RigidPose = {
     p: [14.394126078603884, 8.193004945557954, 1.2578156689242226],
-    q: [0, 0, -Math.SQRT1_2, Math.SQRT1_2],
+    q: recorded ? [.0018956980212368464, .00025865803317231276, -4.904409710746956e-7, .9999981697107219]
+      : [0, 0, -Math.SQRT1_2, Math.SQRT1_2],
   };
-  const produceMesh = props.cargo.get("produce")!;
+  const produceMesh = recorded ? await emptiedWideCarrier() : props.cargo.get("produce")!;
   produceMesh.position.set(0, 0, 0);
   produceMesh.quaternion.identity();
   produceMesh.updateMatrixWorld(true);
@@ -126,26 +164,48 @@ test.each([30, 32] as const)("a released ladle lets the P50 step away from the s
     for (const p of motions) crew.commitFraction(p.staff_id, contacts.last!.agents.get(p.staff_id)!.fraction);
     return contacts.last!.agents.get(id)!;
   }
-  let blocked = false;
-  let stoppedShape = -1;
+  let stoppedShape: number | undefined;
   for (let i = 0; i < 70; i++) {
     const a = step();
     if (a.fraction > 0) continue;
     const hit = a.contacts.find(c => c.a.link === "torso_upper" && c.b.fixture === "vessel:produce");
-    expect(hit).toBeDefined();
-    expect(hit!.gap_m).toBeGreaterThan(0);
-    expect(hit!.gap_m).toBeLessThanOrEqual(world.skin + 1e-5);
-    stoppedShape = hit!.b.shape!;
-    blocked = true;
+    if (hit?.b.shape === undefined) throw new Error("Withdrawal setup stopped without a torso-caddy contact");
+    expect(hit.gap_m).toBeGreaterThan(0);
+    expect(hit.gap_m).toBeLessThanOrEqual(world.skin + 1e-5);
+    stoppedShape = hit.b.shape;
+    if (recorded) {
+      expect(hit.a.shape).toBe(0);
+      expect(stoppedShape).toBe(16);
+      if (hz === 32) {
+        const point = [14.189873615991662, 8.075503394130273, 1.4062021949844978] as const;
+        const normal = [-.916256067052442, -.3524222332457865, -.19045574053738462] as const;
+        for (const axis of [0, 1, 2] as const) {
+          expect(hit.point[axis]).toBeCloseTo(point[axis], 12);
+          expect(hit.normal[axis]).toBeCloseTo(normal[axis], 12);
+        }
+        expect(hit.gap_m).toBeCloseTo(.0007186343456779265, 12);
+      }
+    }
     break;
   }
-  expect(blocked).toBe(true);
+  if (stoppedShape === undefined) throw new Error("Direct ladle exit never stopped at the caddy");
   const stopped = crew.frames().find(p => p.staff_id === id)!.root;
-  expect(Math.abs(stopped.y - 8.059)).toBeLessThan(.02);
+  if (!recorded) expect(Math.abs(stopped.y - 8.059)).toBeLessThan(.02);
   // The old positive-Y command is permanently refused at this admitted root.
-  for (let i = 0; i < 8; i++) expect(step().fraction).toBe(0);
+  function retryExit() {
+    const refused = step();
+    expect(refused.fraction).toBe(0);
+    const contact = refused.contacts.find(c =>
+      c.a.link === "torso_upper" && c.b.fixture === "vessel:produce" && c.b.shape === stoppedShape);
+    if (!contact) throw new Error("The repeated stop lost its original contact");
+    return contact;
+  }
+  for (let i = 0; i < 7; i++) retryExit();
+  const hit = retryExit();
   const worker: MealWorker = {id, role: "cook", position: [stopped.x, stopped.y]};
-  const hit = contacts.last!.agents.get(id)!.contacts.find(c => c.b.fixture === "vessel:produce")!;
+  const approach = hit.normal[0] * (exit[0] - stopped.x) + hit.normal[1] * (exit[1] - stopped.y);
+  expect(approach).toBeLessThan(-world.skin);
+  if (recorded && hz === 32) expect(approach).toBeCloseTo(-.116266823357, 10);
   // Verify across all 8 real G1 headings at the trained terminal position that the retreat stays clear.
   const g1Member = fleet.robots.find(r => r.id === "g1-01")!;
   const g1SavedYaw = g1Member.yaw_rad;
@@ -171,11 +231,16 @@ test.each([30, 32] as const)("a released ladle lets the P50 step away from the s
   // A real G1 standing 0.47 m behind in the withdrawal corridor starts > 100 mm clear
   // yet excludes every backstep.
   const g1 = world.committedPose("g1-01")!, blockedBy = "g1-at-range";
-  const offset = [stopped.x - .47 - g1.root.p[0], stopped.y - g1.root.p[1]];
-  const moved = (p: RigidPose): RigidPose => ({p: [p.p[0] + offset[0]!, p.p[1] + offset[1]!, p.p[2]], q: p.q});
+  // Keep the planted blocker facing the range even as the nearby G1 turns.
+  // Apply the same rigid displacement to the root and every link.
+  const plant = composePose(planarPose(stopped.x - .47, stopped.y, 0),
+    invertPose(planarPose(g1.root.p[0], g1.root.p[1], g1SavedYaw)));
+  const moved = (p: RigidPose) => composePose(plant, p);
   world.registerAgent(articulatedRobotDef(blockedBy, g1Vis.posed.map(s => s.link)));
   world.setAgentPose(blockedBy, moved(g1.root), Object.fromEntries(Object.entries(g1.links).map(([k, v]) => [k, moved(v)])));
-  expect(Math.min(...world.gapsBetween({agent: id}, {agent: blockedBy}, 1).map(c => c.gap_m))).toBeGreaterThan(.10);
+  const blockerGaps = world.gapsBetween({agent: id}, {agent: blockedBy}, 1);
+  expect(blockerGaps.length).toBeGreaterThan(0);
+  expect(Math.min(...blockerGaps.map(c => c.gap_m))).toBeGreaterThan(.10);
   expect(clearLadleExit(id, worker.position, exit, yaw, hit, world, cell["walkMap"], STAFF_FACING_WALK_MAX_M)).toBeUndefined();
   world.removeAgent(blockedBy);
   const grips = packet.robots.map(robot => cad.saveWorkGrip(robot.id));
@@ -187,7 +252,13 @@ test.each([30, 32] as const)("a released ladle lets the P50 step away from the s
   for (let i = 0; i < 100; i++) {
     expect(step().fraction).toBe(1);
     for (const peer of packet.robots) expect(world.gapsBetween({agent: id}, {agent: peer.id}, .15)).toHaveLength(0);
+    expect(world.gapsBetween({agent: id}, {agent: partner}, .15)).toHaveLength(0);
     const p = crew.frames().find(p => p.staff_id === id)!.root;
+    expect(Math.abs(p.yaw - yaw)).toBeLessThan(1e-6);
+    if (i === 0) {
+      expect(p.x).toBeLessThan(stopped.x);
+      expect(Math.abs(p.y - stopped.y)).toBeLessThan(1e-6);
+    }
     worker.position = [p.x, p.y];
     if (!cell["releasingHandle"](worker)) { reached = true; break; }
   }
@@ -197,7 +268,7 @@ test.each([30, 32] as const)("a released ladle lets the P50 step away from the s
   expect(world.gapsBetween({agent: id}, {agent: partner}, 1)).toHaveLength(0);
   expect(packet.robots.map(robot => cad.saveWorkGrip(robot.id))).toEqual(grips);
   cell.dispose();
-}, 45_000);
+}
 
 test.each([[30, .486669], [32, .492172]] as const)("a detouring P50 cook clears the south wall at %i Hz", async (hz, blockedRootY) => {
   const rig = parseStaffManifest(await Bun.file(new URL("../static/kitchen/staff/staff_rig_manifest.json", import.meta.url)).json());

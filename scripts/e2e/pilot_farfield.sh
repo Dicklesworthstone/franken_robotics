@@ -6,10 +6,16 @@ set -euo pipefail
 # shellcheck source=scripts/e2e/lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/lib.sh"
 cd "$E2E_REPO_ROOT" || exit 2
-e2e_init "pilot_farfield" "N19c-33" "$@"
-if [ "${E2E_DRY_RUN:-0}" = 1 ]; then exit 77; fi
-frob_disk_preflight "$E2E_WORK_DIR" 1
-e2e_gate "KILL-FARFIELD"
+
+# e2e_init can build frob-e2e. Recognize a dry run before entering it.
+for arg in "$@"; do
+  if [ "$arg" = --dry-run ]; then E2E_DRY_RUN=1; fi
+done
+if [ "${E2E_DRY_RUN:-0}" != 1 ]; then
+  e2e_init "pilot_farfield" "N19c-33" "$@"
+  frob_disk_preflight "$E2E_WORK_DIR" 1
+  e2e_gate "KILL-FARFIELD"
+fi
 
 SEED="0x5eed0F21"
 MEASURE_ONLY=0
@@ -39,13 +45,32 @@ done
 MANIFEST="$E2E_REPO_ROOT/tools/pilots/farfield/Cargo.toml"
 PROTO="$E2E_REPO_ROOT/docs/pilots/habitat-farfield.md"
 CXH_C="$E2E_REPO_ROOT/tools/pilots/farfield/fixtures/cxh-c.toml"
-TARGET_DIR="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/frob-farfield-${E2E_RUN_ID}"
+TARGET_DIR="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/frob-farfield-${E2E_RUN_ID:-dry-run}"
+UNIT_CMD=(cargo test --locked --offline --manifest-path "$MANIFEST" -- --nocapture)
+REGISTER_CMD=(cargo test --offline -j 2 -p frob-conformance --test pilot_register -- habitat_farfield)
+PLANTS=(key-without-events recompute-flags key-without-stencil)
 
 if [ -n "$BIN_OVERRIDE" ]; then
   PILOT_CMD=("$BIN_OVERRIDE")
 else
   PILOT_CMD=(env "CARGO_TARGET_DIR=$TARGET_DIR" "CARGO_BUILD_BUILD_DIR=$TARGET_DIR"
     cargo run --locked --offline --release -q --manifest-path "$MANIFEST" --)
+fi
+
+if [ "${E2E_DRY_RUN:-0}" = 1 ]; then
+  preview_command() { printf '%q ' "$@"; printf '\n'; }
+  if [ -n "$PLANT_ONLY" ]; then
+    preview_command "${PILOT_CMD[@]}" --cxh-c "$CXH_C" --plant "$PLANT_ONLY"
+  else
+    if [ -z "$BIN_OVERRIDE" ]; then preview_command "${UNIT_CMD[@]}"; fi
+    preview_command "${PILOT_CMD[@]}" --protocol "$PROTO" --cxh-c "$CXH_C" --seed "$SEED" --out-json farfield_report.json
+    preview_command python3 -I -B tools/pilots/farfield/trace.py farfield_report.json dry-run
+    for plant in "${PLANTS[@]}"; do
+      preview_command "${PILOT_CMD[@]}" --cxh-c "$CXH_C" --plant "$plant"
+    done
+    if [ "$MEASURE_ONLY" -eq 0 ]; then preview_command "${REGISTER_CMD[@]}"; fi
+  fi
+  exit 77
 fi
 
 if [ -n "$PLANT_ONLY" ]; then
@@ -61,7 +86,7 @@ fi
 e2e_step "unit" "Run tools/pilots/farfield unit tests (known answers, cones, null fork, CXH-C)"
 if [ -z "$BIN_OVERRIDE" ]; then
   e2e_cmd --name farfield_unit -- env "CARGO_TARGET_DIR=$TARGET_DIR" "CARGO_BUILD_BUILD_DIR=$TARGET_DIR" \
-    cargo test --locked --offline --manifest-path "$MANIFEST" -- --nocapture
+    "${UNIT_CMD[@]}"
   e2e_assert_eq farfield_unit_exit "$E2E_LAST_EXIT" 0
 fi
 
@@ -81,7 +106,7 @@ if [ "$E2E_LAST_EXIT" -ne 0 ]; then exit 1; fi
 e2e_assert_file farfield_trace "$E2E_LAST_STDOUT"
 
 e2e_step "controls" "Verify all three planted negative controls fail non-zero"
-for plant in key-without-events recompute-flags key-without-stencil; do
+for plant in "${PLANTS[@]}"; do
   e2e_cmd --name "control_${plant}" --expect-exit 1 -- "${PILOT_CMD[@]}" --cxh-c "$CXH_C" --plant "$plant"
   caught=false
   if [ "$E2E_LAST_EXIT" -eq 1 ] && grep -Eq "^plant=$plant .+ caught=true$" "$E2E_LAST_STDERR"; then
@@ -154,5 +179,5 @@ fi
 
 e2e_step "register" "Verify PILOT-FARFIELD-01 row and freeze order in frob-conformance pilot_register"
 e2e_cmd --name pilot_register -- env "CARGO_TARGET_DIR=$TARGET_DIR" "CARGO_BUILD_BUILD_DIR=$TARGET_DIR" \
-  cargo test --offline -j 2 -p frob-conformance --test pilot_register -- habitat_farfield
+  "${REGISTER_CMD[@]}"
 e2e_assert_eq pilot_register_exit "$E2E_LAST_EXIT" 0

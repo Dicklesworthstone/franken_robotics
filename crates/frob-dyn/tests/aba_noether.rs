@@ -242,4 +242,19 @@ fn aba_and_energy_reject_non_finite_state_or_params_and_tiny_lip_preserves_preci
         tiny.lever_arm_m,
         expected_arm
     );
+
+    // Overflowing mechanical energy must return Err instead of Ok((inf, ...)).
+    assert!(matches!(
+        chain.mechanical_energy(&[0.0], &[1e200]),
+        Err(DynError::InvalidLinkParam { .. })
+    ));
+
+    // Huge finite energy inputs whose scale sum overflows f64 must NOT mask a large
+    // residual as 0.0 relative_residual.
+    let huge_ledger = frob_dyn::audit_energy_step(1e308, 0.0, 1e308, 0.0, 1e307, 0.0, 0.0);
+    assert!(
+        huge_ledger.relative_residual.is_finite() && huge_ledger.relative_residual > 0.04,
+        "expected non-zero relative residual, got {:e}",
+        huge_ledger.relative_residual
+    );
 }

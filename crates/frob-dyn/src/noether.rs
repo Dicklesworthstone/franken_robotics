@@ -27,14 +27,26 @@ pub fn audit_energy_step(
     let delta_t_j = t_after_j - t_before_j;
     let delta_v_j = v_after_j - v_before_j;
     let residual_j = (delta_t_j + delta_v_j) - w_act_j + d_fric_j + d_impact_j;
-    let scale = (t_before_j.abs()
-        + v_before_j.abs()
-        + t_after_j.abs()
-        + v_after_j.abs()
-        + w_act_j.abs()
-        + d_fric_j.abs()
-        + d_impact_j.abs())
-    .max(1.0);
+    let terms = [
+        t_before_j, v_before_j, t_after_j, v_after_j, w_act_j, d_fric_j, d_impact_j,
+    ];
+    let relative_residual = if !residual_j.is_finite() || terms.iter().any(|x| !x.is_finite()) {
+        f64::NAN
+    } else {
+        let sum_abs: f64 = terms.iter().map(|x| x.abs()).sum();
+        if sum_abs.is_finite() {
+            residual_j.abs() / sum_abs.max(1.0)
+        } else {
+            // Avoid masking large finite energy violations as 0.0 when `sum_abs` overflows f64.
+            let max_mag = terms
+                .iter()
+                .map(|x| x.abs())
+                .fold(0.0_f64, f64::max)
+                .max(1.0);
+            let scaled_sum: f64 = terms.iter().map(|x| x.abs() / max_mag).sum();
+            (residual_j.abs() / max_mag) / scaled_sum
+        }
+    };
     NoetherEnergyStep {
         delta_t_j,
         delta_v_j,
@@ -42,6 +54,6 @@ pub fn audit_energy_step(
         d_fric_j,
         d_impact_j,
         residual_j,
-        relative_residual: residual_j.abs() / scale,
+        relative_residual,
     }
 }

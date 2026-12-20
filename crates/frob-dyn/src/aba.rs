@@ -254,6 +254,12 @@ impl SerialRevoluteChain {
             vy_joint += l.length_m * c * omega;
         }
         let _ = x_joint;
+        if !t_total.is_finite() || !v_total.is_finite() {
+            return Err(DynError::InvalidLinkParam {
+                link_idx: 0,
+                detail: "mechanical energy overflowed finite range",
+            });
+        }
         Ok((t_total, v_total))
     }
 }
@@ -328,7 +334,7 @@ pub fn aba_forward_dynamics(
         // S = [1, 0, 0]^T so U = I_a * S = column 0 of I_a, D = S^T U = I_a[0][0]
         let u_col = [i_a[i][0][0], i_a[i][1][0], i_a[i][2][0]];
         let d = u_col[0];
-        if !d.is_finite() || d.abs() < 1e-14 {
+        if !d.is_finite() || d <= 1e-14 {
             return Err(DynError::SingularArticulatedInertia { link_idx: i, d });
         }
         let tau_net = tau[i] - chain.links[i].damping_nms * qd[i];

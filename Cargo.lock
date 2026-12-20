@@ -707,6 +707,7 @@ dependencies = [
  "frob-contact",
  "frob-control",
  "frob-core",
+ "frob-design",
  "frob-dyn",
  "frob-foundry",
  "frob-fsim",

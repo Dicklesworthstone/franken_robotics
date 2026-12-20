@@ -462,7 +462,9 @@ if [ "${DRY}" != "1" ]; then
   e2e_metric "recomputed_values_matched" "${recomp_checked}" "values" ">=" "30"
   for gn in 01 02 03 04 05 06 07 08 09 10; do
     gid="GATE-SINEW-${gn}"
-    gcnt="$(awk -v g="${gid}" '$1=="KA_SINEW_GATE" && $2==g {sub(/controls=/,"",$3); print $3; exit}' "${KA_SINEW_STDOUT}")"
+    # Match the marker at any field: under --nocapture libtest prints `test every_gate_has_control ... ` and the
+    # test's first line (GATE-SINEW-01's) on the same line.
+    gcnt="$(awk -v g="${gid}" '{for (i = 1; i + 2 <= NF; i++) if ($i == "KA_SINEW_GATE" && $(i + 1) == g) {c = $(i + 2); sub(/controls=/, "", c); print c; exit}}' "${KA_SINEW_STDOUT}")"
     gcnt="${gcnt:-0}"
     e2e_metric "controls_gate_sinew_${gn}" "${gcnt}" "controls" ">=" "1"
     gate_ok="0"

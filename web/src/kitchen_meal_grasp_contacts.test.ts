@@ -3368,6 +3368,7 @@ test("a stalled fingertip holds the pasta station only while the robot occupies 
     localProps.update(batch);
     cell["claimedTarget"].set(id, localProps.targetFor(batch, pickup, new Vector3()));
     contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map(), STEP_S, []);
+    const beforeProbe = contacts.last;
     const world = contacts.world, start = world.committedPose(id)!;
     const index = "right.hand.index.pip", finger = start.links[index]!;
     const skin = world.agentSolids(id).find(s => s.link === index && s.shape === 2)!.solid;
@@ -3385,6 +3386,22 @@ test("a stalled fingertip holds the pasta station only while the robot occupies 
     expect(blocked.fraction).toBeLessThan(.02);
     expect(blocked.contacts.some(c => c.a.link?.includes("hand") && c.b.fixture === probe)).toBe(true);
     const members = cell["workers"](packet).filter(w => w.id === id || w.id === "chef-prep");
+    // A short stop cannot accumulate across a clear sweep. Even a sustained
+    // obstruction must leave the pickup assigned if no other carrier is free.
+    const strike = contacts.last;
+    const alone = members.filter(w => w.id === id);
+    for (const crew of [members, alone]) {
+      contacts.last = strike;
+      const ticks = crew === alone ? 241 : 120;
+      for (let step = 0; step < ticks; step++) cell["clearBlockedPickups"](batch, crew, packet, STEP_S);
+      expect(batch.pickupHandoffs).toHaveLength(0);
+      expect(batch.assignments.get(id)).toBe(pickup);
+      expect(cell["releasing"].has(id)).toBe(false);
+      contacts.last = beforeProbe;
+      cell["clearBlockedPickups"](batch, members, packet, STEP_S);
+      expect(cell["blockedPickups"].has(id)).toBe(false);
+    }
+    contacts.last = strike;
     for (let step = 0; step < 241; step++) cell["clearBlockedPickups"](batch, members, packet, STEP_S);
     expect(batch.pickupHandoffs).toHaveLength(1);
     expect(members.find(w => w.id === id)?.available).toBe(false);
@@ -3531,6 +3548,113 @@ async function checkPastaLift(hz: number, delay: 1 | 3) {
     cell.dispose();
   }
 }
+
+// frob-kitchen-world-pasta-index-73ezn. Final accepted bases and stopped tool
+// centres from complete102 and complete124 on 4b50fc70 + wrrqc. The old index
+// hit bar 9 on the rigid knuckle (102) or compliant pad (124). Start the new
+// reach empty at the same dock, without credit for any prior contact time.
+const pastaDockStops = [
+  {seed: 102, x: 13.883167328916285, y: 8.640428474613424, yaw: -4.2973933611837927e-7,
+    hand: [14.378598502425755, .9943892066561598, -8.806839798109259],
+    miss: .01674946133529047, delay: 1, labour: 1.4768583435163856, tare: .8399275207275092},
+  {seed: 124, x: 13.88169530819004, y: 8.638447301553962, yaw: -3.63017938403263e-7,
+    hand: [14.388559932006782, .993609723568814, -8.775685744441454],
+    miss: .049416937639878554, delay: 0, labour: 1.0442641247285405, tare: 1.1206155688735016},
+] as const;
+
+for (const stop of pastaDockStops) test(`Optimus carries the drained pan from world dock ${stop.seed} to a supported pass`, async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
+  bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
+  const fixtures = await asset("world/fixture_twins.json").json();
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const world = new WorldFleet(bindings, worldRobotModels(), fixtures);
+  controller.useWorldPhysics(stop.delay ? new DelayedWorldPhysics(world, stop.delay) : world);
+  controller.armPosture = worker => cadFleet.workArmAngles(worker);
+  try {
+    const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+    batch.scaleLabour(stop.labour);
+    localProps.tareScale = stop.tare;
+    finishRecordedDrain(batch);
+    // Isolate pickup, loaded travel and placement. The cold shifts supply traffic.
+    for (const job of ["return-veg-tray", "broth", "beans-in", "probe", "soup-pass"] as const) batch.completed.add(job);
+    const id = "optimus-01", cargo = "pasta-pan";
+    batch.assignments.set(id, {id: "pasta-pass", worker: id, station: "pasta", phase: "collect", progress: 0});
+    cell.start(batch.mode, batch.menu, batch);
+    for (const peer of [...controller.robots]) if (peer.id !== id) controller.removeRobot(peer.id);
+    const robot = controller.robots[0]!;
+    robot.pose = {t: [stop.x, stop.y, 0], q: [0, 0, Math.sin(stop.yaw / 2), Math.cos(stop.yaw / 2)]};
+    robot.yaw_rad = stop.yaw;
+    const pan = localProps.cargo.get(cargo)!, lot = batch.lots[cargo];
+    const bar = pan.getObjectByName("meal_grip");
+    if (!bar) throw new Error("Missing the pasta pan's grip frame");
+    const range = "fx_" + stations.pasta.fixture.replaceAll("-", "_");
+    const at = new Vector3(), hand = new Vector3(), wrist = new Quaternion();
+    const released = () => cell.snapshot()?.releases.every(r => r.object !== cargo);
+    let packet = controller.snapshot(), held = 0, supported = false, rise = 0;
+    let seated: Vector3 | undefined, pickup: Vec3 | undefined, firstGap: number | undefined;
+    for (let tick = 0; tick < 120 * 30; tick++) {
+      cell.beforeStep(STEP_S, packet);
+      packet = controller.step(STEP_S, idleCamera);
+      cell.afterStep(packet);
+      pan.getWorldPosition(at);
+      if (!lot.holder && !held) {
+        expect(contacts.supportsResting(cargo, stations.pasta.fixture)).toBe(true);
+        if (!seated) {
+          seated = at.clone();
+          const missed = new Vector3(...stop.hand).distanceTo(bar.getWorldPosition(hand));
+          expect(missed).toBeCloseTo(stop.miss, 7);
+          expect(missed).toBeGreaterThan(HANDLE_TOLERANCE_M);
+        }
+        continue;
+      }
+      if (!lot.holder) {
+        expect(lot.at).toBe("pass");
+        if (released()) break;
+        continue;
+      }
+      if (!seated) throw new Error("Pan lifted before the range supported it");
+      expect(lot.holder).toBe(id);
+      const pads = contacts.grasp.pinchWitnesses(id, cargo, cadFleet, GRASP_SURFACE_TOLERANCE_M);
+      expect(pads?.thumb.b.shape).toBe(9);
+      expect(pads?.index.b.shape).toBe(9);
+      if (!pickup) {
+        pickup = [...robot.pose.t];
+        expect(Math.hypot(pickup[0] - 13.885539443026424, pickup[1] - 8.633000000100596)).toBeLessThanOrEqual(.008);
+        expect(cadFleet.readToolFrame(id, hand, wrist)).toBe(true);
+        expect(hand.distanceTo(bar.getWorldPosition(new Vector3()))).toBeLessThanOrEqual(HANDLE_TOLERANCE_M);
+      }
+      held++;
+      // Require support at the last held pose, even if the pan brushed the pass earlier.
+      supported = contacts.supportsPlacement(cargo, id, stations.pass.fixture);
+      const travel = Math.hypot(at.x - seated.x, at.z - seated.z);
+      const stride = Math.hypot(robot.pose.t[0] - pickup[0], robot.pose.t[1] - pickup[1]);
+      if (travel < .09) rise = Math.max(rise, at.y - seated.y);
+      if (Math.max(stride, travel) >= .015) {
+        const gap = Math.min(.12, ...contacts.world.gapsBetween({agent: cargo}, {fixture: range}, .12).map(c => c.gap_m));
+        if (stride >= .015) firstGap ??= gap;
+        expect(gap).toBeGreaterThan(.04);
+      }
+      expect(2 * Math.asin(Math.hypot(pan.quaternion.x, pan.quaternion.z))).toBeLessThan(8 * Math.PI / 180);
+    }
+    expect(held).toBeGreaterThan(30);
+    expect(firstGap).toBeGreaterThan(.04);
+    expect(rise).toBeGreaterThan(.04);
+    expect(seated?.distanceTo(at)).toBeGreaterThan(8);
+    expect(supported).toBe(true);
+    expect(batch.pickupHandoffs).toHaveLength(0);
+    expect(lot).toMatchObject({at: "pass", holder: null});
+    expect(lot.kg).toBeCloseTo(1.790408291, 8);
+    expect(batch.completed.has("pasta-pass")).toBe(true);
+    expect(contacts.supportsResting(cargo, stations.pass.fixture)).toBe(true);
+    expect(released()).toBe(true);
+    expect(contacts.grasp.audit.get(id + "\u0000" + cargo)?.overlapTicks).toMatchObject({forbidden: 0, "past-give": 0});
+    expect(controller.worldFall).toBeNull();
+  } finally {
+    controller.useWorldPhysics(null);
+    cell.dispose();
+  }
+}, 240_000);
 
 async function pickUpSupportedPasta(parkBeansAtRange = false) {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();

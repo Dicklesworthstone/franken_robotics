@@ -51,6 +51,7 @@ ka-067 = { tier = "S", dev_only = true }
 M8 = { tier = "S", dev_only = true }
 cx-262 = { tier = "S" }
 cx-283 = { tier = "S" }
+plant-fund-without-pilot = { tier = "S" }
 plant-coadjoint-minus = { tier = "S" }
 severity-tally-printed-rows-only = { tier = "S" }
 cuda = { tier = "S" }

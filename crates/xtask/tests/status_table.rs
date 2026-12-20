@@ -1053,9 +1053,13 @@ fn first_commit_documents_and_admission_header() {
         findings.is_empty(),
         "invalid admission records: {findings:?}"
     );
-    assert_eq!(
-        records.len(),
-        0,
-        "expected zero committed admission records at M0"
-    );
+    // The seed commit had no records; INT-FSIM-01's pass record (BD-006) is the first. Whatever the count, the
+    // admission document must list every committed record file.
+    for stored in &records {
+        assert!(
+            adm.contains(&stored.rel_path),
+            "DEPENDENCY_ADMISSION.md does not list committed admission record `{}`",
+            stored.rel_path
+        );
+    }
 }

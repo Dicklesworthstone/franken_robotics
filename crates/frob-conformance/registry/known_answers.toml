@@ -12975,7 +12975,7 @@ truth = { kind = "text", value = "27: stories 1 to 15 carried, 16 to 27 new (fiv
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted pre-mortem register dropping a new story or misclassifying a story group (X41-48)", nc = [] }
+control = { text = "Planted pre-mortem register dropping a new story or misclassifying a story group (CX-662)", nc = [] }
 derivation = "docs/derivations/delivery-premortem.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -12993,7 +12993,7 @@ truth = { kind = "text", value = "6, ranked by how early the signal is available
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted pre-mortem reading omitting one of the six failure reasons or reordering rank 1 past M0 (X41-48)", nc = [] }
+control = { text = "Planted pre-mortem reading omitting one of the six failure reasons or reordering rank 1 past M0 (CX-662)", nc = [] }
 derivation = "docs/derivations/delivery-premortem.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13011,7 +13011,7 @@ truth = { kind = "text", value = "59 rows with no gap: RISK-01 to RISK-55 as pri
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted risk register with a missing risk identifier or gap between RISK-01 and RISK-59 (X41-13)", nc = [] }
+control = { text = "Planted risk register with a missing risk identifier or gap between RISK-01 and RISK-59 (CX-627)", nc = [] }
 derivation = "docs/derivations/delivery-risk-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13029,7 +13029,7 @@ truth = { kind = "text", value = "28 High, 29 Medium, 2 Low (printed rows 25, 28
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted mutant N41-01:severity-tally-printed-rows-only tallying printed rows only as 25 High, 28 Medium, 2 Low and dropping the four late rows (X41-52)", nc = [] }
+control = { text = "Planted mutant N41-01:severity-tally-printed-rows-only tallying printed rows only as 25 High, 28 Medium, 2 Low and dropping the four late rows (CX-666)", nc = [] }
 derivation = "docs/derivations/delivery-risk-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13047,7 +13047,7 @@ truth = { kind = "text", value = "M0 21, M1 9, M2 11, M3 15, M4 1, M5 2, later 0
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted risk review omitting a readable risk at exit or mutating first_readable counts (X41-12)", nc = [] }
+control = { text = "Planted risk review omitting a readable risk at exit or mutating first_readable counts (CX-626)", nc = [] }
 derivation = "docs/derivations/delivery-risk-register.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13065,7 +13065,7 @@ truth = { kind = "text", value = "M0 20, M1 30, M2 39, M3 54, M4 57, M5 59; furt
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted risk-plant staging dropping a due plant or omitting a further observation (X41-15, X41-17)", nc = [] }
+control = { text = "Planted risk-plant staging dropping a due plant or omitting a further observation (CX-629, CX-631)", nc = [] }
 derivation = "docs/derivations/delivery-risk-register.md"
 label = "FACT plan register tables"
 due = "M5"
@@ -13083,7 +13083,7 @@ truth = { kind = "text", value = "Exactly three: a kill gate decided; an ADR tha
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted fired risk signal accepted without one of the three valid outcomes when outcome check is disabled (X41-11)", nc = [] }
+control = { text = "Planted fired risk signal accepted without one of the three valid outcomes when outcome check is disabled (CX-625)", nc = [] }
 derivation = "docs/derivations/delivery-risk-register.md"
 label = "DESIGN"
 due = "M0"
@@ -13101,7 +13101,7 @@ truth = { kind = "text", value = "Four planted instances, each raising its signa
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted unflagged build defect or clean-graph false alarm breaking GATE-WS-07 100-of-100 detection (X41-01, X41-06)", nc = [] }
+control = { text = "Planted unflagged build defect or clean-graph false alarm breaking GATE-WS-07 100-of-100 detection (CX-615, CX-620)", nc = [] }
 derivation = "docs/derivations/ws07-planted.md"
 label = "DESIGN"
 due = "M3"
@@ -13119,7 +13119,7 @@ truth = { kind = "text", value = "Pairwise sign-agreement frequency inside 1/2 Â
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted linear-phase sampler defect allowed through when pairwise sign-agreement check is disabled (X41-07)", nc = [] }
+control = { text = "Planted linear-phase sampler defect allowed through when pairwise sign-agreement check is disabled (CX-621)", nc = [] }
 derivation = "docs/derivations/ws07-planted.md"
 label = "FACT external sibling sampler"
 due = "M2"
@@ -13137,7 +13137,7 @@ truth = { kind = "text", value = "Deadline 1,000 s; the rival always 20 s; the c
 tolerance = { kind = "printed-digits", digits = 4 }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted tail-blind 24-family percentile bootstrap passing the rare-tail suite arm when tail check is removed (X41-08)", nc = [] }
+control = { text = "Planted tail-blind 24-family percentile bootstrap passing the rare-tail suite arm when tail check is removed (CX-622)", nc = [] }
 derivation = "docs/derivations/rare-tail-1pct.md"
 label = "DESIGN"
 due = "M3"
@@ -13155,7 +13155,7 @@ truth = { kind = "text", value = "161 = 147 + 14; 147 = 141 raised by the subsys
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted open-question register dropping an adopted row or breaking OPEN-TENFOLD-1/-2 alias resolution (X41-21)", nc = [] }
+control = { text = "Planted open-question register dropping an adopted row or breaking OPEN-TENFOLD-1/-2 alias resolution (CX-635)", nc = [] }
 derivation = "docs/derivations/delivery-open-questions.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13173,7 +13173,7 @@ truth = { kind = "text", value = "Lemma 6, Marrow 3, Skeleton 4, Sinew 4, Kinesi
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted open-question register omitting a subsystem row or altering part totals (X41-21)", nc = [] }
+control = { text = "Planted open-question register omitting a subsystem row or altering part totals (CX-635)", nc = [] }
 derivation = "docs/derivations/delivery-open-questions.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13191,7 +13191,7 @@ truth = { kind = "text", value = "Four: OPEN-SKEL-1 (closed by ADR-SKEL-02), OPE
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted open-question register flipping a closed/decided row back to open or dropping its ADR (X41-21)", nc = [] }
+control = { text = "Planted open-question register flipping a closed/decided row back to open or dropping its ADR (CX-635)", nc = [] }
 derivation = "docs/derivations/delivery-open-questions.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13209,7 +13209,7 @@ truth = { kind = "text", value = "Four: OPEN-NUM-3 (cell side 8 m, offset in [-4
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted open-question default diverging from its gate-register confirmation value (X41-20)", nc = [] }
+control = { text = "Planted open-question default diverging from its gate-register confirmation value (CX-634)", nc = [] }
 derivation = "docs/derivations/delivery-open-questions.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13227,7 +13227,7 @@ truth = { kind = "text", value = "22 rows naming 32 questions: 17 single rows an
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted owner table dropping a grouped question or leaving an owner-decision bead unresolved (X41-19)", nc = [] }
+control = { text = "Planted owner table dropping a grouped question or leaving an owner-decision bead unresolved (CX-633)", nc = [] }
 derivation = "docs/derivations/delivery-open-questions.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13245,7 +13245,7 @@ truth = { kind = "text", value = "OPEN-SPARK-1 and OPEN-SPARK-2 at M0; OPEN-PROG
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted priority ordering sorting OPEN-PROG-1 out of M7 pin-freeze order or dropping one of the six (X41-19)", nc = [] }
+control = { text = "Planted priority ordering sorting OPEN-PROG-1 out of M7 pin-freeze order or dropping one of the six (CX-633)", nc = [] }
 derivation = "docs/derivations/delivery-open-questions.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13263,7 +13263,7 @@ truth = { kind = "text", value = "Seven limits (CPU-first with exploratory GPU r
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted all-defaults report dropping one of the seven printed limits or permitting M3 exit with zero strata recorded under OPEN-TENFOLD-4 (X41-24)", nc = [] }
+control = { text = "Planted all-defaults report dropping one of the seven printed limits or permitting M3 exit with zero strata recorded under OPEN-TENFOLD-4 (CX-638)", nc = [] }
 derivation = "docs/derivations/delivery-open-questions.md"
 label = "DESIGN"
 due = "M2"
@@ -13281,7 +13281,7 @@ truth = { kind = "text", value = "One milestone before the deadline; a deadline 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted open-question row with asked_at equal to a non-M0 deadline when asked-at check is removed (X41-19)", nc = [] }
+control = { text = "Planted open-question row with asked_at equal to a non-M0 deadline when asked-at check is removed (CX-633)", nc = [] }
 derivation = "docs/derivations/delivery-open-questions.md"
 label = "DESIGN"
 due = "M0"
@@ -13299,7 +13299,7 @@ truth = { kind = "text", value = "442 beads = 406 tasks + 27 epics + 9 exit revi
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted seed graph with an extra forward edge, cycle, or altered milestone total (X41-25)", nc = [] }
+control = { text = "Planted seed graph with an extra forward edge, cycle, or altered milestone total (CX-639)", nc = [] }
 derivation = "docs/derivations/delivery-seed-graph.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13317,7 +13317,7 @@ truth = { kind = "text", value = "BD-044 -> BD-147 -> BD-224 -> BD-319 -> BD-378
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted exit chain missing an ancestor link so BD-442 has fewer than 441 ancestors (X41-25)", nc = [] }
+control = { text = "Planted exit chain missing an ancestor link so BD-442 has fewer than 441 ancestors (CX-639)", nc = [] }
 derivation = "docs/derivations/delivery-seed-graph.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13335,7 +13335,7 @@ truth = { kind = "text", value = "44: by milestone 3, 1, 0, 5, 10, 5, 12, 1, 7" 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted orphan bead detached from exit reviews changing the 44 leaf-bead milestone vector (X41-49)", nc = [] }
+control = { text = "Planted orphan bead detached from exit reviews changing the 44 leaf-bead milestone vector (CX-663)", nc = [] }
 derivation = "docs/derivations/delivery-seed-graph.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13353,7 +13353,7 @@ truth = { kind = "text", value = "37 beads with exit reviews, BD-001 to BD-442; 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted edge perturbation shortening or breaking the 37/33 critical-path chains (X41-25)", nc = [] }
+control = { text = "Planted edge perturbation shortening or breaking the 37/33 critical-path chains (CX-639)", nc = [] }
 derivation = "docs/derivations/delivery-seed-graph.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13371,7 +13371,7 @@ truth = { kind = "text", value = "BD-312 and BD-376, 24 dependencies each; exit 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted mutant N41-16:widest-by-dependents computing width on reversed edge direction (dependents instead of dependencies) and naming other beads (X41-53)", nc = [] }
+control = { text = "Planted mutant N41-16:widest-by-dependents computing width on reversed edge direction (dependents instead of dependencies) and naming other beads (CX-667)", nc = [] }
 derivation = "docs/derivations/delivery-seed-graph.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13389,7 +13389,7 @@ truth = { kind = "text", value = "421 identifiers = 278 convergence + 111 kill +
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted seed graph dropping one gate citation so fewer than 421 gate identifiers are carried (X41-28)", nc = [] }
+control = { text = "Planted seed graph dropping one gate citation so fewer than 421 gate identifiers are carried (CX-642)", nc = [] }
 derivation = "docs/derivations/delivery-seed-graph.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13407,7 +13407,7 @@ truth = { kind = "text", value = "20 table rows covering 32 gate identifiers, ea
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted partial-gate table omitting one part bead or collapsing two gate parts into one row (X41-28)", nc = [] }
+control = { text = "Planted partial-gate table omitting one part bead or collapsing two gate parts into one row (CX-642)", nc = [] }
 derivation = "docs/derivations/delivery-seed-graph.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13425,7 +13425,7 @@ truth = { kind = "text", value = "A closed set of six (pass, recorded, fallback,
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted unrecognized close reason or 6-close-in-60s burst ignored when lifecycle audit is disabled (X41-27)", nc = [] }
+control = { text = "Planted unrecognized close reason or 6-close-in-60s burst ignored when lifecycle audit is disabled (CX-641)", nc = [] }
 derivation = "docs/derivations/delivery-seed-graph.md"
 label = "DESIGN"
 due = "M1"
@@ -13443,7 +13443,7 @@ truth = { kind = "text", value = "Eight steps in order (1 to 5 and 8 carried, 6 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted first-session record skipping step 6 or 7 or omitting an observation row (X41-33)", nc = [] }
+control = { text = "Planted first-session record skipping step 6 or 7 or omitting an observation row (CX-647)", nc = [] }
 derivation = "docs/derivations/delivery-first-session.md"
 label = "FACT plan register tables"
 due = "M0"
@@ -13461,7 +13461,7 @@ truth = { kind = "text", value = "16 GiB, 8 cores, one hour, one device; every b
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted envelope override exceeding 16 GiB / 8 cores / 3600 s or calling absolute /cargo path bypassing offload shim (X41-32)", nc = [] }
+control = { text = "Planted envelope override exceeding 16 GiB / 8 cores / 3600 s or calling absolute /cargo path bypassing offload shim (CX-646)", nc = [] }
 derivation = "docs/derivations/delivery-first-session.md"
 label = "DESIGN"
 due = "M0"
@@ -13479,7 +13479,7 @@ truth = { kind = "text", value = "10^6 quaternions through a twenty-line Cayley 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted kernel-step truncation reducing quaternion count below 10^6 or omitting a 2^32 sqrt lane (X41-50)", nc = [] }
+control = { text = "Planted kernel-step truncation reducing quaternion count below 10^6 or omitting a 2^32 sqrt lane (CX-664)", nc = [] }
 derivation = "docs/derivations/delivery-first-session.md"
 label = "DESIGN"
 due = "M0"
@@ -13497,7 +13497,7 @@ truth = { kind = "text", value = "Four phases on one RTX 4090; disclosure block 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted incumbent disclosure block dropping one of the six required fields or citing published 410 s as a measured comparison (X41-37)", nc = [] }
+control = { text = "Planted incumbent disclosure block dropping one of the six required fields or citing published 410 s as a measured comparison (CX-651)", nc = [] }
 derivation = "docs/derivations/delivery-first-session.md"
 label = "FACT external published benchmark"
 due = "M0"
@@ -13515,7 +13515,7 @@ truth = { kind = "text", value = "Grid 17 actuator bounds U at spacing 1/32 on [
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted non-strict comparator epsilon <= (U + 1/2)/4 admitting the 9 boundary cells and yielding 353 admitted instead of 344 (X41-34)", nc = [] }
+control = { text = "Planted non-strict comparator epsilon <= (U + 1/2)/4 admitting the 9 boundary cells and yielding 353 admitted instead of 344 (CX-648)", nc = [] }
 derivation = "docs/derivations/docking-fixture.md"
 label = "DESIGN"
 due = "M0"
@@ -13533,7 +13533,7 @@ truth = { kind = "text", value = "Sequences (1/4, 1/2, -3/4) and (1/4, 0, -1/4) 
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted docking witness sign flip or non-strict boundary classifier admitting a late-packet cell (X41-34)", nc = [] }
+control = { text = "Planted docking witness sign flip or non-strict boundary classifier admitting a late-packet cell (CX-648)", nc = [] }
 derivation = "docs/derivations/docking-fixture.md"
 label = "DESIGN"
 due = "M0"
@@ -13551,7 +13551,7 @@ truth = { kind = "text", value = "Total masses 8.000 kg and 8.225 kg; tread forc
 tolerance = { kind = "printed-digits", digits = 4 }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted perturbation to cart mass, wheel radius, or sill height altering the lip lever or friction demand beyond printed digits (X41-51)", nc = [] }
+control = { text = "Planted perturbation to cart mass, wheel radius, or sill height altering the lip lever or friction demand beyond printed digits (CX-665)", nc = [] }
 derivation = "docs/derivations/cart-sill-dock.md"
 label = "DESIGN"
 due = "M0"
@@ -13569,7 +13569,7 @@ truth = { kind = "text", value = "16 clauses; three things not required (no Moon
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted done-checklist dropping one of the 16 clauses or introducing a forbidden Moonshot/ratio requirement (X41-38, X41-46)", nc = [] }
+control = { text = "Planted done-checklist dropping one of the 16 clauses or introducing a forbidden Moonshot/ratio requirement (CX-652, CX-660)", nc = [] }
 derivation = "docs/derivations/delivery-done.md"
 label = "FACT plan register tables"
 due = "M1"
@@ -13587,7 +13587,7 @@ truth = { kind = "text", value = "Nine; implemented is eight conditions per capa
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted release-checker relaxing the 9 release rules, 8 implemented conditions, or 60 s CPU demo limit (X41-40 to X41-43)", nc = [] }
+control = { text = "Planted release-checker relaxing the 9 release rules, 8 implemented conditions, or 60 s CPU demo limit (CX-654 to CX-657)", nc = [] }
 derivation = "docs/derivations/delivery-done.md"
 label = "FACT plan register tables"
 due = "M1"
@@ -13605,7 +13605,7 @@ truth = { kind = "text", value = "Nine rows, M0 to M8, cumulative; a withdrawn c
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted rubric deleting a withdrawn capability instead of keeping it visible with its ADR (X41-44, X41-45)", nc = [] }
+control = { text = "Planted rubric deleting a withdrawn capability instead of keeping it visible with its ADR (CX-658, CX-659)", nc = [] }
 derivation = "docs/derivations/delivery-done.md"
 label = "FACT plan register tables"
 due = "M1"
@@ -13623,7 +13623,7 @@ truth = { kind = "text", value = "Four: authorable at once (from M0); pinned ext
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted release manifest claiming native-device evidence from a CPU receipt or fallback stage (X41-02, X41-03)", nc = [] }
+control = { text = "Planted release manifest claiming native-device evidence from a CPU receipt or fallback stage (CX-616, CX-617)", nc = [] }
 derivation = "docs/derivations/delivery-done.md"
 label = "DESIGN"
 due = "M1"
@@ -13641,7 +13641,7 @@ truth = { kind = "text", value = "Four beside settled: tied, infeasible, incompa
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted release manifest listing an inconclusive study as a settled capability when disposition check is disabled (X41-05)", nc = [] }
+control = { text = "Planted release manifest listing an inconclusive study as a settled capability when disposition check is disabled (CX-619)", nc = [] }
 derivation = "docs/derivations/delivery-done.md"
 label = "DESIGN"
 due = "M1"
@@ -13659,7 +13659,7 @@ truth = { kind = "text", value = "Four planted cells, each rejected; the correct
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted release manifest with CPU-for-device, fallback-stage, published-incumbent, or inconclusive cell accepted when GATE-WS-08 check is disabled (X41-02 to X41-05)", nc = [] }
+control = { text = "Planted release manifest with CPU-for-device, fallback-stage, published-incumbent, or inconclusive cell accepted when GATE-WS-08 check is disabled (CX-616 to CX-619)", nc = [] }
 derivation = "docs/derivations/delivery-done.md"
 label = "DESIGN"
 due = "M1"
@@ -13677,7 +13677,7 @@ truth = { kind = "text", value = "Ten-fold only where the decision rule confirms
 tolerance = { kind = "exact" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Planted release note claiming ten-fold without decision-rule confirmation or omitting adjudicator below 80% referee coverage (X41-38)", nc = [] }
+control = { text = "Planted release note claiming ten-fold without decision-rule confirmation or omitting adjudicator below 80% referee coverage (CX-652)", nc = [] }
 derivation = "docs/derivations/delivery-done.md"
 label = "DESIGN"
 due = "M1"

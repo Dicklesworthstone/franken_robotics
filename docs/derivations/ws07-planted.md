@@ -17,5 +17,5 @@ tests = [
 
 ## Provenance and Pinning Rules
 
-- **`KA-889` (`GATE-WS-07`, pinned by `N41-02`, `N41-38`, `N41-31`, `N41-KA`):** Four planted instances, each raising its named signal in 100 of 100 runs across parts at `M0` (two build rows), `M2` (sampler row), and `M3` (rare-tail suite row), with zero alarms on the clean graph in 100 runs per mode. Agrees with `GATE-WS-07` in `registries/gates.toml`. Controls: `X41-01`, `X41-06`.
-- **`KA-890` (pinned by `N41-38`, `N41-KA`):** Pairwise sign-agreement frequency band `1/2 ± 0.005`; the sibling's planted linear-phase sampler measures `0.6655`. Control: `X41-07`.
+- **`KA-889` (`GATE-WS-07`, pinned by `N41-02`, `N41-38`, `N41-31`, `N41-KA`):** Four planted instances, each raising its named signal in 100 of 100 runs across parts at `M0` (two build rows), `M2` (sampler row), and `M3` (rare-tail suite row), with zero alarms on the clean graph in 100 runs per mode. Agrees with `GATE-WS-07` in `registries/gates.toml`. Controls: `CX-615`, `CX-620`.
+- **`KA-890` (pinned by `N41-38`, `N41-KA`):** Pairwise sign-agreement frequency band `1/2 ± 0.005`; the sibling's planted linear-phase sampler measures `0.6655`. Control: `CX-621`.

@@ -620,7 +620,7 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-627 | §41.4 | GATE-GAUNT-01 | M0 | — | Renumber the list to keep it tidy |
 | CX-628 | §41.4 | GATE-GAUNT-01 | M0 | — | The implementer knows the risks best |
 | CX-629 | §41.4 | GATE-GAUNT-01 | M0 | — | A plant fired against a stand-in is enough |
-| CX-630 | §38.11 | GATE-GAUNT-01 | M0 | — | It was refused, so it is a control |
+| CX-630 | §41.4 | GATE-GAUNT-01 | M0 | — | It was refused, so it is a control |
 | CX-631 | §41.4 | GATE-GAUNT-01 | M5 | — | The detectors were shown to fire once |
 | CX-632 | §42.1 | GATE-GAUNT-01 | M0 | — | Assume the catalogue price |
 | CX-633 | §42.1 | GATE-GAUNT-01 | M0 | — | Nobody answered, so carry on |

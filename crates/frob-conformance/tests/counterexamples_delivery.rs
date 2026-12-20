@@ -895,9 +895,9 @@ fn milestone_ord(m: &str) -> u32 {
 
 fn bead_milestone_from_defs(ws: &Path, bead_key: &str) -> String {
     let p = ws
-        .join("planning/fable/beads/defs/u41")
+        .join("planning/fable/beads/defs/U41")
         .join(format!("{bead_key}.md"));
-    let text = fs::read_to_string(&p).expect("read u41 bead def markdown");
+    let text = fs::read_to_string(&p).expect("read U41 bead def markdown");
     text.lines()
         .find_map(|line| {
             let rest = line.trim().strip_prefix("milestone:")?;

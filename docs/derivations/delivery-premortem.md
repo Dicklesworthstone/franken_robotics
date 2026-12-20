@@ -17,5 +17,5 @@ reread = { receipt = "blake3:39abd91c2e6661efaf481c6553b94dea7dea09fb2ecaa517a21
 
 ## Provenance and Counting Rules
 
-- **`KA-882` (§41.1, pinned by `N41-PM`, `N41-KA`):** Exactly 27 pre-mortem failure stories: stories 1 to 15 carried and stories 16 to 27 new (five about the thesis: 16–20; three about the evidence: 22–24; four about the program: 21 and 25–27; exact sum `15 + 5 + 3 + 4 = 27`). Protected by planted control `X41-48` (`N41-CX`).
-- **`KA-883` (§41.2, pinned by `N41-PM`, `N41-KA`):** Exactly 6 reasons every gate could pass while the claim fails, ranked by how early the signal is available, with reason 1 readable at the `M0` exit. Protected by planted control `X41-48` (`N41-CX`).
+- **`KA-882` (§41.1, pinned by `N41-PM`, `N41-KA`):** Exactly 27 pre-mortem failure stories: stories 1 to 15 carried and stories 16 to 27 new (five about the thesis: 16–20; three about the evidence: 22–24; four about the program: 21 and 25–27; exact sum `15 + 5 + 3 + 4 = 27`). Protected by planted control `CX-662` (`N41-CX`).
+- **`KA-883` (§41.2, pinned by `N41-PM`, `N41-KA`):** Exactly 6 reasons every gate could pass while the claim fails, ranked by how early the signal is available, with reason 1 readable at the `M0` exit. Protected by planted control `CX-662` (`N41-CX`).

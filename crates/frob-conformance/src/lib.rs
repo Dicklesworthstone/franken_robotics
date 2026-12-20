@@ -33,6 +33,8 @@
 //! - `known_answers`: known-answer registry validator, five rules, derivation files,
 //!   eligibility states, carried v0.2 list audit, and D0 Markdown printouts (`N38a-12`,
 //!   `GATE-GAUNT-02`).
+//! - `late_review`: independent mathematical and coherence review records for the sixty-six
+//!   late-added mechanisms (`docs/provenance/late_review.toml`, `N00-32`).
 //! - `controls`: negative-control registry validator, serializer, and `GATE-GAUNT-01`
 //!   registry check (`BD-025`, `N38b-04`).
 //! - `counterexamples`: counterexample catalogue validation (`counterexamples::validate`),
@@ -144,6 +146,7 @@ pub mod identifiers;
 pub mod incumbent_audit;
 pub mod invariants;
 pub mod known_answers;
+pub mod late_review;
 #[cfg(feature = "launch")]
 pub mod launch;
 pub mod obligations;

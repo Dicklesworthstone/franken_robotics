@@ -277,20 +277,20 @@ fn every_row_control_registered() {
         }
     }
 
-    // Specific controls supplied in N41-KA: KA-885 (severity-tally-printed-rows-only / X41-52)
-    // and KA-904 (widest-by-dependents / X41-53).
+    // Specific controls supplied in N41-KA: KA-885 (severity-tally-printed-rows-only / CX-666)
+    // and KA-904 (widest-by-dependents / CX-667).
     let ka885 = rows.iter().find(|r| r.id == "KA-885").expect("KA-885");
     assert!(
         ka885
             .control
             .text
             .contains("N41-01:severity-tally-printed-rows-only")
-            && ka885.control.text.contains("X41-52")
+            && ka885.control.text.contains("CX-666")
     );
     let ka904 = rows.iter().find(|r| r.id == "KA-904").expect("KA-904");
     assert!(
         ka904.control.text.contains("N41-16:widest-by-dependents")
-            && ka904.control.text.contains("X41-53")
+            && ka904.control.text.contains("CX-667")
     );
 
     // Scratch copy with KA-885's control removed reports `obligation: control`.

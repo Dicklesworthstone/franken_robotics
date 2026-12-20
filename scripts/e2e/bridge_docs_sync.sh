@@ -404,6 +404,7 @@ mkdir -p "${NC_DIR}/docs/delivery/adr"
 
 NC_SETUP="${E2E_WORK_DIR}/setup_nc.py"
 cat > "${NC_SETUP}" <<'PY'
+import re
 import sys
 from pathlib import Path
 
@@ -427,10 +428,14 @@ rm = (repo / "README.md").read_text(encoding="utf-8")
 )
 
 rl = (repo / "docs/provenance/REVIEW_LOG.md").read_text(encoding="utf-8")
-(nc / "REVIEW_LOG_stale.md").write_text(
-    rl.replace("Summary: 18 rounds;", "Summary: 17 rounds;", 1),
-    encoding="utf-8",
+rl_stale, n_sub = re.subn(
+    r"Summary: (\d+) rounds;",
+    lambda m: f"Summary: {int(m.group(1)) - 1} rounds;",
+    rl,
+    count=1,
 )
+assert n_sub == 1, "expected Summary: <N> rounds; in REVIEW_LOG.md"
+(nc / "REVIEW_LOG_stale.md").write_text(rl_stale, encoding="utf-8")
 
 a10 = (repo / "docs/adr/ADR-WS-10-kitchen-showcase-boundary.md").read_text(encoding="utf-8")
 (nc / "docs/delivery/adr/ADR-WS-10-kitchen-showcase-boundary.md").write_text(a10, encoding="utf-8")

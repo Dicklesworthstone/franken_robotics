@@ -77,4 +77,9 @@ fn rough_signature_detects_mean_variance_matched_phase_chatter_and_obeys_chen_re
         signature_distance(&malformed, &RoughSignature::identity(2)),
         Err(RoughSigError::DimensionMismatch { .. })
     ));
+    // Truncated or NaN-poisoned s2 must propagate NaN from max_abs_levy_area instead of 0.0.
+    assert!(malformed.max_abs_levy_area().is_nan());
+    let mut nan_sig = RoughSignature::identity(2);
+    nan_sig.s2[1] = f64::NAN;
+    assert!(nan_sig.max_abs_levy_area().is_nan());
 }

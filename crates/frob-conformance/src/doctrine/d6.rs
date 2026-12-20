@@ -107,6 +107,32 @@ pub fn moonshot_cap(queue: &[MoonshotQueueItem], cap: usize) -> Result<(), CapEx
     Ok(())
 }
 
+/// Passing D-6 Moonshot cap summary returned by [`moonshot_cap_status`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoonshotCapStatus {
+    /// Sorted identifiers of all queue records currently with `state = "active"`.
+    pub active: Vec<Id>,
+    /// Hard Doctrine D-6 cap (`4`).
+    pub cap: usize,
+}
+
+/// Evaluate the workspace-wide D-6 Moonshot cap at the doctrine maximum and return both the
+/// sorted active identifiers and the cap so callers (such as exit reporting) hold no second
+/// counter or cap constant.
+pub fn moonshot_cap_status(queue: &[MoonshotQueueItem]) -> Result<MoonshotCapStatus, CapExceeded> {
+    moonshot_cap(queue, MAX_MOONSHOT_CAP)?;
+    let mut active: Vec<Id> = queue
+        .iter()
+        .filter(|q| q.state == QueueState::Active)
+        .map(|q| q.id.clone())
+        .collect();
+    active.sort();
+    Ok(MoonshotCapStatus {
+        active,
+        cap: MAX_MOONSHOT_CAP,
+    })
+}
+
 /// Collect all Cargo features enabled in `[features] default = [...]` across the root manifest
 /// and `crates/*/Cargo.toml` under `root`.
 ///

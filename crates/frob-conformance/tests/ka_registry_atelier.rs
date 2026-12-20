@@ -22,8 +22,8 @@ use frob_conformance::counterexamples::{
 };
 use frob_conformance::gates_v0::GATES_PATH;
 use frob_conformance::known_answers::{
-    Eligibility, KNOWN_ANSWERS_PATH, ValidationOptions, derivation_body_hash, is_no_stated_control,
-    load_and_validate, load_derivation_file, scan_second_files,
+    Eligibility, KNOWN_ANSWERS_PATH, ValidationOptions, derivation_body_hash, is_boundary_only,
+    is_no_stated_control, load_and_validate, load_derivation_file, scan_second_files,
 };
 use frob_conformance::pilots::load_register as load_pilots;
 use frob_core::testkit::registry::{COUNTEREXAMPLES_PATH, KnownAnswers, RELATIONS_PATH};
@@ -102,6 +102,14 @@ fn stage_registry_tree(src: &Path, dst: &Path) {
             fs::copy(&from, &to).expect("copy registry file");
         }
     }
+    #[cfg(unix)]
+    for dir_rel in ["docs", "receipts"] {
+        let from = src.join(dir_rel);
+        let to = dst.join(dir_rel);
+        if from.is_dir() && !to.exists() {
+            std::os::unix::fs::symlink(&from, &to).expect("symlink read-only support dir");
+        }
+    }
 }
 
 fn conformal_index(n: usize, alpha_num: u64, alpha_den: u64) -> Option<usize> {
@@ -161,33 +169,70 @@ fn ka_rows_load_27() {
             );
         } else {
             assert!(!is_no_stated_control(&row.control));
-            assert_eq!(
-                rrep.eligibility,
-                Eligibility::Eligible,
-                "{}: expected eligible (states={:?})",
+            assert!(
+                !is_boundary_only(&row.control),
+                "{}: stated control must not be flagged boundary-only",
+                row.id
+            );
+            assert!(
+                !rrep.has_state(&Eligibility::ObligationDerivation)
+                    && !rrep.has_state(&Eligibility::ObligationTolerance)
+                    && !rrep.has_state(&Eligibility::ObligationRerun)
+                    && !rrep.is_unreconciled(),
+                "{}: unexpected non-control obligation (states={:?})",
                 row.id,
                 rrep.states
+            );
+            let expected = if row.control.nc.is_empty() {
+                Eligibility::ObligationControl
+            } else {
+                Eligibility::Eligible
+            };
+            assert_eq!(
+                rrep.eligibility, expected,
+                "{}: expected {expected:?} on live tree (states={:?})",
+                row.id, rrep.states
             );
         }
     }
 
-    // Seeding on scratch populates control.nc on all 24 rows with a stated control.
+    // Seeding on scratch populates control.nc on all 24 rows with a stated control and makes
+    // all 24 strictly Eligible under the N38a-12/N38b-28 validator.
     let scratch = scratch_dir("atel-seed");
     stage_registry_tree(&root, &scratch);
     let pilots = load_pilots(&scratch).ok();
     let _first = seed_tree(&scratch, pilots.as_ref()).expect("first seed_tree");
     let second = seed_tree(&scratch, pilots.as_ref()).expect("second seed_tree");
     assert!(second.is_noop(), "second seed_tree must be a no-op");
-    let (seeded_kas, _) = KnownAnswers::load(&scratch).expect("load seeded known_answers");
+    let mut seeded_opts = ValidationOptions::for_root(&scratch);
+    seeded_opts.check_second_files = false;
+    let (seeded_kas, seeded_report) =
+        load_and_validate(&scratch, &seeded_opts).expect("validate seeded known_answers");
     for n in 680..=706 {
         let id = format!("KA-{n}");
         let row = seeded_kas.get(&id).expect("seeded row");
+        let srep = seeded_report
+            .rows
+            .iter()
+            .find(|rr| rr.id == id)
+            .expect("seeded row report");
         if NO_CONTROL_ROWS.contains(&id.as_str()) {
             assert!(row.control.nc.is_empty(), "{id} has no stated control");
+            assert_eq!(
+                srep.eligibility,
+                Eligibility::ObligationControl,
+                "{id} without stated control must stay obligation after seeding"
+            );
         } else {
             assert!(
                 !row.control.nc.is_empty(),
                 "{id} must have seeded control.nc"
+            );
+            assert_eq!(
+                srep.eligibility,
+                Eligibility::Eligible,
+                "{id} must be strictly Eligible after seeding (states={:?})",
+                srep.states
             );
         }
     }

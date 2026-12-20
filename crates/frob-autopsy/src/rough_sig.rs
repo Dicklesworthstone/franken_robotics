@@ -118,12 +118,24 @@ impl RoughSignature {
     }
 
     /// Maximum absolute Lévy area across all channel pairs `(i < j)`.
+    ///
+    /// Propagates `NaN` if `self.s2` is truncated or contains any non-finite entry.
     #[must_use]
     pub fn max_abs_levy_area(&self) -> f64 {
+        let d = self.dim;
+        if self.s2.len() < d.saturating_mul(d) {
+            return f64::NAN;
+        }
         let mut worst = 0.0_f64;
-        for i in 0..self.dim {
-            for j in (i + 1)..self.dim {
-                worst = worst.max(self.levy_area(i, j).abs());
+        for i in 0..d {
+            for j in (i + 1)..d {
+                let area = self.levy_area(i, j).abs();
+                if area.is_nan() {
+                    return f64::NAN;
+                }
+                if area > worst {
+                    worst = area;
+                }
             }
         }
         worst

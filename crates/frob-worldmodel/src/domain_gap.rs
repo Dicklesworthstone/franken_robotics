@@ -368,6 +368,12 @@ pub fn logistic_c2st(
     Ok((acc, effect))
 }
 
+#[inline]
+fn values_tied(a: f64, b: f64) -> bool {
+    let scale = a.abs().max(b.abs());
+    (a - b).abs() <= 1e-12 * scale
+}
+
 fn average_ranks(values: &[f64]) -> Vec<f64> {
     let n = values.len();
     let mut order: Vec<usize> = (0..n).collect();
@@ -376,7 +382,7 @@ fn average_ranks(values: &[f64]) -> Vec<f64> {
     let mut i = 0;
     while i < n {
         let mut j = i + 1;
-        while j < n && (values[order[j]] - values[order[i]]).abs() <= 1e-12 {
+        while j < n && values_tied(values[order[j]], values[order[i]]) {
             j += 1;
         }
         let avg = 0.5 * ((i + 1 + j) as f64);
@@ -1285,16 +1291,14 @@ pub fn kendall_tau_b(x: &[f64], y: &[f64]) -> Result<f64, WorldModelError> {
     let mut ties_y = 0_i64;
     for i in 0..n {
         for j in (i + 1)..n {
-            let dx = x[i] - x[j];
-            let dy = y[i] - y[j];
-            let tx = dx.abs() <= 1e-12;
-            let ty = dy.abs() <= 1e-12;
+            let tx = values_tied(x[i], x[j]);
+            let ty = values_tied(y[i], y[j]);
             match (tx, ty) {
                 (true, true) => {}
                 (true, false) => ties_x += 1,
                 (false, true) => ties_y += 1,
                 (false, false) => {
-                    if (dx > 0.0) == (dy > 0.0) {
+                    if (x[i] > x[j]) == (y[i] > y[j]) {
                         concordant += 1;
                     } else {
                         discordant += 1;
@@ -1355,11 +1359,14 @@ pub fn evaluate_sim_to_real_transfer(
     let spearman_rho = spearman_rank_correlation(&sim_scores, &real_scores)?;
     let kendall_tau = kendall_tau_b(&sim_scores, &real_scores)?;
 
+    // Break sim_score ties conservatively (lowest real_score first) so a tied/flat simulator
+    // cannot hide top-1 real regret behind lexicographic model_id ordering.
     let sim_best = candidates
         .iter()
         .max_by(|a, b| {
             a.sim_score
                 .total_cmp(&b.sim_score)
+                .then_with(|| b.real_score.total_cmp(&a.real_score))
                 .then_with(|| b.model_id.cmp(&a.model_id))
         })
         .expect("len >= 3");
@@ -1775,6 +1782,34 @@ mod tests {
         // 3. Cosine similarity stays exact (no overflow/NaN) even at 1e200 and 1e-200 scale.
         assert!((cosine_similarity_vec(&[1e200, 1e200], &[1e200, 1e200]) - 1.0).abs() < 1e-12);
         assert!((cosine_similarity_vec(&[1e-200, 0.0], &[0.0, 1e-200])).abs() < 1e-12);
+
+        // 4. Rank correlations remain scale-invariant on tiny distinct series (no 1e-12 tie collapse).
+        let tiny = [1e-13, 2e-13, 3e-13, 4e-13];
+        assert!((spearman_rank_correlation(&tiny, &tiny).unwrap() - 1.0).abs() < 1e-12);
+        assert!((kendall_tau_b(&tiny, &tiny).unwrap() - 1.0).abs() < 1e-12);
+
+        // 5. Tied top sim_score breaks conservatively by worst real_score (never hides top-1 regret).
+        let tied_top = vec![
+            ModelTransferCandidate {
+                model_id: "alpha-good".to_owned(),
+                sim_score: 0.90,
+                real_score: 0.95,
+            },
+            ModelTransferCandidate {
+                model_id: "beta-bad".to_owned(),
+                sim_score: 0.90,
+                real_score: 0.40,
+            },
+            ModelTransferCandidate {
+                model_id: "gamma-mid".to_owned(),
+                sim_score: 0.50,
+                real_score: 0.60,
+            },
+        ];
+        let tied_rep = evaluate_sim_to_real_transfer("tied-sim", &tied_top, None, 0.05).unwrap();
+        assert_eq!(tied_rep.sim_best_model_id, "beta-bad");
+        assert!((tied_rep.sim_best_real_regret - 0.55).abs() < 1e-12);
+        assert!(!tied_rep.transfer_validated);
     }
 
     fn reference_arc() -> Vec<Vec<f64>> {

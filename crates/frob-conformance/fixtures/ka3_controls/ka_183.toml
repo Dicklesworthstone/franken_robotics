@@ -1,5 +1,5 @@
 # synthetic
 # Planted negative-control fixture for KA-183 (N10-KA3): C-38 back_emf_sign_flipped breaks PHS gyrator skew-symmetry
-kind = "synthetic"
+fixture_kind = "synthetic"
 ka = "KA-183"
 mode = "planted"

@@ -21,4 +21,4 @@ tests = [
 - **Tread force caps:** Design A `40 N`, Design B `32 N`.
 - **Lip levers at a 12 mm sill:** Design A `√(60^2 − 48^2) = √1296 = 36.000 mm` (exact); Design B `√(75^2 − 63^2) = √1656 = 40.69398... mm` -> `40.694 mm`.
 - **Friction demands at front lift-off:** Design A `36 / 48 = 3 / 4 = 0.7500` (exact); Design B `√1656 / 63 = 0.645936...` -> `0.6459`.
-- Cross-checked against `fixtures/pilots/cart_sill_dock_constants.toml` and `docs/derivations/docking-fixture.md`. Protected by planted control `X41-51` (`N41-CX`).
+- Cross-checked against `fixtures/pilots/cart_sill_dock_constants.toml` and `docs/derivations/docking-fixture.md`. Protected by planted control `CX-665` (`N41-CX`).

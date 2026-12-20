@@ -38,6 +38,21 @@ use crate::pilots::stance::{
 fn parse_mode(text: &str, expected_ka: &str) -> Result<bool, String> {
     let tbl = toml::parse(text.as_bytes())
         .map_err(|e| format!("ka3_constructions({expected_ka}): fixture parse error: {e}"))?;
+    if tbl.contains_key("kind") || tbl.contains_key("oracle") {
+        return Err(format!(
+            "ka3_constructions({expected_ka}): synthetic fixture must not declare `kind` or `oracle`"
+        ));
+    }
+    let fixture_kind = tbl
+        .get("fixture_kind")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if fixture_kind != "synthetic" {
+        return Err(format!(
+            "ka3_constructions({expected_ka}): fixture declares fixture_kind=`{fixture_kind}`, expected `synthetic`"
+        ));
+    }
     let fixture_ka = tbl
         .get("ka")
         .and_then(Value::as_str)

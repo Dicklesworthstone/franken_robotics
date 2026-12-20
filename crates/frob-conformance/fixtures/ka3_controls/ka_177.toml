@@ -1,5 +1,5 @@
 # synthetic
 # Planted negative-control fixture for KA-177 (N10-KA3): C-36 all_wheels_ideal collapses four-wheel skid-steer yaw rate to omega = 0
-kind = "synthetic"
+fixture_kind = "synthetic"
 ka = "KA-177"
 mode = "planted"

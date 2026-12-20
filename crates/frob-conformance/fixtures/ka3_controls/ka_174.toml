@@ -1,5 +1,5 @@
 # synthetic
 # Planted negative-control fixture for KA-174 (N10-KA3): C-36 kick_in_wrong_frame applies gravity wrench without body-frame transport
-kind = "synthetic"
+fixture_kind = "synthetic"
 ka = "KA-174"
 mode = "planted"

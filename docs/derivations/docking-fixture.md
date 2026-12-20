@@ -198,6 +198,6 @@ N10b-08 owns the full G1 binding. N09-KA checks the bound and the distinction be
 - **`KA-912` (`same_as = "KA-024"`, DESIGN, `exact`, rule 1 of N38b-27):** Parity check on the 17 × 33 = 561 grid (`U = 1/2 + k/32`, `k = 0..=16`; `ε = j/64`, `j = 0..=32`; admitted iff `2j < 32 + k`):
   - Even `k ∈ {0, 2, …, 16}` (9 values): `16 + k/2` admitted cells each (`16 + 17 + … + 24 = 180`) and exactly one boundary cell `2j = 32 + k` each (`9` boundary cells total).
   - Odd `k ∈ {1, 3, …, 15}` (8 values): `17 + (k − 1)/2` admitted cells each (`17 + 18 + … + 24 = 164`) and zero boundary cells.
-  - Total: `180 + 164 = 344` admitted, `561 − 344 = 217` excluded, `9` boundary cells. Control: `X41-34`.
-- **`KA-913` (`same_as = "KA-023"`, DESIGN, `exact`, rule 1 of N38b-27):** Witness sequences `(1/4, 1/2, −3/4)` (`g = 1`) and `(1/4, 0, −1/4)` (`g = 2`) reach `(x_3, v_3) = (1, 0)` exactly; at `U = 3/4, ε = 5/16` both gains can read `15/16`; all `561` late-packet cells are excluded; the three-gain amendment's worst-case value is `1/65 m`. Control: `X41-34`.
+  - Total: `180 + 164 = 344` admitted, `561 − 344 = 217` excluded, `9` boundary cells. Control: `CX-648`.
+- **`KA-913` (`same_as = "KA-023"`, DESIGN, `exact`, rule 1 of N38b-27):** Witness sequences `(1/4, 1/2, −3/4)` (`g = 1`) and `(1/4, 0, −1/4)` (`g = 2`) reach `(x_3, v_3) = (1, 0)` exactly; at `U = 3/4, ε = 5/16` both gains can read `15/16`; all `561` late-packet cells are excluded; the three-gain amendment's worst-case value is `1/65 m`. Control: `CX-648`.
 

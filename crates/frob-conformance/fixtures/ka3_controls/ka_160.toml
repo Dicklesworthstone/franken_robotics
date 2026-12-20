@@ -1,5 +1,5 @@
 # synthetic
 # Planted negative-control fixture for KA-160 (N10-KA3): C-32 support torque packet offering (60, 30, 0) instead of (30, -60, 0)
-kind = "synthetic"
+fixture_kind = "synthetic"
 ka = "KA-160"
 mode = "planted"

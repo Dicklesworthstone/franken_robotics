@@ -107,11 +107,13 @@ inspect() {
         lidar)
             e2e_assert_json lidar_element /result/breakers/0/element m_fa
             e2e_assert_json lidar_path /result/breakers/0/edits/0/path /calibration/4
-            e2e_assert_json lidar_repair /result/breakers/0/predicted_obs/order 4 ;;
+            e2e_assert_json lidar_repair /result/breakers/0/predicted_obs/order 4
+            ;;
         payload)
             e2e_assert_json load_element /result/breakers/0/element m_lr
             e2e_assert_json load_path /result/breakers/0/edits/0/path /payload/0
-            e2e_assert_json load_repair /result/breakers/0/predicted_obs/order 2 ;;
+            e2e_assert_json load_repair /result/breakers/0/predicted_obs/order 2
+            ;;
     esac
     # The planar preview emits a synthetic leaf. Exact arithmetic alone
     # cannot promote a preview into a checked BD-102 certificate.

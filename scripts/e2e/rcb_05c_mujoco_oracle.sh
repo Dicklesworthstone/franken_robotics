@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RCB-05C milestone=M0 labels=m0,reality-check,mujoco,incumbent,e2e,parallel-track,no-bead-6,solid,wp-84 seed=0 timeout_s=300 needs=cpu plants=-
+# e2e: bead=RCB-05C milestone=M0 labels=m0,reality-check,mujoco,incumbent,e2e,parallel-track,no-bead-6,solid,wp-84 seed=0 timeout_s=300 needs=cpu plants=none
 #
 # Self-contained STD-E2E stage script for RCB-05C (Wave 0 Parallel Track: Hermetic Pinned
 # MuJoCo 3.2.7 f64 Oracle & Incumbent Phase Ledger).

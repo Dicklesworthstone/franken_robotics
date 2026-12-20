@@ -150,6 +150,15 @@ fn stage_registry_tree(src: &Path, dst: &Path) {
             }
         }
     }
+    #[cfg(unix)]
+    {
+        let receipts_src = src.join("receipts");
+        let receipts_dst = dst.join("receipts");
+        if receipts_src.is_dir() && !receipts_dst.exists() {
+            std::os::unix::fs::symlink(&receipts_src, &receipts_dst)
+                .expect("symlink read-only receipts dir");
+        }
+    }
 }
 
 /// Directed-rounding positive `f64` interval `[lo, hi]` built on `f64::next_down`/`f64::next_up`
@@ -200,15 +209,15 @@ impl PosInterval {
 fn std_normal_upper_tail(z: f64) -> f64 {
     assert!(z > 0.0, "upper tail helper requires z > 0");
     let x = z / std::f64::consts::SQRT_2;
-    let x2 = x * x;
-    // erfc(x) = (exp(-x^2) / (sqrt(pi) * x)) * 1 / (1 + (1/2)/x^2 / (1 + (2/2)/x^2 / ...))
-    // Evaluate Lentz/backward recurrence from N = 80 downward (exact to < 1e-15 for x >= 1.5).
+    // Laplace's continued fraction:
+    // erfc(x) = exp(-x^2) / (sqrt(pi) * (x + (1/2)/(x + (2/2)/(x + (3/2)/...))))
+    // Backward recurrence from N = 80 downward converges to full f64 precision for x >= 1.4.
     let mut cf = 0.0_f64;
     for k in (1..=80).rev() {
         let a = 0.5 * f64::from(k);
-        cf = a / (x2 + cf);
+        cf = a / (x + cf);
     }
-    let erfc_x = (-x2).exp() / (std::f64::consts::PI.sqrt() * (x + cf / x));
+    let erfc_x = (-(x * x)).exp() / (std::f64::consts::PI.sqrt() * (x + cf));
     0.5 * erfc_x
 }
 
@@ -1066,11 +1075,16 @@ fn controls_stated_and_seeded() {
         );
     }
 
-    // All seeded Nemesis controls pass BD-025 validation.
-    let nem_controls: Vec<_> = nemesis_nc_ids
+    // All seeded Nemesis controls pass BD-025 validation (sorted by numeric NC id).
+    let mut nem_controls: Vec<_> = nemesis_nc_ids
         .iter()
         .map(|id| seeded_ctrls.get(id).expect("control").clone())
         .collect();
+    nem_controls.sort_by_key(|c| {
+        c.id.strip_prefix("NC-")
+            .and_then(|d| d.parse::<u64>().ok())
+            .unwrap_or(u64::MAX)
+    });
     let serialized = serialize_controls_file(&nem_controls);
     load_and_validate_controls_with_ka(
         &serialized,

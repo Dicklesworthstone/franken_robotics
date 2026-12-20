@@ -26,4 +26,4 @@ tests = [
 - Probability a 24-family sample misses the 1% tail completely:
   `(99/100)^24 = 0.785678140807...` -> `0.78568` to 5 decimal places.
 - On any tail-missing sample every family has candidate `1 s` and rival `20 s`, so a percentile bootstrap reports ratio `20 / 1 = 20`.
-- Protected by planted control `X41-08` (`N41-CX`).
+- Protected by planted control `CX-622` (`N41-CX`).

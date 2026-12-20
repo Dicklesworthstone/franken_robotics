@@ -1,5 +1,5 @@
 # synthetic
 # Planted negative-control fixture for KA-149 (N10-KA3): C-30 unnormalized minimum flips binding atom under m -> mm
-kind = "synthetic"
+fixture_kind = "synthetic"
 ka = "KA-149"
 mode = "planted"

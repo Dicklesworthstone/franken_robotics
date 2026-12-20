@@ -1460,6 +1460,90 @@ const REGISTERED_REGISTER_CONTROL_EDITS: &[&str] = &[
     "crates/frob-conformance/fixtures/register_controls/two-claims-on-one-row.edit",
 ];
 
+/// Exact set of nineteen N10-KA3 (`KA-149..=KA-186`) M1 planted-input synthetic fixtures under
+/// `crates/frob-conformance/fixtures/ka3_controls/`. Every file is verified for exact path
+/// identity, `# synthetic` header, `fixture_kind = "synthetic"`, matching `ka = "KA-<num>"`
+/// stem, `mode = "planted"`, and absence of counterfeit oracle keys (`kind` / `oracle`).
+/// Unknown files in this directory still fall through to `parse_and_verify_fixture` and fail.
+const REGISTERED_KA3_CONTROL_FIXTURES: &[&str] = &[
+    "crates/frob-conformance/fixtures/ka3_controls/ka_149.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_151.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_152.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_157.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_158.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_159.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_160.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_172.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_173.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_174.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_175.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_176.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_177.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_181.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_182.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_183.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_184.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_185.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_186.toml",
+];
+
+/// Exact set of forty-nine N41-CX (`CX-615..=CX-672`) scratch-copy edit scripts under
+/// `crates/frob-conformance/fixtures/delivery_controls/`. Every file is verified for exact
+/// path identity, `# synthetic` header, `frob.delivery-control.edit/1` schema, required fields,
+/// matching `plant` stem, and absence of counterfeit oracle keys (`kind` / `oracle`). Unknown
+/// files in this directory still fall through to `parse_and_verify_fixture` and fail.
+const REGISTERED_DELIVERY_CONTROL_EDITS: &[&str] = &[
+    "crates/frob-conformance/fixtures/delivery_controls/bare-upstream-mitigation.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/bead-not-ancestor-of-exit.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/boundary-only-control.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/cell-named-by-cluster.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/claim-under-default.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/cycle-edge-in-export.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/demo-claim-or-61s.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/device-cell-cpu-receipt.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/digest-without-perturbation.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/done-needs-moonshot.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/dummy-dep-insertion-order.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/eighty-seven-shared-closes.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/envelope-exceeded-unapproved.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/exit-waits-through-labelled-bead.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/fallback-dependent-not-reread.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/fired-kill-without-adr.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/fixture-constant-changed.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/frontier-without-pilot.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/gate-without-bead.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/hand-status-table.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/hope-mitigation.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/implementer-reviews-risks.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/inconclusive-as-capability.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/independently-accepted-wording.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/linear-phase-sampler.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/m0-without-incumbent-phase.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/m3-exit-on-default-envelope.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/no-losing-result.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/not-readable-as-no.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/orphan-hidden-in-related.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/own-speed-in-m0-record.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/owner-adr-over-measurement.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/plant-stub-detector.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/post-exit-bead-not-held.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/published-incumbent-figure.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/rare-tail-arm-bootstrap.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/recorded-close-without-cycle.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/repeat-until-pass.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/retired-row-renumbered.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/scaffold-without-observation.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/second-pin-behind-feature.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/sibling-patched-locally.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/stage-fell-back-to-host.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/statement-a-milestone-early.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/status-from-bead-states.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/target-as-measurement.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/unpublished-twelvefold.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/withdrawn-capability-omitted.edit",
+    "crates/frob-conformance/fixtures/delivery_controls/withdrawn-on-contrary-adr.edit",
+];
+
 // These four data records have their own JSON readers. Check both their
 // identity and their header here. An unknown JSON file must still fail.
 fn is_performance_record(path: &str, txt: &str) -> bool {
@@ -1522,6 +1606,12 @@ pub fn scan_and_verify_fixtures(
                     continue;
                 }
                 if is_valid_register_control_edit(&rel, &txt) {
+                    continue;
+                }
+                if is_valid_ka3_control_fixture(&rel, &txt) {
+                    continue;
+                }
+                if is_valid_delivery_control_edit(&rel, &txt) {
                     continue;
                 }
                 match parse_and_verify_fixture(&txt, &rel) {
@@ -1607,6 +1697,107 @@ fn is_valid_register_control_edit(rel: &str, txt: &str) -> bool {
         if get_non_empty_str(key).is_none() {
             return false;
         }
+    }
+    match tbl.get("catching_beads") {
+        Some(Value::Array(arr)) if !arr.is_empty() => arr
+            .iter()
+            .all(|sp| matches!(&sp.value, Value::Str(s) if !s.trim().is_empty())),
+        _ => false,
+    }
+}
+
+fn is_valid_ka3_control_fixture(rel: &str, txt: &str) -> bool {
+    if !REGISTERED_KA3_CONTROL_FIXTURES.contains(&rel) {
+        return false;
+    }
+    let Some(num) = rel
+        .strip_prefix("crates/frob-conformance/fixtures/ka3_controls/ka_")
+        .and_then(|s| s.strip_suffix(".toml"))
+    else {
+        return false;
+    };
+    let Some(first_line) = txt.lines().next() else {
+        return false;
+    };
+    if first_line.trim() != "# synthetic" {
+        return false;
+    }
+    let Ok(tbl) = toml::parse(txt.as_bytes()) else {
+        return false;
+    };
+    if tbl.contains_key("kind") || tbl.contains_key("oracle") || tbl.len() != 3 {
+        return false;
+    }
+    let expected_ka = format!("KA-{num}");
+    let get_str = |key: &str| match tbl.get(key) {
+        Some(Value::Str(s)) => Some(s.as_str()),
+        _ => None,
+    };
+    get_str("fixture_kind") == Some("synthetic")
+        && get_str("ka") == Some(expected_ka.as_str())
+        && get_str("mode") == Some("planted")
+}
+
+fn is_valid_delivery_control_edit(rel: &str, txt: &str) -> bool {
+    if !REGISTERED_DELIVERY_CONTROL_EDITS.contains(&rel) {
+        return false;
+    }
+    let Some(stem) = rel
+        .strip_prefix("crates/frob-conformance/fixtures/delivery_controls/")
+        .and_then(|s| s.strip_suffix(".edit"))
+    else {
+        return false;
+    };
+    let Some(first_line) = txt.lines().next() else {
+        return false;
+    };
+    if first_line.trim() != "# synthetic" {
+        return false;
+    }
+    let Ok(tbl) = toml::parse(txt.as_bytes()) else {
+        return false;
+    };
+    let expected_len = if tbl.contains_key("shared_symbol") {
+        15
+    } else {
+        14
+    };
+    if tbl.contains_key("kind") || tbl.contains_key("oracle") || tbl.len() != expected_len {
+        return false;
+    }
+    let get_non_empty_str = |key: &str| -> Option<&str> {
+        match tbl.get(key) {
+            Some(Value::Str(s)) if !s.trim().is_empty() => Some(s.as_str()),
+            _ => None,
+        }
+    };
+    if get_non_empty_str("schema") != Some("frob.delivery-control.edit/1") {
+        return false;
+    }
+    if get_non_empty_str("fixture_kind") != Some("synthetic") {
+        return false;
+    }
+    if get_non_empty_str("plant") != Some(stem) {
+        return false;
+    }
+    for key in [
+        "cx_id",
+        "slug",
+        "control_kind",
+        "due",
+        "target_file",
+        "operation",
+        "catching_test",
+        "expected_reason",
+        "defect",
+        "removed_check",
+    ] {
+        if get_non_empty_str(key).is_none() {
+            return false;
+        }
+    }
+    if tbl.contains_key("shared_symbol") && get_non_empty_str("shared_symbol").is_none() {
+        return false;
     }
     match tbl.get("catching_beads") {
         Some(Value::Array(arr)) if !arr.is_empty() => arr

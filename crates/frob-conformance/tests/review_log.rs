@@ -7,7 +7,7 @@
 //! Supports `FROB_REVIEW_LOG_ROOT=<dir>` for scratch clones in `scripts/e2e/review_log.sh`.
 //! Never deletes files or directories (COMMON.md 9b).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,14 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use frob_conformance::late_review::{
+    BLOCKED_BY_REVIEW_LABEL, BeadState, EXPECTED_MECHANISM_COUNT, FindingDisposition,
+    FindingStatus, LATE_REVIEW_SCHEMA, LATE_REVIEW_TOML_PATH, LateFinding, LateReview,
+    RULE_CRITICAL_ON_READY_BEAD, RULE_MECHANISM_MISSING, RULE_RECOMPUTE_MISMATCH_UNRECORDED,
+    RULE_RECOMPUTE_MISSING, RULE_VERDICT_INCONSISTENT, RecomputeCounts, ReviewPass, Severity,
+    Verdict, load_bead_states, validate_against_review_log, validate_critical_findings_block_ready,
+    validate_recompute_counts, validate_sixty_six_mechanisms,
+};
 use frob_conformance::review_log::{
     ASTRA_PLAN_DOC, DeltaClassification, DeltaDisposition, DeltaFinding, DeltaHunkKind,
     DischargeRecord, GitBase, NEON_PLAN_DOC, REVIEW_LOG_MD_PATH, REVIEW_LOG_SCHEMA,
@@ -736,5 +744,214 @@ fn integrated_revision_table_matches_last_delta_round() {
             .iter()
             .any(|v| v.rule == RULE_INTEGRATED_REV_MISMATCH),
         "stale integrated_revision table must fail with {RULE_INTEGRATED_REV_MISMATCH}, got {v_stale:?}"
+    );
+}
+
+fn late_review_root() -> PathBuf {
+    if let Some(ov) = env::var_os("FROB_LATE_REVIEW_ROOT") {
+        return PathBuf::from(ov);
+    }
+    if let Some(ov) = env::var_os("FROB_REVIEW_LOG_ROOT") {
+        let p = PathBuf::from(ov);
+        if p.join(LATE_REVIEW_TOML_PATH).is_file() {
+            return p;
+        }
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("crates/frob-conformance sits two levels below repo root")
+        .to_path_buf()
+}
+
+#[test]
+fn sixty_six_mechanisms_have_records() {
+    let root = late_review_root();
+    let lr = LateReview::load(&root).expect("docs/provenance/late_review.toml must load");
+    assert_eq!(lr.schema, LATE_REVIEW_SCHEMA);
+    assert_eq!(
+        lr.records.len(),
+        EXPECTED_MECHANISM_COUNT * 2,
+        "expected 66 math + 66 coherence records = 132, found {}",
+        lr.records.len()
+    );
+    let math_count = lr
+        .records
+        .iter()
+        .filter(|r| r.pass == ReviewPass::Math)
+        .count();
+    let coh_count = lr
+        .records
+        .iter()
+        .filter(|r| r.pass == ReviewPass::Coherence)
+        .count();
+    assert_eq!(math_count, EXPECTED_MECHANISM_COUNT);
+    assert_eq!(coh_count, EXPECTED_MECHANISM_COUNT);
+
+    let v_mechs = validate_sixty_six_mechanisms(&lr);
+    assert!(
+        v_mechs.is_empty(),
+        "committed late_review.toml failed 66-mechanism completeness check: {v_mechs:?}"
+    );
+
+    let log = ReviewLog::load(&root).expect("load docs/provenance/review_log.toml");
+    let v_rounds = validate_against_review_log(&lr, &log);
+    assert!(
+        v_rounds.is_empty(),
+        "review_log.toml N00-32 rounds out of sync with late_review.toml: {v_rounds:?}"
+    );
+
+    // Negative control: omitting one mechanism from a pass fails with RULE_MECHANISM_MISSING.
+    let mut dropped = lr.clone();
+    dropped.records.pop();
+    let v_drop = validate_sixty_six_mechanisms(&dropped);
+    assert!(
+        v_drop.iter().any(|v| v.rule == RULE_MECHANISM_MISSING),
+        "omitting a mechanism must fail with {RULE_MECHANISM_MISSING}, got {v_drop:?}"
+    );
+
+    // Verify LIM-03 discharge succeeds cleanly once N00-32 closes in .beads/issues.jsonl.
+    let mut discharged_log = log.clone();
+    discharged_log
+        .limits
+        .iter_mut()
+        .find(|i| i.id == "LIM-03")
+        .expect("LIM-03 must exist in review_log.toml")
+        .discharged_by = Some(DischargeRecord {
+        bead: "N00-32".to_owned(),
+        artifact: LATE_REVIEW_TOML_PATH.to_owned(),
+        date: "2026-12-19".to_owned(),
+    });
+    let mut closed_map = BTreeMap::new();
+    closed_map.insert("N00-32".to_owned(), "closed".to_owned());
+    let v_dis = check_append_only(&log, &discharged_log, &root, &closed_map);
+    assert!(
+        v_dis.is_empty(),
+        "discharging LIM-03 with closed N00-32 and docs/provenance/late_review.toml must pass, got {v_dis:?}"
+    );
+    let md = discharged_log.render_markdown();
+    assert!(
+        md.contains("### Discharged") && md.contains("LIM-03"),
+        "rendered REVIEW_LOG.md must show LIM-03 under Discharged"
+    );
+}
+
+#[test]
+fn record_has_recompute_counts() {
+    let root = late_review_root();
+    let lr = LateReview::load(&root).expect("load docs/provenance/late_review.toml");
+
+    let v_ok = validate_recompute_counts(&lr);
+    assert!(
+        v_ok.is_empty(),
+        "committed late_review.toml failed recompute-count invariants: {v_ok:?}"
+    );
+
+    // Negative control 1: omitting values_recomputed fails with RULE_RECOMPUTE_MISSING.
+    let mut missing = lr.clone();
+    missing.records[0].values_recomputed = None;
+    let v_miss = validate_recompute_counts(&missing);
+    assert!(
+        v_miss.iter().any(|v| v.rule == RULE_RECOMPUTE_MISSING),
+        "omitting values_recomputed must fail with {RULE_RECOMPUTE_MISSING}, got {v_miss:?}"
+    );
+
+    // Negative control 2: mismatch > recorded findings and clean verdict both fail.
+    let mut unrecorded = lr.clone();
+    unrecorded.records[0].findings.clear();
+    unrecorded.records[0].verdict = Verdict::Clean;
+    unrecorded.records[0].values_recomputed = Some(RecomputeCounts {
+        count: 5,
+        mismatches: 1,
+    });
+    let v_unrec = validate_recompute_counts(&unrecorded);
+    assert!(
+        v_unrec
+            .iter()
+            .any(|v| v.rule == RULE_RECOMPUTE_MISMATCH_UNRECORDED),
+        "unrecorded mismatch must fail with {RULE_RECOMPUTE_MISMATCH_UNRECORDED}, got {v_unrec:?}"
+    );
+    assert!(
+        v_unrec.iter().any(|v| v.rule == RULE_VERDICT_INCONSISTENT),
+        "clean verdict with mismatch must fail with {RULE_VERDICT_INCONSISTENT}, got {v_unrec:?}"
+    );
+}
+
+#[test]
+fn critical_finding_blocks_ready_label() {
+    let root = late_review_root();
+    let lr = LateReview::load(&root).expect("load docs/provenance/late_review.toml");
+    let bead_states = load_bead_states(&root).expect("load .beads/issues.jsonl");
+
+    // Committed tree must have zero open critical findings on any ready bead.
+    let v_clean = validate_critical_findings_block_ready(&lr, &bead_states);
+    assert!(
+        v_clean.is_empty(),
+        "open critical finding found on a ready bead lacking `{BLOCKED_BY_REVIEW_LABEL}`: {v_clean:?}"
+    );
+
+    // Negative control: an open critical finding on an open bead lacking `blocked-by-review` fails.
+    let mut planted = lr.clone();
+    let target_bead = planted.records[0].beads[0].clone();
+    planted.records[0].verdict = Verdict::Findings;
+    planted.records[0].findings.push(LateFinding {
+        id: "LR-PLANT-CRIT-01".to_owned(),
+        severity: Severity::Critical,
+        location: format!("{target_bead} formula"),
+        bead: target_bead.clone(),
+        statement: "Planted critical sign error for negative control".to_owned(),
+        evidence: "Independent recomputation produced opposite sign".to_owned(),
+        replacement: "Restore positive sign in governing equation".to_owned(),
+        disposition: FindingDisposition::Deferred,
+        disposition_ref: target_bead.clone(),
+        status: FindingStatus::Open,
+    });
+
+    let mut synth_beads = BTreeMap::new();
+    synth_beads.insert(
+        target_bead.clone(),
+        BeadState {
+            key: target_bead.clone(),
+            status: "open".to_owned(),
+            labels: BTreeSet::from(["m3".to_owned(), "solid".to_owned()]),
+            unmet_blockers: 0,
+        },
+    );
+
+    let v_blocked = validate_critical_findings_block_ready(&planted, &synth_beads);
+    assert!(
+        v_blocked
+            .iter()
+            .any(|v| v.rule == RULE_CRITICAL_ON_READY_BEAD && v.subject.contains(&target_bead)),
+        "open critical finding on ready bead must fail with {RULE_CRITICAL_ON_READY_BEAD}, got {v_blocked:?}"
+    );
+
+    // Positive control 1: adding `blocked-by-review` clears the violation.
+    synth_beads
+        .get_mut(&target_bead)
+        .expect("target bead")
+        .labels
+        .insert(BLOCKED_BY_REVIEW_LABEL.to_owned());
+    let v_labeled = validate_critical_findings_block_ready(&planted, &synth_beads);
+    assert!(
+        v_labeled.is_empty(),
+        "bead carrying `{BLOCKED_BY_REVIEW_LABEL}` must pass critical-finding check, got {v_labeled:?}"
+    );
+
+    // Positive control 2: closing the finding clears the violation even when bead is ready.
+    synth_beads
+        .get_mut(&target_bead)
+        .expect("target bead")
+        .labels
+        .remove(BLOCKED_BY_REVIEW_LABEL);
+    planted.records[0]
+        .findings
+        .last_mut()
+        .expect("planted finding")
+        .status = FindingStatus::Closed;
+    let v_closed = validate_critical_findings_block_ready(&planted, &synth_beads);
+    assert!(
+        v_closed.is_empty(),
+        "closed critical finding must not block ready bead, got {v_closed:?}"
     );
 }

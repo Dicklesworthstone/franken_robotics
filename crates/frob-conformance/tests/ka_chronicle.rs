@@ -108,21 +108,30 @@ fn stage_registry_tree(src: &Path, dst: &Path) {
             fs::copy(&from, &to).expect("copy registry file");
         }
     }
-    // The pilot register refuses a result whose committed receipt or protocol is absent
-    // (`pilot-receipt-uncommitted`), so the scratch tree carries both flat directories.
-    for dir_rel in ["docs/pilots", "receipts/pilots"] {
+    // The loader and pilot register need derivations, pilot protocols, and committed receipts,
+    // so link `docs` and `receipts` read-only into the scratch tree.
+    #[cfg(unix)]
+    for dir_rel in ["docs", "receipts"] {
+        let from = src.join(dir_rel);
+        let to = dst.join(dir_rel);
+        if from.is_dir() && !to.exists() {
+            std::os::unix::fs::symlink(&from, &to).expect("symlink support dir");
+        }
+    }
+    #[cfg(not(unix))]
+    for dir_rel in ["docs/pilots", "docs/derivations", "receipts/pilots"] {
         let from = src.join(dir_rel);
         if !from.is_dir() {
             continue;
         }
         let to = dst.join(dir_rel);
-        fs::create_dir_all(&to).expect("mkdir pilot dir");
-        for entry in fs::read_dir(&from).expect("read pilot dir") {
-            let path = entry.expect("pilot dir entry").path();
+        fs::create_dir_all(&to).expect("mkdir support dir");
+        for entry in fs::read_dir(&from).expect("read support dir") {
+            let path = entry.expect("support dir entry").path();
             if let Some(name) = path.file_name()
                 && path.is_file()
             {
-                fs::copy(&path, to.join(name)).expect("copy pilot file");
+                fs::copy(&path, to.join(name)).expect("copy support file");
             }
         }
     }
@@ -230,12 +239,56 @@ fn rows_validate_with_suite_loader() {
             .iter()
             .find(|rr| rr.id == *id)
             .expect("row report");
+        assert!(
+            rrep.flags.is_empty(),
+            "{id}: unexpected harness flags {:?}",
+            rrep.flags
+        );
+        assert!(
+            !rrep.states.contains(&Eligibility::ObligationDerivation)
+                && !rrep.states.contains(&Eligibility::ObligationRerun),
+            "{id}: unexpected derivation/rerun obligation (states={:?})",
+            rrep.states
+        );
         if id == "KA-710" {
             assert_eq!(row.tolerance, Tolerance::ToSet);
             assert_eq!(
                 rrep.eligibility,
                 Eligibility::ObligationTolerance,
                 "KA-710 stays ineligible while tolerance = to-set"
+            );
+        } else if id == "KA-715" {
+            assert_eq!(row.printed, "to set");
+            assert!(rrep.unreconciled);
+            if row.control.nc.is_empty() {
+                // Under N38b-28, unseeded live rows carry ObligationControl until seeded.
+                assert_eq!(
+                    rrep.eligibility,
+                    Eligibility::ObligationControl,
+                    "KA-715 unseeded must carry only ObligationControl + FlaggedUnreconciled (states={:?})",
+                    rrep.states
+                );
+                assert!(rrep.states.contains(&Eligibility::FlaggedUnreconciled));
+            } else {
+                assert_eq!(
+                    rrep.eligibility,
+                    Eligibility::FlaggedUnreconciled,
+                    "KA-715 seeded keeps printed=to-set flag (states={:?})",
+                    rrep.states
+                );
+            }
+        } else if row.control.nc.is_empty() {
+            // Under N38b-28, live known_answers.toml leaves control.nc empty until seeded.
+            assert_eq!(
+                rrep.eligibility,
+                Eligibility::ObligationControl,
+                "{id}: unseeded live row must carry only ObligationControl (states={:?})",
+                rrep.states
+            );
+            assert_eq!(
+                rrep.states,
+                vec![Eligibility::ObligationControl],
+                "{id}: unexpected extra states on live row"
             );
         } else {
             assert_eq!(
@@ -366,6 +419,51 @@ fn every_row_has_control() {
         first.controls.iter().any(|c| c.seed == "KA-718"),
         "KA-718 DESIGN negative control must seed into controls.toml"
     );
+
+    // KA-715 keeps owner empty and reuses CX-322's exact seeded control via plant id.
+    let cx322_nc = first
+        .seed_map
+        .get("CX-322", "BD-090:mutant-chron-impulse-mean")
+        .expect("CX-322 plant mapped in seed_map");
+    assert_eq!(
+        seeded_kas.get("KA-715").expect("KA-715").control.nc,
+        vec![cx322_nc.to_owned()],
+        "KA-715 must reuse CX-322's seeded NC control"
+    );
+
+    // Once seeded, every Chronicle row except KA-710 (tolerance = to-set) and KA-715
+    // (printed = to-set) clears ObligationControl and becomes strictly Eligible.
+    let (_, seeded_rep) = load_and_validate(&scratch, &ValidationOptions::for_root(&scratch))
+        .expect("seeded known_answers validate");
+    for id in &ids {
+        let srr = seeded_rep
+            .rows
+            .iter()
+            .find(|rr| rr.id == *id)
+            .expect("seeded row report");
+        assert!(
+            srr.flags.is_empty(),
+            "{id}: unexpected flags after seeding: {:?}",
+            srr.flags
+        );
+        assert!(
+            !srr.states.contains(&Eligibility::ObligationControl),
+            "{id}: must clear ObligationControl after seeding (states={:?})",
+            srr.states
+        );
+        if id == "KA-710" {
+            assert_eq!(srr.eligibility, Eligibility::ObligationTolerance);
+        } else if id == "KA-715" {
+            assert_eq!(srr.eligibility, Eligibility::FlaggedUnreconciled);
+        } else {
+            assert_eq!(
+                srr.eligibility,
+                Eligibility::Eligible,
+                "{id}: must be Eligible after seeding (states={:?})",
+                srr.states
+            );
+        }
+    }
     let _ = uncited;
 }
 

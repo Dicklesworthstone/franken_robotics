@@ -10741,6 +10741,7 @@ slug = ""
 
 [[ka]]
 id = "KA-715"
+amendment = "2026-12-20 (N29-KA): control.text names CX-322 plant BD-090:mutant-chron-impulse-mean so seeding links KA-715 to CX-322's control while keeping owner empty"
 section = "§29.5, §29.19"
 owner = ""
 fixture = "chronicle-impulse-window"
@@ -10750,7 +10751,7 @@ truth = { kind = "text", value = "Momentum transfer is conserved (the window sum
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "The same impulse train averaged instead of summed (BD-090)", nc = [] }
+control = { text = "The same impulse train averaged instead of summed (BD-090:mutant-chron-impulse-mean)", nc = [] }
 derivation = "docs/derivations/chronicle-impulse-window.md"
 label = "DESIGN"
 due = "M1"

@@ -1,5 +1,5 @@
 # synthetic
 # Planted negative-control fixture for KA-173 (N10-KA3): C-36 variational free-body step 2 at +h*xi breaks energy and reversibility
-kind = "synthetic"
+fixture_kind = "synthetic"
 ka = "KA-173"
 mode = "planted"

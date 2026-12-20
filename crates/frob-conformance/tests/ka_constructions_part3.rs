@@ -34,6 +34,7 @@ use frob_conformance::{
         format_registry_toml, is_boundary_only, is_no_stated_control, load_and_validate,
         load_derivation_file, load_plan_time_seed, parse_and_validate, parse_derivation_bytes,
     },
+    oracles::{ORACLES_PATH, OracleRegister, scan_and_verify_fixtures},
     pilots::load_register,
     reasons::{HarnessReason, workspace_root},
     tiers::{Ctx, Milestone, Outcome, RunOptions, Site, Tier, TierTable, stance},
@@ -690,7 +691,7 @@ fn ka3_all_49_controls_registered_and_19_m1_caught_honestly() {
                     )
                 });
             let clean_fixture = format!(
-                "# synthetic\nkind = \"synthetic\"\nka = \"{}\"\nmode = \"clean\"\n",
+                "# synthetic\nfixture_kind = \"synthetic\"\nka = \"{}\"\nmode = \"clean\"\n",
                 row.id
             );
             let clean_eval = ka3_constructions::evaluate(&root, leaf, &clean_fixture);
@@ -704,4 +705,91 @@ fn ka3_all_49_controls_registered_and_19_m1_caught_honestly() {
 
     assert_eq!(total_checked, 49);
     assert_eq!(m1_checked, 19);
+}
+
+#[test]
+fn ka3_synthetic_fixtures_accepted_and_unknown_rejected_by_oracle_scanner() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let root = workspace_root();
+    let reg = OracleRegister::load(&root).expect("load live oracles.toml");
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock after epoch")
+        .as_nanos();
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("ka3-oracle-scan-{}-{nanos}", std::process::id()));
+
+    // Clean scratch workspace holding only oracles.toml + the 19 live ka3_controls fixtures.
+    let clean_ws = base.join("clean");
+    let clean_reg = clean_ws.join(ORACLES_PATH);
+    fs::create_dir_all(clean_reg.parent().unwrap()).unwrap();
+    fs::copy(root.join(ORACLES_PATH), &clean_reg).unwrap();
+    let live_dir = root.join("crates/frob-conformance/fixtures/ka3_controls");
+    let scratch_dir = clean_ws.join("crates/frob-conformance/fixtures/ka3_controls");
+    fs::create_dir_all(&scratch_dir).unwrap();
+    let mut count = 0usize;
+    for entry in fs::read_dir(&live_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            fs::copy(&path, scratch_dir.join(path.file_name().unwrap())).unwrap();
+            count += 1;
+        }
+    }
+    assert_eq!(
+        count, 19,
+        "expected exactly 19 ka3_controls synthetic fixtures"
+    );
+
+    let scanned = scan_and_verify_fixtures(&clean_ws, &reg).unwrap_or_else(|errs| {
+        let rendered: Vec<String> = errs.iter().map(ToString::to_string).collect();
+        panic!(
+            "all 19 live ka3_controls fixtures must be accepted as synthetic non-oracle fixtures:\n{}",
+            rendered.join("\n")
+        );
+    });
+    assert!(
+        scanned.is_empty(),
+        "synthetic ka3_controls fixtures must not be admitted as oracle fixtures"
+    );
+
+    // Negative 1: an unregistered file in ka3_controls must still fail the oracle scanner.
+    let unknown_ws = base.join("unknown");
+    let unknown_reg = unknown_ws.join(ORACLES_PATH);
+    fs::create_dir_all(unknown_reg.parent().unwrap()).unwrap();
+    fs::copy(root.join(ORACLES_PATH), &unknown_reg).unwrap();
+    let unknown_dir = unknown_ws.join("crates/frob-conformance/fixtures/ka3_controls");
+    fs::create_dir_all(&unknown_dir).unwrap();
+    fs::write(
+        unknown_dir.join("ka_999.toml"),
+        "# synthetic\nfixture_kind = \"synthetic\"\nka = \"KA-999\"\nmode = \"planted\"\n",
+    )
+    .unwrap();
+    let errs = scan_and_verify_fixtures(&unknown_ws, &reg).expect_err(
+        "unregistered file under fixtures/ka3_controls/ must fail scan_and_verify_fixtures",
+    );
+    assert!(
+        errs.iter().any(|e| e.to_string().contains("ka_999.toml")),
+        "expected error naming ka_999.toml, got {errs:?}"
+    );
+
+    // Negative 2: counterfeit `kind = "synthetic"` on a registered path must fail the scanner.
+    let counterfeit_ws = base.join("counterfeit");
+    let counterfeit_reg = counterfeit_ws.join(ORACLES_PATH);
+    fs::create_dir_all(counterfeit_reg.parent().unwrap()).unwrap();
+    fs::copy(root.join(ORACLES_PATH), &counterfeit_reg).unwrap();
+    let counterfeit_dir = counterfeit_ws.join("crates/frob-conformance/fixtures/ka3_controls");
+    fs::create_dir_all(&counterfeit_dir).unwrap();
+    fs::write(
+        counterfeit_dir.join("ka_149.toml"),
+        "# synthetic\nkind = \"synthetic\"\nka = \"KA-149\"\nmode = \"planted\"\n",
+    )
+    .unwrap();
+    let errs = scan_and_verify_fixtures(&counterfeit_ws, &reg).expect_err(
+        "registered ka3_controls path declaring `kind` must fail scan_and_verify_fixtures",
+    );
+    assert!(
+        errs.iter().any(|e| e.to_string().contains("ka_149.toml")),
+        "expected error naming ka_149.toml, got {errs:?}"
+    );
 }

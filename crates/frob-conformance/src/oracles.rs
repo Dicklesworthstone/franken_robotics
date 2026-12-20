@@ -1460,6 +1460,33 @@ const REGISTERED_REGISTER_CONTROL_EDITS: &[&str] = &[
     "crates/frob-conformance/fixtures/register_controls/two-claims-on-one-row.edit",
 ];
 
+/// Exact set of nineteen N10-KA3 (`KA-149..=KA-186`) M1 planted-input synthetic fixtures under
+/// `crates/frob-conformance/fixtures/ka3_controls/`. Every file is verified for exact path
+/// identity, `# synthetic` header, `fixture_kind = "synthetic"`, matching `ka = "KA-<num>"`
+/// stem, `mode = "planted"`, and absence of counterfeit oracle keys (`kind` / `oracle`).
+/// Unknown files in this directory still fall through to `parse_and_verify_fixture` and fail.
+const REGISTERED_KA3_CONTROL_FIXTURES: &[&str] = &[
+    "crates/frob-conformance/fixtures/ka3_controls/ka_149.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_151.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_152.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_157.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_158.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_159.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_160.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_172.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_173.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_174.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_175.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_176.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_177.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_181.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_182.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_183.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_184.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_185.toml",
+    "crates/frob-conformance/fixtures/ka3_controls/ka_186.toml",
+];
+
 // These four data records have their own JSON readers. Check both their
 // identity and their header here. An unknown JSON file must still fail.
 fn is_performance_record(path: &str, txt: &str) -> bool {
@@ -1522,6 +1549,9 @@ pub fn scan_and_verify_fixtures(
                     continue;
                 }
                 if is_valid_register_control_edit(&rel, &txt) {
+                    continue;
+                }
+                if is_valid_ka3_control_fixture(&rel, &txt) {
                     continue;
                 }
                 match parse_and_verify_fixture(&txt, &rel) {
@@ -1614,6 +1644,38 @@ fn is_valid_register_control_edit(rel: &str, txt: &str) -> bool {
             .all(|sp| matches!(&sp.value, Value::Str(s) if !s.trim().is_empty())),
         _ => false,
     }
+}
+
+fn is_valid_ka3_control_fixture(rel: &str, txt: &str) -> bool {
+    if !REGISTERED_KA3_CONTROL_FIXTURES.contains(&rel) {
+        return false;
+    }
+    let Some(num) = rel
+        .strip_prefix("crates/frob-conformance/fixtures/ka3_controls/ka_")
+        .and_then(|s| s.strip_suffix(".toml"))
+    else {
+        return false;
+    };
+    let Some(first_line) = txt.lines().next() else {
+        return false;
+    };
+    if first_line.trim() != "# synthetic" {
+        return false;
+    }
+    let Ok(tbl) = toml::parse(txt.as_bytes()) else {
+        return false;
+    };
+    if tbl.contains_key("kind") || tbl.contains_key("oracle") || tbl.len() != 3 {
+        return false;
+    }
+    let expected_ka = format!("KA-{num}");
+    let get_str = |key: &str| match tbl.get(key) {
+        Some(Value::Str(s)) => Some(s.as_str()),
+        _ => None,
+    };
+    get_str("fixture_kind") == Some("synthetic")
+        && get_str("ka") == Some(expected_ka.as_str())
+        && get_str("mode") == Some("planted")
 }
 
 fn is_companion_capture_log(path: &Path) -> bool {

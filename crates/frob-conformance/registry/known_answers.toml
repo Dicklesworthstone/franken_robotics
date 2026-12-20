@@ -10113,7 +10113,7 @@ truth = { kind = "text", value = "Four-element mechanical group C2xC2; two-eleme
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "A policy tied under the mechanical group is refused (BD-102, N28a-11)", nc = [] }
+control = { text = "A policy tied under the mechanical group is refused (BD-102, N28a-11)", nc = [], removed_check = "observation-preserving subgroup filter rejecting policies tied under the mechanical group C2xC2 instead of Gamma_obs = C2" }
 derivation = "docs/derivations/atelier-a03-symmetry.md"
 label = "DESIGN"
 due = "M1"

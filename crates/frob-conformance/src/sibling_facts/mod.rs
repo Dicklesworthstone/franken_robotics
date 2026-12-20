@@ -977,7 +977,12 @@ impl ProbeReceipt {
             .unwrap_or_else(|| Path::new("."));
         let tbl = toml::parse(text.as_bytes()).map_err(|e| LoadError::Parse(e.to_string()))?;
         let mut root = Fields::new(tbl, "franken-stack.lock");
-        let _ = root.take("toolchain");
+        // The probe reads only the foundation rows. The other root keys of `frob.stack-lock/1`
+        // (xtask's `stack::lock::TOP_LEVEL_KEYS`) are xtask's to validate; any key outside that
+        // closed set is still refused by `finish`.
+        for key in ["toolchain", "freeze", "json_library", "auditor"] {
+            let _ = root.take(key);
+        }
         let foundations = root
             .require_array("foundation")
             .map_err(|e| LoadError::Validation(e.to_string()))?;

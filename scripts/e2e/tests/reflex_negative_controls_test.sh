@@ -123,6 +123,99 @@ test_plant_catch_proof() (
 # shellcheck disable=SC2031
 check "plant_catch_proves_authentic_libtest_diagnostic" test_plant_catch_proof "${E2E_SCRIPT}"
 
+# Synthetic output for the reader only. Keep the real plant and gate identities
+# from the catalogue. These are not seeding results or mutation receipts.
+test_driver_output() (
+  # shellcheck source=scripts/e2e/reflex_negative_controls.sh
+  source "${REPO_ROOT}/scripts/e2e/reflex_negative_controls.sh"
+  local work bad rc=0 logfile
+  work="$(mktemp -d "${BIG_SCRATCH:-${TMPDIR:-/tmp}}/n22-cx-reader.XXXXXX")" || return 1
+  python3 -B - "${work}" "${CX_TOML}" <<'PY' || return 1
+import json, pathlib, shutil, subprocess, sys, tomllib
+work, catalogue = map(pathlib.Path, sys.argv[1:])
+shutil.copyfile(catalogue, work / "counterexamples.toml")
+ids = {f"CX-{i}" for i in (*range(234,246), *range(513,522))}
+controls, rows, gates = [], [], set()
+for r in tomllib.loads(catalogue.read_text())["cx"]:
+    if r["id"] not in ids:
+        continue
+    p, = r["plant"]
+    nc = f"NC-{9000+len(rows)}"
+    controls.append(f'[[control]]\nid = "{nc}"\nseed = "{r["id"]}"\ngate = {json.dumps(p["gates"])}\n')
+    gates.update(p["gates"])
+    state = "runnable" if len(rows) < 2 else "stale"
+    latest = ("caught", "missed")[len(rows)] if len(rows) < 2 else "never-run"
+    rows.append(f"REFLEX_CX_CONTROL seed={r['id']} slug={r.get('slug') or '-'} control={nc} "
+                f"plant={p['id']} bead={p['id'].split(':')[0]} milestone=M1 "
+                f"state={state} latest={latest} gates={','.join(p['gates'])}")
+(work / "controls.toml").write_text("\n".join(controls))
+(work / "control_history.ndjson").write_text("".join(json.dumps(dict(id=nc, outcome=outcome))+"\n"
+    for nc, outcome in [("NC-9000", "missed"), ("NC-9000", "caught"), ("NC-9001", "missed")]))
+def digest(name):
+    return subprocess.check_output(["b3sum", "--no-names", work / name], text=True).strip()
+ctrl = digest("controls.toml")
+summary = (f"REFLEX_CX_SUMMARY entries=21 plants=21 caught=1 missed=1 never_run=19 pending=19 "
+           f"gates={','.join(sorted(gates))} cx_blake3={digest('counterexamples.toml')} "
+           f"ctrl1_blake3={ctrl} ctrl2_blake3={ctrl}")
+text = "test e2e_n22_cx_verify_and_seed ... " + "\n".join([*rows, summary]) + "\n"
+(work / "complete").write_text(text)
+for label, broken in [
+    ("empty", ""), ("missing", text.replace(rows[1], "")),
+    ("duplicate", text.replace(rows[1], rows[0])), ("extra", text + summary),
+    ("wrong-control", text.replace("control=NC-9000", "control=NC-9001")),
+    ("wrong-owner", text.replace("bead=N22a-02", "bead=other")),
+    ("wrong-gate", text.replace("gates=GATE-REFLEX-03", "gates=GATE-SHIELD-02", 1)),
+    ("old-history", text.replace("latest=caught", "latest=missed")),
+    ("wrong-total", text.replace("missed=1", "missed=0")),
+    ("wrong-digest", text.replace(ctrl, "0"*64)),
+]:
+    assert broken != text
+    (work / label).write_text(broken)
+PY
+  _read_reflex_controls "${work}" "${work}/complete" "${work}/summary.json" >"${work}/rows" || return 1
+  python3 -B - "${work}" <<'PY' || return 1
+import json, pathlib, sys
+work = pathlib.Path(sys.argv[1])
+summary = json.loads((work / "summary.json").read_text())
+assert summary["entries"] == len(summary["controls"]) == len((work / "rows").read_text().splitlines()) == 21
+assert summary["caught"] == summary["missed"] == 1
+assert summary["never_run"] == summary["pending"] == 19
+assert summary["controls"][0]["latest"] == "caught"
+assert summary["controls"][1]["latest"] == "missed"
+PY
+  for bad in empty missing duplicate extra wrong-control wrong-owner wrong-gate old-history wrong-total wrong-digest; do
+    if _read_reflex_controls "${work}" "${work}/${bad}" "${work}/${bad}.json" >"${work}/${bad}.out" 2>&1; then
+      printf 'Incorrectly accepted %s\n' "${bad}" >&2
+      return 1
+    fi
+    grep -Fq "${work}/${bad}:" "${work}/${bad}.out" || { cat "${work}/${bad}.out" >&2; return 1; }
+  done
+
+  # A history miss must fail the real log reducer even with a successful
+  # parser. Use a separate run name and keep its logs and registry in scratch.
+  _e2e_ensure_tool
+  (
+    export E2E_LOGS_ROOT="${work}/logs" E2E_SCRATCH_ROOT="${work}/scratch"
+    e2e_init synthetic_reflex_history N22-CX
+    e2e_registries_scratch
+    e2e_step history "Synthetic reader test with one missed control"
+    _emit_reflex_controls "${work}/rows" "${work}/summary.json"
+  ) || rc=$?
+  [ "${rc}" = 1 ] || { echo "expected missed history exit 1, got ${rc}" >&2; return 1; }
+  logfile="${work}/logs/synthetic_reflex_history/$(cat "${work}/logs/synthetic_reflex_history/LATEST").ndjson"
+  "${FROB_E2E_TOOL}" lint "${logfile}" || return 1
+  python3 -B - "${logfile}" <<'PY'
+import json, pathlib, sys
+log = [json.loads(s) for s in pathlib.Path(sys.argv[1]).read_text().splitlines()]
+events = [e for e in log if e.get("cx") and e.get("nc")]
+assert len(events) == 21 and sum(e["status"] == "skip" for e in events) == 19
+assert events[0]["status"] == "pass" and events[0]["observed"] == "caught"
+assert events[1]["status"] == "fail" and events[1]["first_diff"]["path"] == "CX-235/NC-9001/latest"
+assert log[-1]["exit"] == 1 and not log[-1]["gates_claimable"]
+PY
+)
+check "driver_reconciles_21_controls_and_rejects_10_defects" test_driver_output
+
 # 5. Registry structural check: CX-234..CX-245 + CX-513..CX-521 (21 plants), allocations block,
 #    Round-4 Review Note #1002, CX-243 fixture 16, CX-012 same_as/plant linkage, zero CX-R22, MD parity
 check "n22_cx_catalogue_allocations_and_printout" python3 -B - "${CX_TOML}" "${CX_MD}" "${GATES_TOML}" "${IDMAP_JSON}" "${ALLOC_TOML}" <<'PY'

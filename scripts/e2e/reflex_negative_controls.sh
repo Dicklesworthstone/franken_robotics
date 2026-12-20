@@ -62,6 +62,113 @@ _kv_field() {
   return 1
 }
 
+# Reconcile the driver's independent seed pass with the scratch registries,
+# including the last append for each NC. Pending is a subset of never_run.
+_read_reflex_controls() {
+  python3 -B - "$@" <<'PY'
+from collections import Counter
+import json, pathlib, re, subprocess, sys, tomllib
+
+registry, stdout, summary = map(pathlib.Path, sys.argv[1:])
+
+def require(ok, reason):
+    if not ok:
+        raise SystemExit(f"{stdout}: {reason}")
+
+def digest(name):
+    return subprocess.check_output(["b3sum", "--no-names", registry / name], text=True).strip()
+
+def records(marker):
+    # libtest can prefix the first line with "test <name> ... ".
+    for line in lines:
+        if marker in line:
+            fields = {}
+            for token in line.split(marker, 1)[1].split():
+                key, _, value = token.partition("=")
+                require(key and value and key not in fields, f"invalid token {token!r}")
+                fields[key] = value
+            yield fields
+
+lines = stdout.read_text().splitlines()
+summaries = list(records("REFLEX_CX_SUMMARY "))
+require(len(summaries) == 1, f"expected one driver summary, got {len(summaries)}")
+reported = summaries[0]
+expected = {f"CX-{n}" for n in (*range(234, 246), *range(513, 522))}
+rows = list(records("REFLEX_CX_CONTROL "))
+require(Counter(r["seed"] for r in rows) == Counter(expected), "missing, duplicate or extra Reflex control")
+catalogue = tomllib.loads((registry / "counterexamples.toml").read_text())["cx"]
+cases = {c["id"]: c for c in catalogue if c["id"] in expected}
+controls = [c for c in tomllib.loads((registry / "controls.toml").read_text())["control"] if c["seed"] in expected]
+require(Counter(c["seed"] for c in controls) == Counter(expected), "expected one seeded NC per CX")
+by_nc = {c["id"]: c for c in controls}
+require(len(by_nc) == len(controls), "reused NC identifier")
+latest = {}
+history = registry / "control_history.ndjson"
+if history.is_file():
+    for line in history.read_text().splitlines():
+        if line.strip():
+            event = json.loads(line)
+            latest[event["id"]] = event["outcome"]
+
+counts = dict(entries=len(rows), plants=len(controls), caught=0, missed=0, pending=0, never_run=0)
+gates = set()
+for r in rows:
+    cx, nc = r["seed"], r["control"]
+    case = cases[cx]
+    plant, = case["plant"]
+    require(nc in by_nc and by_nc[nc]["seed"] == cx, f"{cx}: incorrect NC {nc}")
+    require(r["slug"] == (case.get("slug") or "-") and r["plant"] == plant["id"] and
+            r["bead"] == plant["id"].split(":")[0], f"{cx}: wrong slug, plant or bead")
+    require(sorted(r["gates"].split(",")) == sorted(plant["gates"]) and
+            set(plant["gates"]) <= set(by_nc[nc]["gate"]), f"{cx}: wrong gates")
+    gates.update(plant["gates"])
+    require(r["state"] in ("stale", "runnable") and re.fullmatch(r"M[0-9]+", r["milestone"]),
+            f"{cx}: invalid plant state or milestone")
+    outcome = r["latest"]
+    require(outcome == latest.get(nc, "never-run"), f"{cx}: {nc} disagrees with history")
+    if outcome == "caught":
+        counts["caught"] += 1
+    elif outcome in ("missed", "caught-unexpected"):
+        counts["missed"] += 1
+    else:
+        require(outcome in ("never-run", "stale", "not-yet-due", "obligation"), f"{cx}: {outcome}")
+        counts["never_run"] += 1
+        counts["pending"] += r["state"] == "stale"
+for key, count in counts.items():
+    require(reported.get(key) == str(count), f"{key}={reported.get(key)}, expected {count}")
+require(reported["gates"].split(",") == sorted(gates), "incomplete gate list")
+ctrl = digest("controls.toml")
+cx_hash = digest("counterexamples.toml")
+require(reported["ctrl1_blake3"] == reported["ctrl2_blake3"] == ctrl, "seeded controls digest mismatch")
+require(reported["cx_blake3"] == cx_hash, "counterexample digest mismatch")
+summary.write_text(json.dumps(dict(bead="N22-CX", **counts, cx_blake3=cx_hash,
+                                   controls_pass1_blake3=ctrl, controls_pass2_blake3=ctrl,
+                                   gates=sorted(gates), controls=rows), indent=2, sort_keys=True) + "\n")
+for r in rows:
+    print(r["seed"], r["control"], r["latest"], " ".join(f"{k}={v}" for k, v in r.items()), sep="\t")
+PY
+}
+
+_emit_reflex_controls() {
+  local rows="$1" summary="$2" cx nc latest details status key
+  while IFS=$'\t' read -r cx nc latest details; do
+    case "${latest}" in
+      caught) status=pass ;;
+      missed|caught-unexpected) status=fail ;;
+      *) status=skip ;;
+    esac
+    _e2e_emit_assert "${details}" check "${status}" --cx "${cx}" --nc "${nc}" \
+      --observed "${latest}" --expected caught --diff-path "${cx}/${nc}/latest"
+  done < "${rows}"
+  for key in entries plants; do
+    e2e_metric "${key}" "$(e2e_get --file "${summary}" "/${key}")" count == 21
+  done
+  for key in caught never_run pending; do
+    e2e_metric "${key}" "$(e2e_get --file "${summary}" "/${key}")" count --observe
+  done
+  e2e_metric missed "$(e2e_get --file "${summary}" /missed)" count == 0 --gate GATE-GAUNT-01
+}
+
 _combined_output_file() {
   local dest="$1"
   : > "${dest}"
@@ -71,6 +178,14 @@ _combined_output_file() {
   if [ -n "${E2E_LAST_STDERR:-}" ] && [ -f "${E2E_LAST_STDERR}" ]; then
     cat "${E2E_LAST_STDERR}" >> "${dest}"
   fi
+}
+
+_require_tests() {
+  local label="$1" minimum="$2" count
+  count=$(awk '/^test result: ok\. [0-9]+ passed; 0 failed;/ {n+=$4} END{print n+0}' "${E2E_LAST_STDOUT}")
+  e2e_assert_eq "${label}_exit" "${E2E_LAST_EXIT}" 0 --gate GATE-GAUNT-01
+  e2e_metric "${label}_passed" "${count}" count '>=' "${minimum}"
+  [ "${E2E_LAST_EXIT}" = 0 ] && [ "${count}" -ge "${minimum}" ] || exit 1
 }
 
 _plant_output_proves_catch() {
@@ -191,7 +306,10 @@ if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
 fi
 
 frob_disk_preflight "${E2E_WORK_DIR}" "1"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(frob_target_dir reflex-negative-controls)}"
+CARGO_TARGET_DIR="$(frob_target_dir "reflex-negative-controls-${E2E_RUN_ID}")"
+export CARGO_TARGET_DIR CARGO_BUILD_BUILD_DIR="${CARGO_TARGET_DIR}" RCH_REQUIRE_REMOTE=1
+mkdir -p "${CARGO_TARGET_DIR}"
+frob_disk_preflight "${CARGO_TARGET_DIR}" 5
 
 # Early-exit `--verify-plants` arms (precede Step 1 so `frob-e2e lint` stays 0 and every
 # failed assert's name carries the active plant name; fails closed with exit 2 on launch/
@@ -201,13 +319,9 @@ _run_plant_arm() {
   e2e_step "plant-${_pname}" "Verify Reflex registry plant ${_pname} is rejected on isolated scratch copy (${_pgate})"
   _in_workspace e2e_cmd --name "${_pname}:registry_check" --expect-exit "0,101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N22_CX_PLANT="${_pname}" \
-    "${CARGO_CONF[@]}" --test cx_reflex -- --ignored --exact --nocapture e2e_n22_cx_verify_and_seed
+    "${CARGO_CONF[@]}" --test cx_reflex -- --ignored --exact --nocapture --format=pretty e2e_n22_cx_verify_and_seed
   local _out_file="${E2E_WORK_DIR}/plant_${_pname}.combined.out"
   _combined_output_file "${_out_file}"
-  if [ "${E2E_LAST_EXIT}" = "0" ]; then
-    e2e_assert_eq "${_pname}:registry_check_exit" "0" "0" --gate "${_pgate}"
-    exit 0
-  fi
   if _plant_output_proves_catch "${E2E_LAST_EXIT}" "e2e_n22_cx_verify_and_seed" "${_preason}" "${_prow}" "${_out_file}"; then
     e2e_assert_eq "${_pname}:registry_check_rejected" "rejected:${_preason}:${_prow}" "accepted" --gate "${_pgate}"
     exit 0
@@ -233,8 +347,8 @@ _controls_digest_start="$(_file_digest "${CONTROLS_LIVE}")"
 e2e_step "unit-tests" "Run frob-conformance cx_reflex unit tests (CX-234..CX-245, CX-513..CX-521)"
 _in_workspace e2e_cmd --name "cx_reflex_unit" --expect-exit "0" -- \
   env FROB_TEST_SEED="${E2E_SEED}" \
-  "${CARGO_CONF[@]}" --test cx_reflex -- --nocapture
-e2e_assert_eq "cx_reflex_unit_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+  "${CARGO_CONF[@]}" --test cx_reflex -- --nocapture --format=pretty
+_require_tests cx_reflex_unit 31
 
 # ---------------------------------------------------------------------------
 # Step 2: seed-and-join — run seed_controls twice on scratch, verify digest & join
@@ -246,61 +360,40 @@ _scratch_controls="${_seed_scratch}/crates/frob-conformance/registry/controls.to
 
 _in_workspace e2e_cmd --name "seed_controls_pass1" --expect-exit "0" -- \
   env FROB_TEST_SEED="${E2E_SEED}" FROB_SEED_ROOT="${_seed_scratch}" \
-  "${CARGO_CONF[@]}" --test seed_controls -- --ignored --exact --nocapture seed
-e2e_assert_eq "seed_controls_pass1_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+  "${CARGO_CONF[@]}" --test seed_controls -- --ignored --exact --nocapture --format=pretty seed
+_require_tests seed_controls_pass1 1
 _seed_ctrl_sha1="$(_file_digest "${_scratch_controls}")"
 
 _in_workspace e2e_cmd --name "seed_controls_pass2" --expect-exit "0" -- \
   env FROB_TEST_SEED="${E2E_SEED}" FROB_SEED_ROOT="${_seed_scratch}" \
-  "${CARGO_CONF[@]}" --test seed_controls -- --ignored --exact --nocapture seed
-e2e_assert_eq "seed_controls_pass2_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+  "${CARGO_CONF[@]}" --test seed_controls -- --ignored --exact --nocapture --format=pretty seed
+_require_tests seed_controls_pass2 1
+_seed_line=$(grep -F "seed_controls: " "${E2E_LAST_STDOUT}")
+e2e_assert_eq "seed_second_pass_noop" "$(_kv_field "${_seed_line}" noop)" true --gate GATE-GAUNT-01
+e2e_assert_digest_eq "seed_scratch_output" "$(_kv_field "${_seed_line}" controls_blake3)" \
+  "$(b3sum --no-names "${_scratch_controls}")" --gate GATE-GAUNT-01
 _seed_ctrl_sha2="$(_file_digest "${_scratch_controls}")"
 
 e2e_assert_digest_eq "seed_controls_second_pass_noop" "${_seed_ctrl_sha1}" "${_seed_ctrl_sha2}" --gate "GATE-GAUNT-01"
 
 _in_workspace e2e_cmd --name "seed_join_scratch" --expect-exit "0" -- \
   env FROB_TEST_SEED="${E2E_SEED}" FROB_SEED_ROOT="${_seed_scratch}" \
-  "${CARGO_CONF[@]}" --test seed_join -- --nocapture
-e2e_assert_eq "seed_join_scratch_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+  "${CARGO_CONF[@]}" --test seed_join -- --nocapture --format=pretty
+_require_tests seed_join_scratch 4
 
 _in_workspace e2e_cmd --name "n22_cx_verify_and_seed" --expect-exit "0" -- \
   env FROB_TEST_SEED="${E2E_SEED}" \
-  "${CARGO_CONF[@]}" --test cx_reflex -- --ignored --exact --nocapture e2e_n22_cx_verify_and_seed
-e2e_assert_eq "n22_cx_verify_and_seed_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+  "${CARGO_CONF[@]}" --test cx_reflex -- --ignored --exact --nocapture --format=pretty e2e_n22_cx_verify_and_seed
 
-_seed_out="${E2E_WORK_DIR}/n22_cx_seed.out"
-cp "${E2E_LAST_STDOUT}" "${_seed_out}"
-
-_ctrl1_blake3=""
-_ctrl2_blake3=""
-_cx_blake3=""
-_caught_count=0
-_missed_count=0
-_never_run_count=0
-_pending_count=0
-_gates_touched=""
-while IFS= read -r _line; do
-  case "${_line}" in
-    *"REFLEX_CX_CONTROL "*)
-      _line="REFLEX_CX_CONTROL ${_line#*REFLEX_CX_CONTROL }"
-      printf 'control: %s\n' "${_line#REFLEX_CX_CONTROL }"
-      ;;
-    *"REFLEX_CX_SUMMARY "*)
-      _line="REFLEX_CX_SUMMARY ${_line#*REFLEX_CX_SUMMARY }"
-      _cx_blake3="$(_kv_field "${_line}" "cx_blake3" || true)"
-      _ctrl1_blake3="$(_kv_field "${_line}" "ctrl1_blake3" || true)"
-      _ctrl2_blake3="$(_kv_field "${_line}" "ctrl2_blake3" || true)"
-      _caught_count="$(_kv_field "${_line}" "caught" || printf '0')"
-      _missed_count="$(_kv_field "${_line}" "missed" || printf '0')"
-      _never_run_count="$(_kv_field "${_line}" "never_run" || printf '0')"
-      _pending_count="$(_kv_field "${_line}" "pending" || printf '0')"
-      _gates_touched="$(_kv_field "${_line}" "gates" || true)"
-      ;;
-  esac
-done < "${_seed_out}"
-
-e2e_assert_digest_eq "scratch_controls_blake3_noop" "${_ctrl1_blake3}" "${_ctrl2_blake3}" --gate "GATE-GAUNT-01"
-e2e_assert_eq "no_missed_reflex_controls" "${_missed_count}" "0" --gate "GATE-GAUNT-01"
+_summary_json="${E2E_WORK_DIR}/n22_cx_summary.json"
+_rows="${E2E_WORK_DIR}/reflex_controls.tsv"
+if ! _read_reflex_controls "${_scratch_controls%/*}" "${E2E_LAST_STDOUT}" "${_summary_json}" >"${_rows}" 2>"${_rows}.err"; then
+  cat "${_rows}.err" >&2
+  e2e_assert_eq driver_output "$(head -n 1 "${_rows}.err")" "complete seeded Reflex controls"
+  exit 1
+fi
+_emit_reflex_controls "${_rows}" "${_summary_json}"
+_require_tests n22_cx_verify_and_seed 1
 
 # ---------------------------------------------------------------------------
 # Step 3: planted-defects — confirm all six negative controls are rejected
@@ -310,11 +403,12 @@ _verify_inline_plant() {
   local _pname="$1" _pgate="$2" _preason="$3" _prow="$4"
   _in_workspace e2e_cmd --name "inline_plant_${_pname}" --expect-exit "101" -- \
     env FROB_TEST_SEED="${E2E_SEED}" FROB_N22_CX_PLANT="${_pname}" \
-    "${CARGO_CONF[@]}" --test cx_reflex -- --ignored --exact --nocapture e2e_n22_cx_verify_and_seed
+    "${CARGO_CONF[@]}" --test cx_reflex -- --ignored --exact --nocapture --format=pretty e2e_n22_cx_verify_and_seed
   local _out_file="${E2E_WORK_DIR}/inline_plant_${_pname}.combined.out"
   _combined_output_file "${_out_file}"
   if _plant_output_proves_catch "${E2E_LAST_EXIT}" "e2e_n22_cx_verify_and_seed" "${_preason}" "${_prow}" "${_out_file}"; then
-    e2e_assert_eq "inline_plant_${_pname}_caught" "caught" "caught" --gate "${_pgate}"
+    _e2e_emit_assert "inline_plant_${_pname}_caught" negative-control pass --caught true \
+      --observed "exit=101 ${_preason} ${_prow}" --expected "driver rejection" --gate "${_pgate}"
   else
     e2e_assert_eq "inline_plant_${_pname}_caught" "missed_or_error(exit=${E2E_LAST_EXIT})" "caught" --gate "${_pgate}"
   fi
@@ -339,30 +433,4 @@ e2e_assert_digest_eq "live_counterexamples_unchanged" "${_cx_digest_start}" "${_
 e2e_assert_digest_eq "live_allocations_unchanged" "${_alloc_digest_start}" "${_alloc_digest_end}" --gate "GATE-GAUNT-01"
 e2e_assert_digest_eq "live_controls_unchanged" "${_controls_digest_start}" "${_controls_digest_end}" --gate "GATE-GAUNT-01"
 
-_summary_json="${E2E_WORK_DIR}/n22_cx_summary.json"
-python3 -B - "${_summary_json}" "${_cx_blake3}" "${_ctrl1_blake3}" "${_ctrl2_blake3}" "${_caught_count}" "${_missed_count}" "${_never_run_count}" "${_pending_count}" "${_gates_touched}" <<'PY'
-import json, pathlib, sys
-out_path = pathlib.Path(sys.argv[1])
-payload = {
-    "bead": "N22-CX",
-    "entries": 21,
-    "plants": 21,
-    "cx_blake3": sys.argv[2],
-    "controls_pass1_blake3": sys.argv[3],
-    "controls_pass2_blake3": sys.argv[4],
-    "caught": int(sys.argv[5]),
-    "missed": int(sys.argv[6]),
-    "never_run": int(sys.argv[7]),
-    "pending": int(sys.argv[8]),
-    "gates": [g for g in sys.argv[9].split(",") if g],
-}
-out_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-PY
-
-e2e_metric "entries" "21" "count"
-e2e_metric "plants" "21" "count"
-e2e_metric "caught" "${_caught_count}" "count"
-e2e_metric "missed" "${_missed_count}" "count"
-e2e_metric "never_run" "${_never_run_count}" "count"
-e2e_metric "pending" "${_pending_count}" "count"
 e2e_assert_file "n22_cx_summary" "${_summary_json}" --gate "GATE-GAUNT-01"

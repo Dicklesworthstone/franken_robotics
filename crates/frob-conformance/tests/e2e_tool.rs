@@ -962,3 +962,99 @@ fn rfc3339_validation_redact_boundary_and_step_tag_sanitization() {
     assert!(arts.join("____escape_step.2.stdout").is_file());
     assert!(!dir.join("escape").exists());
 }
+
+/// Run a tier stand-in that writes `files` into `rdir` and prints `printed` as its last
+/// `receipt:` line; return the receipt directory, `run_exec`'s key=value output and the log text.
+fn run_tier_writing(
+    label: &str,
+    files: &[&str],
+    printed: Option<&str>,
+) -> (PathBuf, String, String) {
+    let dir = scratch_dir(label);
+    let rdir = dir.join("gauntlet-receipts");
+    fs::create_dir_all(&rdir).expect("create receipts dir");
+    fs::write(rdir.join("before.json"), "{}\n").expect("write earlier receipt");
+    let log = dir.join("run.ndjson");
+    let arts = dir.join("run.artifacts");
+    emit_basic_start(&log, "STD-E2E", "full");
+    let mut body = String::new();
+    for f in files {
+        body.push_str(&format!(
+            "printf '{{}}\\n' > '{}'; ",
+            rdir.join(f).display()
+        ));
+    }
+    if let Some(p) = printed {
+        body.push_str(&format!("echo 'receipt: {}'", rdir.join(p).display()));
+    }
+    let args = [
+        "--log".to_owned(),
+        log.to_string_lossy().into_owned(),
+        "--artifacts-dir".to_owned(),
+        arts.to_string_lossy().into_owned(),
+        "--run-id".to_owned(),
+        "20261124T120000Z-deadbeef".to_owned(),
+        "--script".to_owned(),
+        "st_tier".to_owned(),
+        "--bead".to_owned(),
+        "STD-E2E".to_owned(),
+        "--step".to_owned(),
+        "g0".to_owned(),
+        "--seed".to_owned(),
+        "1".to_owned(),
+        "--name".to_owned(),
+        "tier:g0_laws".to_owned(),
+        "--tier-receipts-dir".to_owned(),
+        rdir.to_string_lossy().into_owned(),
+        "--".to_owned(),
+        "sh".to_owned(),
+        "-c".to_owned(),
+        body,
+    ];
+    let out = run_exec(&args).expect("run_exec tier stand-in");
+    let log_text = fs::read_to_string(&log).expect("read log");
+    (rdir, out, log_text)
+}
+
+#[test]
+fn tier_receipt_is_the_one_the_tier_printed_when_children_add_theirs() {
+    let receipt_assert = "\"name\":\"receipt:tier:g0_laws\"";
+
+    // One new receipt: it is the tier's, printed or not.
+    let (rdir, out, log) = run_tier_writing("tier_one", &["own.json"], None);
+    let own = format!("E2E_LAST_RECEIPT={}\n", rdir.join("own.json").display());
+    assert!(out.contains(&own), "out: {out}");
+    assert!(!log.contains(receipt_assert), "log: {log}");
+
+    // Mutation children wrote receipts beside the tier's own: the printed one is the tier's.
+    let files = ["child-a.json", "own.json", "child-b.json"];
+    let (rdir, out, log) = run_tier_writing("tier_children", &files, Some("own.json"));
+    let own = format!("E2E_LAST_RECEIPT={}\n", rdir.join("own.json").display());
+    assert!(out.contains(&own), "out: {out}");
+    assert!(!log.contains(receipt_assert), "log: {log}");
+
+    // Several new receipts and none printed: still a failure.
+    let (_, out, log) = run_tier_writing("tier_unprinted", &["a.json", "b.json"], None);
+    assert!(out.contains("E2E_LAST_RECEIPT=\n"), "out: {out}");
+    assert!(
+        log.contains(receipt_assert) && log.contains("2 new receipts"),
+        "log: {log}"
+    );
+
+    // A printed receipt that this run did not write (an earlier file) does not count.
+    let files = ["a.json", "b.json"];
+    let (_, out, log) = run_tier_writing("tier_stale_print", &files, Some("before.json"));
+    assert!(out.contains("E2E_LAST_RECEIPT=\n"), "out: {out}");
+    assert!(
+        log.contains(receipt_assert) && log.contains("2 new receipts"),
+        "log: {log}"
+    );
+
+    // No new receipt at all: still a failure, whatever was printed.
+    let (_, out, log) = run_tier_writing("tier_none", &[], Some("before.json"));
+    assert!(out.contains("E2E_LAST_RECEIPT=\n"), "out: {out}");
+    assert!(
+        log.contains(receipt_assert) && log.contains("0 new receipts"),
+        "log: {log}"
+    );
+}

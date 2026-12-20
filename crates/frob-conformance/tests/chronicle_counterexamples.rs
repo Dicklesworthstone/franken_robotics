@@ -21,7 +21,7 @@ use frob_conformance::alloc::{
 use frob_conformance::controls::{CONTROLS_PATH, ControlReason, check_registry};
 use frob_conformance::counterexamples::{
     CERTIFIERS_PATH, CxValidationOptions, JoinOptions, RULE_GATES_PATH, SAFETY_CATALOGUE_PATH,
-    SEED_FINDINGS_PATH, SEED_MAP_PATH, SeedFindings, join_tree, seed_tree,
+    SEED_FINDINGS_PATH, SEED_MAP_PATH, SeedFindings, SeedMap, join_tree, seed_tree,
     serialize_counterexamples_file, validate_report as validate_cx,
 };
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
@@ -155,6 +155,8 @@ fn registry_chronicle_complete() {
     assert_eq!(pass1.controls.len(), pass2.controls.len());
 
     let (controls, _) = Controls::load(&tmp).expect("load seeded controls.toml");
+    let (seed_map, _) = SeedMap::load(&tmp).expect("load seeded seed_map.toml");
+    let seed_entries = seed_map.all();
     let gates = GateRegistry::load(&tmp).expect("load gates.toml");
     let (findings, _) = SeedFindings::load(&tmp).expect("load seed_findings.toml");
 
@@ -171,6 +173,7 @@ fn registry_chronicle_complete() {
         );
         for c in matched {
             total_chron_controls += 1;
+            assert!(!c.target.trim().is_empty(), "{}: empty target", c.id);
             assert!(!c.expect.trim().is_empty(), "{}: empty expect", c.id);
             for gid in &c.gate {
                 assert!(
@@ -179,8 +182,16 @@ fn registry_chronicle_complete() {
                     c.id
                 );
             }
-            // Plant name after colon equals feature (mutation) or fixture (other kinds).
-            let suffix = c.target.split_once(':').expect("plant colon").1;
+            // Plant id in seed_map has `<carrier>:<name>` form; suffix equals feature/fixture.
+            let mapped = seed_entries
+                .iter()
+                .find(|e| e.seed == *id && e.nc == c.id)
+                .unwrap_or_else(|| panic!("{}: missing seed_map entry for {id}", c.id));
+            let suffix = mapped
+                .plant
+                .split_once(':')
+                .unwrap_or_else(|| panic!("{}: plant `{}` missing colon", c.id, mapped.plant))
+                .1;
             if c.kind == ControlKind::Mutation {
                 assert_eq!(
                     c.feature.as_deref(),
@@ -357,10 +368,17 @@ fn chronicle_tags_mapped() {
     stage_registry_tree(&root, &tmp);
     let leak = tmp.join("crates/frob-conformance/tests/planted_chron_tag.rs");
     fs::create_dir_all(leak.parent().expect("tests parent")).expect("mkdir tests");
-    fs::write(&leak, "const BAD: &str = \"chron-exchange-heat\";\n").expect("write tag leak");
+    fs::write(&leak, "#[test]\nfn chron_exchange_heat() {}\n").expect("write tag leak");
+    let violations = validate_provisional_tags(&tmp, &ledger, "M1", &[]).expect_err(
+        "provisional tag `chron-exchange-heat` in test fn name must fail provisional-tag-past-due",
+    );
     assert!(
-        validate_provisional_tags(&tmp, &ledger, "M1", &[]).is_err(),
-        "provisional tag `chron-exchange-heat` in test file must fail provisional-tag-past-due"
+        violations.iter().any(|v| {
+            v.file.ends_with("planted_chron_tag.rs")
+                && v.field == "fn chron_exchange_heat"
+                && v.tag == "chron-exchange-heat"
+        }),
+        "expected planted_chron_tag.rs violation for chron-exchange-heat, got {violations:?}"
     );
 }
 

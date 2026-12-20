@@ -115,6 +115,15 @@ fn stage_registry_tree(src: &Path, dst: &Path) -> Result<(), String> {
             fs::copy(&sp, &dp).map_err(|e| format!("copy `{rel}`: {e}"))?;
         }
     }
+    #[cfg(unix)]
+    for dir_rel in ["docs", "receipts"] {
+        let from = src.join(dir_rel);
+        let to = dst.join(dir_rel);
+        if from.is_dir() && !to.exists() {
+            std::os::unix::fs::symlink(&from, &to)
+                .map_err(|e| format!("symlink `{dir_rel}`: {e}"))?;
+        }
+    }
     Ok(())
 }
 
@@ -563,24 +572,25 @@ fn cx_registry_sinew_complete_impl(root: &Path) -> Result<String, String> {
         return Err(format!("N15-CX join findings: {sinew_join_errs:?}"));
     }
 
-    // Negative control: boundary-not-control must be rejected by BD-025's loader.
+    // Negative control: boundary-not-control must be rejected by BD-025's loader for CX-135 itself.
     let gates = GateRegistry::load(&scratch).map_err(|e| format!("load gates.toml: {e}"))?;
-    let mut bad_controls = first_seed.controls;
-    let sample = bad_controls
-        .iter_mut()
+    let mut sample = first_seed
+        .controls
+        .into_iter()
         .find(|c| c.seed == "CX-135")
         .ok_or("missing seeded CX-135 control")?;
+    let sample_id = sample.id.clone();
     sample.expect = "the request is refused at the limit".to_owned();
     sample.removed_check = None;
-    let bad_toml = serialize_controls_file(&bad_controls);
+    let bad_toml = serialize_controls_file(&[sample]);
     let err_findings = validate_controls(&bad_toml, CONTROLS_PATH, None, &gates, &scratch)
         .expect_err("boundary-only expect must fail controls loader");
     if !err_findings
         .iter()
-        .any(|f| f.reason == ControlReason::BoundaryNotControl)
+        .any(|f| f.record == sample_id && f.reason == ControlReason::BoundaryNotControl)
     {
         return Err(format!(
-            "expected BoundaryNotControl finding, got: {err_findings:?}"
+            "expected BoundaryNotControl finding for {sample_id}, got: {err_findings:?}"
         ));
     }
 

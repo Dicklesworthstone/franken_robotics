@@ -1254,6 +1254,41 @@ consequence = "Probes must be D0 deterministic and leave siblings byte-identical
 }
 
 #[test]
+fn lock_reader_skips_xtask_root_keys_and_refuses_unknown_ones() {
+    let dir = scratch_dir("lock-root-keys");
+    let lock = dir.join("franken-stack.lock");
+    let row = "[[foundation]]\nid = \"FD-FSIM\"\nname = \"frankensim\"\n\
+               git_rev = \"0123456789abcdef0123456789abcdef01234567\"\n";
+
+    // The live lock carries `[auditor]` and `[json_library]` beside the foundation rows.
+    fs::write(
+        &lock,
+        format!(
+            "toolchain = \"nightly-2026-08-31\"\n\n[auditor]\nstable = \"1.99.0\"\n\n\
+             [json_library]\npackage = \"serde_json\"\n\n[freeze]\nreason = \"pin move\"\n\n{row}"
+        ),
+    )
+    .expect("write lock");
+    let receipt = ProbeReceipt::from_lock_file(&lock).expect("xtask's root keys load");
+    let pin = receipt.pins.get("frankensim").expect("frankensim pin");
+    assert_eq!(pin.fd, "FD-FSIM");
+    assert_eq!(pin.pin_rev, "0123456789abcdef0123456789abcdef01234567");
+    assert_eq!(pin.dir, dir.join("../frankensim"));
+
+    // A root key outside frob.stack-lock/1 is still refused.
+    fs::write(
+        &lock,
+        format!("toolchain = \"nightly-2026-08-31\"\n\n[bogus]\nnote = \"x\"\n\n{row}"),
+    )
+    .expect("rewrite lock");
+    let err = ProbeReceipt::from_lock_file(&lock).expect_err("unknown root key is refused");
+    assert!(
+        matches!(&err, LoadError::Validation(m) if m.contains("bogus")),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
 fn live_frankensim_probe_when_sibling_present() {
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

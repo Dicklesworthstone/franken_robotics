@@ -117,6 +117,17 @@ fn load_kinesis_rows(root: &Path) -> Result<(Counterexamples, Vec<Counterexample
     Ok((cxs, rows))
 }
 
+/// Every gate a plant may name: the ordinary rows `all()` lists and the kill rows, which are
+/// control targets too (`GateRegistry::is_control_target`).
+fn control_target_ids(gates: &GateRegistry) -> BTreeSet<String> {
+    gates
+        .all()
+        .iter()
+        .map(|g| g.id.clone())
+        .chain(gates.kill_gate_ids().map(str::to_owned))
+        .collect()
+}
+
 fn check_linkage_rows(
     rows: &[Counterexample],
     gate_ids: &BTreeSet<String>,
@@ -306,7 +317,7 @@ fn cx_arithmetic_recomputed_impl(root: &Path) -> Result<String, String> {
 fn cx_linkage_impl(root: &Path) -> Result<String, String> {
     let (_cxs, rows) = load_kinesis_rows(root)?;
     let gates = GateRegistry::load(root).map_err(|e| format!("load gates.toml: {e}"))?;
-    let gate_ids: BTreeSet<String> = gates.all().iter().map(|g| g.id.clone()).collect();
+    let gate_ids = control_target_ids(&gates);
     let built_owners = BTreeSet::new();
     let (built, pending) = check_linkage_rows(&rows, &gate_ids, &built_owners)?;
 
@@ -497,7 +508,7 @@ fn cx_k9_branches_impl(root: &Path) -> Result<String, String> {
 fn cx_planted_missing_owner_fails_impl(root: &Path) -> Result<String, String> {
     let (_cxs, mut rows) = load_kinesis_rows(root)?;
     let gates = GateRegistry::load(root).map_err(|e| format!("load gates.toml: {e}"))?;
-    let gate_ids: BTreeSet<String> = gates.all().iter().map(|g| g.id.clone()).collect();
+    let gate_ids = control_target_ids(&gates);
     let _scratch = scratch_dir("missing-owner");
     rows[0].plant[0].id = ":cx-144".to_owned();
     if check_linkage_rows(&rows, &gate_ids, &BTreeSet::new()).is_ok() {

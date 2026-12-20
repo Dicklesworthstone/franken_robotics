@@ -1872,9 +1872,16 @@ pub fn run_exec(args: &[String]) -> Result<String, String> {
             .cloned()
             .collect();
         added.sort();
-        if added.len() == 1 {
-            receipt_hash = Some(added[0].strip_suffix(".json").unwrap_or(&added[0]).into());
-            receipt_path = rdir.join(&added[0]).to_string_lossy().into_owned();
+        // A tier whose mutation controls run child tiers sees their receipts land in the same
+        // directory. Its own receipt is then the new file it named on its last `receipt:` line.
+        let own = if added.len() == 1 {
+            Some(added[0].clone())
+        } else {
+            printed_receipt_name(&stdout_bytes).filter(|name| added.contains(name))
+        };
+        if let Some(name) = own {
+            receipt_hash = Some(name.strip_suffix(".json").unwrap_or(&name).into());
+            receipt_path = rdir.join(&name).to_string_lossy().into_owned();
         } else {
             receipt_bad = Some(added.len());
         }
@@ -2231,6 +2238,17 @@ fn envelope_is_private(v: &JsonValue) -> bool {
         || v.pointer("/evidence/reality").and_then(JsonValue::as_str) == Some("private")
         || v.pointer("/evidence/private").and_then(JsonValue::as_bool) == Some(true)
         || v.pointer("/evidence/mark").and_then(JsonValue::as_str) == Some("private")
+}
+
+/// File name of the receipt a tier printed last (`receipt: <path>`), if any. Only the name is
+/// used: the caller resolves it beneath its own receipt directory.
+fn printed_receipt_name(stdout: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(stdout)
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("receipt: "))
+        .and_then(|path| Path::new(path.trim()).file_name())
+        .map(|name| name.to_string_lossy().into_owned())
 }
 
 fn snapshot_dir_names(dir: Option<&Path>) -> BTreeSet<String> {

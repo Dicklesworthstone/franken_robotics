@@ -34,16 +34,15 @@ e2e_assert_json cube /midpoint true
 for direction in forward backward; do
     e2e_assert_eq "${direction}_count" "$(jq -er ".$direction | length" "$data")" 10
     for i in {0..9}; do
-        row="/$direction/$i"
         point="$(jq -er ".${direction}[$i].t" "$data")"
         key="${direction}_$i"
-        e2e_assert_json "${key}_positive" "$row/positive" true
+        e2e_assert_json "${key}_positive" "/$direction/$i/positive" true
         e2e_metric "${key}_t" "$point" ratio
         e2e_metric "${key}_geodesic" "$(jq -er ".${direction}[$i].min_lower" "$data")" SI '>' 0
         e2e_metric "${key}_euclidean" "$(jq -er ".${direction}[$i].linear_min" "$data")" SI
         if [ "$direction" = forward ]; then
             for check in overlaps narrow positive; do
-                e2e_assert_json "${key}_shift_$check" "$row/transport/$check" true
+                e2e_assert_json "${key}_shift_$check" "/$direction/$i/transport/$check" true
             done
         fi
     done

@@ -126,22 +126,21 @@ for event in drop graze; do
   i=0
   for g in m_lr m_fa; do
     for foot in fl fr rl rr; do
-      ptr="/result/events/$i"
       tag="${event}_${g}_${foot}"
-      e2e_assert_json "${tag}_generator" "$ptr/generator" "$g"
-      e2e_assert_json "${tag}_role" "$ptr/source" "$foot"
-      e2e_assert_json "${tag}_law" "$ptr/image_law" "$(e2e_get "$ptr/source_law")"
+      e2e_assert_json "${tag}_generator" "/result/events/$i/generator" "$g"
+      e2e_assert_json "${tag}_role" "/result/events/$i/source" "$foot"
+      e2e_assert_json "${tag}_law" "/result/events/$i/image_law" "$(e2e_get "/result/events/$i/source_law")"
       if [ "$event" = drop ]; then
-        e2e_assert_json "${tag}_pass" "$ptr/status" pass
-        tolerance="$(e2e_get "$ptr/tolerance")"
+        e2e_assert_json "${tag}_pass" "/result/events/$i/status" pass
+        tolerance="$(e2e_get "/result/events/$i/tolerance")"
         e2e_metric "${tag}_richardson" "$tolerance" ratio '<' 1e-8
         for field in residual predicted realized; do
-          e2e_metric "${tag}_$field" "$(e2e_get "$ptr/$field")" ratio '<=' "$tolerance"
+          e2e_metric "${tag}_$field" "$(e2e_get "/result/events/$i/$field")" ratio '<=' "$tolerance"
         done
       else
-        e2e_assert_json "${tag}_flag" "$ptr/status" flagged
-        e2e_assert_json "${tag}_reason" "$ptr/reason" grazing
-        e2e_metric "${tag}_transversality" "$(e2e_get "$ptr/transversality_norm")" ratio '<' 1e-2
+        e2e_assert_json "${tag}_flag" "/result/events/$i/status" flagged
+        e2e_assert_json "${tag}_reason" "/result/events/$i/reason" grazing
+        e2e_metric "${tag}_transversality" "$(e2e_get "/result/events/$i/transversality_norm")" ratio '<' 1e-2
       fi
       i=$((i + 1))
     done

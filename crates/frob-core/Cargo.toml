@@ -40,6 +40,13 @@ name = "testkit"
 path = "tests/testkit.rs"
 required-features = ["test-support"]
 
+# Imports frob_core::testkit, so plain `cargo test -p frob-core` (the precommit form) skips it instead of failing to
+# compile; l6_l7 needs frob-core built without test-support, so the crate cannot enable the feature for itself.
+[[test]]
+name = "claim_product_origin"
+path = "tests/claim_product_origin.rs"
+required-features = ["test-support"]
+
 [[example]]
 name = "hist_shards"
 path = "examples/hist_shards.rs"

@@ -59,6 +59,21 @@ pub fn synthesize_cart_repair(
 
     let cur_r = r_len.value();
     let cur_tau = tau_q.value();
+    if !(cur_r.is_finite()
+        && cur_r > 0.0
+        && cur_tau.is_finite()
+        && lip_height_m.is_finite()
+        && lip_height_m >= 0.0
+        && normal_load_n.is_finite()
+        && normal_load_n >= 0.0
+        && mu.is_finite()
+        && mu >= 0.0)
+    {
+        return CegisOutcome::AnalyticalFallback {
+            reason: "non-finite or physically invalid climb parameters".to_owned(),
+            iterations_used: 0,
+        };
+    }
     let base = evaluate_threshold_cart_climb(cur_r, lip_height_m, cur_tau, normal_load_n, mu);
     if base.climbs {
         return CegisOutcome::AlreadyFeasible;
@@ -104,38 +119,52 @@ pub fn synthesize_cart_repair(
         }
     }
 
-    // Strategy B: sweep axle torque upward within budget (remaining <= 8 iterations)
-    let steps = CEGIS_MAX_ITERS.saturating_sub(iters).max(1);
-    for s in 1..=steps {
-        if iters >= CEGIS_MAX_ITERS {
-            break;
-        }
-        iters += 1;
-        let frac = (s as f64) / (steps as f64);
-        let cand_tau = cur_tau + frac * (max_torque_budget_nm - cur_tau).max(0.0);
-        let eval = evaluate_threshold_cart_climb(cur_r, lip_height_m, cand_tau, normal_load_n, mu);
-        if eval.climbs {
-            let fv = FieldValue::new(cand_tau, SiUnit::NewtonMeter);
-            if let Ok(repaired_doc) = put_field(doc, "axle_torque", fv) {
-                return CegisOutcome::VerifiedRepair {
-                    proposal: CegisRepairProposal {
-                        field: "axle_torque".to_owned(),
-                        new_value: fv,
-                        command_argv: vec![
-                            "frob".to_owned(),
-                            "design".to_owned(),
-                            "edit".to_owned(),
-                            "--set".to_owned(),
-                            format!("axle_torque={cand_tau:.2}N*m"),
-                        ],
-                        iterations_used: iters,
-                        rationale: format!(
-                            "increasing axle_torque to {cand_tau:.2} N*m clears stall ({:.1} N >= {:.1} N)",
-                            eval.tread_push_n, eval.required_push_n
-                        ),
-                    },
-                    repaired_doc,
+    // Strategy B: sweep axle torque upward within a valid finite budget (remaining <= 8 iterations)
+    if max_torque_budget_nm.is_finite() && max_torque_budget_nm > cur_tau {
+        let steps = CEGIS_MAX_ITERS.saturating_sub(iters).max(1);
+        for s in 1..=steps {
+            if iters >= CEGIS_MAX_ITERS {
+                break;
+            }
+            iters += 1;
+            let frac = (s as f64) / (steps as f64);
+            let raw_tau = cur_tau + frac * (max_torque_budget_nm - cur_tau);
+            let rounded_up = (raw_tau * 100.0).ceil() / 100.0;
+            let cand_tau = if rounded_up.is_finite() && rounded_up <= max_torque_budget_nm {
+                rounded_up
+            } else {
+                max_torque_budget_nm
+            };
+            let eval =
+                evaluate_threshold_cart_climb(cur_r, lip_height_m, cand_tau, normal_load_n, mu);
+            if eval.climbs {
+                let fv = FieldValue::new(cand_tau, SiUnit::NewtonMeter);
+                let cli_tau = if ((cand_tau * 100.0).round() - cand_tau * 100.0).abs() <= 1e-9 {
+                    format!("{cand_tau:.2}")
+                } else {
+                    format!("{cand_tau}")
                 };
+                if let Ok(repaired_doc) = put_field(doc, "axle_torque", fv) {
+                    return CegisOutcome::VerifiedRepair {
+                        proposal: CegisRepairProposal {
+                            field: "axle_torque".to_owned(),
+                            new_value: fv,
+                            command_argv: vec![
+                                "frob".to_owned(),
+                                "design".to_owned(),
+                                "edit".to_owned(),
+                                "--set".to_owned(),
+                                format!("axle_torque={cli_tau}N*m"),
+                            ],
+                            iterations_used: iters,
+                            rationale: format!(
+                                "increasing axle_torque to {cli_tau} N*m clears stall ({:.1} N >= {:.1} N)",
+                                eval.tread_push_n, eval.required_push_n
+                            ),
+                        },
+                        repaired_doc,
+                    };
+                }
             }
         }
     }

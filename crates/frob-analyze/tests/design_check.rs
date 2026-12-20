@@ -7,8 +7,8 @@ use std::time::Instant;
 
 use frob_actuate::envelope::MotorEnvelope;
 use frob_analyze::{
-    CegisOutcome, DesignCheckInput, FailureClass, compute_rips_h0_h1, explain_run_telemetry,
-    run_design_check_8_stage,
+    CegisOutcome, DesignCheckInput, FailureClass, StageStatus, compute_rips_h0_h1,
+    explain_run_telemetry, run_design_check_8_stage, synthesize_cart_repair,
 };
 use frob_core::m1_contracts::ContactEnergyTelemetry;
 use frob_core::qty::{Current, Resistance, TorqueConstant, Voltage};
@@ -89,4 +89,53 @@ fn eight_stage_design_check_cegis_and_tda_h0_h1_pass_under_budget() {
     let neg_rips = compute_rips_h0_h1(&dup_pts, -0.5);
     assert_eq!(neg_rips.edges, 0);
     assert_eq!(neg_rips.beta_0, 3);
+
+    // At radius = 0.0, distinct nearby points (5e-7 apart) must NOT connect (only exact duplicates),
+    // and huge finite coordinates must not spuriously connect via r^2 overflow.
+    let close_distinct = [[0.0, 0.0], [5e-7, 0.0]];
+    let zero_r = compute_rips_h0_h1(&close_distinct, 0.0);
+    assert_eq!(zero_r.edges, 0);
+    assert_eq!(zero_r.beta_0, 2);
+    let exact_dup = [[0.0, 0.0], [0.0, 0.0]];
+    let zero_r_dup = compute_rips_h0_h1(&exact_dup, 0.0);
+    assert_eq!(zero_r_dup.edges, 1);
+    assert_eq!(zero_r_dup.beta_0, 1);
+    let huge_pts = [[0.0, 0.0], [2e200, 0.0]];
+    let huge_r = compute_rips_h0_h1(&huge_pts, 1e200);
+    assert_eq!(huge_r.edges, 0);
+    assert_eq!(huge_r.beta_0, 2);
+
+    // Missing `axle_torque` must fail Stage 4 and Stage 6 instead of silently passing with 0 N*m.
+    let missing_tau = DesignCheckInput {
+        fbot_source:
+            "name = \"no-tau\"\nfamily = \"cart-2wd\"\nwheel_radius = 65 mm\nchassis_mass = 8.5 kg\n"
+                .to_owned(),
+        ..input.clone()
+    };
+    let rep_missing = run_design_check_8_stage(&missing_tau);
+    assert!(!rep_missing.overall_pass);
+    assert_eq!(rep_missing.stages[3].status, StageStatus::Fail);
+    assert_eq!(rep_missing.stages[5].status, StageStatus::Fail);
+
+    // CEGIS repair must fail closed cleanly on non-finite climb inputs or infinite torque budgets.
+    let doc = frob_design::parse_fbot(
+        "name = \"stall\"\nfamily = \"cart-2wd\"\nwheel_radius = 40 mm\nchassis_mass = 8.5 kg\naxle_torque = 0.5 N*m\n",
+    )
+    .unwrap();
+    let bad_budget = synthesize_cart_repair(&doc, 0.035, 80.0, 0.5, f64::INFINITY);
+    assert!(matches!(
+        bad_budget,
+        CegisOutcome::AnalyticalFallback {
+            iterations_used: 8,
+            ..
+        }
+    ));
+    let nan_lip = synthesize_cart_repair(&doc, f64::NAN, 80.0, 0.5, 10.0);
+    assert!(matches!(
+        nan_lip,
+        CegisOutcome::AnalyticalFallback {
+            iterations_used: 0,
+            ..
+        }
+    ));
 }

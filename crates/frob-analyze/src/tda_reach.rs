@@ -105,17 +105,24 @@ pub fn compute_rips_h0_h1(points: &[[f64; 2]], radius: f64) -> BettiSummary {
             beta_1: 0,
         };
     }
-    let r2 = radius * radius;
     let mut adj = vec![vec![None::<usize>; n]; n];
     let mut edges: Vec<(usize, usize)> = Vec::new();
     let mut uf = UnionFind::new(n);
     let mut components = n;
+    let dist_limit = radius * (1.0 + 1e-12);
 
     for i in 0..n {
+        if !points[i][0].is_finite() || !points[i][1].is_finite() {
+            continue;
+        }
         for j in (i + 1)..n {
+            if !points[j][0].is_finite() || !points[j][1].is_finite() {
+                continue;
+            }
             let dx = points[i][0] - points[j][0];
             let dy = points[i][1] - points[j][1];
-            if dx * dx + dy * dy <= r2 + 1e-12 {
+            let dist = dx.hypot(dy);
+            if dist.is_finite() && dist <= dist_limit {
                 let eid = edges.len();
                 edges.push((i, j));
                 adj[i][j] = Some(eid);

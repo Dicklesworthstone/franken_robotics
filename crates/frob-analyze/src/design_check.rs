@@ -143,78 +143,99 @@ pub fn run_design_check_8_stage(input: &DesignCheckInput) -> DesignCheckReport {
     }
 
     // Stage 4: Actuator torque-speed sizing (A-11)
-    let axle_tau = doc
-        .torque_param("axle_torque")
-        .unwrap_or_else(|| Torque::new(0.0));
-    let per_wheel_tau = Torque::new(0.5 * axle_tau.value());
-    let env_check =
-        input
-            .motor
-            .check_point(per_wheel_tau, AngularVelocity::new(4.0), Ratio::new(1.0));
-    stages.push(StageResult {
-        stage_index: 4,
-        name: "actuator_envelope_a11",
-        status: if env_check.feasible {
-            StageStatus::Pass
-        } else {
-            StageStatus::Fail
-        },
-        detail: format!(
-            "per-wheel {:.2} N*m -> I={:.2} A, V={:.2} V (feasible={})",
-            per_wheel_tau.value(),
-            env_check.required_current.value(),
-            env_check.required_voltage.value(),
-            env_check.feasible
-        ),
-    });
+    let axle_tau_opt = doc.torque_param("axle_torque");
+    if let Some(axle_tau) = axle_tau_opt {
+        let per_wheel_tau = Torque::new(0.5 * axle_tau.value());
+        let env_check =
+            input
+                .motor
+                .check_point(per_wheel_tau, AngularVelocity::new(4.0), Ratio::new(1.0));
+        stages.push(StageResult {
+            stage_index: 4,
+            name: "actuator_envelope_a11",
+            status: if env_check.feasible {
+                StageStatus::Pass
+            } else {
+                StageStatus::Fail
+            },
+            detail: format!(
+                "per-wheel {:.2} N*m -> I={:.2} A, V={:.2} V (feasible={})",
+                per_wheel_tau.value(),
+                env_check.required_current.value(),
+                env_check.required_voltage.value(),
+                env_check.feasible
+            ),
+        });
 
-    // Stage 5: First-Law port power balance
-    let p_mech = Power::new(per_wheel_tau.value() * 4.0);
-    let p_loss = Power::new(
-        env_check.required_current.value()
-            * env_check.required_current.value()
-            * input.motor.phase_resistance.value(),
-    );
-    let p_in = Power::new(p_mech.value() + p_loss.value());
-    let bal = check_port_energy_balance(p_in, p_mech, p_loss, Energy::new(0.0), Time::new(1.0));
-    let balanced = bal.passive_dissipation_valid && bal.residual.value().abs() <= 1e-9;
-    stages.push(StageResult {
-        stage_index: 5,
-        name: "first_law_power_balance",
-        status: if balanced {
-            StageStatus::Pass
-        } else {
-            StageStatus::Fail
-        },
-        detail: format!("residual {:.2e} J", bal.residual.value()),
-    });
+        // Stage 5: First-Law port power balance
+        let p_mech = Power::new(per_wheel_tau.value() * 4.0);
+        let p_loss = Power::new(
+            env_check.required_current.value()
+                * env_check.required_current.value()
+                * input.motor.phase_resistance.value(),
+        );
+        let p_in = Power::new(p_mech.value() + p_loss.value());
+        let bal = check_port_energy_balance(p_in, p_mech, p_loss, Energy::new(0.0), Time::new(1.0));
+        let balanced = bal.passive_dissipation_valid && bal.residual.value().abs() <= 1e-9;
+        stages.push(StageResult {
+            stage_index: 5,
+            name: "first_law_power_balance",
+            status: if balanced {
+                StageStatus::Pass
+            } else {
+                StageStatus::Fail
+            },
+            detail: format!("residual {:.2e} J", bal.residual.value()),
+        });
+    } else {
+        stages.push(StageResult {
+            stage_index: 4,
+            name: "actuator_envelope_a11",
+            status: StageStatus::Fail,
+            detail: "missing `axle_torque`".to_owned(),
+        });
+        stages.push(StageResult {
+            stage_index: 5,
+            name: "first_law_power_balance",
+            status: StageStatus::Warn,
+            detail: "skipped due to missing `axle_torque`".to_owned(),
+        });
+    }
 
     // Stage 6: Lip-climb kinematic & grip feasibility
-    let r_m = wheel_r.map_or(0.060, |l| l.value());
-    let climb = evaluate_threshold_cart_climb(
-        r_m,
-        input.lip_height_m,
-        axle_tau.value(),
-        input.front_axle_load_n,
-        input.mu,
-    );
-    stages.push(StageResult {
-        stage_index: 6,
-        name: "climb_geometry_and_grip",
-        status: if climb.climbs {
-            StageStatus::Pass
-        } else {
-            StageStatus::Fail
-        },
-        detail: format!(
-            "tread={:.1}N req={:.1}N ratio={:.3} mu={:.2} climbs={}",
-            climb.tread_push_n,
-            climb.required_push_n,
-            climb.push_over_load_ratio,
+    if let (Some(r), Some(axle_tau)) = (wheel_r, axle_tau_opt) {
+        let climb = evaluate_threshold_cart_climb(
+            r.value(),
+            input.lip_height_m,
+            axle_tau.value(),
+            input.front_axle_load_n,
             input.mu,
-            climb.climbs
-        ),
-    });
+        );
+        stages.push(StageResult {
+            stage_index: 6,
+            name: "climb_geometry_and_grip",
+            status: if climb.climbs {
+                StageStatus::Pass
+            } else {
+                StageStatus::Fail
+            },
+            detail: format!(
+                "tread={:.1}N req={:.1}N ratio={:.3} mu={:.2} climbs={}",
+                climb.tread_push_n,
+                climb.required_push_n,
+                climb.push_over_load_ratio,
+                input.mu,
+                climb.climbs
+            ),
+        });
+    } else {
+        stages.push(StageResult {
+            stage_index: 6,
+            name: "climb_geometry_and_grip",
+            status: StageStatus::Fail,
+            detail: "missing `wheel_radius` or `axle_torque`".to_owned(),
+        });
+    }
 
     // Stage 7: TDA H_0 / H_1 reachability topology
     let betti = compute_rips_h0_h1(&input.reachable_samples, input.rips_radius);

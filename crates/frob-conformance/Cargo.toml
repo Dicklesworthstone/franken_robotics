@@ -190,6 +190,8 @@ cx-262 = ["conformance"]
 # static rejection as final. Never a default and never listed in `gauntlet-mutations`;
 # implies `conformance` so release builds refuse it.
 cx-283 = ["conformance"]
+# Isolated NC-0557 sensitivity check. Never enable via the mutation umbrella.
+plant-fund-without-pilot = ["conformance"]
 # Test-only mutant for N12-41: substitutes -ad_xi^T for ad*_xi in compendium::d1::ad_star.
 # Never a default and never listed inside `gauntlet-mutations`; implies `gauntlet-mutations`
 # so release builds refuse it.

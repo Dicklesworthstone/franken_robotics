@@ -1210,6 +1210,32 @@ fn check_kill_gate_and_fund(
     }
 }
 
+// A funded package with no declared mechanisms needs the same pilot evidence
+// as a named mechanism. An independent early refusal in the scanner would
+// still catch NC-0557 with the actual funding rule disabled.
+fn missing_pilot(mechanism: &str, detail: String) -> MechanismFunding {
+    let verdict = if cfg!(feature = "plant-fund-without-pilot") {
+        MechanismVerdict::Fundable {
+            provisional: false,
+            queued_for_referee: false,
+            supports_gate: false,
+            note: Some("NC-0557: missing pilot check disabled".into()),
+        }
+    } else {
+        MechanismVerdict::Blocked {
+            reason: HarnessReason::Missing,
+            fallback: None,
+            kill_gate: None,
+            detail,
+        }
+    };
+    MechanismFunding {
+        mechanism: mechanism.to_owned(),
+        pilot_ids: Vec::new(),
+        verdict,
+    }
+}
+
 /// Evaluate funding for a single `(work_package, mechanism)` pair (`pilots::fundable_mechanism`).
 #[must_use]
 pub fn fundable_mechanism_in(
@@ -1228,18 +1254,12 @@ pub fn fundable_mechanism_in(
         .collect();
 
     if matching.is_empty() {
-        return MechanismFunding {
-            mechanism: mechanism.to_owned(),
-            pilot_ids: Vec::new(),
-            verdict: MechanismVerdict::Blocked {
-                reason: HarnessReason::Missing,
-                fallback: None,
-                kill_gate: None,
-                detail: format!(
-                    "mechanism `{mechanism}` in `{work_package}` has no pilot record in pilots.toml"
-                ),
-            },
-        };
+        return missing_pilot(
+            mechanism,
+            format!(
+                "mechanism `{mechanism}` in `{work_package}` has no pilot record in pilots.toml"
+            ),
+        );
     }
 
     let pilot_ids: Vec<String> = matching.iter().map(|p| p.id.clone()).collect();
@@ -1683,15 +1703,12 @@ pub fn scan_gate_gaunt_08(
 ) -> GateGaunt08Scan {
     let mut violations = Vec::new();
     for &wp in funded_upper_tier_packages {
-        let pf = fundable_package_in(reg, wp, gates, root, previous, ws);
+        let mut pf = fundable_package_in(reg, wp, gates, root, previous, ws);
         if pf.mechanisms.is_empty() {
-            violations.push(GateGaunt08Violation {
-                work_package: wp.to_owned(),
-                mechanism: wp.to_owned(),
-                reason: HarnessReason::Missing,
-                detail: format!("funded upper-tier work package `{wp}` has no pilot record"),
-            });
-            continue;
+            pf.mechanisms.push(missing_pilot(
+                wp,
+                format!("funded upper-tier work package `{wp}` has no pilot record"),
+            ));
         }
         for mf in pf.mechanisms {
             if let MechanismVerdict::Blocked { reason, detail, .. } = mf.verdict {

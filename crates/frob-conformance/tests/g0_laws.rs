@@ -51,6 +51,8 @@ pub mod cx_marrow;
 pub mod delivery_known_answers;
 #[path = "g0/kinesis_cx.rs"]
 pub mod kinesis_cx;
+#[path = "g0/pilot_funding.rs"]
+pub mod pilot_funding;
 #[path = "support/register_known_answers.rs"]
 pub mod register_known_answers;
 #[path = "g0/sensorium_cx.rs"]
@@ -116,6 +118,7 @@ fn g0_table() -> Result<TierTable, TableError> {
         .and_then(delivery_known_answers::extend_g0_table)
         .and_then(appendix_jl::extend)
         .and_then(kinesis_cx::extend)
+        .and_then(pilot_funding::extend)
         .and_then(sensorium_cx::extend)
         .and_then(skel_cx::extend)
         .and_then(sinew_cx::extend)

@@ -39,30 +39,38 @@ PIN_JSON="${E2E_LAST_STDOUT}"
 SIB_CNT="$(e2e_get --file "${PIN_JSON}" "/sibling_count")"
 AST_REJ="$(e2e_get --file "${PIN_JSON}" "/static_ast_rejected_count")"
 e2e_metric "foundation_sibling_count" "${SIB_CNT}" "siblings" "==" "18"
-e2e_metric "pin_ast_rejected_count" "${AST_REJ}" "stalks" ">=" "1"
+e2e_metric "pin_ast_rejected_count" "${AST_REJ}" "stalks" "==" "0"
 
+# Every module the pinned sources declare is in the pinned commits. The first FD-FSIM pin,
+# 08e9195c, lacked two, and the same scan must still report both of them.
 cat > "${E2E_WORK_DIR}/verify_pin_cores.py" <<'PY'
 import json
 import sys
+from pathlib import Path
+
+root = Path(sys.argv[2])
+sys.path.insert(0, str(root / "scripts/admission"))
+import fsim_candidate
 
 with open(sys.argv[1], encoding="utf-8") as stream:
     plan = json.load(stream)
 assert plan["sibling_count"] == 18, f"expected 18 siblings, got {plan['sibling_count']}"
 kinds = {c["kind"] for c in plan["h1_obstruction_cores"]}
 assert not plan["coherent"] and plan["h0_candidate_tuple"] is None
-assert "ast-mod-missing" in kinds, f"expected pin obstruction cores, got {kinds}"
-sim = next(s for s in plan["siblings"] if s["id"] == "FD-FSIM")
-if sim["pin_rev"].startswith("08e9195c"):
-    for module in ("fs-scenario/src/kitchen.rs", "fs-mbd-material/src/lowering_services.rs"):
-        assert any(module in error for error in sim["pin_module_findings"]), module
-    assert not any("broadband.rs" in error for error in sim["pin_module_findings"])
+assert "ast-mod-missing" not in kinds, f"a pinned source lacks a declared module: {kinds}"
+first = "08e9195c6faea3363377b7fdfb6d6b07f5b552f3"
+frankensim = root.parent / "frankensim"
+lost = fsim_candidate.module_errors(frankensim, first, fsim_candidate.inventory(frankensim, first))
+for module in ("fs-scenario/src/kitchen.rs", "fs-mbd-material/src/lowering_services.rs"):
+    assert any(module in error for error in lost), module
+assert len(lost) == 2, lost
 assert all(plan[key] is None for key in ("cold_s", "warm_s", "peak_rss_mib", "crate_count"))
 assert len(plan["upstream_patch_prescriptions"]) >= 1
 print(json.dumps({"ok": True, "core_count": len(plan["h1_obstruction_cores"]), "kinds": sorted(kinds)}))
 PY
 
 e2e_cmd --name "verify_pin_obstructions" -- \
-  python3 "${E2E_WORK_DIR}/verify_pin_cores.py" "${PIN_JSON}"
+  python3 "${E2E_WORK_DIR}/verify_pin_cores.py" "${PIN_JSON}" "${E2E_REPO_ROOT}"
 e2e_assert_eq "verify_pin_obstructions_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "verify_pin_obstructions_ok" "/ok" "true"
 

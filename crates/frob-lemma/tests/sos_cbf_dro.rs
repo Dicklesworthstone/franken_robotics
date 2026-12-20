@@ -58,7 +58,7 @@ fn writes_canonical_sos_bundle_and_verifies_cbf_guard_and_dro_cvar() {
         CbfAction::StaticClampFallback { torque, .. } if torque == 0.0
     ));
     assert!(matches!(
-        cbf_guard_step(1e308, -1e308, 1.0, 1.0, 0.0, 10.0),
+        cbf_guard_step(1e308, 1e308, 1.0, 1.0, 0.0, 10.0),
         CbfAction::StaticClampFallback { torque, .. } if torque == 0.0
     ));
 

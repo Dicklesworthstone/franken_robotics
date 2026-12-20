@@ -891,7 +891,14 @@ fn critical_finding_blocks_ready_label() {
     );
 
     // Negative control: an open critical finding on an open bead lacking `blocked-by-review` fails.
+    // The controls below judge the planted finding alone against a one-bead synthetic state, so the
+    // committed log's own open critical findings (already checked above against the real bead
+    // states) are left out of the planted copy.
     let mut planted = lr.clone();
+    for rec in &mut planted.records {
+        rec.findings
+            .retain(|f| f.severity != Severity::Critical || f.status != FindingStatus::Open);
+    }
     let target_bead = planted.records[0].beads[0].clone();
     planted.records[0].verdict = Verdict::Findings;
     planted.records[0].findings.push(LateFinding {

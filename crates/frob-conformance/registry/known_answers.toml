@@ -9995,6 +9995,7 @@ slug = ""
 
 [[ka]]
 id = "KA-664"
+amendment = "2026-12-20 (6007c30b, N26-KA): the plant ID in the control text is followed by an em dash instead of a colon so the plant ID parses; the control itself is unchanged"
 section = "§26.9, §26.14"
 owner = "GATE-NEMESIS-04"
 fixture = "nemesis-zero-failure"
@@ -10104,6 +10105,7 @@ slug = ""
 
 [[ka]]
 id = "KA-680"
+amendment = "2026-12-20 (0ce1cd88): control.removed_check names the observation-preserving subgroup filter, so the planted policy is a control and not a restated boundary (BD-025 rule 5)"
 section = "§28.4, §28.22"
 owner = "GATE-ATEL-02"
 fixture = "atelier-a03-symmetry"
@@ -12966,6 +12968,7 @@ slug = "R-32"
 
 [[ka]]
 id = "KA-882"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-48 -> CX-662); the control itself is unchanged"
 section = "§41.1"
 owner = ""
 fixture = "delivery-premortem"
@@ -12984,6 +12987,7 @@ slug = "K41-01"
 
 [[ka]]
 id = "KA-883"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-48 -> CX-662); the control itself is unchanged"
 section = "§41.2"
 owner = ""
 fixture = "delivery-premortem"
@@ -13002,6 +13006,7 @@ slug = "K41-02"
 
 [[ka]]
 id = "KA-884"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-13 -> CX-627); the control itself is unchanged"
 section = "§41.3, §41.5"
 owner = ""
 fixture = "delivery-risk-register"
@@ -13020,6 +13025,7 @@ slug = "K41-03"
 
 [[ka]]
 id = "KA-885"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-52 -> CX-666); the control itself is unchanged"
 section = "§41.3, §41.5"
 owner = ""
 fixture = "delivery-risk-register"
@@ -13038,6 +13044,7 @@ slug = "K41-04"
 
 [[ka]]
 id = "KA-886"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-12 -> CX-626); the control itself is unchanged"
 section = "§41.3, §41.4"
 owner = ""
 fixture = "delivery-risk-register"
@@ -13056,6 +13063,7 @@ slug = "K41-05"
 
 [[ka]]
 id = "KA-887"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-15 -> CX-629; X41-17 -> CX-631); the control itself is unchanged"
 section = "§41.3, §41.4"
 owner = ""
 fixture = "delivery-risk-register"
@@ -13074,6 +13082,7 @@ slug = "K41-06"
 
 [[ka]]
 id = "KA-888"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-11 -> CX-625); the control itself is unchanged"
 section = "§41.3, §41.4"
 owner = ""
 fixture = "delivery-risk-register"
@@ -13092,6 +13101,7 @@ slug = "K41-07"
 
 [[ka]]
 id = "KA-889"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-01 -> CX-615; X41-06 -> CX-620); the control itself is unchanged"
 section = "§41.5, §45.12"
 owner = "GATE-WS-07"
 fixture = "ws07-planted"
@@ -13110,6 +13120,7 @@ slug = "K41-08"
 
 [[ka]]
 id = "KA-890"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-07 -> CX-621); the control itself is unchanged"
 section = "§41.5, §45.12"
 owner = ""
 fixture = "ws07-planted"
@@ -13128,6 +13139,7 @@ slug = "K41-09"
 
 [[ka]]
 id = "KA-891"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-08 -> CX-622); the control itself is unchanged"
 section = "§41.5, §45.12"
 owner = ""
 fixture = "rare-tail-1pct"
@@ -13146,6 +13158,7 @@ slug = "K41-10"
 
 [[ka]]
 id = "KA-892"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-21 -> CX-635); the control itself is unchanged"
 section = "§42.3"
 owner = ""
 fixture = "delivery-open-questions"
@@ -13164,6 +13177,7 @@ slug = "K41-11"
 
 [[ka]]
 id = "KA-893"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-21 -> CX-635); the control itself is unchanged"
 section = "§42.3"
 owner = ""
 fixture = "delivery-open-questions"
@@ -13182,6 +13196,7 @@ slug = "K41-12"
 
 [[ka]]
 id = "KA-894"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-21 -> CX-635); the control itself is unchanged"
 section = "§42.3"
 owner = ""
 fixture = "delivery-open-questions"
@@ -13200,6 +13215,7 @@ slug = "K41-13"
 
 [[ka]]
 id = "KA-895"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-20 -> CX-634); the control itself is unchanged"
 section = "§42.3"
 owner = ""
 fixture = "delivery-open-questions"
@@ -13218,6 +13234,7 @@ slug = "K41-14"
 
 [[ka]]
 id = "KA-896"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-19 -> CX-633); the control itself is unchanged"
 section = "§42.2"
 owner = ""
 fixture = "delivery-open-questions"
@@ -13236,6 +13253,7 @@ slug = "K41-15"
 
 [[ka]]
 id = "KA-897"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-19 -> CX-633); the control itself is unchanged"
 section = "§42.2"
 owner = ""
 fixture = "delivery-open-questions"
@@ -13254,6 +13272,7 @@ slug = "K41-16"
 
 [[ka]]
 id = "KA-898"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-24 -> CX-638); the control itself is unchanged"
 section = "§42.4"
 owner = ""
 fixture = "delivery-open-questions"
@@ -13272,6 +13291,7 @@ slug = "K41-17"
 
 [[ka]]
 id = "KA-899"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-19 -> CX-633); the control itself is unchanged"
 section = "§42.1"
 owner = ""
 fixture = "delivery-open-questions"
@@ -13290,6 +13310,7 @@ slug = "K41-18"
 
 [[ka]]
 id = "KA-900"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-25 -> CX-639); the control itself is unchanged"
 section = "§45.10"
 owner = ""
 fixture = "delivery-seed-graph"
@@ -13308,6 +13329,7 @@ slug = "K41-19"
 
 [[ka]]
 id = "KA-901"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-25 -> CX-639); the control itself is unchanged"
 section = "§45.10"
 owner = ""
 fixture = "delivery-seed-graph"
@@ -13326,6 +13348,7 @@ slug = "K41-20"
 
 [[ka]]
 id = "KA-902"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-49 -> CX-663); the control itself is unchanged"
 section = "§45.10"
 owner = ""
 fixture = "delivery-seed-graph"
@@ -13344,6 +13367,7 @@ slug = "K41-21"
 
 [[ka]]
 id = "KA-903"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-25 -> CX-639); the control itself is unchanged"
 section = "§45.10"
 owner = ""
 fixture = "delivery-seed-graph"
@@ -13362,6 +13386,7 @@ slug = "K41-22"
 
 [[ka]]
 id = "KA-904"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-53 -> CX-667); the control itself is unchanged"
 section = "§45.10"
 owner = ""
 fixture = "delivery-seed-graph"
@@ -13380,6 +13405,7 @@ slug = "K41-23"
 
 [[ka]]
 id = "KA-905"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-28 -> CX-642); the control itself is unchanged"
 section = "§45.10"
 owner = ""
 fixture = "delivery-seed-graph"
@@ -13398,6 +13424,7 @@ slug = "K41-24"
 
 [[ka]]
 id = "KA-906"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-28 -> CX-642); the control itself is unchanged"
 section = "§45.10"
 owner = ""
 fixture = "delivery-seed-graph"
@@ -13416,6 +13443,7 @@ slug = "K41-25"
 
 [[ka]]
 id = "KA-907"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-27 -> CX-641); the control itself is unchanged"
 section = "§45.11"
 owner = ""
 fixture = "delivery-seed-graph"
@@ -13434,6 +13462,7 @@ slug = "K41-26"
 
 [[ka]]
 id = "KA-908"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-33 -> CX-647); the control itself is unchanged"
 section = "§46"
 owner = ""
 fixture = "delivery-first-session"
@@ -13452,6 +13481,7 @@ slug = "K41-27"
 
 [[ka]]
 id = "KA-909"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-32 -> CX-646); the control itself is unchanged"
 section = "§46"
 owner = ""
 fixture = "delivery-first-session"
@@ -13470,6 +13500,7 @@ slug = "K41-28"
 
 [[ka]]
 id = "KA-910"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-50 -> CX-664); the control itself is unchanged"
 section = "§46"
 owner = ""
 fixture = "delivery-first-session"
@@ -13488,6 +13519,7 @@ slug = "K41-29"
 
 [[ka]]
 id = "KA-911"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-37 -> CX-651); the control itself is unchanged"
 section = "§46"
 owner = ""
 fixture = "delivery-first-session"
@@ -13506,6 +13538,7 @@ slug = "K41-30"
 
 [[ka]]
 id = "KA-912"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-34 -> CX-648); the control itself is unchanged"
 section = "§46"
 owner = ""
 fixture = "docking-fixture"
@@ -13524,6 +13557,7 @@ slug = "K41-31"
 
 [[ka]]
 id = "KA-913"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-34 -> CX-648); the control itself is unchanged"
 section = "§46"
 owner = ""
 fixture = "docking-fixture"
@@ -13542,6 +13576,7 @@ slug = "K41-32"
 
 [[ka]]
 id = "KA-914"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-51 -> CX-665); the control itself is unchanged"
 section = "§46"
 owner = ""
 fixture = "cart-sill-dock"
@@ -13560,6 +13595,7 @@ slug = "K41-33"
 
 [[ka]]
 id = "KA-915"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-38 -> CX-652; X41-46 -> CX-660); the control itself is unchanged"
 section = "§47.1"
 owner = ""
 fixture = "delivery-done"
@@ -13578,6 +13614,7 @@ slug = "K41-34"
 
 [[ka]]
 id = "KA-916"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-40 -> CX-654; X41-43 -> CX-657); the control itself is unchanged"
 section = "§47.2"
 owner = ""
 fixture = "delivery-done"
@@ -13596,6 +13633,7 @@ slug = "K41-35"
 
 [[ka]]
 id = "KA-917"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-44 -> CX-658; X41-45 -> CX-659); the control itself is unchanged"
 section = "§47.3"
 owner = ""
 fixture = "delivery-done"
@@ -13614,6 +13652,7 @@ slug = "K41-36"
 
 [[ka]]
 id = "KA-918"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-02 -> CX-616; X41-03 -> CX-617); the control itself is unchanged"
 section = "§47.4"
 owner = ""
 fixture = "delivery-done"
@@ -13632,6 +13671,7 @@ slug = "K41-37"
 
 [[ka]]
 id = "KA-919"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-05 -> CX-619); the control itself is unchanged"
 section = "§47.4"
 owner = ""
 fixture = "delivery-done"
@@ -13650,6 +13690,7 @@ slug = "K41-38"
 
 [[ka]]
 id = "KA-920"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-02 -> CX-616; X41-05 -> CX-619); the control itself is unchanged"
 section = "§47.4, §45.12"
 owner = "GATE-WS-08"
 fixture = "delivery-done"
@@ -13668,6 +13709,7 @@ slug = "K41-39"
 
 [[ka]]
 id = "KA-921"
+amendment = "2026-12-19 (50f50c61, N41-CX): the control text cites the allocated counterexample number in place of its placeholder (X41-38 -> CX-652); the control itself is unchanged"
 section = "§47.1, §47.3"
 owner = ""
 fixture = "delivery-done"

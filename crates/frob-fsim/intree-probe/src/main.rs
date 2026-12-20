@@ -173,7 +173,15 @@ fn main() -> io::Result<()> {
         let file = std::fs::File::create_new("projection.bin")?;
         return project(init_state, model, &external, gravity, &controls, file);
     }
-    let (q0, v0) = pack_state(&init_state);
+    // Digest the reference state as the referee defines it (`RefereeDynamics::reference_state`): base at the origin
+    // with +0.0 coordinates, unit quaternion, every joint at rest. Packing `init_state` would read the position back
+    // through `Se3::translation`, which returns -0.0 for a zero offset, and the digest tells signed zeros apart.
+    let mut q0 = Vec::with_capacity(nq);
+    q0.extend_from_slice(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+    q0.extend_from_slice(&q_zero);
+    let mut v0 = Vec::with_capacity(nv);
+    v0.extend_from_slice(&[0.0; 6]);
+    v0.extend_from_slice(&v_zero);
 
     let fd = match free_floating_forward_dynamics(
         model, base_ref, &q_zero, &v_zero, &tau_zero, gravity, &external,

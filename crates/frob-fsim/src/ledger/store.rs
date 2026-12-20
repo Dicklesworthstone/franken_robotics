@@ -394,7 +394,7 @@ fn read_be_u32(slice: &[u8]) -> u32 {
 
 fn wal_checksum_step(data: &[u8], init: (u32, u32), big_endian: bool) -> (u32, u32) {
     let (mut s0, mut s1) = init;
-    for chunk in data.chunks_exact(8) {
+    for chunk in data.as_chunks::<8>().0 {
         let w0 = if big_endian {
             u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])
         } else {

@@ -46,8 +46,8 @@ pub use refuse::{
 pub const ADMITTED_FRANKENSIM_CRATES: [&str; 5] =
     ["fs-contact", "fs-ga", "fs-mbd", "fs-query", "fs-time"];
 
-/// FrankenSim commit pinned in `franken-stack.lock` when `frob-fsim` was created.
-pub const FRANKENSIM_PIN_REV: &str = "08e9195c6faea3363377b7fdfb6d6b07f5b552f3";
+/// FrankenSim commit pinned in `franken-stack.lock` (`FD-FSIM.git_rev`).
+pub const FRANKENSIM_PIN_REV: &str = "a6633996dbf760bef8ff164f0538180fd8b51eb8";
 
 /// Which build-identity environment variable was present at compile time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -3,6 +3,11 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(all(feature = "conformance", not(debug_assertions)))]
+compile_error!(
+    "frob-algebra: conformance mutation features are forbidden in release builds (N38b-04)"
+);
+
 pub mod blocks;
 pub mod dense;
 pub mod field;

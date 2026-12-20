@@ -108,13 +108,13 @@ impl<T: Clone + PartialEq, F: Geometry<Element = T>> Check<'_, '_, F> {
         b: &Coordinate<T>,
         epsilon: i8,
     ) -> Result<i8> {
-        for k in 0..2 {
+        for (k, target) in b.limits.iter().enumerate() {
             let source = if epsilon < 0 { 1 - k } else { k };
             let bound = signed(self.f, &a.limits[source], epsilon)?;
             self.number(
                 || format!("coordinates[{index}].limits[{source}]"),
                 &bound,
-                &b.limits[k],
+                target,
             )?;
         }
         match (&a.drive, &b.drive) {

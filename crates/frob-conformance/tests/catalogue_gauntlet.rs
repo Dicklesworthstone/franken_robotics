@@ -1544,7 +1544,7 @@ fn verify_gauntlet_cx_tree(
     let expected_cm = format!("{:.2}", z_45_8_n07 * 100.0);
     if expected_cm != "9.16" || !cx386.case.contains("9.16") || cx386.case.contains("9.17") {
         return Err(format!(
-            "reason=digit-changed CX-386: expected unrounded `{expected_cm}` cm (not 9.17) in case `{}`",
+            "plant=digit-changed CX-386: expected unrounded `{expected_cm}` cm (not 9.17) in case `{}`",
             cx386.case
         ));
     }
@@ -1595,7 +1595,7 @@ fn verify_gauntlet_cx_tree(
                 .ok_or_else(|| format!("missing seed_map for {ka_id}:{}", spec.plant_id))?;
             if ka_nc != cx_nc {
                 return Err(format!(
-                    "reason=second-control {ka_id}: mapped to {ka_nc} instead of {}'s control {cx_nc}",
+                    "plant=second-control {ka_id}: mapped to {ka_nc} instead of {}'s control {cx_nc}",
                     spec.id
                 ));
             }
@@ -1604,7 +1604,7 @@ fn verify_gauntlet_cx_tree(
                 .ok_or_else(|| format!("missing known-answer row {ka_id}"))?;
             if !ka_row.control.nc.iter().any(|id| id == cx_nc) {
                 return Err(format!(
-                    "reason=second-control {ka_id}: control.nc {:?} omits {}'s {cx_nc}",
+                    "plant=second-control {ka_id}: control.nc {:?} omits {}'s {cx_nc}",
                     ka_row.control.nc, spec.id
                 ));
             }
@@ -1615,7 +1615,7 @@ fn verify_gauntlet_cx_tree(
                         || c.fixture.as_deref() == Some(spec.feature_or_fixture))
                 {
                     return Err(format!(
-                        "reason=second-control {ka_id}: duplicate control `{}` shares plant `{}` with {}",
+                        "plant=second-control {ka_id}: duplicate control `{}` shares plant `{}` with {}",
                         c.id, spec.plant_id, spec.id
                     ));
                 }
@@ -1635,7 +1635,7 @@ fn verify_gauntlet_cx_tree(
                         || c.fixture.as_deref() == Some(spec.feature_or_fixture))
                 {
                     return Err(format!(
-                        "reason=second-control {ka_id}: raw controls.toml has duplicate `{}` on plant `{}`",
+                        "plant=second-control {ka_id}: raw controls.toml has duplicate `{}` on plant `{}`",
                         c.id, spec.plant_id
                     ));
                 }

@@ -421,7 +421,8 @@ def cancel_own_job(root, proc):
     # Leave time in the 1750 s envelope for both a large fleet history
     # and cooperative cleanup after the capture's 1600 s deadline.
     listing = subprocess.check_output(["rch", "jobs", "--json"], timeout=80)
-    command = cancellation_command(parse_json(listing, "RCH jobs"), proc.pid, root)
+    jobs = parse_json(listing, "RCH jobs")["data"]
+    command = cancellation_command(jobs, proc.pid, root)
     if proc.poll() is not None:
         return
     if command is None:

@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 
 pub type Vector = [Q; 3];
 
+// A joint holds a handful of these, and its readers match on slices of them, which a box would prevent.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Generator {
     Rotation {

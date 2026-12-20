@@ -13,11 +13,13 @@ layer = 2
 rank = 2
 
 [features]
+# Conformance-only mutation guard (N38b-04): refused under release builds via compile_error!.
+conformance = []
 # N10a-11. Each feature changes one decision in the test reference only.
-ka-077 = []
-ka-079 = []
-ka-080 = []
-cx-037 = []
+ka-077 = ["conformance"]
+ka-079 = ["conformance"]
+ka-080 = ["conformance"]
+cx-037 = ["conformance"]
 
 [dependencies]
 frob-core = { path = "../frob-core" }

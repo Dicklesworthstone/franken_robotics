@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![allow(clippy::print_stdout)] // the admission record quotes the printed build identity
 
 //! Admission integration tests for `INT-FSIM-01` (`BD-006`, ADR-SUITE-01).
 //!

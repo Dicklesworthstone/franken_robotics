@@ -1,6 +1,7 @@
 """Synthetic protocol tests. These bytes do not establish dynamics or parity."""
 
 import io
+import json
 import math
 import os
 import struct
@@ -11,6 +12,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools.oracle import fsim_g1_reference as ref
 
@@ -247,6 +249,37 @@ class ProjectionTests(unittest.TestCase):
         self.assertIsNone(ref.cancellation_command({"jobs": peers}, 17, root))
         listing["jobs"].append(job(17, "ambiguous"))
         self.assertIsNone(ref.cancellation_command(listing, 17, root))
+
+    def test_timeout_reads_the_job_listing_rch_prints(self):
+        # `rch jobs --json` wraps the listing in an envelope. Reading it without
+        # the envelope raised KeyError, and the remote job outlived the timeout.
+        wrapper = "rchw-7eba4c47-5317-4800-bc92-3ec50b9d34c1"
+        lease = {
+            "wrapper_pid": 23,
+            "identity": {"local_wrapper_id": wrapper, "remote_build_id": 123},
+            "recovery": {"project_root": str(self.scratch)},
+        }
+        entry = {"wrapper_alive": True, "owner_presence": "live", "lease": lease}
+        printed = {
+            "api_version": "1.0",
+            "command": "jobs",
+            "success": True,
+            "data": {"complete": True, "jobs": [entry]},
+        }
+        proc = mock.Mock(pid=23)
+        proc.poll.return_value = None
+        with (
+            mock.patch.object(
+                ref.subprocess,
+                "check_output",
+                return_value=json.dumps(printed).encode(),
+            ),
+            mock.patch.object(ref.subprocess, "run") as run,
+        ):
+            ref.cancel_own_job(self.scratch, proc)
+        self.assertEqual(
+            run.call_args_list[0].args[0], ["rch", "jobs", "cancel", wrapper]
+        )
 
     def test_timeout_can_cancel_before_worker_admission(self):
         # A queued wrapper has neither a build ID nor a recovery journal.

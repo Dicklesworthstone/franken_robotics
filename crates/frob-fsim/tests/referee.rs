@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+// The rollout child reports its digest on stdout; a digest mismatch prints both states.
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 //! Referee dynamics, canonical digest, oracle parity, perturbation controls,
 //! capture-record authentication, refusal validation, repeatability, and bit-flip

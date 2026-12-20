@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![allow(clippy::print_stderr)] // each trial reports its seed and kill point in the test log
 
 //! Forced-kill crash-consistency harness for `BD-009` (`INT-FSQL-01`).
 //!
@@ -194,6 +195,7 @@ enum TrialFailure {
     HarnessError(String),
 }
 
+#[allow(clippy::too_many_arguments)]
 fn verify_prefix_and_chain(
     ledger: &FsqliteLedger,
     seed: u64,

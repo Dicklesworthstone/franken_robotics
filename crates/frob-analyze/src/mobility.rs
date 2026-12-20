@@ -298,10 +298,10 @@ fn evaluate(
     b: &mut Budget,
 ) -> Result<Report, Error> {
     let design = graph.design();
-    if let Some(tol) = &options.numeric_tolerance {
-        if tol <= &Q::from(0) || tol > &"1/1000".parse::<Q>()? {
-            return Err(Error::InvalidTolerance);
-        }
+    if let Some(tol) = &options.numeric_tolerance
+        && (tol <= &Q::from(0) || tol > &"1/1000".parse::<Q>()?)
+    {
+        return Err(Error::InvalidTolerance);
     }
     let columns = names(graph, design.floating && options.unconstrained);
     let width = columns.len();

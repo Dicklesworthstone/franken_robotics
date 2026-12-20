@@ -850,6 +850,7 @@ fn ka_traction_late_rows_recompute() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[allow(clippy::print_stdout)] // prints the `traction_seed` lines scripts/e2e/traction_registry.sh reads
 fn ka_traction_negative_controls_registered() {
     let (ws, _) = active_root();
     let tmp = stage_registry_tree(&ws, "seed-trac");

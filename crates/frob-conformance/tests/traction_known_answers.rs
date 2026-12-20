@@ -24,9 +24,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use frob_conformance::alloc::{
     ALLOCATIONS_PATH, AllocationLedger, RegistryKind, validate_ledger, validate_provisional_tags,
 };
+use frob_conformance::compendium::d1::constant_twist_chord;
+use frob_conformance::compendium::d5::MatQ;
 use frob_conformance::compendium::rat::{r, ri};
 use frob_conformance::controls::CONTROLS_PATH;
-use frob_conformance::counterexamples::{RULE_GATES_PATH, seed_tree};
+use frob_conformance::counterexamples::{
+    RULE_GATES_PATH, SEED_FINDINGS_PATH, SEED_MAP_PATH, seed_tree,
+};
 use frob_conformance::gates_v0::GATES_PATH;
 use frob_conformance::known_answers::{
     Eligibility, KNOWN_ANSWERS_PATH, ValidationOptions, load_and_validate, load_derivation_file,
@@ -38,6 +42,7 @@ use frob_core::registry::toml::Value;
 use frob_core::testkit::registry::{
     COUNTEREXAMPLES_PATH, KnownAnswers, RELATIONS_PATH, Row, Tolerance,
 };
+use frob_lie::{LieAlgebra, LieGroup, Se2, Se2Tangent, So2};
 
 const IDMAP_PATH: &str = "planning/fable/beads/integration/load_state/main/idmap.json";
 const TRAC_PLAN_START: u32 = 387;
@@ -125,6 +130,8 @@ fn stage_registry_tree(ws: &Path, tag: &str) -> PathBuf {
         CONTROLS_PATH,
         COUNTEREXAMPLES_PATH,
         RULE_GATES_PATH,
+        SEED_MAP_PATH,
+        SEED_FINDINGS_PATH,
         RELATIONS_PATH,
         PILOTS_PATH,
         GATES_PATH,
@@ -166,13 +173,55 @@ fn parse_printed_after(text: &str, prefix: &str, unit_marker: &str) -> Option<f6
     token.parse::<f64>().ok()
 }
 
-fn assert_sig_figs_3(row: &str, field: &str, printed: f64, exact: f64) -> Result<(), String> {
-    let denom = exact.abs().max(1e-12);
-    let rel_err = (printed - exact).abs() / denom;
-    // 3 significant figures allows rounding error <= 0.6%.
-    if rel_err > 0.006 {
+// Each field has its own printed precision. The registry often gives both
+// a coarse display value and a more precise parenthetical value.
+fn check_decimal(
+    row: &str,
+    field: &str,
+    printed: f64,
+    exact: f64,
+    places: i32,
+) -> Result<(), String> {
+    let scale = 10.0_f64.powi(places);
+    let expected = (exact * scale).round() / scale;
+    if !exact.is_finite() || printed != expected {
         return Err(format!(
-            "{row} {field} mismatch: printed={printed} recomputed={exact:.6} (rel_err={rel_err:.5})"
+            "{row} {field} mismatch: printed={printed} expected={expected} recomputed={exact}"
+        ));
+    }
+    Ok(())
+}
+
+fn verify_rolling_drive(row: &Row) -> Result<(), String> {
+    let theta = 32.0_f64;
+    let (left, right, track) = (1., 1. + 6e-13, 0.5);
+    let steps = 400;
+    let dt = 1. / f64::from(steps);
+    if !row.case.contains(
+        "heading 32 rad, wheel speeds 1 and 1 + 6·10⁻¹³ m/s, track 0.5 m, 400 steps of 1/400 s",
+    ) {
+        return Err("KA-390 drive inputs differ from the admission case".into());
+    }
+    let v = (left + right) / 2.;
+    let omega = (right - left) / track;
+    // A difference of sines would lose the entire increment here.
+    assert!(omega * dt > 0.);
+    assert_eq!(theta + omega * dt, theta);
+    let step = Se2::exp(Se2Tangent::new(omega * dt, [v * dt, 0.])).expect("wheel step");
+    let heading = So2::from_angle(theta).expect("heading");
+    let mut pose = Se2::from_parts(heading, [0.; 2]).expect("drive origin");
+    for _ in 0..steps {
+        pose = pose.compose(step).expect("compose rolling increment");
+    }
+    let [x, y] = pose.translation();
+    let (dx, dy) = constant_twist_chord(v, omega, dt * f64::from(steps), theta);
+    assert!((x - dx).hypot(y - dy) < 1e-13);
+    let text = truth_text(row)?;
+    let expected =
+        format!("Translation about ({dx:.4}, {dy:.4}) m from the closed form ({dx:.8}, {dy:.8}) m");
+    if text != expected {
+        return Err(format!(
+            "KA-390 displacement: expected {expected}, got {text}"
         ));
     }
     Ok(())
@@ -270,31 +319,33 @@ fn verify_plan_truths(ka: &KnownAnswers) -> Result<usize, String> {
         let exact = (5.0 / 7.0) * g * 10.0_f64.to_radians().sin();
         let printed =
             parse_printed_after(txt, "α;", "m/s²").ok_or("KA-388 missing printed acceleration")?;
-        assert_sig_figs_3("KA-388", "acceleration", printed, exact)?;
+        check_decimal("KA-388", "acceleration", printed, exact, 4)?;
         checked += 1;
     }
 
     // KA-389: m_rim = 8 inscribed octagon perimeter deficit (~2.6%)
     {
         let row = ka.get("KA-389").ok_or("missing KA-389")?;
-        let deficit_pct =
-            (1.0 - (8.0 * (std::f64::consts::PI / 8.0).sin()) / std::f64::consts::PI) * 100.0;
-        assert!(
-            (deficit_pct - 2.5505).abs() < 0.01 && row.control.text.contains("2.6%"),
-            "KA-389 m_rim=8 deficit mismatch: {deficit_pct}"
-        );
+        let arc = std::f64::consts::FRAC_PI_4;
+        let (x, y) = constant_twist_chord(1., 1., arc, 0.);
+        let deficit_pct = (1. - x.hypot(y) / arc) * 100.;
+        assert!((deficit_pct - 2.550_464_159_556_731).abs() < 1e-12);
+        let printed = parse_printed_after(&row.control.text, "8), a", "% deficit")
+            .ok_or("KA-389 missing octagon deficit")?;
+        check_decimal("KA-389", "rim deficit", printed, deficit_pct, 1)?;
+        let path = truth_text(row)?;
+        if !path.contains("sinc(δ/2)·(cos(θ + δ/2), sin(θ + δ/2))") || !path.contains("sinc(0) = 1")
+        {
+            return Err("KA-389 missing midpoint chord or straight limit".into());
+        }
+        assert_eq!(constant_twist_chord(1., 0., arc, 0.), (arc, 0.));
         checked += 1;
     }
 
-    // KA-390: near-straight differential drive (cos 32, sin 32) = (0.83422336, 0.55142668)
+    // KA-390: near-straight differential drive. This does not discharge BD-033.
     {
         let row = ka.get("KA-390").ok_or("missing KA-390")?;
-        let txt = truth_text(row)?;
-        assert_sig_figs_3("KA-390", "dx", 0.8342, 32.0_f64.cos())?;
-        assert_sig_figs_3("KA-390", "dy", 0.5514, 32.0_f64.sin())?;
-        if !txt.contains("0.8342") || !txt.contains("0.5514") {
-            return Err("KA-390 truth missing closed-form displacement".to_owned());
-        }
+        verify_rolling_drive(row)?;
         checked += 2;
     }
 
@@ -310,10 +361,10 @@ fn verify_plan_truths(ka: &KnownAnswers) -> Result<usize, String> {
         let txt = truth_text(row)?;
         let printed =
             parse_printed_after(txt, "g):", "s (").ok_or("KA-397 missing printed stop time")?;
-        assert_sig_figs_3("KA-397", "stop_time", printed, t_exact)?;
+        check_decimal("KA-397", "stop_time", printed, t_exact, 3)?;
         let printed_mut = parse_printed_after(&row.control.text, "disk at", "s (")
             .ok_or("KA-397 missing mutant stop time")?;
-        assert_sig_figs_3("KA-397", "mutant_stop_time", printed_mut, t_mut)?;
+        check_decimal("KA-397", "mutant_stop_time", printed_mut, t_mut, 3)?;
         checked += 2;
     }
 
@@ -337,10 +388,10 @@ fn verify_plan_truths(ka: &KnownAnswers) -> Result<usize, String> {
         let txt = truth_text(row)?;
         let printed =
             parse_printed_after(txt, "g):", "s (").ok_or("KA-400 missing printed stop time")?;
-        assert_sig_figs_3("KA-400", "stop_time", printed, t_exact)?;
+        check_decimal("KA-400", "stop_time", printed, t_exact, 3)?;
         let printed_mut = parse_printed_after(&row.control.text, "stop at", "s /")
             .ok_or("KA-400 missing mutant stop time")?;
-        assert_sig_figs_3("KA-400", "mutant_stop_time", printed_mut, t_mut)?;
+        check_decimal("KA-400", "mutant_stop_time", printed_mut, t_mut, 3)?;
         checked += 2;
     }
 
@@ -359,8 +410,8 @@ fn verify_plan_truths(ka: &KnownAnswers) -> Result<usize, String> {
             .ok_or("KA-403 missing printed crossing time")?;
         let printed_w = parse_printed_after(txt, "I_out) =", "rad/s (")
             .ok_or("KA-403 missing printed output speed")?;
-        assert_sig_figs_3("KA-403", "crossing_time_ms", printed_t, t_cross_ms)?;
-        assert_sig_figs_3("KA-403", "output_speed", printed_w, 1.0 / 12.0)?;
+        check_decimal("KA-403", "crossing_time_ms", printed_t, t_cross_ms, 1)?;
+        check_decimal("KA-403", "output_speed", printed_w, 1.0 / 12.0, 3)?;
         checked += 2;
     }
 
@@ -377,10 +428,19 @@ fn verify_plan_truths(ka: &KnownAnswers) -> Result<usize, String> {
         let p1 = parse_printed_after(txt, "100 N:", "s (").ok_or("KA-404 missing water 2 cm")?;
         let p2 = parse_printed_after(txt, "same:", "s (").ok_or("KA-404 missing oil 2 cm")?;
         let p3 = parse_printed_after(txt, "400 N:", "s (").ok_or("KA-404 missing water 6 cm")?;
-        assert_sig_figs_3("KA-404", "water_2cm", p1, t1)?;
-        assert_sig_figs_3("KA-404", "oil_2cm", p2, t2)?;
-        assert_sig_figs_3("KA-404", "water_6cm", p3, t3)?;
-        checked += 3;
+        check_decimal("KA-404", "water_2cm", p1, t1, 3)?;
+        check_decimal("KA-404", "oil_2cm", p2, t2, 1)?;
+        check_decimal("KA-404", "water_6cm", p3, t3, 2)?;
+        for (field, prefix, time, places) in [
+            ("water_2cm", "0.038 s (", t1, 4),
+            ("oil_2cm", "2.3 s (", t2, 2),
+            ("water_6cm", "0.76 s (", t3, 3),
+        ] {
+            let printed = parse_printed_after(txt, prefix, "s)")
+                .ok_or_else(|| format!("KA-404 missing precise {field} time"))?;
+            check_decimal("KA-404", field, printed, time, places)?;
+        }
+        checked += 6;
     }
 
     // KA-413: split-grip sole capacity (exact rationals: 0.525, 0.690, 867/1400 ≈ 0.619)
@@ -402,9 +462,9 @@ fn verify_plan_truths(ka: &KnownAnswers) -> Result<usize, String> {
             .ok_or("KA-413 missing w=40 capacity")?;
         let p70 = parse_printed_after(txt, "w = 40 mm and", "·N for w = 70")
             .ok_or("KA-413 missing w=70 capacity")?;
-        assert_sig_figs_3("KA-413", "cap_z0", p0, 21.0 / 40.0)?;
-        assert_sig_figs_3("KA-413", "cap_w40", p40, 69.0 / 100.0)?;
-        assert_sig_figs_3("KA-413", "cap_w70", p70, 867.0 / 1400.0)?;
+        check_decimal("KA-413", "cap_z0", p0, 21.0 / 40.0, 3)?;
+        check_decimal("KA-413", "cap_w40", p40, 69.0 / 100.0, 3)?;
+        check_decimal("KA-413", "cap_w70", p70, 867.0 / 1400.0, 3)?;
         checked += 3;
     }
 
@@ -415,7 +475,7 @@ fn verify_plan_truths(ka: &KnownAnswers) -> Result<usize, String> {
         let txt = truth_text(row)?;
         let pz =
             parse_printed_after(txt, "p = 20 kPa: z =", "mm (").ok_or("KA-415 missing sinkage")?;
-        assert_sig_figs_3("KA-415", "sinkage_mm", pz, z_mm)?;
+        check_decimal("KA-415", "sinkage_mm", pz, z_mm, 1)?;
         checked += 1;
     }
 
@@ -428,9 +488,27 @@ fn verify_plan_truths(ka: &KnownAnswers) -> Result<usize, String> {
         let plim = parse_printed_after(txt, "limit", "N (").ok_or("KA-416 missing limit thrust")?;
         let p20 =
             parse_printed_after(txt, "388.7 N),", "N (").ok_or("KA-416 missing 20% slip thrust")?;
-        assert_sig_figs_3("KA-416", "limit_N", plim, f_lim)?;
-        assert_sig_figs_3("KA-416", "slip20_N", p20, f_20)?;
+        check_decimal("KA-416", "limit_N", plim, f_lim, 0)?;
+        check_decimal("KA-416", "slip20_N", p20, f_20, 0)?;
         checked += 2;
+    }
+
+    // KA-418: two separated stations remove yaw. Translation along
+    // the track remains free. The slip column is the planar Lie bracket.
+    {
+        let row = ka.get("KA-418").ok_or("missing KA-418")?;
+        if truth_text(row)? != "v_y + a·ω = 0 and v_y − a·ω = 0 force ω = 0" {
+            return Err("KA-418 no-slip station equations changed".into());
+        }
+        let yaw = Se2Tangent::new(1., [0., 0.]);
+        let rows = [r(1, 4), r(-1, 4)].map(|x| {
+            let station = Se2Tangent::new(0., [x.to_f64(), 0.]);
+            assert_eq!(yaw.bracket(station).linear, [0., x.to_f64()]);
+            vec![ri(0), ri(1), x]
+        });
+        let lateral = MatQ::from_rows(rows.into());
+        assert_eq!(lateral.nullspace_basis(), [vec![ri(1), ri(0), ri(0)]]);
+        checked += 1;
     }
 
     // KA-423: half-precision kappa = 4,801, kappa*u16 = 4801/2048 = 2.344 (2.34), mutant 4.688
@@ -449,8 +527,8 @@ fn verify_plan_truths(ka: &KnownAnswers) -> Result<usize, String> {
         let p_k = parse_printed_after(txt, "48/0.01 =", "and").ok_or("KA-423 missing kappa")?;
         let p_ku =
             parse_printed_after(txt, "4,801/2,048 =", "(").ok_or("KA-423 missing kappa*u16")?;
-        assert_sig_figs_3("KA-423", "kappa", p_k, 4801.0)?;
-        assert_sig_figs_3("KA-423", "kappa_u16", p_ku, 4801.0 / 2048.0)?;
+        check_decimal("KA-423", "kappa", p_k, 4801.0, 0)?;
+        check_decimal("KA-423", "kappa_u16", p_ku, 4801.0 / 2048.0, 3)?;
         checked += 2;
     }
 
@@ -486,9 +564,9 @@ fn verify_late_truths(ws: &Path, ka: &KnownAnswers) -> Result<usize, String> {
             .ok_or("late bound missing error norm")?;
         let p_bad = parse_printed_after(&row.control.text, "claims", "and")
             .ok_or("late bound missing lambda=3 mutant value")?;
-        assert_sig_figs_3(&row.id, "residual_norm", p_r, norm)?;
-        assert_sig_figs_3(&row.id, "error_norm", p_e, norm)?;
-        assert_sig_figs_3(&row.id, "mutant_lambda3", p_bad, bad_bound)?;
+        check_decimal(&row.id, "residual_norm", p_r, norm, 6)?;
+        check_decimal(&row.id, "error_norm", p_e, norm, 6)?;
+        check_decimal(&row.id, "mutant_lambda3", p_bad, bad_bound, 6)?;
         assert!(bad_bound < norm, "lambda=3 bound must violate true error");
         checked += 3;
     }
@@ -586,10 +664,10 @@ fn verify_late_truths(ws: &Path, ka: &KnownAnswers) -> Result<usize, String> {
         let p_bnd =
             parse_printed_after(txt, "bound reaches", "m and").ok_or("arc missing bound")?;
         let p_dil = parse_printed_after(txt, "‖B − A‖²) =", "m ≥").ok_or("arc missing dilation")?;
-        assert_sig_figs_3(&row.id, "padded_chord", p_chord, padded_chord)?;
-        assert_sig_figs_3(&row.id, "sagitta", p_sag, sagitta)?;
-        assert_sig_figs_3(&row.id, "bound_x", p_bnd, bound_x)?;
-        assert_sig_figs_3(&row.id, "dilation", p_dil, dilation)?;
+        check_decimal(&row.id, "padded_chord", p_chord, padded_chord, 2)?;
+        check_decimal(&row.id, "sagitta", p_sag, sagitta, 1)?;
+        check_decimal(&row.id, "bound_x", p_bnd, bound_x, 2)?;
+        check_decimal(&row.id, "dilation", p_dil, dilation, 3)?;
         checked += 4;
     }
 
@@ -722,7 +800,19 @@ fn ka_traction_truths_recompute() {
     let (ws, overridden) = active_root();
     let (ka, _) = KnownAnswers::load(&ws).expect("load known_answers.toml");
     let count = verify_plan_truths(&ka).unwrap_or_else(|e| panic!("recompute failed: {e}"));
-    assert!(count >= 15, "expected at least 15 recomputed checks");
+    assert_eq!(count, 26, "recomputed plan quantities");
+
+    // A drift in the eighth decimal place used to survive the four-digit
+    // substring checks. A non-finite value also survived the relative test.
+    let mut changed = ka.get("KA-390").expect("KA-390").clone();
+    let wrong = truth_text(&changed)
+        .expect("drive truth")
+        .replace("0.83422336", "0.83422337");
+    changed.truth.value = Value::Str(wrong);
+    let error = verify_rolling_drive(&changed).expect_err("changed drive displacement");
+    assert!(error.contains("KA-390 displacement"));
+    assert!(check_decimal("KA-404", "oil_2cm", f64::NAN, 2.26, 2).is_err());
+    assert!(check_decimal("KA-404", "oil_2cm", 2.27, 2.26195, 2).is_err());
 
     if !overridden {
         // Negative control: mutating KA-400's 0.288 s truth to the mutant's 0.204 s must fail.
@@ -779,6 +869,7 @@ fn ka_traction_negative_controls_registered() {
         pass2.controls.len(),
         "seed_tree second pass must produce identical control count"
     );
+    assert!(pass2.is_noop(), "second seed changed registry data");
 
     let (ka_seeded, rep) = load_and_validate(&tmp, &ValidationOptions::for_root(&tmp))
         .unwrap_or_else(|e| panic!("seeded known_answers.toml failed validation: {e}"));
@@ -789,6 +880,23 @@ fn ka_traction_negative_controls_registered() {
     for id in &all_ids {
         let row = ka_seeded.get(id).expect("seeded Traction row");
         let rr = rep_by_key.get(id.as_str()).expect("seeded row report");
+        let controls = &row.control.nc;
+        for nc in controls {
+            assert!(
+                pass2.controls.iter().any(|c| c.id == *nc),
+                "{id} missing {nc}"
+            );
+        }
+        // The e2e audit needs the actual seeded IDs, including shared NCs.
+        println!(
+            "traction_seed\t{id}\t{}\t{}",
+            rr.eligibility.label(),
+            if controls.is_empty() {
+                "none".to_owned()
+            } else {
+                controls.join(",")
+            }
+        );
         match id.as_str() {
             "KA-398" | "KA-424" => {
                 assert!(row.control.nc.is_empty(), "{id} has no stated control");

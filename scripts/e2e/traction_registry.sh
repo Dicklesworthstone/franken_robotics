@@ -22,14 +22,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-_in_workspace() {
-  local work_dir="$PWD" status=0
-  cd "${E2E_REPO_ROOT}" || return
-  "$@" || status=$?
-  cd "${work_dir}" || return
-  return "${status}"
-}
-
 _file_sha256() {
   python3 -B - "$1" <<'PY'
 import hashlib, pathlib, sys
@@ -45,6 +37,7 @@ import pathlib, shutil, sys
 
 src = pathlib.Path(sys.argv[1])
 dst = pathlib.Path(sys.argv[2])
+dst.mkdir(parents=True, exist_ok=False)
 for rel in [
     "crates/frob-conformance/registry/known_answers.toml",
     "crates/frob-conformance/registry/allocations.toml",
@@ -93,8 +86,9 @@ PY
 
 _audit_traction_rows() {
   local root="$1" exit_mode="${2:-0}"
-  python3 -B - "${root}" "${exit_mode}" <<'PY'
-import math, pathlib, re, sys, tomllib
+  python3 -I -B - "${root}" "${exit_mode}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" <<'PY'
+import json, math, pathlib, re, sys, tomllib
+from collections import Counter
 
 root = pathlib.Path(sys.argv[1])
 exit_mode = sys.argv[2] == "1"
@@ -121,6 +115,51 @@ else:
 by_id = {r["id"]: r for r in ka_rows if r.get("id")}
 plan_ids = [f"KA-{n}" for n in range(387, 426)]
 all_ids = plan_ids + late_ids
+counts = Counter(r["id"] for r in ka_rows)
+targets = {"G0":"g0_laws", "G1":"g1_known_answers", "G2":"g2_parity",
+           "G3":"g3_metamorphic", "G4":"g4_chaos"}
+
+# The independent, private seed run supplies NC identifiers. The chapter
+# receipt describes the live bindings, which may still be absent.
+seed_log, receipt, seed, rc = sys.argv[3:]
+seeded, observed = {}, {}
+if receipt:
+    for line in pathlib.Path(seed_log).read_text().splitlines():
+        if line.startswith("traction_seed\t"):
+            _, key, eligibility, nc = line.split("\t")
+            if key in seeded:
+                errors.append(f"{key} repeated in seed output")
+            seeded[key] = (eligibility, nc)
+    if set(seeded) != set(all_ids):
+        errors.append(f"seed rows differ: {sorted(set(seeded) ^ set(all_ids))}")
+    report = json.loads(pathlib.Path(receipt).read_bytes())
+    if (report["schema"], report["tier"], report["filter"], report["seed"]) != (
+            "frob.gauntlet.receipt/1", "G1", "ch:18", int(seed)):
+        errors.append(f"wrong chapter receipt: {receipt}")
+    account = report["counts"]["known_answers"]
+    caught = {c["id"] for c in report["controls"]
+              if c["gate"] == "GATE-GAUNT-02" and c["outcome"] == "caught"}
+    if (account["due"] != len(all_ids) or account["controls_missed"]
+            or any(c["outcome"] != "caught" for c in report["controls"])
+            or not {"NC-0544", "NC-0545"} <= caught):
+        errors.append(f"bad chapter count or missing gate controls: {account}")
+    for entry in report["entries"]:
+        key = entry["id"]
+        if key in observed:
+            errors.append(f"repeated site {key}")
+        observed[key] = entry
+    # Only an accounted absence can explain a failing chapter gate.
+    absent = account["unbound"] or account["obligations_due_by_m3"] or account["skipped_sites"]
+    gate, = report["gates"]
+    if (gate["id"] != "GATE-GAUNT-02" or gate.get("reduced") is not True or
+            (gate["line"], rc) not in {("fail", "101"), ("pass", "0")} or
+            bool(absent) != (rc == "101")):
+        errors.append(f"unexplained chapter exit {rc}: {account}")
+    outcomes = Counter(e["outcome"] for e in observed.values())
+    if (outcomes["skipped"] != account["skipped_sites"]
+            or bool(outcomes["unbound"]) != bool(account["unbound"])
+            or (account["obligations_due_by_m3"] and not outcomes["obligation"])):
+        errors.append(f"site outcomes disagree with chapter totals: {outcomes}")
 
 if (root / "crates/frob-conformance/registry/known_answers/traction.toml").exists():
     errors.append("ka-second-file: traction.toml must not exist")
@@ -136,6 +175,13 @@ for idx, rid in enumerate(all_ids):
     if row is None:
         errors.append(f"deleted-row: missing {rid} in {ka_path}")
         continue
+    if counts[rid] != 1:
+        errors.append(f"{rid} not unique in {ka_path}")
+    if row["tier"] not in targets or not row["sites"] or len(set(row["sites"])) != len(row["sites"]):
+        errors.append(f"{rid} invalid tier or site list")
+        continue
+    if row["due"] not in {"M1", "M2", "M3", "M4", "M5"}:
+        errors.append(f"{rid} outside the chapter's M5 horizon")
     tol_kind = row["tolerance"]["kind"]
     ctrl_txt = row["control"]["text"].strip()
     is_open_ctrl = ctrl_txt.lower() in ("", "none", "none stated", "n/a")
@@ -157,22 +203,60 @@ for idx, rid in enumerate(all_ids):
                 errors.append(f"tag-past-due: {rid}.{fld} leaked provisional tag")
 
     dp = root / row["derivation"]
+    carrier = ""
     if not dp.is_file():
         errors.append(f"missing derivation {row['derivation']} for {rid}")
     else:
         body = dp.read_text(encoding="utf-8")
+        header = tomllib.loads(body.split("+++", 2)[1])
+        defs = [d for d in header["row"] if d["id"] == rid]
+        if len(defs) == 1 and defs[0].get("tests"):
+            carrier = defs[0].get("carrier", header.get("carrier", ""))
+        if not carrier.strip():
+            errors.append(f"{rid} missing carrier or tests in {dp}")
         if exit_mode and tag_re.search(body):
             errors.append(f"tag-past-due: provisional tag leaked in {row['derivation']}")
 
-    elig = "obligation:tolerance" if is_open_tol else ("obligation:control" if is_open_ctrl else "unbound")
+    if is_open_tol != (rid in {"KA-390","KA-407"}) or is_open_ctrl != (rid in {"KA-398","KA-424"}):
+        errors.append(f"{rid} wrong tolerance or control obligation")
+    elig, nc = seeded.get(rid, ("not-run", "not-seeded"))
+    actual = []
+    if receipt:
+        if is_open_tol and elig != "obligation: tolerance":
+            errors.append(f"{rid} open tolerance reported as {elig}")
+        if is_open_ctrl and (elig != "obligation: control" or nc != "none"):
+            errors.append(f"{rid} unstated control reported as {elig} {nc}")
+        if not is_open_ctrl and not re.fullmatch(r"NC-\d+(,NC-\d+)*", nc):
+            errors.append(f"{rid} invalid seeded controls {nc}")
+        for site in row["sites"]:
+            key = f"ka:{rid}@{site}"
+            entry = observed.pop(key, None)
+            if not entry or entry["site"] != site:
+                errors.append(f"{rid} missing site {site} in {receipt}")
+                continue
+            outcome, measurement = entry["outcome"], entry.get("measured")
+            if outcome == "pass":
+                if (elig != "eligible" or is_open_tol or is_open_ctrl or not measurement
+                        or not measurement.get("value", "").strip() or not measurement.get("threshold", "").strip()
+                        or entry.get("first_diff") is not None
+                        or entry.get("synthetic") or not row["control"]["nc"]):
+                    errors.append(f"{key} unsupported pass: {entry}")
+            elif outcome not in {"obligation", "unbound", "conditional", "skipped"} or (
+                    outcome != "obligation" and measurement is not None):
+                errors.append(f"{key} failed: {entry}")
+            actual.append(entry)
     sites = ",".join(row["sites"])
-    print(f"ROW\t{rid}\t{row['tier']}\t{sites}\t{tol_kind}\t{elig}\t{0 if is_open_ctrl else 1}")
+    print(rid, row["tier"], targets[row["tier"]], sites, tol_kind, int(not is_open_ctrl),
+          carrier, elig, nc, json.dumps(actual, separators=(",",":")), sep="\t")
+
+if observed:
+    errors.append(f"unexpected sites: {sorted(observed)}")
 
 # Recompute critical hand-checkable KA-400 truth (detects edited-truth 0.288 -> 0.204)
 if "KA-400" in by_id:
     t_exact = math.sqrt(2.0) / (0.5 * 9.81)
     m = re.search(r"g\):\s*([0-9.]+)\s*s\s*\(", by_id["KA-400"]["truth"]["value"])
-    if not m or abs(float(m.group(1)) - t_exact) / t_exact > 0.006:
+    if not m or m.group(1) != f"{t_exact:.3f}":
         errors.append(f"edited-truth: KA-400 stop time mismatch (expected {t_exact:.4f} s) in {ka_path}")
 
 if not errors:
@@ -192,6 +276,23 @@ if errors:
 PY
 }
 
+# Match all measured sites in both directions. The direct tier can omit
+# unimplemented sites, but cannot invent sites or substitute a new reading.
+_compare_direct() {
+  jq -e --argjson expected "$2" --arg rid "$3" --arg tier "$4" --arg seed "$5" '
+    def readings: map(select(.measured!=null) | del(.outcome,.first_diff)) | sort_by(.id);
+    .schema=="frob.gauntlet.receipt/1" and .filter==$rid and .tier==$tier and
+    (.seed|tostring)==$seed and
+    ((.entries|map(.id)|unique|length)==(.entries|length)) and
+    all(.entries[]; . as $e |
+      any($expected[]; .id==$e.id and .site==$e.site) and
+      (if .measured==null then .outcome=="skipped" or .outcome=="obligation"
+       else .outcome=="pass" and .first_diff==null end)) and
+    ($expected|readings|length)>0 and (.entries|readings)==($expected|readings)
+  ' "$1" >/dev/null
+}
+
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --dry-run)
@@ -207,9 +308,9 @@ while [ "$#" -gt 0 ]; do
       export E2E_PLANT_FAILURE="${1#*=}"
       shift
       ;;
-    *)
-      shift
-      ;;
+    --seed) [ "$#" -ge 2 ] || exit 2; export FROB_E2E_SEED="$2"; shift 2 ;;
+    --seed=*) export FROB_E2E_SEED="${1#*=}"; shift ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
@@ -220,7 +321,13 @@ cd "${E2E_REPO_ROOT}" || exit 2
 DRY="${E2E_DRY_RUN:-0}"
 export FROB_TEST_SEED="${E2E_SEED}"
 
-if [ "${DRY}" != "1" ] && [ -z "${FROB_TRACTION_BUILD_FREE:-}" ]; then
+BUILD_FREE=${FROB_TRACTION_BUILD_FREE:-0}
+case "$BUILD_FREE" in
+  0|1) ;;
+  *) _e2e_harness_error "FROB_TRACTION_BUILD_FREE must be 0 or 1" ;;
+esac
+if [[ $DRY != 1 && $BUILD_FREE == 0 ]]; then
+  export FROB_GAUNTLET_RECEIPTS_DIR="$E2E_WORK_DIR/receipts"
   CARGO_TARGET_DIR="$(frob_target_dir "frob-n18ka-${E2E_RUN_ID}")"
   export CARGO_TARGET_DIR
   export CARGO_BUILD_BUILD_DIR="${CARGO_TARGET_DIR}"
@@ -237,7 +344,7 @@ _run_verify_plant() {
   local pdir="${E2E_WORK_DIR}/verify-plant-${plant}"
   e2e_step "plant_${plant}" "Verify planted defect ${plant} fails N18-KA audit"
   if [ "${DRY}" = "1" ]; then
-    e2e_cmd --name "plant_${plant}" -- bash -c "true"
+    printf '[dry-run plant] %s\n' "$plant"
     exit 77
   fi
   _stage_scratch_tree "${E2E_REPO_ROOT}" "${pdir}"
@@ -245,11 +352,11 @@ _run_verify_plant() {
   local pout="${E2E_WORK_DIR}/plant_${plant}.out"
   local rc=0
   _audit_traction_rows "${pdir}" "1" >"${pout}" 2>&1 || rc=$?
-  local caught=0
-  if [ "${rc}" -ne 0 ] && grep -q -- "${plant}" "${pout}"; then
-    caught=1
+  if [[ $rc != 1 ]] || ! grep -Fq "FAIL: $plant:" "$pout"; then
+    cat "$pout" >&2
+    _e2e_harness_error "missing specific $plant diagnostic"
   fi
-  e2e_assert_eq "plant_${plant}_caught" "${caught}" "0"
+  e2e_assert_eq "plant_${plant}_caught" "$rc" 0
   exit 1
 }
 
@@ -261,6 +368,7 @@ elif e2e_plant "tag-past-due"; then
   _run_verify_plant "tag-past-due"
 fi
 
+if [[ -n ${E2E_PLANT_FAILURE:-} ]]; then _e2e_harness_error "unknown plant $E2E_PLANT_FAILURE"; fi
 KA_LIVE="${E2E_REPO_ROOT}/crates/frob-conformance/registry/known_answers.toml"
 ALLOC_LIVE="${E2E_REPO_ROOT}/crates/frob-conformance/registry/allocations.toml"
 KA_BEFORE=""
@@ -274,40 +382,78 @@ fi
 # Step 1: Registry check, recompute tests, and allocation ledger tests
 # ---------------------------------------------------------------------------
 e2e_step "unit_tests" "Run registry_check, traction_known_answers, and registry_allocations"
-if [ -n "${FROB_TRACTION_BUILD_FREE:-}" ]; then
-  e2e_cmd --name "traction_build_free_audit" -- python3 -B -c "print('build-free audit mode; cargo tests run centrally')"
+SEED_LOG=""
+if [[ $BUILD_FREE == 1 ]]; then
+  e2e_skip "Build-free catalogue audit only, Rust seeding and all tier measurements pending"
 else
-  _in_workspace e2e_cmd --name "cargo_registry_check" -- cargo test -p frob-conformance --test registry_check
-  if [ "${DRY}" != "1" ]; then
-    e2e_assert_eq "cargo_registry_check_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
-  fi
-  _in_workspace e2e_cmd --name "cargo_traction_known_answers" -- cargo test -p frob-conformance --test traction_known_answers
-  if [ "${DRY}" != "1" ]; then
-    e2e_assert_eq "cargo_traction_known_answers_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
-  fi
-  _in_workspace e2e_cmd --name "cargo_registry_allocations" -- cargo test -p frob-conformance --test registry_allocations
-  if [ "${DRY}" != "1" ]; then
-    e2e_assert_eq "cargo_registry_allocations_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
-  fi
+  for suite in registry_check traction_known_answers registry_allocations; do
+    e2e_cmd --name "cargo_$suite" -- cargo test -j 1 --manifest-path "$E2E_REPO_ROOT/Cargo.toml" \
+      -p frob-conformance --test "$suite" -- --format=pretty --test-threads=1 --show-output
+    if [[ $DRY == 1 ]]; then continue; fi
+    e2e_assert_eq "cargo_${suite}_exit" "$E2E_LAST_EXIT" 0 --gate GATE-GAUNT-02
+    [[ $E2E_LAST_EXIT == 0 ]] || exit 1
+    if [[ $suite == traction_known_answers ]]; then
+      SEED_LOG=$E2E_LAST_STDOUT
+      for test in registry_complete truths_recompute late_rows_recompute negative_controls_registered carriers_exist; do
+        e2e_assert_eq "ran_$test" "$(grep -Fxc "test ka_traction_$test ... ok" "$SEED_LOG" || :)" 1
+      done
+    fi
+  done
 fi
 
 # ---------------------------------------------------------------------------
 # Step 2: Per-row Traction audit and tier selection
 # ---------------------------------------------------------------------------
+_check_digest() {
+  local file=$E2E_LAST_RECEIPT
+  e2e_assert_file "$1 receipt" "$file"
+  [[ -f $file ]] || exit 1
+  local hash
+  hash="$(b3sum --no-names "$file")"
+  e2e_assert_eq "$1 digest" "${file##*/}" "$hash.json"
+  [[ ${file##*/} == "$hash.json" ]] || exit 1
+}
+
 e2e_step "tier_selection" "Audit all 43 Traction rows and log per-row status"
-if [ "${DRY}" != "1" ]; then
+# G1 dispatches each site to its declared tier and returns unbound or
+# obligation for missing implementations. A bare KA filter cannot do so.
+# Include even the final M5 case without promoting the M1 gate.
+CHAPTER=""
+CHAPTER_RC=""
+if [[ $BUILD_FREE == 0 ]]; then
+  export FROB_MILESTONE=M5
+  e2e_tier g1_known_answers ch:18 --expect-exit 0,101
+  if [[ $DRY != 1 ]]; then
+    _check_digest chapter
+    CHAPTER=$E2E_LAST_RECEIPT
+    CHAPTER_RC=$E2E_LAST_EXIT
+  fi
+fi
+
+_report_rows() {
   AUDIT_TSV="${E2E_WORK_DIR}/traction_rows.tsv"
   AUDIT_ERR="${E2E_WORK_DIR}/traction_rows.err"
   AUDIT_RC=0
-  _audit_traction_rows "${E2E_REPO_ROOT}" "1" >"${AUDIT_TSV}" 2>"${AUDIT_ERR}" || AUDIT_RC=$?
+  _audit_traction_rows "$E2E_REPO_ROOT" 1 "$SEED_LOG" "$CHAPTER" "$E2E_SEED" "$CHAPTER_RC" \
+    >"$AUDIT_TSV" 2>"$AUDIT_ERR" || AUDIT_RC=$?
+  if [[ $AUDIT_RC != 0 ]]; then
+    e2e_assert_eq traction_43_rows_valid "exit=$AUDIT_RC $(head -1 "$AUDIT_ERR")" 0
+    cat "$AUDIT_ERR" >&2
+    exit 1
+  fi
   e2e_assert_eq "traction_43_rows_valid" "${AUDIT_RC}" "0" --gate "GATE-GAUNT-02"
 
   ROWS_TOTAL=0
   OPEN_TOLS=0
   OPEN_CTRLS=0
   STATED_CTRLS=0
-  while IFS=$'\t' read -r tag rid tier _sites tol_kind elig has_ctrl; do
-    [ "${tag}" = "ROW" ] || continue
+  REGISTERED=0
+  MEASURED=0
+  while IFS=$'\t' read -r rid tier target sites tol_kind has_ctrl carrier elig nc actual <&3; do
+    if [[ $DRY == 1 ]]; then
+      e2e_tier "$target" "$rid"
+      continue
+    fi
     ROWS_TOTAL=$((ROWS_TOTAL + 1))
     [ "${tol_kind}" = "to-set" ] && OPEN_TOLS=$((OPEN_TOLS + 1))
     if [ "${has_ctrl}" = "1" ]; then
@@ -315,22 +461,41 @@ if [ "${DRY}" != "1" ]; then
     else
       OPEN_CTRLS=$((OPEN_CTRLS + 1))
     fi
-    e2e_assert_eq "row_${rid}_${tier}" "${elig}" "${elig}" --gate "GATE-GAUNT-02"
-  done < "${AUDIT_TSV}"
+    if [[ $nc == NC-* ]]; then REGISTERED=$((REGISTERED + 1)); fi
+    if jq -e 'any(.[]; .measured!=null)' <<<"$actual" >/dev/null; then
+      e2e_tier "$target" "$rid"
+      _check_digest "$rid"
+      e2e_assert_eq "$rid direct exit" "$E2E_LAST_EXIT" 0
+      if ! _compare_direct "$E2E_LAST_RECEIPT" "$actual" "$rid" "$tier" "$E2E_SEED"; then
+        e2e_assert_eq "$rid direct mismatch" "$(jq -c '{filter,tier,seed,entries}' "$E2E_LAST_RECEIPT")" "$actual"
+        exit 1
+      fi
+    fi
+    verdict=skip
+    if jq -e 'length>0 and all(.[]; .outcome=="pass")' <<<"$actual" >/dev/null; then
+      verdict=pass
+      MEASURED=$((MEASURED + 1))
+    fi
+    _e2e_emit_assert "row_${rid}_${tier} carrier=$carrier sites=$sites tolerance=$tol_kind seeded=$elig nc=$nc" \
+      check "$verdict" --ka "$rid" --observed "$actual" --expected "$sites" \
+      --reason "chapter=${CHAPTER:-not-run}"
+  done 3< "$AUDIT_TSV"
+  if [[ $DRY == 1 ]]; then return 0; fi
 
   e2e_metric "rows_total" "${ROWS_TOTAL}" "count" "==" "43" --gate "GATE-GAUNT-02"
   e2e_metric "open_tolerances" "${OPEN_TOLS}" "count" "==" "2" --gate "GATE-GAUNT-02"
   e2e_metric "open_controls" "${OPEN_CTRLS}" "count" "==" "2" --gate "GATE-GAUNT-02"
-  e2e_metric "registered_controls" "${STATED_CTRLS}" "count" "==" "41" --gate "GATE-GAUNT-02"
-
-  if [ -z "${FROB_TRACTION_BUILD_FREE:-}" ]; then
-    for pair in "g0_laws:KA-398" "g1_known_answers:KA-387" "g2_parity:KA-390" "g3_metamorphic:KA-414" "g4_chaos:KA-419"; do
-      _tier_target="${pair%%:*}"
-      _sample_row="${pair#*:}"
-      _in_workspace e2e_tier --name "tier_${_tier_target}_${_sample_row}" --tier "${_tier_target}" --filter "${_sample_row}"
-    done
+  e2e_metric stated_controls "$STATED_CTRLS" count == 41 --gate GATE-GAUNT-02
+  if [[ $BUILD_FREE == 0 ]]; then
+    e2e_metric registered_controls "$REGISTERED" count == 41 --gate GATE-GAUNT-02
   fi
-fi
+  e2e_metric measured_passes "$MEASURED" rows --observe
+  e2e_metric pending_rows "$((ROWS_TOTAL - MEASURED))" rows --observe
+  if [[ $BUILD_FREE == 0 && $MEASURED -lt $ROWS_TOTAL ]]; then
+    e2e_skip "$((ROWS_TOTAL - MEASURED)) rows lack a pass at every site, chapter exit $CHAPTER_RC"
+  fi
+}
+_report_rows
 
 # ---------------------------------------------------------------------------
 # Step 3: Inline negative-control verification on isolated scratch copies
@@ -346,12 +511,13 @@ if [ "${DRY}" != "1" ]; then
     _pout="${E2E_WORK_DIR}/inline_plant_${_plant}.out"
     _prc=0
     _audit_traction_rows "${_pdir}" "1" >"${_pout}" 2>&1 || _prc=$?
-    if [ "${_prc}" -ne 0 ] && grep -q -- "${_plant}" "${_pout}"; then
+    if [[ $_prc == 1 ]] && grep -Fq "FAIL: $_plant:" "$_pout"; then
       PLANTS_CAUGHT=$((PLANTS_CAUGHT + 1))
       _e2e_emit_assert "caught_${_plant}" negative-control pass \
         --caught true --gate "GATE-GAUNT-02" \
         --observed "exit=${_prc}:${_plant}" --expected "exit!=0:${_plant}"
     else
+      cat "$_pout" >&2
       PLANTS_FAILED=$((PLANTS_FAILED + 1))
       _e2e_emit_assert "caught_${_plant}" negative-control fail \
         --caught false --gate "GATE-GAUNT-02" \
@@ -373,7 +539,4 @@ fi
 if [ "${DRY}" = "1" ]; then
   exit 77
 fi
-if [ "${PLANTS_FAILED}" -gt 0 ]; then
-  exit 1
-fi
-exit 0
+[[ $PLANTS_FAILED == 0 ]]

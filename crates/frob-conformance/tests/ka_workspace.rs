@@ -380,7 +380,9 @@ fn ids_are_781_to_784() {
     );
 
     let mut renum = ws_rows.clone();
-    renum[0].id = "KA-9999".to_owned();
+    let mut moved = renum.remove(0);
+    moved.id = "KA-9999".to_owned();
+    renum.push(moved);
     let renum_err = validate_ids_and_history(Some(&ws_rows), &renum, KNOWN_ANSWERS_PATH, false)
         .expect_err("renumbering KA-781 to KA-9999 must fail append-only validation");
     assert!(

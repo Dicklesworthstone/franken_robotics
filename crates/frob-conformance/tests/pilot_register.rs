@@ -3630,6 +3630,134 @@ fn habitat_farfield_pilot_registered_before_result() {
 // NC-0557 (GATE-GAUNT-08): funded Frontier work package with no pilot record
 // ---------------------------------------------------------------------------
 
+#[path = "g0/pilot_funding.rs"]
+mod pilot_funding;
+
+#[test]
+fn nc_0557_missing_package_and_missing_mechanism_agree() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("live pilots");
+    let ws = WorkspacePackages::load(&root);
+    let mechanism = fundable_mechanism_in(
+        &reg,
+        "WP-SYN-99",
+        "unregistered",
+        None,
+        Some(&root),
+        None,
+        &ws,
+    );
+    let scan = check_funding_eligibility(&root, &["WP-SYN-99"]).expect("funding scan");
+    assert_eq!(scan.packages_scanned, 1);
+    assert!(mechanism.pilot_ids.is_empty());
+    if cfg!(feature = "plant-fund-without-pilot") {
+        assert!(mechanism.verdict.is_fundable());
+        assert!(scan.violations.is_empty());
+    } else {
+        assert_eq!(mechanism.verdict.reason(), Some(HarnessReason::Missing));
+        assert_eq!(scan.violations.len(), 1);
+        assert_eq!(scan.violations[0].work_package, "WP-SYN-99");
+        assert_eq!(scan.violations[0].reason, HarnessReason::Missing);
+    }
+}
+
+#[test]
+fn nc_0557_g0_receipt_and_suspect_review() {
+    use frob_conformance::control_runner::{
+        CONTROL_HISTORY_PATH, ControlHistoryEntry, ControlReviews, SuspectCause,
+        append_history_entry, build_suspect_report, load_history,
+    };
+    use frob_conformance::tiers::{
+        ControlRunOutcome, Ctx, Milestone, RunOptions, Site, Tier, TierTable,
+        read_and_verify_receipt, run_tier,
+    };
+    use frob_core::testkit::registry::Controls;
+
+    let root = workspace_root();
+    let scratch = scratch_dir("nc0557-g0");
+    let base = TierTable::new(Tier::G0Laws, &[]).expect("G0 table");
+    let table = pilot_funding::extend(base).expect("funding law");
+    let mut opts = RunOptions::for_scratch(root.clone(), scratch.join("receipts/gauntlet"));
+    opts.filter = Some("GATE-GAUNT-08".into());
+    let out = run_tier(&table, &opts).expect("run G0 funding gate");
+    let (receipt, hash) = read_and_verify_receipt(&out.receipt_path).expect("verify G0 receipt");
+    assert_eq!(hash, out.receipt_hash);
+    assert_eq!(receipt.entries.len(), 1);
+    assert_eq!(receipt.entries[0].id, "law:pilot-funding@host");
+    assert_eq!(receipt.gates.len(), 1);
+    assert_eq!(receipt.gates[0].id, "GATE-GAUNT-08");
+    let mut matches = receipt.controls.iter().filter(|c| c.id == "NC-0557");
+    let control = matches.next().expect("funding control in receipt");
+    assert!(matches.next().is_none());
+    assert_eq!(control.gate, receipt.gates[0].id);
+    let disabled = cfg!(feature = "plant-fund-without-pilot");
+    if disabled {
+        assert_eq!(control.outcome, ControlRunOutcome::Missed);
+        assert_eq!(receipt.gates[0].line, "fail");
+    } else {
+        assert_eq!(control.outcome, ControlRunOutcome::Caught);
+        assert_eq!(receipt.entries[0].outcome, "obligation");
+        assert_eq!(receipt.gates[0].line, "not-eligible");
+    }
+    assert_eq!(out.has_failure, disabled);
+
+    // The standalone callback must agree with the registry-backed tier run.
+    let spec = table
+        .controls()
+        .iter()
+        .find(|c| c.id == control.id)
+        .expect("NC-0557 ControlSpec");
+    assert_eq!(spec.gate, control.gate);
+    let mut ctx = Ctx {
+        seed: opts.seed,
+        tier: Tier::G0Laws,
+        site: Site::Host,
+        milestone: opts.milestone,
+        workspace_root: root.clone(),
+        requested_count: None,
+        target_count: None,
+    };
+    assert_eq!((spec.run)(&mut ctx), control.outcome);
+
+    // Only a caught observation may clear never-caught. Use the verified
+    // receipt in scratch, never the workspace's official recording history.
+    let gates = GateRegistry::load(&root).expect("live gates");
+    let (controls, exists) = Controls::load(&root).expect("live controls");
+    assert!(exists);
+    let never_caught = |history: &[ControlHistoryEntry]| {
+        build_suspect_report(
+            Milestone::M0,
+            &gates,
+            &controls,
+            history,
+            &ControlReviews::default(),
+            &BTreeSet::new(),
+        )
+        .suspects
+        .iter()
+        .any(|s| s.id == control.id && s.cause == SuspectCause::NeverCaught)
+    };
+    assert!(never_caught(&[]));
+    let entry = ControlHistoryEntry {
+        id: control.id.clone(),
+        gate: control.gate.clone(),
+        receipt: format!("blake3:{hash}"),
+        outcome: control.outcome.as_str().to_owned(),
+        commit: receipt.commit.clone(),
+        session: receipt.session.clone(),
+        date: receipt
+            .started
+            .split_once('T')
+            .expect("timestamp")
+            .0
+            .to_owned(),
+    };
+    append_history_entry(&scratch.join(CONTROL_HISTORY_PATH), &entry).expect("scratch history");
+    let history = load_history(&scratch).expect("read scratch history");
+    assert_eq!(history, [entry]);
+    assert_eq!(never_caught(&history), disabled);
+}
+
 fn nc_0557_control_and_fixture() -> (frob_core::testkit::registry::Control, String) {
     let root = workspace_root();
     let (ctrls, _) =

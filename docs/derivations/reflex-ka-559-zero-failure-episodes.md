@@ -1,5 +1,7 @@
 +++
 rows = ["KA-559"]
+tests = ["frob-conformance::cx_reflex::cx_245_sampling_controller_acceptance_episodes"]
+pending = "N22a-24"
 carrier = "N22a-24, BD-252"
 +++
 

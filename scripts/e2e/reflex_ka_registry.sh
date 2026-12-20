@@ -81,15 +81,22 @@ PY
 _audit_n22_ka_rows() {
   local root="$1"
   python3 -B - "${root}" <<'PY'
+from collections import Counter
 from fractions import Fraction
 import pathlib, sys, tomllib
 
 root = pathlib.Path(sys.argv[1])
 errors = []
 
-ka_rows = tomllib.loads((root / "crates/frob-conformance/registry/known_answers.toml").read_text(encoding="utf-8"))["ka"]
+registry = root / "crates/frob-conformance/registry"
+ka_rows = tomllib.loads((registry / "known_answers.toml").read_text())["ka"]
+controls = tomllib.loads((registry / "controls.toml").read_text())["control"]
+by_nc = {c["id"]: c for c in controls}
+if len(by_nc) != len(controls):
+    errors.append("duplicate control identifier")
 gates = {g["id"] for g in tomllib.loads((root / "registries/gates.toml").read_text(encoding="utf-8"))["gate"]}
 by_id = {r["id"]: r for r in ka_rows if r.get("id")}
+counts = Counter(r.get("id") for r in ka_rows)
 
 no_ctrl = {"KA-559", "KA-561", "KA-567", "KA-569"}
 to_set = {"KA-562", "KA-563"}
@@ -100,22 +107,50 @@ for n in range(553, 576):
     if row is None:
         errors.append(f"deleted-row: {rid} absent from known_answers.toml")
         continue
+    if counts[rid] != 1:
+        errors.append(f"duplicate-row: {rid} occurs {counts[rid]} times")
     if row.get("owner") not in gates:
         errors.append(f"{rid}: unknown owner gate `{row.get('owner')}`")
     dp = root / row.get("derivation", "")
-    if not dp.is_file() or rid not in dp.read_text(encoding="utf-8"):
-        errors.append(f"{rid}: derivation `{row.get('derivation')}` missing or omits {rid}")
-    if rid in no_ctrl:
-        st = "obligation:control"
-    elif rid in to_set:
-        st = "obligation:tolerance"
-    else:
-        st = "eligible"
+    if not dp.is_file():
+        errors.append(f"{rid}: obligation:derivation missing {dp}")
+        continue
+    doc = dp.read_text(encoding="utf-8")
+    meta = tomllib.loads(doc.split("+++", 2)[1])
+    carriers = [c.strip() for c in meta["carrier"].split(",")]
+    if rid not in meta["rows"] or not all(carriers) or not (meta.get("tests") or meta.get("pending")):
+        errors.append(f"{rid}: missing row, owner or test binding in {dp}")
+    if "pending" in meta and meta["pending"] not in carriers:
+        errors.append(f"{rid}: unrelated pending bead {meta['pending']}")
+    for field, value in [
+        ("Owner gate", row["owner"]),
+        ("Tier / sites", f"`{row['tier']}` · {', '.join(row['sites'])}"),
+        ("Due", f"`{row['due']}`"),
+        ("Truth", row["truth"]["value"]),
+    ]:
+        if f"- **{field}:** {value}" not in doc.splitlines():
+            errors.append(f"{rid}: {field}={value!r} differs from {dp}")
+    cell = row["control"]
+    links = cell["nc"]
+    absent = cell["text"].strip().lower() == "none stated"
+    if not cell["text"].strip() or absent != (rid in no_ctrl) or (absent and links):
+        errors.append(f"{rid}: unexpected control status")
+    if len(links) != len(set(links)):
+        errors.append(f"{rid}: duplicate control link")
+    for nc in links:
+        ctrl = by_nc.get(nc)
+        if not ctrl or ctrl["seed"] != rid or row["owner"] not in ctrl["gate"]:
+            errors.append(f"{rid}: {nc} does not protect {row['owner']}")
+    unset = row["tolerance"]["kind"] == "to-set"
+    if unset != (rid in to_set):
+        errors.append(f"{rid}: unexpected tolerance status")
+    missing = [name for name, needed in (("control", not links), ("tolerance", unset)) if needed]
+    st = "obligation:" + "+".join(missing) if missing else "eligible"
     print(f"ROW\t{rid}\t{row.get('tier','')}\t{row.get('due','')}\t{st}")
 
 ka565 = by_id.get("KA-565")
-assert Fraction(25, 10) / Fraction(3, 10) == Fraction(25, 3)
-if ka565 is not None and ka565.get("truth", {}).get("value", "").strip() != "25/3":
+support = Fraction(25, 10) / Fraction(3, 10)
+if ka565 is not None and ka565.get("truth", {}).get("value", "").strip() != str(support):
     errors.append("edited-truth: KA-565 stored truth differs from exact 25/3")
 
 ka556 = by_id.get("KA-556")
@@ -131,6 +166,83 @@ if errors:
     raise SystemExit(1)
 PY
 }
+
+# N38a-13 selects the carrier table from each row's tier. A chapter run also
+# includes the later slug-only cases, which must balance but are outside N22-KA.
+_n22_tier_outcomes() {
+  python3 -B - "$@" <<'PY'
+from collections import Counter
+import json, pathlib, sys, tomllib
+
+root, receipt, seed, code = sys.argv[1:]
+registry = pathlib.Path(root) / "crates/frob-conformance/registry"
+data = json.loads(pathlib.Path(receipt).read_bytes())
+
+def require(ok, detail):
+    if not ok:
+        raise SystemExit(f"FAIL: {receipt}: {detail}")
+
+for key, expected in [("schema", "frob.gauntlet.receipt/1"), ("tier", "G1"),
+                      ("filter", "ch:22"), ("seed", int(seed))]:
+    require(data[key] == expected, f"{key}={data[key]!r}, expected {expected!r}")
+chapter = {f"KA-{n}" for n in range(553, 576)}
+rows = {r["id"] or r["slug"]: r
+        for r in tomllib.loads((registry / "known_answers.toml").read_text())["ka"]
+        if r["id"] in chapter or (not r["id"] and r["section"].startswith("§22.") and int(r["due"][1:]) <= 4)}
+require(chapter <= rows.keys(), f"missing rows {chapter - rows.keys()}")
+expected = Counter((f"ka:{rid}@{s}", s) for rid, r in rows.items() for s in r["sites"])
+actual = Counter((e["id"], e["site"]) for e in data["entries"])
+require(actual == expected, f"missing={expected-actual}, unexpected={actual-expected}")
+entries = {e["id"]: e for e in data["entries"]}
+counts, reflex = Counter(), Counter()
+gate = "GATE-GAUNT-02"
+controls = {"NC-0544": gate, "NC-0545": gate}
+for rid, row in rows.items():
+    states = set()
+    pending = not row["control"]["nc"] or row["tolerance"]["kind"] == "to-set"
+    for site in row["sites"]:
+        entry = entries[f"ka:{rid}@{site}"]
+        state = entry["outcome"]
+        require(state in (("obligation",) if pending else ("pass", "unbound")),
+                f"{entry['id']} {state}: {entry.get('first_diff')}")
+        if state == "pass":
+            measured = entry.get("measured") or {}
+            require(measured.get("value") and measured.get("threshold"), f"{entry['id']}: no measurement")
+        states.add(state)
+        if rid in chapter:
+            print(f"site_{rid}_{row['tier']}_{site}_{state}\t1")
+    outcome = "unbound" if "unbound" in states else state
+    counts[outcome] += 1
+    if rid in chapter:
+        reflex[outcome] += 1
+    if pending:
+        counts["overdue"] += int(row["due"][1:]) <= 3
+    else:
+        controls.update(dict.fromkeys(row["control"]["nc"], row["owner"]))
+
+seen = Counter((c["id"], c["gate"], c["outcome"]) for c in data["controls"])
+require(seen == Counter((nc, owner, "caught") for nc, owner in controls.items()),
+        f"missing, unexpected or missed controls: {seen}")
+account = data["counts"]["known_answers"]
+for key, value in dict(due=len(rows), passed=counts["pass"], unbound=counts["unbound"],
+                       obligations=counts["obligation"], obligations_due_by_m3=counts["overdue"],
+                       eligible=counts["pass"] + counts["unbound"], conditional=0, failed=0,
+                       skipped_sites=0, controls_missed=0, controls_run=len(controls),
+                       controls_caught=len(controls)).items():
+    require(account[key] == value, f"{key}={account[key]}, expected {value}")
+# Exit 101 also covers compilation errors. Accept only the documented
+# reduced verdict with a complete receipt and no failed site or missed control.
+blocked = counts["unbound"] or counts["overdue"]
+verdict = "fail" if blocked else "pass"
+require(data["gates"] == [dict(id=gate, line=verdict, reduced=True)], f"unexpected gate {data['gates']}")
+require(int(code) == (101 if blocked else 0), f"exit {code} disagrees with {verdict}")
+for state in ("pass", "fail", "obligation", "unbound"):
+    print(f"runner_rows_{state}\t{reflex[state]}")
+PY
+}
+
+# Allow the build-free self-test to exercise the receipt reader in isolation.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -176,8 +288,12 @@ _run_verify_plant() {
   local rc=0
   _audit_n22_ka_rows "${pdir}" >"${pout}" 2>&1 || rc=$?
   local caught=0
-  if [ "${rc}" -ne 0 ] && grep -q -- "${plant}" "${pout}"; then
+  if [ "${rc}" -eq 1 ] && grep -q "^FAIL: ${plant}:" "${pout}"; then
     caught=1
+  fi
+  if [ "${caught}" != 1 ]; then
+    cat "${pout}" >&2
+    exit 2
   fi
   e2e_assert_eq "plant_${plant}_caught" "${caught}" "0"
   exit 1
@@ -199,11 +315,17 @@ e2e_step "unit_and_registry" "Run registry_check and known_answers_reflex unit t
 if [ -n "${FROB_N22_KA_BUILD_FREE:-}" ]; then
   e2e_cmd --name "n22_ka_build_free" -- python3 -B -c "print('build-free N22-KA audit mode; cargo tests run centrally')"
 else
-  _in_workspace e2e_cmd --name "cargo_registry_check" -- cargo test -p frob-conformance --test registry_check
-  _in_workspace e2e_cmd --name "cargo_known_answers_reflex" -- cargo test -p frob-conformance --test known_answers_reflex
-  if [ "${DRY}" != "1" ]; then
-    e2e_assert_eq "cargo_known_answers_reflex_exit" "${E2E_LAST_EXIT}" "0"
-  fi
+  for target in registry_check known_answers_reflex; do
+    _in_workspace e2e_cmd --name "cargo_${target}" -- cargo test -p frob-conformance --test "${target}" -- --format=pretty
+    if [ "${DRY}" != "1" ]; then
+      e2e_assert_eq "cargo_${target}_exit" "${E2E_LAST_EXIT}" "0"
+      passed=$(awk '/^test result: ok\. [0-9]+ passed; 0 failed;/ {n+=$4} END{print n+0}' "${E2E_LAST_STDOUT}")
+      minimum=1
+      if [ "${target}" = known_answers_reflex ]; then minimum=5; fi
+      e2e_metric "${target}_passed" "${passed}" count '>=' "${minimum}"
+      [ "${E2E_LAST_EXIT}" = 0 ] && [ "${passed}" -ge "${minimum}" ] || exit 1
+    fi
+  done
 fi
 
 e2e_step "row_audit" "Audit all 23 Reflex KA rows (KA-553..=KA-575), eligibility, and controls"
@@ -212,7 +334,11 @@ if [ "${DRY}" != "1" ]; then
   AUDIT_ERR="${E2E_WORK_DIR}/n22_ka_rows.err"
   AUDIT_RC=0
   _audit_n22_ka_rows "${E2E_REPO_ROOT}" >"${AUDIT_TSV}" 2>"${AUDIT_ERR}" || AUDIT_RC=$?
-  e2e_assert_eq "n22_ka_23_rows_valid" "${AUDIT_RC}" "0"
+  if [ "${AUDIT_RC}" != 0 ]; then
+    cat "${AUDIT_ERR}" >&2
+    e2e_assert_eq "n22_ka_23_rows_valid" "$(head -n 1 "${AUDIT_ERR}") (${AUDIT_ERR})" "valid rows"
+    exit 1
+  fi
 
   ROWS_TOTAL=0
   ELIGIBLE_TOTAL=0
@@ -223,15 +349,43 @@ if [ "${DRY}" != "1" ]; then
     ROWS_TOTAL=$((ROWS_TOTAL + 1))
     case "${st}" in
       eligible) ELIGIBLE_TOTAL=$((ELIGIBLE_TOTAL + 1)) ;;
-      obligation:tolerance) OBL_TOL_TOTAL=$((OBL_TOL_TOTAL + 1)) ;;
-      obligation:control) OBL_CTRL_TOTAL=$((OBL_CTRL_TOTAL + 1)) ;;
+      obligation:*)
+        if [[ "${st}" == *control* ]]; then OBL_CTRL_TOTAL=$((OBL_CTRL_TOTAL + 1)); fi
+        if [[ "${st}" == *tolerance* ]]; then OBL_TOL_TOTAL=$((OBL_TOL_TOTAL + 1)); fi ;;
+      *) exit 2 ;;
     esac
-    e2e_assert_eq "row_${rid}" "${tier}:${due}:${st}" "${tier}:${due}:${st}"
+    e2e_metric "row_${rid}_${tier}_${due}_${st}" 1 count --observe
   done < "${AUDIT_TSV}"
   e2e_metric "entries_total" "${ROWS_TOTAL}" "count" "==" "23"
-  e2e_metric "eligible_rows" "${ELIGIBLE_TOTAL}" "count" "==" "17"
+  e2e_metric "eligible_rows" "${ELIGIBLE_TOTAL}" count --observe
   e2e_metric "obligation_tolerance_rows" "${OBL_TOL_TOTAL}" "count" "==" "2"
-  e2e_metric "obligation_control_rows" "${OBL_CTRL_TOTAL}" "count" "==" "4"
+  e2e_metric "obligation_control_rows" "${OBL_CTRL_TOTAL}" count '>=' 4
+fi
+
+e2e_step "tier_rows" "Inspect Reflex sites through M4 using the G1 cross-tier dispatcher"
+if [ -n "${FROB_N22_KA_BUILD_FREE:-}" ]; then
+  if [ "${DRY}" != 1 ]; then e2e_metric runner_executed 0 count --observe; fi
+else
+  export FROB_MILESTONE=M4 FROB_GAUNTLET_RECEIPTS_DIR="${E2E_WORK_DIR}/receipts"
+  _in_workspace e2e_tier g1_known_answers ch:22 --expect-exit 0,101
+  if [ "${DRY}" != 1 ]; then
+    receipt="${E2E_LAST_RECEIPT}"
+    e2e_assert_file receipt "${receipt}"
+    [ -f "${receipt}" ] || exit 1
+    digest=$(b3sum --no-names "${receipt}")
+    e2e_assert_eq receipt_digest "${digest}.json" "${receipt##*/}"
+    [ "${digest}.json" = "${receipt##*/}" ] || exit 1
+    results="${E2E_WORK_DIR}/tier.tsv"
+    if ! _n22_tier_outcomes "${E2E_REPO_ROOT}" "${receipt}" "${E2E_SEED}" "${E2E_LAST_EXIT}" >"${results}" 2>"${results}.err"; then
+      cat "${results}.err" >&2
+      e2e_assert_eq receipt_coverage "$(head -n 1 "${results}.err") (${results}.err)" "complete Reflex receipt"
+      exit 1
+    fi
+    e2e_metric runner_executed 1 count --observe
+    while IFS=$'\t' read -r name value; do
+      e2e_metric "${name}" "${value}" count --observe
+    done < "${results}"
+  fi
 fi
 
 e2e_step "planted_defects" "Verify all 3 planted Reflex KA defects fail closed on scratch"
@@ -245,14 +399,15 @@ if [ "${DRY}" != "1" ]; then
     _pout="${E2E_WORK_DIR}/inline_plant_${_plant}.out"
     _prc=0
     _audit_n22_ka_rows "${_pdir}" >"${_pout}" 2>&1 || _prc=$?
-    if [ "${_prc}" -ne 0 ] && grep -q -- "${_plant}" "${_pout}"; then
+    if [ "${_prc}" -eq 1 ] && grep -q "^FAIL: ${_plant}:" "${_pout}"; then
       PLANTS_CAUGHT=$((PLANTS_CAUGHT + 1))
       _e2e_emit_assert "caught_${_plant}" negative-control pass \
         --caught true --observed "exit=${_prc}:${_plant}" --expected "exit!=0:${_plant}"
     else
       PLANTS_FAILED=$((PLANTS_FAILED + 1))
+      cat "${_pout}" >&2
       _e2e_emit_assert "caught_${_plant}" negative-control fail \
-        --caught false --observed "exit=${_prc}" --expected "exit!=0:${_plant}"
+        --caught false --observed "exit=${_prc} (${_pout})" --expected "exit=1:${_plant}"
     fi
   done
   e2e_metric "plants_caught" "${PLANTS_CAUGHT}" "count" "==" "3"

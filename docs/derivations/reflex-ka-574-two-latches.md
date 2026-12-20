@@ -1,5 +1,6 @@
 +++
 rows = ["KA-574"]
+tests = ["frob-control::equivariance_in_law::latch_in_law_succeeds", "frob-control::equivariance_in_law::latch_pathwise_fails"]
 carrier = "N22b-39, N22b-41, BD-327"
 +++
 

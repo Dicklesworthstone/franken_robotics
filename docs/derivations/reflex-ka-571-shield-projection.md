@@ -1,5 +1,7 @@
 +++
 rows = ["KA-571"]
+tests = ["frob-conformance::compendium_d7::d7_shield_breakpoints_fixture", "frob-conformance::compendium_d7::d7_project_then_clip_is_wrong"]
+pending = "N22b-22"
 carrier = "N22b-22, N22b-32, BD-338"
 +++
 

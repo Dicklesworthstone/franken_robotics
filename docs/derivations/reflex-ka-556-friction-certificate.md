@@ -1,5 +1,7 @@
 +++
 rows = ["KA-556"]
+tests = ["frob-conformance::cx_reflex::cx_235_cone_infeasibility_certificate"]
+pending = "BD-115"
 carrier = "BD-115, N22a-08, N22a-09, N22c-02, BD-251"
 +++
 

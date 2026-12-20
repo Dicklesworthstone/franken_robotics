@@ -1,5 +1,6 @@
 +++
 rows = ["KA-562"]
+tests = ["frob-gait::conformance::n22a_32_antisymmetric_block_catches_unstable_multiplier_and_marks_fixk_incomplete"]
 carrier = "N22a-31, N22a-32, N22a-38, N22c-03"
 +++
 

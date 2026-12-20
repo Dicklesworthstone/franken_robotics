@@ -1,5 +1,7 @@
 +++
 rows = ["KA-560"]
+tests = ["frob-conformance::reflex_fixture_pack::pack_rimless_two_instances", "frob-conformance::reflex_fixture_pack::pack_rimless_no_fixed_point_uphill"]
+pending = "BD-333"
 carrier = "BD-333, N22a-33, N22a-38, BD-334, N22a-39"
 +++
 

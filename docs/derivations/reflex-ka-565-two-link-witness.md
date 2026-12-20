@@ -1,5 +1,7 @@
 +++
 rows = ["KA-565"]
+tests = ["frob-conformance::cx_reflex::cx_236_point_jacobian_vs_space_rows"]
+pending = "N22b-03"
 carrier = "N22b-02, N22b-03, N22b-05, BD-336"
 +++
 

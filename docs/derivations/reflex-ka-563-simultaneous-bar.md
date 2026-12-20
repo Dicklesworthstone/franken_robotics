@@ -1,5 +1,6 @@
 +++
 rows = ["KA-563"]
+tests = ["frob-gait::conformance::n22a_34_uniform_bar_simultaneous_lcp_rests_without_rocking", "frob-conformance::reflex_fixture_pack::pack_bar_beta_sweep"]
 carrier = "N22a-34, N22a-35, N22a-39"
 +++
 

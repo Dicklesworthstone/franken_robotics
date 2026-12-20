@@ -1,5 +1,6 @@
 +++
 rows = ["KA-555"]
+tests = ["frob-control::inekf::flat_trot_consistency_and_drift", "frob-control::inekf::planted_bias_sets_overconfident"]
 carrier = "BD-114, N22a-02, N22a-05"
 +++
 

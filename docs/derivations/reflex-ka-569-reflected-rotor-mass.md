@@ -1,5 +1,7 @@
 +++
 rows = ["KA-569"]
+tests = ["frob-conformance::cx_reflex::cx_239_reflected_rotor_mass"]
+pending = "N22b-11"
 carrier = "N22b-11, N22b-18, BD-337"
 +++
 

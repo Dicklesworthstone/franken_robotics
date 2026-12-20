@@ -1,5 +1,6 @@
 +++
 rows = ["KA-553"]
+tests = ["frob-control::inekf::laws::unobservable_subspace_dim4", "frob-control::inekf::laws::comparator_gains_spurious_yaw"]
 carrier = "BD-114, N22a-05, N22c-02"
 +++
 

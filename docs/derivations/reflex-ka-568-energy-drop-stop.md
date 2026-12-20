@@ -1,5 +1,7 @@
 +++
 rows = ["KA-568"]
+tests = ["frob-conformance::compendium_d7::d7_energy_budget_tray_cart", "frob-conformance::compendium_d7::d7_energy_budget_cutoff_limits"]
+pending = "N22b-11"
 carrier = "N22b-09, N22b-10, N22b-11, N22b-12, N22b-13, N22bx-01, N22b-18, BD-337"
 +++
 

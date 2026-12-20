@@ -1,5 +1,7 @@
 +++
 rows = ["KA-566"]
+tests = ["frob-conformance::cx_reflex::cx_242_skill_refinement_universal_successors"]
+pending = "N22b-04"
 carrier = "N22b-04, N22b-05, BD-336"
 +++
 

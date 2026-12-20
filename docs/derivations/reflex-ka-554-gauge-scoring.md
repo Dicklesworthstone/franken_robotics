@@ -1,5 +1,6 @@
 +++
 rows = ["KA-554"]
+tests = ["frob-control::estimator_scoring::gauge_score_two_metre_estimate", "frob-control::estimator_scoring::scale_fit_refused_464"]
 carrier = "N22a-02, N22a-04"
 +++
 

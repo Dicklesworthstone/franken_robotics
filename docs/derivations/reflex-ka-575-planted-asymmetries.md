@@ -1,5 +1,6 @@
 +++
 rows = ["KA-575"]
+tests = ["frob-control::use_group::side_slope", "frob-control::use_group::front_lidar", "frob-control::use_group::off_centre_payload", "frob-control::equivariance_in_law::patch_uses_common_worlds_and_actual_contact"]
 carrier = "N22b-37, N22b-38, N22b-39, N22b-41, BD-327"
 +++
 

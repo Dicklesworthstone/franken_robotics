@@ -1,5 +1,6 @@
 +++
 rows = ["KA-558"]
+pending = "N22a-24"
 carrier = "N22a-24, N22a-25, N22a-26, BD-252, BD-331"
 +++
 

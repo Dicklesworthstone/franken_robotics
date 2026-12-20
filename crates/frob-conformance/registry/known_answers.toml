@@ -8087,6 +8087,7 @@ slug = ""
 
 [[ka]]
 id = "KA-558"
+amendment = "2026-12-20 (BD-025 rule 5): control.removed_check names the product check the planted input removes, so the control is a planted input and not a restated boundary refusal; the control text is unchanged"
 section = "§22.8, §22.16"
 owner = "GATE-REFLEX-06"
 fixture = "reflex-ka-558-sampling-mpc-cost"
@@ -8096,7 +8097,7 @@ truth = { kind = "text", value = "2,048*16*2 = 65,536; 2,048*25*4 = 204,800; 30*
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Planted request to use the sampling controller as an acceptance evaluator is refused with FROB-REF-817 (N22a-24, N22a-25, N22a-26, BD-252, BD-331)", nc = [] }
+control = { text = "Planted request to use the sampling controller as an acceptance evaluator is refused with FROB-REF-817 (N22a-24, N22a-25, N22a-26, BD-252, BD-331)", nc = [], removed_check = "Refuse the sampling controller as an acceptance evaluator with FROB-REF-817" }
 derivation = "docs/derivations/reflex-ka-558-sampling-mpc-cost.md"
 label = "DESIGN"
 due = "M3"
@@ -8267,6 +8268,7 @@ slug = ""
 
 [[ka]]
 id = "KA-568"
+amendment = "2026-12-20 (BD-025 rule 5): control.removed_check names the product check the planted input removes, so the control is a planted input and not a restated boundary refusal; the control text is unchanged"
 section = "§22.11, §22.16"
 owner = "GATE-SHIELD-01"
 fixture = "reflex-ka-568-energy-drop-stop"
@@ -8276,7 +8278,7 @@ truth = { kind = "text", value = "T_ub = 0.64 J, drive 0.50 J, gravity 0.25 J (0
 tolerance = { kind = "printed-digits", digits = 3 }
 tier = "G1"
 sites = ["host", "auditor"]
-control = { text = "Payload-only budget omits 50 kg reflected mass; budget with planted unlisted spring is refused with FROB-REF-451 (N22b-09..13, N22bx-01, N22b-18, BD-337)", nc = [] }
+control = { text = "Payload-only budget omits 50 kg reflected mass; budget with planted unlisted spring is refused with FROB-REF-451 (N22b-09..13, N22bx-01, N22b-18, BD-337)", nc = [], removed_check = "Refuse a force budget that leaves out a compliance in the loop, such as an unlisted spring, with FROB-REF-451" }
 derivation = "docs/derivations/reflex-ka-568-energy-drop-stop.md"
 label = "DESIGN"
 due = "M4"
@@ -8519,6 +8521,7 @@ slug = ""
 
 [[ka]]
 id = "KA-582"
+amendment = "2026-12-20 (BD-025 rule 5): control.removed_check names the product check the planted input removes, so the control is a planted input and not a restated boundary refusal; the control text is unchanged"
 section = "§23.6, §23.21"
 owner = "GATE-CORTEX-07"
 fixture = "cortex-action-law-p3"
@@ -8528,7 +8531,7 @@ truth = { kind = "text", value = "Endpoint ratio 0.5/0.158655 = 3.15149 for clip
 tolerance = { kind = "printed-digits", digits = 5 }
 tier = "G1"
 sites = ["host"]
-control = { text = "Mixing the clipped and latent action laws is refused with FROB-REF-527 (N23a-08, BD-197)", nc = [] }
+control = { text = "Mixing the clipped and latent action laws is refused with FROB-REF-527 (N23a-08, BD-197)", nc = [], removed_check = "Refuse a policy that mixes the clipped and latent action laws with FROB-REF-527" }
 derivation = "docs/derivations/cortex/cortex-action-law-p3.md"
 label = "DESIGN"
 due = "M2"
@@ -8717,6 +8720,7 @@ slug = ""
 
 [[ka]]
 id = "KA-593"
+amendment = "2026-12-20 (BD-025 rule 5): control.removed_check names the product check the planted input removes, so the control is a planted input and not a restated boundary refusal; the control text is unchanged"
 section = "§23.5, §23.21"
 owner = "GATE-CORTEX-10"
 fixture = "cortex-streaming-past-time-stl"
@@ -8726,7 +8730,7 @@ truth = { kind = "text", value = "Bitwise equal across all 10^4 random traces (m
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host", "lockstep", "cuda", "metal"]
-control = { text = "A future-time online reward is refused (N23ap1-01, BD-255, N23a-05)", nc = [] }
+control = { text = "A future-time online reward is refused (N23ap1-01, BD-255, N23a-05)", nc = [], removed_check = "Refuse an online reward that reads a time after the decision it scores" }
 derivation = "docs/derivations/cortex/cortex-streaming-past-time-stl.md"
 label = "DESIGN"
 due = "M3"
@@ -9347,6 +9351,7 @@ slug = ""
 
 [[ka]]
 id = "KA-628"
+amendment = "2026-12-20 (BD-025 rule 5): control.removed_check names the product check the planted input removes, so the control is a planted input and not a restated boundary refusal; the control text is unchanged"
 section = "§25.4.2, §25.26"
 owner = "GATE-AUGUR-02"
 fixture = "augur-pusher-quantifier"
@@ -9356,7 +9361,7 @@ truth = { kind = "text", value = "Per-build command set: all of [1/2, 2]; shared
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host", "auditor"]
-control = { text = "The prefix forall g exists u offered for exists u forall g is rejected (FROB-REF-826 by auditor; FROB-REF-881 by verb) (BD-131, N25a-03)", nc = [] }
+control = { text = "The prefix forall g exists u offered for exists u forall g is rejected (FROB-REF-826 by auditor; FROB-REF-881 by verb) (BD-131, N25a-03)", nc = [], removed_check = "Refuse the quantifier prefix forall g exists u where exists u forall g is required (FROB-REF-826 in the auditor, FROB-REF-881 in the verb)" }
 derivation = "docs/derivations/augur-pusher-quantifier.md"
 label = "DESIGN"
 due = "M1"
@@ -10754,6 +10759,7 @@ slug = ""
 
 [[ka]]
 id = "KA-716"
+amendment = "2026-12-20 (BD-025 rule 5): control.removed_check names the product check the planted input removes, so the control is a planted input and not a restated boundary refusal; the control text is unchanged"
 section = "§29.8, §29.19"
 owner = "GATE-CHRON-05"
 fixture = "chronicle-fork-prefix"
@@ -10763,7 +10769,7 @@ truth = { kind = "text", value = "Empty intervention replays bit for bit; a setp
 tolerance = { kind = "exact" }
 tier = "G5"
 sites = ["referee", "lockstep", "cuda", "metal"]
-control = { text = "The 60 mm wheel's contact warm start grafted onto the 75 mm wheel is refused with FROB-REF-582 (BD-205, BD-203)", nc = [] }
+control = { text = "The 60 mm wheel's contact warm start grafted onto the 75 mm wheel is refused with FROB-REF-582 (BD-205, BD-203)", nc = [], removed_check = "Refuse a contact warm start recorded on another wheel geometry with FROB-REF-582" }
 derivation = "docs/derivations/chronicle-fork-prefix.md"
 label = "DESIGN"
 due = "M2"
@@ -11978,6 +11984,7 @@ slug = ""
 
 [[ka]]
 id = "KA-827"
+amendment = "2026-12-20 (BD-025 rule 5): control.removed_check names the product check the planted input removes, so the control is a planted input and not a restated boundary refusal; the control text is unchanged"
 section = "§37.6, §37.14"
 owner = "GATE-SAFE-04"
 fixture = "private-derivation-three-step"
@@ -11987,7 +11994,7 @@ truth = { kind = "text", value = "Private and research-only at every step" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "An export without the flag is refused; after scene.purge no digest of the closure remains (N37-17, BD-305, N37-19, N37-21)", nc = [] }
+control = { text = "An export without the flag is refused; after scene.purge no digest of the closure remains (N37-17, BD-305, N37-19, N37-21)", nc = [], removed_check = "Refuse an export without the flag, and drop every digest of the closure on scene.purge" }
 derivation = "docs/derivations/private-derivation-three-step.md"
 label = "DESIGN"
 due = "M3"
@@ -12086,6 +12093,7 @@ slug = ""
 
 [[ka]]
 id = "KA-833"
+amendment = "2026-12-20 (BD-025 rule 5): control.removed_check names the product check the planted input removes, so the control is a planted input and not a restated boundary refusal; the control text is unchanged"
 section = "§37.8, §37.14"
 owner = "GATE-SAFE-06"
 fixture = "supply-chain"
@@ -12095,7 +12103,7 @@ truth = { kind = "text", value = "One asupersync package per workspace; all lock
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "A kernel cache entry with one flipped byte is refused (N37-22, BD-306)", nc = [] }
+control = { text = "A kernel cache entry with one flipped byte is refused (N37-22, BD-306)", nc = [], removed_check = "Check each kernel cache entry against its digest before use and refuse a mismatch" }
 derivation = "docs/derivations/supply-chain.md"
 label = "DESIGN"
 due = "M2"
@@ -14934,6 +14942,7 @@ slug = "SAFE-L10"
 
 [[ka]]
 id = "KA-959"
+amendment = "2026-12-20 (BD-025 rule 5): control.removed_check names the product check the planted input removes, so the control is a planted input and not a restated boundary refusal; the control text is unchanged"
 section = "§37"
 owner = "GATE-SAFE-09"
 fixture = "d4-training-profile"
@@ -14943,7 +14952,7 @@ truth = { kind = "text", value = "Identical digests; evaluation is D2" }
 tolerance = { kind = "exact" }
 tier = "G5"
 sites = ["host", "cuda", "metal"]
-control = { text = "Build propagating weights training class into evaluation is refused (N37-28)", nc = [] }
+control = { text = "Build propagating weights training class into evaluation is refused (N37-28)", nc = [], removed_check = "Refuse a build that carries the weights training class into evaluation" }
 derivation = "docs/derivations/d4-training-profile.md"
 label = "DESIGN"
 due = "M3"
@@ -15348,6 +15357,7 @@ slug = "augur-late-18"
 
 [[ka]]
 id = "KA-982"
+amendment = "2026-12-20 (BD-025 rule 5): control.removed_check names the product check the planted input removes, so the control is a planted input and not a restated boundary refusal; the control text is unchanged"
 section = "§23.25"
 owner = "GATE-CORTEX-18"
 fixture = "cortex-action-sampler-joint-law"
@@ -15357,7 +15367,7 @@ truth = { kind = "text", value = "Sign agreement within 0.5 +- 0.005 at N = 10^5
 tolerance = { kind = "abs", value = "0.005" }
 tier = "G1"
 sites = ["host", "lockstep"]
-control = { text = "Planted linear-phase sampler with adjacent-channel sign agreement 0.665510 is rejected (GATE-CORTEX-18; N23b-29, N23b-30)", nc = [] }
+control = { text = "Planted linear-phase sampler with adjacent-channel sign agreement 0.665510 is rejected (GATE-CORTEX-18; N23b-29, N23b-30)", nc = [], removed_check = "Reject a sampler whose adjacent-channel sign agreement shows the planted linear phase (GATE-CORTEX-18)" }
 derivation = "docs/derivations/cortex/cortex-action-sampler-joint-law.md"
 label = "DESIGN"
 due = "M2"
@@ -15510,6 +15520,7 @@ slug = "skel-late-04"
 
 [[ka]]
 id = "KA-991"
+amendment = "2026-12-20 (BD-025 rule 5): control.removed_check names the product check the planted input removes, so the control is a planted input and not a restated boundary refusal; the control text is unchanged"
 section = "§14.17"
 owner = "GATE-SKEL-11"
 fixture = "skel-ka-991-reduced-humanoid-mass"
@@ -15519,7 +15530,7 @@ truth = { kind = "text", value = "Reduced weighs 313.5584 N (<=320 N); source we
 tolerance = { kind = "to-set" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Importer silently dropping links is refused by mass accounting; reduced profile used as import-parity reference is rejected (N14b-34, N14b-24)", nc = [] }
+control = { text = "Importer silently dropping links is refused by mass accounting; reduced profile used as import-parity reference is rejected (N14b-34, N14b-24)", nc = [], removed_check = "Account for mass on import so a dropped link is refused, and refuse a reduced profile as the import-parity reference" }
 derivation = "docs/derivations/skel-ka-991-reduced-humanoid-mass.md"
 label = "DESIGN"
 due = "M1"

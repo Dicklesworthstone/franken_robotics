@@ -55,7 +55,7 @@ if [[ $dry != 1 ]]; then
     routes=$E2E_LAST_STDOUT
 fi
 control() {
-    local feature=$1 test=$2 gate=${3:-} nc
+    local feature=$1 test=$2 diagnostic=$3 gate=${4:-} nc
     e2e_cmd --name "$feature" --expect-exit 101 -- "${law[@]}" --features "$feature" -- "$test" --exact --format=pretty --test-threads=1
     if [[ $dry == 1 ]]; then return 0; fi
     same "exit_$feature" "$E2E_LAST_EXIT" 101
@@ -64,6 +64,8 @@ control() {
         /^test result: FAILED\. 0 passed; 1 failed;/ {summaries++}
         END {print (n==1 && seen==1 && summaries==1)?"caught":"miss"}
     ' "$E2E_LAST_STDOUT")" caught
+    # An unrelated panic in the same test is not a caught plant.
+    same "diagnostic_$feature" "$(grep -Fc -- "$diagnostic" "$E2E_LAST_STDOUT" || :)" 1
     if [[ -n $gate ]]; then
         nc="$(awk -v marker="C12_CONTROL $feature $gate $test " '
             index($0,marker) && $NF ~ /^NC-[0-9]+$/ {n++; id=$NF}
@@ -72,10 +74,10 @@ control() {
         e2e_assert_libtest_control "$nc" "$gate" --exact "$test"
     fi
 }
-control ka-077 b3_divergent_loop GATE-AUGUR-17
-control ka-079 b6_controls GATE-SKEL-06
-control ka-080 b5_two_finger_bus GATE-AUGUR-17
-control cx-037 b8_hash_only_reuse_refused
+control ka-077 b3_divergent_loop 'KA-077: observed closure after two steps' GATE-AUGUR-17
+control ka-079 b6_controls 'KA-079: observed invalidation after a bus edit' GATE-SKEL-06
+control ka-080 b5_two_finger_bus 'KA-080: observed schedules on a unit bus' GATE-AUGUR-17
+control cx-037 b8_hash_only_reuse_refused 'CX-037: a cache hit without an equality witness requires FROB-REF-835'
 
 e2e_step answers "Run all three host answers with and without Gauntlet mutations"
 answer() {

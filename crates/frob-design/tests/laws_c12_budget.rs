@@ -113,7 +113,7 @@ fn b3_divergent_loop() {
         assert_eq!(
             S::close(&p, 2).verdict,
             Closure::Exhausted,
-            "the cap is not convergence"
+            "KA-077: observed closure after two steps at L = 0.52 m, the cap is not convergence"
         );
         for length in [p.length.clone(), q(500, 981)] {
             p.length = length;
@@ -197,7 +197,11 @@ fn b5_two_finger_bus() {
         assert_eq!((bus.capacity, bus.needs, bus.deadline), (1, [1, 1], 2));
         assert!(S::schedules(&bus, 1).is_empty());
         let schedules = S::schedules(&bus, bus.deadline);
-        assert_eq!(schedules, BTreeSet::from([[0, 1], [1, 0]]));
+        assert_eq!(
+            schedules,
+            BTreeSet::from([[0, 1], [1, 0]]),
+            "KA-080: observed schedules on a unit bus must include both finger orders"
+        );
         bus.capacity = 2;
         assert_eq!(S::schedules(&bus, 1), BTreeSet::from([[0, 0]]));
         bus.needs[0] = 3;
@@ -226,7 +230,11 @@ fn b6_controls() {
         assert!(mirror.evaluated.contains(&Product::Leg(0)));
         p.bus += 1;
         let shared = memo.compile(p).unwrap();
-        assert_eq!(shared.invalidated, BTreeSet::from(GLOBALS));
+        assert_eq!(
+            shared.invalidated,
+            BTreeSet::from(GLOBALS),
+            "KA-079: observed invalidation after a bus edit must include every global result"
+        );
         assert_eq!(shared.evaluated, shared.invalidated);
         assert_eq!(shared.bytes, p.full());
         p.orientations[1] = 1;
@@ -322,7 +330,10 @@ fn b8_hash_only_reuse_refused() {
         edited.bus += 1;
         // Leg 0 is an exact byte hit across this edit. It still needs its
         // own equality witness before its local verdict can transfer.
-        assert!(matches!(memo.compile(edited), Err("FROB-REF-835")));
+        assert!(
+            matches!(memo.compile(edited), Err("FROB-REF-835")),
+            "CX-037: a cache hit without an equality witness requires FROB-REF-835"
+        );
 
         let deps = [QUAD.offsets[0], QUAD.bus];
         let changed = [QUAD.offsets[0], QUAD.bus + 1];

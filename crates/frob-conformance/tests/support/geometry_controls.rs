@@ -63,6 +63,9 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("KA-069", "SPEC-C-09:ka-069", "frob-algebra"),
     ("KA-070", "SPEC-C-09:ka-070", "frob-algebra"),
     ("KA-071", "SPEC-C-09:ka-071", "frob-algebra"),
+    ("KA-077", "N10a-11:ka-077", "frob-design"),
+    ("KA-079", "N10a-11:ka-079", "frob-design"),
+    ("KA-080", "N10a-11:ka-080", "frob-design"),
     ("CX-122", "N13-14:cx-122", "frob-conformance"),
     ("KA-251", "N13-14:cx-122", "frob-conformance"),
     ("KA-249", "N13-18:M8", "frob-conformance"),
@@ -127,8 +130,23 @@ fn calibrated_controls() {
             format!("{owner}/{suffix}")
         );
         for gate in &ctrl.gate {
-            let route = resolve_mutation_route(&root, ctrl, gate, "g3_metamorphic", false).unwrap();
-            let (expected, target) = if owner == "frob-algebra" {
+            let tier = match seed {
+                "KA-077" | "KA-080" => "g1_known_answers",
+                _ => "g3_metamorphic",
+            };
+            let route = resolve_mutation_route(&root, ctrl, gate, tier, false).unwrap();
+            let args = inspect_cargo_args(&root, &route, false);
+            let (expected, target) = if owner == "frob-design" {
+                let MutationRoute::LawSuite {
+                    test_name: Some(test),
+                    ..
+                } = &route
+                else {
+                    panic!("unfiltered budget mutation {plant}");
+                };
+                assert!(args.windows(2).any(|a| a == ["--", test.as_str()]));
+                (suffix.to_owned(), "laws_c12_budget")
+            } else if owner == "frob-algebra" {
                 assert!(matches!(route, MutationRoute::LawSuite { .. }));
                 (
                     suffix.to_owned(),
@@ -144,7 +162,6 @@ fn calibrated_controls() {
                 );
                 (format!("gauntlet-mutations,{suffix}"), "g1_known_answers")
             };
-            let args = inspect_cargo_args(&root, &route, false);
             assert!(
                 args.windows(2).any(|a| a == ["--features", &expected]),
                 "{args:?}"
@@ -161,7 +178,7 @@ fn calibrated_controls() {
         map.insert(seed, plant, id);
         ids.insert(id);
     }
-    assert_eq!(ids.len(), 15);
+    assert_eq!(ids.len(), 18);
     for entry in input.seed_map.all() {
         assert_eq!(map.get(&entry.seed, &entry.plant), Some(entry.nc.as_str()));
     }

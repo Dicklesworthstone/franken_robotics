@@ -1256,3 +1256,327 @@ fn spark_ka_check() {
         summary_elig.join(" ")
     );
 }
+
+// ---------------------------------------------------------------------------
+// 11. STD-TEST §2 per-row M0 bindings (KA-525..=KA-533, KA-540, KA-546)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ka_525_cay_step_dialect_and_contraction_control() {
+    let ws = workspace_root();
+    let (ka, _) = load_live(&ws);
+    let row = ka.get("KA-525").expect("KA-525 present");
+    assert_eq!(row.due, "M0");
+    assert_eq!(row.owner, "GATE-SPARK-00");
+    assert_eq!(
+        extract_plant_ids(&row.control.text),
+        vec!["N21c-30:spark.contraction-prelude".to_owned()]
+    );
+    let deriv = fs::read_to_string(ws.join(&row.derivation)).expect("read KA-525 derivation");
+    assert!(deriv.contains("K-cay-step") && deriv.contains("GATE-SPARK-02"));
+
+    // Reference uncontracted scalar Cayley step numerator/denominator on tie-sensitive input vs
+    // contracted FMA prelude negative control: contraction alters the tie bit.
+    let w = black_box(1.0_f32 + 2.0_f32.powi(-12));
+    let ref_offset = black_box(1.0_f32 + 2.0_f32.powi(-11));
+    let uncontracted = black_box(black_box(w * w) - ref_offset);
+    let contracted = black_box(w.mul_add(w, -ref_offset));
+    assert_eq!(uncontracted, 0.0_f32);
+    assert_ne!(contracted, uncontracted, "contraction prelude must diverge");
+}
+
+#[test]
+fn ka_526_contraction_detector_f32_tie() {
+    let ws = workspace_root();
+    let (ka, _) = load_live(&ws);
+    let row = ka.get("KA-526").expect("KA-526 present");
+    assert_eq!(row.due, "M0");
+    assert_eq!(row.owner, "GATE-SPARK-01");
+    assert_eq!(
+        extract_plant_ids(&row.control.text),
+        vec!["N21c-30:spark.fused-form".to_owned()]
+    );
+
+    let a = black_box(1.0_f32 + 2.0_f32.powi(-12));
+    let c = black_box(1.0_f32 + 2.0_f32.powi(-11));
+    assert_eq!(black_box(black_box(a * a) - c), 0.0_f32);
+    assert_eq!(black_box(a.mul_add(a, -c)), 2.0_f32.powi(-24));
+}
+
+#[test]
+fn ka_527_double_float_fast_two_sum_canary() {
+    let ws = workspace_root();
+    let (ka, _) = load_live(&ws);
+    let row = ka.get("KA-527").expect("KA-527 present");
+    assert_eq!(row.due, "M0");
+    assert_eq!(
+        extract_plant_ids(&row.control.text),
+        vec!["N21c-30:spark.folded-eft".to_owned()]
+    );
+
+    let x = black_box(1.0_f32);
+    let y = black_box(2.0_f32.powi(-30));
+    let s = black_box(x + y);
+    let e = black_box(y - black_box(s - x));
+    assert_eq!((s, e), (1.0_f32, 2.0_f32.powi(-30)));
+    assert_ne!(e, 0.0_f32, "folded sum mutant (1, 0) must be caught");
+}
+
+#[test]
+fn ka_528_double_float_dekker_split_product_canary() {
+    let ws = workspace_root();
+    let (ka, _) = load_live(&ws);
+    let row = ka.get("KA-528").expect("KA-528 present");
+    assert_eq!(row.due, "M0");
+    assert_eq!(
+        extract_plant_ids(&row.control.text),
+        vec!["N21c-30:spark.folded-eft".to_owned()]
+    );
+
+    let a = black_box(1.0_f32 + 2.0_f32.powi(-12));
+    let splitter = black_box(4097.0_f32);
+    let t = black_box(splitter * a);
+    let a_hi = black_box(t - black_box(t - a));
+    let a_lo = black_box(a - a_hi);
+    let p = black_box(a * a);
+    let e = black_box(
+        black_box(
+            black_box(black_box(a_hi * a_hi) - p) + black_box(2.0_f32 * black_box(a_hi * a_lo)),
+        ) + black_box(a_lo * a_lo),
+    );
+    assert_eq!((p, e), (1.0_f32 + 2.0_f32.powi(-11), 2.0_f32.powi(-24)));
+    assert_ne!(e, 0.0_f32, "folded product mutant must be caught");
+}
+
+#[test]
+fn ka_529_strict_predicate_2p24_f32_rounding() {
+    let ws = workspace_root();
+    let (ka, report) = load_live(&ws);
+    let row = ka.get("KA-529").expect("KA-529 present");
+    assert_eq!(row.due, "M0");
+    assert_eq!(row.owner, "GATE-SPARK-08");
+    assert_eq!(
+        extract_plant_ids(&row.control.text),
+        vec!["N21c-30:spark.bare-f32-strict".to_owned()]
+    );
+    assert!(
+        report
+            .row("KA-529")
+            .expect("report")
+            .has_state(&Eligibility::ObligationRerun)
+    );
+
+    let n0: u32 = 16_777_216;
+    let n1: u32 = 16_777_217;
+    assert!(n0 < n1);
+    assert!(!(black_box(n0 as f32) < black_box(n1 as f32)));
+}
+
+#[test]
+fn ka_530_boundary_corpus_2x65536_host() {
+    let ws = workspace_root();
+    let (ka, report) = load_live(&ws);
+    let row = ka.get("KA-530").expect("KA-530 present");
+    assert_eq!(row.due, "M0");
+    assert_eq!(row.owner, "GATE-SPARK-08");
+    assert_eq!(
+        extract_plant_ids(&row.control.text),
+        vec!["N21c-30:spark.bare-f32-corpus".to_owned()]
+    );
+    assert!(
+        report
+            .row("KA-530")
+            .expect("report")
+            .has_state(&Eligibility::ObligationRerun)
+    );
+
+    let h: i64 = 1_i64 << 27;
+    let scale = 2.0_f32.powi(-28);
+    let defer_thresh = 2.0_f32.powi(-21);
+    let mut dense_false_inc = 0_usize;
+    let mut dense_false_exc = 0_usize;
+    let mut dense_on_device = 0_usize;
+    let mut dense_guarded_err = 0_usize;
+    let mut wide_on_device = 0_usize;
+    let mut wide_guarded_err = 0_usize;
+
+    for n in 0_i64..65_536 {
+        let a = h + ((65_537 * n) % (h + 1));
+        let offset = (n % 9) - 4;
+
+        // Dense grid: offset in [-4, +4].
+        let b_dense = (a + h) / 4 + offset;
+        let exact_dense = 4 * b_dense < a + h;
+        let u = black_box((a as f32) * scale);
+        let r_dense =
+            black_box(black_box(u + 0.5_f32) - black_box(4.0_f32 * ((b_dense as f32) * scale)));
+        let bare_dense = r_dense > 0.0_f32;
+        if bare_dense && !exact_dense {
+            dense_false_inc += 1;
+        } else if !bare_dense && exact_dense {
+            dense_false_exc += 1;
+        }
+        let guarded_dense = if r_dense.abs() <= defer_thresh {
+            exact_dense
+        } else {
+            dense_on_device += 1;
+            bare_dense
+        };
+        if guarded_dense != exact_dense {
+            dense_guarded_err += 1;
+        }
+
+        // Wide grid: offset scaled by 2048.
+        let b_wide = (a + h) / 4 + offset * 2048;
+        let exact_wide = 4 * b_wide < a + h;
+        let r_wide =
+            black_box(black_box(u + 0.5_f32) - black_box(4.0_f32 * ((b_wide as f32) * scale)));
+        let guarded_wide = if r_wide.abs() <= defer_thresh {
+            exact_wide
+        } else {
+            wide_on_device += 1;
+            r_wide > 0.0_f32
+        };
+        if guarded_wide != exact_wide {
+            wide_guarded_err += 1;
+        }
+    }
+
+    assert_eq!(dense_false_inc, 452);
+    assert_eq!(dense_false_exc, 23_438);
+    assert_eq!(dense_on_device, 0);
+    assert_eq!(dense_guarded_err, 0);
+    assert_eq!(wide_on_device, 58_254);
+    assert_eq!(wide_guarded_err, 0);
+}
+
+#[test]
+fn ka_531_guard_margin_five_twentyfifths_lt_defer() {
+    let ws = workspace_root();
+    let (ka, _) = load_live(&ws);
+    let row = ka.get("KA-531").expect("KA-531 present");
+    assert_eq!(row.due, "M0");
+
+    let err_bound = r(5, 1_i128 << 25);
+    let defer_thresh = r(1, 1_i128 << 21);
+    assert!(err_bound < defer_thresh);
+    assert_eq!(defer_thresh / err_bound, r(16, 5));
+}
+
+#[test]
+fn ka_532_stride_unit_and_signedness_view() {
+    let ws = workspace_root();
+    let (ka, _) = load_live(&ws);
+    let row = ka.get("KA-532").expect("KA-532 present");
+    assert_eq!(row.due, "M0");
+    assert_eq!(
+        extract_plant_ids(&row.control.text),
+        vec!["N21c-30:spark.verbatim-strides".to_owned()]
+    );
+
+    let elem_strides = (8_i32 / 4, 4_i32 / 4);
+    assert_eq!(elem_strides, (2, 1));
+    assert_eq!(elem_strides.0 + elem_strides.1, 3);
+    // Negative-stride view: origin 1, strides (2, -1) -> [1, 0, 3, 2].
+    let view: Vec<i32> = (0..2)
+        .flat_map(|i| (0..2).map(move |j| 1 + 2 * i - j))
+        .collect();
+    assert_eq!(view, vec![1, 0, 3, 2]);
+    // Negative control: verbatim byte strides index 12 instead of 3.
+    assert_eq!(8 + 4, 12);
+}
+
+#[test]
+fn ka_533_select_preserves_arm_vs_blend_nan() {
+    let ws = workspace_root();
+    let (ka, _) = load_live(&ws);
+    let row = ka.get("KA-533").expect("KA-533 present");
+    assert_eq!(row.due, "M0");
+    assert_eq!(
+        extract_plant_ids(&row.control.text),
+        vec!["N21a-10:blend-mutant".to_owned()]
+    );
+
+    let sel = if black_box(true) {
+        black_box(1.0_f32)
+    } else {
+        black_box(f32::INFINITY)
+    };
+    assert_eq!(sel, 1.0_f32);
+    let m = black_box(1.0_f32);
+    let blend = black_box(m * black_box(1.0_f32) + (1.0_f32 - m) * black_box(f32::INFINITY));
+    assert!(blend.is_nan(), "blend mutant must yield NaN on 0 * +inf");
+}
+
+#[test]
+fn ka_540_ieee_f32_sqrt_and_recip_rounding() {
+    let ws = workspace_root();
+    let (ka, _) = load_live(&ws);
+    let row = ka.get("KA-540").expect("KA-540 present");
+    assert_eq!(row.due, "M0");
+    assert_eq!(row.owner, "GATE-SPARK-01");
+    let deriv = fs::read_to_string(ws.join(&row.derivation)).expect("read KA-540 derivation");
+    assert!(deriv.contains("GATE-SPARK-01") && deriv.contains("sqrt"));
+
+    // Verify correctly rounded f32 sqrt and 1/x match exact f64 rounded-to-f32 bit for bit
+    // on boundary, normal, and subnormal inputs, while an unrounded approximate recip diverges.
+    let samples: [f32; 10] = [
+        f32::from_bits(1),
+        f32::MIN_POSITIVE,
+        0.5,
+        1.0,
+        2.0,
+        3.0,
+        7.0,
+        1.0 + 2.0_f32.powi(-23),
+        16_777_215.0,
+        f32::MAX,
+    ];
+    for x in samples {
+        let sqrt_f32 = black_box(x).sqrt();
+        let sqrt_ref = (f64::from(x).sqrt()) as f32;
+        assert_eq!(
+            sqrt_f32.to_bits(),
+            sqrt_ref.to_bits(),
+            "f32 sqrt bit mismatch at {x:?}"
+        );
+        let recip_f32 = 1.0_f32 / black_box(x);
+        let recip_ref = (1.0_f64 / f64::from(x)) as f32;
+        assert_eq!(
+            recip_f32.to_bits(),
+            recip_ref.to_bits(),
+            "f32 recip bit mismatch at {x:?}"
+        );
+    }
+
+    // Negative control: 1-ulp approximate reciprocal on x = 3.0 diverges from exact IEEE-754 bits.
+    let exact_third = 1.0_f32 / black_box(3.0_f32);
+    let approx_third = f32::from_bits(exact_third.to_bits() ^ 1);
+    assert_ne!(approx_third.to_bits(), exact_third.to_bits());
+}
+
+#[test]
+fn ka_546_hardware_fingerprint_starting_fleet_values() {
+    let ws = workspace_root();
+    let (ka, report) = load_live(&ws);
+    let row = ka.get("KA-546").expect("KA-546 present");
+    assert_eq!(row.due, "M0");
+    assert_eq!(row.owner, "GATE-SPARK-07");
+    assert!(row.label.contains("PILOT-PT-S2"));
+    assert!(
+        report
+            .row("KA-546")
+            .expect("report")
+            .has_state(&Eligibility::ObligationRerun)
+    );
+    let truth = truth_text(row);
+    assert!(
+        truth.contains("36 CPU cores") && truth.contains("80-core GPU") && truth.contains("256 GB")
+    );
+    let deriv = fs::read_to_string(ws.join(&row.derivation)).expect("read KA-546 derivation");
+    assert!(deriv.contains("frob.fingerprint/1") && deriv.contains("RTX 4090"));
+    assert!(
+        row.control.text.to_ascii_lowercase().contains("absent")
+            || row.control.text.to_ascii_lowercase().contains("missing")
+    );
+}

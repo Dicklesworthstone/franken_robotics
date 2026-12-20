@@ -1,3 +1,4 @@
+# synthetic
 # CX-036. Demand and capacity are in units of one bus current quantum.
 name = "two_finger"
 family = "shared_bus"

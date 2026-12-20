@@ -1,3 +1,4 @@
+# recorded
 # Frozen plan-time copy of Table 2: Adopted or Admitted, Frontier and Moonshot (NAB-19, Appendix C.1.2).
 # Columns (tab-separated): id	family	where	impact	confidence	effort	score	decision_text
 # 59 rows (EV-F01 .. EV-F59); a change to factors, decision_text, or table requires an evidence-backed [[family.history]] entry (NAB-17 rule 2).

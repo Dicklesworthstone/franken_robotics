@@ -1094,3 +1094,105 @@ fn suite_ka_check() {
             .replace(' ', "")
     );
 }
+
+// ---------------------------------------------------------------------------
+// 10. STD-TEST §2 per-row M0 bindings (KA-767, KA-773..=KA-777, KA-780)
+// ---------------------------------------------------------------------------
+
+fn assert_suite_derivation_row(ka_id: &str, expected_owner: &str, expected_tokens: &[&str]) {
+    let ws = workspace_root();
+    let (ka, _) = load_live(&ws);
+    let row = ka.get(ka_id).expect("missing suite row");
+    assert_eq!(row.due, "M0");
+    assert_eq!(row.owner, expected_owner);
+    assert!(
+        !is_no_stated_control(&row.control),
+        "{ka_id} must carry a stated negative control"
+    );
+
+    let body = fs::read_to_string(ws.join(&row.derivation)).expect("read suite derivation");
+    let code = extract_python_block(&body).expect("suite derivation must embed stdlib python");
+    let run_dir = scratch_dir(&format!("row-{}", ka_id.to_ascii_lowercase()));
+    let script_path = run_dir.join(format!("{}.py", row.fixture));
+    fs::write(&script_path, code.as_bytes()).expect("write scratch derivation script");
+
+    let out1 = Command::new("python3")
+        .arg("-B")
+        .arg(&script_path)
+        .output()
+        .expect("execute python3 derivation pass 1");
+    assert!(
+        out1.status.success(),
+        "{ka_id} derivation failed: stderr={}",
+        String::from_utf8_lossy(&out1.stderr)
+    );
+    let out2 = Command::new("python3")
+        .arg("-B")
+        .arg(&script_path)
+        .output()
+        .expect("execute python3 derivation pass 2");
+    assert!(out2.status.success(), "{ka_id} derivation pass 2 failed");
+    assert_eq!(
+        out1.stdout, out2.stdout,
+        "{ka_id} derivation output must be D0 byte-identical across runs"
+    );
+    let text = String::from_utf8_lossy(&out1.stdout);
+    for tok in expected_tokens {
+        assert!(
+            text.contains(tok),
+            "{ka_id} derivation output missing `{tok}`: {text}"
+        );
+    }
+}
+
+#[test]
+fn ka_767_stack_receipt_determinism() {
+    assert_suite_derivation_row("KA-767", "GATE-WS-01", &["KA-767", "byte_identical=True"]);
+}
+
+#[test]
+fn ka_773_ppo_negative_advantage_clip_side() {
+    assert_suite_derivation_row("KA-773", "INT-FSIM-06", &["KA-773", "[0.0, -0.5, -1.0]"]);
+}
+
+#[test]
+fn ka_774_critic_bias_gradient_nonzero() {
+    assert_suite_derivation_row("KA-774", "INT-FSIM-06", &["KA-774", "grad_bias=2.000000"]);
+}
+
+#[test]
+fn ka_775_planar_drive_small_omega_heading() {
+    assert_suite_derivation_row(
+        "KA-775",
+        "INT-FSIM-05",
+        &["KA-775", "0.83422336", "0.55142668", "rounds_same=True"],
+    );
+    let theta = black_box(32.0_f64);
+    let omega_dt = black_box((6e-13_f64 / 0.5_f64) * (1.0_f64 / 400.0_f64));
+    assert_eq!(black_box(theta + omega_dt), theta);
+}
+
+#[test]
+fn ka_776_arc_chord_two_over_pi() {
+    assert_suite_derivation_row("KA-776", "INT-FSIM-05", &["KA-776", "0.6366197723675814"]);
+    let two_over_pi = 2.0_f64 / std::f64::consts::PI;
+    assert_eq!(format!("{two_over_pi:.16}"), "0.6366197723675814");
+}
+
+#[test]
+fn ka_777_numpy_torch_stride_and_negative_view() {
+    assert_suite_derivation_row(
+        "KA-777",
+        "INT-FNP-02",
+        &["KA-777", "idx_1_1=3", "(1, 0, 3, 2)", "buggy_idx_1_1=12"],
+    );
+}
+
+#[test]
+fn ka_780_batch_chunk_digest_parity() {
+    assert_suite_derivation_row(
+        "KA-780",
+        "INT-FSIM-18",
+        &["KA-780", "bit_identical=True", "FROB-REF-791"],
+    );
+}

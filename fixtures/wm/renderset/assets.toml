@@ -1,3 +1,4 @@
+# synthetic
 # Frozen asset licence registry for UWM-12 offline render-set procedural kit.
 # Every asset carries an explicit SPDX licence record; import joins all admitted
 # licences into the set's DatasetScope::Synthetic WmMark (`UWM-12` §5).

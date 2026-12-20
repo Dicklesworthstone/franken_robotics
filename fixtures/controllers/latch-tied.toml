@@ -1,3 +1,4 @@
+# synthetic
 schema = "frob.controller.fixture/1"
 kind = "latch-pathwise"
 c = 1

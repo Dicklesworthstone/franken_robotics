@@ -1312,3 +1312,40 @@ fn tenfold_cx_e2e_check() {
         gate_pairs.join(" ")
     );
 }
+
+#[test]
+fn cx_427_incumbent_pin_drift_control_bound() {
+    let ws = real_workspace_root();
+    let (cxs, _) = Counterexamples::load(&ws).expect("load counterexamples.toml");
+    let row = cxs.get("CX-427").expect("CX-427 present");
+    assert_eq!(row.due.as_deref(), Some("M0"));
+    assert!(row.rule_ids.iter().any(|r| r == "GATE-TENFOLD-01"));
+    assert!(row.rule_ids.iter().any(|r| r == "FROB-REF-862"));
+    let [plant] = row.plant.as_slice() else {
+        panic!("CX-427 must declare exactly one plant");
+    };
+    assert_eq!(plant.id, "N39b-08:incumbent_pin_drift");
+    assert!(
+        plant
+            .removed_check
+            .as_deref()
+            .is_some_and(|s| !s.is_empty())
+    );
+
+    let tmp = scratch_dir("cx-427-bound");
+    copy_registry_tree(&ws, &tmp);
+    seed_tree(&tmp, None).expect("seed scratch tree");
+    let (ctrls, _) = Controls::load(&tmp).expect("load seeded controls");
+    let c427 = ctrls
+        .all()
+        .iter()
+        .find(|c| c.seed == "CX-427")
+        .expect("seeded CX-427 control");
+    assert!(c427.gate.iter().any(|g| g == "GATE-TENFOLD-01"));
+    let cfg = ControlRunnerConfig::new(ws, Milestone::M0);
+    let eval = evaluate_control_default(c427, "GATE-TENFOLD-01", &cfg);
+    assert!(
+        matches!(eval, ControlEval::Stale { .. }),
+        "unlanded N39b-08 plant must evaluate Stale, got {eval:?}"
+    );
+}

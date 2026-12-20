@@ -1,3 +1,4 @@
+# recorded
 negative-control	Negative control	A planted defect or deliberately invalid input that a gate must catch
 nemesis	Nemesis	The subsystem that owns adversarial worlds and rare-failure estimation
 neutral-adjudicator	Neutral adjudicator	The party outside both arms of the ten-fold test that releases receipts only after both arms close

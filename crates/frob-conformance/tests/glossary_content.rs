@@ -407,6 +407,9 @@ mod g_to_m {
 
         let mut checked = 0usize;
         for (idx, line) in tsv.lines().enumerate() {
+            if line.trim().is_empty() || line.trim_start().starts_with('#') {
+                continue;
+            }
             let cols: Vec<&str> = line.split('\t').collect();
             assert_eq!(
                 cols.len(),
@@ -752,6 +755,9 @@ defined_in = ["§32.4"]
 
         let mut checked = 0usize;
         for (idx, line) in tsv.lines().enumerate() {
+            if line.trim().is_empty() || line.trim_start().starts_with('#') {
+                continue;
+            }
             let cols: Vec<&str> = line.split('\t').collect();
             assert_eq!(
                 cols.len(),
@@ -1170,6 +1176,9 @@ meaning = "One simulated instance of a scene variant, a robot and its random dra
 
         let mut checked = 0usize;
         for (idx, line) in tsv.lines().enumerate() {
+            if line.trim().is_empty() || line.trim_start().starts_with('#') {
+                continue;
+            }
             let cols: Vec<&str> = line.split('\t').collect();
             assert_eq!(
                 cols.len(),
@@ -1625,6 +1634,9 @@ see = "nonexistent-witness"
 
         let mut checked = 0usize;
         for (idx, line) in tsv.lines().enumerate() {
+            if line.trim().is_empty() || line.trim_start().starts_with('#') {
+                continue;
+            }
             let cols: Vec<&str> = line.split('\t').collect();
             assert_eq!(
                 cols.len(),
@@ -2097,6 +2109,9 @@ mod n_to_r {
 
         let mut checked = 0usize;
         for (idx, line) in tsv.lines().enumerate() {
+            if line.trim().is_empty() || line.trim_start().starts_with('#') {
+                continue;
+            }
             let cols: Vec<&str> = line.split('\t').collect();
             assert_eq!(
                 cols.len(),

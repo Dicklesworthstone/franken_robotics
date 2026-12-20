@@ -1,3 +1,4 @@
+# recorded
 gait-orbit	Gait orbit	A periodic gait computed as a fixed point of a return map, with its multipliers
 gauge	Gauge	Directions that are unobservable by construction, such as global position and yaw under proprioception and gravity
 gauntlet	Gauntlet	The verification program, with tiers G0 laws, G1 known answers, G2 parity, G3 metamorphic, G4 chaos, G5 determinism

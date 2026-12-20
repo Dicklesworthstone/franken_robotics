@@ -296,6 +296,12 @@ fn flag_missing_rejects() {
 }
 
 #[test]
+fn cx_115_authorization_flags_missing_or_true_rejects() {
+    flag_missing_rejects();
+    flag_true_rejects();
+}
+
+#[test]
 fn quantifier_reorder_rejects() {
     let mut doc = load_stance_json();
     let reordered = JsonValue::Arr(vec![
@@ -309,6 +315,11 @@ fn quantifier_reorder_rejects() {
     assert_eq!(err.rule, RuleId::QueryPrefix);
     assert_eq!(err.refusal, Some(REFUSAL_QUERY_MISMATCH));
     assert_eq!(err.path, "claim.quantifiers");
+}
+
+#[test]
+fn cx_107_quantifier_reorder_rejects() {
+    quantifier_reorder_rejects();
 }
 
 #[test]
@@ -393,6 +404,11 @@ fn class_above_assumption_rejects() {
     assert_eq!(err.rule, RuleId::ClassAboveInput);
     assert_eq!(err.refusal, Some(REFUSAL_CLASS_ABOVE_CAP));
     assert_eq!(err.path, "assumptions[1].class");
+}
+
+#[test]
+fn cx_109_class_above_assumption_rejects() {
+    class_above_assumption_rejects();
 }
 
 #[test]
@@ -888,6 +904,11 @@ fn unknown_kind_consistent_hashes_rejects() {
         }
         other => panic!("expected Reject(kind.unknown, FROB-REF-823), got {other:?}"),
     }
+}
+
+#[test]
+fn cx_106_unknown_kind_consistent_hashes_rejects() {
+    unknown_kind_consistent_hashes_rejects();
 }
 
 #[test]

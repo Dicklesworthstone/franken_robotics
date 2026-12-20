@@ -1,5 +1,5 @@
 {
-  "schema":"frob.design/1", "name":"watt", "root":{"body":"base"},
+  "schema":"frob.design/1", "name":"watt", "synthetic":true, "root":{"body":"base"},
   "joints":[
     {"name":"a","parent":"base","child":"left","class":"R","limits":"unbounded","actuated":1,"axis":[0,0,1]},
     {"name":"b","parent":"left","child":"bar1","class":"R","limits":"unbounded","screws":[{"axis":[0,0,1],"point":[0,2,0],"pitch":0}]},

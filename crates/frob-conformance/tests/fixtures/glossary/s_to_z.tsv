@@ -1,3 +1,4 @@
+# recorded
 saltation-matrix	Saltation matrix	Ξ_e, the first-order map of perturbations across an isolated transverse event
 sampling-controller	Sampling controller	A sampling-based predictive controller that needs no training; a screening scorer and fallback that never stands in for a trained policy as acceptance evidence. Its own episodes are accepted only where it is the delivered controller
 scene-pack	Scene pack	A compiled scene `.fscene`: manifest, distance bricks, materials, fixtures, optical volumes and hazards

@@ -1,6 +1,7 @@
 {
   "schema": "frob.design/1",
   "name": "part-in-ball",
+  "synthetic": true,
   "root": {
     "body": "part",
     "region": {"sphere": "0.1 m"},

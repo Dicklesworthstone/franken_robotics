@@ -2012,6 +2012,9 @@ fn has_fixture_kind_header(content: &str) -> bool {
         .collect::<Vec<_>>()
         .join("\n")
         .to_ascii_lowercase();
+    if head.contains("\"synthetic\":true") || head.contains("\"synthetic\": true") {
+        return true;
+    }
     for kind in ["synthetic", "oracle", "recorded"] {
         if head.contains(&format!("# {kind}"))
             || head.contains(&format!("#{kind}"))
@@ -2023,6 +2026,10 @@ fn has_fixture_kind_header(content: &str) -> bool {
             || head.contains(&format!("fixture_kind = \"{kind}\""))
             || head.contains(&format!("\"kind\":\"{kind}\""))
             || head.contains(&format!("\"kind\": \"{kind}\""))
+            || head.contains(&format!("\"fixture_kind\":\"{kind}\""))
+            || head.contains(&format!("\"fixture_kind\": \"{kind}\""))
+            || head.contains(&format!("\"origin\":\"{kind}\""))
+            || head.contains(&format!("\"origin\": \"{kind}\""))
         {
             return true;
         }

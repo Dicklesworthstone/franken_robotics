@@ -1,3 +1,4 @@
+# synthetic
 # C-12 positive fixture: motor (gyrator k=1/2) -> gear (r=4) -> rotational inertia (J=2).
 schema = "frob.design/1"
 name = "motor_gear_link"

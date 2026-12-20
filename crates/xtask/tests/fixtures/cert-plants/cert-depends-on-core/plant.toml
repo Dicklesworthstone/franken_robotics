@@ -1,3 +1,4 @@
+# synthetic
 # CX-362 Plant 1 (N34-25): minimal frob-cert copy with a planted `frob-core` dependency.
 # Consumed by `xtask --test cert_rules any_dependency_fails` and seeded by N38b-05.
 id = "N34-25:cert-depends-on-core"

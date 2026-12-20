@@ -1,3 +1,4 @@
+# synthetic
 # Example identity substitutions for `scripts/e2e/verbs_lib.sh` and `frob-surface-diff` (bead NJL-02).
 #
 # One `[[identity]]` row per abbreviated identity appearing in `registries/verbs.toml` examples.

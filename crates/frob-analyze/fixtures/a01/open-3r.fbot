@@ -1,5 +1,5 @@
 {
-  "schema":"frob.design/1", "name":"open-3r", "root":{"body":"base"},
+  "schema":"frob.design/1", "name":"open-3r", "synthetic":true, "root":{"body":"base"},
   "joints":[
     {"name":"yaw","parent":"base","child":"shoulder","class":"R","limits":"unbounded","axis":[0,0,1],"actuated":1},
     {"name":"pitch","parent":"shoulder","child":"elbow","class":"R","limits":"unbounded","screws":[{"axis":[0,1,0],"point":[0,0,1],"pitch":0}],"actuated":1},

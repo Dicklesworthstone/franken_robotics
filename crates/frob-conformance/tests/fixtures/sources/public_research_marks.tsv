@@ -1,3 +1,4 @@
+# recorded
 # Frozen plan-time bracket and reading marks for NAB-13 (Appendix H.3, topics 5-13).
 # Columns (tab-separated): source_id, topic, reading_index, bracket_id, bracket_mark, reading_mark, locator
 # Counts: 98 URLs (7, 25, 10, 13, 8, 14, 12, 4, 5), 4 derived arXiv, 1 derived scheme-less, 3 unlocated (106 records);

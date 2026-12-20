@@ -1,5 +1,5 @@
 {
-  "schema":"frob.design/1", "name":"spherical", "root":{"body":"base"},
+  "schema":"frob.design/1", "name":"spherical", "synthetic":true, "root":{"body":"base"},
   "joints":[
     {"name":"q1","parent":"base","child":"left","class":"R","limits":"unbounded","actuated":1,"axis":[0,0,1]},
     {"name":"q2","parent":"left","child":"coupler","class":"R","limits":"unbounded","axis":["3/5",0,"4/5"]},

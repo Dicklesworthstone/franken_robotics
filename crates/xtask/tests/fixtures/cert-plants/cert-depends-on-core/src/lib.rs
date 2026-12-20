@@ -1,3 +1,4 @@
+// synthetic
 #![forbid(unsafe_code)]
 
 pub fn auditor_marker() -> &'static str {

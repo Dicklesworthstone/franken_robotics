@@ -653,6 +653,9 @@ fn has_valid_pin_ancestor(file: &Path, stop_at: &Path) -> bool {
 
 fn has_fixture_kind_header(content: &str) -> bool {
     let head: String = content.lines().take(8).collect::<Vec<_>>().join("\n").to_ascii_lowercase();
+    if head.contains("\"synthetic\":true") || head.contains("\"synthetic\": true") {
+        return true;
+    }
     for kind in ["synthetic", "oracle", "recorded"] {
         if head.contains(&format!("# {kind}"))
             || head.contains(&format!("#{kind}"))
@@ -666,6 +669,8 @@ fn has_fixture_kind_header(content: &str) -> bool {
             || head.contains(&format!("\"kind\": \"{kind}\""))
             || head.contains(&format!("\"fixture_kind\":\"{kind}\""))
             || head.contains(&format!("\"fixture_kind\": \"{kind}\""))
+            || head.contains(&format!("\"origin\":\"{kind}\""))
+            || head.contains(&format!("\"origin\": \"{kind}\""))
         {
             return true;
         }
@@ -1107,10 +1112,28 @@ fn lint_catches_fixture_missing_kind_header() {
     let ws = scratch_ws("fixture-header");
     fs::create_dir_all(ws.join("fixtures")).expect("mkdir");
     fs::write(ws.join("fixtures/good.toml"), "# synthetic\nvalue = 1\n").expect("write good");
+    fs::write(
+        ws.join("fixtures/good_json_bool.fbot"),
+        "{\n  \"schema\": \"frob.design/1\",\n  \"synthetic\": true\n}\n",
+    )
+    .expect("write good json bool");
+    fs::write(
+        ws.join("fixtures/good_json_origin.json"),
+        "{\n  \"origin\": \"synthetic\",\n  \"cases\": []\n}\n",
+    )
+    .expect("write good json origin");
+    fs::write(
+        ws.join("fixtures/bad_json_false.fbot"),
+        "{\n  \"schema\": \"frob.design/1\",\n  \"synthetic\": false\n}\n",
+    )
+    .expect("write bad json false");
     fs::write(ws.join("fixtures/bad.toml"), "value = 42\n").expect("write bad");
     let findings = run_lint(&ws, "M0");
     assert!(findings.iter().any(|f| f.rule == "fixture-missing-kind-header" && f.path.ends_with("bad.toml")), "got {findings:?}");
+    assert!(findings.iter().any(|f| f.rule == "fixture-missing-kind-header" && f.path.ends_with("bad_json_false.fbot")), "got {findings:?}");
     assert!(!findings.iter().any(|f| f.path.ends_with("good.toml")), "good fixture must not be flagged: {findings:?}");
+    assert!(!findings.iter().any(|f| f.path.ends_with("good_json_bool.fbot")), "json synthetic:true fixture must not be flagged: {findings:?}");
+    assert!(!findings.iter().any(|f| f.path.ends_with("good_json_origin.json")), "json origin:synthetic fixture must not be flagged: {findings:?}");
 }
 
 #[test]

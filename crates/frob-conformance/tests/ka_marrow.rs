@@ -716,7 +716,7 @@ fn check_parity(row: &Row, controls: &[Control]) -> Result<(), String> {
 }
 
 #[test]
-fn ka256_controls_are_caught_by_parity() {
+fn ka_256_controls_are_caught_by_parity() {
     let out = preview();
     let row = seeded("KA-256");
     check_parity(row, &out.controls).unwrap();

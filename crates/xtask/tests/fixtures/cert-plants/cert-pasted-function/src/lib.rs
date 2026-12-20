@@ -1,3 +1,4 @@
+// synthetic
 #![forbid(unsafe_code)]
 
 // Planted CX-362 copy of `crates/frob-core/src/id.rs` lines 10..=97 (>60 normalized code lines)

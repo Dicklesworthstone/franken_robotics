@@ -1,6 +1,7 @@
 {
   "schema": "frob.design/1",
   "name": "alu-box-shell",
+  "synthetic": true,
   "root": {
     "body": "enclosure",
     "region": {"box": ["0.4 m", "0.3 m", "0.2 m"]},

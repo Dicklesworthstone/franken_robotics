@@ -864,8 +864,7 @@ fn cx_393() {
     assert_ne!(shortcut_is_real, true_is_real);
 }
 
-#[test]
-fn cx_394() {
+fn assert_cx394_cayley_se3() {
     let w = [Rat::zero(), Rat::zero(), Rat::from_int(2)];
     let v = [Rat::one(), Rat::zero(), Rat::zero()];
     let (r, p_true) = cayley_se3_exact(&w, &v);
@@ -891,6 +890,16 @@ fn cx_394() {
         &[&v[0] * &eps, Rat::zero(), Rat::zero()],
     );
     assert!(p_eps[1] > Rat::zero());
+}
+
+#[test]
+fn cx_394() {
+    assert_cx394_cayley_se3();
+}
+
+#[test]
+fn cx_394_se3_cayley_coupling() {
+    assert_cx394_cayley_se3();
 }
 
 #[test]

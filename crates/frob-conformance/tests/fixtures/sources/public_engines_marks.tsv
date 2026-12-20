@@ -1,3 +1,4 @@
+# recorded
 # Frozen plan-time bracket and reading marks for NAB-12 (Appendix H.3, first four topics).
 # Columns (tab-separated): source_id, topic, reading_index, bracket_id, bracket_mark, reading_mark, locator
 # Counts: 49 URLs (14, 13, 6, 16); 61 brackets (18, 18, 8, 17: 24 P, 29 F, 8 S); 64 readings (18, 20, 9, 17: 25 P, 29 F, 10 S).

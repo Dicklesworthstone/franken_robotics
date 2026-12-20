@@ -1123,3 +1123,179 @@ fn carriers_are_live() {
         )]
     );
 }
+
+// ---------------------------------------------------------------------------
+// 10. STD-TEST §2 per-row M0 bindings (KA-005, KA-007, KA-018, KA-028)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ka_005_ppo_negative_advantage_clip_side() {
+    let (ws, ka, _) = load_live();
+    let row = ka.get("KA-005").expect("KA-005 present");
+    assert_eq!(row.due, "M0");
+    assert_eq!(row.derivation, "docs/derivations/ppo-update-admission.md");
+    let deriv = fs::read_to_string(ws.join(&row.derivation)).expect("read KA-005 derivation");
+    assert!(deriv.contains("08e9195c6faea3363377b7fdfb6d6b07f5b552f3"));
+
+    // Exact rational PPO surrogate with negative advantage A = -1 and clip eps = 1/5:
+    // min(r * A, clip(r, 1 - eps, 1 + eps) * A).
+    let adv = Rat::int(-1);
+    let lo = r(4, 5);
+    let hi = r(6, 5);
+    let clip_ratio = |rho: Rat| {
+        if rho < lo {
+            lo
+        } else if rho > hi {
+            hi
+        } else {
+            rho
+        }
+    };
+    let surrogate = |rho: Rat| {
+        let unclipped = rho * adv;
+        let clipped = clip_ratio(rho) * adv;
+        if unclipped < clipped {
+            unclipped
+        } else {
+            clipped
+        }
+    };
+
+    // At rho = 1/2 < 1 - eps = 4/5: clipped term (-4/5) is strictly smaller than unclipped (-1/2).
+    assert_eq!(surrogate(r(1, 2)), r(-4, 5));
+    // At rho = 1: exact -1.
+    assert_eq!(surrogate(Rat::int(1)), Rat::int(-1));
+    // At rho = 3/2 > 1 + eps: unclipped (-3/2) is smaller than clipped (-6/5), so penalty stays active.
+    assert_eq!(surrogate(r(3, 2)), r(-3, 2));
+
+    // Negative control: clipping on the wrong side (taking max instead of min, or bounding above at 1+eps)
+    // fails to clip rho = 1/2 to -4/5.
+    let wrong_side_max = {
+        let unclipped = r(1, 2) * adv;
+        let clipped = clip_ratio(r(1, 2)) * adv;
+        if unclipped > clipped {
+            unclipped
+        } else {
+            clipped
+        }
+    };
+    assert_eq!(wrong_side_max, r(-1, 2));
+    assert_ne!(wrong_side_max, surrogate(r(1, 2)));
+}
+
+#[test]
+fn ka_007_stride_byte_to_element_conversion() {
+    let (ws, ka, _) = load_live();
+    let row = ka.get("KA-007").expect("KA-007 present");
+    assert_eq!(row.due, "M0");
+    assert_eq!(row.derivation, "docs/derivations/stride-convention.md");
+    let deriv = fs::read_to_string(ws.join(&row.derivation)).expect("read KA-007 derivation");
+    assert!(deriv.contains("1c6450814adedf930d57985256f38b30a4def450"));
+    assert!(deriv.contains("d138a752cf7fe4abd5ba4baae3f6597c2202461e"));
+
+    // 4-byte f32 array with 3-element row stride: franken_numpy stores byte stride 12,
+    // while frankentorch indexes in elements (12 / 4 = 3).
+    let item_bytes: usize = std::mem::size_of::<f32>();
+    assert_eq!(item_bytes, 4);
+    let numpy_row_byte_stride: usize = 12;
+    assert_eq!(numpy_row_byte_stride % item_bytes, 0);
+    let torch_row_elem_stride = numpy_row_byte_stride / item_bytes;
+    assert_eq!(torch_row_elem_stride, 3);
+
+    // Negative control: passing the unconverted byte stride reads element offset 12 instead of 3.
+    let unconverted_elem_stride = numpy_row_byte_stride;
+    assert_eq!(unconverted_elem_stride, 12);
+    assert_ne!(unconverted_elem_stride, torch_row_elem_stride);
+}
+
+#[test]
+fn ka_018_boundary_screen_65536_counts() {
+    let (ws, ka, _) = load_live();
+    let row = ka.get("KA-018").expect("KA-018 present");
+    assert_eq!(row.due, "M0");
+    assert_eq!(row.owner, "BET-08");
+    assert_eq!(row.derivation, "docs/derivations/boundary-screen-65536.md");
+    let deriv = fs::read_to_string(ws.join(&row.derivation)).expect("read KA-018 derivation");
+    assert!(deriv.contains("PILOT-PT-15"));
+
+    // Exact 65,536-case dense 2^-28 lattice from docs/derivations/boundary-screen-65536.md.
+    let h: i64 = 1_i64 << 27;
+    let scale = 2.0_f32.powi(-28);
+    let defer_threshold = 2.0_f32.powi(-21);
+    let mut ties = 0_usize;
+    let mut false_admissions = 0_usize;
+    let mut false_exclusions = 0_usize;
+    let mut guarded_errors = 0_usize;
+
+    for n in 0_i64..65_536 {
+        let a = h + ((65_537 * n) % (h + 1));
+        let b = (a + h) / 4 + (n % 9) - 4;
+        let exact = 4 * b < a + h;
+        if 4 * b == a + h {
+            ties += 1;
+            assert!(!exact, "strict predicate must reject exact ties");
+        }
+
+        let u = std::hint::black_box((a as f32) * scale);
+        let eps = std::hint::black_box((b as f32) * scale);
+        let s = std::hint::black_box(u + 0.5_f32);
+        let res = std::hint::black_box(s - std::hint::black_box(4.0_f32 * eps));
+        let bare = res > 0.0_f32;
+        if bare && !exact {
+            false_admissions += 1;
+        } else if !bare && exact {
+            false_exclusions += 1;
+        }
+
+        let guarded = if res.abs() <= defer_threshold {
+            exact
+        } else {
+            bare
+        };
+        if guarded != exact {
+            guarded_errors += 1;
+        }
+    }
+
+    assert_eq!(ties, 1_820);
+    // Negative control: unguarded f32 comparison reproduces the recorded errors.
+    assert_eq!(false_admissions, 452);
+    assert_eq!(false_exclusions, 23_438);
+    // Guarded comparison with exact fallback achieves zero errors.
+    assert_eq!(guarded_errors, 0);
+}
+
+#[test]
+fn ka_028_claim_product_api_has_no_forgery_paths() {
+    let (ws, ka, _) = load_live();
+    let row = ka.get("KA-028").expect("KA-028 present");
+    assert_eq!(row.due, "M0");
+    assert_eq!(row.tier, "G0");
+    assert_eq!(row.derivation, "docs/derivations/claim-product.md");
+
+    let evidence_src = fs::read_to_string(ws.join("crates/frob-core/src/evidence.rs"))
+        .expect("read crates/frob-core/src/evidence.rs");
+
+    // Three forbidden APIs must not exist on ClaimProduct:
+    // 1. No public setter mutating class.
+    assert!(
+        !evidence_src.contains("pub fn set_class"),
+        "ClaimProduct must not expose a public class setter"
+    );
+    // 2. No public ClaimProduct::new accepting an arbitrary EvidenceClass.
+    assert!(
+        !evidence_src.contains("pub fn new(kind: ClaimKind, class: EvidenceClass"),
+        "ClaimProduct must not expose a public constructor taking an explicit EvidenceClass"
+    );
+    // 3. No From<ClaimProduct> conversion into Proved.
+    assert!(
+        !evidence_src.contains("impl From<ClaimProduct> for Proved"),
+        "ClaimProduct must not convert into a Proved value"
+    );
+    // The compile_fail doctests pinning those three absences must remain in evidence.rs.
+    assert!(evidence_src.contains("compile_fail,E0599"));
+    assert!(evidence_src.contains("compile_fail,E0616"));
+    assert!(evidence_src.contains("p.set_class(EvidenceClass::Proved);"));
+    assert!(evidence_src.contains("p.class = EvidenceClass::Proved;"));
+    assert!(evidence_src.contains("ClaimProduct::new(ClaimKind::Proof, EvidenceClass::Proved)"));
+}

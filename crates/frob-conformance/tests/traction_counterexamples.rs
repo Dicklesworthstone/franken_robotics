@@ -424,8 +424,7 @@ fn cx181_associated_separation() {
     assert_eq!(shifted.sub(&sliding).n, r(5, 2));
 }
 
-#[test]
-fn cx182_chord() {
+fn assert_cx182_chord() {
     let theta = 32.0_f64;
     let start = Se2::from_parts(So2::from_angle(theta).expect("initial heading"), [0.; 2])
         .expect("initial pose");
@@ -465,6 +464,16 @@ fn cx182_chord() {
             assert_eq!(format!("{x:.5},{y:.5}"), "0.83422,0.55143");
         }
     }
+}
+
+#[test]
+fn cx182_chord() {
+    assert_cx182_chord();
+}
+
+#[test]
+fn cx_182_heading_chord_sine_cancellation() {
+    assert_cx182_chord();
 }
 
 #[test]

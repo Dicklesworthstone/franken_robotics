@@ -1,3 +1,4 @@
+# recorded
 d0-to-d4	D0 to D4	Determinism classes: exact; bitwise across backends; bitwise per backend and independent of the batch; tolerance with decision agreement; unspecified
 decimation	Decimation	d, the control period divided by the physics step h; an env-step is d world-steps
 decision-core	Decision core	One of eleven recurring decisions (DC-01 to DC-11), each with a compiled table, a loss model, proof obligations, a deterministic fallback and a budgeted mode

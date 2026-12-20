@@ -1,3 +1,4 @@
+# recorded
 acceptance-predicate	Acceptance predicate	The Boolean predicate A on executions that a mission query must satisfy; written in the requirement language
 adjoint	Adjoint	Ad_g moves twists and Ad_g⁻ᵀ moves wrenches; the algebra coadjoint is ad*_ξ = ad_ξᵀ with no minus sign, so that μ̇ = ad*_ξ μ + w
 admission-gate	Admission gate	An `INT-*` test that a sibling foundation must pass at its pinned commit before any crate may depend on it

@@ -1,3 +1,4 @@
+# synthetic
 # C-12 planted negative fixture: reversed power port orientation (`FROB-REF-108`).
 schema = "frob.design/1"
 name = "reversed_sign"

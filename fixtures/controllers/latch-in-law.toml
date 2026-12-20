@@ -1,3 +1,4 @@
+# synthetic
 schema = "frob.controller.fixture/1"
 kind = "latch-in-law"
 shared_by = [["latch_L", "latch_R"]]

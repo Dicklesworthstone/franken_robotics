@@ -1,3 +1,4 @@
+# synthetic
 # GB-03. Use force and torque per reference mass for g and torque density.
 name = "spiral_L030"
 family = "mass_spiral"

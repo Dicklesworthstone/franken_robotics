@@ -16,6 +16,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use frob_conformance::alloc::{
     ALLOCATIONS_PATH, AllocationLedger, RegistryKind, validate_ledger, validate_provisional_tags,
 };
+use frob_conformance::compendium::{
+    d1, d3,
+    d5::MatQ,
+    rat::{r, ri},
+};
 use frob_conformance::controls::CONTROLS_PATH;
 use frob_conformance::counterexamples::{
     CERTIFIERS_PATH, CxValidationOptions, JoinOptions, RULE_GATES_PATH, SAFETY_CATALOGUE_PATH,
@@ -27,10 +32,12 @@ use frob_conformance::pilots::{
     PilotStatus, RerunStatus, load_register as load_pilots, rerun_status_in,
 };
 use frob_conformance::reasons::HarnessReason;
+use frob_contact::{Aabb3, VebBvh};
 use frob_core::testkit::registry::{
     COUNTEREXAMPLES_PATH, ControlKind, ControlState, Controls, Counterexamples, KNOWN_ANSWERS_PATH,
     PlanCase,
 };
+use frob_lie::{LieAlgebra, LieGroup, Se2, Se2Tangent, So2};
 
 const PLAN_TRACTION_IDS: [&str; 17] = [
     "CX-167", "CX-168", "CX-169", "CX-170", "CX-171", "CX-172", "CX-173", "CX-174", "CX-175",
@@ -176,10 +183,27 @@ fn late_traction_ids(root: &Path) -> Vec<String> {
     (first..=last).map(|n| format!("CX-{n:03}")).collect()
 }
 
+// The moving primitive and its witness bounds are in metres.
+fn tip([x, y]: [f64; 2], radius: f64) -> Aabb3 {
+    Aabb3::new(
+        [x - radius, y - radius, -radius],
+        [x + radius, y + radius, radius],
+    )
+}
+
 #[test]
 fn cx167_enclosures() {
-    assert_eq!(6_i64 - 2 * 4, -2);
-    assert_eq!(10_i64 - 2 * 4, 2);
+    for (gap, remaining) in [(6, -2), (8, 0), (10, 2)] {
+        assert_eq!(gap - 2 * 4, remaining);
+        let distance = f64::from(gap) / 1000.;
+        // Both nominal centres are separated. Touching enclosures still
+        // require a narrow-phase check, not a clearance certificate.
+        assert!(!tip([0., 0.], 0.).overlaps(tip([distance, 0.], 0.)));
+        assert_eq!(
+            tip([0., 0.], 0.004).overlaps(tip([distance, 0.], 0.004)),
+            remaining <= 0
+        );
+    }
 }
 
 #[test]
@@ -190,12 +214,53 @@ fn cx169_thin_barrier() {
     assert!((travel_mm - 10.0).abs() < 1e-12);
     assert!((clear_mm - 7.0).abs() < 1e-12);
     assert!((beyond_mm - 3.0).abs() < 1e-12);
+    let plate = Aabb3::new([0.003, -0.01, -0.01], [0.005, 0.01, 0.01]);
+    let ball = |t: f64| tip([5. * t, 0.], 0.002);
+    let (start, end) = (ball(0.), ball(0.002));
+    assert!(!start.overlaps(plate) && !end.overlaps(plate));
+    assert!(ball(0.001).overlaps(plate));
+    // Exercise the tree path, including a near miss on a parallel track.
+    let mut boxes = vec![plate, start.union(end)];
+    for lane in 1..=16 {
+        let y = f64::from(lane) * 0.013;
+        boxes.push(tip([0., y], 0.002).union(tip([0.010, y], 0.002)));
+    }
+    assert_eq!(VebBvh::build(&boxes).query_overlapping_pairs(), [(0, 1)]);
+}
+
+#[test]
+fn cx170_thin_plate() {
+    // Section through a trilinear cell. The signed field is constant in
+    // the other coordinates, so this interpolation is exact for the grid.
+    let spacing = ri(20);
+    let signed_mm = |x: i64| ri((x - 10).abs() - 1);
+    let interpolated = (signed_mm(0) + signed_mm(20)) / ri(2);
+    assert_eq!(signed_mm(10), ri(-1));
+    assert_eq!(interpolated, ri(9));
+    assert!(ri(2) < ri(2) * spacing);
 }
 
 #[test]
 fn cx171_coupling() {
-    let cone_factor = 1.0_f64 / std::f64::consts::SQRT_2;
-    let indep_mag = std::f64::consts::SQRT_2;
+    let cone_factor = d3::cone4d_coupled_tangential_fraction(0.25, 5., 0.05);
+    let spin = d3::cone4d_coupled_spin_fraction(0.25, 5., 0.05);
+    assert!((cone_factor - spin).abs() < 1e-14);
+    assert!((cone_factor.hypot(spin) - 1.).abs() < 1e-14);
+    // mu*N=5 N. A 3-4-5 triangle in (tangent, torque/r) is on
+    // the surface. Two independent saturated rows lie outside it.
+    let radius = r(1, 20);
+    let admissible = |slide, torsion| {
+        let f = d3::Cone4Force {
+            n: ri(10),
+            t1: ri(slide),
+            t2: ri(0),
+            spin: &ri(torsion) * &radius,
+        };
+        d3::in_cone4d_exact(&f, &r(1, 2), &radius)
+    };
+    assert!(admissible(3, 4) && admissible(5, 0) && admissible(0, 5));
+    assert!(!admissible(5, 5));
+    let indep_mag = 1.0_f64.hypot(1.);
     let excess_pct = (indep_mag - 1.0) * 100.0;
     #[expect(clippy::approx_constant, reason = "pins CX-171's printed 0.7071")]
     let printed_cone = 0.7071;
@@ -215,18 +280,53 @@ fn cx172_backlash() {
     let omega_out = j * n * omega0 / (j * n * n + i_out);
     assert!(((t_cross * 100_000.0).round() / 100_000.0 - 0.01745).abs() < 1e-12);
     assert!(((omega_out * 10_000.0).round() / 10_000.0 - 0.0833).abs() < 1e-12);
+    // Measure the gap in turns to keep both flanks rational.
+    let beta = r(1, 720);
+    let released = d3::backlash_step(&ri(0), &r(1, 2880), &beta);
+    assert_eq!(released, ri(0));
+    for direction in [-1, 1] {
+        let motor = r(direction, 720);
+        let out = d3::backlash_step(&released, &motor, &beta);
+        assert_eq!(out, r(direction, 1440));
+        let (upper, lower) = if direction > 0 {
+            (ri(0), ri(1))
+        } else {
+            (ri(1), ri(0))
+        };
+        assert!(d3::backlash_complementarity_holds(
+            &out, &motor, &beta, &upper, &lower
+        ));
+        assert!(!d3::backlash_complementarity_holds(
+            &released, &motor, &beta, &upper, &lower
+        ));
+    }
 }
 
 #[test]
 fn cx173_skid() {
-    // v_y + a*omega = 0 and v_y - a*omega = 0 => det = -2a != 0 => v_y = omega = 0.
-    for a in [0.1_f64, 0.25, 1.0] {
-        let det = -2.0 * a;
-        assert!(det.abs() > 0.0);
-        let v_y = 0.0_f64 / det;
-        let omega = 0.0_f64 / det;
-        assert_eq!(v_y, 0.0);
-        assert_eq!(omega, 0.0);
+    // v_y +/- a*omega = 0. Coincident stations are the control:
+    // they constrain lateral translation but cannot constrain yaw.
+    let yaw = Se2Tangent::new(1., [0., 0.]);
+    for a in [ri(0), r(1, 10), r(1, 4), ri(1), r(1, 1_000_000_000)] {
+        let rows = MatQ::from_rows(vec![vec![ri(1), a.clone()], vec![ri(1), -&a]]);
+        let kernel = rows.nullspace_basis();
+        if a.is_zero() {
+            assert_eq!(kernel, [vec![ri(0), ri(1)]]);
+        } else {
+            assert!(kernel.is_empty());
+            assert_eq!(
+                rows.inv()
+                    .expect("independent stations")
+                    .mul_vec(&[ri(0), ri(0)]),
+                [ri(0), ri(0)]
+            );
+        }
+        let slip = rows.mul_vec(&[ri(0), ri(1)]);
+        for (x, vy) in [a.to_f64(), -a.to_f64()].into_iter().zip(slip) {
+            let station = Se2Tangent::new(0., [x, 0.]);
+            assert_eq!(yaw.bracket(station).linear, [0., vy.to_f64()]);
+        }
+        assert_eq!(rows.rank(), if a.is_zero() { 1 } else { 2 });
     }
 }
 
@@ -268,7 +368,12 @@ fn cx176_half() {
 fn cx177_stefan() {
     let squeeze = |eta: f64, radius: f64, load: f64| -> f64 {
         let h = 10.0e-6_f64;
-        3.0 * std::f64::consts::PI * eta * radius.powi(4) / (4.0 * load * h * h)
+        let t = d3::squeeze_film_time_from_thick(h, load, eta, radius);
+        // Starting at 2h removes one quarter of the infinite-film time.
+        let film = d3::squeeze_film_thickness(2. * h, load, eta, radius, 0.75 * t);
+        assert!((film.thickness_m / h - 1.).abs() < 1e-14);
+        assert!(film.dh_dt_mps < 0.);
+        t
     };
     let t_water_2cm = squeeze(1.0e-3, 0.02, 100.0);
     let t_oil_2cm = squeeze(60.0e-3, 0.02, 100.0);
@@ -276,6 +381,19 @@ fn cx177_stefan() {
     assert!(((t_water_2cm * 10_000.0).round() / 10_000.0 - 0.0377).abs() < 1e-12);
     assert!(((t_oil_2cm * 100.0).round() / 100.0 - 2.26).abs() < 1e-12);
     assert!(((t_water_6cm * 1000.0).round() / 1000.0 - 0.763).abs() < 1e-12);
+}
+
+#[test]
+fn cx178_boundary_lubrication() {
+    let sigma = 10e-6;
+    let film = |h| d3::squeeze_film_mu_eff(h, sigma, 0.25, 0.8, 0.001, 1., 100., 0.02, (0., 1.));
+    assert_eq!(film(0.).mu_eff, 0.8);
+    for h in [sigma, sigma / 2., sigma / 1000.] {
+        assert_eq!(film(h).mu_eff, 0.25);
+    }
+    let transition = film(2. * sigma);
+    assert!((transition.psi - 0.5).abs() < 1e-14);
+    assert!(transition.mu_eff > 0. && transition.mu_eff < 0.25);
 }
 
 #[test]
@@ -291,25 +409,97 @@ fn cx179_strip() {
 }
 
 #[test]
+fn cx181_associated_separation() {
+    // A 3-4-5 slide saturates friction. Only the *shifted* velocity
+    // belongs to the dual cone. Treating it as physical opens the gap.
+    let mu = r(1, 2);
+    let force = d3::Cone3::new(ri(10), ri(-3), ri(-4));
+    let sliding = d3::Cone3::new(ri(0), ri(3), ri(4));
+    let shifted = d3::Cone3::new(&mu * &ri(5), ri(3), ri(4));
+    assert!(d3::in_friction_cone_exact(&force, &mu));
+    assert!(!d3::in_dual_friction_cone_exact(&sliding, &mu));
+    assert!(d3::in_dual_friction_cone_exact(&shifted, &mu));
+    assert_eq!(force.dot(&sliding), ri(-25));
+    assert_eq!(force.dot(&shifted), ri(0));
+    assert_eq!(shifted.sub(&sliding).n, r(5, 2));
+}
+
+#[test]
 fn cx182_chord() {
     let theta = 32.0_f64;
-    assert!(((theta.cos() * 100_000.0).round() / 100_000.0 - 0.83422).abs() < 1e-12);
-    assert!(((theta.sin() * 100_000.0).round() / 100_000.0 - 0.55143).abs() < 1e-12);
+    let start = Se2::from_parts(So2::from_angle(theta).expect("initial heading"), [0.; 2])
+        .expect("initial pose");
+    let track = 0.5;
+    let dt = 1. / 400.;
+    let near = 1. + 6e-13;
+    // The naive difference of sines loses the whole chord at this
+    // heading. This arithmetic control makes no claim about BD-033.
+    let delta = (near - 1.) / track * dt;
+    assert!(delta > 0.);
+    assert_eq!(theta + delta, theta);
+    for (left, right) in [
+        (1., near),
+        (near, 1.),
+        (1., 1.),
+        (0.5, 1.5),
+        (1.5, 0.5),
+        (-1., 1.),
+    ] {
+        let v = 0.5 * (left + right);
+        let omega = (right - left) / track;
+        let step = Se2::exp(Se2Tangent::new(omega * dt, [v * dt, 0.])).expect("body step");
+        let mut pose = start;
+        for _ in 0..400 {
+            pose = pose.compose(step).expect("integrate body twist");
+        }
+        let [x, y] = pose.translation();
+        let (dx, dy) = d1::constant_twist_chord(v, omega, 1., theta);
+        let [c, s] = pose.unit_complex();
+        let (sin, cos) = (theta + omega).sin_cos();
+        assert!(
+            (x - dx).hypot(y - dy) < 1e-13,
+            "wheels ({left},{right}), got ({x},{y}), expected ({dx},{dy})"
+        );
+        assert!((c - cos).hypot(s - sin) < 1e-13);
+        if (left, right) == (1., near) {
+            assert_eq!(format!("{x:.5},{y:.5}"), "0.83422,0.55143");
+        }
+    }
 }
 
 #[test]
 fn arc() {
     let r = 1.0_f64;
-    let tip = 0.05_f64;
+    let radius = 0.05_f64;
     let dtheta = 120.0_f64.to_radians();
     let x_end = r * (dtheta / 2.0).cos();
-    let padded_chord = x_end + tip;
+    let padded_chord = x_end + radius;
     let sagitta = r * (1.0 - (dtheta / 2.0).cos());
     let true_bound = padded_chord + sagitta;
     assert!((padded_chord - 0.55).abs() < 1e-12);
     assert!((sagitta - 0.50).abs() < 1e-12);
     assert!((true_bound - 1.05).abs() < 1e-12);
     assert!(padded_chord < 1.0 && true_bound > 1.0);
+
+    let at = |angle| {
+        let pose = Se2::exp(Se2Tangent::new(angle, [0., 0.])).expect("planar rotation");
+        tip(pose.transform_point([r, 0.]).expect("rotating tip"), radius)
+    };
+    let chord = at(-dtheta / 2.).union(at(dtheta / 2.));
+    let obstacle = tip([1., 0.], 0.001);
+    assert!(!chord.overlaps(obstacle));
+    assert!(at(0.).overlaps(obstacle));
+    let mut swept = chord;
+    swept.max[0] += sagitta;
+    assert!((swept.max[0] - true_bound).abs() < 1e-14);
+    assert!(swept.overlaps(obstacle));
+    for i in -60..=60 {
+        let sample = at(f64::from(i).to_radians());
+        for axis in 0..3 {
+            assert!(sample.min[axis] >= swept.min[axis] - 1e-14);
+            assert!(sample.max[axis] <= swept.max[axis] + 1e-14);
+        }
+    }
 }
 
 #[test]
@@ -342,12 +532,17 @@ fn lambda() {
 
 #[test]
 fn mode() {
+    use frob_contact::LorentzImpulse;
     let stick_limit = 5.0_f64;
     let load_stick = 4.0_f64;
     let load_slide = 6.0_f64;
     assert!(load_stick <= stick_limit);
     assert!(load_slide > stick_limit);
     assert!((load_slide - stick_limit - 1.0).abs() < 1e-12);
+    for (load, admissible) in [(load_stick, true), (stick_limit, true), (load_slide, false)] {
+        let reaction = LorentzImpulse::new(10., -load, 0.);
+        assert_eq!(reaction.in_lorentz_cone(0.5, 0.), admissible);
+    }
 }
 
 #[test]
@@ -411,6 +606,27 @@ fn cx_traction_kinds_plants() {
     // CX-175 is plan_case=words with numeric=true and case_supplied_by.
     let cx169 = cxs.get("CX-169").expect("CX-169");
     assert_eq!(cx169.plant.len(), 2, "CX-169 must have 2 per-gate plants");
+    for (plant_id, feature, gate) in [
+        ("N18a-13:cx-169", "cx-169", "GATE-TRAC-06"),
+        (
+            "BD-166:margin-base-only-endpoint-only-thin",
+            "margin-base-only",
+            "GATE-TRAC-03",
+        ),
+    ] {
+        let plant = cx169
+            .plant
+            .iter()
+            .find(|p| p.id == plant_id)
+            .expect("CX-169 carrier");
+        assert_eq!(plant.feature.as_deref(), Some(feature));
+        assert_eq!(plant.gates.as_ref().expect("CX-169 gate"), &[gate]);
+    }
+    let backlash = cxs.get("CX-172").expect("CX-172");
+    assert_eq!(
+        backlash.plant[0].feature.as_deref(),
+        Some("mutant-backlash-deadzone")
+    );
     let cx168 = cxs.get("CX-168").expect("CX-168");
     assert_eq!(cx168.plan_case, PlanCase::Words);
     assert!(!cx168.numeric);
@@ -428,13 +644,25 @@ fn cx_traction_kinds_plants() {
     assert_eq!(cx182.same_as, "CX-029");
     assert!(cx182.rule_ids.iter().any(|r| r == "INT-FSIM-05"));
 
-    // CX-176 agrees with PILOT-PT-19 (currently registered/not-run -> rerun = false).
+    // Only a reproduced pilot with its own receipt can discharge CX-176.
     let pilots = load_pilots(&root).expect("load pilots.toml");
     let st19 = rerun_status_in(&pilots, "PILOT-PT-19", Some(&root), None).expect("PILOT-PT-19");
-    assert_eq!(st19, RerunStatus::NotRun);
     let cx176 = cxs.get("CX-176").expect("CX-176");
     assert!(cx176.label.contains("PILOT-PT-19"));
-    assert_eq!(cx176.rerun, Some(false));
+    assert_eq!(cx176.rerun, Some(st19 == RerunStatus::Reproduced));
+    if st19 == RerunStatus::Reproduced {
+        assert!(!cx176.rerun_receipt.is_empty());
+        assert!(
+            pilots
+                .get("PILOT-PT-19")
+                .expect("registered pilot")
+                .results
+                .iter()
+                .any(|result| result.receipt == cx176.rerun_receipt)
+        );
+    } else {
+        assert!(cx176.rerun_receipt.is_empty());
+    }
 
     // Negative control 1: CX-176 with rerun=true while PILOT-PT-19 reads `differs` fails validation.
     let mut differs_pilots = pilots.clone();
@@ -521,12 +749,34 @@ fn cx_traction_kinds_plants() {
             expected_n,
             "expected {expected_n} control(s) for {id}"
         );
-        if matches!(id.as_str(), "CX-168" | "CX-176" | "CX-182") {
+        let row = cxs.get(&id).expect("registered Traction row");
+        let obligation = matches!(id.as_str(), "CX-168" | "CX-182")
+            || (id == "CX-176" && st19 != RerunStatus::Reproduced);
+        for plant in &row.plant {
+            let nc = p2.seed_map.get(&id, &plant.id).expect("plant has an NC");
+            assert_eq!(p1.seed_map.get(&id, &plant.id), Some(nc));
+            let control = matched
+                .iter()
+                .find(|c| c.id == nc)
+                .expect("seeded NC for this plant");
+            assert_eq!(control.kind, row.control_kind);
             assert_eq!(
-                matched[0].state,
-                ControlState::Obligation,
-                "{id} must be Obligation"
+                control.state == ControlState::Obligation,
+                obligation,
+                "{id} {nc}"
             );
+            let gates = plant.gates.as_ref().expect("explicit Traction gates");
+            assert!(
+                !gates.is_empty() && gates.iter().all(|gate| control.gate.contains(gate)),
+                "{id} {nc} gates"
+            );
+            if id == "CX-169" {
+                assert_eq!(
+                    &control.gate, gates,
+                    "crossed transactional and lockstep controls"
+                );
+                assert_eq!(control.feature, plant.feature);
+            }
         }
     }
     let join = join_tree(&tmp, JoinOptions::default()).expect("join_tree");

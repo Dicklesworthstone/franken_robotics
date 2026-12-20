@@ -20,7 +20,7 @@ use frob_core::id::hash_blob;
 use frob_core::registry::ev_matrix::{EV_MATRIX_REL, load as load_ev_matrix};
 use frob_core::registry::toml::{self, Table, Value as TomlValue};
 
-use crate::doctrine::d6::{MAX_MOONSHOT_CAP, moonshot_cap};
+use crate::doctrine::d6::moonshot_cap_status;
 use crate::e2e::json::{JsonValue, obj};
 use crate::exit::close_audit::normalize_close_reason;
 use crate::exit::open::{self, DueReading, Milestone};
@@ -39,7 +39,6 @@ pub const EXIT_RECORD_SCHEMA: &str = "frob.exitrecord/1";
 pub const EXIT_REQUIREMENTS_COUNT: usize = 5;
 pub const EXIT_PROCEDURE_STEPS_COUNT: usize = 12;
 pub const EXIT_DISPOSITIONS_COUNT: usize = 6;
-pub const EXIT_MOONSHOT_CAP: usize = MAX_MOONSHOT_CAP;
 
 /// The four attached check identifiers required at every milestone exit (`N40-05` §5a).
 pub const REQUIRED_ATTACHED_CHECKS: &[&str] =
@@ -704,31 +703,23 @@ pub fn eval_moonshot_cap_check(root: &Path, milestone: Milestone) -> AttachedChe
             };
         }
     };
-    match moonshot_cap(&ev.moonshot_queue, MAX_MOONSHOT_CAP) {
-        Ok(()) => {
-            let active: Vec<String> = ev
-                .moonshot_queue
-                .iter()
-                .filter(|q| q.state == frob_core::registry::ev_matrix::QueueState::Active)
-                .map(|q| q.id.clone())
-                .collect();
-            AttachedCheckPayload {
-                check: "moonshot-cap".into(),
-                milestone: milestone.as_str().into(),
-                section: format!(
-                    "Active Moonshot `[M]` items: {}/{} ({}).",
-                    active.len(),
-                    MAX_MOONSHOT_CAP,
-                    if active.is_empty() {
-                        "none".to_owned()
-                    } else {
-                        active.join(", ")
-                    }
-                ),
-                blocks: Vec::new(),
-                warnings: Vec::new(),
-            }
-        }
+    match moonshot_cap_status(&ev.moonshot_queue) {
+        Ok(status) => AttachedCheckPayload {
+            check: "moonshot-cap".into(),
+            milestone: milestone.as_str().into(),
+            section: format!(
+                "Active Moonshot `[M]` items: {}/{} ({}).",
+                status.active.len(),
+                status.cap,
+                if status.active.is_empty() {
+                    "none".to_owned()
+                } else {
+                    status.active.join(", ")
+                }
+            ),
+            blocks: Vec::new(),
+            warnings: Vec::new(),
+        },
         Err(exceeded) => AttachedCheckPayload {
             check: "moonshot-cap".into(),
             milestone: milestone.as_str().into(),

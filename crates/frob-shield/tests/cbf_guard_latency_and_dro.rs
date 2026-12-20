@@ -194,6 +194,33 @@ fn dro_and_sos_cbf_fail_closed_on_nan_losses_bad_basis_and_clamp_infeasibility()
     assert!(runtime.eval_quadratic(&[]).is_nan());
     assert!(runtime.eval_quadratic(&[0.5, 0.2]).is_nan());
 
+    // Malformed SosBarrierRuntime with truncated gram_f64 or dim == 0 must fail closed to NaN
+    // and StaticClampFallback instead of panicking out-of-bounds inside the 1 kHz control tick.
+    let truncated_runtime = SosBarrierRuntime {
+        dim: 3,
+        gram_f64: vec![1.0; 4],
+        gamma: 2.0,
+    };
+    assert!(truncated_runtime.eval_quadratic(&[0.5, 0.2, 0.1]).is_nan());
+    assert!(matches!(
+        evaluate_sos_cbf_tick(&truncated_runtime, &dro, &[0.5, 0.2, 0.1], 0.5, 1.0, 1.0, 0.0, 10.0),
+        SosCbfTickAction::StaticClampFallback { torque_nm, .. } if torque_nm == 0.0
+    ));
+    let zero_dim_runtime = SosBarrierRuntime {
+        dim: 0,
+        gram_f64: vec![],
+        gamma: 2.0,
+    };
+    assert!(zero_dim_runtime.eval_quadratic(&[]).is_nan());
+
+    // Discrete CBF state whose resulting margin overflows f64 must fail closed (never emit +inf cbf_margin).
+    let overflow_cbf = frob_shield::CbfBarrierState {
+        h_current: -1.5e308,
+        h_predicted: 1.5e308,
+        alpha: 0.25,
+    };
+    assert!(!overflow_cbf.is_safe());
+
     // Conflicting duplicate off-diagonal couplings in synthesize_dsos_barrier must be rejected as NonSymmetric.
     let dup_off = [
         (0, 1, Ratio::new(-1, 4).expect("-1/4")),

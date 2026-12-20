@@ -272,11 +272,15 @@ impl SosBarrierRuntime {
     }
 
     /// Evaluate `B(z) = z^T Q z` in `O(d^2)` with zero heap allocations.
-    /// Fails closed to `NaN` if `basis_z.len() != self.dim` (no silent principal-submatrix truncation).
+    /// Fails closed to `NaN` if `basis_z.len() != self.dim` or `gram_f64` does not match `dim * dim`
+    /// (never panicking or truncating inside the control tick loop).
     #[inline]
     #[must_use]
     pub fn eval_quadratic(&self, basis_z: &[f64]) -> f64 {
-        if basis_z.len() != self.dim {
+        let Some(expected_entries) = self.dim.checked_mul(self.dim) else {
+            return f64::NAN;
+        };
+        if self.dim == 0 || basis_z.len() != self.dim || self.gram_f64.len() != expected_entries {
             return f64::NAN;
         }
         let mut acc = 0.0;

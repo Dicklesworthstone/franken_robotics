@@ -25,16 +25,21 @@ impl CbfBarrierState {
         (1.0 - self.alpha) * self.h_current
     }
 
-    /// True iff parameters are finite, `alpha in (0, 1]`, and the discrete CBF condition holds.
+    /// True iff parameters are finite, `alpha in (0, 1]`, the discrete CBF condition holds,
+    /// and the resulting CBF margin `h_predicted - required_next_margin()` is finite.
     #[must_use]
     pub fn is_safe(&self) -> bool {
+        let required = self.required_next_margin();
+        let margin = self.h_predicted - required;
         self.h_current.is_finite()
             && self.h_predicted.is_finite()
             && self.alpha.is_finite()
             && self.alpha > 0.0
             && self.alpha <= 1.0
+            && required.is_finite()
+            && margin.is_finite()
             && self.h_predicted >= 0.0
-            && self.h_predicted >= self.required_next_margin() - 1e-12
+            && self.h_predicted >= required - 1e-12
     }
 }
 

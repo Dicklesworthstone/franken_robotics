@@ -180,7 +180,8 @@ pub fn paired_bootstrap(
 
     let lo_idx = (((alpha / 2.0) * (resamples as f64)).floor() as usize).min(resamples - 1);
     let hi_idx = ((((1.0 - alpha / 2.0) * (resamples as f64)).ceil() as usize).saturating_sub(1))
-        .min(resamples - 1);
+        .min(resamples - 1)
+        .max(lo_idx);
     let ci_low = means.get(lo_idx).copied()?;
     let ci_high = means.get(hi_idx).copied()?;
 

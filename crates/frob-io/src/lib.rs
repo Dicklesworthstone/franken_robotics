@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use frob_core::qty::Mass;
@@ -397,6 +398,7 @@ pub fn import_mjcf(xml: &str) -> Result<ImportOutcome, ImportError> {
     let mut joints: Vec<JointSpec> = Vec::new();
     let mut loss_entries: Vec<LossEntry> = Vec::new();
     let mut body_stack: Vec<String> = Vec::new();
+    let mut bodies_with_joint: BTreeSet<String> = BTreeSet::new();
 
     for (idx, raw) in xml.lines().enumerate() {
         let line_no = idx + 1;
@@ -428,6 +430,18 @@ pub fn import_mjcf(xml: &str) -> Result<ImportOutcome, ImportError> {
                             severity: LossSeverity::DynamicsApproximated,
                             reason: format!(
                                 "MJCF body frame offset `pos={pos_raw}` not represented in simplified RobotModel"
+                            ),
+                        });
+                    }
+                }
+                for orient in ["quat", "euler", "axisangle", "xyaxes", "zaxis"] {
+                    if let Some(val) = extract_attr(line, orient) {
+                        loss_entries.push(LossEntry {
+                            line: line_no,
+                            tag: format!("body@{orient}"),
+                            severity: LossSeverity::DynamicsApproximated,
+                            reason: format!(
+                                "MJCF body frame orientation `{orient}={val}` not represented in simplified RobotModel"
                             ),
                         });
                     }
@@ -511,13 +525,26 @@ pub fn import_mjcf(xml: &str) -> Result<ImportOutcome, ImportError> {
                     });
                 }
                 let active_body = body_stack.last().map(String::as_str);
-                if let Some(target_j) =
-                    active_body.and_then(|name| joints.iter_mut().rev().find(|j| j.child == name))
+                if let Some(body_name) = active_body
+                    && let Some(target_j) = joints.iter_mut().rev().find(|j| j.child == body_name)
                 {
-                    if let Some(jn) = extract_attr(line, "name") {
-                        target_j.name = jn.to_owned();
+                    if bodies_with_joint.insert(body_name.to_owned()) {
+                        if let Some(jn) = extract_attr(line, "name") {
+                            target_j.name = jn.to_owned();
+                        }
+                        target_j.kind = kind;
+                    } else {
+                        loss_entries.push(LossEntry {
+                            line: line_no,
+                            tag: "joint@multi-dof".to_owned(),
+                            severity: LossSeverity::DynamicsApproximated,
+                            reason: format!(
+                                "additional MJCF joint `{}` on body `{body_name}` cannot share single parent-child edge `{}`",
+                                extract_attr(line, "name").unwrap_or("unnamed"),
+                                target_j.name
+                            ),
+                        });
                     }
-                    target_j.kind = kind;
                 } else {
                     loss_entries.push(LossEntry {
                         line: line_no,

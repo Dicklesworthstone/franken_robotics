@@ -205,4 +205,16 @@ fn causal_blame_digest_paired_bootstrap_and_kitchen_safety_labels_v3() {
             .pfl_max_closing_speed_mps(1.0e-320)
             .is_none()
     );
+
+    // Near-1.0 alpha must never produce an inverted confidence interval (ci_low > ci_high)
+    // when (alpha / 2.0) rounds to 0.5 in IEEE-754 f64.
+    let near_one_alpha = f64::from_bits(1.0_f64.to_bits() - 1);
+    let extreme_ci =
+        paired_bootstrap(&[1.0, 4.0], &[0.0, 0.0], 2, near_one_alpha, 0x5eed).expect("extreme ci");
+    assert!(
+        extreme_ci.ci_low <= extreme_ci.ci_high,
+        "inverted CI: {} > {}",
+        extreme_ci.ci_low,
+        extreme_ci.ci_high
+    );
 }

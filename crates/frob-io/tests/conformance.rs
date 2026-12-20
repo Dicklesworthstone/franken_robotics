@@ -259,4 +259,41 @@ fn importers_prevent_attr_collisions_populate_com_and_avoid_silent_drops() {
             mj.loss_report.entries
         );
     }
+
+    // 3. MJCF body orientation (`quat`/`euler`) and multi-DOF stacked `<joint>` on a single body
+    //    must be reported in LossReport instead of silently dropped or overwriting the first joint.
+    let mjcf_multi = r#"
+<mujoco model="multi-dof-body">
+  <worldbody>
+    <body name="torso">
+      <inertial mass="5.0" diaginertia="0.2 0.2 0.2"/>
+      <body name="hip" quat="0.7071 0 0 0.7071">
+        <inertial mass="1.0" diaginertia="0.01 0.01 0.01"/>
+        <joint name="hip_pitch" type="hinge"/>
+        <joint name="hip_roll" type="slide"/>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>
+"#;
+    let multi = import_mjcf(mjcf_multi).expect("import multi-dof MJCF");
+    let hip_joint = multi
+        .model
+        .joints
+        .iter()
+        .find(|j| j.child == "hip")
+        .expect("hip joint preserved");
+    assert_eq!(hip_joint.name, "hip_pitch");
+    assert!(matches!(hip_joint.kind, frob_model::JointKind::Revolute));
+    for expected_tag in ["body@quat", "joint@multi-dof"] {
+        assert!(
+            multi
+                .loss_report
+                .entries
+                .iter()
+                .any(|e| e.tag == expected_tag && e.severity == LossSeverity::DynamicsApproximated),
+            "missing expected DynamicsApproximated loss `{expected_tag}`: {:?}",
+            multi.loss_report.entries
+        );
+    }
 }

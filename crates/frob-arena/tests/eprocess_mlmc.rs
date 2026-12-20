@@ -175,6 +175,28 @@ fn scorecard_preserves_infeasible_denominator_and_qual_rejects_train_leakage() {
         evaluate_blinded_qualification(&leaked, 0.50),
         Err(QualificationError::NonHeldOutRowLeakage { .. })
     ));
+
+    // Negative control: tampering pub Scorecard fields (inflated aggregate_pass_rate = +inf / 1.0
+    // or dropping infeasible cells from row.summary.total_episodes) cannot forge GATE-QUAL-01.
+    let mut tampered = held_out.clone();
+    tampered.aggregate_pass_rate = f64::INFINITY;
+    tampered.rows[0].summary.total_episodes = 3; // attempted drop of 1 infeasible cell
+    let tampered_verdict = evaluate_blinded_qualification(&tampered, 0.60).expect("recomputed");
+    assert!(!tampered_verdict.qualified);
+    assert!((tampered_verdict.confirmed_pass_rate - 0.50).abs() < 1e-12);
+
+    // Negative control: zero-episode rows disguised by a nonzero top-level total_episodes fail closed.
+    let mut empty_rows = Scorecard::build(
+        "empty-rows",
+        &[("heldout-empty", SplitPartition::ConfirmHeldOut, &[])],
+        false,
+    );
+    empty_rows.total_episodes = 1;
+    empty_rows.aggregate_pass_rate = 1.0;
+    assert!(matches!(
+        evaluate_blinded_qualification(&empty_rows, 0.50),
+        Err(QualificationError::EmptyScorecard)
+    ));
 }
 
 #[test]

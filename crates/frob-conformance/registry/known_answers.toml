@@ -11606,6 +11606,78 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-781"
+section = "§34.9"
+owner = "GATE-WS-02"
+fixture = "key-order-pair"
+same_as = ""
+case = "Canonical identity of the objects `{\"b\":1,\"a\":2}` and `{\"a\":2,\"b\":1}`"
+truth = { kind = "text", value = "One identity: both are read to the same value, the canonical bytes are `{\"a\":2,\"b\":1}`, and the identity is the BLAKE3 hash of those bytes under the schema name as domain string" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "A reader built with key-order canonicalization disabled must fail (N34-18:writer-no-key-sort, the control of GATE-WS-02)", nc = [] }
+derivation = "docs/derivations/key-order-pair.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-782"
+section = "§34.9"
+owner = "GATE-WS-02"
+fixture = "format-roundtrip"
+same_as = ""
+case = "For each of the thirteen formats: 10,000 seeded round trips canonical → value → canonical; where a view exists, 10,000 round trips view → canonical → view; 10,000 single-byte mutations"
+truth = { kind = "text", value = "Zero byte differences in both directions; every mutation either fails to parse or changes the identity; each reader survives 10⁷ fuzz executions with zero panics" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host"]
+control = { text = "Key-order canonicalization disabled (N34-18:writer-no-key-sort)", nc = [] }
+derivation = "docs/derivations/format-roundtrip.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-783"
+section = "§34.11"
+owner = "GATE-WS-03"
+fixture = "auditor-independence"
+same_as = ""
+case = "The offline certificate checker `frob-cert` and its binary `frob-verify`"
+truth = { kind = "text", value = "`cargo tree -p frob-cert` prints one line; the copied directory builds on its stable compiler with no network access; the standalone binary and the in-daemon verb return identical verdicts on the whole conformance corpus; a system-call trace of an audit shows no network and no process creation" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "A checker that reuses `frob-core`'s hashing reproduces a canonicalization defect and passes a bundle whose statement differs (N25b-05:shared-canonicalizer-drops-field)", nc = [] }
+derivation = "docs/derivations/auditor-independence.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-784"
+section = "§34.3"
+owner = "GATE-WS-01"
+fixture = "workspace-plants"
+same_as = ""
+case = "Workspace checks"
+truth = { kind = "text", value = "A deliberate upward edge, a deliberate intra-layer edge against rank, a second asupersync package, an unregistered capsule, an edited generated file and a contract missing a section are each caught" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "The planted violations are the controls: upward edge (BD-003:plant-1-upward-edge); intra-layer edge against rank (N34p4-01:edge-against-rank); second asupersync package (N34-03:plant-3-second-asupersync); unregistered capsule (N34-07:plant-4-unregistered-capsule); edited generated file (BD-004:plant-5-edited-generated-file); contract missing a section (N34-08:plant-6-contract-missing-section); stale stack lock (N33a-05:plant-7-stale-stack-lock)", nc = [], removed_check = "GATE-WS-01 workspace check refusing upward or against-rank edges, duplicate asupersync, unregistered unsafe capsule, hand-edited generated file, incomplete contract, or stale stack lock" }
+derivation = "docs/derivations/workspace-plants.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
 id = "KA-785"
 section = "§35.5, §35.14"
 owner = "GATE-SPARK-15"

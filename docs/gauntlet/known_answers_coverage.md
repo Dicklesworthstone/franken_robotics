@@ -31,6 +31,7 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §30 Ground: calibration against reality | 18 | KA-721 to KA-945 | 0 | 0 |
 | §32 Tether: CLI, daemon, MCP, dashboard, viewer | 12 | KA-755 to KA-766 | 7 | 0 |
 | §33 Suite consumption | 14 | KA-767 to KA-780 | 0 | 0 |
+| §34 Workspace, crates, formats | 4 | KA-781 to KA-784 | 0 | 0 |
 | §35 Numerics and determinism | 21 | KA-785 to KA-805 | 9 | 0 |
 | §37 Safety, security, privacy | 24 | KA-827 to KA-963 | 0 | 0 |
 | §38 | 14 | KA-836 to KA-849 | 0 | 0 |
@@ -42,11 +43,11 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §46 | 7 | KA-908 to KA-914 | 0 | 0 |
 | §47 | 7 | KA-915 to KA-921 | 0 | 0 |
 | Appendices J and L | 18 | KA-922 to KA-939 | 0 | 0 |
-| **Total** | **859** | KA-001 to KA-991 | **67** | **33** |
+| **Total** | **863** | KA-001 to KA-991 | **67** | **33** |
 
-By tier: G0 207 rows, G1 555, G2 13, G3 30, G4 25, G5 29 (sum 859).
+By tier: G0 210 rows, G1 555, G2 13, G3 31, G4 25, G5 29 (sum 863).
 
-By eligibility: eligible 135, obligation: tolerance 33, obligation: control 685, obligation: derivation 3, obligation: rerun 1, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 135, obligation: tolerance 33, obligation: control 689, obligation: derivation 3, obligation: rerun 1, flagged: unreconciled 1, conditional 1.
 
 Shared-fixture `same_as` links: total 23 (printed 13, registry-only 10).
 

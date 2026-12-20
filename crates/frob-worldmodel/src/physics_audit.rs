@@ -119,6 +119,10 @@ impl PhysicsLawfulnessScore {
 }
 
 /// Exact signed Menger curvature through three 2D points `(p0, p1, p2)` (`1/m`).
+///
+/// Uses scale-invariant unit tangents `kappa = 2 * (u1 x u2) / c` so small-step corners
+/// (e.g. `1e-6 m` steps where `a * b * c <= 1e-15`) are not masked as zero curvature and
+/// large coordinates cannot overflow `a * b * c` to `+Inf` (masking curvature as `0.0`).
 #[must_use]
 pub fn menger_curvature(p0: [f64; 2], p1: [f64; 2], p2: [f64; 2]) -> f64 {
     let dx1 = p1[0] - p0[0];
@@ -130,17 +134,26 @@ pub fn menger_curvature(p0: [f64; 2], p1: [f64; 2], p2: [f64; 2]) -> f64 {
     let a = dx1.hypot(dy1);
     let b = dx2.hypot(dy2);
     let c = dx3.hypot(dy3);
-    let denom = a * b * c;
-    if denom <= 1e-15 {
+    if !(a.is_finite() && b.is_finite() && c.is_finite()) {
+        return f64::NAN;
+    }
+    if a <= 1e-15 || b <= 1e-15 || c <= 1e-15 {
         return 0.0;
     }
-    let cross = dx1 * dy2 - dy1 * dx2;
-    (2.0 * cross) / denom
+    let u1x = dx1 / a;
+    let u1y = dy1 / a;
+    let u2x = dx2 / b;
+    let u2y = dy2 / b;
+    let sin_theta = u1x * u2y - u1y * u2x;
+    (2.0 * sin_theta) / c
 }
 
 /// Convert chord length `chord_m` over curvature `kappa` into exact circular arc length (`m`).
 #[must_use]
 fn chord_to_arc_length(chord_m: f64, kappa: f64) -> f64 {
+    if !chord_m.is_finite() || !kappa.is_finite() {
+        return f64::NAN;
+    }
     let ak = kappa.abs();
     if ak <= 1e-12 || chord_m <= 1e-15 {
         return chord_m;
@@ -626,5 +639,71 @@ mod tests {
             err_partial,
             WorldModelError::PhysicsAuditInput { .. }
         ));
+    }
+
+    #[test]
+    fn menger_curvature_catches_small_step_corners_and_non_finite_chords() {
+        // 1e-6 m 90-degree corner: previously a*b*c = 1.4e-18 <= 1e-15 returned 0.0 curvature
+        // and silently passed Ackermann feasibility.
+        let kappa = menger_curvature([0.0, 0.0], [1e-6, 0.0], [1e-6, 1e-6]);
+        let expected = std::f64::consts::SQRT_2 * 1e6;
+        assert!(
+            (kappa - expected).abs() <= expected * 1e-12,
+            "kappa={kappa} expected={expected}"
+        );
+
+        let kin = VehicleKinematics::zoo_ackermann();
+        let micro_kink = vec![
+            TrajectoryPoint {
+                x_m: 0.0,
+                y_m: 0.0,
+                t_s: 0.0,
+            },
+            TrajectoryPoint {
+                x_m: 1e-6,
+                y_m: 0.0,
+                t_s: 0.1,
+            },
+            TrajectoryPoint {
+                x_m: 1e-6,
+                y_m: 1e-6,
+                t_s: 0.2,
+            },
+        ];
+        let score =
+            audit_trajectory("micro-kink", &micro_kink, &kin, 0.85, STANDARD_GRAVITY_MPS2).unwrap();
+        assert!(score.ackermann_infeasible);
+        assert!(!score.is_physically_lawful(1e-6));
+
+        // Huge coordinates whose chord overflows f64 to +Inf must fail closed rather than
+        // returning a finite arc length via `.min(1.0)` or zero curvature via `cross / Inf`.
+        assert!(chord_to_arc_length(f64::INFINITY, 1.0).is_nan());
+        assert!(menger_curvature([-1e308, 0.0], [1e308, 0.0], [1e308, 1e308]).is_nan());
+        let overflow_chord = vec![
+            TrajectoryPoint {
+                x_m: -1e308,
+                y_m: 0.0,
+                t_s: 0.0,
+            },
+            TrajectoryPoint {
+                x_m: 1e308,
+                y_m: 0.0,
+                t_s: 1.0,
+            },
+            TrajectoryPoint {
+                x_m: 1e308,
+                y_m: 1.0,
+                t_s: 2.0,
+            },
+        ];
+        let err = audit_trajectory(
+            "overflow-chord",
+            &overflow_chord,
+            &kin,
+            0.85,
+            STANDARD_GRAVITY_MPS2,
+        )
+        .expect_err("overflowing chord must fail closed");
+        assert!(matches!(err, WorldModelError::PhysicsAuditInput { .. }));
     }
 }

@@ -317,6 +317,11 @@ pub fn run_leace_erasure_with_controls(
     }
 
     let encoding_direction: Vec<f64> = sigma_xy.iter().map(|&c| c / var_y).collect();
+    if encoding_direction.iter().any(|v| !v.is_finite()) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "LEACE encoding direction overflowed finite floating-point range".to_owned(),
+        });
+    }
 
     // Eigendecompose symmetric PSD Sigma_XX = V diag(lambda) V^T.
     let eig = jacobi_symmetric_eigen(&sigma_xx).map_err(|e| WorldModelError::ProbeInput {
@@ -398,6 +403,7 @@ pub fn run_leace_erasure_with_controls(
     }
 
     // Verify post-erasure cross-covariance Cov(Z_leace, Y).
+    // Check finiteness before `.fold(0.0, f64::max)` so NaN cannot be swallowed to 0.0.
     let mut post_cov = vec![0.0; d];
     for i in 0..n {
         let dy = targets[i] - mean_y;
@@ -405,10 +411,18 @@ pub fn run_leace_erasure_with_controls(
             post_cov[j] += (erased[i][j] - mean_x[j]) * dy;
         }
     }
-    let post_erasure_max_cov = post_cov
-        .iter()
-        .map(|&v| (v * inv_n).abs())
-        .fold(0.0_f64, f64::max);
+    let mut post_erasure_max_cov = 0.0_f64;
+    for &v in &post_cov {
+        let cov = (v * inv_n).abs();
+        if !cov.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: "LEACE post-erasure cross-covariance overflowed finite range".to_owned(),
+            });
+        }
+        if cov > post_erasure_max_cov {
+            post_erasure_max_cov = cov;
+        }
+    }
 
     // Matched same-rank random-subspace orthogonal eraser control averaged over `random_controls`
     // deterministic draws (never cherry-picked; capped at 256 draws to stay bounded).
@@ -540,15 +554,15 @@ pub fn run_causal_probe_with_controls(
         });
     }
 
-    let dir_max = leace
-        .encoding_direction
-        .iter()
-        .fold(0.0_f64, |acc, v| acc.max(v.abs()));
-    if !dir_max.is_finite() {
+    if leace.encoding_direction.iter().any(|v| !v.is_finite()) {
         return Err(WorldModelError::ProbeInput {
             detail: "LEACE encoding direction contains non-finite value".to_owned(),
         });
     }
+    let dir_max = leace
+        .encoding_direction
+        .iter()
+        .fold(0.0_f64, |acc, v| acc.max(v.abs()));
     let dir_norm = if dir_max == 0.0 {
         0.0
     } else {
@@ -601,6 +615,11 @@ pub fn run_causal_probe_with_controls(
         .map(|p| p.mean_head_output)
         .sum::<f64>()
         / m;
+    if !mean_d.is_finite() || !mean_o.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "causal dose-response mean overflowed finite floating-point range".to_owned(),
+        });
+    }
     let mut num = 0.0;
     let mut den = 0.0;
     for p in &dose_response {
@@ -608,7 +627,17 @@ pub fn run_causal_probe_with_controls(
         num += dd * (p.mean_head_output - mean_o);
         den += dd * dd;
     }
+    if !num.is_finite() || !den.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "causal dose-response slope regression overflowed finite range".to_owned(),
+        });
+    }
     let observed_slope = if den <= 1e-15 { 0.0 } else { num / den };
+    if !observed_slope.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "causal dose-response observed slope is non-finite".to_owned(),
+        });
+    }
 
     let slope_ok = match target_slope {
         Some(expected) => (observed_slope - expected).abs() <= slope_tolerance.abs(),
@@ -756,5 +785,20 @@ mod tests {
         let huge_lin_y = vec![1e200, 2e200, 3e200, 4e200];
         let r2_huge = linear_r2_1d(&huge_lin_x, &huge_lin_y, 1e-6).expect("scaled huge R^2");
         assert!(r2_huge.is_finite() && r2_huge > 0.99, "r2_huge={r2_huge}");
+
+        // Extreme deltas whose OLS denominator overflows f64 to +Inf must fail closed rather
+        // than returning observed_slope = 0.0 or NaN.
+        let err_delta = run_causal_probe(
+            &latents,
+            &speed,
+            &[0.0, 0.0, 0.0, 0.0],
+            0.0,
+            &[-1e200, 1e200],
+            Some(0.0),
+            0.1,
+            9,
+        )
+        .expect_err("overflowing dose-response delta variance must fail closed");
+        assert!(matches!(err_delta, WorldModelError::ProbeInput { .. }));
     }
 }

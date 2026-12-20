@@ -480,24 +480,38 @@ fn cx_kinds_plants_labels() {
     assert_eq!(cx195.rerun, Some(true));
     assert!(!cx195.rerun_receipt.trim().is_empty());
 
-    // Negative control 1: relabelling CX-195 as DESIGN while keeping rerun=true fails validation.
+    // Negative control 1: relabelling CX-195 as DESIGN while keeping rerun=true fails either at
+    // strict parse time (`rerun` permitted on FACT entries only) or at validation (`FactWithoutRerun`).
     let mut bad_design = cxs.all().to_vec();
     let r195 = bad_design
         .iter_mut()
         .find(|r| r.id == "CX-195")
         .expect("CX-195");
     r195.label = "DESIGN".to_owned();
-    let parsed_design = Counterexamples::parse_str(
+    match Counterexamples::parse_str(
         &serialize_counterexamples_file(&bad_design),
         COUNTEREXAMPLES_PATH,
-    )
-    .expect("parse design-relabelled cxs");
-    let rep_design = validate_cx(&parsed_design, &CxValidationOptions::for_root(&root));
-    assert!(
-        rep_design.has_reason(HarnessReason::FactWithoutRerun),
-        "relabelled DESIGN CX-195 with rerun=true must fail FactWithoutRerun, got {:?}",
-        rep_design.errors
-    );
+    ) {
+        Err(err) => {
+            assert_eq!(
+                err.row.as_deref(),
+                Some("CX-195"),
+                "parse-time refusal for relabelled DESIGN CX-195 must name CX-195: {err}"
+            );
+            assert!(
+                err.message.contains("FACT"),
+                "parse-time refusal for relabelled DESIGN CX-195 must cite FACT-only rerun rule: {err}"
+            );
+        }
+        Ok(parsed_design) => {
+            let rep_design = validate_cx(&parsed_design, &CxValidationOptions::for_root(&root));
+            assert!(
+                rep_design.has_reason(HarnessReason::FactWithoutRerun),
+                "relabelled DESIGN CX-195 with rerun=true must fail FactWithoutRerun, got {:?}",
+                rep_design.errors
+            );
+        }
+    }
 
     // Negative control 2: PILOT-PT-16 reading `differs` refuses CX-195 with `rerun = true`,
     // and accepts it only when `rerun = false` and `rerun_receipt` is empty.
@@ -633,9 +647,35 @@ fn no_plant_in_release() {
         if !manifest.is_file() {
             continue;
         }
-        let bytes = fs::read(&manifest).expect("read Cargo.toml");
-        let parsed = frob_toml::parse(&bytes).expect("parse Cargo.toml");
+        let raw = fs::read_to_string(&manifest).expect("read Cargo.toml");
         checked += 1;
+        // Extract only the `[features]` table so dotted keys under `[package]`/`[dependencies]`
+        // (e.g., `version.workspace = true`) stay outside frob_core's strict registry TOML subset.
+        let mut features_section = String::new();
+        let mut in_features = false;
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') && !trimmed.starts_with("[[") {
+                if trimmed == "[features]" {
+                    in_features = true;
+                    features_section.push_str(line);
+                    features_section.push('\n');
+                    continue;
+                }
+                if in_features {
+                    break;
+                }
+            }
+            if in_features {
+                features_section.push_str(line);
+                features_section.push('\n');
+            }
+        }
+        if features_section.is_empty() {
+            continue;
+        }
+        let parsed = frob_toml::parse(features_section.as_bytes())
+            .unwrap_or_else(|e| panic!("parse [features] of {}: {e}", manifest.display()));
         if let Some(TomlValue::Table(features)) = parsed.get("features")
             && let Some(TomlValue::Array(defaults)) = features.get("default")
         {

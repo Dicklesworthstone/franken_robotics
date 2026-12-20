@@ -1592,6 +1592,53 @@ pub fn brown_conrady_inverse(
     brown_conrady_inverse_unchecked(r_d, k1, k2, r_max, d_max)
 }
 
+#[inline]
+fn dd_two_sum(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let v = s - a;
+    let e = (a - (s - v)) + (b - v);
+    (s, e)
+}
+
+#[inline]
+fn dd_two_prod(a: f64, b: f64) -> (f64, f64) {
+    let p = a * b;
+    let e = a.mul_add(b, -p);
+    (p, e)
+}
+
+#[inline]
+fn dd_add(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    let (s, e) = dd_two_sum(a.0, b.0);
+    dd_two_sum(s, e + a.1 + b.1)
+}
+
+#[inline]
+fn dd_mul(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    let (p, e) = dd_two_prod(a.0, b.0);
+    dd_two_sum(p, e + a.0 * b.1 + a.1 * b.0)
+}
+
+/// Compensated double-double residual `r * (1 + k1 * r^2 + k2 * r^4) - r_d` eliminating
+/// naive `f64` rounding plateaus when `d'(r)` is near-flat (`1e-9 .. 1e-4`).
+#[inline]
+fn brown_conrady_residual_dd(r: f64, k1: f64, k2: f64, r_d: f64) -> f64 {
+    let r_dd = (r, 0.0);
+    let r2 = dd_mul(r_dd, r_dd);
+    let r4 = dd_mul(r2, r2);
+    let t1 = dd_mul((k1, 0.0), r2);
+    let t2 = dd_mul((k2, 0.0), r4);
+    let poly = dd_add((1.0, 0.0), dd_add(t1, t2));
+    let val = dd_mul(r_dd, poly);
+    let res = dd_add(val, (-r_d, 0.0));
+    let total = res.0 + res.1;
+    if total.is_finite() {
+        total
+    } else {
+        brown_conrady_forward(r, k1, k2) - r_d
+    }
+}
+
 fn brown_conrady_inverse_unchecked(
     r_d: f64,
     k1: f64,
@@ -1628,7 +1675,7 @@ fn brown_conrady_inverse_unchecked(
     let mut hi = r_max;
     let mut r = r_d.clamp(lo, hi);
     for iter in 0..128 {
-        let fr = brown_conrady_forward(r, k1, k2) - r_d;
+        let fr = brown_conrady_residual_dd(r, k1, k2, r_d);
         if fr == 0.0 {
             return Ok(r);
         }
@@ -1649,20 +1696,20 @@ fn brown_conrady_inverse_unchecked(
         let step = (next - r).abs();
         r = next;
         if use_newton && step <= DISTORTION_NEWTON_TOL {
-            let fr_next = brown_conrady_forward(r, k1, k2) - r_d;
+            let fr_next = brown_conrady_residual_dd(r, k1, k2, r_d);
             if fr_next == 0.0 {
                 return Ok(r);
             }
             if fr_next < 0.0 {
                 lo = r;
                 let probe = (r + DISTORTION_NEWTON_TOL).min(hi);
-                if probe == hi || brown_conrady_forward(probe, k1, k2) >= r_d {
+                if probe == hi || brown_conrady_residual_dd(probe, k1, k2, r_d) >= 0.0 {
                     return Ok(r);
                 }
             } else {
                 hi = r;
                 let probe = (r - DISTORTION_NEWTON_TOL).max(lo);
-                if probe == lo || brown_conrady_forward(probe, k1, k2) <= r_d {
+                if probe == lo || brown_conrady_residual_dd(probe, k1, k2, r_d) <= 0.0 {
                     return Ok(r);
                 }
             }
@@ -4270,18 +4317,43 @@ mod tests {
         let err = validate_brown_conrady_monotone(-2.0e307, 2.0e307, 1.0).unwrap_err();
         assert_eq!(err.refusal_code(), "FROB-REF-802");
 
-        // Near-flat strictly monotone barrel lens: min d'(r) = 3e-6 at r = 1.0 (well above 1e-9).
-        // Inverse must still certify |r_est - r_true| <= DISTORTION_NEWTON_TOL (1e-12).
-        let k1 = -1.0 / 3.0 + 1.0e-6;
+        // Small-slope strictly monotone barrel lens (min d'(r) = 3e-4 at r = 1.0): forward f64
+        // quantization floor 0.5*ULP/d'(r) < 2e-13, so round-trip must meet |r_est - r_true| <= 1e-12.
+        let k1_mid = -1.0 / 3.0 + 1.0e-4;
         let k2 = 0.0;
         let r_max = 1.0;
+        validate_brown_conrady_monotone(k1_mid, k2, r_max).expect("strictly monotone");
+        for &r_true in &[0.999_99_f64, 0.999_999_f64, 0.999_5_f64] {
+            let r_d = brown_conrady_forward(r_true, k1_mid, k2);
+            let r_est = brown_conrady_inverse(r_d, k1_mid, k2, r_max).expect("inverse");
+            assert!(
+                (r_est - r_true).abs() <= DISTORTION_NEWTON_TOL,
+                "expected |{r_est} - {r_true}| <= {DISTORTION_NEWTON_TOL}, got {:.3e}",
+                (r_est - r_true).abs()
+            );
+        }
+
+        // Near-flat strictly monotone barrel lens: min d'(r) = 3e-6 at r = 1.0 (well above 1e-9).
+        // Compensated inversion must solve the exact polynomial equation `d(r) = r_d` to within
+        // `|delta_r| <= DISTORTION_NEWTON_TOL` (1e-12), while round-trip error vs `r_true` is
+        // bounded by `DISTORTION_NEWTON_TOL` plus the unavoidable 53-bit `r_d` quantization floor
+        // `f64::EPSILON * r_d / d'(r_true)` (~5.2e-12 at r = 0.999999 where d'(r) = 5e-6).
+        let k1 = -1.0 / 3.0 + 1.0e-6;
         validate_brown_conrady_monotone(k1, k2, r_max).expect("strictly monotone");
         for &r_true in &[0.999_99_f64, 0.999_999_f64, 0.999_5_f64] {
             let r_d = brown_conrady_forward(r_true, k1, k2);
             let r_est = brown_conrady_inverse(r_d, k1, k2, r_max).expect("inverse");
+            let dprime_est = 1.0 + 3.0 * k1 * r_est * r_est;
+            let eq_err_r = brown_conrady_residual_dd(r_est, k1, k2, r_d).abs() / dprime_est;
             assert!(
-                (r_est - r_true).abs() <= DISTORTION_NEWTON_TOL,
-                "expected |{r_est} - {r_true}| <= {DISTORTION_NEWTON_TOL}, got {:.3e}",
+                eq_err_r <= DISTORTION_NEWTON_TOL,
+                "expected equation root error <= {DISTORTION_NEWTON_TOL}, got {eq_err_r:.3e} at r_true={r_true}"
+            );
+            let dprime_true = 1.0 + 3.0 * k1 * r_true * r_true;
+            let roundtrip_bound = DISTORTION_NEWTON_TOL + (f64::EPSILON * r_d) / dprime_true;
+            assert!(
+                (r_est - r_true).abs() <= roundtrip_bound,
+                "expected |{r_est} - {r_true}| <= {roundtrip_bound:.3e}, got {:.3e}",
                 (r_est - r_true).abs()
             );
         }

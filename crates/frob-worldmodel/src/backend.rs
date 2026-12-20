@@ -6267,21 +6267,21 @@ while True:
         write_f({
             "schema": "frob.wm.ipc/1",
             "status": "ok",
-            "latent_dim": 4,
-            "input": {"num_frames": 2, "fps_num": 8, "fps_den": 1, "frame_stride": 1, "width": 4, "height": 4, "resize": "native"},
-            "heads": [{"name": "speed_mps", "kind": "scalar", "output_shape": [1], "unit": "m/s", "frame": "ego"}],
-            "decoder": {"has_video_decoder": False},
-            "taps": {"read": ["encoder.layer.0"], "write": []},
-            "licence": {"license_id": "Apache-2.0"},
-            "worker": {"supports_random_init": False},
-            "outputs": [],
+            "description": {
+                "latent_dim": 4,
+                "input": {"num_frames": 2, "width": 4, "height": 4},
+                "heads": [{"name": "speed_mps", "output_shape": [1]}],
+                "decoder": {"has_video_decoder": False},
+                "taps": {"read": ["encoder.layer.0"], "write": []},
+                "supports_random_init": False,
+            },
         })
     elif job == "infer":
         write_f({
             "schema": "frob.wm.ipc/1",
             "job_id": req["job_id"],
             "status": "ok",
-            "speed_mps": float(req["seed"]) + 0.5,
+            "speed_mps": float(req["params"]["seed"]) + 0.5,
             "collision_risk": 0.1,
             "outputs": [],
         })
@@ -6291,10 +6291,8 @@ while True:
 "#;
         fs::write(&stub, script).unwrap();
         let man_toml = concat!(
-            "schema = \"frob.wm.manifest/1\"\n",
+            "schema = \"frob.worldmodel/1\"\n",
             "model_id = \"test-raw-cache\"\n",
-            "model_version = \"1.0.0\"\n",
-            "model_weight_id = \"1111111111111111111111111111111111111111111111111111111111111111\"\n",
             "latent_dim = 4\n",
             "[input]\n",
             "num_frames = 2\n",
@@ -6306,7 +6304,7 @@ while True:
             "resize = \"native\"\n",
             "[[head]]\n",
             "name = \"speed_mps\"\n",
-            "kind = \"scalar\"\n",
+            "kind = \"speed\"\n",
             "output_shape = [1]\n",
             "unit = \"m/s\"\n",
             "frame = \"ego\"\n",
@@ -6479,9 +6477,12 @@ while True:
     jid = req.get("job_id", "j")
     if job == "describe":
         write_frame({"schema": "frob.wm.ipc/1", "job_id": jid, "status": "ok", "description": {
+            "latent_dim": 4,
             "input": {"num_frames": 2, "width": 4, "height": 4},
             "heads": [{"name": "speed", "output_shape": [1]}],
-            "taps_read": [], "taps_write": [], "supports_random_init": False,
+            "decoder": {"has_video_decoder": False},
+            "taps": {"read": [], "write": []},
+            "supports_random_init": False,
         }})
     elif job == "infer":
         call_idx += 1
@@ -6495,48 +6496,58 @@ while True:
             "outputs": [],
         })
     elif job == "shutdown":
-        write_frame({"schema": "frob.wm.ipc/1", "job_id": jid, "status": "ok"})
+        write_frame({"schema": "frob.wm.ipc/1", "job_id": jid, "status": "ok", "outputs": []})
         break
 "#,
         )
         .unwrap();
         let man_toml = concat!(
-            "schema = \"frob.wm_manifest/1\"\n",
+            "schema = \"frob.worldmodel/1\"\n",
             "model_id = \"d2-test-wm\"\n",
-            "family = \"test\"\n",
-            "version = \"1\"\n",
-            "checkpoint_source = \"test\"\n",
-            "weight_files = [\"w.bin\"]\n",
-            "weight_sha256 = [\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]\n",
-            "licence_id = \"Apache-2.0\"\n",
-            "licence_text_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n",
-            "commercial_use = true\n",
-            "attribution_required = false\n",
-            "share_alike = false\n",
-            "prohibited_uses = []\n",
-            "[release_facts]\n",
-            "input_num_frames = 2\n",
-            "input_width = 4\n",
-            "input_height = 4\n",
-            "input_fps = 8.0\n",
-            "taps_read = []\n",
-            "taps_write = []\n",
-            "licence_id = \"Apache-2.0\"\n",
-            "supports_random_init = false\n",
-            "[[release_facts.heads]]\n",
+            "latent_dim = 4\n",
+            "[input]\n",
+            "num_frames = 2\n",
+            "fps_num = 8\n",
+            "fps_den = 1\n",
+            "frame_stride = 1\n",
+            "width = 4\n",
+            "height = 4\n",
+            "resize = \"native\"\n",
+            "[[head]]\n",
             "name = \"speed\"\n",
             "kind = \"speed\"\n",
             "output_shape = [1]\n",
-            "dt_s = 0.1\n",
-            "[release_facts.sources]\n",
+            "unit = \"m/s\"\n",
+            "frame = \"ego\"\n",
+            "dt_s = \"0.1\"\n",
+            "[decoder]\n",
+            "has_video_decoder = false\n",
+            "[taps]\n",
+            "read = []\n",
+            "write = []\n",
+            "[licence]\n",
+            "license_id = \"Apache-2.0\"\n",
+            "[worker]\n",
+            "supports_random_init = false\n",
+            "[authorization]\n",
+            "execution_authorized = false\n",
+            "hardware_safety_signoff = false\n",
+            "sim_to_real_certified = false\n",
+            "[source]\n",
+            "\"latent_dim\" = \"test\"\n",
             "\"input.num_frames\" = \"test\"\n",
+            "\"input.fps_num\" = \"test\"\n",
+            "\"input.fps_den\" = \"test\"\n",
+            "\"input.frame_stride\" = \"test\"\n",
             "\"input.width\" = \"test\"\n",
             "\"input.height\" = \"test\"\n",
-            "\"input.fps\" = \"test\"\n",
-            "\"heads\" = \"test\"\n",
+            "\"input.resize\" = \"test\"\n",
+            "\"head.speed\" = \"test\"\n",
+            "\"decoder.has_video_decoder\" = \"test\"\n",
             "\"taps.read\" = \"test\"\n",
             "\"taps.write\" = \"test\"\n",
             "\"licence.license_id\" = \"test\"\n",
+            "\"worker.supports_random_init\" = \"test\"\n",
         );
         let manifest =
             crate::license::parse_world_model_manifest_toml(man_toml.as_bytes()).unwrap();

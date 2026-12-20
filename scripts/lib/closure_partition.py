@@ -30,6 +30,7 @@ Emits `frob.closure-partition/1` JSON.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import subprocess
@@ -282,10 +283,18 @@ def load_static_workspace(repo_root: Path) -> Dict[str, CrateManifest]:
     manifest_paths: List[Path] = []
     for pattern in members_globs:
         for match in sorted(repo_root.glob(str(pattern))):
-            rel = str(match.relative_to(repo_root))
-            if rel in exclude_set:
+            rel = match.relative_to(repo_root).as_posix()
+            if rel in exclude_set or any(
+                fnmatch.fnmatchcase(rel, str(ex)) for ex in exclude_set
+            ):
                 continue
-            cand = match / "Cargo.toml" if match.is_dir() else match
+            if match.is_dir():
+                cand = match / "Cargo.toml"
+            elif match.is_file() and match.name == "Cargo.toml":
+                cand = match
+            else:
+                # Ignore stray non-manifest files matching member globs (e.g. crates/.DS_Store).
+                continue
             if cand.is_file():
                 manifest_paths.append(cand)
 

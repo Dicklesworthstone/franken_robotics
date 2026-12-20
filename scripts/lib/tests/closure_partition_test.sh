@@ -131,6 +131,13 @@ printf 'pub fn beta() -> u32 { alpha::alpha() }\n' > "${SYNTH_WS}/crates/beta/sr
 SYNTH_A="${TMP_ROOT}/synth_a.json"
 SYNTH_B="${TMP_ROOT}/synth_b.json"
 python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${SYNTH_WS}" --mode static --json > "${SYNTH_A}"
+# Plant stray non-UTF-8 binary & doc files matching `crates/*` (e.g. macOS .DS_Store, README.md);
+# member discovery must ignore them and produce the identical partition & Merkle digest.
+python3 - "${SYNTH_WS}/crates/.DS_Store" <<'PY'
+import pathlib, sys
+pathlib.Path(sys.argv[1]).write_bytes(b"\x00\x00\x00\x01Bud1" + b"\x00" * 19 + b"\x86\xff\xfe")
+PY
+printf '# Not a crate manifest\n' > "${SYNTH_WS}/crates/README.md"
 python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${SYNTH_WS}" --mode static --json > "${SYNTH_B}"
 
 # Mutate 1 byte in alpha/src/lib.rs

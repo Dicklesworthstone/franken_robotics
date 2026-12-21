@@ -450,5 +450,32 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2546 | KA-077 | GATE-AUGUR-17 | mutation | M1 | runnable | — | N10a-11:ka-077 |
 | NC-2547 | KA-079 | GATE-SKEL-06 | mutation | M1 | runnable | — | N10a-11:ka-079 |
 | NC-2548 | KA-080 | GATE-AUGUR-17 | mutation | M1 | runnable | — | N10a-11:ka-080 |
+| NC-2549 | CX-145 | GATE-KIN-04 | mutation | M1 | obligation | — | frob-dyn::contact::sequential_island_impulse |
+| NC-2550 | CX-146 | GATE-KIN-05, GATE-PHYLUM-02 | mutation | M2 | obligation | — | frob-dyn::batch::capacity_grouped_reduction |
+| NC-2551 | CX-147 | GATE-FID-06 | mutation | M2 | obligation | — | frob-dyn::contact::position_level_penetration_pop |
+| NC-2552 | CX-148 | GATE-FID-05, GATE-FID-06, GATE-TRAC-04 | mutation | M2 | obligation | — | frob-dyn::contact::pyramid_friction_cone |
+| NC-2553 | CX-149 | GATE-FID-01, GATE-FID-02 | planted-input | M2 | obligation | — | frob-dyn::fidelity::state_envelope_without_decision_check |
+| NC-2554 | CX-150 | GATE-KIN-04 | mutation | M1 | obligation | — | frob-dyn::transaction::score_faulted_as_failed |
+| NC-2555 | CX-151 | GATE-FID-03 | mutation | M2 | obligation | — | frob-dyn::referee::truncate_contacts_at_21 |
+| NC-2556 | CX-152 | GATE-FID-07 | planted-input | M2 | obligation | — | frob-dyn::shadow::inflated_referee_coverage_receipt |
+| NC-2557 | CX-383 | GATE-FID-07 | planted-input | M1 | obligation | — | the referee coverage record |
+| NC-2558 | CX-530 | GATE-KIN-08 | mutation | M2 | obligation | — | frob-dyn::queue::reset_only_row_class_sort |
+| NC-2559 | CX-531 | GATE-KIN-08 | mutation | M2 | obligation | — | frob-dyn::queue::no_live_world_regroup |
+| NC-2560 | CX-532 | GATE-KIN-08 | mutation | M2 | obligation | — | frob-dyn::queue::class_bound_sized_tree |
+| NC-2561 | CX-533 | GATE-KIN-09 | mutation | M8 | obligation | — | frob-dyn::tiles::velocity_only_separation_bound |
+| NC-2562 | CX-536 | GATE-KIN-10 | mutation | M6 | obligation | — | frob-dyn::adjoint::zero_stick_gradient_as_stationary |
+| NC-2563 | CX-537 | GATE-KIN-10 | mutation | M6 | obligation | — | frob-dyn::adjoint::drop_one_sided_label |
+| NC-2564 | CX-538 | GATE-KIN-11 | mutation | M2 | obligation | — | frob-dyn::loop_elim::arbitrary_branch_root |
+| NC-2565 | CX-539 | GATE-KIN-11 | mutation | M2 | obligation | — | frob-dyn::loop_elim::omit_transmission_angle_refusal |
+| NC-2566 | CX-540 | GATE-KIN-12 | mutation | M2 | obligation | — | frob-dyn::sparse::skip_self_contact_fill |
+| NC-2567 | CX-541 | GATE-KIN-12 | planted-input | M2 | obligation | — | frob-dyn::sparse::claim_chain_sparsity_gain |
+| NC-2568 | CX-542 | GATE-KIN-13 | mutation | M2 | obligation | — | frob-dyn::held_cmd::exact_plant_a22_only |
+| NC-2569 | CX-543 | GATE-KIN-13 | planted-input | M2 | obligation | — | frob-dyn::held_cmd::stability_label_for_deadline |
+| NC-2570 | CX-544 | GATE-KIN-13 | planted-input | M2 | obligation | — | frob-dyn::held_cmd::halve_control_clock_in_refinement |
+| NC-2571 | GATE-KIN-02 | GATE-KIN-02 | mutation | M1 | obligation | — | BD-089:drop-coriolis-term-in-aba |
+| NC-2572 | GATE-KIN-03 | GATE-KIN-03 | mutation | M2 | obligation | — | BD-150:transpose-mass-matrix-offdiag |
+| NC-2573 | GATE-KIN-07 | GATE-KIN-07 | mutation | M2 | obligation | — | BD-212:suppress-degraded-overflow-flag |
+| NC-2574 | GATE-FID-04 | GATE-FID-04 | mutation | M3 | obligation | — | BD-265:shuffle-stratum-rank-order |
+| NC-2575 | GATE-FID-08 | GATE-FID-08 | mutation | M3 | obligation | — | BD-264:planted-between-tier-reversal |
 
-Summary: 445 controls (obligation: 126, runnable: 319; history records: 0).
+Summary: 472 controls (obligation: 153, runnable: 319; history records: 0).

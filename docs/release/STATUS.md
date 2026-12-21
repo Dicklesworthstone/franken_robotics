@@ -96,8 +96,8 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-GAUNT-11 | known-answer | open |  | 0 of 9 caught | — |
 | GATE-GROUND-01 | known-answer | open |  | 0 of 6 caught | — |
 | GATE-KIN-01 | known-answer | open |  | 0 of 5 caught | — |
-| GATE-KIN-02 | parity | open |  | **none registered** | — |
-| GATE-KIN-04 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-KIN-02 | parity | open |  | 0 of 1 caught | — |
+| GATE-KIN-04 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-LEMMA-03 | known-answer | open |  | 0 of 7 caught | — |
 | GATE-LEMMA-04 | proof | open |  | **none registered** | — |
 | GATE-MARROW-01 | known-answer | open |  | 0 of 26 caught | — |
@@ -197,29 +197,29 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-CORTEX-18 | known-answer | open |  | **none registered** | — |
 | GATE-CORTEX-19 | known-answer | open |  | **none registered** | — |
 | GATE-CORTEX-20 | known-answer | open |  | **none registered** | — |
-| GATE-FID-01 | fidelity | open |  | **none registered** | — |
-| GATE-FID-03 | fidelity | open |  | **none registered** | — |
-| GATE-FID-06 | known-answer | open |  | **none registered** | — |
-| GATE-FID-07 | fidelity | open |  | **none registered** | — |
+| GATE-FID-01 | fidelity | open |  | 0 of 1 caught | — |
+| GATE-FID-03 | fidelity | open |  | 0 of 1 caught | — |
+| GATE-FID-06 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-FID-07 | fidelity | open |  | 0 of 2 caught | — |
 | GATE-GAUNT-03 | known-answer | open |  | 0 of 43 caught | — |
 | GATE-GAUNT-06 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-GAUNT-07 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-HAB-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-HAB-13 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-HAB-16 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-KIN-03 | parity | open |  | **none registered** | — |
-| GATE-KIN-04 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-KIN-05 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-KIN-03 | parity | open |  | 0 of 1 caught | — |
+| GATE-KIN-04 | known-answer | open |  | 0 of 3 caught | — |
+| GATE-KIN-05 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-KIN-06 | parity | open |  | 0 of 1 caught | — |
-| GATE-KIN-07 | known-answer | open |  | **none registered** | — |
-| GATE-KIN-08 | performance | blocked: claim reading |  | **none registered** | — |
-| GATE-KIN-11 | parity | blocked: claim reading |  | **none registered** | — |
-| GATE-KIN-12 | performance | blocked: claim reading |  | **none registered** | — |
-| GATE-KIN-13 | known-answer | open |  | **none registered** | — |
+| GATE-KIN-07 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-KIN-08 | performance | open |  | 0 of 3 caught | — |
+| GATE-KIN-11 | parity | open |  | 0 of 2 caught | — |
+| GATE-KIN-12 | performance | open |  | 0 of 2 caught | — |
+| GATE-KIN-13 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-LEMMA-03 | known-answer | open |  | 0 of 7 caught | — |
 | GATE-MARROW-05 | known-answer | open |  | **none registered** | — |
 | GATE-MARROW-06 | known-answer | open |  | 0 of 2 caught | — |
-| GATE-PHYLUM-02 | known-answer | open |  | **none registered** | — |
+| GATE-PHYLUM-02 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-PHYLUM-03 | performance | open |  | **none registered** | — |
 | GATE-PHYLUM-04 | performance | open |  | **none registered** | — |
 | GATE-PHYLUM-09 | performance | blocked: claim reading |  | **none registered** | — |
@@ -263,7 +263,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-TETHER-08 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-TRAC-01 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-TRAC-03 | fidelity | open |  | **none registered** | — |
-| GATE-TRAC-04 | known-answer | open |  | 0 of 3 caught | — |
+| GATE-TRAC-04 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-TRAC-06 | known-answer | open |  | **none registered** | — |
 | GATE-TRAC-10 | known-answer | open |  | **none registered** | — |
 | GATE-TRAC-12 | known-answer | open |  | **none registered** | — |
@@ -342,10 +342,10 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-CORTEX-15 | known-answer | open |  | **none registered** | — |
 | GATE-CORTEX-16 | parity | open |  | **none registered** | — |
 | GATE-CORTEX-21 | known-answer | open |  | **none registered** | — |
-| GATE-FID-02 | fidelity | open |  | **none registered** | — |
-| GATE-FID-04 | fidelity | open |  | **none registered** | — |
-| GATE-FID-05 | known-answer | open |  | **none registered** | — |
-| GATE-FID-08 | known-answer | open |  | **none registered** | — |
+| GATE-FID-02 | fidelity | open |  | 0 of 1 caught | — |
+| GATE-FID-04 | fidelity | open |  | 0 of 1 caught | — |
+| GATE-FID-05 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-FID-08 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-FOUNDRY-15 | known-answer | open |  | **none registered** | — |
 | GATE-GAUNT-04 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-GAUNT-06 | known-answer | open |  | 0 of 4 caught | — |
@@ -667,7 +667,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-HAB-08 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-HAB-09 | fidelity | open |  | 0 of 1 caught | — |
 | GATE-HAB-15 | design-comparison | open |  | 0 of 1 caught | — |
-| GATE-KIN-10 | design-comparison | blocked: claim reading |  | **none registered** | — |
+| GATE-KIN-10 | design-comparison | open |  | 0 of 2 caught | — |
 | GATE-REFLEX-10 | design-comparison | open |  | **none registered** | — |
 | GATE-TENFOLD-09 | performance | open |  | 0 of 7 caught | — |
 | GATE-TRAC-09 | fidelity | open |  | **none registered** | — |
@@ -727,7 +727,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-CORTEX-17 | design-comparison | open |  | **none registered** | — |
 | GATE-FID-09 | known-answer | open |  | 0 of 5 caught | — |
 | GATE-FOUNDRY-11 | known-answer | open |  | **none registered** | — |
-| GATE-KIN-09 | known-answer | open |  | **none registered** | — |
+| GATE-KIN-09 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-LEMMA-03 | known-answer | open |  | 0 of 7 caught | — |
 | GATE-REFLEX-09 | design-comparison | open |  | **none registered** | — |
 | GATE-SHIELD-05 | known-answer | open |  | **none registered** | — |

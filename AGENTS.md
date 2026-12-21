@@ -83,7 +83,8 @@ The goal is working code. A Bead is done when its code and its tests exist and p
   `br update <id> --status batch_pending --actor <You> --no-auto-flush --transition-comment "<commit sha>; tests:
   <exact test names>; acceptance: <item -> test>; not done: <anything>"`. Only the orchestrator closes, after it
   re-runs the tests; the tracker refuses every other close. An honest "not done: X" keeps the Bead open and is
-  worth more than a false close.
+  worth more than a false close. Before closing a batch, the orchestrator also runs `scripts/test_product.sh` at
+  the exact commit and closes nothing while it exits non-zero.
 - **No process artifacts.** No new ledgers, dashboards, certificates, status reports or meta-Beads unless a Bead
   names them as its deliverable. Guard and refusal paths never close a Bead whose positive capability is missing.
 - **Staging files and sync.** Do not edit `planning/fable/beads/defs/` or run `sync_beads.py`; report a wrong Bead

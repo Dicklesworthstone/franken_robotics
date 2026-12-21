@@ -244,6 +244,9 @@ pub fn format_row_toml(row: &Row) -> String {
         };
         let _ = writeln!(out, "safe = {}", toml_str(s));
     }
+    if !row.amendment.is_empty() {
+        let _ = writeln!(out, "amendment = {}", toml_str(&row.amendment));
+    }
     out
 }
 

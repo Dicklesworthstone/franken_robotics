@@ -100,6 +100,7 @@ fn synthetic_numeric_row(
         due: "M0".to_owned(),
         printed: String::new(),
         slug: String::new(),
+        amendment: String::new(),
         safe,
     }
 }

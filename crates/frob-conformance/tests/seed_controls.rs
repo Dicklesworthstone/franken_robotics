@@ -25,8 +25,8 @@ use frob_conformance::counterexamples::{
     PLAN_TIME_KA_STATED_CONTROL_COUNT, PLAN_TIME_SAME_AS_COUNT, PLAN_TIME_WORD_ONLY_COUNT,
     PLAN_TIME_WORD_ONLY_IDS, RULE_GATES_PATH, RuleGates, SEED_FINDINGS_PATH, SEED_MAP_PATH,
     SeedFindingKind, SeedFindings, SeedInput, SeedMap, ShortcutKind, THESIS_FIXTURES,
-    classify_shortcut_text, control_kind_for_shortcut, seed_in_memory, seed_tree, validate,
-    validate_report, workspace_root,
+    classify_shortcut_text, control_kind_for_shortcut, merge_rows, seed_in_memory, seed_tree,
+    validate, validate_report, workspace_root,
 };
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::known_answers::{PLAN_TIME_SEED_FIXTURE_PATH, is_no_stated_control};
@@ -1991,6 +1991,38 @@ bogus_key = "nope"
     );
 }
 
+/// The comment and amendment lines of a registry file, sorted.
+fn notes(path: &Path) -> Vec<String> {
+    let text = fs::read_to_string(path).expect("read registry");
+    let note = |l: &&str| l.starts_with('#') || l.starts_with("amendment = ");
+    let mut out: Vec<String> = text.lines().filter(note).map(str::to_owned).collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn merge_rows_changes_only_the_changed_row() {
+    let row = |id: &str, v: &str| (id.to_owned(), format!("[[r]]\nid = \"{id}\"\nv = {v}\n"));
+    let old = "# head\nschema = \"s\"\n\n# above a\n[[r]]\nid = \"a\"\nv   =  1\n\n\
+               [[r]]\n# in b\nid = \"b\"\n# why v\nv = 2\n# after b\n";
+    let before = [row("a", "1"), row("b", "2")];
+    let after = [row("a", "1"), row("b", "3"), row("c", "4")];
+    assert_eq!(
+        merge_rows(old, "[[r]]", &before, &after).as_deref(),
+        Some(
+            "# head\nschema = \"s\"\n\n# above a\n[[r]]\nid = \"a\"\nv   =  1\n\n\
+             [[r]]\n# in b\nid = \"b\"\n# why v\nv = 3\n# after b\n\n\
+             [[r]]\nid = \"c\"\nv = 4\n"
+        )
+    );
+    assert_eq!(
+        merge_rows(old, "[[r]]", &before, &before).as_deref(),
+        Some(old)
+    );
+    // A file whose rows the parser counted differently is not rewritten.
+    assert_eq!(merge_rows(old, "[[r]]", &before[..1], &after), None);
+}
+
 #[test]
 fn seeded_controls_pass_bd025_loader() {
     let target_root = if env::var_os("FROB_SEED_ROOT")
@@ -2042,6 +2074,13 @@ fn seeded_controls_pass_bd025_loader() {
             }
         }
         let r1 = seed_tree(&ws, None).expect("seed live scratch pass 1");
+        for rel in [COUNTEREXAMPLES_PATH, KNOWN_ANSWERS_PATH, CONTROLS_PATH] {
+            assert_eq!(
+                notes(&ws.join(rel)),
+                notes(&src.join(rel)),
+                "seeding must keep the comments and amendments of {rel}"
+            );
+        }
         let r2 = seed_tree(&ws, None).expect("seed live scratch pass 2");
         assert!(
             r2.is_noop(),

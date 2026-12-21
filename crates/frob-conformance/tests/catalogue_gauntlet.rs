@@ -1113,6 +1113,7 @@ fn cx_400_safe_side_flagged() {
         due: "M0".to_owned(),
         printed: String::new(),
         slug: String::new(),
+        amendment: String::new(),
         safe: Some(Safe::Higher),
     };
 

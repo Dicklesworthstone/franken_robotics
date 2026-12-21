@@ -1,5 +1,6 @@
 +++
 rows = ["KA-658"]
+pilot = "PILOT-PT-01"
 carrier = "N25c-12, N25c-10, BD-130, BD-042, N25d-37"
 +++
 

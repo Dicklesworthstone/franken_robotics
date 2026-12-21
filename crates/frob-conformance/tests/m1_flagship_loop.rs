@@ -390,7 +390,15 @@ fn three_offline_frobcert_bundles_verified_by_zero_dep_frob_cert_with_tamper_con
         ],
     })
     .expect("write bad sos candidate");
-    assert!(audit_bytes(bad_sos.as_bytes()).verdict.is_reject());
+    let bad_sos_report = audit_bytes(bad_sos.as_bytes());
+    assert!(
+        matches!(
+            &bad_sos_report.verdict,
+            Verdict::Reject { rule, .. } if *rule == "rational-ldlt.check-failed"
+        ),
+        "non-PSD SOS Gram must fail the LDLT check itself: {:?}",
+        bad_sos_report.verdict
+    );
 }
 
 #[test]

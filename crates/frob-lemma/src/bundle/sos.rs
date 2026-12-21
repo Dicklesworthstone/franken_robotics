@@ -223,10 +223,12 @@ pub fn write_sos_gram_bundle(input: &SosGramInput) -> Result<CanonicalBytes, Sos
         bw.finish()
     };
 
-    // Single-bundle leaf digest omits `lineage.merkle_root` — compute exact bundle leaf hash:
-    // Matches `frob_cert::schema::bundle_leaf_digest` (`blake3("frob.cert.leaf/1\0" || canonical_without_merkle)`).
+    // A single bundle's Merkle root is its leaf digest: BLAKE3 of the canonical bundle with an empty
+    // `lineage.merkle_root` (`frob_cert::schema::bundle_leaf_digest`), as `write_docking_bundle` computes it.
+    // A `Certified` claim without it is refused (`class.no-receipt`).
     let raw_empty = write_with_merkle("")?;
-    Ok(raw_empty)
+    let merkle_root = hash_blob(raw_empty.as_bytes()).to_hex();
+    Ok(write_with_merkle(&merkle_root)?)
 }
 
 /// Runtime discrete Control Barrier Function (`CBF`) guard verdict (`RCB-15` AC2/AC3).

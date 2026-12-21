@@ -4155,9 +4155,10 @@ same_as = ""
 label = "DESIGN"
 control_kind = "mutation"
 plant = [
-  { id = "N24c-02:cx-259", target = "frob-spec::verdict::binding_atom_unit_invariant", defect = "Take minimum across raw requirement margins before dividing by unit scales", expect = "Clearance 0.02 m (20 mm) and thermal margin 3 K flip binding atom under unit rescaling instead of giving scaled margins 0.2 and 0.3", feature = "cx-259" },
+  { id = "N24c-02:cx-259", target = "frob-spec::verdict::binding_atom_unit_invariant", defect = "Take minimum across raw requirement margins before dividing by unit scales", expect = "Clearance 0.02 m (20 mm) and thermal margin 3 K flip binding atom under unit rescaling instead of giving scaled margins 0.2 and 0.3", gates = ["GATE-ARENA-03"], feature = "cx-259" },
 ]
 due = "M1"
+amendment = "2026-12-20 (N24-CX): attach explicit GATE-ARENA-03 gate to N24c-02:cx-259 plant matching KA-594/C-30 so seed_tree emits its control"
 
 [[cx]]
 id = "CX-260"
@@ -4173,9 +4174,10 @@ same_as = ""
 label = "DESIGN"
 control_kind = "mutation"
 plant = [
-  { id = "N24c-02:cx-260", target = "frob-arena::scorecard::joint_stage_counts", defect = "Print product of marginal stage pass rates (0.95^2 = 0.9025) instead of joint mission pass counts (18/20 or 19/20)", expect = "Multiplying marginal 19/20 stage rates prints 0.9025 which equals neither 18/20 nor 19/20", feature = "cx-260" },
+  { id = "N24c-02:cx-260", target = "frob-arena::scorecard::joint_stage_counts", defect = "Print product of marginal stage pass rates (0.95^2 = 0.9025) instead of joint mission pass counts (18/20 or 19/20)", expect = "Multiplying marginal 19/20 stage rates prints 0.9025 which equals neither 18/20 nor 19/20", gates = ["GATE-ARENA-07"], feature = "cx-260" },
 ]
 due = "M1"
+amendment = "2026-12-20 (N24-CX): attach explicit GATE-ARENA-07 scorecard-accounting gate to N24c-02:cx-260 plant so seed_tree emits its control"
 
 [[cx]]
 id = "CX-261"
@@ -4191,9 +4193,10 @@ same_as = ""
 label = "DESIGN"
 control_kind = "mutation"
 plant = [
-  { id = "N24c-04:cx-261", target = "frob-arena::scorecard::energy_two_figures", defect = "Drop failed attempts from total energy so only conditional energy per completed trial is reported", expect = "Dropping Design A's 20 J failure reverses ranking (10 J vs 12 J instead of 30 J vs 12 J per completion)", feature = "cx-261" },
+  { id = "N24c-04:cx-261", target = "frob-arena::scorecard::energy_two_figures", defect = "Drop failed attempts from total energy so only conditional energy per completed trial is reported", expect = "Dropping Design A's 20 J failure reverses ranking (10 J vs 12 J instead of 30 J vs 12 J per completion)", gates = ["GATE-ARENA-07"], feature = "cx-261" },
 ]
 due = "M1"
+amendment = "2026-12-20 (N24-CX): attach explicit GATE-ARENA-07 scorecard-accounting gate to N24c-04:cx-261 plant so seed_tree emits its control"
 
 [[cx]]
 id = "CX-262"
@@ -4285,9 +4288,10 @@ same_as = ""
 label = "DESIGN"
 control_kind = "a-a"
 plant = [
-  { id = "N24c-08:cx-266", target = "frob-arena::study::inv_arena_05_study_type_fixed", defect = "Permit an early-stopping adversary against a fixed-n study on running p-value", expect = "Null false-rejection rate inflates from 5.08% (13/256 at 8 looks) to 17.4% at 64 looks instead of refusing with FROB-REF-552 under INV-ARENA-05" },
+  { id = "N24c-08:cx-266", target = "frob-arena::study::inv_arena_05_study_type_fixed", defect = "Permit an early-stopping adversary against a fixed-n study on running p-value", expect = "Null false-rejection rate inflates from 5.08% (13/256 at 8 looks) to 17.4% at 64 looks instead of refusing with FROB-REF-552 under INV-ARENA-05", gates = ["GATE-ARENA-05"] },
 ]
 due = "M1"
+amendment = "2026-12-20 (N24-CX): attach explicit GATE-ARENA-05 fixed-n study gate to N24c-08:cx-266 plant so seed_tree emits its control"
 
 [[cx]]
 id = "CX-267"
@@ -4339,9 +4343,10 @@ same_as = ""
 label = "DESIGN"
 control_kind = "planted-input"
 plant = [
-  { id = "N24c-02:cx-269", target = "frob-spec::verdict::stage_concatenation_refused", defect = "Assemble a mission verdict by concatenating two separately recorded stage episodes", expect = "Concatenated two-episode mission verdict is refused by stage_concatenation_refused" },
+  { id = "N24c-02:cx-269", target = "frob-spec::verdict::stage_concatenation_refused", defect = "Assemble a mission verdict by concatenating two separately recorded stage episodes", expect = "Concatenated two-episode mission verdict is refused by stage_concatenation_refused", gates = ["GATE-ARENA-03"], removed_check = "single-episode until-clause continuity check in frob-spec::verdict::stage_concatenation_refused refusing concatenated stage episodes" },
 ]
 due = "M1"
+amendment = "2026-12-20 (N24-CX): attach explicit GATE-ARENA-03 gate and removed_check to N24c-02:cx-269 plant so seed_tree emits its obligation control"
 
 [[cx]]
 id = "CX-270"
@@ -9029,10 +9034,11 @@ same_as = ""
 label = "DESIGN"
 control_kind = "planted-input"
 plant = [
-  { id = "N24c-31:arena-i2", target = "frob-opt::item_bank::refuse_with_tier_correction", defect = "Offer item-bank episodes into a tier-correction promotion estimator so weights multiply to 10 * 20 = 200", expect = "Composed item-bank and tier-correction weights (200) are refused by refuse_with_tier_correction" },
+  { id = "N24c-31:arena-i2", target = "frob-opt::item_bank::refuse_with_tier_correction", defect = "Offer item-bank episodes into a tier-correction promotion estimator so weights multiply to 10 * 20 = 200", expect = "Composed item-bank and tier-correction weights (200) are refused by refuse_with_tier_correction", gates = ["GATE-ARENA-12"], removed_check = "item-bank and tier-correction non-composition guard in frob-opt::item_bank::refuse_with_tier_correction" },
 ]
 due = "M2"
 slug = "ARENA-I2"
+amendment = "2026-12-20 (N24-CX): attach explicit GATE-ARENA-12 gate and removed_check to N24c-31:arena-i2 plant so seed_tree emits its control"
 
 [[cx]]
 id = "CX-528"

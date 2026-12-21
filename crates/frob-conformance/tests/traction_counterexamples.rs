@@ -703,20 +703,38 @@ fn cx_traction_kinds_plants() {
         rep176.errors
     );
 
-    // Negative control 2: CX-182 relabelled DESIGN while carrying rerun=false fails FactWithoutRerun.
+    // Negative control 2: CX-182 relabelled DESIGN while carrying rerun=false fails either at strict parse
+    // time (`rerun` permitted on FACT entries only) or at validation (`FactWithoutRerun`).
     let mut bad182 = cxs.all().to_vec();
     bad182
         .iter_mut()
         .find(|r| r.id == "CX-182")
         .expect("CX-182")
         .label = "DESIGN".to_owned();
-    let parsed182 = Counterexamples::parse_str(
+    match Counterexamples::parse_str(
         &serialize_counterexamples_file(&bad182),
         COUNTEREXAMPLES_PATH,
-    )
-    .expect("parse bad182");
-    let rep182 = validate_cx(&parsed182, &CxValidationOptions::for_root(&root));
-    assert!(rep182.has_reason(HarnessReason::FactWithoutRerun));
+    ) {
+        Err(err) => {
+            assert_eq!(
+                err.row.as_deref(),
+                Some("CX-182"),
+                "parse-time refusal for relabelled DESIGN CX-182 must name CX-182: {err}"
+            );
+            assert!(
+                err.message.contains("FACT"),
+                "parse-time refusal for relabelled DESIGN CX-182 must cite the FACT-only rerun rule: {err}"
+            );
+        }
+        Ok(parsed182) => {
+            let rep182 = validate_cx(&parsed182, &CxValidationOptions::for_root(&root));
+            assert!(
+                rep182.has_reason(HarnessReason::FactWithoutRerun),
+                "relabelled DESIGN CX-182 with rerun=false must fail FactWithoutRerun, got {:?}",
+                rep182.errors
+            );
+        }
+    }
 
     // Negative control 3: unallocated number outside N18-CX block fails UnallocatedNumber.
     let mut bad_num = cxs.all().to_vec();

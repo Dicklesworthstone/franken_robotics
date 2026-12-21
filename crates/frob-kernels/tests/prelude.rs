@@ -97,7 +97,10 @@ fn dialect_sources_are_clean() {
         }
     }
 
-    assert_eq!(preludes_checked, 2, "must lint both CUDA and Metal preludes");
+    assert_eq!(
+        preludes_checked, 2,
+        "must lint both CUDA and Metal preludes"
+    );
     assert!(sources_checked >= 2, "must lint checked-in skeletons");
 }
 
@@ -107,18 +110,12 @@ fn prelude_expansions_differ_only_in_prelude() {
         ("skeletons/k_selftest.h", SKELETON_K_SELFTEST),
         ("skeletons/k_probe_contract.h", SKELETON_K_PROBE_CONTRACT),
     ] {
-        let (cuda_src, cuda_digest, cuda_rep) = assemble_and_lint(
-            BackendTarget::Cuda,
-            None,
-            vec![SourceFile::new(name, src)],
-        )
-        .unwrap_or_else(|r| panic!("{name} CUDA failed lint: {r}"));
-        let (metal_src, metal_digest, metal_rep) = assemble_and_lint(
-            BackendTarget::Metal,
-            None,
-            vec![SourceFile::new(name, src)],
-        )
-        .unwrap_or_else(|r| panic!("{name} Metal failed lint: {r}"));
+        let (cuda_src, cuda_digest, cuda_rep) =
+            assemble_and_lint(BackendTarget::Cuda, None, vec![SourceFile::new(name, src)])
+                .unwrap_or_else(|r| panic!("{name} CUDA failed lint: {r}"));
+        let (metal_src, metal_digest, metal_rep) =
+            assemble_and_lint(BackendTarget::Metal, None, vec![SourceFile::new(name, src)])
+                .unwrap_or_else(|r| panic!("{name} Metal failed lint: {r}"));
 
         assert!(cuda_rep.findings.is_empty());
         assert!(metal_rep.findings.is_empty());
@@ -431,6 +428,57 @@ fn cuda_unsigned_atomics_reject_float_pointer() {
 }
 
 #[test]
+fn prelude_ka526_rejects_fused_detector() -> Result<(), Box<dyn std::error::Error>> {
+    const FIXTURE: &str = "tests/fixtures/k_probe_contract_fused.h";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURE);
+    let source = fs::read_to_string(&path)?;
+    let raw = DialectUnit::default().with_prelude(SourceFile::new(FIXTURE, source));
+    for (target, flag, intrinsic) in [
+        (BackendTarget::Cuda, "-U__METAL_VERSION__", "fmaf"),
+        (BackendTarget::Metal, "-D__METAL_VERSION__=310", "fma"),
+    ] {
+        // A replacement prelude has no directive privileges. Its rejection alone
+        // does not show that the arithmetic in the expanded kernel is caught.
+        let options = target.production_options();
+        assert_rule_1(&raw, &options, "#define");
+
+        // Expand just the test macro. Leave FROB_* to the real target prelude.
+        let output = Command::new("c++")
+            .args(["-E", "-P", "-x", "c++", flag])
+            .arg(&path)
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{target:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let kernel = String::from_utf8(output.stdout)?;
+        let compact: String = kernel.split_whitespace().collect();
+        assert!(compact.contains("a=FROB_F32_BITS(0x3f800800u);"));
+        assert!(compact.contains("c=FROB_F32_BITS(0x3f801000u);"));
+        assert!(compact.contains(&format!("out_fixed[0]={intrinsic}((a),(a),(-c));")));
+        // Preprocessors vary in the whitespace they preserve. Locate the
+        // emitted call, not the macro definition in the unexpanded input.
+        let site = kernel
+            .lines()
+            .enumerate()
+            .find_map(|(line, text)| text.find(intrinsic).map(|col| (line + 1, col + 1)))
+            .ok_or("missing fused call in preprocessed kernel")?;
+        let unit = assemble_unit(target, None, vec![SourceFile::new(FIXTURE, kernel)]);
+        let findings = collect_findings(&unit, &options);
+        assert_eq!(findings.len(), 1, "{target:?}: {findings:?}");
+        assert_eq!(findings[0].file, FIXTURE);
+        assert_eq!(findings[0].rule, 4);
+        assert_eq!(findings[0].token, intrinsic);
+        assert_eq!((findings[0].line, findings[0].column), site);
+        let refusal = lint(&unit, &options).unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::FrobRef251);
+        assert_eq!(refusal.retry, RetryPolicy::AfterChange);
+    }
+    Ok(())
+}
+
+#[test]
 fn prelude_contraction_detector_and_planted_options() {
     // Static half: K-probe-contract is lint-clean under production CUDA and Metal options.
     for target in [BackendTarget::Cuda, BackendTarget::Metal] {
@@ -577,12 +625,9 @@ fn prelude_metal_msl_3_1_and_buffer_limit() {
         ("k_selftest.h", SKELETON_K_SELFTEST),
         ("k_probe_contract.h", SKELETON_K_PROBE_CONTRACT),
     ] {
-        let (expanded, _, _) = assemble_and_lint(
-            BackendTarget::Metal,
-            None,
-            vec![SourceFile::new(name, src)],
-        )
-        .unwrap();
+        let (expanded, _, _) =
+            assemble_and_lint(BackendTarget::Metal, None, vec![SourceFile::new(name, src)])
+                .unwrap();
         for banned in POST_MSL_3_1_TOKENS {
             assert!(
                 !expanded.contains(banned),
@@ -592,7 +637,10 @@ fn prelude_metal_msl_3_1_and_buffer_limit() {
 
         // Verify every FROB_BUF / FROB_BUF_RO index anywhere in source stays strictly below METAL_MAX_ARGUMENTS (31).
         let indices = extract_frob_buf_indices(src);
-        assert!(!indices.is_empty(), "{name}: expected at least one FROB_BUF* binding");
+        assert!(
+            !indices.is_empty(),
+            "{name}: expected at least one FROB_BUF* binding"
+        );
         for idx in indices {
             assert!(
                 idx < METAL_MAX_ARGUMENTS,
@@ -602,7 +650,8 @@ fn prelude_metal_msl_3_1_and_buffer_limit() {
     }
 
     // Verify inline single-line FROB_BUF(..., 31) is also detected (not just line-leading).
-    let inline_bad = "FROB_KERNEL(k_too_many, FROB_BUF(f32, a, 0), FROB_BUF(f32, b, 31)) FROB_KERNEL_END";
+    let inline_bad =
+        "FROB_KERNEL(k_too_many, FROB_BUF(f32, a, 0), FROB_BUF(f32, b, 31)) FROB_KERNEL_END";
     let inline_indices = extract_frob_buf_indices(inline_bad);
     assert_eq!(inline_indices, vec![0, 31]);
     assert!(inline_indices.iter().any(|&i| i >= METAL_MAX_ARGUMENTS));
@@ -678,8 +727,9 @@ fn prelude_bad_dialect_fixtures_all_rejected() {
         for target in [BackendTarget::Cuda, BackendTarget::Metal] {
             let unit = assemble_unit(target, None, vec![SourceFile::new(name, text.clone())]);
             let opts = target.production_options();
-            let err = lint(&unit, &opts)
-                .expect_err(&format!("fixture `{name}` must be refused under {target:?}"));
+            let Err(err) = lint(&unit, &opts) else {
+                panic!("fixture `{name}` must be refused under {target:?}");
+            };
             assert_eq!(err.code, RefusalCode::FrobRef251, "fixture `{name}`");
             assert_eq!(err.retry, RetryPolicy::AfterChange, "fixture `{name}`");
 
@@ -704,7 +754,10 @@ fn prelude_bad_dialect_fixtures_all_rejected() {
 
 #[test]
 fn parse_c_u32_literal_rejects_signed_hex_and_decimal() {
-    assert_eq!(frob_kernels::dialect::parse_c_u32_literal("0x3f800000u"), Some(0x3f80_0000));
+    assert_eq!(
+        frob_kernels::dialect::parse_c_u32_literal("0x3f800000u"),
+        Some(0x3f80_0000)
+    );
     assert_eq!(frob_kernels::dialect::parse_c_u32_literal("42U"), Some(42));
     assert_eq!(frob_kernels::dialect::parse_c_u32_literal("0x+1"), None);
     assert_eq!(frob_kernels::dialect::parse_c_u32_literal("+1"), None);

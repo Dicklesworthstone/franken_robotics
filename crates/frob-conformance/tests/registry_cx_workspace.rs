@@ -1184,13 +1184,15 @@ fn boundary_is_not_a_control() {
 
     // 2. Also verify BD-025 Rule 5 (`boundary-not-control`): a planted-input control restating
     //    a product boundary refusal without `removed_check` is rejected with BoundaryNotControl.
+    //    Use CX-359 (`N34-18:debug-render-identity`), a planted-input row with `removed_check`
+    //    that no known-answer row shares (unlike CX-363, whose plant is shared with KA-784).
     let mut all_rows2 = live_cxs.all().to_vec();
-    let cx363 = all_rows2
+    let cx359_r5 = all_rows2
         .iter_mut()
-        .find(|r| r.id == "CX-363")
-        .expect("CX-363");
-    cx363.plant[0].removed_check = None;
-    cx363.plant[0].expect = Some("request is refused at the limit".to_owned());
+        .find(|r| r.id == "CX-359")
+        .expect("CX-359");
+    cx359_r5.plant[0].removed_check = None;
+    cx359_r5.plant[0].expect = Some("request is refused at the limit".to_owned());
     let tmp2 = scratch_dir("boundary_rule5");
     copy_registry_tree(&ws, &tmp2, true);
     fs::write(

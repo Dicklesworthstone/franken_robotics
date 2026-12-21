@@ -216,8 +216,8 @@ say what a gate has recorded.
 | GATE-AUGUR-33             | known-answer      | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
 | GATE-AUGUR-34             | known-answer      | M4                                  | open                   |              | **none registered** | —            |
 | GATE-AUGUR-35             | known-answer      | M4                                  | open                   |              | **none registered** | —            |
-| GATE-AUTOPSY-01           | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
-| GATE-AUTOPSY-02           | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-AUTOPSY-01           | known-answer      | M2                                  | open                   |              | 0 of 3 caught       | —            |
+| GATE-AUTOPSY-02           | known-answer      | M2                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-AUTOPSY-03           | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-AUTOPSY-04           | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-AUTOPSY-05           | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
@@ -292,10 +292,10 @@ say what a gate has recorded.
 | GATE-GAIT-05              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
 | GATE-GAUNT-01             | known-answer      | M0                                  | open                   |              | 0 of 7 caught       | —            |
 | GATE-GAUNT-02             | known-answer      | M0                                  | open                   |              | 0 of 9 caught       | —            |
-| GATE-GAUNT-03             | known-answer      | M2                                  | open                   |              | 0 of 27 caught      | —            |
+| GATE-GAUNT-03             | known-answer      | M2                                  | open                   |              | 0 of 43 caught      | —            |
 | GATE-GAUNT-04             | known-answer      | M1 (M1, M3)                         | open                   |              | 0 of 3 caught       | —            |
 | GATE-GAUNT-05             | known-answer      | M0                                  | open                   |              | 0 of 4 caught       | —            |
-| GATE-GAUNT-06             | known-answer      | M2 (M2, M3)                         | open                   |              | 0 of 3 caught       | —            |
+| GATE-GAUNT-06             | known-answer      | M2 (M2, M3)                         | open                   |              | 0 of 4 caught       | —            |
 | GATE-GAUNT-07             | known-answer      | M2                                  | open                   |              | 0 of 3 caught       | —            |
 | GATE-GAUNT-08             | known-answer      | M0                                  | open                   |              | 0 of 6 caught       | —            |
 | GATE-GAUNT-09             | known-answer      | M1                                  | open                   |              | 0 of 3 caught       | —            |
@@ -331,9 +331,9 @@ say what a gate has recorded.
 | GATE-KIN-01               | known-answer      | M1                                  | open                   |              | 0 of 5 caught       | —            |
 | GATE-KIN-02               | parity            | M1                                  | open                   |              | **none registered** | —            |
 | GATE-KIN-03               | parity            | M2                                  | open                   |              | **none registered** | —            |
-| GATE-KIN-04               | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
-| GATE-KIN-05               | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-KIN-06               | parity            | M2                                  | open                   |              | **none registered** | —            |
+| GATE-KIN-04               | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 1 caught       | —            |
+| GATE-KIN-05               | known-answer      | M2                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-KIN-06               | parity            | M2                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-KIN-07               | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-KIN-08               | performance       | M2                                  | blocked: claim reading |              | **none registered** | —            |
 | GATE-KIN-09               | known-answer      | M8                                  | open                   |              | **none registered** | —            |
@@ -366,13 +366,13 @@ say what a gate has recorded.
 | GATE-PHYLUM-02            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-PHYLUM-03            | performance       | M2                                  | open                   |              | **none registered** | —            |
 | GATE-PHYLUM-04            | performance       | M2                                  | open                   |              | **none registered** | —            |
-| GATE-PHYLUM-05            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-PHYLUM-05            | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-PHYLUM-06            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
 | GATE-PHYLUM-07            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-PHYLUM-08            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
 | GATE-PHYLUM-09            | performance       | M2                                  | blocked: claim reading |              | **none registered** | —            |
 | GATE-PROG-SCHEDULE        | known-answer      | M1                                  | open                   |              | **none registered** | —            |
-| GATE-QUAL-01              | known-answer      | M3                                  | open                   |              | 0 of 4 caught       | —            |
+| GATE-QUAL-01              | known-answer      | M3                                  | open                   |              | 0 of 5 caught       | —            |
 | GATE-QUAL-02              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-QUAL-03              | known-answer      | M5                                  | open                   |              | **none registered** | —            |
 | GATE-REFLEX-01            | known-answer      | M1 (M1, M2, M3, M4)                 | open                   |              | **none registered** | —            |
@@ -457,10 +457,10 @@ say what a gate has recorded.
 | GATE-SPARK-12             | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SPARK-13             | performance       | M4                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SPARK-14             | performance       | M4                                  | open                   |              | 0 of 1 caught       | —            |
-| GATE-SPARK-15             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SPARK-15             | known-answer      | M2                                  | open                   |              | 0 of 3 caught       | —            |
 | GATE-SPARK-16             | fidelity          | M2                                  | open                   |              | **none registered** | —            |
 | GATE-SPARK-17             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-SPARK-18             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SPARK-18             | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SPARK-19             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-SPARK-20             | performance       | M2                                  | open                   |              | **none registered** | —            |
 | GATE-SPARK-21             | parity            | M0 (M0, M1)                         | open                   |              | **none registered** | —            |
@@ -725,7 +725,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 566, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 270)
+Summary: 577 gates (open: 566, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 263)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

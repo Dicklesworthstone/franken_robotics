@@ -1535,7 +1535,7 @@ section = "16.17"
 threshold = "The transactional rows of §16.16 on `referee` and `strict`: impact time within 10⁻⁹ s; tied sliders exact to 10⁻¹² N·s; zero uncommitted reads in 10⁵ injected faults; forced-retry digests equal; refinement statistics inside 3σ at 10⁶ draws; the redraw mutation caught."
 milestone = "M1"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1643"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1562,7 +1562,7 @@ section = "16.17"
 threshold = "INV-KIN-04: 1,000 episodes with identical digests solo and in 100 random co-tenancies, capacities and slot assignments, per back end; the path-table Jacobian gives the same digests as the dense one."
 milestone = "M2"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1854", "NC-1859"]
 
 [[gate.part]]
 milestone = "M2"
@@ -1580,7 +1580,7 @@ section = "16.17"
 threshold = "A batch of 256 parameter variants of each reference robot equals 256 homogeneous runs bit for bit on `batch-cpu` and on each GPU back end."
 milestone = "M2"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1860"]
 
 [[gate.part]]
 milestone = "M2"
@@ -1832,7 +1832,7 @@ section = "17.19"
 threshold = "Invalidation contract: the positive control reuses, each negative control invalidates or refuses, and 10⁴ random edit sequences give results equal to full recomputation."
 milestone = "M3"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1866"]
 
 [[gate.part]]
 milestone = "M3"
@@ -2944,7 +2944,7 @@ section = "35.15"
 threshold = "1,000 episodes per reference workload: per-world digests identical alone, in 100 random co-tenancies, under slot permutation, at two bucket capacities and on one and two shards, on `batch-cpu` and each device family; draws depend on address alone; both negative controls of §35.14 caught."
 milestone = "M2"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1854", "NC-1857", "NC-1859"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2998,7 +2998,7 @@ section = "35.15"
 threshold = "PO-NUM-02 holds on each backend; on 10⁴ contact states per reference robot the relative error of the `f32` Newton step against `f64` is at most 10·κ₂·u, and at most 10⁻³ on near-rigid states under the `stiff` profile; κ̂ never exceeds the κ₂ computed in `f64`."
 milestone = "M2"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1858"]
 
 [[gate.part]]
 milestone = "M2"
@@ -3895,7 +3895,7 @@ section = "24.17"
 threshold = "Over 2,000 simulated no-signal campaigns at α = 0.05, each with 500 adaptive retries by a scripted adversary that sees every receipt and all discovery data: a false promotion in at most 123 campaigns; a planted true gain of the declared size promoted within 10 requests in at least 80% of campaigns."
 milestone = "M3"
 tier = ["G0:host"]
-controls = ["NC-0508", "NC-0509", "NC-0517", "NC-0521"]
+controls = ["NC-0508", "NC-0509", "NC-0517", "NC-0521", "NC-1869"]
 
 [[gate.part]]
 milestone = "M3"
@@ -4548,7 +4548,7 @@ section = "27.17"
 threshold = "Null forks of 1,000 failing worlds replay with identical digests on the originating backend; a world forked alone and in a batch of 512 children gives identical digests."
 milestone = "M2"
 tier = ["unassigned"]
-controls = ["NC-1413"]
+controls = ["NC-1413", "NC-1864", "NC-1865"]
 
 [[gate.part]]
 milestone = "M2"
@@ -4566,7 +4566,7 @@ section = "27.17"
 threshold = "Classification: 40 catalogued pairs of intervention and state are classified correctly; the warm-start graft and a mid-episode gear change are refused with the right fields."
 milestone = "M2"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1864", "NC-1865"]
 
 [[gate.part]]
 milestone = "M2"
@@ -8732,7 +8732,7 @@ threshold = "Each relation of §38.7 holds on 10⁴ random scenarios per tier it
 milestone = "M2"
 recurring = true
 tier = ["G3:host"]
-controls = ["NC-0546", "NC-0547", "NC-0577", "NC-0578", "NC-0579", "NC-0580", "NC-0581", "NC-0582", "NC-0583", "NC-0584", "NC-0585", "NC-0586", "NC-0587", "NC-1487", "NC-1520", "NC-1521", "NC-1522", "NC-1523", "NC-1524", "NC-1525", "NC-1526", "NC-1527", "NC-1528", "NC-1529", "NC-1530", "NC-1531", "NC-1532"]
+controls = ["NC-0546", "NC-0547", "NC-0577", "NC-0578", "NC-0579", "NC-0580", "NC-0581", "NC-0582", "NC-0583", "NC-0584", "NC-0585", "NC-0586", "NC-0587", "NC-1487", "NC-1520", "NC-1521", "NC-1522", "NC-1523", "NC-1524", "NC-1525", "NC-1526", "NC-1527", "NC-1528", "NC-1529", "NC-1530", "NC-1531", "NC-1532", "NC-1643", "NC-1854", "NC-1857", "NC-1858", "NC-1859", "NC-1860", "NC-1861", "NC-1862", "NC-1863", "NC-1864", "NC-1865", "NC-1866", "NC-1867", "NC-1868", "NC-1869", "NC-1870"]
 
 [[gate.part]]
 milestone = "M2"
@@ -8750,7 +8750,7 @@ section = "38.15"
 threshold = "Chaos: every row of §38.9 ends in its typed refusal or an accepted state with no leaked resource; 10⁵ seeded schedules per release; every await point on the publish and submit paths hit"
 milestone = "M2"
 tier = ["G4:host"]
-controls = ["NC-0551", "NC-0552", "NC-0553"]
+controls = ["NC-0551", "NC-0552", "NC-0553", "NC-1643"]
 
 [[gate.part]]
 milestone = "M2"

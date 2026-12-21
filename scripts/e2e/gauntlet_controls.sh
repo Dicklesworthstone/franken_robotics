@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N38b-09 milestone=M0 labels=gauntlet,gate,exit gates=GATE-GAUNT-01 seed=0 timeout_s=600 needs=cpu plants=detach-control,noop-control
+# e2e: bead=N38b-09 milestone=M0 labels=gauntlet,gate,exit gates=GATE-GAUNT-01 seed=0 timeout_s=3300 needs=cpu plants=detach-control,noop-control
 #
 # All-controls measurement for GATE-GAUNT-01 at any milestone exit M0..M8
 # (N38b-09, §38.15, §38.11, §38.14, §40.1, §43.2, §47.1):

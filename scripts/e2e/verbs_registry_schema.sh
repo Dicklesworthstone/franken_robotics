@@ -128,8 +128,14 @@ else
     e2e_assert_eq "help_${k}_exit" "${E2E_LAST_EXIT}" "0"
     e2e_assert_json "help_${k}_entry" "/result/entry/name" "${chosen}"
     HELP_JSON="${E2E_LAST_STDOUT}"
-    e2e_assert_json "help_${k}_refusals_match_docs" "/result/refusals" \
-      "$(e2e_get --file "${DOCS_JSON}" "/result/verbs/${idx}/refusals")"
+    # Compared by digest: a refusal list can be longer than one log string may be.
+    help_refusals="${E2E_WORK_DIR}/help_${k}_refusals.json"
+    docs_refusals="${E2E_WORK_DIR}/docs_${k}_refusals.json"
+    e2e_get --file "${HELP_JSON}" "/result/refusals" > "${help_refusals}" || :
+    e2e_get --file "${DOCS_JSON}" "/result/verbs/${idx}/refusals" > "${docs_refusals}" || :
+    e2e_assert_eq "help_${k}_refusals_present" "$([ -s "${help_refusals}" ] && printf present || printf missing)" "present"
+    e2e_assert_digest_eq "help_${k}_refusals_match_docs" \
+      "$("${FROB_E2E_TOOL}" cmp sha256 "${help_refusals}")" "$("${FROB_E2E_TOOL}" cmp sha256 "${docs_refusals}")"
     if [ "${k}" = "run" ]; then
       for prop in sync_wait_ms idempotency_key budget estimate_only on_cancel envelope_scope; do
         has_p="$(e2e_get --file "${HELP_JSON}" "/result/input_schema/properties/${prop}/type" 2>/dev/null || true)"
@@ -198,8 +204,10 @@ else
   if [ -z "${absent_verb}" ]; then
     e2e_skip "no absent verb listed by capabilities in this build"
   else
-    IFS=. read -r -a absent_words <<< "${absent_verb}"
-    e2e_expect_refusal FROB-REF-724 5 -- "${FROB_BIN}" --json "${absent_words[@]}"
+    # Arguments are checked before the handler (802 before 724), so send the verb's registered example.
+    absent_example="$(e2e_get --file "${CAPS_JSON}" "/result/capabilities/${idx}/examples/0")"
+    IFS=' ' read -r -a absent_words <<< "${absent_example}"
+    e2e_expect_refusal FROB-REF-724 5 -- "${FROB_BIN}" "${absent_words[@]:1}"
   fi
 fi
 

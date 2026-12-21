@@ -95,6 +95,8 @@ by_id = {r["id"]: r for r in ka_rows}
 
 equivs = {"KA-683": "KA-113", "KA-684": "KA-154", "KA-686": "KA-610", "KA-693": "KA-612", "KA-698": "KA-127"}
 no_ctrl = {"KA-694", "KA-703", "KA-706"}
+fact_rows = {"KA-682", "KA-686", "KA-699", "KA-701"}
+removed_check_rows = {"KA-680", "KA-682", "KA-687"}
 
 for n in range(680, 707):
     rid = f"KA-{n}"
@@ -109,8 +111,25 @@ for n in range(680, 707):
     dp = root / row.get("derivation", "")
     if not dp.is_file() or rid not in dp.read_text(encoding="utf-8"):
         errors.append(f"{rid}: derivation `{row.get('derivation')}` missing or omits {rid}")
-    elig = "obligation:control" if rid in no_ctrl else "eligible"
-    print(f"ROW\t{rid}\t{row.get('tier','')}\t{row.get('due','')}\t{elig}")
+    ctrl = row.get("control") or {}
+    ctrl_text = str(ctrl.get("text", "")).strip()
+    is_no_ctrl = ctrl_text.lower().startswith("none stated")
+    if is_no_ctrl != (rid in no_ctrl):
+        errors.append(f"{rid}: unexpected control text state `{ctrl_text}`")
+    if rid in removed_check_rows and not str(ctrl.get("removed_check", "")).strip():
+        errors.append(f"{rid}: missing control.removed_check (BD-025 Rule 5)")
+    label = str(row.get("label", "")).strip()
+    is_fact = label == "FACT" or label.startswith("FACT ")
+    if is_fact != (rid in fact_rows):
+        errors.append(f"{rid}: unexpected FACT label `{label}`")
+    missing = []
+    if is_no_ctrl or not ctrl.get("nc"):
+        missing.append("control")
+    if is_fact:
+        missing.append("rerun")
+    elig = "obligation:" + "+".join(missing) if missing else "eligible"
+    cls = "no_ctrl" if is_no_ctrl else ("fact" if is_fact else "design")
+    print(f"ROW\t{rid}\t{row.get('tier','')}\t{row.get('due','')}\t{elig}\t{cls}")
 
 ka694 = by_id.get("KA-694")
 exp_b = f"{1.0 - (0.05 ** (1.0 / 64.0)):.5f}"
@@ -200,6 +219,9 @@ else
     e2e_assert_eq "cargo_ka_registry_atelier_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
   fi
   _in_workspace e2e_cmd --name "cargo_registry_check" -- cargo test -p frob-conformance --test registry_check
+  if [ "${DRY}" != "1" ]; then
+    e2e_assert_eq "cargo_registry_check_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
+  fi
 fi
 
 e2e_step "row_audit" "Audit all 27 Atelier KA rows (KA-680..=KA-706), equivalences, and eligibility"
@@ -208,24 +230,39 @@ if [ "${DRY}" != "1" ]; then
   AUDIT_ERR="${E2E_WORK_DIR}/n28_ka_rows.err"
   AUDIT_RC=0
   _audit_n28_ka_rows "${E2E_REPO_ROOT}" >"${AUDIT_TSV}" 2>"${AUDIT_ERR}" || AUDIT_RC=$?
+  if [ "${AUDIT_RC}" != "0" ]; then
+    cat "${AUDIT_ERR}" >&2
+  fi
   e2e_assert_eq "n28_ka_27_rows_valid" "${AUDIT_RC}" "0" --gate "GATE-GAUNT-02"
 
   ROWS_TOTAL=0
-  ELIGIBLE_TOTAL=0
-  OBLIGATIONS_TOTAL=0
-  while IFS=$'\t' read -r tag rid tier due elig; do
+  DESIGN_STATED_TOTAL=0
+  FACT_RERUN_TOTAL=0
+  NO_CTRL_TOTAL=0
+  ELIGIBLE_LIVE_TOTAL=0
+  OBLIGATIONS_LIVE_TOTAL=0
+  while IFS=$'\t' read -r tag rid tier due elig cls; do
     [ "${tag}" = "ROW" ] || continue
     ROWS_TOTAL=$((ROWS_TOTAL + 1))
+    case "${cls}" in
+      design) DESIGN_STATED_TOTAL=$((DESIGN_STATED_TOTAL + 1)) ;;
+      fact) FACT_RERUN_TOTAL=$((FACT_RERUN_TOTAL + 1)) ;;
+      no_ctrl) NO_CTRL_TOTAL=$((NO_CTRL_TOTAL + 1)) ;;
+      *) exit 2 ;;
+    esac
     if [ "${elig}" = "eligible" ]; then
-      ELIGIBLE_TOTAL=$((ELIGIBLE_TOTAL + 1))
+      ELIGIBLE_LIVE_TOTAL=$((ELIGIBLE_LIVE_TOTAL + 1))
     else
-      OBLIGATIONS_TOTAL=$((OBLIGATIONS_TOTAL + 1))
+      OBLIGATIONS_LIVE_TOTAL=$((OBLIGATIONS_LIVE_TOTAL + 1))
     fi
-    e2e_assert_eq "row_${rid}" "${tier}:${due}:${elig}" "${tier}:${due}:${elig}" --gate "GATE-GAUNT-02"
+    e2e_metric "row_${rid}_${tier}_${due}_${elig}" 1 count --observe
   done < "${AUDIT_TSV}"
   e2e_metric "entries_total" "${ROWS_TOTAL}" "count" "==" "27" --gate "GATE-GAUNT-02"
-  e2e_metric "eligible_total" "${ELIGIBLE_TOTAL}" "count" "==" "24" --gate "GATE-ATEL-02"
-  e2e_metric "obligations_total" "${OBLIGATIONS_TOTAL}" "count" "==" "3" --gate "GATE-ATEL-05"
+  e2e_metric "stated_control_design_rows" "${DESIGN_STATED_TOTAL}" "count" "==" "20" --gate "GATE-ATEL-02"
+  e2e_metric "fact_rerun_rows" "${FACT_RERUN_TOTAL}" "count" "==" "4" --gate "GATE-ATEL-02"
+  e2e_metric "no_stated_control_rows" "${NO_CTRL_TOTAL}" "count" "==" "3" --gate "GATE-ATEL-05"
+  e2e_metric "eligible_live_rows" "${ELIGIBLE_LIVE_TOTAL}" count --observe
+  e2e_metric "obligation_live_rows" "${OBLIGATIONS_LIVE_TOTAL}" count --observe
 fi
 
 e2e_step "planted_defects" "Verify all 3 planted Atelier KA defects fail closed"

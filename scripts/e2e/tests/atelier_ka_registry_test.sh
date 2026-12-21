@@ -60,10 +60,12 @@ FROB_N28_KA_BUILD_FREE=1 E2E_LOGS_ROOT="${LOGS_ROOT}/happy" E2E_SCRATCH_ROOT="${
 HAPPY_LOG="$(latest_log "happy")"
 assert_eq "happy_exit_0" "${HAPPY_RC}" "0"
 assert_contains "log_entries_27" "${HAPPY_LOG}" '"name":"entries_total"'
-assert_contains "log_eligible_24" "${HAPPY_LOG}" '"name":"eligible_total"'
-assert_contains "log_obligations_3" "${HAPPY_LOG}" '"name":"obligations_total"'
-assert_contains "log_ka_680" "${HAPPY_LOG}" 'row_KA-680'
-assert_contains "log_ka_706" "${HAPPY_LOG}" 'row_KA-706'
+assert_contains "log_design_20" "${HAPPY_LOG}" '"name":"stated_control_design_rows"'
+assert_contains "log_fact_4" "${HAPPY_LOG}" '"name":"fact_rerun_rows"'
+assert_contains "log_no_ctrl_3" "${HAPPY_LOG}" '"name":"no_stated_control_rows"'
+assert_contains "log_ka_680" "${HAPPY_LOG}" 'row_KA-680_'
+assert_contains "log_ka_682_rerun" "${HAPPY_LOG}" 'row_KA-682_G1_M1_obligation:control+rerun'
+assert_contains "log_ka_706" "${HAPPY_LOG}" 'row_KA-706_'
 
 LINT_LOGS=("${HAPPY_LOG}")
 for plant in edited-truth private-file broken-equivalence; do

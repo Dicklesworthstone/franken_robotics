@@ -168,6 +168,8 @@ fn ka_rows_load_27() {
                 row.id
             );
         } else {
+            const FACT_PILOT_ROWS: &[&str] = &["KA-682", "KA-686", "KA-699", "KA-701"];
+            let is_fact_pilot = FACT_PILOT_ROWS.contains(&row.id.as_str());
             assert!(!is_no_stated_control(&row.control));
             assert!(
                 !is_boundary_only(&row.control),
@@ -177,27 +179,50 @@ fn ka_rows_load_27() {
             assert!(
                 !rrep.has_state(&Eligibility::ObligationDerivation)
                     && !rrep.has_state(&Eligibility::ObligationTolerance)
-                    && !rrep.has_state(&Eligibility::ObligationRerun)
                     && !rrep.is_unreconciled(),
-                "{}: unexpected non-control obligation (states={:?})",
+                "{}: unexpected derivation/tolerance/unreconciled obligation (states={:?})",
                 row.id,
                 rrep.states
             );
-            let expected = if row.control.nc.is_empty() {
-                Eligibility::ObligationControl
+            if is_fact_pilot {
+                assert!(
+                    rrep.has_state(&Eligibility::ObligationRerun),
+                    "{}: FACT planning-pilot row must carry ObligationRerun until re-run (states={:?})",
+                    row.id,
+                    rrep.states
+                );
+                if row.control.nc.is_empty() {
+                    assert!(
+                        rrep.has_state(&Eligibility::ObligationControl),
+                        "{}: unseeded FACT row must also carry ObligationControl (states={:?})",
+                        row.id,
+                        rrep.states
+                    );
+                }
             } else {
-                Eligibility::Eligible
-            };
-            assert_eq!(
-                rrep.eligibility, expected,
-                "{}: expected {expected:?} on live tree (states={:?})",
-                row.id, rrep.states
-            );
+                assert!(
+                    !rrep.has_state(&Eligibility::ObligationRerun),
+                    "{}: DESIGN row must not carry ObligationRerun (states={:?})",
+                    row.id,
+                    rrep.states
+                );
+                let expected = if row.control.nc.is_empty() {
+                    Eligibility::ObligationControl
+                } else {
+                    Eligibility::Eligible
+                };
+                assert_eq!(
+                    rrep.eligibility, expected,
+                    "{}: expected {expected:?} on live tree (states={:?})",
+                    row.id, rrep.states
+                );
+            }
         }
     }
 
-    // Seeding on scratch populates control.nc on all 24 rows with a stated control and makes
-    // all 24 strictly Eligible under the N38a-12/N38b-28 validator.
+    // Seeding on scratch populates control.nc on all 24 rows with a stated control: the 20 DESIGN
+    // rows become strictly Eligible, while the 4 FACT planning-pilot rows drop ObligationControl
+    // and retain honest ObligationRerun until re-run.
     let scratch = scratch_dir("atel-seed");
     stage_registry_tree(&root, &scratch);
     let pilots = load_pilots(&scratch).ok();
@@ -208,6 +233,7 @@ fn ka_rows_load_27() {
     seeded_opts.check_second_files = false;
     let (seeded_kas, seeded_report) =
         load_and_validate(&scratch, &seeded_opts).expect("validate seeded known_answers");
+    const FACT_PILOT_ROWS: &[&str] = &["KA-682", "KA-686", "KA-699", "KA-701"];
     for n in 680..=706 {
         let id = format!("KA-{n}");
         let row = seeded_kas.get(&id).expect("seeded row");
@@ -222,6 +248,22 @@ fn ka_rows_load_27() {
                 srep.eligibility,
                 Eligibility::ObligationControl,
                 "{id} without stated control must stay obligation after seeding"
+            );
+        } else if FACT_PILOT_ROWS.contains(&id.as_str()) {
+            assert!(
+                !row.control.nc.is_empty(),
+                "{id} must have seeded control.nc"
+            );
+            assert!(
+                !srep.has_state(&Eligibility::ObligationControl),
+                "{id} must drop ObligationControl after seeding (states={:?})",
+                srep.states
+            );
+            assert_eq!(
+                srep.eligibility,
+                Eligibility::ObligationRerun,
+                "{id} FACT planning pilot must retain ObligationRerun after seeding (states={:?})",
+                srep.states
             );
         } else {
             assert!(

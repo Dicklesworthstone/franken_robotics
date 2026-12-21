@@ -39,7 +39,8 @@ latest_log() {
 # 1. Header checks
 check "header_bead" "$(grep -c 'bead=N25d-41' "${TARGET}" | awk '{print ($1>=1)?1:0}')"
 check "header_gates" "$(grep -c 'gates=GATE-GAUNT-01,GATE-GAUNT-10' "${TARGET}" | awk '{print ($1>=1)?1:0}')"
-check "header_plants" "$(grep -c 'plants=pass-without-control,self-certified,duplicate-id,missing-kill-fallback' "${TARGET}" | awk '{print ($1>=1)?1:0}')"
+check "header_plants" "$(grep -c 'plants=pass-without-control,self-certified,duplicate-id,missing-kill-fallback,stale-status-table' "${TARGET}" | awk '{print ($1>=1)?1:0}')"
+check "check_generated_uses_repo_root" "$(grep -Fc 'check-generated --root "${E2E_REPO_ROOT}" --json' "${TARGET}" | awk '{print ($1>=1)?1:0}')"
 
 # 2. Dry run exits 77
 DRY_RC=0
@@ -56,7 +57,10 @@ check "happy_exit_0 (${HAPPY_RC})" "$([ "${HAPPY_RC}" = "0" ] && echo 1 || echo 
 check "happy_log_exists" "$([ -f "${HAPPY_LOG}" ] && echo 1 || echo 0)"
 check "log_rows_checked_42" "$(grep -c '"name":"rows_checked","value":42' "${HAPPY_LOG}" | awk '{print ($1>=1)?1:0}')"
 check "log_late_pointers_15" "$(grep -c '"name":"late_pointers_checked","value":15' "${HAPPY_LOG}" | awk '{print ($1>=1)?1:0}')"
-check "log_defects_caught_4" "$(grep -c '"name":"defects_caught","value":4' "${HAPPY_LOG}" | awk '{print ($1>=1)?1:0}')"
+check "log_defects_caught_5" "$(grep -c '"name":"defects_caught","value":5' "${HAPPY_LOG}" | awk '{print ($1>=1)?1:0}')"
+check "log_gaunt01_controls_4" "$(grep -Fc '{"id":"GATE-GAUNT-01","measured_ok":true,"controls_caught":4}' "${HAPPY_LOG}" | awk '{print ($1==1)?1:0}')"
+check "log_gaunt10_controls_1" "$(grep -Fc '{"id":"GATE-GAUNT-10","measured_ok":true,"controls_caught":1}' "${HAPPY_LOG}" | awk '{print ($1==1)?1:0}')"
+check "log_gates_claimable_true" "$(grep -Fc '"gates_claimable":true' "${HAPPY_LOG}" | awk '{print ($1==1)?1:0}')"
 check "log_gate_augur_01" "$(grep -c 'row_GATE-AUGUR-01_controls' "${HAPPY_LOG}" | awk '{print ($1>=1)?1:0}')"
 check "log_gate_augur_24" "$(grep -c 'row_GATE-AUGUR-24_controls' "${HAPPY_LOG}" | awk '{print ($1>=1)?1:0}')"
 check "log_kill_synth_cont" "$(grep -c 'row_KILL-SYNTH-CONT_controls' "${HAPPY_LOG}" | awk '{print ($1>=1)?1:0}')"
@@ -68,7 +72,8 @@ for plant_pair in \
   "pass-without-control:pass-without-control" \
   "self-certified:self-certified" \
   "duplicate-id:duplicate-id" \
-  "missing-kill-fallback:missing-kill-fallback"; do
+  "missing-kill-fallback:missing-kill-fallback" \
+  "stale-status-table:status-table-passed"; do
   p="${plant_pair%%:*}"
   needle="${plant_pair#*:}"
   PRC=0
@@ -84,6 +89,20 @@ for plant_pair in \
     caught=1
   fi
   check "plant_${p}_caught" "${caught}"
+  # Verify every failed event in plant mode is scoped to the plant prefix (unrelated_fails=0)
+  UNREL="$(python3 -I -B -c '
+import json, sys
+tag = sys.argv[1] + ":"
+unrel = 0
+for line in open(sys.argv[2], encoding="utf-8"):
+    ev = json.loads(line)
+    if ev.get("event") in ("assert", "metric") and ev.get("status") == "fail":
+        name = str(ev.get("name", ""))
+        if not (name.startswith(tag) or name.startswith("metric:" + tag)):
+            unrel += 1
+print(unrel)
+' "${p}" "${PLOG}")"
+  check "plant_${p}_unrelated_fails_0 (${UNREL})" "$([ "${UNREL}" = "0" ] && echo 1 || echo 0)"
 done
 
 # 5. Lint every emitted NDJSON log with frob-e2e lint

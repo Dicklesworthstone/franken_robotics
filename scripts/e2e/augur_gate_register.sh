@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N25d-41 milestone=M1 labels=augur,frob-conformance,gate,gauntlet,m1,registry,solid,test gates=GATE-GAUNT-01,GATE-GAUNT-10 seed=0 timeout_s=1800 needs=cpu plants=pass-without-control,self-certified,duplicate-id,missing-kill-fallback
+# e2e: bead=N25d-41 milestone=M1 labels=augur,frob-conformance,gate,gauntlet,m1,registry,solid,test gates=GATE-GAUNT-01,GATE-GAUNT-10 seed=0 timeout_s=1800 needs=cpu plants=pass-without-control,self-certified,duplicate-id,missing-kill-fallback,stale-status-table
 #
 # End-to-end verification of the Augur gate register (bead N25d-41, §25.27, §40.1,
 # §40.3, §40.4, §38.13):
@@ -12,13 +12,14 @@
 #      every Augur row is open (never passed) at registration.
 #   3. In live mode (when FROB_N25D41_BUILD_FREE is unset), runs
 #      `cargo test -p frob-conformance --test g0_laws -- registry::augur_gates`
-#      and `cargo xtask check-generated`.
-#   4. Exercises the four planted registry defects on scratch copies of
-#      registries/gates.toml:
+#      and `cargo run -p xtask -- check-generated --root "${E2E_REPO_ROOT}" --json`.
+#   4. Exercises the five planted defects on scratch copies of
+#      registries/gates.toml and README.md:
 #        - pass-without-control: GATE-AUGUR-01 status=pass with controls=[]
 #        - self-certified: GATE-AUGUR-02 recorded.session == recorded.implemented_by
 #        - duplicate-id: duplicate GATE-AUGUR-01 record
 #        - missing-kill-fallback: KILL-AUGUR-TIE fallback=""
+#        - stale-status-table: hand-edited README.md cell marking GATE-AUGUR-01 pass (GATE-GAUNT-10)
 #
 # Bash 3.2 (macOS) and Linux compatible. Never deletes files or directories (AGENTS.md Rule 6).
 
@@ -62,14 +63,16 @@ PLANT_NO_CTRL="${SCRATCH}/gates_pass_without_control.toml"
 PLANT_SELF_CERT="${SCRATCH}/gates_self_certified.toml"
 PLANT_DUP="${SCRATCH}/gates_duplicate_id.toml"
 PLANT_NO_FALLBACK="${SCRATCH}/gates_missing_kill_fallback.toml"
+PLANT_STALE_README="${SCRATCH}/README_stale_status.md"
 
-python3 - "${GATES_SRC}" "${PLANT_NO_CTRL}" "${PLANT_SELF_CERT}" "${PLANT_DUP}" "${PLANT_NO_FALLBACK}" <<'PY'
+python3 - "${GATES_SRC}" "${README_SRC}" "${PLANT_NO_CTRL}" "${PLANT_SELF_CERT}" "${PLANT_DUP}" "${PLANT_NO_FALLBACK}" "${PLANT_STALE_README}" <<'PY'
 import re
 import sys
 from pathlib import Path
 
 src = Path(sys.argv[1]).read_text(encoding="utf-8")
-p_noctrl, p_self, p_dup, p_nofb = [Path(p) for p in sys.argv[2:6]]
+readme_src = Path(sys.argv[2]).read_text(encoding="utf-8")
+p_noctrl, p_self, p_dup, p_nofb, p_stale_readme = [Path(p) for p in sys.argv[3:8]]
 
 def mutate_block(text: str, gate_id: str, transform) -> str:
     pat = re.compile(
@@ -131,10 +134,21 @@ def plant_no_fallback(blk: str) -> str:
     return re.sub(r'fallback = "[^"]*"', 'fallback = ""', blk, count=1)
 
 p_nofb.write_text(mutate_block(src, "KILL-AUGUR-TIE", plant_no_fallback), encoding="utf-8")
+
+# Plant 5: stale-status-table (hand-edited README.md honest-status row GATE-AUGUR-01 open -> pass)
+stale_pat = re.compile(
+    r'(\|\s*GATE-AUGUR-01\s*\|[^|\n]*\|[^|\n]*\|\s*)open(\s*\|)',
+)
+stale_readme, n_sub = stale_pat.subn(r'\1pass\2', readme_src, count=1)
+if n_sub != 1:
+    raise SystemExit(f"failed to plant stale-status-table in README.md (subs={n_sub})")
+p_stale_readme.write_text(stale_readme, encoding="utf-8")
 PY
 
 ACTIVE_GATES="${GATES_SRC}"
+ACTIVE_README="${README_SRC}"
 PLANT_TAG=""
+PLANT_GATE="GATE-GAUNT-01"
 if e2e_plant "pass-without-control"; then
   ACTIVE_GATES="${PLANT_NO_CTRL}"
   PLANT_TAG="pass-without-control:"
@@ -147,6 +161,10 @@ elif e2e_plant "duplicate-id"; then
 elif e2e_plant "missing-kill-fallback"; then
   ACTIVE_GATES="${PLANT_NO_FALLBACK}"
   PLANT_TAG="missing-kill-fallback:"
+elif e2e_plant "stale-status-table"; then
+  ACTIVE_README="${PLANT_STALE_README}"
+  PLANT_TAG="stale-status-table:"
+  PLANT_GATE="GATE-GAUNT-10"
 fi
 
 # ---------------------------------------------------------------------------
@@ -381,7 +399,7 @@ else:
     block = m.group(1)
     status_digest = hashlib.sha256(block.encode("utf-8")).hexdigest()
     for gid in augur_gates + augur_kills:
-        if re.search(r"\|\s*" + re.escape(gid) + r"\s*\|[^|\n]*\|\s*pass\s*\|", block):
+        if re.search(r"\|\s*" + re.escape(gid) + r"(?:\s*✖)?\s*\|[^|\n]*\|[^|\n]*\|\s*pass\s*\|", block):
             errors.append(f"status-table-passed: record={gid} field=README.md")
 
 lines.append(f"META\tstatus_digest\t{status_digest}\t{len(augur_gates) + len(augur_kills)}\t{len(late_gates) + len(late_kills)}\t{len(errors)}")
@@ -399,12 +417,12 @@ PY
 
 REPORT_TSV="${SCRATCH}/augur_report.tsv"
 e2e_cmd --name "audit_augur_register" --expect-exit "0,1" -- \
-  python3 "${AUDIT_PY}" "${ACTIVE_GATES}" "${CONTROLS_SRC}" "${CONTRACT_SRC}" "${README_SRC}" "${REPORT_TSV}"
+  python3 "${AUDIT_PY}" "${ACTIVE_GATES}" "${CONTROLS_SRC}" "${CONTRACT_SRC}" "${ACTIVE_README}" "${REPORT_TSV}"
 AUDIT_EXIT="${E2E_LAST_EXIT}"
 if [ "${AUDIT_EXIT}" != "0" ] && [ -f "${E2E_LAST_STDERR}" ]; then
   cat "${E2E_LAST_STDERR}" >&2
 fi
-e2e_assert_eq "${PLANT_TAG}augur_audit_exit" "${AUDIT_EXIT}" "0" --gate "GATE-GAUNT-01"
+e2e_assert_eq "${PLANT_TAG}augur_audit_exit" "${AUDIT_EXIT}" "0" --gate "${PLANT_GATE}"
 
 ROWS_CHECKED=0
 LATE_CHECKED=0
@@ -448,9 +466,9 @@ if [ -z "${FROB_N25D41_BUILD_FREE:-}" ] && [ -z "${PLANT_TAG}" ]; then
     FAILURES=$((FAILURES + 1))
   fi
 
-  e2e_cmd --name "cargo_xtask_check_generated" --expect-exit "0,1,101" -- \
-    env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
-    cargo xtask check-generated
+  e2e_cmd --name "cargo_xtask_check_generated" --expect-exit "0,1,2,101" -- \
+    env -u FROB_MILESTONE "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+    cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p xtask -- check-generated --root "${E2E_REPO_ROOT}" --json
   e2e_assert_eq "xtask_check_generated_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
   if [ "${E2E_LAST_EXIT}" != "0" ]; then
     FAILURES=$((FAILURES + 1))
@@ -458,21 +476,23 @@ if [ -z "${FROB_N25D41_BUILD_FREE:-}" ] && [ -z "${PLANT_TAG}" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Step 3: Four planted registry defects on scratch copies (normal mode only)
+# Step 3: Five planted defects on scratch copies (normal mode only)
 # ---------------------------------------------------------------------------
 DEFECTS_CAUGHT=0
 if [ -z "${PLANT_TAG}" ]; then
-  e2e_step "negative_controls" "Verify all four planted registry defects are refused with offending record and field"
+  e2e_step "negative_controls" "Verify all five planted registry and status-table defects are refused with offending record and field"
 
   _check_augur_plant() {
     local name="$1"
-    local file="$2"
-    local code_needle="$3"
-    local record_needle="$4"
-    local field_needle="$5"
+    local gates_file="$2"
+    local readme_file="$3"
+    local gate_id="$4"
+    local code_needle="$5"
+    local record_needle="$6"
+    local field_needle="$7"
 
-    e2e_expect_caught "${name}" --gate "GATE-GAUNT-01" -- \
-      python3 "${AUDIT_PY}" "${file}" "${CONTROLS_SRC}" "${CONTRACT_SRC}" "${README_SRC}" "${SCRATCH}/${name}.tsv"
+    e2e_expect_caught "${name}" --gate "${gate_id}" -- \
+      python3 "${AUDIT_PY}" "${gates_file}" "${CONTROLS_SRC}" "${CONTRACT_SRC}" "${readme_file}" "${SCRATCH}/${name}.tsv"
     local matched="0"
     if [ "${E2E_LAST_EXIT}" != "0" ] \
       && grep -F "${code_needle}" "${E2E_LAST_STDERR}" >/dev/null 2>&1 \
@@ -483,22 +503,26 @@ if [ -z "${PLANT_TAG}" ]; then
     else
       FAILURES=$((FAILURES + 1))
     fi
-    e2e_assert_eq "${name}_caught_exact" "${matched}" "1" --gate "GATE-GAUNT-01"
+    e2e_assert_eq "${name}_caught_exact" "${matched}" "1" --gate "${gate_id}"
   }
 
-  _check_augur_plant "plant_pass_without_control" "${PLANT_NO_CTRL}" "pass-without-control" "GATE-AUGUR-01" "field=controls"
-  _check_augur_plant "plant_self_certified" "${PLANT_SELF_CERT}" "self-certified" "GATE-AUGUR-02" "field=recorded"
-  _check_augur_plant "plant_duplicate_id" "${PLANT_DUP}" "duplicate-id" "GATE-AUGUR-01" "field=id"
-  _check_augur_plant "plant_missing_kill_fallback" "${PLANT_NO_FALLBACK}" "missing-kill-fallback" "KILL-AUGUR-TIE" "field=fallback"
+  _check_augur_plant "plant_pass_without_control" "${PLANT_NO_CTRL}" "${README_SRC}" "GATE-GAUNT-01" "pass-without-control" "GATE-AUGUR-01" "field=controls"
+  _check_augur_plant "plant_self_certified" "${PLANT_SELF_CERT}" "${README_SRC}" "GATE-GAUNT-01" "self-certified" "GATE-AUGUR-02" "field=recorded"
+  _check_augur_plant "plant_duplicate_id" "${PLANT_DUP}" "${README_SRC}" "GATE-GAUNT-01" "duplicate-id" "GATE-AUGUR-01" "field=id"
+  _check_augur_plant "plant_missing_kill_fallback" "${PLANT_NO_FALLBACK}" "${README_SRC}" "GATE-GAUNT-01" "missing-kill-fallback" "KILL-AUGUR-TIE" "field=fallback"
+  _check_augur_plant "plant_stale_status_table" "${GATES_SRC}" "${PLANT_STALE_README}" "GATE-GAUNT-10" "status-table-passed" "GATE-AUGUR-01" "field=README.md"
 fi
 
-e2e_metric "rows_checked" "${ROWS_CHECKED}" "rows" "==" "42" --gate "GATE-GAUNT-01"
-e2e_metric "late_pointers_checked" "${LATE_CHECKED}" "rows" "==" "15" --gate "GATE-GAUNT-01"
 if [ -z "${PLANT_TAG}" ]; then
-  e2e_metric "defects_caught" "${DEFECTS_CAUGHT}" "defects" "==" "4" --gate "GATE-GAUNT-01"
+  e2e_metric "rows_checked" "${ROWS_CHECKED}" "rows" "==" "42" --gate "GATE-GAUNT-01"
+  e2e_metric "late_pointers_checked" "${LATE_CHECKED}" "rows" "==" "15" --gate "GATE-GAUNT-01"
+  e2e_metric "defects_caught" "${DEFECTS_CAUGHT}" "defects" "==" "5" --gate "GATE-GAUNT-01"
+  e2e_metric "failures" "${FAILURES}" "failures" "==" "0" --gate "GATE-GAUNT-01"
 else
+  e2e_metric "rows_checked" "${ROWS_CHECKED}" "rows" --observe
+  e2e_metric "late_pointers_checked" "${LATE_CHECKED}" "rows" --observe
   e2e_metric "defects_caught" "${DEFECTS_CAUGHT}" "defects" --observe
+  e2e_metric "${PLANT_TAG}failures" "${FAILURES}" "failures" "==" "0" --gate "${PLANT_GATE}"
 fi
-e2e_metric "failures" "${FAILURES}" "failures" "==" "0" --gate "GATE-GAUNT-01"
 printf 'summary rows_checked=%d late_pointers=%d defects_caught=%d failures=%d status_digest=%s\n' \
   "${ROWS_CHECKED}" "${LATE_CHECKED}" "${DEFECTS_CAUGHT}" "${FAILURES}" "${STATUS_DIGEST}"

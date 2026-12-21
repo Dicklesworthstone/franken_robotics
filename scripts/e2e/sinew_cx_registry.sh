@@ -228,6 +228,9 @@ if [ "${DRY}" != "1" ]; then
   CTRL_BEFORE="$(_file_sha256 "${CTRL_LIVE}")"
 fi
 
+# Seed a scratch copy: seeding the checkout adds the seeded control rows to its tracked registry files.
+SEED_ROOT="${E2E_WORK_DIR}/seed_tree"
+AUDIT_ROOT="${E2E_REPO_ROOT}"
 e2e_step "unit_and_seed" "Run g0_laws Sinew CX tests, idempotent seed, and join"
 if [ -n "${FROB_N15_CX_BUILD_FREE:-}" ]; then
   e2e_cmd --name "n15_cx_build_free" -- python3 -B -c "print('build-free N15-CX audit mode; cargo tests run centrally')"
@@ -236,15 +239,19 @@ else
   if [ "${DRY}" != "1" ]; then
     e2e_assert_eq "cargo_g0_sinew_cx_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
   fi
-  _in_workspace e2e_cmd --name "seed_controls_pass1" -- cargo test -p frob-conformance --test seed_controls -- --ignored seed
   if [ "${DRY}" != "1" ]; then
-    CTRL_AFTER_P1="$(_file_sha256 "${CTRL_LIVE}")"
+    e2e_stage_seed_tree "${SEED_ROOT}"
+    AUDIT_ROOT="${SEED_ROOT}"
   fi
-  _in_workspace e2e_cmd --name "seed_controls_pass2" -- cargo test -p frob-conformance --test seed_controls -- --ignored seed
+  FROB_SEED_ROOT="${SEED_ROOT}" _in_workspace e2e_cmd --name "seed_controls_pass1" -- cargo test -p frob-conformance --test seed_controls -- --ignored seed
   if [ "${DRY}" != "1" ]; then
-    e2e_assert_eq "controls_idempotent_second_seed" "$(_file_sha256 "${CTRL_LIVE}")" "${CTRL_AFTER_P1}" --gate "GATE-GAUNT-01"
+    CTRL_AFTER_P1="$(_file_sha256 "${SEED_ROOT}/crates/frob-conformance/registry/controls.toml")"
   fi
-  _in_workspace e2e_cmd --name "seed_join" -- cargo test -p frob-conformance --test seed_join
+  FROB_SEED_ROOT="${SEED_ROOT}" _in_workspace e2e_cmd --name "seed_controls_pass2" -- cargo test -p frob-conformance --test seed_controls -- --ignored seed
+  if [ "${DRY}" != "1" ]; then
+    e2e_assert_eq "controls_idempotent_second_seed" "$(_file_sha256 "${SEED_ROOT}/crates/frob-conformance/registry/controls.toml")" "${CTRL_AFTER_P1}" --gate "GATE-GAUNT-01"
+  fi
+  FROB_SEED_ROOT="${SEED_ROOT}" _in_workspace e2e_cmd --name "seed_join" -- cargo test -p frob-conformance --test seed_join
 fi
 
 e2e_step "row_audit" "Audit all 13 Sinew CX rows (15 controls) and history"
@@ -252,7 +259,7 @@ if [ "${DRY}" != "1" ]; then
   AUDIT_TSV="${E2E_WORK_DIR}/n15_cx_rows.tsv"
   AUDIT_ERR="${E2E_WORK_DIR}/n15_cx_rows.err"
   AUDIT_RC=0
-  _audit_n15_cx_rows "${E2E_REPO_ROOT}" >"${AUDIT_TSV}" 2>"${AUDIT_ERR}" || AUDIT_RC=$?
+  _audit_n15_cx_rows "${AUDIT_ROOT}" >"${AUDIT_TSV}" 2>"${AUDIT_ERR}" || AUDIT_RC=$?
   e2e_assert_eq "n15_cx_13_rows_valid" "${AUDIT_RC}" "0" --gate "GATE-GAUNT-01"
 
   ROWS_TOTAL=0
@@ -283,7 +290,7 @@ PLANTS_FAILED=0
 if [ "${DRY}" != "1" ]; then
   for _plant in deleted-entry empty-plant late-tag-past-due boundary-not-control; do
     _pdir="${E2E_WORK_DIR}/inline-plant-${_plant}"
-    _stage_scratch_tree "${E2E_REPO_ROOT}" "${_pdir}"
+    _stage_scratch_tree "${AUDIT_ROOT}" "${_pdir}"
     _apply_n15_cx_plant "${_plant}" "${_pdir}"
     _pout="${E2E_WORK_DIR}/inline_plant_${_plant}.out"
     _prc=0

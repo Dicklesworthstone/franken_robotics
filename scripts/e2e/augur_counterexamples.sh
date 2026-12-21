@@ -202,6 +202,9 @@ if [ "${DRY}" != "1" ]; then
   CTRL_BEFORE="$(_file_sha256 "${CTRL_LIVE}")"
 fi
 
+# Seed a scratch copy: seeding the checkout adds the seeded control rows to its tracked registry files.
+SEED_ROOT="${E2E_WORK_DIR}/seed_tree"
+AUDIT_ROOT="${E2E_REPO_ROOT}"
 e2e_step "unit_and_seed" "Run cx_augur unit tests, idempotent seed, and join"
 if [ -n "${FROB_N25_CX_BUILD_FREE:-}" ]; then
   e2e_cmd --name "n25_cx_build_free" -- python3 -B -c "print('build-free N25-CX audit mode; cargo tests run centrally')"
@@ -210,9 +213,13 @@ else
   if [ "${DRY}" != "1" ]; then
     e2e_assert_eq "cargo_cx_augur_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
   fi
-  _in_workspace e2e_cmd --name "seed_controls_pass1" -- cargo test -p frob-conformance --test seed_controls -- --ignored seed
-  _in_workspace e2e_cmd --name "seed_controls_pass2" -- cargo test -p frob-conformance --test seed_controls -- --ignored seed
-  _in_workspace e2e_cmd --name "seed_join" -- cargo test -p frob-conformance --test seed_join
+  if [ "${DRY}" != "1" ]; then
+    e2e_stage_seed_tree "${SEED_ROOT}"
+    AUDIT_ROOT="${SEED_ROOT}"
+  fi
+  FROB_SEED_ROOT="${SEED_ROOT}" _in_workspace e2e_cmd --name "seed_controls_pass1" -- cargo test -p frob-conformance --test seed_controls -- --ignored seed
+  FROB_SEED_ROOT="${SEED_ROOT}" _in_workspace e2e_cmd --name "seed_controls_pass2" -- cargo test -p frob-conformance --test seed_controls -- --ignored seed
+  FROB_SEED_ROOT="${SEED_ROOT}" _in_workspace e2e_cmd --name "seed_join" -- cargo test -p frob-conformance --test seed_join
 fi
 
 e2e_step "row_audit" "Audit all 29 Augur CX rows"
@@ -220,7 +227,7 @@ if [ "${DRY}" != "1" ]; then
   AUDIT_TSV="${E2E_WORK_DIR}/n25_cx_rows.tsv"
   AUDIT_ERR="${E2E_WORK_DIR}/n25_cx_rows.err"
   AUDIT_RC=0
-  _audit_n25_cx_rows "${E2E_REPO_ROOT}" >"${AUDIT_TSV}" 2>"${AUDIT_ERR}" || AUDIT_RC=$?
+  _audit_n25_cx_rows "${AUDIT_ROOT}" >"${AUDIT_TSV}" 2>"${AUDIT_ERR}" || AUDIT_RC=$?
   e2e_assert_eq "n25_cx_29_rows_valid" "${AUDIT_RC}" "0" --gate "GATE-GAUNT-01"
 
   ROWS_TOTAL=0
@@ -238,7 +245,7 @@ PLANTS_FAILED=0
 if [ "${DRY}" != "1" ]; then
   for _plant in no-plant state-field relabelled-design slug-collision bad-midpoint; do
     _pdir="${E2E_WORK_DIR}/inline-plant-${_plant}"
-    _stage_scratch_tree "${E2E_REPO_ROOT}" "${_pdir}"
+    _stage_scratch_tree "${AUDIT_ROOT}" "${_pdir}"
     _apply_n25_cx_plant "${_plant}" "${_pdir}"
     _pout="${E2E_WORK_DIR}/inline_plant_${_plant}.out"
     _prc=0

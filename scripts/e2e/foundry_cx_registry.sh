@@ -57,6 +57,13 @@ _stage_scratch_tree() {
       cp "${src}/${f}" "${dst}/${f}"
     fi
   done
+  # The seeder validates pilots.toml, which refuses a result whose committed receipt or protocol is absent.
+  for f in docs/pilots receipts; do
+    if [ -d "${src}/${f}" ] && [ ! -e "${dst}/${f}" ]; then
+      mkdir -p "$(dirname "${dst}/${f}")"
+      ln -s "${src}/${f}" "${dst}/${f}"
+    fi
+  done
 }
 
 _apply_n31_cx_plant() {

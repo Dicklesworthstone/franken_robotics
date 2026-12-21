@@ -1251,6 +1251,30 @@ e2e_fixture() {
 }
 
 # ---------------------------------------------------------------------------
+# 13b. e2e_stage_seed_tree <dst>
+# ---------------------------------------------------------------------------
+# e2e_stage_seed_tree <dst>: stage the registries at <dst> for scripts that run `seed_controls -- --ignored seed`.
+# Seeding the checkout itself adds the seeded control rows to five tracked registry files. Run the seeder, `seed_join`
+# and the audits with FROB_SEED_ROOT=<dst>. docs, receipts and fixtures are links to the checkout: seeding reads them.
+e2e_stage_seed_tree() {
+  local dst="${1:-}" f d m
+  [ -n "$dst" ] || { printf 'usage: e2e_stage_seed_tree <dst>\n' >&2; return 2; }
+  mkdir -p "${dst}/crates/frob-conformance" || return
+  cp -R "${E2E_REPO_ROOT}/crates/frob-conformance/registry" "${dst}/crates/frob-conformance/registry" || return
+  cp -R "${E2E_REPO_ROOT}/registries" "${dst}/registries" || return
+  for f in Cargo.toml franken-stack.lock rust-toolchain.toml; do
+    if [ -f "${E2E_REPO_ROOT}/${f}" ]; then cp "${E2E_REPO_ROOT}/${f}" "${dst}/${f}" || return; fi
+  done
+  for d in docs receipts fixtures; do
+    if [ -d "${E2E_REPO_ROOT}/${d}" ]; then ln -s "${E2E_REPO_ROOT}/${d}" "${dst}/${d}" || return; fi
+  done
+  for m in "${E2E_REPO_ROOT}"/crates/*/Cargo.toml; do
+    f="${m#"${E2E_REPO_ROOT}/"}"
+    mkdir -p "${dst}/${f%/*}" && cp "$m" "${dst}/${f}" || return
+  done
+}
+
+# ---------------------------------------------------------------------------
 # 14. e2e_tier <target> <filter> [--mutations] [--expect-exit <csv>]
 # ---------------------------------------------------------------------------
 e2e_tier() {

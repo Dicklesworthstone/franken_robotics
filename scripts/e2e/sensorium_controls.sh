@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# e2e: bead=N20-CX milestone=M1 labels=sensorium,registry,counterexamples gates=GATE-GAUNT-02,GATE-SENS-04 seed=0 timeout_s=1800 needs=cpu plants=missing-entry,missed-history
 # scripts/e2e/sensorium_controls.sh — Sensorium counterexample registry & negative-control verification (N20-CX).
 #
 # BEAD: N20-CX
@@ -135,6 +136,8 @@ if [ -n "${PLANT_MODE}" ]; then
 fi
 
 # Step 1: Cargo G0 registry + seeding idempotency + join commands.
+# Seed a scratch copy: seeding the checkout adds the seeded control rows to its tracked registry files.
+SEED_ROOT="${E2E_WORK_DIR}/seed_tree"
 e2e_step "g0_and_seed" "Run g0_laws sensorium_cx, idempotent seed, and join"
 if [ -n "${FROB_N20_CX_BUILD_FREE:-}" ]; then
   e2e_cmd --name "n20_cx_build_free" -- python3 -B -c "print('build-free N20-CX audit mode; cargo tests run centrally')"
@@ -143,17 +146,24 @@ else
   if [ "${DRY}" != "1" ]; then
     e2e_assert_eq "g0_sensorium_cx_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
   fi
-  _in_workspace e2e_cmd --name "seed_controls_pass1" -- cargo test -p frob-conformance --test seed_controls -- --ignored seed
+  if [ "${DRY}" != "1" ]; then
+    e2e_stage_seed_tree "${SEED_ROOT}"
+    CX_FILE="${SEED_ROOT}/crates/frob-conformance/registry/counterexamples.toml"
+    ALLOC_FILE="${SEED_ROOT}/crates/frob-conformance/registry/allocations.toml"
+    CONTROLS_FILE="${SEED_ROOT}/crates/frob-conformance/registry/controls.toml"
+    HISTORY_FILE="${SEED_ROOT}/crates/frob-conformance/registry/control_history.ndjson"
+  fi
+  FROB_SEED_ROOT="${SEED_ROOT}" _in_workspace e2e_cmd --name "seed_controls_pass1" -- cargo test -p frob-conformance --test seed_controls -- --ignored seed
   digest_before=""
   if [ "${DRY}" != "1" ]; then
     digest_before="$(_file_sha256 "${CONTROLS_FILE}")"
   fi
-  _in_workspace e2e_cmd --name "seed_controls_pass2" -- cargo test -p frob-conformance --test seed_controls -- --ignored seed
+  FROB_SEED_ROOT="${SEED_ROOT}" _in_workspace e2e_cmd --name "seed_controls_pass2" -- cargo test -p frob-conformance --test seed_controls -- --ignored seed
   if [ "${DRY}" != "1" ]; then
     digest_after="$(_file_sha256 "${CONTROLS_FILE}")"
     e2e_assert_eq "seed_idempotent_digest" "${digest_after}" "${digest_before}" --gate "GATE-GAUNT-02"
   fi
-  _in_workspace e2e_cmd --name "seed_join" -- cargo test -p frob-conformance --test seed_join
+  FROB_SEED_ROOT="${SEED_ROOT}" _in_workspace e2e_cmd --name "seed_join" -- cargo test -p frob-conformance --test seed_join
 fi
 
 # Step 2: Registry integrity & per-entry Sensorium audit.

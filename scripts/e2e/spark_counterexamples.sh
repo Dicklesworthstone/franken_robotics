@@ -56,6 +56,11 @@ for rel in [
         d = dst / rel
         d.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(s, d)
+# The seeder validates pilots.toml, which refuses a result whose committed receipt or protocol is absent.
+for rel in ("docs/pilots", "receipts"):
+    if (src / rel).is_dir() and not (dst / rel).exists():
+        (dst / rel).parent.mkdir(parents=True, exist_ok=True)
+        (dst / rel).symlink_to(src / rel, target_is_directory=True)
 PY
 }
 

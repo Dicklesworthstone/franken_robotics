@@ -648,6 +648,74 @@ fn one_catch_cannot_cover_a_survivor() {
 }
 
 #[test]
+fn null_campaign_receipts_require_the_synthetic_label() {
+    // This scratch table uses the harness's sorting witnesses to isolate
+    // origin propagation. It does not run the qualification or study owners.
+    let mut ctx = context();
+    ctx.requested_count = Some(5);
+    for id in ["MR-13", "MR-14"] {
+        assert!(matches!(
+            relations::run(&ctx, id, &Sorting::Exact),
+            Outcome::Pass {
+                synthetic: true,
+                ..
+            }
+        ));
+    }
+    let root = scratch();
+    fs::write(root.join(RELATIONS_PATH), relation(14, "host", TIES)).unwrap();
+    fs::write(
+        root.join(CONTROLS_PATH),
+        control(9997, "MR-14", "nc-9997", "host"),
+    )
+    .unwrap();
+    let (rows, _) = Relations::load(&root).unwrap();
+    let (controls, _) = Controls::load(&root).unwrap();
+    let mut opts = RunOptions::for_scratch(root.clone(), root.join("receipts"));
+    opts.filter = Some("mutant:MR-14".into());
+    opts.milestone = Milestone::M2;
+    let run = |callback: fn(&mut Ctx) -> Outcome| {
+        let table = TierTable::new(
+            Tier::G3Metamorphic,
+            &[Entry {
+                id: "mr:MR-14@host",
+                run: callback,
+                ..SORT
+            }],
+        )
+        .unwrap();
+        let out = run_tier(&table, &opts).unwrap();
+        let (receipt, _) = read_and_verify_receipt(&out.receipt_path).unwrap();
+        assert_eq!(receipt.origin_labels(), ["synthetic"]);
+        receipt
+    };
+    let verdict = |receipt: &frob_conformance::tiers::GauntletReceipt| {
+        relation_verdict(
+            controls.get("NC-9997").unwrap(),
+            rows.get("MR-14").unwrap(),
+            receipt,
+        )
+    };
+    let mut receipt = run(|ctx| relations::run(ctx, "MR-14", &Sorting::Unstable));
+    assert!(matches!(verdict(&receipt), ControlEval::DriverLine(line)
+        if line.status == ControlStatus::Caught));
+    receipt.entries[0].synthetic = false;
+    assert!(matches!(verdict(&receipt), ControlEval::Stale { .. }));
+    let stripped = run(|ctx| {
+        let mut result = relations::run(ctx, "MR-14", &Sorting::Unstable);
+        if let Outcome::Fail { synthetic, .. } = &mut result {
+            *synthetic = false;
+        }
+        result
+    });
+    assert_eq!(
+        stripped.entries[0].first_diff.as_deref(),
+        Some("reason=origin-label-mismatch MR-14@host")
+    );
+    assert!(matches!(verdict(&stripped), ControlEval::Stale { .. }));
+}
+
+#[test]
 fn zero_fresh_mutant_cases_require_a_replayed_violation() -> Result<(), String> {
     let (_, mut opts) = examples();
     opts.filter = Some("mutant:MR-97".into());
@@ -700,6 +768,9 @@ fn zero_fresh_mutant_cases_require_a_replayed_violation() -> Result<(), String> 
         let measurement = wrong_threshold.entries[0].measured.as_mut().unwrap();
         measurement.threshold = "violations <= 1".into();
         assert!(stale(&wrong_threshold));
+        let mut wrong_origin = receipt.clone();
+        wrong_origin.entries[0].synthetic = true;
+        assert!(stale(&wrong_origin));
         receipt.entries[0].measured.as_mut().unwrap().value = wrong.into();
         assert!(stale(&receipt));
     }

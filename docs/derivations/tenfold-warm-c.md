@@ -11,7 +11,7 @@ tests = [
 
 - **Section:** `§39.17` (owner `GATE-TENFOLD-03`)
 - **Fixture file:** `crates/frob-conformance/fixtures/tenfold/fixture_c_warm.json`
-- **Fixture digest:** `fixture_blake3 = blake3:355dda6e75689446bfc03f1f5c08e896f65175fb692045f4f6ee94948723edcb`
+- **Fixture digest:** `fixture_blake3 = blake3:358fd4c9afe351286d7c61e226d3940cf3c7157afdc5907cbf01a7f2455cc8c5`
 - **Tolerance rules (N38b-27):**
   - `KA-1000`: rule 1 of N38b-27 for exact rationals and rule 2 of N38b-27 for decimals printed to three places (`printed-digits(3)`)
   - `KA-1001`: rule 1 of N38b-27 (exact integer crossover `N* = 5` and exact rational at `N = 10`)

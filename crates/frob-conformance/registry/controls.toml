@@ -4649,3 +4649,191 @@ expect = "MR-28 reports at least one violation on referee, strict, lockstep"
 feature = "nc-1532"
 due = "M2"
 state = "runnable"
+
+[[control]]
+id = "NC-1643"
+seed = "CX-144"
+gate = ["GATE-GAUNT-03", "GATE-GAUNT-06", "GATE-KIN-04"]
+kind = "mutation"
+target = "frob-dyn::step::redraw_on_reject"
+defect = "Redraw random inputs when a transactional step is rejected instead of addressing draws by (address, interval)"
+expect = "One rejection redraw biases a fair sign to P(+) = 3/4, failing INV-KIN-03, MR-09 (GATE-GAUNT-03), GATE-KIN-04, and GATE-GAUNT-06"
+feature = "cx-144"
+due = "M1"
+
+[[control]]
+id = "NC-1854"
+seed = "CX-368"
+gate = ["GATE-GAUNT-03", "GATE-KIN-05", "GATE-SPARK-15"]
+kind = "mutation"
+target = "the observation normalizer"
+defect = "updated from batch statistics at every control interval instead of at segment boundaries"
+expect = "the two-observers fixture gives -1 and +1 in the pair against 0 alone, and the alone axis fails on GATE-SPARK-15, GATE-GAUNT-03, and GATE-KIN-05"
+feature = "normalizer-in-segment"
+due = "M2"
+
+[[control]]
+id = "NC-1857"
+seed = "CX-371"
+gate = ["GATE-GAUNT-03", "GATE-SPARK-15"]
+kind = "mutation"
+target = "the stream keying of frob-core"
+defect = "draws taken in call order from one sequential stream"
+expect = "design B's push is r1 against design A's r0, so the two designs are pushed differently and fail GATE-SPARK-15 and GATE-GAUNT-03"
+feature = "sequential-stream"
+due = "M2"
+
+[[control]]
+id = "NC-1858"
+seed = "CX-372"
+gate = ["GATE-GAUNT-03", "GATE-SPARK-18"]
+kind = "mutation"
+target = "the diagonal scaling K-scale"
+defect = "scaling by 10 instead of a power of two"
+expect = "the factor of D*H*D differs from D times the factor of H in at least one bit on GATE-SPARK-18 and GATE-GAUNT-03"
+feature = "chol-scale-by-ten"
+due = "M2"
+
+[[control]]
+id = "NC-1859"
+seed = "MR-01"
+gate = ["GATE-GAUNT-03", "GATE-KIN-05", "GATE-SPARK-15"]
+kind = "mutation"
+target = "frob-kernels::reduce::capacity_shaped_tree"
+defect = "Split the kernel reduction tree at the bucket midpoint even when the active input count stays fixed."
+expect = "MR-01 reports at least one violation on strict, lockstep, cuda, metal"
+feature = "nc-1859"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-1860"
+seed = "MR-02"
+gate = ["GATE-GAUNT-03", "GATE-KIN-06"]
+kind = "mutation"
+target = "frob-phylum::cohort::load_parameter_row"
+defect = "Load a mixed cohort's parameter row after its first use in the step."
+expect = "MR-02 reports at least one violation on lockstep, cuda, metal"
+feature = "nc-1860"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-1861"
+seed = "MR-04"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-phylum::orbit::transport"
+defect = "Transport an orbit representative under the full mechanical group even when a sensor breaks the symmetry."
+expect = "MR-04 reports at least one violation on strict, lockstep"
+feature = "nc-1861"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-1862"
+seed = "MR-05"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-phylum::quotient::replay_projection_digest"
+defect = "Omit the second moment from the mission-observable projection digest used to merge replays."
+expect = "MR-05 reports at least one violation on host, strict"
+feature = "nc-1862"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-1863"
+seed = "MR-06"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-phylum::similarity::rescale"
+defect = "Use a length scale of ten in the power-of-two similarity transform."
+expect = "MR-06 reports at least one violation on host, strict, lockstep, cuda, metal"
+feature = "nc-1863"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-1864"
+seed = "MR-08"
+gate = ["GATE-GAUNT-03", "GATE-AUTOPSY-01", "GATE-AUTOPSY-02"]
+kind = "mutation"
+target = "frob-chronicle::fork::intervention_prefix"
+defect = "Strip the in-flight packet queue from the checkpoint used as the intervention prefix."
+expect = "MR-08 reports at least one violation on referee, strict, lockstep, cuda, metal"
+feature = "nc-1864"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-1865"
+seed = "MR-08"
+gate = ["GATE-GAUNT-03", "GATE-AUTOPSY-01", "GATE-AUTOPSY-02"]
+kind = "mutation"
+target = "frob-chronicle::fork::child_streams"
+defect = "Give a newly addressed fork its parent's stream identifiers."
+expect = "MR-08 reports at least one violation on referee, strict, lockstep, cuda, metal"
+feature = "nc-1865"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-1866"
+seed = "MR-10"
+gate = ["GATE-GAUNT-03", "GATE-PHYLUM-05"]
+kind = "mutation"
+target = "frob-mission::revalidation::verdict_key"
+defect = "Omit packet delivery time from the verdict cache key during edit revalidation."
+expect = "MR-10 reports at least one violation on host, daemon"
+feature = "nc-1866"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1867"
+seed = "MR-11"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-mission::revalidation::transfer_verdict"
+defect = "Transfer a verdict on an artifact hash match without checking the polarity of the implication."
+expect = "MR-11 reports at least one violation on host, auditor"
+feature = "nc-1867"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1868"
+seed = "MR-12"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-design::incremental::node_key"
+defect = "Drop a consumed input from an incremental compilation key so edits can reuse a stale result."
+expect = "MR-12 reports at least one violation on host, strict"
+feature = "nc-1868"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1869"
+seed = "MR-13"
+gate = ["GATE-GAUNT-03", "GATE-QUAL-01"]
+kind = "mutation"
+target = "frob-arena::qualify::request_clusters_and_level"
+defect = "Ignore the request index when deriving campaign clusters and spend the full level on every retry."
+expect = "MR-13 reports at least one violation on host, daemon"
+feature = "nc-1869"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1870"
+seed = "MR-14"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-arena::study::fixed_n_sign_verdict"
+defect = "Peek at the fixed-sample sign test after every draw and stop at the first rejection."
+expect = "MR-14 reports at least one violation on host"
+feature = "nc-1870"
+due = "M2"
+state = "runnable"

@@ -9,9 +9,9 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0002 | GATE-GAUNT-05 | GATE-GAUNT-05 | planted-input | M0 | runnable | — | frob-conformance::controls::validate |
 | NC-0003 | GATE-GAUNT-08 | GATE-GAUNT-08 | planted-input | M0 | obligation | — | N38a-09:pilot-missing-falsifier |
 | NC-0004 | GATE-GAUNT-10 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::controls::check_registry |
-| NC-0398 | KA-612 | GATE-ARENA-05 | planted-input | M1 | obligation | — | N24b-01:eval-preanalyze-unreachable-tie |
-| NC-0399 | KA-613 | GATE-ARENA-05 | mutation | M1 | obligation | — | N24b-01:eval-preanalyze-power |
-| NC-0412 | CX-262 | GATE-ARENA-04 | mutation | M1 | obligation | — | frob-actuate::stage::integrate |
+| NC-0398 | KA-612 | GATE-ARENA-05 | planted-input | M1 | runnable | — | N24b-01:eval-preanalyze-unreachable-tie |
+| NC-0399 | KA-613 | GATE-ARENA-05 | mutation | M1 | runnable | — | N24b-01:eval-preanalyze-power |
+| NC-0412 | CX-262 | GATE-ARENA-04 | mutation | M1 | runnable | — | frob-actuate::stage::integrate |
 | NC-0413 | KA-800 | GATE-CHRON-07 | planted-input | M2 | runnable | — | frob-core::hist::two_centroid_sketch |
 | NC-0414 | GATE-SPARK-00 | GATE-SPARK-00 | planted-input | M0 | obligation | — | N21c-30:spark-00-prelude-contraction-on |
 | NC-0415 | GATE-SPARK-01 | GATE-SPARK-01 | planted-input | M0 | obligation | — | N21c-30:spark-01-fused-contraction-detector |
@@ -255,14 +255,14 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0669 | KA-013 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::compute_per_decision |
 | NC-0670 | KA-015 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::pruning_cap |
 | NC-0671 | KA-016 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::paired_gain |
-| NC-0755 | CX-122 | GATE-MARROW-02, GATE-MARROW-04 | mutation | M4 | obligation | — | N13-14:cx-122 |
-| NC-1267 | KA-066 | GATE-MARROW-03 | mutation | M1 | obligation | — | SPEC-C-09:ka-066 |
-| NC-1268 | KA-067 | GATE-MARROW-02 | mutation | M1 | obligation | — | SPEC-C-09:ka-067 |
-| NC-1269 | KA-068 | GATE-MARROW-04 | mutation | M1 | obligation | — | SPEC-C-09:ka-068 |
-| NC-1270 | KA-069 | GATE-REFLEX-07 | mutation | M1 | obligation | — | SPEC-C-09:ka-069 |
-| NC-1271 | KA-070 | GATE-MARROW-03 | mutation | M1 | obligation | — | SPEC-C-09:ka-070 |
-| NC-1272 | KA-071 | GATE-MARROW-03 | mutation | M1 | obligation | — | SPEC-C-09:ka-071 |
-| NC-1409 | KA-249 | GATE-MARROW-02, GATE-MARROW-04 | mutation | M1 | obligation | — | N13-18:M8 |
+| NC-0755 | CX-122 | GATE-MARROW-02, GATE-MARROW-04 | mutation | M4 | runnable | — | N13-14:cx-122 |
+| NC-1267 | KA-066 | GATE-MARROW-03 | mutation | M1 | runnable | — | SPEC-C-09:ka-066 |
+| NC-1268 | KA-067 | GATE-MARROW-02 | mutation | M1 | runnable | — | SPEC-C-09:ka-067 |
+| NC-1269 | KA-068 | GATE-MARROW-04 | mutation | M1 | runnable | — | SPEC-C-09:ka-068 |
+| NC-1270 | KA-069 | GATE-REFLEX-07 | mutation | M1 | runnable | — | SPEC-C-09:ka-069 |
+| NC-1271 | KA-070 | GATE-MARROW-03 | mutation | M1 | runnable | — | SPEC-C-09:ka-070 |
+| NC-1272 | KA-071 | GATE-MARROW-03 | mutation | M1 | runnable | — | SPEC-C-09:ka-071 |
+| NC-1409 | KA-249 | GATE-MARROW-02, GATE-MARROW-04 | mutation | M1 | runnable | — | N13-18:M8 |
 | NC-1410 | KA-142 | GATE-NEMESIS-03 | planted-input | M3 | obligation | — | minimal-edit-pair |
 | NC-1411 | KA-143 | GATE-NEMESIS-01 | mutation | M3 | obligation | — | narrow-door-witness |
 | NC-1412 | KA-144 | GATE-NEMESIS-03 | mutation | M3 | obligation | — | minimal-world-replay |
@@ -386,5 +386,21 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-1530 | MR-26 | GATE-GAUNT-03 | mutation | M3 | runnable | — | frob-contact::film::masked_transfer |
 | NC-1531 | MR-27 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-arena::metrics::slip::slip_rate |
 | NC-1532 | MR-28 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-arena::split_grip::mirror_initial_state |
+| NC-1643 | CX-144 | GATE-GAUNT-03, GATE-GAUNT-06, GATE-KIN-04 | mutation | M1 | runnable | — | frob-dyn::step::redraw_on_reject |
+| NC-1854 | CX-368 | GATE-GAUNT-03, GATE-KIN-05, GATE-SPARK-15 | mutation | M2 | runnable | — | the observation normalizer |
+| NC-1857 | CX-371 | GATE-GAUNT-03, GATE-SPARK-15 | mutation | M2 | runnable | — | the stream keying of frob-core |
+| NC-1858 | CX-372 | GATE-GAUNT-03, GATE-SPARK-18 | mutation | M2 | runnable | — | the diagonal scaling K-scale |
+| NC-1859 | MR-01 | GATE-GAUNT-03, GATE-KIN-05, GATE-SPARK-15 | mutation | M2 | runnable | — | frob-kernels::reduce::capacity_shaped_tree |
+| NC-1860 | MR-02 | GATE-GAUNT-03, GATE-KIN-06 | mutation | M2 | runnable | — | frob-phylum::cohort::load_parameter_row |
+| NC-1861 | MR-04 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-phylum::orbit::transport |
+| NC-1862 | MR-05 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-phylum::quotient::replay_projection_digest |
+| NC-1863 | MR-06 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-phylum::similarity::rescale |
+| NC-1864 | MR-08 | GATE-GAUNT-03, GATE-AUTOPSY-01, GATE-AUTOPSY-02 | mutation | M2 | runnable | — | frob-chronicle::fork::intervention_prefix |
+| NC-1865 | MR-08 | GATE-GAUNT-03, GATE-AUTOPSY-01, GATE-AUTOPSY-02 | mutation | M2 | runnable | — | frob-chronicle::fork::child_streams |
+| NC-1866 | MR-10 | GATE-GAUNT-03, GATE-PHYLUM-05 | mutation | M3 | runnable | — | frob-mission::revalidation::verdict_key |
+| NC-1867 | MR-11 | GATE-GAUNT-03 | mutation | M3 | runnable | — | frob-mission::revalidation::transfer_verdict |
+| NC-1868 | MR-12 | GATE-GAUNT-03 | mutation | M3 | runnable | — | frob-design::incremental::node_key |
+| NC-1869 | MR-13 | GATE-GAUNT-03, GATE-QUAL-01 | mutation | M3 | runnable | — | frob-arena::qualify::request_clusters_and_level |
+| NC-1870 | MR-14 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-arena::study::fixed_n_sign_verdict |
 
-Summary: 381 controls (obligation: 137, runnable: 244; history records: 0).
+Summary: 397 controls (obligation: 126, runnable: 271; history records: 0).

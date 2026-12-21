@@ -11,7 +11,7 @@ tests = [
 
 - **Section:** `§39.17` (`KA-992` to `KA-995`, owner `GATE-TENFOLD-03`), `§39.7, §39.20` (`KA-1017`, carrier `N39a-28`)
 - **Fixture file:** `crates/frob-conformance/fixtures/tenfold/fixture_b_families.json`
-- **Fixture digest:** `fixture_blake3 = blake3:8db9225cb0a4c51d0cf28b007861330f821d1da5cfd745941e35cfcf30b83bb2`
+- **Fixture digest:** `fixture_blake3 = blake3:09dd22bd97037dc486481fd95de9c6f2564fe4b388651989d1a24d1901ec4ea3`
 - **Tolerance rules (N38b-27):**
   - `KA-992`: rule 1 of N38b-27 (exact rational `45/17`)
   - `KA-993`: rule 1 of N38b-27 (exact per-family rationals `6, 7, 48/7, 54/7, 13/16, 9`)

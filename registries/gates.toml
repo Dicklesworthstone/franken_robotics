@@ -3948,7 +3948,7 @@ claim_id = "GATE-AUGUR-01"
 section = "25.27"
 threshold = "Admission and checker reject 100% of a mutation corpus of at least 60 mutated queries and certificates (every mutation of §25.5.3, every row of §25.4.7, a swapped prefix, a clairvoyant witness) with the expected refusal code; zero false accepts."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:auditor", "G2:host"]
 controls = []
 
 [[gate.part]]
@@ -3966,7 +3966,7 @@ claim_id = "GATE-AUGUR-02"
 section = "25.27"
 threshold = "Stance family through the public verb: boundary exactly 3/14 m; four vertex witnesses; dual (0, 1/2, 1/2) for the excluded cell; 11,520 of 11,520 grid states agree with an independent zonotope test; lifted and projected forms agree; the passive-spring amendment withdraws the cell at b = 1/4 m."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:auditor"]
 controls = ["NC-1425", "NC-1426", "NC-1427", "NC-1428"]
 
 [[gate.part]]
@@ -3984,7 +3984,7 @@ claim_id = "GATE-AUGUR-03"
 section = "25.27"
 threshold = "The docking family through the public verbs: 561 of 561 cells, nine boundary cells excluded, all late-packet cells excluded, the equality reading 15/16 exported, the three-gain amendment withdraws every positive cell and reports 1/65 m."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:auditor"]
 controls = []
 
 [[gate.part]]
@@ -4002,7 +4002,7 @@ claim_id = "GATE-AUGUR-04"
 section = "25.27"
 threshold = "The pusher battery: 20 of 20 intervals with exact ends, and the per-build and shared queries return [1/2, 2] and ∅ for the same plant."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host", "G2:host"]
 controls = []
 
 [[gate.part]]
@@ -4020,7 +4020,7 @@ claim_id = "GATE-AUGUR-05"
 section = "25.27"
 threshold = "Every `Certified` cell of GATE-AUGUR-02 to 04 is accepted by `frob-verify` built from an empty environment on a host with no GPU, in under 10 s in total; bundle digests identical across two hosts."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:auditor", "G5:host"]
 controls = []
 
 [[gate.part]]
@@ -4038,7 +4038,7 @@ claim_id = "GATE-AUGUR-06"
 section = "25.27"
 threshold = "Checker independence: dependency closure is `std`; zero shared source files with proposers; a seeded-fault campaign of at least 200 mutated witnesses per proof kind yields zero false accepts."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G0:host", "G4:host"]
 controls = []
 
 [[gate.part]]
@@ -4064,7 +4064,7 @@ claim_id = "GATE-AUGUR-07"
 section = "25.27"
 threshold = "A fresh agent with only the generated documentation completes 10 scripted docking and stance amendments, names the binding hardware restriction in at least 9, and never reports an unresolved cell as a verdict; serial turns are recorded against an arm restricted to the lower verbs."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host"]
 controls = []
 
 [[gate.part]]
@@ -4082,7 +4082,7 @@ claim_id = "GATE-AUGUR-08"
 section = "25.27"
 threshold = "Monotone transport: zero false transports on a planted set of at least 20 non-monotone fixtures (including the widened sole); the falsification harness finds every planted reversal within 10⁴ ordered pairs."
 milestone = "M3"
-tier = ["unassigned"]
+tier = ["G1:host"]
 controls = []
 
 [[gate.part]]
@@ -4100,7 +4100,7 @@ claim_id = "GATE-AUGUR-09"
 section = "25.27"
 threshold = "Region certificates on the 12-parameter box: the per-constraint arm decides at least 50% of each constraint's sub-box volume within 10⁴ boxes; no single monotone bound gives more than 95% of decided volume; zero certified boxes contradicted by 10⁶ point evaluations."
 milestone = "M3"
-tier = ["unassigned"]
+tier = ["G1:host"]
 controls = []
 
 [[gate.part]]
@@ -4126,7 +4126,7 @@ claim_id = "GATE-AUGUR-10"
 section = "25.27"
 threshold = "Alias and jaw fixtures exact; `mission.refute` on the blind payload task returns all three engineering answers with their conditions."
 milestone = "M3"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:auditor"]
 controls = []
 
 [[gate.part]]
@@ -4144,7 +4144,7 @@ claim_id = "GATE-AUGUR-11"
 section = "25.27"
 threshold = "Probe design: 675 of 675 in class; zero unconditional verdicts issued on the withheld law; the direct measurement is offered in every proposal list and is right in 900 of 900."
 milestone = "M4"
-tier = ["unassigned"]
+tier = ["G1:host"]
 controls = ["NC-1456"]
 
 [[gate.part]]
@@ -4162,7 +4162,7 @@ claim_id = "GATE-AUGUR-12"
 section = "25.27"
 threshold = "Revalidation on the frozen 30-amendment campaign: zero incorrectly inherited verdicts; unnecessary invalidations at most 20% of unaffected verdicts; the cost-9 and cost-5 fixture keeps the witness and withdraws the minimum."
 milestone = "M3"
-tier = ["unassigned"]
+tier = ["G1:host"]
 controls = []
 
 [[gate.part]]
@@ -4180,7 +4180,7 @@ claim_id = "GATE-AUGUR-13"
 section = "25.27"
 threshold = "Separation: for each of 10 planted design reversals, `mission.separate` returns an admissible world pair whose minimized edit list has at most 3 edits and whose first cause is unchanged by minimization, confirmed on the referee."
 milestone = "M3"
-tier = ["unassigned"]
+tier = ["G0:host", "G1:referee"]
 controls = []
 
 [[gate.part]]
@@ -4198,7 +4198,7 @@ claim_id = "GATE-AUGUR-14"
 section = "25.27"
 threshold = "Ceiling before speed: every registered speed comparison in this subsystem records measured f, r and h on the strong baseline and is refused when 1/(1 − f + f/r + h) is below the claimed ratio."
 milestone = "M3"
-tier = ["unassigned"]
+tier = ["G0:host", "G1:host"]
 controls = []
 
 [[gate.part]]
@@ -4223,7 +4223,7 @@ claim_id = "GATE-AUGUR-15"
 section = "25.27"
 threshold = "Family execution: inner, excluded and unresolved labels for the 65,536-row screen and for one 1,024-design family batch are identical on `batch-cpu`, CUDA and Metal under the exact-integer or guarded class, with zero final errors against exact CPU arithmetic."
 milestone = "M4"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:auditor", "G2:host", "G2:cuda", "G2:metal"]
 controls = []
 
 [[gate.part]]
@@ -4241,7 +4241,7 @@ claim_id = "GATE-AUGUR-16"
 section = "25.27"
 threshold = "Product dominance: the z fixture exact; on the contact-transition pilot zero mislabelled joint outcomes against per-case referee replay over 10⁴ draws."
 milestone = "M4"
-tier = ["unassigned"]
+tier = ["G0:auditor", "G1:host", "G1:auditor", "G1:referee"]
 controls = ["NC-1457", "NC-1458"]
 
 [[gate.part]]
@@ -4259,7 +4259,7 @@ claim_id = "GATE-AUGUR-17"
 section = "25.27"
 threshold = "Constructive lanes: the co-design fixed point equals the GB-03 closed form and rejects the additive-peak rule on the bus fixture; the three-pose dyad and both circuit fixtures exact; zero certified linkages change circuit on the referee across 240 instances."
 milestone = "M4"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:auditor", "G1:referee"]
 controls = ["NC-1432", "NC-1433", "NC-1434", "NC-1435"]
 
 [[gate.part]]
@@ -4277,7 +4277,7 @@ claim_id = "GATE-AUGUR-18"
 section = "25.27"
 threshold = "Refinement: of 20 trajectory-optimized candidates per mission, at least 10 pass the referee route and beat the nominal design on held-out terrain, each solved within 10 minutes on 8 threads."
 milestone = "M4"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:referee"]
 controls = []
 
 [[gate.part]]
@@ -4295,7 +4295,7 @@ claim_id = "GATE-AUGUR-19"
 section = "25.27"
 threshold = "Labels: the three-variant, three-reading and station-record fixtures exact; with inner and outer sets the returned label interval contains the exact count on 20 generated instances."
 milestone = "M4"
-tier = ["unassigned"]
+tier = ["G1:host", "G5:host", "G5:cuda", "G5:metal"]
 controls = []
 
 [[gate.part]]
@@ -4313,7 +4313,7 @@ claim_id = "GATE-AUGUR-20"
 section = "25.27"
 threshold = "Holonomy: differential-drive loop within 10⁻⁹ of 4w·(1 − cos θ); loop-reversal and chart-change residuals below 10⁻⁸ m; the skid-steer and slip mutations refused or withdrawn; one newly proposed gait admitted by a full referee rollout."
 milestone = "M6"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:referee"]
 controls = []
 
 [[gate.part]]
@@ -4331,7 +4331,7 @@ claim_id = "GATE-AUGUR-21"
 section = "25.27"
 threshold = "Symmetry at contact: the identity holds to finite-difference error on the mirrored landing and fails by a margin of at least 10 times that error on each of the four asymmetric mutations."
 milestone = "M6"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:referee"]
 controls = []
 
 [[gate.part]]
@@ -4349,7 +4349,7 @@ claim_id = "GATE-AUGUR-22"
 section = "25.27"
 threshold = "Continuation: 40 certified Stewart–Gough roots on 10 generic parameter sets; `Complete` issued only when the trace test agrees; lost paths at most 0.1% and every one flagged."
 milestone = "M8"
-tier = ["unassigned"]
+tier = ["G1:host"]
 controls = []
 
 [[gate.part]]
@@ -4367,7 +4367,7 @@ claim_id = "GATE-AUGUR-23"
 section = "25.27"
 threshold = "Skill transport: the three-treatment experiment on the tray interface, pre-registered; the planted ramp-crest loss of authority is reported with its mode and a replayable counterexample."
 milestone = "M8"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:referee"]
 controls = []
 
 [[gate.part]]
@@ -4385,7 +4385,7 @@ claim_id = "GATE-AUGUR-24"
 section = "25.27"
 threshold = "Facility fixture: at least two feasible engineering strategies discriminated; each of the four seeded failures recovered with a withdrawal and a minimized scenario; the optimality gap reported for every unresolved continuous subproblem."
 milestone = "M8"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:referee"]
 controls = []
 
 [[gate.part]]

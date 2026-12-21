@@ -37,8 +37,8 @@ use frob_conformance::catalogue;
 use frob_conformance::controls::{CONTROLS_PATH, ControlFinding, load_and_validate};
 use frob_conformance::counterexamples::{
     CERTIFIERS_PATH, CxValidationOptions, JoinOptions, RULE_GATES_PATH, SAFETY_CATALOGUE_PATH,
-    SEED_FINDINGS_PATH, SEED_MAP_PATH, join_tree, seed_tree, serialize_counterexamples_file,
-    validate as validate_cx,
+    SEED_FINDINGS_PATH, SEED_MAP_PATH, SeedMap, join_tree, seed_tree,
+    serialize_counterexamples_file, validate as validate_cx,
 };
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::reasons::HarnessReason;
@@ -1010,15 +1010,11 @@ fn cx_numerics_seeded_once() {
     let root = active_root();
     let live_ws = real_workspace_root();
 
-    // This bead writes no row of committed controls.toml.
+    // N35-CX writes no control rows. N38a-16 now consumes three of its
+    // plants and CX-144. Only the seeder's mapped records may be present.
     let live_controls = validate_tree_controls(&live_ws).expect("validate live controls.toml");
-    for id in NUMERICS_CX_IDS {
-        let live_for_cx = live_controls.all().iter().filter(|c| c.seed == id).count();
-        assert_eq!(
-            live_for_cx, 0,
-            "N35-CX must not write seeded row for {id} into live controls.toml"
-        );
-    }
+    let (live_map, present) = SeedMap::load(&live_ws).unwrap();
+    assert!(present);
 
     let tmp = scratch_dir("seeded_once");
     copy_registry_tree(&root, &tmp);
@@ -1050,6 +1046,33 @@ fn cx_numerics_seeded_once() {
 
     let seeded_controls =
         validate_tree_controls(&tmp).expect("BD-025 validate scratch controls.toml");
+    let plants = NUMERICS_CX_TABLE
+        .iter()
+        .map(|spec| (spec.id, spec.plant_id))
+        .chain([("CX-144", "BD-083:cx-144")]);
+    for (id, plant) in plants {
+        let mapped = live_map.get(id, plant);
+        let committed: Vec<_> = live_controls
+            .all()
+            .iter()
+            .filter(|c| c.seed == id)
+            .collect();
+        if matches!(id, "CX-144" | "CX-368" | "CX-371" | "CX-372") {
+            assert!(mapped.is_some(), "missing N38a-16 plant {id} {plant}");
+        }
+        let Some(nc) = mapped else {
+            assert!(committed.is_empty(), "unmapped live control for {id}");
+            continue;
+        };
+        let [original] = committed.as_slice() else {
+            panic!("{id} must have exactly one live control for {plant}");
+        };
+        assert_eq!(original.id, nc);
+        assert_eq!(out1.seed_map.get(id, plant), Some(nc));
+        assert_eq!(out2.seed_map.get(id, plant), Some(nc));
+        assert!(!out1.newly_allocated_controls.contains(&original.id));
+        assert_eq!(seeded_controls.get(nc), Some(*original), "{id} changed");
+    }
     for spec in NUMERICS_CX_TABLE {
         let matching: Vec<_> = seeded_controls
             .all()

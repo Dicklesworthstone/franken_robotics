@@ -233,8 +233,10 @@ pub fn print(controls_bytes: &[u8], history_bytes: &[u8]) -> Result<String, Cont
         let gates = str_list(tbl, "gate", &ctx)?;
         let kind = opt_str(tbl, "kind", &ctx)?.unwrap_or("—").to_owned();
         let due = opt_str(tbl, "due", &ctx)?.unwrap_or("—").to_owned();
+        // BD-025 and Controls::parse_str default an omitted state to runnable.
+        // The seeder writes an explicit state only for obligations.
         let state = opt_str(tbl, "state", &ctx)?
-            .unwrap_or("obligation")
+            .unwrap_or("runnable")
             .to_owned();
         let target = opt_str(tbl, "target", &ctx)?.unwrap_or("—").to_owned();
         let last_seen_caught = tbl

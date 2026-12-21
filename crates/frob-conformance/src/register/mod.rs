@@ -7,6 +7,7 @@
 //! `write.rs` extend them additively with full `GateRow`, `Part`, `Kind`, `Needs`,
 //! cross-file receipt/control/artifact-graph validation, and atomic write-time refusal checks.
 
+pub mod augur;
 pub mod bets;
 pub mod counts;
 pub mod habitat;
@@ -25,6 +26,12 @@ pub mod spark;
 pub mod validate;
 pub mod write;
 
+pub use augur::{
+    AUGUR_CARRIER_G1_GATES, AUGUR_CONTRACT_TOML_REL, AUGUR_GATE_IDS, AUGUR_GATE_SPECS,
+    AUGUR_KILL_IDS, AUGUR_KILL_SPECS, AUGUR_LATE_POINTERS, AUGUR_REPORT_SCHEMA, AugurFinding,
+    AugurGateSpec, AugurGatesReport, AugurKillSpec, AugurLatePointer, AugurPartSpec,
+    AugurRowStatus, check_augur_gates, load_augur_declarations,
+};
 pub use bets::{
     BetDecisionContext, BetExitFinding, BetExitRowReport, BetExitState, BetGateCitation,
     BetsExitSection, KillDecisionSummary, MULTI_KILL_BET_IDS, NEXAR_BET_KILL_IDS,

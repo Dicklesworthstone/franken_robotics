@@ -32,7 +32,7 @@ use frob_conformance::known_answers::{
 };
 use frob_conformance::reasons::HarnessReason;
 use frob_conformance::tenfold::ids::Phase;
-use frob_conformance::tenfold::records::ledger::{LedgerRecord, parse_bytes, parse_value};
+use frob_conformance::tenfold::records::ledger::{LedgerRecord, parse_value};
 use frob_core::id::hash_blob;
 use frob_core::testkit::registry::{KnownAnswers, Row, Tolerance};
 
@@ -351,8 +351,18 @@ mod registry {
                     let bytes = verify_fixture_digest(&root, &frel, &expected_hash)
                         .expect("fixture digest must match derivation record");
                     verified_fixtures.insert(frel);
-                    let _parsed = parse_non_canonical(&bytes, &COMPILED_LIMITS)
+                    let parsed = parse_non_canonical(&bytes, &COMPILED_LIMITS)
                         .expect("fixture must be valid canonical JSON");
+                    assert_eq!(
+                        json_str_field(&parsed, "fixture_kind"),
+                        Some("synthetic"),
+                        "{frel} must carry fixture_kind = synthetic"
+                    );
+                    assert_eq!(
+                        json_str_field(&parsed, "schema"),
+                        Some("frob.tenfold.fixture/1"),
+                        "{frel} must carry schema = frob.tenfold.fixture/1"
+                    );
                 }
             }
             assert_eq!(
@@ -686,8 +696,14 @@ mod registry {
             let bytes_a =
                 verify_fixture_digest(&root, &digests[1].0, &digests[1].1).expect("digest A");
 
-            let rec_b = parse_bytes(&bytes_b).expect("parse arm B ledger");
-            let rec_a = parse_bytes(&bytes_a).expect("parse arm A ledger");
+            let val_b = parse_non_canonical(&bytes_b, &COMPILED_LIMITS)
+                .expect("parse fixture_a_arm_b.json");
+            let val_a = parse_non_canonical(&bytes_a, &COMPILED_LIMITS)
+                .expect("parse fixture_a_arm_a.json");
+            let rec_b = parse_value(json_obj_field(&val_b, "ledger").expect("ledger B"))
+                .expect("parse arm B ledger");
+            let rec_a = parse_value(json_obj_field(&val_a, "ledger").expect("ledger A"))
+                .expect("parse arm A ledger");
 
             // Thirteen exclusive phases sum to 9,000 s (B) and 1,500 s (A), unattributed = 0.
             let phase_sum_b_ms: u64 = Phase::PHASES

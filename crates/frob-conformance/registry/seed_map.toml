@@ -9,6 +9,11 @@ plant = "N13-14:cx-122"
 nc = "NC-0755"
 
 [[entry]]
+seed = "CX-144"
+plant = "BD-083:cx-144"
+nc = "NC-1643"
+
+[[entry]]
 seed = "CX-200"
 plant = "BD-078:sched-every-13th"
 nc = "NC-1487"
@@ -127,6 +132,21 @@ nc = "NC-1467"
 seed = "CX-335"
 plant = "BD-139:cx-335"
 nc = "NC-1468"
+
+[[entry]]
+seed = "CX-368"
+plant = "N35-15:normalizer-in-segment"
+nc = "NC-1854"
+
+[[entry]]
+seed = "CX-371"
+plant = "N35-24:sequential-stream"
+nc = "NC-1857"
+
+[[entry]]
+seed = "CX-372"
+plant = "N35-30:chol-scale-by-ten"
+nc = "NC-1858"
 
 [[entry]]
 seed = "CX-556"

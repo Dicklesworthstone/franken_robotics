@@ -10,7 +10,7 @@ tests = [
 
 - **Section:** `§39.20, Appendix D.9` (owner `GATE-TENFOLD-10`)
 - **Fixture file:** `crates/frob-conformance/fixtures/tenfold/two_estimands_25.json`
-- **Fixture digest:** `fixture_blake3 = blake3:d93175cd6374c674d08348a66712b34d2e1889ecce5b34f59c5705085d86e1c7`
+- **Fixture digest:** `fixture_blake3 = blake3:6c3019c8df2dcd57ba4b87031a4b8d8cef1e4c090e70d488aea96bff89873f4c`
 - **Tolerance rules (N38b-27):**
   - `KA-1008`: rule 1 of N38b-27 (exact rationals `625/62` and `300/31`)
 

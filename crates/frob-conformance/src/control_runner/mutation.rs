@@ -145,15 +145,23 @@ pub fn resolve_crate_and_feature(control: &Control) -> Result<(String, String), 
     if control.target == "SPEC-C-12:cx-037" && raw_feat == "cx-037" {
         return Ok(("frob-design".to_owned(), raw_feat.to_owned()));
     }
-    // The CX-200 catalogue names the subsystem in prose. BD-078 lives in
-    // frob-sense, and its single plant is shared by GATE-SENS-04 and MR-15.
-    if control.seed == "CX-200"
-        && raw_feat == "sched-every-13th"
-        && control
-            .target
-            .starts_with("frob-sensorium clock contract (BD-078)")
-    {
-        return Ok(("frob-sense".to_owned(), raw_feat.to_owned()));
+    // These catalogue targets name mechanisms in prose. Route the exact
+    // plant, including its original feature, without rewriting seeded rows.
+    let owner = match (control.seed.as_str(), raw_feat, control.target.as_str()) {
+        ("CX-200", "sched-every-13th", target)
+            if target.starts_with("frob-sensorium clock contract (BD-078)") =>
+        {
+            Some("frob-sense")
+        }
+        ("CX-368", "normalizer-in-segment", "the observation normalizer")
+        | ("CX-372", "chol-scale-by-ten", "the diagonal scaling K-scale") => {
+            Some("frob-conformance")
+        }
+        ("CX-371", "sequential-stream", "the stream keying of frob-core") => Some("frob-core"),
+        _ => None,
+    };
+    if let Some(owner) = owner {
+        return Ok((owner.to_owned(), raw_feat.to_owned()));
     }
     if let Some(law) = parse_law_suite_target(&control.target) {
         return Ok((law.crate_name, raw_feat.to_owned()));
@@ -691,7 +699,7 @@ pub fn relation_verdict(
         let site = entry.site.as_str();
         if !missing.remove(site)
             || entry.id != format!("mr:{id}@{site}")
-            || entry.synthetic
+            || entry.synthetic != relations::synthetic_campaign(id)
             || entry.outcome != "fail"
         {
             return stale();

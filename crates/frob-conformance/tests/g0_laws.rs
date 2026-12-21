@@ -15,6 +15,8 @@ use frob_conformance::tiers::{
 
 #[path = "g0/appendix_jl.rs"]
 pub mod appendix_jl;
+#[path = "g0/augur_gates.rs"]
+pub mod augur_gates;
 #[path = "support/c01.rs"]
 pub mod c01;
 #[path = "support/c02.rs"]
@@ -126,6 +128,7 @@ fn g0_table() -> Result<TierTable, TableError> {
         .and_then(register_known_answers::extend)
         .and_then(delivery_known_answers::extend_g0_table)
         .and_then(appendix_jl::extend)
+        .and_then(augur_gates::extend)
         .and_then(kinesis_cx::extend)
         .and_then(pilot_funding::extend)
         .and_then(sensorium_cx::extend)

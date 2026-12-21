@@ -11,8 +11,8 @@ tests = [
 
 - **Section:** `§39.17` (`KA-996` to `KA-999`, owner `GATE-TENFOLD-03`), `§39.7, §39.17` (`KA-1021`, carrier `N39a-36`)
 - **Fixture files:**
-  - `crates/frob-conformance/fixtures/tenfold/fixture_a_arm_b.json` (`fixture_blake3 = blake3:0bd21db45428509a3c15c23162d400c53edaaa642efd24ff6146d2c8c96394eb`)
-  - `crates/frob-conformance/fixtures/tenfold/fixture_a_arm_a.json` (`fixture_blake3 = blake3:cd02509d0af242c67805d44268efcb755925d8403bd5794f83a95e1f9d1441f3`)
+  - `crates/frob-conformance/fixtures/tenfold/fixture_a_arm_b.json` (`fixture_blake3 = blake3:01f6b1df3379a3a8f6ec3e58153a55d465b574fc904a47069df0e6f1490019a5`)
+  - `crates/frob-conformance/fixtures/tenfold/fixture_a_arm_a.json` (`fixture_blake3 = blake3:19f49287b1e312457da77ff085f48f6f28b511923c2512c177dab7370688297b`)
 - **Tolerance rules (N38b-27):**
   - `KA-996`: rule 1 of N38b-27 (exact rational `6`)
   - `KA-997`: rule 1 of N38b-27 (exact rationals `41/75` and `75/34`)

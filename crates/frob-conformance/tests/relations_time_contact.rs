@@ -2,17 +2,10 @@
 //! registered G3 callbacks can discharge the per-site release obligations.
 #![forbid(unsafe_code)]
 
-#[path = "support/c02.rs"]
-mod c02;
-#[path = "support/construction_mechanics.rs"]
-mod construction_mechanics;
-#[path = "support/construction_monitors.rs"]
-mod construction_monitors;
-#[path = "support/construction_scaling.rs"]
-mod construction_scaling;
+#[path = "support/registered_relations.rs"]
+mod registered_relations;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
 
 use frob_conformance::compendium::{
     d3,
@@ -20,43 +13,15 @@ use frob_conformance::compendium::{
     rat::{Rat, r, ri},
 };
 use frob_conformance::control_runner::{
-    ControlEval, ControlRunnerConfig, ControlStatus, MutationRoute,
-    check_manifest_declares_feature, inspect_cargo_args, mutation::resolve_mutation_route,
-    run_controls_for_gate,
+    MutationRoute, inspect_cargo_args, mutation::resolve_mutation_route,
 };
 use frob_conformance::counterexamples::SeedMap;
 use frob_conformance::gates_v0::GateRegistry;
-use frob_conformance::relations::{self, GATE, TARGET, generator};
-use frob_conformance::tiers::{Milestone, TierTable, builtins};
+use frob_conformance::relations::{GATE, TARGET, generator};
 use frob_core::id::hash_blob;
-use frob_core::testkit::registry::{CompareKind, ControlKind, Controls, Relations};
+use frob_core::testkit::registry::{CompareKind, ControlKind};
 use frob_lie::{Isometry, Twist, Vec3, Wrench};
-
-fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-}
-
-fn registry() -> (Relations, Controls) {
-    let (rows, have_rows) = Relations::load(root()).unwrap();
-    let (controls, have_controls) = Controls::load(root()).unwrap();
-    assert!(have_rows && have_controls);
-    relations::validate(&rows, &controls).unwrap();
-    (rows, controls)
-}
-
-// Match the G3 executable, including owners that extend the built-in table.
-fn table() -> TierTable {
-    builtins::g3_table()
-        .and_then(c02::extend)
-        .and_then(construction_mechanics::extend)
-        .and_then(construction_monitors::extend)
-        .and_then(construction_scaling::extend)
-        .unwrap()
-}
+use registered_relations::{check_sites, registry, root};
 
 #[test]
 fn time_contact_registry_and_mutation_routes() {
@@ -150,73 +115,7 @@ fn time_contact_registry_and_mutation_routes() {
 
 #[test]
 fn time_contact_bindings_and_plantability_at_each_milestone() {
-    let (rows, controls) = registry();
-    let table = table();
-    // A None evidence_dir falls back to FROB_TEST_EVIDENCE_DIR. Keep these
-    // preflight-only gate failures out of the caller's release evidence.
-    let evidence = std::env::var_os("BIG_SCRATCH")
-        .map_or_else(std::env::temp_dir, PathBuf::from)
-        .join(format!("frob-mr-preflight-{}", std::process::id()));
-    for (milestone, due_count) in [
-        (Milestone::M1, 0),
-        (Milestone::M2, 26),
-        (Milestone::M3, 29),
-        (Milestone::M4, 41),
-    ] {
-        let mut config = ControlRunnerConfig::new(root().to_owned(), milestone);
-        config.evidence_dir = Some(evidence.join(milestone.to_string()));
-        config.tier_target = "g3_metamorphic".into();
-        // Run the real manifest preflight without invoking a child build.
-        let verdict = run_controls_for_gate(GATE, true, &controls, &config, |_, _| {
-            ControlEval::DidNotFail {
-                detail: "preflight only".into(),
-            }
-        });
-        let error = relations::check_bindings(&rows, &table, milestone).err();
-        let missing: BTreeSet<_> = error
-            .as_deref()
-            .into_iter()
-            .flat_map(|e| e.strip_prefix("reason=due-unbound ").expect(e).split(", "))
-            .collect();
-        let mut due = 0;
-        for n in 15..=28 {
-            let row = rows.get(&format!("MR-{n}")).unwrap();
-            let plant = &row.mutations[0];
-            let c = controls.get(&plant.control).unwrap();
-            let line = verdict.lines.iter().find(|l| l.id == c.id).unwrap();
-            let (owner, feature) =
-                frob_conformance::control_runner::mutation::resolve_crate_and_feature(c).unwrap();
-            let declared = check_manifest_declares_feature(root(), &owner, &feature);
-            let control_due = Milestone::parse(c.due.as_deref().unwrap()).unwrap() <= milestone;
-            let expected = if !control_due {
-                ControlStatus::NotYetDue
-            } else if declared.is_err() {
-                ControlStatus::Stale
-            } else {
-                ControlStatus::Missed
-            };
-            assert_eq!(line.status, expected, "{line:?}");
-            let row_due = Milestone::parse(&row.due).unwrap() <= milestone;
-            for site in &row.sites {
-                let key = format!("{}@{site}", row.entry);
-                let entry = table.get(&key);
-                assert_eq!(
-                    missing.contains(key.as_str()),
-                    row_due && entry.is_none(),
-                    "{key} at {milestone}"
-                );
-                if row_due {
-                    due += 1;
-                    if let Some(bound) = entry {
-                        assert_eq!(bound.target_count, Some(TARGET));
-                        assert!(bound.controls.contains(&c.id.as_str()));
-                        assert!(declared.is_ok(), "{key}: {declared:?}");
-                    }
-                }
-            }
-        }
-        assert_eq!(due, due_count, "{milestone}");
-    }
+    check_sites("MR-", 15..=28, [0, 26, 29, 41]);
 }
 
 #[test]

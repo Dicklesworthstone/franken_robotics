@@ -63,4 +63,4 @@ The delivery log of implementation work lives separately under `docs/delivery/`.
 - **LIM-04**: The idea duel's synthesis was compiled by an agent of the same model family as one duellist (`standing` — disclosed; N00-30 is the mitigation)
 - **LIM-05**: The first verdict register was adjudicated from evidence gathered by investigators of one model family; the challenge round is what corrected it (`standing` — disclosed; N00-30 is the mitigation)
 
-Summary: 20 rounds; not_happened: 5 active (0 discharged); limits: 5 active (0 discharged).
+Summary: 21 rounds; not_happened: 5 active (0 discharged); limits: 5 active (0 discharged).

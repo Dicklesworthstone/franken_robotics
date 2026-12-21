@@ -1885,6 +1885,32 @@ fn is_valid_marrow_plant_fixture(path: &str, txt: &str) -> bool {
         && root.get("oracle").is_none()
 }
 
+/// Exact set of Ten-Fold known-answer synthetic JSON ledger fixtures (`N39-KA`).
+/// Every file is verified for exact path identity, strict JSON syntax,
+/// `schema == "frob.tenfold.fixture/1"`, `fixture_kind == "synthetic"`, and absent
+/// `kind` / `oracle` keys so unknown JSON files under `fixtures/tenfold/` fail closed.
+const REGISTERED_TENFOLD_FIXTURES: &[&str] = &[
+    "crates/frob-conformance/fixtures/tenfold/fixture_a_arm_a.json",
+    "crates/frob-conformance/fixtures/tenfold/fixture_a_arm_b.json",
+    "crates/frob-conformance/fixtures/tenfold/fixture_b_families.json",
+    "crates/frob-conformance/fixtures/tenfold/fixture_c_warm.json",
+    "crates/frob-conformance/fixtures/tenfold/two_estimands_25.json",
+];
+
+fn is_valid_tenfold_fixture(path: &str, txt: &str) -> bool {
+    if !REGISTERED_TENFOLD_FIXTURES.contains(&path) {
+        return false;
+    }
+    let Ok(doc) = frob_core::json::admit(txt.as_bytes(), &Default::default()) else {
+        return false;
+    };
+    let root = doc.value();
+    root.get("schema").and_then(|v| v.as_str()) == Some("frob.tenfold.fixture/1")
+        && root.get("fixture_kind").and_then(|v| v.as_str()) == Some("synthetic")
+        && root.get("kind").is_none()
+        && root.get("oracle").is_none()
+}
+
 /// Discover and validate all fixtures under `tests/fixtures/oracle/` and
 /// `crates/frob-conformance/fixtures/`.
 pub fn scan_and_verify_fixtures(
@@ -1932,6 +1958,9 @@ pub fn scan_and_verify_fixtures(
                     continue;
                 }
                 if is_valid_marrow_plant_fixture(&rel, &txt) {
+                    continue;
+                }
+                if is_valid_tenfold_fixture(&rel, &txt) {
                     continue;
                 }
                 match parse_and_verify_fixture(&txt, &rel) {

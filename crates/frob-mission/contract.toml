@@ -7,7 +7,32 @@ rank = 8
 plane = "decision"
 determinism = "D0"
 evidence = "Estimated"
-gates = []
+gates = [
+  "GATE-AUGUR-01",
+  "GATE-AUGUR-02",
+  "GATE-AUGUR-03",
+  "GATE-AUGUR-04",
+  "GATE-AUGUR-05",
+  "GATE-AUGUR-06",
+  "GATE-AUGUR-07",
+  "GATE-AUGUR-08",
+  "GATE-AUGUR-09",
+  "GATE-AUGUR-10",
+  "GATE-AUGUR-11",
+  "GATE-AUGUR-12",
+  "GATE-AUGUR-13",
+  "GATE-AUGUR-14",
+  "GATE-AUGUR-15",
+  "GATE-AUGUR-16",
+  "GATE-AUGUR-17",
+  "GATE-AUGUR-18",
+  "GATE-AUGUR-19",
+  "GATE-AUGUR-20",
+  "GATE-AUGUR-21",
+  "GATE-AUGUR-22",
+  "GATE-AUGUR-23",
+  "GATE-AUGUR-24",
+]
 refusals = ["FROB-REF-802"]
 
 [budgets]
@@ -38,3 +63,277 @@ moonshot-shape-atlas = { tier = "M", kill = "KILL-AUGUR-PHASE" }
 
 [api.float_ok]
 "exact" = "Dimensionless Comba-Stolfi affine noise coefficients, 1D Krawczyk contraction bounds, and floating-point hints rounded into exact Ratio Farkas duals (RCB-07E)."
+
+# Augur chapter (§25.27, §40) owner declarations registered by N25d-41.
+# Kill-gate owner declarations for the 18 §25.27 kill gates are written by each
+# kill gate's deciding bead per N25d-41 §3 and N40-30. Later-subsection gates
+# (GATE-AUGUR-25..35, N40-10) and their 4 kill gates (KILL-COUPLING,
+# KILL-AUGUR-BRACKET, KILL-SYNTH-REGRESSOR, KILL-WEAKVAR, N40-29) are owned by
+# their measuring beads (N25e-01..N25e-44).
+
+[[gate]]
+id = "GATE-AUGUR-01"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["100", "60"]
+criterion = "Admission and checker reject 100% of a mutation corpus of at least 60 mutated queries and certificates (every mutation of the certificate specimen, every row of the shortcuts table, a swapped prefix, a clairvoyant witness) with the expected refusal code; zero false accepts"
+measured_by = ["BD-136"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M1=BD-136."
+
+[[gate]]
+id = "GATE-AUGUR-02"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["3/14", "0", "1/2", "11520", "1/4"]
+criterion = "The stance family through the public verb: boundary exactly 3/14 m; four vertex witnesses; dual (0, 1/2, 1/2) for the excluded cell; 11,520 of 11,520 grid states agree with an independent zonotope test; lifted and projected formulations agree; the passive-spring amendment withdraws the cell at b = 1/4 m"
+measured_by = ["BD-130", "N25a-21"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M1=N25a-21 (carrier BD-130)."
+strata_fixture = "tenfold:body-envelope (stance family)"
+
+[[gate]]
+id = "GATE-AUGUR-03"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["561", "15/16", "1/65"]
+criterion = "The docking family through the public verbs: 561 of 561 cells, nine boundary cells excluded, all late-packet cells excluded, the equality reading 15/16 exported, the three-gain amendment withdraws every positive cell and reports 1/65 m"
+measured_by = ["BD-129", "N25c-20", "N25c-21", "N25c-22"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M1=N25c-22 (carriers BD-129, N25c-20, N25c-21)."
+strata_fixture = "tenfold:sensing (docking family)"
+
+[[gate]]
+id = "GATE-AUGUR-04"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["20", "1/2", "2"]
+criterion = "The pusher battery: 20 of 20 intervals with exact ends, and the per-build and shared queries return [1/2, 2] and empty set for the same plant"
+measured_by = ["BD-131", "N25a-22"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M1=N25a-22 (carrier BD-131)."
+
+[[gate]]
+id = "GATE-AUGUR-05"
+role = "owner"
+claim = "proof"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["4", "10"]
+criterion = "Every Certified cell of GATE-AUGUR-02 to 04 is accepted by frob-verify built from an empty environment on a host with no GPU, in under 10 s in total; bundle digests identical across two hosts"
+measured_by = ["BD-133", "N25b-06"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M1=N25b-06 (carrier BD-133). Round-4 note S-15: receipt is N25b-06's assembled receipt (second host and wall clock cannot be a tier test), with the three planted defects N25b-06 registers as controls."
+
+[[gate]]
+id = "GATE-AUGUR-06"
+role = "owner"
+claim = "proof"
+milestone_parts = ["M1: whole", "M3: repeated"]
+threshold_numbers = ["200"]
+criterion = "Checker independence: dependency closure is std; zero shared source files with proposers; a seeded-fault campaign of at least 200 mutated witnesses per proof kind yields zero false accepts"
+measured_by = ["BD-136", "BD-294"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M1=BD-136, M3=BD-294."
+
+[[gate]]
+id = "GATE-AUGUR-07"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["10", "9"]
+criterion = "A fresh agent given only the generated documentation completes 10 scripted docking and stance amendments, names the binding hardware restriction in at least 9, and never reports an unresolved cell as a verdict; the serial turn count is recorded against a second arm restricted to the lower verbs"
+measured_by = ["BD-140"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M1=BD-140. Reconciliation (N25d-41, §40.1): chapter §25.27 lists Performance, whereas registries/gates.toml governs with claim = design-comparison (a method comparison rather than an engine benchmark)."
+
+[[gate]]
+id = "GATE-AUGUR-08"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["20", "10000"]
+criterion = "Monotone transport: zero false transports on a planted set of at least 20 non-monotone fixtures (including the widened sole); the falsification harness finds every planted reversal within 10^4 ordered pairs"
+measured_by = ["BD-288", "N25a-25"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M3=N25a-25 (carrier BD-288). Round-4 note S-15: carrier tier g1_known_answers (entry tagged GATE-AUGUR-08 written by N25a-25); four mutation controls registered by BD-288 appended when registered."
+
+[[gate]]
+id = "GATE-AUGUR-09"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: pilot: PILOT-C-32", "M4: whole"]
+threshold_numbers = ["50", "10000", "95", "1000000"]
+criterion = "Region certificates on the 12-parameter box: the per-constraint arm decides at least 50% of each constraint's sub-box volume within 10^4 boxes; no single monotone bound accounts for more than 95% of decided volume; zero certified boxes contradicted by 10^6 point evaluations"
+measured_by = ["BD-289", "BD-358", "N25b-11"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M3=(pilot: PILOT-C-32, no recording bead — read from pilot register per N40-02 step 5; pilot carrier BD-289), M4=N25b-11 (carrier BD-358). Reconciliation (N25d-41, §40.4, round-4 note F-U40): chapter §25.27 lists M4 only, whereas registries/gates.toml governs with M3 (pilot: PILOT-C-32, where KILL-AUGUR-REGION is decided) and M4."
+
+[[gate]]
+id = "GATE-AUGUR-10"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = []
+criterion = "Alias and jaw fixtures exact; mission.refute on the blind payload task returns all three engineering answers with their conditions"
+measured_by = ["BD-290"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M3=BD-290."
+strata_fixture = "tenfold:sensing (alias and jaw fixtures)"
+
+[[gate]]
+id = "GATE-AUGUR-11"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["675", "900"]
+criterion = "Probe design: 675 of 675 in class; zero unconditional verdicts issued on the withheld law; the direct measurement is offered in every proposal list and is right in 900 of 900"
+measured_by = ["BD-291", "N28c-16"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M4=N28c-16 (carrier BD-291)."
+
+[[gate]]
+id = "GATE-AUGUR-12"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["20"]
+criterion = "Revalidation on the frozen 30-amendment campaign: zero incorrectly inherited verdicts; unnecessary invalidations at most 20% of unaffected verdicts; the cost-9 and cost-5 fixture keeps the witness and withdraws the minimum"
+measured_by = ["BD-292", "N25a-26"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M3=N25a-26 (carrier BD-292)."
+
+[[gate]]
+id = "GATE-AUGUR-13"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["10", "3"]
+criterion = "Separation: for each of 10 planted design reversals, mission.separate returns an admissible world pair whose minimized edit list has at most 3 edits and whose first cause is unchanged by minimization, confirmed on the referee"
+measured_by = ["BD-293"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M3=BD-293."
+
+[[gate]]
+id = "GATE-AUGUR-14"
+role = "owner"
+claim = "performance"
+milestone_parts = ["M3: whole", "M4: whole"]
+threshold_numbers = []
+criterion = "Ceiling before speed: every registered speed comparison in this subsystem records measured f, r and h on the strong baseline and is refused when 1/(1 - f + f/r + h) is below the claimed ratio"
+measured_by = ["BD-354", "N25d-30", "N25ax-02", "N25a-27"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M3=N25ax-02, M4=N25a-27 (carriers BD-354, data N25d-30)."
+
+[[gate]]
+id = "GATE-AUGUR-15"
+role = "owner"
+claim = "parity"
+milestone_parts = ["M4: whole"]
+threshold_numbers = []
+criterion = "Family execution: inner, excluded and unresolved labels for the 65,536-row screen and for one 1,024-design family batch are identical on batch-cpu, CUDA and Metal under the exact-integer or guarded class, with zero final errors against exact CPU arithmetic"
+measured_by = ["BD-355", "N25a-28"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M4=N25a-28 (carrier BD-355)."
+
+[[gate]]
+id = "GATE-AUGUR-16"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["10000"]
+criterion = "Product dominance: the z fixture exact; on the contact-transition pilot zero mislabelled joint outcomes against per-case referee replay over 10^4 draws"
+measured_by = ["BD-359", "N25c-26"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M4=N25c-26 (carrier BD-359)."
+
+[[gate]]
+id = "GATE-AUGUR-17"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["240"]
+criterion = "Constructive lanes: the co-design fixed point equals the GB-03 closed form and rejects the additive-peak rule on the bus fixture; the three-pose dyad and both circuit fixtures exact; zero certified linkages change circuit on the referee across 240 instances"
+measured_by = ["BD-360", "N25d-10", "BD-361", "N25d-19"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M4=N25d-19 (carrier tier g1_known_answers: N25d-10 co-design rows + N25d-19 linkage rows; 8 carrier controls appended when registered)."
+
+[[gate]]
+id = "GATE-AUGUR-18"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["20", "10", "8"]
+criterion = "Refinement: of 20 trajectory-optimized candidates per mission, at least 10 pass the referee route and beat the nominal design on held-out terrain, each solved within 10 minutes on 8 threads"
+measured_by = ["BD-362", "N25d-14"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M4=N25d-14 (carrier tier g1_known_answers; 4 controls of N25d-14 appended when registered)."
+
+[[gate]]
+id = "GATE-AUGUR-19"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["20"]
+criterion = "Labels: the three-variant, three-reading and station-record fixtures exact; with inner and outer sets the returned label interval contains the exact count on 20 generated instances"
+measured_by = ["BD-363", "N25c-38"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M4=N25c-38 (carrier BD-363)."
+
+[[gate]]
+id = "GATE-AUGUR-20"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M6: whole"]
+threshold_numbers = ["1/1000000000", "1/100000000"]
+criterion = "Holonomy: differential-drive loop within 10^-9 of 4w*(1 - cos theta); loop-reversal and chart-change residuals below 10^-8 m; the skid-steer and slip mutations refused or withdrawn; one newly proposed gait admitted by a full referee rollout"
+measured_by = ["BD-425", "N25c-45"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M6=N25c-45 (carrier BD-425)."
+
+[[gate]]
+id = "GATE-AUGUR-21"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M6: whole"]
+threshold_numbers = ["10"]
+criterion = "Symmetry at contact: the identity holds to finite-difference error on the mirrored landing and fails by a margin of at least 10 times that error on each of the four asymmetric mutations"
+measured_by = ["BD-426", "N25d-03"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M6=N25d-03 (carrier tier g1_known_answers; 6 controls of N25d-03 appended when registered)."
+
+[[gate]]
+id = "GATE-AUGUR-22"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M8: whole"]
+threshold_numbers = ["40", "10", "0.1"]
+criterion = "Continuation: 40 certified Stewart-Gough roots on 10 generic parameter sets; Complete issued only when the trace test agrees; lost paths at most 0.1% and every one flagged"
+measured_by = ["BD-437", "N25d-24"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M8=N25d-24 (carrier tier g1_known_answers; 4 controls of N25d-24 appended when registered)."
+
+[[gate]]
+id = "GATE-AUGUR-23"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M8: whole"]
+threshold_numbers = []
+criterion = "Skill transport: the three-treatment experiment on the tray interface, pre-registered; the planted ramp-crest loss of authority is reported with its mode and a replayable counterexample"
+measured_by = ["N25c-02", "N25c-04"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M8=N25c-04 (carrier N25c-02)."
+
+[[gate]]
+id = "GATE-AUGUR-24"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M8: whole"]
+threshold_numbers = []
+criterion = "Facility fixture: at least two feasible engineering strategies discriminated; each of the four seeded failures recovered with a withdrawal and a minimized scenario; the optimality gap reported for every unresolved continuous subproblem"
+measured_by = ["BD-435", "N25c-34"]
+script = "scripts/e2e/augur_gate_register.sh"
+notes = "recorded_by: M8=N25c-34 (carrier BD-435)."

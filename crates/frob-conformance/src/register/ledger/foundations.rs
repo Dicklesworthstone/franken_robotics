@@ -549,8 +549,9 @@ mod tests {
         );
         // With the seeds as replay base (the introduced rows replaying from their amendments), no row of the
         // group needs a further amendment.
+        let unseeded: Vec<&str> = INTRODUCED.iter().map(|s| s.id).collect();
         let mut ctx = ValidationContext::default();
-        ctx.kill.seeded_kill_rows = Some(replay_seeds(&reg, &[]));
+        ctx.kill.seeded_kill_rows = Some(replay_seeds(&reg, &unseeded));
         if let Err(v) =
             parse_and_validate_bytes(gates_text().as_bytes(), "registries/gates.toml", &ctx)
         {

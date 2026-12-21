@@ -18,6 +18,12 @@ pub const REFEREE_COUNT: u64 = 1_000;
 pub const MUTATION_LIMIT: u64 = 1_000;
 const REGRESSIONS: &str = "crates/frob-conformance/registry/relation_regressions";
 
+/// Both the qualification coin worlds and the fair-sign study are synthetic
+/// null campaigns by construction (N38a-16). This applies to mutants too.
+pub(crate) fn synthetic_campaign(id: &str) -> bool {
+    matches!(id, "MR-13" | "MR-14")
+}
+
 fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
@@ -132,6 +138,24 @@ pub(crate) fn check_outcome(
     mutant: bool,
     outcome: Outcome,
 ) -> Outcome {
+    let campaign = synthetic_campaign(&row.id);
+    let marked = match &outcome {
+        Outcome::Pass { synthetic, .. } | Outcome::Fail { synthetic, .. } => Some(*synthetic),
+        _ => None,
+    };
+    let reject = |first_diff| Outcome::Fail {
+        first_diff,
+        measured: None,
+        determinism: None,
+        synthetic: campaign || marked == Some(true),
+    };
+    if campaign && marked == Some(false) {
+        return reject(format!(
+            "reason=origin-label-mismatch {}@{}",
+            row.id,
+            ctx.site.as_str()
+        ));
+    }
     if mutant {
         if let Outcome::Fail { first_diff, .. } = &outcome
             && row.mutations.iter().any(|m| {
@@ -146,7 +170,7 @@ pub(crate) fn check_outcome(
         {
             return outcome;
         }
-        return Outcome::fail(format!(
+        return reject(format!(
             "reason=mutation-stale {}@{}",
             row.id,
             ctx.site.as_str()
@@ -160,7 +184,7 @@ pub(crate) fn check_outcome(
                     .is_ok_and(|n| n > 0 && Some(n) == ctx.effective_count())
         })
     {
-        return Outcome::fail(format!("{}: missing or incorrect scenario count", row.id));
+        return reject(format!("{}: missing or incorrect scenario count", row.id));
     }
     outcome
 }
@@ -318,6 +342,14 @@ pub fn run<R: Relation>(ctx: &Ctx, id: &str, r: &R) -> Outcome {
     if !valid_id(id) {
         return Outcome::fail(format!("invalid relation id {id}"));
     }
+    let mut result = run_scenarios(ctx, id, r);
+    if let Outcome::Pass { synthetic, .. } | Outcome::Fail { synthetic, .. } = &mut result {
+        *synthetic |= synthetic_campaign(id);
+    }
+    result
+}
+
+fn run_scenarios<R: Relation>(ctx: &Ctx, id: &str, r: &R) -> Outcome {
     let path = ctx
         .workspace_root
         .join(REGRESSIONS)

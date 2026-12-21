@@ -142,6 +142,189 @@ entry = "mr:MR-C11"
 owner = "§14"
 due = "M2"
 
+# §38.7, N38a-16. Each site owns its transform and comparator. A D3-only
+# device family cannot supply a bitwise result. Record the missing coverage.
+# The batch panels use 1,000 worlds per reference workload, 100 random
+# co-tenancies per world, capacities 32/64/128 and one or two shards.
+[[relation]]
+id = "MR-01"
+statement = "A world's digests agree alone and in any batch, slot, co-tenancy, bucket capacity and shard count within a device family."
+source = ["INV-KIN-04", "INV-NUM-03", "GATE-KIN-05"]
+sites = ["strict", "lockstep", "cuda", "metal"]
+compare = "bits"
+bound = "Compare every digest in the batch panel. Repeat across worker counts and shards. The determinism gate covers 10,000 worlds per device family."
+mutation = [
+  { name = "capacity-shaped-tree", text = "Split the kernel reduction tree at the bucket midpoint even when the active input count stays fixed.", control = "NC-1859", feature = "nc-1859" },
+  { name = "normalizer-in-segment", text = "updated from batch statistics at every control interval instead of at segment boundaries", control = "NC-1854", feature = "normalizer-in-segment" },
+]
+entry = "mr:MR-01"
+owner = "§16"
+due = "M2"
+
+[[relation]]
+id = "MR-02"
+statement = "P parameter variants in one batch match the P homogeneous runs. Each world in a mixed cohort matches that world in a homogeneous batch."
+source = ["GATE-KIN-06", "INV-PHYLUM-02"]
+sites = ["lockstep", "cuda", "metal"]
+compare = "bits"
+bound = "Compare per-world bits in the batch panel from the very first use of each parameter row."
+mutation = { name = "late-cohort-row", text = "Load a mixed cohort's parameter row after its first use in the step.", control = "NC-1860", feature = "nc-1860" }
+entry = "mr:MR-02"
+owner = "§17"
+due = "M2"
+
+[[relation]]
+id = "MR-03"
+statement = "A draw depends only on its address, step and stream. Adding a stream leaves all other streams unchanged."
+source = ["INV-NUM-04", "§35.9"]
+sites = ["host", "lockstep", "cuda", "metal"]
+compare = "bits"
+bound = "Compare 10,000 random triples with and without the extra stream, including address 42, step 7, stream 2 with added stream 5."
+mutation = { name = "sequential-stream", text = "draws taken in call order from one sequential stream", control = "NC-1857", feature = "sequential-stream" }
+entry = "mr:MR-03"
+owner = "§35"
+due = "M2"
+
+[[relation]]
+id = "MR-04"
+statement = "Transporting any member of an observation-preserving orbit gives its representative's result. Design g·d in world w behaves as d in g⁻¹·w."
+source = ["C-22", "§17.11"]
+sites = ["strict", "lockstep"]
+compare = "bits"
+bound = "Signed permutations agree bitwise. For other subgroup elements apply the declared tier envelope. A sensor that breaks a symmetry removes it from the orbit."
+mutation = { name = "mechanical-orbit", text = "Transport an orbit representative under the full mechanical group even when a sensor breaks the symmetry.", control = "NC-1861", feature = "nc-1861" }
+entry = "mr:MR-04"
+owner = "§17"
+due = "M2"
+
+[[relation]]
+id = "MR-05"
+statement = "Designs with equal mission-observable projections replay identically. Placements with equal first moments but different second moments retain distinct identities."
+source = ["C-22", "§28.15"]
+sites = ["host", "strict"]
+compare = "bits"
+bound = "Compare all replay bits for equal projections and require unequal identities for the second-moment pair."
+mutation = { name = "omit-second-moment", text = "Omit the second moment from the mission-observable projection digest used to merge replays.", control = "NC-1862", feature = "nc-1862" }
+entry = "mr:MR-05"
+owner = "§17"
+due = "M2"
+
+# MR-06 and MR-07 use random positive-definite symmetric systems of size
+# 6 to 64 and random 64-tick rollouts.
+[[relation]]
+id = "MR-06"
+statement = "Rescaling every dimensional input by powers of two preserves every significand and branch."
+source = ["C-21"]
+sites = ["host", "strict", "lockstep", "cuda", "metal"]
+compare = "bits"
+bound = "Multiply lengths by 4, times by 2 and masses by 2. Gravity is unchanged. Check the dimension-derived exponent shift as well as the significand bits."
+mutation = { name = "scale-by-ten", text = "Use a length scale of ten in the power-of-two similarity transform.", control = "NC-1863", feature = "nc-1863" }
+entry = "mr:MR-06"
+owner = "§17"
+due = "M2"
+
+[[relation]]
+id = "MR-07"
+statement = "For positive power-of-two diagonal D the Cholesky factor of D·H·D equals D times the factor of H."
+source = ["PO-NUM-02", "PO-TRAC-03"]
+sites = ["host", "lockstep", "cuda", "metal"]
+compare = "bits"
+bound = "Compare every factor entry bitwise. Include H = [[4,2],[2,3]] with D = diag(2,¼) and the rounding-sensitive H = [[3,1],[1,2]] for the factor-of-ten control."
+mutation = { name = "chol-scale-by-ten", text = "scaling by 10 instead of a power of two", control = "NC-1858", feature = "chol-scale-by-ten" }
+entry = "mr:MR-07"
+owner = "§35"
+due = "M2"
+
+[[relation]]
+id = "MR-08"
+statement = "An empty intervention replays exactly. A setpoint edit at tick t reuses the prefix through the snapshot before t. An independently addressed child gets fresh streams."
+source = ["C-27", "C-29", "§29.8"]
+sites = ["referee", "strict", "lockstep", "cuda", "metal"]
+compare = "bits"
+bound = "Choose a random fork tick in a random rollout. Compare the full empty replay and the edited prefix bytewise, including pending packets. Require disjoint child and parent stream identifiers."
+mutation = [
+  { name = "strip-prefix-queue", text = "Strip the in-flight packet queue from the checkpoint used as the intervention prefix.", control = "NC-1864", feature = "nc-1864" },
+  { name = "share-fork-streams", text = "Give a newly addressed fork its parent's stream identifiers.", control = "NC-1865", feature = "nc-1865" },
+]
+entry = "mr:MR-08"
+owner = "§29"
+due = "M2"
+
+[[relation]]
+id = "MR-09"
+statement = "A retried transactional step matches a clean run with the same plan. Splitting, rejoining, rejecting, restarting a checkpoint or migrating devices preserves the noise path."
+source = ["INV-KIN-02", "INV-KIN-03"]
+sites = ["referee", "strict"]
+compare = "bits"
+bound = "Force rejections at random subintervals in random rollouts with a random fork tick. Compare noise and accepted state bits. One redraw on a negative sign changes P(positive) from ½ to ¾."
+mutation = { name = "cx-144", text = "Redraw random inputs when a transactional step is rejected instead of addressing draws by (address, interval)", control = "NC-1643", feature = "cx-144" }
+entry = "mr:MR-09"
+owner = "§16"
+due = "M2"
+
+# MR-10 through MR-12 apply random sequences of one to eight typed edits to
+# designs of the open modular class and to mission cells.
+[[relation]]
+id = "MR-10"
+statement = "An edit followed by its inverse restores every verdict with zero evaluations. An edit to a field the mission never reads preserves every result."
+source = ["C-18", "§28.13", "GATE-PHYLUM-05"]
+sites = ["host", "daemon"]
+compare = "exact"
+bound = "Compare restored verdicts exactly and count zero evaluations on reuse. Include a mission that reads packet delivery time."
+mutation = { name = "omit-delivery-time", text = "Omit packet delivery time from the verdict cache key during edit revalidation.", control = "NC-1866", feature = "nc-1866" }
+entry = "mr:MR-10"
+owner = "§28"
+due = "M3"
+
+[[relation]]
+id = "MR-11"
+statement = "An inclusion survives shrinking the world set, growing the policy class and weakening assumptions. An exclusion survives the three opposite changes."
+source = ["C-18", "PO-LEMMA-03"]
+sites = ["host", "auditor"]
+compare = "exact"
+bound = "Check verdicts in each licensed direction and demand a recheck otherwise, including the docking family ε < (U + ½)/4."
+mutation = { name = "hash-only-transfer", text = "Transfer a verdict on an artifact hash match without checking the polarity of the implication.", control = "NC-1867", feature = "nc-1867" }
+entry = "mr:MR-11"
+owner = "§25"
+due = "M3"
+
+[[relation]]
+id = "MR-12"
+statement = "Incremental recomputation matches a full recomputation after every edit in the sequence."
+source = ["INV-SKEL-02", "INT-FSIM-16"]
+sites = ["host", "strict"]
+compare = "exact"
+bound = "Compare identities exactly and results bitwise, including after inverse edits and changes to each consumed input."
+mutation = { name = "missing-key-input", text = "Drop a consumed input from an incremental compilation key so edits can reuse a stale result.", control = "NC-1868", feature = "nc-1868" }
+entry = "mr:MR-12"
+owner = "§14"
+due = "M3"
+
+[[relation]]
+id = "MR-13"
+statement = "For any adaptive retry strategy on synthetic no-signal worlds the campaign false-promotion rate stays within α. Later requests cannot change an earlier decision."
+source = ["§24.13", "GATE-QUAL-01"]
+sites = ["host", "daemon"]
+compare = "bound"
+bound = "At α = 1/20 use the predeclared exact binomial cutoff of 123 in 2,000 absolute-above campaigns, 500 retries each with every receipt and discovery result visible. Compare earlier decisions exactly. The mutant must exceed 99% (expected 0.9987). Report paired-equal and paired-boundary at n = 64 separately (0.034 and 0.126)."
+mutation = { name = "reuse-clusters-constant-level", text = "Ignore the request index when deriving campaign clusters and spend the full level on every retry.", control = "NC-1869", feature = "nc-1869" }
+entry = "mr:MR-13"
+owner = "§24"
+due = "M3"
+
+# The study engine starts at M1. Its relation enters the G3 harness at M2.
+[[relation]]
+id = "MR-14"
+statement = "An anytime-valid study controls its level at every stopping time. A fixed-sample study evaluates its verdict once."
+source = ["C-15", "§24.12"]
+sites = ["host"]
+compare = "bound"
+bound = "Use the exact one-sided 1% binomial check for 10,000 synthetic fair-sign campaigns with adversarial stopping. At nominal 5% allow at most 551 rejections. The peeking control rejects on 13 of the 256 eight-draw sequences."
+mutation = { name = "peek-fixed-n", text = "Peek at the fixed-sample sign test after every draw and stop at the first rejection.", control = "NC-1870", feature = "nc-1870" }
+entry = "mr:MR-14"
+owner = "§24"
+due = "M2"
+
 # §38.7, N38a-17. Clocks use 20 s horizons, rational multiples of 1/30,
 # 1/50, 1/100, 1/400 and 1/1000 s, and physics steps from 1/2000 to 1/250 s.
 # KA-471 uses Q = 1200. CX-200 already owns the every-thirteenth-step plant.

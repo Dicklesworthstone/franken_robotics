@@ -149,8 +149,12 @@ for fx_name, drel in deriv_fixture_map.items():
     fixture_digests[fx_name] = ",".join(found_hashes)
 
 # Recompute Fixture A, B, C, Two-Estimands from fixture files.
-fa_b = json.loads((root / "crates/frob-conformance/fixtures/tenfold/fixture_a_arm_b.json").read_text(encoding="utf-8"))
-fa_a = json.loads((root / "crates/frob-conformance/fixtures/tenfold/fixture_a_arm_a.json").read_text(encoding="utf-8"))
+fa_b_doc = json.loads((root / "crates/frob-conformance/fixtures/tenfold/fixture_a_arm_b.json").read_text(encoding="utf-8"))
+fa_a_doc = json.loads((root / "crates/frob-conformance/fixtures/tenfold/fixture_a_arm_a.json").read_text(encoding="utf-8"))
+assert fa_b_doc.get("fixture_kind") == "synthetic" and fa_b_doc.get("schema") == "frob.tenfold.fixture/1"
+assert fa_a_doc.get("fixture_kind") == "synthetic" and fa_a_doc.get("schema") == "frob.tenfold.fixture/1"
+fa_b = fa_b_doc["ledger"]
+fa_a = fa_a_doc["ledger"]
 sum_fa_b = sum(int(v) for v in fa_b["phases"].values())
 sum_fa_a = sum(int(v) for v in fa_a["phases"].values())
 assert sum_fa_b == int(fa_b["clock_s"]) == 9000
@@ -159,18 +163,21 @@ fa_active_b = sum_fa_b - int(fa_b["phases"]["wait"]) - int(fa_b["phases"]["adjud
 fa_active_a = sum_fa_a - int(fa_a["phases"]["wait"]) - int(fa_a["phases"]["adjudicate"])
 
 fb = json.loads((root / "crates/frob-conformance/fixtures/tenfold/fixture_b_families.json").read_text(encoding="utf-8"))
+assert fb.get("fixture_kind") == "synthetic" and fb.get("schema") == "frob.tenfold.fixture/1"
 fb_tb = [int(p["arm_b"]["clock_s"]) for p in fb["pairs"]]
 fb_ta = [int(p["arm_a"]["clock_s"]) for p in fb["pairs"]]
 fb_ratio = Fraction(sum(fb_tb), sum(fb_ta))
 fb_mean_ratio = sum(Fraction(b, a) for b, a in zip(fb_tb, fb_ta, strict=True)) / len(fb_tb)
 
 fc = json.loads((root / "crates/frob-conformance/fixtures/tenfold/fixture_c_warm.json").read_text(encoding="utf-8"))
+assert fc.get("fixture_kind") == "synthetic" and fc.get("schema") == "frob.tenfold.fixture/1"
 fc_sa = int(fc["standing_asset_s_a"])
 fc_sb = int(fc["standing_asset_s_b"])
 fc_a = int(fc["amendment_arm_a"]["clock_s"])
 fc_b = int(fc["amendment_arm_b"]["clock_s"])
 
 te = json.loads((root / "crates/frob-conformance/fixtures/tenfold/two_estimands_25.json").read_text(encoding="utf-8"))
+assert te.get("fixture_kind") == "synthetic" and te.get("schema") == "frob.tenfold.fixture/1"
 te_tb = sum(int(p["arm_b"]["clock_s"]) for p in te["pairs"])
 te_ta = sum(int(p["arm_a"]["clock_s"]) for p in te["pairs"])
 te_acc_b = sum(1 for p in te["pairs"] if p["arm_b_accepted"])

@@ -2,46 +2,25 @@
 //! reference model. Only owner entries in G3 can earn site coverage.
 #![forbid(unsafe_code)]
 
-#[path = "support/c02.rs"]
-mod c02;
 #[path = "support/c12_model.rs"]
 mod c12_model;
+#[path = "support/registered_relations.rs"]
+mod registered_relations;
 
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
-use std::path::Path;
 
 use c12_model::{
     DesignTerm, LeafKind, Mutant, ReferenceSubject, mirror_equivalent_to_expanded,
     quadruped_mirror_and_expanded,
 };
-use frob_conformance::control_runner::{
-    ControlEval, ControlRunnerConfig, ControlStatus, check_manifest_declares_feature,
-    mutation::resolve_crate_and_feature, run_controls_for_gate,
-};
+use frob_conformance::control_runner::mutation::resolve_crate_and_feature;
 use frob_conformance::gates_v0::GateRegistry;
 use frob_conformance::relations::{self, GATE};
-use frob_conformance::tiers::{Milestone, builtins};
 use frob_core::id::hash_blob;
-use frob_core::testkit::registry::{ControlKind, Controls, Relations};
+use frob_core::testkit::registry::ControlKind;
 use frob_lie::{Se3, Se3Ops, So3, So3Tangent, Twist, Vec3, Wrench, cay_step};
-
-fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-}
-
-fn registry() -> (Relations, Controls) {
-    let (rows, present) = Relations::load(root()).unwrap();
-    assert!(present);
-    let (controls, present) = Controls::load(root()).unwrap();
-    assert!(present);
-    relations::validate(&rows, &controls).unwrap();
-    (rows, controls)
-}
+use registered_relations::{check_sites, registry, root};
 
 #[test]
 fn carried_eleven_registered() {
@@ -89,18 +68,6 @@ fn each_mutation_has_feature() {
     let (rows, controls) = registry();
     let gates = GateRegistry::load(root()).unwrap();
     let gate = gates.get(GATE).unwrap();
-    let table = c02::extend(builtins::g3_table().unwrap()).unwrap();
-    let mut config = ControlRunnerConfig::new(root().to_owned(), Milestone::M2);
-    config.evidence_dir = None;
-    config.tier_target = "g3_metamorphic".to_owned();
-    // Run the real plantability preflight. The test never launches a build
-    // and never credits a control that passed the preflight as caught.
-    let verdict = run_controls_for_gate(GATE, true, &controls, &config, |_, _| {
-        ControlEval::DidNotFail {
-            detail: "preflight only".into(),
-        }
-    });
-    let mut missing = Vec::new();
     for row in rows.all().iter().filter(|r| r.id.starts_with("MR-C")) {
         for m in &row.mutations {
             let c = controls.get(&m.control).unwrap();
@@ -117,34 +84,11 @@ fn each_mutation_has_feature() {
                 )
             );
             assert!(gate.controls.contains(&c.id));
-            let (owner, feature) = resolve_crate_and_feature(c).unwrap();
+            let (_, feature) = resolve_crate_and_feature(c).unwrap();
             assert_eq!(feature, c.id.to_ascii_lowercase());
-            let declared = check_manifest_declares_feature(root(), &owner, &feature);
-            for site in &row.sites {
-                let id = format!("{}@{site}", row.entry);
-                if let Some(entry) = table.get(&id) {
-                    assert!(entry.controls.contains(&c.id.as_str()));
-                    assert!(declared.is_ok(), "{id}: {declared:?}");
-                } else {
-                    missing.push(id);
-                }
-            }
-            if declared.is_err() {
-                let line = verdict.lines.iter().find(|line| line.id == c.id).unwrap();
-                assert_eq!(line.status, ControlStatus::Stale, "{line:?}");
-            }
         }
     }
-    let check = relations::check_bindings(&rows, &table, Milestone::M2);
-    if missing.is_empty() {
-        check.unwrap();
-    } else {
-        let message = check.unwrap_err();
-        assert!(message.starts_with("reason=due-unbound "));
-        for id in missing {
-            assert!(message.contains(&id), "{message} omitted {id}");
-        }
-    }
+    check_sites("MR-C", 1..=11, [0, 32, 32, 32]);
 }
 
 fn frame_power(g: Se3, x: Twist, w: Wrench) -> (f64, f64, f64) {

@@ -667,6 +667,9 @@ fn zero_fresh_mutant_cases_require_a_replayed_violation() -> Result<(), String> 
     let (controls, _) = Controls::load(&opts.workspace_root).unwrap();
     let row = rows.get("MR-97").unwrap();
     let control = controls.get("NC-9997").unwrap();
+    let stale = |r: &frob_conformance::tiers::GauntletReceipt| {
+        matches!(relation_verdict(control, row, r), ControlEval::Stale { .. })
+    };
     for (count, location, wrong) in [("1", "case=0 ", "0"), ("0", "regression=0:", "1")] {
         if count == "0" {
             // The ordinary unplanted failure actually stores a minimized case.
@@ -682,11 +685,23 @@ fn zero_fresh_mutant_cases_require_a_replayed_violation() -> Result<(), String> 
         assert!(
             matches!(relation_verdict(control, row, &receipt), ControlEval::DriverLine(l) if l.status == ControlStatus::Caught)
         );
+        let mut malformed = receipt.clone();
+        let (prefix, _) = e.first_diff.as_deref().unwrap().split_once(": ").unwrap();
+        malformed.entries[0].first_diff = Some(format!("{prefix}:   "));
+        assert!(stale(&malformed));
+        if count == "1" {
+            let steps = frob_core::testkit::prop::MAX_SHRINK_STEPS + 1;
+            malformed.entries[0].first_diff = Some(format!(
+                "MR-97 reports at least one violation feature=nc-9997 case=0 shrink_steps={steps}: tie"
+            ));
+            assert!(stale(&malformed));
+        }
+        let mut wrong_threshold = receipt.clone();
+        let measurement = wrong_threshold.entries[0].measured.as_mut().unwrap();
+        measurement.threshold = "violations <= 1".into();
+        assert!(stale(&wrong_threshold));
         receipt.entries[0].measured.as_mut().unwrap().value = wrong.into();
-        assert!(matches!(
-            relation_verdict(control, row, &receipt),
-            ControlEval::Stale { .. }
-        ));
+        assert!(stale(&receipt));
     }
     Ok(())
 }
@@ -746,6 +761,53 @@ recorded = {{ date = "", session = "", implemented_by = "" }}
     fs::write(&manifest, format!("{header}sched-every-13th = []\n")).unwrap();
     let findings = validate(&controls, None, &gates, &root);
     assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn shared_clock_preflight_follows_the_requested_gate() {
+    use frob_conformance::controls::serialize_controls_file;
+
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (catalogue, _) = Controls::load(&workspace).unwrap();
+    let mut clock = catalogue.get("NC-1487").unwrap().clone();
+    let root = scratch();
+    let package = root.join("crates/frob-sense");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("Cargo.toml"),
+        "[package]\nname = \"frob-sense\"\n[features]\nsched-every-13th = []\n",
+    )
+    .unwrap();
+    let mut config = ControlRunnerConfig::new(root.clone(), Milestone::M2);
+    config.evidence_dir = Some(root.join("evidence"));
+    // An evaluator that misses distinguishes a successful preflight from a
+    // stale route. No mutation is built or counted as caught by this test.
+    let preflight = |gate, controls: &Controls| {
+        let verdict = run_controls_for_gate(gate, true, controls, &config, |_, _| {
+            ControlEval::DidNotFail {
+                detail: "reached evaluator".into(),
+            }
+        });
+        assert_eq!(verdict.lines.len(), 1);
+        verdict.lines.into_iter().next().unwrap()
+    };
+    for _ in 0..2 {
+        let doc = serialize_controls_file(std::slice::from_ref(&clock));
+        let controls = Controls::parse_str(&doc, CONTROLS_PATH).unwrap();
+        // With no MR-15 row, only the sensor test has a valid route.
+        assert_eq!(
+            preflight("GATE-SENS-04", &controls).status,
+            ControlStatus::Missed
+        );
+        let g3 = preflight(GATE, &controls);
+        assert_eq!(g3.status, ControlStatus::Stale);
+        assert!(g3.detail.contains("control-without-relation NC-1487"));
+        clock.gate.reverse();
+    }
+    fs::copy(workspace.join(RELATIONS_PATH), root.join(RELATIONS_PATH)).unwrap();
+    let doc = serialize_controls_file(&[clock]);
+    let controls = Controls::parse_str(&doc, CONTROLS_PATH).unwrap();
+    assert_eq!(preflight(GATE, &controls).status, ControlStatus::Missed);
 }
 
 #[test]

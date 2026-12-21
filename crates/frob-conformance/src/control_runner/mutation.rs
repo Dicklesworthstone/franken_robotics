@@ -21,6 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use frob_core::testkit::prop::MAX_SHRINK_STEPS;
 use frob_core::testkit::registry::{Control, RelationRow, Relations};
 
 use super::{ControlEval, ControlLine, ControlStatus, detect_annex_workspace};
@@ -698,7 +699,12 @@ pub fn relation_verdict(
         let Some(count) = entry
             .measured
             .as_ref()
-            .filter(|m| m.name == "relation_scenarios" && m.unit == "scenarios")
+            .filter(|m| {
+                m.name == "relation_scenarios"
+                    && m.unit == "scenarios"
+                    && m.threshold == "violations == 0"
+                    && m.parity.is_none()
+            })
             .and_then(|m| m.value.parse::<u64>().ok())
             .filter(|&n| n <= relations::MUTATION_LIMIT)
         else {
@@ -716,7 +722,7 @@ pub fn relation_verdict(
         )) {
             // relations::run counts fresh cases up to and including the
             // violation. Only replay of a saved case can precede case zero.
-            let Some((location, _)) = witness.split_once(": ") else {
+            let Some((location, detail)) = witness.split_once(": ") else {
                 return stale();
             };
             let valid = if count == 0 {
@@ -726,9 +732,9 @@ pub fn relation_verdict(
             } else {
                 location
                     .strip_prefix(&format!("case={} shrink_steps=", count - 1))
-                    .is_some_and(|s| s.parse::<usize>().is_ok())
+                    .is_some_and(|s| s.parse::<usize>().is_ok_and(|n| n <= MAX_SHRINK_STEPS))
             };
-            if !valid {
+            if !valid || detail.trim().is_empty() {
                 return stale();
             }
             caught = Some(diff);

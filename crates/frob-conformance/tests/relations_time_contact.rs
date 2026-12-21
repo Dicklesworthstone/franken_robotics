@@ -12,7 +12,7 @@ mod construction_monitors;
 mod construction_scaling;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use frob_conformance::compendium::{
     d3,
@@ -152,6 +152,11 @@ fn time_contact_registry_and_mutation_routes() {
 fn time_contact_bindings_and_plantability_at_each_milestone() {
     let (rows, controls) = registry();
     let table = table();
+    // A None evidence_dir falls back to FROB_TEST_EVIDENCE_DIR. Keep these
+    // preflight-only gate failures out of the caller's release evidence.
+    let evidence = std::env::var_os("BIG_SCRATCH")
+        .map_or_else(std::env::temp_dir, PathBuf::from)
+        .join(format!("frob-mr-preflight-{}", std::process::id()));
     for (milestone, due_count) in [
         (Milestone::M1, 0),
         (Milestone::M2, 26),
@@ -159,7 +164,7 @@ fn time_contact_bindings_and_plantability_at_each_milestone() {
         (Milestone::M4, 41),
     ] {
         let mut config = ControlRunnerConfig::new(root().to_owned(), milestone);
-        config.evidence_dir = None;
+        config.evidence_dir = Some(evidence.join(milestone.to_string()));
         config.tier_target = "g3_metamorphic".into();
         // Run the real manifest preflight without invoking a child build.
         let verdict = run_controls_for_gate(GATE, true, &controls, &config, |_, _| {

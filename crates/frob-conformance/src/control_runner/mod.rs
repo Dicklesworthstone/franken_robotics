@@ -858,7 +858,7 @@ where
                 )
             }
         } else {
-            let plant_check = check_control_plantable(ctrl, config);
+            let plant_check = check_control_plantable(ctrl, gate_id, config);
             match plant_check {
                 Err(stale_why) => ControlLine::new(
                     ctrl,
@@ -940,7 +940,11 @@ pub fn run_controls_for_gate_default(
 }
 
 /// Step-2 plantability check for non-annex controls.
-fn check_control_plantable(ctrl: &Control, config: &ControlRunnerConfig) -> Result<(), String> {
+fn check_control_plantable(
+    ctrl: &Control,
+    gate_id: &str,
+    config: &ControlRunnerConfig,
+) -> Result<(), String> {
     match ctrl.kind {
         ControlKind::Mutation => {
             let feat = ctrl
@@ -949,10 +953,12 @@ fn check_control_plantable(ctrl: &Control, config: &ControlRunnerConfig) -> Resu
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| format!("mutation control `{}` has no `feature` field", ctrl.id))?;
+            // A shared plant can use a subsystem test on one gate and a G3
+            // relation on another. Check the route the evaluator will run.
             let route = mutation::resolve_mutation_route(
                 &config.workspace_root,
                 ctrl,
-                ctrl.gate.first().map_or("", String::as_str),
+                gate_id,
                 &config.tier_target,
                 config.allow_m0_host_standin,
             )?;

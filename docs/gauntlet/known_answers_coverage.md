@@ -28,6 +28,7 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §24 Arena: tasks, requirements, fixtures, metrics, qualification | 38 | KA-594 to KA-ARENA-E2 | 11 | 0 |
 | §25 Augur: mission queries and inverse design | 57 | KA-624 to KA-981 | 8 | 1 |
 | §26 Nemesis: adversarial worlds and rare failures | 11 | KA-659 to KA-669 | 0 | 0 |
+| §27 Autopsy: counterfactual debugging | 12 | KA-670 to lane-2 | 0 | 0 |
 | §28 Atelier: the studio loop, analyses, comparison, lineage, cascade, decision cores | 27 | KA-680 to KA-706 | 3 | 0 |
 | §29 Chronicle: telemetry, replay, evidence | 17 | KA-707 to KA-948 | 0 | 1 |
 | §30 Ground: calibration against reality | 18 | KA-721 to KA-945 | 0 | 0 |
@@ -45,13 +46,13 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §46 | 7 | KA-908 to KA-914 | 0 | 0 |
 | §47 | 7 | KA-915 to KA-921 | 0 | 0 |
 | Appendices J and L | 18 | KA-922 to KA-939 | 0 | 0 |
-| **Total** | **906** | KA-001 to KA-991 | **72** | **33** |
+| **Total** | **918** | KA-001 to KA-991 | **72** | **33** |
 
-By tier: G0 225 rows, G1 573, G2 15, G3 35, G4 25, G5 33 (sum 906).
+By tier: G0 225 rows, G1 584, G2 15, G3 35, G4 25, G5 34 (sum 918).
 
-By eligibility: eligible 135, obligation: tolerance 33, obligation: control 732, obligation: derivation 3, obligation: rerun 1, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 135, obligation: tolerance 33, obligation: control 732, obligation: derivation 15, obligation: rerun 1, flagged: unreconciled 1, conditional 1.
 
-Shared-fixture `same_as` links: total 33 (printed 14, registry-only 19).
+Shared-fixture `same_as` links: total 34 (printed 14, registry-only 20).
 
 | Row | Target | Fixture | Class |
 |---|---|---|---|
@@ -76,6 +77,7 @@ Shared-fixture `same_as` links: total 33 (printed 14, registry-only 19).
 | KA-632 | KA-154 | energy-exclusion | printed |
 | KA-633 | KA-113 | binary-probe | printed |
 | KA-648 | KA-127 | ballast-projection | printed |
+| KA-674 | KA-673 | shapley-two-factor | registry-only |
 | KA-683 | KA-113 | binary-probe | printed |
 | KA-684 | KA-154 | energy-exclusion | printed |
 | KA-686 | KA-610 | cart-sill-dock | printed |

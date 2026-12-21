@@ -1146,3 +1146,21 @@ column = "control"
 rows = ["KA-210"]
 bead = "N12-KA"
 note = "Specified the owner's one-packet history mutation. Negative-control record allocation and offline alias-pair replay remain separate obligations."
+
+[[change]]
+date = "2026-12-21"
+kind = "obligation-closed"
+chapter = "Autopsy"
+column = "control"
+rows = ["KA-674", "KA-676"]
+bead = "N27-KA"
+note = "Supplied concrete DESIGN negative controls for Autopsy KA-674 (clipping negative Shapley values breaks the sum) and KA-676 (classifier allowing warm-start graft below 10% radius change runs the fork). NC allocation and execution remain separate."
+
+[[change]]
+date = "2026-12-21"
+kind = "row-appended"
+chapter = "Autopsy"
+column = "ka_rows"
+rows = ["lane-1", "lane-2"]
+bead = "N27-KA"
+note = "Two §27.19 single-precision lane answers (linear-map growth and upright-pendulum control) await their N38a-40 allocation."

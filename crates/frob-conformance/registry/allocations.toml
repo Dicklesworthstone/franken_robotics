@@ -434,3 +434,12 @@ count = 2
 status = "filled"
 milestone = "M2"
 tags = ["limb-packet-standing", "limb-packet-singular"]
+
+[[block]]
+registry = "ka"
+owner = "N27-KA"
+section = "§27.19"
+count = 2
+status = "reserved"
+milestone = "M3"
+tags = ["lane-1", "lane-2"]

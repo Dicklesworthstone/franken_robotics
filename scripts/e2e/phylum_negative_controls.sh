@@ -84,6 +84,92 @@ check(not findings, "unresolved Phylum findings")
 PY
 }
 
+# Check the 16 rows without building or seeding: phylum_catalogue <registry-root> <repo-root>. Each failure starts with
+# the name of the declared plant that makes it. cx_phylum_rejects_bad_plants_and_unmarked_fact runs the same rules
+# through the registry loader.
+phylum_catalogue() {
+  python3 -IB - "$1" "$2" <<'PY'
+from pathlib import Path
+import json, sys, tomllib
+
+reg = Path(sys.argv[1]) / "crates/frob-conformance/registry"
+def table(file, name):
+    with (reg / (file + ".toml")).open("rb") as f:
+        return tomllib.load(f).get(name, [])
+
+def check(ok, msg):
+    if not ok:
+        raise SystemExit(msg)
+
+keys = json.loads((Path(sys.argv[2]) / "planning/fable/beads/integration/load_state/main/idmap.json").read_text())
+blocks = [b for b in table("allocations", "block") if b["registry"] == "cx" and b["owner"] == "N17-CX"]
+check(len(blocks) == 1 and "first" in blocks[0] and "last" in blocks[0], "unallocated-number N17-CX")
+ids = [f"CX-{n:03}" for n in [*range(153, 167), *range(blocks[0]["first"], blocks[0]["last"] + 1)]]
+cases = {c["id"]: c for c in table("counterexamples", "cx")}
+boundary = {"cx-153", "cx-162", "cx-163", "cx-164", "cx-164-limb", "cx-165-binary", "limb-packet-singular"}
+plants = 0
+for cx in ids:
+    check(cx in cases, f"unallocated-number missing {cx}")
+    row = cases[cx]
+    check(row["control_kind"].strip(), f"empty-kind {cx}")
+    check(row["label"] != "FACT" or "rerun" in row, f"fact-without-rerun {cx}")
+    for plant in row["plant"]:
+        bead, _, name = plant["id"].partition(":")
+        check(name and bead in keys, f"plant-bead {cx} {plant['id']}")
+        check(name not in boundary or plant.get("removed_check", "").strip(), f"boundary-not-control {cx} {name}")
+        plants += 1
+print(f"rows {len(ids)} plants {plants}")
+PY
+}
+
+# Make one declared fault in a registry copy: phylum_plant <plant> <registry-root>.
+phylum_plant() {
+  python3 -IB - "$1" "$2" <<'PY'
+from pathlib import Path
+import re, sys
+
+plant, reg = sys.argv[1], Path(sys.argv[2]) / "crates/frob-conformance/registry"
+cx, alloc = reg / "counterexamples.toml", reg / "allocations.toml"
+
+def edit(path, start, old, new):
+    text = path.read_text(encoding="utf-8")
+    at = text.index(start)
+    end = text.find("\n[[", at)
+    end = len(text) if end < 0 else end
+    block, n = re.subn(old, new, text[at:end], count=1, flags=re.M)
+    if n != 1:
+        raise SystemExit(f"plant {plant} did not apply")
+    path.write_text(text[:at] + block + text[end:], encoding="utf-8")
+
+if plant == "plant-bead":
+    edit(cx, 'id = "CX-153"', r'"N17a-23:cx-153"', '"N17a-9999:cx-153"')
+elif plant == "empty-kind":
+    edit(cx, 'id = "CX-153"', r'^control_kind = "[^"]*"', 'control_kind = ""')
+elif plant == "boundary-not-control":
+    edit(cx, 'id = "CX-153"', r' removed_check = "[^"]*",', '')
+elif plant == "fact-without-rerun":
+    edit(cx, 'id = "CX-158"', r'^rerun = [^\n]*\n', '')
+elif plant == "unallocated-number":
+    text = alloc.read_text(encoding="utf-8")
+    text, n = re.subn(r'first = \d+\nlast = \d+\n(owner = "N17-CX")', r'\1', text)
+    if n != 1:
+        raise SystemExit("plant unallocated-number did not apply")
+    alloc.write_text(text, encoding="utf-8")
+else:
+    raise SystemExit(f"unknown plant {plant}")
+PY
+}
+
+# Plant one fault in a fresh copy and print the check's verdict: phylum_try_plant <plant> <repo-root> <out>.
+phylum_try_plant() {
+  local dir="${E2E_SCRATCH_DIR}/plant-$1" rc=0
+  mkdir -p "$dir/crates/frob-conformance"
+  cp -R "$2/crates/frob-conformance/registry" "$dir/crates/frob-conformance/registry"
+  phylum_plant "$1" "$dir"
+  phylum_catalogue "$dir" "$2" > "$3" 2>&1 || rc=$?
+  [[ $rc != 0 ]] && grep -q -- "^$1 " "$3"
+}
+
 phylum_main() {
   local here root scratch rel before first second tag cx nc name gate state last support
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -100,7 +186,19 @@ phylum_main() {
   fi
   E2E_SCRATCH_ROOT="${E2E_SCRATCH_ROOT:-$(frob_scratch_dir phylum-negative-controls)}"
   e2e_init phylum_negative_controls N17-CX "$@"
+  # e2e_init moves into its work directory; cargo needs the workspace.
+  cd "$E2E_REPO_ROOT" || return 1
   export FROB_TEST_SEED="$E2E_SEED"
+  local plant caught out="$E2E_ARTIFACTS_DIR/phylum-plant.txt"
+  for plant in plant-bead empty-kind boundary-not-control fact-without-rerun unallocated-number; do
+    if e2e_plant "$plant"; then
+      e2e_step "plant_$plant" "Verify planted defect $plant fails the N17-CX catalogue check"
+      caught=0
+      if phylum_try_plant "$plant" "$E2E_REPO_ROOT" "$out"; then caught=1; fi
+      e2e_assert_eq "plant_${plant}_caught" "$caught" 0
+      exit 1
+    fi
+  done
   CARGO_TARGET_DIR="$(frob_target_dir "phylum-cx-${E2E_RUN_ID}")"
   export CARGO_TARGET_DIR
   mkdir -p "$CARGO_TARGET_DIR"
@@ -119,6 +217,19 @@ phylum_main() {
     fi
   done
   before=$(phylum_digest "$root/$rel/controls.toml")
+  e2e_step catalogue "Check the 16 rows, then each declared fault in a copy"
+  local rows_rc=0
+  phylum_catalogue "$root" "$root" > "$out" 2>&1 || rows_rc=$?
+  e2e_assert_eq catalogue_rows "$rows_rc:$(tail -n 1 "$out")" "0:rows 16 plants 19" --gate GATE-GAUNT-01
+  for plant in plant-bead empty-kind boundary-not-control fact-without-rerun unallocated-number; do
+    if phylum_try_plant "$plant" "$root" "$out"; then
+      _e2e_emit_assert "caught_$plant" negative-control pass --caught true --gate GATE-GAUNT-01 \
+        --observed "$(head -n 1 "$out")" --expected "$plant"
+    else
+      _e2e_emit_assert "caught_$plant" negative-control fail --caught false --gate GATE-GAUNT-01 \
+        --observed "$(head -n 1 "$out")" --expected "$plant"
+    fi
+  done
   e2e_step arithmetic "Check orbit counts, counterexamples, plant identities and rejection cases"
   e2e_cmd --name phylum -- "${cargo_cmd[@]}" --test phylum_counterexamples
   e2e_step seed "Run the seeder twice on an isolated copy"

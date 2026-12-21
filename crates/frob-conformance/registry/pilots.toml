@@ -2452,3 +2452,20 @@ fallback = { ships = "fixed halving table with measured discard-only rungs, unin
 cost = { cpu_core_h = "0", gpu_h = "45", wall_h = "45", envelope = "E2" }
 tool = { name = "incumbent rank-agreement harness", pin = "pending BD-145", site = "development-oracle" }
 status = "registered"
+
+[[pilot]]
+id = "PILOT-SINEW-01"
+mechanism = "series elasticity, belt and cable compliance (L3)"
+tier = "F"
+owner = "§15.9"
+bead = "N15b-19"
+work_package = "WP-33"
+milestone = "M6"
+gated_beads = ["N15b-18"]
+protocol = { path = "docs/pilots/sinew-series-elastic.md", blake3 = "blake3:0c179dc5f73bc539ac1b44d57df6a7351e6ef44a7b83c04de5b67898f908ca24", frozen = "2026-12-21", ledger_seq = "0001" }
+falsifier = "the stepped resonance off by more than 1% at the referee step"
+ceiling = { statement = "fidelity where a resonance lies inside the control bandwidth; nil for stiff drives", value = "none on speed", basis = "resonance-frequency fidelity on compliant transmissions whose natural mode falls inside control bandwidth; no throughput speedup is claimed" }
+fallback = { ships = "rigid transmissions with backlash rows; results flagged compliance not modelled", tier = "S", kill_gate = "KILL-SINEW-SEA" }
+cost = { cpu_core_h = "0.0167", gpu_h = "0", wall_h = "0.0167", envelope = "E0" }
+tool = { name = "tools/pilots/sinew_series_elastic.py", pin = "blake3:97ab6bc781b36d689575edc97fa48741185fe6a063c90b46a4cac0f3a22aa465", site = "host" }
+status = "registered"

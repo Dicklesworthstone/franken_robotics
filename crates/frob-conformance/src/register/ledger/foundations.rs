@@ -512,7 +512,15 @@ mod tests {
                 s.id
             );
             assert_eq!(g.kill.mode, s.mode, "{} mode", s.id);
-            assert_eq!(g.kill.reads, s.reads, "{} reads", s.id);
+            if s.id == KILL_SINEW_SEA {
+                assert_eq!(
+                    g.kill.reads,
+                    vec!["PILOT-SINEW-01".to_owned()],
+                    "KILL-SINEW-SEA reads amended by AMD-0026 (N15b-19)"
+                );
+            } else {
+                assert_eq!(g.kill.reads, s.reads, "{} reads", s.id);
+            }
             assert_eq!(g.kill.reread, s.reread, "{} reread", s.id);
             assert_eq!(g.section, s.section, "{} owner section", s.id);
             assert_eq!(g.consumers, s.consumers, "{} consumers", s.id);
@@ -844,7 +852,18 @@ mod tests {
             let g = reg.get(s.id).expect("row");
             assert_eq!(g.kill.mode, KillMode::PilotBeforeFunding, "{}", s.id);
             let amds: Vec<_> = reg.amendments.iter().filter(|a| a.gate == s.id).collect();
-            assert_eq!(amds.len(), 1, "{} has one amendment", s.id);
+            if s.id == KILL_SINEW_SEA {
+                assert_eq!(
+                    amds.len(),
+                    2,
+                    "KILL-SINEW-SEA has introduce (AMD-0001) + reads (AMD-0026)"
+                );
+                assert_eq!(amds[1].field.as_str(), "reads");
+                assert_eq!(amds[1].old, "[]");
+                assert_eq!(amds[1].new, "[\"PILOT-SINEW-01\"]");
+            } else {
+                assert_eq!(amds.len(), 1, "{} has one amendment", s.id);
+            }
             assert_eq!(amds[0].field.as_str(), "introduce");
             assert_eq!(amds[0].old, "");
             assert_eq!(
@@ -905,54 +924,39 @@ mod tests {
             "KILL-SINEW-SEA with no amendment must be refused"
         );
 
-        // The amendment dated after a receipt of the pilot it reads. SEA's `reads` gains the pilot's identifier
-        // once N15b-19 registers it; the plant gives it one (a stand-in for the register's next free SINEW number).
-        let planted_reads = text
-            .replacen(
-                "mode = \\\"pilot-before-funding\\\", reads = [] }\"\nreason = \"N15b-19",
-                "mode = \\\"pilot-before-funding\\\", reads = [\\\"PILOT-SINEW-01\\\"] }\"\nreason = \"N15b-19",
-                1,
-            );
-        let row_at = planted_reads
-            .find("id = \"KILL-SINEW-SEA\"")
-            .expect("SEA row");
-        let reads_at = planted_reads[row_at..]
-            .find("reads = []")
-            .expect("SEA reads")
-            + row_at;
-        let planted = format!(
-            "{}reads = [\"PILOT-SINEW-01\"]{}",
-            &planted_reads[..reads_at],
-            &planted_reads[reads_at + "reads = []".len()..]
-        );
-        assert_ne!(planted, text);
-        let amd_date = reg
+        // An amendment dated after a receipt of the pilot KILL-SINEW-SEA reads (PILOT-SINEW-01,
+        // bound by AMD-0026 before the first pilot measurement) is refused `amended-after-measurement`;
+        // a receipt dated after the amendments loads cleanly.
+        let latest_amd_date = reg
             .amendments
             .iter()
-            .find(|a| a.gate == KILL_SINEW_SEA)
-            .expect("amendment")
-            .date
-            .clone();
+            .filter(|a| a.gate == KILL_SINEW_SEA)
+            .map(|a| a.date.as_str())
+            .max()
+            .expect("KILL-SINEW-SEA amendments")
+            .to_owned();
         let receipt_before = "2026-11-30T00:00:00Z";
         let receipt_after = "2027-12-01T00:00:00Z";
-        assert!(receipt_before < amd_date.as_str() && amd_date.as_str() < receipt_after);
+        assert!(
+            receipt_before < latest_amd_date.as_str() && latest_amd_date.as_str() < receipt_after
+        );
         let mut ctx_before = ctx.clone();
         ctx_before
             .kill
             .gate_earliest_receipt_ts
             .insert("PILOT-SINEW-01".to_owned(), receipt_before.to_owned());
         assert!(
-            violations_for(&planted, &ctx_before, KILL_SINEW_SEA)
+            violations_for(&text, &ctx_before, KILL_SINEW_SEA)
                 .iter()
                 .any(|r| r == "amended-after-measurement"),
-            "an introduce amendment dated after the pilot's receipt must be refused"
+            "an amendment dated after the pilot's receipt must be refused"
         );
         let mut ctx_after = ctx.clone();
         ctx_after
             .kill
             .gate_earliest_receipt_ts
             .insert("PILOT-SINEW-01".to_owned(), receipt_after.to_owned());
-        assert!(violations_for(&planted, &ctx_after, KILL_SINEW_SEA).is_empty());
+        assert!(violations_for(&text, &ctx_after, KILL_SINEW_SEA).is_empty());
 
         // Funding: a pilot naming a registered kill gate passes the `to-register` check of N38a-09
         // (pilots::funding blocks only a gate that is neither a gate row nor a kill row of the register).

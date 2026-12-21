@@ -58,7 +58,7 @@ if e2e_plant "three-landmarks"; then
   e2e_cmd --name "plant_three_landmarks_run" -- \
     "${TOOL_BIN}" "${FIXTURES}/three_landmarks.json" --checklist "${CHECKLIST}" --json
   # Plant expects the broken 3-landmark skeleton to falsely pass; the real inspector returns falsifier-holds.
-  e2e_assert_json "plant_three_landmarks_not_rejected" "/verdict" "falsifier-rejected" --gate "KILL-INGEST" --cx "CX-184"
+  e2e_assert_json "plant_three-landmarks_not_rejected" "/verdict" "falsifier-rejected" --gate "KILL-INGEST" --cx "CX-184"
   exit 0
 fi
 

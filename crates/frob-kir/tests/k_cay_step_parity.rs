@@ -100,7 +100,8 @@ fn fixed_shape_pairwise_reduction_is_bit_identical_across_worker_tile_sizes() {
     assert_eq!(pairwise_sum_f64(&dyadic), 8.0);
 
     // Negative control: naive reversed linear accumulation breaks bit-identity on cancellation inputs
-    let mut bad_vec = vec![1.0e7f32, 1.0f32, 1.0f32, -1.0e7f32];
+    // (1e8, not 1e7: below 2^24 every partial sum here is exact and no order can differ).
+    let mut bad_vec = vec![1.0e8f32, 1.0f32, 1.0f32, -1.0e8f32];
     bad_vec.extend_from_slice(&[1.0f32, 1.0f32, 1.0f32, 1.0f32]);
     let tree_sum = pairwise_sum_f32(&bad_vec);
     let rev_sum = reversed_linear_sum_f32(&bad_vec);

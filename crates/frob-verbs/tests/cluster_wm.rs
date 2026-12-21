@@ -3173,6 +3173,19 @@ fn wm_rollout_prevents_silent_substitution_and_wires_task_arm() {
 }
 
 #[cfg(feature = "handlers")]
+/// `golden` carrying the stack receipt of `answer`. The receipt names the build and moves with the
+/// stack lock; `stack_receipt_on_every_envelope` checks it. Every other byte stays the golden's own.
+fn with_stack_receipt_of(golden: &str, answer: &str) -> String {
+    const KEY: &str = "\"stack_receipt\":\"sr:";
+    let hex = |text: &str| {
+        let at = text.find(KEY).expect("answer carries a stack receipt") + KEY.len();
+        at..at + 64
+    };
+    let mut stamped = golden.to_owned();
+    stamped.replace_range(hex(golden), &answer[hex(answer)]);
+    stamped
+}
+
 #[test]
 fn wm_golden_help_snapshots_match_operator_help() {
     let registry = embedded_registry().expect("embedded refusal registry");
@@ -3193,7 +3206,7 @@ fn wm_golden_help_snapshots_match_operator_help() {
         let wire = frob_verbs::dispatch::WireEnvelope::from_envelope(&answer, registry)
             .unwrap_or_else(|e| panic!("WireEnvelope::from_envelope({}): {e}", entry.name));
         let actual = format!("{}\n", wire.as_str());
-        if actual != golden {
+        if actual != with_stack_receipt_of(&golden, &actual) {
             mismatches.push(format!("WM_HELP_JSON|{short}|{}", wire.as_str()));
         }
     }

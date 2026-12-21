@@ -446,7 +446,15 @@ mod live_handlers {
         assert_eq!(env.exit().code(), 0);
         let res = env.tree().get("result").unwrap();
         let caps = res.get("capabilities").and_then(Tree::as_array).unwrap();
-        assert_eq!(caps.len(), VERBS.len());
+        // One row per verb, then the frame-typing kernel, which is not a verb.
+        let (frame, verbs) = caps.split_last().expect("frame kernel");
+        assert_eq!(verbs.len(), VERBS.len());
+        assert!(verbs.iter().all(|cap| cap.get("verb").is_some()));
+        assert_eq!(
+            frame.get("id").and_then(Tree::as_str),
+            Some("cap:frame-typing")
+        );
+        assert!(frame.get("verb").is_none());
         assert!(res.get("gates").is_none());
         assert!(res.get("devices").is_none());
         for cap in caps {

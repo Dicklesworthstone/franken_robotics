@@ -5,7 +5,7 @@
 #   1. Verifies all 10 `wm.*` rows in `frob capabilities --verb wm.<v> --json`
 #      (exact kind, tier, first_milestone, capabilities).
 #   2. Verifies `frob wm <v> --help --json` matches `fixtures/golden/verbs/wm/<v>.help.json`
-#      byte-for-byte (D0).
+#      byte-for-byte (D0), apart from the stack receipt, which names the build.
 #   3. Verifies misspelt flags return `FROB-REF-802` (exit 3) on every `wm` verb.
 #   4. Executes the live `wm.audit-physics` example over the 12-scenario suite.
 #   5. Runs `cargo test -p frob-verbs --all-features --test cluster_wm`.
@@ -106,13 +106,21 @@ if [ ! -x "${FROB_BIN}" ]; then
 fi
 e2e_assert_file "frob_bin_exists" "${FROB_BIN}"
 
+# stamp_golden GOLDEN ACTUAL OUT: the golden carrying the stack receipt of the actual answer.
+stamp_golden() {
+  local receipt
+  receipt="$(e2e_get --file "$2" /evidence/stack_receipt)"
+  sed -E "s/\"stack_receipt\":\"sr:[0-9a-f]{64}\"/\"stack_receipt\":\"${receipt}\"/" "$1" > "$3"
+}
+
 if e2e_plant "renamed-field"; then
   e2e_step "plant_renamed_field" "Plant a renamed output property in a scratch golden help snapshot"
   ACTUAL_HELP="${E2E_WORK_DIR}/load_actual.help.json"
   PLANT_GOLDEN="${E2E_WORK_DIR}/load_renamed.help.json"
   e2e_cmd --name "help_load_for_plant" -- "${FROB_BIN}" wm load --help --json
   cp "${E2E_LAST_STDOUT}" "${ACTUAL_HELP}"
-  python3 - "${GOLDEN_DIR}/load.help.json" "${PLANT_GOLDEN}" <<'PY'
+  stamp_golden "${GOLDEN_DIR}/load.help.json" "${ACTUAL_HELP}" "${E2E_WORK_DIR}/load_stamped.help.json"
+  python3 - "${E2E_WORK_DIR}/load_stamped.help.json" "${PLANT_GOLDEN}" <<'PY'
 import sys
 from pathlib import Path
 
@@ -164,7 +172,9 @@ for verb in load infer audit-physics probe-latent export-audit rollout dream-vs-
   e2e_assert_file "golden_${safe}_exists" "${golden}"
   actual="${E2E_WORK_DIR}/${verb}.actual.help.json"
   cp "${E2E_LAST_STDOUT}" "${actual}"
-  e2e_cmd --name "golden_cmp_${safe}" -- cmp -s "${golden}" "${actual}"
+  stamped="${E2E_WORK_DIR}/${verb}.golden.help.json"
+  stamp_golden "${golden}" "${actual}" "${stamped}"
+  e2e_cmd --name "golden_cmp_${safe}" -- cmp -s "${stamped}" "${actual}"
   e2e_assert_eq "golden_match_${safe}" "${E2E_LAST_EXIT}" "0"
 
   example="$(e2e_get --file "${actual}" /result/examples/0)"

@@ -76,7 +76,7 @@ awk '
     if (code != "") { printf "%s\t%s\t%s\t%s\n", code, ex, retry, meaning }
     code = ""; ex = ""; retry = ""; meaning = ""
   }
-  /^\[\[refusal\]\]/ { flush(); next }
+  /^\[\[/           { flush(); next }
   /^code = /         { code = val($0) }
   /^exit = /         { ex = val($0) }
   /^retry = /        { retry = val($0) }

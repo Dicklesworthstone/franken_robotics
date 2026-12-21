@@ -827,6 +827,10 @@ fn scan_forbidden_gate_decl_parser_keys(dir: &Path) -> Vec<(PathBuf, usize, &'st
                         if trimmed.starts_with(&format!("field: {needle}")) {
                             continue;
                         }
+                        // `.array("<key>", |a| ...)` writes the key into a canonical report.
+                        if trimmed.contains(&format!(".array({needle}, |")) {
+                            continue;
+                        }
                         if line.contains(needle) {
                             hits.push((p.clone(), idx + 1, needle));
                         }

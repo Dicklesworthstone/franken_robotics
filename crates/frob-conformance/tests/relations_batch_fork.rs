@@ -286,9 +286,13 @@ fn mr_01_capacity_and_cotenancy_have_distinct_witnesses() {
     let mut lanes = [-0.0_f32; 128];
     lanes[..7].copy_from_slice(&[0.0, 0.0, 0.0, 1e8, 1.0, -1e8, 1.0]);
     // The tree anchored to the active length has eight leaves at all capacities.
-    for capacity in [12, 18, 32, 64, 128] {
+    for capacity in [12_usize, 18, 32, 64, 128] {
         let bucket = &lanes[..capacity];
         assert_eq!(reduce(&bucket[..7_usize.next_power_of_two()]).to_bits(), 0);
+        if capacity.is_power_of_two() {
+            // The ordinary batch panel cannot distinguish the two trees.
+            assert_eq!(reduce(bucket).to_bits(), 0);
+        }
     }
     assert_eq!(reduce(&lanes[..12]).to_bits(), 1.0_f32.to_bits());
     assert_eq!(reduce(&lanes[..18]).to_bits(), 0);

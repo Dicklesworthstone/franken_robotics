@@ -454,6 +454,43 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
         let explicit_plants = extract_plant_ids(&row.control.text);
         let cell_gates = resolve_ka_gates(row, &gates, &rule_gates);
 
+        // N35-KA states three N38a-16 mutations in prose. Resolve them against
+        // the *actual* Step 2 plant before the ordinary single-cell allocator.
+        if explicit_plants.is_empty()
+            && let Some((cx_id, plant_id)) = shared_numerics_plant(row)
+            && let Some(cx) = cx_rows.iter().find(|cx| cx.id == cx_id)
+        {
+            let plant = cx.plant.iter().find(|p| p.id == plant_id);
+            let ctrl = seed_map
+                .get(cx_id, plant_id)
+                .and_then(|nc| ctrl_by_id.get(nc))
+                .filter(|ctrl| {
+                    ctrl.seed == cx_id
+                        && ctrl.kind == ControlKind::Mutation
+                        && ctrl.feature.as_deref() == plant_id.split_once(':').map(|(_, f)| f)
+                        && plant.and_then(|p| p.target.as_deref()) == Some(ctrl.target.as_str())
+                })
+                .ok_or_else(|| {
+                    SeedError::Parse(format!("{ka_id} cannot resolve {cx_id} plant {plant_id}"))
+                })?;
+            if row.control.nc.iter().any(|nc| nc != &ctrl.id)
+                || seed_map
+                    .all()
+                    .iter()
+                    .any(|e| e.seed == ka_id && e.nc != ctrl.id)
+                || ctrl_by_id.values().any(|c| c.seed == ka_id)
+            {
+                return Err(SeedError::Parse(format!(
+                    "{ka_id} conflicts with {} on {plant_id}",
+                    ctrl.id
+                )));
+            }
+            seed_map.insert(&ka_id, plant_id, &ctrl.id);
+            if row.control.nc.is_empty() {
+                row.control.nc.push(ctrl.id.clone());
+            }
+        }
+
         // First, preserve any already-recorded `control.nc` links and ensure seed_map & gates stay in sync.
         if !row.control.nc.is_empty() && explicit_plants.is_empty() {
             for nc_id in &row.control.nc {
@@ -990,6 +1027,23 @@ fn find_existing_control_for_cx(
 
 fn is_seeder_owned_seed(seed: &str) -> bool {
     seed.starts_with("CX-") || seed.starts_with("KA-")
+}
+
+// The N35-CX cross references are broader than plant identity. Only these
+// three prose cells name the very same target and mutation (MR-01/03/07).
+fn shared_numerics_plant(row: &Row) -> Option<(&'static str, &'static str)> {
+    match (row.id.as_str(), row.fixture.as_str(), row.owner.as_str()) {
+        ("KA-787", "num-frozen-normalizer", "GATE-SPARK-15") => {
+            Some(("CX-368", "N35-15:normalizer-in-segment"))
+        }
+        ("KA-793", "num-addressed-streams", "GATE-SPARK-15") => {
+            Some(("CX-371", "N35-24:sequential-stream"))
+        }
+        ("KA-796", "num-cholesky-power2-scale", "GATE-SPARK-18") => {
+            Some(("CX-372", "N35-30:chol-scale-by-ten"))
+        }
+        _ => None,
+    }
 }
 
 fn merge_gates_additive(existing: &mut Vec<String>, extra: &[String]) {

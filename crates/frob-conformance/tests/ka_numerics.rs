@@ -3,13 +3,14 @@
 //! Numerics and determinism known-answer registry tests (`N35-KA`, `KA-785..=KA-805`,
 //! Appendix M.34, §35.1–§35.15, §38.6).
 //!
-//! Covers all six named unit tests from `N35-KA`'s Test Plan plus the `--ignored` CLI
+//! Covers all six named unit tests from `N35-KA`, the shared-plant conflict test and the `--ignored` CLI
 //! inspector invoked by `scripts/e2e/numerics_ka_registry.sh`:
 //! - `ka_numerics_rows_load`
 //! - `ka_numerics_sections_owners_due`
 //! - `ka_numerics_values_match_literals`
 //! - `ka_numerics_owner_tests_exist`
 //! - `ka_numerics_controls_registered`
+//! - `ka_numerics_conflicting_shared_plant_is_rejected`
 //! - `ka_row_value_not_rewritten`
 //! - `numerics_ka_check` (`#[ignore]`, invoked by `scripts/e2e/numerics_ka_registry.sh`)
 //!
@@ -27,7 +28,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use frob_conformance::controls::{
     CONTROLS_PATH, load_and_validate as load_and_validate_controls, serialize_controls_file,
 };
-use frob_conformance::counterexamples::{RULE_GATES_PATH, seed_tree};
+use frob_conformance::counterexamples::{
+    RULE_GATES_PATH, SEED_MAP_PATH, SeedError, SeedMap, seed_tree,
+};
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::known_answers::{
     COVERAGE_PRINTOUT_PATH, CoveragePlanTime, Eligibility, SUITE_PRINTOUT_PATH, ValidationOptions,
@@ -40,7 +43,7 @@ use frob_conformance::reasons::HarnessReason;
 use frob_conformance::tiers::Milestone;
 use frob_core::registry::toml::{self as strict_toml, Table, Value};
 use frob_core::testkit::registry::{
-    COUNTEREXAMPLES_PATH, KNOWN_ANSWERS_PATH, KnownAnswers, Row, Tolerance,
+    COUNTEREXAMPLES_PATH, ControlKind, KNOWN_ANSWERS_PATH, KnownAnswers, Row, Tolerance,
 };
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -1425,7 +1428,34 @@ fn ka_numerics_controls_registered() {
                     exp.id
                 );
                 let ctrl = ctrl_opt.expect("checked Some above");
-                assert_eq!(ctrl.seed, exp.id, "{nc_id} seed mismatch");
+                let shared = match exp.id {
+                    "KA-787" => Some(("CX-368", "N35-15:normalizer-in-segment")),
+                    "KA-793" => Some(("CX-371", "N35-24:sequential-stream")),
+                    "KA-796" => Some(("CX-372", "N35-30:chol-scale-by-ten")),
+                    _ => None,
+                };
+                if let Some((cx, plant)) = shared {
+                    assert_eq!(srow.control.nc.len(), 1, "{} duplicated", exp.id);
+                    assert_eq!(ctrl.seed, cx, "{nc_id} seed mismatch");
+                    assert_eq!(ctrl.kind, ControlKind::Mutation);
+                    let (_, feature) = plant.split_once(':').expect("qualified plant");
+                    assert_eq!(ctrl.feature.as_deref(), Some(feature));
+                    assert!(ctrl.gate.iter().any(|g| g == exp.owner));
+                    assert!(ctrl.gate.iter().any(|g| g == "GATE-GAUNT-03"));
+                    for pass in [&pass1, &pass2] {
+                        for seed in [cx, exp.id] {
+                            assert_eq!(pass.seed_map.get(seed, plant), Some(nc_id.as_str()));
+                        }
+                        assert!(!pass.controls.iter().any(|c| c.seed == exp.id));
+                        assert_eq!(
+                            pass.controls.iter().filter(|c| c.seed == cx).count(),
+                            1,
+                            "{cx} must own the only record for {plant}"
+                        );
+                    }
+                } else {
+                    assert_eq!(ctrl.seed, exp.id, "{nc_id} seed mismatch");
+                }
                 assert!(
                     !ctrl.gate.is_empty() && ctrl.gate.iter().all(|g| gates.is_control_target(g)),
                     "{nc_id} for {} has invalid gates: {:?}",
@@ -1480,6 +1510,33 @@ fn ka_numerics_controls_registered() {
         let rr = post_report.row(exp.id).expect("post-seed row report");
         assert_eq!(rr.eligibility, Eligibility::ObligationControl);
         assert!(!rr.is_eligible());
+    }
+}
+
+#[test]
+fn ka_numerics_conflicting_shared_plant_is_rejected() {
+    let ws = stage_seed_scratch(&registry_root(), "shared_plant_conflict");
+    let (mut map, _) = SeedMap::load(&ws).expect("load seed map");
+    let wrong = map
+        .get("CX-371", "N35-24:sequential-stream")
+        .expect("registered stream control")
+        .to_owned();
+    map.insert("KA-787", "N35-15:normalizer-in-segment", wrong);
+    fs::write(ws.join(SEED_MAP_PATH), map.to_canonical_toml())
+        .expect("plant conflicting link in scratch");
+    let snapshot = || {
+        [SEED_MAP_PATH, KNOWN_ANSWERS_PATH, CONTROLS_PATH]
+            .map(|path| fs::read(ws.join(path)).expect("read scratch registry"))
+    };
+    let before = snapshot();
+    let err = seed_tree(&ws, None).expect_err("must not silently reassign an existing link");
+    assert!(
+        matches!(&err, SeedError::Parse(msg) if msg.contains("KA-787 conflicts with")
+            && msg.contains("N35-15:normalizer-in-segment")),
+        "{err}"
+    );
+    for (old, new) in before.into_iter().zip(snapshot()) {
+        assert!(old == new, "seeder partially published a conflicting link");
     }
 }
 

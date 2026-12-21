@@ -152,7 +152,7 @@ statement = "A world's digests agree alone and in any batch, slot, co-tenancy, b
 source = ["INV-KIN-04", "INV-NUM-03", "GATE-KIN-05"]
 sites = ["strict", "lockstep", "cuda", "metal"]
 compare = "bits"
-bound = "Compare every digest in the batch panel. Repeat across worker counts and shards. The determinism gate covers 10,000 worlds per device family."
+bound = "Compare every digest in the batch panel. Repeat across worker counts and shards. The determinism gate covers 10,000 worlds per device family. Also run mixed-magnitude-sum at capacities 12 and 18 to expose the midpoint split, and two-observers alone and paired to expose a live normalizer."
 mutation = [
   { name = "capacity-shaped-tree", text = "Split the kernel reduction tree at the bucket midpoint even when the active input count stays fixed.", control = "NC-1859", feature = "nc-1859" },
   { name = "normalizer-in-segment", text = "updated from batch statistics at every control interval instead of at segment boundaries", control = "NC-1854", feature = "normalizer-in-segment" },

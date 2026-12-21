@@ -72,11 +72,13 @@ The goal is working code. A Bead is done when its code and its tests exist and p
   runs the test suites centrally. Shell and Python tests that build nothing may be run by the author.
 - **Commit only your own paths**, after `cargo check` passes (`git add <your paths>`, never `git add -A`). Never
   stash, reset, revert or rewrite another agent's changes; other agents commit to `main` all the time.
-- **Never use a git worktree, for any reason.** Do not run `git worktree add`, and do not ask a tool for worktree
-  isolation (an agent spawned with `isolation: "worktree"`, `EnterWorktree`, or the like). Do not create branches
-  either. All work happens in this one checkout and lands on `main`; after every push, `origin/master` mirrors
-  `origin/main` (`git push origin main main:master`). Work left in a worktree or on a branch is invisible to the
-  agents working in this checkout.
+- **Never create or use a linked Git worktree for any reason.** Use the primary checkout on `main` for all
+  work, including reviews, experiments, testing, verification and recovery. This applies to existing, temporary,
+  detached and tool-managed worktrees. Never create a branch, run `git worktree add`, request
+  `isolation: "worktree"` or `EnterWorktree`, or delegate any of these actions. Before editing, check
+  `git worktree list --porcelain` and `git branch --show-current`. Reserve paths through Agent Mail.
+  Push `main` and its mirror together with `git push origin main main:master`. Verify that `git rev-parse main`
+  and both hashes from `git ls-remote --heads origin main master` agree. Never commit on `master`.
 - **Hand off, never close.** When the code and tests are written and every acceptance item maps to a test, run
   `br update <id> --status batch_pending --actor <You> --no-auto-flush --transition-comment "<commit sha>; tests:
   <exact test names>; acceptance: <item -> test>; not done: <anything>"`. Only the orchestrator closes, after it

@@ -1001,14 +1001,12 @@ pub fn check_sensorium_gates(
     // 2. Index owner declarations.
     let mut decl_by_id: BTreeMap<&str, &GateDecl> = BTreeMap::new();
     for d in decls {
-        if d.role == GateRole::Owner {
-            if decl_by_id.insert(d.id.as_str(), d).is_some() {
-                findings.push(SensoriumFinding::new(
-                    &d.id,
-                    "duplicate-declaration",
-                    "duplicate owner [[gate]] declaration in crates/frob-sense/contract.toml",
-                ));
-            }
+        if d.role == GateRole::Owner && decl_by_id.insert(d.id.as_str(), d).is_some() {
+            findings.push(SensoriumFinding::new(
+                &d.id,
+                "duplicate-declaration",
+                "duplicate owner [[gate]] declaration in crates/frob-sense/contract.toml",
+            ));
         }
     }
 

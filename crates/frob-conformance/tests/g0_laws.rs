@@ -133,11 +133,8 @@ fn g0_table() -> Result<TierTable, TableError> {
         .and_then(skel_cx::extend)
         .and_then(sinew_cx::extend)
         .and_then(spark_cx::extend)
-        .and_then(|table| {
-            let mut exts = table.extensions().to_vec();
-            exts.push(CX_CHAPTERS);
-            table.with_extensions(&exts)
-        })
+        // `with_extensions` appends, so the table's own extensions must not be passed again.
+        .and_then(|table| table.with_extensions(&[CX_CHAPTERS]))
 }
 
 fn main() -> ExitCode {

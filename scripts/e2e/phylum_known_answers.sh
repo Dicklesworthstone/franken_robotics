@@ -5,7 +5,7 @@ here="$(cd "$(dirname "$0")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "$here/lib.sh"
 cd "$E2E_REPO_ROOT" || exit 2
-registry=crates/frob-conformance/registry/known_answers.toml
+registry="$E2E_REPO_ROOT/crates/frob-conformance/registry/known_answers.toml"
 if [[ ${1:-} == --dry-run || ${E2E_DRY_RUN:-0} == 1 ]]; then
     printf '%s\n' 'cargo test -p frob-conformance --test registry_check -- phylum' \
         'scratch controls: reused-id missing-derivation rounded-as-defect'

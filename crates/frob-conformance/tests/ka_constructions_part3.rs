@@ -53,10 +53,17 @@ use std::{
 fn load() -> KnownAnswers {
     KnownAnswers::load(&workspace_root()).unwrap().0
 }
+
+/// The number of a `KA-` id, so a chapter's range is numeric: in string order the four-digit ids from KA-1000
+/// on sort inside ranges such as `KA-092..=KA-141`.
+fn ka_number(id: &str) -> Option<u32> {
+    id.strip_prefix("KA-")?.parse().ok()
+}
+
 fn chapter(ka: &KnownAnswers) -> impl Iterator<Item = &Row> {
     ka.all()
         .iter()
-        .filter(|r| ("KA-142"..="KA-190").contains(&r.id.as_str()))
+        .filter(|r| matches!(ka_number(&r.id), Some(142..=190)))
 }
 
 #[test]
@@ -536,7 +543,7 @@ fn ka3_seeded_controls_pass_bd025_loader() {
     let ka3_controls: Vec<_> = seeded
         .controls
         .iter()
-        .filter(|c| ("KA-142"..="KA-190").contains(&c.seed.as_str()))
+        .filter(|c| matches!(ka_number(&c.seed), Some(142..=190)))
         .cloned()
         .collect();
     assert!(!ka3_controls.is_empty(), "N10-KA3 must seed controls");

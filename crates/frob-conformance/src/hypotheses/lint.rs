@@ -23,12 +23,16 @@ pub const RULE_UNLABELLED_NUMBER: &str = "hyp.unlabelled-number";
 /// the gate register (`N40-02`): it prints `registries/gates.toml`, which is not an input of
 /// this lint, and a row's threshold states the test that settles a hypothesis (GATE-CORTEX-17
 /// for H-24), not a claim of it. Gate thresholds are the killed-idea lint's inputs.
+/// The generated printout of the counterexample register is exempt for the same reason: its
+/// shortcut column states the shortcut each row refutes (CX-176 states the one H-15 bans), and its
+/// source, `counterexamples.toml`, is not an input of this lint.
 pub const EXEMPT_PATHS: &[&str] = &[
     "registries/killed_ideas.toml",
     "docs/decisions/killed-ideas.md",
     "crates/frob-conformance/registry/hypotheses.toml",
     "docs/registers/HYPOTHESES.md",
     "docs/delivery/register/REGISTER.md",
+    "docs/registers/COUNTEREXAMPLES.md",
 ];
 
 /// One wording-lint finding.

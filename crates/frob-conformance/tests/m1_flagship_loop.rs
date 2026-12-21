@@ -77,7 +77,8 @@ fn cart_motor() -> MotorEnvelope {
 fn threshold_cart_60mm_vs_75mm_either_design_can_lose_and_8_stage_design_check() {
     // Astra §4.4 exact mechanics at 2.4 N*m total front-axle torque (1.2 N*m/shaft), 12 mm lip:
     // - 60 mm wheel: 40.0 N tread push, 36.0 mm lever arm, 0.750 push/load ratio
-    // - 75 mm wheel: 32.0 N tread push, 40.743 mm lever arm, 0.6467 push/load ratio
+    // - 75 mm wheel: 32.0 N tread push, 40.694 mm lever arm, 0.6459 push/load ratio (plan KA-605 and KA-606:
+    //   x = sqrt(2rh - h^2) = sqrt(0.001656) m, and x / (r - h))
     let c60_high_load = evaluate_threshold_cart_climb(0.060, 0.012, 2.4, 50.0, 0.85);
     let c75_high_load = evaluate_threshold_cart_climb(0.075, 0.012, 2.4, 50.0, 0.85);
 
@@ -86,8 +87,8 @@ fn threshold_cart_60mm_vs_75mm_either_design_can_lose_and_8_stage_design_check()
     assert!((c60_high_load.push_over_load_ratio - 0.750).abs() < 1.0e-9);
 
     assert!((c75_high_load.tread_push_n - 32.0).abs() < 1.0e-9);
-    assert!((c75_high_load.lever_arm_m - 0.040_743_097_574_926_72).abs() < 1.0e-6);
-    assert!((c75_high_load.push_over_load_ratio - 0.646_715_834_522_646_4).abs() < 1.0e-4);
+    assert!((c75_high_load.lever_arm_m - 0.040_693_979_898_751_606).abs() < 1.0e-9);
+    assert!((c75_high_load.push_over_load_ratio - 0.645_936_188_869_073_1).abs() < 1.0e-9);
 
     // Regime A (high front-axle load = 50 N, high grip mu = 0.85): 60 mm wins, 75 mm stalls on torque.
     assert!(
@@ -389,7 +390,15 @@ fn three_offline_frobcert_bundles_verified_by_zero_dep_frob_cert_with_tamper_con
         ],
     })
     .expect("write bad sos candidate");
-    assert!(audit_bytes(bad_sos.as_bytes()).verdict.is_reject());
+    let bad_sos_report = audit_bytes(bad_sos.as_bytes());
+    assert!(
+        matches!(
+            &bad_sos_report.verdict,
+            Verdict::Reject { rule, .. } if *rule == "rational-ldlt.check-failed"
+        ),
+        "non-PSD SOS Gram must fail the LDLT check itself: {:?}",
+        bad_sos_report.verdict
+    );
 }
 
 #[test]

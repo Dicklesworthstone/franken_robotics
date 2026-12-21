@@ -16602,3 +16602,543 @@ label = "DESIGN"
 due = "M1"
 printed = "to set"
 slug = "skel-late-05"
+
+[[ka]]
+id = "KA-992"
+section = "§39.17"
+owner = "GATE-TENFOLD-03"
+fixture = "tenfold-families-b"
+same_as = ""
+case = "Fixture B pooled ratio"
+truth = { kind = "text", value = "Σ T_B = 54,000, Σ T_A = 20,400, R̂ = 45/17 = 2.647" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Averaging ratios (6.2307, prints 6.23); dropping the censored family 5 (42,300 ÷ 6,000 = 7.05)", nc = [] }
+derivation = "docs/derivations/tenfold-families-b.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-01"
+
+[[ka]]
+id = "KA-993"
+section = "§39.17"
+owner = "GATE-TENFOLD-03"
+fixture = "tenfold-families-b"
+same_as = ""
+case = "Fixture B per-family ratios"
+truth = { kind = "text", value = "6, 7, 48/7 = 6.857 (a lower bound: B censored), 54/7 = 7.714, 13/16 = 0.8125, 9" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Treating a censored rival time as an observed time", nc = [] }
+derivation = "docs/derivations/tenfold-families-b.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-02"
+
+[[ka]]
+id = "KA-994"
+section = "§39.17"
+owner = "GATE-TENFOLD-03"
+fixture = "tenfold-families-b"
+same_as = ""
+case = "Fixture B completion ceiling"
+truth = { kind = "text", value = "One miss in six: R̂ ≤ 54,000 ÷ 14,400 = 15/4 = 3.75 on these rival times; at most 1/q = 6 on any" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A ratio claimed above its ceiling", nc = [] }
+derivation = "docs/derivations/tenfold-families-b.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-03"
+
+[[ka]]
+id = "KA-995"
+section = "§39.17"
+owner = "GATE-TENFOLD-03"
+fixture = "tenfold-families-b"
+same_as = ""
+case = "Fixture B verdict"
+truth = { kind = "text", value = "None: n = 6 is below 10, and the guard needs 6 of 6 above 5 where 5 are. In a registered cell with these proportions: withdrawn" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A verdict issued under the floor", nc = [] }
+derivation = "docs/derivations/tenfold-families-b.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-04"
+
+[[ka]]
+id = "KA-996"
+section = "§39.17"
+owner = "GATE-TENFOLD-03"
+fixture = "tenfold-pair-a"
+same_as = ""
+case = "Fixture A pair ratio"
+truth = { kind = "text", value = "9,000 ÷ 1,500 = 6 (each clock equals its exclusive phases' sum: 9,000 and 1,500, so the ledger closes, INV-TENFOLD-04)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Supplied here (DESIGN; the plan's card names only the ceiling control, which KA-997 carries): a ratio of active phase sums that leaves out wait and adjudicate (8,640 ÷ 1,368 = 120/19 = 6.316)", nc = [] }
+derivation = "docs/derivations/tenfold-pair-a.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-05"
+
+[[ka]]
+id = "KA-997"
+section = "§39.17"
+owner = "GATE-TENFOLD-03"
+fixture = "tenfold-pair-a"
+same_as = ""
+case = "Fixture A, training removed"
+truth = { kind = "text", value = "Share 4,920/9,000 = 41/75 = 54.67%; ceiling 9,000 ÷ 4,080 = 75/34 = 2.206" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A ceiling computed on the wrong arm's ledger (arm A's own train share is 10%, giving 10/9 = 1.11)", nc = [] }
+derivation = "docs/derivations/tenfold-pair-a.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-06"
+
+[[ka]]
+id = "KA-998"
+section = "§39.17"
+owner = "GATE-TENFOLD-03"
+fixture = "tenfold-pair-a"
+same_as = ""
+case = "Fixture A, unremovable floor"
+truth = { kind = "text", value = "author + propose + adjudicate of arm A = 1,050 s = 7/60 = 11.67% of the rival's clock; cap 9,000 ÷ 1,050 = 60/7 = 8.571" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Ignoring cost no mechanism removes", nc = [] }
+derivation = "docs/derivations/tenfold-pair-a.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-07"
+
+[[ka]]
+id = "KA-999"
+section = "§39.17"
+owner = "GATE-TENFOLD-03"
+fixture = "tenfold-pair-a"
+same_as = ""
+case = "Fixture A, a 2.67% phase"
+truth = { kind = "text", value = "check is 240/9,000 = 2/75; removing it gives at most 1/(1 − 2/75) = 75/73 = 1.027; not fundable as a speed lever (under 10%, where the cap is 1/0.9 = 10/9 = 1.11)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Funding a lever with no removable share", nc = [] }
+derivation = "docs/derivations/tenfold-pair-a.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-08"
+
+[[ka]]
+id = "KA-1000"
+section = "§39.17"
+owner = "GATE-TENFOLD-03"
+fixture = "tenfold-warm-c"
+same_as = ""
+case = "Fixture C warm ratios"
+truth = { kind = "text", value = "R_warm(1) = 4,050/14,870 = 405/1,487 = 0.272; R_warm(10) = 40,500/19,100 = 405/191 = 2.120; R_warm(100) = 405,000/61,400 = 2,025/307 = 6.596; limit 4,050/470 = 405/47 = 8.617" }
+tolerance = { kind = "printed-digits", digits = 3 }
+tier = "G1"
+sites = ["host"]
+control = { text = "Quoting the limit as the warm ratio; omitting a standing asset", nc = [] }
+derivation = "docs/derivations/tenfold-warm-c.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-09"
+
+[[ka]]
+id = "KA-1001"
+section = "§39.17"
+owner = "GATE-TENFOLD-03"
+fixture = "tenfold-warm-c"
+same_as = ""
+case = "Fixture C crossover"
+truth = { kind = "text", value = "N* = 5 (14,400/3,580 = 720/179 = 4.02); warm verdict taken at N = 10 where the class measures 405/191 = 2.12" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Summarizing a class by its limit", nc = [] }
+derivation = "docs/derivations/tenfold-warm-c.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-10"
+
+[[ka]]
+id = "KA-1002"
+section = "§39.17, §39.7"
+owner = "GATE-TENFOLD-03"
+fixture = "exact-guard"
+same_as = ""
+case = "Exact guard, critical counts at α = 0.05"
+truth = { kind = "text", value = "5 of 5, 6 of 6, 7 of 8, 10 of 12, 12 of 16, 17 of 24, 22 of 32; P(X ≥ 17 at 24) = 536,213/16,777,216 = 0.03196, P(X ≥ 16 at 24) = 1,271,684/16,777,216 = 0.07579" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "An approximate test", nc = [] }
+derivation = "docs/derivations/exact-guard.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-11"
+
+[[ka]]
+id = "KA-1003"
+section = "§39.17, §39.7"
+owner = "GATE-TENFOLD-03"
+fixture = "exact-guard"
+same_as = ""
+case = "Guard under Holm with four cells"
+truth = { kind = "text", value = "18 of 24 at 1/80 = 0.0125 (tail 190,109/16,777,216 = 0.01133)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "An unadjusted guard on several cells", nc = [] }
+derivation = "docs/derivations/exact-guard.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-12"
+
+[[ka]]
+id = "KA-1004"
+section = "§39.17, §39.7"
+owner = "GATE-TENFOLD-03"
+fixture = "exact-guard"
+same_as = ""
+case = "Guard at m = 4"
+truth = { kind = "text", value = "4 of 4 has tail 1/16 = 0.0625: no count passes; a four-family confirmatory cell is refused" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A verdict that cannot be reached", nc = [] }
+derivation = "docs/derivations/exact-guard.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-13"
+
+[[ka]]
+id = "KA-1005"
+section = "§39.17"
+owner = "GATE-TENFOLD-03"
+fixture = "zero-count-bound"
+same_as = ""
+case = "Zero-count bound"
+truth = { kind = "text", value = "0 misses in 24 independent families: one-sided 95% upper bound 1 − 0.05^(1/24) = 0.117346, printed 0.1174 (at 12: 0.220922, printed 0.2210; at 32: 0.089368, printed 0.0894; at 46: 0.063049, printed 0.0631; upper bound rounded up)" }
+tolerance = { kind = "abs", value = "1e-4" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A zero-width interval from 24 zeros", nc = [] }
+derivation = "docs/derivations/zero-count-bound.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-14"
+
+[[ka]]
+id = "KA-1006"
+section = "§39.17"
+owner = "GATE-TENFOLD-03"
+fixture = "thesis-ceilings"
+same_as = "KA-009"
+case = "Completion cap"
+truth = { kind = "text", value = "12% unfinished caps R at 25/3 = 8.33" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A ratio claimed above its ceiling", nc = [] }
+derivation = "docs/derivations/thesis-ceilings.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-15"
+
+[[ka]]
+id = "KA-1007"
+section = "§39.17, §39.7"
+owner = "GATE-TENFOLD-03"
+fixture = "anytime-monitor"
+same_as = ""
+case = "Monitor"
+truth = { kind = "text", value = "E multiplies by 3/2 (1.5) for each family below 3 and by 1/2 (0.5) otherwise; (3/2)^8 = 6,561/256 = 25.63 ≥ 20 stops, (3/2)^7 = 2,187/128 = 17.09 does not" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "An early stop without anytime validity", nc = [] }
+derivation = "docs/derivations/anytime-monitor.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-16"
+
+[[ka]]
+id = "KA-1008"
+section = "§39.20, Appendix D.9"
+owner = "GATE-TENFOLD-10"
+fixture = "two-estimands-25"
+same_as = ""
+case = "Two estimands, 25 serial missions, H = 100 s"
+truth = { kind = "text", value = "Rival 50 s each (1,250 s, 25 accepted); candidate 24 at 1 s and one timeout (124 s, 24 accepted): R_time = 625/62 = 10.081; R_rate = (24/124) ÷ (25/1,250) = 300/31 = 9.677" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Citing a rate ratio as the time ratio", nc = [] }
+derivation = "docs/derivations/two-estimands-25.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-17"
+
+[[ka]]
+id = "KA-1009"
+section = "§39.20, Appendix D.9"
+owner = "GATE-TENFOLD-10"
+fixture = "rare-tail-1pct"
+same_as = "KA-891"
+case = "Rare tail, H = 1,000 s"
+truth = { kind = "text", value = "Rival always 20 s; candidate 1 s on 99% of families, 999 s on 1%: population ratio 20/10.98 = 1,000/549 = 1.8215; P(a 24-family suite has no slow family) = (99/100)^24 = 0.78568, and then every percentile-bootstrap resample reports 20" }
+tolerance = { kind = "printed-digits", digits = 4 }
+tier = "G1"
+sites = ["host"]
+control = { text = "A percentile bootstrap used as a population certificate", nc = [] }
+derivation = "docs/derivations/rare-tail-1pct.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-18"
+
+[[ka]]
+id = "KA-1010"
+section = "§39.20, Appendix D.9"
+owner = "GATE-TENFOLD-10"
+fixture = "population-family-counts"
+same_as = ""
+case = "Family counts for a population claim"
+truth = { kind = "text", value = "n ≥ ln(1/α)/ln(1.1): 32 at 0.05, 46 at 0.0125, 49 at 0.01; the Hoeffding bound X̄ − 11·H·√(ln(1/α)/(2n)) needs n ≥ 121·ln(1/α)/2 = 182 at 0.05 (nonnegative at 182, negative at 181, on the all-fast sample)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A population claim from 24 families", nc = [] }
+derivation = "docs/derivations/population-family-counts.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-19"
+
+[[ka]]
+id = "KA-1011"
+section = "§39.20, Appendix D.9"
+owner = "GATE-TENFOLD-10"
+fixture = "rare-tail-1pct"
+same_as = ""
+case = "Rare-tail campaigns"
+truth = { kind = "text", value = "2,000 simulated campaigns of 24 families: the contrast test certifies ten-fold in 0; the percentile bootstrap certifies it in 78.6% ± 3 points" }
+tolerance = { kind = "abs", value = "0.03" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A percentile bootstrap used as a population certificate", nc = [] }
+derivation = "docs/derivations/rare-tail-1pct.md"
+label = "FACT (2,000 simulated rare-tail campaigns, planning computation; to be re-run or re-read before a gate cites it via GATE-TENFOLD-10 / N39b-22)"
+due = "M3"
+printed = ""
+slug = "TF-20"
+
+[[ka]]
+id = "KA-1012"
+section = "§39.22, Appendix D.9"
+owner = "GATE-TENFOLD-13"
+fixture = "recovery-identity"
+same_as = ""
+case = "Recovery identity"
+truth = { kind = "text", value = "If T_F = (1/10)·T_B then r_T ≥ 4/5 (0.8) exactly when T_W ≤ (7/25)·T_B (0.28·T_B); T_F ≥ T_B gives no saving to recover (r undefined); T_W < T_F gives r > 1" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Dividing by a non-positive saving", nc = [] }
+derivation = "docs/derivations/recovery-identity.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-21"
+
+[[ka]]
+id = "KA-1013"
+section = "§39.22"
+owner = "GATE-TENFOLD-13"
+fixture = "ablation-bounds"
+same_as = ""
+case = "Ablation bounds"
+truth = { kind = "text", value = "Unremoved training share s = 7/10 caps an ablation at 1/s = 10/7 = 1.43; removing it entirely caps at 1/(1 − s) = 10/3 = 3.33. 50 designs at 35 min with 1.5 min of agent time each: training 1,750 of 1,825 min = 70/73 = 95.9%, information alone capped at 73/70 = 1.04; with acquisition at 45 s per design, agent time is 75 of 112.5 min = 2/3" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "An ablation ratio above its accounting bound", nc = [] }
+derivation = "docs/derivations/ablation-bounds.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-22"
+
+[[ka]]
+id = "KA-1014"
+section = "§39.3, §24.13"
+owner = ""
+fixture = "tenfold-acceptance-battery"
+same_as = ""
+case = "Acceptance battery sizes with zero allowed failures, pass threshold p⋆"
+truth = { kind = "text", value = "p⋆ = 0.99: 368, 477, 546 worlds at submissions 1, 2, 3 and 766 at submission 10; 299 at a single test of level 0.05. p⋆ = 0.9: 36, 46, 53 and 74. p⋆ = 0.9999: 29,956 at level 0.05 and 76,959 at α_10 = 0.05/110 (each n_i = ⌈ln α_i ÷ ln p⋆⌉)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A battery at a constant level across submissions: 299 worlds at every index for p⋆ = 0.99, where 368, 477, 546 and 766 are required (N39a-06)", nc = [] }
+derivation = "docs/derivations/tenfold-acceptance-battery.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-23"
+
+[[ka]]
+id = "KA-1015"
+section = "§39.3, §24.13"
+owner = ""
+fixture = "arena-retry-cost"
+same_as = "KA-621"
+case = "Cost of a retry: battery size over the single-test size in the large-p⋆ limit, ln α_i ÷ ln 0.05 with α_i = 0.05/[i·(i + 1)]"
+truth = { kind = "text", value = "1.2314, 2.5689, 4.0781, 5.1500 at submissions 1, 10, 100, 500, printed 1.23, 2.57, 4.08, 5.15; the integer sizes of KA-1014 at p⋆ = 0.99 give 1.23, 2.56, 4.07 and 5.13" }
+tolerance = { kind = "printed-digits", digits = 3 }
+tier = "G1"
+sites = ["host"]
+control = { text = "The same constant-level battery: ratio 1 at every index (N39a-06)", nc = [] }
+derivation = "docs/derivations/arena-retry-cost.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-24"
+
+[[ka]]
+id = "KA-1016"
+section = "§39.3, §24.13"
+owner = ""
+fixture = "level-series-0.05"
+same_as = ""
+case = "The level series of committed submissions (the α = 0.05 card of the general identity KA-760, §32.20)"
+truth = { kind = "text", value = "α_i = 0.05/[i·(i + 1)]: 1/40, 1/120, 1/240, 1/400, 1/600 for i = 1…5; spent after m submissions (1/20)·m/(m + 1)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "An index reset by reopening the campaign: submission 6 spends 1/40 again (refused: the index is keyed by mission and campaign, N39a-09)", nc = [], removed_check = "campaign-keyed submission index monotonicity check preventing index reset on reopen" }
+derivation = "docs/derivations/level-series-0.05.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-25"
+
+[[ka]]
+id = "KA-1017"
+section = "§39.7, §39.20"
+owner = ""
+fixture = "tenfold-families-b"
+same_as = ""
+case = "Bootstrap reference on fixture B (six families), seed 39, B = 10,000"
+truth = { kind = "text", value = "p_0 = 9,569/20,000; k_L = 398, k_U = 9,380; L = 612/469 (printed 1.304), U = 126/17 (printed 7.412)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A bootstrap that resamples pairs instead of families, or a library random generator in place of the reference stream: either differs from k_L = 398, k_U = 9,380 (N39a-28)", nc = [] }
+derivation = "docs/derivations/tenfold-families-b.md"
+label = "FACT (seeded family bootstrap reference on fixture B, seed 39, B = 10,000, N39a-28; to be re-run or re-read before a gate cites it)"
+due = "M3"
+printed = ""
+slug = "TF-26"
+
+[[ka]]
+id = "KA-1018"
+section = "§39.7, §39.20"
+owner = ""
+fixture = "noninferiority-attainability"
+same_as = ""
+case = "Attainability of non-inferiority at margin 0.05, level 0.05"
+truth = { kind = "text", value = "Smallest m with W = 0, 1, 2, 3 families worse: 59, 93, 124, 153 ((19/20)^59 = 0.04849 < 0.05 ≤ (19/20)^58 = 0.05105); at m = 24 the best attainable bound is −0.1174" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A Wald interval for the difference, which reports [0, 0] for two arms both 24 of 24 and declares non-inferiority at any m (N39a-30)", nc = [] }
+derivation = "docs/derivations/noninferiority-attainability.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-27"
+
+[[ka]]
+id = "KA-1019"
+section = "§39.7, §39.18"
+owner = ""
+fixture = "pooled-rule-planning"
+same_as = ""
+case = "Planning table of the pooled rule (P(ten-fold) at true ratios 5 / 7 / 8.5 / 10 / 12 / 15 / 20; P(withdrawn) at 2 / 3 / 5)"
+truth = { kind = "text", value = "m = 24, s = 0.5: 0.000 / 0.002 / 0.08 / 0.50 / 0.94 / 1.00 / 1.00 and 1.00 / 0.50 / 0.000. m = 24, s = 0.8: 0.000 / 0.03 / 0.20 / 0.49 / 0.83 / 0.98 / 1.00 and 0.98 / 0.50 / 0.005. m = 12, s = 0.8: 0.002 / 0.05 / 0.19 / 0.39 / 0.65 / 0.89 / 0.98 and 0.93 / 0.50 / 0.03. m = 6, s = 0.8: 0.006 / 0.05 / 0.12 / 0.23 / 0.38 / 0.57 / 0.77 and 0.86 / 0.49 / 0.08. m = 4: ten-fold unreachable; 0.81 / 0.50 / 0.13" }
+tolerance = { kind = "abs", value = "0.015" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A model with the median per-family ratio set to R instead of the ratio of means: P(withdrawn) at 3 near 0.07 at m = 24, s = 0.8, not 0.50 (N39a-33)", nc = [] }
+derivation = "docs/derivations/pooled-rule-planning.md"
+label = "FACT (pooled-rule planning simulation, N39a-33; to be re-run or re-read before a gate cites it via pilot N39b-16 at M7)"
+due = "M3"
+printed = ""
+slug = "TF-28"
+
+[[ka]]
+id = "KA-1020"
+section = "§39.7, §39.18"
+owner = ""
+fixture = "exact-guard"
+same_as = ""
+case = "Holm levels after one of four proposed cells opens as descriptive"
+truth = { kind = "text", value = "k = 3: 1/60 = 0.016667, 1/40 = 0.025, 1/20 = 0.05" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Holm levels left at k = 4 after the cell opened descriptive (0.0125 first; DESIGN, supplied here)", nc = [] }
+derivation = "docs/derivations/exact-guard.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-29"
+
+[[ka]]
+id = "KA-1021"
+section = "§39.7, §39.17"
+owner = ""
+fixture = "tenfold-pair-a"
+same_as = ""
+case = "Per-phase ratio on fixture A"
+truth = { kind = "text", value = "train 4,920/150 = 164/5 = 32.8; compile 540/12 = 45; screen 0/96 = 0; a phase with 0 ÷ 0 (synthesize, certify) prints n/a" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A phase ratio that prints 0 or NaN for 0 ÷ 0 instead of n/a (DESIGN, supplied here)", nc = [] }
+derivation = "docs/derivations/tenfold-pair-a.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "TF-30"

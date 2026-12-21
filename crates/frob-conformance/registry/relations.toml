@@ -141,3 +141,178 @@ mutation = { name = "axis-sign", text = "Reflect positions but leave revolute ax
 entry = "mr:MR-C11"
 owner = "§14"
 due = "M2"
+
+# §38.7, N38a-17. Clocks use 20 s horizons, rational multiples of 1/30,
+# 1/50, 1/100, 1/400 and 1/1000 s, and physics steps from 1/2000 to 1/250 s.
+# KA-471 uses Q = 1200. CX-200 already owns the every-thirteenth-step plant.
+[[relation]]
+id = "MR-15"
+statement = "Nominal event k occurs at phase + k·period independently of the physics step. The integer and rational schedules agree across tiers."
+source = ["PO-SENS-01", "INV-SENS-04"]
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+compare = "exact"
+bound = "Compare rational instants before hold. At 30 Hz on 400 Hz physics, quanta 0, 40, 80, 120 reach boundaries 0, 14, 27, 40. Count 600 decisions in [0, 20) s."
+mutation = { name = "sched-every-13th", text = "30 Hz policy stepped every 13th tick of 400 Hz physics instead of integer phase accumulator (Q = 1,200)", control = "NC-1487", feature = "sched-every-13th" }
+entry = "mr:MR-15"
+owner = "§20"
+due = "M2"
+
+[[relation]]
+id = "MR-16"
+statement = "Restoring a checkpoint at any instant reproduces all subsequent delivered observations byte for byte."
+source = ["INV-SENS-03", "§11.7"]
+sites = ["referee", "strict", "lockstep", "cuda", "metal"]
+compare = "bits"
+bound = "Compare the entire suffix at uniform cuts, just after shutter opening, after a packet drop and just before a controller update."
+mutation = { name = "discard-pending-on-restore", text = "Restore the sensor clocks but leave their saved packet queues empty.", control = "NC-1520", feature = "nc-1520" }
+entry = "mr:MR-16"
+owner = "§20"
+due = "M2"
+
+[[relation]]
+id = "MR-17"
+statement = "Swapping independent events at the same instant leaves the digest unchanged."
+source = ["§20.4.7", "C-19"]
+sites = ["referee", "strict", "lockstep"]
+compare = "bits"
+bound = "Compare both orderings of simultaneous sensor events with disjoint state."
+mutation = { name = "arrival-order", text = "Order simultaneous independent events by arrival instead of their canonical keys.", control = "NC-1521", feature = "nc-1521" }
+entry = "mr:MR-17"
+owner = "§20"
+due = "M2"
+
+[[relation]]
+id = "MR-18"
+statement = "Worlds differing only in undelivered information give equal commands. Out-of-order delivery never revises a past decision."
+source = ["§20.15", "§11.8"]
+sites = ["referee", "strict", "lockstep", "cuda", "metal"]
+compare = "bits"
+bound = "Vary a hidden parameter and its first delivery instant. Compare all command digests before delivery, including decisions preceding a reordered arrival."
+mutation = { name = "peek-before-delivery", text = "Read sensor truth from a pending packet while constructing the actor input.", control = "NC-1522", feature = "nc-1522" }
+entry = "mr:MR-18"
+owner = "§20"
+due = "M2"
+
+# Requirement operators use 10,000 random traces each.
+[[relation]]
+id = "MR-19"
+statement = "Changing units preserves normalized robustness and the identity of the binding requirement atom."
+source = ["C-30", "§24.5"]
+sites = ["host"]
+compare = "bound"
+bound = "Exact for power-of-two conversions and the binding atom. Otherwise relative error at most 1e-12, with exact zero."
+mutation = { name = "raw-margins", text = "Compose the raw margins before dividing by each atom's declared scale.", control = "NC-1523", feature = "nc-1523" }
+entry = "mr:MR-19"
+owner = "§24"
+due = "M2"
+
+[[relation]]
+id = "MR-20"
+statement = "Streaming past-time robustness equals offline evaluation. On [0,T], G at zero equals H at T."
+source = ["C-30", "GATE-CORTEX-10"]
+sites = ["host", "lockstep"]
+compare = "bits"
+bound = "Compare every covered window including both endpoints. An uncovered prefix is undetermined."
+mutation = { name = "pad-short-window", text = "Pad an incomplete history with the first sample and report a determined result.", control = "NC-1524", feature = "nc-1524" }
+entry = "mr:MR-20"
+owner = "§24"
+due = "M2"
+
+[[relation]]
+id = "MR-21"
+statement = "A rate reward totals the same at every control rate. Physical discounting of a constant rate agrees to first order in the interval."
+source = ["§23.3"]
+sites = ["host", "lockstep"]
+compare = "leading-order"
+bound = "Totals are exact for constant rates and aligned piecewise-constant segments over 10 s at 50, 100 and 200 Hz. For rate one, dt/(1-exp(-β·dt)) = 1/β + dt/2 + O(dt²)."
+mutation = { name = "per-step-penalty", text = "Add a unit penalty per control step instead of integrating the penalty rate over elapsed time.", control = "NC-1525", feature = "nc-1525" }
+entry = "mr:MR-21"
+owner = "§23"
+due = "M4"
+
+[[relation]]
+id = "MR-22"
+statement = "Retraining and changes to friction μ ≥ 0, restitution or contact law leave the energy budget unchanged."
+source = ["C-31", "GATE-SHIELD-01"]
+sites = ["host", "strict"]
+compare = "exact"
+bound = "Hold source bounds and the absorption card fixed. Compare the budget certificate identity."
+mutation = { name = "omit-stored-energy", text = "Omit the stored spring energy source from the port-graph budget.", control = "NC-1526", feature = "nc-1526" }
+entry = "mr:MR-22"
+owner = "§22"
+due = "M4"
+
+# MR-23..25 draw morphologies and re-descriptions within one family.
+# Their product mutations act on the batched policy and the inherited heads,
+# independently of the C-23 host reference tokenizer and law-test mutants.
+[[relation]]
+id = "MR-23"
+statement = "Relabeling, changing frames or axis signs, or scaling by a power of two preserves the family policy's actions after mapping back."
+source = ["C-23"]
+sites = ["lockstep", "cuda", "metal"]
+compare = "bits"
+bound = "Relabeling, signed coordinate permutations and power-of-two scaling are bit exact. A general frame change uses the tier's action error bound."
+mutation = { name = "file-order-slots", text = "Pack family-policy batch slots in file order instead of matching tokens to parts.", control = "NC-1527", feature = "nc-1527" }
+entry = "mr:MR-23"
+owner = "§23"
+due = "M4"
+
+[[relation]]
+id = "MR-24"
+statement = "A zero-parameter edit preserves the parent's first action. Commuting edits produce the same child initialization in either order."
+source = ["C-23"]
+sites = ["host", "lockstep"]
+compare = "bits"
+bound = "Compare the first action after identity transport and the initialized parameters for every matched token after both edit orders."
+mutation = { name = "inherit-by-index", text = "Transfer parent action heads to child slots by array index instead of matched token.", control = "NC-1528", feature = "nc-1528" }
+entry = "mr:MR-24"
+owner = "§23"
+due = "M4"
+
+[[relation]]
+id = "MR-25"
+statement = "The family policy is equivariant under observation-preserving symmetries when g also permutes noise stream identifiers."
+source = ["§20.13", "C-09"]
+sites = ["lockstep", "cuda", "metal"]
+compare = "bits"
+bound = "Mapped actions agree bitwise inside the subgroup. Require an unequal pair for a mechanical symmetry outside the observation subgroup."
+mutation = { name = "tie-mechanical-group", text = "Tie family-policy weights under the full mechanical group despite asymmetric observations.", control = "NC-1529", feature = "nc-1529" }
+entry = "mr:MR-25"
+owner = "§23"
+due = "M4"
+
+[[relation]]
+id = "MR-26"
+statement = "With no film the law equals the dry card. The wet law is continuous through its regime transitions. Doubling pad radius multiplies squeeze time by 16."
+source = ["INV-TRAC-07", "§19.10"]
+sites = ["host", "strict", "lockstep"]
+compare = "bound"
+bound = "Compare dry bits at zero and wet limits at σ and 3σ. At ten random positive thicknesses and equal load and viscosity, require |t(2r)/t(r) - 16| ≤ 0.32."
+mutation = { name = "masked-film-loss", text = "Mask one side of a contact film transfer so the receiving patch loses its share of the flux.", control = "NC-1530", feature = "nc-1530" }
+entry = "mr:MR-26"
+owner = "§18"
+due = "M3"
+
+[[relation]]
+id = "MR-27"
+statement = "Duplicating a contact quadrature point with half weight on each copy preserves load-weighted slip."
+source = ["§24.8"]
+sites = ["host"]
+compare = "bits"
+bound = "Compare the slip metric before and after splitting a point in a random loaded quadrature set."
+mutation = { name = "unweighted-mean", text = "Average point speeds by count instead of weighting them by quadrature load.", control = "NC-1531", feature = "nc-1531" }
+entry = "mr:MR-27"
+owner = "§24"
+due = "M2"
+
+[[relation]]
+id = "MR-28"
+statement = "Mirroring the robot and split-grip course mirrors the result. Forces are polar, moments and angular velocities are axial."
+source = ["§24.11", "C-09"]
+sites = ["referee", "strict", "lockstep"]
+compare = "bits"
+bound = "Coordinate sign flips compare bitwise. General reflections use the tier's bound after mapping the result back."
+mutation = { name = "polar-spin", text = "Reflect the split-grip robot's angular velocity as a polar vector when mirroring its initial state.", control = "NC-1532", feature = "nc-1532" }
+entry = "mr:MR-28"
+owner = "§24"
+due = "M2"

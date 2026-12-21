@@ -4491,3 +4491,161 @@ expect = "GATE-SENS-18 fails: load-cell rows depart from +80.38 N and -23.62 N b
 feature = "loadcell-four-card-mutants"
 due = "M2"
 state = "obligation"
+
+# N38a-17. MR-15 uses CX-200's NC-1487. Each remaining mutation is
+# preflighted against its owning manifest and must fail at every listed site.
+[[control]]
+id = "NC-1520"
+seed = "MR-16"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-sense::checkpoint::restore_packet_queues"
+defect = "Restore the sensor clocks but leave their saved packet queues empty."
+expect = "MR-16 reports at least one violation on referee, strict, lockstep, cuda, metal"
+feature = "nc-1520"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-1521"
+seed = "MR-17"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-sense::schedule::order_simultaneous"
+defect = "Order simultaneous independent events by arrival instead of their canonical keys."
+expect = "MR-17 reports at least one violation on referee, strict, lockstep"
+feature = "nc-1521"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-1522"
+seed = "MR-18"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-sense::causal::actor_input"
+defect = "Read sensor truth from a pending packet while constructing the actor input."
+expect = "MR-18 reports at least one violation on referee, strict, lockstep, cuda, metal"
+feature = "nc-1522"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-1523"
+seed = "MR-19"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-spec::eval::normalized_robustness"
+defect = "Compose the raw margins before dividing by each atom's declared scale."
+expect = "MR-19 reports at least one violation on host"
+feature = "nc-1523"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-1524"
+seed = "MR-20"
+gate = ["GATE-GAUNT-03", "GATE-CORTEX-10"]
+kind = "mutation"
+target = "frob-spec::eval::historically"
+defect = "Pad an incomplete history with the first sample and report a determined result."
+expect = "MR-20 reports at least one violation on host, lockstep"
+feature = "nc-1524"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-1525"
+seed = "MR-21"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-learn::rollout::accumulate_reward"
+defect = "Add a unit penalty per control step instead of integrating the penalty rate over elapsed time."
+expect = "MR-21 reports at least one violation on host, lockstep"
+feature = "nc-1525"
+due = "M4"
+state = "runnable"
+
+[[control]]
+id = "NC-1526"
+seed = "MR-22"
+gate = ["GATE-GAUNT-03", "GATE-SHIELD-01"]
+kind = "mutation"
+target = "frob-shield::energy::source_budget"
+defect = "Omit the stored spring energy source from the port-graph budget."
+expect = "MR-22 reports at least one violation on host, strict"
+feature = "nc-1526"
+due = "M4"
+state = "runnable"
+
+[[control]]
+id = "NC-1527"
+seed = "MR-23"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-learn::family::pack_batch_tokens"
+defect = "Pack family-policy batch slots in file order instead of matching tokens to parts."
+expect = "MR-23 reports at least one violation on lockstep, cuda, metal"
+feature = "nc-1527"
+due = "M4"
+state = "runnable"
+
+[[control]]
+id = "NC-1528"
+seed = "MR-24"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-learn::inherit::transfer_action_heads"
+defect = "Transfer parent action heads to child slots by array index instead of matched token."
+expect = "MR-24 reports at least one violation on host, lockstep"
+feature = "nc-1528"
+due = "M4"
+state = "runnable"
+
+[[control]]
+id = "NC-1529"
+seed = "MR-25"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-learn::family::tie_observation_weights"
+defect = "Tie family-policy weights under the full mechanical group despite asymmetric observations."
+expect = "MR-25 reports at least one violation on lockstep, cuda, metal"
+feature = "nc-1529"
+due = "M4"
+state = "runnable"
+
+[[control]]
+id = "NC-1530"
+seed = "MR-26"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-contact::film::masked_transfer"
+defect = "Mask one side of a contact film transfer so the receiving patch loses its share of the flux."
+expect = "MR-26 reports at least one violation on host, strict, lockstep"
+feature = "nc-1530"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1531"
+seed = "MR-27"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-arena::metrics::slip::slip_rate"
+defect = "Average point speeds by count instead of weighting them by quadrature load."
+expect = "MR-27 reports at least one violation on host"
+feature = "nc-1531"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-1532"
+seed = "MR-28"
+gate = ["GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-arena::split_grip::mirror_initial_state"
+defect = "Reflect the split-grip robot's angular velocity as a polar vector when mirroring its initial state."
+expect = "MR-28 reports at least one violation on referee, strict, lockstep"
+feature = "nc-1532"
+due = "M2"
+state = "runnable"

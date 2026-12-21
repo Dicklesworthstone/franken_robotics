@@ -21,7 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use frob_core::testkit::registry::{Control, Relations};
+use frob_core::testkit::registry::{Control, RelationRow, Relations};
 
 use super::{ControlEval, ControlLine, ControlStatus, detect_annex_workspace};
 use crate::relations;
@@ -143,6 +143,16 @@ pub fn resolve_crate_and_feature(control: &Control) -> Result<(String, String), 
     // CX-037 retains the original port construction's unqualified plant.
     if control.target == "SPEC-C-12:cx-037" && raw_feat == "cx-037" {
         return Ok(("frob-design".to_owned(), raw_feat.to_owned()));
+    }
+    // The CX-200 catalogue names the subsystem in prose. BD-078 lives in
+    // frob-sense, and its single plant is shared by GATE-SENS-04 and MR-15.
+    if control.seed == "CX-200"
+        && raw_feat == "sched-every-13th"
+        && control
+            .target
+            .starts_with("frob-sensorium clock contract (BD-078)")
+    {
+        return Ok(("frob-sense".to_owned(), raw_feat.to_owned()));
     }
     if let Some(law) = parse_law_suite_target(&control.target) {
         return Ok((law.crate_name, raw_feat.to_owned()));
@@ -610,8 +620,21 @@ pub fn run_mutation_control(
         let directory = env::var_os("FROB_GAUNTLET_RECEIPTS_DIR")
             .filter(|d| !d.is_empty())
             .map_or_else(|| PathBuf::from("target/gauntlet/receipts"), PathBuf::from);
+        let (rows, _) = match Relations::load(workspace_root) {
+            Ok(registry) => registry,
+            Err(e) => {
+                return ControlEval::Stale {
+                    detail: format!("reason=mutation-stale {id} {e}"),
+                };
+            }
+        };
+        let Some(row) = rows.get(id) else {
+            return ControlEval::Stale {
+                detail: format!("reason=mutation-stale {id} missing relation"),
+            };
+        };
         return match read_and_verify_receipt(&workspace_root.join(directory).join(filename)) {
-            Ok((receipt, _)) => relation_verdict(control, id, &receipt),
+            Ok((receipt, _)) => relation_verdict(control, row, &receipt),
             Err(e) => ControlEval::Stale {
                 detail: format!("reason=mutation-stale {id} {e}"),
             },
@@ -632,10 +655,15 @@ pub fn run_mutation_control(
     }
 }
 
-/// Classify a verified G3 child receipt. A case number or seed in compiler
-/// output can match a generic expectation without the plant ever executing.
+/// Classify a verified G3 child receipt against its registered plant and sites.
+/// Catalogue controls can have several gates and free-form expectations.
 #[must_use]
-pub fn relation_verdict(control: &Control, id: &str, receipt: &GauntletReceipt) -> ControlEval {
+pub fn relation_verdict(
+    control: &Control,
+    row: &RelationRow,
+    receipt: &GauntletReceipt,
+) -> ControlEval {
+    let id = &row.id;
     let stale = || ControlEval::Stale {
         detail: format!("reason=mutation-stale {id} {}", control.id),
     };
@@ -645,50 +673,77 @@ pub fn relation_verdict(control: &Control, id: &str, receipt: &GauntletReceipt) 
     if receipt.tier != Tier::G3Metamorphic
         || receipt.filter != format!("mutant:{id}")
         || !receipt.controls.is_empty()
+        || !row
+            .mutations
+            .iter()
+            .any(|m| m.control == control.id && m.feature == feature)
     {
         return stale();
     }
     let mut caught = None;
-    let expected_sites = control
-        .expect
-        .strip_prefix(&format!("{id} reports at least one violation on "))
-        .map(|sites| sites.split(',').map(str::trim).collect::<BTreeSet<_>>());
-    let mut seen = BTreeSet::new();
+    let mut survived = None;
+    let mut missing: BTreeSet<_> = row.sites.iter().map(String::as_str).collect();
+    if missing.len() != row.sites.len() {
+        return stale();
+    }
     for entry in &receipt.entries {
         let site = entry.site.as_str();
-        if !seen.insert(site)
+        if !missing.remove(site)
             || entry.id != format!("mr:{id}@{site}")
             || entry.synthetic
             || entry.outcome != "fail"
-            || !entry.measured.as_ref().is_some_and(|m| {
-                m.name == "relation_scenarios"
-                    && m.value
-                        .parse::<u64>()
-                        .is_ok_and(|n| n <= relations::MUTATION_LIMIT)
-            })
         {
             return stale();
         }
+        let Some(count) = entry
+            .measured
+            .as_ref()
+            .filter(|m| m.name == "relation_scenarios" && m.unit == "scenarios")
+            .and_then(|m| m.value.parse::<u64>().ok())
+            .filter(|&n| n <= relations::MUTATION_LIMIT)
+        else {
+            return stale();
+        };
         let Some(diff) = entry.first_diff.as_deref() else {
             return stale();
         };
-        if diff.starts_with(&format!("reason=mutation-survived {id} feature={feature} ")) {
-            return ControlEval::DidNotFail {
-                detail: diff.to_owned(),
-            };
-        }
-        if diff.starts_with(&format!(
+        if count > 0
+            && diff == format!("reason=mutation-survived {id} feature={feature} scenarios={count}")
+        {
+            survived = Some(diff);
+        } else if let Some(witness) = diff.strip_prefix(&format!(
             "{id} reports at least one violation feature={feature} "
         )) {
+            // relations::run counts fresh cases up to and including the
+            // violation. Only replay of a saved case can precede case zero.
+            let Some((location, _)) = witness.split_once(": ") else {
+                return stale();
+            };
+            let valid = if count == 0 {
+                location
+                    .strip_prefix("regression=")
+                    .is_some_and(|s| s.parse::<usize>().is_ok())
+            } else {
+                location
+                    .strip_prefix(&format!("case={} shrink_steps=", count - 1))
+                    .is_some_and(|s| s.parse::<usize>().is_ok())
+            };
+            if !valid {
+                return stale();
+            }
             caught = Some(diff);
         } else {
             return stale();
         }
     }
-    // A carried relation may require several sites. An incomplete run, even
-    // with a genuine failure on one site, cannot certify the other sites.
-    if expected_sites.is_some_and(|expected| seen != expected) {
+    // One site's result cannot stand for another site's missing run.
+    if !missing.is_empty() {
         return stale();
+    }
+    if let Some(diff) = survived {
+        return ControlEval::DidNotFail {
+            detail: diff.to_owned(),
+        };
     }
     match caught {
         Some(diff) => ControlEval::DriverLine(ControlLine::new(

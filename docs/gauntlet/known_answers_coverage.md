@@ -38,6 +38,7 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §35 Numerics and determinism | 21 | KA-785 to KA-805 | 9 | 0 |
 | §37 Safety, security, privacy | 24 | KA-827 to KA-963 | 0 | 0 |
 | §38 | 14 | KA-836 to KA-849 | 0 | 0 |
+| §39 | 30 | KA-992 to KA-1021 | 0 | 0 |
 | §40 | 26 | KA-850 to KA-881 | 0 | 0 |
 | §41 | 10 | KA-882 to KA-891 | 0 | 0 |
 | §42 | 9 | KA-878 to KA-899 | 0 | 0 |
@@ -46,13 +47,13 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §46 | 7 | KA-908 to KA-914 | 0 | 0 |
 | §47 | 7 | KA-915 to KA-921 | 0 | 0 |
 | Appendices J and L | 18 | KA-922 to KA-939 | 0 | 0 |
-| **Total** | **918** | KA-001 to KA-991 | **72** | **33** |
+| **Total** | **948** | KA-001 to KA-1021 | **72** | **33** |
 
-By tier: G0 225 rows, G1 584, G2 15, G3 35, G4 25, G5 34 (sum 918).
+By tier: G0 225 rows, G1 614, G2 15, G3 35, G4 25, G5 34 (sum 948).
 
-By eligibility: eligible 135, obligation: tolerance 33, obligation: control 732, obligation: derivation 15, obligation: rerun 1, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 135, obligation: tolerance 33, obligation: control 762, obligation: derivation 15, obligation: rerun 1, flagged: unreconciled 1, conditional 1.
 
-Shared-fixture `same_as` links: total 34 (printed 14, registry-only 20).
+Shared-fixture `same_as` links: total 37 (printed 14, registry-only 23).
 
 | Row | Target | Fixture | Class |
 |---|---|---|---|
@@ -90,3 +91,6 @@ Shared-fixture `same_as` links: total 34 (printed 14, registry-only 20).
 | KA-914 | KA-602 | cart-sill-dock | registry-only |
 | KA-958 | KA-030 | claim-product | registry-only |
 | KA-962 | KA-030 | claim-product | registry-only |
+| KA-1006 | KA-009 | thesis-ceilings | registry-only |
+| KA-1009 | KA-891 | rare-tail-1pct | registry-only |
+| KA-1015 | KA-621 | arena-retry-cost | registry-only |

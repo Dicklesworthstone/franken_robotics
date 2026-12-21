@@ -248,7 +248,7 @@ say what a gate has recorded.
 | GATE-CORTEX-07            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-CORTEX-08            | parity            | M2                                  | open                   |              | **none registered** | —            |
 | GATE-CORTEX-09            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-10            | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-CORTEX-10            | known-answer      | M3                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-CORTEX-11            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
 | GATE-CORTEX-12            | design-comparison | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
 | GATE-CORTEX-13            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
@@ -292,7 +292,7 @@ say what a gate has recorded.
 | GATE-GAIT-05              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
 | GATE-GAUNT-01             | known-answer      | M0                                  | open                   |              | 0 of 7 caught       | —            |
 | GATE-GAUNT-02             | known-answer      | M0                                  | open                   |              | 0 of 9 caught       | —            |
-| GATE-GAUNT-03             | known-answer      | M2                                  | open                   |              | 0 of 14 caught      | —            |
+| GATE-GAUNT-03             | known-answer      | M2                                  | open                   |              | 0 of 27 caught      | —            |
 | GATE-GAUNT-04             | known-answer      | M1 (M1, M3)                         | open                   |              | 0 of 3 caught       | —            |
 | GATE-GAUNT-05             | known-answer      | M0                                  | open                   |              | 0 of 4 caught       | —            |
 | GATE-GAUNT-06             | known-answer      | M2 (M2, M3)                         | open                   |              | 0 of 3 caught       | —            |
@@ -414,7 +414,7 @@ say what a gate has recorded.
 | GATE-SENS-16              | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SENS-17              | design-comparison | M4                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SENS-18              | known-answer      | M2                                  | open                   |              | 0 of 4 caught       | —            |
-| GATE-SHIELD-01            | known-answer      | M4                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-SHIELD-01            | known-answer      | M4                                  | open                   |              | 0 of 3 caught       | —            |
 | GATE-SHIELD-02            | known-answer      | M4                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-SHIELD-03            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
 | GATE-SHIELD-04            | known-answer      | M4                                  | open                   |              | **none registered** | —            |

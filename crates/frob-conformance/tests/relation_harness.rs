@@ -43,12 +43,16 @@ fn scratch() -> PathBuf {
 }
 
 fn context() -> Ctx {
+    context_in(scratch())
+}
+
+fn context_in(workspace_root: PathBuf) -> Ctx {
     Ctx {
         seed: 189,
         tier: Tier::G3Metamorphic,
         site: Site::Host,
         milestone: Milestone::M2,
-        workspace_root: scratch(),
+        workspace_root,
         requested_count: None,
         target_count: Some(TARGET),
     }
@@ -493,7 +497,8 @@ fn compiled_plant() {
     let id = filter.strip_prefix("mutant:").unwrap();
     let (controls, _) = Controls::load(&opts.workspace_root).unwrap();
     let ctrl = controls.all().iter().find(|c| c.seed == id).unwrap();
-    let verdict = relation_verdict(ctrl, id, &receipt);
+    let (rows, _) = Relations::load(&opts.workspace_root).unwrap();
+    let verdict = relation_verdict(ctrl, rows.get(id).unwrap(), &receipt);
     if cfg!(feature = "nc-9999") {
         assert!(matches!(verdict, ControlEval::DidNotFail { .. }));
     } else if cfg!(any(feature = "nc-9997", feature = "nc-9998")) {
@@ -608,6 +613,8 @@ fn one_catch_cannot_cover_a_survivor() {
     let mut opts = RunOptions::for_scratch(root.clone(), root.join("receipts"));
     opts.filter = Some("mutant:MR-98".into());
     opts.milestone = Milestone::M2;
+    let (rows, _) = Relations::load(&root).unwrap();
+    let row = rows.get("MR-98").unwrap();
     let verdict = run_controls_for_gate(GATE, true, &controls, &config, |ctrl, _| {
         let run: fn(&mut Ctx) -> Outcome = match ctrl.id.as_str() {
             "NC-9998" => |ctx| relations::run(ctx, "MR-98", &Period::Ten),
@@ -630,14 +637,115 @@ fn one_catch_cannot_cover_a_survivor() {
             "NC-9998"
         };
         assert!(matches!(
-            relation_verdict(controls.get(other).unwrap(), "MR-98", &receipt),
+            relation_verdict(controls.get(other).unwrap(), row, &receipt),
             ControlEval::Stale { .. }
         ));
-        relation_verdict(ctrl, "MR-98", &receipt)
+        relation_verdict(ctrl, row, &receipt)
     });
     assert_eq!(verdict.caught_count(), 1);
     assert_eq!(verdict.missed_count(), 1);
     assert_eq!(*verdict.gate_line.outcome(), GateOutcome::Fail);
+}
+
+#[test]
+fn zero_fresh_mutant_cases_require_a_replayed_violation() -> Result<(), String> {
+    let (_, mut opts) = examples();
+    opts.filter = Some("mutant:MR-97".into());
+    opts.milestone = Milestone::M2;
+    let table = TierTable::new(
+        Tier::G3Metamorphic,
+        &[
+            Entry {
+                run: |ctx| relations::run(ctx, "MR-97", &Sorting::Unstable),
+                ..SORT
+            },
+            PERIOD,
+        ],
+    )
+    .unwrap();
+    let (rows, _) = Relations::load(&opts.workspace_root).unwrap();
+    let (controls, _) = Controls::load(&opts.workspace_root).unwrap();
+    let row = rows.get("MR-97").unwrap();
+    let control = controls.get("NC-9997").unwrap();
+    for (count, location, wrong) in [("1", "case=0 ", "0"), ("0", "regression=0:", "1")] {
+        if count == "0" {
+            // The ordinary unplanted failure actually stores a minimized case.
+            let ctx = context_in(opts.workspace_root.clone());
+            failure(relations::run(&ctx, "MR-97", &Sorting::DefectAt911))?;
+        }
+        let out = run_tier(&table, &opts).unwrap();
+        let (mut receipt, _) = read_and_verify_receipt(&out.receipt_path).unwrap();
+        assert_eq!(receipt.entries.len(), 1);
+        let e = &receipt.entries[0];
+        assert_eq!(e.measured.as_ref().unwrap().value, count);
+        assert!(e.first_diff.as_deref().unwrap().contains(location));
+        assert!(
+            matches!(relation_verdict(control, row, &receipt), ControlEval::DriverLine(l) if l.status == ControlStatus::Caught)
+        );
+        receipt.entries[0].measured.as_mut().unwrap().value = wrong.into();
+        assert!(matches!(
+            relation_verdict(control, row, &receipt),
+            ControlEval::Stale { .. }
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn reused_clock_plant_checks_sensor_manifest_on_active_gates() {
+    use frob_conformance::controls::{ControlReason, serialize_controls_file, validate};
+    use frob_conformance::gates_v0::GateRegistry;
+
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (rows, _) = Relations::load(&workspace).unwrap();
+    let (catalogue, _) = Controls::load(&workspace).unwrap();
+    let id = &rows.get("MR-15").unwrap().mutations[0].control;
+    let clock = catalogue.get(id).unwrap();
+    let document = serialize_controls_file(std::slice::from_ref(clock));
+    let controls = Controls::parse_str(&document, CONTROLS_PATH).unwrap();
+
+    // Activate the loader's plantability rule without writing a gate result.
+    let mut input = String::from("schema = \"frob.gates/1\"\n");
+    for gate in &clock.gate {
+        input.push_str(&format!(
+            r#"
+[[gate]]
+id = "{gate}"
+claim = "known-answer"
+claim_id = "{gate}"
+section = "20.21"
+threshold = "exact schedule"
+milestone = "M2"
+tier = ["G3:host"]
+controls = ["{id}"]
+[[gate.part]]
+milestone = "M2"
+status = "fail"
+measured = ""
+evidence = []
+recorded = {{ date = "", session = "", implemented_by = "" }}
+"#
+        ));
+    }
+    let gates = GateRegistry::parse_str(&input, "clock-test").unwrap();
+    let root = scratch();
+    let package = root.join("crates/frob-sense");
+    fs::create_dir_all(&package).unwrap();
+    let manifest = package.join("Cargo.toml");
+    let header = "[package]\nname = \"frob-sense\"\n[features]\n";
+    fs::write(
+        &manifest,
+        format!("{header}{} = []\n", id.to_ascii_lowercase()),
+    )
+    .unwrap();
+    let missing = validate(&controls, None, &gates, &root);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(missing[0].reason, ControlReason::FeatureMissing);
+    assert!(missing[0].detail.contains("sched-every-13th"));
+    assert!(missing[0].detail.contains("frob-sense"));
+    fs::write(&manifest, format!("{header}sched-every-13th = []\n")).unwrap();
+    let findings = validate(&controls, None, &gates, &root);
+    assert!(findings.is_empty(), "{findings:?}");
 }
 
 #[test]
@@ -655,6 +763,8 @@ fn multi_site_mutation_requires_every_site_once() {
     .unwrap();
     let (controls, _) = Controls::load(&root).unwrap();
     let control = controls.get("NC-9998").unwrap();
+    let (rows, _) = Relations::load(&root).unwrap();
+    let row = rows.get("MR-98").unwrap();
     let mut opts = RunOptions::for_scratch(root.clone(), root.join("receipts"));
     opts.filter = Some("mutant:MR-98".into());
     opts.milestone = Milestone::M2;
@@ -674,13 +784,43 @@ fn multi_site_mutation_requires_every_site_once() {
     .unwrap();
     let out = run_tier(&table, &opts).unwrap();
     let (mut receipt, _) = read_and_verify_receipt(&out.receipt_path).unwrap();
-    let verdict =
-        |r: &frob_conformance::tiers::GauntletReceipt| relation_verdict(control, "MR-98", r);
+    let verdict = |r: &frob_conformance::tiers::GauntletReceipt| relation_verdict(control, row, r);
     assert!(
         matches!(verdict(&receipt), ControlEval::DriverLine(line) if line.status == ControlStatus::Caught)
     );
+    // As with CX-200, a reused control may describe a physical symptom
+    // without naming a single site. The same real two-site receipt applies.
+    let mut reused = control.clone();
+    reused.expect = "period fails to double".into();
+    assert!(
+        matches!(relation_verdict(&reused, row, &receipt), ControlEval::DriverLine(line) if line.status == ControlStatus::Caught)
+    );
+    let mut detached = reused.clone();
+    detached.id = "NC-9999".into();
+    assert!(matches!(
+        relation_verdict(&detached, row, &receipt),
+        ControlEval::Stale { .. }
+    ));
+    let mut wrong_site = receipt.clone();
+    wrong_site.entries[0].site = Site::Strict;
+    wrong_site.entries[0].id = "mr:MR-98@strict".into();
+    assert!(matches!(
+        relation_verdict(&reused, row, &wrong_site),
+        ControlEval::Stale { .. }
+    ));
+    let mut mixed = receipt.clone();
+    let e = &mut mixed.entries[0];
+    e.first_diff = Some("reason=mutation-survived MR-98 feature=nc-9998 scenarios=1000".into());
+    e.measured.as_mut().unwrap().value = "1000".into();
+    assert!(matches!(verdict(&mixed), ControlEval::DidNotFail { .. }));
+    mixed.entries.pop();
+    assert!(matches!(verdict(&mixed), ControlEval::Stale { .. }));
     receipt.entries.pop();
     assert!(matches!(verdict(&receipt), ControlEval::Stale { .. }));
+    assert!(matches!(
+        relation_verdict(&reused, row, &receipt),
+        ControlEval::Stale { .. }
+    ));
     receipt.entries.push(receipt.entries[0].clone());
     assert!(matches!(verdict(&receipt), ControlEval::Stale { .. }));
 }

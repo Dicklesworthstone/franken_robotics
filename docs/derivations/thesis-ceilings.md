@@ -33,13 +33,18 @@ carrier = "N00-17"
 id = "KA-016"
 tests = ["ka_part0_8::thesis_rows_recompute (N00-KA)", "ka_controls_part0_8::control_ka016_linear_rho_is_caught (N00-33)", "thesis_paired_tier_correction (N00-17)"]
 carrier = "N00-17"
+
+[[row]]
+id = "KA-1006"
+tests = ["ka_tenfold_registry::registry::tenfold_rows::shared_fixtures (N39-KA)"]
+carrier = "N39b-22"
 +++
 
 # Ten-Fold Thesis Arithmetic Ceilings (`thesis-ceilings`, KA-009, KA-011 to KA-016)
 
 - **Authority:** §2.1–§2.4, D-10, Appendix M.3, `N00-KA`.
 - **Shared fixture note:** `KA-809`, `KA-819`, `KA-820` (`N36-KA`, with `same_as` KA-014, KA-013, KA-011)
-  and `TF-15` (`N39-KA`, with `same_as` KA-009) reuse this fixture and append here without creating a second file.
+  and `KA-1006` (`N39-KA`, with `same_as` KA-009) reuse this fixture and append here without creating a second file.
 
 ## Derivations (DESIGN arithmetic, exact rationals)
 
@@ -82,3 +87,7 @@ carrier = "N00-17"
 
 - **2026-12-19 (`N00-33`):** Registered mutation controls `NC-0665` (`KA-009`, `nc-0665`), `NC-0667` (`KA-011`, `nc-0667`), `NC-0668` (`KA-012`, `nc-0668`), `NC-0669` (`KA-013`, `nc-0669`), `NC-0670` (`KA-015`, `nc-0670`), and `NC-0671` (`KA-016`, `nc-0671`) against `GATE-TENFOLD-09` and `GATE-GAUNT-02`, closing all thesis control obligations.
 - `KA-014` carries a stated negative control (registered as `nc` by `N38b-05`).
+
+## Ten-Fold Harness Alias (`KA-1006`, `same_as = "KA-009"`)
+
+- **`KA-1006`** (`N39-KA`, `§39.17`, owner `GATE-TENFOLD-03`, `same_as = "KA-009"`): reuses the `KA-009` completion cap derivation (`q = 12%` caps `R` at `25/3 ≈ 8.33`); tolerance is **rule 1 of N38b-27** (exact rational `25/3`).

@@ -373,5 +373,18 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-1517 | GATE-SENS-17 | GATE-SENS-17 | planted-design | M4 | obligation | — | N20b-37:random-mounts-baseline |
 | NC-1518 | GATE-SENS-18 | GATE-SENS-18 | mutation | M2 | obligation | — | N20b-39:rebound-no-jump-term |
 | NC-1519 | GATE-SENS-18 | GATE-SENS-18 | mutation | M2 | obligation | — | N20b-41:loadcell-four-card-mutants |
+| NC-1520 | MR-16 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-sense::checkpoint::restore_packet_queues |
+| NC-1521 | MR-17 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-sense::schedule::order_simultaneous |
+| NC-1522 | MR-18 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-sense::causal::actor_input |
+| NC-1523 | MR-19 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-spec::eval::normalized_robustness |
+| NC-1524 | MR-20 | GATE-GAUNT-03, GATE-CORTEX-10 | mutation | M2 | runnable | — | frob-spec::eval::historically |
+| NC-1525 | MR-21 | GATE-GAUNT-03 | mutation | M4 | runnable | — | frob-learn::rollout::accumulate_reward |
+| NC-1526 | MR-22 | GATE-GAUNT-03, GATE-SHIELD-01 | mutation | M4 | runnable | — | frob-shield::energy::source_budget |
+| NC-1527 | MR-23 | GATE-GAUNT-03 | mutation | M4 | runnable | — | frob-learn::family::pack_batch_tokens |
+| NC-1528 | MR-24 | GATE-GAUNT-03 | mutation | M4 | runnable | — | frob-learn::inherit::transfer_action_heads |
+| NC-1529 | MR-25 | GATE-GAUNT-03 | mutation | M4 | runnable | — | frob-learn::family::tie_observation_weights |
+| NC-1530 | MR-26 | GATE-GAUNT-03 | mutation | M3 | runnable | — | frob-contact::film::masked_transfer |
+| NC-1531 | MR-27 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-arena::metrics::slip::slip_rate |
+| NC-1532 | MR-28 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-arena::split_grip::mirror_initial_state |
 
-Summary: 368 controls (obligation: 137, runnable: 231; history records: 0).
+Summary: 381 controls (obligation: 137, runnable: 244; history records: 0).

@@ -392,7 +392,7 @@ fn compliance_card_without_element_emits_compliance_not_modelled_flag() {
     let base_fields = r#"
 schema = "frob.card/1"
 card_id = "sea-joint-v1"
-provenance = "measured"
+provenance = "bench-measured"
 torque_constant_nm_per_a = "0.12"
 phase_resistance_ohm = "0.5"
 phase_inductance_h = "0.001"

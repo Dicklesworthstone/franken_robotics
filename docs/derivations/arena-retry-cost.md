@@ -1,8 +1,12 @@
 +++
-rows = ["KA-621"]
+rows = ["KA-621", "KA-1015"]
 carrier = "N24b-06"
 pending = "N24b-06"
-tests = ["known_answers_arena::arena_registry_loads (N24-KA; carriers: N24b-06, N24b-15, N24b-16, BD-259)"]
+tests = [
+  "known_answers_arena::arena_registry_loads (N24-KA; carriers: N24b-06, N24b-15, N24b-16, BD-259)",
+  "ka_tenfold_registry::registry::tenfold_rows::retry_cost_limit (N39-KA)",
+  "ka_tenfold_registry::registry::tenfold_rows::shared_fixtures (N39-KA)",
+]
 +++
 # Qualification Retry Cost Known Answer (KA-621)
 
@@ -19,3 +23,8 @@ tests = ["known_answers_arena::arena_registry_loads (N24-KA; carriers: N24b-06, 
   - `i = 10`: `ln(2,200)/ln(20) = 2.568889 -> 2.57`; `n_tie = ceil(ln(0.05/440)/ln(0.95)) = 178`.
   - `i = 100`: `ln(202,000)/ln(20) = 4.078149 -> 4.08`.
   - `i = 500`: `ln(5,010,000)/ln(20) = 5.149984 -> 5.15`; `n_tie = ceil(ln(0.05/1,002,000)/ln(0.95)) = 328`.
+
+## Ten-Fold Harness Alias (`KA-1015`, `same_as = "KA-621"`)
+
+- **`KA-1015`** (`N39-KA`, `§39.3, §24.13`, `same_as = "KA-621"`, carriers `N39a-06`, `N39a-09`): states the large-`p*` retry-cost limit `ln(α_i) / ln(0.05)` (`1.23, 2.57, 4.08, 5.15` at `i = 1, 10, 100, 500`); the integer-size ratios at `p* = 0.99` give `1.23, 2.56, 4.07, 5.13`, missing `2.57, 4.08, 5.15`.
+- **Tolerance rule:** **rule 2 of N38b-27** (`printed-digits(3)`, half a unit in the last printed digit `±0.005`, matching `KA-621`; constant-level control ratio `1` vs `1.23` is rejected).

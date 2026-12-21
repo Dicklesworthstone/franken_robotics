@@ -443,3 +443,14 @@ count = 2
 status = "reserved"
 milestone = "M3"
 tags = ["lane-1", "lane-2"]
+
+[[block]]
+registry = "ka"
+first = 992
+last = 1021
+owner = "N39-KA"
+section = "§39.16, §39.17, §39.20, §39.22"
+count = 30
+status = "filled"
+milestone = "M3"
+tags = ["TF-01", "TF-02", "TF-03", "TF-04", "TF-05", "TF-06", "TF-07", "TF-08", "TF-09", "TF-10", "TF-11", "TF-12", "TF-13", "TF-14", "TF-15", "TF-16", "TF-17", "TF-18", "TF-19", "TF-20", "TF-21", "TF-22", "TF-23", "TF-24", "TF-25", "TF-26", "TF-27", "TF-28", "TF-29", "TF-30"]

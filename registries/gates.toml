@@ -3346,7 +3346,7 @@ section = "22.18"
 threshold = "Energy tier: the worked card reproduces; no exceedance over 10⁴ randomized contact sequences with μ in [0, 5], restitution in [0, 1] and every contact law; a budget with a planted unlisted spring is refused; a payload-only budget shows an exceedance."
 milestone = "M4"
 tier = ["unassigned"]
-controls = ["NC-1421", "NC-1422"]
+controls = ["NC-1421", "NC-1422", "NC-1526"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3599,7 +3599,7 @@ section = "23.23"
 threshold = "Streaming past-time robustness equals offline evaluation on 10⁴ random traces; the mixed-unit fixture binds on the clearance in both unit systems; a future-time online reward is refused."
 milestone = "M3"
 tier = ["unassigned"]
-controls = ["NC-1418"]
+controls = ["NC-1418", "NC-1524"]
 
 [[gate.part]]
 milestone = "M3"
@@ -8732,7 +8732,7 @@ threshold = "Each relation of §38.7 holds on 10⁴ random scenarios per tier it
 milestone = "M2"
 recurring = true
 tier = ["G3:host"]
-controls = ["NC-0546", "NC-0547", "NC-0577", "NC-0578", "NC-0579", "NC-0580", "NC-0581", "NC-0582", "NC-0583", "NC-0584", "NC-0585", "NC-0586", "NC-0587", "NC-1487"]
+controls = ["NC-0546", "NC-0547", "NC-0577", "NC-0578", "NC-0579", "NC-0580", "NC-0581", "NC-0582", "NC-0583", "NC-0584", "NC-0585", "NC-0586", "NC-0587", "NC-1487", "NC-1520", "NC-1521", "NC-1522", "NC-1523", "NC-1524", "NC-1525", "NC-1526", "NC-1527", "NC-1528", "NC-1529", "NC-1530", "NC-1531", "NC-1532"]
 
 [[gate.part]]
 milestone = "M2"

@@ -201,7 +201,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-FID-03 | fidelity | open |  | **none registered** | — |
 | GATE-FID-06 | known-answer | open |  | **none registered** | — |
 | GATE-FID-07 | fidelity | open |  | **none registered** | — |
-| GATE-GAUNT-03 | known-answer | open |  | 0 of 14 caught | — |
+| GATE-GAUNT-03 | known-answer | open |  | 0 of 27 caught | — |
 | GATE-GAUNT-06 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-GAUNT-07 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-HAB-01 | known-answer | open |  | 0 of 1 caught | — |
@@ -337,7 +337,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-AUTOPSY-09 | design-comparison | blocked: claim reading |  | **none registered** | — |
 | GATE-CHRON-09 | known-answer | open |  | **none registered** | — |
 | GATE-CORTEX-04 | known-answer | open |  | **none registered** | — |
-| GATE-CORTEX-10 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-CORTEX-10 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-CORTEX-12 | design-comparison | open |  | **none registered** | — |
 | GATE-CORTEX-15 | known-answer | open |  | **none registered** | — |
 | GATE-CORTEX-16 | parity | open |  | **none registered** | — |
@@ -527,7 +527,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-REFLEX-07 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-REFLEX-08 | known-answer | open |  | **none registered** | — |
 | GATE-SENS-17 | design-comparison | open |  | 0 of 1 caught | — |
-| GATE-SHIELD-01 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-SHIELD-01 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-SHIELD-02 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-SHIELD-03 | design-comparison | open |  | **none registered** | — |
 | GATE-SHIELD-04 | known-answer | open |  | **none registered** | — |

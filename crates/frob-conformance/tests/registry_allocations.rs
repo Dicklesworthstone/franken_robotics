@@ -246,6 +246,7 @@ fn first_blocks_exact() {
                 "reflex-sampled-damper",
             ][..],
         ),
+        (RegistryKind::Ka, "N27-KA", &["lane-1", "lane-2"][..]),
     ] {
         let requests: Vec<_> = ledger
             .blocks

@@ -1456,19 +1456,38 @@ fn shared_fixture_ka914() {
         .expect_err("KA-914 -> missing KA-602 must fail with SameAsInvalid");
     assert_eq!(err.reason, Some(HarnessReason::SameAsInvalid));
 
-    // Verify KA-621's derivation file accepts an additional row sharing its fixture (N39-KA's TF-24).
+    // Verify KA-621's derivation file accepts a downstream row sharing its fixture (N39-KA).
     let ka621 = ka.all().iter().find(|r| r.id == "KA-621").expect("KA-621");
-    let mut with_tf24 = ka.all().to_vec();
-    let mut tf24 = ka621.clone();
-    tf24.id = String::new();
-    tf24.slug = "TF-24".to_owned();
-    tf24.same_as = "KA-621".to_owned();
-    tf24.section = "§39".to_owned();
-    tf24.due = "M3".to_owned();
-    with_tf24.push(tf24);
-    let rep_tf = validate_rows(&with_tf24, &no_contig_opts)
-        .expect("KA-621 must accept downstream same_as row on fixture arena-retry-cost");
-    assert!(rep_tf.same_as.entries.iter().any(|e| e.row_id == "TF-24"
-        && e.target_id == "KA-621"
-        && e.fixture == "arena-retry-cost"));
+    let live_rep = validate_rows(ka.all(), &no_contig_opts)
+        .expect("live registry must validate KA-621 shared fixture");
+    if live_rep
+        .same_as
+        .entries
+        .iter()
+        .any(|e| e.target_id == "KA-621" && e.fixture == "arena-retry-cost")
+    {
+        assert!(live_rep.same_as.entries.iter().any(|e| {
+            e.target_id == "KA-621" && e.fixture == "arena-retry-cost" && e.row_id == "KA-1015"
+        }));
+    } else {
+        let mut with_alias = ka.all().to_vec();
+        let mut alias = ka621.clone();
+        alias.id = String::new();
+        alias.slug = "arena-retry-downstream-probe".to_owned();
+        alias.same_as = "KA-621".to_owned();
+        alias.section = "§39".to_owned();
+        alias.due = "M3".to_owned();
+        with_alias.push(alias);
+        let rep_alias = validate_rows(&with_alias, &no_contig_opts)
+            .expect("KA-621 must accept downstream same_as row on fixture arena-retry-cost");
+        assert!(
+            rep_alias
+                .same_as
+                .entries
+                .iter()
+                .any(|e| e.row_id == "arena-retry-downstream-probe"
+                    && e.target_id == "KA-621"
+                    && e.fixture == "arena-retry-cost")
+        );
+    }
 }

@@ -584,9 +584,8 @@ pub fn validate_with_known_answers(
                     reason: ControlReason::FeatureMissing,
                     detail: "mutation control requires a non-empty `feature` field".to_owned(),
                 }),
-                Some(feat) if active_gate => {
-                    if let Err(why) = verify_crate_declares_feature(workspace_root, &c.target, feat)
-                    {
+                Some(_) if active_gate => {
+                    if let Err(why) = verify_crate_declares_feature(workspace_root, c) {
                         findings.push(ControlFinding {
                             record: c.id.clone(),
                             reason: ControlReason::FeatureMissing,
@@ -1848,28 +1847,11 @@ pub fn check_gate_row_has_registered_control(
     }
 }
 
-fn verify_crate_declares_feature(
-    workspace_root: &Path,
-    target: &str,
-    feature: &str,
-) -> Result<(), String> {
-    let (crate_name, feat_name) = if let Some((c, f)) = feature.split_once('/') {
-        (c.trim().replace('_', "-"), f.trim().to_owned())
-    } else {
-        let inferred = target
-            .split("::")
-            .next()
-            .unwrap_or("")
-            .trim()
-            .replace('_', "-");
-        (inferred, feature.trim().to_owned())
-    };
-    if crate_name.is_empty() || feat_name.is_empty() {
-        return Err(format!(
-            "cannot resolve target crate for mutation feature `{feature}` (target `{target}`)"
-        ));
-    }
-
+fn verify_crate_declares_feature(workspace_root: &Path, control: &Control) -> Result<(), String> {
+    // A catalogue target can describe a subsystem in prose (e.g. CX-200).
+    // Check the same package and exact feature that the runner will build.
+    let (crate_name, feat_name) =
+        crate::control_runner::mutation::resolve_crate_and_feature(control)?;
     let manifest_path = find_crate_manifest(workspace_root, &crate_name).ok_or_else(|| {
         format!("target crate `{crate_name}` manifest not found for mutation feature `{feat_name}`")
     })?;

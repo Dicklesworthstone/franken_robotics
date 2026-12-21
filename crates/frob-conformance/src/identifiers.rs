@@ -767,9 +767,13 @@ pub fn validate_identifier(id: &str, subsystems: &SubsystemsRegistry) -> Result<
     }
 
     if let Some(rest) = id.strip_prefix("KA-") {
-        if !is_exact_digits(rest, 3) {
+        let valid = is_exact_digits(rest, 3)
+            || (rest.len() >= 4
+                && matches!(rest.as_bytes()[0], b'1'..=b'9')
+                && rest.bytes().all(|b| b.is_ascii_digit()));
+        if !valid {
             return Err(format!(
-                "known answer `{id}` must have exactly three digits (`KA-nnn`)"
+                "known answer `{id}` must have three digits (`KA-nnn`) or four-plus digits without leading zero (`KA-1000+`)"
             ));
         }
         return Ok(());

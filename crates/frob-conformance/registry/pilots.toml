@@ -2630,3 +2630,20 @@ limits = [
 ]
 receipt = "blake3:0fbda828e1d45e8e7f5b113bf8167608ba6dfebd936cb7713fc08367f91f2ff1"
 synthetic = false
+
+[[pilot]]
+id = "PILOT-C-12"
+mechanism = "C-12 incremental compilation and invalidation over a 64-edit modular quadruped sequence"
+tier = "F"
+owner = "§10 C-12"
+bead = "N10a-19"
+work_package = "WP-07"
+milestone = "M1"
+gated_beads = ["BD-063", "BD-077"]
+protocol = { path = "docs/pilots/c12-edit-sequence.md", blake3 = "blake3:354da01801996cf0455c44a2567f64c8a28d3a377893ccb0f304d97600833bbf", frozen = "2026-12-21", ledger_seq = "0001" }
+falsifier = "one stale result after an edit: any product served from the memo table whose canonical bytes differ from full recomputation (stale_count >= 1), or any failed invalidation or potency control"
+ceiling = { statement = "recomputation is a fraction f of a design loop; memoization makes it r times cheaper at overhead h, bounded by per-class sub-term recomputation share", value = "1/(1 − f + f/r + h)", basis = "§10 C-12 ceiling before measurement: reports measured sub-term recomputation share per edit class (giving r) and leaves f to the loop phase ledger" }
+fallback = { ships = "whole-model recompilation on every edit", tier = "S", kill_gate = "KILL-SKEL-SUBST" }
+cost = { cpu_core_h = "0.0167", gpu_h = "0", wall_h = "0.0167", envelope = "E0" }
+tool = { name = "pilots/c12-edit-sequence/pilot_c12.py", pin = "blake3:9eb6fc51067a9abb0bdc7ede159af8e3447e32a089a4400b13fcd88fcb360f21", site = "host" }
+status = "registered"

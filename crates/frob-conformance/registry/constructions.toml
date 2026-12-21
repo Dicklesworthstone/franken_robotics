@@ -267,7 +267,7 @@ statements = ["C-12.S1", "C-12.S2", "C-12.S3", "C-12.S4", "C-12.S5", "C-12.S6", 
 known_answers = ["KA-075", "KA-076", "KA-077", "KA-078", "KA-079", "KA-080"]
 cards = ["T-12", "T-15", "T-29"]
 gates = ["GATE-SKEL-02", "GATE-SKEL-06", "GATE-SINEW-02", "GATE-CHRON-03", "KILL-SKEL-SUBST", "GATE-AUGUR-17", "GATE-ATEL-02"]
-pilot = []
+pilot = ["PILOT-C-12"]
 generic_comparator = "Whole-model recompilation and manual spreadsheet sizing on every design edit"
 retired_when = ""
 

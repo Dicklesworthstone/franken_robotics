@@ -8,6 +8,7 @@
 //! checklist items strictly from the package's files alone, emitting digests,
 //! ratios, and verdicts without ever copying private package content.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -72,6 +73,47 @@ pub struct ChecklistItem {
     pub note: String,
 }
 
+// Manifest keys use '/' on every host. A JSON pointer following '#' is
+// relative to the named manifest, e.g. DIGITAL_TWIN_INDEX.json#/landmarks.
+fn is_package_key(key: &str) -> bool {
+    let (file, pointer) = key.split_once('#').unwrap_or((key, ""));
+    let file = file.strip_prefix("./").unwrap_or(file);
+    !key.contains(['\\', ':'])
+        && !key.chars().any(char::is_control)
+        && !file.starts_with("~/")
+        && file.split('/').all(|part| !matches!(part, "" | "." | ".."))
+        && (pointer.is_empty()
+            || (pointer.starts_with('/')
+                && !pointer.contains("//")
+                && !pointer.split('/').any(|part| part == "..")))
+}
+
+// Free-form metadata can contain a private path. Keep only short, single
+// tokens in the public notes and the known version namespace in the header.
+fn public_token(value: &str) -> &str {
+    if !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+    {
+        value
+    } else {
+        "redacted"
+    }
+}
+
+fn public_version(version: &str) -> &str {
+    let token = version
+        .strip_prefix("house-digital-twin-index/")
+        .unwrap_or(version);
+    if public_token(token) == token {
+        version
+    } else {
+        "redacted"
+    }
+}
+
 impl ChecklistItem {
     /// Construct a validated checklist item: `Present` without a non-empty path is refused.
     pub fn try_new(
@@ -90,6 +132,9 @@ impl ChecklistItem {
                 Some(t.to_owned())
             }
         });
+        if clean_path.as_deref().is_some_and(|p| !is_package_key(p)) {
+            return Err("inspected path must be a package-relative manifest key".to_owned());
+        }
         if verdict == ItemVerdict::Present && clean_path.is_none() {
             return Err(format!(
                 "checklist item `{name}` has verdict `present` without a non-empty inspected path"
@@ -168,13 +213,17 @@ pub fn tetra_ratio(a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]) -> TetraC
         volume_m3,
         max_separation_m: max_sep,
         ratio,
-        passes: ratio >= TETRA_RATIO_MIN,
+        passes: ratio.is_finite() && ratio >= TETRA_RATIO_MIN,
     }
 }
 
 /// Best (highest-ratio) 4-landmark tetrahedron among `landmarks` (`None` if `< 4` landmarks).
 #[must_use]
 pub fn best_tetra_ratio(landmarks: &[Landmark]) -> Option<TetraCheck> {
+    best_tetra_from_points(&landmarks.iter().collect::<Vec<_>>())
+}
+
+fn best_tetra_from_points(landmarks: &[&Landmark]) -> Option<TetraCheck> {
     if landmarks.len() < 4 {
         return None;
     }
@@ -224,7 +273,7 @@ pub fn best_tetra_ratio(landmarks: &[Landmark]) -> Option<TetraCheck> {
                         landmarks[indices[c]].xyz_m,
                         landmarks[indices[d]].xyz_m,
                     );
-                    if best.is_none_or(|prev| chk.ratio > prev.ratio) {
+                    if chk.ratio.is_finite() && best.is_none_or(|prev| chk.ratio > prev.ratio) {
                         best = Some(chk);
                     }
                 }
@@ -248,7 +297,8 @@ pub fn scale_label_from_witness(
             ScaleLabel::RelativeOnly
         };
     };
-    if !w.true_size_m.is_finite()
+    if w.object.trim().is_empty()
+        || !w.true_size_m.is_finite()
         || !w.measured_size_m.is_finite()
         || !w.uncertainty_m.is_finite()
         || w.true_size_m <= 0.0
@@ -368,21 +418,40 @@ pub fn inspect_meta(
         format!(
             "stable_ids={}, units={}, triangles={}",
             meta.geometry_has_stable_ids,
-            meta.geometry_units.as_deref().unwrap_or("unstated"),
+            meta.geometry_units
+                .as_deref()
+                .map_or("unstated", public_token),
             meta.geometry_triangles.unwrap_or(0)
         ),
     )?;
 
     // 2. Landmarks (REQUIRED)
-    let best_tetra = best_tetra_ratio(&meta.landmarks);
-    let (lm_verdict, lm_status, lm_ratio) = if meta.landmarks.len() < 4 {
+    let labelled: Vec<_> = meta
+        .landmarks
+        .iter()
+        .filter(|point| !point.id.trim().is_empty())
+        .collect();
+    let mut ids = BTreeSet::new();
+    let (lm_verdict, lm_status, lm_ratio) = if labelled.len() < 4 {
         (
             ItemVerdict::Absent,
             "fewer than four landmarks".to_owned(),
             None,
         )
-    } else if let Some(chk) = best_tetra {
-        if chk.passes && meta.landmarks_frame.is_some() && meta.landmarks_path.is_some() {
+    } else if labelled.iter().any(|point| !ids.insert(point.id.trim())) {
+        (
+            ItemVerdict::Ambiguous,
+            "duplicate landmark identifier".to_owned(),
+            None,
+        )
+    } else if let Some(chk) = best_tetra_from_points(&labelled) {
+        if chk.passes
+            && meta
+                .landmarks_frame
+                .as_deref()
+                .is_some_and(|f| !f.trim().is_empty())
+            && meta.landmarks_path.is_some()
+        {
             (
                 ItemVerdict::Present,
                 format!(
@@ -395,7 +464,7 @@ pub fn inspect_meta(
             (
                 ItemVerdict::Partial,
                 format!(
-                    "tetrahedron below threshold or missing frame (V/L^3 = {:.6})",
+                    "tetrahedron below threshold or missing frame or path (V/L^3 = {:.6})",
                     chk.ratio
                 ),
                 Some(chk.ratio),
@@ -403,8 +472,8 @@ pub fn inspect_meta(
         }
     } else {
         (
-            ItemVerdict::Absent,
-            "fewer than four landmarks".to_owned(),
+            ItemVerdict::Partial,
+            "no finite tetrahedron ratio".to_owned(),
             None,
         )
     };
@@ -478,8 +547,8 @@ pub fn inspect_meta(
         },
         format!(
             "handedness={}, up_axis={}",
-            meta.handedness.as_deref().unwrap_or("unstated"),
-            meta.up_axis.as_deref().unwrap_or("unstated")
+            meta.handedness.as_deref().map_or("unstated", public_token),
+            meta.up_axis.as_deref().map_or("unstated", public_token)
         ),
     )?;
 
@@ -526,7 +595,7 @@ pub fn inspect_meta(
 
     Ok(InspectionReport {
         package_digest,
-        package_version: meta.version.clone(),
+        package_version: public_version(&meta.version).to_owned(),
         synthetic: meta.synthetic,
         checklist_blake3,
         items: vec![
@@ -551,13 +620,13 @@ enum JVal {
     Num(f64),
     Str(String),
     Arr(Vec<JVal>),
-    Obj(Vec<(String, JVal)>),
+    Obj(BTreeMap<String, JVal>),
 }
 
 impl JVal {
     fn get(&self, key: &str) -> Option<&Self> {
         if let Self::Obj(pairs) = self {
-            pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+            pairs.get(key)
         } else {
             None
         }
@@ -622,7 +691,7 @@ impl<'a> JsonParser<'a> {
             Some(b'f') => self.expect_lit(b"false").map(|()| JVal::Bool(false)),
             Some(b'n') => self.expect_lit(b"null").map(|()| JVal::Null),
             Some(b'-' | b'0'..=b'9') => self.parse_num(),
-            other => Err(format!("unexpected JSON token {:?} at {}", other, self.pos)),
+            _ => Err(format!("unexpected JSON token at byte {}", self.pos)),
         }
     }
     fn expect_lit(&mut self, lit: &[u8]) -> Result<(), String> {
@@ -668,14 +737,16 @@ impl<'a> JsonParser<'a> {
                             .map_err(|e| format!("invalid \\u escape: {e}"))?;
                         self.pos += 4;
                         let code = u32::from_str_radix(hex, 16)
-                            .map_err(|e| format!("invalid \\u hex `{hex}`: {e}"))?;
+                            .map_err(|_| format!("invalid Unicode escape at byte {}", self.pos))?;
                         let ch = char::from_u32(code)
-                            .ok_or_else(|| format!("unsupported \\u codepoint {code:#x}"))?;
+                            .ok_or_else(|| format!("unsupported codepoint at byte {}", self.pos))?;
                         let mut buf = [0u8; 4];
                         raw.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
                     }
-                    _ => return Err(format!("unsupported escape \\{}", esc as char)),
+                    _ => return Err(format!("unsupported escape at byte {}", self.pos)),
                 }
+            } else if b < 0x20 {
+                return Err(format!("unescaped control character at byte {}", self.pos));
             } else {
                 raw.push(b);
             }
@@ -696,9 +767,9 @@ impl<'a> JsonParser<'a> {
             .map_err(|e| format!("invalid utf8 number: {e}"))?;
         let n = s
             .parse::<f64>()
-            .map_err(|e| format!("invalid number `{s}`: {e}"))?;
+            .map_err(|_| format!("invalid number at byte {start}"))?;
         if !n.is_finite() {
-            return Err(format!("non-finite JSON number `{s}`"));
+            return Err(format!("non-finite JSON number at byte {start}"));
         }
         Ok(JVal::Num(n))
     }
@@ -719,18 +790,13 @@ impl<'a> JsonParser<'a> {
                     self.pos += 1;
                     return Ok(JVal::Arr(arr));
                 }
-                other => {
-                    return Err(format!(
-                        "expected ',' or ']', got {:?} at {}",
-                        other, self.pos
-                    ));
-                }
+                _ => return Err(format!("expected ',' or ']' at byte {}", self.pos)),
             }
         }
     }
     fn parse_obj(&mut self) -> Result<JVal, String> {
         self.pos += 1;
-        let mut pairs = Vec::new();
+        let mut pairs = BTreeMap::new();
         self.skip_ws();
         if self.peek() == Some(b'}') {
             self.pos += 1;
@@ -745,7 +811,9 @@ impl<'a> JsonParser<'a> {
             }
             self.pos += 1;
             let v = self.parse_val()?;
-            pairs.push((k, v));
+            if pairs.insert(k, v).is_some() {
+                return Err(format!("duplicate JSON key at byte {}", self.pos));
+            }
             self.skip_ws();
             match self.peek() {
                 Some(b',') => self.pos += 1,
@@ -753,12 +821,7 @@ impl<'a> JsonParser<'a> {
                     self.pos += 1;
                     return Ok(JVal::Obj(pairs));
                 }
-                other => {
-                    return Err(format!(
-                        "expected ',' or '}}', got {:?} at {}",
-                        other, self.pos
-                    ));
-                }
+                _ => return Err(format!("expected ',' or '}}' at byte {}", self.pos)),
             }
         }
     }
@@ -778,31 +841,31 @@ pub fn inspect_package_path(
         } else if c2.is_file() {
             c2
         } else {
-            return Err(format!(
-                "directory {} contains neither DIGITAL_TWIN_INDEX.json nor twin_package.json",
-                package_path.display()
-            ));
+            return Err(
+                "package directory lacks DIGITAL_TWIN_INDEX.json or twin_package.json".to_owned(),
+            );
         }
     } else {
         package_path.to_path_buf()
     };
 
-    let bytes = fs::read(&manifest).map_err(|e| {
-        format!(
-            "failed to read package manifest {}: {e}",
-            manifest.display()
-        )
-    })?;
-    let pkg_digest = format!("blake3:{}", blake3_hex(&bytes));
+    let bytes = fs::read(&manifest)
+        .map_err(|e| format!("failed to read package manifest ({:?})", e.kind()))?;
     let checklist_b3 = if let Some(cp) = checklist_path {
-        let cb =
-            fs::read(cp).map_err(|e| format!("failed to read checklist {}: {e}", cp.display()))?;
+        let cb = fs::read(cp).map_err(|e| format!("failed to read checklist ({:?})", e.kind()))?;
         Some(format!("blake3:{}", blake3_hex(&cb)))
     } else {
         None
     };
 
-    let text = std::str::from_utf8(&bytes).map_err(|e| format!("manifest not utf-8: {e}"))?;
+    inspect_manifest(&bytes, checklist_b3)
+}
+
+fn inspect_manifest(
+    bytes: &[u8],
+    checklist_b3: Option<String>,
+) -> Result<InspectionReport, String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| format!("manifest not utf-8: {e}"))?;
     let mut parser = JsonParser::new(text);
     let root = parser.parse_val()?;
     parser.skip_ws();
@@ -813,6 +876,7 @@ pub fn inspect_package_path(
         ));
     }
     let meta = parse_twin_package_meta(&root)?;
+    let pkg_digest = format!("blake3:{}", blake3_hex(bytes));
     inspect_meta(&meta, pkg_digest, checklist_b3)
 }
 
@@ -851,8 +915,8 @@ fn parse_twin_package_meta(root: &JVal) -> Result<TwinPackageMeta, String> {
     let mut landmarks = Vec::new();
     if let Some(arr) = lm.and_then(|l| l.get("points")).and_then(JVal::as_arr) {
         for item in arr {
-            let id = non_empty_str(item.get("id")).unwrap_or_else(|| "pt".to_owned());
-            if let Some(coords) = item.get("xyz_m").and_then(JVal::as_arr)
+            if let Some(id) = non_empty_str(item.get("id"))
+                && let Some(coords) = item.get("xyz_m").and_then(JVal::as_arr)
                 && coords.len() == 3
                 && let (Some(x), Some(y), Some(z)) =
                     (coords[0].as_f64(), coords[1].as_f64(), coords[2].as_f64())
@@ -874,7 +938,7 @@ fn parse_twin_package_meta(root: &JVal) -> Result<TwinPackageMeta, String> {
         let true_size_m = s.get("true_size_m").and_then(JVal::as_f64)?;
         let measured_size_m = s.get("measured_size_m").and_then(JVal::as_f64)?;
         let uncertainty_m = s.get("uncertainty_m").and_then(JVal::as_f64)?;
-        let object = non_empty_str(s.get("object")).unwrap_or_else(|| "baseline".to_owned());
+        let object = non_empty_str(s.get("object")).unwrap_or_default();
         let surveyed = s.get("surveyed").and_then(JVal::as_bool).unwrap_or(false);
         Some(ScaleWitness {
             object,

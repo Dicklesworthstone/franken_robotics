@@ -705,15 +705,22 @@ fn registry_schema_and_append_only() {
         ));
     }
 
-    // Acceptance criterion 5: KA-334 and KA-336 are `to-set` (not passable); KA-337 is FACT
-    // with ObligationRerun (not passable until pilot N15b-15 records its result).
-    for id in ["KA-303", "KA-312", "KA-321", "KA-328", "KA-334", "KA-336"] {
+    // Acceptance criterion 5: KA-334 stays `to-set` (not passable); KA-336 was settled to
+    // `rel 0.005` by pilot PILOT-SINEW-02 (N15b-21); KA-337 is FACT with ObligationRerun
+    // (not passable until pilot N15b-15 records its result).
+    for id in ["KA-303", "KA-312", "KA-321", "KA-328", "KA-334"] {
         let row = ka.get(id).expect("to-set row present");
         assert_eq!(row.tolerance, Tolerance::ToSet, "{id} must be to-set");
         let rep = report.row(id).expect("report row");
         assert!(!rep.is_eligible(), "{id} must not be passable while to-set");
         assert!(rep.has_state(&Eligibility::ObligationTolerance), "{id}");
     }
+    let row336 = ka.get("KA-336").expect("KA-336 row present");
+    assert_eq!(
+        row336.tolerance,
+        Tolerance::Rel("0.005".to_owned()),
+        "KA-336 tolerance must be settled to rel 0.005 by PILOT-SINEW-02 (N15b-21)"
+    );
     let rep337 = report.row("KA-337").expect("KA-337 report");
     assert!(
         !rep337.is_eligible(),

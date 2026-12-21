@@ -6060,15 +6060,16 @@ fixture = "sinew-hydraulic-orifice"
 same_as = ""
 case = "A single hydraulic cylinder through an orifice (Moonshot)"
 truth = { kind = "text", value = "Steady speed equals its closed form (the pilot's derivation file records v = (C_d·A_o/A_p)·√(2·(p_s − F/A_p)/ρ)); the port balance closes" }
-tolerance = { kind = "to-set" }
+tolerance = { kind = "rel", value = "0.005" }
 tier = "G1"
 sites = ["referee"]
 control = { text = "(set: N15b-21) Explicit pressure update at h = 2 ms diverges and reversed orifice dissipation produces negative orifice heat (plants N15b-21:mutant-hydraulic-explicit-pressure, N15b-21:mutant-hydraulic-reverse-sign, GATE-GAUNT-08)", nc = [] }
 derivation = "docs/derivations/sinew-hydraulic-orifice.md"
-label = "DESIGN"
+label = "DESIGN pilot PILOT-SINEW-02"
 due = "M6"
 printed = ""
 slug = ""
+amendment = "2026-12-21 (a5d87aa6, N15b-21): set KA-336 tolerance to rel 0.005 (0.5% steady speed; 1e-9 settled per-step / 1e-6 accum balance in derivation) and link PILOT-SINEW-02"
 
 [[ka]]
 id = "KA-337"
@@ -16790,7 +16791,7 @@ owner = "GATE-TENFOLD-03"
 fixture = "exact-guard"
 same_as = ""
 case = "Exact guard, critical counts at α = 0.05"
-truth = { kind = "text", value = "5 of 5, 6 of 6, 7 of 8, 10 of 12, 12 of 16, 17 of 24, 22 of 32; P(X ≥ 17 at 24) = 536,213/16,777,216 = 0.03196, P(X ≥ 16 at 24) = 1,271,684/16,777,216 = 0.07579" }
+truth = { kind = "text", value = "5 of 5, 6 of 6, 7 of 8, 10 of 12, 12 of 16, 17 of 24, 22 of 32; P(X ≥ 17 at 24) = 536,155/16,777,216 = 0.03196, P(X ≥ 16 at 24) = 1,271,626/16,777,216 = 0.07579" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
@@ -16800,6 +16801,7 @@ label = "DESIGN"
 due = "M3"
 printed = ""
 slug = "TF-11"
+amendment = "2026-12-21 (da8b49ce, N39-KA): correct exact binomial upper-tail numerators at n = 24 from 536,213 and 1,271,684 to 536,155 = sum_{j=17..24} C(24, j) and 1,271,626 = sum_{j=16..24} C(24, j) (58 lower each, matching N39a-29 and docs/derivations/tenfold/tf-cx.md; rounded 0.03196 and 0.07579 unchanged)"
 
 [[ka]]
 id = "KA-1003"
@@ -16808,7 +16810,7 @@ owner = "GATE-TENFOLD-03"
 fixture = "exact-guard"
 same_as = ""
 case = "Guard under Holm with four cells"
-truth = { kind = "text", value = "18 of 24 at 1/80 = 0.0125 (tail 190,109/16,777,216 = 0.01133)" }
+truth = { kind = "text", value = "18 of 24 at 1/80 = 0.0125 (tail 190,051/16,777,216 = 0.01133)" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
@@ -16818,6 +16820,7 @@ label = "DESIGN"
 due = "M3"
 printed = ""
 slug = "TF-12"
+amendment = "2026-12-21 (da8b49ce, N39-KA): correct exact binomial upper-tail numerator at n = 24, k = 18 from 190,109 to 190,051 = sum_{j=18..24} C(24, j) (58 lower; rounded 0.01133 unchanged)"
 
 [[ka]]
 id = "KA-1004"

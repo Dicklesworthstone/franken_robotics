@@ -1173,3 +1173,12 @@ column = "ka_rows"
 rows = ["KA-992", "KA-993", "KA-994", "KA-995", "KA-996", "KA-997", "KA-998", "KA-999", "KA-1000", "KA-1001", "KA-1002", "KA-1003", "KA-1004", "KA-1005", "KA-1006", "KA-1007", "KA-1008", "KA-1009", "KA-1010", "KA-1011", "KA-1012", "KA-1013", "KA-1014", "KA-1015", "KA-1016", "KA-1017", "KA-1018", "KA-1019", "KA-1020", "KA-1021"]
 bead = "N39-KA"
 note = "Issued N39-KA 30-row ten-fold harness known-answer block KA-992..=KA-1021 (§39.16, §39.17, §39.20, §39.22; TF-01..TF-30 preserved in slug; KA-1006 -> KA-009, KA-1009 -> KA-891, KA-1015 -> KA-621; 0 to-set, 0 none stated; 3 FACT rows KA-1011, KA-1017, KA-1019)."
+
+[[change]]
+date = "2026-12-21"
+kind = "obligation-closed"
+chapter = "Sinew"
+column = "tolerance"
+rows = ["KA-336"]
+bead = "N15b-21"
+note = "Settled KA-336 tolerance from to-set to rel 0.005 (0.5% steady speed, paired with 1e-9 settled per-step and 1e-6 accumulated port-balance residual tolerances) via surviving Moonshot pilot PILOT-SINEW-02 (receipt blake3:af71c78cacdd4698e8115380dc4ecdcad3ee7a2e7f5a1bcd9546f918f279a6d2)."

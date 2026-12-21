@@ -18,7 +18,7 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §12 Lemma: proofs, certificates, the offline auditor | 21 | KA-207 to KA-227 | 5 | 0 |
 | §13 Marrow: the algebraic core | 37 | KA-228 to turn-D | 0 | 3 |
 | §14 Skeleton: design language, modules, archetypes, preflight | 37 | KA-261 to KA-991 | 0 | 3 |
-| §15 Sinew: actuators, transmissions, power | 47 | KA-293 to sinew-late-02 | 0 | 6 |
+| §15 Sinew: actuators, transmissions, power | 47 | KA-293 to sinew-late-02 | 0 | 5 |
 | §17 Phylum: families of bodies in one batch | 22 | KA-365 to KA-386 | 0 | 0 |
 | §18 Traction: collision, contact, wheels, tracks, terrain | 43 | KA-387 to KA-943 | 2 | 2 |
 | §20 Sensorium: sensors, clocks, observability | 60 | KA-465 to KA-524 | 12 | 4 |
@@ -47,7 +47,7 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §46 | 7 | KA-908 to KA-914 | 0 | 0 |
 | §47 | 7 | KA-915 to KA-921 | 0 | 0 |
 | Appendices J and L | 18 | KA-922 to KA-939 | 0 | 0 |
-| **Total** | **948** | KA-001 to KA-1021 | **72** | **33** |
+| **Total** | **948** | KA-001 to KA-1021 | **72** | **32** |
 
 By tier: G0 225 rows, G1 614, G2 15, G3 35, G4 25, G5 34 (sum 948).
 

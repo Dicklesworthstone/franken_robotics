@@ -4052,3 +4052,227 @@ fn sinew_series_elastic_ka_335_row() {
         "KA-335 derivation must name carrier N15b-18"
     );
 }
+
+// ===========================================================================
+// N15b-21: PILOT-SINEW-02 hydraulic cylinder through an orifice (Moonshot)
+// ===========================================================================
+
+#[test]
+fn sinew_hydraulic_pilot_row_complete() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-SINEW-02")
+        .expect("PILOT-SINEW-02 must exist in pilots.toml");
+    assert_eq!(rec.bead, "N15b-21");
+    assert_eq!(rec.tier, PilotTier::M);
+    assert_eq!(rec.mechanism, "hydraulic actuation, level L4");
+    assert_eq!(rec.work_package, "N15b-20");
+    assert_eq!(rec.milestone.as_deref(), Some("M6"));
+    assert_eq!(rec.fallback.kill_gate, "to-register");
+    assert!(
+        rec.fallback
+            .proposed_wording
+            .as_deref()
+            .is_some_and(|w| w.contains("consumer exists")),
+        "PILOT-SINEW-02 must state proposed_wording naming consumer precondition"
+    );
+    assert!(rec.fallback.ships.contains("L1 to L3"));
+    assert!(rec.falsifier.contains("1e-9"));
+    assert!(rec.falsifier.contains("1e-6"));
+    assert!(!rec.ceiling.statement.trim().is_empty());
+    assert!(!rec.ceiling.value.trim().is_empty());
+
+    let proto_bytes =
+        fs::read(root.join(&rec.protocol.path)).expect("read sinew-hydraulic protocol file");
+    let expected_hex = rec
+        .protocol
+        .blake3
+        .strip_prefix("blake3:")
+        .unwrap_or(&rec.protocol.blake3);
+    assert_eq!(hash_blob(&proto_bytes).to_hex(), expected_hex);
+    assert_eq!(
+        effective_status(rec, Some(&root), None),
+        PilotStatus::FalsifierRejected
+    );
+    assert!(
+        !rec.results.is_empty(),
+        "PILOT-SINEW-02 must carry a recorded result"
+    );
+
+    let rcpt_hex = rec.results[0]
+        .receipt_hash()
+        .expect("PILOT-SINEW-02 receipt hash");
+    let rcpt_bytes = fs::read(root.join(format!("receipts/pilots/{rcpt_hex}.json")))
+        .expect("read committed sinew-hydraulic receipt");
+    assert_eq!(hash_blob(&rcpt_bytes).to_hex(), rcpt_hex);
+
+    frob_conformance::pilots::check_printout_matches(&root)
+        .expect("docs/delivery/pilots.md must match pilots.toml byte-for-byte");
+}
+
+#[test]
+fn sinew_hydraulic_pilot_registered_before_result() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-SINEW-02")
+        .expect("PILOT-SINEW-02 must exist in pilots.toml");
+    assert!(
+        !rec.results.is_empty(),
+        "PILOT-SINEW-02 result must be appended after registration"
+    );
+    let res = &rec.results[0];
+    assert_eq!(res.protocol_blake3, rec.protocol.blake3);
+    assert!(
+        res.date >= rec.protocol.frozen,
+        "result date {} must follow or equal registration date {}",
+        res.date,
+        rec.protocol.frozen
+    );
+    let reg_seq: u64 = rec.protocol.ledger_seq.trim().parse().expect("reg seq");
+    let res_seq: u64 = res
+        .ledger_seq
+        .as_deref()
+        .expect("res seq")
+        .trim()
+        .parse()
+        .expect("res seq int");
+    assert!(
+        res_seq > reg_seq,
+        "result ledger_seq {res_seq} must strictly follow registration ledger_seq {reg_seq}"
+    );
+
+    let rcpt_hex = res.receipt_hash().expect("PILOT-SINEW-02 receipt hash");
+    let rcpt_bytes = fs::read(root.join(format!("receipts/pilots/{rcpt_hex}.json")))
+        .expect("read committed sinew-hydraulic receipt");
+    assert_eq!(hash_blob(&rcpt_bytes).to_hex(), rcpt_hex);
+}
+
+#[test]
+fn sinew_hydraulic_pilot_hand_values() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-SINEW-02")
+        .expect("PILOT-SINEW-02 must exist in pilots.toml");
+    let res = rec
+        .results
+        .first()
+        .expect("PILOT-SINEW-02 result must exist");
+
+    let lookup = |name: &str| -> f64 {
+        res.values
+            .iter()
+            .find(|v| v.name == name)
+            .unwrap_or_else(|| panic!("missing `{name}` in PILOT-SINEW-02 result values"))
+            .observed
+            .parse::<f64>()
+            .unwrap_or_else(|e| panic!("parse `{name}`: {e}"))
+    };
+
+    // Set 1: p_s=10 MPa, F=5 kN, A_p=1e-3 m^2, C_d=0.62, A_o=2e-6 m^2, rho=850, beta=1.4 GPa, V0=1e-4, m=20
+    let (p_s, rho, beta, m) = (10.0e6_f64, 850.0_f64, 1.4e9_f64, 20.0_f64);
+    let (f1, ap1, cd, ao1, v01) = (5000.0_f64, 1.0e-3_f64, 0.62_f64, 2.0e-6_f64, 1.0e-4_f64);
+    let p_l1 = f1 / ap1;
+    let dp1 = p_s - p_l1;
+    let q1 = cd * ao1 * (2.0 * dp1 / rho).sqrt();
+    let v1 = q1 / ap1;
+    let p_in1 = p_s * q1;
+    let p_mech1 = f1 * v1;
+    let p_orif1 = dp1 * q1;
+    let wc1 = (beta * ap1 * ap1 / (v01 * m)).sqrt();
+
+    // Set 2: p_s=10 MPa, A_p=5e-4 m^2, F=2000 N (and double 4000 N), A_o=1e-6 m^2, V0=5e-5 m^3
+    let (f2, ap2, ao2, v02) = (2000.0_f64, 5.0e-4_f64, 1.0e-6_f64, 5.0e-5_f64);
+    let p_l2 = f2 / ap2;
+    let dp2 = p_s - p_l2;
+    let q2 = cd * ao2 * (2.0 * dp2 / rho).sqrt();
+    let v2 = q2 / ap2;
+    let p_in2 = p_s * q2;
+    let p_mech2 = f2 * v2;
+    let p_orif2 = dp2 * q2;
+    let wc2 = (beta * ap2 * ap2 / (v02 * m)).sqrt();
+    let v2_double = cd * ao2 * (2.0 * (p_s - 4000.0 / ap2) / rho).sqrt() / ap2;
+
+    let checks: [(&str, f64, f64); 13] = [
+        ("set1_Q_m3_s", q1, 1.345e-4),
+        ("set1_v_m_s", v1, 0.1345),
+        ("set1_P_in_w", p_in1, 1345.0),
+        ("set1_P_mech_w", p_mech1, 672.5),
+        ("set1_P_orifice_w", p_orif1, 672.5),
+        ("set1_omega_c_rad_s", wc1, 837.0),
+        ("set2_p_L_mpa", p_l2 / 1e6, 4.000),
+        ("set2_v_m_s", v2, 0.1473),
+        ("set2_P_in_w", p_in2, 736.7),
+        ("set2_P_mech_w", p_mech2, 294.7),
+        ("set2_P_orifice_w", p_orif2, 442.0),
+        ("set2_double_load_v_m_s", v2_double, 0.0850),
+        ("set2_omega_c_rad_s", wc2, 592.0),
+    ];
+
+    for (key, exact_val, printed_val) in checks {
+        assert!(
+            ((exact_val - printed_val) / exact_val).abs() < 1e-3,
+            "{key}: recomputed {exact_val} vs printed {printed_val}"
+        );
+        let obs = lookup(key);
+        assert!(
+            ((obs - exact_val) / exact_val).abs() < 1e-3,
+            "{key}: observed {obs} vs recomputed {exact_val}"
+        );
+    }
+    assert!(((p_in1 - (p_mech1 + p_orif1)) / p_in1).abs() < 1e-12);
+    assert!(((p_in2 - (p_mech2 + p_orif2)) / p_in2).abs() < 1e-12);
+}
+
+#[test]
+fn ka_336_expression_and_tolerance_set() {
+    use frob_conformance::known_answers::load_derivation_file;
+    use frob_core::testkit::registry::{KnownAnswers, Tolerance};
+
+    let root = workspace_root();
+    let (ka, exists) = KnownAnswers::load(&root).expect("load live known_answers.toml");
+    assert!(exists, "known_answers.toml must exist");
+    let row = ka.get("KA-336").expect("KA-336 must exist");
+
+    assert_eq!(row.owner, "GATE-GAUNT-08");
+    assert_eq!(row.tolerance, Tolerance::Rel("0.005".to_owned()));
+    assert!(
+        row.sites.iter().any(|s| s == "referee"),
+        "KA-336 must include the referee site, got {:?}",
+        row.sites
+    );
+    assert!(
+        row.truth.value.contains("C_d") && row.truth.value.contains("A_o"),
+        "KA-336 truth must state closed-form speed expression, got `{}`",
+        row.truth.value
+    );
+    assert!(
+        row.label.contains("PILOT-SINEW-02"),
+        "KA-336 label must name PILOT-SINEW-02, got `{}`",
+        row.label
+    );
+
+    let deriv = load_derivation_file(&root, &row.derivation)
+        .expect("parse KA-336 derivation file")
+        .expect("KA-336 derivation file must exist");
+    assert_eq!(
+        deriv.front_matter.pilot.as_deref(),
+        Some("PILOT-SINEW-02"),
+        "KA-336 derivation front matter must name PILOT-SINEW-02"
+    );
+    assert!(
+        deriv.front_matter.row_entries.iter().any(
+            |e| e.id == "KA-336" && e.carrier.as_deref().is_some_and(|c| c.contains("N15b-21"))
+        ),
+        "KA-336 derivation must name carrier N15b-21"
+    );
+}

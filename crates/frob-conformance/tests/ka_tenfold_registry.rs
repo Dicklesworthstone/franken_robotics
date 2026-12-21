@@ -864,8 +864,8 @@ mod registry {
             let denom24 = 1_u128 << 24;
             let num17 = binom_upper_tail_num(24, 17);
             let num16 = binom_upper_tail_num(24, 16);
-            assert_eq!(num17, 536_213);
-            assert_eq!(num16, 1_271_684);
+            assert_eq!(num17, 536_155);
+            assert_eq!(num16, 1_271_626);
             assert_eq!(
                 format!("{:.5}", (num17 as f64) / (denom24 as f64)),
                 "0.03196"
@@ -874,10 +874,12 @@ mod registry {
                 format!("{:.5}", (num16 as f64) / (denom24 as f64)),
                 "0.07579"
             );
+            assert_eq!(binom_upper_tail_num(32, 22), 107_594_213);
+            assert_eq!(binom_upper_tail_num(32, 21), 236_618_693);
 
             // Holm with 4 cells: alpha/4 = 1/80 = 0.0125 -> 18 of 24 (tail 0.01133).
             let num18 = binom_upper_tail_num(24, 18);
-            assert_eq!(num18, 190_109);
+            assert_eq!(num18, 190_051);
             assert!(num18 * 80 <= denom24 && num17 * 80 > denom24);
             assert_eq!(
                 format!("{:.5}", (num18 as f64) / (denom24 as f64)),

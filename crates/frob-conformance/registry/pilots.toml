@@ -2527,4 +2527,49 @@ ceiling = { statement = "opens one actuator class; no benefit to electric design
 fallback = { ships = "electric levels L1 to L3 only", tier = "S", kill_gate = "to-register", proposed_wording = "not built until a consumer exists" }
 cost = { cpu_core_h = "0.0167", gpu_h = "0", wall_h = "0.0167", envelope = "E0" }
 tool = { name = "tools/pilots/sinew_hydraulic.py", pin = "blake3:1781d0cb49ce307e28c00d4839ff19bb657aea8ed9893684d5a00ba78bbf0fc3", site = "host" }
-status = "registered"
+status = "falsifier-rejected"
+
+[[pilot.result]]
+date = "2026-12-21"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:bc1459cb726c8142b48134b13a7b245c27266334c54b1a4d564d301fb2086728"
+site = "host"
+environment = "Darwin arm64, CPython 3, pure standard-library f64/Fraction arithmetic, single CPU core under E0"
+commands = [
+  "python3 -I -B tools/pilots/sinew_hydraulic.py",
+  "python3 -I -B tools/pilots/test_sinew_hydraulic.py -v",
+  "scripts/e2e/pilot_sinew_hydraulic.sh"
+]
+values = [
+  { name = "set1_Q_m3_s", observed = "0.000134496884", expected = "0.0001345", kind = "exact" },
+  { name = "set1_v_m_s", observed = "0.134496884", expected = "0.1345", kind = "exact" },
+  { name = "set1_P_in_w", observed = "1344.968838", expected = "1345.0", kind = "exact" },
+  { name = "set1_P_mech_w", observed = "672.484419", expected = "672.5", kind = "exact" },
+  { name = "set1_P_orifice_w", observed = "672.484419", expected = "672.5", kind = "exact" },
+  { name = "set1_omega_c_rad_s", observed = "836.660027", expected = "837", kind = "exact" },
+  { name = "set2_p_L_mpa", observed = "4.000000", expected = "4.000", kind = "exact" },
+  { name = "set2_v_m_s", observed = "0.147333954", expected = "0.1473", kind = "exact" },
+  { name = "set2_P_in_w", observed = "736.669772", expected = "736.7", kind = "exact" },
+  { name = "set2_P_mech_w", observed = "294.667909", expected = "294.7", kind = "exact" },
+  { name = "set2_P_orifice_w", observed = "442.001863", expected = "442.0", kind = "exact" },
+  { name = "set2_double_load_v_m_s", observed = "0.085063298", expected = "0.0850", kind = "exact" },
+  { name = "set2_omega_c_rad_s", observed = "591.607978", expected = "592", kind = "exact" },
+  { name = "set1_h2ms_settled_v_m_s", observed = "0.134496884", expected = "0.1345 (within 0.5%)", kind = "bound" },
+  { name = "set1_h2ms_max_step_residual", observed = "2.497979e-13", expected = "<= 1e-9", kind = "bound" },
+  { name = "set1_h0p2ms_max_step_residual", observed = "3.21556e-12", expected = "<= 1e-9", kind = "bound" },
+  { name = "set2_h0p1ms_settled_p_mpa", observed = "4.000000000", expected = "4.000", kind = "bound" },
+  { name = "set2_h0p1ms_continuity_rel_err", observed = "1.777318e-11", expected = "<= 1e-9", kind = "bound" },
+  { name = "set2_h0p1ms_max_step_residual", observed = "5.335426e-12", expected = "<= 1e-9", kind = "bound" },
+  { name = "set2_double_load_settled_v_m_s", observed = "0.085063298", expected = "0.0850 (within 0.5%)", kind = "bound" },
+  { name = "max_accum_rel_residual", observed = "1.230703e-16", expected = "<= 1e-6", kind = "bound" },
+  { name = "controls_all_four_caught", observed = "true (explicit-pressure, reverse-sign, supply-pressure-loss, laminar-orifice)", expected = "all 4 caught", kind = "bound" }
+]
+verdict = "falsifier-rejected"
+limits = [
+  "Variable-volume moving-boundary hydraulic chambers require exact compressible Helmholtz energy U(M, V) and enthalpy ports h(p) = (beta/rho0)*(1 - exp(-p/beta)); naive variable-V booking with p_s*Q omits the advected compression-energy flux (p^2/(2*beta))*Q (~1.20 W in Set 1, residual -8.93e-4) and fails 1e-9.",
+  "Stiff chamber dynamics (omega_c = 837 and 592 rad/s) require an implicit discrete-gradient pressure solve; explicit Euler diverges at step 10 at h = 2 ms.",
+  "Near delta-p = 0 the square-root turbulent orifice law has infinite slope (real valves transition to laminar flow); friction (b > 0), leakage, spool dynamics, cavitation, fluid heating, and unequal-area cylinders are out of scope for this paper-scale pilot.",
+  "Pilot survival is necessary and not sufficient for funding: N15b-20 remains unbuilt until a consumer exists, a registered kill gate replaces kill_gate = to-register, and an M6 Moonshot slot is open."
+]
+receipt = "blake3:af71c78cacdd4698e8115380dc4ecdcad3ee7a2e7f5a1bcd9546f918f279a6d2"
+synthetic = false

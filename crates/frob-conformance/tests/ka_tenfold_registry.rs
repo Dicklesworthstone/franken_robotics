@@ -17,11 +17,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_cert::bigint::BigInt;
 use frob_cert::json::{JsonValue, parse_non_canonical};
+use frob_cert::limits::COMPILED_LIMITS;
 use frob_conformance::alloc::{
     ALLOCATIONS_PATH, AllocationLedger, BlockStatus, RegistryKind, validate_ledger,
     validate_provisional_tags,
 };
-use frob_conformance::compendium::rat::{Rat, r, ri};
+use frob_conformance::compendium::rat::{r, ri};
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::known_answers::{
     CoveragePlanTime, Eligibility, KNOWN_ANSWERS_PATH, PLAN_TIME_SEED_FIXTURE_PATH,
@@ -192,7 +193,9 @@ fn check_tolerance_separates_control(
             0.5 * 10_f64.powi(-(decimals as i32))
         }
         Tolerance::Gate(_) | Tolerance::ToSet => {
-            return Err(format!("unexpected tolerance kind `{tol}` for ten-fold row"));
+            return Err(format!(
+                "unexpected tolerance kind `{tol}` for ten-fold row"
+            ));
         }
     };
     if dist <= limit {
@@ -225,11 +228,11 @@ fn bigint_pow_u64(base: u64, exp: u32) -> BigInt {
     let mut e = exp;
     while e > 0 {
         if (e & 1) == 1 {
-            acc = acc.mul(&b);
+            acc = acc.mul(&b).expect("bigint mul within limit");
         }
         e >>= 1;
         if e > 0 {
-            b = b.mul(&b);
+            b = b.mul(&b).expect("bigint square within limit");
         }
     }
     acc
@@ -242,9 +245,11 @@ fn bigint_binom(n: u32, k: u32) -> BigInt {
     let k = k.min(n - k);
     let mut acc = BigInt::from_u64(1);
     for i in 0..k {
-        acc = acc.mul(&BigInt::from_u64(u64::from(n - i)));
+        acc = acc
+            .mul(&BigInt::from_u64(u64::from(n - i)))
+            .expect("bigint mul within limit");
         let (q, rem) = acc
-            .div_rem(&BigInt::from_u64(u64::from(i + 1)))
+            .div_rem_trunc(&BigInt::from_u64(u64::from(i + 1)))
             .expect("nonzero divisor");
         assert!(rem.is_zero(), "exact binomial division");
         acc = q;
@@ -257,16 +262,20 @@ fn bigint_binom(n: u32, k: u32) -> BigInt {
 fn noninferiority_exact_holds(m: u32, w: u32) -> bool {
     let mut lhs = BigInt::from_u64(0);
     for j in 0..=w {
-        let term = bigint_binom(m, j).mul(&bigint_pow_u64(19, m - j));
-        lhs = lhs.add(&term);
+        let term = bigint_binom(m, j)
+            .mul(&bigint_pow_u64(19, m - j))
+            .expect("bigint mul within limit");
+        lhs = lhs.add(&term).expect("bigint add within limit");
     }
-    let lhs_times_20 = lhs.mul(&BigInt::from_u64(20));
+    let lhs_times_20 = lhs
+        .mul(&BigInt::from_u64(20))
+        .expect("bigint mul within limit");
     let rhs = bigint_pow_u64(20, m);
     lhs_times_20 < rhs
 }
 
 fn parse_fixture_b_records(bytes: &[u8]) -> Vec<(LedgerRecord, bool, LedgerRecord, bool)> {
-    let val = parse_non_canonical(bytes).expect("parse fixture_b_families.json");
+    let val = parse_non_canonical(bytes, &COMPILED_LIMITS).expect("parse fixture_b_families.json");
     assert_eq!(json_str_field(&val, "deadline_s"), Some("14400"));
     assert_eq!(json_str_field(&val, "label"), Some("synthetic"));
     let pairs_val = json_obj_field(&val, "pairs").expect("pairs field");
@@ -279,10 +288,10 @@ fn parse_fixture_b_records(bytes: &[u8]) -> Vec<(LedgerRecord, bool, LedgerRecor
     };
     let mut out = Vec::with_capacity(items.len());
     for item in items {
-        let arm_b = parse_value(json_obj_field(item, "arm_b").expect("arm_b"))
-            .expect("valid arm_b ledger");
-        let arm_a = parse_value(json_obj_field(item, "arm_a").expect("arm_a"))
-            .expect("valid arm_a ledger");
+        let arm_b =
+            parse_value(json_obj_field(item, "arm_b").expect("arm_b")).expect("valid arm_b ledger");
+        let arm_a =
+            parse_value(json_obj_field(item, "arm_a").expect("arm_a")).expect("valid arm_a ledger");
         let b_cens = json_bool_field(item, "arm_b_censored").expect("arm_b_censored");
         let a_cens = json_bool_field(item, "arm_a_censored").expect("arm_a_censored");
         out.push((arm_b, b_cens, arm_a, a_cens));
@@ -342,8 +351,8 @@ mod registry {
                     let bytes = verify_fixture_digest(&root, &frel, &expected_hash)
                         .expect("fixture digest must match derivation record");
                     verified_fixtures.insert(frel);
-                    let _parsed =
-                        parse_non_canonical(&bytes).expect("fixture must be valid canonical JSON");
+                    let _parsed = parse_non_canonical(&bytes, &COMPILED_LIMITS)
+                        .expect("fixture must be valid canonical JSON");
                 }
             }
             assert_eq!(
@@ -353,27 +362,27 @@ mod registry {
             );
 
             // Recompute Fixture C warm ratios & crossover directly from fixture_c_warm.json.
-            let fc_bytes = fs::read(
-                root.join("crates/frob-conformance/fixtures/tenfold/fixture_c_warm.json"),
-            )
-            .expect("read fixture_c_warm.json");
-            let fc_val = parse_non_canonical(&fc_bytes).expect("parse fixture_c_warm.json");
+            let fc_bytes =
+                fs::read(root.join("crates/frob-conformance/fixtures/tenfold/fixture_c_warm.json"))
+                    .expect("read fixture_c_warm.json");
+            let fc_val = parse_non_canonical(&fc_bytes, &COMPILED_LIMITS)
+                .expect("parse fixture_c_warm.json");
             let warm_a =
                 parse_value(json_obj_field(&fc_val, "amendment_arm_a").expect("amendment_arm_a"))
                     .expect("valid warm arm A ledger");
             let warm_b =
                 parse_value(json_obj_field(&fc_val, "amendment_arm_b").expect("amendment_arm_b"))
                     .expect("valid warm arm B ledger");
-            let s_a: i128 = json_str_field(&fc_val, "standing_asset_s_a")
+            let s_a: i64 = json_str_field(&fc_val, "standing_asset_s_a")
                 .expect("standing_asset_s_a")
                 .parse()
                 .expect("s_a int");
-            let s_b: i128 = json_str_field(&fc_val, "standing_asset_s_b")
+            let s_b: i64 = json_str_field(&fc_val, "standing_asset_s_b")
                 .expect("standing_asset_s_b")
                 .parse()
                 .expect("s_b int");
-            let a_bar = i128::from(warm_a.clock.as_u64() / 1_000);
-            let b_bar = i128::from(warm_b.clock.as_u64() / 1_000);
+            let a_bar = i64::try_from(warm_a.clock.as_u64() / 1_000).expect("a_bar fits i64");
+            let b_bar = i64::try_from(warm_b.clock.as_u64() / 1_000).expect("b_bar fits i64");
             assert_eq!((s_a, s_b, a_bar, b_bar), (14_400, 0, 470, 4_050));
             assert_eq!(r(s_b + b_bar, s_a + a_bar), r(405, 1_487));
             assert_eq!(r(s_b + 10 * b_bar, s_a + 10 * a_bar), r(405, 191));
@@ -387,20 +396,19 @@ mod registry {
                 root.join("crates/frob-conformance/fixtures/tenfold/two_estimands_25.json"),
             )
             .expect("read two_estimands_25.json");
-            let te_val = parse_non_canonical(&te_bytes).expect("parse two_estimands_25.json");
+            let te_val = parse_non_canonical(&te_bytes, &COMPILED_LIMITS)
+                .expect("parse two_estimands_25.json");
             let JsonValue::Arr(te_pairs) = json_obj_field(&te_val, "pairs").expect("pairs") else {
                 assert!(false, "two_estimands_25 pairs must be array");
                 return;
             };
             assert_eq!(te_pairs.len(), 25);
-            let (mut sum_tb, mut sum_ta, mut acc_b, mut acc_a) = (0_i128, 0_i128, 0_i128, 0_i128);
+            let (mut sum_tb, mut sum_ta, mut acc_b, mut acc_a) = (0_i64, 0_i64, 0_i64, 0_i64);
             for item in te_pairs {
-                let lb =
-                    parse_value(json_obj_field(item, "arm_b").expect("arm_b")).expect("arm_b");
-                let la =
-                    parse_value(json_obj_field(item, "arm_a").expect("arm_a")).expect("arm_a");
-                sum_tb += i128::from(lb.clock.as_u64() / 1_000);
-                sum_ta += i128::from(la.clock.as_u64() / 1_000);
+                let lb = parse_value(json_obj_field(item, "arm_b").expect("arm_b")).expect("arm_b");
+                let la = parse_value(json_obj_field(item, "arm_a").expect("arm_a")).expect("arm_a");
+                sum_tb += i64::try_from(lb.clock.as_u64() / 1_000).expect("tb fits i64");
+                sum_ta += i64::try_from(la.clock.as_u64() / 1_000).expect("ta fits i64");
                 if json_bool_field(item, "arm_b_accepted").expect("arm_b_accepted") {
                     acc_b += 1;
                 }
@@ -500,7 +508,8 @@ mod registry {
                 );
                 if row.label.starts_with("FACT") {
                     assert!(
-                        row.label.contains("to be re-run or re-read before a gate cites it"),
+                        row.label
+                            .contains("to be re-run or re-read before a gate cites it"),
                         "{id}: FACT label must include mandatory re-run note"
                     );
                     fact_ids.push(id);
@@ -550,8 +559,8 @@ mod registry {
 
             // Planted defect: clear control.text on KA-996 (5th row) and confirm validator
             // reports `obligation: control` and increments `no_stated_control_count`.
-            let raw = fs::read_to_string(root.join(KNOWN_ANSWERS_PATH))
-                .expect("read known_answers.toml");
+            let raw =
+                fs::read_to_string(root.join(KNOWN_ANSWERS_PATH)).expect("read known_answers.toml");
             let start = raw.find("id = \"KA-996\"").expect("KA-996 block");
             let ctrl_s = raw[start..]
                 .find("control = { text = \"")
@@ -696,7 +705,10 @@ mod registry {
             assert_eq!(rec_b.clock.as_u64(), phase_sum_b_ms);
             assert_eq!(rec_a.clock.as_u64(), phase_sum_a_ms);
 
-            let pair_ratio = r(i128::from(phase_sum_b_ms), i128::from(phase_sum_a_ms));
+            let pair_ratio = r(
+                i64::try_from(phase_sum_b_ms).expect("b ms fits i64"),
+                i64::try_from(phase_sum_a_ms).expect("a ms fits i64"),
+            );
             assert_eq!(pair_ratio, ri(6));
 
             // Negative control for KA-996: omitting `wait` and `adjudicate` yields 8,640 / 1,368
@@ -711,33 +723,42 @@ mod registry {
                 / 1_000;
             assert_eq!(active_b_s, 8_640);
             assert_eq!(active_a_s, 1_368);
-            let wrong_ratio = r(i128::from(active_b_s), i128::from(active_a_s));
+            let wrong_ratio = r(
+                i64::try_from(active_b_s).expect("active_b fits i64"),
+                i64::try_from(active_a_s).expect("active_a fits i64"),
+            );
             assert_eq!(wrong_ratio, r(120, 19));
             assert_ne!(wrong_ratio, pair_ratio);
 
             // KA-997 (training removed), KA-998 (unremovable floor), KA-999 (check phase), KA-1021 (per-phase).
-            let train_b = i128::from(rec_b.phases[&Phase::Train].as_u64() / 1_000);
-            let train_a = i128::from(rec_a.phases[&Phase::Train].as_u64() / 1_000);
+            let train_b =
+                i64::try_from(rec_b.phases[&Phase::Train].as_u64() / 1_000).expect("train_b i64");
+            let train_a =
+                i64::try_from(rec_a.phases[&Phase::Train].as_u64() / 1_000).expect("train_a i64");
             assert_eq!(r(train_b, 9_000), r(41, 75));
             assert_eq!(r(9_000, 9_000 - train_b), r(75, 34));
             assert_eq!(r(train_a, 1_500), r(1, 10));
 
-            let floor_a = i128::from(
+            let floor_a = i64::try_from(
                 (rec_a.phases[&Phase::Author].as_u64()
                     + rec_a.phases[&Phase::Propose].as_u64()
                     + rec_a.phases[&Phase::Adjudicate].as_u64())
                     / 1_000,
-            );
+            )
+            .expect("floor_a i64");
             assert_eq!(floor_a, 1_050);
             assert_eq!(r(floor_a, 9_000), r(7, 60));
             assert_eq!(r(9_000, floor_a), r(60, 7));
 
-            let check_b = i128::from(rec_b.phases[&Phase::Check].as_u64() / 1_000);
+            let check_b =
+                i64::try_from(rec_b.phases[&Phase::Check].as_u64() / 1_000).expect("check_b i64");
             assert_eq!(r(check_b, 9_000), r(2, 75));
             assert_eq!(ri(1) / (ri(1) - r(check_b, 9_000)), r(75, 73));
 
-            let compile_b = i128::from(rec_b.phases[&Phase::Compile].as_u64() / 1_000);
-            let compile_a = i128::from(rec_a.phases[&Phase::Compile].as_u64() / 1_000);
+            let compile_b = i64::try_from(rec_b.phases[&Phase::Compile].as_u64() / 1_000)
+                .expect("compile_b i64");
+            let compile_a = i64::try_from(rec_a.phases[&Phase::Compile].as_u64() / 1_000)
+                .expect("compile_a i64");
             assert_eq!(r(train_b, train_a), r(164, 5));
             assert_eq!(r(compile_b, compile_a), ri(45));
             assert_eq!(rec_b.phases[&Phase::Screen].as_u64(), 0);
@@ -761,12 +782,12 @@ mod registry {
             let pairs = parse_fixture_b_records(&bytes);
             assert_eq!(pairs.len(), 6);
 
-            let mut sum_b: i128 = 0;
-            let mut sum_a: i128 = 0;
+            let mut sum_b: i64 = 0;
+            let mut sum_a: i64 = 0;
             let mut per_family = Vec::with_capacity(6);
             for (rb, _, ra, _) in &pairs {
-                let tb = i128::from(rb.clock.as_u64() / 1_000);
-                let ta = i128::from(ra.clock.as_u64() / 1_000);
+                let tb = i64::try_from(rb.clock.as_u64() / 1_000).expect("tb fits i64");
+                let ta = i64::try_from(ra.clock.as_u64() / 1_000).expect("ta fits i64");
                 sum_b += tb;
                 sum_a += ta;
                 per_family.push(r(tb, ta));
@@ -816,10 +837,7 @@ mod registry {
                 let denom = 1_u128 << n;
                 let tail_k = binom_upper_tail_num(n, k);
                 let tail_km1 = binom_upper_tail_num(n, k - 1);
-                assert!(
-                    tail_k * 20 <= denom,
-                    "P(X >= {k} at {n}) must be <= 0.05"
-                );
+                assert!(tail_k * 20 <= denom, "P(X >= {k} at {n}) must be <= 0.05");
                 assert!(
                     tail_km1 * 20 > denom,
                     "P(X >= {} at {n}) must exceed 0.05",
@@ -832,14 +850,23 @@ mod registry {
             let num16 = binom_upper_tail_num(24, 16);
             assert_eq!(num17, 536_213);
             assert_eq!(num16, 1_271_684);
-            assert_eq!(format!("{:.5}", (num17 as f64) / (denom24 as f64)), "0.03196");
-            assert_eq!(format!("{:.5}", (num16 as f64) / (denom24 as f64)), "0.07579");
+            assert_eq!(
+                format!("{:.5}", (num17 as f64) / (denom24 as f64)),
+                "0.03196"
+            );
+            assert_eq!(
+                format!("{:.5}", (num16 as f64) / (denom24 as f64)),
+                "0.07579"
+            );
 
             // Holm with 4 cells: alpha/4 = 1/80 = 0.0125 -> 18 of 24 (tail 0.01133).
             let num18 = binom_upper_tail_num(24, 18);
             assert_eq!(num18, 190_109);
             assert!(num18 * 80 <= denom24 && num17 * 80 > denom24);
-            assert_eq!(format!("{:.5}", (num18 as f64) / (denom24 as f64)), "0.01133");
+            assert_eq!(
+                format!("{:.5}", (num18 as f64) / (denom24 as f64)),
+                "0.01133"
+            );
 
             // Guard at m = 4: 4 of 4 has tail 1/16 > 1/20.
             assert_eq!(binom_upper_tail_num(4, 4), 1);
@@ -882,7 +909,8 @@ mod registry {
 
         #[test]
         fn battery_sizes() {
-            let size = |alpha: f64, p_star: f64| -> u64 { (alpha.ln() / p_star.ln()).ceil() as u64 };
+            let size =
+                |alpha: f64, p_star: f64| -> u64 { (alpha.ln() / p_star.ln()).ceil() as u64 };
             let alpha_sub = |i: u64| -> f64 { 0.05_f64 / ((i * (i + 1)) as f64) };
 
             let eleven = [
@@ -906,22 +934,16 @@ mod registry {
 
         #[test]
         fn level_series_exact() {
-            let expected = [
-                r(1, 40),
-                r(1, 120),
-                r(1, 240),
-                r(1, 400),
-                r(1, 600),
-            ];
+            let expected = [r(1, 40), r(1, 120), r(1, 240), r(1, 400), r(1, 600)];
             let mut spent = ri(0);
             for (idx, exp) in expected.iter().enumerate() {
-                let i = (idx + 1) as i128;
+                let i = (idx + 1) as i64;
                 let term = r(1, 20 * i * (i + 1));
                 assert_eq!(&term, exp);
                 spent = spent + term;
                 assert_eq!(spent, r(i, 20 * (i + 1)));
             }
-            for m in 6_i128..=50 {
+            for m in 6_i64..=50 {
                 spent = spent + r(1, 20 * m * (m + 1));
                 assert_eq!(spent, r(m, 20 * (m + 1)));
                 assert!(spent < r(1, 20));
@@ -1003,8 +1025,8 @@ mod registry {
             order_a[0].same_as = String::new();
             order_a[1].id = "KA-1009".to_owned();
             order_a[1].same_as = "KA-891".to_owned();
-            let rep_a = validate_same_as(&order_a, KNOWN_ANSWERS_PATH)
-                .expect("order A (891 < 1009) valid");
+            let rep_a =
+                validate_same_as(&order_a, KNOWN_ANSWERS_PATH).expect("order A (891 < 1009) valid");
             assert_eq!(rep_a.total_count, 1);
             assert_eq!(rep_a.entries[0].row_id, "KA-1009");
             assert_eq!(rep_a.entries[0].target_id, "KA-891");
@@ -1027,11 +1049,10 @@ mod registry {
                 .all()
                 .iter()
                 .filter(|r| {
-                    let n = r
-                        .id
-                        .strip_prefix("KA-")
-                        .and_then(|s| s.parse::<u64>().ok())
-                        .unwrap_or(0);
+                    let n =
+                        r.id.strip_prefix("KA-")
+                            .and_then(|s| s.parse::<u64>().ok())
+                            .unwrap_or(0);
                     !(BLOCK_FIRST..=BLOCK_LAST).contains(&n)
                 })
                 .cloned()

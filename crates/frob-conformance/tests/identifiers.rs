@@ -242,6 +242,35 @@ fn redefinition_needs_amendment() {
 }
 
 #[test]
+fn control_links_do_not_redefine_a_row() {
+    let subs = SubsystemsRegistry::load(&checkout_root()).expect("load subsystems");
+    let path = "crates/frob-conformance/registry/known_answers.toml";
+    let row = |text: &str, nc: &str| {
+        format!(
+            "schema = \"frob.gauntlet.known-answers/1\"\n\n[[ka]]\nid = \"KA-014\"\n\
+             truth = \"42\"\ncontrol = {{ text = \"{text}\", nc = [{nc}] }}\n"
+        )
+    };
+    let records = |toml: String| extract_registry_records(path, toml.as_bytes()).expect("parse");
+    let base = records(row("A pruned speedup", ""));
+
+    let seeded = records(row("A pruned speedup", "\"NC-2131\""));
+    let v = diff_records(path, &base, &seeded, &BTreeMap::new(), &subs, true);
+    assert!(
+        v.is_empty(),
+        "registering a control in control.nc must not redefine the row, got {v:?}"
+    );
+
+    let reworded = records(row("A speedup measured after pruning", "\"NC-2131\""));
+    let v = diff_records(path, &base, &reworded, &BTreeMap::new(), &subs, true);
+    assert!(
+        v.iter()
+            .any(|x| x.kind == ViolationKind::Redefined && x.id == "KA-014"),
+        "changing the stated control's text still redefines the row, got {v:?}"
+    );
+}
+
+#[test]
 fn reuse_of_tombstoned_id_rejected() {
     let subs = SubsystemsRegistry::load(&checkout_root()).expect("load subsystems");
     let base_toml = b"# synthetic\nschema = \"frob.gauntlet.known-answers/1\"\n";

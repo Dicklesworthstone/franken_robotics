@@ -984,7 +984,14 @@ fn compute_defining_digest(tbl: &Table, id_key: &str, explicit_keys: Option<&[&s
                 }
                 buf.push_str(k);
                 buf.push('=');
-                write_canonical_value(&sp.value, &mut buf);
+                match (k.as_str(), &sp.value) {
+                    // `control.nc` lists the registered controls that realize the stated control. The
+                    // seeder keeps it current, so it links the row to its controls and does not define it.
+                    ("control", Value::Table(control)) => {
+                        write_canonical_table(control, &["nc"], &mut buf);
+                    }
+                    (_, value) => write_canonical_value(value, &mut buf),
+                }
                 buf.push('\n');
             }
         }
@@ -1019,19 +1026,22 @@ fn write_canonical_value(v: &Value, out: &mut String) {
             }
             out.push(']');
         }
-        Value::Table(tbl) => {
-            out.push('{');
-            for (idx, (k, sp)) in tbl.iter().enumerate() {
-                if idx > 0 {
-                    out.push(',');
-                }
-                out.push_str(k);
-                out.push('=');
-                write_canonical_value(&sp.value, out);
-            }
-            out.push('}');
-        }
+        Value::Table(tbl) => write_canonical_table(tbl, &[], out),
     }
+}
+
+fn write_canonical_table(tbl: &Table, skip: &[&str], out: &mut String) {
+    out.push('{');
+    let kept = tbl.iter().filter(|(k, _)| !skip.contains(&k.as_str()));
+    for (idx, (k, sp)) in kept.enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        out.push_str(k);
+        out.push('=');
+        write_canonical_value(&sp.value, out);
+    }
+    out.push('}');
 }
 
 /// Compare `base` and `current` identifier sets for one registry using `tombstones` and

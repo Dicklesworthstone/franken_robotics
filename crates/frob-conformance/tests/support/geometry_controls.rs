@@ -72,6 +72,38 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("KA-258", "N13-18:M8", "frob-conformance"),
 ];
 
+// The allocator can repair an omitted row in memory. Check the published
+// inputs separately so the calibration below can still print a repair.
+#[test]
+fn published_geometry_bindings_are_complete() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let map = SeedMap::load(&root).unwrap().0;
+    let controls = Controls::load(&root).unwrap().0;
+    let answers = KnownAnswers::load(&root).unwrap().0;
+    let gates = GateRegistry::load(&root).unwrap();
+    let mut ids = BTreeSet::new();
+    for &(seed, plant, _) in BINDINGS {
+        let id = map
+            .get(seed, plant)
+            .unwrap_or_else(|| panic!("missing seed mapping for {seed} / {plant}"));
+        let ctrl = controls
+            .get(id)
+            .unwrap_or_else(|| panic!("{seed} / {plant} refers to missing {id}"));
+        assert_eq!(ctrl.state, ControlState::Runnable, "{seed} / {id}");
+        assert_eq!(ctrl.target, plant, "{seed} / {id}");
+        assert!(!ctrl.gate.is_empty(), "{id} has no gate");
+        for name in &ctrl.gate {
+            let gate = gates.get(name).unwrap_or_else(|| panic!("missing {name}"));
+            assert!(gate.controls.contains(&ctrl.id), "{name} omits {id}");
+        }
+        if seed.starts_with("KA-") {
+            assert_eq!(answers.get(seed).unwrap().control.nc, [id], "{seed}");
+        }
+        ids.insert(id);
+    }
+    assert_eq!(ids.len(), 18, "two pairs of seeds share their controls");
+}
+
 #[test]
 fn calibrated_controls() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))

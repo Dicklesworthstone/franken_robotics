@@ -787,7 +787,7 @@ truth = { kind = "text", value = "Identity over Q and within 1e-12 relative in f
 tolerance = { kind = "rel", value = "1e-12" }
 tier = "G0"
 sites = ["host"]
-control = { text = "Mutation SPEC-C-03:ka-043 (feature frob-algebra/ka-043) accepts a principal moment greater than the other two combined.", nc = [] }
+control = { text = "Mutation SPEC-C-03:ka-043 (feature frob-algebra/ka-043) accepts a principal moment greater than the other two combined.", nc = ["NC-2522"] }
 derivation = "docs/derivations/c03-inertia.md"
 label = "DESIGN"
 due = "M1"
@@ -805,7 +805,7 @@ truth = { kind = "text", value = "Passes positivity and triangle tests but needs
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Mutation SPEC-C-03:ka-044 (feature frob-algebra/ka-044) stops at positivity and the triangle inequalities.", nc = [] }
+control = { text = "Mutation SPEC-C-03:ka-044 (feature frob-algebra/ka-044) stops at positivity and the triangle inequalities.", nc = ["NC-2523"] }
 derivation = "docs/derivations/c03-inertia.md"
 label = "DESIGN"
 due = "M1"
@@ -823,7 +823,7 @@ truth = { kind = "text", value = "Each principal moment is 1/150 kg m² and the 
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Mutation SPEC-C-03:ka-045 (feature frob-algebra/ka-045) drops the factor of one half from the support test.", nc = [] }
+control = { text = "Mutation SPEC-C-03:ka-045 (feature frob-algebra/ka-045) drops the factor of one half from the support test.", nc = ["NC-2524"] }
 derivation = "docs/derivations/c03-inertia.md"
 label = "DESIGN"
 due = "M1"
@@ -841,7 +841,7 @@ truth = { kind = "text", value = "Solid 64.8 kg, shell 275967/80000 kg (3.45 kg)
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Mutation SPEC-C-03:ka-046 (feature frob-algebra/ka-046) accepts a solid fill without a density warning.", nc = [] }
+control = { text = "Mutation SPEC-C-03:ka-046 (feature frob-algebra/ka-046) accepts a solid fill without a density warning.", nc = ["NC-2525"] }
 derivation = "docs/derivations/c03-inertia.md"
 label = "DESIGN"
 due = "M1"
@@ -1400,7 +1400,7 @@ truth = { kind = "text", value = "κ = ncgL/ρτ = 0.5886, exact m = m_f/(1 − 
 tolerance = { kind = "rel", value = "1e-9" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Mutation N10a-11:ka-077 (feature frob-design/ka-077) reports the iteration cap as a fixed point at L = 0.52 m.", nc = [] }
+control = { text = "Mutation N10a-11:ka-077 (feature frob-design/ka-077) reports the iteration cap as a fixed point at L = 0.52 m.", nc = ["NC-2546"] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M1"
@@ -1436,7 +1436,7 @@ truth = { kind = "text", value = "Mirror swapping a leaf preserves sibling resul
 tolerance = { kind = "exact" }
 tier = "G3"
 sites = ["host"]
-control = { text = "Mutation N10a-11:ka-079 (feature frob-design/ka-079) keeps a stale thermal result after a shared bus edit.", nc = [] }
+control = { text = "Mutation N10a-11:ka-079 (feature frob-design/ka-079) keeps a stale thermal result after a shared bus edit.", nc = ["NC-2547"] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M1"
@@ -1454,7 +1454,7 @@ truth = { kind = "text", value = "No one-tick schedules and two two-tick schedul
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Mutation N10a-11:ka-080 (feature frob-design/ka-080) adds the two peak demands and prunes the feasible task.", nc = [] }
+control = { text = "Mutation N10a-11:ka-080 (feature frob-design/ka-080) adds the two peak demands and prunes the feasible task.", nc = ["NC-2548"] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M1"

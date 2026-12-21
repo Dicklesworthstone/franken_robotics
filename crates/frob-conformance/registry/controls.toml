@@ -5338,3 +5338,110 @@ feature = "frob-conformance/nc-1908"
 due = "M1"
 state = "runnable"
 registered = true
+
+[[control]]
+id = "NC-1928"
+seed = "CX-021"
+gate = ["GATE-MARROW-01", "GATE-SKEL-07"]
+kind = "planted-design"
+target = "SPEC-C-03:cx-021"
+defect = "Accept an inertia because it passes the positivity and triangle tests"
+expect = "CX-021 positive inertia violates mass support: 3/250 exceeds 1/100 m²"
+fixture = "crates/frob-conformance/fixtures/marrow-plants/cx-021.json"
+
+[[control]]
+id = "NC-1929"
+seed = "CX-022"
+gate = ["GATE-MARROW-01", "GATE-SKEL-07"]
+kind = "planted-design"
+target = "SPEC-C-03:cx-022"
+defect = "Derive inertia from geometry by filling every enclosure solid"
+expect = "CX-022 declared solid mass 324/5 kg exceeds shell mass 275967/80000 kg"
+fixture = "crates/frob-conformance/fixtures/marrow-plants/cx-022.json"
+
+[[control]]
+id = "NC-1932"
+seed = "CX-032"
+gate = ["GATE-MARROW-03", "GATE-MARROW-04"]
+kind = "mutation"
+target = "SPEC-C-09:cx-032"
+defect = "Treat angular velocity and torque as polar vectors under a mirror"
+expect = "KA-068 observed roll under the sagittal mirror"
+feature = "frob-algebra/cx-032"
+
+[[control]]
+id = "NC-2522"
+seed = "KA-043"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "SPEC-C-03:ka-043"
+defect = "Mutation SPEC-C-03:ka-043 (feature frob-algebra/ka-043) accepts a principal moment greater than the other two combined."
+expect = "KA-043 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-algebra/ka-043"
+due = "M1"
+
+[[control]]
+id = "NC-2523"
+seed = "KA-044"
+gate = ["GATE-SKEL-07"]
+kind = "mutation"
+target = "SPEC-C-03:ka-044"
+defect = "Mutation SPEC-C-03:ka-044 (feature frob-algebra/ka-044) stops at positivity and the triangle inequalities."
+expect = "KA-044 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-algebra/ka-044"
+due = "M1"
+
+[[control]]
+id = "NC-2524"
+seed = "KA-045"
+gate = ["GATE-SKEL-07"]
+kind = "mutation"
+target = "SPEC-C-03:ka-045"
+defect = "Mutation SPEC-C-03:ka-045 (feature frob-algebra/ka-045) drops the factor of one half from the support test."
+expect = "KA-045 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-algebra/ka-045"
+due = "M1"
+
+[[control]]
+id = "NC-2525"
+seed = "KA-046"
+gate = ["GATE-SKEL-07"]
+kind = "mutation"
+target = "SPEC-C-03:ka-046"
+defect = "Mutation SPEC-C-03:ka-046 (feature frob-algebra/ka-046) accepts a solid fill without a density warning."
+expect = "KA-046 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-algebra/ka-046"
+due = "M1"
+
+[[control]]
+id = "NC-2546"
+seed = "KA-077"
+gate = ["GATE-AUGUR-17"]
+kind = "mutation"
+target = "N10a-11:ka-077"
+defect = "Mutation N10a-11:ka-077 (feature frob-design/ka-077) reports the iteration cap as a fixed point at L = 0.52 m."
+expect = "KA-077 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-design/ka-077"
+due = "M1"
+
+[[control]]
+id = "NC-2547"
+seed = "KA-079"
+gate = ["GATE-SKEL-06"]
+kind = "mutation"
+target = "N10a-11:ka-079"
+defect = "Mutation N10a-11:ka-079 (feature frob-design/ka-079) keeps a stale thermal result after a shared bus edit."
+expect = "KA-079 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-design/ka-079"
+due = "M1"
+
+[[control]]
+id = "NC-2548"
+seed = "KA-080"
+gate = ["GATE-AUGUR-17"]
+kind = "mutation"
+target = "N10a-11:ka-080"
+defect = "Mutation N10a-11:ka-080 (feature frob-design/ka-080) adds the two peak demands and prunes the feasible task."
+expect = "KA-080 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-design/ka-080"
+due = "M1"

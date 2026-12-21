@@ -440,5 +440,15 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-1906 | KA-288 | GATE-SKEL-05 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_288 |
 | NC-1907 | KA-290 | GATE-SKEL-01 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_290 |
 | NC-1908 | KA-292 | GATE-SKEL-08 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_292 |
+| NC-1928 | CX-021 | GATE-MARROW-01, GATE-SKEL-07 | planted-design | — | runnable | — | SPEC-C-03:cx-021 |
+| NC-1929 | CX-022 | GATE-MARROW-01, GATE-SKEL-07 | planted-design | — | runnable | — | SPEC-C-03:cx-022 |
+| NC-1932 | CX-032 | GATE-MARROW-03, GATE-MARROW-04 | mutation | — | runnable | — | SPEC-C-09:cx-032 |
+| NC-2522 | KA-043 | GATE-MARROW-01 | mutation | M1 | runnable | — | SPEC-C-03:ka-043 |
+| NC-2523 | KA-044 | GATE-SKEL-07 | mutation | M1 | runnable | — | SPEC-C-03:ka-044 |
+| NC-2524 | KA-045 | GATE-SKEL-07 | mutation | M1 | runnable | — | SPEC-C-03:ka-045 |
+| NC-2525 | KA-046 | GATE-SKEL-07 | mutation | M1 | runnable | — | SPEC-C-03:ka-046 |
+| NC-2546 | KA-077 | GATE-AUGUR-17 | mutation | M1 | runnable | — | N10a-11:ka-077 |
+| NC-2547 | KA-079 | GATE-SKEL-06 | mutation | M1 | runnable | — | N10a-11:ka-079 |
+| NC-2548 | KA-080 | GATE-AUGUR-17 | mutation | M1 | runnable | — | N10a-11:ka-080 |
 
-Summary: 435 controls (obligation: 126, runnable: 309; history records: 0).
+Summary: 445 controls (obligation: 126, runnable: 319; history records: 0).

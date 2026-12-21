@@ -52,7 +52,7 @@ assert_contains "header_bead" "${E2E_SCRIPT}" "bead=NJLx-02"
 assert_contains "header_milestone" "${E2E_SCRIPT}" "milestone=M1"
 assert_contains "header_gates" "${E2E_SCRIPT}" "gates=GATE-GAUNT-02"
 assert_contains "header_plants" "${E2E_SCRIPT}" "plants=stale-tag,empty-control,foreign-number"
-assert_contains "uses_e2e_tier" "${E2E_SCRIPT}" "e2e_tier --name \"g0_laws_appendix_jl\" --tier g0_laws"
+assert_contains "uses_e2e_tier" "${E2E_SCRIPT}" "e2e_tier g0_laws \"appendix_jl\""
 
 # 2. --dry-run exits 77 cleanly.
 DRY_RC=0

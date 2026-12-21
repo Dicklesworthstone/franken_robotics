@@ -289,7 +289,7 @@ e2e_step "g0_laws_target" "Run g0_laws -- appendix_jl through e2e_tier"
 if [ -n "${FROB_APPENDIX_JL_BUILD_FREE:-}" ]; then
   e2e_cmd --name "g0_laws_build_free_audit" -- python3 -B -c "print('build-free registry audit mode; live g0_laws runs via orchestrator')"
 else
-  _in_workspace e2e_tier --name "g0_laws_appendix_jl" --tier g0_laws --filter "appendix_jl"
+  _in_workspace e2e_tier g0_laws "appendix_jl"
   if [ "${DRY}" != "1" ]; then
     e2e_assert_eq "g0_laws_appendix_jl_exit" "${E2E_LAST_EXIT}" "0"
   fi

@@ -221,12 +221,26 @@ cx_doc = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 pilots_doc = tomllib.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
 pilots = {p["id"]: p for p in pilots_doc.get("pilot", [])}
 by_id = {r["id"]: r for r in cx_doc.get("cx", [])}
+
+
+def plant_ids(row):
+    """`plant` is one id or a list of tables."""
+    plant = row.get("plant", [])
+    return {plant} if isinstance(plant, str) else {p["id"] for p in plant}
+
+
 obl = 0
 for i in range(1, 16):
     cid = f"CX-{i:03d}"
     row = by_id[cid]
     if not row["numeric"] and not row.get("case_supplied_by", "").strip():
-        obl += 1
+        # Seeding supplies the case once a later numeric entry with `same_as = cid` and a shared plant is in the
+        # catalogue (N38b-05 obligation (b)); the control is then runnable, so it counts as not yet run.
+        if not any(
+            r.get("same_as") == cid and r["numeric"] and int(r["id"][3:]) > i and plant_ids(row) & plant_ids(r)
+            for r in cx_doc["cx"]
+        ):
+            obl += 1
     elif row["label"].startswith("FACT "):
         pids = re.findall(r"PILOT-[A-Z0-9-]+", row["label"])
         if not pids or not all(pilots.get(p, {}).get("status") == "reproduced" for p in pids):

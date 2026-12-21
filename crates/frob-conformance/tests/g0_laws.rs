@@ -66,14 +66,21 @@ pub mod skel_cx;
 #[path = "g0/spark_cx.rs"]
 pub mod spark_cx;
 
-// G0 uses a custom harness. Make the chapter filters used by the catalogue
-// scripts work without treating arbitrary substrings as test selections.
+// G0 uses a custom harness. Make the module filters used by the catalogue and
+// known-answer scripts (`sensorium_cx`, `appendix_jl`) work without treating
+// arbitrary substrings as test selections.
 // A fallback runs only after exact IDs, row filters and existing extensions.
 const CX_CHAPTERS: FilterExtension = FilterExtension {
     name: "counterexample_chapters",
     prefix: "",
     resolve: |filter, args, table| {
-        if !args.is_empty() || (filter != "cx" && !filter.ends_with("_cx")) {
+        let is_module = table.entries().iter().any(|entry| {
+            entry
+                .id
+                .rsplit_once("::")
+                .is_some_and(|(module, _)| module == filter)
+        });
+        if !args.is_empty() || (filter != "cx" && !filter.ends_with("_cx") && !is_module) {
             return Err(format!(
                 "unknown G0 filter or extra arguments: {filter} {args:?}"
             ));
@@ -83,7 +90,7 @@ const CX_CHAPTERS: FilterExtension = FilterExtension {
             .iter()
             .filter(|entry| {
                 if let Some((chapter, _)) = entry.id.rsplit_once("::") {
-                    chapter.ends_with("_cx") && (filter == "cx" || filter == chapter)
+                    filter == chapter || (filter == "cx" && chapter.ends_with("_cx"))
                 } else {
                     filter == "cx" && entry.id.starts_with("law:cx_")
                 }

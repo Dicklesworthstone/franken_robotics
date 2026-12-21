@@ -1098,9 +1098,10 @@ fn gate_seeded_controls_registered() {
     );
 
     // Negative control: scratch registry adding a CX-345-seeded control duplicating NC-0596's plant
-    // fails duplicate-plant detection naming BOTH NC-0596 and NC-0999.
+    // fails duplicate-plant detection naming BOTH NC-0596 and NC-9999. The plant takes the last possible id
+    // because the parser refuses a control id that is not above every earlier one.
     let dup_toml = format!(
-        "{controls_raw}\n\n[[control]]\nid = \"NC-0999\"\nseed = \"CX-345\"\n\
+        "{controls_raw}\n\n[[control]]\nid = \"NC-9999\"\nseed = \"CX-345\"\n\
          gate = [\"GATE-TETHER-05\"]\nkind = \"mutation\"\ntarget = \"BD-211:cx345-dup\"\n\
          defect = \"Duplicate two-statement idempotency variant (CX-345)\"\n\
          expect = \"idempotency race test fails GATE-TETHER-05 with 2 jobs\"\n\
@@ -1112,8 +1113,8 @@ fn gate_seeded_controls_registered() {
     assert!(
         dup_findings
             .iter()
-            .any(|msg| msg.contains("NC-0596") && msg.contains("NC-0999")),
-        "duplicate plant check must name both NC-0596 and NC-0999, got: {dup_findings:?}"
+            .any(|msg| msg.contains("NC-0596") && msg.contains("NC-9999")),
+        "duplicate plant check must name both NC-0596 and NC-9999, got: {dup_findings:?}"
     );
 }
 

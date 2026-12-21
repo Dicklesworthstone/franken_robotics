@@ -24,7 +24,9 @@ of 16. The replay uses source "simulation-replay", speed_source
 "simulator-odometry", a distinct capture_id and replay_of_sha256 equal to the
 physical manifest's file digest. Capture provenance is declared by the operator.
 For an instrument control, --render-reference accepts a "simulation-camera"
-reference and labels the result as simulated. Neither mode certifies UWM-09.
+reference and labels the result as simulated. Physical mode rejects copied
+16-frame windows before loading weights. The report identifies the worker's
+actual device for both passes. Neither mode certifies UWM-09.
 """
 
 import argparse
@@ -32,6 +34,7 @@ import hashlib
 import io
 import json
 import math
+import re
 import stat
 import sys
 import tempfile
@@ -46,6 +49,9 @@ try:
 except ImportError:
     from nexar_wm_client import ClientError, WorkerClient
     from nexar_wm_interventions import _bad_constant, _json_object
+
+
+WINDOW_FRAMES = 16
 
 
 class PairError(ValueError):
@@ -127,7 +133,7 @@ def read_record(path, source):
     ):
         raise PairError("invalid rectified pinhole calibration")
     rows = m["exposures"]
-    if not isinstance(rows, list) or not 16 <= len(rows) <= 256 or len(rows) % 16:
+    if not isinstance(rows, list) or not WINDOW_FRAMES <= len(rows) <= 256 or len(rows) % WINDOW_FRAMES:
         raise PairError("expected 16 to 256 exposures in complete 16-frame windows")
     if "body_from_camera" in camera:
         if any("body_from_camera" in r for r in rows):
@@ -185,8 +191,16 @@ def match(reference, replay, render_reference):
         or not np.allclose(reference.intrinsics, replay.intrinsics, rtol=0, atol=1e-6)
     ):
         raise PairError("coordinate frames, image dimensions or camera intrinsics differ")
-    if not render_reference and np.array_equal(reference.images, replay.images):
-        raise PairError("byte-identical images cannot establish independent physical and rendered views")
+    # The unit of comparison is a model input. A difference elsewhere in a
+    # long recording cannot establish independence for a copied window.
+    if not render_reference:
+        for start in range(0, len(reference.images), WINDOW_FRAMES):
+            window = slice(start, start + WINDOW_FRAMES)
+            if np.array_equal(reference.images[window], replay.images[window]):
+                raise PairError(
+                    f"byte-identical window at frame {start} cannot establish independent "
+                    "physical and rendered views"
+                )
     mount_m, mount_rad = pose_deltas(reference.mount, replay.mount)
     pose_m, pose_rad = pose_deltas(reference.poses, replay.poses)
     result = {
@@ -211,7 +225,24 @@ def match(reference, replay, render_reference):
     return {"worst_difference": result, "limits": limits}
 
 
-def infer_window(client, id_, frames, speed, tap, processor):
+def replay_device(description, requested):
+    """Keep the device index reported by the loaded model, including MPS and CUDA."""
+    device = description.get("device")
+    if description.get("model_type") != "badas3":
+        raise PairError("paired replay requires a BADAS3 worker")
+    if not isinstance(device, str) or not re.fullmatch(r"(cpu|mps|cuda)(?::[0-9]+)?", device):
+        raise PairError("worker did not report a valid model device")
+    if device.partition(":")[0] != requested:
+        raise PairError("loaded BADAS3 device differs from the requested backend")
+    return device
+
+
+def check_inference_device(response, device):
+    if response.get("model_mode") != "badas3" or response.get("device") != device:
+        raise PairError("inference backend or device differs from the loaded BADAS3 model")
+
+
+def infer_window(client, id_, frames, speed, tap, processor, device):
     # Keep raw byte intensities unambiguous even for nearly black windows. Passing
     # the native preprocessed tensor also bounds IPC size for full-resolution video.
     tensor = processor(frames.copy(), return_tensors="pt")["pixel_values_videos"]
@@ -230,6 +261,7 @@ def infer_window(client, id_, frames, speed, tap, processor):
         },
         output_quota_bytes=4 * 1024**2,
     )
+    check_inference_device(response, device)
     if (
         response["initialization"] != {"mode": "pretrained"}
         or response["speed_source"] != "sensor"
@@ -268,7 +300,10 @@ def evaluate(args):
     reference = read_record(args.real, "simulation-camera" if args.render_reference else "physical-camera")
     replay = read_record(args.replay, "simulation-replay")
     checks = match(reference, replay, args.render_reference)
-    from badas3 import BADAS3Config, BADAS3VideoProcessor
+    try:
+        from badas3 import BADAS3Config, BADAS3VideoProcessor
+    except ImportError as exc:
+        raise PairError("install BADAS3 and its dependencies in the replay interpreter") from exc
 
     config = BADAS3Config.from_pretrained(str(args.model_dir), local_files_only=True)
     processor = BADAS3VideoProcessor(config=config)
@@ -285,15 +320,18 @@ def evaluate(args):
             model_dir=args.model_dir, scratch_dir=private, device=args.device, timeout_s=120
         ) as client,
     ):
-        client.request("describe", "describe")
-        for i in range(0, len(reference.images), 16):
+        description = client.request("describe", "describe")["description"]
+        device = replay_device(description, args.device)
+        for i in range(0, len(reference.images), WINDOW_FRAMES):
             # Both forwards use the same measured reference speed to isolate the changed pixels.
-            speed = float(reference.speeds[i + 15])
+            window = slice(i, i + WINDOW_FRAMES)
+            end = i + WINDOW_FRAMES - 1
+            speed = float(reference.speeds[end])
             az, ac, ah = infer_window(
-                client, f"ref_{i}", reference.images[i : i + 16], speed, args.tap, processor
+                client, f"ref_{i}", reference.images[window], speed, args.tap, processor, device
             )
             bz, bc, bh = infer_window(
-                client, f"sim_{i}", replay.images[i : i + 16], speed, args.tap, processor
+                client, f"sim_{i}", replay.images[window], speed, args.tap, processor, device
             )
             denom = np.linalg.norm(az) * np.linalg.norm(bz)
             if not denom or ah["trajectory_dt_s"] != bh["trajectory_dt_s"]:
@@ -301,7 +339,7 @@ def evaluate(args):
             delta = np.mean(np.abs(ac - bc), axis=0)
             rows.append(
                 {
-                    "end_time_s": float(reference.times[i + 15]),
+                    "end_time_s": float(reference.times[end]),
                     "sensor_speed_mps": speed,
                     "reference": ah,
                     "replay": bh,
@@ -318,6 +356,7 @@ def evaluate(args):
     return {
         "comparison": "simulation-control" if args.render_reference else "operator-declared-physical-replay",
         "qualification": "descriptive-only",
+        "device": device,
         "checkpoint_sha256": weight_digest,
         "tap": args.tap,
         "world_frame": reference.manifest["world_frame"],

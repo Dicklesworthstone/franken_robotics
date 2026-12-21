@@ -1,7 +1,10 @@
 import hashlib
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
+from argparse import Namespace
 from pathlib import Path
 
 try:
@@ -15,7 +18,7 @@ if np is not None:
 
 @unittest.skipIf(np is None, "NumPy is required for RGB recordings")
 class PairedInputs(unittest.TestCase):
-    """Small generated inputs exercise admission only."""
+    """Generated inputs exercise admission and an optional offline model control."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -71,6 +74,134 @@ class PairedInputs(unittest.TestCase):
         replay["replay_of_sha256"] = "not-the-capture"
         with self.assertRaisesRegex(pair.PairError, "exact reference"):
             pair.match(ref, self.load(replay), True)
+
+    def two_windows(self, doc, pixels):
+        path = self.root / (doc["capture_id"] + ".npy")
+        np.save(path, pixels)
+        return self.load(
+            {
+                **doc,
+                "rgb": {"path": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()},
+                "exposures": [
+                    {**self.exposures[i % 16], "time_s": i / 8, "speed_mps": 1 + i // 16} for i in range(32)
+                ],
+            }
+        )
+
+    def test_independence_is_checked_for_each_scored_window_before_model_startup(self):
+        # Generated RGB only. Exercise physical-mode admission without weights.
+        images = np.arange(32 * 4 * 6 * 3, dtype=np.uint8).reshape(32, 4, 6, 3)
+        ref = self.two_windows(
+            {**self.doc, "source": "physical-camera", "speed_source": "robot-odometry"}, images
+        )
+        for copied in (0, 16, None):
+            pixels = images ^ 1
+            if copied is not None:
+                pixels[copied : copied + 16] = images[copied : copied + 16]
+            replay = self.two_windows(self.replay_doc(ref), pixels)
+            if copied is None:
+                self.assertEqual(pair.match(ref, replay, False)["worst_difference"]["time_s"], 0)
+                continue
+            with self.subTest(copied=copied):
+                run = subprocess.run(
+                    [
+                        sys.executable,
+                        "-B",
+                        pair.__file__,
+                        "--real",
+                        self.root / "fixture-a.json",
+                        "--replay",
+                        self.root / "fixture-b.json",
+                        "--scratch-dir",
+                        self.root,
+                        "--model-dir",
+                        self.root / "no-weights",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                self.assertEqual(run.returncode, 1)
+                self.assertEqual(run.stdout, "")
+                self.assertIn(f"paired replay refused: byte-identical window at frame {copied} ", run.stderr)
+                self.assertNotIn("Traceback", run.stderr)
+
+    def test_badas3_device_is_pinned_to_the_loaded_model(self):
+        for requested, actual in [("cpu", "cpu"), ("mps", "mps:0"), ("cuda", "cuda:2")]:
+            description = {"model_type": "badas3", "device": actual}
+            self.assertEqual(pair.replay_device(description, requested), actual)
+            pair.check_inference_device({"model_mode": "badas3", "device": actual}, actual)
+        for description in [
+            {"model_type": "badas3"},
+            {"model_type": "badas3", "device": "cpu"},
+            {"model_type": "badas3", "device": "cuda:invalid"},
+            {"model_type": "other", "device": "cuda:0"},
+        ]:
+            with self.subTest(description=description), self.assertRaises(pair.PairError):
+                pair.replay_device(description, "cuda")
+        for response in [
+            {"model_mode": "badas3", "device": "cuda:1"},
+            {"model_mode": "badas3"},
+            {"model_mode": "synthetic", "device": "cuda:0"},
+        ]:
+            with self.subTest(response=response), self.assertRaises(pair.PairError):
+                pair.check_inference_device(response, "cuda:0")
+
+    def test_simulated_identity_through_tiny_checkpoint_and_worker(self):
+        from scripts.workers.tests.test_nexar_wm_badas3 import (
+            BADAS3Model,
+            _tiny_badas3_config,
+            torch,
+        )
+
+        if BADAS3Model is None:
+            self.skipTest("optional BADAS3 and PyTorch packages required")
+
+        # Keep the replay adapter's real 16-frame / 64-control contract while
+        # reducing only the network size. No released weights or real footage.
+        config = _tiny_badas3_config()
+        config.num_frames = config.backbone["frames_per_clip"] = 16
+        config.token_grid = (8, 2, 2)
+        config.trajectory["horizon_steps"] = 64
+        checkpoint = self.root / "tiny"
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(777)
+            BADAS3Model(config).eval().save_pretrained(checkpoint)
+        pixels = np.zeros((32, 4, 6, 3), dtype=np.uint8)
+        ref = self.two_windows(self.doc, pixels)
+        pixels[16:] = 255
+        replay = self.two_windows(self.replay_doc(ref), pixels)
+        report = pair.evaluate(
+            Namespace(
+                real=self.root / "fixture-a.json",
+                replay=self.root / "fixture-b.json",
+                render_reference=True,
+                model_dir=checkpoint,
+                scratch_dir=self.root,
+                device="cpu",
+                tap="encoder.layer.1",
+            )
+        )
+        self.assertEqual(report["comparison"], "simulation-control")
+        self.assertEqual(report["qualification"], "descriptive-only")
+        self.assertEqual(report["device"], "cpu")
+        self.assertEqual(report["reference_sha256"], ref.digest)
+        self.assertEqual(report["replay_sha256"], replay.digest)
+        self.assertEqual(len(report["windows"]), 2)
+        window, changed = report["windows"]
+        self.assertEqual(window["end_time_s"], 15 / 8)
+        self.assertEqual(window["sensor_speed_mps"], 1)
+        self.assertEqual(window["reference"], window["replay"])
+        self.assertTrue(window["mode_agreement"])
+        self.assertAlmostEqual(window["latent_cosine"], 1.0, places=5)
+        self.assertEqual(window["latent_l2"], 0.0)
+        self.assertEqual(window["selected_accel_mae_mps2"], 0.0)
+        self.assertEqual(window["selected_curvature_mae_inv_m"], 0.0)
+        self.assertEqual(changed["end_time_s"], 31 / 8)
+        self.assertEqual(changed["sensor_speed_mps"], 2)
+        self.assertGreater(changed["latent_l2"], 0.0)
+        self.assertNotEqual(changed["reference"]["latent_blake3"], changed["replay"]["latent_blake3"])
 
     def test_articulated_camera_records_every_exposure(self):
         moving = {**self.doc, "camera": dict(self.doc["camera"])}

@@ -2462,6 +2462,235 @@ plant = [
 due = "M2"
 
 [[cx]]
+id = "CX-153"
+shortcut = "Quotient a design sweep by every mechanical symmetry"
+case = "Ten leg types on six radial slots give (10⁶ + 2·10 + 2·10² + 10³ + 3·10⁴ + 3·10³)/12 = 86,185 dihedral orbits. A front-only lidar leaves just identity and the sagittal mirror, giving (10⁶ + 10³)/2 = 500,500."
+numeric = true
+plan_case = "numbers"
+rule = "Quotient by the observation-preserving subgroup. Replay must distinguish a merged pair whose observations differ."
+rule_ids = ["INV-PHYLUM-03", "FROB-REF-161", "GATE-PHYLUM-01"]
+defined_in = "§17.11"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N17a-23:cx-153", defect = "Request the mechanical quotient on a hexapod with forward lidar", removed_check = "Disable the observation-group membership check that refuses the request with 161", expect = "Orbit replay detects a false merge when 86,185 mechanical classes replace 500,500 observable classes", gates = ["GATE-PHYLUM-01"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-154"
+shortcut = "Merge ballast placements with equal first moments"
+case = "Eight slugs in 24 collinear slots give 735,471 placements and 24,546 distinct moment pairs. With six common slugs, slots {1,4} and {2,3} both add 5 to Σx but add 17 and 13 to Σx²."
+numeric = true
+plan_case = "numbers"
+rule = "Include every quantity the step plan and task read in the mission digest."
+rule_ids = ["GATE-PHYLUM-01", "KILL-QUOTIENT"]
+defined_in = "§17.11"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N17a-26:cx-154", defect = "Omit the second moment from the digest", expect = "A digest collision merges second moments 17 and 13 and fails class replay", gates = ["GATE-PHYLUM-01", "KILL-QUOTIENT"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-155"
+shortcut = "Prune designs by summing peak current demands"
+case = "Two fingers each draw one unit once on a unit bus. No schedule fits in one tick. Two schedules fit in two ticks, although the peak sum is 2 in both cases."
+numeric = true
+plan_case = "numbers"
+rule = "Time-resolved shared-bus profiles determine whether cached feasibility survives an edit."
+rule_ids = ["INV-PHYLUM-04", "GATE-PHYLUM-05"]
+defined_in = "§17.11"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "BD-286:cx-155", defect = "Use only the peak sum as a reuse key", expect = "The peak key prunes both feasible schedules for 2 ticks", gates = ["GATE-PHYLUM-05"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-156"
+shortcut = "Reuse orbit results at unchanged world addresses"
+case = "Rotate (2,3,5,7,11,13) by one slot. Probing slot zero now yields 13 instead of 2. The six uniform probes retain their distribution, but pairing with a third design at a fixed address changes."
+numeric = true
+plan_case = "numbers"
+rule = "Evaluate g·d in w by reading d in g⁻¹·w. Recompute an address-paired comparison when its pairing changes."
+rule_ids = ["INV-PHYLUM-03", "§17.11", "§17.19"]
+defined_in = "§17.11"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N17a-24:cx-156", defect = "Use the identity address map across an orbit", expect = "At slot 0 the reused score is 2 and the rotated design scores 13", gates = ["GATE-PHYLUM-01"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-157"
+shortcut = "Infer trace equality from digest equality alone"
+case = "Two designs share table (1,−2,1) but have labels 3 and 4. Adding the label to the first transition yields 4 and 5 under the same digest."
+numeric = true
+plan_case = "numbers"
+rule = "Restrict kernel reads to digested tables and replay 10,000 sampled class pairs with zero false quotients."
+rule_ids = ["GATE-PHYLUM-01", "KILL-QUOTIENT"]
+defined_in = "§17.11"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N17a-26:cx-157", defect = "Let a kernel read an undigested label hash", expect = "D2 replay detects a false quotient", gates = ["GATE-PHYLUM-01", "KILL-QUOTIENT"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-158"
+shortcut = "Build a memo key from a remembered subset of the inputs"
+case = "In the four-state two-scene planning fixture, omitting packet delivery time kept a stale promotion at state four. The original fixture still requires a local rerun."
+numeric = true
+plan_case = "numbers"
+rule = "Derive keys from declared inputs, recompute one hit in 64 and stop serving that node kind on the first mismatch."
+rule_ids = ["INV-PHYLUM-04", "FROB-REF-162", "§17.11", "§17.19"]
+defined_in = "§17.11"
+label = "FACT"
+rerun = false
+control_kind = "mutation"
+plant = [
+  { id = "N17b-13:cx-158", defect = "Exclude delivery time from the key", expect = "At state 4 the stale promotion disagrees with full recomputation", gates = ["GATE-PHYLUM-05"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-159"
+shortcut = "Reuse episodes after a contact-coupled mass edit"
+case = "Increasing a mass from 2 to 3 kg changes the stopping impulse at 1 and 2 m/s from (2,4) to (3,6) N·s. No contact episode remains reusable."
+numeric = true
+plan_case = "numbers"
+rule = "An edit touching coupled contact dynamics invalidates all episode results of that design."
+rule_ids = ["INV-PHYLUM-04", "§17.11", "§17.19"]
+defined_in = "§17.11"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "BD-286:cx-159", defect = "Change a mass on a robot in contact", expect = "Both impulses change and 0 of 2 contact rollouts are reused", gates = ["GATE-PHYLUM-05"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-160"
+shortcut = "Use mean size divided by maximum size as the padding cost"
+case = "For 89 bodies of size 18, ten of size 35 and one of size 66, the mean-to-maximum ratio is 0.31. Padded to 66, linear, quadratic and cubic work rise by 3.27, 9.59 and 23.3 times."
+numeric = true
+plan_case = "numbers"
+rule = "Compute Ω_p from the p-th moment with 1/r ≤ Ω_p ≤ r⁻ᵖ and cap the number of buckets at eight."
+rule_ids = ["PO-PHYLUM-02", "FROB-REF-741", "§17.5", "§17.19"]
+defined_in = "§17.5"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N17a-05:cx-160", defect = "Force one bucket with --max-buckets 1", expect = "Report overheads 3.27, 9.59 and 23.3 for the three powers", gates = ["GATE-PHYLUM-03"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-161"
+shortcut = "Always split to the bucket cap"
+case = "At 0.5 μs per world and 0.45 ms per launch, changing Ω from 3.5 to 1 costs an extra launch. One versus two buckets costs 14.8 versus 5.0 ms at 8192 worlds, 1.35 versus 1.16 at 512, and 0.67 versus 0.96 at 128."
+numeric = true
+plan_case = "numbers"
+rule = "Split only when N·τ·(Ω − Ω_b) exceeds the extra launch cost. The crossover is 360 worlds."
+rule_ids = ["phylum.plan", "§17.5", "§17.19"]
+defined_in = "§17.5"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N17a-05:cx-161", defect = "Split regardless of launch cost", expect = "At 128 worlds a forced split loses to one bucket", gates = ["GATE-PHYLUM-03"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-162"
+shortcut = "Report a mixed-batch speedup against only the sequential comparator"
+case = "For 512 designs, τ = 0.5 μs, launch cost 0.45 ms and Ω = 1.3, the ratio to sequential execution is 40.6, 11.3, 3.46, 1.44 and 1.11 at 16, 64, 256, 1024 and 2048 worlds per design."
+numeric = true
+plan_case = "numbers"
+rule = "Use the full four-arm head-to-head and check the occupancy ceiling before making a speed claim."
+rule_ids = ["GATE-PHYLUM-03", "KILL-PHYLUM"]
+defined_in = "§17.14"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "BD-186:cx-162", defect = "Submit only the sequential comparison", removed_check = "Disable the report ceiling check so the claim reaches the headline", expect = "Reject the headline because comparison arms C and D are missing", gates = ["GATE-PHYLUM-03", "KILL-PHYLUM"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-163"
+shortcut = "Multiply a pruning ratio by a kernel speedup measured on different work"
+case = "An unlimited speedup on 85% of wall time caps the gain at 6.67. Improving 97% by 40 with 2% overhead gives 13.5. Pruning 90 of 100 ten-second candidates and halving survivor time gives 1000/50 = 20. The product 10 × 5 = 50 overstates the gain."
+numeric = true
+plan_case = "numbers"
+rule = "Bound matched critical-path work on the strongest baseline by 1/(1 − f + f/r + h)."
+rule_ids = ["KILL-FAMILYLANE"]
+defined_in = "§17.6"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N17a-11:cx-163", defect = "Submit a 50-fold product across different survivor sets", removed_check = "Disable the calculator's matched-work check", expect = "The pilot recovers a 20-fold gain from matched wall times", gates = ["KILL-FAMILYLANE"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-164"
+shortcut = "Fund a specialized recursion without measuring the fraction it can improve"
+case = "A published trace assigns 53 of 262 ns to eligible work. Removing it gives 262/209 = 1.2536 and halving it gives 262/235.5 = 1.1125. At a share of 16% the ceiling is 1.19."
+numeric = true
+plan_case = "numbers"
+rule = "Require an eligible share of at least one third in the M2 profile for either specialization decision."
+rule_ids = ["KILL-SPECIALIZE", "KILL-LIMBKERNEL"]
+defined_in = "§17.9, §17.21"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N21c-16:cx-164", defect = "Request specialization below a one-third share", removed_check = "Disable the s ≥ 1/3 funding condition", expect = "Specialization stays unfunded at a measured share of 53/262 below 1/3", gates = ["KILL-SPECIALIZE"] },
+  { id = "N17b-28:cx-164-limb", defect = "Request a limb kernel below a one-third share", removed_check = "Disable the limb funding condition s ≥ 1/3", expect = "Limb specialization stays unfunded at a 16% share below 1/3", gates = ["KILL-LIMBKERNEL"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-165"
+shortcut = "Differentiate a binary or diverged trajectory over the entire horizon"
+case = "For a Gaussian threshold at zero with shared noise, δ times the central-difference variance is 0.1833, 0.1979 and 0.1993 at δ = 0.1, 0.01 and 0.001. After divergence independent unit-variance worlds give variance 50 at δ = 0.1."
+numeric = true
+plan_case = "numbers"
+rule = "Use smooth metrics, cap the horizon at 50 intervals and mark truncated-horizon at the first divergent contact set."
+rule_ids = ["INV-PHYLUM-07", "FROB-REF-540", "GATE-PHYLUM-06", "KILL-FDGRAD"]
+defined_in = "§17.13"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N17b-22:cx-165-binary", defect = "Use binary success as a smooth metric", removed_check = "Disable the metric smoothness check behind refusal 540 at pointer metric", expect = "The estimator returns a variance growing as 1/δ", gates = ["GATE-PHYLUM-06", "KILL-FDGRAD"] },
+  { id = "N17b-22:cx-165-grazing", kind = "planted-world", defect = "Bounce a body near grazing contact", expect = "Flag and truncate each pair at its divergence step", gates = ["GATE-PHYLUM-06", "KILL-FDGRAD"] },
+  { id = "N17b-22:cx-165-full-horizon", kind = "mutation", defect = "Average the full horizon after contact divergence", expect = "Detect post-divergence terms in the estimator", gates = ["GATE-PHYLUM-06", "KILL-FDGRAD"] },
+]
+due = "M2"
+
+[[cx]]
+id = "CX-166"
+shortcut = "Split designs into training and held-out sets by seed alone"
+case = "Seeds 40 and 41 place a 0.24 m thigh at left front or right front. The other three are 0.21 m. A forward lidar preserves the left-right mirror. Seed parity separates two members of the same observation orbit."
+numeric = true
+plan_case = "words"
+case_supplied_by = "N17a-19: the mirror fixture split by seed parity"
+rule = "Keep every orbit under the observation-preserving group on one side of DesignSplit."
+rule_ids = ["INV-PHYLUM-03", "GATE-PHYLUM-07"]
+defined_in = "§17.10"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N17a-19:cx-166", defect = "Assign a mirror pair by seed parity", expect = "Seeds 40 and 41 split the same observation orbit across training and evaluation", gates = ["GATE-PHYLUM-07"] },
+]
+due = "M2"
+
+[[cx]]
 id = "CX-167"
 shortcut = "A positive nominal gap is clearance"
 case = "A nominal gap of 6 mm with 4 mm of outward error on each side leaves the outer enclosures overlapping by 2 mm (6 - 2*4 = -2 mm): the answer is unknown until an error term is reduced. With 10 mm nominal and the same errors the answer is clear with 2 mm to spare (10 - 8 = +2 mm)"
@@ -11776,3 +12005,38 @@ plant = [
 ]
 due = "M0"
 slug = "X41-58"
+
+[[cx]]
+id = "CX-673"
+shortcut = "Close the base equation from limb packets alone on a standing robot"
+case = "A 2 kg point mass on a massless leg has free acceleration −9.81 m/s². The contact row supplies 19.62 N and gives zero vertical acceleration."
+numeric = true
+plan_case = "numbers"
+rule = "Limb packets contribute terms to a coupled whole-robot solve that retains contact constraints."
+rule_ids = ["GATE-PHYLUM-09"]
+defined_in = "§17.21"
+label = "DESIGN"
+control_kind = "mutation"
+plant = [
+  { id = "N17b-27:limb-packet-standing", defect = "Skip constraint rows when all limbs are archetype instances", expect = "Omitting the contact row gives −9.81 m/s² while the constrained vertical acceleration is 0", gates = ["GATE-PHYLUM-09"] },
+]
+due = "M2"
+slug = "limb-packet-standing"
+
+[[cx]]
+id = "CX-674"
+shortcut = "Invert a semidefinite limb packet at its port"
+case = "Eliminating axis e₁ from unit inertia leaves I − e₁e₁ᵀ = diag(0,1,1,1,1,1). Every eigenvalue is nonnegative but Cholesky encounters a zero pivot at index 0."
+numeric = true
+plan_case = "numbers"
+rule = "Accept a positive semidefinite packet and refuse to invert it at a singular port under clause 5."
+rule_ids = ["GATE-PHYLUM-09"]
+defined_in = "§17.21"
+same_as = "CX-024"
+label = "DESIGN"
+control_kind = "planted-input"
+plant = [
+  { id = "N17b-27:limb-packet-singular", defect = "Submit the singular projector for port inversion", removed_check = "Disable the zero-pivot check of the packet factorization", expect = "Clause 5 detects an attempted inverse of the singular packet", gates = ["GATE-PHYLUM-09"] },
+]
+due = "M2"
+slug = "limb-packet-singular"

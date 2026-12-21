@@ -350,7 +350,7 @@ fn cx165_variance_scalings() {
 }
 
 #[test]
-fn limb_packet_standing_accel() {
+fn cx673_point_mass_contact_row() {
     // Centimetres and centinewtons let the free and constrained equations
     // be checked with the same exact integer residual.
     let mass = 2;
@@ -363,7 +363,7 @@ fn limb_packet_standing_accel() {
 }
 
 #[test]
-fn limb_packet_singular_psd() {
+fn cx674_projector_zero_pivot() {
     // Eliminate one joint, then test the six basis vectors. This diagonal
     // projector is PSD, while its first pivot makes inversion impossible.
     let s = [1_i32, 0, 0, 0, 0, 0];
@@ -559,8 +559,10 @@ fn cx_phylum_allocation() {
         .iter()
         .position(|b| b.owner == "N17-CX")
         .unwrap();
-    // Replay the request at the time it was issued, excluding later allocations.
+    // Replay the request at the time it was issued, excluding later allocations and requests still pending.
     ledger.blocks.truncate(expected + 1);
+    ledger.blocks.retain(|b| b.first.is_some());
+    let expected = ledger.blocks.len() - 1;
     let block = &mut ledger.blocks[expected];
     let range = (block.first, block.last);
     block.first = None;

@@ -24,7 +24,7 @@ use frob_core::testkit::registry::{Counterexample, Counterexamples, PlanCase, Re
 use crate::alloc::{AllocationLedger, validate_cx_rows};
 use crate::counterexamples::chapters::{
     PLAN_TIME_CX_CHAPTERS, PLAN_TIME_CX_COUNT, PLAN_TIME_CX_MAX_ID, PLAN_TIME_SAME_AS_COUNT,
-    PLAN_TIME_WORD_ONLY_COUNT, cx_number,
+    PLAN_TIME_WORD_ONLY_COUNT, PLAN_TIME_WORD_ONLY_IDS, cx_number,
 };
 use crate::pilots::{PilotRegister, RerunStatus, load_register, rerun_status_in};
 use crate::reasons::HarnessReason;
@@ -241,6 +241,7 @@ pub fn validate_report(
     let mut plan_time_nums: BTreeSet<u64> = BTreeSet::new();
     let mut plan_time_count = 0usize;
     let mut plan_time_word_only_count = 0usize;
+    let mut unplanned_word_only: Vec<&str> = Vec::new();
     let mut plan_time_same_as_count = 0usize;
     let mut appended_count = 0usize;
     let mut appended_same_as_count = 0usize;
@@ -285,6 +286,9 @@ pub fn validate_report(
             plan_time_count += 1;
             if row.plan_case == PlanCase::Words {
                 plan_time_word_only_count += 1;
+                if !PLAN_TIME_WORD_ONLY_IDS.contains(&row.id.as_str()) {
+                    unplanned_word_only.push(&row.id);
+                }
             }
             if !row.same_as.trim().is_empty() {
                 plan_time_same_as_count += 1;
@@ -335,6 +339,16 @@ pub fn validate_report(
         });
     }
 
+    // A wrong word-only total names the rows the plan does not mark word-only.
+    let unplanned = if unplanned_word_only.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; not word-only in the plan: {}",
+            unplanned_word_only.join(", ")
+        )
+    };
+
     // Plan-time totals: checked in full when no chapter is pending; upper bounds always checked
     // so e.g. marking CX-012 as `plan_case = "words"` alongside the 17 word-only entries fails.
     if pending_chapters.is_empty() {
@@ -352,7 +366,7 @@ pub fn validate_report(
                 "counterexamples.toml",
                 HarnessReason::CxCountMismatch,
                 format!(
-                    "plan-time word-only (`plan_case = \"words\"`) count is {plan_time_word_only_count}, expected {PLAN_TIME_WORD_ONLY_COUNT}"
+                    "plan-time word-only (`plan_case = \"words\"`) count is {plan_time_word_only_count}, expected {PLAN_TIME_WORD_ONLY_COUNT}{unplanned}"
                 ),
             ));
         }
@@ -371,7 +385,7 @@ pub fn validate_report(
                 "counterexamples.toml",
                 HarnessReason::CxCountMismatch,
                 format!(
-                    "plan-time word-only (`plan_case = \"words\"`) count is {plan_time_word_only_count}, exceeding plan-time total {PLAN_TIME_WORD_ONLY_COUNT}"
+                    "plan-time word-only (`plan_case = \"words\"`) count is {plan_time_word_only_count}, exceeding plan-time total {PLAN_TIME_WORD_ONLY_COUNT}{unplanned}"
                 ),
             ));
         }

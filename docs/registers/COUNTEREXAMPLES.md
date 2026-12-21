@@ -157,6 +157,20 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-150 | §16.5 | GATE-KIN-04 | M1 | — | A world whose solver gave up can be scored as a failed episode |
 | CX-151 | §16.10 | GATE-FID-03 | M2 | — | The referee can adjudicate every scenario the fast tiers run |
 | CX-152 | §16.11 | GATE-FID-07 | M2 | — | A sampled CPU referee shadows most of a GPU run |
+| CX-153 | §17.11 | GATE-PHYLUM-01 | M2 | — | Quotient a design sweep by every mechanical symmetry |
+| CX-154 | §17.11 | GATE-PHYLUM-01, KILL-QUOTIENT | M2 | — | Merge ballast placements with equal first moments |
+| CX-155 | §17.11 | GATE-PHYLUM-05 | M2 | — | Prune designs by summing peak current demands |
+| CX-156 | §17.11 | — | M2 | — | Reuse orbit results at unchanged world addresses |
+| CX-157 | §17.11 | GATE-PHYLUM-01, KILL-QUOTIENT | M2 | — | Infer trace equality from digest equality alone |
+| CX-158 | §17.11 | — | M2 | — | Build a memo key from a remembered subset of the inputs |
+| CX-159 | §17.11 | — | M2 | — | Reuse episodes after a contact-coupled mass edit |
+| CX-160 | §17.5 | — | M2 | — | Use mean size divided by maximum size as the padding cost |
+| CX-161 | §17.5 | — | M2 | — | Always split to the bucket cap |
+| CX-162 | §17.14 | GATE-PHYLUM-03, KILL-PHYLUM | M2 | — | Report a mixed-batch speedup against only the sequential comparator |
+| CX-163 | §17.6 | KILL-FAMILYLANE | M2 | — | Multiply a pruning ratio by a kernel speedup measured on different work |
+| CX-164 | §17.9, §17.21 | KILL-SPECIALIZE, KILL-LIMBKERNEL | M2 | — | Fund a specialized recursion without measuring the fraction it can improve |
+| CX-165 | §17.13 | GATE-PHYLUM-06, KILL-FDGRAD | M2 | — | Differentiate a binary or diverged trajectory over the entire horizon |
+| CX-166 | §17.10 | GATE-PHYLUM-07 | M2 | — | Split designs into training and held-out sets by seed alone |
 | CX-167 | §18.3 | GATE-TRAC-07 | M3 | — | A positive nominal gap is clearance |
 | CX-168 | §18.3 | GATE-TRAC-07 | M3 | — | Two swept volumes that overlap in space collide |
 | CX-169 | §18.4 | GATE-TRAC-06, GATE-TRAC-03 | M1 | — | If the gap is positive at both ends of a step, no contact occurred in it |
@@ -663,5 +677,7 @@ Generated from `crates/frob-conformance/registry/counterexamples.toml` (`frob.ga
 | CX-670 | §45.11 | GATE-GAUNT-01 | M1 | — | The gate failed and was recorded, so the bead closes recorded |
 | CX-671 | §45.11 | GATE-GAUNT-01 | M1 | — | Any decision record will do behind a withdrawn close |
 | CX-672 | §45.11 | GATE-GAUNT-01 | M0 | — | A decision taken after its exit review needs no later exit to wait on it |
+| CX-673 | §17.21 | GATE-PHYLUM-09 | M2 | — | Close the base equation from limb packets alone on a standing robot |
+| CX-674 | §17.21 | GATE-PHYLUM-09 | M2 | — | Invert a semidefinite limb packet at its port |
 
-Summary: 658 counterexamples.
+Summary: 674 counterexamples.

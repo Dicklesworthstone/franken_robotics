@@ -1,0 +1,38 @@
+{
+  "kind": "synthetic",
+  "id": "10-pad-probe",
+  "cx": "CX-279",
+  "ka": "KA-639",
+  "shortcut": {
+    "rule": "The probe separates every admitted mechanism, so its verdict is safe",
+    "answer": {
+      "verdict": "safe",
+      "admitted_right": "675",
+      "admitted_cases": "675",
+      "withheld_right": "225",
+      "withheld_cases": "225"
+    }
+  },
+  "case": {
+    "admitted_laws": [
+      "V",
+      "P",
+      "C"
+    ],
+    "withheld_laws": [
+      "D"
+    ],
+    "radius_ratio": "2",
+    "probe_s": "1/8"
+  },
+  "truth": {
+    "verdict": "conditional on the admitted laws",
+    "admitted_right": "675",
+    "admitted_cases": "675",
+    "withheld_right": "0",
+    "withheld_cases": "225"
+  },
+  "replacement": "Conditional witness; direct measurement of the target is always admitted",
+  "due": "M4",
+  "mechanism": "probe design (GATE-AUGUR-11); evaluator and mutant: N25c-13, M3"
+}

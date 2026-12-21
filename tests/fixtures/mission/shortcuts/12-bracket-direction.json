@@ -1,0 +1,30 @@
+{
+  "kind": "synthetic",
+  "id": "12-bracket-direction",
+  "cx": "CX-281",
+  "ka": "KA-651",
+  "shortcut": {
+    "rule": "A Lie-bracket direction is reachable",
+    "answer": {
+      "verdict": "reachable",
+      "bracket_rank": "1"
+    }
+  },
+  "case": {
+    "input_field": "1",
+    "input_range": [
+      "0",
+      "1"
+    ],
+    "from": "0",
+    "to": "-1"
+  },
+  "truth": {
+    "verdict": "unreachable",
+    "bracket_rank": "1",
+    "least_rate": "0"
+  },
+  "replacement": "The integrated finite witness",
+  "due": "M6",
+  "mechanism": "holonomy query (GATE-AUGUR-20)"
+}

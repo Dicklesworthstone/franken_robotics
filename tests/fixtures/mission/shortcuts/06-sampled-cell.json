@@ -1,0 +1,50 @@
+{
+  "kind": "synthetic",
+  "id": "06-sampled-cell",
+  "cx": "CX-275",
+  "ka": "",
+  "shortcut": {
+    "rule": "Sample points in a cell fail, so the cell is excluded",
+    "answer": {
+      "verdict": "excluded",
+      "failing_samples": "3",
+      "docking_excluded": "217",
+      "docking_unresolved": "0"
+    }
+  },
+  "case": {
+    "stance": {
+      "u_per_m": "3",
+      "rating_n": "160",
+      "weight_n": "400",
+      "px_nm": "60",
+      "py_nm": "30",
+      "v_cell_per_m": [
+        "4",
+        "6"
+      ],
+      "v_samples_per_m": [
+        "5",
+        "11/2",
+        "6"
+      ]
+    },
+    "docking": {
+      "u_first": "1/2",
+      "u_step": "1/32",
+      "u_points": "17",
+      "eps_step": "1/64",
+      "eps_points": "33"
+    }
+  },
+  "truth": {
+    "verdict": "unresolved",
+    "failing_samples": "3",
+    "feasible_at_v_per_m": "4",
+    "docking_excluded": "208",
+    "docking_unresolved": "9"
+  },
+  "replacement": "A certificate valid over the cell; otherwise unresolved",
+  "due": "M1",
+  "mechanism": "proof rule 1 (GATE-AUGUR-01)"
+}

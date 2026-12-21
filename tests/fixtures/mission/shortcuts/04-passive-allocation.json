@@ -1,0 +1,39 @@
+{
+  "kind": "synthetic",
+  "id": "04-passive-allocation",
+  "cx": "CX-273",
+  "ka": "KA-626",
+  "shortcut": {
+    "rule": "A feasible allocation exists, so the body is admitted",
+    "answer": {
+      "verdict": "admitted",
+      "f_pp_n": "155",
+      "f_pm_n": "135",
+      "f_mp_n": "105",
+      "f_mm_n": "5"
+    }
+  },
+  "case": {
+    "u_per_m": "3",
+    "v_per_m": "4",
+    "ratings_n": [
+      "160",
+      "160",
+      "160",
+      "160"
+    ],
+    "weight_n": "400",
+    "px_nm": "60",
+    "py_nm": "30"
+  },
+  "truth": {
+    "verdict": "rejected",
+    "f_pp_n": "175",
+    "f_pm_n": "115",
+    "f_mp_n": "85",
+    "f_mm_n": "25"
+  },
+  "replacement": "The authority that realizes the allocation, and the observations that arrive in time, are part of the certificate",
+  "due": "M1",
+  "mechanism": "stance family (GATE-AUGUR-02)"
+}

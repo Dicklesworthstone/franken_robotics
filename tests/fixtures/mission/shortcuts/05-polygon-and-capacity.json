@@ -1,0 +1,44 @@
+{
+  "kind": "synthetic",
+  "id": "05-polygon-and-capacity",
+  "cx": "CX-274",
+  "ka": "KA-625",
+  "shortcut": {
+    "rule": "The support polygon contains the load and total capacity suffices",
+    "answer": {
+      "verdict": "screen count",
+      "bodies": "2304",
+      "covered": "1710"
+    }
+  },
+  "case": {
+    "u_per_m": [
+      "2",
+      "3",
+      "4"
+    ],
+    "v_per_m": [
+      "2",
+      "3",
+      "4"
+    ],
+    "ratings_n": [
+      "0",
+      "80",
+      "160",
+      "240"
+    ],
+    "weight_n": "400",
+    "px_nm": "60",
+    "py_nm": "30"
+  },
+  "truth": {
+    "verdict": "exact count",
+    "bodies": "2304",
+    "covered": "114",
+    "screen_false_accepts": "1596"
+  },
+  "replacement": "Per-foot ratings and moment balance together",
+  "due": "M1",
+  "mechanism": "stance grid (GATE-AUGUR-02)"
+}

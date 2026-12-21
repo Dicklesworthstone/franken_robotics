@@ -1,0 +1,53 @@
+{
+  "kind": "synthetic",
+  "id": "02-pairwise-labels",
+  "cx": "CX-271",
+  "ka": "KA-644",
+  "shortcut": {
+    "rule": "Variants that are pairwise compatible can share a controller",
+    "answer": {
+      "verdict": "shared command exists",
+      "compatible_pairs": "3",
+      "labels_needed": "1"
+    }
+  },
+  "case": {
+    "command_range": [
+      "0",
+      "1"
+    ],
+    "variants": [
+      {
+        "a_b_c": [
+          "1",
+          "0",
+          "2/3"
+        ]
+      },
+      {
+        "a_b_c": [
+          "0",
+          "1",
+          "2/3"
+        ]
+      },
+      {
+        "a_b_c": [
+          "-1",
+          "-1",
+          "-1"
+        ]
+      }
+    ]
+  },
+  "truth": {
+    "verdict": "no shared command",
+    "compatible_pairs": "3",
+    "labels_needed": "2",
+    "others_need_sum": "4/3",
+    "last_allows_sum": "1"
+  },
+  "replacement": "Minimal conflict sets, not pairs",
+  "due": "M4",
+  "mechanism": "label query (GATE-AUGUR-19)"
+}

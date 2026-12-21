@@ -24,6 +24,7 @@ use frob_conformance::register::late::late_counts;
 use frob_conformance::register::print::print_register_bytes;
 use frob_conformance::register::validate::{Register, ValidationContext, parse_and_validate_bytes};
 use frob_core::id::hash_blob;
+use frob_core::registry::toml::{self, Fields, Value};
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -168,8 +169,8 @@ fn remove_amendment_block(raw: &str, amd_id: &str) -> String {
 }
 
 /// Build a `seeded_kill_rows` map containing every kill row EXCEPT `excluded_ids`
-/// (reversing any post-seed `trigger`/`fallback` amendments so every existing kill
-/// row replays from its original pre-amendment seed).
+/// (reversing any post-seed `trigger`/`fallback`/`decided`/`reads` amendments so every
+/// existing kill row replays from its original pre-amendment seed).
 fn seeded_map_excluding(reg: &Register, excluded_ids: &[&str]) -> BTreeMap<String, SeededKillRow> {
     let excluded: BTreeSet<&str> = excluded_ids.iter().copied().collect();
     let mut map = BTreeMap::new();
@@ -190,8 +191,11 @@ fn seeded_map_excluding(reg: &Register, excluded_ids: &[&str]) -> BTreeMap<Strin
                     AmendmentField::Trigger => seed.trigger = amd.old.clone(),
                     AmendmentField::Fallback => seed.fallback = amd.old.clone(),
                     AmendmentField::Decided => seed.decided = Some(amd.old.clone()),
+                    AmendmentField::Reads => {
+                        seed.reads = reads_list(&amd.old)
+                            .expect("a reads amendment's `old` is a TOML string array");
+                    }
                     AmendmentField::Introduce
-                    | AmendmentField::Reads
                     | AmendmentField::Threshold
                     | AmendmentField::Claim => {}
                 }
@@ -200,6 +204,22 @@ fn seeded_map_excluding(reg: &Register, excluded_ids: &[&str]) -> BTreeMap<Strin
         }
     }
     map
+}
+
+/// The `reads` list on one side of a `reads` amendment: a TOML string array such as
+/// `[]` or `["PILOT-SINEW-01"]`, parsed the way the register's replay parses it.
+fn reads_list(raw: &str) -> Option<Vec<String>> {
+    let doc = format!("reads = {raw}\n");
+    let mut top = Fields::new(toml::parse(doc.as_bytes()).ok()?, "amendment.reads");
+    let items = top.require_array("reads").ok()?;
+    top.finish().ok()?;
+    items
+        .into_iter()
+        .map(|item| match item.value {
+            Value::Str(s) => Some(s),
+            _ => None,
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------

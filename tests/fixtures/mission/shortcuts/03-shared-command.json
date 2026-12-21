@@ -1,0 +1,40 @@
+{
+  "kind": "synthetic",
+  "id": "03-shared-command",
+  "cx": "CX-272",
+  "ka": "KA-628",
+  "shortcut": {
+    "rule": "A command exists for each design, so one exists for the family",
+    "answer": {
+      "verdict": "shared command exists",
+      "commands_from": "1/2",
+      "commands_to": "2"
+    }
+  },
+  "case": {
+    "gain": [
+      "1/2",
+      "2"
+    ],
+    "command": [
+      "0",
+      "2"
+    ],
+    "offset": [
+      "0",
+      "1/4"
+    ],
+    "target": [
+      "3/4",
+      "5/4"
+    ]
+  },
+  "truth": {
+    "verdict": "no shared command",
+    "needs_at_least": "2",
+    "allows_at_most": "5/8"
+  },
+  "replacement": "The prefix is explicit",
+  "due": "M1",
+  "mechanism": "pusher battery (GATE-AUGUR-04)"
+}

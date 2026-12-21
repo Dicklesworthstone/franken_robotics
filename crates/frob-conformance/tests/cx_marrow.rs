@@ -120,10 +120,9 @@ fn seeded() -> Vec<Control> {
             assert_eq!(Some(f), row.plant[0].fixture.as_ref());
             frob_conformance::control_runner::verify_synthetic_fixture(&root(), f).unwrap();
         } else {
-            assert_eq!(
-                ctrl.feature.as_deref(),
-                PLANTS[i].split_once(':').map(|p| p.1)
-            );
+            // A known answer that shares the plant may name the feature with its crate.
+            let feature = ctrl.feature.as_deref().and_then(|f| f.rsplit('/').next());
+            assert_eq!(feature, PLANTS[i].split_once(':').map(|p| p.1));
         }
         slice.push(ctrl.clone());
     }
@@ -228,7 +227,15 @@ fn cx_late_slug_mapped() {
     let mapped = fs::read_to_string(dir.join(COUNTEREXAMPLES_PATH)).unwrap();
     assert!(mapped.contains(&format!("id = \"{}\"", c.ids[9])));
     assert!(!mapped.contains("id = \"turn-count-is-state\""));
-    validate_provisional_tags(&dir, &c.ledger, "M1", &[]).unwrap();
+    // Other registries keep their own due tags in this copy; none may be a counterexample's.
+    let late = validate_provisional_tags(&dir, &c.ledger, "M1", &[]).err();
+    assert!(
+        !late
+            .iter()
+            .flatten()
+            .any(|t| t.file == COUNTEREXAMPLES_PATH),
+        "{late:?}"
+    );
     let bad = mapped.replace(
         &format!("id = \"{}\"", c.ids[9]),
         "id = \"turn-count-is-state\"",
@@ -274,7 +281,9 @@ fn cx_controls_fire() {
         } else {
             missed += 1;
         }
-        let waiting = is_placeholder_target(&ctrl.target);
+        // A plant named only by its Bead waits, unless its feature names the crate that builds it.
+        let waiting = is_placeholder_target(&ctrl.target)
+            && !ctrl.feature.as_deref().is_some_and(|f| f.contains('/'));
         pending += usize::from(waiting);
         let milestone = Milestone::parse(marrow::DUE[i]).unwrap();
         let mut config = ControlRunnerConfig::new(ws.clone(), milestone);

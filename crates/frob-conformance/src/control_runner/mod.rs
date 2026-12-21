@@ -991,6 +991,10 @@ fn check_control_plantable(
         | ControlKind::PlantedDesign
         | ControlKind::PlantedWorld
         | ControlKind::Aa => {
+            // The catalogue names a shortcut's evaluator; the module knows its fixture file.
+            if let Some(row) = crate::fixtures::shortcuts::row_of_target(&ctrl.target) {
+                return verify_synthetic_fixture(&config.workspace_root, &row.path()).map(|_| ());
+            }
             let fx = ctrl
                 .fixture
                 .as_deref()
@@ -1014,6 +1018,9 @@ pub fn evaluate_control_default(
     gate_id: &str,
     config: &ControlRunnerConfig,
 ) -> ControlEval {
+    if let Some(eval) = crate::fixtures::shortcuts::plant(ctrl, &config.workspace_root) {
+        return eval;
+    }
     match ctrl.kind {
         ControlKind::Mutation => {
             let route = match mutation::resolve_mutation_route(

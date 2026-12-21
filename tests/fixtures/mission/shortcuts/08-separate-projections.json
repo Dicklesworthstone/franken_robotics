@@ -1,0 +1,32 @@
+{
+  "kind": "synthetic",
+  "id": "08-separate-projections",
+  "cx": "CX-277",
+  "ka": "KA-641",
+  "shortcut": {
+    "rule": "Each projection of the product covers its marginal outcomes",
+    "answer": {
+      "verdict": "(1, 0) admitted",
+      "set_a_b": "00 01 10 11"
+    }
+  },
+  "case": {
+    "z_range": [
+      "0",
+      "1"
+    ],
+    "thresholds": [
+      "3/5",
+      "2/5"
+    ]
+  },
+  "truth": {
+    "verdict": "(1, 0) unreachable",
+    "b_alone_from": "2/5",
+    "b_alone_below": "3/5",
+    "set_a_b": "00 01 11"
+  },
+  "replacement": "Enclose the joint outcome set",
+  "due": "M4",
+  "mechanism": "product dominance (GATE-AUGUR-16)"
+}

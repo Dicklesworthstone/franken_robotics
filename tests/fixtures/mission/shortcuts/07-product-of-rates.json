@@ -1,0 +1,26 @@
+{
+  "kind": "synthetic",
+  "id": "07-product-of-rates",
+  "cx": "CX-276",
+  "ka": "KA-631",
+  "shortcut": {
+    "rule": "Both stages succeed 95% of the time, so the mission succeeds 90.25%",
+    "answer": {
+      "verdict": "fixed by the marginals",
+      "rate": "361/400"
+    }
+  },
+  "case": {
+    "worlds": "20",
+    "failing_per_stage": "1"
+  },
+  "truth": {
+    "verdict": "joint law required",
+    "rate_if_failures_differ": "9/10",
+    "rate_if_failures_coincide": "19/20",
+    "rate_if_independent": "361/400"
+  },
+  "replacement": "Joint law or additive budgets",
+  "due": "M1",
+  "mechanism": "chance constraints (N25a-11, GATE-AUGUR-01)"
+}

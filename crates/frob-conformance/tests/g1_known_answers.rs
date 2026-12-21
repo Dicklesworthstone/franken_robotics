@@ -12,6 +12,7 @@ use std::io::{self, Write as _};
 use std::process::ExitCode;
 
 use frob_conformance::control_matrix;
+use frob_conformance::fixtures::shortcuts;
 use frob_conformance::tiers::{
     TableError, TierTable, builtins, runner::tier_main_with_peers, stance,
 };
@@ -66,6 +67,7 @@ fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
         .and_then(ka_doctrine::extend)
         .and_then(ka_part0_8_controls::extend)
         .and_then(stance::extend)
+        .and_then(shortcuts::extend)
         .and_then(adopted::extend)
         .and_then(control_matrix::extend_g1_table)?;
     let g0 = builtins::g0_table()

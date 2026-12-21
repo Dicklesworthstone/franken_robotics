@@ -1,0 +1,43 @@
+{
+  "kind": "synthetic",
+  "id": "11-root-is-mechanism",
+  "cx": "CX-280",
+  "ka": "KA-654",
+  "shortcut": {
+    "rule": "A root of the synthesis equations is a mechanism",
+    "answer": {
+      "verdict": "one circuit",
+      "roots_accepted": "2"
+    }
+  },
+  "case": {
+    "ground_crank_coupler_rocker": [
+      "4",
+      "1",
+      "4",
+      "3"
+    ],
+    "poses": [
+      {
+        "crank_cosine": "1",
+        "b_x": "11/3",
+        "b_y_squared": "80/9",
+        "b_side": "above"
+      },
+      {
+        "crank_cosine": "-1",
+        "b_x": "11/5",
+        "b_y_squared": "144/25",
+        "b_side": "below"
+      }
+    ]
+  },
+  "truth": {
+    "verdict": "two circuits",
+    "orientation_first": "-1",
+    "orientation_second": "1"
+  },
+  "replacement": "Circuit and branch certificates",
+  "due": "M4",
+  "mechanism": "linkage lane (GATE-AUGUR-17)"
+}

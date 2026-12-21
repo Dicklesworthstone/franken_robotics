@@ -1,0 +1,39 @@
+{
+  "kind": "synthetic",
+  "id": "01-midpoint",
+  "cx": "CX-270",
+  "ka": "KA-627",
+  "shortcut": {
+    "rule": "The midpoint of two feasible designs is feasible",
+    "answer": {
+      "verdict": "feasible",
+      "midpoint_e": "9/20",
+      "midpoint_w_n": "29/20",
+      "positive_pair_n": "19/20",
+      "pair_cap_n": "1"
+    }
+  },
+  "case": {
+    "foot_cap_n": "1/2",
+    "designs": [
+      {
+        "e": "0",
+        "w_n": "19/10"
+      },
+      {
+        "e": "9/10",
+        "w_n": "1"
+      }
+    ]
+  },
+  "truth": {
+    "verdict": "infeasible",
+    "midpoint_e": "9/20",
+    "midpoint_w_n": "29/20",
+    "positive_pair_n": "841/800",
+    "pair_cap_n": "1"
+  },
+  "replacement": "Convexity is claimed only in a chart where the constraints are affine, with design-independent mission vertices; mass-geometry coupling is kept when CAD edits are lowered",
+  "due": "M1",
+  "mechanism": "stance lowering (GATE-AUGUR-02)"
+}

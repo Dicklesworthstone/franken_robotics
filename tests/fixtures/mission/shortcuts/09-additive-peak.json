@@ -1,0 +1,31 @@
+{
+  "kind": "synthetic",
+  "id": "09-additive-peak",
+  "cx": "CX-278",
+  "ka": "KA-643",
+  "shortcut": {
+    "rule": "The per-component limits are met, so the assembly is feasible; and its converse, an additive peak rule",
+    "answer": {
+      "verdict": "no feasible deadline",
+      "schedules_first_deadline": "0",
+      "schedules_second_deadline": "0"
+    }
+  },
+  "case": {
+    "fingers": "2",
+    "powered_ticks_per_finger": "1",
+    "fingers_powered_per_tick": "1",
+    "deadlines_ticks": [
+      "1",
+      "2"
+    ]
+  },
+  "truth": {
+    "verdict": "feasible in 2 ticks",
+    "schedules_first_deadline": "0",
+    "schedules_second_deadline": "2"
+  },
+  "replacement": "The joint, time-dependent resource contract",
+  "due": "M1",
+  "mechanism": "bus schedule analysis (GATE-AUGUR-17); the co-design lane at M4"
+}

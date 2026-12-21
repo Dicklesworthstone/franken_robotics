@@ -420,6 +420,74 @@ fn headerless_fixture_does_not_load() {
 }
 
 #[test]
+fn json_kind_key_names_the_fixture_kind() {
+    let root = registry::root().expect("workspace root");
+    let synthetic = load_fixture(&root.join("fixtures/reflex/synthetic_trot.json"))
+        .expect("JSON kind marks a synthetic input");
+    assert_eq!(synthetic.header.kind, FixtureKind::Synthetic);
+    assert!(synthetic.is_synthetic());
+
+    let oracle = load_fixture(&root.join("tests/fixtures/oracle/characters/D4.json"))
+        .expect("analytic fixture with a nested script path");
+    assert!(!oracle.is_synthetic());
+    let FixtureKind::Oracle { pin, date, capture } = oracle.header.kind else {
+        panic!("D4 must be a pinned oracle");
+    };
+    assert!(!pin.is_empty() && !date.is_empty());
+    assert_eq!(capture, "tools/oracle/characters.py");
+
+    let recorded = load_fixture_from_bytes(
+        Path::new("fixtures/private_recording.json"),
+        br#"{"kind":"recorded","private_scene":true}"#.to_vec(),
+        ClaimKind::KnownAnswer,
+    )
+    .expect("recorded kind retains the privacy mark");
+    assert_eq!(recorded.header.kind, FixtureKind::Recorded);
+    assert!(recorded.is_private());
+    assert!(!recorded.is_synthetic());
+}
+
+#[test]
+fn json_kind_alias_preserves_header_checks() {
+    let load = |input: &[u8]| {
+        load_fixture_from_bytes(
+            Path::new("fixtures/alias.json"),
+            input.to_vec(),
+            ClaimKind::Parity,
+        )
+    };
+    for body in [
+        r#"{"kind":"envelope"}"#,
+        r#"{"kind":null}"#,
+        r#"{"payload":{"kind":"recorded"}}"#,
+    ] {
+        assert!(matches!(
+            load(body.as_bytes()),
+            Err(FixtureError::MissingHeader { .. })
+        ));
+    }
+    for body in [
+        r#"{"fixture_kind":"unknown","kind":"recorded"}"#,
+        r#"{"fixture_kind":null,"kind":"recorded"}"#,
+    ] {
+        assert!(matches!(
+            load(body.as_bytes()),
+            Err(FixtureError::InvalidHeader { .. })
+        ));
+    }
+    assert!(matches!(
+        load(br#"{"kind":"oracle","oracle":"analytic"}"#),
+        Err(FixtureError::InvalidOracleHeader { missing, .. })
+            if missing == ["pin", "date", "capture"]
+    ));
+    assert!(
+        load(br#"{"synthetic":true,"kind":"recorded"}"#)
+            .expect("the synthetic marker still applies")
+            .is_synthetic()
+    );
+}
+
+#[test]
 fn unlabeled_record_refused() {
     // Case A: Stripped-origin Gauntlet receipt on a scratch Git repository (steps 1..=6 pass;
     // Step 7 `origin_labels_admissible` refuses with `reason=origin-label-mismatch`).

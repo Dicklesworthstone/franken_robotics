@@ -1742,6 +1742,113 @@ due = "M2"
 }
 
 #[test]
+fn due_moves_only_forward() {
+    let ws = scratch_dir("due_moves_only_forward");
+    let catalogue = |due: &str| {
+        format!(
+            r#"schema = "frob.gauntlet.counterexamples/1"
+[[cx]]
+id = "CX-384"
+shortcut = "deferred check"
+case = "fails at 2"
+numeric = true
+plan_case = "numbers"
+rule = "GATE-SYN-01"
+rule_ids = ["GATE-SYN-01"]
+defined_in = "§37"
+label = "DESIGN"
+control_kind = "mutation"
+plant = "N37-CX:p1"
+due = "{due}"
+"#
+        )
+    };
+    write_scratch_tree(
+        &ws,
+        &minimal_gates_toml(&["GATE-SYN-01"]),
+        None,
+        &catalogue("M2"),
+        "schema = \"frob.gauntlet.known-answers/1\"\n",
+        None,
+        None,
+    );
+    for (stated, expected) in [("M2", "M2"), ("M4", "M2"), ("M1", "M1"), ("M3", "M1")] {
+        fs::write(ws.join(COUNTEREXAMPLES_PATH), catalogue(stated)).expect("write catalogue");
+        let out = seed_tree(&ws, None).expect("seed");
+        assert_eq!(out.controls.len(), 1);
+        assert_eq!(out.controls[0].due.as_deref(), Some(expected), "{stated}");
+    }
+    assert!(seed_tree(&ws, None).expect("replay").is_noop());
+}
+
+#[test]
+fn each_plant_has_its_own_defect() {
+    for (text, expected) in [
+        (
+            "Mutation N13-18:M1 raises the normal component. Mutation N13-18:M2 reverses the sign.",
+            [
+                "Mutation N13-18:M1 raises the normal component.",
+                "Mutation N13-18:M2 reverses the sign.",
+            ],
+        ),
+        (
+            "Elimination drops a term (plants N13-18:M1, N13-18:M2)",
+            [
+                "N13-18:M1: Elimination drops a term (plants N13-18:M1, N13-18:M2)",
+                "N13-18:M2: Elimination drops a term (plants N13-18:M1, N13-18:M2)",
+            ],
+        ),
+        (
+            "friction disabled; a wrong coefficient (plant N13-18:M1, N13-18:M2)",
+            [
+                "N13-18:M1: friction disabled; a wrong coefficient (plant N13-18:M1, N13-18:M2)",
+                "N13-18:M2: friction disabled; a wrong coefficient (plant N13-18:M1, N13-18:M2)",
+            ],
+        ),
+        (
+            "N13-18:M10 drops a term; N13-18:M1 reverses the sign",
+            ["N13-18:M10 drops a term", "N13-18:M1 reverses the sign"],
+        ),
+    ] {
+        let ws = scratch_dir("each_plant_has_its_own_defect");
+        let ka = format!(
+            r#"schema = "frob.gauntlet.known-answers/1"
+[[ka]]
+id = "KA-243"
+section = "§13"
+owner = "GATE-SYN-01"
+fixture = "syn"
+same_as = ""
+case = "Two plants"
+truth = {{ kind = "exact", value = 0 }}
+tolerance = {{ kind = "exact" }}
+tier = "G0"
+sites = ["host"]
+control = {{ text = "{text}", nc = [] }}
+derivation = "docs/derivations/marrow.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+"#
+        );
+        write_scratch_tree(
+            &ws,
+            &minimal_gates_toml(&["GATE-SYN-01"]),
+            None,
+            "schema = \"frob.gauntlet.counterexamples/1\"\n",
+            &ka,
+            None,
+            None,
+        );
+        let out = seed_tree(&ws, None).expect("seed two plants");
+        let defects: Vec<_> = out.controls.iter().map(|c| c.defect.as_str()).collect();
+        assert_eq!(defects, expected, "{text}");
+        assert!(seed_tree(&ws, None).expect("replay").is_noop());
+    }
+}
+
+#[test]
 fn target_written_once() {
     let ws = scratch_dir("target_written_once");
     let gates_toml = minimal_gates_toml(&["GATE-SYN-01"]);
@@ -2074,6 +2181,15 @@ fn seeded_controls_pass_bd025_loader() {
             }
         }
         let r1 = seed_tree(&ws, None).expect("seed live scratch pass 1");
+        // N38b-28 assigns this boundary replacement to the M1 mechanism.
+        // The linked Sensorium answer is due at M3 and must not delay it.
+        let boundary = r1
+            .controls
+            .iter()
+            .find(|c| c.id == "NC-0618")
+            .expect("KA-489 disjointness mutation");
+        assert_eq!(boundary.seed, "KA-489");
+        assert_eq!(boundary.due.as_deref(), Some("M1"));
         for rel in [COUNTEREXAMPLES_PATH, KNOWN_ANSWERS_PATH, CONTROLS_PATH] {
             assert_eq!(
                 notes(&ws.join(rel)),

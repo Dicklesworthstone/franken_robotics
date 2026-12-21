@@ -40,6 +40,7 @@ use crate::counterexamples::validate::{
 use crate::gates_v0::GateRegistry;
 use crate::known_answers::{format_registry_toml, format_row_toml, is_no_stated_control, row_key};
 use crate::pilots::PilotRegister;
+use crate::tiers::Milestone;
 
 /// Error returned when seeding fails due to I/O, parse, or catalogue validation errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -399,8 +400,8 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
                     }
                     existing.feature = None;
                 }
-                if derived_due.is_some() {
-                    existing.due = derived_due;
+                if let Some(due) = derived_due.as_deref() {
+                    refresh_due(&mut existing.due, due);
                 }
                 if derived_removed_check.is_some() {
                     existing.removed_check = derived_removed_check;
@@ -502,9 +503,7 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
                         {
                             ctrl.removed_check = Some(rc.trim().to_owned());
                         }
-                        if !row.due.trim().is_empty() {
-                            ctrl.due = Some(row.due.trim().to_owned());
-                        }
+                        refresh_due(&mut ctrl.due, &row.due);
                     }
                     if !seed_map.has_mapping_for_nc(&ka_id, nc_id) {
                         let pkey = if row.control.nc.len() == 1 && !row.fixture.trim().is_empty() {
@@ -545,9 +544,7 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
                     {
                         ctrl.removed_check = Some(rc.trim().to_owned());
                     }
-                    if !row.due.trim().is_empty() {
-                        ctrl.due = Some(row.due.trim().to_owned());
-                    }
+                    refresh_due(&mut ctrl.due, &row.due);
                 }
                 if !row.control.nc.contains(&nc_id) {
                     row.control.nc.push(nc_id.clone());
@@ -1259,16 +1256,42 @@ fn is_named_mutant_plant(plant_id: &str, cell_text: &str) -> bool {
     false
 }
 
+/// A plant may be due before the row that exercises it (N38b-28 sets
+/// NC-0618 to M1, while KA-489 is due at M3). Reseeding can bring the
+/// obligation forward, but cannot postpone it.
+fn refresh_due(due: &mut Option<String>, stated: &str) {
+    let stated = stated.trim();
+    if stated.is_empty() {
+        return;
+    }
+    if let Some(existing) = due.as_deref().and_then(Milestone::parse)
+        && Milestone::parse(stated).is_none_or(|new| existing <= new)
+    {
+        return;
+    }
+    *due = Some(stated.to_owned());
+}
+
+/// Use the same tokens as the allocator, so M1 cannot select M10's clause.
+/// Where a cell describes several plants together, retain the full context
+/// and identify which plant this control exercises.
 fn extract_plant_clause(cell_text: &str, plant_id: &str) -> String {
-    for part in cell_text.split(';') {
-        if part.contains(plant_id) {
-            let trimmed = part.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_owned();
-            }
+    let cell = cell_text.trim();
+    for clause in cell.split(';').map(str::trim) {
+        let plants = extract_plant_ids(clause);
+        if plants == [plant_id] {
+            return clause.to_owned();
+        }
+        if plants.iter().any(|p| p == plant_id)
+            && let Some(sentence) = clause
+                .split_inclusive(". ")
+                .map(str::trim)
+                .find(|s| extract_plant_ids(s) == [plant_id])
+        {
+            return sentence.to_owned();
         }
     }
-    cell_text.trim().to_owned()
+    format!("{plant_id}: {cell}")
 }
 
 fn derive_ka_expect(ka_id: &str, row: &Row, control_text: &str) -> String {

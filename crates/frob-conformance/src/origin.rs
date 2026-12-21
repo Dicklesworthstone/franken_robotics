@@ -169,7 +169,7 @@ impl std::error::Error for FixtureError {}
 ///
 /// Accepts comment-line headers (`# synthetic`, `# oracle`, `# recorded`, `# fixture: <kind>`),
 /// Markdown HTML comment headers (`<!-- fixture: <kind> -->`, `<!-- <kind> -->`), JSON
-/// `"fixture_kind"` objects, TOML `kind = "<kind>"`, and `PIN.txt` (`kind: <kind>`).
+/// `"fixture_kind"` or `"kind"` objects, TOML `kind = "<kind>"`, and `PIN.txt` (`kind: <kind>`).
 pub fn parse_fixture_header(bytes: &[u8], path: &Path) -> Result<FixtureHeader, FixtureError> {
     let text = std::str::from_utf8(bytes).map_err(|_| FixtureError::MissingHeader {
         path: path.to_path_buf(),
@@ -181,7 +181,7 @@ pub fn parse_fixture_header(bytes: &[u8], path: &Path) -> Result<FixtureHeader, 
         });
     }
 
-    // 1. JSON fixture with `"fixture_kind": "synthetic" | "oracle" | "recorded"`.
+    // 1. JSON fixture with a top-level kind header.
     if trimmed.starts_with('{') {
         return parse_json_fixture_header(bytes, path);
     }
@@ -235,10 +235,21 @@ fn parse_json_fixture_header(bytes: &[u8], path: &Path) -> Result<FixtureHeader,
             path: path.to_path_buf(),
         })?;
     let root = admitted.value();
-    let kind_str = if let Some(k) = root.get("fixture_kind").and_then(|v| v.as_str()) {
-        k
+    let kind_str = if let Some(k) = root.get("fixture_kind") {
+        k.as_str().ok_or_else(|| FixtureError::InvalidHeader {
+            path: path.to_path_buf(),
+            detail: "JSON fixture_kind must be a string".to_owned(),
+        })?
     } else if root.get("synthetic").and_then(|v| v.as_bool()) == Some(true) {
         "synthetic"
+    } else if let Some(k) = root
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .filter(|k| matches!(*k, "synthetic" | "oracle" | "recorded"))
+    {
+        // Mission and character fixtures use the TOML spelling. A domain
+        // discriminator such as "envelope" is still a missing header.
+        k
     } else {
         return Err(FixtureError::MissingHeader {
             path: path.to_path_buf(),

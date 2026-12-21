@@ -1,5 +1,6 @@
 {
   "kind": "synthetic",
+  "fixture_kind": "synthetic",
   "plant": "SPEC-C-03:cx-021",
   "mass_g": 1000,
   "radius_mm": 100,

@@ -47,7 +47,9 @@ fn check(target: &str, bytes: &[u8]) -> ControlEval {
         return stale("invalid geometry fixture");
     };
     let v = doc.root();
+    // `kind` is the oracle scanner's plant header and `fixture_kind` the origin lint's; both must say synthetic.
     if v.get("kind").and_then(|x| x.as_str()) != Some("synthetic")
+        || v.get("fixture_kind").and_then(|x| x.as_str()) != Some("synthetic")
         || v.get("plant").and_then(|x| x.as_str()) != Some(target)
     {
         return stale("expected matching synthetic mechanical plant");
@@ -61,7 +63,7 @@ fn check(target: &str, bytes: &[u8]) -> ControlEval {
 }
 
 fn support(v: &Json<'_>) -> Option<ControlEval> {
-    if v.as_object()?.len() != 5 {
+    if v.as_object()?.len() != 6 {
         return None;
     }
     let m = read_si(v, "mass_g", 1000)?;
@@ -88,7 +90,7 @@ fn support(v: &Json<'_>) -> Option<ControlEval> {
 }
 
 fn shell(v: &Json<'_>) -> Option<ControlEval> {
-    if v.as_object()?.len() != 8 {
+    if v.as_object()?.len() != 9 {
         return None;
     }
     let x = read_si(v, "length_mm", 1000)?;

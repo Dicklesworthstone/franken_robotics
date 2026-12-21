@@ -2512,3 +2512,19 @@ limits = [
 ]
 receipt = "blake3:8c1fed1e8dc2b134292629d8c43c64f68cb7dfa65d202080dc7d7cd5540c130c"
 synthetic = false
+
+[[pilot]]
+id = "PILOT-SINEW-02"
+mechanism = "hydraulic actuation, level L4"
+tier = "M"
+owner = "§15.14"
+bead = "N15b-21"
+work_package = "N15b-20"
+milestone = "M6"
+protocol = { path = "docs/pilots/sinew-hydraulic.md", blake3 = "blake3:bc1459cb726c8142b48134b13a7b245c27266334c54b1a4d564d301fb2086728", frozen = "2026-12-21", ledger_seq = "0001" }
+falsifier = "the port balance does not close: relative per-step residual > 1e-9 after the start-up transient or accumulated residual > 1e-6 of throughput energy at either step"
+ceiling = { statement = "opens one actuator class; no benefit to electric designs", value = "none on speed", basis = "§15.14 Moonshot table: hydraulic actuation (level L4) adds one actuator class with no speedup and no benefit to electric designs" }
+fallback = { ships = "electric levels L1 to L3 only", tier = "S", kill_gate = "to-register", proposed_wording = "not built until a consumer exists" }
+cost = { cpu_core_h = "0.0167", gpu_h = "0", wall_h = "0.0167", envelope = "E0" }
+tool = { name = "tools/pilots/sinew_hydraulic.py", pin = "blake3:1781d0cb49ce307e28c00d4839ff19bb657aea8ed9893684d5a00ba78bbf0fc3", site = "host" }
+status = "registered"

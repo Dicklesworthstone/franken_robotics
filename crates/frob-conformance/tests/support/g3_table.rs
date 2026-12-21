@@ -8,6 +8,8 @@ mod construction_mechanics;
 mod construction_monitors;
 #[path = "construction_scaling.rs"]
 mod construction_scaling;
+#[path = "ka_conventions_to_skeleton.rs"]
+mod ka_conventions_to_skeleton;
 
 use frob_conformance::tiers::{TableError, TierTable, builtins};
 
@@ -17,4 +19,5 @@ pub fn table() -> Result<TierTable, TableError> {
         .and_then(construction_mechanics::extend)
         .and_then(construction_monitors::extend)
         .and_then(construction_scaling::extend)
+        .and_then(ka_conventions_to_skeleton::extend_g3)
 }

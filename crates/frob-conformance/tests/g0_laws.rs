@@ -51,6 +51,8 @@ pub mod cx_doctrine;
 pub mod cx_marrow;
 #[path = "support/delivery_known_answers.rs"]
 pub mod delivery_known_answers;
+#[path = "support/ka_conventions_to_skeleton.rs"]
+pub mod ka_conventions_to_skeleton;
 #[path = "g0/kinesis_cx.rs"]
 pub mod kinesis_cx;
 #[path = "g0/pilot_funding.rs"]
@@ -136,6 +138,7 @@ fn g0_table() -> Result<TierTable, TableError> {
         .and_then(skel_cx::extend)
         .and_then(sinew_cx::extend)
         .and_then(spark_cx::extend)
+        .and_then(ka_conventions_to_skeleton::extend_g0)
         // `with_extensions` appends, so the table's own extensions must not be passed again.
         .and_then(|table| table.with_extensions(&[CX_CHAPTERS]))
 }

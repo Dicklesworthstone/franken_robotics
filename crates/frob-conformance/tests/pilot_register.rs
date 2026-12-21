@@ -4250,9 +4250,10 @@ fn ka_336_expression_and_tolerance_set() {
         "KA-336 must include the referee site, got {:?}",
         row.sites
     );
+    let truth_text = row.truth.value.as_str().unwrap_or("");
     assert!(
-        row.truth.value.contains("C_d") && row.truth.value.contains("A_o"),
-        "KA-336 truth must state closed-form speed expression, got `{}`",
+        truth_text.contains("C_d") && truth_text.contains("A_o"),
+        "KA-336 truth must state closed-form speed expression, got `{:?}`",
         row.truth.value
     );
     assert!(
@@ -4464,9 +4465,10 @@ fn ka_334_tolerances_set() {
         "KA-334 label must name PILOT-SINEW-03, got `{}`",
         row.label
     );
+    let truth_text = row.truth.value.as_str().unwrap_or("");
     assert!(
-        row.truth.value.contains("1e-6") && row.truth.value.contains("1e-5"),
-        "KA-334 truth must carry all three registered tolerances (1e-6 thrust/residual, 1e-5 power), got `{}`",
+        truth_text.contains("1e-6") && truth_text.contains("1e-5"),
+        "KA-334 truth must carry all three registered tolerances (1e-6 thrust/residual, 1e-5 power), got `{:?}`",
         row.truth.value
     );
     assert!(
@@ -4490,5 +4492,122 @@ fn ka_334_tolerances_set() {
             |e| e.id == "KA-334" && e.carrier.as_deref().is_some_and(|c| c.contains("N15b-22"))
         ),
         "KA-334 derivation must name carrier N15b-22"
+    );
+}
+
+#[test]
+fn c12_pilot_row_complete() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-C-12")
+        .expect("PILOT-C-12 must exist in pilots.toml");
+
+    assert_eq!(rec.tier, PilotTier::F);
+    assert_eq!(rec.bead, "N10a-19");
+    assert_eq!(rec.work_package, "WP-07");
+    assert_eq!(rec.milestone.as_deref(), Some("M1"));
+    assert_eq!(rec.gated_beads, vec!["BD-063", "BD-077"]);
+    assert_eq!(rec.fallback.kill_gate, "KILL-SKEL-SUBST");
+    assert_eq!(rec.status, PilotStatus::FalsifierRejected);
+    assert!(
+        rec.ceiling.value.contains("1/(1"),
+        "PILOT-C-12 ceiling must state 1/(1 - f + f/r + h), got `{}`",
+        rec.ceiling.value
+    );
+
+    let proto_bytes = fs::read(root.join(&rec.protocol.path)).expect("read PILOT-C-12 protocol");
+    assert_eq!(
+        format!("blake3:{}", hash_blob(&proto_bytes).to_hex()),
+        rec.protocol.blake3,
+        "frozen protocol digest must match pilots.toml"
+    );
+    let tool_bytes = fs::read(root.join(&rec.tool.name)).expect("read PILOT-C-12 tool");
+    assert_eq!(
+        format!("blake3:{}", hash_blob(&tool_bytes).to_hex()),
+        rec.tool.pin,
+        "pinned tool digest must match pilots.toml"
+    );
+}
+
+#[test]
+fn c12_pilot_registered_before_result() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-C-12")
+        .expect("PILOT-C-12 must exist in pilots.toml");
+    assert!(
+        !rec.results.is_empty(),
+        "PILOT-C-12 result must be appended after pre-registration"
+    );
+    let res = &rec.results[0];
+    assert!(
+        res.synthetic,
+        "PILOT-C-12 prototype result must carry synthetic = true"
+    );
+    assert_eq!(res.verdict, PilotStatus::FalsifierRejected);
+    assert_eq!(res.protocol_blake3, rec.protocol.blake3);
+    assert!(res.date >= rec.protocol.frozen);
+
+    let reg_seq: u64 = rec.protocol.ledger_seq.trim().parse().expect("reg seq");
+    let res_seq: u64 = res
+        .ledger_seq
+        .as_deref()
+        .expect("res seq")
+        .trim()
+        .parse()
+        .expect("res seq int");
+    assert!(
+        res_seq > reg_seq,
+        "result ledger_seq {res_seq} must strictly follow registration ledger_seq {reg_seq}"
+    );
+
+    let rcpt_hex = res.receipt_hash().expect("PILOT-C-12 receipt hash");
+    let rcpt_bytes = fs::read(root.join(format!("receipts/pilots/{rcpt_hex}.json")))
+        .expect("read committed PILOT-C-12 receipt");
+    assert_eq!(hash_blob(&rcpt_bytes).to_hex(), rcpt_hex);
+}
+
+#[test]
+fn c12_pilot_values_and_construction_link() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-C-12")
+        .expect("PILOT-C-12 must exist");
+    let res = rec.results.first().expect("PILOT-C-12 result must exist");
+    let get = |name: &str| -> &str {
+        res.values
+            .iter()
+            .find(|v| v.name == name)
+            .map(|v| v.observed.as_str())
+            .unwrap_or("")
+    };
+
+    assert_eq!(get("edits_completed"), "64");
+    assert_eq!(get("product_count"), "29");
+    assert_eq!(get("stale_count"), "0");
+    assert_eq!(get("no_read_max_recomputed"), "0");
+    assert_eq!(get("leaf_local_mean_recomputed"), "133/24");
+    assert_eq!(get("control_1_mirror_swap_hind_reused"), "8/8");
+    assert_eq!(get("control_2_bus_edit_invalidates_elec_thermal"), "true");
+    assert_eq!(get("control_3_reversed_port_refused"), "FROB-REF-108");
+    assert_eq!(get("control_4_two_finger_schedules"), "0,2,true");
+    assert_eq!(get("potency_hash_only_reuse_refused"), "FROB-REF-835");
+
+    // Construction register row C-12 must link PILOT-C-12.
+    let constructions_txt =
+        fs::read_to_string(root.join("crates/frob-conformance/registry/constructions.toml"))
+            .expect("read constructions.toml");
+    assert!(
+        constructions_txt.contains("pilot = [\"PILOT-C-12\"]"),
+        "constructions.toml row C-12 must list PILOT-C-12"
     );
 }

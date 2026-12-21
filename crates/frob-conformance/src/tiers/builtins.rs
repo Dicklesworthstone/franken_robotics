@@ -51,6 +51,11 @@ pub fn check_level_series_exact(max_m: u64) -> Result<Rat, String> {
     let mut sum = Rat::zero();
     for m in 1..=max_m {
         let i = i64::try_from(m).map_err(|_| format!("m={m} exceeds i64"))?;
+        #[cfg(feature = "nc-1884")]
+        let denom = i
+            .checked_mul(i)
+            .ok_or_else(|| format!("i*i overflow at m={m}"))?;
+        #[cfg(not(feature = "nc-1884"))]
         let denom = i
             .checked_mul(i + 1)
             .ok_or_else(|| format!("i*(i+1) overflow at m={m}"))?;

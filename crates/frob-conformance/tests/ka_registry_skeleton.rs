@@ -307,12 +307,21 @@ fn controls_registered() {
         );
     }
 
-    // This bead wrote no hand-written KA-261..=292 rows to live controls.toml.
+    // N14-KA wrote no hand-written KA-261..=292 rows to live controls.toml;
+    // N38b-30 owns the seven Skeleton rows printed `none stated` at plan time.
     let (live_ctrls, _) = Controls::load(&root).expect("load live controls");
-    let skel_set: BTreeSet<String> = all_skel_ids(&root).into_iter().collect();
+    let n38b30_skel: BTreeSet<&str> = [
+        "KA-262", "KA-263", "KA-269", "KA-287", "KA-288", "KA-290", "KA-292",
+    ]
+    .into_iter()
+    .collect();
+    let skel_set: BTreeSet<String> = all_skel_ids(&root)
+        .into_iter()
+        .filter(|id| !n38b30_skel.contains(id.as_str()))
+        .collect();
     assert!(
         !live_ctrls.all().iter().any(|c| skel_set.contains(&c.seed)),
-        "N14-KA must not hand-write rows in controls.toml"
+        "N14-KA must not hand-write rows in controls.toml outside N38b-30's seven rows"
     );
 }
 

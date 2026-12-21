@@ -217,3 +217,7 @@ N10b-08 owns the full G1 binding. N09-KA checks the bound and the distinction be
   - Total: `180 + 164 = 344` admitted, `561 − 344 = 217` excluded, `9` boundary cells. Control: `CX-648`.
 - **`KA-913` (`same_as = "KA-023"`, DESIGN, `exact`, rule 1 of N38b-27):** Witness sequences `(1/4, 1/2, −3/4)` (`g = 1`) and `(1/4, 0, −1/4)` (`g = 2`) reach `(x_3, v_3) = (1, 0)` exactly; at `U = 3/4, ε = 5/16` both gains can read `15/16`; all `561` late-packet cells are excluded; the three-gain amendment's worst-case value is `1/65 m`. Control: `CX-648`.
 
+What the control gives (`N38b-30`, `KA-210`):
+- `NC-1878` (owner `N12-KA` first control, `planted-input`): a late-packet exclusion bundle whose two worlds' received histories differ in one packet (`["[]", "[reading=5/4]", "[]"]` vs `["[]", "[]", "[]"]`) is rejected (`packet histories differ`).
+- `NC-1879` (`N38b-30` second record, `planted-input`): the same exclusion bundle with its arrival field edited to `"on time"` (`packet_on_time = true`) and hashes recomputed is rejected because a feasible policy exists (`feasible = true`).
+

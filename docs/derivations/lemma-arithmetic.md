@@ -17,3 +17,5 @@ endpoint products, including negative operands.
 
 The local reference tests exercise arithmetic. N12-10 supplies the shared
 FrankenSymPy corpus separately at build time to preserve auditor independence.
+
+What the control gives (`N38b-30`, `KA-225`, `NC-1883`, `frob-cert/nc-interval-mul-nearest`): computing interval products with round-to-nearest instead of outward rounding fails the exact enclosure check on the corpus witness.

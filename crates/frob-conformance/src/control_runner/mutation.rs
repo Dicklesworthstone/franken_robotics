@@ -336,6 +336,65 @@ pub fn resolve_mutation_route(
         });
     }
 
+    // N38b-30 Conventions, Lemma, Marrow, and Skeleton controls (NC-1871..NC-1908):
+    // route `frob-cert` mutations to their exact auditor test suites, `frob-lie` mutations
+    // (`cx-100`, `group-inverse`) to `g0_laws`, and `frob-conformance` mutations to their
+    // row's exact tier (`g0_laws`, `g1_known_answers`, or `g3_metamorphic`).
+    if crate_name == "frob-cert" {
+        let cert_route = match (control.seed.as_str(), feature.as_str()) {
+            ("KA-222", "nc-skip-key-order") => {
+                Some(("json_and_rational", Some("json_canonical_roundtrip")))
+            }
+            ("KA-223", "nc-blake3-fixed-counter") => {
+                Some(("blake3_vectors", Some("blake3_vectors")))
+            }
+            ("KA-225", "nc-interval-mul-nearest") => Some(("arithmetic_and_intervals", None)),
+            _ => None,
+        };
+        if let Some((test_target, test_name)) = cert_route {
+            return Ok(MutationRoute::LawSuite {
+                crate_name,
+                feature,
+                test_target: test_target.to_owned(),
+                test_name: test_name.map(str::to_owned),
+            });
+        }
+    }
+    if crate_name == "frob-lie"
+        && matches!(
+            (control.seed.as_str(), feature.as_str()),
+            ("KA-196", "cx-100") | ("KA-239", "group-inverse")
+        )
+    {
+        return Ok(MutationRoute::WorkspaceTier {
+            crate_name,
+            feature,
+            tier_target: "g0_laws".to_owned(),
+            gate_filter: control.seed.clone(),
+        });
+    }
+    if crate_name == "frob-conformance"
+        && (control
+            .target
+            .starts_with("frob-conformance::known_answers::conventions_to_skeleton_controls::")
+            || control.target == "frob-conformance::tiers::builtins::check_level_series_exact"
+            || (control.seed == "KA-204" && control.target == "N13-06:closed-closed"))
+        && control.seed.starts_with("KA-")
+    {
+        let resolved_tier = match control.seed.as_str() {
+            "KA-198" | "KA-226" | "KA-240" | "KA-241" | "KA-246" | "KA-250" | "KA-255"
+            | "KA-257" => "g0_laws",
+            "KA-287" | "KA-288" => "g3_metamorphic",
+            _ => "g1_known_answers",
+        };
+        return Ok(MutationRoute::WorkspaceTier {
+            crate_name,
+            feature,
+            tier_target: resolved_tier.to_owned(),
+            gate_filter: control.seed.clone(),
+        });
+    }
+
     // M0 host stand-in for NC-0412 (`cx-262`) before `crates/frob-actuate` exists.
     if allow_m0_host_standin
         && control.id == "NC-0412"

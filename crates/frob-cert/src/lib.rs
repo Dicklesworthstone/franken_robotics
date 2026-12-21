@@ -4,6 +4,7 @@
 #[cfg(all(
     any(
         feature = "nc-skip-key-order",
+        feature = "nc-blake3-fixed-counter",
         feature = "nc-interval-mul-nearest",
         feature = "nc-dup-key-first-wins",
         feature = "shortcut-accept-on-hashes",

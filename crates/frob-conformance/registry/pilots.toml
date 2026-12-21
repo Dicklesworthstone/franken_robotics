@@ -2646,4 +2646,50 @@ ceiling = { statement = "recomputation is a fraction f of a design loop; memoiza
 fallback = { ships = "whole-model recompilation on every edit", tier = "S", kill_gate = "KILL-SKEL-SUBST" }
 cost = { cpu_core_h = "0.0167", gpu_h = "0", wall_h = "0.0167", envelope = "E0" }
 tool = { name = "pilots/c12-edit-sequence/pilot_c12.py", pin = "blake3:9eb6fc51067a9abb0bdc7ede159af8e3447e32a089a4400b13fcd88fcb360f21", site = "host" }
-status = "registered"
+status = "falsifier-rejected"
+
+[[pilot.result]]
+date = "2026-12-21"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:354da01801996cf0455c44a2567f64c8a28d3a377893ccb0f304d97600833bbf"
+site = "host"
+environment = "Darwin arm64, CPython 3, pure standard-library int/Fraction arithmetic, single CPU core under E0"
+commands = [
+  "python3 -I -B pilots/c12-edit-sequence/pilot_c12.py --write-receipt receipts/pilots",
+  "python3 -I -B pilots/c12-edit-sequence/test_pilot_c12.py -v",
+  "/bin/bash scripts/e2e/pilot_c12.sh"
+]
+values = [
+  { name = "edits_completed", observed = "64", expected = "64", kind = "exact" },
+  { name = "product_count", observed = "29", expected = "29", kind = "exact" },
+  { name = "stale_count", observed = "0", expected = "0", kind = "exact" },
+  { name = "leaf_local_mean_recomputed", observed = "133/24", expected = "< 29", kind = "bound" },
+  { name = "leaf_local_max_recomputed", observed = "8", expected = "< 29", kind = "bound" },
+  { name = "mirror_swap_mean_recomputed", observed = "139/12", expected = "<= 29", kind = "bound" },
+  { name = "mirror_swap_max_recomputed", observed = "18", expected = "<= 29", kind = "bound" },
+  { name = "shared_resource_mean_recomputed", observed = "23/12", expected = "<= 29", kind = "bound" },
+  { name = "shared_resource_max_recomputed", observed = "3", expected = "<= 29", kind = "bound" },
+  { name = "torso_mean_recomputed", observed = "10", expected = "<= 29", kind = "bound" },
+  { name = "torso_max_recomputed", observed = "10", expected = "<= 29", kind = "bound" },
+  { name = "cross_branch_closure_mean_recomputed", observed = "8", expected = "<= 29", kind = "bound" },
+  { name = "cross_branch_closure_max_recomputed", observed = "12", expected = "<= 29", kind = "bound" },
+  { name = "no_read_max_recomputed", observed = "0", expected = "0", kind = "exact" },
+  { name = "overall_recomputed_share", observed = "407/1856", expected = "< 1", kind = "bound" },
+  { name = "overall_implied_r", observed = "1856/407", expected = "> 1", kind = "bound" },
+  { name = "control_1_mirror_swap_hind_reused", observed = "8/8", expected = "8/8", kind = "known-answer" },
+  { name = "control_2_bus_edit_invalidates_elec_thermal", observed = "true", expected = "true", kind = "known-answer" },
+  { name = "control_3_reversed_port_refused", observed = "FROB-REF-108", expected = "FROB-REF-108", kind = "known-answer" },
+  { name = "control_4_two_finger_schedules", observed = "0,2,true", expected = "0,2,true", kind = "known-answer" },
+  { name = "potency_omit_bus_influence_caught", observed = "true (bud.thermal stale)", expected = "caught", kind = "falsifier-check" },
+  { name = "potency_hash_only_reuse_refused", observed = "FROB-REF-835", expected = "FROB-REF-835", kind = "falsifier-check" },
+  { name = "potency_no_memo_aa_equals_full", observed = "29/29 on all 64 edits", expected = "29/29", kind = "falsifier-check" },
+  { name = "potency_cx036_additive_peak_caught", observed = "true (feasible=false)", expected = "caught", kind = "falsifier-check" }
+]
+verdict = "falsifier-rejected"
+limits = [
+  "Prototype is labelled synthetic (synthetic = true) because it uses five small exact-rational functors outside the production compiler; production soundness still requires replaying this frozen 64-edit protocol in BD-063 and verifying all four controls at GATE-SKEL-06.",
+  "Per-class sub-term recomputation ratio r = 1856/407 (4.56x overall; 5.23x on leaf_local, 2.50x on mirror_swap, 2.90x on torso) bounds only compilation share f via 1/(1 - f + f/r + h) and makes no wall-clock speedup claim over simulation rollouts.",
+  "N14a-15 attaches this record to its archetype module-substitution worksheet so KILL-SKEL-SUBST reads both pilots together."
+]
+receipt = "blake3:836150e239309da6f7f66e0f7be1c3d0b20f5e44e3e84cdefad600e1fabb571e"
+synthetic = true

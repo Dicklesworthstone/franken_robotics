@@ -14,6 +14,7 @@
 pub mod carried;
 pub mod construction_controls;
 pub mod control_obligations;
+pub mod conventions_to_skeleton_controls;
 pub mod coverage;
 pub mod derivation;
 pub mod printout;
@@ -51,6 +52,21 @@ pub use control_obligations::{
     VerifiedBoundaryReplacement, film_h_max_mm, row_has_valid_registered_control,
     verify_boundary_replacements_in_registries, verify_plan_time_list_matches_registry,
     zero_failure_approx_floor_episodes, zero_failure_exact_episodes,
+};
+pub use conventions_to_skeleton_controls::{
+    BALANCER_DERIVATION_PATH, CONVENTIONS_ROWS, CONVENTIONS_TO_SKELETON_CONTROLS_PATH,
+    CONVENTIONS_TO_SKELETON_CONTROLS_SCHEMA, ConventionsAuditFinding, ConventionsAuditReason,
+    ConventionsRowSummary, ConventionsToSkeletonAudit, ConventionsToSkeletonControlsSpec,
+    ConventionsToSkeletonError, ConventionsToSkeletonSpecRow, ConventionsToSkeletonTotals,
+    FIRST_CONTROL_ROWS, LEMMA_ROWS, LINKED_ROWS, MARROW_ROWS, RowClassification,
+    SECOND_RECORD_ROWS, SKELETON_ROWS, SecondDisposition, audit_conventions_to_skeleton_controls,
+    balancer_closed_form_on_file, eval_ka_198, eval_ka_202, eval_ka_203, eval_ka_204, eval_ka_205,
+    eval_ka_224, eval_ka_226, eval_ka_240, eval_ka_241, eval_ka_246, eval_ka_250, eval_ka_255,
+    eval_ka_257, eval_ka_262, eval_ka_263, eval_ka_269, eval_ka_287, eval_ka_288, eval_ka_290,
+    eval_ka_292, evaluate_ka210_planted_input, ka202_periodic_firings,
+    ka204_boundary_window_forces, ka226_level_series_ratio_f64,
+    ka239_quarter_turn_inverse_translation, ka241_cayley_roundtrip_so3,
+    ka262_mass_spiral_multiplier, ka269_balancer_pole,
 };
 pub use coverage::{
     COVERAGE_PLAN_TIME_PATH, COVERAGE_PLAN_TIME_SCHEMA, ChangeAudit, ChangeColumn, ChangeKind,

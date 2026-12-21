@@ -26,6 +26,7 @@ path = "src/bin/frob-verify.rs"
 # Never enabled in release builds or without `gauntlet-mutations` (enforced by compile_error!).
 gauntlet-mutations = []
 nc-skip-key-order = []
+nc-blake3-fixed-counter = []
 nc-interval-mul-nearest = []
 nc-dup-key-first-wins = []
 shortcut-accept-on-hashes = []

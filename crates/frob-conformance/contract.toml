@@ -82,6 +82,37 @@ nc-0668 = { tier = "S", dev_only = true }
 nc-0669 = { tier = "S", dev_only = true }
 nc-0670 = { tier = "S", dev_only = true }
 nc-0671 = { tier = "S", dev_only = true }
+nc-1872 = { tier = "S", dev_only = true }
+nc-1873 = { tier = "S", dev_only = true }
+nc-1874 = { tier = "S", dev_only = true }
+nc-1875 = { tier = "S", dev_only = true }
+nc-1876 = { tier = "S", dev_only = true }
+nc-1877 = { tier = "S", dev_only = true }
+nc-1882 = { tier = "S", dev_only = true }
+nc-1884 = { tier = "S", dev_only = true }
+nc-1886 = { tier = "S", dev_only = true }
+nc-1887 = { tier = "S", dev_only = true }
+nc-1888 = { tier = "S", dev_only = true }
+nc-1889 = { tier = "S", dev_only = true }
+nc-1890 = { tier = "S", dev_only = true }
+nc-1891 = { tier = "S", dev_only = true }
+nc-1892 = { tier = "S", dev_only = true }
+nc-1893 = { tier = "S", dev_only = true }
+nc-1894 = { tier = "S", dev_only = true }
+nc-1895 = { tier = "S", dev_only = true }
+nc-1896 = { tier = "S", dev_only = true }
+nc-1897 = { tier = "S", dev_only = true }
+nc-1898 = { tier = "S", dev_only = true }
+nc-1899 = { tier = "S", dev_only = true }
+nc-1900 = { tier = "S", dev_only = true }
+nc-1901 = { tier = "S", dev_only = true }
+nc-1902 = { tier = "S", dev_only = true }
+nc-1903 = { tier = "S", dev_only = true }
+nc-1904 = { tier = "S", dev_only = true }
+nc-1905 = { tier = "S", dev_only = true }
+nc-1906 = { tier = "S", dev_only = true }
+nc-1907 = { tier = "S", dev_only = true }
+nc-1908 = { tier = "S", dev_only = true }
 
 [[gate]]
 id = "GATE-GAUNT-01"

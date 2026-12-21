@@ -311,6 +311,9 @@ impl Isometry {
 
     pub fn inverse(self) -> Result<Self, IsometryError> {
         let p = self.p.transpose();
+        #[cfg(feature = "group-inverse")]
+        let t = self.t.scale(-1.);
+        #[cfg(not(feature = "group-inverse"))]
         let t = p.apply(self.t).scale(-1.);
         if !finite(t) {
             return Err(IsometryError::NonFinite);

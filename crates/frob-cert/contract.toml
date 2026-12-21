@@ -21,6 +21,7 @@ on_calibration = "reference-path"
 [features]
 gauntlet-mutations = { tier = "S" }
 nc-skip-key-order = { tier = "S" }
+nc-blake3-fixed-counter = { tier = "S" }
 nc-interval-mul-nearest = { tier = "S" }
 nc-dup-key-first-wins = { tier = "S" }
 shortcut-accept-on-hashes = { tier = "S" }

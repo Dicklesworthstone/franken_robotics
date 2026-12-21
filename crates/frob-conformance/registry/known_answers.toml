@@ -3794,7 +3794,7 @@ truth = { kind = "text", value = "accept for the exclusion at every U and ε" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["auditor"]
-control = { text = "Reject the late-packet exclusion bundle if the two worlds’ received histories differ in one packet.", nc = [] }
+control = { text = "Reject the late-packet exclusion bundle if the two worlds’ received histories differ in one packet.", nc = ["NC-1878", "NC-1879"] }
 derivation = "docs/derivations/docking-fixture.md"
 label = "DESIGN"
 due = "M1"
@@ -4316,7 +4316,7 @@ truth = { kind = "text", value = "Associativity, identity and two-sided inverse"
 tolerance = { kind = "gate", id = "GATE-MARROW-01" }
 tier = "G0"
 sites = ["host"]
-control = { text = "The eight planted mutations, each caught by at least three fixtures (GATE-MARROW-04), exercise other laws. N38b-30:group-inverse replaces −Rᵀp by −p and leaves translation (1,−1,0) m after a quarter turn.", nc = [] }
+control = { text = "The eight planted mutations, each caught by at least three fixtures (GATE-MARROW-04), exercise other laws. N38b-30:group-inverse replaces −Rᵀp by −p and leaves translation (1,−1,0) m after a quarter turn.", nc = ["NC-1885"] }
 derivation = "docs/derivations/marrow.md"
 label = "DESIGN"
 due = "M1"

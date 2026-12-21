@@ -1395,6 +1395,9 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
     {
         return ka3_constructions::evaluate(&config.workspace_root, ka_key, &text);
     }
+    if ctrl.target == "frob-conformance::known_answers::conventions_to_skeleton_controls::ka_210" {
+        return crate::known_answers::conventions_to_skeleton_controls::evaluate_ka210_planted_input(&text);
+    }
     if ctrl
         .target
         .starts_with("frob-conformance::status_accounting::")

@@ -168,10 +168,14 @@ impl ChunkState {
         while !input.is_empty() {
             if self.block_len as usize == BLOCK_LEN {
                 let bw = words_from_le_bytes::<16>(&self.block);
+                #[cfg(feature = "nc-blake3-fixed-counter")]
+                let counter = 0;
+                #[cfg(not(feature = "nc-blake3-fixed-counter"))]
+                let counter = self.chunk_counter;
                 self.cv = first_8_words(compress(
                     &self.cv,
                     &bw,
-                    self.chunk_counter,
+                    counter,
                     BLOCK_LEN as u32,
                     self.flags | self.start_flag(),
                 ));
@@ -188,10 +192,14 @@ impl ChunkState {
     }
 
     fn output(&self) -> Output {
+        #[cfg(feature = "nc-blake3-fixed-counter")]
+        let counter = 0;
+        #[cfg(not(feature = "nc-blake3-fixed-counter"))]
+        let counter = self.chunk_counter;
         Output {
             input_cv: self.cv,
             block_words: words_from_le_bytes::<16>(&self.block),
-            counter: self.chunk_counter,
+            counter,
             block_len: u32::from(self.block_len),
             flags: self.flags | self.start_flag() | CHUNK_END,
         }

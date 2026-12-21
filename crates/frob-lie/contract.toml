@@ -30,6 +30,7 @@ twist-swap = { tier = "S", dev_only = true }
 ad-inverse = { tier = "S", dev_only = true }
 bracket-swap = { tier = "S", dev_only = true }
 coadjoint-inverse = { tier = "S", dev_only = true }
+group-inverse = { tier = "S", dev_only = true }
 cx-019 = { tier = "S", dev_only = true }
 nc-0464 = { tier = "S", dev_only = true }
 nc-0465 = { tier = "S", dev_only = true }

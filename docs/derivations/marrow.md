@@ -265,3 +265,12 @@ k preserves the required holding action. A periodic wheel needs only φ.
 Evaluating sin(nθ) instead can leak rounding error through large lifted
 angles, so the control restores at one million turns and compares every
 step of the replay.
+
+What the control gives (`N38b-30`, Marrow rows):
+- `KA-239` (`NC-1885`, first control, `frob-lie/group-inverse`): replacing `(Rᵀ, −Rᵀp)` by `(Rᵀ, −p)` gives `g·g⁻¹` translation `(1, −1, 0) m` against `(0, 0, 0) m` for `R = R_z(π/2)`, `p = (1, 0, 0) m`.
+- `KA-240` (`NC-1886` owner `BD-011` wrong small-angle arm; `NC-1887` second record): wrong small-angle arm yields `dτ(0) = 0.5 != 1`; Cayley numerator `I + x` in place of `I + x/2` breaks `τ(x)·τ(−x) = e`.
+- `KA-241` (`NC-1888` owner `BD-011` wrong chart cut; `NC-1889` second record): wrong chart cut shifts `log` by `−2π`; omitting the factor `2` in `cay⁻¹` returns `x/2 = (0.15, −0.10, 0.05)` against `x = (0.3, −0.2, 0.1)`.
+- `KA-246` (`NC-1890` owner `BD-011`/`BD-045` `dcay` sign; `NC-1891` second record): reversed `ω̂` sign in `dcay` reports `−0.4` against `+0.4`; identity `dexp` mismatches dual-number derivative `(0, sin(1), 1−cos(1))` at `‖x‖ = 1`.
+- `KA-250` (`NC-1892`, linked `N13-16`): unfiltered `Γ_obs` computed before mounting a fore-facing sensor retains all `4` elements of `C_2 × C_2` instead of the `2` fixing the sensor.
+- `KA-255` (`NC-1893` owner `N13-19` non-idempotent projection; `NC-1894` second record): non-idempotent pass fails `P(P(x)) = P(x)`; inscribed-pyramid projection breaks Moreau orthogonality (`⟨P_K(x), P_{K°}(x)⟩ ≠ 0`).
+- `KA-257` (`NC-1895` owner `BD-012` turn-counter mutants; `NC-1896` second record): both positive-cos and sine-sign-only wrap detectors miscount turns (`2` against `1`) on a path crossing `0` and `+π`.

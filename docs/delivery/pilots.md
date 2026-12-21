@@ -9,7 +9,7 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 ## Summary
 
 - Pilots: 67 (Solid-required [S]: 24, Frontier [F]: 39, Moonshot [M]: 4)
-- Statuses: registered=35, running=0, reproduced=13, differs=1, falsifier-holds=2, falsifier-rejected=15, inconclusive=1, withdrawn=0, void=0
+- Statuses: registered=34, running=0, reproduced=13, differs=1, falsifier-holds=2, falsifier-rejected=16, inconclusive=1, withdrawn=0, void=0
 
 ## Pilots
 
@@ -81,4 +81,4 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 | PILOT-SINEW-01 | series elasticity, belt and cable compliance (L3) | F | the stepped resonance off by more than 1% at the referee step | none on speed (fidelity where a resonance lies inside the control bandwidth; nil for stiff drives) | rigid transmissions with backlash rows; results flagged compliance not modelled [KILL-SINEW-SEA] | falsifier-rejected | falsifier-rejected (host) |
 | PILOT-SINEW-02 | hydraulic actuation, level L4 | M | the port balance does not close: relative per-step residual > 1e-9 after the start-up transient or accumulated residual > 1e-6 of throughput energy at either step | none on speed (opens one actuator class; no benefit to electric designs) | electric levels L1 to L3 only [to-register] | falsifier-rejected | falsifier-rejected (host) |
 | PILOT-SINEW-03 | rotor port for flight | M | accumulated ledger residual above 1e-6 of the shaft energy for the axial-flow model | none on speed (opens the hybrid variant; no speed benefit) | no rotor port; the hybrid variant withdrawn [KILL-SINEW-ROTOR] | falsifier-rejected | falsifier-rejected (host) |
-| PILOT-C-12 | C-12 incremental compilation and invalidation over a 64-edit modular quadruped sequence | F | one stale result after an edit: any product served from the memo table whose canonical bytes differ from full recomputation (stale_count >= 1), or any failed invalidation or potency control | 1/(1 − f + f/r + h) (recomputation is a fraction f of a design loop; memoization makes it r times cheaper at overhead h, bounded by per-class sub-term recomputation share) | whole-model recompilation on every edit [KILL-SKEL-SUBST] | registered | none |
+| PILOT-C-12 | C-12 incremental compilation and invalidation over a 64-edit modular quadruped sequence | F | one stale result after an edit: any product served from the memo table whose canonical bytes differ from full recomputation (stale_count >= 1), or any failed invalidation or potency control | 1/(1 − f + f/r + h) (recomputation is a fraction f of a design loop; memoization makes it r times cheaper at overhead h, bounded by per-class sub-term recomputation share) | whole-model recompilation on every edit [KILL-SKEL-SUBST] | falsifier-rejected | falsifier-rejected (host) |

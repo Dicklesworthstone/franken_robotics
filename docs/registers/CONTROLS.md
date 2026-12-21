@@ -402,5 +402,43 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-1868 | MR-12 | GATE-GAUNT-03 | mutation | M3 | runnable | — | frob-design::incremental::node_key |
 | NC-1869 | MR-13 | GATE-GAUNT-03, GATE-QUAL-01 | mutation | M3 | runnable | — | frob-arena::qualify::request_clusters_and_level |
 | NC-1870 | MR-14 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-arena::study::fixed_n_sign_verdict |
+| NC-1871 | KA-196 | GATE-MARROW-01, GATE-MARROW-04 | mutation | M1 | runnable | — | frob-lie::isometry::Isometry::axial |
+| NC-1872 | KA-198 | GATE-SKEL-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_198 |
+| NC-1873 | KA-202 | GATE-SENS-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_202 |
+| NC-1874 | KA-202 | GATE-SENS-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_202 |
+| NC-1875 | KA-203 | GATE-SENS-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_203 |
+| NC-1876 | KA-204 | GATE-SENS-04 | mutation | M1 | runnable | — | N13-06:closed-closed |
+| NC-1877 | KA-205 | GATE-SENS-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_205 |
+| NC-1878 | KA-210 | GATE-LEMMA-03 | planted-input | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::ka_210 |
+| NC-1879 | KA-210 | GATE-LEMMA-03 | planted-input | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::ka_210 |
+| NC-1880 | KA-222 | GATE-LEMMA-03 | mutation | M1 | runnable | — | frob-cert::json::parse_canonical |
+| NC-1881 | KA-223 | GATE-LEMMA-03 | mutation | M1 | runnable | — | frob-cert::blake3::ChunkState |
+| NC-1882 | KA-224 | GATE-LEMMA-03 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_224 |
+| NC-1883 | KA-225 | GATE-LEMMA-03 | mutation | M1 | runnable | — | frob-cert::interval::Interval::mul |
+| NC-1884 | KA-226 | GATE-LEMMA-03, GATE-GAUNT-02 | mutation | M1 | runnable | — | frob-conformance::tiers::builtins::check_level_series_exact |
+| NC-1885 | KA-239 | GATE-MARROW-01 | mutation | M1 | runnable | — | N38b-30:group-inverse |
+| NC-1886 | KA-240 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_240 |
+| NC-1887 | KA-240 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_240 |
+| NC-1888 | KA-241 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_241 |
+| NC-1889 | KA-241 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_241 |
+| NC-1890 | KA-246 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_246 |
+| NC-1891 | KA-246 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_246 |
+| NC-1892 | KA-250 | GATE-MARROW-03 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_250 |
+| NC-1893 | KA-255 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_255 |
+| NC-1894 | KA-255 | GATE-MARROW-01 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_255 |
+| NC-1895 | KA-257 | GATE-MARROW-06 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_257 |
+| NC-1896 | KA-257 | GATE-MARROW-06 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_257 |
+| NC-1897 | KA-262 | GATE-SKEL-07 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_262 |
+| NC-1898 | KA-262 | GATE-SKEL-07 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_262 |
+| NC-1899 | KA-263 | GATE-SKEL-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_263 |
+| NC-1900 | KA-263 | GATE-SKEL-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_263 |
+| NC-1901 | KA-269 | GATE-SKEL-06 | mutation | M3 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_269 |
+| NC-1902 | KA-269 | GATE-SKEL-06 | mutation | M3 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_269 |
+| NC-1903 | KA-287 | GATE-SKEL-02 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_287 |
+| NC-1904 | KA-287 | GATE-SKEL-02 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_287 |
+| NC-1905 | KA-288 | GATE-SKEL-05 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_288 |
+| NC-1906 | KA-288 | GATE-SKEL-05 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_288 |
+| NC-1907 | KA-290 | GATE-SKEL-01 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_290 |
+| NC-1908 | KA-292 | GATE-SKEL-08 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_292 |
 
-Summary: 397 controls (obligation: 126, runnable: 271; history records: 0).
+Summary: 435 controls (obligation: 126, runnable: 309; history records: 0).

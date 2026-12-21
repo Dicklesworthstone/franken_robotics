@@ -1,0 +1,506 @@
+# FrankenRobotics Negative Controls Audit Data: Conventions, Lemma, Marrow, and Skeleton
+# (`N38b-30`, `OPEN-GAUNT-3`, §38.16, §38.6, §38.11, Appendix M.10..M.13, M.37,
+# `GATE-GAUNT-01`, `GATE-GAUNT-02`).
+#
+# Covers the 25 plan-time `none stated` rows of Conventions (6), Lemma (6), Marrow (6),
+# and Skeleton (7), plus KA-239 (Marrow group axioms, whose printed cell admitted no control
+# under the binding rule) = 26 rows in total.
+# Tally: 7 first controls (registered by N38b-30), 7 linked (identical to owner; one record),
+# 12 differing proposals (owner's first record + N38b-30 second record).
+# Written strictly in the `frob-core::registry::toml` subset (N34p2-01).
+
+schema = "frob.gauntlet.conventions-to-skeleton-controls/1"
+
+[totals]
+rows = 26
+conventions_rows = 6
+lemma_rows = 6
+marrow_rows = 7
+skeleton_rows = 7
+first_controls = 7
+linked_rows = 7
+second_records = 12
+
+# ---------------------------------------------------------------------------
+# Conventions (6 rows: KA-196, KA-198, KA-202, KA-203, KA-204, KA-205)
+# ---------------------------------------------------------------------------
+
+[[row]]
+ka = "KA-196"
+chapter = "Conventions"
+tier = "G0"
+due = "M1"
+gate = "GATE-MARROW-01"
+owner_bead = "N13-02"
+classification = "linked"
+first_nc = "NC-1871"
+first_kind = "mutation"
+owner_defect_tokens = ["parity", "polar"]
+proposal_kind = "mutation"
+proposal_defect = "T(P) = diag(P, P): angular quantities reflected as polar vectors -> the bracket is not preserved under a mirror"
+second_disposition = "same-as-owner"
+second_nc = ""
+date = "2026-12-21"
+note = "Identical to N13-02 / N13-18:M4 (missing parity sign on mirrored axis); single linked record NC-1871 (frob-lie/cx-100)."
+
+[[row]]
+ka = "KA-198"
+chapter = "Conventions"
+tier = "G0"
+due = "M1"
+gate = "GATE-SKEL-04"
+owner_bead = "N38b-30"
+classification = "first-control"
+first_nc = "NC-1872"
+first_kind = "mutation"
+owner_defect_tokens = ["trace", "pseudo-inertia"]
+proposal_kind = "mutation"
+proposal_defect = "The trace term omitted (Sigma = I_bar) -> the round trip does not return the input"
+second_disposition = "first-control"
+second_nc = ""
+date = "2026-12-21"
+note = "N13-04 controls do not break the KA-198 pseudo-inertia round trip; N38b-30 registers NC-1872 as first control."
+
+[[row]]
+ka = "KA-202"
+chapter = "Conventions"
+tier = "G1"
+due = "M1"
+gate = "GATE-SENS-04"
+owner_bead = "N13-06"
+classification = "second-record"
+first_nc = "NC-1873"
+first_kind = "mutation"
+owner_defect_tokens = ["floating-point", "10^12"]
+proposal_kind = "mutation"
+proposal_defect = "The + 1 omitted in floor((n - phi)/N) + 1 -> one firing short (3 against 4 at n = 120, phi = 0, N = 40)"
+second_disposition = "registered"
+second_nc = "NC-1874"
+date = "2026-12-21"
+note = "Owner N13-06 control (ii) (f64 time comparison drift) is first record NC-1873; N38b-30 omitted +1 is second record NC-1874."
+
+[[row]]
+ka = "KA-203"
+chapter = "Conventions"
+tier = "G5"
+due = "M1"
+gate = "GATE-SENS-04"
+owner_bead = "N13-06"
+classification = "linked"
+first_nc = "NC-1875"
+first_kind = "mutation"
+owner_defect_tokens = ["packet", "checkpoint"]
+proposal_kind = "mutation"
+proposal_defect = "Packet queues left out of the checkpoint -> the history differs"
+second_disposition = "same-as-owner"
+second_nc = ""
+date = "2026-12-21"
+note = "Identical to N13-06 control (iii) (and MR-16); single linked record NC-1875."
+
+[[row]]
+ka = "KA-204"
+chapter = "Conventions"
+tier = "G1"
+due = "M1"
+gate = "GATE-SENS-04"
+owner_bead = "N13-06"
+classification = "linked"
+first_nc = "NC-1876"
+first_kind = "mutation"
+owner_defect_tokens = ["closed", "boundary"]
+proposal_kind = "mutation"
+proposal_defect = "A closed window [a, b] -> an impact of 0.2 N*s on the boundary is counted in two windows (20 N in each against 20 N in one)"
+second_disposition = "same-as-owner"
+second_nc = ""
+date = "2026-12-21"
+note = "Identical to N13-06 control (iv) (closed-closed windows); single linked record NC-1876."
+
+[[row]]
+ka = "KA-205"
+chapter = "Conventions"
+tier = "G1"
+due = "M1"
+gate = "GATE-SENS-04"
+owner_bead = "N13-06"
+classification = "linked"
+first_nc = "NC-1877"
+first_kind = "mutation"
+owner_defect_tokens = ["timestamp", "arrival"]
+proposal_kind = "mutation"
+proposal_defect = "Timeliness judged by capture timestamp instead of arrival -> the late packet is used"
+second_disposition = "same-as-owner"
+second_nc = ""
+date = "2026-12-21"
+note = "Identical to N13-06 control (v) (order by timestamp instead of arrival); single linked record NC-1877."
+
+# ---------------------------------------------------------------------------
+# Lemma (6 rows: KA-210, KA-222, KA-223, KA-224, KA-225, KA-226)
+# ---------------------------------------------------------------------------
+
+[[row]]
+ka = "KA-210"
+chapter = "Lemma"
+tier = "G1"
+due = "M1"
+gate = "GATE-LEMMA-03"
+owner_bead = "N12-KA"
+classification = "second-record"
+first_nc = "NC-1878"
+first_kind = "planted-input"
+owner_defect_tokens = ["packet", "differ"]
+proposal_kind = "planted-input"
+proposal_defect = "Exclusion bundle with its arrival field edited to on time and hashes recomputed -> must be rejected"
+second_disposition = "registered"
+second_nc = "NC-1879"
+date = "2026-12-21"
+note = "Owner N12-KA control (two worlds packet histories differ in one packet) is first record NC-1878; edited arrival on time with recomputed hashes is second record NC-1879."
+
+[[row]]
+ka = "KA-222"
+chapter = "Lemma"
+tier = "G3"
+due = "M1"
+gate = "GATE-LEMMA-03"
+owner_bead = "N38b-30"
+classification = "first-control"
+first_nc = "NC-1880"
+first_kind = "mutation"
+owner_defect_tokens = ["key-order", "canonical"]
+proposal_kind = "mutation"
+proposal_defect = "Key-order canonicalization disabled in frob-cert -> canonical re-serialization check fails"
+second_disposition = "first-control"
+second_nc = ""
+date = "2026-12-21"
+note = "First control registered by N38b-30 using existing guarded frob-cert/nc-skip-key-order feature."
+
+[[row]]
+ka = "KA-223"
+chapter = "Lemma"
+tier = "G2"
+due = "M1"
+gate = "GATE-LEMMA-03"
+owner_bead = "N38b-30"
+classification = "first-control"
+first_nc = "NC-1881"
+first_kind = "mutation"
+owner_defect_tokens = ["chunk", "counter"]
+proposal_kind = "mutation"
+proposal_defect = "BLAKE3 chunk counter not advanced -> mismatch on inputs longer than one chunk (1,024 bytes)"
+second_disposition = "first-control"
+second_nc = ""
+date = "2026-12-21"
+note = "First control registered by N38b-30 via guarded frob-cert/nc-blake3-fixed-counter feature."
+
+[[row]]
+ka = "KA-224"
+chapter = "Lemma"
+tier = "G1"
+due = "M1"
+gate = "GATE-LEMMA-03"
+owner_bead = "N38b-30"
+classification = "first-control"
+first_nc = "NC-1882"
+first_kind = "mutation"
+owner_defect_tokens = ["polarity", "inclusion"]
+proposal_kind = "mutation"
+proposal_defect = "One row polarity flipped (inclusion declared to survive growing world set) -> fresh evaluation contradicts it"
+second_disposition = "first-control"
+second_nc = ""
+date = "2026-12-21"
+note = "First control registered by N38b-30 via guarded frob-conformance/nc-1882 feature."
+
+[[row]]
+ka = "KA-225"
+chapter = "Lemma"
+tier = "G2"
+due = "M1"
+gate = "GATE-LEMMA-03"
+owner_bead = "N38b-30"
+classification = "first-control"
+first_nc = "NC-1883"
+first_kind = "mutation"
+owner_defect_tokens = ["interval", "outward"]
+proposal_kind = "mutation"
+proposal_defect = "Interval product without outward rounding -> enclosure fails on a corpus item"
+second_disposition = "first-control"
+second_nc = ""
+date = "2026-12-21"
+note = "First control registered by N38b-30 using existing guarded frob-cert/nc-interval-mul-nearest feature."
+
+[[row]]
+ka = "KA-226"
+chapter = "Lemma"
+tier = "G0"
+due = "M1"
+gate = "GATE-LEMMA-03"
+owner_bead = "N38b-30"
+classification = "first-control"
+first_nc = "NC-1884"
+first_kind = "mutation"
+owner_defect_tokens = ["i^2", "pi^2/6"]
+proposal_kind = "mutation"
+proposal_defect = "Levels alpha/i^2 instead of alpha/[i*(i+1)] -> sum approaches alpha*pi^2/6 (~1.645*alpha) above alpha"
+second_disposition = "first-control"
+second_nc = ""
+date = "2026-12-21"
+note = "First control registered by N38b-30 directly inside tiers::builtins::check_level_series_exact via frob-conformance/nc-1884."
+
+# ---------------------------------------------------------------------------
+# Marrow (7 rows: KA-239, KA-240, KA-241, KA-246, KA-250, KA-255, KA-257)
+# ---------------------------------------------------------------------------
+
+[[row]]
+ka = "KA-239"
+chapter = "Marrow"
+tier = "G0"
+due = "M1"
+gate = "GATE-MARROW-01"
+owner_bead = "N38b-30"
+classification = "first-control"
+first_nc = "NC-1885"
+first_kind = "mutation"
+owner_defect_tokens = ["inverse", "unrotated"]
+proposal_kind = "mutation"
+proposal_defect = "SE(3) inverse leaves translation unrotated, (R^T, -p) -> g*g^-1 translation is (1, -1, 0) m against (0, 0, 0) for R_z(pi/2), p = (1, 0, 0) m"
+second_disposition = "first-control"
+second_nc = ""
+date = "2026-12-21"
+note = "None of N13-18's eight mutations breaks group axioms; N38b-30 registers NC-1885 (frob-lie/group-inverse) as first control and clears N13-KA obligation: control on KA-239."
+
+[[row]]
+ka = "KA-240"
+chapter = "Marrow"
+tier = "G0"
+due = "M1"
+gate = "GATE-MARROW-01"
+owner_bead = "BD-011"
+classification = "second-record"
+first_nc = "NC-1886"
+first_kind = "mutation"
+owner_defect_tokens = ["small-angle", "retraction"]
+proposal_kind = "mutation"
+proposal_defect = "Cayley map numerator I + x instead of I + x/2 -> tau(x)*tau(-x) != identity"
+second_disposition = "registered"
+second_nc = "NC-1887"
+date = "2026-12-21"
+note = "Owner BD-011 wrong small-angle arm is first record NC-1886; Cayley numerator I + x is second record NC-1887."
+
+[[row]]
+ka = "KA-241"
+chapter = "Marrow"
+tier = "G0"
+due = "M1"
+gate = "GATE-MARROW-01"
+owner_bead = "BD-011"
+classification = "second-record"
+first_nc = "NC-1888"
+first_kind = "mutation"
+owner_defect_tokens = ["chart", "log"]
+proposal_kind = "mutation"
+proposal_defect = "Inverse Cayley map without factor 2 -> x/2 returned against x at (0.3, -0.2, 0.1)"
+second_disposition = "registered"
+second_nc = "NC-1889"
+date = "2026-12-21"
+note = "Owner BD-011 wrong chart cut is first record NC-1888; omitted factor 2 in cay^-1 is second record NC-1889."
+
+[[row]]
+ka = "KA-246"
+chapter = "Marrow"
+tier = "G0"
+due = "M1"
+gate = "GATE-MARROW-01"
+owner_bead = "BD-011"
+classification = "second-record"
+first_nc = "NC-1890"
+first_kind = "mutation"
+owner_defect_tokens = ["dcay", "sign"]
+proposal_kind = "mutation"
+proposal_defect = "dexp taken as the identity -> mismatch against dual-number derivative at ||x|| = 1"
+second_disposition = "registered"
+second_nc = "NC-1891"
+date = "2026-12-21"
+note = "Owner BD-011/BD-045 wrong sign in omega-hat term of dcay / SE(2) Jacobian is first record NC-1890; identity dexp is second record NC-1891."
+
+[[row]]
+ka = "KA-250"
+chapter = "Marrow"
+tier = "G0"
+due = "M1"
+gate = "GATE-MARROW-03"
+owner_bead = "N13-16"
+classification = "linked"
+first_nc = "NC-1892"
+first_kind = "mutation"
+owner_defect_tokens = ["unfiltered", "sensor"]
+proposal_kind = "mutation"
+proposal_defect = "Observation group computed before sensors are mounted -> unfiltered mechanical group retains an element moving a sensor"
+second_disposition = "same-as-owner"
+second_nc = ""
+date = "2026-12-21"
+note = "Identical to N13-16 unfiltered Gamma_obs; single linked record NC-1892."
+
+[[row]]
+ka = "KA-255"
+chapter = "Marrow"
+tier = "G0"
+due = "M1"
+gate = "GATE-MARROW-01"
+owner_bead = "N13-19"
+classification = "second-record"
+first_nc = "NC-1893"
+first_kind = "mutation"
+owner_defect_tokens = ["non-idempotent", "projection"]
+proposal_kind = "mutation"
+proposal_defect = "Projection onto an inscribed pyramid -> Moreau decomposition parts are not orthogonal"
+second_disposition = "registered"
+second_nc = "NC-1894"
+date = "2026-12-21"
+note = "Owner N13-19 non-idempotent projection is first record NC-1893; inscribed-pyramid projection breaking Moreau orthogonality is second record NC-1894."
+
+[[row]]
+ka = "KA-257"
+chapter = "Marrow"
+tier = "G0"
+due = "M1"
+gate = "GATE-MARROW-06"
+owner_bead = "BD-012"
+classification = "second-record"
+first_nc = "NC-1895"
+first_kind = "mutation"
+owner_defect_tokens = ["turn", "counter"]
+proposal_kind = "mutation"
+proposal_defect = "Wrap detected from sign of sine alone -> miscount on a step crossing +-pi with cosine changing sign first"
+second_disposition = "registered"
+second_nc = "NC-1896"
+date = "2026-12-21"
+note = "Owner BD-012 turn-counter mutants (positive-cos/strict-cut/raw-sine) are first record NC-1895; sine-sign-only wrap detection is second record NC-1896."
+
+# ---------------------------------------------------------------------------
+# Skeleton (7 rows: KA-262, KA-263, KA-269, KA-287, KA-288, KA-290, KA-292)
+# ---------------------------------------------------------------------------
+
+[[row]]
+ka = "KA-262"
+chapter = "Skeleton"
+tier = "G1"
+due = "M1"
+gate = "GATE-SKEL-07"
+owner_bead = "N14-KA"
+classification = "second-record"
+first_nc = "NC-1897"
+first_kind = "mutation"
+owner_defect_tokens = ["kappa", "0"]
+proposal_kind = "mutation"
+proposal_defect = "First-order amplification 1 + kappa -> 1.59 kg/kg against 1/(1 - kappa) = 2.44 kg/kg (exact 7943/5000 vs 5000/2057)"
+second_disposition = "registered"
+second_nc = "NC-1898"
+date = "2026-12-21"
+note = "Owner N14-KA/N14a-10 kappa=0 (no spiral) is first record NC-1897; first-order 1+kappa is second record NC-1898."
+
+[[row]]
+ka = "KA-263"
+chapter = "Skeleton"
+tier = "G1"
+due = "M1"
+gate = "GATE-SKEL-04"
+owner_bead = "N14-KA"
+classification = "second-record"
+first_nc = "NC-1899"
+first_kind = "mutation"
+owner_defect_tokens = ["largest", "FROB-REF-105"]
+proposal_kind = "mutation"
+proposal_defect = "Shell thickness check removed -> difference of solids yields negative inner volume and is admitted instead of FROB-REF-105"
+second_disposition = "registered"
+second_nc = "NC-1900"
+date = "2026-12-21"
+note = "Refusal row: both controls remove/weaken the check (with removed_check); owner N14-KA/BD-055 largest-dimension comparison is NC-1899, full check removal is NC-1900."
+
+[[row]]
+ka = "KA-269"
+chapter = "Skeleton"
+tier = "G1"
+due = "M3"
+gate = "GATE-SKEL-06"
+owner_bead = "N14-KA"
+classification = "second-record"
+first_nc = "NC-1901"
+first_kind = "mutation"
+owner_defect_tokens = ["gravity", "reversed"]
+proposal_kind = "mutation"
+proposal_defect = "Wheel inertia I_w/r^2 omitted from linearization -> pole shifts from 8.49628 s^-1 to 9.1698 s^-1"
+second_disposition = "registered"
+second_nc = "NC-1902"
+date = "2026-12-21"
+note = "Due M3 with BD-246 (logged not-due at M1). First control (gravity reversed, NC-1901) does not wait for closed form; second control (NC-1902) requires closed form on file in docs/derivations/balancer-2w-pole.md (delivered by N38b-47)."
+
+[[row]]
+ka = "KA-287"
+chapter = "Skeleton"
+tier = "G3"
+due = "M1"
+gate = "GATE-SKEL-02"
+owner_bead = "BD-063"
+classification = "second-record"
+first_nc = "NC-1903"
+first_kind = "mutation"
+owner_defect_tokens = ["material", "memo"]
+proposal_kind = "mutation"
+proposal_defect = "Fill thickness omitted from memo key -> stale product after editing fill thickness"
+second_disposition = "registered"
+second_nc = "NC-1904"
+date = "2026-12-21"
+note = "Owner BD-063 untracked material/card-version/HashMap defect is first record NC-1903; missing fill-thickness memo key is second record NC-1904."
+
+[[row]]
+ka = "KA-288"
+chapter = "Skeleton"
+tier = "G3"
+due = "M1"
+gate = "GATE-SKEL-05"
+owner_bead = "BD-057"
+classification = "second-record"
+first_nc = "NC-1905"
+first_kind = "mutation"
+owner_defect_tokens = ["sexpr", "DesignId"]
+proposal_kind = "mutation"
+proposal_defect = "S-expression printer drops a field equal to its default -> different canonical DesignId"
+second_disposition = "registered"
+second_nc = "NC-1906"
+date = "2026-12-21"
+note = "Owner BD-057 bare free-text/insertion-order/wide-integer defect is first record NC-1905; dropping default-valued field in S-expr printer is second record NC-1906."
+
+[[row]]
+ka = "KA-290"
+chapter = "Skeleton"
+tier = "G2"
+due = "M1"
+gate = "GATE-SKEL-01"
+owner_bead = "BD-066"
+classification = "linked"
+first_nc = "NC-1907"
+first_kind = "mutation"
+owner_defect_tokens = ["euler", "parity"]
+proposal_kind = "mutation"
+proposal_defect = "Roll-pitch-yaw of a joint origin applied in reverse order -> FK parity fails by far more than 1e-9"
+second_disposition = "same-as-owner"
+second_nc = ""
+date = "2026-12-21"
+note = "Identical to BD-066 third defect (wrong eulerseq / reversed RPY order); single linked record NC-1907."
+
+[[row]]
+ka = "KA-292"
+chapter = "Skeleton"
+tier = "G4"
+due = "M1"
+gate = "GATE-SKEL-08"
+owner_bead = "BD-059"
+classification = "linked"
+first_nc = "NC-1908"
+first_kind = "mutation"
+owner_defect_tokens = ["idempotency", "two"]
+proposal_kind = "mutation"
+proposal_defect = "Lookup and insert as two statements -> two concurrent submissions with one idempotency key create two identities"
+second_disposition = "same-as-owner"
+second_nc = ""
+date = "2026-12-21"
+note = "Identical to BD-059 first defect (lookup-then-insert key binding in two statements); single linked record NC-1908."

@@ -4837,3 +4837,504 @@ expect = "MR-14 reports at least one violation on host"
 feature = "nc-1870"
 due = "M2"
 state = "runnable"
+
+# N38b-30: negative controls owed by the 26 known-answer rows of Conventions (6),
+# Lemma (6), Marrow (7, including KA-239), and Skeleton (7).
+# Tally: 7 first controls (registered = true), 7 linked (registered = true, one record),
+# 12 differing proposals (owner registered = true + N38b-30 second record registered = false).
+
+[[control]]
+id = "NC-1871"
+seed = "KA-196"
+gate = ["GATE-MARROW-01", "GATE-MARROW-04"]
+kind = "mutation"
+target = "frob-lie::isometry::Isometry::axial"
+defect = "Missing parity sign on a mirrored axis: T(P) = diag(P, P) reflects angular quantities as polar vectors (N13-02 / N13-18:M4, linked)"
+expect = "KA-196 fails: mirror bracket not preserved under sagittal reflection P = diag(1, -1, 1)"
+feature = "frob-lie/cx-100"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1872"
+seed = "KA-198"
+gate = ["GATE-SKEL-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_198"
+defect = "The trace term omitted in pseudo-inertia conversion (Sigma = I_bar instead of 1/2*tr(I_bar)*I - I_bar)"
+expect = "KA-198 fails: pseudo-inertia round trip does not return input diag(2, 3, 4)"
+feature = "frob-conformance/nc-1872"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1873"
+seed = "KA-202"
+gate = ["GATE-SENS-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_202"
+defect = "Floating-point time comparison (t >= k*T in f64) that drifts at n = 10^12 ticks for a 30 Hz process (N13-06 control ii)"
+expect = "KA-202 fails: f64 time comparison drifted at n=10^12 against exact rational firing count"
+feature = "frob-conformance/nc-1873"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1874"
+seed = "KA-202"
+gate = ["GATE-SENS-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_202"
+defect = "The + 1 omitted in periodic firing count floor((n - phi)/N) + 1 (N38b-30 second record)"
+expect = "KA-202 fails: firing count at n=120, phi=0, N=40 reported 3 instead of 4 (one firing short)"
+feature = "frob-conformance/nc-1874"
+due = "M1"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-1875"
+seed = "KA-203"
+gate = ["GATE-SENS-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_203"
+defect = "Pending packet queues left out of the checkpoint taken after shutter open (N13-06 control iii, linked)"
+expect = "KA-203 fails: checkpoint replay packet history differs (pending queue omitted)"
+feature = "frob-conformance/nc-1875"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1876"
+seed = "KA-204"
+gate = ["GATE-SENS-04"]
+kind = "mutation"
+target = "N13-06:closed-closed"
+defect = "Closed-closed exposure windows [a, b] count a 0.2 N*s boundary impact twice (N13-06 control iv, linked)"
+expect = "KA-204 fails: closed-closed window counted 0.2 N*s boundary impulse in both windows (20 N and 20 N against 20 N and 0 N)"
+feature = "frob-conformance/nc-1876"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1877"
+seed = "KA-205"
+gate = ["GATE-SENS-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_205"
+defect = "Consumer orders packets by capture timestamp instead of arrival instant (N13-06 control v, linked)"
+expect = "KA-205 fails: late packet was admitted (judged by capture timestamp instead of arrival)"
+feature = "frob-conformance/nc-1877"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1878"
+seed = "KA-210"
+gate = ["GATE-LEMMA-03"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::ka_210"
+defect = "Late-packet exclusion bundle whose two worlds received packet histories differ in one packet (N12-KA first control)"
+expect = "KA-210 reject: packet histories differ between world_a and world_b"
+fixture = "crates/frob-conformance/fixtures/n38b30/ka210_differing_histories.toml"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1879"
+seed = "KA-210"
+gate = ["GATE-LEMMA-03"]
+kind = "planted-input"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::ka_210"
+defect = "Late-packet exclusion bundle with its arrival field edited to on time and hashes recomputed (N38b-30 second record)"
+expect = "KA-210 reject: arrival edited on time (packet_on_time=true, feasible=true); exclusion witness invalid"
+fixture = "crates/frob-conformance/fixtures/n38b30/ka210_edited_arrival_on_time.toml"
+due = "M1"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-1880"
+seed = "KA-222"
+gate = ["GATE-LEMMA-03"]
+kind = "mutation"
+target = "frob-cert::json::parse_canonical"
+defect = "Key-order canonicalization check disabled in frob-cert so unsorted canonical JSON is accepted"
+expect = "json_canonical_roundtrip fails on unsorted key order"
+feature = "frob-cert/nc-skip-key-order"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1881"
+seed = "KA-223"
+gate = ["GATE-LEMMA-03"]
+kind = "mutation"
+target = "frob-cert::blake3::ChunkState"
+defect = "BLAKE3 chunk counter not advanced past 0 -> digest mismatch on inputs longer than one 1,024-byte chunk"
+expect = "blake3_vectors fails on multi-chunk official vectors longer than 1024 bytes"
+feature = "frob-cert/nc-blake3-fixed-counter"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1882"
+seed = "KA-224"
+gate = ["GATE-LEMMA-03"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_224"
+defect = "Polarity table entry flipped (an inclusion declared to survive a growing world set)"
+expect = "KA-224 fails: polarity table flipped inclusion survival under growing world set"
+feature = "frob-conformance/nc-1882"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1883"
+seed = "KA-225"
+gate = ["GATE-LEMMA-03"]
+kind = "mutation"
+target = "frob-cert::interval::Interval::mul"
+defect = "Interval product without outward rounding (rounds to nearest) -> enclosure fails on corpus item"
+expect = "arithmetic_and_intervals fails on interval multiplication enclosure witness"
+feature = "frob-cert/nc-interval-mul-nearest"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1884"
+seed = "KA-226"
+gate = ["GATE-LEMMA-03", "GATE-GAUNT-02"]
+kind = "mutation"
+target = "frob-conformance::tiers::builtins::check_level_series_exact"
+defect = "Level series uses alpha/i^2 instead of alpha/[i*(i+1)] -> partial sums approach alpha*pi^2/6 (~1.645*alpha) above alpha"
+expect = "level series mismatch at m=1: partial_sum=1/20, expected=1/40"
+feature = "frob-conformance/nc-1884"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1885"
+seed = "KA-239"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "N38b-30:group-inverse"
+defect = "SE(3) inverse leaves translation unrotated, (R^T, -p) instead of (R^T, -R^T*p)"
+expect = "KA-239 failed: g*g^-1 translation is (1.0, -1.0, 0.0) m against (0, 0, 0) m"
+feature = "frob-lie/group-inverse"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1886"
+seed = "KA-240"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_240"
+defect = "Wrong small-angle retraction arm breaks dtau(0) = I (BD-011 first control)"
+expect = "KA-240 failed: wrong small-angle arm gave dtau(0) scale 0.5 != 1.0"
+feature = "frob-conformance/nc-1886"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1887"
+seed = "KA-240"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_240"
+defect = "Cayley map numerator I + x in place of I + x/2 -> tau(x)*tau(-x) != identity (N38b-30 second record)"
+expect = "KA-240 failed: Cayley tau(x)*tau(-x) != identity"
+feature = "frob-conformance/nc-1887"
+due = "M1"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-1888"
+seed = "KA-241"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_241"
+defect = "Log returned from the wrong side of a chart cut (BD-011 first control)"
+expect = "KA-241 failed: wrong chart cut returned log angle outside injectivity radius"
+feature = "frob-conformance/nc-1888"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1889"
+seed = "KA-241"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_241"
+defect = "Inverse Cayley map without its factor 2 -> returns x/2 instead of x at (0.3, -0.2, 0.1) (N38b-30 second record)"
+expect = "KA-241 failed: cay^-1(cay(x)) returned (0.1500, -0.1000, 0.0500) against (0.3, -0.2, 0.1)"
+feature = "frob-conformance/nc-1889"
+due = "M1"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-1890"
+seed = "KA-246"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_246"
+defect = "Wrong sign in the omega-hat term of dcay / planted SE(2) Jacobian error (BD-011 / BD-045 first control)"
+expect = "KA-246 failed: dcay wrong omega-hat sign reported z=-0.4000 against 0.4000"
+feature = "frob-conformance/nc-1890"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1891"
+seed = "KA-246"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_246"
+defect = "dexp taken as the identity -> mismatch against dual-number derivative at ||x|| = 1 (N38b-30 second record)"
+expect = "KA-246 failed: dexp at ||x||=1 reported (0, 1.000000, 0.000000) against dual-number derivative"
+feature = "frob-conformance/nc-1891"
+due = "M1"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-1892"
+seed = "KA-250"
+gate = ["GATE-MARROW-03"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_250"
+defect = "Unfiltered Gamma_obs computed before sensors are mounted retains an element moving a sensor (N13-16, linked)"
+expect = "KA-250 failed: unfiltered Gamma_obs retained 4 elements moving fore-facing sensor (expected 2)"
+feature = "frob-conformance/nc-1892"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1893"
+seed = "KA-255"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_255"
+defect = "Non-idempotent cone projection changes its output on a second pass (N13-19 first control)"
+expect = "KA-255 failed: non-idempotent projection P(P(x)) != P(x)"
+feature = "frob-conformance/nc-1893"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1894"
+seed = "KA-255"
+gate = ["GATE-MARROW-01"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_255"
+defect = "Projection onto an inscribed pyramid breaks Moreau orthogonality of the two parts (N38b-30 second record)"
+expect = "KA-255 failed: inscribed-pyramid projection broke Moreau orthogonality"
+feature = "frob-conformance/nc-1894"
+due = "M1"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-1895"
+seed = "KA-257"
+gate = ["GATE-MARROW-06"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_257"
+defect = "Turn counter mutants (positive-cos / strict-cut / raw-sine) miscount turns against f64 reference angle (BD-012 first control)"
+expect = "KA-257 failed: turn counter reported 2 against f64 reference 1"
+feature = "frob-conformance/nc-1895"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1896"
+seed = "KA-257"
+gate = ["GATE-MARROW-06"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_257"
+defect = "Wrap detected from the sign of sine alone -> miscount on a step crossing +-pi with cosine changing sign first (N38b-30 second record)"
+expect = "KA-257 failed: turn counter reported 2 against f64 reference 1"
+feature = "frob-conformance/nc-1896"
+due = "M1"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-1897"
+seed = "KA-262"
+gate = ["GATE-SKEL-07"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_262"
+defect = "Mass-spiral loop gain kappa taken as 0 (no spiral amplification; N14a-10 first control)"
+expect = "KA-262 failed: mass-spiral multiplier reported 1 (mode=zero) against exact 5000/2057"
+feature = "frob-conformance/nc-1897"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1898"
+seed = "KA-262"
+gate = ["GATE-SKEL-07"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_262"
+defect = "First-order mass-spiral amplification 1 + kappa (1.59 kg/kg) instead of 1/(1 - kappa) = 5000/2057 (~2.44 kg/kg) (N38b-30 second record)"
+expect = "KA-262 failed: mass-spiral multiplier reported 7943/5000 (mode=first-order) against exact 5000/2057"
+feature = "frob-conformance/nc-1898"
+due = "M1"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-1899"
+seed = "KA-263"
+gate = ["GATE-SKEL-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_263"
+defect = "Shell-thickness check compares against the largest dimension instead of the smallest -> fails to raise FROB-REF-105 (BD-055 first control)"
+expect = "KA-263 failed: thick shell was admitted instead of refusing FROB-REF-105"
+feature = "frob-conformance/nc-1899"
+due = "M1"
+state = "runnable"
+removed_check = "minimum-dimension shell-thickness check (FROB-REF-105)"
+registered = true
+
+[[control]]
+id = "NC-1900"
+seed = "KA-263"
+gate = ["GATE-SKEL-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_263"
+defect = "Shell thickness check removed -> difference of solids yields negative inner volume and is admitted instead of FROB-REF-105 (N38b-30 second record)"
+expect = "KA-263 failed: thick shell was admitted instead of refusing FROB-REF-105"
+feature = "frob-conformance/nc-1900"
+due = "M1"
+state = "runnable"
+removed_check = "shell-thickness plausibility check (FROB-REF-105)"
+registered = false
+
+[[control]]
+id = "NC-1901"
+seed = "KA-269"
+gate = ["GATE-SKEL-06"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_269"
+defect = "Balancer-2w pole evaluated with gravity reversed (hanging pendulum has no real positive pole; N14-KA first control)"
+expect = "KA-269 failed: reversed gravity gave p^2 = -72.18679 <= 0 (no real positive unstable pole)"
+feature = "frob-conformance/nc-1901"
+due = "M3"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1902"
+seed = "KA-269"
+gate = ["GATE-SKEL-06"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_269"
+defect = "Wheel inertia I_w/r^2 omitted from balancer-2w linearization -> pole shifts from 8.49628 s^-1 to 9.1698 s^-1 (N38b-30 second record, closed form on file via N38b-47)"
+expect = "KA-269 failed: balancer-2w pole reported 9.1698 s^-1 against 8.49628 s^-1"
+feature = "frob-conformance/nc-1902"
+due = "M3"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-1903"
+seed = "KA-287"
+gate = ["GATE-SKEL-02"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_287"
+defect = "Untracked material read omitted from memo key breaks incremental == full compilation bit parity (BD-063 first control)"
+expect = "KA-287 failed: incremental compilation returned stale product after material-density edit"
+feature = "frob-conformance/nc-1903"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1904"
+seed = "KA-287"
+gate = ["GATE-SKEL-02"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_287"
+defect = "Fill thickness omitted from memo key -> stale compiled product after editing fill thickness (N38b-30 second record)"
+expect = "KA-287 failed: incremental compilation returned stale product after fill-thickness edit"
+feature = "frob-conformance/nc-1904"
+due = "M1"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-1905"
+seed = "KA-288"
+gate = ["GATE-SKEL-05"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_288"
+defect = "S-expression view emits bare free-text symbol and insertion-ordered keys breaking canonical DesignId equality (BD-057 first control)"
+expect = "KA-288 failed: S-expression view DesignId differs from JSON view DesignId"
+feature = "frob-conformance/nc-1905"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1906"
+seed = "KA-288"
+gate = ["GATE-SKEL-05"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_288"
+defect = "S-expression printer drops a field equal to its default -> different canonical DesignId (N38b-30 second record)"
+expect = "KA-288 failed: S-expression view DesignId differs from JSON view DesignId"
+feature = "frob-conformance/nc-1906"
+due = "M1"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-1907"
+seed = "KA-290"
+gate = ["GATE-SKEL-01"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_290"
+defect = "Joint-origin roll-pitch-yaw Euler sequence applied in reverse order -> FK parity fails by far more than 1e-9 (BD-066 third defect, linked)"
+expect = "KA-290 failed: reversed RPY Euler sequence produced FK rotation error > 1e-9"
+feature = "frob-conformance/nc-1907"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-1908"
+seed = "KA-292"
+gate = ["GATE-SKEL-08"]
+kind = "mutation"
+target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_292"
+defect = "Lookup-then-insert idempotency key binding in two statements -> concurrent submissions create two identities (BD-059 first defect, linked)"
+expect = "KA-292 failed: non-atomic lookup-then-insert created two identities (1 vs 2) for repeated idempotency key"
+feature = "frob-conformance/nc-1908"
+due = "M1"
+state = "runnable"
+registered = true

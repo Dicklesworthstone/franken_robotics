@@ -25,3 +25,5 @@ The outer volume is 0.4 × 0.3 × 0.2 m³. Subtract 0.395 × 0.295 × 0.195 m³ 
 Take the trace of Ī = tr(Σ)I − Σ to obtain tr(Ī) = 2 tr(Σ). Inverting gives Σ = tr(Ī)I/2 − Ī. Appending the first moments h and mass m gives the pseudo-inertia. For m > 0 its Schur complement is the centred second moment. A negative pivot excludes positive definiteness.
 
 Expand the mean squared distance about the centre of mass c. The cross term vanishes and the mean is ‖c−o‖² + tr(I_C)/(2m). Each point lies within radius ρ, so the mean is at most ρ². A thin shell centred at o attains equality.
+
+What the control gives (`N38b-30`, `KA-198`, `NC-1872`, `frob-conformance/nc-1872`): omitting the trace term (`Σ = Ī` instead of `½ tr(Ī) I − Ī`) returns `diag(7, 6, 5)` on the round trip for `Ī = diag(2, 3, 4)` instead of `diag(2, 3, 4)`.

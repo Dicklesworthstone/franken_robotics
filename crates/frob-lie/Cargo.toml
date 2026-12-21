@@ -43,6 +43,8 @@ ad-inverse = ["conformance"]
 bracket-swap = ["conformance"]
 # Negative-control defect (iv) / N13-18 M2: group coadjoint replaced by its inverse.
 coadjoint-inverse = ["conformance"]
+# N38b-30 KA-239 first control: SE(3) inverse leaves translation unrotated, (R^T, -p).
+group-inverse = ["conformance"]
 # C-01. Independent mutations, never enabled together by the tier runner.
 cx-019 = ["conformance"]
 nc-0464 = ["conformance"]

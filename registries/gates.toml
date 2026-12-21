@@ -911,7 +911,7 @@ section = "12.6"
 threshold = "Every proof kind in use has one specimen that `frob-verify` accepts and at least three mutations it rejects; the four stance mutations, an unknown kind with consistent hashes and a changed quantifier are all rejected; the binary has no dependency outside the standard library and runs in an empty environment."
 milestone = "M1"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1878", "NC-1879", "NC-1880", "NC-1881", "NC-1882", "NC-1883", "NC-1884"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1032,7 +1032,7 @@ section = "13.10"
 threshold = "All laws pass on 10⁶ cases each: at most 64 ulp in `f64`; at most 16 ulp in `f32` for single operations. T-01, T-03, T-04 certified (GATE-LEMMA-00)."
 milestone = "M0"
 tier = ["G0:host", "G3:host"]
-controls = ["NC-0454", "NC-0455", "NC-0456", "NC-0464", "NC-0465", "NC-0466", "NC-0468", "NC-0469", "NC-0470", "NC-0471", "NC-0472", "NC-0475", "NC-0476"]
+controls = ["NC-0454", "NC-0455", "NC-0456", "NC-0464", "NC-0465", "NC-0466", "NC-0468", "NC-0469", "NC-0470", "NC-0471", "NC-0472", "NC-0475", "NC-0476", "NC-1871", "NC-1885", "NC-1886", "NC-1887", "NC-1888", "NC-1889", "NC-1890", "NC-1891", "NC-1893", "NC-1894"]
 
 [[gate.part]]
 milestone = "M0"
@@ -1077,7 +1077,7 @@ section = "13.10"
 threshold = "Γ_mech and Γ_obs equal the groups on file for all eighteen archetypes of §14.10 and for 24 planted asymmetries (a moved sensor, a one-sided payload, a changed sole material, a reversed gear), with the correct breaker named in every case; zero disagreements."
 milestone = "M3"
 tier = ["G1:host", "G3:host"]
-controls = ["NC-1267", "NC-1271", "NC-1272"]
+controls = ["NC-1267", "NC-1271", "NC-1272", "NC-1892"]
 
 [[gate.part]]
 milestone = "M3"
@@ -1095,7 +1095,7 @@ section = "13.10"
 threshold = "PO-MARROW-05 holds exactly for every group of GATE-MARROW-02 on 100 random pairs of channel spaces each; all eight mutations of §13.8 are caught by at least three fixtures each."
 milestone = "M4"
 tier = ["G0:host", "G1:host"]
-controls = ["NC-0457", "NC-0458", "NC-0459", "NC-0460", "NC-0461", "NC-0462", "NC-0755", "NC-1269", "NC-1409"]
+controls = ["NC-0457", "NC-0458", "NC-0459", "NC-0460", "NC-0461", "NC-0462", "NC-0755", "NC-1269", "NC-1409", "NC-1871"]
 
 [[gate.part]]
 milestone = "M4"
@@ -1131,7 +1131,7 @@ section = "14.15"
 threshold = "Each reference robot imports with forward-kinematics parity against the oracle within 10⁻⁹ m and 10⁻⁹ rad over 10⁴ configurations, and its loss report lists every dropped field found by a field-coverage diff."
 milestone = "M1"
 tier = ["G2:host"]
-controls = []
+controls = ["NC-1907"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1149,7 +1149,7 @@ section = "14.15"
 threshold = "Functor laws and INV-SKEL-02 hold on 10⁴ random designs and edits."
 milestone = "M1"
 tier = ["G1:host"]
-controls = ["NC-0525", "NC-0526", "NC-0527", "NC-0528", "NC-0529", "NC-0532", "NC-0533", "NC-0538"]
+controls = ["NC-0525", "NC-0526", "NC-0527", "NC-0528", "NC-0529", "NC-0532", "NC-0533", "NC-0538", "NC-1903", "NC-1904"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1194,7 +1194,7 @@ section = "14.15"
 threshold = "Stages 1 to 6: of 100 seeded defects (at least two per refusal code) all refused, at least 95 by the stage and code that own them; zero refusals on the eighteen archetypes and on 10³ random valid designs. Stages 7 and 8: of 40 planted cases at least 36 decided correctly within budget and none wrongly."
 milestone = "M1"
 tier = ["G1:host"]
-controls = []
+controls = ["NC-1872", "NC-1899", "NC-1900"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1221,7 +1221,7 @@ section = "14.15"
 threshold = "INV-SKEL-04 and PO-SKEL-01 hold on 10⁴ random designs; a JavaScript client's round trip of every wide integer and hash matches the native decoder."
 milestone = "M1"
 tier = ["G1:host"]
-controls = []
+controls = ["NC-1905", "NC-1906"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1239,7 +1239,7 @@ section = "14.15"
 threshold = "Substitution controls: the mirror swap reuses every sibling product bit-identically; the shared-bus edit invalidates every electrical and thermal product; a reversed port sign refuses; INV-SKEL-06 holds on 10⁴ random edits."
 milestone = "M1"
 tier = ["G1:host"]
-controls = ["NC-0537", "NC-0539"]
+controls = ["NC-0537", "NC-0539", "NC-1901", "NC-1902"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1257,7 +1257,7 @@ section = "14.15"
 threshold = "PO-SKEL-02 holds exactly; the mass of each archetype lies within 15% of the mass on file for its reference robot where one exists."
 milestone = "M1"
 tier = ["G1:host"]
-controls = []
+controls = ["NC-1897", "NC-1898"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1283,7 +1283,7 @@ section = "14.15"
 threshold = "Patches: a stale parent refuses in 100 of 100 trials; a repeated idempotency key returns the same `DesignId`; a schema migration leaves forward kinematics and mass properties bit-identical and old runs replayable."
 milestone = "M1"
 tier = ["G1:host"]
-controls = []
+controls = ["NC-1908"]
 
 [[gate.part]]
 milestone = "M1"
@@ -2433,7 +2433,7 @@ section = "20.21"
 threshold = "Clock contract: the 400/30 schedule exactly; zero drift against rational arithmetic over 10⁹ ticks; the impulse and arrival cases; identical schedules on every tier."
 milestone = "M1"
 tier = ["G0:host", "G1:host", "G1:referee", "G1:cuda", "G1:metal"]
-controls = ["NC-1487", "NC-1488", "NC-1508"]
+controls = ["NC-1487", "NC-1488", "NC-1508", "NC-1873", "NC-1874", "NC-1875", "NC-1876", "NC-1877"]
 
 [[gate.part]]
 milestone = "M1"
@@ -8175,7 +8175,7 @@ threshold = "Every row of Appendix M that is due at the milestone passes on its 
 milestone = "M0"
 recurring = true
 tier = ["G1:host"]
-controls = ["NC-0544", "NC-0545", "NC-0665", "NC-0666", "NC-0667", "NC-0668", "NC-0669", "NC-0670", "NC-0671"]
+controls = ["NC-0544", "NC-0545", "NC-0665", "NC-0666", "NC-0667", "NC-0668", "NC-0669", "NC-0670", "NC-0671", "NC-1884"]
 
 [[gate.part]]
 milestone = "M0"
@@ -8193,7 +8193,7 @@ section = "13.11"
 threshold = "The spring fixture is exact to 10⁻¹² in double precision on the referee and within 10⁻⁵ relative on device tiers; snapshot, restore and teleport preserve k on 10⁴ random states; the mutant that omits k from the snapshot is caught by an energy jump of π² J; `sense.alias` returns the witness for a single-turn encoder and none for a multi-turn encoder."
 milestone = "M1"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-1895", "NC-1896"]
 
 [[gate.part]]
 milestone = "M1"

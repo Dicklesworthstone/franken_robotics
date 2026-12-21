@@ -18,8 +18,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use frob_cert::rational::Rational as Q;
 use frob_conformance::compendium::d5;
+use frob_conformance::control_runner::mutation::{
+    check_manifest_declares_feature, resolve_mutation_route,
+};
 use frob_conformance::control_runner::{
-    ControlRunnerConfig, ControlStatus, run_controls_for_gate_default,
+    ControlEval, ControlRunnerConfig, ControlStatus, check_mutation_guard, run_controls_for_gate,
+    run_controls_for_gate_default,
 };
 use frob_conformance::controls::{
     CONTROLS_PATH, ControlReason, PlantedNumericObservation, check_gate_row_has_registered_control,
@@ -30,17 +34,27 @@ use frob_conformance::controls::{
 use frob_conformance::controls_print::{self, CONTROL_HISTORY_PATH, CONTROLS_PRINTOUT_PATH};
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::known_answers::{
-    BOUNDARY_REPLACEMENT_ROWS, COINCIDING_PART1_ROWS, COINCIDING_PART2_3_ROWS,
-    CONSTRUCTION_PART1_ROWS, CONSTRUCTION_PART2_3_ROWS, ConstructionAlternateDisposition,
-    ConstructionAuditReason, ConstructionControlsSpec, ConstructionRowOutcome,
-    ControlObligationsPlanTime, CoveragePlanTime, PLAN_TIME_CONTROL_OBLIGATION_CHAPTER_COUNTS,
-    STANDARD_GRAVITY_M_S2, ValidationOptions, audit_construction_controls, check_printouts_match,
-    check_zero_by_m3, compute_obligations_report_with_controls, coverage_workspace_root,
+    BALANCER_DERIVATION_PATH, BOUNDARY_REPLACEMENT_ROWS, COINCIDING_PART1_ROWS,
+    COINCIDING_PART2_3_ROWS, CONSTRUCTION_PART1_ROWS, CONSTRUCTION_PART2_3_ROWS, CONVENTIONS_ROWS,
+    ConstructionAlternateDisposition, ConstructionAuditReason, ConstructionControlsSpec,
+    ConstructionRowOutcome, ControlObligationsPlanTime, ConventionsAuditReason,
+    ConventionsToSkeletonControlsSpec, CoveragePlanTime, Eligibility, FIRST_CONTROL_ROWS,
+    LEMMA_ROWS, LINKED_ROWS, MARROW_ROWS, PLAN_TIME_CONTROL_OBLIGATION_CHAPTER_COUNTS,
+    RowClassification, SECOND_RECORD_ROWS, SKELETON_ROWS, STANDARD_GRAVITY_M_S2, SecondDisposition,
+    ValidationOptions, audit_construction_controls, audit_conventions_to_skeleton_controls,
+    balancer_closed_form_on_file, check_printouts_match, check_zero_by_m3,
+    compute_obligations_report_with_controls, coverage_workspace_root, eval_ka_198, eval_ka_202,
+    eval_ka_203, eval_ka_204, eval_ka_205, eval_ka_224, eval_ka_226, eval_ka_240, eval_ka_241,
+    eval_ka_246, eval_ka_250, eval_ka_255, eval_ka_257, eval_ka_262, eval_ka_263, eval_ka_269,
+    eval_ka_287, eval_ka_288, eval_ka_290, eval_ka_292, evaluate_ka210_planted_input,
     film_h_max_mm, is_boundary_only, ka096_contact_strata_counts, ka125_hexagon_orbit_counts,
-    ka126_wreath_orbit_counts, ka140_splitting_cv, ka171_tolerance_allocation, load_and_validate,
-    load_plan_time_seed, verify_boundary_replacements_in_registries,
-    verify_plan_time_list_matches_registry, zero_failure_approx_floor_episodes,
-    zero_failure_exact_episodes,
+    ka126_wreath_orbit_counts, ka140_splitting_cv, ka171_tolerance_allocation,
+    ka202_periodic_firings, ka204_boundary_window_forces, ka226_level_series_ratio_f64,
+    ka239_quarter_turn_inverse_translation, ka241_cayley_roundtrip_so3,
+    ka262_mass_spiral_multiplier, ka269_balancer_pole, load_and_validate, load_plan_time_seed,
+    row_has_valid_registered_control, verify_boundary_replacements_in_registries,
+    verify_plan_time_list_matches_registry, write_obligations_report,
+    zero_failure_approx_floor_episodes, zero_failure_exact_episodes,
 };
 use frob_conformance::pilots::stance;
 use frob_conformance::register::print::{self as reg_print, RUBRIC_STATUS_PATH};
@@ -2409,6 +2423,718 @@ mod constructions {
             audit.is_ok(),
             "coinciding-alternate plant rejected as expected:\n{}",
             audit.format_findings()
+        );
+    }
+}
+
+// ============================================================================
+// N38b-30: negative controls owed by the 26 known-answer rows of Conventions (6),
+// Lemma (6), Marrow (7, including KA-239), and Skeleton (7)
+// ============================================================================
+
+mod conventions_lemma_marrow_skeleton {
+    use super::*;
+    use frob_conformance::compendium::rat::{r, ri};
+    use frob_conformance::tiers::builtins::check_level_series_exact;
+    use frob_core::testkit::GateOutcome;
+    use frob_lie::{Isometry, Mat3, Parity, Vec3};
+    use std::collections::BTreeSet;
+
+    fn load_inputs() -> (
+        PathBuf,
+        ConventionsToSkeletonControlsSpec,
+        ControlObligationsPlanTime,
+        KnownAnswers,
+        Controls,
+        GateRegistry,
+    ) {
+        let root = root_dir();
+        let spec = ConventionsToSkeletonControlsSpec::load(&root)
+            .expect("load conventions_to_skeleton_controls.toml");
+        let plan_time = ControlObligationsPlanTime::load(&root)
+            .expect("load control_obligations_plan_time.toml");
+        let (ka, _) = KnownAnswers::load(&root).expect("load known_answers.toml");
+        let (controls, _) = Controls::load(&root).expect("load controls.toml");
+        let gates = GateRegistry::load(&root).expect("load registries/gates.toml");
+        (root, spec, plan_time, ka, controls, gates)
+    }
+
+    #[test]
+    fn conventions_lemma_marrow_skeleton_26_listed() {
+        let (root, spec, plan_time, ka, controls, gates) = load_inputs();
+        assert_eq!(spec.totals.rows, 26);
+        assert_eq!(spec.totals.conventions_rows, 6);
+        assert_eq!(spec.totals.lemma_rows, 6);
+        assert_eq!(spec.totals.marrow_rows, 7);
+        assert_eq!(spec.totals.skeleton_rows, 7);
+        assert_eq!(spec.totals.first_controls, 7);
+        assert_eq!(spec.totals.linked_rows, 7);
+        assert_eq!(spec.totals.second_records, 12);
+
+        let by_ch = |name: &str| -> Vec<&str> {
+            spec.rows
+                .iter()
+                .filter(|r| r.chapter == name)
+                .map(|r| r.ka.as_str())
+                .collect()
+        };
+        assert_eq!(by_ch("Conventions"), CONVENTIONS_ROWS);
+        assert_eq!(by_ch("Lemma"), LEMMA_ROWS);
+        assert_eq!(by_ch("Marrow"), MARROW_ROWS);
+        assert_eq!(by_ch("Skeleton"), SKELETON_ROWS);
+
+        let audit = audit_conventions_to_skeleton_controls(
+            &spec, &plan_time, &ka, &controls, &gates, &root,
+        );
+        assert!(
+            audit.is_ok(),
+            "conventions-to-skeleton audit failed:\n{}",
+            audit.format_findings()
+        );
+        assert_eq!(audit.rows.len(), 26);
+    }
+
+    #[test]
+    fn owners_first_controls_present() {
+        let (root, spec, plan_time, ka, controls, gates) = load_inputs();
+        let audit = audit_conventions_to_skeleton_controls(
+            &spec, &plan_time, &ka, &controls, &gates, &root,
+        );
+        assert!(
+            audit.is_ok(),
+            "owners_first_controls_present audit failed:\n{}",
+            audit.format_findings()
+        );
+
+        let first_set: BTreeSet<&str> = FIRST_CONTROL_ROWS.iter().copied().collect();
+        let mut owner_rows = 0usize;
+        let mut bead_rows = 0usize;
+        for row in &spec.rows {
+            let first = controls
+                .get(&row.first_nc)
+                .unwrap_or_else(|| panic!("missing first control {} for {}", row.first_nc, row.ka));
+            assert_eq!(first.seed, row.ka);
+            assert_eq!(
+                first.registered,
+                Some(true),
+                "{} ({}) must carry registered = true",
+                row.ka,
+                first.id
+            );
+            assert!(
+                first.gate.iter().any(|g| g == &row.gate),
+                "{} ({}) missing gate {}",
+                row.ka,
+                first.id,
+                row.gate
+            );
+            let ka_row = ka.get(&row.ka).expect("KA row present");
+            assert!(
+                control_passes_loader_rule(first, &gates, Some(ka_row), &root),
+                "{} ({}) failed loader rule",
+                row.ka,
+                first.id
+            );
+            if first_set.contains(row.ka.as_str()) {
+                assert_eq!(row.owner_bead, "N38b-30");
+                bead_rows += 1;
+            } else {
+                assert_ne!(row.owner_bead, "N38b-30");
+                owner_rows += 1;
+            }
+        }
+        assert_eq!(owner_rows, 19);
+        assert_eq!(bead_rows, 7);
+
+        // KA-239 must no longer report `obligation: control` in live N13-KA validation.
+        let (_, report) =
+            load_and_validate(&root, &ValidationOptions::for_root(&root)).expect("validate KA");
+        let ka239_rep = report.row("KA-239").expect("KA-239 report");
+        assert!(
+            !ka239_rep.has_state(&Eligibility::ObligationControl),
+            "KA-239 must no longer report obligation: control, got {:?}",
+            ka239_rep.states
+        );
+    }
+
+    #[test]
+    fn identical_proposals_linked() {
+        let (root, spec, plan_time, ka, controls, gates) = load_inputs();
+        let linked: Vec<&str> = spec
+            .rows
+            .iter()
+            .filter(|r| r.classification == RowClassification::Linked)
+            .map(|r| r.ka.as_str())
+            .collect();
+        assert_eq!(linked, LINKED_ROWS);
+        assert_eq!(linked.len(), 7);
+
+        for row in spec
+            .rows
+            .iter()
+            .filter(|r| r.classification == RowClassification::Linked)
+        {
+            assert_eq!(row.second_disposition, SecondDisposition::SameAsOwner);
+            assert!(row.second_nc.is_none());
+            let seeded: Vec<&Control> =
+                controls.all().iter().filter(|c| c.seed == row.ka).collect();
+            assert_eq!(
+                seeded.len(),
+                1,
+                "linked row {} must have exactly one control record, found {}",
+                row.ka,
+                seeded.len()
+            );
+        }
+
+        // Planted negative control (`duplicate-linked-record`): a second record for KA-203 with
+        // the owner's defect text MUST be rejected as DuplicateLinkedRecord.
+        let owner_203 = controls.get("NC-1875").expect("NC-1875 for KA-203");
+        let mut with_dup = controls.all().to_vec();
+        let mut dup = owner_203.clone();
+        dup.id = "NC-9991".to_owned();
+        dup.registered = Some(false);
+        with_dup.push(dup);
+        let parsed = Controls::parse_str(&serialize_controls_file(&with_dup), CONTROLS_PATH)
+            .expect("parse duplicate-linked-record scratch controls");
+        let bad =
+            audit_conventions_to_skeleton_controls(&spec, &plan_time, &ka, &parsed, &gates, &root);
+        assert!(
+            bad.findings.iter().any(|f| {
+                f.ka == "KA-203" && f.reason == ConventionsAuditReason::DuplicateLinkedRecord
+            }),
+            "duplicate-linked-record plant on KA-203 must be rejected: {:?}",
+            bad.findings
+        );
+
+        // Second `registered = true` on a differing row (KA-202) must also be rejected.
+        let mut with_second_reg = controls.all().to_vec();
+        let sec = with_second_reg
+            .iter_mut()
+            .find(|c| c.id == "NC-1874")
+            .expect("NC-1874");
+        sec.registered = Some(true);
+        let parsed2 =
+            Controls::parse_str(&serialize_controls_file(&with_second_reg), CONTROLS_PATH)
+                .expect("parse second-registered scratch controls");
+        let bad2 =
+            audit_conventions_to_skeleton_controls(&spec, &plan_time, &ka, &parsed2, &gates, &root);
+        assert!(
+            bad2.findings
+                .iter()
+                .any(|f| f.ka == "KA-202" && f.reason == ConventionsAuditReason::SecondRegistered),
+            "second registered=true on KA-202 must be rejected: {:?}",
+            bad2.findings
+        );
+    }
+
+    #[test]
+    fn wrong_values_outside_tolerance() {
+        // 1. KA-202: floor((n - phi)/N) vs floor((n - phi)/N) + 1 -> 3 against 4 at n=120, phi=0, N=40.
+        assert_eq!(ka202_periodic_firings(120, 0, 40, false), 4);
+        assert_eq!(ka202_periodic_firings(120, 0, 40, true), 3);
+        for n in [0, 39, 40, 80, 120, 1000] {
+            assert_eq!(
+                ka202_periodic_firings(n, 0, 40, true) + 1,
+                ka202_periodic_firings(n, 0, 40, false)
+            );
+        }
+        let ka202_row = synthetic_numeric_row("KA-202", Value::Int(4), Tolerance::Exact, None);
+        check_planted_value_against_row("NC-1874", "3", &ka202_row)
+            .expect("KA-202 3 != 4 must lie outside exact tolerance");
+
+        // 2. KA-226: levels alpha/i^2 -> sum = alpha*pi^2/6 (~1.644934*alpha) vs alpha.
+        let clean_ratio = ka226_level_series_ratio_f64(10_000, false);
+        let mutant_ratio = ka226_level_series_ratio_f64(10_000, true);
+        let pi2_over_6 = std::f64::consts::PI * std::f64::consts::PI / 6.0;
+        assert!((clean_ratio - 1.0).abs() < 1.0e-3, "clean={clean_ratio}");
+        assert!(
+            (mutant_ratio - pi2_over_6).abs() < 1.0e-3 && (mutant_ratio - 1.645).abs() < 1.0e-3,
+            "mutant={mutant_ratio}"
+        );
+        let ka226_row = synthetic_numeric_row(
+            "KA-226",
+            Value::Str("1".to_owned()),
+            Tolerance::Exact,
+            Some(Safe::Lower),
+        );
+        check_planted_value_against_row("NC-1884", "1.645", &ka226_row)
+            .expect("KA-226 1.645*alpha > alpha lies on unsafe side");
+
+        // 3. KA-241: cay^-1(cay(x)) without factor 2 -> x/2 against x at (0.3, -0.2, 0.1).
+        let x = [0.3_f64, -0.2, 0.1];
+        let clean_x = ka241_cayley_roundtrip_so3(x, false);
+        let half_x = ka241_cayley_roundtrip_so3(x, true);
+        for i in 0..3 {
+            assert!((clean_x[i] - x[i]).abs() < 1.0e-12);
+            assert!((half_x[i] - 0.5 * x[i]).abs() < 1.0e-12);
+        }
+        let ka241_row = synthetic_numeric_row(
+            "KA-241",
+            Value::Str("0.3".to_owned()),
+            Tolerance::Abs("1e-12".to_owned()),
+            None,
+        );
+        check_planted_value_against_row("NC-1889", "0.15", &ka241_row)
+            .expect("KA-241 0.15 vs 0.3 lies outside tolerance");
+
+        // 4. KA-262: 1.59 (1 + 0.59) vs 2.44 (1/(1 - 0.59) = 2.439); exact 7943/5000 vs 5000/2057.
+        let kappa_exact = Q::from_i64_pair(2943, 5000).expect("2943/5000");
+        let mult_true = ka262_mass_spiral_multiplier(&kappa_exact, "exact");
+        let mult_first = ka262_mass_spiral_multiplier(&kappa_exact, "first-order");
+        let mult_zero = ka262_mass_spiral_multiplier(&kappa_exact, "zero");
+        assert_eq!(mult_true, Q::from_i64_pair(5000, 2057).expect("5000/2057"));
+        assert_eq!(mult_first, Q::from_i64_pair(7943, 5000).expect("7943/5000"));
+        assert_eq!(mult_zero, Q::from_i64(1));
+        let kappa_59 = Q::from_i64_pair(59, 100).expect("59/100");
+        assert_eq!(
+            ka262_mass_spiral_multiplier(&kappa_59, "exact"),
+            Q::from_i64_pair(100, 41).expect("100/41 (~2.439)")
+        );
+        assert_eq!(
+            ka262_mass_spiral_multiplier(&kappa_59, "first-order"),
+            Q::from_i64_pair(159, 100).expect("1.59")
+        );
+        let ka262_row = synthetic_numeric_row(
+            "KA-262",
+            Value::Str("5000/2057".to_owned()),
+            Tolerance::Exact,
+            Some(Safe::Higher),
+        );
+        check_planted_value_against_row("NC-1898", "7943/5000", &ka262_row)
+            .expect("KA-262 7943/5000 < 5000/2057 lies on unsafe side");
+
+        // 5. KA-204: 0.2 N*s boundary impulse over 10 ms -> 20 N in one window vs 20 N in two (40 N total).
+        let (c1, c2) = ka204_boundary_window_forces(&r(1, 5), &r(1, 100), false);
+        let (b1, b2) = ka204_boundary_window_forces(&r(1, 5), &r(1, 100), true);
+        assert_eq!((c1, c2), (ri(20), ri(0)));
+        assert_eq!((b1, b2), (ri(20), ri(20)));
+        let ka204_row = synthetic_numeric_row("KA-204", Value::Int(20), Tolerance::Exact, None);
+        check_planted_value_against_row("NC-1876", "40", &ka204_row)
+            .expect("KA-204 double-counted 40 N != 20 N");
+
+        // 6. KA-239: SE(3) inverse (R^T, -p) gives translation (1, -1, 0) m vs (0, 0, 0) for R_z(pi/2), p=(1,0,0).
+        assert_eq!(ka239_quarter_turn_inverse_translation(false), [0, 0, 0]);
+        assert_eq!(ka239_quarter_turn_inverse_translation(true), [1, -1, 0]);
+        // Cross-check clean production frob_lie::Isometry::inverse matches (0, 0, 0).
+        let rz = Mat3 {
+            m: [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        };
+        let g = Isometry::from_orthogonal(rz, Vec3::new(1.0, 0.0, 0.0), Parity::Proper)
+            .expect("R_z(pi/2), p=(1,0,0)");
+        let prod = g
+            .compose(g.inverse().expect("inverse"))
+            .expect("compose(g, g^-1)");
+        let t = prod.point(Vec3::new(0.0, 0.0, 0.0));
+        assert!(t.x.abs() < 1e-12 && t.y.abs() < 1e-12 && t.z.abs() < 1e-12);
+    }
+
+    #[test]
+    fn burn_down_zero_due_by_m1_and_m3_enforced() {
+        let (root, _, _, ka, controls, gates) = load_inputs();
+        let exp = CoveragePlanTime::load(&root).expect("load coverage_plan_time.toml");
+        let pt = load_plan_time_seed(&root).expect("load plan_time_835.toml");
+
+        let report_m1 = compute_obligations_report_with_controls(
+            &root,
+            Milestone::M1,
+            &exp,
+            pt.all(),
+            ka.all(),
+            0,
+            &controls,
+            &gates,
+        )
+        .expect("compute M1 obligations report");
+
+        for ch_name in ["Conventions", "Lemma", "Marrow", "Skeleton"] {
+            let ch = report_m1
+                .by_chapter
+                .iter()
+                .find(|c| c.chapter == ch_name)
+                .unwrap_or_else(|| panic!("missing chapter `{ch_name}` in burn-down"));
+            assert_eq!(
+                ch.columns.control, 0,
+                "chapter `{ch_name}` must have 0 open control obligations, got {}",
+                ch.columns.control
+            );
+            assert_eq!(
+                ch.due_by_m3.control, 0,
+                "chapter `{ch_name}` must have 0 due-by-M3 control obligations, got {}",
+                ch.due_by_m3.control
+            );
+        }
+
+        // Honor FROB_OBLIGATIONS_OUT when invoked from scripts/e2e/ka_controls_conventions_to_skeleton.sh.
+        if env::var_os("FROB_OBLIGATIONS_OUT").is_some_and(|v| !v.is_empty()) {
+            let ms = env::var("FROB_MILESTONE").unwrap_or_else(|_| "M1".to_owned());
+            write_obligations_report(&root, &ms).expect("write obligations.json");
+        }
+
+        // Planted open row due at M2 in a run set to M3 MUST fail `check_zero_by_m3` (AC 3).
+        let mut ka222 = ka.get("KA-222").expect("KA-222").clone();
+        ka222.due = "M2".to_owned();
+        ka222.control.nc.clear();
+        let mut pt222 = pt.get("KA-222").expect("KA-222 in seed").clone();
+        pt222.due = "M2".to_owned();
+        let empty_ctrls = Controls::default();
+
+        let r_m1 = compute_obligations_report_with_controls(
+            &root,
+            Milestone::M1,
+            &exp,
+            std::slice::from_ref(&pt222),
+            std::slice::from_ref(&ka222),
+            0,
+            &empty_ctrls,
+            &gates,
+        )
+        .expect("M1 burn-down for planted M2 row");
+        check_zero_by_m3(&r_m1, Milestone::M1)
+            .expect("M1 run allows open M2 row while printing it");
+
+        let r_m3 = compute_obligations_report_with_controls(
+            &root,
+            Milestone::M3,
+            &exp,
+            std::slice::from_ref(&pt222),
+            std::slice::from_ref(&ka222),
+            0,
+            &empty_ctrls,
+            &gates,
+        )
+        .expect("M3 burn-down for planted M2 row");
+        let err = check_zero_by_m3(&r_m3, Milestone::M3)
+            .expect_err("open row due M2 must fail M3 burn-down rule");
+        assert!(
+            err.message.contains("KA-222"),
+            "M3 burn-down failure must name KA-222, got: {err}"
+        );
+    }
+
+    #[test]
+    fn ka_269_not_due_at_m1_and_second_control_obligation_rule() {
+        let (root, spec, plan_time, ka, controls, gates) = load_inputs();
+        assert!(
+            balancer_closed_form_on_file(&root),
+            "N38b-47 closed form must be on file in {BALANCER_DERIVATION_PATH}"
+        );
+
+        // Exact numeric check: clean 8.49628 s^-1, gravity reversed p^2 < 0, no wheel inertia 9.1698 s^-1.
+        let (p2_clean, p_clean) = ka269_balancer_pole(false, false);
+        let (p2_rev, p_rev) = ka269_balancer_pole(true, false);
+        let (_, p_no_iw) = ka269_balancer_pole(false, true);
+        assert!(p2_clean > 72.18 && p2_clean < 72.19);
+        assert!((p_clean.expect("positive pole") - 8.496_280_9).abs() < 1e-5);
+        assert!(p2_rev < 0.0 && p_rev.is_none());
+        assert!((p_no_iw.expect("positive mutant pole") - 9.169_8).abs() < 1e-4);
+
+        // At M1, both KA-269 controls (due M3) report NotYetDue — never Caught and never Fail.
+        let mut cfg = ControlRunnerConfig::new(root.clone(), Milestone::M1);
+        cfg.evidence_dir = None;
+        for nc_id in ["NC-1901", "NC-1902"] {
+            let ctrl = controls.get(nc_id).expect("KA-269 control").clone();
+            assert_eq!(ctrl.due.as_deref(), Some("M3"));
+            let subset = Controls::parse_str(
+                &serialize_controls_file(std::slice::from_ref(&ctrl)),
+                CONTROLS_PATH,
+            )
+            .expect("serialize single KA-269 control");
+            let verdict = run_controls_for_gate_default("GATE-SKEL-06", true, &subset, &cfg);
+            assert_eq!(verdict.lines.len(), 1);
+            assert_eq!(
+                verdict.lines[0].status,
+                ControlStatus::NotYetDue,
+                "{nc_id} (due M3) must log NotYetDue at M1: {:?}",
+                verdict.lines[0]
+            );
+        }
+
+        // AC 4 enforcement: in a scratch root where `docs/derivations/balancer-2w-pole.md` lacks
+        // the closed form, marking NC-1902 (second control) `runnable` MUST be rejected with
+        // `Ka269SecondControlPremature`, while marking NC-1902 `obligation` passes AND NC-1901
+        // (first control: gravity reversed) stays `runnable` without waiting for the closed form.
+        let scratch = scratch_workspace_with_ka("ka269-no-closed-form", "");
+        let deriv_path = scratch.join(BALANCER_DERIVATION_PATH);
+        fs::create_dir_all(deriv_path.parent().expect("deriv parent")).expect("mkdir");
+        fs::write(&deriv_path, "# balancer-2w\nClosed form pending N38b-47.\n")
+            .expect("write placeholder derivation");
+        assert!(!balancer_closed_form_on_file(&scratch));
+
+        let bad_audit = audit_conventions_to_skeleton_controls(
+            &spec, &plan_time, &ka, &controls, &gates, &scratch,
+        );
+        assert!(
+            bad_audit.findings.iter().any(|f| {
+                f.ka == "KA-269"
+                    && f.nc.as_deref() == Some("NC-1902")
+                    && f.reason == ConventionsAuditReason::Ka269SecondControlPremature
+            }),
+            "runnable NC-1902 without closed form must fail AC 4: {:?}",
+            bad_audit.findings
+        );
+
+        let mut staged_ctrls = controls.all().to_vec();
+        staged_ctrls
+            .iter_mut()
+            .find(|c| c.id == "NC-1902")
+            .expect("NC-1902")
+            .state = ControlState::Obligation;
+        let staged = Controls::parse_str(&serialize_controls_file(&staged_ctrls), CONTROLS_PATH)
+            .expect("parse staged controls");
+        let ok_audit = audit_conventions_to_skeleton_controls(
+            &spec, &plan_time, &ka, &staged, &gates, &scratch,
+        );
+        // Only fixture-lookup findings might occur if scratch lacks fixtures; verify ZERO AC-4
+        // findings on KA-269 and NC-1901 stays runnable!
+        assert!(
+            !ok_audit
+                .findings
+                .iter()
+                .any(|f| f.reason == ConventionsAuditReason::Ka269SecondControlPremature),
+            "obligation NC-1902 must satisfy AC 4 when closed form absent: {:?}",
+            ok_audit.findings
+        );
+        assert_eq!(
+            staged.get("NC-1901").expect("NC-1901").state,
+            ControlState::Runnable,
+            "KA-269 first control (gravity reversed) does not wait for closed form"
+        );
+    }
+
+    #[test]
+    fn ka210_planted_inputs_caught_by_control_runner() {
+        let (root, _, _, _, controls, _) = load_inputs();
+        let mut cfg = ControlRunnerConfig::new(root, Milestone::M1);
+        cfg.evidence_dir = None;
+
+        for nc_id in ["NC-1878", "NC-1879"] {
+            let ctrl = controls
+                .get(nc_id)
+                .unwrap_or_else(|| panic!("missing {nc_id}"))
+                .clone();
+            assert_eq!(ctrl.kind, ControlKind::PlantedInput);
+            let subset = Controls::parse_str(
+                &serialize_controls_file(std::slice::from_ref(&ctrl)),
+                CONTROLS_PATH,
+            )
+            .expect("serialize single KA-210 control");
+            let verdict = run_controls_for_gate_default("GATE-LEMMA-03", true, &subset, &cfg);
+            assert_eq!(verdict.lines.len(), 1);
+            assert_eq!(
+                verdict.lines[0].status,
+                ControlStatus::Caught,
+                "KA-210 planted-input {nc_id} must be Caught: {:?}",
+                verdict.lines[0]
+            );
+        }
+
+        // Clean late-packet exclusion witness must NOT fail (proves evaluator isn't hardcoded).
+        let clean = r#"
+fixture_kind = "synthetic"
+ka = "KA-210"
+packet_on_time = false
+u_max_num = 3
+u_max_den = 4
+eps_num = 1
+eps_den = 4
+world_a = "gain=1"
+world_b = "gain=2"
+observation_set_a = ["[]", "[]", "[]"]
+observation_set_b = ["[]", "[]", "[]"]
+success_set_a = ["1"]
+success_set_b = ["1/2"]
+"#;
+        assert!(
+            matches!(
+                evaluate_ka210_planted_input(clean),
+                ControlEval::DidNotFail { .. }
+            ),
+            "clean KA-210 witness must return DidNotFail"
+        );
+    }
+
+    #[test]
+    fn clean_oracles_pass_and_mutation_routes_valid() {
+        let (root, spec, _, _, controls, gates) = load_inputs();
+
+        // All 20 clean frob-conformance evaluators must pass on a clean build.
+        eval_ka_198().expect("clean KA-198");
+        eval_ka_202().expect("clean KA-202");
+        eval_ka_203().expect("clean KA-203");
+        eval_ka_204().expect("clean KA-204");
+        eval_ka_205().expect("clean KA-205");
+        eval_ka_224().expect("clean KA-224");
+        eval_ka_226().expect("clean KA-226");
+        eval_ka_240().expect("clean KA-240");
+        eval_ka_241().expect("clean KA-241");
+        eval_ka_246().expect("clean KA-246");
+        eval_ka_250().expect("clean KA-250");
+        eval_ka_255().expect("clean KA-255");
+        eval_ka_257().expect("clean KA-257");
+        eval_ka_262().expect("clean KA-262");
+        eval_ka_263().expect("clean KA-263");
+        eval_ka_269().expect("clean KA-269");
+        eval_ka_287().expect("clean KA-287");
+        eval_ka_288().expect("clean KA-288");
+        eval_ka_290().expect("clean KA-290");
+        eval_ka_292().expect("clean KA-292");
+
+        // All 38 NC-1871..=NC-1908 records validate bidirectionally against gates.toml,
+        // resolve cleanly to valid Cargo routes, and pass workspace mutation_guard.
+        let reg_report = check_registry(&gates, &controls);
+        assert!(
+            reg_report.is_ok(),
+            "check_registry failed:\n{}",
+            reg_report.format_summary()
+        );
+        let guard = check_mutation_guard(&root, false).expect("check_mutation_guard");
+        assert!(
+            guard.is_ok(),
+            "mutation_guard failed:\n{:?}",
+            guard.violations
+        );
+
+        let mut mut_count = 0usize;
+        for row in &spec.rows {
+            for nc_id in std::iter::once(row.first_nc.as_str()).chain(row.second_nc.as_deref()) {
+                let ctrl = controls.get(nc_id).expect("control exists");
+                assert!(
+                    row_has_valid_registered_control(
+                        &Row {
+                            id: row.ka.clone(),
+                            owner: row.gate.clone(),
+                            ..synthetic_numeric_row(
+                                &row.ka,
+                                Value::Str("ok".into()),
+                                Tolerance::Exact,
+                                None
+                            )
+                        },
+                        &controls,
+                        &gates,
+                        &root
+                    ),
+                    "row_has_valid_registered_control failed for {}",
+                    row.ka
+                );
+                if ctrl.kind == ControlKind::Mutation {
+                    mut_count += 1;
+                    let route =
+                        resolve_mutation_route(&root, ctrl, &row.gate, "g1_known_answers", false)
+                            .unwrap_or_else(|e| panic!("route failed for {nc_id}: {e}"));
+                    match route {
+                        frob_conformance::control_runner::mutation::MutationRoute::WorkspaceTier {
+                            crate_name,
+                            feature,
+                            ..
+                        }
+                        | frob_conformance::control_runner::mutation::MutationRoute::LawSuite {
+                            crate_name,
+                            feature,
+                            ..
+                        } => {
+                            check_manifest_declares_feature(&root, &crate_name, &feature)
+                                .unwrap_or_else(|e| panic!("manifest missing {crate_name}/{feature} for {nc_id}: {e}"));
+                        }
+                        other => panic!("unexpected route for {nc_id}: {other:?}"),
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            mut_count, 36,
+            "expected 36 mutation controls + 2 KA-210 planted-input = 38"
+        );
+        assert_eq!(SECOND_RECORD_ROWS.len(), 12);
+    }
+
+    // ========================================================================
+    // Ignored E2E probes driven by scripts/e2e/ka_controls_conventions_to_skeleton.sh
+    // ========================================================================
+
+    #[test]
+    #[ignore = "E2E audit probe driven by scripts/e2e/ka_controls_conventions_to_skeleton.sh"]
+    fn probe_conventions_to_skeleton_audit() {
+        let (root, spec, plan_time, ka, controls, gates) = load_inputs();
+        let audit = audit_conventions_to_skeleton_controls(
+            &spec, &plan_time, &ka, &controls, &gates, &root,
+        );
+        assert!(
+            audit.is_ok(),
+            "conventions-to-skeleton audit failed:\n{}",
+            audit.format_findings()
+        );
+        let mut out = io::stdout().lock();
+        for row in &audit.rows {
+            writeln!(
+                out,
+                "CONV_SKEL_ROW\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                row.ka,
+                row.chapter,
+                row.classification.as_str(),
+                row.owner_bead,
+                row.gate,
+                row.due,
+                row.first_nc,
+                row.second_nc.as_deref().unwrap_or("-")
+            )
+            .expect("write CONV_SKEL_ROW");
+        }
+    }
+
+    #[test]
+    #[ignore = "E2E planted-defect probe driven by scripts/e2e/ka_controls_conventions_to_skeleton.sh"]
+    fn probe_plant_duplicate_linked_record() {
+        let (root, spec, plan_time, ka, controls, gates) = load_inputs();
+        let owner_203 = controls.get("NC-1875").expect("NC-1875");
+        let mut with_dup = controls.all().to_vec();
+        let mut dup = owner_203.clone();
+        dup.id = "NC-9991".to_owned();
+        dup.registered = Some(false);
+        with_dup.push(dup);
+        let parsed = Controls::parse_str(&serialize_controls_file(&with_dup), CONTROLS_PATH)
+            .expect("parse duplicate-linked-record controls");
+        let audit =
+            audit_conventions_to_skeleton_controls(&spec, &plan_time, &ka, &parsed, &gates, &root);
+        assert!(
+            audit.is_ok(),
+            "duplicate-linked-record plant rejected as expected:\n{}",
+            audit.format_findings()
+        );
+    }
+
+    #[test]
+    #[ignore = "E2E planted-defect probe driven by scripts/e2e/ka_controls_conventions_to_skeleton.sh"]
+    fn probe_plant_uncaught_control() {
+        let (root, _, _, _, controls, _) = load_inputs();
+        let ka226 = controls.get("NC-1884").expect("NC-1884 for KA-226").clone();
+        // Feature remains declared in Cargo.toml (so it is NOT `stale` / `not-eligible`),
+        // while the `#[cfg(feature = "nc-1884")]` branch is neutralised so the planted build
+        // executes the clean `i*(i+1)` series and passes -> control reads `missed`, gate `fail`.
+        check_manifest_declares_feature(&root, "frob-conformance", "nc-1884")
+            .expect("nc-1884 must remain declared in Cargo.toml");
+        let subset = Controls::parse_str(
+            &serialize_controls_file(std::slice::from_ref(&ka226)),
+            CONTROLS_PATH,
+        )
+        .expect("serialize NC-1884");
+        let mut cfg = ControlRunnerConfig::new(root, Milestone::M1);
+        cfg.evidence_dir = None;
+        let verdict = run_controls_for_gate("GATE-GAUNT-02", true, &subset, &cfg, |_c, _cfg| {
+            let sum = check_level_series_exact(500).expect("neutralised KA-226 build passes");
+            ControlEval::DidNotFail {
+                detail: format!(
+                    "KA-226 nc-1884 cfg branch stripped: planted build passed with sum={sum}"
+                ),
+            }
+        });
+        assert_eq!(verdict.lines.len(), 1);
+        assert_eq!(verdict.lines[0].status, ControlStatus::Missed);
+        assert_eq!(*verdict.gate_line.outcome(), GateOutcome::Fail);
+        panic!(
+            "uncaught-control plant caught by runner: KA-226 NC-1884 status=missed (not stale) gate={} detail={}",
+            verdict.gate_line, verdict.lines[0].detail
         );
     }
 }

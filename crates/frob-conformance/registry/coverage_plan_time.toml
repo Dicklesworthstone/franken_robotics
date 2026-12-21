@@ -1128,3 +1128,12 @@ column = "control"
 rows = ["KA-009", "KA-010", "KA-011", "KA-012", "KA-013", "KA-015", "KA-016"]
 bead = "N00-33"
 note = "Registered mutation controls NC-0665..=NC-0671 (features nc-0665..=nc-0671 in frob-conformance::thesis::calc) against GATE-TENFOLD-09 and GATE-GAUNT-02, closing all seven thesis control obligations."
+
+[[change]]
+date = "2026-12-20"
+kind = "obligation-closed"
+chapter = "Phylum"
+column = "control"
+rows = ["KA-368", "KA-369", "KA-370", "KA-371", "KA-372", "KA-374", "KA-376", "KA-383", "KA-386"]
+bead = "N17-KA"
+note = "Stated a DESIGN control for each of the 9 plan-time Phylum rows that had none, as registered in e18aa302."

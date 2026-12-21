@@ -38,10 +38,16 @@ fn root() -> PathBuf {
         .unwrap()
 }
 
+/// The number of a `KA-` id, so a chapter's range is numeric: in string order the four-digit ids from KA-1000
+/// on sort inside ranges such as `KA-092..=KA-141`.
+fn ka_number(id: &str) -> Option<u32> {
+    id.strip_prefix("KA-")?.parse().ok()
+}
+
 fn chapter(rows: &KnownAnswers) -> impl Iterator<Item = &Row> {
     rows.all()
         .iter()
-        .filter(|row| ("KA-037"..="KA-091").contains(&row.id.as_str()))
+        .filter(|row| matches!(ka_number(&row.id), Some(37..=91)))
 }
 
 fn complete(rows: &KnownAnswers) -> bool {

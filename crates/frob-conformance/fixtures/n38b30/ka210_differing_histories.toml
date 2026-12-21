@@ -1,0 +1,19 @@
+# synthetic fixture: KA-210 owner first negative control (N12-KA / N38b-30, NC-1878)
+# Late-packet docking exclusion bundle whose two worlds' received packet histories
+# differ in one packet; the exclusion witness must be rejected.
+fixture_kind = "synthetic"
+ka = "KA-210"
+nc = "NC-1878"
+plant = "differing-packet-histories"
+u_max_num = 3
+u_max_den = 4
+eps_num = 1
+eps_den = 4
+packet_on_time = false
+world_a = "gain=1"
+world_b = "gain=2"
+observation_set_a = ["[]", "[]", "[]"]
+observation_set_b = ["[]", "[reading=5/4]", "[]"]
+success_set_a = ["1"]
+success_set_b = ["1/2"]
+recompute_bundle_hashes = true

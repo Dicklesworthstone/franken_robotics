@@ -1,0 +1,20 @@
+# synthetic fixture: KA-210 second negative control (N38b-30, NC-1879)
+# Late-packet docking exclusion bundle with its arrival field edited to "on time"
+# (packet_on_time = true, packet_arrival_time = 1) and bundle hashes recomputed;
+# the auditor and exclusion verifier must reject it because a feasible policy exists.
+fixture_kind = "synthetic"
+ka = "KA-210"
+nc = "NC-1879"
+plant = "arrival-edited-on-time"
+u_max_num = 3
+u_max_den = 4
+eps_num = 1
+eps_den = 4
+packet_on_time = true
+world_a = "gain=1"
+world_b = "gain=2"
+observation_set_a = ["[]", "[]", "[]"]
+observation_set_b = ["[]", "[]", "[]"]
+success_set_a = ["1"]
+success_set_b = ["1/2"]
+recompute_bundle_hashes = true

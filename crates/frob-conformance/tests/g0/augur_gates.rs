@@ -35,6 +35,7 @@ use frob_conformance::tiers::{
     TableError, Tier, TierTable,
 };
 use frob_core::contract::{ChapterFields, GateDecl, GateRole};
+use frob_core::evidence::DetClass;
 use frob_core::testkit::registry::{Control, ControlKind, ControlState, Controls};
 
 fn active_root() -> PathBuf {
@@ -566,43 +567,64 @@ fn carrier_tiers_impl(root: &Path) -> Result<String, String> {
     Ok("GATE-AUGUR-08, -17, -18, -21, -22 map strictly to g1_known_answers".to_owned())
 }
 
-fn wrap(f: fn(&Path) -> Result<String, String>) -> Outcome {
-    let root = active_root();
-    match f(&root) {
-        Ok(detail) => Outcome::Pass {
-            measured: Measured::Exact(detail),
-            artifacts: Vec::new(),
+fn to_outcome(name: &'static str, res: Result<String, String>) -> Outcome {
+    match res {
+        Ok(val) => Outcome::Pass {
+            measured: Some(Measured::exact(name, val, "exact", "exact")),
+            determinism: Some(DetClass::D0Exact),
+            synthetic: false,
         },
-        Err(reason) => Outcome::Fail {
-            reason,
-            artifacts: Vec::new(),
-        },
+        Err(e) => Outcome::fail(format!("{name}: {e}")),
     }
 }
 
 fn run_linkage(_ctx: &mut Ctx) -> Outcome {
-    wrap(linkage_all_nine_invariants_impl)
+    to_outcome(
+        "registry::augur_gates::linkage_all_nine_invariants",
+        linkage_all_nine_invariants_impl(&active_root()),
+    )
 }
 fn run_claim_reconciliation(_ctx: &mut Ctx) -> Outcome {
-    wrap(claim_reconciliation_impl)
+    to_outcome(
+        "registry::augur_gates::claim_reconciliation",
+        claim_reconciliation_impl(&active_root()),
+    )
 }
 fn run_milestone_reconciliation(_ctx: &mut Ctx) -> Outcome {
-    wrap(milestone_reconciliation_impl)
+    to_outcome(
+        "registry::augur_gates::milestone_reconciliation",
+        milestone_reconciliation_impl(&active_root()),
+    )
 }
 fn run_kill_rows(_ctx: &mut Ctx) -> Outcome {
-    wrap(kill_rows_complete_impl)
+    to_outcome(
+        "registry::augur_gates::kill_rows_complete",
+        kill_rows_complete_impl(&active_root()),
+    )
 }
 fn run_gate_rows(_ctx: &mut Ctx) -> Outcome {
-    wrap(gate_rows_complete_impl)
+    to_outcome(
+        "registry::augur_gates::gate_rows_complete",
+        gate_rows_complete_impl(&active_root()),
+    )
 }
 fn run_kill_decl_timing(_ctx: &mut Ctx) -> Outcome {
-    wrap(kill_declaration_not_required_before_due_impl)
+    to_outcome(
+        "registry::augur_gates::kill_declaration_not_required_before_due",
+        kill_declaration_not_required_before_due_impl(&active_root()),
+    )
 }
 fn run_controls_match(_ctx: &mut Ctx) -> Outcome {
-    wrap(controls_match_registry_impl)
+    to_outcome(
+        "registry::augur_gates::controls_match_registry",
+        controls_match_registry_impl(&active_root()),
+    )
 }
 fn run_carrier_tiers(_ctx: &mut Ctx) -> Outcome {
-    wrap(carrier_tiers_impl)
+    to_outcome(
+        "registry::augur_gates::carrier_tiers",
+        carrier_tiers_impl(&active_root()),
+    )
 }
 
 fn run_report_entry(_ctx: &mut Ctx) -> Outcome {
@@ -626,16 +648,7 @@ fn run_report_entry(_ctx: &mut Ctx) -> Outcome {
             .map_err(|e| format!("canonicalize report: {e}"))?;
         String::from_utf8(bytes.into_bytes()).map_err(|e| format!("utf8 report: {e}"))
     })();
-    match res {
-        Ok(json) => Outcome::Pass {
-            measured: Measured::Exact(json),
-            artifacts: Vec::new(),
-        },
-        Err(reason) => Outcome::Fail {
-            reason,
-            artifacts: Vec::new(),
-        },
-    }
+    to_outcome("augur_gates_report", res)
 }
 
 const AUGUR_GATES_FILTER: FilterExtension = FilterExtension {

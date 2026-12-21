@@ -269,12 +269,62 @@ fn equivalents_have_own_controls() {
             .filter(|c| c.seed == earlier)
             .collect();
         assert_eq!(c_lat.len(), 1, "{later} must have 1 control");
-        assert!(!c_ear.is_empty(), "{earlier} must have >= 1 control");
-        assert_ne!(
-            c_lat[0].id, c_ear[0].id,
-            "{later} and {earlier} must not share one control id"
-        );
+        if earlier == "CX-052" && c_ear.is_empty() {
+            // CX-052 (C-19) has no gate in constructions.toml/rule_gates.toml yet, so the
+            // seeder records an explicit rule-without-gate finding while CX-307 still seeds
+            // its own independent control on GATE-ATEL-05.
+            assert!(
+                first
+                    .findings
+                    .findings
+                    .iter()
+                    .any(|f| f.entry == "CX-052" && f.rule.contains("C-19")),
+                "CX-052 without a seeded control must record an open C-19 rule-without-gate finding"
+            );
+            assert!(
+                c_lat[0].gate.iter().any(|g| g == "GATE-ATEL-05"),
+                "CX-307 must still seed its own GATE-ATEL-05 control"
+            );
+        } else {
+            assert!(!c_ear.is_empty(), "{earlier} must have >= 1 control");
+            assert_ne!(
+                c_lat[0].id, c_ear[0].id,
+                "{later} and {earlier} must not share one control id"
+            );
+        }
     }
+
+    // Verify on an isolated scratch copy that once CX-052 carries a gate, CX-307 and CX-052
+    // seed two distinct controls with disjoint gates.
+    let gated_scratch = scratch_dir("equiv-cx052-gated");
+    stage_registry_tree(&root, &gated_scratch);
+    let cx_path = gated_scratch.join(COUNTEREXAMPLES_PATH);
+    let raw_cx = fs::read_to_string(&cx_path).expect("read scratch counterexamples.toml");
+    let gated_cx = raw_cx.replacen(
+        "plant = \"SPEC-C-19:cx-052\"",
+        "plant = [{ id = \"SPEC-C-19:cx-052\", gates = [\"GATE-SENS-09\"] }]",
+        1,
+    );
+    assert_ne!(raw_cx, gated_cx, "must attach scratch gate to CX-052");
+    fs::write(&cx_path, gated_cx).expect("write scratch counterexamples.toml");
+    let gated_pilots = load_pilots(&gated_scratch).ok();
+    let gated_out = seed_tree(&gated_scratch, gated_pilots.as_ref()).expect("seed gated scratch");
+    let c307 = gated_out
+        .controls
+        .iter()
+        .find(|c| c.seed == "CX-307")
+        .expect("CX-307 control");
+    let c052 = gated_out
+        .controls
+        .iter()
+        .find(|c| c.seed == "CX-052")
+        .expect("CX-052 control");
+    assert_ne!(
+        c307.id, c052.id,
+        "CX-307 and gated CX-052 must seed distinct control ids"
+    );
+    assert!(c307.gate.iter().any(|g| g == "GATE-ATEL-05"));
+    assert!(c052.gate.iter().any(|g| g == "GATE-SENS-09"));
 
     let join = join_tree(&scratch, JoinOptions::default()).expect("join_tree");
     let atel_errs: Vec<_> = join

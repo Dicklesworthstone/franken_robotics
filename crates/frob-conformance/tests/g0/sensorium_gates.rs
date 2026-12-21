@@ -25,7 +25,7 @@ use frob_conformance::register::sensorium::{
     load_sensorium_declarations, sensorium_due_report, validate_sensorium_receipt,
 };
 use frob_conformance::register::validate::{
-    Register, parse_and_validate_bytes, parse_register_bytes,
+    Register, ValidationContext, parse_and_validate_bytes, parse_register_bytes,
 };
 use frob_conformance::register_agreement::{
     AgreementOptions, RESOLVED_DISCREPANCIES_PATH, ResolvedRegistry, check_agreement,
@@ -138,7 +138,11 @@ evidence = []
 recorded = { date = "", session = "", implemented_by = "" }
 "#;
     let mutated = format!("{raw_str}{dup_block}");
-    match parse_and_validate_bytes(mutated.as_bytes(), "scratch/gates_dup.toml") {
+    match parse_and_validate_bytes(
+        mutated.as_bytes(),
+        "scratch/gates_dup.toml",
+        &ValidationContext::default(),
+    ) {
         Ok(_) => return Err("raw validator accepted planted duplicate GATE-SENS-01".to_owned()),
         Err(errs) => {
             if !errs.iter().any(|e| e.to_string().contains("GATE-SENS-01")) {
@@ -502,6 +506,7 @@ fn synthetic_receipt(commit: &str, fp: &str, measured_val: Option<&str>) -> Gaun
         controls: Vec::new(),
         gates: Vec::new(),
         counts: ReceiptCounts {
+            known_answers: None,
             pass: 1,
             fail: 0,
             refused: 0,

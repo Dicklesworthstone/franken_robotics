@@ -89,6 +89,22 @@ tests = ["known_answers_delivery::every_row_bound (N41-KA)"]
 id = "KA-503"
 carrier = "BD-190, N20b-14"
 tests = ["frob-conformance::registry_ka_sens::sens_arithmetic", "frob-conformance::registry_ka_sens::shared_fixture_links"]
+
+[[row]]
+id = "KA-209"
+carrier = "BD-132, N12-03"
+tests = [
+  "frob-conformance::ka_registry_lemma::docking_policy_replays_only_with_original_quantifiers",
+  "frob-cert::finite_game::exact_equality_reading_cannot_receive_two_different_commands",
+]
+
+[[row]]
+id = "KA-210"
+carrier = "BD-132"
+tests = [
+  "frob-conformance::ka_registry_lemma::ka210_added_control_rejects",
+  "frob-conformance::compendium_d6::d6_quantifier_order_late_packet",
+]
 +++
 
 # North-Star Active-Probing Docking Fixture (`docking-fixture`, KA-023 to KA-026)

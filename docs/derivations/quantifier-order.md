@@ -3,6 +3,15 @@
 id = "KA-032"
 tests = ["quantifier_order_distinction (BD-005)", "quantifier_order_auditor_battery (N00-27)"]
 carrier = "BD-005, N00-27"
+
+[[row]]
+id = "KA-217"
+carrier = "N12-03"
+tests = [
+  "frob-cert::schema::quantifier_reorder_rejects",
+  "frob-cert::schema::domain_change_rejects",
+  "frob-conformance::ka_registry_lemma::docking_policy_replays_only_with_original_quantifiers",
+]
 +++
 
 # Quantifier-Order Distinction Fixture (`quantifier-order`, KA-032)

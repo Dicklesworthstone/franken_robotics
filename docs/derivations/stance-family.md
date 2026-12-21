@@ -88,6 +88,25 @@ carrier = "BD-042, BD-130"
 id = "bd042-ka-658"
 tests = ["pilots::stance::tests::stance_grid_classifiers_agree (BD-042)", "pilots::stance::tests::stance_feasible_iff_interval_nonempty (BD-042)"]
 carrier = "BD-042, N25c-12"
+
+[[row]]
+id = "KA-207"
+carrier = "BD-132, N12-34"
+tests = [
+  "frob-cert::lp_primal::exact_stance_vertices_accept_with_recomputed_quantities",
+  "frob-cert::lp_primal::port_order_is_bound_and_swapped_coordinates_break_the_moments",
+  "frob-cert::lp_primal::force_floors_and_capacities_are_query_bound_and_enforced",
+  "frob-cert::lp_primal::passive_authority_is_never_inferred_from_active_force_witnesses",
+  "frob-cert::lp_primal::first_moment_is_not_a_torque_and_metadata_is_not_ignored",
+]
+
+[[row]]
+id = "KA-208"
+carrier = "BD-132, N12-34"
+tests = [
+  "frob-cert::lp_farkas::ka208_accepts_with_exact_independently_recomputed_support",
+  "frob-cert::lp_farkas::equality_perturbed_and_zero_duals_reject_despite_consistent_hashes",
+]
 +++
 
 # North-Star Static-Stance Family (`stance-family`, KA-019 to KA-022)

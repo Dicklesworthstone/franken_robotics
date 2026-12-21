@@ -38,6 +38,20 @@ carrier = "N37-23"
 id = "KA-962"
 tests = ["no_authorization_canonical_92_bytes_and_banner (N37p1-01, BD-303)"]
 carrier = "N37p1-01, BD-303"
+
+[[row]]
+id = "KA-214"
+carrier = "N12-03, N12-11"
+tests = [
+  "frob-cert::schema::flag_true_rejects",
+]
+
+[[row]]
+id = "KA-216"
+carrier = "N12-03, N12-11"
+tests = [
+  "frob-cert::schema::flag_missing_rejects",
+]
 +++
 
 # Claim Product, `NoAuthorization`, and Bundle Assumptions (`claim-product`, KA-027 to KA-031)

@@ -1137,3 +1137,12 @@ column = "control"
 rows = ["KA-368", "KA-369", "KA-370", "KA-371", "KA-372", "KA-374", "KA-376", "KA-383", "KA-386"]
 bead = "N17-KA"
 note = "Stated a DESIGN control for each of the 9 plan-time Phylum rows that had none, as registered in e18aa302."
+
+[[change]]
+date = "2026-12-20"
+kind = "obligation-closed"
+chapter = "Lemma"
+column = "control"
+rows = ["KA-210"]
+bead = "N12-KA"
+note = "Specified the owner's one-packet history mutation. Negative-control record allocation and offline alias-pair replay remain separate obligations."

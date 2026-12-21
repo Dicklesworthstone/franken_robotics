@@ -13,6 +13,13 @@ carrier = "SPEC-C-14"
 id = "KA-087"
 tests = ["frob-kir::laws_c14::s4_trace_replay", "frob-kir::laws_c14::s5_class_e_bit_equal", "frob-kir::laws_c14::s6_reassociation_rejected"]
 carrier = "SPEC-C-14"
+
+[[row]]
+id = "KA-212"
+carrier = "N12p2-02"
+tests = [
+  "frob-kir::laws_c14::s6_reassociation_rejected",
+]
 +++
 
 # Arithmetic fixtures for C-14

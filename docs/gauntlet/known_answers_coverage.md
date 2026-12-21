@@ -15,6 +15,7 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §9 Doctrine | 4 | KA-033 to KA-036 | 0 | 0 |
 | §10 The constructions | 158 | KA-037 to bd042-ka-160 | 0 | 0 |
 | §11 Conventions | 16 | KA-191 to KA-206 | 0 | 4 |
+| §12 Lemma: proofs, certificates, the offline auditor | 21 | KA-207 to KA-227 | 5 | 0 |
 | §13 Marrow: the algebraic core | 37 | KA-228 to turn-D | 0 | 3 |
 | §14 Skeleton: design language, modules, archetypes, preflight | 37 | KA-261 to KA-991 | 0 | 3 |
 | §15 Sinew: actuators, transmissions, power | 47 | KA-293 to sinew-late-02 | 0 | 6 |
@@ -44,19 +45,28 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §46 | 7 | KA-908 to KA-914 | 0 | 0 |
 | §47 | 7 | KA-915 to KA-921 | 0 | 0 |
 | Appendices J and L | 18 | KA-922 to KA-939 | 0 | 0 |
-| **Total** | **885** | KA-001 to KA-991 | **67** | **33** |
+| **Total** | **906** | KA-001 to KA-991 | **72** | **33** |
 
-By tier: G0 212 rows, G1 568, G2 13, G3 34, G4 25, G5 33 (sum 885).
+By tier: G0 225 rows, G1 573, G2 15, G3 35, G4 25, G5 33 (sum 906).
 
-By eligibility: eligible 135, obligation: tolerance 33, obligation: control 711, obligation: derivation 3, obligation: rerun 1, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 135, obligation: tolerance 33, obligation: control 732, obligation: derivation 3, obligation: rerun 1, flagged: unreconciled 1, conditional 1.
 
-Shared-fixture `same_as` links: total 24 (printed 14, registry-only 10).
+Shared-fixture `same_as` links: total 33 (printed 14, registry-only 19).
 
 | Row | Target | Fixture | Class |
 |---|---|---|---|
 | KA-033 | KA-019 | stance-family | registry-only |
 | KA-034 | KA-018 | boundary-screen-65536 | registry-only |
 | KA-036 | KA-026 | docking-fixture | registry-only |
+| KA-207 | KA-019 | stance-family | registry-only |
+| KA-208 | KA-019 | stance-family | registry-only |
+| KA-209 | KA-023 | docking-fixture | registry-only |
+| KA-210 | KA-023 | docking-fixture | registry-only |
+| KA-212 | KA-087 | c14-kernels | registry-only |
+| KA-213 | KA-153 | guard-energy-card | registry-only |
+| KA-214 | KA-030 | claim-product | registry-only |
+| KA-216 | KA-030 | claim-product | registry-only |
+| KA-217 | KA-032 | quantifier-order | registry-only |
 | KA-238 | KA-044 | c03-inertia | printed |
 | KA-367 | KA-127 | ballast-projection | printed |
 | KA-486 | KA-113 | binary-probe | printed |

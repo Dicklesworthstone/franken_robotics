@@ -3730,6 +3730,384 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-207"
+section = "§12.7"
+owner = "GATE-LEMMA-03"
+fixture = "stance-family"
+same_as = "KA-019"
+case = "Stance bundle at b = 3/14 m (lp-primal, forces (160, 130, 110, 0) N at four load vertices)"
+truth = { kind = "text", value = "accept" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "Each of the four stance mutations gives reject: a swapped foot order with unchanged forces; an unreported positive force floor; a passive-authority tag; (60, 30) passed as the torque", nc = [] }
+derivation = "docs/derivations/stance-family.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-208"
+section = "§12.7"
+owner = "GATE-LEMMA-03"
+fixture = "stance-family"
+same_as = "KA-019"
+case = "Dual witness at b = 1/5 m (lp-farkas)"
+truth = { kind = "text", value = "accept for the exclusion" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "A perturbed multiplier gives reject", nc = [] }
+derivation = "docs/derivations/stance-family.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-209"
+section = "§12.7"
+owner = "GATE-LEMMA-03"
+fixture = "docking-fixture"
+same_as = "KA-023"
+case = "Docking cell (U, ε) = (¾, ¼), packet on time"
+truth = { kind = "text", value = "accept for the inclusion (ε < (U + ½)/4)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "The same bundle with the quantifiers reordered gives reject", nc = [] }
+derivation = "docs/derivations/docking-fixture.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-210"
+section = "§12.7"
+owner = "GATE-LEMMA-03"
+fixture = "docking-fixture"
+same_as = "KA-023"
+case = "Docking, packet late"
+truth = { kind = "text", value = "accept for the exclusion at every U and ε" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "Reject the late-packet exclusion bundle if the two worlds’ received histories differ in one packet.", nc = [] }
+derivation = "docs/derivations/docking-fixture.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-211"
+section = "§12.7"
+owner = "GATE-LEMMA-00"
+fixture = "lemma-cayley"
+same_as = ""
+case = "T-01 for the M0 Cayley kernel: cay(Ω)ᵀ·cay(Ω) = I and det cay(Ω) = 1"
+truth = { kind = "text", value = "accept" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "One changed coefficient gives reject", nc = [] }
+derivation = "docs/derivations/lemma-cayley.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-212"
+section = "§12.7"
+owner = "GATE-LEMMA-01"
+fixture = "c14-kernels"
+same_as = "KA-087"
+case = "Rewrite trace with a reassociation filed as class E"
+truth = { kind = "text", value = "reject" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "The row is itself the control", nc = [] }
+derivation = "docs/derivations/c14-kernels.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-213"
+section = "§12.7"
+owner = "GATE-LEMMA-01"
+fixture = "guard-energy-card"
+same_as = "KA-153"
+case = "Energy budget without its gravity term"
+truth = { kind = "text", value = "reject" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "The row is itself the control", nc = [] }
+derivation = "docs/derivations/c28-c40.md"
+label = "DESIGN"
+due = "M4"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-214"
+section = "§12.7"
+owner = "GATE-LEMMA-06"
+fixture = "claim-product"
+same_as = "KA-030"
+case = "Bundle with execution_authorized set to true"
+truth = { kind = "text", value = "reject (FROB-REF-833)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "The row is itself the control", nc = [] }
+derivation = "docs/derivations/claim-product.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-215"
+section = "§12.7"
+owner = "GATE-LEMMA-03"
+fixture = "lemma-unknown-kind"
+same_as = ""
+case = "Bundle with an unknown proof kind and consistent hashes"
+truth = { kind = "text", value = "reject (FROB-REF-823)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "The row is itself the control", nc = [] }
+derivation = "docs/derivations/lemma-unknown-kind.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-216"
+section = "§12.2 GATE-LEMMA-06"
+owner = "INV-LEMMA-03"
+fixture = "claim-product"
+same_as = "KA-030"
+case = "Artifact in which a no-authorization flag is missing"
+truth = { kind = "text", value = "reject (FROB-REF-833); every exported artifact carries the three flags, all false (INV-LEMMA-03)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "The row is itself the control", nc = [] }
+derivation = "docs/derivations/claim-product.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-217"
+section = "§12.4"
+owner = "GATE-LEMMA-03"
+fixture = "quantifier-order"
+same_as = "KA-032"
+case = "Bundle whose quantifier prefix or domain differs from the query while every hash is consistent"
+truth = { kind = "text", value = "reject (FROB-REF-826)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "The row is itself the control", nc = [] }
+derivation = "docs/derivations/quantifier-order.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-218"
+section = "§12.6"
+owner = "GATE-LEMMA-03"
+fixture = "lemma-specimens"
+same_as = ""
+case = "Per-kind specimens (GATE-LEMMA-03)"
+truth = { kind = "text", value = "Every proof kind in use has one specimen that frob-verify accepts and at least three mutations that it rejects; rejection of the four stance mutations, an unknown kind with consistent hashes and a changed quantifier is 100%; the binary lists no dependency outside the standard library and runs in an empty environment" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "The mutations are the controls", nc = [] }
+derivation = "docs/derivations/lemma-specimens.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-219"
+section = "§12.6"
+owner = "GATE-LEMMA-04"
+fixture = "lemma-seeded-defects"
+same_as = ""
+case = "Seeded-defect suite on the first mission slice (GATE-LEMMA-04)"
+truth = { kind = "text", value = "Zero accepted false certificates; a re-check on a second machine accepts every shipped bundle" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "The seeded defects are the controls", nc = [] }
+derivation = "docs/derivations/lemma-seeded-defects.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-220"
+section = "§12.6"
+owner = "GATE-LEMMA-00"
+fixture = "lemma-kernel-certificates"
+same_as = ""
+case = "Instance certificates for the M0 kernels (GATE-LEMMA-00)"
+truth = { kind = "text", value = "T-01, T-03 (‖q·c‖² = ‖q‖²·‖c‖²) and T-04 (Ad(gh) = Ad(g)·Ad(h); the group coadjoint is the inverse transpose) are certified and replay offline" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "One changed coefficient gives reject", nc = [] }
+derivation = "docs/derivations/lemma-kernel-certificates.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-221"
+section = "§12.2"
+owner = "GATE-LEMMA-06"
+fixture = "lemma-claim-order"
+same_as = ""
+case = "Claim product and class order (GATE-LEMMA-06, INV-LEMMA-02)"
+truth = { kind = "text", value = "The class of a combined result is the minimum of its inputs' classes, so an exact argument over an Estimated material card is Estimated; compile-fail tests show no conversion from a claim product to a factor and no constructor of Proved evidence outside frob-lemma" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "A result presented above the class of its weakest input is refused (FROB-REF-834)", nc = [], removed_check = "Reject evidence stronger than the minimum class of the claim inputs" }
+derivation = "docs/derivations/lemma-claim-order.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-222"
+section = "§12.7"
+owner = "PO-LEMMA-01"
+fixture = "lemma-round-trip"
+same_as = ""
+case = "Bundle round trip (PO-LEMMA-01)"
+truth = { kind = "text", value = "Re-serializing a bundle with frob-verify gives identical bytes, on every specimen" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["auditor"]
+control = { text = "", nc = [] }
+derivation = "docs/derivations/lemma-round-trip.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-223"
+section = "§12.7"
+owner = "PO-LEMMA-02"
+fixture = "lemma-blake3"
+same_as = ""
+case = "The auditor's own BLAKE3 (PO-LEMMA-02)"
+truth = { kind = "text", value = "Equal to the published vectors and to fs-blake3 on 10⁶ random inputs" }
+tolerance = { kind = "exact" }
+tier = "G2"
+sites = ["auditor"]
+control = { text = "", nc = [] }
+derivation = "docs/derivations/lemma-blake3.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-224"
+section = "§12.7"
+owner = "PO-LEMMA-03"
+fixture = "lemma-polarity"
+same_as = ""
+case = "Polarity table on the docking and stance fixtures (PO-LEMMA-03)"
+truth = { kind = "text", value = "Each row gives the stated survival, by fresh evaluation of all twelve moves per fixture" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "", nc = [] }
+derivation = "docs/derivations/lemma-polarity.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-225"
+section = "§12.7"
+owner = "PO-LEMMA-04"
+fixture = "lemma-arithmetic"
+same_as = ""
+case = "Rational and interval arithmetic of the auditor (PO-LEMMA-04)"
+truth = { kind = "text", value = "Agrees with FrankenSymPy's on a shared corpus, in a differential test at build time; FrankenSymPy is not linked into the auditor" }
+tolerance = { kind = "exact" }
+tier = "G2"
+sites = ["auditor"]
+control = { text = "", nc = [] }
+derivation = "docs/derivations/lemma-arithmetic.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-226"
+section = "§12.3"
+owner = "T-26"
+fixture = "lemma-level-series"
+same_as = ""
+case = "Level series of the qualification lane (T-26)"
+truth = { kind = "text", value = "Σᵢ α/[i·(i + 1)] = α (telescoping; α·m/(m + 1) after m terms); for a declared fixed-n rule and sample size the set of verdicts reachable over all outcome counts is as stated, by exhaustive enumeration in exact rationals" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "", nc = [] }
+derivation = "docs/derivations/lemma-level-series.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-227"
+section = "§12.4"
+owner = "GATE-LEMMA-05"
+fixture = "lemma-reflection"
+same_as = ""
+case = "Reflection pilot specimens (GATE-LEMMA-05): the Farkas reflector on the stance specimen; the rational LDLᵀ reflector on one 4×4 pseudo-inertia with 64-bit numerators"
+truth = { kind = "text", value = "Each check x evaluates to true in the kernel, with no tactic at checking time and no compiled evaluator; within 60 s per specimen (TARGET)" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "A closure that cannot avoid a blocked module, or a specimen not evaluated within 60 s, falsifies the pilot", nc = [] }
+derivation = "docs/derivations/lemma-reflection.md"
+label = "DESIGN"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
 id = "KA-228"
 section = "§13.10"
 owner = "GATE-MARROW-01"

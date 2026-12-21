@@ -9,7 +9,7 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 ## Summary
 
 - Pilots: 64 (Solid-required [S]: 24, Frontier [F]: 38, Moonshot [M]: 2)
-- Statuses: registered=35, running=0, reproduced=13, differs=1, falsifier-holds=2, falsifier-rejected=12, inconclusive=1, withdrawn=0, void=0
+- Statuses: registered=34, running=0, reproduced=13, differs=1, falsifier-holds=2, falsifier-rejected=13, inconclusive=1, withdrawn=0, void=0
 
 ## Pilots
 
@@ -78,4 +78,4 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 | PILOT-MARROW-03 | affine-invariant steps on the inertia cone | F | a nonpositive leading minor at any tabulated geodesic point or a failed transport check at any of the ten forward points | none on speed (positive-definite identification steps) | Euclidean fit projected onto the cone (arm B of N10a-13) [KILL-MARROW-INERTIA] | registered | falsifier-rejected (host) |
 | PILOT-C-01 | C-01 lattice mobility | F | one decided lattice answer differs from exact rank mobility at an admitted pose, any number on Bennett, or a failed assembly or control check | none on speed (explain mobility on exceptional over-constrained loops and abstain on Bennett) | exact rank of the constraint Jacobian at rational samples as the only mobility method, labelled rank [KILL-MARROW-LATTICE] | registered | falsifier-rejected (host) |
 | PILOT-RANK-01 | eval.rank-agreement | F | the lower bound on top-band Kendall τ is below 0.5 in every class tested | 1/(1 − f × d + h) (saving fraction f × d of training at overhead h) | fixed halving table with measured discard-only rungs, uninformative otherwise [KILL-RANK] | registered | none |
-| PILOT-SINEW-01 | series elasticity, belt and cable compliance (L3) | F | the stepped resonance off by more than 1% at the referee step | none on speed (fidelity where a resonance lies inside the control bandwidth; nil for stiff drives) | rigid transmissions with backlash rows; results flagged compliance not modelled [KILL-SINEW-SEA] | registered | none |
+| PILOT-SINEW-01 | series elasticity, belt and cable compliance (L3) | F | the stepped resonance off by more than 1% at the referee step | none on speed (fidelity where a resonance lies inside the control bandwidth; nil for stiff drives) | rigid transmissions with backlash rows; results flagged compliance not modelled [KILL-SINEW-SEA] | falsifier-rejected | falsifier-rejected (host) |

@@ -121,6 +121,8 @@ max_winding_temp_k = "393.15"
 "#;
     let card = ActuatorCard::parse_toml(fcard).expect("parse .fcard");
     assert_eq!(card.digest().expect("d1"), card.digest().expect("d2"));
+    assert!(!card.declares_compliance());
+    assert!(card.l3_result_flags(false).is_empty());
 
     // Power-invariant Clarke-Park preserves copper loss R*(ia^2 + ib^2 + ic^2) == R*(id^2 + iq^2)
     let ia = Current::new(6.0);
@@ -381,4 +383,89 @@ fn thermal_and_motor_envelope_fail_closed_on_nan_instead_of_bypassing_current_li
     .evaluate(Torque::new(1e200), AngularVelocity::new(1e200));
     assert!(overflow_gear.friction_loss_power.value().is_nan());
     assert!(overflow_gear.motor_power.value().is_nan());
+}
+
+#[test]
+fn compliance_card_without_element_emits_compliance_not_modelled_flag() {
+    use frob_actuate::card::{ActuatorCard, COMPLIANCE_NOT_MODELLED_FLAG, CardError};
+
+    let base_fields = r#"
+schema = "frob.card/1"
+card_id = "sea-joint-v1"
+provenance = "measured"
+torque_constant_nm_per_a = "0.12"
+phase_resistance_ohm = "0.5"
+phase_inductance_h = "0.001"
+rotor_inertia_kg_m2 = "0.0001"
+gear_ratio = "9.0"
+efficiency = "0.90"
+max_phase_current_a = "15.0"
+max_bus_voltage_v = "24.0"
+heat_capacity_j_per_k = "80.0"
+thermal_resistance_k_per_w = "2.5"
+max_winding_temp_k = "393.15"
+"#;
+
+    // 1. Rigid card without compliance field emits no compliance flag on L3.
+    let rigid = ActuatorCard::parse_toml(base_fields).expect("parse rigid .fcard");
+    assert!(!rigid.declares_compliance());
+    assert!(rigid.series_stiffness.is_none());
+    assert!(rigid.l3_result_flags(false).is_empty());
+    assert!(rigid.l3_result_flags(true).is_empty());
+
+    // 2. Card declaring `series_stiffness_nm_per_rad` is admitted descriptively from the start
+    //    (BD-069 / N15b-19 Round-4 Lead Ruling Note #1) and flags L3 results when the compliant
+    //    element (N15b-18) is not in the build.
+    let compliant_toml = format!("{base_fields}series_stiffness_nm_per_rad = \"100.0\"\n");
+    let compliant = ActuatorCard::parse_toml(&compliant_toml).expect("parse compliant .fcard");
+    assert!(compliant.declares_compliance());
+    assert_eq!(
+        compliant
+            .series_stiffness
+            .expect("series_stiffness")
+            .value(),
+        100.0
+    );
+    assert_eq!(
+        compliant.l3_result_flags(false),
+        vec![COMPLIANCE_NOT_MODELLED_FLAG]
+    );
+    assert_eq!(
+        compliant.l3_result_flags(false),
+        vec!["compliance not modelled"]
+    );
+    assert!(compliant.l3_result_flags(true).is_empty());
+    assert_ne!(
+        rigid.digest().expect("rigid digest"),
+        compliant.digest().expect("compliant digest")
+    );
+
+    // 3. Alias `series_stiffness` is equally admitted and produces the same canonical digest.
+    let alias_toml = format!("{base_fields}series_stiffness = \"100.0\"\n");
+    let alias = ActuatorCard::parse_toml(&alias_toml).expect("parse alias compliant .fcard");
+    assert!(alias.declares_compliance());
+    assert_eq!(
+        alias.digest().expect("alias digest"),
+        compliant.digest().expect("compliant digest")
+    );
+    assert_eq!(
+        alias.l3_result_flags(false),
+        vec![COMPLIANCE_NOT_MODELLED_FLAG]
+    );
+
+    // 4. Non-positive, non-finite, or duplicate stiffness keys are refused.
+    for bad in [
+        format!("{base_fields}series_stiffness_nm_per_rad = \"0.0\"\n"),
+        format!("{base_fields}series_stiffness = \"-50.0\"\n"),
+        format!("{base_fields}series_stiffness = \"NaN\"\n"),
+        format!(
+            "{base_fields}series_stiffness_nm_per_rad = \"100.0\"\nseries_stiffness = \"100.0\"\n"
+        ),
+    ] {
+        let err = ActuatorCard::parse_toml(&bad).expect_err("invalid compliance card must fail");
+        assert!(matches!(
+            err,
+            CardError::PassivityViolation(_) | CardError::InvalidField { .. }
+        ));
+    }
 }

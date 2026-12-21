@@ -6046,10 +6046,11 @@ tier = "G1"
 sites = ["referee"]
 control = { text = "(set: N15b-18) Explicit spring update or wrapped-angle spring mutant breaks stability and turn-count resonance (plants N15b-18:mutant-spring-explicit, N15b-18:mutant-spring-periodic, KILL-SINEW-SEA)", nc = [] }
 derivation = "docs/derivations/sinew-series-elastic.md"
-label = "DESIGN"
+label = "DESIGN pilot PILOT-SINEW-01"
 due = "M6"
 printed = ""
 slug = ""
+amendment = "2026-12-21 (2dcbfb02, N15b-19): link KA-335 to registered pilot PILOT-SINEW-01"
 
 [[ka]]
 id = "KA-336"
@@ -10883,6 +10884,186 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-670"
+section = "§27.6, §27.16"
+owner = "GATE-AUTOPSY-03"
+fixture = "autopsy-planted-single"
+same_as = ""
+case = "Planted single causes: 200 failures in five classes (friction drop, torque cap, payload shift, latency, terrain step), ten candidate factors each"
+truth = { kind = "text", value = "The planted factor ranks first with label `but-for`; accuracy at least 90% (the kill gate KILL-AUTOPSY triggers below that)" }
+tolerance = { kind = "gate", id = "GATE-AUTOPSY-03" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "A failure planted through a factor outside the list names no factor", nc = [] }
+derivation = "docs/derivations/autopsy-planted-single.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-671"
+section = "§27.3, §27.16"
+owner = "GATE-AUTOPSY-01"
+fixture = "null-fork"
+same_as = ""
+case = "Null fork"
+truth = { kind = "text", value = "Identical digests" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["referee", "lockstep", "cuda", "metal"]
+control = { text = "A checkpoint with its packet queue stripped does not replay and is refused", nc = [], removed_check = "checkpoint packet-queue completeness check rejecting a checkpoint with its packet queue stripped before replay" }
+derivation = "docs/derivations/autopsy-null-fork.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-672"
+section = "§27.5, §27.16"
+owner = "GATE-AUTOPSY-05"
+fixture = "doubling-map"
+same_as = ""
+case = "Chaotic placebo: a doubling map x ← 2x mod 1 with failure defined on its fortieth iterate"
+truth = { kind = "text", value = "A 10⁻¹² placebo is amplified by 2⁴⁰ = 1,099,511,627,776 ≈ 1.1 × 10¹²; about half of placebo forks flip; the label is `chaotic: unattributable`" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The same map over five iterates (amplification 2⁵ = 32) attributes normally", nc = [] }
+derivation = "docs/derivations/autopsy-doubling-map.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-673"
+section = "§27.7, §27.16"
+owner = "GATE-AUTOPSY-04"
+fixture = "shapley-two-factor"
+same_as = ""
+case = "Joint and alternative pairs: v of the pair 1 and of each single 0; v equal to 1 for either single and for the pair"
+truth = { kind = "text", value = "Labels `joint` and `alternative`; Shapley values (½, ½) in both; repair sets {1, 2}, and {1} or {2}" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A summary that reports only Shapley values cannot tell them apart", nc = [] }
+derivation = "docs/derivations/autopsy-shapley-two-factor.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-674"
+section = "§27.7, §27.16"
+owner = "GATE-AUTOPSY-04"
+fixture = "shapley-two-factor"
+same_as = "KA-673"
+case = "Negative Shapley value: v(∅) = 0, v({1}) = 1, v({2}) = 0, v({1, 2}) = 0"
+truth = { kind = "text", value = "Values (½, −½); they sum to v(N) − v(∅) = 0 exactly; a single-factor repair exists" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "DESIGN control (N27-KA): an estimator that clips negative values to zero returns (½, 0) and breaks the sum", nc = [] }
+derivation = "docs/derivations/autopsy-shapley-two-factor.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-675"
+section = "§27.8, §27.16"
+owner = "GATE-AUTOPSY-06"
+fixture = "thermal-regear"
+same_as = ""
+case = "Thermal re-run: one thermal node, time constant 60 s, ambient 25 °C, trip at 115 °C; steady-state rise 192 K at gear ratio 12 and 108 K at 16; 45 s task"
+truth = { kind = "text", value = "Trip at 60·ln(192/102) = 37.95 s; ratio 16 from the start peaks at 25 + 108·(1 − e^(−0.75)) = 82.0 °C; ratio 16 applied at 36.95 s finds the winding at 113.3 °C and trips at 42.4 s" }
+tolerance = { kind = "abs", value = "0.1" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "A tool that reports the forced fork's result as the answer to the design question", nc = [] }
+derivation = "docs/derivations/thermal-regear.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-676"
+section = "§27.8, §27.16"
+owner = "GATE-AUTOPSY-02"
+fixture = "warm-start-graft"
+same_as = ""
+case = "Warm-start graft across a design edit"
+truth = { kind = "text", value = "Refused with FROB-REF-582" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "DESIGN control (N27-KA): a classifier that allows the graft when the radii differ by less than 10% runs the fork; and the same design edit at tick 0 must be accepted, so the refusal is shown to be specific", nc = [] }
+derivation = "docs/derivations/autopsy-warm-start-graft.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-677"
+section = "§27.10, §27.16"
+owner = "GATE-AUTOPSY-07"
+fixture = "eight-tick-trace"
+same_as = ""
+case = "First divergence: two traces of eight ticks that differ at ticks 1 and 5"
+truth = { kind = "text", value = "Tick 1, by the chained digest" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The pointwise midpoint search probes tick 3 or 4, sees agreement and reports tick 5", nc = [] }
+derivation = "docs/derivations/first-divergence-monotonicity.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-678"
+section = "§27.10, §27.16"
+owner = "GATE-AUTOPSY-07"
+fixture = "tolerance-gap"
+same_as = ""
+case = "Tolerance mode with a coverage gap"
+truth = { kind = "text", value = "The earliest possible interval and the coverage gap" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A tool that skips the gap reports a later tick", nc = [] }
+derivation = "docs/derivations/first-divergence-monotonicity.md"
+label = "DESIGN"
+due = "M2"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-679"
+section = "§27.9, §27.16"
+owner = "GATE-AUTOPSY-03"
+fixture = "threshold-block"
+same_as = ""
+case = "Precision: a marginal failure built to flip under a 10⁻⁷ perturbation and not under 10⁻¹², taken from a single-precision run"
+truth = { kind = "text", value = "Labelled `precision-sensitive`" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee", "lockstep", "cuda", "metal"]
+control = { text = "The same failure with a wide margin attributes normally", nc = [] }
+derivation = "docs/derivations/autopsy-threshold-block.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
 id = "KA-680"
 amendment = "2026-12-20 (0ce1cd88): control.removed_check names the observation-preserving subgroup filter, so the planted policy is a control and not a restated boundary (BD-025 rule 5)"
 section = "§28.4, §28.22"
@@ -15518,6 +15699,42 @@ label = "DESIGN"
 due = "M4"
 printed = ""
 slug = "reflex-sampled-damper"
+
+[[ka]]
+id = ""
+section = "§27.19"
+owner = "GATE-AUTOPSY-09"
+fixture = "linear-map"
+same_as = ""
+case = "The single-precision lane's linear map x ← 1.1735·x (exponent ln 1.1735 = 0.16 per step)"
+truth = { kind = "text", value = "After 40 steps a perturbation has grown by 602; the measured growth must match within 1%" }
+tolerance = { kind = "rel", value = "0.01" }
+tier = "G1"
+sites = ["referee", "lockstep"]
+control = { text = "DESIGN control (N27-KA): a step update that drops the 0.16 per-step growth factor or truncates growth below 602 after 40 steps fails linear_map_growth (N27b-03, N27b-23)", nc = [] }
+derivation = "docs/derivations/autopsy-linear-map.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "lane-1"
+
+[[ka]]
+id = ""
+section = "§27.19"
+owner = "GATE-AUTOPSY-09"
+fixture = "upright-pendulum"
+same_as = ""
+case = "The lane's negative control: a pendulum released 5 × 10⁻⁸ rad from upright with no control, verdict 'falls to the positive side'"
+truth = { kind = "text", value = "A placebo of 10⁻⁷ rad flips the side whenever its sign is negative, so ρ₀ is about one half; the lane must not admit the case; label `marginal`. At a placebo of 10⁻¹² the side is stable" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee", "lockstep"]
+control = { text = "DESIGN control (N27-KA): a single-precision lane admission rule that ignores the 10⁻⁷ rad placebo flip rate ρ₀ ≈ 1/2 admits the upright pendulum instead of labelling it `marginal` (N27b-23)", nc = [] }
+derivation = "docs/derivations/autopsy-upright-pendulum.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = "lane-2"
 
 [[ka]]
 id = "KA-944"

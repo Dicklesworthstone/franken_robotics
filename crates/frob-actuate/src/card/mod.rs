@@ -9,13 +9,18 @@ use std::fmt;
 use frob_core::canon::{CanonError, Canonical, Value as CanonValue, to_canonical};
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::qty::{
-    Current, HeatCapacity, Inductance, MomentOfInertia, Ratio, Resistance, Temperature,
-    ThermalResistance, TorqueConstant, Voltage,
+    AngularStiffness, Current, HeatCapacity, Inductance, MomentOfInertia, Ratio, Resistance,
+    Temperature, ThermalResistance, TorqueConstant, Voltage,
 };
 use frob_core::registry::toml::{self, Table};
 
 /// Registered `.fcard` schema tag.
 pub const FCARD_SCHEMA: &str = "frob.card/1";
+
+/// Result flag emitted on L3 runs that bind a card declaring series/belt/cable compliance
+/// while the compliant element (`N15b-18`) is absent from the build (`KILL-SINEW-SEA`,
+/// `N15b-19` Round-4 Lead Ruling Note #1).
+pub const COMPLIANCE_NOT_MODELLED_FLAG: &str = "compliance not modelled";
 
 /// Provenance tag attached to each actuator card field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -53,6 +58,10 @@ pub struct ActuatorCard {
     pub heat_capacity: HeatCapacity,
     pub thermal_resistance: ThermalResistance,
     pub max_winding_temp: Temperature,
+    /// Optional descriptive series/belt/cable torsional stiffness admitted from the start
+    /// (`BD-069` / `N15b-19` Round-4 Lead Ruling Note #1). When `Some`, any L3 result built
+    /// without the compliant element (`N15b-18`) carries [`COMPLIANCE_NOT_MODELLED_FLAG`].
+    pub series_stiffness: Option<AngularStiffness>,
 }
 
 /// Deterministic `.fcard` validation & passivity errors.
@@ -113,6 +122,33 @@ fn req_decimal_str(tbl: &Table, key: &'static str) -> Result<f64, CardError> {
     Ok(val)
 }
 
+fn opt_decimal_str(tbl: &Table, key: &'static str) -> Result<Option<f64>, CardError> {
+    let Some(v) = tbl.get(key) else {
+        return Ok(None);
+    };
+    let s = v.as_str().ok_or(CardError::InvalidField {
+        field: key,
+        detail: "expected string".to_owned(),
+    })?;
+    if s.trim().is_empty() {
+        return Err(CardError::InvalidField {
+            field: key,
+            detail: "must be non-empty".to_owned(),
+        });
+    }
+    let val = s.parse::<f64>().map_err(|_| CardError::InvalidField {
+        field: key,
+        detail: format!("invalid numeric string `{s}`"),
+    })?;
+    if !val.is_finite() {
+        return Err(CardError::InvalidField {
+            field: key,
+            detail: "non-finite value".to_owned(),
+        });
+    }
+    Ok(Some(val))
+}
+
 impl ActuatorCard {
     /// Parse an `.fcard` TOML card (numeric fields encoded as exact decimal strings per D0)
     /// and verify structural passivity invariants (`PO-SINEW-01`).
@@ -136,6 +172,22 @@ impl ActuatorCard {
             }
         };
 
+        let series_stiffness = match (
+            opt_decimal_str(&root, "series_stiffness_nm_per_rad")?,
+            opt_decimal_str(&root, "series_stiffness")?,
+        ) {
+            (Some(_), Some(_)) => {
+                return Err(CardError::InvalidField {
+                    field: "series_stiffness",
+                    detail:
+                        "specify at most one of `series_stiffness_nm_per_rad` or `series_stiffness`"
+                            .to_owned(),
+                });
+            }
+            (Some(k), None) | (None, Some(k)) => Some(AngularStiffness::new(k)),
+            (None, None) => None,
+        };
+
         let card = Self {
             schema,
             card_id,
@@ -157,6 +209,7 @@ impl ActuatorCard {
                 "thermal_resistance_k_per_w",
             )?),
             max_winding_temp: Temperature::new(req_decimal_str(&root, "max_winding_temp_k")?),
+            series_stiffness,
         };
         card.check_passivity()?;
         Ok(card)
@@ -215,7 +268,33 @@ impl ActuatorCard {
                 "max_winding_temp must be finite and > 0",
             ));
         }
+        if let Some(k) = self.series_stiffness {
+            let kv = k.value();
+            if !kv.is_finite() || kv <= 0.0 {
+                return Err(CardError::PassivityViolation(
+                    "series_stiffness must be finite and > 0",
+                ));
+            }
+        }
         Ok(())
+    }
+
+    /// True when this `.fcard` declares a descriptive series/belt/cable compliance stiffness.
+    #[must_use]
+    pub const fn declares_compliance(&self) -> bool {
+        self.series_stiffness.is_some()
+    }
+
+    /// Result flags required for an L3 run binding this card (`KILL-SINEW-SEA`, `N15b-19` Round-4
+    /// Lead Ruling Note #1): returns `["compliance not modelled"]` whenever the card declares
+    /// compliance and the compliant element (`N15b-18`) is not present in the build.
+    #[must_use]
+    pub fn l3_result_flags(&self, compliance_modelled: bool) -> Vec<&'static str> {
+        if self.declares_compliance() && !compliance_modelled {
+            vec![COMPLIANCE_NOT_MODELLED_FLAG]
+        } else {
+            Vec::new()
+        }
     }
 
     /// Canonical BLAKE3 content digest of the actuator card.
@@ -244,7 +323,11 @@ impl Canonical for ActuatorCard {
                 "thermal_resistance_k_per_w",
                 self.thermal_resistance.value(),
             )?;
-            o.f64_shortest("max_winding_temp_k", self.max_winding_temp.value())
+            o.f64_shortest("max_winding_temp_k", self.max_winding_temp.value())?;
+            if let Some(k) = self.series_stiffness {
+                o.f64_shortest("series_stiffness_nm_per_rad", k.value())?;
+            }
+            Ok(())
         })
     }
 }

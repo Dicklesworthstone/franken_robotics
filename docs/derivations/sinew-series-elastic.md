@@ -1,4 +1,6 @@
 +++
+pilot = "PILOT-SINEW-01"
+
 [[row]]
 id = "KA-335"
 carrier = "N15b-19, N15b-18"

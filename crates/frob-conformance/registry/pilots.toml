@@ -2468,4 +2468,47 @@ ceiling = { statement = "fidelity where a resonance lies inside the control band
 fallback = { ships = "rigid transmissions with backlash rows; results flagged compliance not modelled", tier = "S", kill_gate = "KILL-SINEW-SEA" }
 cost = { cpu_core_h = "0.0167", gpu_h = "0", wall_h = "0.0167", envelope = "E0" }
 tool = { name = "tools/pilots/sinew_series_elastic.py", pin = "blake3:97ab6bc781b36d689575edc97fa48741185fe6a063c90b46a4cac0f3a22aa465", site = "host" }
-status = "registered"
+status = "falsifier-rejected"
+
+[[pilot.result]]
+date = "2026-12-21"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:0c179dc5f73bc539ac1b44d57df6a7351e6ef44a7b83c04de5b67898f908ca24"
+site = "host"
+environment = "Darwin arm64, CPython 3, pure standard-library f64/Fraction arithmetic, single CPU core under E0"
+commands = [
+  "python3 -I -B tools/pilots/sinew_series_elastic.py",
+  "python3 -I -B tools/pilots/test_sinew_series_elastic.py -v",
+  "scripts/e2e/pilot_sinew_series_elastic.sh"
+]
+values = [
+  { name = "case_a_omega_rad_s", observed = "131.702995", expected = "131.7", kind = "exact" },
+  { name = "case_b_omega_rad_s", observed = "263.405991", expected = "263.4", kind = "exact" },
+  { name = "case_c_omega_rad_s", observed = "588.993701", expected = "589.0", kind = "exact" },
+  { name = "case_d_omega_rad_s", observed = "294.496851", expected = "294.5", kind = "exact" },
+  { name = "case_e_omega_rad_s", observed = "506.866432", expected = "506.9", kind = "exact" },
+  { name = "case_a_2ms_ratio", observed = "0.994277", expected = "0.9943 (within 1%)", kind = "bound" },
+  { name = "case_b_2ms_ratio", observed = "0.977792", expected = "0.9778 (exceeds 1% un-remedied)", kind = "bound" },
+  { name = "case_c_2ms_ratio", observed = "0.903742", expected = "0.9037 (exceeds 1% un-remedied)", kind = "bound" },
+  { name = "case_d_2ms_ratio", observed = "0.972508", expected = "0.9725 (exceeds 1% un-remedied)", kind = "bound" },
+  { name = "case_e_2ms_ratio", observed = "0.925521", expected = "0.9255 (exceeds 1% un-remedied)", kind = "bound" },
+  { name = "case_a_1_480s_omega_stepped", observed = "130.885925", expected = "130.9 (0.6% low)", kind = "bound" },
+  { name = "case_d_1_480s_omega_stepped", observed = "285.747686", expected = "285.7 (3.0% low)", kind = "bound" },
+  { name = "case_e_1_480s_omega_stepped", observed = "466.344965", expected = "466.4 (8.0% low)", kind = "bound" },
+  { name = "remedy_exact_exponential_all_cases_within_1pct", observed = "true (max err 4.85e-5)", expected = "all 5 cases within 1%", kind = "bound" },
+  { name = "remedy_substep_x4_all_cases_within_1pct", observed = "true (max err 7.72e-3)", expected = "all 5 cases within 1%", kind = "bound" },
+  { name = "max_energy_drift_rel_200_periods", observed = "2.096934e-13", expected = "< 1e-12", kind = "bound" },
+  { name = "max_momentum_drift_abs_200_periods", observed = "1.387779e-17", expected = "< 1e-12", kind = "bound" },
+  { name = "max_method_agreement_rel", observed = "6.763699e-5", expected = "< 1e-4", kind = "bound" },
+  { name = "control_explicit_euler_caught", observed = "true (drift 9.87e+138)", expected = "caught (> 1e-12)", kind = "bound" },
+  { name = "control_unreflected_rotor_caught", observed = "true (2241.65 vs 294.50 rad/s)", expected = "caught (~2242 rad/s)", kind = "bound" }
+]
+verdict = "falsifier-rejected"
+limits = [
+  "Plain implicit midpoint at 2 ms and 1/480 s passes only Case A (0.57%/0.62% error) and fails Cases B, C, D, E (2.22% to 10.31%), including B (41.9 Hz) and D (46.9 Hz) inside the 50 Hz DESIGN bandwidth reference; N15b-18 must NOT be funded in plain implicit-midpoint form.",
+  "Chosen remedy for N15b-18 (scope revision recorded for N15bp4-01): exact exponential linear update for the two-mass spring-inertia pair on L4 referee (max error 4.85e-5 across A-E at 2 ms and 1/480 s), and automatic sub-stepping enforcing omega*h_sub <= 0.35 where nonlinearities require midpoint (x2 for B/D, x4 for C/E).",
+  "Stiffness validity bounds for standard fixture (J1=0.0081, J2=0.02 kg*m^2): plain L3 midpoint k_max <= 176.6 N*m/rad at 2 ms (162.7 N*m/rad at 1/480 s); x4 sub-stepped midpoint k_max <= 2824.9 N*m/rad at 2 ms. Cards above tier bound are refused or routed to exact/sub-stepped update.",
+  "Undamped linear spring assumption (light damping shifts resonance by O(zeta^2)). A bench-measured stiffness card is still required before funding production code; no hardware stiffness is supplied here."
+]
+receipt = "blake3:8c1fed1e8dc2b134292629d8c43c64f68cb7dfa65d202080dc7d7cd5540c130c"
+synthetic = false

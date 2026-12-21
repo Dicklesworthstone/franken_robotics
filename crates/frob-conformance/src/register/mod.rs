@@ -87,7 +87,7 @@ pub use sensorium::{
     SENSORIUM_KILL_SPECS, SENSORIUM_LATE_GATE_IDS, SENSORIUM_REPORT_SCHEMA, SensoriumDueReport,
     SensoriumFinding, SensoriumGateSpec, SensoriumGatesReport, SensoriumKillSpec,
     SensoriumPartSpec, SensoriumPartStatus, SensoriumRowStatus,
-    check_no_duplicate_sensorium_plants, check_part_recorders, check_sensorium_gates,
+    check_no_duplicate_sensorium_plants, check_sensorium_gates, check_sensorium_part_recorders,
     load_sensorium_declarations, parse_recorded_by_from_notes, sensorium_due_report,
     validate_sensorium_receipt,
 };

@@ -1023,6 +1023,7 @@ fn build_synthetic_passing_env(
                         permanent: false,
                         state: ControlState::Runnable,
                         removed_check: None,
+                        registered: None,
                     },
                 );
             }

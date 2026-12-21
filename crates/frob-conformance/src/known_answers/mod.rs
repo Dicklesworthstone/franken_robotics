@@ -12,6 +12,7 @@
 //! The CLI driver [`run_cli`] is invoked through `cargo run -p frob-conformance --example known_answers -- ...`.
 
 pub mod carried;
+pub mod construction_controls;
 pub mod control_obligations;
 pub mod coverage;
 pub mod derivation;
@@ -31,6 +32,15 @@ use frob_core::testkit::registry::{self as testkit_registry, KnownAnswers, Row, 
 pub use carried::{
     CARRIED_V02_COUNT, CARRIED_V02_PATH, CARRIED_V02_SCHEMA, CarriedAuditReport, CarriedItem,
     CarriedV02,
+};
+pub use construction_controls::{
+    COINCIDING_PART1_ROWS, COINCIDING_PART2_3_ROWS, CONSTRUCTION_CONTROLS_PATH,
+    CONSTRUCTION_CONTROLS_SCHEMA, CONSTRUCTION_PART1_ROWS, CONSTRUCTION_PART2_3_ROWS,
+    ConstructionAlternateDisposition, ConstructionAuditFinding, ConstructionAuditReason,
+    ConstructionControlSpecRow, ConstructionControlsAudit, ConstructionControlsError,
+    ConstructionControlsSpec, ConstructionControlsTotals, ConstructionRowOutcome,
+    audit_construction_controls, ka096_contact_strata_counts, ka125_hexagon_orbit_counts,
+    ka126_wreath_orbit_counts, ka140_splitting_cv, ka171_tolerance_allocation,
 };
 pub use control_obligations::{
     AlternateDispositionKind, AlternateDispositionRecord, BOUNDARY_REPLACEMENT_ROWS,

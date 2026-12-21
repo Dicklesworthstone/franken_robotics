@@ -197,6 +197,7 @@ mod exit {
             permanent: false,
             state: ControlState::Runnable,
             removed_check: None,
+            registered: None,
         }
     }
 

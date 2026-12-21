@@ -197,6 +197,7 @@ fn gate_test_acct_law_and_mutation_feature_gating() {
         permanent: false,
         last_seen: None,
         removed_check: None,
+        registered: None,
     };
     assert!(
         matches!(evaluate_fixture_control(&c_law), ControlEval::Failed { ref observed } if observed.contains("claim-raise"))

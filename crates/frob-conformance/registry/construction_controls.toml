@@ -1,0 +1,1182 @@
+# FrankenRobotics Construction Known-Answer Control Audit & Alternate Dispositions (N38b-29, OPEN-GAUNT-3).
+#
+# Holds the exact 72 plan-time `none stated` rows of Chapter 10 (The constructions:
+# 27 rows in C-01..C-15 [KA-039..KA-091] and 45 rows in C-16..C-39 [KA-093..KA-187]),
+# each row's owner bead, owner landing milestone, owner's registered control defect reference,
+# and the recorded disposition for all 72 alternates (21 coinciding [5 + 16] and 51 differing
+# [22 + 29], with KA-061's sleigh alternate held as an obligation per N38b-29 AC 5).
+#
+# Written strictly in the `frob-core::registry::toml` subset (N34p2-01).
+
+schema = "frob.gauntlet.construction-controls/1"
+
+[totals]
+rows = 72
+part1_rows = 27
+part2_3_rows = 45
+coinciding_part1 = 5
+coinciding_part2_3 = 16
+differing_part1 = 22
+differing_part2_3 = 29
+differing_total = 51
+
+# ===========================================================================
+# Part 1: C-01 to C-15 (27 rows, KA-039 to KA-091; owner registry N10-KA1)
+# ===========================================================================
+
+[[row]]
+ka = "KA-039"
+part = "C-01..C-15"
+construction = "C-01"
+owner_bead = "N10-KA1/SPEC-C-01"
+owner_milestone = "M1"
+owner_control = "a bracket with the linear part dropped"
+owner_defect_tokens = ["linear", "bracket"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Closure tested on the basis pairs only, without closing new brackets -> two rotations about skew axes are classified as a subgroup"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner N10-KA1/SPEC-C-01 registered NC-0464 (linear component of screw bracket discarded)."
+
+[[row]]
+ka = "KA-042"
+part = "C-01..C-15"
+construction = "C-02"
+owner_bead = "N10-KA1/SPEC-C-02"
+owner_milestone = "M0"
+owner_control = "the chart-cut margin check removed"
+owner_defect_tokens = ["chart", "margin"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "One chart change composed without its inverse -> residual above the budget"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner N10-KA1/SPEC-C-02 registered NC-0456 (chart transition margin unchecked)."
+
+[[row]]
+ka = "KA-045"
+part = "C-01..C-15"
+construction = "C-03"
+owner_bead = "N10-KA1/SPEC-C-03"
+owner_milestone = "M1"
+owner_control = "the factor 1/2 dropped from tr(I_C)/(2m)"
+owner_defect_tokens = ["1/2", "tr"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Bound computed with the solid-sphere coefficient 2/5 -> the valid shell is refused"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-03 (M1) registering its NC record in controls.toml."
+
+[[row]]
+ka = "KA-047"
+part = "C-01..C-15"
+construction = "C-04"
+owner_bead = "N10-KA1/SPEC-C-04"
+owner_milestone = "M1"
+owner_control = "the reaction wrench of one actuator dropped on the parent link"
+owner_defect_tokens = ["reaction", "parent"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Gravity applied at the base link instead of at each body -> angular momentum drifts"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-04 (M1) registering its NC record in controls.toml."
+
+[[row]]
+ka = "KA-048"
+part = "C-01..C-15"
+construction = "C-04"
+owner_bead = "N10-KA1/SPEC-C-04"
+owner_milestone = "M1"
+owner_control = "the Coriolis factor taken as M_dot, and a composite inertia accumulated without the frame transform"
+owner_defect_tokens = ["coriolis", "frame"]
+owner_expected_nc_count = 2
+alternate_kind = "mutation"
+alternate_defect = "Coriolis matrix built without the symmetrized Christoffel terms -> M_dot - 2C not skew"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-04 (M1) registering its NC record in controls.toml."
+
+[[row]]
+ka = "KA-053"
+part = "C-01..C-15"
+construction = "C-05"
+owner_bead = "N10-KA1/SPEC-C-05"
+owner_milestone = "M0"
+owner_control = "the per-step normalization off"
+owner_defect_tokens = ["normalization"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Per-step normalization switched off -> residual grows linearly past the bound"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner N10-KA1/SPEC-C-05 control NC-0472 (drop state normalization); not registered twice."
+
+[[row]]
+ka = "KA-054"
+part = "C-01..C-15"
+construction = "C-05"
+owner_bead = "N10-KA1/SPEC-C-05"
+owner_milestone = "M1"
+owner_control = "the implicit solve evaluated with the differential at +h*xi, and an update that leaves the group"
+owner_defect_tokens = ["differential", "group"]
+owner_expected_nc_count = 2
+alternate_kind = "mutation"
+alternate_defect = "Explicit Euler velocity update -> order one, momentum drift"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner N10-KA1/SPEC-C-05 registered NC-0473 and NC-0474."
+
+[[row]]
+ka = "KA-056"
+part = "C-01..C-15"
+construction = "C-06"
+owner_bead = "N10-KA1/SPEC-C-06"
+owner_milestone = "M1"
+owner_control = "a projection that only raises the normal component, and a contact potential with negative curvature"
+owner_defect_tokens = ["normal", "curvature"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Pyramidal projection used for the circular cone -> the dual-cone identity fails on a diagonal vector"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-06 (M1) registering its NC record in controls.toml."
+
+[[row]]
+ka = "KA-058"
+part = "C-01..C-15"
+construction = "C-07"
+owner_bead = "N10-KA1/SPEC-C-07"
+owner_milestone = "M1"
+owner_control = "bracket depth truncated at one"
+owner_defect_tokens = ["bracket", "depth"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Bracket depth truncated at one -> the car reports (2, 3)"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner N10-KA1/SPEC-C-07 control (bracket depth truncated at one); not registered twice."
+
+[[row]]
+ka = "KA-059"
+part = "C-01..C-15"
+construction = "C-07"
+owner_bead = "N10-KA1/SPEC-C-07"
+owner_milestone = "M1"
+owner_control = "sinc replaced by 1, which returns (0, 1) m"
+owner_defect_tokens = ["sinc"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Straight-line step along the initial heading -> (1, 0) m"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-07 (M1) registering its NC record in controls.toml."
+
+[[row]]
+ka = "KA-061"
+part = "C-01..C-15"
+construction = "C-07"
+owner_bead = "N10-KA1/SPEC-C-07"
+owner_milestone = "M1"
+owner_control = "the disk's longitudinal no-slip row removed"
+owner_defect_tokens = ["longitudinal", "no-slip"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "The lateral no-slip row dropped -> the sleigh drifts sideways (values owed with the derivation file)"
+coincides_with_owner = false
+disposition = "obligation"
+date = "2026-12-21"
+note = "N38b-29 AC 5: registered control is N10-KA1's (disk longitudinal no-slip row removed); sleigh lateral-row alternate stays an obligation, not offered, until docs/derivations/c06-c13.md states the sleigh's values."
+
+[[row]]
+ka = "KA-064"
+part = "C-01..C-15"
+construction = "C-08"
+owner_bead = "N10-KA1/SPEC-C-08"
+owner_milestone = "M1"
+owner_control = "the connection's sign flipped, and I_1 and I_2 exchanged"
+owner_defect_tokens = ["connection", "inertia"]
+owner_expected_nc_count = 2
+alternate_kind = "mutation"
+alternate_defect = "Ratio swapped to I_1/(I_1 + I_2); on the registered fixture I_1 = 3, I_2 = 1 kg*m^2 -> -3/4*dpsi where -1/4*dpsi is true (this is the registered I_1 and I_2 exchanged)"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner N10-KA1/SPEC-C-08 control (I_1 and I_2 exchanged); not registered twice."
+
+[[row]]
+ka = "KA-067"
+part = "C-01..C-15"
+construction = "C-09"
+owner_bead = "N10-KA1/SPEC-C-09"
+owner_milestone = "M1"
+owner_control = "a conjugate missing in the projector"
+owner_defect_tokens = ["conjugat"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Reynolds operator without division by the group order -> not idempotent"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner N10-KA1/SPEC-C-09 registered NC-1268 (omits conjugation in projector)."
+
+[[row]]
+ka = "KA-071"
+part = "C-01..C-15"
+construction = "C-09"
+owner_bead = "N10-KA1/SPEC-C-09"
+owner_milestone = "M1"
+owner_control = "the payload left out of the observation-group filter"
+owner_defect_tokens = ["payload"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Symmetry group cached from before the edit -> the reduced calculation is still used"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner N10-KA1/SPEC-C-09 registered NC-1272 (ignores payload and retains reduction)."
+
+[[row]]
+ka = "KA-072"
+part = "C-01..C-15"
+construction = "C-10"
+owner_bead = "N10-KA1/SPEC-C-10"
+owner_milestone = "M4"
+owner_control = "the cyclic-quotient test replaced by an abelian-quotient test, reporting 8 pairs with H the whole group and 26 in all against 6 and 23"
+owner_defect_tokens = ["abelian"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "The cyclic-quotient condition omitted from the enumeration -> extra pairs listed"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-10 (M4) registering its NC record in controls.toml."
+
+[[row]]
+ka = "KA-073"
+part = "C-01..C-15"
+construction = "C-10"
+owner_bead = "N10-KA1/SPEC-C-10"
+owner_milestone = "M4"
+owner_control = "the eigenvalue computed as the largest entry of A, which gives 3/4 s"
+owner_defect_tokens = ["largest", "entry"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Largest row sum used instead of the maximum cycle mean -> wrong period"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-10 (M4) registering its NC record in controls.toml."
+
+[[row]]
+ka = "KA-075"
+part = "C-01..C-15"
+construction = "C-12"
+owner_bead = "N10-KA1/SPEC-C-12"
+owner_milestone = "M1"
+owner_control = "the kinematic functor applied to an attachment without composing the mount transform"
+owner_defect_tokens = ["mount", "kinematic"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "The geometry functor applies mirroring after scaling whatever the order -> F(g o f) != F(g) o F(f)"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner N10-KA1/SPEC-C-12 registered NC-0525 (skips mount transform in kinematic functor)."
+
+[[row]]
+ka = "KA-077"
+part = "C-01..C-15"
+construction = "C-12"
+owner_bead = "N10-KA1/N10a-11"
+owner_milestone = "M1"
+owner_control = "an iteration cap reached and reported as the fixed point"
+owner_defect_tokens = ["iteration", "cap"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Iteration stopped after two passes -> not the fixed point"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending N10a-11 (M1) registering its NC record in controls.toml."
+
+[[row]]
+ka = "KA-078"
+part = "C-01..C-15"
+construction = "C-12"
+owner_bead = "N10-KA1/SPEC-C-12"
+owner_milestone = "M1"
+owner_control = "the law written with e_1 = +r*e_2"
+owner_defect_tokens = ["e1 = +r"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "A tooth ratio stored as a rounded decimal (0.333 for 1/3) -> the identity fails exactly"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner N10-KA1/SPEC-C-12 registered NC-0532 (e1 = +r*e2)."
+
+[[row]]
+ka = "KA-081"
+part = "C-01..C-15"
+construction = "C-13"
+owner_bead = "N10-KA1/SPEC-C-13"
+owner_milestone = "M1"
+owner_control = "a planted unmodelled gyro bias"
+owner_defect_tokens = ["gyro", "bias"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Process noise halved -> overconfident, error above the bound"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-13 (M1) registering its NC record in controls.toml."
+
+[[row]]
+ka = "KA-082"
+part = "C-01..C-15"
+construction = "C-13"
+owner_bead = "N10-KA1/SPEC-C-13"
+owner_milestone = "M1"
+owner_control = "the attitude error taken as the vector part of the error quaternion without the sign rule"
+owner_defect_tokens = ["quaternion", "sign"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Euler-angle error used for the attitude term -> fails to converge near pi"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-13 (M1) registering its NC record in controls.toml."
+
+[[row]]
+ka = "KA-083"
+part = "C-01..C-15"
+construction = "C-13"
+owner_bead = "N10-KA1/SPEC-C-13"
+owner_milestone = "M1"
+owner_control = "complementarity left unchecked"
+owner_defect_tokens = ["complementarity"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Solver returns at its iteration cap without checking residuals -> residual above tolerance on the ill-conditioned fixture"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-13 (M1) registering its NC record in controls.toml."
+
+[[row]]
+ka = "KA-085"
+part = "C-01..C-15"
+construction = "C-14"
+owner_bead = "N10-KA1/SPEC-C-14"
+owner_milestone = "M0"
+owner_control = "one coefficient changed in an emitted kernel"
+owner_defect_tokens = ["coefficient", "cayley"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Emitter reassociates (a + b) + c as a + (b + c) -> bit mismatch"
+coincides_with_owner = false
+disposition = "registered"
+alternate_nc = "NC-0488"
+date = "2026-12-21"
+note = "Accepted and registered as second record NC-0488 (reassociating summed squares in single-precision normalizer) alongside owner N10-KA1/SPEC-C-14 registered control NC-0477."
+
+[[row]]
+ka = "KA-086"
+part = "C-01..C-15"
+construction = "C-14"
+owner_bead = "N10-KA1/SPEC-C-14"
+owner_milestone = "M0"
+owner_control = "a sign flipped in one statement of the transposed program"
+owner_defect_tokens = ["negate", "transposed"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "The transpose of one non-symmetric block omitted -> the pairing differs"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner N10-KA1/SPEC-C-14 registered NC-0478 (sign flipped in transposed program)."
+
+[[row]]
+ka = "KA-088"
+part = "C-01..C-15"
+construction = "C-15"
+owner_bead = "N10-KA1/SPEC-C-15"
+owner_milestone = "M3"
+owner_control = "fixed-level repeat crossing, and bets chosen after the outcome"
+owner_defect_tokens = ["fixed-level", "bet"]
+owner_expected_nc_count = 2
+alternate_kind = "a-a"
+alternate_defect = "Bet sizes chosen after seeing each outcome (not predictable) -> error above alpha"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner N10-KA1/SPEC-C-15 second registered control NC-0509 (bets chosen after observed wins) alongside NC-0508; not registered twice."
+
+[[row]]
+ka = "KA-089"
+part = "C-01..C-15"
+construction = "C-15"
+owner_bead = "N10-KA1/SPEC-C-15"
+owner_milestone = "M1"
+owner_control = "the table generated with the exceedance factor inverted, and an envelope changed after the first outcome"
+owner_defect_tokens = ["exceedance", "envelope"]
+owner_expected_nc_count = 2
+alternate_kind = "mutation"
+alternate_defect = "Exceedances ignored -> promotion after 16 clean pairs whatever the exceedances"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner N10-KA1/SPEC-C-15 registered NC-0510 and NC-0523."
+
+[[row]]
+ka = "KA-091"
+part = "C-01..C-15"
+construction = "C-15"
+owner_bead = "N10-KA1/SPEC-C-15"
+owner_milestone = "M3"
+owner_control = "a constant level per request"
+owner_defect_tokens = ["level", "every request"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "A constant level alpha per request -> the sum grows as m*alpha"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner N10-KA1/SPEC-C-15 control NC-0517 (spend full level on every request); not registered twice."
+
+# ===========================================================================
+# Part 2 & 3: C-16 to C-39 (45 rows, KA-093 to KA-187; specification owners)
+# ===========================================================================
+
+[[row]]
+ka = "KA-093"
+part = "C-16..C-39"
+construction = "C-16"
+owner_bead = "SPEC-C-16"
+owner_milestone = "M4"
+owner_control = "multiplier cos(2*alpha) in place of cos^2(2*alpha)"
+owner_defect_tokens = ["cos(2"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Impact without the cos(2*alpha) velocity loss -> multiplier 1"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-16 (M4) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-096"
+part = "C-16..C-39"
+construction = "C-16"
+owner_bead = "N10b-02"
+owner_milestone = "M4"
+owner_control = "the mechanical group where the observation subgroup is required (45 -> 27); 81 divided by group order without fixed-point terms (20.25)"
+owner_defect_tokens = ["group", "20.25"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Quotient by all 24 permutations of the feet -> 15 strata"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending N10b-02 (M4) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-103"
+part = "C-16..C-39"
+construction = "C-18"
+owner_bead = "SPEC-C-18"
+owner_milestone = "M1"
+owner_control = "the polarity table's two columns exchanged"
+owner_defect_tokens = ["polarity", "columns"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Polarity of exclusions reversed -> the exclusion at (3/4, 3/8) is carried to (3/4, 1/4), which is feasible"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-18 (M1) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-107"
+part = "C-16..C-39"
+construction = "C-18"
+owner_bead = "N10b-06"
+owner_milestone = "M3"
+owner_control = "up defined with some loop of X for every loop of X"
+owner_defect_tokens = ["up", "loop"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "X^up formed by union over worlds instead of intersection -> the equivalence fails on a 2 x 2 relation"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner N10b-06 (M3) control (existential/union in place of universal/intersection); not registered twice."
+
+[[row]]
+ka = "KA-108"
+part = "C-16..C-39"
+construction = "C-19"
+owner_bead = "N10b-08"
+owner_milestone = "M1"
+owner_control = "the tail u_2 = 1/g - p"
+owner_defect_tokens = ["1/g", "p"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Position updated with the end-of-tick velocity -> the end state is not (1, 0)"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending N10b-08 (M1) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-109"
+part = "C-16..C-39"
+construction = "C-19"
+owner_bead = "N10b-08"
+owner_milestone = "M1"
+owner_control = "the upper bound taken as U, admitting p = 3/4 at U = 3/4"
+owner_defect_tokens = ["upper bound", "u"]
+owner_expected_nc_count = 1
+alternate_kind = "planted-input"
+alternate_defect = "A probe outside the interval offered as admissible -> a command bound is violated for one gain"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending N10b-08 (M1) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-111"
+part = "C-16..C-39"
+construction = "C-19"
+owner_bead = "N10b-08"
+owner_milestone = "M1"
+owner_control = "a policy that reads the late packet before committing u_1"
+owner_defect_tokens = ["late packet"]
+owner_expected_nc_count = 1
+alternate_kind = "planted-input"
+alternate_defect = "A policy that reads the late packet -> docks; must be refused as non-causal"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner N10b-08 (M1) control (policy reading late packet); not registered twice."
+
+[[row]]
+ka = "KA-112"
+part = "C-16..C-39"
+construction = "C-19"
+owner_bead = "SPEC-C-19"
+owner_milestone = "M1"
+owner_control = "a cap of 1/2 + TV"
+owner_defect_tokens = ["tv"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Cap computed as 1 whenever the laws differ -> a success rate above the true cap is accepted"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-19 (M1) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-115"
+part = "C-16..C-39"
+construction = "C-19"
+owner_bead = "N10b-09"
+owner_milestone = "M2"
+owner_control = "one conflicting pair declared independent, 4 classes"
+owner_defect_tokens = ["conflicting", "independent"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Every pair treated as conflicting -> 720 classes"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending N10b-09 (M2) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-116"
+part = "C-16..C-39"
+construction = "C-20"
+owner_bead = "SPEC-C-20"
+owner_milestone = "M1"
+owner_control = "a Gramian without the accelerometer row, and the gauge declared as translations only"
+owner_defect_tokens = ["gramian", "gauge"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Yaw treated as observed -> dimension three"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner SPEC-C-20 (M1) control (gauge declared as translations only / yaw treated as observed); not registered twice."
+
+[[row]]
+ka = "KA-118"
+part = "C-16..C-39"
+construction = "C-20"
+owner_bead = "SPEC-C-20"
+owner_milestone = "M1"
+owner_control = "open intervals in place of closed"
+owner_defect_tokens = ["open", "closed"]
+owner_expected_nc_count = 1
+alternate_kind = "planted-input"
+alternate_defect = "eps = 1 offered as separating (a strict bound closed) -> must be excluded"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner SPEC-C-20 (M1) control (open vs closed separation interval at eps = 1); not registered twice."
+
+[[row]]
+ka = "KA-119"
+part = "C-16..C-39"
+construction = "C-21"
+owner_bead = "SPEC-C-21"
+owner_milestone = "M2"
+owner_control = "the number of base units, 3, in place of the rank, 2"
+owner_defect_tokens = ["base units", "rank"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Dimensional rank computed without the mass column -> two groups"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-21 (M2) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-121"
+part = "C-16..C-39"
+construction = "C-21"
+owner_bead = "SPEC-C-21"
+owner_milestone = "M2"
+owner_control = "a delay in control ticks treated as dimensionless"
+owner_defect_tokens = ["delay", "dimensionless"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Latency scaled with length -> the group reads constant"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-21 (M2) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-125"
+part = "C-16..C-39"
+construction = "C-22"
+owner_bead = "SPEC-C-22"
+owner_milestone = "M1"
+owner_control = "the vertex mirrors given 3 cycles (942/12), and the rotation subgroup only (130)"
+owner_defect_tokens = ["rotation", "130"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Reflections left out of the orbit count -> 130"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner SPEC-C-22 (M1) control (rotation subgroup only giving 130); not registered twice."
+
+[[row]]
+ka = "KA-126"
+part = "C-16..C-39"
+construction = "C-22"
+owner_bead = "SPEC-C-22"
+owner_milestone = "M1"
+owner_control = "the wreath product where the half turn does not preserve the ports, 6 where 21 is true"
+owner_defect_tokens = ["wreath", "port"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "The hub swap left out of the group -> 9"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-22 (M1) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-129"
+part = "C-16..C-39"
+construction = "C-23"
+owner_bead = "N10b-14"
+owner_milestone = "M4"
+owner_control = "every token's encoder re-initialized"
+owner_defect_tokens = ["re-initializ"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Transport by token index instead of matched token -> actions differ after a reorder"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending N10b-14 (M4) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-130"
+part = "C-16..C-39"
+construction = "C-23"
+owner_bead = "N10b-14"
+owner_milestone = "M4"
+owner_control = "transport by index for matched token"
+owner_defect_tokens = ["index", "matched"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Unmatched tokens initialized from an order-dependent counter -> the two orders differ"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending N10b-14 (M4) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-132"
+part = "C-16..C-39"
+construction = "C-25"
+owner_bead = "SPEC-C-25"
+owner_milestone = "M3"
+owner_control = "beta = 1"
+owner_defect_tokens = ["1"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Coefficient fixed at 1 -> variance above the plain mean when rho < 0.5"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner SPEC-C-25 (M3) control (unit coefficient beta = 1); not registered twice."
+
+[[row]]
+ka = "KA-133"
+part = "C-16..C-39"
+construction = "C-25"
+owner_bead = "SPEC-C-25"
+owner_milestone = "M3"
+owner_control = "audit bits chosen after the outcomes"
+owner_defect_tokens = ["audit", "after"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "The correction term without its 1/p weight -> mean m + p*(theta - m)"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-25 (M3) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-134"
+part = "C-16..C-39"
+construction = "C-25"
+owner_bead = "SPEC-C-25"
+owner_milestone = "M3"
+owner_control = "p/(1 - p) for (1 - p)/p"
+owner_defect_tokens = ["p/(1"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "The factor (1 - p)/p omitted -> 0.25"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-25 (M3) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-138"
+part = "C-16..C-39"
+construction = "C-27"
+owner_bead = "SPEC-C-27"
+owner_milestone = "M3"
+owner_control = "an episode count from ln(1/delta)/p_star rounded down used for the looser bound"
+owner_defect_tokens = ["29,957"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Bound taken as 1/n -> 3.3 x 10^-5 claimed at n = 29,956"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-27 (M3) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-139"
+part = "C-16..C-39"
+construction = "C-27"
+owner_bead = "SPEC-C-27"
+owner_milestone = "M3"
+owner_control = "a mixture without its nominal share on a mis-centred proposal"
+owner_defect_tokens = ["mixture", "nominal"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Division by n instead of beta*n -> a bound better than crude sampling is claimed"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-27 (M3) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-140"
+part = "C-16..C-39"
+construction = "C-27"
+owner_bead = "SPEC-C-27"
+owner_milestone = "M3"
+owner_control = "p_0 for 1 - p_0 in the numerator"
+owner_defect_tokens = ["numerator"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "The factor L omitted -> about 3%"
+coincides_with_owner = false
+disposition = "pending-owner"
+date = "2026-12-21"
+note = "Open disposition pending SPEC-C-27 (M3) landing its NC record in controls.toml."
+
+[[row]]
+ka = "KA-143"
+part = "C-16..C-39"
+construction = "C-28"
+owner_bead = "SPEC-C-28"
+owner_milestone = "M3"
+owner_control = "keep_any_failure"
+owner_defect_tokens = ["keep_any_failure"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "A point-robot solvability check -> counted as a counterexample"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner SPEC-C-28/N10-KA3 registered NC-1411 (`keep_any_failure`)."
+
+[[row]]
+ka = "KA-144"
+part = "C-16..C-39"
+construction = "C-28"
+owner_bead = "SPEC-C-28"
+owner_milestone = "M3"
+owner_control = "edit_changed_after_hash"
+owner_defect_tokens = ["edit_changed_after_hash"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "The world stored without its stream identifiers -> hash differs on replay"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner SPEC-C-28/N10-KA3 registered NC-1412 (`edit_changed_after_hash`)."
+
+[[row]]
+ka = "KA-145"
+part = "C-16..C-39"
+construction = "C-29"
+owner_bead = "SPEC-C-29"
+owner_milestone = "M2"
+owner_control = "reseed_on_fork"
+owner_defect_tokens = ["reseed_on_fork"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Checkpoint with its packet queue stripped -> replay differs"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner SPEC-C-29/N10-KA3 registered NC-1413 (`reseed_on_fork`)."
+
+[[row]]
+ka = "KA-147"
+part = "C-16..C-39"
+construction = "C-29"
+owner_bead = "N10c-01"
+owner_milestone = "M3"
+owner_control = "no_placebo"
+owner_defect_tokens = ["no_placebo"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Attribution without the placebo fork -> a cause is named"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner N10c-01/N10-KA3 control NC-1415 (`no_placebo`); not registered twice."
+
+[[row]]
+ka = "KA-148"
+part = "C-16..C-39"
+construction = "C-29"
+owner_bead = "N10c-01"
+owner_milestone = "M3"
+owner_control = "names_top_without_test"
+owner_defect_tokens = ["names_top_without_test"]
+owner_expected_nc_count = 1
+alternate_kind = "planted-world"
+alternate_defect = "A failure planted through a factor outside the candidate list -> some listed factor is named (must name none)"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner N10c-01/N10-KA3 registered NC-1416 (`names_top_without_test`)."
+
+[[row]]
+ka = "KA-150"
+part = "C-16..C-39"
+construction = "C-30"
+owner_bead = "SPEC-C-30"
+owner_milestone = "M1"
+owner_control = "deque_without_expiry"
+owner_defect_tokens = ["deque_without_expiry"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Expired samples not evicted from the deque -> a minimum from outside the window"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner SPEC-C-30/N10-KA3 control NC-1418 (`deque_without_expiry`); not registered twice."
+
+[[row]]
+ka = "KA-152"
+part = "C-16..C-39"
+construction = "C-30"
+owner_bead = "SPEC-C-30"
+owner_milestone = "M1"
+owner_control = "off_by_one_window"
+owner_defect_tokens = ["off_by_one_window"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Window shifted by one sample -> the two differ on a signal that changes at T"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner SPEC-C-30/N10-KA3 control NC-1420 (`off_by_one_window`); not registered twice."
+
+[[row]]
+ka = "KA-164"
+part = "C-16..C-39"
+construction = "C-34"
+owner_bead = "SPEC-C-34"
+owner_milestone = "M4"
+owner_control = "collinear_returns_pivot"
+owner_defect_tokens = ["collinear_returns_pivot"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "The collinearity test removed -> collinear positions return a finite centre"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner SPEC-C-34/N10-KA3 control NC-1432 (`collinear_returns_pivot`); not registered twice."
+
+[[row]]
+ka = "KA-167"
+part = "C-16..C-39"
+construction = "C-34"
+owner_bead = "N10c-05"
+owner_milestone = "M8"
+owner_control = "threshold_rounded_up, 0.158"
+owner_defect_tokens = ["threshold_rounded_up", "0.158"]
+owner_expected_nc_count = 1
+alternate_kind = "planted-input"
+alternate_defect = "A point with alpha = 0.2 offered with a looser threshold of 0.25 -> certified although Newton's iteration does not converge quadratically"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner N10c-05/N10-KA3 registered NC-1435 (`threshold_rounded_up`)."
+
+[[row]]
+ka = "KA-168"
+part = "C-16..C-39"
+construction = "C-35"
+owner_bead = "SPEC-C-35"
+owner_milestone = "M5"
+owner_control = "sensitivity_sign_flipped"
+owner_defect_tokens = ["sensitivity_sign_flipped"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Member force ignored (volume proportional to 1/sin theta) -> minimum at 90 deg"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner SPEC-C-35/N10-KA3 registered NC-1436 (`sensitivity_sign_flipped`)."
+
+[[row]]
+ka = "KA-169"
+part = "C-16..C-39"
+construction = "C-35"
+owner_bead = "N10c-06"
+owner_milestone = "M5"
+owner_control = "drops_rare_cycles, D = 0.5"
+owner_defect_tokens = ["drops_rare_cycles"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Exponent 1 -> the second life is 4*10^5 cycles and D = 0.5025"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner N10c-06/N10-KA3 registered NC-1437 (`drops_rare_cycles`)."
+
+[[row]]
+ka = "KA-171"
+part = "C-16..C-39"
+construction = "C-35"
+owner_bead = "N10c-07"
+owner_milestone = "M5"
+owner_control = "square_root_rule_for_statistical, 1 : sqrt(8)"
+owner_defect_tokens = ["square_root_rule_for_statistical"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Equal tolerances whatever the weights -> 1 : 1"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner N10c-07/N10-KA3 registered NC-1439 (`square_root_rule_for_statistical`)."
+
+[[row]]
+ka = "KA-174"
+part = "C-16..C-39"
+construction = "C-36"
+owner_bead = "SPEC-C-36"
+owner_milestone = "M1"
+owner_control = "kick_in_wrong_frame"
+owner_defect_tokens = ["kick_in_wrong_frame"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Potential evaluated in a body-fixed frame -> momenta drift"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner SPEC-C-36/N10-KA3 control NC-1442 (`kick_in_wrong_frame`); not registered twice."
+
+[[row]]
+ka = "KA-176"
+part = "C-16..C-39"
+construction = "C-36"
+owner_bead = "N10c-08"
+owner_milestone = "M1"
+owner_control = "euclidean_projection"
+owner_defect_tokens = ["euclidean_projection"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Euclidean projection instead of the mass-metric one -> the norm can grow"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner N10c-08/N10-KA3 control NC-1444 (`euclidean_projection`); not registered twice."
+
+[[row]]
+ka = "KA-177"
+part = "C-16..C-39"
+construction = "C-36"
+owner_bead = "N10c-08"
+owner_milestone = "M1"
+owner_control = "all_wheels_ideal"
+owner_defect_tokens = ["all_wheels_ideal"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Lateral rows dropped -> the base turns under ideal rolling"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner N10c-08/N10-KA3 registered NC-1445 (`all_wheels_ideal`)."
+
+[[row]]
+ka = "KA-179"
+part = "C-16..C-39"
+construction = "C-37"
+owner_bead = "SPEC-C-37"
+owner_milestone = "M1"
+owner_control = "radius_is_patch_radius"
+owner_defect_tokens = ["radius_is_patch_radius"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Torsion radius taken as R -> mu*N*R"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner SPEC-C-37/N10-KA3 control NC-1447 (`radius_is_patch_radius`); not registered twice."
+
+[[row]]
+ka = "KA-180"
+part = "C-16..C-39"
+construction = "C-37"
+owner_bead = "SPEC-C-37"
+owner_milestone = "M1"
+owner_control = "projection_onto_pyramid"
+owner_defect_tokens = ["projection_onto_pyramid"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "The spin component left out of the projection -> <P(x), P(x) - x> != 0"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner SPEC-C-37/N10-KA3 registered NC-1448 (`projection_onto_pyramid`)."
+
+[[row]]
+ka = "KA-181"
+part = "C-16..C-39"
+construction = "C-37"
+owner_bead = "SPEC-C-37"
+owner_milestone = "M1"
+owner_control = "viscous_only"
+owner_defect_tokens = ["viscous_only"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Stiction as viscous friction -> motion from t = 0"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner SPEC-C-37/N10-KA3 control NC-1449 (`viscous_only`); not registered twice."
+
+[[row]]
+ka = "KA-182"
+part = "C-16..C-39"
+construction = "C-37"
+owner_bead = "SPEC-C-37"
+owner_milestone = "M1"
+owner_control = "torque_dead_zone"
+owner_defect_tokens = ["torque_dead_zone"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Backlash as a dead zone on the torque command -> amplitude A, no hysteresis"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner SPEC-C-37/N10-KA3 control NC-1450 (`torque_dead_zone`); not registered twice."
+
+[[row]]
+ka = "KA-183"
+part = "C-16..C-39"
+construction = "C-38"
+owner_bead = "SPEC-C-38"
+owner_milestone = "M1"
+owner_control = "back_emf_sign_flipped"
+owner_defect_tokens = ["back_emf_sign_flipped"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Inductance omitted -> V/R_w at once"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner SPEC-C-38/N10-KA3 registered NC-1451 (`back_emf_sign_flipped`)."
+
+[[row]]
+ka = "KA-185"
+part = "C-16..C-39"
+construction = "C-38"
+owner_bead = "SPEC-C-38"
+owner_milestone = "M1"
+owner_control = "constant_resistance"
+owner_defect_tokens = ["constant_resistance"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "Constant-resistance model -> no critical current"
+coincides_with_owner = true
+disposition = "same-as-owner"
+date = "2026-12-21"
+note = "Coincides with owner SPEC-C-38/N10-KA3 control NC-1453 (`constant_resistance`); not registered twice."
+
+[[row]]
+ka = "KA-187"
+part = "C-16..C-39"
+construction = "C-39"
+owner_bead = "SPEC-C-39"
+owner_milestone = "M3"
+owner_control = "value_ignores_mean"
+owner_defect_tokens = ["value_ignores_mean"]
+owner_expected_nc_count = 1
+alternate_kind = "mutation"
+alternate_defect = "z formed with m instead of |m| -> the value rises for negative m"
+coincides_with_owner = false
+disposition = "declined"
+date = "2026-12-21"
+note = "Declined non-owed alternate on 2026-12-21; owner SPEC-C-39/N10-KA3 registered NC-1455 (`value_ignores_mean`)."

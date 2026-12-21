@@ -116,6 +116,10 @@ _make_scratch_root() {
     "${dst}/crates/frob-conformance/registry/controls.toml"
   cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/control_obligations_plan_time.toml" \
     "${dst}/crates/frob-conformance/registry/control_obligations_plan_time.toml"
+  if [ -f "${E2E_REPO_ROOT}/crates/frob-conformance/registry/construction_controls.toml" ]; then
+    cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/construction_controls.toml" \
+      "${dst}/crates/frob-conformance/registry/construction_controls.toml"
+  fi
   if [ -f "${E2E_REPO_ROOT}/crates/frob-conformance/registry/control_history.ndjson" ]; then
     cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/control_history.ndjson" \
       "${dst}/crates/frob-conformance/registry/control_history.ndjson"

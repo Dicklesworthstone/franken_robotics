@@ -958,6 +958,13 @@ pub fn serialize_control(c: &Control) -> String {
     if let Some(rc) = &c.removed_check {
         push_str_kv(&mut out, "removed_check", rc);
     }
+    if let Some(reg) = c.registered {
+        out.push_str(if reg {
+            "registered = true\n"
+        } else {
+            "registered = false\n"
+        });
+    }
     out
 }
 

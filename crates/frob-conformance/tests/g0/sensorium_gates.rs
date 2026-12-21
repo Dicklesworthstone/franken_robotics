@@ -21,7 +21,7 @@ use frob_conformance::register::milestones::MilestoneId;
 use frob_conformance::register::row::Status;
 use frob_conformance::register::sensorium::{
     SENSORIUM_GATE_IDS, SENSORIUM_GATE_SPECS, SENSORIUM_KILL_IDS, SENSORIUM_LATE_GATE_IDS,
-    check_no_duplicate_sensorium_plants, check_part_recorders, check_sensorium_gates,
+    check_no_duplicate_sensorium_plants, check_sensorium_gates, check_sensorium_part_recorders,
     load_sensorium_declarations, sensorium_due_report, validate_sensorium_receipt,
 };
 use frob_conformance::register::validate::{
@@ -283,6 +283,7 @@ fn no_duplicate_plant_impl(root: &Path) -> Result<String, String> {
         permanent: false,
         state: ControlState::Obligation,
         removed_check: None,
+        registered: None,
     });
     let dup_findings = check_no_duplicate_sensorium_plants(&dup_list);
     if !dup_findings
@@ -410,7 +411,7 @@ fn late_gates_present_impl(root: &Path) -> Result<String, String> {
 fn one_recorder_per_part_impl(root: &Path) -> Result<String, String> {
     let decls = load_sensorium_declarations(root)?;
 
-    let live = check_part_recorders(&decls);
+    let live = check_sensorium_part_recorders(&decls);
     if !live.is_empty() {
         return Err(format!("live part recorder check failed: {live:?}"));
     }
@@ -422,7 +423,7 @@ fn one_recorder_per_part_impl(root: &Path) -> Result<String, String> {
         .find(|d| d.id == "GATE-SENS-04")
         .ok_or("GATE-SENS-04 decl missing")?;
     g4.chapter.notes = Some("recorded_by: M1=N20a-44+BD-078, M2=BD-189.".to_owned());
-    let two_findings = check_part_recorders(&two_rec);
+    let two_findings = check_sensorium_part_recorders(&two_rec);
     if !two_findings
         .iter()
         .any(|f| f.id == "GATE-SENS-04" && f.code == "recorder-count-invalid")
@@ -439,7 +440,7 @@ fn one_recorder_per_part_impl(root: &Path) -> Result<String, String> {
         .find(|d| d.id == "GATE-SENS-05")
         .ok_or("GATE-SENS-05 decl missing")?;
     g5.chapter.notes = Some("M1 CPU and M2 every tier.".to_owned());
-    let zero_findings = check_part_recorders(&zero_rec);
+    let zero_findings = check_sensorium_part_recorders(&zero_rec);
     if !zero_findings
         .iter()
         .any(|f| f.id == "GATE-SENS-05" && f.code == "missing-recorder")
@@ -456,7 +457,7 @@ fn one_recorder_per_part_impl(root: &Path) -> Result<String, String> {
         .find(|d| d.id == "GATE-SENS-01")
         .ok_or("GATE-SENS-01 decl missing")?;
     g1.chapter.measured_by.retain(|b| b != "N20b-22");
-    let nim_findings = check_part_recorders(&not_in_meas);
+    let nim_findings = check_sensorium_part_recorders(&not_in_meas);
     if !nim_findings
         .iter()
         .any(|f| f.id == "GATE-SENS-01" && f.code == "recorder-not-in-measured-by")

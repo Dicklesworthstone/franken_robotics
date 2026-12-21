@@ -428,6 +428,7 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
                     permanent: false,
                     state: derived_state,
                     removed_check: derived_removed_check,
+                    registered: None,
                 };
                 ctrl_by_id.insert(nc_id.clone(), ctrl);
                 seed_map.insert(&cx.id, &p.id, &nc_id);
@@ -584,6 +585,7 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
                 permanent: false,
                 state,
                 removed_check,
+                registered: None,
             };
             ctrl_by_id.insert(nc_id.clone(), ctrl);
             seed_map.insert(&ka_id, &pkey, &nc_id);
@@ -705,6 +707,7 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
                     permanent: false,
                     state,
                     removed_check,
+                    registered: None,
                 };
                 ctrl_by_id.insert(nc_id.clone(), ctrl);
                 seed_map.insert(&ka_id, plant_id, &nc_id);

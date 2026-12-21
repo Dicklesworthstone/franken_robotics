@@ -673,10 +673,7 @@ impl Canonical for SensoriumGatesReport {
 /// Load the Sensorium owner `[[gate]]` declarations from `crates/frob-sense/contract.toml`.
 pub fn load_sensorium_declarations(repo_root: &Path) -> Result<Vec<GateDecl>, String> {
     let path = repo_root.join(SENSORIUM_CONTRACT_TOML_REL);
-    read_gate_decls(&path).map_err(|errs| {
-        let msgs: Vec<String> = errs.iter().map(ToString::to_string).collect();
-        format!("read {}: {}", path.display(), msgs.join("; "))
-    })
+    read_gate_decls(&path).map_err(|err| format!("read {}: {err}", path.display()))
 }
 
 /// Parse the `recorded_by: M1=..., M2=...` assignments declared in a gate's `notes`.
@@ -720,7 +717,7 @@ pub fn parse_recorded_by_from_notes(notes: &str) -> BTreeMap<String, Vec<String>
 /// Validate that every milestone part of every Sensorium gate declaration names exactly one
 /// `recorded_by` bead and that bead appears in the declaration's `measured_by` list (`N20b-21`).
 #[must_use]
-pub fn check_part_recorders(decls: &[GateDecl]) -> Vec<SensoriumFinding> {
+pub fn check_sensorium_part_recorders(decls: &[GateDecl]) -> Vec<SensoriumFinding> {
     let mut findings = Vec::new();
     let by_id: BTreeMap<&str, &GateDecl> = decls
         .iter()
@@ -868,14 +865,14 @@ pub fn validate_sensorium_receipt(
 ) -> Result<(), SensoriumFinding> {
     if receipt.commit.trim().is_empty() {
         return Err(SensoriumFinding::new(
-            receipt.tier.as_str(),
+            receipt.tier.code(),
             "receipt-missing-commit",
             "recorded receipt must carry a non-empty commit hash",
         ));
     }
     if receipt.fingerprint.trim().is_empty() {
         return Err(SensoriumFinding::new(
-            receipt.tier.as_str(),
+            receipt.tier.code(),
             "receipt-missing-hardware-fingerprint",
             "recorded receipt must carry a non-empty hardware fingerprint",
         ));
@@ -910,7 +907,7 @@ pub fn validate_sensorium_receipt(
     }
     if measured_entries == 0 {
         return Err(SensoriumFinding::new(
-            receipt.tier.as_str(),
+            receipt.tier.code(),
             "receipt-missing-measured-values",
             "recorded receipt contains zero entries with measured values",
         ));
@@ -921,7 +918,6 @@ pub fn validate_sensorium_receipt(
 /// Compute the milestone exit due-unmeasured report for all 18 Sensorium gates at `milestone`.
 #[must_use]
 pub fn sensorium_due_report(reg: &Register, milestone: MilestoneId) -> SensoriumDueReport {
-    let target_ord = milestone.ord();
     let mut parts = Vec::new();
     let mut measured_count = 0usize;
     let mut due_not_run_count = 0usize;
@@ -932,8 +928,7 @@ pub fn sensorium_due_report(reg: &Register, milestone: MilestoneId) -> Sensorium
         for (idx, pspec) in spec.parts.iter().enumerate() {
             let live_part = row.and_then(|r| r.parts.get(idx));
             let part_ms = live_part.map_or(pspec.milestone, |p| p.milestone.as_str());
-            let part_ord = MilestoneId::parse(part_ms).map_or(u8::MAX, MilestoneId::ord);
-            let is_due = part_ord <= target_ord;
+            let is_due = MilestoneId::parse(part_ms).is_some_and(|m| m <= milestone);
             let status = live_part.map_or(Status::NotRun, |p| p.status);
             let receipts = live_part.map(|p| p.evidence.clone()).unwrap_or_default();
             let is_measured = status != Status::NotRun && !receipts.is_empty();
@@ -1056,45 +1051,38 @@ pub fn check_sensorium_gates(
         let Some(row) = reg.get(kspec.id) else {
             continue;
         };
-        if row.kind != Kind::Kill {
+        if row.kind != Some(Kind::Kill) {
             findings.push(SensoriumFinding::new(
                 kspec.id,
                 "wrong-kind",
                 format!("expected kind = kill, found {:?}", row.kind),
             ));
         }
-        if let Some(kf) = &row.kill {
-            if kf.decided != kspec.decided {
-                findings.push(SensoriumFinding::new(
-                    kspec.id,
-                    "kill-decided-mismatch",
-                    format!(
-                        "kill decided `{}` != expected `{}`",
-                        kf.decided, kspec.decided
-                    ),
-                ));
-            }
-            if kf.mode != kspec.mode {
-                findings.push(SensoriumFinding::new(
-                    kspec.id,
-                    "kill-mode-mismatch",
-                    format!("kill mode {:?} != expected {:?}", kf.mode, kspec.mode),
-                ));
-            }
-            let live_reads: BTreeSet<&str> = kf.reads.iter().map(String::as_str).collect();
-            let want_reads: BTreeSet<&str> = kspec.reads.iter().copied().collect();
-            if live_reads != want_reads {
-                findings.push(SensoriumFinding::new(
-                    kspec.id,
-                    "kill-reads-mismatch",
-                    format!("kill reads {live_reads:?} != expected {want_reads:?}"),
-                ));
-            }
-        } else {
+        let kf = &row.kill;
+        if kf.decided.as_deref() != Some(kspec.decided) {
             findings.push(SensoriumFinding::new(
                 kspec.id,
-                "missing-kill-fields",
-                "kill row lacks kill fields",
+                "kill-decided-mismatch",
+                format!(
+                    "kill decided `{:?}` != expected `{}`",
+                    kf.decided, kspec.decided
+                ),
+            ));
+        }
+        if kf.mode != kspec.mode {
+            findings.push(SensoriumFinding::new(
+                kspec.id,
+                "kill-mode-mismatch",
+                format!("kill mode {:?} != expected {:?}", kf.mode, kspec.mode),
+            ));
+        }
+        let live_reads: BTreeSet<&str> = kf.reads.iter().map(String::as_str).collect();
+        let want_reads: BTreeSet<&str> = kspec.reads.iter().copied().collect();
+        if live_reads != want_reads {
+            findings.push(SensoriumFinding::new(
+                kspec.id,
+                "kill-reads-mismatch",
+                format!("kill reads {live_reads:?} != expected {want_reads:?}"),
             ));
         }
         rows.push(SensoriumRowStatus {
@@ -1111,7 +1099,7 @@ pub fn check_sensorium_gates(
 
     // 5. Enforce single-plant and one-recorder-per-part invariants.
     findings.extend(check_no_duplicate_sensorium_plants(controls.all()));
-    findings.extend(check_part_recorders(decls));
+    findings.extend(check_sensorium_part_recorders(decls));
 
     findings.sort();
     findings.dedup();
@@ -1131,7 +1119,7 @@ fn audit_gate_row(
     controls: &Controls,
     findings: &mut Vec<SensoriumFinding>,
 ) {
-    if row.kind != Kind::Convergence {
+    if row.kind != Some(Kind::Convergence) {
         findings.push(SensoriumFinding::new(
             spec.id,
             "wrong-kind",

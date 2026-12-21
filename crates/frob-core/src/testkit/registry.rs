@@ -1192,6 +1192,7 @@ pub struct Control {
     pub permanent: bool,
     pub state: ControlState,
     pub removed_check: Option<String>,
+    pub registered: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1259,6 +1260,7 @@ impl Controls {
                 Some(b) => return Err(rf.err(format!("invalid state `{b}`"))),
             };
             let removed_check = rf.opt_str("removed_check")?;
+            let registered = rf.opt_bool("registered")?;
             rf.finish()?;
             rows.push(Control {
                 id,
@@ -1275,6 +1277,7 @@ impl Controls {
                 permanent,
                 state,
                 removed_check,
+                registered,
             });
         }
         Ok(Self { rows })

@@ -17,6 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_conformance::alloc::{
     ALLOCATIONS_PATH, AllocationLedger, RegistryKind, validate_cx_rows, validate_ledger,
+    validate_provisional_tags,
 };
 use frob_conformance::compendium::rat::{Rat, r, ri};
 use frob_conformance::control_runner::history::CONTROL_HISTORY_PATH;
@@ -681,7 +682,7 @@ fn cx_late_tags_mapped_impl(root: &Path) -> Result<String, String> {
             ));
         }
     }
-    // Negative control: milestone-exit mode must reject an unmapped late tag.
+    // Negative control A: clearing an id inside the filled N15-CX block must fail with MissingNumber.
     let mut mutated = cxs.all().to_vec();
     let row0 = mutated
         .iter_mut()
@@ -694,19 +695,48 @@ fn cx_late_tags_mapped_impl(root: &Path) -> Result<String, String> {
         .iter()
         .map(|p| (p.start, p.end))
         .collect();
-    let err = validate_cx_rows(
+    match validate_cx_rows(
         &ledger,
         &mutated,
         COUNTEREXAMPLES_PATH,
         true,
         Some(&pending),
-    )
-    .expect_err("unmapped late tag at milestone exit must fail");
-    if err.reason != HarnessReason::ProvisionalTagPastDue {
-        return Err(format!(
-            "expected provisional-tag-past-due, got {:?}",
-            err.reason
-        ));
+    ) {
+        Ok(()) => return Err("clearing id in filled N15-CX block must fail".to_owned()),
+        Err(err) if err.reason == HarnessReason::MissingNumber => {}
+        Err(err) => {
+            return Err(format!("expected MissingNumber, got {:?}", err.reason));
+        }
+    }
+
+    // Negative control B: leaving an unmapped provisional tag in counterexamples.toml at M1
+    // must fail validate_provisional_tags with ProvisionalTagPastDue.
+    let tmp = scratch_dir("late-tag-past-due")?;
+    stage_registry_tree(root, &tmp)?;
+    let cx_path = tmp.join(COUNTEREXAMPLES_PATH);
+    let raw = fs::read_to_string(&cx_path).map_err(|e| format!("read scratch cx: {e}"))?;
+    let needle = format!("id = \"{}\"", late[0]);
+    let planted = raw.replacen(&needle, &format!("id = \"{}\"", LATE_SINEW_SLUGS[0]), 1);
+    if planted == raw {
+        return Err(format!("failed planting provisional tag for {}", late[0]));
+    }
+    fs::write(&cx_path, planted).map_err(|e| format!("write planted cx: {e}"))?;
+    let scratch_ledger =
+        AllocationLedger::load(&tmp).map_err(|e| format!("load scratch allocations: {e}"))?;
+    match validate_provisional_tags(&tmp, &scratch_ledger, "M1", &[]) {
+        Ok(()) => {
+            return Err("unmapped provisional tag at M1 was not refused".to_owned());
+        }
+        Err(violations)
+            if violations.iter().any(|v| {
+                v.reason == HarnessReason::ProvisionalTagPastDue && v.tag == LATE_SINEW_SLUGS[0]
+            }) => {}
+        Err(violations) => {
+            return Err(format!(
+                "expected provisional-tag-past-due for {}, got {:?}",
+                LATE_SINEW_SLUGS[0], violations
+            ));
+        }
     }
     Ok(format!(
         "N15-CX late tags mapped cleanly ({}..={})",

@@ -12,34 +12,33 @@ use std::process::ExitCode;
 use ingest_inspect_pilot::{inspect_package_path, report_to_canonical_json};
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
+    // Preserve filesystem bytes. env::args() can panic and print a private
+    // path when an argument is not valid UTF-8.
+    let mut args = env::args_os().skip(1);
     let mut package: Option<PathBuf> = None;
     let mut checklist: Option<PathBuf> = None;
     let mut json_mode = false;
 
-    let mut i = 0usize;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--checklist" => {
-                i += 1;
-                if i >= args.len() {
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--checklist") if checklist.is_none() => {
+                let Some(path) = args.next() else {
                     eprintln!("ingest_inspect_pilot: --checklist requires a file path");
                     return ExitCode::from(3);
-                }
-                checklist = Some(PathBuf::from(&args[i]));
+                };
+                checklist = Some(PathBuf::from(path));
             }
-            "--json" => {
+            Some("--json") => {
                 json_mode = true;
             }
-            other if !other.starts_with('-') && package.is_none() => {
-                package = Some(PathBuf::from(other));
+            _ if !arg.as_encoded_bytes().starts_with(b"-") && package.is_none() => {
+                package = Some(PathBuf::from(arg));
             }
-            other => {
-                eprintln!("ingest_inspect_pilot: unexpected argument `{other}`");
+            _ => {
+                eprintln!("ingest_inspect_pilot: unexpected argument");
                 return ExitCode::from(3);
             }
         }
-        i += 1;
     }
 
     let Some(pkg) = package else {

@@ -62,6 +62,157 @@ fn tetra_ratio_unit() {
     assert!(chk.passes);
 }
 
+const COMPLETE: &str = include_str!("fixtures/complete.json");
+
+fn inspect_variant(field: &str, replacement: &str) -> InspectionReport {
+    assert_eq!(COMPLETE.matches(field).count(), 1);
+    inspect_manifest(COMPLETE.replace(field, replacement).as_bytes(), None).expect("valid variant")
+}
+
+#[test]
+fn only_distinct_labelled_points_in_a_stated_frame_count() {
+    let good = inspect_manifest(COMPLETE.as_bytes(), None).expect("complete");
+    assert_eq!(good.recommendation, "importer-first");
+    assert_eq!(good.items[1].verdict, ItemVerdict::Present);
+    assert_eq!(good.package_version, "house-digital-twin-index/1-synthetic");
+
+    for replacement in ["", r#""id": "  ","#] {
+        let report = inspect_variant(r#""id": "LM-A","#, replacement);
+        assert_eq!(report.items[1].verdict, ItemVerdict::Absent);
+        assert_eq!(report.landmark_status, "fewer than four landmarks");
+        assert_eq!(report.tetra_ratio, None);
+        assert_eq!(report.recommendation, "upstream-first");
+    }
+    let duplicate = inspect_variant("LM-D", " LM-A ");
+    assert_eq!(duplicate.items[1].verdict, ItemVerdict::Ambiguous);
+    assert_eq!(duplicate.recommendation, "upstream-first");
+    assert!(!report_to_canonical_json(&duplicate).contains("LM-A"));
+
+    let mut meta = synthetic_complete_meta();
+    meta.landmarks_frame = Some("  ".to_owned());
+    let missing_frame = inspect_meta(&meta, good.package_digest, None).expect("blank frame");
+    assert_eq!(missing_frame.items[1].verdict, ItemVerdict::Partial);
+    assert_eq!(missing_frame.recommendation, "upstream-first");
+}
+
+#[test]
+fn unnamed_witness_cannot_support_metric_scale() {
+    for replacement in ["", r#""object": " ","#] {
+        let report = inspect_variant(r#""object": "synthetic_doorway_width","#, replacement);
+        assert_eq!(report.scale_label, ScaleLabel::Estimated);
+        assert_eq!(report.items[2].verdict, ItemVerdict::Partial);
+        assert_eq!(report.recommendation, "upstream-first");
+    }
+    let named = inspect_variant("synthetic_doorway_width", "baseline");
+    assert_eq!(named.scale_label, ScaleLabel::Witnessed);
+    assert_eq!(named.recommendation, "importer-first");
+    let mut meta = synthetic_complete_meta();
+    let witness = meta.scale_witness.as_mut().expect("witness");
+    witness.object.clear();
+    witness.surveyed = true;
+    assert_eq!(
+        super::scale_label_from_witness(Some(witness), false),
+        ScaleLabel::RelativeOnly
+    );
+}
+
+#[test]
+fn duplicate_keys_and_invalid_values_are_refused_without_echoing_input() {
+    let duplicate = COMPLETE.replace(
+        r#""distinguishes_unknown": true"#,
+        r#""distinguishes_unknown": true, "distinguishes_\u0075nknown": false"#,
+    );
+    let err = inspect_manifest(duplicate.as_bytes(), None).expect_err("conflicting coverage");
+    assert!(err.contains("duplicate JSON key"));
+    for manifest in [
+        r#"{"PRIVATE": 1, "PRIVATE": 2}"#,
+        r#"{"x": 45291873e999}"#,
+        r#"{"x": 45291873e}"#,
+        r#"{"x": "\uHIDE"}"#,
+    ] {
+        let err = inspect_manifest(manifest.as_bytes(), None).expect_err("invalid manifest");
+        assert!(!err.contains("PRIVATE") && !err.contains("45291873") && !err.contains("HIDE"));
+    }
+}
+
+#[test]
+fn malformed_numbers_cannot_fund_an_import() {
+    for invalid in ["00.800", "0.800e", "1.", "-.8", "0.800e+"] {
+        let manifest = COMPLETE.replace("0.800", invalid);
+        assert!(inspect_manifest(manifest.as_bytes(), None).is_err());
+    }
+    let valid = inspect_variant("0.800", "8.0E-1");
+    assert_eq!(valid.recommendation, "importer-first");
+    let nested = format!(r#"{{"unused":{}0{}}}"#, "[".repeat(256), "]".repeat(256));
+    let err = inspect_manifest(nested.as_bytes(), None).expect_err("excessive nesting");
+    assert!(err.contains("nesting"));
+}
+
+#[test]
+fn only_package_relative_manifest_keys_reach_the_report() {
+    for path in [
+        "/PRIVATE/home.glb",
+        "../PRIVATE",
+        "mesh/../../PRIVATE",
+        "file:///PRIVATE",
+        r"C:\PRIVATE",
+        r"\\host\PRIVATE",
+        "manifest.json#/../PRIVATE",
+        "mesh/\nPRIVATE",
+    ] {
+        for verdict in [ItemVerdict::Present, ItemVerdict::Partial] {
+            let err = ChecklistItem::try_new("coverage", true, verdict, Some(path.to_owned()), "")
+                .expect_err("unsafe path");
+            assert!(!err.contains("PRIVATE"));
+        }
+    }
+    let unsafe_key = COMPLETE.replace("meshes/synthetic_kitchen.glb", "/PRIVATE/home.glb");
+    let err = inspect_manifest(unsafe_key.as_bytes(), None).expect_err("unsafe geometry key");
+    assert!(!err.contains("PRIVATE"));
+    let mut meta = synthetic_complete_meta();
+    meta.version = "/PRIVATE/capture".to_owned();
+    meta.geometry_units = Some("../PRIVATE".to_owned());
+    meta.handedness = Some(r"C:\PRIVATE".to_owned());
+    meta.up_axis = Some("/PRIVATE".to_owned());
+    let report = inspect_meta(&meta, "blake3:synthetic".to_owned(), None).expect("redact");
+    let json = report_to_canonical_json(&report);
+    assert!(!json.contains("PRIVATE"));
+    assert!(json.contains("DIGITAL_TWIN_INDEX.json#/landmarks"));
+    assert!(json.contains("meshes/room.glb"));
+}
+
+#[test]
+fn filesystem_diagnostics_hide_package_and_checklist_paths() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+    let missing = fixtures.join("PRIVATE_missing.json");
+    let good = fixtures.join("complete.json");
+    let report = inspect_package_path(&good, None).expect("fixture");
+    assert_eq!(report.recommendation, "importer-first");
+    for result in [
+        inspect_package_path(&missing, None),
+        inspect_package_path(&fixtures, None),
+        inspect_package_path(&good, Some(&missing)),
+    ] {
+        let err = result.expect_err("missing input");
+        assert!(!err.contains("PRIVATE") && !err.contains("fixtures"));
+    }
+}
+
+#[test]
+fn overflowing_tetrahedron_cannot_emit_nonfinite_json() {
+    let mut meta = synthetic_complete_meta();
+    for point in &mut meta.landmarks {
+        point.xyz_m = point.xyz_m.map(|v| v * 1e150);
+    }
+    let report = inspect_meta(&meta, "blake3:synthetic".to_owned(), None).expect("inspect");
+    assert_eq!(report.recommendation, "upstream-first");
+    assert_eq!(report.tetra_ratio, None);
+    let json = report_to_canonical_json(&report);
+    JsonParser::new(&json)
+        .parse_val()
+        .expect("parseable report");
+}
+
 #[test]
 fn tetra_ratio_nearly_coplanar() {
     let chk = tetra_ratio(

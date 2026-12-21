@@ -65,7 +65,7 @@ fi
 # ---------------------------------------------------------------------------
 # Step 1: Unit tests for ingest_inspect
 # ---------------------------------------------------------------------------
-e2e_step "unit_tests" "Run all 8 ingest_inspect unit tests (tetra ratios, three-landmarks, scale witness, paths, handedness, verdicts, BLAKE3)"
+e2e_step "unit_tests" "Run ingest_inspect tests for geometry, evidence, verdicts, privacy and digests"
 e2e_cmd --name "cargo_test_ingest_inspect" -- \
   env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
   "RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-31}" \
@@ -92,6 +92,38 @@ e2e_assert_json "complete_rec" "/recommendation" "importer-first" --gate "KILL-I
 e2e_assert_json "complete_scale" "/scale_label" "witnessed" --gate "KILL-INGEST"
 TETRA_RATIO="$(e2e_get /tetra_ratio)"
 e2e_metric "tetra_ratio" "${TETRA_RATIO}" "ratio" ">=" "0.01" --gate "KILL-INGEST"
+
+# Remove one label without moving any of the four points. Geometry alone
+# must not fund the importer.
+UNLABELLED="${E2E_WORK_DIR}/unlabelled.json"
+python3 - "${FIXTURES}/complete.json" "${UNLABELLED}" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    skeleton = json.load(source)
+skeleton["landmarks"]["points"][0].pop("id")
+with open(sys.argv[2], "w", encoding="utf-8") as out:
+    json.dump(skeleton, out)
+PY
+e2e_cmd --name "skeleton_unlabelled" -- "${TOOL_BIN}" "${UNLABELLED}" --checklist "${CHECKLIST}" --json
+e2e_assert_json "unlabelled_item" "/items/1/verdict" "absent" --gate "KILL-INGEST"
+e2e_assert_json "unlabelled_rec" "/recommendation" "upstream-first" --gate "KILL-INGEST"
+
+# Only synthetic markers here. The harness records the command itself.
+for failure in missing extra; do
+  marker="${E2E_WORK_DIR}/PRIVATE_SENTINEL_${failure}"
+  if [ "${failure}" = missing ]; then
+    e2e_cmd --name "missing_package" --expect-exit 2 -- "${TOOL_BIN}" "${marker}" --json
+  else
+    e2e_cmd --name "unexpected_argument" --expect-exit 3 -- "${TOOL_BIN}" "${FIXTURES}/complete.json" "${marker}" --json
+  fi
+  diagnostic_ok=0
+  if [ ! -s "${E2E_LAST_STDOUT}" ] && grep -q '^ingest_inspect_pilot: ' "${E2E_LAST_STDERR}" \
+      && ! grep -qF 'PRIVATE_SENTINEL' "${E2E_LAST_STDERR}"; then
+    diagnostic_ok=1
+  fi
+  e2e_assert_eq "${failure}_path_redacted" "${diagnostic_ok}" "1" --gate "KILL-INGEST"
+done
 
 e2e_cmd --name "skeleton_three_landmarks" -- "${TOOL_BIN}" "${FIXTURES}/three_landmarks.json" --checklist "${CHECKLIST}" --json
 e2e_assert_eq "three_landmarks_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-INGEST"

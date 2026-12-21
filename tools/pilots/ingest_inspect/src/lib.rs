@@ -217,7 +217,7 @@ pub fn tetra_ratio(a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]) -> TetraC
     }
 }
 
-/// Best (highest-ratio) 4-landmark tetrahedron among `landmarks` (`None` if `< 4` landmarks).
+/// Highest finite 4-landmark ratio, or `None` without a usable tetrahedron.
 #[must_use]
 pub fn best_tetra_ratio(landmarks: &[Landmark]) -> Option<TetraCheck> {
     best_tetra_from_points(&landmarks.iter().collect::<Vec<_>>())
@@ -674,7 +674,7 @@ impl<'a> JsonParser<'a> {
         }
     }
     fn skip_ws(&mut self) {
-        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
             self.pos += 1;
         }
     }
@@ -682,10 +682,16 @@ impl<'a> JsonParser<'a> {
         self.bytes.get(self.pos).copied()
     }
     fn parse_val(&mut self) -> Result<JVal, String> {
+        self.parse_nested(0)
+    }
+    fn parse_nested(&mut self, depth: usize) -> Result<JVal, String> {
+        if depth > 128 {
+            return Err("manifest JSON nesting exceeds 128 levels".to_owned());
+        }
         self.skip_ws();
         match self.peek() {
-            Some(b'{') => self.parse_obj(),
-            Some(b'[') => self.parse_arr(),
+            Some(b'{') => self.parse_obj(depth),
+            Some(b'[') => self.parse_arr(depth),
             Some(b'"') => Ok(JVal::Str(self.parse_str()?)),
             Some(b't') => self.expect_lit(b"true").map(|()| JVal::Bool(true)),
             Some(b'f') => self.expect_lit(b"false").map(|()| JVal::Bool(false)),
@@ -753,15 +759,37 @@ impl<'a> JsonParser<'a> {
         }
         Err("unterminated JSON string".to_owned())
     }
-    fn parse_num(&mut self) -> Result<JVal, String> {
+    fn digits(&mut self) -> Result<(), String> {
         let start = self.pos;
-        while self.pos < self.bytes.len()
-            && matches!(
-                self.bytes[self.pos],
-                b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'
-            )
-        {
+        while matches!(self.peek(), Some(b'0'..=b'9')) {
             self.pos += 1;
+        }
+        if start == self.pos {
+            return Err(format!("expected decimal digit at byte {start}"));
+        }
+        Ok(())
+    }
+    fn parse_num(&mut self) -> Result<JVal, String> {
+        // Rust floats also accept e.g. 01 and 1. which are not JSON numbers.
+        let start = self.pos;
+        if self.peek() == Some(b'-') {
+            self.pos += 1;
+        }
+        if self.peek() == Some(b'0') {
+            self.pos += 1;
+        } else {
+            self.digits()?;
+        }
+        if self.peek() == Some(b'.') {
+            self.pos += 1;
+            self.digits()?;
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.pos += 1;
+            if matches!(self.peek(), Some(b'-' | b'+')) {
+                self.pos += 1;
+            }
+            self.digits()?;
         }
         let s = std::str::from_utf8(&self.bytes[start..self.pos])
             .map_err(|e| format!("invalid utf8 number: {e}"))?;
@@ -773,7 +801,7 @@ impl<'a> JsonParser<'a> {
         }
         Ok(JVal::Num(n))
     }
-    fn parse_arr(&mut self) -> Result<JVal, String> {
+    fn parse_arr(&mut self, depth: usize) -> Result<JVal, String> {
         self.pos += 1;
         let mut arr = Vec::new();
         self.skip_ws();
@@ -782,7 +810,7 @@ impl<'a> JsonParser<'a> {
             return Ok(JVal::Arr(arr));
         }
         loop {
-            arr.push(self.parse_val()?);
+            arr.push(self.parse_nested(depth + 1)?);
             self.skip_ws();
             match self.peek() {
                 Some(b',') => self.pos += 1,
@@ -794,7 +822,7 @@ impl<'a> JsonParser<'a> {
             }
         }
     }
-    fn parse_obj(&mut self) -> Result<JVal, String> {
+    fn parse_obj(&mut self, depth: usize) -> Result<JVal, String> {
         self.pos += 1;
         let mut pairs = BTreeMap::new();
         self.skip_ws();
@@ -810,7 +838,7 @@ impl<'a> JsonParser<'a> {
                 return Err(format!("expected ':' at {}", self.pos));
             }
             self.pos += 1;
-            let v = self.parse_val()?;
+            let v = self.parse_nested(depth + 1)?;
             if pairs.insert(k, v).is_some() {
                 return Err(format!("duplicate JSON key at byte {}", self.pos));
             }

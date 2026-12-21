@@ -24,7 +24,7 @@ use frob_core::testkit::registry::{
 
 use crate::controls::{
     extract_planted_numeric_from_expect, is_placeholder_target, kind_str, parse_nc_id,
-    row_truth_rational, serialize_controls_file,
+    row_truth_rational, serialize_control, serialize_controls_file,
 };
 use crate::counterexamples::chapters::{
     classify_shortcut_text, cx_number, is_reserved_nc_num, reserved_nc_for_seed,
@@ -32,13 +32,13 @@ use crate::counterexamples::chapters::{
 use crate::counterexamples::rule_gates::{RULE_GATES_PATH, RuleGates};
 use crate::counterexamples::seed_files::{
     SEED_FINDINGS_PATH, SEED_MAP_PATH, SeedFindingKind, SeedFindingRecord, SeedFindings, SeedMap,
-    serialize_counterexamples_file,
+    merge_rows, serialize_counterexample, serialize_counterexamples_file,
 };
 use crate::counterexamples::validate::{
     CxValidationError, CxValidationOptions, CxValidationReport, is_cx_obligation, validate,
 };
 use crate::gates_v0::GateRegistry;
-use crate::known_answers::{format_registry_toml, is_no_stated_control, row_key};
+use crate::known_answers::{format_registry_toml, format_row_toml, is_no_stated_control, row_key};
 use crate::pilots::PilotRegister;
 
 /// Error returned when seeding fails due to I/O, parse, or catalogue validation errors.
@@ -793,6 +793,13 @@ pub fn seed_tree(root: &Path, pilots: Option<&PilotRegister>) -> Result<SeedOutp
     let (existing_findings, _) =
         SeedFindings::load(root).map_err(|e| SeedError::Parse(e.to_string()))?;
 
+    let cx_text = |r: &Counterexample| (r.id.clone(), serialize_counterexample(r));
+    let ka_text = |r: &Row| (row_key(r).to_owned(), format_row_toml(r));
+    let nc_text = |r: &Control| (r.id.clone(), serialize_control(r));
+    let cx_before: Vec<_> = counterexamples.all().iter().map(cx_text).collect();
+    let ka_before: Vec<_> = known_answers.all().iter().map(ka_text).collect();
+    let nc_before: Vec<_> = controls.all().iter().map(nc_text).collect();
+
     let output = seed_in_memory(SeedInput {
         root,
         counterexamples,
@@ -809,21 +816,34 @@ pub fn seed_tree(root: &Path, pilots: Option<&PilotRegister>) -> Result<SeedOutp
         write_if_changed(&root.join(RULE_GATES_PATH), &rule_gates.to_canonical_toml())?;
     }
     if output.counterexamples_changed {
-        write_if_changed(
+        write_rows(
             &root.join(COUNTEREXAMPLES_PATH),
-            &serialize_counterexamples_file(&output.counterexamples),
+            "[[cx]]",
+            &cx_before,
+            &output
+                .counterexamples
+                .iter()
+                .map(cx_text)
+                .collect::<Vec<_>>(),
+            || serialize_counterexamples_file(&output.counterexamples),
         )?;
     }
     if output.known_answers_changed {
-        write_if_changed(
+        write_rows(
             &root.join(KNOWN_ANSWERS_PATH),
-            &format_registry_toml(&output.known_answers),
+            "[[ka]]",
+            &ka_before,
+            &output.known_answers.iter().map(ka_text).collect::<Vec<_>>(),
+            || format_registry_toml(&output.known_answers),
         )?;
     }
     if output.controls_changed || !root.join(CONTROLS_PATH).is_file() {
-        write_if_changed(
+        write_rows(
             &root.join(CONTROLS_PATH),
-            &serialize_controls_file(&output.controls),
+            "[[control]]",
+            &nc_before,
+            &output.controls.iter().map(nc_text).collect::<Vec<_>>(),
+            || serialize_controls_file(&output.controls),
         )?;
     }
     if output.seed_map_changed || !root.join(SEED_MAP_PATH).is_file() {
@@ -840,6 +860,28 @@ pub fn seed_tree(root: &Path, pilots: Option<&PilotRegister>) -> Result<SeedOutp
     }
 
     Ok(output)
+}
+
+/// Write the rows that changed into the file at `path`, or the whole file from `fresh` when there
+/// is none yet. See [`merge_rows`] for what stays.
+fn write_rows(
+    path: &Path,
+    header: &str,
+    before: &[(String, String)],
+    after: &[(String, String)],
+    fresh: impl FnOnce() -> String,
+) -> Result<bool, SeedError> {
+    let Ok(old) = fs::read_to_string(path) else {
+        return write_if_changed(path, &fresh());
+    };
+    let merged = merge_rows(&old, header, before, after).ok_or_else(|| {
+        SeedError::Parse(format!(
+            "{}: expected {} `{header}` lines, one per row",
+            path.display(),
+            before.len()
+        ))
+    })?;
+    write_if_changed(path, &merged)
 }
 
 fn write_if_changed(path: &Path, content: &str) -> Result<bool, SeedError> {

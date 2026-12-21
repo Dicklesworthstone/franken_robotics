@@ -39,7 +39,7 @@ pub use rule_gates::{
 pub use seed_files::{
     COUNTEREXAMPLES_SCHEMA, SEED_FINDINGS_PATH, SEED_FINDINGS_SCHEMA, SEED_MAP_PATH,
     SEED_MAP_SCHEMA, SeedFileError, SeedFindingKind, SeedFindingRecord, SeedFindings, SeedMap,
-    SeedMapEntry, serialize_counterexample, serialize_counterexamples_file,
+    SeedMapEntry, merge_rows, serialize_counterexample, serialize_counterexamples_file,
 };
 pub use seeder::{
     SeedError, SeedInput, SeedOutput, derive_plant_suffix, extract_gate_ids_from_text,

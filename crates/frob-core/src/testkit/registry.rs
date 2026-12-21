@@ -734,6 +734,9 @@ pub struct Row {
     pub printed: String,
     pub slug: String,
     pub safe: Option<Safe>,
+    /// Why a defining field changed, with its date. The identifier check of frob-conformance
+    /// requires it; empty when nothing changed.
+    pub amendment: String,
 }
 
 impl Row {
@@ -758,6 +761,7 @@ impl Row {
             && self.printed == other.printed
             && self.slug == other.slug
             && self.safe == other.safe
+            && self.amendment == other.amendment
     }
 }
 
@@ -850,10 +854,7 @@ impl KnownAnswers {
                 Some("lower") => Some(Safe::Lower),
                 Some(b) => return Err(rf.err(format!("invalid `safe` `{b}`"))),
             };
-            // The amendment note that the identifier check (frob-conformance `identifiers`)
-            // requires when a row's defining fields change. That check reads the note from the
-            // TOML itself, so the loader only checks that it is a string.
-            let _amendment = rf.opt_str("amendment")?;
+            let amendment = rf.opt_str("amendment")?.unwrap_or_default();
             rf.finish()?;
             rows.push(Row {
                 id,
@@ -873,6 +874,7 @@ impl KnownAnswers {
                 printed,
                 slug,
                 safe,
+                amendment,
             });
         }
         Ok(Self { rows })
@@ -1559,6 +1561,8 @@ pub struct Counterexample {
     pub plant: Vec<Plant>,
     pub due: Option<String>,
     pub slug: Option<String>,
+    /// Why a defining field changed, as on known-answer rows.
+    pub amendment: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1671,8 +1675,7 @@ impl Counterexamples {
                 }
             };
             let (due, slug) = (rf.opt_str("due")?, rf.opt_str("slug")?);
-            // Amendment note for the identifier check, as on known-answer rows.
-            let _amendment = rf.opt_str("amendment")?;
+            let amendment = rf.opt_str("amendment")?.unwrap_or_default();
             rf.finish()?;
             rows.push(Counterexample {
                 id,
@@ -1692,6 +1695,7 @@ impl Counterexamples {
                 plant,
                 due,
                 slug,
+                amendment,
             });
         }
         Ok(Self { rows })

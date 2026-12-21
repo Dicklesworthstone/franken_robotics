@@ -670,7 +670,120 @@ pub fn serialize_counterexample(cx: &Counterexample) -> String {
     if let Some(ref slug) = cx.slug {
         push_str_kv(&mut out, "slug", slug);
     }
+    if !cx.amendment.is_empty() {
+        push_str_kv(&mut out, "amendment", &cx.amendment);
+    }
     out
+}
+
+// ============================================================================
+// 4. Row-by-row rewrite of a hand-edited registry file
+// ============================================================================
+
+/// The text of `old` with its rows replaced by `after`, where `before` holds the rows `old` parses
+/// to, in file order. Rows are `(key, canonical text)`. A row whose canonical text did not change
+/// keeps its own text to the byte, and a changed row keeps its comments, so seeding never loses the
+/// dated reasons people write beside the values. `None` when `old` does not hold one `header` line
+/// per row of `before`.
+#[must_use]
+pub fn merge_rows(
+    old: &str,
+    header: &str,
+    before: &[(String, String)],
+    after: &[(String, String)],
+) -> Option<String> {
+    let mut preamble: Vec<&str> = Vec::new();
+    let mut blocks: Vec<Vec<&str>> = Vec::new();
+    for line in old.lines() {
+        let current = blocks.last_mut().unwrap_or(&mut preamble);
+        if line.trim() == header {
+            // Comments directly above a header belong to the row it opens.
+            let start = current
+                .iter()
+                .rposition(|l| !is_comment(l))
+                .map_or(0, |at| at + 1);
+            let mut block = current.split_off(start);
+            block.push(line);
+            blocks.push(block);
+        } else {
+            current.push(line);
+        }
+    }
+    if blocks.len() != before.len() {
+        return None;
+    }
+    let known: BTreeMap<&str, (&str, &Vec<&str>)> = before
+        .iter()
+        .zip(&blocks)
+        .map(|((key, text), block)| (key.as_str(), (text.as_str(), block)))
+        .collect();
+
+    let mut out = String::with_capacity(old.len());
+    push_lines(&mut out, &preamble);
+    for (key, text) in after {
+        out.push('\n');
+        match known.get(key.as_str()) {
+            Some((was, block)) if *was == text.as_str() => push_lines(&mut out, block),
+            Some((_, block)) => push_with_comments(&mut out, block, text),
+            None => out.push_str(text),
+        }
+    }
+    Some(out)
+}
+
+fn is_comment(line: &str) -> bool {
+    line.trim_start().starts_with('#')
+}
+
+/// The key a row line sets, or the whole header line.
+fn line_key(line: &str) -> Option<&str> {
+    if line.starts_with("[[") {
+        return Some(line.trim_end());
+    }
+    let (key, _) = line.split_once('=')?;
+    let key = key.trim_end();
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    (!key.is_empty() && key.bytes().all(plain)).then_some(key)
+}
+
+/// `lines` without trailing blank ones.
+fn push_lines(out: &mut String, lines: &[&str]) {
+    let end = lines
+        .iter()
+        .rposition(|l| !l.trim().is_empty())
+        .map_or(0, |at| at + 1);
+    for line in &lines[..end] {
+        out.push_str(line);
+        out.push('\n');
+    }
+}
+
+/// `text` with each comment of `block` back above the key it stood over, or at the end.
+fn push_with_comments(out: &mut String, block: &[&str], text: &str) {
+    let mut held: Vec<(&str, &str)> = Vec::new();
+    let mut next = "";
+    for &line in block.iter().rev() {
+        if is_comment(line) {
+            held.push((next, line));
+        } else if let Some(key) = line_key(line) {
+            next = key;
+        }
+    }
+    held.reverse();
+    for line in text.lines() {
+        if let Some(key) = line_key(line) {
+            held.retain(|(over, comment)| {
+                if *over == key {
+                    push_lines(out, &[*comment]);
+                }
+                *over != key
+            });
+        }
+        push_lines(out, &[line]);
+    }
+    for (_, comment) in held {
+        push_lines(out, &[comment]);
+    }
 }
 
 fn push_str_kv(out: &mut String, key: &str, val: &str) {

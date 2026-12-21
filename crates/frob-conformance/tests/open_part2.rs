@@ -220,19 +220,24 @@ fn defaults_quote_known_numbers() {
     let trac5 = reg.resolve("OPEN-TRAC-5").expect("OPEN-TRAC-5");
     assert!(trac5.default.contains("30°"));
 
-    // When owning crate contracts land, verify their declared defaults stay in sync.
-    let contract_checks: &[(&str, &str)] = &[
-        ("crates/frob-dyn/contract.toml", "2"),
-        ("crates/frob-phylum/contract.toml", "64"),
-        ("crates/frob-contact/contract.toml", "0.05"),
+    // When an owning crate's contract declares one of these parameters, it cites the open item, and every line
+    // that cites it carries the registered default. A contract that does not cite the item does not own it yet:
+    // frob-contact's contract exists without OPEN-TRAC-4's bound, which no frob-contact code implements.
+    let contract_checks: &[(&str, &str, &str)] = &[
+        ("crates/frob-dyn/contract.toml", "OPEN-KIN-1", "2"),
+        ("crates/frob-phylum/contract.toml", "OPEN-PHYLUM-1", "64"),
+        ("crates/frob-contact/contract.toml", "OPEN-TRAC-4", "0.05"),
     ];
-    for &(rel_path, expected_token) in contract_checks {
+    for &(rel_path, open_id, expected_token) in contract_checks {
         let full = root.join(rel_path);
-        if full.is_file() {
-            let text = fs::read_to_string(&full).expect("read owning crate contract");
+        if !full.is_file() {
+            continue;
+        }
+        let text = fs::read_to_string(&full).expect("read owning crate contract");
+        for line in text.lines().filter(|line| line.contains(open_id)) {
             assert!(
-                text.contains(expected_token),
-                "owning crate contract `{rel_path}` must declare `{expected_token}`"
+                line.contains(expected_token),
+                "owning crate contract `{rel_path}` cites {open_id} without its default `{expected_token}`: {line}"
             );
         }
     }

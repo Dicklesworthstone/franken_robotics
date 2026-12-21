@@ -350,7 +350,6 @@ mod registry {
                 for (frel, expected_hash) in pairs {
                     let bytes = verify_fixture_digest(&root, &frel, &expected_hash)
                         .expect("fixture digest must match derivation record");
-                    verified_fixtures.insert(frel);
                     let parsed = parse_non_canonical(&bytes, &COMPILED_LIMITS)
                         .expect("fixture must be valid canonical JSON");
                     assert_eq!(
@@ -363,6 +362,7 @@ mod registry {
                         Some("frob.tenfold.fixture/1"),
                         "{frel} must carry schema = frob.tenfold.fixture/1"
                     );
+                    verified_fixtures.insert(frel);
                 }
             }
             assert_eq!(

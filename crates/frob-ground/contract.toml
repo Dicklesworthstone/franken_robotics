@@ -1,4 +1,4 @@
-# Machine-readable crate contract for frob-ground (N30a-01, N34-08).
+# Machine-readable crate contract for frob-ground (N30a-01, N34-08, N30b-22).
 # Crate tier is Frontier (F); the two Solid parts (real-data admission lane and
 # the `reality:` report line) are labelled in CONTRACT.md so their gates are not
 # read as Frontier pilots.
@@ -10,7 +10,19 @@ rank = 4
 plane = "decision"
 determinism = "D0"
 evidence = "Estimated"
-gates = []
+gates = [
+  "GATE-GROUND-01",
+  "GATE-GROUND-02",
+  "GATE-GROUND-03",
+  "GATE-GROUND-04",
+  "GATE-GROUND-05",
+  "GATE-GROUND-06",
+  "GATE-GROUND-07",
+  "GATE-GROUND-08",
+  "GATE-GROUND-09",
+  "GATE-GROUND-10",
+  "GATE-GROUND-11",
+]
 refusals = []
 
 [budgets]
@@ -24,3 +36,148 @@ on_calibration = "reference-path"
 [features]
 
 [api.float_ok]
+
+# Ground chapter (§30.22, §30.24, §40.1, §40.3, §40.4, §40.6, §40.8) owner
+# declarations registered by N30b-22. Kill-gate owner declarations
+# (`KILL-GROUND`, `KILL-BAND`, `KILL-CLOCK`, `KILL-ASBUILT`, `KILL-KIT`) are
+# written by their decision beads (`N30b-17`..`N30b-21`) per N30b-22 §3.
+
+[[gate]]
+id = "GATE-GROUND-01"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["50"]
+criterion = "Every report prints the `reality:` line; with no dataset it reads `no-claim`; a negative battery of 50 planted misuses is refused in full"
+fixture = "Built-in fixtures; the misuse registry"
+measured_by = ["BD-139", "N30b-01"]
+script = "scripts/e2e/ground_reality_line.sh"
+notes = "Recurring gate (recurring = true): measured at M1 and every subsequent milestone exit; each exit adds its own part without overwriting earlier records. No kill gate; a failure blocks the exit."
+
+[[gate]]
+id = "GATE-GROUND-02"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M5: whole"]
+threshold_numbers = ["100", "3.7", "50", "10", "21", "0.99", "990", "1000"]
+criterion = "Clock recovery (planted skew 100 ppm, offset 3.7 ms, jitter 50 µs, marks 10 s apart: skew within 21 ppm, the registered instant covered) in at least 99% of 1,000 resamples; both negative controls caught"
+fixture = "Rehearsal R-01, R-05"
+measured_by = ["BD-389", "N30a-14"]
+script = "scripts/e2e/ground_clock.sh"
+kill = "KILL-CLOCK"
+notes = "Statistical gate (parts record seed): expected recovery at least 990 of 1,000 resamples (99%) within 21 ppm on planted 100 ppm skew, 3.7 ms offset, 50 us jitter, 10 s marks."
+
+[[gate]]
+id = "GATE-GROUND-03"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M5: whole"]
+threshold_numbers = ["8"]
+criterion = "The eight structural aliases are flagged, 8 of 8, and no fit is issued on an aliased set"
+fixture = "Rehearsal R-02, R-03"
+measured_by = ["BD-390", "N30b-31", "N30a-19"]
+script = "scripts/e2e/ground_excite.sh"
+notes = "Register governs: one part at M5 (subsystem text tags M4 and recording may happen at M4 without adding a second part). Measured by BD-390, re-asserted by N30b-31, recorded by N30a-19 (scripts/e2e/ground_excite.sh). No kill gate; blocks exit."
+
+[[gate]]
+id = "GATE-GROUND-04"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M5: whole"]
+threshold_numbers = ["0.10", "95", "100", "0.30", "0.70", "90"]
+criterion = "Planted actuator parameters within 10% on at least 95 of 100 synthetic rigs; identified cards cut held-out trajectory error by at least 30% against prior cards; the omitted-law candidate rejected in at least 90 of 100"
+fixture = "Rehearsal R-04, R-06, R-07"
+measured_by = ["BD-391", "N30a-23", "N30a-24", "N30a-27", "N30a-28", "N30a-26"]
+script = "scripts/e2e/ground_identify.sh"
+kill = "KILL-GROUND"
+notes = "Statistical gate (parts record seed): KILL-GROUND triggers after one repair cycle (repair_cycles = 1). Held-out trajectory error ratio at most 0.70 (at least 30% reduction) against prior cards."
+
+[[gate]]
+id = "GATE-GROUND-05"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M5: whole"]
+threshold_numbers = ["3"]
+criterion = "The freeze-before-read order holds for every trial; the three protocol mutations are refused"
+fixture = "Rehearsal R-14, R-12"
+measured_by = ["BD-392", "N30b-06", "N30a-35"]
+script = "scripts/e2e/ground_protocol.sh"
+kill = "KILL-CLOCK"
+notes = "Paired with KILL-CLOCK per register; decision bead N30b-19 adds the fail-closed rule for protocol failure."
+
+[[gate]]
+id = "GATE-GROUND-06"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M5: whole"]
+threshold_numbers = ["0.01", "19/21", "0.9048", "0.80", "0.03", "0.069", "0"]
+criterion = "Mean in-cell coverage within 0.01 of 19/21; fraction below 0.80 within 0.03 of 0.069; zero bands for the shifted cell, the short cell or the unbuilt design"
+fixture = "Rehearsal R-08, R-09"
+measured_by = ["BD-393", "N30a-37", "N30a-38", "N30a-39"]
+script = "scripts/e2e/ground_band.sh"
+kill = "KILL-BAND"
+notes = "Statistical gate (parts record seed): expected mean coverage 19/21 = 0.9048 (+/- 0.01); expected fraction below 0.80 is 0.069 (+/- 0.03); zero bands for the shifted cell, the short cell or the unbuilt design."
+
+[[gate]]
+id = "GATE-GROUND-07"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M5: whole"]
+threshold_numbers = ["20", "0.90", "0.05", "10000"]
+criterion = "The planted drift retires the calibration within 20 episodes in at least 90% of resamples; false retirement at most 5% over 10⁴ null runs; every scope change fires"
+fixture = "Rehearsal R-10, R-11"
+measured_by = ["BD-394", "N30a-40", "N30a-43", "N30a-44"]
+script = "scripts/e2e/ground_drift.sh"
+kill = "KILL-BAND"
+notes = "Statistical gate (parts record seed): retirement within 20 episodes in at least 90% of resamples; false retirement at most 5% over 10^4 null runs; every scope change fires."
+
+[[gate]]
+id = "GATE-GROUND-08"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M5: whole"]
+threshold_numbers = ["0.3", "2", "25.4"]
+criterion = "The as-built known answers (pose and a 0.3 mm deviation inside stated uncertainty; two fiducials refused; scale 25.4 flagged); the as-built variant has a new `ModelId`"
+fixture = "Rehearsal R-13"
+measured_by = ["BD-395", "N30a-47", "N30a-48"]
+script = "scripts/e2e/ground_asbuilt.sh"
+kill = "KILL-ASBUILT"
+notes = "As-built known answers: pose and 0.3 mm deviation inside stated uncertainty; two fiducials refused; scale 25.4 flagged; new ModelId."
+
+[[gate]]
+id = "GATE-GROUND-09"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M5: whole"]
+threshold_numbers = []
+criterion = "A kit rebuilds the rehearsal on a clean machine inside its class; a private input is refused"
+fixture = "The rehearsal kit"
+measured_by = ["BD-396", "N30b-12", "N30b-36"]
+script = "scripts/e2e/ground_kit.sh"
+kill = "KILL-KIT"
+notes = "Clean-machine rebuild of the rehearsal kit inside its determinism class; private input refused (FROB-REF-899)."
+
+[[gate]]
+id = "GATE-GROUND-10"
+role = "owner"
+claim = "reality"
+milestone_parts = ["M5: import-lane (unscheduled)"]
+threshold_numbers = []
+criterion = "The first real cell: a frozen prediction scored on sealed data and a band issued. An import lane: it blocks nothing, and its resting state is `no-claim`"
+fixture = "An admitted real dataset"
+measured_by = ["BD-397"]
+script = "scripts/e2e/ground_first_record.sh"
+bet = "BET-28"
+notes = "Import lane (needs = import-lane, zero [[gate.part]] entries in registries/gates.toml): tied to no milestone exit and blocks nothing; printed in its own section from M5 on. Status sequence: blocked (detail = OPEN-GROUND-1) while OPEN-GROUND-1/OPEN-GAUNT-1 undecided -> terminal no-claim (reason = no-dataset-admitted) once default recorded -> pass only on an admitted real cell (never synthetic form A). BET-28 is read here."
+
+[[gate]]
+id = "GATE-GROUND-11"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M5: whole"]
+threshold_numbers = ["2", "40", "20", "80", "1/1000000000"]
+criterion = "On the +2 m/s pass the two explanations give bit-equal samples and the fit reports \"delay times speed plus offset = 40 mm\" with no card update; with the reversed pass added both the 20 ms delay and a planted 40 mm offset are recovered within their intervals and the predicted separation is 80 mm to 10⁻⁹; a card delay update from the single pass is refused"
+fixture = "Rehearsal R-15"
+measured_by = ["N30b-29", "N30b-30"]
+script = "scripts/e2e/ground_alias9.sh"
+notes = "Late subsection (§30.24) gate created by N40-10; no kill gate; blocks M5 exit. Reversed pass separates 20 ms delay and 40 mm offset by 80 mm to 10^-9."

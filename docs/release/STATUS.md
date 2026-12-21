@@ -94,7 +94,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-GAUNT-04 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-GAUNT-09 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-GAUNT-11 | known-answer | open |  | 0 of 9 caught | — |
-| GATE-GROUND-01 | known-answer | open |  | **none registered** | — |
+| GATE-GROUND-01 | known-answer | open |  | 0 of 6 caught | — |
 | GATE-KIN-01 | known-answer | open |  | 0 of 5 caught | — |
 | GATE-KIN-02 | parity | open |  | **none registered** | — |
 | GATE-KIN-04 | known-answer | open |  | **none registered** | — |
@@ -607,16 +607,16 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-FOUNDRY-10 | known-answer | open |  | **none registered** | — |
 | GATE-FOUNDRY-13 | known-answer | open |  | **none registered** | — |
 | GATE-FOUNDRY-14 | known-answer | open |  | **none registered** | — |
-| GATE-GROUND-02 | known-answer | open |  | **none registered** | — |
-| GATE-GROUND-03 | known-answer | open |  | **none registered** | — |
-| GATE-GROUND-04 | known-answer | open |  | **none registered** | — |
-| GATE-GROUND-05 | known-answer | open |  | **none registered** | — |
-| GATE-GROUND-06 | known-answer | open |  | **none registered** | — |
-| GATE-GROUND-07 | known-answer | open |  | **none registered** | — |
-| GATE-GROUND-08 | known-answer | open |  | **none registered** | — |
-| GATE-GROUND-09 | known-answer | open |  | **none registered** | — |
-| GATE-GROUND-10 | reality | open |  | **none registered** | — |
-| GATE-GROUND-11 | known-answer | open |  | **none registered** | — |
+| GATE-GROUND-02 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-GROUND-03 | known-answer | open |  | 0 of 4 caught | — |
+| GATE-GROUND-04 | known-answer | open |  | 0 of 6 caught | — |
+| GATE-GROUND-05 | known-answer | open |  | 0 of 3 caught | — |
+| GATE-GROUND-06 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-GROUND-07 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-GROUND-08 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-GROUND-09 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-GROUND-10 | reality | open |  | 0 of 1 caught | — |
+| GATE-GROUND-11 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-HAB-03 | reality | open |  | 0 of 1 caught | — |
 | GATE-LEMMA-01 | proof | open |  | 0 of 13 caught | — |
 | GATE-LEMMA-02 | proof | open |  | **none registered** | — |

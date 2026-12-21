@@ -421,18 +421,23 @@ fn cx_kinds_and_plants_impl(root: &Path) -> Result<String, String> {
         .find(|r| r.id == "CX-151")
         .ok_or("missing CX-151")?;
     r151.label = "DESIGN".to_owned();
-    let parsed_bad = Counterexamples::parse_str(
+    match Counterexamples::parse_str(
         &serialize_counterexamples_file(&bad_cxs_rows),
         COUNTEREXAMPLES_PATH,
-    )
-    .map_err(|e| format!("parse mutated cxs: {e}"))?;
-    if parsed_bad
-        .get("CX-151")
-        .expect("CX-151")
-        .label
-        .starts_with("FACT ")
-    {
-        return Err("mutated CX-151 still read FACT".to_owned());
+    ) {
+        Ok(_) => {
+            return Err(
+                "relabelled DESIGN CX-151 with `rerun` was not refused by parser".to_owned(),
+            );
+        }
+        Err(e) => {
+            let msg = e.to_string();
+            if !msg.contains("CX-151") || !msg.contains("FACT") {
+                return Err(format!(
+                    "expected CX-151 FACT-only rerun refusal, got: {msg}"
+                ));
+            }
+        }
     }
     Ok("all 24 kinds, plants, CX-144 gates, and CX-151 FACT verified".to_owned())
 }

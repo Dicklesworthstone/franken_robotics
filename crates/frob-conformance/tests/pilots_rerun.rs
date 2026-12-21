@@ -235,7 +235,7 @@ fn compare_exact_counts() {
             }
         }
     }
-    let (cited, _) = results(record(&reg, SILL_RECORD));
+    let (cited, wt) = results(record(&reg, SILL_RECORD));
     let counts = sill_counts(&parse_sill_pairs(&receipt_bytes(cited)).unwrap());
     assert_eq!(counts.total, 156);
     assert!(counts.identity_holds(), "{counts:?}");
@@ -453,7 +453,7 @@ fn receipt_errors(text: &str, reg: &PilotRegister) -> Vec<(String, HarnessReason
 fn sill_receipt_licenses_entries() {
     let ws = root();
     let reg = register();
-    let (cited, _) = results(record(&reg, SILL_RECORD));
+    let (cited, wt) = results(record(&reg, SILL_RECORD));
     let status = rerun_status_in(&reg, SILL_RECORD, Some(&ws), None).unwrap();
     assert_eq!(status, RerunStatus::Reproduced);
     let text = format!(
@@ -501,11 +501,17 @@ fn sill_receipt_licenses_entries() {
         "rerun = true without rerun_receipt is refused"
     );
 
-    // None of the three is in the live catalogue yet: each is written later by its
-    // registry bead, with this receipt.
+    // Live catalogue: sill entries present carry a reproduced PILOT-PT-16 receipt (`wt` or
+    // `cited`), so the loader validates them cleanly, re-licensing with `wt.receipt` is an
+    // idempotent no-op, and attempting to overwrite with a different receipt (`cited.receipt`)
+    // is refused.
     let live = fs::read_to_string(ws.join("crates/frob-conformance/registry/counterexamples.toml"))
         .unwrap();
-    let (unchanged, states) = license_sill_entries(&live, &cited.receipt, status).unwrap();
+    assert!(
+        receipt_errors(&live, &reg).is_empty(),
+        "live sill entries must pass PILOT-PT-16 receipt validation"
+    );
+    let (unchanged, states) = license_sill_entries(&live, &wt.receipt, status).unwrap();
     for (id, state) in states {
         if live.contains(&format!("id = \"{id}\"")) {
             assert_eq!(state, EntryState::Set, "{id}");
@@ -513,11 +519,18 @@ fn sill_receipt_licenses_entries() {
             assert!(matches!(state, EntryState::Absent { .. }), "{id}: {state}");
         }
     }
-    if !SILL_LICENSED_ENTRIES
+    assert_eq!(
+        unchanged, live,
+        "re-licensing live sill entries with their reproduced receipt must change no byte"
+    );
+    if SILL_LICENSED_ENTRIES
         .iter()
         .any(|(id, _)| live.contains(&format!("id = \"{id}\"")))
     {
-        assert_eq!(unchanged, live);
+        assert!(
+            license_sill_entries(&live, &cited.receipt, status).is_err(),
+            "licensing live sill entries with a conflicting receipt must fail closed"
+        );
     }
 }
 

@@ -9,6 +9,131 @@ plant = "N13-14:cx-122"
 nc = "NC-0755"
 
 [[entry]]
+seed = "CX-326"
+plant = "BD-389:cx-326"
+nc = "NC-1459"
+
+[[entry]]
+seed = "CX-327"
+plant = "N30a-13:cx-327"
+nc = "NC-1460"
+
+[[entry]]
+seed = "CX-328"
+plant = "BD-390:cx-328"
+nc = "NC-1461"
+
+[[entry]]
+seed = "CX-329"
+plant = "N30a-15:cx-329"
+nc = "NC-1462"
+
+[[entry]]
+seed = "CX-330"
+plant = "BD-393:cx-330"
+nc = "NC-1463"
+
+[[entry]]
+seed = "CX-331"
+plant = "N30b-06:cx-331"
+nc = "NC-1464"
+
+[[entry]]
+seed = "CX-332"
+plant = "N30a-24:cx-332"
+nc = "NC-1465"
+
+[[entry]]
+seed = "CX-333"
+plant = "N30a-33:cx-333"
+nc = "NC-1466"
+
+[[entry]]
+seed = "CX-334"
+plant = "BD-139:cx-334"
+nc = "NC-1467"
+
+[[entry]]
+seed = "CX-335"
+plant = "BD-139:cx-335"
+nc = "NC-1468"
+
+[[entry]]
+seed = "CX-556"
+plant = "N30b-29:cx-556"
+nc = "NC-1469"
+
+[[entry]]
+seed = "CX-557"
+plant = "N30a-37:cx-557"
+nc = "NC-1470"
+
+[[entry]]
+seed = "CX-558"
+plant = "N30a-45:cx-558"
+nc = "NC-1471"
+
+[[entry]]
+seed = "CX-559"
+plant = "N30a-45:cx-559"
+nc = "NC-1472"
+
+[[entry]]
+seed = "CX-560"
+plant = "BD-387:cx-560"
+nc = "NC-1473"
+
+[[entry]]
+seed = "CX-561"
+plant = "BD-387:cx-561"
+nc = "NC-1474"
+
+[[entry]]
+seed = "CX-562"
+plant = "BD-391:cx-562"
+nc = "NC-1475"
+
+[[entry]]
+seed = "CX-563"
+plant = "N30a-25:cx-563"
+nc = "NC-1476"
+
+[[entry]]
+seed = "CX-564"
+plant = "N30a-27:cx-564"
+nc = "NC-1477"
+
+[[entry]]
+seed = "CX-565"
+plant = "N30a-29:cx-565"
+nc = "NC-1478"
+
+[[entry]]
+seed = "CX-566"
+plant = "BD-388:cx-566"
+nc = "NC-1479"
+
+[[entry]]
+seed = "CX-567"
+plant = "BD-394:cx-567"
+nc = "NC-1480"
+
+[[entry]]
+seed = "CX-568"
+plant = "BD-396:cx-568"
+nc = "NC-1481"
+
+[[entry]]
+seed = "CX-569"
+plant = "BD-396:cx-569"
+nc = "NC-1482"
+
+[[entry]]
+seed = "CX-570"
+plant = "BD-397:cx-570"
+nc = "NC-1483"
+
+[[entry]]
 seed = "KA-037"
 plant = "ka:sarrus:NC-0463"
 nc = "NC-0463"

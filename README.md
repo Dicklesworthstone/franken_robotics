@@ -301,17 +301,17 @@ say what a gate has recorded.
 | GATE-GAUNT-09             | known-answer      | M1                                  | open                   |              | 0 of 3 caught       | —            |
 | GATE-GAUNT-10             | known-answer      | M0                                  | open                   |              | 0 of 35 caught      | —            |
 | GATE-GAUNT-11             | known-answer      | M1                                  | open                   |              | 0 of 9 caught       | —            |
-| GATE-GROUND-01            | known-answer      | M1                                  | open                   |              | **none registered** | —            |
-| GATE-GROUND-02            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
-| GATE-GROUND-03            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
-| GATE-GROUND-04            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
-| GATE-GROUND-05            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
-| GATE-GROUND-06            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
-| GATE-GROUND-07            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
-| GATE-GROUND-08            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
-| GATE-GROUND-09            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
-| GATE-GROUND-10            | reality           | M5                                  | open                   |              | **none registered** | —            |
-| GATE-GROUND-11            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-GROUND-01            | known-answer      | M1                                  | open                   |              | 0 of 6 caught       | —            |
+| GATE-GROUND-02            | known-answer      | M5                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-GROUND-03            | known-answer      | M5                                  | open                   |              | 0 of 4 caught       | —            |
+| GATE-GROUND-04            | known-answer      | M5                                  | open                   |              | 0 of 6 caught       | —            |
+| GATE-GROUND-05            | known-answer      | M5                                  | open                   |              | 0 of 3 caught       | —            |
+| GATE-GROUND-06            | known-answer      | M5                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-GROUND-07            | known-answer      | M5                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-GROUND-08            | known-answer      | M5                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-GROUND-09            | known-answer      | M5                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-GROUND-10            | reality           | M5                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-GROUND-11            | known-answer      | M5                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-HAB-01               | known-answer      | M2 (M2, M3)                         | open                   |              | 0 of 1 caught       | —            |
 | GATE-HAB-02               | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-HAB-03               | reality           | M5                                  | open                   |              | 0 of 1 caught       | —            |
@@ -725,7 +725,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 566, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 297)
+Summary: 577 gates (open: 566, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 286)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

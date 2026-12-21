@@ -20,6 +20,9 @@ use frob_conformance::controls::{
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_core::testkit::registry::{self, Controls};
 
+#[path = "registry_check/phylum.rs"]
+mod phylum;
+
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn scratch_dir(label: &str) -> PathBuf {

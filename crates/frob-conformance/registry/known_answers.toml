@@ -5710,6 +5710,402 @@ printed = ""
 slug = ""
 
 [[ka]]
+id = "KA-365"
+section = "§17.11, §17.18 (PO-PHYLUM-01)"
+owner = "PO-PHYLUM-01"
+fixture = "phylum-hexapod-sweep"
+same_as = ""
+case = "Ten leg types on six hexapod slots, modulo all twelve symmetries of the hexagon"
+truth = { kind = "text", value = "(10⁶ + 2·10 + 2·10² + 10³ + 3·10⁴ + 3·10³)/12 = 86,185 orbits (11.6-fold reduction)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Omit reflections. Rotations alone give 166,870 classes. (GATE-PHYLUM-01)", nc = [] }
+derivation = "docs/derivations/phylum-hexapod-sweep.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-366"
+section = "§17.11, §17.18"
+owner = ""
+fixture = "phylum-hexapod-sweep"
+same_as = ""
+case = "The front sensor leaves only the sagittal mirror, exchanging three pairs of legs"
+truth = { kind = "text", value = "(10⁶ + 10³)/2 = 500,500 orbits (2.0-fold reduction)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Bypass the observable-group check and use all twelve symmetries. The front sensor requires FROB-REF-161. (GATE-PHYLUM-01)", nc = [] }
+derivation = "docs/derivations/phylum-hexapod-sweep.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-367"
+section = "§17.11, §17.18"
+owner = ""
+fixture = "ballast-projection"
+same_as = "KA-127"
+case = "Eight equal slugs in 24 collinear slots, with only count and first and second moments observable"
+truth = { kind = "text", value = "C(24, 8) = 735,471 placements give 24,546 distinct (Σx, Σx²) keys (30.0-fold reduction)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Drop Σx² and merge {1, 4} with {2, 3} beside six common slugs. Both sums are 5 but squared sums are 17 and 13. (GATE-PHYLUM-01)", nc = [] }
+derivation = "docs/derivations/ballast-projection.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-368"
+section = "§17.5, §17.18"
+owner = ""
+fixture = "phylum-padding"
+same_as = ""
+case = "Padding Ωₚ = max(L)ᵖ/E[Lᵖ] for p = 1, 2, 3 and sizes (18, 35, 66)"
+truth = { kind = "text", value = "Weights (5,5,0) give 70/53, 2450/1549, 85750/48707. (9,1,0) give 350/197, 12250/4141, 428750/95363. (89,10,1) give 3300/1009, 217800/22721, 14374800/617647." }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "DESIGN. Substitute E[L]ᵖ for E[Lᵖ]. The first cubic overhead becomes 2.30 instead of 1.76. (GATE-PHYLUM-03)", nc = [] }
+derivation = "docs/derivations/phylum-padding.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-369"
+section = "§17.5 (PO-PHYLUM-02)"
+owner = "PO-PHYLUM-02"
+fixture = "phylum-padding"
+same_as = ""
+case = "For 1 ≤ p ≤ 3, let r = E[L]/max(L)"
+truth = { kind = "text", value = "1/r ≤ Ωₚ ≤ r⁻ᵖ ≤ r⁻³" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "DESIGN. Normalize by the smallest occupied size. The overhead then falls below one for each mixture. (GATE-PHYLUM-03)", nc = [] }
+derivation = "docs/derivations/phylum-padding.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-370"
+section = "§17.5"
+owner = ""
+fixture = "phylum-padding"
+same_as = ""
+case = "Bucket ratio q = 5/4 across 12 to 66 degrees of freedom"
+truth = { kind = "text", value = "Linear cap 5/4, cubic cap 125/64 (1.95), eight buckets" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "DESIGN. Substitute q² = 25/16 for q³. (GATE-PHYLUM-03)", nc = [] }
+derivation = "docs/derivations/phylum-padding.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-371"
+section = "§17.5"
+owner = ""
+fixture = "phylum-padding"
+same_as = ""
+case = "Illustrative 90:10 mix of 18 and 35, cubic/quadratic/linear shares 5:3:2, τ = 0.5 µs and launch cost 0.45 ms"
+truth = { kind = "text", value = "Ω = 271565495110/77794942051 ≈ 3.4908. One and two buckets at 8192, 512, 128 worlds take 14.75/5.00, 1.344/1.156, 0.673/0.964 ms and crossovers 361.3 and 36.1 (split at 362 with the original launch cost, then reduce that cost tenfold)." }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "DESIGN. Charge B instead of B − 1 additional launches. The rounded crossover doubles to 720. (GATE-GAUNT-02)", nc = [] }
+derivation = "docs/derivations/phylum-padding.md"
+label = "DESIGN"
+due = "M3"
+printed = "Ω = 7/2 gives 14.8/5.0, 1.35/1.16, 0.67/0.96 ms and crossovers 360 and 36."
+slug = ""
+
+[[ka]]
+id = "KA-372"
+section = "§17.5"
+owner = ""
+fixture = "phylum-padding"
+same_as = ""
+case = "512 designs, Ω = 1.3 and 16, 64, 256, 1024 or 2048 worlds per design"
+truth = { kind = "text", value = "Sequential to mixed cost ratios 40.6, 11.3, 3.46, 1.44, 1.11" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "DESIGN. Omit Ω from the mixed workload in the denominator. (GATE-GAUNT-02)", nc = [] }
+derivation = "docs/derivations/phylum-padding.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-373"
+section = "§17.6"
+owner = ""
+fixture = "phylum-speedup"
+same_as = ""
+case = "A fraction f of matched wall time improves by r at relative overhead h"
+truth = { kind = "text", value = "1/(1 − f + f/r + h) gives 6.7, 13.5, 1.10, 1.32 for the four cases" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Double-count pruned work by multiplying 10 by a whole-population gain of 5. Ten survivors at 5 s take 50 s of the original 1000 s, a gain of 20. (GATE-GAUNT-02)", nc = [] }
+derivation = "docs/derivations/phylum-speedup.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-374"
+section = "§17.9"
+owner = ""
+fixture = "phylum-speedup"
+same_as = ""
+case = "Recursion in a 262 ns trace takes 53 ns. A separate manipulation trace attributes 16% to recursion."
+truth = { kind = "text", value = "Infinite and twofold recursion gains cap the first speedup at 262/209 ≈ 1.25 and 524/471 ≈ 1.11. Removing the second trace’s recursion gives 25/21 ≈ 1.19." }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "DESIGN. Substitute 1 + s for 1/(1 − s), giving about 1.20. (GATE-GAUNT-02)", nc = [] }
+derivation = "docs/derivations/phylum-speedup.md"
+label = "FACT"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-375"
+section = "§17.4, §17.18 (INV-PHYLUM-02, GATE-PHYLUM-02)"
+owner = "INV-PHYLUM-02"
+fixture = "phylum-cohort"
+same_as = ""
+case = "Compare 512 mixed designs with their homogeneous worlds at three bucket sizes and 100 co-tenancies"
+truth = { kind = "text", value = "Each world retains its digest independently on each backend" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["lockstep", "cuda", "metal"]
+control = { text = "Change the reduction tree with capacity. In f32, (10⁸ − 10⁸) + 1 gives 1 and 10⁸ + (−10⁸ + 1) gives 0. (GATE-PHYLUM-02)", nc = [] }
+derivation = "docs/derivations/phylum-cohort.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-376"
+section = "§17.17 (INV-PHYLUM-01)"
+owner = "INV-PHYLUM-01"
+fixture = "phylum-cohort"
+same_as = ""
+case = "Permute slots and co-tenants"
+truth = { kind = "text", value = "Envelopes sorted by world address are equal and contain no slot, cohort or arrival order" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["lockstep", "cuda", "metal"]
+control = { text = "DESIGN. Write the physical slot into each result. (GATE-PHYLUM-02)", nc = [] }
+derivation = "docs/derivations/phylum-cohort.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-377"
+section = "§17.11, §17.18"
+owner = ""
+fixture = "phylum-edit"
+same_as = ""
+case = "Mirror a design by g in the observable symmetry group"
+truth = { kind = "text", value = "Preserve distributions. The address for g·d in world w maps to g⁻¹·w for d." }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host"]
+control = { text = "Reuse the original address or reuse across a shared-bus edit. (GATE-PHYLUM-05)", nc = [] }
+derivation = "docs/derivations/phylum-edit.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-378"
+section = "§17.11, §17.18"
+owner = ""
+fixture = "phylum-edit"
+same_as = ""
+case = "Two fingers each need a unit of current for one tick on a unit-capacity bus"
+truth = { kind = "text", value = "Zero one-tick schedules and two two-tick schedules. The design is feasible." }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "Prune the entire design when summed peak current exceeds one. (GATE-PHYLUM-05)", nc = [] }
+derivation = "docs/derivations/phylum-edit.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-379"
+section = "§17.11, §17.19 (GATE-PHYLUM-05)"
+owner = "GATE-PHYLUM-05"
+fixture = "phylum-edit"
+same_as = ""
+case = "Compare incremental and full evaluation over 10,000 edit sequences"
+truth = { kind = "text", value = "Reuse an independent edit, invalidate a shared bus, refuse a reversed port sign and match full recomputation" }
+tolerance = { kind = "exact" }
+tier = "G3"
+sites = ["host"]
+control = { text = "Ignore bus coupling, drop the port-sign check or reject a feasible serialized schedule.", nc = [] }
+derivation = "docs/derivations/phylum-edit.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-380"
+section = "§17.11, §17.19 (GATE-PHYLUM-01, INV-PHYLUM-03)"
+owner = "GATE-PHYLUM-01"
+fixture = "phylum-mission-replay"
+same_as = ""
+case = "Replay 10,000 pairs sampled inside mission-digest classes"
+truth = { kind = "text", value = "Zero false quotients. Every pair replays bit-identically." }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["lockstep"]
+control = { text = "Suppress lidar visibility or the second moment. A false quotient persisting after repair fires KILL-QUOTIENT.", nc = [] }
+derivation = "docs/derivations/phylum-mission-replay.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-381"
+section = "§17.13, §17.18"
+owner = ""
+fixture = "phylum-ballistic"
+same_as = ""
+case = "Paired ballistic range R = v² sin(2α)/g"
+truth = { kind = "text", value = "∂R/∂v = 2v sin(2α)/g with central error O(δ²), within 1%" }
+tolerance = { kind = "rel", value = "0.01" }
+tier = "G1"
+sites = ["lockstep"]
+control = { text = "Bypass the smooth-metric check and accept binary success. This must raise FROB-REF-540. (GATE-PHYLUM-06)", nc = [] }
+derivation = "docs/derivations/phylum-ballistic.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-382"
+section = "§17.13, §17.18"
+owner = ""
+fixture = "phylum-grazing"
+same_as = ""
+case = "Paired bounce near grazing"
+truth = { kind = "text", value = "Stop at the first differing active contact set and report truncated-horizon" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["lockstep"]
+control = { text = "Average the full horizon after contact sets diverge. (GATE-PHYLUM-06)", nc = [] }
+derivation = "docs/derivations/phylum-grazing.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-383"
+section = "§17.13"
+owner = ""
+fixture = "phylum-stencil"
+same_as = ""
+case = "Central stencil for 20 parameters and 64 seeds"
+truth = { kind = "text", value = "(2·20 + 1)·64 = 2,624 worlds" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "DESIGN. Omit the centre for every seed and allocate 2,560 worlds. (GATE-PHYLUM-06)", nc = [] }
+derivation = "docs/derivations/phylum-stencil.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-384"
+section = "§17.17 (INV-PHYLUM-07)"
+owner = "INV-PHYLUM-07"
+fixture = "phylum-stencil"
+same_as = ""
+case = "Random draws within one stencil seed"
+truth = { kind = "text", value = "Every world uses the same stream address for each corresponding draw" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["lockstep"]
+control = { text = "Include the perturbation index in the stream address. (GATE-PHYLUM-06)", nc = [] }
+derivation = "docs/derivations/phylum-stencil.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-385"
+section = "§17.10, §17.18 (INV-PHYLUM-06, GATE-PHYLUM-07)"
+owner = "INV-PHYLUM-06"
+fixture = "phylum-generator"
+same_as = ""
+case = "Replay a morphology grammar with fixed GeneratorId, seed and index"
+truth = { kind = "text", value = "Identical DesignId across Linux and macOS, exact log-probabilities with unit total probability on finite sub-grammars, and no orbit split across DesignSplit" }
+tolerance = { kind = "exact" }
+tier = "G5"
+sites = ["host"]
+control = { text = "Use hash-map iteration order or wall time to choose a production. (GATE-PHYLUM-07)", nc = [] }
+derivation = "docs/derivations/phylum-generator.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-386"
+section = "§17.12, §17.17 (PO-PHYLUM-03)"
+owner = "PO-PHYLUM-03"
+fixture = "phylum-map"
+same_as = ""
+case = "Merge quality-diversity cells by the maximum of (score, DesignId)"
+truth = { kind = "text", value = "Merge is commutative, associative and idempotent" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "DESIGN. Keep the first arrival on score ties. (GATE-GAUNT-02)", nc = [] }
+derivation = "docs/derivations/phylum-map.md"
+label = "DESIGN"
+due = "M3"
+printed = ""
+slug = ""
+
+[[ka]]
 id = "KA-387"
 section = "§18.16"
 owner = "GATE-TRAC-01"

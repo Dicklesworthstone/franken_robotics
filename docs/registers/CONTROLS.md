@@ -312,5 +312,33 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-1456 | KA-188 | GATE-AUGUR-11 | mutation | M4 | obligation | — | two-law-probe |
 | NC-1457 | KA-189 | GATE-AUGUR-16 | planted-input | M4 | obligation | — | shared-surface-dominance |
 | NC-1458 | KA-190 | GATE-AUGUR-16 | mutation | M4 | obligation | — | branch-coverage |
+| NC-1459 | CX-326 | GATE-GROUND-02 | mutation | M5 | runnable | — | the clock fit of frob-ground |
+| NC-1460 | CX-327 | GATE-GROUND-02, GATE-GROUND-03 | mutation | M5 | runnable | — | the card writer of frob-ground |
+| NC-1461 | CX-328 | GATE-GROUND-03 | mutation | M5 | runnable | — | the fit guard of frob-ground |
+| NC-1462 | CX-329 | GATE-GROUND-03 | planted-input | M5 | runnable | — | the identifiability analysis and the fit guard |
+| NC-1463 | CX-330 | GATE-GROUND-06 | mutation | M5 | runnable | — | frob-ground::band::bucket_key |
+| NC-1464 | CX-331 | GATE-GROUND-04, GATE-GROUND-05 | mutation | M5 | runnable | — | ground.score |
+| NC-1465 | CX-332 | GATE-GROUND-04 | mutation | M5 | runnable | — | the admission of an identified card |
+| NC-1466 | CX-333 | GATE-GROUND-05 | planted-input | M5 | runnable | — | the prediction registrar |
+| NC-1467 | CX-334 | GATE-GROUND-01 | planted-input | M1 | runnable | — | the Reality line of GATE-GROUND-01 (rows 26 to 30 of BD-139's battery) |
+| NC-1468 | CX-335 | GATE-GROUND-01 | planted-input | M1 | runnable | — | the Reality citation check of GATE-GROUND-01 (rows 31 to 35 of BD-139's battery) |
+| NC-1469 | CX-556 | GATE-GROUND-11 | mutation | M5 | runnable | — | the alias-9 fit |
+| NC-1470 | CX-557 | GATE-GROUND-06 | mutation | M5 | runnable | — | the band authorization for a new unit |
+| NC-1471 | CX-558 | GATE-GROUND-08 | mutation | M5 | runnable | — | the as-built similarity registration |
+| NC-1472 | CX-559 | GATE-GROUND-08 | mutation | M5 | obligation | — | the as-built registration report |
+| NC-1473 | CX-560 | GATE-GROUND-01 | mutation | M5 | obligation | — | ground.ingest |
+| NC-1474 | CX-561 | GATE-GROUND-05 | mutation | M5 | obligation | — | the manifest validator of ground.ingest |
+| NC-1475 | CX-562 | GATE-GROUND-03 | mutation | M5 | obligation | — | the identification fit |
+| NC-1476 | CX-563 | GATE-GROUND-04 | mutation | M5 | obligation | — | the fixed identification order |
+| NC-1477 | CX-564 | GATE-GROUND-04 | mutation | M5 | obligation | — | the correlated draws of a card version |
+| NC-1478 | CX-565 | GATE-GROUND-04 | mutation | M5 | obligation | — | the discrepancy floor |
+| NC-1479 | CX-566 | GATE-GROUND-04 | planted-world | M5 | runnable | — | the rehearsal's omitted-law world |
+| NC-1480 | CX-567 | GATE-GROUND-07 | mutation | M5 | obligation | — | the drift monitor |
+| NC-1481 | CX-568 | GATE-GROUND-09 | mutation | M5 | obligation | — | the replication-kit builder |
+| NC-1482 | CX-569 | GATE-GROUND-09 | mutation | M5 | obligation | — | the replication-kit builder |
+| NC-1483 | CX-570 | GATE-GROUND-10 | mutation | M5 | obligation | — | the GATE-GROUND-10 recorder |
+| NC-1484 | GATE-GROUND-01 | GATE-GROUND-01 | mutation | M1 | obligation | — | BD-139:renderer-omits-line |
+| NC-1485 | GATE-GROUND-01 | GATE-GROUND-01 | mutation | M1 | obligation | — | BD-139:guard-no-min-count |
+| NC-1486 | GATE-GROUND-01 | GATE-GROUND-01 | mutation | M1 | obligation | — | BD-139:synthetic-not-sticky |
 
-Summary: 307 controls (obligation: 107, runnable: 200; history records: 0).
+Summary: 335 controls (obligation: 121, runnable: 214; history records: 0).

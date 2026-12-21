@@ -215,7 +215,16 @@ pub fn run_with_peers(
             return Err(RunError::Registry(format!("reason=mutation-stale {id}")));
         }
     }
-    let mut selected = select_entries(table, &selection).map_err(RunError::Selection)?;
+    let mut selected = match select_entries(table, &selection) {
+        Ok(selected) => selected,
+        Err(err @ SelectError::EmptySelection { .. }) => {
+            if let Some(run) = unbound_known_answer(table, opts)? {
+                return finish_run(table, opts, &controls, started, timer, run);
+            }
+            return Err(RunError::Selection(err));
+        }
+        Err(err) => return Err(RunError::Selection(err)),
+    };
     if selection.filter != opts.filter
         && let Some(raw) = &opts.filter
     {
@@ -574,6 +583,53 @@ pub fn run_with_peers(
             has_failure,
         },
     )
+}
+
+// A bare KA number selects its declared tier even before its carrier lands.
+// Preserve the unsuccessful exit for a missing implementation, but give the
+// caller a receipt distinguishing each unbound site from a misspelled ID.
+// Native carriers, site/gate filters and G1 registry accounting take precedence.
+fn unbound_known_answer(table: &TierTable, opts: &RunOptions) -> Result<Option<RunData>, RunError> {
+    let Some(id) = opts.filter.as_deref().filter(|s| s.starts_with("KA-")) else {
+        return Ok(None);
+    };
+    let (registry, _) = frob_core::testkit::registry::KnownAnswers::load(&opts.workspace_root)
+        .map_err(|e| RunError::Registry(e.to_string()))?;
+    let Some(row) = registry
+        .get(id)
+        .filter(|r| r.id == id && r.tier == table.tier().code())
+    else {
+        return Ok(None);
+    };
+    let mut entries = Vec::new();
+    let mut counts = ReceiptCounts::default();
+    for name in &row.sites {
+        let site = super::Site::parse(name)
+            .ok_or_else(|| RunError::Registry(format!("{id}: unknown site {name}")))?;
+        entries.push(ReceiptEntry {
+            id: format!("ka:{id}@{name}"),
+            site,
+            outcome: "obligation".into(),
+            first_diff: Some(format!("unbound: {id}@{name} due {}", row.due)),
+            measured: None,
+            determinism: None,
+            synthetic: false,
+            reduced: None,
+        });
+        counts.obligations += 1;
+    }
+    entries.sort_by_key(|entry| entry.site.rank());
+    if entries.is_empty() || entries.windows(2).any(|pair| pair[0].site == pair[1].site) {
+        return Err(RunError::Registry(format!("{id}: empty or duplicate site")));
+    }
+    Ok(Some(RunData {
+        filter: id.to_owned(),
+        entries,
+        controls: Vec::new(),
+        gates: Vec::new(),
+        counts,
+        has_failure: true,
+    }))
 }
 
 pub(super) struct RunData {

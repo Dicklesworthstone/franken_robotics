@@ -5319,8 +5319,8 @@ section = "30.22"
 threshold = "Every report prints the `reality:` line; with no dataset it reads `no-claim`; a negative battery of 50 planted misuses is refused in full."
 milestone = "M1"
 recurring = true
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-1467", "NC-1468", "NC-1473", "NC-1484", "NC-1485", "NC-1486"]
 
 [[gate.part]]
 milestone = "M1"
@@ -5337,8 +5337,8 @@ claim_id = "GATE-GROUND-02"
 section = "30.22"
 threshold = "Clock recovery as in §30.21 in at least 99% of 1,000 resamples; both negative controls caught."
 milestone = "M5"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-1459", "NC-1460"]
 
 [[gate.part]]
 milestone = "M5"
@@ -5355,8 +5355,8 @@ claim_id = "GATE-GROUND-03"
 section = "30.22"
 threshold = "The eight structural aliases are flagged, 8 of 8, and no fit is issued on an aliased set."
 milestone = "M5"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-1460", "NC-1461", "NC-1462", "NC-1475"]
 
 [[gate.part]]
 milestone = "M5"
@@ -5373,8 +5373,8 @@ claim_id = "GATE-GROUND-04"
 section = "30.22"
 threshold = "Planted actuator parameters within 10% on at least 95 of 100 synthetic rigs; identified cards cut held-out trajectory error by at least 30% against prior cards; the omitted-law candidate is rejected in at least 90 of 100."
 milestone = "M5"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:referee"]
+controls = ["NC-1464", "NC-1465", "NC-1476", "NC-1477", "NC-1478", "NC-1479"]
 
 [[gate.part]]
 milestone = "M5"
@@ -5391,8 +5391,8 @@ claim_id = "GATE-GROUND-05"
 section = "30.22"
 threshold = "The freeze-before-read order holds for every trial; the three protocol mutations are refused."
 milestone = "M5"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host", "G1:daemon"]
+controls = ["NC-1464", "NC-1466", "NC-1474"]
 
 [[gate.part]]
 milestone = "M5"
@@ -5409,8 +5409,8 @@ claim_id = "GATE-GROUND-06"
 section = "30.22"
 threshold = "Mean in-cell coverage within 0.01 of 19/21; fraction below 0.80 within 0.03 of 0.069; zero bands for the shifted cell, the short cell or the unbuilt design."
 milestone = "M5"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host", "G1:host"]
+controls = ["NC-1463", "NC-1470"]
 
 [[gate.part]]
 milestone = "M5"
@@ -5427,8 +5427,8 @@ claim_id = "GATE-GROUND-07"
 section = "30.22"
 threshold = "The planted drift retires the calibration within 20 episodes in at least 90% of resamples; false retirement at most 5% over 10⁴ null runs; every scope change fires."
 milestone = "M5"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host", "G0:referee"]
+controls = ["NC-1480"]
 
 [[gate.part]]
 milestone = "M5"
@@ -5445,8 +5445,8 @@ claim_id = "GATE-GROUND-08"
 section = "30.22"
 threshold = "As-built known answers of §30.21; the as-built variant has a new `ModelId`."
 milestone = "M5"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-1471", "NC-1472"]
 
 [[gate.part]]
 milestone = "M5"
@@ -5463,8 +5463,8 @@ claim_id = "GATE-GROUND-09"
 section = "30.22"
 threshold = "A kit rebuilds the rehearsal on a clean machine inside its class; a private input is refused."
 milestone = "M5"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-1481", "NC-1482"]
 
 [[gate.part]]
 milestone = "M5"
@@ -5482,8 +5482,8 @@ section = "30.22"
 threshold = "The first real cell: a frozen prediction scored on sealed data and a band issued. An import lane: it blocks nothing, and its resting state is `no-claim`."
 milestone = "M5"
 needs = "import-lane"
-tier = ["unassigned"]
-controls = []
+tier = ["G2:host"]
+controls = ["NC-1483"]
 
 [[gate]]
 id = "GATE-FOUNDRY-01"
@@ -9411,8 +9411,8 @@ claim_id = "GATE-GROUND-11"
 section = "30.24"
 threshold = "In the synthetic rehearsal of §30.21, the two explanations produce bit-equal samples on the +2 m/s pass and the fit reports \"delay times speed plus offset = 40 mm\" with no card update. With the reversed pass added, both the 20 ms delay and a planted 40 mm offset are recovered within their intervals, and the predicted separation is 80 mm to 10⁻⁹. A card delay update from the single pass is refused."
 milestone = "M5"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:referee"]
+controls = ["NC-1469"]
 
 [[gate.part]]
 milestone = "M5"

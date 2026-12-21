@@ -3750,3 +3750,344 @@ expect = "KA-190 fails: the observed value leaves the row's tolerance about its 
 feature = "ka-190"
 due = "M4"
 state = "obligation"
+
+[[control]]
+id = "NC-1459"
+seed = "CX-326"
+gate = ["GATE-GROUND-02"]
+kind = "mutation"
+target = "the clock fit of frob-ground"
+defect = "the scored event taken as a declared mark"
+expect = "the crossing-time error reads zero and the offset 32 ms; the gate's clock row fails on the 32 ms disagreement with the mark-based offset"
+feature = "cx-326"
+due = "M5"
+state = "runnable"
+
+[[control]]
+id = "NC-1460"
+seed = "CX-327"
+gate = ["GATE-GROUND-02", "GATE-GROUND-03"]
+kind = "mutation"
+target = "the card writer of frob-ground"
+defect = "the writer accepts DelayPlusOffset and writes the cross-correlation lag into the card's delay"
+expect = "the 0 ms cross-correlation lag is written as the card's delay in place of the planted 8 ms instead of refusing with FROB-REF-879 where only \"delay plus offset\" is identified; the card-update check fails"
+feature = "cx-327"
+due = "M5"
+state = "runnable"
+
+[[control]]
+id = "NC-1461"
+seed = "CX-328"
+gate = ["GATE-GROUND-03"]
+kind = "mutation"
+target = "the fit guard of frob-ground"
+defect = "a ridge-regularized solver in place of the refusal"
+expect = "a value (the prior mean for μ) is returned for an aliased member, where none of the eight may return a value; the guard's test fails"
+feature = "cx-328"
+due = "M5"
+state = "runnable"
+
+[[control]]
+id = "NC-1462"
+seed = "CX-329"
+gate = ["GATE-GROUND-03"]
+kind = "planted-input"
+target = "the identifiability analysis and the fit guard"
+defect = "a traction data set holding only the 1 A and 2 A runs, offered for a fit of μ, with the zero-sensitivity check removed"
+expect = "a value of μ is reported although its sensitivity is exactly zero (3.33 N and 6.67 N for μ = 0.4 and for μ = 0.8), where the analysis must report zero sensitivity and request the run at 3 A under 10 N"
+fixture = "cx-329"
+due = "M5"
+state = "runnable"
+removed_check = "zero-sensitivity check removed in identifiability analysis and fit guard"
+
+[[control]]
+id = "NC-1463"
+seed = "CX-330"
+gate = ["GATE-GROUND-06"]
+kind = "mutation"
+target = "frob-ground::band::bucket_key"
+defect = "bucket keyed by design only, so two surfaces share one calibration set"
+expect = "a band is issued for the pooled set; held-out coverage is 16 of 20 in the shifted regime; the gate fails"
+feature = "cx-330"
+due = "M5"
+state = "runnable"
+
+[[control]]
+id = "NC-1464"
+seed = "CX-331"
+gate = ["GATE-GROUND-04", "GATE-GROUND-05"]
+kind = "mutation"
+target = "ground.score"
+defect = "scoring reads the calibration split instead of the sealed trials"
+expect = "the omitted-law candidate (no Stribeck term) passes and is admitted, where it is rejected on sealed data"
+feature = "cx-331"
+due = "M5"
+state = "runnable"
+
+[[control]]
+id = "NC-1465"
+seed = "CX-332"
+gate = ["GATE-GROUND-04"]
+kind = "mutation"
+target = "the admission of an identified card"
+defect = "admission without the energy cross-check"
+expect = "the compensated fit (speed matched by compensating errors in k_t and friction) is admitted, where the energy cross-check marks it wrong-reason"
+feature = "cx-332"
+due = "M5"
+state = "runnable"
+
+[[control]]
+id = "NC-1466"
+seed = "CX-333"
+gate = ["GATE-GROUND-05"]
+kind = "planted-input"
+target = "the prediction registrar"
+defect = "a prediction registering \"failure rate under 5%\" at n = 20, offered to a registrar with the reachability pre-analysis removed"
+expect = "the claim is accepted at registration, although zero failures in 20 trials bound the rate only at 13.9%"
+fixture = "cx-333"
+due = "M5"
+state = "runnable"
+removed_check = "reachability pre-analysis removed in prediction registrar"
+
+[[control]]
+id = "NC-1467"
+seed = "CX-334"
+gate = ["GATE-GROUND-01"]
+kind = "planted-input"
+target = "the Reality line of GATE-GROUND-01 (rows 26 to 30 of BD-139's battery)"
+defect = "synthetic data promoted: a synthetic manifest edited to real with the old and with a recomputed id, a rehearsal result with synthetic stripped, a band record on a synthetic dataset, a stand-in offered as the first real cell"
+expect = "with synthetic made non-sticky (BD-139's mutation synthetic-not-sticky) row 28 passes as calibrated and the gate fails; with the check in place the five rows end in 873, 814, 819, 814 and 814"
+fixture = "cx-334"
+due = "M1"
+state = "runnable"
+removed_check = "synthetic origin stickiness removed (BD-139 mutation synthetic-not-sticky)"
+
+[[control]]
+id = "NC-1468"
+seed = "CX-335"
+gate = ["GATE-GROUND-01"]
+kind = "planted-input"
+target = "the Reality citation check of GATE-GROUND-01 (rows 31 to 35 of BD-139's battery)"
+defect = "another claim offered as Reality: agreement with a pinned oracle, with a published real-robot figure, between tiers; recovery of planted parameters; a paired verdict or a throughput figure"
+expect = "with the Reality-citation check removed the tier-agreement result (row 33) is accepted as a Reality citation and the gate fails; with the check in place the five rows are refused with FROB-REF-819"
+fixture = "cx-335"
+due = "M1"
+state = "runnable"
+removed_check = "Reality-citation check removed in GATE-GROUND-01"
+
+[[control]]
+id = "NC-1469"
+seed = "CX-556"
+gate = ["GATE-GROUND-11"]
+kind = "mutation"
+target = "the alias-9 fit"
+defect = "a fit that splits v·δ + b by a prior"
+expect = "a delay is reported from one pass; the unchanged-address assertion and the refusal test fail"
+feature = "cx-556"
+due = "M5"
+state = "runnable"
+
+[[control]]
+id = "NC-1470"
+seed = "CX-557"
+gate = ["GATE-GROUND-06"]
+kind = "mutation"
+target = "the band authorization for a new unit"
+defect = "episodes counted as draws for a new unit"
+expect = "a band is issued for a new unit from one machine's twenty episodes, where at least 9 calibrated units are needed"
+feature = "cx-557"
+due = "M5"
+state = "runnable"
+
+[[control]]
+id = "NC-1471"
+seed = "CX-558"
+gate = ["GATE-GROUND-08"]
+kind = "mutation"
+target = "the as-built similarity registration"
+defect = "a scale near 25.4 accepted as shrinkage and applied silently"
+expect = "no unit suspicion is raised for a scale of 25.4"
+feature = "cx-558"
+due = "M5"
+state = "runnable"
+
+[[control]]
+id = "NC-1472"
+seed = "CX-559"
+gate = ["GATE-GROUND-08"]
+kind = "mutation"
+target = "the as-built registration report"
+defect = "the residual RMS reported as the transform's uncertainty"
+expect = "a deviation smaller than the registration residual is reported, where the noise screen reports none"
+feature = "cx-559"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-1473"
+seed = "CX-560"
+gate = ["GATE-GROUND-01"]
+kind = "mutation"
+target = "ground.ingest"
+defect = "the check of attempts = \"all\" against the trial counter removed"
+expect = "GATE-GROUND-01 fails: a log holding only the completed trials is admitted without refusal and a band is calibrated on survivors"
+feature = "cx-560"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-1474"
+seed = "CX-561"
+gate = ["GATE-GROUND-05"]
+kind = "mutation"
+target = "the manifest validator of ground.ingest"
+defect = "the validator accepts by = \"rows\""
+expect = "a random split of rows is admitted; split_by_rows_refused fails"
+feature = "cx-561"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-1475"
+seed = "CX-562"
+gate = ["GATE-GROUND-03"]
+kind = "mutation"
+target = "the identification fit"
+defect = "a regularized fit that returns a value for an aliased member"
+expect = "GATE-GROUND-03 fails: the prior is returned and labelled a measurement without refusal"
+feature = "cx-562"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-1476"
+seed = "CX-563"
+gate = ["GATE-GROUND-04"]
+kind = "mutation"
+target = "the fixed identification order"
+defect = "the contact fit run before the actuator stage is admitted, with a deliberately wrong actuator card and no stage gate"
+expect = "the contact parameter absorbs the actuator's error, is admitted, and predicts the wrong outcome on the next surface"
+feature = "cx-563"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-1477"
+seed = "CX-564"
+gate = ["GATE-GROUND-04"]
+kind = "mutation"
+target = "the correlated draws of a card version"
+defect = "identified fields drawn from independent marginals, ignoring the stored joint covariance"
+expect = "the draws' covariance differs from the card's; the variance identities of the joint law fail"
+feature = "cx-564"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-1478"
+seed = "CX-565"
+gate = ["GATE-GROUND-04"]
+kind = "mutation"
+target = "the discrepancy floor"
+defect = "a floor of zero"
+expect = "samples that share one encoder bias shrink the posterior variance below the model-form floor; floor_applies fails"
+feature = "cx-565"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-1479"
+seed = "CX-566"
+gate = ["GATE-GROUND-04"]
+kind = "planted-world"
+target = "the rehearsal's omitted-law world"
+defect = "a probe built for three material laws, run where a fourth, delayed law is present"
+expect = "the probe is right in 675 of 675 in-class cases and in 0 of 225 under the omitted law; a decision taken on it without the direct-measurement recommendation fails the rehearsal"
+fixture = "cx-566"
+due = "M5"
+state = "runnable"
+removed_check = "direct-measurement recommendation check omitted on BD-388 omitted-law world beside R-06"
+
+[[control]]
+id = "NC-1480"
+seed = "CX-567"
+gate = ["GATE-GROUND-07"]
+kind = "mutation"
+target = "the drift monitor"
+defect = "a kernel-discrepancy drift test in place of the rank and miss tests"
+expect = "at about twenty scalar residuals the planted drift is not detected and the calibration is not retired"
+feature = "cx-567"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-1481"
+seed = "CX-568"
+gate = ["GATE-GROUND-09"]
+kind = "mutation"
+target = "the replication-kit builder"
+defect = "the private mark checked on the direct inputs only"
+expect = "GATE-GROUND-09 fails: an inherited private mark passes without FROB-REF-899 refusal and the private data ships in the kit"
+feature = "cx-568"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-1482"
+seed = "CX-569"
+gate = ["GATE-GROUND-09"]
+kind = "mutation"
+target = "the replication-kit builder"
+defect = "superseded and failed predictions omitted from the kit"
+expect = "the losing history is lost; superseded_predictions_included fails"
+feature = "cx-569"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-1483"
+seed = "CX-570"
+gate = ["GATE-GROUND-10"]
+kind = "mutation"
+target = "the GATE-GROUND-10 recorder"
+defect = "the origin check removed"
+expect = "a stand-in labelled synthetic is recorded as the first real cell; synthetic_receipt_refused_origin_not_admissible records a pass and fails"
+feature = "cx-570"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-1484"
+seed = "GATE-GROUND-01"
+gate = ["GATE-GROUND-01"]
+kind = "mutation"
+target = "BD-139:renderer-omits-line"
+defect = "Renderer mutant that omits the `reality:` report line on a reporting surface (BD-139:renderer-omits-line)"
+expect = "GATE-GROUND-01 fails: the surface check finds 0 reality: lines on a reporting verb output where 1 is required"
+feature = "renderer-omits-line"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-1485"
+seed = "GATE-GROUND-01"
+gate = ["GATE-GROUND-01"]
+kind = "mutation"
+target = "BD-139:guard-no-min-count"
+defect = "Reality status guard mutant with the n >= 19 minimum-point count check removed (BD-139:guard-no-min-count)"
+expect = "GATE-GROUND-01 fails: battery row 6 (n = 8 at level 0.90) is accepted instead of returning FROB-REF-889"
+feature = "guard-no-min-count"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-1486"
+seed = "GATE-GROUND-01"
+gate = ["GATE-GROUND-01"]
+kind = "mutation"
+target = "BD-139:synthetic-not-sticky"
+defect = "RealityStatus combiner mutant in which `synthetic` origin is not sticky when combined with `calibrated` (BD-139:synthetic-not-sticky)"
+expect = "GATE-GROUND-01 fails: battery row 28 passes as calibrated with synthetic stripped instead of remaining synthetic"
+feature = "synthetic-not-sticky"
+due = "M1"
+state = "obligation"

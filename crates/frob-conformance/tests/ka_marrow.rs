@@ -650,8 +650,19 @@ fn ka_control_texts_name_plants() {
         );
     }
     for m in 1..=8 {
-        let target = format!("N13-18:M{m}");
-        let found: Vec<_> = out.controls.iter().filter(|c| c.target == target).collect();
+        let plant = format!("N13-18:M{m}");
+        let mapped_ncs: BTreeSet<String> = out
+            .seed_map
+            .all()
+            .into_iter()
+            .filter(|e| e.plant == plant)
+            .map(|e| e.nc)
+            .collect();
+        let found: Vec<_> = out
+            .controls
+            .iter()
+            .filter(|c| mapped_ncs.contains(&c.id))
+            .collect();
         // The conventions and Marrow chapters have independent free-body
         // counterexamples. Both plant M1, so count one switch, two CX seeds.
         if m == 1 {
@@ -659,7 +670,7 @@ fn ka_control_texts_name_plants() {
             assert_eq!(seeds, BTreeSet::from(["CX-098", "CX-116"]));
             assert_eq!(found.len(), 2);
         } else {
-            assert_eq!(found.len(), 1, "{target} must have one record");
+            assert_eq!(found.len(), 1, "{plant} must have one record");
         }
         for record in found {
             assert_eq!(record.kind, ControlKind::Mutation);
@@ -673,7 +684,7 @@ fn ka_control_texts_name_plants() {
             ] {
                 assert!(
                     record.gate.iter().any(|g| g == gate),
-                    "{target} missing {gate}"
+                    "{plant} missing {gate}"
                 );
             }
         }
@@ -698,17 +709,31 @@ fn ka_control_texts_name_plants() {
     assert_eq!(out.seed_map.get(&row.id, plant), Some(cx));
 }
 
-fn check_parity(row: &Row, controls: &[Control]) -> Result<(), String> {
-    let targets: Vec<_> = linked(row, controls)
+fn plant_for_nc(seed_map: &SeedMap, controls: &[Control], nc_id: &str) -> String {
+    if let Some(entry) = seed_map
+        .all()
         .into_iter()
-        .map(|c| c.target.as_str())
+        .find(|e| e.nc == nc_id && !e.plant.is_empty() && !e.plant.starts_with("ka:"))
+    {
+        return entry.plant;
+    }
+    controls
+        .iter()
+        .find(|c| c.id == nc_id)
+        .map_or_else(|| nc_id.to_owned(), |c| c.target.clone())
+}
+
+fn check_parity(row: &Row, seed_map: &SeedMap, controls: &[Control]) -> Result<(), String> {
+    let plants: Vec<String> = linked(row, controls)
+        .into_iter()
+        .map(|c| plant_for_nc(seed_map, controls, &c.id))
         .collect();
-    if let Some(bad) = targets.iter().find(|p| !PARITY.contains(p)) {
+    if let Some(bad) = plants.iter().find(|p| !PARITY.contains(&p.as_str())) {
         return Err(format!("{} uncaught-control {bad}", row.id));
     }
-    if targets.len() != PARITY.len() || PARITY.iter().any(|p| !targets.contains(p)) {
+    if plants.len() != PARITY.len() || PARITY.iter().any(|p| !plants.iter().any(|q| q == p)) {
         return Err(format!(
-            "{} missing or repeated parity control {targets:?}",
+            "{} missing or repeated parity control {plants:?}",
             row.id
         ));
     }
@@ -719,7 +744,7 @@ fn check_parity(row: &Row, controls: &[Control]) -> Result<(), String> {
 fn ka_256_controls_are_caught_by_parity() {
     let out = preview();
     let row = seeded("KA-256");
-    check_parity(row, &out.controls).unwrap();
+    check_parity(row, &out.seed_map, &out.controls).unwrap();
     let inverse = linked(row, &out.controls)
         .into_iter()
         .find(|c| c.target == "BD-010:ad-inverse")
@@ -745,7 +770,8 @@ fn ka_256_controls_are_caught_by_parity() {
         &format_registry_toml(&[corrupt]),
     );
     let copy = KnownAnswers::load(&dir).unwrap().0;
-    let reason = check_parity(copy.get("KA-256").unwrap(), &out.controls).unwrap_err();
+    let reason =
+        check_parity(copy.get("KA-256").unwrap(), &out.seed_map, &out.controls).unwrap_err();
     assert_eq!(reason, "KA-256 uncaught-control N13-18:M7");
     log(format_args!(
         "KA_REJECT uncaught-control KA-256 {}",

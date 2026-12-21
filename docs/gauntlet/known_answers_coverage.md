@@ -18,6 +18,7 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §13 Marrow: the algebraic core | 37 | KA-228 to turn-D | 0 | 3 |
 | §14 Skeleton: design language, modules, archetypes, preflight | 37 | KA-261 to KA-991 | 0 | 3 |
 | §15 Sinew: actuators, transmissions, power | 47 | KA-293 to sinew-late-02 | 0 | 6 |
+| §17 Phylum: families of bodies in one batch | 22 | KA-365 to KA-386 | 0 | 0 |
 | §18 Traction: collision, contact, wheels, tracks, terrain | 43 | KA-387 to KA-943 | 2 | 2 |
 | §20 Sensorium: sensors, clocks, observability | 60 | KA-465 to KA-524 | 12 | 4 |
 | §21 Spark: GPU backends and the kernel toolchain | 28 | KA-525 to KA-552 | 3 | 3 |
@@ -43,13 +44,13 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | §46 | 7 | KA-908 to KA-914 | 0 | 0 |
 | §47 | 7 | KA-915 to KA-921 | 0 | 0 |
 | Appendices J and L | 18 | KA-922 to KA-939 | 0 | 0 |
-| **Total** | **863** | KA-001 to KA-991 | **67** | **33** |
+| **Total** | **885** | KA-001 to KA-991 | **67** | **33** |
 
-By tier: G0 210 rows, G1 555, G2 13, G3 31, G4 25, G5 29 (sum 863).
+By tier: G0 212 rows, G1 568, G2 13, G3 34, G4 25, G5 33 (sum 885).
 
-By eligibility: eligible 135, obligation: tolerance 33, obligation: control 689, obligation: derivation 3, obligation: rerun 1, flagged: unreconciled 1, conditional 1.
+By eligibility: eligible 135, obligation: tolerance 33, obligation: control 711, obligation: derivation 3, obligation: rerun 1, flagged: unreconciled 1, conditional 1.
 
-Shared-fixture `same_as` links: total 23 (printed 13, registry-only 10).
+Shared-fixture `same_as` links: total 24 (printed 14, registry-only 10).
 
 | Row | Target | Fixture | Class |
 |---|---|---|---|
@@ -57,6 +58,7 @@ Shared-fixture `same_as` links: total 23 (printed 13, registry-only 10).
 | KA-034 | KA-018 | boundary-screen-65536 | registry-only |
 | KA-036 | KA-026 | docking-fixture | registry-only |
 | KA-238 | KA-044 | c03-inertia | printed |
+| KA-367 | KA-127 | ballast-projection | printed |
 | KA-486 | KA-113 | binary-probe | printed |
 | KA-503 | KA-104 | docking-fixture | printed |
 | KA-616 | KA-413 | quad-split-grip | printed |

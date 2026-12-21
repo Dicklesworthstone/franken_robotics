@@ -2,7 +2,7 @@
 //! checks. None of them can stand in for running a certificate checker.
 #![deny(unsafe_code)]
 
-use frob_cert::json::{JsonValue, parse_canonical, parse_non_canonical, serialize_canonical};
+use frob_cert::json::{JsonValue, parse_canonical, serialize_canonical};
 use frob_cert::limits::COMPILED_LIMITS;
 use frob_cert::{Verdict, audit_bytes_with_query};
 use frob_conformance::compendium::d6::{
@@ -15,6 +15,7 @@ use frob_conformance::known_answers::{
     row_has_valid_registered_control,
 };
 use frob_conformance::tiers::Milestone;
+use frob_core::json::{Limits, admit};
 use frob_core::proof::{AliasPairPayload, AliasScope, Ratio};
 use frob_core::testkit::evidence::EVIDENCE_SCHEMA;
 use frob_core::testkit::registry::{Controls, KnownAnswers, Row, Tolerance};
@@ -139,9 +140,30 @@ fn bindings(r: &Row) -> Vec<String> {
     entry.tests
 }
 
-// Check the named integration test in the named crate. A same-named
-// function in another crate, an ordinary helper or an ignored test cannot
-// make a missing binding pass.
+// Check the conventional top-level integration tests used in the derivations.
+// #[ignore] can appear on either side of #[test] in an attribute group.
+fn declares_test(source: &str, name: &str) -> bool {
+    let signature = format!("fn {name}(");
+    let mut test = false;
+    let mut ignored = false;
+    for line in source.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        if line.starts_with("#[") {
+            test |= line == "#[test]";
+            ignored |= line.starts_with("#[ignore");
+            continue;
+        }
+        if test && !ignored && line.starts_with(&signature) {
+            return true;
+        }
+        test = false;
+        ignored = false;
+    }
+    false
+}
+
 fn check_bindings(r: &Row, tests: &[String], milestone: Milestone) -> Result<(), String> {
     if Milestone::parse(&r.due).unwrap() > milestone {
         return Ok(());
@@ -154,23 +176,17 @@ fn check_bindings(r: &Row, tests: &[String], milestone: Milestone) -> Result<(),
         let [krate, target, name] = parts.as_slice() else {
             return Err(format!("{}: invalid test {test}", r.id));
         };
+        if parts.iter().any(|s| {
+            s.is_empty()
+                || !s
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        }) {
+            return Err(format!("{}: invalid test {test}", r.id));
+        }
         let source = fs::read_to_string(root().join(format!("crates/{krate}/tests/{target}.rs")))
             .map_err(|e| format!("{}: {test}: {e}", r.id))?;
-        let signature = format!("fn {name}(");
-        let mut active = false;
-        let found = source.lines().map(str::trim).any(|line| {
-            if line == "#[test]" {
-                active = true;
-            } else if line.starts_with("#[ignore") {
-                active = false;
-            } else if !line.is_empty() && !line.starts_with("//") && !line.starts_with("#[") {
-                let matches = active && line.starts_with(&signature);
-                active = false;
-                return matches;
-            }
-            false
-        });
-        if !found {
+        if !declares_test(&source, name) {
             return Err(format!("{}: missing test {test}", r.id));
         }
     }
@@ -199,6 +215,13 @@ fn row_missing_test_fails_check() {
     for name in ["bindings", "flag_true_rejects"] {
         let wrong = format!("frob-conformance::ka_registry_lemma::{name}");
         assert!(check_bindings(r, &[wrong], Milestone::M1).is_err());
+    }
+    let alias = "frob-conformance::../tests/ka_registry_lemma::ka210_added_control_rejects";
+    assert!(check_bindings(r, &[alias.to_owned()], Milestone::M1).is_err());
+    for attrs in ["#[ignore]\n#[test]", "#[test]\n#[ignore = \"deferred\"]"] {
+        let source = format!("{attrs}\nfn missing() {{}}\n#[test]\nfn live() {{}}");
+        assert!(!declares_test(&source, "missing"));
+        assert!(declares_test(&source, "live"));
     }
 }
 
@@ -238,6 +261,13 @@ fn stated_controls_registered() {
             let control = seeded.controls.iter().find(|c| &c.id == nc).unwrap();
             assert_eq!(control.seed, r.id);
             assert!(!control.gate.is_empty(), "{nc} has no gate");
+            if r.id == "KA-221" {
+                // A refusal at the class boundary is not itself a planted defect.
+                assert_eq!(
+                    control.removed_check.as_deref(),
+                    Some("Reject evidence stronger than the minimum class of the claim inputs")
+                );
+            }
         }
         if r.control.nc.is_empty() {
             assert!(
@@ -485,11 +515,6 @@ fn ka210_added_control_rejects() {
         pos_tol: ri(0),
         require_v2_nonneg: false,
     };
-    assert!(!docking_query_feasible(&query));
-    query.packet_on_time = true;
-    assert!(docking_query_feasible(&query));
-    query.packet_on_time = false;
-
     let history = vec!["[]".to_owned(); 3];
     let clean = AliasPairPayload {
         world_a: "gain=1".into(),
@@ -500,7 +525,33 @@ fn ka210_added_control_rejects() {
         success_set_b: vec!["1/2".into()],
         scope: AliasScope::AllAdmittedProbes,
     };
-    assert_eq!(check_late_pair(&query, &clean), Ok(()));
+    // The exclusion witness cannot depend on the probe or the reading
+    // error. Check it across the same 561 cells as the finite-game oracle.
+    for i in 0..=16 {
+        for j in 0..=32 {
+            let cell = DockingQuery {
+                u_max: r(16 + i, 32),
+                eps: r(j, 64),
+                ..query.clone()
+            };
+            assert_eq!(check_late_pair(&cell, &clean), Ok(()), "cell {i},{j}");
+        }
+    }
+    query.packet_on_time = true;
+    assert!(docking_query_feasible(&query));
+    assert_eq!(
+        check_late_pair(&query, &clean),
+        Err("packet visible before commitment")
+    );
+    query.packet_on_time = false;
+    // At tolerance 1/3 the open-loop choice S = 2/3 serves both gains.
+    query.pos_tol = r(1, 3);
+    assert!(docking_query_feasible(&query));
+    assert_eq!(
+        check_late_pair(&query, &clean),
+        Err("wrong query or worlds")
+    );
+    query.pos_tol = ri(0);
     for tick in 0..3 {
         let mut bad = clean.clone();
         bad.observation_set_b[tick] = "[reading=5/4]".into();
@@ -523,17 +574,32 @@ fn ka210_added_control_rejects() {
     );
 }
 
-// These three owners emit test-kit lines instead of running a verb. Do
-// not count a synthetic result, a different site, or a generic law test.
-// Preserve failed runs even if a later line says "pass".
+// The test kit records the Rust test thread name. Top-level integration
+// tests normally have just the function name, without the target prefix.
+fn declared_producer(r: &Row, krate: &str, test: &str) -> bool {
+    bindings(r).iter().any(|binding| {
+        let Some((owner, qualified)) = binding.split_once("::") else {
+            return false;
+        };
+        owner == krate
+            && (test == qualified
+                || qualified
+                    .split_once("::")
+                    .is_some_and(|(_, name)| test == name))
+    })
+}
+
+// These three owners emit test-kit lines instead of running a verb. Preserve
+// failed runs even if a later line says "pass". Evidence is ordinary JSON
+// with a u64 seed, not a certificate with the auditor's int53 restriction.
 fn read_measurements(
     stream: &str,
     received: &mut std::collections::BTreeSet<String>,
 ) -> Result<(), String> {
     for line in stream.lines().filter(|line| !line.trim().is_empty()) {
-        let doc =
-            parse_non_canonical(line.as_bytes(), &COMPILED_LIMITS).map_err(|e| e.to_string())?;
-        let get = |key: &str| doc.get(key).and_then(JsonValue::as_str);
+        let doc = admit(line.as_bytes(), &Limits::default()).map_err(|e| e.to_string())?;
+        let field = |key: &str| doc.value().get(key).map(|v| &v.value);
+        let get = |key: &str| field(key).and_then(|v| v.as_str());
         let Some(id @ ("KA-223" | "KA-225" | "KA-226")) = get("id") else {
             continue;
         };
@@ -542,15 +608,23 @@ fn read_measurements(
             || get("kind") != Some("ka")
             || get("tier") != Some(r.tier.as_str())
             || get("site") != Some(r.sites[0].as_str())
-            || doc.get("synthetic").and_then(JsonValue::as_bool) != Some(false)
-            || !get("test").is_some_and(|s| !s.trim().is_empty())
-            || !get("crate").is_some_and(|s| !s.trim().is_empty())
+            || field("synthetic").and_then(|v| v.as_bool()) != Some(false)
+            || field("seed")
+                .and_then(|v| v.as_num_lexeme()?.parse::<u64>().ok())
+                .is_none()
+            || !get("crate")
+                .zip(get("test"))
+                .is_some_and(|(krate, test)| declared_producer(r, krate, test))
         {
             return Err(format!("{id}: invalid measurement provenance"));
         }
         match get("status") {
             Some("obligation") => continue,
-            Some("pass") if get("observed").is_some() && get("expected").is_some() => {
+            Some("pass")
+                if get("tolerance") == Some("exact")
+                    && get("observed").is_some_and(|s| !s.trim().is_empty())
+                    && get("observed") == get("expected") =>
+            {
                 received.insert(id.to_owned());
             }
             _ => return Err(format!("{id}: failed or incomplete measurement")),
@@ -563,23 +637,59 @@ fn read_measurements(
 fn build_and_host_evidence() {
     use frob_core::testkit::{EvidenceKind, EvidenceRecord, EvidenceStatus};
     // Exercise the real writer's format in memory. Never emit this example.
-    let mut input = EvidenceRecord::new(EvidenceKind::Ka, "KA-223", EvidenceStatus::Pass);
-    input.tier = Some("G2".into());
-    input.site = Some("auditor".into());
-    input.observed = Some("0".into());
-    input.expected = Some("0".into());
-    let mut sample = std::collections::BTreeSet::new();
-    read_measurements(&input.to_ndjson_line(), &mut sample).unwrap();
-    assert!(sample.contains("KA-223"));
-    input.synthetic = true;
-    assert!(read_measurements(&input.to_ndjson_line(), &mut sample).is_err());
-    input.synthetic = false;
-    input.site = Some("host".into());
-    assert!(read_measurements(&input.to_ndjson_line(), &mut sample).is_err());
-    input.site = Some("auditor".into());
-    input.status = EvidenceStatus::Fail;
-    assert!(read_measurements(&input.to_ndjson_line(), &mut sample).is_err());
+    for r in [row(223), row(225), row(226)] {
+        let names = bindings(r);
+        let (owner, qualified) = names[0].split_once("::").unwrap();
+        let mut input = EvidenceRecord::new(EvidenceKind::Ka, &r.id, EvidenceStatus::Pass);
+        input.crate_name = owner.to_owned();
+        input.test_name = qualified.split_once("::").unwrap().1.to_owned();
+        input.tier = Some(r.tier.clone());
+        input.site = Some(r.sites[0].clone());
+        input.tolerance = Some(r.tolerance.to_string());
+        input.observed = Some("0".into());
+        input.expected = Some("0".into());
+        input.seed = u64::MAX;
+        let mut sample = std::collections::BTreeSet::new();
+        let good = input.to_ndjson_line();
+        read_measurements(&good, &mut sample).unwrap();
+        assert_eq!(sample, std::collections::BTreeSet::from([r.id.clone()]));
+        let mut bad = input.clone();
+        bad.status = EvidenceStatus::Fail;
+        let failed = bad.to_ndjson_line();
+        for stream in [format!("{failed}\n{good}"), format!("{good}\n{failed}")] {
+            assert!(read_measurements(&stream, &mut sample).is_err());
+        }
+        bad.status = EvidenceStatus::Obligation;
+        bad.reason = Some("control".into());
+        sample.clear();
+        read_measurements(&bad.to_ndjson_line(), &mut sample).unwrap();
+        assert!(sample.is_empty());
 
+        for mutate in [
+            |e: &mut EvidenceRecord| e.synthetic = true,
+            |e: &mut EvidenceRecord| e.crate_name = "unrelated-crate".into(),
+            |e: &mut EvidenceRecord| e.test_name = "unrelated_test".into(),
+            |e: &mut EvidenceRecord| e.site = Some("cuda".into()),
+            |e: &mut EvidenceRecord| e.tier = Some("G5".into()),
+            |e: &mut EvidenceRecord| e.observed = None,
+            |e: &mut EvidenceRecord| e.expected = None,
+            |e: &mut EvidenceRecord| e.observed = Some("1".into()),
+            |e: &mut EvidenceRecord| e.tolerance = Some("abs(1)".into()),
+            |e: &mut EvidenceRecord| {
+                e.observed = Some("  ".into());
+                e.expected.clone_from(&e.observed);
+            },
+        ] {
+            let mut bad = input.clone();
+            mutate(&mut bad);
+            assert!(read_measurements(&bad.to_ndjson_line(), &mut sample).is_err());
+            assert!(sample.is_empty());
+        }
+    }
+}
+
+#[test]
+fn recorded_build_and_host_runs() {
     let mut received = std::collections::BTreeSet::new();
     if let Some(dir) = std::env::var_os("FROB_TEST_EVIDENCE_DIR").filter(|s| !s.is_empty())
         && Path::new(&dir).is_dir()

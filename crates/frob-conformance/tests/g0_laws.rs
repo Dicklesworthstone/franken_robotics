@@ -57,6 +57,8 @@ pub mod pilot_funding;
 pub mod register_known_answers;
 #[path = "g0/sensorium_cx.rs"]
 pub mod sensorium_cx;
+#[path = "g0/sensorium_gates.rs"]
+pub mod sensorium_gates;
 #[path = "g0/sinew_cx.rs"]
 pub mod sinew_cx;
 #[path = "g0/skel_cx.rs"]
@@ -120,10 +122,15 @@ fn g0_table() -> Result<TierTable, TableError> {
         .and_then(kinesis_cx::extend)
         .and_then(pilot_funding::extend)
         .and_then(sensorium_cx::extend)
+        .and_then(sensorium_gates::extend)
         .and_then(skel_cx::extend)
         .and_then(sinew_cx::extend)
         .and_then(spark_cx::extend)
-        .and_then(|table| table.with_extensions(&[CX_CHAPTERS]))
+        .and_then(|table| {
+            let mut exts = table.extensions().to_vec();
+            exts.push(CX_CHAPTERS);
+            table.with_extensions(&exts)
+        })
 }
 
 fn main() -> ExitCode {

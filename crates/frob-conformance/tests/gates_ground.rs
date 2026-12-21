@@ -788,9 +788,7 @@ fn ground_record_opts(
     let mut opts = RecordOptions::new(&repo.root, gate, vec![hash]);
     opts.session = Some(session.to_owned());
     opts.date = Some("2026-12-20".to_owned());
-    opts.part = milestone_part.map(str::to_owned);
-    opts.regenerate_views = false;
-    opts.strict_implementer_check = true;
+    opts.part_milestone = milestone_part.map(str::to_owned);
     opts
 }
 
@@ -949,7 +947,7 @@ fn sixteen_rows() {
         detail: Some("OPEN-GROUND-1".to_owned()),
     });
 
-    let m1_toml = m1_reg.to_toml_string();
+    let m1_toml = m1_reg.print_toml();
     let m1_table = readme_table(m1_toml.as_bytes()).expect("render M1 scratch README table");
     let g01_line = m1_table
         .lines()
@@ -1277,45 +1275,40 @@ fn kill_linkage() {
 
     // 3. Verify exact trigger firing semantics via ledger::record::gate_failure_row_fired:
     //    KILL-GROUND requires repair_cycles = 1; the other four fire immediately on failure.
-    let fail_04 = BTreeSet::from(["GATE-GROUND-04"]);
-    assert_eq!(
-        gate_failure_row_fired("KILL-GROUND", &fail_04, 0),
-        Some(false),
-        "KILL-GROUND must NOT fire before 1 repair cycle"
-    );
-    assert_eq!(
-        gate_failure_row_fired("KILL-GROUND", &fail_04, 1),
-        Some(true),
-        "KILL-GROUND must fire after repair_cycles = 1"
-    );
+    for kspec in GROUND_KILLS {
+        for &gate_id in kspec.reads {
+            let failed = BTreeSet::from([gate_id]);
+            if kspec.repair_cycles_required > 0 {
+                assert_eq!(
+                    gate_failure_row_fired(kspec.id, &failed, kspec.repair_cycles_required - 1),
+                    Some(false),
+                    "{} must NOT fire before {} repair cycle(s)",
+                    kspec.id,
+                    kspec.repair_cycles_required
+                );
+            }
+            assert_eq!(
+                gate_failure_row_fired(kspec.id, &failed, kspec.repair_cycles_required),
+                Some(true),
+                "{} must fire on {gate_id} failure at repair_cycles = {}",
+                kspec.id,
+                kspec.repair_cycles_required
+            );
+        }
+        let empty: BTreeSet<&str> = BTreeSet::new();
+        assert_eq!(
+            gate_failure_row_fired(kspec.id, &empty, kspec.repair_cycles_required.max(1)),
+            Some(false),
+            "{} must not fire when no read gate failed",
+            kspec.id
+        );
+    }
     assert!(
         reg.get("KILL-GROUND")
             .and_then(|r| r.kill.trigger.as_deref())
             .is_some_and(|t| t.contains("one repair cycle")),
         "KILL-GROUND trigger must state one repair cycle"
     );
-
-    for (kill_id, gate_id) in [
-        ("KILL-CLOCK", "GATE-GROUND-02"),
-        ("KILL-CLOCK", "GATE-GROUND-05"),
-        ("KILL-BAND", "GATE-GROUND-06"),
-        ("KILL-BAND", "GATE-GROUND-07"),
-        ("KILL-ASBUILT", "GATE-GROUND-08"),
-        ("KILL-KIT", "GATE-GROUND-09"),
-    ] {
-        let failed = BTreeSet::from([gate_id]);
-        assert_eq!(
-            gate_failure_row_fired(kill_id, &failed, 0),
-            Some(true),
-            "{kill_id} must fire on {gate_id} failure"
-        );
-        let empty: BTreeSet<&str> = BTreeSet::new();
-        assert_eq!(
-            gate_failure_row_fired(kill_id, &empty, 1),
-            Some(false),
-            "{kill_id} must not fire when no read gate failed"
-        );
-    }
 
     // 4. Gates without kill gates block exits (GATE-GROUND-01, -03, -11); GATE-GROUND-10 is
     //    import-lane and linked to BET-28.
@@ -2024,10 +2017,11 @@ fn declarations_agree_with_records() {
             "GATE-GROUND-04 missing KA reference `{num}`"
         );
     }
-    assert_eq!(
-        Ratio::from_int(1) - parse_exact_ratio("0.30").expect("0.30"),
-        parse_exact_ratio("0.70").expect("0.70")
-    );
+    let cut = parse_exact_ratio("0.30").expect("0.30");
+    let rem = parse_exact_ratio("0.70").expect("0.70");
+    assert_eq!(cut, Ratio::new(3, 10).expect("3/10"));
+    assert_eq!(rem, Ratio::new(7, 10).expect("7/10"));
+    assert_eq!(cut.numer() + rem.numer(), 10);
 
     let g06 = decls
         .iter()
@@ -2057,8 +2051,8 @@ fn declarations_agree_with_records() {
         parse_exact_ratio("1/1000000000"),
         Ratio::new(1, 1_000_000_000).ok()
     );
-    // Exact alias-9 reversed-pass separation: 2 * v * delta = 2 * 2 m/s * 0.020 s = 0.080 m = 80 mm.
-    let sep_mm = Ratio::from_int(2) * Ratio::from_int(2) * Ratio::new(20, 1).expect("20 ms");
+    // Exact alias-9 reversed-pass separation: 2 * v * delta = 2 * 2 m/s * 20 ms = 80 mm.
+    let sep_mm = Ratio::new(2 * 2 * 20, 1).expect("80 mm");
     assert_eq!(sep_mm, Ratio::from_int(80));
 }
 

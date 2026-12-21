@@ -340,5 +340,38 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-1484 | GATE-GROUND-01 | GATE-GROUND-01 | mutation | M1 | obligation | — | BD-139:renderer-omits-line |
 | NC-1485 | GATE-GROUND-01 | GATE-GROUND-01 | mutation | M1 | obligation | — | BD-139:guard-no-min-count |
 | NC-1486 | GATE-GROUND-01 | GATE-GROUND-01 | mutation | M1 | obligation | — | BD-139:synthetic-not-sticky |
+| NC-1487 | CX-200 | GATE-SENS-04, GATE-GAUNT-03 | mutation | M1 | runnable | — | frob-sensorium clock contract (BD-078) and MR-15 rational scheduler |
+| NC-1488 | CX-201 | GATE-SENS-04 | mutation | M1 | runnable | — | force-torque exposure window membership (N20a-16, N20a-06, N20b-39) |
+| NC-1489 | CX-202 | GATE-SENS-06 | mutation | M3 | obligation | — | camera pose interpolation across impact boundaries (N20a-07, BD-188) |
+| NC-1490 | CX-203 | GATE-SENS-07 | mutation | M3 | runnable | — | per-region dropout latent model (N20a-24) |
+| NC-1491 | CX-204 | GATE-SENS-07 | mutation | M3 | runnable | — | active-sensor optical volume attenuation (N20a-22) |
+| NC-1492 | CX-205 | GATE-SENS-08, GATE-SENS-09 | planted-world | M3 | runnable | — | global distinguishability / alias-witness checker (N20a-39, N20a-47) |
+| NC-1493 | CX-206 | GATE-SENS-09 | planted-world | M3 | runnable | — | causal alias-witness checker (N20a-37, N20a-48) |
+| NC-1494 | CX-208 | GATE-SENS-09, GATE-SENS-13 | mutation | M3 | runnable | — | docking packet-deadline causality check (N20b-13) |
+| NC-1495 | CX-209 | GATE-SENS-10 | mutation | M3 | runnable | — | closed-loop equivariance symmetry guard (N20b-02, BD-241) |
+| NC-1496 | CX-211 | GATE-SENS-11 | mutation | M3 | runnable | — | pairwise calibration fault localizer (N20b-05) |
+| NC-1497 | CX-212 | GATE-SENS-11 | mutation | M3 | runnable | — | weighted calibration consistency projector (N20b-05) |
+| NC-1498 | CX-213 | GATE-SENS-13 | mutation | M3 | runnable | — | docking boundary predicate epsilon < (U + 1/2)/4 (N20b-13) |
+| NC-1499 | CX-214 | GATE-SENS-13 | mutation | M3 | runnable | — | docking verdict binding check (N20b-14) |
+| NC-1500 | CX-215 | GATE-SENS-03 | mutation | M1 | runnable | — | keyed sensor noise stream generator (BD-215) |
+| NC-1501 | CX-571 | GATE-SENS-15 | mutation | M3 | runnable | — | ordered sensor signal chain (N20b-28) |
+| NC-1502 | CX-572 | GATE-SENS-16 | mutation | M3 | runnable | — | payload and self-occlusion visibility raycaster (N20b-32) |
+| NC-1503 | CX-573 | GATE-SENS-18 | mutation | M3 | runnable | — | modulo encoder unwrapper (N20b-40) |
+| NC-1504 | CX-574 | GATE-SENS-18 | mutation | M3 | runnable | — | six-axis force-torque distal momentum-balance sensor (N20b-41) |
+| NC-1505 | GATE-SENS-01 | GATE-SENS-01 | mutation | M2 | obligation | — | N20b-22:ray-distance-for-optical-depth |
+| NC-1506 | GATE-SENS-01 | GATE-SENS-01 | mutation | M2 | obligation | — | BD-099:imu-gravity-applied-twice |
+| NC-1507 | GATE-SENS-02 | GATE-SENS-02 | mutation | M2 | obligation | — | N20b-22:drop-mask-reason |
+| NC-1508 | GATE-SENS-04 | GATE-SENS-04 | mutation | M1 | obligation | — | N20a-44:fp-phase-accumulator |
+| NC-1509 | GATE-SENS-05 | GATE-SENS-05 | mutation | M1 | obligation | — | N20a-44:checkpoint-without-queues |
+| NC-1510 | GATE-SENS-06 | GATE-SENS-06 | mutation | M2 | obligation | — | BD-188:global-shutter-build |
+| NC-1511 | GATE-SENS-07 | GATE-SENS-07 | mutation | M3 | obligation | — | BD-237:glass-as-diffuse |
+| NC-1512 | GATE-SENS-08 | GATE-SENS-08 | mutation | M1 | obligation | — | BD-120:obs-gravity-applied-twice |
+| NC-1513 | GATE-SENS-09 | GATE-SENS-09 | planted-world | M1 | obligation | — | BD-134:different-transcripts-alias |
+| NC-1514 | GATE-SENS-12 | GATE-SENS-12 | mutation | M1 | obligation | — | N20b-11:five-planted-causal-leaks |
+| NC-1515 | GATE-SENS-13 | GATE-SENS-13 | mutation | M2 | obligation | — | BD-190:unguarded-f32-docking-screen |
+| NC-1516 | GATE-SENS-14 | GATE-SENS-14 | planted-input | M3 | obligation | — | BD-238:card-field-missing-provenance |
+| NC-1517 | GATE-SENS-17 | GATE-SENS-17 | planted-design | M4 | obligation | — | N20b-37:random-mounts-baseline |
+| NC-1518 | GATE-SENS-18 | GATE-SENS-18 | mutation | M2 | obligation | — | N20b-39:rebound-no-jump-term |
+| NC-1519 | GATE-SENS-18 | GATE-SENS-18 | mutation | M2 | obligation | — | N20b-41:loadcell-four-card-mutants |
 
-Summary: 335 controls (obligation: 121, runnable: 214; history records: 0).
+Summary: 368 controls (obligation: 137, runnable: 231; history records: 0).

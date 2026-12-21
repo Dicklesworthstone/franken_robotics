@@ -4091,3 +4091,403 @@ expect = "GATE-GROUND-01 fails: battery row 28 passes as calibrated with synthet
 feature = "synthetic-not-sticky"
 due = "M1"
 state = "obligation"
+
+[[control]]
+id = "NC-1487"
+seed = "CX-200"
+gate = ["GATE-SENS-04", "GATE-GAUNT-03"]
+kind = "mutation"
+target = "frob-sensorium clock contract (BD-078) and MR-15 rational scheduler"
+defect = "30 Hz policy stepped every 13th tick of 400 Hz physics instead of integer phase accumulator (Q = 1,200)"
+expect = "616 decisions in 20 s (30.77 Hz, +2.67% rate drift) caught by BD-078 exact-schedule test and MR-15"
+feature = "sched-every-13th"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-1488"
+seed = "CX-201"
+gate = ["GATE-SENS-04"]
+kind = "mutation"
+target = "force-torque exposure window membership (N20a-16, N20a-06, N20b-39)"
+defect = "exposure window tested as closed-closed [open, close] instead of half-open [open, close)"
+expect = "boundary impulse of 0.2 N·s counted in both adjacent 10 ms windows (double-counted +20 N); caught by N20a-16, N20a-06 and N20b-39"
+feature = "window-closed-closed"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-1489"
+seed = "CX-202"
+gate = ["GATE-SENS-06"]
+kind = "mutation"
+target = "camera pose interpolation across impact boundaries (N20a-07, BD-188)"
+defect = "linearly blends start and end poses across a velocity-resetting impact boundary"
+expect = "fabricated motion blur and spurious acceleration across impact boundary caught by N20a-07 segmented-pose-history test and BD-188"
+feature = "pose-blend-across-impact"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-1490"
+seed = "CX-203"
+gate = ["GATE-SENS-07"]
+kind = "mutation"
+target = "per-region dropout latent model (N20a-24)"
+defect = "draws an independent dropout coin per read instead of holding one latent per region and episode"
+expect = "majority-of-7 accuracy climbs to 3807/4096 (93%) instead of remaining 3/4; caught by N20a-24 repeated-reads test"
+feature = "dropout-independent-coins"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1491"
+seed = "CX-204"
+gate = ["GATE-SENS-07"]
+kind = "mutation"
+target = "active-sensor optical volume attenuation (N20a-22)"
+defect = "applies one-way Beer-Lambert law exp(-sigma*l) instead of two-way exp(-2*sigma*l)"
+expect = "returns beyond 0.75 m (up to 1.50 m) pass 5% threshold under one-way law; caught by N20a-22 steam-slab test"
+feature = "attenuation-one-way"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1492"
+seed = "CX-205"
+gate = ["GATE-SENS-08", "GATE-SENS-09"]
+kind = "planted-world"
+target = "global distinguishability / alias-witness checker (N20a-39, N20a-47)"
+defect = "twin translated-aisle world pair evaluated by local Gramian rank alone with alias witness check removed"
+expect = "full-rank local Gramian certifies distinguishability despite identical transcripts in both aisles; caught by N20a-39 and N20a-47"
+fixture = "gramian-rank-as-distinguishability"
+due = "M3"
+state = "runnable"
+removed_check = "alias witness check removed so local Gramian rank certifies translated twin aisles"
+
+[[control]]
+id = "NC-1493"
+seed = "CX-206"
+gate = ["GATE-SENS-09"]
+kind = "planted-world"
+target = "causal alias-witness checker (N20a-37, N20a-48)"
+defect = "T-junction world pair (10 m branches, 0.5 m sensor range, 12 m battery vs 29 m wrong-turn cost) with PO-SENS-07 witness refusal removed"
+expect = "unsolvable T-junction witness is not refused with FROB-REF-445; caught by N20a-37 and N20a-48"
+fixture = "tjunction-29m-budget"
+due = "M3"
+state = "runnable"
+removed_check = "PO-SENS-07 alias-witness refusal removed on T-junction 29 m world pair"
+
+[[control]]
+id = "NC-1494"
+seed = "CX-208"
+gate = ["GATE-SENS-09", "GATE-SENS-13"]
+kind = "mutation"
+target = "docking packet-deadline causality check (N20b-13)"
+defect = "treats late v1 reading arriving after third command commitment as available on time"
+expect = "admits grid cells when all 561 must be excluded; caught by late_packet_all_excluded (N20b-13)"
+feature = "late-packet-as-on-time"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1495"
+seed = "CX-209"
+gate = ["GATE-SENS-10"]
+kind = "mutation"
+target = "closed-loop equivariance symmetry guard (N20b-02, BD-241)"
+defect = "checks mechanical symmetry group Gamma_mech (order 4) instead of observation group Gamma_obs (order 2)"
+expect = "admits fore-aft reflection and half-turn instead of refusing with FROB-REF-443; caught by N20b-02 and BD-241"
+feature = "guard-checks-mech-group"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1496"
+seed = "CX-211"
+gate = ["GATE-SENS-11"]
+kind = "mutation"
+target = "pairwise calibration fault localizer (N20b-05)"
+defect = "picks one edge by largest raw residual even on a single 3-cycle (all |r| = beta/3) or tree (r_perp = 0) instead of refusing with FROB-REF-446"
+expect = "falsely localizes an edge on an unidentifiable triangle or tree; caught by N20b-05 support-report and refusal tests"
+feature = "localize-by-largest-raw-residual"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1497"
+seed = "CX-212"
+gate = ["GATE-SENS-11"]
+kind = "mutation"
+target = "weighted calibration consistency projector (N20b-05)"
+defect = "replaces W-orthogonal projector I - B*(B^T W B)^-1 B^T W with unweighted Euclidean projector"
+expect = "returns (beta/3, beta/3, -beta/3) instead of (4*beta/9, 4*beta/9, -beta/9) for weights (1, 1, 4); caught by euclidean_projector_mutant_fails (N20b-05)"
+feature = "euclidean-projector"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1498"
+seed = "CX-213"
+gate = ["GATE-SENS-13"]
+kind = "mutation"
+target = "docking boundary predicate epsilon < (U + 1/2)/4 (N20b-13)"
+defect = "uses non-strict <= instead of strict < on the exact docking boundary"
+expect = "admits 353 grid cells instead of 344 (including the 9 exact boundary cells); caught by grid_counts_344_217_9 (N20b-13)"
+feature = "docking-nonstrict"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1499"
+seed = "CX-214"
+gate = ["GATE-SENS-13"]
+kind = "mutation"
+target = "docking verdict binding check (N20b-14)"
+defect = "reuses a two-gain {1, 2} verdict after widening the support to {1, 33/32, 2}"
+expect = "accepts stale verdict when 327 of 344 cells reverse (worst error 1/65 m at c = 64/65); caught by N20b-14 binding tests"
+feature = "verdict-reuse-ignores-support"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1500"
+seed = "CX-215"
+gate = ["GATE-SENS-03"]
+kind = "mutation"
+target = "keyed sensor noise stream generator (BD-215)"
+defect = "hands out RNG draws in call order instead of keying by (world, sensor, sample, component)"
+expect = "adding an unused sensor shifts every other sensor's draws; caught by BD-215 sensor-set invariance property"
+feature = "draw-order-noise"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-1501"
+seed = "CX-571"
+gate = ["GATE-SENS-15"]
+kind = "mutation"
+target = "ordered sensor signal chain (N20b-28)"
+defect = "swaps overload clipping after exposure integration instead of clipping at 200 N before integration"
+expect = "reports 50 N instead of 10 N for the 1 ms 1,000 N rectangular pulse; caught by N20b-28 rectangular rows"
+feature = "chain-order-swapped"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1502"
+seed = "CX-572"
+gate = ["GATE-SENS-16"]
+kind = "mutation"
+target = "payload and self-occlusion visibility raycaster (N20b-32)"
+defect = "casts visibility rays against static scene geometry only, omitting robot collision primitives and carried payload"
+expect = "misses the 1.0 m occlusion shadow and 0.8 s blind interval of the carried box; caught by N20b-32 box-and-mast and swinging-limb tests"
+feature = "visibility-scene-only"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1503"
+seed = "CX-573"
+gate = ["GATE-SENS-18"]
+kind = "mutation"
+target = "modulo encoder unwrapper (N20b-40)"
+defect = "unwraps to nearest increment unconditionally without checking Omega*dt + 2*eps < 1/2 turn"
+expect = "silently returns -20 turns/s for +80 turns/s at 100 Hz instead of flagging ambiguous; caught by N20b-40 encoder fixture"
+feature = "unwrap-nearest-always"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1504"
+seed = "CX-574"
+gate = ["GATE-SENS-18"]
+kind = "mutation"
+target = "six-axis force-torque distal momentum-balance sensor (N20b-41)"
+defect = "reports raw sole contact sum instead of distal momentum balance including foot weight and acceleration"
+expect = "reports 100 N and 0 N instead of +80.38 N and -23.62 N for the 2 kg foot; caught by N20b-41 load-cell rows"
+feature = "loadcell-contact-sum"
+due = "M3"
+state = "runnable"
+
+[[control]]
+id = "NC-1505"
+seed = "GATE-SENS-01"
+gate = ["GATE-SENS-01"]
+kind = "mutation"
+target = "N20b-22:ray-distance-for-optical-depth"
+defect = "Swaps Euclidean ray distance for z-buffer optical depth on depth camera renders"
+expect = "GATE-SENS-01 fails: off-axis plane depth disagrees with analytic scene depth by more than 1 mm plus the brick bound"
+feature = "ray-distance-for-optical-depth"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-1506"
+seed = "GATE-SENS-01"
+gate = ["GATE-SENS-01"]
+kind = "mutation"
+target = "BD-099:imu-gravity-applied-twice"
+defect = "Subtracts gravity twice when computing specific force in the IMU model"
+expect = "GATE-SENS-01 fails: at-rest IMU reads (0, 0, +2g) instead of (0, 0, +g) and free fall reads non-zero"
+feature = "imu-gravity-applied-twice"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-1507"
+seed = "GATE-SENS-02"
+gate = ["GATE-SENS-02"]
+kind = "mutation"
+target = "N20b-22:drop-mask-reason"
+defect = "Backend sensor build drops one mask-reason bit when packing observation masks"
+expect = "GATE-SENS-02 fails: cross-backend mask and delivered-observation digests diverge on masked samples"
+feature = "drop-mask-reason"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-1508"
+seed = "GATE-SENS-04"
+gate = ["GATE-SENS-04"]
+kind = "mutation"
+target = "N20a-44:fp-phase-accumulator"
+defect = "Replaces exact rational integer phase accumulator with floating-point period accumulation"
+expect = "GATE-SENS-04 fails: floating-point accumulator drifts from exact rational 400/30 schedule over 10^9 ticks"
+feature = "fp-phase-accumulator"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-1509"
+seed = "GATE-SENS-05"
+gate = ["GATE-SENS-05"]
+kind = "mutation"
+target = "N20a-44:checkpoint-without-queues"
+defect = "Omits pending sensor packet queues when serializing a simulation checkpoint"
+expect = "GATE-SENS-05 fails: restored delivered-observation digests diverge from uninterrupted run over 10^4 ticks"
+feature = "checkpoint-without-queues"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-1510"
+seed = "GATE-SENS-06"
+gate = ["GATE-SENS-06"]
+kind = "mutation"
+target = "BD-188:global-shutter-build"
+defect = "Renders rolling-shutter camera frames with a single global shutter timestamp"
+expect = "GATE-SENS-06 fails: vertical-edge skew measures 0 pixels instead of within 0.5 pixel of 19.2"
+feature = "global-shutter-build"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-1511"
+seed = "GATE-SENS-07"
+gate = ["GATE-SENS-07"]
+kind = "mutation"
+target = "BD-237:glass-as-diffuse"
+defect = "Treats optical material `glass` as an opaque diffuse surface instead of transmissive/specular"
+expect = "GATE-SENS-07 fails: glass-pane depth returns miss behind-pane geometry and drop required mask reason"
+feature = "glass-as-diffuse"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-1512"
+seed = "GATE-SENS-08"
+gate = ["GATE-SENS-08"]
+kind = "mutation"
+target = "BD-120:obs-gravity-applied-twice"
+defect = "Linearized and empirical observability sensor model applies gravity twice, distorting the unobservable gauge subspace"
+expect = "GATE-SENS-08 fails: observability Gramian exhibits wrong null-space dimension and eigenvalue error exceeds 5%"
+feature = "obs-gravity-applied-twice"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-1513"
+seed = "GATE-SENS-09"
+gate = ["GATE-SENS-09"]
+kind = "planted-world"
+target = "BD-134:different-transcripts-alias"
+defect = "Presents a pair of worlds with different delivered-observation transcripts as an observation-alias witness with transcript-equality check removed"
+expect = "GATE-SENS-09 fails: alias-witness checker accepts a world pair with differing transcripts instead of rejecting"
+fixture = "different-transcripts-alias"
+due = "M1"
+state = "obligation"
+removed_check = "delivered-observation transcript equality check in BD-134 alias-witness verifier"
+
+[[control]]
+id = "NC-1514"
+seed = "GATE-SENS-12"
+gate = ["GATE-SENS-12"]
+kind = "mutation"
+target = "N20b-11:five-planted-causal-leaks"
+defect = "Wires each of the five planted causal leaks (privileged state, future packet, hidden-region truth, cross-world state, wall clock) into the policy observation path"
+expect = "GATE-SENS-12 fails: causal-policy test catches all five planted leaks with non-zero intervention divergence"
+feature = "five-planted-causal-leaks"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-1515"
+seed = "GATE-SENS-13"
+gate = ["GATE-SENS-13"]
+kind = "mutation"
+target = "BD-190:unguarded-f32-docking-screen"
+defect = "Evaluates the dense docking boundary screen in unguarded single-precision f32 without exact fallback"
+expect = "GATE-SENS-13 fails: dense boundary screen produces 452 false admissions and 23,438 false exclusions instead of zero final errors"
+feature = "unguarded-f32-docking-screen"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-1516"
+seed = "GATE-SENS-14"
+gate = ["GATE-SENS-14"]
+kind = "planted-input"
+target = "BD-238:card-field-missing-provenance"
+defect = "Sensor card input with a required field stripped of its provenance tag and provenance validator disabled"
+expect = "GATE-SENS-14 fails: sensor card admission accepts a card field lacking provenance instead of rejecting"
+fixture = "card-field-missing-provenance"
+due = "M3"
+state = "obligation"
+removed_check = "per-field provenance tag requirement in BD-238 sensor-card validator"
+
+[[control]]
+id = "NC-1517"
+seed = "GATE-SENS-17"
+gate = ["GATE-SENS-17"]
+kind = "planted-design"
+target = "N20b-37:random-mounts-baseline"
+defect = "Replaces optimizer-recommended sensor mounts with mounts drawn uniformly at random within the same placement bounds"
+expect = "GATE-SENS-17 fails: random mounts fail to cut the privileged-vs-estimated success gap by half on the 20-design battery"
+fixture = "random-mounts-baseline"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-1518"
+seed = "GATE-SENS-18"
+gate = ["GATE-SENS-18"]
+kind = "mutation"
+target = "N20b-39:rebound-no-jump-term"
+defect = "Omits the velocity-jump impulse term from the rebound-window accelerometer integral"
+expect = "GATE-SENS-18 fails: rebound window deviates from 200 m/s^2 by more than 10^-9 relative"
+feature = "rebound-no-jump-term"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-1519"
+seed = "GATE-SENS-18"
+gate = ["GATE-SENS-18"]
+kind = "mutation"
+target = "N20b-41:loadcell-four-card-mutants"
+defect = "Applies each of the four load-cell card mutants (side, sign, origin, tare) to distal momentum-balance evaluation"
+expect = "GATE-SENS-18 fails: load-cell rows depart from +80.38 N and -23.62 N beyond 10^-9 relative on all four card mutants"
+feature = "loadcell-four-card-mutants"
+due = "M2"
+state = "obligation"

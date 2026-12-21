@@ -9,6 +9,76 @@ plant = "N13-14:cx-122"
 nc = "NC-0755"
 
 [[entry]]
+seed = "CX-200"
+plant = "BD-078:sched-every-13th"
+nc = "NC-1487"
+
+[[entry]]
+seed = "CX-201"
+plant = "N20a-16:window-closed-closed"
+nc = "NC-1488"
+
+[[entry]]
+seed = "CX-202"
+plant = "N20a-07:pose-blend-across-impact"
+nc = "NC-1489"
+
+[[entry]]
+seed = "CX-203"
+plant = "N20a-24:dropout-independent-coins"
+nc = "NC-1490"
+
+[[entry]]
+seed = "CX-204"
+plant = "N20a-22:attenuation-one-way"
+nc = "NC-1491"
+
+[[entry]]
+seed = "CX-205"
+plant = "N20a-39:gramian-rank-as-distinguishability"
+nc = "NC-1492"
+
+[[entry]]
+seed = "CX-206"
+plant = "N20a-37:tjunction-29m-budget"
+nc = "NC-1493"
+
+[[entry]]
+seed = "CX-208"
+plant = "N20b-13:late-packet-as-on-time"
+nc = "NC-1494"
+
+[[entry]]
+seed = "CX-209"
+plant = "N20b-02:guard-checks-mech-group"
+nc = "NC-1495"
+
+[[entry]]
+seed = "CX-211"
+plant = "N20b-05:localize-by-largest-raw-residual"
+nc = "NC-1496"
+
+[[entry]]
+seed = "CX-212"
+plant = "N20b-05:euclidean-projector"
+nc = "NC-1497"
+
+[[entry]]
+seed = "CX-213"
+plant = "N20b-13:docking-nonstrict"
+nc = "NC-1498"
+
+[[entry]]
+seed = "CX-214"
+plant = "N20b-14:verdict-reuse-ignores-support"
+nc = "NC-1499"
+
+[[entry]]
+seed = "CX-215"
+plant = "BD-215:draw-order-noise"
+nc = "NC-1500"
+
+[[entry]]
 seed = "CX-326"
 plant = "BD-389:cx-326"
 nc = "NC-1459"
@@ -132,6 +202,26 @@ nc = "NC-1482"
 seed = "CX-570"
 plant = "BD-397:cx-570"
 nc = "NC-1483"
+
+[[entry]]
+seed = "CX-571"
+plant = "N20b-28:chain-order-swapped"
+nc = "NC-1501"
+
+[[entry]]
+seed = "CX-572"
+plant = "N20b-32:visibility-scene-only"
+nc = "NC-1502"
+
+[[entry]]
+seed = "CX-573"
+plant = "N20b-40:unwrap-nearest-always"
+nc = "NC-1503"
+
+[[entry]]
+seed = "CX-574"
+plant = "N20b-41:loadcell-contact-sum"
+nc = "NC-1504"
 
 [[entry]]
 seed = "KA-037"

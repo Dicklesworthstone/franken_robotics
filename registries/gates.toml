@@ -2378,8 +2378,8 @@ claim_id = "GATE-SENS-01"
 section = "20.21"
 threshold = "Depth against analytic scenes within 1 mm plus the brick bound; the three IMU cases of §20.5 and the turntable case; lidar beam geometry and instants match the pattern definition."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee", "G1:cuda", "G1:metal"]
+controls = ["NC-1505", "NC-1506"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2396,8 +2396,8 @@ claim_id = "GATE-SENS-02"
 section = "20.21"
 threshold = "Sensor outputs, masks and delivered-observation digests agree across backends inside their determinism class."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G2:host", "G5:host", "G2:cuda", "G2:metal"]
+controls = ["NC-1507"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2414,8 +2414,8 @@ claim_id = "GATE-SENS-03"
 section = "20.21"
 threshold = "Noninterference: all five properties of §20.17 hold on the standard battery; the draw-order control fails."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G3:host", "G5:host"]
+controls = ["NC-1500"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2432,8 +2432,8 @@ claim_id = "GATE-SENS-04"
 section = "20.21"
 threshold = "Clock contract: the 400/30 schedule exactly; zero drift against rational arithmetic over 10⁹ ticks; the impulse and arrival cases; identical schedules on every tier."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host", "G1:host", "G1:referee", "G1:cuda", "G1:metal"]
+controls = ["NC-1487", "NC-1488", "NC-1508"]
 
 [[gate.part]]
 milestone = "M1"
@@ -2459,8 +2459,8 @@ claim_id = "GATE-SENS-05"
 section = "20.21"
 threshold = "Checkpoints: restore at the three adversarial instants gives byte-equal delivered observations and physics digests over the next 10⁴ ticks on every tier."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G5:host", "G5:cuda", "G5:metal"]
+controls = ["NC-1509"]
 
 [[gate.part]]
 milestone = "M1"
@@ -2486,8 +2486,8 @@ claim_id = "GATE-SENS-06"
 section = "20.21"
 threshold = "Rolling shutter and beam instants: skew within 0.5 pixel of 19.2; seam displacement within 1 cm of 0.5 m; no fabricated blur across an impact; at most 5% added ray-stage cost."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:cuda", "G1:metal"]
+controls = ["NC-1489", "NC-1510"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2504,8 +2504,8 @@ claim_id = "GATE-SENS-07"
 section = "20.21"
 threshold = "Optical failure modes: the mirror, glass, steam and pattern-dropout cases of §20.20; every masked sample carries a reason; repeated reads through one pane fail together."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:cuda", "G1:metal"]
+controls = ["NC-1490", "NC-1491", "NC-1511"]
 
 [[gate.part]]
 milestone = "M3"
@@ -2522,8 +2522,8 @@ claim_id = "GATE-SENS-08"
 section = "20.21"
 threshold = "Observability: the corridor case and the four-dimensional gauge, by the linearized and the empirical form, agreeing to within 5% in the non-zero eigenvalues."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-1492", "NC-1512"]
 
 [[gate.part]]
 milestone = "M1"
@@ -2548,8 +2548,8 @@ claim_id = "GATE-SENS-09"
 section = "20.21"
 threshold = "Alias witness: the T-junction and the late-packet docking witnesses are found and pass the checker; on 64 planted layouts every planted alias is found and no false witness is reported."
 milestone = "M1"
-tier = ["unassigned"]
-controls = ["NC-0618"]
+tier = ["G0:host", "G1:host"]
+controls = ["NC-0618", "NC-1492", "NC-1493", "NC-1494", "NC-1513"]
 
 [[gate.part]]
 milestone = "M1"
@@ -2574,8 +2574,8 @@ claim_id = "GATE-SENS-10"
 section = "20.21"
 threshold = "Γ_obs: the two cases of §20.13 on every template; the equivariance test passes for members and fails for non-members."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-1495"]
 
 [[gate.part]]
 milestone = "M3"
@@ -2592,8 +2592,8 @@ claim_id = "GATE-SENS-11"
 section = "20.21"
 threshold = "Calibration: the triangle and four-sensor residual patterns; the planted bump recovered within 0.1° and 1 mm and attributed to the right node in 100 of 100 seeds."
 milestone = "M3"
-tier = ["unassigned"]
-controls = ["NC-0619"]
+tier = ["G1:host"]
+controls = ["NC-0619", "NC-1496", "NC-1497"]
 
 [[gate.part]]
 milestone = "M3"
@@ -2610,8 +2610,8 @@ claim_id = "GATE-SENS-12"
 section = "20.21"
 threshold = "Causal-policy test: the reference actor and every baseline controller pass; each of the five planted leaks fails."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G3:host", "G3:cuda", "G3:metal"]
+controls = ["NC-1514"]
 
 [[gate.part]]
 milestone = "M1"
@@ -2637,8 +2637,8 @@ claim_id = "GATE-SENS-13"
 section = "20.21"
 threshold = "Docking fixture: 344, 217 and 9 in exact arithmetic on `batch-cpu`, CUDA and Metal with identical bytes; guarded single precision with fallback gives zero final errors; the third-gain amendment reverses every admitted cell."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:cuda", "G1:metal"]
+controls = ["NC-1494", "NC-1498", "NC-1499", "NC-1515"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2655,8 +2655,8 @@ claim_id = "GATE-SENS-14"
 section = "20.21"
 threshold = "Sensor cards: every failure mode of §20.8 marked [S] has its first check passing, and every card field reports its provenance."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G4:host"]
+controls = ["NC-1516"]
 
 [[gate.part]]
 milestone = "M3"
@@ -8557,8 +8557,8 @@ claim_id = "GATE-SENS-15"
 section = "20.23"
 threshold = "The rectangular rows are exact; the swapped-order mutant is rejected; on the referee an impulse with grade `none` yields `overload: unknown` and an `undetermined` peak-load atom in 100 of 100 cases; on a compliant tier whose step resolves the pulse with at least 10 samples the clipped reading is within 2% of the closed form."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-1501"]
 
 [[gate.part]]
 milestone = "M2"
@@ -8575,8 +8575,8 @@ claim_id = "GATE-SENS-18"
 section = "20.25"
 threshold = "The rebound window reads 200 m/s² on the referee to 10⁻⁹ relative, and the adjacent windows read zero; the mutant without the jump term and the closed-closed window mutant both fail. The encoder fixture: +80 and −20 turns per second deliver bit-equal samples, `sense.alias` returns the pair, and the largest unambiguous speed is reported as 50 turns per second at ε = 0; after a planted packet loss the estimate is flagged `ambiguous` in 100 of 100 cases. The load-cell rows read +80.38 N and −23.62 N to 10⁻⁹, and each of the four card mutants (side, sign, origin, tare) changes the reading and is caught."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-1503", "NC-1504", "NC-1518", "NC-1519"]
 
 [[gate.part]]
 milestone = "M2"
@@ -8732,7 +8732,7 @@ threshold = "Each relation of §38.7 holds on 10⁴ random scenarios per tier it
 milestone = "M2"
 recurring = true
 tier = ["G3:host"]
-controls = ["NC-0546", "NC-0547", "NC-0577", "NC-0578", "NC-0579", "NC-0580", "NC-0581", "NC-0582", "NC-0583", "NC-0584", "NC-0585", "NC-0586", "NC-0587"]
+controls = ["NC-0546", "NC-0547", "NC-0577", "NC-0578", "NC-0579", "NC-0580", "NC-0581", "NC-0582", "NC-0583", "NC-0584", "NC-0585", "NC-0586", "NC-0587", "NC-1487"]
 
 [[gate.part]]
 milestone = "M2"
@@ -8812,8 +8812,8 @@ claim_id = "GATE-SENS-16"
 section = "20.24"
 threshold = "The box-and-mast case: hidden floor boundary at 1.000 m and 0.600 m within 1 cm; no hidden region beyond the body's front edge with the payload removed; a planted occlusion by a swinging limb is found and attributed to the link; lead and blind interval identical on every tier inside their determinism class"
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:cuda", "G1:metal"]
+controls = ["NC-1502"]
 
 [[gate.part]]
 milestone = "M3"
@@ -9147,8 +9147,8 @@ claim_id = "GATE-SENS-17"
 section = "20.24"
 threshold = "On 20 designs carrying payloads across stairs, a doorway and wet tiles under estimated state: mounts recommended by the optimizer cut the gap between privileged-state and estimated-state success by at least half; lead and blind interval correlate with the estimated-state failure rate at 0.65 or more"
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-1517"]
 
 [[gate.part]]
 milestone = "M4"

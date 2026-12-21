@@ -109,11 +109,11 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SAFE-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-08 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-10 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-SENS-04 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-05 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-08 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-09 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-SENS-12 | known-answer | open |  | **none registered** | — |
+| GATE-SENS-04 | known-answer | open |  | 0 of 3 caught | — |
+| GATE-SENS-05 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SENS-08 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-SENS-09 | known-answer | open |  | 0 of 5 caught | — |
+| GATE-SENS-12 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SINEW-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SINEW-02 | known-answer | open |  | 0 of 5 caught | — |
 | GATE-SINEW-04 | known-answer | open |  | 0 of 2 caught | — |
@@ -201,7 +201,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-FID-03 | fidelity | open |  | **none registered** | — |
 | GATE-FID-06 | known-answer | open |  | **none registered** | — |
 | GATE-FID-07 | fidelity | open |  | **none registered** | — |
-| GATE-GAUNT-03 | known-answer | open |  | 0 of 13 caught | — |
+| GATE-GAUNT-03 | known-answer | open |  | 0 of 14 caught | — |
 | GATE-GAUNT-06 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-GAUNT-07 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-HAB-01 | known-answer | open |  | 0 of 1 caught | — |
@@ -226,16 +226,16 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-REFLEX-01 | known-answer | open |  | **none registered** | — |
 | GATE-SAFE-06 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-07 | known-answer | open |  | 0 of 2 caught | — |
-| GATE-SENS-01 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-02 | fidelity | open |  | **none registered** | — |
-| GATE-SENS-03 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-04 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-05 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-06 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-12 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-13 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-15 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-18 | known-answer | open |  | **none registered** | — |
+| GATE-SENS-01 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-SENS-02 | fidelity | open |  | 0 of 1 caught | — |
+| GATE-SENS-03 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SENS-04 | known-answer | open |  | 0 of 3 caught | — |
+| GATE-SENS-05 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SENS-06 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-SENS-12 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SENS-13 | known-answer | open |  | 0 of 4 caught | — |
+| GATE-SENS-15 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SENS-18 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-SINEW-02 | known-answer | open |  | 0 of 5 caught | — |
 | GATE-SINEW-03 | fidelity | open |  | **none registered** | — |
 | GATE-SINEW-04 | known-answer | open |  | 0 of 2 caught | — |
@@ -382,13 +382,13 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SAFE-04 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-05 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-09 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-SENS-07 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-08 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-09 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-SENS-10 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-11 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-SENS-14 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-16 | known-answer | open |  | **none registered** | — |
+| GATE-SENS-07 | known-answer | open |  | 0 of 3 caught | — |
+| GATE-SENS-08 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-SENS-09 | known-answer | open |  | 0 of 5 caught | — |
+| GATE-SENS-10 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SENS-11 | known-answer | open |  | 0 of 3 caught | — |
+| GATE-SENS-14 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SENS-16 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SKEL-03 | known-answer | open |  | **none registered** | — |
 | GATE-SKEL-04 | known-answer | open |  | **none registered** | — |
 | GATE-SKEL-07 | known-answer | open |  | **none registered** | — |
@@ -526,7 +526,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-REFLEX-06 | design-comparison | open |  | **none registered** | — |
 | GATE-REFLEX-07 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-REFLEX-08 | known-answer | open |  | **none registered** | — |
-| GATE-SENS-17 | design-comparison | open |  | **none registered** | — |
+| GATE-SENS-17 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-SHIELD-01 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-SHIELD-02 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-SHIELD-03 | design-comparison | open |  | **none registered** | — |

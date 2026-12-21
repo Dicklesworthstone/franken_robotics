@@ -1,4 +1,4 @@
-# Machine-readable crate contract for frob-sense (RCB-08, N34-08).
+# Machine-readable crate contract for frob-sense (RCB-08, N34-08, N20b-21).
 
 [crate]
 name = "frob-sense"
@@ -7,7 +7,26 @@ rank = 5
 plane = "compute"
 determinism = "D0"
 evidence = "Tested"
-gates = []
+gates = [
+  "GATE-SENS-01",
+  "GATE-SENS-02",
+  "GATE-SENS-03",
+  "GATE-SENS-04",
+  "GATE-SENS-05",
+  "GATE-SENS-06",
+  "GATE-SENS-07",
+  "GATE-SENS-08",
+  "GATE-SENS-09",
+  "GATE-SENS-10",
+  "GATE-SENS-11",
+  "GATE-SENS-12",
+  "GATE-SENS-13",
+  "GATE-SENS-14",
+  "GATE-SENS-15",
+  "GATE-SENS-16",
+  "GATE-SENS-17",
+  "GATE-SENS-18",
+]
 refusals = ["FROB-REF-443"]
 
 [budgets]
@@ -19,3 +38,210 @@ on_budget = "reference-path"
 on_calibration = "reference-path"
 
 [features]
+
+# Sensorium chapter (§20.21, §20.23, §20.24, §20.25, §40) owner declarations
+# registered by N20b-21. Kill-gate owner declarations (`KILL-ALIAS`, `KILL-SCHED`,
+# `KILL-EXPOSURE`, `KILL-VISIBILITY`) are written by each kill gate's deciding
+# bead (`N20a-43`, `N20a-11`, `N20a-27`, `N20b-38`) per N20b-21 §3.
+
+[[gate]]
+id = "GATE-SENS-01"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["1", "5", "0.10", "2.5"]
+criterion = "Depth against analytic scenes within 1 mm plus the brick bound; the three IMU cases (at rest (0, 0, +g) with zero rate; free fall zero; free fall spinning at 5 rad/s with a 0.10 m perpendicular offset 2.5 m/s² toward the axis) and the turntable case; lidar beam geometry and instants match the pattern definition"
+measured_by = ["BD-099", "BD-187", "N20b-44", "N20b-22"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+notes = "recorded_by: M2=N20b-22. The register has no M1 part of GATE-SENS-01; BD-099's G1 receipt of the referee IMU rows at M1 is evidence, and N20b-22 records M2 from its own G1 run at one commit including the referee rows."
+
+[[gate]]
+id = "GATE-SENS-02"
+role = "owner"
+claim = "fidelity"
+milestone_parts = ["M2: whole"]
+threshold_numbers = []
+criterion = "Sensor outputs, masks and delivered-observation digests agree across backends inside their determinism class"
+measured_by = ["BD-187", "N20b-22"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+notes = "recorded_by: M2=N20b-22. Cross-backend sensor outputs, masks, and delivered-observation digests inside determinism class."
+
+[[gate]]
+id = "GATE-SENS-03"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = []
+criterion = "Noninterference: all five properties hold on the standard battery; the draw-order control fails"
+measured_by = ["BD-215", "N20b-15"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+notes = "recorded_by: M2=N20b-15 (BD-215 supplies G3 and G5 receipts)."
+
+[[gate]]
+id = "GATE-SENS-04"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: CPU", "M2: every tier"]
+threshold_numbers = ["400/30", "1000000000"]
+criterion = "Clock contract: the 400/30 schedule exactly; zero drift against rational arithmetic over 10⁹ ticks; the impulse and arrival cases; identical schedules on every tier"
+measured_by = ["N20a-44", "BD-078", "N20a-06", "BD-189"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+kill = "KILL-SCHED"
+notes = "recorded_by: M1=N20a-44, M2=BD-189. Round-4 notes 1 & 2: N20a-44 records M1 (CPU and referee) covering KA-471..KA-476 (both BD-078 and N20a-06 rows); BD-189 records M2 (every tier)."
+
+[[gate]]
+id = "GATE-SENS-05"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: CPU", "M2: every tier"]
+threshold_numbers = ["10000"]
+criterion = "Checkpoints: restore at the three adversarial instants gives byte-equal delivered observations and physics digests over the next 10⁴ ticks on every tier"
+measured_by = ["N20a-44", "BD-098", "BD-189"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+notes = "recorded_by: M1=N20a-44, M2=BD-189. Round-4 note 2: N20a-44 records M1 (CPU, BD-098 rows); BD-189 records M2 (every tier)."
+
+[[gate]]
+id = "GATE-SENS-06"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["0.5", "19.2", "1", "0.05"]
+criterion = "Rolling shutter and beam instants: skew within 0.5 pixel of 19.2; seam displacement within 1 cm of 0.5 m; no fabricated blur across an impact; at most 5% added ray-stage cost"
+measured_by = ["BD-188"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+kill = "KILL-EXPOSURE"
+notes = "recorded_by: M2=BD-188. Paired with KILL-EXPOSURE (decided by N20a-27, recorded by BD-188)."
+
+[[gate]]
+id = "GATE-SENS-07"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = []
+criterion = "Optical failure modes: the mirror, glass, steam and pattern-dropout cases; every masked sample carries a reason; repeated reads through one pane fail together"
+measured_by = ["BD-237"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+notes = "recorded_by: M3=BD-237."
+
+[[gate]]
+id = "GATE-SENS-08"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: linearized form on the CPU, as needed by the mission slice", "M3: whole"]
+threshold_numbers = ["0.05"]
+criterion = "Observability: the corridor case and the four-dimensional gauge, by the linearized and the empirical form, agreeing to within 5% in the non-zero eigenvalues"
+measured_by = ["BD-120", "BD-239"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+notes = "recorded_by: M1=BD-120, M3=BD-239. Discrepancy note for N40-09 amendment (reported to lead): registries/gates.toml prints M1 scope 'docking rows' per §40, but the observability gate has no docking rows; Sensorium reads the M1 part as the linearized form on the CPU needed by the first mission slice (N20a-47 reads the BD-120 record back)."
+
+[[gate]]
+id = "GATE-SENS-09"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: docking rows", "M3: whole"]
+threshold_numbers = ["64"]
+criterion = "Alias witness: the T-junction and the late-packet docking witnesses are found and pass the checker; on 64 planted layouts every planted alias is found and no false witness is reported"
+measured_by = ["BD-134", "BD-240", "N20b-13"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+kill = "KILL-ALIAS"
+notes = "recorded_by: M1=BD-134, M3=BD-240. M1 docking rows recorded by BD-134 (N20a-48 reads back); M3 recorded by BD-240; read by KILL-ALIAS."
+
+[[gate]]
+id = "GATE-SENS-10"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = []
+criterion = "Γ_obs: the two cases of the symmetry subsection on every template; the equivariance test passes for members and fails for non-members"
+measured_by = ["BD-241", "N20b-01", "N20b-02", "N20b-03"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+notes = "recorded_by: M3=N20b-03 (BD-241 supplies receipts)."
+
+[[gate]]
+id = "GATE-SENS-11"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["0.1", "1", "100"]
+criterion = "Calibration: the triangle and four-sensor residual patterns; the planted bump recovered within 0.1° and 1 mm and attributed to the right node in 100 of 100 seeds"
+measured_by = ["BD-242", "N20b-04", "N20b-05", "N20b-06", "N20b-07"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+notes = "recorded_by: M3=N20b-07 (BD-242 supplies receipts)."
+
+[[gate]]
+id = "GATE-SENS-12"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: CPU", "M2: every tier"]
+threshold_numbers = []
+criterion = "Causal-policy test: the reference actor and every baseline controller pass; each of the five planted leaks fails"
+measured_by = ["BD-119", "N20b-11", "N20b-12", "BD-215"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+notes = "recorded_by: M1=N20b-11, M2=BD-215 (M1 CPU recorded by N20b-11; M2 every tier recorded by BD-215 citing N20b-12 receipts)."
+
+[[gate]]
+id = "GATE-SENS-13"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["344", "217", "9", "327", "17", "0"]
+criterion = "Docking fixture: 344, 217 and 9 in exact arithmetic on `batch-cpu`, CUDA and Metal with identical bytes; guarded single precision with fallback gives zero final errors; the third-gain amendment reverses every admitted cell (exact enumeration: every admitted cell with positive read error, 327 of 344; the 17 cells with ε = 0 stay admitted)"
+measured_by = ["BD-190", "N20b-13", "N20b-14"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+notes = "recorded_by: M2=BD-190 (cites host rows of N20b-13 and N20b-14). Discrepancy note for N40-09 amendment (reported to lead): registries/gates.toml brief says 'the third-gain amendment reverses every admitted cell'; exact enumeration shows it reverses every admitted cell with positive read error (327 of 344), while the 17 cells with ε = 0 stay admitted."
+
+[[gate]]
+id = "GATE-SENS-14"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = []
+criterion = "Sensor cards: every failure mode of the failure-mode table marked Solid has its first check passing, and every card field reports its provenance"
+measured_by = ["BD-238"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+notes = "recorded_by: M3=BD-238."
+
+[[gate]]
+id = "GATE-SENS-15"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["10", "50", "100", "0.02"]
+criterion = "The rectangular rows are exact (10 N and 50 N); the swapped-order mutant is rejected; on the referee an impulse with grade `none` yields `overload: unknown` and an `undetermined` peak-load atom in 100 of 100 cases; on a compliant tier whose step resolves the pulse with at least 10 samples the clipped reading is within 2% of the closed form"
+measured_by = ["N20b-28", "N20b-29", "N20b-30", "N20b-31"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+notes = "recorded_by: M2=N20b-31. Late gate (N40-10, §20.23)."
+
+[[gate]]
+id = "GATE-SENS-16"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["1.000", "0.600", "1"]
+criterion = "The box-and-mast case: hidden floor boundary at 1.000 m and 0.600 m within 1 cm; no hidden region beyond the body's front edge with the payload removed; a planted occlusion by a swinging limb is found and attributed to the link; lead and blind interval identical on every tier inside their determinism class"
+measured_by = ["N20b-32", "N20b-33", "N20b-34"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+notes = "recorded_by: M3=N20b-34. Late gate (N40-10, §20.24)."
+
+[[gate]]
+id = "GATE-SENS-17"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["20", "1/2", "0.65"]
+criterion = "On 20 designs carrying payloads across stairs, a doorway and wet tiles under estimated state: mounts recommended by the optimizer cut the gap between privileged-state and estimated-state success by at least half; lead and blind interval correlate with the estimated-state failure rate at 0.65 or more"
+measured_by = ["N20b-37", "N20b-36"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+kill = "KILL-VISIBILITY"
+notes = "recorded_by: M4=N20b-37 (inputs N20b-36). Late gate (N40-10, §20.24); paired with KILL-VISIBILITY (N40-29)."
+
+[[gate]]
+id = "GATE-SENS-18"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["200", "1/1000000000", "80", "-20", "50", "0", "100", "80.38", "-23.62"]
+criterion = "The rebound window reads 200 m/s² on the referee to 10⁻⁹ relative, and the adjacent windows read zero; the mutant without the jump term and the closed-closed window mutant both fail. The encoder fixture: +80 and −20 turns per second deliver bit-equal samples, the alias verb returns the pair, and the largest unambiguous speed is reported as 50 turns per second at ε = 0; after a planted packet loss the estimate is flagged `ambiguous` in 100 of 100 cases. The load-cell rows read +80.38 N and −23.62 N to 10⁻⁹, and each of the four card mutants (side, sign, origin, tare) changes the reading and is caught"
+measured_by = ["N20b-39", "N20b-40", "N20b-41", "N20b-42"]
+script = "scripts/e2e/sensorium_gates_status.sh"
+notes = "recorded_by: M2=N20b-42. Late gate (N40-10, §20.25)."

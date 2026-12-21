@@ -1182,3 +1182,12 @@ column = "tolerance"
 rows = ["KA-336"]
 bead = "N15b-21"
 note = "Settled KA-336 tolerance from to-set to rel 0.005 (0.5% steady speed, paired with 1e-9 settled per-step and 1e-6 accumulated port-balance residual tolerances) via surviving Moonshot pilot PILOT-SINEW-02 (receipt blake3:af71c78cacdd4698e8115380dc4ecdcad3ee7a2e7f5a1bcd9546f918f279a6d2)."
+
+[[change]]
+date = "2026-12-21"
+kind = "obligation-closed"
+chapter = "Sinew"
+column = "tolerance"
+rows = ["KA-334"]
+bead = "N15b-22"
+note = "Settled KA-334 tolerances from to-set to rel 1e-6 (settled thrust 1e-6 rel, settled induced and shaft power 1e-5 rel, accumulated ledger residual 1e-6 of shaft energy) via surviving Moonshot pilot PILOT-SINEW-03 (receipt blake3:0fbda828e1d45e8e7f5b113bf8167608ba6dfebd936cb7713fc08367f91f2ff1)."

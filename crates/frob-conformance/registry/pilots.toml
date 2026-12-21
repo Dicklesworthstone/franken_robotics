@@ -2588,4 +2588,45 @@ ceiling = { statement = "opens the hybrid variant; no speed benefit", value = "n
 fallback = { ships = "no rotor port; the hybrid variant withdrawn", tier = "S", kill_gate = "KILL-SINEW-ROTOR" }
 cost = { cpu_core_h = "0.0167", gpu_h = "0", wall_h = "0.0167", envelope = "E0" }
 tool = { name = "tools/pilots/sinew_rotor_hover.py", pin = "blake3:210164278697cd7e809f810c480163e6803d98f8be068e6de9eaef72c55da105", site = "host" }
-status = "registered"
+status = "falsifier-rejected"
+
+[[pilot.result]]
+date = "2026-12-21"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:478b9ed0d9d3c05caccb1ba92d062d8c3503b0438e24194bdd628e598206be33"
+site = "host"
+environment = "Darwin arm64, CPython 3, pure standard-library f64/Fraction arithmetic, single CPU core under E0"
+commands = [
+  "python3 -I -B tools/pilots/sinew_rotor_hover.py",
+  "python3 -I -B tools/pilots/test_sinew_rotor_hover.py -v",
+  "scripts/e2e/pilot_sinew_rotor_hover.sh"
+]
+values = [
+  { name = "hand_thrust_per_rotor_n", observed = "4.905000", expected = "4.905", kind = "exact" },
+  { name = "hand_omega_rad_s", observed = "1030.589948", expected = "1030.6", kind = "exact" },
+  { name = "hand_v_i_m_s", observed = "7.982915", expected = "7.983", kind = "exact" },
+  { name = "hand_P_i_per_rotor_w", observed = "39.156200", expected = "39.156", kind = "exact" },
+  { name = "hand_P_i_total_w", observed = "156.624800", expected = "156.6", kind = "exact" },
+  { name = "hand_P_shaft_per_rotor_w", observed = "55.937429", expected = "55.937", kind = "exact" },
+  { name = "hand_P_shaft_total_w", observed = "223.749715", expected = "223.7", kind = "exact" },
+  { name = "hand_Q_aero_per_rotor_nm", observed = "0.05427710", expected = "0.05428", kind = "exact" },
+  { name = "hand_rotor_ke_per_rotor_j", observed = "10.621156", expected = "10.6", kind = "exact" },
+  { name = "settled_thrust_max_rel_err", observed = "7.240664e-10", expected = "<= 1e-6", kind = "bound" },
+  { name = "settled_P_i_max_rel_err", observed = "1.213396e-09", expected = "<= 1e-5", kind = "bound" },
+  { name = "settled_P_shaft_max_rel_err", observed = "5.181914e-10", expected = "<= 1e-5", kind = "bound" },
+  { name = "axial_total_shaft_energy_j", observed = "2240.029473", expected = "~2240 J", kind = "exact" },
+  { name = "axial_accum_residual_j", observed = "-5.656872e-13", expected = "0 J", kind = "bound" },
+  { name = "axial_accum_residual_rel", observed = "2.525356e-16", expected = "<= 1e-6", kind = "bound" },
+  { name = "hover_only_control_residual_j", observed = "-3.924000", expected = "~-3.924 J (-m*g*dh)", kind = "bound" },
+  { name = "hover_only_control_residual_rel", observed = "1.753308e-03", expected = "> 1e-6 (caught)", kind = "bound" },
+  { name = "no_air_port_control_residual_j", observed = "2236.105473", expected = "~2236 J (exported air energy)", kind = "bound" },
+  { name = "no_air_port_control_residual_rel", observed = "9.982482e-01", expected = "> 1e-6 (caught)", kind = "bound" }
+]
+verdict = "falsifier-rejected"
+limits = [
+  "Tests lumped axial momentum-theory bookkeeping only (figure of merit FM = 0.70 and c_T = 0.012 are Estimated card values); blade-element, forward-flight, ground-effect, and cross-wind aerodynamics are out of scope.",
+  "Vortex-ring descent (v_c < -0.5 * v_i_hover) has no momentum-theory solution and is refused by the stepped model; descent regimes outside axial momentum theory are out of scope.",
+  "Pilot survival satisfies only the physics/ledger clause of KILL-SINEW-ROTOR and does not create a consumer; the M6 consumer inventory clause is decided separately by N15b-23."
+]
+receipt = "blake3:0fbda828e1d45e8e7f5b113bf8167608ba6dfebd936cb7713fc08367f91f2ff1"
+synthetic = false

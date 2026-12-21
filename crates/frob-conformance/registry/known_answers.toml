@@ -6022,16 +6022,17 @@ owner = "KILL-SINEW-ROTOR"
 fixture = "sinew-rotor-hover"
 same_as = ""
 case = "Hover of the rotor port (Moonshot)"
-truth = { kind = "text", value = "Thrust equals weight; ideal induced power T^(3/2)/√(2·ρ·A); the energy ledger closes for the hovering body" }
-tolerance = { kind = "to-set" }
+truth = { kind = "text", value = "Thrust equals weight (1e-6 rel); ideal induced power T^(3/2)/√(2·ρ·A) and shaft power P_i/FM (1e-5 rel); the energy ledger closes for the hovering body (accumulated residual <= 1e-6 of shaft energy)" }
+tolerance = { kind = "rel", value = "1e-6" }
 tier = "G1"
 sites = ["referee"]
 control = { text = "(set: N15b-36) N15b-36:mutant-rotor-no-air-port (the ledger without the air port shows a deficit equal to the exported energy) and N15b-36:mutant-rotor-hover-only-inflow (hover inflow during a climb leaves a residual about −3.92 J against the climb work) (KILL-SINEW-ROTOR)", nc = [] }
 derivation = "docs/derivations/sinew-rotor-hover.md"
-label = "DESIGN"
+label = "DESIGN pilot PILOT-SINEW-03"
 due = "M6"
 printed = ""
 slug = ""
+amendment = "2026-12-21 (d7f2ae84, N15b-22): set KA-334 tolerances from PILOT-SINEW-03 (settled thrust 1e-6 rel, settled induced and shaft power 1e-5 rel, accumulated ledger residual 1e-6 of shaft energy)"
 
 [[ka]]
 id = "KA-335"

@@ -1,8 +1,10 @@
 +++
+pilot = "PILOT-SINEW-03"
+
 [[row]]
 id = "KA-334"
 carrier = "N15b-22, N15b-36"
-tests = ["frob-conformance::sinew_rotor_pilot_hand_values (N15b-22)", "frob-actuate::hover_bench_settles (N15b-36)", "scripts/e2e/sinew_rotor_port.sh (N15b-36)"]
+tests = ["frob-conformance::sinew_rotor_pilot_hand_values (N15b-22)", "frob-conformance::ka_334_tolerances_set (N15b-22)", "frob-actuate::hover_bench_settles (N15b-36)", "scripts/e2e/pilot_sinew_rotor_hover.sh (N15b-22)", "scripts/e2e/sinew_rotor_port.sh (N15b-36)"]
 +++
 
 # Rotor Port Hover Momentum Theory and Air Port Ledger (Moonshot)
@@ -25,7 +27,10 @@ $r = 0.10\text{ m}$, $\rho = 1.225\text{ kg/m}^3$, $\text{FM} = 0.70$, $g = 9.81
 
 ## Error Budget and Negative Controls (Review Note #893)
 
-- Tolerance: `to set` (`KILL-SINEW-ROTOR`, M6, G1 · referee; tolerances registered by pilot `N15b-22`).
+- Tolerances (`KILL-SINEW-ROTOR`, M6, G1 · referee; registered by pilot `PILOT-SINEW-03` / `N15b-22`, receipt `blake3:0fbda828e1d45e8e7f5b113bf8167608ba6dfebd936cb7713fc08367f91f2ff1`):
+  - Settled thrust within `1e-6` relative of body weight $m g$ (primary registry tolerance `rel 1e-6`).
+  - Settled ideal induced power $P_i$ and shaft power $P_i / \text{FM}$ within `1e-5` relative of their exact hover values.
+  - Accumulated body+rotor+air-port energy ledger residual over the 10 s hover-and-climb run at most `1e-6` of total shaft energy in double precision.
 - Negative controls (`(set: N15b-36)`): `N15b-36:mutant-rotor-no-air-port` (ledger shows deficit
-  equal to exported air-port energy) and `N15b-36:mutant-rotor-hover-only-inflow` (hover inflow
-  formula during a climb leaves a residual of about $-3.92\text{ J}$).
+  equal to exported air-port energy, $+2236.11\text{ J}$) and `N15b-36:mutant-rotor-hover-only-inflow` (hover inflow
+  formula during a climb leaves a residual of about $-3.924\text{ J}$).

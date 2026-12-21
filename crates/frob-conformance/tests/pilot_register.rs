@@ -4276,3 +4276,219 @@ fn ka_336_expression_and_tolerance_set() {
         "KA-336 derivation must name carrier N15b-21"
     );
 }
+
+// ===========================================================================
+// N15b-22: PILOT-SINEW-03 rotor-port hover and axial-climb ledger (Moonshot)
+// ===========================================================================
+
+#[test]
+fn sinew_rotor_pilot_row_complete() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let gates = GateRegistry::load(&root).expect("load live gates.toml");
+
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-SINEW-03")
+        .expect("PILOT-SINEW-03 must exist in pilots.toml");
+    assert_eq!(rec.bead, "N15b-22");
+    assert_eq!(rec.tier, PilotTier::M);
+    assert_eq!(rec.mechanism, "rotor port for flight");
+    assert_eq!(rec.work_package, "BD-419");
+    assert_eq!(rec.milestone.as_deref(), Some("M6"));
+    assert_eq!(rec.fallback.kill_gate, "KILL-SINEW-ROTOR");
+    assert!(gates.is_kill_gate("KILL-SINEW-ROTOR"));
+    assert!(rec.fallback.ships.contains("hybrid variant withdrawn"));
+    assert!(rec.falsifier.contains("1e-6"));
+    assert!(!rec.ceiling.statement.trim().is_empty());
+    assert!(!rec.ceiling.value.trim().is_empty());
+
+    assert!(
+        root.join("docs/epics/rotor-port.md").is_file(),
+        "epic BD-419 short plan docs/epics/rotor-port.md must exist"
+    );
+
+    let proto_bytes =
+        fs::read(root.join(&rec.protocol.path)).expect("read sinew-rotor-hover protocol file");
+    let expected_hex = rec
+        .protocol
+        .blake3
+        .strip_prefix("blake3:")
+        .unwrap_or(&rec.protocol.blake3);
+    assert_eq!(hash_blob(&proto_bytes).to_hex(), expected_hex);
+    assert_eq!(
+        effective_status(rec, Some(&root), None),
+        PilotStatus::FalsifierRejected
+    );
+    assert!(
+        !rec.results.is_empty(),
+        "PILOT-SINEW-03 must carry a recorded result"
+    );
+
+    let rcpt_hex = rec.results[0]
+        .receipt_hash()
+        .expect("PILOT-SINEW-03 receipt hash");
+    let rcpt_bytes = fs::read(root.join(format!("receipts/pilots/{rcpt_hex}.json")))
+        .expect("read committed sinew-rotor-hover receipt");
+    assert_eq!(hash_blob(&rcpt_bytes).to_hex(), rcpt_hex);
+
+    frob_conformance::pilots::check_printout_matches(&root)
+        .expect("docs/delivery/pilots.md must match pilots.toml byte-for-byte");
+}
+
+#[test]
+fn sinew_rotor_pilot_registered_before_result() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-SINEW-03")
+        .expect("PILOT-SINEW-03 must exist in pilots.toml");
+    assert!(
+        !rec.results.is_empty(),
+        "PILOT-SINEW-03 result must be appended after registration"
+    );
+    let res = &rec.results[0];
+    assert_eq!(res.protocol_blake3, rec.protocol.blake3);
+    assert!(
+        res.date >= rec.protocol.frozen,
+        "result date {} must follow or equal registration date {}",
+        res.date,
+        rec.protocol.frozen
+    );
+    let reg_seq: u64 = rec.protocol.ledger_seq.trim().parse().expect("reg seq");
+    let res_seq: u64 = res
+        .ledger_seq
+        .as_deref()
+        .expect("res seq")
+        .trim()
+        .parse()
+        .expect("res seq int");
+    assert!(
+        res_seq > reg_seq,
+        "result ledger_seq {res_seq} must strictly follow registration ledger_seq {reg_seq}"
+    );
+
+    let rcpt_hex = res.receipt_hash().expect("PILOT-SINEW-03 receipt hash");
+    let rcpt_bytes = fs::read(root.join(format!("receipts/pilots/{rcpt_hex}.json")))
+        .expect("read committed sinew-rotor-hover receipt");
+    assert_eq!(hash_blob(&rcpt_bytes).to_hex(), rcpt_hex);
+
+    let gates_text =
+        fs::read_to_string(root.join("registries/gates.toml")).expect("read registries/gates.toml");
+    assert!(
+        gates_text.contains("id = \"AMD-0027\"")
+            && gates_text.contains("gate = \"KILL-SINEW-ROTOR\"")
+            && gates_text.contains("PILOT-SINEW-03"),
+        "registries/gates.toml must carry AMD-0027 binding KILL-SINEW-ROTOR reads to PILOT-SINEW-03"
+    );
+}
+
+#[test]
+fn sinew_rotor_pilot_hand_values() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-SINEW-03")
+        .expect("PILOT-SINEW-03 must exist in pilots.toml");
+    let res = rec
+        .results
+        .first()
+        .expect("PILOT-SINEW-03 result must exist");
+
+    let lookup = |name: &str| -> f64 {
+        res.values
+            .iter()
+            .find(|v| v.name == name)
+            .unwrap_or_else(|| panic!("missing `{name}` in PILOT-SINEW-03 result values"))
+            .observed
+            .parse::<f64>()
+            .unwrap_or_else(|e| panic!("parse `{name}`: {e}"))
+    };
+
+    let (m, n_rotors, r, rho, c_t, fm, g) = (
+        2.0_f64, 4.0_f64, 0.10_f64, 1.225_f64, 0.012_f64, 0.70_f64, 9.81_f64,
+    );
+    let area = std::f64::consts::PI * r * r;
+    let thrust = m * g / n_rotors;
+    let omega = (thrust / (c_t * rho * area)).sqrt() / r;
+    let v_i = (thrust / (2.0 * rho * area)).sqrt();
+    let p_i = thrust * v_i;
+    let p_shaft = p_i / fm;
+    let q_aero = p_shaft / omega;
+
+    let checks: [(&str, f64, f64); 5] = [
+        ("hand_omega_rad_s", omega, 1030.6),
+        ("hand_v_i_m_s", v_i, 7.983),
+        ("hand_P_i_per_rotor_w", p_i, 39.156),
+        ("hand_P_shaft_per_rotor_w", p_shaft, 55.937),
+        ("hand_Q_aero_per_rotor_nm", q_aero, 0.05428),
+    ];
+
+    for (key, exact_val, ref_val) in checks {
+        assert!(
+            ((exact_val - ref_val) / exact_val).abs() < 1e-3,
+            "{key}: recomputed {exact_val} vs ref {ref_val}"
+        );
+        let obs = lookup(key);
+        assert!(
+            ((obs - exact_val) / exact_val).abs() < 1e-3,
+            "{key}: observed {obs} vs recomputed {exact_val}"
+        );
+    }
+}
+
+#[test]
+fn ka_334_tolerances_set() {
+    use frob_conformance::known_answers::load_derivation_file;
+    use frob_core::testkit::registry::{KnownAnswers, Tolerance};
+
+    let root = workspace_root();
+    let (ka, exists) = KnownAnswers::load(&root).expect("load live known_answers.toml");
+    assert!(exists, "known_answers.toml must exist");
+    let row = ka.get("KA-334").expect("KA-334 must exist");
+
+    assert_eq!(row.owner, "KILL-SINEW-ROTOR");
+    assert_eq!(row.tolerance, Tolerance::Rel("1e-6".to_owned()));
+    assert!(
+        row.sites.iter().any(|s| s == "referee"),
+        "KA-334 must include the referee site, got {:?}",
+        row.sites
+    );
+    assert!(
+        row.label.contains("PILOT-SINEW-03"),
+        "KA-334 label must name PILOT-SINEW-03, got `{}`",
+        row.label
+    );
+    assert!(
+        row.truth.value.contains("1e-6") && row.truth.value.contains("1e-5"),
+        "KA-334 truth must carry all three registered tolerances (1e-6 thrust/residual, 1e-5 power), got `{}`",
+        row.truth.value
+    );
+    assert!(
+        row.amendment.contains("PILOT-SINEW-03")
+            && row.amendment.contains("1e-6")
+            && row.amendment.contains("1e-5"),
+        "KA-334 amendment must name PILOT-SINEW-03 and all three tolerances, got `{}`",
+        row.amendment
+    );
+
+    let deriv = load_derivation_file(&root, &row.derivation)
+        .expect("parse KA-334 derivation file")
+        .expect("KA-334 derivation file must exist");
+    assert_eq!(
+        deriv.front_matter.pilot.as_deref(),
+        Some("PILOT-SINEW-03"),
+        "KA-334 derivation front matter must name PILOT-SINEW-03"
+    );
+    assert!(
+        deriv.front_matter.row_entries.iter().any(
+            |e| e.id == "KA-334" && e.carrier.as_deref().is_some_and(|c| c.contains("N15b-22"))
+        ),
+        "KA-334 derivation must name carrier N15b-22"
+    );
+}

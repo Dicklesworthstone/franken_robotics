@@ -35,6 +35,7 @@ src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 for rel in [
     "crates/frob-conformance/registry/known_answers.toml",
     "crates/frob-conformance/registry/allocations.toml",
+    "crates/frob-conformance/registry/controls.toml",
     "crates/frob-conformance/registry/coverage_plan_time.toml",
     "registries/gates.toml",
 ]:
@@ -91,8 +92,13 @@ errors = []
 if (root / "crates/frob-conformance/registry/known_answers/safe.toml").exists():
     errors.append("private-file: forbidden second known-answer file registry/known_answers/safe.toml exists")
 
-ka_rows = tomllib.loads((root / "crates/frob-conformance/registry/known_answers.toml").read_text(encoding="utf-8"))["ka"]
-alloc_blocks = tomllib.loads((root / "crates/frob-conformance/registry/allocations.toml").read_text(encoding="utf-8"))["block"]
+registry = root / "crates/frob-conformance/registry"
+ka_rows = tomllib.loads((registry / "known_answers.toml").read_text(encoding="utf-8"))["ka"]
+alloc_blocks = tomllib.loads((registry / "allocations.toml").read_text(encoding="utf-8"))["block"]
+controls = tomllib.loads((registry / "controls.toml").read_text(encoding="utf-8"))["control"]
+by_nc = {c["id"]: c for c in controls}
+if len(by_nc) != len(controls):
+    errors.append("duplicate control identifier in controls.toml")
 gates = {g["id"] for g in tomllib.loads((root / "registries/gates.toml").read_text(encoding="utf-8"))["gate"]}
 
 seen_ids = set()
@@ -119,7 +125,7 @@ else:
     blk = n37_blks[0]
     late_ids = [f"KA-{n:03d}" for n in range(blk["first"], blk["last"] + 1)]
 
-by_id = {r["id"]: r for r in ka_rows}
+by_id = {r["id"]: r for r in ka_rows if r.get("id")}
 app_ids = [f"KA-{n}" for n in range(827, 836)]
 all_ids = app_ids + late_ids
 m_num = int(milestone[1:])
@@ -131,15 +137,28 @@ for rid in all_ids:
         continue
     if row.get("owner") not in gates:
         errors.append(f"{rid}: unknown owner gate `{row.get('owner')}`")
-    ct = row.get("control", {}).get("text", "").strip()
+    cell = row.get("control") or {}
+    ct = str(cell.get("text", "")).strip()
     if not ct or ct.lower() == "none stated":
         errors.append(f"missing-control: {rid} has no stated or supplied control")
+    links = cell.get("nc") or []
+    if len(links) != len(set(links)):
+        errors.append(f"{rid}: duplicate control link")
+    for nc in links:
+        ctrl = by_nc.get(nc)
+        if not ctrl or ctrl.get("seed") != rid or row["owner"] not in ctrl.get("gate", []):
+            errors.append(f"{rid}: {nc} does not protect {row['owner']}")
     dp = root / row.get("derivation", "")
     if not dp.is_file() or rid not in dp.read_text(encoding="utf-8"):
         errors.append(f"{rid}: derivation `{row.get('derivation')}` missing or omits {rid}")
+    unset = (row.get("tolerance") or {}).get("kind") == "to-set"
+    if unset:
+        errors.append(f"{rid}: safety row must have exact tolerance, got to-set")
+    missing = [name for name, needed in (("control", not links), ("tolerance", unset)) if needed]
+    elig = "obligation:" + "+".join(missing) if missing else "eligible"
     due_num = int(row.get("due", "M9")[1:])
-    status = "due" if due_num <= m_num else f"not-yet-due:{row.get('due')}"
-    print(f"ROW\t{rid}\t{row.get('slug','') or '-'}\t{row.get('owner','')}\t{row.get('due','')}\t{status}")
+    due_state = "due" if due_num <= m_num else f"not-yet-due:{row.get('due')}"
+    print(f"ROW\t{rid}\t{row.get('tier','')}\t{row.get('due','')}\t{due_state}\t{elig}")
 
 if errors:
     for e in errors:
@@ -147,6 +166,104 @@ if errors:
     raise SystemExit(1)
 PY
 }
+
+# N38a-13 selects the carrier table from each row's tier when invoked through
+# g1_known_answers -- ch:37 (spanning G0, G1, G4 and G5 Safety rows).
+_n37_tier_outcomes() {
+  python3 -B - "$@" <<'PY'
+from collections import Counter
+import json, pathlib, sys, tomllib
+
+root, receipt, seed, code, milestone = sys.argv[1:]
+registry = pathlib.Path(root) / "crates/frob-conformance/registry"
+data = json.loads(pathlib.Path(receipt).read_bytes())
+
+def require(ok, detail):
+    if not ok:
+        raise SystemExit(f"FAIL: {receipt}: {detail}")
+
+for key, expected in [("schema", "frob.gauntlet.receipt/1"), ("tier", "G1"),
+                      ("filter", "ch:37"), ("seed", int(seed))]:
+    require(data[key] == expected, f"{key}={data[key]!r}, expected {expected!r}")
+
+m_num = int(milestone[1:])
+all_ka = tomllib.loads((registry / "known_answers.toml").read_text(encoding="utf-8"))["ka"]
+rows = {
+    (r["id"] or r["slug"]): r
+    for r in all_ka
+    if (r.get("section", "").startswith("§37.") or r.get("section", "").strip() == "§37")
+    and int(r["due"][1:]) <= m_num
+}
+require(bool(rows), f"no §37 rows due at {milestone}")
+expected = Counter((f"ka:{rid}@{s}", s) for rid, r in rows.items() for s in r["sites"])
+actual = Counter((e["id"], e["site"]) for e in data["entries"])
+require(actual == expected, f"missing={expected-actual}, unexpected={actual-expected}")
+entries = {e["id"]: e for e in data["entries"]}
+
+counts = Counter()
+gate = "GATE-GAUNT-02"
+controls = {"NC-0544": gate, "NC-0545": gate}
+for rid, row in rows.items():
+    states = set()
+    pending = not row["control"]["nc"] or row["tolerance"]["kind"] == "to-set"
+    for site in row["sites"]:
+        entry = entries[f"ka:{rid}@{site}"]
+        state = entry["outcome"]
+        allowed = ("obligation",) if pending else ("pass", "unbound", "skipped")
+        require(state in allowed, f"{entry['id']} {state}: {entry.get('first_diff')}")
+        if state == "skipped":
+            counts["skipped_sites"] += 1
+        if state == "pass":
+            measured = entry.get("measured") or {}
+            require(measured.get("value") and measured.get("threshold"), f"{entry['id']}: no measurement")
+        states.add(state)
+        print(f"site_{rid}_{row['tier']}_{site}_{state}\t1")
+    if pending:
+        outcome = "obligation"
+        counts["overdue"] += int(row["due"][1:]) <= 3
+    else:
+        controls.update(dict.fromkeys(row["control"]["nc"], row["owner"]))
+        if "unbound" in states:
+            outcome = "unbound"
+        elif states == {"pass"}:
+            outcome = "pass"
+        else:
+            outcome = "fail"
+    counts[outcome] += 1
+
+seen = Counter((c["id"], c["gate"], c["outcome"]) for c in data["controls"])
+require(seen == Counter((nc, owner, "caught") for nc, owner in controls.items()),
+        f"missing, unexpected or missed controls: {seen}")
+account = data["counts"]["known_answers"]
+for key, value in dict(
+    due=len(rows),
+    passed=counts["pass"],
+    unbound=counts["unbound"],
+    obligations=counts["obligation"],
+    obligations_due_by_m3=counts["overdue"],
+    eligible=counts["pass"] + counts["unbound"] + counts["fail"],
+    conditional=0,
+    failed=counts["fail"],
+    skipped_sites=counts["skipped_sites"],
+    controls_missed=0,
+    controls_run=len(controls),
+    controls_caught=len(controls),
+).items():
+    require(account[key] == value, f"{key}={account[key]}, expected {value}")
+
+# Mirror g1.rs: overdue_obligations gates GATE-GAUNT-02 starting at M3.
+overdue_blocked = counts["overdue"] if m_num >= 3 else 0
+blocked = counts["unbound"] or counts["fail"] or counts["skipped_sites"] or overdue_blocked
+verdict = "fail" if blocked else "pass"
+require(data["gates"] == [dict(id=gate, line=verdict, reduced=True)], f"unexpected gate {data['gates']}")
+require(int(code) == (101 if blocked else 0), f"exit {code} disagrees with {verdict}")
+for state in ("pass", "fail", "obligation", "unbound"):
+    print(f"runner_rows_{state}\t{counts[state]}")
+PY
+}
+
+# Allow the build-free self-test to exercise the receipt reader in isolation.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
 
 TARGET_MILESTONE="M1"
 while [ "$#" -gt 0 ]; do
@@ -201,8 +318,12 @@ _run_verify_plant() {
   local rc=0
   _audit_n37_ka_rows "${pdir}" "${TARGET_MILESTONE}" >"${pout}" 2>&1 || rc=$?
   local caught=0
-  if [ "${rc}" -ne 0 ] && grep -q -- "${plant}" "${pout}"; then
+  if [ "${rc}" -eq 1 ] && grep -q "^FAIL: ${plant}:" "${pout}"; then
     caught=1
+  fi
+  if [ "${caught}" != 1 ]; then
+    cat "${pout}" >&2
+    exit 2
   fi
   e2e_assert_eq "plant_${plant}_caught" "${caught}" "0"
   exit 1
@@ -220,18 +341,17 @@ if [ "${DRY}" != "1" ]; then
   KA_BEFORE="$(_file_sha256 "${KA_LIVE}")"
 fi
 
-e2e_step "unit_and_tiers" "Run ka_registry_safe unit tests and chapter-37 tier checks"
+e2e_step "unit_and_registry" "Run ka_registry_safe unit tests"
 if [ -n "${FROB_N37_KA_BUILD_FREE:-}" ]; then
   e2e_cmd --name "n37_ka_build_free" -- python3 -B -c "print('build-free N37-KA audit mode; cargo tests run centrally')"
 else
-  _in_workspace e2e_cmd --name "cargo_ka_registry_safe" -- cargo test -p frob-conformance --test ka_registry_safe
+  _in_workspace e2e_cmd --name "cargo_ka_registry_safe" -- cargo test -p frob-conformance --test ka_registry_safe -- --format=pretty
   if [ "${DRY}" != "1" ]; then
     e2e_assert_eq "cargo_ka_registry_safe_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
+    passed="$(awk '/^test result: ok\. [0-9]+ passed; 0 failed;/ {n+=$4} END{print n+0}' "${E2E_LAST_STDOUT}")"
+    e2e_metric "ka_registry_safe_passed" "${passed}" count '>=' 16 --gate "GATE-GAUNT-02"
+    [ "${E2E_LAST_EXIT}" = 0 ] && [ "${passed}" -ge 16 ] || exit 1
   fi
-  for _tier in g0_laws g1_known_answers g4_chaos g5_determinism; do
-    _in_workspace e2e_cmd --name "cargo_${_tier}_ch37" -- \
-      cargo test -p frob-conformance --features gauntlet-mutations --test "${_tier}" -- ch:37
-  done
 fi
 
 e2e_step "row_audit" "Audit all 24 Safety KA rows (9 appendix + 15 bead-level) at ${TARGET_MILESTONE}"
@@ -240,20 +360,66 @@ if [ "${DRY}" != "1" ]; then
   AUDIT_ERR="${E2E_WORK_DIR}/n37_ka_rows.err"
   AUDIT_RC=0
   _audit_n37_ka_rows "${E2E_REPO_ROOT}" "${TARGET_MILESTONE}" >"${AUDIT_TSV}" 2>"${AUDIT_ERR}" || AUDIT_RC=$?
+  if [ "${AUDIT_RC}" != "0" ]; then
+    cat "${AUDIT_ERR}" >&2
+    e2e_assert_eq "n37_ka_24_rows_valid" "$(head -n 1 "${AUDIT_ERR}") (${AUDIT_ERR})" "valid rows" --gate "GATE-GAUNT-02"
+    exit 1
+  fi
   e2e_assert_eq "n37_ka_24_rows_valid" "${AUDIT_RC}" "0" --gate "GATE-GAUNT-02"
 
   ROWS_TOTAL=0
   DUE_TOTAL=0
-  while IFS=$'\t' read -r tag rid slug owner due status; do
+  NOT_DUE_TOTAL=0
+  ELIGIBLE_TOTAL=0
+  OBL_CTRL_TOTAL=0
+  while IFS=$'\t' read -r tag rid tier due due_state elig; do
     [ "${tag}" = "ROW" ] || continue
     ROWS_TOTAL=$((ROWS_TOTAL + 1))
-    if [ "${status}" = "due" ]; then
+    if [ "${due_state}" = "due" ]; then
       DUE_TOTAL=$((DUE_TOTAL + 1))
+    else
+      NOT_DUE_TOTAL=$((NOT_DUE_TOTAL + 1))
     fi
-    e2e_assert_eq "row_${rid}" "${slug}:${owner}:${due}:${status}" "${slug}:${owner}:${due}:${status}" --gate "GATE-GAUNT-02"
+    case "${elig}" in
+      eligible) ELIGIBLE_TOTAL=$((ELIGIBLE_TOTAL + 1)) ;;
+      obligation:*) OBL_CTRL_TOTAL=$((OBL_CTRL_TOTAL + 1)) ;;
+      *) exit 2 ;;
+    esac
+    e2e_metric "row_${rid}_${tier}_${due}_${due_state}_${elig}" 1 count --observe
   done < "${AUDIT_TSV}"
   e2e_metric "entries_total" "${ROWS_TOTAL}" "count" "==" "24" --gate "GATE-GAUNT-02"
   e2e_metric "due_at_milestone" "${DUE_TOTAL}" "count" ">=" "8" --gate "GATE-SAFE-01"
+  e2e_metric "not_yet_due_rows" "${NOT_DUE_TOTAL}" count --observe
+  e2e_metric "eligible_rows" "${ELIGIBLE_TOTAL}" count --observe
+  e2e_metric "obligation_control_rows" "${OBL_CTRL_TOTAL}" count --observe
+fi
+
+e2e_step "tier_rows" "Inspect Safety rows due by ${TARGET_MILESTONE} via cross-tier G1 dispatcher (ch:37)"
+if [ -n "${FROB_N37_KA_BUILD_FREE:-}" ]; then
+  if [ "${DRY}" != "1" ]; then
+    e2e_metric "runner_executed" 0 count --observe
+  fi
+else
+  export FROB_MILESTONE="${TARGET_MILESTONE}" FROB_GAUNTLET_RECEIPTS_DIR="${E2E_WORK_DIR}/receipts"
+  _in_workspace e2e_tier g1_known_answers ch:37 --expect-exit 0,101
+  if [ "${DRY}" != "1" ]; then
+    receipt="${E2E_LAST_RECEIPT}"
+    e2e_assert_file "receipt" "${receipt}" --gate "GATE-GAUNT-02"
+    [ -f "${receipt}" ] || exit 1
+    digest="$(b3sum --no-names "${receipt}")"
+    e2e_assert_eq "receipt_digest" "${digest}.json" "${receipt##*/}" --gate "GATE-GAUNT-02"
+    [ "${digest}.json" = "${receipt##*/}" ] || exit 1
+    results="${E2E_WORK_DIR}/tier.tsv"
+    if ! _n37_tier_outcomes "${E2E_REPO_ROOT}" "${receipt}" "${E2E_SEED}" "${E2E_LAST_EXIT}" "${TARGET_MILESTONE}" >"${results}" 2>"${results}.err"; then
+      cat "${results}.err" >&2
+      e2e_assert_eq "receipt_coverage" "$(head -n 1 "${results}.err") (${results}.err)" "complete Safety receipt" --gate "GATE-GAUNT-02"
+      exit 1
+    fi
+    e2e_metric "runner_executed" 1 count --observe
+    while IFS=$'\t' read -r name value; do
+      e2e_metric "${name}" "${value}" count --observe
+    done < "${results}"
+  fi
 fi
 
 e2e_step "planted_defects" "Verify all 4 planted Safety KA defects fail closed"
@@ -267,19 +433,20 @@ if [ "${DRY}" != "1" ]; then
     _pout="${E2E_WORK_DIR}/inline_plant_${_plant}.out"
     _prc=0
     _audit_n37_ka_rows "${_pdir}" "${TARGET_MILESTONE}" >"${_pout}" 2>&1 || _prc=$?
-    if [ "${_prc}" -ne 0 ] && grep -q -- "${_plant}" "${_pout}"; then
+    if [ "${_prc}" -eq 1 ] && grep -q "^FAIL: ${_plant}:" "${_pout}"; then
       PLANTS_CAUGHT=$((PLANTS_CAUGHT + 1))
       _e2e_emit_assert "caught_${_plant}_gaunt" negative-control pass \
         --caught true --gate "GATE-GAUNT-02" \
-        --observed "exit=${_prc}:${_plant}" --expected "exit!=0:${_plant}"
+        --observed "exit=${_prc}:${_plant}" --expected "exit=1:${_plant}"
       _e2e_emit_assert "caught_${_plant}_safe" negative-control pass \
         --caught true --gate "GATE-SAFE-01" \
-        --observed "exit=${_prc}:${_plant}" --expected "exit!=0:${_plant}"
+        --observed "exit=${_prc}:${_plant}" --expected "exit=1:${_plant}"
     else
       PLANTS_FAILED=$((PLANTS_FAILED + 1))
+      cat "${_pout}" >&2
       _e2e_emit_assert "caught_${_plant}_gaunt" negative-control fail \
         --caught false --gate "GATE-GAUNT-02" \
-        --observed "exit=${_prc}" --expected "exit!=0:${_plant}"
+        --observed "exit=${_prc} (${_pout})" --expected "exit=1:${_plant}"
     fi
   done
   e2e_metric "plants_caught" "${PLANTS_CAUGHT}" "count" "==" "4" --gate "GATE-GAUNT-02"

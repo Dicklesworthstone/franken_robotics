@@ -48,7 +48,8 @@ frob_disk_preflight "${E2E_WORK_DIR}" "1"
 PROGRAM="${E2E_REPO_ROOT}/pilots/c12-edit-sequence/pilot_c12.py"
 UNIT_TESTS="${E2E_REPO_ROOT}/pilots/c12-edit-sequence/test_pilot_c12.py"
 PROTOCOL="${E2E_REPO_ROOT}/docs/pilots/c12-edit-sequence.md"
-PILOTS_TOML="${E2E_REPO_ROOT}/crates/frob-conformance/registry/pilots.toml"
+PILOTS_TOML="${FROB_PILOT_C12_PILOTS_TOML:-${E2E_REPO_ROOT}/crates/frob-conformance/registry/pilots.toml}"
+RECEIPTS_DIR="${FROB_PILOT_C12_RECEIPTS_DIR:-${E2E_REPO_ROOT}/receipts/pilots}"
 
 ACTIVE_PLANT=""
 PLANT_TAG=""
@@ -77,12 +78,19 @@ TOOL_HASH="blake3:$(b3sum --no-names "${PROGRAM}")"
 e2e_assert_json "protocol_blake3" "/protocol" "${PROTO_HASH}" --gate "GATE-GAUNT-08"
 e2e_assert_json "tool_blake3" "/tool" "${TOOL_HASH}" --gate "GATE-GAUNT-08"
 
-e2e_cmd --name "pilots_toml_sync_check" --expect-exit "0" -- \
-  python3 - "${PILOTS_TOML}" "${PROTO_HASH}" "${TOOL_HASH}" <<'PY'
+SYNC_CHECK_PY="${E2E_WORK_DIR}/check_pilots_toml.py"
+cat > "${SYNC_CHECK_PY}" <<'PY'
 import sys, tomllib
 from pathlib import Path
-doc = tomllib.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-proto_h, tool_h = sys.argv[2], sys.argv[3]
+
+pilots_path = Path(sys.argv[1])
+proto_h = sys.argv[2]
+tool_h = sys.argv[3]
+expected_receipt = sys.argv[4] if len(sys.argv) > 4 else ""
+receipts_dir = Path(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] else (pilots_path.parents[3] / "receipts" / "pilots")
+run_json_path = Path(sys.argv[6]) if len(sys.argv) > 6 and sys.argv[6] else None
+
+doc = tomllib.loads(pilots_path.read_text(encoding="utf-8"))
 rows = [p for p in doc.get("pilot", []) if p.get("id") == "PILOT-C-12"]
 if len(rows) != 1:
     print(f"expected 1 PILOT-C-12 row, found {len(rows)}", file=sys.stderr)
@@ -94,9 +102,47 @@ if row["protocol"]["blake3"] != proto_h:
 if row["tool"]["pin"] != tool_h:
     print(f"tool pin mismatch: {row['tool']['pin']} != {tool_h}", file=sys.stderr)
     sys.exit(1)
-print(f"pilots.toml PILOT-C-12 verified: status={row['status']} protocol={proto_h}")
+if expected_receipt:
+    results = row.get("result", [])
+    if not results:
+        print("PILOT-C-12 has no [[pilot.result]] row to match receipt", file=sys.stderr)
+        sys.exit(1)
+    recorded = results[-1].get("receipt", "")
+    if recorded != expected_receipt:
+        print(f"receipt mismatch: recorded={recorded} != run={expected_receipt}", file=sys.stderr)
+        sys.exit(1)
+    receipt_hex = recorded.removeprefix("blake3:")
+    receipt_file = receipts_dir / f"{receipt_hex}.json"
+    if not receipt_file.is_file():
+        print(f"committed receipt file missing: {receipt_file}", file=sys.stderr)
+        sys.exit(1)
+    if run_json_path is None or not run_json_path.is_file():
+        print(f"run receipt json missing: {run_json_path}", file=sys.stderr)
+        sys.exit(1)
+    stored_bytes = receipt_file.read_bytes()
+    run_bytes = run_json_path.read_bytes()
+    if stored_bytes != run_bytes:
+        print(
+            f"receipt body mismatch: {receipt_file} ({len(stored_bytes)} B) != live run ({len(run_bytes)} B)",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    print(
+        f"pilots.toml PILOT-C-12 verified: status={row['status']} protocol={proto_h} "
+        f"tool={tool_h} receipt={recorded} receipt_bytes={len(stored_bytes)}"
+    )
+else:
+    print(f"pilots.toml PILOT-C-12 verified: status={row['status']} protocol={proto_h} tool={tool_h}")
 PY
+
+e2e_cmd --name "pilots_toml_sync_check" --expect-exit "0" -- \
+  python3 -I -B "${SYNC_CHECK_PY}" "${PILOTS_TOML}" "${PROTO_HASH}" "${TOOL_HASH}" "" "${RECEIPTS_DIR}" ""
 e2e_assert_eq "pilots_toml_verified" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-08"
+SYNC_OUT_OK="0"
+if [ -s "${E2E_LAST_STDOUT}" ] && grep -F "pilots.toml PILOT-C-12 verified:" "${E2E_LAST_STDOUT}" >/dev/null 2>&1; then
+  SYNC_OUT_OK="1"
+fi
+e2e_assert_eq "pilots_toml_verified_output" "${SYNC_OUT_OK}" "1" --gate "GATE-GAUNT-08"
 
 # ---------------------------------------------------------------------------
 # Step 2: Run 64-edit sequence and compare every incremental vs full product
@@ -195,19 +241,15 @@ SH
     python3 -I -B "${UNIT_TESTS}" -v
   e2e_assert_eq "unit_tests_exit_0" "${E2E_LAST_EXIT}" "0" --gate "GATE-SKEL-06"
 
-  # Verify committed receipt matches exact run output digest when present in pilots.toml.
-  COMMITTED_RCPT="$(python3 - "${PILOTS_TOML}" <<'PY'
-import sys, tomllib
-from pathlib import Path
-doc = tomllib.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-for p in doc.get("pilot", []):
-    if p.get("id") == "PILOT-C-12" and p.get("result"):
-        print(p["result"][-1].get("receipt", ""))
-PY
-)"
-  if [ -n "${COMMITTED_RCPT}" ]; then
-    e2e_assert_eq "receipt_matches_committed" "${RECEIPT_HASH}" "${COMMITTED_RCPT}" --gate "GATE-GAUNT-08"
+  # Verify committed receipt in pilots.toml and on disk matches exact run output bytes & digest.
+  e2e_cmd --name "receipt_sync_check" --expect-exit "0" -- \
+    python3 -I -B "${SYNC_CHECK_PY}" "${PILOTS_TOML}" "${PROTO_HASH}" "${TOOL_HASH}" "${RECEIPT_HASH}" "${RECEIPTS_DIR}" "${RUN_JSON}"
+  e2e_assert_eq "receipt_sync_exit_0" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-08"
+  RCPT_OUT_OK="0"
+  if [ -s "${E2E_LAST_STDOUT}" ] && grep -F "receipt=${RECEIPT_HASH} receipt_bytes=" "${E2E_LAST_STDOUT}" >/dev/null 2>&1; then
+    RCPT_OUT_OK="1"
   fi
+  e2e_assert_eq "receipt_matches_committed" "${RCPT_OUT_OK}" "1" --gate "GATE-GAUNT-08"
 fi
 
 OVERALL_R="$(jq -r '.overall_implied_r_dec' "${RUN_JSON}")"

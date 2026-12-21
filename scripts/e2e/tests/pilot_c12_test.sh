@@ -56,7 +56,82 @@ check "happy_exit_0 (${HAPPY_RC})" "$([ "${HAPPY_RC}" = "0" ] && echo 1 || echo 
 check "happy_log_exists" "$([ -f "${HAPPY_LOG}" ] && echo 1 || echo 0)"
 check "log_edits_64" "$(grep -c '"name":"edits_completed","value":64' "${HAPPY_LOG}" | awk '{print ($1>=1)?1:0}')"
 check "log_stale_0" "$(grep -c '"name":"stale_count","value":0' "${HAPPY_LOG}" | awk '{print ($1>=1)?1:0}')"
+check "log_pilots_toml_verified_output" "$(grep -c '"name":"pilots_toml_verified_output","kind":"eq","status":"pass"' "${HAPPY_LOG}" | awk '{print ($1>=1)?1:0}')"
+check "log_receipt_matches_committed" "$(grep -c '"name":"receipt_matches_committed","kind":"eq","status":"pass"' "${HAPPY_LOG}" | awk '{print ($1>=1)?1:0}')"
 check "out_summary_verdict" "$(grep -c 'summary pilot=PILOT-C-12 verdict=falsifier-rejected' "${WORK}/happy.out" | awk '{print ($1>=1)?1:0}')"
+
+# Anti-false-pass: verify registration_check and receipt_sync_check actually wrote non-empty stdout
+SYNC_STDOUT="$(find "${LOGS_ROOT}/happy" "${SCRATCH_ROOT}/happy" -name '*.stdout' -exec grep -lF 'pilots.toml PILOT-C-12 verified:' {} + 2>/dev/null | head -n 1 || true)"
+SYNC_NONEMPTY=0
+if [ -n "${SYNC_STDOUT}" ] && [ -s "${SYNC_STDOUT}" ]; then
+  SYNC_NONEMPTY=1
+fi
+check "registration_check_stdout_nonempty_and_verified" "${SYNC_NONEMPTY}"
+
+RCPT_STDOUT="$(find "${LOGS_ROOT}/happy" "${SCRATCH_ROOT}/happy" -name '*.stdout' -exec grep -lF 'receipt=blake3:' {} + 2>/dev/null | head -n 1 || true)"
+RCPT_NONEMPTY=0
+if [ -n "${RCPT_STDOUT}" ] && [ -s "${RCPT_STDOUT}" ]; then
+  RCPT_NONEMPTY=1
+fi
+check "receipt_sync_check_stdout_nonempty_and_verified" "${RCPT_NONEMPTY}"
+
+# 3b. Anti-false-pass tamper controls: mutated protocol hash and mutated receipt hash must fail non-zero
+PILOTS_SRC="${REPO_ROOT}/crates/frob-conformance/registry/pilots.toml"
+TAMPER_PROTO="${WORK}/pilots_tamper_proto.toml"
+python3 -I -B -c '
+import sys
+from pathlib import Path
+src = Path(sys.argv[1]).read_text(encoding="utf-8")
+old = "blake3:354da01801996cf0455c44a2567f64c8a28d3a377893ccb0f304d97600833bbf"
+new = "blake3:0000000000000000000000000000000000000000000000000000000000000000"
+assert old in src
+Path(sys.argv[2]).write_text(src.replace(old, new, 1), encoding="utf-8")
+' "${PILOTS_SRC}" "${TAMPER_PROTO}"
+TP_RC=0
+FROB_PILOT_C12_PILOTS_TOML="${TAMPER_PROTO}" \
+  E2E_LOGS_ROOT="${LOGS_ROOT}/tamper_proto" E2E_SCRATCH_ROOT="${SCRATCH_ROOT}/tamper_proto" \
+  /bin/bash "${TARGET}" >"${WORK}/tamper_proto.out" 2>"${WORK}/tamper_proto.err" || TP_RC=$?
+check "tamper_protocol_hash_fails_nonzero (${TP_RC})" "$([ "${TP_RC}" != "0" ] && echo 1 || echo 0)"
+TP_CAUGHT=0
+if find "${LOGS_ROOT}/tamper_proto" "${SCRATCH_ROOT}/tamper_proto" -name '*.stderr' -exec grep -qF 'protocol hash mismatch' {} + 2>/dev/null; then
+  TP_CAUGHT=1
+fi
+check "tamper_protocol_hash_diagnostic" "${TP_CAUGHT}"
+
+TAMPER_RCPT="${WORK}/pilots_tamper_receipt.toml"
+python3 -I -B -c '
+import sys
+from pathlib import Path
+src = Path(sys.argv[1]).read_text(encoding="utf-8")
+old = "blake3:836150e239309da6f7f66e0f7be1c3d0b20f5e44e3e84cdefad600e1fabb571e"
+new = "blake3:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+assert old in src
+Path(sys.argv[2]).write_text(src.replace(old, new, 1), encoding="utf-8")
+' "${PILOTS_SRC}" "${TAMPER_RCPT}"
+TR_RC=0
+FROB_PILOT_C12_PILOTS_TOML="${TAMPER_RCPT}" \
+  E2E_LOGS_ROOT="${LOGS_ROOT}/tamper_rcpt" E2E_SCRATCH_ROOT="${SCRATCH_ROOT}/tamper_rcpt" \
+  /bin/bash "${TARGET}" >"${WORK}/tamper_rcpt.out" 2>"${WORK}/tamper_rcpt.err" || TR_RC=$?
+check "tamper_receipt_hash_fails_nonzero (${TR_RC})" "$([ "${TR_RC}" != "0" ] && echo 1 || echo 0)"
+TR_CAUGHT=0
+if find "${LOGS_ROOT}/tamper_rcpt" "${SCRATCH_ROOT}/tamper_rcpt" -name '*.stderr' -exec grep -qF 'receipt mismatch' {} + 2>/dev/null; then
+  TR_CAUGHT=1
+fi
+check "tamper_receipt_hash_diagnostic" "${TR_CAUGHT}"
+
+BAD_RCPTS_DIR="${WORK}/tamper_receipts_dir"
+mkdir -p "${BAD_RCPTS_DIR}"
+printf '{"corrupted":true}\n' > "${BAD_RCPTS_DIR}/836150e239309da6f7f66e0f7be1c3d0b20f5e44e3e84cdefad600e1fabb571e.json"
+TB_RC=0
+FROB_PILOT_C12_RECEIPTS_DIR="${BAD_RCPTS_DIR}" \
+  E2E_LOGS_ROOT="${LOGS_ROOT}/tamper_body" E2E_SCRATCH_ROOT="${SCRATCH_ROOT}/tamper_body" \
+  /bin/bash "${TARGET}" >"${WORK}/tamper_body.out" 2>"${WORK}/tamper_body.err" || TB_RC=$?
+check "tamper_receipt_body_fails_nonzero (${TB_RC})" "$([ "${TB_RC}" != "0" ] && echo 1 || echo 0)"
+TB_CAUGHT=0
+if find "${LOGS_ROOT}/tamper_body" "${SCRATCH_ROOT}/tamper_body" -name '*.stderr' -exec grep -qF 'receipt body mismatch' {} + 2>/dev/null; then
+  TB_CAUGHT=1
+fi
+check "tamper_receipt_body_diagnostic" "${TB_CAUGHT}"
 
 # 4. All four potency plants via --plant exit non-zero and are caught
 LINT_LOGS=("${HAPPY_LOG}")

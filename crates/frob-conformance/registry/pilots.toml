@@ -2689,7 +2689,9 @@ verdict = "falsifier-rejected"
 limits = [
   "Prototype is labelled synthetic (synthetic = true) because it uses five small exact-rational functors outside the production compiler; production soundness still requires replaying this frozen 64-edit protocol in BD-063 and verifying all four controls at GATE-SKEL-06.",
   "Per-class sub-term recomputation ratio r = 1856/407 (4.56x overall; 5.23x on leaf_local, 2.50x on mirror_swap, 2.90x on torso) bounds only compilation share f via 1/(1 - f + f/r + h) and makes no wall-clock speedup claim over simulation rollouts.",
-  "N14a-15 attaches this record to its archetype module-substitution worksheet so KILL-SKEL-SUBST reads both pilots together."
+  "Seven of the 64 frozen commands (1-based ops 4, 14, 15, 19, 22, 26, 56; e.g., op 14 removes the rear closure before it is added) leave all design fields unchanged, and one mirror_swap changes only comments/display names; changed-only sensitivity over the 57 effective design changes is 407/1653 (24.62%, r = 1653/407 = 4.06x; effective means leaf_local 133/21, mirror_swap 139/12, shared_resource 23/9, torso 80/8, cross_branch_closure 32/3, no_read 0/4).",
+  "Control 2 (bus.i_max = 19) re-evaluates bud.electrical, bud.thermal, and bud.global while reusing kin/geo/dyn/sym/wiring.global with byte-exact agreement; it covers the narrow budget-global invalidation control rather than docs/math/C-12.md:154-159's all-global conservative invalidation rule.",
+  "PILOT-C-12 satisfies the C-12 pilot input under KILL-SKEL-SUBST; BD-077 also requires PILOT-SKEL-01 (N14a-15), which attaches this record to its archetype module-substitution worksheet so KILL-SKEL-SUBST reads both pilots together."
 ]
 receipt = "blake3:836150e239309da6f7f66e0f7be1c3d0b20f5e44e3e84cdefad600e1fabb571e"
 synthetic = true

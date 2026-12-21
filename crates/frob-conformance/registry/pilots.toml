@@ -2573,3 +2573,19 @@ limits = [
 ]
 receipt = "blake3:af71c78cacdd4698e8115380dc4ecdcad3ee7a2e7f5a1bcd9546f918f279a6d2"
 synthetic = false
+
+[[pilot]]
+id = "PILOT-SINEW-03"
+mechanism = "rotor port for flight"
+tier = "M"
+owner = "§15.14"
+bead = "N15b-22"
+work_package = "BD-419"
+milestone = "M6"
+protocol = { path = "docs/pilots/sinew-rotor-hover.md", blake3 = "blake3:478b9ed0d9d3c05caccb1ba92d062d8c3503b0438e24194bdd628e598206be33", frozen = "2026-12-21", ledger_seq = "0001" }
+falsifier = "accumulated ledger residual above 1e-6 of the shaft energy for the axial-flow model"
+ceiling = { statement = "opens the hybrid variant; no speed benefit", value = "none on speed", basis = "§15.14 Moonshot table: rotor port for flight opens the aerial-terrestrial hybrid variant with no speed benefit and no effect on terrestrial designs" }
+fallback = { ships = "no rotor port; the hybrid variant withdrawn", tier = "S", kill_gate = "KILL-SINEW-ROTOR" }
+cost = { cpu_core_h = "0.0167", gpu_h = "0", wall_h = "0.0167", envelope = "E0" }
+tool = { name = "tools/pilots/sinew_rotor_hover.py", pin = "blake3:210164278697cd7e809f810c480163e6803d98f8be068e6de9eaef72c55da105", site = "host" }
+status = "registered"

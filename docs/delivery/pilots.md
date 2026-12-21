@@ -8,8 +8,8 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 
 ## Summary
 
-- Pilots: 65 (Solid-required [S]: 24, Frontier [F]: 38, Moonshot [M]: 3)
-- Statuses: registered=34, running=0, reproduced=13, differs=1, falsifier-holds=2, falsifier-rejected=14, inconclusive=1, withdrawn=0, void=0
+- Pilots: 66 (Solid-required [S]: 24, Frontier [F]: 38, Moonshot [M]: 4)
+- Statuses: registered=35, running=0, reproduced=13, differs=1, falsifier-holds=2, falsifier-rejected=14, inconclusive=1, withdrawn=0, void=0
 
 ## Pilots
 
@@ -80,3 +80,4 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 | PILOT-RANK-01 | eval.rank-agreement | F | the lower bound on top-band Kendall τ is below 0.5 in every class tested | 1/(1 − f × d + h) (saving fraction f × d of training at overhead h) | fixed halving table with measured discard-only rungs, uninformative otherwise [KILL-RANK] | registered | none |
 | PILOT-SINEW-01 | series elasticity, belt and cable compliance (L3) | F | the stepped resonance off by more than 1% at the referee step | none on speed (fidelity where a resonance lies inside the control bandwidth; nil for stiff drives) | rigid transmissions with backlash rows; results flagged compliance not modelled [KILL-SINEW-SEA] | falsifier-rejected | falsifier-rejected (host) |
 | PILOT-SINEW-02 | hydraulic actuation, level L4 | M | the port balance does not close: relative per-step residual > 1e-9 after the start-up transient or accumulated residual > 1e-6 of throughput energy at either step | none on speed (opens one actuator class; no benefit to electric designs) | electric levels L1 to L3 only [to-register] | falsifier-rejected | falsifier-rejected (host) |
+| PILOT-SINEW-03 | rotor port for flight | M | accumulated ledger residual above 1e-6 of the shaft energy for the axial-flow model | none on speed (opens the hybrid variant; no speed benefit) | no rotor port; the hybrid variant withdrawn [KILL-SINEW-ROTOR] | registered | none |

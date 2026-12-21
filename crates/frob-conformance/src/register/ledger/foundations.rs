@@ -27,6 +27,7 @@ pub const KILL_SKEL_PORT: &str = "KILL-SKEL-PORT";
 /// The Kinesis kill gate KILL-SKEL-PORT reads (§16; its row is `N40-24`'s).
 pub const KILL_TREEOP: &str = "KILL-TREEOP";
 pub const KILL_SINEW_SEA: &str = "KILL-SINEW-SEA";
+pub const KILL_SINEW_ROTOR: &str = "KILL-SINEW-ROTOR";
 
 /// The thirteen seeded rows of the group (`N40-23` step 1), in ledger order.
 pub const SEEDS: &[LedgerSeed] = &[
@@ -517,6 +518,12 @@ mod tests {
                     g.kill.reads,
                     vec!["PILOT-SINEW-01".to_owned()],
                     "KILL-SINEW-SEA reads amended by AMD-0026 (N15b-19)"
+                );
+            } else if s.id == KILL_SINEW_ROTOR {
+                assert_eq!(
+                    g.kill.reads,
+                    vec!["PILOT-SINEW-03".to_owned()],
+                    "KILL-SINEW-ROTOR reads amended by AMD-0027 (N15b-22)"
                 );
             } else {
                 assert_eq!(g.kill.reads, s.reads, "{} reads", s.id);

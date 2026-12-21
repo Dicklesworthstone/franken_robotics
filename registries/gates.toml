@@ -6905,7 +6905,7 @@ trigger = "The hover known answer or the port balance fails, or the hybrid varia
 fallback = "The rotor port and the variant are withdrawn"
 decided = "M6"
 mode = "exit"
-reads = []
+reads = ["PILOT-SINEW-03"]
 
 [[gate]]
 id = "KILL-SINEW-ROWS"
@@ -10305,6 +10305,16 @@ new = "[\"PILOT-SINEW-01\"]"
 reason = "N15b-19 registers PILOT-SINEW-01 (two-mass resonance pilot for series elasticity); bind KILL-SINEW-SEA reads to PILOT-SINEW-01 before first measurement."
 date = "2026-12-21T05:00:00Z"
 commit = "c053134e2313a357b42a72c48317cd2a71a1b837"
+
+[[amendment]]
+id = "AMD-0027"
+gate = "KILL-SINEW-ROTOR"
+field = "reads"
+old = "[]"
+new = "[\"PILOT-SINEW-03\"]"
+reason = "N15b-22 registers PILOT-SINEW-03 (rotor-port hover and axial-climb energy ledger pilot); bind KILL-SINEW-ROTOR reads to PILOT-SINEW-03 before first measurement."
+date = "2026-12-21T19:58:00Z"
+commit = "9ebaad7c0c83d6d1bedd310393c3ff1bb8e5e8c5"
 
 [[fallback_exit]]
 milestone = "M0"

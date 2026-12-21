@@ -357,8 +357,8 @@ def read_receipt(path, seed):
     same("full host run", [entry["site"], entry["outcome"], "reduced" in entry,
                            entry["measured"]["name"]], ["host", "pass", False, "character_tables"])
     values = entry["measured"]["value"]
-    match = re.fullmatch(r"presentations=49 disagreements=0 peak_bits=(\d+) wall_us=(\d+)", values)
-    if not match or not 1 <= int(match[1]) <= 63 or int(match[2]) <= 0:
+    match = re.fullmatch(r"presentations=49 disagreements=0 peak_bits=(\d+)", values)
+    if not match or not 1 <= int(match[1]) <= 63:
         raise Difference("G1 measurements", "49 exact tables within budget", values)
     with (ROOT / "registries/gates.toml").open("rb") as source:
         gate, = (g for g in tomllib.load(source)["gate"] if g["id"] == GATE)

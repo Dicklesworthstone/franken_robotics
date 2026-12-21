@@ -5,7 +5,7 @@ mod oracle;
 use frob_conformance::tiers::{
     Budget, Ctx, Entry, Measured, Milestone, Outcome, Site, TableError, TierTable,
 };
-use std::{panic, time::Instant};
+use std::panic;
 
 // A wrong Fourier projector still has rank one. Check its label on a
 // generator and on a fixed mode before running the complete KA-258 oracle.
@@ -56,7 +56,6 @@ fn cyclic_controls() {
 }
 
 fn characters(ctx: &mut Ctx) -> Outcome {
-    let start = Instant::now();
     // Preserve the first exact mismatch in the receipt. A failed comparison
     // (including a malformed or unavailable oracle) never becomes a pass.
     let root = &ctx.workspace_root;
@@ -66,10 +65,8 @@ fn characters(ctx: &mut Ctx) -> Outcome {
     }) {
         Ok((groups, peak)) => Outcome::pass(Measured::exact(
             "character_tables",
-            format!(
-                "presentations={groups} disagreements=0 peak_bits={peak} wall_us={}",
-                start.elapsed().as_micros()
-            ),
+            // Exact, so two runs must agree: no wall time in here.
+            format!("presentations={groups} disagreements=0 peak_bits={peak}"),
             "exact",
             "49 labelled tables and all signed and natural projector ranks and traces match",
         )),

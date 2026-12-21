@@ -695,16 +695,33 @@ mod tests {
         }
 
         // 5. Admit `frob-chronicle` -> `fsqlite` (FD-FSQL) with exact requirement and default-features off.
+        // The version is read from the lock row, so a pin move needs no edit here.
         let fsql = lock.foundation("FD-FSQL").expect("FD-FSQL");
+        let pinned = fsql
+            .version
+            .as_ref()
+            .expect("FD-FSQL pins a version")
+            .as_str();
         assert!(
             foundation_allows_edge(
                 fsql,
                 "frob-chronicle",
                 "fsqlite",
                 EdgeKind::Normal,
-                &DepSpec::registry("=0.5.1", false),
+                &DepSpec::registry(pinned, false),
             ),
-            "frob-chronicle -> fsqlite (=0.5.1, default-features=false) must be admitted"
+            "frob-chronicle -> fsqlite ({pinned}, default-features=false) must be admitted"
+        );
+        // A requirement other than the pin is refused.
+        assert!(
+            !foundation_allows_edge(
+                fsql,
+                "frob-chronicle",
+                "fsqlite",
+                EdgeKind::Normal,
+                &DepSpec::registry("=0.0.1", false),
+            ),
+            "frob-chronicle -> fsqlite (=0.0.1) differs from the pin {pinned} and must be refused"
         );
     }
 

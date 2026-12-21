@@ -2630,9 +2630,62 @@ mod conventions_lemma_marrow_skeleton {
 
     #[test]
     fn wrong_values_outside_tolerance() {
-        // 1. KA-202: floor((n - phi)/N) vs floor((n - phi)/N) + 1 -> 3 against 4 at n=120, phi=0, N=40.
+        // 1. KA-202: floor((n - phi)/N) vs floor((n - phi)/N) + 1 -> 3 against 4 at n=120, phi=0, N=40,
+        //    zero before first firing (n < phi), and pure IEEE-754 f64 time comparison agrees at
+        //    (10^12, phi=0, L=1200) while genuinely drifting at exact n=10^12 for (phi=320, L=13_200, N=440).
         assert_eq!(ka202_periodic_firings(120, 0, 40, false), 4);
         assert_eq!(ka202_periodic_firings(120, 0, 40, true), 3);
+        assert_eq!(ka202_periodic_firings(10, 20, 40, false), 0);
+        assert_eq!(ka202_periodic_firings(10, 20, 40, true), 0);
+        assert_eq!(
+            frob_conformance::known_answers::conventions_to_skeleton_controls::ka202_periodic_firings_f64(
+                120, 0, 1200.0, 30.0
+            ),
+            4
+        );
+        assert_eq!(
+            frob_conformance::known_answers::conventions_to_skeleton_controls::ka202_periodic_firings_f64(
+                10, 20, 1200.0, 30.0
+            ),
+            0
+        );
+        assert_eq!(
+            frob_conformance::known_answers::conventions_to_skeleton_controls::ka202_periodic_firings_f64(
+                120, 0, 0.0, 30.0
+            ),
+            0
+        );
+        assert_eq!(
+            frob_conformance::known_answers::conventions_to_skeleton_controls::ka202_periodic_firings_f64(
+                120,
+                0,
+                f64::NAN,
+                30.0
+            ),
+            0
+        );
+        assert_eq!(
+            frob_conformance::known_answers::conventions_to_skeleton_controls::ka202_periodic_firings_f64(
+                1_000_000_000_000,
+                0,
+                1200.0,
+                30.0
+            ),
+            25_000_000_001
+        );
+        assert_eq!(
+            ka202_periodic_firings(1_000_000_000_000, 320, 440, false),
+            2_272_727_273
+        );
+        assert_eq!(
+            frob_conformance::known_answers::conventions_to_skeleton_controls::ka202_periodic_firings_f64(
+                1_000_000_000_000,
+                320,
+                13_200.0,
+                30.0
+            ),
+            2_272_727_272
+        );
         for n in [0, 39, 40, 80, 120, 1000] {
             assert_eq!(
                 ka202_periodic_firings(n, 0, 40, true) + 1,
@@ -2820,14 +2873,21 @@ mod conventions_lemma_marrow_skeleton {
             "N38b-47 closed form must be on file in {BALANCER_DERIVATION_PATH}"
         );
 
-        // Exact numeric check: clean 8.49628 s^-1, gravity reversed p^2 < 0, no wheel inertia 9.1698 s^-1.
+        // Exact numeric check: clean p = sqrt(38259 / 530) ≈ 8.496281095 s^-1,
+        // gravity reversed p^2 < 0, no wheel inertia p = sqrt(2943 / 35) ≈ 9.169826 s^-1.
         let (p2_clean, p_clean) = ka269_balancer_pole(false, false);
         let (p2_rev, p_rev) = ka269_balancer_pole(true, false);
         let (_, p_no_iw) = ka269_balancer_pole(false, true);
-        assert!(p2_clean > 72.18 && p2_clean < 72.19);
-        assert!((p_clean.expect("positive pole") - 8.496_280_9).abs() < 1e-5);
+        let expected_p2 = 38_259.0_f64 / 530.0_f64;
+        let expected_p = expected_p2.sqrt();
+        let expected_no_iw = (2943.0_f64 / 35.0_f64).sqrt();
+        assert!((p2_clean - expected_p2).abs() / expected_p2 < 1e-12);
+        assert!((p_clean.expect("positive pole") - expected_p).abs() / expected_p < 1e-12);
         assert!(p2_rev < 0.0 && p_rev.is_none());
-        assert!((p_no_iw.expect("positive mutant pole") - 9.169_8).abs() < 1e-4);
+        assert!(
+            (p_no_iw.expect("positive mutant pole") - expected_no_iw).abs() / expected_no_iw
+                < 1e-12
+        );
 
         // At M1, both KA-269 controls (due M3) report NotYetDue — never Caught and never Fail.
         let mut cfg = ControlRunnerConfig::new(root.clone(), Milestone::M1);
@@ -3109,29 +3169,69 @@ success_set_b = ["1/2"]
     fn probe_plant_uncaught_control() {
         let (root, _, _, _, controls, _) = load_inputs();
         let ka226 = controls.get("NC-1884").expect("NC-1884 for KA-226").clone();
-        // Feature remains declared in Cargo.toml (so it is NOT `stale` / `not-eligible`),
-        // while the `#[cfg(feature = "nc-1884")]` branch is neutralised so the planted build
-        // executes the clean `i*(i+1)` series and passes -> control reads `missed`, gate `fail`.
+        // Feature MUST remain declared in Cargo.toml (so it is NOT `stale` / `not-eligible`),
+        // while `_strip_ka226_mutant_branch` removes `#[cfg(feature = "nc-1884")]` from the
+        // scratch copy of `builtins.rs` so the planted build executes clean `i*(i+1)` and passes.
         check_manifest_declares_feature(&root, "frob-conformance", "nc-1884")
             .expect("nc-1884 must remain declared in Cargo.toml");
+
+        let builtins_path = root.join("crates/frob-conformance/src/tiers/builtins.rs");
+        let builtins_src = fs::read_to_string(&builtins_path)
+            .unwrap_or_else(|e| panic!("failed reading {}: {e}", builtins_path.display()));
+        let mutant_branch_active = builtins_src.contains("feature = \"nc-1884\"");
+        assert!(
+            builtins_src.contains("checked_mul(i + 1)"),
+            "scratch builtins.rs must preserve the clean i*(i+1) branch"
+        );
+
         let subset = Controls::parse_str(
             &serialize_controls_file(std::slice::from_ref(&ka226)),
             CONTROLS_PATH,
         )
         .expect("serialize NC-1884");
-        let mut cfg = ControlRunnerConfig::new(root, Milestone::M1);
+        let mut cfg = ControlRunnerConfig::new(root.clone(), Milestone::M1);
         cfg.evidence_dir = None;
         let verdict = run_controls_for_gate("GATE-GAUNT-02", true, &subset, &cfg, |_c, _cfg| {
-            let sum = check_level_series_exact(500).expect("neutralised KA-226 build passes");
-            ControlEval::DidNotFail {
-                detail: format!(
-                    "KA-226 nc-1884 cfg branch stripped: planted build passed with sum={sum}"
-                ),
+            if mutant_branch_active {
+                // Unstripped builtins.rs still contains the `nc-1884` cfg branch -> mutant is caught.
+                ControlEval::Failed {
+                    observed: "KA-226 nc-1884 branch still active in builtins.rs".to_owned(),
+                }
+            } else {
+                // Stripped builtins.rs made `nc-1884` a no-op -> planted build executes clean
+                // `i*(i+1)` and passes, so control MUST read `missed` and gate `fail`.
+                let sum = check_level_series_exact(500).expect("neutralised KA-226 build passes");
+                ControlEval::DidNotFail {
+                    detail: format!(
+                        "KA-226 nc-1884 cfg branch stripped in {}: planted build passed with sum={sum}",
+                        builtins_path.display()
+                    ),
+                }
             }
         });
         assert_eq!(verdict.lines.len(), 1);
-        assert_eq!(verdict.lines[0].status, ControlStatus::Missed);
+        assert_eq!(
+            verdict.lines[0].status,
+            ControlStatus::Missed,
+            "expected Missed when nc-1884 cfg branch is stripped (active={mutant_branch_active}), got {:?}",
+            verdict.lines[0]
+        );
         assert_eq!(*verdict.gate_line.outcome(), GateOutcome::Fail);
+
+        // Contrast with N38b-30's `stale` / `not-eligible` outcome when the feature declaration
+        // itself is removed from `Cargo.toml`.
+        let stale_scratch = scratch_workspace_with_ka("ka226-stale-contrast", "");
+        let manifest_dst = stale_scratch.join("crates/frob-conformance/Cargo.toml");
+        fs::create_dir_all(manifest_dst.parent().expect("manifest parent")).expect("mkdir");
+        let live_manifest =
+            fs::read_to_string(root.join("crates/frob-conformance/Cargo.toml")).expect("manifest");
+        let without_nc1884 = live_manifest.replace("nc-1884 = [\"conformance\"]\n", "");
+        fs::write(&manifest_dst, without_nc1884).expect("write manifest without nc-1884");
+        assert!(
+            check_manifest_declares_feature(&stale_scratch, "frob-conformance", "nc-1884").is_err(),
+            "removing nc-1884 from Cargo.toml must fail manifest check (stale / not-eligible)"
+        );
+
         panic!(
             "uncaught-control plant caught by runner: KA-226 NC-1884 status=missed (not stale) gate={} detail={}",
             verdict.gate_line, verdict.lines[0].detail

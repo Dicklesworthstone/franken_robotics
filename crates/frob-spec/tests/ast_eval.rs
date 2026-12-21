@@ -35,7 +35,19 @@ fn requirement_ast_validates_and_evaluates_three_valued_temporal_margins() {
     assert!(trace.insert_signal("lip_cleared", vec![0.0, 0.0, 0.0, 1.0, 1.0]));
     let ok = eval_expr(&expr, &trace, 0);
     assert_eq!(ok.truth, ThreeValued::Satisfied);
-    assert!(ok.margin.expect("margin") > 0.0);
+    // `lip_cleared` reaches its bound exactly (1.0 >= 1.0), so the Eventually
+    // robustness is exactly 0 and the conjunction's minimum is 0: satisfied on
+    // the boundary, with no slack.
+    assert_eq!(ok.margin, Some(0.0));
+
+    // With slack on both conjuncts the margin is the smaller slack: the torque
+    // peak 1.1 against 1.2, not the 0.25 by which the lip is cleared.
+    let mut slack = SignalTrace::new(5);
+    assert!(slack.insert_signal("torque_nm", vec![0.4, 0.8, 1.1, 1.0, 0.6]));
+    assert!(slack.insert_signal("lip_cleared", vec![0.0, 0.0, 0.0, 1.25, 1.0]));
+    let roomy = eval_expr(&expr, &slack, 0);
+    assert_eq!(roomy.truth, ThreeValued::Satisfied);
+    assert_eq!(roomy.margin, Some(1.2 - 1.1));
 
     // Violated trace: peak torque hits 1.5 > 1.2
     let mut bad_trace = SignalTrace::new(5);

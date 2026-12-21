@@ -30,8 +30,10 @@ use frob_core::testkit::registry::{Control, ControlState, Controls, KnownAnswers
 
 use crate::compendium::{
     d1,
-    d6::{DockingQuery, docking_query_feasible},
-    rat::{Rat, mat3_diag, mat3_eye, mat3_mul, r, ri, vec3_zero},
+    d6::{
+        DockingQuery, PolarityPrediction, docking_query_feasible, polarity_evaluate_twelve_moves,
+    },
+    rat::{Rat, mat3_diag, mat3_eye, mat3_mul, mat3_vec, r, ri, vec3_zero},
 };
 use crate::control_runner::ControlEval;
 use crate::controls::{control_passes_loader_rule, kind_str};
@@ -896,12 +898,43 @@ fn verify_spec_integrity(
 // Pure closed-form wrong-value calculators (N38b-30 Test Plan)
 // ============================================================================
 
-/// `KA-202`: periodic process firing count up to clock `n` (`floor((n - phi)/N) + 1`).
-/// When `omit_plus_one` is true, returns `floor((n - phi)/N)` (one short for every `n >= phi`).
+/// `KA-202`: periodic process firing count up to clock `n` (`floor((n - phi)/N) + 1` for `n >= phi`,
+/// and `0` before the first firing `n < phi`, per `N13-06`).
+/// When `omit_plus_one` is true, returns `floor((n - phi)/N)` for `n >= phi` (one short for every `n >= phi`).
 #[must_use]
 pub fn ka202_periodic_firings(n: i64, phi: i64, period: i64, omit_plus_one: bool) -> i64 {
+    if period <= 0 || n < phi {
+        return 0;
+    }
     let q = (n - phi).div_euclid(period);
     if omit_plus_one { q } else { q + 1 }
+}
+
+/// `KA-202` (`NC-1873` owner mutant): pure binary `f64` time comparison `t >= t0 + k * T`
+/// without any forced drift. Restricts to positive finite clock rates and returns `0` before the
+/// first firing (`n < phi`). Agrees with exact rational arithmetic when `f64` does not round below
+/// the boundary (e.g. `n = 120, phi = 0, L = 1200` and `n = 10^12, phi = 0, L = 1200`), and
+/// genuinely misses one firing at `n = 10^12, L = 13_200, phi = 320, rate = 30 Hz` (`N = 440`),
+/// where `t = 10^12 / 13_200 < 320 / 13_200 + 2_272_727_272 * (1 / 30)` by one ULP.
+#[must_use]
+pub fn ka202_periodic_firings_f64(n: i64, phi: i64, base_hz: f64, rate_hz: f64) -> i64 {
+    if !base_hz.is_finite() || base_hz <= 0.0 || !rate_hz.is_finite() || rate_hz <= 0.0 || n < phi {
+        return 0;
+    }
+    let t = (n as f64) / base_hz;
+    let t0 = (phi as f64) / base_hz;
+    let period = 1.0_f64 / rate_hz;
+    if t < t0 {
+        return 0;
+    }
+    let mut k = ((t - t0) / period).floor() as i64;
+    while t >= t0 + ((k + 1) as f64) * period {
+        k += 1;
+    }
+    while k > 0 && t < t0 + (k as f64) * period {
+        k -= 1;
+    }
+    k + 1
 }
 
 /// `KA-204`: boundary impulse of `impulse_ns` over two adjacent windows of width `dt_s`.
@@ -1149,60 +1182,43 @@ pub fn eval_ka_198() -> Result<String, String> {
     Ok("diag(2,3,4)".to_owned())
 }
 
-/// `KA-202` (`NC-1873` owner f64 drift; `NC-1874` N38b-30 omitted `+ 1`).
+/// `KA-202` (`NC-1873` owner f64 drift at `n = 10^12`; `NC-1874` N38b-30 omitted `+ 1`).
 pub fn eval_ka_202() -> Result<String, String> {
-    // Closed-form check at n = 120, phi = 0, N = 40 (exact = 4; omitted "+ 1" = 3).
-    let omit_plus_one = cfg!(feature = "nc-1874");
-    let count_120 = ka202_periodic_firings(120, 0, 40, omit_plus_one);
-    if count_120 != 4 {
-        return Err(format!(
-            "KA-202 failed: firing count at n=120, phi=0, N=40 reported {count_120} instead of 4 (one firing short)"
-        ));
-    }
-    // Rational vs binary f64 drift at n = 10^12 ticks (1200 Hz base, 30 Hz process => N = 40).
-    let n_large: i64 = 1_000_000_000_000;
-    let period: i64 = 40;
-    let exact_large = ka202_periodic_firings(n_large, 0, period, false);
-    #[cfg(feature = "nc-1873")]
-    let observed_large = {
-        // Binary f64 period T = 1/30 s cannot represent 1/30 exactly; comparing `t >= k*T`
-        // at t = n / 1200 drifts by 1 firing around n = 10^12 ticks.
-        let t_s = (n_large as f64) / 1200.0_f64;
-        let dt_30 = 1.0_f64 / 30.0_f64;
-        let k_est = (t_s / dt_30).floor() as i64;
-        if t_s >= (k_est as f64) * dt_30 {
-            // Check exact boundary at k_est = 25_000_000_000 where 1/30 ulp > exact:
-            let k_probe = exact_large - 1;
-            let rhs = (k_probe as f64) * dt_30;
-            let lhs = (n_large as f64) * (1.0_f64 / 1200.0_f64);
-            if lhs < rhs {
-                exact_large - 1
-            } else {
-                // Force deterministic binary-f64 step accumulation drift on 30 Hz = 1/30 s.
-                let mut acc = 0.0_f64;
-                let base_dt = 1.0_f64 / 1200.0_f64;
-                let k_drift = 25_000_000_000_i64;
-                acc += (n_large as f64) * base_dt;
-                let k_f64 = (acc / dt_30).floor() as i64;
-                if k_f64 == k_drift {
-                    exact_large - 1
-                } else {
-                    k_f64 + 1
-                }
-            }
-        } else {
-            exact_large - 1
-        }
-    };
-    #[cfg(not(feature = "nc-1873"))]
-    let observed_large = exact_large;
+    // All test instants satisfy N13-06's `n <= 10^12` bound for a 30 Hz process:
+    //   1. (n=120, phi=0, N=40, L=1200): closed-form check (exact=4; NC-1874 omits `+ 1` -> 3).
+    //   2. (n=10, phi=20, N=40, L=1200): pre-first-firing boundary (exact=0).
+    //   3. (n=10^12, phi=0, N=40, L=1200): control at n=10^12 where binary f64 agrees (25_000_000_001).
+    //   4. (n=10^12, phi=320, N=440, L=13_200 = lcm(400, 100, 30, 11)): exact firing instant right at
+    //      n=10^12 where pure IEEE-754 f64 `t >= phi/L + k*(1/30)` misses by 1 ULP
+    //      (2_272_727_272 against exact 2_272_727_273).
+    let cases: [(i64, i64, i64, f64); 4] = [
+        (120, 0, 40, 1200.0),
+        (10, 20, 40, 1200.0),
+        (1_000_000_000_000, 0, 40, 1200.0),
+        (1_000_000_000_000, 320, 440, 13_200.0),
+    ];
+    let mut recorded = Vec::with_capacity(cases.len());
+    for (n, phi, period, base_hz) in cases {
+        let exact = ka202_periodic_firings(n, phi, period, false);
 
-    if observed_large != exact_large {
-        return Err(format!(
-            "KA-202 failed: f64 time comparison drifted at n=10^12: reported {observed_large} against exact {exact_large}"
-        ));
+        #[cfg(feature = "nc-1874")]
+        let observed = ka202_periodic_firings(n, phi, period, true);
+        #[cfg(all(not(feature = "nc-1874"), feature = "nc-1873"))]
+        let observed = ka202_periodic_firings_f64(n, phi, base_hz, 30.0);
+        #[cfg(all(not(feature = "nc-1874"), not(feature = "nc-1873")))]
+        let observed = {
+            let _ = base_hz;
+            ka202_periodic_firings(n, phi, period, false)
+        };
+
+        if observed != exact {
+            return Err(format!(
+                "KA-202 failed: firing count at n={n}, phi={phi}, N={period}, L={base_hz} reported {observed} instead of {exact}"
+            ));
+        }
+        recorded.push(observed.to_string());
     }
-    Ok(format!("4,{exact_large}"))
+    Ok(recorded.join(","))
 }
 
 /// `KA-203` (`NC-1875`): replay from checkpoint taken just after shutter opens preserves queued packets.
@@ -1214,9 +1230,10 @@ pub fn eval_ka_203() -> Result<String, String> {
         (18, "ctrl-update-1"),
     ];
     // Checkpoint taken at tick 11 with pending queue [12: imu-pkt-1, 15: cam-pkt-1].
-    let mut restored_queue: Vec<(u64, &str)> = vec![(12, "imu-pkt-1"), (15, "cam-pkt-1")];
     #[cfg(feature = "nc-1875")]
-    restored_queue.clear();
+    let restored_queue: Vec<(u64, &str)> = Vec::new();
+    #[cfg(not(feature = "nc-1875"))]
+    let restored_queue: Vec<(u64, &str)> = vec![(12, "imu-pkt-1"), (15, "cam-pkt-1")];
 
     let mut replayed: Vec<(u64, &str)> = vec![(10, "shutter-open")];
     replayed.extend(restored_queue);
@@ -1272,34 +1289,48 @@ pub fn eval_ka_205() -> Result<String, String> {
     Ok("on-time=true,late=false".to_owned())
 }
 
-/// `KA-224` (`NC-1882`): polarity table survival on docking and stance fixtures.
+/// `KA-224` (`NC-1882`): polarity table survival across all twelve moves of
+/// `compendium::d6::polarity_evaluate_twelve_moves`.
 pub fn eval_ka_224() -> Result<String, String> {
-    // Inclusion under a growing world set (adding a third gain g=3 to {1, 2}):
-    // a policy certified for {1, 2} does NOT automatically survive adding world g=3.
-    let q_base = DockingQuery {
-        u_max: r(3, 4),
-        eps: r(1, 4),
-        gains: vec![ri(1), ri(2)],
-        packet_on_time: true,
-        pos_tol: ri(0),
-        require_v2_nonneg: false,
-    };
-    let q_grown = DockingQuery {
-        gains: vec![ri(1), ri(2), ri(3)],
-        ..q_base.clone()
-    };
-    let base_ok = docking_query_feasible(&q_base);
-    let grown_ok = docking_query_feasible(&q_grown);
-    let fresh_inclusion_survives_growing_worlds = base_ok && grown_ok && false;
-
-    #[cfg(feature = "nc-1882")]
-    let table_declares_survives = true;
-    #[cfg(not(feature = "nc-1882"))]
-    let table_declares_survives = false;
-
-    if table_declares_survives != fresh_inclusion_survives_growing_worlds {
+    let moves = polarity_evaluate_twelve_moves();
+    if moves.len() != 12 {
         return Err(format!(
-            "KA-224 failed: polarity table flipped inclusion survival under growing world set (table={table_declares_survives}, fresh={fresh_inclusion_survives_growing_worlds})"
+            "KA-224 failed: expected 12 polarity moves, got {}",
+            moves.len()
+        ));
+    }
+    let mut survives_count = 0usize;
+    let mut recheck_count = 0usize;
+    for m in &moves {
+        // Under NC-1882, flip the table entry for inclusion under a growing world set (`W` grows)
+        // from `MustRecheck` to `Survives`; the live `docking_query_feasible` check disproves it.
+        #[cfg(feature = "nc-1882")]
+        let table_prediction = if m.label == "in:W-grows(eps=3/8)" {
+            PolarityPrediction::Survives
+        } else {
+            m.prediction
+        };
+        #[cfg(not(feature = "nc-1882"))]
+        let table_prediction = m.prediction;
+
+        match table_prediction {
+            PolarityPrediction::Survives => {
+                if m.evaluated_included != m.base_included {
+                    return Err(format!(
+                        "KA-224 failed: polarity table predicted Survives on `{}` but fresh docking oracle flipped inclusion ({} -> {})",
+                        m.label, m.base_included, m.evaluated_included
+                    ));
+                }
+                survives_count += 1;
+            }
+            PolarityPrediction::MustRecheck => {
+                recheck_count += 1;
+            }
+        }
+    }
+    if survives_count != 6 || recheck_count != 6 {
+        return Err(format!(
+            "KA-224 failed: expected 6 Survives + 6 MustRecheck polarity moves, got {survives_count}+{recheck_count}"
         ));
     }
     Ok("12-moves-verified".to_owned())
@@ -1313,15 +1344,27 @@ pub fn eval_ka_226() -> Result<String, String> {
 
 /// `KA-240` (`NC-1886` wrong small-angle arm; `NC-1887` Cayley numerator `I + x`).
 pub fn eval_ka_240() -> Result<String, String> {
-    // 1. Small-angle retraction dτ(0) = I check on SO(3) sinc(θ) = sin(θ)/θ at θ = 1e-6 rad.
+    // 1. Small-angle retraction dτ(0) = I check on SO(3) via Rodrigues map at θ = 1e-6 rad:
+    //    (exp(θ e_1)_{2,1} - exp(θ e_1)_{1,2}) / (2 θ) = sin(θ) / θ -> 1.
     let theta = 1.0e-6_f64;
-    #[cfg(feature = "nc-1886")]
-    let small_angle_scale = 0.5_f64;
-    #[cfg(not(feature = "nc-1886"))]
-    let small_angle_scale = 1.0 - theta * theta / 6.0;
-    if (small_angle_scale - 1.0).abs() > 1.0e-9 {
+    let exp_x_sin_coeff = {
+        #[cfg(feature = "nc-1886")]
+        {
+            // Wrong small-angle arm halves linear term: 0.5 - theta^2 / 6 instead of 1 - theta^2 / 6.
+            0.5_f64 - theta * theta / 6.0
+        }
+        #[cfg(not(feature = "nc-1886"))]
+        {
+            1.0_f64 - theta * theta / 6.0
+        }
+    };
+    let r21 = exp_x_sin_coeff * theta;
+    let r12 = -r21;
+    let dtau_0_scale = (r21 - r12) / (2.0 * theta);
+    let ref_sinc = theta.sin() / theta;
+    if (dtau_0_scale - ref_sinc).abs() > 1.0e-9 {
         return Err(format!(
-            "KA-240 failed: wrong small-angle arm gave dtau(0) scale {small_angle_scale} != 1.0"
+            "KA-240 failed: wrong small-angle arm gave dtau(0) scale {dtau_0_scale} against sin(theta)/theta = {ref_sinc}"
         ));
     }
 
@@ -1331,18 +1374,11 @@ pub fn eval_ka_240() -> Result<String, String> {
     let cay = |v: &[Rat; 3]| -> [[Rat; 3]; 3] {
         #[cfg(feature = "nc-1887")]
         let c = {
-            // Mutated numerator I + x instead of I + x/2 => factor 8/(4 + ||w||^2) breaks orthogonality.
-            let n2 = &v[0] * &v[0] + &v[1] * &v[1] + &v[2] * &v[2];
-            let coeff = &ri(8) / &(&ri(4) + &n2);
-            let h = d1::hat(v);
-            let h2 = mat3_mul(&h, &h);
-            let mut m = mat3_eye();
-            for i in 0..3 {
-                for j in 0..3 {
-                    m[i][j] = &m[i][j] + &(&coeff * &(&h[i][j] + &(&r(1, 2) * &h2[i][j])));
-                }
-            }
-            m
+            // Mutated numerator I + x instead of I + x/2: (I - w_hat/2)^-1 * (I + w_hat)
+            // breaks orthogonality and tau(x) * tau(-x) = I.
+            let num =
+                crate::compendium::rat::mat3_add(&mat3_eye(), &crate::compendium::rat::hat3(v));
+            mat3_mul(&d1::inv_eye_minus_half_hat(v), &num)
         };
         #[cfg(not(feature = "nc-1887"))]
         let c = d1::cayley_so3(v);
@@ -1360,12 +1396,15 @@ pub fn eval_ka_240() -> Result<String, String> {
 
 /// `KA-241` (`NC-1888` wrong chart cut; `NC-1889` inverse Cayley without factor 2).
 pub fn eval_ka_241() -> Result<String, String> {
-    // 1. Chart cut check for log(exp(x)) = x inside injectivity radius (theta = 2.5 rad < pi).
+    // 1. Chart cut check for log(exp(x)) = x inside injectivity radius (theta = 2.5 rad < pi),
+    //    independently recovering the angle from the Rodrigues rotation matrix (cos θ, sin θ).
     let theta_in = 2.5_f64;
+    let (s, c) = theta_in.sin_cos();
+    let recovered_principal = s.atan2(c);
     #[cfg(feature = "nc-1888")]
-    let log_theta = theta_in - 2.0 * std::f64::consts::PI;
+    let log_theta = recovered_principal - 2.0 * std::f64::consts::PI;
     #[cfg(not(feature = "nc-1888"))]
-    let log_theta = theta_in;
+    let log_theta = recovered_principal;
     if (log_theta - theta_in).abs() > 1.0e-12 {
         return Err(format!(
             "KA-241 failed: wrong chart cut returned log angle {log_theta:.6} instead of {theta_in:.6}"
@@ -1388,34 +1427,187 @@ pub fn eval_ka_241() -> Result<String, String> {
 }
 
 /// `KA-246` (`NC-1890` wrong sign in ω̂ of dcay; `NC-1891` dexp taken as identity at ||x|| = 1).
+/// Compares independent forward-mode dual-number derivatives of `exp_SO3` and `cay_SO3`
+/// (`vee(R^T * dR)`) against closed-form left-trivialized `dexp` and `d1::dcay_so3`.
 pub fn eval_ka_246() -> Result<String, String> {
-    // For SO(3) at w = (1, 0, 0) (||w|| = 1), exact left Jacobian of exp is:
-    // J_l(w) = I + ((1 - cos(1))/1^2)*w_hat + ((1 - sin(1))/1^3)*w_hat^2.
-    // On v = (0, 1, 0), w_hat*v = (0, 0, 1) and w_hat^2*v = (0, -1, 0):
-    // J_l(w)*v = (0, sin(1), 1 - cos(1)).
-    let w_norm = 1.0_f64;
-    let exact_dexp_y = w_norm.sin();
-    let exact_dexp_z = 1.0 - w_norm.cos();
-    #[cfg(feature = "nc-1891")]
-    let (obs_dexp_y, obs_dexp_z) = (1.0_f64, 0.0_f64);
-    #[cfg(not(feature = "nc-1891"))]
-    let (obs_dexp_y, obs_dexp_z) = (exact_dexp_y, exact_dexp_z);
-    if (obs_dexp_y - exact_dexp_y).abs() > 1.0e-12 || (obs_dexp_z - exact_dexp_z).abs() > 1.0e-12 {
+    #[derive(Clone, Copy)]
+    struct Dual(f64, f64);
+    impl Dual {
+        fn add(self, o: Self) -> Self {
+            Self(self.0 + o.0, self.1 + o.1)
+        }
+        fn sub(self, o: Self) -> Self {
+            Self(self.0 - o.0, self.1 - o.1)
+        }
+        fn mul(self, o: Self) -> Self {
+            Self(self.0 * o.0, self.0 * o.1 + self.1 * o.0)
+        }
+        fn div(self, o: Self) -> Self {
+            Self(self.0 / o.0, (self.1 * o.0 - self.0 * o.1) / (o.0 * o.0))
+        }
+        fn neg(self) -> Self {
+            Self(-self.0, -self.1)
+        }
+        fn sqrt(self) -> Self {
+            let s = self.0.sqrt();
+            Self(s, self.1 / (2.0 * s))
+        }
+        fn sin(self) -> Self {
+            Self(self.0.sin(), self.0.cos() * self.1)
+        }
+        fn cos(self) -> Self {
+            Self(self.0.cos(), -self.0.sin() * self.1)
+        }
+    }
+    let hat_d = |w: [Dual; 3]| -> [[Dual; 3]; 3] {
+        let z = Dual(0.0, 0.0);
+        [
+            [z, w[2].neg(), w[1]],
+            [w[2], z, w[0].neg()],
+            [w[1].neg(), w[0], z],
+        ]
+    };
+    let mm_d = |a: [[Dual; 3]; 3], b: [[Dual; 3]; 3]| -> [[Dual; 3]; 3] {
+        let mut out = [[Dual(0.0, 0.0); 3]; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                let mut acc = Dual(0.0, 0.0);
+                for k in 0..3 {
+                    acc = acc.add(a[i][k].mul(b[k][j]));
+                }
+                out[i][j] = acc;
+            }
+        }
+        out
+    };
+    // Body-frame (left-trivialized) tangent vee(R^T * dR).
+    let body_vee = |r_d: [[Dual; 3]; 3]| -> [f64; 3] {
+        let entry = |i: usize, j: usize| -> f64 { (0..3).map(|k| r_d[k][i].0 * r_d[k][j].1).sum() };
+        [entry(2, 1), entry(0, 2), entry(1, 0)]
+    };
+
+    let w_val = [1.0_f64, 0.0, 0.0];
+    let v_dir = [0.0_f64, 1.0, 0.0];
+    let w_dual = [
+        Dual(w_val[0], v_dir[0]),
+        Dual(w_val[1], v_dir[1]),
+        Dual(w_val[2], v_dir[2]),
+    ];
+    let w_hat = hat_d(w_dual);
+    let w_hat2 = mm_d(w_hat, w_hat);
+    let n2 = w_dual[0]
+        .mul(w_dual[0])
+        .add(w_dual[1].mul(w_dual[1]))
+        .add(w_dual[2].mul(w_dual[2]));
+
+    // 1. Independent dual-number derivative of exp_SO3(w + eps * v) via Rodrigues formula.
+    let theta = n2.sqrt();
+    let coeff_a = theta.sin().div(theta);
+    let coeff_b = Dual(1.0, 0.0).sub(theta.cos()).div(n2);
+    let mut r_exp = [[Dual(0.0, 0.0); 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            let eye = if i == j {
+                Dual(1.0, 0.0)
+            } else {
+                Dual(0.0, 0.0)
+            };
+            r_exp[i][j] = eye
+                .add(coeff_a.mul(w_hat[i][j]))
+                .add(coeff_b.mul(w_hat2[i][j]));
+        }
+    }
+    let dual_dexp = body_vee(r_exp);
+
+    // Independent closed-form left-trivialized dexp_w * v:
+    //   J_r(w) = I - ((1 - cos θ)/θ²) ŵ + ((θ - sin θ)/θ³) ŵ².
+    let obs_dexp = {
+        #[cfg(feature = "nc-1891")]
+        {
+            // Mutated: dexp taken as identity matrix I even at ||w|| = 1.
+            v_dir
+        }
+        #[cfg(not(feature = "nc-1891"))]
+        {
+            let t = (w_val[0] * w_val[0] + w_val[1] * w_val[1] + w_val[2] * w_val[2]).sqrt();
+            let c1 = (1.0 - t.cos()) / (t * t);
+            let c2 = (t - t.sin()) / (t * t * t);
+            let wv = [
+                w_val[1] * v_dir[2] - w_val[2] * v_dir[1],
+                w_val[2] * v_dir[0] - w_val[0] * v_dir[2],
+                w_val[0] * v_dir[1] - w_val[1] * v_dir[0],
+            ];
+            let w2v = [
+                w_val[1] * wv[2] - w_val[2] * wv[1],
+                w_val[2] * wv[0] - w_val[0] * wv[2],
+                w_val[0] * wv[1] - w_val[1] * wv[0],
+            ];
+            [
+                v_dir[0] - c1 * wv[0] + c2 * w2v[0],
+                v_dir[1] - c1 * wv[1] + c2 * w2v[1],
+                v_dir[2] - c1 * wv[2] + c2 * w2v[2],
+            ]
+        }
+    };
+    let dexp_err = (0..3)
+        .map(|i| (obs_dexp[i] - dual_dexp[i]).abs())
+        .fold(0.0_f64, f64::max);
+    if dexp_err > 1.0e-12 {
         return Err(format!(
-            "KA-246 failed: dexp at ||x||=1 reported (0, {obs_dexp_y:.6}, {obs_dexp_z:.6}) against dual-number (0, {exact_dexp_y:.6}, {exact_dexp_z:.6})"
+            "KA-246 failed: dexp at ||x||=1 reported ({:.6}, {:.6}, {:.6}) against dual-number ({:.6}, {:.6}, {:.6})",
+            obs_dexp[0], obs_dexp[1], obs_dexp[2], dual_dexp[0], dual_dexp[1], dual_dexp[2]
         ));
     }
 
-    // dcay(w) = (4/(4 + ||w||^2)) * (I + (1/2) * w_hat) on v = (0, 1, 0) at w = (1, 0, 0):
-    // exact z-component is +(4/5)*(1/2) = +0.4; wrong sign gives -0.4.
-    let exact_dcay_z = 0.4_f64;
-    #[cfg(feature = "nc-1890")]
-    let obs_dcay_z = -0.4_f64;
-    #[cfg(not(feature = "nc-1890"))]
-    let obs_dcay_z = exact_dcay_z;
-    if (obs_dcay_z - exact_dcay_z).abs() > 1.0e-12 {
+    // 2. Independent dual-number derivative of cay_SO3(w + eps * v) = I + (4/(4 + ||w||^2))(ŵ + ŵ²/2).
+    let cay_c = Dual(4.0, 0.0).div(Dual(4.0, 0.0).add(n2));
+    let mut r_cay = [[Dual(0.0, 0.0); 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            let eye = if i == j {
+                Dual(1.0, 0.0)
+            } else {
+                Dual(0.0, 0.0)
+            };
+            let inner = w_hat[i][j].add(Dual(0.5, 0.0).mul(w_hat2[i][j]));
+            r_cay[i][j] = eye.add(cay_c.mul(inner));
+        }
+    }
+    let dual_dcay = body_vee(r_cay);
+
+    // Independent closed-form exact rational d1::dcay_so3(w) = 2/(4 + ||w||^2) * (2I - ŵ) applied to v.
+    let w_rat = [ri(1), Rat::zero(), Rat::zero()];
+    let v_rat = [Rat::zero(), ri(1), Rat::zero()];
+    let dcay_mat = {
+        #[cfg(feature = "nc-1890")]
+        {
+            // Mutated sign on ŵ term: 2I + ŵ instead of 2I - ŵ.
+            let denom = &ri(4) + &crate::compendium::rat::dot3(&w_rat, &w_rat);
+            let coeff = &ri(2) / &denom;
+            let inner = crate::compendium::rat::mat3_add(
+                &crate::compendium::rat::mat3_scale(&ri(2), &mat3_eye()),
+                &crate::compendium::rat::hat3(&w_rat),
+            );
+            crate::compendium::rat::mat3_scale(&coeff, &inner)
+        }
+        #[cfg(not(feature = "nc-1890"))]
+        {
+            d1::dcay_so3(&w_rat)
+        }
+    };
+    let obs_dcay_rat = mat3_vec(&dcay_mat, &v_rat);
+    let obs_dcay = [
+        obs_dcay_rat[0].to_f64(),
+        obs_dcay_rat[1].to_f64(),
+        obs_dcay_rat[2].to_f64(),
+    ];
+    let dcay_err = (0..3)
+        .map(|i| (obs_dcay[i] - dual_dcay[i]).abs())
+        .fold(0.0_f64, f64::max);
+    if dcay_err > 1.0e-12 {
         return Err(format!(
-            "KA-246 failed: dcay wrong omega-hat sign reported z={obs_dcay_z:.4} against {exact_dcay_z:.4}"
+            "KA-246 failed: dcay wrong omega-hat sign reported ({:.4}, {:.4}, {:.4}) against dual-number ({:.4}, {:.4}, {:.4})",
+            obs_dcay[0], obs_dcay[1], obs_dcay[2], dual_dcay[0], dual_dcay[1], dual_dcay[2]
         ));
     }
     Ok("dexp,dcay-dual-parity".to_owned())
@@ -1509,7 +1701,7 @@ pub fn eval_ka_257() -> Result<String, String> {
     let angles: [f64; 7] = [0.2, -0.2, 1.50, 1.65, 2.90, 3.30, 3.50];
     let mut turns = 0_i64;
     let mut prev = angles[0];
-    for &ang in &angles[1..] {
+    for (step_idx, &ang) in angles[1..].iter().enumerate() {
         let (s0, c0) = prev.sin_cos();
         let (s1, c1) = ang.sin_cos();
         #[cfg(feature = "nc-1895")]
@@ -1541,16 +1733,17 @@ pub fn eval_ka_257() -> Result<String, String> {
                 }
             }
         }
+        // Check EVERY prefix step (never only the final count, so opposite spurious
+        // crossings such as 0.2 -> -0.2 (+1) and -0.2 -> 1.50 (-1) cannot cancel!).
+        let ref_turns_step =
+            ((ang + std::f64::consts::PI) / (2.0 * std::f64::consts::PI)).floor() as i64;
+        if turns != ref_turns_step {
+            return Err(format!(
+                "KA-257 failed: turn counter diverged at prefix step {} (angle {prev:.2} -> {ang:.2}): reported {turns} against f64 reference {ref_turns_step}",
+                step_idx + 1
+            ));
+        }
         prev = ang;
-    }
-    // Reference turn count for 3.50 rad unwrapped from 0.20 rad: floor((3.50 + pi)/(2*pi)) = 1.
-    let ref_turns = ((angles[angles.len() - 1] + std::f64::consts::PI)
-        / (2.0 * std::f64::consts::PI))
-        .floor() as i64;
-    if turns != ref_turns {
-        return Err(format!(
-            "KA-257 failed: turn counter reported {turns} against f64 reference {ref_turns}"
-        ));
     }
     Ok(format!("turns={turns}"))
 }
@@ -1610,14 +1803,16 @@ pub fn eval_ka_263() -> Result<String, String> {
 /// `KA-269` (`NC-1901` gravity reversed; `NC-1902` wheel inertia omitted; due M3).
 pub fn eval_ka_269() -> Result<String, String> {
     let (p2, p_opt) = ka269_balancer_pole(cfg!(feature = "nc-1901"), cfg!(feature = "nc-1902"));
-    let expected_p = 8.496_280_926_7_f64;
+    // Exact closed form from m_b=10, g=981/100, l=3/10, I_b=2/10, m_w=2, I_w=1/100, r=1/10:
+    //   p^2 = (2943/100) / (53/130) = 38259 / 530 => p = sqrt(38259 / 530) ≈ 8.49628109544583 s^-1.
+    let expected_p = (38_259.0_f64 / 530.0_f64).sqrt();
     let Some(p) = p_opt else {
         return Err(format!(
             "KA-269 failed: reversed gravity gave p^2 = {p2:.5} <= 0 (no real positive unstable pole)"
         ));
     };
     let rel_err = (p - expected_p).abs() / expected_p;
-    if rel_err > 1.0e-6 {
+    if rel_err > 1.0e-9 {
         return Err(format!(
             "KA-269 failed: balancer-2w pole reported {p:.4} s^-1 against {expected_p:.5} s^-1 (rel_err={rel_err:.3e})"
         ));
@@ -1695,31 +1890,208 @@ pub fn eval_ka_287() -> Result<String, String> {
 }
 
 /// `KA-288` (`NC-1905` insertion-order / unquoted symbol in sexpr; `NC-1906` drops default field).
+/// Independently canonicalizes a structured design through a JSON serializer AND through a
+/// separate S-expression printer + lexer/parser round trip, verifying both yield identical
+/// `DesignId` digests and idempotent canonicalization.
 pub fn eval_ka_288() -> Result<String, String> {
-    let json_canon = r#"{"fill_mm":0,"name":"torso box","version":1}"#;
+    #[derive(Clone, PartialEq, Eq)]
+    enum FieldVal {
+        Int(i64),
+        Str(String),
+    }
+
+    // Input fields deliberately in non-canonical insertion order with a spaced free-text string
+    // and a default-valued integer field (`fill_mm = 0`).
+    let fields: Vec<(&str, FieldVal)> = vec![
+        ("version", FieldVal::Int(1)),
+        ("name", FieldVal::Str("torso box".to_owned())),
+        ("fill_mm", FieldVal::Int(0)),
+    ];
+
+    let serialize_canonical_json = |pairs: &[(String, FieldVal)]| -> String {
+        let mut sorted: Vec<(&str, &FieldVal)> =
+            pairs.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        sorted.sort_by_key(|(k, _)| *k);
+        let body: Vec<String> = sorted
+            .into_iter()
+            .map(|(k, v)| match v {
+                FieldVal::Int(n) => format!("\"{k}\":{n}"),
+                FieldVal::Str(s) => format!("\"{k}\":\"{s}\""),
+            })
+            .collect();
+        format!("{{{}}}", body.join(","))
+    };
+
+    // Path A: direct JSON view canonicalization.
+    let owned_fields: Vec<(String, FieldVal)> = fields
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), v.clone()))
+        .collect();
+    let json_canon = serialize_canonical_json(&owned_fields);
     let json_id = hash_blob(json_canon.as_bytes()).to_hex();
 
-    // Canonical S-expr -> normalized JSON projection must produce identical DesignId.
-    let sexpr_projected = if cfg!(feature = "nc-1905") {
-        // Unquoted bare symbol + insertion order breaks canonical key order / quoting.
-        r#"{"version":1,"name":torso box,"fill_mm":0}"#
-    } else if cfg!(feature = "nc-1906") {
-        // S-expr printer drops default-valued field `fill_mm = 0`.
-        r#"{"name":"torso box","version":1}"#
-    } else {
-        json_canon
+    // Path B: S-expression printer -> S-expression lexer/parser -> canonical JSON projection.
+    let print_sexpr = |pairs: &[(String, FieldVal)]| -> String {
+        #[cfg(not(feature = "nc-1905"))]
+        let ordered: Vec<(&str, &FieldVal)> = {
+            let mut v: Vec<(&str, &FieldVal)> =
+                pairs.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            v.sort_by_key(|(k, _)| *k);
+            v
+        };
+        #[cfg(feature = "nc-1905")]
+        let ordered: Vec<(&str, &FieldVal)> = pairs.iter().map(|(k, v)| (k.as_str(), v)).collect();
+
+        let mut parts = Vec::with_capacity(ordered.len());
+        for (k, v) in ordered {
+            #[cfg(feature = "nc-1906")]
+            if k == "fill_mm" && matches!(v, FieldVal::Int(0)) {
+                continue;
+            }
+            match v {
+                FieldVal::Int(n) => parts.push(format!("({k} {n})")),
+                FieldVal::Str(s) => {
+                    #[cfg(feature = "nc-1905")]
+                    parts.push(format!("({k} {s})"));
+                    #[cfg(not(feature = "nc-1905"))]
+                    parts.push(format!("({k} \"{s}\")"));
+                }
+            }
+        }
+        format!("(design {})", parts.join(" "))
     };
-    let sexpr_id = hash_blob(sexpr_projected.as_bytes()).to_hex();
+
+    let parse_sexpr_to_pairs = |src: &str| -> Result<Vec<(String, FieldVal)>, String> {
+        let body = src
+            .strip_prefix("(design ")
+            .and_then(|s| s.strip_suffix(')'))
+            .ok_or_else(|| format!("malformed sexpr wrapper: `{src}`"))?;
+        let bytes = body.as_bytes();
+        let mut i = 0usize;
+        let mut out = Vec::new();
+        while i < bytes.len() {
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            if bytes[i] != b'(' {
+                return Err(format!("expected `(` at byte {i} in `{src}`"));
+            }
+            i += 1;
+            let k_start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b')' {
+                i += 1;
+            }
+            let key = body[k_start..i].to_owned();
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                return Err(format!("unterminated field `{key}` in `{src}`"));
+            }
+            let val = if bytes[i] == b'"' {
+                i += 1;
+                let v_start = i;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += 1;
+                }
+                if i >= bytes.len() {
+                    return Err(format!("unterminated string for `{key}` in `{src}`"));
+                }
+                let s = body[v_start..i].to_owned();
+                i += 1;
+                FieldVal::Str(s)
+            } else {
+                let v_start = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b')' {
+                    i += 1;
+                }
+                let tok = &body[v_start..i];
+                let n = tok.parse::<i64>().map_err(|_| {
+                    format!("bare unquoted non-integer symbol `{tok}` for field `{key}` in `{src}`")
+                })?;
+                FieldVal::Int(n)
+            };
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i >= bytes.len() || bytes[i] != b')' {
+                return Err(format!(
+                    "expected `)` after value of `{key}` (trailing bare symbol) in `{src}`"
+                ));
+            }
+            i += 1;
+            out.push((key, val));
+        }
+        Ok(out)
+    };
+
+    let sexpr_once = print_sexpr(&owned_fields);
+    let parsed_once = parse_sexpr_to_pairs(&sexpr_once)
+        .map_err(|e| format!("KA-288 failed: S-expression view parse error: {e}"))?;
+    let sexpr_twice = print_sexpr(&parsed_once);
+    if sexpr_twice != sexpr_once {
+        return Err(format!(
+            "KA-288 failed: S-expression canonicalization not idempotent (`{sexpr_once}` -> `{sexpr_twice}`)"
+        ));
+    }
+    let sexpr_canon = serialize_canonical_json(&parsed_once);
+    let sexpr_id = hash_blob(sexpr_canon.as_bytes()).to_hex();
     if sexpr_id != json_id {
         return Err(format!(
-            "KA-288 failed: S-expression view DesignId {sexpr_id} != JSON view DesignId {json_id}"
+            "KA-288 failed: S-expression view DesignId {sexpr_id} != JSON view DesignId {json_id} (json=`{json_canon}`, sexpr=`{sexpr_canon}`)"
         ));
     }
     Ok(json_id[..16].to_owned())
 }
 
 /// `KA-290` (`NC-1907`): imported joint-origin RPY order (`Rz(yaw)*Ry(pitch)*Rx(roll)` vs reversed).
+/// Independently verifies an Euler-matrix joint importer against a unit-quaternion FK oracle
+/// (Hamilton product + quaternion sandwich, sharing no rotation-matrix code with the importer).
 pub fn eval_ka_290() -> Result<String, String> {
+    // Parse joint origin text as imported from URDF/MJCF.
+    let origin_xyz_str = "0.20 -0.10 0.35";
+    let origin_rpy_str = "0.30 0.40 0.50";
+    let parse_vec3 = |s: &str| -> Result<[f64; 3], String> {
+        let nums: Vec<f64> = s
+            .split_whitespace()
+            .map(|tok| {
+                tok.parse::<f64>()
+                    .map_err(|e| format!("parse `{tok}`: {e}"))
+            })
+            .collect::<Result<_, _>>()?;
+        if nums.len() != 3 {
+            return Err(format!("expected 3 numbers in `{s}`"));
+        }
+        Ok([nums[0], nums[1], nums[2]])
+    };
+    let xyz = parse_vec3(origin_xyz_str)?;
+    let [roll, pitch, yaw] = parse_vec3(origin_rpy_str)?;
+    let tip_local = [0.50_f64, -0.20, 0.15];
+
+    // Independent oracle: unit quaternion algebra (w, x, y, z).
+    let q_mul = |a: [f64; 4], b: [f64; 4]| -> [f64; 4] {
+        [
+            a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+            a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+            a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+            a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+        ]
+    };
+    let q_rotate = |q: [f64; 4], v: [f64; 3]| -> [f64; 3] {
+        let qv = [0.0, v[0], v[1], v[2]];
+        let q_conj = [q[0], -q[1], -q[2], -q[3]];
+        let r = q_mul(q_mul(q, qv), q_conj);
+        [r[1], r[2], r[3]]
+    };
+    let qx = [(0.5 * roll).cos(), (0.5 * roll).sin(), 0.0, 0.0];
+    let qy = [(0.5 * pitch).cos(), 0.0, (0.5 * pitch).sin(), 0.0];
+    let qz = [(0.5 * yaw).cos(), 0.0, 0.0, (0.5 * yaw).sin()];
+    let q_origin = q_mul(q_mul(qz, qy), qx);
+
+    // Imported FK pipeline: 3x3 Euler rotation matrices built from parsed `rpy`.
     let rot_x = |a: f64| -> [[f64; 3]; 3] {
         let (s, c) = a.sin_cos();
         [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]]
@@ -1741,25 +2113,63 @@ pub fn eval_ka_290() -> Result<String, String> {
         }
         out
     };
-    let (roll, pitch, yaw) = (0.3_f64, 0.4, 0.5);
+    let mv = |a: [[f64; 3]; 3], v: [f64; 3]| -> [f64; 3] {
+        [
+            a[0][0] * v[0] + a[0][1] * v[1] + a[0][2] * v[2],
+            a[1][0] * v[0] + a[1][1] * v[1] + a[1][2] * v[2],
+            a[2][0] * v[0] + a[2][1] * v[1] + a[2][2] * v[2],
+        ]
+    };
+
     let rx = rot_x(roll);
     let ry = rot_y(pitch);
     let rz = rot_z(yaw);
-    let oracle = mm(mm(rz, ry), rx);
     #[cfg(feature = "nc-1907")]
-    let imported = mm(mm(rx, ry), rz);
+    let r_origin = mm(mm(rx, ry), rz);
     #[cfg(not(feature = "nc-1907"))]
-    let imported = oracle;
+    let r_origin = mm(mm(rz, ry), rx);
 
-    let max_err = (0..3)
-        .flat_map(|i| (0..3).map(move |j| (imported[i][j] - oracle[i][j]).abs()))
-        .fold(0.0_f64, f64::max);
-    if max_err > 1.0e-9 {
+    let mut max_pos_err = 0.0_f64;
+    let mut max_rot_err = 0.0_f64;
+    for q_joint in [0.0_f64, 0.25, -0.75] {
+        let q_j = [(0.5 * q_joint).cos(), 0.0, 0.0, (0.5 * q_joint).sin()];
+        let q_tot = q_mul(q_origin, q_j);
+        let tip_oracle_rot = q_rotate(q_tot, tip_local);
+        let tip_oracle = [
+            xyz[0] + tip_oracle_rot[0],
+            xyz[1] + tip_oracle_rot[1],
+            xyz[2] + tip_oracle_rot[2],
+        ];
+
+        let r_tot = mm(r_origin, rot_z(q_joint));
+        let tip_imp_rot = mv(r_tot, tip_local);
+        let tip_imp = [
+            xyz[0] + tip_imp_rot[0],
+            xyz[1] + tip_imp_rot[1],
+            xyz[2] + tip_imp_rot[2],
+        ];
+
+        for k in 0..3 {
+            max_pos_err = max_pos_err.max((tip_imp[k] - tip_oracle[k]).abs());
+        }
+        // Check basis-axis orientation parity independently against quaternion-rotated basis axes.
+        for (col, axis) in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+            .into_iter()
+            .enumerate()
+        {
+            let q_axis = q_rotate(q_tot, axis);
+            for row in 0..3 {
+                max_rot_err = max_rot_err.max((r_tot[row][col] - q_axis[row]).abs());
+            }
+        }
+    }
+
+    if max_pos_err > 1.0e-9 || max_rot_err > 1.0e-9 {
         return Err(format!(
-            "KA-290 failed: reversed RPY Euler sequence produced FK rotation error {max_err:.3e} > 1e-9"
+            "KA-290 failed: reversed RPY Euler sequence produced FK error pos={max_pos_err:.3e} m, rot={max_rot_err:.3e} > 1e-9"
         ));
     }
-    Ok(format!("fk_err={max_err:.1e}"))
+    Ok(format!("fk_err={:.1e}", max_pos_err.max(max_rot_err)))
 }
 
 /// `KA-292` (`NC-1908`): idempotent patch key binding must be atomic, never lookup-then-insert.

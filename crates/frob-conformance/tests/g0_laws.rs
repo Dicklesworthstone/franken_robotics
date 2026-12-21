@@ -55,6 +55,8 @@ pub mod delivery_known_answers;
 pub mod ka_conventions_to_skeleton;
 #[path = "g0/kinesis_cx.rs"]
 pub mod kinesis_cx;
+#[path = "g0/kinesis_gates.rs"]
+pub mod kinesis_gates;
 #[path = "g0/pilot_funding.rs"]
 pub mod pilot_funding;
 #[path = "support/register_known_answers.rs"]
@@ -132,6 +134,7 @@ fn g0_table() -> Result<TierTable, TableError> {
         .and_then(appendix_jl::extend)
         .and_then(augur_gates::extend)
         .and_then(kinesis_cx::extend)
+        .and_then(kinesis_gates::extend)
         .and_then(pilot_funding::extend)
         .and_then(sensorium_cx::extend)
         .and_then(sensorium_gates::extend)

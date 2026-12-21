@@ -152,11 +152,29 @@ pub fn solve_lorentz_socp(
         });
     }
 
-    // Diagonal-preconditioned Alart-Curnier step sizes: for ANY 3x3 SPD matrix W with diagonal D,
-    // D^{-1/2} W D^{-1/2} has trace 3 so all eigenvalues lie in (0, 3); hence R <= 0.5 D^{-1}
-    // guarantees 0 < R^{1/2} W R^{1/2} < 1.5 I (strict contraction without stalling on anisotropic W).
-    let r_n = 0.5 / prob.delassus[0][0];
-    let r_t = 0.5 / prob.delassus[1][1].max(prob.delassus[2][2]);
+    // Diagonal-preconditioned Alart-Curnier step sizes R = omega * D'^{-1}, with
+    // D' = diag(W_nn, W_t, W_t) and W_t = max(W[1][1], W[2][2]) (one tangential step keeps the
+    // disk projection isotropic). C = D'^{-1/2} W D'^{-1/2} is SPD with a diagonal no larger than
+    // 1, so every |C_ij| <= 1 and its Gershgorin bound g (largest absolute row sum) is below 3.
+    // omega = min(1, 1.5 / g) keeps 0 < R^{1/2} W R^{1/2} = omega C <= 1.5 I for every SPD W,
+    // the same guarantee as a fixed omega = 0.5, while not paying the worst case's slow
+    // contraction on a weakly coupled W: a fixed 0.5 left the quadruped plant of `frob-learn`
+    // 2.5e-9 short of 1e-11 after 64 iterations (RC2-07).
+    let w_t = prob.delassus[1][1].max(prob.delassus[2][2]);
+    let s_t = w_t.sqrt();
+    let c_nt1 = a.abs() * (s[1] / s_t);
+    let c_nt2 = b.abs() * (s[2] / s_t);
+    let c_tt = c.abs() * (s[1] / s_t) * (s[2] / s_t);
+    let gershgorin = (1.0 + c_nt1 + c_nt2)
+        .max((s[1] / s_t).powi(2) + c_nt1 + c_tt)
+        .max((s[2] / s_t).powi(2) + c_nt2 + c_tt);
+    let omega = if gershgorin.is_finite() && gershgorin > 0.0 {
+        (1.5 / gershgorin).min(1.0)
+    } else {
+        0.5
+    };
+    let r_n = omega / prob.delassus[0][0];
+    let r_t = omega / w_t;
     let fn_init_raw = -v_target[0] / prob.delassus[0][0];
     if !r_n.is_finite() || !r_t.is_finite() || r_n <= 0.0 || r_t <= 0.0 || !fn_init_raw.is_finite()
     {

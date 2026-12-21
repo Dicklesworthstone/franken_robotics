@@ -1,4 +1,4 @@
-# Machine-readable crate contract for frob-dyn (RCB-07B, N34-08).
+# Machine-readable crate contract for frob-dyn (RCB-07B, N34-08, N16c-05).
 
 [crate]
 name = "frob-dyn"
@@ -7,7 +7,31 @@ rank = 3
 plane = "compute"
 determinism = "D1"
 evidence = "Tested"
-gates = []
+gates = [
+  "GATE-KIN-01",
+  "GATE-KIN-02",
+  "GATE-KIN-03",
+  "GATE-KIN-04",
+  "GATE-KIN-05",
+  "GATE-KIN-06",
+  "GATE-KIN-07",
+  "GATE-KIN-08",
+  "GATE-KIN-09",
+  "GATE-KIN-10",
+  "GATE-KIN-11",
+  "GATE-KIN-12",
+  "GATE-KIN-13",
+  "GATE-FID-01",
+  "GATE-FID-02",
+  "GATE-FID-03",
+  "GATE-FID-04",
+  "GATE-FID-05",
+  "GATE-FID-06",
+  "GATE-FID-07",
+  "GATE-FID-08",
+  "KILL-DR",
+  "KILL-RANK",
+]
 refusals = []
 
 [budgets]
@@ -24,3 +48,379 @@ on_calibration = "reference-path"
 "aba" = "Planar spatial-vector O(n) Featherstone ABA link inertia, joint coordinates, accelerations, and energies in SI units (RCB-07B)."
 "noether" = "Discrete Noether work-energy balance ledger (dT, dV, W_act, D_fric, D_impact, relative residual) in Joules (RCB-07B)."
 "step" = "Referee symplectic/RK4 integration step and Astra §4.4 Threshold Cart climb-geometry physics in SI units (RCB-07B)."
+
+# Kinesis chapter (§16.17, §16.19-§16.24, §40) owner declarations registered by N16c-05.
+# Kill-gate owner declarations for the eight Kinesis-owned kill gates (KILL-SHADOW,
+# KILL-VARIATIONAL, KILL-TREEOP, KILL-ROWQUEUE, KILL-INTERACT, KILL-STEPADJOINT,
+# KILL-LOOPELIM, KILL-ANCESTOR) are written by their deciding carrier beads per N16c-05 §3.
+# KILL-DR (Chronicle) and KILL-RANK (Atelier) carry consumer declarations below.
+
+[[gate]]
+id = "GATE-KIN-01"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["1/1000000", "1", "1/10000", "1/1000000000000", "1000000"]
+criterion = "Pendulum period within 10⁻⁶ relative at h = 1 ms; symmetric-top precession within 10⁻⁴; free-flight momentum conserved to 10⁻¹² relative over 10⁶ steps on the variational lane; the ballistic invariants of the Euler–Poincaré construction (C-04)."
+criteria = [
+  { quantity = "pendulum_period_rel_err", unit = "ratio", op = "<=", value = "1/1000000", site = "referee" },
+  { quantity = "pendulum_step_size", unit = "ms", op = "=", value = "1", site = "referee" },
+  { quantity = "symmetric_top_precession_rel_err", unit = "ratio", op = "<=", value = "1/10000", site = "referee" },
+  { quantity = "free_flight_momentum_rel_drift", unit = "ratio", op = "<=", value = "1/1000000000000", site = "referee" },
+  { quantity = "free_flight_steps", unit = "steps", op = ">=", value = "1000000", site = "referee" },
+]
+measured_by = ["BD-088"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+kill = "KILL-VARIATIONAL"
+notes = "Kinesis §16.17 free-body & variational known answers; carrier BD-088; read by KILL-VARIATIONAL."
+
+[[gate]]
+id = "GATE-KIN-02"
+role = "owner"
+claim = "parity"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["1/1000000000"]
+criterion = "Contact-free forward dynamics of each reference robot against the pinned oracle: joint accelerations within 10⁻⁹ relative in `f64`."
+criteria = [
+  { quantity = "joint_accel_rel_err_f64", unit = "ratio", op = "<=", value = "1/1000000000", site = "referee" },
+]
+measured_by = ["BD-089"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+notes = "Kinesis §16.17 contact-free forward dynamics parity against pinned oracle; carrier BD-089."
+
+[[gate]]
+id = "GATE-KIN-03"
+role = "owner"
+claim = "parity"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["1/10000000000", "10000"]
+criterion = "`batch-cpu` in `f64` against `fs-mbd`: kinematics, inverse dynamics, forward dynamics and mass matrix within 10⁻¹⁰ relative on 10⁴ states per reference robot."
+criteria = [
+  { quantity = "batch_cpu_vs_fs_mbd_rel_err_f64", unit = "ratio", op = "<=", value = "1/10000000000", site = "batch-cpu" },
+  { quantity = "states_per_reference_robot", unit = "states", op = ">=", value = "10000", site = "batch-cpu" },
+]
+measured_by = ["BD-150", "BD-159"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+notes = "Kinesis §16.17 batch-cpu f64 parity vs fs-mbd across FK, ID, FD, and mass matrix; carriers BD-150, BD-159."
+
+[[gate]]
+id = "GATE-KIN-04"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: referee", "M2: strict"]
+threshold_numbers = ["1/1000000000", "1/1000000000000", "0", "100000", "3", "1000000"]
+criterion = "On `referee` and `strict`: impact time within 10⁻⁹ s; tied sliders exact to 10⁻¹² N·s; zero uncommitted reads in 10⁵ injected faults; forced-retry digests equal; refinement statistics inside 3σ at 10⁶ draws; the redraw mutation caught."
+criteria = [
+  { quantity = "impact_time_abs_err", unit = "s", op = "<=", value = "1/1000000000", site = "referee" },
+  { quantity = "tied_sliders_impulse_err", unit = "N*s", op = "<=", value = "1/1000000000000", site = "referee" },
+  { quantity = "uncommitted_reads_on_fault", unit = "reads", op = "=", value = "0", site = "referee" },
+  { quantity = "injected_fault_trials", unit = "faults", op = ">=", value = "100000", site = "referee" },
+  { quantity = "refinement_stat_z_score", unit = "sigma", op = "<=", value = "3", site = "strict" },
+  { quantity = "refinement_draws", unit = "draws", op = ">=", value = "1000000", site = "strict" },
+]
+measured_by = ["N16a-10", "N16c-02", "BD-161", "BD-081", "BD-082", "BD-083"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+notes = "Kinesis §16.17 transactional step rows: M1 referee part recorded by N16a-10 (reading retry/refinement receipt of N16c-02); M2 strict part by BD-161; mechanisms BD-081, BD-082, BD-083."
+
+[[gate]]
+id = "GATE-KIN-05"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["1000", "100"]
+criterion = "INV-KIN-04 (determinism): 1,000 episodes with identical digests solo and in 100 random co-tenancies, capacities and slot assignments, per back end; the path-table Jacobian gives the same digests as the dense one."
+criteria = [
+  { quantity = "batch_invariant_episodes", unit = "episodes", op = ">=", value = "1000", site = "lockstep" },
+  { quantity = "random_cotenancy_schedules", unit = "schedules", op = ">=", value = "100", site = "lockstep" },
+]
+measured_by = ["BD-181"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+notes = "Kinesis §16.17 Known answer (determinism) reads as the single claim `known-answer`; carrier BD-181."
+
+[[gate]]
+id = "GATE-KIN-06"
+role = "owner"
+claim = "parity"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["256"]
+criterion = "A batch of 256 parameter variants of each reference robot equals 256 homogeneous runs bit for bit on `batch-cpu` and on each GPU back end."
+criteria = [
+  { quantity = "mixed_cohort_variants_bit_equal", unit = "variants", op = "=", value = "256", site = "lockstep" },
+]
+measured_by = ["BD-169", "BD-183"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+notes = "Kinesis §16.17 heterogeneous parameter batch parity on batch-cpu, CUDA, and Metal; carriers BD-169, BD-183."
+
+[[gate]]
+id = "GATE-KIN-07"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["1/10000"]
+criterion = "Under the default capacities of §16.6, `Degraded` world-steps ≤ 10⁻⁴ of world-steps per class on the standard battery; every forced overflow flagged; capacities printed in every disclosure block."
+criteria = [
+  { quantity = "degraded_world_step_share", unit = "ratio", op = "<=", value = "1/10000", site = "batch-cpu" },
+]
+measured_by = ["BD-212", "N16a-15"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+notes = "Kinesis §16.17 capacity envelope & overflow disclosure; carrier BD-212 (decision input N16a-15)."
+
+[[gate]]
+id = "GATE-KIN-08"
+role = "owner"
+claim = "performance"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["1000", "100", "0.01", "0.70", "0.95", "1.15"]
+criterion = "Digests identical to the masked path on 1,000 episodes per backend under 100 random co-tenancies and queue capacities; overflow to the general lane ≤ 1% of world-steps on the standard battery; a mixed cohort with queues ≥ 0.70 of its weighted homogeneous throughput; 95% lower bound of the paired whole-step ratio against the masked path ≥ 1.15 at the batch size named in the receipt."
+criteria = [
+  { quantity = "determinism_episodes_per_backend", unit = "episodes", op = ">=", value = "1000", site = "cuda" },
+  { quantity = "random_cotenancies", unit = "schedules", op = ">=", value = "100", site = "cuda" },
+  { quantity = "general_lane_overflow_share", unit = "ratio", op = "<=", value = "0.01", site = "cuda" },
+  { quantity = "mixed_cohort_throughput_ratio", unit = "ratio", op = ">=", value = "0.70", site = "cuda" },
+  { quantity = "paired_ratio_confidence_level", unit = "ratio", op = "=", value = "0.95", site = "cuda" },
+  { quantity = "paired_whole_step_speedup_lcb", unit = "ratio", op = ">=", value = "1.15", site = "cuda" },
+]
+measured_by = ["N16c-16"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+kill = "KILL-ROWQUEUE"
+notes = "Owner claim confirmation (N16c-05): governing claim is `performance` — the 95% lower bound >= 1.15 paired whole-step speedup and >= 0.70 mixed-cohort throughput govern whether row-class solve queues ship under KILL-ROWQUEUE, while 1,000-episode digest equality is a correctness precondition. M2 on CUDA; Metal when its dispatch cost is measured (scope note, adds no part)."
+
+[[gate]]
+id = "GATE-KIN-09"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M8: whole"]
+threshold_numbers = ["0", "1000000"]
+criterion = "On the two-carrier handoff fixture of §25.17 and a 16-robot sparse warehouse: zero contacts, message arrivals or sensor returns from another island inside a certified tile over 10⁶ robot-steps; every robot's digests equal the island-wise coupled reference on `batch-cpu`; the four controls behave as stated; the certified share is reported."
+criteria = [
+  { quantity = "cross_island_interactions_in_tile", unit = "events", op = "=", value = "0", site = "batch-cpu" },
+  { quantity = "certified_tile_horizon", unit = "robot-steps", op = ">=", value = "1000000", site = "batch-cpu" },
+]
+measured_by = ["N16c-21"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+kill = "KILL-INTERACT"
+notes = "Kinesis §16.20 decoupled tile stepping isolation & digest equality; carrier N16c-21; read by KILL-INTERACT."
+
+[[gate]]
+id = "GATE-KIN-10"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M6: whole"]
+threshold_numbers = ["80", "20", "0.95", "72", "2", "2048"]
+criterion = "The scalar and block fixtures exact with their labels; on a 100-case suite (80 with no change of active set, 20 controls with a planted change) cosine against central differences ≥ 0.95 in at least 72 of the 80, and all 20 controls labeled `one-sided` or `fixed-mode`, or refused; reverse sweep ≤ 2 × the forward sweep's wall time on the reference quadruped at 2,048 worlds."
+criteria = [
+  { quantity = "fixed_active_set_cases", unit = "cases", op = "=", value = "80", site = "host" },
+  { quantity = "active_set_change_controls", unit = "cases", op = "=", value = "20", site = "host" },
+  { quantity = "cosine_vs_central_diff", unit = "ratio", op = ">=", value = "0.95", site = "host" },
+  { quantity = "passing_fixed_active_set_cases", unit = "cases", op = ">=", value = "72", site = "host" },
+  { quantity = "reverse_to_forward_wall_ratio", unit = "ratio", op = "<=", value = "2", site = "cuda" },
+  { quantity = "quadruped_batch_worlds", unit = "worlds", op = "=", value = "2048", site = "cuda" },
+]
+measured_by = ["N16c-27"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+kill = "KILL-STEPADJOINT"
+notes = "Owner claim confirmation (N16c-05): governing claim is `design-comparison` — the 100-case cosine comparison against central differences (at least 72/80 >= 0.95 with all 20 active-set change controls labeled or refused) and <= 2x reverse-sweep bound govern step-adjoint fitness for design optimization under KILL-STEPADJOINT."
+
+[[gate]]
+id = "GATE-KIN-11"
+role = "owner"
+claim = "parity"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["1/10000000000", "1/1000000000", "2", "1/1000000", "1000000"]
+criterion = "The four four-bar known answers to 10⁻¹⁰ rad in double precision; reduced-coordinate forward dynamics within 10⁻⁹ relative of the bilateral-row solution on `referee` over 2 s; loop residual below 10⁻⁶ m for 10⁶ steps on the lockstep tiers in single precision; the crossed-branch mutant and a loop driven through its toggle both refused."
+criteria = [
+  { quantity = "four_bar_ka_angle_err_f64", unit = "rad", op = "<=", value = "1/10000000000", site = "referee" },
+  { quantity = "reduced_vs_bilateral_rel_err", unit = "ratio", op = "<=", value = "1/1000000000", site = "referee" },
+  { quantity = "referee_comparison_duration", unit = "s", op = ">=", value = "2", site = "referee" },
+  { quantity = "lockstep_loop_residual_f32", unit = "m", op = "<", value = "1/1000000", site = "lockstep" },
+  { quantity = "lockstep_horizon", unit = "steps", op = ">=", value = "1000000", site = "lockstep" },
+]
+measured_by = ["N16c-33"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+kill = "KILL-LOOPELIM"
+notes = "Owner claim confirmation (N16c-05): governing claim is `parity` — reduced-coordinate forward dynamics within 10^-9 relative of the bilateral-row reference over 2 s and lockstep loop residual < 10^-6 m over 10^6 steps govern closed-form loop elimination under KILL-LOOPELIM."
+
+[[gate]]
+id = "GATE-KIN-12"
+role = "owner"
+claim = "performance"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["375", "969", "1742", "7140", "1", "1.15", "8192"]
+criterion = "The ledger reproduces 375, 969, 1,742 and 7,140 and the row counts exactly, and reports a ratio of 1 for a chain; the three-coordinate fill case takes the dense path and is flagged; the two paths pass decision-level equivalence of §35 on the standard battery; whole-step gain ≥ 1.15 for the 35-coordinate humanoid at 8,192 worlds on the M2 device profile."
+criteria = [
+  { quantity = "ledger_op_count_case_1", unit = "ops", op = "=", value = "375", site = "host" },
+  { quantity = "ledger_op_count_case_2", unit = "ops", op = "=", value = "969", site = "host" },
+  { quantity = "ledger_op_count_case_3", unit = "ops", op = "=", value = "1742", site = "host" },
+  { quantity = "ledger_op_count_case_4", unit = "ops", op = "=", value = "7140", site = "host" },
+  { quantity = "serial_chain_op_ratio", unit = "ratio", op = "=", value = "1", site = "host" },
+  { quantity = "humanoid_whole_step_gain", unit = "ratio", op = ">=", value = "1.15", site = "cuda" },
+  { quantity = "humanoid_batch_worlds", unit = "worlds", op = "=", value = "8192", site = "cuda" },
+]
+measured_by = ["N16c-39"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+kill = "KILL-ANCESTOR"
+notes = "Owner claim confirmation (N16c-05): governing claim is `performance` — the >= 1.15 whole-step gain for the 35-coordinate humanoid at 8,192 worlds on the M2 device profile governs whether ancestor-sparse assembly ships under KILL-ANCESTOR, while exact ledger counts and dense-fill equivalence are correctness preconditions."
+
+[[gate]]
+id = "GATE-KIN-13"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["64", "1", "2", "4", "1.366"]
+criterion = "The four rows of the held-command fixture reproduce exactly in rational arithmetic on the host; in single precision on `batch-cpu`, CUDA and Metal the decision of each of the 64 cases equals the rational one for the exact map and for d = 1, 2, 4; analysis A-22 reports a tier radius of 1.366 at d = 1 and withholds the stability label; the study that halves the control period with the step is refused."
+criteria = [
+  { quantity = "held_command_decision_cases", unit = "cases", op = "=", value = "64", site = "host" },
+  { quantity = "decimation_d1", unit = "steps", op = "=", value = "1", site = "host" },
+  { quantity = "decimation_d2", unit = "steps", op = "=", value = "2", site = "host" },
+  { quantity = "decimation_d4", unit = "steps", op = "=", value = "4", site = "host" },
+  { quantity = "a22_tier_spectral_radius_d1", unit = "ratio", op = "=", value = "1.366", site = "host" },
+]
+measured_by = ["N16c-45"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+notes = "Kinesis §16.24 held-command exact rows, 64-case backend decisions, Analysis A-22, and refused clock-halving refinement study; carrier N16c-45."
+
+[[gate]]
+id = "GATE-FID-01"
+role = "owner"
+claim = "fidelity"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["0.02", "0.05", "2", "0.03", "0.08", "0.12"]
+criterion = "M2 battery, `batch-cpu` against `referee`: median and 95th-percentile disagreement ≤ 2% and 5% for base displacement over 2 s, 3% and 8% for energy per metre, 5% and 12% for stance impulse. Re-baselined once at M2 with a written rationale, then frozen."
+criteria = [
+  { quantity = "base_displacement_p50_disagreement", unit = "ratio", op = "<=", value = "0.02", site = "batch-cpu" },
+  { quantity = "base_displacement_p95_and_impulse_p50_disagreement", unit = "ratio", op = "<=", value = "0.05", site = "batch-cpu" },
+  { quantity = "battery_window_duration", unit = "s", op = "=", value = "2", site = "batch-cpu" },
+  { quantity = "energy_per_metre_p50_disagreement", unit = "ratio", op = "<=", value = "0.03", site = "batch-cpu" },
+  { quantity = "energy_per_metre_p95_disagreement", unit = "ratio", op = "<=", value = "0.08", site = "batch-cpu" },
+  { quantity = "stance_impulse_p95_disagreement", unit = "ratio", op = "<=", value = "0.12", site = "batch-cpu" },
+]
+measured_by = ["BD-212"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+notes = "Kinesis §16.17 M2 batch-cpu vs referee fidelity envelope; carrier BD-212."
+
+[[gate]]
+id = "GATE-FID-02"
+role = "owner"
+claim = "fidelity"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["1"]
+criterion = "The promotion rule is exercised end to end: a planted tier-sensitive policy is caught (NS-09)."
+criteria = [
+  { quantity = "planted_tier_sensitive_policy_caught", unit = "count", op = ">=", value = "1", site = "referee" },
+]
+measured_by = ["BD-263"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+notes = "Kinesis §16.17 end-to-end promotion rule fidelity gate; carrier BD-263."
+
+[[gate]]
+id = "GATE-FID-03"
+role = "owner"
+claim = "fidelity"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["0.90"]
+criterion = "The referee's coverage reported per robot class at M2 exit with the breakdown by refusal cause, the `strict` share and promotion wall-clock at the 50th and 95th percentiles; the adjudicator named wherever coverage is below 90%; coverage below 90% in a reference class falsifies BET-34 for that class, and its fallback applies."
+criteria = [
+  { quantity = "referee_coverage_per_reference_class", unit = "ratio", op = ">=", value = "0.90", site = "referee" },
+]
+measured_by = ["BD-213"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+bet = "BET-34"
+notes = "Kinesis §16.17 referee coverage per robot class; falsifies BET-34 below 90%; carrier BD-213."
+
+[[gate]]
+id = "GATE-FID-04"
+role = "owner"
+claim = "fidelity"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["40", "256"]
+criterion = "Rank agreement between `batch-cpu` and the referee on the 40-design set per reference class, with the permitted use per stratum written to the ledger; per-episode ρ on 256 paired episodes per design reported."
+criteria = [
+  { quantity = "designs_per_reference_class", unit = "designs", op = "=", value = "40", site = "referee" },
+  { quantity = "paired_episodes_per_design", unit = "episodes", op = "=", value = "256", site = "referee" },
+]
+measured_by = ["BD-265"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+notes = "Kinesis §16.17 cross-tier rank agreement ledger; carries Kinesis's per-stratum rule (no population ordered across a tier pair whose tau < 0.5) without a separate kill gate per RES-KILL-02; carrier BD-265."
+
+[[gate]]
+id = "GATE-FID-05"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["0.10"]
+criterion = "Model-form check: the planted pyramid-cone and penetration-recovery winners are returned as `model-conditional`; a genuine winner is `model-robust`; cost ≤ 10% of the campaign's compute."
+criteria = [
+  { quantity = "model_form_audit_compute_share", unit = "ratio", op = "<=", value = "0.10", site = "referee" },
+]
+measured_by = ["BD-266"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+notes = "Kinesis §16.17 model-form sensitivity check; carrier BD-266."
+
+[[gate]]
+id = "GATE-FID-06"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["2", "0"]
+criterion = "Energy audit: both planted exploits flagged within one episode; an honest policy under CL-1 unflagged; created energy on the standard battery below the frozen bound."
+criteria = [
+  { quantity = "planted_energy_exploits_flagged", unit = "count", op = "=", value = "2", site = "referee" },
+  { quantity = "honest_cl1_policy_false_flags", unit = "count", op = "=", value = "0", site = "referee" },
+]
+measured_by = ["BD-208"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+notes = "Kinesis §16.17 energy audit gate; carrier BD-208."
+
+[[gate]]
+id = "GATE-FID-07"
+role = "owner"
+claim = "fidelity"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["0.001", "0.05", "2"]
+criterion = "Background referee: coverage ≥ 0.1% of GPU world-seconds, reported; GPU throughput loss ≤ 5%; a planted single-kernel defect localized to its stage from one-step defects; a planted tier-sensitive policy detected within twice the time §16.11 predicts."
+criteria = [
+  { quantity = "background_referee_coverage_share", unit = "ratio", op = ">=", value = "0.001", site = "referee" },
+  { quantity = "gpu_throughput_loss_share", unit = "ratio", op = "<=", value = "0.05", site = "cuda" },
+  { quantity = "tier_sensitive_detection_time_factor", unit = "ratio", op = "<=", value = "2", site = "referee" },
+]
+measured_by = ["BD-214", "BD-268"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+kill = "KILL-SHADOW"
+notes = "Kinesis §16.17 background referee shadow gate; carriers BD-214, BD-268; read by KILL-SHADOW."
+
+[[gate]]
+id = "GATE-FID-08"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["10000", "1"]
+criterion = "Tier correction: type-I error ≤ α over 10⁴ null comparisons with optional stopping; equals the paired mean at pᵢ = 1; a planted between-tier reversal is not established; ρ and the replaced higher-tier count printed."
+criteria = [
+  { quantity = "optional_stopping_null_comparisons", unit = "comparisons", op = ">=", value = "10000", site = "host" },
+  { quantity = "full_audit_sampling_prob", unit = "ratio", op = "=", value = "1", site = "host" },
+]
+measured_by = ["BD-264"]
+script = "scripts/e2e/kinesis_gate_ledger.sh"
+notes = "Kinesis §16.17 tier-correction statistical calibration gate; carrier BD-264."
+
+[[gate]]
+id = "KILL-DR"
+role = "consumer"
+trigger = "ρ_ep below 0.7 on 200 paired addresses in every stratum tested, or GATE-CHRON-09 coverage fails after one repair cycle"
+fallback = "Promotion reports the label only, from referee episodes alone; the ledger keeps recording ρ_ep"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-CHRON-09"]
+measured_by = ["BD-264"]
+notes = "RES-KILL-01 (Chronicle owns KILL-DR; Kinesis is consumer only, never owner). Governing register reading (Chronicle, §29.20): trigger is per-episode rho_ep < 0.7 on 200 paired addresses in every stratum tested or GATE-CHRON-09 coverage failing after one repair cycle; fallback is promotion reporting the label only from referee episodes alone while keeping rho_ep in the ledger. Chapter reading (§16.17, superseded where it differs): also mentioned effective sample size below 30% of the audited count in more than a tenth of promotions and plain paired e-process / segment mode; under RES-KILL-01 the register governs and effective sample size remains a recorded diagnostic only, not a kill trigger."
+
+[[gate]]
+id = "KILL-RANK"
+role = "consumer"
+trigger = "GATE-ATEL-07 fails for every morphology class tested"
+fallback = "R1 is `uninformative` everywhere and every candidate that survives static analysis is scored on the higher rung; the ladder's claim shrinks to stopping and elimination among trained candidates; §39 records the lost factor"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-ATEL-07"]
+measured_by = ["BD-265", "BD-328"]
+notes = "RES-KILL-02 (Atelier owns KILL-RANK; Kinesis is consumer only, never owner). Governing register reading (Atelier, §28.23, decided once at M4): trigger is GATE-ATEL-07 (controller-rung rank agreement) failing for every morphology class tested; fallback sets rung R1 uninformative everywhere. Chapter reading (§16.17, tier pairs): top-weighted tau < 0.5 in more than half the strata across physics tiers (M3); under RES-KILL-02 the register governs, KILL-RANK is decided once at M4 by BD-328, and Kinesis's tier-pair rule (no population ordered across a tier pair whose tau < 0.5) holds as the per-stratum rule of GATE-FID-04 (BD-265) without a separate kill gate."

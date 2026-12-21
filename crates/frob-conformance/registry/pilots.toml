@@ -2673,6 +2673,7 @@ values = [
   { name = "torso_max_recomputed", observed = "10", expected = "<= 29", kind = "bound" },
   { name = "cross_branch_closure_mean_recomputed", observed = "8", expected = "<= 29", kind = "bound" },
   { name = "cross_branch_closure_max_recomputed", observed = "12", expected = "<= 29", kind = "bound" },
+  { name = "no_read_mean_recomputed", observed = "0", expected = "0", kind = "exact" },
   { name = "no_read_max_recomputed", observed = "0", expected = "0", kind = "exact" },
   { name = "overall_recomputed_share", observed = "407/1856", expected = "< 1", kind = "bound" },
   { name = "overall_implied_r", observed = "1856/407", expected = "> 1", kind = "bound" },

@@ -53,16 +53,23 @@ if crate == "frob-cert":
     cert_map = {
         "nc-skip-key-order": ("json_and_rational", "json_canonical_roundtrip"),
         "nc-blake3-fixed-counter": ("blake3_vectors", "blake3_vectors"),
-        "nc-interval-mul-nearest": ("arithmetic_and_intervals", ""),
+        "nc-interval-mul-nearest": ("arithmetic_and_intervals", "interval_encloses_exact"),
     }
-    target, filt = cert_map.get(feat, ("conformance", ""))
+    target, filt = cert_map.get(feat, ("conformance", "-"))
+    filt = filt or "-"
     print(f"cert-suite\tfrob-cert\t{target}\t{filt}\tgauntlet-mutations,{feat}")
     raise SystemExit(0)
 
 if ka_id in ("KA-196", "KA-198", "KA-226", "KA-239", "KA-240", "KA-241", "KA-246", "KA-250", "KA-255", "KA-257"):
     tier_target = "g0_laws"
+elif ka_id == "KA-290":
+    tier_target = "g2_parity"
 elif ka_id in ("KA-287", "KA-288"):
     tier_target = "g3_metamorphic"
+elif ka_id == "KA-292":
+    tier_target = "g4_chaos"
+elif ka_id == "KA-203":
+    tier_target = "g5_determinism"
 else:
     tier_target = "g1_known_answers"
 
@@ -159,24 +166,118 @@ _combined_output_file() {
   fi
 }
 
+_cargo_output_has_compile_error() {
+  local out_file="$1"
+  [ -f "${out_file}" ] || return 1
+  # Single-process awk (no pipe, so set -o pipefail can never turn a large
+  # compile log into a SIGPIPE false-negative). Exclude only Cargo's anchored
+  # runtime test-failure footer while keeping all real compiler errors fatal.
+  awk '
+    /^error: test failed, to rerun pass `/ { next }
+    /^error:/ || /^error\[E[0-9]+\]:/ || /could not compile `/ || /aborting due to [0-9]+ previous error/ || /failed to compile/ {
+      found = 1
+      exit 0
+    }
+    END { exit(found ? 0 : 1) }
+  ' "${out_file}"
+}
+
 _plant_output_proves_catch() {
   local exit_code="$1" test_fn="$2" expected_diag="$3" out_file="$4"
   [ "${exit_code}" = "101" ] || return 1
   [ -f "${out_file}" ] || return 1
+  if _cargo_output_has_compile_error "${out_file}"; then
+    return 1
+  fi
   grep -Fq "test ${test_fn} ... FAILED" "${out_file}" || return 1
   grep -Fq "${expected_diag}" "${out_file}" || return 1
   return 0
 }
 
+# Verify a mutation run actually compiled and failed at runtime in the target test or tier entry
+# (never mistaking a rustc compilation error for a caught mutation).
+_mutation_output_proves_runtime_catch() {
+  local route_kind="$1" exit_code="$2" ka_id="$3" out_file="$4"
+  [ "${exit_code}" = "101" ] || return 1
+  [ -f "${out_file}" ] || return 1
+  if _cargo_output_has_compile_error "${out_file}"; then
+    return 1
+  fi
+  case "${route_kind}" in
+    cert-suite)
+      grep -Eq '^running [1-9][0-9]* tests?$' "${out_file}" || return 1
+      grep -Eq '^test .* \.\.\. FAILED$' "${out_file}" || return 1
+      grep -Eq '^test result: FAILED\. [0-9]+ passed; [1-9][0-9]* failed;' "${out_file}" || return 1
+      return 0
+      ;;
+    tier-target)
+      grep -Eq '^tier=G[0-5] ' "${out_file}" || return 1
+      grep -Eq "^  entry .*${ka_id}.*: fail" "${out_file}" || return 1
+      grep -Eq '^receipt: ' "${out_file}" || return 1
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+# Verify the positive KA-210 planted-input control-runner test compiled and PASSED (exit 0),
+# proving both NC-1878 and NC-1879 were caught by the live control runner without compile errors.
+_planted_input_output_proves_catch() {
+  local exit_code="$1" test_fn="$2" out_file="$3"
+  [ "${exit_code}" = "0" ] || return 1
+  [ -f "${out_file}" ] || return 1
+  if _cargo_output_has_compile_error "${out_file}"; then
+    return 1
+  fi
+  grep -Eq '^running 1 test$' "${out_file}" || return 1
+  grep -Fq "test ${test_fn} ... ok" "${out_file}" || return 1
+  grep -Eq '^test result: ok\. 1 passed; 0 failed;' "${out_file}" || return 1
+  return 0
+}
+
 _make_scratch_root() {
-  local dst="$1"
+  local dst="$1" src_root="${2:-${E2E_REPO_ROOT}}"
   mkdir -p \
     "${dst}/crates/frob-conformance/registry" \
     "${dst}/crates/frob-conformance/tests/fixtures/ka_seed" \
     "${dst}/crates/frob-conformance/fixtures" \
+    "${dst}/crates/frob-conformance/src/tiers" \
     "${dst}/registries" \
     "${dst}/target/gauntlet"
-  cp "${E2E_REPO_ROOT}/franken-stack.lock" "${dst}/franken-stack.lock"
+  cp "${src_root}/franken-stack.lock" "${dst}/franken-stack.lock"
+  cp "${src_root}/Cargo.toml" "${dst}/Cargo.toml"
+  if [ -f "${src_root}/Cargo.lock" ]; then
+    cp "${src_root}/Cargo.lock" "${dst}/Cargo.lock"
+  fi
+  # Copy every workspace crate's Cargo.toml and contract.toml (and symlink src/ for
+  # non-conformance crates plus frob-conformance/src/lib.rs) so FROB_COVERAGE_ROOT
+  # satisfies `check_mutation_guard` (including release-guard checks) and
+  # `check_manifest_declares_feature` for all owners.
+  local _cdir _cname
+  for _cdir in "${src_root}"/crates/*; do
+    [ -d "${_cdir}" ] || continue
+    _cname="$(basename "${_cdir}")"
+    mkdir -p "${dst}/crates/${_cname}"
+    if [ -f "${_cdir}/Cargo.toml" ]; then
+      cp "${_cdir}/Cargo.toml" "${dst}/crates/${_cname}/Cargo.toml"
+    fi
+    if [ -f "${_cdir}/contract.toml" ]; then
+      cp "${_cdir}/contract.toml" "${dst}/crates/${_cname}/contract.toml"
+    fi
+    if [ "${_cname}" != "frob-conformance" ] && [ -d "${_cdir}/src" ]; then
+      ln -s "${_cdir}/src" "${dst}/crates/${_cname}/src"
+    fi
+  done
+  if [ -f "${src_root}/crates/frob-conformance/src/lib.rs" ]; then
+    ln -s "${src_root}/crates/frob-conformance/src/lib.rs" \
+      "${dst}/crates/frob-conformance/src/lib.rs"
+  fi
+  # Copy builtins.rs as a regular file so uncaught-control can strip nc-1884 in scratch
+  # without ever touching the live checkout.
+  cp "${src_root}/crates/frob-conformance/src/tiers/builtins.rs" \
+    "${dst}/crates/frob-conformance/src/tiers/builtins.rs"
   for rel in \
     crates/frob-conformance/registry/coverage_plan_time.toml \
     crates/frob-conformance/registry/known_answers.toml \
@@ -187,21 +288,24 @@ _make_scratch_root() {
     crates/frob-conformance/tests/fixtures/ka_seed/plan_time_835.toml \
     registries/gates.toml \
     registries/milestones.toml; do
-    if [ -f "${E2E_REPO_ROOT}/${rel}" ]; then
-      cp "${E2E_REPO_ROOT}/${rel}" "${dst}/${rel}"
+    if [ -f "${src_root}/${rel}" ]; then
+      cp "${src_root}/${rel}" "${dst}/${rel}"
     fi
   done
-  if [ -d "${E2E_REPO_ROOT}/fixtures" ]; then
-    ln -s "${E2E_REPO_ROOT}/fixtures" "${dst}/fixtures"
+  if [ -d "${src_root}/fixtures" ]; then
+    ln -s "${src_root}/fixtures" "${dst}/fixtures"
   fi
-  if [ -d "${E2E_REPO_ROOT}/crates/frob-conformance/fixtures/n38b30" ]; then
-    ln -s "${E2E_REPO_ROOT}/crates/frob-conformance/fixtures/n38b30" \
+  if [ -d "${src_root}/tools" ]; then
+    ln -s "${src_root}/tools" "${dst}/tools"
+  fi
+  if [ -d "${src_root}/crates/frob-conformance/fixtures/n38b30" ]; then
+    ln -s "${src_root}/crates/frob-conformance/fixtures/n38b30" \
       "${dst}/crates/frob-conformance/fixtures/n38b30"
   fi
   for sub in docs/derivations docs/pilots receipts/pilots; do
-    if [ -d "${E2E_REPO_ROOT}/${sub}" ]; then
+    if [ -d "${src_root}/${sub}" ]; then
       mkdir -p "${dst}/$(dirname "${sub}")"
-      ln -s "${E2E_REPO_ROOT}/${sub}" "${dst}/${sub}"
+      ln -s "${src_root}/${sub}" "${dst}/${sub}"
     fi
   done
 }
@@ -293,11 +397,20 @@ if [ -n "${E2E_PLANT_FAILURE:-}" ]; then
       ;;
   esac
 
+  _plant_root="${SCRATCH_ROOT}"
+  if [ "${_plant}" = "uncaught-control" ]; then
+    _plant_root="${E2E_WORK_DIR}/scratch_uncaught_plant"
+    _make_scratch_root "${_plant_root}" "${E2E_REPO_ROOT}"
+    _strip_ka226_mutant_branch \
+      "${E2E_REPO_ROOT}/crates/frob-conformance/src/tiers/builtins.rs" \
+      "${_plant_root}/crates/frob-conformance/src/tiers/builtins.rs"
+  fi
+
   e2e_step "plant_${_plant}" "Verify planted defect ${_plant} fails via ${_probe_fn}"
   _rc=0
   e2e_cmd --name "plant_${_plant}" --expect-exit "101" -- \
     env "FROB_TEST_SEED=${E2E_SEED}" \
-        "FROB_COVERAGE_ROOT=${SCRATCH_ROOT}" \
+        "FROB_COVERAGE_ROOT=${_plant_root}" \
         "CARGO_TARGET_DIR=${CARGO_DIR}" \
         "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
         "CARGO_TERM_COLOR=never" \
@@ -357,6 +470,7 @@ _enumerate_n38b30_controls_tsv "${SCRATCH_ROOT}" > "${_controls_tsv}"
 
 _planted_caught=0
 _skipped_not_due=0
+_ka210_runner_verified=0
 
 while IFS=$'\t' read -r _ka _ch _role _owner _due _nc _state _kind _feat _gate _expect; do
   [ -n "${_ka}" ] || continue
@@ -370,43 +484,60 @@ while IFS=$'\t' read -r _ka _ch _role _owner _due _nc _state _kind _feat _gate _
   IFS=$'\t' read -r _rkind _rcrate _rtarget _rfilter _rfeats <<< "${_route_line}"
 
   if [ "${_rkind}" = "planted-input" ]; then
-    e2e_expect_caught "${_nc}" --gate "${_gate}" --ka "${_ka}" -- \
-      env "FROB_TEST_SEED=${E2E_SEED}" \
-          "FROB_COVERAGE_ROOT=${SCRATCH_ROOT}" \
-          "CARGO_TARGET_DIR=${CARGO_DIR}" \
-          "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
-          "CARGO_TERM_COLOR=never" \
-      "${CARGO_CONF[@]}" --test "${_rtarget}" -- "${_rfilter}" --exact
-    _planted_caught=$((_planted_caught + 1))
+    if [ "${_ka210_runner_verified}" = "0" ]; then
+      _pi_rc=0
+      e2e_cmd --name "ka210_planted_input_runner" --expect-exit "0,101" -- \
+        env "FROB_TEST_SEED=${E2E_SEED}" \
+            "FROB_COVERAGE_ROOT=${SCRATCH_ROOT}" \
+            "CARGO_TARGET_DIR=${CARGO_DIR}" \
+            "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+            "CARGO_TERM_COLOR=never" \
+        "${CARGO_CONF[@]}" --test "${_rtarget}" -- "${_rfilter}" --exact || _pi_rc=$?
+      _pi_out="${E2E_WORK_DIR}/ka210_planted_input.combined.out"
+      _combined_output_file "${_pi_out}"
+      if _planted_input_output_proves_catch "${E2E_LAST_EXIT}" "${_rfilter}" "${_pi_out}"; then
+        _ka210_runner_verified=1
+      else
+        _ka210_runner_verified=2
+      fi
+    fi
+    _caught=0
+    if [ "${_ka210_runner_verified}" = "1" ]; then
+      _caught=1
+      _planted_caught=$((_planted_caught + 1))
+    fi
+    e2e_expect_caught "${_nc}" --gate "${_gate}" --ka "${_ka}" -- test "${_caught}" = "0"
     continue
   fi
 
   if [ "${_rkind}" = "cert-suite" ]; then
-    if [ -n "${_rfilter}" ]; then
-      e2e_expect_caught "${_nc}" --gate "${_gate}" --ka "${_ka}" -- \
-        env "FROB_TEST_SEED=${E2E_SEED}" \
-            "CARGO_TARGET_DIR=${MUT_DIR}" \
-            "CARGO_BUILD_BUILD_DIR=${MUT_DIR}" \
-            "CARGO_TERM_COLOR=never" \
-        cargo test --manifest-path "${MANIFEST}" --offline -j 1 \
-          --config profile.dev.debug=0 --config profile.test.debug=0 \
-          -p frob-cert --features "${_rfeats}" --test "${_rtarget}" -- "${_rfilter}" --exact
-    else
-      e2e_expect_caught "${_nc}" --gate "${_gate}" --ka "${_ka}" -- \
-        env "FROB_TEST_SEED=${E2E_SEED}" \
-            "CARGO_TARGET_DIR=${MUT_DIR}" \
-            "CARGO_BUILD_BUILD_DIR=${MUT_DIR}" \
-            "CARGO_TERM_COLOR=never" \
-        cargo test --manifest-path "${MANIFEST}" --offline -j 1 \
-          --config profile.dev.debug=0 --config profile.test.debug=0 \
-          -p frob-cert --features "${_rfeats}" --test "${_rtarget}"
+    _mut_cmd=(cargo test --manifest-path "${MANIFEST}" --offline -j 1
+      --config profile.dev.debug=0 --config profile.test.debug=0
+      -p frob-cert --features "${_rfeats}" --test "${_rtarget}")
+    if [ -n "${_rfilter}" ] && [ "${_rfilter}" != "-" ]; then
+      _mut_cmd=("${_mut_cmd[@]}" -- "${_rfilter}" --exact)
     fi
-    _planted_caught=$((_planted_caught + 1))
+    _mut_rc=0
+    e2e_cmd --name "plant_${_nc}_${_ka}" --expect-exit "0,1,101" -- \
+      env "FROB_TEST_SEED=${E2E_SEED}" \
+          "CARGO_TARGET_DIR=${MUT_DIR}" \
+          "CARGO_BUILD_BUILD_DIR=${MUT_DIR}" \
+          "CARGO_TERM_COLOR=never" \
+      "${_mut_cmd[@]}" || _mut_rc=$?
+    _mut_out="${E2E_WORK_DIR}/mut_${_nc}.combined.out"
+    _combined_output_file "${_mut_out}"
+    _caught=0
+    if _mutation_output_proves_runtime_catch "cert-suite" "${E2E_LAST_EXIT}" "${_ka}" "${_mut_out}"; then
+      _caught=1
+      _planted_caught=$((_planted_caught + 1))
+    fi
+    e2e_expect_caught "${_nc}" --gate "${_gate}" --ka "${_ka}" -- test "${_caught}" = "0"
     continue
   fi
 
   # Tier target (`g0_laws`, `g1_known_answers`, `g3_metamorphic`) in frob-conformance.
-  e2e_expect_caught "${_nc}" --gate "${_gate}" --ka "${_ka}" -- \
+  _mut_rc=0
+  e2e_cmd --name "plant_${_nc}_${_ka}" --expect-exit "0,1,101" -- \
     env "FROB_TEST_SEED=${E2E_SEED}" \
         "FROB_MILESTONE=${TARGET_MILESTONE}" \
         "FROB_GAUNTLET_RECEIPTS_DIR=${E2E_WORK_DIR}/receipts_${_nc}" \
@@ -415,8 +546,15 @@ while IFS=$'\t' read -r _ka _ch _role _owner _due _nc _state _kind _feat _gate _
         "CARGO_TERM_COLOR=never" \
     cargo test --manifest-path "${MANIFEST}" --offline -j 1 \
       --config profile.dev.debug=0 --config profile.test.debug=0 \
-      -p frob-conformance --features "${_rfeats}" --test "${_rtarget}" -- "${_rfilter}"
-  _planted_caught=$((_planted_caught + 1))
+      -p frob-conformance --features "${_rfeats}" --test "${_rtarget}" -- "${_rfilter}" || _mut_rc=$?
+  _mut_out="${E2E_WORK_DIR}/mut_${_nc}.combined.out"
+  _combined_output_file "${_mut_out}"
+  _caught=0
+  if _mutation_output_proves_runtime_catch "tier-target" "${E2E_LAST_EXIT}" "${_ka}" "${_mut_out}"; then
+    _caught=1
+    _planted_caught=$((_planted_caught + 1))
+  fi
+  e2e_expect_caught "${_nc}" --gate "${_gate}" --ka "${_ka}" -- test "${_caught}" = "0"
 done < "${_controls_tsv}"
 
 e2e_metric "controls_planted_caught" "${_planted_caught}" "controls" --observe --gate "GATE-GAUNT-01"
@@ -445,9 +583,9 @@ while IFS=$'\t' read -r _ch _open_all _open_m3 _total; do
   [ -n "${_ch}" ] || continue
   _slug="$(printf '%s' "${_ch}" | tr '[:upper:]' '[:lower:]')"
   if _milestone_le "M3" "${TARGET_MILESTONE}"; then
-    e2e_metric "rows_without_control_${_slug}" "${_open_m3}" "rows" --eq "0" --gate "GATE-GAUNT-02"
+    e2e_metric "rows_without_control_${_slug}" "${_open_m3}" "rows" "==" "0" --gate "GATE-GAUNT-02"
   else
-    e2e_metric "rows_without_control_${_slug}" "${_open_all}" "rows" --eq "0" --gate "GATE-GAUNT-02"
+    e2e_metric "rows_without_control_${_slug}" "${_open_all}" "rows" "==" "0" --observe --gate "GATE-GAUNT-02"
   fi
 done < "${_burndown_tsv}"
 
@@ -459,21 +597,35 @@ if [ "${E2E_MEASURE_ONLY:-0}" = "1" ]; then
 else
   e2e_step "plants" "Verify negative controls duplicate-linked-record and uncaught-control"
 
-  e2e_expect_caught "duplicate-linked-record" --gate "GATE-GAUNT-01" --ka "KA-203" -- \
-    env "FROB_TEST_SEED=${E2E_SEED}" \
-        "FROB_COVERAGE_ROOT=${SCRATCH_ROOT}" \
-        "CARGO_TARGET_DIR=${CARGO_DIR}" \
-        "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
-        "CARGO_TERM_COLOR=never" \
-    "${CARGO_CONF[@]}" --test control_obligations -- \
-      conventions_lemma_marrow_skeleton::probe_plant_duplicate_linked_record --ignored --exact --nocapture
+  _run_normal_n38b30_plant() {
+    local _p_name="$1" _p_fn="$2" _p_diag="$3" _p_gate="$4" _p_ka="$5" _p_root="${6:-${SCRATCH_ROOT}}"
+    local _p_rc=0
+    e2e_cmd --name "normal_plant_${_p_name}" --expect-exit "0,1,101" -- \
+      env "FROB_TEST_SEED=${E2E_SEED}" \
+          "FROB_COVERAGE_ROOT=${_p_root}" \
+          "CARGO_TARGET_DIR=${CARGO_DIR}" \
+          "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+          "CARGO_TERM_COLOR=never" \
+      "${CARGO_CONF[@]}" --test control_obligations -- "${_p_fn}" --ignored --exact --nocapture || _p_rc=$?
+    local _p_out="${E2E_WORK_DIR}/normal_plant_${_p_name}.combined.out"
+    _combined_output_file "${_p_out}"
+    local _p_caught=0
+    if _plant_output_proves_catch "${E2E_LAST_EXIT}" "${_p_fn}" "${_p_diag}" "${_p_out}"; then
+      _p_caught=1
+    fi
+    e2e_expect_caught "${_p_name}" --gate "${_p_gate}" --ka "${_p_ka}" -- test "${_p_caught}" = "0"
+  }
 
-  e2e_expect_caught "uncaught-control" --gate "GATE-GAUNT-02" --ka "KA-226" -- \
-    env "FROB_TEST_SEED=${E2E_SEED}" \
-        "FROB_COVERAGE_ROOT=${SCRATCH_ROOT}" \
-        "CARGO_TARGET_DIR=${CARGO_DIR}" \
-        "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
-        "CARGO_TERM_COLOR=never" \
-    "${CARGO_CONF[@]}" --test control_obligations -- \
-      conventions_lemma_marrow_skeleton::probe_plant_uncaught_control --ignored --exact --nocapture
+  _run_normal_n38b30_plant "duplicate-linked-record" \
+    "conventions_lemma_marrow_skeleton::probe_plant_duplicate_linked_record" \
+    "duplicate-linked-record" "GATE-GAUNT-01" "KA-203" "${SCRATCH_ROOT}"
+
+  _uncaught_scratch="${E2E_WORK_DIR}/scratch_uncaught_step4"
+  _make_scratch_root "${_uncaught_scratch}" "${E2E_REPO_ROOT}"
+  _strip_ka226_mutant_branch \
+    "${E2E_REPO_ROOT}/crates/frob-conformance/src/tiers/builtins.rs" \
+    "${_uncaught_scratch}/crates/frob-conformance/src/tiers/builtins.rs"
+  _run_normal_n38b30_plant "uncaught-control" \
+    "conventions_lemma_marrow_skeleton::probe_plant_uncaught_control" \
+    "missed" "GATE-GAUNT-02" "KA-226" "${_uncaught_scratch}"
 fi

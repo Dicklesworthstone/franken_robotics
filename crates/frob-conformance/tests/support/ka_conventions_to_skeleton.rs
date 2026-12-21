@@ -16,7 +16,7 @@ use frob_conformance::known_answers::conventions_to_skeleton_controls::{
 use frob_conformance::tiers::{
     Budget, Ctx, Entry, Measured, Milestone, Outcome, Site, TableError, Tier, TierTable,
 };
-use frob_lie::{Isometry, LieAlgebra, Mat3, Parity, Twist, Vec3, Wrench};
+use frob_lie::{Isometry, Mat3, Parity, Twist, Vec3, Wrench};
 
 fn wrap(name: &'static str, expected: &'static str, res: Result<String, String>) -> Outcome {
     match res {
@@ -108,7 +108,11 @@ fn ka_198(_ctx: &mut Ctx) -> Outcome {
     )
 }
 fn ka_202(_ctx: &mut Ctx) -> Outcome {
-    wrap("ka202_periodic_firings", "== 4,exact", eval_ka_202())
+    wrap(
+        "ka202_periodic_firings",
+        "== 4,0,25000000001,2272727273",
+        eval_ka_202(),
+    )
 }
 fn ka_203(_ctx: &mut Ctx) -> Outcome {
     wrap(
@@ -233,11 +237,11 @@ pub fn extend_g0(base: TierTable) -> Result<TierTable, TableError> {
 
 pub fn extend_g1(base: TierTable) -> Result<TierTable, TableError> {
     let mut entries = base.entries().to_vec();
-    let mut add = |id, controls, milestone, run: fn(&mut Ctx) -> Outcome| {
+    let mut add = |id, site, controls, milestone, run: fn(&mut Ctx) -> Outcome| {
         entries.push(Entry {
             id,
             tier: Tier::G1KnownAnswers,
-            site: Site::Host,
+            site,
             gates: &[],
             controls,
             milestone,
@@ -248,34 +252,71 @@ pub fn extend_g1(base: TierTable) -> Result<TierTable, TableError> {
     };
     add(
         "ka:KA-202@host",
+        Site::Host,
         &["NC-1873", "NC-1874"],
         Milestone::M1,
         ka_202,
     );
-    add("ka:KA-203@host", &["NC-1875"], Milestone::M1, ka_203);
-    add("ka:KA-204@host", &["NC-1876"], Milestone::M1, ka_204);
-    add("ka:KA-205@host", &["NC-1877"], Milestone::M1, ka_205);
-    add("ka:KA-224@host", &["NC-1882"], Milestone::M1, ka_224);
+    add(
+        "ka:KA-204@host",
+        Site::Host,
+        &["NC-1876"],
+        Milestone::M1,
+        ka_204,
+    );
+    add(
+        "ka:KA-205@host",
+        Site::Host,
+        &["NC-1877"],
+        Milestone::M1,
+        ka_205,
+    );
+    add(
+        "ka:KA-224@auditor",
+        Site::Auditor,
+        &["NC-1882"],
+        Milestone::M1,
+        ka_224,
+    );
     add(
         "ka:KA-262@host",
+        Site::Host,
         &["NC-1897", "NC-1898"],
         Milestone::M1,
         ka_262,
     );
     add(
         "ka:KA-263@host",
+        Site::Host,
         &["NC-1899", "NC-1900"],
         Milestone::M1,
         ka_263,
     );
     add(
-        "ka:KA-269@host",
+        "ka:KA-269@referee",
+        Site::Referee,
         &["NC-1901", "NC-1902"],
         Milestone::M3,
         ka_269,
     );
-    add("ka:KA-290@host", &["NC-1907"], Milestone::M1, ka_290);
-    add("ka:KA-292@host", &["NC-1908"], Milestone::M1, ka_292);
+    TierTable::new(base.tier(), &entries)?
+        .with_controls(base.controls())
+        .with_extensions(base.extensions())
+}
+
+pub fn extend_g2(base: TierTable) -> Result<TierTable, TableError> {
+    let mut entries = base.entries().to_vec();
+    entries.push(Entry {
+        id: "ka:KA-290@host",
+        tier: Tier::G2Parity,
+        site: Site::Host,
+        gates: &[],
+        controls: &["NC-1907"],
+        milestone: Milestone::M1,
+        budget: Budget::DEFAULT,
+        target_count: None,
+        run: ka_290,
+    });
     TierTable::new(base.tier(), &entries)?
         .with_controls(base.controls())
         .with_extensions(base.extensions())
@@ -298,6 +339,42 @@ pub fn extend_g3(base: TierTable) -> Result<TierTable, TableError> {
     };
     add("ka:KA-287@host", &["NC-1903", "NC-1904"], ka_287);
     add("ka:KA-288@host", &["NC-1905", "NC-1906"], ka_288);
+    TierTable::new(base.tier(), &entries)?
+        .with_controls(base.controls())
+        .with_extensions(base.extensions())
+}
+
+pub fn extend_g4(base: TierTable) -> Result<TierTable, TableError> {
+    let mut entries = base.entries().to_vec();
+    entries.push(Entry {
+        id: "ka:KA-292@host",
+        tier: Tier::G4Chaos,
+        site: Site::Host,
+        gates: &[],
+        controls: &["NC-1908"],
+        milestone: Milestone::M1,
+        budget: Budget::DEFAULT,
+        target_count: None,
+        run: ka_292,
+    });
+    TierTable::new(base.tier(), &entries)?
+        .with_controls(base.controls())
+        .with_extensions(base.extensions())
+}
+
+pub fn extend_g5(base: TierTable) -> Result<TierTable, TableError> {
+    let mut entries = base.entries().to_vec();
+    entries.push(Entry {
+        id: "ka:KA-203@host",
+        tier: Tier::G5Determinism,
+        site: Site::Host,
+        gates: &[],
+        controls: &["NC-1875"],
+        milestone: Milestone::M1,
+        budget: Budget::DEFAULT,
+        target_count: None,
+        run: ka_203,
+    });
     TierTable::new(base.tier(), &entries)?
         .with_controls(base.controls())
         .with_extensions(base.extensions())

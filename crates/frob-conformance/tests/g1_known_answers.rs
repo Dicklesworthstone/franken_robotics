@@ -90,6 +90,7 @@ fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
     let g2 = builtins::g2_table()
         .and_then(c14::extend)
         .and_then(ka_doctrine::extend)
+        .and_then(ka_conventions_to_skeleton::extend_g2)
         .and_then(stance::extend_parity)?;
     let g3 = builtins::g3_table()
         .and_then(c02::extend)
@@ -97,10 +98,9 @@ fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
         .and_then(construction_monitors::extend)
         .and_then(construction_scaling::extend)
         .and_then(ka_conventions_to_skeleton::extend_g3)?;
-    Ok((
-        g1,
-        [g0, g2, g3, builtins::g4_table()?, builtins::g5_table()?],
-    ))
+    let g4 = builtins::g4_table().and_then(ka_conventions_to_skeleton::extend_g4)?;
+    let g5 = builtins::g5_table().and_then(ka_conventions_to_skeleton::extend_g5)?;
+    Ok((g1, [g0, g2, g3, g4, g5]))
 }
 
 fn main() -> ExitCode {

@@ -348,7 +348,9 @@ pub fn resolve_mutation_route(
             ("KA-223", "nc-blake3-fixed-counter") => {
                 Some(("blake3_vectors", Some("blake3_vectors")))
             }
-            ("KA-225", "nc-interval-mul-nearest") => Some(("arithmetic_and_intervals", None)),
+            ("KA-225", "nc-interval-mul-nearest") => {
+                Some(("arithmetic_and_intervals", Some("interval_encloses_exact")))
+            }
             _ => None,
         };
         if let Some((test_target, test_name)) = cert_route {
@@ -384,7 +386,10 @@ pub fn resolve_mutation_route(
         let resolved_tier = match control.seed.as_str() {
             "KA-198" | "KA-226" | "KA-240" | "KA-241" | "KA-246" | "KA-250" | "KA-255"
             | "KA-257" => "g0_laws",
+            "KA-290" => "g2_parity",
             "KA-287" | "KA-288" => "g3_metamorphic",
+            "KA-292" => "g4_chaos",
+            "KA-203" => "g5_determinism",
             _ => "g1_known_answers",
         };
         return Ok(MutationRoute::WorkspaceTier {

@@ -80,7 +80,8 @@ e2e_assert_json "tool_blake3" "/tool" "${TOOL_HASH}" --gate "GATE-GAUNT-08"
 
 SYNC_CHECK_PY="${E2E_WORK_DIR}/check_pilots_toml.py"
 cat > "${SYNC_CHECK_PY}" <<'PY'
-import sys, tomllib
+import json, sys, tomllib
+from fractions import Fraction
 from pathlib import Path
 
 pilots_path = Path(sys.argv[1])
@@ -127,6 +128,18 @@ if expected_receipt:
             file=sys.stderr,
         )
         sys.exit(1)
+    report = json.loads(run_bytes)
+    classes = {"leaf_local", "mirror_swap", "shared_resource", "torso", "cross_branch_closure", "no_read"}
+    if set(report["per_class"]) != classes or {e["class"] for e in report["edits"]} != classes:
+        sys.exit("expected all six C-12 edit classes")
+    for cls, summary in report["per_class"].items():
+        counts = [e["recomputed"] for e in report["edits"] if e["class"] == cls]
+        mean = str(Fraction(sum(counts), len(counts)))
+        for field, actual in (("mean_recomputed", mean), ("max_recomputed", max(counts))):
+            name = f"{cls}_{field}"
+            recorded_values = [v["observed"] for v in results[-1]["values"] if v["name"] == name]
+            if summary[field] != actual or recorded_values != [str(actual)]:
+                sys.exit(f"class metric mismatch: {name} edits={actual} receipt={summary[field]} register={recorded_values}")
     print(
         f"pilots.toml PILOT-C-12 verified: status={row['status']} protocol={proto_h} "
         f"tool={tool_h} receipt={recorded} receipt_bytes={len(stored_bytes)}"
@@ -235,6 +248,22 @@ SH
       /bin/bash "${POTENCY_WRAP}" "${PROGRAM}" "${E2E_REPO_ROOT}" "${pname}" "${pout}"
     p_verdict="$(jq -r '.verdict' "${pout}")"
     e2e_assert_eq "potency_${pname}_verdict_holds" "${p_verdict}" "falsifier-holds" --gate "${pgate}"
+    # A failure for a different reason does not demonstrate the planted fault.
+    witness="$(jq -r --arg plant "${pname}" '
+      .plant == $plant and (
+        if $plant == "omit-bus-influence" then
+          .stale_count > 0 and .first_stale == {edit_index:25, product:"bud.thermal"}
+        elif $plant == "hash-only-reuse" then
+          .first_stale.code == "FROB-REF-835" and .first_stale.edit_index == 1
+        elif $plant == "no-memo-aa" then
+          .stale_count == 0 and (.edits | length) == 64 and
+          all(.edits[]; .full_count == 29 and .recomputed == .full_count and .reused == 0)
+        elif $plant == "additive-peak-bus" then
+          .stale_count > 0 and .first_stale == {edit_index:0, product:"bud.electrical"} and
+          .potency_controls.cx_036_additive_peak_prunes_falsely.mutant_feasible == false
+        else false end
+      )' "${pout}")"
+    e2e_assert_eq "potency_${pname}_witness" "${witness}" "true" --gate "${pgate}"
   done
 
   e2e_cmd --name "unit_tests_pilot_c12" --expect-exit "0" -- \
@@ -253,5 +282,6 @@ SH
 fi
 
 OVERALL_R="$(jq -r '.overall_implied_r_dec' "${RUN_JSON}")"
-printf 'summary pilot=PILOT-C-12 verdict=%s stale=%s overall_r=%s receipt=%s protocol=%s\n' \
-  "${VERDICT}" "${STALE_COUNT}" "${OVERALL_R}" "${RECEIPT_HASH}" "${PROTO_HASH}"
+CLASS_MEANS="$(jq -c '.per_class | map_values(.mean_recomputed)' "${RUN_JSON}")"
+printf 'summary pilot=PILOT-C-12 verdict=%s stale=%s overall_r=%s receipt=%s protocol=%s means=%s\n' \
+  "${VERDICT}" "${STALE_COUNT}" "${OVERALL_R}" "${RECEIPT_HASH}" "${PROTO_HASH}" "${CLASS_MEANS}"

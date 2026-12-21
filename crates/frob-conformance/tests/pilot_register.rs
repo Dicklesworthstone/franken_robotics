@@ -2887,34 +2887,34 @@ fn gate_gaunt_08_scan_and_real_register() {
 // N14b-27: PILOT-SKEL-06 capability tables and composed quasi-static screen
 // ===========================================================================
 
+// Keep the reported denominator. The unresolved-share checks require the
+// sample size (1000), even when the fraction could be reduced.
+#[track_caller]
 fn parse_exact_rational(s: &str) -> (i128, i128) {
     let trimmed = s.trim();
-    if let Some((n, d)) = trimmed.split_once('/') {
-        let num: i128 = n
-            .trim()
-            .parse()
-            .unwrap_or_else(|e| panic!("invalid rational numerator `{trimmed}`: {e}"));
-        let den: i128 = d
-            .trim()
-            .parse()
-            .unwrap_or_else(|e| panic!("invalid rational denominator `{trimmed}`: {e}"));
-        assert!(
-            den > 0,
-            "rational denominator must be positive: `{trimmed}`"
-        );
-        (num, den)
-    } else {
-        let num: i128 = trimmed
-            .parse()
-            .unwrap_or_else(|e| panic!("invalid integer rational `{trimmed}`: {e}"));
-        (num, 1)
-    }
+    let (n, d) = trimmed.split_once('/').unwrap_or((trimmed, "1"));
+    let num = n
+        .trim()
+        .parse()
+        .map_err(|err| (trimmed, err))
+        .expect("invalid rational numerator");
+    let den = d
+        .trim()
+        .parse()
+        .map_err(|err| (trimmed, err))
+        .expect("invalid rational denominator");
+    assert!(
+        den > 0,
+        "rational denominator must be positive: `{trimmed}`"
+    );
+    (num, den)
 }
 
 fn rational_eq(a: (i128, i128), b: (i128, i128)) -> bool {
     a.0 * b.1 == b.0 * a.1
 }
 
+#[track_caller]
 fn find_result_value<'a>(
     res: &'a frob_conformance::pilots::PilotResult,
     name: &str,
@@ -2922,7 +2922,8 @@ fn find_result_value<'a>(
     res.values
         .iter()
         .find(|v| v.name == name)
-        .unwrap_or_else(|| panic!("PILOT-SKEL-06 result missing value `{name}`"))
+        .ok_or((&res.receipt, name))
+        .expect("missing pilot result value for receipt and field")
 }
 
 #[test]
@@ -4583,17 +4584,12 @@ fn c12_pilot_values_and_construction_link() {
         .find(|p| p.id == "PILOT-C-12")
         .expect("PILOT-C-12 must exist");
     let res = rec.results.first().expect("PILOT-C-12 result must exist");
-    let get = |name: &str| -> &str {
-        res.values
-            .iter()
-            .find(|v| v.name == name)
-            .map(|v| v.observed.as_str())
-            .unwrap_or("")
-    };
+    let get = |name: &str| find_result_value(res, name).observed.as_str();
 
     assert_eq!(get("edits_completed"), "64");
     assert_eq!(get("product_count"), "29");
     assert_eq!(get("stale_count"), "0");
+    assert_eq!(get("no_read_mean_recomputed"), "0");
     assert_eq!(get("no_read_max_recomputed"), "0");
     assert_eq!(get("leaf_local_mean_recomputed"), "133/24");
     assert_eq!(get("control_1_mirror_swap_hind_reused"), "8/8");
@@ -4602,12 +4598,11 @@ fn c12_pilot_values_and_construction_link() {
     assert_eq!(get("control_4_two_finger_schedules"), "0,2,true");
     assert_eq!(get("potency_hash_only_reuse_refused"), "FROB-REF-835");
 
-    // Construction register row C-12 must link PILOT-C-12.
-    let constructions_txt =
-        fs::read_to_string(root.join("crates/frob-conformance/registry/constructions.toml"))
-            .expect("read constructions.toml");
+    let constructions = frob_conformance::constructions::load_constructions(&root)
+        .expect("load live constructions.toml");
+    let c12 = constructions.get("C-12").expect("C-12 construction");
     assert!(
-        constructions_txt.contains("pilot = [\"PILOT-C-12\"]"),
+        c12.pilot.contains(&rec.id),
         "constructions.toml row C-12 must list PILOT-C-12"
     );
 }

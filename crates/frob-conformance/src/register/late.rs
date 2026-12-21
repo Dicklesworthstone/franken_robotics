@@ -155,6 +155,10 @@ pub const GAUNT_11_ADOPTED_ROWS: &[(&str, &str, &str)] = &[
 
 /// Late two-claim rows whose chapter register bead confirmed the single governing claim (`N40-10` step 2).
 const OWNER_CONFIRMED_TWO_CLAIM: &[(&str, Claim)] = &[
+    ("GATE-KIN-08", Claim::Performance),
+    ("GATE-KIN-10", Claim::DesignComparison),
+    ("GATE-KIN-11", Claim::Parity),
+    ("GATE-KIN-12", Claim::Performance),
     ("GATE-REFLEX-11", Claim::Fidelity),
     ("GATE-ATEL-19", Claim::KnownAnswer),
     ("GATE-FOUNDRY-15", Claim::KnownAnswer),
@@ -163,10 +167,6 @@ const OWNER_CONFIRMED_TWO_CLAIM: &[(&str, Claim)] = &[
 
 /// Late two-claim rows awaiting owner confirmation (`blocked` with `claim-reading: <bead>`).
 const UNCONFIRMED_TWO_CLAIM: &[(&str, &str)] = &[
-    ("GATE-KIN-08", "N16c-05"),
-    ("GATE-KIN-10", "N16c-05"),
-    ("GATE-KIN-11", "N16c-05"),
-    ("GATE-KIN-12", "N16c-05"),
     ("GATE-PHYLUM-09", "N17b-27"),
     ("GATE-ARENA-11", "N24c-25"),
     ("GATE-ARENA-14", "N24c-38"),
@@ -1348,13 +1348,13 @@ reads = ["GATE-X"]
         // Planted negative control: an unconfirmed two-claim row set to `not-run` with no detail
         // must be caught naming the row.
         let mut planted = reg.clone();
-        let g = planted.get_mut("GATE-KIN-08").expect("GATE-KIN-08");
+        let g = planted.get_mut("GATE-PHYLUM-09").expect("GATE-PHYLUM-09");
         g.parts[0].status = Status::NotRun;
         g.parts[0].detail = None;
         let bad = check_one_claim_or_blocked(&planted);
         assert!(
-            bad.iter().any(|f| f.starts_with("GATE-KIN-08:")),
-            "unblocked two-claim row must be caught naming GATE-KIN-08: {bad:?}"
+            bad.iter().any(|f| f.starts_with("GATE-PHYLUM-09:")),
+            "unblocked two-claim row must be caught naming GATE-PHYLUM-09: {bad:?}"
         );
     }
 

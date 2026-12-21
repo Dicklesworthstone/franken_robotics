@@ -1480,7 +1480,7 @@ claim_id = "GATE-KIN-01"
 section = "16.17"
 threshold = "Pendulum period within 10⁻⁶ relative at h = 1 ms; symmetric-top precession within 10⁻⁴; free-flight momentum conserved to 10⁻¹² relative over 10⁶ steps on the variational lane; ballistic invariants of C-04."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:referee"]
 controls = ["NC-0473", "NC-0474", "NC-1440", "NC-1441", "NC-1442"]
 
 [[gate.part]]
@@ -1498,8 +1498,8 @@ claim_id = "GATE-KIN-02"
 section = "16.17"
 threshold = "Contact-free forward dynamics of each reference robot against the pinned oracle: joint accelerations within 10⁻⁹ relative in `f64`."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G2:referee"]
+controls = ["NC-2571"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1516,8 +1516,8 @@ claim_id = "GATE-KIN-03"
 section = "16.17"
 threshold = "`batch-cpu` in `f64` against `fs-mbd`: kinematics, inverse dynamics, forward dynamics and mass matrix within 10⁻¹⁰ relative on 10⁴ states per reference robot."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G2:host", "G2:referee"]
+controls = ["NC-2572"]
 
 [[gate.part]]
 milestone = "M2"
@@ -1534,8 +1534,8 @@ claim_id = "GATE-KIN-04"
 section = "16.17"
 threshold = "The transactional rows of §16.16 on `referee` and `strict`: impact time within 10⁻⁹ s; tied sliders exact to 10⁻¹² N·s; zero uncommitted reads in 10⁵ injected faults; forced-retry digests equal; refinement statistics inside 3σ at 10⁶ draws; the redraw mutation caught."
 milestone = "M1"
-tier = ["unassigned"]
-controls = ["NC-1643"]
+tier = ["G1:referee", "G4:host"]
+controls = ["NC-1643", "NC-2549", "NC-2554"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1561,8 +1561,8 @@ claim_id = "GATE-KIN-05"
 section = "16.17"
 threshold = "INV-KIN-04: 1,000 episodes with identical digests solo and in 100 random co-tenancies, capacities and slot assignments, per back end; the path-table Jacobian gives the same digests as the dense one."
 milestone = "M2"
-tier = ["unassigned"]
-controls = ["NC-1854", "NC-1859"]
+tier = ["G5:host", "G5:cuda", "G5:metal"]
+controls = ["NC-1854", "NC-1859", "NC-2550"]
 
 [[gate.part]]
 milestone = "M2"
@@ -1579,7 +1579,7 @@ claim_id = "GATE-KIN-06"
 section = "16.17"
 threshold = "A batch of 256 parameter variants of each reference robot equals 256 homogeneous runs bit for bit on `batch-cpu` and on each GPU back end."
 milestone = "M2"
-tier = ["unassigned"]
+tier = ["G2:host", "G2:cuda", "G2:metal"]
 controls = ["NC-1860"]
 
 [[gate.part]]
@@ -1597,8 +1597,8 @@ claim_id = "GATE-KIN-07"
 section = "16.17"
 threshold = "Under the capacities of §16.6, `Degraded` world-steps ≤ 10⁻⁴ of world-steps per class on the standard battery; every forced overflow flagged; capacities printed in every disclosure block."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G4:host"]
+controls = ["NC-2573"]
 
 [[gate.part]]
 milestone = "M2"
@@ -1615,8 +1615,8 @@ claim_id = "GATE-FID-01"
 section = "16.17"
 threshold = "M2 battery, `batch-cpu` against `referee`: median and 95th-percentile disagreement at most 2% and 5% for base displacement over 2 s, 3% and 8% for energy per metre, 5% and 12% for stance impulse. Re-baselined once at M2 with a written rationale, then frozen."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G2:host", "G2:referee"]
+controls = ["NC-2553"]
 
 [[gate.part]]
 milestone = "M2"
@@ -1633,8 +1633,8 @@ claim_id = "GATE-FID-02"
 section = "16.17"
 threshold = "The promotion rule is exercised end to end: a planted tier-sensitive policy is caught (NS-09)."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G2:host", "G2:referee"]
+controls = ["NC-2553"]
 
 [[gate.part]]
 milestone = "M3"
@@ -1651,8 +1651,8 @@ claim_id = "GATE-FID-03"
 section = "16.17"
 threshold = "The referee's coverage reported per robot class at M2 exit, with the breakdown by refusal cause, the `strict` share and promotion wall-clock at the 50th and 95th percentiles; an adjudicator named wherever coverage is below 90%; coverage below 90% in a reference class falsifies BET-34 for that class, and its fallback applies."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:referee", "G4:referee"]
+controls = ["NC-2555"]
 
 [[gate.part]]
 milestone = "M2"
@@ -1669,8 +1669,8 @@ claim_id = "GATE-FID-04"
 section = "16.17"
 threshold = "Rank agreement between `batch-cpu` and the referee on the 40-design set per reference class, with the permitted use per stratum written to the ledger; per-episode ρ on 256 paired episodes per design reported."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G2:host", "G2:referee"]
+controls = ["NC-2574"]
 
 [[gate.part]]
 milestone = "M3"
@@ -1687,8 +1687,8 @@ claim_id = "GATE-FID-05"
 section = "16.17"
 threshold = "Model-form check: the planted pyramid-cone and penetration-recovery winners are returned as `model-conditional`; a genuine winner is `model-robust`; cost at most 10% of the campaign's compute."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-2552"]
 
 [[gate.part]]
 milestone = "M3"
@@ -1705,8 +1705,8 @@ claim_id = "GATE-FID-06"
 section = "16.17"
 threshold = "Energy audit: both planted exploits flagged within one episode; an honest policy under CL-1 unflagged; created energy on the standard battery below the frozen bound."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-2551", "NC-2552"]
 
 [[gate.part]]
 milestone = "M2"
@@ -1723,8 +1723,8 @@ claim_id = "GATE-FID-07"
 section = "16.17"
 threshold = "Background referee: coverage at least 0.1% of GPU world-seconds, reported; GPU throughput loss at most 5%; a planted single-kernel defect localized to its stage from one-step defects; a planted tier-sensitive policy detected within twice the time §16.11 predicts."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G2:referee", "G2:cuda", "G4:referee"]
+controls = ["NC-2556", "NC-2557"]
 
 [[gate.part]]
 milestone = "M2"
@@ -1741,8 +1741,8 @@ claim_id = "GATE-FID-08"
 section = "16.17"
 threshold = "Tier correction: type-I error at most α over 10⁴ null comparisons with optional stopping; equals the paired mean at pᵢ = 1; a planted between-tier reversal is not established; ρ and the replaced higher-tier count printed."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-2575"]
 
 [[gate.part]]
 milestone = "M3"
@@ -1778,7 +1778,7 @@ section = "17.19"
 threshold = "Each of 512 designs in a mixed cohort has the same digests as in a homogeneous batch, on `batch-cpu` and per GPU back end, at three bucket sizes and under slot dispatch with 100 random co-tenancies."
 milestone = "M2"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-2550"]
 
 [[gate.part]]
 milestone = "M2"
@@ -1965,7 +1965,7 @@ section = "18.17"
 threshold = "Cone and joint rows: spin stop, ring co-stop, stiction breakaway and backlash values within 1%; coupled and diagonal forces within 0.5% of μ·N/√2 and μ·N; the pyramid and independent-row mutations fail."
 milestone = "M2"
 tier = ["unassigned"]
-controls = ["NC-1446", "NC-1447", "NC-1448"]
+controls = ["NC-1446", "NC-1447", "NC-1448", "NC-2552"]
 
 [[gate.part]]
 milestone = "M2"
@@ -8463,16 +8463,15 @@ claim_id = "GATE-KIN-08"
 section = "16.19"
 threshold = "Digests identical to the masked path on 1,000 episodes per backend under 100 random co-tenancies and queue capacities; overflow to the general lane at most 1% of world-steps on the standard battery; a mixed cohort with queues reaches at least 0.70 of its weighted homogeneous throughput; the 95% lower bound of the paired whole-step ratio against the masked path is at least 1.15 at the batch size named in the receipt."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G5:cuda", "G5:metal"]
+controls = ["NC-2558", "NC-2559", "NC-2560"]
 
 [[gate.part]]
 milestone = "M2"
-status = "blocked"
+status = "not-run"
 measured = ""
 evidence = []
 recorded = { date = "", session = "", implemented_by = "" }
-detail = "claim-reading: N16c-05"
 
 [[gate]]
 id = "GATE-KIN-11"
@@ -8482,16 +8481,15 @@ claim_id = "GATE-KIN-11"
 section = "16.22"
 threshold = "The four known answers to 10⁻¹⁰ rad in double precision; reduced-coordinate forward dynamics within 10⁻⁹ relative of the bilateral-row solution on `referee` over 2 s; on the lockstep tiers in single precision the loop residual stays below 10⁻⁶ m for 10⁶ steps; the crossed-branch mutant and a loop driven through its toggle are both refused"
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:referee", "G2:referee", "G2:cuda", "G2:metal"]
+controls = ["NC-2564", "NC-2565"]
 
 [[gate.part]]
 milestone = "M2"
-status = "blocked"
+status = "not-run"
 measured = ""
 evidence = []
 recorded = { date = "", session = "", implemented_by = "" }
-detail = "claim-reading: N16c-05"
 
 [[gate]]
 id = "GATE-KIN-12"
@@ -8501,16 +8499,15 @@ claim_id = "GATE-KIN-12"
 section = "16.23"
 threshold = "The ledger reproduces 375, 969, 1,742 and 7,140 and the row counts exactly, and reports a ratio of 1 for a chain. The three-coordinate fill case takes the dense path and is flagged. The two paths pass the decision-level equivalence test of §35 on the standard battery. On the M2 device profile the whole-step gain is at least 1.15 for the 35-coordinate humanoid at 8,192 worlds"
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G2:host", "G2:cuda", "G2:metal"]
+controls = ["NC-2566", "NC-2567"]
 
 [[gate.part]]
 milestone = "M2"
-status = "blocked"
+status = "not-run"
 measured = ""
 evidence = []
 recorded = { date = "", session = "", implemented_by = "" }
-detail = "claim-reading: N16c-05"
 
 [[gate]]
 id = "GATE-KIN-13"
@@ -8520,8 +8517,8 @@ claim_id = "GATE-KIN-13"
 section = "16.24"
 threshold = "The four rows reproduce exactly in rational arithmetic on the host. In single precision on `batch-cpu`, CUDA and Metal the pass or fail decision of each of the 64 cases equals the rational one for the exact map and for d = 1, 2 and 4. A-22 reports a tier radius of 1.366 at d = 1 and withholds the stability label. The mutant study that halves the control period with the step is refused."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:cuda", "G1:metal"]
+controls = ["NC-2568", "NC-2569", "NC-2570"]
 
 [[gate.part]]
 milestone = "M2"
@@ -9429,16 +9426,15 @@ claim_id = "GATE-KIN-10"
 section = "16.21"
 threshold = "The scalar and block fixtures are exact, with their labels. On a 100-case suite of short horizons, 80 with no change of active set and 20 controls with a planted change: cosine against central differences at least 0.95 in at least 72 of the 80, and all 20 controls labeled `one-sided` or `fixed-mode`, or refused. The reverse sweep takes at most twice the forward sweep's wall time on the reference quadruped at 2,048 worlds."
 milestone = "M6"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:cuda"]
+controls = ["NC-2562", "NC-2563"]
 
 [[gate.part]]
 milestone = "M6"
-status = "blocked"
+status = "not-run"
 measured = ""
 evidence = []
 recorded = { date = "", session = "", implemented_by = "" }
-detail = "claim-reading: N16c-05"
 
 [[gate]]
 id = "GATE-HAB-15"
@@ -9502,8 +9498,8 @@ claim_id = "GATE-KIN-09"
 section = "16.20"
 threshold = "On the two-carrier handoff fixture of §25.17 and a 16-robot sparse warehouse: zero contacts, message arrivals or sensor returns from another island inside a certified tile over 10⁶ robot-steps; every robot's digests equal those of the reference that steps the same islands in one world with island-wise solves on `batch-cpu`; the four controls behave as stated; the certified share is reported."
 milestone = "M8"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G5:host"]
+controls = ["NC-2561"]
 
 [[gate.part]]
 milestone = "M8"

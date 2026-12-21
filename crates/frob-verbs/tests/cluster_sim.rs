@@ -137,13 +137,33 @@ fn m0_run_input_contract() {
             .and_then(Tree::as_str),
         Some("required")
     );
+    // The served properties are exactly the raw schema's (conformance-only
+    // ones only in a conformance build) plus the derived common properties.
+    // Names, not a count, so a schema that gains a property needs no edit here
+    // while a dropped or invented property still fails.
+    let raw_doc = Tree::parse(raw.as_bytes()).unwrap();
+    let mut want: std::collections::BTreeSet<String> = raw_doc
+        .get("properties")
+        .and_then(Tree::as_object)
+        .unwrap()
+        .iter()
+        .map(|(name, _)| name.clone())
+        .filter(|name| {
+            cfg!(feature = "conformance") || !row.conformance_only.contains(&name.as_str())
+        })
+        .collect();
+    want.extend(row.common_properties().iter().map(|p| p.name.to_owned()));
+    let got: std::collections::BTreeSet<String> = properties
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    assert_eq!(got, want);
     assert_eq!(
-        properties.as_object().unwrap().len(),
-        if cfg!(feature = "conformance") {
-            12
-        } else {
-            11
-        }
+        properties.get("perturb_ulp").is_some(),
+        cfg!(feature = "conformance"),
+        "perturb_ulp is served only in a conformance build"
     );
     let schema = Schema::compile(doc).unwrap();
     let validate = |json: &str| {

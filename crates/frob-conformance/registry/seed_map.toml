@@ -29,6 +29,46 @@ plant = "BD-083:cx-144"
 nc = "NC-1643"
 
 [[entry]]
+seed = "CX-145"
+plant = "N16c-03:cx-145"
+nc = "NC-2549"
+
+[[entry]]
+seed = "CX-146"
+plant = "N16c-04:cx-146"
+nc = "NC-2550"
+
+[[entry]]
+seed = "CX-147"
+plant = "N16c-04:cx-147"
+nc = "NC-2551"
+
+[[entry]]
+seed = "CX-148"
+plant = "BD-266:cx-148"
+nc = "NC-2552"
+
+[[entry]]
+seed = "CX-149"
+plant = "BD-212:cx-149"
+nc = "NC-2553"
+
+[[entry]]
+seed = "CX-150"
+plant = "BD-083:cx-150"
+nc = "NC-2554"
+
+[[entry]]
+seed = "CX-151"
+plant = "BD-213:cx-151"
+nc = "NC-2555"
+
+[[entry]]
+seed = "CX-152"
+plant = "BD-214:cx-152"
+nc = "NC-2556"
+
+[[entry]]
 seed = "CX-200"
 plant = "BD-078:sched-every-13th"
 nc = "NC-1487"
@@ -162,6 +202,76 @@ nc = "NC-1857"
 seed = "CX-372"
 plant = "N35-30:chol-scale-by-ten"
 nc = "NC-1858"
+
+[[entry]]
+seed = "CX-383"
+plant = "N36p1-02:full-referee-coverage-claim"
+nc = "NC-2557"
+
+[[entry]]
+seed = "CX-530"
+plant = "N16c-13:kin-k1"
+nc = "NC-2558"
+
+[[entry]]
+seed = "CX-531"
+plant = "N16c-13:kin-k2"
+nc = "NC-2559"
+
+[[entry]]
+seed = "CX-532"
+plant = "N16c-13:kin-k3"
+nc = "NC-2560"
+
+[[entry]]
+seed = "CX-533"
+plant = "N16c-19:kin-k4"
+nc = "NC-2561"
+
+[[entry]]
+seed = "CX-536"
+plant = "N16c-25:kin-k7"
+nc = "NC-2562"
+
+[[entry]]
+seed = "CX-537"
+plant = "N16c-25:kin-k8"
+nc = "NC-2563"
+
+[[entry]]
+seed = "CX-538"
+plant = "N16c-30:kin-k9"
+nc = "NC-2564"
+
+[[entry]]
+seed = "CX-539"
+plant = "N16c-30:kin-k10"
+nc = "NC-2565"
+
+[[entry]]
+seed = "CX-540"
+plant = "N16c-37:kin-k11"
+nc = "NC-2566"
+
+[[entry]]
+seed = "CX-541"
+plant = "N16c-35:kin-k12"
+nc = "NC-2567"
+
+[[entry]]
+seed = "CX-542"
+plant = "N16c-41:kin-k13"
+nc = "NC-2568"
+
+[[entry]]
+seed = "CX-543"
+plant = "N16c-44:kin-k14"
+nc = "NC-2569"
+
+[[entry]]
+seed = "CX-544"
+plant = "N16c-43:kin-k15"
+nc = "NC-2570"
 
 [[entry]]
 seed = "CX-556"

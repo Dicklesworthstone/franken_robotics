@@ -88,15 +88,36 @@ fi
 
 # 4. Route resolution preserves record feature strings verbatim
 _r_cert="$(_resolve_n38b30_control_route mutation frob-cert/nc-blake3-fixed-counter KA-223 NC-1881)"
+_r_cert225="$(_resolve_n38b30_control_route mutation frob-cert/nc-interval-mul-nearest KA-225 NC-1883)"
 _r_lie="$(_resolve_n38b30_control_route mutation frob-lie/group-inverse KA-239 NC-1885)"
 _r_g0="$(_resolve_n38b30_control_route mutation frob-conformance/nc-1884 KA-226 NC-1884)"
+_r_g2="$(_resolve_n38b30_control_route mutation frob-conformance/nc-1907 KA-290 NC-1907)"
 _r_g3="$(_resolve_n38b30_control_route mutation frob-conformance/nc-1904 KA-287 NC-1904)"
+_r_g4="$(_resolve_n38b30_control_route mutation frob-conformance/nc-1908 KA-292 NC-1908)"
+_r_g5="$(_resolve_n38b30_control_route mutation frob-conformance/nc-1875 KA-203 NC-1875)"
 _r_pi="$(_resolve_n38b30_control_route planted-input - KA-210 NC-1879)"
 
 if [ "${_r_cert}" = "$(printf 'cert-suite\tfrob-cert\tblake3_vectors\tblake3_vectors\tgauntlet-mutations,nc-blake3-fixed-counter')" ]; then
   ok "frob-cert route preserves nc-blake3-fixed-counter verbatim"
 else
   fail "unexpected frob-cert route: ${_r_cert}"
+fi
+
+IFS=$'\t' read -r _c225_k _c225_c _c225_t _c225_f _c225_feats <<< "${_r_cert225}"
+if [ "${_c225_k}" = "cert-suite" ] && [ "${_c225_t}" = "arithmetic_and_intervals" ] \
+  && [ "${_c225_f}" = "interval_encloses_exact" ] \
+  && [ "${_c225_feats}" = "gauntlet-mutations,nc-interval-mul-nearest" ]; then
+  ok "KA-225 TSV route fills filter=interval_encloses_exact without IFS=tab collapse"
+else
+  fail "KA-225 route collapsed or wrong: k=${_c225_k} t=${_c225_t} f=${_c225_f} feats=${_c225_feats}"
+fi
+
+if [ "${_r_g2}" = "$(printf 'tier-target\tfrob-conformance\tg2_parity\tKA-290\tgauntlet-mutations,nc-1907')" ] \
+  && [ "${_r_g4}" = "$(printf 'tier-target\tfrob-conformance\tg4_chaos\tKA-292\tgauntlet-mutations,nc-1908')" ] \
+  && [ "${_r_g5}" = "$(printf 'tier-target\tfrob-conformance\tg5_determinism\tKA-203\tgauntlet-mutations,nc-1875')" ]; then
+  ok "KA-290 (G2), KA-292 (G4), and KA-203 (G5) route to their exact tier binaries"
+else
+  fail "tier routing mismatch: g2=${_r_g2} g4=${_r_g4} g5=${_r_g5}"
 fi
 
 if [ "${_r_lie}" = "$(printf 'tier-target\tfrob-conformance\tg0_laws\tKA-239\tgauntlet-mutations,frob-lie/group-inverse')" ]; then
@@ -164,6 +185,113 @@ if _milestone_le "M1" "M1" && ! _milestone_le "M3" "M1" && _milestone_le "M3" "M
   ok "milestone comparison helper handles M1/M3 due gating"
 else
   fail "milestone comparison helper failed"
+fi
+
+# 9. Runtime catch verifiers distinguish compilation errors from caught mutations
+_compile_err_out="$(mktemp "${TMPDIR:-/tmp}/n38b30-cerr.XXXXXX")"
+cat > "${_compile_err_out}" <<'TXT'
+error[E0425]: cannot find function `hat` in module `d1`
+error: could not compile `frob-conformance` (lib) due to 1 previous error
+TXT
+
+_bare_err_out="$(mktemp "${TMPDIR:-/tmp}/n38b30-berr.XXXXXX")"
+cat > "${_bare_err_out}" <<'TXT'
+error: failed to select a version for the requirement
+TXT
+
+_large_mixed_out="$(mktemp "${TMPDIR:-/tmp}/n38b30-lmix.XXXXXX")"
+python3 -B - "${_large_mixed_out}" <<'PY'
+import pathlib, sys
+lines = ["error[E0308]: mismatched types"]
+lines.extend(f"  --> src/lib.rs:{i}:1 note: compiler chatter padding line {i}" for i in range(1, 20001))
+lines.extend([
+    "running 1 test",
+    "test blake3_vectors ... FAILED",
+    "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out",
+    "error: test failed, to rerun pass `-p frob-cert --test blake3_vectors`",
+])
+pathlib.Path(sys.argv[1]).write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
+
+_tier_fail_out="$(mktemp "${TMPDIR:-/tmp}/n38b30-tfail.XXXXXX")"
+cat > "${_tier_fail_out}" <<'TXT'
+tier=G0 filter=KA-240 seed=0 stack_receipt=abc stack_dev=false build_identity=exact
+  entry ka:KA-240@host [host]: fail diff=KA-240 failed: Cayley tau(x)*tau(-x) != identity
+receipt: target/gauntlet/receipts/0123.json
+error: test failed, to rerun pass `-p frob-conformance --test g0_laws`
+TXT
+
+_cert_fail_out="$(mktemp "${TMPDIR:-/tmp}/n38b30-cfail.XXXXXX")"
+cat > "${_cert_fail_out}" <<'TXT'
+running 1 test
+test blake3_vectors ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+error: test failed, to rerun pass `-p frob-cert --test blake3_vectors`
+TXT
+
+_plant_fail_out="$(mktemp "${TMPDIR:-/tmp}/n38b30-pfail.XXXXXX")"
+cat > "${_plant_fail_out}" <<'TXT'
+running 1 test
+test conventions_lemma_marrow_skeleton::probe_plant_duplicate_linked_record ... FAILED
+duplicate-linked-record plant rejected as expected
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+error: test failed, to rerun pass `-p frob-conformance --test control_obligations`
+TXT
+
+_ka210_ok_out="$(mktemp "${TMPDIR:-/tmp}/n38b30-piok.XXXXXX")"
+cat > "${_ka210_ok_out}" <<'TXT'
+running 1 test
+test conventions_lemma_marrow_skeleton::ka210_planted_inputs_caught_by_control_runner ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+TXT
+
+if ! _mutation_output_proves_runtime_catch "tier-target" "101" "KA-240" "${_compile_err_out}" \
+  && ! _mutation_output_proves_runtime_catch "cert-suite" "101" "KA-223" "${_compile_err_out}" \
+  && _cargo_output_has_compile_error "${_bare_err_out}" \
+  && _cargo_output_has_compile_error "${_large_mixed_out}" \
+  && ! _mutation_output_proves_runtime_catch "cert-suite" "101" "KA-223" "${_large_mixed_out}"; then
+  ok "compile errors (including bare error: and 20k-line mixed log under pipefail) are rejected and never mistaken for caught mutations"
+else
+  fail "compile error (or large mixed log under pipefail) was mistakenly accepted as a caught mutation"
+fi
+
+if _mutation_output_proves_runtime_catch "tier-target" "101" "KA-240" "${_tier_fail_out}" \
+  && _mutation_output_proves_runtime_catch "cert-suite" "101" "KA-223" "${_cert_fail_out}" \
+  && _plant_output_proves_catch "101" "conventions_lemma_marrow_skeleton::probe_plant_duplicate_linked_record" "duplicate-linked-record" "${_plant_fail_out}"; then
+  ok "real tier-target, cert-suite, and plant failures WITH Cargo stderr footer prove runtime catch"
+else
+  fail "valid runtime failure with Cargo stderr footer was rejected"
+fi
+
+if _planted_input_output_proves_catch "0" "conventions_lemma_marrow_skeleton::ka210_planted_inputs_caught_by_control_runner" "${_ka210_ok_out}" \
+  && ! _planted_input_output_proves_catch "101" "conventions_lemma_marrow_skeleton::ka210_planted_inputs_caught_by_control_runner" "${_compile_err_out}"; then
+  ok "positive KA-210 planted-input verifier requires exit 0 ok and rejects compile error"
+else
+  fail "KA-210 planted-input verifier failed"
+fi
+
+# 10. e2e_metric uses comparison operator `==`, never invalid `--eq`
+if grep -Fq -- "--eq" "${TARGET}"; then
+  fail "target script passes invalid --eq option to e2e_metric"
+else
+  ok "e2e_metric uses valid == comparison operator (no --eq)"
+fi
+
+# 11. _make_scratch_root populates workspace and owner crate manifests for FROB_COVERAGE_ROOT
+_scratch_test="$(mktemp -d "${TMPDIR:-/tmp}/n38b30-scratch.XXXXXX")"
+_make_scratch_root "${_scratch_test}" "${REPO_ROOT}"
+if [ -f "${_scratch_test}/Cargo.toml" ] \
+  && [ -f "${_scratch_test}/crates/frob-cert/Cargo.toml" ] \
+  && [ -f "${_scratch_test}/crates/frob-cert/src/lib.rs" ] \
+  && [ -f "${_scratch_test}/crates/frob-lie/Cargo.toml" ] \
+  && [ -f "${_scratch_test}/crates/frob-lie/src/lib.rs" ] \
+  && [ -f "${_scratch_test}/crates/frob-conformance/Cargo.toml" ] \
+  && [ -f "${_scratch_test}/crates/frob-conformance/contract.toml" ] \
+  && [ -f "${_scratch_test}/crates/frob-conformance/src/lib.rs" ] \
+  && [ -f "${_scratch_test}/crates/frob-conformance/src/tiers/builtins.rs" ]; then
+  ok "_make_scratch_root populates workspace and owner crate manifests, release-guard lib.rs, and builtins.rs"
+else
+  fail "_make_scratch_root missing required owner manifests, lib.rs, or builtins.rs"
 fi
 
 printf 'SUMMARY: pass=%d fail=%d\n' "${PASS}" "${FAIL}"

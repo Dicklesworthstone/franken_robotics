@@ -12,6 +12,7 @@ pub mod bets;
 pub mod counts;
 pub mod habitat;
 pub mod kill;
+pub mod kinesis;
 pub mod late;
 pub mod ledger;
 pub mod milestones;
@@ -62,6 +63,13 @@ pub use kill::{
     kill_row_derived_state, kill_row_seed_hash, parse_introduce_inline_table,
     parse_iso_timestamp_key, parse_live_ids_file, render_readme_status_table,
     render_register_printout, verify_live_kill_ids,
+};
+pub use kinesis::{
+    KINESIS_CONFIRMED_TWO_CLAIM, KINESIS_CONSUMER_KILL_IDS, KINESIS_CONTRACT_TOML_REL,
+    KINESIS_GATE_IDS, KINESIS_GATE_SPECS, KINESIS_KILL_IDS, KINESIS_KILL_SPECS,
+    KINESIS_LATE_GATE_IDS, KINESIS_LATE_KILL_IDS, KINESIS_REPORT_SCHEMA, KinesisFinding,
+    KinesisGateSpec, KinesisGatesReport, KinesisKillSpec, KinesisPartSpec, KinesisRowStatus,
+    check_kinesis_gates, load_kinesis_declarations,
 };
 pub use late::{
     COMPILED_KILLS_NAMED_BY_LATE, GAUNT_11_ADOPTED_ROWS, LATE_CONVERGENCE_IDS, LATE_KILL_IDS,

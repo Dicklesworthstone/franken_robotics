@@ -470,16 +470,16 @@ fn stdio_tools_call_accepts_derived_common_fields_and_rejects_malformed_argument
 
 #[test]
 fn clusters_filter_matches_advertised_bounded_clusters_and_validates_params() {
-    // 1. `--clusters weights-inspect` (advertised in frob://docs/clusters) returns exact 4 tools <= 7
+    // 1. `--clusters weights-read` (advertised in frob://docs/clusters, `frontier_wire::FRONTIER_CLUSTERS[0]`) returns exact 4 tools <= 7
     let inspect_out = Command::new(MCP_BIN)
         .args([
             "--clusters",
-            "weights-inspect",
+            "weights-read",
             "--stdio-once",
             r#"{"jsonrpc":"2.0","id":201,"method":"tools/list","params":{}}"#,
         ])
         .output()
-        .expect("run --clusters weights-inspect");
+        .expect("run --clusters weights-read");
     assert!(inspect_out.status.success());
     let inspect_doc = Tree::parse(inspect_out.stdout.as_slice().trim_ascii()).expect("parse reply");
     let inspect_tools: Vec<&str> = inspect_doc
@@ -498,7 +498,7 @@ fn clusters_filter_matches_advertised_bounded_clusters_and_validates_params() {
             "weights_xray",
             "weights_dormant"
         ],
-        "bounded cluster `weights-inspect` must list its exact 4 advertised tools"
+        "bounded cluster `weights-read` must list its exact 4 advertised tools"
     );
 
     // 2. `--clusters=wm-audit` (= syntax) returns exact 5 tools <= 7

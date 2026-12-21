@@ -10,7 +10,7 @@ use frob_cli::action_validator::{
     ActionSpec, ActionValidationError, MAX_MCP_TOOLS_PER_CLUSTER, validate_action_command,
     validate_mcp_cluster,
 };
-use frob_verbs::envelope::Tree;
+use frob_verbs::envelope::{Schema, Tree};
 use frob_verbs::registry::VERBS;
 
 #[test]
@@ -176,7 +176,21 @@ fn live_frob_doctor_repairs_and_capabilities_examples_roundtrip_validate() {
         .expect("capabilities array");
     let mut linked_examples = 0usize;
     let mut unlinked_examples = 0usize;
+    // `frob.capabilities.out/1` has two row shapes: kernel rows (`kind` is
+    // `kernel`, no `verb`, no `examples`) and verb rows. Only kernel rows are
+    // skipped, and the verb rows are counted against the registry, so a verb
+    // row that lost its `verb` field fails here instead of being skipped.
+    let mut verb_rows = 0usize;
     for row in caps {
+        let kind = row.get("kind").and_then(Tree::as_str).expect("row kind");
+        if kind == "kernel" {
+            assert!(
+                row.get("verb").is_none() && row.get("id").and_then(Tree::as_str).is_some(),
+                "kernel row must carry an id and no verb"
+            );
+            continue;
+        }
+        verb_rows += 1;
         let verb = row.get("verb").and_then(Tree::as_str).expect("verb name");
         let linked = row
             .get("linked")
@@ -225,6 +239,11 @@ fn live_frob_doctor_repairs_and_capabilities_examples_roundtrip_validate() {
             }
         }
     }
+    assert_eq!(
+        verb_rows,
+        VERBS.len(),
+        "every registered verb must have exactly one capabilities row"
+    );
     assert!(
         linked_examples >= 20,
         "expected >= 20 linked examples validated, got {linked_examples}"
@@ -233,6 +252,52 @@ fn live_frob_doctor_repairs_and_capabilities_examples_roundtrip_validate() {
         unlinked_examples >= 1,
         "expected >= 1 unlinked verb example checked, got {unlinked_examples}"
     );
+
+    // The output schema states the two row shapes: the live result validates, and dropping
+    // `verb` from a verb row, or `kind` from either kind of row, makes it invalid.
+    let schema_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../schemas/verbs/frob.capabilities.out.1.json"
+    );
+    let schema = Schema::compile_json(
+        &std::fs::read_to_string(schema_path).expect("read frob.capabilities.out.1.json"),
+    )
+    .expect("capabilities output schema compiles");
+    let result = cap_env.get("result").expect("result").clone();
+    if let Err(v) = schema.validate(&result) {
+        panic!("live capabilities result violates its schema: {v:?}");
+    }
+    let without = |kernel: bool, field: &str| {
+        let mut doc = result.clone();
+        let Tree::Obj(members) = &mut doc else {
+            panic!("result object")
+        };
+        let (_, Tree::Arr(rows)) = members
+            .iter_mut()
+            .find(|(k, _)| k == "capabilities")
+            .expect("capabilities member")
+        else {
+            panic!("capabilities array")
+        };
+        let row = rows
+            .iter_mut()
+            .find(|r| (r.get("kind").and_then(Tree::as_str) == Some("kernel")) == kernel)
+            .expect("a row of this shape");
+        let Tree::Obj(fields) = row else {
+            panic!("row object")
+        };
+        let before = fields.len();
+        fields.retain(|(k, _)| k != field);
+        assert_eq!(fields.len(), before - 1, "row had `{field}`");
+        doc
+    };
+    for (kernel, field) in [(false, "verb"), (false, "kind"), (true, "kind")] {
+        let shape = if kernel { "kernel" } else { "verb" };
+        assert!(
+            schema.validate(&without(kernel, field)).is_err(),
+            "a {shape} row without `{field}` must not validate"
+        );
+    }
 }
 
 #[test]

@@ -59,6 +59,13 @@ check "log_stale_0" "$(grep -c '"name":"stale_count","value":0' "${HAPPY_LOG}" |
 check "log_pilots_toml_verified_output" "$(grep -c '"name":"pilots_toml_verified_output","kind":"eq","status":"pass"' "${HAPPY_LOG}" | awk '{print ($1>=1)?1:0}')"
 check "log_receipt_matches_committed" "$(grep -c '"name":"receipt_matches_committed","kind":"eq","status":"pass"' "${HAPPY_LOG}" | awk '{print ($1>=1)?1:0}')"
 check "out_summary_verdict" "$(grep -c 'summary pilot=PILOT-C-12 verdict=falsifier-rejected' "${WORK}/happy.out" | awk '{print ($1>=1)?1:0}')"
+MEANS_OK=0
+if sed -n 's/^summary pilot=PILOT-C-12 .* means=//p' "${WORK}/happy.out" | jq -es '
+    . == [{leaf_local:"133/24", mirror_swap:"139/12", shared_resource:"23/12",
+           torso:"10", cross_branch_closure:"8", no_read:"0"}]' >/dev/null; then
+  MEANS_OK=1
+fi
+check "summary_six_exact_means" "${MEANS_OK}"
 
 # Anti-false-pass: verify registration_check and receipt_sync_check actually wrote non-empty stdout
 SYNC_STDOUT="$(find "${LOGS_ROOT}/happy" "${SCRATCH_ROOT}/happy" -name '*.stdout' -exec grep -lF 'pilots.toml PILOT-C-12 verified:' {} + 2>/dev/null | head -n 1 || true)"
@@ -133,6 +140,27 @@ if find "${LOGS_ROOT}/tamper_body" "${SCRATCH_ROOT}/tamper_body" -name '*.stderr
 fi
 check "tamper_receipt_body_diagnostic" "${TB_CAUGHT}"
 
+# Preserve the frozen receipt and change only the register's no-read mean.
+TAMPER_MEAN="${WORK}/pilots_tamper_mean.toml"
+python3 -I -B -c '
+import sys
+from pathlib import Path
+src = Path(sys.argv[1]).read_text(encoding="utf-8")
+key = "name = \"no_read_mean_recomputed\", observed = \"0\""
+assert src.count(key) == 1
+Path(sys.argv[2]).write_text(src.replace(key, key.replace("\"0\"", "\"1\"")), encoding="utf-8")
+' "${PILOTS_SRC}" "${TAMPER_MEAN}"
+TM_RC=0
+FROB_PILOT_C12_PILOTS_TOML="${TAMPER_MEAN}" \
+  E2E_LOGS_ROOT="${LOGS_ROOT}/tamper_mean" E2E_SCRATCH_ROOT="${SCRATCH_ROOT}/tamper_mean" \
+  /bin/bash "${TARGET}" >"${WORK}/tamper_mean.out" 2>"${WORK}/tamper_mean.err" || TM_RC=$?
+TM_CAUGHT=0
+if [ "${TM_RC}" -eq 1 ] && find "${LOGS_ROOT}/tamper_mean" "${SCRATCH_ROOT}/tamper_mean" \
+    -name '*.stderr' -exec grep -qF 'class metric mismatch: no_read_mean_recomputed' {} +; then
+  TM_CAUGHT=1
+fi
+check "tamper_no_read_mean_diagnostic (${TM_RC})" "${TM_CAUGHT}"
+
 # 4. All four potency plants via --plant exit non-zero and are caught
 LINT_LOGS=("${HAPPY_LOG}")
 for plant in omit-bus-influence hash-only-reuse no-memo-aa additive-peak-bus; do
@@ -143,10 +171,17 @@ for plant in omit-bus-influence hash-only-reuse no-memo-aa additive-peak-bus; do
   LINT_LOGS=("${LINT_LOGS[@]}" "${PLOG}")
   check "plant_${plant}_exits_nonzero (${PRC})" "$([ "${PRC}" != "0" ] && echo 1 || echo 0)"
   caught=0
-  if grep -F "${plant}:" "${PLOG}" >/dev/null 2>&1; then
+  if jq -es --arg name "${plant}:verdict_rejected_falsifier" \
+      'any(.[]; .event == "assert" and .name == $name and .status == "fail")' "${PLOG}" >/dev/null; then
     caught=1
   fi
   check "plant_${plant}_caught_in_log" "${caught}"
+  witness=0
+  if jq -es --arg name "potency_${plant}_witness" \
+      'any(.[]; .event == "assert" and .name == $name and .status == "pass")' "${HAPPY_LOG}" >/dev/null; then
+    witness=1
+  fi
+  check "plant_${plant}_specific_witness" "${witness}"
 done
 
 # 5. Lint every emitted NDJSON log with frob-e2e lint

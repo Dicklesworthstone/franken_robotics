@@ -242,3 +242,339 @@ fn lorentz_projection_woodbury_socp_and_aabb_handle_extreme_scales_and_nonfinite
         })
     ));
 }
+
+/// The foot Delassus matrix of `frob-learn`'s quadruped plant (`plant.rs`): body mass
+/// 8 + 4 * 0.22 kg, yaw inertia from the same file, half of each per stance foot.
+fn quadruped_foot_delassus(x: f64, y: f64) -> [[f64; 3]; 3] {
+    let mass = 8.0 + 4.0 * 0.22;
+    let inertia =
+        8.0 * (0.65 * 0.65 + 0.35 * 0.35) / 12.0 + 4.0 * 0.22 * (0.26 * 0.26 + 0.19 * 0.19);
+    let (m, j) = (2.0 / mass, 2.0 / inertia);
+    [
+        [m, 0.0, 0.0],
+        [0.0, m + j * y * y, -j * x * y],
+        [0.0, -j * x * y, m + j * x * x],
+    ]
+}
+
+#[test]
+fn quadruped_plant_feet_converge_to_1e11_within_64_iterations() {
+    // RC2-07: a fixed step of 0.5 / D left these 2.5e-9 short of the plant's 1e-11 after its
+    // 64 iterations. Every foot, sixteen tangential headings, sticking and sliding friction.
+    let mut worst = 0.0_f64;
+    for &(x, y) in &[(0.26, 0.19), (0.26, -0.19), (-0.26, 0.19), (-0.26, -0.19)] {
+        for heading in 0..16 {
+            let angle = f64::from(heading) * std::f64::consts::TAU / 16.0;
+            for &(speed, mu) in &[(0.02, 2.0), (0.3, 0.1), (0.64, 0.8)] {
+                let prob = ContactProblem {
+                    v_free: [-0.0025 * 9.81, speed * angle.cos(), speed * angle.sin()],
+                    delassus: quadruped_foot_delassus(x, y),
+                    mu,
+                    restitution: 0.0,
+                };
+                let sol = solve_lorentz_socp(prob, 64, 1e-11).expect("plant contact solve");
+                assert!(
+                    sol.residual <= 1e-11,
+                    "foot ({x}, {y}) heading {heading} speed {speed} mu {mu}: residual {:e} after {} iterations",
+                    sol.residual,
+                    sol.iterations
+                );
+                assert!(sol.impulse.fn_n > 0.0);
+                assert!(sol.impulse.in_lorentz_cone(mu, 1e-12));
+                worst = worst.max(sol.residual);
+            }
+        }
+    }
+    assert!(worst <= 1e-11);
+}
+
+#[test]
+fn coupled_spd_delassus_reports_convergence_honestly() {
+    // On normal-tangential coupled Delassus matrices this Alart-Curnier scheme does not always
+    // converge (about 40 % of the cases below, with the adaptive step or a fixed 0.5 alike;
+    // RC2-07 hand-off). What the solver promises is that it says so: finite output, and a
+    // residual at or below `tol` only for an impulse that satisfies Signorini and Coulomb.
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+    };
+    let (mut converged, mut not_converged) = (0, 0);
+    for case in 0..300 {
+        let a = [
+            [next(), next(), next()],
+            [next(), next(), next()],
+            [next(), next(), next()],
+        ];
+        let scale = [
+            1.0,
+            10f64.powf(3.0 * (next() + 1.0)),
+            10f64.powf(3.0 * (next() + 1.0)),
+        ];
+        let mut w = [[0.0; 3]; 3];
+        for i in 0..3 {
+            for k in 0..3 {
+                let dot: f64 = (0..3).map(|l| a[i][l] * a[k][l]).sum();
+                let ridge = if i == k { 1.0 } else { 0.0 };
+                w[i][k] = (dot + ridge) * scale[i].sqrt() * scale[k].sqrt();
+            }
+        }
+        let mu = 0.2 + 0.8 * (next() + 1.0) / 2.0;
+        let prob = ContactProblem {
+            v_free: [-(next().abs() + 0.1), next(), next()],
+            delassus: w,
+            mu,
+            restitution: 0.0,
+        };
+        let sol = solve_lorentz_socp(prob, 2_000, 1e-12).expect("SPD solve");
+        assert!(
+            sol.residual.is_finite() && sol.v_post.iter().all(|v| v.is_finite()),
+            "case {case}"
+        );
+        assert!(sol.impulse.fn_n >= 0.0, "case {case}");
+        if sol.residual <= 1e-12 {
+            converged += 1;
+            assert!(sol.impulse.in_lorentz_cone(mu, 1e-9), "case {case}");
+            let v_n = sol.v_post[0];
+            assert!(
+                v_n >= -1e-6,
+                "case {case}: converged with penetration velocity {v_n}"
+            );
+            assert!(
+                sol.impulse.fn_n * v_n.max(0.0) <= 1e-6,
+                "case {case}: pushes while separating"
+            );
+        } else {
+            not_converged += 1;
+            assert_eq!(
+                sol.iterations, 2_000,
+                "case {case}: stopped early without converging"
+            );
+        }
+    }
+    assert!(converged > 0 && converged + not_converged == 300);
+}
+
+/// `project_lorentz_cone` against an exact reference (RC2-07). Inputs, `mu` and outputs are read as
+/// exact dyadic integers in units of `2^(u - 64)`, where `u` is at least 260 bits below the largest
+/// input; the reference projects with exact integer comparisons for the region and a floor square
+/// root for the boundary case, so it is good to at least 260 bits. Each output component must be
+/// within 16 ulps of the largest input component (plus 2 subnormal ulps): the projection is
+/// 1-Lipschitz, so an input rounding error cannot be amplified beyond that.
+mod cone_reference {
+    use frob_contact::{LorentzImpulse, project_lorentz_cone};
+    use frob_core::exact::Int;
+
+    const GUARD: usize = 64;
+
+    /// `x = mantissa * 2^exponent` exactly.
+    fn decompose(x: f64) -> (bool, u64, i32) {
+        let bits = x.to_bits();
+        let biased = ((bits >> 52) & 0x7ff) as i32;
+        let fraction = bits & ((1_u64 << 52) - 1);
+        let (mantissa, exponent) = if biased == 0 {
+            (fraction, -1074)
+        } else {
+            (fraction | (1_u64 << 52), biased - 1075)
+        };
+        (bits >> 63 != 0, mantissa, exponent)
+    }
+
+    /// `x / 2^unit`, truncated toward zero (exact whenever `x` has no bit below `2^unit`).
+    fn to_fixed(x: f64, unit: i32) -> Int {
+        let (negative, mantissa, exponent) = decompose(x);
+        let m = Int::from(mantissa);
+        let magnitude = if exponent >= unit {
+            m.times_pow2((exponent - unit) as usize)
+        } else {
+            m.trunc_pow2((unit - exponent) as usize)
+        };
+        if negative { -&magnitude } else { magnitude }
+    }
+
+    fn isqrt(n: &Int) -> Int {
+        if n.is_zero() {
+            return Int::zero();
+        }
+        let shift = (n.bit_len().saturating_sub(62) + 1) & !1;
+        let top = n.trunc_pow2(shift).magnitude_u64().expect("62-bit head");
+        let start = (top as f64).sqrt().ceil() as u64 + 2;
+        let mut x = Int::from(start).times_pow2(shift / 2);
+        loop {
+            let (q, _) = n.div_rem(&x).expect("x > 0");
+            let y = (&x + &q).trunc_pow2(1);
+            if y >= x {
+                return x;
+            }
+            x = y;
+        }
+    }
+
+    /// Units exponent `u`: 260 bits below the largest input, and no input bit below it.
+    fn unit_for(raw: LorentzImpulse) -> i32 {
+        let parts = [raw.fn_n, raw.ft1, raw.ft2];
+        let mut top = i32::MIN;
+        let mut low = i32::MAX;
+        for x in parts.into_iter().filter(|x| *x != 0.0) {
+            let (_, m, e) = decompose(x);
+            top = top.max(e + 63 - m.leading_zeros() as i32);
+            low = low.min(e + m.trailing_zeros() as i32);
+        }
+        (top - 260).min(low)
+    }
+
+    /// Exact projection in units of `2^(u - GUARD)`, and which region decided it.
+    fn reference(raw: LorentzImpulse, mu: f64, u: i32) -> ([Int; 3], &'static str) {
+        let x = to_fixed(raw.fn_n, u);
+        let a1 = to_fixed(raw.ft1, u);
+        let a2 = to_fixed(raw.ft2, u);
+        let (_, mm, me) = decompose(mu);
+        let (mn, k) = if me >= 0 {
+            (Int::from(mm).times_pow2(me as usize), 0)
+        } else {
+            (Int::from(mm), me.unsigned_abs() as usize)
+        };
+        let t2 = &(&a1 * &a1) + &(&a2 * &a2);
+        let x2 = &x * &x;
+        let mn2 = &mn * &mn;
+        let lift = |v: &Int| v.times_pow2(GUARD);
+        if !x.is_negative() && t2.times_pow2(2 * k) <= &mn2 * &x2 {
+            return ([lift(&x), lift(&a1), lift(&a2)], "inside");
+        }
+        if !x.is_positive() && &mn2 * &t2 <= x2.times_pow2(2 * k) {
+            return ([Int::zero(), Int::zero(), Int::zero()], "polar");
+        }
+        // Boundary: a = (x + mu t) / (1 + mu^2), tangent = a_i * mu a / t.
+        let t = isqrt(&t2.times_pow2(2 * GUARD));
+        let num = &x.times_pow2(GUARD + 2 * k) + &(&mn * &t).times_pow2(k);
+        let den = &Int::one().times_pow2(2 * k) + &mn2;
+        let a = num.div_rem(&den).expect("den > 0").0;
+        let mu_a = &mn * &a;
+        let t_k = t.times_pow2(k);
+        let f1 = (&lift(&a1) * &mu_a).div_rem(&t_k).expect("t > 0").0;
+        let f2 = (&lift(&a2) * &mu_a).div_rem(&t_k).expect("t > 0").0;
+        ([a, f1, f2], "boundary")
+    }
+
+    fn check(case: &str, raw: LorentzImpulse, mu: f64) -> &'static str {
+        let u = unit_for(raw);
+        let (want, region) = reference(raw, mu, u);
+        let got = project_lorentz_cone(raw, mu);
+        let unit = u - GUARD as i32;
+        let n = [raw.fn_n, raw.ft1, raw.ft2]
+            .into_iter()
+            .map(|x| to_fixed(x, unit).abs())
+            .max()
+            .expect("three parts");
+        let subnormal_ulps = if -1074 - unit >= 0 {
+            Int::from(2_u64).times_pow2((-1074 - unit) as usize)
+        } else {
+            Int::zero()
+        };
+        let tol = &(&n.times_pow2(4).trunc_pow2(52) + &subnormal_ulps) + &Int::from(4_u64);
+        for (name, g, w) in [
+            ("fn", got.fn_n, &want[0]),
+            ("ft1", got.ft1, &want[1]),
+            ("ft2", got.ft2, &want[2]),
+        ] {
+            assert!(
+                g.is_finite(),
+                "{case}: {name} not finite for {raw:?} mu {mu}"
+            );
+            let err = (&to_fixed(g, unit) - w).abs();
+            assert!(
+                err <= tol,
+                "{case} ({region}): {name} = {g:e} is {err} units from the exact value {w} (tolerance {tol}) for {raw:?} mu {mu}"
+            );
+        }
+        region
+    }
+
+    #[test]
+    fn projection_matches_exact_reference_on_10000_random_inputs() {
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut unit = || (next() >> 11) as f64 / (1_u64 << 53) as f64;
+        let mut regions = std::collections::BTreeMap::new();
+        for case in 0..10_000 {
+            let base = (unit() * 2000.0) as i32 - 1000;
+            let mut part = |zero_chance: f64| {
+                if unit() < zero_chance {
+                    return 0.0;
+                }
+                let sign = if unit() < 0.5 { -1.0 } else { 1.0 };
+                sign * (1.0 + unit()) * 2f64.powi(base - (unit() * 40.0) as i32)
+            };
+            let raw = LorentzImpulse::new(part(0.02), part(0.05), part(0.05));
+            let mu = (1.0 + unit()) * 2f64.powi((unit() * 20.0) as i32 - 10);
+            *regions
+                .entry(check(&format!("case {case}"), raw, mu))
+                .or_insert(0) += 1;
+        }
+        for region in ["inside", "polar", "boundary"] {
+            assert!(
+                regions.get(region).copied().unwrap_or(0) >= 500,
+                "too few {region} cases: {regions:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn projection_matches_exact_reference_at_both_ends_of_the_f64_range() {
+        let max = f64::MAX;
+        let tiny = f64::from_bits(1); // 2^-1074
+        let cases = [
+            (LorentzImpulse::new(0.0, max, 0.0), 1.0, "boundary"),
+            (LorentzImpulse::new(0.0, max, max), 1.0, "boundary"),
+            (
+                LorentzImpulse::new(-max / 4.0, max, -max / 2.0),
+                0.6,
+                "boundary",
+            ),
+            (LorentzImpulse::new(max, max, 0.0), 1.0, "inside"),
+            (LorentzImpulse::new(-max, max, 0.0), 1.0, "polar"),
+            (
+                LorentzImpulse::new(max / 4.0, max / 4.0, max / 4.0),
+                0.5,
+                "boundary",
+            ),
+            (
+                LorentzImpulse::new(7.0 * tiny, 3.0 * tiny, -5.0 * tiny),
+                0.3,
+                "boundary",
+            ),
+            (
+                LorentzImpulse::new(-9.0 * tiny, 2.0 * tiny, 0.0),
+                2.0,
+                "polar",
+            ),
+            (LorentzImpulse::new(tiny, 0.0, tiny), 1.5, "inside"),
+            (
+                LorentzImpulse::new(f64::MIN_POSITIVE, f64::MIN_POSITIVE, -f64::MIN_POSITIVE),
+                0.3,
+                "boundary",
+            ),
+            (
+                LorentzImpulse::new(3.0 * tiny, max / 8.0, -max / 8.0),
+                0.7,
+                "boundary",
+            ),
+            (LorentzImpulse::new(-max / 8.0, tiny, 0.0), 0.7, "polar"),
+            (LorentzImpulse::new(max / 8.0, tiny, tiny), 0.7, "inside"),
+        ];
+        for (i, (raw, mu, region)) in cases.into_iter().enumerate() {
+            assert_eq!(
+                check(&format!("extreme {i}"), raw, mu),
+                region,
+                "extreme {i}: {raw:?} mu {mu}"
+            );
+        }
+    }
+}

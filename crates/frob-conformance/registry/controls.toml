@@ -5445,3 +5445,333 @@ defect = "Mutation N10a-11:ka-080 (feature frob-design/ka-080) adds the two peak
 expect = "KA-080 fails: the observed value leaves the row's tolerance about its truth"
 feature = "frob-design/ka-080"
 due = "M1"
+
+[[control]]
+id = "NC-2549"
+seed = "CX-145"
+gate = ["GATE-KIN-04"]
+kind = "mutation"
+target = "frob-dyn::contact::sequential_island_impulse"
+defect = "Solve simultaneous wall contacts one at a time and enforce rigid tie constraints afterwards"
+expect = "Impulse drops from 2 N*s to 1 N*s and both tied 1 kg sliders penetrate the wall at 0.5 m/s on GATE-KIN-04"
+feature = "cx-145"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-2550"
+seed = "CX-146"
+gate = ["GATE-KIN-05", "GATE-PHYLUM-02"]
+kind = "mutation"
+target = "frob-dyn::batch::capacity_grouped_reduction"
+defect = "Group padded-axis f32 reductions by buffer capacity or pad with +0.0 instead of canonical -0.0"
+expect = "(1e8 + -1e8) + 1 = 1 diverges from 1e8 + (-1e8 + 1) = 0 under buffer-capacity grouping, breaking INV-KIN-04 on GATE-KIN-05 and GATE-PHYLUM-02"
+feature = "cx-146"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2551"
+seed = "CX-147"
+gate = ["GATE-FID-06"]
+kind = "mutation"
+target = "frob-dyn::contact::position_level_penetration_pop"
+defect = "Remove contact penetration by a position-level correction instead of an energy-bounded compliant law"
+expect = "Removing d = 1 mm in h = 2 ms injects 0.5 m/s and 0.125 J vs 0.05 J stored at k = 1e5 N/m, tripping energy-created on GATE-FID-06"
+feature = "cx-147"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2552"
+seed = "CX-148"
+gate = ["GATE-FID-05", "GATE-FID-06", "GATE-TRAC-04"]
+kind = "mutation"
+target = "frob-dyn::contact::pyramid_friction_cone"
+defect = "Substitute a four-sided friction pyramid at the same mu in place of the circular friction cone"
+expect = "Diagonal traction inflates by sqrt(2) (+41%), caught by GATE-FID-05, GATE-FID-06, and GATE-TRAC-04"
+feature = "cx-148"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2553"
+seed = "CX-149"
+gate = ["GATE-FID-01", "GATE-FID-02"]
+kind = "planted-input"
+target = "frob-dyn::fidelity::state_envelope_without_decision_check"
+defect = "Offer two tiers within a 2e-7 m state envelope (1.0000001 m vs 0.9999999 m around x >= 1 m) with opposite verdicts as agreement"
+expect = "Fidelity ledger records decision-level disagreement rather than promoting on state error alone (GATE-FID-01, GATE-FID-02)"
+fixture = "crates/frob-conformance/fixtures/kinesis/cx_149_state_envelope_without_decision_check.toml"
+removed_check = "decision-level agreement check comparing task verdicts across tiers rather than state envelope alone"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2554"
+seed = "CX-150"
+gate = ["GATE-KIN-04"]
+kind = "mutation"
+target = "frob-dyn::transaction::score_faulted_as_failed"
+defect = "Score a world that exhausted its retry ladder (FROB-REF-221) as an ordinary failed episode instead of Faulted/unresolved"
+expect = "Folding numerical-fault worlds into ordinary failures violates ADR-KIN-05 step T7 on GATE-KIN-04"
+feature = "cx-150"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-2555"
+seed = "CX-151"
+gate = ["GATE-FID-03"]
+kind = "mutation"
+target = "frob-dyn::referee::truncate_contacts_at_21"
+defect = "Silently truncate a 24-contact set to 21 contacts instead of refusing with FROB-REF-721"
+expect = "Silently truncates 24 contacts to 21 instead of refusing with FROB-REF-721 when coverage falls below 90% on GATE-FID-03"
+feature = "cx-151"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2556"
+seed = "CX-152"
+gate = ["GATE-FID-07"]
+kind = "planted-input"
+target = "frob-dyn::shadow::inflated_referee_coverage_receipt"
+defect = "Submit a receipt claiming a shadowed share above the computed referee_coverage"
+expect = "Receipt verifier rejects overstated referee_coverage on GATE-FID-07"
+fixture = "crates/frob-conformance/fixtures/kinesis/cx_152_inflated_referee_coverage_receipt.toml"
+removed_check = "receipt verifier check rejecting claimed shadowed share above computed referee_coverage"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2557"
+seed = "CX-383"
+gate = ["GATE-FID-07"]
+kind = "planted-input"
+target = "the referee coverage record"
+defect = "a record claiming the referee checks every device world"
+expect = "it is accepted instead of flagged by referee_cannot_cover_everything on GATE-FID-07"
+fixture = "crates/frob-conformance/fixtures/perf/full-referee-coverage-claim.json"
+removed_check = "referee coverage capacity check rejecting claimed coverage share above (c * rho)/(T * h)"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-2558"
+seed = "CX-530"
+gate = ["GATE-KIN-08"]
+kind = "mutation"
+target = "frob-dyn::queue::reset_only_row_class_sort"
+defect = "Assign worlds to row-count solve classes once at reset instead of per step"
+expect = "Quadruped crossing 8 <-> 16 active contacts violates class loop bound or wastes capacity on GATE-KIN-08"
+feature = "kin-k1"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2559"
+seed = "CX-531"
+gate = ["GATE-KIN-08"]
+kind = "mutation"
+target = "frob-dyn::queue::no_live_world_regroup"
+defect = "Skip live-world compaction/regrouping across 32-lane groups after convergence"
+expect = "Without regrouping 256 groups remain busy at P = 1 - (3/4)^32 instead of compacting to 64 groups on GATE-KIN-08"
+feature = "kin-k2"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2560"
+seed = "CX-532"
+gate = ["GATE-KIN-08"]
+kind = "mutation"
+target = "frob-dyn::queue::class_bound_sized_tree"
+defect = "Size reduction tree by active work-class loop bound instead of fixed anchored power-of-two tree"
+expect = "Bitwise digest drifts when a world changes class, violating INV-KIN-04 on GATE-KIN-08"
+feature = "kin-k3"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2561"
+seed = "CX-533"
+gate = ["GATE-KIN-09"]
+kind = "mutation"
+target = "frob-dyn::tiles::velocity_only_separation_bound"
+defect = "Omit the -1/2*(a_a + a_b)*t^2 acceleration term from the inter-robot tile separation bound"
+expect = "Zero-velocity robots 0.10 m apart accelerating at 5 m/s^2 collide at t = 0.141 s inside an over-certified tile on GATE-KIN-09"
+feature = "kin-k4"
+due = "M8"
+state = "obligation"
+
+[[control]]
+id = "NC-2562"
+seed = "CX-536"
+gate = ["GATE-KIN-10"]
+kind = "mutation"
+target = "frob-dyn::adjoint::zero_stick_gradient_as_stationary"
+defect = "Report zero fixed-mode stick gradient at u = 4 N (< 4.905 N) as stationary without fixed-mode label"
+expect = "Consumer must receive fixed-mode uninformative label on GATE-KIN-10"
+feature = "kin-k7"
+due = "M6"
+state = "obligation"
+
+[[control]]
+id = "NC-2563"
+seed = "CX-537"
+gate = ["GATE-KIN-10"]
+kind = "mutation"
+target = "frob-dyn::adjoint::drop_one_sided_label"
+defect = "Return a single smooth derivative at a contact-activation boundary and drop the one-sided label"
+expect = "Boundary has distinct directional derivatives 1 and 1/4; dropping one-sided label fails GATE-KIN-10"
+feature = "kin-k8"
+due = "M6"
+state = "obligation"
+
+[[control]]
+id = "NC-2564"
+seed = "CX-538"
+gate = ["GATE-KIN-11"]
+kind = "mutation"
+target = "frob-dyn::loop_elim::arbitrary_branch_root"
+defect = "Return either branch root of the four-bar loop closure without checking the recorded reference branch"
+expect = "Crossed branch yields phi = -143.13 deg and coupler end (1.2, -0.6) instead of open branch phi = 90 deg on GATE-KIN-11"
+feature = "kin-k9"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2565"
+seed = "CX-539"
+gate = ["GATE-KIN-11"]
+kind = "mutation"
+target = "frob-dyn::loop_elim::omit_transmission_angle_refusal"
+defect = "Remove the sin(transmission_angle) < 0.17 refusal guard from closed-form loop elimination"
+expect = "Collinear singularity at theta = 0 is admitted instead of refused on GATE-KIN-11"
+feature = "kin-k10"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2566"
+seed = "CX-540"
+gate = ["GATE-KIN-12"]
+kind = "mutation"
+target = "frob-dyn::sparse::skip_self_contact_fill"
+defect = "Keep leaves-first sparse factor on a cross-limb self-contact step, skipping the (limb 1, limb 2) fill entry"
+expect = "Skipping cross-limb fill corrupts factorisation on GATE-KIN-12 instead of routing to the dense path"
+feature = "kin-k11"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2567"
+seed = "CX-541"
+gate = ["GATE-KIN-12"]
+kind = "planted-input"
+target = "frob-dyn::sparse::claim_chain_sparsity_gain"
+defect = "Claim an ancestor-sparse operation-count gain for a single unbranched serial chain (d_k = k)"
+expect = "Operation ratio is identically 1 ((n^3 - n)/6 both ways); spurious gain claim rejected on GATE-KIN-12"
+fixture = "crates/frob-conformance/fixtures/kinesis/cx_541_chain_sparsity_gain.toml"
+removed_check = "ancestor-sparse operation-count ledger check verifying ratio equals 1 for an unbranched serial chain"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2568"
+seed = "CX-542"
+gate = ["GATE-KIN-13"]
+kind = "mutation"
+target = "frob-dyn::held_cmd::exact_plant_a22_only"
+defect = "Evaluate Analysis A-22 using the exact held-input plant instead of the tier's semi-implicit integrator at the task decimation"
+expect = "Exact map radius 1/2 masks semi-implicit radius (1 + sqrt(3))/2 = 1.366 passing only 1/64 on GATE-KIN-13"
+feature = "kin-k13"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2569"
+seed = "CX-543"
+gate = ["GATE-KIN-13"]
+kind = "planted-input"
+target = "frob-dyn::held_cmd::stability_label_for_deadline"
+defect = "Offer asymptotic stability label (spectral radius 0.784 < 1) as passing a tick-16 deadline requirement"
+expect = "49 of 64 cases miss the 1/32 mm tick-16 deadline despite rho = 0.784, rejected on GATE-KIN-13"
+fixture = "crates/frob-conformance/fixtures/kinesis/cx_543_stability_label_for_deadline.toml"
+removed_check = "deadline feasibility check refusing asymptotic stability label when 49 of 64 cases miss the tick-16 deadline"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2570"
+seed = "CX-544"
+gate = ["GATE-KIN-13"]
+kind = "planted-input"
+target = "frob-dyn::held_cmd::halve_control_clock_in_refinement"
+defect = "Submit a step-halving refinement study that simultaneously halves the control clock period"
+expect = "Refinement check refuses with 'refinement study that changes a clock' on GATE-KIN-13"
+fixture = "crates/frob-conformance/fixtures/kinesis/cx_544_halve_control_clock_in_refinement.toml"
+removed_check = "refinement study clock-invariance check rejecting studies that halve the control period with the physics step"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2571"
+seed = "GATE-KIN-02"
+gate = ["GATE-KIN-02"]
+kind = "mutation"
+target = "BD-089:drop-coriolis-term-in-aba"
+defect = "Omit Coriolis and centrifugal bias torque from articulated-body forward dynamics in f64"
+expect = "GATE-KIN-02 fails: joint accelerations diverge from pinned oracle beyond 1e-9 relative on moving reference robots"
+feature = "drop-coriolis-term-in-aba"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-2572"
+seed = "GATE-KIN-03"
+gate = ["GATE-KIN-03"]
+kind = "mutation"
+target = "BD-150:transpose-mass-matrix-offdiag"
+defect = "Drop off-diagonal coupling blocks in batch-cpu f64 mass matrix and forward dynamics"
+expect = "GATE-KIN-03 fails: batch-cpu mass matrix and forward dynamics exceed 1e-10 relative error against fs-mbd across 10^4 states"
+feature = "transpose-mass-matrix-offdiag"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2573"
+seed = "GATE-KIN-07"
+gate = ["GATE-KIN-07"]
+kind = "mutation"
+target = "BD-212:suppress-degraded-overflow-flag"
+defect = "Silently drop contact-capacity overflow flag instead of marking forced overflow steps Degraded"
+expect = "GATE-KIN-07 fails: forced overflow step returns Nominal instead of Degraded and omits capacity disclosure"
+feature = "suppress-degraded-overflow-flag"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2574"
+seed = "GATE-FID-04"
+gate = ["GATE-FID-04"]
+kind = "mutation"
+target = "BD-265:shuffle-stratum-rank-order"
+defect = "Invert fast-tier design scores across one morphology stratum before reporting batch-cpu vs referee rank agreement"
+expect = "GATE-FID-04 fails: stratum Kendall tau drops below 0.5 and permitted-use ledger must withhold cross-tier population ordering"
+feature = "shuffle-stratum-rank-order"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2575"
+seed = "GATE-FID-08"
+gate = ["GATE-FID-08"]
+kind = "mutation"
+target = "BD-264:planted-between-tier-reversal"
+defect = "Fix tier-correction weight beta = 1 under a planted between-tier reversal instead of fitted control variate"
+expect = "GATE-FID-08 fails: planted between-tier reversal inflates type-I error above alpha over 10^4 optional-stopping null comparisons"
+feature = "planted-between-tier-reversal"
+due = "M3"
+state = "obligation"

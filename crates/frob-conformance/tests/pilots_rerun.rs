@@ -28,6 +28,7 @@ use frob_conformance::pilots::{
     required_limits_for_record, rerun_status_in, value_in_band_f64,
 };
 use frob_conformance::reasons::HarnessReason;
+use frob_core::id::hash_blob;
 use frob_core::json::{Limits as JsonLimits, admit};
 use frob_core::testkit::registry::Counterexamples;
 
@@ -42,46 +43,48 @@ fn register() -> PilotRegister {
     load_register(&root()).expect("load pilots.toml")
 }
 
+#[track_caller]
 fn record<'a>(reg: &'a PilotRegister, id: &str) -> &'a PilotRecord {
-    reg.get(id).unwrap_or_else(|| panic!("record {id} missing"))
+    reg.get(id).ok_or(id).expect("pilot missing from register")
 }
 
 /// BD-043's results on `id`, as (cited, working tree).
 fn results(rec: &PilotRecord) -> (&PilotResult, &PilotResult) {
-    let mine: Vec<_> = rec
-        .results
-        .iter()
-        .filter(|r| r.bead.as_deref() == Some(AUGUR_RERUN_BEAD))
-        .collect();
     let on = |digest: &str| {
-        mine.iter()
-            .copied()
-            .find(|r| r.archive_digest.as_deref() == Some(digest))
-            .unwrap_or_else(|| panic!("{}: no BD-043 result on archive {digest}", rec.id))
+        rec.results
+            .iter()
+            .find(|r| {
+                r.bead.as_deref() == Some(AUGUR_RERUN_BEAD)
+                    && r.archive_digest.as_deref() == Some(digest)
+            })
+            .ok_or((&rec.id, digest))
+            .expect("missing BD-043 result for pilot and archive")
     };
     (on(CITED_ARCHIVE_SHA256), on(WORKING_TREE_ARCHIVE_SHA256))
 }
 
+#[track_caller]
 fn observed<'a>(result: &'a PilotResult, name: &str) -> &'a str {
     result
         .values
         .iter()
         .find(|v| v.name == name)
         .map(|v| v.observed.as_str())
-        .unwrap_or_else(|| panic!("observed value `{name}` missing"))
+        .ok_or((&result.receipt, name))
+        .expect("missing observation for receipt and field")
 }
 
-fn receipt_path(result: &PilotResult) -> PathBuf {
-    let hex = result
-        .receipt
-        .strip_prefix("blake3:")
-        .expect("receipt is blake3:<hex>");
-    root().join("receipts/pilots").join(format!("{hex}.json"))
-}
-
+#[track_caller]
 fn receipt_bytes(result: &PilotResult) -> Vec<u8> {
-    let path = receipt_path(result);
-    fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+    let path = root().join(result.receipt_rel_path().expect("valid pilot receipt ID"));
+    let bytes = fs::read(&path)
+        .map_err(|err| (path, err))
+        .expect("read archived pilot receipt");
+    assert_eq!(
+        format!("blake3:{}", hash_blob(&bytes).to_hex()),
+        result.receipt
+    );
+    bytes
 }
 
 fn scratch(label: &str) -> PathBuf {
@@ -188,6 +191,39 @@ fn rows_map_to_ledger() {
     assert_ne!(outcome.derived_status, RerunStatus::Reproduced);
 }
 
+// The sill counts are identical on the two archives. Even a valid receipt for
+// the other revision would pass a comparison of the counts alone.
+#[test]
+fn rerun_receipts_match_their_archives() {
+    let reg = register();
+    for row in AUGUR_ROWS {
+        let (cited, working) = results(record(&reg, row.record));
+        for result in [cited, working] {
+            let bytes = receipt_bytes(result);
+            let doc = admit(&bytes, &JsonLimits::default()).expect("archived pilot JSON");
+            let digest = result.archive_digest.as_deref().expect("archive digest");
+            let revision = result
+                .archive_revision
+                .as_deref()
+                .expect("archive revision");
+            for (key, expected) in [
+                ("bead", AUGUR_RERUN_BEAD),
+                ("archive_digest", digest),
+                ("archive_revision", revision),
+            ] {
+                let actual = doc.root().value.get(key).and_then(|s| s.value.as_str());
+                assert_eq!(
+                    actual,
+                    Some(expected),
+                    "{} {} {key}",
+                    row.record,
+                    result.receipt
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn compare_exact_counts() {
     let reg = register();
@@ -236,9 +272,13 @@ fn compare_exact_counts() {
         }
     }
     let (cited, wt) = results(record(&reg, SILL_RECORD));
-    let counts = sill_counts(&parse_sill_pairs(&receipt_bytes(cited)).unwrap());
-    assert_eq!(counts.total, 156);
-    assert!(counts.identity_holds(), "{counts:?}");
+    for result in [cited, wt] {
+        let pairs = parse_sill_pairs(&receipt_bytes(result)).expect("sill receipt pairs");
+        let counts = sill_counts(&pairs);
+        assert_eq!(counts.total, 156, "{}", result.receipt);
+        assert_eq!(counts.admitted_fail, 0, "{}", result.receipt);
+        assert!(counts.identity_holds(), "{}: {counts:?}", result.receipt);
+    }
 }
 
 #[test]

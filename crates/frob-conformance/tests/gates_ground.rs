@@ -2152,7 +2152,7 @@ fn gate_10_status_sequence() {
 id = "GATE-GROUND-10"
 kind = "convergence"
 claim = "reality"
-claim_id = "GATE-GROUND-10"
+claim_id = "clm:1111111111111111111111111111111111111111111111111111111111111111"
 section = "30.22"
 threshold = "The first real cell: a frozen prediction scored on sealed data and a band issued. An import lane: it blocks nothing, and its resting state is `no-claim`."
 milestone = "M5"

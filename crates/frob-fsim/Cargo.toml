@@ -226,6 +226,11 @@ harness = false
 required-features = ["ledger"]
 
 [[test]]
+name = "engine_truth"
+path = "tests/engine_truth.rs"
+required-features = ["referee"]
+
+[[test]]
 name = "scene_contact"
 path = "tests/scene_contact.rs"
 required-features = ["referee"]

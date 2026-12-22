@@ -8,8 +8,9 @@
 //! - `foundation_line_count_within_ten_percent`
 //! - `eleven_behaviour_rows_link_admission_records`
 //! - `shared_facts_are_one_row`
-//! plus negative controls (empty consequence refused; off-pin checkout reads pinned commit via git)
-//! and CLI `--sheet foundation` + `--admissions-dir` end-to-end report filtering.
+//!
+//! Also covers negative controls (empty consequence refused; off-pin checkout reads pinned commit
+//! via git) and CLI `--sheet foundation` + `--admissions-dir` end-to-end report filtering.
 //! Never deletes files or directories (COMMON.md 9b).
 
 use std::collections::{BTreeMap, BTreeSet};

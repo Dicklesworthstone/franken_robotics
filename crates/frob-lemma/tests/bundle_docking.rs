@@ -620,3 +620,56 @@ fn docking_candidates_and_mutants_reach_the_independent_auditor() {
         Some(("query.mismatch", "FROB-REF-826")),
     );
 }
+
+#[test]
+fn alias_pair_writer_is_deterministic_canonical_and_binds_query() {
+    use frob_lemma::bundle::docking::{
+        AliasPairReason, AliasPairWitness, DockingExclusionInput, write_alias_pair_bundle,
+    };
+
+    let exc = DockingExclusionInput {
+        context: DockingContext {
+            model: "docking:three-tick-rail-1d".into(),
+            class: EvidenceClass::Certified,
+        },
+        game: DockingGame {
+            gains: vec![Ratio::one(), q(33, 32), Ratio::from_int(2)],
+            command_bound: q(3, 4),
+            reading_error: q(1, 64),
+            packet_arrival_time: Ratio::one(),
+        },
+        merged_observations: false,
+        witness: AliasPairWitness {
+            gain_a: Ratio::one(),
+            gain_b: q(33, 32),
+            reason: AliasPairReason::ObservationOverlap,
+            probe: q(5, 8),
+            shared_reading: q(325, 512),
+        },
+    };
+    let written = write_alias_pair_bundle(&exc).unwrap();
+    assert_eq!(write_alias_pair_bundle(&exc).unwrap(), written);
+
+    let bundle = admit(&written.bundle_bytes, &Limits::default()).unwrap();
+    let query = admit(&written.query_bytes, &Limits::default()).unwrap();
+    assert_eq!(
+        bundle.clone().into_canonical().unwrap().as_bytes(),
+        written.bundle_bytes
+    );
+    assert_eq!(
+        query.clone().into_canonical().unwrap().as_bytes(),
+        written.query_bytes
+    );
+    assert_eq!(
+        at(bundle.value(), &["claim", "kind"]).as_str(),
+        Some("family-exclusion")
+    );
+    assert_eq!(
+        at(bundle.value(), &["proof", "kind"]).as_str(),
+        Some("alias-pair")
+    );
+    assert_eq!(
+        hash_blob(&written.query_bytes).to_hex(),
+        at(bundle.value(), &["query", "blake3"]).as_str().unwrap()
+    );
+}

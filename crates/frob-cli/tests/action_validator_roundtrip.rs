@@ -177,10 +177,12 @@ fn live_frob_doctor_repairs_and_capabilities_examples_roundtrip_validate() {
     let mut linked_examples = 0usize;
     let mut unlinked_examples = 0usize;
     // `frob.capabilities.out/1` has two row shapes: kernel rows (`kind` is
-    // `kernel`, no `verb`, no `examples`) and verb rows. Only kernel rows are
-    // skipped, and the verb rows are counted against the registry, so a verb
-    // row that lost its `verb` field fails here instead of being skipped.
-    let mut verb_rows = 0usize;
+    // `kernel`, no `verb`, no `examples`) and verb rows, whose `kind` is the
+    // registry's (`read`, `run`, `mutate`, `admin`). Only kernel rows are skipped;
+    // the verb rows must name every registered verb exactly once with its kind, so
+    // a row that lost its `verb`, or a duplicate standing in for a missing verb,
+    // fails here.
+    let mut verb_kinds: BTreeMap<String, String> = BTreeMap::new();
     for row in caps {
         let kind = row.get("kind").and_then(Tree::as_str).expect("row kind");
         if kind == "kernel" {
@@ -190,8 +192,13 @@ fn live_frob_doctor_repairs_and_capabilities_examples_roundtrip_validate() {
             );
             continue;
         }
-        verb_rows += 1;
         let verb = row.get("verb").and_then(Tree::as_str).expect("verb name");
+        assert!(
+            verb_kinds
+                .insert(verb.to_owned(), kind.to_owned())
+                .is_none(),
+            "verb `{verb}` has more than one capabilities row"
+        );
         let linked = row
             .get("linked")
             .and_then(Tree::as_bool)
@@ -239,10 +246,13 @@ fn live_frob_doctor_repairs_and_capabilities_examples_roundtrip_validate() {
             }
         }
     }
+    let registered: BTreeMap<String, String> = VERBS
+        .iter()
+        .map(|e| (e.name.to_owned(), e.kind.to_string()))
+        .collect();
     assert_eq!(
-        verb_rows,
-        VERBS.len(),
-        "every registered verb must have exactly one capabilities row"
+        verb_kinds, registered,
+        "the capabilities rows must name every registered verb once, with its registry kind"
     );
     assert!(
         linked_examples >= 20,

@@ -37,8 +37,11 @@ fn worker_subprocess_child() {
     let mut reader = stdin.lock();
     let mut writer = stdout.lock();
 
-    // Synchronize past libtest startup lines before switching to binary FIPC framing.
-    if writeln!(writer, "{READY_PREFIX}{FRANKENSIM_PIN_REV}").is_err() || writer.flush().is_err() {
+    // Synchronize past libtest startup lines before switching to binary FIPC framing. The ready
+    // line starts on a fresh line: with one test thread libtest has already written
+    // `test worker_subprocess_child ... ` without a newline.
+    if writeln!(writer, "\n{READY_PREFIX}{FRANKENSIM_PIN_REV}").is_err() || writer.flush().is_err()
+    {
         std::process::exit(2);
     }
 

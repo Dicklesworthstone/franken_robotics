@@ -61,6 +61,13 @@ fn ledger_kill_probe_child() {
         return;
     };
     let argv: Vec<String> = raw.split(CHILD_ARG_SEP).map(ToOwned::to_owned).collect();
+    // The parent reads protocol lines by prefix. Start them on a fresh line: with one test thread
+    // libtest has already written `test ledger_kill_probe_child ... ` without a newline.
+    {
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out);
+        let _ = out.flush();
+    }
     match probe_runner::run_from_args(argv) {
         Ok(()) => std::process::exit(0),
         Err(msg) => {

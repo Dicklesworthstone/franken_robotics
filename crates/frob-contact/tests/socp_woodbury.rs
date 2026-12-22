@@ -422,6 +422,10 @@ mod cone_reference {
             top = top.max(e + 63 - m.leading_zeros() as i32);
             low = low.min(e + m.trailing_zeros() as i32);
         }
+        if top == i32::MIN {
+            // All three parts are zero: any unit represents them exactly.
+            return 0;
+        }
         (top - 260).min(low)
     }
 

@@ -774,6 +774,9 @@ fn step_free_two_seconds_repeatable() {
 
     if env::var_os("FROB_REFEREE_SUBPROCESS_ROLLOUT").is_some() {
         let (_, child_digest) = run_g1_rollout_2s(&dyn_api);
+        // Start on a fresh line: with one test thread libtest has already written
+        // `test step_free_two_seconds_repeatable ... ` without a newline.
+        println!();
         println!("FROB_CHILD_ROLLOUT_DIGEST={child_digest}");
         return;
     }

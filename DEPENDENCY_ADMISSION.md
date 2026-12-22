@@ -50,9 +50,83 @@ A foundation (a sibling library or external crate consumed by FrankenRobotics) i
 | `INT-FDGR-01` | `FD-FDGR` | not run | — | — | — |
 | `INT-FJAX-01` | `FD-FJAX` | not run | — | — | — |
 | `INT-FTX-01` | `FD-FTX` | not run | — | — | — |
-| `ADMIT-CAP-STD` | `FD-FMCP` | not run | — | — | — |
+| `ADMIT-CAP-STD` | `FD-FMCP` | pass | added_packages_not_locked_by_fastmcp_rust=0 packages (target == 0 packages); cap_std_versions=1 packages (target == 1 packages); cap_primitives_versions=1 packages (target == 1 packages); rustix_versions=1 packages (target == 1 packages); probes_passed=9 probes (target == 9 probes) | `c385f4818122` (`59de6f3517b9`) | `2026-12-22T09:02:58Z` |
 
 ## Admission Records
+
+### ADMIT-CAP-STD — `c385f4818122` (pass, gate scope)
+
+- **Foundation:** `FD-FMCP`
+- **Record file:** `receipts/admissions/ADMIT-CAP-STD/c385f48181222b102fa81dd3861d9f7c336fe8c759a25ce7984212db48bb6c20.json`
+- **Status:** `pass`
+- **Date:** `2026-12-22T09:02:58Z`
+- **Attribution:** session=`VioletFox`, implemented_by=`AmberForest`
+- **Repository commit / workspace:** `93230037fa159068c790e93ce3aacdc659d91da3` (`core`)
+- **Stack receipt:** `sr:59de6f3517b9116dcebf91119bf11406efa014f85a8161146e66ab480934b2de`
+- **Sibling pin:** `83e918637222a98bffc568ef29e1b6ec9a69722a`
+- **Toolchain:** `nightly-2026-08-31`
+- **Harness receipt:** `null`
+- **Covers:** crates=[ambient-authority, cap-primitives, cap-std, fs-set-times, io-extras, io-lifetimes, ipnet, maybe-owned, rustix-linux-procfs, windows-sys, windows-targets, windows_aarch64_gnullvm, windows_aarch64_msvc, windows_i686_gnu, windows_i686_gnullvm, windows_i686_msvc, windows_x86_64_gnu, windows_x86_64_gnullvm, windows_x86_64_msvc, winx], groups=[], tool=none
+- **Command (exit 0):** `cargo test --locked -p frob-verbs --test admit_cap_std -j 4 -- --nocapture`
+- **Output blob:** `receipts/outputs/30e72ab5b6c6cf6353f94b33e8cc182d37779b0f93fb14202993ff9db1de667f.txt`
+- **Measured:** added_packages_not_locked_by_fastmcp_rust=0 packages (target == 0 packages); cap_std_versions=1 packages (target == 1 packages); cap_primitives_versions=1 packages (target == 1 packages); rustix_versions=1 packages (target == 1 packages); probes_passed=9 probes (target == 9 probes)
+- **Controls:** `NC-ADMIT-CAP-STD-check-then-open` (caught=true)
+- **Re-read facts:**
+  - `followed_requirement` (`../fastmcp_rust/Cargo.toml`): `=4.0.3`
+  - `lockfile_packages` (`Cargo.lock`): `409 before the dependency line, 430 after; no package was removed or moved. Added: ambient-authority 0.0.2, cap-primitives 4.0.3, cap-std 4.0.3, fs-set-times 0.20.3, io-extras 0.19.0, io-lifetimes 2.0.4, io-lifetimes 3.0.1, ipnet 2.12.2, maybe-owned 0.3.4, rustix-linux-procfs 0.1.1, windows-sys 0.59.0, windows-targets 0.52.6, windows_aarch64_gnullvm 0.52.6, windows_aarch64_msvc 0.52.6, windows_i686_gnu 0.52.6, windows_i686_gnullvm 0.52.6, windows_i686_msvc 0.52.6, windows_x86_64_gnu 0.52.6, windows_x86_64_gnullvm 0.52.6, windows_x86_64_msvc 0.52.6, winx 0.36.4. The Bead expected no new package; fastmcp_rust is not in the core graph, so that was wrong.`
+  - `licences` (`Cargo.lock`): `"Apache-2.0 WITH LLVM-exception": winx 0.36.4; "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT": ambient-authority 0.0.2, cap-primitives 4.0.3, cap-std 4.0.3, fs-set-times 0.20.3, io-extras 0.19.0, io-lifetimes 2.0.4, io-lifetimes 3.0.1, rustix-linux-procfs 0.1.1; "MIT OR Apache-2.0": ipnet 2.12.2, maybe-owned 0.3.4, windows-sys 0.59.0, windows-targets 0.52.6, windows_aarch64_gnullvm 0.52.6, windows_aarch64_msvc 0.52.6, windows_i686_gnu 0.52.6, windows_i686_gnullvm 0.52.6, windows_i686_msvc 0.52.6, windows_x86_64_gnu 0.52.6, windows_x86_64_gnullvm 0.52.6, windows_x86_64_msvc 0.52.6`
+  - `unsafe_code` (`Cargo.lock`): `occurrences of the word unsafe in src/**/*.rs outside line comments: cap-primitives 4.0.3 10, cap-std 4.0.3 24, fs-set-times 0.20.3 1, io-extras 0.19.0 93, io-lifetimes 2.0.4 43, io-lifetimes 3.0.1 43, rustix-linux-procfs 0.1.1 1, windows-sys 0.59.0 3603, winx 0.36.4 13; none in the other added packages`
+  - `cold_check_of_added_packages` (`Cargo.lock`): `cargo check --locked -p cap-std -j 4 into an empty target directory: 7.7 s on the m5-ultra host at load 130, including rustix, libc, bitflags and errno, which the core graph already had`
+  - `linux_probes` (`crates/frob-verbs/tests/admit_cap_std.rs`): `Linux 6.12.54-linuxkit aarch64, Ubuntu 24.04.5 LTS container in the Docker virtual machine of the macOS host, static aarch64-unknown-linux-musl build of the test file with git blob 29ef172cb1492be02bb508dc16bd247b7789187f: 10 passed in 3 of 3 runs on ext4 and 3 of 3 on tmpfs; cap-std leaked 0 in every run, the check-then-open control at least 24 in every run. 300 further runs, half on each file system: all passed, cap-std leaked 0 of 298126 creates and put 237 in R itself, all on ext4 (see the ADR). No x86_64 Linux machine has run the probes.`
+
+```text
+
+running 10 tests
+test create_through_link_refused ... ok
+test fstat_from_handle ... ok
+test absolute_refused ... ok
+test parent_refused ... ok
+test rename_same_handle ... ok
+test link_out_refused ... ok
+test final_link_not_followed ... ok
+test link_in_followed ... ok
+admit_cap_std swap_1000 os=macos opener=cap-std helpers=1 calls=1000 created=531 refused=469 inside=531 at_root=0 leaked=0 swaps=3816
+admit_cap_std swap_1000 os=macos opener=check-then-open helpers=1 calls=1000 created=484 refused=516 inside=460 at_root=0 leaked=24 swaps=3888
+admit_cap_std swap_1000 os=macos opener=check-then-open helpers=2 calls=1000 created=462 refused=538 inside=451 at_root=0 leaked=11 swaps=4554
+admit_cap_std swap_1000 os=macos opener=cap-std helpers=2 calls=1000 created=492 refused=508 inside=492 at_root=0 leaked=0 swaps=5220
+test wrong_opener_is_caught ... ok
+test swap_1000 ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.56s
+
+warning: /Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/frankensim/crates/fs-couple/Cargo.toml: file `/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/frankensim/crates/fs-couple/examples/finite_gas_string.rs` found to be present in multiple build targets:
+  * `bin` target `finite_gas_string`
+  * `example` target `finite_gas_string`
+warning: /Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/frankensim/crates/fs-couple/Cargo.toml: file `/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/frankensim/crates/fs-couple/examples/material_strings.rs` found to be present in multiple build targets:
+  * `bin` target `material_strings`
+  * `example` target `material_strings`
+warning: `fs-couple` (manifest) generated 2 warnings
+warning: `feature(generic_const_exprs)` is not supported with the next-generation trait solver
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/frankensim/crates/fs-qty/src/lib.rs:20:12
+   |
+20 | #![feature(generic_const_exprs)]
+   |            ^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `-Znext-solver=globally` is currently enabled by default for testing
+   = note: reverted the setting to `-Znext-solver=coherence` for this crate
+   = note: the currently stable trait solver will be used for this crate
+   = note: see issues #160895 <https://github.com/rust-lang/rust/issues/160895> for more information
+
+warning: `fs-qty` (lib) generated 1 warning
+   Compiling frob-algebra v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/rec_vf/crates/frob-algebra)
+   Compiling frob-verbs v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/rec_vf/crates/frob-verbs)
+   Compiling frob-weights v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/rec_vf/crates/frob-weights)
+   Compiling frob-worldmodel v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/rec_vf/crates/frob-worldmodel)
+   Compiling frob-model v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/rec_vf/crates/frob-model)
+   Compiling frob-analyze v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/rec_vf/crates/frob-analyze)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.42s
+     Running tests/admit_cap_std.rs (/private/tmp/frob-amberforest/t2/debug/build/frob-verbs/849e4dfb548d3fb4/out/admit_cap_std-849e4dfb548d3fb4)
+```
 
 ### INT-FSIM-01 — `62f6b8c686d2` (pass, gate scope)
 

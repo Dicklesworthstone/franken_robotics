@@ -1,9 +1,128 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "frob.doctor.out/1",
+  "$defs": {
+    "section_status": {
+      "enum": ["ok", "findings", "skipped"]
+    },
+    "section_findings": {
+      "type": "array",
+      "items": {"type": "object"}
+    },
+    "repairs": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1}
+    },
+    "admitted_package": {
+      "type": "object",
+      "required": ["package", "version", "confined_to", "record"],
+      "properties": {
+        "package": {"type": "string", "minLength": 1},
+        "version": {"type": "string", "minLength": 1},
+        "confined_to": {"type": "string", "minLength": 1},
+        "record": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "meter_scope_total": {
+      "type": "object",
+      "required": ["rows", "device_us", "device_seconds"],
+      "properties": {
+        "rows": {"type": "integer", "minimum": 0},
+        "device_us": {"type": "integer", "minimum": 0},
+        "device_seconds": {"type": "number", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "meter_snapshot": {
+      "type": "object",
+      "required": ["worlds_stepped", "totals"],
+      "properties": {
+        "worlds_stepped": {"type": "integer", "minimum": 0},
+        "totals": {
+          "type": "object",
+          "additionalProperties": {"$ref": "#/$defs/meter_scope_total"}
+        }
+      },
+      "additionalProperties": false
+    }
+  },
   "type": "object",
-  "required": ["stack_receipt"],
+  "minProperties": 1,
   "properties": {
+    "envelope_class": {
+      "type": "object",
+      "required": ["in_force", "max_ram_gib", "max_cores", "max_wall_s", "repairs", "status", "findings"],
+      "properties": {
+        "in_force": {"type": "string", "pattern": "^E[0-3]$"},
+        "meter": {"$ref": "#/$defs/meter_snapshot"},
+        "max_ram_gib": {"type": "integer", "minimum": 1},
+        "max_cores": {"type": "integer", "minimum": 1},
+        "max_wall_s": {"type": "integer", "minimum": 1},
+        "repairs": {"$ref": "#/$defs/repairs"},
+        "status": {"$ref": "#/$defs/section_status"},
+        "findings": {"$ref": "#/$defs/section_findings"},
+        "reason": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "linked_verbs_ratio": {
+      "type": "object",
+      "required": ["linked", "total", "ratio", "repairs", "status", "findings"],
+      "properties": {
+        "linked": {"type": "integer", "minimum": 0},
+        "total": {"type": "integer", "minimum": 0},
+        "ratio": {"type": "string", "pattern": "^[0-9]+/[0-9]+$"},
+        "repairs": {"$ref": "#/$defs/repairs"},
+        "status": {"$ref": "#/$defs/section_status"},
+        "findings": {"$ref": "#/$defs/section_findings"},
+        "reason": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "mujoco_oracle": {
+      "type": "object",
+      "required": ["configured", "precision", "repairs", "status", "findings"],
+      "properties": {
+        "configured": {"type": "boolean"},
+        "precision": {"type": "string", "minLength": 1},
+        "repairs": {"$ref": "#/$defs/repairs"},
+        "status": {"$ref": "#/$defs/section_status"},
+        "findings": {"$ref": "#/$defs/section_findings"},
+        "reason": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "sibling_canary": {
+      "type": "object",
+      "required": ["mode", "policy", "repairs", "status", "findings"],
+      "properties": {
+        "mode": {"type": "string", "minLength": 1},
+        "policy": {"type": "string", "minLength": 1},
+        "repairs": {"$ref": "#/$defs/repairs"},
+        "status": {"$ref": "#/$defs/section_status"},
+        "findings": {"$ref": "#/$defs/section_findings"},
+        "reason": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "stack_lock": {
+      "type": "object",
+      "required": ["lock_digest", "dev_mode", "admitted_third_party", "repairs", "status", "findings"],
+      "properties": {
+        "lock_digest": {"type": "string", "pattern": "^sl:[0-9a-f]{64}$"},
+        "dev_mode": {"type": "boolean"},
+        "admitted_third_party": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/admitted_package"}
+        },
+        "repairs": {"$ref": "#/$defs/repairs"},
+        "status": {"$ref": "#/$defs/section_status"},
+        "findings": {"$ref": "#/$defs/section_findings"},
+        "reason": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
     "stack_receipt": {
       "type": "object",
       "required": ["receipt", "lock", "dev", "status", "findings"],
@@ -11,12 +130,72 @@
         "receipt": {"type": "string", "pattern": "^sr:[0-9a-f]{64}$"},
         "lock": {"type": "string", "pattern": "^sl:[0-9a-f]{64}$"},
         "dev": {"type": "boolean"},
-        "status": {"const": "ok"},
-        "findings": {"type": "array", "maxItems": 0}
+        "status": {"$ref": "#/$defs/section_status"},
+        "findings": {"$ref": "#/$defs/section_findings"},
+        "reason": {"type": "string"}
       },
       "additionalProperties": false
     }
   },
   "additionalProperties": false,
-  "examples": [{"stack_receipt": {"receipt": "sr:0000000000000000000000000000000000000000000000000000000000000000", "lock": "sl:0000000000000000000000000000000000000000000000000000000000000000", "dev": true, "status": "ok", "findings": []}}]
+  "examples": [
+    {
+      "stack_receipt": {
+        "receipt": "sr:0000000000000000000000000000000000000000000000000000000000000000",
+        "lock": "sl:0000000000000000000000000000000000000000000000000000000000000000",
+        "dev": false,
+        "status": "ok",
+        "findings": []
+      }
+    },
+    {
+      "envelope_class": {
+        "in_force": "E0",
+        "meter": {"worlds_stepped": 0, "totals": {}},
+        "max_ram_gib": 16,
+        "max_cores": 8,
+        "max_wall_s": 3600,
+        "repairs": ["frob doctor --section envelope_class --json"],
+        "status": "ok",
+        "findings": []
+      },
+      "linked_verbs_ratio": {
+        "linked": 20,
+        "total": 40,
+        "ratio": "20/40",
+        "repairs": ["frob capabilities --json"],
+        "status": "ok",
+        "findings": []
+      },
+      "mujoco_oracle": {
+        "configured": false,
+        "precision": "f64",
+        "repairs": ["frob capabilities --json"],
+        "status": "ok",
+        "findings": []
+      },
+      "sibling_canary": {
+        "mode": "non-mutating-worktree-canary",
+        "policy": "rule-10-read-only",
+        "repairs": ["frob doctor --section stack_lock --json"],
+        "status": "ok",
+        "findings": []
+      },
+      "stack_lock": {
+        "lock_digest": "sl:0000000000000000000000000000000000000000000000000000000000000000",
+        "dev_mode": false,
+        "admitted_third_party": [],
+        "repairs": ["frob doctor --section stack_receipt --json"],
+        "status": "ok",
+        "findings": []
+      },
+      "stack_receipt": {
+        "receipt": "sr:0000000000000000000000000000000000000000000000000000000000000000",
+        "lock": "sl:0000000000000000000000000000000000000000000000000000000000000000",
+        "dev": false,
+        "status": "ok",
+        "findings": []
+      }
+    }
+  ]
 }

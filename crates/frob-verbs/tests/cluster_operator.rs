@@ -331,6 +331,110 @@ mod live_handlers {
     }
 
     #[test]
+    fn doctor_outputs_validate_against_published_schema() {
+        const SECTIONS: [&str; 6] = [
+            "envelope_class",
+            "linked_verbs_ratio",
+            "mujoco_oracle",
+            "sibling_canary",
+            "stack_lock",
+            "stack_receipt",
+        ];
+
+        let dispatch = make_in_process();
+        let schema_env = run_req(
+            &dispatch,
+            &Request::new(
+                "schema",
+                Tree::parse(br#"{"verb":"doctor","out":true}"#).unwrap(),
+            ),
+        );
+        assert_eq!(schema_env.exit().code(), 0);
+        let published_out = schema_env
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("schema"))
+            .expect("schema doctor --out returns /result/schema")
+            .clone();
+        let out_schema = Schema::compile(published_out).expect("compile doctor out schema");
+
+        let help = frob_verbs::operator::help(
+            lookup("doctor").unwrap(),
+            embedded_registry().expect("embedded refusals"),
+        )
+        .expect("operator::help(doctor)");
+        let help_wire = frob_verbs::dispatch::WireEnvelope::from_envelope(
+            &help,
+            embedded_registry().expect("embedded refusals"),
+        )
+        .expect("help wire");
+        let env_schema = Schema::compile(
+            help_wire
+                .tree()
+                .get("result")
+                .and_then(|r| r.get("output_schema"))
+                .expect("help output_schema")
+                .clone(),
+        )
+        .expect("compile doctor envelope schema");
+
+        let full = run_req(&dispatch, &Request::new("doctor", Tree::Obj(vec![])));
+        assert_eq!(full.exit().code(), 0);
+        env_schema
+            .validate(full.tree())
+            .expect("full doctor envelope validates");
+        let full_result = full.tree().get("result").unwrap();
+        out_schema
+            .validate(full_result)
+            .expect("full doctor result validates");
+
+        for section in SECTIONS {
+            let arg = format!(r#"{{"section":[{section:?}]}}"#);
+            let single = run_req(
+                &dispatch,
+                &Request::new("doctor", Tree::parse(arg.as_bytes()).unwrap()),
+            );
+            assert_eq!(single.exit().code(), 0);
+            env_schema
+                .validate(single.tree())
+                .unwrap_or_else(|e| panic!("doctor section `{section}` envelope failed: {e:?}"));
+            let res = single.tree().get("result").unwrap();
+            out_schema
+                .validate(res)
+                .unwrap_or_else(|e| panic!("doctor section `{section}` result failed: {e:?}"));
+
+            let mut mutated = res.clone();
+            if let Tree::Obj(top) = &mut mutated
+                && let Some((_, Tree::Obj(inner))) = top.iter_mut().find(|(k, _)| k == section)
+            {
+                inner[0].0.push_str("_renamed");
+            }
+            assert!(
+                out_schema.validate(&mutated).is_err(),
+                "renamed key inside `{section}` must fail doctor output schema"
+            );
+        }
+
+        // Also validate non-empty meter totals and reject renamed meter fields.
+        let populated_meter = Tree::parse(
+            br#"{"envelope_class":{"in_force":"E0","meter":{"worlds_stepped":960,"totals":{"adhoc":{"rows":1,"device_us":1500000,"device_seconds":1.5}}},"max_ram_gib":16,"max_cores":8,"max_wall_s":3600,"repairs":["frob doctor --section envelope_class --json"],"status":"ok","findings":[]}}"#,
+        )
+        .unwrap();
+        out_schema
+            .validate(&populated_meter)
+            .expect("populated meter totals validate");
+
+        let renamed_meter_key = Tree::parse(
+            br#"{"envelope_class":{"in_force":"E0","meter":{"worlds_stepped_renamed":960,"totals":{}},"max_ram_gib":16,"max_cores":8,"max_wall_s":3600,"repairs":["frob doctor --section envelope_class --json"],"status":"ok","findings":[]}}"#,
+        )
+        .unwrap();
+        assert!(
+            out_schema.validate(&renamed_meter_key).is_err(),
+            "renamed meter key must fail doctor output schema"
+        );
+    }
+
+    #[test]
     fn schema_positional_verb_equals_flag() {
         let dispatch = make_in_process();
         let pos = run_req(

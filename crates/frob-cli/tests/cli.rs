@@ -135,6 +135,90 @@ fn doctor_reports_compiled_stack_receipt_and_lock() {
 }
 
 #[test]
+fn doctor_outputs_validate_against_published_schema() {
+    const SECTIONS: [&str; 6] = [
+        "envelope_class",
+        "linked_verbs_ratio",
+        "mujoco_oracle",
+        "sibling_canary",
+        "stack_lock",
+        "stack_receipt",
+    ];
+
+    let schema_env = checked(&call(&["schema", "doctor", "--out", "--json"]), 0);
+    let published_out = schema_env
+        .get("result")
+        .and_then(|r| r.get("schema"))
+        .expect("frob schema doctor --out returns /result/schema")
+        .clone();
+    let out_schema = Schema::compile(published_out).expect("compile published doctor out schema");
+
+    let help_env = checked(&call(&["doctor", "--help", "--json"]), 0);
+    let published_envelope = help_env
+        .get("result")
+        .and_then(|r| r.get("output_schema"))
+        .expect("frob doctor --help returns /result/output_schema")
+        .clone();
+    let env_schema =
+        Schema::compile(published_envelope).expect("compile published doctor envelope schema");
+
+    let full_env = checked(&call(&["doctor", "--json"]), 0);
+    env_schema
+        .validate(&full_env)
+        .expect("full doctor envelope validates against published envelope schema");
+    let full_result = full_env.get("result").expect("full doctor result");
+    out_schema
+        .validate(full_result)
+        .expect("full doctor result validates against published output schema");
+    let actual_sections: Vec<&str> = full_result
+        .as_object()
+        .expect("doctor result object")
+        .iter()
+        .map(|(k, _)| k.as_str())
+        .collect();
+    assert_eq!(actual_sections, SECTIONS);
+
+    for section in SECTIONS {
+        let single_env = checked(&call(&["doctor", "--section", section, "--json"]), 0);
+        env_schema
+            .validate(&single_env)
+            .unwrap_or_else(|e| panic!("doctor --section {section} envelope failed schema: {e:?}"));
+        let single_result = single_env.get("result").expect("section result");
+        out_schema
+            .validate(single_result)
+            .unwrap_or_else(|e| panic!("doctor --section {section} result failed schema: {e:?}"));
+        assert_eq!(single_result.as_object().unwrap().len(), 1);
+        assert!(single_result.get(section).is_some());
+
+        // Negative control: renaming one key inside the section object must fail validation.
+        let mut mutated = single_result.clone();
+        if let Tree::Obj(top) = &mut mutated
+            && let Some((_, Tree::Obj(inner))) = top.iter_mut().find(|(k, _)| k == section)
+        {
+            inner[0].0.push_str("_renamed");
+        }
+        assert!(
+            out_schema.validate(&mutated).is_err(),
+            "renamed key inside doctor section `{section}` must fail published schema"
+        );
+    }
+
+    // Negative control: renaming a top-level section key must fail validation.
+    let mut renamed_top = full_result.clone();
+    if let Tree::Obj(top) = &mut renamed_top {
+        top[0].0.push_str("_renamed");
+    }
+    assert!(
+        out_schema.validate(&renamed_top).is_err(),
+        "renamed top-level doctor section key must fail published schema"
+    );
+    assert!(
+        out_schema.validate(&Tree::Obj(Vec::new())).is_err(),
+        "empty doctor result must fail minProperties"
+    );
+}
+
+#[test]
 fn refusal_802_unknown_flag_and_section() {
     for (args, pointer) in [
         (&["doctor", "--sektion", "stack"][..], "/sektion"),

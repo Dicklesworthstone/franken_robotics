@@ -330,7 +330,6 @@ e2e_assert_eq "catalogue_gauntlet_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUN
 e2e_step "scratch_seed_and_join" "Run seed_controls twice (digest no-op), seed_join, and verify KA-836..KA-849 control reuse on scratch"
 _seed_tree="${E2E_WORK_DIR}/scratch_seed"
 _make_gauntlet_scratch_tree "${E2E_REPO_ROOT}" "${_seed_tree}"
-_cx_digest_before="$(_file_digest "${_seed_tree}/crates/frob-conformance/registry/counterexamples.toml")"
 
 _in_workspace e2e_cmd --name seed_pass_1 -- \
   env FROB_TEST_SEED="${E2E_SEED}" FROB_SEED_ROOT="${_seed_tree}" \
@@ -340,6 +339,7 @@ e2e_assert_eq "seed_pass_1_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 _ctrl_digest_1="$(_file_digest "${_seed_tree}/crates/frob-conformance/registry/controls.toml")"
 _map_digest_1="$(_file_digest "${_seed_tree}/crates/frob-conformance/registry/seed_map.toml")"
 _ka_digest_1="$(_file_digest "${_seed_tree}/crates/frob-conformance/registry/known_answers.toml")"
+_cx_digest_before="$(_file_digest "${_seed_tree}/crates/frob-conformance/registry/counterexamples.toml")"
 
 _in_workspace e2e_cmd --name seed_pass_2 -- \
   env FROB_TEST_SEED="${E2E_SEED}" FROB_SEED_ROOT="${_seed_tree}" \

@@ -681,6 +681,7 @@ version = "0.0.1"
 name = "frob-chronicle"
 version = "0.0.1"
 dependencies = [
+ "frob-arena",
  "frob-core",
  "frob-fsim",
 ]

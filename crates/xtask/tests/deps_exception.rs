@@ -39,8 +39,8 @@ fn write(path: &Path, text: &str) {
     fs::write(path, text).expect("write a fixture file");
 }
 
-fn run(dir: &Path, program: &str, args: &[&str]) -> String {
-    let out = Command::new(program)
+fn run(dir: &Path, mut command: Command, args: &[&str]) -> String {
+    let out = command
         .current_dir(dir)
         .args(args)
         .env("GIT_AUTHOR_NAME", "synthetic")
@@ -51,7 +51,7 @@ fn run(dir: &Path, program: &str, args: &[&str]) -> String {
         .expect("spawn a fixture command");
     assert!(
         out.status.success(),
-        "{program} {args:?} in {}: {}",
+        "{command:?} in {}: {}",
         dir.display(),
         String::from_utf8_lossy(&out.stderr)
     );
@@ -60,12 +60,12 @@ fn run(dir: &Path, program: &str, args: &[&str]) -> String {
 
 fn commit(dir: &Path) -> String {
     if !dir.join(".git").exists() {
-        run(dir, "git", &["init", "-q", "-b", "main"]);
+        run(dir, Command::new("git"), &["init", "-q", "-b", "main"]);
     }
-    run(dir, "git", &["add", "."]);
+    run(dir, Command::new("git"), &["add", "."]);
     run(
         dir,
-        "git",
+        Command::new("git"),
         &[
             "-c",
             "commit.gpgsign=false",
@@ -75,7 +75,7 @@ fn commit(dir: &Path) -> String {
             "fixture",
         ],
     );
-    run(dir, "git", &["rev-parse", "HEAD"])
+    run(dir, Command::new("git"), &["rev-parse", "HEAD"])
 }
 
 /// A core workspace of `frob-verbs` and `frob-io` beside a `fastmcp_rust` checkout.
@@ -176,7 +176,11 @@ impl Fixture {
     }
 
     fn resolve(&self) {
-        run(&self.repo, "cargo", &["generate-lockfile", "--offline"]);
+        run(
+            &self.repo,
+            Command::new("cargo"),
+            &["generate-lockfile", "--offline"],
+        );
     }
 
     fn write_stack_lock(&self, version: &str, record: Option<&str>) {

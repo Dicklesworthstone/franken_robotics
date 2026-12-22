@@ -3212,7 +3212,7 @@ defined_in = "§19.16"
 same_as = ""
 label = "FACT planning pilot PILOT-PT-16 (BD-043)"
 rerun = true
-rerun_receipt = "blake3:83860e75c9e70242d2012cc5af51898e7b6bd4ac111d8d3224aae64c1119f14c"
+rerun_receipt = "blake3:3999852a12937ea96b32fe08aae1bdcab9c0fb24852614b81e954683deeab255"
 control_kind = "mutation"
 plant = [
   { id = "N19b-40:cx-195", target = "frob-scene dynamic sill/retrofit verifier (N19b-40, N19b-41)", defect = "treats static rejection as final with no dynamic test", expect = "wrongly rejects 62 of 156 dynamically climbable sill cases (mu = 4/3 static vs 0.63 m/s dynamic arrival)", feature = "cx-195", gates = ["GATE-HAB-11"] },
@@ -4458,7 +4458,7 @@ defined_in = "§24.10"
 same_as = ""
 label = "FACT planning pilot PILOT-PT-16 (BD-043)"
 rerun = true
-rerun_receipt = "blake3:83860e75c9e70242d2012cc5af51898e7b6bd4ac111d8d3224aae64c1119f14c"
+rerun_receipt = "blake3:3999852a12937ea96b32fe08aae1bdcab9c0fb24852614b81e954683deeab255"
 control_kind = "mutation"
 plant = [
   { id = "BD-123:cx-263", target = "frob-arena::fixture1::batch_accounting", defect = "Discard statically rejected sill conditions before running the dynamic batch", expect = "Dropping static rejections omits 62 of 156 dynamically passing sill rows and fails GATE-ARENA-04 batch accounting", gates = ["GATE-ARENA-04"], feature = "cx-263" },
@@ -4826,7 +4826,7 @@ defined_in = "§25.22"
 same_as = ""
 label = "FACT planning pilot PILOT-PT-16 (BD-043)"
 rerun = true
-rerun_receipt = "blake3:83860e75c9e70242d2012cc5af51898e7b6bd4ac111d8d3224aae64c1119f14c"
+rerun_receipt = "blake3:3999852a12937ea96b32fe08aae1bdcab9c0fb24852614b81e954683deeab255"
 control_kind = "mutation"
 plant = [
   { id = "BD-043:cx-283", target = "BD-043's sill comparison (crates/frob-conformance/tests/pilots_rerun.rs: the 156 pairs of static verdict and dynamic outcome)", defect = "every statically rejected case's dynamic outcome replaced by fail (a static rejection taken as final)", expect = "7 pass both, 149 fail both, 156 agree, 0 static rejections succeeding dynamically; the sill row reports differs with first differing value fail both: expected 87, observed 149", gates = ["GATE-GAUNT-08"], feature = "cx-283" },
